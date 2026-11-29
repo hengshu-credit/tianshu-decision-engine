@@ -83,7 +83,7 @@ const routes = [
         path: 'project',
         name: 'ProjectList',
         component: menuView('ProjectList'),
-        meta: { title: '项目管理' }
+        meta: { title: '项目管理', permission: ['project:view', 'institution-auth:view', 'institution-auth:manage'] }
       },
       {
         path: 'rule',

@@ -38,6 +38,50 @@ import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
 
 public class RuleRuntimeInvokerTest {
+    @Test public void institutionalChildRulesKeepTheRootProjectAndRejectOtherGrantedProjects() {
+        var invoker = new RuleRuntimeInvoker();
+        var owner = new java.util.concurrent.atomic.AtomicLong(7);
+        ReflectionTestUtils.setField(invoker, "definitionService", new ContextDefinitionService() {
+            @Override public RuleDefinition getById(Serializable id) {
+                var definition = super.getById(id);
+                definition.setScope(owner.get() == 0 ? "GLOBAL" : "PROJECT");
+                definition.setProjectId(owner.get());
+                return definition;
+            }
+            @Override public RuleDefinitionContent getContent(Long id) {
+                var content = super.getContent(id);
+                content.setCompiledScript("return 17;");
+                return content;
+            }
+        });
+        ReflectionTestUtils.setField(invoker, "projectService", new GlobalProjectService());
+        ReflectionTestUtils.setField(invoker, "variableSourceResolver", new VariableSourceResolver() {
+            @Override public Map<String, Object> resolveInto(Long projectId, Map<String, Object> target,
+                                                             VariableResolveOptions options) {
+                assertEquals(Long.valueOf(7L), projectId);
+                assertEquals(Long.valueOf(7L), options.getProjectAuthContext().getExecutionProjectId());
+                return target;
+            }
+        });
+        ReflectionTestUtils.setField(invoker, "qlExpressEngine", new QLExpressEngine());
+        ReflectionTestUtils.setField(invoker, "executionParameterBinder", new ExecutionParameterBinder());
+        installPublishedFixture(invoker);
+        var grant = new com.hengshucredit.rule.server.auth.GlobalProjectGrant(
+                com.hengshucredit.rule.server.auth.GlobalProjectGrant.Mode.SELECTED, java.util.Set.of(7L, 8L));
+        var auth = com.hengshucredit.rule.server.auth.ProjectAuthContext.institution(19L, 22L, "I22", "BASIC", null, true, grant);
+        invoker.enter("ROOT", 7L, null, new LinkedHashMap<>());
+        try {
+            var opts = VariableResolveOptions.defaults();
+            opts.setProjectAuthContext(auth.withExecutionProject(7L));
+            invoker.setSourceExecutionPolicy(opts);
+            assertEquals(17, invoker.executeRuleById("2"));
+            owner.set(0);
+            assertEquals(17, invoker.executeRuleById("2"));
+            owner.set(8);
+            org.junit.Assert.assertThrows(IllegalArgumentException.class, () -> invoker.executeRuleById("2"));
+        } finally { invoker.exit(); }
+    }
+
     @Test
     public void nestedRootRestoresParentSessionAndRuntimeWrites() {
         RuleRuntimeInvoker invoker = new RuleRuntimeInvoker();

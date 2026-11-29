@@ -31,6 +31,13 @@ public class RuleProjectService extends ServiceImpl<RuleProjectMapper, RuleProje
     @Resource
     private ProjectAuthService projectAuthService;
 
+    public boolean isInstitutionProjectAvailable(ProjectAuthContext caller, Long projectId) {
+        if (!caller.isInstitutionAccess() || !caller.canAccessResourceProject(projectId)) return false;
+        if (projectId == null || projectId == 0) return true;
+        RuleProject project = getById(projectId);
+        return project != null && Integer.valueOf(1).equals(project.getStatus());
+    }
+
     public IPage<RuleProject> pageList(int pageNum, int pageSize, String keyword, String projectCode, String projectName, Integer status, String createBeginTime, String createEndTime) {
         LambdaQueryWrapper<RuleProject> wrapper = new LambdaQueryWrapper<>();
         wrapper.ne(RuleProject::getStatus, -1);

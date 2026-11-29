@@ -93,6 +93,44 @@ public class RuleSyncControllerTest {
     }
 
     @Test
+    public void institutionExecutesThePublishedOwnerAndCannotSelectAProjectThroughTheRequest() {
+        var controller = new RuleSyncController();
+        var published = new com.hengshucredit.rule.server.openapi.PublishedOpenApiContract();
+        published.setDefinitionId(42L);
+        published.setProjectId(8L);
+        var mapper = com.hengshucredit.rule.server.mapper.RulePublishedMapper.class;
+        ReflectionTestUtils.setField(controller, "publishedMapper", java.lang.reflect.Proxy.newProxyInstance(
+                mapper.getClassLoader(), new Class<?>[]{mapper}, (proxy, method, args) -> {
+                    assertEquals("selectInstitutionPublication", method.getName());
+                    return published;
+                }));
+        var executions = new java.util.ArrayList<Long>();
+        ReflectionTestUtils.setField(controller, "executeService", new com.hengshucredit.rule.server.service.RuleExecuteService() {
+            @Override public com.hengshucredit.rule.model.dto.RuleResult executePublished(
+                    RulePublished rule, Map<String,Object> params, Long projectId, String appName,
+                    com.hengshucredit.rule.server.auth.ProjectAuthContext caller, boolean trace, boolean recordTrace) {
+                assertEquals(projectId, caller.getExecutionProjectId());
+                assertEquals(Long.valueOf(0), caller.getProjectId());
+                executions.add(projectId);
+                var result = new com.hengshucredit.rule.model.dto.RuleResult();
+                result.setSuccess(true);
+                return result;
+            }
+        });
+        var request = new org.springframework.mock.web.MockHttpServletRequest();
+        var grant = new com.hengshucredit.rule.server.auth.GlobalProjectGrant(
+                com.hengshucredit.rule.server.auth.GlobalProjectGrant.Mode.SELECTED, java.util.Set.of(7L,8L));
+        com.hengshucredit.rule.server.auth.ProjectAuthContext.institution(12L, 23L, "I", "BASIC", null, true, grant).attach(request);
+        var input = Map.<String,Object>of("projectId", 99L, "params", Map.of());
+        assertEquals("000000", controller.execute("R", input, request).getCode());
+        published.setProjectId(99L);
+        assertEquals("201001", controller.execute("R", input, request).getCode());
+        published.setProjectId(0L);
+        assertEquals("000000", controller.execute("R", input, request).getCode());
+        assertEquals(java.util.List.of(8L, 0L), executions);
+    }
+
+    @Test
     public void enrichesPublishedRuleWithOrderedRootOutputScriptNames() {
         RuleSyncController controller = new RuleSyncController();
         ReflectionTestUtils.setField(controller, "definitionService", new RuleDefinitionService() {

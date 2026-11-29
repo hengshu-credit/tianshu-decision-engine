@@ -107,6 +107,22 @@ public class OpenApiContractServiceTest {
         }
     }
 
+    @Test
+    public void institutionContractUsesTheAuthorizedRuleOwnerAndRechecksRevocation() {
+        try (Fixture fixture = new Fixture()) {
+            fixture.auth.setInstitutionId(8L);
+            fixture.auth.setProjectId(null);
+            fixture.projection.setProjectId(7L);
+            assertThrows(OpenApiException.class, fixture::resolve);
+            fixture.permittedOwners.add(7L);
+            var privateContract = fixture.resolve();
+            assertEquals(Long.valueOf(7), privateContract.executionProjectId());
+            assertTrue(privateContract.newTraceId().startsWith("APP0007"));
+            fixture.permittedOwners.clear();
+            assertThrows(OpenApiException.class, fixture::resolve);
+        }
+    }
+
     private static RuleDefinitionInputField input(String name, int status) {
         RuleDefinitionInputField field = new RuleDefinitionInputField();
         field.setVarId(11L); field.setRefType("VARIABLE"); field.setScriptName(name); field.setStatus(status);
@@ -130,6 +146,7 @@ public class OpenApiContractServiceTest {
         int liveFieldReads;
         int secondPublishedReads;
         int globalReads;
+        final Set<Long> permittedOwners = new java.util.HashSet<>();
         final RuleProjectAuth auth = new RuleProjectAuth();
 
         Fixture() {
@@ -142,9 +159,14 @@ public class OpenApiContractServiceTest {
             auth.setId(5L); auth.setProjectId(7L); auth.setStatus(1);
             RuleProject project = new RuleProject();
             project.setId(7L); project.setProjectCode("P"); project.setStatus(1);
+            singleton("projectAuthService", new com.hengshucredit.rule.server.service.ProjectAuthService(null) {
+                @Override public boolean mayExecuteInProject(RuleProjectAuth credential, Long ownerId) {
+                    return ownerId == null || ownerId == 0 || permittedOwners.contains(ownerId);
+                }
+            });
             singleton("authMapper", proxy(RuleProjectAuthMapper.class, (method, args) -> auth));
             singleton("publishedMapper", proxy(RulePublishedMapper.class, (method, args) -> {
-                if ("selectGlobalOpenApiContract".equals(method)) { globalReads++; return projection; }
+                if ("selectInstitutionPublication".equals(method)) { globalReads++; return projection; }
                 if ("selectOpenApiContract".equals(method)) return projection;
                 if ("selectOne".equals(method)) { secondPublishedReads++; return published; }
                 throw new AssertionError("unexpected published access: " + method);

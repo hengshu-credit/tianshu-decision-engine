@@ -4,6 +4,8 @@ import lombok.Data;
 
 import java.time.LocalDateTime;
 
+import java.util.List;
+
 @Data
 public class ProjectAuthDTO {
     private Long id;
@@ -12,6 +14,8 @@ public class ProjectAuthDTO {
     private String institutionName;
     private Boolean sftpEnabled;
     private Long managementProjectId;
+    private String projectAccessMode;
+    private List<Long> accessProjectIds;
     private String sftpLogin;
     private String authCode;
     private String authName;

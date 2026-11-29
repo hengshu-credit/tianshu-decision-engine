@@ -116,6 +116,18 @@ public class VariableSourceResolverTest {
         nextRequest.setProjectAuthContext(options.getProjectAuthContext());
         org.junit.Assert.assertThrows(com.hengshucredit.rule.server.security.ConsoleAccessDeniedException.class,
                 () -> resolver.resolve(0L, Map.of(), nextRequest));
+        source.setScope("PROJECT");
+        var grant = new com.hengshucredit.rule.server.auth.GlobalProjectGrant(
+                com.hengshucredit.rule.server.auth.GlobalProjectGrant.Mode.SELECTED, java.util.Set.of(12L, 13L));
+        var caller = com.hengshucredit.rule.server.auth.ProjectAuthContext.institution(
+                4L, 4L, "key4", "BASIC", null, true, grant);
+        var inTwelve = VariableResolveOptions.defaults();
+        inTwelve.setProjectAuthContext(caller.withExecutionProject(12L));
+        assertEquals("合同内容", resolver.resolve(12L, Map.of(), inTwelve).get("report"));
+        var inThirteen = VariableResolveOptions.defaults();
+        inThirteen.setProjectAuthContext(caller.withExecutionProject(13L));
+        org.junit.Assert.assertThrows(com.hengshucredit.rule.server.security.ConsoleAccessDeniedException.class,
+                () -> resolver.resolve(13L, Map.of(), inThirteen));
     }
 
     @Test

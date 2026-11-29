@@ -52,12 +52,15 @@
     <template #loading><app-loading-icon size="48px" /></template>
     <template #empty>暂无匹配选项</template>
     <template v-if="contentType" #label><content-reference :show-value-type="showValueType" v-if="selectedContent" :value="{ ...selectedContent, refType: contentType }" /></template>
-    <el-option v-if="selectedOption && String(optionValue(selectedOption)) === String(value) && !options.some(option => String(optionValue(option)) === String(value))"
+    <el-option v-if="!Array.isArray(value) && selectedOption && String(optionValue(selectedOption)) === String(value) && !options.some(option => String(optionValue(option)) === String(value))"
       :key="'selected:' + value" :label="optionLabel(selectedOption)" :value="value"><content-reference :show-value-type="showValueType" v-if="contentType" :value="{ ...selectedOption, refType: contentType }" /></el-option>
+    <el-option v-for="option in offPageSelections" :key="'selected:' + optionValue(option)"
+      :value="optionValue(option)" :label="optionLabel(option)" :disabled="isOptionDisabled?.(option)" />
     <el-option
       v-for="option in options"
       :key="optionValue(option)"
       :label="optionLabel(option)"
+      :disabled="isOptionDisabled?.(option)"
       :value="optionValue(option)"
     ><content-reference :show-value-type="showValueType" v-if="contentType" :value="{ ...option, refType: contentType }" /></el-option>
   </el-select>
@@ -78,19 +81,28 @@ export default {
   name: 'RemoteFilterSelect',
   inheritAttrs: false,
   props: {
-    value: { type: [String, Number], default: '' },
+    value: { type: [String, Number, Array], default: '' },
     fetchOptions: { type: Function, required: true },
     placeholder: { type: String, default: '输入筛选' },
     optionLabelKey: { type: String, default: 'label' },
     optionValueKey: { type: String, default: 'value' },
     optionFields: { type: Array, default: () => [] },
     selectedOption: { type: Object, default: null },
+    selectedOptions: { type: Array, default: () => [] },
+    isOptionDisabled: { type: Function, default: null },
     showValueType: { type: Boolean, default: true },
     contentType: { type: String, default: '' },
     pageSize: { type: Number, default: 20 },
     allowFreeInput: { type: Boolean, default: false },
   },
-  computed: { selectedContent() { return this.options.find(option => String(this.optionValue(option)) === String(this.value)) || this.selectedOption } },
+  computed: {
+    selectedContent() { return this.options.find(option => String(this.optionValue(option)) === String(this.value)) || this.selectedOption },
+    offPageSelections() {
+      if (!Array.isArray(this.value)) return []
+      const loaded = new Set(this.options.map(option => String(this.optionValue(option))))
+      return this.selectedOptions.filter(option => !loaded.has(String(this.optionValue(option))))
+    },
+  },
   data() {
     return {
       options: [],

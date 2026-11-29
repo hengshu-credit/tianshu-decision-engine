@@ -74,12 +74,17 @@ public class OpenRuleController {
         RuleIdempotencyService.Decision activeIdempotency = null;
         ProjectAuthContext authContext = ProjectAuthContext.from(request);
         boolean admitted = false;
+        ProjectAuthContext admissionCaller = authContext;
         ProjectExecutionGuard.Permit permit = null;
         try {
             if (authContext == null) {
                 throw new OpenApiException(OpenApiStatuses.productUnauthorized());
             }
             resolved = contractService.resolve(authContext.getAuthId(), headers.getFirst("X-Auth-Code"), ruleCode);
+            if (authContext.isInstitutionAccess() && !authContext.canAccessResourceProject(resolved.executionProjectId()))
+                throw new OpenApiException(OpenApiStatuses.requestProductUnauthorized());
+            var caller = authContext.isInstitutionAccess() ? authContext.withExecutionProject(resolved.executionProjectId()) : authContext;
+            admissionCaller = caller;
             traceId = traceId(resolved);
             Map<String, Object> params = requestMapper.map(resolved.getContract(), body,
                     firstHeaders(headers), resolved.getInputReferences());
@@ -95,7 +100,7 @@ public class OpenRuleController {
                 OpenApiContractService.ResolvedContract executionContract = resolved;
                 RuleResult result = executionExecutor.execute(() -> executeService.executePublished(
                         executionContract.getPublished(), params, executionContract.executionProjectId(),
-                        "OPEN_API", authContext,
+                        "OPEN_API", caller,
                         executionContract.getContract().isRecordTrace()
                                 || executionContract.getContract().isReturnTrace(),
                         executionContract.getContract().isRecordTrace()));
@@ -121,7 +126,7 @@ public class OpenRuleController {
             }
             OpenApiContractService.ResolvedContract executionContract = resolved;
             if (executionQueue != null) {
-                admitted = executionQueue.enter(authContext);
+                admitted = executionQueue.enter(caller);
                 if (!admitted) return deferOpen(resolved, traceId);
                 permit = executionQueue.permit(authContext);
                 idempotency = idempotencyService.resumeAccepted(idempotency.state(), resolved.getPublished(), params);
@@ -133,7 +138,7 @@ public class OpenRuleController {
             java.util.function.Supplier<RuleResult> run = () -> idempotencyService.withDecision(decision,
                     () -> executeService.executePublished(
                             executionContract.getPublished(), params, executionContract.executionProjectId(),
-                            "OPEN_API", authContext,
+                            "OPEN_API", caller,
                             executionContract.getContract().isRecordTrace()
                                     || executionContract.getContract().isReturnTrace(),
                             executionContract.getContract().isRecordTrace()));
@@ -177,7 +182,7 @@ public class OpenRuleController {
                     traceId, errorValues("系统执行异常"));
         } finally {
             if (permit != null) permit.close();
-            if (admitted) executionQueue.leave(authContext);
+            if (admitted) executionQueue.leave(admissionCaller);
         }
     }
 

@@ -380,9 +380,10 @@ public class RuleRuntimeInvoker {
                 bindingId = mappedVersion;
             }
         }
-        RuleDefinition definition = definitionId == null
-                ? findDefinitionForTest(ruleCode, session.getCurrentProjectId())
-                : definitionService.getById(definitionId);
+        var caller = VariableResolveOptions.currentProjectAuthContext();
+        boolean institution = caller != null && caller.isInstitutionAccess();
+        RuleDefinition definition = definitionId != null ? definitionService.getById(definitionId)
+                : institution ? null : findDefinitionForTest(ruleCode, session.getCurrentProjectId());
         String targetRuleCode = definition != null && hasText(definition.getRuleCode())
                 ? definition.getRuleCode() : ruleCode;
         if (session.getRuleStack().contains(targetRuleCode)) {
@@ -411,8 +412,9 @@ public class RuleRuntimeInvoker {
             targetRuleCode = definition != null && hasText(definition.getRuleCode())
                     ? definition.getRuleCode() : published.getRuleCode();
         }
-        var caller = VariableResolveOptions.currentProjectAuthContext();
-        if (caller != null && caller.isInstitutionAccess() && !RuleExecuteService.globalDefinition(definition))
+        if (institution && (definition == null
+                || !java.util.Objects.equals(targetDefinitionId, definition.getId())
+                || !caller.allowsDependency(definition.getScope(), definition.getProjectId())))
             throw new IllegalArgumentException("调用规则不可用");
         String publishedProjectCode = published == null ? null : published.getProjectCode();
         Long previousProjectId = session.getCurrentProjectId();
@@ -420,7 +422,8 @@ public class RuleRuntimeInvoker {
         Map<String, Object> previousRule = RuntimeContextBridge.currentRule();
         List<String> previousMatchedConditions = RuntimeContextBridge.currentMatchedConditions();
         Map<String, Map<String, Object>> previousSourceStates = RuntimeContextBridge.currentSourceStates();
-        Long projectId = definition != null ? definition.getProjectId() : previousProjectId;
+        Long projectId = institution ? caller.getExecutionProjectId()
+                : definition != null ? definition.getProjectId() : previousProjectId;
         String projectCode = hasText(publishedProjectCode)
                 ? publishedProjectCode : resolveProjectCode(projectId);
         ArtifactRuntimeSnapshotService.RuntimeSnapshot runtimeSnapshot = published.getArtifactId() == null ? null
@@ -588,7 +591,7 @@ public class RuleRuntimeInvoker {
                                    Long projectId, String projectCode) {
         var caller = VariableResolveOptions.currentProjectAuthContext();
         if (caller != null && caller.isInstitutionAccess()) {
-            wrapper.inSql(RulePublished::getDefinitionId, RulePublishedMapper.GLOBAL_DEFINITION);
+            RulePublishedMapper.restrictToExecutionProject(wrapper, caller.getExecutionProjectId());
         } else if (hasText(projectCode) || projectId != null && projectId > 0) {
             RulePublishedMapper.restrictToProject(wrapper, projectId);
         }

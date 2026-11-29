@@ -38,6 +38,7 @@ CREATE TABLE IF NOT EXISTS `rule_project_auth` (
   `auth_name`             VARCHAR(128) NOT NULL                COMMENT '鉴权配置名称',
   `institution_id`        BIGINT DEFAULT NULL COMMENT '全局调用机构标识，普通项目凭据为空',
   `management_project_id` BIGINT DEFAULT NULL COMMENT '机构凭据可选的管理归属项目，不授予该项目的执行权限',
+  `project_access_mode` VARCHAR(16) NOT NULL DEFAULT 'GLOBAL_ONLY' COMMENT '全局项目凭据的执行范围：GLOBAL_ONLY=仅全局资源，SELECTED=全局及指定项目，ALL=全局及全部启用项目',
   `sftp_enabled`          TINYINT NOT NULL DEFAULT 0 COMMENT '本凭据是否同时允许 SFTP 交件：1=开通，0=关闭',
   `sftp_login`            VARCHAR(128) DEFAULT NULL COMMENT '系统给 API Key 分配的 SSH 登录别名，使用原凭据标识时为空',
   `sftp_login_hash`       CHAR(64) DEFAULT NULL COMMENT '已开通 SFTP 的登录名定位摘要，按原始大小写和完整字节计算',
@@ -66,6 +67,15 @@ CREATE TABLE IF NOT EXISTS `rule_project_auth` (
   KEY `idx_project_auth_type` (`auth_type`, `status`),
   CONSTRAINT `fk_project_auth_project` FOREIGN KEY (`project_id`) REFERENCES `rule_project` (`id`) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='项目鉴权配置表';
+
+CREATE TABLE IF NOT EXISTS `rule_auth_project_grant` (
+  `auth_id` BIGINT NOT NULL COMMENT '获授指定项目执行权限的全局项目凭据ID',
+  `project_id` BIGINT NOT NULL COMMENT '该凭据可以执行其规则与分流实验的项目ID',
+  PRIMARY KEY (`auth_id`, `project_id`),
+  KEY `idx_auth_grant_project` (`project_id`),
+  CONSTRAINT `fk_auth_grant_credential` FOREIGN KEY (`auth_id`) REFERENCES `rule_project_auth` (`id`) ON DELETE CASCADE,
+  CONSTRAINT `fk_auth_grant_project` FOREIGN KEY (`project_id`) REFERENCES `rule_project` (`id`) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='全局项目凭据授权访问的指定项目';
 
 CREATE TABLE IF NOT EXISTS `rule_project_auth_token` (
   `id`                BIGINT       NOT NULL AUTO_INCREMENT COMMENT '主键ID',

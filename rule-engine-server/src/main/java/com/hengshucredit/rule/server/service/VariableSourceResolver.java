@@ -157,6 +157,10 @@ public class VariableSourceResolver {
         RuleVariable variable = snapshot == null ? variableService.getById(id) : snapshot.getVariables().stream()
                 .filter(item -> id.equals(item.getId())).findFirst().orElse(null);
         if (variable == null) throw new IllegalArgumentException("历史对象依赖的变量不存在：" + id);
+        var caller = options.getProjectAuthContext();
+        if (snapshot == null && caller != null && caller.isInstitutionAccess()
+                && !caller.allowsDependency(variable.getScope(), variable.getProjectId()))
+            throw new IllegalArgumentException("引用变量超出本次执行范围");
         return resolveVersion(variable, values, options);
     }
 
@@ -2015,12 +2019,7 @@ public class VariableSourceResolver {
         int maxRows = queryOptions.maxRows();
         long start = System.currentTimeMillis();
         LocalDateTime startTime = LocalDateTime.now();
-        RuleDbDatasource datasource = loadDbDatasource(datasourceId);
-        var caller = options.getProjectAuthContext();
-        if (caller != null && caller.isInstitutionAccess()
-                && (datasource == null || !"GLOBAL".equals(datasource.getScope())
-                || datasource.getProjectId() != null && datasource.getProjectId() != 0))
-            throw new IllegalArgumentException("数据库数据源不可用");
+        RuleDbDatasource datasource = authorizedDatabase(datasourceId, options);
         Map<String, Object> request = buildDbLogRequest(datasource, variable, config, sql, queryParams, maxRows, startTime);
         request.put("queryTimeoutSeconds", queryOptions.queryTimeoutSeconds());
         request.put("maxContentBytes", queryOptions.maxContentBytes());
@@ -2072,8 +2071,8 @@ public class VariableSourceResolver {
         if (institution && !internal) {
             // 先核对主表的当前归属，再访问文件缓存或建立远程连接。
             var source = sftpConnectPools.datasource(datasourceId);
-            if (!"GLOBAL".equals(source.getScope()) || (source.getProjectId() != null && source.getProjectId() != 0))
-                throw new com.hengshucredit.rule.server.security.ConsoleAccessDeniedException("机构调用仅可读取全局 SFTP 数据源");
+            if (!auth.allowsDependency(source.getScope(), source.getProjectId()))
+                throw new com.hengshucredit.rule.server.security.ConsoleAccessDeniedException("SFTP 数据源超出本次执行范围");
         }
         // 机构收件目录的完整路径包含机构和鉴权 ID，跨请求与根执行缓存均按该路径隔离。
         Long cacheNamespace = internal ? Long.valueOf(institution ? 0L : -project) : datasourceId;
@@ -2298,6 +2297,15 @@ public class VariableSourceResolver {
         if (value.endsWith(".png")) return "image/png";
         if (value.endsWith(".jpg") || value.endsWith(".jpeg")) return "image/jpeg";
         return "application/octet-stream";
+    }
+
+    RuleDbDatasource authorizedDatabase(Long datasourceId, VariableResolveOptions options) {
+        RuleDbDatasource datasource = loadDbDatasource(datasourceId);
+        var caller = options.getProjectAuthContext();
+        if (caller != null && caller.isInstitutionAccess()
+                && (datasource == null || !caller.allowsDependency(datasource.getScope(), datasource.getProjectId())))
+            throw new IllegalArgumentException("数据库数据源不可用");
+        return datasource;
     }
 
     private RuleDbDatasource loadDbDatasource(Long datasourceId) {

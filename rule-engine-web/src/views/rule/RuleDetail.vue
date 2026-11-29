@@ -708,7 +708,7 @@
               <div class="open-api-help">
                 调用地址
                 <code>POST /api/rule/openapi/{{ rule.ruleCode }}</code
-                >，业务 JSON 直接作为请求体，并携带{{ rule.scope === 'GLOBAL' ? '机构或已关联项目的鉴权凭据' : '项目鉴权凭据' }}与
+                >，业务 JSON 直接作为请求体，并携带{{ rule.scope === 'GLOBAL' ? '全局项目凭据或已关联项目的凭据' : '本项目凭据或已获本项目授权的全局项目凭据' }}与
                 <code>X-Auth-Code</code>。
               </div>
             </div>

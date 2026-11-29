@@ -1,5 +1,6 @@
 package com.hengshucredit.rule.server.controller.sync;
 
+import com.hengshucredit.rule.server.auth.GlobalProjectGrant;
 import com.hengshucredit.rule.server.auth.ProjectAuthContext;
 import com.hengshucredit.rule.server.service.RuleRuntimeCallLogService;
 import com.hengshucredit.rule.server.service.RuleExecutionStateService;
@@ -29,6 +30,7 @@ public class RuleRuntimeControllerTest {
         var state = new RuleExecutionStateService.State(1L, 0L, 9L, "R", "key", "digest", "trace", "SUCCEEDED", 1,
                 3L, 3L, "artifact", null, "{\"success\":true}", null, null, null, null, saved);
         RuleRuntimeController controller = new RuleRuntimeController();
+        ReflectionTestUtils.setField(controller, "projectService", new com.hengshucredit.rule.server.service.RuleProjectService());
         ReflectionTestUtils.setField(controller, "stateService", new RuleExecutionStateService() {
             @Override public State findByRootTraceId(String traceId) { return state; }
         });
@@ -42,6 +44,44 @@ public class RuleRuntimeControllerTest {
             Assert.assertEquals("501001", controller.getExecutionStatus("trace", request).getCode());
             Assert.assertEquals("501001", controller.getExecutionResult("trace", request).getCode());
             Assert.assertEquals("501001", controller.resumeExecution("trace", Map.of(), request).getCode());
+        }
+    }
+
+    @Test
+    public void projectOrdersRequireTheSameCredentialACurrentGrantAndAnActiveOwner() {
+        var grant = new GlobalProjectGrant(GlobalProjectGrant.Mode.SELECTED, java.util.Set.of(8L));
+        var auth = ProjectAuthContext.institution(2L, 5L, "A", "API_KEY", null, true, grant);
+        String saved = com.hengshucredit.rule.server.artifact.CanonicalJson.write(
+                com.hengshucredit.rule.server.service.ExecutionDispatch.of(auth, "app", false, null));
+        var state = new RuleExecutionStateService.State(1L, 8L, 9L, "R", "key", "digest", "trace", "SUCCEEDED", 1,
+                3L, 3L, "artifact", null, "{\"success\":true}", null, null, null, null, saved);
+        var controller = new RuleRuntimeController();
+        var owner = new com.hengshucredit.rule.model.entity.RuleProject();
+        owner.setId(8L);
+        owner.setStatus(1);
+        ReflectionTestUtils.setField(controller, "projectService", new com.hengshucredit.rule.server.service.RuleProjectService() {
+            @Override public com.hengshucredit.rule.model.entity.RuleProject getById(java.io.Serializable id) {
+                Assert.assertEquals(8L, id);
+                return owner;
+            }
+        });
+        ReflectionTestUtils.setField(controller, "stateService", new RuleExecutionStateService() {
+            @Override public State findByRootTraceId(String trace) { return state; }
+        });
+        var request = new MockHttpServletRequest();
+        auth.withToken(99L, "token", "VALID").attach(request);
+        Assert.assertEquals("000000", controller.getExecutionResult("trace", request).getCode());
+        owner.setStatus(0);
+        Assert.assertEquals("501001", controller.getExecutionResult("trace", request).getCode());
+        owner.setStatus(1);
+        var revoked = ProjectAuthContext.institution(2L, 5L, "A", "API_KEY", null, true);
+        var sameProject = ProjectAuthContext.direct(8L, "P8", 10L, "P", "BASIC");
+        var sibling = ProjectAuthContext.institution(2L, 6L, "B", "API_KEY", null, true, grant);
+        for (var other : java.util.List.of(revoked, sameProject, sibling)) {
+            other.attach(request);
+            Assert.assertEquals("501001", controller.getExecutionStatus("trace", request).getCode());
+            Assert.assertEquals("501001", controller.getExecutionResult("trace", request).getCode());
+            Assert.assertEquals("501001", controller.resumeExecution("trace", null, request).getCode());
         }
     }
 

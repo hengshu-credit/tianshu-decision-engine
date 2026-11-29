@@ -64,7 +64,7 @@ describe('Layout — 菜单与路由归属', () => {
   test('菜单使用确认后的语义图标映射', () => {
     expect(SIDEBAR_MENUS).toEqual([
       { index: '/dashboard', label: '数据看板', icon: 'DataAnalysis', permission: '' },
-      { index: '/project', label: '项目管理', icon: 'FolderOpened', permission: 'project:view' },
+      { index: '/project', label: '项目管理', icon: 'FolderOpened', permission: ['project:view', 'institution-auth:view', 'institution-auth:manage'] },
       { index: '/rule', label: '规则管理', icon: 'Operation', permission: 'rule:view' },
       { index: '/variable', label: '变量管理', icon: 'Collection', permission: 'field:view' },
       { index: '/list', label: '名单管理', icon: 'Notebook', permission: 'list:view' },

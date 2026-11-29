@@ -41,6 +41,7 @@ public class RuleRuntimeController {
     @Resource
     private RuleExperimentService experimentService;
     @Resource private ExecutionQueue executionQueue;
+    @Resource private com.hengshucredit.rule.server.service.RuleProjectService projectService;
 
     @Resource
     private RuleExecutionStateService stateService;
@@ -81,14 +82,16 @@ public class RuleRuntimeController {
         boolean admitted = false;
         ProjectExecutionGuard.Permit permit = null;
         String acceptedTrace = null;
+        ProjectAuthContext admissionCaller = auth;
         try {
             var experiment = experimentService.getOne(new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<com.hengshucredit.rule.model.entity.RuleExperiment>()
                     .eq(com.hengshucredit.rule.model.entity.RuleExperiment::getExperimentCode, experimentCode)
                     .eq(com.hengshucredit.rule.model.entity.RuleExperiment::getStatus, 1));
-            if (!RuleExperimentService.availableToCaller(experiment, auth)) {
+            if (!experimentService.availableToCaller(experiment, auth)) {
                 return ApiResponse.fail(com.hengshucredit.rule.model.PlatformCode.RESOURCE_NOT_FOUND, "Experiment not found");
             }
             Long executionProjectId = experiment.getProjectId() == null ? Long.valueOf(0) : experiment.getProjectId();
+            if (auth.isInstitutionAccess()) admissionCaller = auth.withExecutionProject(executionProjectId);
             String recoveryMode = com.hengshucredit.rule.server.openapi.OpenApiContract.IdempotencyConfig.requireRecoveryMode(
                     httpRequest.getParameter("externalRecoveryMode"));
             var dispatch = ExecutionDispatch.of(auth, request.getClientAppName(), true, recoveryMode);
@@ -113,7 +116,7 @@ public class RuleRuntimeController {
                 return response;
             }
             if (submit) {
-                admitted = executionQueue.enter(auth);
+                admitted = executionQueue.enter(admissionCaller);
                 if (!admitted) return executionQueue.defer(true, acceptedTrace);
                 permit = executionQueue.permit(auth);
             }
@@ -158,7 +161,7 @@ public class RuleRuntimeController {
             return failed;
         } finally {
             if (permit != null) permit.close();
-            if (admitted) executionQueue.leave(auth);
+            if (admitted) executionQueue.leave(admissionCaller);
         }
     }
 
@@ -307,8 +310,14 @@ public class RuleRuntimeController {
         if (executionAuth == null) return ApiResponse.fail(PlatformCode.PERMISSION_DENIED, null);
         var originalDispatch = state.dispatch();
         if (originalDispatch != null && originalDispatch.openContract()) {
-            try { openContracts.resolve(executionAuth.getAuthId(), executionAuth.getAuthCode(), state.ruleCode()); }
-            catch (com.hengshucredit.rule.server.openapi.OpenApiException denied) { return ApiResponse.fail(PlatformCode.PERMISSION_DENIED, null); }
+            try {
+                var contract = openContracts.resolve(executionAuth.getAuthId(), executionAuth.getAuthCode(), state.ruleCode());
+                if (!java.util.Objects.equals(contract.executionProjectId(), state.projectId())
+                        || !java.util.Objects.equals(contract.getPublished().getDefinitionId(), state.definitionId()))
+                    return ApiResponse.fail(PlatformCode.PERMISSION_DENIED, null);
+            } catch (com.hengshucredit.rule.server.openapi.OpenApiException denied) {
+                return ApiResponse.fail(PlatformCode.PERMISSION_DENIED, null);
+            }
         }
         if (state.resultJson() != null && !state.resultJson().isBlank() && isTerminalSuccess(state)) {
             if (params != null && !idempotencyService.sameRequest(state, params)) return ApiResponse.fail(PlatformCode.IDEMPOTENCY_CONFLICT, null);
@@ -322,8 +331,8 @@ public class RuleRuntimeController {
         }
         var publishedQuery = new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<RulePublished>()
                 .eq(RulePublished::getDefinitionId, state.definitionId()).eq(RulePublished::getStatus, 1);
-        if (executionAuth.isInstitutionAccess()) publishedQuery.inSql(RulePublished::getDefinitionId,
-                com.hengshucredit.rule.server.mapper.RulePublishedMapper.GLOBAL_DEFINITION);
+        if (executionAuth.isInstitutionAccess()) com.hengshucredit.rule.server.mapper.RulePublishedMapper
+                .restrictToExecutionProject(publishedQuery, state.projectId());
         if (state.currentRevisionId() != null) {
             publishedQuery.eq(RulePublished::getRevisionId, state.currentRevisionId());
         } else {
@@ -370,13 +379,18 @@ public class RuleRuntimeController {
         if (experimentStateService == null) return null;
         var found = experimentStateService.byTrace(trace);
         return found != null && ExecutionDispatch.sameCaller(auth, found.dispatchJson())
-                && (auth.isGlobalAccess() || java.util.Objects.equals(found.projectId(), auth.getProjectId()))
+                && ownsProject(auth, found.projectId())
                 ? found : null;
+    }
+
+    private boolean ownsProject(ProjectAuthContext auth, Long projectId) {
+        if (auth.isInstitutionAccess()) return projectService.isInstitutionProjectAvailable(auth, projectId);
+        return auth.isGlobalAccess() || java.util.Objects.equals(projectId, auth.getProjectId());
     }
 
     private boolean canReadState(ProjectAuthContext auth, RuleExecutionStateService.State state, boolean allowLegacyStatus) {
         if (state == null || !ExecutionDispatch.sameCaller(auth, state.dispatchJson())) return false;
-        if (auth.isGlobalAccess() || java.util.Objects.equals(state.projectId(), auth.getProjectId())) return true;
+        if (ownsProject(auth, state.projectId())) return true;
         return allowLegacyStatus && !auth.isInstitutionAccess() && (state.projectId() == null || state.projectId() == 0)
                 && definitionService.isDefinitionAvailableInProject(state.definitionId(), auth.getProjectId());
     }

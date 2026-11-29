@@ -72,6 +72,10 @@ public class DataObjectSourceResolver {
                     && (target.equals(path) || target.startsWith(path + ".") || path.startsWith(target + ".")))) continue;
             RuleDataObjectField field = findField(direct.getVarId(), snapshotFields);
             if (field == null) continue;
+            var caller = effective.getProjectAuthContext();
+            if (snapshotFields == null && caller != null && caller.isInstitutionAccess()
+                    && !caller.allowsDependency(field.getScope(), field.getProjectId()))
+                throw new IllegalArgumentException("数据对象字段超出本次执行范围");
             String key = field.getObjectId() + ":" + (field.getSourceConfig() == null ? "" : field.getSourceConfig());
             ObjectBinding binding = bindings.computeIfAbsent(key, ignored -> new ObjectBinding());
             if (binding.owner == null) {
@@ -170,6 +174,10 @@ public class DataObjectSourceResolver {
         String root = firstText(object.getScriptName(), object.getObjectCode());
         if (root == null || present(values, root) || !supportsSource(object.getSourceType()) || options.isOfflineReplay()
                 || options.isSkipApiSources() && "API".equalsIgnoreCase(object.getSourceType())) return;
+        var caller = options.getProjectAuthContext();
+        if (snapshotFields == null && caller != null && caller.isInstitutionAccess()
+                && !caller.allowsDependency(object.getScope(), object.getProjectId()))
+            throw new IllegalArgumentException("数据对象超出本次执行范围");
         Set<String> required = options.getRequiredScriptNames();
         if (required != null && required.stream().noneMatch(path -> path != null && (path.equals(root) || path.startsWith(root + ".") || path.startsWith(root + "[")))) return;
         if (options.getInvocationCache() == null) options.setInvocationCache(new VariableResolutionInvocationCache());
@@ -240,6 +248,9 @@ public class DataObjectSourceResolver {
             return externalApiConsumerService.resolve(projectId, apiId, owner.config, values, options, "DATA_OBJECT:" + owner.id());
         }
         Long datasourceId = longValue(firstNonNull(owner.config.get("dbDatasourceId"), owner.config.get("datasourceId")));
+        var caller = options.getProjectAuthContext();
+        if (caller != null && caller.isInstitutionAccess() && !"API".equalsIgnoreCase(owner.sourceType))
+            variableSourceResolver.authorizedDatabase(datasourceId, options);
         String sql = text(owner.config.get("sql"));
         List<Object> params = "DB".equalsIgnoreCase(owner.sourceType)
                 || "DATABASE".equalsIgnoreCase(owner.sourceType)

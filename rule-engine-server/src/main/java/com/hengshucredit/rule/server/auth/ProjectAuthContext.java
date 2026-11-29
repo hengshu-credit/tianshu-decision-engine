@@ -1,6 +1,8 @@
 package com.hengshucredit.rule.server.auth;
 
 import jakarta.servlet.http.HttpServletRequest;
+import java.util.Objects;
+import java.util.Set;
 
 public class ProjectAuthContext {
     public static final String REQUEST_ATTRIBUTE = ProjectAuthContext.class.getName();
@@ -17,20 +19,24 @@ public class ProjectAuthContext {
     private final boolean asyncAccessLogEnabled;
     private final boolean globalAccess;
     private final Long institutionId;
+    private final GlobalProjectGrant grant;
+    private final Long executionProjectId;
 
     private ProjectAuthContext(Long projectId, String projectCode, Long authId, String authCode,
                                String authType, Long tokenId, String tokenCode, String authPhase,
                                ProjectAccessPolicy accessPolicy, boolean asyncAccessLogEnabled,
                                boolean globalAccess) {
         this(projectId, projectCode, authId, authCode, authType, tokenId, tokenCode, authPhase,
-                accessPolicy, asyncAccessLogEnabled, globalAccess, null);
+                accessPolicy, asyncAccessLogEnabled, globalAccess, null, GlobalProjectGrant.GLOBAL_ONLY, null);
     }
 
     private ProjectAuthContext(Long projectId, String projectCode, Long authId, String authCode,
                                String authType, Long tokenId, String tokenCode, String authPhase,
                                ProjectAccessPolicy accessPolicy, boolean asyncAccessLogEnabled,
-                               boolean globalAccess, Long institutionId) {
+                               boolean globalAccess, Long institutionId, GlobalProjectGrant grant, Long executionProjectId) {
         this.institutionId = institutionId;
+        this.grant = Objects.requireNonNull(grant);
+        this.executionProjectId = executionProjectId;
         this.projectId = projectId;
         this.projectCode = projectCode;
         this.authId = authId;
@@ -96,15 +102,44 @@ public class ProjectAuthContext {
 
     public static ProjectAuthContext institution(Long institutionId, Long authId, String code, String type,
                                                   ProjectAccessPolicy policy, boolean logEnabled) {
+        return institution(institutionId, authId, code, type, policy, logEnabled, GlobalProjectGrant.GLOBAL_ONLY);
+    }
+
+    public static ProjectAuthContext institution(Long institutionId, Long authId, String code, String type,
+                                                  ProjectAccessPolicy policy, boolean logEnabled, GlobalProjectGrant grant) {
         if (institutionId == null || institutionId <= 0 || authId == null || authId <= 0)
             throw new IllegalArgumentException("机构身份无效");
         return new ProjectAuthContext(0L, null, authId, code, type, null, null, "DIRECT", policy,
-                logEnabled, false, institutionId);
+                logEnabled, false, institutionId, grant, null);
     }
 
     public ProjectAuthContext withToken(Long id, String code, String phase) {
         return new ProjectAuthContext(projectId, projectCode, authId, authCode, authType, id, code, phase,
-                accessPolicy, asyncAccessLogEnabled, globalAccess, institutionId);
+                accessPolicy, asyncAccessLogEnabled, globalAccess, institutionId, grant, executionProjectId);
+    }
+
+    public GlobalProjectGrant.Mode getProjectAccessMode() { return grant.mode(); }
+    public Set<Long> getAccessProjectIds() { return grant.projectIds(); }
+    public boolean canAccessResourceProject(Long ownerId) { return isInstitutionAccess() && grant.allows(ownerId); }
+
+    public ProjectAuthContext withExecutionProject(Long ownerId) {
+        if (!isInstitutionAccess()) return this;
+        long target = ownerId == null ? 0L : ownerId;
+        if (!canAccessResourceProject(target) || (executionProjectId != null && executionProjectId != target))
+            throw new IllegalArgumentException("全局项目凭据未获本次资源的执行权限");
+        return new ProjectAuthContext(projectId, projectCode, authId, authCode, authType, tokenId, tokenCode,
+                authPhase, accessPolicy, asyncAccessLogEnabled, false, institutionId, grant, target);
+    }
+
+    public Long getExecutionProjectId() { return isInstitutionAccess() ? executionProjectId : projectId; }
+
+    public boolean allowsDependencyProject(Long ownerId) {
+        return canAccessResourceProject(ownerId) && (ownerId == null || ownerId == 0 || ownerId.equals(executionProjectId));
+    }
+
+    public boolean allowsDependency(String scope, Long ownerId) {
+        boolean global = ownerId == null || ownerId == 0;
+        return (global ? "GLOBAL" : "PROJECT").equals(scope) && allowsDependencyProject(ownerId);
     }
 
     public Long getInstitutionId() { return institutionId; }

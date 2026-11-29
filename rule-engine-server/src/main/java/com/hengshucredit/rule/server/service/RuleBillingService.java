@@ -387,8 +387,8 @@ public class RuleBillingService extends ServiceImpl<RuleBillingConfigMapper, Rul
         if (definition == null) {
             return List.of();
         }
-        Long executionProjectId = authContext != null && authContext.getProjectId() != null
-                ? authContext.getProjectId()
+        Long executionProjectId = authContext != null && authContext.getExecutionProjectId() != null
+                ? authContext.getExecutionProjectId()
                 : definition.getProjectId();
         List<RuleBillingConfig> configs = findActiveEngineConfigs(definition, now, executionProjectId);
         if (configs.isEmpty()) {

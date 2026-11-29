@@ -125,9 +125,14 @@ public class DerivedVariableService {
                 DerivedVariableConfig.require(paths.containsKey(key), "衍生上游字段不在当前执行快照中: " + key);
             }
         }
+        var caller = options != null && options.getProjectAuthContext() != null
+                ? options.getProjectAuthContext() : VariableResolveOptions.currentProjectAuthContext();
         OperandValueResolver.FunctionInvoker invoker = (id, code, args) -> {
             RuleFunction function = functions == null ? functionService.getById(id) : functions.get(id);
             DerivedVariableConfig.require(function != null && Integer.valueOf(1).equals(function.getStatus()), "衍生引用函数不存在或未生效: " + id);
+            if (functions == null && caller != null && caller.isInstitutionAccess()
+                    && !caller.allowsDependency(function.getScope(), function.getProjectId()))
+                throw new IllegalArgumentException("衍生引用函数超出本次执行范围");
             return functionService.invokeSnapshot(function, args);
         };
         Map<JSONObject, Object> inputValues = new LinkedHashMap<>();
@@ -143,9 +148,8 @@ public class DerivedVariableService {
         String scopeType = config.getString("scope");
         List<Long> ruleIds = "SELECTED_RULES".equals(scopeType) ? DerivedVariableConfig.selectedRuleIds(config)
                 : rootRuleId == null ? List.of() : List.of(rootRuleId);
-        var caller = options != null && options.getProjectAuthContext() != null
-                ? options.getProjectAuthContext() : VariableResolveOptions.currentProjectAuthContext();
         Long credentialId = caller != null && caller.isInstitutionAccess() ? caller.getAuthId() : null;
+        if (credentialId != null) projectId = caller.getExecutionProjectId();
         HistoryScope scope = new HistoryScope(scopeType, projectId, ruleIds, (String) root.get("traceId"), credentialId);
         var window = HistoryWindow.resolve(config, root.isEmpty() ? LocalDateTime.now() : context.startedAt(), input);
         LocalDateTime before = window.before();

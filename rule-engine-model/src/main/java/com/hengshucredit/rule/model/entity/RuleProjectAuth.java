@@ -21,6 +21,7 @@ public class RuleProjectAuth {
     @TableField(updateStrategy = com.baomidou.mybatisplus.annotation.FieldStrategy.ALWAYS)
     private String sftpLoginHash;
     private Long managementProjectId;
+    private String projectAccessMode;
     @TableField(updateStrategy = com.baomidou.mybatisplus.annotation.FieldStrategy.ALWAYS)
     @lombok.ToString.Exclude
     private String sftpPasswordHash;

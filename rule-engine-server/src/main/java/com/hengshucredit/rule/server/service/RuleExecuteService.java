@@ -424,9 +424,18 @@ public class RuleExecuteService {
         RuleDefinition definition = definitionService.getById(published.getDefinitionId());
         if (authContext == null) authContext = VariableResolveOptions.currentProjectAuthContext();
         boolean institution = authContext != null && authContext.isInstitutionAccess();
-        if (institution && !globalDefinition(definition)) throw new IllegalArgumentException("规则不可用");
-        Long executionProjectId = institution ? Long.valueOf(0)
-                : projectId != null ? projectId : (definition == null ? null : definition.getProjectId());
+        Long requestedProject = projectId != null ? projectId : (definition == null ? null : definition.getProjectId());
+        Long executionProjectId;
+        if (institution) {
+            Long bound = authContext.getExecutionProjectId();
+            authContext = authContext.withExecutionProject(bound == null ? requestedProject : bound);
+            executionProjectId = authContext.getExecutionProjectId();
+            if (definition == null || !authContext.allowsDependency(definition.getScope(), definition.getProjectId())
+                    || !projectService.isInstitutionProjectAvailable(authContext, executionProjectId))
+                throw new IllegalArgumentException("规则不可用");
+        } else {
+            executionProjectId = requestedProject;
+        }
         ArtifactRuntimeSnapshotService.RuntimeSnapshot runtimeSnapshot = verifiedSnapshot != null ? verifiedSnapshot : published.getArtifactId() == null
                 ? null : artifactRuntimeSnapshotService.load(
                         published.getArtifactId(), published.getDefinitionId(), executionProjectId);
@@ -692,11 +701,6 @@ public class RuleExecuteService {
             current = current.getCause();
         }
         return false;
-    }
-
-    static boolean globalDefinition(RuleDefinition definition) {
-        return definition != null && "GLOBAL".equals(definition.getScope())
-                && (definition.getProjectId() == null || definition.getProjectId() == 0);
     }
 
     private RuleDefinition publishedDefinition(RulePublished published, Long executionProjectId) {

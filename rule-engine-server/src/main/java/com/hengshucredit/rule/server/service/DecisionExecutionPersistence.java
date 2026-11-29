@@ -310,7 +310,7 @@ public class DecisionExecutionPersistence implements AutoCloseable {
                 !event.logPending || event.log == null ? null : com.alibaba.fastjson.JSON.toJSONString(event.log),
                 event.definition == null ? null : com.alibaba.fastjson.JSON.toJSONString(event.definition),
                 event.success, event.costTimeMs, event.errorMessage,
-                auth == null ? null : auth.getProjectId(), auth == null ? null : auth.getProjectCode(),
+                auth == null ? null : auth.getExecutionProjectId(), auth == null ? null : auth.getProjectCode(),
                 auth == null ? null : auth.getAuthId(), auth == null ? null : auth.getAuthCode(),
                 auth == null ? null : auth.getAuthType(), auth == null ? null : auth.getTokenId(),
                 auth == null ? null : auth.getTokenCode(), auth == null ? null : auth.getAuthPhase(),

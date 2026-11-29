@@ -396,6 +396,22 @@ public class RuleBillingServiceTest {
     }
 
     @Test
+    public void institutionOrderBillingUsesActualExecutionProjectAndKeepsOriginalCredential() {
+        var service = serviceWithConfig();
+        var definition = definition();
+        var grant = new com.hengshucredit.rule.server.auth.GlobalProjectGrant(
+                com.hengshucredit.rule.server.auth.GlobalProjectGrant.Mode.SELECTED, java.util.Set.of(9L));
+        var auth = ProjectAuthContext.institution(87L, 11L, "I", ProjectAuthType.BASIC, null, true, grant)
+                .withToken(99L, "TOKEN", "VALID").withExecutionProject(9L);
+        service.recordEngineExecution(definition, true, 12L, null, auth);
+        var record = service.records.get(0);
+        assertEquals(Long.valueOf(9), service.configProjectId);
+        assertEquals(Long.valueOf(9), record.getProjectId());
+        assertEquals(Long.valueOf(11), record.getAuthId());
+        assertEquals(Long.valueOf(99), record.getTokenId());
+    }
+
+    @Test
     public void sharedRuleBillingUsesAuthenticatedCallingProject() {
         InMemoryBillingService service = serviceWithConfig();
         RuleDefinition globalDefinition = definition();

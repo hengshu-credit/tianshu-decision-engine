@@ -2,6 +2,7 @@ import { mount } from '@test-utils'
 import { nextTick } from 'vue'
 import * as projectApi from '@/api/project'
 import ProjectAuthDialog from '@/views/project/ProjectAuthDialog.vue'
+import { clearCurrentUser, setCurrentUser } from '@/security/permissionState'
 
 
 
@@ -54,6 +55,44 @@ async function mountDialog(permissionValues) {
 
 describe('ProjectAuthDialog', () => {
   afterEach(() => vi.clearAllMocks())
+
+  test('全局项目凭据的旧配置默认仅全局，指定项目要求真实 ID 且管理归属不参与授权', async () => {
+    const wrapper = await mountDialog()
+    await wrapper.setProps({ institution: true })
+    const form = wrapper.vm.emptyAuthForm()
+    expect(form).toMatchObject({ projectAccessMode: 'GLOBAL_ONLY', accessProjectIds: [] })
+    wrapper.vm.authForm = { ...form, institutionId: 9, managementProjectId: 7 }
+    expect(wrapper.vm.buildAuthPayload().accessProjectIds).toEqual([])
+    wrapper.vm.authForm.projectAccessMode = 'SELECTED'
+    expect(() => wrapper.vm.buildAuthPayload()).toThrow('项目')
+    wrapper.vm.authForm.accessProjectIds = [8, '9007199254740993']
+    expect(wrapper.vm.buildAuthPayload().accessProjectIds).toEqual([8, '9007199254740993'])
+    wrapper.vm.authForm.projectAccessMode = 'ALL'
+    expect(wrapper.vm.buildAuthPayload().accessProjectIds).toEqual([])
+    await wrapper.setProps({ institution: false })
+    expect(wrapper.vm.emptyAuthForm()).not.toHaveProperty('projectAccessMode')
+    wrapper.unmount()
+  })
+
+  test('仅拥有部分项目编辑权限的管理员不能操作其他项目或全部项目的既有凭据', async () => {
+    const wrapper = await mountDialog()
+    await wrapper.setProps({ institution: true })
+    setCurrentUser({ permissions: ['institution-auth:manage', 'project:edit'], projectAccessMode: 'SELECTED', projectIds: [2] })
+    try {
+      expect(wrapper.vm.mayManageAccess({ projectAccessMode: 'ALL' })).toBe(false)
+      expect(wrapper.vm.mayManageAccess({ projectAccessMode: 'SELECTED', accessProjectIds: [2, 3] })).toBe(false)
+      expect(wrapper.vm.mayManageAccess({ projectAccessMode: 'SELECTED', accessProjectIds: [2], managementProjectId: 3 })).toBe(true)
+      expect(wrapper.vm.mayManageAccess({ projectAccessMode: 'SELECTED', accessProjectIds: [] })).toBe(true)
+      expect(wrapper.vm.accessSummary({ projectAccessMode: 'SELECTED', accessProjectIds: [] })).toBe('仅全局（指定项目已清空）')
+      expect(wrapper.vm.mayManageAccess({ projectAccessMode: 'SELECTED' })).toBe(false)
+      expect(wrapper.vm.mayManageAccess({ projectAccessMode: 'INVALID', accessProjectIds: [] })).toBe(false)
+      expect(wrapper.vm.mayManageAccess({ projectAccessMode: '', accessProjectIds: [] })).toBe(false)
+      expect(wrapper.vm.mayManageAccess({ managementProjectId: 3 })).toBe(true)
+    } finally {
+      clearCurrentUser()
+      wrapper.unmount()
+    }
+  })
 
   test('打开时按项目加载脱敏鉴权配置', async () => {
     const wrapper = await mountDialog()

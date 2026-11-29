@@ -122,6 +122,14 @@ public class ResourceVersionService {
     public Object resolve(ResourceVersionCall call, Long projectId, Map<String, Object> values, VariableResolveOptions options) {
         JSONObject stored = stored(call, projectId, options);
         JSONObject payload = stored.getJSONObject("payload");
+        var caller = options == null ? null : options.getProjectAuthContext();
+        // 已发布快照可能直接命中冻结版本，不会再次经过在线版本的 snapshot()/checkScope()。
+        // 导入制品已重绑定本地执行域，原环境的资源项目 ID 不参与本地归属判断。
+        if (caller != null && caller.isInstitutionAccess()
+                && (options.getRuntimeSnapshot() == null || !options.getRuntimeSnapshot().isImported())
+                && !call.refType().startsWith("MODEL") && !"EXTERNAL_API".equals(call.refType())
+                && !caller.allowsDependency(payload.getString("scope"), payload.getLong("projectId")))
+            throw new IllegalArgumentException("指定资源版本超出本次执行范围");
         Map<String, Object> attribution = new LinkedHashMap<>();
         attribution.put("type", "RESOURCE_VERSION"); attribution.put("refType", call.refType()); attribution.put("refId", call.refId());
         attribution.put("versionSource", call.versionSource() == null ? "SNAPSHOT" : call.versionSource());
@@ -497,6 +505,9 @@ public class ResourceVersionService {
                 || !Objects.equals(version.getVersion(), metadata.getInteger("publishedVersion"))) {
             throw new IllegalArgumentException("模型版本只有配置快照、尚未发布，不能作为上游引用");
         }
+        // 制品装载时会把模型标为 PROJECT，历史版本的原始作用域应取自已校验的模型元数据。
+        var caller = VariableResolveOptions.currentProjectAuthContext();
+        if (caller != null && caller.isInstitutionAccess()) model.setScope(metadata.getString("scope"));
         return model;
     }
 
@@ -524,6 +535,9 @@ public class ResourceVersionService {
         };
     }
     private static void checkScope(String scope, Long ownerProject, Long projectId) {
+        var caller = VariableResolveOptions.currentProjectAuthContext();
+        if (caller != null && caller.isInstitutionAccess() && !caller.allowsDependency(scope, ownerProject))
+            throw new IllegalArgumentException("指定资源版本超出本次执行范围");
         if (projectId != null && !"GLOBAL".equals(scope) && !Objects.equals(projectId, ownerProject))
             throw new IllegalArgumentException("指定资源版本不属于当前项目可用范围");
     }

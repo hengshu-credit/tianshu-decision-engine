@@ -20,6 +20,7 @@ import com.hengshucredit.rule.server.auth.CredentialCipher;
 import com.hengshucredit.rule.server.auth.HmacRequestSigner;
 import com.hengshucredit.rule.server.auth.ProjectAuthReplayGuard;
 import com.hengshucredit.rule.server.auth.ProjectAuthContext;
+import com.hengshucredit.rule.server.auth.GlobalProjectGrant;
 import com.hengshucredit.rule.server.auth.ProjectAccessPolicy;
 import com.hengshucredit.rule.server.auth.ProjectAuthProperties;
 import com.hengshucredit.rule.server.auth.ProjectAuthType;
@@ -30,6 +31,8 @@ import com.hengshucredit.rule.server.mapper.RuleProjectAuthMapper;
 import com.hengshucredit.rule.server.mapper.RuleProjectAuthTokenMapper;
 import com.hengshucredit.rule.server.mapper.RuleProjectMapper;
 import com.hengshucredit.rule.server.mapper.RuleAuthInstitutionMapper;
+import com.hengshucredit.rule.server.mapper.RuleAuthProjectGrantMapper;
+import com.hengshucredit.rule.server.security.ConsoleProjectAccess;
 import com.hengshucredit.rule.server.sftp.EngineSftpCredentials;
 import com.hengshucredit.rule.server.openapi.OpenApiStatus;
 import com.hengshucredit.rule.server.openapi.OpenApiStatuses;
@@ -39,6 +42,7 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.context.event.EventListener;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
 
@@ -55,6 +59,7 @@ import java.util.Enumeration;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
@@ -74,6 +79,8 @@ public class ProjectAuthService {
     private RuleProjectAuthMapper authMapper;
 
     @Resource private RuleAuthInstitutionMapper institutions;
+    @Resource private RuleAuthProjectGrantMapper projectGrants;
+    @Resource private ConsoleProjectAccess consoleAccess;
     @Value("${engine.sftp.username:engine-storage}")
     private String storageLogin = "engine-storage";
 
@@ -257,17 +264,25 @@ public class ProjectAuthService {
     public ProjectAuthDTO createAuth(Long projectId, ProjectAuthSaveRequest request) {
         requireProject(projectId);
         if (request != null && (request.getInstitutionId() != null || StringUtils.hasText(request.getInstitutionName())))
-            throw new IllegalArgumentException("机构凭据请在机构鉴权入口创建");
+            throw new IllegalArgumentException("机构凭据请在项目管理的全局项目鉴权入口创建");
         return createCredential(projectId, null, request);
     }
 
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public List<ProjectAuthDTO> listInstitutionAuths() {
         var rows = authMapper.selectList(new LambdaQueryWrapper<RuleProjectAuth>()
                 .isNotNull(RuleProjectAuth::getInstitutionId).orderByDesc(RuleProjectAuth::getId));
         if (rows.isEmpty()) return List.of();
         var owners = institutions.selectByIds(rows.stream().map(RuleProjectAuth::getInstitutionId).distinct().toList())
                 .stream().collect(Collectors.toMap(RuleAuthInstitution::getId, RuleAuthInstitution::getInstitutionName));
-        return rows.stream().map(auth -> toAuthDto(auth, false, owners.get(auth.getInstitutionId()))).toList();
+        var selected = rows.stream().filter(auth -> "SELECTED".equals(auth.getProjectAccessMode()))
+                .map(RuleProjectAuth::getId).toList();
+        var projects = selected.isEmpty() ? Map.<Long, List<Long>>of()
+                : projectGrants.forCredentials(selected).stream().collect(Collectors.groupingBy(
+                        RuleAuthProjectGrantMapper.Grant::authId,
+                        Collectors.mapping(RuleAuthProjectGrantMapper.Grant::projectId, Collectors.toList())));
+        return rows.stream().map(auth -> toAuthDto(auth, false, owners.get(auth.getInstitutionId()),
+                projects.getOrDefault(auth.getId(), List.of()))).toList();
     }
 
     @Transactional
@@ -316,8 +331,10 @@ public class ProjectAuthService {
             throw new IllegalArgumentException("Authentication code already exists");
         }
         auth.setAuthType(authType);
+        GlobalProjectGrant grant = requestedGrant(auth, request);
         applyAuthRequest(auth, request, true);
         insertAuth(auth);
+        if (grant != null && !grant.projectIds().isEmpty()) projectGrants.add(auth.getId(), grant.projectIds());
         return toAuthDto(auth, false);
     }
 
@@ -337,11 +354,17 @@ public class ProjectAuthService {
                 && !auth.getAuthType().equals(normalizeAuthType(request.getAuthType()))) {
             throw new IllegalArgumentException("Authentication type cannot be changed");
         }
+        GlobalProjectGrant grant = requestedGrant(auth, request);
         applyAuthRequest(auth, request, false);
         updateAuth(auth);
+        if (grant != null) {
+            projectGrants.clear(authId);
+            if (!grant.projectIds().isEmpty()) projectGrants.add(authId, grant.projectIds());
+        }
         return toAuthDto(auth, false);
     }
 
+    @Transactional
     public ProjectAuthDTO setAuthStatus(Long projectId, Long authId, Integer status) {
         if (status == null || (status != 0 && status != 1)) {
             throw new IllegalArgumentException("Authentication status must be 0 or 1");
@@ -374,6 +397,7 @@ public class ProjectAuthService {
         return toAuthDto(auth, true);
     }
 
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public ProjectAuthDTO getFullAuth(Long projectId, Long authId) {
         return toAuthDto(requireAuth(projectId, authId), true);
     }
@@ -879,7 +903,11 @@ public class ProjectAuthService {
         if (auth == null || !Integer.valueOf(1).equals(auth.getStatus())
                 || !Objects.equals(auth.getInstitutionId(), dispatch.institutionId())) return null;
         var context = directContext(auth);
-        if (context == null || !Objects.equals(context.getProjectId(), projectId)) return null;
+        if (context == null) return null;
+        if (context.isInstitutionAccess()) {
+            if (!context.canAccessResourceProject(projectId) || !enabledResourceProject(projectId)) return null;
+            context = context.withExecutionProject(projectId);
+        } else if (!Objects.equals(context.getProjectId(), projectId)) return null;
         if (dispatch.tokenId() == null) return context;
         var token = findTokenById(dispatch.tokenId());
         if (token == null || !Integer.valueOf(1).equals(token.getStatus()) || !auth.getId().equals(token.getAuthId())
@@ -892,8 +920,11 @@ public class ProjectAuthService {
     private ProjectAuthContext directContext(RuleProjectAuth auth) {
         if (auth.getInstitutionId() != null) {
             if (auth.getProjectId() != null || !institutionActive(auth.getInstitutionId())) return null;
+            GlobalProjectGrant grant = authenticatedGrant(auth);
+            if (grant == null) return null;
             return ProjectAuthContext.institution(auth.getInstitutionId(), auth.getId(), auth.getAuthCode(), auth.getAuthType(),
-                    ProjectAccessPolicy.parse(auth.getAccessPolicyJson()), !Integer.valueOf(0).equals(auth.getAsyncAccessLogEnabled()));
+                    ProjectAccessPolicy.parse(auth.getAccessPolicyJson()), !Integer.valueOf(0).equals(auth.getAsyncAccessLogEnabled()),
+                    grant);
         }
         if (auth.getProjectId() == null) return null;
         RuleProject project = findProjectById(auth.getProjectId());
@@ -912,6 +943,58 @@ public class ProjectAuthService {
     protected boolean institutionActive(Long id) {
         RuleAuthInstitution institution = institutions.selectById(id);
         return institution != null && Integer.valueOf(1).equals(institution.getStatus());
+    }
+
+    private GlobalProjectGrant storedGrant(RuleProjectAuth auth) {
+        var mode = GlobalProjectGrant.parse(auth.getProjectAccessMode());
+        return new GlobalProjectGrant(mode, mode == GlobalProjectGrant.Mode.SELECTED
+                ? Set.copyOf(projectGrants.projects(auth.getId())) : Set.of());
+    }
+
+    private GlobalProjectGrant authenticatedGrant(RuleProjectAuth auth) {
+        var mode = GlobalProjectGrant.parse(auth.getProjectAccessMode());
+        if (mode != GlobalProjectGrant.Mode.SELECTED) return new GlobalProjectGrant(mode, Set.of());
+        var rows = projectGrants.atRevision(auth.getId(), auth.getSftpRevision());
+        if (rows.isEmpty()) return null;
+        var projects = rows.stream().map(RuleAuthProjectGrantMapper.Grant::projectId)
+                .filter(Objects::nonNull).collect(Collectors.toSet());
+        return new GlobalProjectGrant(mode, projects);
+    }
+
+    private boolean enabledResourceProject(Long projectId) {
+        if (projectId == null || projectId == 0) return true;
+        RuleProject project = findProjectById(projectId);
+        return project != null && Integer.valueOf(1).equals(project.getStatus());
+    }
+
+    public boolean mayExecuteInProject(RuleProjectAuth auth, Long ownerId) {
+        if (auth == null || auth.getInstitutionId() == null || auth.getProjectId() != null
+                || !Integer.valueOf(1).equals(auth.getStatus()) || !institutionActive(auth.getInstitutionId())) return false;
+        var grant = authenticatedGrant(auth);
+        return grant != null && grant.allows(ownerId) && enabledResourceProject(ownerId);
+    }
+
+    private void requireGrantManager(GlobalProjectGrant grant) {
+        if (grant.mode() == GlobalProjectGrant.Mode.ALL) consoleAccess.requireUnrestrictedPermissions("project:edit");
+        for (Long id : grant.projectIds()) {
+            consoleAccess.requireProject(id);
+            consoleAccess.requirePermission("project:edit", id);
+        }
+    }
+
+    private GlobalProjectGrant requestedGrant(RuleProjectAuth auth, ProjectAuthSaveRequest request) {
+        if (request.getProjectAccessMode() == null && request.getAccessProjectIds() == null) return null;
+        if (auth.getInstitutionId() == null || request.getProjectAccessMode() == null)
+            throw new IllegalArgumentException("访问范围仅可在全局项目鉴权中设置，并须指定模式");
+        var grant = GlobalProjectGrant.requested(request.getProjectAccessMode(), request.getAccessProjectIds());
+        requireGrantManager(grant);
+        if (!grant.projectIds().isEmpty()) {
+            var projects = projectMapper.selectByIds(grant.projectIds());
+            if (projects.size() != grant.projectIds().size() || projects.stream().anyMatch(p -> !Integer.valueOf(1).equals(p.getStatus())))
+                throw new IllegalArgumentException("指定项目不存在或未启用");
+        }
+        auth.setProjectAccessMode(grant.mode().name());
+        return grant;
     }
 
     private boolean matchesSecret(RuleProjectAuth auth, String presented) {
@@ -1212,15 +1295,21 @@ public class ProjectAuthService {
 
     private ProjectAuthDTO toAuthDto(RuleProjectAuth auth, boolean full) {
         RuleAuthInstitution owner = auth.getInstitutionId() == null ? null : institutions.selectById(auth.getInstitutionId());
-        return toAuthDto(auth, full, owner == null ? null : owner.getInstitutionName());
+        var ids = auth.getInstitutionId() != null && "SELECTED".equals(auth.getProjectAccessMode())
+                ? projectGrants.projects(auth.getId()) : List.<Long>of();
+        return toAuthDto(auth, full, owner == null ? null : owner.getInstitutionName(), ids);
     }
 
-    private ProjectAuthDTO toAuthDto(RuleProjectAuth auth, boolean full, String institutionName) {
+    private ProjectAuthDTO toAuthDto(RuleProjectAuth auth, boolean full, String institutionName, List<Long> projects) {
         ProjectAuthDTO dto = new ProjectAuthDTO();
         dto.setId(auth.getId());
         dto.setProjectId(auth.getProjectId());
         dto.setInstitutionId(auth.getInstitutionId());
         dto.setInstitutionName(institutionName);
+        if (auth.getInstitutionId() != null) {
+            dto.setProjectAccessMode(GlobalProjectGrant.parse(auth.getProjectAccessMode()).name());
+            dto.setAccessProjectIds(projects);
+        }
         dto.setSftpEnabled(Boolean.TRUE.equals(auth.getSftpEnabled()));
         dto.setManagementProjectId(auth.getManagementProjectId());
         dto.setAuthCode(auth.getAuthCode());
@@ -1285,6 +1374,7 @@ public class ProjectAuthService {
                 || ((projectId == null) != (auth.getInstitutionId() != null))) {
             throw new IllegalArgumentException("Authentication configuration not found for project");
         }
+        if (auth.getInstitutionId() != null) requireGrantManager(storedGrant(auth));
         return auth;
     }
 

@@ -53,17 +53,39 @@ public class RuleExperimentServiceTest {
     }
 
     @Test
-    public void institutionMayRunZeroOrNullOwnerExperimentsButCannotRunProjectExperiments() {
+    public void institutionMayRunZeroOrNullOwnerExperimentsButCannotRunProjectExperiments() throws Exception {
+        setField(service, "projectService", new RuleProjectService());
         var institution = com.hengshucredit.rule.server.auth.ProjectAuthContext.institution(3L, 7L, "AUTH", "API_KEY", null, false);
         var project = com.hengshucredit.rule.server.auth.ProjectAuthContext.direct(42L, "P", 8L, "P_AUTH", "API_KEY");
         var experiment = new RuleExperiment();
-        assertTrue(RuleExperimentService.availableToCaller(experiment, institution));
+        assertTrue(service.availableToCaller(experiment, institution));
         experiment.setProjectId(0L);
-        assertTrue(RuleExperimentService.availableToCaller(experiment, institution));
-        org.junit.Assert.assertFalse(RuleExperimentService.availableToCaller(experiment, project));
+        assertTrue(service.availableToCaller(experiment, institution));
+        org.junit.Assert.assertFalse(service.availableToCaller(experiment, project));
         experiment.setProjectId(42L);
-        org.junit.Assert.assertFalse(RuleExperimentService.availableToCaller(experiment, institution));
-        assertTrue(RuleExperimentService.availableToCaller(experiment, project));
+        org.junit.Assert.assertFalse(service.availableToCaller(experiment, institution));
+        assertTrue(service.availableToCaller(experiment, project));
+    }
+
+    @Test
+    public void institutionProjectExperimentsCheckLiveOwnerAndPreserveTheBoundRecoveryProject() throws Exception {
+        var experiment = experiment("RATIO", "RATIO");
+        experiment.setProjectId(9L);
+        var owner = new com.hengshucredit.rule.model.entity.RuleProject();
+        owner.setId(9L);
+        owner.setStatus(1);
+        setField(service, "projectService", new RuleProjectService() {
+            @Override public com.hengshucredit.rule.model.entity.RuleProject getById(java.io.Serializable id) {
+                return owner.getId().equals(id) ? owner : null;
+            }
+        });
+        var grant = new com.hengshucredit.rule.server.auth.GlobalProjectGrant(
+                com.hengshucredit.rule.server.auth.GlobalProjectGrant.Mode.ALL, java.util.Set.of());
+        var caller = com.hengshucredit.rule.server.auth.ProjectAuthContext.institution(3L, 7L, "A", "BASIC", null, true, grant);
+        assertTrue(service.availableToCaller(experiment, caller));
+        org.junit.Assert.assertFalse(service.availableToCaller(experiment, caller.withExecutionProject(8L)));
+        owner.setStatus(0);
+        org.junit.Assert.assertFalse(service.availableToCaller(experiment, caller));
     }
 
     @Test

@@ -1,7 +1,7 @@
 <template>
   <div class="uiue-list-page management-list-page">
     <div class="uiue-search-container uiue-filter-toolbar">
-      <el-form :inline="true" size="small" @keyup.enter="handleQuery">
+      <el-form v-if="canViewProjects" :inline="true" size="small" @keyup.enter="handleQuery">
         <el-form-item label="项目编码">
           <project-filter-select
             v-model:value="qp.projectCode"
@@ -51,13 +51,15 @@
       <div class="uiue-btn-bar">
         <div class="btn-right">
           <table-column-settings
+            v-if="canViewProjects"
             v-model="projectColumnOrder"
             :columns="projectColumns"
             storage-key="tianshu:table-columns:project-list"
           />
-          <governance-workspace-toolbar resource-type="PROJECT" />
+          <governance-workspace-toolbar v-if="canViewProjects" resource-type="PROJECT" />
+          <institution-auth-action />
           <el-button
-            v-if="canCreateProject"
+            v-if="canViewProjects && canCreateProject"
             v-permission="'project:edit'"
             type="primary"
             size="small"
@@ -68,7 +70,7 @@
         </div>
       </div>
     </div>
-    <el-table class="management-table" show-overflow-tooltip
+    <el-table v-if="canViewProjects" class="management-table" show-overflow-tooltip
       :data="tableData"
       border
       size="small"
@@ -131,6 +133,7 @@
       </el-table-column>
     </el-table>
     <el-pagination
+      v-if="canViewProjects"
       style="margin-top: 16px; text-align: right"
       :current-page="qp.pageNum"
       :page-size="qp.pageSize"
@@ -208,7 +211,7 @@
 import { reservedCodeRule, reservedCodeError } from '@/utils/reservedContentCode'
 import configurationDialogsMixin from '@/mixins/configurationDialogsMixin'
 import { DEFAULT_BRAND, loadSystemBrand } from '@/system/systemBrand'
-import { getCurrentUser } from '@/security/permissionState'
+import { getCurrentUser, hasPermission } from '@/security/permissionState'
 import { PLATFORM_SUCCESS_CODE } from '@/utils/platformResponse'
 
 import GovernancePublishAction from '@/components/GovernancePublishAction.vue'
@@ -237,6 +240,7 @@ import ProjectFilterSelect from '@/components/ProjectFilterSelect.vue'
 import TableColumnSettings from '@/components/common/TableColumnSettings.vue'
 import { operationColumnWidth as getOperationColumnWidth } from '@/utils/operationColumnWidth'
 import ProjectAuthDialog from './ProjectAuthDialog.vue'
+import InstitutionAuthAction from '@/components/InstitutionAuthAction.vue'
 export default {
   mixins: [governanceWorkspaceMixin, configurationDialogsMixin([{ visible: 'dialogVisible', draft: vm => vm.form, busy: vm => vm.submitting }])],
   data() {
@@ -297,6 +301,7 @@ export default {
     }
   },
   computed: {
+    canViewProjects() { return hasPermission('project:view') },
     canCreateProject() {
       const user = getCurrentUser()
       return !user || (user.projectAccessMode !== 'SELECTED' && user.defaultPermissions.includes('project:edit'))
@@ -309,10 +314,10 @@ export default {
   },
   name: 'ProjectList',
   components: { GovernancePublishAction, GovernanceWorkspaceToolbar,
-    GovernanceResourceStatus, ProjectFilterSelect, ProjectAuthDialog, TableColumnSettings },
+    GovernanceResourceStatus, ProjectFilterSelect, ProjectAuthDialog, TableColumnSettings, InstitutionAuthAction },
   created() {
     this.restoreCachedState()
-    this.loadData()
+    if (this.canViewProjects) this.loadData()
   },
   methods: {
     operationColumnWidth(labels) {

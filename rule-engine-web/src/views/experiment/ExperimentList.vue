@@ -50,7 +50,6 @@
         <div class="btn-right">
           <table-column-settings v-model="tableColumnOrders.experimentColumns" :columns="experimentColumns" storage-key="tianshu:table-columns:experiment-list" />
           <governance-workspace-toolbar resource-type="EXPERIMENT" />
-          <institution-auth-action />
           <el-button
             v-permission="'experiment:edit'"
             size="small"
@@ -466,7 +465,6 @@ import ResourceVersionSelect from '@/components/common/ResourceVersionSelect.vue
 import { formatExperimentJson } from '@/utils/experimentResponse'
 import GovernancePublishAction from '@/components/GovernancePublishAction.vue'
 import GovernanceWorkspaceToolbar from '@/components/GovernanceWorkspaceToolbar.vue'
-import InstitutionAuthAction from '@/components/InstitutionAuthAction.vue'
 import GovernanceResourceStatus from '@/components/GovernanceResourceStatus.vue'
 import { completeResourceChange } from '@/utils/governanceWorkspace'
 import { markRaw } from 'vue'
@@ -549,7 +547,7 @@ export default {
     }
   },
   name: 'ExperimentList',
-  components: { GuidanceGroup, ResourceVersionSelect, GovernancePublishAction, GovernanceWorkspaceToolbar, InstitutionAuthAction,
+  components: { GuidanceGroup, ResourceVersionSelect, GovernancePublishAction, GovernanceWorkspaceToolbar,
     GovernanceResourceStatus,
     TableColumnSettings,
     MonacoEditor,

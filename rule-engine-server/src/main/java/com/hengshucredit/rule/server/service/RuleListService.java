@@ -284,6 +284,7 @@ public class RuleListService extends ServiceImpl<RuleListLibraryMapper, RuleList
         if (library == null || library.getStatus() == null || library.getStatus() != 1) {
             return false;
         }
+        requireMatchScope(library, VariableResolveOptions.currentProjectAuthContext());
         String normalizedMatchMode = normalizeMatchMode(matchMode);
         LambdaQueryWrapper<RuleListRecord> wrapper = new LambdaQueryWrapper<>();
         wrapper.eq(RuleListRecord::getListId, listId)
@@ -328,9 +329,13 @@ public class RuleListService extends ServiceImpl<RuleListLibraryMapper, RuleList
         }
 
         List<RuleListLibrary> libraries = listByIds(ids);
+        var caller = VariableResolveOptions.currentProjectAuthContext();
         Set<Long> activeIds = new HashSet<>();
         for (RuleListLibrary library : libraries) {
-            if (library != null && Integer.valueOf(1).equals(library.getStatus())) activeIds.add(library.getId());
+            if (library != null && Integer.valueOf(1).equals(library.getStatus())) {
+                requireMatchScope(library, caller);
+                activeIds.add(library.getId());
+            }
         }
         if (activeIds.isEmpty()) return result;
 
@@ -384,6 +389,11 @@ public class RuleListService extends ServiceImpl<RuleListLibraryMapper, RuleList
 
     private String cellKey(Long listId, Object value) {
         return String.valueOf(listId) + '\u0000' + String.valueOf(value);
+    }
+
+    private static void requireMatchScope(RuleListLibrary library, com.hengshucredit.rule.server.auth.ProjectAuthContext caller) {
+        if (caller != null && caller.isInstitutionAccess() && !caller.allowsDependency(library.getScope(), library.getProjectId()))
+            throw new IllegalArgumentException("名单库超出本次执行范围");
     }
 
     public Workbook createTemplateWorkbook() {

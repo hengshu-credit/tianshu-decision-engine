@@ -160,7 +160,7 @@ public class ConsoleDataPermissionHandler implements MultiDataPermissionHandler 
                     + projectPermission(scope, a + ".project_id", "project:view")
                     + mutationPermission(scope, a + ".project_id", "project", false) + ") OR ("
                     + a + ".institution_id IS NOT NULL AND " + institutionPermission(scope) + "))";
-            case "rule_auth_institution" -> institutionPermission(scope);
+            case "rule_auth_institution", "rule_auth_project_grant" -> institutionPermission(scope);
             case "rule_project_auth_token", "rule_auth_access_log" -> projectPermission(scope, a + ".project_id", "project:view") + mutationPermission(scope, a + ".project_id", "project", false);
             case "rule_definition_input_field", "rule_definition_output_field", "rule_definition_content", "rule_definition_version",
                  "rule_revision", "rule_api_doc_scenario", "rule_regression_evidence_latest", "rule_published", "rule_lifecycle_event", "rule_designer_save_operation",

@@ -31,6 +31,9 @@ public class OpenApiContractService {
     private RuleProjectService projectService;
 
     @Resource
+    private com.hengshucredit.rule.server.service.ProjectAuthService projectAuthService;
+
+    @Resource
     private RulePublishedMapper publishedMapper;
 
     @Resource
@@ -57,11 +60,21 @@ public class OpenApiContractService {
         if (!institution && (project == null || !Integer.valueOf(1).equals(project.getStatus()))) {
             throw new OpenApiException(OpenApiStatuses.accountDisabled());
         }
-        PublishedOpenApiContract projection = institution ? publishedMapper.selectGlobalOpenApiContract(ruleCode)
+        PublishedOpenApiContract projection = institution ? publishedMapper.selectInstitutionPublication(ruleCode)
                 : publishedMapper.selectOpenApiContract(
                 project.getId(), ruleCode);
         if (projection == null || !hasText(projection.getOpenApiConfigJson())) {
             throw new OpenApiException(OpenApiStatuses.requestProductUnauthorized());
+        }
+        if (institution) {
+            Long owner = projection.getProjectId();
+            if (!projectAuthService.mayExecuteInProject(auth, owner))
+                throw new OpenApiException(OpenApiStatuses.requestProductUnauthorized());
+            if (owner != null && owner > 0) {
+                project = projectService.getById(owner);
+                if (project == null || !Integer.valueOf(1).equals(project.getStatus()))
+                    throw new OpenApiException(OpenApiStatuses.requestProductUnauthorized());
+            }
         }
         OpenApiContract contract = OpenApiContractCodec.parse(projection.getOpenApiConfigJson());
         if (!contract.isEnabled()) {

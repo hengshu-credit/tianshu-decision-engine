@@ -10,9 +10,10 @@ record HistoryScope(String type, Long projectId, List<Long> ruleIds, String excl
     }
     HistoryScope(String type, Long projectId, List<Long> ruleIds) { this(type, projectId, ruleIds, null); }
     HistoryScope {
-        if (!"GLOBAL".equals(type)) {
-            if (credentialId != null) projectId = 0L;
-            DerivedVariableConfig.require(credentialId != null || projectId != null && projectId > 0, "当前项目范围需要明确执行项目");
+        if (credentialId != null) {
+            if (projectId == null) projectId = 0L;
+        } else if (!"GLOBAL".equals(type)) {
+            DerivedVariableConfig.require(projectId != null && projectId > 0, "当前项目范围需要明确执行项目");
         } else {
             projectId = null;
         }

@@ -139,13 +139,12 @@ public class RuleSyncController {
         }
         var query = new LambdaQueryWrapper<RulePublished>().eq(RulePublished::getRuleCode, ruleCode)
                 .eq(RulePublished::getStatus, 1);
-        RulePublished published = publishedMapper.selectOne(institution
-                ? query.inSql(RulePublished::getDefinitionId, RulePublishedMapper.GLOBAL_DEFINITION)
-                : appendProjectScope(query, scope));
-        if (published == null) {
+        RulePublished published = institution ? publishedMapper.selectInstitutionPublication(ruleCode)
+                : publishedMapper.selectOne(appendProjectScope(query, scope));
+        if (published == null || institution && !auth.canAccessResourceProject(published.getProjectId())) {
             return ApiResponse.fail(PlatformCode.RULE_NOT_FOUND, "Rule not found");
         }
-        Long executionProjectId = institution ? Long.valueOf(0) : scope.global ? resolveDefinitionProjectId(published) : scope.projectId;
+        Long executionProjectId = institution ? published.getProjectId() : scope.global ? resolveDefinitionProjectId(published) : scope.projectId;
         if (executionProjectId == null || (!institution && !scope.global && executionProjectId <= 0)) {
             return ApiResponse.fail(com.hengshucredit.rule.model.PlatformCode.RESOURCE_NOT_FOUND, "Rule project not found");
         }
@@ -155,15 +154,16 @@ public class RuleSyncController {
         Map<String, Object> params = input.getParams();
         String clientAppName = input.getClientAppName();
         boolean traceEnabled = input.getTraceEnabled() == null || input.getTraceEnabled();
+        var caller = institution ? auth.withExecutionProject(executionProjectId) : auth;
         String mode;
         try { mode = OpenApiContract.IdempotencyConfig.requireRecoveryMode(request.getParameter("externalRecoveryMode")); }
         catch (IllegalArgumentException invalid) { return ApiResponse.fail(invalid); }
         RuleIdempotencyService.Decision idempotency = idempotencyService == null ? null
                 : idempotencyService.submit(published, executionProjectId, params,
-                        ExecutionDispatch.of(auth, clientAppName, traceEnabled, mode), executionQueue != null);
+                        ExecutionDispatch.of(caller, clientAppName, traceEnabled, mode), executionQueue != null);
         if (idempotency == null) {
             return ApiResponse.ok(executeService.executePublished(published, params, executionProjectId, clientAppName,
-                    ProjectAuthContext.from(request), traceEnabled, traceEnabled));
+                    caller, traceEnabled, traceEnabled));
         }
         if (idempotency.getStatus() == RuleIdempotencyService.Status.COMPLETED) return ApiResponse.ok(idempotency.getResult());
         if (idempotency.getStatus() == RuleIdempotencyService.Status.CONFLICT) {
@@ -181,10 +181,10 @@ public class RuleSyncController {
         String acceptedTrace = idempotency.getRootTraceId();
         try {
             if (executionQueue != null) {
-                admitted = executionQueue.enter(auth);
+                admitted = executionQueue.enter(caller);
                 if (!admitted) return acceptedTrace == null ? ApiResponse.fail(PlatformCode.CAPACITY_EXCEEDED,null)
                         : executionQueue.defer(false, acceptedTrace);
-                permit = executionQueue.permit(auth);
+                permit = executionQueue.permit(caller);
             }
             if (idempotency.getStatus() == RuleIdempotencyService.Status.QUEUED) {
                 idempotency = idempotencyService.resumeAccepted(idempotency.state(),published,params);
@@ -194,7 +194,7 @@ public class RuleSyncController {
             idempotency.setExternalRecoveryMode(dispatch == null ? mode : dispatch.externalRecoveryMode());
             RuleResult result = idempotencyService.withDecision(idempotency, () -> executeService.executePublished(
                     published, params, executionProjectId, clientAppName,
-                    ProjectAuthContext.from(request), traceEnabled, traceEnabled));
+                    caller, traceEnabled, traceEnabled));
             idempotencyService.complete(idempotency, result, null);
             return ApiResponse.ok(result);
         } catch (ProjectExecutionGuard.Rejected busy) {
@@ -205,7 +205,7 @@ public class RuleSyncController {
             throw error;
         } finally {
             if (permit != null) permit.close();
-            if (admitted) executionQueue.leave(auth);
+            if (admitted) executionQueue.leave(caller);
         }
     }
 

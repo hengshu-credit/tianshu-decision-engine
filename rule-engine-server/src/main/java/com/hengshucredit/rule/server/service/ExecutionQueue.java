@@ -69,27 +69,29 @@ public class ExecutionQueue {
     public boolean enter(ProjectAuthContext auth) {
         if (admission == null
                 || auth == null
-                || admission.forProject(auth.getProjectId()) == admission) return enter();
+                || admission.forProject(auth.getExecutionProjectId()) == admission) return enter();
         int remaining = RequestDeadlineContext.remainingMillis();
         return remaining > 0
                 && admission
-                        .forProject(auth.getProjectId())
+                        .forProject(auth.getExecutionProjectId())
                         .enter(RequestDeadlineContext.currentNanoTime(), remaining);
     }
 
     public void leave(ProjectAuthContext auth) {
         if (admission == null
                 || auth == null
-                || admission.forProject(auth.getProjectId()) == admission) leave();
-        else admission.forProject(auth.getProjectId()).leave();
+                || admission.forProject(auth.getExecutionProjectId()) == admission) leave();
+        else admission.forProject(auth.getExecutionProjectId()).leave();
     }
 
     /** 超级身份代为续跑机构订单时，文件目录和执行权限继续使用接单凭据。 */
     public ProjectAuthContext resumeIdentity(ProjectAuthContext caller, Long projectId, String dispatchJson) {
+        if (caller.isInstitutionAccess()) return caller.withExecutionProject(projectId);
         if (!caller.isGlobalAccess() || dispatchJson == null) return caller;
         var saved = JSON.parseObject(dispatchJson, ExecutionDispatch.class);
         if (saved.institutionId() == null) return caller;
-        return authService.queuedContext(projectId, saved);
+        var original = authService.queuedContext(projectId, saved);
+        return original == null ? null : original.withExecutionProject(projectId);
     }
 
     public ProjectExecutionGuard.Permit permit(ProjectAuthContext auth) {
@@ -179,6 +181,7 @@ public class ExecutionQueue {
             failBeforeStart(table, work, "原项目或执行凭据已停用，请核对后恢复");
             return;
         }
+        if (auth.isInstitutionAccess()) auth = auth.withExecutionProject(work.project());
         try (var permit = permit(auth);
              var deadline = RequestDeadlineContext.limit(auth.getAccessPolicy().getRequestTimeoutMs())) {
             if (experiment) recoverExperiment(work, auth);
@@ -220,11 +223,11 @@ public class ExecutionQueue {
             failBeforeStart("rule_execution_state", work, "原外数回执缺失或状态不明，需核实后恢复");
             return;
         }
-        var published = publishedRules.selectOne(new LambdaQueryWrapper<RulePublished>()
+        var query = new LambdaQueryWrapper<RulePublished>()
                 .eq(RulePublished::getDefinitionId,state.definitionId()).eq(state.currentRevisionId()!=null,RulePublished::getRevisionId,state.currentRevisionId())
-                .eq(RulePublished::getStatus,1)
-                .inSql(auth.isInstitutionAccess(), RulePublished::getDefinitionId, RulePublishedMapper.GLOBAL_DEFINITION)
-                .last("LIMIT 1"));
+                .eq(RulePublished::getStatus,1).last("LIMIT 1");
+        if (auth.isInstitutionAccess()) RulePublishedMapper.restrictToExecutionProject(query, state.projectId());
+        var published = publishedRules.selectOne(query);
         if (published == null || !java.util.Objects.equals(published.getArtifactDigest(), state.artifactDigest())) {
             failBeforeStart("rule_execution_state",work,"接单时的已发布修订当前不可用");
             return;

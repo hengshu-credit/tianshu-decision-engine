@@ -51,7 +51,7 @@ public class RuleExecutionPersistenceOutboxService {
         accept(new DurableExecutionPersistenceJournal.Entry(UUID.randomUUID().toString(),
                 log == null ? null : JSON.toJSONString(log),
                 definition == null ? null : JSON.toJSONString(definition), success, costTimeMs, errorMessage,
-                authContext == null ? null : authContext.getProjectId(),
+                authContext == null ? null : authContext.getExecutionProjectId(),
                 authContext == null ? null : authContext.getProjectCode(),
                 authContext == null ? null : authContext.getAuthId(),
                 authContext == null ? null : authContext.getAuthCode(),

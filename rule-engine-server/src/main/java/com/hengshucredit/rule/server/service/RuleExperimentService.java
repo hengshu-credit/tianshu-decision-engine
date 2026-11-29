@@ -567,10 +567,12 @@ public class RuleExperimentService extends ServiceImpl<RuleExperimentMapper, Rul
     }
 
     /** 项目运行入口使用项目鉴权上下文限定实验范围，不能复用控制台管理执行入口。 */
-    public static boolean availableToCaller(RuleExperiment experiment, ProjectAuthContext auth) {
+    public boolean availableToCaller(RuleExperiment experiment, ProjectAuthContext auth) {
         if (experiment == null || auth == null) return false;
         if (auth.isGlobalAccess()) return true;
-        if (auth.isInstitutionAccess()) return experiment.getProjectId() == null || experiment.getProjectId() == 0;
+        if (auth.isInstitutionAccess()) return projectService.isInstitutionProjectAvailable(auth, experiment.getProjectId())
+                && (auth.getExecutionProjectId() == null || java.util.Objects.equals(auth.getExecutionProjectId(),
+                        experiment.getProjectId() == null ? Long.valueOf(0) : experiment.getProjectId()));
         return auth.getProjectId() != null && auth.getProjectId().equals(experiment.getProjectId());
     }
 
@@ -581,7 +583,8 @@ public class RuleExperimentService extends ServiceImpl<RuleExperimentMapper, Rul
             throw new IllegalArgumentException("分流实验不存在、未启用或无调用权限");
         try (var scope = RuntimeContextBridge.installContext(RuntimeContextBridge.captureContext(), null)) {
             var options = VariableResolveOptions.defaults();
-            options.setProjectAuthContext(auth);
+            options.setProjectAuthContext(auth.isInstitutionAccess()
+                    ? auth.withExecutionProject(experiment.getProjectId() == null ? 0L : experiment.getProjectId()) : auth);
             options.installCallIdentity(RuntimeContextBridge.currentContext());
             return execute(experiment, code, request, traceId, true);
         }

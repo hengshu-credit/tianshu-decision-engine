@@ -68,6 +68,10 @@ public class ExternalApiConsumerService {
             if (datasource == null || !Integer.valueOf(1).equals(datasource.getStatus()) || !"GLOBAL".equals(datasource.getScope())
                     && !java.util.Objects.equals(projectId, datasource.getProjectId())) throw new IllegalArgumentException("外数 API 不属于当前项目可用范围");
         }
+        var caller = options.getProjectAuthContext();
+        if (caller != null && caller.isInstitutionAccess() && (datasource == null
+                || !caller.allowsDependency(datasource.getScope(), datasource.getProjectId())))
+            throw new IllegalArgumentException("外数 API 超出本次执行范围");
         Map<String, String> paths = frozen == null ? options.getDerivedReferencePaths() : frozen.paths();
         if (paths == null) paths = variableService.buildRefScriptNameMap(projectId);
         ExternalApiRequestPlan.validateBinding(binding);

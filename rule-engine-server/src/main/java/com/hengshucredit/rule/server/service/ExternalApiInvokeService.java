@@ -445,7 +445,7 @@ public class ExternalApiInvokeService {
         }
         var caller = VariableResolveOptions.currentProjectAuthContext();
         if (caller != null && caller.isInstitutionAccess()
-                && (!"GLOBAL".equals(datasource.getScope()) || datasource.getProjectId() != null && datasource.getProjectId() != 0))
+                && !caller.allowsDependency(datasource.getScope(), datasource.getProjectId()))
             throw new IllegalArgumentException("外数接口不可用");
         int retryCount = configuredRetryLimit(apiConfig);
         int retryIntervalMs = apiConfig.getRetryIntervalMs() == null ? 0 : Math.max(apiConfig.getRetryIntervalMs(), 0);
@@ -460,7 +460,8 @@ public class ExternalApiInvokeService {
                 ? buildResponseCacheKey(apiConfig.getId(), apiConfig.getCacheKeyConfig(), invokeParams) : null;
         String cacheIdentity = plan.responseCacheIdentity();
         if (caller != null && caller.isInstitutionAccess())
-            cacheIdentity = "INSTITUTION:" + caller.getInstitutionId() + ":" + caller.getAuthId() + ":" + cacheIdentity;
+            cacheIdentity = "INSTITUTION:" + caller.getInstitutionId() + ":" + caller.getAuthId()
+                    + ":PROJECT:" + caller.getExecutionProjectId() + ":" + cacheIdentity;
         String responseCacheKey = configuredKey == null ? null : apiConfig.getId() + ":" + sha256(cacheIdentity + ":" + configuredKey);
         ExternalApiResponseCache.Lookup cachedResponse = responseCacheKey == null
                 ? null : externalApiResponseCache.get(apiConfig, responseCacheKey);
@@ -1849,7 +1850,10 @@ public class ExternalApiInvokeService {
                 .eq(RulePublished::getRuleCode, ruleCode)
                 .eq(RulePublished::getStatus, 1);
         String projectCode = resolveProjectCode(datasource.getProjectId());
-        if (projectCode != null && !projectCode.trim().isEmpty()) {
+        var caller = VariableResolveOptions.currentProjectAuthContext();
+        if (caller != null && caller.isInstitutionAccess()) {
+            RulePublishedMapper.restrictToExecutionProject(wrapper, caller.getExecutionProjectId());
+        } else if (projectCode != null && !projectCode.trim().isEmpty()) {
             wrapper.and(w -> w.eq(RulePublished::getProjectCode, projectCode)
                     .or()
                     .exists(buildLinkedGlobalRuleExistsSql(datasource.getProjectId())));

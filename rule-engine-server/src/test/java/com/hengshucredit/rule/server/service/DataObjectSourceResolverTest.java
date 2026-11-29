@@ -14,6 +14,43 @@ import java.util.Map;
 import static org.junit.Assert.assertEquals;
 
 public class DataObjectSourceResolverTest {
+    @Test public void institutionDatabaseObjectChecksTheDatasourceAgainstTheBoundProjectBeforeQuerying() {
+        var resolver = new DataObjectSourceResolver();
+        var variables = new VariableSourceResolver();
+        var datasource = new com.hengshucredit.rule.model.entity.RuleDbDatasource();
+        datasource.setScope("PROJECT");
+        datasource.setProjectId(8L);
+        ReflectionTestUtils.setField(variables, "dbDatasourceService", new RuleDbDatasourceService() {
+            @Override public com.hengshucredit.rule.model.entity.RuleDbDatasource getById(java.io.Serializable id) {
+                return datasource;
+            }
+        });
+        ReflectionTestUtils.setField(resolver, "variableSourceResolver", variables);
+        var calls = new java.util.concurrent.atomic.AtomicInteger();
+        ReflectionTestUtils.setField(resolver, "dbConnectPools", new DBConnectPools() {
+            @Override public List<Map<String, Object>> query(Long id, String sql, List<Object> params, int maxRows, int timeout) {
+                calls.incrementAndGet();
+                return List.of(Map.of("score", 91));
+            }
+        });
+        var field = field(30L, "score", "score");
+        configureOwner(field, "{\"dbDatasourceId\":18,\"sql\":\"select score from customer\"}");
+        var options = VariableResolveOptions.defaults();
+        var grant = new com.hengshucredit.rule.server.auth.GlobalProjectGrant(
+                com.hengshucredit.rule.server.auth.GlobalProjectGrant.Mode.SELECTED, java.util.Set.of(7L, 8L));
+        var caller = com.hengshucredit.rule.server.auth.ProjectAuthContext.institution(10L, 11L, "I", "BASIC", null, true, grant);
+        options.setProjectAuthContext(caller.withExecutionProject(7L));
+        var fields = List.of(direct(30L, "request.score"));
+        org.junit.Assert.assertThrows(IllegalArgumentException.class,
+                () -> resolver.resolve(7L, fields, new LinkedHashMap<>(), options, List.of(field)));
+        assertEquals(0, calls.get());
+        datasource.setProjectId(7L);
+        var result = new LinkedHashMap<String, Object>();
+        resolver.resolve(7L, fields, result, options, List.of(field));
+        assertEquals(91, ExternalApiRequestPlan.read(result, "request.score"));
+        assertEquals(1, calls.get());
+    }
+
     @Test public void wholeObjectWithoutDeclaredFieldsReadsProviderPayloadAndRespectsExplicitInput() {
         DataObjectSourceResolver resolver = new DataObjectSourceResolver();
         CountingApi api = new CountingApi(Map.of("body", Map.of("extra", Map.of("score", 93))));

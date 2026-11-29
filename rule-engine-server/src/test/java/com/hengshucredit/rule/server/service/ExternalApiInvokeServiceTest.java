@@ -522,6 +522,44 @@ public class ExternalApiInvokeServiceTest {
     }
 
     @Test
+    public void institutionExternalCacheSeparatesExecutionProjectsAndRejectsForeignSourcesBeforeHits() throws Exception {
+        var calls = new AtomicInteger();
+        var server = HttpServer.create(new InetSocketAddress(0), 0);
+        server.createContext("/scope", exchange -> {
+            byte[] body = ("{\"call\":" + calls.incrementAndGet() + "}").getBytes(StandardCharsets.UTF_8);
+            exchange.sendResponseHeaders(200, body.length);
+            exchange.getResponseBody().write(body);
+            exchange.close();
+        });
+        server.start();
+        try (var ignored = com.hengshucredit.rule.core.engine.RuntimeContextBridge.install(
+                new com.hengshucredit.rule.core.engine.RequestContext())) {
+            var datasource = httpDatasource(server);
+            datasource.setScope("GLOBAL");
+            datasource.setProjectId(0L);
+            var api = basicApiConfig(9941L, 1L, "/scope");
+            api.setResponseCacheSeconds(60);
+            var service = configuredService(api, datasource);
+            var grant = new com.hengshucredit.rule.server.auth.GlobalProjectGrant(
+                    com.hengshucredit.rule.server.auth.GlobalProjectGrant.Mode.SELECTED, java.util.Set.of(7L, 8L));
+            var auth = com.hengshucredit.rule.server.auth.ProjectAuthContext.institution(9L, 14L, "I", "HMAC_SHA256", null, true, grant);
+            var opts = VariableResolveOptions.defaults();
+            for (Long project : List.of(7L, 8L, 7L)) {
+                opts.setProjectAuthContext(auth.withExecutionProject(project));
+                opts.installCallIdentity(com.hengshucredit.rule.core.engine.RuntimeContextBridge.currentContext());
+                service.invoke(api.getId(), Map.of());
+            }
+            assertEquals(2, calls.get());
+            datasource.setScope("PROJECT");
+            datasource.setProjectId(8L);
+            org.junit.Assert.assertThrows(IllegalArgumentException.class, () -> service.invoke(api.getId(), Map.of()));
+            assertEquals(2, calls.get());
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    @Test
     public void responseCacheRetainsUnifiedResponseAssembly() throws Exception {
         AtomicInteger calls = new AtomicInteger();
         HttpServer server = HttpServer.create(new InetSocketAddress(0), 0);

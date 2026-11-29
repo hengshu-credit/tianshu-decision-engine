@@ -28,9 +28,19 @@ public interface RulePublishedMapper extends BaseMapper<RulePublished> {
         return query.apply("definition_id IN (" + PROJECT_OR_LINKED_GLOBAL + ")", projectId);
     }
 
-    @Select("SELECT p.* FROM rule_published p WHERE p.rule_code = #{ruleCode} AND p.status = 1 "
-            + "AND p.definition_id IN (" + GLOBAL_DEFINITION + ") LIMIT 1")
-    PublishedOpenApiContract selectGlobalOpenApiContract(@Param("ruleCode") String ruleCode);
+    static LambdaQueryWrapper<RulePublished> restrictToExecutionProject(LambdaQueryWrapper<RulePublished> query, Long projectId) {
+        return projectId == null || projectId == 0
+                ? query.inSql(RulePublished::getDefinitionId, GLOBAL_DEFINITION)
+                : restrictToProject(query, projectId);
+    }
+
+    /** 与发布记录同时读取定义真实归属，禁止使用可变项目编码或凭据的管理归属判权。 */
+    @Select("SELECT p.*,COALESCE(d.project_id,0) AS project_id FROM rule_published p "
+            + "JOIN rule_definition d ON d.id=p.definition_id "
+            + "LEFT JOIN rule_project owner ON owner.id=d.project_id AND owner.status=1 "
+            + "WHERE p.rule_code=#{ruleCode} AND p.status=1 AND ((" + GLOBAL_SCOPE
+            + ") OR (d.scope='PROJECT' AND d.project_id>0 AND owner.id IS NOT NULL)) LIMIT 1")
+    PublishedOpenApiContract selectInstitutionPublication(@Param("ruleCode") String ruleCode);
 
     @Select("SELECT p.* "
             + "FROM rule_published p WHERE p.rule_code = #{ruleCode} AND p.status = 1 "

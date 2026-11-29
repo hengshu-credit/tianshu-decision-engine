@@ -1,5 +1,5 @@
 <template>
-  <el-button v-if="canView" size="small" @click="visible = true">机构鉴权</el-button>
+  <el-button v-if="canView" size="small" @click="visible = true">全局项目鉴权</el-button>
   <project-auth-dialog v-if="visible && canView" v-model:visible="visible" institution />
 </template>
 

@@ -144,6 +144,10 @@ public class ModelVersionTestService {
         Loaded loaded = load(version);
         var runtime = loaded.runtime();
         var parent = options.getRuntimeSnapshot();
+        var caller = options.getProjectAuthContext();
+        if (caller != null && caller.isInstitutionAccess() && (parent == null || !parent.isImported())
+                && !caller.allowsDependency(loaded.metadata().getScope(), loaded.metadata().getProjectId()))
+            throw new IllegalArgumentException("指定模型版本超出本次执行范围");
         if (parent != null && parent.isImported()) runtime.inheritImportedOrigin();
         RuleModel model = loaded.model();
         options.setRequiredScriptNames(Set.of(model.getModelCode()));

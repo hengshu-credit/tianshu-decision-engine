@@ -1,7 +1,7 @@
 <template>
   <el-dialog
     class="project-auth-dialog"
-    :title="institution ? '机构调用鉴权' : '项目调用鉴权'"
+    :title="institution ? '全局项目鉴权' : '项目调用鉴权'"
     :model-value="visible"
     width="1180px"
     top="5vh"
@@ -19,7 +19,7 @@
         可为外部调用方生成临时 Token。有效时长和冗余时长由所选鉴权配置决定。
       </div>
     </div>
-    <p v-else class="project-help">机构凭据用于调用全局规则和分流实验。同一机构可以配置多组相同鉴权方式的凭据。</p>
+    <p v-else class="project-help">可为同一机构配置多组凭据。每条凭据可调用全局规则和分流实验，项目访问范围由该凭据单独授权。</p>
 
     <el-tabs v-model="activeTab" @tab-click="onTabClick">
       <el-tab-pane label="鉴权配置" name="auth">
@@ -44,6 +44,9 @@
           empty-text="暂无鉴权配置"
         >
           <el-table-column v-if="institution" prop="institutionName" label="机构名称" min-width="130" />
+          <el-table-column v-if="institution" label="项目访问范围" min-width="145">
+            <template #default="{ row }">{{ accessSummary(row) }}</template>
+          </el-table-column>
           <el-table-column v-if="institution" label="管理归属项目" min-width="130">
             <template #default="{ row }">{{ row.managementProjectName || (row.managementProjectId ? '项目 #' + row.managementProjectId : '未关联') }}</template>
           </el-table-column>
@@ -105,7 +108,7 @@
           </el-table-column>
           <el-table-column class-name="table-operation-column" :show-overflow-tooltip="false" label="操作" :width="operationColumnWidth(institution ? ['完整值', '编辑', '重置密钥', '停用'] : ['完整值', '编辑', '重置密钥', '生成临时 Token', 'Token 记录', '停用'])" align="center" fixed="right">
             <template v-slot="{ row }">
-              <div class="auth-row-actions">
+              <div v-if="!institution || mayManageAccess(row)" class="auth-row-actions">
                 <el-button
                   link
                   size="small"
@@ -430,7 +433,18 @@
             <project-resource-select v-model="authForm.managementProjectId" :disabled="!!authForm.id"
               clearable :placeholder="authForm.id ? '未关联项目' : '可选，搜索项目名称或编码'" aria-label="管理归属项目" />
           </el-form-item>
-          <p class="form-section-help">关联项目仅用于管理，此凭据可调用全局规则和分流实验。</p>
+          <p class="form-section-help">管理归属用于标识这条凭据归哪个项目管理。可访问的项目请在下方授权。</p>
+          <el-form-item label="项目访问范围">
+            <el-select v-model="authForm.projectAccessMode" aria-label="项目访问范围">
+              <el-option label="仅全局" value="GLOBAL_ONLY" />
+              <el-option label="全局及指定项目" value="SELECTED" />
+              <el-option label="全局及全部项目" value="ALL" :disabled="!canGrantAllProjects" />
+            </el-select>
+          </el-form-item>
+          <el-form-item v-if="authForm.projectAccessMode === 'SELECTED'" label="授权项目" prop="accessProjectIds">
+            <project-resource-select v-model="authForm.accessProjectIds" multiple required-permission="project:edit"
+              placeholder="搜索并选择一个或多个项目" aria-label="授权项目" />
+          </el-form-item>
         </template>
         <el-form-item label="鉴权编码" prop="authCode"
           ><el-input
@@ -712,6 +726,8 @@ import { reservedCodeRule } from '@/utils/reservedContentCode'
 import { markRaw } from 'vue'
 import { Plus as ElIconPlus } from '@element-plus/icons-vue'
 import { operationColumnWidth as getOperationColumnWidth } from '@/utils/operationColumnWidth'
+import { hasPermission, hasUnrestrictedPermissions } from '@/security/permissionState'
+import { normalizeProjectId } from '@/utils/projectContext'
 import ProjectResourceSelect from '@/components/ProjectResourceSelect.vue'
 import {
   listInstitutionAuths, createInstitutionAuth, updateInstitutionAuth,
@@ -761,6 +777,7 @@ export default {
       authForm: this.emptyAuthForm(),
       authPolicy: this.emptyAccessPolicy(),
       authRules: {
+        accessProjectIds: [{ type: 'array', required: true, min: 1, message: '请至少选择一个授权项目', trigger: 'change' }],
         institutionName: [{ required: true, whitespace: true, message: '请填写机构名称', trigger: 'blur' }],
         authCode: [
           { ...reservedCodeRule, validator: (rule, value, callback) => this.authForm.id ? callback() : reservedCodeRule.validator(rule, value, callback) },
@@ -817,6 +834,7 @@ export default {
     institution: { type: Boolean, default: false },
   },
   computed: {
+    canGrantAllProjects() { return hasUnrestrictedPermissions('project:edit') },
     authApi() {
       if (this.institution) return {
         list: listInstitutionAuths, create: createInstitutionAuth, update: updateInstitutionAuth,
@@ -891,11 +909,26 @@ export default {
   },
   beforeUnmount() { this.dialogGeneration++ },
   methods: {
+    accessSummary(row) {
+      if (row.projectAccessMode == null || row.projectAccessMode === 'GLOBAL_ONLY') return '仅全局'
+      if (row.projectAccessMode === 'ALL') return '全局及全部项目'
+      if (row.projectAccessMode === 'SELECTED' && Array.isArray(row.accessProjectIds)) {
+        return row.accessProjectIds.length ? '全局及指定项目（' + row.accessProjectIds.map(id => '#' + id).join('、') + '）' : '仅全局（指定项目已清空）'
+      }
+      return '项目访问范围无效'
+    },
+    mayManageAccess(row) {
+      if (row.projectAccessMode == null || row.projectAccessMode === 'GLOBAL_ONLY') return true
+      if (row.projectAccessMode === 'ALL') return this.canGrantAllProjects
+      const ids = row.accessProjectIds
+      if (row.projectAccessMode !== 'SELECTED' || !Array.isArray(ids)) return false
+      return ids.every(id => normalizeProjectId(id) != null && hasPermission('project:edit', { scope: 'PROJECT', projectId: id }))
+    },
     operationColumnWidth(labels) { return getOperationColumnWidth(labels) },
     emptyAuthForm() {
       return {
         id: null,
-        ...(this.institution ? { institutionId: null, institutionName: '', managementProjectId: null } : {}),
+        ...(this.institution ? { institutionId: null, institutionName: '', managementProjectId: null, projectAccessMode: 'GLOBAL_ONLY', accessProjectIds: [] } : {}),
         sftpEnabled: false,
         authCode: '',
         authName: '',
@@ -953,12 +986,20 @@ export default {
         if (field !== 'identifier' && field !== 'secret' && row[field] != null) form[field] = row[field]
       }
       this.authForm = form
+      if (this.institution) this.authForm.accessProjectIds = [...(row.accessProjectIds || [])]
       this.authPolicy = this.parseAccessPolicy(row.accessPolicyJson)
       this.authFormVisible = true
     },
     submitAuth() {
       this.$refs.authForm.validate(async (valid) => {
         if (!valid || this.savingAuth) return
+        if (this.institution && this.authForm.id) {
+          const original = this.authList.find(row => String(row.id) === String(this.authForm.id))
+          if (!original || !this.mayManageAccess(original)) {
+            this.$message.error('当前账户不能管理这条凭据的已有项目授权')
+            return
+          }
+        }
         let payload
         try {
           payload = this.buildAuthPayload()
@@ -1026,6 +1067,14 @@ export default {
       if (payload.institutionId) delete payload.institutionName
       if (this.institution && !payload.institutionId && !payload.institutionName?.trim()) {
         throw new Error('请选择所属机构或填写新机构名称')
+      }
+      if (this.institution) {
+        if (payload.projectAccessMode === 'SELECTED' && !payload.accessProjectIds?.length) {
+          throw new Error('请至少选择一个授权项目')
+        }
+        if (!this.mayManageAccess(payload)) throw new Error('当前账户不能授予该项目访问范围')
+        payload.accessProjectIds = payload.projectAccessMode === 'SELECTED'
+          ? Array.from(new Set(payload.accessProjectIds.map(normalizeProjectId))) : []
       }
       if (payload.id || !payload.managementProjectId) delete payload.managementProjectId
       return payload

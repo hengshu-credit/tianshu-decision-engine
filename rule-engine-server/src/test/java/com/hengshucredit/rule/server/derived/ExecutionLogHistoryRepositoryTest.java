@@ -29,9 +29,24 @@ public class ExecutionLogHistoryRepositoryTest {
         repository.query(scope, LocalDateTime.now().minusHours(1), LocalDateTime.now(), Set.of(), Map.of());
         assertTrue(jdbc.sql.contains("l.auth_id = ?"));
         assertTrue(jdbc.boundValues.contains(83L));
+        assertTrue(jdbc.sql.contains("l.execution_project_id = ?"));
+        assertTrue(jdbc.boundValues.contains(0L));
         var indexed = new IndexedHistoryCount(jdbc);
         assertTrue(indexed.count(new IndexedHistoryCount.Selection(scope, LocalDateTime.now(), null),
                 List.of(LocalDateTime.now().minusHours(1))).isEmpty());
+    }
+
+    @Test public void institutionalProjectHistoryStaysWithinItsCredentialAndActualExecutionProject() {
+        var jdbc = new CapturingJdbc();
+        var repository = new ExecutionLogHistoryRepository(jdbc);
+        for (String mode : List.of("GLOBAL", "PROJECT", "RULE", "SELECTED_RULES")) {
+            var scope = new HistoryScope(mode, 7L, List.of(82L), "trace", 83L);
+            repository.query(scope, null, LocalDateTime.now(), Set.of(), Map.of());
+            assertTrue(jdbc.sql.contains("l.auth_id = ?"));
+            assertTrue(jdbc.sql.contains("l.execution_project_id = ?"));
+            assertTrue(jdbc.boundValues.contains(83L));
+            assertTrue(jdbc.boundValues.contains(7L));
+        }
     }
 
     @Test public void fieldWindowsReadPriorOrdersByTraceAndResolveSystemValuesFromRootLog() {

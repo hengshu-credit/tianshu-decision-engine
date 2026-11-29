@@ -1,15 +1,15 @@
 const { test, expect } = require('@playwright/test')
 const { installDistRoutes } = require('./support/distRoutes.cjs')
 
-test('规则与实验共用机构凭据，支持同类多账号、SFTP 和脱敏编辑', async ({ page }) => {
+test('项目管理统一配置全局项目鉴权，支持多机构、项目授权、SFTP 和脱敏编辑', async ({ page }) => {
   test.setTimeout(90000)
   const origin = process.env.E2E_DEV_BASE_URL || 'http://tianshu.local'
   const base = '/api/rule/institution-auth'
-  const permissions = ['rule:view', 'experiment:view', 'institution-auth:view', 'institution-auth:manage']
+  const permissions = ['project:view', 'project:edit', 'rule:view', 'experiment:view', 'institution-auth:view', 'institution-auth:manage']
   const configurations = [
     { institution: '甲机构', authType: 'BASIC', identifier: 'partner_1' },
-    { institution: '甲机构', authType: 'BASIC', identifier: 'partner_2', projectId: 1, existing: true },
-    { institution: '乙机构', authType: 'HMAC_SHA256', identifier: 'partner_AK', projectId: 1 },
+    { institution: '甲机构', authType: 'BASIC', identifier: 'partner_2', projectId: 1, existing: true, mode: 'SELECTED', ids: [2, 3] },
+    { institution: '乙机构', authType: 'HMAC_SHA256', identifier: 'partner_AK', projectId: 1, mode: 'ALL' },
     { institution: '乙机构', authType: 'API_KEY', identifier: '', existing: true },
   ]
   const auths = []
@@ -20,6 +20,14 @@ test('规则与实验共用机构凭据，支持同类多账号、SFTP 和脱敏
     ['/api/auth/console/preferences/theme', {}],
     ['POST /api/rule/console/activity', null],
     ['/api/rule/experiment/list', { records: [], total: 0 }],
+    ['/api/rule/project/1/auth', []],
+    ['/api/rule/project/2', { id: 2, projectCode: 'auth_b', projectName: '授权项目乙' }],
+    ['/api/rule/project/3', { id: 3, projectCode: 'auth_c', projectName: '授权项目丙' }],
+    ['/api/rule/project/list', { total: 3, records: [
+      { id: 1, projectCode: 'e2e_project', projectName: '归属项目', status: 1 },
+      { id: 2, projectCode: 'auth_b', projectName: '授权项目乙', status: 1 },
+      { id: 3, projectCode: 'auth_c', projectName: '授权项目丙', status: 1 },
+    ] }],
     [base, () => auths],
     ['POST ' + base, ({ request }) => {
       const { identifier, secret, ...data } = request.postDataJSON()
@@ -28,6 +36,8 @@ test('规则与实验共用机构凭据，支持同类多账号、SFTP 和脱敏
       expect(secret).toBe('test-only-password')
       expect(data.authType).toBe(expected.authType)
       expect(data.managementProjectId ?? null).toBe(expected.projectId ?? null)
+      expect(data.projectAccessMode).toBe(expected.mode || 'GLOBAL_ONLY')
+      expect(data.accessProjectIds).toEqual(expected.ids || [])
       expect(data).not.toHaveProperty('projectId')
       expect(data).not.toHaveProperty('sftpPublicKey')
       expect(data.sftpEnabled).toBe(true)
@@ -39,7 +49,8 @@ test('规则与实验共用机构凭据，支持同类多账号、SFTP 和脱敏
       return row
     }],
     ['PUT ' + base + '/2', ({ request }) => {
-      expect(request.postDataJSON()).toMatchObject({ id: 2, institutionId: 10, identifier: '', secret: '', authName: '备用账号' })
+      expect(request.postDataJSON()).toMatchObject({ id: 2, institutionId: 10, identifier: '', secret: '', authName: '备用账号',
+        projectAccessMode: 'SELECTED', accessProjectIds: [2, 3] })
       expect(request.postDataJSON()).not.toHaveProperty('managementProjectId')
       auths[1].authName = request.postDataJSON().authName
       return auths[1]
@@ -55,10 +66,15 @@ test('规则与实验共用机构凭据，支持同类多账号、SFTP 和脱敏
     }],
   ])
   const harness = await installDistRoutes(page, { origin, liveStatic: Boolean(process.env.E2E_DEV_BASE_URL), apiData })
-  await page.goto(origin + '/#/rule')
-  await page.getByRole('button', { name: '机构鉴权', exact: true }).click()
-  const list = page.getByRole('dialog', { name: '机构调用鉴权', exact: true })
-  for (const [index, { institution, authType, identifier, existing, projectId }] of configurations.entries()) {
+  for (const [route, button] of [['rule', '草稿与审批'], ['experiment', '草稿与审批']]) {
+    await page.goto(origin + '/#/' + route)
+    await expect(page.getByRole('button', { name: button, exact: true })).toBeVisible()
+    await expect(page.getByRole('button', { name: /^(机构鉴权|全局项目鉴权)$/ })).toHaveCount(0)
+  }
+  await page.goto(origin + '/#/project')
+  await page.getByRole('button', { name: '全局项目鉴权', exact: true }).click()
+  const list = page.getByRole('dialog', { name: '全局项目鉴权', exact: true })
+  for (const [index, { institution, authType, identifier, existing, projectId, mode }] of configurations.entries()) {
     await list.getByRole('button', { name: '新增鉴权', exact: true }).click()
     const form = page.getByRole('dialog', { name: '新增鉴权', exact: true })
     if (existing) {
@@ -69,7 +85,17 @@ test('规则与实验共用机构凭据，支持同类多账号、SFTP 和脱敏
     }
     if (projectId) {
       await form.getByRole('combobox', { name: '管理归属项目' }).click()
-      await page.getByRole('option', { name: /E2E 项目/ }).click()
+      await page.getByRole('option', { name: /归属项目/ }).click()
+    }
+    if (mode) {
+      await form.locator('.el-form-item').filter({ hasText: '项目访问范围' }).locator('.el-select').click()
+      await page.getByRole('option', { name: mode === 'SELECTED' ? '全局及指定项目' : '全局及全部项目', exact: true }).click()
+    }
+    if (mode === 'SELECTED') {
+      await form.locator('.el-form-item').filter({ has: page.getByText('授权项目', { exact: true }) }).locator('.el-select').click()
+      await page.getByRole('option', { name: /授权项目乙/ }).click()
+      await page.getByRole('option', { name: /授权项目丙/ }).click()
+      await form.getByRole('combobox', { name: '授权项目' }).press('Escape')
     }
     await form.getByRole('textbox', { name: /鉴权编码/ }).fill('PARTNER_' + (index + 1))
     await form.getByRole('textbox', { name: /显示名称/ }).fill('账号 ' + (index + 1))
@@ -86,8 +112,7 @@ test('规则与实验共用机构凭据，支持同类多账号、SFTP 和脱敏
     await expect(form).toBeHidden()
   }
   await list.getByRole('button', { name: '关闭', exact: true }).click()
-  await page.goto(origin + '/#/experiment')
-  await page.getByRole('button', { name: '机构鉴权', exact: true }).click()
+  await page.getByRole('button', { name: '全局项目鉴权', exact: true }).click()
   await expect(list.getByRole('row').filter({ hasText: '甲机构' })).toHaveCount(2)
   await expect(list.getByRole('row').filter({ hasText: '乙机构' })).toHaveCount(2)
   const row = list.getByRole('row').filter({ hasText: 'PARTNER_2' })
@@ -97,6 +122,7 @@ test('规则与实验共用机构凭据，支持同类多账号、SFTP 和脱敏
   const edit = page.getByRole('dialog', { name: '编辑鉴权', exact: true })
   expect(await edit.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true)
   await expect(edit.getByRole('combobox', { name: '管理归属项目' })).toBeDisabled()
+  await expect(edit.locator('.el-form-item').filter({ hasText: '项目访问范围' })).toContainText('全局及指定项目')
   await expect(edit.getByLabel(/密码$/)).toHaveValue('')
   await edit.getByRole('textbox', { name: /显示名称/ }).fill('备用账号')
   await edit.getByRole('button', { name: '保存', exact: true }).click()
@@ -110,6 +136,67 @@ test('规则与实验共用机构凭据，支持同类多账号、SFTP 和脱敏
   await expect(page.getByText('test-only-password', { exact: true })).toHaveCount(0)
   await row.getByRole('button', { name: '停用', exact: true }).click()
   await expect(row.getByRole('button', { name: '启用', exact: true })).toBeVisible()
+  await list.getByRole('button', { name: '关闭', exact: true }).click()
+  await page.getByRole('row').filter({ hasText: 'e2e_project' }).getByRole('button', { name: '鉴权', exact: true }).click()
+  await page.getByRole('dialog', { name: '项目调用鉴权', exact: true }).getByRole('button', { name: '新增鉴权', exact: true }).click()
+  const projectForm = page.getByRole('dialog', { name: '新增鉴权', exact: true })
+  await expect(projectForm.getByRole('textbox', { name: /鉴权编码/ })).toBeVisible()
+  await expect(projectForm.getByRole('combobox', { name: '项目访问范围' })).toHaveCount(0)
+  harness.assertClean()
+})
+
+test('全局项目鉴权独立查看权限与逐项目授权在统一入口生效', async ({ page }) => {
+  const origin = process.env.E2E_DEV_BASE_URL || 'http://tianshu.local'
+  const base = '/api/rule/institution-auth'
+  let permissions = ['institution-auth:view']
+  const global = { id: 12, institutionId: 7, institutionName: '机构甲', authCode: 'AUTH_A', authName: '旧版机构账号', authType: 'BASIC', status: 1 }
+  const rows = [global, { ...global, id: 13, authCode: 'AUTH_B', authName: '跨项目账号', projectAccessMode: 'SELECTED', accessProjectIds: [1, 2] },
+    { ...global, id: 14, authCode: 'AUTH_C', authName: '全项目账号', projectAccessMode: 'ALL' }]
+  const projects = [{ id: 1, projectName: '可选项目', projectCode: 'P1' }, { id: 2, projectName: '不可管理项目', projectCode: 'P2' }]
+  const harness = await installDistRoutes(page, { origin, liveStatic: Boolean(process.env.E2E_DEV_BASE_URL), apiData: new Map([
+    ['/api/auth/console/config', { loginEnabled: true }],
+    ['/api/auth/console/me', () => ({ userId: 1, username: 'operator', projectAccessMode: 'SELECTED', projectIds: [1, 2],
+      projectPermissionOverrides: { 2: { 'project:edit': 'DENY' } }, permissions, defaultPermissions: permissions })],
+    ['/api/auth/console/preferences/theme', {}], ['POST /api/rule/console/activity', null],
+    ['/api/rule/project/list', { records: projects, total: 2 }], [base, () => rows],
+    ['PUT ' + base + '/12', ({ request }) => {
+      const input = request.postDataJSON()
+      expect(input).toMatchObject({ projectAccessMode: 'SELECTED', accessProjectIds: [1] })
+      expect(input).not.toHaveProperty('managementProjectId')
+      Object.assign(global, { projectAccessMode: input.projectAccessMode, accessProjectIds: input.accessProjectIds })
+      return global
+    }],
+  ]) })
+  await page.goto(origin + '/#/project')
+  const open = page.getByRole('button', { name: '全局项目鉴权', exact: true })
+  await open.click()
+  const list = page.getByRole('dialog', { name: '全局项目鉴权' })
+  await expect(list.getByRole('row').filter({ hasText: '旧版机构账号' })).toContainText('仅全局')
+  await expect(list.getByRole('button', { name: '新增鉴权', exact: true })).toBeHidden()
+  expect(harness.requests.filter(item => new URL(item.url).pathname === '/api/rule/project/list')).toHaveLength(0)
+  permissions = [...permissions, 'institution-auth:manage', 'project:edit']
+  await page.reload()
+  await open.click()
+  for (const name of ['跨项目账号', '全项目账号']) {
+    const restricted = list.getByRole('row').filter({ hasText: name })
+    await expect(restricted).toBeVisible()
+    await expect(restricted.getByRole('button')).toHaveCount(0)
+  }
+  const row = list.getByRole('row').filter({ hasText: '旧版机构账号' })
+  await row.getByRole('button', { name: '编辑', exact: true }).click()
+  const edit = page.getByRole('dialog', { name: '编辑鉴权' })
+  await edit.locator('.el-form-item').filter({ hasText: '项目访问范围' }).locator('.el-select').click()
+  await expect(page.getByRole('option', { name: '全局及全部项目', exact: true })).toBeDisabled()
+  await page.getByRole('option', { name: '全局及指定项目', exact: true }).click()
+  await edit.getByRole('button', { name: '保存', exact: true }).click()
+  await expect(edit.getByText('请至少选择一个授权项目', { exact: true })).toBeVisible()
+  await edit.locator('.el-form-item').filter({ has: page.getByText('授权项目', { exact: true }) }).locator('.el-select').click()
+  await expect(page.getByRole('option', { name: /不可管理项目/ })).toBeDisabled()
+  await page.getByRole('option', { name: /可选项目/ }).click()
+  await edit.getByRole('combobox', { name: '授权项目' }).press('Escape')
+  await edit.getByRole('button', { name: '保存', exact: true }).click()
+  await expect(edit).toBeHidden()
+  await expect(row).toContainText('全局及指定项目（#1）')
   harness.assertClean()
 })
 
