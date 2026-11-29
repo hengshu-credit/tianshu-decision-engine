@@ -1,0 +1,4 @@
+services:
+  elasticsearch:
+    ports:
+      - "${TIANSHU_SERVICE_BIND_IP:?Set a trusted non-loopback interface IP}:${ELASTICSEARCH_HOST_PORT:-9200}:9200"

@@ -1,0 +1,4 @@
+services:
+  sftp:
+    ports: !override
+      - "${ENGINE_SFTP_BIND_ADDRESS:-127.0.0.1}:${ENGINE_SFTP_HOST_PORT:?Set ENGINE_SFTP_HOST_PORT}:2222"

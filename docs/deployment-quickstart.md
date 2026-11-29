@@ -94,6 +94,8 @@ MySQL root、MySQL 应用账号、Redis、Kafka、SFTP、ES 管理员、ES 日�
 
 同机部署时，按 server 的运行位置选择连接地址。下表使用发布包默认端口。
 
+宿主机使用 Web 28085、API 28086、SFTP 28090、ES 28091、Elasticvue 28092、ClamD 28093 时，按[自定义端口示例](../docker/publish-ports/README.md)填写环境变量并启动服务。
+
 | 连接 | A · 宿主机 JAR | B / C · 容器内 server |
 | --- | --- | --- |
 | MySQL、Redis | MYSQL_HOST=127.0.0.1、REDIS_HOST=127.0.0.1，端口用宿主机映射端口 | mysql:3306、redis:6379。分离模式填 MYSQL_HOST=mysql、REDIS_HOST=redis |

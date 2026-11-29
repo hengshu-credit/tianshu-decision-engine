@@ -1,0 +1,4 @@
+services:
+  upload-clamd:
+    ports:
+      - "${TIANSHU_SERVICE_BIND_IP:?Set a trusted non-loopback interface IP}:${CLAMD_HOST_PORT:-3310}:3310"

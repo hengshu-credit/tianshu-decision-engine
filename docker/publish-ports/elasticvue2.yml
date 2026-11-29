@@ -1,0 +1,4 @@
+services:
+  elasticvue:
+    ports:
+      - "${TIANSHU_SERVICE_BIND_IP:?Set a trusted non-loopback interface IP}:${ELASTICVUE_HOST_PORT:-8090}:8080"

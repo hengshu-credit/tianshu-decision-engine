@@ -15,6 +15,39 @@ const topologies = {
   'docker-compose.kafka.yml': ['kafka'],
 }
 
+test('自定义的六个宿主机端口与容器内业务连接独立', () => {
+  const guide = readFileSync(path.join(root, 'docker/publish-ports/README.md'), 'utf8')
+  const block = guide.match(/~~~dotenv\r?\n([\s\S]*?)~~~/)[1]
+  const settings = Object.fromEntries(block.trim().split(/\r?\n/).filter(Boolean).map(line => line.split('=')))
+  const env = { ...process.env, ...settings, ENGINE_SFTP_PASSWORD: 'render-only', ELASTICSEARCH_BOOTSTRAP_PASSWORD: 'render-only' }
+  function render(mode, overlay) {
+    const files = ['-f', 'docker/docker-compose.' + mode + '.yml']
+    if (overlay) files.push('-f', 'docker/publish-ports/' + mode + '.yml')
+    const args = ['compose', '--env-file', '.env.client.example', '--env-file', '.env.server.example', ...files, 'config', '--format', 'json']
+    return JSON.parse(execFileSync('docker', args, { cwd: root, env, encoding: 'utf8' })).services
+  }
+  function ports(service) {
+    return service.ports.map(p => [p.host_ip, Number(p.published), Number(p.target)]).sort()
+  }
+  const ip = settings.TIANSHU_SERVICE_BIND_IP
+  for (const mode of ['server', 'full']) {
+    const { server, web } = render(mode, false)
+    assert.deepEqual(ports(web), [[ip, 28085, 80], [ip, 28086, 8080]].sort())
+    assert.equal(server.environment.ENGINE_SFTP_HOST, 'sftp')
+    assert.equal(server.environment.ENGINE_SFTP_PORT, '2222')
+    assert.equal(server.environment.RULE_SEARCH_URL, 'http://elasticsearch:9200')
+    assert.equal(server.environment.UPLOAD_ANTIVIRUS_HOST, 'upload-clamd')
+    assert.equal(server.environment.UPLOAD_ANTIVIRUS_PORT, '3310')
+  }
+  const { sftp } = render('sftp', true)
+  assert.deepEqual(ports(sftp), [['0.0.0.0', 28090, 2222]])
+  assert.equal(sftp.environment.ENGINE_SFTP_PORT, '2222')
+  for (const [service, mode, outside, inside] of [['elasticsearch', 'elasticsearch', 28091, 9200], ['elasticvue', 'elasticvue2', 28092, 8080]]) {
+    assert.deepEqual(ports(render(mode, true)[service]), [['127.0.0.1', outside, inside], [ip, outside, inside]].sort())
+  }
+  assert.deepEqual(ports(render('clamd', true)['upload-clamd']), [[ip, 28093, 3310]])
+})
+
 test('ES 主文件及快照覆盖文件使用安装目录的持久化路径', () => {
   const base = ['compose', '--env-file', '.env.server.example', '-f', 'docker/docker-compose.elasticsearch.yml']
   const env = { ...process.env, ELASTICSEARCH_BOOTSTRAP_PASSWORD: 'compose-render-only' }
