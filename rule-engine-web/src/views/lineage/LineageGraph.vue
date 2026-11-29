@@ -219,6 +219,7 @@ const MAX_SCALE = 2
 export default {
   props: {
     embedded: { type: Boolean, default: false },
+    packageOnly: { type: Boolean, default: false },
     initialNodeType: { type: String, default: '' },
     initialNodeId: { type: [String, Number], default: '' },
     initialDirection: { type: String, default: 'ALL' },
@@ -606,7 +607,7 @@ export default {
       const nodes = [
         this.toGraphNode('CURRENT', this.startNode, {
           current: true,
-          toggleable: this.startNode.type === 'DATA_OBJECT',
+          toggleable: this.startNode.type === 'DATA_OBJECT' && !this.packageOnly,
           toggleLabel: this.expandedObjects[this.startNode.id] ? '收起字段' : '展开字段',
           expanded: this.expandedObjects[this.startNode.id],
           loading: this.hierarchyLoading[this.startNode.id],
@@ -966,6 +967,7 @@ export default {
       await this.toggleHierarchy(id, this.expandedObjects)
     },
     async toggleHierarchy(id, expanded) {
+      if (this.packageOnly) return
       if (this.hierarchyLoading[id]) return
       this.preserveCurrentPosition()
       const node = this.knownNodes[id]
@@ -1386,6 +1388,7 @@ export default {
       this.preservedCurrentPosition = null
     },
     canToggle(branch) {
+      if (branch?.objectGroup && this.packageOnly) return false
       if (branch?.fieldGroup) return Boolean(branch.hasMore)
       return Boolean(
         branch && (branch.objectGroup || (!branch.cycle && (branch.hasMore || branch.children.length)))

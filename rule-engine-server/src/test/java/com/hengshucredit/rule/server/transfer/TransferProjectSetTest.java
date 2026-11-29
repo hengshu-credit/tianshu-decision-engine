@@ -55,4 +55,15 @@ public class TransferProjectSetTest {
         assertNull(TransferVersionService.includedModel(
                 Map.of("refType","MODEL_OUTPUT","ownerId",81,"versionId",41,"versionSource","SNAPSHOT","refId",7), selected));
     }
+
+    @Test public void exposesMemberLineageWithOnlyPackagedDependenciesAndExactSourceIds() {
+        var project = new TransferBundle.Resource("PROJECT:1", Map.of("projectCode", "credit"), List.of(), List.of());
+        var rule = new TransferBundle.Resource("RULE:9007199254740993", Map.of("ruleCode", "Mixed_Case"),
+                List.of(new TransferBundle.Reference("/projectId", project.key(), null),
+                        new TransferBundle.Reference("/varId", "VARIABLE:2", null, true, null, null)), List.of());
+        var graph = TransferProjectSetService.Lineage.from(new TransferBundle(List.of(project.key()), List.of(project, rule), List.of()));
+        assertEquals(List.of(project.key()), graph.roots());
+        assertEquals(new TransferProjectSetService.LineageResource(rule.key(), "Mixed_Case", "RULE", "9007199254740993",
+                List.of(new TransferProjectSetService.LineageReference(project.key(), "/projectId"))), graph.resources().get(1));
+    }
 }

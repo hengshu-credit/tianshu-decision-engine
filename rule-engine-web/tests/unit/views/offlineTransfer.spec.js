@@ -3,6 +3,7 @@ import { nextTick } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 
 vi.mock('@/api/transfer', () => ({
+  transferProjectSet: vi.fn(),
   exportResourceTransfer: vi.fn(),
   listTransferResources: vi.fn(),
   listTransferVersionCandidates: vi.fn(),
@@ -25,6 +26,31 @@ import { listProjects } from '@/api/project'
 import OfflineTransfer from '@/views/transfer/OfflineTransfer.vue'
 
 describe('OfflineTransfer', () => {
+  test('合集按项目展示同号源资源，导入失败后保留预检血缘并要求重新预检', async () => {
+    const wrapper = shallowMount(OfflineTransfer)
+    const vm = wrapper.vm
+    vm.selectFile({ raw: new File(['set'], 'sample.project-set.zip') })
+    const projects = ['A', 'B'].map(code => ({
+      code, resources: 2, issues: [], lineage: { roots: ['RULE:1'], resources: [
+        { key: 'RULE:1', resourceCode: code, resourceType: 'RULE', references: [{ targetKey: 'VARIABLE:1', path: '/varId' }] },
+        { key: 'VARIABLE:1', resourceType: 'VARIABLE', resourceCode: code + '_input', references: [] },
+      ] },
+    }))
+    transferApi.transferProjectSet.mockResolvedValueOnce({ data: { digest: 'set', ready: true, projects } })
+    await vm.reviewSet(false)
+    expect(vm.offlineLineageGraph?.startNode.label).toBe('A')
+    vm.selectLineageProject('B')
+    expect(vm.offlineLineageGraph.nodes.map(node => node.label).sort()).toEqual(['B', 'B_input'])
+    expect(vm.offlineLineageGraph.edges).toEqual([{ from: 'VARIABLE:1', to: 'RULE:1', label: '/varId' }])
+    transferApi.transferProjectSet.mockRejectedValueOnce(new Error('转换函数参数数量应为 5，实际为 7'))
+    await vm.reviewSet(true)
+    expect(vm.previewError).toContain('参数数量')
+    expect(vm.setResult.ready).toBe(false)
+    expect(vm.offlineLineageGraph.startNode.label).toBe('B')
+    vm.selectFile({ raw: new File(['next'], 'other.project-set.zip') })
+    expect(vm.offlineLineageGraph).toBeNull()
+    wrapper.unmount()
+  })
   test('模型扫描预检未通过时保留资源预览，阻止确认导入', async () => {
     const wrapper = shallowMount(OfflineTransfer)
     wrapper.vm.importFile = new File(['model'], 'models.zip')

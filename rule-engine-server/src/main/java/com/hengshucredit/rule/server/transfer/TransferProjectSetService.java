@@ -62,7 +62,29 @@ public class TransferProjectSetService {
         public Member { records = records == null ? List.of() : List.copyOf(records); }
     }
     public record Manifest(String format, List<Member> projects) { }
-    public record Project(String code, int resources, int settings, int exampleRecords, boolean installationBound, List<String> issues) { }
+    public record LineageReference(String targetKey, String path) { }
+    public record LineageResource(String key, String resourceCode, String resourceType, String sourceResourceId,
+                                  List<LineageReference> references) { }
+    public record Lineage(List<String> roots, List<LineageResource> resources) {
+        static Lineage from(TransferBundle bundle) {
+            var index = TransferSelection.index(bundle.resources());
+            return new Lineage(bundle.roots(), bundle.resources().stream().map(resource -> {
+                var key = TransferKey.parse(resource.key());
+                var references = new java.util.LinkedHashSet<LineageReference>();
+                for (var ref : resource.references()) {
+                    if (!ref.external()) references.add(new LineageReference(ref.targetKey(), ref.path()));
+                }
+                for (var version : resource.versionReferences()) {
+                    String model = TransferVersionService.includedModel(version, index);
+                    if (model != null) references.add(new LineageReference(model, Objects.toString(version.get("path"), "")));
+                }
+                return new LineageResource(resource.key(), Objects.toString(resource.configuration().get(key.type().codeField), ""),
+                        key.type().name(), Long.toString(key.id()), List.copyOf(references));
+            }).toList());
+        }
+    }
+    public record Project(String code, int resources, int settings, int exampleRecords, boolean installationBound,
+                          List<String> issues, Lineage lineage) { }
     public record Step(String type, String code, String targetId, String actionId, String digest, Integer lockVersion) { }
     public record Result(String digest, List<Project> projects, boolean ready, boolean applied, int publicationCount, List<Step> steps) { }
 
@@ -124,7 +146,7 @@ public class TransferProjectSetService {
                     var options = new TransferImportOptions(null, "PROJECT", "REUSE", "REUSE", "", true, member.code(), null, Map.of());
                     var preview = transfer.preview(decoded, options, memberProgress.range(20, expected == null ? 97 : 40, ""));
                     var profile = installation.load(member.sha256());
-                    Project project = summarize(member, preview, profile);
+                    Project project = summarize(member, preview, profile, decoded.bundle());
                     projects.add(project);
                     Map<String,String> published = new LinkedHashMap<>();
                     if (member.restorePublished()) for (Object item : (List<?>) preview.get("resources")) {
@@ -159,7 +181,8 @@ public class TransferProjectSetService {
         }
     }
 
-    private static Project summarize(Member member, Map<String,Object> preview, TransferInstallationBindings.Profile profile) {
+    private static Project summarize(Member member, Map<String,Object> preview, TransferInstallationBindings.Profile profile,
+                                     TransferBundle bundle) {
         String code = member.code();
         if (member.records().size() > 100) throw new IllegalArgumentException("每个子包最多附带 100 条显式名单样例");
         var libraries = new HashSet<String>();
@@ -193,7 +216,7 @@ public class TransferProjectSetService {
                 throw new IllegalArgumentException("名单样例须绑定子包内的项目级名单并提供类型和内容");
         }
         profile.validateKeys(keys);
-        return new Project(code, rows.size(), settings, member.records().size(), profile.configured(), issues);
+        return new Project(code, rows.size(), settings, member.records().size(), profile.configured(), issues, Lineage.from(bundle));
     }
 
     /** 只从当前账号的真实成功导入记录恢复，不按可变项目编码猜测目标。 */

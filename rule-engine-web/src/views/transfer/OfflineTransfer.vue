@@ -165,6 +165,22 @@
       </article>
     </section>
 
+    <section v-if="previewLineageRoots.length" class="transfer-card offline-lineage-panel">
+      <div class="offline-lineage-toolbar">
+        <div class="lineage-heading">
+          <strong>配置包血缘</strong>
+          <span>血缘来自离线包清单，不依赖目标环境现有配置。</span>
+        </div>
+        <el-select v-if="isProjectSet" :model-value="selectedLineageProject" size="small" aria-label="选择血缘项目" @update:model-value="selectLineageProject">
+          <el-option v-for="project in setResult.projects" :key="project.code" :label="project.code" :value="project.code" />
+        </el-select>
+        <el-select v-model="selectedLineageRoot" filterable size="small" aria-label="选择血缘起点">
+          <el-option v-for="root in previewLineageRoots" :key="root.key" :label="root.label" :value="root.key" />
+        </el-select>
+      </div>
+      <lineage-graph v-if="offlineLineageGraph" embedded package-only :initial-graph="offlineLineageGraph" />
+    </section>
+
     <section v-if="preview" class="transfer-card preview-card">
       <div class="card-heading">
         <div>
@@ -206,18 +222,6 @@
             </el-select>
           </div>
         </el-checkbox-group>
-      </div>
-      <div v-if="previewLineageRoots.length" class="offline-lineage-panel">
-        <div class="offline-lineage-toolbar">
-          <div>
-            <strong>配置包血缘</strong>
-            <span>血缘来自离线包清单，不依赖目标环境现有配置。</span>
-          </div>
-          <el-select v-model="selectedLineageRoot" size="small" aria-label="选择血缘起点" style="width: 280px">
-            <el-option v-for="root in previewLineageRoots" :key="root.key" :label="root.label" :value="root.key" />
-          </el-select>
-        </div>
-        <lineage-graph v-if="offlineLineageGraph" embedded :initial-graph="offlineLineageGraph" />
       </div>
       <transfer-association-panel
         :associations="preview.associations || []"
@@ -404,6 +408,7 @@ export default {
       logLineage: null,
       logLineageLoading: false,
       selectedLineageRoot: '',
+      selectedLineageProject: '',
       selectedExportRootKey: '',
       options: {
         targetScope: 'PROJECT', targetProjectId: '', createProject: false,
@@ -433,8 +438,12 @@ export default {
     previewFunctionJars() {
       return [...new Set((this.preview?.resources || []).map(resource => resource.functionJar).filter(Boolean))]
     },
+    lineagePreview() {
+      if (!this.isProjectSet) return this.preview
+      return this.setResult?.projects?.find(project => project.code === this.selectedLineageProject)?.lineage
+    },
     previewLineageRoots() {
-      const resources = this.preview?.resources || []
+      const resources = this.lineagePreview?.resources || []
       return resources.map(item => ({ key: item.key, label: `${item.resourceCode || item.key} · ${item.resourceType}${this.resourceVersionLabel(item) ? ` · ${this.resourceVersionLabel(item)}` : ''}` }))
     },
     exportLineageRoots() {
@@ -451,8 +460,8 @@ export default {
       return this.selectedExportRoot?.lineageGraph || null
     },
     offlineLineageGraph() {
-      if (!this.preview || !this.selectedLineageRoot) return null
-      const resources = this.preview.resources || []
+      if (!this.lineagePreview || !this.selectedLineageRoot) return null
+      const resources = this.lineagePreview.resources || []
       const selected = resources.find(item => item.key === this.selectedLineageRoot)
       if (!selected) return null
       const typeMap = { PROJECT: 'PROJECT', RULE: 'RULE', VARIABLE: 'VARIABLE', DATA_OBJECT: 'DATA_OBJECT', FUNCTION: 'FUNCTION', DATABASE: 'DB', SFTP: 'SFTP', EXTERNAL_DATASOURCE: 'DATASOURCE', EXTERNAL_API: 'API', LIST_LIBRARY: 'LIST', MODEL: 'MODEL', EXPERIMENT: 'EXPERIMENT', RULE_VERSION: 'RULE' }
@@ -463,7 +472,7 @@ export default {
         versionLabel: this.resourceVersionLabel(item),
       }]))
       const edges = resources.flatMap(item => (item.references || []).map(reference => ({
-        from: item.key, to: reference.targetKey, label: reference.path || '依赖',
+        from: reference.targetKey, to: item.key, label: reference.path || '依赖',
       })))
       const related = new Set([selected.key])
       const queue = [selected.key]
@@ -670,6 +679,7 @@ export default {
       this.restoreAfterImport = true
       this.importFile = upload?.raw || null
       this.selectedLineageRoot = ''
+      this.selectedLineageProject = ''
       this.selectedResourceKeysDraft = []
       this.resourceActionsDraft = {}
       this.explicitActionKeys.clear()
@@ -747,6 +757,10 @@ export default {
         await restorePublishedStep(step, detail => recordAction(activity, percent, `${state} · ${detail}`))
       }
     },
+    selectLineageProject(code) {
+      this.selectedLineageProject = code
+      this.selectedLineageRoot = this.lineagePreview?.roots?.[0] || this.lineagePreview?.resources?.[0]?.key || ''
+    },
     async reviewSet(apply) {
       if (!this.isProjectSet || this.previewing || this.applying) return
       const file = this.importFile
@@ -764,6 +778,7 @@ export default {
         const response = await transferProjectSet(file, digest, activity, restore ? 75 : 98)
         activity.controller.signal.throwIfAborted()
         this.setResult = response.data
+        if (!apply) this.selectLineageProject(this.setResult.projects[0]?.code)
         this.activationIndex = 0
         if (restore) await this.runActivation(activity, 75)
         const conflicts = this.setResult.projects.reduce((total, project) => total + project.issues.length, 0)
@@ -772,7 +787,7 @@ export default {
         endActivity(activity, !apply && !this.setResult.applied && conflicts ? 'warning' : 'success', message)
       } catch (error) {
         if (file === this.importFile && error !== 'cancel' && error !== 'close' && !activity?.controller.signal.aborted) {
-          if (!this.setResult?.applied) this.setResult = null
+          if (apply && this.setResult && !this.setResult.applied) this.setResult.ready = false
           this.previewError = error.message || '项目合集处理失败'
           endActivity(activity, 'failed', this.previewError)
         }
@@ -1018,11 +1033,12 @@ export default {
 .inline-lineage-panel, .log-lineage-section { margin-top: 16px; padding: 12px; border: 1px solid var(--el-border-color-light); border-radius: 10px; background: var(--el-fill-color-extra-light); }
 .inline-lineage-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 10px; color: var(--el-text-color-secondary); font-size: 12px; }
 .inline-lineage-toolbar strong { color: var(--el-text-color-primary); font-size: 13px; }
-.offline-lineage-panel { margin: 2px 0 18px; padding: 12px; border: 1px solid var(--el-border-color-light); border-radius: 10px; background: var(--el-fill-color-extra-light); }
-.offline-lineage-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 14px; margin-bottom: 10px; }
-.offline-lineage-toolbar > div { display: grid; gap: 3px; min-width: 0; }
+.offline-lineage-panel { margin: 18px 0; padding: 12px; border: 1px solid var(--el-border-color-light); border-radius: 10px; background: var(--el-fill-color-extra-light); }
+.offline-lineage-toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 14px; margin-bottom: 10px; }
+.offline-lineage-toolbar .lineage-heading { display: grid; gap: 3px; min-width: 0; margin-inline-end: auto; }
+.offline-lineage-toolbar .el-select { width: min(280px, 100%); }
 .offline-lineage-toolbar strong { color: var(--el-text-color-primary); font-size: 13px; }
-.offline-lineage-toolbar span { color: var(--el-text-color-secondary); font-size: 12px; }
+.offline-lineage-toolbar .lineage-heading span { color: var(--el-text-color-secondary); font-size: 12px; }
 .offline-lineage-panel :deep(.lineage-page) { padding: 0; }
 .offline-lineage-panel :deep(.lineage-graph-layout) { margin-top: 0; }
 .preview-warning { margin-top: 16px; }

@@ -3,7 +3,7 @@ const { installDistRoutes } = require('./support/distRoutes.cjs')
 const { platformResponse } = require('./support/platformResponse.cjs')
 const baseUrl = process.env.TRANSFER_DEV_URL || 'http://tianshu.local/index.html'
 
-async function installTransferRoutes(page) {
+async function installTransferRoutes(page, projectSet) {
   const { assertClean } = await installDistRoutes(page, {
     origin: new URL(baseUrl).origin, liveStatic: Boolean(process.env.TRANSFER_DEV_URL),
   })
@@ -98,6 +98,11 @@ async function installTransferRoutes(page) {
           ? { packageDigest: 'fixture-digest', conflictCount: 0, roots: ['RULE:101'], resources: [], warnings: [] }
           : { status: 'APPLIED', resources: [{ resourceType: 'RULE', action: 'CREATED', targetId: 201 }] },
       }
+      if (task.operation === 'SET_PREVIEW') data.result = projectSet
+      if (task.operation === 'SET_IMPORT') {
+        data.status = 'FAILED'
+        data.result = { message: '模型发布校验失败：转换函数参数数量应为 5，实际为 7' }
+      }
     } else {
       await route.fallback()
       return
@@ -185,6 +190,35 @@ for (const width of [1440, 1280, 1024, 760, 560]) {
     fixture.assertClean()
   })
 }
+
+test('合集按子包切换血缘，模型发布失败后继续显示原图', async ({ page }) => {
+  const projects = ['CreditA', 'CreditB'].map(code => ({
+    code, resources: 2, settings: 0, issues: [],
+    lineage: { roots: ['MODEL:1'], resources: [
+      { key: 'MODEL:1', resourceType: 'MODEL', resourceCode: code, references: [{ path: '/functionId', targetKey: 'FUNCTION:1' }] },
+      { key: 'FUNCTION:1', resourceType: 'FUNCTION', resourceCode: code + '_score', references: [] },
+    ] },
+  }))
+  const fixture = await installTransferRoutes(page, { ready: true, digest: 'set-digest', projects })
+  await page.goto(baseUrl + '#/transfer')
+  await page.locator('input[type=file]').setInputFiles({ name: 'credit.project-set.zip', mimeType: 'application/zip', buffer: Buffer.from('set') })
+  await page.getByRole('button', { name: '预检项目合集' }).click()
+  const panel = page.locator('.offline-lineage-panel')
+  const current = panel.locator('[data-lineage-model-id="CURRENT"]').first()
+  await expect(current).toContainText('CreditA')
+  await panel.locator('.el-select').filter({ has: page.getByRole('combobox', { name: '选择血缘项目' }) }).click()
+  await page.getByRole('option', { name: 'CreditB', exact: true }).click()
+  await expect(current).toContainText('CreditB')
+  await expect(panel.locator('[data-lineage-model-id="FUNCTION:1"]').first()).toContainText('CreditB_score')
+  const apply = page.getByRole('button', { name: '导入项目合集', exact: true })
+  await apply.click()
+  await page.getByRole('dialog', { name: '确认导入项目合集' }).getByRole('button', { name: '确定' }).click()
+  await expect(page.locator('.import-options .el-alert')).toContainText('转换函数参数数量应为 5，实际为 7')
+  await expect(apply).toBeDisabled()
+  await expect(current).toContainText('CreditB')
+  expect(fixture.lineages).toEqual([])
+  fixture.assertClean()
+})
 
 test('离线迁移页面展示导出、目标范围和冲突策略流程', async ({ page }) => {
   const { assertClean, logRequests } = await installTransferRoutes(page)
