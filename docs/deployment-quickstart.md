@@ -24,59 +24,61 @@ docker compose up --help | grep -E -- '--wait|--wait-timeout'
 python3 --version
 ~~~
 
-**构建机每次发版**在源码仓库根目录运行，需 Node.js 20.19+ 和 Linux 容器模式的 Docker。产物在 `output/`，包括引擎 ZIP、同名 `.sha256` 和 `install-release.sh`。直接使用本次交付时从下一步开始。两条打包命令任选一条。
+### 第一步　把两个文件传到服务器
+
+新服务器上先建一个收文件的目录。**已经在运行天枢的服务器直接按[第 5 节更新](#5-已有服务器更新)。**
 
 ~~~bash
-node scripts/package-deployment.mjs
-# 或
-node scripts/package-deployment.mjs --with-tests
+mkdir -p /root/tianshu-upload
 ~~~
 
-**上传哪些文件**。在接收主机创建暂存目录，例如 `mkdir -p /root/tianshu-upload`，再通过已有的 SSH/SCP 或运维文件渠道上传。
+在自己的电脑上用 WinSCP 或现有上传工具，把下面两个文件原样上传到服务器的 `/root/tianshu-upload/`。
 
-| 文件 | 用途 |
-| --- | --- |
-| `tianshu-deployment-20261129T015531344Z.zip`、同名 `.sha256`、`install-release.sh` | 安装和更新引擎。本次引擎 ZIP 的 SHA-256 为 `165ac95f142ae796d91af04a6aa077af60ac64ed4ae49045014093e8581595bd` |
-| `hengshu-demo-runtime.zip`、`hengshu-credit-routing-cache.project-set.zip` 及各自的 `.sha256` | 需要三个演示项目时使用，分别是模拟供应商和控制台导入的项目合集 |
-| `tianshu-elasticvue2-bb568f75-linux-amd64.zip` 和同名 `.sha256` | 可选，包含与本版 Compose 镜像标签匹配的 Elasticvue 2 离线镜像 |
+- `天枢部署资料-286edeb2-v2.zip`，里面有引擎、三个演示项目和 Elasticvue 镜像。
+- `天枢部署资料-286edeb2-v2.zip.sha256`，用来检查 ZIP 有没有传完整。
 
-**使用配套资料总包时**，先将 `天枢部署资料-286edeb2.zip` 和同名 `.sha256` 上传到运维暂存目录。下例从 root 的暂存目录 `/root/tianshu-upload` 解包。
+### 第二步　在服务器上校验并解压
+
+登录服务器，复制下面两行。看到资料包文件名后面显示 `OK`（或“成功”），命令会继续把文件解压到 `/root/tianshu-upload/286edeb2/`。如果校验失败，重新上传这两个配套文件，再执行同一组命令。
 
 ~~~bash
-set -e
 cd /root/tianshu-upload
-sha256sum -c '天枢部署资料-286edeb2.zip.sha256'
-MEDIA=$(mktemp -d "$PWD/media-XXXXXXXX")
-python3 -X utf8 -m zipfile -e '天枢部署资料-286edeb2.zip' "$MEDIA"
-(cd "$MEDIA" && sha256sum --quiet -c SHA256SUMS.txt)
+sha256sum -c 天枢部署资料-286edeb2-v2.zip.sha256 && python3 -m zipfile -e 天枢部署资料-286edeb2-v2.zip 286edeb2
 ~~~
 
-若已逐个上传文件，直接将 `MEDIA` 设为这些文件所在的绝对路径。日常更新脚本接收上表第一行的**内层引擎 ZIP**。以下步骤在同一个 shell 执行。
+<details>
+<summary>已经下载了上一版资料包，可以继续用</summary>
 
-**首次部署**使用新安装目录和根目录的 .env.server。方式 B/C 以下例的 `/root/tianshu-decision-engine` 为准，方式 A 改用 `/opt/tianshu`。已整理为共享布局的现有服务器从第 5 节开始，使用 config/.env.server 和 config/.env.client。
+如果旧包已经解压，找到存放 `tianshu-deployment-20261129T015531344Z.zip` 的目录，把小脚本放进去。在这个目录运行 `bash prepare-install.sh /root/tianshu-decision-engine` 即可（JAR 直跑填 `/opt/tianshu`）。第 4 节命令中的 `/root/tianshu-upload/286edeb2` 换成你的解压目录。[首次安装准备脚本](../scripts/prepare-install.sh)
+
+如果手上还是上一版 ZIP 和它的校验文件，把两者传到第一步的上传目录，执行以下命令，再把小脚本放入解压出来的 `286edeb2/` 目录。
 
 ~~~bash
-set -e
-ZIP=tianshu-deployment-20261129T015531344Z.zip
-APP=/root/tianshu-decision-engine    # 方式 A 在此改为 /opt/tianshu
-if [ ! -d "$APP" ]; then install -d -m 0755 "$APP"; fi
-cd "$APP"
-if [ -e .env.server ] || [ -e .env.client ] || [ -e docker ] || [ -e config ] || [ -e deploy-prod ]; then echo '已有安装，请转第 5 节'; exit 1; fi
-cp -- "$MEDIA/$ZIP" "$MEDIA/$ZIP.sha256" .
-sha256sum -c "$ZIP.sha256"
-STAGE=$(mktemp -d)
-(umask 022; python3 -X utf8 -m zipfile -e "$ZIP" "$STAGE")
-(cd "$STAGE" && sha256sum --quiet -c SHA256SUMS.txt)
-cp -a "$STAGE/docker" .
-install -m 0755 "$STAGE/install-release.sh" ./install-release.sh
-install -m 0600 "$STAGE/.env.server.example" .env.server
-# full 或另行部署 SDK 时执行
-install -m 0600 "$STAGE/.env.client.example" .env.client
-# 给独立 SFTP 保留稳定的 JAR 路径
-install -D -m 0644 docker/runtime/server.jar docker/rule-engine-sftp/server.jar
+cd /root/tianshu-upload
+sha256sum -c 天枢部署资料-286edeb2.zip.sha256 && python3 -m zipfile -e 天枢部署资料-286edeb2.zip 286edeb2
 ~~~
 
-编辑配置后再启动。模板中的示例密码、密钥和域名须换成现场值。
+</details>
+
+### 第三步　按部署方式选一条命令
+
+**用 Docker 运行天枢（分开部署或 full）**，复制这一行。
+
+~~~bash
+bash /root/tianshu-upload/286edeb2/prepare-install.sh /root/tianshu-decision-engine
+~~~
+
+**直接用 Java 运行 JAR**，复制这一行。
+
+~~~bash
+bash /root/tianshu-upload/286edeb2/prepare-install.sh /opt/tianshu
+~~~
+
+看到 **“首次安装文件已准备好”** 就完成了这一步。脚本已校验引擎包，放好 Docker 文件、SFTP 用的 JAR，以及 `.env.server` 和 `.env.client`。如果提示目录已有文件，先确认是否为现有天枢安装，已有安装按第 5 节操作。
+
+### 第四步　填写本机配置
+
+Docker 部署执行 `cd /root/tianshu-decision-engine`，JAR 部署执行 `cd /opt/tianshu`。进入安装目录后，用 `vi .env.server` 或熟悉的编辑器填写本站配置，然后在这个目录按第 2 节启动服务。
 
 MySQL root、MySQL 应用账号、Redis、Kafka、SFTP、ES 管理员、ES 日志账号和 RULE_AUTH_MASTER_KEY **分别生成**独立随机值，例如每项运行一次 `openssl rand -hex 32`。ES 管理员和应用密码分别填入 ELASTICSEARCH_BOOTSTRAP_PASSWORD 和 RULE_SEARCH_PASSWORD。请为正式安装备份生效配置与主密钥。
 
@@ -220,25 +222,28 @@ docker compose --env-file .env.client --env-file .env.server -f docker/docker-co
 
 **Elasticvue 2 同域登录**。在生效的服务端 env 设置 `ELASTICVUE_PUBLIC_URL=https://rule.hengshucredit.com/es/`，将域名换成本站域名，重新创建 server 副本或重启 JAR 使修改生效。先在 ES 创建个人只读账号。`setup_es_user.py` 创建的是写入日志的服务账号。只读账号的创建命令和快照查看权限见 [ES 账号配置](../docker/rule-engine-elasticsearch/README.md#首次开通个人只读账号)。
 
-如使用配套离线镜像，在 `MEDIA` 中验包加载，再启动 Elasticvue。下例用于 NPM 已与 Elasticvue 共用引擎网络的情况。
+如使用配套离线镜像，在天枢安装目录执行以下命令。下例使用第 1 节已经解压的文件，NPM 与 Elasticvue 共用引擎网络。
 
 ~~~bash
-(cd "$MEDIA" && sha256sum -c tianshu-elasticvue2-bb568f75-linux-amd64.zip.sha256)
-EV_STAGE=$(mktemp -d)
-python3 -X utf8 -m zipfile -e "$MEDIA/tianshu-elasticvue2-bb568f75-linux-amd64.zip" "$EV_STAGE"
-docker image load -i "$EV_STAGE/tianshu-elasticvue2-linux-amd64.tar"
+(cd /root/tianshu-upload/286edeb2 && sha256sum -c tianshu-elasticvue2-bb568f75-linux-amd64.zip.sha256) &&
+python3 -m zipfile -e /root/tianshu-upload/286edeb2/tianshu-elasticvue2-bb568f75-linux-amd64.zip elasticvue-image &&
+docker image load -i elasticvue-image/tianshu-elasticvue2-linux-amd64.tar &&
 docker compose --env-file .env.server -f docker/docker-compose.elasticvue2.yml up -d --no-build elasticvue
 ~~~
 
 若 NPM 有独立网络，在 env 中填写 `NPM_NETWORK` 并在同一条启动命令追加第二个 `-f docker/docker-compose.elasticvue.npm-network.yml`（放在 `up` 前）。在线构建可将 `--no-build` 换成 `--build`。在原 Proxy Host 增加 Custom Location，路径填 `/es/`，协议 `http`，主机 `elasticvue`，端口 `8080`，转发时保留路径。打开同域 `/es/`，输入个人 ES 账号密码即可。页面自动连接 `/es/backend/`。包内代理上游是 `elasticsearch:9200`。接外部集群时同步调整 Elasticvue 的上游和 CA。具备全局及全部项目日志查看权限的操作者还可从 **执行日志 → 运行状态 → 打开 Elasticvue** 进入。
 
-**三个演示项目**。在需要导入的安装根目录准备两个 ZIP。B/C 使用以下命令。方式 A 使用同样的前四行准备文件，然后按 [宿主机 JAR 的演示绑定](deployment-jar.md#导入三个演示项目) 启动模拟供应商。
+**三个演示项目**。先在天枢安装目录复制演示 ZIP 和对应的校验文件，再解压模拟供应商。
 
 ~~~bash
-cp -- "$MEDIA"/hengshu-{demo-runtime,credit-routing-cache.project-set}.zip{,.sha256} .
-sha256sum -c hengshu-demo-runtime.zip.sha256
-sha256sum -c hengshu-credit-routing-cache.project-set.zip.sha256
-python3 -X utf8 -m zipfile -e hengshu-demo-runtime.zip .
+cp /root/tianshu-upload/286edeb2/hengshu-*.zip* . &&
+sha256sum -c hengshu-demo-runtime.zip.sha256 hengshu-credit-routing-cache.project-set.zip.sha256 &&
+  python3 -m zipfile -e hengshu-demo-runtime.zip .
+~~~
+
+方式 B/C 在安装目录执行下面一行。方式 A 按 [宿主机 JAR 的演示步骤](deployment-jar.md#导入三个演示项目) 启动模拟供应商。
+
+~~~bash
 bash demo-runtime/init-demo.sh hengshu-credit-routing-cache.project-set.zip
 ~~~
 
@@ -280,13 +285,31 @@ docker compose --env-file .env.server -f docker/docker-compose.kafka.yml exec -T
 
 ## 5. 已有服务器更新
 
+<details>
+<summary>需要自己生成新版本 ZIP 时，在构建机上打包</summary>
+
+在源码仓库根目录运行一条打包命令，构建机需 Node.js 20.19+ 和支持 Linux 容器的 Docker。新 ZIP、同名 `.sha256` 和安装脚本会出现在 `output/`。若需同时运行测试，给这条命令追加 `--with-tests`。
+
+~~~bash
+node scripts/package-deployment.mjs
+~~~
+
+</details>
+
 **更新前**，记录当前副本数、端口、Compose 主文件和所有覆盖文件。若之前运行了演示初始化脚本并单独给 server 追加了临时覆盖，先按第 4 节恢复日常启动参数。备份 MySQL（含二进制模型，逻辑备份使用 `mysqldump --single-transaction --hex-blob`）、生效 env 与原 `RULE_AUTH_MASTER_KEY`、模型文件、SFTP 数据卷及主机密钥。使用 ES 时保存可恢复快照，使用演示绑定时保留私有卷。若首次开启 ES，先完成第 2 节的 ES 启动、账号验证和应用连接配置，再运行应用更新。
 
-**方式 B/C** 将本次引擎 ZIP、同名 `.zip.sha256` 和配套 `install-release.sh` 放入**原安装根目录**。如果使用第 1 节的资料总包，在原安装根目录执行 `cp -- "$MEDIA"/tianshu-deployment-20261129T015531344Z.zip{,.sha256} .` 及 `install -m 0755 "$MEDIA/install-release.sh" ./install-release.sh`。平铺结构用 `.env.server`。存在 `.deployment-layout.json` 的共享布局用 `config/.env.server`，full 同时使用相同目录的 `.env.client`。安装器会识别布局。已有 `deploy-prod/` 旧目录但缺少布局记录时，先按包内 `README-DEPLOY.md` 核对原运行目录及挂载。
+**方式 B/C 日常更新**。在电脑上打开资料包，把里面这两个文件上传到服务器**原来运行天枢的安装目录**，也就是已有 `install-release.sh` 的目录。自己打包时，这两个文件来自 `output/`。
+
+- `tianshu-deployment-20261129T015531344Z.zip`
+- `tianshu-deployment-20261129T015531344Z.zip.sha256`
+
+登录服务器，进入原安装目录（通常是 `cd /root/tianshu-decision-engine`），执行下面一行。脚本缺失或需要更新时，将同一批发布文件中的 `install-release.sh` 一并上传。
 
 ~~~bash
 bash install-release.sh tianshu-deployment-20261129T015531344Z.zip
 ~~~
+
+原来用根目录 `.env.server` 的部署继续读取这份配置。带 `.deployment-layout.json` 的共享部署读取 `config/.env.server`，full 同时使用同目录的 `.env.client`。安装器会识别布局。已有 `deploy-prod/` 旧目录但缺少布局记录时，先按包内 `README-DEPLOY.md` 核对原运行目录及挂载。
 
 安装器识别现有 Compose 和副本数，备份应用，替换 server、Web 以及已部署的 SDK，重建并等待健康检查。维护窗口内有短暂停服。数据库结构由 server 在命名锁内自动比对、升级、复核。已有机构凭据升级后默认仅全局，可在项目管理中逐条扩大范围。若现场 Compose 早于 ES 或 SFTP 功能，更新前先将本包相同拓扑中缺少的服务环境变量映射合入原定义。旧版首次接入新 ES 副本策略时，在维护窗口执行一次 `python3 docker/rule-engine-elasticsearch/log_replica_policy.py --url http://127.0.0.1:9200 --prefix tianshu`，前缀和地址取现场值。[索引副本和旧卷迁移](../docker/rule-engine-elasticsearch/README.md)
 

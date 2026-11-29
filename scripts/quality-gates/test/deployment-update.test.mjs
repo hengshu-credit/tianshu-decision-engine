@@ -15,6 +15,74 @@ const prepare = blocks.find(block => block.includes('NEXT_RUNTIME_DIR='))
 const replace = blocks.find(block => block.includes('mv "$APP_RUNTIME_DIR"'))
 const bash = process.platform === 'win32' ? 'C:/Program Files/Git/bin/bash.exe' : 'bash'
 
+test('首次准备实际发布文件，校验失败可重试，重复执行保留现场配置', () => {
+  const fixture = mkdtempSync(path.join(os.tmpdir(), 'tianshu prepare '))
+  try {
+    const media = path.join(fixture, 'upload files')
+    const installed = path.join(fixture, 'installation')
+    const name = 'tianshu-deployment-test.zip'
+    const archive = path.join(media, name)
+    const checksum = archive + '.sha256'
+    const interpreter = process.platform === 'win32' ? 'python' : 'python3'
+    mkdirSync(media)
+    writeFileSync(path.join(media, 'prepare-install.sh'), readFileSync(path.join(root, 'scripts/prepare-install.sh')))
+    if (process.platform === 'win32') writeFileSync(path.join(fixture, 'python3'), '#!/bin/sh\nexec python "$@"\n')
+    const files = {
+      'deploy.py': readFileSync(path.join(root, 'scripts/deploy.py'), 'utf8'),
+      'BUILD-INFO.txt': 'fixture', 'docker/runtime/server.jar': 'server', 'docker/runtime/runtime.jar': 'runtime',
+      'docker/runtime/dist/index.html': 'web', 'install-release.sh': 'exit 91', 'compose-down.sh': 'exit 92',
+      '.env.server.example': 'SERVER_REPLICAS=2\n', '.env.client.example': 'client-template'
+    }
+    const hash = value => createHash('sha256').update(value).digest('hex')
+    function writeArchive(contents = files, corruptManifest = false) {
+      const sums = Object.entries(contents).map(([key, value]) => `${hash(value)}  ${key}\n`).join('')
+      const zip = spawnSync(interpreter, ['-X', 'utf8', '-c', 'import sys, json, zipfile\nwith zipfile.ZipFile(sys.argv[1], "w") as z:\n for key, value in json.load(sys.stdin).items(): z.writestr(key, value)', archive], {
+        input: JSON.stringify({ ...contents, 'SHA256SUMS.txt': corruptManifest ? sums.replace(hash('server'), '0'.repeat(64)) : sums }),
+        encoding: 'utf8'
+      })
+      assert.equal(zip.status, 0, zip.stderr)
+      writeFileSync(checksum, hash(readFileSync(archive)) + '  ' + name + '\n')
+    }
+    const prepareFiles = (...args) => spawnSync(bash, ['-c',
+      'export PATH="$PWD:$PATH"; bash "upload files/prepare-install.sh" "$@"', 'test', ...args
+    ], { cwd: fixture, encoding: 'utf8' })
+
+    writeArchive(files, true)
+    assert.notEqual(prepareFiles('installation').status, 0)
+    assert.ok(!existsSync(installed))
+    writeArchive()
+    const good = readFileSync(checksum)
+    for (const invalid of [hash(readFileSync(archive)) + '  other.zip\n', '0'.repeat(64) + '  ' + name + '\n']) {
+      writeFileSync(checksum, invalid)
+      assert.notEqual(prepareFiles('installation').status, 0)
+      assert.ok(!existsSync(installed))
+    }
+    writeFileSync(checksum, good)
+    mkdirSync(installed)
+    const success = prepareFiles('installation')
+    assert.equal(success.status, 0, success.stderr)
+    assert.match(success.stdout, /首次安装文件已准备好/)
+    for (const file of ['docker/runtime/dist/index.html', 'install-release.sh', 'compose-down.sh']) {
+      assert.equal(readFileSync(path.join(installed, file), 'utf8'), files[file])
+    }
+    assert.equal(readFileSync(path.join(installed, 'docker/rule-engine-sftp/server.jar'), 'utf8'), files['docker/runtime/server.jar'])
+    assert.deepEqual(readFileSync(path.join(installed, name)), readFileSync(archive))
+    assert.equal(readFileSync(path.join(installed, '.env.client'), 'utf8'), files['.env.client.example'])
+    assert.match(readFileSync(path.join(installed, '.env.server'), 'utf8'), /SERVER_REPLICAS=2\s+SFTP_SERVER_JAR=\.\/rule-engine-sftp\/server\.jar/)
+    writeFileSync(path.join(installed, '.env.server'), 'existing-site')
+    assert.notEqual(prepareFiles('installation').status, 0)
+    assert.equal(readFileSync(path.join(installed, '.env.server'), 'utf8'), 'existing-site')
+
+    writeArchive({ ...files, '.env.server': 'SERVER_REPLICAS=4\n' })
+    writeFileSync(path.join(media, 'tianshu-deployment-other.zip'), 'other release')
+    assert.notEqual(prepareFiles('second installation').status, 0)
+    const explicit = prepareFiles('second installation', path.join('upload files', name).split(path.sep).join('/'))
+    assert.equal(explicit.status, 0, explicit.stderr)
+    assert.equal(readFileSync(path.join(fixture, 'second installation', '.env.server'), 'utf8'), 'SERVER_REPLICAS=4\n')
+    assert.deepEqual(readdirSync(fixture).filter(file => file.startsWith('.tianshu-prepare-')), [])
+  } finally { rmSync(fixture, { recursive: true, force: true }) }
+})
+
 test('归档入口绑定指定 ZIP 的校验值，同一命令可初始化和重复更新', () => {
   const directory = mkdtempSync(path.join(os.tmpdir(), 'tianshu archive '))
   const interpreter = process.platform === 'win32' ? 'python' : 'python3'
