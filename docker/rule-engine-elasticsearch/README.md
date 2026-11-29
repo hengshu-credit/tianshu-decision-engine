@@ -6,7 +6,7 @@
 
 ## 1. 准备网络和生效配置
 
-首次安装时先按引擎发布包根目录的 `README-DEPLOY.md` 准备 MySQL、Redis、默认 SFTP、主密钥和 CORS 等应用配置，使用发布包的安装脚本启动一次引擎，待应用网络建立后再启用 ES。已有环境通过下面的命令核对 server 的网络，`ENGINE_NETWORK` 使用显示的实际网络名。
+新装并启用 ES 时，先启动 MySQL 等基础服务建立引擎网络，再启动 ES、创建日志账号，最后启动 server。已有环境可在应用更新前完成 ES 部署。使用下面的命令核对现有 server 的网络，`ENGINE_NETWORK` 填实际网络名。[三种部署方式与更新命令](../../docs/deployment-quickstart.md)
 
 ```bash
 docker ps --filter label=com.docker.compose.service=server --format '{{.Names}} {{.Networks}}'
@@ -135,6 +135,42 @@ docker compose --env-file config/.env.server -f docker/docker-compose.elasticvue
 ```
 
 平铺布局使用 `.env.server`。同机 NPM 有独立网络时，在 env 填入实际的 `NPM_NETWORK`，并追加 `-f docker/docker-compose.elasticvue.npm-network.yml`。NPM 在引擎域名下把 `/es/` 完整转发到 `http://elasticvue:8080`；`ELASTICVUE_PUBLIC_URL` 填写该域名下的完整 `/es/` 页面地址。进入页面只需输入个人 ES 账号密码。前端连接同域 `/es/backend/`，集群认证与授权由 ES 执行。使用镜像交付时，先加载同标签的镜像，再用上述命令中的 `--no-build` 替换 `--build`。
+
+#### 首次开通个人只读账号
+
+页面预填的 `tianshu_reader` 需要部署方在 ES 中创建，用户名可改。以下命令在标准同机部署的安装根目录执行，为一位授权查看**该安装全部项目日志正文**的人员创建账号和专属只读角色。两个参数依次是实际日志前缀和新用户名。每位使用者应有独立账号；已有身份系统时，也可通过 ES 角色映射分配相同权限。管理员密码和新密码都通过终端隐藏输入。
+
+~~~bash
+python3 - tianshu tianshu_reader <<'PY'
+import getpass, re, sys
+sys.path.insert(0, 'docker/rule-engine-elasticsearch')
+from log_replica_policy import KINDS, client
+
+prefix, user = sys.argv[1:]
+if not re.fullmatch(r'[a-z0-9][a-z0-9-]{0,62}', prefix) or not re.fullmatch(r'[A-Za-z0-9_-]{1,64}', user):
+    raise SystemExit('请核对索引前缀和用户名')
+url = 'http://127.0.0.1:9200'
+api = client(url, 'elastic', getpass.getpass('elastic 当前密码：'))
+role = user + '_log_view'
+user_path, role_path = '/_security/user/' + user, '/_security/role/' + role
+if api('GET', user_path, optional=True):
+    raise SystemExit('用户已存在，请核对并沿用其授权')
+names = [f'{prefix}-{kind}-v1-*' for kind in KINDS]
+grant = {'cluster': ['monitor'], 'indices': [{'names': names, 'privileges': ['read', 'view_index_metadata', 'monitor']}]}
+if api('GET', role_path, optional=True):
+    raise SystemExit('同名角色已存在，请由 ES 管理员复核其授权或为新人选用独立账号名')
+pw = getpass.getpass('新只读账号密码：')
+if len(pw) < 12 or pw != getpass.getpass('确认新密码：'):
+    raise SystemExit('新密码需至少 12 个字符且两次一致')
+api('PUT', role_path, grant)
+api('PUT', user_path, {'password': pw, 'roles': [role]})
+if client(url, user, pw)('GET', '/_security/_authenticate')['username'] != user:
+    raise SystemExit('账号身份复核失败')
+print('可使用此账号登录 Elasticvue：', user)
+PY
+~~~
+
+外部集群请使用现场 HTTPS 管理地址和受信 CA。包内 Elasticvue 容器独立读取 `elasticvue2/nginx.conf`，默认连接 `elasticsearch:9200`。外部 HTTPS 集群需同时将该文件的 `$cluster` 改为实际 DNS 名和端口，将 `proxy_pass` 改为 HTTPS，在 `/es/backend/` 内设置 `proxy_ssl_server_name on`、`proxy_ssl_name` 为证书域名、`proxy_ssl_verify on`、`proxy_ssl_trusted_certificate` 为容器内 CA 文件。把定制配置只读挂载到 `/etc/nginx/conf.d/elasticvue.conf` 并挂载对应 CA 后重建 Elasticvue。
 
 **快照页**需要集群级快照监控权限。普通日志读者可继续使用原有索引权限。经授权的快照查看人员可附加独立角色，权限包括 `monitor_snapshot` 和用于读取生命周期策略的 `read_slm`。这些权限允许查看整个集群的快照元数据，管理员应按人员分配。以下命令在 ES 所在主机创建专用角色（已存在同名自定义角色时，先审阅其权限）。随后在 ES 用户或角色映射上为获批人员追加该角色，保留其原有角色。
 

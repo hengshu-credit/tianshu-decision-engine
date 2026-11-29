@@ -398,7 +398,7 @@ Java/Spring Bean 原生实现属于可信服务器代码能力，配置、导入
 
 在「项目管理 → 全局项目鉴权」统一配置合作方的 Basic、API Key 或 HMAC 凭据。凭据可执行全局规则和实验，也可明确授权指定或全部项目；全部项目引擎客户端使用独立的 Ed25519 密钥。[全局项目鉴权与授权范围](docs/institution-auth.md)
 
-从打包到上线的命令见[三种部署方式速查](docs/deployment-quickstart.md)，包含六项基础服务、JAR 直跑、分离部署、full、多副本与日常更新。
+首次安装和已有环境更新请使用[天枢从零部署与版本更新教程](docs/deployment-quickstart.md)。教程提供六项基础服务、JAR / 分离 / full 三种启动方式，以及同域 Elasticvue、机构 SFTP、三个演示项目、升级与日志对账命令。
 
 ### 在数据库客户端查看 ER 图
 
