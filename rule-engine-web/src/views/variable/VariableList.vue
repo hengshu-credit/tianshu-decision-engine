@@ -398,12 +398,19 @@
             :data="objectTableRows" sticky-parents row-key="key" border size="small" show-overflow-tooltip
             :span-method="objectTableSpan" @row-click="handleObjectRowClick" @row-hover="hoveredObjectGuides = $event?.guides ?? []"
           >
-            <el-table-column v-for="(column, columnIndex) in visibleObjectColumns" :key="column.key"
+            <el-table-column v-for="column in visibleObjectColumns" :key="column.key"
               :column-key="column.key" :label="column.label" :min-width="column.minWidth" :width="column.width"
               :align="column.align || 'left'"
             >
               <template #default="{ row: item }">
-                <span v-if="columnIndex === 0 && !item.pager" class="object-tree-prefix" :style="{ '--tree-depth': item.depth }">
+                <el-pagination v-if="item.pager" size="small"
+                  :aria-label="item.node.object.objectCode + '的字段分页'"
+                  :current-page="objectFieldPage(item.node)" :page-size="objectFieldPageSize"
+                  :total="objectFieldRootTotal(item.node)" layout="total,prev,pager,next"
+                  @current-change="handleObjectFieldPageChange(item.node, $event)"
+                />
+                <div v-else-if="column.key === 'objectCode'" class="object-tree-cell"
+                  :class="{ 'is-object': !item.field }" :style="{ '--tree-depth': item.depth }">
                   <span class="object-tree-guides" aria-hidden="true">
                     <i v-for="guide in item.guides" :key="guide" class="object-tree-guide"
                       :class="{ 'is-active': guide === hoveredObjectGuides.at(-1) || guide === hoveredObjectGuides.at(-2) }"
@@ -412,21 +419,16 @@
                   <button v-if="item.expandable" type="button" class="object-field-toggle"
                     :aria-expanded="item.expanded" :aria-label="'展开或收起 ' + item.code"
                     @click.stop="toggleObjectTableRow(item)"
-                  >{{ item.expanded ? '▾' : '▸' }}</button>
-                </span>
-                <el-pagination v-if="item.pager" size="small"
-                  :aria-label="item.node.object.objectCode + '的字段分页'"
-                  :current-page="objectFieldPage(item.node)" :page-size="objectFieldPageSize"
-                  :total="objectFieldRootTotal(item.node)" layout="total,prev,pager,next"
-                  @current-change="handleObjectFieldPageChange(item.node, $event)"
-                />
-                <code v-else-if="column.key === 'objectCode'" class="script-name-code" :title="item.code">{{ item.code }}</code>
+                  ></button>
+                  <span v-else class="object-tree-leaf" aria-hidden="true"></span>
+                  <code class="script-name-code" :title="item.code">{{ item.code }}</code>
+                </div>
                 <template v-else-if="column.key === 'objectLabel'">{{ item.field ? item.field.varLabel : item.node.object.objectLabel }}</template>
                 <code v-else-if="column.key === 'scriptName'" class="script-name-code">{{ item.scriptName }}</code>
-                <el-tag v-else-if="column.key === 'scope'" size="small"
+                <el-tag v-else-if="column.key === 'scope' && !item.field" size="small"
                   :class="item.node.object.scope === 'GLOBAL' ? 'el-tag--scope-global' : 'el-tag--scope-project'"
                 >{{ scopeTagLabel(item.node.object.scope) }}</el-tag>
-                <template v-else-if="column.key === 'projectName'">{{ item.node.object.projectName || getProjectName(item.node.object.projectId) || '—' }}</template>
+                <template v-else-if="column.key === 'projectName' && !item.field">{{ item.node.object.projectName || getProjectName(item.node.object.projectId) || '—' }}</template>
                 <template v-else-if="column.key === 'objectType'">
                   <el-tag v-if="item.field" size="small" :type="typeTagColor(item.field.varType)">{{ typeLabel(item.field.varType) }}</el-tag>
                   <span v-else>{{ objTypeLabel(item.node.object.objectType) }}</span>
@@ -442,7 +444,7 @@
                   <el-tag v-else-if="item.node.object.sourceType" size="small" type="info">{{ item.node.object.sourceType }}</el-tag>
                 </template>
                 <template v-else-if="column.key === 'fieldCount'">{{ item.field ? item.field.children?.length : objectFieldTotal(item.node) }}</template>
-                <template v-else-if="column.key === 'updateTime'">{{ formatUpdateTime((item.field || item.node.object).updateTime) }}</template>
+                <template v-else-if="column.key === 'updateTime' && (!item.field || item.field.updateTime)">{{ formatUpdateTime((item.field || item.node.object).updateTime) }}</template>
                 <governance-resource-status v-else-if="column.key === 'status' && !item.field"
                   resource-type="DATA_OBJECT" :resource-id="item.node.object.id" :status="item.node.object.status" />
               </template>
@@ -2431,16 +2433,16 @@ export default {
         'varType', 'varSource', 'defaultValue', 'valueRange',
       ],
       objectColumns: [
-        { key: 'objectCode', label: '对象编码', minWidth: 280, required: true },
+        { key: 'objectCode', label: '对象编码', minWidth: 252, required: true },
         { key: 'objectLabel', label: '对象名称', minWidth: 140 },
         { key: 'scriptName', label: '脚本名称', minWidth: 140 },
         { key: 'scope', label: '作用范围', width: 90, align: 'center' },
         { key: 'projectName', label: '项目名称', minWidth: 120 },
-        { key: 'objectType', label: '类型', width: 130, align: 'center' },
+        { key: 'objectType', label: '类型', width: 100, align: 'center' },
         { key: 'source', label: '来源', minWidth: 100, align: 'center' },
-        { key: 'fieldCount', label: '字段数', width: 80, align: 'center' },
-        { key: 'updateTime', label: '更新时间', minWidth: 165, align: 'center' },
-        { key: 'status', label: '状态', minWidth: 160, align: 'center' },
+        { key: 'fieldCount', label: '字段数', width: 68, align: 'center' },
+        { key: 'updateTime', label: '更新时间', width: 165, align: 'center' },
+        { key: 'status', label: '状态', width: 132, align: 'center' },
       ],
       objectColumnOrder: [
         'objectCode', 'objectLabel', 'scriptName', 'scope', 'projectName',
@@ -5844,14 +5846,6 @@ export default {
   white-space: normal;
   overflow-wrap: anywhere;
 }
-.object-field-toggle {
-  border: 0;
-  padding: 0 4px;
-  background: transparent;
-  color: inherit;
-  cursor: pointer;
-  font: inherit;
-}
 .var-list-section {
   margin-bottom: 24px;
 }
@@ -5870,25 +5864,68 @@ export default {
 .data-object-table :deep(.el-table__body .el-table__row > td.el-table__cell) {
   background: var(--tianshu-bg-surface) !important;
 }
-.object-tree-prefix {
-  --tree-step: 24px;
-  display: inline-flex;
-  vertical-align: middle;
+.object-tree-cell {
+  --tree-step: 16px;
+  display: flex;
   align-items: center;
-  justify-content: flex-end;
-  width: calc(var(--tree-depth) * var(--tree-step) + 18px);
-  margin-inline-end: 4px;
+  gap: 6px;
+  padding-inline-start: min(calc(var(--tree-depth) * var(--tree-step)), 50%);
+
+  .script-name-code {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  &.is-object .script-name-code {
+    font-weight: 600;
+  }
+}
+.object-field-toggle, .object-tree-leaf {
+  display: inline-grid;
+  place-items: center;
+  flex: 0 0 22px;
+  height: 22px;
+}
+.object-field-toggle {
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: var(--tianshu-bg-muted);
+  color: var(--tianshu-text-secondary);
+  cursor: pointer;
+  &::before {
+    content: '';
+    width: 6px;
+    height: 6px;
+    border: solid currentColor;
+    border-width: 0 1.5px 1.5px 0;
+    transform: rotate(-45deg);
+  }
+  &[aria-expanded="true"]::before {
+    transform: translateY(-1px) rotate(45deg);
+  }
+  &:hover, &:focus-visible {
+    background: var(--tianshu-bg-active);
+    color: var(--el-color-primary);
+  }
+}
+.object-tree-leaf::before {
+  content: '';
+  width: 8px;
+  border-top: 1px solid var(--tianshu-border);
 }
 .object-tree-guides {
   position: absolute;
   inset-block: 0 -1px;
   inset-inline-start: 4px;
   display: flex;
-  column-gap: calc(var(--tree-step) - 3px);
+  max-width: 50%;
+  overflow: hidden;
+  column-gap: calc(var(--tree-step) - 1px);
   pointer-events: none;
 }
 .object-tree-guide {
-  width: 3px;
+  flex: 0 0 1px;
   background-color: var(--tianshu-designer-accent-border);
 }
 .object-tree-guide.is-active {

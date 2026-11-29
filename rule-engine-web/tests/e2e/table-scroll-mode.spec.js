@@ -330,6 +330,43 @@ for (const mode of ['FIXED', 'AUTO']) test(`大型对象在 ${mode} 模式按可
   harness.assertClean()
 })
 
+test('作用范围移至首列后仍在编码列展开，字段行省略继承的归属', async ({ page }) => {
+  const origin = process.env.E2E_DEV_BASE_URL || 'http://tianshu.local'
+  const data = createDocsApiData()
+  const node = data.get('/api/rule/dataobject/tree').tree[0]
+  node.object.scope = 'PROJECT'
+  node.object.projectName = '申请审核'
+  const harness = await installDistRoutes(page, { origin, liveStatic: Boolean(process.env.E2E_DEV_BASE_URL), apiData: data })
+  await page.goto(origin + '/#/variable')
+  await page.getByRole('tab', { name: '数据对象', exact: true }).click()
+  await page.locator('#pane-objects').getByRole('button', { name: '设置表格显示字段' }).click()
+  const panel = page.locator('.table-column-settings__panel:visible')
+  const scope = panel.getByRole('listitem').filter({ hasText: '作用范围' })
+  const moveUp = scope.getByRole('button', { name: '上移字段' })
+  const moves = await scope.evaluate(el => Array.from(el.parentElement.children).indexOf(el))
+  for (let i = 0; i < moves; i++) await moveUp.click()
+  await panel.getByRole('button', { name: '应用' }).click()
+
+  const table = page.getByTestId('data-object-table')
+  const headers = await table.getByRole('columnheader').allTextContents()
+  expect(headers[0]).toBe('作用范围')
+  const row = table.getByRole('row').filter({ has: page.getByRole('button', { name: '展开或收起 ' + node.object.objectCode, exact: true }) })
+  const cell = (r, label) => r.getByRole('cell').nth(headers.indexOf(label))
+  await expect(cell(row, '作用范围')).toContainText('项目')
+  await expect(cell(row, '项目名称')).toHaveText('申请审核')
+  const toggle = cell(row, '对象编码').getByRole('button')
+  await toggle.focus()
+  await page.keyboard.press('Enter')
+  await expect(toggle).toHaveAttribute('aria-expanded', 'true')
+  const fieldRow = table.getByRole('row').filter({ has: page.getByText(node.variables[0].varCode, { exact: true }) }).first()
+  await expect(cell(fieldRow, '对象编码')).toContainText(node.variables[0].varCode)
+  await expect(cell(fieldRow, '作用范围')).toHaveText('')
+  await expect(cell(fieldRow, '项目名称')).toHaveText('')
+  await toggle.click()
+  await expect(fieldRow).toHaveCount(0)
+  harness.assertClean()
+})
+
 test('悬停仅点亮本组和直接上一级竖线，切换分支或移出后恢复', async ({ page }) => {
   const origin = process.env.E2E_DEV_BASE_URL || 'http://tianshu.local'
   const data = createDocsApiData()
