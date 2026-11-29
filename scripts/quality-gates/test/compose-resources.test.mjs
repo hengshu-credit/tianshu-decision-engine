@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { readFileSync } from 'node:fs'
+import { readFileSync, readdirSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -14,6 +14,22 @@ const topologies = {
   'docker-compose.redis.yml': ['redis'],
   'docker-compose.kafka.yml': ['kafka'],
 }
+
+test('端口指南、服务及端口覆盖文件使用的参数均可在服务端模板中找到', () => {
+  const template = readFileSync(path.join(root, '.env.server.example'), 'utf8')
+  const keys = new Set([...template.matchAll(/^(?:#\s*)?([A-Z][A-Z0-9_]+)=/gm)].map(match => match[1]))
+  const dir = path.join(root, 'docker', 'publish-ports')
+  const guide = readFileSync(path.join(dir, 'README.md'), 'utf8').match(/~~~dotenv\r?\n([\s\S]*?)~~~/)[1]
+  const files = [
+    ...['sftp', 'elasticsearch', 'elasticvue2', 'elasticvue.npm-network', 'clamd'].map(mode => path.join(root, 'docker', `docker-compose.${mode}.yml`)),
+    ...readdirSync(dir).filter(file => file.endsWith('.yml')).map(file => path.join(dir, file))
+  ]
+  const referenced = new Set([...guide.matchAll(/^([A-Z][A-Z0-9_]+)=/gm)].map(match => match[1]))
+  for (const file of files) {
+    for (const match of readFileSync(file, 'utf8').matchAll(/(?<!\$)\$\{([A-Z][A-Z0-9_]*)/g)) referenced.add(match[1])
+  }
+  assert.deepEqual([...referenced].filter(key => !keys.has(key)).sort(), [], '.env.server.example 缺少部署参数')
+})
 
 test('自定义的六个宿主机端口与容器内业务连接独立', () => {
   const guide = readFileSync(path.join(root, 'docker/publish-ports/README.md'), 'utf8')

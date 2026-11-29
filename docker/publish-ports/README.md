@@ -8,6 +8,10 @@ python3 -m zipfile -e tianshu-ports-28085-28093.zip .
 
 ## 1. 编辑生效的 .env.server
 
+仓库和引擎 ZIP 中的通用模板叫 `.env.server.example`。下面的数值对应本次六个宿主机端口。例如模板的 `FRONTEND_PORT=9090` 在这套部署中改为 `28085`。Docker 网络内的 SFTP、ES、ClamD 分别使用 2222、9200、3310。
+
+使用 `286edeb2` 发布包的已有安装，需要手工补上 `ENGINE_SFTP_HOST_PORT`、`CLAMD_HOST_PORT`、`TIANSHU_SERVICE_BIND_IP`。三个参数由本页的 Compose 覆盖文件读取。请将端口配置合并进正在使用的 `.env.server`（共享布局为 `config/.env.server`），保留本站密码、主密钥和 SFTP 指纹。
+
 把下面同名行改成示例值，缺少的行再补上。把三处 `192.168.10.20` 换成这台服务器**实际拥有、调用方能到达的内网网卡 IPv4 地址**。ES、Elasticvue 和 ClamD 的内网监听使用这个具体地址。ES 和 Elasticvue 同时保留回环入口供本机运维。包内 ES 使用 HTTP，ClamD 的 TCP 服务没有用户鉴权，这两个端口应只向可信内网放行。
 
 ~~~dotenv
@@ -33,7 +37,7 @@ UPLOAD_ANTIVIRUS_HOST=upload-clamd
 UPLOAD_ANTIVIRUS_PORT=3310
 ~~~
 
-原有密码、主机指纹、ES 索引前缀和项目密钥沿用当前配置。full 若同时运行独立 SDK，它也会使用 `APP_BIND_ADDRESS`。如需从公网交件，在公网入口将获准合作方的 TCP 28090 转发至 SFTP 主机 28090。
+同一数据库的 server 副本继续使用相同的 ES 索引前缀。full 若同时运行独立 SDK，它也会使用 `APP_BIND_ADDRESS`。如需从公网交件，在公网入口将获准合作方的 TCP 28090 转发至 SFTP 主机 28090。
 
 ## 2. 应用映射
 
