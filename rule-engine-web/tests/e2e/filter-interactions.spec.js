@@ -1,6 +1,7 @@
 const { expect, test } = require('@playwright/test')
 const { installDistRoutes } = require('./support/distRoutes.cjs')
 const { createDetailApiData } = require('./support/detailFixtures.cjs')
+const { DEFAULT_THEME_CONFIG } = require('../../src/theme/themeConfig.js')
 
 const cases = [
   { path: '/dashboard', label: '规则编码', field: 'ruleCode', api: '/dashboard/operations', candidate: 'age_rule' },
@@ -87,6 +88,65 @@ for (const entry of cases) {
     await area.getByRole('button', { name: '重置', exact: true }).click()
     await expect(input).toHaveValue('')
     await query('重置后立即输入', false)
+    assertClean()
+  })
+}
+
+for (const [name, theme] of [
+  ['浅色紫', { colorScheme: 'LIGHT', accentPreset: 'MIDNIGHT_PURPLE' }],
+  ['深色渐变', { colorScheme: 'DARK', accentPreset: 'PEACH_PINK_GRADIENT' }],
+  ['自定义亮黄', { colorScheme: 'LIGHT', accentMode: 'CUSTOM_SOLID', customSolidColor: '#FFFF00' }],
+]) {
+  test(`名单管理筛选候选的鼠标与键盘高亮跟随主题（${name}）`, async ({ page }, testInfo) => {
+    const origin = process.env.E2E_DEV_BASE_URL || 'http://tianshu.local'
+    const apiData = createDetailApiData()
+    const projects = ['衡枢KYC', '衡枢真信', '衡枢真信模拟供应商', 'demo'].map((projectName, index) => ({
+      id: index + 1, projectName, projectCode: 'project_' + index,
+    }))
+    apiData.set('/api/rule/project/options', { records: projects, total: projects.length })
+    await page.addInitScript(config => localStorage.setItem('tianshu-ui-theme-v1', JSON.stringify(config)), { ...DEFAULT_THEME_CONFIG, ...theme })
+    const { assertClean } = await installDistRoutes(page, { origin, liveStatic: Boolean(process.env.E2E_DEV_BASE_URL), apiData })
+    await page.goto(`${origin}/#/list`)
+    await expect(page.locator('html')).toHaveAttribute('data-theme', theme.colorScheme.toLowerCase())
+    const toolbar = page.locator('.list-library-page .uiue-filter-toolbar:visible').first()
+    const palette = await page.evaluate(() => {
+      const sample = document.createElement('span')
+      sample.style.cssText = 'background: var(--tianshu-primary-soft-hover-bg); color: var(--tianshu-primary-text)'
+      document.body.append(sample)
+      const style = getComputedStyle(sample)
+      const colors = { background: style.backgroundColor, text: style.color, font: style.fontFamily }
+      sample.remove()
+      return colors
+    })
+    async function expectHighlight(option) {
+      await expect(option).toHaveCSS('background-image', 'none')
+      await expect(option).toHaveCSS('background-color', palette.background)
+      await expect(option.locator('span').first()).toHaveCSS('color', palette.text)
+      await expect(option.locator('span').first()).toHaveCSS('font-family', palette.font)
+    }
+
+    const input = toolbar.getByPlaceholder('输入项目名称', { exact: true })
+    await input.click()
+    const suggestion = page.getByRole('option', { name: '衡枢真信', exact: true })
+    await suggestion.hover()
+    await expectHighlight(suggestion)
+    await expect(input).toHaveValue('')
+    await page.locator('.el-popper.remote-filter-suggestions:visible').screenshot({ path: testInfo.outputPath('hover.png') })
+    await page.mouse.move(0, 0)
+    await input.press('ArrowDown')
+    await expectHighlight(page.getByRole('option', { name: '衡枢KYC', exact: true }))
+    await input.press('Enter')
+    await expect(input).toHaveValue('衡枢KYC')
+
+    const scope = toolbar.locator('.el-select').filter({ has: page.getByRole('combobox', { name: '作用范围' }) })
+    await scope.click()
+    const project = page.getByRole('option', { name: '项目', exact: true })
+    await project.hover()
+    await expectHighlight(project)
+    await expect(project).toHaveAttribute('aria-selected', 'false')
+    await project.click()
+    await scope.click()
+    await expect(project).toHaveAttribute('aria-selected', 'true')
     assertClean()
   })
 }

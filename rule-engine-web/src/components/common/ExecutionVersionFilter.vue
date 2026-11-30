@@ -238,13 +238,13 @@ export default {
 .execution-version-columns { display: grid; grid-template-columns: minmax(220px, 1fr) minmax(220px, 1fr); min-height: 220px; border: 1px solid var(--tianshu-border-subtle); }
 .execution-rule-list { min-width: 0; max-height: 320px; overflow: auto; border-right: 1px solid var(--tianshu-border-subtle); }
 .execution-rule-option, .execution-version-option { display: flex; width: 100%; align-items: center; justify-content: space-between; gap: 8px; padding: 9px 10px; border: 0; background: transparent; color: var(--tianshu-text-primary); text-align: left; cursor: pointer; }
-.execution-rule-option:hover, .execution-rule-option:focus-visible, .execution-rule-option.is-active, .execution-version-option:hover, .execution-version-option:focus-visible { background: var(--tianshu-info-bg); outline: none; }
 .execution-rule-option__text, .execution-version-option { min-width: 0; }
 .execution-rule-option__text { display: flex; align-items: baseline; gap: 6px; overflow: hidden; }
 .execution-rule-option__text strong, .execution-rule-option__text small, .execution-version-submenu__heading strong, .execution-version-submenu__heading small, .execution-version-option small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .execution-rule-option__text strong, .execution-version-submenu__heading strong { font-size: 13px; font-weight: 500; }
 .execution-rule-option__text small, .execution-version-submenu__heading small, .execution-version-option small { color: var(--tianshu-text-tertiary); font-size: 11px; }
 .execution-rule-option__arrow { flex: none; color: var(--tianshu-text-tertiary); font-size: 18px; }
+.execution-version-menu button:is(:hover, :focus-visible, .is-active) :is(small, .execution-rule-option__arrow) { color: inherit; }
 .execution-version-submenu { min-width: 0; max-height: 320px; overflow: auto; padding: 4px 0; }
 .execution-version-submenu__heading { display: grid; gap: 2px; padding: 7px 10px; border-bottom: 1px solid var(--tianshu-border-subtle); }
 .execution-version-group-label { padding: 8px 10px 4px; color: var(--tianshu-text-tertiary); font-size: 11px; }

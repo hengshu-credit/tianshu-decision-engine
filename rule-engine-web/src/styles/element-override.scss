@@ -266,8 +266,7 @@ $info-color: #475569;
   font-weight: 500;
 }
 
-.el-cascader-node:not(.is-disabled):hover,
-.el-select-dropdown__item:hover {
+.el-cascader-node:not(.is-disabled):hover {
   color: var(--el-color-primary);
 }
 

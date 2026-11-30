@@ -58,6 +58,19 @@ body,
   background: var(--tianshu-bg-active) !important;
 }
 
+// 自动补全和普通下拉分别使用 highlighted、is-hovering 标记键盘当前项。
+.remote-filter-suggestions [role='option']:is(:hover, .highlighted),
+.el-select-dropdown__item:not(.is-disabled):is(:hover, .is-hovering),
+.execution-version-menu :is(.execution-rule-option, .execution-version-option):is(:hover, :focus-visible, .is-active) {
+  color: var(--tianshu-primary-text) !important;
+  background: var(--tianshu-primary-soft-hover-bg) !important;
+  box-shadow: inset 2px 0 currentColor;
+}
+
+.el-select-dropdown.is-multiple .el-select-dropdown__item.is-selected:not(.is-disabled):is(:hover, .is-hovering)::after {
+  background-color: currentColor;
+}
+
 .el-tabs__item.is-active,
 .el-menu-item.is-active,
 .el-pager li.is-active,
