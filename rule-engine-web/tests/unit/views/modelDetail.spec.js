@@ -702,7 +702,10 @@ describe('ModelDetail — 输出字段编辑', () => {
     wrapper.vm.onTransformArgSelect(field, 1, { kind: 'LITERAL', value: '600', valueType: 'NUMBER' })
 
     expect(wrapper.vm.transformFunctionParams(field).map(item => item.name)).toEqual(['probability', 'base'])
-    expect(wrapper.vm.transformFormula(field)).toBe('scoreByProbability(risk_score_model.score, 600)')
+    expect(wrapper.vm.transformExpression(field.transformOperand)).toMatchObject({
+      functionId: 7, functionCode: 'scoreByProbability', label: '概率转评分',
+      args: [{ refId: 100, refType: 'MODEL_OUTPUT', code: 'risk_score_model.score' }, { value: '600' }]
+    })
   })
 
   test('重开和重新选择升级后的 PDO 都保留旧五参的位置，新建使用七参', () => {
@@ -727,8 +730,21 @@ describe('ModelDetail — 输出字段编辑', () => {
     expect(wrapper.vm.transformFunctionParams(field).map(p => p.name)).toEqual(names)
   })
 
-  test('未配置转换函数时公式显示短横线', () => {
-    expect(wrapper.vm.transformFormula({ transformOperand: null })).toBe('-')
+  test('转换预览只按函数 ID 补展示信息，固定版本保留原快照', () => {
+    wrapper.vm.projectFunctions = [
+      { id: 9, funcCode: 'oldScore', funcName: '另一函数' },
+      { id: 7, funcCode: 'newScore', funcName: '新评分函数', returnType: 'NUMBER' }
+    ]
+    const saved = { kind: 'FUNCTION', functionId: '7', functionCode: 'oldScore', args: [] }
+    expect(wrapper.vm.transformExpression(saved)).toMatchObject({
+      functionId: '7', functionCode: 'newScore', label: '新评分函数', valueType: 'NUMBER'
+    })
+    expect(saved).not.toHaveProperty('label')
+    expect(saved.functionCode).toBe('oldScore')
+    const fixed = { ...saved, versionMode: 'FIXED', versionId: '73', label: '旧评分函数' }
+    expect(wrapper.vm.transformExpression(fixed)).toEqual(fixed)
+    const missing = { ...saved, functionId: 99 }
+    expect(wrapper.vm.transformExpression(missing)).toEqual(missing)
   })
 
   test('outputRowClassName 返回 editing-row 当 _editing 为 true', () => {

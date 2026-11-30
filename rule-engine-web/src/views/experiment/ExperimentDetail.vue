@@ -192,6 +192,8 @@
             <group-action-form
               :row="row"
               :rules-for-project="rulesForProject"
+              :rule-catalog-state="ruleCatalogState"
+              @reload-rules="loadRules(form.projectId)"
               @version-fields="onGroupVersionFields"
               :show-type="true"
               :show-ratio="false"
@@ -236,7 +238,9 @@
               <group-action-form
                 :row="row"
                 :rules-for-project="rulesForProject"
-              @version-fields="onGroupVersionFields"
+                :rule-catalog-state="ruleCatalogState"
+                @reload-rules="loadRules(form.projectId)"
+                @version-fields="onGroupVersionFields"
                 :show-type="true"
                 :show-ratio="false"
                 :show-invoke="false"
@@ -347,6 +351,8 @@
             <group-action-form
               :row="row"
               :rules-for-project="rulesForProject"
+              :rule-catalog-state="ruleCatalogState"
+              @reload-rules="loadRules(form.projectId)"
               @version-fields="onGroupVersionFields"
               :show-type="false"
               :show-ratio="false"
@@ -387,7 +393,9 @@
               <group-action-form
                 :row="row"
                 :rules-for-project="rulesForProject"
-              @version-fields="onGroupVersionFields"
+                :rule-catalog-state="ruleCatalogState"
+                @reload-rules="loadRules(form.projectId)"
+                @version-fields="onGroupVersionFields"
                 :show-type="false"
                 :show-ratio="false"
                 :show-invoke="true"
@@ -841,6 +849,7 @@ import {
 } from '@/utils/operand'
 import { getExpressionContext } from '@/constants/expressionContexts'
 import { normalizeRuleOptions } from '@/utils/ruleCallConfig'
+import { loadPagedCatalog } from '@/utils/pagedCatalog'
 import { normalizeProjectId, routeProjectId } from '@/utils/projectContext'
 import { operationColumnWidth as getOperationColumnWidth } from '@/utils/operationColumnWidth'
 import { listAvailableFieldValidations } from '@/api/variable'
@@ -870,6 +879,7 @@ export default {
       contentLoaded: true,
       contextProjectId: null,
       rulesForProject: [],
+      ruleCatalogState: 'ready',
       ruleFieldMap: {},
       ruleVersionFields: {},
       fieldValidationOptions: [],
@@ -1180,27 +1190,30 @@ export default {
       const global = this.form.scope === 'GLOBAL'
       this.rulesForProject = []
       this.ruleFieldMap = {}
+      this.ruleVersionFields = {}
+      this.ruleCatalogState = 'ready'
       if (!projectId && !global) return
-      const rows = []
-      let pageNum = 1
-      const pageSize = 200
-      while (true) {
-        const params = { pageNum, pageSize, status: 1 }
-        if (global) params.scope = 'GLOBAL'
-        const res = await listProjectDefinitions(global ? 0 : projectId, params)
+      this.ruleCatalogState = 'loading'
+      const boundIds = new Set(this.form.groups.filter(group => group.ruleId != null).map(group => String(group.ruleId)))
+      // 新迁移的实验可以绑定同次导入的规则草稿，目录必须能按目标 ID 回显它。
+      const filters = boundIds.size ? {} : { status: 1 }
+      if (global) filters.scope = 'GLOBAL'
+      try {
+        const res = await loadPagedCatalog(params => listProjectDefinitions(global ? 0 : projectId, params), filters)
         if (requestId !== this.rulesRequestId) return
-        const page = res && res.data ? res.data : res
-        const records = Array.isArray(page) ? page : (page && page.records) || []
-        rows.push(...records)
-        const total = Number(page && !Array.isArray(page) ? page.total || 0 : 0)
-        if (records.length < pageSize || (total > 0 && rows.length >= total)) break
-        pageNum += 1
+        const rows = Array.isArray(res.data) ? res.data : res.data.records
+        const scoped = global ? rows.filter(rule => rule.scope === 'GLOBAL' && !normalizeProjectId(rule.projectId)) : rows
+        this.rulesForProject = normalizeRuleOptions(scoped).map(rule => ({
+          ...rule,
+          disabled: (rule.status != null && Number(rule.status) !== 1)
+            || ((global || rule.publishedVersion !== undefined) && !(Number(rule.publishedVersion) > 0)),
+        })).filter(rule => !rule.disabled || boundIds.has(String(rule.id)))
+        this.loadRuleFieldMap()
+        this.syncGroupRuleCodes()
+        this.ruleCatalogState = 'ready'
+      } catch {
+        if (requestId === this.rulesRequestId) this.ruleCatalogState = 'error'
       }
-      const available = global ? rows.filter(rule => rule.scope === 'GLOBAL' && !normalizeProjectId(rule.projectId)
-        && Number(rule.status) === 1 && Number(rule.publishedVersion) > 0) : rows
-      this.rulesForProject = normalizeRuleOptions(available)
-      this.loadRuleFieldMap()
-      this.repairLegacyGroupRuleRefs()
     },
     loadRuleFieldMap() {
       const map = {}
@@ -1213,19 +1226,10 @@ export default {
       })
       this.ruleFieldMap = map
     },
-    repairLegacyGroupRuleRefs() {
+    syncGroupRuleCodes() {
       (this.form.groups || []).forEach((group) => {
-        let rule = null
-        if (group.ruleId != null) {
-          rule = this.rulesForProject.find(
-            (item) => String(item.id) === String(group.ruleId)
-          )
-        } else if (group.ruleCode && this.form.scope !== 'GLOBAL') {
-          const matches = this.rulesForProject.filter(
-            (item) => String(item.ruleCode) === String(group.ruleCode)
-          )
-          if (matches.length === 1) rule = matches[0]
-        }
+        if (group.ruleId == null) return
+        const rule = this.rulesForProject.find(item => String(item.id) === String(group.ruleId))
         if (!rule) return
         group['ruleId'] = rule.id
         group['ruleCode'] = rule.ruleCode
@@ -1448,8 +1452,12 @@ export default {
         this.$refs.form.validate(async (valid) => {
           if (!valid) return resolve(false)
           if (this.skipUnchangedConfiguration(this.form.id)) return resolve(true)
+          if (this.ruleCatalogState === 'error' || this.ruleCatalogState === 'loading') {
+            this.$message.error('请等执行规则目录加载成功后再保存')
+            return resolve(false)
+          }
           if (this.form.scope === 'GLOBAL') {
-            const available = new Set(this.rulesForProject.map(rule => String(rule.id)))
+            const available = new Set(this.rulesForProject.filter(rule => !rule.disabled).map(rule => String(rule.id)))
             const missing = this.form.groups.find(group => group.ruleId != null && !available.has(String(group.ruleId)))
             if (missing) {
               this.$message.error('分组 ' + missing.groupCode + ' 的执行规则不可用，请重新选择已发布的全局规则')

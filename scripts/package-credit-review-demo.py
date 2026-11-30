@@ -5,8 +5,12 @@ import copy
 import hashlib
 import json
 from pathlib import Path
+import sys
 import uuid
 import zipfile
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "docker/hengshu-supplier/integration"))
+from credit_flows import compact_credit_flows
 
 BASE = "CREDIT_ADMISSION"
 PLUS = "CREDIT_ADMISSION_PLUS"
@@ -298,7 +302,7 @@ class CreditDemo:
             ), ["result", "credit_limit", "credit_period"]
         if index == 3:
             inputs = ["post_review_days", "post_follow_score"]
-            script = 'post_follow_action = "不启动贷后复核";\nif (post_review_days != null && post_review_days > 0) {\n    if (post_follow_score >= 60) { post_follow_action = "重点复核"; } else { post_follow_action = "常规复核"; }\n}\nreturn {"post_follow_action": post_follow_action};'
+            script = (Path(__file__).resolve().parents[1] / "docker/hengshu-supplier/integration/post_follow.ql").read_text(encoding="utf-8").strip()
             return (
                 dict(
                     script=script,
@@ -835,6 +839,7 @@ class CreditDemo:
             field.pop("id", None)
         self.extend(self.parent, False)
         self.extend(var, True)
+        self.changed.update(compact_credit_flows(self.rows))
         exp = self.add(
             "EXPERIMENT",
             dict(

@@ -3,7 +3,8 @@
     <template v-if="value?.kind === 'OPERATION'">(<template v-for="(term, index) in value.terms" :key="index"><span v-if="index" class="content-expression__operator"> {{ operationLabel(term.operator) }} </span><content-expression v-if="!noRightOperand(term.operator)" :value="term.operand" :options="options" /></template>)</template>
     <template v-else-if="value?.kind === 'FUNCTION'"><content-reference :value="value" :options="options" />(<template v-for="(arg, index) in value.args" :key="index"><span v-if="index">, </span><content-expression :value="arg" :options="options" /></template>)</template>
     <template v-else-if="value?.kind === 'ARRAY'">[<template v-for="(item, index) in value.items" :key="index"><span v-if="index">, </span><content-expression :value="item" :options="options" /></template>]</template>
-    <content-reference v-else :value="value" :options="options" wrap />
+    <content-reference v-else-if="value" :value="value" :options="options" wrap />
+    <span v-else>待配置</span>
   </span>
 </template>
 <script>

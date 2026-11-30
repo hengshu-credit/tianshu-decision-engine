@@ -281,6 +281,7 @@ export default {
 
   initLogicFlow() {
     this.lf = createGraphCanvas({
+      alignFlowAnchors: true,
       container: this.$refs.canvasContainer,
       plugins: [
         SelectionSelect,

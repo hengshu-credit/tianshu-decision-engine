@@ -20,12 +20,22 @@
     <el-row :gutter="8" class="action-row">
       <el-col :span="showRatio ? 14 : 24">
         <div class="field-label">执行规则</div>
-        <rule-execution-selector
+        <span v-if="ruleCatalogState === 'loading'" role="status">正在读取执行规则…</span>
+        <span v-else-if="ruleCatalogState === 'error'" role="alert">
+          执行规则目录读取失败 <el-button link size="small" @click="$emit('reload-rules')">重试</el-button>
+        </span>
+        <rule-execution-selector v-else
           :rule-id="row.ruleId"
-          :rule-code="row.ruleCode"
-          :rules="rulesForProject"
+          :rules="groupRules"
           @select="onRuleSelect"
         />
+        <div v-if="ruleCatalogState === 'ready' && boundRule?.disabled" role="status">
+          规则未发布或已停用，发布并启用后可执行。
+          <el-button link size="small" @click="$emit('reload-rules')">刷新</el-button>
+        </div>
+        <div v-if="ruleCatalogState === 'ready' && row.ruleId == null && row.ruleCode" role="alert">
+          原配置缺少规则 ID，请重新选择执行规则（{{ row.ruleCode }}）。
+        </div>
       </el-col>
       <el-col v-if="showRatio" :span="10">
         <div class="field-label">比例%</div>
@@ -39,7 +49,9 @@
         />
       </el-col>
     </el-row>
-    <rule-call-version-select :rule-id="row.ruleId" :version-mode="row.versionMode || 'LATEST'" :version-binding-id="row.versionBindingId" @change="onVersionSelect" @fields="$emit('version-fields', $event)" />
+    <rule-call-version-select v-if="ruleCatalogState === 'ready' && boundRule && !boundRule.disabled"
+      :rule-id="row.ruleId" :version-mode="row.versionMode || 'LATEST'" :version-binding-id="row.versionBindingId"
+      @change="onVersionSelect" @fields="$emit('version-fields', $event)" />
     <div class="action-footer">
       <el-switch
         v-if="showInvoke"
@@ -71,9 +83,14 @@ export default {
   props: {
     row: { type: Object, required: true },
     rulesForProject: { type: Array, default: () => [] },
+    ruleCatalogState: { type: String, default: 'ready' },
     showType: { type: Boolean, default: false },
     showRatio: { type: Boolean, default: false },
     showInvoke: { type: Boolean, default: false },
+  },
+  computed: {
+    boundRule() { return this.rulesForProject.find(rule => String(rule.id) === String(this.row.ruleId)) },
+    groupRules() { return this.rulesForProject.filter(rule => !rule.disabled || rule === this.boundRule) },
   },
   methods: {
     reservedCodeError,
@@ -84,7 +101,7 @@ export default {
     },
     onVersionSelect(selection) { Object.assign(this.row, selection) },
   },
-  emits: ['remove', 'version-fields'],
+  emits: ['remove', 'version-fields', 'reload-rules'],
 }
 </script>
 

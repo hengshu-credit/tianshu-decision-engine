@@ -217,7 +217,8 @@ export default {
             this.projectFunctions = this.projectFunctions.map(fn => ({ ...fn, catalogMode: 'FROZEN' }))
             for (const ref of this.projectRefs) {
               const label = catalog.displayLabels?.[`${ref.refType}:${ref.id}`]
-              if (typeof label !== 'string' || !label) continue
+              // Older script projections used the script identifier as their field label.
+              if (typeof label !== 'string' || !label || label === ref.refCode && ref.refLabel?.label) continue
               ref.refLabel = { ...ref.refLabel, label }
               ref.displayName = [label, ref.refCode].filter(Boolean).join(' ')
             }

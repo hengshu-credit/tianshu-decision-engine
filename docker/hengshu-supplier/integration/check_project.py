@@ -8,13 +8,44 @@ import tempfile
 import zipfile
 
 from build_project import BASE_SHA, MATERIALS, build
-from prepare_existing import plan
+from prepare_existing import plan, write_pointer
 from project_archive import Project, digest, lookup
 
 
 def require(ok, message):
     if not ok:
         raise ValueError(message)
+
+
+def verify_flow(cfg):
+    graph = json.loads(cfg["content"]["modelJson"])
+    nodes = {n["id"]: n for n in graph["nodes"]}
+    visual = {n["id"]: n for n in graph["logicflow"]["nodes"]}
+    require(nodes.keys() == visual.keys(), "画布和执行节点不一致")
+    require(len(set(n["x"] for n in nodes.values())) <= 4, "授信流程超出四列")
+    for key, node in nodes.items():
+        view = visual[key]
+        require(node["x"] % 20 == 0 and node["y"] % 20 == 0, "节点加载吸附后偏离保存的连线锚点")
+        require((node["x"], node["y"], node["actionData"])
+                == (view["x"], view["y"], view["properties"]["actionData"]), "画布动作与执行动作不一致")
+        require(node["type"] != "task" or node["actionData"], "存在空的动作节点")
+    edges = {e["id"]: e for e in graph["edges"]}
+    require(edges.keys() == {e["id"] for e in graph["logicflow"]["edges"]}, "画布和执行连线不一致")
+    for edge in graph["logicflow"]["edges"]:
+        backend = edges[edge["id"]]
+        require((backend["source"], backend["target"], backend.get("conditionConfig"), backend["name"])
+                == (edge["sourceNodeId"], edge["targetNodeId"], edge["properties"].get("conditionConfig"),
+                    edge["properties"].get("conditionName", "")), "画布分支与执行分支不一致")
+        for start, end in zip(edge["pointsList"], edge["pointsList"][1:]):
+            require(start != end and (start["x"] == end["x"] or start["y"] == end["y"]), "折线段无效")
+            for key, node in visual.items():
+                if key in (backend["source"], backend["target"]):
+                    continue
+                x, y = node["x"], node["y"]
+                w, h = node["properties"]["width"]/2, node["properties"]["height"]/2
+                overlaps = (max(start["x"], end["x"]) >= x-w and min(start["x"], end["x"]) <= x+w
+                            and max(start["y"], end["y"]) >= y-h and min(start["y"], end["y"]) <= y+h)
+                require(not overlaps, f"连线穿过节点 {node['properties']['nodeName']}")
 
 
 def verify(source_path, original_set, prod_path, fresh_path):
@@ -38,7 +69,17 @@ def verify(source_path, original_set, prod_path, fresh_path):
     old_checks = 0
     for key, row in base.resources.items():
         new = prod.resources[key]
-        require(row["versionReferences"] == new["versionReferences"], f"版本引用发生变化 {key}")
+        if key in ("RULE:32", "RULE:33", "RULE:34"):
+            # The actions moved into business stages. Both graph surfaces must still bind the
+            # same frozen field and operand, with the same multiplicity on each surface.
+            def bindings(resource):
+                return sorted(json.dumps([ref["path"].split("/nodes/")[0],
+                                          {k: v for k, v in ref.items() if k != "path"},
+                                          lookup(resource["configuration"], ref["path"])], sort_keys=True)
+                              for ref in resource["versionReferences"])
+            require(bindings(row) == bindings(new), f"流程冻结输入绑定发生变化 {key}")
+        else:
+            require(row["versionReferences"] == new["versionReferences"], f"版本引用发生变化 {key}")
         for ref in new["versionReferences"]:
             operand = lookup(new["configuration"], ref["path"])
             owner = prod.resources["MODEL:" + str(ref["ownerId"])]["configuration"]
@@ -63,6 +104,7 @@ def verify(source_path, original_set, prod_path, fresh_path):
                         and case["responseJson"] == updated["responseJson"], f"{key} 规则输出断言被修改")
     for key in ("RULE:32", "RULE:33", "RULE:34"):
         cfg = prod.resources[key]["configuration"]
+        verify_flow(cfg)
         api = json.loads(cfg["content"]["openApiConfigJson"])
         for name, (num, _, _) in MATERIALS.items():
             require(any(x["targetVarId"] == num and x["sourcePath"] == "$."+name and x["required"]
@@ -124,6 +166,52 @@ def verify(source_path, original_set, prod_path, fresh_path):
         mapping[key] = live.resources[key]["configuration"]["id"]
     complete = plan(base, prod, live, mapping)
     require(not complete["pending"] and not complete["conflicts"], "已有项目第二阶段计划异常")
+    graph_path = "/content/modelJson/@json"
+    for key in ("RULE:32", "RULE:33", "RULE:34"):
+        change = next(c for c in complete["changes"] if c["sourceKey"] == key)
+        require(any(f.get("path") == graph_path and f["value"] == lookup(prod.resources[key]["configuration"],
+                                                                         graph_path)
+                    for f in change["fields"]), f"{key} 现场升级遗漏流程配置")
+    custom_flow = deepcopy(live)
+    content = custom_flow.resources["RULE:33"]["configuration"]["content"]
+    graph = json.loads(content["modelJson"])
+    graph["nodes"][1]["name"] = "现场自定义初始化"
+    content["modelJson"] = json.dumps(graph)
+    modified_plan = plan(base, prod, custom_flow, mapping)
+    require(any(c["resource"] == "RULE:33" and c["path"] == graph_path for c in modified_plan["conflicts"]),
+            "未报告现场流程定制冲突")
+    require(not any(f.get("path") == graph_path for c in modified_plan["changes"]
+                    if c["sourceKey"] == "RULE:33" for f in c["fields"]), "现场定制流程被覆盖")
+    script_change = next(c for c in complete["changes"] if c["sourceKey"] == "RULE:14")
+    require([f.get("path") for f in script_change["fields"]] == [graph_path + "/script"],
+            "贷后脚本的现场治理应准确定位脚本文本")
+    # A second site has its own model, output-field and governed-snapshot IDs.
+    rebound = deepcopy(live)
+    model_row = rebound.resources.pop("MODEL:1")
+    model_row["key"] = "MODEL:401"
+    model_cfg = model_row["configuration"]
+    model_cfg.update(id=401, _transferSourceGovernedSnapshot=901)
+    for output in model_cfg["outputFields"]:
+        output["modelId"] = 401
+    model_cfg["outputFields"][0]["id"] = 601
+    rebound.resources[model_row["key"]] = model_row
+    for row in rebound.resources.values():
+        for ref in row["versionReferences"]:
+            operand = lookup(row["configuration"], ref["path"])
+            operand.update(versionOwnerId=401, refId=601, versionId=901)
+            write_pointer(row["configuration"], ref["path"][1:].split("/"), operand)
+            ref.update(ownerId="401", refId=601, versionId=901, sourceGovernedSnapshotId=901)
+    rebound_ids = {**mapping, "MODEL:1": 401}
+    rebound.check_references()
+    rebound_plan = plan(base, prod, rebound, rebound_ids)
+    require(not rebound_plan["conflicts"] and not rebound_plan["pending"], "现场冻结版本 ID 重映射失败")
+    for key in ("RULE:32", "RULE:33", "RULE:34"):
+        change = next(c for c in rebound_plan["changes"] if c["sourceKey"] == key)
+        graph = next(f["value"] for f in change["fields"] if f.get("path") == graph_path)
+        for ref in prod.resources[key]["versionReferences"]:
+            operand = lookup(graph, ref["path"][len(graph_path):])
+            require((operand["versionOwnerId"], operand["refId"], operand["versionId"]) == (401, 601, 901),
+                    "建议流程未保留现场模型冻结输出")
     # A site-specific change to a governed SQL statement must not get overwritten.
     cfg = live.resources["VARIABLE:60"]["configuration"]
     cfg["sourceConfig"] = json.dumps(dict(json.loads(cfg["sourceConfig"]), sql="SELECT 123 AS days"))

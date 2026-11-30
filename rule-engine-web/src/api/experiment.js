@@ -4,11 +4,11 @@ import { createResourceDraft } from './governance'
 import { parseExperimentResponse } from '@/utils/experimentResponse'
 
 export function listExperiments(params) {
-  return request({ url: '/rule/experiment/list', method: 'get', params })
+  return request({ ...metadataResponse, url: '/rule/experiment/list', method: 'get', params })
 }
 
 export function getExperiment(id) {
-  return request({ url: `/rule/experiment/${id}`, method: 'get' })
+  return request({ ...metadataResponse, url: `/rule/experiment/${id}`, method: 'get' })
 }
 
 export function listExperimentLogs(params) {

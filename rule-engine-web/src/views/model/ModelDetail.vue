@@ -464,13 +464,14 @@
                   <el-button v-if="param.javaType === 'java.lang.Number'" link :aria-label="param.name + ' 传入空值'"
                     @click="onTransformArgSelect(row, paramIndex, { kind: 'LITERAL', valueType: 'NULL', value: null })">传入 null</el-button>
                 </div>
-                <code v-if="row.transformOperand" class="transform-formula">{{
-                  transformFormula(row)
-                }}</code>
               </div>
-              <code v-else class="transform-formula">{{
-                transformFormula(row)
-              }}</code>
+              <content-expression
+                v-if="row.transformOperand"
+                class="transform-formula"
+                :value="transformExpression(row.transformOperand)"
+                :options="varPickerOptions"
+              />
+              <span v-else-if="!row._editing" class="transform-formula">-</span>
             </template>
           </el-table-column>
           <!-- 操作 -->
@@ -954,11 +955,11 @@ import { getVariableTree } from '@/api/dataObject'
 import { listAllFunctionsByProject } from '@/api/function'
 import OperandPicker from '@/components/common/OperandPicker.vue'
 import OperandValueDisplay from '@/components/common/OperandValueDisplay.vue'
+import ContentExpression from '@/components/common/ContentExpression.vue'
 import ResourcePreflightPanel from '@/components/common/ResourcePreflightPanel.vue'
 import ModelImpactDialog from '@/components/model/ModelImpactDialog.vue'
 import { operationColumnWidth as getOperationColumnWidth } from '@/utils/operationColumnWidth'
 import {
-  compileOperand,
   createFunctionOperand,
   createLiteralOperand,
   operandDisplay,
@@ -1077,6 +1078,7 @@ export default {
     ResourcePicker,
     OperandPicker,
     OperandValueDisplay,
+    ContentExpression,
     ModelImpactDialog,
     ElIconArrowDown,
     ElIconInfo,
@@ -1416,10 +1418,16 @@ export default {
         row.transformOperand['args'] = []
       row.transformOperand.args[index] = operand || null
     },
-    transformFormula(row) {
-      return row && row.transformOperand
-        ? compileOperand(row.transformOperand) || '-'
-        : '-'
+    transformExpression(operand) {
+      if (operand.kind !== 'FUNCTION' || operand.versionMode === 'FIXED' || operand.functionId == null) return operand
+      const fn = this.projectFunctions.find(item => String(item.id) === String(operand.functionId))
+      if (!fn) return operand
+      return {
+        ...operand,
+        functionCode: fn.funcCode || operand.functionCode,
+        label: fn.funcName || operand.label,
+        valueType: fn.returnType || operand.valueType,
+      }
     },
     async loadModelVersionWorkspace(id) {
       this.modelVersionLoading = true
@@ -2420,11 +2428,10 @@ export default {
 }
 .transform-formula {
   display: block;
-  overflow: hidden;
-  color: #334155;
-  font-size: 12px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  white-space: normal;
+}
+.transform-editor + .transform-formula {
+  margin-top: 6px;
 }
 .var-picker-cell {
   display: flex;

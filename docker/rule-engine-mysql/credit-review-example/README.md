@@ -1,6 +1,6 @@
 # 衡枢真信授信分流演示
 
-[HENGSHUCREDIT.zip](./HENGSHUCREDIT.zip) 是通过控制台导出的项目配置。它包含 26 条已发布规则和 2 个已启用实验。演示使用衡枢模拟供应商。首次安装整套演示时，在控制台的「离线迁移」上传三项目合集，预检后勾选执行固定用例并恢复发布。
+[HENGSHUCREDIT.zip](./HENGSHUCREDIT.zip) 基于控制台导出的 26 条规则和 2 个实验重建。导入时按包内绑定创建本地草稿，可执行固定用例并恢复发布。演示使用衡枢模拟供应商。首次安装整套演示时，在控制台的「离线迁移」上传三项目合集，预检后勾选执行固定用例并恢复发布。
 
 | 入口 | 行为 |
 | --- | --- |
@@ -29,4 +29,4 @@ python scripts/verify-credit-routing.py --node http://node-a:8080 --node http://
 python scripts/package-credit-review-demo.py HENGSHUCREDIT-before.zip HENGSHUCREDIT-drafts.zip
 ```
 
-生成器校验源包和组件摘要，并把新增引用绑定到资源 ID。当前目录中的交付包来自实际导入、固定用例回归和审批发布后的控制台导出。
+生成器校验源包和组件摘要，并把新增引用绑定到资源 ID。当前交付包在原导出配置上整理了三条授信流程，并为贷后复核脚本声明了显式结果。实验组继续引用包内规则 ID。

@@ -239,7 +239,7 @@ public class QLScriptFieldResolver {
                     "REFERENCE_TYPE_MISMATCH", "变量或常量没有可用的脚本根");
         }
         return ValidationResult.valid(new ValidatedScriptReference(
-                refId, refType, scriptRoot, variable.getVarType()));
+                refId, refType, scriptRoot, variable.getVarType(), variable.getVarLabel()));
     }
 
     private ValidationResult validateDataObjectRoot(Long projectId, Long refId) {
@@ -249,7 +249,7 @@ public class QLScriptFieldResolver {
             return ValidationResult.invalid("REFERENCE_TYPE_MISMATCH", "数据对象状态或项目不匹配");
         String root = firstNonBlank(object.getScriptName(), object.getObjectCode());
         if (root == null) return ValidationResult.invalid("REFERENCE_TYPE_MISMATCH", "数据对象没有可用的脚本根");
-        return ValidationResult.valid(new ValidatedScriptReference(refId, "DATA_OBJECT_ROOT", root, "OBJECT"));
+        return ValidationResult.valid(new ValidatedScriptReference(refId, "DATA_OBJECT_ROOT", root, "OBJECT", object.getObjectLabel()));
     }
 
     private ValidationResult validateDataObjectField(Long projectId, Long refId) {
@@ -300,7 +300,7 @@ public class QLScriptFieldResolver {
         String scriptRoot = DataObjectScriptPath.resolve(objectRoot, leaf, chain::get);
         if (scriptRoot == null) return ValidationResult.invalid("REFERENCE_TYPE_MISMATCH", "数据对象字段没有可用的脚本路径");
         return ValidationResult.valid(new ValidatedScriptReference(
-                refId, "DATA_OBJECT", scriptRoot, leaf.getVarType()));
+                refId, "DATA_OBJECT", scriptRoot, leaf.getVarType(), leaf.getVarLabel()));
     }
 
     private ValidationResult validateModel(Long projectId, Long refId) {
@@ -319,7 +319,7 @@ public class QLScriptFieldResolver {
                     "REFERENCE_TYPE_MISMATCH", "模型没有可用的脚本根");
         }
         return ValidationResult.valid(new ValidatedScriptReference(
-                refId, "MODEL", scriptRoot, "MODEL"));
+                refId, "MODEL", scriptRoot, "MODEL", model.getModelName()));
     }
 
     private ValidationResult validateModelOutput(Long projectId, Long refId) {
@@ -344,7 +344,7 @@ public class QLScriptFieldResolver {
                     "REFERENCE_TYPE_MISMATCH", "模型输出字段没有可用的脚本根");
         }
         return ValidationResult.valid(new ValidatedScriptReference(
-                refId, "MODEL_OUTPUT", modelRoot + "." + outputRoot, output.getFieldType()));
+                refId, "MODEL_OUTPUT", modelRoot + "." + outputRoot, output.getFieldType(), output.getFieldLabel()));
     }
 
     private boolean isUsed(String refCode, QLScriptAnalysis analysis) {
@@ -416,6 +416,9 @@ public class QLScriptFieldResolver {
                                 ValidatedScriptReference reference) {
         field.setVarId(reference.getReferenceId());
         field.setRefType(reference.getRefType());
+        if (field.getFieldName().equals(reference.getScriptRoot()) && reference.label != null && !reference.label.isBlank()) {
+            field.setFieldLabel(reference.label);
+        }
         if (reference.getValueType() != null) {
             field.setFieldType(reference.getValueType());
         }
@@ -425,6 +428,9 @@ public class QLScriptFieldResolver {
                                 ValidatedScriptReference reference) {
         field.setVarId(reference.getReferenceId());
         field.setRefType(reference.getRefType());
+        if (field.getFieldName().equals(reference.getScriptRoot()) && reference.label != null && !reference.label.isBlank()) {
+            field.setFieldLabel(reference.label);
+        }
         if (reference.getValueType() != null) {
             field.setFieldType(reference.getValueType());
         }
@@ -493,13 +499,19 @@ public class QLScriptFieldResolver {
         private final String refType;
         private final String scriptRoot;
         private final String valueType;
+        private final String label;
 
-        public ValidatedScriptReference(Long referenceId, String refType,
-                                        String scriptRoot, String valueType) {
+        public ValidatedScriptReference(Long referenceId, String refType, String scriptRoot, String valueType) {
+            this(referenceId, refType, scriptRoot, valueType, null);
+        }
+
+        private ValidatedScriptReference(Long referenceId, String refType,
+                                        String scriptRoot, String valueType, String label) {
             this.referenceId = referenceId;
             this.refType = refType;
             this.scriptRoot = scriptRoot;
             this.valueType = valueType;
+            this.label = label;
         }
 
         public Long getReferenceId() {

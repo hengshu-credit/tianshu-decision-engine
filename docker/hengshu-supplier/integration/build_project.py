@@ -8,6 +8,7 @@ import re
 import zipfile
 
 from project_archive import Project, digest, encode, pack, save
+from credit_flows import compact_credit_flows
 
 BASE_SHA = "116ec62597935fb080fea3d28e61191a60b0a81dd0450e21e04d3f876e0192c1"
 HTTP = "http://hengshu-supplier:28084"
@@ -215,6 +216,22 @@ def rules(rows):
             add_fixtures(case, rule=True)
 
 
+def update_follow_up(rows):
+    row = rows["RULE:14"]
+    cfg = row["configuration"]
+    if cfg["ruleCode"] != "POST_FOLLOW_SCRIPT":
+        raise ValueError("贷后复核动作的源规则 ID 不匹配")
+    content = cfg["content"]
+    model = json.loads(content["modelJson"])
+    model["script"] = Path(__file__).with_name("post_follow.ql").read_text(encoding="utf-8").strip()
+    content["modelJson"] = dump(model)
+    content["compileStatus"] = 0
+    for key in ("compiledScript", "compileTime", "compileMessage", "compiledType"):
+        content.pop(key, None)
+    for field in cfg["inputFieldsJson"] + cfg["outputFieldsJson"]:
+        field["fieldLabel"] = rows[f"{field['refType']}:{field['varId']}"]["configuration"]["varLabel"]
+
+
 def upgrade(project):
     rows = project.resources
     for row in rows.values():
@@ -241,9 +258,11 @@ def upgrade(project):
         src["sql"] = sql
         cfg["sourceConfig"] = dump(src)
     rows["SFTP:1"]["configuration"].update(host="hengshu-supplier", username="demo_reports")
+    update_follow_up(rows)
     variables(rows)
     workflow(rows["EXTERNAL_API:7"])
     rules(rows)
+    compact_credit_flows(rows)
 
 
 def build(source, out, fresh=False):

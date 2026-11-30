@@ -89,6 +89,22 @@ public class QLScriptFieldResolverTest {
     }
 
     @Test
+    public void boundScriptFieldsKeepBusinessLabelsAndOriginalIdentifiers() {
+        RuleVariable days = activeVariable(55L, 4L, "post_review_days", "NUMBER", "INPUT");
+        days.setVarLabel("复核间隔天数");
+        RuleVariable action = activeVariable(57L, 4L, "post_follow_action", "STRING", "COMPUTED");
+        action.setVarLabel("贷后复核动作");
+        fixture.variable(55L, days);
+        fixture.variable(57L, action);
+        var fields = fixture.resolver.resolve(model("_result = {\"post_follow_action\": post_review_days}; _result",
+                refs(ref(55L, "VARIABLE", "post_review_days"), ref(57L, "VARIABLE", "post_follow_action"))), 4L);
+        assertEquals(List.of("post_review_days"), inputNames(fields));
+        assertEquals("复核间隔天数", fields.getInputFields().get(0).getFieldLabel());
+        assertEquals(List.of("post_follow_action"), outputNames(fields));
+        assertEquals("贷后复核动作", fields.getOutputFields().get(0).getFieldLabel());
+    }
+
+    @Test
     public void matchingVariableCodeWithoutScriptVarRefDoesNotBindId() {
         fixture.variable(302L, activeVariable(302L, 4L,
                 "icekredit_vn_credit_profile_features", "OBJECT", "API"));

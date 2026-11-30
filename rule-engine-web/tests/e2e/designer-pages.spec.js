@@ -655,6 +655,105 @@ for (const designer of designers.filter(item => ['决策树', '决策流'].inclu
   })
 }
 
+test('决策流旧包的折线逐端吸附真实节点，拖动中段并重开草稿保留路线', async ({ page }) => {
+  const nodes = [
+    ['start', 'start-event', '开始', 113, 85],
+    ['task', 'script-task', '基础准入', 337, 85],
+    ['gate', 'exclusive-gateway', '是否通过', 337, 335],
+    ['review', 'script-task', '贷后复核', 113, 335],
+    ['end', 'end-event', '返回', 113, 207],
+  ].map(([id, type, nodeName, x, y]) => ({ id, type, x, y, properties: { nodeName } }))
+  // Coordinates from a legacy export are off-grid. Endpoints also include old node dimensions;
+  // the last edge takes a deliberately wide detour around the branch.
+  const branches = [
+    ['start', 1, 'task', 3, [[143, 85], [252, 85]]],
+    ['task', 2, 'gate', 0, [[337, 109], [337, 302]]],
+    ['gate', 3, 'review', 1, [[308, 335], [191, 335]]],
+    ['review', 0, 'end', 2, [[113, 308], [113, 241]]],
+    ['gate', 1, 'end', 1, [[367, 335], [523, 335], [523, 207], [144, 207]]],
+  ]
+  const edges = branches.map(([source, from, target, to, coords]) => {
+    const pointsList = coords.map(([x, y]) => ({ x, y }))
+    return { id: source + '-' + target, type: 'polyline', sourceNodeId: source, targetNodeId: target,
+      sourceAnchorId: source + '_' + from, targetAnchorId: target + '_' + to,
+      startPoint: pointsList[0], endPoint: pointsList.at(-1), pointsList }
+  })
+  const { apiData, saves } = manualDraftFixtures(103, JSON.stringify({ logicflow: { nodes, edges } }))
+  apiData.set('POST /api/rule/definition/validateCallCycle/103', { valid: true })
+  const { assertClean } = await installDistRoutes(page, { apiData })
+  await page.setViewportSize({ width: 1600, height: 1000 })
+  await page.goto('http://tianshu.local/index.html#/designer/flow/103')
+  const canvas = page.locator('.flow-canvas')
+  const geometry = async () => {
+    await expect(canvas.locator('.lf-node:not(.lf-mini-map .lf-node)')).toHaveCount(nodes.length)
+    const { anchors, routes, arrowOffsets } = await canvas.evaluate(element => {
+      const anchors = {}
+      for (const group of element.querySelectorAll('.lf-node:not(.lf-mini-map .lf-node) .lf-node-content')) {
+        const shape = group.querySelector('rect,polygon,circle')
+        const name = group.querySelector('title')?.textContent || group.querySelector('text').textContent
+        const { x, y, width, height } = shape.getBBox()
+        anchors[name] = [[x + width / 2, y], [x + width, y + height / 2],
+          [x + width / 2, y + height], [x, y + height / 2]]
+      }
+      const routes = {}
+      const arrowOffsets = {}
+      for (const line of element.querySelectorAll('.lf-edge:not(.lf-mini-map .lf-edge) polyline[marker-end]')) {
+        const id = line.getAttribute('marker-end').match(/#marker-end-(.+)\)/)[1]
+        routes[id] = Array.from(line.points, point => [point.x, point.y])
+        const marker = line.closest('.lf-edge').querySelector('marker[id="marker-end-' + id + '"]')
+        const arrow = marker.querySelector('path')
+        const tip = arrow.getPointAtLength(0).matrixTransform(arrow.transform.baseVal.consolidate().matrix)
+        arrowOffsets[id] = Math.hypot(tip.x - marker.refX.baseVal.value, tip.y - marker.refY.baseVal.value)
+      }
+      return { anchors, routes, arrowOffsets }
+    })
+    expect(Object.keys(routes)).toHaveLength(edges.length)
+    for (const [source, from, target, to] of branches) {
+      const id = source + '-' + target
+      const path = routes[id]
+      const name = nodeId => nodes.find(node => node.id === nodeId).properties.nodeName
+      expect(path[0], id + ' 源锚点').toEqual(anchors[name(source)][from])
+      expect(path.at(-1), id + ' 目标锚点').toEqual(anchors[name(target)][to])
+      expect(arrowOffsets[id], id + ' 实心箭尖与路径终点偏差').toBeLessThan(0.01)
+    }
+    return routes
+  }
+  const before = await geometry()
+  const detour = before['gate-end']
+  expect(detour.slice(1, -1).map(([x]) => x)).toContain(523)
+  const edge = canvas.locator('.lf-edge:not(.lf-mini-map .lf-edge)').filter({
+    has: page.locator('polyline[marker-end*="#marker-end-gate-end)"]'),
+  })
+  const segment = edge.locator('.lf-polyline-append-ew-resize').first()
+  const box = await segment.boundingBox()
+  expect(box).toBeTruthy()
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
+  await page.mouse.down()
+  await page.mouse.move(box.x + box.width / 2 + 60, box.y + box.height / 2, { steps: 12 })
+  await page.mouse.up()
+  const after = await geometry()
+  expect(Math.max(...after['gate-end'].map(([x]) => x))).toBeGreaterThan(553)
+  await page.getByRole('button', { name: '保存', exact: true }).click()
+  await expect(page).toHaveURL(/sourceType=REVISION&sourceId=901/)
+  expect(saves).toHaveLength(1)
+  const savedEdges = JSON.parse(saves[0].modelJson).logicflow.edges
+  expect(savedEdges).toHaveLength(edges.length)
+  for (const edge of savedEdges) {
+    const points = after[edge.id].map(([x, y]) => ({ x, y }))
+    expect(edge).toMatchObject({ startPoint: points[0], endPoint: points.at(-1) })
+    expect(edge.pointsList[0]).toEqual(edge.startPoint)
+    expect(edge.pointsList.at(-1)).toEqual(edge.endPoint)
+    for (let i = 1; i < edge.pointsList.length; i++) {
+      const from = edge.pointsList[i - 1], to = edge.pointsList[i]
+      expect(from.x === to.x || from.y === to.y, edge.id + ' 持久化折线保持正交').toBe(true)
+    }
+  }
+  await page.reload()
+  await expect(page.getByTestId('designer-version-select')).toContainText('草稿 · 3')
+  expect(await geometry()).toEqual(after)
+  assertClean()
+})
+
 for (const designer of designers.filter(item => ['决策树', '决策流'].includes(item.name))) {
   test(`${designer.name}可调整已有连线的目标锚点并持久化`, async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 900 })

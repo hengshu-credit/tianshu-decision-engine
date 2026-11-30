@@ -4,6 +4,7 @@ vi.unmock('@/api/project')
 vi.unmock('@/api/artifact')
 vi.unmock('@/api/transfer')
 vi.unmock('@/api/lineage')
+vi.unmock('@/api/experiment')
 
 import axios from 'axios'
 import request from '@/api/request'
@@ -12,6 +13,7 @@ import * as project from '@/api/project'
 import * as artifact from '@/api/artifact'
 import * as transfer from '@/api/transfer'
 import * as lineage from '@/api/lineage'
+import * as experiment from '@/api/experiment'
 
 let wire
 const response = '{"code":200,"data":{"id":9007199254740993,"revisionId":9007199254740994,"lockVersion":9007199254740995}}'
@@ -63,6 +65,16 @@ beforeEach(() => {
 })
 
 describe('限定元数据响应的原始数字ID保全', () => {
+  test('分流实验详情及列表保留目标规则 ID 和指定版本绑定 ID', async () => {
+    const raw = '{"id":91,"groups":[{"ruleId":9007199254740993,"versionBindingId":9007199254740995}]}'
+    wire = '{"code":200,"data":' + raw + '}'
+    const detail = await experiment.getExperiment(91)
+    wire = '{"code":200,"data":{"records":[' + raw + ']}}'
+    const list = await experiment.listExperiments({})
+    for (const value of [detail.data, list.data.records[0]]) {
+      expect(value.groups[0]).toEqual({ ruleId: '9007199254740993', versionBindingId: '9007199254740995' })
+    }
+  })
   test.each(metadataCalls)('%s在真实Axios解析前保留相邻大ID及锁版本', async (_name, invoke) => {
     const result = await invoke()
     expect(result.data.id).toBe('9007199254740993')

@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 
 from build_project import BASE_SHA, MATERIALS, dump
+from credit_flows import FLOW_CODES, MODEL_PATH
 from project_archive import Project, digest, lookup
 
 
@@ -106,16 +107,62 @@ def plan(source, upgraded, live, mapping):
                 observed = json.loads(field["transformOperand"]) if field.get("transformOperand") else None
                 add(f"/outputFields/{index}/transformOperand/@json", json.loads(before), json.loads(after), observed)
         elif key.startswith("RULE:"):
+            if identity(old) in FLOW_CODES:
+                # Bind both graph surfaces to site IDs before comparing the entire graph, including
+                # layout and actions. A site edit must become a conflict, not a partial rewrite.
+                def site_flow(row):
+                    graph = bound(row, MODEL_PATH)
+                    versions = []
+                    for ref in row["versionReferences"]:
+                        owner_key = "MODEL:" + str(ref["ownerId"])
+                        target_model = live.resources[scoped(owner_key)]["configuration"]
+                        source_model = source.resources[owner_key]["configuration"]
+                        source_field = next(f for f in source_model["outputFields"] if f["id"] == ref["refId"])
+                        variable_key = f"{source_field['refType']}:{source_field['varId']}"
+                        candidates = [f for f in target_model["outputFields"]
+                                      if f["refType"] == source_field["refType"] and f["varId"] == mapping[variable_key]]
+                        snapshot = target_model.get("_transferSourceGovernedSnapshot")
+                        if (len(candidates) != 1 or not snapshot or ref["refType"] != "MODEL_OUTPUT"
+                                or ref["versionSource"] != "BUSINESS_VERSION"
+                                or ref["version"] != target_model.get("_transferSourceModelVersion")):
+                            raise ValueError("无法按现场模型、输出变量和冻结版本唯一确定模型输出")
+                        operand = lookup(graph, ref["path"][len(MODEL_PATH):])
+                        operand.update(refId=candidates[0]["id"], versionId=snapshot,
+                                       versionOwnerId=target_model["id"])
+                        versions.append(dict(ref, ownerId=str(target_model["id"]), refId=candidates[0]["id"],
+                                             versionId=snapshot, sourceGovernedSnapshotId=snapshot))
+                    return graph, versions
+
+                try:
+                    before, old_versions = site_flow(old)
+                    after, new_versions = site_flow(new)
+                    observed = lookup(actual, MODEL_PATH)
+                    expected_versions = new_versions if observed == after else old_versions
+                    if (observed in (before, after) and
+                            sorted(expected_versions, key=lambda r: r["path"]) !=
+                            sorted(current["versionReferences"], key=lambda r: r["path"])):
+                        raise ValueError("现场流程的冻结版本绑定与模型输出不一致")
+                    add(MODEL_PATH, before, after, observed)
+                except ValueError as err:
+                    conflicts.append({"resource": key, "path": MODEL_PATH, "issue": str(err)})
+            elif identity(old) == "POST_FOLLOW_SCRIPT":
+                script = MODEL_PATH + "/script"
+                add(script, lookup(original, script), lookup(updated, script), lookup(actual, script))
             for path in ("/inputFieldsJson", "/content/openApiConfigJson/@json/requestMappings"):
                 if path.endswith("requestMappings") and not updated["content"]["openApiConfigJson"]:
                     continue
                 if path.endswith("requestMappings") and not json.loads(updated["content"]["openApiConfigJson"] or "{}").get("enabled"):
                     continue
                 # Only append new fields. Leave the site's existing fields, object-child IDs and model versions intact.
-                new_fields = deepcopy(lookup(updated, path)[-len(MATERIALS):])
+                id_key = "targetVarId" if path.endswith("requestMappings") else "varId"
+                type_key = "targetRefType" if path.endswith("requestMappings") else "refType"
+                material_ids = {item[0] for item in MATERIALS.values()}
+                existing_ids = {item[id_key] for item in lookup(original, path) if item.get(type_key) == "VARIABLE"}
+                added_materials = material_ids - existing_ids
+                new_fields = [deepcopy(item) for item in lookup(updated, path)
+                              if item.get(type_key) == "VARIABLE" and item[id_key] in added_materials]
                 candidates = lookup(actual, path)
                 for i, item in enumerate(new_fields):
-                    id_key = "targetVarId" if "targetVarId" in item else "varId"
                     var_key = f"VARIABLE:{item[id_key]}"
                     if var_key not in mapping or scoped(var_key) not in live.resources:
                         raise KeyError(var_key)

@@ -3,6 +3,22 @@ import { shallowMount } from '@test-utils'
 const GroupActionForm = (await vi.importActual('@/views/experiment/GroupActionForm.vue')).default
 
 describe('GroupActionForm', () => {
+  test('未发布规则仅在已绑定分组回显，其他分组不能选择，也不按旧编码猜测当前规则', () => {
+    const rules = [
+      { id: 12, ruleCode: 'CREDIT', disabled: true },
+      { id: 13, ruleCode: 'OTHER', disabled: true },
+      { id: 14, ruleCode: 'LIVE', disabled: false },
+    ]
+    const wrapper = shallowMount(GroupActionForm, { props: { row: { ruleId: 12 }, rulesForProject: rules } })
+    expect(wrapper.vm.boundRule.id).toBe(12)
+    expect(wrapper.vm.groupRules.map(rule => rule.id)).toEqual([12, 14])
+    wrapper.unmount()
+    const stale = shallowMount(GroupActionForm, { props: { row: { ruleId: 99, ruleCode: 'CREDIT' }, rulesForProject: rules } })
+    expect(stale.vm.boundRule).toBeUndefined()
+    expect(stale.vm.groupRules.map(rule => rule.id)).toEqual([14])
+    expect(stale.findComponent({ name: 'RuleCallVersionSelect' }).exists()).toBe(false)
+    stale.unmount()
+  })
   test('选择指定版本并在更换规则时清除旧绑定', () => {
     const row = { ruleId: 8, ruleCode: 'score_card' }
     const wrapper = shallowMount(GroupActionForm, { props: { row } })

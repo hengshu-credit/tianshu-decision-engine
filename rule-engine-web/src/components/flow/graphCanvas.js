@@ -3,6 +3,7 @@ import LogicFlow from '@logicflow/core'
 import '@logicflow/core/es/index.css'
 import '@/styles/logicflow-extension.css'
 import '@/styles/lineage-node.css'
+import { registerAnchoredEdges } from './anchoredEdges'
 import { registerCustomNodes } from './nodes'
 import { createGroupMiniMap, registerThemedDynamicGroup } from './dynamicGroupNode'
 
@@ -65,7 +66,7 @@ export function createGraphCanvas(options) {
       anchorLine: { stroke: PRIMARY },
     },
   }
-  const { style: customStyle = {}, ...customOptions } = options || {}
+  const { alignFlowAnchors, style: customStyle = {}, ...customOptions } = options || {}
   if (customOptions.plugins?.some(plugin => plugin.pluginName === 'dynamicGroup')) {
     customOptions.plugins = customOptions.plugins.map(plugin =>
       plugin.pluginName === 'miniMap' ? createGroupMiniMap(plugin) : plugin
@@ -77,9 +78,11 @@ export function createGraphCanvas(options) {
     polyline: { ...defaults.style.polyline, ...(customStyle.polyline || {}) },
     line: { ...defaults.style.line, ...(customStyle.line || {}) },
     bezier: { ...defaults.style.bezier, ...(customStyle.bezier || {}) },
-    arrow: { ...defaults.style.arrow, ...(customStyle.arrow || {}) },
+    // The built-in solid marker rotates its tip to offset / 4 (2.5px at the default size).
+    arrow: { ...defaults.style.arrow, ...(alignFlowAnchors ? { refX: (customStyle.arrow?.offset ?? 10) / 4 } : {}), ...(customStyle.arrow || {}) },
   }
   const lf = markRaw(new LogicFlowConstructor({ ...defaults, ...customOptions, style }))
+  if (alignFlowAnchors) registerAnchoredEdges(lf)
   registerCustomNodes(lf)
   registerThemedDynamicGroup(lf)
   return lf

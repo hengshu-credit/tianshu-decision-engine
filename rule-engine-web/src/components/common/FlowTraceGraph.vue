@@ -478,6 +478,7 @@ export default {
         if (requestId !== this.graphRequestId) return
         if (this.lf && typeof this.lf.destroy === 'function') this.lf.destroy()
         this.lf = createGraphCanvas({
+          alignFlowAnchors: true,
           container: canvas,
           plugins: [MiniMap, Snapshot],
           pluginsOptions: { miniMap: { width: 160, height: 100, rightPosition: 10, bottomPosition: 10, isShowHeader: false, isShowCloseIcon: false } },

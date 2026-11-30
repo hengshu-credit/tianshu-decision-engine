@@ -89,6 +89,35 @@ describe('ExperimentDetail', () => {
     vi.clearAllMocks()
   })
 
+  test('迁移实验用目标 ID 查回草稿及第二页规则，保留固定版本绑定并排除无关草稿', async () => {
+    const base = { scope: 'PROJECT', projectId: 7, modelType: 'FLOW', status: 0, publishedVersion: null }
+    const draft = { ...base, id: 125, ruleCode: 'renamed_credit' }
+    const live = { ...base, id: 126, ruleCode: 'live_credit', status: 1, publishedVersion: 2 }
+    listProjectDefinitions.mockImplementation(async (_id, params) => {
+      const rules = params.status === 1 ? [live] : [draft, { ...base, id: 127 }, live]
+      return { data: { records: rules.slice(params.pageNum - 1, params.pageNum), total: rules.length } }
+    })
+    const ctx = createContext()
+    ctx.form.groups = [{ ruleId: 125, ruleCode: 'old_code', versionMode: 'LATEST' },
+      { ruleId: '126', ruleCode: 'gone', versionMode: 'FIXED', versionBindingId: '9007199254740997' }]
+    await ctx.loadRules(7)
+    expect(ctx.rulesForProject.map(rule => rule.id)).toEqual([125, 126])
+    expect(ctx.form.groups[0].ruleCode).toBe('renamed_credit')
+    expect(ctx.form.groups[1]).toMatchObject({ ruleId: 126, ruleCode: 'live_credit', versionMode: 'FIXED', versionBindingId: '9007199254740997' })
+  })
+
+  test('目录失败允许重试，且保留原绑定供重试后核对', async () => {
+    const ctx = createContext()
+    ctx.form.groups[0].ruleId = 125
+    listProjectDefinitions.mockRejectedValueOnce(new Error('读取失败'))
+    await ctx.loadRules(7)
+    expect(ctx.ruleCatalogState).toBe('error')
+    expect(ctx.form.groups[0].ruleId).toBe(125)
+    listProjectDefinitions.mockResolvedValueOnce({ data: { records: [], total: 0 } })
+    await ctx.loadRules(7)
+    expect(ctx.ruleCatalogState).toBe('ready')
+  })
+
   test('全局实验的候选仅包含已发布的全局规则，并保留 ID 关联和字段元数据', async () => {
     const global = { id: 8, ruleCode: 'GLOBAL_RULE', projectId: 0, scope: 'GLOBAL', status: 1,
       publishedVersion: 2, modelType: 'SCRIPT', inputFieldsJson: [{ scriptName: 'age' }] }
@@ -309,12 +338,13 @@ describe('ExperimentDetail', () => {
       outputFieldsJson: [{ scriptName: 'score' }]
     }] } })
     const ctx = createContext()
-    ctx.form.groups[0].ruleCode = 'score_card'
+    ctx.form.groups = [{ ruleId: 8, ruleCode: 'old_name' }, { ruleId: null, ruleCode: 'score_card' }]
 
     await ctx.loadRules(1)
 
-    expect(listProjectDefinitions).toHaveBeenCalledWith(1, { pageNum: 1, pageSize: 200, status: 1 })
-    expect(ctx.form.groups[0].ruleId).toBe(8)
+    expect(listProjectDefinitions).toHaveBeenCalledWith(1, { pageNum: 1, pageSize: 200 })
+    expect(ctx.form.groups[0]).toEqual({ ruleId: 8, ruleCode: 'score_card' })
+    expect(ctx.form.groups[1]).toEqual({ ruleId: null, ruleCode: 'score_card' })
     expect(ctx.ruleFieldMap[8].input[0].scriptName).toBe('CREDIT_AMOUNT')
     expect(ctx.ruleFieldMap[8].output[0].scriptName).toBe('score')
   })

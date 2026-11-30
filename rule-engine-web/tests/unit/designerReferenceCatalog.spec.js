@@ -160,6 +160,19 @@ test('FROZEN枚举和名称完全来自目录，连同枚举选项也不读当�
   wrapper.unmount()
 })
 
+test('历史 QL 字段标签仅含编码时沿用同一快照中的变量名称', async () => {
+  definition.getRuleReferenceCatalog.mockResolvedValueOnce({ data: catalog(81, 'post_review_days', {
+    variables: [{ id: '7', varCode: 'post_review_days', varLabel: '复核间隔天数', varType: 'NUMBER' }],
+    displayLabels: { 'VARIABLE:7': 'post_review_days' },
+  }) })
+  const wrapper = mountCatalog()
+  try {
+    await wrapper.vm.loadDesignerReferenceCatalog({ state: 'VERSION', id: '81' })
+    expect(wrapper.vm.varPickerOptions[0]).toMatchObject({ varCode: 'post_review_days', varLabelText: '复核间隔天数' })
+    expect(variable.listVariablesByProject).not.toHaveBeenCalled()
+  } finally { wrapper.unmount() }
+})
+
 test('切来源后旧目录迟到不能覆盖新目录、错误或项目上下文', async () => {
   let release
   definition.getRuleReferenceCatalog.mockReturnValueOnce(new Promise(resolve => { release = resolve }))

@@ -89,6 +89,46 @@ async function expectNoRootOverflow(page) {
   expect(metrics.body).toBeLessThanOrEqual(metrics.viewport + 1)
 }
 
+for (const [mode, groupCodes, ruleCodes] of [
+  ['CONDITION', ['WHITE', 'STANDARD'], ['CREDIT_WHITELIST', 'CREDIT_ADMISSION']],
+  ['RATIO', ['BASE_30', 'PLUS_70'], ['CREDIT_ADMISSION', 'CREDIT_ADMISSION_PLUS']],
+]) test(`迁移实验 ${groupCodes.join('/')} 按目标规则 ID 回显，发布后可查看真实版本`, async ({ page }) => {
+  const data = createDetailApiData()
+  const experiment = data.get('/api/rule/experiment/61')
+  const rules = ruleCodes.map((ruleCode, index) => ({
+    id: 125 + index, ruleCode, ruleName: ruleCode, projectId: 1, scope: 'PROJECT',
+    modelType: 'FLOW', status: index, publishedVersion: index ? 3 : null,
+  }))
+  experiment.routingMode = mode
+  experiment.groups = experiment.groups.map((group, index) => ({
+    ...group, groupCode: groupCodes[index], ruleId: rules[index].id, ruleCode: '导出时的编码',
+    versionMode: index ? 'FIXED' : 'LATEST', versionBindingId: index ? '9007199254740997' : null,
+    conditionConfig: index ? '{"fallback":true}' : null,
+  }))
+  data.set('/api/rule/definition/project-list/1', ({ url }) => {
+    const rows = url.searchParams.has('status') ? rules.filter(rule => rule.status === 1) : rules
+    return { records: rows, total: rows.length }
+  })
+  data.set('/api/rule/definition/125/published-versions', () => rules[0].status
+    ? [{ bindingId: 47, version: 7, available: true }] : [])
+  data.set('/api/rule/definition/126/published-versions', [{ bindingId: '9007199254740997', version: 3, available: true }])
+  const harness = await openDetailPage(page, '/experiment/detail/61', data)
+  const groups = page.locator('.group-action-form:visible')
+  await expect(groups.locator('.rule-summary .rule-name')).toHaveText(ruleCodes)
+  await expect(groups.first()).toContainText('规则未发布或已停用')
+  await expect(groups.last().locator('.rule-call-version .el-select')).toContainText('v3')
+  await expect(groups.getByText('原规则引用已失效，请重新选择')).toHaveCount(0)
+  rules[0].status = 1
+  rules[0].publishedVersion = 7
+  await groups.first().getByRole('button', { name: '刷新' }).click()
+  await expect(groups.first().getByText(/规则未发布或已停用/)).toHaveCount(0)
+  await expect(groups.first().locator('.rule-summary .rule-name')).toHaveText(ruleCodes[0])
+  await expect(groups.first().locator('.rule-call-version .el-select')).toContainText('最新 · v7')
+  await expect(groups.last().locator('.rule-summary .rule-name')).toHaveText(ruleCodes[1])
+  harness.assertClean()
+  expect(harness.pageErrors).toEqual([])
+})
+
 async function expectTextSelectable(locator, expectedText) {
   const selection = await locator.evaluate(element => {
     const range = document.createRange()
@@ -557,11 +597,14 @@ test('模型转换方法及类型参数使用分页内容选择器，取消保�
   await panel.locator('.fp-row').filter({ hasText: 'calcRisk' }).dblclick()
   await expect(panel).toHaveCount(0)
   await expect(page.getByPlaceholder('选择转换函数', { exact: true })).toHaveValue(/calcRisk/)
+  await expect(row.locator('.transform-formula')).toContainText('待配置')
   await page.getByPlaceholder('选择参数', { exact: true }).click()
   await expect(panel.getByRole('combobox', { name: '每页字段数' })).toHaveValue('25')
   await panel.getByRole('gridcell', { name: 'age', exact: true }).dblclick()
   await expect(panel).toHaveCount(0)
-  await expect(row.locator('.transform-formula')).toContainText('age')
+  const formula = row.locator('.transform-formula')
+  await expect(formula.locator('[data-content-part="code"]')).toHaveText(['calcRisk', 'age'])
+  await expect(formula.locator('[data-content-part="name"]').last()).toHaveText('年龄')
   await row.getByRole('button', { name: '取消', exact: true }).click()
   await expect(row.locator('.transform-formula')).toHaveText('-')
   errors.assertClean()
@@ -587,6 +630,10 @@ test('模型编辑器重新保存五参 PDO 时保留输入、基准、分差和
   const errors = await openDetailPage(page, '/model/41', data)
   await page.getByRole('tab', { name: /输出字段/ }).click()
   const row = page.getByRole('row').filter({ hasText: 'riskScore' })
+  const formula = row.locator('.transform-formula')
+  await expect(formula.locator('[data-content-part="name"]')).toHaveText('坏账率按 PDO 转评分')
+  await expect(formula.locator('[data-content-part="code"]')).toHaveText(code)
+  await expect(formula.locator('[data-content-part="value"]')).toHaveText(['0.2', '600', '2', '20', 'DESC'])
   await row.getByRole('button', { name: '编辑', exact: true }).click()
   await expect(row.locator('.transform-param-label')).toHaveText(['bad_rate', 'base_score', 'base_odds', 'pdo', 'direction'])
   await row.getByRole('button', { name: '保存', exact: true }).click()
@@ -595,6 +642,35 @@ test('模型编辑器重新保存五参 PDO 时保留输入、基准、分差和
   await row.getByRole('button', { name: '编辑', exact: true }).click()
   await expect(row.locator('.transform-formula')).toContainText('DESC')
   await expect(row.locator('.transform-param-label')).toHaveCount(5)
+  errors.assertClean()
+})
+
+test('主A卡七参转换显示字段引用、显式 null 和全部评分参数', async ({ page }) => {
+  const data = createDetailApiData()
+  data.get('/api/rule/variable/project/1').push({
+    id: 210, varCode: 'main_a_score', varLabel: '主A卡标准分', varType: 'NUMBER', varSource: 'COMPUTED',
+  })
+  const operand = {
+    kind: 'FUNCTION', functionId: 80, functionCode: 'scoreByBadRatePdo',
+    label: '坏账率按 PDO 转评分', valueType: 'NUMBER',
+    args: [
+      { kind: 'REFERENCE', refType: 'VARIABLE', refId: 210, code: 'main_a_score' },
+      ...[600, null, 0.1, 2, 50, 'ASC'].map(value => ({
+        kind: 'LITERAL', value, valueType: value == null ? 'NULL' : typeof value === 'number' ? 'NUMBER' : 'STRING',
+      })),
+    ],
+  }
+  data.get('/api/rule/model/41').outputFields[0].transformOperand = JSON.stringify(operand)
+  const errors = await openDetailPage(page, '/model/41', data)
+  await page.getByRole('tab', { name: /输出字段/ }).click()
+  const formula = page.locator('.transform-formula:visible')
+  await expect(formula.locator('[data-content-part="code"]')).toHaveText(['scoreByBadRatePdo', 'main_a_score'])
+  await expect(formula.locator('[data-content-part="name"]')).toHaveText(['坏账率按 PDO 转评分', '主A卡标准分'])
+  await expect(formula.locator('[data-content-part="value"]')).toHaveText(['600', 'null', '0.1', '2', '50', 'ASC'])
+  await expect(formula).not.toContainText('待配置')
+  await expectNoRootOverflow(page)
+  expect(errors.pageErrors).toEqual([])
+  expect(errors.consoleErrors).toEqual([])
   errors.assertClean()
 })
 

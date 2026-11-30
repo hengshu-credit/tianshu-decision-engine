@@ -21,6 +21,7 @@ function render() {
   if (!container.value?.clientWidth) return
   try {
     canvas ??= createGraphCanvas({
+      alignFlowAnchors: true,
       container: container.value, plugins: [DynamicGroup], isSilentMode: true, keyboard: { enabled: false },
       stopScrollGraph: true, stopZoomGraph: true, adjustNodePosition: false,
     })

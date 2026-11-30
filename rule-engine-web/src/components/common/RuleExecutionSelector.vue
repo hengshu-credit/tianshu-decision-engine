@@ -164,7 +164,7 @@ export default {
         this.currentRuleCode &&
         String(rule.ruleCode) === String(this.currentRuleCode)
       return (
-        sameId || sameCode || (rule.status != null && Number(rule.status) !== 1)
+        sameId || sameCode || rule.disabled === true || (rule.status != null && Number(rule.status) !== 1)
       )
     },
     ruleLabel(rule) {
