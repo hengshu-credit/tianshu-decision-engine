@@ -75,6 +75,7 @@
             <el-option label="常量" value="CONSTANT" />
           </el-select>
           <el-select
+            popper-class="filter-select-options"
             v-model="qp.varType"
             clearable
             filterable
@@ -87,6 +88,7 @@
               v-for="opt in varTypeFilterOptions"
               :key="opt.value"
               :label="opt.label"
+              :title="opt.label"
               :value="opt.value"
             />
           </el-select>
@@ -517,6 +519,7 @@
             style="width: 130px"
           />
           <el-select
+            popper-class="filter-select-options"
             v-model="constQp.varType"
             clearable
             filterable
@@ -529,6 +532,7 @@
               v-for="opt in varTypeFilterOptions"
               :key="opt.value"
               :label="opt.label"
+              :title="opt.label"
               :value="opt.value"
             />
           </el-select>
@@ -726,6 +730,7 @@
             @change="handleFieldValidationQuery"
            :projects="projects" />
           <el-select
+            popper-class="filter-select-options"
             v-model="validationQp.validationType"
             clearable
             placeholder="校验类型"
@@ -737,6 +742,7 @@
               v-for="item in fieldValidationTypes"
               :key="item.value"
               :label="item.label"
+              :title="item.label"
               :value="item.value"
             />
           </el-select>

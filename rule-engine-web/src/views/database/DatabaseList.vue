@@ -60,6 +60,7 @@
             </el-form-item>
             <el-form-item label="数据库类型">
               <el-select
+                popper-class="filter-select-options"
                 v-model="qp.dbType"
                 clearable
                 placeholder="全部"
@@ -69,6 +70,7 @@
                   v-for="item in dbTypeOptions"
                   :key="item.value"
                   :label="item.label"
+                  :title="item.label"
                   :value="item.value"
                 />
               </el-select>

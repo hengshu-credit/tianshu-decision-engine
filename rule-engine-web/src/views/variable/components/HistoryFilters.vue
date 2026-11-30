@@ -2,8 +2,8 @@
   <div class="history-filters">
     <div v-for="(filter, index) in modelValue" :key="index" class="filter-row">
       <operand-picker :value="filter.field" :vars="historyVars || vars" :allowed-kinds="['REFERENCE']" placeholder="历史属性字段" @input="patch(index, 'field', $event)" />
-      <el-select :model-value="filter.operator" aria-label="筛选操作" @update:model-value="patch(index, 'operator', $event)">
-        <el-option v-for="option in operators" :key="option[0]" :value="option[0]" :label="option[1]" />
+      <el-select popper-class="filter-select-options" :model-value="filter.operator" aria-label="筛选操作" @update:model-value="patch(index, 'operator', $event)">
+        <el-option v-for="option in operators" :key="option[0]" :value="option[0]" :label="option[1]" :title="option[1]" />
       </el-select>
       <operand-picker v-if="!['IS_NULL', 'NOT_NULL'].includes(filter.operator)" :value="filter.value" :vars="vars" :functions="functions" :allowed-kinds="operandKinds" placeholder="阈值 / 本次请求字段" @input="patch(index, 'value', $event)" />
       <el-button text type="danger" @click="remove(index)">移除</el-button>

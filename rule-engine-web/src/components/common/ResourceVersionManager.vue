@@ -5,14 +5,14 @@
       <div class="resource-version-manager workspace-table-region" :aria-busy="loading">
         <el-alert v-if="error" :title="error" type="error" :closable="false" show-icon />
         <div class="uiue-search-container uiue-filter-toolbar">
-          <el-select v-model="selected" aria-label="查看版本" :disabled="loading || editing || busy" @change="comparison = ''">
-            <el-option :label="provider ? '最新发布版本' : '最新版（当前生产）'" value="LATEST" :disabled="!workspace.latestVersionId" />
+          <el-select popper-class="filter-select-options" v-model="selected" aria-label="查看版本" :disabled="loading || editing || busy" @change="comparison = ''">
+            <el-option :label="provider ? '最新发布版本' : '最新版（当前生产）'" :title="provider ? '最新发布版本' : '最新版（当前生产）'" value="LATEST" :disabled="!workspace.latestVersionId" />
             <el-option-group label="业务版本">
-              <el-option v-for="version in activeVersions" :key="version.versionId" :label="label(version)" :value="'r:' + version.versionId" />
+              <el-option v-for="version in activeVersions" :key="version.versionId" :label="label(version)" :title="label(version)" :value="'r:' + version.versionId" />
             </el-option-group>
-            <el-option v-if="selected.startsWith('r:') && currentVersion && !activeVersions.some(row => String(row.versionId) === String(currentVersion.id))" :value="selected" :label="`v${currentVersion.versionNo} · 历史修订 ${currentVersion.revisionNo}`" />
+            <el-option v-if="selected.startsWith('r:') && currentVersion && !activeVersions.some(row => String(row.versionId) === String(currentVersion.id))" :value="selected" :label="`v${currentVersion.versionNo} · 历史修订 ${currentVersion.revisionNo}`" :title="`v${currentVersion.versionNo} · 历史修订 ${currentVersion.revisionNo}`" />
             <el-option-group :label="provider ? '我的草稿' : '草稿与审批'">
-              <el-option v-for="draft in workspace.drafts || []" :key="draft.id" :label="`草稿 #${draft.id} · ${statusLabel(draft.status)}`" :value="'d:' + draft.id" />
+              <el-option v-for="draft in workspace.drafts || []" :key="draft.id" :label="`草稿 #${draft.id} · ${statusLabel(draft.status)}`" :title="`草稿 #${draft.id} · ${statusLabel(draft.status)}`" :value="'d:' + draft.id" />
             </el-option-group>
           </el-select>
           <div class="version-actions uiue-action-group">

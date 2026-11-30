@@ -35,7 +35,12 @@ async function expectAttached(page, input) {
     const [box, trigger, placement] = await Promise.all([panel.boundingBox(), anchor.boundingBox(), panel.getAttribute('data-popper-placement')])
     if (!box || !trigger || !placement) return false
     const gap = placement.startsWith('top') ? trigger.y - box.y - box.height : box.y - trigger.y - trigger.height
-    return Math.abs(box.x - trigger.x) <= 2 && Math.abs(box.width - trigger.width) <= 2 && gap >= 0 && gap <= 12
+    const viewport = page.viewportSize().width
+    const expectedWidth = Math.min(Math.max(trigger.width, 320), viewport - 16)
+    const aligned = Math.abs(box.x - trigger.x) <= 2 ||
+      (box.x < trigger.x && box.x + box.width >= viewport - 16)
+    return aligned && Math.abs(box.width - expectedWidth) <= 2 &&
+      box.x >= 0 && box.x + box.width <= viewport + 1 && gap >= 0 && gap <= 12
   }).toBe(true)
 }
 
@@ -85,6 +90,81 @@ for (const entry of cases) {
     assertClean()
   })
 }
+
+for (const width of [1440, 390]) {
+  test(`长筛选选项单行省略，悬停与选中保留全文（${width}px）`, async ({ page }) => {
+    const projectName = '授信额度联合审批与贷后跟踪 '.repeat(12).trim()
+    const projectCode = 'long_project'
+    const project = { id: 7, projectName, projectCode, status: 1 }
+    const apiData = createDetailApiData()
+    apiData.set('/api/rule/project/list', { records: [project], total: 1 })
+    const origin = process.env.E2E_DEV_BASE_URL || 'http://tianshu.local'
+    const { assertClean } = await installDistRoutes(page, { apiData, origin, liveStatic: Boolean(process.env.E2E_DEV_BASE_URL) })
+    await page.setViewportSize({ width, height: 900 })
+    await page.goto(`${origin}/index.html#/project`)
+    const name = page.getByRole('textbox', { name: '项目名称', exact: true })
+    await name.click()
+    await expectAttached(page, name)
+    const suggestion = page.getByRole('option', { name: projectName, exact: true })
+    await checkTruncated(suggestion.locator('span'), projectName)
+    await suggestion.click()
+    await expect(name).toHaveValue(projectName)
+
+    await page.goto(`${origin}/index.html#/dashboard`)
+    const select = page.locator('.dashboard-filters .el-select').first()
+    await select.click()
+    const label = projectName + ' · ' + projectCode
+    const option = page.getByRole('option', { name: label, exact: true })
+    await checkTruncated(option, label)
+    const panel = await page.locator('.el-popper.remote-filter-options:visible').boundingBox()
+    expect(panel.width).toBeGreaterThan((await select.boundingBox()).width)
+    expect(panel.x).toBeGreaterThanOrEqual(0)
+    expect(panel.x + panel.width).toBeLessThanOrEqual(width)
+    await option.click()
+    await expect(select).toContainText(label)
+    assertClean()
+
+    async function checkTruncated(text, expected) {
+      await text.hover()
+      await expect(text).toHaveAttribute('title', expected)
+      await expect(text).toHaveCSS('white-space', 'nowrap')
+      await expect(text).toHaveCSS('text-overflow', 'ellipsis')
+      expect(await text.evaluate(el => el.scrollWidth > el.clientWidth)).toBe(true)
+    }
+  })
+}
+
+test('账户角色筛选按内容加宽，超长角色名在窄屏仍可查看和选择', async ({ page }) => {
+  const roleName = '分公司授信审批复核岗位'.repeat(12)
+  const origin = process.env.E2E_DEV_BASE_URL || 'http://tianshu.local'
+  const { assertClean } = await installDistRoutes(page, { origin, liveStatic: Boolean(process.env.E2E_DEV_BASE_URL), apiData: new Map([
+    ['/api/auth/console/config', { loginEnabled: true }],
+    ['/api/auth/console/me', { username: 'e2e', permissions: ['account:manage'] }],
+    ['/api/auth/console/preferences/theme', null],
+    ['POST /api/rule/console/activity', null],
+    ['/api/rule/console/accounts', []],
+    ['/api/rule/console/roles', [{ id: 9, roleCode: 'review', roleName }]],
+    ['/api/rule/console/permissions', []],
+  ]) })
+  await page.goto(`${origin}/index.html#/account`)
+  const select = page.locator('.role-select:visible')
+  await select.click()
+  const option = page.getByRole('option', { name: roleName, exact: true })
+  for (const width of [1440, 390]) {
+    await page.setViewportSize({ width, height: 900 })
+    await option.hover()
+    await expect(option).toHaveAttribute('title', roleName)
+    await expect(option).toHaveCSS('text-overflow', 'ellipsis')
+    await expect(option).toHaveCSS('white-space', 'nowrap')
+    expect(await option.evaluate(el => el.scrollWidth > el.clientWidth)).toBe(true)
+    const box = await option.boundingBox()
+    expect(box.x).toBeGreaterThanOrEqual(0)
+    expect(box.x + box.width).toBeLessThanOrEqual(width)
+  }
+  await option.click()
+  await expect(select).toContainText(roleName)
+  assertClean()
+})
 
 test('项目多条件匹配结果正确，修改其中一项保留其余条件', async ({ page }) => {
   const projects = [

@@ -650,6 +650,10 @@ textarea[data-selected-hint]::placeholder,
 }
 
 /* ── 下拉菜单选项 ── */
+.filter-select-options.el-select-dropdown {
+  max-width: min(480px, calc(100vw - 18px));
+}
+
 .el-select-dropdown__item {
   font-family: $font-family-base;
   font-variation-settings: var(--tianshu-font-variation);

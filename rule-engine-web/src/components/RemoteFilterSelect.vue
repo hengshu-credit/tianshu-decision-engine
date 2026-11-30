@@ -53,13 +53,14 @@
     <template #empty>暂无匹配选项</template>
     <template v-if="contentType" #label><content-reference :show-value-type="showValueType" v-if="selectedContent" :value="{ ...selectedContent, refType: contentType }" /></template>
     <el-option v-if="!Array.isArray(value) && selectedOption && String(optionValue(selectedOption)) === String(value) && !options.some(option => String(optionValue(option)) === String(value))"
-      :key="'selected:' + value" :label="optionLabel(selectedOption)" :value="value"><content-reference :show-value-type="showValueType" v-if="contentType" :value="{ ...selectedOption, refType: contentType }" /></el-option>
+      :key="'selected:' + value" :label="optionLabel(selectedOption)" :title="optionLabel(selectedOption)" :value="value"><content-reference :show-value-type="showValueType" v-if="contentType" :value="{ ...selectedOption, refType: contentType }" /></el-option>
     <el-option v-for="option in offPageSelections" :key="'selected:' + optionValue(option)"
-      :value="optionValue(option)" :label="optionLabel(option)" :disabled="isOptionDisabled?.(option)" />
+      :value="optionValue(option)" :label="optionLabel(option)" :title="optionLabel(option)" :disabled="isOptionDisabled?.(option)" />
     <el-option
       v-for="option in options"
       :key="optionValue(option)"
       :label="optionLabel(option)"
+      :title="optionLabel(option)"
       :disabled="isOptionDisabled?.(option)"
       :value="optionValue(option)"
     ><content-reference :show-value-type="showValueType" v-if="contentType" :value="{ ...option, refType: contentType }" /></el-option>
@@ -249,13 +250,16 @@ export default {
       const wrap = popper.querySelector('.el-autocomplete-suggestion__wrap')
       if (!wrap || !popper.offsetWidth || !reference.getClientRects().length) return
       const rect = reference.getBoundingClientRect()
+      popper.style.setProperty('--filter-anchor-width', rect.width + 'px')
+      const panelWidth = popper.offsetWidth
+      const panelLeft = Math.max(0, Math.min(rect.left, document.documentElement.clientWidth - panelWidth))
       const panelHeight = parseFloat(getComputedStyle(wrap).maxHeight)
       const toolbar = reference.closest('.uiue-filter-toolbar, .tab-filter-row')
       const buttons = toolbar?.querySelectorAll('button.el-button') || []
       // 只检查候选层所在的水平范围。其他列换行不影响输入框与弹层之间的距离。
       const overlapsAction = Array.from(buttons).some(button => {
         const action = button.getBoundingClientRect()
-        return action.width > 0 && action.right > rect.left && action.left < rect.right &&
+        return action.width > 0 && action.right > panelLeft && action.left < panelLeft + panelWidth &&
           action.top >= rect.bottom && action.top < rect.bottom + suggestionGap + panelHeight
       })
       // 翻到上方时为箭头、边框和视口边缘留出空间，其余位置交给 Popper 自动避让。
@@ -263,12 +267,9 @@ export default {
       const openAbove = overlapsAction && above >= 48
       this.suggestionPlacement = openAbove ? 'top-start' : 'bottom-start'
       const room = openAbove ? above + 'px' : '100vh'
-      const width = rect.width + 'px'
-      if (popper.style.getPropertyValue('--filter-panel-room') === room && popper.style.getPropertyValue('--filter-anchor-width') === width) return
       popper.style.setProperty('--filter-panel-room', room)
-      popper.style.setProperty('--filter-anchor-width', width)
       state.rects.popper.height = popper.offsetHeight
-      state.rects.popper.width = popper.offsetWidth
+      state.rects.popper.width = panelWidth
     },
     resumeSuggestions() {
       this.suggestionsClosed = false
@@ -396,8 +397,12 @@ export default {
 }
 :global(.remote-filter-suggestions.el-popper) {
   box-sizing: border-box;
-  width: var(--filter-anchor-width);
-  max-width: calc(100vw - 8px);
+  width: max(var(--filter-anchor-width, 0px), 320px);
+  max-width: calc(100vw - 16px);
+}
+:global(.remote-filter-options.el-select-dropdown) {
+  min-width: min(318px, calc(100vw - 18px));
+  max-width: calc(100vw - 18px);
 }
 :global(.remote-filter-suggestions .el-autocomplete-suggestion) {
   min-width: 100%;
@@ -425,18 +430,16 @@ export default {
   align-content: center;
 }
 
-:global(.remote-filter-suggestions .el-autocomplete-suggestion__list li) {
-  min-height: 32px;
-  height: auto;
+:global(.remote-filter-suggestions .el-autocomplete-suggestion__list li[role='option']) {
   padding: 6px 12px;
   line-height: 20px;
-  white-space: normal;
-  overflow-wrap: anywhere;
 }
 
 .remote-filter-suggestion {
   display: block;
-  overflow-wrap: anywhere;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
 
 @media (max-width: 560px) {

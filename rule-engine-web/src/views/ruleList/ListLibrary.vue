@@ -41,6 +41,7 @@
             </el-form-item>
             <el-form-item label="名单类型">
               <el-select
+                popper-class="filter-select-options"
                 v-model="query.listType"
                 clearable
                 placeholder="全部"
@@ -50,6 +51,7 @@
                   v-for="item in listTypeOptions"
                   :key="item.value"
                   :label="item.label"
+                  :title="item.label"
                   :value="item.value"
                 />
               </el-select>

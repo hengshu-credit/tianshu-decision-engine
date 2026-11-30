@@ -47,6 +47,7 @@
           <el-form :inline="true" size="small" @submit.prevent @keyup.enter="handleQuery">
             <el-form-item label="内容类型">
               <el-select
+                popper-class="filter-select-options"
                 v-model="query.itemType"
                 clearable
                 placeholder="全部"
@@ -56,6 +57,7 @@
                   v-for="opt in itemTypeOptions"
                   :key="opt.value"
                   :label="opt.label"
+                  :title="opt.label"
                   :value="opt.value"
                 />
               </el-select>
@@ -215,8 +217,8 @@
         <div class="uiue-search-container uiue-filter-toolbar" data-testid="log-filter-toolbar">
           <el-form :inline="true" size="small" @submit.prevent @keyup.enter="handleLogQuery">
             <el-form-item label="内容类型">
-              <el-select v-model="logQuery.itemType" :disabled="Boolean(traceRecord)" clearable placeholder="全部" style="width: 120px">
-                <el-option v-for="opt in itemTypeOptions" :key="opt.value" :label="opt.label" :value="opt.value" />
+              <el-select popper-class="filter-select-options" v-model="logQuery.itemType" :disabled="Boolean(traceRecord)" clearable placeholder="全部" style="width: 120px">
+                <el-option v-for="opt in itemTypeOptions" :key="opt.value" :label="opt.label" :title="opt.label" :value="opt.value" />
               </el-select>
             </el-form-item>
             <el-form-item label="执行操作">

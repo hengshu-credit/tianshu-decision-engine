@@ -3,11 +3,11 @@
     <div class="uiue-search-container uiue-filter-toolbar">
       <div class="log-filters">
         <el-input v-model="query.username" clearable placeholder="操作账号" aria-label="操作账号" @keyup.enter="search" />
-        <el-select v-model="query.module" clearable placeholder="全部模块" aria-label="操作模块">
-          <el-option v-for="(label, value) in modules" :key="value" :label="label" :value="value" />
+        <el-select popper-class="filter-select-options" v-model="query.module" clearable placeholder="全部模块" aria-label="操作模块">
+          <el-option v-for="(label, value) in modules" :key="value" :label="label" :title="label" :value="value" />
         </el-select>
-        <el-select v-model="query.action" clearable placeholder="全部操作" aria-label="操作类型">
-          <el-option v-for="(label, value) in actions" :key="value" :label="label" :value="value" />
+        <el-select popper-class="filter-select-options" v-model="query.action" clearable placeholder="全部操作" aria-label="操作类型">
+          <el-option v-for="(label, value) in actions" :key="value" :label="label" :title="label" :value="value" />
         </el-select>
         <el-select v-model="query.outcome" clearable placeholder="全部结果" aria-label="操作结果">
           <el-option label="成功" value="SUCCESS" /><el-option label="失败" value="FAILED" /><el-option label="无权访问" value="DENIED" />

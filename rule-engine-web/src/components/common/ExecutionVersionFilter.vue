@@ -32,6 +32,7 @@
               :key="rule.id"
               type="button"
               class="execution-rule-option"
+              :title="ruleOptionLabel(rule)"
               :class="{ 'is-active': String(rule.id) === String(activeRuleId) }"
               @mouseenter="activateRule(rule)"
               @focus="activateRule(rule)"
@@ -100,7 +101,7 @@ export default {
     },
     activeRuleLabel() {
       const rule = this.activeRule
-      return rule ? `${rule.ruleName || rule.ruleCode || `规则 ${rule.id}`} · ${rule.ruleCode || ''}` : ''
+      return rule ? this.ruleOptionLabel(rule) : ''
     },
     activeVersions() {
       return this.versionsByRule[String(this.activeRuleId)] || (String(this.activeRuleId) === String(this.modelValue.ruleId) ? this.versions : [])
@@ -129,6 +130,9 @@ export default {
   },
   beforeUnmount() { this.sequence++ },
   methods: {
+    ruleOptionLabel(rule) {
+      return [rule.ruleName, rule.ruleCode].filter(Boolean).join(' · ') || `规则 ${rule.id}`
+    },
     async openMenu() {
       await this.loadRules(this.query)
       if (this.modelValue.ruleId) {
@@ -229,13 +233,14 @@ export default {
 .execution-version-trigger { width: 320px; max-width: 100%; cursor: pointer; }
 .execution-version-trigger :deep(.el-input__inner) { cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .execution-version-menu { width: 100%; min-width: 0; }
+:global(.execution-version-filter-popper.el-popper) { max-width: calc(100vw - 16px); }
 .execution-version-search { padding-bottom: 10px; }
 .execution-version-columns { display: grid; grid-template-columns: minmax(220px, 1fr) minmax(220px, 1fr); min-height: 220px; border: 1px solid var(--tianshu-border-subtle); }
 .execution-rule-list { min-width: 0; max-height: 320px; overflow: auto; border-right: 1px solid var(--tianshu-border-subtle); }
 .execution-rule-option, .execution-version-option { display: flex; width: 100%; align-items: center; justify-content: space-between; gap: 8px; padding: 9px 10px; border: 0; background: transparent; color: var(--tianshu-text-primary); text-align: left; cursor: pointer; }
 .execution-rule-option:hover, .execution-rule-option:focus-visible, .execution-rule-option.is-active, .execution-version-option:hover, .execution-version-option:focus-visible { background: var(--tianshu-info-bg); outline: none; }
 .execution-rule-option__text, .execution-version-option { min-width: 0; }
-.execution-rule-option__text { display: grid; gap: 2px; overflow: hidden; }
+.execution-rule-option__text { display: flex; align-items: baseline; gap: 6px; overflow: hidden; }
 .execution-rule-option__text strong, .execution-rule-option__text small, .execution-version-submenu__heading strong, .execution-version-submenu__heading small, .execution-version-option small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .execution-rule-option__text strong, .execution-version-submenu__heading strong { font-size: 13px; font-weight: 500; }
 .execution-rule-option__text small, .execution-version-submenu__heading small, .execution-version-option small { color: var(--tianshu-text-tertiary); font-size: 11px; }
@@ -244,11 +249,11 @@ export default {
 .execution-version-submenu__heading { display: grid; gap: 2px; padding: 7px 10px; border-bottom: 1px solid var(--tianshu-border-subtle); }
 .execution-version-group-label { padding: 8px 10px 4px; color: var(--tianshu-text-tertiary); font-size: 11px; }
 .execution-version-option { justify-content: space-between; }
-.execution-version-option span { min-width: 0; font-size: 13px; }
+.execution-version-option span { flex: none; font-size: 13px; white-space: nowrap; }
 .execution-version-empty { padding: 20px 10px; color: var(--tianshu-text-tertiary); font-size: 12px; text-align: center; }
 .execution-version-submenu--placeholder { display: grid; place-items: center; padding: 20px; color: var(--tianshu-text-tertiary); font-size: 12px; text-align: center; }
 @media (max-width: 680px) {
   .execution-version-trigger { width: 100%; }
-  .execution-version-columns { grid-template-columns: minmax(150px, 1fr) minmax(150px, 1fr); }
+  .execution-version-columns { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 </style>

@@ -5,7 +5,7 @@
       <div class="uiue-search-container uiue-filter-toolbar">
         <el-form inline size="small" @submit.prevent="search">
           <el-form-item label="事件名称"><el-input v-model="keyword" clearable @keyup.enter="search" /></el-form-item>
-          <el-form-item label="事件类型"><el-select v-model="typeId" clearable style="width:170px" @change="search"><el-option v-for="type in ledgerTypes" :key="type.id" :value="type.id" :label="type.name" /></el-select></el-form-item>
+          <el-form-item label="事件类型"><el-select popper-class="filter-select-options" v-model="typeId" clearable style="width:170px" @change="search"><el-option v-for="type in ledgerTypes" :key="type.id" :value="type.id" :label="type.name" :title="type.name" /></el-select></el-form-item>
           <el-form-item><el-button type="primary" @click="search">查询</el-button></el-form-item>
         </el-form>
         <div class="uiue-btn-bar"><div class="btn-right"><el-button size="small" @click="loadEvents">刷新</el-button><el-button v-if="canEdit" type="primary" size="small" :disabled="eventClosing" @click="openEvent()">新建事件</el-button></div></div>

@@ -3,8 +3,8 @@
     <div class="uiue-search-container uiue-filter-toolbar">
       <el-form :inline="true" size="small">
         <el-form-item label="查看修订" class="revision-selector-field">
-          <el-select :model-value="modelValue" data-testid="field-revision-select" @update:model-value="$emit('update:modelValue', $event)">
-            <el-option v-for="item in revisions" :key="item.id" :value="item.id" :label="revisionLabel(item)" />
+          <el-select popper-class="filter-select-options" :model-value="modelValue" data-testid="field-revision-select" @update:model-value="$emit('update:modelValue', $event)">
+            <el-option v-for="item in revisions" :key="item.id" :value="item.id" :label="revisionLabel(item)" :title="revisionLabel(item)" />
           </el-select>
         </el-form-item>
       </el-form>

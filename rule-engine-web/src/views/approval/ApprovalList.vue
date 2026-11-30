@@ -43,18 +43,18 @@
             />
           </el-form-item>
           <el-form-item label="资源类型">
-            <el-select v-model="filters.resourceType" clearable filterable placeholder="全部类型">
-              <el-option v-for="item in resourceOptions" :key="item.value" :label="item.label" :value="item.value" />
+            <el-select popper-class="filter-select-options" v-model="filters.resourceType" clearable filterable placeholder="全部类型">
+              <el-option v-for="item in resourceOptions" :key="item.value" :label="item.label" :title="item.label" :value="item.value" />
             </el-select>
           </el-form-item>
           <el-form-item v-if="activeScope !== 'PENDING'" label="申请状态">
-            <el-select v-model="filters.status" clearable placeholder="全部状态">
-              <el-option v-for="item in visibleStatusOptions" :key="item.value" :label="item.label" :value="item.value" />
+            <el-select popper-class="filter-select-options" v-model="filters.status" clearable placeholder="全部状态">
+              <el-option v-for="item in visibleStatusOptions" :key="item.value" :label="item.label" :title="item.label" :value="item.value" />
             </el-select>
           </el-form-item>
           <el-form-item label="生命周期动作">
-            <el-select v-model="filters.action" clearable placeholder="全部动作">
-              <el-option v-for="item in actionOptions" :key="item.value" :label="item.label" :value="item.value" />
+            <el-select popper-class="filter-select-options" v-model="filters.action" clearable placeholder="全部动作">
+              <el-option v-for="item in actionOptions" :key="item.value" :label="item.label" :title="item.label" :value="item.value" />
             </el-select>
           </el-form-item>
           <el-form-item class="approval-query-actions">

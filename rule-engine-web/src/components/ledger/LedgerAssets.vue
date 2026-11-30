@@ -4,7 +4,7 @@
       <el-form inline size="small" @keyup.enter="search">
         <el-form-item label="范围"><el-select v-model="filters.scope" clearable placeholder="全部" style="width:115px" @change="scopeChanged"><el-option label="仅自己" value="PRIVATE" /><el-option label="全局" value="GLOBAL" /><el-option label="项目级" value="PROJECT" /></el-select></el-form-item>
         <el-form-item v-if="filters.scope === 'PROJECT'" label="项目"><project-resource-select v-model="filters.projectId" style="width:170px" @change="search" /></el-form-item>
-        <el-form-item label="状态"><el-select v-model="filters.status" clearable placeholder="全部" style="width:110px" @change="search"><el-option v-for="item in statuses" :key="item.value" :value="item.value" :label="item.label" /></el-select></el-form-item>
+        <el-form-item label="状态"><el-select popper-class="filter-select-options" v-model="filters.status" clearable placeholder="全部" style="width:110px" @change="search"><el-option v-for="item in statuses" :key="item.value" :value="item.value" :label="item.label" :title="item.label" /></el-select></el-form-item>
         <el-form-item label="名称"><el-input v-model="filters.keyword" clearable placeholder="搜索素材名称" style="width:160px" /></el-form-item>
         <el-form-item><el-button type="primary" @click="search">查询</el-button><el-button @click="reset">重置</el-button></el-form-item>
       </el-form>

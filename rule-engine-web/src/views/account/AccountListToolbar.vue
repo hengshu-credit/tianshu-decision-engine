@@ -5,8 +5,8 @@
         <el-input v-model="keyword" clearable :placeholder="keywordPlaceholder" class="keyword-input" @clear="search" />
       </el-form-item>
       <el-form-item v-if="roles" label="角色">
-        <el-select v-model="roleId" clearable filterable placeholder="全部角色" class="role-select" @change="search">
-          <el-option v-for="role in roles" :key="role.id" :value="role.id" :label="role.roleName" />
+        <el-select popper-class="filter-select-options" v-model="roleId" clearable filterable placeholder="全部角色" class="role-select" @change="search">
+          <el-option v-for="role in roles" :key="role.id" :value="role.id" :label="role.roleName" :title="role.roleName" />
         </el-select>
       </el-form-item>
       <el-form-item label="状态">

@@ -7,8 +7,8 @@
           <el-form-item label="查看范围"><el-select v-model="viewScope" aria-label="查看范围" @change="search">
             <el-option label="我的申请" value="MINE" /><el-option v-if="canReview" label="全部可见申请" value="ALL" />
           </el-select></el-form-item>
-          <el-form-item label="审批状态"><el-select v-model="status" aria-label="审批状态" @change="search">
-            <el-option label="全部状态" value="ALL" /><el-option v-for="item in statuses" :key="item.value" :label="item.label" :value="item.value" />
+          <el-form-item label="审批状态"><el-select popper-class="filter-select-options" v-model="status" aria-label="审批状态" @change="search">
+            <el-option label="全部状态" value="ALL" /><el-option v-for="item in statuses" :key="item.value" :label="item.label" :title="item.label" :value="item.value" />
           </el-select></el-form-item>
         </el-form>
         <div class="uiue-action-group"><el-button size="small" :loading="loading" @click="load">刷新</el-button></div>

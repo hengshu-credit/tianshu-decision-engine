@@ -64,6 +64,7 @@
             </el-form-item>
             <el-form-item label="鉴权方式">
               <el-select
+                popper-class="filter-select-options"
                 v-model="datasourceQuery.authType"
                 clearable
                 placeholder="全部"
@@ -73,6 +74,7 @@
                   v-for="item in authTypeOptions"
                   :key="item.value"
                   :label="item.label"
+                  :title="item.label"
                   :value="item.value"
                 />
               </el-select>

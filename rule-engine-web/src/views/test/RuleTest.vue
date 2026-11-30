@@ -357,6 +357,7 @@
               <div class="trace-filter-bar">
                 <span>追踪树筛选</span>
                 <el-select
+                  popper-class="filter-select-options"
                   v-model="traceStatusFilter"
                   size="small"
                   style="width: 110px"
@@ -364,7 +365,7 @@
                   <el-option label="全部状态" value="ALL" />
                   <el-option label="成功" value="SUCCESS" />
                   <el-option label="失败" value="FAILED" />
-                  <el-option :label="executionStatusLabel('THROTTLED')" value="THROTTLED" />
+                  <el-option :label="executionStatusLabel('THROTTLED')" :title="executionStatusLabel('THROTTLED')" value="THROTTLED" />
                   <el-option label="命中" value="HIT" />
                   <el-option label="未命中" value="MISS" />
                 </el-select>

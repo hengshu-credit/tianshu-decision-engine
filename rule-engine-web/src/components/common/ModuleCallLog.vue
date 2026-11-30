@@ -9,6 +9,7 @@
       <el-form :inline="true" size="small" @keyup.enter="handleQuery">
         <el-form-item label="动作">
           <el-select
+            popper-class="filter-select-options"
             v-model="query.actionType"
             clearable
             placeholder="全部"
@@ -18,6 +19,7 @@
               v-for="item in actionOptions"
               :key="item.value"
               :label="item.label"
+              :title="item.label"
               :value="item.value"
             />
           </el-select>
