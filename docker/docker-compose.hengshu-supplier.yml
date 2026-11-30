@@ -1,0 +1,29 @@
+name: hengshu-supplier
+services:
+  hengshu-supplier:
+    image: ${HENGSHU_SUPPLIER_IMAGE:-hengshu-supplier:1.0}
+    platform: linux/amd64
+    build: ./hengshu-supplier
+    restart: unless-stopped
+    stop_grace_period: 60s
+    environment:
+      SUPPLIER_TENANTS: ${SUPPLIER_TENANTS:-demo}
+      SUPPLIER_PHOTO_ORIGINS: ${SUPPLIER_PHOTO_ORIGINS:-}
+    ports:
+      - "${SUPPLIER_BIND_ADDRESS:-127.0.0.1}:${SUPPLIER_HTTP_PORT:-28084}:28084"
+      - "${SUPPLIER_BIND_ADDRESS:-127.0.0.1}:${SUPPLIER_SFTP_PORT:-22084}:22084"
+      - "${SUPPLIER_BIND_ADDRESS:-127.0.0.1}:${SUPPLIER_MYSQL_PORT:-23306}:3306"
+    volumes:
+      - supplier-mysql:/var/lib/mysql
+      - supplier-state:/state
+      - supplier-inbox:/srv/supplier/inbox
+      - supplier-reports:/srv/supplier/reports
+volumes:
+  supplier-mysql:
+  supplier-state:
+  supplier-inbox:
+  supplier-reports:
+networks:
+  default:
+    name: ${SUPPLIER_NETWORK:-${COMPOSE_PROJECT_NAME}_default}
+    external: ${SUPPLIER_NETWORK_EXTERNAL:-false}

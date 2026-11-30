@@ -114,6 +114,9 @@ jobs:
             sleep "$((30 * attempt))"
           done
 
+      - name: Test the standalone Hengshu supplier
+        run: mvn --batch-mode --no-transfer-progress -f docker/hengshu-supplier/pom.xml test
+
   frontend:
     name: Frontend (Node 22)
     runs-on: ubuntu-24.04

@@ -1,0 +1,18 @@
+# Only send inputs explicitly consumed by the image build.
+**
+!Dockerfile
+!pom.xml
+!start.sh
+!health.sh
+!export-bindings.sh
+!sql/ordinary-demo.sql
+!sql/ordinary-state.sql
+!sql/pboc-state.sql
+!src/main/java/**/*.java
+!src/test/java/**/*.java
+!src/main/resources/ordinary-responses.json
+!src/main/resources/pboc-model-v1.json
+!src/main/resources/fixtures/authorization.pdf
+!src/main/resources/fixtures/guarantee.pdf
+!src/main/resources/fixtures/live.jpg
+!src/main/resources/fixtures/id.jpg

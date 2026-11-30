@@ -1,0 +1,11 @@
+{
+  "version": "PBOC_DEMO_V1",
+  "baseScore": 700,
+  "minimum": 300,
+  "maximum": 850,
+  "daysCap": 90,
+  "daysPenalty": 2,
+  "accountsCap": 8,
+  "accountsPenalty": 25,
+  "badDebtPenalty": 180
+}

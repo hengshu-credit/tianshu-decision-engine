@@ -15,6 +15,10 @@
 /.env.client
 /.env.server.local
 /.env.client.local
+/docker/hengshu-supplier/deploy.env
+/private-supplier/
+/private/transfer/
+/private/supplier.json
 *.log
 *.tmp
 __pycache__/

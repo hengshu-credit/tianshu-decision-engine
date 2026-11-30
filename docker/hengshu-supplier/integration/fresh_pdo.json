@@ -1,0 +1,118 @@
+{
+  "description": "待评分坏账率和基础坏账率均用小数。基础好坏比与基础坏账率只填一项，另一项填 null。好坏比每变为原来的 rate 倍，ASC 加 pdo 分，DESC 减 pdo 分。",
+  "parameters": [
+    {
+      "name": "current_bad_rate",
+      "label": "待评分坏账率",
+      "type": "NUMBER",
+      "example": 0.1,
+      "javaType": "double"
+    },
+    {
+      "name": "base_score",
+      "label": "基础分",
+      "type": "NUMBER",
+      "example": 600,
+      "javaType": "double"
+    },
+    {
+      "help": "base_odds = (1 − bad_rate) / bad_rate",
+      "name": "base_odds",
+      "label": "基础好坏比（二选一）",
+      "type": "NUMBER",
+      "example": 3,
+      "javaType": "java.lang.Number"
+    },
+    {
+      "help": "bad_rate = 1 / (1 + base_odds)",
+      "name": "bad_rate",
+      "label": "基础坏账率（二选一）",
+      "type": "NUMBER",
+      "example": null,
+      "javaType": "java.lang.Number"
+    },
+    {
+      "name": "rate",
+      "label": "好坏比变化倍数",
+      "type": "NUMBER",
+      "example": 3,
+      "javaType": "double"
+    },
+    {
+      "name": "pdo",
+      "label": "每次变动的分数",
+      "type": "NUMBER",
+      "example": 20,
+      "javaType": "double"
+    },
+    {
+      "name": "direction",
+      "label": "评分方向",
+      "type": "STRING",
+      "example": "ASC",
+      "javaType": "java.lang.String"
+    }
+  ],
+  "transformOperand": {
+    "args": [
+      {
+        "code": "main_a_score",
+        "kind": "REFERENCE",
+        "label": "主A卡标准分",
+        "refId": 42,
+        "value": "main_a_score",
+        "refType": "VARIABLE",
+        "resolved": true,
+        "valueType": "NUMBER",
+        "varSource": "COMPUTED",
+        "sourceType": "",
+        "relativePath": ""
+      },
+      {
+        "kind": "LITERAL",
+        "value": "600",
+        "valueType": "NUMBER"
+      },
+      {
+        "kind": "LITERAL",
+        "value": null,
+        "valueType": "NULL"
+      },
+      {
+        "kind": "LITERAL",
+        "value": "0.1",
+        "valueType": "NUMBER"
+      },
+      {
+        "kind": "LITERAL",
+        "value": "2",
+        "valueType": "NUMBER"
+      },
+      {
+        "kind": "LITERAL",
+        "value": "50",
+        "valueType": "NUMBER"
+      },
+      {
+        "kind": "LITERAL",
+        "value": "ASC",
+        "valueType": "STRING"
+      }
+    ],
+    "kind": "FUNCTION",
+    "label": "坏账率按 PDO 转评分",
+    "valueType": "NUMBER",
+    "functionId": 86,
+    "functionCode": "scoreByBadRatePdo",
+    "parameterCount": 7,
+    "parameterTypes": [
+      "NUMBER",
+      "NUMBER",
+      "NUMBER",
+      "NUMBER",
+      "NUMBER",
+      "NUMBER",
+      "STRING"
+    ]
+  }
+}

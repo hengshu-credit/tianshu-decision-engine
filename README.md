@@ -437,6 +437,8 @@ SDK 本地执行日志默认通过 HTTP 上报；需要 Kafka 时显式启用，
 
 服务端默认在启动时[按包内 schema 自动升级现有数据库](docs/deployment.md#数据库结构自动升级)，复核结构后再创建视图和补齐系统常量，需要内置变量和数据对象时将 `RULE_ENGINE_INITIAL_DATA_ENABLED=true` 交给 server，启动时会按编码补齐 `sql/initial-data.sql` 且不覆盖已有修改；执行 `node scripts/package-runtime.mjs` 可把后端 JAR 和前端 `dist/` 统一生成到 `docker/runtime`；正式部署推荐使用 `docker/docker-compose.server.yml` + `.env.server` 启动 server/web，再使用 `docker/docker-compose.client.yml` + `.env.client` 独立启动 SDK runtime，完整命令见 [`docker/README.md`](docker/README.md)。衡枢真信与模拟供应商使用专属只读账号，按需运行 `docker compose --env-file .env.client --env-file .env.server -f docker/docker-compose.full.yml --profile example-data run --rm --build example-data-import`，详见[导入与调用说明](docker/rule-engine-mysql/README.md)；`docker-compose.full.yml` 保留用于自带 MySQL/Redis/Kafka 的单机模式。Kafka 主题绑定、账号和死信策略详见 [`docs/kafka-execution-logs.md`](docs/kafka-execution-logs.md)。
 
+衡枢真信也可接入独立的单容器供应商。容器内含合成业务 MySQL、材料 SFTP、七个同步外数接口和模拟人行征信五步流程。见[供应商部署与交件](docker/hengshu-supplier/DEPLOY.md)及[衡枢真信项目接入](docker/hengshu-supplier/integration/README.md)。
+
 需要在 Docker 内一次生成后端、前端和可上传部署 ZIP 时执行 `node scripts/package-deployment.mjs`。公网部署使用 Nginx Proxy Manager 提供 HTTPS、证书和反向代理；Compose 不修改 Ubuntu 的防火墙和既有端口策略，MySQL、Redis、Kafka 按 `.env.server` 与现有安全组对外提供调试访问。
 
 MySQL、Redis、Kafka 共用长期保留的一套环境。外层 `config/` 放生效配置，`docker/` 管理共享服务，外层原 env 仅作备份。应用放在 `deploy-prod/current/`，更新成功后旧版保存到 `previous/`，更早版本留在 `history/`；新包解压到 `deploy-prod/releases/`。现有旧 deploy-prod 用 `--adopt-layout` 一次性整理，以内层原 env 为准；之后只更新 JAR/前端，不覆盖固定配置或重建基础设施。库结构由 server 启动时自动复核。日常更新和首次部署都在安装目录运行 `bash install-release.sh 发布包.zip`，脚本自动识别安装状态，兼容 `docker compose` / `docker-compose`，完整流程见 [应用更新说明](docs/server-upload.md)。

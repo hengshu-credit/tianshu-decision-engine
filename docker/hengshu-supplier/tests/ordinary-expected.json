@@ -1,0 +1,56 @@
+{
+  "/data/black": {
+    "DEMO-BLACK-EDGE": {"hitLevel": 1, "isHitData": true},
+    "DEMO-BLACK-NO-HIT": {"hitLevel": null, "isHitData": false},
+    "DEMO-BLACK-NULL": {"hitLevel": null, "isHitData": true},
+    "DEMO-BLACK-PASS": {"hitLevel": 0, "isHitData": true},
+    "DEMO-BLACK-REJECT": {"hitLevel": 2, "isHitData": true}
+  },
+  "/data/court": {
+    "DEMO-COURT-EDGE": {"court": {"enforced": 1, "dishonest": 0}, "matched": true},
+    "DEMO-COURT-NO-HIT": {"court": null, "matched": false},
+    "DEMO-COURT-NULL": {"court": {"enforced": null, "dishonest": null}, "matched": true},
+    "DEMO-COURT-PASS": {"court": {"enforced": 0, "dishonest": 0}, "matched": true},
+    "DEMO-COURT-REJECT": {"court": {"enforced": 0, "dishonest": 1}, "matched": true}
+  },
+  "/data/credit": {
+    "DEMO-CREDIT-EDGE": {"available": true, "creditRecord": {"rating": 300}},
+    "DEMO-MAINA-LOW": {"available": true, "creditRecord": {"rating": 301}},
+    "DEMO-CREDIT-NO-HIT": {"available": false, "creditRecord": null},
+    "DEMO-CREDIT-NULL": {"available": true, "creditRecord": {"rating": null}},
+    "DEMO-CREDIT-PASS": {"available": true, "creditRecord": {"rating": 550}},
+    "DEMO-CREDIT-REJECT": {"available": true, "creditRecord": {"rating": 299}}
+  },
+  "/data/fraud": {
+    "DEMO-FRAUD-EDGE": {"risk": {"fraudScore": 90}, "matched": true},
+    "DEMO-MAINA-LOW": {"risk": {"fraudScore": 88}, "matched": true},
+    "DEMO-FRAUD-NO-HIT": {"risk": null, "matched": false},
+    "DEMO-FRAUD-NULL": {"risk": {"fraudScore": null}, "matched": true},
+    "DEMO-FRAUD-PASS": {"risk": {"fraudScore": 35}, "matched": true},
+    "DEMO-FRAUD-REJECT": {"risk": {"fraudScore": 95}, "matched": true}
+  },
+  "/data/income": {
+    "DEMO-INCOME-EDGE": {"found": true, "payroll": {"monthlyIncome": 1000}},
+    "DEMO-MAINA-LOW": {"found": true, "payroll": {"monthlyIncome": 1000}},
+    "DEMO-INCOME-NO-HIT": {"found": false, "payroll": null},
+    "DEMO-INCOME-NULL": {"found": true, "payroll": {"monthlyIncome": null}},
+    "DEMO-INCOME-PASS": {"found": true, "payroll": {"monthlyIncome": 10000}},
+    "DEMO-INCOME-REJECT": {"found": true, "payroll": {"monthlyIncome": 999}}
+  },
+  "/data/late": {
+    "DEMO-OVERDUE-EDGE": {"located": true, "statistics": {"history_max_days": 90}},
+    "DEMO-OVERDUE-NO-HIT": {"located": false, "statistics": null},
+    "DEMO-OVERDUE-NULL": {"located": true, "statistics": {"history_max_days": null}},
+    "DEMO-OVERDUE-PASS": {"located": true, "statistics": {"history_max_days": 1}},
+    "DEMO-OVERDUE-REJECT": {"located": true, "statistics": {"history_max_days": 120}}
+  },
+  "/data/multi": {
+    "DEMO-MULTI-EDGE": {"months": {"m1": 30, "m3": 30, "m6": 30, "m12": 30}, "available": true},
+    "DEMO-MULTI-NO-HIT": {"months": null, "available": false},
+    "DEMO-MULTI-NULL": {"months": {"m1": null, "m3": null, "m6": null, "m12": null}, "available": true},
+    "DEMO-MULTI-PASS": {"months": {"m1": 2, "m3": 4, "m6": 7, "m12": 13}, "available": true},
+    "DEMO-MULTI-REJECT": {"months": {"m1": 30, "m3": 35, "m6": 40, "m12": 48}, "available": true},
+    "DEMO-MULTI-SCORE": {"months": {"m1": 8, "m3": 15, "m6": 25, "m12": 35}, "available": true},
+    "DEMO-MULTI-WHITE": {"months": {"m1": 0, "m3": 0, "m6": 0, "m12": 0}, "available": true}
+  }
+}
