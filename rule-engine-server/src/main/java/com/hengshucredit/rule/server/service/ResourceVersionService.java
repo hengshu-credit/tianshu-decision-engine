@@ -447,6 +447,7 @@ public class ResourceVersionService {
             }
         } else if ("FUNCTION".equals(type)) {
             for (String key : List.of("funcCode", "funcName", "paramsJson", "returnType")) field.put(key, payload.get(key));
+            field.put("supportsLegacyPdo", RuleFunctionService.supportsLegacyPdo(payload.toJavaObject(RuleFunction.class)));
         } else if ("DATA_OBJECT_ROOT".equals(type)) {
             field.put("code", first(payload.getString("scriptName"), payload.getString("objectCode")));
             field.put("label", payload.getString("objectLabel")); field.put("valueType", "OBJECT");

@@ -1,6 +1,7 @@
 package com.hengshucredit.rule.server.service;
 
 import com.hengshucredit.rule.core.engine.ExecutionCapacityException;
+import com.hengshucredit.rule.core.engine.RuntimeContextBridge;
 import org.springframework.stereotype.Service;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
@@ -42,7 +43,13 @@ public class ModelExecutionTimeoutExecutor {
     public <T> T execute(Callable<T> task, int timeoutMs) {
         final Future<T> future;
         try {
-            future = executor.submit(consoleProjects == null ? task : consoleProjects.wrap(task));
+            var context = RuntimeContextBridge.captureContext();
+            Callable<T> modelTask = () -> {
+                try (var ignored = RuntimeContextBridge.installContext(context, null)) {
+                    return task.call();
+                }
+            };
+            future = executor.submit(consoleProjects == null ? modelTask : consoleProjects.wrap(modelTask));
         } catch (java.util.concurrent.RejectedExecutionException e) {
             throw new ExecutionCapacityException(ExecutionCapacityException.Resource.MODEL_EXECUTION,
                     "模型执行队列已满，请稍后重试");

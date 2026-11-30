@@ -1237,7 +1237,7 @@ public class RuleExperimentService extends ServiceImpl<RuleExperimentMapper, Rul
         List<RuleFunction> functions = direct.stream().anyMatch(f -> "SCRIPT".equals(f.getImplType())) ? available : direct;
         var metadata = ruleFunctionService.compileMetadata(functions);
         VarContext context = needsFieldCatalog ? compileService.buildVarContext(projectId, metadata)
-                : new VarContext(Map.of(), Map.of(), Map.of(), Map.of(), metadata.codes(), metadata.arities(), metadata.nativeIds());
+                : metadata.context(Map.of(), Map.of());
         Map<RuleExperimentGroup, String> expressions = new java.util.IdentityHashMap<>();
         trees.forEach((group, tree) -> {
             try {

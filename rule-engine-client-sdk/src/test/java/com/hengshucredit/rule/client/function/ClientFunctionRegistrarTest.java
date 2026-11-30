@@ -51,6 +51,44 @@ public class ClientFunctionRegistrarTest {
         }
     }
 
+    @Test public void frozenPdoCallsRespectBothSignaturesAndKeepTheirOwnBoundaryBehavior() {
+        QLExpressEngine engine = new QLExpressEngine();
+        var registrar = new ClientFunctionRegistrar(engine, null);
+        var definition = nativeFunction(86L, "scoreByBadRatePdo");
+        definition.put("funcCode", "scoreByBadRatePdo");
+        definition.put("scope", "GLOBAL");
+        definition.put("projectId", 0);
+        definition.put("implClass", com.hengshucredit.rule.core.function.DecisionBuiltinFunctions.class.getName());
+        var params = new com.alibaba.fastjson.JSONArray();
+        for (String name : new String[]{"bad_rate", "base_score", "base_odds", "pdo", "direction"}) {
+            params.add(java.util.Map.of("name", name, "type", name.equals("direction") ? "STRING" : "NUMBER"));
+        }
+        definition.put("paramsJson", params.toJSONString());
+        var old = registrar.prepareFrozen(Collections.singletonList(definition));
+        params.clear();
+        String[] types = {"double", "double", "java.lang.Number", "java.lang.Number", "double", "double", "java.lang.String"};
+        for (int i = 0; i < types.length; i++) params.add(java.util.Map.of("name", "arg" + i, "javaType", types[i]));
+        definition.put("paramsJson", params.toJSONString());
+        var current = registrar.prepareFrozen(Collections.singletonList(definition));
+        String legacyCall = "invokeFunctionById('86', 0.2, 600, 2, 20, 'ASC')";
+        String currentCall = "invokeFunctionById('86', 0.1, 600, null, 0.25, 3, 20, 'DESC')";
+        var request = new com.hengshucredit.rule.core.engine.RequestContext();
+        try (var installed = com.hengshucredit.rule.core.engine.RuntimeContextBridge.install(request)) {
+            try (var bound = request.bindFunctions(current)) {
+                assertResult(engine, legacyCall, 620);
+                assertResult(engine, currentCall, 580);
+                assertResult(engine, "invokeFunctionById('86', 0.25, 600, 3, null, 3, 20, 'ASC')", 600);
+                var invalid = engine.execute("invokeFunctionById('86', 1, 600, 2, 20, 'ASC')", Collections.emptyMap());
+                assertTrue(invalid.getErrorMessage(), invalid.isSuccess());
+                org.junit.Assert.assertNull(invalid.getResult());
+            }
+            try (var bound = request.bindFunctions(old)) {
+                assertResult(engine, legacyCall, 620);
+                assertFalse(engine.execute(currentCall, Collections.emptyMap()).isSuccess());
+            }
+        }
+    }
+
     @Test public void frozenBeanWithoutLocalContainerFailsExplicitly() {
         ClientFunctionRegistrar registrar = new ClientFunctionRegistrar(new QLExpressEngine(), null, "project-a");
         JSONObject function = nativeFunction(1L, "first");

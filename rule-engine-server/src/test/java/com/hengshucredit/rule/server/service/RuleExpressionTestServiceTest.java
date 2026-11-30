@@ -267,13 +267,8 @@ public class RuleExpressionTestServiceTest {
         private int invokeCount;
 
         @Override
-        public Map<Long, String> buildFunctionCodeMap(Long projectId) {
-            return Collections.singletonMap(11L, "trustedFunction");
-        }
-
-        @Override
-        public Map<Long, Integer> buildFunctionArityMap(Long projectId) {
-            return Collections.singletonMap(11L, 0);
+        public CompileMetadata buildCompileMetadata(Long projectId) {
+            return new CompileMetadata(Map.of(11L, "trustedFunction"), Map.of(11L, 0), java.util.Set.of(), Map.of());
         }
 
         @Override

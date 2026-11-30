@@ -20,7 +20,7 @@ test.afterEach(async ({ page }) => {
   for (const input of await page.locator('input[type="password"]').all()) await input.fill('')
 })
 
-test('真实函数复用：相同配置复用，变更后拒绝复用并可选择后缀新建', async ({ page }, testInfo) => {
+test('真实函数复用：相同配置复用，变更后可选择后缀新建或显式更新原函数', async ({ page }, testInfo) => {
   const base = process.env.E2E_TRANSFER_BASE_URL
   test.skip(!base, '设置 E2E_TRANSFER_BASE_URL 后运行；会创建独立项目和函数副本')
   test.setTimeout(180000)
@@ -139,6 +139,18 @@ test('真实函数复用：相同配置复用，变更后拒绝复用并可选�
   const suffixed = await apply(true)
   expect(suffixed.resourceIdMapping[`FUNCTION:${source.id}`]).not.toBe(copiedFunctionId)
   expect(suffixed.resources.find(item => item.sourceKey === `FUNCTION:${source.id}`).status).toBe('CREATED')
+  await page.getByText('更新已有函数方法', { exact: true }).click()
+  const update = await preview()
+  expect(update.conflicts.find(item => item.resourceType === 'FUNCTION')).toMatchObject({
+    conflictType: 'FUNCTION_UPDATE_SELECTED', recommendedAction: 'OVERWRITE',
+  })
+  const updated = await apply(true)
+  expect(updated.resourceIdMapping[`FUNCTION:${source.id}`]).toBe(copiedFunctionId)
+  expect(updated.options.updateFunctions).toBe(true)
+  await page.getByText('更新已有函数方法', { exact: true }).click()
+  await choosePolicy('复用相同配置')
+  const finalPreview = await preview()
+  expect(finalPreview.conflicts.find(item => item.resourceType === 'FUNCTION').conflictType).toBe('IDENTICAL')
   expect(pageErrors).toEqual([])
   console.log(JSON.stringify({ targetProjectId: created.targetProjectId, projectCode: newCode, copiedFunctionId,
     suffixedFunctionId: suffixed.resourceIdMapping[`FUNCTION:${source.id}`] }))

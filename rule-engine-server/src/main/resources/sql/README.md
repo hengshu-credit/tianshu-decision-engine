@@ -10,4 +10,6 @@
 
 样例数据只保留 `docker/rule-engine-mysql/data-tianshu-example.sql`，需在服务端启动完成并确认目标数据库后单独导入；Docker Compose 默认不导入，启用 `example-data` profile 后才会执行只插入的导入。
 
-旧库如果此前尚未完成历史统计索引、账单归属回填或五参数 PDO 函数转换，这些按版本选择的操作不会随新包自动执行。可在停写和备份后按对应旧版本的条件处理。[最后一次单独交付这些工具的版本](https://github.com/hengshu-credit/tianshu-decision-engine/tree/e2cb29fe0297952b938908e2890db609f048628f)
+旧库如果此前尚未完成历史统计索引或账单归属回填，这些按版本选择的操作不会随新包自动执行。可在停写和备份后按对应旧版本的条件处理。[最后一次单独交付这些工具的版本](https://github.com/hengshu-credit/tianshu-decision-engine/tree/e2cb29fe0297952b938908e2890db609f048628f)
+
+已有五参 PDO 函数通过控制台离线迁移升级。上传七参函数包，选择全局范围并勾选更新已有函数，复核预检后确认导入。

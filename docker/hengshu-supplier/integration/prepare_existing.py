@@ -22,7 +22,7 @@ def write_pointer(obj, parts, value):
 
 def identity(row):
     c = row["configuration"]
-    for name in ("projectCode", "apiCode", "datasourceCode", "varCode", "funcCode", "ruleCode"):
+    for name in ("projectCode", "apiCode", "datasourceCode", "varCode", "funcCode", "modelCode", "ruleCode"):
         # Rules also have a projectCode.
         if name in c and (name != "projectCode" or row["key"].startswith("PROJECT:")):
             return c[name]
@@ -30,8 +30,6 @@ def identity(row):
 
 
 def plan(source, upgraded, live, mapping):
-    if source.resources["MODEL:1"] != upgraded.resources["MODEL:1"]:
-        raise ValueError("现场已有生产五参项目请使用五参子包生成变更清单")
     rows = []
     pending = []
     conflicts = []
@@ -95,7 +93,19 @@ def plan(source, upgraded, live, mapping):
         original = old["configuration"]
         updated = new["configuration"]
         actual = current["configuration"]
-        if key.startswith("RULE:"):
+        if key == "MODEL:1":
+            path = "/outputFields/0/transformOperand"
+            target_var = mapping["VARIABLE:42"]
+            candidates = [(i, f) for i, f in enumerate(actual["outputFields"])
+                          if f.get("refType") == "VARIABLE" and f.get("varId") == target_var]
+            if len(candidates) != 1:
+                conflicts.append({"resource": key, "path": path, "issue": "无法按目标变量 ID 唯一定位主 A 卡输出"})
+            else:
+                index, field = candidates[0]
+                before, after = bound(old, path), bound(new, path)
+                observed = json.loads(field["transformOperand"]) if field.get("transformOperand") else None
+                add(f"/outputFields/{index}/transformOperand/@json", json.loads(before), json.loads(after), observed)
+        elif key.startswith("RULE:"):
             for path in ("/inputFieldsJson", "/content/openApiConfigJson/@json/requestMappings"):
                 if path.endswith("requestMappings") and not updated["content"]["openApiConfigJson"]:
                     continue

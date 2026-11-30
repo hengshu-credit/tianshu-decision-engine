@@ -1,6 +1,7 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import request from '@/api/request'
 import { executeTransferTask, startActivity } from '@/api/transferTask'
+import { transferProjectSet } from '@/api/transfer'
 
 vi.mock('@/api/request', () => ({ default: vi.fn() }))
 
@@ -23,8 +24,11 @@ it('分块精确覆盖文件，确认导入复用已预检的上传，切换身�
     return { data: { status: 'SUCCESS', actions: [], result: { applied: true } } }
   })
   const file = new File(['0123456789'], 'sample.project-set.zip')
-  await executeTransferTask({ operation: 'SET_PREVIEW' }, file, startActivity('预检'))
-  await executeTransferTask({ operation: 'SET_IMPORT', digest: 'digest' }, file, startActivity('导入'))
+  await transferProjectSet(file, null, startActivity('预检'), 98, true)
+  await transferProjectSet(file, 'digest', startActivity('导入'), 98, true)
+  expect(tasks.map(t => [t.operation, t.digest, t.options.updateFunctions])).toEqual([
+    ['SET_PREVIEW', null, true], ['SET_IMPORT', 'digest', true],
+  ])
   expect(chunks).toEqual([[0, 4], [1, 4], [2, 2]].map(([i, size]) => ['/rule/transfer/uploads/1/' + i, size]))
   expect(tasks.map(t => t.uploadId)).toEqual(['1', '1'])
   expect(tasks[1].taskId).not.toBe(tasks[0].taskId)
@@ -32,6 +36,20 @@ it('分块精确覆盖文件，确认导入复用已预检的上传，切换身�
   await executeTransferTask({ operation: 'SET_PREVIEW' }, file, startActivity('预检'))
   expect(uploads).toBe(2)
   expect(tasks[2].uploadId).toBe('2')
+})
+
+it('同步项目合集预检与导入携带同一更新选项，旧调用默认关闭', async () => {
+  const file = new File(['zip'], 's.project-set.zip')
+  await transferProjectSet(file)
+  await transferProjectSet(file, null, null, 98, true)
+  await transferProjectSet(file, 'digest', null, 98, true)
+  expect(request.mock.calls.map(([config]) => [
+    config.url, config.data.get('updateFunctions'), config.data.get('digest'),
+  ])).toEqual([
+    ['/rule/transfer/project-set/preview', 'false', null],
+    ['/rule/transfer/project-set/preview', 'true', null],
+    ['/rule/transfer/project-set/import', 'true', 'digest'],
+  ])
 })
 
 it('提交回包丢失时接回同一任务，按游标追加真实动作并保留失败进度', async () => {

@@ -812,6 +812,56 @@ public class RuleModelServiceTest {
     }
 
     @Test
+    public void upgradedPdoPreservesFiveOperandsForEditAndPublishValidation() {
+        RuleFunction pdo = BuiltinFunctionCatalog.definitions().stream()
+                .filter(fn -> "scoreByBadRatePdo".equals(fn.getFuncCode())).findFirst().orElseThrow();
+        pdo.setId(86L);
+        var updated = new AtomicReference<RuleModelOutputField>();
+        RuleModelService service = outputUpdateService(pdo, updated);
+        RuleModelOutputField output = new RuleModelOutputField();
+        String transform = com.alibaba.fastjson.JSON.toJSONString(Map.of("kind", "FUNCTION", "functionId", 86,
+                "args", List.of(.2, 600, 2, 20, "ASC").stream().map(value -> Map.of("kind", "LITERAL", "value", value)).toList()));
+        output.setTransformOperand(transform);
+        service.updateOutputField(100L, output);
+        assertEquals(transform, updated.get().getTransformOperand());
+        output.setFieldName("score");
+        output.setTargetOperand("{\"kind\":\"PATH\",\"value\":\"score\"}");
+        RuleModel model = model();
+        model.setModelFormat("PMML");
+        model.setOutputFields(List.of(output));
+        service.validateDraftForPublication(model);
+
+        pdo.setImplClass("example.CustomPdo");
+        assertInvalidTransform(transform, pdo, "参数数量");
+    }
+
+    @Test
+    public void fixedModelTransformUsesItsHistoricalRevisionOnTheModelWorker() {
+        var output = new RuleModelOutputField();
+        output.setFieldName("score");
+        output.setTransformOperand(com.alibaba.fastjson.JSON.toJSONString(Map.of("kind", "FUNCTION", "functionId", 86,
+                "versionMode", "FIXED", "versionId", 99, "versionSource", "FUNCTION_HISTORY",
+                "args", List.of(.2, 600, 2, 20, "ASC").stream().map(value -> Map.of("kind", "LITERAL", "value", value)).toList())));
+        var model = model();
+        model.setOutputFields(List.of(output));
+        var service = new RuleModelService();
+        var worker = new ModelExecutionTimeoutExecutor(1, 1);
+        var request = new com.hengshucredit.rule.core.engine.RequestContext();
+        try (var installed = com.hengshucredit.rule.core.engine.RuntimeContextBridge.install(request);
+             var historical = request.bindResourceVersions(call -> {
+                 assertEquals("FUNCTION:86@FUNCTION_HISTORY:99", call.bindingKey());
+                 assertEquals(List.of("0.2", "600", "2", "20", "ASC"), call.arguments());
+                 return 620;
+             })) {
+            Map<?, ?> result = worker.execute(() -> ReflectionTestUtils.invokeMethod(service,
+                    "applyOutputTransforms", model, Map.of(), Map.of("score", .2), Map.of()), 5000);
+            assertEquals(620, result.get("score"));
+        } finally {
+            worker.close();
+        }
+    }
+
+    @Test
     public void updateOutputFieldRejectsIncompleteFunctionArguments() {
         assertInvalidTransform(transformOperand(7L,
                 "{\"kind\":\"REFERENCE\",\"refId\":100,\"refType\":\"MODEL_OUTPUT\",\"code\":\"risk_model.probability\"}",

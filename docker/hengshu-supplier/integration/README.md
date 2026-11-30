@@ -1,6 +1,6 @@
 # 衡枢真信项目接入
 
-本目录适配源项目 ZIP 的 SHA-256 为 `116ec62597935fb080fea3d28e61191a60b0a81dd0450e21e04d3f876e0192c1`。两个版本共用同一主 A 卡 PMML、七个模型输入和原有授信输出。生产版使用现场五参 `scoreByBadRatePdo`。新库版使用新引擎自动登记的七参签名，两种转换的基准好坏比为 9、基准分 600、PDO 50，每翻倍加 50 分。
+本目录适配源项目 ZIP 的 SHA-256 为 `116ec62597935fb080fea3d28e61191a60b0a81dd0450e21e04d3f876e0192c1`。从该基线重建的项目包统一使用七参 `scoreByBadRatePdo`。主 A 卡的 PMML 和七个模型输入沿用原定义。标准分使用基准坏账率 0.1、基准分 600、PDO 50、变化倍数 2、ASC。
 
 ## 重建与核对
 
@@ -12,7 +12,7 @@ python3 docker/hengshu-supplier/integration/build_project.py source/HENGSHUCREDI
 python3 docker/hengshu-supplier/integration/check_project.py source/HENGSHUCREDIT.zip source/hengshu-credit-and-supplier-pdo5.project-set.zip production fresh
 ```
 
-每个输出目录包含独立资源包 `HENGSHUCREDIT.zip`、带发布恢复步骤与三条原样例名单的项目合集 `hengshu-supplier.project-set.zip` 和各自的 SHA-256。检查程序逐项读取组件摘要、引用目标、主模型二进制、旧断言、名单和两个版本的差异，并重复构建比较 ZIP 字节。
+每个输出目录包含独立函数升级包 `scoreByBadRatePdo-7.zip`、独立资源包 `HENGSHUCREDIT.zip`、带发布恢复步骤与三条原样例名单的项目合集 `hengshu-supplier.project-set.zip` 和各自的 SHA-256。检查程序逐项读取组件摘要、引用目标、主模型二进制、旧断言、名单和新旧主 A 卡的评分参数，并重复构建比较 ZIP 字节。
 
 如需用本仓库的实际 Java 调用器复验，先在当前机器完成后端 Maven 测试，确保生成本机的 Surefire classpath。启动供应商并完成样例交件、生成绑定后，在仓库根目录执行以下命令，将 HTTP 地址替换为现场映射地址。它逐条执行八个外数接口的固定用例，覆盖收到收费回执后中断并在第二个引擎实例恢复、取报失败及评分失败。测试使用真实 HTTP、鉴权、QL 脚本及轮询，测试计费适配器按次记录。正式账单金额需通过部署的引擎账单页面另行核对。
 
@@ -33,12 +33,12 @@ docker compose --env-file docker/hengshu-supplier/deploy.env -f docker/docker-co
 python3 docker/hengshu-supplier/integration/bind_project.py fresh/HENGSHUCREDIT.zip private/supplier.json private/transfer
 ```
 
-3. 在配置迁移界面上传与本库 PDO 签名匹配的**项目合集**，新库选七参版。预检应识别 `HENGSHUCREDIT`、已关联安装凭据和三个名单样例。完成导入后，按页面的依赖顺序执行草稿回归、提交、审批与发布。核对模型固定输出和规则固定用例的原始预期。
+3. 在配置迁移界面上传七参**项目合集**。目标库仍为五参时，勾选更新已有函数后重新预检，核对差异再导入。预检应识别 `HENGSHUCREDIT`、已关联安装凭据和三个名单样例。完成导入后，按页面的依赖顺序执行草稿回归、提交、审批与发布。核对模型固定输出和规则固定用例的原始预期。
 4. 项目 HTTP 调用方使用本安装绑定的 `PROJECT:2 → CREDIT_HTTP → secret`，请求头沿用 `X-Rule-Api-Key`。机构上传账号、私钥、SQL 密码和绑定文件只保留在安装现场。
 
 ## 已有生产五参项目
 
-已有同编码项目时，使用原目标资源 ID 在控制台治理现有配置。将部署时导出的 `private-supplier/demo.json` 转成五参包的外数连接配置，保管生成文件。接着传入**现场导出的当前项目资源包**和此前成功导入记录里的 `resourceIdMapping`，生成供复核的字段清单。
+只升级 PDO 时，在「离线迁移」上传 `scoreByBadRatePdo-7.zip`，目标范围选「全局」，勾选更新已有函数，重新预检并确认导入。用函数详情核对原 ID 和七个参数，再回归主 A 卡。若还需更新整个项目，使用原目标资源 ID 在控制台治理现有配置。将部署时导出的 `private-supplier/demo.json` 转成本项目的外数连接配置，保管生成文件。接着传入**现场导出的当前项目资源包**和此前成功导入记录里的 `resourceIdMapping`，生成供复核的字段清单。
 
 ```bash
 umask 077

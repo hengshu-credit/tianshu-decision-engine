@@ -23,7 +23,28 @@ public record TransferImportOptions(Long targetProjectId,
                                     Map<String, Long> resourceBindings,
                                     Map<String, Long> fieldBindings,
                                     Map<String, String> resourceActions,
-                                    Map<String, TransferVersionBinding> versionBindings) {
+                                    Map<String, TransferVersionBinding> versionBindings,
+                                    Boolean updateFunctions) {
+    public TransferImportOptions {
+        updateFunctions = Boolean.TRUE.equals(updateFunctions);
+    }
+
+    public TransferImportOptions(Long targetProjectId, String targetScope, String variablePolicy, String resourcePolicy,
+                                 String suffix, Boolean createProject, String projectCode, String projectName,
+                                 Map<String, Long> projectBindings, Boolean publishRules, List<String> selectedResourceKeys,
+                                 Map<String, Long> resourceBindings, Map<String, Long> fieldBindings,
+                                 Map<String, String> resourceActions, Map<String, TransferVersionBinding> versionBindings) {
+        this(targetProjectId, targetScope, variablePolicy, resourcePolicy, suffix, createProject, projectCode, projectName,
+                projectBindings, publishRules, selectedResourceKeys, resourceBindings, fieldBindings, resourceActions,
+                versionBindings, false);
+    }
+
+    public TransferImportOptions withUpdateFunctions(boolean update) {
+        return new TransferImportOptions(targetProjectId, targetScope, variablePolicy, resourcePolicy, suffix, createProject,
+                projectCode, projectName, projectBindings, publishRules, selectedResourceKeys, resourceBindings, fieldBindings,
+                resourceActions, versionBindings, update);
+    }
+
     public TransferImportOptions(Long targetProjectId, String targetScope, String variablePolicy, String resourcePolicy,
                                  String suffix, Boolean createProject, String projectCode, String projectName,
                                  Map<String, Long> projectBindings, Boolean publishRules, List<String> selectedResourceKeys,

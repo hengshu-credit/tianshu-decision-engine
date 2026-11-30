@@ -84,34 +84,44 @@ public class TransferProjectSetService {
         }
     }
     public record Project(String code, int resources, int settings, int exampleRecords, boolean installationBound,
-                          List<String> issues, Lineage lineage) { }
+                          List<String> issues, Lineage lineage, List<String> functionUpdates) { }
     public record Step(String type, String code, String targetId, String actionId, String digest, Integer lockVersion) { }
     public record Result(String digest, List<Project> projects, boolean ready, boolean applied, int publicationCount, List<Step> steps) { }
 
     @Transactional(readOnly = true)
-    public Result preview(MultipartFile file) { return process(file, null, null); }
+    public Result preview(MultipartFile file) { return preview(file, false); }
+
+    @Transactional(readOnly = true)
+    public Result preview(MultipartFile file, boolean updateFunctions) { return process(file, null, null, updateFunctions); }
 
     @Transactional
     public Result apply(MultipartFile file, String digest, String actor) {
-        if (digest == null || !digest.matches("[a-f0-9]{64}")) throw new IllegalArgumentException("请先预检项目合集");
-        return process(file, digest, actor);
+        return apply(file, digest, actor, false);
     }
 
-    private Result process(MultipartFile file, String expected, String actor) {
+    @Transactional
+    public Result apply(MultipartFile file, String digest, String actor, boolean updateFunctions) {
+        if (digest == null || !digest.matches("[a-f0-9]{64}")) throw new IllegalArgumentException("请先预检项目合集");
+        return process(file, digest, actor, updateFunctions);
+    }
+
+    private Result process(MultipartFile file, String expected, String actor, boolean updateFunctions) {
         try {
-            return process(file.getInputStream(), file.getSize(), expected, actor, TransferProgress.NONE);
+            return process(file.getInputStream(), file.getSize(), expected, actor, updateFunctions, TransferProgress.NONE);
         } catch (IOException invalid) {
             throw new IllegalArgumentException("无法读取项目合集", invalid);
         }
     }
 
-    Result process(java.io.InputStream input, long size, String expected, String actor, TransferProgress progress) {
+    Result process(java.io.InputStream input, long size, String expected, String actor, boolean updateFunctions, TransferProgress progress) {
         try (var zip = new ZipInputStream(new java.io.BufferedInputStream(input, 65536))) {
             if (size <= 0 || size > MAX_BYTES) throw new IllegalArgumentException("项目合集为空或超过 512 MiB");
             progress.report(0, "读取项目清单并校验预检摘要");
             byte[] header = read(zip, "project-set.json", 64 * 1024);
             String digest = Sha256Digests.bytes(header);
-            if (expected != null && !digest.equals(expected)) throw new IllegalArgumentException("项目合集已变化，请重新预检");
+            // 默认选项沿用原摘要，使旧导入记录仍可恢复发布步骤。
+            if (updateFunctions) digest = Sha256Digests.text("project-set:updateFunctions=true:" + digest);
+            if (expected != null && !digest.equals(expected)) throw new IllegalArgumentException("项目合集或函数更新选项已变化，请重新预检");
             Manifest manifest = JSON.readValue(header, Manifest.class);
             if (!"TIANSHU_PROJECT_SET_V1".equals(manifest.format()) || manifest.projects() == null
                     || manifest.projects().isEmpty() || manifest.projects().size() > 16)
@@ -143,10 +153,11 @@ public class TransferProjectSetService {
                     memberProgress.report(10, "校验配置清单、模型文件和扩展摘要");
                     var decoded = new TransferBundleCodec().decodeDeferred(spool);
                     if (!member.sha256().equals(decoded.packageDigest())) throw new IllegalArgumentException("子包摘要不符：" + member.code());
-                    var options = new TransferImportOptions(null, "PROJECT", "REUSE", "REUSE", "", true, member.code(), null, Map.of());
-                    var preview = transfer.preview(decoded, options, memberProgress.range(20, expected == null ? 97 : 40, ""));
+                    var options = new TransferImportOptions(null, "PROJECT", "REUSE", "REUSE", "", true, member.code(), null, Map.of())
+                            .withUpdateFunctions(updateFunctions);
+                    var preview = transfer.preview(decoded, options, memberProgress.range(20, expected == null ? 97 : 40, ""), true);
                     var profile = installation.load(member.sha256());
-                    Project project = summarize(member, preview, profile, decoded.bundle());
+                    Project project = summarize(member, preview, profile, decoded.bundle(), updateFunctions);
                     projects.add(project);
                     Map<String,String> published = new LinkedHashMap<>();
                     if (member.restorePublished()) for (Object item : (List<?>) preview.get("resources")) {
@@ -167,6 +178,7 @@ public class TransferProjectSetService {
                         var memberSteps = publicationSteps(applied, published);
                         steps.addAll(memberSteps);
                         applied.put("projectSetDigest", digest);
+                        applied.put("options", options);
                         applied.put("publicationSteps", memberSteps);
                         logs.recordDecodedImport(decoded, decoded.packageDigest(), applied, actor, null);
                     }
@@ -182,7 +194,7 @@ public class TransferProjectSetService {
     }
 
     private static Project summarize(Member member, Map<String,Object> preview, TransferInstallationBindings.Profile profile,
-                                     TransferBundle bundle) {
+                                     TransferBundle bundle, boolean updateFunctions) {
         String code = member.code();
         if (member.records().size() > 100) throw new IllegalArgumentException("每个子包最多附带 100 条显式名单样例");
         var libraries = new HashSet<String>();
@@ -202,9 +214,18 @@ public class TransferProjectSetService {
         }
         if (projectCount != 1) throw new IllegalArgumentException("每个子包必须包含一个项目");
         List<String> issues = new ArrayList<>();
+        List<String> functionUpdates = new ArrayList<>();
         if (preview.get("modelScanIssue") instanceof String issue) issues.add(issue);
         for (Object value : (List<?>) preview.get("conflicts")) {
-            if (value instanceof TransferConflict conflict) issues.add(conflict.message());
+            if (value instanceof TransferConflict conflict) {
+                if (updateFunctions && "FUNCTION".equals(conflict.resourceType())
+                        && "FUNCTION_UPDATE_SELECTED".equals(conflict.conflictType())
+                        && "OVERWRITE".equals(conflict.recommendedAction())) {
+                    functionUpdates.add(conflict.resourceCode());
+                } else {
+                    issues.add(conflict.message());
+                }
+            }
         }
         if (!((List<?>) preview.get("associations")).isEmpty()) issues.add("存在需要手工绑定的外部资源");
         if (((List<?>) preview.get("versionAssociations")).stream().map(item -> (Map<?,?>) item)
@@ -216,7 +237,7 @@ public class TransferProjectSetService {
                 throw new IllegalArgumentException("名单样例须绑定子包内的项目级名单并提供类型和内容");
         }
         profile.validateKeys(keys);
-        return new Project(code, rows.size(), settings, member.records().size(), profile.configured(), issues, Lineage.from(bundle));
+        return new Project(code, rows.size(), settings, member.records().size(), profile.configured(), issues, Lineage.from(bundle), functionUpdates);
     }
 
     /** 只从当前账号的真实成功导入记录恢复，不按可变项目编码猜测目标。 */

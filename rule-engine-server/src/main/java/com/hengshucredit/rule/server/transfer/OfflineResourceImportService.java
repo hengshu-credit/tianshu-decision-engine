@@ -67,7 +67,7 @@ public class OfflineResourceImportService {
     @Resource private TransferPageSettings pageSettings;
     @Resource private org.springframework.jdbc.core.JdbcTemplate jdbc;
     @Resource private com.hengshucredit.rule.server.mapper.RuleBillingConfigMapper billingMapper;
-    @Resource private com.hengshucredit.rule.server.mapper.RuleFunctionMapper functionMapper;
+    @Resource private TransferFunctionTargets functionTargets;
 
     @Transactional
     public Map<String, Object> apply(byte[] bytes, TransferImportOptions options, String actor) {
@@ -195,21 +195,19 @@ public class OfflineResourceImportService {
                 result.add(row(resource, effectiveTargetProjectId, "CREATED", null));
                 continue;
             }
-            Long platformFunction = platformFunction(sourceKey.type(), configuration);
-            if (platformFunction != null) {
-                idMap.put(resource.key(), platformFunction);
-                result.add(row(resource, platformFunction, "REUSED", "绑定目标环境已注册的内置函数"));
-                continue;
-            }
+            boolean platformFunction = sourceKey.type() == TransferResourceType.FUNCTION && TransferFunctionTargets.reserved(configuration);
             var originalModel = decoded.modelFiles().get(resource.key());
             bindings.bind(resource, configuration);
             if (originalModel != null && modelFiles == null)
                 configuration.put("modelContent", java.util.Base64.getEncoder().encodeToString(originalModel.getContent()));
             configuration.remove("_transferSourceModelVersion");
             configuration.remove("_transferSourceGovernedSnapshot");
-            if (preserveSourceScope && "GLOBAL".equals(configuration.get("scope"))) {
+            if (platformFunction) {
+                configuration.put("scope", "GLOBAL");
                 configuration.put("projectId", 0L);
-                bootstrapShared(sourceKey.type(), configuration);
+            } else if (preserveSourceScope && "GLOBAL".equals(configuration.get("scope"))) {
+                configuration.put("projectId", 0L);
+                if (sourceKey.type() != TransferResourceType.FUNCTION) bootstrapShared(sourceKey.type(), configuration);
             } else applyTargetScope(configuration, sourceKey.type(), options, effectiveTargetProjectId);
             Long resourceTargetProjectId = number(configuration.get("projectId"));
             if (sourceKey.type() == TransferResourceType.MODEL
@@ -217,6 +215,22 @@ public class OfflineResourceImportService {
                 throw new IllegalArgumentException("迁移模型必须携带原始文件，不能指定本机存储标识或本机文件版本");
             }
             rewriteReferences(configuration, resource, byKey, idMap, childMap, options.normalizedFieldBindings());
+            TransferFunctionTargets.Match functionMatch = null;
+            if (sourceKey.type() == TransferResourceType.FUNCTION && (platformFunction || options.updateFunctions()
+                    || preserveSourceScope && "GLOBAL".equals(resource.configuration().get("scope")))) {
+                configuration.put("projectId", resourceTargetProjectId);
+                configuration.put("scope", resourceTargetProjectId == 0 ? "GLOBAL" : "PROJECT");
+                functionMatch = functionTargets.resolve(resource.configuration(), configuration, resourceTargetProjectId,
+                        options.updateFunctions(), preserveSourceScope, true);
+                if (functionMatch != null) {
+                    if (functionMatch.reused()) {
+                        idMap.put(resource.key(), functionMatch.id());
+                        result.add(row(resource, functionMatch.id(), "REUSED", functionMatch.message()));
+                        continue;
+                    }
+                    if (!functionMatch.update()) throw new IllegalArgumentException(functionMatch.message());
+                }
+            }
             boolean generatedHere = false;
             if (sourceKey.type() == TransferResourceType.BILLING_CONFIG && "API".equals(configuration.get("billingTarget"))
                     && ("API_" + resource.configuration().get("targetRefId")).equals(configuration.get("billingCode"))) {
@@ -235,14 +249,14 @@ public class OfflineResourceImportService {
                     generatedHere = newApis.contains(targetApi);
                 }
             }
-            ExistingResource existing = findExisting(sourceKey.type(), configuration, resourceTargetProjectId);
-            Long existingId = existing == null ? null : existing.id();
+            ExistingResource existing = functionMatch == null ? findExisting(sourceKey.type(), configuration, resourceTargetProjectId) : null;
+            Long existingId = functionMatch != null ? functionMatch.id() : existing == null ? null : existing.id();
             if (!TransferVersionReferences.scan(resource.configuration()).isEmpty())
                 versionMapping.putAll(versionTransfers.rewrite(configuration, resource, options, idMap, resourceTargetProjectId, byKey, childMap));
             String defaultPolicy = sourceKey.type() == TransferResourceType.VARIABLE
                     ? options.normalizedVariablePolicy() : options.normalizedResourcePolicy();
             String policy = options.normalizedResourceActions().getOrDefault(resource.key(), defaultPolicy);
-            if (generatedHere) policy = "OVERWRITE";
+            if (generatedHere || functionMatch != null) policy = "OVERWRITE";
             if (sourceKey.type() == TransferResourceType.RULE && ruleDefinitionMapper != null) {
                 RuleDefinition occupied = ruleDefinitionMapper.selectOne(new LambdaQueryWrapper<RuleDefinition>()
                         .eq(RuleDefinition::getRuleCode, configuration.get("ruleCode")));
@@ -657,22 +671,6 @@ public class OfflineResourceImportService {
         if (!ids.isEmpty()) governanceBootstrapService.ensure(type.name(), ids.get(0));
     }
 
-    private Long platformFunction(TransferResourceType type, Map<String,Object> config) {
-        if (type != TransferResourceType.FUNCTION || !"GLOBAL".equals(config.get("scope"))) return null;
-        var source = JSON.parseObject(CanonicalJson.write(config), com.hengshucredit.rule.model.entity.RuleFunction.class);
-        if (!com.hengshucredit.rule.server.service.FunctionMethodCatalogService.isPlatformBinding(source)) return null;
-        var target = functionMapper.selectOne(new LambdaQueryWrapper<com.hengshucredit.rule.model.entity.RuleFunction>()
-                .eq(com.hengshucredit.rule.model.entity.RuleFunction::getScope, "GLOBAL")
-                .eq(com.hengshucredit.rule.model.entity.RuleFunction::getProjectId, 0L)
-                .eq(com.hengshucredit.rule.model.entity.RuleFunction::getFuncCode, source.getFuncCode()));
-        if (target == null || !Integer.valueOf(1).equals(target.getStatus())
-                || !com.hengshucredit.rule.server.service.FunctionMethodCatalogService.isPlatformBinding(target)
-                || !java.util.Objects.equals(target.getReturnType(), source.getReturnType()))
-            throw new IllegalArgumentException("目标环境内置函数与配置包不兼容：" + source.getFuncCode());
-        if (consoleProjects != null) consoleProjects.requirePermission("function:view", 0L);
-        return target.getId();
-    }
-
     private record ExistingResource(Long id, Map<String, Object> configuration, String status) { }
 
     /** 先验证整包归属，禁止写入一部分后才发现目标项目无效。 */
@@ -695,7 +693,8 @@ public class OfflineResourceImportService {
         Set<Long> targets = new LinkedHashSet<>();
         for (TransferBundle.Resource resource : resources) {
             TransferKey source = TransferKey.parse(resource.key());
-            if (source.type() == TransferResourceType.RULE_VERSION) continue;
+            if (source.type() == TransferResourceType.RULE_VERSION || source.type() == TransferResourceType.FUNCTION
+                    && TransferFunctionTargets.reserved(resource.configuration())) continue;
             Map<String, Object> config = source.type() == TransferResourceType.PROJECT
                     ? Map.of("projectId", source.id()) : resource.configuration();
             targets.add(resolveTargetProjectId(config, options, options.targetProjectId()));

@@ -104,6 +104,30 @@ public class RuleFunctionServiceTest {
     }
 
     @Test
+    public void upgradedPdoKeepsLegacyNamedSamplesAndValidatesCallsByActualFunctionId() {
+        RuleFunction pdo = BuiltinFunctionCatalog.definitions().stream()
+                .filter(fn -> "scoreByBadRatePdo".equals(fn.getFuncCode())).findFirst().orElseThrow();
+        pdo.setId(86L);
+        var service = serviceWithFunction(pdo);
+        var oldSample = Map.<String, Object>of("bad_rate", 0.2, "base_score", 600, "base_odds", 2,
+                "pdo", 20, "direction", "ASC");
+        assertEquals("620.00", service.testFunction(86L, oldSample).get("result").toString());
+        assertEquals("580.00", service.invokeSnapshot(pdo, List.of(.2, 600, 2, 20, "DESC")).toString());
+        org.junit.Assert.assertNull(service.invokeSnapshot(pdo, List.of(1, 600, 2, 20, "ASC")));
+        assertEquals("580.00", service.invokeSnapshot(pdo, Arrays.asList(.1, 600, null, .25, 3, 20, "DESC")).toString());
+        org.junit.Assert.assertThrows(IllegalArgumentException.class,
+                () -> service.invokeSnapshot(pdo, Arrays.asList(1, 600, null, .25, 3, 20, "DESC")));
+
+        RuleFunction sameCode = javaFunction(pdo.getFuncCode(), pdo.getParamsJson(), "example.CustomPdo", pdo.getImplMethod());
+        sameCode.setId(87L); sameCode.setScope("GLOBAL"); sameCode.setProjectId(0L);
+        var context = service.compileMetadata(List.of(pdo, sameCode)).context(Map.of(), Map.of());
+        assertEquals(pdo.getFuncCode(), context.resolveFunction(86L, 5));
+        assertEquals(pdo.getFuncCode(), context.resolveFunction(86L, 7));
+        org.junit.Assert.assertThrows(IllegalArgumentException.class, () -> context.resolveFunction(86L, 6));
+        org.junit.Assert.assertThrows(IllegalArgumentException.class, () -> context.resolveFunction(87L, 5));
+    }
+
+    @Test
     public void testFunctionExecutesCoreJavaJsonFunction() {
         RuleFunction function = javaFunction("jsonSum",
                 "[{\"name\":\"json\",\"type\":\"OBJECT\"},{\"name\":\"path\",\"type\":\"STRING\"}]",

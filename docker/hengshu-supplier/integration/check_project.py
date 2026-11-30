@@ -25,10 +25,11 @@ def verify(source_path, original_set, prod_path, fresh_path):
     require(set(prod.resources) == set(fresh.resources), "两份配置包的资源集不同")
     require(prod.entries["model-files/1.bin"] == base.entries["model-files/1.bin"] == fresh.entries["model-files/1.bin"],
             "主 A 卡模型二进制发生变化")
-    require(prod.resources["MODEL:1"] == base.resources["MODEL:1"], "生产五参主模型发生变化")
-    different = {k for k in prod.resources if prod.resources[k] != fresh.resources[k]}
-    require(different == {"FUNCTION:86", "MODEL:1"}, "七参包存在预期之外的差异")
-    five = json.loads(prod.resources["MODEL:1"]["configuration"]["outputFields"][0]["transformOperand"])
+    require(prod.resources == fresh.resources, "生产包与新库包未使用同一份七参配置")
+    model = deepcopy(prod.resources["MODEL:1"])
+    model["configuration"]["outputFields"][0]["transformOperand"] = base.resources["MODEL:1"]["configuration"]["outputFields"][0]["transformOperand"]
+    require(model == base.resources["MODEL:1"], "转换函数以外的主模型配置发生变化")
+    five = json.loads(base.resources["MODEL:1"]["configuration"]["outputFields"][0]["transformOperand"])
     seven = json.loads(fresh.resources["MODEL:1"]["configuration"]["outputFields"][0]["transformOperand"])
     require([v["value"] for v in five["args"][1:]] == ["600", "9", "50", "ASC"]
             and [v["value"] for v in seven["args"][1:]] == ["600", None, "0.1", "2", "50", "ASC"],
@@ -72,6 +73,13 @@ def verify(source_path, original_set, prod_path, fresh_path):
         old = next(m for m in json.loads(z.read("project-set.json"))["projects"] if m["code"] == "HENGSHUCREDIT")
         require(old["sha256"] == BASE_SHA, "名单来源合集没有绑定原项目包")
     for new_dir, fresh_mode in ((prod_path, False), (fresh_path, True)):
+        upgrade = Project(new_dir / "scoreByBadRatePdo-7.zip")
+        require(upgrade.manifest["metadata"]["roots"] == ["FUNCTION:86"]
+                and upgrade.resources == {"FUNCTION:86": prod.resources["FUNCTION:86"]},
+                "独立升级包应仅含最新的全局 PDO 函数")
+        names = [p["name"] for p in json.loads(upgrade.resources["FUNCTION:86"]["configuration"]["paramsJson"])]
+        require(names == ["current_bad_rate", "base_score", "base_odds", "bad_rate", "rate", "pdo", "direction"],
+                "PDO 函数签名不匹配")
         outer = new_dir / "hengshu-supplier.project-set.zip"
         with zipfile.ZipFile(outer) as z:
             require(all(e.compress_type == zipfile.ZIP_STORED for e in z.infolist()), "合集条目格式不正确")

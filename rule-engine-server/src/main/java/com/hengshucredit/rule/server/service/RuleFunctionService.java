@@ -24,6 +24,8 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import com.hengshucredit.rule.core.compiler.VarContext;
 import java.util.stream.Collectors;
 
 @Service
@@ -151,17 +153,34 @@ public class RuleFunctionService {
                 .map(RuleFunction::getId).collect(Collectors.toSet());
     }
 
-    /** One authorized catalog read supplies all three compiler maps. */
+    private static final List<String> LEGACY_PDO_PARAMETERS = List.of("bad_rate", "base_score", "base_odds", "pdo", "direction");
+
+    /** 只接受目录中实际绑定平台七参实现的全局函数。 */
+    public static boolean supportsLegacyPdo(RuleFunction function) {
+        return AggregateBuiltinFunctionRegistry.isCurrentBadRatePdo(function.getFuncCode(), function.getScope(),
+                function.getProjectId(), function.getImplType(), function.getImplClass(), function.getImplMethod(),
+                function.getImplBeanName(), function.getParamsJson());
+    }
+
+    /** 一次授权目录读取提供全部编译信息。 */
     public CompileMetadata buildCompileMetadata(Long projectId) {
         List<RuleFunction> functions = listByProject(projectId);
         return compileMetadata(functions);
     }
 
     CompileMetadata compileMetadata(List<RuleFunction> functions) {
-        return new CompileMetadata(functionCodeMap(functions), functionArityMap(functions), nativeFunctionIds(functions));
+        Map<Long, Integer> legacyArities = functions.stream()
+                .filter(function -> function.getId() != null && supportsLegacyPdo(function))
+                .collect(Collectors.toMap(RuleFunction::getId, function -> LEGACY_PDO_PARAMETERS.size()));
+        return new CompileMetadata(functionCodeMap(functions), functionArityMap(functions), nativeFunctionIds(functions), legacyArities);
     }
 
-    public record CompileMetadata(Map<Long, String> codes, Map<Long, Integer> arities, java.util.Set<Long> nativeIds) { }
+    public record CompileMetadata(Map<Long, String> codes, Map<Long, Integer> arities, Set<Long> nativeIds,
+                                  Map<Long, Integer> legacyArities) {
+        VarContext context(Map<String, String> paths, Map<Long, String> constants) {
+            return new VarContext(Map.of(), Map.of(), paths, constants, codes, arities, nativeIds, legacyArities);
+        }
+    }
 
     /**
      * 按项目分页查询函数（管理页面使用）
@@ -331,10 +350,15 @@ public class RuleFunctionService {
     private Map<String, Object> executeFunctionTest(RuleFunction function, Map<String, Object> params) {
         Map<String, Object> context = params == null ? new LinkedHashMap<>() : new LinkedHashMap<>(params);
         String implType = function.getImplType() == null ? "SCRIPT" : function.getImplType().trim().toUpperCase();
+        List<String> paramNames = parseParamNames(function.getParamsJson());
+        if (context.size() == LEGACY_PDO_PARAMETERS.size() && context.keySet().containsAll(LEGACY_PDO_PARAMETERS)
+                && supportsLegacyPdo(function)) {
+            paramNames = LEGACY_PDO_PARAMETERS;
+        }
         RuleResult ruleResult;
         try (var ignored = com.hengshucredit.rule.core.engine.RuntimeContextBridge.currentContext().bindFunctions(
                 functionRegistrar.prepareFunctions(Collections.singletonList(function), qlExpressEngine.getRunner()))) {
-            ruleResult = qlExpressEngine.execute(buildFunctionTestScript(function, implType, parseParamNames(function.getParamsJson())), context, true);
+            ruleResult = qlExpressEngine.execute(buildFunctionTestScript(function, implType, paramNames), context, true);
         }
 
         Map<String, Object> result = new LinkedHashMap<>();
@@ -367,11 +391,8 @@ public class RuleFunctionService {
         }
         List<String> paramNames = parseParamNames(function.getParamsJson());
         List<Object> values = args == null ? Collections.emptyList() : args;
-        if (values.size() == 5 && paramNames.size() == 7 && "JAVA".equals(function.getImplType())
-                && "scoreByBadRatePdo".equals(function.getFuncCode())
-                && AggregateBuiltinFunctionRegistry.matchesManagementMethod(function.getFuncCode(), function.getImplClass(),
-                        function.getImplMethod(), function.getParamsJson())) {
-            paramNames = List.of("current_bad_rate", "base_score", "base_odds", "pdo", "direction");
+        if (values.size() == LEGACY_PDO_PARAMETERS.size() && supportsLegacyPdo(function)) {
+            paramNames = LEGACY_PDO_PARAMETERS;
         }
         if (paramNames.size() != values.size()) {
             throw new IllegalArgumentException("转换函数 " + function.getFuncCode() + " 参数数量应为 "

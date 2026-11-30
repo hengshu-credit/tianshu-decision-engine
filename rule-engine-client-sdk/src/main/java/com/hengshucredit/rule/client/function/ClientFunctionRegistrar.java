@@ -72,7 +72,8 @@ public class ClientFunctionRegistrar {
             if (!"JAVA".equals(type) && !"BEAN".equals(type)) throw new IllegalStateException("不支持的冻结函数类型: " + type);
             FrozenFunctionKey key = new FrozenFunctionKey(definition.getLong("id"), code, type,
                     definition.getString("implScript"), definition.getString("implClass"),
-                    definition.getString("implBeanName"), definition.getString("implMethod"), definition.getString("paramsJson"));
+                    definition.getString("implBeanName"), definition.getString("implMethod"), definition.getString("paramsJson"),
+                    supportsLegacyPdo(definition));
             String identity = key.id() == null ? "CODE:" + code : ManagedFunctionInvoker.bindingKey(key.id());
             FrozenFunctionKey previous = identities.putIfAbsent(identity, key);
             if (previous != null && !previous.equals(key)) throw new IllegalStateException("同一冻结函数 ID 对应多个定义: " + identity);
@@ -112,7 +113,7 @@ public class ClientFunctionRegistrar {
     }
 
     private record FrozenFunctionKey(Long id, String code, String type, String script,
-                                     String className, String beanName, String method, String params) { }
+                                     String className, String beanName, String method, String params, boolean legacyPdo) { }
 
     /** 兼容原有手工批量注册语义；不会替换远端函数快照。 */
     public void registerAll(List<JSONObject> functions) {
@@ -238,6 +239,8 @@ public class ClientFunctionRegistrar {
             return false;
         }
         JSONObject function = new JSONObject();
+        function.put("scope", key.scope);
+        if (GLOBAL.equals(key.scope)) function.put("projectId", 0);
         function.put("funcCode", funcCode);
         function.put("implType", implType);
         function.put("implScript", implScript);
@@ -281,6 +284,12 @@ public class ClientFunctionRegistrar {
             current = current.getCause();
         }
         return false;
+    }
+
+    private boolean supportsLegacyPdo(JSONObject function) {
+        return AggregateBuiltinFunctionRegistry.isCurrentBadRatePdo(function.getString("funcCode"), function.getString("scope"),
+                function.getLong("projectId"), function.getString("implType"), function.getString("implClass"),
+                function.getString("implMethod"), function.getString("implBeanName"), function.getString("paramsJson"));
     }
 
     private boolean isPlatformBuiltin(JSONObject function) {
@@ -441,7 +450,8 @@ public class ClientFunctionRegistrar {
         Method method = FunctionParameterContract.resolveMethod(implementation, methodName, funcCode, function.getString("paramsJson"));
         com.hengshucredit.rule.core.function.NativeFunctionSecurity.requireAllowed(method, funcCode);
         Object instance = Modifier.isStatic(method.getModifiers()) ? null : implementation.getDeclaredConstructor().newInstance();
-        return AggregateBuiltinFunctionRegistry.bindNativeMethod(instance, method);
+        return supportsLegacyPdo(function) ? AggregateBuiltinFunctionRegistry.bindNativeMethod(instance, method)
+                : new QMethodFunction(instance, method);
     }
 
     private CustomFunction buildBeanFunction(JSONObject function) throws Exception {

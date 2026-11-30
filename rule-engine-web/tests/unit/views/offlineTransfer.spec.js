@@ -309,6 +309,7 @@ describe('OfflineTransfer', () => {
     ['targetScope', 'PROJECT'], ['targetProjectId', '9'], ['createProject', true],
     ['projectCode', 'changed'], ['projectName', '变更项目'], ['resourcePolicy', 'OVERWRITE'],
     ['variablePolicy', 'SUFFIX'], ['suffix', '_other'], ['publishRules', true],
+    ['updateFunctions', true],
   ])('预检后修改 %s 必须重新预检', async (key, value) => {
     const wrapper = await previewGlobal()
     expect(wrapper.vm.preview).not.toBeNull()
@@ -325,6 +326,43 @@ describe('OfflineTransfer', () => {
     await wrapper.vm.applyPackage()
     expect(ElMessageBox.confirm).not.toHaveBeenCalled()
     expect(transferApi.importResourceTransfer).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
+  test.each(['FUNCTION_UPDATE_REQUIRED', 'FUNCTION_INCOMPATIBLE'])('函数预检返回 %s 时禁止导入', async conflictType => {
+    const wrapper = await previewGlobal()
+    wrapper.vm.preview.conflicts = [{ conflictType }]
+    expect(wrapper.vm.hasCurrentPreview).toBe(false)
+    await wrapper.vm.applyPackage()
+    expect(transferApi.importResourceTransfer).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
+  test('项目合集切换函数更新选项会丢弃迟到的预检，也不能复用确认弹窗中的旧摘要', async () => {
+    const wrapper = shallowMount(OfflineTransfer)
+    const vm = wrapper.vm
+    const file = new File(['set'], 'functions.project-set.zip')
+    vm.selectFile({ raw: file })
+    const result = { data: { digest: 'digest', ready: true, projects: [] } }
+    let finishPreview
+    transferApi.transferProjectSet.mockReturnValueOnce(new Promise(resolve => { finishPreview = resolve }))
+    const pending = vm.reviewSet(false)
+    expect(transferApi.transferProjectSet).toHaveBeenLastCalledWith(file, null, expect.anything(), 98, false)
+    vm.options.updateFunctions = true
+    finishPreview(result)
+    await pending
+    expect(vm.setResult).toBeNull()
+    transferApi.transferProjectSet.mockResolvedValueOnce(result)
+    await vm.reviewSet(false)
+    expect(transferApi.transferProjectSet).toHaveBeenLastCalledWith(file, null, expect.anything(), 98, true)
+    let confirm
+    ElMessageBox.confirm.mockReturnValueOnce(new Promise(resolve => { confirm = resolve }))
+    const applying = vm.reviewSet(true)
+    vm.options.updateFunctions = false
+    confirm('confirm')
+    await applying
+    expect(transferApi.transferProjectSet).toHaveBeenCalledTimes(2)
+    expect(vm.applying).toBe(false)
     wrapper.unmount()
   })
 

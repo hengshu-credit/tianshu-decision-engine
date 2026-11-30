@@ -2099,6 +2099,12 @@ public class RuleModelService {
             if (functionId == null) {
                 throw new IllegalArgumentException("模型输出字段 " + field.getFieldName() + " 的转换函数缺少 functionId");
             }
+            String outputKey = outputKey(field, original);
+            if (com.hengshucredit.rule.core.compiler.OperandVersion.fixedVersionId(transform) != null) {
+                transformed.put(outputKey, OperandValueResolver.resolve(transform, context, referenceValues,
+                        (id, code, values) -> invokeOperandFunction(id, code, values, functions)));
+                continue;
+            }
             List<Object> args = new ArrayList<>();
             com.alibaba.fastjson.JSONArray operands = transform.getJSONArray("args");
             if (operands != null) {
@@ -2112,7 +2118,6 @@ public class RuleModelService {
                             (id, code, values) -> invokeOperandFunction(id, code, values, functions)));
                 }
             }
-            String outputKey = outputKey(field, original);
             RuleFunction frozen = functions == null ? null : functions.get(functionId);
             if (frozen == null && params instanceof BoundModelInputs bound && bound.frozen()) {
                 throw new IllegalArgumentException("模型输出转换函数不在执行快照中: " + functionId);
@@ -2329,7 +2334,7 @@ public class RuleModelService {
         }
         com.alibaba.fastjson.JSONArray args = operand.getJSONArray("args");
         int actualCount = args == null ? 0 : args.size();
-        if (actualCount != expectedCount) {
+        if (actualCount != expectedCount && !(actualCount == 5 && RuleFunctionService.supportsLegacyPdo(function))) {
             return "输出字段「" + displayName + "」转换函数参数数量应为 " + expectedCount + "，实际为 " + actualCount;
         }
         for (int i = 0; i < actualCount; i++) {

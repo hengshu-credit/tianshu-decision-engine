@@ -567,6 +567,37 @@ test('模型转换方法及类型参数使用分页内容选择器，取消保�
   errors.assertClean()
 })
 
+test('模型编辑器重新保存五参 PDO 时保留输入、基准、分差和方向', async ({ page }) => {
+  const data = createDetailApiData()
+  const names = ['current_bad_rate', 'base_score', 'base_odds', 'bad_rate', 'rate', 'pdo', 'direction']
+  const code = 'scoreByBadRatePdo'
+  data.set('/api/rule/function/project/1/all', [{
+    id: 86, funcCode: code, funcName: '坏账率按 PDO 转评分', supportsLegacyPdo: true,
+    paramsJson: JSON.stringify(names.map(name => ({ name, type: name === 'direction' ? 'STRING' : 'NUMBER' }))),
+  }])
+  const args = [0.2, 600, 2, 20, 'DESC'].map(value => ({ kind: 'LITERAL', value, valueType: typeof value === 'string' ? 'STRING' : 'NUMBER' }))
+  const model = data.get('/api/rule/model/41')
+  model.outputFields[0].transformOperand = JSON.stringify({ kind: 'FUNCTION', functionId: 86, functionCode: code, args })
+  let saved
+  data.set('/api/rule/governance/workspaces/MODEL/41', () => ({ draftSnapshotJson: saved }))
+  data.set('POST /api/rule/governance/drafts', ({ request }) => {
+    saved = request.postDataJSON().snapshotJson
+    return { id: 88 }
+  })
+  const errors = await openDetailPage(page, '/model/41', data)
+  await page.getByRole('tab', { name: /输出字段/ }).click()
+  const row = page.getByRole('row').filter({ hasText: 'riskScore' })
+  await row.getByRole('button', { name: '编辑', exact: true }).click()
+  await expect(row.locator('.transform-param-label')).toHaveText(['bad_rate', 'base_score', 'base_odds', 'pdo', 'direction'])
+  await row.getByRole('button', { name: '保存', exact: true }).click()
+  await expect.poll(() => saved).toBeTruthy()
+  expect(JSON.parse(JSON.parse(saved).outputFields[0].transformOperand).args).toEqual(args)
+  await row.getByRole('button', { name: '编辑', exact: true }).click()
+  await expect(row.locator('.transform-formula')).toContainText('DESC')
+  await expect(row.locator('.transform-param-label')).toHaveCount(5)
+  errors.assertClean()
+})
+
 test('新建外数接口页面字段与主操作正常显示', async ({ page }) => {
   const apiData = createDetailApiData()
   apiData.set('/api/rule/variable/project/0', [])

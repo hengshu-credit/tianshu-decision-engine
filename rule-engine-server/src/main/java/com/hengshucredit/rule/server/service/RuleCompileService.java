@@ -152,11 +152,8 @@ public class RuleCompileService {
         try {
             Map<String, String> refIdToScriptName = variableService.buildRefScriptNameMap(definition.getProjectId());
             Map<Long, String> constantIdToExpression = variableService.buildRefConstantExpressionMap(definition.getProjectId());
-            VarContext context = new VarContext(Collections.<Long, String>emptyMap(), Collections.<String, String>emptyMap(),
-                    refIdToScriptName, constantIdToExpression,
-                    functionService.buildFunctionCodeMap(definition.getProjectId()),
-                    functionService.buildFunctionArityMap(definition.getProjectId()),
-                    functionService.buildNativeFunctionIds(definition.getProjectId()));
+            VarContext context = functionService.buildCompileMetadata(definition.getProjectId())
+                    .context(refIdToScriptName, constantIdToExpression);
             JSONObject json = (JSONObject) JSON.toJSON(operand);
             if (resourceVersions != null) resourceVersions.validate(json, definition.getProjectId());
             validateExpressionReferences(json, refIdToScriptName, constantIdToExpression);
@@ -230,9 +227,7 @@ public class RuleCompileService {
     VarContext buildVarContext(Long projectId, RuleFunctionService.CompileMetadata functions) {
         Map<String, String> refIdToScriptName = variableService.buildRefScriptNameMap(projectId);
         Map<Long, String> constantIdToExpression = variableService.buildRefConstantExpressionMap(projectId);
-        return new VarContext(Collections.<Long, String>emptyMap(), Collections.<String, String>emptyMap(),
-                refIdToScriptName, constantIdToExpression,
-                functions.codes(), functions.arities(), functions.nativeIds());
+        return functions.context(refIdToScriptName, constantIdToExpression);
     }
 
     /**

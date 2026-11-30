@@ -2,6 +2,7 @@ package com.hengshucredit.rule.server.service;
 
 import com.alibaba.qlexpress4.Express4Runner;
 import com.alibaba.qlexpress4.runtime.function.CustomFunction;
+import com.alibaba.qlexpress4.runtime.function.QMethodFunction;
 import com.hengshucredit.rule.core.engine.RuntimeContextBridge;
 import com.hengshucredit.rule.core.function.FunctionParameterContract;
 import com.hengshucredit.rule.core.function.AggregateBuiltinFunctionRegistry;
@@ -86,7 +87,7 @@ public class FunctionRegistrar {
             CustomFunction target = prepareTarget(function);
             if (function.getId() != null) {
                 FunctionKey identity = new FunctionKey(function.getId(), function.getImplType(), function.getImplClass(),
-                        function.getImplBeanName(), resolveMethodName(function), function.getParamsJson());
+                        function.getImplBeanName(), resolveMethodName(function), function.getParamsJson(), RuleFunctionService.supportsLegacyPdo(function));
                 FunctionKey previous = nativeIdentities.putIfAbsent(function.getId(), identity);
                 if (previous != null && !previous.equals(identity)) throw new IllegalStateException("同一函数 ID 对应多个实现: " + function.getId());
                 bindings.put(ManagedFunctionInvoker.bindingKey(function.getId()), target);
@@ -122,7 +123,7 @@ public class FunctionRegistrar {
 
     private CustomFunction prepareTarget(RuleFunction function) {
         FunctionKey key = new FunctionKey(function.getId(), function.getImplType(), function.getImplClass(),
-                function.getImplBeanName(), resolveMethodName(function), function.getParamsJson());
+                function.getImplBeanName(), resolveMethodName(function), function.getParamsJson(), RuleFunctionService.supportsLegacyPdo(function));
         synchronized (targets) {
             CustomFunction cached = targets.get(key);
             if (cached != null) return cached;
@@ -147,7 +148,8 @@ public class FunctionRegistrar {
                     method = FunctionParameterContract.resolveMethod(instance.getClass(), key.method(), function.getFuncCode(), key.params());
                     com.hengshucredit.rule.core.function.NativeFunctionSecurity.requireAllowed(method, function.getFuncCode());
                 }
-                CustomFunction target = AggregateBuiltinFunctionRegistry.bindNativeMethod(instance, method);
+                CustomFunction target = key.legacyPdo() ? AggregateBuiltinFunctionRegistry.bindNativeMethod(instance, method)
+                        : new QMethodFunction(instance, method);
                 if (targets.size() >= MAX_FUNCTION_TARGETS) targets.remove(targets.keySet().iterator().next());
                 targets.put(key, target);
                 return target;
@@ -174,7 +176,7 @@ public class FunctionRegistrar {
         }
     }
 
-    private record FunctionKey(Long id, String type, String className, String beanName, String method, String params) { }
+    private record FunctionKey(Long id, String type, String className, String beanName, String method, String params, boolean legacyPdo) { }
 
     private static final class RequestFunction implements CustomFunction {
         private final String code;

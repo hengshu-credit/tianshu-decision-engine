@@ -21,13 +21,13 @@
 
 4. 按[部署与交件](DEPLOY.md)导出本机专属凭据，用机构上传账号交付征信授权书和委托担保合同。调用方在进件中传入两份 PDF 的相对路径以及活体照、证件照的 URL。
 
-5. 按[项目接入](integration/README.md)配置衡枢真信。已部署现场先看全局函数 `scoreByBadRatePdo` 的参数数量，选择下表对应的配置。每个 server 副本都需要能访问同一套供应商。
+5. 按[项目接入](integration/README.md)配置衡枢真信。生产和新库共用七参项目配置。每个 server 副本都需要能访问同一套供应商。
 
 | 现场情况 | 使用内容 |
 | --- | --- |
-| 已有五参衡枢真信项目 | 用 `production/HENGSHUCREDIT.zip` 与现场导出生成差异，按原资源 ID 更新和发布 |
-| 空项目、全局函数五参 | 绑定凭据后导入 `production/hengshu-supplier.project-set.zip` |
-| 新库、全局函数七参 | 绑定凭据后导入 `fresh/hengshu-supplier.project-set.zip` |
+| 已有五参衡枢真信项目 | 上传 `production/scoreByBadRatePdo-7.zip`，选择全局和更新已有函数，按原 ID 升级。更新外数时再用项目子包生成差异 |
+| 空项目、全局函数五参 | 绑定凭据后导入 `production/hengshu-supplier.project-set.zip`，勾选更新已有函数 |
+| 空项目、全局函数七参 | 绑定凭据后导入 `fresh/hengshu-supplier.project-set.zip` |
 
 6. 运行 `NBQZ`、授信准入及额度增加版的启用固定用例，再从分流实验送入合成订单。征信 PASS 案例应取得 700 分和一笔 0.40 的征信账单。无报告收费与有报告免费案例的预期值见[项目接入](integration/README.md)。
 

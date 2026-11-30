@@ -80,12 +80,14 @@
             <span>选择离线配置包，或选择以 .project-set.zip 结尾的项目合集</span>
           </div>
         </el-upload>
+        <el-checkbox v-model="options.updateFunctions" :disabled="!importFile || applying || setResult?.applied">更新已有函数方法</el-checkbox>
         <section v-if="isProjectSet" class="import-options">
           <p>按包内编码新建项目。预检列出各项目的配置数量和冲突，确认后统一导入。</p>
           <div v-for="project in setResult?.projects || []" :key="project.code">
             <strong>{{ project.code }}</strong> · {{ project.resources }} 个资源 · {{ project.settings }} 项附属配置 · {{ project.exampleRecords || 0 }} 条预置名单记录
             <span v-if="project.installationBound"> · 已配置本安装凭据</span>
             <p v-if="project.issues.length && !setResult.applied">{{ project.issues.join('，') }}</p>
+            <p v-if="project.functionUpdates?.length">更新已有函数方法：{{ project.functionUpdates.join('、') }}</p>
           </div>
           <el-checkbox v-if="setResult?.publicationCount && !setResult.applied" v-model="restoreAfterImport" :disabled="applying">执行固定用例并恢复源端已发布的规则和实验（{{ setResult.publicationCount }} 项）</el-checkbox>
           <p v-if="setResult?.publicationCount && !setResult.applied && restoreAfterImport">回归使用目标环境的外数和名单，可能发生调用费用和名单写入。</p>
@@ -412,7 +414,7 @@ export default {
       selectedExportRootKey: '',
       options: {
         targetScope: 'PROJECT', targetProjectId: '', createProject: false,
-        projectCode: '', projectName: '', publishRules: false,
+        projectCode: '', projectName: '', publishRules: false, updateFunctions: false,
         variablePolicy: 'REUSE', resourcePolicy: 'SUFFIX', suffix: '_imported',
         selectedResourceKeys: [], resourceBindings: {}, fieldBindings: {}
       },
@@ -433,6 +435,7 @@ export default {
     hasCurrentPreview() {
       return Boolean(this.preview && !this.previewing && this.importFile === this.previewFile
         && this.optionsSignature === this.previewOptionsSignature && !this.preview.missingFunctionLibraries?.length && !this.preview.modelScanIssue
+        && !(this.preview.conflicts || []).some(row => ['FUNCTION_UPDATE_REQUIRED', 'FUNCTION_INCOMPATIBLE'].includes(row.conflictType))
         && (this.preview.versionAssociations || []).every(row => row.valid))
     },
     previewFunctionJars() {
@@ -653,11 +656,12 @@ export default {
       if (this.importActivity?.preview && this.importActivity.status === 'running') {
         this.importActivity.controller.abort()
         this.importActivity = null
-      } else if (this.preview && this.importActivity?.preview && !this.importActivity.controller.signal.aborted) {
+      } else if ((this.preview || this.setResult) && this.importActivity?.preview && !this.importActivity.controller.signal.aborted) {
         endActivity(this.importActivity, 'warning', '导入选项已更改，请重新预检')
       }
       this.previewRequestId += 1
       this.preview = null
+      this.setResult = null
       this.previewFile = null
       this.previewOptionsSignature = ''
       this.previewError = ''
@@ -677,6 +681,7 @@ export default {
       this.importActivity?.controller.abort()
       this.importActivity = null
       this.restoreAfterImport = true
+      this.options.updateFunctions = false
       this.importFile = upload?.raw || null
       this.selectedLineageRoot = ''
       this.selectedLineageProject = ''
@@ -765,6 +770,8 @@ export default {
       if (!this.isProjectSet || this.previewing || this.applying) return
       const file = this.importFile
       const digest = apply ? this.setResult?.digest : null
+      const updateFunctions = this.options.updateFunctions
+      const requestId = this.previewRequestId
       if (apply && (!digest || !this.setResult.ready || this.setResult.applied)) return
       this.previewError = ''
       if (apply) this.applying = true
@@ -772,10 +779,13 @@ export default {
       let activity
       try {
         const restore = apply && this.restoreAfterImport && this.setResult?.publicationCount > 0
-        if (apply) await ElMessageBox.confirm(restore ? '新建项目后，将在本环境运行启用的固定用例并审批发布。回归会按配置实际调用外数和名单。确认继续？' : '将按清单新建所有项目，规则保存为草稿。确认导入？', '确认导入项目合集', { type: 'warning' })
-        if (file !== this.importFile) return
+        if (apply) {
+          const hint = restore ? '新建项目后，将在本环境运行启用的固定用例并审批发布。回归会按配置实际调用外数和名单。' : '将按清单新建所有项目，规则保存为草稿。'
+          await ElMessageBox.confirm(hint + (updateFunctions ? '将更新预检列出的已有函数方法。' : '') + '确认导入？', '确认导入项目合集', { type: 'warning' })
+        }
+        if (file !== this.importFile || requestId !== this.previewRequestId) return
         activity = this.importActivity = startActivity(apply ? '导入项目合集' : '预检项目合集', !apply, apply ? this.importActivity : null)
-        const response = await transferProjectSet(file, digest, activity, restore ? 75 : 98)
+        const response = await transferProjectSet(file, digest, activity, restore ? 75 : 98, updateFunctions)
         activity.controller.signal.throwIfAborted()
         this.setResult = response.data
         if (!apply) this.selectLineageProject(this.setResult.projects[0]?.code)
@@ -868,7 +878,8 @@ export default {
         : options.publishRules ? '规则将按选项发布，固定依赖使用预检确认的目标版本' : '规则只创建目标环境草稿'
       this.applying = true
       try {
-        await ElMessageBox.confirm(`确认导入到${projectHint}？普通资源将通过治理流程导入生效，${ruleHint}。`, '确认导入', { type: 'warning' })
+        const functionHint = options.updateFunctions ? '将更新预检列出的已有函数方法。' : ''
+        await ElMessageBox.confirm(`确认导入到${projectHint}？普通资源将通过治理流程导入生效，${ruleHint}。${functionHint}`, '确认导入', { type: 'warning' })
         if (!this.hasCurrentPreview || requestId !== this.previewRequestId) {
           ElMessage.warning('导入配置已变化，请重新预览冲突')
           return

@@ -31,6 +31,7 @@ public class VarContext {
     /** 函数 ID → 固定参数数量映射 */
     private final Map<Long, Integer> functionIdToArity;
     private final Set<Long> nativeFunctionIds;
+    private final Map<Long, Integer> legacyFunctionArities;
 
     /**
      * 兼容旧调用签名；裸 ID 映射不参与受管字段解析。
@@ -86,6 +87,18 @@ public class VarContext {
                       Map<Long, String> constantIdToExpression,
                       Map<Long, String> functionIdToCode,
                       Map<Long, Integer> functionIdToArity, Set<Long> nativeFunctionIds) {
+        this(varIdToScriptName, ignoredVarCodeToScriptName, refIdToScriptName, constantIdToExpression,
+                functionIdToCode, functionIdToArity, nativeFunctionIds, Map.of());
+    }
+
+    public VarContext(Map<Long, String> varIdToScriptName,
+                      Map<String, String> ignoredVarCodeToScriptName,
+                      Map<String, String> refIdToScriptName,
+                      Map<Long, String> constantIdToExpression,
+                      Map<Long, String> functionIdToCode,
+                      Map<Long, Integer> functionIdToArity, Set<Long> nativeFunctionIds,
+                      Map<Long, Integer> legacyFunctionArities) {
+        this.legacyFunctionArities = Map.copyOf(legacyFunctionArities);
         this.refIdToScriptName = refIdToScriptName != null ? refIdToScriptName : Collections.emptyMap();
         this.constantIdToExpression = constantIdToExpression != null ? constantIdToExpression : Collections.emptyMap();
         this.functionIdToCode = functionIdToCode != null ? functionIdToCode : Collections.emptyMap();
@@ -121,7 +134,8 @@ public class VarContext {
             throw new IllegalArgumentException("方法引用不存在或已停用，ID=" + functionId);
         }
         Integer expectedArity = functionIdToArity.get(functionId);
-        if (expectedArity != null && expectedArity != actualArity) {
+        if (expectedArity != null && expectedArity != actualArity
+                && !Integer.valueOf(actualArity).equals(legacyFunctionArities.get(functionId))) {
             throw new IllegalArgumentException("方法 " + code + " 需要 " + expectedArity
                     + " 个参数，实际为 " + actualArity);
         }

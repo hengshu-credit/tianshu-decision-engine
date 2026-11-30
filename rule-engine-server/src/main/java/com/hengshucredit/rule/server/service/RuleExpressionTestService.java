@@ -3,6 +3,7 @@ package com.hengshucredit.rule.server.service;
 import com.alibaba.fastjson.JSON;
 import com.alibaba.fastjson.JSONArray;
 import com.alibaba.fastjson.JSONObject;
+import com.hengshucredit.rule.core.compiler.VarContext;
 import com.hengshucredit.rule.model.dto.ResolutionPlan;
 import com.hengshucredit.rule.model.dto.ResolvedField;
 import com.hengshucredit.rule.model.dto.RuleExecuteResult;
@@ -309,8 +310,7 @@ public class RuleExpressionTestService {
         context.references = OperandValueResolver.collectReferences(JSON.toJSONString(request.getOperand()));
         context.referencePaths = variableService.buildRefScriptNameMap(definition.getProjectId());
         context.constantValues = variableService.buildRefConstantValueMap(definition.getProjectId());
-        context.functionCodes = functionService.buildFunctionCodeMap(definition.getProjectId());
-        context.functionArities = functionService.buildFunctionArityMap(definition.getProjectId());
+        context.functions = functionService.buildCompileMetadata(definition.getProjectId()).context(Map.of(), Map.of());
         for (JSONObject reference : context.references) {
             directField(reference, context);
         }
@@ -328,18 +328,8 @@ public class RuleExpressionTestService {
         }
         if ("FUNCTION".equals(kind)) {
             Long functionId = operand.getLong("functionId");
-            if (functionId == null) throw new IllegalArgumentException("受管方法引用缺少 ID");
-            String functionCode = context.functionCodes.get(functionId);
-            if (functionCode == null || functionCode.trim().isEmpty()) {
-                throw new IllegalArgumentException("方法引用不存在或已停用，ID=" + functionId);
-            }
             JSONArray args = operand.getJSONArray("args");
-            int actualArity = args == null ? 0 : args.size();
-            Integer expectedArity = context.functionArities.get(functionId);
-            if (expectedArity != null && expectedArity != actualArity) {
-                throw new IllegalArgumentException("方法 " + functionCode + " 需要 " + expectedArity
-                        + " 个参数，实际为 " + actualArity);
-            }
+            context.functions.resolveFunction(functionId, args == null ? 0 : args.size());
             validateChildren(args, context);
             return;
         }
@@ -439,7 +429,6 @@ public class RuleExpressionTestService {
         private List<JSONObject> references;
         private Map<String, String> referencePaths;
         private Map<String, Object> constantValues;
-        private Map<Long, String> functionCodes;
-        private Map<Long, Integer> functionArities;
+        private VarContext functions;
     }
 }

@@ -69,6 +69,7 @@ public class OfflineResourceTransferService {
     @Resource
     private com.hengshucredit.rule.server.mapper.TransferProjectResourceMapper projectResourceMapper;
     @Resource private TransferFunctionLibraries functionLibraries;
+    @Resource private TransferFunctionTargets functionTargets;
     @Resource private com.hengshucredit.rule.server.service.FunctionMethodCatalogService nativeCatalog;
     private final TransferBundleCodec codec = new TransferBundleCodec();
     @Resource private TransferVersionService versionTransfers;
@@ -301,6 +302,11 @@ public class OfflineResourceTransferService {
     }
 
     Map<String,Object> preview(TransferBundleCodec.Decoded decoded, TransferImportOptions options, TransferProgress progress) {
+        return preview(decoded, options, progress, false);
+    }
+
+    Map<String,Object> preview(TransferBundleCodec.Decoded decoded, TransferImportOptions options, TransferProgress progress,
+                               boolean preserveSourceScope) {
         List<TransferBundle.Resource> selectedResources = TransferSelection.select(decoded.bundle(), options);
         List<Map<String, Object>> resources = new ArrayList<>();
         List<TransferConflict> conflicts = new ArrayList<>();
@@ -342,17 +348,18 @@ public class OfflineResourceTransferService {
                     && longValue(resource.configuration().get("publishedVersion")) > 0));
             item.put("selected", true);
             resources.add(item);
-            TransferConflict conflict = findConflict(resource, key, options, targets);
+            TransferConflict conflict = findConflict(resource, key, options, targets, preserveSourceScope);
             if (conflict != null) {
                 conflicts.add(conflict);
                 item.put("conflictType", conflict.conflictType());
                 item.put("recommendedAction", conflict.recommendedAction());
-                item.put("selectedAction", options.normalizedResourceActions()
+                boolean functionDecision = "FUNCTION".equals(conflict.resourceType()) && conflict.conflictType().startsWith("FUNCTION_");
+                if (!functionDecision) item.put("selectedAction", options.normalizedResourceActions()
                         .getOrDefault(resource.key(), conflict.recommendedAction()));
                 item.put("existingResourceKey", conflict.existingResourceKey());
-                item.put("reviewable", "REUSE".equals(conflict.recommendedAction())
+                item.put("reviewable", !functionDecision && ("REUSE".equals(conflict.recommendedAction())
                         || "OVERWRITE".equals(conflict.recommendedAction())
-                        || "SUFFIX".equals(conflict.recommendedAction()));
+                        || "SUFFIX".equals(conflict.recommendedAction())));
             }
             for (TransferBundle.Reference reference : resource.references()) {
                 if (reference.external()) {
@@ -398,6 +405,7 @@ public class OfflineResourceTransferService {
         result.put("projectCode", options.projectCode());
         result.put("projectName", options.projectName());
         result.put("projectBindings", options.projectBindings() == null ? Map.of() : options.projectBindings());
+        result.put("updateFunctions", options.updateFunctions());
         result.put("publishRules", Boolean.TRUE.equals(options.publishRules()));
         result.put("variablePolicy", options.normalizedVariablePolicy());
         result.put("resourcePolicy", options.normalizedResourcePolicy());
@@ -653,7 +661,7 @@ public class OfflineResourceTransferService {
     }
 
     private TransferConflict findConflict(TransferBundle.Resource resource, TransferKey key,
-                                         TransferImportOptions options, Map<String, PreviewTarget> targets) {
+                                         TransferImportOptions options, Map<String, PreviewTarget> targets, boolean preserveSourceScope) {
         String code = identity(resource.configuration(), key.type());
         if (key.type() == TransferResourceType.PROJECT) {
             if ("GLOBAL".equals(options.normalizedScope())) {
@@ -685,14 +693,30 @@ public class OfflineResourceTransferService {
             }
             return null;
         }
-        if (code == null || governedResourceMapper == null || governedResourceVersionMapper == null) return null;
         boolean newProject = !"GLOBAL".equals(options.normalizedScope()) && Boolean.TRUE.equals(options.createProject());
-        if (newProject && key.type() != TransferResourceType.RULE) return null;
         long targetProject = "GLOBAL".equals(options.normalizedScope()) ? 0L : options.targetProjectId() == null ? -1L : options.targetProjectId();
         if (!"GLOBAL".equals(options.normalizedScope()) && options.projectBindings() != null) {
             Long mapped = options.projectBindings().get(String.valueOf(resource.configuration().get("projectId")));
             if (mapped != null && mapped > 0) targetProject = mapped;
         }
+        if (key.type() == TransferResourceType.FUNCTION) {
+            boolean platform = TransferFunctionTargets.reserved(resource.configuration());
+            boolean shared = preserveSourceScope && "GLOBAL".equals(resource.configuration().get("scope"));
+            if (platform || shared || options.updateFunctions()) {
+                long owner = platform || shared ? 0L : targetProject;
+                var incoming = previewConfiguration(resource, targets);
+                var match = functionTargets.resolve(resource.configuration(), incoming, owner, options.updateFunctions(),
+                        preserveSourceScope, false);
+                if (match != null) {
+                    if (match.reused() || match.update()) targets.put(resource.key(), new PreviewTarget(match.id(), Map.of(), match.reused()));
+                    if (match.reused()) return null;
+                    return new TransferConflict(resource.key(), key.type().name(), code, match.type(),
+                            match.id() == null ? null : "FUNCTION:" + match.id(), match.action(), match.message());
+                }
+            }
+        }
+        if (code == null || governedResourceMapper == null || governedResourceVersionMapper == null) return null;
+        if (newProject && key.type() != TransferResourceType.RULE) return null;
         com.hengshucredit.rule.model.entity.RuleDefinition occupiedRule = key.type() == TransferResourceType.RULE && ruleDefinitionMapper != null
                 ? ruleDefinitionMapper.selectOne(new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<com.hengshucredit.rule.model.entity.RuleDefinition>()
                 .eq(com.hengshucredit.rule.model.entity.RuleDefinition::getRuleCode, code)) : null;

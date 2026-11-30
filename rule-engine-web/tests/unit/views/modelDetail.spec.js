@@ -705,6 +705,28 @@ describe('ModelDetail — 输出字段编辑', () => {
     expect(wrapper.vm.transformFormula(field)).toBe('scoreByProbability(risk_score_model.score, 600)')
   })
 
+  test('重开和重新选择升级后的 PDO 都保留旧五参的位置，新建使用七参', () => {
+    const names = ['current_bad_rate', 'base_score', 'base_odds', 'bad_rate', 'rate', 'pdo', 'direction']
+    const fn = { id: 86, funcCode: 'scoreByBadRatePdo', supportsLegacyPdo: true,
+      paramsJson: JSON.stringify(names.map(name => ({ name, type: name === 'direction' ? 'STRING' : 'NUMBER' }))) }
+    wrapper.vm.projectFunctions = [fn]
+    const field = wrapper.vm.model.outputFields[0]
+    const values = [0.2, 600, 2, 20, 'ASC']
+    const legacyNames = ['bad_rate', 'base_score', 'base_odds', 'pdo', 'direction']
+    field.transformOperand = { kind: 'FUNCTION', functionId: 86, args: values.map(value => ({ kind: 'LITERAL', value })) }
+    wrapper.vm.editOutputField(field)
+    expect(wrapper.vm.transformFunctionParams(field).map(p => p.name)).toEqual(legacyNames)
+    wrapper.vm.onTransformResourceSelect(field, fn)
+    expect(field.transformOperand.args.map(arg => arg.value)).toEqual(values)
+    expect(field.transformOperand.parameterCount).toBe(5)
+    wrapper.vm.onTransformResourceSelect(field, { ...fn, versionMode: 'FIXED', versionId: '7' })
+    expect(wrapper.vm.transformFunctionParams(field).map(p => p.name)).toEqual(legacyNames)
+    wrapper.vm.onTransformResourceSelect(field, null)
+    wrapper.vm.onTransformResourceSelect(field, fn)
+    expect(field.transformOperand.args).toHaveLength(7)
+    expect(wrapper.vm.transformFunctionParams(field).map(p => p.name)).toEqual(names)
+  })
+
   test('未配置转换函数时公式显示短横线', () => {
     expect(wrapper.vm.transformFormula({ transformOperand: null })).toBe('-')
   })

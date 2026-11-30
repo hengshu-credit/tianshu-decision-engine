@@ -251,16 +251,21 @@ def build(source, out, fresh=False):
         raise ValueError("请指定生产五参版原始 HENGSHUCREDIT.zip；源包 SHA-256 不符")
     project = Project(source)
     upgrade(project)
-    if fresh:
-        current = json.loads(Path(__file__).with_name("fresh_pdo.json").read_bytes())
-        func = project.resources["FUNCTION:86"]["configuration"]
-        func.update(description=current["description"], paramsJson=dump(current["parameters"]))
-        output = project.resources["MODEL:1"]["configuration"]["outputFields"][0]
-        output["transformOperand"] = dump(current["transformOperand"])
+    current = json.loads(Path(__file__).with_name("fresh_pdo.json").read_bytes())
+    func = project.resources["FUNCTION:86"]["configuration"]
+    func.update(description=current["description"], paramsJson=dump(current["parameters"]))
+    output = project.resources["MODEL:1"]["configuration"]["outputFields"][0]
+    output["transformOperand"] = dump(current["transformOperand"])
     out = Path(out)
     out.mkdir(parents=True, exist_ok=True)
     member = project.build()
     save(out, "HENGSHUCREDIT.zip", member)
+    # Existing sites can upgrade their global function without importing another project.
+    function_key = "FUNCTION:86"
+    project.manifest["metadata"]["roots"] = [function_key]
+    project.resources = {function_key: project.resources[function_key]}
+    project.entries = {}
+    save(out, "scoreByBadRatePdo-7.zip", project.build())
     records = [
         {"libraryKey": "LIST_LIBRARY:3", "itemType": "GPS", "itemContent": "1001010.02",
          "reason": "内部反欺诈演示使用的合成高风险网格"},
@@ -278,6 +283,6 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("source", type=Path)
     parser.add_argument("output", type=Path)
-    parser.add_argument("--fresh", action="store_true", help="匹配新库自动注册的七参 PDO 函数")
+    parser.add_argument("--fresh", action="store_true", help="兼容旧命令；所有项目包统一使用七参 PDO")
     args = parser.parse_args()
     print(build(args.source, args.output, args.fresh))

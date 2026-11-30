@@ -164,7 +164,8 @@ public class TransferTaskService {
         if (request.operation() == Operation.SET_PREVIEW || request.operation() == Operation.SET_IMPORT) {
             try {
                 return projectSets.process(Files.newInputStream(archive), size,
-                        request.operation() == Operation.SET_IMPORT ? request.digest() : null, actor, progress);
+                        request.operation() == Operation.SET_IMPORT ? request.digest() : null, actor,
+                        request.options() != null && request.options().updateFunctions(), progress);
             } catch (IOException error) { throw new UncheckedIOException("无法读取项目合集", error); }
         }
         var options = request.options();

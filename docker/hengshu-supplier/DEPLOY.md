@@ -42,7 +42,7 @@ docker compose --env-file docker/hengshu-supplier/deploy.env -p hengshu-supplier
 
 `healthy` 表示 HTTP 处理了探针，状态库返回了 `SELECT 1`，材料读取账号也通过主机密钥校验登录 SFTP 并读取了本机构的目录信息。共网的天枢节点使用 `hengshu-supplier` 解析供应商地址。跨主机部署须将绑定地址改为指定的可信网络接口，使用部署方提供的受保护传输链路与可达地址。
 
-服务就绪后，按下文上传两份样例 PDF，再按[衡枢真信项目接入](integration/README.md)绑定现场凭据。已有五参项目使用 `production/`，使用内置七参函数的新库选择 `fresh/`。
+服务就绪后，按下文上传两份样例 PDF，再按[衡枢真信项目接入](integration/README.md)绑定现场凭据。两个目录使用相同的七参函数。已有项目仅需升级函数时，使用 `scoreByBadRatePdo-7.zip`。
 
 ## 机构和连接凭据
 

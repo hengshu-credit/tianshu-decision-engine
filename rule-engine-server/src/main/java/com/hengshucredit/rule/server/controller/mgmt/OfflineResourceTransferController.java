@@ -137,15 +137,16 @@ public class OfflineResourceTransferController {
     @PostMapping(value = "/project-set/preview", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     @RequirePermission("transfer:import")
     public ApiResponse<com.hengshucredit.rule.server.transfer.TransferProjectSetService.Result> previewSet(
-            @RequestPart("file") MultipartFile file) {
-        return ApiResponse.ok(projectSets.preview(file));
+            @RequestPart("file") MultipartFile file, @RequestParam(defaultValue = "false") boolean updateFunctions) {
+        return ApiResponse.ok(projectSets.preview(file, updateFunctions));
     }
 
     @PostMapping(value = "/project-set/import", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     @RequirePermission("transfer:import")
     public ApiResponse<com.hengshucredit.rule.server.transfer.TransferProjectSetService.Result> importSet(
-            @RequestPart("file") MultipartFile file, @RequestPart("digest") String digest) {
-        return ApiResponse.ok(projectSets.apply(file, digest, operatorResolver.resolve()));
+            @RequestPart("file") MultipartFile file, @RequestPart("digest") String digest,
+            @RequestParam(defaultValue = "false") boolean updateFunctions) {
+        return ApiResponse.ok(projectSets.apply(file, digest, operatorResolver.resolve(), updateFunctions));
     }
 
     @GetMapping("/resource-fields")

@@ -110,9 +110,13 @@ public class RuleFunctionController {
      * 按项目查询全部启用函数（设计器变量面板使用，非分页）
      */
     @GetMapping("/project/{projectId}/all")
-    public ApiResponse<List<RuleFunction>> listAllByProject(@PathVariable Long projectId) {
-        return ApiResponse.ok(functionService.listByProject(projectId));
+    public ApiResponse<List<FunctionPickerOption>> listAllByProject(@PathVariable Long projectId) {
+        return ApiResponse.ok(functionService.listByProject(projectId).stream()
+                .map(function -> new FunctionPickerOption(function, RuleFunctionService.supportsLegacyPdo(function))).toList());
     }
+
+    public record FunctionPickerOption(@com.fasterxml.jackson.annotation.JsonUnwrapped RuleFunction function,
+                                       boolean supportsLegacyPdo) { }
 
     @GetMapping("/{id}")
     public ApiResponse<RuleFunction> getById(@PathVariable Long id) {

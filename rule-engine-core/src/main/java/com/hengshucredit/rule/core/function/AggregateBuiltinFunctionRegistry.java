@@ -287,6 +287,20 @@ public final class AggregateBuiltinFunctionRegistry {
         };
     }
 
+    public static boolean isCurrentBadRatePdo(String code, String scope, Long projectId, String implType,
+                                              String className, String method, String beanName, String paramsJson) {
+        if (!BAD_RATE_PDO.equals(code) || !"GLOBAL".equals(scope) || !Long.valueOf(0).equals(projectId)
+                || !"JAVA".equals(implType) || beanName != null || !DecisionBuiltinFunctions.class.getName().equals(className)) {
+            return false;
+        }
+        try {
+            return CURRENT_PDO_METHOD.equals(FunctionParameterContract.resolveMethod(DecisionBuiltinFunctions.class, method,
+                    BAD_RATE_PDO, paramsJson));
+        } catch (IllegalArgumentException invalidSignature) {
+            return false;
+        }
+    }
+
     public static boolean isManagementMethod(String code, Method method) {
         return method.equals(managementMethod(code)) || BAD_RATE_PDO.equals(code) && LEGACY_PDO_METHOD.equals(method);
     }

@@ -1367,13 +1367,18 @@ export default {
         return []
       }
     },
+    transformCallParams(fn, params, argCount) {
+      if (argCount !== 5 || params.length !== 7) return params
+      if (!fn?.supportsLegacyPdo) return params
+      return [{ ...params[0], name: 'bad_rate' }, params[1], { ...params[2], javaType: 'double' }, params[5], params[6]]
+    },
     transformFunctionParams(row) {
       if (!row || !row.transformOperand) return []
       if (row.transformOperand.versionMode === 'FIXED') return row.transformOperand.parameters || []
       const fn = this.projectFunctions.find(
         (item) => String(item.id) === String(row.transformOperand.functionId)
       )
-      return this.parseFunctionParams(fn)
+      return this.transformCallParams(fn, this.parseFunctionParams(fn), row.transformOperand.args?.length)
     },
     onTransformFunctionSelect(row, functionId) {
       if (
@@ -1396,8 +1401,13 @@ export default {
     },
     onTransformResourceSelect(row, fn) {
       if (!fn) { row.transformOperand = null; return }
-      const selected = createFunctionOperand(fn, this.parseFunctionParams(fn).map(() => null))
-      if (String(row.transformOperand?.functionId) === String(fn.id) && JSON.stringify(selected.parameterTypes) === JSON.stringify(row.transformOperand?.parameterTypes)) selected.args = row.transformOperand.args
+      const previous = row.transformOperand
+      const sameFunction = previous && String(previous.functionId) === String(fn.id)
+      const params = this.parseFunctionParams(fn)
+      const callParams = sameFunction ? this.transformCallParams(fn, params, previous.args?.length) : params
+      const selected = createFunctionOperand({ ...fn, params: callParams }, callParams.map(() => null))
+      if (sameFunction && (JSON.stringify(selected.parameterTypes) === JSON.stringify(previous.parameterTypes)
+        || (callParams !== params && !previous.parameterTypes))) selected.args = previous.args
       row.transformOperand = selected
     },
     onTransformArgSelect(row, index, operand) {

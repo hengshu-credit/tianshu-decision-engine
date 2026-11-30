@@ -47,6 +47,19 @@ public class TianshuExampleSqlTest {
     }
 
     @Test
+    public void exampleSeedUsesCatalogPdoParametersAndExamples() throws Exception {
+        var row = sql().lines().filter(line -> line.startsWith("INSERT INTO rule_function")
+                && line.contains("'scoreByBadRatePdo'")).findFirst().orElseThrow();
+        String start = "'scoreByBadRatePdo',NULL,'";
+        int index = row.indexOf(start);
+        assertTrue(index >= 0);
+        String params = row.substring(index + start.length(), row.indexOf("','NUMBER'", index));
+        var catalog = BuiltinFunctionCatalog.definitions().stream()
+                .filter(fn -> "scoreByBadRatePdo".equals(fn.getFuncCode())).findFirst().orElseThrow();
+        assertEquals(com.alibaba.fastjson.JSON.parseArray(catalog.getParamsJson()), com.alibaba.fastjson.JSON.parseArray(params));
+    }
+
+    @Test
     public void exportsPublishedDesignsAndRebuildsTheSignedModelInTheTarget() throws Exception {
         String sql = sql();
         assertEquals(20, sql.lines().filter("-- @build-artifact"::equals).count());
