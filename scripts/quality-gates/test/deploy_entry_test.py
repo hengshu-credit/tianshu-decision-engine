@@ -3,8 +3,10 @@ import importlib.util
 import io
 import json
 from contextlib import redirect_stdout
+from copy import deepcopy
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -530,10 +532,16 @@ class DeployTest(unittest.TestCase):
         self.assertEqual((destination / 'docker/rule-engine-elasticsearch/elasticvue.conf').read_text(), 'release file')
         self.assertFalse((destination / 'docker/rule-engine-elasticsearch/data').exists())
         self.write(es, 'existing ES definition with original volume')
+        setup_script = Path('docker/rule-engine-elasticsearch/setup_es_user.py')
+        self.write(destination / setup_script, 'existing role tool')
         data = destination / 'docker/rule-engine-elasticsearch/data/existing'
         self.write(data, 'persisted ES data')
         self.write(destination / 'docker/docker-compose.server.yml', 'installed definition')
-        deployment.install_app_definitions(self.release, destination, names)
+        output = io.StringIO()
+        with redirect_stdout(output):
+            deployment.install_app_definitions(self.release, destination, names)
+        self.assertIn(str(self.release / setup_script), output.getvalue())
+        self.assertEqual((destination / setup_script).read_text(), 'existing role tool')
         self.assertEqual((destination / 'docker/docker-compose.server.yml').read_text(), 'installed definition')
         self.assertEqual(es.read_text(), 'existing ES definition with original volume')
         es.unlink()
@@ -551,6 +559,88 @@ class DeployTest(unittest.TestCase):
         with self.assertRaisesRegex(deployment.DeployError, '校验'):
             deployment.install_app_definitions(self.release, destination, set())
         self.assertFalse((destination / 'docker').exists())
+
+
+class EsServiceRoleTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        with patch.object(sys, 'path', [str(ROOT / 'docker/rule-engine-elasticsearch'), *sys.path]):
+            import setup_es_user
+        cls.setup_tool = setup_es_user
+
+    def setUp(self):
+        self.role = 'qa_log_access'
+        self.user = 'qa_logs'
+        self.names = [f'qa-{kind}-v1-*' for kind in ('execution-log', 'runtime-call', 'history-feature', 'rule-step')]
+        self.legacy = {'cluster': ['manage_index_templates'],
+                       'indices': [{'names': list(reversed(self.names)),
+                                    'privileges': ['maintenance', 'read', 'create_index', 'index'],
+                                    'allow_restricted_indices': False}],
+                       'metadata': {}, 'run_as': [], 'applications': [], 'transient_metadata': {'enabled': True}}
+        self.roles = {self.role: deepcopy(self.legacy)}
+        self.users = {self.user: {'roles': [self.role], 'enabled': True}}
+        self.writes = []
+
+    def admin(self, method, path, body=None, **kwargs):
+        _, _, resource, name = path.split('/')
+        records = {'role': self.roles, 'user': self.users}[resource]
+        if method == 'GET':
+            return {name: records[name]} if name in records else {}
+        self.assertEqual(method, 'PUT')
+        self.writes.append((resource, name))
+        records[name] = body
+        return {}
+
+    def provision(self, *, role_only=False):
+        def service(method, path):
+            self.assertEqual((method, path), ('GET', '/_security/_authenticate'))
+            return {'username': self.user}
+
+        with patch.object(self.setup_tool, 'client', side_effect=[self.admin, service]), patch.object(self.setup_tool, 'reconcile') as replicas:
+            user = self.setup_tool.provision(9200, 'qa', 'admin-test', 'service-test', role_only=role_only)
+            self.assertEqual(user, self.user)
+            if role_only:
+                replicas.assert_not_called()
+            else:
+                replicas.assert_called_once_with(self.admin, 'qa')
+
+    def test_upgrade_only_standard_service_role_and_rerun_without_role_or_user_writes(self):
+        reader = {'cluster': ['monitor'], 'indices': [{'names': self.names, 'privileges': ['read']}]}
+        self.roles['qa_reader'] = deepcopy(reader)
+        self.provision(role_only=True)
+        self.provision(role_only=True)
+        self.assertEqual(self.writes, [('role', self.role)])
+        self.assertEqual(self.roles[self.role], {'cluster': ['manage_index_templates'],
+                         'indices': [{'names': self.names, 'privileges': ['manage', 'index', 'read']}]})
+        self.assertEqual(self.roles['qa_reader'], reader)
+
+    def test_fresh_install_creates_same_service_role_and_user(self):
+        self.roles.clear()
+        self.users.clear()
+        self.provision()
+        self.assertEqual(self.writes, [('role', self.role), ('user', self.user)])
+        self.assertEqual(self.users[self.user]['roles'], [self.role])
+        self.assertEqual(self.roles[self.role]['indices'], [{'names': self.names, 'privileges': ['manage', 'index', 'read']}])
+
+    def test_custom_grants_restrictions_and_operator_metadata_are_preserved(self):
+        for changes in [{'run_as': ['operator']}, {'cluster': ['monitor']}, {'metadata': {'tag': 'local'}},
+                        {'description': 'managed by ops'}, {'restriction': {'workflows': ['search_application_query']}},
+                        {'remote_indices': [{'clusters': ['other']}]}, {'transient_metadata': {'enabled': False}},
+                        {'indices': [dict(self.legacy['indices'][0], names=['*'])]},
+                        {'indices': [dict(self.legacy['indices'][0], query={'term': {'tenant': 1}})]},
+                        {'indices': [dict(self.legacy['indices'][0], privileges=['read'])]},
+                        {'indices': [dict(self.legacy['indices'][0], field_security={'grant': ['trace_id']})]}]:
+            with self.subTest(changes=changes):
+                self.roles[self.role] = dict(self.legacy, **changes)
+                with self.assertRaisesRegex(ValueError, '同名角色'):
+                    self.provision()
+                self.assertFalse(self.writes)
+
+    def test_custom_user_roles_prevent_automatic_grant(self):
+        self.users[self.user]['roles'].append('local_role')
+        with self.assertRaisesRegex(ValueError, '同名用户'):
+            self.provision()
+        self.assertFalse(self.writes)
 
 
 class ReplicaPolicyTest(unittest.TestCase):

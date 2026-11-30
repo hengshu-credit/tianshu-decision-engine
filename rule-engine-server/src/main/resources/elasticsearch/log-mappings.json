@@ -1,0 +1,186 @@
+{
+  "dynamic": "strict",
+  "properties": {
+    "stamp": {
+      "type": "keyword",
+      "ignore_above": 1024
+    },
+    "trace_id": {
+      "type": "keyword",
+      "ignore_above": 1024
+    },
+    "root_trace_id": {
+      "type": "keyword",
+      "ignore_above": 1024
+    },
+    "rule_trace_id": {
+      "type": "keyword",
+      "ignore_above": 1024
+    },
+    "call_id": {
+      "type": "keyword",
+      "ignore_above": 1024
+    },
+    "project_code": {
+      "type": "keyword",
+      "ignore_above": 1024
+    },
+    "rule_code": {
+      "type": "keyword",
+      "ignore_above": 1024
+    },
+    "source": {
+      "type": "keyword",
+      "ignore_above": 1024
+    },
+    "module_type": {
+      "type": "keyword",
+      "ignore_above": 1024
+    },
+    "action_type": {
+      "type": "keyword",
+      "ignore_above": 1024
+    },
+    "target_code": {
+      "type": "keyword",
+      "ignore_above": 1024
+    },
+    "model_type": {
+      "type": "keyword",
+      "ignore_above": 1024
+    },
+    "auth_type": {
+      "type": "keyword",
+      "ignore_above": 1024
+    },
+    "auth_code": {
+      "type": "keyword",
+      "ignore_above": 1024
+    },
+    "token_code": {
+      "type": "keyword",
+      "ignore_above": 1024
+    },
+    "artifact_digest": {
+      "type": "keyword",
+      "ignore_above": 1024
+    },
+    "stats_status": {
+      "type": "keyword",
+      "ignore_above": 1024
+    },
+    "field_keys": {
+      "type": "keyword",
+      "ignore_above": 1024
+    },
+    "match_keys": {
+      "type": "keyword",
+      "ignore_above": 1024
+    },
+    "complete_keys": {
+      "type": "keyword",
+      "ignore_above": 1024
+    },
+    "match_key_id": {
+      "type": "keyword",
+      "ignore_above": 1024
+    },
+    "id": {
+      "type": "long"
+    },
+    "project_id": {
+      "type": "long"
+    },
+    "root_rule_id": {
+      "type": "long"
+    },
+    "actor_user_id": {
+      "type": "long"
+    },
+    "revision_id": {
+      "type": "long"
+    },
+    "rule_version": {
+      "type": "long"
+    },
+    "attempt_no": {
+      "type": "long"
+    },
+    "success": {
+      "type": "long"
+    },
+    "cost_ms": {
+      "type": "long"
+    },
+    "target_ref_id": {
+      "type": "long"
+    },
+    "datasource_id": {
+      "type": "long"
+    },
+    "request_success": {
+      "type": "long"
+    },
+    "provider_request": {
+      "type": "long"
+    },
+    "found": {
+      "type": "long"
+    },
+    "started_micros": {
+      "type": "long"
+    },
+    "created_at": {
+      "type": "date",
+      "format": "strict_date_optional_time_nanos"
+    },
+    "started_at": {
+      "type": "date",
+      "format": "strict_date_optional_time_nanos"
+    },
+    "eligible": {
+      "type": "boolean"
+    },
+    "body": {
+      "type": "keyword",
+      "index": false,
+      "doc_values": false
+    },
+    "frames": {
+      "type": "nested",
+      "dynamic": false,
+      "properties": {
+        "key": {
+          "type": "keyword"
+        },
+        "hit": {
+          "type": "long"
+        },
+        "failed": {
+          "type": "long"
+        },
+        "cost": {
+          "type": "long"
+        },
+        "ruleId": {
+          "type": "long"
+        },
+        "items": {
+          "type": "object",
+          "enabled": false
+        }
+      }
+    },
+    "numeric_fields": {
+      "type": "nested",
+      "properties": {
+        "field": {
+          "type": "keyword"
+        },
+        "value": {
+          "type": "double"
+        }
+      }
+    }
+  }
+}

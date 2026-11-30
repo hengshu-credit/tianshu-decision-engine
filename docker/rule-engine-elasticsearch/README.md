@@ -46,7 +46,19 @@ python3 docker/rule-engine-elasticsearch/setup_es_user.py --port 9200 --prefix t
 
 等到 `curl` 返回 `timed_out: false` 且状态为 `yellow` 或 `green` 再继续。若启动期间连接尚未就绪，可查看容器日志并重新检查。修改了 9200 映射端口时，一并调整上面的回环地址和 `--port`。
 
-账号脚本使用 Python 标准库，以隐藏输入读取管理员密码和应用密码。示例创建 `tianshu_logs`。应用能管理索引模板，并能在本前缀的执行日志、模块调用、历史特征、规则步骤四类月索引上自动建索引、写入、读取和等待刷新。模板管理属于集群级权限。重复执行会核对现有用户和角色。权限依据见 [Elastic 角色接口](https://www.elastic.co/guide/en/elasticsearch/reference/8.17/security-api-put-role.html) 和 [Bulk 写入与刷新权限](https://www.elastic.co/guide/en/elasticsearch/reference/8.17/docs-bulk.html)。
+账号脚本以隐藏输入读取 ES 管理员密码和应用密码。示例创建服务账号 `tianshu_logs` 和角色 `tianshu_log_access`。集群权限 `manage_index_templates` 用于读取、模拟及更新模板，适用于整个集群。索引权限 `manage`、`index` 和 `read` 仅授予本前缀的 `execution-log-v1-*`、`runtime-call-v1-*`、`history-feature-v1-*`、`rule-step-v1-*` 四个模式。ES 8.17 更新存量字段映射需要索引级 `manage`，它也涵盖索引创建、元数据读取、刷新等管理操作。应用使用后两项权限写入和读取正文。[Elastic 更新映射权限](https://www.elastic.co/guide/en/elasticsearch/reference/8.17/indices-put-mapping.html) · [Elastic 索引和集群权限](https://www.elastic.co/guide/en/elasticsearch/reference/8.17/security-privileges.html)
+
+### 已有服务账号升级
+
+已有本机标准日志账号首次升级到支持自动比对 ES 结构的 server 时，使用**本次发布包中的账号脚本**运行一次。进入本包解压目录后执行下列命令，端口、前缀及密码使用该安装的现值。`--role-only` 仅处理账号授权，保留现场副本策略。
+
+```bash
+python3 docker/rule-engine-elasticsearch/setup_es_user.py --port 9200 --prefix tianshu --role-only
+```
+
+`install-release.sh` 会打印本包解压目录，共享布局在 `deploy-prod/releases/update-XXXXXXXX/`，平铺布局在 `releases/update-XXXXXXXX/`。若安装根目录已有旧版账号脚本，安装器保留它并打印新版脚本的绝对路径。脚本核对原凭据，仅在角色与旧交付定义相符时升级，再次运行会复用同一角色。遇到自定义授权或角色限制时，ES 管理员应核对并手工补齐服务账号的权限；Elasticvue 人员继续使用各自的只读角色。
+
+外部集群由 ES 管理员在现场 HTTPS 管理入口为服务账号或 API Key 配置上述权限及四个索引模式。已有 API Key 还需核对密钥本身的有效授权。包内账号脚本使用本机回环 HTTP 端口。
 
 ## 3. 启用所有 server 副本
 
@@ -82,9 +94,9 @@ bash install-release.sh 本次引擎发布包.zip
 python3 docker/rule-engine-elasticsearch/log_replica_policy.py --url http://127.0.0.1:9200 --prefix tianshu
 ```
 
-外部集群可以使用 `--url https://实际集群地址 --username 运维账号`，私有 CA 使用 `--ca-file` 指定。自动模式会保留现有月索引的自定义副本设置。部署方可显式传入 `--replicas 1`（或自身 SLA 要求的副本数）统一更新该前缀四类月索引和后续月份；将单节点部署改成高可用集群时应执行此步骤。显式设置固定副本数后，重复配置服务账号会沿用该策略。运维账号需要查看节点设置、管理模板以及更新目标索引设置的权限。天枢日常日志账号沿用原有权限。
+外部集群可以使用 `--url https://实际集群地址 --username 运维账号`，私有 CA 使用 `--ca-file` 指定。自动模式会保留现有月索引的自定义副本设置。部署方可显式传入 `--replicas 1`（或自身 SLA 要求的副本数）统一更新该前缀四类月索引和后续月份；将单节点部署改成高可用集群时应执行此步骤。显式设置固定副本数后，重复配置服务账号会沿用该策略。运维账号需要查看节点设置、管理模板以及更新目标索引设置的权限。
 
-策略存储在 ES 组件模板 `<前缀>-log-replicas-v1` 中。server 重启重建月索引模板时会引用该组件；未配置组件时使用 ES 的原有默认值。现有的更高优先级自定义索引模板由部署方维护。升级后可分别核对实际月索引和未来月份的模板模拟结果（将月份、前缀替换成现场值）：
+策略存储在 ES 组件模板 `<前缀>-log-replicas-v1` 中。server 在核对月索引模板时保留该组件引用及现场副本设置，未配置组件时使用 ES 的原有默认值。更高优先级自定义模板由部署方维护，须使最终生效的映射兼容服务端定义。升级后可分别核对实际月索引和未来月份的模板模拟结果（将月份、前缀替换成现场值）。
 
 ```bash
 curl --fail -u elastic 'http://127.0.0.1:9200/_cat/shards/tianshu-*-v1-*?v'
@@ -104,7 +116,7 @@ docker compose --env-file config/.env.server -f docker/docker-compose.server.yml
 curl --fail -u elastic 'http://127.0.0.1:9200/_index_template/tianshu-*-v1?filter_path=index_templates.name'
 ```
 
-应出现 `execution-log`、`runtime-call`、`history-feature`、`rule-step` 四套模板。通过正式入口执行一笔规则，再打开控制台执行日志核对 trace。带数据的月索引会在投递时创建，可用应用账号检查文档数。
+应出现 `execution-log`、`runtime-call`、`history-feature`、`rule-step` 四套模板。在已鉴权的 `GET /api/rule/ops/execution-metrics` 响应中核对各 server 的 `logSearch.schemaReady=true`。若持续为 `false`，查看 `schemaStatus` 和 `lastError`；权限不足时先核对当前账号或 API Key，字段冲突时按返回的索引与字段检查实际映射。历史月份的缺失字段会自动补齐，类型冲突时保留索引、文档及 MySQL 待办，待修复后由后台重新核对。通过正式入口执行一笔规则，再打开控制台执行日志核对 trace。带数据的月索引会在投递时创建，可用应用账号检查文档数。
 
 ```bash
 curl --fail -u tianshu_logs 'http://127.0.0.1:9200/tianshu-execution-log-v1-*/_count?filter_path=count'

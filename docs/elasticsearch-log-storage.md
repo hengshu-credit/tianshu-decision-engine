@@ -20,6 +20,10 @@
 
 ## 历史计算
 
+已有 `history-feature` 月索引补齐索引字段后，服务端会在该月物理索引的映射中写入 `_meta.tianshu_history_requires_replay=true`。新增映射不会为旧文档生成这些字段的索引值。查询涉及已标记月份时，历史计数和地理筛选使用精确计算路径，仍可从 `_source` 读取原始快照，避免漏算旧文档。保留标记即可继续使用，日常升级无需例行重投。
+
+若要恢复该月的索引加速，先按下文的补投流程重新投递该月全部历史特征记录，并对照 MySQL 核实文档身份和修订齐全、计数及地理筛选结果一致。确认后，从该月物理索引读取完整映射 `_meta`，仅移除 `tianshu_history_requires_replay`，将其余元数据原样写回，再重启所有 server 重新核对。
+
 查询先用 MySQL 的逻辑视图、账户和项目权限、根规则集合、时间窗及当前 trace 排除条件确定候选身份。ES 只接受这些候选的当前修订。批内可见部分由 ES 计算，待投递部分取同一 MySQL 读快照。缺项、版本不匹配、超时和分片失败均转入精确读取路径。系统不以最大日志时间或最大自增 ID 推断可见性。
 
 - 普通计数和单字段关联计数可合并最多 32 个同条件时间窗口。单字段标量或列表关联采用带类型的 HMAC 等值键。数字与字符串保持区别。密钥轮换或字段令牌超出上限时回读完整快照。
@@ -33,7 +37,7 @@
 
 ## 部署和回切
 
-在 `.env.server` 中设置 `RULE_SEARCH_ENABLED=true`、`RULE_SEARCH_URL`、`RULE_SEARCH_INDEX_PREFIX`。生产集群可以使用 HTTPS 和限定前缀权限的 `RULE_SEARCH_API_KEY`，也支持 `RULE_SEARCH_USERNAME` 与 `RULE_SEARCH_PASSWORD`。服务账户需要模板管理、创建索引、写入和读取对应索引的权限。自签发 CA 应加入服务器 JVM 信任库。
+在 `.env.server` 中设置 `RULE_SEARCH_ENABLED=true`、`RULE_SEARCH_URL`、`RULE_SEARCH_INDEX_PREFIX`。生产集群可以使用 HTTPS 和限定前缀权限的 `RULE_SEARCH_API_KEY`，也支持 `RULE_SEARCH_USERNAME` 与 `RULE_SEARCH_PASSWORD`。服务账户需要集群权限 `manage_index_templates`，以及本前缀四类日志索引上的 `manage`、`index`、`read`。已有标准服务账号使用本次发布包账号工具的 `--role-only` 升级授权。自签发 CA 应加入服务器 JVM 信任库。[服务账号升级步骤](../docker/rule-engine-elasticsearch/README.md#已有服务账号升级)
 
 单节点部署使用安装目录内的 `docker/docker-compose.elasticsearch.yml`，宿主机的 `docker/rule-engine-elasticsearch/data/` 挂载到容器的 `/usr/share/elasticsearch/data`。首次创建目录并赋予镜像用户写权限，设置 `ELASTICSEARCH_BOOTSTRAP_PASSWORD`、核对已有 `ENGINE_NETWORK` 后启动。server 使用 `http://elasticsearch:9200`，宿主机端口绑定回环。旧命名卷切换前需先完成快照迁移和核验。[ES 部署、权限和旧卷迁移](../docker/rule-engine-elasticsearch/README.md)
 
@@ -48,7 +52,9 @@ docker compose --env-file config/.env.server -f docker/docker-compose.elasticsea
 
 Elasticvue 的未分配副本告警取自 ES 的真实分片状态。明确配置的单节点可在日志索引上使用弹性副本，高可用集群按部署方的冗余目标设置固定副本。已有环境升级时需要同时处理历史月索引和后续月份的索引模板，见[日志副本策略与升级命令](../docker/rule-engine-elasticsearch/README.md#4-验收和回切)。
 
-首次上线先升级所有写入节点并复核 schema，再统一启用检索。已有安装使用外层固定 Compose 时，需将新版 server 的 `RULE_SEARCH_*` 环境映射合并到现有定义并重建应用容器。普通安装脚本保留已有 Compose。ES 投递列和索引由 server 按包内 schema 自动升级。
+已有安装使用外层固定 Compose 时，需将新版 server 的 `RULE_SEARCH_*` 环境映射合并到现有定义并重建应用容器。server 根据 `schema.sql` 升级 MySQL 投递列和索引。ES 的目标映射随 server JAR 的 `elasticsearch/log-mappings.json` 交付。启用 ES 后，各 server 在后台通过 MySQL 命名锁串行核对四类模板、生效映射及已有月索引。托管模板的 `_meta.tianshu_log_schema_version` 记录映射版本。首次向新的月份投递时也会核对该月实际索引。服务端更新托管模板，补齐已有月索引中兼容的缺失字段，并保留现场副本策略和现有文档。已有月索引的字段类型冲突，或更高优先级的现场模板产生不兼容映射时，系统保留原索引，交由管理员通过快照、新索引迁移或修正模板处理。自动核对不会删除索引或重新索引历史文档。历史文档需要新字段值时，仍须按下文的显式补投步骤处理。
+
+逐个 server 查看已鉴权的 `GET /api/rule/ops/execution-metrics` 返回的 `logSearch` 对象。启用检索后，`schemaStatus` 可能为 `PENDING`（待检查）、`CHECKING`（检查中）、`WAITING_FOR_LOCK`（等待其他实例）、`RETRYING`（上次失败，等待重试）或 `READY`（本机已确认）。以 `schemaReady=true` 确认本节点已通过结构检查，并结合投递失败数和待办量验收实际投递。核对时若 ES 不可达、权限不足或映射冲突，`lastError` 提供脱敏错误。后台保留 MySQL 待办，等待结构检查通过再向 ES 写入。ES 读取失败时，查询沿用已有的 MySQL 回退路径。修复连接、授权或映射后，后台自动复核并继续投递。
 
 可选 `RULE_SEARCH_COMPACT_LOGS=true` 会在 ES 确认之后，将至少 4 KiB 的追踪正文无损压缩到 `rule_execution_log.es_trace_archive`，读取、重建和回放均支持数据库副本。两个字段的合并 SQL 为 `COALESCE(trace_info,CONVERT(UNCOMPRESS(es_trace_archive) USING utf8mb4))`。调用日志也会逐字节比较供应商原件与相应的留存副本。达到 4 KiB 且完全相同时，物理表仅保存一份，受控报文接口仍按原契约返回。直连表的旧报表需使用上述追踪表达式，并按 `es_body_aliases` 的请求位（1）、响应位（2）读取对应的 `raw_*_body`。切回当前版本的 MySQL 读取只需关闭 `RULE_SEARCH_ENABLED`。若回滚到不识别压缩列的旧二进制，需要先停写，将归档追踪解压回原字段，并按标志将共用的大报文复制回 `original_*_body` 后清零标志。
 

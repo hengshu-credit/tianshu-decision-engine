@@ -54,7 +54,7 @@ SFTP 覆盖文件用 `!override` 将宿主机端口替换为 28090。若旧版 C
 
 使用资料包里的 Elasticvue 镜像时先加载镜像。在线构建可将 `--no-build` 换成 `--build`。若 Elasticvue 已有独立 NPM 网络，在 `up` 前保留 `-f docker/docker-compose.elasticvue.npm-network.yml`。今后重建这四个服务时沿用对应参数。
 
-首次部署本机 ES，待集群就绪后创建引擎写入账号。已有部署沿用现有账号和前缀。
+首次部署本机 ES，待集群就绪后创建引擎写入账号。升级旧环境时沿用原账号、前缀及宿主端口，在本次发布包解压目录给下列命令加上 `--role-only` 以升级映射管理权限。[已有服务账号升级](../rule-engine-elasticsearch/README.md#已有服务账号升级)
 
 ~~~bash
 python3 docker/rule-engine-elasticsearch/setup_es_user.py --port 28091 --prefix tianshu

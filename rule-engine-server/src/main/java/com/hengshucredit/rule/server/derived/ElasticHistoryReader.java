@@ -140,7 +140,8 @@ public class ElasticHistoryReader {
             var batch = rows.subList(offset, Math.min(offset + 512, rows.size()));
             var settled = batch.stream().filter(Candidate::visible).toList();
             List<Candidate> delta = batch;
-            if (!settled.isEmpty() && aggregate(settled, windows, field, tokens, matched))
+            if (!settled.isEmpty() && settled.stream().allMatch(row -> es.canAggregateHistory(row.ref().time()))
+                    && aggregate(settled, windows, field, tokens, matched))
                 delta = batch.stream().filter(row -> !row.visible()).toList();
             var values =
                     field == null
@@ -199,7 +200,7 @@ public class ElasticHistoryReader {
             var pending = new ArrayList<Candidate>();
             for (var row : batch) {
                 addWindows(row, windows, total);
-                if (row.visible()) visible.put(row.ref().stamp(), row);
+                if (row.visible() && es.canAggregateHistory(row.ref().time())) visible.put(row.ref().stamp(), row);
                 else pending.add(row);
             }
             if (!visible.isEmpty()) {

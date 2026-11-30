@@ -10,8 +10,11 @@ import jakarta.annotation.PreDestroy;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.boot.context.event.ApplicationReadyEvent;
 import org.springframework.context.annotation.DependsOn;
+import org.springframework.context.event.EventListener;
 import org.springframework.jdbc.core.BeanPropertyRowMapper;
+import org.springframework.jdbc.core.ConnectionCallback;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
@@ -20,6 +23,8 @@ import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import java.nio.charset.StandardCharsets;
+import java.sql.Connection;
+import java.sql.SQLException;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -40,6 +45,7 @@ public class LogSearchDelivery {
     private static final BeanPropertyRowMapper<RuleRuntimeCallLog> CALL =
             BeanPropertyRowMapper.newInstance(RuleRuntimeCallLog.class);
     private static final int BULK_BYTES = 5 * 1024 * 1024;
+    private static final String SCHEMA_LOCK = "SHA2(CONCAT('tianshu.es.schema:', DATABASE()),256)";
 
     private enum Source {
         EXECUTIONS("rule_execution_log"),
@@ -91,9 +97,10 @@ public class LogSearchDelivery {
 
     private final LongAdder delivered = new LongAdder();
     private final LongAdder failures = new LongAdder();
-    private boolean templatesReady;
+    private enum SchemaStatus { PENDING, CHECKING, WAITING_FOR_LOCK, RETRYING, READY }
+    private volatile SchemaStatus schemaStatus = SchemaStatus.PENDING;
     private volatile String lastError;
-    private long nextTemplateAttempt;
+    private long nextSchemaAttempt;
 
     public LogSearchDelivery(
             JdbcTemplate jdbc,
@@ -107,18 +114,14 @@ public class LogSearchDelivery {
         this.documents = documents;
     }
 
+    @EventListener(ApplicationReadyEvent.class)
     @Scheduled(fixedDelayString = "${rule-engine.search.poll-ms:500}", initialDelay = 1000)
     public void schedule() {
         if (worker.isShutdown() || !busy.compareAndSet(false, true)) return;
         worker.execute(
                 () -> {
                     try {
-                        if (!templatesReady) {
-                            if (System.currentTimeMillis() < nextTemplateAttempt) return;
-                            nextTemplateAttempt = System.currentTimeMillis() + 10000;
-                            client.templates();
-                            templatesReady = true;
-                        }
+                        if (schemaStatus != SchemaStatus.READY && !ensureSchema()) return;
                         for (Source source : Source.values()) deliver(source);
                     } catch (RuntimeException failure) {
                         failed(failure);
@@ -126,6 +129,52 @@ public class LogSearchDelivery {
                         busy.set(false);
                     }
                 });
+    }
+
+    private boolean ensureSchema() {
+        if (System.currentTimeMillis() < nextSchemaAttempt) return false;
+        schemaStatus = SchemaStatus.CHECKING;
+        try {
+            // The same physical MySQL session must acquire and release the lock.
+            boolean verified = Boolean.TRUE.equals(jdbc.execute((ConnectionCallback<Boolean>) connection -> {
+                if (!schemaLock(connection, "SELECT GET_LOCK(" + SCHEMA_LOCK + ", 0)")) return false;
+                try {
+                    client.templates();
+                    return true;
+                } finally {
+                    try {
+                        if (!schemaLock(connection, "SELECT RELEASE_LOCK(" + SCHEMA_LOCK + ")"))
+                            throw new SQLException("ES 结构核对锁已丢失");
+                    } catch (SQLException failure) {
+                        // A pool must never return a session that may still own the named lock.
+                        try { connection.abort(Runnable::run); }
+                        catch (SQLException abort) { failure.addSuppressed(abort); }
+                        throw failure;
+                    }
+                }
+            }));
+            if (!verified) {
+                schemaStatus = SchemaStatus.WAITING_FOR_LOCK;
+                nextSchemaAttempt = System.currentTimeMillis() + 1000;
+                return false;
+            }
+            lastError = null;
+            schemaStatus = SchemaStatus.READY;
+            LOG.info("Elasticsearch 日志索引结构核对完成");
+            return true;
+        } catch (RuntimeException failure) {
+            schemaStatus = SchemaStatus.RETRYING;
+            nextSchemaAttempt = System.currentTimeMillis() + 10000;
+            throw failure;
+        }
+    }
+
+    private static boolean schemaLock(Connection connection, String sql) throws SQLException {
+        try (var statement = connection.prepareStatement(sql);
+                var result = statement.executeQuery()) {
+            if (!result.next() || result.getObject(1) == null) throw new SQLException("ES 结构核对锁不可用");
+            return result.getInt(1) == 1;
+        }
     }
 
     private void deliver(Source source) {
@@ -298,9 +347,14 @@ public class LogSearchDelivery {
 
     private void failed(RuntimeException error) {
         failures.increment();
+        if (error instanceof ElasticLogSchema.SchemaException && schemaStatus == SchemaStatus.READY) {
+            schemaStatus = SchemaStatus.RETRYING;
+            nextSchemaAttempt = System.currentTimeMillis() + 10000;
+        }
         // ES item errors can contain user values. Only expose a status or an exception category.
         String reason =
-                error.getMessage() != null && error.getMessage().matches("ES HTTP [0-9]{3}")
+                error instanceof ElasticLogSchema.SchemaException
+                        || error.getMessage() != null && error.getMessage().matches("ES HTTP [0-9]{3}")
                         ? error.getMessage()
                         : error.getClass().getSimpleName();
         if (!reason.equals(lastError)) LOG.warn("日志检索投递暂未确认，将重试 ({})", reason);
@@ -313,6 +367,9 @@ public class LogSearchDelivery {
         result.put("delivered", delivered.sum());
         result.put("failures", failures.sum());
         result.put("lastError", lastError);
+        SchemaStatus status = schemaStatus;
+        result.put("schemaStatus", status.name());
+        result.put("schemaReady", status == SchemaStatus.READY);
         for (Source source : Source.values())
             result.put(
                     source.table + "_pending",

@@ -130,6 +130,9 @@ def install_app_definitions(release, target, verified, sdk=False):
         if not destination.exists():
             destination.parent.mkdir(parents=True, exist_ok=True)
             replace_file(release / name, destination)
+    es_tool = Path('docker/rule-engine-elasticsearch/setup_es_user.py')
+    if digest(target / es_tool) != digest(release / es_tool):
+        print('现场 ES 账号脚本已保留。升级标准日志角色请使用本包脚本：' + str(release / es_tool), flush=True)
 
 
 def compose_plan(command, target, files, project=None, containers=(), sdk=False, selected=None, env_root=None):

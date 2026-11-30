@@ -67,6 +67,12 @@ public class ElasticHistoryReaderTest {
             assertFalse(es.query.contains("device"));
             assertTrue(es.query.contains("1@"));
             assertFalse(es.query.contains("4@"));
+            // A repaired mapping may still have missing inverted terms for existing documents.
+            es.indexedHistory = false;
+            es.query = null;
+            assertEquals(expected, reader.count(SQL, List.of(1), List.of(AT), "VARIABLE:1", "device").get(AT));
+            assertNull(es.query);
+            es.indexedHistory = true;
             es.coverage =
                     1; // one settled revision is gone, the other still exists: never add a partial
                        // aggregate
@@ -94,6 +100,7 @@ public class ElasticHistoryReaderTest {
     }
 
     static class FakeEs extends ElasticLogClient {
+        boolean indexedHistory = true;
         int coverage = 2;
         String query;
         List<Ref> asked = List.of();
@@ -102,6 +109,11 @@ public class ElasticHistoryReaderTest {
         FakeEs(LogSearchDocuments codec) {
             super(new ObjectMapper(), URI.create("http://127.0.0.1:9200"), "test", "", "", "");
             this.codec = codec;
+        }
+
+        @Override
+        public boolean canAggregateHistory(LocalDateTime month) {
+            return indexedHistory;
         }
 
         @Override

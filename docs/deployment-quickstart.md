@@ -313,7 +313,9 @@ bash install-release.sh tianshu-deployment-20261129T015531344Z.zip
 
 原来用根目录 `.env.server` 的部署继续读取这份配置。带 `.deployment-layout.json` 的共享部署读取 `config/.env.server`，full 同时使用同目录的 `.env.client`。安装器会识别布局。已有 `deploy-prod/` 旧目录但缺少布局记录时，先按包内 `README-DEPLOY.md` 核对原运行目录及挂载。
 
-安装器识别现有 Compose 和副本数，备份应用，替换 server、Web 以及已部署的 SDK，重建并等待健康检查。维护窗口内有短暂停服。数据库结构由 server 在命名锁内自动比对、升级、复核。已有机构凭据升级后默认仅全局，可在项目管理中逐条扩大范围。若现场 Compose 早于 ES 或 SFTP 功能，更新前先将本包相同拓扑中缺少的服务环境变量映射合入原定义。旧版首次接入新 ES 副本策略时，在维护窗口执行一次 `python3 docker/rule-engine-elasticsearch/log_replica_policy.py --url http://127.0.0.1:9200 --prefix tianshu`，前缀和地址取现场值。[索引副本和旧卷迁移](../docker/rule-engine-elasticsearch/README.md)
+安装器识别现有 Compose 和副本数，备份应用，替换 server、Web 以及已部署的 SDK，重建并等待健康检查。维护窗口内有短暂停服。数据库结构由 server 在命名锁内自动比对、升级、复核。已有机构凭据升级后默认仅全局，可在项目管理中逐条扩大范围。若现场 Compose 早于 ES 或 SFTP 功能，更新前先将本包相同拓扑中缺少的服务环境变量映射合入原定义。
+
+已启用 ES 的旧部署，在本次发布包解压目录执行一次 `python3 docker/rule-engine-elasticsearch/setup_es_user.py --port 9200 --prefix tianshu --role-only`，端口及前缀取现场值。该命令只升级标准服务账号授权。各 server 自动核对模板和现有月索引，等 `logSearch.schemaReady=true` 后恢复 ES 投递。外部集群、自定义角色与 API Key 由 ES 管理员补齐权限。需要调整单节点或高可用副本数时再单独运行 `log_replica_policy.py`。[服务账号、索引副本与旧卷迁移](../docker/rule-engine-elasticsearch/README.md)
 
 **方式 A** 将引擎 ZIP 和校验文件放入 `/opt/tianshu`，在该目录执行。示例使用第 3 节的 systemd 服务和 `current` 链接。更新前记录 `readlink -f current` 的结果，保留原版本目录。
 

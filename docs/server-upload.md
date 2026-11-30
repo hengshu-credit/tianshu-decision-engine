@@ -42,6 +42,8 @@ Compose 自动兼容现代 `docker compose` 与 `docker-compose`，优先前者�
 
 ## Elasticsearch
 
+已启用 ES 的安装首次升级到支持自动核对索引映射的版本时，在本次发布包解压目录使用账号工具的 `--role-only` 升级原标准日志角色。外部集群或 API Key 按相同索引范围补齐授权。启用检索的各 server 应在 `/api/rule/ops/execution-metrics` 返回 `logSearch.schemaReady=true`。[服务账号升级步骤](../docker/rule-engine-elasticsearch/README.md#已有服务账号升级)
+
 已运行天枢的安装先核对 ES 挂载。新装 ES 时，在外层 `docker/rule-engine-elasticsearch/` 准备 `data/` 和 `logs/`，再启动 `docker/docker-compose.elasticsearch.yml`。此前使用命名卷时，先从旧集群制作快照，并在新目录恢复和核对原索引，再启用引擎写入。[ES 部署与迁移步骤](../docker/rule-engine-elasticsearch/README.md)
 
 ## 默认文件服务

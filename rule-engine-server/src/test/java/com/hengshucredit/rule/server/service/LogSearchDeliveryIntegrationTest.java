@@ -68,7 +68,22 @@ public class LogSearchDeliveryIntegrationTest {
             try {
                 ReflectionTestUtils.setField(a, "compactLogs", true);
                 ReflectionTestUtils.setField(b, "compactLogs", true);
+                try (var owner = db.source.getConnection();
+                        var take = owner.createStatement();
+                        var locked = take.executeQuery("SELECT GET_LOCK(SHA2(CONCAT('tianshu.es.schema:',DATABASE()),256),0)")) {
+                    assertTrue(locked.next());
+                    assertEquals(1, locked.getInt(1));
+                    a.schedule();
+                    long deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(5);
+                    while (!"WAITING_FOR_LOCK".equals(a.metrics().get("schemaStatus")) && System.nanoTime() < deadline)
+                        Thread.sleep(20);
+                    assertEquals("WAITING_FOR_LOCK", a.metrics().get("schemaStatus"));
+                    assertEquals(false, a.metrics().get("schemaReady"));
+                    assertEquals(Integer.valueOf(0), db.jdbc.queryForObject(
+                            "SELECT SUM(es_attempts) FROM rule_runtime_call_log", Integer.class));
+                }
                 drain(db, a, b);
+                assertTrue(Boolean.TRUE.equals(a.metrics().get("schemaReady")) || Boolean.TRUE.equals(b.metrics().get("schemaReady")));
                 assertTrue(
                         db.jdbc.queryForObject(
                                 "SELECT es_body_aliases=2 AND original_response_body IS NULL AND"

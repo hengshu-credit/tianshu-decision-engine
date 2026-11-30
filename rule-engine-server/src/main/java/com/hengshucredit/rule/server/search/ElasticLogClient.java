@@ -22,6 +22,8 @@ import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.LongAdder;
 
 /** Versioned monthly indices. Retrying an event always addresses the same concrete document. */
@@ -42,6 +44,10 @@ public class ElasticLogClient {
     private final LongAdder fallback = new LongAdder();
     private final LongAdder reads = new LongAdder();
     private volatile long retryReadAfter;
+    private final ElasticLogSchema schema;
+    private final Set<String> verifiedIndices = ConcurrentHashMap.newKeySet();
+    private volatile Set<String> replayIndices = ConcurrentHashMap.newKeySet();
+    private volatile boolean schemaVerified;
 
     public ElasticLogClient(
             ObjectMapper json,
@@ -60,6 +66,7 @@ public class ElasticLogClient {
         this.json = json;
         this.endpoint = URI.create(endpoint.toString().replaceAll("/+$", "") + "/");
         this.prefix = prefix;
+        this.schema = new ElasticLogSchema(this, prefix, json);
         this.authorization =
                 !apiKey.isBlank()
                         ? "ApiKey " + apiKey
@@ -95,6 +102,8 @@ public class ElasticLogClient {
     }
 
     String index(String kind, LocalDateTime time) {
+        if (!ElasticLogSchema.KINDS.contains(kind) || time.getYear() < 1 || time.getYear() > 9999)
+            throw new IllegalArgumentException("ES 日志类别或月份无效");
         return prefix + "-" + kind + "-v1-" + MONTH.format(time);
     }
 
@@ -102,110 +111,28 @@ public class ElasticLogClient {
         return prefix + "-" + HISTORY + "-v1-*";
     }
 
-    void templates() {
-        Map<String, Object> properties = new LinkedHashMap<>();
-        for (String field :
-                List.of(
-                        "stamp",
-                        "trace_id",
-                        "root_trace_id",
-                        "rule_trace_id",
-                        "call_id",
-                        "project_code",
-                        "rule_code",
-                        "source",
-                        "module_type",
-                        "action_type",
-                        "target_code",
-                        "model_type",
-                        "auth_type",
-                        "auth_code",
-                        "token_code",
-                        "artifact_digest",
-                        "stats_status",
-                        "field_keys",
-                        "match_keys",
-                        "complete_keys",
-                        "match_key_id"))
-            properties.put(field, Map.of("type", "keyword", "ignore_above", 1024));
-        for (String field :
-                List.of(
-                        "id",
-                        "project_id",
-                        "root_rule_id",
-                        "actor_user_id",
-                        "revision_id",
-                        "rule_version",
-                        "attempt_no",
-                        "success",
-                        "cost_ms",
-                        "target_ref_id",
-                        "datasource_id",
-                        "request_success",
-                        "provider_request",
-                        "found",
-                        "started_micros")) properties.put(field, Map.of("type", "long"));
-        for (String field : List.of("created_at", "started_at"))
-            properties.put(
-                    field, Map.of("type", "date", "format", "strict_date_optional_time_nanos"));
-        properties.put("eligible", Map.of("type", "boolean"));
-        properties.put("body", Map.of("type", "keyword", "index", false, "doc_values", false));
-        properties.put(
-                "frames",
-                Map.of(
-                        "type",
-                        "nested",
-                        "dynamic",
-                        false,
-                        "properties",
-                        Map.of(
-                                "key",
-                                Map.of("type", "keyword"),
-                                "hit",
-                                Map.of("type", "long"),
-                                "failed",
-                                Map.of("type", "long"),
-                                "cost",
-                                Map.of("type", "long"),
-                                "ruleId",
-                                Map.of("type", "long"),
-                                "items",
-                                Map.of("type", "object", "enabled", false))));
-        properties.put(
-                "numeric_fields",
-                Map.of(
-                        "type",
-                        "nested",
-                        "properties",
-                        Map.of(
-                                "field",
-                                Map.of("type", "keyword"),
-                                "value",
-                                Map.of("type", "double"))));
-        // The deployment owns replica policy; refreshing mappings must preserve that policy.
-        var replicaPolicy = List.of(prefix + "-log-replicas-v1");
-        for (String kind : List.of(EXECUTION, CALL, HISTORY, STEPS)) {
-            String name = prefix + "-" + kind + "-v1";
-            request(
-                    "PUT",
-                    "_index_template/" + name,
-                    encode(
-                            Map.of(
-                                    "index_patterns",
-                                    List.of(name + "-*"),
-                                    "composed_of",
-                                    replicaPolicy,
-                                    "ignore_missing_component_templates",
-                                    replicaPolicy,
-                                    "template",
-                                    Map.of(
-                                            "mappings",
-                                            Map.of(
-                                                    "dynamic",
-                                                    "strict",
-                                                    "properties",
-                                                    properties)))),
-                    false);
+    synchronized void templates() {
+        schemaVerified = false;
+        verifiedIndices.clear();
+        Set<String> replay = ConcurrentHashMap.newKeySet();
+        schema.reconcile(verifiedIndices, replay);
+        replayIndices = replay;
+        schemaVerified = true;
+    }
+
+    private synchronized void verifyWriteTargets(List<Document> docs) {
+        if (!schemaVerified) throw new ElasticLogSchema.SchemaException("ES 日志映射尚未就绪");
+        try {
+            for (Document doc : docs) {
+                String name = index(doc.kind(), doc.ref().time());
+                if (!verifiedIndices.contains(name)) {
+                    if (schema.verifyWriteTarget(name)) replayIndices.add(name);
+                    verifiedIndices.add(name);
+                }
+            }
+        } catch (ElasticLogSchema.SchemaException e) {
+            schemaVerified = false;
+            throw e;
         }
     }
 
@@ -237,6 +164,7 @@ public class ElasticLogClient {
     }
 
     List<Boolean> bulk(String body, List<Document> docs) {
+        verifyWriteTargets(docs);
         JsonNode items = request("POST", "_bulk?refresh=wait_for", body, true).path("items");
         if (!items.isArray() || items.size() != docs.size())
             throw new IllegalStateException("ES 批次确认数量不符");
@@ -309,8 +237,14 @@ public class ElasticLogClient {
         }
     }
 
+    /** Mapping changes do not rebuild inverted terms on documents already in the month. */
+    public boolean canAggregateHistory(LocalDateTime createdAt) {
+        String name = index(HISTORY, createdAt);
+        return schemaVerified && verifiedIndices.contains(name) && !replayIndices.contains(name);
+    }
+
     public JsonNode historySearch(Map<String, Object> query) {
-        if (coolingDown()) return null;
+        if (!schemaVerified || coolingDown()) return null;
         try {
             JsonNode result =
                     request(
@@ -342,7 +276,61 @@ public class ElasticLogClient {
         return Map.of("esReads", reads.sum(), "mysqlFallbacks", fallback.sum());
     }
 
-    private JsonNode request(String method, String path, String body, boolean ndjson) {
+    enum ResourceError {
+        OTHER,
+        ABSENT,
+        ALREADY_EXISTS
+    }
+
+    static final class HttpFailure extends IllegalStateException {
+        final int status;
+        final ResourceError resourceError;
+
+        HttpFailure(int status, ResourceError resourceError) {
+            super("ES HTTP " + status);
+            this.status = status;
+            this.resourceError = resourceError;
+        }
+    }
+
+    private HttpFailure httpFailure(int status, String path, java.io.InputStream stream) {
+        // Only typed, resource-specific ES errors establish absence or concurrent creation.
+        // Response text and proxy errors can contain credentials or business data.
+        ResourceError resourceError = ResourceError.OTHER;
+        if (status == 404 || status == 400 || status == 409) {
+            try {
+                String resource = path.split("[?]", 2)[0];
+                String name = resource.substring(resource.lastIndexOf('/') + 1);
+                JsonNode error = json.readTree(stream.readNBytes(16 * 1024)).path("error");
+                String type = error.path("type").asText();
+                String reason = error.path("reason").asText();
+                if (status == 404
+                        && (resource.startsWith("_index_template/")
+                                        && type.equals("resource_not_found_exception")
+                                        && reason.equals(
+                                                "index template matching [" + name + "] not found")
+                                || resource.startsWith("_resolve/index/")
+                                        && type.equals("index_not_found_exception")
+                                        && name.equals(error.path("index").asText()))) {
+                    resourceError = ResourceError.ABSENT;
+                } else if ((status == 400 || status == 409)
+                        && (resource.startsWith("_index_template/")
+                                        && type.equals("illegal_argument_exception")
+                                        && reason.equals(
+                                                "index template [" + name + "] already exists")
+                                || !resource.contains("/")
+                                        && type.equals("resource_already_exists_exception")
+                                        && name.equals(error.path("index").asText()))) {
+                    resourceError = ResourceError.ALREADY_EXISTS;
+                }
+            } catch (IOException | RuntimeException ignored) {
+                // A malformed response still reports the original HTTP status.
+            }
+        }
+        return new HttpFailure(status, resourceError);
+    }
+
+    JsonNode request(String method, String path, String body, boolean ndjson) {
         var builder =
                 HttpRequest.newBuilder(endpoint.resolve(path))
                         .timeout(Duration.ofSeconds(ndjson ? 15 : 4))
@@ -358,7 +346,7 @@ public class ElasticLogClient {
                             HttpResponse.BodyHandlers.ofInputStream());
             try (var stream = response.body()) {
                 if (response.statusCode() / 100 != 2)
-                    throw new IllegalStateException("ES HTTP " + response.statusCode());
+                    throw httpFailure(response.statusCode(), path, stream);
                 JsonNode result = json.readTree(stream);
                 if (result == null || !result.isObject())
                     throw new IllegalStateException("ES 响应格式无效");

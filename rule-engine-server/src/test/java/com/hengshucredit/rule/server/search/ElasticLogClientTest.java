@@ -8,6 +8,7 @@ import com.sun.net.httpserver.HttpServer;
 import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
+import org.springframework.test.util.ReflectionTestUtils;
 
 import java.net.InetSocketAddress;
 import java.net.URI;
@@ -15,12 +16,16 @@ import java.nio.charset.StandardCharsets;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.CopyOnWriteArrayList;
 
 public class ElasticLogClientTest {
     private HttpServer server;
     private ElasticLogClient es;
     private final ObjectMapper json = new ObjectMapper();
     private volatile String reply, request, path;
+    private volatile int status = 200;
+    private final List<String> methods = new CopyOnWriteArrayList<>();
     private final ElasticLogClient.Ref ref =
             new ElasticLogClient.Ref(9, LocalDateTime.parse("2026-01-31T23:59:59"), 2);
 
@@ -32,12 +37,13 @@ public class ElasticLogClientTest {
                 exc -> {
                     try (exc) {
                         path = exc.getRequestURI().toString();
+                        methods.add(exc.getRequestMethod());
                         request =
                                 new String(
                                         exc.getRequestBody().readAllBytes(),
                                         StandardCharsets.UTF_8);
                         byte[] bytes = reply.getBytes(StandardCharsets.UTF_8);
-                        exc.sendResponseHeaders(200, bytes.length);
+                        exc.sendResponseHeaders(status, bytes.length);
                         exc.getResponseBody().write(bytes);
                     }
                 });
@@ -66,6 +72,15 @@ public class ElasticLogClientTest {
         var b =
                 new ElasticLogClient.Document(
                         ElasticLogClient.HISTORY, ref, Map.of("stamp", ref.stamp()));
+        assertThrows(
+                IllegalStateException.class,
+                () -> es.bulk(es.bulkLine(a) + es.bulkLine(b), List.of(a, b)));
+        assertTrue(methods.isEmpty());
+        ReflectionTestUtils.setField(es, "schemaVerified", true);
+        ReflectionTestUtils.setField(
+                es,
+                "verifiedIndices",
+                Set.of(es.index(a.kind(), ref.time()), es.index(b.kind(), ref.time())));
         var ok =
                 Map.of(
                         "_index",
@@ -122,9 +137,36 @@ public class ElasticLogClientTest {
                                 ElasticLogClient.HISTORY,
                                 List.of(new ElasticLogClient.Ref(ref.id(), ref.time(), 3)))
                         .isEmpty());
+        reply = "{\"timed_out\":false,\"_shards\":{\"failed\":0}}";
+        int before = methods.size();
+        assertNull(es.historySearch(Map.of("size", 0)));
+        assertEquals(before, methods.size());
+        ReflectionTestUtils.setField(es, "schemaVerified", true);
+        assertEquals(json.readTree(reply), es.historySearch(Map.of("size", 0)));
         reply = "{\"timed_out\":false,\"_shards\":{\"failed\":1}}";
         assertNull(es.historySearch(Map.of("size", 0)));
         reply = "{\"timed_out\":true,\"_shards\":{\"failed\":0}}";
         assertNull(es.historySearch(Map.of("size", 0)));
+    }
+
+    @Test
+    public void unexpectedNotFoundResponseCannotBeUsedToCreateTemplates() {
+        status = 404;
+        reply =
+                "{\"status\":404,\"error\":{\"type\":\"proxy_error\",\"reason\":\"upstream unavailable\"}}";
+        assertThrows(IllegalStateException.class, es::templates);
+        assertEquals(List.of("GET"), methods);
+    }
+
+    @Test
+    public void templateWithSameNameButAnotherIndexPatternIsNeverTakenOver() {
+        reply =
+                """
+                {"index_templates":[{"name":"qa-execution-log-v1",
+                  "index_template":{"index_patterns":["another-application-*"]}}]}
+                """;
+        var failure = assertThrows(IllegalStateException.class, es::templates);
+        assertTrue(failure.toString(), failure.toString().contains("index_patterns"));
+        assertEquals(List.of("GET"), methods);
     }
 }
