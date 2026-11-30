@@ -118,6 +118,22 @@ describe('ExperimentDetail', () => {
     expect(ctx.ruleCatalogState).toBe('ready')
   })
 
+  test('全局实验优先查询已启用规则，仅在已有绑定缺失时读取同范围的历史候选', async () => {
+    const active = { id: 8, ruleCode: 'GLOBAL_ACTIVE', projectId: 0, scope: 'GLOBAL', status: 1,
+      modelType: 'SCRIPT', publishedVersion: 1 }
+    const retired = { ...active, id: 9, ruleCode: 'GLOBAL_RETIRED', status: 0 }
+    listProjectDefinitions.mockResolvedValueOnce({ data: [active] })
+      .mockResolvedValueOnce({ data: [active, retired, { ...retired, id: 10 }] })
+    const ctx = createContext()
+    ctx.form.scope = 'GLOBAL'
+    ctx.form.groups = [{ ruleId: 9 }]
+    await ctx.loadRules(null)
+    expect(listProjectDefinitions.mock.calls.map(([id, filters]) => [id, filters.scope, filters.status]))
+      .toEqual([[0, 'GLOBAL', 1], [0, 'GLOBAL', undefined]])
+    expect(ctx.rulesForProject.map(rule => [rule.id, rule.disabled])).toEqual([[8, false], [9, true]])
+    expect(ctx.form.groups[0].ruleCode).toBe('GLOBAL_RETIRED')
+  })
+
   test('全局实验的候选仅包含已发布的全局规则，并保留 ID 关联和字段元数据', async () => {
     const global = { id: 8, ruleCode: 'GLOBAL_RULE', projectId: 0, scope: 'GLOBAL', status: 1,
       publishedVersion: 2, modelType: 'SCRIPT', inputFieldsJson: [{ scriptName: 'age' }] }

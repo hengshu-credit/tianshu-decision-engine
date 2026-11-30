@@ -1196,12 +1196,18 @@ export default {
       this.ruleCatalogState = 'loading'
       const boundIds = new Set(this.form.groups.filter(group => group.ruleId != null).map(group => String(group.ruleId)))
       // 新迁移的实验可以绑定同次导入的规则草稿，目录必须能按目标 ID 回显它。
-      const filters = boundIds.size ? {} : { status: 1 }
-      if (global) filters.scope = 'GLOBAL'
+      const filters = global ? { scope: 'GLOBAL', status: 1 } : boundIds.size ? {} : { status: 1 }
+      const loadCatalog = async params => {
+        const res = await loadPagedCatalog(page => listProjectDefinitions(global ? 0 : projectId, page), params)
+        return Array.isArray(res.data) ? res.data : res.data.records
+      }
       try {
-        const res = await loadPagedCatalog(params => listProjectDefinitions(global ? 0 : projectId, params), filters)
+        let rows = await loadCatalog(filters)
         if (requestId !== this.rulesRequestId) return
-        const rows = Array.isArray(res.data) ? res.data : res.data.records
+        if (global && [...boundIds].some(id => !rows.some(rule => String(rule.id) === id))) {
+          rows = await loadCatalog({ scope: 'GLOBAL' })
+          if (requestId !== this.rulesRequestId) return
+        }
         const scoped = global ? rows.filter(rule => rule.scope === 'GLOBAL' && !normalizeProjectId(rule.projectId)) : rows
         this.rulesForProject = normalizeRuleOptions(scoped).map(rule => ({
           ...rule,

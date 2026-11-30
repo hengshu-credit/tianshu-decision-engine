@@ -279,13 +279,15 @@ export default {
     pointer-events: none;
   }
 
-  &:hover {
-    color: var(--tianshu-text-primary);
-    background: var(--tianshu-bg-hover);
+  &:hover,
+  &:has(:focus-visible) {
+    color: var(--tianshu-primary-text);
+    background-color: var(--tianshu-primary-soft-hover-bg);
   }
 
   &.is-active {
-    color: var(--tianshu-text-primary);
+    color: var(--tianshu-primary-text);
+    background-color: var(--tianshu-primary-soft-active-bg);
     font-weight: 600;
 
     &::after {
@@ -352,8 +354,8 @@ export default {
   padding: 0;
   align-items: center;
   justify-content: center;
-  color: var(--tianshu-text-secondary);
-  background: var(--tianshu-bg-hover);
+  color: inherit;
+  background-color: inherit;
   border: 0;
   border-radius: 4px;
   cursor: pointer;
@@ -363,8 +365,8 @@ export default {
     opacity 160ms ease;
   &:hover,
   &:focus-visible {
-    color: var(--tianshu-text-primary, #334155);
-    background: var(--tianshu-bg-hover, #e9eef5);
+    color: var(--tianshu-brand-foreground);
+    background: var(--tianshu-brand-background);
     outline: none;
     opacity: 1;
   }
