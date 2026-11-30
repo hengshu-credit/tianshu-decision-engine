@@ -132,4 +132,97 @@ public class TransferProjectSetTest {
         assertEquals(new TransferProjectSetService.LineageResource(rule.key(), "Mixed_Case", "RULE", "9007199254740993",
                 List.of(new TransferProjectSetService.LineageReference(project.key(), "/projectId"))), graph.resources().get(1));
     }
+
+    @Test public void mixedSetBindsBySelectedIdsAndRetriesWithoutReplayingMemberWrites() throws Exception {
+        var header = new ArrayList<Map<String,Object>>();
+        var members = new ArrayList<byte[]>();
+        for (String code : List.of("FIRST", "SECOND")) {
+            var project = new TransferBundle.Resource("PROJECT:3", Map.of("projectCode", code), List.of(), List.of());
+            var rule = new TransferBundle.Resource("RULE:4", Map.of("projectId",3,"ruleCode","policy"), List.of(), List.of());
+            byte[] archive = new TransferBundleCodec().encode(new TransferBundle(List.of(project.key()), List.of(project, rule), List.of()));
+            header.add(Map.of("code",code,"sha256",Sha256Digests.bytes(archive)));
+            members.add(archive);
+        }
+        var bytes = new ByteArrayOutputStream();
+        try (var zip = new ZipOutputStream(bytes)) {
+            add(zip, "project-set.json", CanonicalJson.writeBytes(Map.of("format","TIANSHU_PROJECT_SET_V1","projects",header)));
+            add(zip, "projects/1.zip", members.get(0)); add(zip, "projects/2.zip", members.get(1));
+        }
+        var file = new MockMultipartFile("file",bytes.toByteArray());
+        var targets = Map.of("FIRST", 9007199254740993L);
+        var scopes = new ArrayList<TransferImportOptions>();
+        var occupied = new java.util.concurrent.atomic.AtomicReference<>("RULE:5");
+        var transfer = new OfflineResourceTransferService() {
+            @Override Map<String,Object> preview(TransferBundleCodec.Decoded decoded, TransferImportOptions options,
+                                                 TransferProgress progress, boolean preserveSourceScope) {
+                var conflicts = options.updatingSetProject() ? List.of(new TransferConflict("RULE:4","RULE","policy",
+                        "PROJECT_UPDATE_SELECTED",occupied.get(),"OVERWRITE","更新本项目规则")) : List.of();
+                return Map.of("resources",List.of(Map.of("resourceType","PROJECT","resourceCode",options.projectCode(),"key","PROJECT:3")),
+                        "conflicts", conflicts, "associations",List.of(), "missingFunctionLibraries", List.of(), "versionAssociations",List.of());
+            }
+        };
+        var importer = new OfflineResourceImportService() {
+            @Override Map<String,Object> apply(TransferBundleCodec.Decoded decoded, TransferImportOptions options, String actor,
+                    TransferInstallationBindings.Profile profile, boolean preserveSourceScope, boolean verify, TransferProgress progress) {
+                assertTrue(preserveSourceScope);
+                scopes.add(options);
+                return new HashMap<>(Map.of("targetProjectId",options.updatingSetProject() ? options.targetProjectId() : 8L,
+                        "resources",List.of()));
+            }
+        };
+        var journal = new HashMap<String, Map<String,Object>>();
+        var logs = new OfflineTransferLogService() {
+            @Override public void recordDecodedImport(TransferBundleCodec.Decoded decoded, String digest, Map<String,Object> result,
+                                                      String actor, String error) {
+                journal.put(digest, Map.copyOf(result));
+            }
+        };
+        var loads = new ArrayList<String>();
+        var installation = new TransferInstallationBindings("", null) {
+            @Override Profile load(String digest) { loads.add(digest); return Profile.EMPTY; }
+        };
+        var service = new TransferProjectSetService(transfer, importer, logs, installation) {
+            @Override void requireTarget(long id, boolean lock) {
+                if (id == 99) throw new com.hengshucredit.rule.server.security.ConsoleAccessDeniedException("无权访问该项目");
+            }
+            @Override Prior previousSteps(String digest, String memberDigest, Long target, boolean lock) {
+                var result = journal.get(memberDigest);
+                return result != null && digest.equals(result.get("projectSetDigest"))
+                        ? new Prior((String)result.get("projectSetConfirmation"),List.of(),List.of(),
+                                ((List<?>)result.get("resourceUpdates")).stream().map(String::valueOf).toList()) : null;
+            }
+        };
+        var first = service.preview(file, false, targets);
+        assertTrue(first.ready());
+        assertEquals(List.of("RULE · policy → RULE:5"), first.projects().get(0).resourceUpdates());
+        assertEquals(List.of(), first.projects().get(1).resourceUpdates());
+        assertEquals(List.of(header.get(1).get("sha256")), loads);
+        assertNotEquals(service.preview(file).digest(), first.digest());
+        assertThrows(IllegalArgumentException.class, () -> service.apply(file,first.digest(),"alice",false,Map.of("FIRST",22L)));
+        assertThrows(IllegalArgumentException.class, () -> service.apply(file,first.digest(),"alice",true,targets));
+        assertThrows(IllegalArgumentException.class, () -> service.preview(file,false,Map.of("UNKNOWN",22L)));
+        assertThrows(IllegalArgumentException.class, () -> service.preview(file,false,Map.of("FIRST",22L,"SECOND",22L)));
+        assertThrows(com.hengshucredit.rule.server.security.ConsoleAccessDeniedException.class,
+                () -> service.preview(file,false,Map.of("FIRST",99L)));
+        assertTrue(scopes.isEmpty());
+        occupied.set("RULE:7");
+        assertNotEquals(first.digest(), service.preview(file,false,targets).digest());
+        assertThrows(IllegalArgumentException.class, () -> service.apply(file,first.digest(),"alice",false,targets));
+        assertTrue(scopes.isEmpty());
+        occupied.set("RULE:5");
+        service.apply(file,first.digest(),"alice",false,targets);
+        assertEquals(2,scopes.size());
+        assertFalse(scopes.get(0).createProject());
+        assertEquals(targets.get("FIRST"),scopes.get(0).targetProjectId());
+        assertEquals(Map.of("3", targets.get("FIRST")),scopes.get(0).projectBindings());
+        assertTrue(scopes.get(1).createProject());
+        assertNull(scopes.get(1).targetProjectId());
+        occupied.set("RULE:7");
+        var restored = service.preview(file,false,targets);
+        assertTrue(restored.applied());
+        assertEquals(first.digest(), restored.digest());
+        assertEquals(first.projects().get(0).resourceUpdates(), restored.projects().get(0).resourceUpdates());
+        assertTrue(service.apply(file,first.digest(),"alice",false,targets).applied());
+        assertEquals(2,scopes.size());
+    }
 }

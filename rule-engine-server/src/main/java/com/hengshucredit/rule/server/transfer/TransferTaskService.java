@@ -72,6 +72,7 @@ public class TransferTaskService {
         if (operation == Operation.EXPORT && request.selection() == null) throw new IllegalArgumentException("请选择导出资源");
         if ((operation == Operation.PREVIEW || operation.singleImport()) && request.options() == null)
             throw new IllegalArgumentException("缺少迁移选项");
+        if (operation == Operation.PREVIEW || operation.singleImport()) request.options().requireSinglePackageOptions();
         if (operation == Operation.IMPORT_AND_VERIFY && !Boolean.TRUE.equals(request.options().publishRules()))
             throw new IllegalArgumentException("请确认回归并发布导入的规则");
         if (operation == Operation.SET_IMPORT && (request.digest() == null || !request.digest().matches("[0-9a-f]{64}")))
@@ -165,7 +166,8 @@ public class TransferTaskService {
             try {
                 return projectSets.process(Files.newInputStream(archive), size,
                         request.operation() == Operation.SET_IMPORT ? request.digest() : null, actor,
-                        request.options() != null && request.options().updateFunctions(), progress);
+                        request.options() != null && request.options().updateFunctions(),
+                        request.options() == null ? Map.of() : request.options().setTargets(), progress);
             } catch (IOException error) { throw new UncheckedIOException("无法读取项目合集", error); }
         }
         var options = request.options();

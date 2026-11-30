@@ -256,8 +256,8 @@ public class GovernanceApprovalService {
     /** 创建待发布实验工作区，允许同一迁移事务中新建的规则草稿作为暂未发布的上游。 */
     @Transactional
     public GovernanceApprovalRequest createImportedExperimentWorkspace(GovernanceDraftRequest draft, String actor, Set<Long> ruleDrafts) {
-        if (!"EXPERIMENT".equals(draft.getResourceType()) || !"CREATE".equals(draft.getAction()) || draft.getResourceId() != null)
-            throw new IllegalArgumentException("仅支持新建实验工作区");
+        if (!"EXPERIMENT".equals(draft.getResourceType()) || !(draft.getResourceId() == null ? "CREATE" : "UPDATE").equals(draft.getAction()))
+            throw new IllegalArgumentException("实验迁移的草稿目标与操作不符");
         return createDraft(draft, actor, true, Set.copyOf(ruleDrafts));
     }
 
@@ -352,6 +352,8 @@ public class GovernanceApprovalService {
                                 active.getSecretDigest()));
             }
         }
+        if (active != null && importing && !isTerminalRequest(active))
+            throw new GovernanceStateException("IMPORT_DRAFT_EXISTS", "目标配置已有编辑或审批中的草稿，请先处理现有草稿");
         if (active != null && isTerminalRequest(active)) {
             active.setActiveResourceKey(null);
             persistRequest(active);

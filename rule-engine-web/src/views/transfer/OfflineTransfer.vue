@@ -80,21 +80,37 @@
             <span>选择离线配置包，或选择以 .project-set.zip 结尾的项目合集</span>
           </div>
         </el-upload>
-        <el-checkbox v-model="options.updateFunctions" :disabled="!importFile || applying || setResult?.applied">更新已有函数方法</el-checkbox>
+        <el-checkbox v-model="options.updateFunctions" :disabled="!importFile || applying">更新已有函数方法</el-checkbox>
         <section v-if="isProjectSet" class="import-options">
-          <p>按包内编码新建项目。预检列出各项目的配置数量和冲突，确认后统一导入。</p>
-          <div v-for="project in setResult?.projects || []" :key="project.code">
-            <strong>{{ project.code }}</strong> · {{ project.resources }} 个资源 · {{ project.settings }} 项附属配置 · {{ project.exampleRecords || 0 }} 条预置名单记录
+          <p>先预检以识别合集成员。每个成员默认新建项目，也可选择已有项目进行更新。</p>
+          <div v-for="project in setMembers" :key="project.code">
+            <div class="set-target-row">
+              <strong>{{ project.code }}</strong>
+              <el-checkbox :model-value="Object.hasOwn(setTargetsDraft, project.code)" :disabled="applying"
+                :aria-label="project.code + ' 更新已有项目'" @change="setMemberUpdate(project.code, $event)">更新已有项目</el-checkbox>
+              <project-resource-select v-if="Object.hasOwn(setTargetsDraft, project.code)" v-model="setTargetsDraft[project.code]"
+                :disabled="applying" required-permission="transfer:import" :aria-label="project.code + ' 目标项目'" placeholder="选择要更新的项目" />
+            </div>
+            <span v-if="project.resources != null">{{ project.resources }} 个资源 · {{ project.settings }} 项附属配置 · {{ project.exampleRecords || 0 }} 条预置名单记录</span>
             <span v-if="project.installationBound"> · 已配置本安装凭据</span>
-            <p v-if="project.issues.length && !setResult.applied">{{ project.issues.join('，') }}</p>
+            <details v-if="project.issues?.length && !setResult.applied" class="set-issues">
+              <summary>查看预检问题（{{ project.issues.length }} 项）</summary>
+              <ul><li v-for="[message, count] in project.issueCounts" :key="message">{{ message }}<span v-if="count > 1">（{{ count }} 项）</span></li></ul>
+            </details>
             <p v-if="project.functionUpdates?.length">更新已有函数方法：{{ project.functionUpdates.join('、') }}</p>
+            <details v-if="project.resourceUpdates?.length" class="set-resource-updates" open>
+              <summary>{{ setResult.applied ? '预检更新清单' : '将更新的资源' }}（{{ project.resourceUpdates.length }} 项）</summary>
+              <p>规则会按目标依赖重新编译，结果与生效版本一致时复用原版本。</p>
+              <ul><li v-for="item in project.resourceUpdates" :key="item">{{ item }}</li></ul>
+            </details>
           </div>
+          <p v-if="setTargetIssue" role="alert" class="root-error">{{ setTargetIssue }}</p>
           <el-checkbox v-if="setResult?.publicationCount && !setResult.applied" v-model="restoreAfterImport" :disabled="applying">执行固定用例并恢复源端已发布的规则和实验（{{ setResult.publicationCount }} 项）</el-checkbox>
           <p v-if="setResult?.publicationCount && !setResult.applied && restoreAfterImport">回归使用目标环境的外数和名单，可能发生调用费用和名单写入。</p>
           <p v-if="setResult?.applied" role="status">项目合集已导入</p>
           <el-alert v-if="previewError" :title="previewError" type="error" :closable="false" />
           <div class="card-actions">
-            <el-button v-permission="'transfer:import'" :loading="previewing" :disabled="applying" @click="reviewSet(false)">预检项目合集</el-button>
+            <el-button v-permission="'transfer:import'" :loading="previewing" :disabled="applying || !!setTargetIssue" @click="reviewSet(false)">预检项目合集</el-button>
             <el-button v-if="!setResult?.applied" v-permission="'transfer:import'" type="primary" :loading="applying" :disabled="!setResult?.ready || previewing" @click="reviewSet(true)">导入项目合集</el-button>
             <el-button v-else-if="activationIndex < (setResult.steps?.length || 0)" v-permission="'transfer:import'" type="primary" :loading="applying" @click="resumeActivation">继续验证发布</el-button>
           </div>
@@ -340,6 +356,8 @@ import { transferProjectSet, exportResourceTransfer, importResourceTransfer, pre
 import { getLineageGraph } from '@/api/lineage'
 import { listProjects } from '@/api/project'
 import RemoteFilterSelect from '@/components/RemoteFilterSelect.vue'
+import ProjectResourceSelect from '@/components/ProjectResourceSelect.vue'
+import { normalizeProjectId } from '@/utils/projectContext'
 import LineageGraph from '@/views/lineage/LineageGraph.vue'
 import TransferAssociationPanel from '@/components/transfer/TransferAssociationPanel.vue'
 import { hasPermission } from '@/security/permissionState'
@@ -379,7 +397,7 @@ export default {
   created() { if (this.activeTab === 'logs') this.loadLogs() },
   mixins: [pageTabState('activeTab', ['transfer', 'logs'])],
   name: 'OfflineTransfer',
-  components: { TransferActivity, DismissibleGuidance, RemoteFilterSelect, LineageGraph, TransferAssociationPanel, TransferVersionBindingRow, ResourceVersionSelect },
+  components: { TransferActivity, DismissibleGuidance, RemoteFilterSelect, ProjectResourceSelect, LineageGraph, TransferAssociationPanel, TransferVersionBindingRow, ResourceVersionSelect },
   data() {
     return {
       roots: [newRoot(1, this.fetchRootOptionsByKey)],
@@ -394,6 +412,8 @@ export default {
       applying: false,
       importFile: null,
       setResult: null, restoreAfterImport: true, activationIndex: 0,
+      setMemberCodes: [],
+      setTargetsDraft: Object.create(null),
       preview: null,
       previewFile: null,
       previewOptionsSignature: '',
@@ -427,6 +447,24 @@ export default {
     }
   },
   computed: {
+    setMembers() {
+      if (!this.setResult) return this.setMemberCodes.map(code => ({ code }))
+      return this.setResult.projects.map(project => {
+        const counts = new Map()
+        for (const message of project.issues || []) counts.set(message, (counts.get(message) || 0) + 1)
+        return { ...project, issueCounts: [...counts] }
+      })
+    },
+    setTargetIssue() {
+      const selected = new Set()
+      for (const [code, value] of Object.entries(this.setTargetsDraft)) {
+        const id = normalizeProjectId(value)
+        if (!id) return `请选择 ${code} 要更新的目标项目`
+        if (selected.has(id)) return '多个合集成员不能更新同一个目标项目'
+        selected.add(id)
+      }
+      return ''
+    },
     activationSteps() { return this.isProjectSet ? this.setResult?.steps || [] : this.importResult?.publicationSteps || [] },
     pendingPublication() { return this.activationIndex < this.activationSteps.length },
     isProjectSet() { return this.importFile?.name?.toLowerCase().endsWith('.project-set.zip') },
@@ -495,6 +533,7 @@ export default {
     }
   },
   watch: {
+    setTargetsDraft: { deep: true, flush: 'sync', handler() { this.invalidatePreview() } },
     options: { deep: true, flush: 'sync', handler() { this.invalidatePreview() } },
     'options.variablePolicy': { flush: 'sync', handler() { this.clearSuggestedActions(true) } },
     'options.resourcePolicy': { flush: 'sync', handler() { this.clearSuggestedActions(false) } }
@@ -677,6 +716,8 @@ export default {
       this.resultVisible = false
       this.importResult = null
       this.setResult = null
+      this.setMemberCodes = []
+      this.setTargetsDraft = Object.create(null)
       this.activationIndex = 0
       this.importActivity?.controller.abort()
       this.importActivity = null
@@ -766,11 +807,16 @@ export default {
       this.selectedLineageProject = code
       this.selectedLineageRoot = this.lineagePreview?.roots?.[0] || this.lineagePreview?.resources?.[0]?.key || ''
     },
+    setMemberUpdate(code, update) {
+      if (update) this.setTargetsDraft[code] = null
+      else delete this.setTargetsDraft[code]
+    },
     async reviewSet(apply) {
-      if (!this.isProjectSet || this.previewing || this.applying) return
+      if (!this.isProjectSet || this.previewing || this.applying || this.setTargetIssue) return
       const file = this.importFile
       const digest = apply ? this.setResult?.digest : null
       const updateFunctions = this.options.updateFunctions
+      const setTargets = Object.fromEntries(Object.entries(this.setTargetsDraft).map(([code, id]) => [code, String(normalizeProjectId(id))]))
       const requestId = this.previewRequestId
       if (apply && (!digest || !this.setResult.ready || this.setResult.applied)) return
       this.previewError = ''
@@ -780,25 +826,32 @@ export default {
       try {
         const restore = apply && this.restoreAfterImport && this.setResult?.publicationCount > 0
         if (apply) {
-          const hint = restore ? '新建项目后，将在本环境运行启用的固定用例并审批发布。回归会按配置实际调用外数和名单。' : '将按清单新建所有项目，规则保存为草稿。'
-          await ElMessageBox.confirm(hint + (updateFunctions ? '将更新预检列出的已有函数方法。' : '') + '确认导入？', '确认导入项目合集', { type: 'warning' })
+          const targets = this.setMemberCodes.map(code => Object.hasOwn(setTargets, code)
+            ? `${code} 更新目标项目 ID ${setTargets[code]}` : `${code} 新建项目`).join('；')
+          const hint = restore ? '将执行启用的固定用例并审批发布，回归会实际调用外数和名单。' : '本次导入的规则变更保存为草稿。'
+          await ElMessageBox.confirm(targets + '。' + hint + (updateFunctions ? '将更新预检列出的已有函数方法。' : '') + '确认导入？', '确认导入项目合集', { type: 'warning' })
         }
         if (file !== this.importFile || requestId !== this.previewRequestId) return
         activity = this.importActivity = startActivity(apply ? '导入项目合集' : '预检项目合集', !apply, apply ? this.importActivity : null)
-        const response = await transferProjectSet(file, digest, activity, restore ? 75 : 98, updateFunctions)
+        const response = await transferProjectSet(file, digest, activity, restore ? 75 : 98, updateFunctions, setTargets)
         activity.controller.signal.throwIfAborted()
+        if (!response.data?.digest || !Array.isArray(response.data.projects) || (apply && (response.data.applied !== true || response.data.digest !== digest))) {
+          throw new Error(apply ? '服务端未确认合集导入结果，请重新预检并核对迁移日志' : '服务端未返回完整的项目合集预检结果')
+        }
         this.setResult = response.data
-        if (!apply) this.selectLineageProject(this.setResult.projects[0]?.code)
+        this.setMemberCodes = this.setResult.projects.map(project => project.code)
+        if (!apply) this.selectLineageProject(this.setMemberCodes[0])
         this.activationIndex = 0
         if (restore) await this.runActivation(activity, 75)
         const conflicts = this.setResult.projects.reduce((total, project) => total + project.issues.length, 0)
         const message = apply ? (restore ? `项目合集已导入，已恢复 ${this.activationIndex} 项发布状态` : '项目合集已导入')
-          : this.setResult.applied ? '预检完成，已找回原导入记录' : conflicts ? `预检完成，有 ${conflicts} 项问题待处理` : '预检通过，可以导入项目合集'
-        endActivity(activity, !apply && !this.setResult.applied && conflicts ? 'warning' : 'success', message)
+          : this.setResult.applied ? '预检完成，已找回原导入记录' : this.setResult.ready ? '预检通过，可以导入项目合集'
+            : conflicts ? `预检完成，有 ${conflicts} 项问题待处理` : '合集尚未通过预检，请核对后重试'
+        endActivity(activity, !apply && !this.setResult.applied && !this.setResult.ready ? 'warning' : 'success', message)
       } catch (error) {
         if (file === this.importFile && error !== 'cancel' && error !== 'close' && !activity?.controller.signal.aborted) {
           if (apply && this.setResult && !this.setResult.applied) this.setResult.ready = false
-          this.previewError = error.message || '项目合集处理失败'
+          this.previewError = (apply && this.setResult?.applied ? '配置已导入，发布未完成：' : '') + (error.message || '项目合集处理失败')
           endActivity(activity, 'failed', this.previewError)
         }
       } finally {
@@ -1019,6 +1072,10 @@ export default {
 .upload-copy { display: flex; flex-direction: column; gap: 8px; color: var(--el-text-color-secondary); }
 .upload-copy strong { color: var(--el-text-color-primary); }
 .import-options { display: grid; gap: 12px; margin-top: 16px; }
+.set-target-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; min-width: 0; }
+.set-target-row strong { overflow-wrap: anywhere; }
+.set-target-row :deep(.el-select) { flex: 1 1 190px; min-width: 0; }
+.set-resource-updates ul, .set-issues ul { max-height: 14rem; overflow: auto; overflow-wrap: anywhere; }
 .import-options__target { display: grid; grid-template-columns: minmax(140px, .7fr) minmax(220px, 1.3fr) auto; gap: 10px; align-items: end; }
 .import-field { display: grid; min-width: 0; gap: 5px; }
 .import-field__label, .project-create-fields__heading { color: var(--el-text-color-secondary); font-size: 12px; line-height: 1.4; }

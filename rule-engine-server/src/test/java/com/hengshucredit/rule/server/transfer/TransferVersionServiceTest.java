@@ -70,6 +70,22 @@ public class TransferVersionServiceTest {
         assertThrows(IllegalArgumentException.class, () -> service.target(source("VARIABLE"), binding(1, 1), "PROJECT", 4L));
     }
 
+    @Test public void setUpdateRequiresMatchingSnapshotDigestForStoredIds() {
+        String json = "{\"id\":50,\"scope\":\"PROJECT\",\"projectId\":4,\"varType\":\"INTEGER\"}";
+        version(80, 9, "VARIABLE", json);
+        var config = Map.<String,Object>of("kind","REFERENCE","versionMode","FIXED","refType","VARIABLE","refId",50,
+                "versionSource","BUSINESS_VERSION","versionId",80);
+        var reference = new HashMap<>(TransferVersionReferences.scan(config).get(0).descriptor());
+        reference.put("ownerId",50); reference.put("sourceGovernedSnapshotId",80); reference.put("digest",Sha256Digests.text(json));
+        var options = new TransferImportOptions(4L,"PROJECT","REUSE","OVERWRITE","",false,"P",null,Map.of(),false,
+                List.of(),Map.of(),Map.of(),Map.of(),Map.of(),false,Map.of("P",4L));
+        var source = new TransferBundle.Resource("RULE:1",config,List.of(),List.of(),List.of(reference));
+        assertEquals(true, service.preview(List.of(source),options).get(0).get("valid"));
+        reference.put("digest",Sha256Digests.text("another snapshot"));
+        var mismatch = new TransferBundle.Resource("RULE:1",config,List.of(),List.of(),List.of(reference));
+        assertEquals(false, service.preview(List.of(mismatch),options).get(0).get("valid"));
+    }
+
     @Test public void previewBindingBecomesInvalidAfterTargetLineWasOverwritten() {
         String json = "{\"id\":50,\"scope\":\"GLOBAL\",\"varType\":\"INTEGER\"}";
         version(80, 9, "VARIABLE", json); version(81, 10, "VARIABLE", json);

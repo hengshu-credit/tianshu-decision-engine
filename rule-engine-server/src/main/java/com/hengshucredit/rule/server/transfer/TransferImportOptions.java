@@ -24,9 +24,41 @@ public record TransferImportOptions(Long targetProjectId,
                                     Map<String, Long> fieldBindings,
                                     Map<String, String> resourceActions,
                                     Map<String, TransferVersionBinding> versionBindings,
-                                    Boolean updateFunctions) {
+                                    Boolean updateFunctions,
+                                    Map<String, Long> setTargets) {
     public TransferImportOptions {
         updateFunctions = Boolean.TRUE.equals(updateFunctions);
+        setTargets = validateSetTargets(setTargets);
+    }
+
+    static Map<String, Long> validateSetTargets(Map<String, Long> targets) {
+        if (targets == null || targets.isEmpty()) return Map.of();
+        var used = new java.util.HashSet<Long>();
+        for (var entry : targets.entrySet()) {
+            if (entry.getKey() == null || entry.getKey().isBlank() || entry.getValue() == null || entry.getValue() <= 0)
+                throw new IllegalArgumentException("合集成员绑定须指定项目编码和有效目标项目 ID");
+            if (!used.add(entry.getValue())) throw new IllegalArgumentException("多个合集成员不能更新同一个目标项目");
+        }
+        return Map.copyOf(targets);
+    }
+
+    public boolean updatingSetProject() {
+        return projectCode != null && targetProjectId != null && targetProjectId.equals(setTargets.get(projectCode));
+    }
+
+    public void requireSinglePackageOptions() {
+        if (!setTargets.isEmpty()) throw new IllegalArgumentException("合集成员绑定只适用于项目合集");
+    }
+
+    public TransferImportOptions(Long targetProjectId, String targetScope, String variablePolicy, String resourcePolicy,
+                                 String suffix, Boolean createProject, String projectCode, String projectName,
+                                 Map<String, Long> projectBindings, Boolean publishRules, List<String> selectedResourceKeys,
+                                 Map<String, Long> resourceBindings, Map<String, Long> fieldBindings,
+                                 Map<String, String> resourceActions, Map<String, TransferVersionBinding> versionBindings,
+                                 Boolean updateFunctions) {
+        this(targetProjectId, targetScope, variablePolicy, resourcePolicy, suffix, createProject, projectCode, projectName,
+                projectBindings, publishRules, selectedResourceKeys, resourceBindings, fieldBindings, resourceActions,
+                versionBindings, updateFunctions, Map.of());
     }
 
     public TransferImportOptions(Long targetProjectId, String targetScope, String variablePolicy, String resourcePolicy,
@@ -42,7 +74,7 @@ public record TransferImportOptions(Long targetProjectId,
     public TransferImportOptions withUpdateFunctions(boolean update) {
         return new TransferImportOptions(targetProjectId, targetScope, variablePolicy, resourcePolicy, suffix, createProject,
                 projectCode, projectName, projectBindings, publishRules, selectedResourceKeys, resourceBindings, fieldBindings,
-                resourceActions, versionBindings, update);
+                resourceActions, versionBindings, update, setTargets);
     }
 
     public TransferImportOptions(Long targetProjectId, String targetScope, String variablePolicy, String resourcePolicy,

@@ -134,4 +134,43 @@ public class TransferTaskStoreTest {
         assertThrows(IllegalStateException.class, () -> store.finish(id.toString(), "FAILED", 0, Map.of()));
         assertThrows(IllegalArgumentException.class, () -> store.owned(id, "b".repeat(64)));
     }
+
+    @Test public void projectSetTasksCarryStringEncodedTargetIdsThroughPreviewAndApply() throws Exception {
+        var json = new com.fasterxml.jackson.databind.ObjectMapper();
+        var options = json.readValue("{\"setTargets\":{\"HENGSHUCREDIT\":\"9007199254740993\"},\"updateFunctions\":true}",
+                TransferImportOptions.class);
+        assertThrows(IllegalArgumentException.class, options::requireSinglePackageOptions);
+        var uploadId = UUID.randomUUID();
+        store.create(uploadId, session, "UPLOAD", "OPEN", 1);
+        store.receive(uploadId, session, 0, new ByteArrayInputStream(new byte[]{77}));
+        List<Map<String,Long>> targets = new java.util.concurrent.CopyOnWriteArrayList<>();
+        String digest = "b".repeat(64);
+        var set = new TransferProjectSetService(null, null, null, null) {
+            @Override Result process(java.io.InputStream input, long size, String expected, String actor,
+                                     boolean functions, Map<String,Long> selected, TransferProgress progress) {
+                try (input) { assertEquals(77, input.read()); } catch (java.io.IOException ex) { throw new AssertionError(ex); }
+                assertTrue(functions);
+                assertEquals(targets.isEmpty() ? null : digest, expected);
+                targets.add(selected);
+                return new Result(digest,List.of(),expected == null,expected != null,0,List.of());
+            }
+        };
+        var login = new com.hengshucredit.rule.server.consolelogin.RuleEngineConsoleLoginProperties();
+        login.setEnabled(false);
+        var transaction = new TransactionTemplate(new DataSourceTransactionManager(db.getDataSource()));
+        var tasks = new TransferTaskService(store, null, null, set, null, new ConsoleProjectAccess(),
+                new ConsoleAccessGuard(login, null), new ConsoleOperatorResolver(), transaction);
+        try {
+            for (var operation : List.of(TransferTaskService.Operation.SET_PREVIEW, TransferTaskService.Operation.SET_IMPORT)) {
+                UUID taskId = UUID.randomUUID();
+                var request = new TransferTaskService.Request(taskId, operation, uploadId,
+                        operation == TransferTaskService.Operation.SET_IMPORT ? digest : null, null, options);
+                tasks.submit(request, session);
+                long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+                while ("RUNNING".equals(store.owned(taskId, session).status()) && System.nanoTime() < deadline) Thread.sleep(10);
+                assertEquals("SUCCESS", store.owned(taskId, session).status());
+            }
+            assertEquals(List.of(Map.of("HENGSHUCREDIT",9007199254740993L), Map.of("HENGSHUCREDIT",9007199254740993L)), targets);
+        } finally { tasks.close(); }
+    }
 }

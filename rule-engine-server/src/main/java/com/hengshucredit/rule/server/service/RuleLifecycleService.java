@@ -323,6 +323,11 @@ public class RuleLifecycleService {
     }
 
     void requirePublicationChange(RuleRevision draft, String dependencyDigest, String fieldDigest) {
+        if (samePublication(draft, dependencyDigest, fieldDigest))
+            throw governance(409, "GOVERNANCE_NO_CHANGES", "规则配置与目标生效版本一致，无需生成草稿或发布新版本");
+    }
+
+    boolean samePublication(RuleRevision draft, String dependencyDigest, String fieldDigest) {
         RuleRevision production;
         if ("OVERWRITE".equals(draft.getPublishMode())) {
             var version = versionBindingService.resolveSnapshot(draft.getDefinitionId(), draft.getTargetVersionId());
@@ -336,14 +341,12 @@ public class RuleLifecycleService {
                 || !Objects.equals(production.getCompiledScript(), draft.getCompiledScript())
                 || !Objects.equals(production.getCompiledType(), draft.getCompiledType())
                 || !CanonicalJson.sameDocument(production.getInputSchemaJson(), draft.getInputSchemaJson())
-                || !CanonicalJson.sameDocument(production.getOutputSchemaJson(), draft.getOutputSchemaJson())) return;
+                || !CanonicalJson.sameDocument(production.getOutputSchemaJson(), draft.getOutputSchemaJson())) return false;
         // Identical designer JSON can still publish a new frozen upstream dependency.
         var frozen = regressionEvidence.currentStamp(draft.getDefinitionId(), production.getId());
-        if (frozen == null || frozen.dependencyDigest() == null || !frozen.dependencyDigest().equals(dependencyDigest)) return;
+        if (frozen == null || frozen.dependencyDigest() == null || !frozen.dependencyDigest().equals(dependencyDigest)) return false;
         var fields = publishedFields.resolve(draft.getDefinitionId(), "OVERWRITE".equals(draft.getPublishMode()) ? draft.getTargetVersionId() : null);
-        if (fields.getDiagnostics().isEmpty() && RulePreflightValidationService.fieldDigest(fields).equals(fieldDigest)) {
-            throw governance(409, "GOVERNANCE_NO_CHANGES", "规则配置与目标生效版本一致，无需生成草稿或发布新版本");
-        }
+        return fields.getDiagnostics().isEmpty() && RulePreflightValidationService.fieldDigest(fields).equals(fieldDigest);
     }
 
     @Transactional

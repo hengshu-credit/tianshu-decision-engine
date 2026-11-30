@@ -38,7 +38,7 @@ python3 docker/hengshu-supplier/integration/bind_project.py fresh/HENGSHUCREDIT.
 
 ## 已有生产五参项目
 
-只升级 PDO 时，在「离线迁移」上传 `scoreByBadRatePdo-7.zip`，目标范围选「全局」，勾选更新已有函数，重新预检并确认导入。用函数详情核对原 ID 和七个参数，再回归主 A 卡。若还需更新整个项目，使用原目标资源 ID 在控制台治理现有配置。将部署时导出的 `private-supplier/demo.json` 转成本项目的外数连接配置，保管生成文件。接着传入**现场导出的当前项目资源包**和此前成功导入记录里的 `resourceIdMapping`，生成供复核的字段清单。
+只升级 PDO 时，在「离线迁移」上传 `scoreByBadRatePdo-7.zip`，目标范围选「全局」，勾选更新已有函数，重新预检并确认导入。用函数详情核对原 ID 和七个参数，再回归主 A 卡。更新整个项目时，可上传 `hengshu-supplier.project-set.zip`，首次预检后为 `HENGSHUCREDIT` 勾选「更新已有项目」，显式选择现场项目，重新预检并核对更新清单。需要逐字段合并现场定制配置时，也可按以下流程生成差异清单。将部署时导出的 `private-supplier/demo.json` 转成本项目的外数连接配置，保管生成文件。接着传入**现场导出的当前项目资源包**和此前成功导入记录里的 `resourceIdMapping`，生成供复核的字段清单。
 
 ```bash
 umask 077

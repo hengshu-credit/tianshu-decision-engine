@@ -82,10 +82,11 @@ final class TransferResourceComparison {
                     config.put("fields", fields);
                 }
             }
+            case EXTERNAL_API -> normalizeJsonField(config, "billingCondition");
             case MODEL -> {
-                config.remove("currentVersion"); config.remove("publishedVersion");
-                children(config.get("inputFields"), "modelId");
-                children(config.get("outputFields"), "modelId");
+                config.remove("currentVersion"); config.remove("publishedVersion"); config.remove("businessVersion");
+                children(config.get("inputFields"), "modelId", "sourceOperand", "defaultOperand");
+                children(config.get("outputFields"), "modelId", "targetOperand", "transformOperand");
             }
             case EXPERIMENT -> { config.remove("currentVersion"); children(config.get("groups"), "experimentId"); }
             case RULE -> {
@@ -102,19 +103,26 @@ final class TransferResourceComparison {
 
     private static void entity(Map<String, Object> value) {
         METADATA.forEach(value::remove);
-        for (String key : JSON_FIELDS) {
-            if (value.get(key) instanceof String text) {
-                try {
-                    Object parsed = JSON.parse(text);
-                    if (parsed instanceof Map || parsed instanceof List) value.put(key, parsed);
-                } catch (RuntimeException ignored) { /* 非 JSON 模板保留原文参与比较。 */ }
-            }
+        for (String key : JSON_FIELDS) normalizeJsonField(value, key);
+    }
+
+    private static void normalizeJsonField(Map<String, Object> value, String key) {
+        if (value.get(key) instanceof String text) {
+            try {
+                Object parsed = JSON.parse(text);
+                if (parsed instanceof Map || parsed instanceof List) value.put(key, parsed);
+            } catch (RuntimeException ignored) { /* 非 JSON 模板保留原文参与比较。 */ }
         }
     }
 
-    private static void children(Object value, String ownerKey) {
+    private static void children(Object value, String ownerKey, String... jsonFields) {
         if (!(value instanceof List<?> items)) return;
-        for (Object child : items) { Map<String, Object> map = object(child); entity(map); map.remove(ownerKey); }
+        for (Object child : items) {
+            Map<String, Object> map = object(child);
+            entity(map);
+            map.remove(ownerKey);
+            for (String key : jsonFields) normalizeJsonField(map,key);
+        }
     }
 
     @SuppressWarnings("unchecked")

@@ -70,6 +70,7 @@ public class OfflineResourceTransferService {
     private com.hengshucredit.rule.server.mapper.TransferProjectResourceMapper projectResourceMapper;
     @Resource private TransferFunctionLibraries functionLibraries;
     @Resource private TransferFunctionTargets functionTargets;
+    @Resource private TransferProjectUpdate projectUpdates;
     @Resource private com.hengshucredit.rule.server.service.FunctionMethodCatalogService nativeCatalog;
     private final TransferBundleCodec codec = new TransferBundleCodec();
     @Resource private TransferVersionService versionTransfers;
@@ -312,6 +313,7 @@ public class OfflineResourceTransferService {
         List<TransferConflict> conflicts = new ArrayList<>();
         List<Map<String, Object>> associations = new ArrayList<>();
         Map<String, PreviewTarget> targets = new LinkedHashMap<>();
+        var included = TransferSelection.index(selectedResources);
         for (TransferBundle.Resource resource : OfflineResourceImportService.topologicalOrder(selectedResources)) {
             TransferKey key = TransferKey.parse(resource.key());
             if (accessGuard != null) accessGuard.requireResource(key.type().name(), "view");
@@ -348,7 +350,8 @@ public class OfflineResourceTransferService {
                     && longValue(resource.configuration().get("publishedVersion")) > 0));
             item.put("selected", true);
             resources.add(item);
-            TransferConflict conflict = findConflict(resource, key, options, targets, preserveSourceScope);
+            TransferConflict conflict = findConflict(resource, key, options, targets, preserveSourceScope,
+                    TransferProjectUpdate.shared(resource, included), decoded.modelFiles().get(resource.key()));
             if (conflict != null) {
                 conflicts.add(conflict);
                 item.put("conflictType", conflict.conflictType());
@@ -661,7 +664,8 @@ public class OfflineResourceTransferService {
     }
 
     private TransferConflict findConflict(TransferBundle.Resource resource, TransferKey key,
-                                         TransferImportOptions options, Map<String, PreviewTarget> targets, boolean preserveSourceScope) {
+                                         TransferImportOptions options, Map<String, PreviewTarget> targets, boolean preserveSourceScope,
+                                         boolean sharedResource, com.hengshucredit.rule.server.artifact.DecisionArtifactPackage.Component modelFile) {
         String code = identity(resource.configuration(), key.type());
         if (key.type() == TransferResourceType.PROJECT) {
             if ("GLOBAL".equals(options.normalizedScope())) {
@@ -699,6 +703,8 @@ public class OfflineResourceTransferService {
             Long mapped = options.projectBindings().get(String.valueOf(resource.configuration().get("projectId")));
             if (mapped != null && mapped > 0) targetProject = mapped;
         }
+        boolean updatingProject = preserveSourceScope && options.updatingSetProject();
+        if (updatingProject && sharedResource) targetProject = 0;
         if (key.type() == TransferResourceType.FUNCTION) {
             boolean platform = TransferFunctionTargets.reserved(resource.configuration());
             boolean shared = preserveSourceScope && "GLOBAL".equals(resource.configuration().get("scope"));
@@ -713,6 +719,24 @@ public class OfflineResourceTransferService {
                     return new TransferConflict(resource.key(), key.type().name(), code, match.type(),
                             match.id() == null ? null : "FUNCTION:" + match.id(), match.action(), match.message());
                 }
+            }
+        }
+        if (updatingProject && key.type() != TransferResourceType.RULE_VERSION) {
+            var incoming = previewConfiguration(resource, targets);
+            var match = projectUpdates.find(key.type(), incoming, targetProject, false);
+            if (match != null) {
+                TransferProjectUpdate.preserveConnection(key.type(), incoming, match.configuration());
+                String action = TransferProjectUpdate.action(key.type(), incoming, match.configuration(), match.status(), sharedResource,modelFile);
+                Map<String,Long> fields = new LinkedHashMap<>();
+                if (key.type() == TransferResourceType.DATA_OBJECT) fields.putAll(previewFieldIds(resource.configuration(), match.configuration()));
+                if (key.type() == TransferResourceType.MODEL) fields.putAll(TransferModelFields.existingOutputPaths(resource.configuration(), match.configuration()));
+                if (!"BLOCK".equals(action)) targets.put(resource.key(), new PreviewTarget(match.id(),fields,"REUSE".equals(action)));
+                if ("REUSE".equals(action)) return null;
+                if ("OVERWRITE".equals(action) && projectUpdates.hasPendingDraft(key.type(),match.id()))
+                    return new TransferConflict(resource.key(),key.type().name(),code,"PENDING_DRAFT",key.type().name() + ":" + match.id(),"BLOCK",code + " 已有编辑或审批中的草稿");
+                return new TransferConflict(resource.key(),key.type().name(),code,
+                        "BLOCK".equals(action) ? "INCOMPATIBLE_RESOURCE" : "PROJECT_UPDATE_SELECTED",key.type().name() + ":" + match.id(),action,
+                        "BLOCK".equals(action) ? code + " 的范围、类型或函数配置不允许覆盖" : code + " 将更新至所选项目，保留目标 ID");
             }
         }
         if (code == null || governedResourceMapper == null || governedResourceVersionMapper == null) return null;
@@ -780,7 +804,7 @@ public class OfflineResourceTransferService {
             Object replacement = "UNRESOLVED_TARGET:" + reference.targetKey();
             if (target != null) {
                 if (reference.childPath() == null) replacement = target.id();
-                else if (target.reused()) {
+                else {
                     Long childId = target.childIds().get(reference.childPath());
                     if (childId != null) replacement = childId;
                 }

@@ -21,13 +21,12 @@ final class TransferModelFields {
         for (String collection : List.of("inputFields", "outputFields")) {
             var source = fields(incoming, collection);
             var target = existing == null ? List.<Map<String,Object>>of() : fields(existing, collection);
-            for (int i = 0; i < source.size(); i++) {
-                var field = source.get(i);
+            for (var field : source) {
                 field.remove("modelId");
                 field.remove("id");
-                if (i < target.size() && sameSlot(field, target.get(i))) {
-                    field.put("id", id(target.get(i)));
-                }
+                var matches = target.stream().filter(slot -> sameSlot(field, slot)).toList();
+                if (matches.size() > 1) throw new IllegalArgumentException("目标模型字段契约重复，无法确认字段身份");
+                if (matches.size() == 1) field.put("id", id(matches.get(0)));
             }
         }
     }
@@ -46,6 +45,18 @@ final class TransferModelFields {
             if (actual == null || mapping.put(old,actual) != null) throw new IllegalArgumentException("模型输出字段身份不完整或重复");
         }
         return mapping;
+    }
+
+    static Map<String,Long> existingOutputPaths(Map<String,Object> incoming, Map<String,Object> current) {
+        var source = fields(incoming, "outputFields");
+        var targets = fields(current, "outputFields");
+        Map<String,Long> ids = new LinkedHashMap<>();
+        for (int index = 0; index < source.size(); index++) {
+            var field = source.get(index);
+            var matches = targets.stream().filter(slot -> sameSlot(field,slot)).toList();
+            if (matches.size() == 1) ids.put("/outputFields/" + index + "/id",id(matches.get(0)));
+        }
+        return ids;
     }
 
     private static boolean sameSlot(Map<String,Object> source, Map<String,Object> target) {

@@ -26,6 +26,37 @@ import { listProjects } from '@/api/project'
 import OfflineTransfer from '@/views/transfer/OfflineTransfer.vue'
 
 describe('OfflineTransfer', () => {
+  test('合集更新逐成员显式绑定目标，未选目标、重复目标及过期预检都不能确认', async () => {
+    const wrapper = shallowMount(OfflineTransfer)
+    const vm = wrapper.vm
+    const file = new File(['mixed'], 'mixed.project-set.zip')
+    vm.selectFile({ raw: file })
+    const projects = ['A', 'B'].map(code => ({ code, issues: [], resourceUpdates: ['RULE · base'] }))
+    const report = { digest: 'hash', projects, ready: true }
+    transferApi.transferProjectSet.mockResolvedValue({ data: report })
+    await vm.reviewSet(false)
+    expect(vm.setMemberCodes).toEqual(['A', 'B'])
+    vm.setMemberUpdate('A', true)
+    await vm.reviewSet(false)
+    expect(transferApi.transferProjectSet).toHaveBeenCalledTimes(1)
+    vm.setTargetsDraft.A = '9007199254740993'
+    vm.setMemberUpdate('B', true)
+    vm.setTargetsDraft.B = '9007199254740993'
+    expect(vm.setTargetIssue).toContain('同一个目标项目')
+    vm.setMemberUpdate('B', false)
+    await vm.reviewSet(true)
+    expect(ElMessageBox.confirm).not.toHaveBeenCalled()
+    await vm.reviewSet(false)
+    expect(transferApi.transferProjectSet).toHaveBeenLastCalledWith(file, null, expect.anything(), 98, false, { A: '9007199254740993' })
+    transferApi.transferProjectSet.mockResolvedValueOnce({ data: { ...report, applied: true, steps: [] } })
+    await vm.reviewSet(true)
+    expect(ElMessageBox.confirm.mock.calls[0][0]).toContain('9007199254740993')
+    expect(transferApi.transferProjectSet).toHaveBeenLastCalledWith(file, 'hash', expect.anything(), 98, false, { A: '9007199254740993' })
+    vm.selectFile({ raw: new File(['other'], 'other.project-set.zip') })
+    expect(vm.setMemberCodes).toEqual([])
+    expect(vm.setTargetsDraft).toEqual({})
+    wrapper.unmount()
+  })
   test('合集按项目展示同号源资源，导入失败后保留预检血缘并要求重新预检', async () => {
     const wrapper = shallowMount(OfflineTransfer)
     const vm = wrapper.vm
@@ -49,6 +80,35 @@ describe('OfflineTransfer', () => {
     expect(vm.offlineLineageGraph.startNode.label).toBe('B')
     vm.selectFile({ raw: new File(['next'], 'other.project-set.zip') })
     expect(vm.offlineLineageGraph).toBeNull()
+    wrapper.unmount()
+  })
+  test('按合集成员折叠重复预检问题并显示各原因的出现次数', async () => {
+    const wrapper = shallowMount(OfflineTransfer)
+    const vm = wrapper.vm
+    vm.selectFile({ raw: new File(['set'], 'credit.project-set.zip') })
+    const projects = [{ code: 'Credit', issues: ['同编码资源冲突', '同编码资源冲突', '缺少目标函数库'] }]
+    transferApi.transferProjectSet.mockResolvedValueOnce({ data: { digest: 'set', ready: false, projects } })
+    await vm.reviewSet(false)
+    const panel = wrapper.find('details.set-issues')
+    expect(panel.exists()).toBe(true)
+    expect(panel.element.open).toBe(false)
+    expect(panel.find('summary').text()).toContain('3 项')
+    expect(panel.findAll('li').map(item => item.text())).toEqual(['同编码资源冲突（2 项）', '缺少目标函数库'])
+    wrapper.unmount()
+  })
+  test.each([{ applied: false, digest: 'set' }, { applied: true, digest: 'other' }])('合集提交结果必须确认原预检摘要和已导入状态：%o', async result => {
+    const wrapper = shallowMount(OfflineTransfer)
+    const vm = wrapper.vm
+    vm.selectFile({ raw: new File(['set'], 'sample.project-set.zip') })
+    const projects = [{ code: 'Credit', issues: [] }]
+    transferApi.transferProjectSet.mockResolvedValueOnce({ data: { digest: 'set', ready: true, projects } })
+    await vm.reviewSet(false)
+    transferApi.transferProjectSet.mockResolvedValueOnce({ data: { ...result, projects } })
+    await vm.reviewSet(true)
+    expect(vm.previewError).toContain('未确认')
+    expect(vm.setResult.applied).not.toBe(true)
+    expect(vm.setResult.ready).toBe(false)
+    expect(vm.setMemberCodes).toEqual(['Credit'])
     wrapper.unmount()
   })
   test('模型扫描预检未通过时保留资源预览，阻止确认导入', async () => {
@@ -347,14 +407,14 @@ describe('OfflineTransfer', () => {
     let finishPreview
     transferApi.transferProjectSet.mockReturnValueOnce(new Promise(resolve => { finishPreview = resolve }))
     const pending = vm.reviewSet(false)
-    expect(transferApi.transferProjectSet).toHaveBeenLastCalledWith(file, null, expect.anything(), 98, false)
+    expect(transferApi.transferProjectSet).toHaveBeenLastCalledWith(file, null, expect.anything(), 98, false, {})
     vm.options.updateFunctions = true
     finishPreview(result)
     await pending
     expect(vm.setResult).toBeNull()
     transferApi.transferProjectSet.mockResolvedValueOnce(result)
     await vm.reviewSet(false)
-    expect(transferApi.transferProjectSet).toHaveBeenLastCalledWith(file, null, expect.anything(), 98, true)
+    expect(transferApi.transferProjectSet).toHaveBeenLastCalledWith(file, null, expect.anything(), 98, true, {})
     let confirm
     ElMessageBox.confirm.mockReturnValueOnce(new Promise(resolve => { confirm = resolve }))
     const applying = vm.reviewSet(true)

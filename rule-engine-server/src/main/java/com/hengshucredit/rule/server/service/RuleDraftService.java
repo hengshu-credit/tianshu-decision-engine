@@ -83,17 +83,23 @@ public class RuleDraftService {
     @Transactional
     protected RuleDraftSaveResponse saveInternal(
             RuleDraftSaveRequest request, CompileResult precompiled) {
-        return saveInternal(request, precompiled, Set.of());
+        return saveInternal(request, precompiled, Set.of(), false);
     }
 
     /** 导入同一事务内新建的草稿组。保留上游未发布的诊断，正式预检与发布仍使用完整门禁。 */
     @Transactional
     public RuleDraftSaveResponse saveImportedDraft(RuleDraftSaveRequest request, Set<Long> newDrafts) {
-        return saveInternal(request, null, Set.copyOf(newDrafts));
+        return saveInternal(request, null, Set.copyOf(newDrafts), false);
+    }
+
+    /** 已有项目更新时仍实际编译并比较依赖、字段及生产快照。相同则由导入方丢弃刚创建的修订。 */
+    @Transactional
+    public RuleDraftSaveResponse saveProjectUpdate(RuleDraftSaveRequest request, Set<Long> importedRules) {
+        return saveInternal(request, null, Set.copyOf(importedRules), true);
     }
 
     private RuleDraftSaveResponse saveInternal(RuleDraftSaveRequest request, CompileResult precompiled,
-                                                Set<Long> newDrafts) {
+                                                Set<Long> newDrafts, boolean projectUpdate) {
         requireSaveContract(request);
         RuleDefinition definition = loadDefinition(request.getDefinitionId());
         if (definition == null) {
@@ -187,8 +193,10 @@ public class RuleDraftService {
         revision.setInputSchemaJson(schemas.getInputSchemaJson());
         revision.setOutputSchemaJson(schemas.getOutputSchemaJson());
         if (compileSuccess && (revision.getLockVersion() == 0 || sameModel && sameOpenApi)) {
-            lifecycleService.requirePublicationChange(revision, dependencies.getDependencyDigest(),
-                    RulePreflightValidationService.fieldDigest(fields));
+            String fieldDigest = RulePreflightValidationService.fieldDigest(fields);
+            if (projectUpdate) {
+                if (lifecycleService.samePublication(revision, dependencies.getDependencyDigest(), fieldDigest)) return null;
+            } else lifecycleService.requirePublicationChange(revision, dependencies.getDependencyDigest(), fieldDigest);
         }
         revision.setContentDigest(contentDigest(
                 definition, revision, dependencies.getDependencyDigest()));

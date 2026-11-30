@@ -98,8 +98,9 @@ async function installTransferRoutes(page, projectSet) {
           ? { packageDigest: 'fixture-digest', conflictCount: 0, roots: ['RULE:101'], resources: [], warnings: [] }
           : { status: 'APPLIED', resources: [{ resourceType: 'RULE', action: 'CREATED', targetId: 201 }] },
       }
-      if (task.operation === 'SET_PREVIEW') data.result = projectSet
-      if (task.operation === 'SET_IMPORT') {
+      if (task.operation === 'SET_PREVIEW' || task.operation === 'SET_IMPORT' && typeof projectSet === 'function') {
+        data.result = typeof projectSet === 'function' ? projectSet(task) : projectSet
+      } else if (task.operation === 'SET_IMPORT') {
         data.status = 'FAILED'
         data.result = { message: '模型发布校验失败：转换函数参数数量应为 5，实际为 7' }
       }
@@ -226,7 +227,7 @@ test('合集按子包切换血缘，模型发布失败后继续显示原图', as
   await expect(apply).toBeDisabled()
   await expect(current).toContainText('CreditB')
   expect(fixture.lineages).toEqual([])
-  expect(fixture.previews).toEqual([{ updateFunctions: false }, { updateFunctions: true }])
+  expect(fixture.previews).toEqual([{ updateFunctions: false, setTargets: {} }, { updateFunctions: true, setTargets: {} }])
   expect(fixture.imports).toEqual([fixture.previews[1]])
   fixture.assertClean()
 })
@@ -255,6 +256,68 @@ test('离线迁移页面展示导出、目标范围和冲突策略流程', async
   await page.getByRole('tab', { name: '配置迁移', exact: true }).click()
   await expect(page.getByPlaceholder('新项目编码（可覆盖源编码）')).toBeVisible()
   await assertClean()
+})
+
+test('合集首次预检将重复冲突按成员折叠，展开可核对每类问题的数量', async ({ page }) => {
+  const message = '目标环境已存在可复用的同编码资源，请确认复用、覆盖或添加后缀'
+  const collection = { digest: 'issues', ready: false, projects: [
+    { code: 'Credit', resources: 121, settings: 0, issues: [...Array(25).fill(message), '目标环境已存在同编码项目'] },
+  ] }
+  const fixture = await installTransferRoutes(page, collection)
+  await page.goto(baseUrl + '#/transfer')
+  await page.locator('input[type=file]').setInputFiles({ name: 'credit.project-set.zip', mimeType: 'application/zip', buffer: Buffer.from('set') })
+  await page.getByRole('button', { name: '预检项目合集' }).click()
+  const problems = page.locator('details.set-issues')
+  await expect(problems.getByRole('list')).toBeHidden()
+  await problems.getByText('查看预检问题（26 项）', { exact: true }).click()
+  await expect(problems.getByRole('listitem')).toHaveText([message + '（25 项）', '目标环境已存在同编码项目'])
+  await expect(page.getByRole('button', { name: '导入项目合集' })).toBeDisabled()
+  fixture.assertClean()
+})
+
+test('项目合集从上次导入记录切换为原项目更新，复核变更后提交并恢复中断的发布', async ({ page }) => {
+  const step = { type: 'EXPERIMENT', targetId: '105', actionId: '88', digest: 'target-draft', code: 'CREDIT_ROUTE' }
+  const fixture = await installTransferRoutes(page, task => {
+    const updating = task.options.setTargets.Credit === '7'
+    const applied = task.operation === 'SET_IMPORT'
+    return { digest: 'set-hash', ready: updating && !applied, applied: applied || !updating, publicationCount: 1,
+      projects: [{ code: 'Credit', resources: 22, settings: 2, issues: [], resourceUpdates: updating ? ['规则 · CREDIT_ADMISSION'] : [] },
+        { code: 'Supplier', resources: 10, settings: 0, issues: [] }], steps: applied ? [step] : [] }
+  })
+  const project = { id: 7, projectCode: 'CREDIT_LIVE', projectName: '线上授信', status: 1 }
+  await page.route('**/api/rule/project/options?*', route => route.fulfill({ json: platformResponse({ records: [project], total: 1 }) }))
+  let draftReady = false
+  await page.route('**/api/rule/governance/requests/88', route => route.fulfill({ json: platformResponse({
+    request: { resourceType: 'EXPERIMENT', resourceId: '105', snapshotDigest: 'target-draft', status: draftReady ? 'APPROVED' : 'EDITING' },
+  }) }))
+  await page.route('**/api/rule/governance/requests/88/submit', route => route.fulfill({ json: { code: '999999', message: '审批暂未完成' } }))
+  await page.goto(baseUrl + '#/transfer')
+  await page.locator('input[type=file]').setInputFiles({ name: 'update.project-set.zip', mimeType: 'application/zip', buffer: Buffer.from('set') })
+  const preview = page.getByRole('button', { name: '预检项目合集', exact: true })
+  const apply = page.getByRole('button', { name: '导入项目合集', exact: true })
+  await preview.click()
+  await expect(page.getByText('项目合集已导入', { exact: true })).toBeVisible()
+  await page.locator('.set-target-row').filter({ has: page.getByText('Credit', { exact: true }) })
+    .getByText('更新已有项目', { exact: true }).click()
+  await expect(apply).toBeDisabled()
+  await expect(preview).toBeDisabled()
+  await page.getByRole('combobox', { name: 'Credit 目标项目', exact: true }).fill('线上授信')
+  await page.getByRole('option', { name: '线上授信 · CREDIT_LIVE' }).click()
+  await preview.click()
+  await expect(page.getByText('规则 · CREDIT_ADMISSION', { exact: true })).toBeVisible()
+  await apply.click()
+  const confirm = page.getByRole('dialog', { name: '确认导入项目合集' })
+  await expect(confirm).toContainText('Credit 更新目标项目 ID 7')
+  await expect(confirm).toContainText('Supplier 新建项目')
+  await confirm.getByRole('button', { name: '确定' }).click()
+  await expect(page.locator('.import-options .el-alert')).toContainText('配置已导入，发布未完成')
+  await expect(apply).toHaveCount(0)
+  draftReady = true
+  await page.getByRole('button', { name: '继续验证发布', exact: true }).click()
+  await expect(page.getByText('已恢复 1 项发布状态', { exact: true }).first()).toBeVisible()
+  expect(fixture.imports).toEqual([{ updateFunctions: false, setTargets: { Credit: '7' } }])
+  expect(fixture.previews).toEqual([{ updateFunctions: false, setTargets: {} }, fixture.imports[0]])
+  fixture.assertClean()
 })
 
 test('迁移日志按操作、状态与正文组合查询，跨页匹配并能重置', async ({ page }, testInfo) => {

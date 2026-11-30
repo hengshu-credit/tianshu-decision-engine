@@ -68,6 +68,7 @@ public class OfflineResourceImportService {
     @Resource private org.springframework.jdbc.core.JdbcTemplate jdbc;
     @Resource private com.hengshucredit.rule.server.mapper.RuleBillingConfigMapper billingMapper;
     @Resource private TransferFunctionTargets functionTargets;
+    @Resource private TransferProjectUpdate projectUpdates;
 
     @Transactional
     public Map<String, Object> apply(byte[] bytes, TransferImportOptions options, String actor) {
@@ -86,6 +87,7 @@ public class OfflineResourceImportService {
         TransferBundle decodedBundle = decoded.bundle();
         List<TransferBundle.Resource> selectedResources = TransferSelection.select(decodedBundle, options);
         selectedResources.forEach(TransferVersionReferences::descriptors);
+        boolean updatingProject = preserveSourceScope && options.updatingSetProject();
         boolean publishImmediately = Boolean.TRUE.equals(options.publishRules()) && !verifyAfterImport;
         if (publishImmediately && TransferSelection.ruleCaseCount(selectedResources) > 0)
             throw new IllegalArgumentException("随包携带固定用例的规则请先导入草稿，运行回归检查后再发布");
@@ -154,6 +156,7 @@ public class OfflineResourceImportService {
         Map<String, Map<Long, Long>> childMap = new HashMap<>();
         List<Map<String, Object>> result = new ArrayList<>();
         Long effectiveTargetProjectId = global ? Long.valueOf(0) : options.targetProjectId();
+        RuleProject boundProject = updatingProject ? projectService.getById(effectiveTargetProjectId) : null;
         boolean createdProject = false;
         if (createProject) {
             TransferBundle.Resource template = ordered.stream()
@@ -205,9 +208,10 @@ public class OfflineResourceImportService {
             if (platformFunction) {
                 configuration.put("scope", "GLOBAL");
                 configuration.put("projectId", 0L);
-            } else if (preserveSourceScope && "GLOBAL".equals(configuration.get("scope"))) {
+            } else if (preserveSourceScope && TransferProjectUpdate.shared(resource, byKey)) {
+                configuration.put("scope", "GLOBAL");
                 configuration.put("projectId", 0L);
-                if (sourceKey.type() != TransferResourceType.FUNCTION) bootstrapShared(sourceKey.type(), configuration);
+                if (!updatingProject && sourceKey.type() != TransferResourceType.FUNCTION) bootstrapShared(sourceKey.type(), configuration);
             } else applyTargetScope(configuration, sourceKey.type(), options, effectiveTargetProjectId);
             Long resourceTargetProjectId = number(configuration.get("projectId"));
             if (sourceKey.type() == TransferResourceType.MODEL
@@ -215,6 +219,12 @@ public class OfflineResourceImportService {
                 throw new IllegalArgumentException("迁移模型必须携带原始文件，不能指定本机存储标识或本机文件版本");
             }
             rewriteReferences(configuration, resource, byKey, idMap, childMap, options.normalizedFieldBindings());
+            if (updatingProject) {
+                configuration.put("projectId", resourceTargetProjectId);
+                configuration.put("scope", resourceTargetProjectId == 0 ? "GLOBAL" : "PROJECT");
+                if (configuration.containsKey("projectCode")) configuration.put("projectCode", resourceTargetProjectId == 0 ? null : boundProject.getProjectCode());
+                if (configuration.containsKey("projectName")) configuration.put("projectName", resourceTargetProjectId == 0 ? null : boundProject.getProjectName());
+            }
             TransferFunctionTargets.Match functionMatch = null;
             if (sourceKey.type() == TransferResourceType.FUNCTION && (platformFunction || options.updateFunctions()
                     || preserveSourceScope && "GLOBAL".equals(resource.configuration().get("scope")))) {
@@ -249,13 +259,28 @@ public class OfflineResourceImportService {
                     generatedHere = newApis.contains(targetApi);
                 }
             }
-            ExistingResource existing = functionMatch == null ? findExisting(sourceKey.type(), configuration, resourceTargetProjectId) : null;
+            ExistingResource existing = null;
+            if (functionMatch == null && updatingProject) {
+                var match = projectUpdates.find(sourceKey.type(), configuration,resourceTargetProjectId,true);
+                if (match != null) {
+                    existing = new ExistingResource(match.id(),match.configuration(),match.status());
+                    TransferProjectUpdate.preserveConnection(sourceKey.type(), configuration, match.configuration());
+                }
+            } else if (functionMatch == null) existing = findExisting(sourceKey.type(), configuration, resourceTargetProjectId);
             Long existingId = functionMatch != null ? functionMatch.id() : existing == null ? null : existing.id();
             if (!TransferVersionReferences.scan(resource.configuration()).isEmpty())
                 versionMapping.putAll(versionTransfers.rewrite(configuration, resource, options, idMap, resourceTargetProjectId, byKey, childMap));
             String defaultPolicy = sourceKey.type() == TransferResourceType.VARIABLE
                     ? options.normalizedVariablePolicy() : options.normalizedResourcePolicy();
             String policy = options.normalizedResourceActions().getOrDefault(resource.key(), defaultPolicy);
+            if (updatingProject && existing != null) {
+                policy = TransferProjectUpdate.action(sourceKey.type(), configuration, existing.configuration(), existing.status(), resourceTargetProjectId == 0, originalModel);
+                if ("BLOCK".equals(policy)) throw new IllegalArgumentException("不兼容的更新目标：" + resource.key());
+                if ("OVERWRITE".equals(policy)) {
+                    if (projectUpdates.hasPendingDraft(sourceKey.type(),existingId)) throw new IllegalArgumentException("目标配置已有编辑或审批中的草稿：" + resource.key());
+                    if (sourceKey.type() != TransferResourceType.RULE) governanceBootstrapService.ensure(sourceKey.type().name(),existingId);
+                }
+            }
             if (generatedHere || functionMatch != null) policy = "OVERWRITE";
             if (sourceKey.type() == TransferResourceType.RULE && ruleDefinitionMapper != null) {
                 RuleDefinition occupied = ruleDefinitionMapper.selectOne(new LambdaQueryWrapper<RuleDefinition>()
@@ -267,9 +292,9 @@ public class OfflineResourceImportService {
                 }
             }
             if (existingId != null && "REUSE".equals(policy)) {
-                if (originalModel != null && !configuration.containsKey("modelContent"))
+                if (!updatingProject && originalModel != null && !configuration.containsKey("modelContent"))
                     configuration.put("modelContent", java.util.Base64.getEncoder().encodeToString(originalModel.getContent()));
-                if (!TransferResourceComparison.reusable(sourceKey.type(), configuration, existing.configuration(), existing.status())) {
+                if (!updatingProject && !TransferResourceComparison.reusable(sourceKey.type(), configuration, existing.configuration(), existing.status())) {
                     throw new IllegalArgumentException("资源不能复用（类型、配置、启用状态或环境凭据未匹配）: " + resource.key()
                             + "；请选择覆盖已有配置或新建并追加后缀，变量类型冲突只能新建并追加后缀");
                 }
@@ -316,13 +341,19 @@ public class OfflineResourceImportService {
                 TransferModelFields.prepare(configuration, existingId == null ? null : existing.configuration());
             }
             ResourceSnapshot snapshot = ResourceSnapshot.ofJson(CanonicalJson.write(configuration));
-            if ((preserveSourceScope || verifyAfterImport) && sourceKey.type() == TransferResourceType.EXPERIMENT && existingId == null
+            if ((preserveSourceScope || verifyAfterImport) && sourceKey.type() == TransferResourceType.EXPERIMENT && (existingId == null || updatingProject)
                     && resource.references().stream().anyMatch(ref -> ref.targetKey().startsWith("RULE:") && newRuleDrafts.contains(idMap.get(ref.targetKey())))) {
                 var draft = new GovernanceDraftRequest();
-                draft.setResourceType("EXPERIMENT"); draft.setProjectId(resourceTargetProjectId); draft.setAction("CREATE");
+                draft.setResourceType("EXPERIMENT"); draft.setProjectId(resourceTargetProjectId); draft.setResourceId(existingId);
+                draft.setAction(existingId == null ? "CREATE" : "UPDATE");
                 draft.setSnapshotJson(snapshot.snapshotJson()); draft.setEffectiveStatus("ACTIVE");
                 draft.setChangeSummary("离线迁移实验，组内规则发布后提交审批");
                 var workspace = approvalService.createImportedExperimentWorkspace(draft, actor, newRuleDrafts);
+                if (workspace == null && existingId != null) {
+                    idMap.put(resource.key(),existingId);
+                    result.add(row(resource,existingId,"REUSED",null));
+                    continue;
+                }
                 if (workspace == null || workspace.getResourceId() == null) throw new IllegalStateException("实验草稿未创建");
                 idMap.put(resource.key(), workspace.getResourceId());
                 var pending = row(resource, workspace.getResourceId(), "DRAFT", "发布组内规则后提交实验审批");
@@ -337,8 +368,15 @@ public class OfflineResourceImportService {
                         .eq(RuleDefinition::getRuleCode, configuration.get("ruleCode"))) != null) {
                     throw new IllegalArgumentException("目标规则编码已被占用，请修改新建后缀: " + configuration.get("ruleCode"));
                 }
-                targetId = importRuleDraft(configuration, existingId, options, resourceTargetProjectId, actor, newRuleDrafts, publishImmediately);
-                if (!publishImmediately) newRuleDrafts.add(targetId);
+                var rule = importRuleDraft(configuration, existingId, options, resourceTargetProjectId, actor, newRuleDrafts, publishImmediately);
+                targetId = rule.definitionId();
+                idMap.put(resource.key(),targetId);
+                if (!publishImmediately && rule.revisionId() != null) newRuleDrafts.add(targetId);
+                String status = rule.revisionId() == null ? "REUSED" : existingId == null ? "CREATED" : "OVERWRITTEN";
+                var appliedRule = row(resource,targetId,status,null);
+                appliedRule.put("revisionId",rule.revisionId());
+                result.add(appliedRule);
+                continue;
             } else {
                 Map<Long, Long> appliedFields = new HashMap<>();
                 targetId = approveResource(sourceKey.type(), existingId, options, resourceTargetProjectId, snapshot, actor, appliedFields);
@@ -391,7 +429,12 @@ public class OfflineResourceImportService {
             var policy = options.normalizedResourceActions().getOrDefault(resource.key(),
                     type == TransferResourceType.VARIABLE ? options.normalizedVariablePolicy() : options.normalizedResourcePolicy());
             progress.report(92, "写入附属配置 · " + resource.key());
-            pageSettings.apply(resource, idMap, "OVERWRITE".equals(policy), bindings);
+            if (updatingProject && (type == TransferResourceType.PROJECT || TransferProjectUpdate.shared(resource,byKey))) {
+                // 已有项目保留接入鉴权，公共依赖的附属配置不参与项目更新。
+                continue;
+            }
+            boolean overwriteSettings = updatingProject ? !TransferProjectUpdate.shared(resource,byKey) : "OVERWRITE".equals(policy);
+            pageSettings.apply(resource, idMap, overwriteSettings, bindings);
         }
         Map<String, Object> response = new LinkedHashMap<>();
         response.put("status", "APPLIED");
@@ -451,24 +494,35 @@ public class OfflineResourceImportService {
         return approved.getResourceId();
     }
 
-    private Long importRuleDraft(Map<String, Object> configuration, Long existingId,
+    record ImportedRule(long definitionId, Long revisionId) {}
+
+    private ImportedRule importRuleDraft(Map<String, Object> configuration, Long existingId,
                                  TransferImportOptions options, Long targetProjectId, String actor, Set<Long> newRuleDrafts, boolean publishImmediately) {
-        if (existingId != null) throw new IllegalArgumentException("规则覆盖必须通过规则审批流程选择目标修订");
+        if (existingId != null && !options.updatingSetProject()) throw new IllegalArgumentException("规则覆盖必须通过规则审批流程选择目标修订");
         RuleDefinition definition = JSON.parseObject(CanonicalJson.write(configuration), RuleDefinition.class);
         definition.setId(null);
         definition.setProjectId(projectId(TransferResourceType.RULE, options, targetProjectId));
         definition.setScope("GLOBAL".equals(configuration.get("scope")) || "GLOBAL".equals(options.normalizedScope()) ? "GLOBAL" : "PROJECT");
-        RuleDefinition created = definitionService.createWithContent(definition);
-        RuleRevision revision = lifecycleService.createDraft(created.getId(), null);
+        Long target = existingId == null ? definitionService.createWithContent(definition).getId() : existingId;
+        RuleRevision revision = lifecycleService.createDraft(target, null);
         Map<String, Object> content = object(configuration.get("content"));
         RuleDraftSaveRequest save = new RuleDraftSaveRequest();
-        save.setDefinitionId(created.getId());
+        save.setDefinitionId(target);
         save.setRevisionId(revision.getId());
         save.setLockVersion(revision.getLockVersion() == null ? 0 : revision.getLockVersion());
-        save.setModelJson(String.valueOf(content.getOrDefault("modelJson", "{}")));
-        save.setOpenApiConfigJson(content.get("openApiConfigJson") == null ? null : String.valueOf(content.get("openApiConfigJson")));
+        Object design = content.getOrDefault("modelJson", "{}");
+        save.setModelJson(design instanceof String text ? text : CanonicalJson.write(design));
+        Object api = content.get("openApiConfigJson");
+        save.setOpenApiConfigJson(api == null || api instanceof String ? (String) api : CanonicalJson.write(api));
         save.setUpdateOpenApiConfig(true);
-        var saved = newRuleDrafts.isEmpty() ? draftService.save(save) : draftService.saveImportedDraft(save, newRuleDrafts);
+        var saved = existingId != null ? draftService.saveProjectUpdate(save, newRuleDrafts)
+                : newRuleDrafts.isEmpty() ? draftService.save(save) : draftService.saveImportedDraft(save, newRuleDrafts);
+        if (saved == null && existingId != null) {
+            lifecycleService.deleteDraft(target, revision.getId(), save.getLockVersion());
+            return new ImportedRule(target,null);
+        }
+        if (options.updatingSetProject() && !saved.isCompileSuccess())
+            throw new IllegalArgumentException("导入规则编译失败：" + definition.getRuleCode() + " " + saved.getCompileMessage());
         if (publishImmediately) {
             RuleRevision savedRevision = saved.getRevision();
             RuleLifecycleActionRequest action = new RuleLifecycleActionRequest();
@@ -478,7 +532,7 @@ public class OfflineResourceImportService {
             var approved = approvalService.approve(submitted.getGovernanceRequestId(), review, actor);
             if (!"APPROVED".equals(approved.getStatus())) throw new IllegalStateException("迁移规则发布审批未通过，请重新预检：" + approved.getStatus());
         }
-        return created.getId();
+        return new ImportedRule(target,revision.getId());
     }
 
     static List<TransferBundle.Resource> topologicalOrder(List<TransferBundle.Resource> resources) {

@@ -122,6 +122,7 @@ public class OfflineResourceTransferController {
             TransferImportOptions parsed = options == null || options.isBlank()
                     ? new TransferImportOptions(null, "PROJECT", "REUSE", "SUFFIX", "_imported", false, null, null, Map.of())
                     : JSON.parseObject(options, TransferImportOptions.class);
+            parsed.requireSinglePackageOptions();
             return ApiResponse.ok(service.preview(file.getBytes(), parsed));
         } catch (com.hengshucredit.rule.server.security.ConsoleAccessDeniedException denied) {
             throw denied;
@@ -137,16 +138,23 @@ public class OfflineResourceTransferController {
     @PostMapping(value = "/project-set/preview", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     @RequirePermission("transfer:import")
     public ApiResponse<com.hengshucredit.rule.server.transfer.TransferProjectSetService.Result> previewSet(
-            @RequestPart("file") MultipartFile file, @RequestParam(defaultValue = "false") boolean updateFunctions) {
-        return ApiResponse.ok(projectSets.preview(file, updateFunctions));
+            @RequestPart("file") MultipartFile file, @RequestParam(defaultValue = "false") boolean updateFunctions,
+            @RequestPart(value = "setTargets", required = false) String setTargets) {
+        return ApiResponse.ok(projectSets.preview(file, updateFunctions, parseSetTargets(setTargets)));
     }
 
     @PostMapping(value = "/project-set/import", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     @RequirePermission("transfer:import")
     public ApiResponse<com.hengshucredit.rule.server.transfer.TransferProjectSetService.Result> importSet(
             @RequestPart("file") MultipartFile file, @RequestPart("digest") String digest,
-            @RequestParam(defaultValue = "false") boolean updateFunctions) {
-        return ApiResponse.ok(projectSets.apply(file, digest, operatorResolver.resolve(), updateFunctions));
+            @RequestParam(defaultValue = "false") boolean updateFunctions,
+            @RequestPart(value = "setTargets", required = false) String setTargets) {
+        return ApiResponse.ok(projectSets.apply(file, digest, operatorResolver.resolve(), updateFunctions, parseSetTargets(setTargets)));
+    }
+
+    private static Map<String,Long> parseSetTargets(String json) {
+        if (json == null || json.isBlank()) return Map.of();
+        return JSON.parseObject(json, new com.alibaba.fastjson.TypeReference<Map<String,Long>>() {});
     }
 
     @GetMapping("/resource-fields")
@@ -163,6 +171,7 @@ public class OfflineResourceTransferController {
         try {
             if (file == null || file.isEmpty()) return ApiResponse.fail(com.hengshucredit.rule.model.PlatformCode.REQUEST_REJECTED, "离线迁移包不能为空");
             TransferImportOptions parsed = JSON.parseObject(options, TransferImportOptions.class);
+            parsed.requireSinglePackageOptions();
             String operator = operatorResolver == null ? ConsoleOperatorResolver.SYSTEM_CONSOLE : operatorResolver.resolve();
             Map<String, Object> result = importService.apply(file.getBytes(), parsed, operator);
             result.put("options", parsed);

@@ -16,6 +16,31 @@ public class OfflineRulePublicationGovernanceTest {
         verifyImport(true, false); // 固定用例先落库，由提交后的回归流程处理发布。
     }
 
+    @Test public void projectUpdateCompilesAnIndependentRevisionOnOriginalDefinition() {
+        var service = new OfflineResourceImportService();
+        var options = new TransferImportOptions(4L,"PROJECT","REUSE","OVERWRITE","",false,"P",null,Map.of(),false,
+                List.of(),Map.of(),Map.of(),Map.of(),Map.of(),false,Map.of("P",4L));
+        var revision = new RuleRevision(); revision.setId(81L); revision.setLockVersion(0);
+        ReflectionTestUtils.setField(service,"lifecycleService",new RuleLifecycleService() {
+            @Override public RuleRevision createDraft(Long id,Long base) {
+                assertEquals(Long.valueOf(17),id); assertNull(base); return revision;
+            }
+        });
+        ReflectionTestUtils.setField(service,"draftService",new RuleDraftService() {
+            @Override public RuleDraftSaveResponse saveProjectUpdate(RuleDraftSaveRequest request,Set<Long> imported) {
+                assertEquals(Long.valueOf(17),request.getDefinitionId());
+                assertEquals(Long.valueOf(81),request.getRevisionId());
+                assertEquals(Integer.valueOf(0),request.getLockVersion());
+                assertEquals("{\"script\":\"return 2;\"}",request.getModelJson());
+                var response = new RuleDraftSaveResponse(); response.setRevision(revision); response.setCompileSuccess(true); return response;
+            }
+        });
+        OfflineResourceImportService.ImportedRule result = ReflectionTestUtils.invokeMethod(service,"importRuleDraft",
+                Map.of("ruleCode","r","content",Map.of("modelJson",Map.of("script","return 2;"))),
+                17L,options,4L,"owner",Set.of(),false);
+        assertEquals(new OfflineResourceImportService.ImportedRule(17,81L),result);
+    }
+
     private void verifyImport(boolean publish, boolean expectedApproval) {
         var service = new OfflineResourceImportService(); var events = new ArrayList<String>();
         var revision = new RuleRevision(); revision.setId(30L); revision.setDefinitionId(20L); revision.setLockVersion(0);
@@ -43,8 +68,10 @@ public class OfflineRulePublicationGovernanceTest {
             }
         });
         var options = new TransferImportOptions(null, "GLOBAL", "REUSE", "SUFFIX", "_copy", false, null, null, Map.of(), publish);
-        Long id = ReflectionTestUtils.invokeMethod(service, "importRuleDraft", Map.of("ruleCode", "copy", "content", Map.of("modelJson", "{\"script\":\"return 1;\"}")), null, options, 0L, "reviewer", java.util.Set.of(), expectedApproval);
-        assertEquals(Long.valueOf(20), id);
+        OfflineResourceImportService.ImportedRule imported = ReflectionTestUtils.invokeMethod(service, "importRuleDraft", Map.of("ruleCode", "copy", "content", Map.of("modelJson", "{\"script\":\"return 1;\"}")), null, options, 0L, "reviewer", java.util.Set.of(), expectedApproval);
+        assertNotNull(imported);
+        assertEquals(20L, imported.definitionId());
+        assertEquals(Long.valueOf(30L), imported.revisionId());
         assertEquals(expectedApproval ? List.of("governed-submit", "governed-approve") : List.of(), events);
     }
 }
