@@ -1,13 +1,8 @@
 <template>
   <div class="uiue-list-page management-list-page sftp-page">
     <dismissible-guidance guide-id="sftp.intro" label="SFTP 数据源提示" heading="SFTP 数据源配置">
-      维护可复用的 SFTP 连接池。规则执行时的 SFTP 文件读取会沿用当前规则 trace_id，并在查询日志中保留远端文件地址。
+      内置 SFTP 用于项目进件文件、素材和模型上传。外部数据源使用可复用的连接池。规则执行时的 SFTP 文件读取会沿用当前规则 trace_id，并在查询日志中保留远端文件地址。
     </dismissible-guidance>
-
-    <el-descriptions title="引擎内置 SFTP" :column="1" border size="small">
-      <template #extra><engine-sftp-settings /></template>
-      <el-descriptions-item label="系统连接">只读 · 用于项目进件文件、素材和模型上传</el-descriptions-item>
-    </el-descriptions>
 
     <el-tabs model-value="datasource" class="sftp-tabs" :before-leave="navigateTab">
       <el-tab-pane label="数据源配置" name="datasource" />
@@ -26,19 +21,38 @@
     </div>
 
     <el-alert v-if="loadError" type="error" :closable="false" show-icon :title="loadError"><el-button link type="primary" :disabled="loading" @click="load">重新加载</el-button></el-alert>
-    <el-table class="management-table" :data="rows" border size="small" :aria-busy="loading" show-overflow-tooltip>
+    <el-table class="management-table" :data="tableRows" row-key="id" border size="small" :aria-busy="loading" show-overflow-tooltip>
       <el-table-column v-for="column in visibleDatasourceColumns" :key="column.key" :prop="column.key" :label="column.label" :min-width="column.minWidth" :align="column.align">
         <template #default="{ row }">
-          <el-tag v-if="column.key === 'scope'" size="small" :type="row.scope === 'GLOBAL' ? 'warning' : 'success'">{{ row.scope === 'GLOBAL' ? '全局' : '项目' }}</el-tag>
+          <template v-if="row === engineRow">
+            <el-tag v-if="column.key === 'scope'" size="small" type="info">系统</el-tag>
+            <template v-else>{{ engineRow[column.key] || '—' }}</template>
+          </template>
+          <el-tag v-else-if="column.key === 'scope'" size="small" :type="row.scope === 'GLOBAL' ? 'warning' : 'success'">{{ row.scope === 'GLOBAL' ? '全局' : '项目' }}</el-tag>
           <template v-else-if="column.key === 'address'">{{ row.host }}:{{ row.port || 22 }}{{ row.basePath || '/' }}</template>
           <template v-else-if="column.key === 'pool'">{{ row.minIdle ?? 1 }} / {{ row.maxPoolSize ?? 8 }}</template>
           <governance-resource-status v-else-if="column.key === 'status'" resource-type="SFTP" :resource-id="row.id" :status="row.status"><el-tag size="small" :type="row.status === 1 ? 'success' : 'info'">{{ row.status === 1 ? '启用' : '停用' }}</el-tag></governance-resource-status>
           <template v-else>{{ row[column.key] || '—' }}</template>
         </template>
       </el-table-column>
-      <el-table-column label="操作" width="250" fixed="right" align="center"><template #default="{ row }"><el-button v-permission="{ code: 'database:edit', projectId: (row.projectId ?? row.ownerProjectId), scope: (row.scope ?? row.ownerScope) }" link type="primary" size="small" @click="openEdit(row)">编辑</el-button><el-button v-permission="{ code: 'database:edit', projectId: (row.projectId ?? row.ownerProjectId), scope: (row.scope ?? row.ownerScope) }" link type="success" size="small" @click="test(row)">测试</el-button><governance-publish-action resource-type="SFTP" :resource-id="row.id" /><el-button v-permission="{ code: 'database:edit', projectId: (row.projectId ?? row.ownerProjectId), scope: (row.scope ?? row.ownerScope) }" link type="danger" size="small" @click="remove(row)">删除</el-button></template></el-table-column>
+      <el-table-column label="操作" width="250" fixed="right" align="center">
+        <template #default="{ row }">
+          <template v-if="row === engineRow">
+            <engine-sftp-settings />
+            <el-button v-permission="{ code: 'database:edit', scope: 'GLOBAL' }" link type="success" size="small" :loading="testingEngine" @click="testEngine">测试</el-button>
+          </template>
+          <template v-else>
+            <el-button v-permission="{ code: 'database:edit', projectId: (row.projectId ?? row.ownerProjectId), scope: (row.scope ?? row.ownerScope) }" link type="primary" size="small" @click="openEdit(row)">编辑</el-button>
+            <el-button v-permission="{ code: 'database:edit', projectId: (row.projectId ?? row.ownerProjectId), scope: (row.scope ?? row.ownerScope) }" link type="success" size="small" @click="test(row)">测试</el-button>
+            <governance-publish-action resource-type="SFTP" :resource-id="row.id" />
+            <el-button v-permission="{ code: 'database:edit', projectId: (row.projectId ?? row.ownerProjectId), scope: (row.scope ?? row.ownerScope) }" link type="danger" size="small" @click="remove(row)">删除</el-button>
+          </template>
+        </template>
+      </el-table-column>
     </el-table>
-    <el-pagination style="margin-top: 12px; text-align: right" :current-page="query.pageNum" :page-size="query.pageSize" :total="total" layout="total,sizes,prev,pager,next" :page-sizes="[10, 20, 30, 50]" @current-change="page => { query.pageNum = page; load() }" @size-change="size => { query.pageSize = size; query.pageNum = 1; load() }" />
+    <el-pagination style="margin-top: 12px; text-align: right" :current-page="query.pageNum" :page-size="query.pageSize" :total="total" layout="slot,sizes,prev,pager,next" :page-sizes="[10, 20, 30, 50]" @current-change="page => { query.pageNum = page; load() }" @size-change="size => { query.pageSize = size; query.pageNum = 1; load() }">
+      <span class="el-pagination__total">共 {{ total }} 个外部数据源</span>
+    </el-pagination>
 
     <el-dialog v-model="dialogVisible" :title="form.id ? '编辑 SFTP 数据源' : '新建 SFTP 数据源'" width="820px" class="resizable-config-dialog" :close-on-click-modal="false" :before-close="closeDialog" :show-close="!saving" :close-on-press-escape="!saving">
       <el-alert v-if="connectionTestStatus !== 'idle'" :type="connectionTestOutdated ? 'warning' : connectionTestStatus" :title="connectionTestOutdated ? '连接配置已变更，请重新测试' : connectionTestMessage" :closable="false" show-icon />
@@ -62,7 +76,7 @@
 import { reservedCodeRule, reservedCodeError } from '@/utils/reservedContentCode'
 import EngineSftpSettings from './EngineSftpSettings.vue'
 import DismissibleGuidance from '@/components/common/DismissibleGuidance.vue'
-import { createSftpDatasource, deleteSftpDatasource, getSftpDatasource, listSftpDatasources, testSftpDatasource, testSftpDatasourceDraft, updateSftpDatasource } from '@/api/sftp'
+import { createSftpDatasource, deleteSftpDatasource, getSftpDatasource, listSftpDatasources, testEngineSftp, testSftpDatasource, testSftpDatasourceDraft, updateSftpDatasource } from '@/api/sftp'
 import { editableResource } from '@/api/governance'
 import { completeResourceChange } from '@/utils/governanceWorkspace'
 import ProjectFilterSelect from '@/components/ProjectFilterSelect.vue'
@@ -88,6 +102,8 @@ export default {
   data() {
     return {
       repairDatasourceCode: false,
+      engineRow: Object.freeze({ id: 'ENGINE', datasourceCode: 'ENGINE', datasourceName: '引擎内置 SFTP', status: '系统只读' }),
+      testingEngine: false,
       datasourceColumns: [
       { key: 'scope', label: '作用范围', minWidth: 90, align: 'center' }, { key: 'projectName', label: '项目名称', minWidth: 130 },
       { key: 'datasourceCode', label: '数据源编码', minWidth: 150, required: true }, { key: 'datasourceName', label: '数据源名称', minWidth: 150 },
@@ -98,6 +114,7 @@ export default {
   beforeUnmount() { this.listRequestId++; this.testRequestId++; this.editRequestId++ },
   watch: { dialogVisible: { flush: 'sync', handler(visible) { if (!visible) this.resetConnectionTest() } } },
   computed: {
+    tableRows() { return [this.engineRow, ...this.rows] },
     visibleDatasourceColumns() { return this.datasourceColumnOrder.map(key => this.datasourceColumns.find(column => column.key === key)).filter(Boolean) },
     connectionTestOutdated() { return Boolean(this.connectionTestSignature && this.connectionTestSignature !== JSON.stringify(this.normalize(this.form))) },
   },
@@ -202,6 +219,13 @@ export default {
       } finally {
         if (requestId === this.testRequestId) this.testing = false
       }
+    },
+    async testEngine() {
+      if (this.testingEngine) return
+      this.testingEngine = true
+      try { await testEngineSftp(); this.$message.success('引擎内置 SFTP 连接成功') }
+      catch (error) { if (!error.requestErrorNotified) this.$message.error(error.message || '引擎内置 SFTP 连接失败') }
+      finally { this.testingEngine = false }
     },
     async test(row) { try { await testSftpDatasource(row.id); this.$message.success('SFTP 连接成功') } catch (e) { /* request interceptor already shows the error */ } },
     remove(row) { this.$confirm(`确定删除「${row.datasourceName}」？`, '确认删除', { type: 'warning' }).then(async () => { const response = await deleteSftpDatasource(row.id); await completeResourceChange(this, response, () => this.load()) }).catch(() => {}) },

@@ -1,53 +1,56 @@
 <template>
-  <el-button v-if="canAccounts || canPolicy" size="small" @click="open">引擎 SFTP 服务配置</el-button>
-  <el-dialog v-model="visible" title="引擎 SFTP 服务配置" width="880px" append-to-body destroy-on-close
+  <el-button v-if="canAccounts || canPolicy" link type="primary" size="small" @click="open">服务配置</el-button>
+  <el-dialog v-model="visible" class="engine-sftp-settings" title="引擎 SFTP 服务配置" width="880px" append-to-body destroy-on-close
     :before-close="close" :close-on-click-modal="false" :close-on-press-escape="!saving" :show-close="!saving">
     <el-tabs v-model="tab" :before-leave="leaveTab" @tab-change="load">
       <el-tab-pane v-if="canAccounts" label="上传账户" name="accounts" />
       <el-tab-pane v-if="canPolicy" label="限流与熔断" name="policy" />
       <el-tab-pane v-if="canPolicy" label="封禁记录" name="bans" />
     </el-tabs>
-    <el-alert v-if="error" type="error" :title="error" :closable="false" show-icon>
-      <el-button link @click="load">重新加载</el-button>
-    </el-alert>
-    <section v-if="tab === 'accounts'" :aria-busy="loading">
-      <div class="uiue-search-container uiue-filter-toolbar">
-        <el-form inline size="small" @submit.prevent="searchAccounts">
-          <el-form-item label="账户"><el-input v-model="search" clearable placeholder="登录名或显示名称" /></el-form-item>
-          <el-form-item><el-button native-type="submit" type="primary">查询</el-button></el-form-item>
-        </el-form>
-        <el-button size="small" @click="load">刷新</el-button>
-      </div>
-      <el-table :data="accounts" border size="small">
-        <el-table-column label="控制台账户" min-width="120" prop="username" />
-        <el-table-column label="显示名称" min-width="110" prop="displayName" />
-        <el-table-column label="SFTP 登录名" min-width="100"><template #default="{ row }">{{ row.mode ? 'u' + row.id : '—' }}</template></el-table-column>
-        <el-table-column label="文件权限" min-width="100"><template #default="{ row }">{{ modes[row.mode] || '未开通' }}{{ row.active ? '' : '（账户未启用）' }}</template></el-table-column>
-        <el-table-column label="操作" width="90" fixed="right"><template #default="{ row }">
-          <el-button v-if="mayEdit(row)" link type="primary" @click="edit(row)">{{ row.mode ? '管理' : '开通' }}</el-button>
-        </template></el-table-column>
-      </el-table>
-    </section>
-    <el-form v-if="tab === 'policy' && policy" label-position="top" size="small" :disabled="saving || loading" class="policy-grid">
-      <el-form-item v-for="field in fields" :key="field.key" :label="field.label">
-        <el-input-number v-model="policy[field.key]" :min="1" :max="field.max" :precision="0" controls-position="right" />
-      </el-form-item>
-      <p class="help">策略适用于随包部署的独立 SFTP 服务。认证请求按来源 IP 跨连接计数。失败窗口内 IP 累计失败、账户连续失败任一达到阈值即封禁；完整登录成功会清零该账户的失败次数。文件读写按上传账户汇总，达到上限后等待下一秒继续。</p>
-    </el-form>
-    <section v-if="tab === 'bans'" :aria-busy="loading">
-      <div class="ban-toolbar"><span>到期后自动解封。账户和来源 IP 分别计数。</span><el-button size="small" @click="load">刷新</el-button></div>
-      <el-table :data="bans" border size="small" empty-text="当前没有生效的封禁">
-        <el-table-column label="封禁对象" min-width="160"><template #default="{ row }">{{ subjectName(row.subject) }}</template></el-table-column>
-        <el-table-column label="原因" min-width="110"><template #default="{ row }">{{ row.reason === 'RATE' ? '登录频率超限' : '认证失败达到阈值' }}</template></el-table-column>
-        <el-table-column prop="failures" label="失败次数" width="85" />
-        <el-table-column label="自动解封时间" min-width="158"><template #default="{ row }">{{ new Date(row.blockedUntil).toLocaleString() }}</template></el-table-column>
-        <el-table-column label="操作" width="75" fixed="right"><template #default="{ row }">
-          <el-button link type="primary" :disabled="saving" @click="release(row)">解封</el-button>
-        </template></el-table-column>
-      </el-table>
-    </section>
-    <el-pagination v-if="tab !== 'policy' && total > 20" :current-page="page" :page-size="20" :total="total"
-      layout="prev,pager,next,total" @current-change="changePage" />
+    <div class="settings-content" :aria-busy="loading">
+      <div v-if="loading && tab === 'policy' && !policy" role="status"><app-loading-icon /> 正在加载策略</div>
+      <el-alert v-if="error" type="error" :title="error" :closable="false" show-icon>
+        <el-button link @click="load">重新加载</el-button>
+      </el-alert>
+      <section v-if="tab === 'accounts'" :aria-busy="loading">
+        <div class="uiue-search-container uiue-filter-toolbar">
+          <el-form inline size="small" @submit.prevent="searchAccounts">
+            <el-form-item label="账户"><el-input v-model="search" clearable placeholder="登录名或显示名称" /></el-form-item>
+            <el-form-item><el-button native-type="submit" type="primary">查询</el-button></el-form-item>
+          </el-form>
+          <el-button size="small" @click="load">刷新</el-button>
+        </div>
+        <el-table :data="accounts" border size="small">
+          <el-table-column label="控制台账户" min-width="120" prop="username" />
+          <el-table-column label="显示名称" min-width="110" prop="displayName" />
+          <el-table-column label="SFTP 登录名" min-width="100"><template #default="{ row }">{{ row.mode ? 'u' + row.id : '—' }}</template></el-table-column>
+          <el-table-column label="文件权限" min-width="100"><template #default="{ row }">{{ modes[row.mode] || '未开通' }}{{ row.active ? '' : '（账户未启用）' }}</template></el-table-column>
+          <el-table-column label="操作" width="90" fixed="right"><template #default="{ row }">
+            <el-button v-if="mayEdit(row)" link type="primary" @click="edit(row)">{{ row.mode ? '管理' : '开通' }}</el-button>
+          </template></el-table-column>
+        </el-table>
+      </section>
+      <el-form v-if="tab === 'policy' && policy" label-position="top" size="small" :disabled="saving || loading" class="policy-grid">
+        <el-form-item v-for="field in fields" :key="field.key" :label="field.label">
+          <el-input-number v-model="policy[field.key]" :min="1" :max="field.max" :precision="0" controls-position="right" />
+        </el-form-item>
+        <p class="help">策略适用于随包部署的独立 SFTP 服务。认证请求按来源 IP 跨连接计数。失败窗口内 IP 累计失败、账户连续失败任一达到阈值即封禁；完整登录成功会清零该账户的失败次数。文件读写按上传账户汇总，达到上限后等待下一秒继续。</p>
+      </el-form>
+      <section v-if="tab === 'bans'" :aria-busy="loading">
+        <div class="ban-toolbar"><span>到期后自动解封。账户和来源 IP 分别计数。</span><el-button size="small" @click="load">刷新</el-button></div>
+        <el-table :data="bans" border size="small" empty-text="当前没有生效的封禁">
+          <el-table-column label="封禁对象" min-width="160"><template #default="{ row }">{{ subjectName(row.subject) }}</template></el-table-column>
+          <el-table-column label="原因" min-width="110"><template #default="{ row }">{{ row.reason === 'RATE' ? '登录频率超限' : '认证失败达到阈值' }}</template></el-table-column>
+          <el-table-column prop="failures" label="失败次数" width="85" />
+          <el-table-column label="自动解封时间" min-width="158"><template #default="{ row }">{{ new Date(row.blockedUntil).toLocaleString() }}</template></el-table-column>
+          <el-table-column label="操作" width="75" fixed="right"><template #default="{ row }">
+            <el-button link type="primary" :disabled="saving" @click="release(row)">解封</el-button>
+          </template></el-table-column>
+        </el-table>
+      </section>
+      <el-pagination v-if="tab !== 'policy' && total > 20" :current-page="page" :page-size="20" :total="total"
+        layout="prev,pager,next,total" @current-change="changePage" />
+    </div>
     <template #footer>
       <el-button :disabled="saving" @click="close()">关闭</el-button>
       <el-button v-if="tab === 'policy'" :disabled="saving || loading" @click="reloadPolicy">重新加载策略</el-button>
@@ -74,6 +77,7 @@
 <script setup>
 import { computed, onDeactivated, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
+import AppLoadingIcon from '@/components/common/AppLoadingIcon.vue'
 import { getCurrentUser, hasPermission } from '@/security/permissionState'
 import { listEngineSftpAccounts, saveEngineSftpAccount, getEngineSftpPolicy, saveEngineSftpPolicy, listEngineSftpBans, unblockEngineSftp } from '@/api/sftp'
 
@@ -125,6 +129,7 @@ async function leaveTab() {
   if (saving.value || (dirty.value && !await confirm('放弃未保存的策略修改？', '切换配置'))) return false
   page.value = 1
   policy.value = null
+  total.value = 0
   return true
 }
 async function load() {
@@ -209,6 +214,9 @@ onDeactivated(() => { generation++; visible.value = false; editing.value = false
 </script>
 
 <style scoped>
+:global(.engine-sftp-settings) { height: min(560px, calc(100dvh - 32px)); }
+:global(.engine-sftp-settings > .el-dialog__body) { display: flex; flex-direction: column; overflow: hidden; }
+.settings-content { flex: 1; min-height: 0; overflow: auto; scrollbar-gutter: stable; }
 .policy-grid { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,250px),1fr)); gap: 4px 20px; }
 .policy-grid .help { grid-column: 1 / -1; }
 .help,.ban-toolbar { color: var(--el-text-color-secondary); font-size: 13px; }

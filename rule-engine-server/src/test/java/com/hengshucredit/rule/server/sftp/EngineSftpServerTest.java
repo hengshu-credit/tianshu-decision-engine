@@ -16,6 +16,17 @@ import static org.junit.Assert.*;
 public class EngineSftpServerTest {
     @Rule public TemporaryFolder files = new TemporaryFolder();
 
+    @Test public void connectionTestChecksManagedDirectoryWithoutCreatingIt() throws Exception {
+        var root = files.getRoot().toPath();
+        try (var fixture = new EngineSftpFixture(root)) {
+            fixture.nodeA.testConnection();
+            var managed = root.resolve("files/managed");
+            java.nio.file.Files.move(managed, root.resolve("moved-managed"));
+            assertThrows(com.hengshucredit.rule.model.PlatformException.class, fixture.nodeA::testConnection);
+            assertFalse(java.nio.file.Files.exists(managed));
+        }
+    }
+
     @Test public void uploadAndReadUseAuthorizedProjectAndRevocationStopsActiveSession() throws Exception {
         try (var fixture = new EngineSftpFixture(files.getRoot().toPath())) {
             var accounts = fixture.accounts;

@@ -3,9 +3,11 @@ package com.hengshucredit.rule.server.controller.mgmt;
 import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.hengshucredit.rule.model.ApiResponse;
 import com.hengshucredit.rule.server.security.RequirePermission;
+import com.hengshucredit.rule.server.security.ConsoleProjectAccess;
 import com.hengshucredit.rule.server.service.ConsoleAccountManagementService;
 import com.hengshucredit.rule.server.service.ConsoleOperatorResolver;
 import com.hengshucredit.rule.server.sftp.EngineSftpAccounts;
+import com.hengshucredit.rule.server.sftp.DefaultSftpClient;
 import com.hengshucredit.rule.server.sftp.EngineSftpProtection;
 import com.hengshucredit.rule.server.system.SystemSettingsAccess;
 import jakarta.servlet.http.HttpServletRequest;
@@ -21,6 +23,15 @@ public class EngineSftpManagementController {
     private final ConsoleAccountManagementService management;
     private final ConsoleOperatorResolver operator;
     private final SystemSettingsAccess access;
+    private final DefaultSftpClient client;
+    private final ConsoleProjectAccess projectAccess;
+
+    @PostMapping("/test") @RequirePermission("database:edit")
+    public ApiResponse<Void> test() {
+        projectAccess.requirePermission("database:edit", null);
+        client.testConnection();
+        return ApiResponse.ok();
+    }
 
     @GetMapping("/accounts") @RequirePermission("account:manage")
     public ApiResponse<IPage<EngineSftpAccounts.Account>> accounts(HttpServletRequest request,

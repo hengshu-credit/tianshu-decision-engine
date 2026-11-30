@@ -38,6 +38,7 @@ export function previewSftpLog(logId, options = {}) {
 }
 
 const engine = '/rule/sftp/engine'
+export const testEngineSftp = () => request.post(engine + '/test')
 export const listEngineSftpAccounts = params => request.get(engine + '/accounts', { params })
 export const saveEngineSftpAccount = (id, data) => request.put(engine + '/accounts/' + id, data)
 export const getEngineSftpPolicy = () => request.get(engine + '/policy')

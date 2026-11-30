@@ -347,6 +347,7 @@ for (const width of [1440, 560]) test(`SFTP ${width}px 查询、连接测试与�
   await expectCompactSftpLayout(page)
   await page.locator('.el-pagination .btn-next').click()
   await expect.poll(() => queries.at(-1)?.pageNum).toBe('2')
+  await expect(page.locator('.management-table .el-table__body tr').first()).toContainText('引擎内置 SFTP')
   await page.getByPlaceholder('编码', { exact: true }).fill('Existing_Sftp')
   await page.getByRole('button', { name: '查询', exact: true }).click()
   await expect.poll(() => queries.at(-1)).toMatchObject({ pageNum: '1', datasourceCode: 'Existing_Sftp' })
@@ -382,8 +383,11 @@ for (const width of [1440, 560]) test(`SFTP ${width}px 查询、连接测试与�
   harness.assertClean()
 })
 
-test('引擎 SFTP 服务配置只修改选中的账户、策略版本与封禁记录', async ({ page }) => {
-  const permissions = ['database:view', 'account:manage', 'account:password-reset', 'system:edit']
+for (const width of [560, 1440]) test(`引擎 SFTP ${width}px 首行测试与服务配置切换、保存和解封`, async ({ page }) => {
+  const origin = process.env.E2E_DEV_BASE_URL || 'http://tianshu.local'
+  const permissions = ['database:view', 'database:edit', 'account:manage', 'account:password-reset', 'system:edit']
+  let releasePolicy
+  const policyReady = new Promise(resolve => { releasePolicy = resolve })
   let account = { id: 24, username: 'supplier', displayName: '上传方', active: true, mode: 'READ_WRITE', revision: 7 }
   let policy = { ipAttemptsPerMinute: 120, fileRequestsPerSecond: 256, failureThreshold: 8, failureWindowSeconds: 300, banSeconds: 900, revision: 2 }
   const ban = { subject: 'USER:24', reason: 'FAILURE', failures: 8, blockedUntil: Date.now() + 600000 }
@@ -391,14 +395,15 @@ test('引擎 SFTP 服务配置只修改选中的账户、策略版本与封禁�
   const apiData = new Map([
     ['/api/auth/console/config', { loginEnabled: true }],
     ['/api/auth/console/me', { userId: 1, username: 'operator', permissions, defaultPermissions: permissions, globalEditable: true }],
-    ['/api/rule/sftp/list', { records: [], total: 0 }],
+    ['/api/rule/sftp/list', { records: [{ id: 51, scope: 'GLOBAL', datasourceCode: 'EXTERNAL', datasourceName: '外部文件源', status: 1 }], total: 1 }],
+    ['POST /api/rule/sftp/engine/test', null],
     ['/api/rule/sftp/engine/accounts', () => ({ records: [account], total: 1 })],
     ['PUT /api/rule/sftp/engine/accounts/24', ({ request }) => {
       expect(request.postDataJSON()).toEqual({ mode: 'READ_ONLY', publicKey: '', revoke: false, revision: 7 })
       account = { ...account, mode: 'READ_ONLY', revision: 8 }
       return null
     }],
-    ['/api/rule/sftp/engine/policy', () => policy],
+    ['/api/rule/sftp/engine/policy', async () => { await policyReady; return policy }],
     ['PUT /api/rule/sftp/engine/policy', ({ request }) => {
       expect(request.postDataJSON()).toEqual({ ...policy, failureThreshold: 4 })
       policy = { ...request.postDataJSON(), revision: 3 }
@@ -411,10 +416,19 @@ test('引擎 SFTP 服务配置只修改选中的账户、策略版本与封禁�
       return null
     }],
   ])
-  await installDistRoutes(page, { apiData })
-  await page.setViewportSize({ width: 560, height: 850 })
-  await page.goto('http://tianshu.local/index.html#/sftp')
-  await page.getByRole('button', { name: '引擎 SFTP 服务配置' }).click()
+  const harness = await installDistRoutes(page, { origin, liveStatic: Boolean(process.env.E2E_DEV_BASE_URL), apiData })
+  await page.setViewportSize({ width, height: 850 })
+  await page.goto(origin + '/#/sftp')
+  const rows = page.locator('.management-table .el-table__body tr')
+  await expect(rows.nth(1)).toContainText('外部文件源')
+  await expect(page.locator('.el-pagination__total')).toHaveText('共 1 个外部数据源')
+  const engine = rows.first()
+  await expect(engine).toContainText('引擎内置 SFTP')
+  await expect(engine.getByRole('button')).toHaveText(['服务配置', '测试'])
+  await engine.getByRole('button', { name: '测试', exact: true }).click()
+  await expect(page.getByText('引擎内置 SFTP 连接成功', { exact: true })).toBeVisible()
+  expect(harness.requests.filter(r => r.method === 'POST' && new URL(r.url).pathname === '/api/rule/sftp/engine/test')).toHaveLength(1)
+  await engine.getByRole('button', { name: '服务配置', exact: true }).click()
   const settings = page.getByRole('dialog', { name: '引擎 SFTP 服务配置' })
   const row = settings.getByRole('row').filter({ hasText: 'supplier' })
   await row.getByRole('button', { name: '管理' }).click()
@@ -423,8 +437,20 @@ test('引擎 SFTP 服务配置只修改选中的账户、策略版本与封禁�
   await page.getByRole('option', { name: '只读', exact: true }).click()
   await edit.getByRole('button', { name: '保存', exact: true }).click()
   await expect(row).toContainText('只读')
+  const tabBar = settings.getByRole('tablist')
+  const footer = settings.getByRole('button', { name: '关闭', exact: true }).last()
+  const geometry = async () => {
+    const box = await settings.locator('.el-dialog').boundingBox()
+    return [box.x, box.y, box.width, box.height, (await tabBar.boundingBox()).y, (await footer.boundingBox()).y]
+  }
+  const initial = await geometry()
   await settings.getByRole('tab', { name: '限流与熔断' }).click()
+  await expect(settings.getByRole('status')).toContainText('正在加载策略')
+  expect(await geometry()).toEqual(initial)
+  releasePolicy()
   const limit = settings.getByRole('spinbutton', { name: '封禁前允许尝试的失败次数' })
+  await expect(limit).toBeVisible()
+  expect(await geometry()).toEqual(initial)
   await limit.fill('4')
   await limit.press('Tab')
   await settings.getByRole('button', { name: '保存策略' }).click()
@@ -433,5 +459,6 @@ test('引擎 SFTP 服务配置只修改选中的账户、策略版本与封禁�
   await settings.getByRole('button', { name: '解封', exact: true }).click()
   await page.locator('.el-message-box:visible').getByRole('button', { name: '确定' }).click()
   await expect(settings.getByText('当前没有生效的封禁')).toBeVisible()
+  expect(await geometry()).toEqual(initial)
   expect(await settings.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true)
 })

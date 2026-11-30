@@ -1,5 +1,7 @@
 package com.hengshucredit.rule.server.sftp;
 
+import com.hengshucredit.rule.model.PlatformCode;
+import com.hengshucredit.rule.model.PlatformException;
 import com.hengshucredit.rule.server.upload.UploadSecurity;
 import jakarta.annotation.PostConstruct;
 import jakarta.annotation.PreDestroy;
@@ -151,6 +153,15 @@ public final class DefaultSftpClient {
         try (var sftp = channel()) {
             if (file(sftp, path) != null) sftp.remove(path);
         } catch (IOException e) { throw new IllegalStateException("无法清理 SFTP 暂存文件", e); }
+    }
+
+    public void testConnection() {
+        try (var sftp = channel()) {
+            if (!sftp.lstat("/managed").isDirectory()) throw new IOException("托管目录无效");
+        } catch (IOException e) {
+            throw new PlatformException(PlatformCode.SFTP_ERROR,
+                    "内置 SFTP 测试失败，请检查服务连接、认证和托管目录", e);
+        }
     }
 
     public boolean contains(String path) {
