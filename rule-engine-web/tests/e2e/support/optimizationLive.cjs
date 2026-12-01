@@ -7,13 +7,22 @@ async function login(page, route) {
   await page.locator('button[type="submit"]').click()
   await expect(page.locator('.layout-sidebar')).toBeVisible()
 }
+async function confirmApproval(page) {
+  const source = await page.evaluate(() => {
+    const projectId = new URLSearchParams(globalThis.location.hash.split('?')[1]).get('projectId')
+    return globalThis.history.state?.back || (projectId ? '/approval?projectId=' + projectId : '/approval')
+  })
+  const response = page.waitForResponse(result => /\/requests\/\d+\/approve$/.test(result.url()) && result.request().method() === 'POST')
+  await page.getByRole('dialog', { name: '通过并立即生效', exact: true }).getByRole('button', { name: '确认', exact: true }).click()
+  expect((await (await response).json()).data.status).toBe('APPROVED')
+  await expect.poll(() => new URL(page.url()).hash.slice(1)).toBe(source)
+}
 async function approve(page, name) {
   await page.getByRole('navigation', { name: '主导航' }).getByRole('button', { name: '审批管理', exact: true }).click()
   await page.getByRole('row').filter({ hasText: name }).first().getByRole('button', { name: '查看', exact: true }).click()
   await expect(page).toHaveURL(/#\/approval\/\d+/)
   await page.getByRole('button', { name: '通过并生效', exact: true }).click()
-  await page.getByRole('dialog', { name: '通过并立即生效', exact: true }).getByRole('button', { name: '确认', exact: true }).click()
-  await expect(page.locator('.header-meta')).toContainText('已通过', { timeout: 30000 })
+  await confirmApproval(page)
 }
 async function submitRow(page, name) {
   await page.getByRole('row').filter({ hasText: name }).getByRole('button', { name: '发布', exact: true }).click()
@@ -85,4 +94,4 @@ async function execute(page) {
   await dialog.getByRole('button', { name: '关闭', exact: true }).click()
   return body.data
 }
-module.exports = { login, approve, submitRow, createRule, field, literal, save, execute }
+module.exports = { confirmApproval, login, approve, submitRow, createRule, field, literal, save, execute }

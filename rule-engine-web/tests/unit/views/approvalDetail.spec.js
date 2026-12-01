@@ -60,7 +60,7 @@ vi.mock('@/api/governance', () => ({
 
 vi.mock('vue-router', () => ({
   useRoute: () => ({ params: { id: '12' } }),
-  useRouter: () => ({ push: vi.fn(), back: vi.fn() })
+  useRouter: () => ({ push: vi.fn(), back: vi.fn(), replace: vi.fn() })
 }))
 
 import { flushPromises, shallowMount } from '@test-utils'
@@ -68,6 +68,7 @@ import { ElMessage } from 'element-plus'
 import * as definitionApi from '@/api/definition'
 import { approveGovernanceRequest, restoreGovernanceVersion } from '@/api/governance'
 import { clearCurrentUser, setCurrentUser } from '@/security/permissionState'
+import ApprovalActionDialog from '@/views/approval/ApprovalActionDialog.vue'
 import ApprovalDetail from '@/views/approval/ApprovalDetail.vue'
 
 describe('统一审批详情', () => {
@@ -175,7 +176,7 @@ describe('统一审批详情', () => {
     await flushPromises()
     await wrapper.setData({ detail: { request: { id: 80, resourceType: 'VARIABLE', resourceId: 8, action: 'CREATE', status: 'EDITING', draftSnapshotJson: '{}' }, diff: { fields: [] }, versions: [] } })
     expect(wrapper.vm.pendingNewContent).toBe(false)
-    expect(wrapper.vm.cancelLabel).toBe('删除新增草稿')
+    expect(wrapper.vm.availableActions.find(action => action.key === 'cancel').title).toBe('删除新增草稿')
     await wrapper.setData({ detail: { ...wrapper.vm.detail, request: { ...wrapper.vm.detail.request, status: 'PENDING' } } })
     expect(wrapper.vm.pendingNewContent).toBe(true)
     expect(wrapper.text()).not.toContain('撤回新增申请')
@@ -196,15 +197,15 @@ describe('统一审批详情', () => {
     wrapper.unmount()
   })
   test('审批请求失败保留意见和对话框，不产生未处理拒绝', async () => {
-    const wrapper = shallowMount(ApprovalDetail, { global: { directives: { permission: {} } } })
-    await flushPromises()
-    wrapper.vm.openAction('approve')
-    wrapper.vm.actionComment = '审查意见'
+    const wrapper = shallowMount(ApprovalActionDialog)
+    wrapper.vm.open({ id: 12 }, 'approve')
+    wrapper.vm.comment = '审查意见'
     approveGovernanceRequest.mockRejectedValueOnce(Object.assign(new Error('发布写入失败'), { requestErrorNotified: true }))
-    await expect(wrapper.vm.confirmAction()).resolves.toBeUndefined()
-    expect(wrapper.vm.actionDialogVisible).toBe(true)
-    expect(wrapper.vm.actionComment).toBe('审查意见')
-    expect(wrapper.vm.actionLoading).toBe(false)
+    await expect(wrapper.vm.confirm()).resolves.toBeUndefined()
+    expect(wrapper.vm.visible).toBe(true)
+    expect(wrapper.vm.comment).toBe('审查意见')
+    expect(wrapper.vm.loading).toBe(false)
+    expect(wrapper.emitted('completed')).toBeUndefined()
     expect(ElMessage.success).not.toHaveBeenCalled()
     wrapper.unmount()
   })
@@ -300,10 +301,25 @@ describe('统一审批详情', () => {
       global: { directives: { permission: {} } }
     })
     await flushPromises()
-    wrapper.vm.goBack()
+    const original = window.history.state
+    window.history.replaceState({ back: '/ledger?tab=changes' }, '')
+    try {
+      wrapper.vm.actionCompleted('approve', { id: 12, status: 'APPROVED' })
+    } finally {
+      window.history.replaceState(original, '')
+    }
 
     expect(wrapper.vm.navigation.back).toHaveBeenCalledTimes(1)
     expect(wrapper.vm.navigation.push).not.toHaveBeenCalled()
+  })
+
+  test('直接打开的审批详情完成后回到对应项目的审批列表', async () => {
+    const wrapper = shallowMount(ApprovalDetail, { global: { directives: { permission: {} } } })
+    await flushPromises()
+    wrapper.vm.route.query = { projectId: '9' }
+    wrapper.vm.actionCompleted('cancel', { id: 12, status: 'CANCELLED' })
+    expect(wrapper.vm.navigation.replace).toHaveBeenCalledWith({ path: '/approval', query: { projectId: 9 } })
+    wrapper.unmount()
   })
 
   test('配置差异可选择历史生效版本与当前审批版本比较', async() => {
@@ -514,14 +530,12 @@ describe('统一审批详情', () => {
     approveGovernanceRequest.mockResolvedValueOnce({
       data: { status: 'CONFLICT' }
     })
-    const wrapper = shallowMount(ApprovalDetail, {
-      global: { directives: { permission: {} } }
-    })
-    await flushPromises()
-    wrapper.vm.activeAction = 'approve'
+    const wrapper = shallowMount(ApprovalActionDialog)
+    wrapper.vm.open({ id: 12 }, 'approve')
+    await wrapper.vm.confirm()
 
-    await wrapper.vm.confirmAction()
-
+    expect(wrapper.emitted('completed')).toBeUndefined()
+    expect(wrapper.emitted('refresh')).toHaveLength(1)
     expect(ElMessage.warning).toHaveBeenCalledWith(
       '审批内容或依赖已变化，已生成可编辑草稿，请重新提交审批'
     )

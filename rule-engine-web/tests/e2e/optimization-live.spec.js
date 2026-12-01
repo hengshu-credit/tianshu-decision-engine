@@ -1,3 +1,4 @@
+const { confirmApproval } = require('./support/optimizationLive.cjs')
 const { openRuleCaseTools, returnToRuleTest } = require('./support/ruleCaseTools.cjs')
 const { test, expect } = require('@playwright/test')
 
@@ -12,8 +13,7 @@ async function login(page, username, password, path = '/project') {
 }
 async function approveCurrent(page) {
   await page.getByRole('button', { name: '通过并生效', exact: true }).click()
-  await page.getByRole('dialog', { name: '通过并立即生效', exact: true }).getByRole('button', { name: '确认', exact: true }).click()
-  await expect(page.getByText('已通过', { exact: true }).first()).toBeVisible({ timeout: 30000 })
+  await confirmApproval(page)
 }
 async function publishDatabase(page, name) {
   await page.getByRole('navigation', { name: '主导航' }).getByRole('button', { name: '数据库管理', exact: true }).click()
@@ -72,9 +72,7 @@ test('隔离环境通过 UI 新建项目、提交审批、生效并测试数据�
   const approvalRow = page.getByRole('row').filter({ hasText: projectName })
   await approvalRow.getByRole('button', { name: '查看', exact: true }).click()
   await page.getByRole('button', { name: '通过并生效', exact: true }).click()
-  await page.getByRole('dialog', { name: '通过并立即生效', exact: true }).getByRole('button', { name: '确认', exact: true }).click()
-  await expect(page.getByRole('dialog', { name: '通过并立即生效', exact: true })).toBeHidden({ timeout: 30000 })
-  await expect(page.getByText('已通过', { exact: true }).first()).toBeVisible()
+  await confirmApproval(page)
   await page.getByRole('navigation', { name: '主导航' }).getByRole('button', { name: '数据库管理', exact: true }).click()
   await page.getByRole('button', { name: '新建数据库', exact: true }).click()
   await expect(page).toHaveURL(/#\/database\/new(?:\?|$)/)

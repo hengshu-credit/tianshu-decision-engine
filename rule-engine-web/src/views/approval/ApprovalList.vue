@@ -1,93 +1,65 @@
 <template>
   <div class="uiue-list-page approval-page management-list-page">
-    <dismissible-guidance tag="p" guide-id="approvals.intro" label="审批任务说明">优先处理待审批事项，也可按申请人、资源和动作追踪变更；仅展示本人及明确授权的记录。</dismissible-guidance>
-
-    <section class="summary-grid" aria-label="审批任务概览">
-      <button
-        v-for="item in summaryCards"
-        :key="item.key"
-        type="button"
-        class="summary-card"
-        :class="{ 'is-active': summarySelection === item.key }"
-        @click="applySummary(item.key)"
-      >
-        <span>{{ item.label }}</span>
-        <strong>{{ item.value }}</strong>
-        <small>{{ item.help }}</small>
-      </button>
+    <section aria-label="审批任务概览">
+      <el-tabs v-model="activeScope" @tab-change="changeScope">
+        <el-tab-pane v-for="scope in taskScopes" :key="scope.name" :name="scope.name" :label="scope.label">
+          <template #label>
+            {{ scope.label }}<span v-if="scope.count" class="scope-count" aria-hidden="true">{{ summary[scope.count] }}</span>
+          </template>
+        </el-tab-pane>
+      </el-tabs>
     </section>
 
-    <section class="approval-card management-table-region">
-      <el-tabs
-        v-model="activeScope"
-        class="module-tabs"
-        @tab-change="changeScope"
-      >
-        <el-tab-pane
-          v-for="scope in taskScopes"
-          :key="scope.name"
-          :label="scope.label"
-          :name="scope.name"
-        />
-      </el-tabs>
-
-      <div class="filter-bar uiue-search-container uiue-filter-toolbar">
-        <el-form inline size="small" class="approval-filters" @submit.prevent @keyup.enter="search">
-          <el-form-item label="关键词" class="approval-keyword">
-            <remote-filter-select
-              v-model:value="filters.keyword"
-              :fetch-options="fetchKeywordOptions"
-              :option-fields="['requestNo', 'changeSummary']"
-              allow-free-input
-              placeholder="审批单号或变更说明"
-            />
-          </el-form-item>
-          <el-form-item label="资源类型">
-            <el-select popper-class="filter-select-options" v-model="filters.resourceType" clearable filterable placeholder="全部类型">
-              <el-option v-for="item in resourceOptions" :key="item.value" :label="item.label" :title="item.label" :value="item.value" />
-            </el-select>
-          </el-form-item>
-          <el-form-item v-if="activeScope !== 'PENDING'" label="申请状态">
-            <el-select popper-class="filter-select-options" v-model="filters.status" clearable placeholder="全部状态">
-              <el-option v-for="item in visibleStatusOptions" :key="item.value" :label="item.label" :title="item.label" :value="item.value" />
-            </el-select>
-          </el-form-item>
-          <el-form-item label="生命周期动作">
-            <el-select popper-class="filter-select-options" v-model="filters.action" clearable placeholder="全部动作">
-              <el-option v-for="item in actionOptions" :key="item.value" :label="item.label" :title="item.label" :value="item.value" />
-            </el-select>
-          </el-form-item>
-          <el-form-item class="approval-query-actions">
-            <el-button type="primary" @click="search">查询</el-button>
-            <el-button @click="resetFilters">重置</el-button>
-          </el-form-item>
-        </el-form>
-        <div class="uiue-btn-bar">
-          <div class="btn-right">
-            <table-column-settings v-model="tableColumnOrders.approvalColumns" :columns="approvalColumns" storage-key="tianshu:table-columns:approval-list" />
-          </div>
+    <div class="filter-bar uiue-search-container uiue-filter-toolbar">
+      <el-form inline size="small" class="approval-filters" @submit.prevent @keyup.enter="search">
+        <el-form-item label="关键词" class="approval-keyword">
+          <remote-filter-select
+            v-model:value="filters.keyword"
+            :fetch-options="fetchKeywordOptions"
+            :option-fields="['requestNo', 'changeSummary']"
+            allow-free-input
+            placeholder="审批单号或变更说明"
+          />
+        </el-form-item>
+        <el-form-item label="资源类型">
+          <el-select popper-class="filter-select-options" v-model="filters.resourceType" clearable filterable placeholder="全部类型">
+            <el-option v-for="item in resourceOptions" :key="item.value" :label="item.label" :title="item.label" :value="item.value" />
+          </el-select>
+        </el-form-item>
+        <el-form-item v-if="!['PENDING', 'MY_DRAFT'].includes(activeScope)" label="申请状态">
+          <el-select popper-class="filter-select-options" v-model="filters.status" clearable placeholder="全部状态">
+            <el-option v-for="item in visibleStatusOptions" :key="item.value" :label="item.label" :title="item.label" :value="item.value" />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="生命周期动作">
+          <el-select popper-class="filter-select-options" v-model="filters.action" clearable placeholder="全部动作">
+            <el-option v-for="item in actionOptions" :key="item.value" :label="item.label" :title="item.label" :value="item.value" />
+          </el-select>
+        </el-form-item>
+        <el-form-item class="approval-query-actions">
+          <el-button type="primary" @click="search">查询</el-button>
+          <el-button @click="resetFilters">重置</el-button>
+        </el-form-item>
+      </el-form>
+      <div class="uiue-btn-bar">
+        <div class="btn-right">
+          <table-column-settings v-model="tableColumnOrders.approvalColumns" :columns="approvalColumns" storage-key="tianshu:table-columns:approval-list" />
         </div>
       </div>
+    </div>
 
-      <el-table show-overflow-tooltip
-        :aria-busy="loading"
-        :data="records"
-        row-key="id"
-        class="approval-table management-table"
-        @row-click="openDetail"
-      >
-        <template v-for="columnKey in (tableColumnOrders.approvalColumns || approvalColumns.map(column => column.key))" :key="columnKey">
-        <el-table-column v-if="columnKey === 'request'" label="审批申请" min-width="250">
-          <template #default="{ row }">
-            <div class="request-cell">
-              <span class="request-icon">{{ moduleInitial(row.resourceType) }}</span>
-              <span>
-                <strong>{{ resourceTitle(row) }}</strong>
-                <small>{{ row.requestNo }}</small>
-              </span>
-            </div>
-          </template>
+    <el-table border size="small" show-overflow-tooltip
+      :aria-busy="loading"
+      :data="records"
+      row-key="id"
+      class="approval-table management-table"
+      @row-click="openDetail"
+    >
+      <template v-for="columnKey in (tableColumnOrders.approvalColumns || approvalColumns.map(column => column.key))" :key="columnKey">
+        <el-table-column v-if="columnKey === 'request'" label="资源名称" min-width="180">
+          <template #default="{ row }">{{ resourceTitle(row) }}</template>
         </el-table-column>
+        <el-table-column v-if="columnKey === 'requestNo'" prop="requestNo" label="审批单号" min-width="210" />
         <el-table-column v-if="columnKey === 'type'" label="类型" width="110">
           <template #default="{ row }">
             {{ resourceTypeLabel(row.resourceType) }}
@@ -95,12 +67,12 @@
         </el-table-column>
         <el-table-column v-if="columnKey === 'action'" label="动作" width="100">
           <template #default="{ row }">
-            <span class="action-label">{{ actionLabel(row.action) }}</span>
+            {{ actionLabel(row.action) }}
           </template>
         </el-table-column>
         <el-table-column v-if="columnKey === 'status'" label="状态" width="110">
           <template #default="{ row }">
-            <el-tag :type="statusType(row.status)" effect="light">
+            <el-tag :type="statusType(row.status)" size="small">
               {{ statusLabel(row.status) }}
             </el-tag>
           </template>
@@ -111,39 +83,31 @@
             {{ formatTime(row.submitTime || row.createTime) }}
           </template>
         </el-table-column>
-        </template>
-        <el-table-column class-name="table-operation-column" :show-overflow-tooltip="false" label="操作" :width="operationColumnWidth(['查看'])" fixed="right">
-          <template #default="{ row }">
-            <el-button link type="primary" @click.stop="openDetail(row)">
-              查看
-            </el-button>
-          </template>
-        </el-table-column>
-        <template #empty>
-          <div class="empty-state">
-            <strong>{{ emptyTitle }}</strong>
-            <span>{{ emptyHelp }}</span>
+      </template>
+      <el-table-column class-name="table-operation-column" :show-overflow-tooltip="false" label="操作" :width="actionColumnWidth" align="center" fixed="right">
+        <template #default="{ row }">
+          <div class="table-operation-group" @click.stop>
+            <el-button link size="small" type="primary" @click="openDetail(row)">查看</el-button>
+            <el-button v-for="action in actionsById.get(row.id)" :key="action.key"
+              link size="small" :type="action.type" :title="action.title"
+              @click="$refs.actionDialog.open(row, action.key)">{{ action.label }}</el-button>
           </div>
         </template>
-      </el-table>
+      </el-table-column>
+      <template #empty>{{ emptyTitle }}</template>
+    </el-table>
 
-      <footer class="pagination-row">
-        <span>共 {{ total }} 条</span>
-        <el-pagination
-          v-model:current-page="pageNum"
-          v-model:page-size="pageSize"
-          layout="prev, pager, next"
-          :total="total"
-          @current-change="loadRequests"
-        />
-      </footer>
-    </section>
+    <el-pagination v-model:current-page="pageNum" v-model:page-size="pageSize"
+      layout="total, sizes, prev, pager, next" :page-sizes="[10, 20, 30, 50, 100, 200, 500]" :total="total"
+      @current-change="loadRequests" @size-change="search" />
+    <approval-action-dialog ref="actionDialog" @completed="actionCompleted" @refresh="refreshApprovals" />
   </div>
 </template>
 
 <script>
 import { pageTabState } from '@/mixins/pageTabState'
-import DismissibleGuidance from '@/components/common/DismissibleGuidance.vue'
+import ApprovalActionDialog from './ApprovalActionDialog.vue'
+import { approvalActions } from './approvalActions'
 import router from '@/router'
 import {
   getGovernanceSummary,
@@ -200,15 +164,16 @@ const RESOURCE_OPTIONS = [
 ]
 
 export default {
-  mixins: [pageTabState('activeScope', ['PENDING', 'MINE', 'COMPLETED', 'ALL'])],
+  mixins: [pageTabState('activeScope', ['PENDING', 'MY_DRAFT', 'MINE', 'COMPLETED', 'ALL'])],
   name: 'ApprovalList',
-  components: { DismissibleGuidance, RemoteFilterSelect, TableColumnSettings },
+  components: { ApprovalActionDialog, RemoteFilterSelect, TableColumnSettings },
   props: { initialScope: { type: String, default: 'PENDING' } },
   data() {
     return {
       tableColumnOrders: { approvalColumns: null },
       approvalColumns: [
-        { key: 'request', label: '审批申请' },
+        { key: 'request', label: '资源名称' },
+        { key: 'requestNo', label: '审批单号' },
         { key: 'type', label: '类型' },
         { key: 'action', label: '动作' },
         { key: 'status', label: '状态' },
@@ -216,9 +181,10 @@ export default {
         { key: 'submitTime', label: '提交时间' },
       ],
       taskScopes: [
-        { name: 'PENDING', label: '待处理' },
-        { name: 'MINE', label: '我的申请' },
-        { name: 'COMPLETED', label: '已结束' },
+        { name: 'PENDING', label: '待处理', count: 'pendingCount' },
+        { name: 'MY_DRAFT', label: '我的草稿', count: 'myDraftCount' },
+        { name: 'MINE', label: '我的申请', count: 'myRequestCount' },
+        { name: 'COMPLETED', label: '已结束', count: 'completedCount' },
         { name: 'ALL', label: '全部记录' },
       ],
       resourceOptions: RESOURCE_OPTIONS,
@@ -249,33 +215,20 @@ export default {
     }
   },
   computed: {
-    summaryCards() {
-      return [
-        {
-          key: 'PENDING',
-          label: '待处理',
-          value: this.summary.pendingCount,
-          help: '等待审批并生效',
-        },
-        {
-          key: 'MY_DRAFT',
-          label: '我的草稿',
-          value: this.summary.myDraftCount,
-          help: '尚未提交的申请',
-        },
-        {
-          key: 'MINE',
-          label: '我的申请',
-          value: this.summary.myRequestCount,
-          help: '我发起的全部记录',
-        },
-        {
-          key: 'COMPLETED',
-          label: '已结束',
-          value: this.summary.completedCount,
-          help: '已通过、驳回或取消',
-        },
-      ]
+    scopeQuery() {
+      return this.activeScope === 'MY_DRAFT'
+        ? { taskScope: 'MINE', status: 'EDITING' }
+        : { taskScope: this.activeScope, status: this.filters.status || undefined }
+    },
+    actionsById() {
+      return new Map(this.records.map(row => [row.id, approvalActions(row)]))
+    },
+    actionColumnWidth() {
+      let width = getOperationColumnWidth(['查看'])
+      for (const actions of this.actionsById.values()) {
+        width = Math.max(width, getOperationColumnWidth(['查看', ...actions.map(action => action.label)]))
+      }
+      return width
     },
     visibleStatusOptions() {
       if (this.activeScope !== 'COMPLETED') return this.statusOptions
@@ -283,24 +236,10 @@ export default {
         TERMINAL_STATUS_VALUES.has(item.value)
       )
     },
-    summarySelection() {
-      if (this.activeScope === 'PENDING') return 'PENDING'
-      if (this.activeScope === 'MINE' && this.filters.status === 'EDITING') {
-        return 'MY_DRAFT'
-      }
-      if (this.activeScope === 'MINE' && !this.filters.status) return 'MINE'
-      if (this.activeScope === 'COMPLETED') return 'COMPLETED'
-      return ''
-    },
     emptyTitle() {
       return this.activeScope === 'PENDING'
         ? '当前没有等待处理的审批'
         : '没有符合条件的审批记录'
-    },
-    emptyHelp() {
-      return this.activeScope === 'PENDING'
-        ? '新的业务变更提交后会自动出现在这里。'
-        : '可以调整资源类型、状态或关键词后重新查询。'
     },
   },
   created() {
@@ -332,11 +271,17 @@ export default {
       this.loadSummary()
       this.loadRequests()
     },
-    operationColumnWidth(labels) { return getOperationColumnWidth(labels) },
+    actionCompleted(action) {
+      if (action !== 'submit' && window.history.state?.back) {
+        router.back()
+      } else {
+        this.refreshApprovals()
+      }
+    },
     fetchKeywordOptions({ query, pageNum, pageSize }) {
       return listGovernanceRequests({
         ...this.filters,
-        taskScope: this.activeScope,
+        ...this.scopeQuery,
         projectId: this.contextProjectId || undefined,
         keyword: query,
         pageNum,
@@ -357,11 +302,10 @@ export default {
       this.loading = true
       try {
         const response = await listGovernanceRequests({
-          taskScope: this.activeScope,
+          ...this.scopeQuery,
           tab: undefined,
           resourceType: this.filters.resourceType || undefined,
           keyword: this.filters.keyword || undefined,
-          status: this.filters.status || undefined,
           action: this.filters.action || undefined,
           projectId: this.contextProjectId || undefined,
           pageNum: this.pageNum,
@@ -377,7 +321,7 @@ export default {
     },
     changeScope() {
       this.pageNum = 1
-      if (this.activeScope === 'PENDING') this.filters.status = ''
+      if (['PENDING', 'MY_DRAFT'].includes(this.activeScope)) this.filters.status = ''
       if (
         this.activeScope === 'COMPLETED' &&
         !TERMINAL_STATUS_VALUES.has(this.filters.status)
@@ -398,23 +342,6 @@ export default {
         action: '',
       }
       this.search()
-    },
-    applySummary(key) {
-      this.pageNum = 1
-      if (key === 'PENDING') {
-        this.activeScope = 'PENDING'
-        this.filters.status = ''
-      } else if (key === 'MY_DRAFT') {
-        this.activeScope = 'MINE'
-        this.filters.status = 'EDITING'
-      } else if (key === 'MINE') {
-        this.activeScope = 'MINE'
-        this.filters.status = ''
-      } else {
-        this.activeScope = 'COMPLETED'
-        this.filters.status = ''
-      }
-      this.loadRequests()
     },
     openDetail(row) {
       if (!this.contextProjectId) {
@@ -463,9 +390,6 @@ export default {
         value.validationName || value.billingName || value.projectName ||
         `${this.resourceTypeLabel(row.resourceType)} #${row.resourceId}`
     },
-    moduleInitial(type) {
-      return this.resourceTypeLabel(type).slice(0, 1)
-    },
     resourceTypeLabel(type) {
       return {
         VARIABLE: '字段',
@@ -511,150 +435,19 @@ export default {
 </script>
 
 <style scoped>
-.approval-page {
-  color: var(--tianshu-text-primary);
-}
-
-.approval-card {
-  overflow: hidden;
-  border: 1px solid var(--tianshu-border-subtle);
-  border-radius: 4px;
-  background: var(--tianshu-bg-surface);
-  box-shadow: var(--tianshu-shadow-small);
-}
-
-.summary-grid {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 12px;
-  margin-bottom: 16px;
-}
-
-.summary-card {
-  display: flex;
-  min-height: 108px;
-  flex-direction: column;
-  align-items: flex-start;
-  padding: 16px 18px;
-  border: 1px solid var(--tianshu-border-subtle);
-  border-radius: 4px;
-  background: var(--tianshu-bg-surface);
-  color: var(--tianshu-text-secondary);
-  cursor: pointer;
-  text-align: left;
-  transition: border-color 0.18s ease, box-shadow 0.18s ease;
-}
-
-.summary-card:hover,
-.summary-card.is-active {
-  border-color: var(--el-color-primary-light-5);
-  box-shadow: 0 8px 22px var(--tianshu-primary-shadow);
-}
-
-.summary-card.is-active {
-  background: var(--tianshu-bg-active);
-}
-
-.summary-card strong {
-  margin: 7px 0 3px;
-  color: var(--tianshu-text-primary);
-  font-size: 28px;
-}
-
-.summary-card small {
+.scope-count {
+  margin-left: 6px;
   color: var(--tianshu-text-tertiary);
-}
-
-.module-tabs {
-  padding: 0 22px;
-  border-bottom: 1px solid var(--tianshu-border-subtle);
-}
-
-.filter-bar {
-  padding: 18px 22px;
-  background: var(--tianshu-bg-soft);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
 }
 
 .approval-filters .approval-keyword { width: 252px; max-width: 100%; }
 .approval-filters :deep(.el-select) { width: 128px; }
 .approval-query-actions :deep(.el-form-item__content) { flex-wrap: nowrap; }
-.filter-bar > .uiue-btn-bar {
-  margin-bottom: 0;
-}
+.approval-table :deep(tbody tr) { cursor: pointer; }
+.approval-page > .el-pagination { margin-top: 16px; }
 
-.approval-table {
-  cursor: pointer;
-}
-
-.request-cell {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-}
-
-.request-cell > span:last-child {
-  display: flex;
-  min-width: 0;
-  flex-direction: column;
-}
-
-.request-cell strong {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.request-cell small {
-  margin-top: 3px;
-  color: var(--tianshu-text-tertiary);
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-}
-
-.request-icon {
-  display: grid;
-  width: 36px;
-  height: 36px;
-  flex: 0 0 36px;
-  place-items: center;
-  border: 1px solid var(--tianshu-info-border);
-  border-radius: 9px;
-  background: var(--tianshu-info-bg);
-  color: var(--tianshu-info-text);
-  font-weight: 700;
-}
-
-.action-label {
-  color: var(--tianshu-text-secondary);
-  font-weight: 600;
-}
-
-.pagination-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 16px 22px;
-  border-top: 1px solid var(--tianshu-border-subtle);
-  color: var(--tianshu-text-tertiary);
-  font-size: 13px;
-}
-
-.empty-state {
-  display: flex;
-  flex-direction: column;
-  gap: 5px;
-  padding: 46px 0;
-  color: var(--tianshu-text-tertiary);
-}
-
-.empty-state strong {
-  color: var(--tianshu-text-secondary);
-}
-
-@media (max-width: 900px) {
-  .summary-grid {
-    grid-template-columns: 1fr 1fr;
-  }
-}
 @media (max-width: 560px) {
   .approval-filters :deep(.el-form-item__label) {
     width: 7em;

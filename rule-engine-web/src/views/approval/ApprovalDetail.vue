@@ -24,42 +24,13 @@
           </el-button>
           <el-button
             v-if="request.status === 'EDITING' && canManageDraft"
-            v-permission="resourceEditPermission"
             @click="runPreflight"
           >
             依赖预检
           </el-button>
-          <el-button
-            v-if="request.status === 'EDITING' && canManageDraft"
-            v-permission="['approval:submit', resourceSubmitPermission]"
-            type="primary"
-            @click="openAction('submit')"
-          >
-            提交审批
-          </el-button>
-          <el-button
-            v-if="request.status === 'PENDING'"
-            v-permission="'approval:approve'"
-            type="success"
-            @click="openAction('approve')"
-          >
-            通过并生效
-          </el-button>
-          <el-button
-            v-if="request.status === 'PENDING'"
-            v-permission="'approval:approve'"
-            type="danger"
-            plain
-            @click="openAction('reject')"
-          >
-            驳回
-          </el-button>
-          <el-button
-            v-if="['EDITING', 'PENDING'].includes(request.status) && canManageDraft && !pendingNewContent"
-            v-permission="resourceEditPermission"
-            @click="openAction('cancel')"
-          >
-            {{ cancelLabel }}
+          <el-button v-for="action in availableActions" :key="action.key" :type="action.type"
+            :plain="action.key === 'reject'" @click="$refs.actionDialog.open(request, action.key)">
+            {{ action.title }}
           </el-button>
         </div>
       </div>
@@ -351,28 +322,7 @@
       </template>
     </main>
 
-    <el-dialog v-model="actionDialogVisible" :title="actionDialogTitle" width="520px">
-      <el-form label-position="top">
-        <el-form-item :label="activeAction === 'reject' ? '驳回原因' : '操作说明'">
-          <el-input
-            v-model="actionComment"
-            type="textarea"
-            :rows="4"
-            :placeholder="actionPlaceholder"
-          />
-        </el-form-item>
-      </el-form>
-      <template #footer>
-        <el-button @click="actionDialogVisible = false">取消</el-button>
-        <el-button
-          :type="activeAction === 'reject' ? 'danger' : 'primary'"
-          :loading="actionLoading"
-          @click="confirmAction"
-        >
-          确认
-        </el-button>
-      </template>
-    </el-dialog>
+    <approval-action-dialog ref="actionDialog" @completed="actionCompleted" @refresh="loadDetail" />
     <el-dialog v-model="versionPreviewVisible" :title="versionPreviewTitle" width="760px">
       <version-snapshot-panel v-if="versionPreviewVisible && request" :resource-type="request.resourceType"
         :snapshot="versionPreviewSnapshot" :modified-label="versionPreviewTitle" />
@@ -389,17 +339,14 @@ import { chooseVersionRestore } from '@/utils/versionRestore'
 import { isNewContentRequest } from '@/utils/governanceWorkspace'
 import { useRoute, useRouter } from 'vue-router'
 import {
-  approveGovernanceRequest,
-  cancelGovernanceRequest,
   getGovernanceRequest,
   preflightGovernanceRequest,
-  rejectGovernanceRequest,
   restoreGovernanceVersion,
-  submitGovernanceRequest
 } from '@/api/governance'
 import { listRuleRevisions } from '@/api/definition'
-import { getCurrentUser, hasPermission } from '@/security/permissionState'
-import { resourceActionPermission } from '@/security/pickerAccess'
+import { hasPermission } from '@/security/permissionState'
+import ApprovalActionDialog from './ApprovalActionDialog.vue'
+import { approvalActions, canManageDraft } from './approvalActions'
 import { formatSnapshotJson } from '@/utils/versionSnapshot'
 import { parseMetadataResponse } from '@/utils/metadataResponse'
 import { operationColumnWidth as getOperationColumnWidth } from '@/utils/operationColumnWidth'
@@ -410,7 +357,7 @@ import LineageGraph from '@/views/lineage/LineageGraph.vue'
 export default {
   name: 'ApprovalDetail',
   mixins: [workspaceTabTitleMixin(vm => vm.request ? vm.resourceTitle : '')],
-  components: { VersionSnapshotPanel, RuleVersionDiff, LineageGraph },
+  components: { ApprovalActionDialog, VersionSnapshotPanel, RuleVersionDiff, LineageGraph },
   setup() {
     return {
       route: useRoute(),
@@ -420,12 +367,8 @@ export default {
   data() {
     return {
       loading: false,
-      actionLoading: false,
       detailSequence: 0,
       detail: {},
-      actionDialogVisible: false,
-      activeAction: '',
-      actionComment: '',
       compareLeftKey: '',
       compareRightKey: 'CURRENT',
       versionPreviewVisible: false,
@@ -600,31 +543,9 @@ export default {
       if (this.preflightReport.valid === false) return '预检未通过'
       return '尚未预检'
     },
-    canManageDraft() {
-      if (!this.request) return false
-      const user = getCurrentUser()
-      return (!user || (user.operatorNames || [user.operatorName || user.username]).includes(this.request.applicant)) && hasPermission(resourceActionPermission(this.request.resourceType, 'edit'))
-    },
-    resourceSubmitPermission() { return resourceActionPermission(this.request?.resourceType, 'submit') },
-    resourceEditPermission() { return resourceActionPermission(this.request?.resourceType, 'edit') },
+    canManageDraft() { return canManageDraft(this.request) },
+    availableActions() { return this.request ? approvalActions(this.request) : [] },
     pendingNewContent() { return this.request?.status === 'PENDING' && isNewContentRequest(this.request) },
-    cancelLabel() {
-      if (this.request?.action !== 'CREATE') return '取消申请'
-      return this.request.status === 'EDITING' ? '删除新增草稿' : '撤回新增申请'
-    },
-    actionDialogTitle() {
-      return {
-        submit: '提交审批',
-        approve: '通过并立即生效',
-        reject: '驳回申请',
-        cancel: this.cancelLabel
-      }[this.activeAction] || '确认操作'
-    },
-    actionPlaceholder() {
-      return this.activeAction === 'reject'
-        ? '请说明需要修改的具体内容'
-        : '填写本次操作说明（可选）'
-    },
     releaseExplanation() {
       const changed = this.changedFields.length
       const dependencies = (this.detail.dependencies || []).length
@@ -734,7 +655,9 @@ export default {
       }[dependency.resolutionStatus] || '修复依赖后重新执行预检'
     },
     goBack() {
-      this.navigation.back()
+      if (window.history.state?.back) return this.navigation.back()
+      const projectId = normalizeProjectId(this.route.query?.projectId)
+      return this.navigation.replace({ path: '/approval', query: projectId ? { projectId } : {} })
     },
     async openRuleDesign() {
       const response = await listRuleRevisions(this.request.resourceId)
@@ -790,47 +713,11 @@ export default {
       }
       await this.loadDetail()
     },
-    openAction(action) {
-      this.activeAction = action
-      this.actionComment = ''
-      this.actionDialogVisible = true
-    },
-    async confirmAction() {
-      if (this.activeAction === 'reject' && !this.actionComment.trim()) {
-        ElMessage.warning('请填写驳回原因')
-        return
-      }
-      const actions = {
-        submit: submitGovernanceRequest,
-        approve: approveGovernanceRequest,
-        reject: rejectGovernanceRequest,
-        cancel: cancelGovernanceRequest
-      }
-      this.actionLoading = true
-      try {
-        const response = await actions[this.activeAction](
-          this.request.id, this.actionComment.trim(), this.activeAction === 'submit' ? this.request.snapshotDigest : undefined
-        )
-        this.actionDialogVisible = false
-        if (String(response.data?.id) === String(this.request.id) && response.data.status) {
-          this.detail.request = { ...this.request, ...response.data }
-        }
-        if (response.data && response.data.status === 'CONFLICT') {
-          ElMessage.warning(
-            '审批内容或依赖已变化，已生成可编辑草稿，请重新提交审批'
-          )
-        } else if (this.activeAction === 'reject') {
-          ElMessage.success(isNewContentRequest(this.request) ? '已驳回，新增草稿可继续编辑或删除' : '已驳回，资源继续使用当前生效版本')
-        } else {
-          ElMessage.success('操作成功')
-        }
-        await this.loadDetail()
-      } catch (error) {
-        if (error?.response?.status === 409) await this.loadDetail()
-        if (!error?.requestErrorNotified) ElMessage.error(error?.message || '审批操作失败，请重试')
-      } finally {
-        this.actionLoading = false
-      }
+    actionCompleted(action, updated) {
+      if (String(this.route.params.id) !== String(this.request.id)) return
+      if (updated?.status) this.detail.request = { ...this.request, ...updated }
+      if (action === 'submit') return this.loadDetail()
+      this.goBack()
     },
     async restoreVersion(version) {
       if (version.deleted || this.isSystemSetting) return

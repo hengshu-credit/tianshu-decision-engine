@@ -1032,19 +1032,19 @@ test('夜间模式下审批与修订字段区域使用主题表面色', async ({
 
   await page.goto('http://tianshu.local/index.html#/approval')
   await expectStyleUsesToken(
-    page.locator('.summary-card.is-active'),
-    'backgroundColor',
-    '--tianshu-bg-active'
+    page.getByRole('tab', { selected: true }),
+    'color',
+    '--tianshu-primary-text'
   )
   await expectStyleUsesToken(
-    page.locator('.filter-bar'),
-    'backgroundColor',
-    '--tianshu-bg-soft'
+    page.locator('.scope-count').first(),
+    'color',
+    '--tianshu-text-tertiary'
   )
   await expectStyleUsesToken(
-    page.locator('.request-icon').first(),
-    'backgroundColor',
-    '--tianshu-info-bg'
+    page.locator('.approval-page .uiue-filter-toolbar'),
+    'borderBottomColor',
+    '--tianshu-border-subtle'
   )
 
   await page.goto('http://tianshu.local/index.html#/rule/101')

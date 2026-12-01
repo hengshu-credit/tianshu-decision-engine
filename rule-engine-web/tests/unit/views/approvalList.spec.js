@@ -21,6 +21,8 @@ vi.mock('@/api/governance', () => ({
 
 import { flushPromises, shallowMount } from '@test-utils'
 import ApprovalList from '@/views/approval/ApprovalList.vue'
+import { approvalActions } from '@/views/approval/approvalActions'
+import { clearCurrentUser, setCurrentUser } from '@/security/permissionState'
 import router from '@/router'
 import * as governanceApi from '@/api/governance'
 
@@ -62,12 +64,30 @@ describe('统一审批列表', () => {
     await flushPromises()
 
     expect(wrapper.vm.taskScopes.map(tab => tab.label)).toEqual([
-      '待处理', '我的申请', '已结束', '全部记录'
+      '待处理', '我的草稿', '我的申请', '已结束', '全部记录'
     ])
     expect(wrapper.vm.activeScope).toBe('PENDING')
     expect(governanceApi.listGovernanceRequests).toHaveBeenCalledWith(
       expect.objectContaining({ taskScope: 'PENDING', tab: undefined })
     )
+  })
+
+  test('行内操作同时校验申请归属、项目授权和审批状态', () => {
+    const row = { applicant: 'owner', resourceType: 'DATABASE', projectId: 9, status: 'EDITING', action: 'UPDATE' }
+    const keys = overrides => approvalActions({ ...row, ...overrides }).map(action => action.key)
+    setCurrentUser({ username: 'owner', permissions: ['database:view', 'database:edit', 'approval:submit', 'approval:approve'],
+      projectPermissionOverrides: { 9: { 'database:submit': 'ALLOW' }, 10: { 'approval:approve': 'DENY' } } })
+    try {
+      expect(keys({})).toEqual(['submit', 'cancel'])
+      expect(keys({ applicant: 'other' })).toEqual([])
+      expect(keys({ projectId: 10 })).toEqual(['cancel'])
+      expect(keys({ status: 'PENDING' })).toEqual(['approve', 'reject', 'cancel'])
+      expect(keys({ status: 'PENDING', projectId: 10 })).toEqual(['cancel'])
+      expect(keys({ status: 'PENDING', action: 'CREATE' })).toEqual(['approve', 'reject'])
+      expect(keys({ status: 'APPROVED' })).toEqual([])
+    } finally {
+      clearCurrentUser()
+    }
   })
 
   test('资源筛选覆盖名单和计费等全部审批对象', async() => {

@@ -1,0 +1,32 @@
+import { getCurrentUser, hasPermission } from '@/security/permissionState'
+import { resourceActionPermission } from '@/security/pickerAccess'
+import { isNewContentRequest } from '@/utils/governanceWorkspace'
+
+export function canManageDraft(row) {
+  if (!row) return false
+  const user = getCurrentUser()
+  return (!user || user.operatorNames.includes(row.applicant)) &&
+    hasPermission(resourceActionPermission(row.resourceType, 'edit'), row)
+}
+
+export function cancelLabel(row) {
+  if (row.action !== 'CREATE') return '取消申请'
+  return row.status === 'EDITING' ? '删除新增草稿' : '撤回新增申请'
+}
+
+export function approvalActions(row) {
+  const actions = []
+  if (row.status === 'EDITING' && canManageDraft(row) &&
+    hasPermission('approval:submit', row) && hasPermission(resourceActionPermission(row.resourceType, 'submit'), row)) {
+    actions.push({ key: 'submit', label: '提交', title: '提交审批', type: 'primary' })
+  }
+  if (row.status === 'PENDING' && hasPermission('approval:approve', row) &&
+    hasPermission(resourceActionPermission(row.resourceType, 'view'), row)) {
+    actions.push({ key: 'approve', label: '通过', title: '通过并生效', type: 'success' },
+      { key: 'reject', label: '驳回', title: '驳回', type: 'danger' })
+  }
+  if ((row.status === 'EDITING' || (row.status === 'PENDING' && !isNewContentRequest(row))) && canManageDraft(row)) {
+    actions.push({ key: 'cancel', label: '取消', title: cancelLabel(row), type: 'info' })
+  }
+  return actions
+}

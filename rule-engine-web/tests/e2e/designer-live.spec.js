@@ -1,3 +1,4 @@
+const { confirmApproval } = require('./support/optimizationLive.cjs')
 const { expect, test } = require('@playwright/test')
 test.describe.configure({ mode: 'serial' })
 let publishedTestRule
@@ -92,8 +93,7 @@ test('真实设计器：页面创建、纯编译、草稿新增覆盖、提交�
   await page.getByRole('button', { name: '通过并生效', exact: true }).click()
   const approve = page.getByRole('dialog', { name: '通过并立即生效', exact: true })
   await approve.getByRole('textbox').fill('确认本地测试规则，验证发布原子性')
-  await approve.getByRole('button', { name: '确认', exact: true }).click()
-  await expect(page.locator('.header-meta')).toContainText('已通过', { timeout: 30000 })
+  await confirmApproval(page)
   await page.goto(`${base}/#/designer/script/${id}?projectId=1`)
   await expect(page.getByTestId('designer-version-select')).toContainText('发布版本 v1')
   await expect(editor).toHaveValue('return 8;')
@@ -117,8 +117,7 @@ test('真实设计器：页面创建、纯编译、草稿新增覆盖、提交�
     await page.getByRole('button', { name: '通过并生效', exact: true }).click()
     const approveDialog = page.getByRole('dialog', { name: '通过并立即生效', exact: true })
     await approveDialog.getByRole('textbox').fill('确认版本绑定回归测试')
-    await approveDialog.getByRole('button', { name: '确认', exact: true }).click()
-    await expect(page.locator('.header-meta')).toContainText('已通过', { timeout: 30000 })
+    await confirmApproval(page)
     const versionsResponse = page.waitForResponse(response => new URL(response.url()).pathname === `/api/rule/definition/${id}/published-versions`)
     await page.goto(`${base}/#/designer/script/${id}?projectId=1`)
     return (await (await versionsResponse).json()).data

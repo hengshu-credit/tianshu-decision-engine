@@ -1,3 +1,4 @@
+const { confirmApproval } = require('./support/optimizationLive.cjs')
 const { openRuleCaseTools, returnToRuleTest } = require('./support/ruleCaseTools.cjs')
 const { test, expect } = require('@playwright/test')
 const fs = require('node:fs')
@@ -60,8 +61,7 @@ test('真实 UI 修改规则使回归证据失效，重新回归发布后独立�
   const submitted = await (await submission).json(); expect(submitted.code, submitted.message).toBe('000000')
   await page.locator('[data-action="view-approval"]').click()
   await page.getByRole('button', { name: '通过并生效', exact: true }).click()
-  await page.getByRole('dialog', { name: '通过并立即生效', exact: true }).getByRole('button', { name: '确认', exact: true }).click()
-  await expect(page.locator('.header-meta')).toContainText('已通过', { timeout: 30000 })
+  await confirmApproval(page)
   if (process.env.E2E_SKIP_RUNTIME_PROBE !== 'true') {
     await expect.poll(async () => {
       const response = await page.request.post(`${process.env.E2E_RUNTIME_BASE_URL || 'http://127.0.0.1:17071'}/api/rule/execute/${config.ruleCode}`, { headers: { authorization: 'Bearer ' + config.runtimeToken }, data: { params: {} } })

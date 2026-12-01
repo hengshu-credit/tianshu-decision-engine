@@ -1,3 +1,4 @@
+const { confirmApproval } = require('./support/optimizationLive.cjs')
 const { test, expect } = require('@playwright/test')
 const fs = require('node:fs')
 const base = process.env.E2E_BASE_URL
@@ -39,8 +40,7 @@ test('真实 SFTP 协议：指纹校验、凭据审批清除与恢复', async ({
     await page.getByRole('row').filter({ hasText: name }).first().getByRole('button', { name: '查看', exact: true }).click()
     await expect(page).toHaveURL(/#\/approval\/\d+/)
     await page.getByRole('button', { name: '通过并生效', exact: true }).click()
-    await page.getByRole('dialog', { name: '通过并立即生效', exact: true }).getByRole('button', { name: '确认', exact: true }).click()
-    await expect(page.locator('.header-meta')).toContainText('已通过', { timeout: 30000 })
+    await confirmApproval(page)
     await page.getByRole('navigation', { name: '主导航' }).getByRole('button', { name: 'SFTP管理', exact: true }).click()
   }
   await publish()

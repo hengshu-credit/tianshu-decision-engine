@@ -170,3 +170,91 @@ for (const colorScheme of ['LIGHT', 'DARK']) {
     assertClean()
   })
 }
+test('审批列表拆列展示，通过行内操作处理草稿并返回来源页', async ({ page }) => {
+  const data = createManagementApiData()
+  const drafts = []
+  const origin = process.env.E2E_DEV_BASE_URL || 'http://tianshu.local'
+  data.set('POST /api/rule/governance/drafts', ({ request }) => {
+    const payload = request.postDataJSON()
+    const id = 901 + drafts.length
+    const draft = { ...payload, id, requestNo: 'GOV-' + id, status: 'EDITING', applicant: 'e2e',
+      draftSnapshotJson: payload.snapshotJson, snapshotDigest: 'digest-' + id }
+    drafts.push(draft)
+    expect(draft.resourceType).toBe('PROJECT')
+    return draft
+  })
+  for (const id of [901, 902, 903, 904]) {
+    for (const [action, status] of Object.entries({ submit: 'PENDING', approve: 'APPROVED', reject: 'REJECTED', cancel: 'CANCELLED' })) {
+      data.set('POST /api/rule/governance/requests/' + id + '/' + action, ({ request }) => {
+        const draft = drafts.find(item => item.id === id)
+        if (action === 'submit') expect(request.postDataJSON().expectedSnapshotDigest).toBe(draft.snapshotDigest)
+        if (action === 'reject') expect(request.postDataJSON().comment).toBe('请补充项目说明')
+        draft.status = status
+        return draft
+      })
+    }
+  }
+  data.set('/api/rule/governance/requests/904', () => ({
+    request: drafts.find(draft => draft.id === 904), diff: { fields: [] }, versions: [], events: [], dependencies: [],
+  }))
+  data.set('/api/rule/governance/requests', ({ url }) => {
+    const status = url.searchParams.get('taskScope') === 'PENDING' ? 'PENDING' : url.searchParams.get('status')
+    const records = drafts.filter(item => !status || item.status === status)
+    return { records, total: records.length }
+  })
+  data.set('/api/rule/governance/requests/summary', () => ({
+    pendingCount: drafts.filter(item => item.status === 'PENDING').length,
+    myDraftCount: drafts.filter(item => item.status === 'EDITING').length, myRequestCount: drafts.length,
+    completedCount: drafts.filter(item => ['APPROVED', 'REJECTED', 'CANCELLED'].includes(item.status)).length,
+  }))
+  const { assertClean } = await installDistRoutes(page, { origin, liveStatic: Boolean(process.env.E2E_DEV_BASE_URL), apiData: data })
+  await page.goto(origin + '/#/project')
+  for (const name of ['ApprovalA', 'ApprovalB', 'ApprovalC', 'ApprovalD']) {
+    await page.getByRole('button', { name: '新建项目', exact: true }).click()
+    const form = page.getByRole('dialog', { name: '新建项目' })
+    await form.getByRole('textbox', { name: /项目编码$/ }).fill(name)
+    await form.getByRole('textbox', { name: /项目名称$/ }).fill(name)
+    await form.getByRole('button', { name: '确定' }).click()
+    await expect(form).toBeHidden()
+  }
+
+  for (const [i, label, title] of [[0, '通过', '通过并立即生效'], [1, '驳回', '驳回申请'], [2, '取消', '删除新增草稿']]) {
+    await page.getByRole('navigation', { name: '主导航' }).getByRole('button', { name: '审批管理', exact: true }).click()
+    await page.getByRole('tab', { name: '我的草稿', exact: true }).click()
+    const draft = drafts[i]
+    const row = page.getByRole('row').filter({ hasText: draft.requestNo })
+    await expect(row.getByRole('cell', { name: draft.requestNo, exact: true })).toBeVisible()
+    await expect(row.getByRole('cell', { name: JSON.parse(draft.draftSnapshotJson).projectName, exact: true })).toBeVisible()
+    if (label !== '取消') {
+      await row.getByRole('button', { name: '提交', exact: true }).click()
+      await page.getByRole('dialog', { name: '提交审批' }).getByRole('button', { name: '确认' }).click()
+      await expect(row).toHaveCount(0)
+      await page.getByRole('tab', { name: '待处理', exact: true }).click()
+      await expect(row.getByRole('button', { name: '取消', exact: true })).toHaveCount(0)
+    }
+    await row.getByRole('button', { name: label, exact: true }).click()
+    const dialog = page.getByRole('dialog', { name: title })
+    await expect(dialog).toContainText(draft.requestNo)
+    if (label === '驳回') {
+      await dialog.getByRole('button', { name: '确认' }).click()
+      await expect(page.getByText('请填写驳回原因')).toBeVisible()
+      await dialog.getByRole('textbox').fill('请补充项目说明')
+    }
+    await dialog.getByRole('button', { name: '确认' }).click()
+    await expect(page).toHaveURL(/#\/project$/)
+  }
+  await page.getByRole('navigation', { name: '主导航' }).getByRole('button', { name: '审批管理', exact: true }).click()
+  await page.getByRole('tab', { name: '我的草稿', exact: true }).click()
+  const last = page.getByRole('row').filter({ hasText: 'GOV-904' })
+  await last.getByRole('button', { name: '查看' }).click()
+  await expect(page).toHaveURL(/#\/approval\/904$/)
+  await page.getByRole('button', { name: '提交审批', exact: true }).click()
+  await page.getByRole('dialog', { name: '提交审批' }).getByRole('button', { name: '确认' }).click()
+  await page.getByRole('button', { name: '通过并生效', exact: true }).click()
+  await page.getByRole('dialog', { name: '通过并立即生效' }).getByRole('button', { name: '确认' }).click()
+  await expect(page).toHaveURL(/#\/approval$/)
+  await expect(page.getByRole('tab', { name: '我的草稿', exact: true })).toHaveAttribute('aria-selected', 'true')
+  await expect(last).toHaveCount(0)
+  expect(drafts.map(item => item.status)).toEqual(['APPROVED', 'REJECTED', 'CANCELLED', 'APPROVED'])
+  assertClean()
+})
