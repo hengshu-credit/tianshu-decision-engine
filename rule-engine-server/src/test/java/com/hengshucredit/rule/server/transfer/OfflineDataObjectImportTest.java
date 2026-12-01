@@ -62,7 +62,7 @@ public class OfflineDataObjectImportTest {
 
     @Test public void overwriteKeepsTargetFieldIdentitiesAndRemapsImportedConsumers() {
         var f = fixture();
-        f.seed("DATA_OBJECT", 200L, 0L, Map.of("objectCode", "request", "fields", List.of(
+        f.seed("DATA_OBJECT", 200L, 0L, Map.of("objectCode", "request", "objectLabel", "原配置", "fields", List.of(
                 field(80, null, "mother", "OBJECT"), field(81, 80L, "age", "NUMBER"),
                 field(90, null, "father", "OBJECT"), field(91, 90L, "age", "NUMBER"))));
         f.appliedFieldIds = Map.of(80L, 80L, 81L, 81L, 90L, 90L, 91L, 91L);
@@ -80,7 +80,7 @@ public class OfflineDataObjectImportTest {
 
     @Test public void overwriteDoesNotMistakeCrossEnvironmentNumericCollisionForSameField() {
         var f = fixture();
-        f.seed("DATA_OBJECT", 200L, 0L, Map.of("objectCode", "request", "fields", List.of(
+        f.seed("DATA_OBJECT", 200L, 0L, Map.of("objectCode", "request", "objectLabel", "原配置", "fields", List.of(
                 field(10, null, "mother", "OBJECT"), field(11, 10L, "age", "NUMBER"),
                 field(12, null, "father", "OBJECT"), field(13, 12L, "age", "NUMBER"))));
         f.appliedFieldIds = Map.of(10L, 10L, 11L, 11L, 12L, 12L, 13L, 13L);

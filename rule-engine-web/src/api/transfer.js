@@ -33,12 +33,15 @@ export function listTransferVersionCandidates(refType, resourceId) {
   return request({ ...metadataResponse, url: '/rule/transfer/version-candidates', method: 'get', params: { refType, resourceId } })
 }
 
-export function transferProjectSet(file, digest = null, activity = null, serverEnd = 98, updateFunctions = false, setTargets = {}) {
-  if (activity) return executeTransferTask({ operation: digest ? 'SET_IMPORT' : 'SET_PREVIEW', digest, options: { updateFunctions, setTargets } }, file, activity, serverEnd)
+export function transferProjectSet(file, digest = null, activity = null, serverEnd = 98, updateFunctions = false, setTargets = {}, setOverwriteSelections) {
+  const options = { updateFunctions, setTargets }
+  if (digest && setOverwriteSelections !== undefined) options.setOverwriteSelections = setOverwriteSelections
+  if (activity) return executeTransferTask({ operation: digest ? 'SET_IMPORT' : 'SET_PREVIEW', digest, options }, file, activity, serverEnd)
   const data = new FormData()
   data.append('file', file)
   data.append('updateFunctions', String(updateFunctions))
   data.append('setTargets', JSON.stringify(setTargets))
+  if (options.setOverwriteSelections) data.append('setOverwriteSelections', JSON.stringify(options.setOverwriteSelections))
   if (digest) data.append('digest', digest)
   return request({ ...metadataResponse, url: '/rule/transfer/project-set/' + (digest ? 'import' : 'preview'), method: 'post', data, timeout: transferFileTimeoutMs })
 }

@@ -26,9 +26,10 @@ it('分块精确覆盖文件，确认导入复用已预检的上传，切换身�
   const file = new File(['0123456789'], 'sample.project-set.zip')
   const targets = { A: '9007199254740993' }
   await transferProjectSet(file, null, startActivity('预检'), 98, true, targets)
-  await transferProjectSet(file, 'digest', startActivity('导入'), 98, true, targets)
+  const selections = { A: { 'RULE:1': 'checked' }, B: {} }
+  await transferProjectSet(file, 'digest', startActivity('导入'), 98, true, targets, selections)
   expect(tasks.map(t => [t.operation, t.digest, t.options])).toEqual([
-    ['SET_PREVIEW', null, { updateFunctions: true, setTargets: targets }], ['SET_IMPORT', 'digest', { updateFunctions: true, setTargets: targets }],
+    ['SET_PREVIEW', null, { updateFunctions: true, setTargets: targets }], ['SET_IMPORT', 'digest', { updateFunctions: true, setTargets: targets, setOverwriteSelections: selections }],
   ])
   expect(chunks).toEqual([[0, 4], [1, 4], [2, 2]].map(([i, size]) => ['/rule/transfer/uploads/1/' + i, size]))
   expect(tasks.map(t => t.uploadId)).toEqual(['1', '1'])
@@ -43,13 +44,13 @@ it('同步项目合集预检与导入携带同一更新选项，旧调用默认�
   const file = new File(['zip'], 's.project-set.zip')
   await transferProjectSet(file)
   await transferProjectSet(file, null, null, 98, true, { A: '7' })
-  await transferProjectSet(file, 'digest', null, 98, true, { A: '7' })
+  await transferProjectSet(file, 'digest', null, 98, true, { A: '7' }, {})
   expect(request.mock.calls.map(([config]) => [
-    config.url, config.data.get('updateFunctions'), config.data.get('digest'), JSON.parse(config.data.get('setTargets')),
+    config.url, config.data.get('updateFunctions'), config.data.get('digest'), JSON.parse(config.data.get('setTargets')), config.data.get('setOverwriteSelections'),
   ])).toEqual([
-    ['/rule/transfer/project-set/preview', 'false', null, {}],
-    ['/rule/transfer/project-set/preview', 'true', null, { A: '7' }],
-    ['/rule/transfer/project-set/import', 'true', 'digest', { A: '7' }],
+    ['/rule/transfer/project-set/preview', 'false', null, {}, null],
+    ['/rule/transfer/project-set/preview', 'true', null, { A: '7' }, null],
+    ['/rule/transfer/project-set/import', 'true', 'digest', { A: '7' }, '{}'],
   ])
 })
 

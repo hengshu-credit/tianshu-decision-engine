@@ -1,5 +1,7 @@
 package com.hengshucredit.rule.server.transfer;
 
+import com.hengshucredit.rule.server.artifact.CanonicalJson;
+import com.hengshucredit.rule.server.artifact.Sha256Digests;
 import com.hengshucredit.rule.server.security.ConsoleAccessGuard;
 import com.hengshucredit.rule.server.security.ConsoleProjectAccess;
 import com.hengshucredit.rule.server.service.ConsoleOperatorResolver;
@@ -79,9 +81,16 @@ public class TransferTaskService {
             throw new IllegalArgumentException("请先预检项目合集");
         UUID id = request.taskId();
         String actor = operators.resolve();
-        try { store.create(id, session, operation.name(), "RUNNING", 0); }
+        var options = request.options();
+        if ((operation == Operation.SET_PREVIEW || operation == Operation.SET_IMPORT) && options != null && options.overwriteSelection() != null)
+            throw new IllegalArgumentException("项目合集的覆盖选择须按成员项目提交");
+        String fingerprint = options == null || options.overwriteSelection() == null && options.setOverwriteSelections() == null
+                ? null : Sha256Digests.bytes(CanonicalJson.writeBytes(request));
+        try { store.create(id, session, operation.name(), "RUNNING", 0, fingerprint); }
         catch (DuplicateKeyException retry) {
-            if (!operation.name().equals(store.owned(id, session).operation())) throw new IllegalArgumentException("迁移任务类型不匹配");
+            var existing = store.owned(id, session);
+            if (!operation.name().equals(existing.operation())) throw new IllegalArgumentException("迁移任务类型不匹配");
+            if (!java.util.Objects.equals(fingerprint, existing.requestDigest())) throw new IllegalArgumentException("迁移任务的配置包或覆盖选择不匹配");
             return id;
         }
         Runnable work = projects.wrap(() -> execute(request, file, actor));
@@ -117,8 +126,7 @@ public class TransferTaskService {
                 try (var out = Files.newOutputStream(archive)) { store.writeFile(file, out); }
                 progress.report(6, "校验配置包结构和内容摘要");
                 if (request.operation().singleImport() || request.operation() == Operation.PREVIEW) {
-                    decoded = new TransferBundleCodec().decode(archive, request.operation().singleImport()
-                            || Boolean.TRUE.equals(request.options().createProject()));
+                    decoded = new TransferBundleCodec().decodeDeferred(archive);
                 }
                 var verified = decoded;
                 transaction.executeWithoutResult(tx -> {
@@ -167,7 +175,8 @@ public class TransferTaskService {
                 return projectSets.process(Files.newInputStream(archive), size,
                         request.operation() == Operation.SET_IMPORT ? request.digest() : null, actor,
                         request.options() != null && request.options().updateFunctions(),
-                        request.options() == null ? Map.of() : request.options().setTargets(), progress);
+                        request.options() == null ? Map.of() : request.options().setTargets(),
+                        request.options() == null ? null : request.options().setOverwriteSelections(), progress);
             } catch (IOException error) { throw new UncheckedIOException("无法读取项目合集", error); }
         }
         var options = request.options();

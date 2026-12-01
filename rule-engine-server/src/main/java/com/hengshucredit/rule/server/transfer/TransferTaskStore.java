@@ -26,21 +26,37 @@ public class TransferTaskStore {
 
     public TransferTaskStore(JdbcTemplate db) { this.db = db; }
 
-    public record Task(String id, String operation, String status, int size, Map<String, Object> result) {}
+    public record Task(String id, String operation, String status, int size, Map<String, Object> result, String requestDigest) {}
+    private record Confirmed(String requestDigest, Object payload) {}
     public record Action(String id, long time, int progress, String message) {}
 
     public Task owned(UUID id, String session) {
         if (id == null) throw new IllegalArgumentException("缺少迁移任务标识");
         var tasks = db.query("SELECT operation_type,status,file_size,result_json FROM offline_transfer_task WHERE task_id=? AND session_digest=?",
-                (rs, row) -> new Task(id.toString(), rs.getString(1), rs.getString(2), rs.getInt(3),
-                        rs.getString(4) == null ? null : CanonicalJson.readMap(rs.getString(4))), id.toString(), session);
+                (rs, row) -> {
+                    var result = rs.getString(4) == null ? null : CanonicalJson.readMap(rs.getString(4));
+                    String fingerprint = result != null && result.get("requestDigest") instanceof String digest ? digest : null;
+                    if (fingerprint != null) {
+                        var payload = result.get("payload");
+                        result = null;
+                        if (payload instanceof Map<?,?> values) {
+                            result = new java.util.LinkedHashMap<>();
+                            for (var item : values.entrySet()) result.put((String)item.getKey(), item.getValue());
+                        }
+                    }
+                    return new Task(id.toString(), rs.getString(1), rs.getString(2), rs.getInt(3), result, fingerprint);
+                }, id.toString(), session);
         if (tasks.isEmpty()) throw new IllegalArgumentException("迁移任务或临时文件已失效，请重新预检");
         return tasks.get(0);
     }
 
     public void create(UUID id, String session, String operation, String status, int size) {
-        db.update("INSERT INTO offline_transfer_task(task_id,session_digest,operation_type,status,file_size) VALUES(?,?,?,?,?)",
-                id.toString(), session, operation, status, size);
+        create(id, session, operation, status, size, null);
+    }
+
+    void create(UUID id, String session, String operation, String status, int size, String requestDigest) {
+        db.update("INSERT INTO offline_transfer_task(task_id,session_digest,operation_type,status,file_size,result_json) VALUES(?,?,?,?,?,?)",
+                id.toString(), session, operation, status, size, requestDigest == null ? null : CanonicalJson.write(new Confirmed(requestDigest, null)));
     }
 
     public Task upload(UUID id, String session) {
@@ -125,14 +141,23 @@ public class TransferTaskStore {
     }
 
     public void finish(String id, String status, int size, Object result) {
+        // RUNNING 时 result_json 只含本次明确确认的请求摘要。结束后保留摘要，跨节点重传也能核对选择。
+        var running = db.query("SELECT result_json FROM offline_transfer_task WHERE task_id=? AND status='RUNNING'",
+                (rs, row) -> rs.getString(1), id);
+        if (running.isEmpty()) throw new IllegalStateException("迁移任务已失效");
+        String pending = running.get(0);
+        Object saved = pending == null ? result : new Confirmed((String)CanonicalJson.readMap(pending).get("requestDigest"), result);
         if (db.update("UPDATE offline_transfer_task SET status=?,file_size=?,result_json=?,update_time=NOW(3) WHERE task_id=? AND status='RUNNING'",
-                status, size, CanonicalJson.write(result), id) != 1) throw new IllegalStateException("迁移任务已失效");
+                status, size, CanonicalJson.write(saved), id) != 1) throw new IllegalStateException("迁移任务已失效");
     }
 
     @Scheduled(fixedDelay = 1800000, initialDelay = 60000)
     public void cleanExpired() {
-        db.update("UPDATE offline_transfer_task SET status='FAILED',result_json=?,update_time=NOW(3) WHERE status='RUNNING' AND update_time < NOW() - INTERVAL 2 HOUR",
-                CanonicalJson.write(Map.of("message", "后台执行已中断，请核对迁移日志后重新预检")));
+        String interrupted = "后台执行已中断，请核对迁移日志后重新预检";
+        db.update("UPDATE offline_transfer_task SET status='FAILED',"
+                        + "result_json=CASE WHEN result_json IS NULL THEN ? ELSE JSON_SET(result_json,'$.payload',JSON_OBJECT('message',?)) END,"
+                        + "update_time=NOW(3) WHERE status='RUNNING' AND update_time < NOW() - INTERVAL 2 HOUR",
+                CanonicalJson.write(Map.of("message", interrupted)), interrupted);
         db.update("DELETE FROM offline_transfer_task WHERE status<>'RUNNING' AND update_time < NOW() - INTERVAL 1 DAY LIMIT 100");
     }
 }

@@ -98,7 +98,13 @@
               <ul><li v-for="[message, count] in project.issueCounts" :key="message">{{ message }}<span v-if="count > 1">（{{ count }} 项）</span></li></ul>
             </details>
             <p v-if="project.functionUpdates?.length">更新已有函数方法：{{ project.functionUpdates.join('、') }}</p>
-            <details v-if="project.resourceUpdates?.length" class="set-resource-updates" open>
+            <el-alert v-if="project.overwriteWarnings?.length && !setResult.applied" title="共享函数覆盖冲突"
+              type="warning" show-icon :closable="false">
+              <ul><li v-for="warning in project.overwriteWarnings" :key="warning">{{ warning }}</li></ul>
+            </el-alert>
+            <transfer-skipped-resources v-if="setResult?.applied" title="实际跳过的资源" :rows="project.skippedResources || []" />
+            <p v-if="project.overwriteCandidates?.length && !setResult.applied">待确认覆盖 {{ project.overwriteCandidates.length }} 项，可在导入时逐项选择。</p>
+            <details v-else-if="project.resourceUpdates?.length" class="set-resource-updates" open>
               <summary>{{ setResult.applied ? '预检更新清单' : '将更新的资源' }}（{{ project.resourceUpdates.length }} 项）</summary>
               <p>规则会按目标依赖重新编译，结果与生效版本一致时复用原版本。</p>
               <ul><li v-for="item in project.resourceUpdates" :key="item">{{ item }}</li></ul>
@@ -226,10 +232,15 @@
               {{ item.resourceCode || item.key }} · {{ item.resourceType }}
             </el-checkbox>
             <span v-if="item.pageSettingCount">附属配置 {{ item.pageSettingCount }} 项</span>
-            <el-tag v-if="item.recommendedAction === 'REUSE'" size="small" type="success">系统建议复用</el-tag>
-            <span v-if="item.existingResourceKey" class="resource-reuse-target">目标候选：{{ item.existingResourceKey }}</span>
+            <el-tag v-if="item.reused && item.targetId != null" size="small" type="success">
+              {{ String(item.targetId) === '0' ? '映射到全局' : '复用目标 ID ' + item.targetId }}
+            </el-tag>
+            <template v-else>
+              <el-tag v-if="item.recommendedAction === 'REUSE'" size="small" type="success">系统建议复用</el-tag>
+              <span v-if="item.existingResourceKey" class="resource-reuse-target">目标候选：{{ item.existingResourceKey }}</span>
+            </template>
             <el-select
-              v-if="item.reviewable"
+              v-if="item.reviewable && item.resourceType !== 'PROJECT'"
               v-model="resourceActionsDraft[item.key]"
               size="small"
               class="resource-action-select"
@@ -327,11 +338,18 @@
       </el-tab-pane>
     </el-tabs>
 
+    <transfer-overwrite-dialog v-if="overwriteReview" :title="overwriteReview.title" :message="overwriteReview.message"
+      :rows="overwriteReview.rows" :projects="overwriteReview.projects" :project-set="isProjectSet"
+      @cancel="finishOverwriteReview()" @confirm="finishOverwriteReview" />
     <el-dialog v-if="pageActive" v-model="resultVisible" title="导入结果" width="620px">
       <el-alert type="success" :closable="false" title="配置已导入">
         {{ pendingPublication ? '配置已保存，规则发布尚未完成，可继续验证发布。' : appliedOptions?.publishRules ? '规则已按所选策略发布。' : '规则保存为目标环境草稿。' }}其他资源已通过治理流程导入生效；复用、覆盖和新建明细见下方结果。
       </el-alert>
-      <pre class="result-json">{{ JSON.stringify(importResult, null, 2) }}</pre>
+      <transfer-skipped-resources title="实际跳过的资源" :rows="skippedResources" />
+      <details :open="!skippedResources.length">
+        <summary>完整导入结果</summary>
+        <pre class="result-json">{{ JSON.stringify(importResult, null, 2) }}</pre>
+      </details>
     </el-dialog>
     <el-dialog v-if="pageActive" v-model="logDetailVisible" title="迁移日志详情" width="900px">
       <el-alert v-if="logDetail" :description="logDetail.errorMessage || undefined" :type="logDetail.status === 'SUCCESS' ? 'success' : 'warning'" :closable="false" :title="`${logDetail.operationType === 'EXPORT' ? '导出' : '导入'} · ${logDetail.status}`" />
@@ -363,6 +381,8 @@ import TransferAssociationPanel from '@/components/transfer/TransferAssociationP
 import { hasPermission } from '@/security/permissionState'
 import { resourceViewPermission } from '@/security/pickerAccess'
 import TransferActivity from '@/components/transfer/TransferActivity.vue'
+import TransferOverwriteDialog from '@/components/transfer/TransferOverwriteDialog.vue'
+import TransferSkippedResources from '@/components/transfer/TransferSkippedResources.vue'
 import { startActivity, recordAction, endActivity } from '@/api/transferTask'
 import { restorePublishedStep } from '@/utils/restoreProjectSet'
 
@@ -397,7 +417,7 @@ export default {
   created() { if (this.activeTab === 'logs') this.loadLogs() },
   mixins: [pageTabState('activeTab', ['transfer', 'logs'])],
   name: 'OfflineTransfer',
-  components: { TransferActivity, DismissibleGuidance, RemoteFilterSelect, ProjectResourceSelect, LineageGraph, TransferAssociationPanel, TransferVersionBindingRow, ResourceVersionSelect },
+  components: { TransferActivity, TransferOverwriteDialog, TransferSkippedResources, DismissibleGuidance, RemoteFilterSelect, ProjectResourceSelect, LineageGraph, TransferAssociationPanel, TransferVersionBindingRow, ResourceVersionSelect },
   data() {
     return {
       roots: [newRoot(1, this.fetchRootOptionsByKey)],
@@ -410,6 +430,8 @@ export default {
       exportError: '',
       previewing: false,
       applying: false,
+      overwriteReview: null,
+      skippedResources: [],
       importFile: null,
       setResult: null, restoreAfterImport: true, activationIndex: 0,
       setMemberCodes: [],
@@ -474,6 +496,7 @@ export default {
       return Boolean(this.preview && !this.previewing && this.importFile === this.previewFile
         && this.optionsSignature === this.previewOptionsSignature && !this.preview.missingFunctionLibraries?.length && !this.preview.modelScanIssue
         && !(this.preview.conflicts || []).some(row => ['FUNCTION_UPDATE_REQUIRED', 'FUNCTION_INCOMPATIBLE'].includes(row.conflictType))
+        && !(this.preview.resources || []).some(row => row.conflictType === 'TYPE_CONFLICT' && this.resourceActionsDraft[row.key] !== 'SUFFIX')
         && (this.preview.versionAssociations || []).every(row => row.valid))
     },
     previewFunctionJars() {
@@ -533,6 +556,7 @@ export default {
     }
   },
   watch: {
+    hasCurrentPreview(current) { if (!current && !this.isProjectSet) this.finishOverwriteReview() },
     setTargetsDraft: { deep: true, flush: 'sync', handler() { this.invalidatePreview() } },
     options: { deep: true, flush: 'sync', handler() { this.invalidatePreview() } },
     'options.variablePolicy': { flush: 'sync', handler() { this.clearSuggestedActions(true) } },
@@ -540,6 +564,7 @@ export default {
   },
   activated() { this.pageActive = true },
   deactivated() {
+    this.finishOverwriteReview()
     this.pageActive = false
     this.resultVisible = false
     this.logDetailVisible = false
@@ -692,6 +717,7 @@ export default {
       return version == null ? '' : `指定 v${version}`
     },
     invalidatePreview() {
+      this.finishOverwriteReview()
       if (this.importActivity?.preview && this.importActivity.status === 'running') {
         this.importActivity.controller.abort()
         this.importActivity = null
@@ -713,6 +739,7 @@ export default {
       }
     },
     selectFile(upload) {
+      this.skippedResources = []
       this.resultVisible = false
       this.importResult = null
       this.setResult = null
@@ -811,6 +838,24 @@ export default {
       if (update) this.setTargetsDraft[code] = null
       else delete this.setTargetsDraft[code]
     },
+    async confirmOverwrite(title, message, projects) {
+      const rows = projects.flatMap(project => (project.overwriteCandidates || []).map(item => ({
+        ...item, member: project.code,
+        typeLabel: RESOURCE_TYPES.find(type => type.value === item.resourceType)?.label || item.resourceType,
+        targetId: item.targetKey.split(':').at(-1),
+        projectLabel: String(item.targetProjectId) === '0' ? '全局' : `项目 ID ${item.targetProjectId}`,
+      })))
+      if (!rows.length) {
+        await ElMessageBox.confirm(message, title, { type: 'warning' })
+        return []
+      }
+      return new Promise(resolve => { this.overwriteReview = { title, message, rows, projects, resolve } })
+    },
+    finishOverwriteReview(rows = null) {
+      if (!this.overwriteReview) return
+      this.overwriteReview.resolve(rows)
+      this.overwriteReview = null
+    },
     async reviewSet(apply) {
       if (!this.isProjectSet || this.previewing || this.applying || this.setTargetIssue) return
       const file = this.importFile
@@ -825,15 +870,24 @@ export default {
       let activity
       try {
         const restore = apply && this.restoreAfterImport && this.setResult?.publicationCount > 0
+        let setOverwriteSelections
         if (apply) {
           const targets = this.setMemberCodes.map(code => Object.hasOwn(setTargets, code)
             ? `${code} 更新目标项目 ID ${setTargets[code]}` : `${code} 新建项目`).join('；')
           const hint = restore ? '将执行启用的固定用例并审批发布，回归会实际调用外数和名单。' : '本次导入的规则变更保存为草稿。'
-          await ElMessageBox.confirm(targets + '。' + hint + (updateFunctions ? '将更新预检列出的已有函数方法。' : '') + '确认导入？', '确认导入项目合集', { type: 'warning' })
+          const projects = this.setResult.projects
+          const hasCandidates = projects.some(project => project.overwriteCandidates?.length)
+          const functionHint = updateFunctions && !hasCandidates ? '将更新预检列出的已有函数方法。' : ''
+          const selection = await this.confirmOverwrite('确认导入项目合集', targets + '。' + hint + functionHint + '确认导入？', projects)
+          if (!selection) return
+          if (projects.some(project => Array.isArray(project.overwriteCandidates))) {
+            setOverwriteSelections = Object.fromEntries(projects.map(project => [project.code, Object.create(null)]))
+            for (const row of selection) setOverwriteSelections[row.member][row.sourceKey] = row.token
+          }
         }
         if (file !== this.importFile || requestId !== this.previewRequestId) return
         activity = this.importActivity = startActivity(apply ? '导入项目合集' : '预检项目合集', !apply, apply ? this.importActivity : null)
-        const response = await transferProjectSet(file, digest, activity, restore ? 75 : 98, updateFunctions, setTargets)
+        const response = await transferProjectSet(file, digest, activity, restore ? 75 : 98, updateFunctions, setTargets, setOverwriteSelections)
         activity.controller.signal.throwIfAborted()
         if (!response.data?.digest || !Array.isArray(response.data.projects) || (apply && (response.data.applied !== true || response.data.digest !== digest))) {
           throw new Error(apply ? '服务端未确认合集导入结果，请重新预检并核对迁移日志' : '服务端未返回完整的项目合集预检结果')
@@ -855,7 +909,7 @@ export default {
           endActivity(activity, 'failed', this.previewError)
         }
       } finally {
-        if (file === this.importFile && (!activity || this.importActivity === activity)) {
+        if (!activity || (file === this.importFile && this.importActivity === activity)) {
           this.applying = false
           this.previewing = false
         }
@@ -931,8 +985,11 @@ export default {
         : options.publishRules ? '规则将按选项发布，固定依赖使用预检确认的目标版本' : '规则只创建目标环境草稿'
       this.applying = true
       try {
-        const functionHint = options.updateFunctions ? '将更新预检列出的已有函数方法。' : ''
-        await ElMessageBox.confirm(`确认导入到${projectHint}？普通资源将通过治理流程导入生效，${ruleHint}。${functionHint}`, '确认导入', { type: 'warning' })
+        const report = this.preview
+        const functionHint = options.updateFunctions && !report.overwriteCandidates?.length ? '将更新预检列出的已有函数方法。' : ''
+        const selection = await this.confirmOverwrite('确认导入', `确认导入到${projectHint}？普通资源将通过治理流程导入生效，${ruleHint}。${functionHint}`, [report])
+        if (!selection) return
+        if (Array.isArray(report.overwriteCandidates)) options.overwriteSelection = Object.fromEntries(selection.map(row => [row.sourceKey, row.token]))
         if (!this.hasCurrentPreview || requestId !== this.previewRequestId) {
           ElMessage.warning('导入配置已变化，请重新预览冲突')
           return
@@ -945,6 +1002,11 @@ export default {
           : await importResourceTransfer(file, options, activity)
         this.importResult = response.data
         activity.controller.signal.throwIfAborted()
+        const codes = new Map((report.resources || []).map(row => [row.key, row.resourceCode]))
+        this.skippedResources = (response.data.resources || []).filter(row => row.status === 'SKIPPED').map(row => ({
+          sourceKey: row.sourceKey, resourceCode: codes.get(row.sourceKey), reason: row.message,
+          selected: Object.hasOwn(options.overwriteSelection || {}, row.sourceKey),
+        }))
         this.appliedOptions = options
         this.invalidatePreview()
         if (verify) await this.runActivation(activity, 75)
@@ -1007,14 +1069,12 @@ export default {
       }
     },
     resourceActionOptions(item) {
-      const options = [
+      if (item.conflictType === 'TYPE_CONFLICT') return [{ value: 'SUFFIX', label: '新建并追加后缀' }]
+      return [
         { value: 'REUSE', label: '复用现有内容' },
+        { value: 'OVERWRITE', label: '覆盖现有内容' },
         { value: 'SUFFIX', label: '新建并追加后缀' },
       ]
-      if (item.resourceType !== 'VARIABLE' && item.resourceType !== 'PROJECT') {
-        options.splice(1, 0, { value: 'OVERWRITE', label: '覆盖现有内容' })
-      }
-      return options
     },
     validateTargetOptions() {
       if (this.options.targetScope === 'PROJECT' && this.options.createProject) {

@@ -39,6 +39,21 @@ public class TransferProjectUpdateTest {
         assertEquals("OVERWRITE",TransferProjectUpdate.action(TransferResourceType.EXTERNAL_API,changed,current,"ACTIVE",false,null));
     }
 
+    @Test public void apiBillingRebindsOnlyItsGeneratedDescriptionAndComparesTheExactPrice() {
+        var target = Map.<String,Object>of("billingCode","API_7","targetRefId",7,"description","由 API 条件计费配置自动同步，API ID=7",
+                "unitPrice",new java.math.BigDecimal("0.220000"));
+        var incoming = new LinkedHashMap<>(target);
+        incoming.put("description","由 API 条件计费配置自动同步，API ID=1");
+        incoming.put("unitPrice", new java.math.BigDecimal("0.22"));
+        TransferResourceComparison.rebindApiBilling(incoming, 7L);
+        assertEquals("REUSE", TransferProjectUpdate.action(TransferResourceType.BILLING_CONFIG, incoming, target, "ACTIVE", false, null));
+        incoming.put("unitPrice",new java.math.BigDecimal("0.220001"));
+        assertEquals("OVERWRITE", TransferProjectUpdate.action(TransferResourceType.BILLING_CONFIG, incoming, target, "ACTIVE", false, null));
+        incoming.put("description","客户说明 API ID=1");
+        TransferResourceComparison.rebindApiBilling(incoming, 7L);
+        assertEquals("客户说明 API ID=1", incoming.get("description"));
+    }
+
     @Test public void targetConnectionAndAuthAreRetainedWhileBusinessMetadataCanChange() {
         var incoming = new LinkedHashMap<String,Object>(Map.of("host","source","password","package-value","description","new"));
         TransferProjectUpdate.preserveConnection(TransferResourceType.DATABASE, incoming, Map.of("host","target","description","old"));

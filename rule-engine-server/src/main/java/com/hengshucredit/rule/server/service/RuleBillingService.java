@@ -42,6 +42,15 @@ public class RuleBillingService extends ServiceImpl<RuleBillingConfigMapper, Rul
 
     private static final String TARGET_ENGINE = "ENGINE";
     private static final String TARGET_API = "API";
+    private static final String API_BILLING_DESCRIPTION = "由 API 条件计费配置自动同步，API ID=";
+
+    /** 旧包可能经过多次搬迁，专属计费项的系统说明需要绑定最终的 API ID。 */
+    public static String rebindApiBillingDescription(String description, long apiId) {
+        if (description != null && description.startsWith(API_BILLING_DESCRIPTION)
+                && description.substring(API_BILLING_DESCRIPTION.length()).matches("[1-9][0-9]*"))
+            return API_BILLING_DESCRIPTION + apiId;
+        return description;
+    }
 
     /** API 审批应用时同步其专属计费项，条件仍由 API 快照执行。 */
     @Transactional
@@ -59,7 +68,7 @@ public class RuleBillingService extends ServiceImpl<RuleBillingConfigMapper, Rul
         config.setBillingTarget(TARGET_API); config.setTargetRefId(api.getId());
         config.setBillingCode("API_" + api.getId()); config.setBillingName(api.getApiName());
         config.setChargeType("COUNT"); config.setCurrency("CNY"); config.setUnitPrice(nullToZero(api.getUnitPrice()));
-        config.setDescription("由 API 条件计费配置自动同步，API ID=" + api.getId());
+        config.setDescription(API_BILLING_DESCRIPTION + api.getId());
         config.setStatus(enabled && Integer.valueOf(1).equals(api.getStatus()) ? 1 : 0);
         if (existing == null) save(config); else updateById(config);
     }

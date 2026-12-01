@@ -139,8 +139,9 @@ public class OfflineResourceTransferController {
     @RequirePermission("transfer:import")
     public ApiResponse<com.hengshucredit.rule.server.transfer.TransferProjectSetService.Result> previewSet(
             @RequestPart("file") MultipartFile file, @RequestParam(defaultValue = "false") boolean updateFunctions,
-            @RequestPart(value = "setTargets", required = false) String setTargets) {
-        return ApiResponse.ok(projectSets.preview(file, updateFunctions, parseSetTargets(setTargets)));
+            @RequestPart(value = "setTargets", required = false) String setTargets,
+            @RequestPart(value = "setOverwriteSelections", required = false) String selections) {
+        return ApiResponse.ok(projectSets.preview(file, updateFunctions, parseSetTargets(setTargets), parseSetSelections(selections)));
     }
 
     @PostMapping(value = "/project-set/import", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
@@ -148,13 +149,21 @@ public class OfflineResourceTransferController {
     public ApiResponse<com.hengshucredit.rule.server.transfer.TransferProjectSetService.Result> importSet(
             @RequestPart("file") MultipartFile file, @RequestPart("digest") String digest,
             @RequestParam(defaultValue = "false") boolean updateFunctions,
-            @RequestPart(value = "setTargets", required = false) String setTargets) {
-        return ApiResponse.ok(projectSets.apply(file, digest, operatorResolver.resolve(), updateFunctions, parseSetTargets(setTargets)));
+            @RequestPart(value = "setTargets", required = false) String setTargets,
+            @RequestPart(value = "setOverwriteSelections", required = false) String selections) {
+        return ApiResponse.ok(projectSets.apply(file, digest, operatorResolver.resolve(), updateFunctions, parseSetTargets(setTargets), parseSetSelections(selections)));
     }
 
     private static Map<String,Long> parseSetTargets(String json) {
         if (json == null || json.isBlank()) return Map.of();
         return JSON.parseObject(json, new com.alibaba.fastjson.TypeReference<Map<String,Long>>() {});
+    }
+
+    private static Map<String,Map<String,String>> parseSetSelections(String json) {
+        if (json == null) return null;
+        var parsed = JSON.parseObject(json, new com.alibaba.fastjson.TypeReference<Map<String,Map<String,String>>>() {});
+        if (parsed == null) throw new IllegalArgumentException("合集覆盖选择须为项目和资源的映射");
+        return parsed;
     }
 
     @GetMapping("/resource-fields")

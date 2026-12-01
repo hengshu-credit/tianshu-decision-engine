@@ -4,6 +4,7 @@ import com.alibaba.fastjson.JSON;
 import com.hengshucredit.rule.model.dto.ApiDocScenarioSaveRequest;
 import com.hengshucredit.rule.model.dto.ProjectAuthSaveRequest;
 import com.hengshucredit.rule.server.artifact.CanonicalJson;
+import com.hengshucredit.rule.server.artifact.Sha256Digests;
 import com.hengshucredit.rule.server.security.ConsoleResourceAccess;
 import com.hengshucredit.rule.server.service.ProjectAuthService;
 import com.hengshucredit.rule.server.service.RuleApiDocScenarioService;
@@ -13,10 +14,13 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 
+import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.TreeMap;
 import java.util.UUID;
 
 /** 可随所属资源一起迁移的页面配置。凭据、运行结果归因及源端行 ID 不进入设置清单。 */
@@ -63,12 +67,89 @@ class TransferPageSettings {
         return result;
     }
 
+    record Review(List<String> fields, String stamp) { }
+
+    /** Compare only incoming settings; rows added independently at the destination are retained. */
+    Review review(TransferBundle.Resource resource, long targetId, Map<String, Long> ids) {
+        return review(resource, targetId, ids, false);
+    }
+
+    Review review(TransferBundle.Resource resource, long targetId, Map<String, Long> ids, boolean lock) {
+        if (resource.pageSettings().isEmpty()) return new Review(List.of(), "");
+        TransferResourceType type = TransferKey.parse(resource.key()).type();
+        if (lock) lockSettings(type, targetId);
+        return review(resource, type, ids, export(new TransferKey(type, targetId)));
+    }
+
+    private void lockSettings(TransferResourceType type, long owner) {
+        // A REPEATABLE READ snapshot can predate a separately edited case. Take a current
+        // read on the same owner range before trusting the snapshot used by the import.
+        String query;
+        if (type == TransferResourceType.RULE) {
+            query = "SELECT id,scenario_name,description,request_json,response_json,expectation_json,business_code_path,"
+                    + "sort_order,include_in_doc,status FROM rule_api_doc_scenario WHERE definition_id=?";
+        } else if (type == TransferResourceType.PROJECT) {
+            query = "SELECT id,auth_code,auth_name,auth_type,config_json,access_policy_json,async_access_log_enabled,"
+                    + "token_ttl_seconds,token_grace_seconds,status FROM rule_project_auth WHERE project_id=?";
+        } else {
+            var spec = CASES.get(type);
+            if (spec == null) throw new IllegalArgumentException("该资源不支持附属配置：" + type);
+            query = "SELECT id,case_code,case_name,params_json,expected_json"
+                    + (type == TransferResourceType.VARIABLE ? ",context_definition_id" : "")
+                    + " FROM " + spec.table + " WHERE " + spec.owner + "=?";
+        }
+        query += " ORDER BY id";
+        var snapshot = jdbc.queryForList(query, owner);
+        if (!snapshot.equals(jdbc.queryForList(query + " FOR UPDATE", owner)))
+            throw new IllegalArgumentException("目标附属配置已变化，请重新预检");
+    }
+
+    private static Review review(TransferBundle.Resource resource, TransferResourceType type, Map<String,Long> ids,
+                                 List<Map<String,Object>> current) {
+        String key = type == TransferResourceType.PROJECT ? "authCode" : type == TransferResourceType.RULE ? "scenarioName" : "code";
+        String label = type == TransferResourceType.PROJECT ? "项目鉴权" : "固定用例";
+        var changes = new ArrayList<String>();
+        var reviewed = new TreeMap<String,Object>();
+        for (var raw : resource.pageSettings()) {
+            var row = new LinkedHashMap<>(raw);
+            var prior = existing(row, current, key);
+            String code = (String) row.get(key);
+            if (reviewed.containsKey(code)) throw new IllegalArgumentException("迁移包附属配置标识重复：" + code);
+            reviewed.put(code, prior);
+            boolean comparable = true;
+            if (row.get("contextDefinitionId") != null) {
+                Long mapped = ids.get("RULE:" + row.get("contextDefinitionId"));
+                comparable = mapped != null;
+                row.put("contextDefinitionId", mapped);
+            }
+            if (prior == null || !comparable || !sameSetting(prior, row)) {
+                changes.add((prior == null ? "新增" : "更新") + label + " · " + code);
+            }
+        }
+        return new Review(List.copyOf(changes), Sha256Digests.text(CanonicalJson.write(reviewed)));
+    }
+
+    private static boolean sameSetting(Map<String,Object> left, Map<String,Object> right) {
+        var keys = new HashSet<>(left.keySet());
+        keys.addAll(right.keySet());
+        for (String key : keys) {
+            Object a = left.get(key), b = right.get(key);
+            if (Objects.equals(a, b)) continue;
+            if (key.endsWith("Json") && a instanceof String x && b instanceof String y && CanonicalJson.sameDocument(x, y)) continue;
+            if (a instanceof Number && b instanceof Number && a.toString().equals(b.toString())) continue;
+            return false;
+        }
+        return true;
+    }
+
     void apply(TransferBundle.Resource resource, Map<String,Long> ids, boolean overwrite, TransferInstallationBindings.Profile bindings) {
         TransferKey key = TransferKey.parse(resource.key());
         Long owner = ids.get(resource.key());
         if (owner == null || owner <= 0) throw new IllegalArgumentException("附属配置缺少目标资源：" + key.value());
-        access.require(key.type().name(), owner, "edit");
+        access.require(key.type().name(), owner, "view");
         var current = export(new TransferKey(key.type(), owner));
+        if (review(resource, key.type(), ids, current).fields().isEmpty()) return;
+        access.require(key.type().name(), owner, "edit");
         for (var raw : resource.pageSettings()) {
             var row = new LinkedHashMap<>(raw);
             if (key.type() == TransferResourceType.PROJECT) {
@@ -87,7 +168,7 @@ class TransferPageSettings {
                 }
                 var candidate = JSON.parseObject(JSON.toJSONString(row), TestDataCatalog.ResourceCase.class);
                 var existing = existing(row, current, "code");
-                if (existing != null && sameCase(existing, candidate)) continue;
+                if (existing != null && sameSetting(existing, row)) continue;
                 requireAction(existing, overwrite, candidate.code());
                 Long id = existing == null ? null : jdbc.queryForObject("SELECT id FROM " + spec.table
                         + " WHERE " + spec.owner + "=? AND case_code=?", Long.class, owner, candidate.code());
@@ -100,7 +181,7 @@ class TransferPageSettings {
                             String projectKey, TransferInstallationBindings.Profile bindings) {
         requireFields(row, AUTH);
         var existing = existing(row, current, "authCode");
-        if (existing != null && existing.equals(row)) return;
+        if (existing != null && sameSetting(existing, row)) return;
         var request = JSON.parseObject(JSON.toJSONString(row), ProjectAuthSaveRequest.class);
         requireAction(existing, overwrite, request.getAuthCode());
         if (existing == null) {
@@ -120,7 +201,7 @@ class TransferPageSettings {
     private void importScenario(long owner, Map<String,Object> row, List<Map<String,Object>> current, boolean overwrite) {
         requireFields(row, SCENARIO);
         var existing = existing(row, current, "scenarioName");
-        if (existing != null && existing.equals(row)) return;
+        if (existing != null && sameSetting(existing, row)) return;
         var request = JSON.parseObject(JSON.toJSONString(row), ApiDocScenarioSaveRequest.class);
         request.setResponseSource("MANUAL");
         requireAction(existing, overwrite, request.getScenarioName());
@@ -136,13 +217,6 @@ class TransferPageSettings {
         Object value = row.get(key);
         if (!(value instanceof String text) || text.isBlank()) throw new IllegalArgumentException("附属配置缺少 " + key);
         return current.stream().filter(item -> value.equals(item.get(key))).findFirst().orElse(null);
-    }
-
-    private static boolean sameCase(Map<String,Object> existing, TestDataCatalog.ResourceCase candidate) {
-        return Objects.equals(existing.get("name"), candidate.name())
-                && Objects.equals(existing.get("contextDefinitionId"), candidate.contextDefinitionId())
-                && CanonicalJson.sameDocument((String) existing.get("paramsJson"), candidate.paramsJson())
-                && CanonicalJson.sameDocument((String) existing.get("expectedJson"), candidate.expectedJson());
     }
 
     private static void requireAction(Map<String,Object> existing, boolean overwrite, String label) {

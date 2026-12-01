@@ -47,11 +47,11 @@ describe('OfflineTransfer', () => {
     await vm.reviewSet(true)
     expect(ElMessageBox.confirm).not.toHaveBeenCalled()
     await vm.reviewSet(false)
-    expect(transferApi.transferProjectSet).toHaveBeenLastCalledWith(file, null, expect.anything(), 98, false, { A: '9007199254740993' })
+    expect(transferApi.transferProjectSet).toHaveBeenLastCalledWith(file, null, expect.anything(), 98, false, { A: '9007199254740993' }, undefined)
     transferApi.transferProjectSet.mockResolvedValueOnce({ data: { ...report, applied: true, steps: [] } })
     await vm.reviewSet(true)
     expect(ElMessageBox.confirm.mock.calls[0][0]).toContain('9007199254740993')
-    expect(transferApi.transferProjectSet).toHaveBeenLastCalledWith(file, 'hash', expect.anything(), 98, false, { A: '9007199254740993' })
+    expect(transferApi.transferProjectSet).toHaveBeenLastCalledWith(file, 'hash', expect.anything(), 98, false, { A: '9007199254740993' }, undefined)
     vm.selectFile({ raw: new File(['other'], 'other.project-set.zip') })
     expect(vm.setMemberCodes).toEqual([])
     expect(vm.setTargetsDraft).toEqual({})
@@ -407,14 +407,14 @@ describe('OfflineTransfer', () => {
     let finishPreview
     transferApi.transferProjectSet.mockReturnValueOnce(new Promise(resolve => { finishPreview = resolve }))
     const pending = vm.reviewSet(false)
-    expect(transferApi.transferProjectSet).toHaveBeenLastCalledWith(file, null, expect.anything(), 98, false, {})
+    expect(transferApi.transferProjectSet).toHaveBeenLastCalledWith(file, null, expect.anything(), 98, false, {}, undefined)
     vm.options.updateFunctions = true
     finishPreview(result)
     await pending
     expect(vm.setResult).toBeNull()
     transferApi.transferProjectSet.mockResolvedValueOnce(result)
     await vm.reviewSet(false)
-    expect(transferApi.transferProjectSet).toHaveBeenLastCalledWith(file, null, expect.anything(), 98, true, {})
+    expect(transferApi.transferProjectSet).toHaveBeenLastCalledWith(file, null, expect.anything(), 98, true, {}, undefined)
     let confirm
     ElMessageBox.confirm.mockReturnValueOnce(new Promise(resolve => { confirm = resolve }))
     const applying = vm.reviewSet(true)
@@ -423,6 +423,49 @@ describe('OfflineTransfer', () => {
     await applying
     expect(transferApi.transferProjectSet).toHaveBeenCalledTimes(2)
     expect(vm.applying).toBe(false)
+    wrapper.unmount()
+  })
+
+  test.each([false, true])('普通包仅发送已勾选的覆盖令牌，无差异也明确提交空选择，存在差异=%s', async differences => {
+    const candidates = differences ? ['A', 'B'].map((code, index) => ({
+      sourceKey: 'RULE:' + (index + 1), targetKey: 'RULE:' + (index + 20), resourceType: 'RULE',
+      resourceCode: code, targetProjectId: 0, changedFields: ['ruleName'], token: 'token-' + code,
+    })) : []
+    transferApi.previewResourceTransfer.mockResolvedValue({ data: { packageDigest: 'checked', overwriteCandidates: candidates } })
+    const wrapper = await previewGlobal()
+    const pending = wrapper.vm.applyPackage()
+    if (differences) wrapper.vm.finishOverwriteReview([wrapper.vm.overwriteReview.rows[1]])
+    await pending
+    expect(transferApi.importResourceTransfer).toHaveBeenCalledWith(expect.any(File), expect.objectContaining({
+      overwriteSelection: differences ? { 'RULE:2': 'token-B' } : {},
+    }), expect.anything())
+    wrapper.unmount()
+  })
+
+  test.each([false, true])('更换文件会关闭覆盖清单，旧预检令牌不能提交，项目合集=%s', async projectSet => {
+    const candidate = { sourceKey: 'FUNCTION:5', targetKey: 'FUNCTION:12', resourceType: 'FUNCTION',
+      resourceCode: 'SCORE', targetProjectId: '0', changedFields: ['implMethod'], token: 'old' }
+    const file = name => new File([name], projectSet ? name + '.project-set.zip' : name + '.zip')
+    const wrapper = shallowMount(OfflineTransfer)
+    const vm = wrapper.vm
+    vm.selectFile({ raw: file('first') })
+    vm.options.targetScope = 'GLOBAL'
+    const report = { overwriteCandidates: [candidate] }
+    transferApi.previewResourceTransfer.mockResolvedValue({ data: { packageDigest: 'hash', ...report } })
+    transferApi.transferProjectSet.mockResolvedValue({ data: { digest: 'hash', ready: true, projects: [{ code: 'TEAM', issues: [], ...report }] } })
+    const preview = () => projectSet ? vm.reviewSet(false) : vm.previewPackage()
+    const apply = () => projectSet ? vm.reviewSet(true) : vm.applyPackage()
+    await preview()
+    const pending = apply()
+    expect(vm.overwriteReview.rows[0]).toMatchObject({ targetId: '12', projectLabel: '全局' })
+    vm.selectFile({ raw: file('second') })
+    await pending
+    expect(vm.overwriteReview).toBeNull()
+    expect(vm.applying).toBe(false)
+    expect(transferApi.importResourceTransfer).not.toHaveBeenCalled()
+    expect(transferApi.transferProjectSet).toHaveBeenCalledTimes(projectSet ? 1 : 0)
+    await preview()
+    expect(projectSet ? vm.setResult.ready : vm.hasCurrentPreview).toBe(true)
     wrapper.unmount()
   })
 
@@ -611,6 +654,22 @@ describe('OfflineTransfer', () => {
     expect(wrapper.vm.resourceActionsDraft).toEqual({ 'VARIABLE:1': 'REUSE' })
     wrapper.vm.resourceActionsDraft['VARIABLE:1'] = 'SUFFIX'
     expect(wrapper.vm.normalizedOptions().resourceActions).toEqual({ 'VARIABLE:1': 'SUFFIX' })
+    wrapper.unmount()
+  })
+
+  test('变量目标类型变化后禁止覆盖，必须更改策略并重新预检', async () => {
+    const row = { key: 'VARIABLE:1', resourceType: 'VARIABLE', selectedAction: 'OVERWRITE', conflictType: 'TYPE_CONFLICT' }
+    transferApi.previewResourceTransfer.mockResolvedValue({ data: { packageDigest: 'type', resources: [row] } })
+    const wrapper = await previewGlobal()
+    expect(wrapper.vm.resourceActionOptions(row).map(option => option.value)).toEqual(['SUFFIX'])
+    expect(wrapper.vm.hasCurrentPreview).toBe(false)
+    await wrapper.vm.applyPackage()
+    expect(transferApi.importResourceTransfer).not.toHaveBeenCalled()
+    wrapper.vm.resourceActionsDraft[row.key] = 'SUFFIX'
+    expect(wrapper.vm.hasCurrentPreview).toBe(false)
+    transferApi.previewResourceTransfer.mockResolvedValue({ data: { packageDigest: 'type', resources: [{ ...row, selectedAction: 'SUFFIX' }] } })
+    await wrapper.vm.previewPackage()
+    expect(wrapper.vm.hasCurrentPreview).toBe(true)
     wrapper.unmount()
   })
 

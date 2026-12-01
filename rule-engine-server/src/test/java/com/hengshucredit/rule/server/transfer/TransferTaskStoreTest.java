@@ -137,7 +137,7 @@ public class TransferTaskStoreTest {
 
     @Test public void projectSetTasksCarryStringEncodedTargetIdsThroughPreviewAndApply() throws Exception {
         var json = new com.fasterxml.jackson.databind.ObjectMapper();
-        var options = json.readValue("{\"setTargets\":{\"HENGSHUCREDIT\":\"9007199254740993\"},\"updateFunctions\":true}",
+        var options = json.readValue("{\"setTargets\":{\"HENGSHUCREDIT\":\"9007199254740993\"},\"updateFunctions\":true,\"setOverwriteSelections\":{\"HENGSHUCREDIT\":{\"RULE:31\":\"token\"}}}",
                 TransferImportOptions.class);
         assertThrows(IllegalArgumentException.class, options::requireSinglePackageOptions);
         var uploadId = UUID.randomUUID();
@@ -147,9 +147,11 @@ public class TransferTaskStoreTest {
         String digest = "b".repeat(64);
         var set = new TransferProjectSetService(null, null, null, null) {
             @Override Result process(java.io.InputStream input, long size, String expected, String actor,
-                                     boolean functions, Map<String,Long> selected, TransferProgress progress) {
+                                     boolean functions, Map<String,Long> selected, Map<String,Map<String,String>> choices,
+                                     TransferProgress progress) {
                 try (input) { assertEquals(77, input.read()); } catch (java.io.IOException ex) { throw new AssertionError(ex); }
                 assertTrue(functions);
+                assertEquals(Map.of("HENGSHUCREDIT", Map.of("RULE:31", "token")), choices);
                 assertEquals(targets.isEmpty() ? null : digest, expected);
                 targets.add(selected);
                 return new Result(digest,List.of(),expected == null,expected != null,0,List.of());
@@ -169,6 +171,11 @@ public class TransferTaskStoreTest {
                 long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
                 while ("RUNNING".equals(store.owned(taskId, session).status()) && System.nanoTime() < deadline) Thread.sleep(10);
                 assertEquals("SUCCESS", store.owned(taskId, session).status());
+                assertEquals(taskId, tasks.submit(request, session));
+                var changed = json.readValue("{\"setOverwriteSelections\":{}}", TransferImportOptions.class);
+                var changedRequest = new TransferTaskService.Request(taskId, operation, uploadId, request.digest(), null, changed);
+                assertThrows(IllegalArgumentException.class, () -> tasks.submit(changedRequest, session));
+                assertEquals(digest, tasks.status(taskId,session,0).result().get("digest"));
             }
             assertEquals(List.of(Map.of("HENGSHUCREDIT",9007199254740993L), Map.of("HENGSHUCREDIT",9007199254740993L)), targets);
         } finally { tasks.close(); }

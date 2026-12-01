@@ -80,7 +80,11 @@ function decode(key, value) {
   return value
 }
 
-function node(key, value, title = labels[key] || key) {
+export function resourceFieldLabel(key) {
+  return Object.hasOwn(labels, key) ? labels[key] : key
+}
+
+function node(key, value, title = resourceFieldLabel(key)) {
   const decoded = decode(key, value)
   if (key === 'modelContent') return { title: '模型制品', text: value ? '已保存模型文件内容，可结合文件摘要与输入输出定义核对' : '未配置' }
   if (Array.isArray(decoded)) return { key, title, list: true, children: decoded.map((item, index) => node('', item, `第 ${index + 1} 项`)), text: decoded.length ? '' : '暂无配置' }

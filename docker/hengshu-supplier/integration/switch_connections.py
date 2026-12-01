@@ -202,12 +202,20 @@ def switch(engine, member, installation, target, apply):
     conflicts = {r["resourceKey"]: r for r in pre["conflicts"]}
     for key, code in labels.items():
         conflict = conflicts.get(key, {})
-        if conflict.get("existingResourceKey") != key or conflict.get("recommendedAction") != "OVERWRITE":
+        if conflict.get("existingResourceKey") != key or conflict.get("recommendedAction") not in ("OVERWRITE", "REUSE"):
             raise ValueError(f"无法确认原资源 ID，停止切换：{key} {code}")
         print(f"{key}  {code}")
     if not apply:
         print("预检完成；加 --apply 提交上述 18 个连接的更新。")
         return
+    if "overwriteCandidates" in pre:
+        selected = {}
+        for item in pre["overwriteCandidates"]:
+            key = item["sourceKey"]
+            if key not in labels or item["targetKey"] != key:
+                raise ValueError("预检包含指定连接以外的覆盖项，请核对迁移清单")
+            selected[key] = item["token"]
+        options["overwriteSelection"] = selected
     print("预检通过，正在提交连接更新…", flush=True)
     result = engine.transfer("import", private, options)
     updated = {r["sourceKey"]: r for r in result["resources"] if r["sourceKey"] in labels}

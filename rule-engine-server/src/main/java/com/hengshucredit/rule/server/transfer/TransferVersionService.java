@@ -198,7 +198,8 @@ public class TransferVersionService {
                     long version;
                     if (options.updatingSetProject()) {
                         var governed = governedResources.selectOne(new LambdaQueryWrapper<GovernedResource>()
-                                .eq(GovernedResource::getResourceType,"MODEL").eq(GovernedResource::getResourceId,targetModel).last("FOR UPDATE"));
+                                .eq(GovernedResource::getResourceType,"MODEL").eq(GovernedResource::getResourceId,targetModel).last(org.springframework.transaction.support.TransactionSynchronizationManager.isActualTransactionActive()
+                                        && !org.springframework.transaction.support.TransactionSynchronizationManager.isCurrentTransactionReadOnly(), "FOR UPDATE"));
                         if (governed == null || governed.getEffectiveVersionId() == null) throw new IllegalArgumentException("更新的随包模型尚无生效版本");
                         version = governed.getEffectiveVersionId();
                     } else {

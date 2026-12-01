@@ -79,7 +79,7 @@ public class OfflineResourceReuseTest {
 
     @Test public void referenceIdsAreRemappedBeforeComparingConfigurationInPreviewAndApply() {
         var f = new OfflineProjectBindingTest.Fixture();
-        f.seed("VARIABLE", 8L, 0L, Map.of("varCode", "score", "varType", "NUMBER"));
+        f.seed("VARIABLE", 8L, 0L, Map.of("varCode", "score", "varType", "NUMBER", "varLabel", "目标已有标签"));
         f.seed("FUNCTION", 9L, 0L, Map.of("funcCode", "fn", "paramsJson", "[ { \"varId\":8 } ]"));
         byte[] bytes = new TransferBundleCodec().encode(new TransferBundle(List.of("FUNCTION:2"), List.of(
                 new TransferBundle.Resource("FUNCTION:2", Map.of("funcCode", "fn", "paramsJson", "[{\"varId\":1}]"),

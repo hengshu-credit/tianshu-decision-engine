@@ -54,7 +54,7 @@ public class OfflineProjectBindingTest {
     @Test
     public void sourceMappingControlsConflictLookupAsWellAsSnapshot() {
         Fixture f = new Fixture();
-        f.seed("FUNCTION", 88L, 42L, Map.of("funcCode", "fn"));
+        f.seed("FUNCTION", 88L, 42L, Map.of("funcCode", "fn", "funcName", "原名称"));
         Map<String, Object> result = f.service.apply(bundle(), options(99L, "OVERWRITE", false, null, Map.of("7", 42L)), "tester");
         assertEquals(42L, mapping(result).get("PROJECT:7"));
         assertEquals("UPDATE", f.drafts.get(0).getAction());
@@ -204,6 +204,11 @@ public class OfflineProjectBindingTest {
         String approvalStatus = "APPROVED";
 
         Fixture() {
+            ReflectionTestUtils.setField(service, "transferService", previewService);
+            var keys = new com.hengshucredit.rule.server.auth.ProjectAuthProperties();
+            keys.setActiveKeyId("test");
+            keys.setMasterKeys(Map.of("test", "test-only-offline-preview-signing-material"));
+            ReflectionTestUtils.setField(previewService, "confirmationSigner", new com.hengshucredit.rule.server.service.LocalModelBindingSignature(keys));
             var objectAdapter = (com.hengshucredit.rule.server.governance.GovernedResourceAdapter) Proxy.newProxyInstance(
                     com.hengshucredit.rule.server.governance.GovernedResourceAdapter.class.getClassLoader(),
                     new Class<?>[]{com.hengshucredit.rule.server.governance.GovernedResourceAdapter.class}, (proxy, method, args) -> {

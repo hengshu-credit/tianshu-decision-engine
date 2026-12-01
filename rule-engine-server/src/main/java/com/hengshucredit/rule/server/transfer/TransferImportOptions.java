@@ -25,10 +25,50 @@ public record TransferImportOptions(Long targetProjectId,
                                     Map<String, String> resourceActions,
                                     Map<String, TransferVersionBinding> versionBindings,
                                     Boolean updateFunctions,
-                                    Map<String, Long> setTargets) {
+                                    Map<String, Long> setTargets,
+                                    Map<String, String> overwriteSelection,
+                                    Map<String, Map<String, String>> setOverwriteSelections) {
     public TransferImportOptions {
         updateFunctions = Boolean.TRUE.equals(updateFunctions);
         setTargets = validateSetTargets(setTargets);
+        overwriteSelection = validatedSelection(overwriteSelection);
+        if (setOverwriteSelections != null) {
+            var members = new java.util.LinkedHashMap<String, Map<String,String>>();
+            for (var entry : setOverwriteSelections.entrySet()) {
+                if (entry.getKey() == null || entry.getKey().isBlank() || entry.getValue() == null)
+                    throw new IllegalArgumentException("合集覆盖选择需要成员编码和资源清单");
+                members.put(entry.getKey(), validatedSelection(entry.getValue()));
+            }
+            setOverwriteSelections = Map.copyOf(members);
+        }
+    }
+
+    // Omitted selections are legacy requests; an explicitly empty map always means no overwrites.
+    private static Map<String,String> validatedSelection(Map<String,String> selection) {
+        if (selection == null) return null;
+        for (var entry : selection.entrySet()) {
+            TransferKey.parse(entry.getKey());
+            if (entry.getValue() == null || entry.getValue().isBlank())
+                throw new IllegalArgumentException("覆盖项缺少预检标识");
+        }
+        return Map.copyOf(selection);
+    }
+
+    public TransferImportOptions(Long targetProjectId, String targetScope, String variablePolicy, String resourcePolicy,
+                                 String suffix, Boolean createProject, String projectCode, String projectName,
+                                 Map<String, Long> projectBindings, Boolean publishRules, List<String> selectedResourceKeys,
+                                 Map<String, Long> resourceBindings, Map<String, Long> fieldBindings,
+                                 Map<String, String> resourceActions, Map<String, TransferVersionBinding> versionBindings,
+                                 Boolean updateFunctions, Map<String,Long> setTargets) {
+        this(targetProjectId, targetScope, variablePolicy, resourcePolicy, suffix, createProject, projectCode, projectName,
+                projectBindings, publishRules, selectedResourceKeys, resourceBindings, fieldBindings, resourceActions,
+                versionBindings, updateFunctions, setTargets, null, null);
+    }
+
+    public TransferImportOptions withOverwriteSelection(Map<String,String> selection) {
+        return new TransferImportOptions(targetProjectId, targetScope, variablePolicy, resourcePolicy, suffix, createProject,
+                projectCode, projectName, projectBindings, publishRules, selectedResourceKeys, resourceBindings, fieldBindings,
+                resourceActions, versionBindings, updateFunctions, setTargets, selection, setOverwriteSelections);
     }
 
     static Map<String, Long> validateSetTargets(Map<String, Long> targets) {
@@ -47,7 +87,7 @@ public record TransferImportOptions(Long targetProjectId,
     }
 
     public void requireSinglePackageOptions() {
-        if (!setTargets.isEmpty()) throw new IllegalArgumentException("合集成员绑定只适用于项目合集");
+        if (!setTargets.isEmpty() || setOverwriteSelections != null) throw new IllegalArgumentException("合集成员选项只适用于项目合集");
     }
 
     public TransferImportOptions(Long targetProjectId, String targetScope, String variablePolicy, String resourcePolicy,
@@ -74,7 +114,7 @@ public record TransferImportOptions(Long targetProjectId,
     public TransferImportOptions withUpdateFunctions(boolean update) {
         return new TransferImportOptions(targetProjectId, targetScope, variablePolicy, resourcePolicy, suffix, createProject,
                 projectCode, projectName, projectBindings, publishRules, selectedResourceKeys, resourceBindings, fieldBindings,
-                resourceActions, versionBindings, update, setTargets);
+                resourceActions, versionBindings, update, setTargets, overwriteSelection, setOverwriteSelections);
     }
 
     public TransferImportOptions(Long targetProjectId, String targetScope, String variablePolicy, String resourcePolicy,

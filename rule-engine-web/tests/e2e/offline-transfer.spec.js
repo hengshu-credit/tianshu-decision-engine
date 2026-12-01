@@ -3,7 +3,7 @@ const { installDistRoutes } = require('./support/distRoutes.cjs')
 const { platformResponse } = require('./support/platformResponse.cjs')
 const baseUrl = process.env.TRANSFER_DEV_URL || 'http://tianshu.local/index.html'
 
-async function installTransferRoutes(page, projectSet) {
+async function installTransferRoutes(page, projectSet, packagePreview = {}, importResult) {
   const { assertClean } = await installDistRoutes(page, {
     origin: new URL(baseUrl).origin, liveStatic: Boolean(process.env.TRANSFER_DEV_URL),
   })
@@ -95,8 +95,9 @@ async function installTransferRoutes(page, projectSet) {
         actions: [{ id: first ? '1' : '2', progress: first ? 35 : 97, time: Date.now(),
           message: first ? '核对冲突和引用 · ' + '授信资源'.repeat(32) : '保存迁移结果' }],
         result: task.operation === 'PREVIEW'
-          ? { packageDigest: 'fixture-digest', conflictCount: 0, roots: ['RULE:101'], resources: [], warnings: [] }
-          : { status: 'APPLIED', resources: [{ resourceType: 'RULE', action: 'CREATED', targetId: 201 }] },
+          ? { packageDigest: 'fixture-digest', conflictCount: 0, roots: ['RULE:101'], resources: [], warnings: [],
+            ...(typeof packagePreview === 'function' ? packagePreview(task.options) : packagePreview) }
+          : importResult || { status: 'APPLIED', resources: [{ resourceType: 'RULE', action: 'CREATED', targetId: 201 }] },
       }
       if (task.operation === 'SET_PREVIEW' || task.operation === 'SET_IMPORT' && typeof projectSet === 'function') {
         data.result = typeof projectSet === 'function' ? projectSet(task) : projectSet
@@ -277,12 +278,16 @@ test('合集首次预检将重复冲突按成员折叠，展开可核对每类�
 
 test('项目合集从上次导入记录切换为原项目更新，复核变更后提交并恢复中断的发布', async ({ page }) => {
   const step = { type: 'EXPERIMENT', targetId: '105', actionId: '88', digest: 'target-draft', code: 'CREDIT_ROUTE' }
+  const candidate = { sourceKey: 'RULE:1', targetKey: 'RULE:9007199254740995', resourceType: 'RULE',
+    resourceCode: 'CREDIT_ADMISSION', targetProjectId: '7', changedFields: ['ruleName'], token: 'credit-review' }
   const fixture = await installTransferRoutes(page, task => {
     const updating = task.options.setTargets.Credit === '7'
     const applied = task.operation === 'SET_IMPORT'
     return { digest: 'set-hash', ready: updating && !applied, applied: applied || !updating, publicationCount: 1,
-      projects: [{ code: 'Credit', resources: 22, settings: 2, issues: [], resourceUpdates: updating ? ['规则 · CREDIT_ADMISSION'] : [] },
-        { code: 'Supplier', resources: 10, settings: 0, issues: [] }], steps: applied ? [step] : [] }
+      projects: [{ code: 'Credit', resources: 22, settings: 2, issues: [], overwriteCandidates: updating ? [candidate] : [] },
+        { code: 'Supplier', resources: 10, settings: 0, issues: [], overwriteCandidates: updating ? [{ ...candidate,
+          targetKey: 'RULE:103', targetProjectId: '0', resourceCode: 'SUPPLIER_RULE', token: 'supplier-review' }] : [],
+          skippedResources: applied ? [{ sourceKey: 'RULE:1', resourceCode: 'SUPPLIER_RULE', reason: '未选择覆盖' }] : [] }], steps: applied ? [step] : [] }
   })
   const project = { id: 7, projectCode: 'CREDIT_LIVE', projectName: '线上授信', status: 1 }
   await page.route('**/api/rule/project/options?*', route => route.fulfill({ json: platformResponse({ records: [project], total: 1 }) }))
@@ -304,19 +309,155 @@ test('项目合集从上次导入记录切换为原项目更新，复核变更�
   await page.getByRole('combobox', { name: 'Credit 目标项目', exact: true }).fill('线上授信')
   await page.getByRole('option', { name: '线上授信 · CREDIT_LIVE' }).click()
   await preview.click()
-  await expect(page.getByText('规则 · CREDIT_ADMISSION', { exact: true })).toBeVisible()
   await apply.click()
   const confirm = page.getByRole('dialog', { name: '确认导入项目合集' })
   await expect(confirm).toContainText('Credit 更新目标项目 ID 7')
   await expect(confirm).toContainText('Supplier 新建项目')
-  await confirm.getByRole('button', { name: '确定' }).click()
+  await expect(confirm).toContainText('9007199254740995')
+  await expect(confirm).toContainText('将执行启用的固定用例并审批发布')
+  await expect(confirm).toContainText('已选 2 / 2 项')
+  await confirm.getByRole('checkbox', { name: '覆盖 Supplier · 规则 · SUPPLIER_RULE', exact: true }).uncheck()
+  await expect(confirm).toContainText('已选 1 / 2 项')
+  await confirm.getByRole('button', { name: '确认导入', exact: true }).click()
   await expect(page.locator('.import-options .el-alert')).toContainText('配置已导入，发布未完成')
+  await expect(page.locator('.import-options .skipped-resources')).toContainText('SUPPLIER_RULE')
+  await expect(page.locator('.import-options .skipped-resources')).toContainText('未选择覆盖')
   await expect(apply).toHaveCount(0)
   draftReady = true
   await page.getByRole('button', { name: '继续验证发布', exact: true }).click()
   await expect(page.getByText('已恢复 1 项发布状态', { exact: true }).first()).toBeVisible()
-  expect(fixture.imports).toEqual([{ updateFunctions: false, setTargets: { Credit: '7' } }])
-  expect(fixture.previews).toEqual([{ updateFunctions: false, setTargets: {} }, fixture.imports[0]])
+  expect(fixture.imports).toEqual([{ updateFunctions: false, setTargets: { Credit: '7' },
+    setOverwriteSelections: { Credit: { 'RULE:1': 'credit-review' }, Supplier: {} } }])
+  expect(fixture.previews).toEqual([{ updateFunctions: false, setTargets: {} }, { updateFunctions: false, setTargets: { Credit: '7' } }])
+  fixture.assertClean()
+})
+
+test('合集成员的共享函数定义冲突可在预检查看，并由用户选择保留哪个来源', async ({ page }) => {
+  const warning = 'Credit 和 Supplier 提供的共享函数 SCORE 定义不同，请只选择一个来源覆盖。'
+  const projects = ['Credit', 'Supplier'].map(code => ({
+    code, resources: 1, settings: 0, issues: [], overwriteWarnings: [warning],
+    overwriteCandidates: [{ sourceKey: 'FUNCTION:1', targetKey: 'FUNCTION:65', targetProjectId: 0,
+      resourceType: 'FUNCTION', resourceCode: 'SCORE', token: code, changedFields: ['implMethod'] }],
+  }))
+  const fixture = await installTransferRoutes(page, task => ({
+    projects, digest: 'set-hash', applied: task.operation === 'SET_IMPORT', ready: true,
+  }))
+  await page.goto(baseUrl + '#/transfer')
+  await page.locator('input[type=file]').setInputFiles({ name: 'shared.project-set.zip', mimeType: 'application/zip', buffer: Buffer.from('shared') })
+  await page.getByRole('button', { name: '预检项目合集' }).click()
+  for (const project of projects) {
+    const member = page.locator('.set-target-row').filter({ hasText: project.code }).locator('..')
+    await expect(member.getByRole('alert')).toContainText(warning)
+  }
+  await page.getByRole('button', { name: '导入项目合集', exact: true }).click()
+  const confirm = page.getByRole('dialog', { name: '确认导入项目合集' })
+  await confirm.getByRole('checkbox', { name: '覆盖 Supplier · 函数 · SCORE' }).uncheck()
+  await confirm.getByRole('button', { name: '确认导入', exact: true }).click()
+  await expect(page.getByRole('status').filter({ hasText: '项目合集已导入' })).toBeVisible()
+  expect(fixture.imports[0].setOverwriteSelections).toEqual({ Credit: { 'FUNCTION:1': 'Credit' }, Supplier: {} })
+  fixture.assertClean()
+})
+
+test('普通包覆盖清单可取消、全选或仅导入新增，窄屏表格独立滚动', async ({ page }) => {
+  const candidate = { sourceKey: 'RULE:1', targetKey: 'RULE:9007199254740993', resourceType: 'RULE',
+    resourceCode: 'BASE_RULE', changedFields: ['ruleName'], targetProjectId: '0', token: 'private-review-token' }
+  const fixture = await installTransferRoutes(page, null, {
+    overwriteCandidates: [candidate, { ...candidate, sourceKey: 'RULE:2', targetKey: 'RULE:202', resourceCode: 'FEE_RULE', token: 'other-token' }],
+    resources: [{ key: 'RULE:1' }, { key: 'RULE:2' }, { key: 'RULE:3', resourceCode: 'NEW_RULE', resourceType: 'RULE' }],
+  })
+  await page.goto(baseUrl + '#/transfer')
+  await page.locator('input[type=file]').setInputFiles({ name: 'updates.zip', mimeType: 'application/zip', buffer: Buffer.from('updates') })
+  await chooseScope(page, '全局')
+  await page.getByRole('button', { name: '预览冲突', exact: true }).click()
+  const apply = page.getByRole('button', { name: '确认导入', exact: true }).first()
+  await apply.click()
+  const dialog = page.getByRole('dialog', { name: '确认导入', exact: true })
+  await expect(dialog.getByRole('table')).toContainText('9007199254740993')
+  await expect(dialog).not.toContainText('private-review-token')
+  await expect(dialog).toContainText('全局')
+  await expect(dialog).toContainText('已选 2 / 2 项')
+  await dialog.getByRole('button', { name: '取消全选' }).click()
+  await expect(dialog).toContainText('已选 0 / 2 项')
+  await dialog.getByRole('checkbox', { name: '全选覆盖项' }).check()
+  await expect(dialog).toContainText('已选 2 / 2 项')
+  await dialog.getByRole('button', { name: '取消', exact: true }).click()
+  await expect(dialog).toBeHidden()
+  expect(fixture.imports).toHaveLength(0)
+  await apply.click()
+  await page.setViewportSize({ width: 390, height: 844 })
+  await expect(dialog.getByRole('separator', { name: '拖拽调整弹窗大小' })).toBeVisible()
+  const widths = await dialog.evaluate(element => {
+    const body = element.querySelector('.el-dialog__body')
+    const table = element.querySelector('.overwrite-table')
+    return { body: body.scrollWidth - body.clientWidth, table: table.scrollWidth - table.clientWidth }
+  })
+  expect(widths.body).toBeLessThanOrEqual(1)
+  expect(widths.table).toBeGreaterThan(0)
+  await dialog.getByRole('button', { name: '取消全选' }).click()
+  await dialog.getByRole('button', { name: '确认导入', exact: true }).click()
+  await expect(page.getByRole('dialog', { name: '导入结果' })).toBeVisible()
+  expect(fixture.imports).toMatchObject([{ selectedResourceKeys: ['RULE:1', 'RULE:2', 'RULE:3'], overwriteSelection: {} }])
+  expect(fixture.previews[0]).not.toHaveProperty('overwriteSelection')
+  fixture.assertClean()
+})
+
+test('普通包变量可从同码复用改为逐项覆盖，重新预检后单独授权', async ({ page }) => {
+  const variable = { key: 'VARIABLE:1', resourceCode: 'LIMIT', resourceType: 'VARIABLE',
+    targetId: '75', reviewable: true, conflictType: 'CONFIG_CONFLICT' }
+  const fixture = await installTransferRoutes(page, null, options => {
+    const overwrite = options.resourceActions['VARIABLE:1'] === 'OVERWRITE'
+    return { roots: [variable.key], resources: [{ ...variable, reused: !overwrite, selectedAction: overwrite ? 'OVERWRITE' : 'REUSE' }],
+      overwriteCandidates: overwrite ? [{ sourceKey: variable.key, resourceCode: variable.resourceCode, resourceType: 'VARIABLE',
+        targetKey: 'VARIABLE:75', targetProjectId: '0', changedFields: ['defaultValue'], token: 'limit-confirmed' }] : [] }
+  })
+  await page.goto(baseUrl + '#/transfer')
+  await page.locator('input[type=file]').setInputFiles({ name: 'variables.zip', mimeType: 'application/zip', buffer: Buffer.from('variables') })
+  await chooseScope(page, '全局')
+  const preview = page.getByRole('button', { name: '预览冲突', exact: true })
+  const apply = page.getByRole('button', { name: '确认导入', exact: true })
+  await preview.click()
+  await expect(page.getByText('复用目标 ID 75', { exact: true })).toBeVisible()
+  await page.getByRole('combobox', { name: '迁移处理方式' }).press('ArrowDown')
+  await page.getByRole('option', { name: '覆盖现有内容', exact: true }).click()
+  await expect(apply).toBeDisabled()
+  await preview.click()
+  await apply.click()
+  const dialog = page.getByRole('dialog', { name: '确认导入', exact: true })
+  await expect(dialog.getByRole('table')).toContainText('默认值')
+  await dialog.getByRole('button', { name: '确认导入', exact: true }).click()
+  await expect(page.getByRole('dialog', { name: '导入结果' })).toBeVisible()
+  expect(fixture.imports).toMatchObject([{ resourceActions: { 'VARIABLE:1': 'OVERWRITE' }, overwriteSelection: { 'VARIABLE:1': 'limit-confirmed' } }])
+  fixture.assertClean()
+})
+
+test('普通包在确认与结果中列出受依赖影响的已勾选项和间接依赖', async ({ page }) => {
+  const resources = [
+    { key: 'VARIABLE:1', resourceCode: 'LIMIT', resourceType: 'VARIABLE' },
+    { key: 'RULE:2', resourceCode: 'REVIEW', resourceType: 'RULE', references: [{ targetKey: 'VARIABLE:1' }] },
+    { key: 'EXPERIMENT:3', resourceCode: 'ROUTE', resourceType: 'EXPERIMENT', references: [{ targetKey: 'RULE:2' }] },
+  ]
+  const overwriteCandidates = resources.slice(0, 2).map(row => ({ sourceKey: row.key, resourceCode: row.resourceCode,
+    resourceType: row.resourceType, targetKey: row.resourceType + ':17', targetProjectId: '0', changedFields: ['description'], token: row.key }))
+  const fixture = await installTransferRoutes(page, null, { resources, overwriteCandidates }, {
+    status: 'APPLIED', resources: resources.map((row, index) => ({ sourceKey: row.key, status: 'SKIPPED',
+      message: index === 0 ? '未选择覆盖' : '依赖已跳过：' + resources[index - 1].key })),
+  })
+  await page.goto(baseUrl + '#/transfer')
+  await page.locator('input[type=file]').setInputFiles({ name: 'dependent.zip', mimeType: 'application/zip', buffer: Buffer.from('dependencies') })
+  await chooseScope(page, '全局')
+  await page.getByRole('button', { name: '预览冲突', exact: true }).click()
+  await page.getByRole('button', { name: '确认导入', exact: true }).click()
+  const confirm = page.getByRole('dialog', { name: '确认导入', exact: true })
+  await confirm.getByRole('checkbox', { name: '覆盖 变量/常量 · LIMIT' }).uncheck()
+  const affected = confirm.locator('.skipped-resources')
+  await expect(affected).toContainText('预计因依赖跳过（2 项）')
+  await expect(affected.getByRole('row').filter({ hasText: 'REVIEW' })).toContainText('已勾选覆盖 · 依赖已跳过：VARIABLE:1')
+  await expect(affected.getByRole('row').filter({ hasText: 'ROUTE' })).toContainText('依赖已跳过：RULE:2')
+  await confirm.getByRole('button', { name: '确认导入', exact: true }).click()
+  const actual = page.getByRole('dialog', { name: '导入结果' }).locator('.skipped-resources')
+  await expect(actual).toContainText('实际跳过的资源（3 项）')
+  await expect(actual.getByRole('row').filter({ hasText: 'REVIEW' })).toContainText('已勾选覆盖 · 依赖已跳过：VARIABLE:1')
+  expect(fixture.imports[0].overwriteSelection).toEqual({ 'RULE:2': 'RULE:2' })
   fixture.assertClean()
 })
 

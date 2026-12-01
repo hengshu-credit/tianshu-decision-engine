@@ -21,6 +21,12 @@ final class TransferResourceComparison {
 
     private TransferResourceComparison() { }
 
+    static void rebindApiBilling(Map<String,Object> config, long targetApi) {
+        config.put("billingCode", "API_" + targetApi);
+        if (config.get("description") instanceof String text)
+            config.put("description", com.hengshucredit.rule.server.service.RuleBillingService.rebindApiBillingDescription(text, targetApi));
+    }
+
     static void removeInactiveFunctionFields(Map<String, Object> config) {
         if ("SCRIPT".equals(config.get("implType"))) {
             config.remove("implClass"); config.remove("implMethod"); config.remove("implBeanName");
@@ -48,6 +54,47 @@ final class TransferResourceComparison {
                 ? "IDENTICAL" : "CONFIG_CONFLICT";
     }
 
+    static String conflict(TransferResourceType type, Map<String,Object> source, Map<String,Object> target, String status,
+                           com.hengshucredit.rule.server.artifact.DecisionArtifactPackage.Component file) {
+        if (type != TransferResourceType.MODEL || !TransferProjectUpdate.sameModelFile(target, file))
+            return conflict(type, source, target, status);
+        var left = new java.util.LinkedHashMap<>(source);
+        var right = new java.util.LinkedHashMap<>(target);
+        left.remove("_modelContentVersionId");
+        right.remove("_modelContentVersionId");
+        left.put("modelContent", "");
+        right.put("modelContent", "");
+        return conflict(type, left, right, status);
+    }
+
+    /** 现场连接切换会显式提供密码或鉴权内容；以治理写入使用的归一化和密文摘要核对。 */
+    static String importConflict(TransferResourceType type, Map<String,Object> incoming, Map<String,Object> current,
+                                 com.hengshucredit.rule.server.governance.ResourceSnapshot effective,
+                                 com.hengshucredit.rule.server.governance.GovernedResourceAdapterRegistry adapters,
+                                 com.hengshucredit.rule.server.artifact.DecisionArtifactPackage.Component file) {
+        var fields = switch (type) {
+            case DATABASE -> com.hengshucredit.rule.server.governance.CredentialChanges.DATABASE_FIELDS;
+            case SFTP -> com.hengshucredit.rule.server.governance.CredentialChanges.SFTP_FIELDS;
+            case EXTERNAL_DATASOURCE -> Set.of("authConfig");
+            case EXTERNAL_API -> Set.of("headerConfig", "authApiConfig", "asyncCallbackConfig");
+            default -> Set.<String>of();
+        };
+        boolean explicit = !fields.isEmpty() && (fields.stream().anyMatch(key -> incoming.get(key) != null
+                && !incoming.get(key).toString().isBlank()) || incoming.get("clearCredentials") instanceof List<?> clear && !clear.isEmpty());
+        if (!explicit || adapters == null || effective.secretPayloadCiphertext() == null)
+            return conflict(type, incoming, current, effective.effectiveStatus(), file);
+        var normalized = adapters.require(type.name()).normalizeDraft(new com.hengshucredit.rule.server.governance.ResourceSnapshot(
+                CanonicalJson.write(incoming), effective.effectiveStatus(), effective.secretPayloadCiphertext(), effective.secretDigest()));
+        if (effective.secretDigest() == null || !Objects.equals(effective.secretDigest(), normalized.secretDigest()))
+            return "ENVIRONMENT_REVIEW_REQUIRED";
+        var desired = CanonicalJson.readMap(normalized.snapshotJson());
+        var target = new java.util.LinkedHashMap<>(current);
+        if (!Objects.equals(desired.get("_secretConfigured"), target.get("_secretConfigured"))) return "ENVIRONMENT_REVIEW_REQUIRED";
+        desired.remove("_secretConfigured");
+        target.remove("_secretConfigured");
+        return conflict(type, desired, target, effective.effectiveStatus());
+    }
+
     static boolean reusable(TransferResourceType type, Map<String, Object> source, Map<String, Object> target,
                             String effectiveStatus) {
         return "ACTIVE".equals(effectiveStatus) && (type == TransferResourceType.VARIABLE
@@ -58,7 +105,16 @@ final class TransferResourceComparison {
         return config.get("_secretConfigured") instanceof Map<?, ?> secrets && secrets.values().stream().anyMatch(Boolean.TRUE::equals);
     }
 
-    private static Map<String, Object> normalize(TransferResourceType type, Map<String, Object> input) {
+    static List<String> differences(TransferResourceType type, Map<String,Object> from, Map<String,Object> to) {
+        var left = normalize(type, from);
+        var right = normalize(type, to);
+        var keys = new java.util.TreeSet<>(left.keySet());
+        keys.addAll(right.keySet());
+        return keys.stream().filter(key -> left.containsKey(key) != right.containsKey(key)
+                || !CanonicalJson.write(left.get(key)).equals(CanonicalJson.write(right.get(key)))).toList();
+    }
+
+    static Map<String, Object> normalize(TransferResourceType type, Map<String, Object> input) {
         Map<String, Object> config = TransferBundle.copyConfiguration(input);
         if (type == TransferResourceType.MODEL && config.get("modelContent") instanceof String content) {
             config.put("modelContent", ModelFileStore.contentDigest(content));
@@ -83,6 +139,10 @@ final class TransferResourceComparison {
                 }
             }
             case EXTERNAL_API -> normalizeJsonField(config, "billingCondition");
+            case BILLING_CONFIG -> {
+                if (input.get("unitPrice") instanceof Number price)
+                    config.put("unitPrice", new java.math.BigDecimal(price.toString()).stripTrailingZeros());
+            }
             case MODEL -> {
                 config.remove("currentVersion"); config.remove("publishedVersion"); config.remove("businessVersion");
                 children(config.get("inputFields"), "modelId", "sourceOperand", "defaultOperand");

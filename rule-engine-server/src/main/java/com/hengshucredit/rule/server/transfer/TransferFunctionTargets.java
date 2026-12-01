@@ -34,7 +34,8 @@ final class TransferFunctionTargets {
         return AggregateBuiltinFunctionRegistry.managementMethod((String)definition.get("funcCode")) != null;
     }
 
-    record Match(Long id, String type, String action, String message) {
+    record Match(Long id, String type, String action, String message, Map<String,Object> current) {
+        Match(Long id, String type, String action, String message) { this(id, type, action, message, Map.of()); }
         boolean reused() { return "REUSE".equals(action); }
         boolean update() { return "OVERWRITE".equals(action); }
     }
@@ -85,7 +86,7 @@ final class TransferFunctionTargets {
         catalog.requireNativePermission(source);
         catalog.requireNativePermission(target);
         return new Match(id, "FUNCTION_UPDATE_SELECTED", "OVERWRITE",
-                code + " 将通过审批更新既有函数，使用包内参数和样例，保留目标函数 ID");
+                code + " 将通过审批更新既有函数，使用包内参数和样例，保留目标函数 ID", targetConfig);
     }
 
     private static Method platformMethod(RuleFunction function, Method current) {

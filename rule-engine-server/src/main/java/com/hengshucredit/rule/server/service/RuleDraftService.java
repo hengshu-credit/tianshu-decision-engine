@@ -98,6 +98,45 @@ public class RuleDraftService {
         return saveInternal(request, null, Set.copyOf(importedRules), true);
     }
 
+    public record ImportComparison(boolean same, String stamp) { }
+
+    /** 用目标环境的字段、依赖和编译器核对配置，不创建临时修订或写入设计器投影。 */
+    public ImportComparison compareImport(long definitionId, Map<String,Object> configuration, boolean allowDraft) {
+        RuleDefinition definition = loadDefinition(definitionId);
+        var content = configuration.get("content") instanceof Map<?,?> map ? map : Map.of();
+        Object design = content.get("modelJson");
+        String model = design == null ? "{}" : design instanceof String text ? text : CanonicalJson.write(design);
+        Object contract = content.get("openApiConfigJson");
+        var revision = new RuleRevision();
+        revision.setDefinitionId(definitionId);
+        revision.setModelJson(model);
+        revision.setOpenApiConfigJson(normalizeOpenApiConfig(contract == null || contract instanceof String ? (String)contract : CanonicalJson.write(contract)));
+        var compiled = compile(definition, model);
+        if (!compiled.isSuccess()) return new ImportComparison(false, "COMPILE_FAILED");
+        var fields = resolveFields(definition, model);
+        var closure = resolveDependencies(definition, revision, fields);
+        var schemas = schemaService.build(fields.getInputFields(), fields.getOutputFields(),
+                propertySchemas(fields.getInputPropertySchemas()), propertySchemas(fields.getOutputPropertySchemas()));
+        revision.setInputSchemaJson(schemas.getInputSchemaJson());
+        revision.setOutputSchemaJson(schemas.getOutputSchemaJson());
+        revision.setCompiledScript(compiled.getCompiledScript());
+        revision.setCompiledType(compiled.getCompiledType());
+        String fieldDigest = RulePreflightValidationService.fieldDigest(fields);
+        String stamp = contentDigest(definition, revision, closure.getDependencyDigest()) + ":" + fieldDigest;
+        boolean same = fields.getDiagnostics().isEmpty() && closure.getIssues().isEmpty()
+                && lifecycleService.samePublication(revision, closure.getDependencyDigest(), fieldDigest);
+        if (!same && allowDraft && fields.getDiagnostics().isEmpty() && closure.getIssues().isEmpty()) {
+            var draft = lifecycleService.currentDraft(definitionId);
+            if (draft != null && CanonicalJson.sameDocument(draft.getModelJson(), model)
+                    && CanonicalJson.sameDocument(draft.getOpenApiConfigJson(), revision.getOpenApiConfigJson())) {
+                revision.setId(draft.getId());
+                revision.setModelJson(draft.getModelJson());
+                same = contentDigest(definition, revision, closure.getDependencyDigest()).equals(draft.getContentDigest());
+            }
+        }
+        return new ImportComparison(same, stamp);
+    }
+
     private RuleDraftSaveResponse saveInternal(RuleDraftSaveRequest request, CompileResult precompiled,
                                                 Set<Long> newDrafts, boolean projectUpdate) {
         requireSaveContract(request);

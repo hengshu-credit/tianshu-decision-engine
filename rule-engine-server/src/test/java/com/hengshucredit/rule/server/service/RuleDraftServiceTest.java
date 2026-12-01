@@ -134,6 +134,27 @@ public class RuleDraftServiceTest {
         service = (RuleDraftService) proxyFactory.getProxy();
     }
 
+    @Test public void importComparisonRecompilesWithoutWritingAndChecksTheFrozenDependencyDigest() {
+        String dependency = RuleDependencyClosureService.DependencyClosure.of(List.of(), List.of()).getDependencyDigest();
+        String fields = com.hengshucredit.rule.server.artifact.RulePreflightValidationService.fieldDigest(fixture.resolvedFields);
+        var frozen = new java.util.concurrent.atomic.AtomicReference<>(dependency);
+        ReflectionTestUtils.setField(fixture, "lifecycleService", new RuleLifecycleService() {
+            @Override boolean samePublication(RuleRevision incoming, String dependencyDigest, String fieldDigest) {
+                return modelJson().equals(incoming.getModelJson()) && "return riskScore;".equals(incoming.getCompiledScript())
+                        && frozen.get().equals(dependencyDigest) && fields.equals(fieldDigest);
+            }
+        });
+        var configuration = java.util.Map.<String,Object>of("content",java.util.Map.of("modelJson",modelJson()));
+        assertTrue(service.compareImport(30L, configuration, false).same());
+        frozen.set("changed-dependency");
+        assertFalse(service.compareImport(30L, configuration, false).same());
+        frozen.set(dependency);
+        fixture.compileResult = CompileResult.ok("return updated;", "QLEXPRESS");
+        assertFalse(service.compareImport(30L, configuration, false).same());
+        assertTrue(fixture.writeOrder.isEmpty());
+        assertEquals(beforeRevision, fixture.databaseRevision);
+    }
+
     @Test
     public void saveUpdatesRevisionContentAndFieldProjectionWithSameModelJson() {
         RuleDraftSaveRequest request = request(30L, 6L, 0, modelJson());

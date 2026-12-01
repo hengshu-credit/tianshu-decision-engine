@@ -24,7 +24,7 @@ final class TransferProjectUpdate {
         this.access = access;
     }
 
-    record Target(long id, Map<String,Object> configuration, String status) {}
+    record Target(long id, Map<String,Object> configuration, String status, String secretDigest) {}
 
     Target find(TransferResourceType type, Map<String,Object> incoming, long owner, boolean lock) {
         access.requirePermission(type.permissionModule + ":view", owner);
@@ -49,7 +49,7 @@ final class TransferProjectUpdate {
         var snapshot = adapters.require(type.name()).loadEffective(id);
         var config = type == TransferResourceType.MODEL ? secrets.restore(snapshot) : CanonicalJson.readMap(snapshot.snapshotJson());
         if (!code.equals(config.get(type.codeField))) throw new IllegalArgumentException("目标资源编码大小写不一致：" + code);
-        return new Target(id, config, snapshot.effectiveStatus());
+        return new Target(id, config, snapshot.effectiveStatus(), snapshot.secretDigest());
     }
 
     boolean hasPendingDraft(TransferResourceType type, long id) {
@@ -92,7 +92,7 @@ final class TransferProjectUpdate {
         if (current.containsKey("_secretConfigured")) incoming.put("_secretConfigured", current.get("_secretConfigured"));
     }
 
-    private static boolean sameModelFile(Map<String,Object> current, com.hengshucredit.rule.server.artifact.DecisionArtifactPackage.Component file) {
+    static boolean sameModelFile(Map<String,Object> current, com.hengshucredit.rule.server.artifact.DecisionArtifactPackage.Component file) {
         if (file == null) return false;
         String targetDigest = current.get("modelContent") instanceof String stored
                 ? com.hengshucredit.rule.server.service.ModelFileStore.contentDigest(stored)

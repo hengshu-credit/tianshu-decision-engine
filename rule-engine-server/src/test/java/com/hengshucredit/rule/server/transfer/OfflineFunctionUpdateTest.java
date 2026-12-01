@@ -117,6 +117,33 @@ public class OfflineFunctionUpdateTest {
         assertEquals("return 2;", CanonicalJson.readMap(draft.getSnapshotJson()).get("implScript"));
     }
 
+    @Test public void setMembersCompareMappedDesiredFunctionsAndKeepTheirOwnSelectionAfterEarlierMemberUpdates() {
+        var before = new Fixture(script(732L, 42L, "return 1;"), null);
+        var update = OPTIONS.withUpdateFunctions(true);
+        var codec = new TransferBundleCodec();
+        var first = codec.decodeDeferred(bundle(script(86L, 7L, "return 2;")));
+        var second = codec.decodeDeferred(bundle(script(99L, 8L, "return 2;")));
+        var different = codec.decodeDeferred(bundle(script(99L, 8L, "return 3;")));
+        var planA = before.db.previewService.preview(first, update, TransferProgress.NONE, true, true);
+        var planB = before.db.previewService.preview(second, update, TransferProgress.NONE, true, true);
+        var planC = before.db.previewService.preview(different, update, TransferProgress.NONE, true, true);
+        var signature = ((Map<?,?>)planA.get("desiredSignatures")).get("FUNCTION:86");
+        assertNotNull(signature);
+        assertEquals(signature, ((Map<?,?>)planB.get("desiredSignatures")).get("FUNCTION:99"));
+        assertNotEquals(signature, ((Map<?,?>)planC.get("desiredSignatures")).get("FUNCTION:99"));
+        var candidates = ((List<?>)planB.get("overwriteCandidates")).stream().map(TransferOverwriteCandidate.class::cast).toList();
+        assertEquals(1, candidates.size());
+        var confirmed = update.withOverwriteSelection(Map.of("FUNCTION:99",candidates.get(0).token()));
+        var after = new Fixture(script(732L, 42L, "return 2;"), null);
+        var applied = after.db.service.apply(second, confirmed, "operator", TransferInstallationBindings.Profile.EMPTY, true, false,
+                TransferProgress.NONE, candidates);
+        assertEquals("REUSED", ((Map<?,?>)((List<?>)applied.get("resources")).get(0)).get("status"));
+        var skipped = after.db.service.apply(second, update.withOverwriteSelection(Map.of()), "operator", TransferInstallationBindings.Profile.EMPTY,
+                true, false, TransferProgress.NONE, candidates);
+        assertEquals("SKIPPED", ((Map<?,?>)((List<?>)skipped.get("resources")).get(0)).get("status"));
+        assertTrue(after.db.drafts.isEmpty());
+    }
+
     @Test public void changingNativeTargetToScriptStillRequiresNativePermission() {
         var existing = script(732L, 42L, "return 1;");
         existing.put("implType", "BEAN");
