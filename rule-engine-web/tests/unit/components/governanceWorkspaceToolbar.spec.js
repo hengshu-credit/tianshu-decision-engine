@@ -50,3 +50,30 @@ test('切换状态后迟到的草稿列表不能覆盖待审批列表', async ()
   expect(wrapper.vm.loading).toBe(false)
   wrapper.unmount()
 })
+
+const priority = ['EDITING', 'PENDING', 'CONFLICT', 'REJECTED', 'CANCELLED', 'ALL']
+test.each(priority)('打开抽屉优先展示第一个有记录的状态 %s', async first => {
+  const index = priority.indexOf(first)
+  const list = vi.spyOn(api, 'listWorkspaceDrafts').mockImplementation(({ status }) => {
+    const records = priority.indexOf(status) >= index ? [{ id: 82, status: status === 'ALL' ? 'APPROVED' : status }] : []
+    return Promise.resolve({ data: { records, total: records.length } })
+  })
+  const wrapper = shallowMount(GovernanceWorkspaceToolbar, { props: { resourceType: 'DATABASE' } })
+  await wrapper.setData({ status: 'APPROVED', page: 2 })
+  await wrapper.vm.open()
+  expect(list.mock.calls.map(([params]) => [params.status, params.pageNum])).toEqual(priority.slice(0, index + 1).map(status => [status, 1]))
+  expect(wrapper.vm.status).toBe(first)
+  expect(wrapper.vm.rows[0].id).toBe(82)
+  wrapper.unmount()
+})
+
+test('全部可见申请为空时回退全部状态，使用当前项目和资源范围', async () => {
+  const list = vi.spyOn(api, 'listGovernanceRequests').mockResolvedValue({ data: { records: [], total: 0 } })
+  const wrapper = shallowMount(GovernanceWorkspaceToolbar, { props: { resourceType: 'DATABASE', projectId: 4 } })
+  await wrapper.setData({ viewScope: 'ALL' })
+  await wrapper.vm.open()
+  expect(wrapper.vm.status).toBe('ALL')
+  expect(list).toHaveBeenLastCalledWith({ taskScope: 'ALL', projectId: 4, resourceType: 'DATABASE', pageNum: 1, pageSize: 20, status: undefined })
+  expect(wrapper.vm.canSelectDraft({ status: 'EDITING', resourceType: 'DATABASE' })).toBe(false)
+  wrapper.unmount()
+})

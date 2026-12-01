@@ -1,22 +1,32 @@
 <template>
   <span v-if="canView" class="governance-workspace-entry">
-    <el-button size="small" @click="open">草稿与审批</el-button>
+    <el-button size="small" :disabled="busy" @click="open">草稿与审批</el-button>
     <resource-workspace-drawer v-model="visible" title="草稿与审批" size="min(960px, 100vw)" fit-tables>
       <div class="uiue-search-container uiue-filter-toolbar">
-        <el-form inline size="small" @submit.prevent="search">
-          <el-form-item label="查看范围"><el-select v-model="viewScope" aria-label="查看范围" @change="search">
+        <el-form inline size="small" :disabled="busy" @submit.prevent="search">
+          <el-form-item label="查看范围"><el-select v-model="viewScope" aria-label="查看范围" @change="selectFirstAvailable">
             <el-option label="我的申请" value="MINE" /><el-option v-if="canReview" label="全部可见申请" value="ALL" />
           </el-select></el-form-item>
           <el-form-item label="审批状态"><el-select popper-class="filter-select-options" v-model="status" aria-label="审批状态" @change="search">
-            <el-option label="全部状态" value="ALL" /><el-option v-for="item in statuses" :key="item.value" :label="item.label" :title="item.label" :value="item.value" />
+            <el-option v-for="item in statuses" :key="item.value" :label="item.label" :title="item.label" :value="item.value" />
+            <el-option label="已通过" value="APPROVED" />
           </el-select></el-form-item>
         </el-form>
-        <div class="uiue-action-group"><el-button size="small" :loading="loading" @click="load">刷新</el-button></div>
+        <div class="uiue-action-group">
+          <el-button v-if="hasSelectableDrafts" type="primary" size="small" :disabled="busy || loading || !selectedDrafts.length" @click="publishSelected">
+            批量提交审批{{ selectedDrafts.length ? '（' + selectedDrafts.length + '）' : '' }}
+          </el-button>
+          <el-button size="small" :disabled="busy" :loading="loading" @click="load()">刷新</el-button>
+        </div>
       </div>
       <p class="workspace-help">保存草稿后仍可编辑；发布审批通过后才生效。新增内容待审批时须先驳回才能删除。</p>
       <el-button v-if="lastSubmitted && canReview" link type="primary" @click="review(lastSubmitted)">查看「{{ title(lastSubmitted) }}」的发布审批</el-button>
       <el-alert v-if="error" :title="error" type="error" :closable="false" show-icon />
-      <el-table class="workspace-table" :aria-busy="loading" :data="rows" empty-text="当前范围没有草稿或审批申请">
+      <el-alert v-if="batchFailures.length" :title="batchSummary" type="warning" show-icon @close="batchFailures = []">
+        <ul class="submission-failures"><li v-for="{ draft, reason } in batchFailures" :key="draft.id">{{ title(draft) }}：{{ reason }}</li></ul>
+      </el-alert>
+      <el-table class="workspace-table" :aria-busy="loading" :data="rows" row-key="id" :empty-text="loading ? '正在读取…' : '当前范围没有草稿或审批申请'" @selection-change="selectedDrafts = $event">
+        <el-table-column v-if="hasSelectableDrafts" type="selection" :selectable="canSelectDraft" width="44" />
         <el-table-column label="内容" min-width="200" show-overflow-tooltip><template #default="{ row }">{{ title(row) }}</template></el-table-column>
         <el-table-column label="变更" width="90"><template #default="{ row }">{{ actionLabel(row.action) }}</template></el-table-column>
         <el-table-column label="状态" width="110"><template #default="{ row }"><el-tag :type="statusType(row.status)" size="small">{{ statusLabel(row.status) }}</el-tag></template></el-table-column>
@@ -31,13 +41,13 @@
           <span v-if="row.status === 'PENDING' && isNewContentRequest(row)" class="workspace-help">驳回后可删除</span>
         </template></el-table-column>
       </el-table>
-      <el-pagination v-model:current-page="page" :page-size="20" :total="total" :pager-count="5" layout="total, prev, pager, next" @current-change="load" />
+      <el-pagination :current-page="page" :page-size="20" :total="total" :disabled="busy" :pager-count="5" layout="total, prev, pager, next" @update:current-page="changePage" />
     </resource-workspace-drawer>
   </span>
 </template>
 <script>
 import ResourceWorkspaceDrawer from './common/ResourceWorkspaceDrawer.vue'
-import { listWorkspaceDrafts, listGovernanceRequests, submitGovernanceRequest, cancelGovernanceRequest, deleteResource } from '@/api/governance'
+import { listWorkspaceDrafts, listGovernanceRequests, submitGovernanceRequest, submitGovernanceDrafts, cancelGovernanceRequest, deleteResource } from '@/api/governance'
 import { hasPermission } from '@/security/permissionState'
 import { resourceActionPermission, resourceViewPermission } from '@/security/pickerAccess'
 import { isNewContentRequest } from '@/utils/governanceWorkspace'
@@ -45,12 +55,19 @@ import { parseMetadataResponse } from '@/utils/metadataResponse'
 import { routeProjectId, routeSupportsProjectContext } from '@/utils/projectContext'
 import { operationColumnWidth as getOperationColumnWidth } from '@/utils/operationColumnWidth'
 
-const statuses = [{ value: 'EDITING', label: '草稿' }, { value: 'PENDING', label: '审批中' }, { value: 'APPROVED', label: '已通过' }, { value: 'REJECTED', label: '已驳回' }, { value: 'CONFLICT', label: '审批冲突' }, { value: 'CANCELLED', label: '已取消' }]
+const statuses = [
+  { value: 'EDITING', label: '草稿' },
+  { value: 'PENDING', label: '审批中' },
+  { value: 'CONFLICT', label: '审批冲突' },
+  { value: 'REJECTED', label: '已驳回' },
+  { value: 'CANCELLED', label: '已取消' },
+  { value: 'ALL', label: '全部状态' },
+]
 export default {
   name: 'GovernanceWorkspaceToolbar',
   components: { ResourceWorkspaceDrawer },
   props: { resourceType: { type: String, default: '' }, projectId: { type: [String, Number], default: null } },
-  data: () => ({ visible: false, loading: false, busy: false, status: 'EDITING', viewScope: 'MINE', page: 1, total: 0, rows: [], lastSubmitted: null, error: '', sequence: 0, statuses }),
+  data: () => ({ visible: false, loading: false, busy: false, status: 'EDITING', viewScope: 'MINE', page: 1, total: 0, rows: [], lastSubmitted: null, error: '', sequence: 0, statuses, selectedDrafts: [], batchFailures: [], batchSummary: '' }),
   computed: {
     tab() { return this.resourceType ? '' : 'FIELD' },
     canView() { return hasPermission(this.resourceType ? resourceViewPermission(this.resourceType) : 'field:view') },
@@ -60,6 +77,7 @@ export default {
       return this.projectId || routeProjectId(this.$route, currentProject) || undefined
     },
     contextKey() { return `${this.resourceType}:${this.tab}:${this.contextProjectId || ''}` },
+    hasSelectableDrafts() { return this.rows.some(this.canSelectDraft) },
   },
   watch: { contextKey() { this.sequence++; this.visible = false; this.rows = []; this.lastSubmitted = null; this.loading = false } },
   mounted() { window.addEventListener('tianshu:resource-draft-change', this.refreshIfOpen) },
@@ -69,23 +87,44 @@ export default {
     isNewContentRequest,
     canEdit(row) { return hasPermission(resourceActionPermission(row.resourceType, 'edit')) },
     canPublish(row) { return this.viewScope === 'MINE' && this.canEdit(row) && hasPermission('approval:submit') && hasPermission(resourceActionPermission(row.resourceType, 'submit')) },
-    statusLabel(status) { return statuses.find(item => item.value === status)?.label || status },
+    canSelectDraft(row) { return row.status === 'EDITING' && this.canPublish(row) },
+    statusLabel(status) { return status === 'APPROVED' ? '已通过' : statuses.find(item => item.value === status)?.label || status },
     statusType(status) { return { APPROVED: 'success', PENDING: 'warning', REJECTED: 'danger', CONFLICT: 'danger' }[status] || 'info' },
     actionLabel(action) { return { CREATE: '新增', UPDATE: '修改', RESTORE: '恢复版本', ENABLE: '启用', DISABLE: '停用', DELETE: '删除' }[action] || action },
     submitLabel(row) { return row.action === 'DELETE' ? '提交删除审批' : row.action === 'DISABLE' ? '提交停用审批' : '发布' },
-    refreshIfOpen() { if (this.visible) this.load() },
-    open() { this.visible = true; this.search() },
-    search() { this.page = 1; return this.load() },
-    async load() {
+    refreshIfOpen() { if (this.visible && !this.busy) this.load() },
+    open() { this.visible = true; return this.selectFirstAvailable() },
+    selectFirstAvailable() {
+      this.page = 1
+      this.batchFailures = []
+      return this.load(statuses.map(item => item.value))
+    },
+    changePage(page) {
+      if (page === this.page) return
+      this.page = page
+      return this.load()
+    },
+    search() { this.page = 1; this.batchFailures = []; return this.load() },
+    async load(candidates = [this.status]) {
       const sequence = ++this.sequence
       this.loading = true; this.error = ''
+      this.rows = []
+      this.selectedDrafts = []
       try {
-        const params = { ...(this.resourceType ? { resourceType: this.resourceType } : { tab: this.tab }), status: this.status, projectId: this.contextProjectId, pageNum: this.page, pageSize: 20 }
-        const response = this.viewScope === 'ALL' && this.canReview
-          ? await listGovernanceRequests({ ...params, taskScope: 'ALL', status: this.status === 'ALL' ? undefined : this.status })
-          : await listWorkspaceDrafts(params)
-        if (sequence !== this.sequence) return
-        this.rows = response.data?.records || []; this.total = response.data?.total || 0
+        const params = { ...(this.resourceType ? { resourceType: this.resourceType } : { tab: this.tab }), projectId: this.contextProjectId, pageNum: this.page, pageSize: 20 }
+        for (const status of candidates) {
+          const response = this.viewScope === 'ALL' && this.canReview
+            ? await listGovernanceRequests({ ...params, taskScope: 'ALL', status: status === 'ALL' ? undefined : status })
+            : await listWorkspaceDrafts({ ...params, status })
+          if (sequence !== this.sequence) return
+          const rows = response.data?.records || []
+          if (rows.length || candidates.length === 1 || status === 'ALL') {
+            this.status = status
+            this.rows = rows
+            this.total = response.data?.total || 0
+            break
+          }
+        }
       } catch (error) { if (sequence === this.sequence) this.error = error.message || '草稿与审批读取失败，请重试' }
       finally { if (sequence === this.sequence) this.loading = false }
     },
@@ -96,6 +135,30 @@ export default {
       return value[keys[row.resourceType]] || row.requestNo
     },
     review(row) { this.visible = false; this.$router.push('/approval/' + row.id) },
+    async publishSelected() {
+      const drafts = this.selectedDrafts.filter(row => this.rows.includes(row) && this.canSelectDraft(row))
+      if (this.busy || this.loading || !drafts.length) return
+      const context = this.contextKey
+      this.busy = true
+      try {
+        const names = drafts.map(row => `「${this.title(row)}」（${this.actionLabel(row.action)}）`).join('\n')
+        await this.$confirm(`将 ${drafts.length} 份草稿提交审批？审批通过后才会生效。\n${names}`, '批量提交审批', { customClass: 'batch-draft-confirm' })
+        if (this.contextKey !== context || !this.visible) return
+        const failures = await submitGovernanceDrafts(drafts)
+        if (this.contextKey !== context || !this.visible) return
+        const submitted = drafts.length - failures.length
+        if (failures.length) {
+          this.batchSummary = `已提交 ${submitted} 份，${failures.length} 份提交失败`
+          this.batchFailures = failures
+          await this.load()
+        } else {
+          this.$message.success(`已提交 ${submitted} 份草稿进入审批`)
+          await this.selectFirstAvailable()
+        }
+      } catch (error) {
+        if (error !== 'cancel' && error !== 'close') this.$message.error(error.message || '批量提交失败')
+      } finally { this.busy = false }
+    },
     async publish(row) {
       if (this.busy || !this.canPublish(row)) return
       this.busy = true
@@ -134,4 +197,6 @@ export default {
 .el-form { display: flex; flex-wrap: wrap; gap: 8px; }
 .el-select { width: 160px; }
 .el-pagination { margin-top: 16px; }
+.submission-failures { margin: 4px 0; padding-left: 20px; max-height: 8em; overflow: auto; }
+:global(.batch-draft-confirm .el-message-box__message) { max-height: 50vh; overflow: auto; white-space: pre-line; overflow-wrap: anywhere; }
 </style>

@@ -2,8 +2,74 @@ const { expect, test } = require('@playwright/test')
 const { installDistRoutes } = require('./support/distRoutes.cjs')
 const { createDocsApiData } = require('./support/docsFixtures.cjs')
 const { createManagementApiData } = require('./support/managementFixtures.cjs')
+const { platformResponse } = require('./support/platformResponse.cjs')
 
 const modules = [['/project', 'PROJECT'], ['/rule', 'RULE'], ['/variable', 'FIELD'], ['/list', 'LIST_LIBRARY'], ['/datasource', 'EXTERNAL_DATASOURCE'], ['/datasource?tab=api', 'EXTERNAL_API'], ['/database', 'DATABASE'], ['/model', 'MODEL'], ['/function', 'FUNCTION'], ['/experiment', 'EXPERIMENT'], ['/billing', 'BILLING_CONFIG']]
+
+test('新建多个草稿后批量提交，失败项可单独重试，重开自动定位审批中', async ({ page }) => {
+  const data = createManagementApiData()
+  const drafts = []
+  const submissions = []
+  data.set('POST /api/rule/governance/drafts', ({ request }) => {
+    const payload = request.postDataJSON()
+    const id = 901 + drafts.length
+    const draft = { ...payload, id, status: 'EDITING', snapshotDigest: 'digest-' + id, draftSnapshotJson: payload.snapshotJson }
+    drafts.push(draft)
+    return draft
+  })
+  data.set('/api/rule/governance/workspaces', ({ url }) => {
+    const status = url.searchParams.get('status')
+    const records = drafts.filter(draft => status === 'ALL' || draft.status === status)
+    return { records, total: records.length }
+  })
+  const { assertClean } = await installDistRoutes(page, { apiData: data })
+  await page.route('**/governance/requests/*/submit', async route => {
+    const id = Number(route.request().url().split('/').at(-2))
+    const draft = drafts.find(item => item.id === id)
+    expect(route.request().postDataJSON().expectedSnapshotDigest).toBe(draft.snapshotDigest)
+    const fail = id === 901 && !submissions.includes(id)
+    submissions.push(id)
+    if (!fail) draft.status = 'PENDING'
+    await route.fulfill({ json: fail ? platformResponse(null, 'GOVERNANCE_CONFLICT', '请刷新后重试') : platformResponse(draft) })
+  })
+  await page.goto('http://tianshu.local/index.html#/project')
+  for (const code of ['BatchA', 'BatchB']) {
+    await page.getByRole('button', { name: '新建项目', exact: true }).click()
+    const form = page.getByRole('dialog', { name: '新建项目' })
+    await form.getByRole('textbox', { name: /项目编码$/ }).fill(code)
+    await form.getByRole('textbox', { name: /项目名称$/ }).fill(code)
+    await form.getByRole('button', { name: '确定' }).click()
+    await expect(form).toBeHidden()
+  }
+  const open = page.getByRole('button', { name: '草稿与审批', exact: true })
+  await open.click()
+  const drawer = page.getByRole('dialog', { name: '草稿与审批' })
+  const batch = drawer.getByRole('button', { name: /批量提交审批/ })
+  await expect(batch).toBeDisabled()
+  await drawer.locator('thead .el-checkbox').click()
+  await expect(batch).toHaveText('批量提交审批（2）')
+  await batch.click()
+  const confirm = page.getByRole('dialog', { name: '批量提交审批' })
+  await expect(confirm).toContainText('BatchA')
+  await expect(confirm).toContainText('BatchB')
+  await confirm.getByRole('button', { name: '取消' }).click()
+  expect(submissions).toEqual([])
+  await batch.click()
+  await confirm.getByRole('button', { name: '确定' }).click()
+  await expect(drawer.getByRole('alert')).toContainText('已提交 1 份，1 份提交失败')
+  await expect(drawer.getByRole('alert')).toContainText('BatchA')
+  await expect(drawer.locator('tbody tr')).toHaveCount(1)
+  await drawer.locator('tbody .el-checkbox').click()
+  await batch.click()
+  await confirm.getByRole('button', { name: '确定' }).click()
+  await expect(drawer.locator('tbody tr')).toHaveCount(2)
+  await drawer.locator('.el-drawer__close-btn').click()
+  await open.click()
+  await expect(drawer.locator('tbody .el-tag')).toHaveText(['审批中', '审批中'])
+  await expect(batch).toHaveCount(0)
+  expect(submissions).toEqual([901, 902, 901])
+  assertClean()
+})
 
 test('发布只在保存了可提交草稿后出现，审批中及没有变更时隐藏', async ({ page }) => {
   const data = createManagementApiData()

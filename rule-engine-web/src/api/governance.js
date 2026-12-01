@@ -68,7 +68,24 @@ export function preflightGovernanceRequest(id) {
 }
 
 export function submitGovernanceRequest(id, comment, expectedSnapshotDigest) {
-  return changed(request.post(`/rule/governance/requests/${id}/submit`, { comment, ...(expectedSnapshotDigest ? { expectedSnapshotDigest } : {}) }, publicationRequest))
+  return changed(postSubmission(id, comment, expectedSnapshotDigest, publicationRequest))
+}
+
+function postSubmission(id, comment, expectedSnapshotDigest, config) {
+  return request.post(`/rule/governance/requests/${id}/submit`, { comment, ...(expectedSnapshotDigest ? { expectedSnapshotDigest } : {}) }, config)
+}
+
+export async function submitGovernanceDrafts(drafts) {
+  const failures = []
+  for (const draft of drafts) {
+    try {
+      await postSubmission(draft.id, '提交发布审批', draft.snapshotDigest, { ...publicationRequest, inlineError: true })
+    } catch (error) {
+      failures.push({ draft, reason: error.message || '提交失败' })
+    }
+  }
+  if (failures.length < drafts.length) notifyDraftChange()
+  return failures
 }
 
 export async function approveGovernanceRequest(id, comment) {
