@@ -42,6 +42,8 @@
           :var-map="varMap"
           :input-params="inputParams"
           :function-name-map="functionNameMap"
+          :rule-version="executedRuleVersion"
+          :rule-revision-no="ruleRevisionNo"
           :nested="true"
         />
       </div>
@@ -53,6 +55,8 @@
           :input-params="inputParams"
           :output-result="outputResult"
           :function-name-map="functionNameMap"
+          :rule-version="executedRuleVersion"
+          :rule-revision-no="ruleRevisionNo"
           :nested="true"
         />
       </div>
@@ -170,6 +174,8 @@
           :input-params="inputParams"
           :output-result="outputResult"
           :function-name-map="functionNameMap"
+          :rule-version="executedRuleVersion"
+          :rule-revision-no="ruleRevisionNo"
           :nested="true"
         />
       </div>

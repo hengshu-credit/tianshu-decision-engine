@@ -11,8 +11,10 @@ import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.hengshucredit.rule.model.entity.RuleExecutionLog;
+import com.hengshucredit.rule.model.entity.RuleDefinitionVersion;
 import com.hengshucredit.rule.model.entity.RulePublished;
 import com.hengshucredit.rule.server.mapper.RuleExecutionLogMapper;
+import com.hengshucredit.rule.server.mapper.RuleDefinitionVersionMapper;
 import com.hengshucredit.rule.server.mapper.RulePublishedMapper;
 import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
 import org.springframework.stereotype.Service;
@@ -38,6 +40,8 @@ public class RuleExecutionLogService extends ServiceImpl<RuleExecutionLogMapper,
     private ProjectFilterService projectFilterService;
     @Resource
     private RulePublishedMapper publishedMapper;
+    @Resource
+    private RuleDefinitionVersionMapper definitionVersionMapper;
     @Resource
     private RuleSetStatisticsStore statisticsStore;
     @Resource private HistoryFieldIndex historyIndex;
@@ -268,7 +272,36 @@ public class RuleExecutionLogService extends ServiceImpl<RuleExecutionLogMapper,
                 .eq(RuleExecutionLog::getCreateTime,createTime);
         var page = searchPages == null ? baseMapper.selectLogicalPage(new Page<>(1,1,false),wrapper)
                 : searchPages.executions(() -> baseMapper.selectSearchPage(new Page<>(1,1,false),wrapper));
-        return page.getRecords().isEmpty() ? null : page.getRecords().get(0);
+        if (page.getRecords().isEmpty()) return null;
+        RuleExecutionLog log = page.getRecords().get(0);
+        fillMissingRuleVersion(log);
+        return log;
+    }
+
+    /**
+     * 历史日志可能只保存了修订 ID，或来自旧客户端而没有保存规则业务版本。
+     * 详情读取时按不可变修订快照补齐业务版本，无法关联修订时才回退当前发布版本。
+     * 该补齐只作用于响应对象，不改写历史日志，避免把当前版本冒充为历史执行版本。
+     */
+    protected void fillMissingRuleVersion(RuleExecutionLog log) {
+        if (log == null || log.getRuleVersion() != null) return;
+        Integer version = null;
+        if (log.getRevisionId() != null && definitionVersionMapper != null) {
+            LambdaQueryWrapper<RuleDefinitionVersion> query = new LambdaQueryWrapper<RuleDefinitionVersion>()
+                    .eq(RuleDefinitionVersion::getRevisionId, log.getRevisionId())
+                    .orderByDesc(RuleDefinitionVersion::getPublishTime)
+                    .last("LIMIT 1");
+            if (log.getRootRuleId() != null) query.eq(RuleDefinitionVersion::getDefinitionId, log.getRootRuleId());
+            RuleDefinitionVersion snapshot = definitionVersionMapper.selectOne(query);
+            if (snapshot != null) {
+                version = snapshot.getBusinessVersion() == null ? snapshot.getVersion() : snapshot.getBusinessVersion();
+            }
+        }
+        if (version == null && log.getRevisionId() == null) {
+            RulePublished published = findPublished(log.getRuleCode(), log.getProjectCode());
+            if (published != null) version = published.getVersion();
+        }
+        if (version != null) log.setRuleVersion(version);
     }
 
     @Resource

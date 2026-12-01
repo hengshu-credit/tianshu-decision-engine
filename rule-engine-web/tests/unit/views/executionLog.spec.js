@@ -57,6 +57,15 @@ describe('ExecutionLog 历史设计快照', () => {
   beforeEach(async () => { wrapper = await mountAndWait() })
   afterEach(() => { wrapper.unmount() })
 
+  test('日志缺少业务版本时使用当前规则的已发布版本作为追踪兜底', async () => {
+    wrapper.vm.ruleList = [{ ruleCode: 'risk_rule', publishedVersion: 4 }]
+    wrapper.vm.detail = { ruleCode: 'risk_rule', ruleVersion: null }
+    expect(wrapper.vm.detailRuleVersion).toBe(4)
+
+    wrapper.vm.detail.ruleVersion = 3
+    expect(wrapper.vm.detailRuleVersion).toBe(3)
+  })
+
   test('变量展示目录超过 1000 条仍加载最后一条，不丢字段名称', async () => {
     const original = variableApi.listVariables.getMockImplementation()
     const records = Array.from({ length: 1001 }, (_, index) => ({ id: String(index + 1), varCode: `field_${index + 1}`, varLabel: `字段${index + 1}` }))

@@ -589,7 +589,7 @@
               :input-params="detail.inputParams"
               :output-result="detail.outputResult"
               :rule-name="ruleMap[detail.ruleCode] || detail.ruleCode"
-              :rule-version="detail.ruleVersion"
+              :rule-version="detailRuleVersion"
               :execute-time-ms="detail.executeTimeMs"
               :model-data="modelData"
               :definition-model="definitionModel"
@@ -815,6 +815,16 @@ filteredRuleSets: function () {
 return this.filteredRules.filter(function (rule) {
   return rule.modelType === 'RULE_SET'
 })
+},
+detailRuleVersion: function () {
+  var detail = this.detail
+  if (!detail) return null
+  if (detail.ruleVersion !== null && detail.ruleVersion !== undefined && detail.ruleVersion !== '') return detail.ruleVersion
+  var rule = this.ruleList.find(function (item) {
+    return item && item.ruleCode === detail.ruleCode
+  })
+  var published = rule && rule.publishedVersion
+  return published !== null && published !== undefined && Number(published) > 0 ? published : null
 },
 },
 watch: {

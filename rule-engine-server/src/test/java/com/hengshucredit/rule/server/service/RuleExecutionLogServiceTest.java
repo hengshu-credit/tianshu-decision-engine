@@ -1,8 +1,10 @@
 package com.hengshucredit.rule.server.service;
 
 import com.hengshucredit.rule.model.entity.RuleExecutionLog;
+import com.hengshucredit.rule.model.entity.RuleDefinitionVersion;
 import com.hengshucredit.rule.model.entity.RulePublished;
 import com.hengshucredit.rule.server.mapper.RuleExecutionLogMapper;
+import com.hengshucredit.rule.server.mapper.RuleDefinitionVersionMapper;
 import com.baomidou.mybatisplus.core.MybatisConfiguration;
 import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
 import org.apache.ibatis.builder.MapperBuilderAssistant;
@@ -153,6 +155,48 @@ public class RuleExecutionLogServiceTest {
         assertEquals(Integer.valueOf(7), log.getRuleVersion());
         assertEquals(Long.valueOf(77L), log.getRevisionId());
         assertEquals("executed-digest", log.getArtifactDigest());
+    }
+
+    @Test
+    public void fillsMissingVersionFromImmutableRevisionSnapshot() {
+        RuleDefinitionVersion snapshot = new RuleDefinitionVersion();
+        snapshot.setDefinitionId(11L);
+        snapshot.setRevisionId(77L);
+        snapshot.setVersion(8);
+        snapshot.setBusinessVersion(3);
+        RuleDefinitionVersionMapper versions = (RuleDefinitionVersionMapper) Proxy.newProxyInstance(
+                RuleDefinitionVersionMapper.class.getClassLoader(),
+                new Class<?>[]{RuleDefinitionVersionMapper.class},
+                (proxy, method, args) -> "selectOne".equals(method.getName()) ? snapshot : null);
+
+        RuleExecutionLogService service = new RuleExecutionLogService();
+        ReflectionTestUtils.setField(service, "definitionVersionMapper", versions);
+        RuleExecutionLog log = new RuleExecutionLog();
+        log.setRootRuleId(11L);
+        log.setRevisionId(77L);
+
+        service.fillMissingRuleVersion(log);
+
+        assertEquals(Integer.valueOf(3), log.getRuleVersion());
+    }
+
+    @Test
+    public void fillsMissingVersionFromCurrentPublicationOnlyWhenRevisionIsUnavailable() {
+        RuleExecutionLogService service = new RuleExecutionLogService() {
+            @Override
+            protected RulePublished findPublished(String ruleCode, String projectCode) {
+                RulePublished published = new RulePublished();
+                published.setVersion(4);
+                return published;
+            }
+        };
+        RuleExecutionLog log = new RuleExecutionLog();
+        log.setRuleCode("risk_rule");
+        log.setProjectCode("project-a");
+
+        service.fillMissingRuleVersion(log);
+
+        assertEquals(Integer.valueOf(4), log.getRuleVersion());
     }
 
 
