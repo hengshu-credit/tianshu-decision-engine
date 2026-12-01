@@ -1,12 +1,13 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import {
-  checkRuleRegressionReports, executeApiScenarioValidated, getRuleRevision, listApiScenarios, submitRuleRevision,
+  checkRuleRegressionReports, executeApiScenarioValidated, getRuleLifecycleTimeline, getRuleRevision, listApiScenarios,
+  publishRuleRevision, submitRuleRevision,
 } from '@/api/definition'
 import { approveGovernanceRequest, getGovernanceRequest } from '@/api/governance'
 import { restorePublishedStep } from '@/utils/restoreProjectSet'
 
 vi.mock('@/api/definition', () => ({
-  checkRuleRegressionReports: vi.fn(), executeApiScenarioValidated: vi.fn(), getRuleRevision: vi.fn(),
+  checkRuleRegressionReports: vi.fn(), executeApiScenarioValidated: vi.fn(), getRuleLifecycleTimeline: vi.fn(), getRuleRevision: vi.fn(),
   listApiScenarios: vi.fn(), submitRuleRevision: vi.fn(), publishRuleRevision: vi.fn(),
 }))
 vi.mock('@/api/governance', () => ({
@@ -15,6 +16,10 @@ vi.mock('@/api/governance', () => ({
 
 const step = { type: 'RULE', targetId: '12', actionId: '20', digest: 'digest', lockVersion: 3 }
 const draft = { state: 'DRAFT', contentDigest: 'digest', lockVersion: 3 }
+const submitted = { revisionId: 20, action: 'SUBMIT', fromState: 'DRAFT', toState: 'REVIEW',
+  comment: '离线迁移：在目标环境回归并发布', contentDigest: 'frozen' }
+const review = { state: 'REVIEW', lockVersion: 4, governanceRequestId: 31, contentDigest: 'frozen' }
+const approved = { ...review, state: 'APPROVED', lockVersion: 5 }
 const cases = [{ id: 45, status: 1, scenarioName: '正常进件' }, { id: 46, status: 0, scenarioName: '手工联调' }]
 
 describe('项目合集恢复源发布状态', () => {
@@ -45,5 +50,29 @@ describe('项目合集恢复源发布状态', () => {
     await expect(restorePublishedStep(step, vi.fn())).rejects.toThrow('正常进件')
     expect(submitRuleRevision).not.toHaveBeenCalled()
     expect(approveGovernanceRequest).not.toHaveBeenCalled()
+  })
+  it.each([review, approved])('提交或审批中断后续跑 $state，核对冻结摘要并完成发布', async revision => {
+    getRuleRevision.mockResolvedValueOnce({ data: revision })
+    if (revision.state === 'REVIEW') getRuleRevision.mockResolvedValueOnce({ data: approved })
+    getRuleRevision.mockResolvedValueOnce({ data: { state: 'PUBLISHED' } })
+    getRuleLifecycleTimeline.mockResolvedValue({ data: [submitted] })
+    getGovernanceRequest.mockResolvedValue({ data: { request: { resourceType: 'RULE', resourceId: 12, status: 'PENDING' } } })
+    approveGovernanceRequest.mockResolvedValue({ data: { status: 'APPROVED' } })
+    await restorePublishedStep(step, vi.fn())
+    expect(submitRuleRevision).not.toHaveBeenCalled()
+    expect(approveGovernanceRequest).toHaveBeenCalledTimes(revision.state === 'REVIEW' ? 1 : 0)
+    expect(publishRuleRevision).toHaveBeenCalledWith('12', '20', expect.any(Object))
+  })
+  it.each([
+    [{ ...review, lockVersion: 5 }, submitted],
+    [review, { ...submitted, revisionId: 21 }],
+    [review, { ...submitted, contentDigest: 'other' }],
+    [approved, { ...submitted, comment: '人工提交' }],
+  ])('编辑过草稿或提交记录不匹配时拒绝续跑', async (revision, event) => {
+    getRuleRevision.mockResolvedValue({ data: revision })
+    getRuleLifecycleTimeline.mockResolvedValue({ data: [event] })
+    await expect(restorePublishedStep(step, vi.fn())).rejects.toThrow('复核')
+    expect(approveGovernanceRequest).not.toHaveBeenCalled()
+    expect(publishRuleRevision).not.toHaveBeenCalled()
   })
 })

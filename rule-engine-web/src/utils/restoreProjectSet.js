@@ -1,5 +1,5 @@
 import {
-  checkRuleRegressionReports, executeApiScenarioValidated, getRuleRevision, listApiScenarios,
+  checkRuleRegressionReports, executeApiScenarioValidated, getRuleLifecycleTimeline, getRuleRevision, listApiScenarios,
   publishRuleRevision, submitRuleRevision,
 } from '@/api/definition'
 import { approveGovernanceRequest, getGovernanceRequest, submitGovernanceRequest } from '@/api/governance'
@@ -30,7 +30,20 @@ export async function restorePublishedStep(step, progress) {
   }
   let revision = (await getRuleRevision(step.targetId, step.actionId)).data
   if (revision?.state === 'PUBLISHED') return
-  if (!revision || revision.contentDigest !== step.digest) throw new Error('导入的规则修订已变更，请重新复核')
+  if (revision?.state === 'REVIEW' || revision?.state === 'APPROVED') {
+    // 提交会把草稿摘要替换为含依赖的预检摘要。每次保存、提交、审批都使锁版本递增。
+    const transitions = revision.state === 'REVIEW' ? 1 : 2
+    if (!revision.governanceRequestId || !revision.contentDigest || !Number.isInteger(step.lockVersion)
+        || Number(revision.lockVersion) !== step.lockVersion + transitions) {
+      throw new Error('导入的规则修订已变更，请重新复核')
+    }
+    const events = (await getRuleLifecycleTimeline(step.targetId)).data || []
+    if (!events.some(event => String(event.revisionId) === String(step.actionId)
+        && event.action === 'SUBMIT' && event.fromState === 'DRAFT' && event.toState === 'REVIEW'
+        && event.comment === comment && event.contentDigest === revision.contentDigest)) {
+      throw new Error('未找到与本次迁移修订一致的提交记录，请重新复核')
+    }
+  } else if (!revision || revision.contentDigest !== step.digest) throw new Error('导入的规则修订已变更，请重新复核')
   if (revision.state === 'DRAFT') {
     if (Number(revision.lockVersion) !== step.lockVersion) throw new Error('导入的草稿已被编辑，请在规则工作台复核')
     const source = { sourceType: 'REVISION', sourceId: String(step.actionId), lockVersion: String(step.lockVersion) }
