@@ -491,7 +491,7 @@ public class ProjectWorkbenchService {
             case "业务字段" -> "field:view";
             case "外数数据源", "启用的外数数据源" -> "datasource:view";
             case "数据库数据源", "启用的数据库数据源" -> "database:view";
-            case "SFTP 数据源", "启用的 SFTP 数据源" -> "database:view";
+            case "SFTP 数据源", "启用的 SFTP 数据源" -> "sftp:view";
             case "模型" -> "model:view";
             case "项目规则", "测试场景" -> "rule:view";
             case "待审批事项" -> "approval:view";

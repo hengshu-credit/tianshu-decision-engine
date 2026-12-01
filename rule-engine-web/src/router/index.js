@@ -1,3 +1,4 @@
+import { SFTP_MENU_PERMISSIONS } from '@/layout/layoutState'
 import { fetchConsoleConfig, fetchMe } from '@/api/consoleBootstrap'
 import { getCurrentUser } from '@/security/permissionState'
 import { createRouter, createWebHashHistory } from 'vue-router'
@@ -364,7 +365,8 @@ function inferRoutePermission(path) {
   if (value.startsWith('variable')) return 'field:view'
   if (value.startsWith('datasource')) return 'datasource:view'
   if (value.startsWith('database')) return 'database:view'
-  if (value.startsWith('sftp')) return 'database:view'
+  if (value === 'sftp/logs') return 'sftp:logs'
+  if (value === 'sftp') return SFTP_MENU_PERMISSIONS
   if (value.startsWith('model')) return 'model:view'
   if (value.startsWith('function')) return 'function:view'
   if (value.startsWith('approval')) return 'approval:view'

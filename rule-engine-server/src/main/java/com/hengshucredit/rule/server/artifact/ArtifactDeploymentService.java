@@ -267,7 +267,7 @@ public class ArtifactDeploymentService {
 
     public DecisionArtifact getArtifact(Long artifactId) {
         DecisionArtifact artifact = loadArtifact(artifactId);
-        requireArtifactAccess(artifact);
+        requireArtifactAccess(artifact, true);
         return artifact;
     }
 
@@ -283,7 +283,7 @@ public class ArtifactDeploymentService {
         }
     }
 
-    private void requireArtifactAccess(DecisionArtifact artifact) {
+    private void requireArtifactAccess(DecisionArtifact artifact, boolean download) {
         if (accessGuard == null || artifact == null || artifact.getPackageContent() == null) return;
         accessGuard.require("rule:view");
         boolean local = artifact.getDefinitionId() != null && artifact.getDefinitionId() > 0;
@@ -298,6 +298,10 @@ public class ArtifactDeploymentService {
             } else if (Set.of("VARIABLE", "CONSTANT", "MODEL", "FUNCTION", "RULE", "DATA_OBJECT", "DATA_OBJECT_ROOT").contains(type)) {
                 accessGuard.requireResource(type, "view");
                 Object id = component.getMetadata().get("resourceId");
+                if (download && "MODEL".equals(type)) {
+                    if (local && consoleResources != null) consoleResources.require("MODEL", id instanceof Number n ? n.longValue() : null, "download");
+                    if (!local && consoleProjects != null) consoleProjects.requirePermission("model:download", null);
+                }
                 requireComponentAccess(local, "DATA_OBJECT".equals(type) ? "DATA_FIELD" : type, id instanceof Number number ? number.longValue() : null);
             } else if ("RESOURCE_VERSION".equals(type)) {
                 var version = com.alibaba.fastjson.JSON.parseObject(component.getContent());
@@ -336,7 +340,8 @@ public class ArtifactDeploymentService {
     }
 
     public Map<String, Object> describeArtifact(Long artifactId) {
-        DecisionArtifact artifact = getArtifact(artifactId);
+        DecisionArtifact artifact = loadArtifact(artifactId);
+        requireArtifactAccess(artifact, false);
         if (artifact == null) throw new IllegalArgumentException("决策制品不存在");
         Map<String, Object> detail = new LinkedHashMap<>();
         detail.put("id", artifact.getId());

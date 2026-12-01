@@ -107,6 +107,32 @@ public class DatasourceCredentialFlowTest {
         assertEquals("host-fingerprint", tested.get().getKnownHosts());
     }
 
+    @Test
+    public void sftpTrialChangingConnectionUsesOnlyNewlySuppliedCredentials() throws Exception {
+        var stored = new RuleSftpDatasource();
+        stored.setHost("original.example");
+        stored.setPrivateKey("stored key");
+        stored.setPassphrase("stored passphrase");
+        var service = new RuleSftpDatasourceService() {
+            @Override public RuleSftpDatasource getById(Serializable id) { return stored; }
+        };
+        var tested = new AtomicReference<RuleSftpDatasource>();
+        ReflectionTestUtils.setField(service, "sftpConnectPools", new SftpConnectPools() {
+            @Override public void testConnection(RuleSftpDatasource trial) { tested.set(trial); }
+        });
+        var changed = new RuleSftpDatasource();
+        changed.setScope("GLOBAL");
+        changed.setId(1L);
+        changed.setHost("new.example");
+        org.junit.Assert.assertThrows(IllegalArgumentException.class, () -> service.testConnection(changed));
+        assertNull(tested.get());
+        changed.setPassword("new trial password");
+        service.testConnection(changed);
+        assertEquals("new trial password", tested.get().getPassword());
+        assertNull(tested.get().getPrivateKey());
+        assertNull(tested.get().getPassphrase());
+    }
+
     private RuleDbDatasource database() {
         RuleDbDatasource stored = new RuleDbDatasource();
         stored.setId(1L);

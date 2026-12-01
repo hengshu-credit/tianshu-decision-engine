@@ -203,7 +203,7 @@ public class ConsoleAccountManagementService {
         }
         boolean disableSftp = Boolean.TRUE.equals(request.getDisableSftp());
         if (disableSftp || request.getSftpPublicKey() != null && !request.getSftpPublicKey().isBlank()) {
-            if (existingUser) requirePasswordResetPermission(user.getId());
+            accessGuard.require("system:sftp-accounts");
             sftpAccounts.configure(user.getId(), request.getSftpPublicKey(), disableSftp);
         }
         replaceProjects(user.getId(), request.getProjectIds(), operator);
@@ -269,8 +269,7 @@ public class ConsoleAccountManagementService {
     @Transactional
     public void configureSftp(Long userId, com.hengshucredit.rule.server.sftp.EngineSftpAccounts.AccessMode mode,
                               String publicKey, boolean revoke, long revision, String operator) {
-        accessGuard.require(ACCOUNT_MANAGE);
-        requirePasswordResetPermission(userId);
+        accessGuard.require("system:sftp-accounts");
         lockAccounts();
         ConsoleUser user = requireUser(userId);
         if (!java.util.Objects.equals(user.getPermissionVersion(), revision)) throw new IllegalStateException("账户已变更，请刷新后重试");

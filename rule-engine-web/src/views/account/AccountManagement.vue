@@ -197,7 +197,7 @@
         <el-form-item v-if="!accountForm.id || canResetAccountPassword(accountForm)" :label="accountForm.id ? '新密码（留空不修改）' : '初始密码'">
           <el-input v-model="accountForm.password" type="password" show-password />
         </el-form-item>
-        <el-form-item v-if="!accountForm.id || canResetAccountPassword(accountForm)" label="SFTP 上传账户">
+        <el-form-item v-if="canManageSftpAccounts" label="SFTP 上传账户">
           <el-select v-model="sftpAction">
             <el-option :label="accountForm.id ? '保留当前设置' : '不开通'" value="keep" />
             <el-option label="开通或更换公钥" value="enable" />
@@ -527,6 +527,7 @@ export default {
       return filterDirectory(this.roles, this.roleQuery, ['roleName', 'roleCode'])
     },
     canAssignPermissions() { return hasPermission('account:role-assign') },
+    canManageSftpAccounts() { return hasPermission('system:sftp-accounts') },
     canResetPassword() { return hasPermission('account:password-reset') },
     canViewAccounts() {
       return hasPermission(['account:view', 'account:manage', 'account:role-assign', 'account:password-reset'])

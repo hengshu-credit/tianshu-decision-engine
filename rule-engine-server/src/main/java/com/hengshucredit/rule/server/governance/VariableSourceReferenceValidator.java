@@ -124,7 +124,7 @@ public class VariableSourceReferenceValidator {
                 accessGuard == null || accessGuard.can("datasource:view") ? List.copyOf(apiOptions) : List.of(),
                 accessGuard == null || accessGuard.can("database:view") ? List.copyOf(databaseOptions) : List.of(),
                 accessGuard == null || accessGuard.can("list:view") ? List.copyOf(listOptions) : List.of(),
-                accessGuard == null || accessGuard.can("database:view") ? List.copyOf(sftpOptions) : List.of());
+                accessGuard == null || accessGuard.can("sftp:view") ? List.copyOf(sftpOptions) : List.of());
     }
 
     /** 设计器与变量来源复用相同范围，仅返回选择内容所需的元数据，不返回鉴权或样例值。 */

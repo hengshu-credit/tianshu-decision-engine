@@ -22,7 +22,7 @@ public class ConsoleDataPermissionHandler implements MultiDataPermissionHandler 
             Map.entry("rule_field_validation", "field"), Map.entry("rule_model", "model"),
             Map.entry("rule_function", "function"), Map.entry("rule_list_library", "list"),
             Map.entry("rule_external_datasource", "datasource"), Map.entry("rule_db_datasource", "database"),
-            Map.entry("rule_sftp_datasource", "database"), Map.entry("rule_billing_config", "billing"));
+            Map.entry("rule_sftp_datasource", "sftp"), Map.entry("rule_billing_config", "billing"));
     private static final Map<String, String> RESOURCE_TABLES = Map.ofEntries(
             Map.entry("SYSTEM_SETTING", "rule_system_setting"),
             Map.entry("RULE", "rule_definition"), Map.entry("RULE_PROJECT_BINDING", "rule_definition_ref"),
@@ -194,7 +194,7 @@ public class ConsoleDataPermissionHandler implements MultiDataPermissionHandler 
                     + a + ".id AND sec_log.create_time = " + a + ".create_time AND " + executionLog(scope, "sec_log") + ")";
             case "rule_set_statistics_event" -> "EXISTS (SELECT 1 FROM rule_execution_log sec_log WHERE sec_log.id = " + a
                     + ".log_id AND sec_log.create_time = " + a + ".create_time AND " + executionLog(scope, "sec_log") + ")";
-            case "rule_runtime_call_log" -> "(" + Map.of("MODEL", "model:view", "DATABASE", "database:view", "SFTP", "database:view", "DATASOURCE", "datasource:view", "LIST", "list:view")
+            case "rule_runtime_call_log" -> "(" + Map.of("MODEL", "model:view", "DATABASE", "database:view", "SFTP", "sftp:logs", "DATASOURCE", "datasource:view", "LIST", "list:view")
                     .entrySet().stream().map(entry -> "(" + a + ".module_type = '" + entry.getKey() + "' AND " + logScope(scope, a, entry.getValue()) + ")").collect(java.util.stream.Collectors.joining(" OR ")) + ")";
             case "rule_billing_record", "rule_billing_summary" -> logScope(scope, a, "billing:view");
             case "rule_execution_persistence_outbox" -> logScope(scope, a, "log:view");

@@ -27,7 +27,7 @@ export function executionDiagnosis(detail = {}) {
 export function diagnosticResource(event) {
   const id = String(event.resourceId || '')
   if (!/^[1-9]\d*$/.test(id)) return null
-  const routes = { RULE: ['rule', `/rule/${id}`], API: ['datasource', `/datasource/api/${id}`], EXTERNAL_API: ['datasource', `/datasource/api/${id}`], DB: ['database', `/database/${id}`], DATABASE: ['database', `/database/${id}`], MODEL: ['model', `/model/${id}`], LIST: ['list', `/list/${id}`], SFTP: ['database', '/sftp'] }
+  const routes = { RULE: ['rule', `/rule/${id}`], API: ['datasource', `/datasource/api/${id}`], EXTERNAL_API: ['datasource', `/datasource/api/${id}`], DB: ['database', `/database/${id}`], DATABASE: ['database', `/database/${id}`], MODEL: ['model', `/model/${id}`], LIST: ['list', `/list/${id}`], SFTP: ['sftp', '/sftp'] }
   const route = routes[event.moduleType]
   return route ? { permission: `${route[0]}:view`, path: route[1] } : null
 }

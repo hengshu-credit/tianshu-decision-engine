@@ -12,6 +12,9 @@ import com.hengshucredit.rule.server.service.RuleSftpDatasourceService;
 import com.hengshucredit.rule.server.service.RuntimeTraceService;
 import com.hengshucredit.rule.server.service.SftpConnectPools;
 import com.hengshucredit.rule.server.service.SftpFileCache;
+import com.hengshucredit.rule.server.security.ConsoleProjectAccess;
+import com.hengshucredit.rule.server.security.ConsoleResourceAccess;
+import com.hengshucredit.rule.server.security.RequirePermission;
 import jakarta.annotation.Resource;
 import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.http.ContentDisposition;
@@ -34,6 +37,8 @@ public class SftpDatasourceController {
     @Resource private SftpConnectPools sftpConnectPools;
     @Resource private SftpFileCache sftpFileCache;
     @Resource private RuleRuntimeCallLogService runtimeCallLogService;
+    @Resource private ConsoleProjectAccess projectAccess;
+    @Resource private ConsoleResourceAccess resourceAccess;
     @Resource private RuntimeTraceService runtimeTraceService;
 
     @GetMapping("/list")
@@ -84,13 +89,16 @@ public class SftpDatasourceController {
 
     /** 按查询日志重新读取文件，页面预览使用；凭据不会进入响应。 */
     @GetMapping("/logs/{logId:\\d+}/content")
+    @RequirePermission("sftp:content")
     public ResponseEntity<byte[]> preview(@PathVariable Long logId, HttpServletRequest request) {
         RuleRuntimeCallLog log = runtimeCallLogService.getById(logId);
         if (log == null || !"SFTP".equals(log.getModuleType())) throw new com.hengshucredit.rule.model.PlatformException(com.hengshucredit.rule.model.PlatformCode.RESOURCE_NOT_FOUND, "文件查询日志不存在");
+        projectAccess.requirePermission("sftp:content", log.getProjectId());
         Map<String, Object> payload = parseMap(log.getRequestBody());
         Object remotePath = payload.get("remotePath");
         boolean internal = "SFTP_VARIABLE_READ".equals(log.getActionType()) && Boolean.TRUE.equals(payload.get("engineSftp"));
         if ((!internal && log.getTargetRefId() == null) || remotePath == null) throw new com.hengshucredit.rule.model.PlatformException(com.hengshucredit.rule.model.PlatformCode.PARAMETER_INVALID, "文件日志缺少数据源或路径");
+        if (!internal) resourceAccess.requirePermission("SFTP", log.getTargetRefId(), "sftp:content");
         try {
             byte[] content = internal ? engineSftpFiles.readProject(log.getProjectId(), String.valueOf(remotePath))
                     : sftpConnectPools.readFile(log.getTargetRefId(), String.valueOf(remotePath));
@@ -113,7 +121,9 @@ public class SftpDatasourceController {
     @GetMapping("/pool/snapshot")
     public ApiResponse<Map<String, Object>> poolSnapshot() {
         Map<String, Object> snapshot = new LinkedHashMap<>(sftpConnectPools.snapshot());
-        snapshot.put("fileCache", sftpFileCache.snapshot());
+        var scope = projectAccess.current();
+        if (scope == null || scope.globalCan("sftp:view") && scope.allProjectPermission("sftp:view"))
+            snapshot.put("fileCache", sftpFileCache.snapshot());
         return ApiResponse.ok(snapshot);
     }
 
@@ -128,6 +138,8 @@ public class SftpDatasourceController {
             runtimeTraceService.completeModule(trace, true, null, System.currentTimeMillis() - start);
             log(datasource, action, Map.of("operation", "pwd"), Map.of("status", "SUCCESS"), null, start, trace);
             return ApiResponse.ok("SFTP连接成功");
+        } catch (com.hengshucredit.rule.server.security.ConsoleAccessDeniedException denied) {
+            throw denied;
         } catch (Exception e) {
             runtimeTraceService.completeModule(trace, false, e.getMessage(), System.currentTimeMillis() - start);
             log(datasource, action, safeConfig(datasource), Map.of("status", "FAILED"), e.getMessage(), start, trace);

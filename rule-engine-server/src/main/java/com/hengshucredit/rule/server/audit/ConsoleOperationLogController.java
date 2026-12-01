@@ -47,6 +47,11 @@ public class ConsoleOperationLogController {
         String module = location.module();
         if ("account".equals(module)) {
             if (!access.can("account:view") && !access.can("role:view") && !access.can("role:manage") && !access.can("account:audit")) access.require("account:view");
+        } else if ("sftp".equals(module)) {
+            if (page.split("\\?", 2)[0].equals("/sftp/logs")) access.require("sftp:logs");
+            else access.requireAny("sftp:view", "sftp:logs", "system:sftp-accounts", "system:sftp-policy", "system:sftp-unblock");
+        } else if ("project".equals(module) && page.split("\\?", 2)[0].equals("/project")) {
+            access.requireAny("project:view", "institution-auth:view", "institution-auth:manage");
         } else if (!"dashboard".equals(module)) access.require(module + ":view");
         if (!"PAGE_VIEW".equals(activity.action())) access.requireResource(activity.resourceType(), "view");
         var state = ConsoleOperationAudit.state(request);

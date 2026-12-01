@@ -140,7 +140,8 @@ public class OfflineResourceTransferService {
         while (!queue.isEmpty()) {
             TransferKey key = queue.removeFirst();
             if (accessGuard != null) accessGuard.requireResource(key.type().name(), "view");
-            if (consoleResources != null) consoleResources.require(key.type().name(), key.id(), "view");
+            if (consoleResources != null) consoleResources.require(key.type().name(), key.id(),
+                    key.type() == TransferResourceType.MODEL ? "download" : "view");
             if (resources.containsKey(key.value())) continue;
             int done = resources.size();
             progress.report(5 + 75 * done / (done + queue.size() + 1), "读取配置和依赖 · " + key.value());

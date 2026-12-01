@@ -1315,18 +1315,17 @@ public class ProjectAuthService {
         dto.setAuthCode(auth.getAuthCode());
         dto.setAuthName(auth.getAuthName());
         dto.setAuthType(auth.getAuthType());
-        String identifier = auth.getIdentifierCiphertext() == null ? null
-                : credentialCipher.decrypt(auth.getIdentifierCiphertext());
-        String secret = credentialCipher.decrypt(auth.getSecretCiphertext());
-        dto.setIdentifierMasked(mask(identifier));
+        String identifier = full && auth.getIdentifierCiphertext() != null
+                ? credentialCipher.decrypt(auth.getIdentifierCiphertext()) : null;
+        dto.setIdentifierMasked(mask(auth.getIdentifierCiphertext()));
         if (Boolean.TRUE.equals(auth.getSftpEnabled())) {
             if (ProjectAuthType.API_KEY.equals(auth.getAuthType())) dto.setSftpLogin(auth.getSftpLogin());
             else if (full) dto.setSftpLogin(identifier);
         }
-        dto.setSecretMasked(mask(secret));
+        dto.setSecretMasked(mask(auth.getSecretCiphertext()));
         if (full) {
             dto.setIdentifier(identifier);
-            dto.setSecret(secret);
+            dto.setSecret(credentialCipher.decrypt(auth.getSecretCiphertext()));
         }
         if (StringUtils.hasText(auth.getConfigJson())) {
             JSONObject config = JSON.parseObject(auth.getConfigJson());
@@ -1349,9 +1348,8 @@ public class ProjectAuthService {
         dto.setProjectId(token.getProjectId());
         dto.setAuthId(token.getAuthId());
         dto.setTokenCode(token.getTokenCode());
-        String value = credentialCipher.decrypt(token.getTokenCiphertext());
-        dto.setTokenMasked(mask(value));
-        if (full) dto.setAccessToken(value);
+        dto.setTokenMasked(mask(token.getTokenCiphertext()));
+        if (full) dto.setAccessToken(credentialCipher.decrypt(token.getTokenCiphertext()));
         dto.setIssuedTime(token.getIssuedTime());
         dto.setExpireTime(token.getExpireTime());
         dto.setGraceExpireTime(token.getGraceExpireTime());
@@ -1404,8 +1402,7 @@ public class ProjectAuthService {
 
     private String mask(String value) {
         if (!StringUtils.hasText(value)) return null;
-        if (value.length() < 8) return "****";
-        return value.substring(0, 4) + "****" + value.substring(value.length() - 4);
+        return "****";
     }
 
     private String generateCredentialValue() {

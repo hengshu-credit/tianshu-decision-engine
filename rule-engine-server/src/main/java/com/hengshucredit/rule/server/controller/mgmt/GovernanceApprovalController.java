@@ -79,6 +79,8 @@ public class GovernanceApprovalController {
     @RequirePermission("")
     public ApiResponse<GovernanceRequestView> createDraft(
             @RequestBody GovernanceDraftRequest request) {
+        request.setSecretPayloadCiphertext(null);
+        request.setSecretDigest(null);
         return ApiResponse.ok(GovernanceRequestView.from(
                 approvalService.createDraft(
                         request, operatorResolver.resolve())));
@@ -89,6 +91,8 @@ public class GovernanceApprovalController {
     public ApiResponse<GovernanceRequestView> saveDraft(
             @PathVariable Long id,
             @RequestBody GovernanceDraftRequest request) {
+        request.setSecretPayloadCiphertext(null);
+        request.setSecretDigest(null);
         return ApiResponse.ok(GovernanceRequestView.from(
                 approvalService.saveDraft(
                         id, request, operatorResolver.resolve())));

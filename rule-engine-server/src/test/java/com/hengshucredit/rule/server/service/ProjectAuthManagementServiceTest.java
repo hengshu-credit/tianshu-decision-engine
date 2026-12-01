@@ -59,6 +59,18 @@ public class ProjectAuthManagementServiceTest {
         assertEquals("secret", cipher.decrypt(service.auths.get(0).getSecretCiphertext()));
     }
 
+    @Test
+    public void listedCredentialsHideAllCharactersEvenForEightCharacterSecrets() {
+        var request = basicRequest();
+        request.setSecret("12345678");
+        ProjectAuthDTO created = service.createAuth(7L, request);
+        ProjectAuthDTO summary = service.listAuths(7L).get(0);
+        assertEquals("****", summary.getIdentifierMasked());
+        assertEquals("****", summary.getSecretMasked());
+        assertNull(summary.getSecret());
+        assertEquals("12345678", service.getFullAuth(7L, created.getId()).getSecret());
+    }
+
     @Test(expected = IllegalArgumentException.class)
     public void authCodeCannotBeChanged() {
         ProjectAuthDTO created = service.createAuth(7L, basicRequest());
@@ -168,6 +180,11 @@ public class ProjectAuthManagementServiceTest {
                 if (project.getId().equals(projectId)) return project;
             }
             return null;
+        }
+
+        @Override
+        protected List<RuleProjectAuth> findAuthsByProject(Long projectId) {
+            return auths.stream().filter(auth -> projectId.equals(auth.getProjectId())).toList();
         }
 
         @Override

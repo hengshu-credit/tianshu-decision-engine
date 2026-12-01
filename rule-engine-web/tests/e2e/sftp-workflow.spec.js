@@ -200,6 +200,41 @@ test('全局项目鉴权独立查看权限与逐项目授权在统一入口生�
   harness.assertClean()
 })
 
+test('仅获解封权限的账户可进入内置服务，不请求外部数据源或账户列表', async ({ page }) => {
+  const origin = process.env.E2E_DEV_BASE_URL || 'http://tianshu.local'
+  const permissions = ['system:sftp-unblock']
+  const harness = await installDistRoutes(page, { origin, liveStatic: Boolean(process.env.E2E_DEV_BASE_URL), apiData: new Map([
+    ['/api/auth/console/config', { loginEnabled: true }],
+    ['/api/auth/console/me', { userId: 9, username: 'operator', permissions, defaultPermissions: permissions }],
+    ['/api/auth/console/preferences/theme', {}], ['POST /api/rule/console/activity', null],
+    ['/api/rule/sftp/engine/bans', { records: [], total: 0 }],
+  ]) })
+  await page.goto(origin + '/#/sftp')
+  await page.getByRole('button', { name: '服务配置' }).click()
+  const panel = page.getByRole('dialog', { name: '引擎 SFTP 服务配置' })
+  await expect(panel.getByRole('tab')).toHaveText(['封禁记录'])
+  await expect(panel.getByText('当前没有生效的封禁')).toBeVisible()
+  expect(harness.requests.map(item => new URL(item.url).pathname)).not.toContain('/api/rule/sftp/list')
+  harness.assertClean()
+})
+
+test('其他项目的模型编辑权不会显示本项目的替换按钮或加载编辑草稿', async ({ page }) => {
+  const origin = process.env.E2E_DEV_BASE_URL || 'http://tianshu.local'
+  const apiData = require('./support/detailFixtures.cjs').createDetailApiData()
+  apiData.set('/api/auth/console/config', { loginEnabled: true })
+  apiData.set('/api/auth/console/me', { userId: 9, username: 'operator', permissions: ['model:view', 'model:edit', 'model:replace'],
+    defaultPermissions: ['model:view'], projectAccessMode: 'SELECTED', projectIds: [1, 2],
+    projectPermissionOverrides: { 2: { 'model:edit': 'ALLOW', 'model:replace': 'ALLOW' } } })
+  apiData.set('/api/auth/console/preferences/theme', {})
+  apiData.set('POST /api/rule/console/activity', null)
+  const harness = await installDistRoutes(page, { origin, liveStatic: Boolean(process.env.E2E_DEV_BASE_URL), apiData })
+  await page.goto(origin + '/#/model/41')
+  await expect(page.getByRole('heading', { name: '信用评分模型', exact: true })).toBeVisible()
+  await expect(page.getByRole('button', { name: '替换模型文件' })).toBeHidden()
+  await expect(page.getByRole('button', { name: '从 SFTP 替换' })).toBeHidden()
+  expect(harness.requests.map(item => new URL(item.url).pathname)).not.toContain('/api/rule/governance/workspaces/MODEL/41')
+})
+
 async function expectCompactSftpLayout(page) {
   await expect.poll(async () => {
     const tabs = await page.locator('.sftp-tabs').boundingBox()
@@ -385,7 +420,7 @@ for (const width of [1440, 560]) test(`SFTP ${width}px 查询、连接测试与�
 
 for (const width of [560, 1440]) test(`引擎 SFTP ${width}px 首行测试与服务配置切换、保存和解封`, async ({ page }) => {
   const origin = process.env.E2E_DEV_BASE_URL || 'http://tianshu.local'
-  const permissions = ['database:view', 'database:edit', 'account:manage', 'account:password-reset', 'system:edit']
+  const permissions = ['sftp:view', 'sftp:edit', 'system:sftp-accounts', 'system:sftp-policy', 'system:sftp-unblock']
   let releasePolicy
   const policyReady = new Promise(resolve => { releasePolicy = resolve })
   let account = { id: 24, username: 'supplier', displayName: '上传方', active: true, mode: 'READ_WRITE', revision: 7 }

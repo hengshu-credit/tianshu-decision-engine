@@ -37,6 +37,14 @@ public final class ConsolePermissionCodes {
         addGovernedResource(definitions, "model", "模型管理", "/model", 200);
         addGovernedResource(definitions, "datasource", "外数管理", "/datasource", 300);
         addGovernedResource(definitions, "database", "数据库管理", "/database", 400);
+        addGovernedResource(definitions, "sftp", "SFTP 数据源", "/sftp", 410);
+        definitions.add(new PermissionDefinition("sftp:logs", "查看 SFTP 查询日志", "SFTP 数据源", "ACTION", null, 413));
+        definitions.add(new PermissionDefinition("sftp:content", "读取和下载 SFTP 文件", "SFTP 数据源", "ACTION", null, 414));
+        definitions.add(new PermissionDefinition("system:sftp-accounts", "管理上传账户与 SSH 公钥", "内置 SFTP", "ACTION", null, 415));
+        definitions.add(new PermissionDefinition("system:sftp-policy", "管理 SFTP 防护策略", "内置 SFTP", "ACTION", null, 416));
+        definitions.add(new PermissionDefinition("system:sftp-unblock", "查看和解除 SFTP 封禁", "内置 SFTP", "ACTION", null, 417));
+        definitions.add(new PermissionDefinition("model:replace", "替换模型原文件", "模型管理", "ACTION", null, 203));
+        definitions.add(new PermissionDefinition("model:download", "下载模型原文件（含制品和迁移包）", "模型管理", "ACTION", null, 204));
         addGovernedResource(definitions, "function", "函数管理", "/function", 500);
         definitions.add(new PermissionDefinition("function:native", "配置原生函数（需全局管理员）", "函数管理", "ACTION", null, 503));
         addGovernedResource(definitions, "rule", "规则管理", "/rule", 600);

@@ -100,6 +100,10 @@ public class ConsolePermissionInterceptor implements HandlerInterceptor {
         if (path == null || !path.startsWith("/api/rule/")) {
             return null;
         }
+        // The shared log list applies an exact SQL equality filter for this single module.
+        if ("/api/rule/runtime-log/list".equals(path) && "GET".equals(request.getMethod())
+                && java.util.Arrays.equals(request.getParameterValues("moduleType"), new String[]{"SFTP"}))
+            return "sftp:logs";
         String module = modulePermission(path);
         if (module == null) {
             return null;
@@ -133,7 +137,7 @@ public class ConsolePermissionInterceptor implements HandlerInterceptor {
             case "definition", "expression", "artifact" -> "rule";
             case "variable", "dataobject", "field-validation" -> "field";
             case "log", "runtime-log" -> "log";
-            case "sftp" -> "database";
+            case "sftp" -> "sftp";
             default -> null;
         };
     }

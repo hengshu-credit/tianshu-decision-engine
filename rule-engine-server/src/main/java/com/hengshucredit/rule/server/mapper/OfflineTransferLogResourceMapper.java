@@ -14,6 +14,9 @@ public interface OfflineTransferLogResourceMapper {
             <foreach collection="refs" item="ref" separator=",">(#{logId},#{ref.type},#{ref.resourceId})</foreach></script>
             """)
     void index(@Param("logId") Long logId, @Param("refs") List<Reference> refs);
+    @Select("SELECT resource_id FROM offline_transfer_log_resource WHERE log_id=#{logId} AND resource_type='MODEL'")
+    List<Long> exportedModelIds(@Param("logId") long logId);
+
     record Reference(String type, Long resourceId) { }
 
     @Select("SELECT l.* FROM offline_transfer_log l WHERE NOT EXISTS (SELECT 1 FROM offline_transfer_log_resource r WHERE r.log_id=l.id) ORDER BY l.id LIMIT 100")

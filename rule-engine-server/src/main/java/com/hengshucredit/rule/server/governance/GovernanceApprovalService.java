@@ -559,6 +559,7 @@ public class GovernanceApprovalService {
         if ("CREATE".equals(request.getAction()) && (request.getResourceId() == null || request.getResourceId() <= 0)) {
             normalized = saveWorkspace(request, normalized, actor);
         }
+        requireModelFileChange(request, normalized);
         requireProductionChange(request, normalized, findResource(request.getResourceType(), request.getResourceId()));
         GovernancePreflightReport report = reviewed == null ? evaluate(request, normalized) : evaluate(request, normalized, reviewed);
         if (!report.valid()) {
@@ -1590,11 +1591,27 @@ public class GovernanceApprovalService {
         return ResourceCodeValidation.inspect(request.getResourceType(), snapshot, ownBuiltin);
     }
 
+    private void requireModelFileChange(GovernanceApprovalRequest request, ResourceSnapshot candidate) {
+        Long id = request.getResourceId();
+        if (consoleResources == null || !"MODEL".equals(request.getResourceType()) || id == null || id <= 0
+                || "CREATE".equals(request.getAction()) && isWorkspace(findResource("MODEL", id))) return;
+        ResourceSnapshot effective = requireAdapter("MODEL").loadEffective(id);
+        var next = CanonicalJson.readMap(candidate.snapshotJson());
+        var previous = CanonicalJson.readMap(effective.snapshotJson());
+        Object fileVersion = next.get("_modelContentVersionId");
+        if (candidate.secretPayloadCiphertext() != null && !Objects.equals(candidate.secretDigest(), effective.secretDigest())
+                || fileVersion != null && !Objects.equals(fileVersion, previous.get("_modelContentVersionId"))
+                || "RESTORE".equals(request.getAction()) && !Objects.equals(next.get("modelDigest"), previous.get("modelDigest"))) {
+            consoleResources.require("MODEL", id, "replace");
+        }
+    }
+
     private ResourceSnapshot saveWorkspace(GovernanceApprovalRequest request, ResourceSnapshot snapshot, String actor) {
         return saveWorkspace(request, snapshot, actor, Set.of());
     }
 
     private ResourceSnapshot saveWorkspace(GovernanceApprovalRequest request, ResourceSnapshot snapshot, String actor, Set<Long> ruleDrafts) {
+        requireModelFileChange(request, snapshot);
         ResourceCodeValidation.requireValid(codeIssues(request, snapshot));
         GovernedResourceAdapter adapter = requireAdapter(request.getResourceType());
         if (!"CREATE".equals(request.getAction()) || !adapter.supportsDraftWorkspace()) return snapshot;

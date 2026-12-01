@@ -81,14 +81,14 @@ public class ConsoleOperationAuditTest {
         }
     }
 
-    @Test public void sftpPageVisitsUseDatabasePermissionAndRecordBothPageLabels() throws Exception {
-        for (String[] sample : new String[][]{{"/sftp", "SFTP数据源配置页"}, {"/sftp/logs", "SFTP查询日志页"}}) {
+    @Test public void sftpPageVisitsUseScopedModulePermissionsAndRecordBothPageLabels() throws Exception {
+        for (String[] sample : new String[][]{{"/sftp", "SFTP数据源配置页", "sftp:view"}, {"/sftp/logs", "SFTP查询日志页", "sftp:logs"}}) {
             var logs = new Logs();
             var checked = new java.util.ArrayList<String>();
             var permission = new ConsolePermissionService() {
                 @Override public boolean hasPermission(Long userId, String code) {
                     checked.add(code);
-                    return "database:view".equals(code);
+                    return sample[2].equals(code);
                 }
             };
             mvc(new Metadata(), logs, permission).perform(post("/api/rule/console/activity").session(session())
@@ -96,8 +96,8 @@ public class ConsoleOperationAuditTest {
                     .content(JSON.toJSONString(Map.of("action", "PAGE_VIEW", "pagePath", sample[0], "name", "SFTP数据源配置"))))
                     .andExpect(status().isOk()).andExpect(result -> Assert.assertTrue(JSON.parseObject(
                             result.getResponse().getContentAsString(StandardCharsets.UTF_8)).getBooleanValue("success")));
-            Assert.assertEquals(List.of("database:view"), checked);
-            Assert.assertEquals("database", logs.saved.getModule());
+            Assert.assertEquals(List.of(sample[2]), checked);
+            Assert.assertEquals("sftp", logs.saved.getModule());
             Assert.assertEquals("PAGE_VIEW", logs.saved.getAction());
             Assert.assertEquals(sample[0], logs.saved.getPagePath());
             Assert.assertEquals("查看" + sample[1], logs.saved.getChangeSummary());
@@ -107,7 +107,7 @@ public class ConsoleOperationAuditTest {
         }
     }
 
-    @Test public void sftpPageVisitsStillRejectMissingDatabasePermission() throws Exception {
+    @Test public void sftpPageVisitsStillRejectMissingSftpPermissions() throws Exception {
         for (String page : List.of("/sftp", "/sftp/logs")) {
             var metadata = new Metadata();
             var logs = new Logs();

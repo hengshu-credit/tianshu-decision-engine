@@ -53,6 +53,10 @@ docker compose --env-file .env.server -f docker/docker-compose.sftp.yml -f docke
 
 合作机构使用 Basic、API Key 或 HMAC 凭据时，在「项目管理 → 全局项目鉴权」中开通 SFTP，可直接使用标准客户端进行一次 SSH 密码登录。[机构凭据与登录名](institution-sftp.md)
 
+升级后，超级管理员登录时会同步新增权限。普通角色和账户需在账户管理中显式授权。外部数据源使用 `sftp:view`、`sftp:edit` 和 `sftp:submit`。查询日志使用 `sftp:logs`，读取日志关联的文件另需 `sftp:content`，外部数据源还须在可查看范围内。项目覆盖和跨账户记录限制继续生效。
+
+内置服务的上传账户、限流策略、查看与解除封禁分别使用 `system:sftp-accounts`、`system:sftp-policy` 和 `system:sftp-unblock`，均需全局可编辑。模型替换需要所属范围的 `model:edit` 和 `model:replace`，下载含模型原件的决策制品和离线迁移包另需各模型的 `model:download`。
+
 在 **SFTP 管理 → 数据源配置 → 引擎内置 SFTP → 服务配置 → 上传账户** 中，选择获授权的控制台账户，登记对方的单行 OpenSSH 公钥，并选择只读或读写。上传方保管私钥。个人目录示例登录名为 `u42`，已获项目 17 权限的账户可用 `u42-p17` 进入自己的项目交件目录。实际登录名以控制台和项目授权为准。`engine-storage` 和 `ENGINE_SFTP_PASSWORD` 是引擎服务凭据，只保存在部署侧。
 
 从可信存储主机查看并向对方提供主机指纹。首次连接时，请核对客户端显示的 SHA-256 指纹。

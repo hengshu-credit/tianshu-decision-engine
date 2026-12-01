@@ -17,6 +17,7 @@
       <project-resource-select
         :model-value="projectId"
         :projects="projects"
+        :required-permission="editPermission"
         :disabled="disabled || projectDisabled"
         :placeholder="projectPlaceholder"
         style="width: 100%"

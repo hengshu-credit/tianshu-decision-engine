@@ -24,6 +24,7 @@ import java.util.Map;
 @org.springframework.context.annotation.DependsOn("schemaSyncService")
 public class OfflineTransferLogService extends ServiceImpl<OfflineTransferLogMapper, OfflineTransferLog> {
     @Resource private com.hengshucredit.rule.server.mapper.OfflineTransferLogResourceMapper visibilityIndex;
+    @Resource private com.hengshucredit.rule.server.security.ConsoleResourceAccess resourceAccess;
     private final TransferBundleCodec codec = new TransferBundleCodec();
 
     /** 根据旧日志保存的血缘校正导出数量，补齐权限索引，保留原始审计内容。 */
@@ -94,6 +95,10 @@ public class OfflineTransferLogService extends ServiceImpl<OfflineTransferLogMap
         if (operationType != null && !operationType.isBlank()) query.eq(OfflineTransferLog::getOperationType, operationType);
         query.orderByDesc(OfflineTransferLog::getCreateTime, OfflineTransferLog::getId);
         return page(new Page<>(pageNum, pageSize), query);
+    }
+
+    public void requireModelDownloads(long exportLogId) {
+        for (Long modelId : visibilityIndex.exportedModelIds(exportLogId)) resourceAccess.require("MODEL", modelId, "download");
     }
 
     public Map<String, Object> lineage(Long logId) {

@@ -16,11 +16,11 @@ import java.util.Map;
 @Service
 public class RuleSftpDatasourceService extends ServiceImpl<RuleSftpDatasourceMapper, RuleSftpDatasource> {
     @Resource private RuleProjectMapper projectMapper;
+    @Resource private com.hengshucredit.rule.server.security.ConsoleResourceAccess resourceAccess;
+    @Resource private com.hengshucredit.rule.server.governance.DatasourceDraftCredentials draftCredentials;
     @Resource private SftpConnectPools sftpConnectPools;
     @Resource private SftpFileCache sftpFileCache;
     @Resource private ProjectFilterService projectFilterService;
-    @org.springframework.beans.factory.annotation.Autowired(required = false)
-    private com.hengshucredit.rule.server.governance.DatasourceDraftCredentials draftCredentials;
 
     public IPage<RuleSftpDatasource> pageList(int pageNum, int pageSize, String scope, Long projectId,
                                               String projectCode, String projectName,
@@ -75,13 +75,28 @@ public class RuleSftpDatasourceService extends ServiceImpl<RuleSftpDatasourceMap
         RuleSftpDatasource trial = new RuleSftpDatasource();
         org.springframework.beans.BeanUtils.copyProperties(datasource, trial);
         if (trial.getId() != null) {
+            if (resourceAccess != null) resourceAccess.require("SFTP", trial.getId(), "edit");
             RuleSftpDatasource stored = getById(trial.getId());
             if (stored == null) throw new IllegalArgumentException("SFTP数据源不存在");
-            Map<String, Object> draft = draftCredentials == null ? Map.of() : draftCredentials.load("SFTP", trial.getId());
-            if (!hasText(trial.getPassword())) trial.setPassword((String) draft.getOrDefault("password", stored.getPassword()));
-            if (!hasText(trial.getPrivateKey())) trial.setPrivateKey((String) draft.getOrDefault("privateKey", stored.getPrivateKey()));
-            if (!hasText(trial.getPassphrase())) trial.setPassphrase((String) draft.getOrDefault("passphrase", stored.getPassphrase()));
-            if (!hasText(trial.getKnownHosts())) trial.setKnownHosts((String) draft.getOrDefault("knownHosts", stored.getKnownHosts()));
+            // Only the approved connection identity may use unattended credentials in a trial.
+            if (sameConnection(trial, stored, cleared)) {
+                RuleSftpDatasource source = stored;
+                if (draftCredentials != null) {
+                    var draft = draftCredentials.load("SFTP", trial.getId());
+                    if (!draft.isEmpty()) {
+                        var savedDraft = new com.alibaba.fastjson.JSONObject(draft).toJavaObject(RuleSftpDatasource.class);
+                        if (java.util.Objects.equals(stored.getKnownHosts(), savedDraft.getKnownHosts()) && sameConnection(trial, savedDraft, cleared))
+                            source = savedDraft;
+                    }
+                }
+                if (!hasText(trial.getPassword())) trial.setPassword(source.getPassword());
+                if (!hasText(trial.getPrivateKey())) trial.setPrivateKey(source.getPrivateKey());
+                if (!hasText(trial.getPassphrase()) && java.util.Objects.equals(trial.getPrivateKey(), source.getPrivateKey()))
+                    trial.setPassphrase(source.getPassphrase());
+                if (!hasText(trial.getKnownHosts())) trial.setKnownHosts(source.getKnownHosts());
+            } else if (!hasText(trial.getPassword()) && !hasText(trial.getPrivateKey())) {
+                throw new IllegalArgumentException("连接目标或主机信任设置已变化，请重新填写本次测试的密码或私钥");
+            }
         }
         var trialProperties = new org.springframework.beans.BeanWrapperImpl(trial);
         cleared.forEach(field -> trialProperties.setPropertyValue(field, ""));
@@ -134,6 +149,18 @@ public class RuleSftpDatasourceService extends ServiceImpl<RuleSftpDatasourceMap
             item.setKnownHosts(null);
         });
     }
+
+    private boolean sameConnection(RuleSftpDatasource trial, RuleSftpDatasource source, java.util.Set<String> cleared) {
+        return java.util.Objects.equals(trial.getHost(), source.getHost()) && port(trial) == port(source)
+                && java.util.Objects.equals(trial.getUsername(), source.getUsername())
+                && Boolean.TRUE.equals(trial.getStrictHostKeyChecking()) == Boolean.TRUE.equals(source.getStrictHostKeyChecking())
+                && clean(trial.getExtraConfig()).equals(clean(source.getExtraConfig()))
+                && !cleared.contains("knownHosts")
+                && (!hasText(trial.getKnownHosts()) || trial.getKnownHosts().equals(source.getKnownHosts()));
+    }
+
+    private static int port(RuleSftpDatasource value) { return value.getPort() == null ? 22 : value.getPort(); }
+    private static String clean(String value) { return value == null ? "" : value.strip(); }
 
     private boolean hasText(String value) { return value != null && !value.trim().isEmpty(); }
 }

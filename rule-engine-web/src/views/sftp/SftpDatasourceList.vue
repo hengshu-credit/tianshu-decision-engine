@@ -6,10 +6,10 @@
 
     <el-tabs model-value="datasource" class="sftp-tabs" :before-leave="navigateTab">
       <el-tab-pane label="数据源配置" name="datasource" />
-      <el-tab-pane label="查询日志" name="logs" />
+      <el-tab-pane v-if="canViewLogs" label="查询日志" name="logs" />
     </el-tabs>
 
-    <div class="uiue-search-container uiue-filter-toolbar">
+    <div v-if="canViewSources" class="uiue-search-container uiue-filter-toolbar">
       <el-form :inline="true" size="small" @keyup.enter="handleQuery">
         <el-form-item label="项目编码"><project-filter-select v-model:value="query.projectCode" field="projectCode" placeholder="项目编码" style="width: 150px" /></el-form-item>
         <el-form-item label="项目名称"><project-filter-select v-model:value="query.projectName" field="projectName" placeholder="项目名称" style="width: 150px" /></el-form-item>
@@ -17,7 +17,7 @@
         <el-form-item label="状态"><el-select v-model="query.status" clearable placeholder="全部" style="width: 100px"><el-option label="启用" :value="1" /><el-option label="停用" :value="0" /></el-select></el-form-item>
         <el-form-item><el-button type="primary" @click="handleQuery">查询</el-button><el-button @click="resetQuery">重置</el-button></el-form-item>
       </el-form>
-      <div class="uiue-btn-bar"><div class="btn-right"><table-column-settings v-model="datasourceColumnOrder" :columns="datasourceColumns" storage-key="tianshu:table-columns:sftp-list" /><governance-workspace-toolbar resource-type="SFTP" /><el-button size="small" @click="load">刷新</el-button><el-button v-permission="'database:edit'" type="primary" size="small" @click="openCreate">新建 SFTP 数据源</el-button></div></div>
+      <div class="uiue-btn-bar"><div class="btn-right"><table-column-settings v-model="datasourceColumnOrder" :columns="datasourceColumns" storage-key="tianshu:table-columns:sftp-list" /><governance-workspace-toolbar resource-type="SFTP" /><el-button size="small" @click="load">刷新</el-button><el-button v-permission="'sftp:edit'" type="primary" size="small" @click="openCreate">新建 SFTP 数据源</el-button></div></div>
     </div>
 
     <el-alert v-if="loadError" type="error" :closable="false" show-icon :title="loadError"><el-button link type="primary" :disabled="loading" @click="load">重新加载</el-button></el-alert>
@@ -39,18 +39,18 @@
         <template #default="{ row }">
           <template v-if="row === engineRow">
             <engine-sftp-settings />
-            <el-button v-permission="{ code: 'database:edit', scope: 'GLOBAL' }" link type="success" size="small" :loading="testingEngine" @click="testEngine">测试</el-button>
+            <el-button v-permission="{ code: 'sftp:edit', scope: 'GLOBAL' }" link type="success" size="small" :loading="testingEngine" @click="testEngine">测试</el-button>
           </template>
           <template v-else>
-            <el-button v-permission="{ code: 'database:edit', projectId: (row.projectId ?? row.ownerProjectId), scope: (row.scope ?? row.ownerScope) }" link type="primary" size="small" @click="openEdit(row)">编辑</el-button>
-            <el-button v-permission="{ code: 'database:edit', projectId: (row.projectId ?? row.ownerProjectId), scope: (row.scope ?? row.ownerScope) }" link type="success" size="small" @click="test(row)">测试</el-button>
+            <el-button v-permission="{ code: 'sftp:edit', projectId: (row.projectId ?? row.ownerProjectId), scope: (row.scope ?? row.ownerScope) }" link type="primary" size="small" @click="openEdit(row)">编辑</el-button>
+            <el-button v-permission="{ code: 'sftp:edit', projectId: (row.projectId ?? row.ownerProjectId), scope: (row.scope ?? row.ownerScope) }" link type="success" size="small" @click="test(row)">测试</el-button>
             <governance-publish-action resource-type="SFTP" :resource-id="row.id" />
-            <el-button v-permission="{ code: 'database:edit', projectId: (row.projectId ?? row.ownerProjectId), scope: (row.scope ?? row.ownerScope) }" link type="danger" size="small" @click="remove(row)">删除</el-button>
+            <el-button v-permission="{ code: 'sftp:edit', projectId: (row.projectId ?? row.ownerProjectId), scope: (row.scope ?? row.ownerScope) }" link type="danger" size="small" @click="remove(row)">删除</el-button>
           </template>
         </template>
       </el-table-column>
     </el-table>
-    <el-pagination style="margin-top: 12px; text-align: right" :current-page="query.pageNum" :page-size="query.pageSize" :total="total" layout="slot,sizes,prev,pager,next" :page-sizes="[10, 20, 30, 50]" @current-change="page => { query.pageNum = page; load() }" @size-change="size => { query.pageSize = size; query.pageNum = 1; load() }">
+    <el-pagination v-if="canViewSources" style="margin-top: 12px; text-align: right" :current-page="query.pageNum" :page-size="query.pageSize" :total="total" layout="slot,sizes,prev,pager,next" :page-sizes="[10, 20, 30, 50]" @current-change="page => { query.pageNum = page; load() }" @size-change="size => { query.pageSize = size; query.pageNum = 1; load() }">
       <span class="el-pagination__total">共 {{ total }} 个外部数据源</span>
     </el-pagination>
 
@@ -58,7 +58,7 @@
       <el-alert v-if="connectionTestStatus !== 'idle'" :type="connectionTestOutdated ? 'warning' : connectionTestStatus" :title="connectionTestOutdated ? '连接配置已变更，请重新测试' : connectionTestMessage" :closable="false" show-icon />
       <p class="field-help">先选择范围并填写连接信息，再测试连接和保存草稿。保存后仍需提交审批，通过后才生效。</p>
       <el-form ref="formRef" :model="form" :rules="rules" :disabled="saving" label-width="130px" size="small">
-        <scope-project-fields v-model:scope="form.scope" v-model:project-id="form.projectId" project-label="项目名称" project-prop="projectId" />
+        <scope-project-fields edit-permission="sftp:edit" v-model:scope="form.scope" v-model:project-id="form.projectId" project-label="项目名称" project-prop="projectId" />
         <el-form-item label="数据源编码" prop="datasourceCode"><el-input v-model="form.datasourceCode" :disabled="!!form.id && !repairDatasourceCode" /></el-form-item>
         <el-form-item label="数据源名称" prop="datasourceName"><el-input v-model="form.datasourceName" /></el-form-item>
         <div class="form-section"><div class="section-title">连接方式</div><el-row :gutter="12"><el-col :xs="24" :sm="16"><el-form-item label="主机" prop="host"><el-input v-model="form.host" placeholder="sftp.example.com" /></el-form-item></el-col><el-col :xs="24" :sm="8"><el-form-item label="端口"><el-input-number v-model="form.port" :min="1" :max="65535" controls-position="right" style="width: 100%" /></el-form-item></el-col></el-row><el-form-item label="远端根目录"><el-input v-model="form.basePath" placeholder="/upload/contracts" /></el-form-item><el-form-item label="用户名" prop="username"><el-input v-model="form.username" autocomplete="off" /></el-form-item><el-form-item label="密码"><el-input v-model="form.password" :disabled="isCredentialCleared('password')" type="password" show-password autocomplete="new-password" :placeholder="credentialPlaceholder('password', '使用私钥时可留空')" /><el-checkbox v-if="hasStoredCredential('password') || isCredentialCleared('password')" :model-value="isCredentialCleared('password')" @change="setCredentialCleared('password', $event)">清除已存密码</el-checkbox></el-form-item><el-form-item label="私钥"><el-input v-model="form.privateKey" :disabled="isCredentialCleared('privateKey')" type="textarea" :rows="3" :placeholder="credentialPlaceholder('privateKey', 'PEM 私钥内容；使用密码时可留空')" /><el-checkbox v-if="hasStoredCredential('privateKey') || isCredentialCleared('privateKey')" :model-value="isCredentialCleared('privateKey')" @change="setCredentialCleared('privateKey', $event)">清除已存私钥</el-checkbox></el-form-item><el-form-item label="私钥口令"><el-input v-model="form.passphrase" :disabled="isCredentialCleared('passphrase')" :placeholder="credentialPlaceholder('passphrase', '私钥的解密口令')" type="password" show-password autocomplete="new-password" /><el-checkbox v-if="hasStoredCredential('passphrase') || isCredentialCleared('passphrase')" :model-value="isCredentialCleared('passphrase')" @change="setCredentialCleared('passphrase', $event)">清除已存私钥口令</el-checkbox></el-form-item><el-form-item label="主机指纹校验"><el-switch v-model="form.strictHostKeyChecking" /><span class="field-help">开启后需填写 known_hosts；关闭时使用 JSch 默认的非交互连接模式。</span></el-form-item><el-form-item v-if="form.strictHostKeyChecking" label="known_hosts"><el-input v-model="form.knownHosts" :disabled="isCredentialCleared('knownHosts')" type="textarea" :rows="2" :placeholder="credentialPlaceholder('knownHosts', 'known_hosts 文件内容')" /><el-checkbox v-if="hasStoredCredential('knownHosts') || isCredentialCleared('knownHosts')" :model-value="isCredentialCleared('knownHosts')" @change="setCredentialCleared('knownHosts', $event)">清除已存主机指纹</el-checkbox></el-form-item></div>
@@ -67,7 +67,7 @@
         <el-form-item label="说明"><el-input v-model="form.description" type="textarea" :rows="2" /></el-form-item>
         <el-form-item label="状态"><el-switch v-model="form.status" :active-value="1" :inactive-value="0" /></el-form-item>
       </el-form>
-      <template #footer><el-button :disabled="saving" @click="closeDialog">取消</el-button><el-button :loading="testing" :disabled="saving" @click="testDraft">测试连接</el-button><el-button v-permission="'database:edit'" type="primary" :loading="saving" :disabled="saving" @click="save">保存草稿</el-button></template>
+      <template #footer><el-button :disabled="saving" @click="closeDialog">取消</el-button><el-button v-permission="{ code: 'sftp:edit', scope: form.scope, projectId: form.projectId }" :loading="testing" :disabled="saving" @click="testDraft">测试连接</el-button><el-button v-permission="{ code: 'sftp:edit', scope: form.scope, projectId: form.projectId }" type="primary" :loading="saving" :disabled="saving" @click="save">保存草稿</el-button></template>
     </el-dialog>
   </div>
 </template>
@@ -86,6 +86,7 @@ import GovernancePublishAction from '@/components/GovernancePublishAction.vue'
 import ScopeProjectFields from '@/components/common/ScopeProjectFields.vue'
 import TableColumnSettings from '@/components/common/TableColumnSettings.vue'
 import { routeProjectId, withProjectContext } from '@/utils/projectContext'
+import { hasPermission } from '@/security/permissionState'
 import credentialEditMixin from '@/mixins/credentialEditMixin'
 import configurationDraftMixin from '@/mixins/configurationDraftMixin'
 
@@ -114,6 +115,8 @@ export default {
   beforeUnmount() { this.listRequestId++; this.testRequestId++; this.editRequestId++ },
   watch: { dialogVisible: { flush: 'sync', handler(visible) { if (!visible) this.resetConnectionTest() } } },
   computed: {
+    canViewSources() { return hasPermission('sftp:view') },
+    canViewLogs() { return hasPermission('sftp:logs') },
     tableRows() { return [this.engineRow, ...this.rows] },
     visibleDatasourceColumns() { return this.datasourceColumnOrder.map(key => this.datasourceColumns.find(column => column.key === key)).filter(Boolean) },
     connectionTestOutdated() { return Boolean(this.connectionTestSignature && this.connectionTestSignature !== JSON.stringify(this.normalize(this.form))) },
@@ -122,6 +125,7 @@ export default {
   mounted() { this.load() },
   methods: {
     async load() {
+      if (!this.canViewSources) { this.rows = []; this.total = 0; return }
       const requestId = ++this.listRequestId
       this.loading = true
       this.loadError = ''

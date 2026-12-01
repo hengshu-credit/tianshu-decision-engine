@@ -1,11 +1,11 @@
 <template>
-  <el-button v-if="canAccounts || canPolicy" link type="primary" size="small" @click="open">服务配置</el-button>
+  <el-button v-if="canAccounts || canPolicy || canUnblock" link type="primary" size="small" @click="open">服务配置</el-button>
   <el-dialog v-model="visible" class="engine-sftp-settings" title="引擎 SFTP 服务配置" width="880px" append-to-body destroy-on-close
     :before-close="close" :close-on-click-modal="false" :close-on-press-escape="!saving" :show-close="!saving">
     <el-tabs v-model="tab" :before-leave="leaveTab" @tab-change="load">
       <el-tab-pane v-if="canAccounts" label="上传账户" name="accounts" />
       <el-tab-pane v-if="canPolicy" label="限流与熔断" name="policy" />
-      <el-tab-pane v-if="canPolicy" label="封禁记录" name="bans" />
+      <el-tab-pane v-if="canUnblock" label="封禁记录" name="bans" />
     </el-tabs>
     <div class="settings-content" :aria-busy="loading">
       <div v-if="loading && tab === 'policy' && !policy" role="status"><app-loading-icon /> 正在加载策略</div>
@@ -26,7 +26,7 @@
           <el-table-column label="SFTP 登录名" min-width="100"><template #default="{ row }">{{ row.mode ? 'u' + row.id : '—' }}</template></el-table-column>
           <el-table-column label="文件权限" min-width="100"><template #default="{ row }">{{ modes[row.mode] || '未开通' }}{{ row.active ? '' : '（账户未启用）' }}</template></el-table-column>
           <el-table-column label="操作" width="90" fixed="right"><template #default="{ row }">
-            <el-button v-if="mayEdit(row)" link type="primary" @click="edit(row)">{{ row.mode ? '管理' : '开通' }}</el-button>
+            <el-button v-if="canAccounts" link type="primary" @click="edit(row)">{{ row.mode ? '管理' : '开通' }}</el-button>
           </template></el-table-column>
         </el-table>
       </section>
@@ -81,8 +81,9 @@ import AppLoadingIcon from '@/components/common/AppLoadingIcon.vue'
 import { getCurrentUser, hasPermission } from '@/security/permissionState'
 import { listEngineSftpAccounts, saveEngineSftpAccount, getEngineSftpPolicy, saveEngineSftpPolicy, listEngineSftpBans, unblockEngineSftp } from '@/api/sftp'
 
-const canAccounts = computed(() => !!getCurrentUser()?.userId && hasPermission('account:manage'))
-const canPolicy = computed(() => hasPermission('system:edit'))
+const canAccounts = computed(() => !!getCurrentUser()?.userId && hasPermission('system:sftp-accounts'))
+const canPolicy = computed(() => hasPermission('system:sftp-policy'))
+const canUnblock = computed(() => hasPermission('system:sftp-unblock'))
 const visible = ref(false), editing = ref(false), loading = ref(false), saving = ref(false)
 const tab = ref('accounts'), search = ref(''), page = ref(1), total = ref(0), error = ref('')
 const accounts = ref([]), bans = ref([]), policy = ref(null), baseline = ref('')
@@ -98,15 +99,12 @@ const fields = [
 const dirty = computed(() => policy.value && JSON.stringify(policy.value) !== baseline.value)
 let generation = 0
 
-function mayEdit(row) {
-  return hasPermission('account:password-reset') && (String(row.id) !== String(getCurrentUser()?.userId) || hasPermission('account:password-change'))
-}
 function subjectName(value) {
   if (value === 'SERVICE') return '引擎服务账户'
   return value.startsWith('USER:') ? '上传账户 u' + value.slice(5) : value
 }
 function open() {
-  tab.value = canAccounts.value ? 'accounts' : 'policy'
+  tab.value = canAccounts.value ? 'accounts' : canPolicy.value ? 'policy' : 'bans'
   page.value = 1
   search.value = ''
   accounts.value = []

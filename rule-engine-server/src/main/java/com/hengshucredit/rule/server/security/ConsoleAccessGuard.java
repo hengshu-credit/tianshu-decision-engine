@@ -33,6 +33,11 @@ public class ConsoleAccessGuard {
         for (String code : codes) if (!can(code)) throw new ConsoleAccessDeniedException(code);
     }
 
+    public void requireAny(String... codes) {
+        for (String code : codes) if (can(code)) return;
+        throw new ConsoleAccessDeniedException(String.join(", ", codes));
+    }
+
     public void requireResource(String type, String action) { require(resourceModule(type) + ":" + action); }
 
     public static String resourceModule(String type) {
@@ -42,7 +47,7 @@ public class ConsoleAccessGuard {
             case "MODEL", "MODEL_OUTPUT", "MODEL_VERSION" -> "model";
             case "EXTERNAL_DATASOURCE", "EXTERNAL_API", "API", "DATASOURCE" -> "datasource";
             case "DATABASE", "DB", "DB_DATASOURCE" -> "database";
-            case "SFTP", "SFTP_DATASOURCE" -> "database";
+            case "SFTP", "SFTP_DATASOURCE" -> "sftp";
             case "FUNCTION" -> "function";
             case "RULE", "RULE_VERSION", "RULE_PROJECT_BINDING" -> "rule";
             case "LIST", "LIST_LIBRARY", "LIST_RECORD_BATCH" -> "list";

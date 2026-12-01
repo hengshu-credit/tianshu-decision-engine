@@ -830,7 +830,10 @@ public class RuleModelService {
         RuleModel model = modelMapper.selectById(modelId);
         if (model == null) throw new IllegalArgumentException("模型不存在");
         try {
-            if (modelProjects != null) modelProjects.requirePermission("model:edit", model.getProjectId());
+            if (modelProjects != null) {
+                modelProjects.requirePermission("model:edit", model.getProjectId());
+                modelProjects.requirePermission("model:replace", model.getProjectId());
+            }
             validateModelFileSize(file);
             byte[] fileBytes = com.hengshucredit.rule.server.upload.UploadSecurity.read(file, maxModelFileBytes > 0 ? maxModelFileBytes : DEFAULT_MAX_MODEL_FILE_BYTES);
             String modelContent = modelFiles.accept(model.getProjectId(), file.getOriginalFilename(), fileBytes);
@@ -885,7 +888,10 @@ public class RuleModelService {
         RuleModel model = modelMapper.selectById(modelId);
         if (model == null) throw new IllegalArgumentException("模型不存在");
         try {
-            if (modelProjects != null) modelProjects.requirePermission("model:edit", model.getProjectId());
+            if (modelProjects != null) {
+                modelProjects.requirePermission("model:edit", model.getProjectId());
+                modelProjects.requirePermission("model:replace", model.getProjectId());
+            }
             validateModelFileSize(file);
             byte[] fileBytes = com.hengshucredit.rule.server.upload.UploadSecurity.read(file, maxModelFileBytes > 0 ? maxModelFileBytes : DEFAULT_MAX_MODEL_FILE_BYTES);
             String modelContent = modelFiles.accept(model.getProjectId(), file.getOriginalFilename(), fileBytes);

@@ -3416,7 +3416,7 @@ export default {
       const sources = {
         API: { permission: 'datasource:view', loader: getApiConfig, ids: [config.apiConfigId], target: 'apiConfigOptions' },
         DB: { permission: 'database:view', loader: getDbDatasource, ids: [config.datasourceId], target: 'dbDatasourceOptions' },
-        SFTP: { permission: 'database:view', loader: getSftpDatasource, ids: [config.sftpDatasourceId], target: 'sftpDatasourceOptions' },
+        SFTP: { permission: 'sftp:view', loader: getSftpDatasource, ids: [config.sftpDatasourceId], target: 'sftpDatasourceOptions' },
         LIST: { permission: 'list:view', loader: getLibrary, ids: config.listIds || [], target: 'listLibraryOptions' },
       }
       const selected = sources[source]

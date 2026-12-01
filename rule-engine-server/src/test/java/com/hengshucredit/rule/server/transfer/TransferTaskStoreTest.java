@@ -69,6 +69,7 @@ public class TransferTaskStoreTest {
         var release = new CountDownLatch(1);
         var exports = new AtomicInteger();
         var visible = new AtomicBoolean();
+        var canDownloadModels = new AtomicBoolean();
         var roots = List.of(new TransferRootRequest("RULE", 1L));
         var exported = new OfflineResourceTransferService.ExportedPackage(null, new byte[]{3, 5});
         var transfer = new OfflineResourceTransferService() {
@@ -90,6 +91,10 @@ public class TransferTaskStoreTest {
                 assertSame(exported.bundle(), file);
                 assertEquals(com.hengshucredit.rule.server.artifact.Sha256Digests.bytes(exported.bytes()), digest);
                 return 12L;
+            }
+            @Override public void requireModelDownloads(long logId) {
+                assertEquals(12L, logId);
+                if (!canDownloadModels.get()) throw new ConsoleAccessDeniedException("model:download");
             }
             @Override public OfflineTransferLog getById(java.io.Serializable logId) {
                 assertEquals(12L, logId);
@@ -115,6 +120,8 @@ public class TransferTaskStoreTest {
             assertEquals(1, exports.get());
             assertThrows(ConsoleAccessDeniedException.class, () -> tasks.downloadable(id, session));
             visible.set(true);
+            assertThrows(ConsoleAccessDeniedException.class, () -> tasks.downloadable(id, session));
+            canDownloadModels.set(true);
             var out = new ByteArrayOutputStream();
             new TransferTaskStore(db).writeFile(tasks.downloadable(id, session), out);
             assertArrayEquals(exported.bytes(), out.toByteArray());

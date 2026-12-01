@@ -23,10 +23,10 @@
           @legacy="openVersionDialog"
           @changed="load"
         />
-        <el-button v-permission="'model:edit'" size="small" @click="openImpact('REPLACE')">替换模型文件</el-button>
-        <el-button v-permission="'model:edit'" size="small" @click="openImpact('REPLACE', true)">从 SFTP 替换</el-button>
+        <el-button v-if="model.id" v-permission="{ allOf: ['model:edit', 'model:replace'], projectId: model.projectId, scope: model.scope }" size="small" @click="openImpact('REPLACE')">替换模型文件</el-button>
+        <el-button v-if="model.id" v-permission="{ allOf: ['model:edit', 'model:replace'], projectId: model.projectId, scope: model.scope }" size="small" @click="openImpact('REPLACE', true)">从 SFTP 替换</el-button>
         <el-button
-          v-permission="'model:edit'"
+          v-permission="{ code: 'model:edit', projectId: model.projectId, scope: model.scope }"
           size="small"
           data-action="run-model-preflight"
           :disabled="loading || !model.id"
@@ -34,7 +34,7 @@
           >检查</el-button
         >
         <el-button
-          v-permission="'model:edit'"
+          v-permission="{ code: 'model:edit', projectId: model.projectId, scope: model.scope }"
           size="small"
           :loading="modelSaving"
           :disabled="loading || !model.id"
@@ -42,7 +42,7 @@
           >保存</el-button
         >
         <el-button
-          v-permission="['model:edit', 'approval:submit']"
+          v-permission="{ allOf: ['model:edit', 'approval:submit'], projectId: model.projectId, scope: model.scope }"
           size="small"
           type="primary"
           :loading="modelPublishing"
@@ -50,7 +50,7 @@
           @click="publishModelDraft"
           >发布</el-button
         >
-        <el-button v-permission="'model:edit'"
+        <el-button v-permission="{ code: 'model:edit', projectId: model.projectId, scope: model.scope }"
           size="small"
           type="primary"
           :icon="ElIconVideoPlay"
@@ -255,7 +255,7 @@
                       onFieldOperandSelect(row, 'defaultOperand', operand)
                   "
                 />
-                <el-button v-permission="'model:edit'"
+                <el-button v-permission="{ code: 'model:edit', projectId: model.projectId, scope: model.scope }"
                   v-if="row.defaultOperand"
                   link
                   size="small"
@@ -290,7 +290,7 @@
           >
             <template v-slot="{ row, $index }">
               <template v-if="row._editing">
-                <el-button v-permission="'model:edit'"
+                <el-button v-permission="{ code: 'model:edit', projectId: model.projectId, scope: model.scope }"
                   link
                   size="small"
                   type="success"
@@ -306,7 +306,7 @@
                   >取消</el-button
                 >
               </template>
-              <el-button v-permission="'model:edit'"
+              <el-button v-permission="{ code: 'model:edit', projectId: model.projectId, scope: model.scope }"
                 v-else
                 link
                 size="small"
@@ -483,7 +483,7 @@
           >
             <template v-slot="{ row, $index }">
               <template v-if="row._editing">
-                <el-button v-permission="'model:edit'"
+                <el-button v-permission="{ code: 'model:edit', projectId: model.projectId, scope: model.scope }"
                   link
                   size="small"
                   type="success"
@@ -499,7 +499,7 @@
                   >取消</el-button
                 >
               </template>
-              <el-button v-permission="'model:edit'"
+              <el-button v-permission="{ code: 'model:edit', projectId: model.projectId, scope: model.scope }"
                 v-else
                 link
                 size="small"
@@ -593,7 +593,7 @@
               @click="compareWithNext(row, $index)"
               >对比上一版</el-button
             >
-            <el-button v-permission="['model:edit', 'approval:submit']"
+            <el-button v-permission="{ allOf: ['model:edit', 'approval:submit'], projectId: model.projectId, scope: model.scope }"
               link
               size="small"
               type="warning"
@@ -641,7 +641,7 @@
       >
         <strong>模型测试配置加载失败</strong>
         <span>{{ testLoadError }}</span>
-        <el-button v-permission="'model:edit'" size="small" type="primary" @click="openTestDialog(testVersion)"
+        <el-button v-permission="{ code: 'model:edit', projectId: model.projectId, scope: model.scope }" size="small" type="primary" @click="openTestDialog(testVersion)"
           >重新加载</el-button
         >
       </div>
@@ -659,7 +659,7 @@
                 }}</span
               >
             </div>
-            <el-button v-permission="'model:edit'"
+            <el-button v-permission="{ code: 'model:edit', projectId: model.projectId, scope: model.scope }"
               v-if="testLoadStatus === 'DEGRADED'"
               link
               type="primary"
@@ -677,7 +677,7 @@
         <div
           class="test-toolbar"
         >
-          <el-button v-permission="'model:edit'"
+          <el-button v-permission="{ code: 'model:edit', projectId: model.projectId, scope: model.scope }"
             size="small"
             type="primary"
             :icon="ElIconVideoPlay"
@@ -686,7 +686,7 @@
             @click="doTest"
             >执行测试</el-button
           >
-          <el-button v-permission="'model:edit'"
+          <el-button v-permission="{ code: 'model:edit', projectId: model.projectId, scope: model.scope }"
             size="small"
             :icon="ElIconDocument"
             :loading="testSaving"
@@ -1546,7 +1546,7 @@ export default {
       this.loading = true
       try {
         const res = await api.getModel(id)
-        if (res.data?.id && hasPermission('model:edit')) res.data = await editableResource('MODEL', res.data.id, res.data)
+        if (res.data?.id && hasPermission('model:edit', res.data)) res.data = await editableResource('MODEL', res.data.id, res.data)
         this.model = res.data || {}
         this.normalizeModelFields()
         // 模型加载后加载变量库

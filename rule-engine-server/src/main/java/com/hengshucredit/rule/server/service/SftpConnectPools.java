@@ -220,10 +220,15 @@ public class SftpConnectPools implements DisposableBean {
         long active = 0;
         long idle = 0;
         long pending = 0;
-        for (Map.Entry<Long, SftpPoolHolder> entry : pools.entrySet()) {
-            SftpPoolHolder holder = entry.getValue();
+        var ids = List.copyOf(pools.keySet());
+        var visible = ids.isEmpty() ? List.<RuleSftpDatasource>of() : datasourceMapper.selectList(
+                new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<RuleSftpDatasource>()
+                        .select(RuleSftpDatasource::getId).in(RuleSftpDatasource::getId, ids));
+        for (RuleSftpDatasource source : visible) {
+            SftpPoolHolder holder = pools.get(source.getId());
+            if (holder == null) continue;
             Map<String, Object> item = holder.snapshot();
-            details.put(String.valueOf(entry.getKey()), item);
+            details.put(String.valueOf(source.getId()), item);
             active += ((Number) item.get("active")).longValue();
             idle += ((Number) item.get("idle")).longValue();
             pending += ((Number) item.get("pending")).longValue();
