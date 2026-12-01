@@ -21,6 +21,7 @@ vi.mock('vue-router', () => ({
 
 import { flushPromises, shallowMount } from '@test-utils'
 import ApprovalDetail from '@/views/approval/ApprovalDetail.vue'
+import { approvalTableRow } from '@/views/approval/approvalTableRow'
 import ApprovalList from '@/views/approval/ApprovalList.vue'
 
 const batchRequest = {
@@ -40,7 +41,7 @@ const batchRequest = {
 }
 
 describe('approval labels for list resources', () => {
-  test('list view explains a record batch using business counts', async () => {
+  test('list view uses the list name alone in the resource name column', async () => {
     const wrapper = shallowMount(ApprovalList)
     await flushPromises()
 
@@ -48,8 +49,7 @@ describe('approval labels for list resources', () => {
       .toBe('\u540d\u5355\u5e93')
     expect(wrapper.vm.resourceTypeLabel('LIST_RECORD_BATCH'))
       .toBe('\u540d\u5355\u5185\u5bb9\u6279\u6b21')
-    expect(wrapper.vm.resourceTitle(batchRequest))
-      .toBe('Mobile blacklist \u00b7 4 \u6761\u5185\u5bb9\u53d8\u66f4')
+    expect(approvalTableRow(batchRequest).resourceName).toBe('Mobile blacklist')
   })
 
   test('detail view uses the same readable batch title', async () => {
@@ -83,8 +83,8 @@ describe('approval labels for list resources', () => {
 
     expect(wrapper.vm.resourceTypeLabel('FIELD_VALIDATION')).toBe('字段校验')
     expect(wrapper.vm.resourceTypeLabel('BILLING_CONFIG')).toBe('计费配置')
-    expect(wrapper.vm.resourceTitle(validation)).toBe('手机号校验')
-    expect(wrapper.vm.resourceTitle(billing)).toBe('规则调用计费')
+    expect(approvalTableRow(validation).resourceName).toBe('手机号校验')
+    expect(approvalTableRow(billing).resourceName).toBe('规则调用计费')
 
     const detail = shallowMount(ApprovalDetail, {
       global: { directives: { permission: {} } }

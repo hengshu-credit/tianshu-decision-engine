@@ -15,8 +15,8 @@ export function listProjectOptions(params) {
   return request({ ...metadataResponse, url: '/rule/project/options', method: 'get', params })
 }
 
-export function getProjectOption(id) {
-  return request.get(`/rule/project/options/${id}`, metadataResponse)
+export function getProjectOption(id, { inlineError = false } = {}) {
+  return request.get(`/rule/project/options/${id}`, { ...metadataResponse, inlineError })
 }
 
 export function getProjectWorkbench(id) {

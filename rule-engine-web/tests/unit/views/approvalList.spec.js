@@ -23,6 +23,9 @@ import { flushPromises, shallowMount } from '@test-utils'
 import ApprovalList from '@/views/approval/ApprovalList.vue'
 import { approvalActions } from '@/views/approval/approvalActions'
 import { clearCurrentUser, setCurrentUser } from '@/security/permissionState'
+import { approvalTableRow, completeApprovalLabels } from '@/views/approval/approvalTableRow'
+import { getProjectOption } from '@/api/project'
+import { getDefinition } from '@/api/definition'
 import router from '@/router'
 import * as governanceApi from '@/api/governance'
 
@@ -42,7 +45,7 @@ describe('统一审批列表', () => {
     expect(wrapper.vm.records).not.toEqual([{ id: 'old' }])
     resolveNew({ data: { records: [{ id: 'latest' }], total: 1 } })
     await latest
-    expect(wrapper.vm.records).toEqual([{ id: 'latest' }])
+    expect(wrapper.vm.records.map(row => row.id)).toEqual(['latest'])
     expect(wrapper.vm.total).toBe(1)
     expect(wrapper.vm.loading).toBe(false)
     wrapper.unmount()
@@ -50,13 +53,13 @@ describe('统一审批列表', () => {
   test('系统配置审批标题使用配置分组名称', async () => {
     const wrapper = shallowMount(ApprovalList)
     await flushPromises()
-    expect(wrapper.vm.resourceTitle({ resourceType: 'SYSTEM_SETTING', resourceId: 4, submittedSnapshotJson: '{"settingName":"对外结果码"}' })).toBe('系统配置 · 对外结果码')
+    expect(approvalTableRow({ resourceType: 'SYSTEM_SETTING', resourceId: 4, submittedSnapshotJson: '{"settingName":"对外结果码"}' }).resourceName).toBe('对外结果码')
     wrapper.unmount()
   })
   test('外数接口审批标题与详情使用接口名称', async () => {
     const wrapper = shallowMount(ApprovalList)
     await flushPromises()
-    expect(wrapper.vm.resourceTitle({ resourceType: 'EXTERNAL_API', resourceId: 7, submittedSnapshotJson: '{"apiName":"评分查询"}' })).toBe('评分查询')
+    expect(approvalTableRow({ resourceType: 'EXTERNAL_API', resourceId: 7, submittedSnapshotJson: '{"apiName":"评分查询"}' }).resourceName).toBe('评分查询')
     wrapper.unmount()
   })
   test('默认从跨模块待处理任务进入并提供任务视角', async() => {
@@ -87,6 +90,27 @@ describe('统一审批列表', () => {
       expect(keys({ status: 'APPROVED' })).toEqual([])
     } finally {
       clearCurrentUser()
+    }
+  })
+
+  test('旧列设置保留原顺序并补入三个新字段，后续隐藏选择可保留', async () => {
+    const oldKey = 'tianshu:table-columns:approval-list'
+    const nextKey = oldKey + ':project-resource'
+    localStorage.setItem(oldKey, JSON.stringify({ version: 2, visibleKeys: ['type', 'request', 'applicant'] }))
+    try {
+      const first = shallowMount(ApprovalList)
+      await flushPromises()
+      expect(JSON.parse(localStorage.getItem(nextKey)).visibleKeys)
+        .toEqual(['type', 'projectCode', 'projectName', 'resourceCode', 'request', 'applicant'])
+      first.unmount()
+      localStorage.setItem(nextKey, JSON.stringify({ version: 2, visibleKeys: ['projectName', 'request'] }))
+      const second = shallowMount(ApprovalList)
+      await flushPromises()
+      expect(JSON.parse(localStorage.getItem(nextKey)).visibleKeys).toEqual(['projectName', 'request'])
+      second.unmount()
+    } finally {
+      localStorage.removeItem(oldKey)
+      localStorage.removeItem(nextKey)
     }
   })
 
@@ -121,7 +145,7 @@ describe('统一审批列表', () => {
     })
   })
 
-  test('项目规则关联归入规则页签并显示业务动作标题', async() => {
+  test('项目规则关联分开显示项目和规则，依 ID 补全缺少的编码', async() => {
     const wrapper = shallowMount(ApprovalList)
     await flushPromises()
     const request = {
@@ -135,9 +159,26 @@ describe('统一审批列表', () => {
     expect(wrapper.vm.resourceTypeLabel(request.resourceType)).toBe(
       '项目规则关联'
     )
-    expect(wrapper.vm.resourceTitle(request)).toBe(
-      '将规则“共享评分规则”加入项目“风控项目”'
-    )
+    getProjectOption.mockResolvedValueOnce({ data: { id: 9, projectCode: 'P_9', projectName: '新项目名' } })
+    getDefinition.mockResolvedValueOnce({ data: { id: 30, ruleCode: 'RULE_30', ruleName: '新规则名' } })
+    const row = approvalTableRow(request)
+    const result = await completeApprovalLabels([row, { ...row, id: 31 }])
+    expect(result[0]).toMatchObject({ projectCode: 'P_9', projectName: '风控项目', resourceCode: 'RULE_30', resourceName: '共享评分规则' })
+    expect(getProjectOption.mock.calls.filter(([id]) => id === 9)).toHaveLength(1)
+    expect(getDefinition.mock.calls.filter(([id]) => id === 30)).toHaveLength(1)
+  })
+
+  test('按资源类型读取冻结快照，跨项目和缺失的业务字段不会串列', () => {
+    const api = approvalTableRow({ projectId: '9223372036854775806', resourceType: 'EXTERNAL_API',
+      submittedSnapshotJson: '{"projectId":9223372036854775806,"projectCode":"P_A","datasourceCode":"DS","apiCode":"api_V1","apiName":"评分接口"}',
+      draftSnapshotJson: '{"apiCode":"旧草稿"}' })
+    expect(api).toMatchObject({ ownerId: '9223372036854775806', projectCode: 'P_A', resourceCode: 'api_V1', resourceName: '评分接口' })
+    const mismatched = approvalTableRow({ resourceType: 'FUNCTION', projectId: 42,
+      draftSnapshotJson: '{"projectId":9,"projectName":"其他项目","projectCode":"other"}' })
+    expect(mismatched.projectName).toBeNull()
+    expect(mismatched.resourceName).toBeUndefined()
+    expect(mismatched.resourceCode).toBeUndefined()
+    expect(approvalTableRow({ resourceType: 'RULE', resourceId: 1, draftSnapshotJson: 'null' }).resourceCode).toBeUndefined()
   })
 
   test('项目上下文只查询当前项目审批', async() => {

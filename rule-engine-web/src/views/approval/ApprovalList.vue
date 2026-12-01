@@ -43,7 +43,7 @@
       </el-form>
       <div class="uiue-btn-bar">
         <div class="btn-right">
-          <table-column-settings v-model="tableColumnOrders.approvalColumns" :columns="approvalColumns" storage-key="tianshu:table-columns:approval-list" />
+          <table-column-settings v-model="tableColumnOrders.approvalColumns" :columns="approvalColumns" :storage-key="columnStorageKey" />
         </div>
       </div>
     </div>
@@ -56,8 +56,17 @@
       @row-click="openDetail"
     >
       <template v-for="columnKey in (tableColumnOrders.approvalColumns || approvalColumns.map(column => column.key))" :key="columnKey">
+        <el-table-column v-if="columnKey === 'projectCode'" label="项目编码" min-width="145">
+          <template #default="{ row }">{{ row.projectCode || '—' }}</template>
+        </el-table-column>
+        <el-table-column v-if="columnKey === 'projectName'" label="项目名称" min-width="160">
+          <template #default="{ row }">{{ row.projectName || '—' }}</template>
+        </el-table-column>
+        <el-table-column v-if="columnKey === 'resourceCode'" label="资源编码" min-width="155">
+          <template #default="{ row }">{{ row.resourceCode || '—' }}</template>
+        </el-table-column>
         <el-table-column v-if="columnKey === 'request'" label="资源名称" min-width="180">
-          <template #default="{ row }">{{ resourceTitle(row) }}</template>
+          <template #default="{ row }">{{ row.resourceName || '—' }}</template>
         </el-table-column>
         <el-table-column v-if="columnKey === 'requestNo'" prop="requestNo" label="审批单号" min-width="210" />
         <el-table-column v-if="columnKey === 'type'" label="类型" width="110">
@@ -108,6 +117,7 @@
 import { pageTabState } from '@/mixins/pageTabState'
 import ApprovalActionDialog from './ApprovalActionDialog.vue'
 import { approvalActions } from './approvalActions'
+import { approvalTableRow, completeApprovalLabels } from './approvalTableRow'
 import router from '@/router'
 import {
   getGovernanceSummary,
@@ -117,6 +127,21 @@ import { routeProjectId } from '@/utils/projectContext'
 import RemoteFilterSelect from '@/components/RemoteFilterSelect.vue'
 import TableColumnSettings from '@/components/common/TableColumnSettings.vue'
 import { operationColumnWidth as getOperationColumnWidth } from '@/utils/operationColumnWidth'
+
+const oldColumnKey = 'tianshu:table-columns:approval-list'
+const columnStorageKey = oldColumnKey + ':project-resource'
+
+function migrateColumnSelection() {
+  try {
+    if (localStorage.getItem(columnStorageKey) !== null) return
+    const old = JSON.parse(localStorage.getItem(oldColumnKey))
+    const keys = Array.isArray(old) && old.length ? old : old?.visibleKeys
+    if (!Array.isArray(keys)) return
+    const visibleKeys = [...keys]
+    visibleKeys.splice(Math.max(0, keys.indexOf('request')), 0, 'projectCode', 'projectName', 'resourceCode')
+    localStorage.setItem(columnStorageKey, JSON.stringify({ version: 2, visibleKeys }))
+  } catch { /* 浏览器禁用存储时使用默认列。 */ }
+}
 
 const STATUS_OPTIONS = [
   { value: 'EDITING', label: '草稿' },
@@ -170,8 +195,12 @@ export default {
   props: { initialScope: { type: String, default: 'PENDING' } },
   data() {
     return {
+      columnStorageKey,
       tableColumnOrders: { approvalColumns: null },
       approvalColumns: [
+        { key: 'projectCode', label: '项目编码' },
+        { key: 'projectName', label: '项目名称' },
+        { key: 'resourceCode', label: '资源编码' },
         { key: 'request', label: '资源名称' },
         { key: 'requestNo', label: '审批单号' },
         { key: 'type', label: '类型' },
@@ -243,6 +272,7 @@ export default {
     },
   },
   created() {
+    migrateColumnSelection()
     this.contextProjectId = routeProjectId(
       this.$route || router.currentRoute.value,
       this.$store && this.$store.state.currentProject
@@ -313,8 +343,11 @@ export default {
         })
         const page = response.data || {}
         if (sequence !== this.requestSequence) return
-        this.records = page.records || []
+        const rows = (page.records || []).map(approvalTableRow)
+        this.records = rows
         this.total = Number(page.total || 0)
+        const labeled = await completeApprovalLabels(rows)
+        if (sequence === this.requestSequence) this.records = labeled
       } finally {
         if (sequence === this.requestSequence) this.loading = false
       }
@@ -352,43 +385,6 @@ export default {
         path: `/approval/${row.id}`,
         query: { projectId: this.contextProjectId },
       })
-    },
-    snapshot(row) {
-      const text = row.submittedSnapshotJson || row.draftSnapshotJson
-      if (!text) return {}
-      try {
-        return JSON.parse(text)
-      } catch (error) {
-        return {}
-      }
-    },
-    resourceTitle(row) {
-      const value = this.snapshot(row)
-      if (row.resourceType === 'SYSTEM_SETTING' && value.settingName) return `系统配置 · ${value.settingName}`
-      if (
-        row.resourceType === 'RULE_PROJECT_BINDING' &&
-        value.definitionId &&
-        value.projectId
-      ) {
-        const action = row.action === 'DELETE' ? '移出' : '加入'
-        const rule = value.ruleName
-          ? `“${value.ruleName}”`
-          : `#${value.definitionId}`
-        const project = value.projectName
-          ? `“${value.projectName}”`
-          : `#${value.projectId}`
-        return `将规则${rule}${action}项目${project}`
-      }
-      if (row.resourceType === 'LIST_RECORD_BATCH' && value.batchId) {
-        const count = (value.addCount || 0) +
-          (value.updateCount || 0) + (value.deleteCount || 0)
-        return `${value.listName || '名单'} · ${count} 条内容变更`
-      }
-      return value.ruleName || value.modelName || value.funcName ||
-        value.apiName || value.datasourceName || value.varLabel ||
-        value.objectLabel || value.experimentName || value.listName ||
-        value.validationName || value.billingName || value.projectName ||
-        `${this.resourceTypeLabel(row.resourceType)} #${row.resourceId}`
     },
     resourceTypeLabel(type) {
       return {

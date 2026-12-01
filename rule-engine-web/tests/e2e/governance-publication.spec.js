@@ -213,7 +213,7 @@ test('审批列表拆列展示，通过行内操作处理草稿并返回来源�
     await page.getByRole('button', { name: '新建项目', exact: true }).click()
     const form = page.getByRole('dialog', { name: '新建项目' })
     await form.getByRole('textbox', { name: /项目编码$/ }).fill(name)
-    await form.getByRole('textbox', { name: /项目名称$/ }).fill(name)
+    await form.getByRole('textbox', { name: /项目名称$/ }).fill('验收项目 ' + name)
     await form.getByRole('button', { name: '确定' }).click()
     await expect(form).toBeHidden()
   }
@@ -224,7 +224,11 @@ test('审批列表拆列展示，通过行内操作处理草稿并返回来源�
     const draft = drafts[i]
     const row = page.getByRole('row').filter({ hasText: draft.requestNo })
     await expect(row.getByRole('cell', { name: draft.requestNo, exact: true })).toBeVisible()
-    await expect(row.getByRole('cell', { name: JSON.parse(draft.draftSnapshotJson).projectName, exact: true })).toBeVisible()
+    const project = JSON.parse(draft.draftSnapshotJson)
+    await expect(row.getByRole('cell').nth(0)).toHaveText(project.projectCode)
+    await expect(row.getByRole('cell').nth(1)).toHaveText(project.projectName)
+    await expect(row.getByRole('cell').nth(2)).toHaveText(project.projectCode)
+    await expect(row.getByRole('cell').nth(3)).toHaveText(project.projectName)
     if (label !== '取消') {
       await row.getByRole('button', { name: '提交', exact: true }).click()
       await page.getByRole('dialog', { name: '提交审批' }).getByRole('button', { name: '确认' }).click()

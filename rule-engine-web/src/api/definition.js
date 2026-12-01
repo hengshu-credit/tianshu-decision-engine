@@ -38,8 +38,8 @@ export function listProjectDefinitions(projectId, params) {
   return request({ ...metadataResponse, url: `/rule/definition/project-list/${projectId}`, method: 'get', params })
 }
 
-export function getDefinition(id) {
-  return request({ ...metadataResponse, url: `/rule/definition/${id}`, method: 'get' })
+export function getDefinition(id, { inlineError = false } = {}) {
+  return request({ ...metadataResponse, inlineError, url: `/rule/definition/${id}`, method: 'get' })
 }
 
 export function getRuleReferenceCatalog(id, source) {

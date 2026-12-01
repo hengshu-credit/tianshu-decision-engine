@@ -293,6 +293,7 @@ function workflowFixtures() {
     records: [{
       id: 91,
       requestNo: 'GOV-E2E-91',
+      projectId: 1,
       resourceType: 'LIST_RECORD_BATCH',
       resourceId: 0,
       action: 'CREATE',
@@ -301,6 +302,7 @@ function workflowFixtures() {
       submitTime: '2026-08-03T08:30:00',
       submittedSnapshotJson: JSON.stringify({
         batchId: 101,
+        listCode: 'Mobile_BLACK',
         listName: '手机号黑名单',
         addCount: 2,
         updateCount: 1,
@@ -360,8 +362,13 @@ test('审批任务中心默认跨模块展示待处理事项并覆盖全部资�
   await expect(page.getByRole('heading', { name: '审批任务中心' })).toHaveCount(0)
   await expect(page.getByRole('tab', { name: '待处理', exact: true }))
     .toHaveAttribute('aria-selected', 'true')
-  await expect(page.getByText('手机号黑名单 · 4 条内容变更', { exact: true }))
-    .toBeVisible()
+  const headers = page.locator('.approval-table thead th .cell')
+  expect((await headers.allTextContents()).slice(0, 4)).toEqual(['项目编码', '项目名称', '资源编码', '资源名称'])
+  const row = page.getByRole('row').filter({ hasText: 'GOV-E2E-91' })
+  await expect(row.getByRole('cell').nth(0)).toHaveText('e2e_project')
+  await expect(row.getByRole('cell').nth(1)).toHaveText('E2E 项目')
+  await expect(row.getByRole('cell').nth(2)).toHaveText('Mobile_BLACK')
+  await expect(row.getByRole('cell').nth(3)).toHaveText('手机号黑名单')
   await page.locator('.filter-bar .el-select').first().click()
   await expect(page.getByText('名单内容批次', { exact: true }).last()).toBeVisible()
   await expect(page.getByText('计费配置', { exact: true }).last()).toBeVisible()
