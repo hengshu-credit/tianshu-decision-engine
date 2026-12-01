@@ -167,10 +167,10 @@ test('逐一点击全部菜单与子页签，往返切换后仍可交互并记�
       expect(requests).not.toContain('/api/rule/project/options')
     }
     // 从真实可见标签取得目标，不直接调用组件方法或绕过点击。
-    const tabs = await page.locator('.layout-main [role="tab"]:visible:not([aria-disabled="true"])').allTextContents()
+    const tabs = await page.locator('.layout-main [role="tab"]:visible:not([aria-disabled="true"])').evaluateAll(items => items.map(item => ({ name: item.textContent.trim(), panel: item.getAttribute('aria-controls') })))
     // 默认页签最后再点击，测量真实切换，并验证返回默认页签的交互。
-    for (const name of [...tabs.slice(1), ...tabs.slice(0, 1)]) {
-      const tab = page.locator('.layout-main').getByRole('tab', { name: name.trim(), exact: true })
+    for (const { name, panel } of [...tabs.slice(1), ...tabs.slice(0, 1)]) {
+      const tab = page.locator(`.layout-main [role="tab"][aria-controls="${panel}"]:visible`)
       navigationAudit.step(menu.index, `切换${name.trim()}`)
       await tab.click()
       await expect(tab).toHaveAttribute('aria-selected', 'true')

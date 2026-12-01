@@ -241,16 +241,22 @@ export default {
   align-items: center;
 }
 .workspace-tabs__scroll {
+  --tianshu-scrollbar-track: var(--tianshu-bg-surface);
   display: flex;
   min-width: 0;
   height: 100%;
-  padding: 6px 12px;
+  padding: 6px 12px 0;
   overflow-x: auto;
   overflow-y: hidden;
   flex: 1;
-  align-items: center;
+  align-items: flex-start;
   box-sizing: border-box;
   gap: 0;
+  background-color: var(--tianshu-scrollbar-track);
+
+  &::-webkit-scrollbar {
+    background-color: var(--tianshu-scrollbar-track);
+  }
 }
 .workspace-tab {
   position: relative;
@@ -268,17 +274,6 @@ export default {
   border-radius: 0;
   transition: color 160ms ease, background-color 160ms ease;
 
-  &::after {
-    position: absolute;
-    right: 0;
-    bottom: 0;
-    left: 0;
-    height: 2px;
-    content: '';
-    background: var(--tianshu-border);
-    pointer-events: none;
-  }
-
   &:hover,
   &:has(:focus-visible) {
     color: var(--tianshu-primary-text);
@@ -291,7 +286,12 @@ export default {
     font-weight: 600;
 
     &::after {
+      position: absolute;
+      inset: 0 0 auto;
+      height: 3px;
+      content: '';
       background: var(--tianshu-brand-background);
+      pointer-events: none;
     }
   }
 }
@@ -354,27 +354,33 @@ export default {
   padding: 0;
   align-items: center;
   justify-content: center;
-  color: inherit;
-  background-color: inherit;
-  border: 0;
-  border-radius: 4px;
+  color: var(--tianshu-primary-text);
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 50%;
+  box-sizing: border-box;
   cursor: pointer;
   opacity: 0;
   pointer-events: none;
-  transition: color 160ms ease, background-color 160ms ease,
-    opacity 160ms ease;
-  &:hover,
+  transition: border-color 160ms ease, opacity 160ms ease;
+  &:hover {
+    border-color: color-mix(in srgb, currentColor 45%, transparent);
+  }
   &:focus-visible {
-    color: var(--tianshu-brand-foreground);
-    background: var(--tianshu-brand-background);
-    outline: none;
-    opacity: 1;
+    outline: 2px solid currentColor;
+    outline-offset: -2px;
   }
 }
-.workspace-tab:hover .workspace-tab__close,
-.workspace-tab:has(:focus-visible) .workspace-tab__close {
-  opacity: 1;
-  pointer-events: auto;
+.workspace-tab:hover,
+.workspace-tab:has(:focus-visible) {
+  .workspace-tab__title {
+    // 给透明关闭按钮后的文字留出空白，同时保持页签宽度稳定。
+    mask-image: linear-gradient(to left, transparent 16px, #000 24px);
+  }
+  .workspace-tab__close {
+    opacity: 1;
+    pointer-events: auto;
+  }
 }
 .workspace-tabs__context-menu {
   position: fixed;

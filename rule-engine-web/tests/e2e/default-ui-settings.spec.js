@@ -81,16 +81,20 @@ for (const colorScheme of ['LIGHT', 'DARK']) {
   })
 }
 
-test('工作区页签选中和悬停使用不同的主题底色，预览和取消同步更新', async ({ page }, testInfo) => {
+const tabLayoutTest = test.extend({ launchOptions: { ignoreDefaultArgs: ['--hide-scrollbars'] } })
+
+tabLayoutTest('工作区页签选中和悬停使用不同的主题底色，预览和取消同步更新', async ({ page }, testInfo) => {
   const origin = process.env.E2E_DEV_BASE_URL || 'http://tianshu.local'
   const { assertClean } = await installDistRoutes(page, {
     origin, liveStatic: Boolean(process.env.E2E_DEV_BASE_URL),
   })
   await page.goto(`${origin}/#/project`)
+  await page.locator('[data-menu-path="/model"]').click()
   await page.locator('[data-menu-path="/rule"]').click()
   const activeTab = page.locator('.workspace-tab.is-active')
   await expect(activeTab).toHaveAttribute('data-tab', '/rule')
   const projectTab = page.locator('.workspace-tab[data-tab="/project"]')
+  const scroll = page.locator('.workspace-tabs__scroll')
   await expect(activeTab.locator('.workspace-tab__main .app-icon')).toHaveCount(0)
   const themeBackground = token => page.evaluate(name => {
     const sample = document.createElement('span')
@@ -102,13 +106,17 @@ test('工作区页签选中和悬停使用不同的主题底色，预览和取�
   }, token)
   const appearance = () => activeTab.evaluate(el => {
     const indicator = getComputedStyle(el, '::after')
+    const scroll = el.closest('.workspace-tabs__scroll')
     return {
       background: getComputedStyle(document.querySelector('.layout-topbar')).backgroundColor,
+      track: getComputedStyle(scroll, '::-webkit-scrollbar-track').backgroundColor,
+      gutter: getComputedStyle(scroll, '::-webkit-scrollbar').backgroundColor,
       tabBackground: getComputedStyle(el).backgroundColor,
       closeBackground: getComputedStyle(el.querySelector('.workspace-tab__close')).backgroundColor,
       lineColor: indicator.backgroundColor,
       lineImage: indicator.backgroundImage,
       lineHeight: indicator.height,
+      lineTop: indicator.top,
       text: getComputedStyle(el).color,
     }
   })
@@ -119,10 +127,34 @@ test('工作区页签选中和悬停使用不同的主题底色，预览和取�
   await expect(projectTab.locator('.workspace-tab__close')).toHaveCSS('opacity', '1')
   await expect(projectTab).toHaveCSS('background-color', await themeBackground('--tianshu-primary-soft-hover-bg'))
   const original = await appearance()
+  expect(original.track).toBe(original.background)
+  expect(original.gutter).toBe(original.background)
   const hoverBackground = await projectTab.evaluate(el => getComputedStyle(el).backgroundColor)
   expect(hoverBackground).not.toBe(transparent)
   expect(hoverBackground).not.toBe(original.tabBackground)
+  const close = projectTab.locator('.workspace-tab__close')
+  await close.hover()
+  await expect(close).toHaveCSS('background-color', transparent)
+  await expect(close).toHaveCSS('background-image', 'none')
+  await expect(close).toHaveCSS('border-radius', '50%')
+  await expect(close.locator('svg')).toHaveCSS('color', await themeBackground('--tianshu-primary-text'))
   await page.locator('.workspace-tabs').screenshot({ path: testInfo.outputPath('workspace-tabs-hover.png') })
+  const tabTop = () => activeTab.evaluate(el =>
+    el.getBoundingClientRect().top - el.closest('.layout-topbar').getBoundingClientRect().top)
+  const originalTop = await tabTop()
+  await page.setViewportSize({ width: 375, height: 820 })
+  await expect.poll(() => scroll.evaluate(el => el.scrollWidth - el.clientWidth)).toBeGreaterThan(0)
+  await expect.poll(() => scroll.evaluate(el => el.offsetHeight - el.clientHeight)).toBe(4)
+  await scroll.hover()
+  await page.mouse.wheel(500, 0)
+  await expect.poll(() => scroll.evaluate(el => el.scrollLeft)).toBeGreaterThan(0)
+  expect(await tabTop()).toBe(originalTop)
+  await page.mouse.move(20, 200)
+  await page.locator('.layout-topbar').screenshot({ path: testInfo.outputPath('workspace-tabs-scroll.png') })
+  await scroll.hover()
+  await page.mouse.wheel(-500, 0)
+  await expect.poll(() => scroll.evaluate(el => el.scrollLeft)).toBe(0)
+  await page.setViewportSize({ width: 1280, height: 900 })
   await projectTab.locator('.workspace-tab__main').click()
   await expect(activeTab).toHaveAttribute('data-tab', '/project')
   await expect(activeTab).toHaveCSS('background-color', original.tabBackground)
@@ -136,8 +168,9 @@ test('工作区页签选中和悬停使用不同的主题底色，预览和取�
   await expect.poll(async () => (await appearance()).lineColor).toBe('rgb(38, 57, 233)')
   await expect(activeTab).toHaveCSS('background-color', await themeBackground('--tianshu-primary-soft-active-bg'))
   const light = await appearance()
-  expect(light.lineHeight).toBe('2px')
-  await expect(activeTab.locator('.workspace-tab__close')).toHaveCSS('background-color', light.tabBackground)
+  expect(light.lineTop).toBe('0px')
+  expect(light.lineHeight).toBe('3px')
+  await expect(activeTab.locator('.workspace-tab__close')).toHaveCSS('background-color', transparent)
   await drawer.locator('[data-theme-scheme="DARK"]').click()
   await expect.poll(async () => (await appearance()).background).not.toBe(light.background)
   await expect.poll(async () => (await appearance()).text).not.toBe(light.text)
@@ -146,12 +179,17 @@ test('工作区页签选中和悬停使用不同的主题底色，预览和取�
     el.getAnimations().filter(animation => animation.playState === 'running').length
   )).toBe(0)
   const dark = await appearance()
+  expect(dark.track).toBe(dark.background)
+  expect(dark.gutter).toBe(dark.background)
   await drawer.locator('[data-accent="PEACH_PINK_GRADIENT"]').click()
   await expect.poll(async () => (await appearance()).lineImage).toContain('linear-gradient')
   await expect.poll(async () => (await appearance()).background).toBe(dark.background)
   await expect.poll(async () => (await appearance()).tabBackground).not.toBe(dark.tabBackground)
   await drawer.locator('[data-action="cancel"]').click()
   await expect.poll(appearance).toEqual(original)
+  await projectTab.locator('.workspace-tab__main').hover()
+  await close.click()
+  await expect(projectTab).toHaveCount(0)
   assertClean()
 })
 
