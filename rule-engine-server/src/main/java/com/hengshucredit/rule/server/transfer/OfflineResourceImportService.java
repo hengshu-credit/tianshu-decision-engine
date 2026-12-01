@@ -340,6 +340,11 @@ public class OfflineResourceImportService {
             if (sourceKey.type() == TransferResourceType.MODEL) {
                 TransferModelFields.prepare(configuration, existingId == null ? null : existing.configuration());
             }
+            if (sourceKey.type() == TransferResourceType.EXTERNAL_API) {
+                // API ownership is stored on the datasource. Keep routing metadata out of the approved API payload.
+                configuration.remove("scope");
+                configuration.remove("projectId");
+            }
             ResourceSnapshot snapshot = ResourceSnapshot.ofJson(CanonicalJson.write(configuration));
             if ((preserveSourceScope || verifyAfterImport) && sourceKey.type() == TransferResourceType.EXPERIMENT && (existingId == null || updatingProject)
                     && resource.references().stream().anyMatch(ref -> ref.targetKey().startsWith("RULE:") && newRuleDrafts.contains(idMap.get(ref.targetKey())))) {

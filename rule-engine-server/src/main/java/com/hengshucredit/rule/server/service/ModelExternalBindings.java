@@ -178,8 +178,8 @@ public class ModelExternalBindings {
         var publicPayload = JSON.parseObject(version.getSnapshotJson());
         require(Long.valueOf(id).equals(publicPayload.getLong("id")), "审批快照内的资源 ID 不匹配");
         verifySecrets(version.getSecretPayloadCiphertext(), version.getSecretDigest(), publicPayload);
-        JSONObject payload = (JSONObject) JSON.toJSON(secrets.restore(new ResourceSnapshot(version.getSnapshotJson(),
-                version.getEffectiveStatus(), version.getSecretPayloadCiphertext(), version.getSecretDigest())));
+        var effective = secrets.restore(new ResourceSnapshot(version.getSnapshotJson(),
+                version.getEffectiveStatus(), version.getSecretPayloadCiphertext(), version.getSecretDigest()));
         boolean identical = Objects.equals(approval.getSnapshotDigest(), version.getSnapshotDigest())
                 && Objects.equals(approval.getSecretDigest(), version.getSecretDigest());
         if (!identical) {
@@ -189,27 +189,42 @@ public class ModelExternalBindings {
             verifySecrets(approval.getSecretPayloadCiphertext(), approval.getSecretDigest(), JSON.parseObject(approval.getSubmittedSnapshotJson()));
             var submitted = secrets.restore(new ResourceSnapshot(approval.getSubmittedSnapshotJson(),
                     version.getEffectiveStatus(), approval.getSecretPayloadCiphertext(), approval.getSecretDigest()));
-            require(comparableApi(submitted).equals(comparableApi(payload)), "外数接口审批配置与生效版本的业务内容不一致");
+            var left = comparableApi(submitted, project);
+            var right = comparableApi(effective, project);
+            if (!left.equals(right)) {
+                // Only schema field names are safe in errors. Values can contain credentials or request data.
+                var fields = java.util.Arrays.stream(RuleExternalApiConfig.class.getDeclaredFields())
+                        .map(java.lang.reflect.Field::getName)
+                        .filter(key -> !Objects.equals(left.get(key), right.get(key))).sorted().toList();
+                throw new IllegalArgumentException("外数接口审批配置与生效版本的业务内容不一致（字段："
+                        + (fields.isEmpty() ? "未识别的配置项" : String.join("、", fields)) + "）");
+            }
         }
         // Domain-separated keyed seal protects the private evidence. Neither a plaintext secret
         // nor its (possibly dictionary-checkable) governance digest goes into the descriptor.
         String evidence = CanonicalJson.write(List.of(resource.getId(), versionId, approval.getRequestNo(),
                 approval.getId(), approval.getSnapshotDigest(), version.getSnapshotDigest(), Objects.toString(version.getSecretDigest(), "")));
-        return new Approved(payload, versionId, evidence);
+        return new Approved((JSONObject) JSON.toJSON(effective), versionId, evidence);
     }
 
-    private static Map<String, Object> comparableApi(Map<String, Object> input) {
+    private static Map<String, Object> comparableApi(Map<String, Object> input, long project) {
         Map<String, Object> normalized = new TreeMap<>(input);
+        // Older imports copied the destination scope into the submitted snapshot only.
+        if (normalized.containsKey("projectId")) require(Long.toString(project).equals(String.valueOf(normalized.remove("projectId"))),
+                "外数接口审批快照的项目与数据源归属不一致");
+        if (normalized.containsKey("scope")) require((project == 0 ? "GLOBAL" : "PROJECT").equals(normalized.remove("scope")),
+                "外数接口审批快照的作用域与数据源归属不一致");
         // 实体投影可能省略顶层值为 null 的属性；嵌套业务 JSON 仍区分 null 与缺失。
         normalized.values().removeIf(Objects::isNull);
-        for (String key : List.of("unitPrice", "retryBackoffMultiplier")) {
+        for (String key : List.of("unitPrice", "retryBackoffMultiplier", "qpsLimit")) {
             if (normalized.get(key) instanceof Number number) {
                 normalized.put(key, new java.math.BigDecimal(number.toString()).stripTrailingZeros());
             }
         }
         for (String key : List.of("executionConfig", "authApiConfig", "headerConfig", "asyncCallbackConfig",
                 "billingCondition", "payloadCaptureConfig", "successCondition", "retryCondition", "exceptionCondition",
-                "tokenFailureCondition", "cacheKeyConfig", "requestMapping", "responseMapping", "queryConfig")) {
+                "tokenFailureCondition", "cacheKeyConfig", "requestMapping", "responseMapping", "queryConfig",
+                "asyncPollConfig", "testSampleParams", "fallbackValue")) {
             if (normalized.get(key) instanceof String text) {
                 if (text.isBlank()) normalized.remove(key);
                 else if (text.stripLeading().startsWith("{") || text.stripLeading().startsWith("[")) normalized.put(key, JSON.parse(text));

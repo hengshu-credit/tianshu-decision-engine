@@ -181,6 +181,10 @@ public class ModelExternalBindingsTest {
         applied.put("billingCondition", "{\"mode\":\"HIT\"}");
         submitted.put("unitPrice", 0.35);
         applied.put("unitPrice", new java.math.BigDecimal("0.350000"));
+        submitted.put("qpsLimit", 2);
+        applied.put("qpsLimit", new java.math.BigDecimal("2.0000"));
+        submitted.put("asyncPollConfig", "{\"enabled\":false,\"max\":4}");
+        applied.put("asyncPollConfig", "{ \"max\": 4, \"enabled\": false }");
         approval.setSubmittedSnapshotJson(CanonicalJson.write(submitted));
         approval.setSnapshotDigest(Sha256Digests.text(approval.getSubmittedSnapshotJson()));
         version.setSnapshotJson(CanonicalJson.write(applied));
@@ -190,6 +194,29 @@ public class ModelExternalBindingsTest {
         version.setSnapshotJson(CanonicalJson.write(applied));
         version.setSnapshotDigest(Sha256Digests.text(version.getSnapshotJson()));
         assertThrows(IllegalArgumentException.class, () -> bindings.capture(1L, PROJECT));
+    }
+
+    @Test public void importedApiOwnershipMustMatchItsDatasourceBeforeFreezingOlderApprovals() {
+        var version = storedVersions.get(apiOwner.getEffectiveVersionId());
+        var approval = storedApprovals.get(version.getApprovalRequestId());
+        approval.setAction("UPDATE");
+        var submitted = JSON.parseObject(approval.getSubmittedSnapshotJson());
+        submitted.put("scope", "PROJECT");
+        submitted.put("projectId", PROJECT);
+        approval.setSubmittedSnapshotJson(CanonicalJson.write(submitted));
+        approval.setSnapshotDigest(Sha256Digests.text(approval.getSubmittedSnapshotJson()));
+        var descriptor = bindings.capture(1L, PROJECT);
+        try (var frozen = bindings.open(Map.of(1L, descriptor), PROJECT)) {
+            assertEquals("/query-at-publication", frozen.api(1L).getEndpointUrl());
+        }
+        for (var changed : List.of(Map.entry("projectId", (Object)(PROJECT + 1)),
+                Map.entry("scope", (Object)"GLOBAL"), Map.entry("datasourceId", (Object)3L))) {
+            var invalid = new JSONObject(new java.util.LinkedHashMap<>(submitted));
+            invalid.put(changed.getKey(), changed.getValue());
+            approval.setSubmittedSnapshotJson(CanonicalJson.write(invalid));
+            approval.setSnapshotDigest(Sha256Digests.text(approval.getSubmittedSnapshotJson()));
+            assertThrows(IllegalArgumentException.class, () -> bindings.capture(1L, PROJECT));
+        }
     }
 
     @Test public void keyRotationKeepsOldLocalApprovalsVerifiable() {
