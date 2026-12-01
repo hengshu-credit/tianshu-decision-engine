@@ -265,7 +265,7 @@ def upgrade(project):
     compact_credit_flows(rows)
 
 
-def build(source, out, fresh=False):
+def build(source, out, fresh=False, supplier_cutover=False):
     if digest(Path(source).read_bytes()) != BASE_SHA:
         raise ValueError("请指定生产五参版原始 HENGSHUCREDIT.zip；源包 SHA-256 不符")
     project = Project(source)
@@ -273,7 +273,13 @@ def build(source, out, fresh=False):
     current = json.loads(Path(__file__).with_name("fresh_pdo.json").read_bytes())
     func = project.resources["FUNCTION:86"]["configuration"]
     func.update(description=current["description"], paramsJson=dump(current["parameters"]))
-    output = project.resources["MODEL:1"]["configuration"]["outputFields"][0]
+    model = project.resources["MODEL:1"]["configuration"]
+    if supplier_cutover:
+        # Produce a new governed model revision after the site's connections have switched.
+        # Rules pinned to the imported MAIN_A must freeze this installation's upstream APIs.
+        model["description"] += " 本版本的外数输入通过 hengshu-supplier 获取。"
+        project.resources["SFTP:1"]["configuration"]["description"] = "通过 hengshu-supplier 的只读报告账号读取 /reports 征信结果。"
+    output = model["outputFields"][0]
     output["transformOperand"] = dump(current["transformOperand"])
     out = Path(out)
     out.mkdir(parents=True, exist_ok=True)
@@ -303,5 +309,6 @@ if __name__ == "__main__":
     parser.add_argument("source", type=Path)
     parser.add_argument("output", type=Path)
     parser.add_argument("--fresh", action="store_true", help="兼容旧命令；所有项目包统一使用七参 PDO")
+    parser.add_argument("--supplier-cutover", action="store_true", help="为现有项目切换供应商后生成主 A 卡新修订")
     args = parser.parse_args()
-    print(build(args.source, args.output, args.fresh))
+    print(build(args.source, args.output, args.fresh, args.supplier_cutover))

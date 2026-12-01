@@ -48,7 +48,7 @@ def verify_flow(cfg):
                 require(not overlaps, f"连线穿过节点 {node['properties']['nodeName']}")
 
 
-def verify(source_path, original_set, prod_path, fresh_path):
+def verify(source_path, original_set, prod_path, fresh_path, supplier_cutover=False):
     require(digest(source_path.read_bytes()) == BASE_SHA, "原始五参包不匹配")
     base = Project(source_path)
     prod, fresh = Project(prod_path / "HENGSHUCREDIT.zip"), Project(fresh_path / "HENGSHUCREDIT.zip")
@@ -59,7 +59,10 @@ def verify(source_path, original_set, prod_path, fresh_path):
     require(prod.resources == fresh.resources, "生产包与新库包未使用同一份七参配置")
     model = deepcopy(prod.resources["MODEL:1"])
     model["configuration"]["outputFields"][0]["transformOperand"] = base.resources["MODEL:1"]["configuration"]["outputFields"][0]["transformOperand"]
-    require(model == base.resources["MODEL:1"], "转换函数以外的主模型配置发生变化")
+    expected = deepcopy(base.resources["MODEL:1"])
+    if supplier_cutover:
+        expected["configuration"]["description"] += " 本版本的外数输入通过 hengshu-supplier 获取。"
+    require(model == expected, "主模型配置发生预期之外的变化")
     five = json.loads(base.resources["MODEL:1"]["configuration"]["outputFields"][0]["transformOperand"])
     seven = json.loads(fresh.resources["MODEL:1"]["configuration"]["outputFields"][0]["transformOperand"])
     require([v["value"] for v in five["args"][1:]] == ["600", "9", "50", "ASC"]
@@ -130,7 +133,7 @@ def verify(source_path, original_set, prod_path, fresh_path):
             require(member["sha256"] == digest(z.read("projects/1.zip")), "内层 ZIP 摘要不正确")
             require(z.read("projects/1.zip") == (new_dir/"HENGSHUCREDIT.zip").read_bytes(), "内外包不一致")
         with tempfile.TemporaryDirectory() as tmp:
-            require(build(source_path, tmp, fresh_mode).read_bytes() == outer.read_bytes(), "重复构建结果不一致")
+            require(build(source_path, tmp, fresh_mode, supplier_cutover).read_bytes() == outer.read_bytes(), "重复构建结果不一致")
     mapping = {k: v["configuration"]["id"] for k, v in base.resources.items()}
     def reject_binding(live, ids, reason):
         try:
@@ -225,5 +228,6 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     for name in ("source", "original_set", "production_dir", "fresh_dir"):
         parser.add_argument(name, type=Path)
+    parser.add_argument("--supplier-cutover", action="store_true", help="校验供应商切换版本")
     a = parser.parse_args()
-    verify(a.source, a.original_set, a.production_dir, a.fresh_dir)
+    verify(a.source, a.original_set, a.production_dir, a.fresh_dir, a.supplier_cutover)
