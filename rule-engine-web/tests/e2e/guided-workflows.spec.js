@@ -352,9 +352,12 @@ function workflowFixtures() {
 test('审批任务中心默认跨模块展示待处理事项并覆盖全部资源筛选', async ({
   page
 }) => {
-  const { assertClean } = await installDistRoutes(page, {
-    apiData: workflowFixtures()
-  })
+  const data = workflowFixtures()
+  const approvals = data.get('/api/rule/governance/requests')
+  approvals.records.push({ id: 92, requestNo: 'GOV-E2E-92', projectId: 0, status: 'PENDING', action: 'UPDATE',
+    resourceType: 'RULE', submittedSnapshotJson: '{"ruleCode":"shared_rule","ruleName":"共享规则","scope":"GLOBAL"}' })
+  approvals.total = approvals.records.length
+  const { assertClean } = await installDistRoutes(page, { apiData: data })
 
   await page.goto('http://tianshu.local/index.html#/approval')
 
@@ -363,12 +366,15 @@ test('审批任务中心默认跨模块展示待处理事项并覆盖全部资�
   await expect(page.getByRole('tab', { name: '待处理', exact: true }))
     .toHaveAttribute('aria-selected', 'true')
   const headers = page.locator('.approval-table thead th .cell')
-  expect((await headers.allTextContents()).slice(0, 4)).toEqual(['项目编码', '项目名称', '资源编码', '资源名称'])
+  expect((await headers.allTextContents()).slice(0, 5)).toEqual(['项目范围', '项目编码', '项目名称', '资源编码', '资源名称'])
   const row = page.getByRole('row').filter({ hasText: 'GOV-E2E-91' })
-  await expect(row.getByRole('cell').nth(0)).toHaveText('e2e_project')
-  await expect(row.getByRole('cell').nth(1)).toHaveText('E2E 项目')
-  await expect(row.getByRole('cell').nth(2)).toHaveText('Mobile_BLACK')
-  await expect(row.getByRole('cell').nth(3)).toHaveText('手机号黑名单')
+  await expect(row.getByRole('cell').nth(0)).toHaveText('项目级')
+  await expect(row.getByRole('cell').nth(1)).toHaveText('e2e_project')
+  await expect(row.getByRole('cell').nth(2)).toHaveText('E2E 项目')
+  await expect(row.getByRole('cell').nth(3)).toHaveText('Mobile_BLACK')
+  await expect(row.getByRole('cell').nth(4)).toHaveText('手机号黑名单')
+  const globalRow = page.getByRole('row').filter({ hasText: 'GOV-E2E-92' })
+  await expect(globalRow.getByRole('cell').nth(0)).toHaveText('全局')
   await page.locator('.filter-bar .el-select').first().click()
   await expect(page.getByText('名单内容批次', { exact: true }).last()).toBeVisible()
   await expect(page.getByText('计费配置', { exact: true }).last()).toBeVisible()

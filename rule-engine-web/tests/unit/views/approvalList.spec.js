@@ -93,15 +93,15 @@ describe('统一审批列表', () => {
     }
   })
 
-  test('旧列设置保留原顺序并补入三个新字段，后续隐藏选择可保留', async () => {
+  test('最早的列设置迁移后补入项目范围及项目和资源字段，后续隐藏选择可保留', async () => {
     const oldKey = 'tianshu:table-columns:approval-list'
-    const nextKey = oldKey + ':project-resource'
+    const nextKey = oldKey + ':project-resource:scope'
     localStorage.setItem(oldKey, JSON.stringify({ version: 2, visibleKeys: ['type', 'request', 'applicant'] }))
     try {
       const first = shallowMount(ApprovalList)
       await flushPromises()
       expect(JSON.parse(localStorage.getItem(nextKey)).visibleKeys)
-        .toEqual(['type', 'projectCode', 'projectName', 'resourceCode', 'request', 'applicant'])
+        .toEqual(['type', 'projectScope', 'projectCode', 'projectName', 'resourceCode', 'request', 'applicant'])
       first.unmount()
       localStorage.setItem(nextKey, JSON.stringify({ version: 2, visibleKeys: ['projectName', 'request'] }))
       const second = shallowMount(ApprovalList)
@@ -112,6 +112,36 @@ describe('统一审批列表', () => {
       localStorage.removeItem(oldKey)
       localStorage.removeItem(nextKey)
     }
+  })
+
+  test('上版自定义列只补入项目范围，保留隐藏字段和原顺序', async () => {
+    const previous = 'tianshu:table-columns:approval-list:project-resource'
+    const current = previous + ':scope'
+    localStorage.setItem(previous, JSON.stringify({ version: 2, visibleKeys: ['request', 'projectCode', 'type'] }))
+    const wrapper = shallowMount(ApprovalList)
+    try {
+      await flushPromises()
+      expect(JSON.parse(localStorage.getItem(current)).visibleKeys).toEqual(['request', 'projectScope', 'projectCode', 'type'])
+    } finally {
+      wrapper.unmount()
+      localStorage.removeItem(previous)
+      localStorage.removeItem(current)
+    }
+  })
+
+  test.each([
+    ['已有项目归属', { projectId: 17, submittedSnapshotJson: '{"scope":"GLOBAL"}' }, 'PROJECT'],
+    ['全局审批单', { projectId: '0', draftSnapshotJson: '{"scope":"PROJECT","projectId":17}' }, 'GLOBAL'],
+    ['冻结快照优先', { submittedSnapshotJson: '{"scope":"GLOBAL"}', draftSnapshotJson: '{"scope":"PROJECT"}' }, 'GLOBAL'],
+    ['旧草稿项目归属', { draftSnapshotJson: '{"projectId":"17"}' }, 'PROJECT'],
+    ['旧草稿全局归属', { draftSnapshotJson: '{"projectId":0}' }, 'GLOBAL'],
+    ['显式项目范围', { draftSnapshotJson: '{"scope":"PROJECT"}' }, 'PROJECT'],
+    ['待新建项目', { resourceType: 'PROJECT', resourceId: 0 }, 'PROJECT'],
+    ['系统配置', { resourceType: 'SYSTEM_SETTING' }, 'GLOBAL'],
+    ['规则项目关联', { resourceType: 'RULE_PROJECT_BINDING' }, 'PROJECT'],
+    ['历史归属缺失', { projectId: null, submittedSnapshotJson: '{"projectName":"风控项目"}' }, null],
+  ])('%s 正确展示项目范围', (_, request, expected) => {
+    expect(approvalTableRow(request).projectScope).toBe(expected)
   })
 
   test('资源筛选覆盖名单和计费等全部审批对象', async() => {

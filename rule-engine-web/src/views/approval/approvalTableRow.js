@@ -23,6 +23,15 @@ const resourceFields = {
   SYSTEM_SETTING: ['group', 'settingName'],
 }
 
+function approvalProjectScope(row, snapshot, ownerId) {
+  if (row.resourceType === 'SYSTEM_SETTING') return 'GLOBAL'
+  if (row.resourceType === 'PROJECT' || row.resourceType === 'RULE_PROJECT_BINDING' || ownerId) return 'PROJECT'
+  if (row.projectId === 0 || row.projectId === '0') return 'GLOBAL'
+  if (snapshot.scope === 'GLOBAL' || snapshot.scope === 'PROJECT') return snapshot.scope
+  if (snapshot.projectId === 0 || snapshot.projectId === '0') return 'GLOBAL'
+  return null
+}
+
 export function approvalTableRow(row) {
   let snapshot = {}
   const json = row.submittedSnapshotJson || row.draftSnapshotJson
@@ -39,6 +48,7 @@ export function approvalTableRow(row) {
   return {
     ...row,
     ownerId,
+    projectScope: approvalProjectScope(row, snapshot, ownerId),
     boundRuleId: row.resourceType === 'RULE_PROJECT_BINDING' ? normalizeProjectId(snapshot.definitionId) : null,
     projectCode: useProjectFields ? snapshot.projectCode : null,
     projectName: useProjectFields ? snapshot.projectName : null,

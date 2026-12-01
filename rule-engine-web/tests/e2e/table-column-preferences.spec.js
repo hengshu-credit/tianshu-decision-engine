@@ -17,7 +17,7 @@ const cases = [
   ['计费配置', '/billing', null, 'billing-list'],
   ['计费明细', '/billing', '计费明细', 'billing-records'],
   ['计费汇总', '/billing', '计费汇总', 'billing-summary'],
-  ['审批列表', '/approval', null, 'approval-list'],
+  ['审批列表', '/approval', null, 'approval-list:project-resource:scope'],
   ['实验列表', '/experiment', null, 'experiment-list'],
   ['账户列表', '/account', null, 'account-management-accounts'],
   ['角色列表', '/account', '角色', 'account-management-roles'],

@@ -56,6 +56,15 @@
       @row-click="openDetail"
     >
       <template v-for="columnKey in (tableColumnOrders.approvalColumns || approvalColumns.map(column => column.key))" :key="columnKey">
+        <el-table-column v-if="columnKey === 'projectScope'" label="项目范围" width="100" align="center">
+          <template #default="{ row }">
+            <el-tag v-if="row.projectScope" size="small"
+              :class="row.projectScope === 'GLOBAL' ? 'el-tag--scope-global' : 'el-tag--scope-project'">
+              {{ row.projectScope === 'GLOBAL' ? '全局' : '项目级' }}
+            </el-tag>
+            <span v-else>—</span>
+          </template>
+        </el-table-column>
         <el-table-column v-if="columnKey === 'projectCode'" label="项目编码" min-width="145">
           <template #default="{ row }">{{ row.projectCode || '—' }}</template>
         </el-table-column>
@@ -129,16 +138,21 @@ import TableColumnSettings from '@/components/common/TableColumnSettings.vue'
 import { operationColumnWidth as getOperationColumnWidth } from '@/utils/operationColumnWidth'
 
 const oldColumnKey = 'tianshu:table-columns:approval-list'
-const columnStorageKey = oldColumnKey + ':project-resource'
+const projectResourceKey = oldColumnKey + ':project-resource'
+const columnStorageKey = projectResourceKey + ':scope'
 
 function migrateColumnSelection() {
   try {
     if (localStorage.getItem(columnStorageKey) !== null) return
-    const old = JSON.parse(localStorage.getItem(oldColumnKey))
+    const previous = localStorage.getItem(projectResourceKey)
+    const old = JSON.parse(previous ?? localStorage.getItem(oldColumnKey))
     const keys = Array.isArray(old) && old.length ? old : old?.visibleKeys
     if (!Array.isArray(keys)) return
     const visibleKeys = [...keys]
-    visibleKeys.splice(Math.max(0, keys.indexOf('request')), 0, 'projectCode', 'projectName', 'resourceCode')
+    if (previous === null) {
+      visibleKeys.splice(Math.max(0, keys.indexOf('request')), 0, 'projectCode', 'projectName', 'resourceCode')
+    }
+    visibleKeys.splice(Math.max(0, visibleKeys.indexOf('projectCode')), 0, 'projectScope')
     localStorage.setItem(columnStorageKey, JSON.stringify({ version: 2, visibleKeys }))
   } catch { /* 浏览器禁用存储时使用默认列。 */ }
 }
@@ -198,6 +212,7 @@ export default {
       columnStorageKey,
       tableColumnOrders: { approvalColumns: null },
       approvalColumns: [
+        { key: 'projectScope', label: '项目范围' },
         { key: 'projectCode', label: '项目编码' },
         { key: 'projectName', label: '项目名称' },
         { key: 'resourceCode', label: '资源编码' },
