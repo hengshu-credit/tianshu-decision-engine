@@ -82,10 +82,10 @@ final class TransferFunctionTargets {
         if (!updateFunctions)
             return new Match(id, "FUNCTION_UPDATE_REQUIRED", "ENABLE_FUNCTION_UPDATE",
                     code + " 的目标函数定义与包内不同，请勾选更新函数后重新预检");
-        for (String permission : List.of("transfer:import", "approval:submit", "approval:approve"))
+        for (String permission : List.of("transfer:import", "approval:submit"))
             projects.requirePermission(permission, projectId);
         for (var module : modules) {
-            for (var action : List.of("upload", "edit", "submit", "approve")) projects.requirePermission(module + ":" + action, projectId);
+            for (var action : List.of("upload", "edit", "submit")) projects.requirePermission(module + ":" + action, projectId);
         }
         catalog.requireNativePermission(source);
         catalog.requireNativePermission(target);

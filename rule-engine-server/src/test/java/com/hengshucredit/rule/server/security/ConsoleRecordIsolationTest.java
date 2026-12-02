@@ -32,6 +32,27 @@ public class ConsoleRecordIsolationTest {
             assertNull(access.current());
         } finally { org.springframework.web.context.request.RequestContextHolder.resetRequestAttributes(); }
     }
+    @Test
+    public void transferHistoryRequiresVisibilityInEveryTargetAndRecognizesImportOrExport() {
+        var scope = new ConsoleProjectAccess.Scope(8L, Set.of(9L, 10L), Set.of(), false, false, false,
+                Map.of(9L, Map.of("transfer:import", "ALLOW"), 10L, Map.of("transfer:export", "ALLOW")));
+        assertTrue(scope.availablePermissions().contains("transfer:view"));
+        assertTrue(scope.can("transfer:view", 9L));
+        assertFalse(scope.globalCan("transfer:view"));
+        assertFalse(scope.allowsNewProjectAction("transfer:view"));
+
+        var db = new JdbcTemplate(new DriverManagerDataSource(
+                "jdbc:h2:mem:" + UUID.randomUUID() + ";MODE=MySQL;DB_CLOSE_DELAY=-1", "sa", ""));
+        db.execute("CREATE TABLE offline_import_plan (id BIGINT PRIMARY KEY, actor_user_id BIGINT)");
+        db.execute("CREATE TABLE offline_import_plan_scope (plan_id BIGINT, target_project_id BIGINT)");
+        db.update("INSERT INTO offline_import_plan VALUES (1,8),(2,8),(3,7),(4,8),(5,8)");
+        db.update("INSERT INTO offline_import_plan_scope VALUES (1,9),(1,10),(2,9),(2,11),(3,10),(4,0)");
+        var visible = handler(scope).applicantPlanTargets(scope);
+        assertEquals(List.of(1L), db.queryForList(
+                "SELECT p.id FROM offline_import_plan p WHERE p.actor_user_id=? AND (" + visible + ")",
+                Long.class, scope.userId()));
+    }
+
     private ConsoleProjectAccess.Scope scope(boolean cross) {
         return new ConsoleProjectAccess.Scope(8L, Set.of(9L), cross
                 ? Set.of("log:view", "variable:view", "approval:view", "account:audit", "account:cross-record-view")

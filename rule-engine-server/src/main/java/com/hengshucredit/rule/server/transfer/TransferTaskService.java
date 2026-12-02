@@ -130,15 +130,21 @@ public class TransferTaskService {
             try {
                 try (var out = Files.newOutputStream(archive)) { store.writeFile(file, out); }
                 progress.report(6, "校验配置包结构和内容摘要");
-                if (request.operation().singleImport() || request.operation() == Operation.PREVIEW || request.operation()==Operation.INSPECT) {
+                if (request.operation() == Operation.PREVIEW || request.operation()==Operation.INSPECT) {
                     decoded = TransferArchivedRuleVersions.expand(new TransferBundleCodec().decodeDeferred(archive));
                 }
                 var verified = decoded;
                 transaction.executeWithoutResult(tx -> {
-                    Object result = process(request, file.size(), archive, verified, actor, progress.range(8, 95, ""));
+                    Object result = process(request, file, archive, verified, actor, progress.range(8, 95, ""));
                     progress.report(97, "保存迁移结果");
                     store.finish(id, "SUCCESS", 0, result);
                 });
+            } catch (RuntimeException failure) {
+                // 大包成功提交时不同时保留两份已解析配置；只在失败审计需要资源清单时从本地暂存文件恢复。
+                if (request.operation().singleImport() && decoded == null) try {
+                    decoded = new TransferBundleCodec().decodeDeferred(archive);
+                } catch (RuntimeException unreadable) { failure.addSuppressed(unreadable); }
+                throw failure;
             } finally {
                 try { Files.deleteIfExists(archive); }
                 catch (IOException cleanup) { log.warn("清理临时迁移文件失败，任务 {}", id, cleanup); }
@@ -174,7 +180,8 @@ public class TransferTaskService {
         }
     }
 
-    private Object process(Request request, int size, Path archive, TransferBundleCodec.Decoded decoded, String actor, TransferProgress progress) {
+    private Object process(Request request, TransferTaskStore.Task file, Path archive, TransferBundleCodec.Decoded decoded, String actor, TransferProgress progress) {
+        int size = file.size();
         if (request.operation()==Operation.SET_INSPECT) return projectSets.inventory(archive);
         if (request.operation()==Operation.INSPECT) {
             var members=decoded.bundle().resources().stream().filter(item->item.key().startsWith("PROJECT:"))
@@ -185,7 +192,7 @@ public class TransferTaskService {
         if (request.operation().singleImport() || request.operation()==Operation.SET_IMPORT || request.operation()==Operation.SET_PLAN_SUBMIT) {
             try {
                 progress.report(85,"核对目标版本并提交迁移审批");
-                return importPlans.submit(archive,request.operation()==Operation.SET_IMPORT || request.operation()==Operation.SET_PLAN_SUBMIT,request.digest(),request.options(),actor);
+                return importPlans.submit(archive,file.result()==null ? null : (String)file.result().get("packageName"),request.operation()==Operation.SET_IMPORT || request.operation()==Operation.SET_PLAN_SUBMIT,request.digest(),request.options(),actor);
             } catch (IOException e) { throw new UncheckedIOException("无法保存待审制品",e); }
         }
         if (request.operation() == Operation.SET_PREVIEW) {

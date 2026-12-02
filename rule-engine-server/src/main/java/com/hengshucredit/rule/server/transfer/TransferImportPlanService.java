@@ -67,6 +67,7 @@ public class TransferImportPlanService {
     @Transactional(rollbackFor = Exception.class)
     public Map<String, Object> submit(
             Path archive,
+            String fileName,
             boolean set,
             String expected,
             TransferImportOptions options,
@@ -80,7 +81,8 @@ public class TransferImportPlanService {
                 && (options.decisions().rows() == null || options.decisions().rows().isEmpty()))
             throw new IllegalArgumentException("没有勾选需要提交的资源");
         String fileDigest = digest(archive);
-        var reviewed = review(archive, set, options);
+        var inventory = new TransferPackageInventory();
+        var reviewed = review(archive, set, options, inventory);
         if (set && expected == null || expected != null && !expected.equals(reviewed.digest()))
             throw new IllegalArgumentException("导入目标或制品已变化，请重新预检");
         var intent = new LinkedHashMap<String, Object>();
@@ -119,6 +121,7 @@ public class TransferImportPlanService {
         intent.put("targetProjects", reviewed.projects());
         if (reviewed.rows().isEmpty()) throw new IllegalArgumentException("没有勾选需要提交的资源");
         requireScopes(reviewed.projects(), "transfer:import");
+        requirePlannedOverwrites(rows);
         String stamp = Sha256Digests.text(CanonicalJson.write(intent));
         String key =
                 Sha256Digests.text(CanonicalJson.write(List.of(scope.userId(), fileDigest, stamp)));
@@ -129,6 +132,9 @@ public class TransferImportPlanService {
                 return receipt(earlier);
             key = Sha256Digests.text(key + ":" + earlier.id());
         }
+        // 上传文件名不改变执行意图；同一申请重复提交保留首次归档的原名。
+        intent.put("packageName",TransferPackageInventory.fileName(fileName));
+        intent.put("packageEntries",inventory.bind(set,options,rows));
         long id = store.create(key, scope.userId(), fileDigest, stamp, intent, archive);
         var concurrent = store.find(id, true);
         if (concurrent.approval() != null) return receipt(concurrent);
@@ -210,7 +216,7 @@ public class TransferImportPlanService {
         return result;
     }
 
-    private Review review(Path file, boolean set, TransferImportOptions options)
+    private Review review(Path file, boolean set, TransferImportOptions options, TransferPackageInventory inventory)
             throws IOException {
         var targetProjects = new LinkedHashSet<Long>();
         if (options.targetProjectId() != null) targetProjects.add(options.targetProjectId());
@@ -239,7 +245,7 @@ public class TransferImportPlanService {
                             options.setOverwriteSelections(),
                             options.skipTestCases(),
                             TransferProgress.NONE,
-                            options.decisions());
+                            options.decisions(), inventory);
             if (!result.ready())
                 throw new IllegalArgumentException(
                         result.projects().stream()
@@ -257,6 +263,7 @@ public class TransferImportPlanService {
         if (Boolean.TRUE.equals(options.createProject())) targetProjects.add(-1L);
         var decoded =
                 TransferArchivedRuleVersions.expand(new TransferBundleCodec().decodeDeferred(file));
+        if (inventory != null) inventory.capture("",decoded.bundle());
         var report = previewSingle(decoded, options, TransferProgress.NONE);
         for (String field : List.of("permissionIssues", "missingFunctionLibraries"))
             if (report.get(field) instanceof List<?> issues && !issues.isEmpty())
@@ -288,9 +295,8 @@ public class TransferImportPlanService {
         var scopes = projectIds(plan);
         snapshot.put("projectId", scopes.size() == 1 && scopes.get(0) > 0 ? scopes.get(0) : 0L);
         snapshot.put("scope", scopes.size() == 1 && scopes.get(0) > 0 ? "PROJECT" : "GLOBAL");
-        snapshot.put(
-                "resources",
-                plan.intent().getOrDefault("receiptRows", plan.intent().get("resources")));
+        snapshot.put("receiptVersion",2);
+        snapshot.put("resourceCount",((List<?>)plan.intent().get("resources")).size());
         snapshot.put("targetProjects", plan.intent().get("targetProjects"));
         return snapshot;
     }
@@ -298,15 +304,17 @@ public class TransferImportPlanService {
     TransferImportPlanStore.Plan verify(ResourceSnapshot snapshot) {
         var content = CanonicalJson.readMap(snapshot.snapshotJson());
         var plan = store.find(TransferVersionReferences.positive(content.get("id")), false);
-        if (!plan.reviewDigest().equals(content.get("reviewDigest"))
-                || !plan.fileDigest().equals(content.get("packageDigest"))
-                || !Objects.equals(
-                        CanonicalJson.write(content.get("resources")),
-                        CanonicalJson.write(
-                                plan.intent()
-                                        .getOrDefault(
-                                                "receiptRows", plan.intent().get("resources")))))
-            throw new IllegalArgumentException("迁移审批方案已变化，请重新提交");
+        boolean matches;
+        if (content.containsKey("receiptVersion")) {
+            matches = CanonicalJson.write(content).equals(CanonicalJson.write(snapshot(plan)));
+        } else {
+            // 旧审批的冻结快照包含逐项方案；继续核对已提交的完整内容。
+            Object rows = plan.intent().getOrDefault("receiptRows",plan.intent().get("resources"));
+            matches = plan.reviewDigest().equals(content.get("reviewDigest"))
+                    && plan.fileDigest().equals(content.get("packageDigest"))
+                    && CanonicalJson.write(rows).equals(CanonicalJson.write(content.get("resources")));
+        }
+        if (!matches) throw new IllegalArgumentException("迁移审批方案已变化，请重新提交");
         requireScopes(projectIds(plan), "transfer:import");
         return plan;
     }
@@ -314,6 +322,13 @@ public class TransferImportPlanService {
     void approved(TransferImportPlanStore.Plan plan, long requestId, String actor) {
         if (!Objects.equals(plan.approval(), requestId) || !"PENDING".equals(plan.status()))
             throw new IllegalStateException("迁移审批状态已变化");
+        projects.withImportApplicant(plan.actor(), () -> {
+            requireScopes(projectIds(plan), "transfer:import");
+            var rows = approvalRows(plan);
+            requirePlannedOverwrites(rows);
+            requirePublicationApprovals(rows);
+            return null;
+        });
         store.status(plan.id(), "READY", Map.of());
         TransactionSynchronizationManager.registerSynchronization(
                 new TransactionSynchronization() {
@@ -328,7 +343,8 @@ public class TransferImportPlanService {
         var plan = store.find(id, false);
         if (plan.approval() == null) throw new IllegalStateException("迁移方案尚未提交");
         approvals.detail(plan.approval());
-        return run(id, actor);
+        run(id, actor);
+        return detail(id);
     }
 
     Map<String, Object> run(long id, String actor) {
@@ -340,8 +356,9 @@ public class TransferImportPlanService {
         try {
             var prepared =
                     independent.execute(
-                            tx -> {
+                            tx -> projects.withImportApplicant(authorized.actor(), () -> {
                                 var plan = store.find(id, true);
+                                requireScopes(projectIds(plan), "transfer:import");
                                 if (plan.result().containsKey("completedSteps"))
                                     return receipt(plan);
                                 if ("APPLIED".equals(plan.status())) return receipt(plan);
@@ -364,7 +381,7 @@ public class TransferImportPlanService {
                                             (percent, message) ->
                                                     store.progress(id, percent, message);
                                     progress.report(1, "重新校验已审批制品和目标版本");
-                                    var current = review(archive, set, options);
+                                    var current = review(archive, set, options, null);
                                     if (!Objects.equals(
                                                     plan.intent().get("confirmation"),
                                                     current.digest())
@@ -464,12 +481,12 @@ public class TransferImportPlanService {
                                             archive.toFile().deleteOnExit();
                                         }
                                 }
-                            });
+                            }));
             if (prepared == null) throw new IllegalStateException("迁移事务未返回结果");
             for (; ; ) {
                 var finished =
                         independent.execute(
-                                tx -> {
+                                tx -> projects.withImportApplicant(authorized.actor(), () -> {
                                     var plan = store.find(id, true);
                                     if ("APPLIED".equals(plan.status())) return true;
                                     var result = new LinkedHashMap<>(plan.result());
@@ -485,6 +502,7 @@ public class TransferImportPlanService {
                                     var step =
                                             CanonicalJson.readMap(
                                                     CanonicalJson.write(steps.get(index)));
+                                    requireDelivery(plan, step);
                                     store.progress(
                                             id,
                                             70 + 29 * index / steps.size(),
@@ -508,7 +526,7 @@ public class TransferImportPlanService {
                                     result.remove("issues");
                                     store.status(id, "STAGED", result);
                                     return false;
-                                });
+                                }));
                 if (Boolean.TRUE.equals(finished)) return receipt(store.find(id, false));
             }
         } catch (RuntimeException e) {
@@ -545,7 +563,23 @@ public class TransferImportPlanService {
         var plan = store.find(TransferVersionReferences.positive(snapshot.get("id")), false);
         if (!Objects.equals(plan.approval(), approval))
             throw new IllegalArgumentException("迁移方案与审批申请不匹配");
-        requireScopes(projectIds(plan), "transfer:view");
+        requireReceiptAccess(plan);
+    }
+
+    private void requireReceiptAccess(TransferImportPlanStore.Plan plan) {
+        var current = projects.current();
+        if (current == null || current.userId()==null) throw new com.hengshucredit.rule.server.security.ConsoleAccessDeniedException("迁移审批需控制台身份");
+        var targets = projectIds(plan);
+        if (targets.isEmpty()) throw new com.hengshucredit.rule.server.security.ConsoleAccessDeniedException("未找到迁移方案的目标范围");
+        requireScopes(targets,"transfer:view");
+        if (current.userId()!=plan.actor()) {
+            if (!current.globalCan("account:cross-record-view")) throw new com.hengshucredit.rule.server.security.ConsoleAccessDeniedException("未获跨账户查看权限");
+            requireScopes(projectIds(plan),"approval:view");
+            requireScopes(projectIds(plan),"approval:approve");
+        }
+    }
+
+    private void requireTargetVisibility(TransferImportPlanStore.Plan plan) {
         for (Object raw : (List<?>) plan.intent().get("resources")) {
             if (raw instanceof Map<?, ?> row
                     && row.get("targetId") != null
@@ -557,12 +591,84 @@ public class TransferImportPlanService {
         }
     }
 
+    @jakarta.annotation.Resource
+    private com.hengshucredit.rule.server.security.ConsoleDataPermissionHandler planPermissions;
+
+    @Transactional(readOnly = true)
+    public com.baomidou.mybatisplus.extension.plugins.pagination.Page<Map<String,Object>> applicantHistory(int page, int size) {
+        var scope = projects.current();
+        if (scope == null || scope.userId() == null || !scope.can("transfer:view"))
+            throw new com.hengshucredit.rule.server.security.ConsoleAccessDeniedException("查看本人导入包需要迁移访问权限");
+        return store.applicantHistory(scope.userId(), planPermissions.applicantPlanTargets(scope), page, size);
+    }
+
     public Map<String, Object> detail(long id) {
         var plan = store.find(id, false);
         if (plan.approval() == null) throw new IllegalStateException("迁移申请尚未创建");
-        approvals.detail(plan.approval());
-        requireScopes(projectIds(plan), "transfer:view");
-        return receipt(plan);
+        requireReceiptAccess(plan);
+        var review = store.review(plan);
+        var response = receipt(plan);
+        var entries = plan.intent().get("packageEntries") instanceof List<?> saved ? saved : restoreInventory(plan);
+        var visible = TransferPackageInventory.visible(entries,projects.current());
+        response.put("resources",safeRows(plan.intent().getOrDefault("receiptRows",plan.intent().get("resources")),
+                "member","key","resourceType","resourceCode","resourceName","plannedAction","plannedVersion","targetVersion","delivery","selectedAction","destinationCode","destinationName").stream()
+                .filter(row -> !"SKIP".equals(row.get("selectedAction"))).toList());
+        var execution = new LinkedHashMap<String,Object>();
+        execution.put("resources",safeRows(plan.result().get("resources"),"member","sourceKey","targetId","businessVersion","status"));
+        execution.put("issues",safeRows(plan.result().get("issues"),"member","key","code","field","message","scope"));
+        response.put("execution",execution);
+        response.put("progress",store.progress(plan.id()));
+        response.put("packageEntries",visible);
+        response.put("reviewComment",review.comment() == null ? plan.result().get("comment") : review.comment());
+        response.put("approvalStatus",review.status());
+        if (Set.of("REJECTED","CANCELLED").contains(review.status())) response.put("planStatus",review.status());
+        // 授权撤销后，既有计划对照和执行细节同样不可暴露目标资源。
+        boolean restricted = visible.stream().anyMatch(row -> Boolean.TRUE.equals(row.get("selected")) && Boolean.TRUE.equals(row.get("restricted")));
+        try { requireTargetVisibility(plan); }
+        catch (com.hengshucredit.rule.server.security.ConsoleAccessDeniedException denied) {
+            restricted=true;
+            response.put("packageEntries",visible.stream().map(row -> Boolean.TRUE.equals(row.get("selected"))
+                    ? Map.of("restricted",true,"selected",true) : row).toList());
+        }
+        if (restricted) {
+            response.put("resources",List.of());
+            response.put("execution",Map.of());
+            response.put("progress",Map.of());
+        }
+        return response;
+    }
+
+    private static List<Map<String,Object>> safeRows(Object raw, String... fields) {
+        if (!(raw instanceof List<?> rows)) return List.of();
+        var result = new ArrayList<Map<String,Object>>();
+        for (var value : rows) if (value instanceof Map<?,?> row) {
+            var safe = new LinkedHashMap<String,Object>();
+            for (String field : fields) {
+                var item = row.get(field);
+                if (item instanceof String || item instanceof Number || item instanceof Boolean) safe.put(field,item);
+            }
+            result.add(safe);
+        }
+        return result;
+    }
+
+    private List<Map<String,Object>> restoreInventory(TransferImportPlanStore.Plan plan) {
+        Path file = null;
+        try {
+            file = Files.createTempFile("transfer-receipt-", ".zip");
+            store.writeFile(plan,file);
+            if (!plan.fileDigest().equals(digest(file))) throw new IllegalStateException("历史迁移包摘要不符");
+            var inventory = new TransferPackageInventory();
+            boolean set = Boolean.TRUE.equals(plan.intent().get("set"));
+            if (set) TransferProjectSetService.restoreInventory(file,inventory);
+            else inventory.capture("",TransferArchivedRuleVersions.expand(new TransferBundleCodec().decodeDeferred(file)).bundle());
+            var options = json.convertValue(plan.intent().get("options"),TransferImportOptions.class);
+            var rows = (List<?>) plan.intent().getOrDefault("receiptRows",plan.intent().get("resources"));
+            var entries = inventory.bind(set,options,rows);
+            store.saveInventory(plan,entries);
+            return entries;
+        } catch (IOException failure) { throw new UncheckedIOException("无法恢复历史迁移包清单",failure); }
+        finally { if (file!=null) try { Files.deleteIfExists(file); } catch (IOException ignored) { file.toFile().deleteOnExit(); } }
     }
 
     private static List<Long> projectIds(TransferImportPlanStore.Plan plan) {
@@ -570,13 +676,94 @@ public class TransferImportPlanService {
                 .stream().map(value -> Long.valueOf(value.toString())).toList();
     }
 
+    private static List<?> reviewRows(TransferImportPlanStore.Plan plan) {
+        return (List<?>) plan.intent().getOrDefault("receiptRows", plan.intent().get("resources"));
+    }
+
+    /** 历史申请缺少逐项授权凭据，按其已封存的原包和选项重新预检。 */
+    private List<?> approvalRows(TransferImportPlanStore.Plan plan) {
+        var rows = reviewRows(plan);
+        if (rows.stream().allMatch(item -> item instanceof Map<?,?> row
+                && row.containsKey("requiresOverwrite") && row.containsKey("requiresPublicationApproval"))) return rows;
+        try {
+            Path archive = Files.createTempFile("review-import-", ".zip");
+            try {
+                store.writeFile(plan, archive);
+                if (!plan.fileDigest().equals(digest(archive))) throw new IllegalArgumentException("迁移制品摘要不符");
+                var options = json.convertValue(plan.intent().get("options"), TransferImportOptions.class);
+                var current = review(archive, Boolean.TRUE.equals(plan.intent().get("set")), options, null);
+                if (!Objects.equals(baseline(rows),baseline(current.rows())))
+                    throw new IllegalArgumentException("已审批方案对应的生产内容已变化，请重新预检");
+                return current.rows();
+            } finally { Files.deleteIfExists(archive); }
+        } catch (IOException error) { throw new UncheckedIOException("无法核对历史迁移方案",error); }
+    }
+
+    private void requirePlannedOverwrites(List<?> items) {
+        for (var item : items) {
+            if (!(item instanceof Map<?,?> row) || !Boolean.TRUE.equals(row.get("requiresOverwrite"))) continue;
+            long id = TransferVersionReferences.positive(row.get("targetId"));
+            resourceAccess.requirePermission(String.valueOf(row.get("resourceType")), id, "transfer:overwrite");
+        }
+    }
+
+    private void requirePublicationApprovals(List<?> items) {
+        for (var item : items) {
+            if (!(item instanceof Map<?,?> row) || !Boolean.TRUE.equals(row.get("requiresPublicationApproval"))) continue;
+            String type = String.valueOf(row.get("resourceType"));
+            if (row.get("targetId") != null && !"0".equals(row.get("targetId").toString())) {
+                long target = TransferVersionReferences.positive(row.get("targetId"));
+                resourceAccess.requirePermission(type, target, "approval:approve");
+                resourceAccess.requirePermission(type, target, TransferResourceType.valueOf(type).permissionModule + ":approve");
+                continue;
+            }
+            var draft = new com.alibaba.fastjson.JSONObject();
+            draft.put("varSource",row.get("subtype"));
+            var modules = resourceAccess.importModules(type,null,draft);
+            var permissions = new ArrayList<>(List.of("approval:approve"));
+            for (String module : modules) permissions.add(module + ":approve");
+            var owner = row.get("destinationProjectId");
+            for (String permission : permissions) {
+                if (owner != null) projects.requirePermission(permission,Long.valueOf(owner.toString()));
+                else projects.requireNewProjectPermission(permission);
+            }
+        }
+    }
+
+    private void requireDelivery(TransferImportPlanStore.Plan plan, Map<String,Object> step) {
+        String type = String.valueOf(step.get("type"));
+        long target = TransferVersionReferences.positive(step.get("targetId"));
+        boolean overwrite = Boolean.TRUE.equals(step.get("requiresOverwrite"));
+        if (!step.containsKey("requiresOverwrite")) {
+            // 升级前已完成草稿阶段的方案从实际落库结果判断；实验草稿另核对审批时已有的生产目标。
+            var rows = (List<?>) plan.result().getOrDefault("resources", plan.result().getOrDefault("actualRows", List.of()));
+            for (var raw : rows) if (raw instanceof Map<?,?> row && sameItem(step, row, "sourceKey")) {
+                overwrite |= "OVERWRITTEN".equals(row.get("status"));
+                if ("DRAFT".equals(row.get("status"))) {
+                    for (var old : reviewRows(plan)) if (old instanceof Map<?,?> reviewed && sameItem(step, reviewed, "key"))
+                        overwrite |= Objects.equals(String.valueOf(target), Objects.toString(reviewed.get("targetId"), ""));
+                }
+            }
+        }
+        resourceAccess.requirePermission(type, target, "transfer:import");
+        if (overwrite) resourceAccess.requirePermission(type, target, "transfer:overwrite");
+        resourceAccess.requirePermission(type, target, "approval:submit");
+        resourceAccess.requirePermission(type, target, type.toLowerCase(Locale.ROOT) + ":submit");
+        if ("PUBLISH".equals(step.getOrDefault("delivery", "PUBLISH"))) {
+            resourceAccess.requirePermission(type, target, "approval:approve");
+            resourceAccess.requirePermission(type, target, type.toLowerCase(Locale.ROOT) + ":approve");
+        }
+    }
+
+    private static boolean sameItem(Map<String,Object> step, Map<?,?> row, String key) {
+        return Objects.equals(step.get("key"), row.get(key))
+                && Objects.equals(Objects.toString(step.get("member"), ""), Objects.toString(row.get("member"), ""));
+    }
+
     private void requireScopes(List<Long> ids, String permission) {
         for (Long id : ids) {
             if (id < 0) {
-                var scope = projects.current();
-                if (scope != null
-                        && (!scope.allProjects() || !scope.permissions().contains(permission)))
-                    throw new IllegalArgumentException("新建目标项目需要完整项目范围和 " + permission);
+                projects.requireNewProjectPermission(permission);
             } else projects.requirePermission(permission, id);
         }
     }
@@ -588,11 +775,11 @@ public class TransferImportPlanService {
         result.put("planStatus", plan.status());
         result.put("applied", "APPLIED".equals(plan.status()));
         result.put("digest", plan.fileDigest());
-        result.put(
-                "resources",
-                plan.intent().getOrDefault("receiptRows", plan.intent().get("resources")));
-        result.put("progress", store.progress(plan.id()));
-        result.put("execution", plan.result());
+        result.put("packageDigest",plan.fileDigest());
+        result.put("packageName",plan.intent().get("packageName"));
+        result.put("packageSize",plan.size());
+        result.put("packageKind",Boolean.TRUE.equals(plan.intent().get("set")) ? "PROJECT_SET" : "RESOURCE_PACKAGE");
+        // 提交结果可能缓存于临时任务；明细仅在按当前身份重新授权的详情入口返回。
         return result;
     }
 

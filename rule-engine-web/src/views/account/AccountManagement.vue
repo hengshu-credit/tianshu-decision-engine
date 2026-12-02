@@ -285,7 +285,13 @@
             </el-table-column>
             <el-table-column label="授权调整" min-width="202">
               <template #default="{ row }">
-                <el-radio-group :model-value="row.override" size="small" :aria-label="row.permissionName"
+                <template v-if="row.permissionCode === 'transfer:overwrite'">
+                  <el-switch :model-value="row.effective === true" :disabled="!row.canImport" aria-label="允许覆盖已有版本"
+                    @update:model-value="setOverride(row.permissionCode, $event ? 'ALLOW' : 'DENY')" />
+                  <el-button link :disabled="!editingProjects.length && permissionScope === 'BATCH'" @click="setOverride(row.permissionCode, 'INHERIT')">继承</el-button>
+                  <small>{{ { ALLOW: '单独允许', DENY: '明确拒绝', INHERIT: '继承' }[row.override] }}</small>
+                </template>
+                <el-radio-group v-else :model-value="row.override" size="small" :aria-label="row.permissionName"
                   :disabled="permissionScope === 'BATCH' && !editingProjects.length" @update:model-value="setOverride(row.permissionCode, $event)">
                   <el-radio-button value="INHERIT">继承</el-radio-button>
                   <el-radio-button value="ALLOW">允许</el-radio-button>
@@ -362,15 +368,19 @@
           class="permission-group"
         >
           <strong>{{ group.name }}</strong>
-          <el-checkbox-group v-model="roleForm.permissionCodes">
+          <el-checkbox-group v-model="roleForm.permissionCodes" @change="updateRoleActions">
             <el-checkbox
-              v-for="permission in group.items"
+              v-for="permission in group.items.filter(item => item.permissionCode !== 'transfer:overwrite')"
               :key="permission.permissionCode"
               :value="permission.permissionCode"
             >
               {{ permission.permissionName }}
             </el-checkbox>
           </el-checkbox-group>
+          <el-switch v-if="roleForm.permissionCodes.includes('transfer:import') && group.items.some(item => item.permissionCode === 'transfer:overwrite')"
+            aria-label="允许覆盖已有版本" active-text="允许覆盖已有版本"
+            :model-value="roleForm.permissionCodes.includes('transfer:import') && roleForm.permissionCodes.includes('transfer:overwrite')"
+            @update:model-value="setRoleOverwrite" />
         </section>
       </div>
       <template #footer>
@@ -564,14 +574,18 @@ export default {
     permissionRows() {
       const isDefault = this.permissionScope === 'DEFAULT'
       const inheritedCodes = isDefault ? this.inheritedPermissionCodes : this.defaultPermissionCodes
-      return this.permissionCatalog.filter(item => isDefault || projectAssignable(item)).map(item => {
+      return this.permissionCatalog.filter(item => item.permissionCode !== 'transfer:view' && (isDefault || projectAssignable(item))).map(item => {
         const code = item.permissionCode
         const inherited = inheritedCodes.has(code)
         const settings = isDefault ? [this.overrideDraft[code]] : this.editingProjects.map(id => this.projectOverrideDraft[id]?.[code])
         const values = new Set(settings.map(value => value || 'INHERIT'))
         const override = values.size > 1 ? 'MIXED' : [...values][0]
-        const results = new Set([...values].map(value => value === 'ALLOW' || (value === 'INHERIT' && inherited)))
-        return { ...item, inherited, override, effective: results.size === 1 ? [...results][0] : null }
+        const permits = (value, base) => value === 'ALLOW' || (value !== 'DENY' && base)
+        const scopes = isDefault ? [this.overrideDraft] : this.editingProjects.map(id => this.projectOverrideDraft[id] || {})
+        const canImport = scopes.some(scope => permits(scope['transfer:import'], inheritedCodes.has('transfer:import')))
+        const results = new Set(scopes.map(scope => permits(scope[code], inherited)
+          && (code !== 'transfer:overwrite' || permits(scope['transfer:import'], inheritedCodes.has('transfer:import')))))
+        return { ...item, inherited, override, canImport, effective: results.size === 1 ? [...results][0] : null }
       })
     },
     projectAssignableCodes() {
@@ -581,7 +595,8 @@ export default {
       return [...new Set(this.permissionRows.map(item => item.permissionGroup))]
     },
     filteredPermissionRows() {
-      return this.permissionRows.filter(item => !this.permissionGroup || item.permissionGroup === this.permissionGroup)
+      return this.permissionRows.filter(item => (item.permissionCode !== 'transfer:overwrite' || item.canImport)
+        && (!this.permissionGroup || item.permissionGroup === this.permissionGroup))
     },
     filteredRoleGroups() {
       return this.permissionGroups.filter(group => !this.roleGroup || group.name === this.roleGroup)
@@ -603,6 +618,8 @@ export default {
         if (['ALLOW', 'DENY'].includes(this.overrideDraft[code])) reason = '账户默认调整'
         if (['ALLOW', 'DENY'].includes(projectOverride)) reason = '项目单独调整'
         if (!global && !this.permissionProjectOptions.some(project => String(project.id) === this.previewScope)) reason = '项目不在授权范围'
+        if (code === 'transfer:view' && ['transfer:import', 'transfer:export'].some(action => allowsScope(snapshot, action, resource))) reason = '导入或导出授权'
+        if (code === 'transfer:overwrite' && !effective && !allowsScope(snapshot, 'transfer:import', resource)) reason = '此范围未授予导入'
         if (global && !effective && this.defaultPermissionCodes.has(code)) {
           reason = !snapshot.globalAccessible ? '全局不可访问' : !snapshot.globalEditable ? '全局只读' : '授权条件未满足'
         }
@@ -622,7 +639,7 @@ export default {
     },
     permissionGroups() {
       const groups = new Map()
-      this.permissionCatalog.forEach(permission => {
+      this.permissionCatalog.filter(item => item.permissionCode !== 'transfer:view').forEach(permission => {
         const name = permission.permissionGroup || '其他'
         if (!groups.has(name)) groups.set(name, [])
         groups.get(name).push(permission)
@@ -778,15 +795,23 @@ export default {
     },
     setOverride(code, effect) {
       if (this.permissionScope === 'DEFAULT') {
+        if (code === 'transfer:overwrite' && effect === 'ALLOW' && !this.defaultPermissionCodes.has('transfer:import')) return
         if (effect === 'INHERIT') delete this.overrideDraft[code]
         else this.overrideDraft[code] = effect
+        if (code === 'transfer:import' && !this.defaultPermissionCodes.has(code) && this.overrideDraft['transfer:overwrite'] === 'ALLOW') {
+          delete this.overrideDraft['transfer:overwrite']
+        }
         return
       }
       if (!this.projectAssignableCodes.has(code)) return
       for (const id of this.editingProjects) {
         const overrides = this.projectOverrideDraft[id] || {}
+        const permitsImport = () => overrides['transfer:import'] === 'ALLOW'
+          || (overrides['transfer:import'] !== 'DENY' && this.defaultPermissionCodes.has('transfer:import'))
+        if (code === 'transfer:overwrite' && !permitsImport()) continue
         if (effect === 'INHERIT') delete overrides[code]
         else overrides[code] = effect
+        if (code === 'transfer:import' && !permitsImport() && overrides['transfer:overwrite'] === 'ALLOW') delete overrides['transfer:overwrite']
         if (Object.keys(overrides).length) this.projectOverrideDraft[id] = overrides
         else delete this.projectOverrideDraft[id]
       }
@@ -816,6 +841,14 @@ export default {
       this.newPassword = ''
       ElMessage.success('密码已重置')
       })
+    },
+    setRoleOverwrite(enabled) {
+      const codes = this.roleForm.permissionCodes.filter(code => code !== 'transfer:overwrite')
+      if (enabled && codes.includes('transfer:import')) codes.push('transfer:overwrite')
+      this.roleForm.permissionCodes = codes
+    },
+    updateRoleActions(codes) {
+      if (!codes.includes('transfer:import') && codes.includes('transfer:overwrite')) this.setRoleOverwrite(false)
     },
     openRoleDialog(role) {
       this.roleGroup = ''

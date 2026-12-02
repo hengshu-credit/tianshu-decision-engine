@@ -31,7 +31,7 @@ public record GovernanceVersionView(
                 version.getVersionNo(),
                 version.getSourceVersionId(),
                 version.getApprovalRequestId(),
-                version.getSnapshotJson(),
+                GovernanceRequestView.viewSnapshot(version.getResourceType(),version.getSnapshotJson()),
                 version.getSnapshotDigest(),
                 version.getSecretDigest() != null,
                 Boolean.TRUE.equals(version.getDeleted()),

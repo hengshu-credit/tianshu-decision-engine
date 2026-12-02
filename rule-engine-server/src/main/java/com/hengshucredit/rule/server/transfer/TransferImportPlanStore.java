@@ -8,7 +8,6 @@ import org.springframework.stereotype.Repository;
 
 import java.io.*;
 import java.nio.file.*;
-import java.sql.Statement;
 import java.util.Map;
 
 @Repository
@@ -58,6 +57,24 @@ class TransferImportPlanStore {
                 .orElseThrow(() -> new IllegalArgumentException("迁移方案不存在"));
     }
 
+    com.baomidou.mybatisplus.extension.plugins.pagination.Page<Map<String,Object>> applicantHistory(
+            long userId, String permittedTargets, int number, int size) {
+        var page = new com.baomidou.mybatisplus.extension.plugins.pagination.Page<Map<String,Object>>(
+                Math.max(1, number), Math.min(100, Math.max(1, size)));
+        String source = " FROM offline_import_plan p WHERE p.actor_user_id=? AND p.approval_request_id IS NOT NULL AND (" + permittedTargets + ")";
+        long total = java.util.Objects.requireNonNull(db.queryForObject("SELECT COUNT(*)" + source, Long.class, userId));
+        page.setTotal(total);
+        if (page.offset() < total) {
+            page.setRecords(db.queryForList("""
+                    SELECT CAST(p.id AS CHAR) AS planId, CAST(p.approval_request_id AS CHAR) AS approvalRequestId,
+                           p.status AS planStatus, p.package_digest AS packageDigest, p.package_size AS packageSize,
+                           COALESCE(NULLIF(JSON_UNQUOTE(JSON_EXTRACT(p.plan_json,'$.packageName')),'null'),
+                                    '历史导入包（未记录名称）') AS packageName, p.create_time AS createTime
+                    """ + source + " ORDER BY p.id DESC LIMIT ? OFFSET ?", userId, page.getSize(), page.offset()));
+        }
+        return page;
+    }
+
     Long previous(String submission) {
         return db
                 .queryForList(
@@ -89,7 +106,7 @@ class TransferImportPlanStore {
                                         + " offline_import_plan(submission_key,actor_user_id,package_digest,review_digest,package_size,plan_json,status)"
                                         + " VALUES(?,?,?,?,?,?,'PENDING') ON DUPLICATE KEY UPDATE"
                                         + " id=LAST_INSERT_ID(id)",
-                                    Statement.RETURN_GENERATED_KEYS);
+                                    new String[]{"id"});
                     stmt.setString(1, submission);
                     stmt.setLong(2, actor);
                     stmt.setString(3, fileDigest);
@@ -124,6 +141,21 @@ class TransferImportPlanStore {
             }
         }
         return id;
+    }
+
+    void saveInventory(Plan plan, java.util.List<Map<String,Object>> inventory) {
+        var intent = new java.util.LinkedHashMap<>(plan.intent());
+        intent.put("packageEntries",inventory);
+        db.update("UPDATE offline_import_plan SET plan_json=? WHERE id=? AND review_digest=?",
+                CanonicalJson.write(intent), plan.id(), plan.reviewDigest());
+    }
+
+    record Review(String status,String comment) {}
+
+    Review review(Plan plan) {
+        return db.queryForObject("SELECT a.status,a.review_comment FROM governance_approval_request a JOIN offline_import_plan p "
+                + "ON p.approval_request_id=a.id WHERE p.id=? AND a.id=? AND a.resource_type='TRANSFER_PLAN'",
+                (rs,i) -> new Review(rs.getString(1),rs.getString(2)),plan.id(),plan.approval());
     }
 
     void attach(long id, long approval) {

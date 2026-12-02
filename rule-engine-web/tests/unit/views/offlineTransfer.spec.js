@@ -19,6 +19,8 @@ vi.mock('@/api/lineage', () => ({
 }))
 
 vi.mock('@/utils/restoreProjectSet', () => ({ restorePublishedStep: vi.fn() }))
+vi.mock('@/api/transferTask', async importOriginal => ({ ...(await importOriginal()), executeTransferTask: vi.fn() }))
+import { executeTransferTask } from '@/api/transferTask'
 import { restorePublishedStep } from '@/utils/restoreProjectSet'
 import * as transferApi from '@/api/transfer'
 import * as lineageApi from '@/api/lineage'
@@ -34,24 +36,24 @@ describe('OfflineTransfer', () => {
     const projects = ['A', 'B'].map(code => ({ code, issues: [], resourceUpdates: ['RULE · base'] }))
     const report = { digest: 'hash', projects, ready: true }
     transferApi.transferProjectSet.mockResolvedValue({ data: report })
-    await vm.reviewSet(false)
+    await vm.reviewSet()
     expect(vm.setMemberCodes).toEqual(['A', 'B'])
     vm.setMemberUpdate('A', true)
-    await vm.reviewSet(false)
+    await vm.reviewSet()
     expect(transferApi.transferProjectSet).toHaveBeenCalledTimes(1)
     vm.setTargetsDraft.A = '9007199254740993'
     vm.setMemberUpdate('B', true)
     vm.setTargetsDraft.B = '9007199254740993'
     expect(vm.setTargetIssue).toContain('同一个目标项目')
     vm.setMemberUpdate('B', false)
-    await vm.reviewSet(true)
-    expect(ElMessageBox.confirm).not.toHaveBeenCalled()
-    await vm.reviewSet(false)
+    await vm.submitReview(choices)
+    expect(submits()).toHaveLength(0)
+    await vm.reviewSet()
     expect(transferApi.transferProjectSet).toHaveBeenLastCalledWith(file, null, expect.anything(), 98, false, { A: '9007199254740993' }, undefined, false)
-    transferApi.transferProjectSet.mockResolvedValueOnce({ data: { ...report, applied: true, steps: [] } })
-    await vm.reviewSet(true)
-    expect(ElMessageBox.confirm.mock.calls[0][0]).toContain('9007199254740993')
-    expect(transferApi.transferProjectSet).toHaveBeenLastCalledWith(file, 'hash', expect.anything(), 98, false, { A: '9007199254740993' }, undefined, false)
+    executeTransferTask.mockResolvedValueOnce(checked('hash', true))
+    await vm.submitReview(choices)
+    expect(submits()[0][0].options.setTargets).toEqual({ A: '9007199254740993' })
+    expect(vm.planReceipt.approvalRequestId).toBe(8)
     vm.selectFile({ raw: new File(['other'], 'other.project-set.zip') })
     expect(vm.setMemberCodes).toEqual([])
     expect(vm.setTargetsDraft).toEqual({})
@@ -68,15 +70,15 @@ describe('OfflineTransfer', () => {
       ] },
     }))
     transferApi.transferProjectSet.mockResolvedValueOnce({ data: { digest: 'set', ready: true, projects } })
-    await vm.reviewSet(false)
+    await vm.reviewSet()
     expect(vm.offlineLineageGraph?.startNode.label).toBe('A')
     vm.selectLineageProject('B')
     expect(vm.offlineLineageGraph.nodes.map(node => node.label).sort()).toEqual(['B', 'B_input'])
     expect(vm.offlineLineageGraph.edges).toEqual([{ from: 'VARIABLE:1', to: 'RULE:1', label: '/varId' }])
-    transferApi.transferProjectSet.mockRejectedValueOnce(new Error('转换函数参数数量应为 5，实际为 7'))
-    await vm.reviewSet(true)
+    executeTransferTask.mockRejectedValueOnce(new Error('转换函数参数数量应为 5，实际为 7'))
+    await vm.submitReview(choices)
     expect(vm.previewError).toContain('参数数量')
-    expect(vm.setResult.ready).toBe(false)
+    expect(vm.planReceipt).toBeNull()
     expect(vm.offlineLineageGraph.startNode.label).toBe('B')
     vm.selectFile({ raw: new File(['next'], 'other.project-set.zip') })
     expect(vm.offlineLineageGraph).toBeNull()
@@ -88,7 +90,7 @@ describe('OfflineTransfer', () => {
     vm.selectFile({ raw: new File(['set'], 'credit.project-set.zip') })
     const projects = [{ code: 'Credit', issues: ['同编码资源冲突', '同编码资源冲突', '缺少目标函数库'] }]
     transferApi.transferProjectSet.mockResolvedValueOnce({ data: { digest: 'set', ready: false, projects } })
-    await vm.reviewSet(false)
+    await vm.reviewSet()
     const panel = wrapper.find('details.set-issues')
     expect(panel.exists()).toBe(true)
     expect(panel.element.open).toBe(false)
@@ -96,18 +98,18 @@ describe('OfflineTransfer', () => {
     expect(panel.findAll('li').map(item => item.text())).toEqual(['同编码资源冲突（2 项）', '缺少目标函数库'])
     wrapper.unmount()
   })
-  test.each([{ applied: false, digest: 'set' }, { applied: true, digest: 'other' }])('合集提交结果必须确认原预检摘要和已导入状态：%o', async result => {
+  test.each([{ applied: false, digest: 'set' }, { applied: true, digest: 'other' }])('合集必须验证原包摘要并取得审批单：%o', async result => {
     const wrapper = shallowMount(OfflineTransfer)
     const vm = wrapper.vm
     vm.selectFile({ raw: new File(['set'], 'sample.project-set.zip') })
     const projects = [{ code: 'Credit', issues: [] }]
     transferApi.transferProjectSet.mockResolvedValueOnce({ data: { digest: 'set', ready: true, projects } })
-    await vm.reviewSet(false)
-    transferApi.transferProjectSet.mockResolvedValueOnce({ data: { ...result, projects } })
-    await vm.reviewSet(true)
-    expect(vm.previewError).toContain('未确认')
+    await vm.reviewSet()
+    executeTransferTask.mockResolvedValueOnce(checked(result.digest, true)).mockResolvedValueOnce({ data: { ...result, projects } })
+    await vm.submitReview(choices)
+    expect(vm.previewError).toContain('审批申请未创建')
     expect(vm.setResult.applied).not.toBe(true)
-    expect(vm.setResult.ready).toBe(false)
+    expect(vm.planReceipt).toBeNull()
     expect(vm.setMemberCodes).toEqual(['Credit'])
     wrapper.unmount()
   })
@@ -118,8 +120,8 @@ describe('OfflineTransfer', () => {
     wrapper.vm.preview = { packageDigest: 'model-digest', modelScanIssue: '请配置 UPLOAD_ANTIVIRUS_HOST' }
     wrapper.vm.previewOptionsSignature = wrapper.vm.optionsSignature
     expect(wrapper.vm.hasCurrentPreview).toBe(false)
-    await wrapper.vm.applyPackage()
-    expect(transferApi.importResourceTransfer).not.toHaveBeenCalled()
+    await wrapper.vm.submitReview(choices)
+    expect(submits()).toHaveLength(0)
     wrapper.vm.preview = { packageDigest: 'model-digest' }
     expect(wrapper.vm.hasCurrentPreview).toBe(true)
     wrapper.unmount()
@@ -148,8 +150,18 @@ describe('OfflineTransfer', () => {
     expect(wrapper.vm.normalizedOptions().versionBindings['RULE:1|/operand'].expectedSnapshotId).toBe('81')
     wrapper.unmount()
   })
+  const choices = [{ key: 'RULE:1', member: '', action: 'NEW_VERSION', latest: false, delivery: 'DRAFT' }]
+  const submits = () => executeTransferTask.mock.calls.filter(([task]) => ['PLAN_SUBMIT', 'SET_PLAN_SUBMIT'].includes(task.operation))
+  function checked(digest, set = false, extra = {}) {
+    return { data: set ? { digest, projects: [], ready: true, ...extra } : { packageDigest: digest, ...extra } }
+  }
   beforeEach(() => {
     vi.clearAllMocks()
+    executeTransferTask.mockReset().mockImplementation(async ({ operation }) => {
+      if (operation.endsWith('INSPECT')) return { data: {} }
+      if (operation.endsWith('PLAN_SUBMIT')) return { data: { planId: 7, approvalRequestId: 8, planStatus: 'PENDING' } }
+      return checked('digest-1', operation === 'SET_PREVIEW')
+    })
     transferApi.listTransferResources.mockReset().mockResolvedValue({ data: { records: [], total: 0 } })
     transferApi.previewResourceTransfer.mockReset().mockResolvedValue({
       data: { packageDigest: 'digest-1', conflictCount: 0, resources: [], roots: [] },
@@ -359,9 +371,9 @@ describe('OfflineTransfer', () => {
     wrapper.vm.resourceActionsDraft['RULE:1'] = 'OVERWRITE'
     expect(wrapper.vm.hasCurrentPreview).toBe(false)
     wrapper.vm.resourceActionsDraft['RULE:1'] = 'SUFFIX'
-    await wrapper.vm.applyPackage()
-    expect(transferApi.importResourceTransfer).toHaveBeenCalledWith(expect.any(File),
-      expect.objectContaining({ selectedResourceKeys: ['VARIABLE:7', 'RULE:1'], resourceActions: { 'RULE:1': 'SUFFIX' } }), expect.objectContaining({ title: '导入配置' }))
+    executeTransferTask.mockResolvedValueOnce(checked(report.packageDigest))
+    await wrapper.vm.submitReview(choices)
+    expect(submits()[0][0].options).toMatchObject({ selectedResourceKeys: ['VARIABLE:7', 'RULE:1'], resourceActions: { 'RULE:1': 'SUFFIX' }, decisions: { rows: choices } })
     wrapper.unmount()
   })
 
@@ -383,9 +395,9 @@ describe('OfflineTransfer', () => {
     const wrapper = shallowMount(OfflineTransfer)
     wrapper.vm.selectFile({ raw: new File(['zip'], 'transfer.zip') })
     wrapper.vm.options.targetScope = 'GLOBAL'
-    await wrapper.vm.applyPackage()
+    await wrapper.vm.submitReview(choices)
     expect(ElMessageBox.confirm).not.toHaveBeenCalled()
-    expect(transferApi.importResourceTransfer).not.toHaveBeenCalled()
+    expect(submits()).toHaveLength(0)
     wrapper.unmount()
   })
 
@@ -393,8 +405,8 @@ describe('OfflineTransfer', () => {
     const wrapper = await previewGlobal()
     wrapper.vm.preview.conflicts = [{ conflictType }]
     expect(wrapper.vm.hasCurrentPreview).toBe(false)
-    await wrapper.vm.applyPackage()
-    expect(transferApi.importResourceTransfer).not.toHaveBeenCalled()
+    await wrapper.vm.submitReview(choices)
+    expect(submits()).toHaveLength(0)
     wrapper.unmount()
   })
 
@@ -406,20 +418,20 @@ describe('OfflineTransfer', () => {
     const result = { data: { digest: 'digest', ready: true, projects: [] } }
     let finishPreview
     transferApi.transferProjectSet.mockReturnValueOnce(new Promise(resolve => { finishPreview = resolve }))
-    const pending = vm.reviewSet(false)
+    const pending = vm.reviewSet()
     expect(transferApi.transferProjectSet).toHaveBeenLastCalledWith(file, null, expect.anything(), 98, false, {}, undefined, false)
     vm.options.updateFunctions = true
     finishPreview(result)
     await pending
     expect(vm.setResult).toBeNull()
     transferApi.transferProjectSet.mockResolvedValueOnce(result)
-    await vm.reviewSet(false)
+    await vm.reviewSet()
     expect(transferApi.transferProjectSet).toHaveBeenLastCalledWith(file, null, expect.anything(), 98, true, {}, undefined, false)
     let confirm
-    ElMessageBox.confirm.mockReturnValueOnce(new Promise(resolve => { confirm = resolve }))
-    const applying = vm.reviewSet(true)
+    executeTransferTask.mockReturnValueOnce(new Promise(resolve => { confirm = resolve }))
+    const applying = vm.submitReview(choices)
     vm.options.updateFunctions = false
-    confirm('confirm')
+    confirm(checked('digest', true))
     await applying
     expect(transferApi.transferProjectSet).toHaveBeenCalledTimes(2)
     expect(vm.applying).toBe(false)
@@ -433,42 +445,30 @@ describe('OfflineTransfer', () => {
     })) : []
     transferApi.previewResourceTransfer.mockResolvedValue({ data: { packageDigest: 'checked', overwriteCandidates: candidates } })
     const wrapper = await previewGlobal()
-    const pending = wrapper.vm.applyPackage()
-    if (differences) wrapper.vm.finishOverwriteReview([wrapper.vm.overwriteReview.rows[1]])
-    await pending
-    expect(transferApi.importResourceTransfer).toHaveBeenCalledWith(expect.any(File), expect.objectContaining({
-      overwriteSelection: differences ? { 'RULE:2': 'token-B' } : {},
-    }), expect.anything())
+    executeTransferTask.mockResolvedValueOnce(checked('checked', false, { overwriteCandidates: candidates }))
+    await wrapper.vm.submitReview([{ ...choices[0], key: 'RULE:2', action: 'OVERWRITE' }])
+    expect(submits()[0][0].options.overwriteSelection).toEqual(differences ? { 'RULE:2': 'token-B' } : {})
     wrapper.unmount()
   })
 
-  test.each([false, true])('更换文件会关闭覆盖清单，旧预检令牌不能提交，项目合集=%s', async projectSet => {
-    const candidate = { sourceKey: 'FUNCTION:5', targetKey: 'FUNCTION:12', resourceType: 'FUNCTION',
-      resourceCode: 'SCORE', targetProjectId: '0', changedFields: ['implMethod'], token: 'old' }
-    const file = name => new File([name], projectSet ? name + '.project-set.zip' : name + '.zip')
-    const wrapper = shallowMount(OfflineTransfer)
+  test.each([false, true])('更换文件后旧文件的普通包或项目合集不得送审，项目合集=%s', async projectSet => {
+    const wrapper = await previewGlobal()
     const vm = wrapper.vm
-    vm.selectFile({ raw: file('first') })
-    vm.options.targetScope = 'GLOBAL'
-    const report = { overwriteCandidates: [candidate] }
-    transferApi.previewResourceTransfer.mockResolvedValue({ data: { packageDigest: 'hash', ...report } })
-    transferApi.transferProjectSet.mockResolvedValue({ data: { digest: 'hash', ready: true, projects: [{ code: 'TEAM', issues: [], ...report }] } })
-    const preview = () => projectSet ? vm.reviewSet(false) : vm.previewPackage()
-    const apply = () => projectSet ? vm.reviewSet(true) : vm.applyPackage()
-    await preview()
-    const pending = apply()
-    expect(vm.overwriteReview.rows[0]).toMatchObject({ targetId: '12', projectLabel: '全局' })
-    vm.selectFile({ raw: file('second') })
+    if (projectSet) {
+      vm.selectFile({ raw: new File(['set'], 'first.project-set.zip') })
+      transferApi.transferProjectSet.mockResolvedValueOnce(checked('set', true))
+      await vm.reviewSet()
+    }
+    let finish
+    executeTransferTask.mockReturnValueOnce(new Promise(resolve => { finish = resolve }))
+    const pending = vm.submitReview(choices)
+    vm.selectFile({ raw: new File(['other'], 'other.zip') })
+    finish(checked('set', projectSet))
     await pending
-    expect(vm.overwriteReview).toBeNull()
+    expect(submits()).toHaveLength(0)
     expect(vm.applying).toBe(false)
-    expect(transferApi.importResourceTransfer).not.toHaveBeenCalled()
-    expect(transferApi.transferProjectSet).toHaveBeenCalledTimes(projectSet ? 1 : 0)
-    await preview()
-    expect(projectSet ? vm.setResult.ready : vm.hasCurrentPreview).toBe(true)
     wrapper.unmount()
   })
-
   test('更换文件后丢弃旧预检的迟到响应', async () => {
     let resolvePreview
     const wrapper = await previewGlobal()
@@ -487,78 +487,83 @@ describe('OfflineTransfer', () => {
     transferApi.previewResourceTransfer.mockRejectedValueOnce(new Error('预检服务不可用'))
     await wrapper.vm.previewPackage().catch(() => {})
     expect(wrapper.vm.preview).toBeNull()
-    await wrapper.vm.applyPackage()
-    expect(transferApi.importResourceTransfer).not.toHaveBeenCalled()
+    await wrapper.vm.submitReview(choices)
+    expect(submits()).toHaveLength(0)
     wrapper.unmount()
   })
 
-  test('确认弹窗等待期间修改配置不会发送未预检的新选项', async () => {
+  test('提交预检期间修改配置，不以旧摘要送审', async () => {
     const wrapper = await previewGlobal()
     let confirm
-    ElMessageBox.confirm.mockReturnValueOnce(new Promise(resolve => { confirm = resolve }))
-    const pending = wrapper.vm.applyPackage()
-    wrapper.vm.options.resourcePolicy = 'OVERWRITE'
-    await nextTick()
-    confirm('confirm')
+    executeTransferTask.mockReturnValueOnce(new Promise(resolve => { confirm = resolve }))
+    const pending = wrapper.vm.submitReview(choices)
+    wrapper.vm.options.resourcePolicy = 'REUSE'
+    confirm(checked('digest-1'))
     await pending
-    expect(transferApi.importResourceTransfer).not.toHaveBeenCalled()
+    expect(submits()).toHaveLength(0)
     wrapper.unmount()
   })
 
-  test('连续点击只确认和提交一次，成功后预检失效', async () => {
+  test('同一原包再次送审时只展示当次回执，预检及目标改变清除上一笔', async () => {
     const wrapper = await previewGlobal()
-    const originalFile = wrapper.vm.importFile
-    let confirm
-    ElMessageBox.confirm.mockReturnValueOnce(new Promise(resolve => { confirm = resolve }))
-    const first = wrapper.vm.applyPackage()
-    const second = wrapper.vm.applyPackage()
-    confirm('confirm')
-    await Promise.all([first, second])
-    expect(ElMessageBox.confirm).toHaveBeenCalledTimes(1)
-    expect(transferApi.importResourceTransfer).toHaveBeenCalledTimes(1)
-    expect(transferApi.importResourceTransfer).toHaveBeenCalledWith(originalFile,
-      expect.objectContaining({ targetScope: 'GLOBAL', createProject: false, targetProjectId: null }), expect.objectContaining({ title: '导入配置' }))
-    expect(ElMessageBox.confirm.mock.calls[0][0]).toContain('全局')
-    expect(wrapper.vm.resultVisible).toBe(true)
-    expect(wrapper.vm.preview).toBeNull()
-    await wrapper.vm.applyPackage()
-    expect(transferApi.importResourceTransfer).toHaveBeenCalledTimes(1)
+    const vm = wrapper.vm
+    await vm.submitReview(choices)
+    expect(vm.planReceipt.approvalRequestId).toBe(8)
+    await vm.previewPackage()
+    expect(vm.planReceipt).toBeNull()
+    vm.planReceipt = { approvalRequestId: 8 }
+    let finish
+    executeTransferTask.mockResolvedValueOnce(checked('digest-1')).mockReturnValueOnce(new Promise(resolve => { finish = resolve }))
+    const pending = vm.submitReview(choices)
+    expect(vm.planReceipt).toBeNull()
+    await nextTick()
+    finish({ data: { approvalRequestId: 9, planStatus: 'PENDING' } })
+    await pending
+    expect(vm.planReceipt.approvalRequestId).toBe(9)
+    vm.globalMode = 'EXISTING'
+    expect(vm.planReceipt).toBeNull()
     wrapper.unmount()
   })
 
-  test('带固定用例的单包先保存草稿，再按顺序验证；中断后从失败规则继续', async () => {
+  test('连续点击只送审一次，成功后旧预检失效', async () => {
+    const wrapper = await previewGlobal()
+    const original = wrapper.vm.importFile
+    let resolve
+    executeTransferTask.mockReturnValueOnce(new Promise(done => { resolve = done }))
+    const first = wrapper.vm.submitReview(choices)
+    const second = wrapper.vm.submitReview(choices)
+    resolve(checked('digest-1'))
+    await Promise.all([first, second])
+    expect(submits()).toHaveLength(1)
+    expect(submits()[0][1]).toBe(original)
+    expect(submits()[0][0].options).toMatchObject({ targetScope: 'GLOBAL', createProject: false, targetProjectId: null, decisions: { rows: choices } })
+    expect(wrapper.vm.planReceipt).toMatchObject({ planStatus: 'PENDING', approvalRequestId: 8 })
+    await wrapper.vm.submitReview(choices)
+    expect(submits()).toHaveLength(1)
+    wrapper.unmount()
+  })
+
+  test('固定用例和发布选择随原包送审，待批时不运行浏览器发布步骤', async () => {
     const wrapper = await previewGlobal()
     wrapper.vm.options.publishRules = true
-    transferApi.previewResourceTransfer.mockResolvedValueOnce({ data: { packageDigest: 'supplier', resources: [], ruleCaseCount: 47 } })
+    transferApi.previewResourceTransfer.mockResolvedValueOnce(checked('supplier', false, { ruleCaseCount: 47 }))
     await wrapper.vm.previewPackage()
-    const steps = [{ type: 'RULE', code: 'one', actionId: '51' }, { type: 'RULE', code: 'two', actionId: '52' }]
-    transferApi.importResourceTransfer.mockResolvedValueOnce({ data: { publicationSteps: steps } })
-    restorePublishedStep.mockResolvedValueOnce().mockRejectedValueOnce(new Error('固定用例未通过')).mockResolvedValueOnce()
-    await wrapper.vm.applyPackage()
-    expect(ElMessageBox.confirm.mock.calls[0][0]).toContain('47 个包内固定用例')
-    expect(transferApi.importResourceTransfer.mock.lastCall[3]).toBe(true)
-    expect(wrapper.vm.pendingPublication).toBe(true)
-    expect(wrapper.vm.previewError).toContain('配置已导入，发布未完成')
-    expect(wrapper.vm.activationIndex).toBe(1)
-    await wrapper.vm.applyPackage()
-    await wrapper.vm.resumeActivation()
-    expect(transferApi.importResourceTransfer).toHaveBeenCalledTimes(1)
-    expect(restorePublishedStep.mock.calls.map(([step]) => step.actionId)).toEqual(['51', '52', '52'])
-    expect(wrapper.vm.pendingPublication).toBe(false)
-    expect(wrapper.vm.resultVisible).toBe(true)
+    executeTransferTask.mockResolvedValueOnce(checked('supplier'))
+    const rows = [{ ...choices[0], delivery: 'PUBLISH' }]
+    await wrapper.vm.submitReview(rows)
+    expect(submits()[0][0].options).toMatchObject({ publishRules: true, skipTestCases: false, decisions: { rows } })
+    expect(restorePublishedStep).not.toHaveBeenCalled()
+    expect(wrapper.vm.planReceipt.planStatus).toBe('PENDING')
     wrapper.unmount()
   })
 
-  test('取消确认保留预检且不抛出未处理异常', async () => {
+  test('清空勾选或取消核对不会提交，预检仍有效', async () => {
     const wrapper = await previewGlobal()
-    ElMessageBox.confirm.mockRejectedValueOnce('cancel')
-    await expect(wrapper.vm.applyPackage()).resolves.toBeUndefined()
-    expect(wrapper.vm.preview).not.toBeNull()
-    expect(wrapper.vm.applying).toBe(false)
-    expect(transferApi.importResourceTransfer).not.toHaveBeenCalled()
+    await wrapper.vm.submitReview([])
+    expect(submits()).toHaveLength(0)
+    expect(wrapper.vm.hasCurrentPreview).toBe(true)
     wrapper.unmount()
   })
-
   test('两个预检乱序返回时仅展示当前配置报告', async () => {
     const wrapper = await previewGlobal()
     let resolveOld
@@ -580,18 +585,17 @@ describe('OfflineTransfer', () => {
     wrapper.unmount()
   })
 
-  test('导入失败后重新预检，避免直接重复写入', async () => {
+  test('提交审批网络错误时保留原选择，再次尝试必须重新复核', async () => {
     const wrapper = await previewGlobal()
-    transferApi.importResourceTransfer.mockRejectedValueOnce(new Error('连接中断'))
-    await wrapper.vm.applyPackage()
-    expect(wrapper.vm.preview).toBeNull()
-    expect(wrapper.vm.applying).toBe(false)
-    expect(wrapper.vm.resultVisible).toBe(false)
-    await wrapper.vm.applyPackage()
-    expect(transferApi.importResourceTransfer).toHaveBeenCalledTimes(1)
+    executeTransferTask.mockResolvedValueOnce(checked('digest-1')).mockRejectedValueOnce(new Error('连接中断'))
+    await wrapper.vm.submitReview(choices)
+    expect(wrapper.vm.previewError).toBe('连接中断')
+    expect(wrapper.vm.planReceipt).toBeNull()
+    await wrapper.vm.submitReview(choices)
+    expect(executeTransferTask.mock.calls.map(([task]) => task.operation).slice(-4))
+      .toEqual(['PREVIEW', 'PLAN_SUBMIT', 'PREVIEW', 'PLAN_SUBMIT'])
     wrapper.unmount()
   })
-
   test('无摘要预检不能开启确认导入', async () => {
     const wrapper = await previewGlobal()
     transferApi.previewResourceTransfer.mockResolvedValueOnce({ data: {} })
@@ -663,8 +667,8 @@ describe('OfflineTransfer', () => {
     const wrapper = await previewGlobal()
     expect(wrapper.vm.resourceActionOptions(row).map(option => option.value)).toEqual(['SUFFIX'])
     expect(wrapper.vm.hasCurrentPreview).toBe(false)
-    await wrapper.vm.applyPackage()
-    expect(transferApi.importResourceTransfer).not.toHaveBeenCalled()
+    await wrapper.vm.submitReview([{ ...choices[0], key: row.key }])
+    expect(submits()).toHaveLength(0)
     wrapper.vm.resourceActionsDraft[row.key] = 'SUFFIX'
     expect(wrapper.vm.hasCurrentPreview).toBe(false)
     transferApi.previewResourceTransfer.mockResolvedValue({ data: { packageDigest: 'type', resources: [{ ...row, selectedAction: 'SUFFIX' }] } })

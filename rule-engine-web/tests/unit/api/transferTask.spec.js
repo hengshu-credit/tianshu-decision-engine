@@ -28,6 +28,7 @@ it('分块精确覆盖文件，确认导入复用已预检的上传，切换身�
   await transferProjectSet(file, null, startActivity('预检'), 98, true, targets)
   const selections = { A: { 'RULE:1': 'checked' }, B: {} }
   await transferProjectSet(file, 'digest', startActivity('导入'), 98, true, targets, selections)
+  expect(request.mock.calls.find(([config]) => config.url.endsWith('/uploads'))[0].params).toEqual({ size: 10, name: 'sample.project-set.zip' })
   expect(tasks.map(t => [t.operation, t.digest, t.options])).toEqual([
     ['SET_PREVIEW', null, { updateFunctions: true, setTargets: targets }], ['SET_PLAN_SUBMIT', 'digest', { updateFunctions: true, setTargets: targets, setOverwriteSelections: selections }],
   ])

@@ -162,14 +162,34 @@ public class OfflineResourceTransferController {
     private Map<String,Object> stage(MultipartFile file, boolean set, String digest, TransferImportOptions options) {
         java.nio.file.Path archive = null;
         try {
+            if (file == null || file.isEmpty() || file.getSize() > com.hengshucredit.rule.server.transfer.TransferTaskStore.MAX_SIZE)
+                throw new IllegalArgumentException("迁移制品为空或超过 512 MiB");
             archive = java.nio.file.Files.createTempFile("import-review-", ".zip");
             file.transferTo(archive);
-            return importPlans.submit(archive,set,digest,options,operatorResolver.resolve());
+            return importPlans.submit(archive,file.getOriginalFilename(),set,digest,options,operatorResolver.resolve());
         } catch (java.io.IOException e) {
             throw new java.io.UncheckedIOException("无法读取导入制品",e);
+        } catch (com.hengshucredit.rule.server.security.ConsoleAccessDeniedException denied) {
+            throw denied;
+        } catch (RuntimeException failure) {
+            if (logService != null && archive != null) try {
+                var decoded = set ? null : new com.hengshucredit.rule.server.transfer.TransferBundleCodec().decodeDeferred(archive);
+                logService.recordDecodedImport(decoded,decoded == null ? null : decoded.packageDigest(),Map.of(),operatorResolver.resolve(),failure.getMessage());
+            } catch (RuntimeException unreadable) {
+                try { logService.recordFailure("IMPORT",List.of(),operatorResolver.resolve(),failure.getMessage()); }
+                catch (RuntimeException logging) { failure.addSuppressed(logging); }
+            }
+            throw failure;
         } finally {
             if (archive!=null) try { java.nio.file.Files.deleteIfExists(archive); } catch (java.io.IOException e) { archive.toFile().deleteOnExit(); }
         }
+    }
+
+    @GetMapping("/plans")
+    @RequirePermission("transfer:view")
+    public ApiResponse<Page<Map<String,Object>>> applicantHistory(@RequestParam(defaultValue = "1") int pageNum,
+                                                                  @RequestParam(defaultValue = "20") int pageSize) {
+        return ApiResponse.ok(importPlans.applicantHistory(pageNum, pageSize));
     }
 
     @GetMapping("/plans/{id}")
@@ -213,20 +233,10 @@ public class OfflineResourceTransferController {
         } catch (com.hengshucredit.rule.server.security.ConsoleAccessDeniedException denied) {
             throw denied;
         } catch (IllegalArgumentException error) {
-            if (logService != null && file != null) {
-                try { logService.recordImport(file.getBytes(), Map.of(), ConsoleOperatorResolver.SYSTEM_CONSOLE, error.getMessage()); } catch (Exception ignored) { }
-            }
             return ApiResponse.fail(com.hengshucredit.rule.model.PlatformCode.REQUEST_REJECTED, error.getMessage());
         } catch (IllegalStateException error) {
-            if (logService != null && file != null) {
-                try { logService.recordImport(file.getBytes(), Map.of(), ConsoleOperatorResolver.SYSTEM_CONSOLE, error.getMessage()); } catch (Exception ignored) { }
-            }
             return ApiResponse.fail(com.hengshucredit.rule.model.PlatformCode.RESOURCE_CONFLICT, error.getMessage());
         } catch (Exception error) {
-            if (logService != null && file != null) {
-                try { logService.recordImport(file.getBytes(), Map.of(),
-                        ConsoleOperatorResolver.SYSTEM_CONSOLE, error.getMessage()); } catch (Exception ignored) { }
-            }
             return ApiResponse.fail(com.hengshucredit.rule.model.PlatformCode.SYSTEM_ERROR, "导入离线配置失败: " + error.getMessage());
         }
     }

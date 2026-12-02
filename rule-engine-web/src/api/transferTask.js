@@ -47,7 +47,7 @@ async function stageFile(file, activity, config) {
   let upload = uploads.get(file)
   if (!upload || Date.now() - upload.touched >= 23 * 3600000) {
     recordAction(activity, 0, '准备上传配置包 · ' + file.name)
-    const { data } = await request({ ...config, url: base + '/uploads', method: 'post', params: { size: file.size } })
+    const { data } = await request({ ...config, url: base + '/uploads', method: 'post', params: { size: file.size, name: file.name } })
     upload = { ...data, next: 0, touched: Date.now() }
     uploads.set(file, upload)
   }

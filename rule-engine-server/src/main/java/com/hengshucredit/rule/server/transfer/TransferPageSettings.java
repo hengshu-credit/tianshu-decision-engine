@@ -148,13 +148,14 @@ class TransferPageSettings {
         return true;
     }
 
-    void apply(TransferBundle.Resource resource, Map<String,Long> ids, boolean overwrite, TransferInstallationBindings.Profile bindings) {
+    void apply(TransferBundle.Resource resource, Map<String,Long> ids, boolean overwrite, TransferInstallationBindings.Profile bindings, boolean newlyCreated) {
         TransferKey key = TransferKey.parse(resource.key());
         Long owner = ids.get(resource.key());
         if (owner == null || owner <= 0) throw new IllegalArgumentException("附属配置缺少目标资源：" + key.value());
         access.require(key.type().name(), owner, "view");
         var current = export(new TransferKey(key.type(), owner));
         if (review(resource, key.type(), ids, current).fields().isEmpty()) return;
+        if (!newlyCreated) access.requirePermission(key.type().name(), owner, "transfer:overwrite");
         access.requirePermission(key.type().name(), owner, "transfer:import");
         access.requirePermission(key.type().name(), owner, key.type().permissionModule + ":upload");
         if (key.type() != TransferResourceType.PROJECT) access.require(key.type().name(), owner, "edit");

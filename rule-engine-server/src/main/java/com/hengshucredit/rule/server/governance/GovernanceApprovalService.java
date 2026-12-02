@@ -1126,8 +1126,12 @@ public class GovernanceApprovalService {
         GovernanceApprovalRequest request =
                 requireRequest(requestId);
         requireResourcePermission(request.getResourceType(), "view");
-        if ("TRANSFER_PLAN".equals(request.getResourceType()))
+        if ("TRANSFER_PLAN".equals(request.getResourceType())) {
             importPlans.requireReviewVisibility(request.getId(),request.getDraftSnapshotJson());
+            var view = GovernanceRequestView.from(request);
+            return new GovernanceRequestDetail(view,new ResourceDiff("迁移方案见原始包附件清单",List.of(),null),
+                    events(requestId),List.of(),List.of(),false);
+        }
         GovernedResourceVersion base =
                 findVersion(request.getBaseVersionId());
         ResourceSnapshot left = base == null
@@ -1430,7 +1434,7 @@ public class GovernanceApprovalService {
                                     request.getSecretPayloadCiphertext(),
                                     request.getSecretDigest()),
                             requireActor(actor), comment,
-                            terminalStatus);
+                            terminalStatus,request.getId());
             return;
         }
         GovernedResource current = findResource(

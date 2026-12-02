@@ -178,6 +178,27 @@ describe('账户与角色管理页面', () => {
     expect(view.effective).toBe(true)
   })
 
+  test('批量授权仅对已允许导入的项目显示并应用覆盖，不为其余项目保存潜在允许', async () => {
+    const wrapper = mountPage()
+    await flushPromises()
+    const vm = wrapper.vm
+    vm.permissionCatalog = ['view', 'export', 'import', 'overwrite'].map(action => ({
+      permissionGroup: '离线迁移', permissionCode: 'transfer:' + action
+    }))
+    vm.openPermissionDialog({ ...vm.accounts[0], roleIds: [], projectPermissionOverrides: { 2: { 'transfer:import': 'ALLOW' } } })
+    expect(vm.filteredPermissionRows.map(row => row.permissionCode)).toEqual(['transfer:export', 'transfer:import'])
+    vm.permissionScope = 'BATCH'
+    vm.batchProjectIds = ['1', '2']
+    expect(vm.filteredPermissionRows.find(row => row.permissionCode === 'transfer:overwrite').effective).toBe(false)
+    vm.setOverride('transfer:overwrite', 'ALLOW')
+    expect(vm.projectOverrideDraft[1]).toBeUndefined()
+    expect(vm.projectOverrideDraft[2]).toEqual({ 'transfer:import': 'ALLOW', 'transfer:overwrite': 'ALLOW' })
+    vm.setOverride('transfer:import', 'DENY')
+    expect(vm.filteredPermissionRows.some(row => row.permissionCode === 'transfer:overwrite')).toBe(false)
+    expect(vm.projectOverrideDraft[2]).toEqual({ 'transfer:import': 'DENY' })
+    wrapper.unmount()
+  })
+
   test('批量调整一个操作时保留各项目其他差异，目录限定全局操作不能下放', async() => {
     const wrapper = mountPage()
     await flushPromises()

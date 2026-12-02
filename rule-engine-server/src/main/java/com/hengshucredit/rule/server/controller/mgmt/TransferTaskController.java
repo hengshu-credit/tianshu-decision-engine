@@ -24,10 +24,10 @@ public class TransferTaskController {
 
     @PostMapping("/uploads")
     @RequirePermission("transfer:import")
-    public ApiResponse<Map<String, Object>> upload(@RequestParam int size, HttpSession session) {
+    public ApiResponse<Map<String, Object>> upload(@RequestParam int size, @RequestParam(required=false) String name, HttpSession session) {
         if (size <= 0 || size > TransferTaskStore.MAX_SIZE) throw new IllegalArgumentException("配置包为空或超过 512 MiB");
         UUID id = UUID.randomUUID();
-        store.create(id, owner(session), "UPLOAD", "OPEN", size);
+        store.createUpload(id, owner(session), size, name);
         return ApiResponse.ok(Map.of("uploadId", id, "partSize", TransferTaskStore.PART_SIZE));
     }
 

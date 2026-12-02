@@ -190,6 +190,12 @@ public class TransferProjectSetService {
 
     Result process(java.io.InputStream input, long size, String expected, String actor, boolean updateFunctions,
                    Map<String,Long> setTargets, Map<String,Map<String,String>> selections, boolean skipTestCases, TransferProgress progress, TransferImportDecisions decisions) {
+        return process(input,size,expected,actor,updateFunctions,setTargets,selections,skipTestCases,progress,decisions,null);
+    }
+
+    Result process(java.io.InputStream input, long size, String expected, String actor, boolean updateFunctions,
+                   Map<String,Long> setTargets, Map<String,Map<String,String>> selections, boolean skipTestCases,
+                   TransferProgress progress, TransferImportDecisions decisions, TransferPackageInventory inventory) {
         try (var files = new MemberFiles(); var zip = new ZipInputStream(new java.io.BufferedInputStream(input, 65536))) {
             if (size <= 0 || size > MAX_BYTES) throw new IllegalArgumentException("项目合集为空或超过 512 MiB");
             progress.report(0, "读取项目清单并校验预检摘要");
@@ -254,6 +260,7 @@ public class TransferProjectSetService {
                 var decoded = TransferArchivedRuleVersions.expand(new TransferBundleCodec().decodeDeferred(spool));
                 if (!member.sha256().equals(decoded.packageDigest())) throw new IllegalArgumentException("子包摘要不符：" + member.code());
 
+                if (inventory != null) inventory.capture(member.code(),decoded.bundle());
                 if (decisions!=null && (decisions.projects().get(member.code())!=null
                         && "SKIP".equals(decisions.projects().get(member.code()).mode()) || decisions.rows()!=null && decisions.member(member.code()).isEmpty())) continue;
                 Long target = targets.get(member.code());
@@ -617,6 +624,7 @@ public class TransferProjectSetService {
                     .findFirst().orElseThrow();
             var decision=options.decision(String.valueOf(source.get("sourceKey")));
             row.put("delivery",decision.delivery()); row.put("member",decision.member()); row.put("key",decision.key());
+            row.put("requiresOverwrite", source.get("requiresOverwrite"));
             result.add(row);
         }
         return result;
@@ -685,6 +693,27 @@ public class TransferProjectSetService {
     private static MessageDigest sha256() {
         try { return MessageDigest.getInstance("SHA-256"); }
         catch (java.security.NoSuchAlgorithmException impossible) { throw new IllegalStateException(impossible); }
+    }
+
+    /** 已提交的旧方案复用受限 ZIP 读取器，仅恢复原始包清单，不再对当前生产数据执行预检。 */
+    static void restoreInventory(java.nio.file.Path archive, TransferPackageInventory inventory) throws IOException {
+        try (var files = new MemberFiles(); var zip = new ZipInputStream(new java.io.BufferedInputStream(Files.newInputStream(archive)))) {
+            byte[] header = read(zip,"project-set.json",64 * 1024);
+            var manifest = JSON.readValue(header,Manifest.class);
+            if (!"TIANSHU_PROJECT_SET_V1".equals(manifest.format()) || manifest.projects()==null || manifest.projects().isEmpty() || manifest.projects().size()>16)
+                throw new IllegalArgumentException("项目合集清单无效");
+            int index=0, remaining=MAX_BYTES-header.length;
+            for (var member : manifest.projects()) {
+                var entry=checkedEntry(zip,"projects/" + (++index) + ".zip",remaining);
+                remaining -= Math.toIntExact(entry.getSize());
+                var spool=files.create();
+                if (Files.copy(zip,spool,StandardCopyOption.REPLACE_EXISTING)!=entry.getSize()) throw new IOException("历史子包长度不符");
+                var decoded = TransferArchivedRuleVersions.expand(new TransferBundleCodec().decodeDeferred(spool));
+                if (!member.sha256().equals(decoded.packageDigest())) throw new IOException("历史子包摘要不符");
+                inventory.capture(member.code(),decoded.bundle());
+            }
+            if (zip.getNextEntry()!=null) throw new IOException("历史项目合集包含未登记的子包");
+        }
     }
 
     private static ZipEntry checkedEntry(ZipInputStream zip, String path, int limit) throws IOException {

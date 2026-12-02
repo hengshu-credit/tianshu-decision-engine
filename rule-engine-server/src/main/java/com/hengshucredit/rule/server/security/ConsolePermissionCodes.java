@@ -59,6 +59,8 @@ public final class ConsolePermissionCodes {
         definitions.add(new PermissionDefinition(
                 "transfer:import", "导入迁移包", "离线迁移", "ACTION", null, 882));
         definitions.add(new PermissionDefinition(
+                "transfer:overwrite", "允许覆盖已有版本", "离线迁移", "ACTION", null, 883));
+        definitions.add(new PermissionDefinition(
                 "approval:view", "查看审批", "审批管理", "MENU", "/approval", 900));
         definitions.add(new PermissionDefinition(
                 "approval:submit", "提交审批", "审批管理", "ACTION", null, 901));

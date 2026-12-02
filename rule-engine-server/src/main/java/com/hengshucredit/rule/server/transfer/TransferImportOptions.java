@@ -151,6 +151,19 @@ public record TransferImportOptions(Long targetProjectId,
         return decisions == null || decisions.rows()==null ? null : decisions.rows().stream().filter(row -> key.equals(row.key())).findFirst().orElse(null);
     }
 
+    boolean fixedImport(TransferBundle.Resource resource) {
+        var choice = decision(resource.key());
+        if (choice == null) return resource.fixedBusinessVersion() != null;
+        return "OVERWRITE_FIXED".equals(choice.action()) || "NEW_VERSION".equals(choice.action()) && !choice.latest();
+    }
+
+    boolean overwritesFixed(String key, boolean projectSet) {
+        var choice = decision(key);
+        if (choice != null) return "OVERWRITE_FIXED".equals(choice.action());
+        return "OVERWRITE_FIXED".equals(normalizedResourceActions().get(key))
+                || projectSet && overwriteSelection != null && overwriteSelection.containsKey(key);
+    }
+
     static Map<String, Long> validateSetTargets(Map<String, Long> targets) {
         if (targets == null || targets.isEmpty()) return Map.of();
         var used = new java.util.HashSet<Long>();

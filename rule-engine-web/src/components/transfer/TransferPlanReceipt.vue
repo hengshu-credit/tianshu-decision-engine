@@ -14,6 +14,27 @@
     <div v-if="plan.progress?.message && ['READY', 'STAGED'].includes(plan.planStatus)" role="status">
       <el-progress :percentage="Number(plan.progress.percent)" />{{ plan.progress.message }}
     </div>
+    <dl class="package-facts">
+      <div><dt>原始 ZIP</dt><dd>{{ plan.packageName || '历史记录未保存文件名' }}</dd></div>
+      <div><dt>包类型</dt><dd>{{ { RESOURCE_PACKAGE: '资源包', PROJECT_SET: '项目合集' }[plan.packageKind] || '未记录' }}</dd></div>
+      <div><dt>文件大小</dt><dd>{{ plan.packageSize == null ? '未记录' : Number(plan.packageSize).toLocaleString() + ' 字节' }}</dd></div>
+      <div class="package-digest"><dt>SHA-256</dt><dd>{{ plan.packageDigest || '未记录' }}</dd></div>
+    </dl>
+    <p v-if="plan.reviewComment" class="review-comment"><strong>{{ plan.planStatus === 'REJECTED' ? '驳回原因' : '审批意见' }}</strong> {{ plan.reviewComment }}</p>
+    <details v-if="Array.isArray(plan.packageEntries)" :key="id" class="package-manifest">
+      <summary>查看原始包清单 · {{ plan.packageName || '历史附件' }}</summary>
+      <p>共 {{ plan.packageEntries.length }} 项，已选 {{ selectedCount }} 项，未选 {{ plan.packageEntries.length - selectedCount }} 项。</p>
+      <el-table :data="plan.packageEntries" max-height="320" border>
+        <el-table-column label="资源" min-width="170">
+          <template #default="{ row }">{{ row.restricted ? '受限资源' : row.resourceName || row.resourceCode || row.key }}</template>
+        </el-table-column>
+        <el-table-column label="资源编码" min-width="140"><template #default="{ row }">{{ row.restricted ? '—' : row.resourceCode || '—' }}</template></el-table-column>
+        <el-table-column label="所属成员" min-width="120"><template #default="{ row }">{{ row.restricted ? '—' : row.member || '—' }}</template></el-table-column>
+        <el-table-column label="类型" min-width="110"><template #default="{ row }">{{ row.restricted ? '—' : row.resourceType }}</template></el-table-column>
+        <el-table-column label="执行选择" width="95"><template #default="{ row }">{{ row.selected ? '已选' : '未选' }}</template></el-table-column>
+      </el-table>
+    </details>
+    <h4>所选资源的执行方案</h4>
     <el-table :data="rows" max-height="360" border>
       <el-table-column prop="member" label="项目" min-width="120" show-overflow-tooltip />
       <el-table-column prop="resourceCode" label="资源编码" min-width="140" show-overflow-tooltip />
@@ -36,6 +57,7 @@
 </template>
 <script>
 import request from '@/api/request'
+import { planStatusLabel } from './planStatus'
 const actions = {
   NEW_VERSION: '新增版本',
   CREATE: '新增',
@@ -49,19 +71,10 @@ export default {
   props: { id: { type: [Number, String], required: true }, approvalStatus: String },
   data: () => ({ plan: null, running: false, timer: null }),
   computed: {
-    statusLabel() {
-      return (
-        {
-          PENDING: '待审批',
-          READY: '审批通过，等待执行',
-          STAGED: '配置已写入，正在处理资源',
-          APPLIED: '执行完成',
-          FAILED: '审批通过，执行失败',
-          REJECTED: '已退回',
-          CANCELLED: '已取消',
-        }[this.plan.planStatus] || this.plan.planStatus
-      )
+    selectedCount() {
+      return (this.plan?.packageEntries || []).filter(entry => entry.selected).length
     },
+    statusLabel() { return planStatusLabel(this.plan.planStatus) },
     rows() {
       const actual = new Map(
         (this.plan.execution?.resources || []).map((row) => [(row.member || '') + '|' + row.sourceKey, row])
@@ -83,6 +96,7 @@ export default {
     id: {
       immediate: true,
       handler() {
+        this.plan = null
         this.load()
       },
     },
@@ -118,6 +132,7 @@ export default {
 <style scoped>
 .receipt-heading {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 12px;
   margin-bottom: 12px;
@@ -127,5 +142,13 @@ export default {
 }
 .plan-receipt {
   margin: 16px 0;
+  min-width: 0;
+  max-width: 100%;
 }
+.package-facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(180px, 100%), 1fr)); gap: 12px; }
+.package-facts dt { color: var(--tianshu-text-tertiary); }
+.package-facts dd { margin: 4px 0 0; overflow-wrap: anywhere; }
+.package-digest { grid-column: 1 / -1; }
+.package-manifest summary { cursor: pointer; padding: 8px 0; overflow-wrap: anywhere; color: var(--el-color-primary); }
+.review-comment { white-space: pre-wrap; overflow-wrap: anywhere; }
 </style>

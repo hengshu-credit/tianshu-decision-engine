@@ -47,7 +47,9 @@ final class TransferImportPlanAdapter implements GovernedResourceAdapter {
 
     @Override
     public ResourceDiff diff(ResourceSnapshot left, ResourceSnapshot right) {
-        return JsonResourceDiff.compare(left, right);
+        return JsonResourceDiff.compare(
+                ResourceSnapshot.ofJson(GovernanceRequestView.viewSnapshot(resourceType(),left.snapshotJson())),
+                ResourceSnapshot.ofJson(GovernanceRequestView.viewSnapshot(resourceType(),right.snapshotJson())));
     }
 
     @Override
@@ -60,8 +62,9 @@ final class TransferImportPlanAdapter implements GovernedResourceAdapter {
 
     @Override
     public void onCreateApprovalTerminated(
-            ResourceSnapshot draft, String actor, String comment, String status) {
+            ResourceSnapshot draft, String actor, String comment, String status, Long requestId) {
         var plan = plans.verify(draft);
+        if (!java.util.Objects.equals(plan.approval(),requestId)) throw new IllegalArgumentException("迁移方案与审批申请不匹配");
         if ("PENDING".equals(plan.status()))
             store.status(
                     plan.id(), status, java.util.Map.of("comment", comment == null ? "" : comment));

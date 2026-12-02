@@ -3,6 +3,7 @@ package com.hengshucredit.rule.server.governance;
 import com.hengshucredit.rule.model.entity.GovernanceApprovalRequest;
 
 import java.time.LocalDateTime;
+import java.util.List;
 
 public record GovernanceRequestView(
         Long id,
@@ -35,6 +36,18 @@ public record GovernanceRequestView(
         LocalDateTime createTime,
         LocalDateTime updateTime) {
 
+    /** 旧迁移申请包含当时的目标差异，仅通过复核当前范围的附件详情展示。 */
+    public static String viewSnapshot(String type, String json) {
+        if (!"TRANSFER_PLAN".equals(type) || json == null) return json;
+        var raw = com.hengshucredit.rule.server.artifact.CanonicalJson.readMap(json);
+        var safe = new java.util.LinkedHashMap<String,Object>();
+        for (String key : List.of("id","planCode","planName","packageDigest","reviewDigest","scope","projectId","resourceCount")) {
+            Object value = raw.get(key);
+            if (value instanceof String || value instanceof Number) safe.put(key,value);
+        }
+        return com.hengshucredit.rule.server.artifact.CanonicalJson.write(safe);
+    }
+
     public static GovernanceRequestView from(
             GovernanceApprovalRequest request) {
         return new GovernanceRequestView(
@@ -52,8 +65,8 @@ public record GovernanceRequestView(
                 request.getPublishMode(),
                 request.getTargetVersionId(),
                 request.getExpectedTargetSnapshotId(),
-                request.getDraftSnapshotJson(),
-                request.getSubmittedSnapshotJson(),
+                viewSnapshot(request.getResourceType(),request.getDraftSnapshotJson()),
+                viewSnapshot(request.getResourceType(),request.getSubmittedSnapshotJson()),
                 request.getSnapshotDigest(),
                 request.getSecretDigest() != null,
                 request.getDependencyDigest(),

@@ -59,6 +59,12 @@ public class TransferTaskStore {
                 id.toString(), session, operation, status, size, requestDigest == null ? null : CanonicalJson.write(new Confirmed(requestDigest, null)));
     }
 
+    public void createUpload(UUID id,String session,int size,String name) {
+        var fileName = TransferPackageInventory.fileName(name);
+        db.update("INSERT INTO offline_transfer_task(task_id,session_digest,operation_type,status,file_size,result_json) VALUES(?,?,'UPLOAD','OPEN',?,?)",
+                id.toString(),session,size,fileName==null ? null : CanonicalJson.write(Map.of("packageName",fileName)));
+    }
+
     public Task upload(UUID id, String session) {
         Task task = owned(id, session);
         if (!"UPLOAD".equals(task.operation())) throw new IllegalArgumentException("请选择上传的配置包");

@@ -10,6 +10,22 @@ import {
 } from '@/security/permissionState'
 
 describe('控制台最终权限状态', () => {
+  test('迁移浏览由当前范围的导入、导出或原独立查看派生，覆盖必须与导入同范围', () => {
+    setCurrentUser({ permissions: ['transfer:export', 'transfer:import', 'transfer:overwrite'], defaultPermissions: [],
+      projectAccessMode: 'SELECTED', projectIds: [2, 3, 4], projectPermissionOverrides: {
+        2: { 'transfer:view': 'DENY', 'transfer:import': 'ALLOW', 'transfer:overwrite': 'ALLOW' },
+        3: { 'transfer:export': 'ALLOW', 'transfer:overwrite': 'ALLOW' }, 4: { 'transfer:view': 'ALLOW' }
+      } })
+    expect(hasPermission('transfer:view', { projectId: 2 })).toBe(true)
+    expect(hasPermission('transfer:view', { projectId: 3 })).toBe(true)
+    expect(hasPermission('transfer:view', { projectId: 4 })).toBe(true)
+    expect(hasPermission('transfer:overwrite', { projectId: 2 })).toBe(true)
+    expect(hasPermission('transfer:overwrite', { projectId: 3 })).toBe(false)
+    expect(hasPermission('transfer:view', { projectId: 5 })).toBe(false)
+    expect(hasPermission('transfer:import', { projectId: 4 })).toBe(false)
+    expect(hasPermission('transfer:overwrite', { scope: 'GLOBAL' })).toBe(false)
+  })
+
   test('机构鉴权只使用默认全局授权，管理还要求全局可编辑', () => {
     const permissions = ['institution-auth:view', 'institution-auth:manage']
     setCurrentUser({ permissions, defaultPermissions: [], projectPermissionOverrides: { 7: { 'institution-auth:manage': 'ALLOW' } } })

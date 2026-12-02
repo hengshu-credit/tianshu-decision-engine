@@ -59,6 +59,10 @@ public interface GovernedResourceAdapter {
      * Called for create approvals that own server-side staging data.
      * The request snapshot was normalized before it was persisted.
      */
+    default void onCreateApprovalTerminated(ResourceSnapshot requestSnapshot,String actor,String comment,String status,Long requestId) {
+        onCreateApprovalTerminated(requestSnapshot,actor,comment,status);
+    }
+
     default void onCreateApprovalTerminated(
             ResourceSnapshot requestSnapshot,
             String actor,

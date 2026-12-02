@@ -16,6 +16,7 @@ import java.util.stream.Collectors;
 public class ConsoleProjectAccess {
     private static final String ATTRIBUTE = ConsoleProjectAccess.class.getName();
     private static final ThreadLocal<Scope> ASYNC_SCOPE = new ThreadLocal<>();
+    private static final ThreadLocal<Scope> IMPORT_APPLICANT = new ThreadLocal<>();
     @Resource private RuleEngineConsoleLoginProperties properties;
     @Resource private ConsoleUserProjectMapper projects;
     @Resource private ConsolePermissionService permissions;
@@ -56,6 +57,35 @@ public class ConsoleProjectAccess {
     public void requirePermission(String permission, Long projectId) {
         Scope scope = current();
         if (scope != null && !scope.can(permission, projectId)) throw new ConsoleAccessDeniedException("当前项目/全局范围无此操作权限: " + permission);
+        Scope applicant = IMPORT_APPLICANT.get();
+        if (applicant != null && !permission.endsWith(":approve") && !applicant.can(permission, projectId)) {
+            throw new ConsoleAccessDeniedException("迁移申请人缺少目标范围的授权: " + permission);
+        }
+    }
+
+    public void requireNewProjectPermission(String code) {
+        Scope actor = current();
+        Scope applicant = IMPORT_APPLICANT.get();
+        if (actor != null && !actor.allowsNewProjectAction(code)
+                || applicant != null && !code.endsWith(":approve") && !applicant.allowsNewProjectAction(code))
+            throw new ConsoleAccessDeniedException("新建目标项目需要全部项目范围的 " + code);
+    }
+
+    /** 每个迁移事务重取操作人及申请人授权；资源审批权单独由操作人承担。 */
+    public <T> T withImportApplicant(long userId, java.util.function.Supplier<T> action) {
+        Scope actor = current();
+        if (actor == null || actor.userId() == null) throw new ConsoleAccessDeniedException("迁移执行缺少操作账户");
+        Scope previous = IMPORT_APPLICANT.get();
+        Scope previousActor = ASYNC_SCOPE.get();
+        var refreshed = permissions.scope(actor.userId());
+        var applicant = actor.userId().equals(userId) ? refreshed : permissions.scope(userId);
+        ASYNC_SCOPE.set(refreshed);
+        IMPORT_APPLICANT.set(applicant);
+        try { return action.get(); }
+        finally {
+            if (previous == null) IMPORT_APPLICANT.remove(); else IMPORT_APPLICANT.set(previous);
+            if (previousActor == null) ASYNC_SCOPE.remove(); else ASYNC_SCOPE.set(previousActor);
+        }
     }
 
     public void requireGlobalEditable() {
@@ -135,8 +165,12 @@ public class ConsoleProjectAccess {
         public boolean allowsProject(Long id) { return id != null && id > 0 && (allProjects || projectIds.contains(id)); }
         public boolean globalCan(String code) {
             if (code == null) return false;
+            if ("transfer:overwrite".equals(code) && !globalCan("transfer:import")) return false;
             if (code.startsWith("account:") || code.startsWith("role:")) return permissions.contains(code);
             if (!globalAccessible) return false;
+            if ("transfer:view".equals(code)) {
+                return permissions.contains(code) || globalCan("transfer:import") || globalCan("transfer:export");
+            }
             if (code != null && code.startsWith("institution-auth:")) return permissions.contains(code) && (code.endsWith(":view") || globalEditable);
             if (code != null && code.startsWith("system:")) return permissions.contains(code)
                     && (code.equals("system:view") || code.equals("system:audit") || globalEditable);
@@ -145,25 +179,39 @@ public class ConsoleProjectAccess {
             return permissions.contains(code) && (globalEditable || !isContentMutation(code));
         }
         public boolean allProjectPermission(String code) {
+            if ("transfer:overwrite".equals(code) && !allProjectPermission("transfer:import")) return false;
             return allProjects && permissions.contains(code) && projectOverrides.values().stream().noneMatch(value -> "DENY".equals(value.get(code)));
         }
         public boolean can(String code, Long projectId) {
+            if ("transfer:overwrite".equals(code) && !can("transfer:import", projectId)) return false;
             if (!isProjectPermission(code)) return globalCan(code);
             if (projectId == null || projectId <= 0) return globalCan(code);
             if (!allowsProject(projectId)) return false;
+            if ("transfer:view".equals(code) && (can("transfer:import", projectId) || can("transfer:export", projectId))) return true;
             String effect = projectOverrides.getOrDefault(projectId, java.util.Map.of()).get(code);
             return "ALLOW".equals(effect) || (!"DENY".equals(effect) && permissions.contains(code));
         }
         public boolean can(String code) {
+            if ("transfer:overwrite".equals(code)) {
+                if (globalCan(code) || allProjects && permissions.contains(code) && permissions.contains("transfer:import")) return true;
+                return java.util.stream.Stream.concat(projectIds.stream(), projectOverrides.keySet().stream()).anyMatch(id -> can(code, id));
+            }
             if (!isProjectPermission(code)) return globalCan(code);
+            if ("transfer:view".equals(code) && (can("transfer:import") || can("transfer:export"))) return true;
             if (globalCan(code) || (allProjects && permissions.contains(code))) return true;
             return projectIds.stream().anyMatch(id -> can(code, id)) || (allProjects && projectOverrides.keySet().stream().anyMatch(id -> can(code, id)));
         }
         public Set<String> availablePermissions() {
             var codes = new java.util.LinkedHashSet<>(permissions);
             projectOverrides.values().forEach(value -> codes.addAll(value.keySet()));
+            if (can("transfer:view")) codes.add("transfer:view");
             codes.removeIf(code -> !can(code));
             return Set.copyOf(codes);
+        }
+        public boolean allowsNewProjectAction(String code) {
+            if ("transfer:overwrite".equals(code) && !permissions.contains("transfer:import")) return false;
+            return allProjects && (permissions.contains(code) || "transfer:view".equals(code)
+                    && (permissions.contains("transfer:import") || permissions.contains("transfer:export")));
         }
         public String projectSql() { return projectIds.isEmpty() ? "NULL" : projectIds.stream().sorted().map(String::valueOf).collect(Collectors.joining(",")); }
     }
@@ -180,6 +228,6 @@ public class ConsoleProjectAccess {
         if (code.startsWith("project-auth:")) return !code.endsWith(":view") && !code.endsWith(":logs");
         return code.endsWith(":create") || code.endsWith(":edit") || code.endsWith(":delete")
                 || code.endsWith(":upload") || code.endsWith(":approve") || code.endsWith(":submit")
-                || Set.of("model:replace", "ledger:manage", "transfer:import", "rule:deploy", "billing:send").contains(code);
+                || Set.of("model:replace", "ledger:manage", "transfer:import", "transfer:overwrite", "rule:deploy", "billing:send").contains(code);
     }
 }

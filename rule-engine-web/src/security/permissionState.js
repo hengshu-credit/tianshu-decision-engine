@@ -82,10 +82,12 @@ function isGlobalWrite(code) {
   if (code.startsWith('institution-auth:')) return !code.endsWith(':view')
   if (code.startsWith('project-auth:')) return !code.endsWith(':view') && !code.endsWith(':logs')
   return /:(create|edit|delete|upload|submit|approve)$/.test(code)
-    || ['model:replace', 'ledger:manage', 'transfer:import'].includes(code)
+    || ['model:replace', 'ledger:manage', 'transfer:import', 'transfer:overwrite'].includes(code)
 }
 
 export function allowsScope(user, code, resource) {
+  if (code === 'transfer:view' && ['transfer:import', 'transfer:export'].some(action => allowsScope(user, action, resource))) return true
+  if (code === 'transfer:overwrite' && !allowsScope(user, 'transfer:import', resource)) return false
   const hasDefault = user.defaultPermissions.includes(code)
   if (code.startsWith('account:') || code.startsWith('role:')) return hasDefault
   if (code === 'function:native') {
@@ -114,6 +116,7 @@ export function hasPermission(permissionCode, resource) {
   if (resource || !isProjectPermission(permissionCode)) {
     return allowsScope(user, permissionCode, resource || { scope: 'GLOBAL' })
   }
+  if (permissionCode === 'transfer:view') return ['transfer:view', 'transfer:import', 'transfer:export'].some(code => user.permissions.includes(code))
   return user.permissions.includes(permissionCode)
 }
 

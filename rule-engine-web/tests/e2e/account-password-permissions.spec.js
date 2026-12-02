@@ -168,3 +168,29 @@ test('按模块筛选角色权限时保留其他模块原有操作', async ({ pa
   expect(state.saved[0].permissionCodes).toEqual(['database:view', 'institution-auth:delete'])
   state.assertClean()
 })
+
+test('角色只配置迁移导出和导入，覆盖已有版本开关依赖导入', async ({ page }) => {
+  const transferCatalog = ['view', 'export', 'import', 'overwrite'].map((action, index) => ({
+    permissionGroup: '离线迁移', permissionCode: 'transfer:' + action,
+    permissionName: ['浏览迁移记录', '导出', '导入', '允许覆盖已有版本'][index]
+  }))
+  const state = await setup(page, ['role:view', 'role:manage'], undefined, { catalog: transferCatalog, roles })
+  await page.goto(state.origin + '/#/account')
+  await page.getByRole('button', { name: '配置权限' }).click()
+  const panel = page.getByRole('dialog', { name: '配置角色' })
+  await expect(panel.getByText('浏览迁移记录')).toHaveCount(0)
+  const overwrite = panel.getByRole('switch', { name: '允许覆盖已有版本' })
+  await expect(overwrite).toHaveCount(0)
+  await panel.getByText('导出', { exact: true }).click()
+  await expect(overwrite).toHaveCount(0)
+  await panel.getByText('导入', { exact: true }).click()
+  await panel.locator('.el-switch').filter({ has: page.getByRole('switch', { name: '允许覆盖已有版本' }) }).click()
+  await expect(overwrite).toBeChecked()
+  await panel.getByText('导入', { exact: true }).click()
+  await expect(overwrite).toHaveCount(0)
+  await panel.getByText('导入', { exact: true }).click()
+  await panel.getByRole('button', { name: '保存角色' }).click()
+  await expect(panel).toBeHidden()
+  expect(state.saved[0].permissionCodes).toEqual(['database:view', 'transfer:export', 'transfer:import'])
+  state.assertClean()
+})

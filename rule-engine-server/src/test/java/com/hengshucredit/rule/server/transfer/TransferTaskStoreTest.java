@@ -171,7 +171,7 @@ public class TransferTaskStoreTest {
         var tasks = new TransferTaskService(store, null, set, null, new ConsoleProjectAccess(),
                 new ConsoleAccessGuard(login, null), new ConsoleOperatorResolver(), transaction);
         var plans=new TransferImportPlanService(null,null,null,null,null,null,null,json,transaction.getTransactionManager()) {
-            @Override public Map<String,Object> submit(java.nio.file.Path file,boolean group,String expected,TransferImportOptions intent,String actor) throws java.io.IOException {
+            @Override public Map<String,Object> submit(java.nio.file.Path file,String fileName,boolean group,String expected,TransferImportOptions intent,String actor) throws java.io.IOException {
                 assertTrue(group); assertEquals(digest,expected); assertArrayEquals(new byte[]{77},java.nio.file.Files.readAllBytes(file));
                 assertTrue(intent.skipTestCases()); assertTrue(intent.updateFunctions());
                 assertEquals(Map.of("HENGSHUCREDIT",Map.of("RULE:31","token")),intent.setOverwriteSelections());

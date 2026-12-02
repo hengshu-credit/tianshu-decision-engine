@@ -372,12 +372,23 @@ public class ConsoleDataPermissionHandler implements MultiDataPermissionHandler 
         if (!scope.can("transfer:view")) return "1=0";
         String match="governance_approval_request".equals(table)
                 ? "ip.approval_request_id="+alias+".id" : "ip.id="+alias+".resource_id";
-        String project="ips.target_project_id";
-        String permitted="(("+project+">0 AND "+projectPermission(scope,project,"transfer:view")+")"
-                +(scope.globalCan("transfer:view") ? " OR "+project+"=0" : "")
-                +(scope.allProjects() && scope.permissions().contains("transfer:view") ? " OR "+project+"=-1" : "")+")";
-        return "EXISTS (SELECT 1 FROM offline_import_plan ip JOIN offline_import_plan_scope known ON known.plan_id=ip.id WHERE "+match
-                +" AND NOT EXISTS (SELECT 1 FROM offline_import_plan_scope ips WHERE ips.plan_id=ip.id AND NOT "+permitted+"))";
+        return "EXISTS (SELECT 1 FROM offline_import_plan ip WHERE " + match + " AND "
+                + importPlanTargets(scope, "ip.id") + ")";
+    }
+
+    /** 迁移历史与审批队列都要求当前账户可查看方案的所有目标。 */
+    public String applicantPlanTargets(ConsoleProjectAccess.Scope scope) {
+        return importPlanTargets(scope, "p.id");
+    }
+
+    private String importPlanTargets(ConsoleProjectAccess.Scope scope, String planId) {
+        String project = "ips.target_project_id";
+        String permitted = "((" + project + ">0 AND " + projectPermission(scope, project, "transfer:view") + ")"
+                + (scope.globalCan("transfer:view") ? " OR " + project + "=0" : "")
+                + (scope.allowsNewProjectAction("transfer:view") ? " OR " + project + "=-1" : "") + ")";
+        return "EXISTS (SELECT 1 FROM offline_import_plan_scope known WHERE known.plan_id=" + planId + ")"
+                + " AND NOT EXISTS (SELECT 1 FROM offline_import_plan_scope ips WHERE ips.plan_id=" + planId
+                + " AND NOT " + permitted + ")";
     }
 
     private String resourceModule(ConsoleProjectAccess.Scope s, String type, String projectId) {
@@ -447,6 +458,15 @@ public class ConsoleDataPermissionHandler implements MultiDataPermissionHandler 
     }
 
     private String projectPermission(ConsoleProjectAccess.Scope scope, String column, String permission) {
+        if ("transfer:view".equals(permission)) {
+            return "(" + directProjectPermission(scope, column, permission)
+                    + " OR " + directProjectPermission(scope, column, "transfer:import")
+                    + " OR " + directProjectPermission(scope, column, "transfer:export") + ")";
+        }
+        return directProjectPermission(scope, column, permission);
+    }
+
+    private String directProjectPermission(ConsoleProjectAccess.Scope scope, String column, String permission) {
         boolean inherited = scope.permissions().contains(permission);
         String effect = inherited ? "DENY" : "ALLOW";
         String ids = scope.projectOverrides().entrySet().stream().filter(entry -> effect.equals(entry.getValue().get(permission)))

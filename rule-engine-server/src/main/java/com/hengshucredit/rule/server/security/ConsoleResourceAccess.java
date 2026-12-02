@@ -127,12 +127,18 @@ public class ConsoleResourceAccess {
                 if (projectId != null && projectId > 0) access.requireProject(projectId);
                 checkModules(type, resourceId, snapshot, action, projectId);
             } else {
-                var scope = access.current();
-                if (!scope.allProjectPermission("project:create")) throw new ConsoleAccessDeniedException("新建项目需要全部项目的新增权限");
-                ConsoleDataPermissionHandler.authorizeDraftAction("project", "create");
+                authorizeProjectCreation();
             }
         }
         return projectId;
+    }
+
+    public void authorizeProjectCreation() {
+        var scope = access.current();
+        if (scope == null) return;
+        if (!scope.allProjectPermission("project:create")) throw new ConsoleAccessDeniedException("新建项目需要全部项目的新增权限");
+        access.requireNewProjectPermission("project:create");
+        ConsoleDataPermissionHandler.authorizeDraftAction("project", "create");
     }
 
     private Long number(Object value) { return value instanceof Number number ? number.longValue() : null; }

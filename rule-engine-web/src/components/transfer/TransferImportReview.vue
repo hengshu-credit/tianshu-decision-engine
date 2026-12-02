@@ -25,7 +25,7 @@
       此包有资源未注明导出时的版本选择。双击生产内容的“是否最新”可指定发布后是否切换最新版。
     </p>
     <div class="selection-bar">
-      <span aria-live="polite">已勾选 {{ picked.size }} 项，当前匹配 {{ filtered.length }} 项</span>
+      <span aria-live="polite">原始 ZIP 整包送审。可核对资源中，已选 {{ picked.size }} 项，未选 {{ rows.length - picked.size }} 项。当前匹配 {{ filtered.length }} 项</span>
       <el-button link @click="select(filtered, true)">选择全部匹配项</el-button>
       <el-button link @click="picked = new Set()">清空勾选</el-button>
     </div>
@@ -129,7 +129,7 @@
               :aria-label="col.label"
               @change="commit(row, col.key)"
               @keydown.esc.stop="cancel"
-              ><el-option label="是" :value="true" /><el-option label="否" :value="false"
+              ><el-option label="是" :value="true" :disabled="!!row.targetId && row.canOverwriteVersion !== true" /><el-option label="否" :value="false"
             /></el-select>
             <el-input
               v-else-if="editing(row, col.key)"
@@ -391,16 +391,16 @@ export default {
           targetCode: row.targetCode || row.resourceCode,
           targetName: row.targetName || row.resourceName,
           targetVersion: row.baselineVersion,
-          latest: row.sourceLatest === '是',
+          latest: row.sourceLatest === '是' && (!row.targetId || row.canOverwriteVersion === true),
           action:
             row.builtin === '是' || (row.resourceType === 'PROJECT' && row.targetId)
               ? 'REUSE'
               : row.resourceType === 'PROJECT'
                 ? 'CREATE'
                 : 'NEW_VERSION',
-          delivery: row.resourceType === 'PROJECT' ? 'PUBLISH' : 'DRAFT',
+          delivery: row.defaultDelivery || (row.resourceType === 'PROJECT' ? 'PUBLISH' : 'DRAFT'),
         }
-        if (!keep || this.picked.has(row.rowId)) picked.add(row.rowId)
+        if (keep ? this.picked.has(row.rowId) : row.initiallySelected !== false) picked.add(row.rowId)
       }
       this.rows = rows
       this.choices = choices
@@ -435,8 +435,11 @@ export default {
         ['CREATE', '另行新增'],
       ]
       if (row.targetId) {
-        items.push(['REUSE', '复用'], ['OVERWRITE', '覆盖'])
-        if (row.baselineVersion) items.push(['OVERWRITE_FIXED', '覆盖指定版本'])
+        items.push(['REUSE', '复用'])
+        if (row.canOverwriteVersion === true) {
+          items.push(['OVERWRITE', '覆盖'])
+          if (row.baselineVersion) items.push(['OVERWRITE_FIXED', '覆盖指定版本'])
+        }
       }
       return items
     },

@@ -322,7 +322,7 @@ public class OfflineResourceTransferService {
         var authorization = packagePermissionIssues(selectedResources, submitted, preserveSourceScope);
         if (!authorization.isEmpty()) {
             if (lock) throw new IllegalArgumentException(String.join("；", authorization));
-            return packageInventory(decoded, selectedResources, authorization);
+            return packageInventory(decoded, selectedResources, authorization, submitted, preserveSourceScope);
         }
         var options=bindAvailable(decoded,submitted,selectedResources);
         var review = new Review(decoded.packageDigest(), options, lock, TransferSelection.index(selectedResources));
@@ -443,11 +443,23 @@ public class OfflineResourceTransferService {
             var source=included.get(key);
             if (key.startsWith("FUNCTION:") && TransferFunctionTargets.reserved(source.configuration()) && targets.containsKey(key) && targets.get(key).reused())
                 item.put("builtIn",true);
-            Long destination=longValue(source.configuration().get("_transferGlobalDestination"));
-            if(destination==null) destination=options.targetProjectId();
-            if ("GLOBAL".equals(options.normalizedScope()) || preserveSourceScope && TransferProjectUpdate.shared(source,included)
-                    && !source.configuration().containsKey("_transferGlobalDestination")) destination=0L;
+            Long destination=destinationProject(source, options, preserveSourceScope, included);
+            var target = targets.get(key);
+            if (target != null && target.id() != null && target.id() > 0) {
+                var owner = productionRows.get(TransferKey.parse(key).type().name() + ":" + target.id());
+                if (key.startsWith("PROJECT:")) destination = target.id();
+                else if (owner != null) destination = owner.getProjectId() == null ? 0L : owner.getProjectId();
+            }
             item.put("destinationProjectId",destination);
+            var currentScope = transferAccess == null ? null : transferAccess.current();
+            item.put("targetProjectId", destination != null && destination > 0 ? destination : null);
+            item.put("canOverwriteVersion", currentScope != null && destination != null && currentScope.can("transfer:overwrite", destination));
+            item.put("requiresOverwrite", !skipped.containsKey(key) && needsOverwrite(source, target, candidates.contains(key), options, preserveSourceScope));
+            var choice = options.decision(key);
+            boolean publication = choice == null ? !key.startsWith("RULE:") || Boolean.TRUE.equals(options.publishRules())
+                    : "PUBLISH".equals(choice.delivery());
+            item.put("requiresPublicationApproval", publication && !skipped.containsKey(key)
+                    && !key.startsWith("RULE_VERSION:") && (target == null || !target.reused()));
             if (source.configuration().get("_transferNewGlobalProject")!=null) {
                 item.put("destinationCode",source.configuration().get("_transferNewGlobalProject")); item.put("destinationName",options.decisions().global().name());
             } else if (destination!=null && destination>0 && projectUpdates!=null && transferAccess!=null) {
@@ -592,6 +604,27 @@ public class OfflineResourceTransferService {
         return List.copyOf(issues);
     }
 
+    private static boolean needsOverwrite(TransferBundle.Resource item, PreviewTarget target, boolean candidate,
+                                          TransferImportOptions options, boolean projectSet) {
+        if (target == null || target.id() == null || target.id() <= 0) return false;
+        var decision = options.decision(item.key());
+        if (decision != null && ("REUSE".equals(decision.action()) || "CREATE".equals(decision.action()))) return false;
+        if (options.fixedImport(item)) return !target.reused() && options.overwritesFixed(item.key(), projectSet);
+        return !target.reused() || candidate;
+    }
+
+    private Long destinationProject(TransferBundle.Resource item, TransferImportOptions options, boolean preserveScope,
+                                    Map<String,TransferBundle.Resource> included) {
+        var data = item.configuration();
+        if (data.containsKey("_transferGlobalDestination")) return longValue(data.get("_transferGlobalDestination"));
+        if (data.containsKey("_transferNewGlobalProject")) return null;
+        if ("GLOBAL".equals(options.normalizedScope()) || Boolean.TRUE.equals(data.get("_transferProtectedGlobal"))
+                || Boolean.TRUE.equals(data.get("_transferPreserveGlobal")) || preserveScope && TransferProjectUpdate.shared(item, included)
+                || item.key().startsWith("FUNCTION:") && TransferFunctionTargets.reserved(data)) return 0L;
+        String source = item.key().startsWith("PROJECT:") ? String.valueOf(TransferKey.parse(item.key()).id()) : String.valueOf(data.get("projectId"));
+        return options.projectBindings() == null ? options.targetProjectId() : options.projectBindings().getOrDefault(source, options.targetProjectId());
+    }
+
     private List<String> plannedWriteIssues(List<TransferBundle.Resource> active, TransferImportOptions options, boolean preserveScope,
                                           Map<String,TransferBundle.Resource> included, Map<String,PreviewTarget> targets,
                                           List<TransferOverwriteCandidate> candidates) {
@@ -603,18 +636,16 @@ public class OfflineResourceTransferService {
             var type = TransferKey.parse(item.key()).type();
             var target = targets.get(item.key());
             if (type == TransferResourceType.RULE_VERSION || target != null && target.reused() && !changed.contains(item.key())) continue;
-            boolean shared = "GLOBAL".equals(options.normalizedScope()) || preserveScope && TransferProjectUpdate.shared(item,included)
-                    || type == TransferResourceType.FUNCTION && TransferFunctionTargets.reserved(item.configuration());
-            Long project = shared ? Long.valueOf(0) : options.targetProjectId();
-            if (!shared && options.projectBindings() != null) project = options.projectBindings().getOrDefault(
-                    String.valueOf(item.configuration().get("projectId")), project);
-            boolean creatingProject = !shared && Boolean.TRUE.equals(options.createProject());
+            Long project = destinationProject(item,options,preserveScope,included);
+            boolean creatingProject = project == null && (Boolean.TRUE.equals(options.createProject()) || item.configuration().containsKey("_transferNewGlobalProject"));
             if (project == null && !creatingProject) continue;
             final Long owner = project;
             java.util.function.Predicate<String> allowed = permission -> creatingProject
                     ? scope.allProjects() && scope.permissions().contains(permission) : scope.can(permission,owner);
             var missing = new ArrayList<String>();
             if (!allowed.test("transfer:import")) missing.add("transfer:import");
+            if (needsOverwrite(item, target, changed.contains(item.key()), options, preserveScope)
+                    && !allowed.test("transfer:overwrite")) missing.add("transfer:overwrite");
             boolean create = target == null;
             var actions = new ArrayList<>(List.of("upload", create ? "create" : "edit"));
             var choice=options.decision(item.key());
@@ -624,29 +655,30 @@ public class OfflineResourceTransferService {
                 actions.add("submit");
                 if(!allowed.test("approval:submit"))missing.add("approval:submit");
             }
-            if(publish) {
-                actions.add("approve");
-                if(!allowed.test("approval:approve"))missing.add("approval:approve");
-            }
             var modules = consoleResources == null ? List.of(type.permissionModule) : consoleResources.importModules(
                     type.name(), create ? null : target.id(), new com.alibaba.fastjson.JSONObject(item.configuration()));
             for (String module : modules) for (String action : actions) {
                 String permission = module + ":" + action;
                 if (!allowed.test(permission)) missing.add(permission);
             }
-            if (type == TransferResourceType.MODEL && !create && !allowed.test("model:replace")) missing.add("model:replace");
+            if (type == TransferResourceType.MODEL && !create && (!options.fixedImport(item) || options.overwritesFixed(item.key(), preserveScope))
+                    && !allowed.test("model:replace")) missing.add("model:replace");
             if (!missing.isEmpty()) issues.add(type + " · " + identity(item.configuration(),type) + (create ? "：新建" : "：更新")
                     + "需要 " + String.join("、",missing));
         }
         return List.copyOf(issues);
     }
 
-    private Map<String,Object> packageInventory(TransferBundleCodec.Decoded decoded, List<TransferBundle.Resource> items, List<String> issues) {
+    private Map<String,Object> packageInventory(TransferBundleCodec.Decoded decoded, List<TransferBundle.Resource> items, List<String> issues,
+                                                TransferImportOptions options, boolean preserveScope) {
         List<Map<String,Object>> rows = new ArrayList<>();
         var source=TransferSelection.index(decoded.bundle().resources());
         for (var item : items) {
             var key = TransferKey.parse(item.key());
             Map<String,Object> row = new LinkedHashMap<>();
+            var destination = destinationProject(item, options, preserveScope, source);
+            row.put("targetProjectId", destination != null && destination > 0 ? destination : null);
+            row.put("canOverwriteVersion", false);
             row.put("key",item.key()); row.put("resourceType",key.type().name()); row.put("resourceCode",identity(item.configuration(),key.type()));
             row.put("scope",item.configuration().get("scope")); row.put("selected",true); row.put("pageSettingCount",item.pageSettings().size());
             var data=item.configuration();
@@ -1023,7 +1055,6 @@ public class OfflineResourceTransferService {
             targetProject=TransferVersionReferences.positive(resource.configuration().get("_transferGlobalDestination"));
         if(resource.configuration().get("_transferNewGlobalProject")!=null) return null;
         var selectedAction=options.decision(resource.key());
-        boolean independent=selectedAction!=null && "NEW_VERSION".equals(selectedAction.action()) && !selectedAction.latest();
         boolean ownerExists=targetProject>=0 && (!newProject || targetProject==0 || resource.configuration().get("_transferGlobalDestination")!=null);
         if (selectedAction!=null && ownerExists && "REUSE".equals(selectedAction.action())
                 && !(key.type()==TransferResourceType.FUNCTION && TransferFunctionTargets.reserved(resource.configuration()))) {
@@ -1039,14 +1070,13 @@ public class OfflineResourceTransferService {
             targets.put(resource.key(),new PreviewTarget(match.id(),fields,true));
             return new TransferConflict(resource.key(),key.type().name(),code,"REVIEWED_REUSE",key.type()+":"+match.id(),"REUSE","按审批选择复用现有内容");
         }
-        if ((resource.fixedBusinessVersion()!=null || independent) && ownerExists) {
+        if (options.fixedImport(resource) && ownerExists) {
             var desired = review.configuration(resource, targets, targetProject);
             var existing = selectedAction!=null && selectedAction.targetId()!=null ? projectUpdates.byId(key.type(),selectedAction.targetId(),targetProject,review.lock)
                     : projectUpdates.find(key.type(), desired, targetProject, review.lock);
             if (existing != null) {
                 boolean offerChoice = preserveSourceScope && options.updatingSetProject();
-                boolean overwrite = "OVERWRITE_FIXED".equals(options.normalizedResourceActions().get(resource.key()))
-                        || offerChoice && options.overwriteSelection() != null && options.overwriteSelection().containsKey(resource.key());
+                boolean overwrite = options.overwritesFixed(resource.key(), offerChoice);
                 var plan = fixedVersions.compare(resource, existing.id(), desired, overwrite, modelFile, review.lock);
                 var configuration = plan.same() == null ? existing.configuration() : CanonicalJson.readMap(plan.same().getSnapshotJson());
                 var fields = switch(key.type()) {

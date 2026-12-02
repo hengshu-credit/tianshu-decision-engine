@@ -79,6 +79,10 @@ export function importResourceTransfer(file, options, activity = null, verifyAft
   })
 }
 
+export function listTransferPlans(params) {
+  return request({ ...metadataResponse, url: '/rule/transfer/plans', method: 'get', params })
+}
+
 export function listTransferLogs(params) {
   return request({ ...metadataResponse, url: '/rule/transfer/logs', method: 'get', params })
 }

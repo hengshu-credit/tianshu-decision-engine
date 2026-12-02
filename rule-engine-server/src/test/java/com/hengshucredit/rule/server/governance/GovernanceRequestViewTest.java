@@ -40,6 +40,23 @@ public class GovernanceRequestViewTest {
                 GovernanceVersionView.class, "secretDigest"));
     }
 
+    @Test
+    public void legacyTransferSnapshotsExposeOnlyReceiptIdentityInGovernanceViews() {
+        String legacy = "{\"id\":19,\"planCode\":\"IMPORT-19\",\"resources\":[{\"password\":\"never-return\"}]}";
+        var request = new GovernanceApprovalRequest();
+        request.setResourceType("TRANSFER_PLAN");
+        request.setDraftSnapshotJson(legacy);
+        request.setSubmittedSnapshotJson(legacy);
+        var view = GovernanceRequestView.from(request);
+        Assert.assertEquals("{\"id\":19,\"planCode\":\"IMPORT-19\"}",view.draftSnapshotJson());
+        Assert.assertEquals(view.draftSnapshotJson(),view.submittedSnapshotJson());
+
+        var version = new GovernedResourceVersion();
+        version.setResourceType("TRANSFER_PLAN");
+        version.setSnapshotJson(legacy);
+        Assert.assertEquals(view.draftSnapshotJson(), GovernanceVersionView.from(version).snapshotJson());
+    }
+
     private boolean hasComponent(Class<?> type, String name) {
         return Arrays.stream(type.getRecordComponents())
                 .anyMatch(component -> name.equals(
