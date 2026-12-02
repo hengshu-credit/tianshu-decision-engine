@@ -268,7 +268,9 @@ describe('RuleDetail 生命周期治理', () => {
 
     expect(wrapper.findComponent({ name: 'ResourceVersionManager' }).props('showTrigger')).toBe(false)
     expect(wrapper.text()).not.toContain('内容保存版本')
-    expect(wrapper.text()).toContain('生命周期修订')
+    const panel = wrapper.findComponent({ name: 'RuleLifecyclePanel' })
+    expect(panel.exists()).toBe(true)
+    expect(panel.props('lifecycleRevision').id).toBe(wrapper.vm.lifecycleRevisionId)
     expect(wrapper.text()).not.toContain('当前发布版本')
     wrapper.unmount()
   })
@@ -851,7 +853,23 @@ describe('RuleDetail — 初始化与数据加载', () => {
     wrapper.vm.testResult = { success: true }
     expect(wrapper.vm.releaseChecklist.find(item => item.key === 'test').done).toBe(false)
     wrapper.vm.testResult.executionIdentity = { sourceType: 'REVISION', sourceId: '5', definitionId: '1', lockVersion: 0 }
-    expect(wrapper.vm.releaseProgressCompleted).toBe(5)
+    expect(wrapper.vm.releaseChecklist.find(item => item.key === 'test').done).toBe(true)
+    expect(wrapper.vm.releaseProgressCompleted).toBe(4)
+    expect(wrapper.vm.releaseProgressSummary).toContain('审批发布')
+  })
+
+  test('没有启用固定用例时不把测试样例当作发布前置步骤', () => {
+    wrapper.vm.preflightReport = {
+      revisionId: 5,
+      lockVersion: 0,
+      valid: true,
+      errors: [],
+      warnings: [],
+      regression: { requiredCount: 0, allowed: true, message: '暂无启用的固定用例，保留原发布流程' }
+    }
+    const testStep = wrapper.vm.releaseChecklist.find(item => item.key === 'test')
+    expect(testStep.optional).toBe(true)
+    expect(testStep.done).toBe(false)
     expect(wrapper.vm.releaseProgressSummary).toContain('审批发布')
   })
   test('发布准备流程复用全局配置步骤组件并保留主题进度语义', () => {

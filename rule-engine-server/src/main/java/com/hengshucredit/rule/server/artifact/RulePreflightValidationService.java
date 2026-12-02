@@ -104,7 +104,13 @@ public class RulePreflightValidationService {
             report.getErrors().add(RuleValidationIssue.error("RESERVED_CONTENT_CODE", issue.path(), issue.message()));
 
         long stage = System.nanoTime();
-        RuleFieldAnalyzer.ResolvedFields fields = resolveFields(definition, revision);
+        RuleFieldAnalyzer.ResolvedFields fields;
+        try { fields = resolveFields(definition, revision); }
+        catch (com.hengshucredit.rule.server.service.ResourceVersionService.InvalidReference invalid) {
+            report.getErrors().add(invalid.issue().withRevisionId(revision.getId()));
+            report.setValid(false);
+            return new Analysis(report, null, null, null);
+        }
         stage = recordDuration(durations, "fields", stage);
         fields.getDiagnostics().forEach(issue -> issue.setRevisionId(revision.getId()));
         fields.getDiagnostics().forEach(issue -> addIssue(report, issue));
@@ -119,8 +125,8 @@ public class RulePreflightValidationService {
         CompileResult compileResult = compile(definition, revision);
         stage = recordDuration(durations, "compile", stage);
         if (!compileResult.isSuccess()) {
-            report.getErrors().add(RuleValidationIssue.error("COMPILE_FAILED", "$",
-                    compileResult.getErrorMessage()));
+            report.getErrors().add(RuleValidationIssue.error("COMPILE_FAILED",
+                    compileResult.getErrorPath() == null ? "$" : compileResult.getErrorPath(), compileResult.getErrorMessage()));
         } else {
             report.setCompiledScript(compileResult.getCompiledScript());
             report.setCompiledType(compileResult.getCompiledType());
@@ -164,8 +170,13 @@ public class RulePreflightValidationService {
                 report.setSchemaCompatibilityJson(CanonicalJson.write(compatibility));
                 report.setBreakingSchemaChange(compatibility.hasBreakingChanges());
                 if (compatibility.hasBreakingChanges()) {
-                    report.getWarnings().add(RuleValidationIssue.warning("BREAKING_SCHEMA_CHANGE", "$",
-                            "Schema 存在破坏性变更，批准时必须填写原因"));
+                    for (var change : compatibility.getChanges()) {
+                        if (change.isBreaking()) {
+                            String path = (change.getChangeType().contains("INPUT") ? "input." : "output.") + change.getFieldName();
+                            report.getWarnings().add(RuleValidationIssue.warning("BREAKING_SCHEMA_CHANGE",
+                                    path, change.getMessage() + "：" + change.getFieldName()));
+                        }
+                    }
                     report.setBreakingChangeReasonRequired(blank(revision.getForcePublishReason()));
                 }
             } catch (IllegalArgumentException e) {
@@ -174,6 +185,11 @@ public class RulePreflightValidationService {
         }
         if (compatibility == null) {
             report.setSchemaCompatibilityJson(CanonicalJson.write(Map.of("changes", Collections.emptyList())));
+        }
+
+        if ("FLOW".equals(definition.getModelType()) || "TREE".equals(definition.getModelType())) {
+            deduplicateCanvasCopies(report.getErrors(), revision.getModelJson());
+            deduplicateCanvasCopies(report.getWarnings(), revision.getModelJson());
         }
 
         Map<String, Object> digestSource = new LinkedHashMap<>();
@@ -201,6 +217,40 @@ public class RulePreflightValidationService {
         durations.put(stage, java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(now - started));
         return now;
     }
+
+    private static void deduplicateCanvasCopies(List<RuleValidationIssue> issues, String modelJson) {
+        if (issues.size() < 2 || modelJson == null || modelJson.isBlank()) return;
+        Object tree;
+        try { tree = com.alibaba.fastjson.JSON.parse(modelJson); }
+        catch (RuntimeException invalid) { return; }
+        if (!(tree instanceof Map<?,?> root) || !(root.get("logicflow") instanceof Map<?,?> canvas)) return;
+        var locations = new java.util.HashSet<List<String>>();
+        for (var issue : issues) {
+            var key = canvasIssueKey(root, issue, false);
+            if (key != null) locations.add(key);
+        }
+        issues.removeIf(issue -> {
+            var key = canvasIssueKey(canvas,issue,true);
+            return key != null && locations.contains(key);
+        });
+    }
+
+    private static List<String> canvasIssueKey(Map<?,?> tree, RuleValidationIssue issue, boolean copy) {
+        String path = issue.getPath();
+        String prefix = copy ? "$.logicflow." : "$.";
+        if (path == null || !path.startsWith(prefix)) return null;
+        var match = GRAPH_ELEMENT.matcher(path.substring(prefix.length()));
+        if (!match.matches() || !(tree.get(match.group(1)) instanceof List<?> items)) return null;
+        int index;
+        try { index = Integer.parseInt(match.group(2)); } catch (NumberFormatException invalid) { return null; }
+        if (index >= items.size() || !(items.get(index) instanceof Map<?,?> element) || element.get("id") == null) return null;
+        String tail = match.group(3);
+        if (copy && tail.startsWith(".properties.")) tail = tail.substring(".properties".length());
+        return List.of(match.group(1), element.get("id").toString(),tail,String.valueOf(issue.getCode()),
+                String.valueOf(issue.getResourceType()),String.valueOf(issue.getResourceId()),String.valueOf(issue.getMessage()));
+    }
+
+    private static final java.util.regex.Pattern GRAPH_ELEMENT = java.util.regex.Pattern.compile("(nodes|edges)\\[(\\d+)\\](.*)");
 
     private void addIssue(RulePreflightReport report, RuleValidationIssue issue) {
         if ("WARNING".equals(issue.getSeverity())) {

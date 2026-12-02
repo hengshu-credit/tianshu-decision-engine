@@ -328,6 +328,10 @@ public class RuleLifecycleService {
     }
 
     boolean samePublication(RuleRevision draft, String dependencyDigest, String fieldDigest) {
+        return publicationDifferences(draft, dependencyDigest, fieldDigest).isEmpty();
+    }
+
+    List<String> publicationDifferences(RuleRevision draft, String dependencyDigest, String fieldDigest) {
         RuleRevision production;
         if ("OVERWRITE".equals(draft.getPublishMode())) {
             var version = versionBindingService.resolveSnapshot(draft.getDefinitionId(), draft.getTargetVersionId());
@@ -335,18 +339,22 @@ public class RuleLifecycleService {
         } else {
             production = findPublishedRevision(draft.getDefinitionId());
         }
-        if (production == null || production.getModelJson() == null
-                || !CanonicalJson.sameDocument(production.getModelJson(), draft.getModelJson())
-                || !CanonicalJson.sameDocument(production.getOpenApiConfigJson(), draft.getOpenApiConfigJson())
-                || !Objects.equals(production.getCompiledScript(), draft.getCompiledScript())
-                || !Objects.equals(production.getCompiledType(), draft.getCompiledType())
-                || !CanonicalJson.sameDocument(production.getInputSchemaJson(), draft.getInputSchemaJson())
-                || !CanonicalJson.sameDocument(production.getOutputSchemaJson(), draft.getOutputSchemaJson())) return false;
-        // Identical designer JSON can still publish a new frozen upstream dependency.
+        if (production == null || production.getModelJson() == null) return List.of("目标规则尚无已发布设计");
+        var differences = new java.util.ArrayList<String>();
+        if (!CanonicalJson.sameDocument(production.getModelJson(), draft.getModelJson())) differences.add("规则设计");
+        if (!CanonicalJson.sameDocument(production.getOpenApiConfigJson(), draft.getOpenApiConfigJson())) differences.add("OpenAPI 配置");
+        if (!Objects.equals(production.getCompiledScript(), draft.getCompiledScript())
+                || !Objects.equals(production.getCompiledType(), draft.getCompiledType())) differences.add("编译脚本");
+        if (!CanonicalJson.sameDocument(production.getInputSchemaJson(), draft.getInputSchemaJson())) differences.add("入参结构");
+        if (!CanonicalJson.sameDocument(production.getOutputSchemaJson(), draft.getOutputSchemaJson())) differences.add("出参结构");
+        if (!differences.isEmpty()) return differences;
         var frozen = regressionEvidence.currentStamp(draft.getDefinitionId(), production.getId());
-        if (frozen == null || frozen.dependencyDigest() == null || !frozen.dependencyDigest().equals(dependencyDigest)) return false;
+        if (frozen == null || !Objects.equals(frozen.dependencyDigest(),dependencyDigest) || dependencyDigest == null)
+            differences.add("依赖版本");
         var fields = publishedFields.resolve(draft.getDefinitionId(), "OVERWRITE".equals(draft.getPublishMode()) ? draft.getTargetVersionId() : null);
-        return fields.getDiagnostics().isEmpty() && RulePreflightValidationService.fieldDigest(fields).equals(fieldDigest);
+        if (!fields.getDiagnostics().isEmpty() || !RulePreflightValidationService.fieldDigest(fields).equals(fieldDigest))
+            differences.add("发布字段契约");
+        return differences;
     }
 
     @Transactional
@@ -431,7 +439,7 @@ public class RuleLifecycleService {
         }
         if (publicationValidator != null) publicationValidator.validate(revision);
         RuleRevision prior = findPublishedRevision(revision.getDefinitionId());
-        if (prior != null && !prior.getId().equals(revision.getId()) && !"OVERWRITE".equals(revision.getPublishMode())) {
+        if (prior != null && !prior.getId().equals(revision.getId()) && !"OVERWRITE".equals(revision.getPublishMode()) && !"NEW_FIXED".equals(revision.getPublishMode())) {
             transition(prior, RuleRevisionState.PUBLISHED, RuleRevisionState.OFFLINE,
                     "AUTO_OFFLINE", "发布新修订自动下线旧修订");
         }
@@ -853,6 +861,20 @@ public class RuleLifecycleService {
         configureRestoreBusinessVersion(draft, RuleVersionBindingService.businessVersion(source));
     }
 
+    public Long reserveImportedVersion(RuleRevision draft) {
+        if (!RuleRevisionState.DRAFT.name().equals(draft.getState())) throw new IllegalArgumentException("只能为迁移草稿预留版本");
+        lockDefinition(draft.getDefinitionId());
+        var binding = versionBindingService.reserve(draft);
+        persistRevisionSnapshot(draft);
+        return binding.getId();
+    }
+
+    public void configureIndependentVersion(RuleRevision draft) {
+        if (!RuleRevisionState.DRAFT.name().equals(draft.getState())) throw new IllegalArgumentException("独立版本必须从草稿创建");
+        draft.setPublishMode("NEW_FIXED");
+        persistRevisionSnapshot(draft);
+    }
+
     public void configureRestoreBusinessVersion(RuleRevision draft, Integer businessVersion) {
         if (!RuleRevisionState.DRAFT.name().equals(draft.getState())) throw new IllegalArgumentException("只有草稿可以选择恢复版本号");
         versionBindingService.ensureLegacyBindings(draft.getDefinitionId());
@@ -969,7 +991,6 @@ public class RuleLifecycleService {
         version.setPublishBy(actor);
         version.setPublishTime(LocalDateTime.now());
         com.hengshucredit.rule.model.entity.RuleVersionBinding binding = versionBindingService.activate(revision, version);
-        boolean latest = binding.getVersionNo() == versionBindingService.latestBusinessVersion(definition.getId());
         String projectCode = definition.getProjectCode();
         if ((projectCode == null || projectCode.isBlank()) && definition.getProjectId() != null) {
             RuleProject project = projectService.getById(definition.getProjectId());
@@ -978,6 +999,8 @@ public class RuleLifecycleService {
         RulePublished published = publishedMapper.selectOne(new LambdaQueryWrapper<RulePublished>()
                 .eq(RulePublished::getDefinitionId, definition.getId()).last("LIMIT 1"));
         boolean insert = published == null;
+        boolean latest = insert || (!"NEW_FIXED".equals(revision.getPublishMode()) && (!"OVERWRITE".equals(revision.getPublishMode())
+                || Objects.equals(published.getVersion(), binding.getVersionNo())));
         if (insert) published = new RulePublished();
         if (latest) {
             published.setRuleCode(definition.getRuleCode());

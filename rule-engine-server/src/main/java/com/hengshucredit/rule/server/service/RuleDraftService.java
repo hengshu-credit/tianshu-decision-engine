@@ -98,7 +98,9 @@ public class RuleDraftService {
         return saveInternal(request, null, Set.copyOf(importedRules), true);
     }
 
-    public record ImportComparison(boolean same, String stamp) { }
+    public record ImportComparison(boolean same, String stamp, List<String> differences) {
+        public ImportComparison(boolean same, String stamp) { this(same,stamp,same ? List.of() : List.of("规则设计或依赖")); }
+    }
 
     /** 用目标环境的字段、依赖和编译器核对配置，不创建临时修订或写入设计器投影。 */
     public ImportComparison compareImport(long definitionId, Map<String,Object> configuration, boolean allowDraft) {
@@ -112,19 +114,22 @@ public class RuleDraftService {
         revision.setModelJson(model);
         revision.setOpenApiConfigJson(normalizeOpenApiConfig(contract == null || contract instanceof String ? (String)contract : CanonicalJson.write(contract)));
         var compiled = compile(definition, model);
-        if (!compiled.isSuccess()) return new ImportComparison(false, "COMPILE_FAILED");
+        if (!compiled.isSuccess()) return new ImportComparison(false, "COMPILE_FAILED", List.of("编译失败：" + compiled.getErrorMessage()));
+        revision.setCompiledScript(compiled.getCompiledScript());
+        revision.setCompiledType(compiled.getCompiledType());
         var fields = resolveFields(definition, model);
         var closure = resolveDependencies(definition, revision, fields);
         var schemas = schemaService.build(fields.getInputFields(), fields.getOutputFields(),
                 propertySchemas(fields.getInputPropertySchemas()), propertySchemas(fields.getOutputPropertySchemas()));
         revision.setInputSchemaJson(schemas.getInputSchemaJson());
         revision.setOutputSchemaJson(schemas.getOutputSchemaJson());
-        revision.setCompiledScript(compiled.getCompiledScript());
-        revision.setCompiledType(compiled.getCompiledType());
         String fieldDigest = RulePreflightValidationService.fieldDigest(fields);
         String stamp = contentDigest(definition, revision, closure.getDependencyDigest()) + ":" + fieldDigest;
-        boolean same = fields.getDiagnostics().isEmpty() && closure.getIssues().isEmpty()
-                && lifecycleService.samePublication(revision, closure.getDependencyDigest(), fieldDigest);
+        var differences = new java.util.ArrayList<String>();
+        fields.getDiagnostics().forEach(issue -> differences.add(issue.getPath() + " " + issue.getMessage()));
+        closure.getIssues().forEach(issue -> differences.add(issue.getPath() + " " + issue.getMessage()));
+        if (differences.isEmpty()) differences.addAll(lifecycleService.publicationDifferences(revision,closure.getDependencyDigest(),fieldDigest));
+        boolean same = differences.isEmpty();
         if (!same && allowDraft && fields.getDiagnostics().isEmpty() && closure.getIssues().isEmpty()) {
             var draft = lifecycleService.currentDraft(definitionId);
             if (draft != null && CanonicalJson.sameDocument(draft.getModelJson(), model)
@@ -134,7 +139,7 @@ public class RuleDraftService {
                 same = contentDigest(definition, revision, closure.getDependencyDigest()).equals(draft.getContentDigest());
             }
         }
-        return new ImportComparison(same, stamp);
+        return new ImportComparison(same, stamp, same ? List.of() : List.copyOf(differences));
     }
 
     private RuleDraftSaveResponse saveInternal(RuleDraftSaveRequest request, CompileResult precompiled,
@@ -179,8 +184,9 @@ public class RuleDraftService {
         CompileResult compileResult = precompiled == null
                 ? compile(definition, request.getModelJson()) : precompiled;
         if (!compileResult.isSuccess()) {
-            issues.add(compileIssue(compileResult.getErrorMessage(),
-                    request.getRevisionId()));
+            RuleValidationIssue issue = compileIssue(compileResult.getErrorMessage(), request.getRevisionId());
+            if (compileResult.getErrorPath() != null) issue.setPath(compileResult.getErrorPath());
+            issues.add(issue);
         }
 
         boolean sameModel = CanonicalJson.sameDocument(revision.getModelJson(), request.getModelJson());
@@ -216,8 +222,7 @@ public class RuleDraftService {
         }
 
         boolean compileSuccess = compileResult.isSuccess();
-        String compileMessage = compileResult.isSuccess()
-                ? firstErrorMessage(issues) : compileResult.getErrorMessage();
+        String compileMessage = compileSuccess ? null : compileResult.getErrorMessage();
         String openApiConfigJson = revision.getOpenApiConfigJson();
         if (Boolean.TRUE.equals(request.getUpdateOpenApiConfig())) {
             openApiConfigJson =
@@ -389,13 +394,6 @@ public class RuleDraftService {
         return RuleValidationIssue.error(code, "$.script",
                 message == null ? "规则编译失败" : message)
                 .withRevisionId(revisionId);
-    }
-
-    private String firstErrorMessage(List<RuleValidationIssue> issues) {
-        return issues.stream()
-                .filter(issue -> "ERROR".equals(issue.getSeverity()))
-                .map(RuleValidationIssue::getMessage)
-                .findFirst().orElse(null);
     }
 
     private String contentDigest(

@@ -80,7 +80,7 @@
         <div
           v-for="(dim, di) in model.rowDimensions"
           :key="matrixItemKey(dim)"
-          class="dim-config-card"
+          class="dim-config-card" :data-validation-path="`$.rowDimensions[${di}]`"
         >
           <div class="dim-config-header">
             <operand-picker
@@ -125,7 +125,7 @@
             <div
               v-for="(seg, si) in dim.segments"
               :key="matrixItemKey(seg)"
-              class="segment-row"
+              class="segment-row" :data-validation-path="`$.rowDimensions[${di}].segments[${si}]`"
             >
               <el-select
                 v-model="seg.operator"
@@ -242,7 +242,7 @@
         <div
           v-for="(dim, di) in model.colDimensions"
           :key="matrixItemKey(dim)"
-          class="dim-config-card"
+          class="dim-config-card" :data-validation-path="`$.colDimensions[${di}]`"
         >
           <div class="dim-config-header">
             <operand-picker
@@ -287,7 +287,7 @@
             <div
               v-for="(seg, si) in dim.segments"
               :key="matrixItemKey(seg)"
-              class="segment-row"
+              class="segment-row" :data-validation-path="`$.colDimensions[${di}].segments[${si}]`"
             >
               <el-select
                 v-model="seg.operator"

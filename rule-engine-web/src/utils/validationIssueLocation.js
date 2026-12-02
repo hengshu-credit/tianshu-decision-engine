@@ -7,10 +7,45 @@ export function validationRepairHint(issue) {
   return '请核对该位置的配置。修复后点击“保存”和“编译”，再返回生命周期重新校验。'
 }
 
+const pathLabels = {
+  rules: '规则行', conditions: '条件', children: '条件', actions: '动作', actionData: '动作', branches: '分支',
+  nodes: '节点', edges: '连线', scoreItems: '评分项', thresholds: '等级区间', dims: '维度',
+  dimensionGroups: '维度组', dimensions: '维度', rowDimensions: '行维度', colDimensions: '列维度',
+  segments: '分段', rowHeaders: '行标题', colHeaders: '列标题', cellOperands: '结果单元格',
+}
+const referenceLabels = { RULE: '规则', VARIABLE: '变量', CONSTANT: '常量', MODEL: '模型', MODEL_OUTPUT: '模型输出',
+  FUNCTION: '函数', DATA_OBJECT: '对象字段', DATA_OBJECT_ROOT: '数据对象', EXTERNAL_API: '外数接口', LIST_LIBRARY: '名单库' }
+
 export function validationPathLabel(path) {
-  const labels = { nodes: '节点', edges: '连线', rules: '规则行', scoreItems: '评分项', thresholds: '等级区间', dims: '维度' }
-  const match = String(path || '').match(/^\$\.([A-Za-z]+)\[(\d+)\]/)
-  return match && labels[match[1]] ? `第 ${Number(match[2]) + 1} 个${labels[match[1]]}` : '当前规则配置'
+  const text = String(path || '')
+  if (text.startsWith('input.')) return '输入字段 ' + text.slice(6)
+  if (text.startsWith('output.')) return '输出字段 ' + text.slice(7)
+  if (text.startsWith('compiledScript')) return '编译脚本'
+  if (text === '$.ruleCode') return '基本信息 · 规则编码'
+  const parts = []
+  for (const match of text.matchAll(/\.([A-Za-z]+)\[(\d+)\]/g)) {
+    if (pathLabels[match[1]]) parts.push(`第 ${Number(match[2]) + 1} 个${pathLabels[match[1]]}`)
+  }
+  return parts.join(' / ') || '当前规则配置'
+}
+
+export function validationIssueLocation(issue) {
+  const path = issue.path || '$'
+  const type = issue.refType || issue.resourceType
+  const parts = [validationPathLabel(path)]
+  if (type && issue.resourceId != null) parts.push(`${referenceLabels[type] || type} #${issue.resourceId}`)
+  if (issue.details?.dependencyRuleId) parts.push(`被调用规则 #${issue.details.dependencyRuleId}（${issue.details.dependencyPath}）`)
+  return parts.join(' · ')
+}
+
+export function preflightDestination(issue) {
+  const path = String(issue.path || '')
+  if (/^REGRESSION_|^NO_REGRESSION_CASES$/.test(issue.code)) return { regression: true, label: '查看回归证据' }
+  if (path.startsWith('input.') || /^\$\.input(FieldsJson|Schema)\b/.test(path)) return { tab: 'inputs', label: '定位输入字段' }
+  if (path.startsWith('output.') || /^\$\.output(FieldsJson|Schema)\b/.test(path)) return { tab: 'outputs', label: '定位输出字段' }
+  if (/openApiConfig/.test(path)) return { tab: 'open-api', label: '查看开放接口配置' }
+  if (path === '$.ruleCode') return { basic: true, label: '查看规则编码' }
+  return { label: '定位到规则设计' }
 }
 
 export function graphIssueTarget(model, path) {

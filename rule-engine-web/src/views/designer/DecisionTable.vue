@@ -110,6 +110,7 @@
               <condition-group-editor
                 v-if="row.conditionRoot"
                 :group="row.conditionRoot"
+                :validation-path="`$.rules[${ri}].conditionRoot`"
                 :vars="varPickerOptions"
                 :functions="projectFunctions"
                 :list-options="projectLists"
@@ -137,6 +138,7 @@
                   v-for="(act, ai) in row.actions"
                   :key="'r' + ri + '-act-' + ai"
                   class="dt-act-field"
+                  :data-validation-path="`$.rules[${ri}].actions[${ai}]`"
                 >
                   <div class="dt-act-head">
                     <span class="col-tag act-tag">THEN</span>

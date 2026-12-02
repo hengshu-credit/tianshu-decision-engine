@@ -96,7 +96,7 @@ public class ConsoleOperationLogCoalescingTest {
                 log -> log.setPagePath("/account?focus=roles"), log -> log.setTargetType("ROLE"),
                 log -> log.setTargetId("9"), log -> log.setTargetName("角色"), log -> log.setTargetVersion("v2"),
                 log -> log.setOutcome("FAILED"), log -> log.setResultCode(403),
-                log -> log.setChangeSummary("查看角色"), log -> log.setClientIp("127.0.0.2"));
+                log -> log.setChangeSummary("查看角色"), log -> log.setClientIp("127.0.0.2"), log -> log.setBrowserHeadersJson("{\"User-Agent\":\"another browser\"}"));
         for (Consumer<ConsoleOperationLog> change : changes) {
             jdbc.update("DELETE FROM console_operation_log");
             var first = event(8, "查看账户", 1); var next = event(8, "查看账户", 2); change.accept(next);

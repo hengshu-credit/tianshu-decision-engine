@@ -1,5 +1,7 @@
 package com.hengshucredit.rule.server.artifact;
 
+import static com.hengshucredit.rule.server.security.PublishedDependencyRead.readPublished;
+
 import com.hengshucredit.rule.server.service.DataObjectScriptPath;
 import com.hengshucredit.rule.server.service.ModelFileStore;
 
@@ -378,8 +380,18 @@ public class RuleDependencyClosureService {
                     if (target != null && !available(target.getScope(), target.getProjectId(), projectId)) {
                         issues.add(RuleValidationIssue.error("RULE_SCOPE_MISMATCH", reference.getPath(), "被调用规则不在当前项目范围内")); continue;
                     }
+                    int issueStart = issues.size();
                     collectDefinition(reference.getRefId(), null, null, true, fixed ? reference.getVersionBindingId() : null, dependencies, issues,
                             visitingRules, visitedRules);
+                    // 子规则内部的路径属于子规则。主规则的设计器只能定位到本次调用所在位置。
+                    for (int i = issueStart; i < issues.size(); i++) {
+                        RuleValidationIssue issue = issues.get(i);
+                        if (!issue.getDetails().containsKey("dependencyRuleId")) {
+                            issue.withSafeDetail("dependencyRuleId", reference.getRefId());
+                            issue.withSafeDetail("dependencyPath", java.util.Objects.toString(issue.getPath(), "$"));
+                        }
+                        issue.setPath(reference.getPath());
+                    }
                 }
             } else {
                 collectFieldReference(type, reference.getRefId(), projectId,
@@ -1152,9 +1164,9 @@ public class RuleDependencyClosureService {
     }
 
     protected RuleModelVersion loadModelVersion(Long modelId, Integer version) {
-        return modelVersionMapper.selectOne(new LambdaQueryWrapper<RuleModelVersion>()
+        return readPublished(() -> modelVersionMapper.selectOne(new LambdaQueryWrapper<RuleModelVersion>()
                 .eq(RuleModelVersion::getModelId, modelId)
-                .eq(RuleModelVersion::getVersion, version));
+                .eq(RuleModelVersion::getVersion, version)));
     }
 
     protected RuleModelOutputField loadModelOutputField(Long outputFieldId) {

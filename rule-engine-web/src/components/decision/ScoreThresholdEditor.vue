@@ -1,6 +1,6 @@
 <template>
   <div class="threshold-list" :class="{ 'is-compact': compact, 'is-readonly': readOnly }">
-    <div v-for="(threshold, index) in thresholds" :key="index" class="threshold-item">
+    <div v-for="(threshold, index) in thresholds" :key="index" class="threshold-item" :data-validation-path="`$.thresholds[${index}]`">
       <div class="thresh-color-bar" :style="{ background: thresholdColor(index) }" />
       <div v-if="readOnly" class="thresh-range">{{ threshold.min ?? '未设置' }} ≤ 分数 &lt; {{ threshold.max ?? '未设置' }}</div>
       <div v-else class="thresh-range">

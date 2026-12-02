@@ -22,7 +22,7 @@ public interface ConsoleOperationLogMapper extends BaseMapper<ConsoleOperationLo
     @Select("""
             SELECT id,user_id,username,module,action,request_method,request_path,page_path,
                    target_type,target_id,target_name,target_version,outcome,result_code,
-                   change_summary,client_ip,duration_ms,create_time,leave_time
+                   change_summary,client_ip,browser_headers_json,duration_ms,create_time,leave_time
             FROM console_operation_log WHERE user_id=#{userId} ORDER BY id DESC LIMIT 1
             """)
     ConsoleOperationLog latestForAppend(@Param("userId") Long userId);

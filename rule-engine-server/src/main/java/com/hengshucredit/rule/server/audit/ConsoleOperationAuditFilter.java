@@ -52,7 +52,8 @@ public class ConsoleOperationAuditFilter extends OncePerRequestFilter {
         entry.setPagePath(pagePath(request.getHeader("X-Console-Page")));
         entry.setModule(module(request.getRequestURI()));
         entry.setAction(action(request.getMethod(), request.getRequestURI()));
-        entry.setClientIp(addressResolver.resolve(request));
+        entry.setClientIp(addressResolver.resolveTransport(request));
+        entry.setBrowserHeadersJson(browserHeaders(request));
         entry.setCreateTime(LocalDateTime.now());
         boolean thrown = false;
         try { chain.doFilter(request, response); }
@@ -75,6 +76,16 @@ public class ConsoleOperationAuditFilter extends OncePerRequestFilter {
                 catch (RuntimeException error) { log.error("操作日志写入失败: actor={}, method={}, path={}", entry.getUsername(), entry.getRequestMethod(), entry.getRequestPath(), error); }
             }
         }
+    }
+
+    static String browserHeaders(HttpServletRequest request) {
+        var headers = new java.util.LinkedHashMap<String,String>();
+        for (String name : java.util.List.of("User-Agent", "Accept-Language", "Sec-CH-UA", "Sec-CH-UA-Platform", "Sec-CH-UA-Mobile")) {
+            String value = request.getHeader(name);
+            if (value != null && !value.isBlank()) headers.put(name,
+                    ConsoleOperationAudit.limit(value.replaceAll("[\\p{Cntrl}]", " ").trim(), name.equals("User-Agent") ? 384 : 112));
+        }
+        return headers.isEmpty() ? null : com.hengshucredit.rule.server.artifact.CanonicalJson.write(headers);
     }
 
     public static String pagePath(String path) {

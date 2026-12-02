@@ -139,9 +139,9 @@ public class RuleDraftServiceTest {
         String fields = com.hengshucredit.rule.server.artifact.RulePreflightValidationService.fieldDigest(fixture.resolvedFields);
         var frozen = new java.util.concurrent.atomic.AtomicReference<>(dependency);
         ReflectionTestUtils.setField(fixture, "lifecycleService", new RuleLifecycleService() {
-            @Override boolean samePublication(RuleRevision incoming, String dependencyDigest, String fieldDigest) {
+            @Override List<String> publicationDifferences(RuleRevision incoming, String dependencyDigest, String fieldDigest) {
                 return modelJson().equals(incoming.getModelJson()) && "return riskScore;".equals(incoming.getCompiledScript())
-                        && frozen.get().equals(dependencyDigest) && fields.equals(fieldDigest);
+                        && frozen.get().equals(dependencyDigest) && fields.equals(fieldDigest) ? List.of() : List.of("依赖版本或设计已变化");
             }
         });
         var configuration = java.util.Map.<String,Object>of("content",java.util.Map.of("modelJson",modelJson()));

@@ -26,6 +26,7 @@ public class ConsoleOperationLog {
     private String targetVersion;
     private String changeSummary;
     private String clientIp;
+    private String browserHeadersJson;
     private Long durationMs;
     private LocalDateTime createTime;
     /** 连续相同操作最后一次完成的时间。 */

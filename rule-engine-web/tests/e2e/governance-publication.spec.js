@@ -170,7 +170,7 @@ for (const colorScheme of ['LIGHT', 'DARK']) {
     assertClean()
   })
 }
-test('审批列表拆列展示，通过行内操作处理草稿并返回来源页', async ({ page }) => {
+test('审批列表拆列展示，行内处理留在原页签，详情审批返回来源页', async ({ page }) => {
   const data = createManagementApiData()
   const drafts = []
   const origin = process.env.E2E_DEV_BASE_URL || 'http://tianshu.local'
@@ -218,8 +218,8 @@ test('审批列表拆列展示，通过行内操作处理草稿并返回来源�
     await expect(form).toBeHidden()
   }
 
+  await page.getByRole('navigation', { name: '主导航' }).getByRole('button', { name: '审批管理', exact: true }).click()
   for (const [i, label, title] of [[0, '通过', '通过并立即生效'], [1, '驳回', '驳回申请'], [2, '取消', '删除新增草稿']]) {
-    await page.getByRole('navigation', { name: '主导航' }).getByRole('button', { name: '审批管理', exact: true }).click()
     await page.getByRole('tab', { name: '我的草稿', exact: true }).click()
     const draft = drafts[i]
     const row = page.getByRole('row').filter({ hasText: draft.requestNo })
@@ -246,9 +246,10 @@ test('审批列表拆列展示，通过行内操作处理草稿并返回来源�
       await dialog.getByRole('textbox').fill('请补充项目说明')
     }
     await dialog.getByRole('button', { name: '确认' }).click()
-    await expect(page).toHaveURL(/#\/project$/)
+    await expect(page).toHaveURL(/#\/approval$/)
+    await expect(row).toHaveCount(0)
+    await expect(page.getByRole('tab', { selected: true })).toHaveAccessibleName(label === '取消' ? '我的草稿' : '待处理')
   }
-  await page.getByRole('navigation', { name: '主导航' }).getByRole('button', { name: '审批管理', exact: true }).click()
   await page.getByRole('tab', { name: '我的草稿', exact: true }).click()
   const last = page.getByRole('row').filter({ hasText: 'GOV-904' })
   await last.getByRole('button', { name: '查看' }).click()

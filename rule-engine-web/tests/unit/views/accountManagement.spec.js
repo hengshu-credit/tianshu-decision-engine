@@ -184,6 +184,23 @@ describe('账户与角色管理页面', () => {
     expect(wrapper.text()).toContain('角色')
   })
 
+  test('超级管理员不显示权限调整和停用操作，也不提交授权字段', async() => {
+    vi.clearAllMocks()
+    setCurrentUser({ permissions: ['account:manage', 'account:role-assign'] })
+    const wrapper = mountPage()
+    await flushPromises()
+    wrapper.vm.accounts[0].roleCodes = ['SUPER_ADMIN']
+    wrapper.vm.accounts[0].roleIds = [1]
+    await wrapper.vm.$nextTick()
+    expect(wrapper.vm.isSuperAdmin(wrapper.vm.accounts[0])).toBe(true)
+    wrapper.vm.openAccountDialog(wrapper.vm.accounts[0])
+    expect(wrapper.vm.canEditAccountPermissions).toBe(false)
+    await wrapper.vm.saveAccount()
+    expect(accountApi.saveConsoleAccount.mock.calls[0][0]).not.toHaveProperty('roleIds')
+    expect(accountApi.saveConsoleAccount.mock.calls[0][0]).not.toHaveProperty('projectIds')
+    wrapper.unmount()
+  })
+
   test('编辑账户时用户名保持为稳定身份不可修改', async() => {
     const wrapper = mountPage()
     await flushPromises()

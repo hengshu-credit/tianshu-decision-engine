@@ -25,11 +25,12 @@
       <el-table-column prop="username" label="操作账号" min-width="125" />
       <el-table-column label="模块" width="115"><template #default="{ row }">{{ modules[row.module] || row.module }}</template></el-table-column>
       <el-table-column label="操作" width="115"><template #default="{ row }">{{ actions[row.action] || row.action }}</template></el-table-column>
-      <el-table-column label="操作对象" min-width="220"><template #default="{ row }">{{ row.targetName || row.pagePath || row.requestPath }}<small v-if="row.targetId"> · ID {{ row.targetId }}</small></template></el-table-column>
+      <el-table-column label="操作对象" min-width="220"><template #default="{ row }">{{ row.targetName || targetLabel(row) || '—' }}<small v-if="row.targetId"> · ID {{ row.targetId }}</small></template></el-table-column>
       <el-table-column prop="pagePath" label="页面路径" min-width="260"><template #default="{ row }">{{ row.pagePath || '—（接口调用）' }}</template></el-table-column>
       <el-table-column label="版本" width="110"><template #default="{ row }">{{ row.targetVersion || '—' }}</template></el-table-column>
       <el-table-column label="结果" width="105"><template #default="{ row }"><el-tag :type="row.outcome === 'SUCCESS' ? 'success' : 'danger'">{{ outcomes[row.outcome] || row.outcome }}</el-tag></template></el-table-column>
       <el-table-column prop="changeSummary" label="操作摘要" min-width="240" />
+      <el-table-column label="请求接口" min-width="240"><template #default="{ row }">{{ [row.requestMethod, row.requestPath].filter(Boolean).join(' ') || '—' }}</template></el-table-column>
       <el-table-column prop="clientIp" label="来源 IP" min-width="120" />
       <el-table-column label="操作" width="90" fixed="right"><template #default="{ row }"><el-button link type="primary" @click="openDetail(row)">详情</el-button></template></el-table-column>
     </el-table>
@@ -43,6 +44,9 @@
           <el-descriptions-item label="操作">{{ modules[detail.module] || detail.module }} · {{ actions[detail.action] || detail.action }}</el-descriptions-item>
           <el-descriptions-item label="结果">{{ outcomes[detail.outcome] }}（{{ detail.resultCode }}）</el-descriptions-item>
           <el-descriptions-item label="来源 IP">{{ detail.clientIp }}</el-descriptions-item>
+          <el-descriptions-item v-for="[name, value] in browserHeaders" :key="name" :label="name" :span="2">
+            <span class="location-path">{{ value }}</span>
+          </el-descriptions-item>
           <el-descriptions-item label="页面路径" :span="2"><span class="location-path">{{ detail.pagePath || '—（接口调用）' }}</span></el-descriptions-item>
           <el-descriptions-item label="对象">{{ detail.targetName || detail.targetType || '—' }} · {{ detail.targetId || '—' }}</el-descriptions-item>
           <el-descriptions-item label="版本">{{ detail.targetVersion || '—' }}</el-descriptions-item>
@@ -68,9 +72,22 @@ export default {
       outcomes: { SUCCESS: '成功', FAILED: '失败', DENIED: '无权访问' },
     }
   },
+  computed: {
+    browserHeaders() {
+      try {
+        const headers = JSON.parse(this.detail?.browserHeadersJson || '{}')
+        return ['User-Agent', 'Accept-Language', 'Sec-CH-UA', 'Sec-CH-UA-Platform', 'Sec-CH-UA-Mobile']
+          .filter(key => typeof headers?.[key] === 'string').map(key => [key, headers[key]])
+      } catch { return [] }
+    },
+  },
   mounted() { this.load() },
   beforeUnmount() { this.requestId++ },
   methods: {
+    targetLabel(row) {
+      return { CONSOLE_USER: '账户', CONSOLE_ROLE: '角色', RULE: '规则', MODEL: '模型',
+        VARIABLE: '变量', DATA_OBJECT: '数据对象' }[row.targetType] || row.targetType
+    },
     async load() {
       const id = ++this.requestId
       this.loading = true

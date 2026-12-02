@@ -33,6 +33,16 @@ const REVISION_STATE_LABELS = {
   DELETED: '已删除',
 }
 
+function checkCurrentGraph(designer) {
+  if (typeof designer.createGraphValidationReport !== 'function') return true
+  if (!designer.lf) return false
+  const report = designer.createGraphValidationReport()
+  if (report.valid) return true
+  designer.designerValidationReport = { ...report, autoOpen: true }
+  designer.designerActionState = 'CHECK_FAILED'
+  return designer.designerValidationReport
+}
+
 export default {
   components: { RuleDesignerStatus, RuleDesignerDialogs },
   data() {
@@ -279,7 +289,19 @@ export default {
         this.$message.warning('配置已有未保存修改，请先保存并检查，避免按旧位置定位')
         return
       }
-      const path = String(issue && issue.path || '$')
+      const path = String(issue && issue.path || '$').replace(/^\$\.logicflow\./, '$.')
+      const groupIndex = path.match(/^\$\.dimensionGroups\[(\d+)\]/)?.[1]
+      const group = this.model?.dimensionGroups?.[groupIndex]
+      if (group?._collapsed) group._collapsed = false
+      if (this.monacoEditor && (path === '$' || /script/i.test(path))) {
+        const line = issue?.details?.line || String(issue?.message || '').match(/(?:line\s+|第\s*)(\d+)(?:\s*行|\b)/i)?.[1]
+        if (line) {
+          this.monacoEditor.revealLineInCenter(Number(line))
+          this.monacoEditor.setPosition({ lineNumber: Number(line), column: 1 })
+        }
+        this.monacoEditor.focus()
+        return
+      }
       let model
       try { model = JSON.parse(checkedModelJson || this.viewRevision && this.viewRevision.modelJson || '{}') } catch (e) { model = {} }
       const graphTarget = graphIssueTarget(model, path)
@@ -289,7 +311,10 @@ export default {
       }
       await this.$nextTick()
       const elements = this.$el && this.$el.querySelectorAll ? this.$el.querySelectorAll('[data-validation-path]') : []
-      const target = Array.from(elements).find(element => path === element.dataset.validationPath || path.startsWith(element.dataset.validationPath + '.'))
+      const target = Array.from(elements).filter(element => {
+        const key = element.dataset.validationPath
+        return path === key || path.startsWith(key + '.') || path.startsWith(key + '[')
+      }).sort((a, b) => b.dataset.validationPath.length - a.dataset.validationPath.length)[0]
       if (target) {
         target.scrollIntoView({ block: 'center', behavior: 'smooth' })
         target.setAttribute('tabindex', '-1')
@@ -324,6 +349,10 @@ export default {
     },
     initializeDesignerDraftTracking(modelJson) {
       if (this.designerRestoringRecovery) return
+      const incoming = this.incomingValidationIssue
+      if (incoming && !incoming.stale && this.isOwnDesignerRoute()) {
+        this.$nextTick(() => { if (this.incomingValidationIssue === incoming) this.locateDesignerIssue(incoming) })
+      }
       this.designerCompileResult = this.savedDesignerCompileResult()
       if (!this.canEditDraft) {
         this.designerDraftTrackingReady = false
@@ -910,21 +939,18 @@ export default {
       return this.runDesignerAction(async () => {
         if (this.designerBusy || !this.canEditDraft) return false
         this.captureDesignerDraftState()
-        if (typeof this.createGraphValidationReport === 'function') {
-          if (!this.lf) return false
-          const report = this.createGraphValidationReport()
-          if (!report.valid) {
-            this.designerValidationReport = report
-            this.designerActionState = 'CHECK_FAILED'
-            return report
-          }
-        }
+        const local = checkCurrentGraph(this)
+        if (local !== true) return local
         this.designerBusy = true
         try { return await this.compileDesignerDraft({ checkOnly: true }) } finally { this.designerBusy = false }
       })
     },
     async compileDesignerDraft({ checkOnly = false } = {}) {
       if (!this.canEditDraft) throw new Error('当前内容不可编译或没有编辑权限')
+      if (!checkOnly) {
+        const local = checkCurrentGraph(this)
+        if (local !== true) return local
+      }
       const action = this.designerActionSnapshot()
       await this.enterDesignerLivePreview()
       if (!this.isCurrentViewAction(action)) throw new Error('规则来源已变化，请重新编译')

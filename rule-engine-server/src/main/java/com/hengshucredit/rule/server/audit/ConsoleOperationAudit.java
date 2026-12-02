@@ -163,6 +163,18 @@ public class ConsoleOperationAudit implements HandlerInterceptor {
         else if (path.contains("/api-scenarios") && !"DEBUG".equals(record.getAction())) detail = "测试用例";
         else if (path.contains("/designer/drafts") || path.endsWith("/revisions/draft")) detail = "草稿";
         else if (path.contains("/script/") || path.contains("/scriptMode/")) detail = "脚本配置";
+        if ("READ".equals(record.getAction())) {
+            if (path.equals("/api/rule/console/accounts") || path.equals("/api/rule/console/roles")) detail = "列表";
+            else if (path.equals("/api/rule/console/accounts/project-options")) detail = "可选项目";
+            else if (path.equals("/api/rule/console/permissions")) detail = "权限目录";
+            else if (path.startsWith("/api/rule/definition/")) {
+                if (path.endsWith("/revisions/timeline")) detail = "生命周期时间线";
+                else if (path.endsWith("/revisions")) detail = "修订列表";
+                else if (path.startsWith("/api/rule/definition/content/")) detail = "设计内容";
+                else if (path.startsWith("/api/rule/definition/detail/")) detail = "基本信息";
+                else if (path.endsWith("/fields")) detail = "修订字段";
+            }
+        }
         if (state.governanceAction != null && path.equals("/api/rule/governance/drafts")) action = "发起" + action;
         String summary = action + subject + (detail.isEmpty() ? "" : "的" + detail);
         if (state.governanceAction != null && path.equals("/api/rule/governance/drafts")) summary += "审批申请";

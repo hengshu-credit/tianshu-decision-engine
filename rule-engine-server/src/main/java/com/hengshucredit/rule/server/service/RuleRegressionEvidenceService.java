@@ -132,7 +132,7 @@ public class RuleRegressionEvidenceService {
                     row == null ? null : String.valueOf(row.getId()), status));
         }
         gate.setAllowed(gate.getPassedCount() == gate.getRequiredCount());
-        gate.setMessage(scenarios.isEmpty() ? "暂无启用的固定用例，保留原发布流程；建议补充边界、无命中及失败样例"
+        gate.setMessage(scenarios.isEmpty() ? "暂无启用的固定用例，可继续审批发布"
                 : gate.isAllowed() ? "全部 " + scenarios.size() + " 个固定用例已通过，内容与依赖证据有效"
                 : "固定用例回归未全部通过：未测 " + gate.getMissingCount() + "，已过期 " + gate.getStaleCount()
                     + "，未通过或未完成 " + gate.getFailedCount() + "；请在规则测试页选择此草稿并执行固定用例");
@@ -145,7 +145,6 @@ public class RuleRegressionEvidenceService {
         report.setRegression(gate);
         report.getWarnings().removeIf(issue -> List.of("NO_REGRESSION_CASES", "REGRESSION_PENDING").contains(issue.getCode()));
         if (!gate.isAllowed()) report.getErrors().add(RuleValidationIssue.error("REGRESSION_REQUIRED", "$", gate.getMessage()));
-        else if (gate.getRequiredCount() == 0) report.getWarnings().add(RuleValidationIssue.warning("NO_REGRESSION_CASES", "$", gate.getMessage()));
         report.setValid(report.getErrors().isEmpty());
     }
 

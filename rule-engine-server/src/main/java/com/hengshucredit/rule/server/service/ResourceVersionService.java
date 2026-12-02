@@ -1,5 +1,7 @@
 package com.hengshucredit.rule.server.service;
 
+import static com.hengshucredit.rule.server.security.PublishedDependencyRead.readPublished;
+
 import com.alibaba.fastjson.JSON;
 import com.alibaba.fastjson.JSONObject;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
@@ -71,12 +73,26 @@ public class ResourceVersionService {
         }
     }
 
+    public static final class InvalidReference extends IllegalArgumentException {
+        private final com.hengshucredit.rule.model.dto.RuleValidationIssue issue;
+        InvalidReference(String path, ResourceVersionCall call, RuntimeException cause) {
+            super(cause.getMessage(), cause);
+            this.issue = com.hengshucredit.rule.model.dto.RuleValidationIssue.error("RESOURCE_VERSION_INVALID", path,
+                    call.refType(), call.refId(), cause.getMessage()).withSafeDetail("versionId", call.versionId());
+        }
+        public com.hengshucredit.rule.model.dto.RuleValidationIssue issue() { return issue; }
+    }
+
     public List<RuleDefinitionInputField> inputs(Object tree, Long projectId) {
         Map<String, RuleDefinitionInputField> inputs = new LinkedHashMap<>();
         for (var reference : OperandDependencyCollector.collectReferences(tree)) {
             if (reference.getVersionId() == null) continue;
             var call = new ResourceVersionCall(reference.getRefType(), reference.getRefId(), reference.getVersionId(), "", List.of(), null, null, reference.getVersionSource());
-            JSONObject stored = snapshot(call, projectId);
+            JSONObject stored;
+            try { stored = snapshot(call, projectId); }
+            catch (IllegalArgumentException | IllegalStateException failure) {
+                throw new InvalidReference(reference.getPath(), call, failure);
+            }
             JSONObject payload = stored.getJSONObject("payload");
             if (call.refType().startsWith("MODEL")) {
                 var context = modelVersions.context(payload.toJavaObject(RuleModelVersion.class));
@@ -216,9 +232,10 @@ public class ResourceVersionService {
     private JSONObject snapshot(ResourceVersionCall call, Long projectId, Map<String, GovernedResourceVersion> capturedHeads,
                                 GovernedResourceVersion selectedGovernedVersion) {
         if ("BUSINESS_VERSION".equals(call.versionSource())) {
-            GovernedResourceVersion anchor = versionMapper.selectById(call.versionId());
+            GovernedResourceVersion anchor = readPublished(() -> versionMapper.selectById(call.versionId()));
             String type = call.refType().startsWith("MODEL") ? "MODEL" : governanceType(call.refType());
-            if (anchor == null || !type.equals(anchor.getResourceType())) throw new IllegalArgumentException("业务版本来源不匹配");
+            if (anchor == null) throw new IllegalArgumentException("业务版本 #" + call.versionId() + " 不存在或不在当前可见范围");
+            if (!type.equals(anchor.getResourceType())) throw new IllegalArgumentException("业务版本来源不匹配：引用需要 " + type + "，实际为 " + anchor.getResourceType());
             String key = type + ":" + anchor.getResourceId() + ":" + anchor.getDisplayVersion();
             GovernedResourceVersion head = capturedHeads == null ? ResourceVersionLines.head(versionHistory(type, anchor.getResourceId()), anchor)
                     : capturedHeads.computeIfAbsent(key, ignored -> JSON.parseObject(JSON.toJSONString(
@@ -227,8 +244,8 @@ public class ResourceVersionService {
             Long snapshotId = head.getId();
             if ("MODEL".equals(type)) {
                 Integer number = JSON.parseObject(head.getSnapshotJson()).getInteger("publishedVersion");
-                RuleModelVersion modelVersion = modelVersionMapper.selectOne(new LambdaQueryWrapper<RuleModelVersion>()
-                        .eq(RuleModelVersion::getModelId, head.getResourceId()).eq(RuleModelVersion::getVersion, number));
+                RuleModelVersion modelVersion = readPublished(() -> modelVersionMapper.selectOne(new LambdaQueryWrapper<RuleModelVersion>()
+                        .eq(RuleModelVersion::getModelId, head.getResourceId()).eq(RuleModelVersion::getVersion, number)));
                 if (modelVersion == null) throw new IllegalArgumentException("业务版本缺少模型执行快照");
                 snapshotId = modelVersion.getId();
             }
@@ -243,7 +260,7 @@ public class ResourceVersionService {
         result.put("key", call.bindingKey()); result.put("refType", call.refType());
         result.put("refId", call.refId()); result.put("versionId", call.versionId());
         if ("FUNCTION_HISTORY".equals(call.versionSource())) {
-            RuleFunctionVersion version = functionVersionMapper.selectById(call.versionId());
+            RuleFunctionVersion version = readPublished(() -> functionVersionMapper.selectById(call.versionId()));
             if (version == null || !call.refId().equals(version.getFunctionId()) || version.getFunctionJson() == null)
                 throw new IllegalArgumentException("函数历史版本不存在或归属不匹配");
             assertNativeVersionAvailable("FUNCTION", version.getFunctionId(), version.getBusinessVersion(), version.getId());
@@ -255,7 +272,7 @@ public class ResourceVersionService {
             result.put("displayVersion", version.getDisplayVersion());
             result.put("versionSource", call.versionSource()); result.put("payload", payload);
         } else if (call.refType().startsWith("MODEL")) {
-            RuleModelVersion version = modelVersionMapper.selectById(call.versionId());
+            RuleModelVersion version = readPublished(() -> modelVersionMapper.selectById(call.versionId()));
             RuleModel model = publishedModel(version);
             checkScope(model.getScope(), model.getProjectId(), projectId);
             if ("MODEL".equals(call.refType()) ? !call.refId().equals(version.getModelId())
@@ -265,7 +282,7 @@ public class ResourceVersionService {
             result.put("displayVersion", version.getDisplayVersion());
             result.put("payload", JSON.toJSON(version));
         } else {
-            GovernedResourceVersion version = selectedGovernedVersion == null ? versionMapper.selectById(call.versionId()) : selectedGovernedVersion;
+            GovernedResourceVersion version = selectedGovernedVersion == null ? readPublished(() -> versionMapper.selectById(call.versionId())) : selectedGovernedVersion;
             String type = governanceType(call.refType());
             if (version == null || !type.equals(version.getResourceType())) throw new IllegalArgumentException("资源版本不存在或类型不匹配");
             if (!published(version)) throw new IllegalArgumentException("资源版本尚未发布或已停用，不能作为上游引用");
@@ -301,7 +318,8 @@ public class ResourceVersionService {
             throw new IllegalArgumentException("导入的固定版本含外部资源引用，请在目标环境重新绑定并发布；禁止按来源环境 ID 调用本地资源");
         if (stored.getBooleanValue("requiresSecrets")) {
             if (runtime != null && runtime.isImported()) throw new IllegalArgumentException("导入制品的历史敏感配置需要在目标环境重新选择并发布版本");
-            GovernedResourceVersion version = versionMapper.selectById(stored.getLong("resolvedVersionId") == null ? call.versionId() : stored.getLong("resolvedVersionId"));
+            Long selectedId = stored.getLong("resolvedVersionId") == null ? call.versionId() : stored.getLong("resolvedVersionId");
+            GovernedResourceVersion version = readPublished(() -> versionMapper.selectById(selectedId));
             if (version == null || !Objects.equals(version.getSnapshotDigest(), stored.getString("digest"))
                     || !Objects.equals(version.getSecretDigest(), stored.getString("secretDigest")))
                 throw new IllegalArgumentException("历史敏感配置不可用或摘要不匹配");
@@ -323,9 +341,9 @@ public class ResourceVersionService {
             result.add(item);
         }
         if (refType.startsWith("MODEL")) {
-            for (RuleModelVersion version : modelVersionMapper.selectList(new LambdaQueryWrapper<RuleModelVersion>()
+            for (RuleModelVersion version : readPublished(() -> modelVersionMapper.selectList(new LambdaQueryWrapper<RuleModelVersion>()
                     .select(RuleModelVersion.class, field -> !Set.of("modelContent", "executionSnapshotJson").contains(field.getProperty()))
-                    .eq(RuleModelVersion::getModelId, ownerId).orderByDesc(RuleModelVersion::getVersion))) {
+                    .eq(RuleModelVersion::getModelId, ownerId).orderByDesc(RuleModelVersion::getVersion)))) {
                 Map<String, Object> item = versionOption(version.getId(), version.getVersion(), ownerId);
                 item.put("displayVersion", version.getDisplayVersion());
                 if (nativeVersionDeleted(history, "MODEL", ownerId, version.getBusinessVersion(), version.getId())) {
@@ -344,8 +362,8 @@ public class ResourceVersionService {
                     result.add(option);
                 }
             }
-            if ("FUNCTION".equals(type)) for (RuleFunctionVersion version : functionVersionMapper.selectList(new LambdaQueryWrapper<RuleFunctionVersion>()
-                    .eq(RuleFunctionVersion::getFunctionId, ownerId).orderByDesc(RuleFunctionVersion::getVersion))) {
+            if ("FUNCTION".equals(type)) for (RuleFunctionVersion version : readPublished(() -> functionVersionMapper.selectList(new LambdaQueryWrapper<RuleFunctionVersion>()
+                    .eq(RuleFunctionVersion::getFunctionId, ownerId).orderByDesc(RuleFunctionVersion::getVersion)))) {
                 Map<String, Object> option = versionOption(version.getId(), version.getVersion(), ownerId);
                 option.put("displayVersion", version.getDisplayVersion());
                 option.put("versionSource", "FUNCTION_HISTORY");
@@ -365,7 +383,7 @@ public class ResourceVersionService {
         List<Map<String, Object>> fields = new ArrayList<>();
         Map<String, Object> result;
         if ("MODEL".equals(type)) {
-            RuleModelVersion version = modelVersionMapper.selectById(versionId);
+            RuleModelVersion version = readPublished(() -> modelVersionMapper.selectById(versionId));
             RuleModel model = publishedModel(version);
             if (!ownerId.equals(version.getModelId())) throw new IllegalArgumentException("模型版本归属不匹配");
             result = versionOption(versionId, version.getVersion(), ownerId);
@@ -379,7 +397,7 @@ public class ResourceVersionService {
             }
             result.put("ownerCode", model.getModelCode()); result.put("ownerLabel", model.getModelName());
         } else if ("DATA_OBJECT".equals(type)) {
-            GovernedResourceVersion version = versionMapper.selectById(versionId);
+            GovernedResourceVersion version = readPublished(() -> versionMapper.selectById(versionId));
             if (version == null || !type.equals(version.getResourceType()) || !ownerId.equals(version.getResourceId()))
                 throw new IllegalArgumentException("数据对象版本归属不匹配");
             if (!published(version)) throw new IllegalArgumentException("数据对象版本尚未发布或已停用");
@@ -406,7 +424,7 @@ public class ResourceVersionService {
     public Map<String, Object> fields(String type, Long ownerId, Long versionId, String source) {
         if (source == null || source.isBlank()) return fields(type, ownerId, versionId);
         if (!"BUSINESS_VERSION".equals(source)) throw new IllegalArgumentException("资源版本来源不匹配");
-        GovernedResourceVersion anchor = versionMapper.selectById(versionId);
+        GovernedResourceVersion anchor = readPublished(() -> versionMapper.selectById(versionId));
         if (anchor == null || !type.equals(anchor.getResourceType()) || !ownerId.equals(anchor.getResourceId()))
             throw new IllegalArgumentException("资源版本归属不匹配");
         GovernedResourceVersion head = ResourceVersionLines.head(versionHistory(type, ownerId), anchor);
@@ -414,8 +432,8 @@ public class ResourceVersionService {
         Long nativeId = head.getId();
         if ("MODEL".equals(type)) {
             Integer number = JSON.parseObject(head.getSnapshotJson()).getInteger("publishedVersion");
-            var nativeVersion = modelVersionMapper.selectOne(new LambdaQueryWrapper<RuleModelVersion>()
-                    .eq(RuleModelVersion::getModelId, ownerId).eq(RuleModelVersion::getVersion, number));
+            var nativeVersion = readPublished(() -> modelVersionMapper.selectOne(new LambdaQueryWrapper<RuleModelVersion>()
+                    .eq(RuleModelVersion::getModelId, ownerId).eq(RuleModelVersion::getVersion, number)));
             if (nativeVersion == null) throw new IllegalArgumentException("模型版本没有执行快照");
             nativeId = nativeVersion.getId();
         }
@@ -437,25 +455,33 @@ public class ResourceVersionService {
         field.put("displayVersion", snapshot.getInteger("displayVersion"));
         if (versionSource != null) field.put("versionSource", versionSource);
         field.put("refId", String.valueOf(refId)); field.put("refType", type);
+        field.put("ownerProjectId", payload.get("projectId"));
         if (type.startsWith("MODEL")) {
             RuleModel model = modelVersions.executableModel(payload.toJavaObject(RuleModelVersion.class));
+            field.put("ownerCode", model.getModelCode());
             field.put("code", model.getModelCode()); field.put("label", model.getModelName()); field.put("valueType", "OBJECT");
             if ("MODEL_OUTPUT".equals(type)) {
                 RuleModelOutputField output = model.getOutputFields().stream().filter(item -> refId.equals(item.getId())).findFirst().orElseThrow();
+                field.put("fieldCode", first(output.getFieldName(), output.getFeatureName(), output.getScriptName()));
                 field.put("code", model.getModelCode() + "." + first(output.getFieldName(), output.getFeatureName(), output.getScriptName()));
                 field.put("label", first(output.getFieldLabel(), output.getFieldName())); field.put("valueType", output.getFieldType());
             }
         } else if ("FUNCTION".equals(type)) {
+            field.put("ownerCode", payload.getString("funcCode"));
             for (String key : List.of("funcCode", "funcName", "paramsJson", "returnType")) field.put(key, payload.get(key));
             field.put("supportsLegacyPdo", RuleFunctionService.supportsLegacyPdo(payload.toJavaObject(RuleFunction.class)));
         } else if ("DATA_OBJECT_ROOT".equals(type)) {
+            field.put("ownerCode", payload.getString("objectCode"));
             field.put("code", first(payload.getString("scriptName"), payload.getString("objectCode")));
             field.put("label", payload.getString("objectLabel")); field.put("valueType", "OBJECT");
         } else if ("DATA_OBJECT".equals(type)) {
             RuleDataObjectField data = payload.getJSONArray("fields").toJavaList(RuleDataObjectField.class).stream()
                     .filter(item -> refId.equals(item.getId())).findFirst().orElseThrow();
+            field.put("ownerCode", payload.getString("objectCode"));
+            field.put("fieldCode", objectPath(payload, data));
             field.put("code", objectPath(payload, data)); field.put("label", data.getVarLabel()); field.put("valueType", data.getVarType());
         } else if (!"EXTERNAL_API".equals(type)) {
+            field.put("ownerCode", payload.getString("varCode"));
             field.put("code", first(payload.getString("scriptName"), payload.getString("varCode")));
             field.put("label", payload.getString("varLabel")); field.put("valueType", payload.getString("varType"));
             field.put("varSource", payload.getString("varSource"));
@@ -475,14 +501,14 @@ public class ResourceVersionService {
     }
 
     private List<GovernedResourceVersion> versionHistory(String type, Long id) {
-        return versionMapper.selectList(new LambdaQueryWrapper<GovernedResourceVersion>()
+        return readPublished(() -> versionMapper.selectList(new LambdaQueryWrapper<GovernedResourceVersion>()
                 .select(GovernedResourceVersion.class, field -> !"secretPayloadCiphertext".equals(field.getProperty()))
                 .eq(GovernedResourceVersion::getResourceType, type).eq(GovernedResourceVersion::getResourceId, id)
-                .orderByDesc(GovernedResourceVersion::getVersionNo));
+                .orderByDesc(GovernedResourceVersion::getVersionNo)));
     }
 
     public GovernedResourceVersion configurationVersion(String type, Long id, Long versionId) {
-        GovernedResourceVersion anchor = versionMapper.selectById(versionId);
+        GovernedResourceVersion anchor = readPublished(() -> versionMapper.selectById(versionId));
         if (anchor == null || !type.equals(anchor.getResourceType()) || !id.equals(anchor.getResourceId()))
             throw new IllegalArgumentException("资源版本归属不匹配");
         GovernedResourceVersion head = ResourceVersionLines.head(versionHistory(type, id), anchor);

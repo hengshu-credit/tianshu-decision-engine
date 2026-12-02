@@ -57,6 +57,7 @@
           v-for="(child, idx) in group.children"
           :key="'n-' + depth + '-' + idx"
           class="cg-row"
+          :data-validation-path="validationPath ? `${validationPath}.children[${idx}]` : undefined"
         >
           <condition-group-editor
             v-if="child.type === 'group'"
@@ -65,6 +66,7 @@
             :functions="functions"
             :list-options="listOptions"
             :depth="depth + 1"
+            :validation-path="validationPath ? `${validationPath}.children[${idx}]` : undefined"
             :get-var-options-fn="getVarOptionsFn"
             :selected-vars="selectedVars"
             @remove-group="removeChild(idx)"
@@ -176,6 +178,7 @@ export default {
   name: 'ConditionGroupEditor',
   components: { OperandPicker, OperandValueDisplay, TraceBranch },
   props: {
+    validationPath: { type: String, default: '' },
     group: { type: Object, required: true },
     readOnly: Boolean,
     compact: Boolean,

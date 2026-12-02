@@ -35,7 +35,7 @@
           <template v-else>{{ row[column.key] || '—' }}</template>
         </template>
       </el-table-column>
-      <el-table-column label="操作" width="250" fixed="right" align="center">
+      <el-table-column class-name="table-operation-column" :show-overflow-tooltip="false" label="操作" width="250" fixed="right" align="center">
         <template #default="{ row }">
           <template v-if="row === engineRow">
             <engine-sftp-settings />

@@ -20,6 +20,13 @@ public class TrustedClientAddressResolver {
                 ? Collections.<String>emptyList() : properties.getTrustedProxyCidrs());
     }
 
+    /** Spring 的 ForwardedHeaderFilter 已包装地址。审计须从真实对端开始决定是否信任代理头。 */
+    public String resolveTransport(HttpServletRequest request) {
+        while (request instanceof jakarta.servlet.http.HttpServletRequestWrapper wrapper
+                && wrapper.getRequest() instanceof HttpServletRequest original) request = original;
+        return resolve(request);
+    }
+
     public String resolve(HttpServletRequest request) {
         String remote = normalizeAddress(request == null ? null : request.getRemoteAddr());
         if (remote == null || !matches(remote, trustedProxies)) return remote;

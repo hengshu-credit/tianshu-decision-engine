@@ -10,6 +10,13 @@ public class CompileResult implements PlatformOutcome {
     private String compiledScript;
     private String compiledType;
     private String errorMessage;
+    private String errorPath;
+
+    public static CompileResult fail(String error, String path) {
+        CompileResult result = fail(error);
+        result.setErrorPath(path);
+        return result;
+    }
 
     public String getCode() { return platformStatus().code(); }
     public String getMessage() { return platformStatus().message(); }

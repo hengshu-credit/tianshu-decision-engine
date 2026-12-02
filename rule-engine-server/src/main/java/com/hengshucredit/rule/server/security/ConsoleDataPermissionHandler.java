@@ -50,6 +50,12 @@ public class ConsoleDataPermissionHandler implements MultiDataPermissionHandler 
         if (scope == null) return null;
         String alias = table.getAlias() == null ? table.getFullyQualifiedName() : table.getAlias().getName();
         String predicate = predicate(scope, name, alias, 0);
+        if (!Boolean.TRUE.equals(mutation.get()) && PublishedDependencyRead.applies(name, statementId)) {
+            // 依赖解析仍应用所属资源的模块和项目权限。草稿、审批事件和审计历史不能走此入口。
+            predicate = resourcePredicate(scope, name, alias, 0);
+            if ("rule_revision".equals(name)) predicate += " AND " + alias + ".state IN ('PUBLISHED','OFFLINE') AND "
+                    + alias + ".artifact_id IS NOT NULL";
+        }
         if ("com.hengshucredit.rule.server.mapper.GovernedResourceMapper.linkBaselineVersion".equals(statementId)
                 && "governed_resource".equals(name)) {
             Boolean previous = mutation.get(); mutation.set(false);

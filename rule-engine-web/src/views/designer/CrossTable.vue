@@ -182,7 +182,7 @@
             <!-- 列头单元格 -->
             <th
               v-for="(col, ci) in model.colHeaders"
-              :key="'ch-' + ci"
+              :key="'ch-' + ci" :data-validation-path="`$.colHeaderOperands[${ci}]`"
               class="col-header-cell"
             >
               <div class="header-cell-inner">
@@ -225,7 +225,7 @@
           </tr>
         </thead>
         <tbody>
-          <tr v-for="(row, ri) in model.rowHeaders" :key="'row-' + ri">
+          <tr v-for="(row, ri) in model.rowHeaders" :key="'row-' + ri" :data-validation-path="`$.rowHeaderOperands[${ri}]`">
             <!-- 行头单元格 -->
             <td class="row-header-cell">
               <div class="row-header-inner">
@@ -257,7 +257,7 @@
             <!-- 数据单元格 -->
             <td
               v-for="(col, ci) in model.colHeaders"
-              :key="'cell-' + ri + '-' + ci"
+              :key="'cell-' + ri + '-' + ci" :data-validation-path="`$.cellOperands[${ri}][${ci}]`"
               :class="[
                 'data-cell',
                 {

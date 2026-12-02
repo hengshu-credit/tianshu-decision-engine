@@ -2,25 +2,18 @@
   <el-card class="lifecycle-panel" shadow="never">
     <template #header>
       <div class="panel-header">
-        <div>
-          <span class="eyebrow">规则生命周期</span>
-          <div class="state-line">
-            <strong>修订 v{{ lifecycleRevision.revisionNo || '—' }}</strong>
-            <el-tag :type="stateType" size="small">{{ stateLabel }}</el-tag>
-          </div>
-        </div>
-        <div v-if="onlineArtifactDigest" class="online-artifact">
-          <span>线上制品</span>
-          <code>{{ shortDigest(onlineArtifactDigest) }}</code>
-        </div>
+        <slot name="selector"><strong>修订 v{{ lifecycleRevision.revisionNo || '—' }}</strong></slot>
+        <el-tag :type="stateType" size="small">{{ stateLabel }}</el-tag>
       </div>
     </template>
 
     <div class="release-overview" role="region" aria-label="发布就绪概览">
-      <section><span>当前修订</span><strong>v{{ lifecycleRevision.revisionNo || '—' }} · {{ stateLabel }}</strong><small>修订 ID {{ lifecycleRevision.id }} · 内容锁版本 {{ lifecycleRevision.lockVersion ?? '—' }}</small></section>
-      <section><span>线上版本</span><strong>{{ onlineRevision.id ? `修订 v${onlineRevision.revisionNo}` : '暂无已发布修订' }}</strong><small>{{ onlineRevision.publishTime || '保存草稿不会更新线上版本' }}</small><code v-if="onlineArtifactDigest">{{ shortDigest(onlineArtifactDigest) }}</code></section>
-      <section><span>依赖变更</span><strong>{{ freshValidation ? (dependencyIssues.length ? `${dependencyIssues.length} 项需要核对` : '本次预检未报告依赖问题') : '尚未取得当前修订的预检结果' }}</strong><ul v-if="freshValidation && dependencyIssues.length"><li v-for="(issue, i) in dependencyIssues" :key="i">{{ issue.message }}</li></ul><small v-if="freshValidation && validationReport.dependencyDigest">当前依赖摘要：{{ shortDigest(validationReport.dependencyDigest) }}</small></section>
-      <section><span>回归证据</span><strong>{{ regression ? regression.message : '尚未复核，不代表通过' }}</strong><small v-if="regression">启用用例 {{ regression.requiredCount }} · 有效通过 {{ regression.passedCount }} · 过期 {{ regression.staleCount }} · 失败 {{ regression.failedCount }} · 缺失 {{ regression.missingCount }}</small><el-button link type="primary" @click="$emit('show-regression')">查看回归证据</el-button></section>
+      <dl>
+        <dt>当前修订</dt><dd>v{{ lifecycleRevision.revisionNo || '—' }} · {{ stateLabel }}</dd>
+        <dt>线上版本</dt><dd>{{ onlineRevision.id ? `修订 v${onlineRevision.revisionNo}` : '暂无已发布修订' }}<code v-if="onlineArtifactDigest" :title="onlineArtifactDigest">{{ shortDigest(onlineArtifactDigest) }}</code></dd>
+        <dt>依赖检查</dt><dd>{{ freshValidation ? (dependencyIssues.length ? `${dependencyIssues.length} 项需核对，见下方校验报告` : '未发现依赖问题') : '尚未校验' }}</dd>
+        <dt>固定用例</dt><dd>{{ regression ? regression.message : '可选，尚未复核' }} <el-button link type="primary" @click="$emit('show-regression')">查看回归证据</el-button></dd>
+      </dl>
     </div>
 
     <el-alert
@@ -45,15 +38,15 @@
     <div class="action-row">
       <el-button v-if="lifecycleRevision.id" data-testid="view-design" :disabled="actionLoading" @click="emitAction('view-design')">{{ state === 'DRAFT' ? '进入设计' : '查看设计' }}</el-button>
       <el-button v-if="state === 'DRAFT'" data-testid="preflight" @click="emitAction('preflight')">发布前校验</el-button>
-      <el-button v-if="state === 'DRAFT'" data-testid="submit" type="primary" @click="emitAction('submit')">提交评审</el-button>
+      <el-button v-if="state === 'DRAFT'" v-permission="{ allOf: ['approval:submit', 'rule:submit'] }" data-testid="submit" type="primary" @click="emitAction('submit')">提交评审</el-button>
       <el-button v-if="state === 'REVIEW' && approvalRequestId" data-testid="go-approval" type="primary" @click="emitAction('go-approval')">前往统一审批</el-button>
-      <el-button v-if="state === 'REVIEW' && !approvalRequestId" data-testid="reject" :disabled="!comment.trim()" @click="emitAction('reject')">驳回本次申请</el-button>
-      <el-button v-if="state === 'REVIEW' && !approvalRequestId" data-testid="approve" type="primary" :disabled="approvalReasonMissing" @click="emitAction('approve')">批准并固化制品</el-button>
-      <el-button v-if="state === 'APPROVED'" data-testid="publish" type="primary" @click="emitAction('publish')">发布修订 v{{ lifecycleRevision.revisionNo }}</el-button>
+      <el-button v-if="state === 'REVIEW' && !approvalRequestId" v-permission="'rule:approve'" data-testid="reject" :disabled="!comment.trim()" @click="emitAction('reject')">驳回本次申请</el-button>
+      <el-button v-if="state === 'REVIEW' && !approvalRequestId" v-permission="'rule:approve'" data-testid="approve" type="primary" :disabled="approvalReasonMissing" @click="emitAction('approve')">批准并固化制品</el-button>
+      <el-button v-if="state === 'APPROVED'" v-permission="'rule:submit'" data-testid="publish" type="primary" @click="emitAction('publish')">发布修订 v{{ lifecycleRevision.revisionNo }}</el-button>
       <el-button v-if="['APPROVED', 'PUBLISHED', 'OFFLINE'].includes(state)" data-testid="edit-design" :loading="actionLoading" :disabled="actionLoading" @click="emitAction('edit-design')">基于此修订编辑</el-button>
-      <el-button v-if="['APPROVED', 'PUBLISHED', 'OFFLINE'].includes(state) && lifecycleRevision.artifactId" data-testid="download" @click="emitAction('download')">下载制品</el-button>
-      <el-button v-if="['APPROVED', 'PUBLISHED', 'OFFLINE'].includes(state) && lifecycleRevision.artifactId" data-testid="migration-download" @click="emitAction('migration-download')">下载当前配置迁移包</el-button>
-      <el-button v-if="state === 'PUBLISHED'" data-testid="offline" @click="emitAction('offline')">下线</el-button>
+      <el-button v-if="['APPROVED', 'PUBLISHED', 'OFFLINE'].includes(state) && lifecycleRevision.artifactId" v-permission="'rule:download'" data-testid="download" @click="emitAction('download')">下载制品</el-button>
+      <el-button v-if="['APPROVED', 'PUBLISHED', 'OFFLINE'].includes(state) && lifecycleRevision.artifactId" v-permission="{ allOf: ['rule:download', 'transfer:export'] }" data-testid="migration-download" @click="emitAction('migration-download')">下载当前配置迁移包</el-button>
+      <el-button v-if="state === 'PUBLISHED'" v-permission="'rule:submit'" data-testid="offline" @click="emitAction('offline')">下线</el-button>
     </div>
   </el-card>
 </template>
@@ -67,7 +60,7 @@ export default {
     onlineArtifactDigest: { type: String, default: '' },
     onlineRevision: { type: Object, default: () => ({}) },
     actionLoading: { type: Boolean, default: false },
-    approvalRequestId: { type: Number, default: null }
+    approvalRequestId: { type: [Number, String], default: null }
   },
   emits: ['action', 'show-regression'],
   data() { return { forceReason: '', comment: '' } },
@@ -88,18 +81,15 @@ export default {
 </script>
 
 <style scoped>
-.lifecycle-panel { border-top: 4px solid var(--el-color-primary); }
-.panel-header, .state-line, .action-row { display: flex; align-items: center; gap: 12px; }
-.panel-header { justify-content: space-between; }
-.eyebrow, .online-artifact span { color: var(--tianshu-text-secondary); font-size: 12px; font-weight: 600; letter-spacing: .04em; }
-.state-line { margin-top: 4px; }
-.online-artifact { display: grid; justify-items: end; gap: 4px; }
-.online-artifact code { color: var(--tianshu-text-primary); }
-.release-overview { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr)); gap: 12px; margin-bottom: 16px; }
-.release-overview section { display: flex; flex-direction: column; gap: 8px; padding: 12px; background: var(--tianshu-bg-soft); border-left: 3px solid var(--tianshu-primary-text); overflow-wrap: anywhere; }
-.release-overview span, .release-overview small { color: var(--tianshu-text-secondary); }
-.release-overview strong { font-size: 14px; }
-.release-overview ul { margin: 0; padding-left: 16px; font-size: 12px; }
+.panel-header, .action-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.release-overview dl { display: grid; grid-template-columns: max-content minmax(0, 1fr) max-content minmax(0, 1fr); gap: 10px 16px; margin: 0 0 16px; }
+.release-overview dt { color: var(--tianshu-text-secondary); }
+.release-overview dd { margin: 0; overflow-wrap: anywhere; }
+.release-overview code { margin-left: 8px; color: var(--tianshu-text-tertiary); }
+.action-row > .el-button { margin: 0; }
+@media (max-width: 800px) {
+  .release-overview dl { grid-template-columns: max-content minmax(0, 1fr); }
+}
 .risk-reason { display: grid; gap: 8px; margin-top: 16px; max-width: 720px; }
 .risk-reason label { color: #4b5563; font-size: 13px; font-weight: 600; }
 .action-row { flex-wrap: wrap; margin-top: 16px; }

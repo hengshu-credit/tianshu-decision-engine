@@ -1,7 +1,7 @@
 const { expect, test } = require('@playwright/test')
 const { installDistRoutes } = require('./support/distRoutes.cjs')
 
-async function setup(page, permissions) {
+async function setup(page, permissions, accounts) {
   const saved = []
   const profile = { username: 'demo', displayName: '演示账户', email: '', registrationStatus: 'ACTIVE' }
   const fixtures = new Map([
@@ -12,7 +12,7 @@ async function setup(page, permissions) {
     ['/api/auth/console/profile', profile],
     ['PUT /api/auth/console/profile', ({ request }) => ({ ...profile, ...request.postDataJSON() })],
     ['POST /api/auth/console/password/change', ({ request }) => { saved.push(request.postDataJSON()); return null }],
-    ['/api/rule/console/accounts', [{ id: 10, username: 'target', displayName: '目标账户', status: 1, roleIds: [2], roleCodes: [], projectIds: [1] }]],
+    ['/api/rule/console/accounts', accounts || [{ id: 10, username: 'target', displayName: '目标账户', status: 1, roleIds: [2], roleCodes: [], projectIds: [1] }]],
     ['POST /api/rule/console/accounts', ({ request }) => { saved.push(request.postDataJSON()); return request.postDataJSON() }],
     ['/api/rule/console/roles', []],
     ['/api/rule/console/permissions', []],
@@ -62,5 +62,21 @@ test('仅管理账户不能通过编辑表单重置密码或调整授权', async
   await dialog.getByRole('button', { name: '保存', exact: true }).click()
   await expect(dialog).not.toBeVisible()
   expect(state.saved).toEqual([{ id: 10, username: 'target', displayName: '更新资料', email: '', status: 1 }])
+  state.assertClean()
+})
+
+test('超级管理员隐藏权限调整和停用操作', async ({ page }) => {
+  const state = await setup(page, ['account:manage', 'account:role-assign'], [
+    { id: 10, username: 'root', displayName: '超级管理员', status: 1, roleIds: [1], roleCodes: ['SUPER_ADMIN'], projectIds: [] }
+  ])
+  await page.goto(`${state.origin}/#/account`)
+  const row = page.getByRole('row').filter({ hasText: '超级管理员' })
+  await expect(row.getByRole('button', { name: '权限调整', exact: true })).toHaveCount(0)
+  await expect(row.getByRole('button', { name: '停用', exact: true })).toHaveCount(0)
+  await expect(row.getByRole('button', { name: '编辑', exact: true })).toBeVisible()
+  await row.getByRole('button', { name: '编辑', exact: true }).click()
+  const dialog = page.getByRole('dialog', { name: '编辑账户' })
+  await expect(dialog.getByText('项目范围', { exact: true })).toHaveCount(0)
+  await expect(dialog.getByText('角色', { exact: true })).toHaveCount(0)
   state.assertClean()
 })

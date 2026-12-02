@@ -213,6 +213,7 @@
               <condition-group-editor
                 v-if="rule.conditionRoot"
                 :group="rule.conditionRoot"
+                :validation-path="`$.rules[${index}].conditionRoot`"
                 :vars="varPickerOptions"
                 :functions="projectFunctions"
                 :list-options="projectLists"
@@ -220,7 +221,7 @@
                 :get-var-options-fn="getVarOptions"
               />
             </div>
-            <div class="action-panel">
+            <div class="action-panel" :data-validation-path="`$.rules[${index}].actionData`">
               <div class="panel-title">命中动作</div>
               <action-block-editor
                 :action-data="rule.actionData"

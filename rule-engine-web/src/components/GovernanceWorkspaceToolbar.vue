@@ -33,7 +33,7 @@
         <el-table-column prop="applicant" label="申请人" min-width="100" show-overflow-tooltip />
         <el-table-column prop="reviewComment" label="审批意见" min-width="150" show-overflow-tooltip />
         <el-table-column prop="updateTime" label="更新时间" min-width="170" />
-        <el-table-column label="操作" :width="operationColumnWidth(['发布', '查看详情', '删除草稿', '撤回'])" fixed="right"><template #default="{ row }">
+        <el-table-column class-name="table-operation-column" :show-overflow-tooltip="false" label="操作" :width="operationColumnWidth(['发布', '查看详情', '删除草稿', '撤回'])" fixed="right"><template #default="{ row }">
           <el-button v-if="row.status === 'EDITING' && canPublish(row)" :data-request-id="row.id" link type="success" :disabled="busy" @click="publish(row)">{{ submitLabel(row) }}</el-button>
           <el-button v-if="canReview" :data-review-id="row.id" link type="primary" :disabled="busy" @click="review(row)">查看详情</el-button>
           <el-button v-if="viewScope === 'MINE' && row.status === 'EDITING' && row.action === 'CREATE' && canEdit(row)" link type="danger" :disabled="busy" @click="discard(row)">删除草稿</el-button>

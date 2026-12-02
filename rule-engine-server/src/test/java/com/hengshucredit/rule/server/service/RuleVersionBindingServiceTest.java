@@ -123,6 +123,22 @@ public class RuleVersionBindingServiceTest {
         value.setPublishMode(mode); value.setTargetVersionId(target); value.setTargetGeneration(generation);
         return value;
     }
+    @Test
+    public void importedFixedReferenceKeepsItsReservedIdAcrossOtherPublications() {
+        Fixture service = new Fixture();
+        service.history.add(snapshot(18, 1, "production"));
+        RuleRevision draft = revision("NEW_FIXED",null,null);
+        var reserved = service.reserve(draft);
+        assertThrows(IllegalStateException.class, () -> service.requireBinding(22L,reserved.getId()));
+        service.activate(revision("NEW",null,null),snapshot(19,0,"new latest"));
+        var fixed = service.activate(draft,snapshot(20,0,"imported fixed"));
+        assertEquals(reserved.getId(),fixed.getId());
+        assertEquals("imported fixed",service.resolveSnapshot(22L,fixed.getId()).getCompiledScript());
+        service.activate(revision("OVERWRITE",fixed.getId(),1L),snapshot(21,0,"fixed revision"));
+        assertEquals("fixed revision",service.resolveSnapshot(22L,fixed.getId()).getCompiledScript());
+        assertEquals("production",service.history.get(0).getCompiledScript());
+    }
+
     private static class Fixture extends RuleVersionBindingService {
         final List<RuleDefinitionVersion> history = new ArrayList<>();
         final List<RuleVersionBinding> bindings = new ArrayList<>();

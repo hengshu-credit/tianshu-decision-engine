@@ -64,6 +64,12 @@ for (const colorScheme of ['LIGHT', 'DARK']) {
           if (cell.classList.contains('el-table-fixed-column--right') && buttons.length) {
             const bounds = cell.getBoundingClientRect()
             const firstTop = buttons[0].getBoundingClientRect().top
+            if (cell.classList.contains('table-operation-column')) {
+              for (let i = 1; i < buttons.length; i++) {
+                const gap = buttons[i].getBoundingClientRect().left - buttons[i - 1].getBoundingClientRect().right
+                if (Math.abs(gap - 8) > 1) problems.push(`操作按钮间距 ${gap}: ${buttons[i].textContent.trim()}`)
+              }
+            }
             for (const button of buttons) {
               const rect = button.getBoundingClientRect()
               if (Math.abs(rect.top - firstTop) > 1) problems.push(`按钮换行: ${button.textContent.trim()}`)

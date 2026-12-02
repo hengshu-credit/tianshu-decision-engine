@@ -568,10 +568,19 @@ textarea[data-selected-hint]::placeholder,
       flex-shrink: 0;
       white-space: nowrap;
     }
+  }
 
-    .el-button + .el-button {
-      margin-left: 4px;
+  td.table-operation-column {
+    > .cell,
+    .table-operation-group,
+    > .cell > [class*='-actions'] {
+      display: flex;
+      align-items: center;
+      column-gap: 8px;
     }
+
+    .resource-version-entry { display: contents; }
+    .el-button { margin-inline: 0 !important; }
   }
 
   th {

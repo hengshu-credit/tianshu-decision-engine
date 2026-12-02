@@ -84,7 +84,7 @@
                   编辑
                 </el-button>
                 <el-button
-                  v-permission="'account:role-assign'"
+                  v-if="!isSuperAdmin(row)" v-permission="'account:role-assign'"
                   link
                   data-action="configure"
                   type="primary"
@@ -104,7 +104,7 @@
                   v-permission="'account:manage'"
                   link
                   :data-action="row.status === 1 ? 'disable' : 'publish'"
-                  :disabled="(row.roleCodes || []).includes('SUPER_ADMIN')"
+                  v-if="!isSuperAdmin(row)"
                   :type="row.status === 1 ? 'danger' : 'success'"
                   @click="toggleAccount(row)"
                 >
@@ -142,7 +142,7 @@
             <el-table-column class-name="table-operation-column" :show-overflow-tooltip="false" label="操作" :width="operationColumnWidth(['配置权限', '停用', '启用'])" fixed="right">
               <template #default="{ row }">
                 <el-button
-                  v-permission="'role:manage'"
+                  v-if="row.roleCode !== 'SUPER_ADMIN'" v-permission="'role:manage'"
                   link
                   data-action="configure"
                   type="primary"
@@ -151,10 +151,9 @@
                   配置权限
                 </el-button>
                 <el-button
-                  v-permission="'role:manage'"
+                  v-if="row.roleCode !== 'SUPER_ADMIN'" v-permission="'role:manage'"
                   link
                   :data-action="row.status === 1 ? 'disable' : 'publish'"
-                  :disabled="row.roleCode === 'SUPER_ADMIN'"
                   :type="row.status === 1 ? 'danger' : 'success'"
                   @click="toggleRole(row)"
                 >
@@ -207,7 +206,7 @@
         <el-form-item v-if="sftpAction === 'enable'" label="上传方 SSH 公钥">
           <el-input v-model="sftpPublicKey" type="textarea" placeholder="粘贴上传方提供的单行 OpenSSH 公钥" />
         </el-form-item>
-        <el-form-item v-if="canAssignPermissions" label="角色">
+        <el-form-item v-if="canEditAccountPermissions" label="角色">
           <el-select v-model="accountForm.roleIds" multiple clearable>
             <el-option
               v-for="role in enabledRoles"
@@ -219,18 +218,18 @@
           </el-select>
           <span class="muted">超级管理员为系统唯一身份，不能分配给其他账户。</span>
         </el-form-item>
-        <el-form-item v-if="canAssignPermissions" label="项目范围">
+        <el-form-item v-if="canEditAccountPermissions" label="项目范围">
           <el-radio-group v-model="accountForm.projectAccessMode">
             <el-radio-button value="ALL">不限制项目</el-radio-button>
             <el-radio-button value="SELECTED">仅指定项目</el-radio-button>
           </el-radio-group>
         </el-form-item>
-        <el-form-item v-if="canAssignPermissions && accountForm.projectAccessMode === 'SELECTED'" label="可访问项目">
+        <el-form-item v-if="canEditAccountPermissions && accountForm.projectAccessMode === 'SELECTED'" label="可访问项目">
           <el-select v-model="accountForm.projectIds" multiple filterable clearable placeholder="不分配项目，仅可访问获授权的全局内容">
             <el-option v-for="project in projectOptions" :key="project.id" :label="project.projectName + ' (' + project.projectCode + ')'" :value="project.id" />
           </el-select>
         </el-form-item>
-        <el-form-item v-if="canAssignPermissions" label="全局内容"><el-switch v-model="accountForm.globalEditable" active-text="允许编辑（仍需模块权限）" inactive-text="只读" /></el-form-item>
+        <el-form-item v-if="canEditAccountPermissions" label="全局内容"><el-switch v-model="accountForm.globalEditable" active-text="允许编辑（仍需模块权限）" inactive-text="只读" /></el-form-item>
       </el-form>
       <template #footer>
         <el-button :disabled="accountSaving" @click="closeConfigurationDialog('accountDialogVisible')">取消</el-button>
@@ -526,6 +525,9 @@ export default {
     filteredRoles() {
       return filterDirectory(this.roles, this.roleQuery, ['roleName', 'roleCode'])
     },
+    canEditAccountPermissions() {
+      return this.canAssignPermissions && !this.isSuperAdmin(this.accounts.find(row => row.id === this.accountForm.id))
+    },
     canAssignPermissions() { return hasPermission('account:role-assign') },
     canManageSftpAccounts() { return hasPermission('system:sftp-accounts') },
     canResetPassword() { return hasPermission('account:password-reset') },
@@ -609,6 +611,7 @@ export default {
   beforeUnmount() { this.accountEditEpoch++; this.newPassword = ''; this.accountForm.password = '' },
   methods: {
     reservedCodeError,
+    isSuperAdmin(account) { return account?.roleCodes?.includes('SUPER_ADMIN') === true },
     passwordResetRequirement(account) {
       return String(account.id) === String(getCurrentUser()?.userId)
         ? ['account:password-reset', 'account:password-change'] : 'account:password-reset'
@@ -680,7 +683,7 @@ export default {
         if (!this.sftpPublicKey.trim()) return ElMessage.warning('请填写上传方 SSH 公钥')
         payload.sftpPublicKey = this.sftpPublicKey.trim()
       } else if (this.sftpAction === 'disable') payload.disableSftp = true
-      if (!this.canAssignPermissions) {
+      if (!this.canEditAccountPermissions) {
         for (const key of ['roleIds', 'permissionOverrides', 'projectIds', 'projectAccessMode', 'globalEditable', 'projectPermissionOverrides']) delete payload[key]
       }
       if (payload.id && !this.canResetAccountPassword(payload)) delete payload.password

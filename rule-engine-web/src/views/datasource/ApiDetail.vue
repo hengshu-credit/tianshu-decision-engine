@@ -1547,7 +1547,7 @@ export default {
           help: previewReady ? '本次已生成预览' : '先预览，不访问外部服务',
         },
         ...(!this.form.id ? [{
-          key: 'trial', order: 5, label: '草稿试运行（可选）', tab: 'test',
+          key: 'trial', order: 5, optional: true, label: '草稿试运行', tab: 'test',
           status: trialReady ? 'READY' : 'ATTENTION',
           help: trialReady ? '已按当前配置完成试运行' : '可先保存草稿，再验证真实返回',
         }] : []),

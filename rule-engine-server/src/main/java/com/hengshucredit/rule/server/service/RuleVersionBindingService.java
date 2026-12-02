@@ -1,5 +1,7 @@
 package com.hengshucredit.rule.server.service;
 
+import static com.hengshucredit.rule.server.security.PublishedDependencyRead.readPublished;
+
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.hengshucredit.rule.model.entity.*;
@@ -20,9 +22,9 @@ public class RuleVersionBindingService {
     /** Caller holds the definition row lock. Existing immutable history is never rewritten. */
     public void ensureLegacyBindings(Long definitionId) {
         Set<Integer> known = new HashSet<>();
-        bindings(definitionId).forEach(value -> known.add(value.getVersionNo()));
+        readPublished(() -> bindings(definitionId)).forEach(value -> known.add(value.getVersionNo()));
         Map<Integer, RuleDefinitionVersion> latest = new TreeMap<>();
-        for (RuleDefinitionVersion snapshot : history(definitionId)) {
+        for (RuleDefinitionVersion snapshot : readPublished(() -> history(definitionId))) {
             int business = businessVersion(snapshot);
             RuleDefinitionVersion prior = latest.get(business);
             if (prior == null || snapshot.getVersion() > prior.getVersion()) latest.put(business, snapshot);
@@ -40,13 +42,30 @@ public class RuleVersionBindingService {
         return snapshot.getBusinessVersion() == null ? snapshot.getVersion() : snapshot.getBusinessVersion();
     }
 
+    /** Reserve the destination identity before importing dependent drafts. It becomes executable on approval. */
+    public RuleVersionBinding reserve(RuleRevision draft) {
+        ensureLegacyBindings(draft.getDefinitionId());
+        if ("OVERWRITE".equals(draft.getPublishMode())) return requireBinding(draft.getDefinitionId(), draft.getTargetVersionId());
+        var existing = readPublished(() -> bindings(draft.getDefinitionId()));
+        RuleVersionBinding target = new RuleVersionBinding();
+        target.setDefinitionId(draft.getDefinitionId());
+        target.setVersionNo(existing.stream().mapToInt(RuleVersionBinding::getVersionNo).max().orElse(0) + 1);
+        target.setGeneration(0L);
+        target.setStatus(0);
+        target.setUpdateTime(LocalDateTime.now());
+        insertBinding(target);
+        draft.setTargetVersionId(target.getId());
+        draft.setTargetGeneration(0L);
+        return target;
+    }
+
     /** Called only inside the publication transaction after locking the definition. */
     @Transactional
     public RuleVersionBinding activate(RuleRevision revision, RuleDefinitionVersion snapshot) {
         ensureLegacyBindings(revision.getDefinitionId());
-        List<RuleVersionBinding> existing = bindings(revision.getDefinitionId());
+        List<RuleVersionBinding> existing = readPublished(() -> bindings(revision.getDefinitionId()));
         boolean overwrite = "OVERWRITE".equals(revision.getPublishMode());
-        if (revision.getPublishMode() != null && !overwrite && !"NEW".equals(revision.getPublishMode()))
+        if (revision.getPublishMode() != null && !overwrite && !"NEW".equals(revision.getPublishMode()) && !"NEW_FIXED".equals(revision.getPublishMode()))
             throw new IllegalArgumentException("未知发布方式");
         RuleVersionBinding binding;
         long previousGeneration = 0;
@@ -56,6 +75,11 @@ public class RuleVersionBindingService {
             previousGeneration = binding.getGeneration();
             if (!Objects.equals(revision.getTargetGeneration(), previousGeneration))
                 throw new IllegalStateException("覆盖目标已变化，请重新提交发布审批");
+        } else if (revision.getTargetVersionId() != null) {
+            binding = existing.stream().filter(item -> Objects.equals(item.getId(), revision.getTargetVersionId()))
+                    .filter(item -> item.getSnapshotId() == null && Long.valueOf(0).equals(item.getGeneration())
+                            && Integer.valueOf(0).equals(item.getStatus()) && Long.valueOf(0).equals(revision.getTargetGeneration()))
+                    .findFirst().orElseThrow(() -> new IllegalStateException("迁移草稿预留的业务版本已变化，请重新预检"));
         } else {
             binding = new RuleVersionBinding();
             binding.setDefinitionId(revision.getDefinitionId());
@@ -63,7 +87,7 @@ public class RuleVersionBindingService {
             binding.setGeneration(0L); binding.setStatus(1); insertBinding(binding);
         }
         snapshot.setDefinitionId(revision.getDefinitionId());
-        snapshot.setVersion(history(revision.getDefinitionId()).stream().mapToInt(RuleDefinitionVersion::getVersion).max().orElse(0) + 1);
+        snapshot.setVersion(readPublished(() -> history(revision.getDefinitionId())).stream().mapToInt(RuleDefinitionVersion::getVersion).max().orElse(0) + 1);
         snapshot.setBusinessVersion(binding.getVersionNo());
         snapshot.setVersionBindingId(binding.getId()); snapshot.setBindingGeneration(previousGeneration + 1);
         snapshot.setRevisionId(revision.getId()); snapshot.setArtifactId(revision.getArtifactId());
@@ -78,12 +102,12 @@ public class RuleVersionBindingService {
     }
 
     public RuleVersionBinding requireBusinessVersion(Long definitionId, Integer versionNo) {
-        return bindings(definitionId).stream().filter(value -> Objects.equals(value.getVersionNo(), versionNo))
+        return readPublished(() -> bindings(definitionId)).stream().filter(value -> Objects.equals(value.getVersionNo(), versionNo))
                 .findFirst().orElseThrow(() -> new IllegalArgumentException("原规则版本号不存在"));
     }
 
     public RuleVersionBinding requireBinding(Long definitionId, Long bindingId) {
-        RuleVersionBinding binding = bindings(definitionId).stream().filter(item -> Objects.equals(bindingId, item.getId()))
+        RuleVersionBinding binding = readPublished(() -> bindings(definitionId)).stream().filter(item -> Objects.equals(bindingId, item.getId()))
                 .findFirst().orElseThrow(() -> new IllegalArgumentException("指定规则版本不存在"));
         if (!Integer.valueOf(1).equals(binding.getStatus())) throw new IllegalStateException("指定规则版本已下线");
         return binding;
@@ -95,7 +119,7 @@ public class RuleVersionBindingService {
     }
 
     private RuleDefinitionVersion resolveSnapshot(RuleVersionBinding binding) {
-        RuleDefinitionVersion snapshot = versionMapper.selectById(binding.getSnapshotId());
+        RuleDefinitionVersion snapshot = readPublished(() -> versionMapper.selectById(binding.getSnapshotId()));
         if (snapshot == null || !binding.getDefinitionId().equals(snapshot.getDefinitionId()))
             throw new IllegalStateException("指定版本快照缺失");
         return snapshot;
@@ -139,13 +163,13 @@ public class RuleVersionBindingService {
     public List<Map<String, Object>> publishedVersions(Long definitionId, boolean includeFields) {
         List<Map<String, Object>> result = new ArrayList<>();
         Map<Long, RuleDefinitionVersion> snapshots = new HashMap<>();
-        for (RuleDefinitionVersion version : versionMapper.selectList(new LambdaQueryWrapper<RuleDefinitionVersion>()
+        for (RuleDefinitionVersion version : readPublished(() -> versionMapper.selectList(new LambdaQueryWrapper<RuleDefinitionVersion>()
                 .select(RuleDefinitionVersion::getId, RuleDefinitionVersion::getRevisionId, RuleDefinitionVersion::getArtifactId,
                         RuleDefinitionVersion::getArtifactDigest, RuleDefinitionVersion::getPublishTime)
-                .eq(RuleDefinitionVersion::getDefinitionId, definitionId))) {
+                .eq(RuleDefinitionVersion::getDefinitionId, definitionId)))) {
             snapshots.put(version.getId(), version);
         }
-        for (RuleVersionBinding binding : bindings(definitionId)) {
+        for (RuleVersionBinding binding : readPublished(() -> bindings(definitionId))) {
             RuleDefinitionVersion snapshot = snapshots.get(binding.getSnapshotId());
             if (snapshot == null || !Integer.valueOf(1).equals(binding.getStatus())) continue;
             Map<String, Object> row = new LinkedHashMap<>();

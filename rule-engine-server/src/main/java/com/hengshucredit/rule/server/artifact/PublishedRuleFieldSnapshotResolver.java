@@ -1,5 +1,7 @@
 package com.hengshucredit.rule.server.artifact;
 
+import static com.hengshucredit.rule.server.security.PublishedDependencyRead.readPublished;
+
 import com.fasterxml.jackson.core.JsonParser;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.DeserializationFeature;
@@ -209,7 +211,7 @@ public class PublishedRuleFieldSnapshotResolver {
     }
 
     protected RuleRevision loadTargetRevision(Long revisionId) {
-        return revisionMapper == null ? null : revisionMapper.selectById(revisionId);
+        return revisionMapper == null ? null : readPublished(() -> revisionMapper.selectById(revisionId));
     }
 
     private <T> List<T> parseArray(DecisionArtifactPackage.Component component, Class<T> type) {

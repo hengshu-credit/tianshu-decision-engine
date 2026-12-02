@@ -130,7 +130,7 @@
     <div
       v-for="(group, gi) in model.dimensionGroups"
       :key="gi"
-      class="asc-card asc-group"
+      class="asc-card asc-group" :data-validation-path="`$.dimensionGroups[${gi}]`"
     >
       <div class="asc-group-header">
         <div class="asc-group-left" @click="toggleGroup(gi)">
@@ -176,7 +176,7 @@
         <div
           v-for="(dim, di) in group.dimensions"
           :key="di"
-          class="asc-dimension"
+          class="asc-dimension" :data-validation-path="`$.dimensionGroups[${gi}].dimensions[${di}]`"
         >
           <div class="dim-header">
             <span class="dim-index">{{ gi + 1 }}.{{ di + 1 }}</span>
@@ -231,7 +231,7 @@
               </tr>
             </thead>
             <tbody>
-              <tr v-for="(rule, ri) in dim.rules" :key="ri">
+              <tr v-for="(rule, ri) in dim.rules" :key="ri" :data-validation-path="`$.dimensionGroups[${gi}].dimensions[${di}].rules[${ri}]`">
                 <td class="col-idx">{{ ri + 1 }}</td>
                 <td class="col-conditions">
                   <div

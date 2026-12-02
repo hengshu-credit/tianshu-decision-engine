@@ -40,6 +40,8 @@ public class ScorecardCompiler implements RuleCompiler {
                     ? OperandCompiler.compile(resultOperand, varContext)
                     : resolveVar(resVarId, resRefType, varCode, varContext);
 
+            if (resolvedResultVar == null || resolvedResultVar.isBlank() || "null".equals(resolvedResultVar))
+                return CompileResult.fail("请在评分赋值字段选择输出变量或路径", "$.resultVar");
             StringBuilder script = new StringBuilder();
             script.append(resolvedResultVar).append(" = ").append(initialScore).append(";\n");
 

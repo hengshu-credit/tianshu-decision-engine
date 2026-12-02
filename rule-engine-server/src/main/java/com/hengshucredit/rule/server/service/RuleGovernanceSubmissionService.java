@@ -55,8 +55,13 @@ public class RuleGovernanceSubmissionService {
         } else if (request.getTargetVersionId() != null || request.getTargetGeneration() != null) {
             throw new IllegalArgumentException("新增版本不能指定覆盖目标");
         }
-        revision.setPublishMode(request.getPublishMode());
-        revision.setTargetVersionId(request.getTargetVersionId()); revision.setTargetGeneration(request.getTargetGeneration());
+        boolean reserved = revision.getTargetVersionId() != null && Long.valueOf(0).equals(revision.getTargetGeneration());
+        if (reserved && "OVERWRITE".equals(request.getPublishMode()))
+            throw new IllegalArgumentException("此迁移草稿已被固定引用，请发布到导入时预留的版本");
+        if (!reserved && !("NEW_FIXED".equals(revision.getPublishMode()) && "NEW".equals(request.getPublishMode()))) {
+            revision.setPublishMode(request.getPublishMode());
+            revision.setTargetVersionId(request.getTargetVersionId()); revision.setTargetGeneration(request.getTargetGeneration());
+        }
         lifecycleService.persistRevisionSnapshot(revision);
         RuleLifecycleActionRequest action = new RuleLifecycleActionRequest(); action.setComment(request.getComment());
         // submit 在规则锁内完成当前修订的预检和固定用例门禁，并回填本次字段契约。
@@ -111,7 +116,7 @@ public class RuleGovernanceSubmissionService {
         draft.setResourceId(revision.getDefinitionId());
         draft.setProjectId(longValue(value.get("projectId")));
         draft.setAction("UPDATE");
-        draft.setPublishMode("OVERWRITE".equals(revision.getPublishMode()) ? "OVERWRITE" : "NEW");
+        draft.setPublishMode(revision.getPublishMode() == null ? "NEW" : revision.getPublishMode());
         if ("OVERWRITE".equals(draft.getPublishMode())) {
             RuleVersionBinding target = versionService.requireBinding(revision.getDefinitionId(), revision.getTargetVersionId());
             var head = com.hengshucredit.rule.server.governance.ResourceVersionLines.heads(

@@ -43,12 +43,12 @@ public class ConsoleOperationLogService {
     private record Content(Long userId, String username, String module, String action,
                            String method, String requestPath, String pagePath, String targetType,
                            String targetId, String targetName, String version, String outcome,
-                           Integer resultCode, String summary, String clientIp) {
+                           Integer resultCode, String summary, String clientIp, String browserHeaders) {
         private static Content of(ConsoleOperationLog log) {
             return new Content(log.getUserId(), log.getUsername(), log.getModule(), log.getAction(),
                     log.getRequestMethod(), log.getRequestPath(), log.getPagePath(), log.getTargetType(),
                     log.getTargetId(), log.getTargetName(), log.getTargetVersion(), log.getOutcome(),
-                    log.getResultCode(), log.getChangeSummary(), log.getClientIp());
+                    log.getResultCode(), log.getChangeSummary(), log.getClientIp(), log.getBrowserHeadersJson());
         }
     }
 

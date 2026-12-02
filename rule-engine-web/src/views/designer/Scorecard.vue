@@ -92,7 +92,7 @@
         </div>
         <div class="base-config-item">
           <span class="base-config-label">评分赋值字段</span>
-          <div class="result-var-picker">
+          <div class="result-var-picker" data-validation-path="$.resultVar">
             <operand-picker
               :vars="varPickerOptions"
               :selected-vars="selectedVarPickerOptions"

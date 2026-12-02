@@ -28,7 +28,8 @@
           <strong>{{ direction === 'input' ? '输入字段' : '输出字段' }} · {{ fields.length }} 个</strong>
           <el-tag size="small" type="info">只读</el-tag>
         </div>
-        <el-table :data="pagedFields" border size="small" max-height="500" data-testid="revision-fields-table">
+        <p v-if="focusPath && view.status === 'AVAILABLE' && focusedIndex < 0" role="status">当前修订中找不到校验报告所指的字段（{{ focusPath }}）。</p>
+        <el-table :row-class-name="focusRowClass" :data="pagedFields" border size="small" max-height="500" data-testid="revision-fields-table">
           <el-table-column label="字段内容" min-width="420">
             <template #default="{ row }"><content-reference :value="{ ...row, fieldCode: row.scriptName || row.fieldName, fieldName: row.fieldLabel || row.fieldName, refId: row.varId }" /></template>
           </el-table-column>
@@ -72,6 +73,7 @@ export default {
     modelValue: { type: [Number, String], default: null },
     revisions: { type: Array, default: () => [] },
     direction: { type: String, default: 'input' },
+    focusPath: { type: String, default: '' },
     workspaceAvailable: { type: Boolean, default: false },
   },
   emits: ['update:modelValue', 'workspace'],
@@ -80,6 +82,14 @@ export default {
     selectedRevision() { return this.revisions.find(item => String(item.id) === String(this.modelValue)) || {} },
     requestContext() { return JSON.stringify([this.definitionId, this.modelValue, this.selectedRevision.state, this.selectedRevision.lockVersion]) },
     fields() { return this.view?.status === 'AVAILABLE' ? this.view[this.direction === 'input' ? 'inputFields' : 'outputFields'] : [] },
+    focusedIndex() {
+      if (!this.focusPath) return -1
+      const named = this.focusPath.match(/^(input|output)\.(.+)$/)
+      if (named && named[1] === this.direction) return this.fields.findIndex(field => [field.fieldName, field.scriptName].includes(named[2]))
+      const indexed = this.focusPath.match(/^\$\.(input|output)FieldsJson\[(\d+)\]/)
+      const index = indexed && indexed[1] === this.direction ? Number(indexed[2]) : -1
+      return index < this.fields.length ? index : -1
+    },
     pagedFields() { return this.fields.slice((this.page - 1) * this.pageSize, this.page * this.pageSize) },
     sourceTitle() {
       if (this.view.status === 'INVALID') return '该修订字段校验未通过'
@@ -90,9 +100,17 @@ export default {
   watch: {
     requestContext: { immediate: true, handler() { this.load() } },
     direction() { this.page = 1 },
+    focusedIndex: { immediate: true, async handler(index) {
+      if (index < 0) return
+      this.page = Math.floor(index / this.pageSize) + 1
+      await this.$nextTick()
+      const row = this.$el?.querySelector?.('.validation-focused-row')
+      if (row) { row.tabIndex = -1; row.focus({ preventScroll: true }); row.scrollIntoView?.({ block: 'nearest' }) }
+    } },
   },
   beforeUnmount() { this.active = false; this.requestId++ },
   methods: {
+    focusRowClass({ rowIndex }) { return this.focusedIndex === (this.page - 1) * this.pageSize + rowIndex ? 'validation-focused-row' : '' },
     revisionLabel(item) { return `修订 ${item.revisionNo ?? item.id} · ${STATES[item.state] || item.state || '未知状态'}` },
     typeLabel(value) { return value === 'INTEGER' ? '整数' : varTypeLabel(value) || '—' },
     valueText(value) { return value == null ? '—' : value === '' ? '""' : typeof value === 'object' ? JSON.stringify(value) : String(value) },
@@ -129,6 +147,7 @@ export default {
 </script>
 
 <style scoped>
+.revision-fields :deep(.validation-focused-row > td) { background-color: var(--tianshu-bg-active); }
 .revision-fields { color: var(--tianshu-text-primary); }
 .revision-selector-field { width: 310px; max-width: 100%; margin-right: 0; }
 .revision-fields-caption { display: flex; align-items: center; gap: 10px; margin: 16px 0 10px; }

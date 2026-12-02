@@ -118,7 +118,7 @@
     <el-pagination v-model:current-page="pageNum" v-model:page-size="pageSize"
       layout="total, sizes, prev, pager, next" :page-sizes="[10, 20, 30, 50, 100, 200, 500]" :total="total"
       @current-change="loadRequests" @size-change="search" />
-    <approval-action-dialog ref="actionDialog" @completed="actionCompleted" @refresh="refreshApprovals" />
+    <approval-action-dialog ref="actionDialog" @refresh="refreshApprovals" />
   </div>
 </template>
 
@@ -295,11 +295,13 @@ export default {
     this.loadSummary()
     this.loadRequests()
   },
+  mounted() {
+    this.listenForChanges()
+  },
   activated() {
     if (this.hasActivated) this.refreshApprovals()
     this.hasActivated = true
-    window.addEventListener('focus', this.refreshApprovals)
-    window.addEventListener('tianshu:resource-draft-change', this.refreshApprovals)
+    this.listenForChanges()
   },
   deactivated() {
     window.removeEventListener('focus', this.refreshApprovals)
@@ -312,16 +314,13 @@ export default {
     window.removeEventListener('tianshu:resource-draft-change', this.refreshApprovals)
   },
   methods: {
+    listenForChanges() {
+      window.addEventListener('focus', this.refreshApprovals)
+      window.addEventListener('tianshu:resource-draft-change', this.refreshApprovals)
+    },
     refreshApprovals() {
       this.loadSummary()
       this.loadRequests()
-    },
-    actionCompleted(action) {
-      if (action !== 'submit' && window.history.state?.back) {
-        router.back()
-      } else {
-        this.refreshApprovals()
-      }
     },
     fetchKeywordOptions({ query, pageNum, pageSize }) {
       return listGovernanceRequests({
@@ -358,6 +357,11 @@ export default {
         })
         const page = response.data || {}
         if (sequence !== this.requestSequence) return
+        const lastPage = Math.max(1, Math.ceil(Number(page.total || 0) / this.pageSize))
+        if (!page.records?.length && this.pageNum > lastPage) {
+          this.pageNum = lastPage
+          return this.loadRequests()
+        }
         const rows = (page.records || []).map(approvalTableRow)
         this.records = rows
         this.total = Number(page.total || 0)

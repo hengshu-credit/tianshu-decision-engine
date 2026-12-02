@@ -294,8 +294,8 @@ public class GovernanceApprovalService {
         }
         validateDraftTarget(action, draft.getResourceId(), resource);
         String publishMode = draft.getPublishMode();
-        if (publishMode != null && !Set.of("NEW", "OVERWRITE").contains(publishMode))
-            throw new IllegalArgumentException("发布方式必须为 NEW 或 OVERWRITE");
+        if (publishMode != null && !Set.of("NEW", "OVERWRITE", "NEW_FIXED").contains(publishMode))
+            throw new IllegalArgumentException("发布方式无效");
         if (publishMode != null && (resource == null || resource.getEffectiveVersionId() == null))
             throw new IllegalArgumentException("请先完成资源首次发布，再创建并行版本草稿");
         if (publishMode != null && !Set.of(GovernanceAction.UPDATE, GovernanceAction.RESTORE).contains(action))
@@ -648,7 +648,8 @@ public class GovernanceApprovalService {
         int nextVersionNo = nextVersionNumber(request.getResourceType(), request.getResourceId(), resource);
         int businessVersion = reusedVersion != null ? reusedVersion.getDisplayVersion()
                 : nextBusinessVersion(request.getResourceType(), request.getResourceId(), resource);
-        boolean keepLatest = reusedVersion != null && resource != null && businessVersion != defaultVersionNo(resource);
+        boolean keepLatest = resource != null && ("NEW_FIXED".equals(request.getPublishMode())
+                || reusedVersion != null && businessVersion != defaultVersionNo(resource));
         ResourceSnapshot previousLatest = keepLatest ? requireAdapter(request.getResourceType()).loadEffective(request.getResourceId()) : null;
         AppliedResource applied;
         try {

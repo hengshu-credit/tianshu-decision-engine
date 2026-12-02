@@ -50,7 +50,7 @@
     </div>
 
     <!-- 基本信息 -->
-    <el-descriptions
+    <el-descriptions ref="basicInfo"
       :column="2"
       border
       size="small"
@@ -159,27 +159,6 @@
           <span><el-icon><el-icon-connection /></el-icon> 生命周期</span>
         </template>
 
-    <div
-      v-if="revisions.length"
-      class="governance-revision-selector"
-    >
-      <span>生命周期修订</span>
-      <el-select
-        v-model="lifecycleRevisionId"
-        data-testid="lifecycle-revision-selector"
-        size="small"
-      >
-        <el-option
-          v-for="item in revisions"
-          :key="item.id"
-          :label="revisionOptionLabel(item)"
-          :value="item.id"
-        />
-      </el-select>
-      <span class="governance-revision-state">{{
-        lifecycleStateLabel(lifecycleRevision.state)
-      }}</span>
-    </div>
     <rule-lifecycle-panel
       v-if="lifecycleRevision.id"
       class="governance-section"
@@ -191,7 +170,28 @@
       :approval-request-id="lifecycleRevision.governanceRequestId"
       @action="handleLifecycleAction"
       @show-regression="releaseReportsVisible = true"
-    />
+    >
+      <template #selector>
+        <div
+          class="governance-revision-selector"
+        >
+          <span>查看修订</span>
+          <el-select
+            v-model="lifecycleRevisionId"
+            aria-label="查看生命周期修订"
+            data-testid="lifecycle-revision-selector"
+            size="small"
+          >
+            <el-option
+              v-for="item in revisions"
+              :key="item.id"
+              :label="revisionOptionLabel(item)"
+              :value="item.id"
+            />
+          </el-select>
+        </div>
+      </template>
+    </rule-lifecycle-panel>
     <regression-report-drawer v-if="releaseReportsVisible && rule.id" :key="rule.id" :definition-id="rule.id" :revision-id="lifecycleRevision.id" @close="releaseReportsVisible = false" />
     <el-card
       v-if="!loading && !revisions.length"
@@ -239,15 +239,15 @@
         >
       </div>
     </el-card>
-    <el-card v-if="preflightReport" shadow="never" class="governance-section">
+    <el-card v-if="preflightReport" ref="validationCard" shadow="never" class="governance-section">
       <template #header><div style="font-weight: 600">发布前校验</div></template>
-      <rule-validation-report :report="preflightReport" :locatable="!!lifecycleRevision.id" @locate="locatePreflightIssue" />
+      <rule-validation-report :report="preflightReport" :locatable="!!lifecycleRevision.id" :action-label="preflightActionLabel" @locate="locatePreflightIssue" />
     </el-card>
     <el-card shadow="never" class="governance-section">
       <template #header>
         <div class="governance-card-header">
           <span>审计时间线</span>
-          <el-upload :auto-upload="false" :show-file-list="false" :on-change="handleArtifactFile">
+          <el-upload v-permission="{ code: 'rule:upload', scope: 'GLOBAL' }" :auto-upload="false" :show-file-list="false" :on-change="handleArtifactFile">
             <el-button size="small">导入跨环境制品</el-button>
           </el-upload>
         </div>
@@ -266,7 +266,7 @@
         </template>
         <rule-revision-fields-panel
           v-if="detailDefinitionId && fieldViewMode === 'revision' && activeDetailTab === 'inputs' && !loading && !loadError"
-          v-model="lifecycleRevisionId" :definition-id="detailDefinitionId" :revisions="revisions" direction="input"
+          v-model="lifecycleRevisionId" :focus-path="fieldIssuePath" :definition-id="detailDefinitionId" :revisions="revisions" direction="input"
           :workspace-available="hasEditableWorkspace" @workspace="showWorkspaceFields"
         />
         <template v-if="fieldViewMode === 'workspace'">
@@ -450,7 +450,7 @@
         </template>
         <rule-revision-fields-panel
           v-if="detailDefinitionId && fieldViewMode === 'revision' && activeDetailTab === 'outputs' && !loading && !loadError"
-          v-model="lifecycleRevisionId" :definition-id="detailDefinitionId" :revisions="revisions" direction="output"
+          v-model="lifecycleRevisionId" :focus-path="fieldIssuePath" :definition-id="detailDefinitionId" :revisions="revisions" direction="output"
           :workspace-available="hasEditableWorkspace" @workspace="showWorkspaceFields"
         />
         <template v-if="fieldViewMode === 'workspace'">
@@ -1386,6 +1386,7 @@
 
 <script>
 import ResourceWorkspaceDrawer from '@/components/common/ResourceWorkspaceDrawer.vue'
+import { preflightDestination } from '@/utils/validationIssueLocation'
 import { pageTabState } from '@/mixins/pageTabState'
 import { declaredContentType } from '@/constants/varTypes'
 import DismissibleGuidance from '@/components/common/DismissibleGuidance.vue'
@@ -1557,6 +1558,7 @@ export default {
       ruleContent: {},
       activeDetailTab: 'lifecycle',
       fieldViewMode: 'workspace',
+      fieldIssuePath: '',
       revisions: [],
       activeRevision: {},
       lifecycleRevisionId: null,
@@ -1895,16 +1897,16 @@ export default {
         { key: 'fields', label: '输入输出', done: hasBindings, detail: `${inputs.length} 个输入 / ${outputs.length} 个输出均已绑定` },
         { key: 'design', label: '设计内容', done: hasDesign, detail: hasDesign ? '已保存当前修订内容' : '进入设计器完成条件和动作' },
         { key: 'preflight', label: '发布前校验', done: preflightPassed, detail: preflightPassed ? '依赖、Schema、编译均已通过' : '执行发布前校验并修复阻断项' },
-        { key: 'test', label: '测试样例', done: testPassed, detail: testPassed ? '最近一次测试执行成功' : '执行一次规则测试并核对结果' },
+        { key: 'test', label: '规则试算', optional: true, done: testPassed, detail: testPassed ? '本次修订试算成功' : '按需试算当前修订' },
         { key: 'publish', label: '审批发布', done: published, detail: published ? `线上版本 v${this.rule.publishedVersion || ''}` : '提交审批、批准后发布' },
       ]
       return steps.map((item, index) => ({ ...item, index: index + 1, status: item.done ? 'READY' : 'PENDING' }))
     },
     releaseProgressCompleted() {
-      return this.releaseChecklist.filter(item => item.done).length
+      return this.releaseChecklist.filter(item => !item.optional && item.done).length
     },
     releaseProgressSummary() {
-      const next = this.releaseChecklist.find(item => !item.done)
+      const next = this.releaseChecklist.find(item => !item.optional && !item.done)
       return next ? `下一步：${next.label}` : '当前规则已具备发布条件'
     },
   },
@@ -1933,6 +1935,7 @@ export default {
       if (this.ownsDetailRoute()) this.syncDetailTabFromRoute()
     },
     lifecycleRevisionId() {
+      this.fieldIssuePath = ''
       this.preflightRequestId++
       this.preflightReport = null
       if (this.lifecycleRevision.id && this.selectedRevisionReadonly) this.fieldViewMode = 'revision'
@@ -1964,12 +1967,24 @@ export default {
       this.lifecycleRevisionId = this.activeRevision.id
       this.fieldViewMode = 'workspace'
     },
+    preflightActionLabel(issue) { return preflightDestination(issue).label },
     async locatePreflightIssue(issue) {
       const revisionId = (this.preflightReport && this.preflightReport.revisionId) || this.lifecycleRevision.id
       if (!revisionId || (issue.revisionId && String(issue.revisionId) !== String(revisionId))) {
         this.$message.warning('校验结果不属于当前修订，请重新校验后定位')
         return
       }
+      const target = preflightDestination(issue)
+      if (target.basic) { this.$refs.basicInfo?.$el?.scrollIntoView?.({ block: 'center' }); return }
+      if (target.tab) {
+        this.activeDetailTab = target.tab
+        if (target.tab === 'inputs' || target.tab === 'outputs') {
+          this.fieldIssuePath = issue.path || ''
+          this.showRevisionFields()
+        }
+        return
+      }
+      if (target.regression) { this.releaseReportsVisible = true; return }
       const routeName = this.designerRouteName(this.rule.modelType)
       if (!routeName) { this.$message.warning('当前类型没有可用设计器，请根据校验说明修复配置'); return }
       await this.$router.push({ name: routeName, params: { id: String(this.rule.id) }, query: {
@@ -2199,6 +2214,7 @@ export default {
         if (report?.revisionId == null || String(report.revisionId) !== String(revisionId)
           || report.lockVersion == null || String(report.lockVersion) !== String(lockVersion)) throw new Error('校验结果与所选修订或锁版本不一致，请刷新后重试')
         this.preflightReport = report
+        this.$nextTick(() => this.$refs.validationCard?.$el?.scrollIntoView?.({ block: 'nearest' }))
       }
       try {
         const response = await api.preflightRuleRevision(definitionId, revisionId)
@@ -3966,7 +3982,7 @@ export default {
   display: flex;
   align-items: center;
   gap: 12px;
-  margin-bottom: 12px;
+  flex-wrap: wrap;
   color: var(--tianshu-text-secondary);
   font-size: 13px;
 }

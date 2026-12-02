@@ -2325,6 +2325,7 @@ CREATE TABLE IF NOT EXISTS `console_operation_log` (
   `target_version` VARCHAR(64) DEFAULT NULL COMMENT '本次操作关联的业务版本标识',
   `change_summary` VARCHAR(160) DEFAULT NULL COMMENT '操作与变更摘要',
   `client_ip` VARCHAR(64) DEFAULT NULL COMMENT '操作客户端网络地址',
+  `browser_headers_json` VARCHAR(2048) DEFAULT NULL COMMENT '本次控制台请求携带的浏览器标识、语言及客户端提示请求头的白名单摘要',
   `duration_ms` BIGINT NOT NULL COMMENT '连续相同操作累计耗时，单位毫秒',
   `create_time` DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6) COMMENT '首次操作进入时间',
   `leave_time` DATETIME(6) DEFAULT NULL COMMENT '连续相同操作最后一次完成的时间',

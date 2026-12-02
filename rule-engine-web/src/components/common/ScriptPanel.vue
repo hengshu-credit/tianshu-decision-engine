@@ -168,9 +168,9 @@ export default {
     },
     statusTag() {
       const status = this.content.compileStatus
-      if (status === 1) return { type: 'success', text: this.compileResult?.saved ? '已保存源码' : '脚本已生成' }
-      if (status === 2) return { type: 'danger', text: '脚本生成失败' }
-      return { type: 'info', text: '未生成' }
+      if (status === 1) return { type: 'success', text: this.compileResult?.saved ? '已保存源码' : '本次预编译 · 脚本已生成' }
+      if (status === 2) return { type: 'danger', text: this.compileResult?.saved ? '已保存的编译失败记录' : '本次脚本生成失败' }
+      return { type: 'info', text: '当前没有脚本预览' }
     },
     expandIcon() {
       return this.expanded ? ElIconArrowDown : ElIconArrowUp

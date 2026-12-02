@@ -26,7 +26,8 @@ public class RuleRegressionEvidenceServiceTest {
         report.setContentDigest("content"); report.setDependencyDigest("deps");
         service.appendGate(9L, report);
         assertTrue(report.isValid()); assertTrue(report.getRegression().isAllowed());
-        assertEquals("NO_REGRESSION_CASES", report.getWarnings().get(0).getCode());
+        assertTrue(report.getWarnings().isEmpty());
+        assertEquals(0, report.getRegression().getRequiredCount());
     }
 
     @Test public void pendingFailedAndStaleReportsCannotBeUsedAsPassedEvidence() {

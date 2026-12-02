@@ -1805,7 +1805,6 @@ public class RuleFieldAnalyzer {
             depField.setFieldType(inferFieldType(depName));
             depField.setStatus(1);
             depField.setCreateTime(LocalDateTime.now());
-            enrichFieldFromMeta(depField, varMetaMap);
             Map<String, Object> depMeta = findFieldMeta(depField, varMetaMap);
             if (depField.getRefType() == null && depMeta != null && depMeta.get("refType") != null) {
                 depField.setRefType(normalizeRefType(String.valueOf(depMeta.get("refType"))));
@@ -1820,6 +1819,7 @@ public class RuleFieldAnalyzer {
             if (depMeta != null && depMeta.get("varType") != null) {
                 depField.setFieldType(String.valueOf(depMeta.get("varType")));
             }
+            enrichFieldFromMeta(depField, varMetaMap);
             String depScriptName = trimToNull(depField.getScriptName());
             String depRefType = normalizeRefType(depField.getRefType());
             String depVisitKey = (depRefType != null ? depRefType : "NONE") + ":"

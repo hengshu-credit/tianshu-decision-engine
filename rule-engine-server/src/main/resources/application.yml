@@ -157,6 +157,7 @@ rule-engine:
     # 生产环境必须通过环境变量配置为实际控制台域名，多个来源使用英文逗号分隔
     allowed-origin-patterns: ${CORS_ALLOWED_ORIGIN_PATTERNS:*}
   project-auth:
+    trusted-proxy-cidrs: ${RULE_AUTH_TRUSTED_PROXY_CIDRS:}
     master-keys:
       auto: ${RULE_AUTH_MASTER_KEY:}
     global-access:

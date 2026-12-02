@@ -4,7 +4,7 @@ function text(value) {
 
 function elementLabel(element) {
   var properties = element && element.properties ? element.properties : {}
-  return properties.nodeName || properties.conditionName || element.text || element.id || ''
+  return String(properties.nodeName || properties.conditionName || (typeof element.text === 'string' ? element.text : element.text?.value) || element.id || '')
 }
 
 function refPairs(value) {
@@ -100,6 +100,16 @@ function referenceIssues(element, baseType) {
   return issues
 }
 
+function legacyReturnConnector(node, edges, nodes) {
+  const name = elementLabel(node)
+  if (!(name.endsWith('拒绝返回') || name === '授信结果返回')) return false
+  const outgoing = edges.filter(edge => edge.sourceNodeId === node.id)
+  if (outgoing.length !== 1 || outgoing[0].properties?.conditionConfig || outgoing[0].properties?.conditionExpr) return false
+  const target = outgoing[0].targetNodeId
+  return nodes.some(item => item.id === target) && edges.filter(edge => edge.targetNodeId === target).length > 1
+    && edges.some(edge => edge.targetNodeId === node.id)
+}
+
 export function collectGraphConfigurationIssues(graph, modelType) {
   var nodes = graph && Array.isArray(graph.nodes) ? graph.nodes : []
   var edges = graph && Array.isArray(graph.edges) ? graph.edges : []
@@ -112,7 +122,8 @@ export function collectGraphConfigurationIssues(graph, modelType) {
     }
     if (node.type === 'script-task') {
       var actions = node.properties && node.properties.actionData
-      if (!Array.isArray(actions) || actions.length === 0) issues.push({ elementId: node.id, baseType: 'node', message: '动作节点「' + name + '」未配置动作' })
+      const hasScript = [node.properties?.qlExpressScript, node.properties?.scriptContent].some(value => typeof value === 'string' && value.trim())
+      if ((!Array.isArray(actions) || actions.length === 0) && !hasScript && !(modelType === 'FLOW' && legacyReturnConnector(node, edges, nodes))) issues.push({ elementId: node.id, baseType: 'node', message: '动作节点「' + name + '」未配置动作' })
     }
     if (modelType === 'TREE' && node.type === 'join-gateway') {
       issues.push({ elementId: node.id, baseType: 'node', message: '决策树不能配置聚合节点' })
