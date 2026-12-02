@@ -10,7 +10,8 @@ async function openPage(page, route, apiData = createDocsApiData()) {
   const routing = await installDistRoutes(page, { apiData })
   await page.goto('about:blank')
   await page.goto(`http://tianshu.local/index.html#${route}`)
-  await expect(page.getByRole('main')).toBeVisible()
+  const main = route === '/login' ? page.getByRole('main') : page.locator('main.layout-main')
+  await expect(main).toBeVisible()
   await page.waitForTimeout(900)
   return routing
 }
@@ -108,7 +109,7 @@ test('生成鉴权、开放接口、外数、分流和账单关键业务状态�
   routing.assertClean()
 
   routing = await openPage(page, '/datasource/source/21')
-  const authSection = page.getByText('数据源鉴权配置', { exact: true })
+  const authSection = page.getByRole('combobox', { name: '鉴权方式', exact: true })
   await authSection.scrollIntoViewIfNeeded()
   await screenshot(page, 'project-usage-10-datasource-auth.png')
   routing.assertClean()
@@ -122,9 +123,9 @@ test('生成鉴权、开放接口、外数、分流和账单关键业务状态�
   routing = await openPage(page, '/datasource/api/22')
   await page.getByRole('tab', { name: '接口鉴权', exact: true }).click()
   await screenshot(page, 'project-usage-10-api-auth.png')
-  await page.getByRole('tab', { name: '请求体', exact: true }).click()
+  await page.getByRole('tab', { name: '请求字段', exact: true }).click()
   await screenshot(page, 'project-usage-10-api-request.png')
-  await page.getByRole('tab', { name: '响应体', exact: true }).click()
+  await page.getByRole('tab', { name: '响应结构', exact: true }).click()
   await screenshot(page, 'project-usage-10-api-response.png')
   routing.assertClean()
 
@@ -271,7 +272,7 @@ test('生成人脸识别追踪树、血缘和表达式配置截图', async ({ pa
   await expect(faceField).toBeVisible()
   await faceField.click()
   await page.getByText('运算符', { exact: true }).click()
-  await page.getByRole('button', { name: '>=', exact: true }).click()
+  await page.getByRole('button', { name: '大于等于', exact: true }).click()
   await page.locator('.expression-palette')
     .locator('.palette-category').filter({ hasText: '手动输入' }).click()
   await page.locator('.expression-palette')
@@ -283,7 +284,7 @@ test('生成人脸识别追踪树、血缘和表达式配置截图', async ({ pa
   await thresholdInput.fill('0.95')
   await expect(page.getByText(/livenessScore >= 0\.95/).first()).toBeVisible()
   await page.setViewportSize({ width: 1280, height: 720 })
-  const editorMetrics = await page.locator('.expression-editor__body').evaluate((element) => ({
+  const editorMetrics = await page.getByLabel('配置表达式', { exact: true }).locator('.expression-editor__body').evaluate((element) => ({
     clientWidth: element.clientWidth,
     scrollWidth: element.scrollWidth
   }))
@@ -343,7 +344,7 @@ test('生成九类规则设计器最终截图', async ({ browser }) => {
     if (action) {
       await page.getByRole('button', { name: action, exact: true }).first().click()
     }
-    await expect(page.getByRole('main')).toBeVisible()
+    await expect(page.locator('main.layout-main')).toBeVisible()
     await screenshot(page, fileName)
     routing.assertClean()
     await context.close()
