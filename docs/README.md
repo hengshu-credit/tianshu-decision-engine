@@ -22,6 +22,8 @@ python -m http.server 4173 --directory docs
 
 部署参数与教程见 [部署教程](deployment.html)；Server API 和 Java SDK 接入见 [Java 服务接入](java-service-integration.html)。
 
+查找生产凭据、开通 Elasticvue 账号或恢复控制台超级管理员，请查阅[生产密码与凭据恢复手册](credential-recovery.html)（[Markdown 版](credential-recovery.md)）。
+
 工作流使用 GitHub Actions 作为 Pages 构建来源，不需要额外安装 Node.js 或文档生成器。
 
 截图可重复生成：`npm --prefix rule-engine-web run build` 后执行 `npm --prefix rule-engine-web run docs:screenshots`，会更新 `docs/project-usage/`；README 图库按 [README 图库维护说明](../scripts/docs/README.md) 执行，会更新 `docs/project-usage/` 与 `capture-manifest.json`。两套脚本都使用固定文档 API 样例并在结束时检查未匹配请求和浏览器错误。
