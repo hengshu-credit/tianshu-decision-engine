@@ -23,7 +23,8 @@ public class DashboardDefaultsInitializerTest {
                 CREATE TABLE rule_variable (id BIGINT PRIMARY KEY, scope VARCHAR(16), project_id BIGINT,
                     var_code VARCHAR(128), var_type VARCHAR(32), var_source VARCHAR(32), status INT DEFAULT 1)
                 """);
-        jdbc.execute("CREATE TABLE rule_dashboard_default (id INT PRIMARY KEY, mappings_json TEXT, version BIGINT, update_by VARCHAR(64))");
+        jdbc.execute("CREATE TABLE rule_dashboard_default (id INT PRIMARY KEY, mappings_json TEXT, version BIGINT, update_by VARCHAR(64), update_time TIMESTAMP DEFAULT CURRENT_TIMESTAMP)");
+        jdbc.execute("CREATE TABLE console_user (username VARCHAR(64), operator_name VARCHAR(64), merged_username VARCHAR(64))");
         initializer = new DashboardDefaultsInitializer(jdbc);
     }
 
@@ -65,9 +66,52 @@ public class DashboardDefaultsInitializerTest {
     }
 
     @Test
+    public void fillsMissingLegacyDefaultsAcrossStartsWithoutRebindingSavedIds() {
+        jdbc.update("""
+                INSERT INTO rule_dashboard_default (id,mappings_json,version,update_by) VALUES (1,
+                '{"REQUEST_ID":{"refType":"VARIABLE","refId":21,"jsonSource":"INPUT"},
+                  "DECISION_RESULT":{"refType":"VARIABLE","refId":22,"jsonSource":"OUTPUT",
+                    "decisionValues":{"passRefIds":[23]}}}', 1, 'system')
+                """);
+        jdbc.update("""
+                INSERT INTO rule_variable VALUES
+                (31, 'GLOBAL', 0, 'request_id', 'STRING', 'INPUT', 1),
+                (32, 'GLOBAL', 0, 'period', 'NUMBER', 'INPUT', 1),
+                (33, 'GLOBAL', 0, 'DECISION_PASS', 'NUMBER', 'CONSTANT', 1),
+                (34, 'GLOBAL', 0, 'DECISION_REVIEW', 'NUMBER', 'CONSTANT', 1)
+                """);
+        initializer.initialize();
+        jdbc.update("INSERT INTO rule_variable VALUES (35, 'GLOBAL', 0, 'amount', 'NUMBER', 'INPUT', 1)");
+        initializer.initialize();
+        var saved = jdbc.queryForMap("SELECT * FROM rule_dashboard_default");
+        var mappings = JSON.parseObject((String) saved.get("mappings_json"));
+        assertEquals(Set.of("PERIOD", "AMOUNT", "REQUEST_ID", "DECISION_RESULT"), mappings.keySet());
+        assertEquals(32L, mappings.getJSONObject("PERIOD").getLongValue("refId"));
+        assertEquals(35L, mappings.getJSONObject("AMOUNT").getLongValue("refId"));
+        assertEquals(21L, mappings.getJSONObject("REQUEST_ID").getLongValue("refId"));
+        var decision = mappings.getJSONObject("DECISION_RESULT");
+        assertEquals(22L, decision.getLongValue("refId"));
+        var values = decision.getJSONObject("decisionValues");
+        assertEquals(List.of(23L), values.getJSONArray("passRefIds").toJavaList(Long.class));
+        assertEquals(List.of(34L), values.getJSONArray("reviewRefIds").toJavaList(Long.class));
+        assertEquals(3L, ((Number) saved.get("version")).longValue());
+        initializer.initialize();
+        assertEquals(saved, jdbc.queryForMap("SELECT * FROM rule_dashboard_default"));
+    }
+
+    @Test
+    public void preservesLegacyConfigurationWhenAnAccountUsedTheSystemName() {
+        jdbc.update("INSERT INTO console_user (username) VALUES ('system')");
+        jdbc.update("INSERT INTO rule_variable VALUES (73, 'GLOBAL', 0, 'amount', 'NUMBER', 'INPUT', 1)");
+        jdbc.update("INSERT INTO rule_dashboard_default (id,mappings_json,version,update_by) VALUES (1, '{}', 1, 'system')");
+        initializer.initialize();
+        assertEquals("{}", jdbc.queryForObject("SELECT mappings_json FROM rule_dashboard_default", String.class));
+    }
+
+    @Test
     public void preservesAnExplicitlyEmptyAdminConfiguration() {
         jdbc.update("INSERT INTO rule_variable VALUES (73, 'GLOBAL', 0, 'amount', 'NUMBER', 'INPUT', 1)");
-        jdbc.update("INSERT INTO rule_dashboard_default VALUES (1, '{}', 2, 'admin')");
+        jdbc.update("INSERT INTO rule_dashboard_default (id,mappings_json,version,update_by) VALUES (1, '{}', 2, 'admin')");
         var saved = jdbc.queryForMap("SELECT * FROM rule_dashboard_default");
         initializer.initialize();
         assertEquals(saved, jdbc.queryForMap("SELECT * FROM rule_dashboard_default"));
