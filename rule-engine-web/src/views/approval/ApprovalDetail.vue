@@ -175,120 +175,6 @@
           </el-collapse>
         </section>
 
-        <section class="two-column-grid">
-          <article class="content-card">
-            <div class="section-heading compact">
-              <div>
-                <span class="section-kicker">DEPENDENCY CHECK</span>
-                <h2>血缘与依赖</h2>
-              </div>
-              <el-button
-                v-if="request.status === 'EDITING' && canManageDraft"
-                v-permission="'approval:submit'"
-                size="small"
-                @click="runPreflight"
-              >
-                重新检查
-              </el-button>
-            </div>
-            <div v-if="preflightErrors.length" class="issue-list">
-              <div
-                v-for="issue in preflightErrors"
-                :key="`${issue.code}-${issue.referencePath}`"
-                class="issue-item"
-              >
-                <strong>{{ issue.title || '依赖校验未通过' }}</strong>
-                <span class="issue-message">{{ issue.message }}</span>
-                <span class="issue-context">
-                  {{ resourceTypeLabel(issue.resourceType) }} #{{ issue.resourceId || '—' }} ·
-                  {{ dependencyReferenceLabel(issue) }}
-                </span>
-                <span class="issue-next-action">下一步：{{ issue.nextAction || '修复后重新执行依赖预检' }}</span>
-                <code v-if="issue.fixPath || issue.referencePath">技术定位：{{ issue.fixPath || issue.referencePath }}</code>
-              </div>
-            </div>
-            <lineage-graph
-              v-if="hasLiveLineage"
-              :key="`${lineageNodeType}-${lineageNodeId}`"
-              embedded
-              :initial-node-type="lineageNodeType"
-              :initial-node-id="lineageNodeId"
-              initial-direction="ALL"
-            />
-            <lineage-graph v-else-if="approvalLineage" embedded :initial-graph="approvalLineage" />
-            <div v-if="(detail.dependencies || []).length" class="dependency-details">
-              <div v-if="hasLiveLineage || approvalLineage" class="dependency-details-title">
-                依赖明细
-              </div>
-              <el-table show-overflow-tooltip :data="detail.dependencies" size="small">
-                <el-table-column label="依赖资源" min-width="250">
-                  <template #default="{ row }">
-                    <div class="dependency-resource-cell">
-                      <strong>{{ row.resourceName || row.fieldName || resourceTypeLabel(row.targetResourceType) }}</strong>
-                      <span>{{ row.resourceCode || row.fieldCode || resourceTypeLabel(row.displayResourceType || row.targetResourceType) }} · ID {{ row.targetResourceId || '—' }}</span>
-                    </div>
-                  </template>
-                </el-table-column>
-                <el-table-column label="类型 / 版本" width="170">
-                  <template #default="{ row }">
-                    <div class="dependency-version-cell">
-                      <strong>{{ resourceTypeLabel(row.displayResourceType || row.targetResourceType) }}</strong>
-                      <span>{{ row.versionSelection?.versionSource === 'BUSINESS_VERSION' ? `业务 v${row.targetVersionNo || '—'}` : row.versionSelection?.versionSource === 'RULE_BINDING' ? `规则绑定 v${row.targetVersionNo || '—'}` : `快照 v${row.targetVersionNo || '—'}` }} · 修订 {{ row.targetRevisionNo || row.targetVersionId || '—' }}</span>
-                    </div>
-                  </template>
-                </el-table-column>
-                <el-table-column label="状态" width="110">
-                  <template #default="{ row }">
-                    <el-tag size="small" :type="dependencyStatusType(row.resolutionStatus)">
-                      {{ dependencyStatusLabel(row.resolutionStatus) }}
-                    </el-tag>
-                  </template>
-                </el-table-column>
-                <el-table-column label="引用位置" min-width="240">
-                  <template #default="{ row }">
-                    <div class="dependency-reference" :title="row.referencePath || ''">
-                      <strong>{{ dependencyReferenceLabel(row) }}</strong>
-                      <small v-if="row.relationType || row.required !== undefined">{{ row.relationType || '引用' }} · {{ row.required === false ? '可选' : '必需' }}</small>
-                    </div>
-                  </template>
-                </el-table-column>
-                <el-table-column label="处理建议" min-width="190">
-                  <template #default="{ row }">
-                    {{ dependencyNextAction(row) }}
-                  </template>
-                </el-table-column>
-              </el-table>
-            </div>
-            <div
-              v-else-if="!lineageNodeId || !lineageNodeType"
-              class="table-empty"
-            >
-              当前配置没有外部依赖
-            </div>
-          </article>
-
-          <article class="content-card">
-            <div class="section-heading compact">
-              <div>
-                <span class="section-kicker">APPROVAL HISTORY</span>
-                <h2>审批时间线</h2>
-              </div>
-            </div>
-            <ol class="timeline">
-              <li v-for="event in detail.events || []" :key="event.id">
-                <span class="timeline-dot" />
-                <div>
-                  <strong>{{ eventLabel(event.action) }}</strong>
-                  <p>{{ event.comment || '未填写说明' }}</p>
-                  <small>
-                    {{ event.actor || 'SYSTEM' }} · {{ formatTime(event.createTime) }}
-                  </small>
-                </div>
-              </li>
-            </ol>
-          </article>
-        </section>
-
         <section class="content-card versions-card">
           <div class="section-heading compact">
             <div>
@@ -319,6 +205,127 @@
             </el-table-column>
           </el-table>
         </section>
+
+        <section class="two-column-grid">
+          <article class="content-card resizable-detail-card" :style="{ height: `${dependencyPanelHeight}px` }">
+            <div class="section-heading compact">
+              <div>
+                <span class="section-kicker">DEPENDENCY CHECK</span>
+                <h2>血缘与依赖</h2>
+              </div>
+              <el-button
+                v-if="request.status === 'EDITING' && canManageDraft"
+                v-permission="'approval:submit'"
+                size="small"
+                @click="runPreflight"
+              >
+                重新检查
+              </el-button>
+            </div>
+            <div class="resizable-detail-card__body dependency-body">
+              <div v-if="preflightErrors.length" class="issue-list">
+                <div
+                  v-for="issue in preflightErrors"
+                  :key="`${issue.code}-${issue.referencePath}`"
+                  class="issue-item"
+                >
+                  <strong>{{ issue.title || '依赖校验未通过' }}</strong>
+                  <span class="issue-message">{{ issue.message }}</span>
+                  <span class="issue-context">
+                    {{ resourceTypeLabel(issue.resourceType) }} #{{ issue.resourceId || '—' }} ·
+                    {{ dependencyReferenceLabel(issue) }}
+                  </span>
+                  <span class="issue-next-action">下一步：{{ issue.nextAction || '修复后重新执行依赖预检' }}</span>
+                  <code v-if="issue.fixPath || issue.referencePath">技术定位：{{ issue.fixPath || issue.referencePath }}</code>
+                </div>
+              </div>
+              <lineage-graph
+                v-if="hasLiveLineage"
+                :key="`${lineageNodeType}-${lineageNodeId}`"
+                embedded
+                fill-height
+                :initial-node-type="lineageNodeType"
+                :initial-node-id="lineageNodeId"
+                initial-direction="ALL"
+              />
+              <lineage-graph v-else-if="approvalLineage" embedded fill-height :initial-graph="approvalLineage" />
+              <div v-if="(detail.dependencies || []).length" class="dependency-details">
+                <div v-if="hasLiveLineage || approvalLineage" class="dependency-details-title">
+                  依赖明细
+                </div>
+                <el-table show-overflow-tooltip :data="detail.dependencies" size="small">
+                  <el-table-column label="依赖资源" min-width="250">
+                    <template #default="{ row }">
+                      <div class="dependency-resource-cell">
+                        <strong>{{ row.resourceName || row.fieldName || resourceTypeLabel(row.targetResourceType) }}</strong>
+                        <span>{{ row.resourceCode || row.fieldCode || resourceTypeLabel(row.displayResourceType || row.targetResourceType) }} · ID {{ row.targetResourceId || '—' }}</span>
+                      </div>
+                    </template>
+                  </el-table-column>
+                  <el-table-column label="类型 / 版本" width="170">
+                    <template #default="{ row }">
+                      <div class="dependency-version-cell">
+                        <strong>{{ resourceTypeLabel(row.displayResourceType || row.targetResourceType) }}</strong>
+                        <span>{{ row.versionSelection?.versionSource === 'BUSINESS_VERSION' ? `业务 v${row.targetVersionNo || '—'}` : row.versionSelection?.versionSource === 'RULE_BINDING' ? `规则绑定 v${row.targetVersionNo || '—'}` : `快照 v${row.targetVersionNo || '—'}` }} · 修订 {{ row.targetRevisionNo || row.targetVersionId || '—' }}</span>
+                      </div>
+                    </template>
+                  </el-table-column>
+                  <el-table-column label="状态" width="110">
+                    <template #default="{ row }">
+                      <el-tag size="small" :type="dependencyStatusType(row.resolutionStatus)">
+                        {{ dependencyStatusLabel(row.resolutionStatus) }}
+                      </el-tag>
+                    </template>
+                  </el-table-column>
+                  <el-table-column label="引用位置" min-width="240">
+                    <template #default="{ row }">
+                      <div class="dependency-reference" :title="row.referencePath || ''">
+                        <strong>{{ dependencyReferenceLabel(row) }}</strong>
+                        <small v-if="row.relationType || row.required !== undefined">{{ row.relationType || '引用' }} · {{ row.required === false ? '可选' : '必需' }}</small>
+                      </div>
+                    </template>
+                  </el-table-column>
+                  <el-table-column label="处理建议" min-width="190">
+                    <template #default="{ row }">
+                      {{ dependencyNextAction(row) }}
+                    </template>
+                  </el-table-column>
+                </el-table>
+              </div>
+              <div
+                v-else-if="!lineageNodeId || !lineageNodeType"
+                class="table-empty"
+              >
+                当前配置没有外部依赖
+              </div>
+            </div>
+            <editor-height-handle v-model="dependencyPanelHeight" :initial="620" :min="360" :max="960" label="调整血缘与依赖高度" />
+          </article>
+
+          <article class="content-card resizable-detail-card" :style="{ height: `${timelinePanelHeight}px` }">
+            <div class="section-heading compact">
+              <div>
+                <span class="section-kicker">APPROVAL HISTORY</span>
+                <h2>审批时间线</h2>
+              </div>
+            </div>
+            <div class="resizable-detail-card__body">
+              <ol class="timeline">
+                <li v-for="event in detail.events || []" :key="event.id">
+                  <span class="timeline-dot" />
+                  <div>
+                    <strong>{{ eventLabel(event.action) }}</strong>
+                    <p>{{ event.comment || '未填写说明' }}</p>
+                    <small>
+                      {{ event.actor || 'SYSTEM' }} · {{ formatTime(event.createTime) }}
+                    </small>
+                  </div>
+                </li>
+              </ol>
+            </div>
+            <editor-height-handle v-model="timelinePanelHeight" :initial="620" :min="360" :max="960" label="调整审批时间线高度" />
+          </article>
+        </section>
       </template>
     </main>
 
@@ -333,6 +340,7 @@
 <script>
 import { normalizeProjectId } from '@/utils/projectContext'
 import VersionSnapshotPanel from '@/components/common/VersionSnapshotPanel.vue'
+import EditorHeightHandle from '@/components/common/EditorHeightHandle.vue'
 import workspaceTabTitleMixin from '@/mixins/workspaceTabTitleMixin'
 import { ElMessage } from 'element-plus'
 import { chooseVersionRestore } from '@/utils/versionRestore'
@@ -357,7 +365,7 @@ import LineageGraph from '@/views/lineage/LineageGraph.vue'
 export default {
   name: 'ApprovalDetail',
   mixins: [workspaceTabTitleMixin(vm => vm.request ? vm.resourceTitle : '')],
-  components: { ApprovalActionDialog, VersionSnapshotPanel, RuleVersionDiff, LineageGraph },
+  components: { ApprovalActionDialog, EditorHeightHandle, VersionSnapshotPanel, RuleVersionDiff, LineageGraph },
   setup() {
     return {
       route: useRoute(),
@@ -376,7 +384,9 @@ export default {
       versionPreviewSnapshot: '',
       fieldQuery: '',
       fieldPanels: [],
-      fieldPage: 1
+      fieldPage: 1,
+      dependencyPanelHeight: 620,
+      timelinePanelHeight: 620
     }
   },
   computed: {
@@ -1340,6 +1350,33 @@ export default {
   grid-template-columns: minmax(0, 1.25fr) minmax(360px, 0.75fr);
   gap: 16px;
   margin-bottom: 16px;
+  align-items: start;
+}
+
+.resizable-detail-card {
+  display: flex;
+  min-height: 0;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.resizable-detail-card__body {
+  min-height: 0;
+  flex: 1;
+  overflow: auto;
+}
+
+.dependency-body {
+  display: flex;
+  flex-direction: column;
+}
+
+.dependency-body > * { flex-shrink: 0; }
+.dependency-body > .lineage-page { flex-grow: 1; }
+
+.resizable-detail-card > .editor-height-handle {
+  flex: 0 0 auto;
+  border-top: 1px solid var(--tianshu-border-subtle);
 }
 
 .issue-list {
@@ -1421,6 +1458,7 @@ export default {
 }
 
 .versions-card {
+  margin-bottom: 16px;
   overflow: hidden;
 }
 

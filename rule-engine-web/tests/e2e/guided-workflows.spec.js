@@ -443,7 +443,7 @@ test('审批详情配置差异只显示一组编辑器版本标题', async ({ pa
   assertClean()
 })
 
-test('审批详情血缘复用统一血缘图并展示解析后的引用内容', async ({ page }) => {
+test('审批详情在历史版本下展示血缘引用与时间线，两个面板均可独立调高或调低', async ({ page }) => {
   const fixtures = workflowFixtures()
   fixtures.set('/api/rule/governance/requests/91', {
     request: {
@@ -460,7 +460,7 @@ test('审批详情血缘复用统一血缘图并展示解析后的引用内容',
       })
     },
     diff: { summary: '共 1 项变更', fields: [] },
-    events: [],
+    events: [{ id: 1, action: 'SUBMIT', comment: '提交审批' }],
     dependencies: [{
       targetResourceType: 'PROJECT',
       targetResourceId: 3,
@@ -490,15 +490,51 @@ test('审批详情血缘复用统一血缘图并展示解析后的引用内容',
     }],
     edges: []
   })
-  const { assertClean } = await installDistRoutes(page, { apiData: fixtures })
+  const origin = process.env.E2E_DEV_BASE_URL || 'http://tianshu.local'
+  const { assertClean } = await installDistRoutes(page, { apiData: fixtures, origin, liveStatic: !!process.env.E2E_DEV_BASE_URL })
 
-  await page.goto('http://tianshu.local/index.html#/approval/91')
+  await page.goto(origin + '/index.html#/approval')
+  await page.getByRole('row').filter({ hasText: 'GOV-E2E-91' }).getByRole('button', { name: '查看' }).click()
   await expect(page.locator('.lineage-page.is-embedded')).toBeVisible()
   await expect(page.locator('.dependency-reference')).toContainText(
     '字段 1（项目归属） · 项目 ID = 3'
   )
   await expect(page.locator('.dependency-reference')).not.toContainText('$.fields')
   await expect(page.locator('.lineage-page.is-embedded')).toContainText('申请信息')
+
+  const versions = await page.locator('.versions-card').boundingBox()
+  const dependency = page.getByRole('article').filter({ has: page.getByRole('heading', { name: '血缘与依赖' }) })
+  const timeline = page.getByRole('article').filter({ has: page.getByRole('heading', { name: '审批时间线' }) })
+  const canvas = dependency.locator('.graph-wrap')
+  const initialCanvas = await canvas.boundingBox()
+  const left = await dependency.boundingBox()
+  const right = await timeline.boundingBox()
+  expect(versions.y + versions.height).toBeLessThan(left.y)
+  expect(right.y).toBe(left.y)
+  for (const [panel, other] of [[dependency, timeline], [timeline, dependency]]) {
+    const grip = panel.getByRole('separator')
+    await grip.scrollIntoViewIfNeeded()
+    const box = await grip.boundingBox()
+    const before = await panel.boundingBox()
+    const otherBefore = await other.boundingBox()
+    const x = box.x + box.width / 2
+    const y = box.y + box.height / 2
+    await page.mouse.move(x, y)
+    await page.mouse.down()
+    await page.mouse.move(x, y - 80, { steps: 5 })
+    await page.mouse.up()
+    await expect.poll(async () => (await panel.boundingBox()).height).toBe(before.height - 80)
+    expect((await other.boundingBox()).height).toBe(otherBefore.height)
+    await grip.dblclick()
+    await expect.poll(async () => (await panel.boundingBox()).height).toBe(before.height)
+  }
+  await dependency.getByRole('separator').press('End')
+  await expect.poll(async () => (await canvas.boundingBox()).height).toBeGreaterThan(initialCanvas.height)
+  await page.setViewportSize({ width: 760, height: 900 })
+  await expect.poll(async () => (await timeline.boundingBox()).y - (await dependency.boundingBox()).y)
+    .toBeGreaterThanOrEqual((await dependency.boundingBox()).height)
+  await timeline.getByRole('separator').press('ArrowUp')
+  expect((await timeline.boundingBox()).height).toBe(right.height - 32)
   assertClean()
 })
 

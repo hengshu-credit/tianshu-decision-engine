@@ -1,7 +1,7 @@
 <template>
   <div
     class="uiue-list-page lineage-page"
-    :class="{ 'is-embedded': embedded }"
+    :class="{ 'is-embedded': embedded, 'fill-height': fillHeight }"
   >
     <dismissible-guidance guide-id="lineage.intro" label="血缘分析提示" v-if="!embedded" heading="血缘分析">
       从变量、规则、项目、API、数据库、名单或模型出发，查看上游依赖与下游引用关系。
@@ -174,7 +174,7 @@
         ref="graphWrap"
         class="graph-wrap"
         :aria-busy="loading || canvasLoading"
-        :style="{ height: graphHeight + 'px' }"
+        :style="fillHeight ? undefined : { height: graphHeight + 'px' }"
       >
         <async-state v-if="(!startNode && loading) || graphError" class="canvas-load-state" :loading="loading" :error="graphError" loading-text="正在读取血缘关系…" @retry="loadGraph" />
         <async-state v-else-if="startNode && (canvasLoading || canvasError)" class="canvas-load-state" :loading="canvasLoading" :error="canvasError" loading-text="正在加载血缘图…" @retry="retryCanvas" />
@@ -219,6 +219,7 @@ const MAX_SCALE = 2
 export default {
   props: {
     embedded: { type: Boolean, default: false },
+    fillHeight: { type: Boolean, default: false },
     packageOnly: { type: Boolean, default: false },
     initialNodeType: { type: String, default: '' },
     initialNodeId: { type: [String, Number], default: '' },
@@ -950,7 +951,7 @@ export default {
     },
     resizeGraph() {
       const wrap = this.$refs.graphWrap
-      if (!wrap) return
+      if (!wrap || this.fillHeight) return
       // 使用容器在滚动内容中的位置，避免滚动页面时画布不断增高。
       const main = wrap.closest('.layout-main')
       const top = wrap.getBoundingClientRect().top + (main?.scrollTop || 0)
@@ -1424,6 +1425,15 @@ export default {
     z-index: 1;
     display: grid;
     place-items: center;
+  }
+  &.fill-height {
+    display: flex;
+    flex-direction: column;
+
+    .lineage-graph-layout {
+      display: grid;
+      flex: 1 0 auto;
+    }
   }
   &.is-embedded {
     padding: 0;
