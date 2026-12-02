@@ -1,6 +1,14 @@
 {
   "dynamic": "strict",
   "properties": {
+    "order_no": {
+      "type": "keyword",
+      "ignore_above": 1024
+    },
+    "experiment_trace_id": {
+      "type": "keyword",
+      "ignore_above": 1024
+    },
     "stamp": {
       "type": "keyword",
       "ignore_above": 1024

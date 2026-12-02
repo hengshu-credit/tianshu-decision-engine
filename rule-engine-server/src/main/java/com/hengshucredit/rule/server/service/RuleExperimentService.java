@@ -1109,6 +1109,7 @@ public class RuleExperimentService extends ServiceImpl<RuleExperimentMapper, Rul
         log.setRootTraceId(outerRootTrace == null ? experimentTraceId : String.valueOf(outerRootTrace));
         log.setChildTraceId(result.getTraceId());
         log.setExperimentId(experiment.getId());
+        log.setExecutionProjectId(experiment.getProjectId() == null ? 0L : experiment.getProjectId());
         log.setExperimentCode(experiment.getExperimentCode());
         log.setConfigDigest(configDigest);
         log.setRequestKey(requestKey);

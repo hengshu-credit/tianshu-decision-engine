@@ -19,6 +19,13 @@ import java.util.Map;
 import java.util.zip.GZIPOutputStream;
 
 public class LogSearchDocumentsTest {
+    @Test public void orderLookupUsesOnlyScalarRootInputAndPreservesBusinessSpelling() {
+        assertEquals("0007", LogOrderProjection.orderNumber("{\"request_id\":\"0007\",\"orderNo\":42}"));
+        assertEquals("42", LogOrderProjection.orderNumber("{\"orderNo\":42}"));
+        assertNull(LogOrderProjection.orderNumber("{\"payload\":{\"request_id\":\"supplier\"},\"orderNo\":[]}"));
+        assertNull(LogOrderProjection.orderNumber("old non-JSON audit"));
+    }
+
     public static LogSearchDocuments codec() {
         var keys = testKeys();
         return new LogSearchDocuments(

@@ -11,6 +11,9 @@
       <div class="execution-metrics-panel__actions">
         <a v-if="metrics.logSearch?.kibanaUrl" :href="metrics.logSearch.kibanaUrl"
           target="_blank" rel="noopener noreferrer">打开 Kibana Discover</a>
+        <span v-else-if="kibanaSetupMessage" class="execution-metrics-panel__updated" role="status">
+          {{ kibanaSetupMessage }}
+        </span>
         <span
           data-testid="execution-metrics-snapshot-status"
           class="execution-metrics-panel__updated"
@@ -232,6 +235,15 @@ export default {
     }
   },
   computed: {
+    kibanaSetupMessage() {
+      const search = this.metrics.logSearch
+      if (!search || search.detailsRestricted) return ''
+      if (['CHECKING', 'PENDING'].includes(search.kibanaStatus)) return '正在准备 Kibana 订单历史'
+      const reason = search.kibanaLastError ? `（${search.kibanaLastError}）` : ''
+      if (search.kibanaStatus === 'RETRYING') return 'Kibana 将自动重试' + reason
+      if (search.kibanaStatus === 'CONFIG_ERROR') return '请检查 Kibana 启动配置' + reason
+      return ''
+    },
     canRetryRuleWarmup() { return hasUnrestrictedPermissions('rule:view', 'rule:submit') },
     canRetryModelWarmup() { return hasUnrestrictedPermissions('model:view', 'model:edit') },
     modelWarmup() { return this.metrics.onnxWarmup || {} },

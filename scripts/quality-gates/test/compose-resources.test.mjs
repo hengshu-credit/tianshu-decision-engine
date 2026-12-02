@@ -95,13 +95,21 @@ test('Kibana 使用独立服务身份、同域子路径和可选的外部 ES 证
   const withOverrides = render([base, 'docker-compose.kibana.ca.yml', 'docker-compose.kibana.npm-network.yml'])
   const secured = withOverrides.services.kibana
   assert.deepEqual(JSON.parse(secured.environment.ELASTICSEARCH_HOSTS), [env.KIBANA_ELASTICSEARCH_URL])
-  assert.equal(secured.volumes[0].target, secured.environment.ELASTICSEARCH_SSL_CERTIFICATEAUTHORITIES)
-  assert.equal(path.resolve(secured.volumes[0].source), env.KIBANA_ES_CA_FILE)
-  assert.equal(secured.volumes[0].read_only, true)
+  for (const [service, target] of [[secured, secured.environment.ELASTICSEARCH_SSL_CERTIFICATEAUTHORITIES],
+    [withOverrides.services['kibana-bootstrap'], withOverrides.services['kibana-bootstrap'].environment.CA_FILE]]) {
+    const mount = service.volumes.find(item => item.target === target)
+    assert.equal(path.resolve(mount.source), env.KIBANA_ES_CA_FILE)
+    assert.equal(mount.read_only, true)
+  }
   assert.ok(Object.hasOwn(secured.networks, 'npm-ingress'))
   assert.equal(withOverrides.networks['npm-ingress'].name, env.NPM_NETWORK)
   env.KIBANA_SERVICE_ACCOUNT_TOKEN = ''
-  assert.throws(() => render([base]), /KIBANA_SERVICE_ACCOUNT_TOKEN/)
+  const fresh = render([base]).services
+  assert.equal(fresh.kibana.environment.ELASTICSEARCH_SERVICEACCOUNTTOKEN, '')
+  assert.equal(fresh.kibana.depends_on['kibana-bootstrap'].condition, 'service_completed_successfully')
+  assert.equal(fresh['kibana-bootstrap'].environment.BOOTSTRAP_PASSWORD, env.ELASTICSEARCH_BOOTSTRAP_PASSWORD)
+  assert.equal(fresh['kibana-bootstrap'].volumes.find(item => item.type === 'volume').source,
+    fresh.kibana.volumes.find(item => item.type === 'volume' && item.read_only).source)
 })
 
 test('ES 主文件及快照覆盖文件使用安装目录的持久化路径', () => {

@@ -1,20 +1,49 @@
-# README 图库维护
+# 系统截图复现
 
-README 引用 `docs/project-usage/` 中的当前界面截图。截图使用真实前端生产构建和仓库的固定文档 API 样例，不访问业务数据库，统一使用 2560 × 1440（2K）视口。规则示例由当前核心模块编译并执行，原始表达式追踪再交给规则测试页面展示。
+截图清单在 [capture-manifest.json](../../docs/project-usage/capture-manifest.json)。每个分组记录采集时间、画面来源和文件名。授信项目组使用本地演示服务的真实记录；平台管理、主题、数据对象和九种设计器的独立教学样例使用固定文档 API 数据。九种模型先由本地 QLExpress 编译执行，核对预期输出后再把执行追踪交给当前前端展示。
 
-在仓库根目录执行（PowerShell、JDK 17、已安装前端依赖）：
+## 构建与采集
+
+在仓库根目录使用 JDK 17、Maven 和前端支持的 Node.js 版本，先安装依赖及浏览器：
 
 ```powershell
-mvn -q -pl rule-engine-core -am compile
-mvn -q -pl rule-engine-core dependency:build-classpath "-Dmdep.outputFile=target/docs-classpath.txt"
-npm --prefix rule-engine-web run build
-node scripts/docs/prepare-examples.cjs
-$docsCp = 'rule-engine-core/target/classes;rule-engine-model/target/classes;' + (Get-Content rule-engine-core/target/docs-classpath.txt -Raw).Trim()
-java --class-path $docsCp scripts/docs/CompileExamples.java rule-engine-core/target/docs/examples.json rule-engine-core/target/docs/executed-examples.json
-node scripts/docs/capture-readme.cjs
+npm --prefix rule-engine-web ci
+npm --prefix rule-engine-web exec -- playwright install chromium
 ```
 
-首次运行可在前端目录执行 `npx playwright install chromium`，或设置 `PLAYWRIGHT_CHANNEL=chrome` 使用本机 Chrome。编译中间文件、执行结果和失败截图保存在被忽略的 `rule-engine-core/target/docs/`；最终 PNG 与采集清单位于 `docs/project-usage/`。所有浏览器页面和进程均在完成或失败后主动关闭。
+使用本机 Chrome 时可设置 `$env:PLAYWRIGHT_CHANNEL='chrome'`，省去 Chromium 下载。下列命令构建当前 Vue 生产包、编译执行九种示例，然后采集示例和平台管理页：
 
-脚本核对九份输出与明确预期，检查页面运行错误和未匹配 API，并通过 UI 选择规则、加载样例输入、执行测试、打开追踪页签；同时采集供应商列表、同一 API 的请求字段与调用链、同一分流实验的配置与追踪，以及审批、离线迁移和账户页面。图片中的耗时是本机单次执行样例，不作为性能基准。设计器配置和测试均使用同一份模型；截图不表示已完成真实后端、数据库或外部资源联调。
+```powershell
+npm --prefix rule-engine-web run docs:screenshots
+```
 
+## 衡枢真信授信项目
+
+在已经恢复演示库、可从浏览器正常登录的本地实例上运行。数据库需要包含 `HENGSHUCREDIT` 的 `CREDIT_ADMISSION` 已发布规则、`MAIN_A`、`HS_API_COURT`、`CREDIT_LIMIT_30_70` 及其历史订单和分流记录。恢复文档所用的原始演示库时，订单号为 `21fddad4-401b-4aab-8c89-bf5dd000cd1d`，主执行流水为 `DFP000220261128162431738338LAGJK0U0D`。采集运行状态页还需要后端已配置 Kibana 的订单 Discover 入口。
+
+将 `DOCS_DEMO_URL` 设为已启动的本地演示控制台或 server 的回环地址。通过当前账号访问凭据库，或在下列 PowerShell 提示中输入授权的控制台凭据：
+
+```powershell
+$env:DOCS_DEMO_URL = Read-Host '本地演示服务 URL'
+$env:DOCS_CREDIT_TRACE = 'DFP000220261128162431738338LAGJK0U0D'
+$consoleCredential = Get-Credential -Message '本地演示控制台'
+$env:E2E_USERNAME = $consoleCredential.UserName
+$env:E2E_PASSWORD = $consoleCredential.GetNetworkCredential().Password
+try {
+    npm --prefix rule-engine-web run docs:screenshots
+} finally {
+    Remove-Item Env:E2E_USERNAME, Env:E2E_PASSWORD
+}
+```
+
+已有当前构建时，可在相同环境下运行 `node scripts/docs/capture-credit.cjs`，或在末尾附加一个分组名 `catalog`、`strategy`、`test`、`analysis`、`calls`、`order`、`runtime`。浏览器在实际服务的源下加载本次构建的静态文件，所有业务请求使用正常登录的会话。采集脚本按项目编码进入工作台，再从界面选择规则、实验、外数接口和历史流水。输入输出图单独截取日志详情卡片，保留模拟订单号，并遮盖进件个人字段和外数原始报文。授信决策流按原始字号采集全部节点和连线，点击原图可查看完整 33 个节点。其他画面使用 2560 × 1440 视口。
+
+## Kibana 订单视图
+
+设置 `KIBANA_DOCS_URL` 为本地 Kibana 入口（包括配置的基础路径），并在当前进程提供个人只读账号的 `KIBANA_DOCS_USERNAME`、`KIBANA_DOCS_PASSWORD`。在 `rule-engine-web` 目录执行：
+
+```powershell
+npx playwright test tests/e2e/docs-kibana-order.spec.js --workers=1
+```
+
+该用例登录 Discover，打开保存的订单视图，分别按订单号和订单号加根流水查询，校验原始演示快照中的 56 条、48 条命中后写入两张截图。示例编译中间产物位于 `rule-engine-core/target/docs/`，最终图与清单保存在 `docs/project-usage/`。

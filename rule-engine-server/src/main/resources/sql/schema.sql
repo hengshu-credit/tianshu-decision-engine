@@ -1222,6 +1222,8 @@ CREATE TABLE IF NOT EXISTS `rule_function_version` (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='函数版本历史表';
 
 CREATE TABLE IF NOT EXISTS `rule_execution_log` (
+  `es_order_checked` TINYINT NOT NULL DEFAULT 0 COMMENT '本次执行审计入参的订单号是否已核对，零表示等待后台核对',
+  `es_order_no` VARCHAR(256) DEFAULT NULL COMMENT '从本次执行已留存入参中提取的业务订单号，用于关联同项目的模块调用',
   `es_trace_archive` LONGBLOB DEFAULT NULL COMMENT '检索确认后无损压缩的执行追踪正文，供重建索引和数据库回退读取',
   `es_revision` BIGINT NOT NULL DEFAULT 1 COMMENT '当前日志内容的检索修订号，同一次执行被覆盖时递增',
   `es_due_at` DATETIME(6) DEFAULT '2000-01-01 00:00:00' COMMENT '下次可领取检索投递的数据库时间，空表示本修订已写入全部索引',
@@ -1260,6 +1262,7 @@ CREATE TABLE IF NOT EXISTS `rule_execution_log` (
    `create_time`     DATETIME      NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '执行时间',
    PRIMARY KEY (`id`, `create_time`),
    KEY `idx_es_due` (`es_due_at`, `id`),
+   KEY `idx_es_order_pending` (`es_order_checked`, `id`),
    KEY `idx_execution_history_project` (`execution_project_id`, `started_at`, `root_rule_id`, `id`),
    KEY `idx_execution_history_window` (`started_at`, `id`),
    KEY `idx_rule_code` (`rule_code`, `create_time`),
@@ -1701,6 +1704,7 @@ CREATE TABLE IF NOT EXISTS `rule_runtime_call_log` (
   `trace_id`        CHAR(36)     DEFAULT NULL            COMMENT '全局唯一追踪 ID',
   `call_id`         CHAR(36)     DEFAULT NULL            COMMENT '一次逻辑外数调用ID，重试共用',
   `rule_trace_id`   CHAR(36)     DEFAULT NULL            COMMENT '发起调用的规则追踪 ID',
+  `es_order_trace_id` CHAR(36) GENERATED ALWAYS AS (COALESCE(NULLIF(`root_trace_id`,''),NULLIF(`rule_trace_id`,''),`trace_id`)) VIRTUAL COMMENT '用于关联订单的根执行追踪标识，旧记录依次使用发起规则和本次追踪标识',
   `module_type`     VARCHAR(32)  NOT NULL                COMMENT '调用模块：DATASOURCE=外数接口，DATABASE=数据库，SFTP=远程文件，LIST=名单，MODEL=模型',
   `action_type`     VARCHAR(64)  NOT NULL                COMMENT '调用动作：API_INVOKE=外数调用，API_ATTEMPT=单次上游请求，API_DRAFT_INVOKE=草稿外数调用，API_DRAFT_ATTEMPT=草稿单次请求，API_ASSIGNMENT=外数结果赋值，AUTH_TEST=鉴权测试，TOKEN_CACHE_HIT=令牌缓存命中，TOKEN_FETCH=获取令牌，TOKEN_REFRESH=刷新令牌，TOKEN_FETCH_FAILED=令牌获取失败，QUERY=数据查询，EXECUTE=模型测试，MODEL_EXECUTE=模型执行，TEST_CONNECTION=连接测试，TEST_CONNECTION_DRAFT=草稿连接测试；可由模块扩展；TOKEN_INVALIDATE=令牌失效处理',
   `project_id`      BIGINT       DEFAULT NULL            COMMENT '项目ID',
@@ -1749,6 +1753,7 @@ CREATE TABLE IF NOT EXISTS `rule_runtime_call_log` (
   KEY `idx_dashboard_runtime_project_module_action_time` (`module_type`, `action_type`, `provider_request`, `create_time`, `project_code`),
   KEY `idx_runtime_log_target_time` (`target_ref_id`, `create_time`),
   KEY `idx_runtime_trace` (`trace_id`, `rule_trace_id`),
+  KEY `idx_runtime_order_trace` (`es_order_trace_id`, `project_id`),
   KEY `idx_runtime_call_id` (`call_id`),
   KEY `idx_runtime_log_success` (`success`, `create_time`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='运行时调用诊断日志表';
@@ -1806,6 +1811,8 @@ CREATE TABLE IF NOT EXISTS `rule_experiment_group` (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='分流实验组表';
 
 CREATE TABLE IF NOT EXISTS `rule_experiment_execution_log` (
+  `es_order_checked` TINYINT NOT NULL DEFAULT 0 COMMENT '实验请求键及父追踪与实际执行组的检索关联是否已核对',
+  `execution_project_id` BIGINT DEFAULT NULL COMMENT '本次实验执行时的项目标识，零为全局实验，历史归属未经确认时为空',
   `actor_user_id` BIGINT DEFAULT NULL COMMENT '操作所属控制台账户 ID，来源不明不向普通账户展示',
   `id`              BIGINT       NOT NULL AUTO_INCREMENT COMMENT '主键ID',
   `experiment_id`   BIGINT       NOT NULL                COMMENT '实验ID',
@@ -1834,6 +1841,8 @@ CREATE TABLE IF NOT EXISTS `rule_experiment_execution_log` (
   KEY `idx_exp_log_replay` (`experiment_id`, `group_id`, `request_key`, `config_digest`, `stage`),
   KEY `idx_exp_log_group` (`group_id`, `create_time`),
   KEY `idx_exp_trace` (`experiment_trace_id`, `child_trace_id`),
+  KEY `idx_exp_child_trace` (`child_trace_id`, `id`),
+  KEY `idx_exp_order_pending` (`es_order_checked`, `id`),
   KEY `idx_exp_root_trace` (`root_trace_id`, `create_time`),
   KEY `idx_exp_log_create` (`create_time`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='分流实验执行明细表';

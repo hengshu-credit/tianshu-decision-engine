@@ -81,6 +81,7 @@ public class LogSearchDocuments {
         meta.put("cost_ms", log.getExecuteTimeMs());
         meta.put("artifact_digest", log.getArtifactDigest());
         var execution = new LinkedHashMap<>(meta);
+        execution.put("root_trace_id", log.getTraceId());
         execution.put("body", encodeBody(ElasticLogClient.EXECUTION, ref, log));
         var history = new LinkedHashMap<>(meta);
         boolean eligible = current && HistoryFieldIndex.eligible(log);

@@ -1,8 +1,7 @@
-const path = require('node:path')
 const { expect, test } = require('@playwright/test')
 const { installDistRoutes } = require('./support/distRoutes.cjs')
 const { createDocsApiData } = require('./support/docsFixtures.cjs')
-const { screenshotRoot, screenshotViewport, referencedScreenshots } = require('../../../scripts/docs/screenshot-files.cjs')
+const { screenshotViewport, referencedScreenshots } = require('../../../scripts/docs/screenshot-files.cjs')
 
 const publishedScreenshots = referencedScreenshots()
 
@@ -27,7 +26,7 @@ async function screenshot(page, fileName) {
     })
   })
   await page.screenshot({
-    path: path.join(screenshotRoot, fileName),
+    path: test.info().outputPath(fileName),
     animations: 'disabled'
   })
 }

@@ -33,7 +33,7 @@ UPLOAD_ANTIVIRUS_HOST=upload-clamd
 UPLOAD_ANTIVIRUS_PORT=3310
 ~~~
 
-将 `KIBANA_PUBLIC_URL` 的示例域名换成本站域名。启动 Kibana 前，先在已就绪的 ES 中签发 `elastic/kibana` 服务令牌，将值填入 `KIBANA_SERVICE_ACCOUNT_TOKEN`。首次部署先执行下面的 ES 启动命令，完成签发后再执行 Kibana 命令。[服务令牌与个人读者授权](../rule-engine-elasticsearch/README.md#kibana-discover)
+将 `KIBANA_PUBLIC_URL` 换为本站公开基址。随包 ES 启动后，Kibana 的 Compose 引导服务使用原 ES 管理员密码核对标准写账号、读者角色和服务令牌。[服务凭据与个人读者授权](../rule-engine-elasticsearch/README.md#kibana-discover)
 
 同一数据库的 server 副本继续使用相同的 ES 索引前缀。full 若同时运行独立 SDK，它也会使用 `APP_BIND_ADDRESS`。如需从公网交件，在公网入口将获准合作方的 TCP 28090 转发至 SFTP 主机 28090。
 
@@ -50,13 +50,9 @@ docker compose --env-file .env.server -f docker/docker-compose.clamd.yml -f dock
 
 SFTP 覆盖文件用 `!override` 将宿主机端口替换为 28090。若旧版 Compose 提示不认识该标签，在原 `docker/docker-compose.sftp.yml` 中将 `ports` 下的映射改为 `"${ENGINE_SFTP_BIND_ADDRESS:-127.0.0.1}:${ENGINE_SFTP_HOST_PORT:-2222}:2222"`，再执行上面的 SFTP 命令并省略 `-f docker/publish-ports/sftp.yml`。首次启动后从可信 SFTP 日志取指纹填回 `.env.server`。[Docker Compose 端口覆盖](https://docs.docker.com/reference/compose-file/merge/#replace-value)
 
-若 Kibana 与 NPM 共用独立网络，设置 `NPM_NETWORK` 并在 `up` 前追加 `-f docker/docker-compose.kibana.npm-network.yml`。Kibana 就绪后，按本页端口初始化数据视图和角色。
+若 Kibana 与 NPM 共用独立网络，设置 `NPM_NETWORK` 并在 `up` 前追加 `-f docker/docker-compose.kibana.npm-network.yml`。server 每次启动自动准备默认空间的订单查询会话，待 `logSearch.kibanaStatus=READY`，用获准的个人账户打开本站 `/es/` 即可查询。[按订单号查询](../../docs/kibana-order-history.md)
 
-~~~bash
-python3 docker/rule-engine-elasticsearch/setup_kibana.py --url http://127.0.0.1:28092/es --prefix tianshu
-~~~
-
-首次部署本机 ES，待集群就绪后创建引擎写入账号。升级旧环境时沿用原账号、前缀及宿主端口，在本次发布包解压目录给下列命令加上 `--role-only` 以升级映射管理权限。[已有服务账号升级](../rule-engine-elasticsearch/README.md#已有服务账号升级)
+仅部署 ES 时，待集群就绪后创建引擎写入账号。升级旧环境时沿用原账号、前缀及宿主端口，在本次发布包解压目录给下列命令加上 `--role-only` 以升级映射管理权限。[已有服务账号升级](../rule-engine-elasticsearch/README.md#已有服务账号升级)
 
 ~~~bash
 python3 docker/rule-engine-elasticsearch/setup_es_user.py --port 28091 --prefix tianshu

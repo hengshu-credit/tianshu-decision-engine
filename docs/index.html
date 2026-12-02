@@ -92,7 +92,7 @@
 
         <aside class="notice home-example-note" aria-label="截图说明" data-search="截图 样例 验证边界">
           <span class="notice-icon" aria-hidden="true">i</span>
-          <p>手册截图使用固定业务样例。变量、权限、接口响应和审批结果以实际项目为准。</p>
+          <p>项目与资源截图来自衡枢真信演示库，授信主流程使用 CREDIT_ADMISSION。可在<a href="kibana-order-history.html">订单历史示例</a>中按同一笔申请核对输入、输出和调用记录。平台管理和设计器另用独立教学样例。</p>
         </aside>
 
         <section class="home-entry-strip" aria-labelledby="home-guides" data-search="部署 接入 Java SDK HTTP 密码 凭据 恢复 Kibana Discover 快速入口">
@@ -221,8 +221,8 @@
               <div class="thumb-pair"><figure class="screenshot"><img src="project-usage/project-usage-11-database.png" alt="数据库管理" loading="lazy" class="zoomable" width="2560" height="1440"><figcaption>数据库管理：连接、SQL 与日志。</figcaption></figure><figure class="screenshot"><img src="project-usage/project-usage-09-list.png" alt="名单管理" loading="lazy" class="zoomable" width="2560" height="1440"><figcaption>名单管理：名单库与匹配记录。</figcaption></figure></div>
             </article>
             <article class="resource-row">
-              <div class="resource-copy"><span class="resource-number">D</span><div><h3>外数调用追踪</h3><p>规则执行详情会把外数调用拆成请求拼装、供应商鉴权、HTTP 请求和响应字段映射，并把 callId、引用 ID、写入路径与受控报文放在同一条链路中。</p><ul class="compact-list"><li>缓存命中会标记数据来源，不虚构供应商请求。</li><li>需要原始报文时，按 callId 或根 Trace 访问受控 payload 接口。</li></ul></div></div>
-              <figure class="screenshot"><img src="project-usage/project-usage-10-external-call-trace.png" alt="外数调用追踪" loading="lazy" class="zoomable" width="2560" height="1440"><figcaption>外数追踪：从供应商请求到变量赋值。</figcaption></figure>
+              <div class="resource-copy"><span class="resource-number">D</span><div><h3>外数调用追踪</h3><p>在外数管理的调用日志打开详情，可逐步查看请求拼装、供应商鉴权、HTTP 请求和响应字段映射，并把 callId、引用 ID、写入路径与受控报文放在同一条链路中。</p><ul class="compact-list"><li>缓存命中会标记数据来源，不虚构供应商请求。</li><li>需要原始报文时，按 callId 或根 Trace 访问受控 payload 接口。</li></ul></div></div>
+              <figure class="screenshot"><img src="project-usage/project-usage-10-external-call-trace.png" alt="按授信根流水查询外数调用日志" loading="lazy" class="zoomable" width="2560" height="1440"><figcaption>按授信根流水和 HS_API_COURT 筛选法院失信与执行信息的调用日志。</figcaption></figure>
             </article>
             <article class="resource-row">
               <div class="resource-copy"><span class="resource-number">E</span><div><h3>模型与函数</h3><p>模型页面配置入参、出参、版本与执行测试；函数页面登记 QLExpress、Java 类或 Spring Bean，供设计器动作和表达式复用。</p><ul class="compact-list"><li>PMML / ONNX 字段名按模型声明精确匹配。</li><li>函数修改后，回到引用它的规则重新执行测试。</li></ul></div></div>
@@ -242,7 +242,7 @@
             <div class="rule-flow-step"><span>4</span><strong>测试后发布</strong><small>通过预检、审核和发布流程</small></div>
           </div>
           <div class="media-block media-block-wide">
-            <figure class="screenshot screenshot-hero"><img src="project-usage/project-usage-08-rule-detail.png" alt="规则详情页" loading="lazy" class="zoomable" width="2560" height="1440"><figcaption>规则详情：输入/输出字段、开放接口、版本与生命周期。</figcaption></figure>
+            <figure class="screenshot screenshot-hero"><img src="project-usage/project-usage-08-rule-detail.png" alt="规则详情页" loading="lazy" class="zoomable" width="2560" height="1440"><figcaption>授信准入策略的规则编码、已发布修订和审计时间线。</figcaption></figure>
           </div>
 
           <div class="rule-layout">
@@ -286,14 +286,14 @@
             <div class="subsection-heading"><span>TEST</span><h3>执行测试并看懂追踪</h3></div>
             <div class="two-column align-start">
               <div><ol class="numbered-list"><li>在“规则测试”选择项目和规则，加载输入字段。</li><li>填写一组代表性样例并保存为测试用例。</li><li>执行后先看输出，再打开“表达式追踪树”确认命中行、分支、评分项或脚本表达式。</li><li>边界值、缺失值和外部资源失败场景都要各测一组。</li></ol></div>
-              <div class="thumb-pair"><figure class="screenshot"><img src="project-usage/project-usage-05-rule-test.png" alt="规则测试页面" loading="lazy" class="zoomable" width="2560" height="1440"><figcaption>规则测试：输入样例并执行。</figcaption></figure><figure class="screenshot"><img src="project-usage/project-usage-05-rule-trace-tree.png" alt="规则追踪树" loading="lazy" class="zoomable" width="2560" height="1440"><figcaption>追踪树：定位命中条件与动作。</figcaption></figure></div>
+              <div class="thumb-pair"><figure class="screenshot"><img src="project-usage/project-usage-05-rule-test.png" alt="授信准入策略的修订与测试输入" loading="lazy" class="zoomable" width="2560" height="1440"><figcaption>授信规则测试页已选择发布修订并加载输入字段。</figcaption></figure><figure class="screenshot"><img src="project-usage/project-usage-05-rule-trace-tree.png" alt="实际授信执行步骤" loading="lazy" class="zoomable" width="2560" height="1440"><figcaption>在已完成的授信执行日志中查看实际步骤与结果。</figcaption></figure></div>
             </div>
           </div>
 
           <div class="subsection-block">
             <div class="subsection-heading"><span>RELEASE</span><h3>提交审核、预检并发布</h3></div>
             <p>在规则详情页按“保存 → 依赖预检 → 提交审核 → 审核通过 → 发布”的顺序操作。预检会提示输入输出、引用资源和版本问题；发布后使用执行日志确认线上调用的是哪个修订版本。</p>
-            <div class="release-strip"><figure class="screenshot"><img src="project-usage/project-usage-08-rule-detail.png" alt="规则详情" loading="lazy" class="zoomable" width="2560" height="1440"><figcaption>规则详情：查看状态和版本。</figcaption></figure><figure class="screenshot"><img src="project-usage/project-usage-08-rule-release-preflight.png" alt="规则发布预检" loading="lazy" class="zoomable" width="2560" height="1440"><figcaption>发布预检：处理阻断项。</figcaption></figure><figure class="screenshot"><img src="project-usage/project-usage-08-rule-release-published.png" alt="规则已发布" loading="lazy" class="zoomable" width="2560" height="1440"><figcaption>已发布：确认版本摘要。</figcaption></figure></div>
+            <div class="release-strip"><figure class="screenshot"><img src="project-usage/project-usage-08-rule-detail.png" alt="规则详情" loading="lazy" class="zoomable" width="2560" height="1440"><figcaption>授信准入策略的已发布修订。</figcaption></figure><figure class="screenshot"><img src="project-usage/project-usage-08-rule-release-preflight.png" alt="规则发布预检" loading="lazy" class="zoomable" width="2560" height="1440"><figcaption>独立人脸示例的草稿预检报告。</figcaption></figure><figure class="screenshot"><img src="project-usage/project-usage-08-rule-release-published.png" alt="规则已发布" loading="lazy" class="zoomable" width="2560" height="1440"><figcaption>在授信准入策略的审计时间线核对发布记录。</figcaption></figure></div>
           </div>
         </section>
 
@@ -303,8 +303,8 @@
           <p class="section-lead">规则上线不是终点。数据看板、执行日志、外数调用追踪、血缘、分流实验和账单把每次决策的输入、结果、依赖与成本串起来，审批、账户和离线迁移负责把配置交付到正确环境。</p>
           <div class="operations-grid">
             <article class="operation-card"><div class="operation-icon">▦</div><h3>数据看板</h3><p>按项目和时间查看进件、通过率、人工复核、资源调用、耗时和账单分布。</p><img src="project-usage/project-usage-18-dashboard.png" alt="数据看板" loading="lazy" class="zoomable" width="2560" height="1440"></article>
-            <article class="operation-card"><div class="operation-icon">↯</div><h3>执行日志</h3><p>按项目、规则、时间和状态筛选调用，打开详情查看输入输出、耗时、修订号和追踪树。</p><img src="project-usage/project-usage-06-execution-log.png" alt="执行日志" loading="lazy" class="zoomable" width="2560" height="1440"></article>
-            <article class="operation-card"><div class="operation-icon">↗</div><h3>外数调用追踪</h3><p>在同一条链路中核对供应商请求、鉴权、HTTP 调用、响应映射和实际变量赋值。</p><img src="project-usage/project-usage-10-external-call-trace.png" alt="外数调用追踪" loading="lazy" class="zoomable" width="2560" height="1440"></article>
+            <article class="operation-card"><div class="operation-icon">↯</div><h3>执行日志</h3><p>按项目、规则、时间和状态筛选调用，打开详情查看输入输出、耗时、修订号和追踪树。<a href="kibana-order-history.html">在 Kibana 按授信订单号查看完整调用记录</a>。</p><img src="project-usage/project-usage-06-execution-log.png" alt="执行日志" loading="lazy" class="zoomable" width="2560" height="1440"></article>
+            <article class="operation-card"><div class="operation-icon">↗</div><h3>外数调用追踪</h3><p>按规则流水筛选外数调用，打开详情查看鉴权、请求和响应映射。</p><img src="project-usage/project-usage-10-external-call-trace.png" alt="按授信根流水查询外数调用日志" loading="lazy" class="zoomable" width="2560" height="1440"></article>
             <article class="operation-card"><div class="operation-icon">⌘</div><h3>血缘分析</h3><p>从变量、规则、模型、外数、数据库和名单查看上下游。结构化引用可追踪，动态脚本引用需要结合代码复核。</p><img src="project-usage/project-usage-14-lineage.png" alt="血缘分析" loading="lazy" class="zoomable" width="2560" height="1440"></article>
             <article class="operation-card"><div class="operation-icon">⚑</div><h3>分流实验</h3><p>配置冠军、挑战和测试组，选择条件或流量路由，并保留实验版本与结果。</p><img src="project-usage/project-usage-15-experiment.png" alt="分流实验" loading="lazy" class="zoomable" width="2560" height="1440"></article>
             <article class="operation-card"><div class="operation-icon">⌁</div><h3>分流追踪树</h3><p>从实验 trace 到命中组，再到实际执行的子规则 trace，复核随机值、条件分支和路由原因。</p><img src="project-usage/project-usage-15-experiment-trace.png" alt="分流实验追踪树" loading="lazy" class="zoomable" width="2560" height="1440"></article>

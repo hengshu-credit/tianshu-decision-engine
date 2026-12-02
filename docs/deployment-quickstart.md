@@ -14,7 +14,7 @@
 
 示例环境为 Ubuntu 24.04 LTS x86_64。安装主机准备 Python 3、curl、openssl 和 sha256sum。运行 Compose 的主机另装 Docker Engine 与现代 Compose 插件。方式 A 的 Java 主机可直接使用 `apt-get update` 和 `apt-get install -y openjdk-17-jre-headless` 安装 Java 17。域名 HTTPS 由现有 Nginx Proxy Manager（NPM）提供。[Ubuntu 安装 Docker](https://docs.docker.com/engine/install/ubuntu/) · [Ubuntu Java 17 运行时](https://packages.ubuntu.com/noble/openjdk-17-jre-headless)
 
-可选的 Discover 使用官方 Kibana 8.17.3 镜像，与包内 ES 版本配套。首次拉取基础服务镜像、构建模拟供应商和初始化 ClamAV 病毒库需要可达的软件源。隔离网络请提前准备对应镜像、构建依赖和病毒库。安装后在 Compose 主机检查版本及 `--wait` 支持。
+可选的 Discover 使用与包内 ES 配套的官方 Kibana 8.17.3 镜像和引导镜像 `python:3.12-alpine`。首次拉取基础服务镜像、构建模拟供应商和初始化 ClamAV 病毒库需要可达的软件源。隔离网络请提前准备对应镜像、构建依赖和病毒库。安装后在 Compose 主机检查版本及 `--wait` 支持。
 
 ~~~bash
 uname -m
@@ -113,6 +113,11 @@ docker compose --env-file .env.client --env-file .env.server -f docker/docker-co
 install -d -o 1000 -g 0 -m 0770 docker/rule-engine-elasticsearch/{data,logs}
 docker compose --env-file .env.server -f docker/docker-compose.elasticsearch.yml up -d elasticsearch
 curl --fail --retry 30 --retry-connrefused --retry-delay 2 -u elastic 'http://127.0.0.1:9200/_cluster/health?wait_for_status=yellow&timeout=60s'
+~~~
+
+若同时部署随包 Kibana，先按第 4 节配置和启动 Kibana，这会准备标准 ES 服务账号。仅部署 ES 时，运行一次账号工具。
+
+~~~bash
 python3 docker/rule-engine-elasticsearch/setup_es_user.py --port 9200 --prefix tianshu
 ~~~
 
@@ -205,17 +210,13 @@ docker compose --env-file .env.client --env-file .env.server -f docker/docker-co
 
 **首次注册**。先用 SSH 本地转发连接 Web，在运维电脑执行 `ssh -N -L 9090:127.0.0.1:9090 运维用户@服务器`，浏览器打开 `http://127.0.0.1:9090/#/register` 创建首个超管。随后在 NPM 的 Proxy Host 把业务域名转发至 Web，启用该域名的 HTTPS。示例为 `https://rule.hengshucredit.com/`。已有环境沿用已注册的账号。
 
-**启用 Kibana Discover**。先在 ES 签发 `elastic/kibana` 专用服务令牌，填入生效 env 的 `KIBANA_SERVICE_ACCOUNT_TOKEN`，并设置 `KIBANA_PUBLIC_URL=https://rule.example.com/es`（替换为本站域名，结尾无斜杠）。在原 NPM Proxy Host 将 `/es/` 完整转发给 `kibana:5601`。若使用独立 NPM 网络、JAR 回环地址或私有 ES CA，按详细指南选用相应配置。[Kibana 部署及凭据配置](../docker/rule-engine-elasticsearch/README.md#kibana-discover)
+**启用 Kibana Discover**。在生效 env 设置 `RULE_SEARCH_ENABLED=true`、`KIBANA_PUBLIC_URL=https://rule.example.com/es`、原 ES 管理员密码和标准服务账号 `<前缀>_logs` 的凭据。要同时开通一位获准查看此前缀全部项目日志的个人读者，填写 `KIBANA_READER_USERNAME` 及至少 12 位的 `KIBANA_READER_PASSWORD`。在现有 NPM 将完整的 `/es/` 路径转发到 `kibana:5601`。以下为平铺安装命令。[独立网络、外部集群和 CA 配置](../docker/rule-engine-elasticsearch/README.md#kibana-discover)
 
 ~~~bash
 docker compose --env-file .env.server -f docker/docker-compose.kibana.yml up -d kibana
 ~~~
 
-等 Kibana 就绪后，运行以下命令初始化默认空间的数据视图和日志读者角色。示例使用宿主机端口 8090 和索引前缀 `tianshu`，请按现场值调整。管理员在 **Stack Management → Security → Users** 给每位获准查看该前缀全部项目执行与调用日志的人员分配 `tianshu_log_reader`。将公开地址配置应用到所有 server 副本或重启 JAR，再用有全局和全部项目日志权限的账户进入 **执行日志 → 运行状态 → 打开 Kibana Discover**，以个人 ES 账户登录。
-
-~~~bash
-python3 docker/rule-engine-elasticsearch/setup_kibana.py --url http://127.0.0.1:8090/es --prefix tianshu
-~~~
+Kibana 启动前自动准备服务令牌、标准服务账号和读者角色。让所有 server 加载新配置；容器默认从 `http://kibana:5601/es`、JAR 默认从公开基址核对数据视图和订单会话，现场可用 `KIBANA_INTERNAL_URL` 覆盖。待 `logSearch.kibanaStatus=READY`，在 **执行日志 → 运行状态 → 打开 Kibana Discover** 或从本站 `/es/` 用个人 ES 账号登录，直接进入订单历史。在已有账号上授予 `<前缀>_log_reader` 也可访问。[CREDIT_ADMISSION 订单查询示例](kibana-order-history.md)
 
 **三个演示项目**。先在天枢安装目录复制演示 ZIP 和对应的校验文件，再解压模拟供应商。
 
@@ -297,9 +298,9 @@ bash install-release.sh 本次引擎发布包.zip
 
 安装器识别现有 Compose 和副本数，备份应用，替换 server、Web 以及已部署的 SDK，重建并等待健康检查。维护窗口内有短暂停服。数据库结构由 server 在命名锁内自动比对、升级、复核。已有机构凭据升级后默认仅全局，可在项目管理中逐条扩大范围。若现场 Compose 早于 ES 或 SFTP 功能，更新前先将本包相同拓扑中缺少的服务环境变量映射合入原定义。
 
-已启用 ES 的旧部署，在本次发布包解压目录执行一次 `python3 docker/rule-engine-elasticsearch/setup_es_user.py --port 9200 --prefix tianshu --role-only`，端口及前缀取现场值。该命令只升级标准服务账号授权。各 server 自动核对模板和现有月索引，等 `logSearch.schemaReady=true` 后恢复 ES 投递。外部集群、自定义角色与 API Key 由 ES 管理员补齐权限。需要调整单节点或高可用副本数时再单独运行 `log_replica_policy.py`。[服务账号、索引副本与旧卷迁移](../docker/rule-engine-elasticsearch/README.md)
+已启用新版随包 Kibana 时，部署引导会核对标准日志账号。仅启用 ES 的旧部署，在本次发布包解压目录执行一次 `python3 docker/rule-engine-elasticsearch/setup_es_user.py --port 9200 --prefix tianshu --role-only`，端口及前缀取现场值。该命令只升级标准服务账号授权。各 server 自动核对模板和现有月索引，等 `logSearch.schemaReady=true` 后恢复 ES 投递。外部集群、自定义角色与 API Key 由 ES 管理员补齐权限。需要调整单节点或高可用副本数时再单独运行 `log_replica_policy.py`。[服务账号、索引副本与旧卷迁移](../docker/rule-engine-elasticsearch/README.md)
 
-**旧日志查看入口**。已有独立 Elasticvue 的部署，在维护窗口停止旧网页容器，复用原宿主机端口并切换 NPM 上游。原 ES 用户由管理员追加 Discover 角色。详细步骤含现有 Compose 合并和账号核验。[迁移已有入口](../docker/rule-engine-elasticsearch/README.md#从-elasticvue-切换)
+**旧日志查看入口**。已有 Kibana 的部署需先对照合并新版 Kibana Compose、引导脚本及 server 环境变量映射，保留现场配置，再启动 Kibana 并重建原副本。已有独立 Elasticvue 的部署，在维护窗口停止旧网页容器，复用原宿主机端口并切换 NPM 上游。原 ES 用户由管理员追加 Discover 角色。详细步骤含现有 Compose 合并和账号核验。[迁移已有入口](../docker/rule-engine-elasticsearch/README.md#从-elasticvue-切换)
 
 **方式 A** 将引擎 ZIP 和校验文件放入 `/opt/tianshu`，在该目录执行。示例使用第 3 节的 systemd 服务和 `current` 链接。更新前记录 `readlink -f current` 的结果，保留原版本目录。
 
@@ -357,7 +358,7 @@ curl -fsS -o /dev/null -w 'Web HTTP %{http_code}\n' http://127.0.0.1:9090/
 
 1. **进程和页面**。readiness 返回 `UP`，Web 返回 200。B/C 使用第 3 节本拓扑的 `ps` 逐个核对 server 副本健康，再从实际 HTTPS 域名登录控制台。
 2. **决策与账单**。用已授权凭据从规则或实验的正式接口执行一笔已知输入，记录响应中的追踪号。使用演示时分别验证授信准入、人脸活体识别、证照一致性对比。从授信的随机额度实验发起新进件，按命中分支核对结果。有断点的进件以原凭据和原追踪号继续，核对实验分支、衍生值、缓存命中及计费明细。
-3. **MySQL 与 ES 对账**。在天枢库按同一追踪号查询下面的行，等后台完成投递后 `es_due_at` 应为 NULL。在 Discover 选择“执行与调用日志（实际前缀）”，将时间范围设为本次执行时段，输入 KQL `trace_id:"实际追踪号"`。按 `_index` 区分执行与调用日志，在执行行比对追踪号、规则、成功状态，以及 `stamp` 最后一个 `#` 后的修订与 MySQL 的 `es_revision`。[日志存储与投递](elasticsearch-log-storage.md)
+3. **MySQL 与 ES 对账**。在天枢库按同一追踪号查询下面的行，等后台完成投递后 `es_due_at` 应为 NULL。从运行状态打开“订单历史（实际前缀）”，输入 KQL `trace_id:"实际追踪号"`。按 `_index` 区分执行与调用日志，在执行行比对追踪号、规则、成功状态，以及 `stamp` 最后一个 `#` 后的修订与 MySQL 的 `es_revision`。[日志存储与投递](elasticsearch-log-storage.md)
 4. **上传与鉴权**。从合作方网络实际登录 SFTP，在本账户目录上传、下载样本并比对摘要。用只授予指定项目的凭据分别调用已授权和未授权的已发布资源，确认范围按预期生效。用获准的个人 ES 账号登录 Discover，确认可以查询本前缀的执行与调用日志。
 
 ~~~sql

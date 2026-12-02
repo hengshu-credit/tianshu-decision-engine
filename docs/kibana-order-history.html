@@ -1,0 +1,133 @@
+<!doctype html>
+<!-- 正文与 kibana-order-history.md 同步。 -->
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="description" content="用订单号和根追踪号在 Kibana Discover 查询授信准入策略的一次执行，核对外数、数据库和决策结果。">
+    <title>授信订单历史 · 天枢决策引擎</title>
+    <link rel="icon" href="project-usage/favicon.ico">
+    <link rel="stylesheet" href="styles.css">
+    <link rel="stylesheet" href="deployment.css">
+    <link rel="stylesheet" href="credential-recovery.css">
+  </head>
+  <body class="deployment-page credential-page">
+    <div class="reading-progress" aria-hidden="true"><span></span></div>
+    <header class="site-header">
+      <div class="site-header-inner">
+        <a class="brand" href="index.html" aria-label="返回操作手册首页">
+          <img src="project-usage/hengshucredit_animated.svg" alt="天枢决策引擎" class="brand-logo" />
+          <span class="brand-copy"><strong>天枢决策引擎</strong><small>天工开物，枢衡定策</small></span>
+        </a>
+        <div class="header-actions">
+          <a href="deployment.html">部署教程</a>
+          <button class="icon-button" id="theme-toggle" type="button" aria-label="切换阅读主题">☼</button>
+        </div>
+      </div>
+    </header>
+    <main class="credential-layout">
+      <header class="credential-intro">
+<h1>用授信准入策略查看一笔订单的完整记录</h1>
+<p>天枢控制台打开 <strong>执行日志 → 运行状态 → 打开 Kibana Discover</strong>。也可以直接访问本站的 <code>/es/</code>。使用获授权的个人读者账号登录后，页面会打开 <strong>订单历史</strong>，按时间升序显示执行和调用记录。新月份自动加入同一个数据视图。首次启用时，server 会在后台为已有记录补齐可确认的订单关联；部署状态和授权步骤见<a href="https://github.com/hengshu-credit/tianshu-decision-engine/blob/master/docker/rule-engine-elasticsearch/README.md#kibana-discover">日志检索部署指南</a>。</p>
+<figure class="screenshot"><a href="project-usage/project-usage-credit-runtime.png"><img src="project-usage/project-usage-credit-runtime.png" alt="天枢执行日志运行状态中的 Kibana Discover 入口" loading="lazy"></a><figcaption>天枢执行日志运行状态中的 Kibana Discover 入口</figcaption></figure>
+      </header>
+      <aside class="credential-sidebar">
+        <details open>
+          <summary>章节目录</summary>
+          <nav id="toc" aria-label="授信订单查询章节">
+            <a href="#order">找到授信订单</a>
+            <a href="#execution">只看这一次授信执行</a>
+            <a href="#result">回到天枢核对结果与规则路径</a>
+            <a href="#other-orders">查询其他历史记录</a>
+            <a href="#screenshots">复现文档截图</a>
+          </nav>
+        </details>
+      </aside>
+      <article class="credential-sections" aria-label="授信订单历史查询步骤">
+        <section class="manual-section deployment-section" id="order">
+<h2>找到授信订单</h2>
+<p>下面这笔记录来自 <strong>衡枢真信（HENGSHUCREDIT）→ 授信准入策略（CREDIT_ADMISSION）</strong> 的本地演示历史。输入参数 <code>request_id</code> 是业务申请号。在 Discover 顶部查询框输入下列 KQL，点击 <strong>更新</strong>。可以将引号内的值换成自己的订单号。</p>
+<pre><code class="language-text">order_no: &quot;21fddad4-401b-4aab-8c89-bf5dd000cd1d&quot;
+</code></pre>
+<p>在这笔演示订单中，查询返回 <strong>56 条</strong>。其中 1 条是授信主策略执行，47 条是这次执行关联到的模块调用记录，另外 8 条是配套模拟供应商项目用同一申请号执行的规则。供应商包含法院、黑名单、逾期、多头、收入、欺诈、信用和征信模拟规则。可以点击字段值添加筛选，也可以展开一行，在详情中查看该记录留存的字段。</p>
+<figure class="screenshot"><a href="project-usage/project-usage-credit-kibana-order.png"><img src="project-usage/project-usage-credit-kibana-order.png" alt="Discover 按业务申请号展示授信和配套供应商记录" loading="lazy"></a><figcaption>Discover 按业务申请号展示授信和配套供应商记录</figcaption></figure>
+        </section>
+        <section class="manual-section deployment-section" id="execution">
+<h2>只看这一次授信执行</h2>
+<p>同一个业务号可以涉及不同项目或多次执行。从目标 <code>CREDIT_ADMISSION</code> 执行行复制 <code>trace_id</code>，用它筛选 <code>root_trace_id</code>。本例查询得到 <strong>48 条</strong>，可以按时间查看模块调用以及最后落库的授信执行结果。</p>
+<pre><code class="language-text">order_no: &quot;21fddad4-401b-4aab-8c89-bf5dd000cd1d&quot; and root_trace_id: &quot;DFP000220261128162431738338LAGJK0U0D&quot;
+</code></pre>
+<figure class="screenshot"><a href="project-usage/project-usage-credit-kibana-execution.png"><img src="project-usage/project-usage-credit-kibana-execution.png" alt="Discover 按根执行追踪号展示同次授信的记录" loading="lazy"></a><figcaption>Discover 按根执行追踪号展示同次授信的记录</figcaption></figure>
+<div class="credential-table" role="region" tabindex="0" aria-label="授信执行记录数量与核对内容"><table>
+<thead>
+<tr>
+<th scope="col">本次执行记录</th>
+<th scope="col" style="text-align:right">数量</th>
+<th scope="col">核对内容</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>外数调用</td>
+<td style="text-align:right">40</td>
+<td>对照目标接口、动作和调用标识，区分逻辑调用、尝试及步骤记录</td>
+</tr>
+<tr>
+<td>数据库调用</td>
+<td style="text-align:right">4</td>
+<td>展开查看已留存的查询调用信息</td>
+</tr>
+<tr>
+<td>名单、模型、SFTP 调用</td>
+<td style="text-align:right">各 1</td>
+<td>分别核对名单匹配、模型执行及文件传输记录</td>
+</tr>
+<tr>
+<td>授信策略执行</td>
+<td style="text-align:right">1</td>
+<td>核对策略编码、成功状态、总耗时、决策输入和最终结果</td>
+</tr>
+</tbody>
+</table></div>
+        </section>
+        <section class="manual-section deployment-section" id="result">
+<h2>回到天枢核对结果与规则路径</h2>
+<p>在天枢 <strong>执行日志</strong> 按上述完整追踪号查询，打开 <strong>详情</strong>。先在 <strong>输入参数</strong> 中核对 <code>request_id</code>，确认正在查看同一笔授信。下图保留演示申请号，并遮盖其余输入值。</p>
+<figure class="screenshot"><a href="project-usage/project-usage-credit-order-input.png"><img src="project-usage/project-usage-credit-order-input.png" alt="在授信执行详情的输入参数中核对业务申请号" loading="lazy"></a><figcaption>在授信执行详情的输入参数中核对业务申请号</figcaption></figure>
+<p>这次策略执行耗时 <strong>8,628 毫秒</strong>。在 <strong>输出结果</strong> 中核对业务结果 <code>result=&quot;0&quot;</code>、额度 <code>credit_limit=20000</code>、期数 <code>credit_period=12</code> 和定价结果 <code>priced_rate=16</code>。</p>
+<figure class="screenshot"><a href="project-usage/project-usage-credit-order-output.png"><img src="project-usage/project-usage-credit-order-output.png" alt="授信准入策略的决策结果" loading="lazy"></a><figcaption>授信准入策略的决策结果</figcaption></figure>
+<p>要解释这个结果，打开详情的 <strong>表达式追踪树</strong>，沿本次留存的执行路径查看决策流和子规则节点。需要了解某个节点在完整策略中的位置时，再从 <strong>规则管理</strong> 打开 <code>CREDIT_ADMISSION</code> 的决策流设计器。</p>
+<figure class="screenshot"><a href="project-usage/project-usage-credit-order-trace.png"><img src="project-usage/project-usage-credit-order-trace.png" alt="在表达式追踪树查看该次授信实际执行的节点" loading="lazy"></a><figcaption>在表达式追踪树查看该次授信实际执行的节点</figcaption></figure>
+<figure class="screenshot"><a href="project-usage/project-usage-credit-strategy-flow.png"><img src="project-usage/project-usage-credit-strategy-flow.png" alt="在授信准入策略设计器中对照完整决策流" loading="lazy"></a><figcaption>在授信准入策略设计器中对照完整决策流</figcaption></figure>
+<p>打开详情的 <strong>调用与费用</strong>，按执行流水核对调用记录。Discover 中的 40 条外数记录覆盖不同层级的审计明细。统计供应商请求次数时，按逻辑调用和尝试分别核对。</p>
+<figure class="screenshot"><a href="project-usage/project-usage-credit-order-calls.png"><img src="project-usage/project-usage-credit-order-calls.png" alt="从同一执行的调用与费用页查看关联明细" loading="lazy"></a><figcaption>从同一执行的调用与费用页查看关联明细</figcaption></figure>
+        </section>
+        <section class="manual-section deployment-section" id="other-orders">
+<h2>查询其他历史记录</h2>
+<ul>
+<li><strong>有申请号</strong>时使用 <code>order_no</code> 精确匹配。配套服务主动沿用同一业务号时，其独立规则执行也能出现在结果中。多个项目复用业务号时，再筛选具体项目或根执行。</li>
+<li><strong>只有追踪号</strong>时，可按 <code>root_trace_id</code> 找到根执行及其有依据关联的调用，按 <code>trace_id</code> 定位单条执行，或按 <code>experiment_trace_id</code> 查询已记录的实验分组链路。对缺少根标识的旧执行行，可以同时匹配 <code>trace_id</code> 和 <code>root_trace_id</code>（用 OR 连接）。</li>
+<li><strong>查看时间范围</strong>。预设订单视图覆盖历史数据。若手动缩小过时间范围，需将目标订单所在日期包含在内。这里的两张 Discover 截图以 UTC 显示索引时间；个人浏览器的显示时区可能不同，订单和追踪标识相同。</li>
+<li><strong>历史补齐进度</strong>。在运行指标 <code>logSearch</code> 中核对 <code>kibanaStatus=READY</code>、<code>schemaReady=true</code>，并等待 <code>orderProjectionPending</code> 和执行、调用的待投递数归零。只有已留存的审计事实可以关联。早期独立事件若未留存订单号，也没有可核实的根追踪关系，可按原有字段单独检索。</li>
+</ul>
+<p>空库首次导入样例提供策略、模型与模拟供应商。要让 Discover 出现自己的历史记录，先按<a href="https://github.com/hengshu-credit/tianshu-decision-engine/blob/master/docker/rule-engine-mysql/README.md">授信演示步骤</a>运行一笔进件，再用该笔实际的申请号查询。</p>
+        </section>
+        <section class="manual-section deployment-section" id="screenshots">
+<h2>复现文档截图</h2>
+<p>两张 Discover 截图来自保留上述历史订单的隔离演示库。设置 <code>KIBANA_DOCS_URL</code> 为可访问的 Kibana 基址，并通过环境注入个人只读账号 <code>KIBANA_DOCS_USERNAME</code> 和 <code>KIBANA_DOCS_PASSWORD</code>。在 <code>rule-engine-web</code> 运行以下命令，测试会从登录页进入预设会话，核对两次查询的行数，然后更新截图与采集清单。</p>
+<pre><code class="language-bash">npx playwright test tests/e2e/docs-kibana-order.spec.js
+</code></pre>
+        </section>
+      </article>
+    </main>
+    <button class="back-to-top" id="back-to-top" type="button" aria-label="回到顶部" title="回到顶部"><svg class="back-to-top-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5" /><path d="m6 11 6-6 6 6" /></svg></button>
+    <script>
+      const directory = document.querySelector('.credential-sidebar details')
+      const wideScreen = window.matchMedia('(min-width: 821px)')
+      const setDirectoryLayout = () => { directory.open = wideScreen.matches }
+      setDirectoryLayout()
+      wideScreen.addEventListener('change', setDirectoryLayout)
+    </script>
+    <script src="deployment.js"></script>
+  </body>
+</html>

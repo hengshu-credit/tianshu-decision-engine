@@ -132,7 +132,7 @@ public class RuleExecutionLogService extends ServiceImpl<RuleExecutionLogMapper,
                 .eq(RuleExecutionLog::getCreateTime, existing.getCreateTime())
                 .eq(RuleExecutionLog::getTraceId, log.getTraceId())
                 .apply("COALESCE(attempt_no, 1) <= {0}", attempt(log))
-                .setSql("es_revision=es_revision+1,es_due_at=CURRENT_TIMESTAMP(6),es_attempts=0,es_trace_archive=NULL")
+                .setSql("es_revision=es_revision+1,es_due_at=CURRENT_TIMESTAMP(6),es_attempts=0,es_trace_archive=NULL,es_order_checked=0")
                 .set(deferStatistics,RuleExecutionLog::getRuleSetStatsVersion,null)
                 .set(deferStatistics,RuleExecutionLog::getRuleSetStatsStatus,null)
                 .set(log.getHistoryFields() == null, RuleExecutionLog::getHistoryFields, null)

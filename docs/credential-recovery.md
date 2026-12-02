@@ -29,7 +29,7 @@ docker ps --format 'table {{.Names}}\t{{.Label "com.docker.compose.project"}}\t{
 | 你想访问哪里 | 从哪里查或设置 | 忘记后看哪节 |
 |---|---|---|
 | 天枢控制台 | 超管首次注册，普通用户在个人设置或账户管理改密 | [第 2 节](#console) |
-| Kibana Discover 网页 | ES 管理员开通的个人只读账号 | [第 3 节](#kibana) |
+| Kibana Discover 网页 | 部署时开通或管理员授权的个人只读账号 | [第 3 节](#kibana) |
 | ES 管理、引擎投递日志 | 管理员 `elastic`；服务端的 `RULE_SEARCH_*` | [第 3 节](#kibana) |
 | MySQL、Redis、Kafka | 服务端 env 或外部托管服务的密钥管理 | [第 4 节](#infrastructure) |
 | 项目、机构 OpenAPI、临时 Token、SDK runtime | 控制台的项目鉴权、客户端 env | [第 5 节](#project-auth) |
@@ -66,14 +66,15 @@ docker compose --project-name tianshu-server --env-file "$SERVER_ENV" -f docker/
 
 <a id="kibana"></a>
 
-## 3. Kibana 与 Elasticsearch 的四种身份
+## 3. Kibana 与 Elasticsearch 凭据
 
 | 谁在使用 | 用户名、凭据在哪里 | 忘记或需要更换 |
 |---|---|---|
-| 人员登录 Kibana 看日志 | 每人独立 ES 账户。管理员为获准的个人账户分配 Discover 读者角色 | 原个人账户可沿用。忘记本地用户密码按下文交互重置 |
-| Kibana 服务连接 ES | `elastic/kibana` 专用服务令牌，存放在生效 env 的 `KIBANA_SERVICE_ACCOUNT_TOKEN` 或部署密钥库 | 签发另一枚令牌，更新配置，重建 Kibana 并验证个人登录及查询，再撤销旧令牌 |
+| 人员登录 Kibana 看日志 | 每人独立 ES 账户。随包引导可按指定用户名开通，或由管理员为获准的个人分配读者角色 | 原个人账户可沿用。忘记本地用户密码按下文交互重置 |
+| Kibana 服务连接 ES | `elastic/kibana` 专用服务令牌。随包引导自动签发并存入 `kibana-service-auth` 命名卷；外部受管集群在密钥库保存 `KIBANA_SERVICE_ACCOUNT_TOKEN` | 保留原卷和项目名。撤销失效令牌后按原 Compose 重建，自动引导会签发替代令牌；外部受管集群由管理员签发、切换并验证新令牌 |
 | 管理 ES 用户和角色 | 内置用户 `elastic`。初装密码来自 `ELASTICSEARCH_BOOTSTRAP_PASSWORD`；轮换后查管理员密码库 | 由授权的 ES 运维在现有 ES 容器内运行官方重置工具，交互设新密码，再更新保管记录 |
 | 天枢 server 写日志 | `RULE_SEARCH_USERNAME`、`RULE_SEARCH_PASSWORD`；默认前缀下的服务账号名为 `tianshu_logs`。也可用 `RULE_SEARCH_API_KEY` | 在 ES 轮换对应账号或 API Key 后，同步所有 server。非空 API Key 优先于用户名密码 |
+| 天枢 server 配置 Discover | 默认复用受限写账号的凭据。外部集群可单独配置 `KIBANA_SETUP_API_KEY` 或完整的 `KIBANA_SETUP_USERNAME`、`KIBANA_SETUP_PASSWORD` | 轮换专用凭据后重建所有 server，待 `logSearch.kibanaStatus=READY` 再撤销旧凭据 |
 
 **判断是否开通过。** 在天枢服务器执行下面命令，按提示输入 `elastic` 的当前密码。本例从宿主机连接 `127.0.0.1:28091`；浏览器入口是 本部署域名下的 `/es/`。`28092` 用于网页转发。
 
@@ -86,16 +87,11 @@ curl --noproxy '*' -sS -u elastic -o /dev/null -w 'HTTP %{http_code}\n' \
 
 ### 首次开通与已有读者授权
 
-1. 由管理员在 Kibana 就绪后运行下列命令，按提示输入管理员凭据。本例使用自定义 Kibana 回环端口 `28092`（默认端口为 `8090`）。将 `tianshu` 换成生产环境的 `RULE_SEARCH_INDEX_PREFIX`。
+1. 随包部署在有效的服务端 env 填写标准服务账号和 ES 管理员凭据。要同时为一位获准查看本前缀所有项目日志的个人开通账号，填写 `KIBANA_READER_USERNAME`、`KIBANA_READER_PASSWORD`（至少 12 位）。启动 Kibana Compose 后会自动创建读者角色和指定的新用户。已有同名、仅具该读者角色的账号保留原密码；若启用状态或权限不同，先由管理员核对。[随包与外部集群部署](../docker/rule-engine-elasticsearch/README.md#kibana-discover)
+2. 要为更多人员开通，管理员在 **Stack Management → Security → Users** 为个人用户分配 `<前缀>_log_reader`，例如 `tianshu_log_reader`。外部身份提供商使用角色映射。复核已有角色，因为各角色的授权会叠加。有项目范围限制的人员从天枢控制台按项目查询。
+3. 待 `logSearch.kibanaStatus=READY`，在天枢的 **执行日志 → 运行状态 → 打开 Kibana Discover** 或本站 `/es/` 以个人账号登录，直接打开“订单历史”。用 KQL `order_no:"实际订单号"` 搜索同一订单的执行与模块调用，展开行查看追踪号和报文。[CREDIT_ADMISSION 操作示例](kibana-order-history.md)
 
-   ~~~bash
-   python3 docker/rule-engine-elasticsearch/setup_kibana.py --url http://127.0.0.1:28092/es --prefix tianshu
-   ~~~
-
-2. 以管理员身份打开 **Stack Management → Security → Users**。新建个人用户，或在已有用户的角色列表中分配 `tianshu_log_reader`。自定义前缀时使用工具创建的对应角色。外部身份提供商的用户通过角色映射分配。复核旧角色，移除已不需要的权限；所有角色的授权会叠加。
-3. 用个人账号打开本站 `/es/app/discover`。选择“执行与调用日志（tianshu）”，调整时间范围，再按 KQL `trace_id:"实际追踪号"` 查询一笔已知执行。角色可读取所选前缀下全部项目的执行和调用日志正文。需要按项目限制访问的人员从天枢控制台查看。
-
-若能登录但看不到 Discover，检查默认空间的 Discover 只读权限。若能打开 Discover 但找不到已知记录，核对个人角色的索引前缀、数据视图、查询时间段及天枢的日志投递状态。
+能登录却看不到 Discover 时，核对默认空间 Discover 只读和两类索引的读取权限。找不到已知记录时，核对个人角色的索引前缀、查询字段和天枢的投递状态。server 的配置状态为 `RETRYING` 时，查看 `logSearch.kibanaLastError` 并核对内部地址和服务凭据。Kibana 恢复后，server 会自动重试。
 
 ### 已有用户忘记密码
 

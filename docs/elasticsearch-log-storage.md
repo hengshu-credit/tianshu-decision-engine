@@ -48,7 +48,7 @@ docker compose --env-file config/.env.server -f docker/docker-compose.elasticsea
 
 平铺安装将上面命令的 `config/.env.server` 换为 `.env.server`。
 
-如需按追踪号联查执行与调用日志，可单独启用 Kibana。在 **执行日志 → 运行状态 → 打开 Kibana Discover** 以个人账户登录，选择对应前缀的数据视图和时间范围。部署、授权与完整查询示例见 [Kibana Discover 接入说明](../docker/rule-engine-elasticsearch/README.md#kibana-discover)。
+按业务订单号联查执行与调用日志时，在 **执行日志 → 运行状态 → 打开 Kibana Discover** 使用个人 ES 账号登录。server 每次启动会核对数据视图和订单历史会话；就绪后入口直接打开该会话，按 `created_at` 从早到晚排列。输入 KQL `order_no:"实际订单号"`，同一单号可能跨项目时同时筛选 `project_id`。可用 `trace_id`、`root_trace_id`、`rule_trace_id` 追查一次执行。详见 [CREDIT_ADMISSION 查单实景示例](kibana-order-history.md) 和 [Kibana 部署与授权](../docker/rule-engine-elasticsearch/README.md#kibana-discover)。
 
 可从 ES 分片状态检查未分配副本。明确配置的单节点可在日志索引上使用弹性副本，高可用集群按部署方的冗余目标设置固定副本。已有环境升级时需要同时处理历史月索引和后续月份的索引模板，见[日志副本策略与升级命令](../docker/rule-engine-elasticsearch/README.md#4-验收和回切)。
 

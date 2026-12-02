@@ -14,6 +14,23 @@ const snapshot = {
 }
 
 describe('ExecutionMetricsPanel', () => {
+  test('订单视图准备失败时显示脱敏原因，刷新后切换到已就绪的入口', async () => {
+    const url = 'https://search.example.org/es/app/discover#/view/tianshu-order-history'
+    runtimeLogApi.getExecutionMetrics.mockResolvedValueOnce({ data: {
+      ...snapshot, logSearch: { kibanaStatus: 'RETRYING', kibanaLastError: 'Kibana HTTP 403' }
+    } })
+    const wrapper = mount(ExecutionMetricsPanel)
+    await flushPromises()
+    expect(wrapper.text()).toContain('Kibana 将自动重试（Kibana HTTP 403）')
+    expect(wrapper.find('a').exists()).toBe(false)
+    runtimeLogApi.getExecutionMetrics.mockResolvedValueOnce({ data: {
+      ...snapshot, logSearch: { kibanaStatus: 'READY', kibanaUrl: url }
+    } })
+    await wrapper.vm.loadMetrics()
+    expect(wrapper.get('a').attributes('href')).toBe(url)
+    expect(wrapper.text()).not.toContain('自动重试')
+    wrapper.unmount()
+  })
   test('获得日志检索入口时在新标签打开，刷新为受限快照后隐藏', async () => {
     const url = 'https://search.example.org/es/app/discover'
     runtimeLogApi.getExecutionMetrics.mockResolvedValueOnce({ data: { ...snapshot, logSearch: { kibanaUrl: url } } })

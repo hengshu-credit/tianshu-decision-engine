@@ -3561,7 +3561,7 @@ public class ExternalApiInvokeService {
         log.setProjectId(resolveRuntimeProjectId(datasource));
         log.setDatasourceId(datasource.getId());
         log.setTargetRefId(ExternalApiTrialContext.resourceId(apiConfig.getId()));
-        if (ExternalApiTrialContext.current() != null) log.setRootTraceId(ExternalApiTrialContext.current().trialId);
+        log.setRootTraceId(java.util.Objects.toString(invocationRootTraceId(), null));
         log.setTargetCode(apiConfig.getApiCode());
         log.setTargetName(apiConfig.getApiName());
         log.setSuccess(success ? 1 : 0);
@@ -3586,7 +3586,7 @@ public class ExternalApiInvokeService {
         log.setProjectId(resolveRuntimeProjectId(datasource));
         log.setDatasourceId(datasource.getId());
         log.setTargetRefId(ExternalApiTrialContext.resourceId(apiConfig.getId()));
-        if (ExternalApiTrialContext.current() != null) log.setRootTraceId(ExternalApiTrialContext.current().trialId);
+        log.setRootTraceId(java.util.Objects.toString(invocationRootTraceId(), null));
         log.setTargetCode(apiConfig.getApiCode());
         log.setTargetName(apiConfig.getApiName());
         log.setSuccess(success ? 1 : 0);

@@ -20,6 +20,7 @@ public class RuleExperimentExecutionLog implements AccountOwnedRecord {
     private String rootTraceId;
     private String childTraceId;
     private Long experimentId;
+    private Long executionProjectId;
     private String experimentCode;
     private String configDigest;
     private String requestKey;

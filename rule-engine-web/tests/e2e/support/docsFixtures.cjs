@@ -1266,6 +1266,7 @@ function createDocsApiData() {
     id: 2003,
     definitionId: 101,
     revisionNo: 4,
+    lockVersion: 0,
     state: revisionState,
     artifactId: ['APPROVED', 'PUBLISHED'].includes(revisionState) ? 9003 : null,
     artifactDigest: ['APPROVED', 'PUBLISHED'].includes(revisionState)
@@ -1287,6 +1288,8 @@ function createDocsApiData() {
   ])
   routes.set('/api/rule/definition/101/revisions/timeline', () => lifecycleEvents)
   routes.set('POST /api/rule/definition/101/revisions/2003/preflight', {
+    revisionId: 2003,
+    lockVersion: 0,
     valid: true,
     breakingSchemaChange: false,
     errors: [],

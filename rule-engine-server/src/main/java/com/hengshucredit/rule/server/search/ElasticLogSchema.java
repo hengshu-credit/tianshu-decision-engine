@@ -26,7 +26,7 @@ final class ElasticLogSchema {
                     ElasticLogClient.CALL,
                     ElasticLogClient.HISTORY,
                     ElasticLogClient.STEPS);
-    private static final int VERSION = 1;
+    private static final int VERSION = 2;
     private static final String REPLAY_KEY = "tianshu_history_requires_replay";
     private static final String VERSION_KEY = "tianshu_log_schema_version";
     private static final JsonNodeFactory JSON = JsonNodeFactory.instance;
@@ -198,7 +198,8 @@ final class ElasticLogSchema {
                 boolean replay = history && requiresReplay(name, mappings);
                 if (!patch.isEmpty()) {
                     if (newer) throw conflict(name, firstDifference(patch), "模板版本高于当前服务，请使用新版复核");
-                    if (history && patch.has("properties")) {
+                    if (history && patch.path("properties").properties().stream().anyMatch(
+                            field -> !Set.of("order_no", "experiment_trace_id").contains(field.getKey()))) {
                         // Adding fields or raising ignore_above never indexes old _source values.
                         // Persist the fallback in the same cluster-state update as the mapping.
                         ObjectNode meta = object(mappings, "_meta", name).deepCopy();

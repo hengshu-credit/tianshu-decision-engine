@@ -24,7 +24,9 @@ python -m http.server 4173 --directory docs
 
 查找生产凭据、开通 Kibana Discover 账号或恢复控制台超级管理员，请查阅[生产密码与凭据恢复手册](credential-recovery.html)（[Markdown 版](credential-recovery.md)）。
 
+在 Kibana Discover 用订单号查询同一笔授信的执行与调用记录，见 [CREDIT_ADMISSION 订单历史示例](kibana-order-history.html)（[Markdown 版](kibana-order-history.md)）。
+
 工作流使用 GitHub Actions 作为 Pages 构建来源，不需要额外安装 Node.js 或文档生成器。
 
-截图可重复生成：`npm --prefix rule-engine-web run build` 后执行 `npm --prefix rule-engine-web run docs:screenshots`，会更新 `docs/project-usage/`；README 图库按 [README 图库维护说明](../scripts/docs/README.md) 执行，会更新 `docs/project-usage/` 与 `capture-manifest.json`。两套脚本都使用固定文档 API 样例并在结束时检查未匹配请求和浏览器错误。
+运行 `npm --prefix rule-engine-web run docs:screenshots` 可重建当前前端与九种规则的独立示例图。设置本地演示服务和授权账号后，同一命令还会通过真实控制台采集授信规则、配套资源及历史订单。Kibana 的两张图由独立的 Discover 浏览器用例生成。参数、分组和截图来源见[系统截图复现](../scripts/docs/README.md)与[采集清单](project-usage/capture-manifest.json)。
 

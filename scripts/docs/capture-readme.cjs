@@ -10,52 +10,17 @@ const { platformResponse } = require('../../rule-engine-web/tests/e2e/support/pl
 const { createDocsApiData } = require('../../rule-engine-web/tests/e2e/support/docsFixtures.cjs')
 const { screenshotRoot, screenshotViewport, captureFileName, referencedScreenshots } = require('./screenshot-files.cjs')
 const root = path.resolve(__dirname, '../..')
-const publishedScreenshots = referencedScreenshots({ includeManual: false })
+const { recordCapture } = require('./capture-manifest.cjs')
+const fixturePages = new Set([
+  '18-dashboard', '19-theme-presets', '19-theme-dark', '19-theme-custom', '19-theme-top',
+  '21-approval', '22-transfer', '23-account', '03-data-object', '08-rule-release-preflight'
+].map(name => `project-usage-${name}.png`))
+const publishedScreenshots = new Set([...referencedScreenshots()].filter(name =>
+  fixturePages.has(name) || /^project-usage-(designer-|rule-.*-trace\.png$)/.test(name)))
 const examples = JSON.parse(fs.readFileSync(path.join(root, 'rule-engine-core/target/docs/executed-examples.json'), 'utf8'))
 for (const example of examples) assert.deepEqual(example.execution.result, example.expectedOutput, example.ruleCode)
 const output = fs.mkdtempSync(path.join(root, 'rule-engine-core/target/docs/gallery-'))
 const captures = []
-
-function configureExternalApiExample(data) {
-  const endpoint = '/api/rule/datasource/api-config/22'
-  const api = data.get(endpoint)
-  const log = data.get('/api/rule/log/list').records[0]
-  const call = JSON.parse(log.traceInfo)[0].events.find(event => event.moduleType === 'EXTERNAL_API' &&
-    event.traceSteps?.some(step => step.refType === 'API' && step.refId === api.id))
-  assert.equal(call.resourceCode, api.apiCode)
-  const requestBody = call.traceSteps.find(step => step.type === 'REQUEST_PREPARE').input
-  const mapped = call.traceSteps.find(step => step.type === 'RESPONSE_MAP').output
-  const params = { faceImageUrl: requestBody.image_url, idCardNumber: requestBody.id_number }
-  const variables = data.get('/api/rule/variable/project/1')
-  const requestFields = [{ field: 'image_url', refId: 1 }, { field: 'id_number', refId: 2 }].map(({ field, refId }) => {
-    const variable = variables.find(item => item.id === refId)
-    return { id: field, location: 'JSON', path: field, required: true, overridable: true,
-      value: { kind: 'REFERENCE', refType: 'VARIABLE', refId: variable.id, code: variable.varCode,
-        label: variable.varLabel, valueType: variable.varType } }
-  })
-  const outputFields = Object.entries(JSON.parse(api.responseMapping)).map(([field, source]) => ({
-    id: field, path: field, value: { kind: 'PATH', value: `response.${source}`, protocolPath: true }
-  }))
-  const sample = { id: 'paired-call', name: '供应商返回成功', params }
-  api.executionConfig = JSON.stringify({
-    version: 2, requestFields, requestSample: requestBody,
-    responseBranches: [{ id: 'scores', name: '核验结果', mode: 'FIELDS', outputFields,
-      condition: { type: 'group', operator: 'AND', children: [] },
-      sample: { data: { liveness_score: mapped.livenessScore, similarity: mapped.faceSimilarity } } }],
-    samples: [sample]
-  })
-  data.set(`POST ${endpoint}/invoke-preview`, ({ request }) => {
-    const body = request.postDataJSON()
-    assert.equal(body.config.apiCode, call.resourceCode)
-    assert.equal(body.config.endpointUrl, api.endpointUrl)
-    const fields = JSON.parse(body.config.executionConfig).requestFields
-    assert.deepEqual(fields.map(field => [field.path, String(field.value.refId)]),
-      requestFields.map(field => [field.path, String(field.value.refId)]))
-    assert.deepEqual(body.params, params, 'API test must use the sample associated with this trace')
-    return { success: true, callId: call.callId, traceId: call.traceId,
-      costTimeMs: call.durationMs, body: mapped, traceSteps: call.traceSteps }
-  })
-}
 
 function fixtures(example) {
   const data = createDocsApiData()
@@ -122,12 +87,11 @@ function fixtures(example) {
 async function main() {
   const browser = await chromium.launch({ channel: process.env.PLAYWRIGHT_CHANNEL })
   try {
-    const capture = async (name, route, action, example, customize) => {
+    const capture = async (name, route, action, example) => {
       const fileName = captureFileName(name)
       if (!publishedScreenshots.has(fileName)) return
       const page = await browser.newPage({ viewport: screenshotViewport, deviceScaleFactor: 1 })
       const data = fixtures(example)
-      if (customize) customize(data)
       const checks = await installDistRoutes(page, { apiData: data })
       try {
         await page.goto(`http://tianshu.local/index.html#${route}`)
@@ -147,56 +111,16 @@ async function main() {
         throw error
       } finally { await page.close() }
     }
-    const basic = [
-      ['dashboard', '/dashboard'], ['project', '/project'], ['project-detail', '/project/1'],
-      ['rules', '/rule'], ['rule-detail', '/rule/101'], ['variable', '/variable'], ['lists', '/list'], ['datasource', '/datasource'],
-      ['database', '/database'], ['models', '/model'], ['functions', '/function'],
-      ['15-experiment-config', '/experiment/detail/61'], ['logs', '/log'], ['billing', '/billing'],
-      ['transfer', '/transfer'],
-      ['account', '/account'], ['approval', '/approval']
-    ]
-    for (const [name, route] of basic) await capture(name, route)
-    await capture('login', '/login', page => expect(page.getByRole('button', { name: '登录', exact: true })).toBeVisible(), null, data => data.set('/api/auth/console/config', { loginEnabled: true }))
+    for (const [name, route] of [['dashboard', '/dashboard'], ['transfer', '/transfer'],
+      ['account', '/account'], ['approval', '/approval']]) await capture(name, route)
     await capture('data-object', '/variable', async page => {
       await page.getByRole('tab', { name: '数据对象', exact: true }).click()
-      await page.getByRole('row').filter({ hasText: 'FaceVerifyRequest' }).locator('.el-table__expand-icon').click()
+      await page.getByRole('button', { name: '展开或收起 FaceVerifyRequest' }).click()
       await expect(page.getByText('deviceId', { exact: true }).first()).toBeVisible()
     })
-    await capture('10-api-config', '/datasource/api/22?projectId=1', async page => {
-      await expect(page.getByPlaceholder('如 查询征信报告')).toHaveValue('人脸活体与一致性检测')
-      await page.getByRole('tab', { name: '请求字段', exact: true }).click()
-      const editor = page.locator('.api-execution-editor:visible')
-      await expect(editor.locator('.api-parameter-table:visible tbody tr')).toHaveCount(2)
-      await expect(editor.getByPlaceholder('如 mobile 或 customer.mobile').first()).toHaveValue('image_url')
-      await editor.scrollIntoViewIfNeeded()
-      return editor
-    }, null, configureExternalApiExample)
-    await capture('10-api-execution-trace', '/datasource/api/22?projectId=1', async page => {
-      await page.getByRole('tab', { name: '接口测试', exact: true }).click()
-      await page.locator('.el-form-item').filter({ hasText: '选择测试样例' }).locator('.el-select').click()
-      await page.getByRole('option', { name: '供应商返回成功', exact: true }).click()
-      await page.getByRole('button', { name: '执行测试', exact: true }).click()
-      const trace = page.getByRole('region', { name: '完整外数调用链' })
-      await expect(trace.getByText('映射供应商响应', { exact: true })).toBeVisible()
-      await expect(trace.getByText('供应商鉴权', { exact: true })).toBeVisible()
-      await trace.evaluate(el => el.scrollIntoView({ block: 'start' }))
-      return trace
-    }, null, configureExternalApiExample)
-    await capture('experiment-trace', '/experiment/detail/61', async page => {
-      await page.getByRole('tab', { name: '分流日志', exact: true }).click()
-      await expect(page.getByText('REQ-FACE-20260724093115-001', { exact: true })).toBeVisible()
-      await page.getByRole('button', { name: '详情', exact: true }).last().click()
-      const drawer = page.getByRole('dialog', { name: '分流日志详情' })
-      const trace = drawer.locator('.experiment-trace-session')
-      await expect(trace.locator('.experiment-routing-tree')).toBeVisible()
-      await expect(trace.locator('.experiment-rule-execution')).toContainText('实际规则执行')
-      await trace.evaluate(el => el.scrollIntoView({ block: 'start' }))
-    })
-    await capture('lineage', '/lineage', async page => {
-      await page.locator('.query-panel .el-form-item').filter({ hasText: '起点' }).locator('.el-select').click()
-      await page.getByRole('option', { name: '人脸图片地址 (faceImageUrl)' }).click()
-      await page.getByRole('button', { name: '生成血缘图', exact: true }).click()
-      await expect(page.getByText('face_identity_rule', { exact: true })).toBeVisible()
+    await capture('08-rule-release-preflight', '/rule/101', async page => {
+      await page.getByTestId('preflight').click()
+      await expect(page.getByText('可继续', { exact: true })).toBeVisible()
     })
     const openTheme = async page => {
       await page.locator('.layout-account-trigger').click()
@@ -259,9 +183,9 @@ async function main() {
     }
     const images = captures.sort()
     const required = [...publishedScreenshots].filter(name => name.startsWith('project-usage-')).sort()
-    assert.deepEqual(images, required, 'Every README screenshot must be captured in this run')
+    assert.deepEqual(images, required, 'Each published fixture screenshot must be captured')
     for (const name of images) fs.copyFileSync(path.join(output, name), path.join(screenshotRoot, name))
-    fs.writeFileSync(path.join(screenshotRoot, 'capture-manifest.json'), JSON.stringify({ source: 'Current Vue production build; documentation API fixtures; nine rule traces from the local QLExpress engine', capturedAt: new Date().toISOString(), viewport: screenshotViewport, images }, null, 2) + '\n')
+    recordCapture('examples', '当前前端构建与文档 API 夹具。九种规则样例的结果和追踪由本地 QLExpress 实际编译、执行。', images)
     console.log(`PASS ${captures.length} screenshots, no unmatched API requests or browser errors`)
   } finally { await browser.close() }
 }

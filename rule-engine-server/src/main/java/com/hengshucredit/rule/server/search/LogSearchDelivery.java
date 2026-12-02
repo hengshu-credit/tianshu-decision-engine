@@ -63,6 +63,7 @@ public class LogSearchDelivery {
     private final TransactionTemplate transaction;
     private final ElasticLogClient client;
     private final LogSearchDocuments documents;
+    private final LogOrderProjection orders;
     private final AtomicBoolean busy = new AtomicBoolean();
     private final ExecutorService worker =
             Executors.newSingleThreadExecutor(
@@ -75,29 +76,7 @@ public class LogSearchDelivery {
     @Value("${rule-engine.search.compact-logs:false}")
     private boolean compactLogs;
 
-    private String kibanaUrl;
-
-    @Value("${KIBANA_PUBLIC_URL:}")
-    void configureKibana(String address) {
-        kibanaUrl = discoverUrl(address);
-    }
-
-    static String discoverUrl(String address) {
-        if (address == null || address.isBlank()) return null;
-        try {
-            var url = new java.net.URI(address.trim());
-            if (("https".equalsIgnoreCase(url.getScheme()) || "http".equalsIgnoreCase(url.getScheme()))
-                    && url.getHost() != null && url.getRawUserInfo() == null
-                    && url.getPort() <= 65535 && url.getRawQuery() == null && url.getRawFragment() == null) {
-                String base = url.toASCIIString();
-                return base + (base.endsWith("/") ? "app/discover" : "/app/discover");
-            }
-        } catch (java.net.URISyntaxException ignored) {
-            // 不在日志中输出可能包含凭据的地址。
-        }
-        LOG.warn("KIBANA_PUBLIC_URL 需要无凭据、查询串和片段的 HTTP(S) 地址，已隐藏入口");
-        return null;
-    }
+    private final KibanaDiscoverSetup kibana;
 
     private final LongAdder delivered = new LongAdder();
     private final LongAdder failures = new LongAdder();
@@ -110,12 +89,15 @@ public class LogSearchDelivery {
             JdbcTemplate jdbc,
             PlatformTransactionManager manager,
             ElasticLogClient client,
-            LogSearchDocuments documents) {
+            LogSearchDocuments documents,
+            KibanaDiscoverSetup kibana) {
         this.jdbc = jdbc;
         this.transaction = new TransactionTemplate(manager);
         this.transaction.setIsolationLevel(TransactionDefinition.ISOLATION_READ_COMMITTED);
         this.client = client;
         this.documents = documents;
+        this.orders = new LogOrderProjection(jdbc);
+        this.kibana = kibana;
     }
 
     @EventListener(ApplicationReadyEvent.class)
@@ -126,6 +108,11 @@ public class LogSearchDelivery {
                 () -> {
                     try {
                         if (schemaStatus != SchemaStatus.READY && !ensureSchema()) return;
+                        try {
+                            orders.prepare(transaction);
+                        } catch (RuntimeException failure) {
+                            failed(failure);
+                        }
                         for (Source source : Source.values()) deliver(source);
                     } catch (RuntimeException failure) {
                         failed(failure);
@@ -248,14 +235,24 @@ public class LogSearchDelivery {
 
     private List<ElasticLogClient.Document> load(Source source, ElasticLogClient.Ref ref) {
         var time = ref.time();
-        if (source == Source.CALLS)
-            return jdbc.query(
+        if (source == Source.CALLS) {
+            record Call(ElasticLogClient.Document doc, String root, Long project) {}
+            var rows = jdbc.query(
                     "SELECT * FROM rule_runtime_call_log WHERE id=? AND create_time=? AND"
                             + " es_revision=?",
-                    (rs, i) -> documents.call(ref, CALL.mapRow(rs, i)),
+                    (rs, i) -> {
+                        var call = CALL.mapRow(rs, i);
+                        return new Call(documents.call(ref, call), rs.getString("es_order_trace_id"), call.getProjectId());
+                    },
                     ref.id(),
                     time,
                     ref.revision());
+            if (rows.isEmpty()) return List.of();
+            var call = rows.get(0);
+            orders.call(call.doc().source(), call.root(), call.project());
+            return List.of(call.doc());
+        }
+        record Execution(List<ElasticLogClient.Document> docs, String trace, Long project, String source, String order) {}
         var rows =
                 jdbc.query(
                         "SELECT l.*,"
@@ -271,16 +268,21 @@ public class LogSearchDelivery {
                             RuleExecutionLog execution = EXECUTION.mapRow(rs, i);
                             execution.setRuleSetStatsJson(null);
                             execution.setTraceInfo(rs.getString("stored_trace"));
-                            return documents.execution(
+                            var docs = documents.execution(
                                     ref,
                                     execution,
                                     rs.getString("rule_set_stats_json"),
                                     rs.getBoolean("is_current"));
+                            return new Execution(docs, execution.getTraceId(), execution.getExecutionProjectId(),
+                                    execution.getSource(), rs.getString("es_order_no"));
                         },
                         ref.id(),
                         time,
                         ref.revision());
-        return rows.isEmpty() ? List.of() : rows.get(0);
+        if (rows.isEmpty()) return List.of();
+        var execution = rows.get(0);
+        orders.execution(execution.docs().get(0).source(), execution.trace(), execution.project(), execution.source(), execution.order());
+        return execution.docs();
     }
 
     private void flush(
@@ -367,13 +369,16 @@ public class LogSearchDelivery {
 
     public Map<String, Object> metrics() {
         Map<String, Object> result = new LinkedHashMap<>(client.readMetrics());
-        if (kibanaUrl != null) result.put("kibanaUrl", kibanaUrl);
+        kibana.addMetrics(result);
         result.put("delivered", delivered.sum());
         result.put("failures", failures.sum());
         result.put("lastError", lastError);
         SchemaStatus status = schemaStatus;
         result.put("schemaStatus", status.name());
         result.put("schemaReady", status == SchemaStatus.READY);
+        result.put("orderProjectionPending", jdbc.queryForObject(
+                "SELECT (SELECT COUNT(*) FROM rule_execution_log WHERE es_order_checked=0)"
+                        + "+(SELECT COUNT(*) FROM rule_experiment_execution_log WHERE es_order_checked=0)", Long.class));
         for (Source source : Source.values())
             result.put(
                     source.table + "_pending",

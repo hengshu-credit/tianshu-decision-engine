@@ -101,6 +101,7 @@ def install_app_definitions(release, target, verified, sdk=False):
              'docker/docker-compose.kibana.yml', 'docker/docker-compose.kibana.npm-network.yml',
              'docker/docker-compose.kibana.ca.yml', 'docker/publish-ports/kibana.yml',
              'docker/rule-engine-elasticsearch/README.md', 'docker/rule-engine-elasticsearch/setup_es_user.py',
+             'docker/rule-engine-elasticsearch/bootstrap_kibana.py', 'docker/rule-engine-elasticsearch/kibana_access.py',
              'docker/rule-engine-elasticsearch/log_replica_policy.py', 'docker/rule-engine-elasticsearch/setup_kibana.py')
     if (target / LAYOUT_FILE).is_file():
         print('识别为已有部署，按布局记录更新应用。', flush=True)
@@ -130,6 +131,10 @@ def install_app_definitions(release, target, verified, sdk=False):
     es_tool = Path('docker/rule-engine-elasticsearch/setup_es_user.py')
     if digest(target / es_tool) != digest(release / es_tool):
         print('现场 ES 账号脚本已保留。升级标准日志角色请使用本包脚本：' + str(release / es_tool), flush=True)
+    kibana = Path('docker/docker-compose.kibana.yml')
+    if digest(target / kibana) != digest(release / kibana):
+        print('现场 Kibana 定义已保留。启用自动引导时请对照合并本包 Compose 和挂载的引导脚本：'
+              + str(release / kibana), flush=True)
 
 
 def compose_plan(command, target, files, project=None, containers=(), sdk=False, selected=None, env_root=None):

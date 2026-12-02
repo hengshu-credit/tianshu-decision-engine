@@ -512,6 +512,7 @@ class DeployTest(unittest.TestCase):
                  'docker/docker-compose.kibana.yml', 'docker/docker-compose.kibana.npm-network.yml',
                  'docker/docker-compose.kibana.ca.yml', 'docker/publish-ports/kibana.yml',
                  'docker/rule-engine-elasticsearch/README.md', 'docker/rule-engine-elasticsearch/setup_es_user.py',
+                 'docker/rule-engine-elasticsearch/bootstrap_kibana.py', 'docker/rule-engine-elasticsearch/kibana_access.py',
                  'docker/rule-engine-elasticsearch/log_replica_policy.py', 'docker/rule-engine-elasticsearch/setup_kibana.py'}
         for name in names:
             self.write(self.release / name, 'release file')
@@ -541,6 +542,7 @@ class DeployTest(unittest.TestCase):
         with redirect_stdout(output):
             deployment.install_app_definitions(self.release, destination, names)
         self.assertIn(str(self.release / setup_script), output.getvalue())
+        self.assertIn(str(self.release / 'docker/docker-compose.kibana.yml'), output.getvalue())
         self.assertEqual((destination / setup_script).read_text(), 'existing role tool')
         self.assertEqual((destination / 'docker/docker-compose.server.yml').read_text(), 'installed definition')
         self.assertEqual(es.read_text(), 'existing ES definition with original volume')
@@ -643,6 +645,156 @@ class EsServiceRoleTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, '同名用户'):
             self.provision()
         self.assertFalse(self.writes)
+
+    def test_discover_grants_merge_from_both_supported_writer_roles_and_survive_cli_rerun(self):
+        import kibana_access
+        def authenticate(method, path):
+            return {'username': self.user}
+        for privileges in (['create_index', 'index', 'read', 'maintenance'], ['manage', 'index', 'read']):
+            with self.subTest(privileges=privileges):
+                previous = deepcopy(self.legacy)
+                previous['indices'][0]['privileges'] = privileges
+                self.roles[self.role] = previous
+                self.writes.clear()
+                kibana_access.provision_standard_account(self.admin, authenticate, 'qa', 'unused', discover=True)
+                granted = deepcopy(self.roles[self.role])
+                self.roles[self.role] = granted
+                self.assertEqual(granted['indices'], [{'names': self.names, 'privileges': ['manage', 'index', 'read']}])
+                self.assertEqual(granted['applications'], [{'application': 'kibana-.kibana',
+                    'privileges': ['feature_discover.all', 'feature_indexPatterns.all'], 'resources': ['space:default']}])
+                granted['applications'][0]['privileges'] = list(reversed(granted['applications'][0]['privileges']))
+                self.provision(role_only=True)
+                kibana_access.provision_standard_account(self.admin, authenticate, 'qa', 'unused', discover=True)
+                self.assertEqual(self.writes, [('role', self.role)])
+
+    def test_bootstrap_preserves_custom_kibana_grants_and_rejects_unverified_writer(self):
+        import kibana_access
+        original = deepcopy(self.roles[self.role])
+        with self.assertRaisesRegex(RuntimeError, '服务账号复核失败'):
+            kibana_access.provision_standard_account(self.admin, lambda *_: {'username': 'different'},
+                                                     'qa', 'unused', discover=True)
+        self.assertEqual(self.roles[self.role], original)
+        self.roles[self.role]['applications'] = [dict(kibana_access.DISCOVER_SETUP[0], resources=['*'])]
+        custom = deepcopy(self.roles[self.role])
+        with self.assertRaisesRegex(ValueError, '同名角色'):
+            kibana_access.provision_standard_account(self.admin, lambda *_: {'username': self.user},
+                                                     'qa', 'unused', discover=True)
+        self.assertEqual(self.roles[self.role], custom)
+        self.assertFalse(self.writes)
+
+
+class KibanaBootstrapTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        with patch.object(sys, 'path', [str(ROOT / 'docker/rule-engine-elasticsearch'), *sys.path]):
+            import bootstrap_kibana
+        cls.tool = bootstrap_kibana
+
+    def setUp(self):
+        self.records = {}
+        self.writes = []
+
+    def api(self, method, path, body=None, *, optional=False):
+        name = path.rsplit('/', 1)[-1]
+        if method == 'GET':
+            return {name: self.records[path]} if path in self.records else {}
+        self.assertEqual(method, 'PUT')
+        self.writes.append(path)
+        self.records[path] = deepcopy(body)
+        if path.startswith('/_security/user/'):
+            self.records[path]['enabled'] = True
+        return {}
+
+    def test_personal_account_reuses_password_and_role_ignores_grant_order(self):
+        role, user = '/_security/role/qa_log_reader', '/_security/user/reader'
+        self.tool.prepare_reader(self.api, 'qa', '', '')
+        self.assertEqual(self.writes, [role])
+        self.tool.prepare_reader(self.api, 'qa', 'reader', 'initial-reader-password')
+        self.assertEqual(self.records[user]['roles'], ['qa_log_reader'])
+        self.records[role]['indices'][0]['names'].reverse()
+        self.records[role]['indices'][0]['privileges'].reverse()
+        self.records[role]['indices'][0]['allow_restricted_indices'] = False
+        self.tool.prepare_reader(self.api, 'qa', 'reader', 'different-reader-password')
+        self.assertEqual(self.records[user]['password'], 'initial-reader-password')
+        self.assertEqual(self.writes, [role, user])
+
+    def test_custom_reader_role_and_existing_account_are_never_overwritten(self):
+        self.tool.prepare_reader(self.api, 'qa', 'reader', 'initial-reader-password')
+        self.writes.clear()
+        user, role = self.records['/_security/user/reader'], self.records['/_security/role/qa_log_reader']
+        for changes in ({'roles': ['admin']}, {'enabled': False}):
+            with self.subTest(changes=changes), patch.dict(user, changes), self.assertRaisesRegex(ValueError, '同名账户'):
+                self.tool.prepare_reader(self.api, 'qa', 'reader', 'different-reader-password')
+        role['indices'][0]['field_security'] = {'grant': ['order_no']}
+        with self.assertRaisesRegex(ValueError, '同名读者角色'):
+            self.tool.prepare_reader(self.api, 'qa', 'reader', 'different-reader-password')
+        self.assertEqual(user['password'], 'initial-reader-password')
+        self.assertEqual(self.writes, [])
+
+    def test_existing_personal_account_cannot_activate_a_missing_role_on_failed_setup(self):
+        self.records['/_security/user/reader'] = {'roles': ['qa_log_reader', 'operator-role'], 'enabled': True}
+        with self.assertRaisesRegex(ValueError, '同名账户'):
+            self.tool.prepare_reader(self.api, 'qa', 'reader', 'unused-reader-password')
+        self.assertFalse(self.writes)
+        self.assertNotIn('/_security/role/qa_log_reader', self.records)
+
+    def test_external_deployments_do_not_use_bootstrap_admin_or_create_local_credentials(self):
+        for mode, url in [('false', 'http://elasticsearch:9200'), ('auto', 'https://external.example')]:
+            for token in ('', 'provided-service-token'):
+                env = {'MANAGED': mode, 'ES_URL': url, 'SERVICE_TOKEN': token, 'BOOTSTRAP_PASSWORD': 'unused'}
+                with self.subTest(mode=mode, token=bool(token)), patch.dict(self.tool.os.environ, env, clear=True), \
+                        patch.object(self.tool, 'client') as client, patch.object(self.tool, 'ensure_token') as create:
+                    if token:
+                        self.tool.main()
+                    else:
+                        with self.assertRaisesRegex(ValueError, 'KIBANA_SERVICE_ACCOUNT_TOKEN'):
+                            self.tool.main()
+                    client.assert_not_called()
+                    create.assert_not_called()
+
+    def test_managed_install_creates_writer_and_reader_once_and_keeps_supplied_service_token(self):
+        env = {'MANAGED': 'auto', 'ES_URL': 'http://elasticsearch:9200', 'INDEX_PREFIX': 'qa',
+               'BOOTSTRAP_PASSWORD': 'admin-test', 'WRITER_USERNAME': 'qa_logs', 'WRITER_PASSWORD': 'writer-test',
+               'READER_USERNAME': 'analyst', 'READER_PASSWORD': 'initial-reader-password', 'SERVICE_TOKEN': 'operator-token'}
+        def client(url, user, password, ca):
+            self.assertEqual(url, env['ES_URL'])
+            if user == 'elastic':
+                return self.api
+            self.assertEqual((user, password), ('qa_logs', 'writer-test'))
+            return lambda *_: {'username': user}
+        with patch.dict(self.tool.os.environ, env, clear=True), patch.object(self.tool, 'client', client), \
+                patch.object(self.tool, 'ensure_token') as mint:
+            self.tool.main()
+            self.tool.os.environ['READER_PASSWORD'] = 'changed-in-env'
+            self.tool.main()
+            mint.assert_not_called()
+        self.assertEqual(self.writes, ['/_security/role/qa_log_access', '/_security/user/qa_logs',
+                                      '/_security/role/qa_log_reader', '/_security/user/analyst'])
+        self.assertEqual(self.records['/_security/user/analyst']['password'], 'initial-reader-password')
+
+    def test_service_token_reuse_and_failed_replacement_keep_only_original_file(self):
+        issued, revoked = [], []
+        def tokens(method, path):
+            if method == 'POST':
+                issued.append(path)
+                return {'token': {'value': 'token-' + str(len(issued))}}
+            self.assertEqual(method, 'DELETE')
+            revoked.append(path)
+        with tempfile.TemporaryDirectory() as folder, \
+                patch.object(self.tool.os, 'fchmod', create=True) as chmod, \
+                patch.object(self.tool.os, 'fchown', create=True) as chown:
+            file = Path(folder) / 'service-token'
+            self.tool.ensure_token(tokens, file, lambda _: False)
+            self.assertEqual(file.read_text(), 'token-1')
+            self.assertEqual(chmod.call_args.args[1:], (0o400,))
+            self.assertEqual(chown.call_args.args[1:], (1000, 0))
+            self.tool.ensure_token(tokens, file, lambda value: value == 'token-1')
+            self.assertEqual(len(issued), 1)
+            with patch.object(self.tool.os, 'replace', side_effect=OSError('read-only')), self.assertRaises(OSError):
+                self.tool.ensure_token(tokens, file, lambda _: False)
+            self.assertEqual(revoked, [issued[1]])
+            self.assertEqual(file.read_text(), 'token-1')
+            self.assertEqual(list(Path(folder).iterdir()), [file])
 
 
 class KibanaDiscoveryTest(unittest.TestCase):

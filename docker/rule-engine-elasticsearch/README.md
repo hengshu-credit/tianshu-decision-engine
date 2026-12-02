@@ -41,6 +41,11 @@ docker compose --env-file config/.env.server -f docker/docker-compose.elasticsea
 docker compose --env-file config/.env.server -f docker/docker-compose.elasticsearch.yml up -d elasticsearch
 docker compose --env-file config/.env.server -f docker/docker-compose.elasticsearch.yml ps elasticsearch
 curl --fail -u elastic 'http://127.0.0.1:9200/_cluster/health?wait_for_status=yellow&timeout=60s'
+```
+
+一起启用随包 Kibana 时，按下方 [Kibana Discover](#kibana-discover) 配置标准服务账号并启动 Kibana，部署引导会创建或核对该账号。仅部署 ES 时在集群就绪后执行：
+
+```bash
 python3 docker/rule-engine-elasticsearch/setup_es_user.py --port 9200 --prefix tianshu
 ```
 
@@ -50,7 +55,7 @@ python3 docker/rule-engine-elasticsearch/setup_es_user.py --port 9200 --prefix t
 
 ### 已有服务账号升级
 
-已有本机标准日志账号首次升级到支持自动比对 ES 结构的 server 时，使用**本次发布包中的账号脚本**运行一次。进入本包解压目录后执行下列命令，端口、前缀及密码使用该安装的现值。`--role-only` 仅处理账号授权，保留现场副本策略。
+启用新版随包 Kibana 时，部署引导自动核对标准服务账号。仅部署 ES 的已有本机标准日志账号首次升级到支持自动比对 ES 结构的 server 时，使用**本次发布包中的账号脚本**运行一次。进入本包解压目录后执行下列命令，端口、前缀及密码使用该安装的现值。`--role-only` 仅处理账号授权，保留现场副本策略。
 
 ```bash
 python3 docker/rule-engine-elasticsearch/setup_es_user.py --port 9200 --prefix tianshu --role-only
@@ -140,48 +145,35 @@ docker compose --env-file config/.env.server -f docker/docker-compose.elasticsea
 
 Kibana 8.17.3 与包内 Elasticsearch 同版。浏览器通过现有 Nginx Proxy Manager（NPM）的 `/es/` 访问 Kibana，Kibana 再连接 Elasticsearch。启用 `RULE_SEARCH_ENABLED=true` 并配置公开地址后，具有全局及全部项目日志查看权限的天枢账户可以从 **执行日志 → 运行状态 → 打开 Kibana Discover** 进入。Kibana 另行验证个人账户；可以读取某个索引的用户能看到该索引内各项目留存的原始日志正文。
 
-### 配置 Kibana 服务
+### 随包 ES 与 Kibana
 
-1. 在 ES 所在主机的私有运维终端签发 Kibana 专用服务令牌。以下命令提示输入 ES 管理员密码；将返回的 `token.value` 保存在该部署的密钥库。自定义端口时换成实际 ES 端口，外部集群使用其 HTTPS 管理地址和受信 CA。轮换时为新令牌使用新的名称，切换并验证 Kibana 后撤销旧令牌。[Elastic 服务令牌 API](https://www.elastic.co/guide/en/elasticsearch/reference/8.17/security-api-create-service-token.html)
-
-   ```bash
-   curl --fail --user elastic --request POST 'http://127.0.0.1:9200/_security/service/elastic/kibana/credential/token/tianshu-kibana'
-   ```
-
-2. 在生效的服务端 env 设置以下参数。将域名替换为本站 HTTPS 域名，`KIBANA_PUBLIC_URL` 包含 `/es` 且末尾无斜杠。服务令牌只供 Kibana 容器连接 ES。控制台链接仅需公开地址；保留天枢 server 原有的 `RULE_SEARCH_*` 日志投递凭据。
-
-   ```dotenv
-   KIBANA_PUBLIC_URL=https://rule.example.com/es
-   KIBANA_SERVICE_ACCOUNT_TOKEN=<本机专用的 token.value>
-   KIBANA_PROJECT=tianshu-kibana
-   KIBANA_HOST_PORT=8090
-   ```
-
-   Kibana 默认连接 `RULE_SEARCH_URL`。若天枢 JAR 用宿主机回环地址连接 ES，在同一 env 中另设 `KIBANA_ELASTICSEARCH_URL=http://elasticsearch:9200`，让 Kibana 经容器网络访问 ES。外部 HTTPS 集群填写从 Kibana 容器可达、与证书域名相符的地址。私有 CA 将 `KIBANA_ES_CA_FILE` 设为宿主机 PEM 文件的绝对路径，在下列 Compose 命令中追加 `-f docker/docker-compose.kibana.ca.yml`，位置在子命令之前。
-
-3. 在安装目录启动 Kibana。镜像为 `docker.elastic.co/kibana/kibana:8.17.3`。离线环境先在联网主机拉取与部署平台匹配的该标签，将镜像通过 `docker image save` 导出，在目标主机通过 `docker image load` 导入。同机 NPM 使用独立网络时，在 env 填入现有网络名 `NPM_NETWORK`，在各条命令中追加 `-f docker/docker-compose.kibana.npm-network.yml`。
+1. 在生效的服务端 env 填写 `RULE_SEARCH_ENABLED=true`、`RULE_SEARCH_INDEX_PREFIX`、现有 ES 管理员密码 `ELASTICSEARCH_BOOTSTRAP_PASSWORD` 和标准服务账号凭据。默认前缀是 `tianshu`，对应 `RULE_SEARCH_USERNAME=tianshu_logs`。新建时在密钥库生成其密码，已有账号使用原密码。设置 `KIBANA_PUBLIC_URL=https://rule.example.com/es`，域名换成本站 HTTPS 域名。宿主机 JAR 通过回环访问 ES 时，另设 `KIBANA_ELASTICSEARCH_URL=http://elasticsearch:9200` 供容器使用。
+2. 确定获准读取本前缀下**全部项目**执行与调用日志的人员。要随首次部署开通一位个人读者，将其用户名和独立密码分别填入 `KIBANA_READER_USERNAME`、`KIBANA_READER_PASSWORD`。用户名可用 1 至 64 位字母、数字、下划线、短横线，密码至少 12 位。两项留空时只准备读者角色。已有同名用户仅在已启用且恰好属于该读者角色时复用，继续使用原密码。
+3. 在安装目录运行下面的命令。平铺安装将 `config/.env.server` 换为 `.env.server`。离线新装提前准备目标平台的 `docker.elastic.co/kibana/kibana:8.17.3` 和 `python:3.12-alpine` 镜像。NPM 使用独立 Docker 网络时，在 env 设置现有网络名 `NPM_NETWORK`，并在子命令前追加 `-f docker/docker-compose.kibana.npm-network.yml`。
 
    ```bash
    docker compose --env-file config/.env.server -f docker/docker-compose.kibana.yml config --quiet
    docker compose --env-file config/.env.server -f docker/docker-compose.kibana.yml up -d kibana
-   docker compose --env-file config/.env.server -f docker/docker-compose.kibana.yml logs --tail=40 kibana
+   docker compose --env-file config/.env.server -f docker/docker-compose.kibana.yml ps -a
+   docker compose --env-file config/.env.server -f docker/docker-compose.kibana.yml logs --tail=40 kibana-bootstrap kibana
    ```
 
-4. 在现有 NPM Proxy Host 配置 Custom Location `/es/`。协议选 `http`，同网络上游为 `kibana:5601`，转发完整路径（含 `/es/`）。远端 NPM 使用受信内网地址及实际发布端口。访问 `https://rule.example.com/es/app/discover` 应进入 Kibana 登录或已有会话的 Discover 页面。
+   `kibana-bootstrap` 成功退出后启动 Kibana。它通过 ES 安全 API 准备 `<前缀>_log_reader`、标准服务账号和 `elastic/kibana` 服务令牌。自动签发的令牌保存在 `kibana-service-auth` 命名卷。在 Kibana Compose 中，仅该一次性服务接收 ES 管理员密码。保留原 Compose 项目名和令牌卷。
+4. 将现有 NPM Proxy Host 的 Custom Location `/es/` 完整转发到 `http://kibana:5601`。远端 NPM 使用可访问的内网地址和实际发布端口。server 经 `KIBANA_INTERNAL_URL` 配置 Discover，Compose 默认为 `http://kibana:5601/es`，JAR 默认为上述公开基址。同机 JAR 可显式设置 `http://127.0.0.1:8090/es`（端口取实际值）。按原拓扑将生效配置加载到所有 server 副本。
 
-### 初始化数据视图并为个人授权
+### 每次启动的配置与验收
 
-Kibana 就绪后，在安装目录运行一次。端口使用 Kibana 宿主机端口，前缀与 `RULE_SEARCH_INDEX_PREFIX` 一致，按提示输入管理员凭据。
+- ES 检索启用并配置公开地址后，每个 server 在后台核对默认空间的数据视图 **执行与调用日志（前缀）** 和保存的 **订单历史（前缀）** 会话。视图包含 `<前缀>-execution-log-v1-*`、`<前缀>-runtime-call-v1-*`，以 `created_at` 为时间字段。已有同名视图只在索引范围和时间字段匹配时复用。会话直接引用它，保留空间原有默认视图。
+- 受限服务账号以默认空间的 Discover、Data View Management 写权限维护对象。服务端优先使用专用 `KIBANA_SETUP_API_KEY` 或完整的 `KIBANA_SETUP_USERNAME`、`KIBANA_SETUP_PASSWORD`，均未指定时使用 `RULE_SEARCH_API_KEY` 或标准服务账号密码。专用配置不完整时，运行指标显示 `CONFIG_ERROR`。
+- 用有全局及全部项目日志权限的控制台会话查看 `GET /api/rule/ops/execution-metrics` 的 `data.logSearch.kibanaStatus`。值为 `READY` 时，运行状态页面提供 **打开 Kibana Discover**，打开本站 `/es/` 也会进入该会话。用已授权的个人 ES 账号登录，输入 KQL `order_no:"实际订单号"`，按时间顺序查看执行与调用。没有业务订单号时可用 `trace_id`、`root_trace_id` 或 `rule_trace_id` 核对一笔已知请求。见 [CREDIT_ADMISSION 订单历史查询及实景图](../../docs/kibana-order-history.md)。
+- `RETRYING` 时检查 `logSearch.kibanaLastError`、Kibana 健康及实际授权。Kibana 恢复后，server 自动再次核对。规则服务启动和 ES 日志投递独立运行。已有视图的索引范围或时间字段冲突时，管理员先核对该对象归属，再调整其名称或定义。
+- 读者角色仅含上述两类索引的 `read`、`view_index_metadata` 与默认空间 Discover 只读权限。其他个人用户可在 **Stack Management → Security → Users** 分配 `<前缀>_log_reader`，外部身份通过角色映射授权。有项目限制的人员从天枢控制台查看授权记录。读者密码恢复见[生产密码与凭据恢复手册](../../docs/credential-recovery.md#kibana)。
 
-```bash
-python3 docker/rule-engine-elasticsearch/setup_kibana.py --url http://127.0.0.1:8090/es --prefix tianshu
-```
+### 外部集群与已有 Kibana 部署
 
-工具在默认空间创建 **执行与调用日志（tianshu）** 数据视图，包含 `tianshu-execution-log-v1-*` 和 `tianshu-runtime-call-v1-*`，按 `created_at` 筛选时间。它还创建 `tianshu_log_reader` 角色，只授予以上两类索引的 `read`、`view_index_metadata` 及默认空间的 Discover 只读权限。自定义前缀时，视图、索引模式和角色名均随前缀变化。
+外部受管 ES 由管理员预配服务端的四类日志索引和模板权限、读者角色，以及可维护默认空间 Discover 和 Data View Management 的受限凭据。使用随包 Kibana 连接外部 ES 时设置 `KIBANA_MANAGED_BOOTSTRAP=false`、`KIBANA_ELASTICSEARCH_URL` 和预先签发的 `KIBANA_SERVICE_ACCOUNT_TOKEN`。使用站点 CA 时设置 `KIBANA_ES_CA_FILE` 为宿主机 PEM 绝对路径，在 Kibana Compose 命令子命令之前追加 `-f docker/docker-compose.kibana.ca.yml`。仅给天枢 server 配置 `KIBANA_SETUP_*`。直接复用外部 Kibana 时，将 `KIBANA_PUBLIC_URL`、`KIBANA_INTERNAL_URL` 指向实际可访问的基址，天枢入口直达该空间的订单会话。[Elastic 服务令牌 API](https://www.elastic.co/guide/en/elasticsearch/reference/8.17/security-api-create-service-token.html)
 
-由管理员在 **Stack Management → Security → Users** 创建个人用户或编辑已有用户，为获准读取该前缀全部项目日志的人员分配这个角色。使用外部身份提供商时，给对应人员做角色映射。受项目限制的人员继续使用天枢控制台的项目范围鉴权。数据视图与 KQL 过滤用于查询，索引授权由 Elasticsearch 执行。[Kibana 权限](https://www.elastic.co/guide/en/kibana/8.17/kibana-privileges.html)
-
-使用已授权的个人账户登录 Discover，选择上述数据视图。已有默认视图的空间可从左上角切换。把时间范围调至包含目标日志，输入 KQL `trace_id:"实际追踪号"`。展开行查看索引、项目及 `body` 内容，用 `_index` 区分执行和模块调用。升级前投递的加密正文仍可在天枢日志详情中按权限读取。[Discover 查询操作](https://www.elastic.co/guide/en/kibana/8.17/discover-get-started.html)
+已有随包 Kibana 的安装，应从本次释放的部署目录对照合并新版 `docker-compose.kibana.yml`、实际使用的覆盖文件及相邻的 `rule-engine-elasticsearch/` 引导脚本。保留现场端口、网络、项目名、ES 索引和数据目录。在原 server Compose 合入新版 `KIBANA_PUBLIC_URL`、`KIBANA_INTERNAL_URL` 和 `KIBANA_SETUP_*` 映射，按原副本数重建 server 并执行上面的 Kibana 启动命令。已有个人账号继续使用原密码；已签发的服务令牌可在切换期间沿用。
 
 ### 从 Elasticvue 切换
 
@@ -192,7 +184,7 @@ python3 docker/rule-engine-elasticsearch/setup_kibana.py --url http://127.0.0.1:
   docker compose --env-file config/.env.server -f docker/docker-compose.elasticvue2.yml stop elasticvue
   ```
 
-- 依照上文配置新的 `KIBANA_*` 参数，可将 `KIBANA_HOST_PORT` 设为原 `ELASTICVUE_HOST_PORT` 的值。更新已有 server Compose，在 `services.server.environment` 合入 `KIBANA_PUBLIC_URL: "${KIBANA_PUBLIC_URL:-}"`，将原 `ELASTICVUE_PUBLIC_URL` 映射移除。用本版 JAR 和 Web 更新应用，按原拓扑及副本数加载新配置。NPM 的 `/es/` 上游切换至 `kibana:5601`，同时移除旧网页专用的 ES 直通转发（如 `/es/backend/`）。
+- 依照上文配置新的 `KIBANA_*` 参数，可将 `KIBANA_HOST_PORT` 设为原 `ELASTICVUE_HOST_PORT` 的值。按上节合并新版 Kibana、server Compose 及引导脚本，移除原 `ELASTICVUE_PUBLIC_URL` 映射。用本版 JAR 和 Web 更新应用，按原拓扑及副本数加载新配置。NPM 的 `/es/` 上游切换至 `kibana:5601`，同时移除旧网页专用的 ES 直通转发（如 `/es/backend/`）。
 - 原个人 ES 账号沿用原密码。管理员逐人核对旧角色，分配上文的 Discover 角色，并收回已不需要的旧日志、集群监控或快照权限。ES 用户的有效权限是所有角色权限的并集。使用个人账户从天枢入口按已知追踪号找到结果后完成切换。
 
 ## 旧命名卷迁移

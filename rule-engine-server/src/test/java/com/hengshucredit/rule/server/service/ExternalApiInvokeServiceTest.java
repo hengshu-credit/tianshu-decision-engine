@@ -2239,7 +2239,10 @@ public class ExternalApiInvokeServiceTest {
             ReflectionTestUtils.setField(service, "runtimeCallLogService", runtimeLogs);
             ReflectionTestUtils.setField(service, "apiHttpClientRegistry", clientRegistry);
 
-            assertEquals(false, service.invoke(810L, new LinkedHashMap<>()).get("success"));
+            try (var scope = RuntimeContextBridge.install(new RequestContext())) {
+                RuntimeContextBridge.setRuleContext(Map.of("traceId", "order-token-retry"), List.of());
+                assertEquals(false, service.invoke(810L, new LinkedHashMap<>()).get("success"));
+            }
             assertEquals(2, tokenCalls.get());
             assertEquals(2, providerCalls.get());
             assertEquals(1, clientRegistry.size());
@@ -2247,6 +2250,7 @@ public class ExternalApiInvokeServiceTest {
             java.util.List<RuleRuntimeCallLog> attemptLogs = new ArrayList<>();
             boolean invalidated = false;
             for (RuleRuntimeCallLog log : runtimeLogs.logs) {
+                if (log.getActionType().startsWith("TOKEN_")) assertEquals("order-token-retry", log.getRootTraceId());
                 if ("TOKEN_FETCH".equals(log.getActionType()) || "TOKEN_REFRESH".equals(log.getActionType())) {
                     tokenLogs.add(log);
                 }

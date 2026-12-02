@@ -66,7 +66,7 @@
 
 ## 功能演示
 
-以下界面截图采集于 **2026-11-14**，来自当前前端生产构建和固定业务样例。管理页面展示供应商、API、审批、账户、离线迁移等真实页面状态；九类规则的测试结果与表达式追踪来自本地 QLExpress 引擎执行同一份示例配置，演示数值不代表生产业务指标。重新生成方法见 [`scripts/docs/README.md`](scripts/docs/README.md)。
+本组截图于 **2026-12-03** 采集。项目、规则、模型、外数和执行日志使用衡枢真信（`HENGSHUCREDIT`）演示库。要跟随一笔申请查看授信额度、期数和配套调用，可从[授信准入策略的完整订单示例](docs/kibana-order-history.md)进入。平台管理和九种设计器另用独立教学样例，九类规则的测试结果均由本地 QLExpress 实际执行生成。采集方式见[系统截图复现](scripts/docs/README.md)。
 
 ### 控制台登录界面
 
@@ -89,9 +89,9 @@
 <details>
 <summary>查看项目工作台与规则列表</summary>
 
-![项目工作台](docs/project-usage/project-usage-07-project-detail.png)
+![衡枢真信项目工作台](docs/project-usage/project-usage-07-project-detail.png)
 
-![规则列表](docs/project-usage/project-usage-02-rule-list.png)
+![衡枢真信项目按 CREDIT_ADMISSION 筛选规则](docs/project-usage/project-usage-02-rule-list.png)
 
 </details>
 
@@ -125,11 +125,11 @@
 
 外数配置按“供应商数据源 → API 接口 → 规则变量”串联。数据源页记录供应商、协议、基础地址和 OAuth2/API Key 等鉴权方式；API 页记录请求方法、路径、调用模式、超时、重试、请求体和响应字段映射。
 
-![外数 API 配置：业务变量与供应商请求字段](docs/project-usage/project-usage-10-api-config.png)
+![法院失信与执行信息接口 HS_API_COURT 的请求字段映射](docs/project-usage/project-usage-10-api-config.png)
 
-在同一 API 的“接口测试”中运行样例，展开“完整外数调用链”可查看请求拼装、供应商鉴权、HTTP 调用和响应映射。执行日志还保留 `callId`、引用 ID、写入路径和受控报文，便于从规则结果定位到具体供应商调用。
+这笔授信申请调用了“法院失信与执行信息”（`HS_API_COURT`）。在“外数管理 → 调用日志”按根流水和接口编码查询，打开详情即可看到调用 ID、根流水、供应商请求与响应映射的阶段记录。截图保留阶段和字段名称，并遮盖原始报文。
 
-![API 测试追踪：供应商请求到响应映射](docs/project-usage/project-usage-10-api-execution-trace.png)
+![HS_API_COURT 实际历史调用详情与外数调用链](docs/project-usage/project-usage-10-api-execution-trace.png)
 
 数据库管理提供连接配置、连接测试、查询 SQL、结果映射和调用日志。SQL 可直接配置，数据源应使用只读账号和查询类语句。
 
@@ -143,7 +143,7 @@
 
 ONNX 默认使用通用推理，按文件原始节点名解析多输入、多输出，支持标量、嵌套数组和动态批次；输入 Tensor 支持 FLOAT、DOUBLE、INT8/16/32/64、UINT8、BOOL、STRING，其他输入类型在上传时明确拒绝。输入须满足文件声明的元素类型与维度，不自动进行特征工程或图片预处理。需要图像预处理时可选择原有八类专用任务。详情测试显示节点类型与维度；例如两个形状为 `[动态, 2]` 的输入 `Feature.Input` 和 `Offset`，可传入 `{"Feature.Input": [[1, 2]], "Offset": [[10, 20]]}`。SDK 使用服务端执行模式调用这些模型，纯本地规则执行模式不增加 ONNX 运行时依赖。
 
-![模型管理](docs/project-usage/project-usage-13-model.png)
+![衡枢真信项目的主 A 卡模型 MAIN_A](docs/project-usage/project-usage-13-model.png)
 
 函数管理支持 QLExpress、Java 类和 Spring Bean，把可复用计算封装后用于规则与表达式。
 
@@ -153,15 +153,15 @@ ONNX 默认使用通用推理，按文件原始节点名解析多输入、多输
 
 血缘分析从变量、规则、模型、外数、数据库和名单等资源查看上下游依赖，辅助评估变更影响。结构化引用可追踪，脚本中的复杂动态引用仅作静态识别。
 
-![资源血缘分析](docs/project-usage/project-usage-14-lineage.png)
+![从授信准入策略查看上下游资源](docs/project-usage/project-usage-14-lineage.png)
 
 分流实验支持冠军、挑战和测试组，可按条件或流量路由，并查看实验配置、执行情况与历史版本。
 
-![分流实验配置：分组与流量比例](docs/project-usage/project-usage-15-experiment-config.png)
+![授信额度分流实验 CREDIT_LIMIT_30_70 的分组与流量比例](docs/project-usage/project-usage-15-experiment-config.png)
 
 分流日志会同时记录实验 `experiment_trace_id`、实际命中的组、子规则 `child_trace_id` 和分流原因。打开详情后可看到随机值/条件分支、命中组以及实际规则执行追踪，测试组的空跑结果也按同一结构保留。
 
-![分流实验追踪树](docs/project-usage/project-usage-15-experiment-trace.png)
+![CREDIT_LIMIT_30_70 的历史分流与实际子规则执行](docs/project-usage/project-usage-15-experiment-trace.png)
 
 ### 执行日志与账单
 
@@ -188,7 +188,7 @@ API 配置中的“报文留存”可分别设置 `request` / `response`：`sour
 
 新增journal记录含版本与载荷摘要；单条字节上限包含JSON封装和换行。旧NDJSON仍可恢复，但没有逐条摘要可供核对，运行指标中的`integritySampleStatus`只描述本次有界采样。目录由单进程独占，损坏或写入失败后停止继续确认新记录，保留故障位置与未恢复字节；不要将采样通过或进程重启验证等同于断电零丢失保证。
 
-![规则执行日志](docs/project-usage/project-usage-06-execution-log.png)
+![按根流水查询 CREDIT_ADMISSION 授信执行日志](docs/project-usage/project-usage-06-execution-log.png)
 
 账单管理支持引擎执行、API 调用和数据库调用的计费配置、明细与聚合汇总。
 
@@ -252,7 +252,7 @@ Java/Spring Bean 原生实现属于可信服务器代码能力，配置、导入
 
 下面每一类都按“作用说明 → 设计页面 → 表达式追踪树”展示；规则详情页负责输入/输出字段、版本、开放接口、生命周期和 API 测试用例，设计器负责模型配置，追踪树负责核对实际执行证据。
 
-![规则详情：输入输出、版本与生命周期](docs/project-usage/project-usage-08-rule-detail.png)
+![授信准入策略的已发布修订与审计记录](docs/project-usage/project-usage-08-rule-detail.png)
 
 以下示例以人脸核验为业务背景，`livenessScore` 表示活体检测分，`faceSimilarity` 表示人脸相似度，`verified` 与 `riskLevel` 表示决策输出。每类规则均提供对应配置及测试截图。
 
@@ -403,6 +403,8 @@ Java/Spring Bean 原生实现属于可信服务器代码能力，配置、导入
 在「项目管理 → 全局项目鉴权」统一配置合作方的 Basic、API Key 或 HMAC 凭据。凭据可执行全局规则和实验，也可明确授权指定或全部项目；全部项目引擎客户端使用独立的 Ed25519 密钥。[全局项目鉴权与授权范围](docs/institution-auth.md)
 
 首次安装和已有环境更新请使用[天枢从零部署与版本更新教程](docs/deployment-quickstart.md)。教程提供六项基础服务、JAR / 分离 / full 三种启动方式，以及同域 Kibana Discover、机构 SFTP、三个演示项目、升级与日志对账命令。
+
+在 Kibana Discover 用订单号查询同一笔授信的执行与调用记录，见 [CREDIT_ADMISSION 订单历史示例](docs/kibana-order-history.md)。
 
 ### 在数据库客户端查看 ER 图
 

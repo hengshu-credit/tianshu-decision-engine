@@ -5,6 +5,7 @@ import static org.junit.Assert.*;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.hengshucredit.rule.server.search.ElasticLogClient;
 import com.hengshucredit.rule.server.search.LogSearchDelivery;
+import com.hengshucredit.rule.server.search.KibanaDiscoverSetup;
 import com.hengshucredit.rule.server.search.LogSearchDocumentsTest;
 import com.hengshucredit.rule.server.search.LogSearchPages;
 
@@ -13,6 +14,7 @@ import org.junit.Test;
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.test.util.ReflectionTestUtils;
+import org.springframework.mock.env.MockEnvironment;
 
 import java.net.URI;
 import java.net.http.HttpClient;
@@ -44,8 +46,11 @@ public class LogSearchDeliveryIntegrationTest {
             String schema =
                     new ClassPathResource("sql/schema.sql")
                             .getContentAsString(StandardCharsets.UTF_8);
-            int start = schema.indexOf("CREATE TABLE IF NOT EXISTS `rule_runtime_call_log`");
-            db.jdbc.execute(schema.substring(start, schema.indexOf(';', start) + 1));
+            for (String table : List.of("rule_runtime_call_log", "rule_experiment_execution_log",
+                    "rule_experiment_execution_state", "rule_trace_registry")) {
+                int start = schema.indexOf("CREATE TABLE IF NOT EXISTS `" + table + "`");
+                db.jdbc.execute(schema.substring(start, schema.indexOf(';', start) + 1));
+            }
             var logs = RuleSetStatisticsIntegrationTest.logs(db);
             var full = RuleSetStatisticsIntegrationTest.frame(7, "SET", 19, true, false);
             // Whitespace is part of the original audit body and must round-trip byte for byte.
@@ -63,8 +68,9 @@ public class LogSearchDeliveryIntegrationTest {
                         + " VALUES('DATASOURCE','API_INVOKE',REPEAT('a',5000),REPEAT('A',5000),REPEAT('x',5000),REPEAT('x',5000),'2026-10-11"
                         + " 12:00:00')");
             var manager = new DataSourceTransactionManager(db.source);
-            var a = new LogSearchDelivery(db.jdbc, manager, search, codec);
-            var b = new LogSearchDelivery(db.jdbc, manager, search, codec);
+            var kibana = new KibanaDiscoverSetup(new ObjectMapper(), new MockEnvironment());
+            var a = new LogSearchDelivery(db.jdbc, manager, search, codec, kibana);
+            var b = new LogSearchDelivery(db.jdbc, manager, search, codec, kibana);
             try {
                 ReflectionTestUtils.setField(a, "compactLogs", true);
                 ReflectionTestUtils.setField(b, "compactLogs", true);
@@ -164,9 +170,11 @@ public class LogSearchDeliveryIntegrationTest {
                                 .queryForObject(
                                         "SELECT COUNT(*) FROM rule_execution_log", Long.class)
                                 .longValue());
+                verifyHistoricOrderLinks(db, search, a, b, next);
             } finally {
                 a.close();
                 b.close();
+                kibana.close();
             }
         } finally {
             var http = HttpClient.newHttpClient();
@@ -196,6 +204,71 @@ public class LogSearchDeliveryIntegrationTest {
         }
     }
 
+    private static void verifyHistoricOrderLinks(BillingSummaryTestDatabase db, ElasticLogClient search,
+            LogSearchDelivery a, LogSearchDelivery b, ElasticLogClient.Ref previous) throws Exception {
+        // Both documents have already been acknowledged by ES under their old revisions.
+        db.jdbc.update("UPDATE rule_execution_log SET input_params=?,source='EXPERIMENT_LIVE',execution_project_id=17,"
+                + " es_order_checked=0 WHERE id=?", "{\"request_id\":\"CREDIT-0007\"}", previous.id());
+        db.jdbc.update("UPDATE rule_runtime_call_log SET trace_id='module-attempt',root_trace_id='elastic-retry',"
+                + " rule_trace_id='nested-rule',project_id=17,call_id='first-call',request_id='provider-only'");
+        db.jdbc.update("INSERT INTO rule_runtime_call_log (trace_id,root_trace_id,project_id,module_type,action_type,create_time)"
+                + " VALUES ('other-module','elastic-retry',18,'DATABASE','QUERY',?)", previous.time());
+        drain(db, a, b);
+        var root = new ElasticLogClient.Ref(previous.id(), previous.time(), previous.revision() + 1);
+        var call = new ElasticLogClient.Ref(1, previous.time(), 2);
+        var execution = search.fields(ElasticLogClient.EXECUTION, List.of(root), "order_no,root_trace_id").get(root);
+        assertEquals("CREDIT-0007", execution.path("order_no").get(0).asText());
+        assertEquals("elastic-retry", execution.path("root_trace_id").asText());
+        assertEquals("CREDIT-0007", search.fields(ElasticLogClient.CALL, List.of(call), "order_no")
+                .get(call).path("order_no").get(0).asText());
+        var foreign = new ElasticLogClient.Ref(2, previous.time(), 1);
+        assertFalse(search.fields(ElasticLogClient.CALL, List.of(foreign), "order_no").get(foreign).has("order_no"));
+
+        // A late experiment link and a late old-style call must both acquire the order fields.
+        db.jdbc.update("INSERT INTO rule_trace_registry(trace_id,trace_type,scope_type,scope_code,project_id,resource_type,resource_id)"
+                + " VALUES('exp-parent','EX','P','0017',17,'EXPERIMENT',1)");
+        db.jdbc.update("INSERT INTO rule_experiment_execution_log (experiment_id,experiment_code,"
+                + "experiment_trace_id,child_trace_id,request_key,stage) VALUES (1,'EXP','exp-parent','elastic-retry','EXT-7','PRODUCTION')");
+        // Imported records reuse this exact child trace in another project. An orphan historical group
+        // also shares it, but has no surviving admission or registry proof of its project.
+        db.jdbc.update("INSERT INTO rule_execution_log (trace_id,rule_code,source,execution_project_id,input_params,rule_set_stats_version,create_time)"
+                        + " VALUES ('elastic-retry','other-rule','EXPERIMENT_TEST',18,?,2,?)", "{\"request_id\":\"CREDIT-18\"}", previous.time());
+        db.jdbc.update("INSERT INTO rule_experiment_execution_log (experiment_id,experiment_code,execution_project_id,"
+                + "experiment_trace_id,child_trace_id,request_key,stage) VALUES (2,'OTHER',18,'exp-other','elastic-retry','EXT-18','TEST'),"
+                + "(3,'ORPHAN',NULL,'exp-lost','elastic-retry','UNVERIFIED','TEST')");
+        db.jdbc.update("INSERT INTO rule_runtime_call_log (trace_id,rule_trace_id,project_id,module_type,action_type,create_time)"
+                + " VALUES ('late-module','elastic-retry',17,'DATASOURCE','API_ATTEMPT',?)", previous.time());
+        drain(db, a, b);
+        var linked = db.jdbc.query("SELECT id,create_time,es_revision FROM rule_runtime_call_log WHERE project_id=17 ORDER BY id",
+                (rs,i) -> new ElasticLogClient.Ref(rs.getLong(1),rs.getObject(2,LocalDateTime.class),rs.getLong(3)));
+        assertEquals(2, linked.size());
+        var calls = search.fields(ElasticLogClient.CALL, linked, "order_no,experiment_trace_id,root_trace_id");
+        for (var ref : linked) {
+            assertEquals("[\"CREDIT-0007\",\"EXT-7\"]", calls.get(ref).path("order_no").toString());
+            assertEquals("exp-parent", calls.get(ref).path("experiment_trace_id").get(0).asText());
+            assertEquals("elastic-retry", calls.get(ref).path("root_trace_id").asText());
+        }
+        var otherRoot = db.jdbc.queryForObject("SELECT id,create_time,es_revision FROM rule_execution_log WHERE execution_project_id=18",
+                (rs,i) -> new ElasticLogClient.Ref(rs.getLong(1),rs.getObject(2,LocalDateTime.class),rs.getLong(3)));
+        var otherCall = db.jdbc.queryForObject("SELECT id,create_time,es_revision FROM rule_runtime_call_log WHERE project_id=18",
+                (rs,i) -> new ElasticLogClient.Ref(rs.getLong(1),rs.getObject(2,LocalDateTime.class),rs.getLong(3)));
+        var otherExecution = search.fields(ElasticLogClient.EXECUTION, List.of(otherRoot), "order_no,experiment_trace_id").get(otherRoot);
+        var otherModule = search.fields(ElasticLogClient.CALL, List.of(otherCall), "order_no,experiment_trace_id").get(otherCall);
+        for (var doc : List.of(otherExecution, otherModule)) {
+            assertEquals("[\"CREDIT-18\",\"EXT-18\"]", doc.path("order_no").toString());
+            assertEquals("[\"exp-other\"]", doc.path("experiment_trace_id").toString());
+        }
+        assertNull(db.jdbc.queryForObject("SELECT execution_project_id FROM rule_experiment_execution_log WHERE experiment_id=3", Long.class));
+
+        db.jdbc.update("INSERT INTO rule_experiment_execution_log (experiment_id,experiment_code,execution_project_id,"
+                + "experiment_trace_id,child_trace_id,request_key,stage) VALUES (4,'CONFLICT',18,'exp-conflict','elastic-retry','CONFLICT','TEST')");
+        drain(db, a, b);
+        var ambiguous = new ElasticLogClient.Ref(otherCall.id(), otherCall.time(), otherCall.revision() + 1);
+        var doc = search.fields(ElasticLogClient.CALL, List.of(ambiguous), "order_no,experiment_trace_id").get(ambiguous);
+        assertEquals("[\"CREDIT-18\"]", doc.path("order_no").toString());
+        assertFalse(doc.has("experiment_trace_id"));
+    }
+
     private static void drain(
             BillingSummaryTestDatabase db, LogSearchDelivery a, LogSearchDelivery b)
             throws Exception {
@@ -206,7 +279,8 @@ public class LogSearchDeliveryIntegrationTest {
             if (db.jdbc.queryForObject(
                             "SELECT (SELECT COUNT(*) FROM rule_execution_log WHERE es_due_at IS NOT"
                                     + " NULL)+(SELECT COUNT(*) FROM rule_runtime_call_log WHERE"
-                                    + " es_due_at IS NOT NULL)",
+                                    + " es_due_at IS NOT NULL)+(SELECT COUNT(*) FROM rule_execution_log WHERE es_order_checked=0)"
+                                    + "+(SELECT COUNT(*) FROM rule_experiment_execution_log WHERE es_order_checked=0)",
                             Long.class)
                     == 0) return;
             Thread.sleep(100);
