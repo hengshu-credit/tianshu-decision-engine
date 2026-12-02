@@ -2,7 +2,7 @@
 
 以下命令以 Docker 分离部署、两个 server 副本为例。执行前请核对本安装的目录、Compose 项目名、索引前缀和宿主机端口。
 
-忘记控制台密码，请看[超管应急恢复](#console)。需要登录 Elasticvue，请看[个人 ES 账号开通与改密](#elasticvue)。
+忘记控制台密码，请看[超管应急恢复](#console)。需要登录 Kibana，请看[个人 ES 账号开通与改密](#kibana)。
 
 <a id="configuration"></a>
 
@@ -29,8 +29,8 @@ docker ps --format 'table {{.Names}}\t{{.Label "com.docker.compose.project"}}\t{
 | 你想访问哪里 | 从哪里查或设置 | 忘记后看哪节 |
 |---|---|---|
 | 天枢控制台 | 超管首次注册，普通用户在个人设置或账户管理改密 | [第 2 节](#console) |
-| Elasticvue 网页 | ES 管理员开通的个人只读账号 | [第 3 节](#elasticvue) |
-| ES 管理、引擎投递日志 | 管理员 `elastic`；服务端的 `RULE_SEARCH_*` | [第 3 节](#elasticvue) |
+| Kibana Discover 网页 | ES 管理员开通的个人只读账号 | [第 3 节](#kibana) |
+| ES 管理、引擎投递日志 | 管理员 `elastic`；服务端的 `RULE_SEARCH_*` | [第 3 节](#kibana) |
 | MySQL、Redis、Kafka | 服务端 env 或外部托管服务的密钥管理 | [第 4 节](#infrastructure) |
 | 项目、机构 OpenAPI、临时 Token、SDK runtime | 控制台的项目鉴权、客户端 env | [第 5 节](#project-auth) |
 | SFTP 交件、引擎内置存储、外部 SFTP | 按使用人和用途区分四种身份 | [第 6 节](#sftp) |
@@ -64,13 +64,14 @@ docker compose --project-name tianshu-server --env-file "$SERVER_ENV" -f docker/
 
 **JAR 部署。** 在使用生产 env、原主密钥及原数据库的运行目录，以原服务账号执行 `java -jar server.jar --console-admin-recovery-code`，然后按上面步骤提交。full 部署在原 full Compose 项目中对 `server` 执行同一条 Java 命令。
 
-<a id="elasticvue"></a>
+<a id="kibana"></a>
 
-## 3. Elasticvue 与 Elasticsearch 的三种身份
+## 3. Kibana 与 Elasticsearch 的四种身份
 
 | 谁在使用 | 用户名、凭据在哪里 | 忘记或需要更换 |
 |---|---|---|
-| 人员登录 Elasticvue 看日志 | 每人独立 ES 账户。页面预填的 `tianshu_reader` 需先由 ES 管理员建立；密码由开通者设置 | 已有账号可交互重置。新账号按下方脚本创建 |
+| 人员登录 Kibana 看日志 | 每人独立 ES 账户。管理员为获准的个人账户分配 Discover 读者角色 | 原个人账户可沿用。忘记本地用户密码按下文交互重置 |
+| Kibana 服务连接 ES | `elastic/kibana` 专用服务令牌，存放在生效 env 的 `KIBANA_SERVICE_ACCOUNT_TOKEN` 或部署密钥库 | 签发另一枚令牌，更新配置，重建 Kibana 并验证个人登录及查询，再撤销旧令牌 |
 | 管理 ES 用户和角色 | 内置用户 `elastic`。初装密码来自 `ELASTICSEARCH_BOOTSTRAP_PASSWORD`；轮换后查管理员密码库 | 由授权的 ES 运维在现有 ES 容器内运行官方重置工具，交互设新密码，再更新保管记录 |
 | 天枢 server 写日志 | `RULE_SEARCH_USERNAME`、`RULE_SEARCH_PASSWORD`；默认前缀下的服务账号名为 `tianshu_logs`。也可用 `RULE_SEARCH_API_KEY` | 在 ES 轮换对应账号或 API Key 后，同步所有 server。非空 API Key 优先于用户名密码 |
 
@@ -83,48 +84,18 @@ curl --noproxy '*' -sS -u elastic -o /dev/null -w 'HTTP %{http_code}\n' \
 
 `200` 表示用户存在，`404` 表示该用户未创建，`401` 表示此次管理员认证失败，`403` 表示当前身份没有查询该用户的权限。HTTP 000 或连接拒绝先查 ES 服务和端口。
 
-### 首次开通个人只读账号
+### 首次开通与已有读者授权
 
-下面使用项目随包的 Python 客户端和四类日志索引名，只给所选前缀的日志读权限与集群监控权限。该账号可读该前缀下**全部项目**的日志正文。需要按项目隔离的人员应使用具有相应授权的天枢控制台，或由 ES 管理员单独配置更细的 ES 权限。每人选独立用户名，示例适合首次开通一个账号。
+1. 由管理员在 Kibana 就绪后运行下列命令，按提示输入管理员凭据。本例使用自定义 Kibana 回环端口 `28092`（默认端口为 `8090`）。将 `tianshu` 换成生产环境的 `RULE_SEARCH_INDEX_PREFIX`。
 
-在安装根目录执行。将第一行的 `tianshu` 换成生效的 `RULE_SEARCH_INDEX_PREFIX`，默认值为 `tianshu`；第二个参数是新用户名。已有同名用户或角色时脚本停止，保留原授权。
+   ~~~bash
+   python3 docker/rule-engine-elasticsearch/setup_kibana.py --url http://127.0.0.1:28092/es --prefix tianshu
+   ~~~
 
-~~~bash
-python3 - tianshu tianshu_reader <<'PY'
-import getpass, re, sys
-sys.path.insert(0, 'docker/rule-engine-elasticsearch')
-from log_replica_policy import KINDS, client
+2. 以管理员身份打开 **Stack Management → Security → Users**。新建个人用户，或在已有用户的角色列表中分配 `tianshu_log_reader`。自定义前缀时使用工具创建的对应角色。外部身份提供商的用户通过角色映射分配。复核旧角色，移除已不需要的权限；所有角色的授权会叠加。
+3. 用个人账号打开本站 `/es/app/discover`。选择“执行与调用日志（tianshu）”，调整时间范围，再按 KQL `trace_id:"实际追踪号"` 查询一笔已知执行。角色可读取所选前缀下全部项目的执行和调用日志正文。需要按项目限制访问的人员从天枢控制台查看。
 
-prefix, user = sys.argv[1:]
-if not re.fullmatch(r'[a-z0-9][a-z0-9-]{0,62}', prefix) or not re.fullmatch(r'[A-Za-z0-9_-]{1,64}', user):
-    raise SystemExit('请核对索引前缀和用户名')
-url = 'http://127.0.0.1:28091'
-api = client(url, 'elastic', getpass.getpass('elastic 当前密码：'))
-role = user + '_log_view'
-user_path, role_path = '/_security/user/' + user, '/_security/role/' + role
-if api('GET', user_path, optional=True):
-    raise SystemExit('用户已存在，请核对并沿用其授权')
-names = [f'{prefix}-{kind}-v1-*' for kind in KINDS]
-grant = {'cluster': ['monitor'], 'indices': [{'names': names, 'privileges': ['read', 'view_index_metadata', 'monitor']}]}
-if api('GET', role_path, optional=True):
-    raise SystemExit('同名角色已存在，请由 ES 管理员复核其授权或为新人选用独立账号名')
-pw = getpass.getpass('新只读账号密码：')
-if len(pw) < 12 or pw != getpass.getpass('确认新密码：'):
-    raise SystemExit('新密码需至少 12 个字符且两次一致')
-api('PUT', role_path, grant)
-api('PUT', user_path, {'password': pw, 'roles': [role]})
-if client(url, user, pw)('GET', '/_security/_authenticate')['username'] != user:
-    raise SystemExit('账号身份复核失败')
-print('可使用此账号登录 Elasticvue：', user)
-PY
-~~~
-
-**验证。** 打开 Elasticvue，输入上面设置的个人用户名和密码，查看允许的日志索引。也可在服务器运行下列命令，看到 `200` 表示 ES 已验证该身份。
-
-~~~bash
-curl --noproxy '*' -sS -u tianshu_reader -o /dev/null -w 'HTTP %{http_code}\n' \
-  http://127.0.0.1:28091/_security/_authenticate
-~~~
+若能登录但看不到 Discover，检查默认空间的 Discover 只读权限。若能打开 Discover 但找不到已知记录，核对个人角色的索引前缀、数据视图、查询时间段及天枢的日志投递状态。
 
 ### 已有用户忘记密码
 
@@ -137,7 +108,7 @@ docker compose --env-file "$SERVER_ENV" -f docker/docker-compose.elasticsearch.y
 
 若忘记的是 **ES 管理员**密码，将命令中的 `-u tianshu_reader` 换成 `-u elastic`，并同步管理员保管记录和部署侧的 bootstrap 配置。若忘记的是**引擎写日志账号**，可先从 Secret 中取回原值；确需重置则指定实际服务用户名，再更新 `RULE_SEARCH_PASSWORD`，让所有 server 读取新配置。ES API Key 丢失时签发同等索引范围的新 Key，切换全部调用方并验证投递后撤销旧 Key。外部托管 ES 或身份提供商账户，交由相应管理员按其流程恢复。[Elastic 8.17 官方工具](https://www.elastic.co/guide/en/elasticsearch/reference/8.17/reset-password.html)
 
-**新建引擎日志账号**可使用随包的 `python3 docker/rule-engine-elasticsearch/setup_es_user.py --port 28091 --prefix tianshu --role-only`。它对已存在用户核对原服务密码，不提供覆盖遗忘密码的功能。改密后验证执行日志的“运行状态”和新产生的一笔已授权测试日志是否完成检索投递；Elasticvue 的页面打开只验证网页入口。
+**新建引擎日志账号**可使用随包的 `python3 docker/rule-engine-elasticsearch/setup_es_user.py --port 28091 --prefix tianshu --role-only`。它对已存在用户核对原服务密码，不提供覆盖遗忘密码的功能。改密后验证执行日志的“运行状态”和新产生的一笔已授权测试日志是否完成检索投递，再使用个人账户在 Discover 中按该日志的追踪号验证查询。
 
 <a id="infrastructure"></a>
 
@@ -257,7 +228,7 @@ BINDING_DIR=$(mktemp -d "$PWD/supplier-binding-XXXXXXXX")
 | 入口 | 去哪里设置或恢复 |
 |---|---|
 | Nginx Proxy Manager 管理后台 | 使用 NPM 自身管理员邮箱及密码；已登录时在用户资料更新密码。有第二位 NPM 管理员时由其在用户管理中重置目标账号。唯一管理员失去访问时，由 NPM 实例负责人核对其镜像版本、原数据库及备份，通过该版本支持的管理或恢复流程处理，并验证原 Proxy Host、Streams 和证书仍在。首次初始化变量仅按对应版本的初始化条件生效。[NPM 官方配置](https://nginxproxymanager.com/advanced-config/) |
-| NPM Access List / 浏览器先弹出的 HTTP Basic 认证 | 只有该 Proxy Host 配置了访问列表时才有这一层。由 NPM 管理员在对应 Access List 的授权用户处设置新密码，保存并用获授权账号访问。进入 Elasticvue 后，页面的登录表单仍使用个人 ES 账号 |
+| NPM Access List / 浏览器先弹出的 HTTP Basic 认证 | 只有该 Proxy Host 配置了访问列表时才有这一层。由 NPM 管理员在对应 Access List 的授权用户处设置新密码，保存并用获授权账号访问。进入 Kibana 后，页面的登录表单仍使用个人 ES 账号 |
 | Linux、云服务器 SSH 与云控制台 | 查部署方的 SSH 私钥、私钥口令或密码管理器。已授权的另一位系统管理员可重新登记新公钥；失去全部 SSH 管理入口时，主机所有者走云厂商的控制台身份验证与实例恢复流程。区分云账户 MFA、Linux 登录和 MySQL root |
 | 域名、DNS API、HTTPS 证书 | 域名和 DNS 登录由注册商或 DNS 服务商恢复；DNS API Token 在原服务商重新签发并更新证书挑战配置。证书和私钥由 NPM/证书管理系统保管，私钥丢失从受保护备份恢复或重新签发并视情况吊销旧证书。验证 HTTPS 与续签 |
 | ClamD 扫描服务 | 本项目的 ClamD TCP 服务没有应用登录密码，限制在可信网络。出现扫描连接失败时核对服务状态、可达地址、端口及病毒库 |

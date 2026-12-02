@@ -1,0 +1,26 @@
+name: ${KIBANA_PROJECT:-tianshu-kibana}
+services:
+  kibana:
+    image: ${KIBANA_IMAGE:-docker.elastic.co/kibana/kibana:8.17.3}
+    restart: unless-stopped
+    environment:
+      ELASTICSEARCH_HOSTS: '["${KIBANA_ELASTICSEARCH_URL:-${RULE_SEARCH_URL:-http://elasticsearch:9200}}"]'
+      ELASTICSEARCH_SERVICEACCOUNTTOKEN: "${KIBANA_SERVICE_ACCOUNT_TOKEN:?Set the elastic/kibana service account token}"
+      SERVER_BASEPATH: /es
+      SERVER_REWRITEBASEPATH: "true"
+      SERVER_PUBLICBASEURL: "${KIBANA_PUBLIC_URL:-}"
+      I18N_LOCALE: zh-CN
+    ports:
+      - "127.0.0.1:${KIBANA_HOST_PORT:-8090}:5601"
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "--silent", "--output", "/dev/null", "http://127.0.0.1:5601/es/api/status"]
+      interval: 15s
+      timeout: 5s
+      start_period: 2m
+      retries: 8
+    networks: [rule-engine]
+
+networks:
+  rule-engine:
+    external: true
+    name: ${ENGINE_NETWORK:-${DEPLOY_PROJECT:-tianshu-server}-engine}

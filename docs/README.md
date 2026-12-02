@@ -22,7 +22,7 @@ python -m http.server 4173 --directory docs
 
 部署参数与教程见 [部署教程](deployment.html)；Server API 和 Java SDK 接入见 [Java 服务接入](java-service-integration.html)。
 
-查找生产凭据、开通 Elasticvue 账号或恢复控制台超级管理员，请查阅[生产密码与凭据恢复手册](credential-recovery.html)（[Markdown 版](credential-recovery.md)）。
+查找生产凭据、开通 Kibana Discover 账号或恢复控制台超级管理员，请查阅[生产密码与凭据恢复手册](credential-recovery.html)（[Markdown 版](credential-recovery.md)）。
 
 工作流使用 GitHub Actions 作为 Pages 构建来源，不需要额外安装 Node.js 或文档生成器。
 

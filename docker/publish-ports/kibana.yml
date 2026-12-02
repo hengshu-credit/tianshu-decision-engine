@@ -1,0 +1,4 @@
+services:
+  kibana:
+    ports:
+      - "${TIANSHU_SERVICE_BIND_IP:?Set a trusted non-loopback interface IP}:${KIBANA_HOST_PORT:-8090}:5601"

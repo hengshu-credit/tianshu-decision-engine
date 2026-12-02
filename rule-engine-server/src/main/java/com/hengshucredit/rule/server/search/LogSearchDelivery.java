@@ -75,24 +75,28 @@ public class LogSearchDelivery {
     @Value("${rule-engine.search.compact-logs:false}")
     private boolean compactLogs;
 
-    private String elasticvueUrl;
+    private String kibanaUrl;
 
-    @Value("${ELASTICVUE_PUBLIC_URL:}")
-    void configureElasticvue(String address) {
-        elasticvueUrl = null;
-        if (address == null || address.isBlank()) return;
+    @Value("${KIBANA_PUBLIC_URL:}")
+    void configureKibana(String address) {
+        kibanaUrl = discoverUrl(address);
+    }
+
+    static String discoverUrl(String address) {
+        if (address == null || address.isBlank()) return null;
         try {
             var url = new java.net.URI(address.trim());
             if (("https".equalsIgnoreCase(url.getScheme()) || "http".equalsIgnoreCase(url.getScheme()))
                     && url.getHost() != null && url.getRawUserInfo() == null
-                    && url.getRawQuery() == null && url.getRawFragment() == null) {
-                elasticvueUrl = url.toASCIIString();
-                return;
+                    && url.getPort() <= 65535 && url.getRawQuery() == null && url.getRawFragment() == null) {
+                String base = url.toASCIIString();
+                return base + (base.endsWith("/") ? "app/discover" : "/app/discover");
             }
         } catch (java.net.URISyntaxException ignored) {
             // 不在日志中输出可能包含凭据的地址。
         }
-        LOG.warn("ELASTICVUE_PUBLIC_URL 需要无凭据、查询串和片段的 HTTP(S) 地址，已隐藏入口");
+        LOG.warn("KIBANA_PUBLIC_URL 需要无凭据、查询串和片段的 HTTP(S) 地址，已隐藏入口");
+        return null;
     }
 
     private final LongAdder delivered = new LongAdder();
@@ -363,7 +367,7 @@ public class LogSearchDelivery {
 
     public Map<String, Object> metrics() {
         Map<String, Object> result = new LinkedHashMap<>(client.readMetrics());
-        if (elasticvueUrl != null) result.put("elasticvueUrl", elasticvueUrl);
+        if (kibanaUrl != null) result.put("kibanaUrl", kibanaUrl);
         result.put("delivered", delivered.sum());
         result.put("failures", failures.sum());
         result.put("lastError", lastError);

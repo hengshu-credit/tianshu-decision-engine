@@ -509,13 +509,10 @@ class DeployTest(unittest.TestCase):
         names = {'docker/nginx/default.conf', 'docker/nginx/proxy.conf', 'docker/docker-compose.sftp.yml',
                  'docker/docker-compose.server.yml', 'docker/docker-compose.client.yml',
                  'docker/docker-compose.elasticsearch.yml', 'docker/docker-compose.elasticsearch.snapshot.yml',
-                 'docker/docker-compose.elasticvue.yml', 'docker/rule-engine-elasticsearch/elasticvue.conf',
+                 'docker/docker-compose.kibana.yml', 'docker/docker-compose.kibana.npm-network.yml',
+                 'docker/docker-compose.kibana.ca.yml', 'docker/publish-ports/kibana.yml',
                  'docker/rule-engine-elasticsearch/README.md', 'docker/rule-engine-elasticsearch/setup_es_user.py',
-                 'docker/rule-engine-elasticsearch/log_replica_policy.py', 'docker/docker-compose.elasticvue2.yml',
-                 'docker/docker-compose.elasticvue.npm-network.yml',
-                 'docker/rule-engine-elasticsearch/elasticvue2/Dockerfile', 'docker/rule-engine-elasticsearch/elasticvue2/nginx.conf',
-                 'docker/rule-engine-elasticsearch/elasticvue2/tianshu.patch',
-                 'docker/rule-engine-elasticsearch/elasticvue2/snapshot-viewer.json'}
+                 'docker/rule-engine-elasticsearch/log_replica_policy.py', 'docker/rule-engine-elasticsearch/setup_kibana.py'}
         for name in names:
             self.write(self.release / name, 'release file')
         deployment.install_app_definitions(self.release, destination, names)
@@ -526,11 +523,14 @@ class DeployTest(unittest.TestCase):
         self.assertFalse((destination / 'docker/rule-engine-mysql').exists())
         es = destination / 'docker/docker-compose.elasticsearch.yml'
         self.assertEqual(es.read_text(), 'release file')
-        self.assertEqual((destination / 'docker/docker-compose.elasticvue.yml').read_text(), 'release file')
         for name in names:
-            self.assertTrue((destination / name).is_file(), name)
-        self.assertEqual((destination / 'docker/rule-engine-elasticsearch/elasticvue.conf').read_text(), 'release file')
+            if name != 'docker/nginx/proxy.conf':
+                self.assertEqual((destination / name).read_text(), 'release file', name)
         self.assertFalse((destination / 'docker/rule-engine-elasticsearch/data').exists())
+        kibana = destination / 'docker/docker-compose.kibana.yml'
+        self.write(kibana, 'custom Kibana configuration')
+        legacy_ui = destination / 'docker/docker-compose.elasticvue2.yml'
+        self.write(legacy_ui, 'installed legacy UI')
         self.write(es, 'existing ES definition with original volume')
         setup_script = Path('docker/rule-engine-elasticsearch/setup_es_user.py')
         self.write(destination / setup_script, 'existing role tool')
@@ -549,6 +549,8 @@ class DeployTest(unittest.TestCase):
         deployment.install_app_definitions(self.release, destination, names)
         self.assertEqual(es.read_text(), 'release file')
         self.assertEqual(data.read_text(), 'persisted ES data')
+        self.assertEqual(kibana.read_text(), 'custom Kibana configuration')
+        self.assertEqual(legacy_ui.read_text(), 'installed legacy UI')
 
     def test_bootstrap_fails_before_writing_if_env_or_checked_files_missing(self):
         destination = self.root / 'unconfigured'
@@ -641,6 +643,57 @@ class EsServiceRoleTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, '同名用户'):
             self.provision()
         self.assertFalse(self.writes)
+
+
+class KibanaDiscoveryTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        with patch.object(sys, 'path', [str(ROOT / 'docker/rule-engine-elasticsearch'), *sys.path]):
+            import setup_kibana
+        cls.kibana = setup_kibana
+
+    def setUp(self):
+        self.objects = {}
+        self.default = 'existing-operations-view'
+        self.writes = []
+
+    def api(self, method, path, body=None, *, optional=False):
+        if method == 'GET':
+            if path == '/api/data_views/default':
+                return {'data_view_id': self.default}
+            return self.objects.get(path)
+        self.writes.append((method, path))
+        if method == 'PUT' and path.endswith('?createOnly=true'):
+            role = deepcopy(body)
+            role['elasticsearch'].update(cluster=[], run_as=[])
+            role['elasticsearch']['indices'][0]['allow_restricted_indices'] = False
+            self.objects[path.split('?')[0]] = role
+        elif method == 'POST' and path == '/api/data_views/data_view':
+            self.objects[path + '/' + body['data_view']['id']] = body
+        else:
+            self.fail(f'不应覆盖现场设置：{method} {path}')
+
+    def test_provision_is_repeatable_and_keeps_existing_default(self):
+        self.kibana.provision(self.api, 'tenant-a')
+        view = self.objects['/api/data_views/data_view/tenant-a-execution-and-call-logs']['data_view']
+        self.assertEqual(view['title'], 'tenant-a-execution-log-v1-*,tenant-a-runtime-call-v1-*')
+        self.assertEqual(view['timeFieldName'], 'created_at')
+        self.assertTrue(view['allowNoIndex'])
+        role = self.objects['/api/security/role/tenant-a_log_reader']
+        self.assertEqual(role['elasticsearch']['indices'][0]['names'], view['title'].split(','))
+        self.assertEqual(role['elasticsearch']['indices'][0]['privileges'], ['read', 'view_index_metadata'])
+        self.assertEqual(role['kibana'], [{'spaces': ['default'], 'base': [], 'feature': {'discover': ['read']}}])
+        self.writes.clear()
+        self.kibana.provision(self.api, 'tenant-a')
+        self.assertEqual(self.writes, [])
+
+    def test_existing_role_with_extra_privilege_is_not_accepted_or_overwritten(self):
+        self.kibana.provision(self.api, 'tenant-a')
+        self.objects['/api/security/role/tenant-a_log_reader']['elasticsearch']['cluster'] = ['all']
+        self.writes.clear()
+        with self.assertRaisesRegex(ValueError, '只读权限'):
+            self.kibana.provision(self.api, 'tenant-a')
+        self.assertEqual(self.writes, [])
 
 
 class ReplicaPolicyTest(unittest.TestCase):

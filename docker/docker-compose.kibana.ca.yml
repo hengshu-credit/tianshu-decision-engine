@@ -1,0 +1,11 @@
+services:
+  kibana:
+    environment:
+      ELASTICSEARCH_SSL_CERTIFICATEAUTHORITIES: /usr/share/kibana/config/elasticsearch-ca.pem
+    volumes:
+      - type: bind
+        source: ${KIBANA_ES_CA_FILE:?Set the absolute path of the Elasticsearch CA PEM file}
+        target: /usr/share/kibana/config/elasticsearch-ca.pem
+        read_only: true
+        bind:
+          create_host_path: false

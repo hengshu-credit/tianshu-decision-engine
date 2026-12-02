@@ -1,5 +1,5 @@
 services:
-  elasticvue:
+  kibana:
     networks: [rule-engine, npm-ingress]
 networks:
   npm-ingress:

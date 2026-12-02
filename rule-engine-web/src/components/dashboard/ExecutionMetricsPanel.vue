@@ -9,8 +9,8 @@
         </p>
       </div>
       <div class="execution-metrics-panel__actions">
-        <a v-if="metrics.logSearch?.elasticvueUrl" :href="metrics.logSearch.elasticvueUrl"
-          target="_blank" rel="noopener noreferrer">打开 Elasticvue</a>
+        <a v-if="metrics.logSearch?.kibanaUrl" :href="metrics.logSearch.kibanaUrl"
+          target="_blank" rel="noopener noreferrer">打开 Kibana Discover</a>
         <span
           data-testid="execution-metrics-snapshot-status"
           class="execution-metrics-panel__updated"

@@ -56,7 +56,7 @@ python3 docker/rule-engine-elasticsearch/setup_es_user.py --port 9200 --prefix t
 python3 docker/rule-engine-elasticsearch/setup_es_user.py --port 9200 --prefix tianshu --role-only
 ```
 
-`install-release.sh` 会打印本包解压目录，共享布局在 `deploy-prod/releases/update-XXXXXXXX/`，平铺布局在 `releases/update-XXXXXXXX/`。若安装根目录已有旧版账号脚本，安装器保留它并打印新版脚本的绝对路径。脚本核对原凭据，仅在角色与旧交付定义相符时升级，再次运行会复用同一角色。遇到自定义授权或角色限制时，ES 管理员应核对并手工补齐服务账号的权限；Elasticvue 人员继续使用各自的只读角色。
+`install-release.sh` 会打印本包解压目录，共享布局在 `deploy-prod/releases/update-XXXXXXXX/`，平铺布局在 `releases/update-XXXXXXXX/`。若安装根目录已有旧版账号脚本，安装器保留它并打印新版脚本的绝对路径。脚本核对原凭据，仅在角色与旧交付定义相符时升级，再次运行会复用同一角色。遇到自定义授权或角色限制时，ES 管理员应核对并手工补齐服务账号的权限。人员访问 Discover 的只读授权见下文。
 
 外部集群由 ES 管理员在现场 HTTPS 管理入口为服务账号或 API Key 配置上述权限及四个索引模式。已有 API Key 还需核对密钥本身的有效授权。包内账号脚本使用本机回环 HTTP 端口。
 
@@ -136,79 +136,64 @@ docker compose --env-file config/.env.server -f docker/docker-compose.elasticsea
 docker compose --env-file config/.env.server -f docker/docker-compose.elasticsearch.yml stop elasticsearch
 ```
 
-## Elasticvue
+## Kibana Discover
 
-### Elasticvue 2 同域账密入口
+Kibana 8.17.3 与包内 Elasticsearch 同版。浏览器通过现有 Nginx Proxy Manager（NPM）的 `/es/` 访问 Kibana，Kibana 再连接 Elasticsearch。启用 `RULE_SEARCH_ENABLED=true` 并配置公开地址后，具有全局及全部项目日志查看权限的天枢账户可以从 **执行日志 → 运行状态 → 打开 Kibana Discover** 进入。Kibana 另行验证个人账户；可以读取某个索引的用户能看到该索引内各项目留存的原始日志正文。
 
-Elasticvue 2 Beta 的固定版本、天枢补丁与构建文件在 `docker/rule-engine-elasticsearch/elasticvue2/`。在安装目录使用本版独立 Compose 启动。它与旧部署共用服务名和端口；请沿用原 `ELASTICVUE_PROJECT`、`ENGINE_NETWORK` 和需要的 NPM 联网覆盖文件。升级时使用本次发布包内的 Compose 和整个 `elasticvue2/` 目录。旧版通过额外挂载提供的 dist 会遮盖镜像内的新版页面，本命令只指定新版 Compose。首次在线构建需要 GitHub、npm 和镜像源可达。
+### 配置 Kibana 服务
 
-```bash
-docker compose --env-file config/.env.server -f docker/docker-compose.elasticvue2.yml up -d --build elasticvue
-```
-
-平铺布局使用 `.env.server`。同机 NPM 有独立网络时，在 env 填入实际的 `NPM_NETWORK`，并追加 `-f docker/docker-compose.elasticvue.npm-network.yml`。NPM 在引擎域名下把 `/es/` 完整转发到 `http://elasticvue:8080`；`ELASTICVUE_PUBLIC_URL` 填写该域名下的完整 `/es/` 页面地址。进入页面只需输入个人 ES 账号密码。前端连接同域 `/es/backend/`，集群认证与授权由 ES 执行。使用镜像交付时，先加载同标签的镜像，再用上述命令中的 `--no-build` 替换 `--build`。
-
-#### 首次开通个人只读账号
-
-页面预填的 `tianshu_reader` 需要部署方在 ES 中创建，用户名可改。以下命令在标准同机部署的安装根目录执行，为一位授权查看**该安装全部项目日志正文**的人员创建账号和专属只读角色。两个参数依次是实际日志前缀和新用户名。每位使用者应有独立账号；已有身份系统时，也可通过 ES 角色映射分配相同权限。管理员密码和新密码都通过终端隐藏输入。
-
-~~~bash
-python3 - tianshu tianshu_reader <<'PY'
-import getpass, re, sys
-sys.path.insert(0, 'docker/rule-engine-elasticsearch')
-from log_replica_policy import KINDS, client
-
-prefix, user = sys.argv[1:]
-if not re.fullmatch(r'[a-z0-9][a-z0-9-]{0,62}', prefix) or not re.fullmatch(r'[A-Za-z0-9_-]{1,64}', user):
-    raise SystemExit('请核对索引前缀和用户名')
-url = 'http://127.0.0.1:9200'
-api = client(url, 'elastic', getpass.getpass('elastic 当前密码：'))
-role = user + '_log_view'
-user_path, role_path = '/_security/user/' + user, '/_security/role/' + role
-if api('GET', user_path, optional=True):
-    raise SystemExit('用户已存在，请核对并沿用其授权')
-names = [f'{prefix}-{kind}-v1-*' for kind in KINDS]
-grant = {'cluster': ['monitor'], 'indices': [{'names': names, 'privileges': ['read', 'view_index_metadata', 'monitor']}]}
-if api('GET', role_path, optional=True):
-    raise SystemExit('同名角色已存在，请由 ES 管理员复核其授权或为新人选用独立账号名')
-pw = getpass.getpass('新只读账号密码：')
-if len(pw) < 12 or pw != getpass.getpass('确认新密码：'):
-    raise SystemExit('新密码需至少 12 个字符且两次一致')
-api('PUT', role_path, grant)
-api('PUT', user_path, {'password': pw, 'roles': [role]})
-if client(url, user, pw)('GET', '/_security/_authenticate')['username'] != user:
-    raise SystemExit('账号身份复核失败')
-print('可使用此账号登录 Elasticvue：', user)
-PY
-~~~
-
-外部集群请使用现场 HTTPS 管理地址和受信 CA。包内 Elasticvue 容器独立读取 `elasticvue2/nginx.conf`，默认连接 `elasticsearch:9200`。外部 HTTPS 集群需同时将该文件的 `$cluster` 改为实际 DNS 名和端口，将 `proxy_pass` 改为 HTTPS，在 `/es/backend/` 内设置 `proxy_ssl_server_name on`、`proxy_ssl_name` 为证书域名、`proxy_ssl_verify on`、`proxy_ssl_trusted_certificate` 为容器内 CA 文件。把定制配置只读挂载到 `/etc/nginx/conf.d/elasticvue.conf` 并挂载对应 CA 后重建 Elasticvue。
-
-**快照页**需要集群级快照监控权限。普通日志读者可继续使用原有索引权限。经授权的快照查看人员可附加独立角色，权限包括 `monitor_snapshot` 和用于读取生命周期策略的 `read_slm`。这些权限允许查看整个集群的快照元数据，管理员应按人员分配。以下命令在 ES 所在主机创建专用角色（已存在同名自定义角色时，先审阅其权限）。随后在 ES 用户或角色映射上为获批人员追加该角色，保留其原有角色。
-
-```bash
-curl --fail -u elastic -X PUT 'http://127.0.0.1:9200/_security/role/tianshu_snapshot_viewer' \
-  -H 'Content-Type: application/json' --data-binary @docker/rule-engine-elasticsearch/elasticvue2/snapshot-viewer.json
-```
-
-**SQL 和 ES|QL 搜索**支持在编辑器旁选择具体索引、别名或索引模式，也可以直接输入完整语句。未选择具体来源时等待输入。选定索引后会生成查询；自写语句在更换索引时保留。
-
-### Elasticvue 1 独立入口
-
-可选服务使用 [Elasticvue 官方镜像](https://github.com/cars10/elasticvue)。在本机打开 `http://127.0.0.1:8090`，或通过已有的 HTTPS 反向代理为 Elasticvue 分配独立域名。代理转发到 Elasticvue 的 8080 容器端口（同网络）或宿主机回环的 8090 端口（同主机）。端口可通过 `ELASTICVUE_HOST_PORT` 调整。
-
-1. 在 `config/.env.server` 设置 `ELASTICVUE_PUBLIC_URL` 为操作者浏览器能打开的页面地址，如 `https://elasticvue.example.com`。使用同机浏览器或 SSH 本地转发时可填 `http://127.0.0.1:8090`。留空即隐藏入口。使用自有 Elasticvue 实例时直接填写该页面地址。
-2. 使用包内服务时，确认它与天枢 ES 共用 `ENGINE_NETWORK`，然后在安装目录启动。
+1. 在 ES 所在主机的私有运维终端签发 Kibana 专用服务令牌。以下命令提示输入 ES 管理员密码；将返回的 `token.value` 保存在该部署的密钥库。自定义端口时换成实际 ES 端口，外部集群使用其 HTTPS 管理地址和受信 CA。轮换时为新令牌使用新的名称，切换并验证 Kibana 后撤销旧令牌。[Elastic 服务令牌 API](https://www.elastic.co/guide/en/elasticsearch/reference/8.17/security-api-create-service-token.html)
 
    ```bash
-   docker compose --env-file config/.env.server -f docker/docker-compose.elasticvue.yml up -d elasticvue
+   curl --fail --user elastic --request POST 'http://127.0.0.1:9200/_security/service/elastic/kibana/credential/token/tianshu-kibana'
    ```
 
-3. 将配置应用到所有 server 副本。旧安装保留现场 Compose，需先在当前 server 的 `environment` 中补上 `ELASTICVUE_PUBLIC_URL: "${ELASTICVUE_PUBLIC_URL:-}"`，再按原部署流程重建 server。启用 `RULE_SEARCH_ENABLED=true` 且拥有全局及所有项目日志查看权限的账户，可在 **执行日志 → 运行状态 → 打开 Elasticvue** 新开页面。
-4. 首次在 Elasticvue 选择添加集群。对于包内单节点，在集群地址填写同一页面源下的 `/es/` 完整地址，如 `https://elasticvue.example.com/es/`，输入个人 ES 用户名和密码后连接。此路径转发到同网络的 `elasticsearch:9200`。使用外部集群时，填写为 Elasticvue 配置的可达集群地址，并按官方说明为跨域访问设置精确的允许来源。
-5. 打开 Search，选择执行日志月索引（默认 `tianshu-execution-log-v1-*`），用 `trace_id:"实际追踪号"` 查询。调用日志选择 `tianshu-runtime-call-v1-*`。展开结果的 `_source.body` 即可查看新投递的明文 JSON。索引读取权限覆盖正文中的留存报文。升级前已投递的密文仍可在天枢日志详情中按权限查看。
+2. 在生效的服务端 env 设置以下参数。将域名替换为本站 HTTPS 域名，`KIBANA_PUBLIC_URL` 包含 `/es` 且末尾无斜杠。服务令牌只供 Kibana 容器连接 ES。控制台链接仅需公开地址；保留天枢 server 原有的 `RULE_SEARCH_*` 日志投递凭据。
 
-Elasticvue 直接使用个人 ES 授权。为查询人员分配限定索引前缀的 `read`、`view_index_metadata` 和所需的集群 `monitor` 权限，索引管理操作按人另行授权；共享索引内的项目隔离需要在 ES 侧实施。天枢服务账号、主密钥和用户的控制台会话均无需填入部署链接。
+   ```dotenv
+   KIBANA_PUBLIC_URL=https://rule.example.com/es
+   KIBANA_SERVICE_ACCOUNT_TOKEN=<本机专用的 token.value>
+   KIBANA_PROJECT=tianshu-kibana
+   KIBANA_HOST_PORT=8090
+   ```
+
+   Kibana 默认连接 `RULE_SEARCH_URL`。若天枢 JAR 用宿主机回环地址连接 ES，在同一 env 中另设 `KIBANA_ELASTICSEARCH_URL=http://elasticsearch:9200`，让 Kibana 经容器网络访问 ES。外部 HTTPS 集群填写从 Kibana 容器可达、与证书域名相符的地址。私有 CA 将 `KIBANA_ES_CA_FILE` 设为宿主机 PEM 文件的绝对路径，在下列 Compose 命令中追加 `-f docker/docker-compose.kibana.ca.yml`，位置在子命令之前。
+
+3. 在安装目录启动 Kibana。镜像为 `docker.elastic.co/kibana/kibana:8.17.3`。离线环境先在联网主机拉取与部署平台匹配的该标签，将镜像通过 `docker image save` 导出，在目标主机通过 `docker image load` 导入。同机 NPM 使用独立网络时，在 env 填入现有网络名 `NPM_NETWORK`，在各条命令中追加 `-f docker/docker-compose.kibana.npm-network.yml`。
+
+   ```bash
+   docker compose --env-file config/.env.server -f docker/docker-compose.kibana.yml config --quiet
+   docker compose --env-file config/.env.server -f docker/docker-compose.kibana.yml up -d kibana
+   docker compose --env-file config/.env.server -f docker/docker-compose.kibana.yml logs --tail=40 kibana
+   ```
+
+4. 在现有 NPM Proxy Host 配置 Custom Location `/es/`。协议选 `http`，同网络上游为 `kibana:5601`，转发完整路径（含 `/es/`）。远端 NPM 使用受信内网地址及实际发布端口。访问 `https://rule.example.com/es/app/discover` 应进入 Kibana 登录或已有会话的 Discover 页面。
+
+### 初始化数据视图并为个人授权
+
+Kibana 就绪后，在安装目录运行一次。端口使用 Kibana 宿主机端口，前缀与 `RULE_SEARCH_INDEX_PREFIX` 一致，按提示输入管理员凭据。
+
+```bash
+python3 docker/rule-engine-elasticsearch/setup_kibana.py --url http://127.0.0.1:8090/es --prefix tianshu
+```
+
+工具在默认空间创建 **执行与调用日志（tianshu）** 数据视图，包含 `tianshu-execution-log-v1-*` 和 `tianshu-runtime-call-v1-*`，按 `created_at` 筛选时间。它还创建 `tianshu_log_reader` 角色，只授予以上两类索引的 `read`、`view_index_metadata` 及默认空间的 Discover 只读权限。自定义前缀时，视图、索引模式和角色名均随前缀变化。
+
+由管理员在 **Stack Management → Security → Users** 创建个人用户或编辑已有用户，为获准读取该前缀全部项目日志的人员分配这个角色。使用外部身份提供商时，给对应人员做角色映射。受项目限制的人员继续使用天枢控制台的项目范围鉴权。数据视图与 KQL 过滤用于查询，索引授权由 Elasticsearch 执行。[Kibana 权限](https://www.elastic.co/guide/en/kibana/8.17/kibana-privileges.html)
+
+使用已授权的个人账户登录 Discover，选择上述数据视图。已有默认视图的空间可从左上角切换。把时间范围调至包含目标日志，输入 KQL `trace_id:"实际追踪号"`。展开行查看索引、项目及 `body` 内容，用 `_index` 区分执行和模块调用。升级前投递的加密正文仍可在天枢日志详情中按权限读取。[Discover 查询操作](https://www.elastic.co/guide/en/kibana/8.17/discover-get-started.html)
+
+### 从 Elasticvue 切换
+
+- 先记录原入口、端口、网络及 NPM 的 Custom Location，准备本版 Kibana Compose、所需覆盖文件和初始化工具。现有独立服务的升级以安装器打印的本版解压路径为准。将缺少的文件按原相对路径补到安装根目录。已启用 ES 的环境继续使用原集群、数据目录和索引前缀。
+- 在维护窗口，用原项目、原 env 和原 Compose 文件仅停止旧网页容器，释放原宿主端口。例如原来使用 Elasticvue 2 的标准共享布局运行以下命令。若运行的是第一版，使用现场实际的 `docker-compose.elasticvue.yml`。保留用于回切的旧定义。
+
+  ```bash
+  docker compose --env-file config/.env.server -f docker/docker-compose.elasticvue2.yml stop elasticvue
+  ```
+
+- 依照上文配置新的 `KIBANA_*` 参数，可将 `KIBANA_HOST_PORT` 设为原 `ELASTICVUE_HOST_PORT` 的值。更新已有 server Compose，在 `services.server.environment` 合入 `KIBANA_PUBLIC_URL: "${KIBANA_PUBLIC_URL:-}"`，将原 `ELASTICVUE_PUBLIC_URL` 映射移除。用本版 JAR 和 Web 更新应用，按原拓扑及副本数加载新配置。NPM 的 `/es/` 上游切换至 `kibana:5601`，同时移除旧网页专用的 ES 直通转发（如 `/es/backend/`）。
+- 原个人 ES 账号沿用原密码。管理员逐人核对旧角色，分配上文的 Discover 角色，并收回已不需要的旧日志、集群监控或快照权限。ES 用户的有效权限是所有角色权限的并集。使用个人账户从天枢入口按已知追踪号找到结果后完成切换。
 
 ## 旧命名卷迁移
 

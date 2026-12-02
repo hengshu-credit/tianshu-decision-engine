@@ -1,6 +1,6 @@
 # 天枢 SFTP 公网接入
 
-外部上传方使用 SSH/SFTP 客户端连接“域名 + TCP 端口”。例如 `sftp.hengshucredit.com:2222`。域名仅为示例，需解析到实际的公网入口。天枢 Web 和 Elasticvue 可以继续使用原来的 HTTPS 域名和路径。
+外部上传方使用 SSH/SFTP 客户端连接“域名 + TCP 端口”。例如 `sftp.hengshucredit.com:2222`。域名仅为示例，需解析到实际的公网入口。天枢 Web 和 Kibana Discover 可以继续使用原来的 HTTPS 域名和路径。
 
 ## 方式一 · 直接发布 SFTP 端口
 

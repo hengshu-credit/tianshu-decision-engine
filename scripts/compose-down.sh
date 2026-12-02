@@ -14,6 +14,8 @@ APP = {'server', 'web', 'sdk', 'runtime-sdk'}
 BASE_FILES = {'docker-compose.yml', 'docker-compose.full.yml', 'docker-compose.server.yml',
               'docker-compose.client.yml', 'docker-compose.mysql.yml', 'docker-compose.redis.yml',
               'docker-compose.kafka.yml', 'docker-compose.clamd.yml', 'docker-compose.elasticsearch.yml',
+              'docker-compose.kibana.yml',
+              # 旧安装仍可按原 Compose 标签和配置关闭原服务。
               'docker-compose.elasticvue.yml', 'docker-compose.elasticvue2.yml'}
 
 

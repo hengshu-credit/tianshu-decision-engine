@@ -1,6 +1,6 @@
 # 天枢决策引擎从零部署与版本更新
 
-适用版本 **286edeb2**，已交付的引擎包为 `tianshu-deployment-20261129T015531344Z.zip`，目标平台为 Linux amd64。命令在服务器 Bash 中执行，服务端配置文件名为 **.env.server**。以后每次发版，将命令中的引擎 ZIP 换成当次 `output/` 的实际文件名，同时使用该次生成的校验文件与安装脚本。
+本文以 Linux amd64 为例，命令在服务器 Bash 中执行。请使用同一次发布的引擎 ZIP、校验文件和安装脚本。文中的 `本次引擎发布包.zip` 替换为实际文件名。Kibana Discover 入口需要含 `docker/docker-compose.kibana.yml` 及相应 server、Web 的版本。
 
 **新装**先准备发布件和环境配置，启动六项基础服务，再从下表选一种方式启动天枢。**已有环境升级**可以直接跳到更新步骤。[首次登录和演示项目](#4-首次登录和业务接入) · [已有服务器更新](#5-已有服务器更新) · [上线验收](#6-上线验收)
 
@@ -14,7 +14,7 @@
 
 示例环境为 Ubuntu 24.04 LTS x86_64。安装主机准备 Python 3、curl、openssl 和 sha256sum。运行 Compose 的主机另装 Docker Engine 与现代 Compose 插件。方式 A 的 Java 主机可直接使用 `apt-get update` 和 `apt-get install -y openjdk-17-jre-headless` 安装 Java 17。域名 HTTPS 由现有 Nginx Proxy Manager（NPM）提供。[Ubuntu 安装 Docker](https://docs.docker.com/engine/install/ubuntu/) · [Ubuntu Java 17 运行时](https://packages.ubuntu.com/noble/openjdk-17-jre-headless)
 
-资料包含引擎、三个演示项目和 Elasticvue 镜像。首次拉取基础服务镜像、构建模拟供应商和初始化 ClamAV 病毒库需要可达的软件源。隔离网络请提前准备对应镜像、构建依赖和病毒库。安装后在 Compose 主机检查版本及 `--wait` 支持。
+可选的 Discover 使用官方 Kibana 8.17.3 镜像，与包内 ES 版本配套。首次拉取基础服务镜像、构建模拟供应商和初始化 ClamAV 病毒库需要可达的软件源。隔离网络请提前准备对应镜像、构建依赖和病毒库。安装后在 Compose 主机检查版本及 `--wait` 支持。
 
 ~~~bash
 uname -m
@@ -24,54 +24,37 @@ docker compose up --help | grep -E -- '--wait|--wait-timeout'
 python3 --version
 ~~~
 
-### 第一步　把两个文件传到服务器
+### 第一步　将本次发布件传到服务器
 
-新服务器上先建一个收文件的目录。**已经在运行天枢的服务器直接按[第 5 节更新](#5-已有服务器更新)。**
+新服务器上先建一个收文件的目录。已经在运行天枢的服务器请按[第 5 节更新](#5-已有服务器更新)。
 
 ~~~bash
 mkdir -p /root/tianshu-upload
 ~~~
 
-在自己的电脑上用 WinSCP 或现有上传工具，把下面两个文件原样上传到服务器的 `/root/tianshu-upload/`。
+将当次的 `tianshu-deployment-*.zip`、同名 `.zip.sha256` 及 `prepare-install.sh` 从发布目录上传到 `/root/tianshu-upload/`。在此目录只保留一个待安装的引擎 ZIP。需要演示项目时，将对应的 `hengshu-demo-runtime.zip`、`hengshu-credit-routing-cache.project-set.zip` 及其校验文件放在同一目录。
 
-- `天枢部署资料-286edeb2-v2.zip`，里面有引擎、三个演示项目和 Elasticvue 镜像。
-- `天枢部署资料-286edeb2-v2.zip.sha256`，用来检查 ZIP 有没有传完整。
+### 第二步　检查引擎 ZIP
 
-### 第二步　在服务器上校验并解压
-
-登录服务器，复制下面两行。看到资料包文件名后面显示 `OK`（或“成功”），命令会继续把文件解压到 `/root/tianshu-upload/286edeb2/`。如果校验失败，重新上传这两个配套文件，再执行同一组命令。
+在服务器上执行以下命令，确认输出显示引擎 ZIP 校验成功。第 3 步的准备脚本会再次校验并解压发布件。
 
 ~~~bash
 cd /root/tianshu-upload
-sha256sum -c 天枢部署资料-286edeb2-v2.zip.sha256 && python3 -m zipfile -e 天枢部署资料-286edeb2-v2.zip 286edeb2
+sha256sum -c tianshu-deployment-*.zip.sha256
 ~~~
-
-<details>
-<summary>已经下载了上一版资料包，可以继续用</summary>
-
-如果旧包已经解压，找到存放 `tianshu-deployment-20261129T015531344Z.zip` 的目录，把小脚本放进去。在这个目录运行 `bash prepare-install.sh /root/tianshu-decision-engine` 即可（JAR 直跑填 `/opt/tianshu`）。第 4 节命令中的 `/root/tianshu-upload/286edeb2` 换成你的解压目录。[首次安装准备脚本](../scripts/prepare-install.sh)
-
-如果手上还是上一版 ZIP 和它的校验文件，把两者传到第一步的上传目录，执行以下命令，再把小脚本放入解压出来的 `286edeb2/` 目录。
-
-~~~bash
-cd /root/tianshu-upload
-sha256sum -c 天枢部署资料-286edeb2.zip.sha256 && python3 -m zipfile -e 天枢部署资料-286edeb2.zip 286edeb2
-~~~
-
-</details>
 
 ### 第三步　按部署方式选一条命令
 
 **用 Docker 运行天枢（分开部署或 full）**，复制这一行。
 
 ~~~bash
-bash /root/tianshu-upload/286edeb2/prepare-install.sh /root/tianshu-decision-engine
+bash /root/tianshu-upload/prepare-install.sh /root/tianshu-decision-engine
 ~~~
 
 **直接用 Java 运行 JAR**，复制这一行。
 
 ~~~bash
-bash /root/tianshu-upload/286edeb2/prepare-install.sh /opt/tianshu
+bash /root/tianshu-upload/prepare-install.sh /opt/tianshu
 ~~~
 
 看到 **“首次安装文件已准备好”** 就完成了这一步。脚本已校验引擎包，放好 Docker 文件、SFTP 用的 JAR，以及 `.env.server` 和 `.env.client`。如果提示目录已有文件，先确认是否为现有天枢安装，已有安装按第 5 节操作。
@@ -94,7 +77,7 @@ MySQL root、MySQL 应用账号、Redis、Kafka、SFTP、ES 管理员、ES 日�
 
 同机部署时，按 server 的运行位置选择连接地址。下表使用发布包默认端口。
 
-宿主机使用 Web 28085、API 28086、SFTP 28090、ES 28091、Elasticvue 28092、ClamD 28093 时，按[自定义端口示例](../docker/publish-ports/README.md)填写环境变量并启动服务。
+宿主机使用 Web 28085、API 28086、SFTP 28090、ES 28091、Kibana 28092、ClamD 28093 时，按[自定义端口示例](../docker/publish-ports/README.md)填写环境变量并启动服务。
 
 | 连接 | A · 宿主机 JAR | B / C · 容器内 server |
 | --- | --- | --- |
@@ -222,23 +205,22 @@ docker compose --env-file .env.client --env-file .env.server -f docker/docker-co
 
 **首次注册**。先用 SSH 本地转发连接 Web，在运维电脑执行 `ssh -N -L 9090:127.0.0.1:9090 运维用户@服务器`，浏览器打开 `http://127.0.0.1:9090/#/register` 创建首个超管。随后在 NPM 的 Proxy Host 把业务域名转发至 Web，启用该域名的 HTTPS。示例为 `https://rule.hengshucredit.com/`。已有环境沿用已注册的账号。
 
-**Elasticvue 2 同域登录**。在生效的服务端 env 设置 `ELASTICVUE_PUBLIC_URL=https://rule.hengshucredit.com/es/`，将域名换成本站域名，重新创建 server 副本或重启 JAR 使修改生效。先在 ES 创建个人只读账号。`setup_es_user.py` 创建的是写入日志的服务账号。只读账号的创建命令和快照查看权限见 [ES 账号配置](../docker/rule-engine-elasticsearch/README.md#首次开通个人只读账号)。
-
-如使用配套离线镜像，在天枢安装目录执行以下命令。下例使用第 1 节已经解压的文件，NPM 与 Elasticvue 共用引擎网络。
+**启用 Kibana Discover**。先在 ES 签发 `elastic/kibana` 专用服务令牌，填入生效 env 的 `KIBANA_SERVICE_ACCOUNT_TOKEN`，并设置 `KIBANA_PUBLIC_URL=https://rule.example.com/es`（替换为本站域名，结尾无斜杠）。在原 NPM Proxy Host 将 `/es/` 完整转发给 `kibana:5601`。若使用独立 NPM 网络、JAR 回环地址或私有 ES CA，按详细指南选用相应配置。[Kibana 部署及凭据配置](../docker/rule-engine-elasticsearch/README.md#kibana-discover)
 
 ~~~bash
-(cd /root/tianshu-upload/286edeb2 && sha256sum -c tianshu-elasticvue2-bb568f75-linux-amd64.zip.sha256) &&
-python3 -m zipfile -e /root/tianshu-upload/286edeb2/tianshu-elasticvue2-bb568f75-linux-amd64.zip elasticvue-image &&
-docker image load -i elasticvue-image/tianshu-elasticvue2-linux-amd64.tar &&
-docker compose --env-file .env.server -f docker/docker-compose.elasticvue2.yml up -d --no-build elasticvue
+docker compose --env-file .env.server -f docker/docker-compose.kibana.yml up -d kibana
 ~~~
 
-若 NPM 有独立网络，在 env 中填写 `NPM_NETWORK` 并在同一条启动命令追加第二个 `-f docker/docker-compose.elasticvue.npm-network.yml`（放在 `up` 前）。在线构建可将 `--no-build` 换成 `--build`。在原 Proxy Host 增加 Custom Location，路径填 `/es/`，协议 `http`，主机 `elasticvue`，端口 `8080`，转发时保留路径。打开同域 `/es/`，输入个人 ES 账号密码即可。页面自动连接 `/es/backend/`。包内代理上游是 `elasticsearch:9200`。接外部集群时同步调整 Elasticvue 的上游和 CA。具备全局及全部项目日志查看权限的操作者还可从 **执行日志 → 运行状态 → 打开 Elasticvue** 进入。
+等 Kibana 就绪后，运行以下命令初始化默认空间的数据视图和日志读者角色。示例使用宿主机端口 8090 和索引前缀 `tianshu`，请按现场值调整。管理员在 **Stack Management → Security → Users** 给每位获准查看该前缀全部项目执行与调用日志的人员分配 `tianshu_log_reader`。将公开地址配置应用到所有 server 副本或重启 JAR，再用有全局和全部项目日志权限的账户进入 **执行日志 → 运行状态 → 打开 Kibana Discover**，以个人 ES 账户登录。
+
+~~~bash
+python3 docker/rule-engine-elasticsearch/setup_kibana.py --url http://127.0.0.1:8090/es --prefix tianshu
+~~~
 
 **三个演示项目**。先在天枢安装目录复制演示 ZIP 和对应的校验文件，再解压模拟供应商。
 
 ~~~bash
-cp /root/tianshu-upload/286edeb2/hengshu-*.zip* . &&
+cp /root/tianshu-upload/hengshu-*.zip* . &&
 sha256sum -c hengshu-demo-runtime.zip.sha256 hengshu-credit-routing-cache.project-set.zip.sha256 &&
   python3 -m zipfile -e hengshu-demo-runtime.zip .
 ~~~
@@ -302,13 +284,13 @@ node scripts/package-deployment.mjs
 
 **方式 B/C 日常更新**。在电脑上打开资料包，把里面这两个文件上传到服务器**原来运行天枢的安装目录**，也就是已有 `install-release.sh` 的目录。自己打包时，这两个文件来自 `output/`。
 
-- `tianshu-deployment-20261129T015531344Z.zip`
-- `tianshu-deployment-20261129T015531344Z.zip.sha256`
+- `本次引擎发布包.zip`
+- `本次引擎发布包.zip.sha256`
 
 登录服务器，进入原安装目录（通常是 `cd /root/tianshu-decision-engine`），执行下面一行。脚本缺失或需要更新时，将同一批发布文件中的 `install-release.sh` 一并上传。
 
 ~~~bash
-bash install-release.sh tianshu-deployment-20261129T015531344Z.zip
+bash install-release.sh 本次引擎发布包.zip
 ~~~
 
 原来用根目录 `.env.server` 的部署继续读取这份配置。带 `.deployment-layout.json` 的共享部署读取 `config/.env.server`，full 同时使用同目录的 `.env.client`。安装器会识别布局。已有 `deploy-prod/` 旧目录但缺少布局记录时，先按包内 `README-DEPLOY.md` 核对原运行目录及挂载。
@@ -317,11 +299,13 @@ bash install-release.sh tianshu-deployment-20261129T015531344Z.zip
 
 已启用 ES 的旧部署，在本次发布包解压目录执行一次 `python3 docker/rule-engine-elasticsearch/setup_es_user.py --port 9200 --prefix tianshu --role-only`，端口及前缀取现场值。该命令只升级标准服务账号授权。各 server 自动核对模板和现有月索引，等 `logSearch.schemaReady=true` 后恢复 ES 投递。外部集群、自定义角色与 API Key 由 ES 管理员补齐权限。需要调整单节点或高可用副本数时再单独运行 `log_replica_policy.py`。[服务账号、索引副本与旧卷迁移](../docker/rule-engine-elasticsearch/README.md)
 
+**旧日志查看入口**。已有独立 Elasticvue 的部署，在维护窗口停止旧网页容器，复用原宿主机端口并切换 NPM 上游。原 ES 用户由管理员追加 Discover 角色。详细步骤含现有 Compose 合并和账号核验。[迁移已有入口](../docker/rule-engine-elasticsearch/README.md#从-elasticvue-切换)
+
 **方式 A** 将引擎 ZIP 和校验文件放入 `/opt/tianshu`，在该目录执行。示例使用第 3 节的 systemd 服务和 `current` 链接。更新前记录 `readlink -f current` 的结果，保留原版本目录。
 
 ~~~bash
 set -e
-ZIP=tianshu-deployment-20261129T015531344Z.zip
+ZIP=本次引擎发布包.zip
 sha256sum -c "$ZIP.sha256"
 if [ ! -d releases ]; then install -d -m 0755 releases; fi
 NEW=$(mktemp -d "$PWD/releases/release-XXXXXXXX")
@@ -347,7 +331,7 @@ if [ -f .deployment-layout.json ]; then ENVFILE=config/.env.server; fi
 SFTP_ID=$(docker compose --env-file "$ENVFILE" -f docker/docker-compose.sftp.yml -f docker/docker-compose.sftp.engine-network.yml ps -q sftp)
 SFTP_JAR=$(docker inspect -f '{{range .Mounts}}{{if eq .Destination "/app/server.jar"}}{{.Source}}{{end}}{{end}}' "$SFTP_ID")
 test "$(realpath -e "$SFTP_JAR")" = "$(realpath -e docker/rule-engine-sftp/server.jar)"
-ZIP=tianshu-deployment-20261129T015531344Z.zip
+ZIP=本次引擎发布包.zip
 sha256sum -c "$ZIP.sha256"
 NEXT=$(mktemp "$(dirname "$SFTP_JAR")/.server-XXXXXXXX")
 python3 - "$ZIP" "$NEXT" <<'PY'
@@ -373,8 +357,8 @@ curl -fsS -o /dev/null -w 'Web HTTP %{http_code}\n' http://127.0.0.1:9090/
 
 1. **进程和页面**。readiness 返回 `UP`，Web 返回 200。B/C 使用第 3 节本拓扑的 `ps` 逐个核对 server 副本健康，再从实际 HTTPS 域名登录控制台。
 2. **决策与账单**。用已授权凭据从规则或实验的正式接口执行一笔已知输入，记录响应中的追踪号。使用演示时分别验证授信准入、人脸活体识别、证照一致性对比。从授信的随机额度实验发起新进件，按命中分支核对结果。有断点的进件以原凭据和原追踪号继续，核对实验分支、衍生值、缓存命中及计费明细。
-3. **MySQL 与 ES 对账**。在天枢库按同一追踪号查询下面的行，等后台完成投递后 `es_due_at` 应为 NULL。在 Elasticvue 的搜索页选择实际前缀的执行日志月索引，搜索 `trace_id:"实际追踪号"`。比对规则、成功状态、`_version` 与 MySQL 的 `es_revision`，需要查外数/模型调用时切到运行调用索引。[日志存储与投递](elasticsearch-log-storage.md)
-4. **上传与鉴权**。从合作方网络实际登录 SFTP，在本账户目录上传、下载样本并比对摘要。用只授予指定项目的凭据分别调用已授权和未授权的已发布资源，确认范围按预期生效。在 Elasticvue 用个人 ES 账号登录。获准查看快照的账号再验证快照页。
+3. **MySQL 与 ES 对账**。在天枢库按同一追踪号查询下面的行，等后台完成投递后 `es_due_at` 应为 NULL。在 Discover 选择“执行与调用日志（实际前缀）”，将时间范围设为本次执行时段，输入 KQL `trace_id:"实际追踪号"`。按 `_index` 区分执行与调用日志，在执行行比对追踪号、规则、成功状态，以及 `stamp` 最后一个 `#` 后的修订与 MySQL 的 `es_revision`。[日志存储与投递](elasticsearch-log-storage.md)
+4. **上传与鉴权**。从合作方网络实际登录 SFTP，在本账户目录上传、下载样本并比对摘要。用只授予指定项目的凭据分别调用已授权和未授权的已发布资源，确认范围按预期生效。用获准的个人 ES 账号登录 Discover，确认可以查询本前缀的执行与调用日志。
 
 ~~~sql
 SELECT id, trace_id, rule_code, success, es_revision, es_due_at

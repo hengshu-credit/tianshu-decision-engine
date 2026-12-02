@@ -21,7 +21,7 @@ test('端口指南、服务及端口覆盖文件使用的参数均可在服务�
   const dir = path.join(root, 'docker', 'publish-ports')
   const guide = readFileSync(path.join(dir, 'README.md'), 'utf8').match(/~~~dotenv\r?\n([\s\S]*?)~~~/)[1]
   const files = [
-    ...['sftp', 'elasticsearch', 'elasticvue2', 'elasticvue.npm-network', 'clamd'].map(mode => path.join(root, 'docker', `docker-compose.${mode}.yml`)),
+    ...['sftp', 'elasticsearch', 'kibana', 'kibana.npm-network', 'kibana.ca', 'clamd'].map(mode => path.join(root, 'docker', `docker-compose.${mode}.yml`)),
     ...readdirSync(dir).filter(file => file.endsWith('.yml')).map(file => path.join(dir, file))
   ]
   const referenced = new Set([...guide.matchAll(/^([A-Z][A-Z0-9_]+)=/gm)].map(match => match[1]))
@@ -35,7 +35,8 @@ test('自定义的六个宿主机端口与容器内业务连接独立', () => {
   const guide = readFileSync(path.join(root, 'docker/publish-ports/README.md'), 'utf8')
   const block = guide.match(/~~~dotenv\r?\n([\s\S]*?)~~~/)[1]
   const settings = Object.fromEntries(block.trim().split(/\r?\n/).filter(Boolean).map(line => line.split('=')))
-  const env = { ...process.env, ...settings, ENGINE_SFTP_PASSWORD: 'render-only', ELASTICSEARCH_BOOTSTRAP_PASSWORD: 'render-only' }
+  const env = { ...process.env, ...settings, ENGINE_SFTP_PASSWORD: 'render-only',
+    ELASTICSEARCH_BOOTSTRAP_PASSWORD: 'render-only', KIBANA_SERVICE_ACCOUNT_TOKEN: 'render-only-token' }
   function render(mode, overlay) {
     const files = ['-f', 'docker/docker-compose.' + mode + '.yml']
     if (overlay) files.push('-f', 'docker/publish-ports/' + mode + '.yml')
@@ -58,10 +59,49 @@ test('自定义的六个宿主机端口与容器内业务连接独立', () => {
   const { sftp } = render('sftp', true)
   assert.deepEqual(ports(sftp), [['0.0.0.0', 28090, 2222]])
   assert.equal(sftp.environment.ENGINE_SFTP_PORT, '2222')
-  for (const [service, mode, outside, inside] of [['elasticsearch', 'elasticsearch', 28091, 9200], ['elasticvue', 'elasticvue2', 28092, 8080]]) {
+  for (const [service, mode, outside, inside] of [['elasticsearch', 'elasticsearch', 28091, 9200], ['kibana', 'kibana', 28092, 5601]]) {
     assert.deepEqual(ports(render(mode, true)[service]), [['127.0.0.1', outside, inside], [ip, outside, inside]].sort())
   }
   assert.deepEqual(ports(render('clamd', true)['upload-clamd']), [[ip, 28093, 3310]])
+})
+
+test('Kibana 使用独立服务身份、同域子路径和可选的外部 ES 证书', () => {
+  const env = { ...process.env, KIBANA_SERVICE_ACCOUNT_TOKEN: 'render-kibana-token',
+    KIBANA_PUBLIC_URL: 'https://console.example.test/es', RULE_SEARCH_URL: 'https://es.example.test:9243',
+    RULE_SEARCH_USERNAME: 'render-engine-user', RULE_SEARCH_PASSWORD: 'render-engine-password',
+    RULE_SEARCH_API_KEY: 'render-engine-key', ELASTICSEARCH_BOOTSTRAP_PASSWORD: 'render-bootstrap',
+    KIBANA_ES_CA_FILE: path.join(root, 'test-ca.pem'), NPM_NETWORK: 'test-ingress' }
+  delete env.KIBANA_ELASTICSEARCH_URL
+  function render(files) {
+    const args = ['compose', '--env-file', '.env.client.example', '--env-file', '.env.server.example',
+      ...files.flatMap(file => ['-f', 'docker/' + file]), 'config', '--format', 'json']
+    return JSON.parse(execFileSync('docker', args, { cwd: root, env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }))
+  }
+  const base = 'docker-compose.kibana.yml'
+  const { kibana } = render([base]).services
+  assert.equal(kibana.image, 'docker.elastic.co/kibana/kibana:8.17.3')
+  assert.deepEqual(JSON.parse(kibana.environment.ELASTICSEARCH_HOSTS), [env.RULE_SEARCH_URL])
+  assert.equal(kibana.environment.ELASTICSEARCH_SERVICEACCOUNTTOKEN, env.KIBANA_SERVICE_ACCOUNT_TOKEN)
+  assert.equal(kibana.environment.SERVER_BASEPATH, '/es')
+  assert.equal(kibana.environment.SERVER_REWRITEBASEPATH, 'true')
+  assert.equal(kibana.environment.SERVER_PUBLICBASEURL, env.KIBANA_PUBLIC_URL)
+  assert.doesNotMatch(JSON.stringify(kibana), /render-engine-|render-bootstrap/)
+  for (const file of ['docker-compose.server.yml', 'docker-compose.yml', 'docker-compose.full.yml']) {
+    const config = render([file])
+    assert.equal(config.services.server.environment.KIBANA_PUBLIC_URL, env.KIBANA_PUBLIC_URL)
+    assert.doesNotMatch(JSON.stringify(config), /render-kibana-token/)
+  }
+  env.KIBANA_ELASTICSEARCH_URL = 'https://es-container.example.test:9200'
+  const withOverrides = render([base, 'docker-compose.kibana.ca.yml', 'docker-compose.kibana.npm-network.yml'])
+  const secured = withOverrides.services.kibana
+  assert.deepEqual(JSON.parse(secured.environment.ELASTICSEARCH_HOSTS), [env.KIBANA_ELASTICSEARCH_URL])
+  assert.equal(secured.volumes[0].target, secured.environment.ELASTICSEARCH_SSL_CERTIFICATEAUTHORITIES)
+  assert.equal(path.resolve(secured.volumes[0].source), env.KIBANA_ES_CA_FILE)
+  assert.equal(secured.volumes[0].read_only, true)
+  assert.ok(Object.hasOwn(secured.networks, 'npm-ingress'))
+  assert.equal(withOverrides.networks['npm-ingress'].name, env.NPM_NETWORK)
+  env.KIBANA_SERVICE_ACCOUNT_TOKEN = ''
+  assert.throws(() => render([base]), /KIBANA_SERVICE_ACCOUNT_TOKEN/)
 })
 
 test('ES 主文件及快照覆盖文件使用安装目录的持久化路径', () => {
