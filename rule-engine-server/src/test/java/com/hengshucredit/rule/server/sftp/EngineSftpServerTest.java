@@ -31,7 +31,7 @@ public class EngineSftpServerTest {
         try (var fixture = new EngineSftpFixture(files.getRoot().toPath())) {
             var accounts = fixture.accounts;
             var server = fixture.server;
-            var scope = new ConsoleProjectAccess.Scope(7L, Set.of(12L), Set.of());
+            var scope = new ConsoleProjectAccess.Scope(7L, Set.of(12L), Set.of("builtin-sftp:download"));
             var storage = new EngineSftpFiles(fixture.nodeB, new ConsoleProjectAccess() {
                 @Override public Scope current() { return scope; }
             }, accounts);
@@ -65,6 +65,7 @@ public class EngineSftpServerTest {
     @Test public void twoAccountsInOneProjectSeeTheirOwnFilesAndReadOnlyCannotChangeThem() throws Exception {
         try (var fixture = new EngineSftpFixture(files.getRoot().toPath()); var client = SshClient.setUpDefaultClient()) {
             fixture.db.update("INSERT INTO console_user(id,username,display_name,password_hash) VALUES(8,'receiver','接收方','unused')");
+            fixture.db.update("INSERT INTO console_user_permission_override(user_id,permission_id,effect) VALUES(8,1,'ALLOW'),(8,2,'ALLOW')");
             var first = KeyPairGenerator.getInstance("EC").generateKeyPair();
             var second = KeyPairGenerator.getInstance("EC").generateKeyPair();
             fixture.accounts.configure(7,PublicKeyEntry.toString(first.getPublic()),false);
@@ -88,6 +89,25 @@ public class EngineSftpServerTest {
                 try (var reader=SftpClientFactory.instance().createSftpClient(session)) {
                     assertThrows(IOException.class,()->{try(var out=reader.write("report.txt")){out.write(9);}});
                     try(var in=reader.read("report.txt")){assertEquals(8,in.read());}
+                }
+            }
+        }
+    }
+
+    @Test public void uploadOnlyProjectLoginCannotDownloadAndHasNoPersonalDirectory() throws Exception {
+        try (var fixture = new EngineSftpFixture(files.getRoot().toPath()); var client = SshClient.setUpDefaultClient()) {
+            fixture.db.update("DELETE FROM console_user_permission_override WHERE user_id=7");
+            fixture.db.update("INSERT INTO console_user_project_permission(user_id,project_id,permission_id,effect) VALUES(7,12,1,'ALLOW')");
+            var key = KeyPairGenerator.getInstance("EC").generateKeyPair();
+            fixture.accounts.configure(7,PublicKeyEntry.toString(key.getPublic()),false);
+            assertNull(fixture.accounts.authenticate("u7",key.getPublic()));
+            assertNull(fixture.accounts.authenticate("u7-p13",key.getPublic()));
+            client.start();
+            try (var session=client.connect("u7-p12","127.0.0.1",fixture.server.port()).verify(5000).getSession()) {
+                session.addPublicKeyIdentity(key); session.auth().verify(5000);
+                try (var channel=SftpClientFactory.instance().createSftpClient(session)) {
+                    try (var out=channel.write("submitted")) { out.write(1); }
+                    assertThrows(IOException.class, () -> { try (var in=channel.read("submitted")) { in.read(); } });
                 }
             }
         }

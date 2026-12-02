@@ -354,6 +354,7 @@ public class RuleVariableService extends ServiceImpl<RuleVariableMapper, RuleVar
 
     @Override
     public boolean save(RuleVariable entity) {
+        entity.setBuiltIn(false);
         if ("ENGINE".equals(entity.getVarSource())) throw new IllegalArgumentException("引擎内部字段不能通过业务配置创建或修改");
         validateAndNormalizeConstant(entity);
         // 确保 scope 有默认值

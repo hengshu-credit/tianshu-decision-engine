@@ -60,7 +60,7 @@
           <institution-auth-action />
           <el-button
             v-if="canViewProjects && canCreateProject"
-            v-permission="'project:edit'"
+            v-permission="'project:create'"
             type="primary"
             size="small"
             :icon="ElIconPlus"
@@ -112,14 +112,14 @@
               >编辑</el-button
             >
             <governance-publish-action resource-type="PROJECT" :resource-id="row.id" />
-            <el-button link data-action="configure" size="small" type="warning" @click="handleAuth(row)"
+            <el-button v-permission="{ code: 'project-auth:view', projectId: row.id, scope: 'PROJECT' }" link data-action="configure" size="small" type="warning" @click="handleAuth(row)"
               >鉴权</el-button
             >
             <el-button link data-action="docs" size="small" type="info" @click="handleExportDoc(row)"
               >API</el-button
             >
             <el-button
-              v-permission="{ code: 'project:edit', projectId: row.id, scope: 'PROJECT' }"
+              v-permission="{ code: 'project:delete', projectId: row.id, scope: 'PROJECT' }"
               link
               data-action="delete"
               size="small"
@@ -194,7 +194,7 @@
           <el-button size="small" :disabled="submitting" @click="closeConfigurationDialog('dialogVisible')"
             >取消</el-button
           >
-          <el-button v-permission="'project:edit'" size="small" type="primary" :loading="submitting" :disabled="submitting" @click="handleSubmit"
+          <el-button v-permission="(form.id ? 'project:edit' : 'project:create')" size="small" type="primary" :loading="submitting" :disabled="submitting" @click="handleSubmit"
             >确定</el-button
           >
         </div>
@@ -304,7 +304,7 @@ export default {
     canViewProjects() { return hasPermission('project:view') },
     canCreateProject() {
       const user = getCurrentUser()
-      return !user || (user.projectAccessMode !== 'SELECTED' && user.defaultPermissions.includes('project:edit'))
+      return !user || (user.projectAccessMode !== 'SELECTED' && user.defaultPermissions.includes('project:create'))
     },
     visibleProjectColumns() {
       return this.projectColumnOrder

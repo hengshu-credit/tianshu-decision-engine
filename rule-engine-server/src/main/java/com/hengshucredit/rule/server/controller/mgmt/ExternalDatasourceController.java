@@ -25,6 +25,7 @@ public class ExternalDatasourceController {
     @Resource private com.hengshucredit.rule.server.governance.VariableSourceReferenceValidator sourceReferenceValidator;
 
     @PostMapping("/api-config/trials")
+    @com.hengshucredit.rule.server.security.RequirePermission("datasource:test")
     @SuppressWarnings("unchecked")
     public ApiResponse<Map<String, Object>> createTrial(@RequestBody Map<String, Object> body) {
         if (!(body.get("params") instanceof Map<?, ?>)) return ApiResponse.fail(com.hengshucredit.rule.model.PlatformCode.PARAMETER_INVALID, "试运行参数必须是 JSON 对象");
@@ -48,12 +49,14 @@ public class ExternalDatasourceController {
     }
 
     @PostMapping("/api-config/trials/{trialId}/resume")
+    @com.hengshucredit.rule.server.security.RequirePermission("datasource:test")
     public ApiResponse<Map<String, Object>> resumeTrial(@PathVariable String trialId) {
         try { return ApiResponse.ok(trialService.resume(operatorResolver.resolve(), trialId)); }
         catch (IllegalArgumentException error) { return ApiResponse.fail(error); }
     }
 
     @PostMapping("/api-config/trials/{trialId}/cancel")
+    @com.hengshucredit.rule.server.security.RequirePermission("datasource:test")
     public ApiResponse<Map<String, Object>> cancelTrial(@PathVariable String trialId) {
         try { return ApiResponse.ok(trialService.cancel(operatorResolver.resolve(), trialId)); }
         catch (IllegalArgumentException error) { return ApiResponse.fail(error); }
@@ -166,6 +169,7 @@ public class ExternalDatasourceController {
     }
 
     @PostMapping("/api-config/{id:\\d+}/response-preview")
+    @com.hengshucredit.rule.server.security.RequirePermission("datasource:test")
     public ApiResponse<Map<String, Object>> previewResponse(@PathVariable Long id, @RequestBody Map<String, Object> body) {
         try {
             RuleExternalApiConfig api = JSON.parseObject(JSON.toJSONString(body.get("config")), RuleExternalApiConfig.class);
@@ -195,6 +199,7 @@ public class ExternalDatasourceController {
     }
 
     @PostMapping("/api-config/{id:\\d+}/invoke")
+    @com.hengshucredit.rule.server.security.RequirePermission("datasource:test")
     public ApiResponse<Map<String, Object>> invokeApiConfig(@PathVariable Long id, @RequestBody(required = false) Map<String, Object> params) {
         try {
             return invocationResult(externalApiInvokeService.invoke(id, params));
@@ -206,6 +211,7 @@ public class ExternalDatasourceController {
     }
 
     @PostMapping("/api-config/{id:\\d+}/invoke-preview")
+    @com.hengshucredit.rule.server.security.RequirePermission("datasource:test")
     @SuppressWarnings("unchecked")
     public ApiResponse<Map<String, Object>> invokeApiConfigPreview(@PathVariable Long id,
                                                          @RequestBody Map<String, Object> body) {
@@ -247,6 +253,7 @@ public class ExternalDatasourceController {
     }
 
     @PostMapping("/api-config/{id:\\d+}/request-preview")
+    @com.hengshucredit.rule.server.security.RequirePermission("datasource:test")
     @SuppressWarnings("unchecked")
     public ApiResponse<Map<String, Object>> previewApiConfigRequest(@PathVariable Long id,
                                                           @RequestBody Map<String, Object> body) {
@@ -268,6 +275,7 @@ public class ExternalDatasourceController {
     }
 
     @PostMapping("/{id:\\d+}/auth-test")
+    @com.hengshucredit.rule.server.security.RequirePermission("datasource:test")
     public ApiResponse<Map<String, Object>> testDatasourceAuth(@PathVariable Long id, @RequestBody(required = false) Map<String, Object> params) {
         try {
             return ApiResponse.ok(externalApiInvokeService.testDatasourceAuth(id, params));

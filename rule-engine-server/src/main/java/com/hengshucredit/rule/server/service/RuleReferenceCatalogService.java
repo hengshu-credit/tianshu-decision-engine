@@ -21,6 +21,7 @@ import java.util.Map;
 @Service
 public class RuleReferenceCatalogService {
     @Resource private com.hengshucredit.rule.server.security.ConsoleAccessGuard accessGuard;
+    @Resource private com.hengshucredit.rule.server.security.ConsoleProjectAccess projects;
     @Resource private RuleDefinitionService definitionService;
     @Resource private RuleRevisionMapper revisionMapper;
     @Resource private RuleReferenceNamespaceGuard namespaceGuard;
@@ -85,13 +86,28 @@ public class RuleReferenceCatalogService {
             catalog.setExecutionIdentity(target.identity()); catalog.setSelectedArtifactImported(target.snapshot().isImported());
             projectSnapshot(catalog, target.snapshot());
             if (accessGuard != null) {
-                if (!accessGuard.can("field:view")) { catalog.getVariables().clear(); catalog.getObjectTree().clear(); }
-                if (!accessGuard.can("model:view")) catalog.getModels().clear();
-                if (!accessGuard.can("function:view")) catalog.getFunctions().clear();
-                if (!accessGuard.can("datasource:view")) catalog.getApis().clear();
-                if (!accessGuard.can("list:view")) catalog.getLists().clear();
-                catalog.getDisplayLabels().entrySet().removeIf(entry -> !accessGuard.can(
-                        com.hengshucredit.rule.server.security.ConsoleAccessGuard.resourceModule(entry.getKey().split(":", 2)[0]) + ":view"));
+                boolean imported = target.snapshot().isImported();
+                Long ruleProject = definition.getProjectId();
+                catalog.getVariables().removeIf(row -> !canViewFrozen("variable",row,ruleProject,imported));
+                catalog.getObjectTree().removeIf(group -> !(group.get("object") instanceof Map<?,?> row)
+                        || !canViewFrozen("object",row,ruleProject,imported));
+                catalog.getFunctions().removeIf(row -> !canViewFrozen("function",row,ruleProject,imported));
+                if (!canView("model:view",ruleProject)) catalog.getModels().clear();
+                if (!canView("datasource:view",ruleProject)) catalog.getApis().clear();
+                if (!canView("list:view",ruleProject)) catalog.getLists().clear();
+                var visible = new java.util.HashSet<String>();
+                for (var row : catalog.getVariables()) {
+                    visible.add("VARIABLE:" + row.get("id"));
+                    if ("CONSTANT".equals(row.get("varSource"))) visible.add("CONSTANT:" + row.get("id"));
+                }
+                for (var group : catalog.getObjectTree()) {
+                    if (group.get("object") instanceof Map<?,?> row) visible.add("DATA_OBJECT_ROOT:" + row.get("id"));
+                    if (group.get("variables") instanceof List<?> fields) for (Object field : fields) if (field instanceof Map<?,?> row)
+                        visible.add("DATA_OBJECT:" + row.get("id"));
+                }
+                for (var row : catalog.getFunctions()) visible.add("FUNCTION:" + row.get("id"));
+                catalog.getDisplayLabels().keySet().removeIf(key -> !visibleReference(key,visible,ruleProject));
+                catalog.getVersionReferences().removeIf(row -> !visibleReference(row.get("refType") + ":" + row.get("refId"),visible,ruleProject));
             }
             catalog.setStatus("AVAILABLE");
             if (!catalog.isLocalEditingAllowed()) catalog.getDiagnostics().add("当前展示的是所选制品自身保存的引用。其来源未完成本地资源绑定，只能查看和测试冻结内容；编辑请先完成离线迁移。");
@@ -102,13 +118,38 @@ public class RuleReferenceCatalogService {
         return catalog;
     }
 
+    private boolean canView(String code, Long project) {
+        var scope = projects == null ? null : projects.current();
+        return scope == null ? accessGuard.can(code) : scope.can(code,project);
+    }
+
+    private boolean canViewFrozen(String base, Map<?,?> row, Long ruleProject, boolean imported) {
+        String module = "variable".equals(base) && "CONSTANT".equals(row.get("varSource")) ? "constant" : base;
+        Long project = ruleProject;
+        if (!imported && "GLOBAL".equals(row.get("scope"))) project = 0L;
+        else if (!imported && row.get("projectId") != null) project = Long.valueOf(row.get("projectId").toString());
+        boolean custom = canView(module + ":view",project);
+        boolean builtin = canView("builtin-" + module + ":view",0L);
+        if (imported) return custom && builtin;
+        if (Boolean.TRUE.equals(row.get("builtIn")) || Boolean.TRUE.equals(row.get("systemConstant"))) return builtin;
+        if (Boolean.FALSE.equals(row.get("builtIn")) || "PROJECT".equals(row.get("scope"))) return custom;
+        return custom && builtin;
+    }
+
+    private boolean visibleReference(String key, java.util.Set<String> visible, Long project) {
+        String type = key.split(":",2)[0];
+        String module = com.hengshucredit.rule.server.security.ConsoleAccessGuard.resourceModule(type);
+        if (java.util.Set.of("variable","constant","object","function").contains(module)) return visible.contains(key);
+        return canView(module + ":view",project);
+    }
+
     private void projectSnapshot(RuleReferenceCatalog catalog, ArtifactRuntimeSnapshotService.RuntimeSnapshot snapshot) {
         for (var variable : snapshot.getVariables()) catalog.getVariables().add(row(variable,
-                "id", "varCode", "varLabel", "scriptName", "varType", "varSource", "defaultValue", "exampleValue", "valueRange", "recordResult", "status"));
+                "id", "varCode", "varLabel", "scriptName", "varType", "varSource", "projectId", "scope", "builtIn", "systemConstant", "defaultValue", "exampleValue", "valueRange", "recordResult", "status"));
         Map<String, Map<String, Object>> objects = new LinkedHashMap<>();
         for (var object : snapshot.getDataObjects()) {
             Map<String, Object> group = new LinkedHashMap<>();
-            group.put("object", row(object, "id", "objectCode", "objectLabel", "scriptName"));
+            group.put("object", row(object, "id", "objectCode", "objectLabel", "scriptName", "projectId", "scope", "builtIn"));
             group.put("variables", new ArrayList<Map<String, Object>>()); objects.put(object.getId().toString(), group);
         }
         for (var field : snapshot.getDataObjectFields()) {
@@ -128,17 +169,17 @@ public class RuleReferenceCatalogService {
             Map<String, Object> value = row(model, "id", "modelCode", "modelName", "modelType", "modelFormat", "currentVersion");
             value.put("inputFields", fields(model.getInputFields())); value.put("outputFields", fields(model.getOutputFields())); catalog.getModels().add(value);
         }
-        for (var function : snapshot.getFunctions()) catalog.getFunctions().add(row(function, "id", "funcCode", "funcName", "returnType", "paramsJson", "implType"));
+        for (var function : snapshot.getFunctions()) catalog.getFunctions().add(row(function, "id", "funcCode", "funcName", "returnType", "projectId", "scope", "builtIn", "paramsJson", "implType"));
         for (var pinned : snapshot.getResourceVersions().values()) {
             var payload = pinned.getJSONObject("payload");
             String type = pinned.getString("refType");
             catalog.getVersionReferences().add(versionReference(pinned));
             if ("VARIABLE".equals(type) || "CONSTANT".equals(type)) {
                 Map<String, Object> variable = row(payload.toJavaObject(com.hengshucredit.rule.model.entity.RuleVariable.class),
-                        "id", "varCode", "varLabel", "scriptName", "varType", "varSource", "defaultValue", "status");
+                        "id", "varCode", "varLabel", "scriptName", "varType", "varSource", "projectId", "scope", "builtIn", "systemConstant", "defaultValue", "status");
                 variable.put("version", pinned.getInteger("version")); catalog.getVariables().add(variable);
             } else if ("FUNCTION".equals(type)) {
-                Map<String, Object> function = row(payload.toJavaObject(RuleFunction.class), "id", "funcCode", "funcName", "returnType", "paramsJson", "implType");
+                Map<String, Object> function = row(payload.toJavaObject(RuleFunction.class), "id", "funcCode", "funcName", "returnType", "projectId", "scope", "builtIn", "paramsJson", "implType");
                 function.put("version", pinned.getInteger("version")); catalog.getFunctions().add(function);
             } else if (type != null && type.startsWith("MODEL")) {
                 var metadata = com.alibaba.fastjson.JSON.parseObject(payload.getString("executionSnapshotJson")).getJSONObject("model");
@@ -146,7 +187,7 @@ public class RuleReferenceCatalogService {
                 Map<String, Object> value = row(model, "id", "modelCode", "modelName", "modelType", "modelFormat", "currentVersion");
                 value.put("inputFields", fields(model.getInputFields())); value.put("outputFields", fields(model.getOutputFields())); catalog.getModels().add(value);
             } else if ("DATA_OBJECT".equals(type) || "DATA_OBJECT_ROOT".equals(type)) {
-                Map<String, Object> object = row(payload.toJavaObject(com.hengshucredit.rule.model.entity.RuleDataObject.class), "id", "objectCode", "objectLabel", "scriptName");
+                Map<String, Object> object = row(payload.toJavaObject(com.hengshucredit.rule.model.entity.RuleDataObject.class), "id", "objectCode", "objectLabel", "scriptName", "projectId", "scope", "builtIn");
                 List<Map<String, Object>> fields = new ArrayList<>();
                 var members = payload.getJSONArray("fields").toJavaList(com.hengshucredit.rule.model.entity.RuleDataObjectField.class);
                 var byId = DataObjectScriptPath.index(members);

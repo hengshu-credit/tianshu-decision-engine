@@ -26,7 +26,7 @@
       @tab-click="onTabClick"
     >
       <!-- Tab 1: Variable List -->
-      <el-tab-pane label="变量列表" name="list" class="management-table-region">
+      <el-tab-pane label="变量列表" v-if="canViewFieldTab('list')" name="list" class="management-table-region">
         <div class="tab-filter-row" @keyup.enter="handleQuery">
           <div class="tab-filter-fields">
           <el-select
@@ -117,6 +117,7 @@
           </div>
           <variable-toolbar-actions
             :primary-create-label="primaryCreateLabel"
+            :create-permission="fieldTabs[activeTab] + ':create'"
             :column-settings-columns="variableColumns"
             :column-settings-model-value="variableColumnOrder"
             @import="handleImportCmd"
@@ -252,7 +253,7 @@
                   >详情</el-button
                 >
                 <el-button
-                  v-permission="{ code: 'field:edit', projectId: row.projectId, scope: row.scope }"
+                  v-permission="resourcePermission('variable', row, 'edit')"
                   link
                   data-action="edit"
                   size="small"
@@ -260,7 +261,7 @@
                   @click="editWorkspace('VARIABLE', row, handleEdit, loadCurrentVariable)"
                   >编辑</el-button
                 >
-                <el-button v-permission="{ code: 'field:edit', projectId: row.projectId, scope: row.scope }"
+                <el-button v-permission="resourcePermission('variable', row, 'edit')"
                   v-if="isTestableSource(row)"
                   link
                   data-action="execute"
@@ -269,10 +270,10 @@
                   @click="handleTestVariable(row)"
                   >测试</el-button
                 >
-                <governance-publish-action resource-type="VARIABLE" :resource-id="row.id" />
+                <governance-publish-action resource-type="VARIABLE" :resource-id="row.id" :owner="row" />
                 <el-button
                   v-if="row.varType === 'ENUM'"
-                  v-permission="{ code: 'field:edit', projectId: row.projectId, scope: row.scope }"
+                  v-permission="resourcePermission('variable', row, 'edit')"
                   link
                   data-action="configure"
                   size="small"
@@ -281,7 +282,7 @@
                   >枚举</el-button
                 >
                 <el-button
-                  v-permission="{ code: 'field:edit', projectId: row.projectId, scope: row.scope }"
+                  v-permission="resourcePermission('variable', row, 'delete')"
                   link
                   data-action="delete"
                   size="small"
@@ -321,7 +322,7 @@
       </el-tab-pane>
 
       <!-- Tab 2: Data Objects -->
-      <el-tab-pane label="数据对象" lazy name="objects" class="management-table-region">
+      <el-tab-pane label="数据对象" v-if="canViewFieldTab('objects')" lazy name="objects" class="management-table-region">
         <div class="tab-filter-row" @keyup.enter="onObjFilterChange">
           <div class="tab-filter-fields">
           <el-select
@@ -381,6 +382,7 @@
           </div>
           <variable-toolbar-actions
             :primary-create-label="primaryCreateLabel"
+            :create-permission="fieldTabs[activeTab] + ':create'"
             column-settings-storage-key="tianshu:table-columns:data-object-list"
             :column-settings-columns="objectColumns"
             :column-settings-model-value="objectColumnOrder"
@@ -455,21 +457,21 @@
               <template #default="{ row: { node, field: row, pager } }">
                 <span v-if="!pager" :key="row?.id ?? node.object.id">
                   <el-button
-                    v-permission="{ code: 'field:edit', projectId: node.object.projectId, scope: node.object.scope }"
+                    v-permission="resourcePermission('object', node.object, 'edit')"
                     link data-action="edit" size="small" :icon="ElIconEdit"
                     @click.stop="row ? editObjectFieldWorkspace(row, node) : editWorkspace('DATA_OBJECT', node.object, handleEditObject, loadCurrentObject)"
                   >编辑</el-button>
                   <el-button v-if="row?.varType === 'ENUM'"
-                    v-permission="{ code: 'field:edit', projectId: node.object.projectId, scope: node.object.scope }"
+                    v-permission="resourcePermission('object', node.object, 'edit')"
                     link data-action="configure" size="small" @click.stop="handleOptions(row, true)"
                   >选项</el-button>
-                  <governance-publish-action v-if="!row" resource-type="DATA_OBJECT" :resource-id="node.object.id" />
+                  <governance-publish-action v-if="!row" resource-type="DATA_OBJECT" :resource-id="node.object.id" :owner="node.object" />
                   <el-button v-if="!row"
-                    v-permission="{ code: 'field:edit', projectId: node.object.projectId, scope: node.object.scope }"
+                    v-permission="resourcePermission('object', node.object, 'edit')"
                     link data-action="add" size="small" :icon="ElIconPlus" @click.stop="handleAddObjectField(node)"
                   >添加字段</el-button>
                   <el-button
-                    v-permission="{ code: 'field:edit', projectId: node.object.projectId, scope: node.object.scope }"
+                    v-permission="resourcePermission('object', node.object, row ? 'edit' : 'delete')"
                     link data-action="delete" size="small" :icon="ElIconDelete" class="btn-delete" aria-label="删除"
                     @click.stop="row ? handleDeleteObjectField(row) : handleDeleteObject(node.object)"
                   />
@@ -489,7 +491,7 @@
       </el-tab-pane>
 
       <!-- Tab 3: 常量列表（与变量列表相同分页模型，必须有默认值） -->
-      <el-tab-pane label="常量列表" lazy name="constants" class="management-table-region">
+      <el-tab-pane label="常量列表" v-if="canViewFieldTab('constants')" lazy name="constants" class="management-table-region">
         <div class="tab-filter-row" @keyup.enter="handleConstQuery">
           <div class="tab-filter-fields">
           <el-select
@@ -561,6 +563,7 @@
           </div>
           <variable-toolbar-actions
             :primary-create-label="primaryCreateLabel"
+            :create-permission="fieldTabs[activeTab] + ':create'"
             :column-settings-columns="constantColumns"
             :column-settings-model-value="constantColumnOrder"
             @import="handleImportCmd"
@@ -657,7 +660,7 @@
               <el-tag v-if="row.systemConstant" size="small" type="info">{{ row.varSource === 'ENGINE' ? '引擎内部字段' : '系统常量' }} · 只读</el-tag>
               <template v-else>
               <el-button
-                v-permission="{ code: 'field:edit', projectId: row.projectId, scope: row.scope }"
+                v-permission="resourcePermission('variable', row, 'edit')"
                 link
                 data-action="edit"
                 size="small"
@@ -665,9 +668,9 @@
                 @click="editWorkspace('VARIABLE', row, handleEdit, loadCurrentVariable)"
                 >编辑</el-button
               >
-              <governance-publish-action resource-type="VARIABLE" :resource-id="row.id" />
+              <governance-publish-action resource-type="VARIABLE" :resource-id="row.id" :owner="row" />
               <el-button
-                v-permission="{ code: 'field:edit', projectId: row.projectId, scope: row.scope }"
+                v-permission="resourcePermission('variable', row, 'delete')"
                 link
                 data-action="delete"
                 size="small"
@@ -703,7 +706,7 @@
         />
       </el-tab-pane>
 
-      <el-tab-pane label="字段校验" lazy name="validations" class="management-table-region">
+      <el-tab-pane label="字段校验" v-if="canViewFieldTab('validations')" lazy name="validations" class="management-table-region">
         <dismissible-guidance guide-id="variable.validation-draft" label="字段校验审批说明">
           字段校验保存为草稿，发布审批通过后才能引用。新增草稿无下游引用可直接删除；待审批时须先驳回。
         </dismissible-guidance>
@@ -762,6 +765,7 @@
           </div>
           <variable-toolbar-actions
             :primary-create-label="primaryCreateLabel"
+            :create-permission="fieldTabs[activeTab] + ':create'"
             :show-batch-actions="false"
             :column-settings-columns="validationColumns"
             :column-settings-model-value="validationColumnOrder"
@@ -858,7 +862,7 @@
             <template v-slot="{ row }">
               <el-button
                 v-if="!row.builtIn"
-                v-permission="{ code: 'field:edit', projectId: row.projectId, scope: row.scope }"
+                v-permission="resourcePermission('validation', row, 'edit')"
                 link
                 data-action="edit"
                 size="small"
@@ -869,7 +873,7 @@
               <governance-publish-action v-if="!row.builtIn" resource-type="FIELD_VALIDATION" :resource-id="row.id" />
               <el-button
                 v-if="!row.builtIn"
-                v-permission="{ code: 'field:edit', projectId: row.projectId, scope: row.scope }"
+                v-permission="resourcePermission('validation', row, 'delete')"
                 link
                 data-action="delete"
                 size="small"
@@ -903,7 +907,7 @@
           "
         />
       </el-tab-pane>
-      <el-tab-pane label="MOCK 规则" lazy name="mock" class="management-table-region">
+      <el-tab-pane label="MOCK 规则" v-if="canViewFieldTab('mock')" lazy name="mock" class="management-table-region">
         <mock-rules-panel v-if="activeTab === 'mock'" />
       </el-tab-pane>
     </el-tabs>
@@ -1438,7 +1442,7 @@
               <span>输入一组业务样例，确认来源配置能得到预期结果。</span>
             </div>
             <el-button v-if="form.varSource === 'DERIVED'" @click="generateDerivedSample">生成上游入参</el-button>
-            <el-button v-permission="'field:edit'"
+            <el-button v-permission="resourcePermission('variable', form, form.id ? 'edit' : 'create')"
               type="primary"
               :loading="draftPreviewing"
               :disabled="form.varSource === 'DERIVED' && form.derivedConfig?.mode === 'HISTORY' && form.derivedConfig.scope === 'RULE'"
@@ -1722,7 +1726,7 @@
           <el-button size="small" :disabled="optionSaving" @click="closeConfigurationDialog('optionDialogVisible')"
             >取消</el-button
           >
-          <el-button v-permission="'field:edit'" size="small" type="primary" :loading="optionSaving" @click="handleSaveOptions"
+          <el-button v-permission="resourcePermission(optionTargetIsField ? 'object' : 'variable', currentVar, 'edit')" size="small" type="primary" :loading="optionSaving" @click="handleSaveOptions"
             >保存选项</el-button
           >
         </div>
@@ -1772,8 +1776,8 @@
           <el-button size="small" @click="variableTestVisible = false"
             >关闭</el-button
           >
-          <el-button v-permission="'field:edit'" size="small" @click="saveVariableDefault">保存默认输入</el-button>
-          <el-button v-permission="'field:edit'"
+          <el-button v-permission="resourcePermission('variable', testTarget, 'edit')" size="small" @click="saveVariableDefault">保存默认输入</el-button>
+          <el-button v-permission="resourcePermission('variable', testTarget, 'edit')"
             size="small"
             type="primary"
             :loading="variableTesting"
@@ -1922,7 +1926,7 @@
           <el-button size="small" :disabled="importing" @click="closeConfigurationDialog('importJavaEntityVisible')"
             >取消</el-button
           >
-          <el-button v-permission="['field:edit', 'approval:submit']"
+          <el-button v-permission="'variable:upload'"
             size="small"
             type="primary"
             :loading="importing"
@@ -1988,7 +1992,7 @@
           <el-button size="small" :disabled="importing" @click="closeConfigurationDialog('importJsonObjectVisible')"
             >取消</el-button
           >
-          <el-button v-permission="['field:edit', 'approval:submit']"
+          <el-button v-permission="'object:upload'"
             size="small"
             type="primary"
             :loading="importing"
@@ -2049,7 +2053,7 @@
           <el-button size="small" :disabled="importing" @click="closeConfigurationDialog('importDdlVisible')"
             >取消</el-button
           >
-          <el-button v-permission="['field:edit', 'approval:submit']"
+          <el-button v-permission="'object:upload'"
             size="small"
             type="primary"
             :loading="importing"
@@ -2115,7 +2119,7 @@
           <el-button size="small" :disabled="importing" @click="closeConfigurationDialog('importJavaConstVisible')"
             >取消</el-button
           >
-          <el-button v-permission="['field:edit', 'approval:submit']"
+          <el-button v-permission="'constant:upload'"
             size="small"
             type="primary"
             :loading="importing"
@@ -2169,7 +2173,7 @@
           <el-button size="small" :disabled="importing" @click="closeConfigurationDialog('importJsonConstVisible')"
             >取消</el-button
           >
-          <el-button v-permission="['field:edit', 'approval:submit']"
+          <el-button v-permission="'constant:upload'"
             size="small"
             type="primary"
             :loading="importing"
@@ -2357,6 +2361,7 @@ import VariableToolbarActions from './components/VariableToolbarActions.vue'
 import LazyFieldTable from './components/LazyFieldTable.vue'
 import SourceSummaryCard from '@/components/common/SourceSummaryCard.vue'
 import VariableImportHelp from './components/VariableImportHelp.vue'
+import { fieldTabs, canViewFieldTab, resourcePermission } from '@/security/builtinPermissions'
 import { hasPermission } from '@/security/permissionState'
 
 function isVariableListTimeout(error) {
@@ -2686,7 +2691,7 @@ export default {
       ElIconEdit: markRaw(ElIconEdit),
       ElIconDelete: markRaw(ElIconDelete),
       ElIconUpload: markRaw(ElIconUpload),
-      canEditFields: hasPermission('field:edit'),
+      fieldTabs,
     }
   },
   components: { ExampleValueEditor, MockRulesPanel, ResourceTestCases, DismissibleGuidance,
@@ -2733,13 +2738,14 @@ export default {
         this.$store && this.$store.state.currentProject
       ) || ''
     this.restoreCachedState()
+    if (!canViewFieldTab(this.activeTab)) this.activeTab = Object.keys(fieldTabs).find(canViewFieldTab) || 'list'
     if (this.currentProjectId) {
       this.qp.projectId = this.currentProjectId
       this.validationQp.projectId = this.currentProjectId
     }
   },
   mounted() {
-    this.loadData()
+    if (this.activeTab === 'list') this.loadData()
     this.loadProjects()
     if (this.activeTab === 'objects') this.loadObjectTree()
     if (this.activeTab === 'constants') this.loadConstants()
@@ -2764,7 +2770,7 @@ export default {
   },
   computed: {
     engineSftpOptions() {
-      return [{ id: 'ENGINE', name: '引擎内置 SFTP' }, ...this.sourceCatalog.sftpOptions]
+      return [...(hasPermission('builtin-sftp:view', { scope: 'GLOBAL' }) ? [{ id: 'ENGINE', name: '引擎内置 SFTP' }] : []), ...this.sourceCatalog.sftpOptions]
     },
     preflightConfigSignature() {
       if (!this.form || !this.form.id || this.isObjectField) return ''
@@ -3090,6 +3096,8 @@ export default {
     },
   },
   methods: {
+    canViewFieldTab,
+    resourcePermission,
     reservedCodeError,
     operationColumnWidth(labels) { return getOperationColumnWidth(labels) },
     changeVariableApi(id) {
@@ -3105,7 +3113,7 @@ export default {
       return this.variableColumnOrder.includes(key)
     },
     handleVariableRowCommand(command, row) {
-      if (!hasPermission('field:edit')) { this.$message.warning('当前账号没有字段编辑权限'); return }
+      if (!hasPermission(resourcePermission('variable', row, command === 'delete' ? 'delete' : 'edit'))) { this.$message.warning('当前账号没有字段编辑权限'); return }
       if (command === 'options') return this.handleOptions(row)
       if (command === 'delete') return this.handleDelete(row)
     },

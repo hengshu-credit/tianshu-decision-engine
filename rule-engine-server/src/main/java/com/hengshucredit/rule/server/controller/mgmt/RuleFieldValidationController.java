@@ -1,5 +1,6 @@
 package com.hengshucredit.rule.server.controller.mgmt;
 
+import com.hengshucredit.rule.server.security.RequirePermission;
 import com.hengshucredit.rule.model.ApiResponse;
 
 import com.baomidou.mybatisplus.core.metadata.IPage;
@@ -27,6 +28,7 @@ public class RuleFieldValidationController {
     private RuleFieldValidationService service;
 
     @GetMapping("/list")
+    @RequirePermission(value="validation:view", anyOf={"builtin-validation:view"})
     public ApiResponse<IPage<RuleFieldValidation>> list(
             @RequestParam(defaultValue = "1") int pageNum,
             @RequestParam(defaultValue = "10") int pageSize,
@@ -38,6 +40,7 @@ public class RuleFieldValidationController {
     }
 
     @GetMapping("/available")
+    @RequirePermission(value="validation:view", anyOf={"builtin-validation:view"})
     public ApiResponse<List<RuleFieldValidation>> available(@RequestParam(required = false) Long projectId) {
         return ApiResponse.ok(service.listAvailable(projectId));
     }

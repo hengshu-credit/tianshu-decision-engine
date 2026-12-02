@@ -14,7 +14,7 @@ import java.util.Map;
 /** 业务筛选所需的项目标签目录，不包含项目配置或访问凭据。 */
 @RestController
 @RequestMapping("/api/rule/project/options")
-@RequirePermission(value = "project:view", anyOf = {"rule:view", "field:view", "list:view", "datasource:view", "database:view", "model:view", "function:view", "experiment:view", "log:view", "billing:view", "approval:view", "transfer:view", "lineage:view"})
+@RequirePermission(value = "project:view", anyOf = {"rule:view", "variable:view","object:view","constant:view","validation:view","mock:view","sftp:view", "list:view", "datasource:view", "database:view", "model:view", "function:view", "experiment:view", "log:view", "billing:view", "approval:view", "transfer:view", "lineage:view"})
 @RequiredArgsConstructor
 public class ProjectOptionsController {
     private final com.hengshucredit.rule.server.mapper.ConsoleUserProjectMapper projects;

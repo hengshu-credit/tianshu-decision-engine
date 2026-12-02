@@ -131,7 +131,8 @@ CREATE TABLE IF NOT EXISTS `rule_auth_access_log` (
 CREATE TABLE IF NOT EXISTS `console_security_lock` (
   `id` TINYINT NOT NULL PRIMARY KEY COMMENT '账户安全全局互斥锁标识，固定为 1',
   `initialized_at` DATETIME DEFAULT NULL COMMENT '首次初始化完成时间，不能因重启或账户停用清除',
-  `administrator_user_id` BIGINT DEFAULT NULL COMMENT '超管恢复目标，关联稳定账户ID'
+  `administrator_user_id` BIGINT DEFAULT NULL COMMENT '超管恢复目标，关联稳定账户ID',
+  `permission_catalog_version` INT NOT NULL DEFAULT 0 COMMENT '已完成授权重置的权限目录版本，0表示尚未执行'
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='控制台账户安全与初始化互斥锁表';
 
 CREATE TABLE IF NOT EXISTS `console_user` (
@@ -149,6 +150,7 @@ CREATE TABLE IF NOT EXISTS `console_user` (
   `status`             TINYINT      NOT NULL DEFAULT 1       COMMENT '状态：0-停用，1-启用',
   `permission_version` BIGINT       NOT NULL DEFAULT 1       COMMENT '权限版本号',
   `project_access_mode` VARCHAR(16) NOT NULL DEFAULT 'ALL' COMMENT '项目访问模式：ALL=默认不限制项目，SELECTED=仅授权项目',
+  `global_accessible` TINYINT NOT NULL DEFAULT 1 COMMENT '是否允许访问全局业务内容，仍需对应功能权限',
   `global_editable` TINYINT NOT NULL DEFAULT 1 COMMENT '是否允许编辑全局内容：0=只读，1=可编辑；仍需对应模块权限',
   `last_login_time`    DATETIME     DEFAULT NULL             COMMENT '最后登录时间',
   `create_by`          VARCHAR(64)  DEFAULT NULL             COMMENT '创建人',
@@ -887,6 +889,7 @@ CREATE TABLE IF NOT EXISTS `rule_mock_rule` (
 
 CREATE TABLE IF NOT EXISTS `rule_data_object` (
   `lazy_load_references` TINYINT NOT NULL DEFAULT 0 COMMENT '是否对引用型叶子字段按需取值：0=否，1=是',
+  `built_in` TINYINT DEFAULT NULL COMMENT '资源来源：1表示系统预置，0表示业务创建，空表示历史来源未确认',
   `id`               BIGINT       NOT NULL AUTO_INCREMENT COMMENT '主键ID',
   `project_id`       BIGINT       NOT NULL                COMMENT '所属项目ID',
   `project_ref_id` BIGINT GENERATED ALWAYS AS (NULLIF(`project_id`,0)) STORED COMMENT '所属项目外键，全局资源为空',
@@ -915,6 +918,7 @@ CREATE TABLE IF NOT EXISTS `rule_data_object` (
 
 CREATE TABLE IF NOT EXISTS `rule_variable` (
   `test_input_json` JSON DEFAULT NULL COMMENT '变量在线测试的默认输入参数，空值表示按字段生成',
+  `built_in` TINYINT DEFAULT NULL COMMENT '资源来源：1表示系统预置，0表示业务创建，空表示历史来源未确认',
   `system_constant` TINYINT NOT NULL DEFAULT 0 COMMENT '系统只读标记：系统常量与引擎内部字段为1，禁止业务修改和删除',
   `record_result`    TINYINT NOT NULL DEFAULT 0 COMMENT '是否显式记录字段结果供历史统计：0=否，1=是',
   `id`                BIGINT       NOT NULL AUTO_INCREMENT COMMENT '主键ID',
@@ -1178,6 +1182,7 @@ CREATE TABLE IF NOT EXISTS `rule_list_change_item` (
 
 CREATE TABLE IF NOT EXISTS `rule_function` (
   `id`            BIGINT       NOT NULL AUTO_INCREMENT COMMENT '主键ID',
+  `built_in` TINYINT DEFAULT NULL COMMENT '资源来源：1表示系统预置，0表示业务创建，空表示历史来源未确认',
   `project_id`    BIGINT       NOT NULL                COMMENT '所属项目ID',
   `project_ref_id` BIGINT GENERATED ALWAYS AS (NULLIF(`project_id`,0)) STORED COMMENT '所属项目外键，全局资源为空',
   `scope`         VARCHAR(16)  NOT NULL DEFAULT 'PROJECT' COMMENT '作用范围：GLOBAL=全局，PROJECT=项目级',

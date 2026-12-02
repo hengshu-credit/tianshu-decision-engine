@@ -16,7 +16,6 @@ import java.util.List;
 
 @RestController
 @RequestMapping("/api/rule/institution-auth")
-@RequirePermission("institution-auth:manage")
 public class InstitutionAuthController {
     private final ProjectAuthService auth;
     private final ConsoleProjectAccess access;
@@ -27,48 +26,56 @@ public class InstitutionAuthController {
     }
 
     @GetMapping
-    @RequirePermission(value = "institution-auth:view", anyOf = "institution-auth:manage")
+    @RequirePermission("institution-auth:view")
     public ApiResponse<List<ProjectAuthDTO>> list() {
         return ApiResponse.ok(auth.listInstitutionAuths());
     }
 
     @PostMapping
+    @RequirePermission("institution-auth:create")
     public ApiResponse<ProjectAuthDTO> create(@RequestBody ProjectAuthSaveRequest body, HttpServletRequest request) {
-        requireManage();
+        access.requireGlobalEditable();
         if (body.getManagementProjectId() != null) access.requireProject(body.getManagementProjectId());
         return audited(auth.createInstitutionAuth(body), request);
     }
 
     @PutMapping("/{id:\\d+}")
+    @RequirePermission("institution-auth:edit")
     public ApiResponse<ProjectAuthDTO> update(@PathVariable Long id, @RequestBody ProjectAuthSaveRequest body,
                                                HttpServletRequest request) {
-        requireManage();
+        access.requireGlobalEditable();
         return audited(auth.updateAuth(null, id, body), request);
     }
 
     @PutMapping("/{id:\\d+}/status")
+    @RequirePermission("institution-auth:status")
     public ApiResponse<ProjectAuthDTO> status(@PathVariable Long id, @RequestParam Integer status, HttpServletRequest request) {
-        requireManage();
+        access.requireGlobalEditable();
         return audited(auth.setAuthStatus(null, id, status), request);
     }
 
     @GetMapping("/{id:\\d+}/full")
+    @RequirePermission("institution-auth:reveal")
     public ApiResponse<ProjectAuthDTO> full(@PathVariable Long id, HttpServletRequest request, HttpServletResponse response) {
-        requireManage();
+        access.requireGlobalEditable();
         response.setHeader("Cache-Control", "no-store");
         return audited(auth.getFullAuth(null, id), request);
     }
 
     @PostMapping("/{id:\\d+}/regenerate")
+    @RequirePermission("institution-auth:rotate")
     public ApiResponse<ProjectAuthDTO> regenerate(@PathVariable Long id, HttpServletRequest request, HttpServletResponse response) {
-        requireManage();
+        access.requireGlobalEditable();
         response.setHeader("Cache-Control", "no-store");
         return audited(auth.regenerateAuthSecret(null, id), request);
     }
 
-    private void requireManage() {
-        access.requirePermission("institution-auth:manage", null);
+    @DeleteMapping("/{id:\\d+}")
+    @RequirePermission("institution-auth:delete")
+    public ApiResponse<Void> delete(@PathVariable Long id, HttpServletRequest request) {
         access.requireGlobalEditable();
+        auth.deleteAuth(null, id, request);
+        return ApiResponse.ok();
     }
 
     private ApiResponse<ProjectAuthDTO> audited(ProjectAuthDTO dto, HttpServletRequest request) {

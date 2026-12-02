@@ -104,7 +104,7 @@ public class ConsoleAccountManagementService {
                 // 普通账户编辑不能成为授权调整或密码重置的旁路；创建时的初始密码仍属于开户操作。
                 if (request.getRoleIds() != null || request.getPermissionOverrides() != null
                         || request.getProjectIds() != null || request.getProjectAccessMode() != null
-                        || request.getGlobalEditable() != null || request.getProjectPermissionOverrides() != null) {
+                        || request.getGlobalAccessible() != null || request.getGlobalEditable() != null || request.getProjectPermissionOverrides() != null) {
                     accessGuard.require("account:role-assign");
                 }
                 if (request.getId() != null && request.getPassword() != null && !request.getPassword().isBlank()) {
@@ -152,13 +152,13 @@ public class ConsoleAccountManagementService {
             user.setPasswordHash(BCrypt.hashpw(request.getPassword()));
             user.setStatus(request.getStatus() == null ? 1 : request.getStatus());
             user.setPermissionVersion(1L);
-            applyProjectPolicy(user, request.getProjectAccessMode(), request.getGlobalEditable());
+            applyProjectPolicy(user, request.getProjectAccessMode(), request.getGlobalAccessible(), request.getGlobalEditable());
             user.setCreateBy(operator);
             user.setUpdateBy(operator);
             userMapper.insert(user);
         } else {
             user = requireUser(request.getId());
-            applyProjectPolicy(user, request.getProjectAccessMode(), request.getGlobalEditable());
+            applyProjectPolicy(user, request.getProjectAccessMode(), request.getGlobalAccessible(), request.getGlobalEditable());
             String username = request.getUsername().trim();
             if (!username.equals(user.getUsername())) {
                 throw new IllegalArgumentException(
@@ -223,7 +223,7 @@ public class ConsoleAccountManagementService {
         lockAccounts();
         if (accessGuard != null) accessGuard.require("account:role-assign");
         ConsoleUser user = requireUser(userId);
-        if (request != null) applyProjectPolicy(user, request.getProjectAccessMode(), request.getGlobalEditable());
+        if (request != null) applyProjectPolicy(user, request.getProjectAccessMode(), request.getGlobalAccessible(), request.getGlobalEditable());
         replaceUserPermissions(userId,
                 request == null ? null : request.getRoleIds(),
                 request == null ? null : request.getPermissionOverrides(),
@@ -377,11 +377,13 @@ public class ConsoleAccountManagementService {
     }
 
     public List<ConsolePermission> listPermissions() {
-        return permissionMapper.selectList(
+        var catalog = permissionMapper.selectList(
                 new LambdaQueryWrapper<ConsolePermission>()
                         .eq(ConsolePermission::getStatus, 1)
                         .in(ConsolePermission::getPermissionCode, com.hengshucredit.rule.server.security.ConsolePermissionCodes.allCodes())
                         .orderByAsc(ConsolePermission::getSortOrder));
+        catalog.forEach(item -> item.setProjectAssignable(com.hengshucredit.rule.server.security.ConsoleProjectAccess.isProjectPermission(item.getPermissionCode())));
+        return catalog;
     }
 
     protected ConsoleUser requireUser(Long userId) {
@@ -546,6 +548,7 @@ public class ConsoleAccountManagementService {
         detail.setStatus(user.getStatus());
         detail.setPermissionVersion(user.getPermissionVersion());
         detail.setProjectAccessMode("SELECTED".equals(user.getProjectAccessMode()) ? "SELECTED" : "ALL");
+        detail.setGlobalAccessible(!Boolean.FALSE.equals(user.getGlobalAccessible()));
         detail.setGlobalEditable(!Boolean.FALSE.equals(user.getGlobalEditable()));
         detail.setProjectPermissionOverrides(permissionService.projectOverrides(user.getId()));
         var legacyLogin = user.getLastLoginTime();
@@ -561,7 +564,7 @@ public class ConsoleAccountManagementService {
                 .stream().map(com.hengshucredit.rule.model.entity.ConsoleUserProject::getProjectId).toList());
         detail.setEffectivePermissions(new com.hengshucredit.rule.server.security.ConsoleProjectAccess.Scope(user.getId(),
                 Set.copyOf(detail.getProjectIds()), permissionService.merge(inherited, overrides),
-                "ALL".equals(detail.getProjectAccessMode()), detail.getGlobalEditable(), detail.getProjectPermissionOverrides()).availablePermissions());
+                "ALL".equals(detail.getProjectAccessMode()), detail.getGlobalAccessible(), detail.getGlobalEditable(), detail.getProjectPermissionOverrides()).availablePermissions());
         return detail;
     }
 
@@ -586,10 +589,12 @@ public class ConsoleAccountManagementService {
         }
     }
 
-    private void applyProjectPolicy(ConsoleUser user, String mode, Boolean globalEditable) {
+    private void applyProjectPolicy(ConsoleUser user, String mode, Boolean globalAccessible, Boolean globalEditable) {
         if (mode != null && !Set.of("ALL", "SELECTED").contains(mode)) throw new IllegalArgumentException("项目范围必须为 ALL 或 SELECTED");
         if (mode != null) user.setProjectAccessMode(mode);
         else if (user.getProjectAccessMode() == null) user.setProjectAccessMode("ALL");
+        if (globalAccessible != null) user.setGlobalAccessible(globalAccessible);
+        else if (user.getGlobalAccessible() == null) user.setGlobalAccessible(true);
         if (globalEditable != null) user.setGlobalEditable(globalEditable);
         else if (user.getGlobalEditable() == null) user.setGlobalEditable(true);
     }
@@ -769,6 +774,7 @@ public class ConsoleAccountManagementService {
     public static class ConsoleUserDetail {
         private List<Long> projectIds;
         private String projectAccessMode;
+        private Boolean globalAccessible;
         private Boolean globalEditable;
         private Map<Long, Map<String, String>> projectPermissionOverrides;
         private Long id;

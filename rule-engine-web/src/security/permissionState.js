@@ -45,6 +45,7 @@ export function setCurrentUser(user) {
     defaultPermissions: Array.isArray(user.defaultPermissions) ? user.defaultPermissions.slice() : (Array.isArray(user.permissions) ? user.permissions.slice() : []),
     projectIds: Array.isArray(user.projectIds) ? user.projectIds.slice() : [],
     projectAccessMode: user.projectAccessMode === 'SELECTED' ? 'SELECTED' : 'ALL',
+    globalAccessible: user.globalAccessible !== false,
     globalEditable: user.globalEditable !== false,
     projectPermissionOverrides: Object.fromEntries(Object.entries(user.projectPermissionOverrides || {}).map(([id, values]) => [id, { ...values }]))
   }
@@ -70,6 +71,36 @@ export function getCurrentUser() {
   }
 }
 
+export function isProjectPermission(code) {
+  if (code.startsWith('builtin-')) return ['builtin-sftp:upload', 'builtin-sftp:download', 'builtin-sftp:logs'].includes(code)
+  return !code.startsWith('account:') && !code.startsWith('role:') && !code.startsWith('system:')
+    && !code.startsWith('institution-auth:') && code !== 'function:native'
+}
+
+function isGlobalWrite(code) {
+  if (code.startsWith('system:')) return !['system:view', 'system:audit'].includes(code)
+  if (code.startsWith('institution-auth:')) return !code.endsWith(':view')
+  if (code.startsWith('project-auth:')) return !code.endsWith(':view') && !code.endsWith(':logs')
+  return /:(create|edit|delete|upload|submit|approve)$/.test(code)
+    || ['model:replace', 'ledger:manage', 'transfer:import'].includes(code)
+}
+
+export function allowsScope(user, code, resource) {
+  const hasDefault = user.defaultPermissions.includes(code)
+  if (code.startsWith('account:') || code.startsWith('role:')) return hasDefault
+  if (code === 'function:native') {
+    return hasDefault && user.projectAccessMode === 'ALL' && user.globalAccessible && user.globalEditable
+      && user.defaultPermissions.includes('account:manage') && user.defaultPermissions.includes('role:manage')
+  }
+  const projectId = resource.scope === 'GLOBAL' ? null : resource.projectId
+  if (!isProjectPermission(code) || !projectId || Number(projectId) <= 0) {
+    return hasDefault && user.globalAccessible && (user.globalEditable || !isGlobalWrite(code))
+  }
+  if (user.projectAccessMode === 'SELECTED' && !user.projectIds.some(id => String(id) === String(projectId))) return false
+  const effect = user.projectPermissionOverrides[String(projectId)]?.[code]
+  return effect === 'ALLOW' || (effect !== 'DENY' && hasDefault)
+}
+
 export function hasPermission(permissionCode, resource) {
   if (permissionCode && typeof permissionCode === 'object' && !Array.isArray(permissionCode)) {
     if (Array.isArray(permissionCode.anyOf)) return permissionCode.anyOf.some(code => hasPermission(code, permissionCode))
@@ -78,25 +109,12 @@ export function hasPermission(permissionCode, resource) {
   }
   if (!permissionCode) return true
   if (Array.isArray(permissionCode)) return permissionCode.some(code => hasPermission(code, resource))
-  if (permissionCode.startsWith('institution-auth:')) {
-    const user = currentUser.value
-    return Boolean(user?.defaultPermissions.includes(permissionCode)
-      && (permissionCode === 'institution-auth:view' || user.globalEditable))
+  const user = currentUser.value
+  if (!user) return !permissionEnforcementEnabled.value && !permissionCode.startsWith('institution-auth:') && !permissionCode.startsWith('system:')
+  if (resource || !isProjectPermission(permissionCode)) {
+    return allowsScope(user, permissionCode, resource || { scope: 'GLOBAL' })
   }
-  if (permissionCode.startsWith('system:')) return Boolean(currentUser.value && currentUser.value.defaultPermissions.includes(permissionCode) && (['system:view', 'system:audit'].includes(permissionCode) || currentUser.value.globalEditable))
-  if (!currentUser.value) return !permissionEnforcementEnabled.value
-  if (resource && typeof resource === 'object' && !permissionCode.startsWith('account:') && !permissionCode.startsWith('role:') && permissionCode !== 'function:native') {
-    const user = currentUser.value
-    const projectId = resource.scope === 'GLOBAL' ? null : resource.projectId
-    if (!projectId || Number(projectId) <= 0) {
-      const write = permissionCode === 'model:replace' || permissionCode.endsWith(':edit') || permissionCode.endsWith(':submit') || ['ledger:manage', 'approval:approve', 'transfer:import'].includes(permissionCode)
-      return user.defaultPermissions.includes(permissionCode) && (!write || user.globalEditable)
-    }
-    if (user.projectAccessMode === 'SELECTED' && !user.projectIds.some(id => String(id) === String(projectId))) return false
-    const effect = user.projectPermissionOverrides[String(projectId)]?.[permissionCode]
-    return effect === 'ALLOW' || (effect !== 'DENY' && user.defaultPermissions.includes(permissionCode))
-  }
-  return currentUser.value.permissions.includes(permissionCode)
+  return user.permissions.includes(permissionCode)
 }
 
 export function filterMenus(menus, options = {}) {

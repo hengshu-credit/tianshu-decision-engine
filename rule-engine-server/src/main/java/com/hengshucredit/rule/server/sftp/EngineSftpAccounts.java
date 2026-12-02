@@ -51,7 +51,7 @@ public final class EngineSftpAccounts {
         String subject();
         AccessMode mode();
     }
-    record ConsoleIdentity(long user, Long project, String fingerprint, long version, AccessMode mode) implements Identity {
+    record ConsoleIdentity(long user, Long project, String fingerprint, long version, AccessMode mode, boolean download, boolean upload) implements Identity {
         public String subject() { return "USER:" + user; }
         public Path home(Path storage) {
             Path scope = project == null ? storage.resolve("private") : storage.resolve("projects").resolve(project.toString());
@@ -108,13 +108,30 @@ public final class EngineSftpAccounts {
         Long project = match.group(2) == null ? null : Long.valueOf(match.group(2));
         var rows = db.query("SELECT s.key_fingerprint,u.permission_version,s.access_mode FROM engine_sftp_account s JOIN console_user u ON u.id=s.account_id "
                         + "WHERE u.id=? AND u.status=1 AND u.registration_status='ACTIVE' AND u.merged_into_user_id IS NULL",
-                (rs, i) -> new ConsoleIdentity(user, project, rs.getString(1), rs.getLong(2), AccessMode.valueOf(rs.getString(3))), user);
+                (rs, i) -> new ConsoleIdentity(user, project, rs.getString(1), rs.getLong(2), AccessMode.valueOf(rs.getString(3)), false, false), user);
         if (rows.isEmpty() || rows.get(0).mode() == AccessMode.SUSPENDED || !rows.get(0).fingerprint().equals(KeyUtils.getFingerPrint(BuiltinDigests.sha256, key))) return null;
         if (project != null && !Boolean.TRUE.equals(db.queryForObject(
                 "SELECT EXISTS(SELECT 1 FROM rule_project p JOIN console_user u ON u.id=? WHERE p.id=? "
                         + "AND (u.project_access_mode='ALL' OR EXISTS(SELECT 1 FROM console_user_project a "
                         + "WHERE a.user_id=u.id AND a.project_id=p.id)))", Boolean.class, user, project))) return null;
-        return rows.get(0);
+        var account = rows.get(0);
+        // 独立 SFTP 进程没有 Web 会话。使用同一权限目录、启用角色、账户及项目覆盖计算文件动作。
+        var grants = db.queryForList("""
+                SELECT p.permission_code FROM console_user u
+                JOIN console_permission p ON p.status=1 AND p.permission_code IN ('builtin-sftp:download','builtin-sftp:upload')
+                LEFT JOIN console_user_permission_override o ON o.user_id=u.id AND o.permission_id=p.id
+                LEFT JOIN console_user_project_permission g ON g.user_id=u.id AND g.project_id=? AND g.permission_id=p.id
+                WHERE u.id=? AND (? IS NOT NULL OR (u.global_accessible=1
+                    AND (p.permission_code='builtin-sftp:download' OR u.global_editable=1)))
+                AND COALESCE(g.effect,o.effect,CASE WHEN EXISTS(
+                    SELECT 1 FROM console_user_role ur JOIN console_role r ON r.id=ur.role_id AND r.status=1
+                    JOIN console_role_permission rp ON rp.role_id=r.id AND rp.permission_id=p.id
+                    WHERE ur.user_id=u.id) THEN 'ALLOW' ELSE 'DENY' END)='ALLOW'
+                """, String.class, project, user, project);
+        boolean download = grants.contains("builtin-sftp:download");
+        boolean upload = account.mode()==AccessMode.READ_WRITE && grants.contains("builtin-sftp:upload");
+        return download || upload ? new ConsoleIdentity(user,project,account.fingerprint(),account.version(),
+                account.mode(),download,upload) : null;
     }
 
     CredentialIdentity authenticateCredential(String login, String subject, String address, String password) {

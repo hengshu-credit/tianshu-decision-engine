@@ -108,3 +108,7 @@ export function revokeProjectAuthToken(projectId, authId, tokenId) {
 export function listProjectAuthAccessLogs(projectId, params) {
   return request({ url: `/rule/project/${projectId}/auth/access-logs`, method: 'get', params })
 }
+
+export function deleteProjectAuth(projectId, authId) {
+  return request.delete('/rule/project/' + projectId + '/auth/' + authId)
+}

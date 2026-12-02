@@ -52,20 +52,30 @@ public class ConsoleTargetAuthorization extends RequestBodyAdviceAdapter impleme
         Object raw = request.getAttribute(HandlerMapping.URI_TEMPLATE_VARIABLES_ATTRIBUTE);
         Map<?, ?> path = raw instanceof Map<?, ?> map ? map : Map.of();
         String uri = request.getRequestURI();
+        if (code != null && code.startsWith("project-auth:") && uri.startsWith("/api/rule/project/")) {
+            Object targetId = path.containsKey("projectId") ? path.get("projectId") : path.get("id");
+            if (targetId == null) throw new ConsoleAccessDeniedException("缺少鉴权所属项目");
+            projects.requirePermission(code, Long.valueOf(targetId.toString()));
+            return;
+        }
         if (uri.startsWith("/api/rule/governance/requests/") && code != null && (code.equals("approval:approve") || code.equals("approval:submit"))) {
             Long id = id(path, request, null, "id");
             if (id != null) resources.requireGovernancePermission(id, code);
             return;
         }
         if (uri.matches("/api/rule/governance/rules/[0-9]+/delete")) {
-            resources.require("RULE", id(path, request, body, "id"), "edit"); return;
+            resources.require("RULE", id(path, request, body, "id"), "delete"); return;
         }
         if (code == null && path.get("type") != null && path.get("id") != null) {
             String type = String.valueOf(path.get("type"));
-            String action = "GET".equals(request.getMethod()) && !uri.endsWith("/deletion-impact") ? "view" : "edit";
+            String action = uri.endsWith("/delete") ? "delete" : "GET".equals(request.getMethod()) ? "view" : "edit";
             resources.require(type, Long.valueOf(path.get("id").toString()), action);
             return;
         }
+        // 文件预览以日志为准，草稿预览从嵌套配置取所属范围，引用校验使用路径中的父对象。
+        if (uri.matches("/api/rule/sftp/logs/[0-9]+/content")
+                || uri.equals("/api/rule/variable/preview") || uri.equals("/api/rule/function/script-test")
+                || uri.matches("/api/rule/dataobject/[0-9]+/field/validate-reference")) return;
         boolean primaryDetail = uri.matches("/api/rule/(project|definition|variable|dataobject|model|function|database|sftp|list|experiment)/[0-9]+")
                 || uri.matches("/api/rule/datasource/(api-config/)?[0-9]+") || uri.matches("/api/rule/dataobject/field/[0-9]+");
         if (code == null || !ConsoleProjectAccess.isProjectPermission(code) || (code.endsWith(":view") && !primaryDetail)
@@ -88,6 +98,12 @@ public class ConsoleTargetAuthorization extends RequestBodyAdviceAdapter impleme
             default -> null;
         };
         if (type == null) return;
+        if (code.equals("model:upload")) {
+            Long projectId = "GLOBAL".equals(request.getParameter("scope")) ? null : id(path, request, body, "projectId");
+            projects.requirePermission(code, projectId);
+            projects.requirePermission("model:create", projectId);
+            return;
+        }
         if (body != null && uri.contains("/api-config/trials") && body.getJSONObject("config") != null) body = body.getJSONObject("config");
         String namedId = switch (type) {
             case "PROJECT" -> "projectId"; case "RULE" -> "definitionId"; case "VARIABLE" -> "variableId";
@@ -105,7 +121,7 @@ public class ConsoleTargetAuthorization extends RequestBodyAdviceAdapter impleme
         }
         if (resourceId != null && resourceId > 0) {
             resources.requirePermission(type, resourceId, code);
-            if (code.equals("approval:submit")) { resources.require(type, resourceId, "edit"); resources.require(type, resourceId, "submit"); }
+            if (code.equals("approval:submit")) resources.require(type, resourceId, "submit");
         } else if (body != null && !"PROJECT".equals(type) && !uri.contains("/trials/")) {
             Long projectId = "GLOBAL".equals(body.getString("scope")) ? null : body.getLong("projectId");
             projects.requirePermission(code, projectId);

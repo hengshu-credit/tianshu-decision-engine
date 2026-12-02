@@ -72,7 +72,7 @@ public class RuleListControllerTest {
                 single.getAnnotation(PostMapping.class).value());
         Assert.assertEquals("approval:submit",
                 single.getAnnotation(RequirePermission.class).value());
-        Assert.assertEquals("approval:submit",
+        Assert.assertEquals("list:upload",
                 imported.getAnnotation(RequirePermission.class).value());
         for (String removed : new String[]{
                 "createRecord", "updateRecord", "deleteRecord"}) {

@@ -66,6 +66,7 @@ public class DecisionArtifactController {
     }
 
     @GetMapping("/{artifactId:\\d+}/download")
+    @com.hengshucredit.rule.server.security.RequirePermission("rule:download")
     public ResponseEntity<byte[]> download(@PathVariable Long artifactId) {
         DecisionArtifact artifact = deploymentService.getArtifact(artifactId);
         if (artifact == null || artifact.getPackageContent() == null) {
@@ -82,6 +83,7 @@ public class DecisionArtifactController {
     }
 
     @GetMapping("/{artifactId:\\d+}/migration-download")
+    @com.hengshucredit.rule.server.security.RequirePermission("rule:download")
     public ResponseEntity<byte[]> migrationDownload(@PathVariable Long artifactId,
                                                     @RequestParam(defaultValue = "true") boolean includeDependencies) {
         byte[] content = deploymentService.migrationPackage(artifactId, includeDependencies);
@@ -94,6 +96,7 @@ public class DecisionArtifactController {
     }
 
     @PostMapping("/import")
+    @com.hengshucredit.rule.server.security.RequirePermission("rule:upload")
     public ApiResponse<ArtifactImportResult> importArtifact(@RequestPart("file") MultipartFile file,
                                                   @RequestParam(required = false)
                                                   String expectedPackageDigest) {
@@ -108,6 +111,7 @@ public class DecisionArtifactController {
     }
 
     @PostMapping("/deploy")
+    @com.hengshucredit.rule.server.security.RequirePermission("rule:deploy")
     public ApiResponse<ArtifactDeployment> deploy(@RequestBody ArtifactDeployRequest request) {
         try {
             return ApiResponse.ok(deploymentService.deploy(request, actor()));

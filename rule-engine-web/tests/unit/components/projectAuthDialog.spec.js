@@ -77,7 +77,7 @@ describe('ProjectAuthDialog', () => {
   test('仅拥有部分项目编辑权限的管理员不能操作其他项目或全部项目的既有凭据', async () => {
     const wrapper = await mountDialog()
     await wrapper.setProps({ institution: true })
-    setCurrentUser({ permissions: ['institution-auth:manage', 'project:edit'], projectAccessMode: 'SELECTED', projectIds: [2] })
+    setCurrentUser({ permissions: ['institution-auth:edit', 'project-auth:grant'], projectAccessMode: 'SELECTED', projectIds: [2] })
     try {
       expect(wrapper.vm.mayManageAccess({ projectAccessMode: 'ALL' })).toBe(false)
       expect(wrapper.vm.mayManageAccess({ projectAccessMode: 'SELECTED', accessProjectIds: [2, 3] })).toBe(false)
@@ -104,11 +104,12 @@ describe('ProjectAuthDialog', () => {
     wrapper.unmount()
   })
 
-  test('鉴权配置变更入口受项目编辑权限控制', async () => {
+  test('新增鉴权入口单独检查所属项目的新增权限', async () => {
     const permissions = []
     const wrapper = await mountDialog(permissions)
 
-    expect(permissions).toContainEqual({ code: 'project:edit', projectId: 7, scope: 'PROJECT' })
+    expect(permissions).not.toContainEqual({ code: 'project:edit', projectId: 7, scope: 'PROJECT' })
+    expect(permissions).toContainEqual({ code: 'project-auth:create', projectId: 7, scope: 'PROJECT' })
     wrapper.unmount()
   })
 

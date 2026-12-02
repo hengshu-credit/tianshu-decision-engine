@@ -47,11 +47,16 @@ public class ConsoleOperationLogController {
         String module = location.module();
         if ("account".equals(module)) {
             if (!access.can("account:view") && !access.can("role:view") && !access.can("role:manage") && !access.can("account:audit")) access.require("account:view");
+        } else if ("field".equals(module)) {
+            access.requireAny("variable:view","builtin-variable:view","constant:view","builtin-constant:view",
+                    "object:view","builtin-object:view","validation:view","builtin-validation:view","mock:view","builtin-mock:view");
+        } else if ("function".equals(module)) {
+            access.requireAny("function:view","builtin-function:view");
         } else if ("sftp".equals(module)) {
-            if (page.split("\\?", 2)[0].equals("/sftp/logs")) access.require("sftp:logs");
-            else access.requireAny("sftp:view", "sftp:logs", "system:sftp-accounts", "system:sftp-policy", "system:sftp-unblock");
+            if (page.split("\\?", 2)[0].equals("/sftp/logs")) access.requireAny("sftp:logs","builtin-sftp:logs");
+            else access.requireAny("sftp:view", "builtin-sftp:view", "sftp:logs", "builtin-sftp:logs", "system:sftp-accounts", "system:sftp-policy", "system:sftp-unblock");
         } else if ("project".equals(module) && page.split("\\?", 2)[0].equals("/project")) {
-            access.requireAny("project:view", "institution-auth:view", "institution-auth:manage");
+            access.requireAny("project:view", "institution-auth:view");
         } else if (!"dashboard".equals(module)) access.require(module + ":view");
         if (!"PAGE_VIEW".equals(activity.action())) access.requireResource(activity.resourceType(), "view");
         var state = ConsoleOperationAudit.state(request);

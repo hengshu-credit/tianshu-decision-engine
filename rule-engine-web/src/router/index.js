@@ -1,3 +1,4 @@
+import { fieldViews, moduleViews } from '@/security/builtinPermissions'
 import { SFTP_MENU_PERMISSIONS } from '@/layout/layoutState'
 import { fetchConsoleConfig, fetchMe } from '@/api/consoleBootstrap'
 import { getCurrentUser } from '@/security/permissionState'
@@ -84,7 +85,7 @@ const routes = [
         path: 'project',
         name: 'ProjectList',
         component: menuView('ProjectList'),
-        meta: { title: '项目管理', permission: ['project:view', 'institution-auth:view', 'institution-auth:manage'] }
+        meta: { title: '项目管理', permission: ['project:view', 'institution-auth:view'] }
       },
       {
         path: 'rule',
@@ -362,13 +363,13 @@ function inferRoutePermission(path) {
   if (value.startsWith('lineage')) return 'lineage:view'
   if (value.startsWith('rule') || value.startsWith('designer') ||
       value.startsWith('test')) return 'rule:view'
-  if (value.startsWith('variable')) return 'field:view'
+  if (value.startsWith('variable')) return fieldViews
   if (value.startsWith('datasource')) return 'datasource:view'
   if (value.startsWith('database')) return 'database:view'
-  if (value === 'sftp/logs') return 'sftp:logs'
+  if (value === 'sftp/logs') return ['sftp:logs', 'builtin-sftp:logs']
   if (value === 'sftp') return SFTP_MENU_PERMISSIONS
   if (value.startsWith('model')) return 'model:view'
-  if (value.startsWith('function')) return 'function:view'
+  if (value.startsWith('function')) return moduleViews('function')
   if (value.startsWith('approval')) return 'approval:view'
   if (value.startsWith('experiment')) return 'experiment:view'
   if (value.startsWith('account')) return 'account:view'

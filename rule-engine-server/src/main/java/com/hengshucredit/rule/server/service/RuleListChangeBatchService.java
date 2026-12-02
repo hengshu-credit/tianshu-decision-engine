@@ -73,6 +73,9 @@ public class RuleListChangeBatchService {
     private static final int MAX_IMPORT_ROWS = 100_000;
 
     @Resource
+    private com.hengshucredit.rule.server.security.ConsoleProjectAccess consoleAccess;
+
+    @Resource
     private RuleListChangeBatchMapper batchMapper;
     @Resource
     private RuleListChangeItemMapper itemMapper;
@@ -300,6 +303,20 @@ public class RuleListChangeBatchService {
         String operator = requireActor(actor);
         List<RuleListChangeItem> items = validateCandidates(
                 listId, candidates);
+        if (consoleAccess != null) {
+            Long projectId = "GLOBAL".equals(library.getScope()) ? null : library.getProjectId();
+            consoleAccess.requirePermission("list:submit", projectId);
+            consoleAccess.requirePermission("approval:submit", projectId);
+            if ("IMPORT".equals(sourceType)) consoleAccess.requirePermission("list:upload", projectId);
+            for (String operation : items.stream().map(RuleListChangeItem::getOperation).filter(Objects::nonNull).distinct().toList()) {
+                switch (operation) {
+                    case "ADD" -> consoleAccess.requirePermission("list:create", projectId);
+                    case "UPDATE" -> consoleAccess.requirePermission("list:edit", projectId);
+                    case "DELETE" -> consoleAccess.requirePermission("list:delete", projectId);
+                    default -> { /* 非法操作由行校验报告。 */ }
+                }
+            }
+        }
         BatchCounts counts = counts(items);
         String digest = digest(items);
         boolean submittable = counts.invalidCount == 0

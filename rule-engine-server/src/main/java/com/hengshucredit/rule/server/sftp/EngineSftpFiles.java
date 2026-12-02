@@ -32,6 +32,7 @@ public class EngineSftpFiles {
         int slash = relative.indexOf('/');
         if (slash < 0 || !relative.substring(0,slash).matches("u[1-9][0-9]{0,17}")) throw new IllegalArgumentException("请提供带上传账户的项目文件路径");
         var scope = access == null ? null : access.current();
+        if (scope != null) access.requirePermission("builtin-sftp:download", project);
         if (scope != null && (!scope.allowsProject(project) || scope.userId() == null || !relative.startsWith("u" + scope.userId() + "/")))
             throw new com.hengshucredit.rule.server.security.ConsoleAccessDeniedException("仅可读取本人在授权项目中的文件");
         return relative;
@@ -63,6 +64,7 @@ public class EngineSftpFiles {
         if (uploaded != null) throw new IllegalArgumentException("请选择一种文件来源");
         var scope = access.current();
         if (scope == null || scope.userId() == null) throw new IllegalArgumentException("需要已登录的控制台账户");
+        access.requirePermission("builtin-sftp:download",null);
         String path = "/private/u" + scope.userId() + "/" + DefaultSftpClient.relative(address);
         return new InboxFile(client, path, client.size(path));
     }

@@ -112,7 +112,7 @@
             >关联全局规则</el-button
           >
           <el-button
-            v-permission="'rule:edit'"
+            v-permission="'rule:create'"
             type="primary"
             size="small"
             :icon="ElIconDocumentAdd"
@@ -234,7 +234,7 @@
             >
             <governance-publish-action resource-type="RULE" :resource-id="row.definitionId || row.id" />
             <el-button
-              v-permission="'rule:edit'"
+              v-permission="'rule:delete'"
               link
               data-action="delete"
               size="small"
@@ -313,13 +313,13 @@
         <div>
           <el-button size="small" :disabled="creating" @click="closeConfigurationDialog('dlgVis')">取消</el-button
           ><el-button
-            v-permission="'rule:edit'"
+            v-permission="'rule:create'"
             size="small"
             :disabled="creating"
             @click="submit(false)"
             >仅创建</el-button
           >
-          <el-button v-permission="'rule:edit'" size="small" type="primary" :loading="creating" :disabled="creating" @click="submit(true)">创建并继续配置</el-button>
+          <el-button v-permission="'rule:create'" size="small" type="primary" :loading="creating" :disabled="creating" @click="submit(true)">创建并继续配置</el-button>
         </div>
       </template>
     </el-dialog>

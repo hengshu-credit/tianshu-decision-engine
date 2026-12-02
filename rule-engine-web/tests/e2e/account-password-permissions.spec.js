@@ -1,7 +1,7 @@
 const { expect, test } = require('@playwright/test')
 const { installDistRoutes } = require('./support/distRoutes.cjs')
 
-async function setup(page, permissions, accounts) {
+async function setup(page, permissions, accountRows = [{ id: 10, username: 'target', displayName: '目标账户', status: 1, roleIds: [2], roleCodes: [], projectIds: [1] }], options = {}) {
   const saved = []
   const profile = { username: 'demo', displayName: '演示账户', email: '', registrationStatus: 'ACTIVE' }
   const fixtures = new Map([
@@ -12,10 +12,20 @@ async function setup(page, permissions, accounts) {
     ['/api/auth/console/profile', profile],
     ['PUT /api/auth/console/profile', ({ request }) => ({ ...profile, ...request.postDataJSON() })],
     ['POST /api/auth/console/password/change', ({ request }) => { saved.push(request.postDataJSON()); return null }],
-    ['/api/rule/console/accounts', accounts || [{ id: 10, username: 'target', displayName: '目标账户', status: 1, roleIds: [2], roleCodes: [], projectIds: [1] }]],
+    ['/api/rule/console/accounts', accountRows],
     ['POST /api/rule/console/accounts', ({ request }) => { saved.push(request.postDataJSON()); return request.postDataJSON() }],
-    ['/api/rule/console/roles', []],
-    ['/api/rule/console/permissions', []],
+    ['/api/rule/console/roles', options.roles || []],
+    ['/api/rule/console/permissions', options.catalog || []],
+    ['PUT /api/rule/console/accounts/10/permissions', ({ request }) => {
+      const payload = request.postDataJSON()
+      Object.assign(accountRows[0], payload)
+      saved.push(payload)
+      return null
+    }],
+    ['POST /api/rule/console/roles', ({ request }) => { saved.push(request.postDataJSON()); return null }],
+    ['/api/rule/console/accounts/project-options', [
+      { id: 1, projectCode: 'A', projectName: '甲项目' }, { id: 2, projectCode: 'B', projectName: '乙项目' }
+    ]],
   ])
   const origin = process.env.E2E_DEV_URL || 'http://tianshu.local'
   const checks = await installDistRoutes(page, { apiData: fixtures, origin, liveStatic: Boolean(process.env.E2E_DEV_URL) })
@@ -78,5 +88,83 @@ test('超级管理员隐藏权限调整和停用操作', async ({ page }) => {
   const dialog = page.getByRole('dialog', { name: '编辑账户' })
   await expect(dialog.getByText('项目范围', { exact: true })).toHaveCount(0)
   await expect(dialog.getByText('角色', { exact: true })).toHaveCount(0)
+  state.assertClean()
+})
+
+const catalog = [
+  { permissionGroup: '数据库管理', permissionCode: 'database:view', permissionName: '查看数据库' },
+  { permissionGroup: '数据库管理', permissionCode: 'database:create', permissionName: '新增数据库' },
+  { permissionGroup: '全局项目鉴权', permissionCode: 'institution-auth:delete', permissionName: '删除全局鉴权' }
+]
+const roles = [{ id: 2, roleCode: 'READER', roleName: '数据查看员', status: 1, permissionCodes: ['database:view'] }]
+
+async function choose(page, dialog, label, name) {
+  await dialog.locator('.el-select__wrapper').filter({ has: page.getByRole('combobox', { name: label, exact: true }) }).click()
+  const listId = await dialog.getByRole('combobox', { name: label, exact: true }).getAttribute('aria-controls')
+  await page.locator('#' + listId).getByRole('option', { name, exact: true }).click()
+}
+
+test('配置指定项目批量授权后预览项目与全局，保存再打开保留授权', async ({ page }) => {
+  const state = await setup(page, ['account:role-assign'], undefined, { catalog, roles })
+  await page.goto(`${state.origin}/#/account`)
+  const adjust = page.getByRole('button', { name: '权限调整', exact: true })
+  await adjust.click()
+  const dialog = page.getByRole('dialog', { name: '账户权限调整' })
+  await dialog.getByText('不可访问', { exact: true }).click()
+  await dialog.getByText('指定项目', { exact: true }).click()
+  const projects = dialog.locator('.el-form-item').filter({ has: page.getByText('可访问项目', { exact: true }) }).getByRole('combobox')
+  await dialog.locator('.el-form-item').filter({ has: page.getByText('可访问项目', { exact: true }) }).locator('.el-select__wrapper').click()
+  await page.getByRole('option', { name: '乙项目 (B)' }).click()
+  await projects.press('Escape')
+  await choose(page, dialog, '配置权限范围', '批量配置项目')
+  const batch = dialog.getByRole('combobox', { name: '批量配置的项目', exact: true })
+  await dialog.locator('.el-select__wrapper').filter({ has: page.getByRole('combobox', { name: '批量配置的项目', exact: true }) }).click()
+  const batchList = page.locator('#' + await batch.getAttribute('aria-controls'))
+  for (const project of ['甲项目 (A)', '乙项目 (B)']) await batchList.getByRole('option', { name: project }).click()
+  await batch.press('Escape')
+  const editPane = dialog.getByRole('tabpanel', { name: '配置授权' })
+  await expect(editPane.getByText('删除全局鉴权')).toHaveCount(0)
+  await choose(page, dialog, '配置权限模块', '数据库管理')
+  await editPane.getByRole('row').filter({ hasText: '新增数据库' }).getByText('允许', { exact: true }).first().click()
+  await dialog.getByRole('tab', { name: '实际权限预览' }).click()
+  const preview = dialog.getByRole('tabpanel', { name: '实际权限预览' })
+  await expect(preview.getByRole('row').filter({ hasText: '查看数据库' })).toContainText('全局不可访问')
+  for (const project of ['甲项目 (A)', '乙项目 (B)']) {
+    await choose(page, dialog, '预览范围', project)
+    await expect(preview.getByRole('row').filter({ hasText: '新增数据库' })).toContainText('项目单独调整允许')
+  }
+  await dialog.getByRole('button', { name: '保存调整' }).click()
+  await expect(dialog).not.toBeVisible()
+  expect(state.saved).toEqual([{
+    roleIds: [2], projectIds: [1, 2], projectAccessMode: 'SELECTED', globalAccessible: false, globalEditable: false,
+    projectPermissionOverrides: { 1: { 'database:create': 'ALLOW' }, 2: { 'database:create': 'ALLOW' } }, permissionOverrides: {}
+  }])
+  await adjust.click()
+  await expect(dialog.getByRole('radio', { name: '不可访问' })).toBeChecked()
+  await choose(page, dialog, '配置权限范围', '乙项目 (B)')
+  await expect(dialog.getByRole('row').filter({ hasText: '新增数据库' }).getByRole('radio', { name: '允许' })).toBeChecked()
+  await page.setViewportSize({ width: 390, height: 844 })
+  const metrics = await dialog.evaluate(element => ({
+    dialog: element.getBoundingClientRect().width,
+    body: element.querySelector('.el-dialog__body').clientWidth,
+    scroll: element.querySelector('.el-dialog__body').scrollWidth,
+    viewport: document.documentElement.clientWidth
+  }))
+  expect(metrics.dialog).toBeLessThanOrEqual(metrics.viewport)
+  expect(metrics.scroll).toBeLessThanOrEqual(metrics.body + 1)
+  state.assertClean()
+})
+
+test('按模块筛选角色权限时保留其他模块原有操作', async ({ page }) => {
+  const state = await setup(page, ['role:view', 'role:manage'], undefined, { catalog, roles })
+  await page.goto(`${state.origin}/#/account`)
+  await page.getByRole('button', { name: '配置权限' }).click()
+  const dialog = page.getByRole('dialog', { name: '配置角色' })
+  await choose(page, dialog, '角色权限模块', '全局项目鉴权')
+  await expect(dialog.getByRole('checkbox', { name: '查看数据库' })).toHaveCount(0)
+  await dialog.getByText('删除全局鉴权', { exact: true }).click()
+  await dialog.getByRole('button', { name: '保存角色' }).click()
+  await expect(dialog).not.toBeVisible()
+  expect(state.saved[0].permissionCodes).toEqual(['database:view', 'institution-auth:delete'])
   state.assertClean()
 })

@@ -44,6 +44,13 @@ public class ConsolePermissionInterceptor implements HandlerInterceptor {
                 }
                 return true;
             }
+            if ("sftp:logs".equals(implicitPermission)) {
+                Long user = resolveUserId(request.getSession(false));
+                if (user != null && permissionService.hasPermission(user, "builtin-sftp:logs")) {
+                    request.setAttribute(AUTHORIZED_PERMISSION, "builtin-sftp:logs");
+                    return true;
+                }
+            }
             return authorize(request, response, implicitPermission);
         }
         Long userId = resolveUserId(request.getSession(false));
@@ -109,7 +116,7 @@ public class ConsolePermissionInterceptor implements HandlerInterceptor {
             return null;
         }
         if ("project".equals(module) && path.endsWith("/full")) {
-            return "project:edit";
+            return "project-auth:reveal";
         }
         String method = request.getMethod();
         if ("GET".equalsIgnoreCase(method)
@@ -120,12 +127,14 @@ public class ConsolePermissionInterceptor implements HandlerInterceptor {
         String lowerPath = path.toLowerCase();
         if (lowerPath.matches(
                 ".*/(approve|reject)(/.*)?$")) {
-            return "approval:approve";
+            return module + ":approve";
         }
         if (lowerPath.matches(
                 ".*/(submit|publish|unpublish|offline|rollback)(/.*)?$")) {
             return module + ":submit";
         }
+        if ("DELETE".equalsIgnoreCase(method)) return module + ":delete";
+        if ("POST".equalsIgnoreCase(method) && (path.matches("/api/rule/(database|datasource|definition|project)") || path.equals("/api/rule/datasource/api-config"))) return module + ":create";
         return module + ":edit";
     }
 
@@ -135,7 +144,9 @@ public class ConsolePermissionInterceptor implements HandlerInterceptor {
             case "project", "model", "datasource", "database", "function",
                  "experiment", "list", "billing", "lineage" -> namespace;
             case "definition", "expression", "artifact" -> "rule";
-            case "variable", "dataobject", "field-validation" -> "field";
+            case "variable" -> "variable";
+            case "dataobject" -> "object";
+            case "field-validation" -> "validation";
             case "log", "runtime-log" -> "log";
             case "sftp" -> "sftp";
             default -> null;

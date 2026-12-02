@@ -181,6 +181,34 @@ public class OfflineProjectBindingTest {
         return new TransferImportOptions(target, "PROJECT", "REUSE", policy, "_copy", create, code, "目标项目", bindings);
     }
 
+    @Test public void importCreatesOnlyWithTargetProjectCreateSubmitAndResourceApproval() {
+        for (String missing : List.of("function:upload", "function:create", "function:submit", "function:approve", "")) {
+            var f = new Fixture();
+            var grants = new java.util.HashSet<>(List.of("transfer:import", "function:view", "function:upload", "function:create",
+                    "function:submit", "function:approve", "approval:submit", "approval:approve"));
+            if (!missing.isEmpty()) {
+                grants.remove(missing);
+                grants.add("function:edit");
+            }
+            var scope = new com.hengshucredit.rule.server.security.ConsoleProjectAccess.Scope(7L, java.util.Set.of(99L),
+                    grants, false, false, false, Map.of());
+            var access = new com.hengshucredit.rule.server.security.ConsoleProjectAccess() {
+                @Override public Scope current() { return scope; }
+            };
+            ReflectionTestUtils.setField(f.service, "consoleProjects", access);
+            ReflectionTestUtils.setField(f.service, "consoleResources", new com.hengshucredit.rule.server.security.ConsoleResourceAccess(access,null,null));
+            if (missing.isEmpty()) {
+                f.service.apply(bundle(), options(99L, "REUSE", false, null, Map.of()), "tester");
+                assertEquals("CREATE", f.drafts.get(0).getAction());
+                assertEquals(Long.valueOf(99L), f.drafts.get(0).getProjectId());
+            } else {
+                assertThrows(com.hengshucredit.rule.server.security.ConsoleAccessDeniedException.class,
+                        () -> f.service.apply(bundle(), options(99L, "REUSE", false, null, Map.of()), "tester"));
+                assertTrue(f.drafts.isEmpty());
+            }
+        }
+    }
+
     private static byte[] bundle() {
         return new TransferBundleCodec().encode(new TransferBundle(List.of("FUNCTION:51"), List.of(
                 new TransferBundle.Resource("FUNCTION:51", Map.of("id", 51L, "funcCode", "fn", "scope", "PROJECT", "projectId", 7L),

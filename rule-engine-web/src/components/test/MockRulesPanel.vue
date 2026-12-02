@@ -15,13 +15,13 @@
       <el-button link size="small" type="primary" :data-rule-id="row.id" @click="testRow(row)">测试</el-button>
       <el-button link type="primary" @click="edit(row)">{{ canEdit(row) ? '编辑' : '查看' }}</el-button>
       <el-button v-if="canEdit(row)" link type="primary" @click="bindingRule=row">关联字段</el-button>
-      <el-button v-if="canEdit(row) && !row.builtin" link type="danger" @click="remove(row)">删除</el-button>
+      <el-button v-if="!row.builtin && hasPermission('mock:delete', row)" link type="danger" @click="remove(row)">删除</el-button>
     </template>
     <mock-field-bindings v-if="bindingRule" :rule="bindingRule" @close="bindingRule=null" />
     <el-dialog v-model="visible" :title="testMode ? '测试 Mock 规则' : draft.id ? 'Mock 规则详情' : '新增 Mock 规则'" width="min(620px, 95vw)" append-to-body>
       <el-form label-position="top" :disabled="(!testMode && !editable) || saving">
         <template v-if="!testMode">
-        <scope-project-fields edit-permission="field:edit" v-model:scope="draft.scope" v-model:project-id="draft.projectId" :disabled="!!draft.id" @scope-change="draft.projectId=null" />
+        <scope-project-fields :edit-permission="draft.id ? (draft.builtin ? 'builtin-mock:edit' : 'mock:edit') : 'mock:create'" v-model:scope="draft.scope" v-model:project-id="draft.projectId" :disabled="!!draft.id" @scope-change="draft.projectId=null" />
         <el-form-item label="规则名称"><el-input v-model="draft.name" maxlength="128" /></el-form-item>
         <el-form-item label="字段类型"><el-select v-model="draft.valueType" :disabled="!!draft.id" @change="setGenerator('FIXED')">
           <el-option v-for="(name,key) in mockTypes" :key="key" :label="name" :value="key" />
@@ -70,8 +70,8 @@ try {
     localStorage.setItem(columnStorageKey, JSON.stringify({ version: 2, visibleKeys: keys }))
   }
 } catch { /* 浏览器存储不可用时使用默认列。 */ }
-const canCreate = computed(() => hasPermission('field:edit'))
-const canEdit = row => hasPermission('field:edit', row)
+const canCreate = computed(() => hasPermission('mock:create'))
+const canEdit = row => hasPermission(row.builtin ? 'builtin-mock:edit' : 'mock:edit', row)
 const editable = computed(() => draft.value.id ? canEdit(draft.value) : canCreate.value)
 const bindingRule = ref(null), preview = ref(''), previewing = ref(false)
 const rules = ref([]), loading = ref(false), error = ref(''), draft = ref({}), visible = ref(false), saving = ref(false)

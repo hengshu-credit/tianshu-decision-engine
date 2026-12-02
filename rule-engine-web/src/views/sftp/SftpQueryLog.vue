@@ -18,7 +18,7 @@
           <template v-else>{{ row[column.key] || '—' }}</template>
         </template>
       </el-table-column>
-      <el-table-column label="操作" width="90" fixed="right" align="center"><template #default="{ row }"><el-button v-permission="{ code: 'sftp:content', projectId: row.projectId }" link type="primary" size="small" :disabled="row.success !== 1" @click="preview(row)">预览</el-button></template></el-table-column>
+      <el-table-column label="操作" width="90" fixed="right" align="center"><template #default="{ row }"><el-button v-permission="{ code: downloadPermission(row), projectId: row.projectId }" link type="primary" size="small" :disabled="row.success !== 1" @click="preview(row)">预览</el-button></template></el-table-column>
     </el-table>
     <el-pagination style="margin-top: 12px; text-align: right" :current-page="query.pageNum" :page-size="query.pageSize" :total="total" layout="total,sizes,prev,pager,next" :page-sizes="[10, 20, 30, 50]" @current-change="p => { query.pageNum = p; load() }" @size-change="s => { query.pageSize = s; query.pageNum = 1; load() }" />
     <el-dialog v-model="previewVisible" title="SFTP 文件预览" width="900px" destroy-on-close><div v-if="previewLoading" class="preview-state">正在从 SFTP 读取文件…</div><el-alert v-else-if="previewError" type="error" :title="previewError" :closable="false" show-icon /><template v-else-if="previewUrl"><img v-if="previewKind === 'image'" :src="previewUrl" class="preview-image" alt="SFTP 文件预览" /><iframe v-else-if="previewKind === 'pdf'" :src="previewUrl" class="preview-frame" title="PDF 文件预览" /><pre v-else-if="previewText" class="preview-text">{{ previewText }}</pre><div v-else class="preview-state">当前文件类型不支持内嵌预览。</div><a :href="previewUrl" download="sftp-file">下载文件</a></template><div v-else class="preview-state">暂无可预览内容。</div></el-dialog>
@@ -77,6 +77,11 @@ export default {
     },
     reset() { this.query = { ...this.query, pageNum: 1, projectCode: '', traceId: '', success: null }; this.load() },
     actionLabel(value) { return { SFTP_VARIABLE_READ: '变量读取', SFTP_QUERY: '文件查询', TEST_CONNECTION: '连接测试', TEST_CONNECTION_DRAFT: '草稿连接测试' }[value] || value || 'SFTP 调用' },
+    downloadPermission(row) {
+      try { if (row.actionType === 'SFTP_VARIABLE_READ' && JSON.parse(row.requestBody || '{}').engineSftp === true) return 'builtin-sftp:download' }
+      catch { /* 缺少内置读取标记的历史日志按外部连接校验。 */ }
+      return 'sftp:download'
+    },
     remotePath(row) { try { return JSON.parse(row.requestBody || '{}').remotePath || '—' } catch (e) { return '—' } },
     responseValue(row, key) { try { return JSON.parse(row.responseBody || '{}')[key] } catch (e) { return null } },
     cacheSummary(row) { const status = this.responseValue(row, 'cacheStatus'); const origin = this.responseValue(row, 'dataOrigin'); return [status, origin].filter(Boolean).join(' / ') || '—' },

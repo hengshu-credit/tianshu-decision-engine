@@ -75,6 +75,7 @@ public class DbDatasourceController {
     }
 
     @PostMapping("/{id:\\d+}/test")
+    @com.hengshucredit.rule.server.security.RequirePermission("database:test")
     public ApiResponse<String> testSavedConnection(@PathVariable Long id) {
         long start = System.currentTimeMillis();
         LocalDateTime startTime = LocalDateTime.now();
@@ -92,6 +93,7 @@ public class DbDatasourceController {
     }
 
     @PostMapping("/test")
+    @com.hengshucredit.rule.server.security.RequirePermission("database:test")
     public ApiResponse<String> testConnection(@RequestBody RuleDbDatasource datasource) {
         long start = System.currentTimeMillis();
         LocalDateTime startTime = LocalDateTime.now();
@@ -108,6 +110,7 @@ public class DbDatasourceController {
     }
 
     @PostMapping("/{id:\\d+}/query")
+    @com.hengshucredit.rule.server.security.RequirePermission("database:test")
     public ApiResponse<List<Map<String, Object>>> query(@PathVariable Long id, @RequestBody Map<String, Object> body) {
         long start = System.currentTimeMillis();
         LocalDateTime startTime = LocalDateTime.now();

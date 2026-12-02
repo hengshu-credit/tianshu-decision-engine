@@ -42,7 +42,7 @@ public class BillingStatementService {
         // 两次汇总读取均经过控制台记录归属过滤。客户端只提交汇总 ID。
         var row = summaries.selectById(id);
         if (row == null) throw new IllegalArgumentException("汇总已刷新或不可访问，请重新查询");
-        access.requirePermission("billing:edit", row.getProjectId());
+        access.requirePermission("billing:send", row.getProjectId());
         if (row.getBillingConfigId() == null || row.getProjectId() == null)
             throw new IllegalArgumentException("这条汇总缺少可确认的项目或计费配置，请刷新对应日期后重试");
         var config = configs.selectById(row.getBillingConfigId());

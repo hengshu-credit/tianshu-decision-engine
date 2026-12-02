@@ -53,7 +53,7 @@ docker compose --env-file .env.server -f docker/docker-compose.sftp.yml -f docke
 
 合作机构使用 Basic、API Key 或 HMAC 凭据时，在「项目管理 → 全局项目鉴权」中开通 SFTP，可直接使用标准客户端进行一次 SSH 密码登录。[机构凭据与登录名](institution-sftp.md)
 
-升级后，超级管理员登录时会同步新增权限。普通角色和账户需在账户管理中显式授权。外部数据源使用 `sftp:view`、`sftp:edit` 和 `sftp:submit`。查询日志使用 `sftp:logs`，读取日志关联的文件另需 `sftp:content`，外部数据源还须在可查看范围内。项目覆盖和跨账户记录限制继续生效。
+升级后，超级管理员登录时会同步新增权限。普通角色和账户需在账户管理中显式授权。外部数据源的查看、新增、编辑、删除、测试、提交和审批可分别授权。日志列表及文件预览分别要求对应来源的 `sftp:logs` / `sftp:download` 或 `builtin-sftp:logs` / `builtin-sftp:download`。控制台账户使用公钥登录时，个人目录取全局权限，项目目录取所属项目权限。读取要求 `builtin-sftp:download`，写入要求 `builtin-sftp:upload` 且该公钥账户为读写模式。项目覆盖和跨账户记录限制继续生效。
 
 内置服务的上传账户、限流策略、查看与解除封禁分别使用 `system:sftp-accounts`、`system:sftp-policy` 和 `system:sftp-unblock`，均需全局可编辑。模型替换需要所属范围的 `model:edit` 和 `model:replace`，下载含模型原件的决策制品和离线迁移包另需各模型的 `model:download`。
 

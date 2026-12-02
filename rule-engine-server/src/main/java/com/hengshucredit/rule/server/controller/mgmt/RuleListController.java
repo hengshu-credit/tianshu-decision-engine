@@ -126,7 +126,7 @@ public class RuleListController {
     }
 
     @PostMapping("/{listId:\\d+}/import")
-    @RequirePermission("approval:submit")
+    @com.hengshucredit.rule.server.security.RequirePermission("list:upload")
     public ApiResponse<RuleListChangeBatchResult> importRecords(
             @PathVariable Long listId,
             @RequestPart("file") MultipartFile file) {

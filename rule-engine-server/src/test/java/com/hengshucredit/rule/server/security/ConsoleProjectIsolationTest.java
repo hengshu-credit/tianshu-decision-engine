@@ -34,6 +34,7 @@ public class ConsoleProjectIsolationTest {
                 "rule_definition", "rule_definition_ref", "rule_revision", "governance_approval_request", "rule_regression_evidence", "rule_regression_evidence_latest"));
         jdbc.update("INSERT INTO rule_project(id,project_code,project_name) VALUES (1,'A','Project A'),(2,'B','Project B')");
         jdbc.update("INSERT INTO rule_variable(id,project_id,scope,var_code,var_label,var_type,var_source) VALUES (10,0,'GLOBAL','global','Global','STRING','INPUT'),(11,1,'PROJECT','a','A','STRING','INPUT'),(12,2,'PROJECT','b','B','STRING','INPUT')");
+        jdbc.update("UPDATE rule_variable SET built_in=0");
         jdbc.update("INSERT INTO rule_variable_option(id,variable_id,option_value,option_label) VALUES (1,11,'a','A'),(2,12,'b','B')");
         access = new ConsoleProjectAccess() { @Override public Scope current() { return scope; } };
         policy = new ConsoleDataPermissionHandler(access);
@@ -51,6 +52,24 @@ public class ConsoleProjectIsolationTest {
         sessions = new SqlSessionTemplate(sf); variables = sessions.getMapper(RuleVariableMapper.class); options = sessions.getMapper(RuleVariableOptionMapper.class);
     }
     @After public void cleanup() { if (jdbc != null) jdbc.execute("SHUTDOWN"); }
+
+    @Test public void storedOriginSeparatesSeededFieldsConstantsAndUnclassifiedLegacyGlobalRows() {
+        jdbc.update("UPDATE rule_variable SET built_in=1 WHERE id=10");
+        jdbc.update("INSERT INTO rule_variable(id,project_id,scope,var_code,var_label,var_type,var_source,built_in) VALUES "
+                + "(13,0,'GLOBAL','legacy','历史未知','STRING','INPUT',NULL),"
+                + "(14,0,'GLOBAL','c','常量','STRING','CONSTANT',1)");
+        permissions(true, Set.of(), true, Set.of("variable:view"), Map.of());
+        assertEquals(Set.of(11L,12L), visibleIds());
+        permissions(false, Set.of(), true, Set.of("builtin-variable:view"), Map.of());
+        assertEquals(Set.of(10L), visibleIds());
+        permissions(false, Set.of(), true, Set.of("builtin-constant:view"), Map.of());
+        assertEquals(Set.of(14L), visibleIds());
+        permissions(false, Set.of(), true, Set.of("builtin-variable:view","variable:view"), Map.of());
+        assertEquals(Set.of(10L,13L), visibleIds());
+        var spoofed = com.alibaba.fastjson.JSON.parseObject("{\"builtIn\":false,\"varSource\":\"INPUT\"}");
+        assertEquals(List.of("builtin-constant","builtin-variable"),BuiltinPermissionCatalog.rowModules(jdbc,"VARIABLE",14L,spoofed));
+        assertEquals(List.of("variable","builtin-variable"),BuiltinPermissionCatalog.rowModules(jdbc,"VARIABLE",13L,spoofed));
+    }
 
     @Test public void regressionReportsRequireBothRuleAndExecutionProjectVisibility() {
         jdbc.update("INSERT INTO rule_definition(id,project_id,scope,rule_code,rule_name,model_type) VALUES (21,1,'PROJECT','RA','RA','SCRIPT'),(22,2,'PROJECT','RB','RB','SCRIPT'),(23,0,'GLOBAL','RG','RG','SCRIPT')");
@@ -78,26 +97,66 @@ public class ConsoleProjectIsolationTest {
     }
 
     @Test public void defaultsApplyToEveryProjectUnlessOverridden() {
-        permissions(true, Set.of(), true, Set.of("field:view"), Map.of());
+        permissions(true, Set.of(), true, Set.of("variable:view"), Map.of());
         assertEquals(Set.of(10L,11L,12L), visibleIds());
-        permissions(true, Set.of(), true, Set.of("field:view"), Map.of(2L, Map.of("field:view", "DENY")));
+        permissions(true, Set.of(), true, Set.of("variable:view"), Map.of(2L, Map.of("variable:view", "DENY")));
         assertEquals(Set.of(10L,11L), visibleIds());
         assertNull(variables.selectById(12L));
     }
     @Test public void selectedEmptyMeansOnlyGlobalAndNoModuleMeansNoGlobal() {
-        permissions(false, Set.of(), true, Set.of("field:view"), Map.of());
+        permissions(false, Set.of(), true, Set.of("variable:view"), Map.of());
         assertEquals(Set.of(10L), visibleIds());
         permissions(true, Set.of(), true, Set.of(), Map.of());
         assertTrue(visibleIds().isEmpty());
     }
-    @Test public void projectAllowDoesNotGrantGlobalOrOtherProjects() {
-        permissions(true, Set.of(), true, Set.of(), Map.of(1L, Map.of("field:view", "ALLOW")));
+
+    @Test public void globalVisibilityIsIndependentOfSelectedProjectsAndGlobalEditFlag() {
+        jdbc.update("UPDATE rule_variable SET built_in=0 WHERE id=10");
+        var grants = Set.of("variable:view", "variable:edit", "account:password-change");
+        scope = new ConsoleProjectAccess.Scope(7L, Set.of(1L), grants, false, false, true, Map.of());
         assertEquals(Set.of(11L), visibleIds());
-        assertTrue(scope.availablePermissions().contains("field:view"));
-        assertFalse(scope.globalCan("field:view"));
+        assertFalse(scope.can("variable:edit", null));
+        assertTrue(scope.can("account:password-change"));
+        assertThrows(ConsoleAccessDeniedException.class, access::requireGlobalEditable);
+        assertThrows(ConsoleAccessDeniedException.class, () -> access.requireScope("GLOBAL", 0L));
+        assertEquals(0, variables.deleteById(10L));
+        var assigned = variables.selectById(11L);
+        assigned.setVarLabel("编辑授权项目");
+        assertEquals(1, variables.updateById(assigned));
+
+        scope = new ConsoleProjectAccess.Scope(7L, Set.of(), grants, true, false, true, Map.of());
+        assertEquals(Set.of(11L,12L), visibleIds());
+        scope = new ConsoleProjectAccess.Scope(7L, Set.of(), grants, false, false, true, Map.of());
+        assertTrue(visibleIds().isEmpty());
+        assertFalse(scope.availablePermissions().contains("variable:view"));
+        scope = new ConsoleProjectAccess.Scope(7L, Set.of(1L), grants, false, true, false, Map.of());
+        assertEquals(Set.of(10L,11L), visibleIds());
+        assertFalse(scope.can("variable:edit", 0L));
+    }
+
+    @Test public void exportChecksModuleDownloadAgainstEachRowsActualSourceAndProject() {
+        jdbc.update("UPDATE rule_variable SET built_in=1 WHERE id=10");
+        var resources = new ConsoleResourceAccess(access, policy, jdbc);
+        var read = Set.of("transfer:export", "variable:view", "builtin-variable:view", "variable:download");
+        scope = new ConsoleProjectAccess.Scope(7L, Set.of(1L), read, false, true, false, Map.of());
+        resources.requireExport("VARIABLE", 11L);
+        assertThrows(ConsoleAccessDeniedException.class, () -> resources.requireExport("VARIABLE", 12L));
+        assertThrows(ConsoleAccessDeniedException.class, () -> resources.requireExport("VARIABLE", 10L));
+        scope = new ConsoleProjectAccess.Scope(7L, Set.of(1L), Set.of("transfer:export", "variable:view", "builtin-variable:view",
+                "builtin-variable:download"), false, true, false, Map.of());
+        resources.requireExport("VARIABLE", 10L);
+        assertThrows(ConsoleAccessDeniedException.class, () -> resources.requireExport("VARIABLE", 11L));
+        scope = new ConsoleProjectAccess.Scope(7L, Set.of(1L), read, false, true, true, Map.of(1L,Map.of("transfer:export","DENY")));
+        assertThrows(ConsoleAccessDeniedException.class, () -> resources.requireExport("VARIABLE", 11L));
+    }
+    @Test public void projectAllowDoesNotGrantGlobalOrOtherProjects() {
+        permissions(true, Set.of(), true, Set.of(), Map.of(1L, Map.of("variable:view", "ALLOW")));
+        assertEquals(Set.of(11L), visibleIds());
+        assertTrue(scope.availablePermissions().contains("variable:view"));
+        assertFalse(scope.globalCan("variable:view"));
     }
     @Test public void paginationTotalsAndChildIdsCannotEscapeSelectedProject() {
-        permissions(false, Set.of(1L), true, Set.of("field:view"), Map.of(2L, Map.of("field:view", "ALLOW")));
+        permissions(false, Set.of(1L), true, Set.of("variable:view"), Map.of(2L, Map.of("variable:view", "ALLOW")));
         var page = variables.selectPage(new Page<>(1,1), null);
         assertEquals(2L, page.getTotal());
         assertNull(variables.selectById(12L));
@@ -105,7 +164,7 @@ public class ConsoleProjectIsolationTest {
         assertNull(options.selectById(2L));
     }
     @Test public void projectReadOnlyBlocksDirectWriteAndDelete() {
-        permissions(true, Set.of(), true, Set.of("field:view", "field:edit"), Map.of(2L, Map.of("field:edit", "DENY")));
+        permissions(true, Set.of(), true, Set.of("variable:view", "variable:edit"), Map.of(2L, Map.of("variable:edit", "DENY")));
         var b = variables.selectById(12L); b.setVarLabel("forbidden");
         assertThrows(RuntimeException.class, () -> variables.updateById(b));
         assertEquals(0, variables.deleteById(12L));
@@ -114,7 +173,7 @@ public class ConsoleProjectIsolationTest {
     }
     @Test public void systemConstantsStayReadOnlyForFieldAdministratorsAndCannotBeForgedOnInsert() {
         jdbc.update("UPDATE rule_variable SET system_constant=1 WHERE id=10");
-        permissions(true, Set.of(), true, Set.of("field:view", "field:edit"), Map.of());
+        permissions(true, Set.of(), true, Set.of("variable:view", "variable:edit", "builtin-variable:view","builtin-variable:edit","constant:view","constant:edit"), Map.of());
         var system = variables.selectById(10L);
         assertTrue(system.getSystemConstant());
         var boundary = new ConsoleResourceAccess(access, policy, jdbc);
@@ -132,39 +191,39 @@ public class ConsoleProjectIsolationTest {
         assertEquals(1, variables.deleteById(custom.getId()));
     }
     @Test public void globalReadOnlyDoesNotDisableProjectEditing() {
-        permissions(true, Set.of(), false, Set.of("field:view", "field:edit"), Map.of());
+        permissions(true, Set.of(), false, Set.of("variable:view", "variable:edit"), Map.of());
         var global = variables.selectById(10L); global.setVarLabel("forbidden");
         assertThrows(RuntimeException.class, () -> variables.updateById(global));
         var a = variables.selectById(11L); a.setVarLabel("allowed"); assertEquals(1,variables.updateById(a));
         assertEquals("Global", jdbc.queryForObject("SELECT var_label FROM rule_variable WHERE id=10", String.class));
     }
     @Test public void movingGlobalResourceIntoUnauthorizedProjectIsRejected() {
-        permissions(false, Set.of(1L), true, Set.of("field:view", "field:edit"), Map.of());
+        permissions(false, Set.of(1L), true, Set.of("variable:view", "variable:edit"), Map.of());
         var global = variables.selectById(10L); global.setScope("PROJECT"); global.setProjectId(2L);
         assertThrows(RuntimeException.class, () -> variables.updateById(global));
         assertEquals("GLOBAL", jdbc.queryForObject("SELECT scope FROM rule_variable WHERE id=10", String.class));
     }
     @Test public void jdbcCteStatisticsUseSameScope() {
-        permissions(false, Set.of(1L), true, Set.of("field:view"), Map.of());
+        permissions(false, Set.of(1L), true, Set.of("variable:view"), Map.of());
         String sql = policy.filterSql("WITH visible AS (SELECT id FROM rule_variable) SELECT COUNT(*) FROM visible");
         assertEquals(Long.valueOf(2), jdbc.queryForObject(sql,Long.class));
     }
     @Test public void httpTargetChecksProjectActionBeforeExecutingTheController() {
-        permissions(true, Set.of(), false, Set.of("field:view", "field:edit"), Map.of(2L, Map.of("field:edit", "DENY")));
+        permissions(true, Set.of(), false, Set.of("variable:view", "variable:edit"), Map.of(2L, Map.of("variable:edit", "DENY")));
         var guard = new ConsoleTargetAuthorization(access, new ConsoleResourceAccess(access, policy, jdbc));
         var request = new org.springframework.mock.web.MockHttpServletRequest("POST", "/api/rule/variable/12/test");
         request.setAttribute(org.springframework.web.servlet.HandlerMapping.URI_TEMPLATE_VARIABLES_ATTRIBUTE, Map.of("variableId", "12"));
-        request.setAttribute(ConsolePermissionInterceptor.AUTHORIZED_PERMISSION, "field:edit");
+        request.setAttribute(ConsolePermissionInterceptor.AUTHORIZED_PERMISSION, "variable:edit");
         assertThrows(ConsoleAccessDeniedException.class, () -> guard.preHandle(request, new org.springframework.mock.web.MockHttpServletResponse(), null));
         request.setAttribute(org.springframework.web.servlet.HandlerMapping.URI_TEMPLATE_VARIABLES_ATTRIBUTE, Map.of("variableId", "11"));
         assertTrue(guard.preHandle(request, new org.springframework.mock.web.MockHttpServletResponse(), null));
     }
     @Test public void unauthorizedDetailIdIsRejectedEvenWhenModuleMenuIsAllowed() {
-        permissions(false, Set.of(1L), true, Set.of("field:view"), Map.of());
+        permissions(false, Set.of(1L), true, Set.of("variable:view"), Map.of());
         var guard = new ConsoleTargetAuthorization(access, new ConsoleResourceAccess(access, policy, jdbc));
         var request = new org.springframework.mock.web.MockHttpServletRequest("GET", "/api/rule/variable/12");
         request.setAttribute(org.springframework.web.servlet.HandlerMapping.URI_TEMPLATE_VARIABLES_ATTRIBUTE, Map.of("id", "12"));
-        request.setAttribute(ConsolePermissionInterceptor.AUTHORIZED_PERMISSION, "field:view");
+        request.setAttribute(ConsolePermissionInterceptor.AUTHORIZED_PERMISSION, "variable:view");
         assertThrows(ConsoleAccessDeniedException.class, () -> guard.preHandle(request, new org.springframework.mock.web.MockHttpServletResponse(), null));
     }
     @Test public void logVisibilityUsesStableProjectIdNotMutableCode() {
@@ -176,7 +235,7 @@ public class ConsoleProjectIsolationTest {
     @Test public void fieldEditorCanValidateProjectMembershipWithoutReadingProjectConfiguration() {
         jdbc.update("INSERT INTO governed_resource(id,resource_type,resource_id,project_id,effective_version_id,effective_version_no,effective_status) VALUES(100,'PROJECT',1,1,101,1,'ACTIVE')");
         jdbc.update("INSERT INTO governed_resource_version(id,governed_resource_id,resource_type,resource_id,version_no,snapshot_json,snapshot_digest,effective_status) VALUES(101,100,'PROJECT',1,1,'{\"description\":\"private project configuration\"}',?,'ACTIVE')", "a".repeat(64));
-        permissions(false, Set.of(1L), true, Set.of("field:view", "field:edit"), Map.of());
+        permissions(false, Set.of(1L), true, Set.of("variable:view", "variable:edit"), Map.of());
         var resources = sessions.getMapper(com.hengshucredit.rule.server.mapper.GovernedResourceMapper.class);
         var versions = sessions.getMapper(com.hengshucredit.rule.server.mapper.GovernedResourceVersionMapper.class);
         var dependencies = new com.hengshucredit.rule.server.governance.GovernanceDependencyService();
@@ -190,7 +249,7 @@ public class ConsoleProjectIsolationTest {
         assertFalse(com.alibaba.fastjson.JSON.toJSONString(report).contains("private project configuration"));
     }
     @Test public void readOnlyUserCanInitializeLegacyVersionMetadataWithoutEditingContent() {
-        permissions(true, Set.of(), false, Set.of("field:view"), Map.of());
+        permissions(true, Set.of(), false, Set.of("variable:view"), Map.of());
         var adapter = com.hengshucredit.rule.server.governance.GovernedResourceAdapter.class.cast(java.lang.reflect.Proxy.newProxyInstance(
                 getClass().getClassLoader(), new Class<?>[]{com.hengshucredit.rule.server.governance.GovernedResourceAdapter.class}, (target, method, args) -> switch (method.getName()) {
                     case "resourceType" -> "VARIABLE";

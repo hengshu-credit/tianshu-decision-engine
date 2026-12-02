@@ -51,6 +51,7 @@ public class BillingController {
     }
 
     @PostMapping("/config")
+    @com.hengshucredit.rule.server.security.RequirePermission("billing:create")
     @GovernedProjectionMutation
     public ApiResponse<Void> createConfig(@RequestBody RuleBillingConfig config) {
         billingService.saveConfigWithDefaults(config);
@@ -116,7 +117,7 @@ public class BillingController {
     @Resource private com.hengshucredit.rule.server.service.BillingStatementService statements;
 
     @PostMapping("/summary/{id:\\d+}/send")
-    @com.hengshucredit.rule.server.security.RequirePermission("billing:edit")
+    @com.hengshucredit.rule.server.security.RequirePermission("billing:send")
     public ApiResponse<Void> sendStatement(@PathVariable long id, @RequestBody(required = false) StatementPeriod period) {
         statements.send(id, period == null ? null : period.beginDate(), period == null ? null : period.endDate());
         return ApiResponse.ok();

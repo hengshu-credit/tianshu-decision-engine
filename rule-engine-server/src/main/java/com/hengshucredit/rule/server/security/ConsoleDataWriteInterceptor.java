@@ -41,6 +41,8 @@ public class ConsoleDataWriteInterceptor implements InnerInterceptor {
         if (annotation == null || annotation.value().startsWith("console_")) return;
         String table = annotation.value();
         var meta = SystemMetaObject.forObject(value);
+        if (command == SqlCommandType.INSERT && java.util.Set.of("rule_variable","rule_function","rule_data_object").contains(table))
+            meta.setValue("builtIn",false);
         Object id = meta.hasGetter("id") ? meta.getValue("id") : null;
         if (command != SqlCommandType.INSERT && id != null) requireRow(table, id);
         String module = ConsoleDataPermissionHandler.moduleForTable(table);
@@ -53,13 +55,34 @@ public class ConsoleDataWriteInterceptor implements InnerInterceptor {
                 if (project == null) project = number(stored.get("project_id"));
             }
             boolean global = "GLOBAL".equals(resourceScope);
-            String action = approving() ? "approval:approve" : module + ":edit";
             if (global) access.requireGlobalEditable();
-            if (!("rule_project".equals(table) && command == SqlCommandType.INSERT)) access.requirePermission(action, global ? null : project);
-            else if (!access.current().allProjects() || !access.current().permissions().contains(action)) throw new ConsoleAccessDeniedException("创建项目需要不受项目范围限制的项目管理权限");
+            var modules = java.util.List.of(module);
+            if (!BuiltinPermissionCatalog.baseModules(table).isEmpty()) {
+                String type = switch (table) {
+                    case "rule_variable" -> "VARIABLE";
+                    case "rule_data_object" -> "DATA_OBJECT";
+                    case "rule_data_object_field" -> "DATA_FIELD";
+                    case "rule_field_validation" -> "FIELD_VALIDATION";
+                    case "rule_function" -> "FUNCTION";
+                    default -> throw new IllegalArgumentException("未知内置资源类型");
+                };
+                var draft = new com.alibaba.fastjson.JSONObject();
+                for (String key : java.util.List.of("varSource", "objectId")) {
+                    if (meta.hasGetter(key)) draft.put(key, meta.getValue(key));
+                }
+                modules = BuiltinPermissionCatalog.rowModules(jdbc, type, number(id), draft);
+            }
+            for (String target : modules) {
+                String action = ConsoleDataPermissionHandler.actionPermission(target);
+                if ("rule_project".equals(table) && command == SqlCommandType.INSERT) {
+                    if (!access.current().allProjectPermission("project:create")) throw new ConsoleAccessDeniedException("新建项目需要全部项目的新增权限");
+                } else {
+                    access.requirePermission(action, global ? null : project);
+                }
+            }
         }
         if ("decision_artifact".equals(table) && command == SqlCommandType.INSERT && (number(meta.getValue("definitionId")) == null || number(meta.getValue("definitionId")) <= 0)) {
-            access.requirePermission("rule:edit", null);
+            access.requirePermission("rule:upload", null);
         }
         if (meta.hasGetter("scope") && meta.getValue("scope") != null) {
             String scope = String.valueOf(meta.getValue("scope"));
@@ -103,11 +126,6 @@ public class ConsoleDataWriteInterceptor implements InnerInterceptor {
     }
 
     public void validateEntity(Object entity) { if (access.current() != null) inspect(entity, SqlCommandType.UPDATE); }
-
-    private boolean approving() {
-        if (!(org.springframework.web.context.request.RequestContextHolder.getRequestAttributes() instanceof org.springframework.web.context.request.ServletRequestAttributes attrs)) return false;
-        return attrs.getRequest().getRequestURI().matches("/api/rule/governance/requests/[0-9]+/(approve|reject)");
-    }
 
     private Long number(Object value) { return value instanceof Number number ? number.longValue() : null; }
 }

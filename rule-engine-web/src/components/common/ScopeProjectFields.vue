@@ -53,7 +53,8 @@ export default {
   emits: ['update:scope', 'update:projectId', 'scope-change', 'project-change'],
   computed: {
     canEditGlobal() {
-      if (getCurrentUser()?.globalEditable === false) return false
+      const user = getCurrentUser()
+      if (user && (!user.globalAccessible || !user.globalEditable)) return false
       if (this.editPermission) return hasPermission(this.editPermission, { scope: 'GLOBAL' })
       const menu = SIDEBAR_MENUS.find(item => item.index === getActiveMenuIndex(this.$route?.path))
       const permission = typeof menu?.permission === 'string' && menu.permission.endsWith(':view') ? menu.permission.replace(':view', ':edit') : null

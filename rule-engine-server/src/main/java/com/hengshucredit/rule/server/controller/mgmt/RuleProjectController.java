@@ -90,6 +90,7 @@ public class RuleProjectController {
      * 获取项目Token脱敏显示
      */
     @GetMapping("/{id}/token/masked")
+    @com.hengshucredit.rule.server.security.RequirePermission("project-auth:view")
     public ApiResponse<String> getMaskedToken(@PathVariable Long id) {
         String maskedToken = projectService.getMaskedToken(id);
         return ApiResponse.ok(maskedToken);
@@ -99,6 +100,7 @@ public class RuleProjectController {
      * 获取项目完整Token（需登录后查看）
      */
     @GetMapping("/{id}/token/full")
+    @com.hengshucredit.rule.server.security.RequirePermission("project-auth:reveal")
     public ApiResponse<String> getFullToken(@PathVariable Long id,
                                   HttpServletRequest request,
                                   HttpServletResponse response) {
@@ -112,6 +114,7 @@ public class RuleProjectController {
      * 重新生成项目AccessToken（支持禁用旧Token后重新生成）
      */
     @PostMapping("/{id}/token/regenerate")
+    @com.hengshucredit.rule.server.security.RequirePermission("project-auth:rotate")
     public ApiResponse<String> regenerateToken(@PathVariable Long id,
                                      HttpServletRequest request,
                                      HttpServletResponse response) {

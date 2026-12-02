@@ -22,7 +22,7 @@ for (const navigationLayout of ['LEFT', 'TOP']) {
       })
       const apiData = createDetailApiData()
       apiData.set('/api/auth/console/config', { loginEnabled: true })
-      apiData.set('/api/auth/console/me', { username: 'admin', permissions: ['project:view', 'rule:view', 'field:view', 'lineage:view'] })
+      apiData.set('/api/auth/console/me', { username: 'admin', permissions: ['project:view', 'rule:view', 'variable:view', 'lineage:view'] })
       apiData.set('/api/auth/console/preferences/theme', { ...DEFAULT_THEME_CONFIG, navigationLayout })
       apiData.set('POST /api/rule/console/activity', true)
       const harness = await installDistRoutes(page, { origin, liveStatic, apiData })

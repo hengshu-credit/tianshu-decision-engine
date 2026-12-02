@@ -246,6 +246,10 @@ public class GovernanceResourceAdapterConfiguration {
 
             @Override
             public void insert(T entity) {
+                // 所有控制台、迁移和恢复创建的记录均为业务来源；客户端不能声明内置身份。
+                if (entity instanceof RuleVariable value) value.setBuiltIn(false);
+                if (entity instanceof RuleDataObject value) value.setBuiltIn(false);
+                if (entity instanceof RuleFunction value) value.setBuiltIn(false);
                 if (mapper.insert(entity) != 1) {
                     throw new IllegalStateException("资源创建失败");
                 }
@@ -272,7 +276,7 @@ public class GovernanceResourceAdapterConfiguration {
                         .eq(table.getKeyColumn(), bean.getPropertyValue(table.getKeyProperty()));
                 for (var field : table.getFieldList()) {
                     if (entity instanceof RuleModel && "modelContent".equals(field.getProperty()) && bean.getPropertyValue("modelContent") == null) continue;
-                    if (!Set.of("createTime", "updateTime", "accessToken").contains(field.getProperty()))
+                    if (!Set.of("createTime", "updateTime", "accessToken", "builtIn", "systemConstant").contains(field.getProperty()))
                         update.set(field.getColumn(), bean.getPropertyValue(field.getProperty()));
                 }
                 if (mapper.update(null, update) != 1) throw new IllegalStateException("生产版本投影恢复失败");

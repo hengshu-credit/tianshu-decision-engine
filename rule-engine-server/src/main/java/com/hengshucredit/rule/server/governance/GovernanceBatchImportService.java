@@ -52,6 +52,7 @@ public class GovernanceBatchImportService {
     private GovernedResourceAdapterRegistry adapterRegistry;
     @Resource
     private GovernanceApprovalService approvalService;
+    @Resource private com.hengshucredit.rule.server.security.ConsoleProjectAccess projects;
 
     @Transactional
     public Map<String, Object> importConstantsFromJava(
@@ -159,6 +160,7 @@ public class GovernanceBatchImportService {
         String normalizedScope = normalizeScope(scope, projectId);
         Long effectiveProjectId = effectiveProjectId(
                 normalizedScope, projectId);
+        if (projects != null) projects.requirePermission((inputs ? "variable" : "constant") + ":upload", effectiveProjectId);
         List<ConstantDraft> pending = new ArrayList<>();
         Set<String> importedCodes = new LinkedHashSet<>();
         int order = 0;
@@ -237,6 +239,7 @@ public class GovernanceBatchImportService {
         String normalizedScope = normalizeScope(scope, projectId);
         Long effectiveProjectId = effectiveProjectId(
                 normalizedScope, projectId);
+        if (projects != null) projects.requirePermission("object:upload", effectiveProjectId);
         List<ParsedObject> objects = distinctObjects(parsedObjects);
         ReferenceResolution references = resolveObjectReferences(
                 effectiveProjectId, normalizedScope, objects);

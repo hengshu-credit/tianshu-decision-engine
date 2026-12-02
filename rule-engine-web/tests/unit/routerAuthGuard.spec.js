@@ -181,7 +181,7 @@ describe('router console auth guard', () => {
     const fetchConfig = vi.fn().mockResolvedValue({ code: '000000', data: { loginEnabled: true } })
     const fetchMe = vi.fn().mockResolvedValue({
       code: '000000',
-      data: { username: 'field-viewer', permissions: ['field:view'] }
+      data: { username: 'field-viewer', permissions: ['variable:view'] }
     })
     const next = vi.fn()
 

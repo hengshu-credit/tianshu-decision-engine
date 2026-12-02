@@ -51,7 +51,7 @@
           <table-column-settings v-model="tableColumnOrders.experimentColumns" :columns="experimentColumns" storage-key="tianshu:table-columns:experiment-list" />
           <governance-workspace-toolbar resource-type="EXPERIMENT" />
           <el-button
-            v-permission="'experiment:edit'"
+            v-permission="'experiment:create'"
             size="small"
             type="primary"
             :icon="ElIconPlus"
@@ -155,7 +155,7 @@
             >验证执行</el-button
           >
           <governance-publish-action resource-type="EXPERIMENT" :resource-id="row.id" />
-          <el-button v-permission="{ code: 'experiment:edit', projectId: row.projectId, scope: row.scope }"
+          <el-button v-permission="{ code: 'experiment:delete', projectId: row.projectId, scope: row.scope }"
             link
             data-action="delete"
             size="small"

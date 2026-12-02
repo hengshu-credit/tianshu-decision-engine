@@ -28,7 +28,7 @@
             列表仅显示脱敏值，完整账号、密码和密钥可随时再次查看。
           </div>
           <el-button
-            v-permission="editPermission"
+            v-permission="authPermission('create')"
             type="primary"
             size="small"
             :icon="ElIconPlus"
@@ -106,7 +106,7 @@
               >
             </template>
           </el-table-column>
-          <el-table-column class-name="table-operation-column" :show-overflow-tooltip="false" label="操作" :width="operationColumnWidth(institution ? ['完整值', '编辑', '重置密钥', '停用'] : ['完整值', '编辑', '重置密钥', '生成临时 Token', 'Token 记录', '停用'])" align="center" fixed="right">
+          <el-table-column class-name="table-operation-column" :show-overflow-tooltip="false" label="操作" :width="operationColumnWidth(institution ? ['完整值', '编辑', '重置密钥', '停用', '删除'] : ['完整值', '编辑', '重置密钥', '生成临时 Token', 'Token 记录', '停用', '删除'])" align="center" fixed="right">
             <template v-slot="{ row }">
               <div v-if="!institution || mayManageAccess(row)" class="auth-row-actions">
                 <el-button
@@ -114,12 +114,12 @@
                   size="small"
                   type="primary"
                   @click="viewFullAuth(row)"
-                  v-permission="editPermission"
+                  v-permission="authPermission('reveal')"
                   >完整值</el-button
                 >
                 <el-button
                   v-if="row.authType !== 'LEGACY_TOKEN'"
-                  v-permission="editPermission"
+                  v-permission="authPermission('edit')"
                   link
                   size="small"
                   type="warning"
@@ -130,7 +130,7 @@
                   v-if="
                     row.authType === 'API_KEY' || row.authType === 'HMAC_SHA256'
                   "
-                  v-permission="editPermission"
+                  v-permission="authPermission('rotate')"
                   link
                   size="small"
                   type="warning"
@@ -139,7 +139,7 @@
                 >
                 <el-button
                   v-if="row.authType === 'LEGACY_TOKEN'"
-                  v-permission="editPermission"
+                  v-permission="authPermission('rotate')"
                   link
                   size="small"
                   type="warning"
@@ -148,7 +148,7 @@
                 >
                 <el-button
                   v-if="!institution"
-                  v-permission="editPermission"
+                  v-permission="authPermission('issue')"
                   link
                   size="small"
                   type="primary"
@@ -165,7 +165,7 @@
                   >Token 记录</el-button
                 >
                 <el-button
-                  v-permission="editPermission"
+                  v-permission="authPermission('status')"
                   link
                   size="small"
                   :type="row.status === 1 ? 'warning' : 'success'"
@@ -173,6 +173,8 @@
                   >{{
                   row.status === 1 ? '停用' : '启用'
                 }}</el-button>
+                <el-button v-if="row.authType !== 'LEGACY_TOKEN'" v-permission="authPermission('delete')"
+                  link size="small" type="danger" @click="deleteAuth(row)">删除</el-button>
               </div>
             </template>
           </el-table-column>
@@ -194,7 +196,7 @@
           <div>
             <el-button size="small" :disabled="!selectedAuth" @click="loadTokens">刷新</el-button>
             <el-button
-              v-permission="{ code: 'project:edit', projectId: project.id, scope: 'PROJECT' }"
+              v-permission="authPermission('issue')"
               size="small"
               type="primary"
               :loading="!!selectedAuth && issuingAuth?.id === selectedAuth.id"
@@ -243,12 +245,12 @@
                 size="small"
                 type="primary"
                 @click="viewFullToken(row)"
-                v-permission="{ code: 'project:edit', projectId: project.id, scope: 'PROJECT' }"
+                v-permission="authPermission('reveal')"
                 >完整值</el-button
               >
               <el-button
                 v-if="row.status === 1"
-                v-permission="{ code: 'project:edit', projectId: project.id, scope: 'PROJECT' }"
+                v-permission="authPermission('revoke')"
                 class="btn-delete"
                 link
                 size="small"
@@ -270,7 +272,7 @@
         />
       </el-tab-pane>
 
-      <el-tab-pane v-if="!institution" label="访问审计" name="logs">
+      <el-tab-pane v-if="canViewAuthLogs" label="访问审计" name="logs">
         <el-form
           :inline="true"
           size="small"
@@ -442,7 +444,7 @@
             </el-select>
           </el-form-item>
           <el-form-item v-if="authForm.projectAccessMode === 'SELECTED'" label="授权项目" prop="accessProjectIds">
-            <project-resource-select v-model="authForm.accessProjectIds" multiple required-permission="project:edit"
+            <project-resource-select v-model="authForm.accessProjectIds" multiple required-permission="project-auth:grant"
               placeholder="搜索并选择一个或多个项目" aria-label="授权项目" />
           </el-form-item>
         </template>
@@ -469,11 +471,11 @@
         </el-form-item>
         <template v-if="authForm.authType === 'BASIC'">
           <el-form-item label="账号" prop="identifier"
-            ><el-input v-model="authForm.identifier" autocomplete="off" :placeholder="authForm.id ? '留空保留原账号' : '请输入账号'"
+            ><el-input v-model="authForm.identifier" :disabled="!!authForm.id && !canRotateCredential" autocomplete="off" :placeholder="authForm.id ? '留空保留原账号' : '请输入账号'"
           /></el-form-item>
           <el-form-item label="密码" prop="secret"
             ><el-input
-              v-model="authForm.secret"
+              v-model="authForm.secret" :disabled="!!authForm.id && !canRotateCredential"
               show-password
               autocomplete="new-password"
               :placeholder="authForm.id ? '留空保留原密码' : '请输入密码'"
@@ -493,7 +495,7 @@
           /></el-form-item>
           <el-form-item label="API Key"
             ><el-input
-              v-model="authForm.secret"
+              v-model="authForm.secret" :disabled="!!authForm.id && !canRotateCredential"
               show-password
               :placeholder="credentialPlaceholder"
           /></el-form-item>
@@ -501,12 +503,12 @@
         <template v-else-if="authForm.authType === 'HMAC_SHA256'">
           <el-form-item label="Access Key"
             ><el-input
-              v-model="authForm.identifier"
+              v-model="authForm.identifier" :disabled="!!authForm.id && !canRotateCredential"
               :placeholder="credentialPlaceholder"
           /></el-form-item>
           <el-form-item label="Secret"
             ><el-input
-              v-model="authForm.secret"
+              v-model="authForm.secret" :disabled="!!authForm.id && !canRotateCredential"
               show-password
               :placeholder="credentialPlaceholder"
           /></el-form-item>
@@ -623,7 +625,7 @@
         </div>
         <el-form-item label="状态"
           ><el-switch
-            v-model="authForm.status"
+            v-model="authForm.status" :disabled="!!authForm.id && !canChangeStatus"
             :active-value="1"
             :inactive-value="0"
             active-text="启用"
@@ -635,7 +637,7 @@
           ><el-button size="small" @click="authFormVisible = false"
             >取消</el-button
           ><el-button
-            v-permission="editPermission"
+            v-permission="authPermission(authForm.id ? 'edit' : 'create')"
             size="small"
             type="primary"
             :loading="savingAuth"
@@ -730,7 +732,7 @@ import { hasPermission, hasUnrestrictedPermissions } from '@/security/permission
 import { normalizeProjectId } from '@/utils/projectContext'
 import ProjectResourceSelect from '@/components/ProjectResourceSelect.vue'
 import {
-  listInstitutionAuths, createInstitutionAuth, updateInstitutionAuth,
+  listInstitutionAuths, createInstitutionAuth, updateInstitutionAuth, deleteInstitutionAuth,
   updateInstitutionAuthStatus, getInstitutionAuthFull, regenerateInstitutionAuthSecret,
 } from '@/api/institutionAuth'
 import {
@@ -739,6 +741,7 @@ import {
   updateProjectAuth,
   updateProjectAuthStatus,
   getProjectAuthFull,
+  deleteProjectAuth,
   regenerateProjectAuthSecret,
   listProjectAuthTokens,
   issueProjectAuthToken,
@@ -834,17 +837,21 @@ export default {
     institution: { type: Boolean, default: false },
   },
   computed: {
-    canGrantAllProjects() { return hasUnrestrictedPermissions('project:edit') },
+    canRotateCredential() { return hasPermission(this.authPermission('rotate')) },
+    canChangeStatus() { return hasPermission(this.authPermission('status')) },
+    canViewAuthLogs() { return !this.institution && hasPermission(this.authPermission('logs')) },
+    canGrantAllProjects() { return hasUnrestrictedPermissions('project-auth:grant') },
     authApi() {
       if (this.institution) return {
         list: listInstitutionAuths, create: createInstitutionAuth, update: updateInstitutionAuth,
-        setStatus: updateInstitutionAuthStatus, full: getInstitutionAuthFull, regenerate: regenerateInstitutionAuthSecret,
+        remove: deleteInstitutionAuth, setStatus: updateInstitutionAuthStatus, full: getInstitutionAuthFull, regenerate: regenerateInstitutionAuthSecret,
       }
       const projectId = this.project.id
       return {
         list: () => listProjectAuths(projectId),
         create: data => createProjectAuth(projectId, data),
         update: (id, data) => updateProjectAuth(projectId, id, data),
+        remove: id => deleteProjectAuth(projectId, id),
         setStatus: (id, status) => updateProjectAuthStatus(projectId, id, status),
         full: id => getProjectAuthFull(projectId, id),
         regenerate: id => regenerateProjectAuthSecret(projectId, id),
@@ -856,10 +863,6 @@ export default {
         if (row.institutionId) byId.set(row.institutionId, { id: row.institutionId, name: row.institutionName })
       }
       return Array.from(byId.values())
-    },
-    editPermission() {
-      return this.institution ? { code: 'institution-auth:manage', scope: 'GLOBAL' }
-        : { code: 'project:edit', projectId: this.project.id, scope: 'PROJECT' }
     },
     credentialPlaceholder() { return this.authForm.id ? '留空保留原值' : '新建时留空则自动生成' },
     sftpHelp() {
@@ -909,6 +912,18 @@ export default {
   },
   beforeUnmount() { this.dialogGeneration++ },
   methods: {
+    authPermission(action) {
+      return this.institution ? { code: 'institution-auth:' + action, scope: 'GLOBAL' }
+        : { code: 'project-auth:' + action, scope: 'PROJECT', projectId: this.project.id }
+    },
+    async deleteAuth(row) {
+      try {
+        await this.$confirm('删除后，此鉴权及其签发的临时令牌将立即失效。', '删除鉴权', { type: 'warning' })
+      } catch { return }
+      await this.authApi.remove(row.id)
+      this.$message.success('鉴权已删除')
+      await this.loadAuths()
+    },
     accessSummary(row) {
       if (row.projectAccessMode == null || row.projectAccessMode === 'GLOBAL_ONLY') return '仅全局'
       if (row.projectAccessMode === 'ALL') return '全局及全部项目'
@@ -922,7 +937,7 @@ export default {
       if (row.projectAccessMode === 'ALL') return this.canGrantAllProjects
       const ids = row.accessProjectIds
       if (row.projectAccessMode !== 'SELECTED' || !Array.isArray(ids)) return false
-      return ids.every(id => normalizeProjectId(id) != null && hasPermission('project:edit', { scope: 'PROJECT', projectId: id }))
+      return ids.every(id => normalizeProjectId(id) != null && hasPermission('project-auth:grant', { scope: 'PROJECT', projectId: id }))
     },
     operationColumnWidth(labels) { return getOperationColumnWidth(labels) },
     emptyAuthForm() {

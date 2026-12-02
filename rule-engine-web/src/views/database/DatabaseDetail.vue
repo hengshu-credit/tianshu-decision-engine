@@ -14,7 +14,7 @@
         </div>
       </div>
       <div class="detail-actions uiue-detail-header__actions">
-        <el-button v-permission="'database:edit'"
+        <el-button v-permission="'database:test'"
           size="small"
           data-testid="test-database-connection"
           data-config-anchor="connection-test"
@@ -24,7 +24,7 @@
           >测试连接</el-button
         >
         <el-button
-          v-permission="'database:edit'"
+          v-permission="(form.id ? 'database:edit' : 'database:create')"
           size="small"
           type="primary"
           data-testid="save-database-datasource"

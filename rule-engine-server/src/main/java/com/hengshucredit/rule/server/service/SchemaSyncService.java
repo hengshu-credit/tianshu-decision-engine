@@ -154,11 +154,13 @@ public class SchemaSyncService {
             if (!indexExists("console_user", "uk_console_user_operator_name")) {
                 jdbcTemplate.execute("ALTER TABLE console_user ADD UNIQUE KEY uk_console_user_operator_name (operator_name)");
             }
+            addColumnIfMissing("console_security_lock", "permission_catalog_version", "`permission_catalog_version` INT NOT NULL DEFAULT 0 COMMENT '已完成授权重置的权限目录版本，0表示尚未执行'");
             addColumnIfMissing("console_security_lock", "initialized_at", "`initialized_at` DATETIME DEFAULT NULL COMMENT '首次初始化完成时间，不能因重启或账户停用清除'");
             addColumnIfMissing("console_security_lock", "administrator_user_id", "`administrator_user_id` BIGINT DEFAULT NULL COMMENT '超管恢复目标，关联稳定账户ID'");
             backfillSecurityLock();
             addColumnIfMissing("console_account_token", "target_email", "`target_email` VARCHAR(256) DEFAULT NULL COMMENT '签发时的邮箱，防止链接验证其他邮箱'");
             addColumnIfMissing("console_user", "project_access_mode", "`project_access_mode` VARCHAR(16) NOT NULL DEFAULT 'ALL' COMMENT '项目访问模式：ALL=默认不限制项目，SELECTED=仅授权项目'");
+            addColumnIfMissing("console_user", "global_accessible", "`global_accessible` TINYINT NOT NULL DEFAULT 1 COMMENT '是否允许访问全局业务内容，仍需对应功能权限'");
             addColumnIfMissing("console_user", "global_editable", "`global_editable` TINYINT NOT NULL DEFAULT 1 COMMENT '是否允许编辑全局内容：0=只读，1=可编辑；仍需对应模块权限'");
             ensureGovernanceSchema();
             ensureRuleGovernanceEffectiveStatus();
@@ -218,7 +220,7 @@ public class SchemaSyncService {
             initializeBusinessRows();
         }
         jdbcTemplate.execute((org.springframework.jdbc.core.ConnectionCallback<Void>) connection -> {
-            com.hengshucredit.rule.server.consolelogin.ConsoleAdministratorMerge.consolidate(connection);
+            com.hengshucredit.rule.server.consolelogin.ConsoleAdministratorMerge.upgradeAuthorization(connection);
             return null;
         });
     }

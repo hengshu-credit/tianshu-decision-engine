@@ -30,6 +30,7 @@ public class RuleVariableController {
 
     @Resource
     private RuleVariableService variableService;
+    @Resource private com.hengshucredit.rule.server.security.ConsoleResourceAccess resourceAccess;
 
     @Resource
     private RuleDataObjectService dataObjectService;
@@ -56,7 +57,7 @@ public class RuleVariableController {
     private com.hengshucredit.rule.server.service.RuleTestSchemaService ruleTestSchemaService;
 
     @PostMapping("/derived-schema")
-    @RequirePermission("field:view")
+    @RequirePermission(value="variable:view", anyOf={"builtin-variable:view","constant:view","builtin-constant:view"})
     public ApiResponse<com.hengshucredit.rule.model.dto.RuleTestSchema> derivedSchema(@RequestBody RuleVariable variable) {
         sourceReferenceValidator.validateOrThrow(variable);
         return ApiResponse.ok(ruleTestSchemaService.buildDerivedDraft(variable));
@@ -64,6 +65,7 @@ public class RuleVariableController {
 
     /** 健康检查，用于验证变量管理接口是否正常注册 */
     @GetMapping("/health")
+    @RequirePermission(value="variable:view", anyOf={"builtin-variable:view","constant:view","builtin-constant:view"})
     public ApiResponse<String> health() {
         return ApiResponse.ok("ok");
     }
@@ -74,6 +76,7 @@ public class RuleVariableController {
      * @param scope 作用域筛选：GLOBAL/PROJECT，null 表示不限制
      */
     @GetMapping("/list")
+    @RequirePermission(value="variable:view", anyOf={"builtin-variable:view","constant:view","builtin-constant:view"})
     public ApiResponse<IPage<RuleVariable>> list(
             @RequestParam(value = "pageNum", defaultValue = "1") int pageNum,
             @RequestParam(value = "pageSize", defaultValue = "10") int pageSize,
@@ -92,7 +95,7 @@ public class RuleVariableController {
 
     /** 从 Java 常量类批量生成常量生命周期审批草稿。 */
     @PostMapping("/import/constants/java")
-    @RequirePermission("approval:submit")
+    @RequirePermission("constant:upload")
     public ApiResponse<Map<String, Object>> importConstantsJava(@RequestBody Map<String, String> body) {
         String pidStr = body.get("projectId");
         Long projectId = pidStr != null && !pidStr.isEmpty() ? Long.valueOf(pidStr) : null;
@@ -106,7 +109,7 @@ public class RuleVariableController {
     }
 
     @PostMapping("/import/inputs/json")
-    @RequirePermission("approval:submit")
+    @RequirePermission("variable:upload")
     public ApiResponse<Map<String, Object>> importInputsJson(@RequestBody Map<String, String> body) {
         String id = body.get("projectId");
         return ApiResponse.ok(governanceBatchImportService.importInputVariablesFromJson(
@@ -116,7 +119,7 @@ public class RuleVariableController {
 
     /** 从扁平 JSON 批量生成常量生命周期审批草稿。 */
     @PostMapping("/import/constants/json")
-    @RequirePermission("approval:submit")
+    @RequirePermission("constant:upload")
     public ApiResponse<Map<String, Object>> importConstantsJson(@RequestBody Map<String, String> body) {
         String pidStr = body.get("projectId");
         Long projectId = pidStr != null && !pidStr.isEmpty() ? Long.valueOf(pidStr) : null;
@@ -130,12 +133,14 @@ public class RuleVariableController {
     }
 
     @GetMapping("/project/{projectId:\\d+}")
+    @RequirePermission(value="variable:view", anyOf={"builtin-variable:view","constant:view","builtin-constant:view"})
     public ApiResponse<List<RuleVariable>> listByProject(@PathVariable Long projectId,
             @RequestParam(required = false) String varSource) {
         return ApiResponse.ok(variableService.listByProject(projectId, varSource));
     }
 
     @GetMapping("/source-options")
+    @RequirePermission(value="variable:view", anyOf={"builtin-variable:view","constant:view","builtin-constant:view"})
     public ApiResponse<VariableSourceCatalog> sourceOptions(
             @RequestParam String scope,
             @RequestParam(required = false) Long projectId) {
@@ -147,13 +152,21 @@ public class RuleVariableController {
     }
 
     @PostMapping("/preview")
+    @RequirePermission(value="variable:create",anyOf={"variable:edit","builtin-variable:edit"})
     public ApiResponse<Map<String, Object>> previewVariable(
             @RequestBody VariableSourcePreviewRequest request) {
         try {
             if (request == null || request.getVariable() == null) {
                 return ApiResponse.fail(com.hengshucredit.rule.model.PlatformCode.REQUIRED_FIELD_MISSING, "字段草稿不能为空");
             }
-            sourceReferenceValidator.validateOrThrow(request.getVariable());
+            var variable = request.getVariable();
+            if (resourceAccess != null) {
+                if (variable.getId() != null) resourceAccess.require("VARIABLE", variable.getId(), "edit");
+                resourceAccess.checkModules("VARIABLE",variable.getId(),
+                        com.alibaba.fastjson.JSON.parseObject(com.alibaba.fastjson.JSON.toJSONString(variable)),
+                        variable.getId() == null ? "create" : "edit", "GLOBAL".equals(variable.getScope()) ? Long.valueOf(0) : variable.getProjectId());
+            }
+            sourceReferenceValidator.validateOrThrow(variable);
             return ApiResponse.ok(variableSourceResolver.previewVariable(
                     request.getVariable(), request.getParams()));
         } catch (IllegalArgumentException | IllegalStateException exception) {
@@ -162,6 +175,7 @@ public class RuleVariableController {
     }
 
     @GetMapping("/{id:\\d+}")
+    @RequirePermission(value="variable:view", anyOf={"builtin-variable:view","constant:view","builtin-constant:view"})
     public ApiResponse<RuleVariable> get(@PathVariable Long id) {
         return ApiResponse.ok(variableService.getById(id));
     }
@@ -173,9 +187,11 @@ public class RuleVariableController {
     private com.hengshucredit.rule.server.security.ConsoleProjectAccess caseProjectAccess;
 
     @PostMapping("/{variableId:\\d+}/test")
+    @RequirePermission(value="variable:edit",anyOf="builtin-variable:edit")
     public ApiResponse<Map<String, Object>> testVariable(@PathVariable Long variableId, @RequestParam(required = false) Long rootDefinitionId,
                                                @RequestBody(required = false) Map<String, Object> params) {
         try {
+            if (resourceAccess != null) resourceAccess.require("VARIABLE",variableId,"edit");
             if (rootDefinitionId == null) return ApiResponse.ok(variableSourceResolver.testVariable(variableId, params));
             var variable = variableService.getById(variableId);
             var rule = historyRuleService.getById(rootDefinitionId);
@@ -238,6 +254,7 @@ public class RuleVariableController {
     }
 
     @GetMapping("/{variableId:\\d+}/options")
+    @RequirePermission(value="variable:view", anyOf={"builtin-variable:view","constant:view","builtin-constant:view"})
     public ApiResponse<List<RuleVariableOption>> getOptions(@PathVariable Long variableId) {
         return ApiResponse.ok(variableService.getOptions(variableId));
     }
@@ -250,17 +267,20 @@ public class RuleVariableController {
     }
 
     @GetMapping("/tree/{projectId:\\d+}")
+    @RequirePermission(value="variable:view", anyOf={"builtin-variable:view","constant:view","builtin-constant:view"})
     public ApiResponse<Map<String, Object>> tree(@PathVariable Long projectId) {
         return ApiResponse.ok(dataObjectService.getVariableTree(projectId));
     }
 
     @PostMapping("/batch-validate/{projectId:\\d+}")
+    @RequirePermission("rule:edit")
     public ApiResponse<List<RuleValidationResult>> batchValidate(@PathVariable Long projectId) {
         return ApiResponse.ok(batchTestService.validateProjectRules(projectId));
     }
 
     /** 全局批量验证（不限定项目） */
     @PostMapping("/batch-validate")
+    @RequirePermission("rule:edit")
     public ApiResponse<List<RuleValidationResult>> batchValidateAll() {
         return ApiResponse.ok(batchTestService.validateAllRules());
     }
@@ -275,7 +295,7 @@ public class RuleVariableController {
     private org.springframework.jdbc.core.JdbcTemplate testCaseJdbc;
 
     @GetMapping("/{id}/test-cases")
-    @com.hengshucredit.rule.server.security.RequirePermission("field:view")
+    @RequirePermission(value="variable:view", anyOf={"builtin-variable:view","constant:view","builtin-constant:view"})
     public ApiResponse<java.util.List<Map<String,Object>>> testCases(@PathVariable Long id) {
         if (variableService.getById(id) == null) return ApiResponse.fail(com.hengshucredit.rule.model.PlatformCode.RESOURCE_NOT_FOUND, "测试资源不存在");
         return ApiResponse.ok(testCaseJdbc.queryForList("SELECT CAST(id AS CHAR) AS id, context_definition_id AS contextDefinitionId, case_code AS code, case_name AS name, params_json AS paramsJson, expected_json AS expectedJson FROM rule_variable_test_case WHERE variable_id=? ORDER BY id", id));

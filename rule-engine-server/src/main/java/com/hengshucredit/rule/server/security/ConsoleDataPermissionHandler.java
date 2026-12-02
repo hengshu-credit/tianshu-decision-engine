@@ -17,9 +17,9 @@ public class ConsoleDataPermissionHandler implements MultiDataPermissionHandler 
 
     private static final Map<String, String> ROOT_MODULES = Map.ofEntries(
             Map.entry("rule_system_setting", "system"),
-            Map.entry("rule_definition", "rule"), Map.entry("rule_variable", "field"),
-            Map.entry("rule_data_object", "field"), Map.entry("rule_data_object_field", "field"),
-            Map.entry("rule_field_validation", "field"), Map.entry("rule_model", "model"),
+            Map.entry("rule_definition", "rule"), Map.entry("rule_variable", "variable"),
+            Map.entry("rule_data_object", "object"), Map.entry("rule_data_object_field", "object"),
+            Map.entry("rule_field_validation", "validation"), Map.entry("rule_model", "model"),
             Map.entry("rule_function", "function"), Map.entry("rule_list_library", "list"),
             Map.entry("rule_external_datasource", "datasource"), Map.entry("rule_db_datasource", "database"),
             Map.entry("rule_sftp_datasource", "sftp"), Map.entry("rule_billing_config", "billing"));
@@ -89,7 +89,7 @@ public class ConsoleDataPermissionHandler implements MultiDataPermissionHandler 
         var scope = access.current();
         if (scope == null) return;
         if ("GLOBAL".equals(historyScope)) {
-            if (!scope.allProjectPermission("log:view")) throw new ConsoleAccessDeniedException("全局历史统计需要所有项目的日志查看权限");
+            if (!scope.globalCan("log:view") || !scope.allProjectPermission("log:view")) throw new ConsoleAccessDeniedException("全局历史统计需要所有项目的日志查看权限");
         } else access.requirePermission("log:view", projectId);
     }
 
@@ -99,10 +99,44 @@ public class ConsoleDataPermissionHandler implements MultiDataPermissionHandler 
         finally { if (previous == null) mutation.remove(); else mutation.set(previous); }
     }
 
-    private String actionPermission(String module) {
-        if (org.springframework.web.context.request.RequestContextHolder.getRequestAttributes() instanceof org.springframework.web.context.request.ServletRequestAttributes attrs
-                && attrs.getRequest().getRequestURI().matches("/api/rule/governance/requests/[0-9]+/(approve|reject)")) return "approval:approve";
+    static String actionPermission(String module) {
+        var actions = TRANSFER_ACTIONS.get();
+        if (actions != null && actions.containsKey(module)) return module + ":" + actions.get(module);
+        if (org.springframework.web.context.request.RequestContextHolder.getRequestAttributes() instanceof org.springframework.web.context.request.ServletRequestAttributes attrs) {
+            var request = attrs.getRequest();
+            if (request.getRequestURI().matches("/api/rule/governance/requests/[0-9]+/(approve|reject)")) return module + ":approve";
+            Object draftAction = request.getAttribute(GOVERNANCE_ACTION + module);
+            if (draftAction instanceof String action) return module + ":" + action;
+            Object authorized = request.getAttribute(ConsolePermissionInterceptor.AUTHORIZED_PERMISSION);
+            if (authorized instanceof String code && code.startsWith(module + ":") && !code.endsWith(":view")) return code;
+        }
         return module + ":edit";
+    }
+
+    private static final String GOVERNANCE_ACTION = ConsoleDataPermissionHandler.class.getName() + ".action.";
+    private static final ThreadLocal<Map<String, String>> TRANSFER_ACTIONS = new ThreadLocal<>();
+
+    /** 迁移可由后台任务执行，保存当前事务已校验的动作，避免依赖 HTTP 请求对象。 */
+    public static <T> T withTransferActions(java.util.function.Supplier<T> operation) {
+        var previous = TRANSFER_ACTIONS.get();
+        TRANSFER_ACTIONS.set(new java.util.HashMap<>());
+        try { return operation.get(); }
+        finally { if (previous == null) TRANSFER_ACTIONS.remove(); else TRANSFER_ACTIONS.set(previous); }
+    }
+
+    public static void beginTransferResource() {
+        var actions = TRANSFER_ACTIONS.get();
+        if (actions != null) actions.clear();
+    }
+
+    static void authorizeDraftAction(String module, String action) {
+        if (TRANSFER_ACTIONS.get() != null) {
+            TRANSFER_ACTIONS.get().put(module, action);
+            return;
+        }
+        if (org.springframework.web.context.request.RequestContextHolder.getRequestAttributes() instanceof org.springframework.web.context.request.ServletRequestAttributes attrs) {
+            attrs.getRequest().setAttribute(GOVERNANCE_ACTION + module, action);
+        }
     }
 
     public static String resourceTable(String type) {
@@ -146,6 +180,25 @@ public class ConsoleDataPermissionHandler implements MultiDataPermissionHandler 
     private String resourcePredicate(ConsoleProjectAccess.Scope scope, String table, String a, int depth) {
         if (table.startsWith("rule_ledger_")) return ledgerPredicate(scope, table, a, depth);
         if ("rule_system_setting".equals(table)) return scope.globalCan(Boolean.TRUE.equals(mutation.get()) ? actionPermission("system") : "system:view") ? "1 = 1" : "1 = 0";
+        if ("rule_data_object_field".equals(table)) {
+            String parent = child(scope, a, "object_id", "rule_data_object", depth);
+            return "((" + a + ".object_id > 0 AND " + parent + ") OR ((" + a + ".object_id IS NULL OR "
+                    + a + ".object_id=0) AND " + moduleScope(scope,a,"object") + "))";
+        }
+        var modules = BuiltinPermissionCatalog.baseModules(table);
+        if (!modules.isEmpty()) {
+            String origin = "(" + BuiltinPermissionCatalog.originSql(table,a) + ")";
+            String allowed = modules.stream().map(base -> {
+                String business = moduleScope(scope,a,base);
+                String builtin = moduleScope(scope,a,"builtin-" + base);
+                // 来源未知的旧全局记录要求两组权限，避免把既有业务配置误判为内置。
+                return "(" + BuiltinPermissionCatalog.typeCondition(base,a) + " AND ((" + origin + "=0 AND "
+                        + business + ") OR (" + origin + "=1 AND " + builtin + ") OR (" + origin
+                        + " IS NULL AND " + business + " AND " + builtin + ")))";
+            }).collect(java.util.stream.Collectors.joining(" OR "));
+            return "(" + allowed + ")" + (Boolean.TRUE.equals(mutation.get()) && "rule_variable".equals(table)
+                    ? " AND " + a + ".system_constant=0" : "");
+        }
         String module = ROOT_MODULES.get(table);
         if (module != null) {
             String global = scope.globalCan(module + ":view") ? a + ".scope = 'GLOBAL'" : "1 = 0";
@@ -154,20 +207,19 @@ public class ConsoleDataPermissionHandler implements MultiDataPermissionHandler 
                 String action = actionPermission(module);
                 String globalWrite = scope.globalCan(action) ? a + ".scope = 'GLOBAL'" : "1 = 0";
                 own += " AND (" + globalWrite + " OR (" + a + ".scope = 'PROJECT' AND " + projectPermission(scope, a + ".project_id", action) + "))";
-                if ("rule_variable".equals(table)) own += " AND " + a + ".system_constant = 0";
             }
-            if ("rule_data_object_field".equals(table)) own += " AND (" + a + ".object_id IS NULL OR " + a + ".object_id = 0 OR " + child(scope, a, "object_id", "rule_data_object", depth) + ")";
             return own;
         }
         return switch (table) {
             case "rule_project" -> (Boolean.TRUE.equals(mutation.get()) || projectContentRequest() ? projectPermission(scope, a + ".id", "project:view")
                     : projectLabels(scope, a + ".id")) + mutationPermission(scope, a + ".id", "project", false);
             case "rule_project_auth" -> "((" + a + ".institution_id IS NULL AND "
-                    + projectPermission(scope, a + ".project_id", "project:view")
-                    + mutationPermission(scope, a + ".project_id", "project", false) + ") OR ("
+                    + projectPermission(scope, a + ".project_id", "project-auth:view")
+                    + mutationPermission(scope, a + ".project_id", "project-auth", false) + ") OR ("
                     + a + ".institution_id IS NOT NULL AND " + institutionPermission(scope) + "))";
             case "rule_auth_institution", "rule_auth_project_grant" -> institutionPermission(scope);
-            case "rule_project_auth_token", "rule_auth_access_log" -> projectPermission(scope, a + ".project_id", "project:view") + mutationPermission(scope, a + ".project_id", "project", false);
+            case "rule_project_auth_token" -> projectPermission(scope, a + ".project_id", "project-auth:view") + mutationPermission(scope, a + ".project_id", "project-auth", false);
+            case "rule_auth_access_log" -> projectPermission(scope, a + ".project_id", "project-auth:logs");
             case "rule_definition_input_field", "rule_definition_output_field", "rule_definition_content", "rule_definition_version",
                  "rule_revision", "rule_api_doc_scenario", "rule_regression_evidence_latest", "rule_published", "rule_lifecycle_event", "rule_designer_save_operation",
                  "rule_publish_outbox", "rule_version_binding" -> child(scope, a, "definition_id", "rule_definition", depth);
@@ -189,7 +241,7 @@ public class ConsoleDataPermissionHandler implements MultiDataPermissionHandler 
             case "decision_artifact_component" -> child(scope, a, "artifact_id", "decision_artifact", depth);
             case "artifact_deployment" -> child(scope, a, "target_definition_id", "rule_definition", depth);
             case "artifact_resource_binding" -> child(scope, a, "deployment_id", "artifact_deployment", depth);
-            case "governed_resource", "governance_approval_request" -> resourceModule(scope, a + ".resource_type", a + ".project_id");
+            case "governed_resource", "governance_approval_request" -> governedModule(scope, table, a, depth);
             case "governed_resource_version" -> child(scope, a, "governed_resource_id", "governed_resource", depth);
             case "governance_approval_event", "governance_dependency_snapshot" -> child(scope, a, "request_id", "governance_approval_request", depth);
             case "resource_impact_analysis" -> resource(scope, a + ".resource_type", a + ".resource_id", depth);
@@ -200,8 +252,9 @@ public class ConsoleDataPermissionHandler implements MultiDataPermissionHandler 
                     + a + ".id AND sec_log.create_time = " + a + ".create_time AND " + executionLog(scope, "sec_log") + ")";
             case "rule_set_statistics_event" -> "EXISTS (SELECT 1 FROM rule_execution_log sec_log WHERE sec_log.id = " + a
                     + ".log_id AND sec_log.create_time = " + a + ".create_time AND " + executionLog(scope, "sec_log") + ")";
-            case "rule_runtime_call_log" -> "(" + Map.of("MODEL", "model:view", "DATABASE", "database:view", "SFTP", "sftp:logs", "DATASOURCE", "datasource:view", "LIST", "list:view")
-                    .entrySet().stream().map(entry -> "(" + a + ".module_type = '" + entry.getKey() + "' AND " + logScope(scope, a, entry.getValue()) + ")").collect(java.util.stream.Collectors.joining(" OR ")) + ")";
+            case "rule_runtime_call_log" -> "(" + Map.of("MODEL", "model:view", "DATABASE", "database:view", "DATASOURCE", "datasource:view", "LIST", "list:view")
+                    .entrySet().stream().map(entry -> "(" + a + ".module_type = '" + entry.getKey() + "' AND " + logScope(scope, a, entry.getValue()) + ")").collect(java.util.stream.Collectors.joining(" OR "))
+                    + " OR (" + a + ".module_type='SFTP' AND " + sftpLog(scope,a) + "))";
             case "rule_billing_record", "rule_billing_summary" -> logScope(scope, a, "billing:view");
             case "rule_execution_persistence_outbox" -> logScope(scope, a, "log:view");
             case "rule_execution_state" -> project(scope, a + ".project_id", true) + " AND " + child(scope, a, "definition_id", "rule_definition", depth);
@@ -241,7 +294,7 @@ public class ConsoleDataPermissionHandler implements MultiDataPermissionHandler 
 
     private String project(ConsoleProjectAccess.Scope s, String column, boolean global) {
         String assigned = s.allProjects() ? column + " > 0" : s.projectIds().isEmpty() ? "1 = 0" : column + " IN (" + s.projectSql() + ")";
-        return global ? "(" + column + " IS NULL OR " + column + " = 0 OR " + assigned + ")" : "(" + assigned + ")";
+        return global && s.globalAccessible() ? "(" + column + " IS NULL OR " + column + " = 0 OR " + assigned + ")" : "(" + assigned + ")";
     }
 
     /** 台账属于团队内容；私有草稿和待检素材不借用审计日志跨账户权限。 */
@@ -292,6 +345,14 @@ public class ConsoleDataPermissionHandler implements MultiDataPermissionHandler 
                 + ")";
     }
 
+    private String sftpLog(ConsoleProjectAccess.Scope scope, String a) {
+        if (!scope.can("sftp:logs") && !scope.can("builtin-sftp:logs")) return "1=0";
+        String internal = "(" + a + ".action_type='SFTP_VARIABLE_READ' AND CASE WHEN JSON_VALID(" + a
+                + ".request_body) THEN COALESCE(JSON_UNQUOTE(JSON_EXTRACT(" + a + ".request_body,'$.engineSftp')),'false') ELSE 'false' END='true')";
+        return "((" + internal + " AND " + logScope(scope,a,"builtin-sftp:logs")
+                + ") OR (NOT " + internal + " AND " + logScope(scope,a,"sftp:logs") + "))";
+    }
+
     private String logScope(ConsoleProjectAccess.Scope scope, String alias, String permission) {
         return "(" + projectPermission(scope, alias + ".project_id", permission)
                 + (scope.globalCan(permission) ? " OR ((" + alias + ".project_id IS NULL OR " + alias + ".project_id = 0) AND ("
@@ -312,6 +373,50 @@ public class ConsoleDataPermissionHandler implements MultiDataPermissionHandler 
                 + mutationPermission(s, projectId, ConsoleAccessGuard.resourceModule(value), true) + ")").collect(java.util.stream.Collectors.joining(" OR ")) + ")";
     }
 
+    private String governedModule(ConsoleProjectAccess.Scope scope, String table, String a, int depth) {
+        // 现存业务资源以实际行来源授权。尚未落库的创建草稿只能创建业务资源。
+        String type = a + ".resource_type";
+        String id = a + ".resource_id";
+        String project = a + ".project_id";
+        var types = SPLIT_TYPES;
+        String exclusions = types.stream().map(value -> "'" + value + "'").collect(java.util.stream.Collectors.joining(","));
+        var clauses = new java.util.ArrayList<String>();
+        clauses.add("(" + type + " NOT IN (" + exclusions + ") AND " + resourceModule(scope,type,project) + ")");
+        for (String value : types) {
+            String target = resourceTable(value);
+            if (BuiltinPermissionCatalog.baseModules(target).stream().noneMatch(module ->
+                    scope.can(module + ":view") || scope.globalCan("builtin-" + module + ":view"))) continue;
+            String alias = "sec_origin_" + depth;
+            String existing = "EXISTS (SELECT 1 FROM " + target + " " + alias + " WHERE " + alias + ".id=" + id
+                    + " AND (" + resourcePredicate(scope,target,alias,depth + 1) + "))";
+            if ("governance_approval_request".equals(table)) {
+                String base = ConsoleAccessGuard.resourceModule(value);
+                String pending = scopedPermission(scope,project,base + ":view") + mutationPermission(scope,project,base,true);
+                if ("VARIABLE".equals(value)) {
+                    String isConstant = "COALESCE(JSON_UNQUOTE(JSON_EXTRACT(" + a + ".draft_snapshot_json,'$.varSource')),'')='CONSTANT'";
+                    pending = "((" + isConstant + " AND " + scopedPermission(scope,project,"constant:view")
+                            + mutationPermission(scope,project,"constant",true) + ") OR (NOT (" + isConstant + ") AND " + pending + "))";
+                }
+                existing = "(" + existing + " OR (" + id + "=0 AND " + a + ".action='CREATE' AND " + pending + "))";
+            }
+            clauses.add("(" + type + "='" + value + "' AND " + existing + ")");
+        }
+        return "(" + String.join(" OR ",clauses) + ")";
+    }
+
+    private static final java.util.List<String> SPLIT_TYPES = java.util.List.of("VARIABLE","CONSTANT","DATA_OBJECT","FIELD_VALIDATION","FUNCTION");
+
+    private String moduleScope(ConsoleProjectAccess.Scope scope, String a, String module) {
+        String view = module + ":view";
+        boolean write = Boolean.TRUE.equals(mutation.get());
+        boolean global = scope.globalCan(view) && (!write || scope.globalCan(actionPermission(module)));
+        String visible = global ? a + ".scope='GLOBAL'" : "1=0";
+        if (module.startsWith("builtin-")) return "(" + visible + ")";
+        return "(" + visible + " OR (" + a + ".scope='PROJECT' AND "
+                + projectPermission(scope,a + ".project_id",view)
+                + mutationPermission(scope,a + ".project_id",module,false) + "))";
+    }
+
     private String mutationPermission(ConsoleProjectAccess.Scope scope, String column, String module, boolean global) {
         if (!Boolean.TRUE.equals(mutation.get())) return "";
         String code = actionPermission(module);
@@ -319,8 +424,7 @@ public class ConsoleDataPermissionHandler implements MultiDataPermissionHandler 
     }
 
     private String institutionPermission(ConsoleProjectAccess.Scope scope) {
-        boolean allowed = scope.globalCan("institution-auth:manage")
-                || (!Boolean.TRUE.equals(mutation.get()) && scope.globalCan("institution-auth:view"));
+        boolean allowed = scope.globalCan(Boolean.TRUE.equals(mutation.get()) ? actionPermission("institution-auth") : "institution-auth:view");
         return allowed ? "1 = 1" : "1 = 0";
     }
 

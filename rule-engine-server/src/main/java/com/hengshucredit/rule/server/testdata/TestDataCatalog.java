@@ -19,7 +19,9 @@ public class TestDataCatalog {
     private final ConsoleProjectAccess projects;
 
     public boolean compatible(Long ruleId,String type,Long projectId) {
-        return ruleId == null || jdbc.queryForList("SELECT value_type FROM rule_mock_rule WHERE id=? AND (project_id IS NULL OR project_id=?)",String.class,ruleId,projectId)
+        if (ruleId == null) return true;
+        requireRule(ruleId,"view");
+        return jdbc.queryForList("SELECT value_type FROM rule_mock_rule WHERE id=? AND (project_id IS NULL OR project_id=?)",String.class,ruleId,projectId)
                 .contains(MockRule.group(type));
     }
 
@@ -88,8 +90,17 @@ public class TestDataCatalog {
                 new MockRule(rs.getLong("id"),rs.getString("name"),rs.getString("value_type"),rs.getString("match_names"),
                         rs.getString("generator"),rs.getString("config_json"),rs.getString("seed_key") != null,
                         rs.getObject("project_id",Long.class),rs.getString("project_name"))).stream()
-                .filter(rule -> scope == null || scope.can("field:view",rule.projectId()) || scope.can("rule:view",rule.projectId())).toList();
+                .filter(rule -> scope == null || scope.can((rule.builtin() ? "builtin-mock" : "mock") + ":view",rule.projectId())).toList();
     }
+    void requireRule(long id, String action) {
+        if (projects.current() == null) return;
+        var rules = jdbc.queryForList("SELECT project_id,seed_key FROM rule_mock_rule WHERE id=?",id);
+        if (rules.isEmpty()) throw new IllegalArgumentException("生成规则不存在");
+        var rule = rules.get(0);
+        Long project = rule.get("project_id") instanceof Number value ? value.longValue() : null;
+        projects.requirePermission((rule.get("seed_key") == null ? "mock:" : "builtin-mock:") + action,project);
+    }
+
     List<MockRule> rulesForProject(Long projectId) {
         return rules().stream().filter(rule -> rule.projectId() == null || rule.projectId().equals(projectId)).toList();
     }
@@ -98,7 +109,8 @@ public class TestDataCatalog {
         Long projectId = rule.projectId();
         if (projectId != null && (projectId <= 0 || jdbc.queryForList("SELECT id FROM rule_project WHERE id=? AND status>=0",Long.class,projectId).isEmpty()))
             throw new IllegalArgumentException("请选择有效的所属项目");
-        projects.requirePermission("field:edit",projectId);
+        if (id == null) projects.requirePermission("mock:create",projectId);
+        else requireRule(id,"edit");
         rule.validate();
         // 带参数的配置在落库前走同一条执行路径，避免把无效区间或不匹配的返回格式绑定到字段。
         if ("FAKER".equals(rule.generator()) && MockRule.parse(rule.configJson()).path("args").size() > 0) rule.sample();
@@ -117,7 +129,7 @@ public class TestDataCatalog {
     public void removeRule(long id) {
         var owners = jdbc.queryForList("SELECT project_id FROM rule_mock_rule WHERE id=? FOR UPDATE",Long.class,id);
         if (owners.isEmpty()) throw new IllegalArgumentException("规则已删除");
-        projects.requirePermission("field:edit",owners.get(0));
+        projects.requirePermission("mock:delete",owners.get(0));
         try {
             if (jdbc.update("DELETE FROM rule_mock_rule WHERE id=? AND seed_key IS NULL",id) == 0)
                 throw new IllegalArgumentException("内置规则需保留，或该规则已删除");

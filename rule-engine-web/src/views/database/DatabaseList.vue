@@ -96,7 +96,7 @@
           <table-column-settings v-model="tableColumnOrders.databaseColumns" :columns="databaseColumns" storage-key="tianshu:table-columns:database-list" />
               <governance-workspace-toolbar resource-type="DATABASE" />
               <el-button
-                v-permission="'database:edit'"
+                v-permission="'database:create'"
                 type="primary"
                 size="small"
                 :icon="ElIconPlus"
@@ -202,7 +202,7 @@
           </template>
           <el-table-column class-name="table-operation-column" :show-overflow-tooltip="false" label="操作" :width="operationColumnWidth(['查询', '编辑', '测试', '版本', '发布', '删除'])" align="center" fixed="right">
             <template v-slot="{ row }">
-              <el-button v-permission="{ code: 'database:edit', projectId: row.projectId, scope: row.scope }"
+              <el-button v-permission="{ code: 'database:test', projectId: row.projectId, scope: row.scope }"
                 link
                 data-action="inspect"
                 size="small"
@@ -219,7 +219,7 @@
                 @click="handleEdit(row)"
                 >编辑</el-button
               >
-              <el-button v-permission="{ code: 'database:edit', projectId: row.projectId, scope: row.scope }"
+              <el-button v-permission="{ code: 'database:test', projectId: row.projectId, scope: row.scope }"
                 link
                 data-action="execute"
                 size="small"
@@ -229,7 +229,7 @@
               >
               <governance-publish-action resource-type="DATABASE" :resource-id="row.id" />
               <el-button
-                v-permission="{ code: 'database:edit', projectId: row.projectId, scope: row.scope }"
+                v-permission="{ code: 'database:delete', projectId: row.projectId, scope: row.scope }"
                 link
                 data-action="delete"
                 size="small"
@@ -425,7 +425,7 @@
           <el-button size="small" @click="closeQuery"
             >关闭</el-button
           >
-          <el-button v-permission="'database:edit'"
+          <el-button v-permission="'database:test'"
             size="small"
             type="primary"
             :loading="queryLoading"

@@ -41,7 +41,7 @@ public class RuleLineageNeighborhoodTest {
         var jdbc = new JdbcTemplate(source);
         var configuration = new MybatisConfiguration(); configuration.setMapUnderscoreToCamelCase(true);
         var counter = new RowCounter(); configuration.addInterceptor(counter);
-        var identity = new java.util.concurrent.atomic.AtomicReference<>(new com.hengshucredit.rule.server.security.ConsoleProjectAccess.Scope(10L, Set.of(1L), Set.of("field:view", "rule:view", "project:view")));
+        var identity = new java.util.concurrent.atomic.AtomicReference<>(new com.hengshucredit.rule.server.security.ConsoleProjectAccess.Scope(10L, Set.of(1L), Set.of("variable:view", "rule:view", "project:view")));
         var access = new com.hengshucredit.rule.server.security.ConsoleProjectAccess() { @Override public Scope current() { return identity.get(); } };
         var permissions = new com.baomidou.mybatisplus.extension.plugins.MybatisPlusInterceptor();
         permissions.addInnerInterceptor(new com.baomidou.mybatisplus.extension.plugins.inner.DataPermissionInterceptor(new com.hengshucredit.rule.server.security.ConsoleDataPermissionHandler(access)));
@@ -64,7 +64,7 @@ public class RuleLineageNeighborhoodTest {
             }
             jdbc.update("INSERT INTO rule_project(id,project_code,project_name) VALUES (1,'scale','scale')");
             var ids = java.util.stream.IntStream.rangeClosed(1, 10000).boxed().toList();
-            jdbc.batchUpdate("INSERT INTO rule_variable(id,project_id,scope,var_code,var_label,var_type) VALUES (?,1,'PROJECT',?,?,'NUMBER')", ids, 1000, (ps,id) -> { ps.setInt(1,id); ps.setString(2,"V"+id); ps.setString(3,"V"+id); });
+            jdbc.batchUpdate("INSERT INTO rule_variable(id,project_id,scope,var_code,var_label,var_type,var_source) VALUES (?,1,'PROJECT',?,?,'NUMBER','INPUT')", ids, 1000, (ps,id) -> { ps.setInt(1,id); ps.setString(2,"V"+id); ps.setString(3,"V"+id); });
             jdbc.batchUpdate("INSERT INTO rule_definition(id,project_id,scope,rule_code,rule_name,model_type) VALUES (?,1,'PROJECT',?,?,'SCRIPT')", ids, 1000, (ps,id) -> { ps.setInt(1,id); ps.setString(2,"R"+id); ps.setString(3,"R"+id); });
             jdbc.batchUpdate("INSERT INTO rule_definition_input_field(definition_id,var_id,ref_type,field_name) VALUES (?,?,'VARIABLE',?)", ids, 1000, (ps,id) -> { ps.setInt(1,id); ps.setInt(2,id); ps.setString(3,"V"+id); });
             long started = System.nanoTime();
@@ -79,9 +79,9 @@ public class RuleLineageNeighborhoodTest {
             var both = service.graph("VARIABLE", 1L, "ALL", 2);
             assertEquals(3, ((List<?>) both.get("nodes")).size());
             assertTrue("上游经过项目时不能读取该项目全部兄弟分支", counter.rows.get() > 0 && counter.rows.get() < 100);
-            identity.set(new com.hengshucredit.rule.server.security.ConsoleProjectAccess.Scope(11L, Set.of(2L), Set.of("field:view", "rule:view", "project:view")));
+            identity.set(new com.hengshucredit.rule.server.security.ConsoleProjectAccess.Scope(11L, Set.of(2L), Set.of("variable:view", "rule:view", "project:view")));
             assertThrows("后续请求必须重新按项目权限过滤起点", IllegalArgumentException.class, () -> service.graph("VARIABLE", 1L, "DOWNSTREAM", 1));
-            identity.set(new com.hengshucredit.rule.server.security.ConsoleProjectAccess.Scope(10L, Set.of(1L), Set.of("field:view", "rule:view", "project:view")));
+            identity.set(new com.hengshucredit.rule.server.security.ConsoleProjectAccess.Scope(10L, Set.of(1L), Set.of("variable:view", "rule:view", "project:view")));
             var limit = assertThrows(IllegalArgumentException.class, () -> service.graph("PROJECT", 1L, "DOWNSTREAM", 1));
             assertTrue(limit.getMessage().contains("未返回不完整图"));
         } finally { jdbc.execute("DROP ALL OBJECTS"); }

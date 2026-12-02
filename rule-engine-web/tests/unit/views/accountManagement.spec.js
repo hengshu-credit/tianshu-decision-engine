@@ -178,6 +178,33 @@ describe('账户与角色管理页面', () => {
     expect(view.effective).toBe(true)
   })
 
+  test('批量调整一个操作时保留各项目其他差异，目录限定全局操作不能下放', async() => {
+    const wrapper = mountPage()
+    await flushPromises()
+    const vm = wrapper.vm
+    const globalOnly = { permissionGroup: '内置服务', permissionCode: 'custom:manage', permissionName: '全局操作', projectAssignable: false }
+    vm.permissionCatalog = [...vm.permissionCatalog, globalOnly]
+    vm.openPermissionDialog({ ...vm.accounts[0], projectPermissionOverrides: { 1: { 'approval:approve': 'ALLOW', 'approval:view': 'DENY' } } })
+    vm.permissionScope = 'BATCH'
+    vm.batchProjectIds = ['1', '2']
+    expect(vm.permissionRows.find(row => row.permissionCode === 'approval:view').override).toBe('MIXED')
+    expect(vm.permissionRows.some(row => row.permissionCode === 'custom:manage')).toBe(false)
+    vm.setOverride('custom:manage', 'ALLOW')
+    vm.setOverride('approval:view', 'ALLOW')
+    vm.previewScope = '2'
+    expect(vm.previewRows.find(row => row.permissionCode === 'approval:view')).toMatchObject({ effective: true, reason: '项目单独调整' })
+    expect(vm.projectOverrideDraft).toEqual({ 1: { 'approval:approve': 'ALLOW', 'approval:view': 'ALLOW' }, 2: { 'approval:view': 'ALLOW' } })
+    vm.permissionProjectAccessMode = 'SELECTED'
+    vm.permissionProjectIds = [1]
+    await wrapper.vm.$nextTick()
+    expect(vm.previewRows.find(row => row.permissionCode === 'approval:view')).toMatchObject({ effective: false, reason: '项目不在授权范围' })
+    await vm.savePermissions()
+    expect(accountApi.saveConsoleAccountPermissions).toHaveBeenCalledWith(9, expect.objectContaining({
+      projectPermissionOverrides: { 1: { 'approval:approve': 'ALLOW', 'approval:view': 'ALLOW' } }
+    }))
+    wrapper.unmount()
+  })
+
   test('页面提供账户和角色两个业务标签页', () => {
     const wrapper = mountPage()
     expect(wrapper.text()).toContain('账户')

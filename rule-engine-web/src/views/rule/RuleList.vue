@@ -112,7 +112,7 @@
           />
           <governance-workspace-toolbar resource-type="RULE" />
           <el-button
-            v-permission="'rule:edit'"
+            v-permission="'rule:create'"
             type="primary"
             size="small"
             :icon="ElIconPlus"
@@ -180,7 +180,7 @@
             >
             <governance-publish-action resource-type="RULE" :model-type="row.modelType" :resource-id="row.id" />
             <el-button
-              v-permission="{ code: 'rule:edit', projectId: row.projectId, scope: row.scope }"
+              v-permission="{ code: 'rule:delete', projectId: row.projectId, scope: row.scope }"
               link
               data-action="delete"
               size="small"
@@ -293,10 +293,10 @@
           <el-button size="small" :disabled="creating" @click="closeCreate()"
             >取消</el-button
           >
-          <el-button v-permission="'rule:edit'" size="small" :disabled="creating" @click="handleSubmit(false)"
+          <el-button v-permission="'rule:create'" size="small" :disabled="creating" @click="handleSubmit(false)"
             >仅创建</el-button
           >
-          <el-button v-permission="'rule:edit'" size="small" type="primary" :loading="creating" :disabled="creating" @click="handleSubmit(true)">创建并继续配置</el-button>
+          <el-button v-permission="'rule:create'" size="small" type="primary" :loading="creating" :disabled="creating" @click="handleSubmit(true)">创建并继续配置</el-button>
         </div>
       </template>
     </el-dialog>

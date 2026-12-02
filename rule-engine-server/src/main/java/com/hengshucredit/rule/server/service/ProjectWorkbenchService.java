@@ -198,7 +198,7 @@ public class ProjectWorkbenchService {
 
     private boolean canInspect(Long projectId, String checkCode) {
         return switch (checkCode) {
-            case "FIELD" -> canView(projectId, "rule:view") && canView(projectId, "field:view");
+            case "FIELD" -> canView(projectId, "rule:view") && canView(projectId, "variable:view");
             case "RULE", "TEST", "PUBLISH", "WARMUP" -> canView(projectId, "rule:view");
             case "RUN" -> canView(projectId, "rule:view") && canView(projectId, "log:view");
             case "SOURCE" -> canView(projectId, "datasource:view") && canView(projectId, "database:view");
@@ -488,7 +488,7 @@ public class ProjectWorkbenchService {
     private <T> T safeLoad(ProjectWorkbenchDTO result, String label,
                            Supplier<T> loader) {
         String permission = switch (label) {
-            case "业务字段" -> "field:view";
+            case "业务字段" -> "variable:view";
             case "外数数据源", "启用的外数数据源" -> "datasource:view";
             case "数据库数据源", "启用的数据库数据源" -> "database:view";
             case "SFTP 数据源", "启用的 SFTP 数据源" -> "sftp:view";

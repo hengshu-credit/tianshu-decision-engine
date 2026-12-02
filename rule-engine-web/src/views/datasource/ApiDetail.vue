@@ -15,7 +15,7 @@
       </div>
       <div class="detail-actions uiue-detail-header__actions">
         <el-button
-          v-permission="'datasource:edit'"
+          v-permission="(form.id ? 'datasource:edit' : 'datasource:create')"
           size="small"
           type="primary"
           :loading="saving"
@@ -1102,7 +1102,7 @@
                   @click="saveCurrentSample"
                   >保存样例</el-button
                 >
-                <el-button v-permission="'datasource:edit'"
+                <el-button v-permission="'datasource:test'"
                   size="small"
                   type="success"
                   :disabled="!form.datasourceId"
@@ -1110,7 +1110,7 @@
                   @click="runRequestPreview"
                   >生成请求预览</el-button
                 >
-                <el-button v-permission="'datasource:edit'"
+                <el-button v-permission="'datasource:test'"
                   size="small"
                   type="primary"
                   :disabled="!form.datasourceId || initializing || Boolean(initializationError) || trialLoading"
@@ -1140,8 +1140,8 @@
                 </el-alert>
                 <div class="api-trial-actions">
                   <el-button size="small" :loading="trialLoading" data-testid="api-trial-refresh" @click="refreshTrial">查询状态</el-button>
-                  <el-button v-permission="'datasource:edit'" size="small" type="primary" :disabled="trial.canResume !== true || trialLoading" data-testid="api-trial-resume" @click="resumeTrial">继续试运行</el-button>
-                  <el-button v-permission="'datasource:edit'" size="small" type="danger" plain :disabled="trial.canCancel !== true || trialLoading" data-testid="api-trial-cancel" @click="cancelTrial">取消试运行</el-button>
+                  <el-button v-permission="'datasource:test'" size="small" type="primary" :disabled="trial.canResume !== true || trialLoading" data-testid="api-trial-resume" @click="resumeTrial">继续试运行</el-button>
+                  <el-button v-permission="'datasource:test'" size="small" type="danger" plain :disabled="trial.canCancel !== true || trialLoading" data-testid="api-trial-cancel" @click="cancelTrial">取消试运行</el-button>
                 </div>
                 <div class="field-help">取消仅停止后续步骤，已经发出的供应商请求及已产生的费用不会撤销。</div>
               </div>

@@ -29,6 +29,7 @@ public class ConsoleUser {
     private Integer status;
     private Long permissionVersion;
     private String projectAccessMode;
+    private Boolean globalAccessible;
     private Boolean globalEditable;
     private LocalDateTime lastLoginTime;
     private String createBy;

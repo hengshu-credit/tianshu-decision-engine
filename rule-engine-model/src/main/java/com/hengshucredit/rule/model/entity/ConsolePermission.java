@@ -15,6 +15,8 @@ public class ConsolePermission {
     @TableId(type = IdType.AUTO)
     private Long id;
     private String permissionCode;
+    @TableField(exist = false)
+    private Boolean projectAssignable;
     private String permissionName;
     private String permissionGroup;
     private String permissionType;

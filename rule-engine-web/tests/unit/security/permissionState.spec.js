@@ -20,6 +20,29 @@ describe('控制台最终权限状态', () => {
     setCurrentUser({ permissions, globalEditable: true })
     expect(hasPermission('institution-auth:manage', { scope: 'GLOBAL' })).toBe(true)
   })
+  test('全局禁用与全局只读独立于部分项目的新增修改删除权限', () => {
+    const content = ['database:view', 'database:create', 'database:edit', 'database:delete', 'builtin-attachment:upload', 'project-auth:create']
+    const permissions = [...content, 'account:view']
+    const user = { permissions, projectAccessMode: 'SELECTED', projectIds: [7], globalAccessible: false, globalEditable: true }
+    setCurrentUser(user)
+    for (const code of content) expect(hasPermission(code, { scope: 'GLOBAL' })).toBe(false)
+    for (const code of ['database:create', 'database:delete', 'project-auth:create']) {
+      expect(hasPermission(code, { projectId: 7 })).toBe(true)
+      expect(hasPermission(code, { projectId: 8 })).toBe(false)
+    }
+    expect(hasPermission('account:view')).toBe(true)
+    setCurrentUser({ ...user, globalAccessible: true, globalEditable: false })
+    expect(hasPermission('database:view', { scope: 'GLOBAL' })).toBe(true)
+    for (const code of content.slice(1)) expect(hasPermission(code, { scope: 'GLOBAL' })).toBe(false)
+  })
+
+  test('项目覆盖不能授予内置服务或原生函数', () => {
+    const permissions = ['builtin-attachment:upload', 'function:native']
+    setCurrentUser({ permissions, defaultPermissions: [], projectPermissionOverrides: { 7: Object.fromEntries(permissions.map(code => [code, 'ALLOW'])) } })
+    for (const code of permissions) expect(hasPermission(code, { projectId: 7 })).toBe(false)
+    setCurrentUser({ permissions, globalAccessible: true })
+    expect(hasPermission('function:native')).toBe(false)
+  })
   test('重复的会话快照不刷新权限控件，同版本的项目授权变化仍立即生效', () => {
     const user = { userId: 2, permissionVersion: 1, permissions: ['field:edit'] }
     setCurrentUser(user)

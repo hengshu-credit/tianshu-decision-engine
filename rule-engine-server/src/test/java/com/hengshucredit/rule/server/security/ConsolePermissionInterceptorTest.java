@@ -29,7 +29,8 @@ public class ConsolePermissionInterceptorTest {
     public void viewingProjectDoesNotAllowReadingFullCredentials() throws Exception {
         Assert.assertFalse(allowed("GET", "/api/rule/project/2/token/full", "project:view"));
         Assert.assertFalse(allowed("GET", "/api/rule/project/2/auth/3/full", "project:view"));
-        Assert.assertTrue(allowed("GET", "/api/rule/project/2/token/full", "project:edit"));
+        Assert.assertFalse(allowed("GET", "/api/rule/project/2/token/full", "project:edit"));
+        Assert.assertTrue(allowed("GET", "/api/rule/project/2/token/full", "project-auth:reveal"));
     }
 
     @Test
@@ -45,8 +46,8 @@ public class ConsolePermissionInterceptorTest {
     @Test
     public void moduleViewsAndMutationsAreSeparatedAcrossManagementEndpoints() throws Exception {
         for (String[] sample : new String[][] {
-                {"project", "project"}, {"definition", "rule"}, {"variable", "field"},
-                {"dataobject", "field"}, {"list", "list"}, {"datasource", "datasource"},
+                {"project", "project"}, {"definition", "rule"}, {"variable", "variable"},
+                {"dataobject", "object"}, {"list", "list"}, {"datasource", "datasource"},
                 {"database", "database"}, {"model", "model"}, {"function", "function"},
                 {"experiment", "experiment"}, {"billing", "billing"}
         }) {

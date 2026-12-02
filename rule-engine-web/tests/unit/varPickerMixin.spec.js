@@ -93,7 +93,7 @@ describe('varPickerMixin', () => {
         referenceNamespace: 'LOCAL', variables: [], objectTree: [], models: [], functions: [], rules: [], apis: [], lists: [],
         executionIdentity: { definitionId: '1', sourceType: 'REVISION', sourceId } } })
     }
-    setCurrentUser({ userId: 3, permissionVersion: 1, permissions: ['field:view'] })
+    setCurrentUser({ userId: 3, permissionVersion: 1, permissions: ['variable:view'] })
     const vm = mountMixinVM({ mixins: [varPickerMixin], data: () => ({ definitionId: 1, draftGuardActive: true, usesDesignerReferenceCatalog: true }) })
     try {
       await vm.loadDesignerReferenceCatalog({ id: '7', state: 'DRAFT' })
@@ -101,7 +101,7 @@ describe('varPickerMixin', () => {
       expect(definitionApi.getRuleReferenceCatalog).toHaveBeenCalledTimes(2)
       expect(variableApi.listVariablesByProject).toHaveBeenCalledTimes(1)
       expect(vm.projectRefs.some(field => field.refCode === 'age')).toBe(true)
-      setCurrentUser({ userId: 3, permissionVersion: 2, permissions: ['field:view'] })
+      setCurrentUser({ userId: 3, permissionVersion: 2, permissions: ['variable:view'] })
       await vm.loadDesignerReferenceCatalog({ id: '8', state: 'DRAFT' }, { afterSave: true })
       expect(variableApi.listVariablesByProject).toHaveBeenCalledTimes(2)
     } finally { clearCurrentUser() }

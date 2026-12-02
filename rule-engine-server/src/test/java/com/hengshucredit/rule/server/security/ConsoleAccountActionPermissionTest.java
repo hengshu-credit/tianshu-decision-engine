@@ -100,7 +100,7 @@ public class ConsoleAccountActionPermissionTest {
             MockMvc mvc = mvc(f);
             Map<String, Object> fields = Map.of(
                     "roleIds", List.of(), "permissionOverrides", Map.of("role:manage", "ALLOW"),
-                    "projectIds", List.of(), "projectAccessMode", "ALL", "globalEditable", true,
+                    "projectIds", List.of(), "projectAccessMode", "ALL", "globalAccessible", true, "globalEditable", true,
                     "projectPermissionOverrides", Map.of(), "password", "ChangedPass123!");
             for (var field : fields.entrySet()) {
                 Map<String, Object> body = new LinkedHashMap<>();

@@ -14,6 +14,7 @@ import jakarta.annotation.Resource;
  * 启动时仅补齐缺失的内置函数；已有配置必须保留，由审批流程管理变更。
  */
 @Service
+@org.springframework.context.annotation.DependsOn("schemaSyncService")
 public class BuiltinFunctionMetadataInitializer {
 
     private static final Logger log = LoggerFactory.getLogger(BuiltinFunctionMetadataInitializer.class);

@@ -24,7 +24,7 @@
           @changed="load"
         />
         <el-button v-if="model.id" v-permission="{ allOf: ['model:edit', 'model:replace'], projectId: model.projectId, scope: model.scope }" size="small" @click="openImpact('REPLACE')">替换模型文件</el-button>
-        <el-button v-if="model.id" v-permission="{ allOf: ['model:edit', 'model:replace'], projectId: model.projectId, scope: model.scope }" size="small" @click="openImpact('REPLACE', true)">从 SFTP 替换</el-button>
+        <el-button v-if="model.id && canReadSftpInbox" v-permission="{ allOf: ['model:edit', 'model:replace'], projectId: model.projectId, scope: model.scope }" size="small" @click="openImpact('REPLACE', true)">从 SFTP 替换</el-button>
         <el-button
           v-permission="{ code: 'model:edit', projectId: model.projectId, scope: model.scope }"
           size="small"
@@ -1089,6 +1089,7 @@ export default {
   name: 'ModelDetail',
   mixins: [pageTabState('activeModelTab', ['inputs', 'outputs']), configurationDraftMixin(vm => ({ model: vm.model })), workspaceTabTitleMixin(vm => vm.model.modelName)],
   computed: {
+    canReadSftpInbox() { return hasPermission('builtin-sftp:download', { scope: 'GLOBAL' }) },
     preflightConfigSignature() {
       if (!this.model || !this.model.id) return ''
       return [this.model.id, this.model.updateTime, this.model.currentVersion, this.model.publishedVersion].join(':')

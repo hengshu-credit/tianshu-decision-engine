@@ -33,24 +33,16 @@ public final class ConsolePermissionCodes {
         addGovernedResource(definitions, "system", "系统配置", "/system/settings", 1100);
         definitions.add(new PermissionDefinition("system:mail-test", "测试通知邮箱", "系统配置", "ACTION", null, 1103));
         definitions.add(new PermissionDefinition("system:audit", "查看系统配置变更记录", "系统配置", "ACTION", null, 1104));
-        addGovernedResource(definitions, "field", "字段管理", "/variable", 100);
+        BuiltinPermissionCatalog.addTo(definitions);
+        addAuth(definitions, "project-auth", "项目鉴权", 710);
+        addAuth(definitions, "institution-auth", "全局项目鉴权", 730);
         addGovernedResource(definitions, "model", "模型管理", "/model", 200);
         addGovernedResource(definitions, "datasource", "外数管理", "/datasource", 300);
         addGovernedResource(definitions, "database", "数据库管理", "/database", 400);
-        addGovernedResource(definitions, "sftp", "SFTP 数据源", "/sftp", 410);
-        definitions.add(new PermissionDefinition("sftp:logs", "查看 SFTP 查询日志", "SFTP 数据源", "ACTION", null, 413));
-        definitions.add(new PermissionDefinition("sftp:content", "读取和下载 SFTP 文件", "SFTP 数据源", "ACTION", null, 414));
-        definitions.add(new PermissionDefinition("system:sftp-accounts", "管理上传账户与 SSH 公钥", "内置 SFTP", "ACTION", null, 415));
-        definitions.add(new PermissionDefinition("system:sftp-policy", "管理 SFTP 防护策略", "内置 SFTP", "ACTION", null, 416));
-        definitions.add(new PermissionDefinition("system:sftp-unblock", "查看和解除 SFTP 封禁", "内置 SFTP", "ACTION", null, 417));
         definitions.add(new PermissionDefinition("model:replace", "替换模型原文件", "模型管理", "ACTION", null, 203));
         definitions.add(new PermissionDefinition("model:download", "下载模型原文件（含制品和迁移包）", "模型管理", "ACTION", null, 204));
-        addGovernedResource(definitions, "function", "函数管理", "/function", 500);
-        definitions.add(new PermissionDefinition("function:native", "配置原生函数（需全局管理员）", "函数管理", "ACTION", null, 503));
         addGovernedResource(definitions, "rule", "规则管理", "/rule", 600);
         addGovernedResource(definitions, "experiment", "分流管理", "/experiment", 700);
-        definitions.add(new PermissionDefinition("institution-auth:view", "查看全局项目鉴权配置", "全局项目鉴权", "ACTION", null, 710));
-        definitions.add(new PermissionDefinition("institution-auth:manage", "管理全局项目鉴权及凭据", "全局项目鉴权", "ACTION", null, 711));
         addGovernedResource(definitions, "project", "项目管理", "/project", 800);
         addGovernedResource(definitions, "list", "名单管理", "/list", 820);
         definitions.add(new PermissionDefinition(
@@ -90,6 +82,10 @@ public final class ConsolePermissionCodes {
                 "account:audit", "查看操作日志", "账户管理", "ACTION", null, 1007));
         definitions.add(new PermissionDefinition(
                 "account:password-change", "修改本人密码（含邮件找回）", "账户管理", "ACTION", null, 1008));
+        definitions.add(new PermissionDefinition("rule:deploy", "部署决策制品", "规则管理", "ACTION", null, 610));
+        definitions.add(new PermissionDefinition("billing:send", "发送账单", "账单管理", "ACTION", null, 851));
+        definitions.add(new PermissionDefinition("database:test", "测试连接与查询", "数据库管理", "ACTION", null, 408));
+        definitions.add(new PermissionDefinition("datasource:test", "试调外部接口与鉴权", "外数管理", "ACTION", null, 308));
         return Collections.unmodifiableList(definitions);
     }
 
@@ -101,9 +97,40 @@ public final class ConsolePermissionCodes {
         definitions.add(new PermissionDefinition(
                 code + ":view", "查看" + name, name, "MENU", menuPath, order));
         definitions.add(new PermissionDefinition(
-                code + ":edit", "编辑" + name, name, "ACTION", null, order + 1));
+                code + ":edit", "修改" + name, name, "ACTION", null, order + 1));
         definitions.add(new PermissionDefinition(
-                code + ":submit", "提交" + name + "审批", name, "ACTION", null, order + 2));
+                code + ":submit", "提交发布 · " + name + "审批", name, "ACTION", null, order + 2));
+        if (!"system".equals(code)) {
+            String upload = switch (code) {
+                case "model" -> "上传模型原文件或迁移配置";
+                case "rule" -> "上传决策制品或迁移配置";
+                case "list" -> "上传名单记录或迁移配置";
+                default -> "从迁移包导入配置";
+            };
+            definitions.add(new PermissionDefinition(code + ":upload", upload, name, "ACTION", null, order + 8));
+            if (!"model".equals(code)) {
+                String download = "rule".equals(code) ? "下载决策制品或迁移配置" : "将配置导出到迁移包";
+                definitions.add(new PermissionDefinition(code + ":download", download, name, "ACTION", null, order + 9));
+            }
+            definitions.add(new PermissionDefinition(code + ":create", "新增" + name, name, "ACTION", null, order + 5));
+            definitions.add(new PermissionDefinition(code + ":delete", "删除" + name, name, "ACTION", null, order + 6));
+        }
+        definitions.add(new PermissionDefinition(code + ":approve", "审批管理", name, "ACTION", null, order + 7));
+    }
+
+    private static void addAuth(List<PermissionDefinition> definitions, String module, String group, int order) {
+        String[][] actions = {{"view", "查看脱敏配置"}, {"create", "新增鉴权"}, {"edit", "修改鉴权"},
+                {"delete", "删除鉴权"}, {"reveal", "查看完整凭据"}, {"rotate", "更换密钥"}, {"status", "启用或停用鉴权"}};
+        for (var action : actions) {
+            definitions.add(new PermissionDefinition(module + ":" + action[0], action[1], group, "ACTION", null, order++));
+        }
+        if ("project-auth".equals(module)) {
+            String[][] projectActions = {{"issue", "签发临时令牌"}, {"revoke", "撤销临时令牌"},
+                    {"logs", "查看鉴权日志"}, {"grant", "授权机构凭据访问项目"}};
+            for (var action : projectActions) {
+                definitions.add(new PermissionDefinition(module + ":" + action[0], action[1], group, "ACTION", null, order++));
+            }
+        }
     }
 
     public record PermissionDefinition(String code,

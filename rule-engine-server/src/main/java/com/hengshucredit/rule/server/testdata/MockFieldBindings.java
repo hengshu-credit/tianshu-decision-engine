@@ -29,6 +29,7 @@ public class MockFieldBindings {
         return " FROM rule_mock_field_binding b JOIN "+t.table+" r ON r.id=b."+t.column+" WHERE ("+policy.predicate(t.table,"r")+")";
     }
     List<Map<String,Object>> list(long method) {
+        catalog.requireRule(method,"view");
         List<Map<String,Object>> result = new ArrayList<>();
         for (var t : Target.values()) result.addAll(jdbc.queryForList("SELECT '"+t+"' AS refType,r.id AS refId,r."+t.code+" AS code"
                 +from(t)+" AND b.rule_id=? ORDER BY r.id", method));
@@ -42,6 +43,7 @@ public class MockFieldBindings {
     }
     @Transactional
     public void bind(long method, Target t, long id, boolean remove) {
+        catalog.requireRule(method,"edit");
         access.require(t.permissionType,id,"edit");
         if (remove) {
             jdbc.update("DELETE FROM rule_mock_field_binding WHERE rule_id=? AND "+t.column+"=?",method,id);

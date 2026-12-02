@@ -75,7 +75,7 @@ async function load() {
     const { data } = await listMockRules()
     rules.value = data.map(rule => {
       const { category, categoryCode, actualRule } = mockRuleDetails(rule)
-      return { id: rule.id, rule, _refType: 'MOCK_RULE', category: 'mock', projectId: rule.projectId,
+      return { id: rule.id, rule, builtin: rule.builtin, _refType: 'MOCK_RULE', category: 'mock', projectId: rule.projectId,
         varLabelText: rule.name, varCode: actualRule, varType: rule.valueType,
         pickerColumns: { type: category, version: mockTypes[rule.valueType] }, searchText: `${category} · ${categoryCode}` }
     })

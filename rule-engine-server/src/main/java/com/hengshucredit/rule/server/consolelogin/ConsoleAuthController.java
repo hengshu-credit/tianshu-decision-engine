@@ -275,6 +275,7 @@ public class ConsoleAuthController {
             data.put("defaultPermissions", scope.permissions());
             data.put("projectAccessMode", scope.allProjects() ? "ALL" : "SELECTED");
             data.put("projectIds", scope.projectIds());
+            data.put("globalAccessible", scope.globalAccessible());
             data.put("globalEditable", scope.globalEditable());
             data.put("projectPermissionOverrides", scope.projectOverrides());
         }

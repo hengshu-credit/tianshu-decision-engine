@@ -45,9 +45,11 @@ class TransferPageSettings {
 
     List<Map<String,Object>> export(TransferKey key) {
         long owner = key.id();
-        if (key.type() == TransferResourceType.PROJECT)
+        if (key.type() == TransferResourceType.PROJECT) {
+            access.requirePermission("PROJECT", owner, "project-auth:view");
             return auth.listAuths(owner).stream().filter(row -> !"LEGACY_TOKEN".equals(row.getAuthType()))
                     .map(row -> fields(row, AUTH)).toList();
+        }
         if (key.type() == TransferResourceType.RULE)
             return scenarios.listByDefinition(owner).stream().map(row -> fields(row, SCENARIO)).toList();
         var spec = CASES.get(key.type());
@@ -149,7 +151,9 @@ class TransferPageSettings {
         access.require(key.type().name(), owner, "view");
         var current = export(new TransferKey(key.type(), owner));
         if (review(resource, key.type(), ids, current).fields().isEmpty()) return;
-        access.require(key.type().name(), owner, "edit");
+        access.requirePermission(key.type().name(), owner, "transfer:import");
+        access.requirePermission(key.type().name(), owner, key.type().permissionModule + ":upload");
+        if (key.type() != TransferResourceType.PROJECT) access.require(key.type().name(), owner, "edit");
         for (var raw : resource.pageSettings()) {
             var row = new LinkedHashMap<>(raw);
             if (key.type() == TransferResourceType.PROJECT) {
@@ -184,6 +188,7 @@ class TransferPageSettings {
         if (existing != null && sameSetting(existing, row)) return;
         var request = JSON.parseObject(JSON.toJSONString(row), ProjectAuthSaveRequest.class);
         requireAction(existing, overwrite, request.getAuthCode());
+        access.requirePermission("PROJECT", owner, existing == null ? "project-auth:create" : "project-auth:edit");
         if (existing == null) {
             if ("BASIC".equals(request.getAuthType())) {
                 request.setIdentifier("basic_" + UUID.randomUUID());

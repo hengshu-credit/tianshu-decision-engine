@@ -28,6 +28,7 @@ public class RuleDataObjectController {
 
     @Resource
     private RuleDataObjectService dataObjectService;
+    @Resource private com.hengshucredit.rule.server.security.ConsoleResourceAccess resourceAccess;
 
     @Resource
     private SchemaSyncService schemaSyncService;
@@ -42,14 +43,15 @@ public class RuleDataObjectController {
     private DataObjectFieldReferenceValidator fieldReferenceValidator;
 
     @PostMapping("/{objectId:\\d+}/field/validate-reference")
-    @RequirePermission("field:edit")
+    @RequirePermission(value="object:edit",anyOf="builtin-object:edit")
     public ApiResponse<List<RuleValidationIssue>> validateFieldReference(
             @PathVariable Long objectId, @RequestBody RuleDataObjectField field) {
+        if (resourceAccess != null) resourceAccess.require("DATA_OBJECT",objectId,"edit");
         return ApiResponse.ok(fieldReferenceValidator.validateCandidate(objectId, field));
     }
 
     @PostMapping("/import/java")
-    @RequirePermission("approval:submit")
+    @RequirePermission("object:upload")
     public ApiResponse<Map<String, Object>> importJava(@RequestBody Map<String, String> body) {
         String pidStr = body.get("projectId");
         Long projectId = pidStr != null && !pidStr.isEmpty() ? Long.valueOf(pidStr) : null;
@@ -64,7 +66,7 @@ public class RuleDataObjectController {
     }
 
     @PostMapping("/import/java-file")
-    @RequirePermission("approval:submit")
+    @RequirePermission("object:upload")
     public ApiResponse<Map<String, Object>> importJavaFile(
             @RequestParam(required = false) Long projectId,
             @RequestParam(defaultValue = "PROJECT") String scope,
@@ -79,7 +81,7 @@ public class RuleDataObjectController {
     }
 
     @PostMapping("/import/json")
-    @RequirePermission("approval:submit")
+    @RequirePermission("object:upload")
     public ApiResponse<Map<String, Object>> importJson(@RequestBody Map<String, String> body) {
         String pidStr = body.get("projectId");
         Long projectId = pidStr != null && !pidStr.isEmpty() ? Long.valueOf(pidStr) : null;
@@ -96,7 +98,7 @@ public class RuleDataObjectController {
 
     /** 从建表 DDL 解析数据对象与字段并生成生命周期审批草稿。 */
     @PostMapping("/import/ddl")
-    @RequirePermission("approval:submit")
+    @RequirePermission("object:upload")
     public ApiResponse<Map<String, Object>> importDdl(@RequestBody Map<String, String> body) {
         String pidStr = body.get("projectId");
         Long projectId = pidStr != null && !pidStr.isEmpty() ? Long.valueOf(pidStr) : null;
@@ -147,11 +149,13 @@ public class RuleDataObjectController {
     }
 
     @GetMapping("/project/{projectId:\\d+}")
+    @RequirePermission(value="object:view", anyOf={"builtin-object:view"})
     public ApiResponse<List<RuleDataObject>> listByProject(@PathVariable Long projectId) {
         return ApiResponse.ok(dataObjectService.listByProject(projectId));
     }
 
     @GetMapping("/page")
+    @RequirePermission(value="object:view", anyOf={"builtin-object:view"})
     public ApiResponse<IPage<RuleDataObject>> page(
             @RequestParam(value = "pageNum", defaultValue = "1") int pageNum,
             @RequestParam(value = "pageSize", defaultValue = "10") int pageSize,
@@ -168,6 +172,7 @@ public class RuleDataObjectController {
      * 获取所有项目的数据对象树（未选项目时使用）
      */
     @GetMapping("/tree")
+    @RequirePermission(value="object:view", anyOf={"builtin-object:view"})
     public ApiResponse<Map<String, Object>> treeAll(
             @RequestParam(required = false) String scope,
             @RequestParam(required = false) Long projectId,
@@ -179,12 +184,14 @@ public class RuleDataObjectController {
     }
 
     @GetMapping("/{id:\\d+}")
+    @RequirePermission(value="object:view", anyOf={"builtin-object:view"})
     public ApiResponse<Map<String, Object>> get(@PathVariable Long id) {
         Map<String, Object> data = dataObjectService.getObjectWithVariables(id);
         return data != null ? ApiResponse.ok(data) : ApiResponse.fail(com.hengshucredit.rule.model.PlatformCode.RESOURCE_NOT_FOUND, "数据对象不存在");
     }
 
     @GetMapping("/tree/{projectId:\\d+}")
+    @RequirePermission(value="object:view", anyOf={"builtin-object:view"})
     public ApiResponse<Map<String, Object>> tree(@PathVariable Long projectId) {
         return ApiResponse.ok(dataObjectService.getVariableTree(projectId));
     }
@@ -238,6 +245,7 @@ public class RuleDataObjectController {
     }
 
     @GetMapping("/field/{fieldId:\\d+}/options")
+    @RequirePermission(value="object:view", anyOf={"builtin-object:view"})
     public ApiResponse<List<RuleDataObjectFieldOption>> getFieldOptions(@PathVariable Long fieldId) {
         return ApiResponse.ok(dataObjectService.getFieldOptions(fieldId));
     }

@@ -403,9 +403,9 @@ export default {
 
         // request 拦截器已返回 res.data，无需再访问 .data
         const [varRes, objRes, funcRes, modelRes, listRes, apiRes] = await Promise.all([
-          hasPermission('field:view') ? listVariablesByProject(pid).catch(optionalDirectory) : [],
-          hasPermission('field:view') ? getVariableTree(pid).catch(optionalDirectory) : [],
-          hasPermission('function:view') ? listAllFunctionsByProject(pid).catch(optionalDirectory) : [],
+          hasPermission(['variable:view','builtin-variable:view','constant:view','builtin-constant:view']) ? listVariablesByProject(pid).catch(optionalDirectory) : [],
+          hasPermission(['object:view','builtin-object:view']) ? getVariableTree(pid).catch(optionalDirectory) : [],
+          hasPermission(['function:view', 'builtin-function:view']) ? listAllFunctionsByProject(pid).catch(optionalDirectory) : [],
           hasPermission('model:view') ? listAllModelsByProject(pid).catch(optionalDirectory) : [],
           hasPermission('list:view') ? Promise.resolve(listLibraries({ pageNum: 1, pageSize: 1000, projectId: pid, status: 1 })).catch(optionalDirectory) : [],
           hasPermission('datasource:view') ? Promise.resolve(listAvailableApiConfigs(pid)).catch(optionalDirectory) : []

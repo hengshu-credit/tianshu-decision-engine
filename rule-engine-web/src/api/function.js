@@ -9,7 +9,7 @@ export function listFunctionsByProject(projectId, params) {
 
 /** 查询项目下全部启用函数（非分页，设计器变量面板使用） */
 export function listAllFunctionsByProject(projectId) {
-  if (!hasPermission('function:view')) return Promise.resolve({ data: [] })
+  if (!hasPermission(['function:view', 'builtin-function:view'])) return Promise.resolve({ data: [] })
   return request.get('/rule/function/project/' + projectId + '/all', metadataResponse)
 }
 

@@ -366,6 +366,7 @@ public final class BuiltinFunctionCatalog {
                                    String implClass, String implMethod) {
         RuleFunction function = new RuleFunction();
         function.setProjectId(0L);
+        function.setBuiltIn(true);
         function.setScope(RuleFunctionService.SCOPE_GLOBAL);
         function.setFuncCode(code);
         function.setFuncName(name);
@@ -382,6 +383,7 @@ public final class BuiltinFunctionCatalog {
     private static RuleFunction beanFn(String code, String name, String description, String paramsJson, String returnType) {
         RuleFunction function = new RuleFunction();
         function.setProjectId(0L);
+        function.setBuiltIn(true);
         function.setScope(RuleFunctionService.SCOPE_GLOBAL);
         function.setFuncCode(code);
         function.setFuncName(name);

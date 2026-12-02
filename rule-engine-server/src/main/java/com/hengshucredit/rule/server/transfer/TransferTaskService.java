@@ -227,7 +227,7 @@ public class TransferTaskService {
         // 重用审计日志的资源可见性索引，下载时再次检查所有随包资源的当前归属。
         if (!(task.result().get("logId") instanceof Number logId) || audit.getById(logId.longValue()) == null)
             throw new com.hengshucredit.rule.server.security.ConsoleAccessDeniedException("无权下载该配置包");
-        audit.requireModelDownloads(logId.longValue());
+        audit.requireExportPermissions(logId.longValue());
         return task;
     }
 

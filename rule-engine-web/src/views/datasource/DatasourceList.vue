@@ -102,7 +102,7 @@
           <table-column-settings v-model="tableColumnOrders.datasourceColumns" :columns="datasourceColumns" storage-key="tianshu:table-columns:datasource-list" />
               <governance-workspace-toolbar resource-type="EXTERNAL_DATASOURCE" />
               <el-button
-                v-permission="'datasource:edit'"
+                v-permission="'datasource:create'"
                 type="primary"
                 size="small"
                 :icon="ElIconPlus"
@@ -197,7 +197,7 @@
                 @click="handleEditDatasource(row)"
                 >编辑</el-button
               >
-              <el-button v-permission="{ code: 'datasource:edit', projectId: (row.projectId ?? row.ownerProjectId), scope: (row.scope ?? row.ownerScope) }"
+              <el-button v-permission="{ code: 'datasource:test', projectId: (row.projectId ?? row.ownerProjectId), scope: (row.scope ?? row.ownerScope) }"
                 link
                 data-action="execute"
                 size="small"
@@ -206,7 +206,7 @@
                 >测试</el-button
               >
               <governance-publish-action resource-type="EXTERNAL_DATASOURCE" :resource-id="row.id" />
-              <el-button v-permission="{ code: 'datasource:edit', projectId: (row.projectId ?? row.ownerProjectId), scope: (row.scope ?? row.ownerScope) }"
+              <el-button v-permission="{ code: 'datasource:create', projectId: (row.projectId ?? row.ownerProjectId), scope: (row.scope ?? row.ownerScope) }"
                 link
                 data-action="add"
                 size="small"
@@ -217,7 +217,7 @@
                 >加接口</el-button
               >
               <el-button
-                v-permission="{ code: 'datasource:edit', projectId: (row.projectId ?? row.ownerProjectId), scope: (row.scope ?? row.ownerScope) }"
+                v-permission="{ code: 'datasource:delete', projectId: (row.projectId ?? row.ownerProjectId), scope: (row.scope ?? row.ownerScope) }"
                 link
                 data-action="delete"
                 size="small"
@@ -335,7 +335,7 @@
           <table-column-settings v-model="tableColumnOrders.apiColumns" :columns="apiColumns" storage-key="tianshu:table-columns:api-list" />
               <governance-workspace-toolbar resource-type="EXTERNAL_API" />
               <el-button
-                v-permission="'datasource:edit'"
+                v-permission="'datasource:create'"
                 type="primary"
                 size="small"
                 :icon="ElIconPlus"
@@ -425,7 +425,7 @@
                 @click="handleEditApi(row)"
                 >编辑</el-button
               >
-              <el-button v-permission="{ code: 'datasource:edit', projectId: (row.projectId ?? row.ownerProjectId), scope: (row.scope ?? row.ownerScope) }"
+              <el-button v-permission="{ code: 'datasource:test', projectId: (row.projectId ?? row.ownerProjectId), scope: (row.scope ?? row.ownerScope) }"
                 link
                 data-action="execute"
                 size="small"
@@ -435,7 +435,7 @@
               >
               <governance-publish-action resource-type="EXTERNAL_API" :resource-id="row.id" />
               <el-button
-                v-permission="{ code: 'datasource:edit', projectId: (row.projectId ?? row.ownerProjectId), scope: (row.scope ?? row.ownerScope) }"
+                v-permission="{ code: 'datasource:delete', projectId: (row.projectId ?? row.ownerProjectId), scope: (row.scope ?? row.ownerScope) }"
                 link
                 data-action="delete"
                 size="small"
@@ -513,7 +513,7 @@
           <el-button size="small" @click="authTestDialogVisible = false"
             >关闭</el-button
           >
-          <el-button v-permission="'datasource:edit'"
+          <el-button v-permission="'datasource:test'"
             size="small"
             type="primary"
             :loading="authTestLoading"
@@ -557,7 +557,7 @@
           <el-button size="small" @click="invokeDialogVisible = false"
             >关闭</el-button
           >
-          <el-button v-permission="'datasource:edit'"
+          <el-button v-permission="'datasource:test'"
             size="small"
             type="primary"
             :loading="invokeLoading"

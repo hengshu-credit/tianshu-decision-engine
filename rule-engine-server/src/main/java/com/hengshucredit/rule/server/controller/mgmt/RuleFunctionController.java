@@ -41,10 +41,12 @@ public class RuleFunctionController {
     @Resource
     private com.hengshucredit.rule.server.security.ConsoleProjectAccess projectAccess;
 
+    @Resource private com.hengshucredit.rule.server.security.ConsoleResourceAccess resourceAccess;
+
     public record ScriptTestRequest(RuleFunction function, Map<String, Object> params) {}
 
     @PostMapping("/script-test")
-    @RequirePermission("function:edit")
+    @RequirePermission(value="function:edit",anyOf={"function:create","builtin-function:edit"})
     public ApiResponse<Map<String, Object>> testScript(@RequestBody ScriptTestRequest request) {
         RuleFunction function = request.function();
         if (function == null || !"SCRIPT".equals(function.getImplType())) throw new IllegalArgumentException("请选择脚本函数");
@@ -54,18 +56,21 @@ public class RuleFunctionController {
         Long project = global ? 0L : function.getProjectId();
         if (global) projectAccess.requireGlobalEditable();
         else projectAccess.requireProject(project);
-        projectAccess.requirePermission("function:edit", project);
+        if (function.getId() != null && resourceAccess != null) {
+            resourceAccess.require("FUNCTION",function.getId(),"edit");
+            resourceAccess.checkModules("FUNCTION",function.getId(),null,"edit",project);
+        } else projectAccess.requirePermission("function:create",project);
         return functionTestResponse(functionService.testScript(function, request.params()));
     }
 
     @PostMapping("/methods")
-    @RequirePermission("function:view")
+    @RequirePermission(value="function:view", anyOf={"builtin-function:view"})
     public ApiResponse<FunctionMethodCatalog> inspectMethods(@RequestBody RuleFunction function) {
         return ApiResponse.ok(methodCatalogService.inspect(function));
     }
 
     @PostMapping("/signature-impact")
-    @RequirePermission("function:view")
+    @RequirePermission(value="function:view", anyOf={"builtin-function:view"})
     public ApiResponse<com.hengshucredit.rule.model.dto.FunctionSignatureImpact> signatureImpact(@RequestBody RuleFunction function) {
         return ApiResponse.ok(functionService.signatureImpact(function));
     }
@@ -75,6 +80,7 @@ public class RuleFunctionController {
      * @param scope 作用域筛选：GLOBAL/PROJECT，null 表示不限制
      */
     @GetMapping("/project/{projectId}")
+    @RequirePermission(value="function:view", anyOf={"builtin-function:view"})
     public ApiResponse<IPage<RuleFunction>> listByProject(
             @PathVariable Long projectId,
             @RequestParam(value = "pageNum", defaultValue = "1") int pageNum,
@@ -93,6 +99,7 @@ public class RuleFunctionController {
      * @param scope 作用域筛选：GLOBAL/PROJECT，null 表示全部
      */
     @GetMapping("/list")
+    @RequirePermission(value="function:view", anyOf={"builtin-function:view"})
     public ApiResponse<IPage<RuleFunction>> pageAll(
             @RequestParam(value = "pageNum", defaultValue = "1") int pageNum,
             @RequestParam(value = "pageSize", defaultValue = "20") int pageSize,
@@ -110,6 +117,7 @@ public class RuleFunctionController {
      * 按项目查询全部启用函数（设计器变量面板使用，非分页）
      */
     @GetMapping("/project/{projectId}/all")
+    @RequirePermission(value="function:view", anyOf={"builtin-function:view"})
     public ApiResponse<List<FunctionPickerOption>> listAllByProject(@PathVariable Long projectId) {
         return ApiResponse.ok(functionService.listByProject(projectId).stream()
                 .map(function -> new FunctionPickerOption(function, RuleFunctionService.supportsLegacyPdo(function))).toList());
@@ -119,6 +127,7 @@ public class RuleFunctionController {
                                        boolean supportsLegacyPdo) { }
 
     @GetMapping("/{id}")
+    @RequirePermission(value="function:view", anyOf={"builtin-function:view"})
     public ApiResponse<RuleFunction> getById(@PathVariable Long id) {
         return ApiResponse.ok(functionService.getById(id));
     }
@@ -160,9 +169,11 @@ public class RuleFunctionController {
     }
 
     @PostMapping("/{id}/test")
+    @RequirePermission(value="function:edit",anyOf="builtin-function:edit")
     public ApiResponse<Map<String, Object>> test(@PathVariable Long id,
                                             @RequestBody(required = false) Map<String, Object> params) {
         try {
+            if (resourceAccess != null) resourceAccess.require("FUNCTION",id,"edit");
             Map<String, Object> result = functionService.testFunction(id, params);
             return functionTestResponse(result);
         } catch (IllegalArgumentException e) {
@@ -178,17 +189,20 @@ public class RuleFunctionController {
 
     /** 推送函数新增/更新消息 */
     @GetMapping("/versions/{functionId}")
+    @RequirePermission(value="function:view", anyOf={"builtin-function:view"})
     public ApiResponse<List<RuleFunctionVersion>> listVersions(@PathVariable Long functionId) {
         return ApiResponse.ok(functionService.listVersions(functionId));
     }
 
     @GetMapping("/version/{functionId}/{version}")
+    @RequirePermission(value="function:view", anyOf={"builtin-function:view"})
     public ApiResponse<RuleFunctionVersion> getVersion(@PathVariable Long functionId, @PathVariable Integer version) {
         RuleFunctionVersion snapshot = functionService.getVersion(functionId, version);
         return snapshot == null ? ApiResponse.fail(com.hengshucredit.rule.model.PlatformCode.RESOURCE_NOT_FOUND, "Version not found") : ApiResponse.ok(snapshot);
     }
 
     @GetMapping("/versionCompare/{functionId}")
+    @RequirePermission(value="function:view", anyOf={"builtin-function:view"})
     public ApiResponse<Map<String, Object>> compareVersions(@PathVariable Long functionId,
                                                        @RequestParam Integer leftVersion,
                                                        @RequestParam Integer rightVersion) {
@@ -200,7 +214,7 @@ public class RuleFunctionController {
     }
 
     @PostMapping("/rollback/{functionId}/{version}")
-    @RequirePermission("function:edit")
+    @RequirePermission(value="function:edit",anyOf="builtin-function:edit")
     public ApiResponse<GovernanceRequestView> rollback(
             @PathVariable Long functionId,
             @PathVariable Integer version,

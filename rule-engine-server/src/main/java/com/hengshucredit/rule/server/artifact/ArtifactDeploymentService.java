@@ -107,6 +107,7 @@ public class ArtifactDeploymentService {
 
     @Transactional
     public ArtifactImportResult importArtifact(byte[] bytes, String expectedPackageDigest, String actor) {
+        if (consoleProjects != null) consoleProjects.requirePermission("rule:upload", null);
         DecisionArtifactPackageCodec.DecodedPackage decoded = codec.decode(bytes);
         requireNativePackagePermission(decoded.getArtifactPackage());
         if (expectedPackageDigest != null && !expectedPackageDigest.isBlank()
@@ -168,6 +169,15 @@ public class ArtifactDeploymentService {
     @Transactional
     public ArtifactDeployment deploy(ArtifactDeployRequest request, String actor) {
         validateRequest(request);
+        if (Boolean.TRUE.equals(request.getCreateRule())) {
+            if (consoleProjects != null) {
+                consoleProjects.requirePermission("rule:deploy", request.getTargetProjectId());
+                consoleProjects.requirePermission("rule:create", request.getTargetProjectId());
+            }
+        } else if (consoleResources != null) {
+            consoleResources.require("RULE", request.getTargetDefinitionId(), "deploy");
+            consoleResources.require("RULE", request.getTargetDefinitionId(), "edit");
+        }
         DecisionArtifact artifact = loadArtifact(request.getArtifactId());
         if (artifact == null) throw new IllegalArgumentException("决策制品不存在");
         DecisionArtifactPackageCodec.DecodedPackage decoded = decodeStoredArtifact(artifact);
@@ -287,8 +297,8 @@ public class ArtifactDeploymentService {
         if (accessGuard == null || artifact == null || artifact.getPackageContent() == null) return;
         accessGuard.require("rule:view");
         boolean local = artifact.getDefinitionId() != null && artifact.getDefinitionId() > 0;
-        if (local && consoleResources != null) consoleResources.require("RULE", artifact.getDefinitionId(), "view");
-        if (!local && consoleProjects != null) consoleProjects.requirePermission("rule:view", null);
+        if (local && consoleResources != null) consoleResources.require("RULE", artifact.getDefinitionId(), download ? "download" : "view");
+        if (!local && consoleProjects != null) consoleProjects.requirePermission(download ? "rule:download" : "rule:view", null);
         for (var component : codec.decode(artifact.getPackageContent()).getArtifactPackage().getComponents().values()) {
             String type = String.valueOf(component.getMetadata().get("resourceType"));
             if ("BINDING".equals(type)) {
@@ -324,6 +334,7 @@ public class ArtifactDeploymentService {
         if (artifact == null || transferService == null) {
             throw new IllegalArgumentException("决策制品不存在或暂不支持配置迁移包");
         }
+        requireArtifactAccess(artifact, true);
         Long definitionId = artifact.getDefinitionId();
         if (definitionId == null && artifact.getPackageContent() != null) {
             Object value = codec.decode(artifact.getPackageContent()).getArtifactPackage()

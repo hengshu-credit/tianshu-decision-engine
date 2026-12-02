@@ -88,7 +88,7 @@ public class RuleModelController {
      * 上传并解析模型文件
      */
     @PostMapping("/upload")
-    @RequirePermission("model:edit")
+    @com.hengshucredit.rule.server.security.RequirePermission("model:upload")
     public ApiResponse<GovernanceRequestView> upload(
             @RequestParam(value = "file", required = false) MultipartFile file,
             @RequestParam(required = false) String sftpPath,
@@ -216,7 +216,7 @@ public class RuleModelController {
     }
 
     @PostMapping("/replace/{id}")
-    @RequirePermission("model:edit")
+    @com.hengshucredit.rule.server.security.RequirePermission("model:replace")
     public ApiResponse<GovernanceRequestView> replace(@PathVariable Long id,
                                 @RequestParam(value = "file", required = false) MultipartFile file,
                                 @RequestParam(required = false) String sftpPath,

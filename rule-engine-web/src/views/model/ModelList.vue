@@ -110,7 +110,7 @@
           <table-column-settings v-model="tableColumnOrders.modelColumns" :columns="modelColumns" storage-key="tianshu:table-columns:model-list" />
               <governance-workspace-toolbar resource-type="MODEL" />
               <el-button
-                v-permission="'model:edit'"
+                v-permission="{ allOf: ['model:create', 'model:upload'] }"
                 size="small"
                 type="primary"
                 :icon="ElIconUpload2"
@@ -283,7 +283,7 @@
                 @click="handleToGlobal(row)"
                 >转为全局</el-button
               >
-              <el-button v-permission="{ code: 'model:edit', projectId: row.projectId, scope: row.scope }"
+              <el-button v-permission="{ code: 'model:delete', projectId: row.projectId, scope: row.scope }"
                 link
                 data-action="delete"
                 size="small"
@@ -386,7 +386,7 @@
         <el-form-item label="模型文件" prop="file">
           <el-radio-group v-model="fileSource" aria-label="模型文件来源">
             <el-radio-button value="LOCAL">本地上传</el-radio-button>
-            <el-radio-button value="SFTP">内置 SFTP</el-radio-button>
+            <el-radio-button v-permission="{ code: 'builtin-sftp:download', scope: 'GLOBAL' }" value="SFTP">内置 SFTP</el-radio-button>
           </el-radio-group>
           <el-input v-if="fileSource === 'SFTP'" v-model.trim="sftpPath" placeholder="个人上传目录中的路径，如 models/score.pmml" />
           <el-upload v-else
@@ -593,7 +593,7 @@
           <el-button size="small" :disabled="uploading" @click="closeConfigurationDialog('uploadVisible')"
             >取消</el-button
           >
-          <el-button v-permission="'model:edit'"
+          <el-button v-permission="{ allOf: ['model:create', 'model:upload'] }"
             size="small"
             type="primary"
             @click="handleDoUpload"

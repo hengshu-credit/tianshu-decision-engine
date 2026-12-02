@@ -19,41 +19,41 @@ public class TestDataController {
     private final TestMockService generator;
 
     @GetMapping("/rules")
-    @RequirePermission(value="rule:view",anyOf="field:view")
+    @RequirePermission(value="mock:view",anyOf="builtin-mock:view")
     public ApiResponse<List<MockRule>> rules() { return ApiResponse.ok(catalog.rules()); }
 
     @GetMapping("/rules/{id}/fields")
-    @RequirePermission("field:view")
+    @RequirePermission(value="mock:view",anyOf="builtin-mock:view")
     public ApiResponse<List<Map<String,Object>>> fields(@PathVariable long id) { return ApiResponse.ok(bindings.list(id)); }
 
     @PutMapping("/rules/{id}/fields/{type}/{ref}")
-    @RequirePermission("field:edit")
+    @RequirePermission(value="mock:edit",anyOf="builtin-mock:edit")
     public ApiResponse<Void> bind(@PathVariable long id,@PathVariable MockFieldBindings.Target type,@PathVariable long ref) {
         bindings.bind(id,type,ref,false); return ApiResponse.ok();
     }
     @DeleteMapping("/rules/{id}/fields/{type}/{ref}")
-    @RequirePermission("field:edit")
+    @RequirePermission(value="mock:edit",anyOf="builtin-mock:edit")
     public ApiResponse<Void> unbind(@PathVariable long id,@PathVariable MockFieldBindings.Target type,@PathVariable long ref) {
         bindings.bind(id,type,ref,true); return ApiResponse.ok();
     }
     @PostMapping("/rules/preview")
-    @RequirePermission(value="rule:view",anyOf="field:view")
+    @RequirePermission(value="mock:view",anyOf="builtin-mock:view")
     public ApiResponse<Map<String,String>> preview(@RequestBody MockRule rule) {
         rule.validate(); return ApiResponse.ok(Map.of("valueJson",rule.sample().toString()));
     }
 
     @PostMapping("/rules")
-    @RequirePermission("field:edit")
+    @RequirePermission("mock:create")
     public ApiResponse<Void> createRule(@RequestBody MockRule rule) {
         catalog.saveRule(null,rule); return ApiResponse.ok();
     }
     @PutMapping("/rules/{id}")
-    @RequirePermission("field:edit")
+    @RequirePermission(value="mock:edit",anyOf="builtin-mock:edit")
     public ApiResponse<Void> updateRule(@PathVariable long id,@RequestBody MockRule rule) {
         catalog.saveRule(id,rule); return ApiResponse.ok();
     }
     @DeleteMapping("/rules/{id}")
-    @RequirePermission("field:edit")
+    @RequirePermission("mock:delete")
     public ApiResponse<Void> deleteRule(@PathVariable long id) {
         catalog.removeRule(id); return ApiResponse.ok();
     }
@@ -69,20 +69,20 @@ public class TestDataController {
         return ApiResponse.ok(Map.of("paramsJson",directory.sample(type,source,owner,id)));
     }
     @PutMapping("/defaults/{type}/{owner}")
-    @RequirePermission(value="rule:edit",anyOf="field:edit")
+    @RequirePermission(value="rule:edit",anyOf={"variable:edit","builtin-variable:edit","function:edit","builtin-function:edit","model:edit","datasource:edit"})
     public ApiResponse<Void> saveDefault(@PathVariable TestResource type,@PathVariable long owner,@RequestBody Map<String,String> body) {
         defaults.save(type,owner,body.get("paramsJson")); return ApiResponse.ok();
     }
 
     @GetMapping("/example-cases")
-    @RequirePermission("field:view")
+    @RequirePermission(value="variable:view",anyOf={"builtin-variable:view","object:view","builtin-object:view","constant:view","builtin-constant:view"})
     public ApiResponse<Map<String,Object>> exampleCases(@RequestParam(defaultValue="0") Long projectId,
             @RequestParam(defaultValue="") String keyword,@RequestParam(defaultValue="1") int page) {
         return ApiResponse.ok(catalog.exampleCases(projectId,keyword,page));
     }
 
     @GetMapping("/example-cases/{type}/{id}")
-    @RequirePermission("field:view")
+    @RequirePermission(value="variable:view",anyOf={"builtin-variable:view","object:view","builtin-object:view","constant:view","builtin-constant:view"})
     public ApiResponse<Map<String,Object>> exampleCase(@PathVariable TestResource type,@PathVariable long id,
             @RequestParam(defaultValue="0") Long projectId) {
         return ApiResponse.ok(catalog.exampleCase(type,id,projectId));
@@ -112,12 +112,12 @@ public class TestDataController {
         catalog.saveCase(type,owner,null,row); return ApiResponse.ok();
     }
     @PutMapping("/{type}/{owner}/cases/{id}")
-    @RequirePermission(value="field:edit",anyOf={"model:edit","datasource:edit"})
+    @RequirePermission(value="variable:edit",anyOf={"builtin-variable:edit","model:edit","datasource:edit"})
     public ApiResponse<Void> update(@PathVariable TestResource type,@PathVariable long owner,@PathVariable long id,@RequestBody TestDataCatalog.ResourceCase row) {
         catalog.saveCase(type,owner,id,row); return ApiResponse.ok();
     }
     @PutMapping("/{type}/{owner}/cases/{id}/input")
-    @RequirePermission(value="field:edit",anyOf={"model:edit","datasource:edit"})
+    @RequirePermission(value="variable:edit",anyOf={"builtin-variable:edit","model:edit","datasource:edit"})
     public ApiResponse<Void> updateCaseInput(@PathVariable TestResource type,@PathVariable long owner,@PathVariable long id,
             @RequestBody Map<String,String> input) {
         catalog.saveCaseInput(type,owner,id,input.get("paramsJson"),input.get("originalJson")); return ApiResponse.ok();

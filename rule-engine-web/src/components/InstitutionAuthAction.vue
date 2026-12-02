@@ -8,7 +8,7 @@ import { computed, onDeactivated, ref } from 'vue'
 import { hasPermission } from '@/security/permissionState'
 import ProjectAuthDialog from '@/views/project/ProjectAuthDialog.vue'
 
-const canView = computed(() => hasPermission({ anyOf: ['institution-auth:view', 'institution-auth:manage'], scope: 'GLOBAL' }))
+const canView = computed(() => hasPermission({ anyOf: ['institution-auth:view'], scope: 'GLOBAL' }))
 const visible = ref(false)
 onDeactivated(() => { visible.value = false })
 </script>

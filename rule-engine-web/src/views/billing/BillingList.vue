@@ -89,7 +89,7 @@
           <table-column-settings v-model="tableColumnOrders.billingColumns" :columns="billingColumns" storage-key="tianshu:table-columns:billing-list" />
               <governance-workspace-toolbar resource-type="BILLING_CONFIG" />
               <el-button
-                v-permission="'billing:edit'"
+                v-permission="'billing:create'"
                 type="primary"
                 size="small"
                 :icon="ElIconPlus"
@@ -180,7 +180,7 @@
               >
               <governance-publish-action resource-type="BILLING_CONFIG" :resource-id="row.id" />
               <el-button
-                v-permission="{ code: 'billing:edit', projectId: row.projectId, scope: row.scope }"
+                v-permission="{ code: 'billing:delete', projectId: row.projectId, scope: row.scope }"
                 link
                 data-action="delete"
                 size="small"
@@ -661,7 +661,7 @@
           <el-table-column v-if="!summaryQuery.ruleId" class-name="table-operation-column" :show-overflow-tooltip="false" label="操作" width="80" fixed="right" align="center">
             <template #default="{ row }">
               <el-tooltip :content="row.mailAvailable ? statementSendHint(row) : '请检查收件邮箱和计费配置关联，再刷新对应日期的汇总'">
-                <span><el-button v-permission="{ code: 'billing:edit', projectId: row.projectId }"
+                <span><el-button v-permission="{ code: 'billing:send', projectId: row.projectId }"
                   link type="primary" data-action="execute" :disabled="!row.mailAvailable || sendingBill !== null"
                   :loading="sendingBill === row.id" @click="sendStatement(row)">发送</el-button></span>
               </el-tooltip>
@@ -953,7 +953,7 @@
             >取消</el-button
           >
           <el-button
-            v-permission="'billing:edit'"
+            v-permission="(configForm.id ? 'billing:edit' : 'billing:create')"
             size="small"
             type="primary"
             :loading="configSaving"

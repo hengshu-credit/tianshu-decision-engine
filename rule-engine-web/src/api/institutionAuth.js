@@ -26,3 +26,7 @@ export function getInstitutionAuthFull(authId) {
 export function regenerateInstitutionAuthSecret(authId) {
   return request.post(`${baseUrl}/${authId}/regenerate`, null, metadataResponse)
 }
+
+export function deleteInstitutionAuth(authId) {
+  return request.delete(baseUrl + '/' + authId, metadataResponse)
+}

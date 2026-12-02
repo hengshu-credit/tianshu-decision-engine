@@ -87,7 +87,7 @@
           <table-column-settings v-model="tableColumnOrders.listColumns" :columns="listColumns" storage-key="tianshu:table-columns:list-library" />
               <governance-workspace-toolbar resource-type="LIST_LIBRARY" />
               <el-button
-                v-permission="'list:edit'"
+                v-permission="'list:create'"
                 type="primary"
                 size="small"
                 :icon="ElIconPlus"
@@ -189,7 +189,7 @@
               >
               <governance-publish-action resource-type="LIST_LIBRARY" :resource-id="row.id" />
               <el-button
-                v-permission="'list:edit'"
+                v-permission="'list:delete'"
                 link
                 data-action="delete"
                 size="small"
@@ -308,7 +308,7 @@
       <template v-slot:footer>
         <div>
           <el-button :disabled="saving" @click="closeConfigurationDialog('dialogVisible')">取消</el-button>
-          <el-button v-permission="'list:edit'" type="primary" :loading="saving" @click="submit"
+          <el-button v-permission="(form.id ? 'list:edit' : 'list:create')" type="primary" :loading="saving" @click="submit"
             >保存草稿</el-button
           >
         </div>

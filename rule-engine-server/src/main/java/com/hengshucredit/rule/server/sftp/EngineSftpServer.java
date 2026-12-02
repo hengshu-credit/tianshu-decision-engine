@@ -85,6 +85,9 @@ public final class EngineSftpServer {
             @Override public java.nio.channels.SeekableByteChannel openFile(org.apache.sshd.sftp.server.SftpSubsystemProxy subsystem,
                     FileHandle handle, Path path, String id, Set<? extends java.nio.file.OpenOption> options,
                     java.nio.file.attribute.FileAttribute<?>... attrs) throws IOException {
+                if (subsystem.getSession().getAttribute(IDENTITY) instanceof EngineSftpAccounts.ConsoleIdentity account
+                        && !account.download() && (options.isEmpty() || options.contains(StandardOpenOption.READ)))
+                    throw new java.nio.file.AccessDeniedException("没有 SFTP 文件下载权限");
                 if (readOnly(subsystem.getSession()) && options.stream().anyMatch(o ->
                         o != StandardOpenOption.READ && o != java.nio.file.LinkOption.NOFOLLOW_LINKS))
                     throw new java.nio.file.AccessDeniedException("SFTP 账户只读");
@@ -93,6 +96,8 @@ public final class EngineSftpServer {
         });
         sftp.addSftpEventListener(new SftpEventListener() {
             @Override public void received(ServerSession session, int type, int requestId) throws IOException {
+                if (type == SSH_FXP_READ && session.getAttribute(IDENTITY) instanceof EngineSftpAccounts.ConsoleIdentity account
+                        && !account.download()) throw new java.nio.file.AccessDeniedException("没有 SFTP 文件下载权限");
                 if (readOnly(session) && MUTATIONS.contains(type))
                     throw new java.nio.file.AccessDeniedException("SFTP 账户只读");
                 if (!OPERATIONS.contains(type)) throw new IOException("不支持该文件操作");
@@ -154,7 +159,7 @@ public final class EngineSftpServer {
 
     private static boolean readOnly(ServerSession session) {
         var identity = session.getAttribute(IDENTITY);
-        return identity != null && identity.mode() == EngineSftpAccounts.AccessMode.READ_ONLY;
+        return identity instanceof EngineSftpAccounts.ConsoleIdentity account && !account.upload();
     }
 
     private void checkFileRate(ServerSession session) throws IOException {

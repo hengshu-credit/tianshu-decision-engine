@@ -47,7 +47,10 @@ public class ConsoleProjectAccess {
     }
 
     public void requireScope(String resourceScope, Long projectId) {
-        if (!"GLOBAL".equals(resourceScope)) requireProject(projectId);
+        if ("GLOBAL".equals(resourceScope)) {
+            Scope scope = current();
+            if (scope != null && !scope.globalAccessible()) throw new ConsoleAccessDeniedException("无权访问全局内容");
+        } else requireProject(projectId);
     }
 
     public void requirePermission(String permission, Long projectId) {
@@ -57,7 +60,7 @@ public class ConsoleProjectAccess {
 
     public void requireGlobalEditable() {
         Scope scope = current();
-        if (scope != null && !scope.globalEditable()) throw new ConsoleAccessDeniedException("当前账户只允许查看全局内容");
+        if (scope != null && !(scope.globalAccessible() && scope.globalEditable())) throw new ConsoleAccessDeniedException("当前账户只允许查看全局内容");
     }
 
     public void requireUnrestrictedPermissions(String... required) {
@@ -111,13 +114,17 @@ public class ConsoleProjectAccess {
         grant.setUserId(scope.userId()); grant.setProjectId(projectId);
         projects.insert(grant);
         var ids = new java.util.LinkedHashSet<>(scope.projectIds()); ids.add(projectId);
-        Scope updated = new Scope(scope.userId(), ids, scope.permissions(), scope.allProjects(), scope.globalEditable(), scope.projectOverrides());
+        Scope updated = new Scope(scope.userId(), ids, scope.permissions(), scope.allProjects(), scope.globalAccessible(), scope.globalEditable(), scope.projectOverrides());
         if (ASYNC_SCOPE.get() != null) ASYNC_SCOPE.set(updated);
         else if (RequestContextHolder.getRequestAttributes() instanceof ServletRequestAttributes attrs) attrs.getRequest().setAttribute(ATTRIBUTE, updated);
     }
 
     public record Scope(Long userId, Set<Long> projectIds, Set<String> permissions, boolean allProjects,
-                        boolean globalEditable, java.util.Map<Long, java.util.Map<String, String>> projectOverrides) {
+                        boolean globalAccessible, boolean globalEditable, java.util.Map<Long, java.util.Map<String, String>> projectOverrides) {
+        public Scope(Long userId, Set<Long> projectIds, Set<String> permissions, boolean allProjects,
+                     boolean globalEditable, java.util.Map<Long, java.util.Map<String, String>> projectOverrides) {
+            this(userId, projectIds, permissions, allProjects, true, globalEditable, projectOverrides);
+        }
         public Scope(Long userId, Set<Long> projectIds, Set<String> permissions) { this(userId, projectIds, permissions, false, true, java.util.Map.of()); }
         public Scope {
             projectIds = Set.copyOf(projectIds); permissions = Set.copyOf(permissions);
@@ -127,7 +134,10 @@ public class ConsoleProjectAccess {
         }
         public boolean allowsProject(Long id) { return id != null && id > 0 && (allProjects || projectIds.contains(id)); }
         public boolean globalCan(String code) {
-            if ("institution-auth:manage".equals(code)) return globalEditable && permissions.contains(code);
+            if (code == null) return false;
+            if (code.startsWith("account:") || code.startsWith("role:")) return permissions.contains(code);
+            if (!globalAccessible) return false;
+            if (code != null && code.startsWith("institution-auth:")) return permissions.contains(code) && (code.endsWith(":view") || globalEditable);
             if (code != null && code.startsWith("system:")) return permissions.contains(code)
                     && (code.equals("system:view") || code.equals("system:audit") || globalEditable);
             if ("function:native".equals(code)) return allProjects && globalEditable && permissions.contains(code)
@@ -158,8 +168,18 @@ public class ConsoleProjectAccess {
         public String projectSql() { return projectIds.isEmpty() ? "NULL" : projectIds.stream().sorted().map(String::valueOf).collect(Collectors.joining(",")); }
     }
 
-    public static boolean isProjectPermission(String code) { return code != null && !code.startsWith("account:") && !code.startsWith("role:") && !code.startsWith("system:") && !code.startsWith("institution-auth:") && !"function:native".equals(code); }
+    public static boolean isProjectPermission(String code) {
+        if (code == null) return false;
+        if (code.startsWith("builtin-")) return Set.of("builtin-sftp:upload", "builtin-sftp:download", "builtin-sftp:logs").contains(code);
+        return !(code.startsWith("account:") || code.startsWith("role:") || code.startsWith("system:")
+                || code.startsWith("institution-auth:") || code.equals("function:native"));
+    }
+
     public static boolean isContentMutation(String code) {
-        return isProjectPermission(code) && (code.equals("model:replace") || code.endsWith(":edit") || code.endsWith(":submit") || code.equals("ledger:manage") || code.equals("approval:approve") || code.equals("transfer:import"));
+        if (code == null) return false;
+        if (code.startsWith("project-auth:")) return !code.endsWith(":view") && !code.endsWith(":logs");
+        return code.endsWith(":create") || code.endsWith(":edit") || code.endsWith(":delete")
+                || code.endsWith(":upload") || code.endsWith(":approve") || code.endsWith(":submit")
+                || Set.of("model:replace", "ledger:manage", "transfer:import", "rule:deploy", "billing:send").contains(code);
     }
 }

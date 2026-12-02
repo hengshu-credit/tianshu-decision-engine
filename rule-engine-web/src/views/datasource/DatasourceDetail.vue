@@ -15,7 +15,7 @@
       </div>
       <div class="detail-actions uiue-detail-header__actions">
         <el-button
-          v-permission="'datasource:edit'"
+          v-permission="(form.id ? 'datasource:edit' : 'datasource:create')"
           size="small"
           type="primary"
           :loading="saving"

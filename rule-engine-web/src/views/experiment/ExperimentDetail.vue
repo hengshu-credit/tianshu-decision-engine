@@ -15,7 +15,7 @@
       </div>
       <div class="detail-actions uiue-detail-header__actions">
         <el-button
-          v-permission="form.scope === 'GLOBAL' || form.projectId ? { code: 'experiment:edit', projectId: form.projectId, scope: form.scope } : 'experiment:edit'"
+          v-permission="form.scope === 'GLOBAL' || form.projectId ? { code: (form.id ? 'experiment:edit' : 'experiment:create'), projectId: form.projectId, scope: form.scope } : (form.id ? 'experiment:edit' : 'experiment:create')"
           size="small"
           type="primary"
           :loading="saving"

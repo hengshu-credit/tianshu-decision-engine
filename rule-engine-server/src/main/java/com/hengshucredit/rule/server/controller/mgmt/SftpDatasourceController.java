@@ -72,16 +72,25 @@ public class SftpDatasourceController {
     public ApiResponse<Void> delete(@PathVariable Long id) { datasourceService.deleteDatasource(id); return ApiResponse.ok(); }
 
     @PostMapping("/{id:\\d+}/test")
+    @RequirePermission("sftp:test")
     public ApiResponse<String> testSaved(@PathVariable Long id) {
         RuleSftpDatasource datasource = datasourceService.getById(id);
+        resourceAccess.requirePermission("SFTP", id, "sftp:test");
         return test(datasource, "TEST_CONNECTION");
     }
 
     @PostMapping("/test")
-    public ApiResponse<String> testDraft(@RequestBody RuleSftpDatasource datasource) { return test(datasource, "TEST_CONNECTION_DRAFT"); }
+    @RequirePermission("sftp:test")
+    public ApiResponse<String> testDraft(@RequestBody RuleSftpDatasource datasource) {
+        if (datasource.getId() != null) resourceAccess.requirePermission("SFTP", datasource.getId(), "sftp:test");
+        projectAccess.requirePermission("sftp:test", "GLOBAL".equals(datasource.getScope()) ? null : datasource.getProjectId());
+        return test(datasource, "TEST_CONNECTION_DRAFT");
+    }
 
     @PostMapping("/{id:\\d+}/read")
+    @RequirePermission("sftp:download")
     public ApiResponse<Map<String, Object>> read(@PathVariable Long id, @RequestBody Map<String, Object> body) {
+        resourceAccess.requirePermission("SFTP", id, "sftp:download");
         RuleSftpDatasource datasource = datasourceService.getById(id);
         String path = body == null || body.get("remotePath") == null ? null : String.valueOf(body.get("remotePath"));
         return readFile(datasource, path, "QUERY");
@@ -89,16 +98,21 @@ public class SftpDatasourceController {
 
     /** 按查询日志重新读取文件，页面预览使用；凭据不会进入响应。 */
     @GetMapping("/logs/{logId:\\d+}/content")
-    @RequirePermission("sftp:content")
+    @RequirePermission(value="sftp:download", anyOf="builtin-sftp:download")
     public ResponseEntity<byte[]> preview(@PathVariable Long logId, HttpServletRequest request) {
         RuleRuntimeCallLog log = runtimeCallLogService.getById(logId);
         if (log == null || !"SFTP".equals(log.getModuleType())) throw new com.hengshucredit.rule.model.PlatformException(com.hengshucredit.rule.model.PlatformCode.RESOURCE_NOT_FOUND, "文件查询日志不存在");
-        projectAccess.requirePermission("sftp:content", log.getProjectId());
         Map<String, Object> payload = parseMap(log.getRequestBody());
         Object remotePath = payload.get("remotePath");
         boolean internal = "SFTP_VARIABLE_READ".equals(log.getActionType()) && Boolean.TRUE.equals(payload.get("engineSftp"));
         if ((!internal && log.getTargetRefId() == null) || remotePath == null) throw new com.hengshucredit.rule.model.PlatformException(com.hengshucredit.rule.model.PlatformCode.PARAMETER_INVALID, "文件日志缺少数据源或路径");
-        if (!internal) resourceAccess.requirePermission("SFTP", log.getTargetRefId(), "sftp:content");
+        if (internal) {
+            projectAccess.requireProject(log.getProjectId());
+            projectAccess.requirePermission("builtin-sftp:download", log.getProjectId());
+        } else {
+            projectAccess.requirePermission("sftp:download", log.getProjectId());
+            resourceAccess.requirePermission("SFTP", log.getTargetRefId(), "sftp:download");
+        }
         try {
             byte[] content = internal ? engineSftpFiles.readProject(log.getProjectId(), String.valueOf(remotePath))
                     : sftpConnectPools.readFile(log.getTargetRefId(), String.valueOf(remotePath));

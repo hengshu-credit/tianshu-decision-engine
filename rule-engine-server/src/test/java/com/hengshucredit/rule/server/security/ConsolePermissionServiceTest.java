@@ -51,7 +51,7 @@ public class ConsolePermissionServiceTest {
         Assert.assertTrue(codes.contains("account:role-assign"));
         Assert.assertTrue(codes.contains("account:password-reset"));
         Assert.assertTrue(codes.contains("role:manage"));
-        Assert.assertTrue(codes.contains("field:submit"));
+        Assert.assertTrue(codes.containsAll(java.util.List.of("variable:submit","object:submit","constant:submit","builtin-function:approve","builtin-sftp:test")));
         Assert.assertTrue(codes.contains("project:submit"));
     }
 }

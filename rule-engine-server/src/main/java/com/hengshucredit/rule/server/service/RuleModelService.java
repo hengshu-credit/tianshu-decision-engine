@@ -262,7 +262,11 @@ public class RuleModelService {
         try {
             String normalizedScope = validateModelIdentity(
                     modelCode, modelName, scope, projectId, null);
-            if (modelProjects != null) modelProjects.requirePermission("model:edit", SCOPE_GLOBAL.equals(normalizedScope) ? 0L : projectId);
+            if (modelProjects != null) {
+                Long owner = SCOPE_GLOBAL.equals(normalizedScope) ? Long.valueOf(0) : projectId;
+                modelProjects.requirePermission("model:upload", owner);
+                modelProjects.requirePermission("model:create", owner);
+            }
             validateModelFileSize(file);
             byte[] fileBytes = com.hengshucredit.rule.server.upload.UploadSecurity.read(file, maxModelFileBytes > 0 ? maxModelFileBytes : DEFAULT_MAX_MODEL_FILE_BYTES);
             String modelContent = modelFiles.accept(SCOPE_GLOBAL.equals(normalizedScope) ? 0L : projectId, file.getOriginalFilename(), fileBytes);

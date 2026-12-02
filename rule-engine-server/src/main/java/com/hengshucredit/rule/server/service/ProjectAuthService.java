@@ -355,6 +355,15 @@ public class ProjectAuthService {
             throw new IllegalArgumentException("Authentication type cannot be changed");
         }
         GlobalProjectGrant grant = requestedGrant(auth, request);
+        if (consoleAccess != null) {
+            String module = projectId == null ? "institution-auth:" : "project-auth:";
+            if (StringUtils.hasText(request.getSecret()) || StringUtils.hasText(request.getIdentifier())) {
+                consoleAccess.requirePermission(module + "rotate", projectId);
+            }
+            if (request.getStatus() != null && !Objects.equals(request.getStatus(), auth.getStatus())) {
+                consoleAccess.requirePermission(module + "status", projectId);
+            }
+        }
         applyAuthRequest(auth, request, false);
         updateAuth(auth);
         if (grant != null) {
@@ -362,6 +371,25 @@ public class ProjectAuthService {
             if (!grant.projectIds().isEmpty()) projectGrants.add(authId, grant.projectIds());
         }
         return toAuthDto(auth, false);
+    }
+
+    @Transactional
+    public void deleteAuth(Long projectId, Long authId, HttpServletRequest request) {
+        RuleProjectAuth auth = requireAuth(projectId, authId);
+        if (ProjectAuthType.LEGACY_TOKEN.equals(auth.getAuthType())) {
+            throw new IllegalArgumentException("兼容项目令牌请通过停用或轮换进行管理");
+        }
+        if (projectId == null) {
+            var subject = ProjectAuthContext.institution(auth.getInstitutionId(), authId, auth.getAuthCode(),
+                    auth.getAuthType(), new ProjectAccessPolicy(), false);
+            recordAccess(request, subject.withToken(null, null, "MANAGEMENT"), true, null);
+        } else {
+            recordManagementAccess(request, projectId, authId, null);
+        }
+        if (authMapper.delete(new LambdaQueryWrapper<RuleProjectAuth>().eq(RuleProjectAuth::getId, authId)
+                .eq(RuleProjectAuth::getSftpRevision, auth.getSftpRevision())) != 1) {
+            throw new IllegalArgumentException("凭据已变更，请刷新后重试");
+        }
     }
 
     @Transactional
@@ -975,10 +1003,10 @@ public class ProjectAuthService {
     }
 
     private void requireGrantManager(GlobalProjectGrant grant) {
-        if (grant.mode() == GlobalProjectGrant.Mode.ALL) consoleAccess.requireUnrestrictedPermissions("project:edit");
+        if (grant.mode() == GlobalProjectGrant.Mode.ALL) consoleAccess.requireUnrestrictedPermissions("project-auth:grant");
         for (Long id : grant.projectIds()) {
             consoleAccess.requireProject(id);
-            consoleAccess.requirePermission("project:edit", id);
+            consoleAccess.requirePermission("project-auth:grant", id);
         }
     }
 

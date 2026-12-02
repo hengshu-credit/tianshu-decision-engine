@@ -121,6 +121,9 @@ final class TransferResourceComparison {
         }
         config.remove("_transferSourceModelVersion");
         config.remove("_transferSourceGovernedSnapshot");
+        // 内置来源由目标环境持久化，不属于可覆盖的业务配置。
+        if (type == TransferResourceType.FUNCTION || type == TransferResourceType.DATA_OBJECT || type == TransferResourceType.VARIABLE)
+            config.remove("builtIn");
         entity(config);
         switch (type) {
             case FUNCTION -> removeInactiveFunctionFields(config);

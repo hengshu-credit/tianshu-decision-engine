@@ -92,7 +92,7 @@ public class TransferTaskStoreTest {
                 assertEquals(com.hengshucredit.rule.server.artifact.Sha256Digests.bytes(exported.bytes()), digest);
                 return 12L;
             }
-            @Override public void requireModelDownloads(long logId) {
+            @Override public void requireExportPermissions(long logId) {
                 assertEquals(12L, logId);
                 if (!canDownloadModels.get()) throw new ConsoleAccessDeniedException("model:download");
             }

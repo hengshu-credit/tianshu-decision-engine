@@ -4,7 +4,7 @@ import com.baomidou.mybatisplus.core.toolkit.StringUtils;
 import com.hengshucredit.rule.server.artifact.CanonicalJson;
 import com.hengshucredit.rule.server.governance.GovernanceSecretCodec;
 import com.hengshucredit.rule.server.governance.GovernedResourceAdapterRegistry;
-import com.hengshucredit.rule.server.security.ConsoleProjectAccess;
+import com.hengshucredit.rule.server.security.ConsoleResourceAccess;
 import java.util.*;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Component;
@@ -15,9 +15,9 @@ final class TransferProjectUpdate {
     private final JdbcTemplate jdbc;
     private final GovernedResourceAdapterRegistry adapters;
     private final GovernanceSecretCodec secrets;
-    private final ConsoleProjectAccess access;
+    private final ConsoleResourceAccess access;
 
-    TransferProjectUpdate(JdbcTemplate jdbc, GovernedResourceAdapterRegistry adapters, GovernanceSecretCodec secrets, ConsoleProjectAccess access) {
+    TransferProjectUpdate(JdbcTemplate jdbc, GovernedResourceAdapterRegistry adapters, GovernanceSecretCodec secrets, ConsoleResourceAccess access) {
         this.jdbc = jdbc;
         this.adapters = adapters;
         this.secrets = secrets;
@@ -27,7 +27,6 @@ final class TransferProjectUpdate {
     record Target(long id, Map<String,Object> configuration, String status, String secretDigest) {}
 
     Target find(TransferResourceType type, Map<String,Object> incoming, long owner, boolean lock) {
-        access.requirePermission(type.permissionModule + ":view", owner);
         String code = Objects.toString(incoming.get(type.codeField), "");
         if (code.isBlank()) throw new IllegalArgumentException("迁移配置缺少编码：" + type);
         String column = StringUtils.camelToUnderline(type.codeField);
@@ -46,6 +45,7 @@ final class TransferProjectUpdate {
         if (matches.isEmpty()) return null;
         if (matches.size() != 1) throw new IllegalArgumentException("目标项目中存在多个同编码资源：" + type + " " + code);
         long id = matches.get(0);
+        access.require(type.name(), id, "view");
         var snapshot = adapters.require(type.name()).loadEffective(id);
         var config = type == TransferResourceType.MODEL ? secrets.restore(snapshot) : CanonicalJson.readMap(snapshot.snapshotJson());
         if (!code.equals(config.get(type.codeField))) throw new IllegalArgumentException("目标资源编码大小写不一致：" + code);

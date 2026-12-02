@@ -9,6 +9,7 @@ import java.util.Map;
 public class ConsoleUserPermissionRequest {
     private java.util.List<Long> projectIds;
     private String projectAccessMode;
+    private Boolean globalAccessible;
     private Boolean globalEditable;
     private java.util.Map<Long, java.util.Map<String, String>> projectPermissionOverrides;
     private List<Long> roleIds;

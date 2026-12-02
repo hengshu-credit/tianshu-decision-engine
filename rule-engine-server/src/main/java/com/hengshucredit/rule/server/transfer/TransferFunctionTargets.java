@@ -48,7 +48,6 @@ final class TransferFunctionTargets {
         if (platform && (!"GLOBAL".equals(original.get("scope")) || !"0".equals(String.valueOf(original.get("projectId")))))
             return incompatible(null, code, "平台内置函数必须来自全局范围");
         if (code == null || projectId == null || projectId < 0) return null;
-        projects.requirePermission("function:view", projectId);
         var source = JSON.parseObject(CanonicalJson.write(incoming), RuleFunction.class);
         var query = new LambdaQueryWrapper<RuleFunction>()
                 .eq(RuleFunction::getProjectId, projectId).eq(RuleFunction::getScope, projectId == 0 ? "GLOBAL" : "PROJECT")
@@ -58,6 +57,8 @@ final class TransferFunctionTargets {
         RuleFunction target = functions.selectOne(query);
         if (target == null) return platform ? incompatible(null, code, "目标环境缺少已注册的平台内置函数") : null;
         Long id = target.getId();
+        var modules = com.hengshucredit.rule.server.security.BuiltinPermissionCatalog.functionModules(target);
+        for (var module : modules) projects.requirePermission(module + ":view", projectId);
         if (!Objects.equals(code, target.getFuncCode()) || !Objects.equals(code, source.getFuncCode())
                 || !Integer.valueOf(1).equals(target.getStatus()) || source.getStatus() != null && source.getStatus() != 1)
             return incompatible(id, code, "目标编码或函数启用状态不匹配");
@@ -81,8 +82,11 @@ final class TransferFunctionTargets {
         if (!updateFunctions)
             return new Match(id, "FUNCTION_UPDATE_REQUIRED", "ENABLE_FUNCTION_UPDATE",
                     code + " 的目标函数定义与包内不同，请勾选更新函数后重新预检");
-        for (String permission : List.of("transfer:import", "function:edit", "function:submit", "approval:submit", "approval:approve"))
+        for (String permission : List.of("transfer:import", "approval:submit", "approval:approve"))
             projects.requirePermission(permission, projectId);
+        for (var module : modules) {
+            for (var action : List.of("upload", "edit", "submit", "approve")) projects.requirePermission(module + ":" + action, projectId);
+        }
         catalog.requireNativePermission(source);
         catalog.requireNativePermission(target);
         return new Match(id, "FUNCTION_UPDATE_SELECTED", "OVERWRITE",

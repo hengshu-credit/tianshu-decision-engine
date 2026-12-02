@@ -11,15 +11,17 @@ describe('内容选择器资源权限', () => {
   })
   afterEach(clearCurrentUser)
   test('模型与名单目录不能借助变量查看权限显示', () => {
-    setCurrentUser({ permissions: ['field:view'] })
+    setCurrentUser({ permissions: ['variable:view'] })
     expect(canViewPickerItem({ _refType: 'VARIABLE', _varId: '1' })).toBe(true)
     expect(canViewPickerItem({ _refType: 'MODEL_OUTPUT', _varId: '2' })).toBe(false)
     expect(canViewPickerItem({ _refType: 'LIST_LIBRARY', _varId: '3' })).toBe(false)
   })
-  test('内置方法与局部协议字段可用，持久化函数仍需函数查看权限', () => {
+  test('局部协议字段可用，内置方法需内置函数查看权限', () => {
     setCurrentUser({ permissions: ['rule:view'] })
     expect(canViewPickerItem({ _refType: 'API_CONTEXT' })).toBe(true)
+    expect(canViewPickerItem({ _function: true, function: { funcName: 'sum' } })).toBe(false)
+    setCurrentUser({ permissions: ['builtin-function:view'] })
     expect(canViewPickerItem({ _function: true, function: { funcName: 'sum' } })).toBe(true)
-    expect(canViewPickerItem({ _function: true, function: { id: '3' } })).toBe(false)
+    expect(canViewPickerItem({ _function: true, function: { id: '3', builtIn: false, scope: 'GLOBAL' } })).toBe(false)
   })
 })

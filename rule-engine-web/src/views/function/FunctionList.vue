@@ -89,7 +89,7 @@
           <table-column-settings v-model="tableColumnOrders.functionColumns" :columns="functionColumns" storage-key="tianshu:table-columns:function-list" />
           <governance-workspace-toolbar resource-type="FUNCTION" />
           <el-button
-            v-permission="'function:edit'"
+            v-permission="'function:create'"
             size="small"
             :icon="ElIconPlus"
             type="primary"
@@ -186,7 +186,7 @@
       <el-table-column fixed="right" class-name="table-operation-column" :show-overflow-tooltip="false" label="操作" :width="operationColumnWidth(['编辑', '测试', '版本', '发布', '删除'])" align="center">
         <template v-slot="{ row }">
           <el-button
-            v-permission="{ code: 'function:edit', projectId: row.projectId, scope: row.scope }"
+            v-permission="resourcePermission('function', row, 'edit')"
             v-if="!['JAVA', 'BEAN'].includes(row.implType) || canManageNative"
             link
             data-action="edit"
@@ -195,7 +195,7 @@
             @click="editWorkspace('FUNCTION', row, handleEdit)"
             >编辑</el-button
           >
-          <el-button v-permission="{ code: 'function:edit', projectId: row.projectId, scope: row.scope }"
+          <el-button v-permission="resourcePermission('function', row, 'edit')"
             link
             data-action="execute"
             size="small"
@@ -204,9 +204,9 @@
             >测试</el-button
           >
           <resource-version-manager v-if="row.id" data-action="version" resource-type="FUNCTION" :resource-id="row.id" has-legacy @legacy="openVersionDialog(row)" />
-          <governance-publish-action resource-type="FUNCTION" :resource-id="row.id" :show-versions="false" />
+          <governance-publish-action resource-type="FUNCTION" :resource-id="row.id" :owner="row" :show-versions="false" />
           <el-button
-            v-permission="{ code: 'function:edit', projectId: row.projectId, scope: row.scope }"
+            v-permission="resourcePermission('function', row, 'delete')"
             link
             data-action="delete"
             size="small"
@@ -419,8 +419,8 @@
       </el-form>
       <template v-slot:footer>
         <el-button size="small" :disabled="functionSaving" @click="closeConfigurationDialog('dialogVisible')">取消</el-button>
-        <el-button v-if="editForm.implType === 'SCRIPT'" v-permission="'function:edit'" size="small" :disabled="functionSaving" @click="testCurrentScript">测试当前脚本</el-button>
-        <el-button v-permission="'function:edit'" size="small" type="primary" :loading="functionSaving" @click="handleSave"
+        <el-button v-if="editForm.implType === 'SCRIPT'" v-permission="resourcePermission('function', editForm, editForm.id ? 'edit' : 'create')" size="small" :disabled="functionSaving" @click="testCurrentScript">测试当前脚本</el-button>
+        <el-button v-permission="resourcePermission('function', editForm, editForm.id ? 'edit' : 'create')" size="small" type="primary" :loading="functionSaving" @click="handleSave"
           >保存</el-button
         >
       </template>
@@ -459,9 +459,9 @@
             >关闭</el-button
           >
           <el-button v-if="!testingCurrentScript && !functionSampleReadonly && functionTestTarget.id"
-            v-permission="{ code: 'function:edit', projectId: functionTestTarget.projectId, scope: functionTestTarget.scope }"
+            v-permission="resourcePermission('function', functionTestTarget, 'edit')"
             size="small" :loading="functionSampleSaving" @click="saveTestSample">保存参数样例</el-button>
-          <el-button v-permission="'function:edit'"
+          <el-button v-permission="resourcePermission('function', functionTestTarget, 'edit')"
             size="small"
             type="primary"
             :loading="functionTesting"
@@ -535,7 +535,7 @@
               @click="compareWithNext(row, $index)"
               >对比</el-button
             >
-            <el-button v-permission="{ code: 'function:edit', projectId: row.projectId, scope: row.scope }"
+            <el-button v-permission="resourcePermission('function', row, 'edit')"
               link
               data-action="rollback"
               size="small"
@@ -561,6 +561,7 @@ import { reservedCodeError, isManagedFunction } from '@/utils/reservedContentCod
 import DismissibleGuidance from '@/components/common/DismissibleGuidance.vue'
 import { historicalVersionMethods } from '@/mixins/historicalVersionMixin'
 import VersionSnapshotPanel from '@/components/common/VersionSnapshotPanel.vue'
+import { resourcePermission } from '@/security/builtinPermissions'
 import { hasPermission } from '@/security/permissionState'
 import ProjectResourceSelect from '@/components/ProjectResourceSelect.vue'
 import FunctionImpactPanel from '@/components/FunctionImpactPanel.vue'
@@ -760,6 +761,7 @@ export default {
   },
   beforeUnmount() { this.functionSampleRequest++; this.cancelMethodLookup(); this.editSessionId++ },
   methods: {
+    resourcePermission,
     parameterCodeError(name) {
       if (this.originalBuiltinCode === this.editForm.funcCode && this.editForm.scope === 'GLOBAL' && this.originalBuiltinParams.includes(name)) return ''
       return reservedCodeError(name)

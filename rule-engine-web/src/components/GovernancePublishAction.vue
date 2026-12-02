@@ -17,15 +17,15 @@ import ResourceVersionManager from '@/components/common/ResourceVersionManager.v
 export default {
   name: 'GovernancePublishAction',
   components: { ResourceVersionManager },
-  props: { modelType: { type: String, default: '' }, resourceType: { type: String, required: true }, resourceId: { type: [Number, String], default: null }, showVersions: { type: Boolean, default: true } },
+  props: { owner: { type: Object, default: null }, modelType: { type: String, default: '' }, resourceType: { type: String, required: true }, resourceId: { type: [Number, String], default: null }, showVersions: { type: Boolean, default: true } },
   data: () => ({ state: {}, release: null, busy: false, sequence: 0, issueVisible: false, preflightErrors: [], checkedRequestId: null }),
   computed: {
     canViewApproval() { return hasPermission('approval:view', this.permissionScope) },
     permissionScope() { return this.state.ready && Object.hasOwn(this.state, 'projectId') ? { projectId: this.state.projectId } : undefined },
-    canEdit() { return /^[1-9]\d*$/.test(String(this.resourceId)) && hasPermission(resourceActionPermission(this.resourceType, 'edit'), this.permissionScope) },
+    canEdit() { return /^[1-9]\d*$/.test(String(this.resourceId)) && hasPermission(resourceActionPermission(this.resourceType, this.state.action === 'CREATE' ? 'create' : 'edit', this.owner), this.permissionScope) },
     showPublish() {
       if (!this.canEdit || !this.state.ready || this.state.error || this.state.effectiveStatus === 'DELETED') return false
-      if (!hasPermission(resourceActionPermission(this.resourceType, 'submit'), this.permissionScope)) return false
+      if (!hasPermission(resourceActionPermission(this.resourceType, 'submit', this.owner), this.permissionScope)) return false
       if (this.state.requestStatus === 'PENDING') return false
       if (this.state.requestStatus === 'EDITING') {
         return this.state.owned && hasPermission('approval:submit', this.permissionScope) && ['CREATE', 'UPDATE', 'RESTORE', 'ENABLE'].includes(this.state.action)

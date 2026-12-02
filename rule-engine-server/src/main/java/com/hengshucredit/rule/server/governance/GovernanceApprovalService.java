@@ -137,10 +137,11 @@ public class GovernanceApprovalService {
 
     public GovernanceRequestView editableWorkspace(String type, Long id, String actor) {
         String resourceType = normalizeType(type);
-        requireResourcePermission(resourceType, "edit");
+        requireResourcePermission(resourceType, "view");
         GovernanceApprovalRequest request = findActiveRequest(resourceType + ":" + id);
         if (request == null || isTerminalRequest(request)) return null;
         if (!ownsRequest(actor, request.getApplicant()) || !GovernanceRequestStatus.EDITING.name().equals(request.getStatus())) return null;
+        requireRequestAction(request, draftPermission(request.getAction()));
         return GovernanceRequestView.from(request);
     }
 
@@ -164,7 +165,8 @@ public class GovernanceApprovalService {
         String resourceType = normalizeType(type);
         if (GovernanceResourceTypes.RULE.equals(resourceType)) return deleteRule(id, actor);
         String operator = requireActor(actor);
-        requireResourcePermission(resourceType, "edit");
+        if (consoleResources != null) consoleResources.require(resourceType, id, "delete");
+        else requireResourcePermission(resourceType, "delete");
         GovernedResource resource = findResource(resourceType, id);
         if (resource == null || "DELETED".equals(resource.getEffectiveStatus())) throw new IllegalArgumentException("资源不存在或已删除");
         var adapter = requireAdapter(resourceType);
@@ -201,7 +203,8 @@ public class GovernanceApprovalService {
 
     @Transactional
     public GovernanceDeletionResult deleteRule(Long definitionId, String actor) {
-        requireResourcePermission(GovernanceResourceTypes.RULE, "edit");
+        if (consoleResources != null) consoleResources.require("RULE", definitionId, "delete");
+        else requireResourcePermission("RULE", "delete");
         String operator = requireActor(actor);
         var definition = ruleDraftDeletionService.lock(definitionId);
         if (!ruleDraftDeletionService.isUnapproved(definition)) {
@@ -271,9 +274,12 @@ public class GovernanceApprovalService {
         }
         String applicant = requireActor(actor);
         String resourceType = normalizeType(draft.getResourceType());
-        requireResourcePermission(resourceType, "edit");
-        lockRule(resourceType, draft.getResourceId());
         GovernanceAction action = normalizeAction(draft.getAction());
+        requireResourcePermission(resourceType, "view");
+        if (action == GovernanceAction.CREATE || action == GovernanceAction.DELETE) {
+            requireResourcePermission(resourceType, draftPermission(action.name()));
+        }
+        lockRule(resourceType, draft.getResourceId());
         String restoreMode = normalizeRestoreMode(draft.getRestoreMode());
         if ("REUSE".equals(restoreMode) && action != GovernanceAction.RESTORE) {
             throw new IllegalArgumentException("复用历史版本仅适用于恢复操作");
@@ -336,7 +342,14 @@ public class GovernanceApprovalService {
                                         effective == null ? null
                                                 : effective
                                                 .secretDigest()))));
-        if (consoleResources != null) draft.setProjectId(consoleResources.draftProject(resourceType, draft.getResourceId(), normalized.snapshotJson()));
+        if (consoleResources != null) {
+            draft.setProjectId(consoleResources.draftProject(resourceType, draft.getResourceId(), normalized.snapshotJson(), draftPermission(action.name())));
+            if ("MODEL".equals(resourceType) && action == GovernanceAction.CREATE) {
+                consoleResources.checkModules(resourceType, draft.getResourceId(), null, "upload", draft.getProjectId());
+            }
+        } else {
+            requireResourcePermission(resourceType, draftPermission(action.name()));
+        }
         if (resource == null) {
             activeResourceKey = createActiveResourceKey(
                     resourceType, draft.getProjectId(), normalized);
@@ -454,7 +467,7 @@ public class GovernanceApprovalService {
         GovernanceApprovalRequest request = requireMutableRequest(requestId);
         requireStatus(request, GovernanceRequestStatus.EDITING);
         requireApplicant(request, actor);
-        requireResourcePermission(request.getResourceType(), "edit");
+        requireRequestAction(request, draftPermission(request.getAction()));
         String snapshotJson = draft.getSnapshotJson();
         if (draft.getExpectedSnapshotDigest() != null && !Objects.equals(draft.getExpectedSnapshotDigest(), request.getSnapshotDigest()))
             throw new GovernanceStateException("GOVERNANCE_DRAFT_CHANGED", "草稿已被修改，请刷新后重新保存");
@@ -470,7 +483,7 @@ public class GovernanceApprovalService {
                                 request.getSecretPayloadCiphertext()),
                         firstNotBlank(draft.getSecretDigest(),
                                 request.getSecretDigest())));
-        if (consoleResources != null) request.setProjectId(consoleResources.draftProject(request.getResourceType(), request.getResourceId(), normalized.snapshotJson()));
+        if (consoleResources != null) request.setProjectId(consoleResources.draftProject(request.getResourceType(), request.getResourceId(), normalized.snapshotJson(), draftPermission(request.getAction())));
         if (unchangedDraft(request, normalized, draft.getChangeSummary())) return request;
         normalized = saveWorkspace(request, normalized, actor);
         request.setDraftSnapshotJson(normalized.snapshotJson());
@@ -495,9 +508,9 @@ public class GovernanceApprovalService {
         GovernanceApprovalRequest request = requireMutableRequest(requestId);
         requireStatus(request, GovernanceRequestStatus.EDITING);
         requireApplicant(request, actor);
-        requireResourcePermission(request.getResourceType(), "edit");
+        requireRequestAction(request, draftPermission(request.getAction()));
         ResourceSnapshot normalized = normalize(request, snapshotJson);
-        if (consoleResources != null) request.setProjectId(consoleResources.draftProject(request.getResourceType(), request.getResourceId(), normalized.snapshotJson()));
+        if (consoleResources != null) request.setProjectId(consoleResources.draftProject(request.getResourceType(), request.getResourceId(), normalized.snapshotJson(), draftPermission(request.getAction())));
         if (unchangedDraft(request, normalized, request.getChangeSummary())) return request;
         normalized = saveWorkspace(request, normalized, actor);
         request.setDraftSnapshotJson(normalized.snapshotJson());
@@ -520,7 +533,7 @@ public class GovernanceApprovalService {
         GovernanceApprovalRequest request = requireMutableRequest(requestId);
         requireStatus(request, GovernanceRequestStatus.EDITING);
         requireApplicant(request, actor);
-        requireResourcePermission(request.getResourceType(), "edit");
+        requireRequestAction(request, draftPermission(request.getAction()));
         ResourceSnapshot snapshot = requestSnapshot(request);
         GovernancePreflightReport report = evaluate(request, snapshot);
         request.setValidationReportJson(reportJson(report));
@@ -546,10 +559,10 @@ public class GovernanceApprovalService {
 
     private GovernanceApprovalRequest submit(Long requestId, GovernanceSubmitRequest submit, String actor, RuleRevision reviewed) {
         GovernanceApprovalRequest request = requireMutableRequest(requestId);
-        requireResourcePermission(request.getResourceType(), "submit");
+        requireRequestAction(request, "submit");
         requireStatus(request, GovernanceRequestStatus.EDITING);
         requireApplicant(request, actor);
-        requireResourcePermission(request.getResourceType(), "edit");
+        requireRequestAction(request, draftPermission(request.getAction()));
         if (submit != null && submit.getExpectedSnapshotDigest() != null
                 && !submit.getExpectedSnapshotDigest().equals(request.getSnapshotDigest())) {
             throw new GovernanceStateException("GOVERNANCE_DRAFT_CHANGED", "草稿已更新，请刷新并确认内容后重新提交发布");
@@ -603,7 +616,7 @@ public class GovernanceApprovalService {
                                              String actor,
                                              java.util.function.Consumer<AppliedResource> appliedConsumer) {
         GovernanceApprovalRequest request = requireMutableRequest(requestId);
-        requireResourcePermission(request.getResourceType(), "view");
+        requireRequestAction(request, "approve");
         if (accessGuard != null) accessGuard.require("approval:approve");
         requireTransition(request, GovernanceRequestStatus.APPROVED);
         if (!canReview(request, actor)) {
@@ -751,7 +764,7 @@ public class GovernanceApprovalService {
                                             GovernanceReviewRequest review,
                                             String actor) {
         GovernanceApprovalRequest request = requireMutableRequest(requestId);
-        requireResourcePermission(request.getResourceType(), "view");
+        requireRequestAction(request, "approve");
         if (accessGuard != null) accessGuard.require("approval:approve");
         requireTransition(request, GovernanceRequestStatus.REJECTED);
         if (!canReview(request, actor)) {
@@ -781,7 +794,7 @@ public class GovernanceApprovalService {
         GovernanceApprovalRequest request = requireMutableRequest(requestId);
         requireTransition(request, GovernanceRequestStatus.CANCELLED);
         requireApplicant(request, actor);
-        requireResourcePermission(request.getResourceType(), "edit");
+        requireRequestAction(request, draftPermission(request.getAction()));
         if (GovernanceRequestStatus.PENDING.name().equals(request.getStatus()) && isUnapprovedNewContent(request)) {
             requireNotPendingNewContent(request);
         }
@@ -1070,6 +1083,21 @@ public class GovernanceApprovalService {
         return wrapper;
     }
 
+    private static String draftPermission(String action) {
+        if ("CREATE".equals(action)) return "create";
+        if ("DELETE".equals(action)) return "delete";
+        return "edit";
+    }
+
+    private void requireRequestAction(GovernanceApprovalRequest request, String action) {
+        if (consoleResources == null) {
+            requireResourcePermission(request.getResourceType(), action);
+            return;
+        }
+        consoleResources.checkModules(request.getResourceType(), request.getResourceId(),
+                com.alibaba.fastjson.JSON.parseObject(request.getDraftSnapshotJson()), action, request.getProjectId());
+    }
+
     private void requireResourcePermission(String type, String action) {
         if (accessGuard != null) {
             accessGuard.requireResource(type, "view");
@@ -1080,8 +1108,7 @@ public class GovernanceApprovalService {
     private void restrictVisibleResources(LambdaQueryWrapper<GovernanceApprovalRequest> query) {
         if (accessGuard == null) return;
         List<String> types = List.of("VARIABLE", "DATA_OBJECT", "FIELD_VALIDATION", "MODEL", "EXTERNAL_DATASOURCE", "EXTERNAL_API", "DATABASE", "SFTP", "FUNCTION", "RULE", "RULE_PROJECT_BINDING", "LIST_LIBRARY", "LIST_RECORD_BATCH", "BILLING_CONFIG", "EXPERIMENT", "PROJECT", "SYSTEM_SETTING");
-        List<String> visible = types.stream().filter(type -> accessGuard.can(
-                com.hengshucredit.rule.server.security.ConsoleAccessGuard.resourceModule(type) + ":view")).toList();
+        List<String> visible = types.stream().filter(type -> accessGuard.canResource(type, "view")).toList();
         if (visible.isEmpty()) query.eq(GovernanceApprovalRequest::getId, -1L);
         else query.in(GovernanceApprovalRequest::getResourceType, visible);
     }

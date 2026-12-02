@@ -18,7 +18,7 @@ public class SimpleEntityGovernedResourceAdapter<T>
         implements GovernedResourceAdapter {
 
     private static final Set<String> READ_ONLY_KEYS = Set.of(
-            "createTime", "updateTime", "accessToken", "configuredSecrets", "ownerProjectId", "ownerScope");
+            "createTime", "updateTime", "accessToken", "configuredSecrets", "builtIn", "ownerProjectId", "ownerScope");
     private static final Set<String> BUSINESS_VALUE_KEYS = Set.of(
             "testParams", "testSampleParams", "sampleParams", "sample", "samples", "requestSample", "responseSample", "defaultValue", "optionValue");
 

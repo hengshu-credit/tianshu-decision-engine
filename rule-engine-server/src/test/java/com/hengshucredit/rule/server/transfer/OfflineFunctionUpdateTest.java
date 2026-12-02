@@ -93,7 +93,7 @@ public class OfflineFunctionUpdateTest {
 
     @Test public void globalUpgradeRequiresRealGlobalWriteAndApprovePermissions() {
         var scope = new ConsoleProjectAccess.Scope(1L, Set.of(42L),
-                Set.of("function:view", "transfer:import", "function:edit", "function:submit", "approval:submit", "approval:approve"),
+                Set.of("builtin-function:view", "transfer:import", "builtin-function:edit", "builtin-function:submit", "builtin-function:approve", "approval:submit", "approval:approve"),
                 false, false, Map.of());
         var fixture = new Fixture(pdo(5, 732L), scope);
         var bytes = bundle(pdo(7, 86L));
@@ -115,6 +115,16 @@ public class OfflineFunctionUpdateTest {
         assertEquals(Long.valueOf(732L), draft.getResourceId());
         assertEquals(Long.valueOf(42L), draft.getProjectId());
         assertEquals("return 2;", CanonicalJson.readMap(draft.getSnapshotJson()).get("implScript"));
+    }
+
+    @Test public void businessFunctionGrantsCannotApproveUpdatesToPersistedBuiltinTarget() {
+        var permissions = Set.of("builtin-function:view", "function:view", "function:edit", "function:submit", "function:approve",
+                "transfer:import", "approval:submit", "approval:approve");
+        var scope = new ConsoleProjectAccess.Scope(1L, Set.of(), permissions, true, true, Map.of());
+        var fixture = new Fixture(pdo(5, 732L), scope);
+        assertThrows(ConsoleAccessDeniedException.class, () -> fixture.db.service.apply(
+                bundle(pdo(7, 86L)), OPTIONS.withUpdateFunctions(true), "operator"));
+        assertTrue(fixture.db.drafts.isEmpty());
     }
 
     @Test public void setMembersCompareMappedDesiredFunctionsAndKeepTheirOwnSelectionAfterEarlierMemberUpdates() {
@@ -149,7 +159,7 @@ public class OfflineFunctionUpdateTest {
         existing.put("implType", "BEAN");
         existing.put("implBeanName", "customFunctions");
         var access = new ConsoleProjectAccess.Scope(1L, Set.of(42L), Set.of("function:view", "transfer:import",
-                "function:edit", "function:submit", "approval:submit", "approval:approve"));
+                "function:edit", "function:submit", "function:approve", "approval:submit", "approval:approve"));
         var fixture = new Fixture(existing, access);
         var bytes = bundle(script(86L, 7L, "return 2;"));
         assertThrows(ConsoleAccessDeniedException.class, () -> fixture.db.service.apply(bytes, OPTIONS.withUpdateFunctions(true), "operator"));
@@ -197,6 +207,7 @@ public class OfflineFunctionUpdateTest {
         boolean locked;
         Fixture(Map<String,Object> config, ConsoleProjectAccess.Scope scope) {
             var target = JSON.parseObject(CanonicalJson.write(config), RuleFunction.class);
+            target.setBuiltIn("GLOBAL".equals(target.getScope()) && PDO.equals(target.getFuncCode()));
             var mapper = (RuleFunctionMapper)Proxy.newProxyInstance(RuleFunctionMapper.class.getClassLoader(),
                     new Class<?>[]{RuleFunctionMapper.class}, (proxy, method, args) -> {
                         assertEquals("selectOne", method.getName());

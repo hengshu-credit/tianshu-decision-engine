@@ -1,6 +1,7 @@
 package com.hengshucredit.rule.server.consolelogin;
 
 import com.alibaba.fastjson.JSON;
+import com.hengshucredit.rule.server.security.ConsolePermissionCodes;
 import java.sql.Connection;
 import java.sql.SQLException;
 import java.util.ArrayList;
@@ -14,6 +15,14 @@ public final class ConsoleAdministratorMerge {
     private ConsoleAdministratorMerge() { }
 
     public static void consolidate(Connection connection) throws SQLException {
+        consolidate(connection, false);
+    }
+
+    public static void upgradeAuthorization(Connection connection) throws SQLException {
+        consolidate(connection, true);
+    }
+
+    private static void consolidate(Connection connection, boolean upgrade) throws SQLException {
         boolean autoCommit = connection.getAutoCommit();
         connection.setAutoCommit(false);
         try {
@@ -23,10 +32,58 @@ public final class ConsoleAdministratorMerge {
                 if (!row.next()) throw new IllegalStateException("账户安全锁未初始化");
                 long id = row.getLong(1); preferredId = row.wasNull() ? null : id;
             }
-            mergeLocked(connection, preferredId);
+            Owner owner = mergeLocked(connection, preferredId);
+            if (upgrade) resetLegacyGrants(connection, owner);
             connection.commit();
         } catch (SQLException | RuntimeException error) { connection.rollback(); throw error; }
         finally { connection.setAutoCommit(autoCommit); }
+    }
+
+    /** 在账户安全锁内一次性切换权限目录；目录、成员关系、会话版本和升级标记同事务提交。 */
+    private static void resetLegacyGrants(Connection connection, Owner owner) throws SQLException {
+        try (var statement = connection.createStatement()) {
+            try (var rows = statement.executeQuery("SELECT permission_catalog_version FROM console_security_lock WHERE id=1")) {
+                if (!rows.next()) throw new IllegalStateException("账户安全锁未初始化");
+                if (rows.getInt(1) >= 1) return;
+            }
+            statement.executeUpdate("DELETE FROM console_user_project_permission");
+            statement.executeUpdate("DELETE FROM console_user_project");
+            statement.executeUpdate("DELETE FROM console_user_permission_override");
+            statement.executeUpdate("DELETE FROM console_role_permission");
+            statement.executeUpdate("DELETE FROM console_permission");
+            statement.executeUpdate("DELETE FROM console_user_role WHERE role_id NOT IN (SELECT id FROM console_role WHERE role_code='SUPER_ADMIN')");
+            statement.executeUpdate("UPDATE console_user SET permission_version=COALESCE(permission_version,0)+1, project_access_mode='SELECTED', global_accessible=0, global_editable=0");
+        }
+        try (var insert = connection.prepareStatement("""
+                INSERT INTO console_permission(permission_code,permission_name,permission_group,permission_type,menu_path,sort_order)
+                VALUES(?,?,?,?,?,?)
+                """)) {
+            for (var definition : ConsolePermissionCodes.catalog()) {
+                insert.setString(1, definition.code());
+                insert.setString(2, definition.name());
+                insert.setString(3, definition.group());
+                insert.setString(4, definition.type());
+                insert.setString(5, definition.menuPath());
+                insert.setInt(6, definition.sortOrder());
+                insert.addBatch();
+            }
+            insert.executeBatch();
+        }
+        if (owner != null) {
+            try (var restore = connection.prepareStatement("UPDATE console_user SET project_access_mode='ALL', global_accessible=1, global_editable=1 WHERE id=?")) {
+                restore.setLong(1, owner.id());
+                restore.executeUpdate();
+            }
+            try (var grant = connection.createStatement()) {
+                grant.executeUpdate("""
+                        INSERT INTO console_role_permission(role_id,permission_id,create_by)
+                        SELECT r.id,p.id,'SYSTEM' FROM console_role r CROSS JOIN console_permission p WHERE r.role_code='SUPER_ADMIN'
+                        """);
+            }
+        }
+        try (var mark = connection.createStatement()) {
+            mark.executeUpdate("UPDATE console_security_lock SET permission_catalog_version=1 WHERE id=1");
+        }
     }
 
     /** 调用方必须持有 console_security_lock，提交与回滚由调用方负责。 */

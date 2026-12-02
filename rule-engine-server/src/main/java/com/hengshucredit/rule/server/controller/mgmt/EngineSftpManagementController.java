@@ -26,9 +26,9 @@ public class EngineSftpManagementController {
     private final DefaultSftpClient client;
     private final ConsoleProjectAccess projectAccess;
 
-    @PostMapping("/test") @RequirePermission("sftp:edit")
+    @PostMapping("/test") @RequirePermission("builtin-sftp:test")
     public ApiResponse<Void> test() {
-        projectAccess.requirePermission("sftp:edit", null);
+        projectAccess.requirePermission("builtin-sftp:test", null);
         client.testConnection();
         return ApiResponse.ok();
     }

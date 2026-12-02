@@ -61,7 +61,7 @@ public class GlobalProjectGrantManagementTest {
         ReflectionTestUtils.setField(service, "consoleAccess", new ConsoleProjectAccess() {
             @Override public Scope current() { return administrator; }
         });
-        administrator = new ConsoleProjectAccess.Scope(1L, Set.of(), Set.of("project:edit"), true, true, Map.of());
+        administrator = new ConsoleProjectAccess.Scope(1L, Set.of(), Set.of("project-auth:grant"), true, true, Map.of());
     }
 
     private <T> void register(MybatisConfiguration config, SqlSessionTemplate sessions, String field, Class<T> type) {
@@ -128,7 +128,7 @@ public class GlobalProjectGrantManagementTest {
     @Test public void limitedManagerCannotRevealDowngradeOrReplaceABroaderCredential() {
         long id = service.createInstitutionAuth(form()).getId();
         service.updateAuth(null, id, grant("SELECTED", 10L, 20L));
-        administrator = new ConsoleProjectAccess.Scope(3L, Set.of(10L), Set.of("project:edit"), false, true, Map.of());
+        administrator = new ConsoleProjectAccess.Scope(3L, Set.of(10L), Set.of("project-auth:grant"), false, true, Map.of());
         assertThrows(ConsoleAccessDeniedException.class, () -> service.getFullAuth(null, id));
         assertThrows(ConsoleAccessDeniedException.class, () -> service.updateAuth(null, id, grant("SELECTED", 10L)));
         assertThrows(ConsoleAccessDeniedException.class, () -> service.setAuthStatus(null, id, 0));
@@ -159,6 +159,8 @@ public class GlobalProjectGrantManagementTest {
         var oldCredential = service.findAuthById(id);
         var replacement = grant("SELECTED", 20L);
         replacement.setSecret("rotated-credential");
+        assertThrows(ConsoleAccessDeniedException.class, () -> service.updateAuth(null, id, replacement));
+        administrator = new ConsoleProjectAccess.Scope(1L, Set.of(), Set.of("project-auth:grant", "institution-auth:rotate"), true, true, Map.of());
         service.updateAuth(null, id, replacement);
         assertFalse(service.mayExecuteInProject(oldCredential, 20L));
         assertNull(caller("X-Rule-Api-Key", "test-credential"));

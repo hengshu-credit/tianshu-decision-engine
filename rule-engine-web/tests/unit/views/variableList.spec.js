@@ -841,27 +841,23 @@ describe('VariableList — 变量操作', () => {
     expect(dataObjectApi.updateDataObjectField).not.toHaveBeenCalled()
   })
 
-  test('所有字段、常量和数据对象写操作均由字段编辑权限控制', () => {
+  test('对象、校验和变量的操作分别校验所属资源及动作', () => {
     const source = fs.readFileSync(path.resolve(process.cwd(), 'src/views/variable/VariableList.vue'), 'utf8')
     const guardedHandlers = [
-      'handleAddObjectField(node)',
-      'row ? handleDeleteObjectField(row) : handleDeleteObject(node.object)',
-      "row ? editObjectFieldWorkspace(row, node) : editWorkspace('DATA_OBJECT', node.object, handleEditObject, loadCurrentObject)",
-      'handleOptions(row, true)',
-      "editWorkspace('FIELD_VALIDATION', row, editFieldValidation)",
-      'removeFieldValidation(row)',
-      "handleVariableRowCommand('options', row)",
-      "handleVariableRowCommand('delete', row)",
+      ["resourcePermission('object', node.object, 'edit')", 'handleAddObjectField(node)'],
+      ["resourcePermission('object', node.object, row ? 'edit' : 'delete')", 'row ? handleDeleteObjectField(row) : handleDeleteObject(node.object)'],
+      ["resourcePermission('object', node.object, 'edit')", "row ? editObjectFieldWorkspace(row, node) : editWorkspace('DATA_OBJECT', node.object, handleEditObject, loadCurrentObject)"],
+      ["resourcePermission('object', node.object, 'edit')", 'handleOptions(row, true)'],
+      ["resourcePermission('validation', row, 'edit')", "editWorkspace('FIELD_VALIDATION', row, editFieldValidation)"],
+      ["resourcePermission('validation', row, 'delete')", 'removeFieldValidation(row)'],
+      ["resourcePermission('variable', row, 'edit')", "handleVariableRowCommand('options', row)"],
+      ["resourcePermission('variable', row, 'delete')", "handleVariableRowCommand('delete', row)"],
     ]
-
-    guardedHandlers.forEach(handler => {
-      const escaped = handler.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-      expect(source).toMatch(new RegExp(
-        `<el-button(?:(?!</el-button).)*v-permission="\\{ code: 'field:edit', projectId: [^"]+, scope: [^"]+ \\}"(?:(?!</el-button).)*@click(?:\\.stop)?="${escaped}"`,
-        's'
-      ))
-    })
-    expect(source).toContain("if (!hasPermission('field:edit'))")
+    const buttons = source.match(/<el-button\b[^>]+>/gs)
+    for (const [permission, handler] of guardedHandlers) {
+      expect(buttons.find(button => button.includes(`="${handler}"`))).toContain(`v-permission="${permission}"`)
+    }
+    expect(source).toContain("hasPermission(resourcePermission('variable', row, command === 'delete' ? 'delete' : 'edit'))")
     expect(source).toContain("if (command === 'options') return this.handleOptions(row)")
     expect(source).toContain("if (command === 'delete') return this.handleDelete(row)")
     expect(source).toContain('objTypeLabel(item.node.object.objectType)')

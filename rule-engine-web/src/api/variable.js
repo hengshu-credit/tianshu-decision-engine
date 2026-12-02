@@ -13,7 +13,7 @@ export function listVariables(params, options = {}) {
 }
 
 export function listVariablesByProject(projectId) {
-  if (!hasPermission('field:view')) return Promise.resolve({ data: [] })
+  if (!hasPermission(['variable:view','builtin-variable:view','constant:view','builtin-constant:view'])) return Promise.resolve({ data: [] })
   return request({ url: `/rule/variable/project/${projectId}`, method: 'get' })
 }
 

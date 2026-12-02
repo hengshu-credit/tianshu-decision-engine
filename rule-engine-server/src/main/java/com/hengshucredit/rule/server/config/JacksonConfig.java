@@ -49,6 +49,8 @@ public class JacksonConfig {
             }
         }).serializerByType(RuleTestSchema.class, new TestSchemaSerializer())
                 .mixIn(com.hengshucredit.rule.model.entity.AccountOwnedRecord.class, AccountOwnershipMixin.class)
+                .mixIn(com.hengshucredit.rule.model.entity.RuleFunction.class, BuiltinOriginMixin.class)
+                .mixIn(com.hengshucredit.rule.model.entity.RuleDataObject.class, BuiltinOriginMixin.class)
                 .mixIn(com.hengshucredit.rule.model.entity.RuleVariable.class, SystemConstantMixin.class)
                 .mixIn(com.hengshucredit.rule.model.entity.RuleExecutionLog.class, StatisticsInternalMixin.class);
     }
@@ -60,7 +62,11 @@ public class JacksonConfig {
         @com.fasterxml.jackson.annotation.JsonProperty(access = com.fasterxml.jackson.annotation.JsonProperty.Access.READ_ONLY)
         public abstract Long getActorUserId();
     }
-    private abstract static class SystemConstantMixin {
+    private abstract static class BuiltinOriginMixin {
+        @com.fasterxml.jackson.annotation.JsonProperty(access = com.fasterxml.jackson.annotation.JsonProperty.Access.READ_ONLY)
+        public abstract Boolean getBuiltIn();
+    }
+    private abstract static class SystemConstantMixin extends BuiltinOriginMixin {
         @com.fasterxml.jackson.annotation.JsonProperty(access = com.fasterxml.jackson.annotation.JsonProperty.Access.READ_ONLY)
         public abstract Boolean getSystemConstant();
     }

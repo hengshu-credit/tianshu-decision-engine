@@ -431,7 +431,7 @@ public class TransferProjectSetService {
             if (!skipped.contains(row.get("key")) && row.get("pageSettingCount") instanceof Number number) settings += number.intValue();
         }
         if (projectCount != 1) throw new IllegalArgumentException("每个子包必须包含一个项目");
-        List<String> issues = new ArrayList<>();
+        List<String> issues = new ArrayList<>(labels(preview.get("permissionIssues")));
         List<String> functionUpdates = new ArrayList<>();
         List<String> resourceUpdates = new ArrayList<>();
         if (preview.get("modelScanIssue") instanceof String issue) issues.add(issue);
@@ -559,7 +559,7 @@ public class TransferProjectSetService {
             Long target = created.get(item.libraryKey());
             if (target == null) throw new IllegalArgumentException("名单样例只能加入本次新建的项目名单");
             access.require("LIST_LIBRARY", target, "edit");
-            for (String permission : List.of("list:submit","approval:submit","approval:approve"))
+            for (String permission : List.of("list:upload","list:submit","list:approve","approval:submit","approval:approve"))
                 access.requirePermission("LIST_LIBRARY", target, permission);
             var record = new RuleListRecord();
             record.setItemType(item.itemType()); record.setItemContent(item.itemContent());

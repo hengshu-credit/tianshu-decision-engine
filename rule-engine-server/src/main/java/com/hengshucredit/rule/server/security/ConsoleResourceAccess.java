@@ -18,37 +18,62 @@ public class ConsoleResourceAccess {
     public void require(String type, Long id, String action) {
         if (access.current() == null) return;
         Long projectId = projectForResource(type, id);
-        access.requirePermission(ConsoleAccessGuard.resourceModule(type) + ":view", projectId);
-        if (!"view".equals(action)) {
-            access.requirePermission(ConsoleAccessGuard.resourceModule(type) + ":" + action, projectId);
-            if ("rule_variable".equals(ConsoleDataPermissionHandler.resourceTable(type))) {
-                com.hengshucredit.rule.server.service.SystemConstantPolicy.requireMutableFlag(
-                        jdbc.queryForObject("SELECT system_constant FROM rule_variable WHERE id = ?", Boolean.class, id));
-            }
+        checkModules(type, id, null, action, projectId);
+        if (java.util.Set.of("edit", "delete", "submit", "approve", "upload").contains(action)
+                && "rule_variable".equals(ConsoleDataPermissionHandler.resourceTable(type))) {
+            com.hengshucredit.rule.server.service.SystemConstantPolicy.requireMutableFlag(
+                    jdbc.queryForObject("SELECT system_constant FROM rule_variable WHERE id = ?", Boolean.class, id));
         }
     }
 
     public void requirePermission(String type, Long id, String permission) {
         if (access.current() == null) return;
         Long projectId = projectForResource(type, id);
-        access.requirePermission(ConsoleAccessGuard.resourceModule(type) + ":view", projectId);
-        access.requirePermission(permission, projectId);
+        var modules = BuiltinPermissionCatalog.rowModules(jdbc, type, id, null);
+        String requested = permission.substring(0, permission.indexOf(':'));
+        String action = permission.substring(permission.indexOf(':') + 1);
+        boolean resourceAction = requested.equals(ConsoleAccessGuard.resourceModule(type)) || modules.contains(requested)
+                || requested.startsWith("builtin-") || ("VARIABLE".equals(type) && ("variable".equals(requested) || "constant".equals(requested)));
+        for (String module : modules) {
+            access.requirePermission(module + ":view", projectId);
+            if (resourceAction) access.requirePermission(module + ":" + action, projectId);
+        }
+        if (!resourceAction) access.requirePermission(permission, projectId);
+    }
+
+    /** 导出和已生成包的下载使用同一组资源、模块和项目权限。 */
+    public void requireExport(String type, Long id) {
+        if (access.current() == null) return;
+        Long projectId = projectForResource(type, id);
+        access.requirePermission("transfer:export", projectId);
+        for (String module : BuiltinPermissionCatalog.rowModules(jdbc, type, id, null)) {
+            access.requirePermission(module + ":view", projectId);
+            access.requirePermission(module + ":download", projectId);
+        }
+    }
+
+    public java.util.List<String> importModules(String type, Long targetId, JSONObject draft) {
+        return BuiltinPermissionCatalog.rowModules(jdbc, type, targetId, draft);
     }
 
     public void requireGovernancePermission(Long id, String permission) {
         if (access.current() == null) return;
-        var rows = jdbc.queryForList("SELECT project_id, resource_type FROM governance_approval_request sec_request WHERE id = ? AND ("
+        var rows = jdbc.queryForList("SELECT project_id, resource_type, resource_id, draft_snapshot_json FROM governance_approval_request sec_request WHERE id = ? AND ("
                 + policy.predicate("governance_approval_request", "sec_request") + ")", id);
         if (rows.isEmpty()) throw new ConsoleAccessDeniedException("审批单不存在或无访问权限");
-        access.requirePermission(permission, number(rows.get(0).get("project_id")));
-        if ("SYSTEM_SETTING".equals(rows.get(0).get("resource_type"))) {
-            access.requirePermission("system:view", 0L);
-            if (!"approval:view".equals(permission)) access.requirePermission("system:edit", 0L);
-        }
-        if ("approval:submit".equals(permission)) {
-            String module = ConsoleAccessGuard.resourceModule(String.valueOf(rows.get(0).get("resource_type")));
-            access.requirePermission(module + ":edit", number(rows.get(0).get("project_id")));
-            access.requirePermission(module + ":submit", number(rows.get(0).get("project_id")));
+        var row = rows.get(0);
+        Long project = number(row.get("project_id"));
+        access.requirePermission(permission, project);
+        checkModules(String.valueOf(row.get("resource_type")), number(row.get("resource_id")),
+                JSON.parseObject((String) row.get("draft_snapshot_json")), permission.substring(permission.indexOf(':') + 1), project);
+    }
+
+    public void checkModules(String type, Long id, JSONObject snapshot, String action, Long projectId) {
+        if (access.current() == null) return;
+        for (String module : BuiltinPermissionCatalog.rowModules(jdbc, type, id, snapshot)) {
+            access.requirePermission(module + ":view", projectId);
+            access.requirePermission(module + ":" + action, projectId);
+            if (!"view".equals(action)) ConsoleDataPermissionHandler.authorizeDraftAction(module, action);
         }
     }
 
@@ -78,6 +103,10 @@ public class ConsoleResourceAccess {
     }
 
     public Long draftProject(String type, Long resourceId, String json) {
+        return draftProject(type, resourceId, json, resourceId == null || resourceId <= 0 ? "create" : "edit");
+    }
+
+    public Long draftProject(String type, Long resourceId, String json, String action) {
         JSONObject snapshot = JSON.parseObject(json);
         if (snapshot == null) throw new IllegalArgumentException("资源配置不能为空");
         Long projectId;
@@ -87,10 +116,14 @@ public class ConsoleResourceAccess {
         else if ("GLOBAL".equals(snapshot.getString("scope"))) projectId = 0L;
         else projectId = snapshot.getLong("projectId");
         if (access.current() != null) {
-            if (resourceId != null && resourceId > 0) require(type, resourceId, "edit");
+            if (resourceId != null && resourceId > 0) require(type, resourceId, action);
             if (!("PROJECT".equals(type) && (resourceId == null || resourceId <= 0))) {
                 if (projectId != null && projectId > 0) access.requireProject(projectId);
-                access.requirePermission(ConsoleAccessGuard.resourceModule(type) + ":edit", projectId);
+                checkModules(type, resourceId, snapshot, action, projectId);
+            } else {
+                var scope = access.current();
+                if (!scope.allProjectPermission("project:create")) throw new ConsoleAccessDeniedException("新建项目需要全部项目的新增权限");
+                ConsoleDataPermissionHandler.authorizeDraftAction("project", "create");
             }
         }
         return projectId;

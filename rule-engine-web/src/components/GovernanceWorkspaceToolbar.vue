@@ -46,6 +46,7 @@
   </span>
 </template>
 <script>
+import { fieldViews } from '@/security/builtinPermissions'
 import ResourceWorkspaceDrawer from './common/ResourceWorkspaceDrawer.vue'
 import { listWorkspaceDrafts, listGovernanceRequests, submitGovernanceRequest, submitGovernanceDrafts, cancelGovernanceRequest, deleteResource } from '@/api/governance'
 import { hasPermission } from '@/security/permissionState'
@@ -70,7 +71,7 @@ export default {
   data: () => ({ visible: false, loading: false, busy: false, status: 'EDITING', viewScope: 'MINE', page: 1, total: 0, rows: [], lastSubmitted: null, error: '', sequence: 0, statuses, selectedDrafts: [], batchFailures: [], batchSummary: '' }),
   computed: {
     tab() { return this.resourceType ? '' : 'FIELD' },
-    canView() { return hasPermission(this.resourceType ? resourceViewPermission(this.resourceType) : 'field:view') },
+    canView() { return hasPermission(this.resourceType ? resourceViewPermission(this.resourceType) : fieldViews) },
     canReview() { return hasPermission('approval:view') },
     contextProjectId() {
       const currentProject = routeSupportsProjectContext(this.$route?.path) ? this.$store?.state?.currentProject : null

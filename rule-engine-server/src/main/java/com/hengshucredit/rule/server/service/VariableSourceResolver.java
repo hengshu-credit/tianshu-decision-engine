@@ -77,6 +77,7 @@ public class VariableSourceResolver {
 
     @Resource
     private SftpConnectPools sftpConnectPools;
+    @Resource private com.hengshucredit.rule.server.security.ConsoleResourceAccess filePermissions;
     @Resource
     private com.hengshucredit.rule.server.sftp.EngineSftpFiles engineSftpFiles;
 
@@ -2091,6 +2092,10 @@ public class VariableSourceResolver {
         if (!hasText(remotePath)) throw new IllegalArgumentException("SFTP变量缺少远端文件路径");
         String fileAddress = stringValue(parseConfiguredValue(config.get("fileAddress"), params)).trim();
         boolean uploadEnabled = hasText(fileAddress);
+        if (!internal && filePermissions != null) {
+            filePermissions.requirePermission("SFTP",datasourceId,"sftp:download");
+            if (uploadEnabled) filePermissions.requirePermission("SFTP",datasourceId,"sftp:upload");
+        }
         if (internal && uploadEnabled) throw new IllegalArgumentException("内置 SFTP 由上传方写入文件，请提供项目文件路径");
         String uploadRemotePath = stringValue(parseConfiguredValue(config.get("uploadRemotePath"), params)).trim();
         if (uploadEnabled && !hasText(uploadRemotePath)) uploadRemotePath = remotePath;

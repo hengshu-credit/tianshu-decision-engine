@@ -38,12 +38,25 @@ public class ConsoleAccessGuard {
         throw new ConsoleAccessDeniedException(String.join(", ", codes));
     }
 
-    public void requireResource(String type, String action) { require(resourceModule(type) + ":" + action); }
+    public void requireResource(String type, String action) {
+        if (!canResource(type, action)) throw new ConsoleAccessDeniedException(resourceModule(type) + ":" + action);
+    }
+
+    public boolean canResource(String type, String action) {
+        String module = resourceModule(type);
+        if (can(module + ":" + action)) return true;
+        if ("variable".equals(module) && (can("constant:" + action) || can("builtin-constant:" + action))) return true;
+        return java.util.Set.of("variable", "constant", "object", "validation", "function").contains(module)
+                && can("builtin-" + module + ":" + action);
+    }
 
     public static String resourceModule(String type) {
         if (type == null) throw new IllegalArgumentException("资源类型不能为空");
         return switch (type.trim().toUpperCase(Locale.ROOT)) {
-            case "VARIABLE", "CONSTANT", "DATA_OBJECT_ROOT", "DATA_OBJECT", "DATA_OBJECT_FIELD", "DATA_FIELD", "FIELD_VALIDATION" -> "field";
+            case "VARIABLE" -> "variable";
+            case "CONSTANT" -> "constant";
+            case "DATA_OBJECT_ROOT", "DATA_OBJECT", "DATA_OBJECT_FIELD", "DATA_FIELD" -> "object";
+            case "FIELD_VALIDATION" -> "validation";
             case "MODEL", "MODEL_OUTPUT", "MODEL_VERSION" -> "model";
             case "EXTERNAL_DATASOURCE", "EXTERNAL_API", "API", "DATASOURCE" -> "datasource";
             case "DATABASE", "DB", "DB_DATASOURCE" -> "database";

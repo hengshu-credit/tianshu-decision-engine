@@ -23,17 +23,22 @@ public class InstitutionAuthPermissionsTest {
         assertFalse(allowed("project:view", "list"));
         assertTrue(allowed("institution-auth:view", "list"));
         assertFalse(allowed("institution-auth:view", "full", Long.class, HttpServletRequest.class, HttpServletResponse.class));
-        assertTrue(allowed("institution-auth:manage", "full", Long.class, HttpServletRequest.class, HttpServletResponse.class));
+        assertFalse(allowed("institution-auth:edit", "full", Long.class, HttpServletRequest.class, HttpServletResponse.class));
+        assertFalse(allowed("institution-auth:edit", "delete", Long.class, HttpServletRequest.class));
+        assertTrue(allowed("institution-auth:delete", "delete", Long.class, HttpServletRequest.class));
+        assertTrue(allowed("institution-auth:create", "create", ProjectAuthSaveRequest.class, HttpServletRequest.class));
+        assertFalse(allowed("institution-auth:create", "update", Long.class, ProjectAuthSaveRequest.class, HttpServletRequest.class));
+        assertTrue(allowed("institution-auth:reveal", "full", Long.class, HttpServletRequest.class, HttpServletResponse.class));
     }
 
     @Test
     public void projectOverridesCannotConferGlobalAuthorityAndReadOnlyAccountsCannotManage() {
         var limited = new ConsoleProjectAccess.Scope(7L, Set.of(42L), Set.of("project:edit"), false, true,
-                Map.of(42L, Map.of("institution-auth:manage", "ALLOW", "institution-auth:view", "ALLOW")));
-        assertFalse(limited.can("institution-auth:manage", 42L));
+                Map.of(42L, Map.of("institution-auth:reveal", "ALLOW", "institution-auth:view", "ALLOW")));
+        assertFalse(limited.can("institution-auth:reveal", 42L));
         assertFalse(limited.can("institution-auth:view"));
-        var reader = new ConsoleProjectAccess.Scope(7L, Set.of(), Set.of("institution-auth:manage"), true, false, Map.of());
-        assertFalse(reader.globalCan("institution-auth:manage"));
+        var reader = new ConsoleProjectAccess.Scope(7L, Set.of(), Set.of("institution-auth:reveal"), true, false, Map.of());
+        assertFalse(reader.globalCan("institution-auth:reveal"));
     }
 
     private static boolean allowed(String granted, String method, Class<?>... parameters) throws Exception {

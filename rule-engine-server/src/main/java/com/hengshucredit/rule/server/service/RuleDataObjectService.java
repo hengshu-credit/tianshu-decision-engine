@@ -252,6 +252,7 @@ public class RuleDataObjectService extends ServiceImpl<RuleDataObjectMapper, Rul
 
     @Override
     public boolean save(RuleDataObject entity) {
+        entity.setBuiltIn(false);
         // 确保 scope 有默认值
         if (entity.getScope() == null || entity.getScope().isEmpty()) {
             entity.setScope(SCOPE_PROJECT);

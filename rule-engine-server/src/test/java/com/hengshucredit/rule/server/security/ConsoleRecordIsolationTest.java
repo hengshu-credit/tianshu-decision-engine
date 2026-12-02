@@ -34,8 +34,8 @@ public class ConsoleRecordIsolationTest {
     }
     private ConsoleProjectAccess.Scope scope(boolean cross) {
         return new ConsoleProjectAccess.Scope(8L, Set.of(9L), cross
-                ? Set.of("log:view", "field:view", "approval:view", "account:audit", "account:cross-record-view")
-                : Set.of("log:view", "field:view", "approval:view", "account:audit"), false, true,
+                ? Set.of("log:view", "variable:view", "approval:view", "account:audit", "account:cross-record-view")
+                : Set.of("log:view", "variable:view", "approval:view", "account:audit"), false, true,
                 Map.of(9L, Map.of("account:cross-record-view", "ALLOW")));
     }
     private ConsoleDataPermissionHandler handler(ConsoleProjectAccess.Scope scope) {
@@ -58,11 +58,15 @@ public class ConsoleRecordIsolationTest {
     @Test
     public void approvalsAndOperationHistoryDoNotBecomeSharedThroughModulePermissions() throws Exception {
         var jdbc = new JdbcTemplate(new DriverManagerDataSource("jdbc:h2:mem:approvals" + UUID.randomUUID() + ";MODE=MySQL;DB_CLOSE_DELAY=-1", "sa", ""));
-        jdbc.execute("CREATE TABLE governance_approval_request (id BIGINT PRIMARY KEY, actor_user_id BIGINT, resource_type VARCHAR(32), project_id BIGINT)");
-        jdbc.execute("INSERT INTO governance_approval_request VALUES (1,8,'VARIABLE',9),(2,7,'VARIABLE',9)");
+        jdbc.execute("CREATE TABLE governance_approval_request (id BIGINT PRIMARY KEY, actor_user_id BIGINT, resource_type VARCHAR(32), project_id BIGINT,resource_id BIGINT,action VARCHAR(16),draft_snapshot_json VARCHAR(300))");
+        jdbc.execute("INSERT INTO governance_approval_request VALUES (1,8,'VARIABLE',9,10,'UPDATE','{}'),(2,7,'VARIABLE',9,10,'UPDATE','{}')");
         jdbc.execute("CREATE TABLE console_operation_log (id BIGINT,user_id BIGINT,module VARCHAR(32),target_type VARCHAR(32),target_id VARCHAR(32))");
         jdbc.execute("INSERT INTO console_operation_log VALUES (1,8,'account','ACCOUNT','8'),(2,7,'account','ACCOUNT','7')");
         createResourceTables(jdbc);
+        jdbc.update("INSERT INTO rule_project(id,project_code,project_name) VALUES (9,'p9','项目9')");
+        jdbc.update("INSERT INTO rule_variable(id,project_id,scope,var_code,var_label,var_type,var_source,built_in) VALUES(10,9,'PROJECT','amount','金额','NUMBER','INPUT',0)");
+        jdbc.execute("CREATE ALIAS JSON_EXTRACT FOR 'com.hengshucredit.rule.server.security.ConsoleRecordIsolationTest.jsonPath'");
+        jdbc.execute("CREATE ALIAS JSON_UNQUOTE FOR 'com.hengshucredit.rule.server.security.ConsoleRecordIsolationTest.unquote'");
         var own = handler(scope(false));
         assertEquals(List.of(1L), jdbc.queryForList(own.filterSql("SELECT id FROM governance_approval_request"), Long.class));
         assertEquals(List.of(1L), jdbc.queryForList(own.filterSql("SELECT id FROM console_operation_log"), Long.class));
@@ -87,6 +91,11 @@ public class ConsoleRecordIsolationTest {
         assertTrue(jdbc.queryForList(handler(scope(true)).filterSql(query), Long.class).isEmpty());
     }
 
+    public static String jsonPath(String json, String path) {
+        return com.alibaba.fastjson.JSON.parseObject(json).getString(path.substring(2));
+    }
+    public static String unquote(String text) { return text; }
+
     private static void createResourceTables(JdbcTemplate jdbc) throws Exception {
         @SuppressWarnings("unchecked") var tables = (Map<String, String>) ReflectionTestUtils.getField(ConsoleDataPermissionHandler.class, "RESOURCE_TABLES");
         var referencedTables = new java.util.HashSet<>(tables.values());
@@ -101,6 +110,7 @@ public class ConsoleRecordIsolationTest {
         RuleExecutionLog log = mapper.readValue("{\"actorUserId\":999,\"ruleCode\":\"test\"}", RuleExecutionLog.class);
         assertNull(log.getActorUserId());
         assertNull(mapper.readValue("{\"systemConstant\":true}", RuleVariable.class).getSystemConstant());
+        assertNull(mapper.readValue("{\"builtIn\":true}", RuleVariable.class).getBuiltIn());
         var ownership = new ConsoleRecordOwnership();
         var current = new java.util.concurrent.atomic.AtomicReference<>(scope(false));
         ReflectionTestUtils.setField(ownership, "access", new ConsoleProjectAccess() {

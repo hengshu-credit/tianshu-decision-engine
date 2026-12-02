@@ -11,7 +11,7 @@
       <governance-workspace-toolbar />
       <el-dropdown
         v-if="showBatchActions"
-        v-permission="'approval:submit'"
+        v-permission="{ anyOf: ['variable:upload','object:upload','constant:upload'] }"
         trigger="click"
         @command="$emit('import', $event)"
       >
@@ -21,27 +21,27 @@
         ></el-button>
         <template v-slot:dropdown>
           <el-dropdown-menu>
-            <el-dropdown-item command="json-variable" :icon="ElIconTickets">导入 JSON 输入变量</el-dropdown-item>
-            <el-dropdown-item divided command="java-entity" :icon="ElIconDocument"
+            <el-dropdown-item v-permission="'variable:upload'" command="json-variable" :icon="ElIconTickets">导入 JSON 输入变量</el-dropdown-item>
+            <el-dropdown-item divided v-permission="'object:upload'" command="java-entity" :icon="ElIconDocument"
               >导入 Java 实体类</el-dropdown-item
             >
-            <el-dropdown-item command="json-object" :icon="ElIconTickets"
+            <el-dropdown-item v-permission="'object:upload'" command="json-object" :icon="ElIconTickets"
               >导入 JSON 对象</el-dropdown-item
             >
-            <el-dropdown-item command="ddl-table" :icon="ElIconSGrid"
+            <el-dropdown-item v-permission="'object:upload'" command="ddl-table" :icon="ElIconSGrid"
               >导入 DDL 建表语句</el-dropdown-item
             >
-            <el-dropdown-item command="java-const" :icon="ElIconCoin" divided
+            <el-dropdown-item v-permission="'constant:upload'" command="java-const" :icon="ElIconCoin" divided
               >导入 Java 常量类</el-dropdown-item
             >
-            <el-dropdown-item command="json-const" :icon="ElIconPriceTag"
+            <el-dropdown-item v-permission="'constant:upload'" command="json-const" :icon="ElIconPriceTag"
               >导入 JSON 常量</el-dropdown-item
             >
           </el-dropdown-menu>
         </template>
       </el-dropdown>
       <el-button
-        v-permission="'field:edit'"
+        v-permission="createPermission"
         size="small"
         :icon="ElIconPlus"
         @click="$emit('create')"
@@ -70,6 +70,7 @@ export default {
   name: 'VariableToolbarActions',
   components: { GovernanceWorkspaceToolbar, ElIconArrowDown, TableColumnSettings },
   props: {
+    createPermission: { type: String, default: 'variable:create' },
     primaryCreateLabel: {
       type: String,
       required: true,

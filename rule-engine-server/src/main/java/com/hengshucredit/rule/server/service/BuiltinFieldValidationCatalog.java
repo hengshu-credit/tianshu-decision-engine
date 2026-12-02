@@ -62,6 +62,8 @@ public final class BuiltinFieldValidationCatalog {
         return definitions;
     }
 
+    public static Set<String> reservedCodes() { return RESERVED_CODES; }
+
     public static boolean isReservedCode(String code) {
         return code != null && RESERVED_CODES.contains(code);
     }

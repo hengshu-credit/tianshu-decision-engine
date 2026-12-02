@@ -420,7 +420,7 @@ for (const width of [1440, 560]) test(`SFTP ${width}px 查询、连接测试与�
 
 for (const width of [560, 1440]) test(`引擎 SFTP ${width}px 首行测试与服务配置切换、保存和解封`, async ({ page }) => {
   const origin = process.env.E2E_DEV_BASE_URL || 'http://tianshu.local'
-  const permissions = ['sftp:view', 'sftp:edit', 'system:sftp-accounts', 'system:sftp-policy', 'system:sftp-unblock']
+  const permissions = ['sftp:view', 'sftp:edit', 'builtin-sftp:view', 'builtin-sftp:test', 'system:sftp-accounts', 'system:sftp-policy', 'system:sftp-unblock']
   let releasePolicy
   const policyReady = new Promise(resolve => { releasePolicy = resolve })
   let account = { id: 24, username: 'supplier', displayName: '上传方', active: true, mode: 'READ_WRITE', revision: 7 }
@@ -496,4 +496,20 @@ for (const width of [560, 1440]) test(`引擎 SFTP ${width}px 首行测试与服
   await expect(settings.getByText('当前没有生效的封禁')).toBeVisible()
   expect(await geometry()).toEqual(initial)
   expect(await settings.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true)
+})
+
+for (const builtin of [true, false]) test(`SFTP 来源可独立授权：${builtin ? '仅内置' : '仅外部'}`, async ({ page }) => {
+  const origin = process.env.E2E_DEV_BASE_URL || 'http://tianshu.local'
+  const permissions = [builtin ? 'builtin-sftp:view' : 'sftp:view']
+  const harness = await installDistRoutes(page, { origin, liveStatic: Boolean(process.env.E2E_DEV_BASE_URL), apiData: new Map([
+    ['/api/auth/console/config', { loginEnabled: true }],
+    ['/api/auth/console/me', { userId: 21, username: 'reader', permissions, defaultPermissions: permissions }],
+    ['/api/rule/sftp/list', { records: [{ id: 9, datasourceCode: 'BUSINESS', datasourceName: '业务文件源', scope: 'PROJECT', projectId: 1, status: 1 }], total: 1 }],
+  ]) })
+  await page.goto(origin + '/#/sftp')
+  const table = page.locator('.management-table')
+  await expect(table).toContainText(builtin ? '引擎内置 SFTP' : '业务文件源')
+  await expect(table).not.toContainText(builtin ? '业务文件源' : '引擎内置 SFTP')
+  const reads = harness.requests.filter(r => new URL(r.url).pathname === '/api/rule/sftp/list')
+  expect(reads.length > 0).toBe(!builtin)
 })

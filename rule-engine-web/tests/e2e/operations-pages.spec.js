@@ -550,7 +550,7 @@ test('登录鉴权开启后隐藏无编辑权限的名单操作', async ({ page 
   fixtures.set('/api/auth/console/config', { loginEnabled: true })
   fixtures.set('/api/auth/console/me', {
     username: 'field-viewer',
-    permissions: ['field:view', 'list:view']
+    permissions: ['variable:view', 'list:view']
   })
   fixtures.set('/api/auth/console/preferences/theme', null)
   fixtures.set('POST /api/rule/console/activity', true)

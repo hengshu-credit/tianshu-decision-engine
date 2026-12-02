@@ -40,7 +40,7 @@ public class GovernanceApprovalController {
     private ConsoleOperatorResolver operatorResolver;
 
     @PostMapping("/rules/{id}/delete")
-    @RequirePermission("rule:edit")
+    @RequirePermission("rule:delete")
     public ApiResponse<com.hengshucredit.rule.server.governance.GovernanceDeletionResult> deleteRule(@PathVariable Long id) {
         return ApiResponse.ok(approvalService.deleteRule(id, operatorResolver.resolve()));
     }

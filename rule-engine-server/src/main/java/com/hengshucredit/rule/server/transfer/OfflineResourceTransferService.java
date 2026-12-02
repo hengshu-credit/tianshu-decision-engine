@@ -28,6 +28,7 @@ import java.util.Deque;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Objects;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
@@ -76,6 +77,7 @@ public class OfflineResourceTransferService {
     @Resource private com.hengshucredit.rule.server.service.FunctionMethodCatalogService nativeCatalog;
     private final TransferBundleCodec codec = new TransferBundleCodec();
     @Resource private TransferVersionService versionTransfers;
+    @Resource private com.hengshucredit.rule.server.security.ConsoleProjectAccess transferAccess;
 
     @Transactional(readOnly = true)
     public byte[] export(List<TransferRootRequest> requests) {
@@ -120,7 +122,7 @@ public class OfflineResourceTransferService {
                 throw new IllegalArgumentException("同一迁移包不能为同一资源选择不同版本，请分别导出");
         }
         if (accessGuard != null) for (TransferKey root : roots) accessGuard.requireResource(root.type().name(), "view");
-        if (consoleResources != null) for (TransferKey root : roots) consoleResources.requirePermission(root.type().name(), root.id(), "transfer:export");
+        if (consoleResources != null) for (TransferKey root : roots) consoleResources.requireExport(root.type().name(), root.id());
         Map<String, TransferBundle.Resource> resources = new LinkedHashMap<>();
         List<String> warnings = new ArrayList<>();
         Set<TransferKey> withPageSettings = new LinkedHashSet<>(roots);
@@ -140,8 +142,7 @@ public class OfflineResourceTransferService {
         while (!queue.isEmpty()) {
             TransferKey key = queue.removeFirst();
             if (accessGuard != null) accessGuard.requireResource(key.type().name(), "view");
-            if (consoleResources != null) consoleResources.require(key.type().name(), key.id(),
-                    key.type() == TransferResourceType.MODEL ? "download" : "view");
+            if (consoleResources != null) consoleResources.requireExport(key.type().name(), key.id());
             if (resources.containsKey(key.value())) continue;
             int done = resources.size();
             progress.report(5 + 75 * done / (done + queue.size() + 1), "读取配置和依赖 · " + key.value());
@@ -317,6 +318,11 @@ public class OfflineResourceTransferService {
     Map<String,Object> preview(TransferBundleCodec.Decoded decoded, TransferImportOptions options, TransferProgress progress,
                                boolean preserveSourceScope, boolean lock) {
         List<TransferBundle.Resource> selectedResources = TransferSelection.select(decoded.bundle(), options);
+        var authorization = packagePermissionIssues(selectedResources, options, preserveSourceScope);
+        if (!authorization.isEmpty()) {
+            if (lock) throw new IllegalArgumentException(String.join("；", authorization));
+            return packageInventory(decoded, selectedResources, authorization);
+        }
         var review = new Review(decoded.packageDigest(), options, lock, TransferSelection.index(selectedResources));
         List<Map<String, Object>> resources = new ArrayList<>();
         List<TransferConflict> conflicts = new ArrayList<>();
@@ -383,6 +389,8 @@ public class OfflineResourceTransferService {
         progress.report(92, "核对固定版本映射和目标环境函数库");
         var skipped = TransferOverwriteCandidate.skipped(selectedResources, review.items, options.overwriteSelection(), false);
         var active = selectedResources.stream().filter(resource -> !skipped.containsKey(resource.key())).toList();
+        var writeIssues = plannedWriteIssues(active, options, preserveSourceScope, included, targets, review.items);
+        if (!writeIssues.isEmpty()) result.put("permissionIssues", writeIssues);
         result.put("overwriteCandidates", review.items);
         if (preserveSourceScope) result.put("desiredSignatures", review.desiredSignatures);
         result.put("skippedResourceKeys", List.copyOf(skipped.keySet()));
@@ -453,6 +461,99 @@ public class OfflineResourceTransferService {
                         && !Boolean.TRUE.equals(options.createProject())));
         result.put("requiresProjectCreation", !"GLOBAL".equals(options.normalizedScope())
                 && Boolean.TRUE.equals(options.createProject()));
+        return result;
+    }
+
+    private List<String> packagePermissionIssues(List<TransferBundle.Resource> selected, TransferImportOptions options, boolean preserveScope) {
+        var scope = transferAccess == null ? null : transferAccess.current();
+        if (scope == null) return List.of();
+        var issues = new LinkedHashSet<String>();
+        var included = TransferSelection.index(selected);
+        for (var item : selected) {
+            var type = TransferKey.parse(item.key()).type();
+            boolean shared = "GLOBAL".equals(options.normalizedScope()) || preserveScope && TransferProjectUpdate.shared(item, included)
+                    || type == TransferResourceType.FUNCTION && TransferFunctionTargets.reserved(item.configuration());
+            Long owner = shared ? Long.valueOf(0) : options.targetProjectId();
+            if (!shared && options.projectBindings() != null) owner = options.projectBindings()
+                    .getOrDefault(String.valueOf(item.configuration().get("projectId")), owner);
+            var permissions = type.viewPermissions(item.configuration());
+            String label = type.name() + " · " + identity(item.configuration(),type);
+            Long target = owner;
+            boolean newProject = !shared && target == null && Boolean.TRUE.equals(options.createProject());
+            if (permissions.stream().noneMatch(code -> (shared || !code.startsWith("builtin-"))
+                    && (newProject ? scope.allProjects() && scope.permissions().contains(code) : scope.can(code, target)))) {
+                var usedBy = selected.stream().filter(consumer -> consumer.references().stream().anyMatch(ref -> item.key().equals(ref.targetKey())))
+                        .map(consumer -> identity(consumer.configuration(), TransferKey.parse(consumer.key()).type())).distinct().limit(5).toList();
+                issues.add(label + "：核对目标配置需要 " + String.join(" / ",permissions) + (usedBy.isEmpty() ? "" : "。引用方：" + String.join("、",usedBy))
+                        + "。请在目标项目补齐查看权限后重新预检");
+            }
+            for (var link : item.references()) if (link.external()) {
+                var referenced = TransferKey.parse(link.targetKey()).type();
+                var reads = referenced.viewPermissions(Map.of());
+                if (reads.stream().noneMatch(scope::can)) issues.add(label + " " + link.path()
+                        + "：核对外部依赖 " + Objects.toString(link.targetCode(),link.targetKey()) + " 需要 " + String.join(" / ", reads));
+            }
+        }
+        return List.copyOf(issues);
+    }
+
+    private List<String> plannedWriteIssues(List<TransferBundle.Resource> active, TransferImportOptions options, boolean preserveScope,
+                                          Map<String,TransferBundle.Resource> included, Map<String,PreviewTarget> targets,
+                                          List<TransferOverwriteCandidate> candidates) {
+        var scope = transferAccess == null ? null : transferAccess.current();
+        if (scope == null) return List.of();
+        var issues = new LinkedHashSet<String>();
+        var changed = candidates.stream().map(TransferOverwriteCandidate::sourceKey).collect(java.util.stream.Collectors.toSet());
+        for (var item : active) {
+            var type = TransferKey.parse(item.key()).type();
+            var target = targets.get(item.key());
+            if (type == TransferResourceType.RULE_VERSION || target != null && target.reused() && !changed.contains(item.key())) continue;
+            boolean shared = "GLOBAL".equals(options.normalizedScope()) || preserveScope && TransferProjectUpdate.shared(item,included)
+                    || type == TransferResourceType.FUNCTION && TransferFunctionTargets.reserved(item.configuration());
+            Long project = shared ? Long.valueOf(0) : options.targetProjectId();
+            if (!shared && options.projectBindings() != null) project = options.projectBindings().getOrDefault(
+                    String.valueOf(item.configuration().get("projectId")), project);
+            boolean creatingProject = !shared && Boolean.TRUE.equals(options.createProject());
+            if (project == null && !creatingProject) continue;
+            final Long owner = project;
+            java.util.function.Predicate<String> allowed = permission -> creatingProject
+                    ? scope.allProjects() && scope.permissions().contains(permission) : scope.can(permission,owner);
+            var missing = new ArrayList<String>();
+            if (!allowed.test("transfer:import")) missing.add("transfer:import");
+            boolean create = target == null;
+            var actions = new ArrayList<>(List.of("upload", create ? "create" : "edit"));
+            if (type != TransferResourceType.RULE || Boolean.TRUE.equals(options.publishRules())) {
+                actions.add("submit"); actions.add("approve");
+                for (String permission : List.of("approval:submit","approval:approve")) if (!allowed.test(permission)) missing.add(permission);
+            }
+            var modules = consoleResources == null ? List.of(type.permissionModule) : consoleResources.importModules(
+                    type.name(), create ? null : target.id(), new com.alibaba.fastjson.JSONObject(item.configuration()));
+            for (String module : modules) for (String action : actions) {
+                String permission = module + ":" + action;
+                if (!allowed.test(permission)) missing.add(permission);
+            }
+            if (type == TransferResourceType.MODEL && !create && !allowed.test("model:replace")) missing.add("model:replace");
+            if (!missing.isEmpty()) issues.add(type + " · " + identity(item.configuration(),type) + (create ? "：新建" : "：更新")
+                    + "需要 " + String.join("、",missing));
+        }
+        return List.copyOf(issues);
+    }
+
+    private Map<String,Object> packageInventory(TransferBundleCodec.Decoded decoded, List<TransferBundle.Resource> items, List<String> issues) {
+        List<Map<String,Object>> rows = new ArrayList<>();
+        for (var item : items) {
+            var key = TransferKey.parse(item.key());
+            Map<String,Object> row = new LinkedHashMap<>();
+            row.put("key",item.key()); row.put("resourceType",key.type().name()); row.put("resourceCode",identity(item.configuration(),key.type()));
+            row.put("scope",item.configuration().get("scope")); row.put("selected",true); row.put("pageSettingCount",item.pageSettings().size());
+            row.put("sourceResourceId",key.id());
+            rows.add(row);
+        }
+        var result = new LinkedHashMap<String,Object>();
+        result.put("permissionIssues",issues); result.put("packageDigest",decoded.packageDigest()); result.put("resources",rows);
+        result.put("roots",decoded.bundle().roots()); result.put("selectedResourceKeys",items.stream().map(TransferBundle.Resource::key).toList());
+        for (String key : List.of("associations","versionAssociations","conflicts","warnings","missingFunctionLibraries","skippedResourceKeys","overwriteCandidates")) result.put(key,List.of());
+        result.put("conflictCount",0);
         return result;
     }
 

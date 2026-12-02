@@ -415,6 +415,7 @@ public class RuleFunctionService {
     }
 
     public void create(RuleFunction func) {
+        func.setBuiltIn(false);
         // 确保 scope 有默认值
         if (func.getScope() == null || func.getScope().isEmpty()) {
             func.setScope(SCOPE_PROJECT);

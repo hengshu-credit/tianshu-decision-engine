@@ -59,9 +59,8 @@
             </el-table-column>
             <el-table-column v-if="columnKey === 'projectAccess'" label="可访问项目" min-width="180">
               <template #default="{ row }">
-                <span v-if="row.projectAccessMode !== 'SELECTED'">不限制项目</span>
-                <span v-else-if="!(row.projectIds || []).length" class="muted">仅全局内容</span>
-                <span v-else>{{ (row.projectIds || []).map(projectName).join('、') }}</span>
+                <span>{{ row.projectAccessMode !== 'SELECTED' ? '全部项目' : ((row.projectIds || []).map(projectName).join('、') || '无项目') }}</span>
+                <small class="scope-summary">{{ row.globalAccessible === false ? '全局不可访问' : row.globalEditable === false ? '全局只读' : '全局可编辑' }}</small>
               </template>
             </el-table-column>
             <el-table-column v-if="columnKey === 'status'" label="状态" width="90">
@@ -218,18 +217,9 @@
           </el-select>
           <span class="muted">超级管理员为系统唯一身份，不能分配给其他账户。</span>
         </el-form-item>
-        <el-form-item v-if="canEditAccountPermissions" label="项目范围">
-          <el-radio-group v-model="accountForm.projectAccessMode">
-            <el-radio-button value="ALL">不限制项目</el-radio-button>
-            <el-radio-button value="SELECTED">仅指定项目</el-radio-button>
-          </el-radio-group>
-        </el-form-item>
-        <el-form-item v-if="canEditAccountPermissions && accountForm.projectAccessMode === 'SELECTED'" label="可访问项目">
-          <el-select v-model="accountForm.projectIds" multiple filterable clearable placeholder="不分配项目，仅可访问获授权的全局内容">
-            <el-option v-for="project in projectOptions" :key="project.id" :label="project.projectName + ' (' + project.projectCode + ')'" :value="project.id" />
-          </el-select>
-        </el-form-item>
-        <el-form-item v-if="canEditAccountPermissions" label="全局内容"><el-switch v-model="accountForm.globalEditable" active-text="允许编辑（仍需模块权限）" inactive-text="只读" /></el-form-item>
+        <account-scope-fields v-if="canEditAccountPermissions" :projects="projectOptions"
+          v-model:project-access-mode="accountForm.projectAccessMode" v-model:project-ids="accountForm.projectIds"
+          v-model:global-accessible="accountForm.globalAccessible" v-model:global-editable="accountForm.globalEditable" />
       </el-form>
       <template #footer>
         <el-button :disabled="accountSaving" @click="closeConfigurationDialog('accountDialogVisible')">取消</el-button>
@@ -247,91 +237,92 @@
       title="账户权限调整"
       width="920px"
     >
-      <div class="permission-summary">
-        <div>
-          <span>{{ permissionScope === 'DEFAULT' ? '角色继承' : '默认权限' }}</span>
-          <strong>{{ inheritedPermissionCount }}</strong>
-        </div>
-        <div>
-          <span>单独允许</span>
-          <strong>{{ allowCount }}</strong>
-        </div>
-        <div>
-          <span>明确拒绝</span>
-          <strong>{{ denyCount }}</strong>
-        </div>
-        <div>
-          <span>最终有效</span>
-          <strong>{{ effectivePermissionCount }}</strong>
-        </div>
-      </div>
-      <el-form label-position="top">
-        <el-form-item label="所属角色">
-          <el-select v-model="permissionRoleIds" multiple clearable>
-            <el-option
-              v-for="role in enabledRoles"
-              :key="role.id"
-              :label="role.roleName"
-              :value="role.id"
-              :disabled="role.roleCode === 'SUPER_ADMIN'"
-            />
-          </el-select>
-        </el-form-item>
-        <el-form-item label="项目范围">
-          <el-radio-group v-model="permissionProjectAccessMode">
-            <el-radio-button value="ALL">不限制项目</el-radio-button>
-            <el-radio-button value="SELECTED">仅指定项目</el-radio-button>
-          </el-radio-group>
-        </el-form-item>
-        <el-form-item v-if="permissionProjectAccessMode === 'SELECTED'" label="可访问项目">
-          <el-select v-model="permissionProjectIds" multiple filterable clearable placeholder="不分配项目，仅可访问获授权的全局内容">
-            <el-option v-for="project in projectOptions" :key="project.id" :label="project.projectName + ' (' + project.projectCode + ')'" :value="project.id" />
-          </el-select>
-        </el-form-item>
-        <el-form-item label="全局内容"><el-switch v-model="permissionGlobalEditable" active-text="允许编辑（仍需模块权限）" inactive-text="只读" /></el-form-item>
-        <el-form-item label="配置权限范围">
-          <el-select v-model="permissionScope" filterable @change="selectPermissionScope">
-            <el-option label="默认权限（全局及未单独配置的项目）" value="DEFAULT" />
-            <el-option v-for="project in permissionProjectOptions" :key="project.id" :label="project.projectName + ' (' + project.projectCode + ')'" :value="String(project.id)" />
-          </el-select>
-          <el-button v-if="permissionScope !== 'DEFAULT'" link @click="resetProjectPermissions">此项目全部继承默认</el-button>
-        </el-form-item>
-        <dismissible-guidance guide-id="accounts.project-access" label="项目权限提示">
-          项目权限决定可访问的业务范围；操作、日志及变更记录默认仅本人可见。查看其他账户的记录需要单独授予“跨账户查看记录”，项目权限覆盖不能授予该能力。
-        </dismissible-guidance>
-      </el-form>
-      <el-table :data="permissionRows" max-height="420">
-        <el-table-column prop="permissionGroup" label="模块" width="130" />
-        <el-table-column label="权限" min-width="220">
-          <template #default="{ row }">
-            <strong>{{ row.permissionName }}</strong>
-            <small class="permission-code">{{ row.permissionCode }}</small>
-          </template>
-        </el-table-column>
-        <el-table-column label="角色继承" width="100">
-          <template #default="{ row }">
-            <el-tag :type="row.inherited ? 'success' : 'info'" effect="plain">
-              {{ row.inherited ? '已授权' : '未授权' }}
-            </el-tag>
-          </template>
-        </el-table-column>
-        <el-table-column label="账户调整" width="260">
-          <template #default="{ row }">
-            <el-radio-group v-model="activeOverrideDraft[row.permissionCode]">
-              <el-radio-button value="INHERIT">继承</el-radio-button>
-              <el-radio-button value="ALLOW">允许</el-radio-button>
-              <el-radio-button value="DENY">拒绝</el-radio-button>
-            </el-radio-group>
-          </template>
-        </el-table-column>
-        <el-table-column label="最终结果" width="100">
-          <template #default="{ row }">
-            <el-tag :type="row.effective ? 'success' : 'danger'">
-              {{ row.effective ? '允许' : '拒绝' }}
-            </el-tag>
-          </template>
-        </el-table-column>
-      </el-table>
+      <el-tabs v-model="permissionTab">
+        <el-tab-pane label="配置授权" name="settings">
+          <el-form label-position="top">
+            <el-form-item label="所属角色">
+              <el-select v-model="permissionRoleIds" multiple clearable>
+                <el-option v-for="role in enabledRoles" :key="role.id" :label="role.roleName" :value="role.id"
+                  :disabled="role.roleCode === 'SUPER_ADMIN'" />
+              </el-select>
+            </el-form-item>
+            <account-scope-fields :projects="projectOptions"
+              v-model:project-access-mode="permissionProjectAccessMode" v-model:project-ids="permissionProjectIds"
+              v-model:global-accessible="permissionGlobalAccessible" v-model:global-editable="permissionGlobalEditable" />
+            <div class="form-grid">
+              <el-form-item label="配置权限范围">
+                <el-select v-model="permissionScope" filterable aria-label="配置权限范围">
+                  <el-option label="默认权限（继承角色）" value="DEFAULT" />
+                  <el-option v-if="permissionProjectOptions.length" label="批量配置项目" value="BATCH" />
+                  <el-option v-for="project in permissionProjectOptions" :key="project.id" :label="project.projectName + ' (' + project.projectCode + ')'" :value="String(project.id)" />
+                </el-select>
+              </el-form-item>
+              <el-form-item label="权限模块">
+                <el-select v-model="permissionGroup" clearable filterable placeholder="全部模块" aria-label="配置权限模块">
+                  <el-option v-for="name in configurableGroups" :key="name" :label="name" :value="name" />
+                </el-select>
+              </el-form-item>
+            </div>
+            <el-form-item v-if="permissionScope === 'BATCH'" label="批量配置的项目">
+              <el-select v-model="batchProjectIds" multiple clearable filterable placeholder="选择要同时调整的项目" aria-label="批量配置的项目">
+                <el-option v-for="project in permissionProjectOptions" :key="project.id" :label="project.projectName + ' (' + project.projectCode + ')'" :value="String(project.id)" />
+              </el-select>
+            </el-form-item>
+            <dismissible-guidance guide-id="accounts.project-access" label="项目权限提示">
+              项目权限决定可访问的业务范围。跨账户查看记录需单独授权，并受模块及项目范围限制。
+            </dismissible-guidance>
+          </el-form>
+          <el-button v-if="editingProjects.length === 1 && permissionScope !== 'BATCH'" link @click="resetProjectPermissions">此项目全部继承默认</el-button>
+          <el-table :data="filteredPermissionRows" max-height="420" row-key="permissionCode">
+            <el-table-column prop="permissionGroup" label="模块" width="124" />
+            <el-table-column label="权限项" min-width="170">
+              <template #default="{ row }">
+                <strong>{{ row.permissionName }}</strong><small class="permission-code">{{ row.permissionCode }}</small>
+              </template>
+            </el-table-column>
+            <el-table-column :label="permissionScope === 'DEFAULT' ? '角色继承' : '默认权限'" width="95">
+              <template #default="{ row }">{{ row.inherited ? '已授权' : '未授权' }}</template>
+            </el-table-column>
+            <el-table-column label="授权调整" min-width="202">
+              <template #default="{ row }">
+                <el-radio-group :model-value="row.override" size="small" :aria-label="row.permissionName"
+                  :disabled="permissionScope === 'BATCH' && !editingProjects.length" @update:model-value="setOverride(row.permissionCode, $event)">
+                  <el-radio-button value="INHERIT">继承</el-radio-button>
+                  <el-radio-button value="ALLOW">允许</el-radio-button>
+                  <el-radio-button value="DENY">拒绝</el-radio-button>
+                </el-radio-group>
+                <small v-if="row.override === 'MIXED'" class="permission-code">所选项目设置不同</small>
+              </template>
+            </el-table-column>
+            <el-table-column label="配置结果" width="96">
+              <template #default="{ row }">{{ row.effective == null ? '—' : row.effective ? '允许' : '拒绝' }}</template>
+            </el-table-column>
+          </el-table>
+        </el-tab-pane>
+        <el-tab-pane label="实际权限预览" name="preview">
+          <el-form label-position="top" class="form-grid">
+            <el-form-item label="预览范围">
+              <el-select v-model="previewScope" filterable aria-label="预览范围">
+                <el-option label="全局内容" value="GLOBAL" />
+                <el-option v-for="project in projectOptions" :key="project.id" :label="project.projectName + ' (' + project.projectCode + ')'" :value="String(project.id)" />
+              </el-select>
+            </el-form-item>
+            <el-form-item label="预览模块">
+              <el-select v-model="previewGroup" clearable filterable placeholder="全部模块" aria-label="预览模块">
+                <el-option v-for="group in permissionGroups" :key="group.name" :label="group.name" :value="group.name" />
+              </el-select>
+            </el-form-item>
+          </el-form>
+          <el-table :data="previewRows" max-height="420" row-key="permissionCode">
+            <el-table-column prop="permissionGroup" label="模块" width="140" />
+            <el-table-column prop="permissionName" label="权限项" min-width="180" />
+            <el-table-column prop="reason" label="依据" min-width="170" />
+            <el-table-column label="实际权限" width="96">
+              <template #default="{ row }"><el-tag :type="row.effective ? 'success' : 'info'">{{ row.effective ? '允许' : '拒绝' }}</el-tag></template>
+            </el-table-column>
+          </el-table>
+        </el-tab-pane>
+      </el-tabs>
       <template #footer>
         <el-button :disabled="accountSaving" @click="closeConfigurationDialog('permissionDialogVisible')">取消</el-button>
         <el-button type="primary" :loading="accountSaving" @click="savePermissions">保存调整</el-button>
@@ -361,9 +352,12 @@
           <el-input v-model="roleForm.description" type="textarea" />
         </el-form-item>
       </el-form>
+      <el-select v-model="roleGroup" clearable filterable placeholder="全部权限模块" aria-label="角色权限模块" class="role-filter">
+        <el-option v-for="group in permissionGroups" :key="group.name" :label="group.name" :value="group.name" />
+      </el-select>
       <div class="permission-groups">
         <section
-          v-for="group in permissionGroups"
+          v-for="group in filteredRoleGroups"
           :key="group.name"
           class="permission-group"
         >
@@ -409,10 +403,11 @@ import { pageTabState } from '@/mixins/pageTabState'
 import { reservedCodeError } from '@/utils/reservedContentCode'
 import DismissibleGuidance from '@/components/common/DismissibleGuidance.vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { getCurrentUser, hasPermission } from '@/security/permissionState'
+import { allowsScope, getCurrentUser, hasPermission, isProjectPermission } from '@/security/permissionState'
 import configurationDialogsMixin from '@/mixins/configurationDialogsMixin'
 import TableColumnSettings from '@/components/common/TableColumnSettings.vue'
 import OperationLogs from './OperationLogs.vue'
+import AccountScopeFields from './AccountScopeFields.vue'
 import AccountListToolbar from './AccountListToolbar.vue'
 import { operationColumnWidth as getOperationColumnWidth } from '@/utils/operationColumnWidth'
 import {
@@ -435,6 +430,10 @@ function filterDirectory(rows, { keyword = '', status, roleId }, fields) {
     (!keyword || fields.some(field => row[field]?.toLowerCase().includes(keyword))))
 }
 
+function projectAssignable(permission) {
+  return permission.projectAssignable ?? isProjectPermission(permission.permissionCode)
+}
+
 function emptyAccountForm() {
   return {
     id: null,
@@ -446,6 +445,7 @@ function emptyAccountForm() {
     roleIds: [],
     projectIds: [],
     projectAccessMode: 'ALL',
+    globalAccessible: true,
     globalEditable: true
   }
 }
@@ -466,9 +466,9 @@ export default {
     { visible: 'accountDialogVisible', draft: vm => ({ form: vm.accountForm, sftpAction: vm.sftpAction, publicKey: vm.sftpPublicKey }), busy: vm => vm.accountSaving },
     { visible: 'roleDialogVisible', draft: vm => vm.roleForm, busy: vm => vm.accountSaving },
     { visible: 'passwordDialogVisible', draft: vm => vm.newPassword, busy: vm => vm.accountSaving },
-    { visible: 'permissionDialogVisible', draft: vm => ({ roles: vm.permissionRoleIds, projects: vm.permissionProjectIds, mode: vm.permissionProjectAccessMode, global: vm.permissionGlobalEditable, defaults: vm.overrideDraft, overrides: vm.projectOverrideDraft }), busy: vm => vm.accountSaving },
+    { visible: 'permissionDialogVisible', draft: vm => ({ roles: vm.permissionRoleIds, projects: vm.permissionProjectIds, mode: vm.permissionProjectAccessMode, globalAccessible: vm.permissionGlobalAccessible, globalEditable: vm.permissionGlobalEditable, defaults: vm.overrideDraft, overrides: vm.projectOverrideDraft }), busy: vm => vm.accountSaving },
   ])],
-  components: { DismissibleGuidance, TableColumnSettings, OperationLogs, AccountListToolbar },
+  components: { DismissibleGuidance, TableColumnSettings, OperationLogs, AccountListToolbar, AccountScopeFields },
   name: 'AccountManagement',
   data() {
     return {
@@ -512,7 +512,14 @@ export default {
       permissionRoleIds: [],
       permissionProjectIds: [],
       permissionProjectAccessMode: 'ALL',
+      permissionGlobalAccessible: true,
       permissionGlobalEditable: true,
+      permissionTab: 'settings',
+      batchProjectIds: [],
+      permissionGroup: '',
+      roleGroup: '',
+      previewGroup: '',
+      previewScope: 'GLOBAL',
       permissionScope: 'DEFAULT',
       projectOverrideDraft: {},
       overrideDraft: {}
@@ -549,33 +556,58 @@ export default {
       })
       return codes
     },
+    editingProjects() {
+      if (this.permissionScope === 'DEFAULT') return []
+      const ids = this.permissionScope === 'BATCH' ? this.batchProjectIds : [this.permissionScope]
+      return this.permissionProjectOptions.map(project => String(project.id)).filter(id => ids.includes(id))
+    },
     permissionRows() {
-      return this.permissionCatalog.filter(permission => this.permissionScope === 'DEFAULT' ||
-        (!permission.permissionCode.startsWith('account:') && !permission.permissionCode.startsWith('role:') && !permission.permissionCode.startsWith('system:') && !permission.permissionCode.startsWith('institution-auth:') && permission.permissionCode !== 'function:native')).map(permission => {
-        const code = permission.permissionCode
-        const inherited = (this.permissionScope === 'DEFAULT' ? this.inheritedPermissionCodes : this.defaultPermissionCodes).has(code)
-        const override = this.activeOverrideDraft[code] || 'INHERIT'
-        return {
-          ...permission,
-          inherited,
-          override,
-          effective: override === 'DENY'
-            ? false
-            : override === 'ALLOW' || inherited
-        }
+      const isDefault = this.permissionScope === 'DEFAULT'
+      const inheritedCodes = isDefault ? this.inheritedPermissionCodes : this.defaultPermissionCodes
+      return this.permissionCatalog.filter(item => isDefault || projectAssignable(item)).map(item => {
+        const code = item.permissionCode
+        const inherited = inheritedCodes.has(code)
+        const settings = isDefault ? [this.overrideDraft[code]] : this.editingProjects.map(id => this.projectOverrideDraft[id]?.[code])
+        const values = new Set(settings.map(value => value || 'INHERIT'))
+        const override = values.size > 1 ? 'MIXED' : [...values][0]
+        const results = new Set([...values].map(value => value === 'ALLOW' || (value === 'INHERIT' && inherited)))
+        return { ...item, inherited, override, effective: results.size === 1 ? [...results][0] : null }
       })
     },
-    inheritedPermissionCount() {
-      return (this.permissionScope === 'DEFAULT' ? this.inheritedPermissionCodes : this.defaultPermissionCodes).size
+    projectAssignableCodes() {
+      return new Set(this.permissionCatalog.filter(projectAssignable).map(item => item.permissionCode))
     },
-    allowCount() {
-      return Object.values(this.activeOverrideDraft).filter(value => value === 'ALLOW').length
+    configurableGroups() {
+      return [...new Set(this.permissionRows.map(item => item.permissionGroup))]
     },
-    denyCount() {
-      return Object.values(this.activeOverrideDraft).filter(value => value === 'DENY').length
+    filteredPermissionRows() {
+      return this.permissionRows.filter(item => !this.permissionGroup || item.permissionGroup === this.permissionGroup)
     },
-    effectivePermissionCount() {
-      return this.permissionRows.filter(row => row.effective).length
+    filteredRoleGroups() {
+      return this.permissionGroups.filter(group => !this.roleGroup || group.name === this.roleGroup)
+    },
+    previewRows() {
+      const global = this.previewScope === 'GLOBAL'
+      const resource = global ? { scope: 'GLOBAL' } : { projectId: this.previewScope }
+      const snapshot = {
+        defaultPermissions: [...this.defaultPermissionCodes], projectPermissionOverrides: this.projectOverrideDraft,
+        projectIds: this.permissionProjectIds, projectAccessMode: this.permissionProjectAccessMode,
+        globalAccessible: this.permissionGlobalAccessible, globalEditable: this.permissionGlobalEditable
+      }
+      return this.permissionCatalog.filter(item => (global || projectAssignable(item))
+        && (!this.previewGroup || item.permissionGroup === this.previewGroup)).map(item => {
+        const code = item.permissionCode
+        const effective = allowsScope(snapshot, code, resource)
+        const projectOverride = !global && this.projectOverrideDraft[this.previewScope]?.[code]
+        let reason = this.inheritedPermissionCodes.has(code) ? '角色继承' : '未获默认授权'
+        if (['ALLOW', 'DENY'].includes(this.overrideDraft[code])) reason = '账户默认调整'
+        if (['ALLOW', 'DENY'].includes(projectOverride)) reason = '项目单独调整'
+        if (!global && !this.permissionProjectOptions.some(project => String(project.id) === this.previewScope)) reason = '项目不在授权范围'
+        if (global && !effective && this.defaultPermissionCodes.has(code)) {
+          reason = !snapshot.globalAccessible ? '全局不可访问' : !snapshot.globalEditable ? '全局只读' : '授权条件未满足'
+        }
+        return { ...item, effective, reason }
+      })
     },
     defaultPermissionCodes() {
       const codes = new Set(this.inheritedPermissionCodes)
@@ -585,11 +617,8 @@ export default {
       })
       return codes
     },
-    activeOverrideDraft() {
-      return this.permissionScope === 'DEFAULT' ? this.overrideDraft : (this.projectOverrideDraft[this.permissionScope] || {})
-    },
     permissionProjectOptions() {
-      return this.permissionProjectAccessMode === 'ALL' ? this.projectOptions : this.projectOptions.filter(project => this.permissionProjectIds.includes(project.id))
+      return this.permissionProjectAccessMode === 'ALL' ? this.projectOptions : this.projectOptions.filter(project => this.permissionProjectIds.some(id => String(id) === String(project.id)))
     },
     permissionGroups() {
       const groups = new Map()
@@ -602,6 +631,16 @@ export default {
         name,
         items
       }))
+    }
+  },
+  watch: {
+    permissionProjectOptions(options) {
+      if (!['DEFAULT', 'BATCH'].includes(this.permissionScope) && !options.some(p => String(p.id) === this.permissionScope)) this.permissionScope = 'DEFAULT'
+      if (!options.length && this.permissionScope === 'BATCH') this.permissionScope = 'DEFAULT'
+      this.batchProjectIds = this.batchProjectIds.filter(id => options.some(p => String(p.id) === id))
+    },
+    configurableGroups(groups) {
+      if (!groups.includes(this.permissionGroup)) this.permissionGroup = ''
     }
   },
   mounted() {
@@ -672,7 +711,8 @@ export default {
             roleIds: (account.roleIds || []).slice(),
             projectIds: (account.projectIds || []).slice(),
             projectAccessMode: account.projectAccessMode || 'ALL',
-            globalEditable: account.globalEditable !== false
+            globalAccessible: account.globalAccessible !== false,
+            globalEditable: account.globalAccessible !== false && account.globalEditable !== false
           }
         : emptyAccountForm()
       this.accountDialogVisible = true
@@ -684,7 +724,7 @@ export default {
         payload.sftpPublicKey = this.sftpPublicKey.trim()
       } else if (this.sftpAction === 'disable') payload.disableSftp = true
       if (!this.canEditAccountPermissions) {
-        for (const key of ['roleIds', 'permissionOverrides', 'projectIds', 'projectAccessMode', 'globalEditable', 'projectPermissionOverrides']) delete payload[key]
+        for (const key of ['roleIds', 'permissionOverrides', 'projectIds', 'projectAccessMode', 'globalAccessible', 'globalEditable', 'projectPermissionOverrides']) delete payload[key]
       }
       if (payload.id && !this.canResetAccountPassword(payload)) delete payload.password
       return this.runAccountSave(() => saveConsoleAccount(payload), async result => {
@@ -702,15 +742,16 @@ export default {
       this.permissionRoleIds = (account.roleIds || []).slice()
       this.permissionProjectIds = (account.projectIds || []).slice()
       this.permissionProjectAccessMode = account.projectAccessMode || 'ALL'
-      this.permissionGlobalEditable = account.globalEditable !== false
+      this.permissionGlobalAccessible = account.globalAccessible !== false
+      this.permissionGlobalEditable = this.permissionGlobalAccessible && account.globalEditable !== false
+      this.permissionTab = 'settings'
+      this.previewScope = 'GLOBAL'
+      this.previewGroup = ''
+      this.permissionGroup = ''
+      this.batchProjectIds = []
       this.permissionScope = 'DEFAULT'
       this.projectOverrideDraft = Object.fromEntries(Object.entries(account.projectPermissionOverrides || {}).map(([id, value]) => [id, { ...value }]))
-      const overrides = account.permissionOverrides || {}
-      this.overrideDraft = {}
-      this.permissionCatalog.forEach(permission => {
-        this.overrideDraft[permission.permissionCode] =
-          overrides[permission.permissionCode] || 'INHERIT'
-      })
+      this.overrideDraft = { ...account.permissionOverrides }
       this.permissionDialogVisible = true
     },
     async savePermissions() {
@@ -722,9 +763,12 @@ export default {
         roleIds: this.permissionRoleIds,
         projectIds: this.permissionProjectIds,
         projectAccessMode: this.permissionProjectAccessMode,
+        globalAccessible: this.permissionGlobalAccessible,
         globalEditable: this.permissionGlobalEditable,
-        projectPermissionOverrides: Object.fromEntries(Object.entries(this.projectOverrideDraft).map(([id, values]) => [id,
-          Object.fromEntries(Object.entries(values).filter(([, effect]) => effect !== 'INHERIT'))])),
+        projectPermissionOverrides: Object.fromEntries(Object.entries(this.projectOverrideDraft)
+          .filter(([id]) => this.permissionProjectAccessMode === 'ALL' || this.permissionProjectIds.some(projectId => String(projectId) === id))
+          .map(([id, values]) => [id, Object.fromEntries(Object.entries(values).filter(([code, effect]) => this.projectAssignableCodes.has(code) && effect !== 'INHERIT'))])
+          .filter(([, values]) => Object.keys(values).length)),
         permissionOverrides: overrides
       }), async () => {
       this.permissionDialogVisible = false
@@ -732,15 +776,23 @@ export default {
       await this.loadData()
       })
     },
-    selectPermissionScope() {
-      if (this.permissionScope === 'DEFAULT') return
-      if (!this.projectOverrideDraft[this.permissionScope]) this.projectOverrideDraft[this.permissionScope] = {}
-      this.permissionCatalog.forEach(permission => {
-        if (!(permission.permissionCode in this.projectOverrideDraft[this.permissionScope])) this.projectOverrideDraft[this.permissionScope][permission.permissionCode] = 'INHERIT'
-      })
+    setOverride(code, effect) {
+      if (this.permissionScope === 'DEFAULT') {
+        if (effect === 'INHERIT') delete this.overrideDraft[code]
+        else this.overrideDraft[code] = effect
+        return
+      }
+      if (!this.projectAssignableCodes.has(code)) return
+      for (const id of this.editingProjects) {
+        const overrides = this.projectOverrideDraft[id] || {}
+        if (effect === 'INHERIT') delete overrides[code]
+        else overrides[code] = effect
+        if (Object.keys(overrides).length) this.projectOverrideDraft[id] = overrides
+        else delete this.projectOverrideDraft[id]
+      }
     },
     resetProjectPermissions() {
-      if (this.permissionScope !== 'DEFAULT') { this.projectOverrideDraft[this.permissionScope] = {}; this.selectPermissionScope() }
+      if (this.editingProjects.length === 1) delete this.projectOverrideDraft[this.editingProjects[0]]
     },
     async toggleAccount(account) {
       const next = account.status === 1 ? 0 : 1
@@ -766,6 +818,7 @@ export default {
       })
     },
     openRoleDialog(role) {
+      this.roleGroup = ''
       this.roleForm = role
         ? {
             id: role.id,
@@ -861,37 +914,11 @@ export default {
   color: var(--tianshu-text-disabled);
   font-weight: 400;
 }
-.permission-summary {
-  display: grid;
-  margin-bottom: 16px;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  border: 1px solid var(--tianshu-border-subtle);
-  border-radius: 8px;
-
-  > div {
-    display: flex;
-    min-height: 68px;
-    padding: 12px 16px;
-    flex-direction: column;
-    justify-content: center;
-    border-right: 1px solid var(--tianshu-border-subtle);
-
-    &:last-child {
-      border-right: 0;
-    }
-  }
-
-  span {
-    color: var(--tianshu-text-tertiary);
-    font-size: 12px;
-  }
-
-  strong {
-    margin-top: 4px;
-    color: var(--tianshu-text-primary);
-    font-size: 20px;
-  }
+.scope-summary {
+  display: block;
+  color: var(--tianshu-text-tertiary);
 }
+.role-filter { margin-bottom: 12px; }
 .permission-code {
   display: block;
   margin-top: 2px;
@@ -926,19 +953,10 @@ export default {
   margin-top: 16px;
 }
 @media (max-width: 900px) {
-  .permission-summary,
   .permission-groups,
   .form-grid {
     grid-template-columns: 1fr;
   }
 
-  .permission-summary > div {
-    border-right: 0;
-    border-bottom: 1px solid var(--tianshu-border-subtle);
-
-    &:last-child {
-      border-bottom: 0;
-    }
-  }
 }
 </style>

@@ -79,13 +79,14 @@ describe('统一审批列表', () => {
     const row = { applicant: 'owner', resourceType: 'DATABASE', projectId: 9, status: 'EDITING', action: 'UPDATE' }
     const keys = overrides => approvalActions({ ...row, ...overrides }).map(action => action.key)
     setCurrentUser({ username: 'owner', permissions: ['database:view', 'database:edit', 'approval:submit', 'approval:approve'],
-      projectPermissionOverrides: { 9: { 'database:submit': 'ALLOW' }, 10: { 'approval:approve': 'DENY' } } })
+      projectPermissionOverrides: { 9: { 'database:submit': 'ALLOW', 'database:approve': 'ALLOW' }, 10: { 'approval:approve': 'DENY' } } })
     try {
       expect(keys({})).toEqual(['submit', 'cancel'])
       expect(keys({ applicant: 'other' })).toEqual([])
       expect(keys({ projectId: 10 })).toEqual(['cancel'])
       expect(keys({ status: 'PENDING' })).toEqual(['approve', 'reject', 'cancel'])
       expect(keys({ status: 'PENDING', projectId: 10 })).toEqual(['cancel'])
+      expect(keys({ status: 'PENDING', projectId: 11 })).toEqual(['cancel'])
       expect(keys({ status: 'PENDING', action: 'CREATE' })).toEqual(['approve', 'reject'])
       expect(keys({ status: 'APPROVED' })).toEqual([])
     } finally {

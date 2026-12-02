@@ -96,10 +96,10 @@
           <div class="uiue-btn-bar">
             <div class="btn-right">
               <el-button size="small" :icon="ElIconDownload" @click="downloadTemplate">模板</el-button>
-              <el-button v-permission="'list:edit'" size="small" :icon="ElIconUpload2" @click="$refs.fileInput.click()">导入并审批</el-button>
+              <el-button v-permission="'list:upload'" size="small" :icon="ElIconUpload2" @click="$refs.fileInput.click()">导入并审批</el-button>
               <el-button v-permission="'list:export'" size="small" :icon="ElIconDownload" @click="exportData">导出</el-button>
               <el-button
-                v-permission="'list:edit'"
+                v-permission="'list:create'"
                 type="primary"
                 size="small"
                 :icon="ElIconPlus"
@@ -181,7 +181,7 @@
                 >追踪</el-button
               >
               <el-button
-                v-permission="'list:edit'"
+                v-permission="'list:delete'"
                 link
                 size="small"
                 type="danger"
@@ -251,7 +251,7 @@
           <div class="uiue-btn-bar">
             <div class="btn-right">
               <el-button size="small" :icon="ElIconDownload" @click="downloadTemplate">模板</el-button>
-              <el-button v-permission="'list:edit'" size="small" :icon="ElIconUpload2" @click="$refs.fileInput.click()">导入并审批</el-button>
+              <el-button v-permission="'list:upload'" size="small" :icon="ElIconUpload2" @click="$refs.fileInput.click()">导入并审批</el-button>
               <el-button v-permission="'list:export'" size="small" :icon="ElIconDownload" @click="exportData">导出</el-button>
             </div>
           </div>
@@ -390,7 +390,7 @@
       <template v-slot:footer>
         <div>
           <el-button @click="dialogVisible = false">取消</el-button>
-          <el-button v-permission="'list:edit'" type="primary" @click="submit"
+          <el-button v-permission="(form.id ? 'list:edit' : 'list:create')" type="primary" @click="submit"
             >生成审批草稿</el-button
           >
         </div>

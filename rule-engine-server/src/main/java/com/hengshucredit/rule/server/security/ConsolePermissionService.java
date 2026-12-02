@@ -62,7 +62,7 @@ public class ConsolePermissionService {
                 .eq(com.hengshucredit.rule.model.entity.ConsoleUserProject::getUserId, userId)).stream()
                 .map(com.hengshucredit.rule.model.entity.ConsoleUserProject::getProjectId).collect(java.util.stream.Collectors.toSet());
         return new ConsoleProjectAccess.Scope(userId, projectIds, defaults, !"SELECTED".equals(user.getProjectAccessMode()),
-                !Boolean.FALSE.equals(user.getGlobalEditable()), projectOverrides(userId));
+                !Boolean.FALSE.equals(user.getGlobalAccessible()), !Boolean.FALSE.equals(user.getGlobalEditable()), projectOverrides(userId));
     }
 
     public Map<Long, Map<String, String>> projectOverrides(Long userId) {

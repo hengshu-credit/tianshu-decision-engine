@@ -97,8 +97,14 @@ public class OfflineTransferLogService extends ServiceImpl<OfflineTransferLogMap
         return page(new Page<>(pageNum, pageSize), query);
     }
 
-    public void requireModelDownloads(long exportLogId) {
-        for (Long modelId : visibilityIndex.exportedModelIds(exportLogId)) resourceAccess.require("MODEL", modelId, "download");
+    public void requireExportPermissions(long exportLogId) {
+        var refs = visibilityIndex.exportedResources(exportLogId);
+        if (refs.isEmpty()) throw new com.hengshucredit.rule.server.security.ConsoleAccessDeniedException("配置包缺少可核对的资源索引");
+        for (var ref : refs) {
+            if (ref.resourceId() == null || ref.resourceId() <= 0)
+                throw new com.hengshucredit.rule.server.security.ConsoleAccessDeniedException("配置包资源归属未知");
+            resourceAccess.requireExport(ref.type(), ref.resourceId());
+        }
     }
 
     public Map<String, Object> lineage(Long logId) {
