@@ -241,7 +241,7 @@ describe('LineageGraph', () => {
     } finally { wrapper.unmount() }
   })
 
-  test('项目直达变量的跨层边避开外数源和 API，最佳布局保留全部依赖', async () => {
+  test.each(['line', 'bezier', 'polyline'])('跨层血缘图一键美化保留 %s 连线和全部依赖', async lineType => {
     const wrapper = mountPage()
     const data = graphResponse()
     data.nodes = data.nodes.slice(0, 3)
@@ -259,22 +259,24 @@ describe('LineageGraph', () => {
     expect(shortcut.path.match(/ C /g).length).toBeGreaterThan(1)
     expect(wrapper.vm.edgeLines).toHaveLength(4)
     expect(wrapper.vm.mindMapLayout.width).toBeLessThan(1400)
+    // 直线用首次出图的默认值，覆盖尚未操作连线选择器的情形。
+    if (lineType !== 'line') await wrapper.setData({ globalEdgeLineType: lineType })
     wrapper.vm.positionOverrides = { CURRENT: { left: 0, top: 0 } }
     wrapper.vm.resetToBestLayout()
     expect(wrapper.vm.mindMapLayout.positions).toEqual(positions)
     await nextTick()
     const { nodes, edges } = wrapper.vm.graphData
+    expect(edges).toHaveLength(4)
+    expect(edges.every(edge => edge.type === lineType)).toBe(true)
     const routed = edges.find(edge => edge.id === shortcut.key)
-    const project = nodes.find(node => node.id === 'PROJECT:5')
-    const current = nodes.find(node => node.id === 'CURRENT')
-    expect(routed.type).toBe('polyline')
-    expect(routed.pointsList[0]).toEqual({ x: project.x + 100, y: project.y })
-    expect(routed.pointsList.at(-1)).toEqual({ x: current.x - 100, y: current.y })
-    wrapper.vm.globalEdgeLineType = 'line'
-    wrapper.vm.onGlobalEdgeLineTypeChange()
-    wrapper.vm.resetToBestLayout()
-    await nextTick()
-    expect(wrapper.vm.graphData.edges.every(edge => edge.type === 'line')).toBe(true)
+    if (lineType === 'polyline') {
+      const project = nodes.find(node => node.id === 'PROJECT:5')
+      const current = nodes.find(node => node.id === 'CURRENT')
+      expect(routed.pointsList[0]).toEqual({ x: project.x + 100, y: project.y })
+      expect(routed.pointsList.at(-1)).toEqual({ x: current.x - 100, y: current.y })
+    } else {
+      expect(routed).not.toHaveProperty('pointsList')
+    }
     wrapper.unmount()
   })
 

@@ -464,6 +464,16 @@ test('血缘共享依赖在部分规则收起及对象展开后保持层级和�
   }
   await assertLayers(false)
   await expect(page.locator('.edge-path')).toHaveCount(19)
+  const edgeSelect = page.locator('.toolbar-edge-select')
+  for (const [label, shape] of [['直线', 'line'], ['弧线', 'path[d*="C"]'], ['折线', 'polyline']]) {
+    if (label !== '直线') {
+      await edgeSelect.click()
+      await page.getByRole('option', { name: label, exact: true }).click()
+    }
+    await page.getByRole('button', { name: '一键美化' }).click()
+    await expect(edgeSelect).toContainText(label)
+    await expect(page.locator(`.graph-canvas .lf-edge:has(${shape})`)).toHaveCount(19)
+  }
   for (const id of ruleIds.slice(0, -1)) {
     await node(`RULE:${id}`).getByRole('button', { name: '收起节点' }).click()
     await expect(page.locator('.edge-path')).toHaveCount(19)

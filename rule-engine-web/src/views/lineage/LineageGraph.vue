@@ -110,7 +110,7 @@
           @search="searchGraphElements"
           @locate="locateGraphNavigationItem"
         />
-        <el-select v-model="globalEdgeLineType" class="toolbar-edge-select" size="small" aria-label="连线类型" @change="onGlobalEdgeLineTypeChange">
+        <el-select v-model="globalEdgeLineType" class="toolbar-edge-select" size="small" aria-label="连线类型" @change="renderLineageGraph">
           <el-option label="折线" value="polyline" />
           <el-option label="直线" value="line" />
           <el-option label="弧线" value="bezier" />
@@ -280,7 +280,6 @@ export default {
       selectedNodeId: null,
       miniMapVisible: false,
       globalEdgeLineType: 'line',
-      explicitEdgeType: false,
       minZoom: MIN_SCALE,
       zoomInput: '100%',
       zoomPresets: [50, 75, 100, 125, 150, 200],
@@ -780,10 +779,6 @@ export default {
       this.blurToolbarFocus()
       this.$nextTick(() => this.fitGraph())
     },
-    onGlobalEdgeLineTypeChange() {
-      this.explicitEdgeType = true
-      this.renderLineageGraph()
-    },
     onCanvasSettingsChange(patch) {
       Object.assign(this, patch || {})
       if (patch?.backgroundEnabled && !this.backgroundColor) {
@@ -1021,7 +1016,6 @@ export default {
       this.graphRequestId++
       this.loading = false
       this.graphError = ''
-      if (!this.explicitEdgeType) this.globalEdgeLineType = 'line'
       this.canvasError = ''
       this.startNode = null
       this.upstreamRoots = []
@@ -1073,9 +1067,6 @@ export default {
       this.positionOverrides = {}
       this.positionOffset = { left: 0, top: 0 }
       this.preservedCurrentPosition = null
-      if (!this.explicitEdgeType && Object.values(this.mindMapLayout.routes).some(route => route.length)) {
-        this.globalEdgeLineType = 'polyline'
-      }
       this.lf?.resetZoom()
       this.blurToolbarFocus()
       this.$nextTick(() => {
