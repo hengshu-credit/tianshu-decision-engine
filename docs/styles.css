@@ -761,32 +761,94 @@ body.dark .back-to-top:hover { box-shadow: 0 16px 34px rgba(0, 0, 0, .48); }
   .back-to-top-icon { width: 20px; height: 20px; }
 }
 
-/* Keep the deployment and integration destinations visible immediately below the hero. */
-.home-entry-strip {
-  margin: 0 0 86px;
-  padding: 25px;
-  border: 1px solid var(--line);
-  border-radius: 18px;
-  background: linear-gradient(135deg, rgba(255, 255, 255, .92), rgba(241, 244, 255, .78));
-  box-shadow: var(--shadow);
+/* Homepage shortcuts, example note and documentation directories. */
+.home-page .hero::before { content: none; }
+.home-page .hero-actions .button {
+  justify-content: center;
+  min-height: 44px;
+  padding: 8px 14px;
+  border-radius: 0;
+  font-size: 14px;
+  line-height: 1.4;
+}
+.home-page .hero-actions .button-primary {
+  border-color: var(--brand-deep);
+  color: var(--surface);
+  background: var(--brand-deep);
+}
+.home-page .hero-actions .button-primary:hover { background: var(--ink); }
+.home-page :is(.hero-actions a, a.home-entry-card):focus-visible {
+  outline: 3px solid var(--brand);
+  outline-offset: 3px;
 }
 
-.home-entry-heading { display: flex; align-items: end; justify-content: space-between; gap: 24px; margin-bottom: 18px; }
-.home-entry-heading h2 { margin: 7px 0 0; font-size: clamp(22px, 3vw, 32px); letter-spacing: -.045em; line-height: 1.2; }
-.home-entry-heading p { max-width: 330px; margin: 0 0 2px; color: var(--ink-muted); font-size: 12px; }
-.home-entry-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
-.home-entry-card { display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 12px; min-height: 94px; padding: 15px 16px; border: 1px solid var(--line); border-radius: 13px; color: var(--ink); background: var(--surface); transition: .2s ease; }
-.home-entry-card:hover { border-color: #bdc7ff; box-shadow: var(--shadow); transform: translateY(-2px); }
-.home-entry-card strong { display: block; font-size: 14px; }
-.home-entry-card p { margin: 4px 0 0; color: var(--ink-muted); font-size: 11px; line-height: 1.45; }
-.home-entry-card > b { color: var(--brand); font-size: 18px; }
-.home-entry-index { display: grid; place-items: center; width: 30px; height: 30px; border-radius: 9px; color: #fff; background: linear-gradient(135deg, var(--brand), var(--violet)); font: 800 10px/1 ui-monospace, monospace; }
-body.dark .home-entry-strip { background: linear-gradient(135deg, rgba(23, 28, 52, .96), rgba(28, 35, 64, .88)); }
+.home-example-note {
+  align-items: baseline;
+  margin: 8px 0 24px;
+  padding: 10px 14px;
+  border: 0;
+  border-inline-start: 3px solid var(--brand);
+  border-radius: 0;
+  background: var(--surface-soft);
+}
+.home-example-note .notice-icon {
+  align-self: flex-start;
+  width: 18px;
+  height: 18px;
+  margin-top: 2px;
+  border: 1px solid currentColor;
+  border-radius: 0;
+  color: var(--brand-deep);
+}
+.home-example-note p, .home-entry-description, .home-entry-card p {
+  color: var(--ink-muted);
+  font-size: 14px;
+  line-height: 1.6;
+}
+
+.home-entry-strip {
+  margin: 0 0 24px;
+  padding: clamp(16px, 2vw, 28px);
+  scroll-margin-top: calc(var(--site-header-height) + 16px);
+  border: 1px solid var(--line);
+  border-radius: 0;
+  background: var(--surface);
+}
+.home-entry-strip h2 { margin: 0; color: var(--ink); font-size: clamp(21px, 2vw, 26px); line-height: 1.35; }
+.home-entry-description { margin: 5px 0 0; }
+.home-entry-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+  margin-top: 16px;
+}
+.home-entry-card {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-content: start;
+  align-items: baseline;
+  gap: 5px 10px;
+  padding: 16px;
+  border: 1px solid var(--line);
+  border-radius: 0;
+  color: var(--ink);
+  background: var(--paper);
+}
+.home-entry-card strong { font-size: 16px; line-height: 1.5; }
+.home-entry-card p { grid-column: 1 / -1; margin: 0; overflow-wrap: anywhere; }
+.home-entry-arrow { color: var(--brand-deep); line-height: 1; }
+a.home-entry-card:hover { border-color: var(--brand); background: var(--surface-soft); }
+a.home-entry-card:hover strong { color: var(--brand-deep); }
+.home-entry-strip + .manual-section { margin-top: 24px; }
 
 @media (max-width: 820px) {
-  .home-entry-heading { display: block; }
-  .home-entry-heading p { margin-top: 10px; }
-  .home-entry-grid { grid-template-columns: 1fr; }
+  .home-entry-grid { grid-template-columns: minmax(0, 1fr); gap: 8px; }
+  .home-entry-card { padding: 12px 14px; }
+}
+
+@media (max-width: 540px) {
+  .home-page .hero-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+  .home-entry-strip { margin-bottom: 16px; }
 }
 
 /* Compact the homepage hero while keeping the title, copy and actions evenly grouped. */
