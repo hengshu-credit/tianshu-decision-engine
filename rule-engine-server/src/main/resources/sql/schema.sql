@@ -691,6 +691,7 @@ CREATE TABLE IF NOT EXISTS `rule_revision` (
   `open_api_config_json`     LONGTEXT      DEFAULT NULL COMMENT '规则开放接口契约快照，JSON 格式',
   `input_schema_json`        LONGTEXT      DEFAULT NULL COMMENT '精确输入字段结构及类型约束，JSON 格式',
   `output_schema_json`       LONGTEXT      DEFAULT NULL COMMENT '精确输出字段结构及类型约束，JSON 格式',
+  `import_field_labels_json` LONGTEXT DEFAULT NULL COMMENT '从制品导入并绑定到目标字段的入出参显示名称，用于重新校验本修订时保留原标签',
   `content_digest`           CHAR(64)      DEFAULT NULL COMMENT '内容规范快照的 SHA-256 摘要',
   `validation_report_digest` CHAR(64)      DEFAULT NULL COMMENT '发布前校验报告的 SHA-256 摘要',
   `artifact_id`              BIGINT        DEFAULT NULL COMMENT '决策制品标识，关联 decision_artifact.id',
@@ -2340,6 +2341,47 @@ CREATE TABLE IF NOT EXISTS `console_operation_log` (
   KEY `idx_console_operation_user_time` (`username`, `create_time`),
   KEY `idx_console_operation_module_time` (`module`, `create_time`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='控制台账户操作记录';
+
+CREATE TABLE IF NOT EXISTS `offline_import_plan` (
+  `id` BIGINT NOT NULL AUTO_INCREMENT COMMENT '迁移审批方案稳定标识',
+  `submission_key` CHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL COMMENT '同一操作者提交请求的幂等摘要',
+  `actor_user_id` BIGINT NOT NULL COMMENT '提交迁移方案的控制台账户标识',
+  `approval_request_id` BIGINT DEFAULT NULL COMMENT '关联的统一审批申请标识',
+  `package_digest` CHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL COMMENT '本次上传制品原始字节的校验摘要',
+  `review_digest` CHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL COMMENT '预检所得目标状态和逐项选择的确认摘要',
+  `package_size` BIGINT NOT NULL COMMENT '上传制品文件的字节数',
+  `plan_json` LONGTEXT NOT NULL COMMENT '服务端核对后的项目去向、资源选择、版本绑定和交付动作',
+  `status` VARCHAR(24) NOT NULL COMMENT '迁移方案的待审批、待执行、成功、失败或终止状态',
+  `result_json` LONGTEXT COMMENT '审批后实际迁移的资源绑定、步骤和逐项失败反馈',
+  `create_time` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) COMMENT '迁移方案提交时间',
+  `update_time` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3) COMMENT '迁移方案最后一次状态变化时间',
+  PRIMARY KEY (`id`), UNIQUE KEY `uk_import_submission` (`submission_key`),
+  UNIQUE KEY `uk_import_approval` (`approval_request_id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='离线导入的待审方案及审批后执行回执';
+
+CREATE TABLE IF NOT EXISTS `offline_import_plan_progress` (
+  `plan_id` BIGINT NOT NULL COMMENT '本条执行进度所属的迁移审批方案标识',
+  `percent` INT NOT NULL DEFAULT 0 COMMENT '服务端执行的实际阶段进度百分比',
+  `message` VARCHAR(512) NOT NULL COMMENT '最近一次真实执行的资源或步骤说明',
+  `update_time` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3) COMMENT '最近一次执行进度上报时间',
+  PRIMARY KEY (`plan_id`),
+  CONSTRAINT `fk_offline_import_plan_progress` FOREIGN KEY (`plan_id`) REFERENCES `offline_import_plan` (`id`) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='供审批详情跨节点读取的导入执行进度';
+
+CREATE TABLE IF NOT EXISTS `offline_import_plan_scope` (
+  `plan_id` BIGINT NOT NULL COMMENT '需要核对访问范围的迁移方案标识',
+  `target_project_id` BIGINT NOT NULL COMMENT '目标项目标识，零表示全局，负一表示计划新建项目',
+  PRIMARY KEY (`plan_id`,`target_project_id`),
+  CONSTRAINT `fk_offline_import_plan_scope` FOREIGN KEY (`plan_id`) REFERENCES `offline_import_plan` (`id`) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='迁移方案包含的全部目标范围，用于审批访问控制';
+
+CREATE TABLE IF NOT EXISTS `offline_import_plan_part` (
+  `plan_id` BIGINT NOT NULL COMMENT '本分块所属的迁移审批方案标识',
+  `part_index` INT NOT NULL COMMENT '制品文件的分块顺序，从零开始连续编号',
+  `content` MEDIUMBLOB NOT NULL COMMENT '供审批后复核与执行的原始制品字节分块',
+  PRIMARY KEY (`plan_id`,`part_index`),
+  CONSTRAINT `fk_offline_import_plan_part` FOREIGN KEY (`plan_id`) REFERENCES `offline_import_plan` (`id`) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='离线迁移审批方案的持久化制品分块';
 
 CREATE TABLE IF NOT EXISTS `offline_transfer_task` (
   `task_id` CHAR(36) CHARACTER SET ascii COLLATE ascii_bin NOT NULL COMMENT '后台迁移任务或临时上传文件的唯一标识',

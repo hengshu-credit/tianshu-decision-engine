@@ -147,6 +147,7 @@ public class RuleRevisionFieldViewService {
     protected RuleRevision loadRevision(Long id) { return revisionMapper.selectById(id); }
     protected DecisionArtifact loadArtifact(Long id) { return artifactMapper.selectById(id); }
     protected RuleFieldAnalyzer.ResolvedFields analyzeDraft(RuleDefinition definition, RuleRevision revision) {
-        return fieldAnalyzer.resolveFields(definition.getId(), revision.getModelJson(), definition.getModelType(), definition.getProjectId());
+        return com.hengshucredit.rule.server.service.ImportedRuleFieldLabels.apply(revision.getImportFieldLabelsJson(),
+                fieldAnalyzer.resolveFields(definition.getId(),revision.getModelJson(),definition.getModelType(),definition.getProjectId()));
     }
 }

@@ -50,7 +50,8 @@ public class OperationLogMetadataResolver {
                 log.setAction(switch (task.operation()) {
                     case EXPORT -> "EXPORT";
                     case IMPORT, IMPORT_AND_VERIFY, SET_IMPORT -> "IMPORT";
-                    case PREVIEW, SET_PREVIEW -> "READ";
+                    case PREVIEW, SET_PREVIEW, INSPECT, SET_INSPECT -> "READ";
+                    case PLAN_SUBMIT, SET_PLAN_SUBMIT -> "SUBMIT";
                 });
                 roots = task.selection() == null ? null : task.selection().roots();
             }

@@ -508,12 +508,14 @@ public class RuleDefinitionController {
         return ApiResponse.ok(definitionService.listVersions(definitionId));
     }
 
+    @jakarta.annotation.Resource private com.hengshucredit.rule.server.service.RuleVersionBindingService publishedBindings;
+
     @GetMapping("/{definitionId}/versions/{versionId}")
     public ApiResponse<RuleDefinitionVersion> getVersionById(
             @PathVariable Long definitionId,
-            @PathVariable Long versionId) {
-        RuleDefinitionVersion snapshot = definitionService
-                .getVersionById(definitionId, versionId);
+            @PathVariable Long versionId, @RequestParam(defaultValue="false") boolean design) {
+        RuleDefinitionVersion snapshot=design ? publishedBindings.designSnapshot(definitionId,versionId) : null;
+        if(snapshot==null) snapshot=definitionService.getVersionById(definitionId,versionId);
         return snapshot == null
                 ? ApiResponse.fail(com.hengshucredit.rule.model.PlatformCode.PARAMETER_INVALID, "版本快照不存在或不属于当前规则")
                 : ApiResponse.ok(snapshot);

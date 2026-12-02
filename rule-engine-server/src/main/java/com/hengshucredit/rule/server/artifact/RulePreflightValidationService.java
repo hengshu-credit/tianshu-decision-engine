@@ -391,8 +391,8 @@ public class RulePreflightValidationService {
 
     protected RuleFieldAnalyzer.ResolvedFields resolveFields(
             RuleDefinition definition, RuleRevision revision) {
-        return ruleFieldAnalyzer.resolveFields(definition.getId(), revision.getModelJson(),
-                definition.getModelType(), definition.getProjectId());
+        return com.hengshucredit.rule.server.service.ImportedRuleFieldLabels.apply(revision.getImportFieldLabelsJson(),
+                ruleFieldAnalyzer.resolveFields(definition.getId(),revision.getModelJson(),definition.getModelType(),definition.getProjectId()));
     }
 
     protected RuleDependencyClosureService.DependencyClosure resolveDependencies(

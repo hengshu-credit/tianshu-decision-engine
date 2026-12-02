@@ -1,4 +1,4 @@
-import { fieldViews, moduleViews } from '@/security/builtinPermissions'
+import { fieldViews, moduleViews } from '../security/builtinPermissions'
 export const SIDEBAR_MIN_WIDTH = 64
 export const SIDEBAR_MAX_WIDTH = 320
 export const SIDEBAR_DEFAULT_WIDTH = 220

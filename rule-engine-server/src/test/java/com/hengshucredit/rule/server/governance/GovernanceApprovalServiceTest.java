@@ -159,6 +159,22 @@ public class GovernanceApprovalServiceTest {
     }
 
     @Test
+    public void independentFixedVersionKeepsProductionAndNeedsNoOverwriteAnchor() {
+        TestService service = new TestService();
+        service.resource.setId(5L); service.resource.setResourceType("VARIABLE"); service.resource.setResourceId(7L);
+        service.resource.setEffectiveVersionId(4L); service.resource.setEffectiveVersionNo(4);
+        service.request.setId(12L); service.request.setResourceType("VARIABLE"); service.request.setResourceId(7L);
+        service.request.setAction("UPDATE"); service.request.setStatus("PENDING"); service.request.setPublishMode("NEW_FIXED");
+        service.request.setBaseVersionId(3L); service.request.setSubmittedSnapshotJson("{\"id\":7}");
+        service.request.setDependencyDigest("dep-digest");
+        service.approve(12L, new GovernanceReviewRequest(), "reviewer");
+        Assert.assertEquals("APPROVED", service.request.getStatus());
+        Assert.assertEquals(Integer.valueOf(5), service.versions.get(0).getDisplayVersion());
+        Assert.assertEquals(Long.valueOf(4L),service.resource.getEffectiveVersionId());
+        Assert.assertEquals(Integer.valueOf(4),service.resource.getEffectiveVersionNo());
+    }
+
+    @Test
     public void staleDraftSaveCannotOverwriteAnotherEdit() {
         TestService service = new TestService();
         service.request.setId(12L); service.request.setResourceType("VARIABLE"); service.request.setStatus("EDITING");

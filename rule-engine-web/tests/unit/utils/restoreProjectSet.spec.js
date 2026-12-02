@@ -51,6 +51,20 @@ describe('项目合集恢复源发布状态', () => {
     expect(submitRuleRevision).not.toHaveBeenCalled()
     expect(approveGovernanceRequest).not.toHaveBeenCalled()
   })
+  it('未启用用例时可以直接送审，已启用用例失败时显示实际执行原因', async () => {
+    getRuleRevision.mockResolvedValue({ data: draft })
+    listApiScenarios.mockResolvedValueOnce({ data: [] })
+    checkRuleRegressionReports.mockResolvedValue({ data: { allowed: true, requiredCount: 0 } })
+    submitRuleRevision.mockRejectedValueOnce(new Error('测试提交边界'))
+    await expect(restorePublishedStep(step, vi.fn())).rejects.toThrow('测试提交边界')
+    expect(executeApiScenarioValidated).not.toHaveBeenCalled()
+    expect(submitRuleRevision).toHaveBeenCalledTimes(1)
+    listApiScenarios.mockResolvedValueOnce({ data: [{ id: 8, status: 1, scenarioName: '查询' }] })
+    executeApiScenarioValidated.mockResolvedValueOnce({ data: { execution: { success: false, errorMessage: '数据库连接失败' },
+      validation: { status: 'FAILED', message: '与JSON预期快照不同' } } })
+    await expect(restorePublishedStep(step, vi.fn())).rejects.toThrow('规则 12 的固定用例「查询」未通过：数据库连接失败')
+    expect(submitRuleRevision).toHaveBeenCalledTimes(1)
+  })
   it.each([review, approved])('提交或审批中断后续跑 $state，核对冻结摘要并完成发布', async revision => {
     getRuleRevision.mockResolvedValueOnce({ data: revision })
     if (revision.state === 'REVIEW') getRuleRevision.mockResolvedValueOnce({ data: approved })

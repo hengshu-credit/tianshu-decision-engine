@@ -4,8 +4,8 @@ const { createDesignerApiData } = require('./support/designerFixtures.cjs')
 const { withTestExecutionIdentity } = require('./support/testExecutionFixtures.cjs')
 
 const designers = [
-  ['table', 101, 'TABLE', '添加行'], ['tree', 102, 'TREE', '执行动作'],
-  ['flow', 103, 'FLOW', '执行动作'], ['ruleset', 104, 'RULE_SET', '添加规则'],
+  ['table', 101, 'TABLE', '添加行'], ['tree', 102, 'TREE', '结束'],
+  ['flow', 103, 'FLOW', '结束'], ['ruleset', 104, 'RULE_SET', '添加规则'],
   ['cross', 105, 'CROSS', '添加行'], ['score', 106, 'SCORE', '添加评分项'],
   ['cross-adv', 107, 'CROSS_ADV', '添加行维度'], ['score-adv', 108, 'SCORE_ADV', '添加维度组'],
   ['script', 109, 'SCRIPT', null],
@@ -124,7 +124,12 @@ for (const [route, id, modelType, add] of designers) {
     expect(data.saved).toHaveLength(0)
     expect(data.published).toHaveLength(0)
     await checkReport.getByRole('button', { name: '关闭', exact: true }).click()
-    if (add) await page.getByRole('button', { name: add, exact: true }).first().click()
+    if (modelType === 'TREE' || modelType === 'FLOW') {
+      await page.locator('.tree-canvas .lf-node, .flow-canvas .lf-node').first().click()
+      const name=page.getByPlaceholder('节点名称', {exact:true})
+      await name.fill('已调整的节点名称')
+      await name.press('Tab')
+    } else if (add) await page.getByRole('button', { name: add, exact: true }).first().click()
     else await editScript(page, 'result = age;')
     await expect(page.getByTestId('designer-info')).toContainText('有未保存修改')
     await bar.locator('[data-action="test"]').click()

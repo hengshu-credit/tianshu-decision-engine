@@ -48,6 +48,7 @@ public class JacksonConfig {
                 }
             }
         }).serializerByType(RuleTestSchema.class, new TestSchemaSerializer())
+                .mixIn(com.hengshucredit.rule.model.entity.RuleRevision.class, ImportedRevisionMixin.class)
                 .mixIn(com.hengshucredit.rule.model.entity.AccountOwnedRecord.class, AccountOwnershipMixin.class)
                 .mixIn(com.hengshucredit.rule.model.entity.RuleFunction.class, BuiltinOriginMixin.class)
                 .mixIn(com.hengshucredit.rule.model.entity.RuleDataObject.class, BuiltinOriginMixin.class)
@@ -57,6 +58,10 @@ public class JacksonConfig {
 
     @com.fasterxml.jackson.annotation.JsonIgnoreProperties({"ruleSetStatsJson", "ruleSetStatsStatus", "ruleSetStatsVersion"})
     private abstract static class StatisticsInternalMixin { }
+
+    private abstract static class ImportedRevisionMixin {
+        @com.fasterxml.jackson.annotation.JsonIgnore abstract String getImportFieldLabelsJson();
+    }
 
     private abstract static class AccountOwnershipMixin {
         @com.fasterxml.jackson.annotation.JsonProperty(access = com.fasterxml.jackson.annotation.JsonProperty.Access.READ_ONLY)

@@ -27,6 +27,7 @@ public class RuleRevision implements AccountOwnedRecord {
     private String openApiConfigJson;
     private String inputSchemaJson;
     private String outputSchemaJson;
+    private String importFieldLabelsJson;
     private String contentDigest;
     private String validationReportDigest;
     private Long artifactId;

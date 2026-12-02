@@ -69,6 +69,11 @@ public class ConsoleResourceAccess {
     }
 
     public void checkModules(String type, Long id, JSONObject snapshot, String action, Long projectId) {
+        if ("TRANSFER_PLAN".equals(type)) {
+            if (access.current()!=null && !access.current().can("view".equals(action) ? "transfer:view" : "transfer:import"))
+                throw new ConsoleAccessDeniedException("迁移审批需要离线迁移权限");
+            return;
+        }
         if (access.current() == null) return;
         for (String module : BuiltinPermissionCatalog.rowModules(jdbc, type, id, snapshot)) {
             access.requirePermission(module + ":view", projectId);
@@ -109,6 +114,7 @@ public class ConsoleResourceAccess {
     public Long draftProject(String type, Long resourceId, String json, String action) {
         JSONObject snapshot = JSON.parseObject(json);
         if (snapshot == null) throw new IllegalArgumentException("资源配置不能为空");
+        if ("TRANSFER_PLAN".equals(type)) return snapshot.getLong("projectId");
         Long projectId;
         if ("PROJECT".equals(type)) projectId = resourceId != null && resourceId > 0 ? resourceId : null;
         else if ("EXTERNAL_API".equals(type)) projectId = projectForResource("EXTERNAL_DATASOURCE", snapshot.getLong("datasourceId"));

@@ -20,6 +20,7 @@ const resourceFields = {
   LIST_RECORD_BATCH: ['listCode', 'listName'],
   BILLING_CONFIG: ['billingCode', 'billingName'],
   EXPERIMENT: ['experimentCode', 'experimentName'],
+  TRANSFER_PLAN: ['planCode', 'planName'],
   SYSTEM_SETTING: ['group', 'settingName'],
 }
 

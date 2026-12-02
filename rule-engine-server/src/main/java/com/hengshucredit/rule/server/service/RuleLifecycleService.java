@@ -751,6 +751,7 @@ public class RuleLifecycleService {
                 ? source.getBaseRevisionId() : source.getId());
         draft.setBaseArtifactId(rejected || draftSource
                 ? source.getBaseArtifactId() : source.getArtifactId());
+        draft.setImportFieldLabelsJson(source.getImportFieldLabelsJson());
         draft.setModelJson(source.getModelJson());
         draft.setCompiledScript(source.getCompiledScript());
         draft.setCompiledType(source.getCompiledType());
@@ -852,13 +853,21 @@ public class RuleLifecycleService {
 
     protected RuleDefinitionVersion loadVersion(
             Long definitionId, Long versionId) {
-        return definitionService.getVersionById(definitionId, versionId);
+        var version=definitionService.getVersionById(definitionId,versionId);
+        return version==null && versionBindingService!=null ? versionBindingService.designSnapshot(definitionId,versionId) : version;
     }
 
     public void configureRestoreVersion(RuleRevision draft, Long sourceVersionId) {
         RuleDefinitionVersion source = loadVersion(draft.getDefinitionId(), sourceVersionId);
         if (source == null) throw new IllegalArgumentException("恢复来源版本不属于当前规则");
         configureRestoreBusinessVersion(draft, RuleVersionBindingService.businessVersion(source));
+    }
+
+    public void preserveImportedFieldLabels(RuleRevision revision, Map<String,Object> configuration) {
+        String labels=ImportedRuleFieldLabels.capture(configuration);
+        if(labels==null) return;
+        revision.setImportFieldLabelsJson(labels);
+        persistRevisionSnapshot(revision);
     }
 
     public Long reserveImportedVersion(RuleRevision draft) {

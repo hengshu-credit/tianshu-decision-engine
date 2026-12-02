@@ -247,6 +247,13 @@ public class RuleDefinitionService extends ServiceImpl<RuleDefinitionMapper, Rul
                 .orderByDesc(RuleDefinitionVersion::getVersion));
     }
 
+    @Resource @org.springframework.context.annotation.Lazy private RuleVersionBindingService publishedDesigns;
+
+    public RuleDefinitionVersion getDesignerVersion(Long definitionId,Long versionId) {
+        var version=getVersionById(definitionId,versionId);
+        return version!=null || publishedDesigns==null ? version : publishedDesigns.designSnapshot(definitionId,versionId);
+    }
+
     public RuleDefinitionVersion getVersionById(
             Long definitionId, Long versionId) {
         if (definitionId == null || versionId == null) {

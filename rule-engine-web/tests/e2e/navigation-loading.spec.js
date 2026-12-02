@@ -63,7 +63,7 @@ for (const navigationLayout of ['LEFT', 'TOP']) {
     apiData.set('/api/auth/console/config', { loginEnabled: true })
     apiData.set('/api/auth/console/me', async () => {
       if (holdAuth) await auth.promise
-      return { username: 'admin', permissions: ['project:view', 'experiment:view', 'experiment:edit'] }
+      return { username: 'admin', permissions: ['project:view', 'experiment:view', 'experiment:create', 'experiment:edit'] }
     })
     apiData.set('/api/auth/console/preferences/theme', { ...DEFAULT_THEME_CONFIG, navigationLayout, colorScheme: navigationLayout === 'TOP' ? 'DARK' : 'LIGHT' })
     apiData.set('POST /api/rule/console/activity', true)

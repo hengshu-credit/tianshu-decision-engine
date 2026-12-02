@@ -53,9 +53,9 @@ public class TransferProjectSetTest {
         var bundle = codec.decodeDeferred(codec.encode(new TransferBundle(List.of(model.key()), List.of(model), List.of()))).bundle();
         assertEquals("CHECK", bundle.resources().get(0).pageSettings().get(0).get("code"));
         var selected = TransferSelection.index(bundle.resources());
-        assertEquals(model.key(), TransferVersionService.includedModel(
+        assertEquals(model.key(), TransferVersionService.includedVersion(
                 Map.of("refType","MODEL_OUTPUT","ownerId",81,"versionId",42,"versionSource","SNAPSHOT","refId",7), selected));
-        assertNull(TransferVersionService.includedModel(
+        assertNull(TransferVersionService.includedVersion(
                 Map.of("refType","MODEL_OUTPUT","ownerId",81,"versionId",41,"versionSource","SNAPSHOT","refId",7), selected));
     }
 
@@ -100,7 +100,7 @@ public class TransferProjectSetTest {
         assertFalse(original.ready());
         assertEquals(Sha256Digests.bytes(CanonicalJson.writeBytes(Map.of("format", "TIANSHU_PROJECT_SET_V1",
                 "projects", List.of(Map.of("code", "UNIT_PROJECT", "sha256", memberDigest))))), original.digest());
-        assertEquals(List.of("需勾选更新"), original.projects().get(0).issues());
+        assertEquals(List.of("FUNCTION · calc（FUNCTION:2）：需勾选更新"), original.projects().get(0).issues());
         var enabled = service.preview(file, true);
         assertTrue(enabled.ready());
         assertEquals(List.of("calc"), enabled.projects().get(0).functionUpdates());
@@ -119,7 +119,7 @@ public class TransferProjectSetTest {
                 "FUNCTION_INCOMPATIBLE", null, "BLOCK", "方法不兼容"));
         var blocked = service.preview(file, true);
         assertFalse(blocked.ready());
-        assertEquals(List.of("方法不兼容"), blocked.projects().get(0).issues());
+        assertEquals(List.of("FUNCTION · other（FUNCTION:3）：方法不兼容"), blocked.projects().get(0).issues());
     }
 
     @Test public void exposesMemberLineageWithOnlyPackagedDependenciesAndExactSourceIds() {

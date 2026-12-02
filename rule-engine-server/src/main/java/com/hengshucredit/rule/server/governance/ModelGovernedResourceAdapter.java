@@ -51,11 +51,11 @@ public class ModelGovernedResourceAdapter
         RuleModel model = modelMapper.selectOne(new LambdaQueryWrapper<RuleModel>()
                 .select(RuleModel.class, field -> !"modelContent".equals(field.getProperty())).eq(RuleModel::getId, resourceId));
         if (model == null) throw new IllegalArgumentException("模型不存在");
-        var version = modelVersions.selectOne(new LambdaQueryWrapper<com.hengshucredit.rule.model.entity.RuleModelVersion>()
+        var version = com.hengshucredit.rule.server.security.PublishedDependencyRead.readPublished(() -> modelVersions.selectOne(new LambdaQueryWrapper<com.hengshucredit.rule.model.entity.RuleModelVersion>()
                 .select(com.hengshucredit.rule.model.entity.RuleModelVersion.class,
                         field -> !Set.of("modelContent", "executionSnapshotJson").contains(field.getProperty()))
                 .eq(com.hengshucredit.rule.model.entity.RuleModelVersion::getModelId, resourceId)
-                .eq(com.hengshucredit.rule.model.entity.RuleModelVersion::getVersion, model.getCurrentVersion()));
+                .eq(com.hengshucredit.rule.model.entity.RuleModelVersion::getVersion, model.getCurrentVersion())));
         if (version == null && Integer.valueOf(1).equals(model.getStatus())) throw new IllegalArgumentException("模型缺少不可变文件版本，请先保存模型文件");
         Map<String, Object> snapshot = com.hengshucredit.rule.server.artifact.CanonicalJson.readMap(JSON.toJSONString(model));
         if (version != null) snapshot.put("_modelContentVersionId", version.getId());

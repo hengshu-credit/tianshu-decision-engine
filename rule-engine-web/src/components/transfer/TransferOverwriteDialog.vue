@@ -1,7 +1,7 @@
 <template>
   <el-dialog v-model="visible" :title="title" width="920px" @close="$emit('cancel')">
     <p class="confirmation-hint">{{ message }}</p>
-    <p class="selection-hint">勾选允许覆盖的资源。未勾选的资源保留目标配置，依赖这些变更的内容也会跳过。取消全部勾选后，仍可导入独立的新增内容。</p>
+    <p class="selection-hint"><template v-if="projectSet">默认保留现网配置。勾选后，该项按包内配置更新。</template><template v-else>勾选允许覆盖的资源。</template>普通配置取消勾选后保留现场内容，同时跳过依赖这项变更的内容。固定版本取消勾选后使用独立版本，包内固定引用绑定到该版本。</p>
     <div class="selection-bar">
       <label>
         <input type="checkbox" :checked="selected.size === rows.length" :indeterminate="selected.size > 0 && selected.size < rows.length"
@@ -49,17 +49,18 @@ export default {
     projectSet: Boolean,
   },
   emits: ['cancel', 'confirm'],
-  data() { return { visible: true, selected: new Set(this.rows.keys()) } },
+  data() { return { visible: true, selected: new Set(this.projectSet ? [] : this.rows.keys()) } },
   computed: {
     dependencyGraphs() {
       return this.projects.map(project => {
         const resources = project.lineage?.resources || project.resources || []
         const consumers = new Map()
         for (const resource of Array.isArray(resources) ? resources : []) {
-          for (const ref of resource.references || []) {
-            if (ref.external || !ref.targetKey || ref.targetKey.startsWith('PROJECT:')) continue
-            if (!consumers.has(ref.targetKey)) consumers.set(ref.targetKey, [])
-            consumers.get(ref.targetKey).push(resource)
+          const dependencies = resource.dependencyKeys || (resource.references || [])
+            .filter(ref => !ref.external && ref.targetKey && !ref.targetKey.startsWith('PROJECT:')).map(ref => ref.targetKey)
+          for (const key of new Set(dependencies)) {
+            if (!consumers.has(key)) consumers.set(key, [])
+            consumers.get(key).push(resource)
           }
         }
         return { member: project.code, consumers }

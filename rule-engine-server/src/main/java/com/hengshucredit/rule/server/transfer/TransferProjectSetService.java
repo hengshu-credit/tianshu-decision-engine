@@ -60,6 +60,15 @@ public class TransferProjectSetService {
     @Resource private ConsoleProjectAccess projectAccess;
     @Resource private RuleProjectMapper projectMapper;
 
+    Map<String,Object> inventory(java.nio.file.Path file) {
+        try(var zip=new ZipInputStream(new java.io.BufferedInputStream(Files.newInputStream(file)))) {
+            var manifest=JSON.readValue(read(zip,"project-set.json",64*1024),Manifest.class);
+            if (!"TIANSHU_PROJECT_SET_V1".equals(manifest.format()) || manifest.projects()==null || manifest.projects().isEmpty())
+                throw new IllegalArgumentException("项目合集清单无效");
+            return Map.of("members",manifest.projects().stream().map(member->Map.of("code",member.code())).toList());
+        } catch(IOException e) { throw new IllegalArgumentException("读取项目合集清单失败",e); }
+    }
+
     public record Member(String code, String sha256, List<ExampleRecord> records, boolean restorePublished) {
         public Member { records = records == null ? List.of() : List.copyOf(records); }
     }
@@ -77,8 +86,12 @@ public class TransferProjectSetService {
                     if (!ref.external()) references.add(new LineageReference(ref.targetKey(), ref.path()));
                 }
                 for (var version : resource.versionReferences()) {
-                    String model = TransferVersionService.includedModel(version, index);
-                    if (model != null) references.add(new LineageReference(model, Objects.toString(version.get("path"), "")));
+                    String model = TransferVersionService.ownerKey(version);
+                    if (index.containsKey(model)) references.add(new LineageReference(model, Objects.toString(version.get("path"), "")));
+                }
+                for (var setting : resource.pageSettings()) {
+                    if (setting.get("contextDefinitionId") != null)
+                        references.add(new LineageReference("RULE:" + setting.get("contextDefinitionId"), "测试用例上下文"));
                 }
                 return new LineageResource(resource.key(), Objects.toString(resource.configuration().get(key.type().codeField), ""),
                         key.type().name(), Long.toString(key.id()), List.copyOf(references));
@@ -88,15 +101,21 @@ public class TransferProjectSetService {
     public record SkippedResource(String sourceKey, String resourceCode, String reason, boolean selected) { }
     public record Project(String code, int resources, int settings, int exampleRecords, boolean installationBound,
                           List<String> issues, Lineage lineage, List<String> functionUpdates, List<String> resourceUpdates,
-                          List<TransferOverwriteCandidate> overwriteCandidates, List<SkippedResource> skippedResources, List<String> overwriteWarnings) {
+                          List<TransferOverwriteCandidate> overwriteCandidates, List<SkippedResource> skippedResources, List<String> overwriteWarnings,
+                          List<Map<String,Object>> reviewRows) {
         Project withOutcome(List<String> issues, List<String> functionUpdates, List<String> resourceUpdates,
                             List<TransferOverwriteCandidate> candidates, List<SkippedResource> skipped, List<String> warnings) {
             return new Project(code, resources, settings, exampleRecords, installationBound, issues, lineage,
-                    functionUpdates, resourceUpdates, candidates, skipped, warnings);
+                    functionUpdates, resourceUpdates, candidates, skipped, warnings, reviewRows);
         }
     }
     public record Step(String type, String code, String targetId, String actionId, String digest, Integer lockVersion) { }
-    public record Result(String digest, List<Project> projects, boolean ready, boolean applied, int publicationCount, List<Step> steps) { }
+    public record Result(String digest, List<Project> projects, boolean ready, boolean applied, int publicationCount, List<Step> steps,
+                         List<Map<String,Object>> deliveries, List<Map<String,Object>> resources) {
+        public Result(String digest,List<Project> projects,boolean ready,boolean applied,int publicationCount,List<Step> steps) {
+            this(digest,projects,ready,applied,publicationCount,steps,List.of(),List.of());
+        }
+    }
     record Prior(String confirmation, String selectionDigest, List<Step> steps, List<String> functionUpdates, List<String> resourceUpdates,
                  List<SkippedResource> skippedResources) { }
     private record Pending(Member member, java.nio.file.Path archive, TransferImportOptions options,
@@ -118,7 +137,13 @@ public class TransferProjectSetService {
     @Transactional(readOnly = true)
     public Result preview(MultipartFile file, boolean updateFunctions, Map<String,Long> setTargets,
                           Map<String,Map<String,String>> selections) {
-        return process(file, null, null, updateFunctions, setTargets, selections);
+        return preview(file, updateFunctions, setTargets, selections, false);
+    }
+
+    @Transactional(readOnly = true)
+    public Result preview(MultipartFile file, boolean updateFunctions, Map<String,Long> setTargets,
+                          Map<String,Map<String,String>> selections, boolean skipTestCases) {
+        return process(file, null, null, updateFunctions, setTargets, selections, skipTestCases);
     }
 
     @Transactional
@@ -139,21 +164,32 @@ public class TransferProjectSetService {
     @Transactional
     public Result apply(MultipartFile file, String digest, String actor, boolean updateFunctions, Map<String,Long> setTargets,
                         Map<String,Map<String,String>> selections) {
+        return apply(file, digest, actor, updateFunctions, setTargets, selections, false);
+    }
+
+    @Transactional
+    public Result apply(MultipartFile file, String digest, String actor, boolean updateFunctions, Map<String,Long> setTargets,
+                        Map<String,Map<String,String>> selections, boolean skipTestCases) {
         if (digest == null || !digest.matches("[a-f0-9]{64}")) throw new IllegalArgumentException("请先预检项目合集");
-        return process(file, digest, actor, updateFunctions, setTargets, selections);
+        return process(file, digest, actor, updateFunctions, setTargets, selections, skipTestCases);
     }
 
     private Result process(MultipartFile file, String expected, String actor, boolean updateFunctions, Map<String,Long> setTargets,
-                           Map<String,Map<String,String>> selections) {
+                           Map<String,Map<String,String>> selections, boolean skipTestCases) {
         try {
-            return process(file.getInputStream(), file.getSize(), expected, actor, updateFunctions, setTargets, selections, TransferProgress.NONE);
+            return process(file.getInputStream(), file.getSize(), expected, actor, updateFunctions, setTargets, selections, skipTestCases, TransferProgress.NONE);
         } catch (IOException invalid) {
             throw new IllegalArgumentException("无法读取项目合集", invalid);
         }
     }
 
     Result process(java.io.InputStream input, long size, String expected, String actor, boolean updateFunctions,
-                   Map<String,Long> setTargets, Map<String,Map<String,String>> selections, TransferProgress progress) {
+                   Map<String,Long> setTargets, Map<String,Map<String,String>> selections, boolean skipTestCases, TransferProgress progress) {
+        return process(input,size,expected,actor,updateFunctions,setTargets,selections,skipTestCases,progress,null);
+    }
+
+    Result process(java.io.InputStream input, long size, String expected, String actor, boolean updateFunctions,
+                   Map<String,Long> setTargets, Map<String,Map<String,String>> selections, boolean skipTestCases, TransferProgress progress, TransferImportDecisions decisions) {
         try (var files = new MemberFiles(); var zip = new ZipInputStream(new java.io.BufferedInputStream(input, 65536))) {
             if (size <= 0 || size > MAX_BYTES) throw new IllegalArgumentException("项目合集为空或超过 512 MiB");
             progress.report(0, "读取项目清单并校验预检摘要");
@@ -161,9 +197,10 @@ public class TransferProjectSetService {
             String digest = Sha256Digests.bytes(header);
             // 默认选项沿用原摘要，使旧导入记录仍可恢复发布步骤。
             if (updateFunctions) digest = Sha256Digests.text("project-set:updateFunctions=true:" + digest);
+            if (skipTestCases) digest = Sha256Digests.text("project-set:skipTestCases=true:" + digest);
             var targets = TransferImportOptions.validateSetTargets(setTargets);
             if (!targets.isEmpty()) digest = Sha256Digests.text(digest + ":setTargets:" + CanonicalJson.write(targets));
-            if (expected != null && targets.isEmpty() && !updateFunctions && !digest.equals(expected)) throw new IllegalArgumentException("项目合集、目标绑定或函数更新选项已变化，请重新预检");
+            if (decisions==null && expected != null && targets.isEmpty() && !updateFunctions && !digest.equals(expected)) throw new IllegalArgumentException("项目合集、目标绑定或函数更新选项已变化，请重新预检");
             Manifest manifest = JSON.readValue(header, Manifest.class);
             if (!"TIANSHU_PROJECT_SET_V1".equals(manifest.format()) || manifest.projects() == null
                     || manifest.projects().isEmpty() || manifest.projects().size() > 16)
@@ -186,20 +223,25 @@ public class TransferProjectSetService {
                 memberSelections.put(code, selection);
             }
             String selectionDigest = selections == null ? null : Sha256Digests.text(CanonicalJson.write(memberSelections));
-            for (long id : targets.values().stream().sorted().toList()) requireTarget(id, expected != null);
+            for (long id : targets.values().stream().sorted().toList()) {
+                var scope = projectAccess == null ? null : projectAccess.current();
+                if (expected != null || scope == null || scope.can("transfer:import", id)) requireTarget(id, expected != null);
+            }
             List<Project> projects = new ArrayList<>();
             int publicationCount = 0;
             var tokens = new LinkedHashMap<String,Map<String,String>>();
             var plans = new LinkedHashMap<String,Map<String,String>>();
             var sharedChanges = new LinkedHashMap<String,List<SharedChange>>();
             var pending = new ArrayList<Pending>();
+            boolean canRecover = decisions==null;
+            int memberIndex = 0;
             for (Member member : manifest.projects()) {
                 int count = manifest.projects().size();
                 int previewEnd = expected == null ? 100 : 50;
                 var memberProgress = progress.range(previewEnd * projects.size() / count, previewEnd * (projects.size() + 1) / count,
                         "项目 " + (projects.size() + 1) + "/" + count + " · " + member.code() + " · ");
                 memberProgress.report(0, "读取子包并核对 SHA-256");
-                ZipEntry entry = checkedEntry(zip, "projects/" + (projects.size() + 1) + ".zip", remaining);
+                ZipEntry entry = checkedEntry(zip, "projects/" + (++memberIndex) + ".zip", remaining);
                 remaining -= Math.toIntExact(entry.getSize());
                 var spool = files.create();
                 var hasher = sha256();
@@ -209,14 +251,27 @@ public class TransferProjectSetService {
                 if (!member.sha256().equals(HexFormat.of().formatHex(hasher.digest())))
                     throw new IllegalArgumentException("子包摘要不符：" + member.code());
                 memberProgress.report(10, "校验配置清单、模型文件和扩展摘要");
-                var decoded = new TransferBundleCodec().decodeDeferred(spool);
+                var decoded = TransferArchivedRuleVersions.expand(new TransferBundleCodec().decodeDeferred(spool));
                 if (!member.sha256().equals(decoded.packageDigest())) throw new IllegalArgumentException("子包摘要不符：" + member.code());
+
+                if (decisions!=null && (decisions.projects().get(member.code())!=null
+                        && "SKIP".equals(decisions.projects().get(member.code()).mode()) || decisions.rows()!=null && decisions.member(member.code()).isEmpty())) continue;
                 Long target = targets.get(member.code());
                 var options = memberOptions(member, decoded.bundle(), target, updateFunctions)
-                        .withOverwriteSelection(memberSelections.get(member.code()));
+                        .withOverwriteSelection(memberSelections.get(member.code())).withSkippedTestCases(skipTestCases).reviewedMember(member.code(),decisions);
                 // 在第一笔写入前锁住所有成员的目标并保留各自的候选，后续成员仍按原确认选择执行。
                 var preview = transfer.preview(decoded, options, memberProgress.range(20, 97, ""), true, expected != null);
-                var profile = target == null ? installation.load(member.sha256()) : TransferInstallationBindings.Profile.EMPTY;
+                if (target != null && projectAccess != null && projectAccess.current() != null && !projectAccess.current().can("transfer:import", target)) {
+                    var issues = new ArrayList<>(labels(preview.get("permissionIssues")));
+                    issues.add("目标项目 #" + target + " 需要 transfer:import");
+                    preview = new LinkedHashMap<>(preview);
+                    preview.put("permissionIssues", issues);
+                }
+                canRecover &= labels(preview.get("permissionIssues")).isEmpty();
+                var operatorScope = projectAccess == null ? null : projectAccess.current();
+                var profile = target == null && labels(preview.get("permissionIssues")).isEmpty()
+                        && (operatorScope == null || operatorScope.globalCan("system:edit"))
+                        ? installation.load(member.sha256()) : TransferInstallationBindings.Profile.EMPTY;
                 var skipped = new HashSet<>(labels(preview.get("skippedResourceKeys")));
                 Project project = summarize(member, preview, profile, decoded.bundle(), updateFunctions, target != null, skipped, options.overwriteSelection());
                 var memberTokens = new LinkedHashMap<String,String>();
@@ -236,7 +291,7 @@ public class TransferProjectSetService {
                 plans.put(member.code(), Map.copyOf(overwrites));
                 overwrites.keySet().removeAll(skipped);
                 Map<String,String> published = new LinkedHashMap<>();
-                if (member.restorePublished()) for (Object item : (List<?>) preview.get("resources")) {
+                if (member.restorePublished() || decisions!=null) for (Object item : (List<?>) preview.get("resources")) {
                     var row = (Map<?,?>)item;
                     if (Boolean.TRUE.equals(row.get("sourcePublished")) && !Boolean.TRUE.equals(row.get("reused"))
                             && !skipped.contains(row.get("key")))
@@ -246,10 +301,11 @@ public class TransferProjectSetService {
                 projects.add(project);
                 pending.add(new Pending(member, spool, options, profile, published, overwrites, skipped));
             }
+            if (decisions!=null && projects.isEmpty()) throw new IllegalArgumentException("没有勾选需要导入的资源");
             if (zip.getNextEntry() != null) throw new IllegalArgumentException("合集含清单外文件");
             boolean lookup = !targets.isEmpty() || selections != null || expected == null && manifest.projects().stream().anyMatch(Member::restorePublished);
             boolean freshChoices = expected == null && selections == null && !tokens.isEmpty();
-            if (lookup && !freshChoices) {
+            if (lookup && !freshChoices && canRecover) {
                 // 无剩余差异时，重新打开文件可找回上次发布步骤。仍有候选时只匹配同一份选择。
                 boolean discover = expected == null && selections == null && tokens.isEmpty();
                 var previous = recover(pending, projects, digest, selectionDigest, expected, discover);
@@ -257,6 +313,7 @@ public class TransferProjectSetService {
             }
             checkSharedTargets(sharedChanges, projects, expected != null || selections != null);
             String confirmation = targets.isEmpty() ? digest : Sha256Digests.text(digest + ":" + CanonicalJson.write(plans));
+            if (decisions!=null) confirmation=Sha256Digests.text(confirmation+":"+CanonicalJson.write(decisions));
             if (!tokens.isEmpty()) confirmation = Sha256Digests.text(confirmation + ":overwriteCandidates:" + CanonicalJson.write(tokens));
             verifyConfirmation(expected, confirmation);
             boolean ready = projects.stream().allMatch(project -> project.issues().isEmpty());
@@ -268,15 +325,24 @@ public class TransferProjectSetService {
                     throw new IllegalArgumentException(project.code() + "：覆盖项或目标配置已变化，请重新预检");
             }
             var steps = new ArrayList<Step>();
+            var deliveries = new ArrayList<Map<String,Object>>();
+            var actualRows = new ArrayList<Map<String,Object>>();
             var updatedTargets = new HashSet<String>();
             for (int i = 0; i < pending.size(); i++) {
                 var item = pending.get(i);
                 var part = progress.range(50 + 50 * i / pending.size(), 50 + 50 * (i + 1) / pending.size(), item.member().code() + " · ");
-                var decoded = new TransferBundleCodec().decodeDeferred(item.archive());
+                var decoded = TransferArchivedRuleVersions.expand(new TransferBundleCodec().decodeDeferred(item.archive()));
                 var project = projects.get(i);
                 var applied = importer.apply(decoded, item.options(), actor, item.profile(), true, false, part.range(0, 95, ""),
                         item.options().overwriteSelection() == null ? null : project.overwriteCandidates());
-                if (!targets.isEmpty() || selections != null) checkAppliedUpdates(applied, item.overwrites(), updatedTargets);
+                if(decisions!=null) {
+                    deliveries.addAll(reviewedSteps(applied,item.options()));
+                    for(Object raw:(List<?>)applied.get("resources")) {
+                        var row=CanonicalJson.readMap(CanonicalJson.write(raw));
+                        row.put("member",item.member().code()); actualRows.add(row);
+                    }
+                }
+                if (decisions==null && (!targets.isEmpty() || selections != null)) checkAppliedUpdates(applied, item.overwrites(), updatedTargets);
                 if (!item.options().updatingSetProject()) addExamples(item.member(), applied, actor, item.skipped());
                 var memberSteps = publicationSteps(applied, item.published());
                 steps.addAll(memberSteps);
@@ -293,7 +359,7 @@ public class TransferProjectSetService {
                 applied.put("publicationSteps", memberSteps);
                 logs.recordDecodedImport(decoded, decoded.packageDigest(), applied, actor, null);
             }
-            return new Result(confirmation, projects, true, true, publicationCount, steps);
+            return new Result(confirmation, projects, true, true, publicationCount, steps,deliveries,actualRows);
         } catch (IOException invalid) {
             throw new IllegalArgumentException("无法读取项目合集：" + invalid.getMessage(), invalid);
         }
@@ -430,13 +496,20 @@ public class TransferProjectSetService {
             }
             if (!skipped.contains(row.get("key")) && row.get("pageSettingCount") instanceof Number number) settings += number.intValue();
         }
-        if (projectCount != 1) throw new IllegalArgumentException("每个子包必须包含一个项目");
+        if (projectCount!=1 && (projectCount!=0 || bundle.resources().stream().filter(r->r.key().startsWith("PROJECT:")).count()!=1))
+            throw new IllegalArgumentException("每个子包必须包含一个项目");
         List<String> issues = new ArrayList<>(labels(preview.get("permissionIssues")));
         List<String> functionUpdates = new ArrayList<>();
         List<String> resourceUpdates = new ArrayList<>();
         if (preview.get("modelScanIssue") instanceof String issue) issues.add(issue);
-        for (Object value : (List<?>) preview.get("conflicts")) {
+        var conflicts = (List<?>) preview.get("conflicts");
+        boolean chooseProject = !updateProject && conflicts.stream().anyMatch(value -> value instanceof TransferConflict conflict
+                && "PROJECT".equals(conflict.resourceType()) && "SELECT_PROJECT".equals(conflict.recommendedAction()));
+        for (Object value : conflicts) {
             if (value instanceof TransferConflict conflict && !skipped.contains(conflict.resourceKey())) {
+                if ("FIXED_VERSION".equals(conflict.conflictType()) && java.util.Set.of("NEW_FIXED","OVERWRITE_FIXED").contains(conflict.recommendedAction())) continue;
+                if (chooseProject && "RULE_CODE_CONFLICT".equals(conflict.conflictType())) continue;
+                if (java.util.Set.of("IDENTICAL","REVIEWED_REUSE").contains(conflict.conflictType()) && "REUSE".equals(conflict.recommendedAction())) continue;
                 if (updateFunctions && "FUNCTION".equals(conflict.resourceType())
                         && "FUNCTION_UPDATE_SELECTED".equals(conflict.conflictType())
                         && "OVERWRITE".equals(conflict.recommendedAction())) {
@@ -445,26 +518,34 @@ public class TransferProjectSetService {
                         && "OVERWRITE".equals(conflict.recommendedAction())) {
                     resourceUpdates.add(conflict.resourceType() + " · " + conflict.resourceCode() + " → " + conflict.existingResourceKey());
                 } else {
-                    issues.add(conflict.message());
+                    issues.add(conflict.resourceType() + " · " + conflict.resourceCode() + "（" + conflict.resourceKey() + "）：" + conflict.message());
                 }
             }
         }
-        if (!((List<?>) preview.get("associations")).isEmpty()) issues.add("存在需要手工绑定的外部资源");
-        if (((List<?>) preview.get("versionAssociations")).stream().map(item -> (Map<?,?>) item)
-                .anyMatch(item -> !Boolean.TRUE.equals(item.get("valid")))) issues.add("存在需要手工绑定的版本");
+        for(Object external:(List<?>)preview.get("associations")) {
+            if (external instanceof Map<?,?> ref && !Boolean.TRUE.equals(ref.get("resolved")))
+                issues.add("外部关联 "+ref.get("sourceResourceKey")+" "+ref.get("path")+"：请选择 "+ref.get("targetResourceType")+" "+ref.get("targetCode")+" 的目标资源或字段");
+        }
+        for (var item : (List<?>) preview.get("versionAssociations")) {
+            var ref = (Map<?,?>) item;
+            if (!Boolean.TRUE.equals(ref.get("valid"))) issues.add("固定版本 " + ref.get("sourceResourceKey") + " " + ref.get("path")
+                    + "：" + Objects.toString(ref.get("message"), "请在单项目包预检中绑定目标版本"));
+        }
         if (!((List<?>) preview.get("missingFunctionLibraries")).isEmpty()) issues.add("缺少目标函数库");
         for (var seed : member.records()) {
-            if (!libraries.contains(seed.libraryKey()) || seed.itemContent() == null || seed.itemContent().isBlank()
+            if (!bundle.resources().stream().anyMatch(resource -> resource.key().equals(seed.libraryKey()) && resource.key().startsWith("LIST_LIBRARY:") && "PROJECT".equals(resource.configuration().get("scope"))) || seed.itemContent() == null || seed.itemContent().isBlank()
                     || seed.itemType() == null || seed.itemType().isBlank())
                 throw new IllegalArgumentException("名单样例须绑定子包内的项目级名单并提供类型和内容");
         }
-        profile.validateKeys(keys);
-        int examples = updateProject ? 0 : (int)member.records().stream().filter(seed -> !skipped.contains(seed.libraryKey())).count();
+        profile.validateKeys(TransferSelection.index(bundle.resources()).keySet());
+        int examples = updateProject ? 0 : (int)member.records().stream().filter(seed -> libraries.contains(seed.libraryKey()) && !skipped.contains(seed.libraryKey())).count();
         var candidates = ((List<?>)preview.getOrDefault("overwriteCandidates", List.of())).stream()
                 .map(TransferOverwriteCandidate.class::cast).toList();
         var lineage = Lineage.from(bundle);
         return new Project(code, rows.size(), settings, examples, profile.configured(), issues, lineage, functionUpdates,
-                resourceUpdates, candidates, skippedResources(rows, lineage, selection, false), List.of());
+                resourceUpdates, candidates, skippedResources(rows, lineage, selection, false), List.of(), rows.stream().map(item -> {
+                    var row = CanonicalJson.readMap(CanonicalJson.write(item)); row.put("member",code); return row;
+                }).toList());
     }
 
     private static List<SkippedResource> skippedResources(List<?> rows, Lineage lineage, Map<String,String> selection, boolean applied) {
@@ -518,6 +599,29 @@ public class TransferProjectSetService {
         return value instanceof List<?> list ? list.stream().map(String::valueOf).toList() : List.of();
     }
 
+    List<Map<String,Object>> reviewedSteps(Map<String,Object> applied,TransferImportOptions options) {
+        var requested=new LinkedHashMap<String,String>();
+        for(Object value:(List<?>)applied.getOrDefault("resources",List.of())) {
+            var row=(Map<?,?>)value;
+            String key=String.valueOf(row.get("sourceKey"));
+            var choice=options.decision(key);
+            if(choice!=null && !"DRAFT".equals(choice.delivery())) requested.put(key,choice.targetCode());
+        }
+        var result=new ArrayList<Map<String,Object>>();
+        for(var step:publicationSteps(applied,requested)) {
+            var row=CanonicalJson.readMap(CanonicalJson.write(step));
+            var source=((List<?>)applied.get("resources")).stream().map(value->(Map<?,?>)value)
+                    .filter(value->Objects.toString(value.get("targetId"),"").equals(step.targetId()))
+                    .filter(value->step.type().equals(TransferKey.parse(String.valueOf(value.get("sourceKey"))).type().name()))
+                    .filter(value->Objects.toString(value.get("RULE".equals(step.type())?"revisionId":"approvalRequestId"),"").equals(step.actionId()))
+                    .findFirst().orElseThrow();
+            var decision=options.decision(String.valueOf(source.get("sourceKey")));
+            row.put("delivery",decision.delivery()); row.put("member",decision.member()); row.put("key",decision.key());
+            result.add(row);
+        }
+        return result;
+    }
+
     List<Step> publicationSteps(Map<String,Object> applied, Map<String,String> requested) {
         List<Step> steps = new ArrayList<>();
         for (Object value : (List<?>)applied.get("resources")) {
@@ -530,7 +634,7 @@ public class TransferProjectSetService {
                 steps.add(new Step("EXPERIMENT",requested.get(source),Long.toString(target),
                         row.get("approvalRequestId").toString(),(String)row.get("snapshotDigest"),null));
             } else if (key.type() == TransferResourceType.RULE
-                    && ("CREATED".equals(row.get("status")) || "OVERWRITTEN".equals(row.get("status")))) {
+                    && ("CREATED".equals(row.get("status")) || "OVERWRITTEN".equals(row.get("status")) || "FIXED_CREATED".equals(row.get("status")))) {
                 long target = ((Number)row.get("targetId")).longValue();
                 var query = new QueryWrapper<RuleRevision>().eq("definition_id",target).eq("state","DRAFT");
                 Object revisionId = row.get("revisionId");
@@ -555,7 +659,7 @@ public class TransferProjectSetService {
                 created.put((String) row.get("sourceKey"), id.longValue());
         }
         for (var item : member.records()) {
-            if (skipped.contains(item.libraryKey())) continue;
+            if (skipped.contains(item.libraryKey()) || !((Map<?,?>)result.get("resourceIdMapping")).containsKey(item.libraryKey())) continue;
             Long target = created.get(item.libraryKey());
             if (target == null) throw new IllegalArgumentException("名单样例只能加入本次新建的项目名单");
             access.require("LIST_LIBRARY", target, "edit");

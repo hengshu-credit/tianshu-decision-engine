@@ -77,6 +77,7 @@ public class OfflineResourceTransferService {
     @Resource private com.hengshucredit.rule.server.service.FunctionMethodCatalogService nativeCatalog;
     private final TransferBundleCodec codec = new TransferBundleCodec();
     @Resource private TransferVersionService versionTransfers;
+    @Resource private TransferFixedVersionPlan fixedVersions;
     @Resource private com.hengshucredit.rule.server.security.ConsoleProjectAccess transferAccess;
 
     @Transactional(readOnly = true)
@@ -299,7 +300,7 @@ public class OfflineResourceTransferService {
 
     @Transactional(readOnly = true)
     public Map<String, Object> preview(byte[] bytes, TransferImportOptions options) {
-        return preview(codec.decodeDeferred(bytes), options);
+        return preview(TransferArchivedRuleVersions.expand(codec.decodeDeferred(bytes)), options);
     }
 
     Map<String,Object> preview(TransferBundleCodec.Decoded decoded, TransferImportOptions options) {
@@ -315,18 +316,20 @@ public class OfflineResourceTransferService {
         return preview(decoded, options, progress, preserveSourceScope, false);
     }
 
-    Map<String,Object> preview(TransferBundleCodec.Decoded decoded, TransferImportOptions options, TransferProgress progress,
+    Map<String,Object> preview(TransferBundleCodec.Decoded decoded, TransferImportOptions submitted, TransferProgress progress,
                                boolean preserveSourceScope, boolean lock) {
-        List<TransferBundle.Resource> selectedResources = TransferSelection.select(decoded.bundle(), options);
-        var authorization = packagePermissionIssues(selectedResources, options, preserveSourceScope);
+        List<TransferBundle.Resource> selectedResources = TransferImportScope.resolve(TransferSelection.select(decoded.bundle(), submitted),decoded.bundle(),submitted,projectUpdates);
+        var authorization = packagePermissionIssues(selectedResources, submitted, preserveSourceScope);
         if (!authorization.isEmpty()) {
             if (lock) throw new IllegalArgumentException(String.join("；", authorization));
             return packageInventory(decoded, selectedResources, authorization);
         }
+        var options=bindAvailable(decoded,submitted,selectedResources);
         var review = new Review(decoded.packageDigest(), options, lock, TransferSelection.index(selectedResources));
         List<Map<String, Object>> resources = new ArrayList<>();
         List<TransferConflict> conflicts = new ArrayList<>();
         List<Map<String, Object>> associations = new ArrayList<>();
+        var originalResources=TransferSelection.index(decoded.bundle().resources());
         Map<String, PreviewTarget> targets = new LinkedHashMap<>();
         var included = TransferSelection.index(selectedResources);
         for (TransferBundle.Resource resource : OfflineResourceImportService.topologicalOrder(selectedResources)) {
@@ -338,11 +341,37 @@ public class OfflineResourceTransferService {
             Map<String, Object> item = new LinkedHashMap<>();
             item.put("key", resource.key());
             item.put("resourceType", key.type().name());
-            item.put("sourceResourceId", key.id());
-            item.put("resourceCode", identity(resource.configuration(), key.type()));
-            item.put("scope", resource.configuration().get("scope"));
+            item.put("sourceResourceId",resource.latestResourceKey()==null ? key.id() : TransferKey.parse(resource.latestResourceKey()).id());
+            var originalData=originalResources.get(resource.key()).configuration();
+            item.put("resourceCode",identity(originalData,key.type()));
+            item.put("resourceName",originalData.get(key.type().nameField));
+            item.put("proposedCode",identity(resource.configuration(),key.type()));
+            item.put("proposedName",resource.configuration().get(key.type().nameField));
+            item.put("subtype", switch (key.type()) {
+                case RULE, MODEL -> resource.configuration().get("modelType");
+                case VARIABLE -> resource.configuration().get("varSource");
+                case FUNCTION -> resource.configuration().get("implType");
+                case DATABASE -> resource.configuration().get("dbType");
+                default -> null;
+            });
+            item.put("sourceVersion", resource.configuration().getOrDefault("businessVersion",resource.configuration().get("publishedVersion")));
+            var sourceProject = key.type()==TransferResourceType.PROJECT ? resource : included.get("PROJECT:" + resource.configuration().get("projectId"));
+            if (sourceProject!=null) {
+                item.put("sourceProjectCode",sourceProject.configuration().get("projectCode"));
+                item.put("sourceProjectName",sourceProject.configuration().get("projectName"));
+            }
+            item.put("sourceVersionMode", resource.fixedBusinessVersion() == null ? "UNSPECIFIED" : "FIXED");
+            item.put("sourceBusinessVersion", resource.fixedBusinessVersion());
+            if (resource.fixedBusinessVersion()!=null) { item.put("sourceVersion",resource.fixedBusinessVersion());item.put("sourceLatest",false); }
+            item.put("scope",resource.configuration().getOrDefault("_transferOriginScope",resource.configuration().get("scope")));
+            item.put("newGlobalProject",resource.configuration().get("_transferNewGlobalProject"));
+            if(projectUpdates!=null && "GLOBAL".equals(item.get("scope"))) {
+                var original=originalResources.get(resource.key());
+                item.put("builtIn",projectUpdates.builtinGlobal(key.type(),original.configuration()));
+            } else item.put("builtIn",false);
             item.put("sourceProjectId", resource.configuration().get("projectId"));
             item.put("referenceCount", resource.references().size());
+            item.put("dependencyKeys", TransferOverwriteCandidate.dependencies(resource));
             item.put("references", resource.references().stream().map(reference -> {
                 Map<String, Object> edge = new LinkedHashMap<>();
                 edge.put("targetKey", reference.targetKey());
@@ -371,11 +400,12 @@ public class OfflineResourceTransferService {
                 conflicts.add(conflict);
                 item.put("conflictType", conflict.conflictType());
                 item.put("recommendedAction", conflict.recommendedAction());
+                boolean fixedDecision = "FIXED_VERSION".equals(conflict.conflictType());
                 boolean functionDecision = "FUNCTION".equals(conflict.resourceType()) && conflict.conflictType().startsWith("FUNCTION_");
                 if (!functionDecision) item.put("selectedAction", options.normalizedResourceActions()
                         .getOrDefault(resource.key(), conflict.recommendedAction()));
                 item.put("existingResourceKey", conflict.existingResourceKey());
-                item.put("reviewable", !functionDecision && ("REUSE".equals(conflict.recommendedAction())
+                item.put("reviewable", fixedDecision || !functionDecision && ("REUSE".equals(conflict.recommendedAction())
                         || "OVERWRITE".equals(conflict.recommendedAction())
                         || "SUFFIX".equals(conflict.recommendedAction())));
             }
@@ -395,9 +425,59 @@ public class OfflineResourceTransferService {
         if (preserveSourceScope) result.put("desiredSignatures", review.desiredSignatures);
         result.put("skippedResourceKeys", List.copyOf(skipped.keySet()));
         var candidates = review.items.stream().map(TransferOverwriteCandidate::sourceKey).collect(java.util.stream.Collectors.toSet());
+        var productionRows=new LinkedHashMap<String,GovernedResource>();
+        var projectLabels=new java.util.HashMap<Long,Map<String,Object>>();
+        if(governedResourceMapper!=null) {
+            var groups=new java.util.EnumMap<TransferResourceType,Set<Long>>(TransferResourceType.class);
+            targets.forEach((key,target)->{
+                if(target.id()!=null && target.id()>0) groups.computeIfAbsent(TransferKey.parse(key).type(),t->new LinkedHashSet<>()).add(target.id());
+            });
+            groups.forEach((type,ids)-> {
+                var matched=governedResourceMapper.selectList(new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<GovernedResource>()
+                        .eq(GovernedResource::getResourceType,type.name()).in(GovernedResource::getResourceId,ids));
+                for(var value:matched) productionRows.put(value.getResourceType()+":"+value.getResourceId(),value);
+            });
+        }
         for (var item : resources) {
             String key = (String)item.get("key");
-            if (targets.containsKey(key)) item.put("targetId", targets.get(key).id());
+            var source=included.get(key);
+            if (key.startsWith("FUNCTION:") && TransferFunctionTargets.reserved(source.configuration()) && targets.containsKey(key) && targets.get(key).reused())
+                item.put("builtIn",true);
+            Long destination=longValue(source.configuration().get("_transferGlobalDestination"));
+            if(destination==null) destination=options.targetProjectId();
+            if ("GLOBAL".equals(options.normalizedScope()) || preserveSourceScope && TransferProjectUpdate.shared(source,included)
+                    && !source.configuration().containsKey("_transferGlobalDestination")) destination=0L;
+            item.put("destinationProjectId",destination);
+            if (source.configuration().get("_transferNewGlobalProject")!=null) {
+                item.put("destinationCode",source.configuration().get("_transferNewGlobalProject")); item.put("destinationName",options.decisions().global().name());
+            } else if (destination!=null && destination>0 && projectUpdates!=null && transferAccess!=null) {
+                var label=projectLabels.computeIfAbsent(destination,projectUpdates::projectLabel);
+                item.put("destinationCode",label.get("projectCode")); item.put("destinationName",label.get("projectName"));
+            } else if (Boolean.TRUE.equals(options.createProject()) && !Long.valueOf(0).equals(destination)) {
+                item.put("destinationCode",options.projectCode()); item.put("destinationName",options.projectName());
+            }
+            if (targets.containsKey(key)) {
+                Long targetId = targets.get(key).id();
+                item.put("targetId",targetId);
+                if (targetId!=null && targetId>0 && governedResourceMapper!=null) {
+                    var type = TransferKey.parse(key).type();
+                    var governed=productionRows.get(type.name()+":"+targetId);
+                    if (governed!=null && governed.getEffectiveVersionId()!=null) {
+                        var head = com.hengshucredit.rule.server.security.PublishedDependencyRead.readPublished(
+                                () -> governedResourceVersionMapper.selectById(governed.getEffectiveVersionId()));
+                        if (head!=null) {
+                            var live=CanonicalJson.readMap(head.getSnapshotJson());
+                            item.put("targetCode",live.get(type.codeField)); item.put("targetName",live.get(type.nameField));
+                            item.put("targetVersion",head.getDisplayVersion()); item.put("targetSnapshotId",head.getId());
+                            item.put("targetDigest",head.getSnapshotDigest()); item.put("targetLatest",true);
+                            item.put("differences",TransferResourceComparison.reviewValues(type,originalResources.get(key).configuration(),live));
+                        }
+                    }
+                }
+            }
+            review.items.stream().filter(candidate -> key.equals(candidate.sourceKey())).findFirst().ifPresent(candidate -> {
+                item.put("changedFields",candidate.changedFields()); item.put("overwriteToken",candidate.token());
+            });
             if (skipped.containsKey(key)) {
                 item.put("selectedAction", "SKIP");
                 item.put("skipReason", skipped.get(key));
@@ -419,12 +499,27 @@ public class OfflineResourceTransferService {
         }
         result.put("ruleCaseCount", TransferSelection.ruleCaseCount(active));
         result.put("packageKind", TransferBundleCodec.PACKAGE_KIND);
-        result.put("versionAssociations", versionTransfers == null ? List.of() : versionTransfers.preview(active, options));
+        var versions=versionTransfers==null ? List.<Map<String,Object>>of() : versionTransfers.preview(active,options,review.mappedIds(targets));
+        result.put("versionAssociations",versions);
+        var refsBySource=associations.stream().collect(java.util.stream.Collectors.groupingBy(row->row.get("sourceResourceKey")));
+        var versionsBySource=versions.stream().collect(java.util.stream.Collectors.groupingBy(row->row.get("sourceResourceKey")));
+        for(var item:resources) {
+            item.put("associations",refsBySource.getOrDefault(item.get("key"),List.of()));
+            item.put("versionAssociations",versionsBySource.getOrDefault(item.get("key"),List.of()));
+        }
         result.put("packageDigest", decoded.packageDigest());
         Set<String> selectedKeys = selectedResources.stream().map(TransferBundle.Resource::key)
                 .collect(java.util.stream.Collectors.toCollection(LinkedHashSet::new));
         result.put("roots", decoded.bundle().roots().stream().filter(selectedKeys::contains).toList());
         result.put("resources", resources);
+        var problems=new ArrayList<Map<String,Object>>();
+        for(var message:writeIssues) problems.add(TransferPlanIssue.describe("",resources,message));
+        for(var binding:versions) if(!Boolean.TRUE.equals(binding.get("valid"))) {
+            String key=String.valueOf(binding.get("sourceResourceKey"));
+            problems.add(Map.of("rowId","|"+key,"key",key,"field","association","code",identity(included.get(key).configuration(),
+                    TransferKey.parse(key).type()),"message",Objects.toString(binding.get("path"),"")+" "+Objects.toString(binding.get("message"),"请选择目标版本")));
+        }
+        result.put("problems",problems);
         result.put("selectedResourceKeys", selectedResources.stream().map(TransferBundle.Resource::key).toList());
         result.put("associations", associations);
         var notes = new ArrayList<>(decoded.bundle().warnings());
@@ -522,9 +617,16 @@ public class OfflineResourceTransferService {
             if (!allowed.test("transfer:import")) missing.add("transfer:import");
             boolean create = target == null;
             var actions = new ArrayList<>(List.of("upload", create ? "create" : "edit"));
-            if (type != TransferResourceType.RULE || Boolean.TRUE.equals(options.publishRules())) {
-                actions.add("submit"); actions.add("approve");
-                for (String permission : List.of("approval:submit","approval:approve")) if (!allowed.test(permission)) missing.add(permission);
+            var choice=options.decision(item.key());
+            boolean publish=choice==null ? type!=TransferResourceType.RULE || Boolean.TRUE.equals(options.publishRules())
+                    : "PUBLISH".equals(choice.delivery());
+            if(publish || choice!=null && "SUBMIT".equals(choice.delivery())) {
+                actions.add("submit");
+                if(!allowed.test("approval:submit"))missing.add("approval:submit");
+            }
+            if(publish) {
+                actions.add("approve");
+                if(!allowed.test("approval:approve"))missing.add("approval:approve");
             }
             var modules = consoleResources == null ? List.of(type.permissionModule) : consoleResources.importModules(
                     type.name(), create ? null : target.id(), new com.alibaba.fastjson.JSONObject(item.configuration()));
@@ -541,20 +643,83 @@ public class OfflineResourceTransferService {
 
     private Map<String,Object> packageInventory(TransferBundleCodec.Decoded decoded, List<TransferBundle.Resource> items, List<String> issues) {
         List<Map<String,Object>> rows = new ArrayList<>();
+        var source=TransferSelection.index(decoded.bundle().resources());
         for (var item : items) {
             var key = TransferKey.parse(item.key());
             Map<String,Object> row = new LinkedHashMap<>();
             row.put("key",item.key()); row.put("resourceType",key.type().name()); row.put("resourceCode",identity(item.configuration(),key.type()));
             row.put("scope",item.configuration().get("scope")); row.put("selected",true); row.put("pageSettingCount",item.pageSettings().size());
-            row.put("sourceResourceId",key.id());
+            var data=item.configuration();
+            row.put("resourceName",data.get(key.type().nameField));
+            row.put("subtype",switch(key.type()) {
+                case RULE,MODEL -> data.get("modelType");
+                case VARIABLE -> data.get("varSource");
+                case FUNCTION -> data.get("implType");
+                case DATABASE -> data.get("dbType");
+                default -> null;
+            });
+            var owner=key.type()==TransferResourceType.PROJECT?item:source.get("PROJECT:"+data.get("projectId"));
+            if(owner!=null) { row.put("sourceProjectCode",owner.configuration().get("projectCode"));row.put("sourceProjectName",owner.configuration().get("projectName")); }
+            row.put("sourceVersion",item.fixedBusinessVersion()!=null ? item.fixedBusinessVersion() : data.getOrDefault("businessVersion",data.get("publishedVersion")));
+            row.put("sourceResourceId",key.id()); row.put("dependencyKeys",TransferOverwriteCandidate.dependencies(item));
             rows.add(row);
         }
         var result = new LinkedHashMap<String,Object>();
         result.put("permissionIssues",issues); result.put("packageDigest",decoded.packageDigest()); result.put("resources",rows);
+        result.put("problems",issues.stream().map(message->TransferPlanIssue.describe("",rows,message)).toList());
         result.put("roots",decoded.bundle().roots()); result.put("selectedResourceKeys",items.stream().map(TransferBundle.Resource::key).toList());
         for (String key : List.of("associations","versionAssociations","conflicts","warnings","missingFunctionLibraries","skippedResourceKeys","overwriteCandidates")) result.put(key,List.of());
         result.put("conflictCount",0);
         return result;
+    }
+
+    TransferImportOptions bindAvailable(TransferBundleCodec.Decoded decoded,TransferImportOptions options,List<TransferBundle.Resource> selected) {
+        if(options.decisions()==null || options.decisions().rows()==null) return options;
+        var source=TransferSelection.index(decoded.bundle().resources());
+        var ids=new LinkedHashMap<>(options.normalizedResourceBindings());
+        var fields=new LinkedHashMap<>(options.normalizedFieldBindings());
+        for(var resource:selected) for(var edge:resource.references()) {
+            if(!edge.external()) continue;
+            var key=TransferKey.parse(edge.targetKey());
+            Long project="GLOBAL".equals(options.normalizedScope()) ? Long.valueOf(0) : options.targetProjectId();
+            if(key.type()==TransferResourceType.PROJECT) {
+                if(options.projectBindings()!=null) project=options.projectBindings().getOrDefault(Long.toString(key.id()),project);
+                if(project!=null && project>0) ids.putIfAbsent(edge.targetKey(),project);
+                continue;
+            }
+            var original=source.get(edge.targetKey());
+            if(original!=null && TransferProjectUpdate.shared(original,source) && (options.decisions().global()==null
+                    || "GLOBAL".equals(options.decisions().global().mode()))) project=0L;
+            if(!ids.containsKey(edge.targetKey()) && project!=null) {
+                String code=original==null ? edge.targetCode() : Objects.toString(original.configuration().get(key.type().codeField),null);
+                if(code==null || code.isBlank()) continue;
+                if(key.type()==TransferResourceType.EXTERNAL_API) {
+                    if(original==null || projectUpdates==null) continue;
+                    var parent=source.get("EXTERNAL_DATASOURCE:"+original.configuration().get("datasourceId"));
+                    if(parent==null)continue;
+                    var datasource=projectUpdates.find(TransferResourceType.EXTERNAL_DATASOURCE,parent.configuration(),project,false);
+                    if(datasource==null)continue;
+                    var identity=new LinkedHashMap<>(original.configuration());identity.put("datasourceId",datasource.id());
+                    var match=projectUpdates.find(key.type(),identity,project,false);
+                    if(match!=null) ids.put(edge.targetKey(),match.id());
+                } else {
+                    final Long owner=project;
+                    var candidates=targetCandidates(key.type().name(),code,owner).stream()
+                            .filter(candidate->Objects.equals(owner,longValue(candidate.get("projectId")))).toList();
+                    if(candidates.size()==1) ids.put(edge.targetKey(),longValue(candidates.get(0).get("id")));
+                }
+            }
+            String fieldKey=TransferSelection.referenceKey(resource.key(),edge);
+            Long matched=ids.get(edge.targetKey());
+            if(edge.childPath()==null || matched==null || original==null || fields.containsKey(fieldKey)) continue;
+            if(consoleResources!=null) consoleResources.require(key.type().name(),matched,"view");
+            var live=CanonicalJson.readMap(adapterRegistry.require(key.type().name()).loadEffective(matched).snapshotJson());
+            Long field=key.type()==TransferResourceType.MODEL ? TransferModelFields.existingOutputPaths(original.configuration(),live).get(edge.childPath())
+                    : key.type()==TransferResourceType.DATA_OBJECT ? TransferObjectFieldIndex.of(original.configuration())
+                    .matchingIds(TransferObjectFieldIndex.of(live)).get(longValue(TransferJsonPath.read(original.configuration(),edge.childPath()))) : null;
+            if(field!=null) fields.put(fieldKey,field);
+        }
+        return options.withBindings(ids,fields);
     }
 
     private Map<String, Object> buildAssociation(TransferBundle.Resource resource,
@@ -565,7 +730,7 @@ public class OfflineResourceTransferService {
         List<Map<String, Object>> candidates = targetCandidates(target.type().name(), reference.targetCode(), projectId);
         Long explicitTarget = options.normalizedResourceBindings().get(target.value());
         Long suggested = explicitTarget;
-        if (suggested == null && !candidates.isEmpty() && reference.targetCode() != null) {
+        if (suggested == null && candidates.size() == 1 && reference.targetCode() != null) {
             suggested = longValue(candidates.get(0).get("id"));
         }
         Map<String, Object> result = new LinkedHashMap<>();
@@ -577,6 +742,11 @@ public class OfflineResourceTransferService {
         result.put("targetCode", reference.targetCode());
         result.put("targetName", reference.targetName());
         result.put("childPath", reference.childPath());
+        boolean projectBinding=target.type()==TransferResourceType.PROJECT && (Boolean.TRUE.equals(options.createProject())
+                || options.targetProjectId()!=null || "GLOBAL".equals(options.normalizedScope()) || options.projectBindings()!=null
+                && options.projectBindings().containsKey(Long.toString(target.id())));
+        result.put("resolved",projectBinding || explicitTarget!=null && (reference.childPath()==null ||
+                options.normalizedFieldBindings().containsKey(TransferSelection.referenceKey(resource.key(),reference))));
         result.put("required", true);
         result.put("candidates", candidates);
         result.put("suggestedTargetId", suggested);
@@ -638,7 +808,7 @@ public class OfflineResourceTransferService {
         List<GovernedResource> rows = governedResourceMapper.selectList(
                 new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<GovernedResource>()
                         .eq(GovernedResource::getResourceType, type.name())
-                        .eq(projectId != null && projectId > 0, GovernedResource::getProjectId, projectId));
+                        .in(projectId != null, GovernedResource::getProjectId, projectId != null && projectId > 0 ? List.of(projectId,0L) : List.of(0L)));
         List<Map<String, Object>> result = new ArrayList<>();
         for (GovernedResource row : rows) {
             if (row.getEffectiveVersionId() == null) continue;
@@ -847,6 +1017,78 @@ public class OfflineResourceTransferService {
         }
         boolean updatingProject = preserveSourceScope && options.updatingSetProject();
         if (updatingProject && sharedResource) targetProject = 0;
+        boolean protectedGlobal=Boolean.TRUE.equals(resource.configuration().get("_transferProtectedGlobal"));
+        if(protectedGlobal) targetProject=0;
+        if(resource.configuration().get("_transferGlobalDestination")!=null)
+            targetProject=TransferVersionReferences.positive(resource.configuration().get("_transferGlobalDestination"));
+        if(resource.configuration().get("_transferNewGlobalProject")!=null) return null;
+        var selectedAction=options.decision(resource.key());
+        boolean independent=selectedAction!=null && "NEW_VERSION".equals(selectedAction.action()) && !selectedAction.latest();
+        boolean ownerExists=targetProject>=0 && (!newProject || targetProject==0 || resource.configuration().get("_transferGlobalDestination")!=null);
+        if (selectedAction!=null && ownerExists && "REUSE".equals(selectedAction.action())
+                && !(key.type()==TransferResourceType.FUNCTION && TransferFunctionTargets.reserved(resource.configuration()))) {
+            var desired=review.configuration(resource,targets,targetProject);
+            var match=selectedAction.targetId()==null ? projectUpdates.find(key.type(),desired,targetProject,review.lock)
+                    : projectUpdates.byId(key.type(),selectedAction.targetId(),targetProject,review.lock);
+            if(match==null) throw TransferPlanIssue.resource(selectedAction,Map.of("resourceCode",code),"targetCode","没有可复用的目标内容");
+            Map<String,Long> fields=switch(key.type()){
+                case MODEL -> TransferModelFields.existingOutputPaths(resource.configuration(),match.configuration());
+                case DATA_OBJECT -> previewFieldIds(resource.configuration(),match.configuration());
+                default -> Map.of();
+            };
+            targets.put(resource.key(),new PreviewTarget(match.id(),fields,true));
+            return new TransferConflict(resource.key(),key.type().name(),code,"REVIEWED_REUSE",key.type()+":"+match.id(),"REUSE","按审批选择复用现有内容");
+        }
+        if ((resource.fixedBusinessVersion()!=null || independent) && ownerExists) {
+            var desired = review.configuration(resource, targets, targetProject);
+            var existing = selectedAction!=null && selectedAction.targetId()!=null ? projectUpdates.byId(key.type(),selectedAction.targetId(),targetProject,review.lock)
+                    : projectUpdates.find(key.type(), desired, targetProject, review.lock);
+            if (existing != null) {
+                boolean offerChoice = preserveSourceScope && options.updatingSetProject();
+                boolean overwrite = "OVERWRITE_FIXED".equals(options.normalizedResourceActions().get(resource.key()))
+                        || offerChoice && options.overwriteSelection() != null && options.overwriteSelection().containsKey(resource.key());
+                var plan = fixedVersions.compare(resource, existing.id(), desired, overwrite, modelFile, review.lock);
+                var configuration = plan.same() == null ? existing.configuration() : CanonicalJson.readMap(plan.same().getSnapshotJson());
+                var fields = switch(key.type()) {
+                    case MODEL -> TransferModelFields.existingOutputPaths(resource.configuration(),configuration);
+                    case DATA_OBJECT -> previewFieldIds(resource.configuration(),configuration);
+                    default -> Map.<String,Long>of();
+                };
+                targets.put(resource.key(), new PreviewTarget(existing.id(), fields, plan.same() != null));
+                String target = key.type() + ":" + existing.id();
+                if ((offerChoice || overwrite) && plan.numbered() != null && !Objects.equals(plan.same(),plan.numbered())) {
+                    review.add(resource, existing.id(), targetProject, desired, CanonicalJson.readMap(plan.numbered().getSnapshotJson()),
+                            List.of("固定版本 v" + resource.fixedBusinessVersion()), plan.numbered().getId() + ":" + plan.numbered().getSnapshotDigest(), offerChoice ? resource.fixedBusinessVersion() : null);
+                }
+                if (plan.same() != null) {
+                    review.fixedHeads.put(resource.key(), key.type() == TransferResourceType.RULE
+                            ? versionTransfers.ruleBinding(existing.id(),plan.same().getDisplayVersion()) : plan.same().getId());
+                    return new TransferConflict(resource.key(),key.type().name(),code,"IDENTICAL",target,
+                            "REUSE","复用已匹配的目标固定版本 v" + plan.same().getDisplayVersion());
+                }
+                return new TransferConflict(resource.key(),key.type().name(),code,"FIXED_VERSION",target,
+                        overwrite ? "OVERWRITE_FIXED" : "NEW_FIXED", overwrite ? "覆盖目标同号版本，将影响固定引用该版本的规则"
+                        : "新建独立业务版本，保留生产最新版和原有固定引用");
+            }
+        }
+        if (selectedAction!=null && selectedAction.targetId()!=null && ownerExists && !"CREATE".equals(selectedAction.action())) {
+            var desired=review.configuration(resource,targets,targetProject);
+            var target=projectUpdates.byId(key.type(),selectedAction.targetId(),targetProject,review.lock);
+            if ("OVERWRITE".equals(selectedAction.action()) || "NEW_VERSION".equals(selectedAction.action())) {
+                var fields=switch(key.type()) {
+                    case MODEL -> TransferModelFields.existingOutputPaths(resource.configuration(),target.configuration());
+                    case DATA_OBJECT -> previewFieldIds(resource.configuration(),target.configuration());
+                    default -> Map.<String,Long>of();
+                };
+                var delta=key.type()==TransferResourceType.RULE ? review.rule(resource,desired,target.id(),targets).fields()
+                        : TransferResourceComparison.differences(key.type(),desired,target.configuration());
+                boolean same=delta.isEmpty() && "ACTIVE".equals(target.status());
+                targets.put(resource.key(),new PreviewTarget(target.id(),fields,same));
+                if (!same) review.add(resource,target.id(),targetProject,desired,target.configuration(),delta,target.secretDigest());
+                return new TransferConflict(resource.key(),key.type().name(),code,same?"IDENTICAL":"PROJECT_UPDATE_SELECTED",key.type()+":"+target.id(),
+                        same?"REUSE":"OVERWRITE",same?"复用相同内容":"按审批方案写入所选目标");
+            }
+        }
         if (key.type() == TransferResourceType.FUNCTION) {
             boolean platform = TransferFunctionTargets.reserved(resource.configuration());
             boolean shared = preserveSourceScope && "GLOBAL".equals(resource.configuration().get("scope"));
@@ -918,6 +1160,8 @@ public class OfflineResourceTransferService {
                 current = CanonicalJson.readMap(adapterRegistry.require(key.type().name()).loadEffective(candidate.getResourceId()).snapshotJson());
             }
             if (!targetCode.equals(identity(current, key.type()))) continue;
+            if (key.type() == TransferResourceType.EXTERNAL_API && resource.references().stream().anyMatch(ref -> "/datasourceId".equals(ref.path()))
+                    && !Objects.equals(longValue(incoming.get("datasourceId")), longValue(current.get("datasourceId")))) continue;
             if (key.type() == TransferResourceType.MODEL && secretCodec != null) {
                 current = secretCodec.restore(new ResourceSnapshot(version.getSnapshotJson(), candidate.getEffectiveStatus(),
                         version.getSecretPayloadCiphertext(), version.getSecretDigest()));
@@ -1075,6 +1319,7 @@ public class OfflineResourceTransferService {
         final Map<String,TransferBundle.Resource> included;
         final List<TransferOverwriteCandidate> items = new ArrayList<>();
         final Map<String,String> desiredSignatures = new LinkedHashMap<>();
+        final Map<String,Long> fixedHeads = new LinkedHashMap<>();
 
         Review(String digest, TransferImportOptions options, boolean lock, Map<String,TransferBundle.Resource> included) {
             this.digest = digest;
@@ -1098,7 +1343,7 @@ public class OfflineResourceTransferService {
             if (!TransferVersionReferences.scan(resource.configuration()).isEmpty()) {
                 Map<String, Map<Long,Long>> children = new LinkedHashMap<>();
                 for (var ref : resource.versionReferences()) {
-                    String key = TransferVersionService.includedModel(ref, included);
+                    String key = TransferVersionService.includedVersion(ref, included);
                     if (key == null) continue;
                     var target = targets.get(key);
                     if (target == null || !target.reused()) {
@@ -1110,7 +1355,7 @@ public class OfflineResourceTransferService {
                     children.put(key, fields);
                 }
                 try {
-                    versionTransfers.rewrite(resolved, resource, options, mappedIds(targets), owner, included, children);
+                    versionTransfers.rewrite(resolved, resource, options, mappedIds(targets), owner, included, children, fixedHeads);
                 } catch (IllegalArgumentException | IllegalStateException unresolved) {
                     resolved.put("_unresolvedTransferVersion", true);
                 }
@@ -1130,11 +1375,16 @@ public class OfflineResourceTransferService {
                 return new TransferPageSettings.Review(List.of("规则设计或依赖"), "");
             var comparison = draftService.compareImport(targetId, incoming, !Boolean.TRUE.equals(options.publishRules())
                     && !options.updatingSetProject());
-            return new TransferPageSettings.Review(comparison.same() ? List.of() : List.of("规则设计或依赖"), comparison.stamp());
+            return new TransferPageSettings.Review(comparison.differences(), comparison.stamp());
         }
 
         void add(TransferBundle.Resource resource, long id, long owner, Map<String,Object> incoming, Map<String,Object> current,
                  List<String> changed, String stamp) {
+            add(resource,id,owner,incoming,current,changed,stamp,null);
+        }
+
+        void add(TransferBundle.Resource resource, long id, long owner, Map<String,Object> incoming, Map<String,Object> current,
+                 List<String> changed, String stamp, Integer optionalFixedVersion) {
             TransferResourceType type = TransferKey.parse(resource.key()).type();
             var fields = changed.isEmpty() ? List.of("配置状态") : changed.stream()
                     .map(field -> "_unresolvedTransferVersion".equals(field) ? "固定版本依赖" : field).distinct().sorted().toList();
@@ -1146,11 +1396,11 @@ public class OfflineResourceTransferService {
                 desiredSignatures.put(resource.key(), confirmationSigner.sign("offline-transfer-desired-function-v1",
                         CanonicalJson.write(List.of(target, owner, desired))));
             String token = confirmationSigner.sign("offline-transfer-overwrite-v1", CanonicalJson.write(
-                    List.of(digest, resource.key(), target, owner, fields, stamp,
+                    List.of(digest, resource.key(), target, owner, fields, Objects.toString(stamp,""),
                             desired, targetState,
                             options.normalizedVersionBindings(), options.normalizedResourceBindings(), options.normalizedFieldBindings())));
             items.add(new TransferOverwriteCandidate(resource.key(), target, type.name(),
-                    identity(resource.configuration(), type), owner, fields, token));
+                    identity(resource.configuration(), type), owner, fields, token, optionalFixedVersion));
         }
     }
 

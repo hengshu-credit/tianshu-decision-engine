@@ -93,23 +93,38 @@ public class TransferVersionService {
         return result;
     }
 
-    static String includedModel(Map<String,Object> ref, Map<String,TransferBundle.Resource> selected) {
-        if (!"MODEL_OUTPUT".equals(ref.get("refType"))) return null;
-        String owner = "MODEL:" + ref.get("ownerId");
-        var model = selected.get(owner);
-        if (model == null) return null;
+    static String ownerKey(Map<String,Object> ref) {
+        return Objects.toString(ref.get("packedResourceKey"),
+                ownerType(String.valueOf(ref.get("refType"))) + ":" + ref.getOrDefault("ownerId", ref.get("refId")));
+    }
+
+    static String includedVersion(Map<String,Object> ref, Map<String,TransferBundle.Resource> selected) {
+        String owner = ownerKey(ref);
+        var packed = selected.get(owner);
+        if (packed == null) return null;
         boolean governed = "BUSINESS_VERSION".equals(ref.get("versionSource"));
-        if (!governed && !"SNAPSHOT".equals(ref.get("versionSource"))) return null;
-        Object snapshot = ref.get(governed ? "sourceGovernedSnapshotId" : "versionId");
-        Object packed = model.configuration().get(governed ? "_transferSourceGovernedSnapshot" : "_transferSourceModelVersion");
-        if (snapshot == null || packed == null || !snapshot.toString().equals(packed.toString())) return null;
-        TransferModelFields.outputPath(model.configuration(), Long.parseLong(String.valueOf(ref.get("refId"))));
+        boolean nativeModel = "MODEL_OUTPUT".equals(ref.get("refType")) && "SNAPSHOT".equals(ref.get("versionSource"));
+        if (!governed && !nativeModel && !"RULE_BINDING".equals(ref.get("versionSource"))) return null;
+        Object expected = ref.get(governed ? "sourceGovernedSnapshotId" : "versionId");
+        Object stored = packed.configuration().get(governed ? "_transferSourceGovernedSnapshot" : nativeModel
+                ? "_transferSourceModelVersion" : "_transferSourceRuleBinding");
+        if (expected == null || stored == null || !expected.toString().equals(stored.toString())) return null;
+        if ("MODEL_OUTPUT".equals(ref.get("refType")))
+            TransferModelFields.outputPath(packed.configuration(), TransferVersionReferences.positive(ref.get("refId")));
+        if ("DATA_OBJECT".equals(ref.get("refType")))
+            TransferObjectFieldIndex.of(packed.configuration()).path(TransferVersionReferences.positive(ref.get("refId")));
         return owner;
     }
 
     public List<Map<String, Object>> preview(List<TransferBundle.Resource> selected, TransferImportOptions options) {
+        return preview(selected, options, options.normalizedResourceBindings());
+    }
+
+    List<Map<String, Object>> preview(List<TransferBundle.Resource> selected, TransferImportOptions options,
+                                      Map<String, Long> mappedOwners) {
         var included = TransferSelection.index(selected);
         List<Map<String, Object>> rows = new ArrayList<>();
+        Map<String,String> consistent = new HashMap<>();
         for (var resource : selected) for (Map<String, Object> source : sourceDescriptors(resource)) {
             Map<String, Object> row = new LinkedHashMap<>(source);
             row.put("targetResourceType", ownerType(String.valueOf(source.get("refType"))));
@@ -117,8 +132,18 @@ public class TransferVersionService {
             row.put("binding", binding);
             Long projectId = options.projectBindings() == null ? options.targetProjectId()
                     : options.projectBindings().getOrDefault(String.valueOf(resource.configuration().get("projectId")), options.targetProjectId());
-            String owner = includedModel(source, included);
-            if (binding == null && (Boolean.TRUE.equals(options.createProject()) || options.updatingSetProject()) && owner != null) {
+            String owner = includedVersion(source, included);
+            if (binding == null && resource.key().startsWith("RULE_VERSION:")) {
+                String parent = "RULE:" + source.get("ownerId");
+                var rule = included.get(parent);
+                if (rule != null && rule.fixedBusinessVersion() != null && rule.fixedBusinessVersion().longValue() == TransferVersionReferences.positive(source.get("version")))
+                    owner = parent;
+            }
+            String sourceOwner = ownerType(String.valueOf(source.get("refType"))) + ":" + source.get("ownerId");
+            if (binding == null && "LATEST".equals(source.get("versionSource")) && included.containsKey(sourceOwner)) {
+                row.put("includedLatest", sourceOwner); row.put("valid", true); rows.add(row); continue;
+            }
+            if (binding == null && owner != null) {
                 row.put("includedModel", owner);
                 row.put("valid", true);
                 rows.add(row);
@@ -126,7 +151,10 @@ public class TransferVersionService {
             }
             try {
                 if (binding == null && options.updatingSetProject()) binding = verifiedSourceBinding(source,options.normalizedScope(), projectId);
-                row.put("target", target(source, binding, options.normalizedScope(), projectId)); row.put("valid", true);
+                checkMappedOwner(mappedOwners, source, binding);
+                row.put("target", target(source, binding, options.normalizedScope(), projectId));
+                checkVersionLine(consistent, source, binding);
+                row.put("valid", true);
             }
             catch (IllegalArgumentException | IllegalStateException invalid) { row.put("valid", false); row.put("message", invalid.getMessage()); }
             rows.add(row);
@@ -147,6 +175,7 @@ public class TransferVersionService {
     }
 
     private TransferVersionBinding verifiedSourceBinding(Map<String,Object> descriptor,String scope,Long projectId) {
+        if (Boolean.TRUE.equals(descriptor.get("portable"))) return null; // 包内句柄不能用于查询目标库。
         Object expected = "RULE_BINDING".equals(descriptor.get("versionSource")) ? descriptor.get("sourceSnapshotId")
                 : "BUSINESS_VERSION".equals(descriptor.get("versionSource")) ? descriptor.get("sourceGovernedSnapshotId") : null;
         if (expected == null || !(descriptor.get("digest") instanceof String digest) || digest.isBlank()) return null;
@@ -161,6 +190,20 @@ public class TransferVersionService {
     public void validate(List<TransferBundle.Resource> selected, TransferImportOptions options) {
         for (var row : preview(selected, options)) if (!Boolean.TRUE.equals(row.get("valid")))
             throw new IllegalArgumentException(row.get("referenceKey") + ": " + row.get("message"));
+    }
+
+    Long ruleBinding(long owner, int businessVersion) { return rules.requireBusinessVersion(owner, businessVersion).getId(); }
+
+    public Long bindLegacyRule(TransferBundle.Resource source, TransferImportOptions options, Map<String,Long> idMap, Long projectId,
+                               Map<String,TransferBundle.Resource> included, Map<String,Long> importedHeads) {
+        if (!options.normalizedVersionBindings().containsKey(source.key())) {
+            String key = "RULE:" + source.configuration().get("definitionId");
+            var parent = included.get(key);
+            if (parent != null && parent.fixedBusinessVersion() != null && importedHeads.containsKey(key)
+                    && parent.fixedBusinessVersion().longValue() == TransferVersionReferences.positive(source.configuration().get("versionNo")))
+                return importedHeads.get(key);
+        }
+        return bindLegacyRule(source,options,idMap,projectId);
     }
 
     public Long bindLegacyRule(TransferBundle.Resource source, TransferImportOptions options, Map<String, Long> idMap, Long projectId) {
@@ -181,6 +224,12 @@ public class TransferVersionService {
     public Map<String,Object> rewrite(Map<String,Object> configuration, TransferBundle.Resource source,
             TransferImportOptions options, Map<String,Long> idMap, Long projectId,
             Map<String,TransferBundle.Resource> included, Map<String,Map<Long,Long>> childMap) {
+        return rewrite(configuration,source,options,idMap,projectId,included,childMap,Map.of());
+    }
+
+    Map<String,Object> rewrite(Map<String,Object> configuration, TransferBundle.Resource source, TransferImportOptions options,
+            Map<String,Long> idMap, Long projectId, Map<String,TransferBundle.Resource> included,
+            Map<String,Map<Long,Long>> childMap, Map<String,Long> importedHeads) {
         Map<String, Map<String, Object>> descriptors = new LinkedHashMap<>();
         TransferVersionReferences.descriptors(source).forEach(row -> descriptors.put(String.valueOf(row.get("path")), row));
         Map<String, Object> mappings = new LinkedHashMap<>();
@@ -189,38 +238,54 @@ public class TransferVersionService {
         for (var reference : TransferVersionReferences.scan(source.configuration())) {
             var descriptor = descriptors.get(reference.path());
             var binding = options.normalizedVersionBindings().get(reference.key(source.key()));
-            if (binding == null && (Boolean.TRUE.equals(options.createProject()) || options.updatingSetProject())) {
-                String owner = includedModel(descriptor, included);
-                if (owner != null) {
-                    Long targetModel = idMap.get(owner);
-                    Long fieldId = childMap.getOrDefault(owner, Map.of()).get(reference.refId());
-                    if (targetModel == null || fieldId == null) throw new IllegalArgumentException("缺少包内模型或输出字段的导入结果");
-                    long version;
-                    if (options.updatingSetProject()) {
-                        var governed = governedResources.selectOne(new LambdaQueryWrapper<GovernedResource>()
-                                .eq(GovernedResource::getResourceType,"MODEL").eq(GovernedResource::getResourceId,targetModel).last(org.springframework.transaction.support.TransactionSynchronizationManager.isActualTransactionActive()
-                                        && !org.springframework.transaction.support.TransactionSynchronizationManager.isCurrentTransactionReadOnly(), "FOR UPDATE"));
-                        if (governed == null || governed.getEffectiveVersionId() == null) throw new IllegalArgumentException("更新的随包模型尚无生效版本");
-                        version = governed.getEffectiveVersionId();
+            if (binding == null) {
+                String owner = includedVersion(descriptor, included);
+                if (owner != null && "RULE".equals(reference.refType())) {
+                    Long targetId = idMap.get(owner), version = importedHeads.get(owner);
+                    if (targetId == null || version == null) throw new IllegalArgumentException("固定子规则尚未分配目标版本：" + reference.path());
+                    if (reference.scriptPath() != null) {
+                        var edits = scriptEdits.computeIfAbsent(reference.scriptPath(), ignored -> new ArrayList<>());
+                        edits.add(new ScriptEdit(reference.idStart(), reference.idEnd(), JSON.toJSONString(targetId.toString())));
+                        edits.add(new ScriptEdit(reference.versionStart(), reference.versionEnd(), JSON.toJSONString(version.toString())));
                     } else {
-                        var versions = candidates("MODEL_OUTPUT", targetModel);
-                        if (versions.size() != 1) throw new IllegalArgumentException("新建模型须有唯一已发布版本才能自动关联");
-                        version = Long.parseLong(versions.get(0).get("versionId").toString());
+                        TransferJsonPath.replace(configuration,TransferJsonPath.child(reference.path(),reference.idField()),targetId);
+                        TransferJsonPath.replace(configuration,TransferJsonPath.child(reference.path(),reference.versionField()),version);
                     }
-                    binding = new TransferVersionBinding(targetModel, version, fieldId, version);
+                    mappings.put(reference.key(source.key()),Map.of("refId",targetId,"versionId",version,"mode","FIXED"));
+                    continue;
                 }
+                if (owner != null) {
+                    Long targetOwner = idMap.get(owner);
+                    Long fieldId = Set.of("MODEL_OUTPUT", "DATA_OBJECT").contains(reference.refType())
+                            ? childMap.getOrDefault(owner, Map.of()).get(reference.refId()) : targetOwner;
+                    if (targetOwner == null || fieldId == null) throw new IllegalArgumentException("缺少随包资源或字段的导入结果：" + owner + " " + reference.path());
+                    // ID 来自本次实际写入或复用的模型，历史版本数量不影响选取当前生效快照。
+                    var governed = governedResources.selectOne(new LambdaQueryWrapper<GovernedResource>()
+                            .eq(GovernedResource::getResourceType, ownerType(reference.refType())).eq(GovernedResource::getResourceId, targetOwner)
+                            .last(org.springframework.transaction.support.TransactionSynchronizationManager.isActualTransactionActive()
+                                    && !org.springframework.transaction.support.TransactionSynchronizationManager.isCurrentTransactionReadOnly(), "FOR UPDATE"));
+                    if (governed == null || governed.getEffectiveVersionId() == null)
+                        throw new IllegalArgumentException("包内资源尚无目标生效版本：" + owner);
+                    long version = importedHeads.getOrDefault(owner,governed.getEffectiveVersionId());
+                    binding = new TransferVersionBinding(targetOwner, version, fieldId, version);
+                }
+            }
+            String ownerKey = ownerType(reference.refType()) + ":" + descriptor.get("ownerId");
+            if ("LATEST".equals(reference.versionSource()) && binding == null && included.containsKey(ownerKey)) {
+                Long id = idMap.get(ownerKey);
+                if (id == null) throw new IllegalArgumentException("缺少随包最新版依赖：" + ownerKey);
+                // The draft references the destination rule by ID. Normal publication still validates its active head.
+                scriptEdits.computeIfAbsent(reference.scriptPath(), ignored -> new ArrayList<>())
+                        .add(new ScriptEdit(reference.idStart(),reference.idEnd(),JSON.toJSONString(id.toString())));
+                mappings.put(reference.key(source.key()),Map.of("refId",id,"mode","LATEST"));
+                continue;
             }
             String scope = "GLOBAL".equals(configuration.get("scope")) ? "GLOBAL" : options.normalizedScope();
             if (binding == null && options.updatingSetProject()) binding = verifiedSourceBinding(descriptor,scope,projectId);
             Map<String, Object> target = target(descriptor, binding, scope, projectId);
             String type = ownerType(reference.refType());
-            Object ownerId = descriptor.get("ownerId");
-            Long mappedOwner = ownerId == null ? null : idMap.get(type + ":" + ownerId);
-            if (mappedOwner != null && !mappedOwner.equals(binding.resourceId())) throw new IllegalArgumentException("固定版本与资源映射的目标归属不一致: " + reference.key(source.key()));
-            String sourceLine = type + ":" + Objects.toString(ownerId, String.valueOf(reference.refId())) + ":" + reference.versionSource() + ":" + reference.versionId();
-            String targetLine = binding.resourceId() + ":" + binding.versionId();
-            String previous = consistent.putIfAbsent(sourceLine, targetLine);
-            if (previous != null && !previous.equals(targetLine)) throw new IllegalArgumentException("同一源版本的字段必须绑定同一个目标版本");
+            checkMappedOwner(idMap, descriptor, binding);
+            checkVersionLine(consistent, descriptor, binding);
             if (reference.scriptPath() != null) {
                 var edits = scriptEdits.computeIfAbsent(reference.scriptPath(), ignored -> new ArrayList<>());
                 edits.add(new ScriptEdit(reference.idStart(), reference.idEnd(), JSON.toJSONString(String.valueOf(target.get("refId")))));
@@ -246,6 +311,24 @@ public class TransferVersionService {
         return mappings;
     }
 
+    private static void checkVersionLine(Map<String,String> reviewed, Map<String,Object> source, TransferVersionBinding binding) {
+        String key = ownerType(String.valueOf(source.get("refType"))) + ":" + source.getOrDefault("ownerId", source.get("refId"))
+                + ":" + source.get("versionSource") + ":" + source.get("versionId");
+        String target = binding.resourceId() + ":" + binding.versionId();
+        String previous = reviewed.putIfAbsent(key, target);
+        if (previous != null && !previous.equals(target))
+            throw new IllegalArgumentException("同一源版本的字段必须绑定同一个目标版本：" + key + "，当前选择为 " + previous + " 和 " + target);
+    }
+
+    private static void checkMappedOwner(Map<String, Long> mapped, Map<String, Object> descriptor, TransferVersionBinding binding) {
+        if (binding == null || descriptor.get("ownerId") == null) return;
+        String ownerKey = ownerType(String.valueOf(descriptor.get("refType"))) + ":" + descriptor.get("ownerId");
+        Long target = mapped.get(ownerKey);
+        if (target != null && !target.equals(binding.resourceId()))
+            throw new IllegalArgumentException("固定版本归属不一致：" + descriptor.get("referenceKey") + " 引用的 " + ownerKey
+                    + " 映射到目标 #" + target + "，所选版本属于 #" + binding.resourceId() + "。请核对关联后重新预检");
+    }
+
     private record ScriptEdit(int start, int end, String value) { }
 
     protected Map<String, Object> target(Map<String, Object> source, TransferVersionBinding binding, String scope, Long projectId) {
@@ -268,7 +351,7 @@ public class TransferVersionService {
                 result.put("refId", binding.resourceId()); result.put("mode", "LATEST"); return result;
             }
             var version = rules.resolveSnapshot(binding.resourceId(), binding.versionId());
-            if (!Objects.equals(version.getId(), binding.expectedSnapshotId())) throw new IllegalStateException("目标规则版本已被覆盖，请重新预检");
+            if (!Objects.equals(version.getId(), binding.expectedSnapshotId())) throw new IllegalStateException("目标规则固定版本已变化：规则 " + binding.resourceId() + " 的版本绑定 ID " + binding.versionId() + " 当前对应快照 " + version.getId() + "，预检记录的是 " + binding.expectedSnapshotId() + "，请重新预检");
             if (version.getArtifactId() == null || version.getRevisionId() == null) throw new IllegalArgumentException("目标规则版本缺少执行制品");
             result.put("refId", binding.resourceId()); result.put("snapshotId", version.getId()); result.put("version", RuleVersionBindingService.businessVersion(version));
             result.put("digest", version.getArtifactDigest()); return result;
@@ -278,8 +361,10 @@ public class TransferVersionService {
                 .last(org.springframework.transaction.support.TransactionSynchronizationManager.isActualTransactionActive()
                         && !org.springframework.transaction.support.TransactionSynchronizationManager.isCurrentTransactionReadOnly(), "FOR UPDATE"));
         if (owner == null || "DELETED".equals(owner.getEffectiveStatus())) throw new IllegalArgumentException("目标资源不存在或已删除");
-        var version = resources.configurationVersion(type, binding.resourceId(), binding.versionId());
-        if (!version.getId().equals(binding.expectedSnapshotId())) throw new IllegalStateException("目标资源版本已被覆盖，请重新预检");
+        Long selected = latest ? owner.getEffectiveVersionId() : binding.versionId();
+        if (selected == null) throw new IllegalArgumentException("目标资源尚无已发布的生产版本");
+        var version = resources.configurationVersion(type, binding.resourceId(), selected);
+        if (!latest && !version.getId().equals(binding.expectedSnapshotId())) throw new IllegalStateException("目标资源固定版本已变化：" + type + " #" + binding.resourceId() + " 的版本绑定 ID " + binding.versionId() + " 当前对应快照 " + version.getId() + "，预检记录的是 " + binding.expectedSnapshotId() + "，请重新预检");
         JSONObject payload = JSON.parseObject(version.getSnapshotJson());
         result.put("ownerLabel", first(payload, "varLabel", "objectLabel", "modelName", "funcName", "apiName", "varCode", "objectCode", "modelCode", "funcCode", "apiCode"));
         if ("EXTERNAL_API".equals(type)) {

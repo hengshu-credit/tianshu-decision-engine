@@ -43,6 +43,10 @@ class TransferPageSettings {
     private static final List<String> SCENARIO = List.of("scenarioName", "description", "requestJson",
             "responseJson", "expectationJson", "businessCodePath", "sortOrder", "includeInDoc", "status");
 
+    static boolean hasTestCases(TransferResourceType type) {
+        return type == TransferResourceType.RULE || CASES.containsKey(type);
+    }
+
     List<Map<String,Object>> export(TransferKey key) {
         long owner = key.id();
         if (key.type() == TransferResourceType.PROJECT) {

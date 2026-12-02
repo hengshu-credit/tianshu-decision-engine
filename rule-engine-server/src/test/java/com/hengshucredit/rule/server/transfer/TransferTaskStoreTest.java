@@ -104,7 +104,7 @@ public class TransferTaskStoreTest {
         var login = new com.hengshucredit.rule.server.consolelogin.RuleEngineConsoleLoginProperties();
         login.setEnabled(false);
         var transaction = new TransactionTemplate(new DataSourceTransactionManager(db.getDataSource()));
-        var tasks = new TransferTaskService(store, transfer, null, null, audit, new ConsoleProjectAccess(),
+        var tasks = new TransferTaskService(store, transfer, null, audit, new ConsoleProjectAccess(),
                 new ConsoleAccessGuard(login, null), new ConsoleOperatorResolver(), transaction);
         var request = new TransferTaskService.Request(id, TransferTaskService.Operation.EXPORT, null, null,
                 new TransferExportRequest(roots, true), null);
@@ -142,9 +142,9 @@ public class TransferTaskStoreTest {
         assertThrows(IllegalArgumentException.class, () -> store.owned(id, "b".repeat(64)));
     }
 
-    @Test public void projectSetTasksCarryStringEncodedTargetIdsThroughPreviewAndApply() throws Exception {
+    @Test public void projectSetTasksCarryExactTargetIdsIntoPreviewAndPendingApproval() throws Exception {
         var json = new com.fasterxml.jackson.databind.ObjectMapper();
-        var options = json.readValue("{\"setTargets\":{\"HENGSHUCREDIT\":\"9007199254740993\"},\"updateFunctions\":true,\"setOverwriteSelections\":{\"HENGSHUCREDIT\":{\"RULE:31\":\"token\"}}}",
+        var options = json.readValue("{\"setTargets\":{\"HENGSHUCREDIT\":\"9007199254740993\"},\"skipTestCases\":true,\"updateFunctions\":true,\"setOverwriteSelections\":{\"HENGSHUCREDIT\":{\"RULE:31\":\"token\"}}}",
                 TransferImportOptions.class);
         assertThrows(IllegalArgumentException.class, options::requireSinglePackageOptions);
         var uploadId = UUID.randomUUID();
@@ -154,10 +154,11 @@ public class TransferTaskStoreTest {
         String digest = "b".repeat(64);
         var set = new TransferProjectSetService(null, null, null, null) {
             @Override Result process(java.io.InputStream input, long size, String expected, String actor,
-                                     boolean functions, Map<String,Long> selected, Map<String,Map<String,String>> choices,
-                                     TransferProgress progress) {
+                                     boolean functions, Map<String,Long> selected, Map<String,Map<String,String>> choices, boolean skipCases,
+                                     TransferProgress progress, TransferImportDecisions decisions) {
                 try (input) { assertEquals(77, input.read()); } catch (java.io.IOException ex) { throw new AssertionError(ex); }
                 assertTrue(functions);
+                assertTrue(skipCases);
                 assertEquals(Map.of("HENGSHUCREDIT", Map.of("RULE:31", "token")), choices);
                 assertEquals(targets.isEmpty() ? null : digest, expected);
                 targets.add(selected);
@@ -167,8 +168,18 @@ public class TransferTaskStoreTest {
         var login = new com.hengshucredit.rule.server.consolelogin.RuleEngineConsoleLoginProperties();
         login.setEnabled(false);
         var transaction = new TransactionTemplate(new DataSourceTransactionManager(db.getDataSource()));
-        var tasks = new TransferTaskService(store, null, null, set, null, new ConsoleProjectAccess(),
+        var tasks = new TransferTaskService(store, null, set, null, new ConsoleProjectAccess(),
                 new ConsoleAccessGuard(login, null), new ConsoleOperatorResolver(), transaction);
+        var plans=new TransferImportPlanService(null,null,null,null,null,null,null,json,transaction.getTransactionManager()) {
+            @Override public Map<String,Object> submit(java.nio.file.Path file,boolean group,String expected,TransferImportOptions intent,String actor) throws java.io.IOException {
+                assertTrue(group); assertEquals(digest,expected); assertArrayEquals(new byte[]{77},java.nio.file.Files.readAllBytes(file));
+                assertTrue(intent.skipTestCases()); assertTrue(intent.updateFunctions());
+                assertEquals(Map.of("HENGSHUCREDIT",Map.of("RULE:31","token")),intent.setOverwriteSelections());
+                targets.add(intent.setTargets());
+                return Map.of("digest",digest,"planStatus","PENDING","applied",false,"approvalRequestId",54);
+            }
+        };
+        org.springframework.test.util.ReflectionTestUtils.setField(tasks,"importPlans",plans);
         try {
             for (var operation : List.of(TransferTaskService.Operation.SET_PREVIEW, TransferTaskService.Operation.SET_IMPORT)) {
                 UUID taskId = UUID.randomUUID();
@@ -182,7 +193,11 @@ public class TransferTaskStoreTest {
                 var changed = json.readValue("{\"setOverwriteSelections\":{}}", TransferImportOptions.class);
                 var changedRequest = new TransferTaskService.Request(taskId, operation, uploadId, request.digest(), null, changed);
                 assertThrows(IllegalArgumentException.class, () -> tasks.submit(changedRequest, session));
-                assertEquals(digest, tasks.status(taskId,session,0).result().get("digest"));
+                var receipt=tasks.status(taskId,session,0).result();
+                assertEquals(digest,receipt.get("digest"));
+                if(operation==TransferTaskService.Operation.SET_IMPORT) {
+                    assertEquals("PENDING",receipt.get("planStatus")); assertEquals(false,receipt.get("applied"));
+                }
             }
             assertEquals(List.of(Map.of("HENGSHUCREDIT",9007199254740993L), Map.of("HENGSHUCREDIT",9007199254740993L)), targets);
         } finally { tasks.close(); }

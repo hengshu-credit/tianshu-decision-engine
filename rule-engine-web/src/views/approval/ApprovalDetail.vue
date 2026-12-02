@@ -35,6 +35,8 @@
         </div>
       </div>
     </header>
+    <transfer-plan-receipt v-if="request?.resourceType === 'TRANSFER_PLAN' && requestSnapshot().id"
+      :id="requestSnapshot().id" :approval-status="request.status" />
 
     <main :aria-busy="loading" class="detail-content">
       <template v-if="request">
@@ -354,6 +356,7 @@ import {
 import { listRuleRevisions } from '@/api/definition'
 import { hasPermission } from '@/security/permissionState'
 import ApprovalActionDialog from './ApprovalActionDialog.vue'
+import TransferPlanReceipt from '@/components/transfer/TransferPlanReceipt.vue'
 import { approvalActions, canManageDraft } from './approvalActions'
 import { formatSnapshotJson } from '@/utils/versionSnapshot'
 import { parseMetadataResponse } from '@/utils/metadataResponse'
@@ -365,7 +368,7 @@ import LineageGraph from '@/views/lineage/LineageGraph.vue'
 export default {
   name: 'ApprovalDetail',
   mixins: [workspaceTabTitleMixin(vm => vm.request ? vm.resourceTitle : '')],
-  components: { ApprovalActionDialog, EditorHeightHandle, VersionSnapshotPanel, RuleVersionDiff, LineageGraph },
+  components: { TransferPlanReceipt, ApprovalActionDialog, EditorHeightHandle, VersionSnapshotPanel, RuleVersionDiff, LineageGraph },
   setup() {
     return {
       route: useRoute(),
@@ -516,6 +519,7 @@ export default {
     resourceTitle() {
       if (!this.request) return '审批详情'
       const value = this.requestSnapshot()
+      if (this.request.resourceType === 'TRANSFER_PLAN') return value.planName || '离线导入方案'
       if (this.isSystemSetting && value.settingName) return `系统配置 · ${value.settingName}`
       if (
         this.request.resourceType === 'RULE_PROJECT_BINDING' &&
@@ -945,7 +949,7 @@ export default {
         FIELD_VALIDATION: '字段校验',
         BILLING_CONFIG: '计费配置',
         SYSTEM_SETTING: '系统配置',
-        EXPERIMENT: '分流',
+        EXPERIMENT: '分流', TRANSFER_PLAN: '迁移方案',
         PROJECT: '项目'
       }[type] || type
     },

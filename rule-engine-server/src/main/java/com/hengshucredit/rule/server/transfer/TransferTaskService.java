@@ -28,9 +28,9 @@ import java.util.concurrent.TimeUnit;
 @Service
 public class TransferTaskService {
     private static final Logger log = LoggerFactory.getLogger(TransferTaskService.class);
+    @jakarta.annotation.Resource private TransferImportPlanService importPlans;
     private final TransferTaskStore store;
     private final OfflineResourceTransferService transfer;
-    private final OfflineResourceImportService importer;
     private final TransferProjectSetService projectSets;
     private final OfflineTransferLogService audit;
     private final ConsoleProjectAccess projects;
@@ -41,8 +41,13 @@ public class TransferTaskService {
     private final ThreadPoolExecutor worker = new ThreadPoolExecutor(1, 1, 0, TimeUnit.SECONDS,
             new ArrayBlockingQueue<>(16), r -> new Thread(r, "offline-transfer"));
 
-    public enum Operation { EXPORT, PREVIEW, IMPORT, IMPORT_AND_VERIFY, SET_PREVIEW, SET_IMPORT;
-        boolean singleImport() { return this == IMPORT || this == IMPORT_AND_VERIFY; }
+    void scheduleApproved(Runnable operation) {
+        try { worker.execute(projects.wrap(operation)); }
+        catch(java.util.concurrent.RejectedExecutionException full) { log.warn("迁移执行队列已满，已批准方案可从审批详情继续"); }
+    }
+
+    public enum Operation { EXPORT, PREVIEW, IMPORT, IMPORT_AND_VERIFY, SET_PREVIEW, SET_IMPORT, PLAN_SUBMIT, SET_PLAN_SUBMIT, INSPECT, SET_INSPECT;
+        boolean singleImport() { return this == IMPORT || this == IMPORT_AND_VERIFY || this == PLAN_SUBMIT; }
         public String permission() { return this == EXPORT ? "transfer:export" : "transfer:import"; }
     }
 
@@ -51,12 +56,11 @@ public class TransferTaskService {
     public record Status(String status, List<TransferTaskStore.Action> actions, Map<String, Object> result) {}
 
     public TransferTaskService(TransferTaskStore store, OfflineResourceTransferService transfer,
-                               OfflineResourceImportService importer, TransferProjectSetService projectSets,
+                               TransferProjectSetService projectSets,
                                OfflineTransferLogService audit, ConsoleProjectAccess projects, ConsoleAccessGuard access,
                                ConsoleOperatorResolver operators, TransactionTemplate transaction) {
         this.store = store;
         this.transfer = transfer;
-        this.importer = importer;
         this.projectSets = projectSets;
         this.audit = audit;
         this.projects = projects;
@@ -77,14 +81,15 @@ public class TransferTaskService {
         if (operation == Operation.PREVIEW || operation.singleImport()) request.options().requireSinglePackageOptions();
         if (operation == Operation.IMPORT_AND_VERIFY && !Boolean.TRUE.equals(request.options().publishRules()))
             throw new IllegalArgumentException("请确认回归并发布导入的规则");
-        if (operation == Operation.SET_IMPORT && (request.digest() == null || !request.digest().matches("[0-9a-f]{64}")))
+        if ((operation == Operation.SET_IMPORT || operation == Operation.SET_PLAN_SUBMIT) && (request.digest() == null || !request.digest().matches("[0-9a-f]{64}")))
             throw new IllegalArgumentException("请先预检项目合集");
         UUID id = request.taskId();
         String actor = operators.resolve();
         var options = request.options();
         if ((operation == Operation.SET_PREVIEW || operation == Operation.SET_IMPORT) && options != null && options.overwriteSelection() != null)
             throw new IllegalArgumentException("项目合集的覆盖选择须按成员项目提交");
-        String fingerprint = options == null || options.overwriteSelection() == null && options.setOverwriteSelections() == null
+        String fingerprint = options == null || !operation.singleImport() && operation!=Operation.SET_PLAN_SUBMIT && operation!=Operation.SET_IMPORT
+                && options.overwriteSelection() == null && options.setOverwriteSelections() == null
                 ? null : Sha256Digests.bytes(CanonicalJson.writeBytes(request));
         try { store.create(id, session, operation.name(), "RUNNING", 0, fingerprint); }
         catch (DuplicateKeyException retry) {
@@ -125,8 +130,8 @@ public class TransferTaskService {
             try {
                 try (var out = Files.newOutputStream(archive)) { store.writeFile(file, out); }
                 progress.report(6, "校验配置包结构和内容摘要");
-                if (request.operation().singleImport() || request.operation() == Operation.PREVIEW) {
-                    decoded = new TransferBundleCodec().decodeDeferred(archive);
+                if (request.operation().singleImport() || request.operation() == Operation.PREVIEW || request.operation()==Operation.INSPECT) {
+                    decoded = TransferArchivedRuleVersions.expand(new TransferBundleCodec().decodeDeferred(archive));
                 }
                 var verified = decoded;
                 transaction.executeWithoutResult(tx -> {
@@ -170,32 +175,32 @@ public class TransferTaskService {
     }
 
     private Object process(Request request, int size, Path archive, TransferBundleCodec.Decoded decoded, String actor, TransferProgress progress) {
-        if (request.operation() == Operation.SET_PREVIEW || request.operation() == Operation.SET_IMPORT) {
+        if (request.operation()==Operation.SET_INSPECT) return projectSets.inventory(archive);
+        if (request.operation()==Operation.INSPECT) {
+            var members=decoded.bundle().resources().stream().filter(item->item.key().startsWith("PROJECT:"))
+                    .map(item->Map.of("code",String.valueOf(item.configuration().get("projectCode")),
+                            "name",java.util.Objects.toString(item.configuration().get("projectName"),""),"key",item.key())).toList();
+            return Map.of("members",members,"digest",decoded.packageDigest());
+        }
+        if (request.operation().singleImport() || request.operation()==Operation.SET_IMPORT || request.operation()==Operation.SET_PLAN_SUBMIT) {
+            try {
+                progress.report(85,"核对目标版本并提交迁移审批");
+                return importPlans.submit(archive,request.operation()==Operation.SET_IMPORT || request.operation()==Operation.SET_PLAN_SUBMIT,request.digest(),request.options(),actor);
+            } catch (IOException e) { throw new UncheckedIOException("无法保存待审制品",e); }
+        }
+        if (request.operation() == Operation.SET_PREVIEW) {
             try {
                 return projectSets.process(Files.newInputStream(archive), size,
                         request.operation() == Operation.SET_IMPORT ? request.digest() : null, actor,
                         request.options() != null && request.options().updateFunctions(),
                         request.options() == null ? Map.of() : request.options().setTargets(),
-                        request.options() == null ? null : request.options().setOverwriteSelections(), progress);
+                        request.options() == null ? null : request.options().setOverwriteSelections(),
+                        request.options() != null && request.options().skipTestCases(), progress,request.options()==null ? null : request.options().decisions());
             } catch (IOException error) { throw new UncheckedIOException("无法读取项目合集", error); }
         }
         var options = request.options();
-        boolean preview = request.operation() == Operation.PREVIEW;
-        if (preview) return transfer.preview(decoded, options, progress);
-        boolean verify = request.operation() == Operation.IMPORT_AND_VERIFY;
-        var result = importer.apply(decoded, options, actor, TransferInstallationBindings.Profile.EMPTY, false, verify, progress);
-        if (verify) {
-            Map<String,String> requested = new java.util.LinkedHashMap<>();
-            for (var resource : decoded.bundle().resources()) {
-                var type = TransferKey.parse(resource.key()).type();
-                if (type == TransferResourceType.RULE || type == TransferResourceType.EXPERIMENT)
-                    requested.put(resource.key(), String.valueOf(resource.configuration().get(type.codeField)));
-            }
-            result.put("publicationSteps", projectSets.publicationSteps(result, requested));
-        }
-        result.put("options", options);
-        audit.recordDecodedImport(decoded, decoded.packageDigest(), result, actor, null);
-        return result;
+        if (request.operation()!=Operation.PREVIEW) throw new IllegalArgumentException("不支持的迁移任务类型");
+        return options.decisions()==null ? transfer.preview(decoded,options,progress) : importPlans.previewSingle(decoded,options,progress);
     }
 
     private void fail(UUID id, Exception failure) {
@@ -204,7 +209,9 @@ public class TransferTaskService {
                 || failure instanceof com.hengshucredit.rule.server.security.ConsoleAccessDeniedException
                 || failure instanceof com.hengshucredit.rule.server.common.RuleGovernanceException
                 ? failure.getMessage() : "迁移执行失败，请联系管理员核对服务端日志（任务 " + id + "）";
-        store.finish(id.toString(), "FAILED", 0, Map.of("message", detail == null ? "迁移执行失败" : detail));
+        String message=detail==null ? "迁移执行失败" : detail;
+        store.finish(id.toString(),"FAILED",0,failure instanceof TransferPlanIssue located
+                ? Map.of("message",message,"issues",List.of(located.issue())) : Map.of("message",message));
     }
 
     private void recordFailure(Request request, String actor, RuntimeException failure, TransferBundleCodec.Decoded decoded) {

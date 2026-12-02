@@ -31,6 +31,34 @@ public class TransferVersionServiceTest {
         assertEquals(true, row.get("valid")); assertEquals(binding, row.get("binding"));
         assertEquals("目标阈值", ((Map<?, ?>) row.get("target")).get("ownerLabel"));
     }
+    @Test public void normalZipToExistingProjectRebindsBundledFixedModelToActualTargetFieldAndSnapshot() {
+        var payload = Map.<String,Object>of("id", 50, "modelName", "评分卡", "scope", "GLOBAL", "outputFields",
+                List.of(Map.of("id", 601, "fieldName", "score", "fieldType", "DOUBLE")));
+        version(80, 9, "MODEL", com.alibaba.fastjson.JSON.toJSONString(payload));
+        owner.setEffectiveVersionId(80L);
+        owner.setResourceType("MODEL");
+        var model = new TransferBundle.Resource("MODEL:2", Map.of("_transferSourceGovernedSnapshot", 117,
+                "outputFields", List.of(Map.of("id", 3, "fieldName", "score", "fieldType", "DOUBLE"))), List.of(), List.of());
+        Map<String,Object> operand = Map.of("refType", "MODEL_OUTPUT", "versionMode", "FIXED", "refId", 3,
+                "versionId", 117, "versionSource", "BUSINESS_VERSION");
+        Map<String,Object> config = Map.of("leftOperand", operand, "leftVarId", 3);
+        var ref = new LinkedHashMap<>(TransferVersionReferences.scan(config).get(0).descriptor());
+        ref.put("sourceGovernedSnapshotId", 117); ref.put("ownerId", 2); ref.put("valueType", "DOUBLE");
+        var rule = new TransferBundle.Resource("RULE:7", config, List.of(), List.of(), List.of(ref));
+        var resources = List.of(rule, model);
+        var options = new TransferImportOptions(9L, "PROJECT", "REUSE", "OVERWRITE", "", false, null, null, Map.of());
+        var preview = service.preview(resources, options).get(0);
+        assertEquals(true, preview.get("valid"));
+        assertEquals("MODEL:2", preview.get("includedModel"));
+        var writable = TransferBundle.copyConfiguration(config);
+        service.rewrite(writable, rule, options, Map.of("MODEL:2", 50L), 9L, TransferSelection.index(resources),
+                Map.of("MODEL:2", Map.of(3L, 601L)));
+        assertEquals(601L, TransferJsonPath.read(writable, "/leftVarId"));
+        assertEquals(601L, TransferJsonPath.read(writable, "/leftOperand/refId"));
+        assertEquals(80L, TransferJsonPath.read(writable, "/leftOperand/versionId"));
+        assertEquals(50L, TransferJsonPath.read(writable, "/leftOperand/versionOwnerId"));
+    }
+
     private final TransferVersionService service = new TransferVersionService();
     private final Map<Long, GovernedResourceVersion> versions = new LinkedHashMap<>();
     private final GovernedResource owner = new GovernedResource();

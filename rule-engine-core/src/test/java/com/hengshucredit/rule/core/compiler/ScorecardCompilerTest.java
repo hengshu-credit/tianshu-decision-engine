@@ -10,6 +10,7 @@ import java.util.Map;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
 public class ScorecardCompilerTest {
@@ -21,6 +22,14 @@ public class ScorecardCompilerTest {
     public void setUp() {
         compiler = new ScorecardCompiler();
         engine = new QLExpressEngine();
+    }
+
+    @Test
+    public void emptyExplicitOutputIsReportedAtTheScoreFieldBeforeScriptGeneration() {
+        CompileResult result=compiler.compile("{\"resultVar\":{\"varCode\":\"\",\"operand\":null},\"scoreItems\":[]}");
+        assertFalse(result.isSuccess());
+        assertEquals("$.resultVar",result.getErrorPath());
+        assertNull(result.getCompiledScript());
     }
 
     @Test

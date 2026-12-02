@@ -76,7 +76,7 @@ async function installTransferRoutes(page, projectSet, packagePreview = {}, impo
           previews.push(task.options)
           task.wait = delayNextPreview
           delayNextPreview = null
-        } else imports.push(task.options)
+        } else if (!['INSPECT','SET_INSPECT'].includes(task.operation)) imports.push(task.options)
       }
       tasks.set(task.taskId, task)
       data = task.taskId
@@ -99,9 +99,12 @@ async function installTransferRoutes(page, projectSet, packagePreview = {}, impo
             ...(typeof packagePreview === 'function' ? packagePreview(task.options) : packagePreview) }
           : importResult || { status: 'APPLIED', resources: [{ resourceType: 'RULE', action: 'CREATED', targetId: 201 }] },
       }
-      if (task.operation === 'SET_PREVIEW' || task.operation === 'SET_IMPORT' && typeof projectSet === 'function') {
+      if (['INSPECT','SET_INSPECT'].includes(task.operation)) {
+        // Older stored receipts have no inventory rows. Resuming them still uses the approval submission endpoint.
+        data.result = {}
+      } else if (task.operation === 'SET_PREVIEW' || task.operation === 'SET_PLAN_SUBMIT' && typeof projectSet === 'function') {
         data.result = typeof projectSet === 'function' ? projectSet(task) : projectSet
-      } else if (task.operation === 'SET_IMPORT') {
+      } else if (task.operation === 'SET_PLAN_SUBMIT') {
         data.status = 'FAILED'
         data.result = { message: '模型发布校验失败：转换函数参数数量应为 5，实际为 7' }
       }
@@ -282,7 +285,7 @@ test('项目合集从上次导入记录切换为原项目更新，复核变更�
     resourceCode: 'CREDIT_ADMISSION', targetProjectId: '7', changedFields: ['ruleName'], token: 'credit-review' }
   const fixture = await installTransferRoutes(page, task => {
     const updating = task.options.setTargets.Credit === '7'
-    const applied = task.operation === 'SET_IMPORT'
+    const applied = task.operation === 'SET_PLAN_SUBMIT'
     return { digest: 'set-hash', ready: updating && !applied, applied: applied || !updating, publicationCount: 1,
       projects: [{ code: 'Credit', resources: 22, settings: 2, issues: [], overwriteCandidates: updating ? [candidate] : [] },
         { code: 'Supplier', resources: 10, settings: 0, issues: [], overwriteCandidates: updating ? [{ ...candidate,
@@ -315,8 +318,8 @@ test('项目合集从上次导入记录切换为原项目更新，复核变更�
   await expect(confirm).toContainText('Supplier 新建项目')
   await expect(confirm).toContainText('9007199254740995')
   await expect(confirm).toContainText('将执行启用的固定用例并审批发布')
-  await expect(confirm).toContainText('已选 2 / 2 项')
-  await confirm.getByRole('checkbox', { name: '覆盖 Supplier · 规则 · SUPPLIER_RULE', exact: true }).uncheck()
+  await expect(confirm).toContainText('已选 0 / 2 项')
+  await confirm.getByRole('checkbox', { name: '覆盖 Credit · 规则 · CREDIT_ADMISSION', exact: true }).check()
   await expect(confirm).toContainText('已选 1 / 2 项')
   await confirm.getByRole('button', { name: '确认导入', exact: true }).click()
   await expect(page.locator('.import-options .el-alert')).toContainText('配置已导入，发布未完成')
@@ -340,7 +343,7 @@ test('合集成员的共享函数定义冲突可在预检查看，并由用户�
       resourceType: 'FUNCTION', resourceCode: 'SCORE', token: code, changedFields: ['implMethod'] }],
   }))
   const fixture = await installTransferRoutes(page, task => ({
-    projects, digest: 'set-hash', applied: task.operation === 'SET_IMPORT', ready: true,
+    projects, digest: 'set-hash', applied: task.operation === 'SET_PLAN_SUBMIT', ready: true,
   }))
   await page.goto(baseUrl + '#/transfer')
   await page.locator('input[type=file]').setInputFiles({ name: 'shared.project-set.zip', mimeType: 'application/zip', buffer: Buffer.from('shared') })
@@ -351,7 +354,8 @@ test('合集成员的共享函数定义冲突可在预检查看，并由用户�
   }
   await page.getByRole('button', { name: '导入项目合集', exact: true }).click()
   const confirm = page.getByRole('dialog', { name: '确认导入项目合集' })
-  await confirm.getByRole('checkbox', { name: '覆盖 Supplier · 函数 · SCORE' }).uncheck()
+  await expect(confirm.getByRole('checkbox', { name: '覆盖 Supplier · 函数 · SCORE' })).not.toBeChecked()
+  await confirm.getByRole('checkbox', { name: '覆盖 Credit · 函数 · SCORE' }).check()
   await confirm.getByRole('button', { name: '确认导入', exact: true }).click()
   await expect(page.getByRole('status').filter({ hasText: '项目合集已导入' })).toBeVisible()
   expect(fixture.imports[0].setOverwriteSelections).toEqual({ Credit: { 'FUNCTION:1': 'Credit' }, Supplier: {} })
@@ -612,7 +616,7 @@ test('后台预检在切换菜单后继续，返回显示同一进度和顺序�
   expect(await action.evaluate(el => el.scrollWidth > el.clientWidth && getComputedStyle(el).textOverflow === 'ellipsis')).toBe(true)
   await action.click()
   const log = page.getByRole('dialog', { name: '预览冲突执行日志' })
-  await expect(log.locator('li').first()).toContainText('上传配置包')
+  await expect(log.locator('li').first()).toContainText('复用已上传的配置包')
   await expect(log.locator('li').last()).toContainText('核对冲突和引用')
   finish()
   await expect(log.locator('li').last()).toContainText('预检完成')
@@ -634,7 +638,7 @@ test('新建项目与发布策略显示和发送一致', async ({ page }, testIn
   await page.getByRole('button', { name: '确认导入', exact: true }).click()
   const confirm = page.getByRole('dialog', { name: '确认导入' })
   await expect(confirm).toContainText('新项目「新授信项目」')
-  await expect(confirm).toContainText('规则将按选项发布')
+  await expect(confirm).toContainText('再审批发布')
   await confirm.getByRole('button', { name: '确定', exact: true }).click()
   await expect(page.getByRole('dialog', { name: '导入结果' })).toContainText('规则已按所选策略发布')
   expect(fixture.imports).toEqual([fixture.previews[0]])
@@ -691,3 +695,81 @@ test('资源候选加载失败后显示行内说明，再次搜索可恢复', as
   expect(fixture.searches).toHaveLength(2)
   fixture.assertClean()
 })
+
+for (const scheme of ['LIGHT', 'DARK']) {
+  test(`${scheme} 全量导入对照保留跨页选择和目标编辑，提交后等待审批`, async ({ page }) => {
+    const items = Array.from({ length: 26 }, (_, index) => ({
+      key: 'VARIABLE:' + (index + 1), resourceCode: 'v' + (index + 1), resourceName: '变量 ' + (index + 1),
+      sourceProjectCode: 'credit', sourceProjectName: '授信项目', resourceType: 'VARIABLE', scope: 'PROJECT',
+      subtype: 'INPUT', builtIn: false, sourceVersion: 1, sourceLatest: null, targetVersion: 1, targetId: String(200 + index),
+    }))
+    await page.addInitScript(value => localStorage.setItem('tianshu-ui-theme-v1', JSON.stringify({ colorScheme: value })), scheme)
+    const pending = []
+    const fixture = await installTransferRoutes(page, null, { resources: items, selectedResourceKeys: items.map(item => item.key) })
+    // The new server first advertises the source inventory, then returns the reviewed selection or its approval receipt.
+    const tasks = new Map()
+    await page.route('**/api/rule/transfer/tasks**', async route => {
+      const url = new URL(route.request().url())
+      if (route.request().method() === 'POST') {
+        const task = route.request().postDataJSON()
+        tasks.set(task.taskId, task)
+        await route.fulfill({ json: platformResponse(task.taskId) })
+        return
+      }
+      const task = tasks.get(url.pathname.split('/').at(-1))
+      if (!task) return route.fallback()
+      let result
+      if (task.operation === 'INSPECT') result = { members: [{ code: 'credit', name: '授信项目' }] }
+      else if (task.operation === 'PREVIEW') result = { packageDigest: 'a'.repeat(64), resources: items, conflicts: [], associations: [], versionAssociations: [], overwriteCandidates: [] }
+      else if (task.operation === 'PLAN_SUBMIT') {
+        pending.push(task.options.decisions.rows)
+        result = { planStatus: 'PENDING', approvalRequestId: '991', applied: false, resources: task.options.decisions.rows }
+      } else throw Error('未知操作 ' + task.operation)
+      await route.fulfill({ json: platformResponse({ status: 'SUCCESS', result, actions: [] }) })
+    })
+    await page.setViewportSize({ width: 1700, height: 920 })
+    await page.goto(baseUrl + '#/transfer')
+    await page.locator('input[type=file]').setInputFiles({ name:'credit.zip', mimeType:'application/zip', buffer:Buffer.from('credit') })
+    await expect(page.locator('.transfer-activity').last()).toContainText('项目清单已读取')
+    await chooseScope(page, '全局')
+    await page.getByRole('button',{name:'预览冲突',exact:true}).click()
+    const dialog=page.getByRole('dialog',{name:'核对导入资源'})
+    await expect(dialog).toBeVisible()
+    await dialog.getByRole('button',{name:'清空勾选'}).click()
+    await expect(dialog.getByRole('button',{name:'提交迁移审批（0）'})).toBeDisabled()
+    await dialog.getByRole('checkbox',{name:'勾选 v1',exact:true}).locator('xpath=ancestor::label').click()
+    const table=dialog.locator('.review-table')
+    const widths=await table.evaluate(el=>{
+      const body=el.querySelector('.el-table__body tr')
+      return [...el.querySelectorAll('.el-table__header-wrapper tr:last-child th')].map(header=>{
+        const key=[...header.classList].find(name=>/^el-table_.*_column_/.test(name))
+        const cell=key && body.querySelector('td.'+key)
+        return cell ? Math.abs(header.getBoundingClientRect().width-cell.getBoundingClientRect().width) : null
+      }).filter(v=>v!==null)
+    })
+    expect(widths.length).toBeGreaterThanOrEqual(8)
+    expect(Math.max(...widths)).toBeLessThanOrEqual(1)
+    const header=table.locator('.el-table__header-wrapper')
+    const before=await header.boundingBox()
+    await table.locator('.el-scrollbar__wrap').evaluate(el=>{el.scrollTop=160})
+    expect(Math.abs((await header.boundingBox()).y-before.y)).toBeLessThanOrEqual(1)
+    await table.locator('.el-scrollbar__wrap').evaluate(el=>{el.scrollTop=0})
+    const codeCell=dialog.locator('[data-review-cell="|VARIABLE:1|targetCode"]')
+    await codeCell.dblclick()
+    const codeEditor=dialog.locator('.review-table .el-input input[aria-label="编码"]')
+    await codeEditor.fill('Preserve_Case'); await codeEditor.press('Enter')
+    await expect(codeCell).toHaveText('Preserve_Case')
+    await codeCell.dblclick(); await codeEditor.fill('discard'); await codeEditor.press('Escape')
+    await expect(codeCell).toHaveText('Preserve_Case')
+    await dialog.locator('.el-pagination .btn-next').click()
+    await dialog.getByRole('checkbox',{name:'勾选 v26',exact:true}).locator('xpath=ancestor::label').click()
+    await dialog.locator('.el-pagination .btn-prev').click()
+    await expect(dialog.getByRole('checkbox',{name:'勾选 v1',exact:true})).toBeChecked()
+    await expect(codeCell).toHaveText('Preserve_Case')
+    await dialog.getByRole('button',{name:'提交迁移审批（2）'}).click()
+    await expect(page.getByRole('button',{name:'查看审批申请 991'})).toBeVisible()
+    expect(pending[0].map(row=>row.key)).toEqual(['VARIABLE:1','VARIABLE:26'])
+    expect(pending[0][0].targetCode).toBe('Preserve_Case')
+    expect(fixture.imports).toEqual([])
+  })
+}

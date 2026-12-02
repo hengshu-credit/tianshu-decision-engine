@@ -5,7 +5,7 @@ test('项目管理统一配置全局项目鉴权，支持多机构、项目授�
   test.setTimeout(90000)
   const origin = process.env.E2E_DEV_BASE_URL || 'http://tianshu.local'
   const base = '/api/rule/institution-auth'
-  const permissions = ['project:view', 'project:edit', 'rule:view', 'experiment:view', 'institution-auth:view', 'institution-auth:manage']
+  const permissions = ['project:view', 'project:edit', 'rule:view', 'experiment:view', 'institution-auth:view', 'institution-auth:create', 'institution-auth:edit', 'institution-auth:reveal', 'institution-auth:status', 'institution-auth:delete', 'project-auth:view', 'project-auth:create', 'project-auth:grant']
   const configurations = [
     { institution: '甲机构', authType: 'BASIC', identifier: 'partner_1' },
     { institution: '甲机构', authType: 'BASIC', identifier: 'partner_2', projectId: 1, existing: true, mode: 'SELECTED', ids: [2, 3] },
@@ -156,7 +156,7 @@ test('全局项目鉴权独立查看权限与逐项目授权在统一入口生�
   const harness = await installDistRoutes(page, { origin, liveStatic: Boolean(process.env.E2E_DEV_BASE_URL), apiData: new Map([
     ['/api/auth/console/config', { loginEnabled: true }],
     ['/api/auth/console/me', () => ({ userId: 1, username: 'operator', projectAccessMode: 'SELECTED', projectIds: [1, 2],
-      projectPermissionOverrides: { 2: { 'project:edit': 'DENY' } }, permissions, defaultPermissions: permissions })],
+      projectPermissionOverrides: { 2: { 'project:edit': 'DENY', 'project-auth:grant': 'DENY' } }, permissions, defaultPermissions: permissions })],
     ['/api/auth/console/preferences/theme', {}], ['POST /api/rule/console/activity', null],
     ['/api/rule/project/list', { records: projects, total: 2 }], [base, () => rows],
     ['PUT ' + base + '/12', ({ request }) => {
@@ -174,7 +174,7 @@ test('全局项目鉴权独立查看权限与逐项目授权在统一入口生�
   await expect(list.getByRole('row').filter({ hasText: '旧版机构账号' })).toContainText('仅全局')
   await expect(list.getByRole('button', { name: '新增鉴权', exact: true })).toBeHidden()
   expect(harness.requests.filter(item => new URL(item.url).pathname === '/api/rule/project/list')).toHaveLength(0)
-  permissions = [...permissions, 'institution-auth:manage', 'project:edit']
+  permissions = [...permissions, 'institution-auth:edit', 'project-auth:grant', 'project:edit']
   await page.reload()
   await open.click()
   for (const name of ['跨项目账号', '全项目账号']) {

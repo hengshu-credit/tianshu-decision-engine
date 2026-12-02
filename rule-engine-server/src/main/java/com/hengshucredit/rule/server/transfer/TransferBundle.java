@@ -22,7 +22,17 @@ public record TransferBundle(List<String> roots, List<Resource> resources, List<
 
     public record Resource(String key, Map<String, Object> configuration, List<Reference> references,
                            List<String> requiredEnvironmentFields, List<Map<String, Object>> versionReferences,
-                           List<Map<String,Object>> pageSettings) {
+                           List<Map<String,Object>> pageSettings, @com.fasterxml.jackson.annotation.JsonIgnore Integer fixedBusinessVersion,
+                           @com.fasterxml.jackson.annotation.JsonIgnore String latestResourceKey) {
+        public Resource(String key, Map<String,Object> configuration, List<Reference> references,
+                        List<String> requiredEnvironmentFields, List<Map<String,Object>> versionReferences,
+                        List<Map<String,Object>> pageSettings, Integer fixedBusinessVersion) {
+            this(key, configuration, references, requiredEnvironmentFields, versionReferences, pageSettings, fixedBusinessVersion, null);
+        }
+        public Resource(String key, Map<String,Object> configuration, List<Reference> references,
+                        List<String> requiredEnvironmentFields, List<Map<String,Object>> versionReferences, List<Map<String,Object>> pageSettings) {
+            this(key, configuration, references, requiredEnvironmentFields, versionReferences, pageSettings, null);
+        }
         public Resource(String key, Map<String,Object> configuration, List<Reference> references,
                         List<String> requiredEnvironmentFields, List<Map<String,Object>> versionReferences) {
             this(key, configuration, references, requiredEnvironmentFields, versionReferences, List.of());

@@ -6,6 +6,16 @@ import { approveGovernanceRequest, getGovernanceRequest, submitGovernanceRequest
 
 const comment = '离线迁移：在目标环境回归并发布'
 
+function validationFailure(data) {
+  if (data?.execution?.success === false && data.execution.errorMessage) return data.execution.errorMessage
+  const validation = data?.validation
+  const paths = [...new Set((validation?.diffs || []).map(diff => diff.path).filter(Boolean))]
+  const checks = (validation?.checks || []).filter(check => check.status === 'FAILED').map(check => check.label || check.path).filter(Boolean)
+  const locations = [...paths, ...checks].slice(0, 6)
+  const cause = validation?.message || '请查看规则测试记录'
+  return locations.length ? cause + '（' + locations.join('、') + '）' : cause
+}
+
 async function approve(id, type, owner, digest, progress) {
   progress('核对审批单和目标资源')
   let request = (await getGovernanceRequest(id)).data?.request
@@ -52,7 +62,7 @@ export async function restorePublishedStep(step, progress) {
       progress(`执行固定用例 · ${item.scenarioName}`)
       const response = await executeApiScenarioValidated(step.targetId, { scenarioId: item.id, executionSource: source }, 1800000)
       if (!response.data?.execution?.success || response.data?.validation?.status !== 'PASSED') {
-        throw new Error(`固定用例「${item.scenarioName}」未通过：${response.data?.validation?.message || response.data?.execution?.errorMessage || '请查看规则测试记录'}`)
+        throw new Error(`规则 ${step.code || step.targetId} 的固定用例「${item.scenarioName}」未通过：${validationFailure(response.data)}`)
       }
     }
     progress('核对固定用例回归结果')

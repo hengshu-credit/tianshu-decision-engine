@@ -45,11 +45,40 @@ final class TransferProjectUpdate {
         if (matches.isEmpty()) return null;
         if (matches.size() != 1) throw new IllegalArgumentException("目标项目中存在多个同编码资源：" + type + " " + code);
         long id = matches.get(0);
-        access.require(type.name(), id, "view");
-        var snapshot = adapters.require(type.name()).loadEffective(id);
-        var config = type == TransferResourceType.MODEL ? secrets.restore(snapshot) : CanonicalJson.readMap(snapshot.snapshotJson());
+        access.require(type.name(),id,"view");
+        var snapshot=adapters.require(type.name()).loadEffective(id);
+        var config=type==TransferResourceType.MODEL ? secrets.restore(snapshot) : CanonicalJson.readMap(snapshot.snapshotJson());
         if (!code.equals(config.get(type.codeField))) throw new IllegalArgumentException("目标资源编码大小写不一致：" + code);
-        return new Target(id, config, snapshot.effectiveStatus(), snapshot.secretDigest());
+        return new Target(id,config,snapshot.effectiveStatus(),snapshot.secretDigest());
+    }
+
+    Target byId(TransferResourceType type,long id,long owner,boolean lock) {
+        access.require(type.name(),id,"view");
+        Long actual=access.projectForResource(type.name(),id);
+        if (type!=TransferResourceType.PROJECT && (actual==null ? 0 : actual)!=owner)
+            throw new IllegalArgumentException("绑定的目标资源不属于所选目标项目："+type+" #"+id);
+        if (lock) jdbc.queryForObject("SELECT id FROM "+type.table+" WHERE id=? FOR UPDATE",Long.class,id);
+        var snapshot=adapters.require(type.name()).loadEffective(id);
+        var config=type==TransferResourceType.MODEL ? secrets.restore(snapshot) : CanonicalJson.readMap(snapshot.snapshotJson());
+        return new Target(id,config,snapshot.effectiveStatus(),snapshot.secretDigest());
+    }
+
+    Map<String,Object> projectLabel(long id) {
+        access.requirePermission("PROJECT",id,"transfer:import");
+        return jdbc.queryForMap("SELECT project_code AS projectCode,project_name AS projectName FROM rule_project WHERE id=? AND status<>-1",id);
+    }
+
+    boolean builtinGlobal(TransferResourceType type, Map<String,Object> source) {
+        if (type!=TransferResourceType.VARIABLE && type!=TransferResourceType.DATA_OBJECT && type!=TransferResourceType.FUNCTION)
+            return false;
+        String code=Objects.toString(source.get(type.codeField),"");
+        if(code.isBlank()) return false;
+        String marker=type==TransferResourceType.VARIABLE ? "(system_constant=1 OR built_in=1)" : "built_in=1";
+        var ids=jdbc.queryForList("SELECT id FROM "+type.table+" WHERE project_id=0 AND BINARY "+StringUtils.camelToUnderline(type.codeField)+"=BINARY ? AND "+marker,Long.class,code);
+        if(ids.isEmpty()) return false;
+        if(ids.size()!=1) throw new IllegalArgumentException("内置资源编码不唯一："+code);
+        access.require(type.name(),ids.get(0),"view");
+        return true;
     }
 
     boolean hasPendingDraft(TransferResourceType type, long id) {

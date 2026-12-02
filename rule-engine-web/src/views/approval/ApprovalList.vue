@@ -199,6 +199,7 @@ const RESOURCE_OPTIONS = [
   { value: 'LIST_RECORD_BATCH', label: '名单内容批次' },
   { value: 'BILLING_CONFIG', label: '计费配置' },
   { value: 'EXPERIMENT', label: '分流' },
+  { value: 'TRANSFER_PLAN', label: '迁移方案' },
   { value: 'PROJECT', label: '项目' },
 ]
 
@@ -422,7 +423,7 @@ export default {
         FIELD_VALIDATION: '字段校验',
         BILLING_CONFIG: '计费配置',
         SYSTEM_SETTING: '系统配置',
-        EXPERIMENT: '分流',
+        EXPERIMENT: '分流', TRANSFER_PLAN: '迁移方案',
         PROJECT: '项目'
       }[type] || type || '资源'
     },

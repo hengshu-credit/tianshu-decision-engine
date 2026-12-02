@@ -117,7 +117,7 @@ public class RuleDraftService {
         if (!compiled.isSuccess()) return new ImportComparison(false, "COMPILE_FAILED", List.of("编译失败：" + compiled.getErrorMessage()));
         revision.setCompiledScript(compiled.getCompiledScript());
         revision.setCompiledType(compiled.getCompiledType());
-        var fields = resolveFields(definition, model);
+        var fields = ImportedRuleFieldLabels.apply(ImportedRuleFieldLabels.capture(configuration),resolveFields(definition, model));
         var closure = resolveDependencies(definition, revision, fields);
         var schemas = schemaService.build(fields.getInputFields(), fields.getOutputFields(),
                 propertySchemas(fields.getInputPropertySchemas()), propertySchemas(fields.getOutputPropertySchemas()));
@@ -173,7 +173,7 @@ public class RuleDraftService {
                 request.getRevisionId(), issues);
 
         RuleFieldAnalyzer.ResolvedFields fields =
-                resolveFields(definition, request.getModelJson());
+                ImportedRuleFieldLabels.apply(revision.getImportFieldLabelsJson(),resolveFields(definition, request.getModelJson()));
         for (RuleValidationIssue issue : fields.getDiagnostics()) {
             if (issue.getRevisionId() == null) {
                 issue.setRevisionId(request.getRevisionId());
@@ -302,7 +302,7 @@ public class RuleDraftService {
         // frozen revision views and execution continue to read the package's own field snapshot.
         RuleFieldAnalyzer.ResolvedFields fields = usesImportedReferenceNamespace(definition, effective)
                 ? new RuleFieldAnalyzer.ResolvedFields(Collections.emptyList(), Collections.emptyList())
-                : resolveFields(definition, effective.getModelJson());
+                : ImportedRuleFieldLabels.apply(effective.getImportFieldLabelsJson(),resolveFields(definition,effective.getModelJson()));
         RuleDefinitionContent content = loadContent(definition.getId());
         if (content == null) {
             content = new RuleDefinitionContent();

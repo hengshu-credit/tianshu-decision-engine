@@ -105,6 +105,31 @@ final class TransferResourceComparison {
         return config.get("_secretConfigured") instanceof Map<?, ?> secrets && secrets.values().stream().anyMatch(Boolean.TRUE::equals);
     }
 
+    private static final Set<String> REVIEW_TEXT = Set.of("projectCode","projectName","ruleCode","ruleName","modelCode","modelName","objectCode",
+            "objectLabel","funcCode","funcName","varCode","varLabel","apiCode","apiName","datasourceCode","datasourceName","fieldName","fieldType",
+            "varType","varSource","scope","modelType","modelFormat","modelDigest","returnType","dbType","status","implType","environment");
+
+    static List<Map<String,Object>> reviewValues(TransferResourceType type,Map<String,Object> source,Map<String,Object> target) {
+        var proposed=normalize(type,source);
+        var current=normalize(type,target);
+        var fields=new java.util.TreeSet<String>();
+        fields.addAll(proposed.keySet());fields.addAll(current.keySet());
+        var rows=new java.util.ArrayList<Map<String,Object>>();
+        for(String field:fields) {
+            if(field.startsWith("_transfer") || Objects.equals(proposed.get(field),current.get(field))) continue;
+            rows.add(Map.of("field",field,"source",reviewValue(field,proposed.get(field)),"target",reviewValue(field,current.get(field))));
+        }
+        return rows;
+    }
+
+    private static String reviewValue(String key,Object value) {
+        if(value==null) return "未配置";
+        if(REVIEW_TEXT.contains(key) || value instanceof Boolean || value instanceof Number)
+            return String.valueOf(value);
+        // Complex definitions and connection details may include credentials. Show their comparison fingerprint.
+        return "已配置 · " + com.hengshucredit.rule.server.artifact.Sha256Digests.text(CanonicalJson.write(value)).substring(0,12);
+    }
+
     static List<String> differences(TransferResourceType type, Map<String,Object> from, Map<String,Object> to) {
         var left = normalize(type, from);
         var right = normalize(type, to);
@@ -119,8 +144,12 @@ final class TransferResourceComparison {
         if (type == TransferResourceType.MODEL && config.get("modelContent") instanceof String content) {
             config.put("modelContent", ModelFileStore.contentDigest(content));
         }
+        for (String marker:List.of("_transferOriginScope","_transferPreserveGlobal","_transferProtectedGlobal","_transferGlobalDestination","_transferNewGlobalProject"))
+            config.remove(marker);
         config.remove("_transferSourceModelVersion");
         config.remove("_transferSourceGovernedSnapshot");
+        config.remove("_transferSourceRuleBinding");
+        config.remove("_transferSourceFunctionVersion");
         // 内置来源由目标环境持久化，不属于可覆盖的业务配置。
         if (type == TransferResourceType.FUNCTION || type == TransferResourceType.DATA_OBJECT || type == TransferResourceType.VARIABLE)
             config.remove("builtIn");

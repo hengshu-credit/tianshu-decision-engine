@@ -156,7 +156,7 @@ describe('ruleDraftMixin', () => {
     definitionApi.getVersionById.mockResolvedValueOnce({ data: { id: 81, definitionId: 30, version: 2, modelJson: '{"rules":[]}' } })
     const wrapper = mountHost()
     await flushPromises()
-    expect(definitionApi.getVersionById).toHaveBeenCalledWith(30, '81')
+    expect(definitionApi.getVersionById).toHaveBeenCalledWith(30, '81', true)
     expect(wrapper.vm.viewRevision).toMatchObject({ id: 81, state: 'VERSION' })
     expect(wrapper.vm.canEditDraft).toBe(true)
     expect(definitionApi.createDraftFromSource).not.toHaveBeenCalled()
@@ -792,7 +792,7 @@ describe('ruleDraftMixin stable source loading', () => {
     const wrapper = mountWithRoute({ sourceType: 'VERSION', sourceId: '9' })
     await flushPromises()
 
-    expect(definitionApi.getVersionById).toHaveBeenCalledWith(30, '9')
+    expect(definitionApi.getVersionById).toHaveBeenCalledWith(30, '9', true)
     expect(wrapper.vm.viewRevision).toMatchObject({
       id: 9,
       state: 'VERSION',
@@ -1015,7 +1015,7 @@ describe('ruleDraftMixin stable source loading', () => {
     ruleDraftMixin.watch['$route.query'].call(wrapper.vm)
     await wrapper.vm.draftGuardPromise
 
-    expect(definitionApi.getVersionById).toHaveBeenCalledWith(30, '9')
+    expect(definitionApi.getVersionById).toHaveBeenCalledWith(30, '9', true)
     expect(wrapper.vm.viewRevision).toMatchObject({ state: 'VERSION', sourceId: '9' })
     wrapper.unmount()
   })
@@ -1091,7 +1091,7 @@ describe('ruleDraftMixin stable source loading', () => {
     const wrapper = mountWithRoute({ sourceType: 'VERSION', sourceId })
     await flushPromises()
 
-    expect(definitionApi.getVersionById).toHaveBeenCalledWith(30, sourceId)
+    expect(definitionApi.getVersionById).toHaveBeenCalledWith(30, sourceId, true)
     expect(wrapper.vm.viewRevision.sourceId).toBe(sourceId)
     wrapper.unmount()
   })
@@ -1129,7 +1129,7 @@ describe('ruleDraftMixin stable source loading', () => {
     const wrapper = mountWithRoute({ sourceType: 'VERSION', sourceId: '9' })
     await flushPromises()
 
-    expect(definitionApi.getVersionById).toHaveBeenCalledWith(30, '9')
+    expect(definitionApi.getVersionById).toHaveBeenCalledWith(30, '9', true)
     resolveVersion({ data: { id: 9, version: 7, modelJson: '{"source":"exact"}' } })
     rejectList(new Error('list unavailable'))
     await wrapper.vm.draftGuardPromise

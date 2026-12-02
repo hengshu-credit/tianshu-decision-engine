@@ -633,7 +633,7 @@ export default {
           const exactSourcePromise = Promise.resolve().then(() =>
             source.sourceType === 'REVISION'
               ? definitionApi.getRuleRevision(definitionId, source.sourceId)
-              : definitionApi.getVersionById(definitionId, source.sourceId)
+              : definitionApi.getVersionById(definitionId, source.sourceId, true)
           )
           const [listResult, sourceResult] = await Promise.allSettled([
             listPromise,
@@ -691,7 +691,7 @@ export default {
         const versions = this.normalizeDesignerVersions(versionResponse)
         if (versions.length) {
           const versionId = String(versions[0].id)
-          const version = unwrap(await definitionApi.getVersionById(definitionId, versionId))
+          const version = unwrap(await definitionApi.getVersionById(definitionId, versionId, true))
           if (!this.isCurrentSource(requestedSourceKey, refreshToken)) return null
           if (!version) throw new Error('最新版本不存在或无法读取')
           this.viewRevision = { ...version, state: 'VERSION', revisionNo: version.businessVersion || version.version, sourceType: 'VERSION', sourceId: versionId }

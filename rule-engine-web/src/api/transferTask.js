@@ -93,7 +93,11 @@ export async function executeTransferTask(payload, file, activity, serverEnd = 9
       after = entry.id
     }
     if (data.actions.length >= 256) continue
-    if (data.status === 'FAILED') throw new Error(data.result?.message || '后台迁移失败')
+    if (data.status === 'FAILED') {
+      const error=new Error(data.result?.message || '后台迁移失败')
+      error.issues=data.result?.issues
+      throw error
+    }
     if (data.status === 'SUCCESS') {
       if (payload.operation !== 'EXPORT') return { data: data.result }
       recordAction(activity, 98, '正在下载已生成的配置包')

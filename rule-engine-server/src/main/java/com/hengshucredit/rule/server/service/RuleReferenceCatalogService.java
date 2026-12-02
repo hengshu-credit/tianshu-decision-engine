@@ -41,9 +41,10 @@ public class RuleReferenceCatalogService {
             revision = revisionMapper.selectById(selectedId);
             if (revision == null || !definitionId.equals(revision.getDefinitionId())) throw new IllegalArgumentException("来源修订不存在或不属于当前规则");
         } else if ("VERSION".equals(sourceType)) {
-            version = definitionService.getVersionById(definitionId, selectedId);
+            version = definitionService.getDesignerVersion(definitionId, selectedId);
             if (version == null) throw new IllegalArgumentException("来源版本不存在或不属于当前规则");
-            revision = version.getRevisionId() == null ? null : revisionMapper.selectById(version.getRevisionId());
+            Long publishedRevision=version.getRevisionId();
+            revision = publishedRevision==null ? null : com.hengshucredit.rule.server.security.PublishedDependencyRead.readPublished(()->revisionMapper.selectById(publishedRevision));
             if (revision != null && !definitionId.equals(revision.getDefinitionId())) throw new IllegalArgumentException("版本修订归属不一致");
         } else if (!"WORKSPACE".equals(sourceType) || !definitionId.equals(selectedId)) {
             throw new IllegalArgumentException("引用目录来源无效");

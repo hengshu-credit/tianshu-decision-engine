@@ -241,7 +241,8 @@ public class ConsoleDataPermissionHandler implements MultiDataPermissionHandler 
             case "decision_artifact_component" -> child(scope, a, "artifact_id", "decision_artifact", depth);
             case "artifact_deployment" -> child(scope, a, "target_definition_id", "rule_definition", depth);
             case "artifact_resource_binding" -> child(scope, a, "deployment_id", "artifact_deployment", depth);
-            case "governed_resource", "governance_approval_request" -> governedModule(scope, table, a, depth);
+            case "governed_resource", "governance_approval_request" -> "(" + a + ".resource_type <> 'TRANSFER_PLAN' AND (" + governedModule(scope, table, a, depth)+ ") OR "
+                    + a + ".resource_type = 'TRANSFER_PLAN' AND " + importPlanScope(scope,table,a) + ")";
             case "governed_resource_version" -> child(scope, a, "governed_resource_id", "governed_resource", depth);
             case "governance_approval_event", "governance_dependency_snapshot" -> child(scope, a, "request_id", "governance_approval_request", depth);
             case "resource_impact_analysis" -> resource(scope, a + ".resource_type", a + ".resource_id", depth);
@@ -365,6 +366,18 @@ public class ConsoleDataPermissionHandler implements MultiDataPermissionHandler 
     private String child(ConsoleProjectAccess.Scope s, String alias, String column, String parent, int depth) {
         String p = "sec_parent_" + depth;
         return "EXISTS (SELECT 1 FROM " + parent + " " + p + " WHERE " + p + ".id = " + alias + "." + column + " AND (" + predicate(s, parent, p, depth + 1) + "))";
+    }
+
+    private String importPlanScope(ConsoleProjectAccess.Scope scope,String table,String alias) {
+        if (!scope.can("transfer:view")) return "1=0";
+        String match="governance_approval_request".equals(table)
+                ? "ip.approval_request_id="+alias+".id" : "ip.id="+alias+".resource_id";
+        String project="ips.target_project_id";
+        String permitted="(("+project+">0 AND "+projectPermission(scope,project,"transfer:view")+")"
+                +(scope.globalCan("transfer:view") ? " OR "+project+"=0" : "")
+                +(scope.allProjects() && scope.permissions().contains("transfer:view") ? " OR "+project+"=-1" : "")+")";
+        return "EXISTS (SELECT 1 FROM offline_import_plan ip JOIN offline_import_plan_scope known ON known.plan_id=ip.id WHERE "+match
+                +" AND NOT EXISTS (SELECT 1 FROM offline_import_plan_scope ips WHERE ips.plan_id=ip.id AND NOT "+permitted+"))";
     }
 
     private String resourceModule(ConsoleProjectAccess.Scope s, String type, String projectId) {

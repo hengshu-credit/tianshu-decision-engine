@@ -81,19 +81,45 @@
           </div>
         </el-upload>
         <el-checkbox v-model="options.updateFunctions" :disabled="!importFile || applying">更新已有函数方法</el-checkbox>
+        <el-checkbox v-model="options.skipTestCases" :disabled="!importFile || applying">跳过包内固定用例，保留目标环境用例</el-checkbox>
+        <section v-if="!isProjectSet && inventory.length>1" class="import-options">
+          <div v-for="member in inventory" :key="member.code" class="set-target-row">
+            <strong>{{ member.name || member.code }} · {{ member.code }}</strong>
+            <el-checkbox :model-value="skippedProjects.includes(member.code)" @change="value=>skipProject(member.code,value)">跳过项目</el-checkbox>
+            <el-checkbox :model-value="Object.hasOwn(setTargetsDraft,member.code)" @change="value=>setMemberUpdate(member.code,value)">更新已有项目</el-checkbox>
+            <project-resource-select v-if="Object.hasOwn(setTargetsDraft,member.code)" v-model="setTargetsDraft[member.code]" required-permission="transfer:import" placeholder="选择目标项目" />
+            <template v-else-if="!skippedProjects.includes(member.code)"><el-input v-model="memberCodesDraft[member.code]" :placeholder="member.code" aria-label="新项目编码" />
+              <el-input v-model="memberNamesDraft[member.code]" :placeholder="member.name || member.code" aria-label="新项目名称" /></template>
+          </div>
+        </section>
+        <div v-if="importFile" class="import-field global-target">
+          <label>独立全局内容去向</label>
+          <el-select v-model="globalMode" aria-label="独立全局内容去向">
+            <el-option label="保留在全局" value="GLOBAL" /><el-option label="已有项目" value="EXISTING" />
+            <el-option label="新建项目" value="NEW" /><el-option label="跳过" value="SKIP" />
+          </el-select>
+          <project-resource-select v-if="globalMode==='EXISTING'" v-model="globalTarget" required-permission="transfer:import" aria-label="全局内容目标项目" />
+          <template v-if="globalMode==='NEW'"><el-input v-model="globalCode" placeholder="目标项目编码" /><el-input v-model="globalName" placeholder="目标项目名称" /></template>
+        </div>
         <section v-if="isProjectSet" class="import-options">
           <p>先预检以识别合集成员。每个成员默认新建项目，也可选择已有项目进行更新。</p>
           <div v-for="project in setMembers" :key="project.code">
             <div class="set-target-row">
               <strong>{{ project.code }}</strong>
+              <el-checkbox :model-value="skippedProjects.includes(project.code)" :aria-label="project.code + ' 跳过项目'"
+                @change="value => { skippedProjects = value ? [...skippedProjects,project.code] : skippedProjects.filter(code=>code!==project.code) }">跳过项目</el-checkbox>
               <el-checkbox :model-value="Object.hasOwn(setTargetsDraft, project.code)" :disabled="applying"
                 :aria-label="project.code + ' 更新已有项目'" @change="setMemberUpdate(project.code, $event)">更新已有项目</el-checkbox>
               <project-resource-select v-if="Object.hasOwn(setTargetsDraft, project.code)" v-model="setTargetsDraft[project.code]"
                 :disabled="applying" required-permission="transfer:import" :aria-label="project.code + ' 目标项目'" placeholder="选择要更新的项目" />
+              <template v-if="!skippedProjects.includes(project.code) && !Object.hasOwn(setTargetsDraft,project.code)">
+                <el-input v-model="memberCodesDraft[project.code]" :aria-label="project.code + ' 新项目编码'" :placeholder="project.code" />
+                <el-input v-model="memberNamesDraft[project.code]" :aria-label="project.code + ' 新项目名称'" placeholder="新项目名称" />
+              </template>
             </div>
             <span v-if="project.resources != null">{{ project.resources }} 个资源 · {{ project.settings }} 项附属配置 · {{ project.exampleRecords || 0 }} 条预置名单记录</span>
             <span v-if="project.installationBound"> · 已配置本安装凭据</span>
-            <details v-if="project.issues?.length && !setResult.applied" class="set-issues">
+            <details v-if="project.issues?.length && !setResult.applied" :open="project.issues.some(issue => issue.includes('权限'))" class="set-issues">
               <summary>查看预检问题（{{ project.issues.length }} 项）</summary>
               <ul><li v-for="[message, count] in project.issueCounts" :key="message">{{ message }}<span v-if="count > 1">（{{ count }} 项）</span></li></ul>
             </details>
@@ -103,6 +129,7 @@
               <ul><li v-for="warning in project.overwriteWarnings" :key="warning">{{ warning }}</li></ul>
             </el-alert>
             <transfer-skipped-resources v-if="setResult?.applied" title="实际跳过的资源" :rows="project.skippedResources || []" />
+            <p v-if="setResult && !project.installationBound && !setResult.applied && !Object.hasOwn(setTargetsDraft, project.code) && project.lineage?.resources?.some(item => ['DATABASE', 'SFTP', 'EXTERNAL_DATASOURCE'].includes(item.resourceType))">新建项目尚未关联本安装的凭据。可先导入草稿，配置目标连接后再验证发布。</p>
             <p v-if="project.overwriteCandidates?.length && !setResult.applied">待确认覆盖 {{ project.overwriteCandidates.length }} 项，可在导入时逐项选择。</p>
             <details v-else-if="project.resourceUpdates?.length" class="set-resource-updates" open>
               <summary>{{ setResult.applied ? '预检更新清单' : '将更新的资源' }}（{{ project.resourceUpdates.length }} 项）</summary>
@@ -116,8 +143,8 @@
           <p v-if="setResult?.applied" role="status">项目合集已导入</p>
           <el-alert v-if="previewError" :title="previewError" type="error" :closable="false" />
           <div class="card-actions">
-            <el-button v-permission="'transfer:import'" :loading="previewing" :disabled="applying || !!setTargetIssue" @click="reviewSet(false)">预检项目合集</el-button>
-            <el-button v-if="!setResult?.applied" v-permission="'transfer:import'" type="primary" :loading="applying" :disabled="!setResult?.ready || previewing" @click="reviewSet(true)">导入项目合集</el-button>
+            <el-button v-permission="'transfer:import'" :loading="previewing" :disabled="inspecting || applying || !!setTargetIssue" @click="reviewSet(false)">预检项目合集</el-button>
+            <el-button v-if="!setResult?.applied" v-permission="'transfer:import'" type="primary" :loading="applying" :disabled="!setResult?.ready || previewing" @click="planSupported ? openResourceReview() : reviewSet(true)">{{ planSupported ? '核对导入资源' : '导入项目合集' }}</el-button>
             <el-button v-else-if="activationIndex < (setResult.steps?.length || 0)" v-permission="'transfer:import'" type="primary" :loading="applying" @click="resumeActivation">继续验证发布</el-button>
           </div>
         </section>
@@ -180,9 +207,9 @@
         </p>
         <el-alert v-if="previewError" :title="previewError" type="error" :closable="false" />
         <div class="card-actions">
-          <el-button v-permission="'transfer:import'" :disabled="!importFile || applying" :loading="previewing" @click="previewPackage">预览冲突</el-button>
+          <el-button v-permission="'transfer:import'" :disabled="!importFile || applying || inspecting" :loading="previewing" @click="previewPackage">预览冲突</el-button>
           <el-button v-if="pendingPublication" v-permission="'transfer:import'" type="primary" :loading="applying" @click="resumeActivation">继续验证发布</el-button>
-          <el-button v-else v-permission="'transfer:import'" type="primary" :disabled="!hasCurrentPreview || applying" :loading="applying" @click="applyPackage">确认导入</el-button>
+          <el-button v-else v-permission="'transfer:import'" type="primary" :disabled="!hasCurrentPreview || applying" :loading="applying" @click="planSupported ? openResourceReview() : applyPackage()">{{ planSupported ? '核对导入资源' : '确认导入' }}</el-button>
         </div>
         </template>
         <transfer-activity :activity="importActivity" :active="pageActive" :has-result="!!importResult && !importActivity?.preview" @show-result="resultVisible = true" />
@@ -211,10 +238,13 @@
           <span class="card-kicker">PREVIEW</span>
           <h2>导入预检</h2>
         </div>
-        <el-tag :type="preview.conflictCount ? 'warning' : 'success'">
-          {{ preview.conflictCount ? preview.conflictCount + ' 个冲突' : '未发现治理快照冲突' }}
+        <el-tag :type="previewDifferences.length ? 'warning' : 'success'">
+          {{ previewDifferences.length ? previewDifferences.length + ' 项差异待核对' : '配置比较完成' }}
         </el-tag>
       </div>
+      <el-alert v-if="preview.permissionIssues?.length" type="warning" title="目标权限待补充" :closable="false">
+        <ul><li v-for="issue in preview.permissionIssues" :key="issue">{{ issue }}</li></ul>
+      </el-alert>
       <div class="preview-summary">
         <span>资源 {{ preview.resources?.length || 0 }} 个</span>
         <span>根节点 {{ preview.roots?.length || 0 }} 个</span>
@@ -264,11 +294,12 @@
         <h3>版本依赖映射</h3>
         <p>逐项选择目标环境已有的已发布版本及字段。版本号和数字 ID 相同不代表同一内容；选择后需重新预检。导入不会覆盖所选目标版本。</p>
         <div v-for="source in preview.versionAssociations" :key="source.referenceKey">
-          <span v-if="source.includedModel">使用随包模型的固定版本和对应输出字段 · {{ source.label }}</span>
+          <span v-if="source.includedLatest">跟随目标环境发布的最新版 · {{ source.ownerCode || source.includedLatest }}</span>
+          <span v-else-if="source.includedModel">使用随包固定版本 · {{ source.label || source.ownerCode || source.refType }}</span>
           <transfer-version-binding-row v-else :source="source" :model-value="versionBindingsDraft[source.referenceKey] || {}" :disabled="applying || previewing" @update:model-value="versionBindingsDraft[source.referenceKey] = $event" />
         </div>
       </section>
-      <el-table :data="preview.conflicts || []" size="small" class="transfer-table">
+      <el-table v-if="previewDifferences.length" :data="previewDifferences" size="small" class="transfer-table">
         <el-table-column prop="resourceType" label="资源类型" width="150" />
         <el-table-column prop="resourceCode" label="编码" min-width="180" />
         <el-table-column prop="conflictType" label="冲突" width="180" />
@@ -338,6 +369,10 @@
       </el-tab-pane>
     </el-tabs>
 
+    <transfer-import-review ref="resourceReview" :busy="applying" @submit="submitReview" @search="item=>searchAssociationCandidates(item,true)" />
+    <el-alert v-if="planReceipt" type="success" :closable="false" :title="planReceipt.planStatus==='PENDING' ? '迁移方案已提交，等待审批' : '已找到对应迁移方案，可查看审批与执行结果'">
+      <el-button link @click="$router.push('/approval/' + planReceipt.approvalRequestId)">查看审批申请 {{ planReceipt.approvalRequestId }}</el-button>
+    </el-alert>
     <transfer-overwrite-dialog v-if="overwriteReview" :title="overwriteReview.title" :message="overwriteReview.message"
       :rows="overwriteReview.rows" :projects="overwriteReview.projects" :project-set="isProjectSet"
       @cancel="finishOverwriteReview()" @confirm="finishOverwriteReview" />
@@ -382,8 +417,9 @@ import { hasPermission } from '@/security/permissionState'
 import { resourceViewPermission } from '@/security/pickerAccess'
 import TransferActivity from '@/components/transfer/TransferActivity.vue'
 import TransferOverwriteDialog from '@/components/transfer/TransferOverwriteDialog.vue'
+import TransferImportReview from '@/components/transfer/TransferImportReview.vue'
 import TransferSkippedResources from '@/components/transfer/TransferSkippedResources.vue'
-import { startActivity, recordAction, endActivity } from '@/api/transferTask'
+import { startActivity, recordAction, endActivity, executeTransferTask } from '@/api/transferTask'
 import { restorePublishedStep } from '@/utils/restoreProjectSet'
 
 const RESOURCE_TYPES = [
@@ -417,7 +453,7 @@ export default {
   created() { if (this.activeTab === 'logs') this.loadLogs() },
   mixins: [pageTabState('activeTab', ['transfer', 'logs'])],
   name: 'OfflineTransfer',
-  components: { TransferActivity, TransferOverwriteDialog, TransferSkippedResources, DismissibleGuidance, RemoteFilterSelect, ProjectResourceSelect, LineageGraph, TransferAssociationPanel, TransferVersionBindingRow, ResourceVersionSelect },
+  components: { TransferImportReview, TransferActivity, TransferOverwriteDialog, TransferSkippedResources, DismissibleGuidance, RemoteFilterSelect, ProjectResourceSelect, LineageGraph, TransferAssociationPanel, TransferVersionBindingRow, ResourceVersionSelect },
   data() {
     return {
       roots: [newRoot(1, this.fetchRootOptionsByKey)],
@@ -434,6 +470,7 @@ export default {
       skippedResources: [],
       importFile: null,
       setResult: null, restoreAfterImport: true, activationIndex: 0,
+      planSupported: false, inspecting: false, inventory: [], skippedProjects: [], memberCodesDraft: {}, memberNamesDraft: {}, globalMode: 'GLOBAL', globalTarget: null, globalCode: '', globalName: '', planReceipt: null,
       setMemberCodes: [],
       setTargetsDraft: Object.create(null),
       preview: null,
@@ -456,7 +493,7 @@ export default {
       selectedExportRootKey: '',
       options: {
         targetScope: 'PROJECT', targetProjectId: '', createProject: false,
-        projectCode: '', projectName: '', publishRules: false, updateFunctions: false,
+        projectCode: '', projectName: '', publishRules: false, updateFunctions: false, skipTestCases: false,
         variablePolicy: 'REUSE', resourcePolicy: 'SUFFIX', suffix: '_imported',
         selectedResourceKeys: [], resourceBindings: {}, fieldBindings: {}
       },
@@ -471,7 +508,8 @@ export default {
   computed: {
     setMembers() {
       if (!this.setResult) return this.setMemberCodes.map(code => ({ code }))
-      return this.setResult.projects.map(project => {
+      return this.setMemberCodes.map(code => {
+        const project=this.setResult.projects.find(p=>p.code===code) || {code}
         const counts = new Map()
         for (const message of project.issues || []) counts.set(message, (counts.get(message) || 0) + 1)
         return { ...project, issueCounts: [...counts] }
@@ -480,6 +518,7 @@ export default {
     setTargetIssue() {
       const selected = new Set()
       for (const [code, value] of Object.entries(this.setTargetsDraft)) {
+        if(this.skippedProjects.includes(code))continue
         const id = normalizeProjectId(value)
         if (!id) return `请选择 ${code} 要更新的目标项目`
         if (selected.has(id)) return '多个合集成员不能更新同一个目标项目'
@@ -491,10 +530,13 @@ export default {
     pendingPublication() { return this.activationIndex < this.activationSteps.length },
     isProjectSet() { return this.importFile?.name?.toLowerCase().endsWith('.project-set.zip') },
     resourceTypes() { return RESOURCE_TYPES.filter(item => hasPermission(resourceViewPermission(item.value))) },
+    previewDifferences() {
+      return (this.preview?.conflicts || []).filter(item => item.conflictType !== 'IDENTICAL' || item.recommendedAction !== 'REUSE')
+    },
     optionsSignature() { return JSON.stringify(this.normalizedOptions()) },
     hasCurrentPreview() {
       return Boolean(this.preview && !this.previewing && this.importFile === this.previewFile
-        && this.optionsSignature === this.previewOptionsSignature && !this.preview.missingFunctionLibraries?.length && !this.preview.modelScanIssue
+        && this.optionsSignature === this.previewOptionsSignature && !this.preview.permissionIssues?.length && !this.preview.missingFunctionLibraries?.length && !this.preview.modelScanIssue
         && !(this.preview.conflicts || []).some(row => ['FUNCTION_UPDATE_REQUIRED', 'FUNCTION_INCOMPATIBLE'].includes(row.conflictType))
         && !(this.preview.resources || []).some(row => row.conflictType === 'TYPE_CONFLICT' && this.resourceActionsDraft[row.key] !== 'SUFFIX')
         && (this.preview.versionAssociations || []).every(row => row.valid))
@@ -738,7 +780,14 @@ export default {
         if (key.startsWith('VARIABLE:') === variables && !this.explicitActionKeys.has(key)) delete this.resourceActionsDraft[key]
       }
     },
-    selectFile(upload) {
+    async selectFile(upload) {
+      this.inspecting=false
+      this.planSupported = false
+      this.inventory = []
+      this.memberCodesDraft = {}
+      this.memberNamesDraft = {}
+      this.skippedProjects = []
+      this.planReceipt = null
       this.skippedResources = []
       this.resultVisible = false
       this.importResult = null
@@ -749,6 +798,7 @@ export default {
       this.importActivity?.controller.abort()
       this.importActivity = null
       this.restoreAfterImport = true
+      this.options.skipTestCases = false
       this.options.updateFunctions = false
       this.importFile = upload?.raw || null
       this.selectedLineageRoot = ''
@@ -760,6 +810,21 @@ export default {
       this.fieldBindingsDraft = {}
       this.versionBindingsDraft = {}
       this.invalidatePreview()
+      const file=this.importFile
+      if (!file) return
+      const activity=startActivity('读取制品清单',true)
+      this.importActivity=activity
+      this.inspecting=true
+      try {
+        const response=await executeTransferTask({operation:this.isProjectSet?'SET_INSPECT':'INSPECT'},file,activity)
+        if (file!==this.importFile) return
+        this.planSupported=Array.isArray(response.data?.members)
+        this.inventory=response.data?.members || []
+        if(this.isProjectSet)this.setMemberCodes=this.inventory.map(member=>member.code)
+        endActivity(activity,'success','项目清单已读取，请确认导入去向')
+      } catch(error) {
+        if(file===this.importFile && !activity.controller.signal.aborted) endActivity(activity,'failed',error.message)
+      } finally { if(file===this.importFile)this.inspecting=false }
     },
     async fetchTargetProjects({ query, pageNum, pageSize }) {
       const response = await listProjects({ keyword: query, pageNum, pageSize })
@@ -838,6 +903,63 @@ export default {
       if (update) this.setTargetsDraft[code] = null
       else delete this.setTargetsDraft[code]
     },
+    skipProject(code,value){this.skippedProjects=value?[...new Set([...this.skippedProjects,code])]:this.skippedProjects.filter(project=>project!==code)},
+    scopeDecisions(rows=null){
+      const projects={}
+      if(this.isProjectSet || this.inventory.length>1)for(const member of this.inventory){
+        const target=this.setTargetsDraft[member.code]
+        projects[member.code]=this.skippedProjects.includes(member.code)?{mode:'SKIP'}:target
+          ? {mode:'EXISTING',projectId:String(target)}
+          : {mode:'NEW',code:this.memberCodesDraft[member.code] || member.code,name:this.memberNamesDraft[member.code] || member.name || member.code}
+      }
+      return {projects,global:{mode:this.globalMode,projectId:this.globalTarget,code:this.globalCode,name:this.globalName},rows}
+    },
+    openResourceReview(keep=false) {
+      const projects=this.isProjectSet ? (this.setResult?.projects || []) : [{code:'',reviewRows:this.preview?.resources || []}]
+      const rows=projects.filter(group=>!this.skippedProjects.includes(group.code)).flatMap(group=>(group.reviewRows || []).map(item=>{
+        const typeLabel=RESOURCE_TYPES.find(t=>t.value===item.resourceType)?.label || item.resourceType
+        const member=item.member || group.code, sourceCode=item.sourceProjectCode || member
+        return {...item,member,rowId:member+'|'+item.key,typeLabel,subtype:item.subtype || '—',
+          builtin:item.builtIn===true?'是':item.builtIn===false?'否':'待核对',projectCode:item.destinationCode || sourceCode || '全局',
+          projectName:item.destinationName || item.sourceProjectName || sourceCode || '全局',scopeLabel:item.scope==='GLOBAL'?'全局':'项目',
+          sourceVersion:item.sourceVersion || item.sourceBusinessVersion || '未声明',sourceLatest:item.sourceLatest==null?'未声明':item.sourceLatest?'是':'否',
+          baselineVersion:item.targetVersion || null,comparison:item.reused?'一致':item.targetId?'有差异':'待新建',
+          differences:item.differences || (item.changedFields || []).map(field=>({field,source:'有变更',target:'现有版本'}))}
+      }))
+      this.$refs.resourceReview?.open(rows,keep)
+    },
+    async submitReview(rows) {
+      if(this.applying || !rows.length)return
+      const file=this.importFile, set=this.isProjectSet
+      const decisions=this.scopeDecisions(rows)
+      const options=set ? {setTargets:Object.fromEntries(Object.entries(this.setTargetsDraft).filter(([code,id])=>!this.skippedProjects.includes(code) && id)),
+        updateFunctions:this.options.updateFunctions,skipTestCases:this.options.skipTestCases,decisions}
+        : {...this.normalizedOptions(),decisions}
+      this.applying=true
+      const activity=this.importActivity=startActivity('提交迁移审批',true)
+      try {
+        const checked=await executeTransferTask({operation:set?'SET_PREVIEW':'PREVIEW',options},file,activity,62)
+        if(file!==this.importFile)return
+        const preview=checked.data || {}
+        const issues=set ? (preview.projects || []).flatMap(project=>(project.issues || []).map(message=>{
+          const row=(project.reviewRows || []).find(r=>message.includes('（'+r.key+'）') || message.includes(r.key+' ') || message.startsWith(r.resourceType+' · '+r.resourceCode+'：'))
+          return row?{member:project.code,rowId:project.code+'|'+row.key,code:row.resourceCode,version:row.targetVersion,
+            field:message.includes('权限')?'permission':message.includes('版本')?'association':'action',message}:{member:project.code,message}
+        })) : (preview.problems || (preview.permissionIssues || []).map(message=>({message})))
+        if(issues.length || set && !preview.ready){this.$refs.resourceReview.fail(issues.length?issues:[{message:'请重新预检迁移方案'}]);endActivity(activity,'warning','请处理预检问题');return}
+        const selectedTokens=group=>Object.fromEntries((group.overwriteCandidates || []).filter(c=>rows.some(r=>r.member===(group.code || '') && r.key===c.sourceKey
+          && (r.action==='OVERWRITE' || r.action==='OVERWRITE_FIXED' || r.action==='NEW_VERSION' && r.latest))).map(c=>[c.sourceKey,c.token]))
+        if(set)options.setOverwriteSelections=Object.fromEntries(preview.projects.map(p=>[p.code,selectedTokens(p)]))
+        else options.overwriteSelection=selectedTokens(preview)
+        const response=await executeTransferTask({operation:set?'SET_PLAN_SUBMIT':'PLAN_SUBMIT',digest:set?preview.digest:preview.packageDigest,options},file,activity)
+        if(!response.data?.approvalRequestId)throw new Error('迁移审批申请未创建')
+        this.planReceipt=response.data;this.$refs.resourceReview.visible=false
+        endActivity(activity,'success','迁移审批申请已提交')
+      }catch(error){
+        this.$refs.resourceReview.fail(error.issues || [{message:error.message || '迁移审批申请未创建'}])
+        endActivity(activity,'failed',error.message || '提交失败')
+      }finally{this.applying=false}
+    },
     async confirmOverwrite(title, message, projects) {
       const rows = projects.flatMap(project => (project.overwriteCandidates || []).map(item => ({
         ...item, member: project.code,
@@ -887,14 +1009,24 @@ export default {
         }
         if (file !== this.importFile || requestId !== this.previewRequestId) return
         activity = this.importActivity = startActivity(apply ? '导入项目合集' : '预检项目合集', !apply, apply ? this.importActivity : null)
-        const response = await transferProjectSet(file, digest, activity, restore ? 75 : 98, updateFunctions, setTargets, setOverwriteSelections)
+        const response = !apply && this.inventory.length
+          ? await executeTransferTask({operation:'SET_PREVIEW',options:{updateFunctions,setTargets,skipTestCases:this.options.skipTestCases,decisions:this.scopeDecisions()}},file,activity)
+          : await transferProjectSet(file,digest,activity,restore?75:98,updateFunctions,setTargets,setOverwriteSelections,this.options.skipTestCases)
         activity.controller.signal.throwIfAborted()
+        if (apply && response.data?.planStatus==='PENDING') {
+          this.planReceipt=response.data
+          endActivity(activity,'success','迁移审批申请已提交')
+          return
+        }
         if (!response.data?.digest || !Array.isArray(response.data.projects) || (apply && (response.data.applied !== true || response.data.digest !== digest))) {
           throw new Error(apply ? '服务端未确认合集导入结果，请重新预检并核对迁移日志' : '服务端未返回完整的项目合集预检结果')
         }
         this.setResult = response.data
-        this.setMemberCodes = this.setResult.projects.map(project => project.code)
-        if (!apply) this.selectLineageProject(this.setMemberCodes[0])
+        this.setMemberCodes = this.inventory.length ? this.inventory.map(p=>p.code) : this.setResult.projects.map(project => project.code)
+        if (!apply) {
+          this.selectLineageProject(this.setMemberCodes[0])
+          if(this.planSupported && this.setResult.projects.some(project=>project.reviewRows?.length))this.openResourceReview()
+        }
         this.activationIndex = 0
         if (restore) await this.runActivation(activity, 75)
         const conflicts = this.setResult.projects.reduce((total, project) => total + project.issues.length, 0)
@@ -930,7 +1062,9 @@ export default {
       this.previewing = true
       const activity = this.importActivity = startActivity('预览冲突', true)
       try {
-        const response = await previewResourceTransfer(file, options, activity)
+        const response = this.inventory.length>1
+          ? await executeTransferTask({operation:'PREVIEW',options:{...options,decisions:this.scopeDecisions()}},file,activity)
+          : await previewResourceTransfer(file,options,activity)
         if (requestId !== this.previewRequestId || file !== this.importFile) return
         if (signature !== this.optionsSignature) {
           endActivity(activity, 'warning', '导入选项已更改，请重新预览冲突')
@@ -946,15 +1080,21 @@ export default {
           if (item.selectedAction) this.resourceActionsDraft[item.key] = item.selectedAction
         })
         this.resourceBindingsDraft = { ...(this.options.resourceBindings || {}), ...this.resourceBindingsDraft }
+        for (const edge of this.preview.associations || []) {
+          if (edge.sameCodeCandidateCount === 1 && edge.suggestedTargetId && this.resourceBindingsDraft[edge.targetKey] == null) {
+            this.resourceBindingsDraft[edge.targetKey] = String(edge.suggestedTargetId)
+          }
+        }
         this.fieldBindingsDraft = { ...(this.options.fieldBindings || {}), ...this.fieldBindingsDraft }
         this.selectedLineageRoot = response.data.roots?.[0]
           || response.data.resources?.[0]?.key || ''
         this.previewFile = file
         // 服务端回填的资源选择和处理策略属于本次预检结果；后续手工修改仍使签名失效。
         this.previewOptionsSignature = this.optionsSignature
-        const count = this.preview.conflictCount || 0
-        endActivity(activity, this.preview.modelScanIssue || count ? 'warning' : 'success',
-          this.preview.modelScanIssue || (count ? `预检完成，发现 ${count} 项冲突` : '预检完成，请核对导入选项'))
+        if(this.planSupported && this.preview.resources?.length)this.openResourceReview()
+        const count = this.previewDifferences.length
+        endActivity(activity, this.preview.permissionIssues?.length || this.preview.modelScanIssue || count ? 'warning' : 'success',
+          this.preview.permissionIssues?.[0] || this.preview.modelScanIssue || (count ? `预检完成，有 ${count} 项差异待核对` : '预检完成，请核对导入选项'))
       } catch (error) {
         if (requestId === this.previewRequestId) {
           this.previewError = error.message || '预检失败，请重新预览冲突'
@@ -980,9 +1120,9 @@ export default {
       const requestId = this.previewRequestId
       const projectHint = options.targetScope === 'GLOBAL' ? '全局范围'
         : options.createProject ? `新项目「${options.projectName || options.projectCode}」` : '所选项目'
-      const verify = options.publishRules && this.preview.ruleCaseCount > 0
-      const ruleHint = verify ? `先保存草稿和 ${this.preview.ruleCaseCount} 个固定用例，在目标环境运行启用用例并审批发布。回归可能实际调用外数、写入名单`
-        : options.publishRules ? '规则将按选项发布，固定依赖使用预检确认的目标版本' : '规则只创建目标环境草稿'
+      const verify = Boolean(options.publishRules)
+      const ruleHint = verify ? `先保存草稿和 ${this.preview.ruleCaseCount || 0} 个包内固定用例。目标环境有启用用例时先回归，再审批发布。回归可能实际调用外数、写入名单`
+        : '规则只创建目标环境草稿'
       this.applying = true
       try {
         const report = this.preview
@@ -1000,6 +1140,11 @@ export default {
         this.activationIndex = 0
         const response = verify ? await importResourceTransfer(file, options, activity, true)
           : await importResourceTransfer(file, options, activity)
+        if(response.data?.planStatus==='PENDING') {
+          this.planReceipt=response.data
+          endActivity(activity,'success','迁移审批申请已提交')
+          return
+        }
         this.importResult = response.data
         activity.controller.signal.throwIfAborted()
         const codes = new Map((report.resources || []).map(row => [row.key, row.resourceCode]))
@@ -1038,7 +1183,7 @@ export default {
         versionBindings: { ...this.versionBindingsDraft },
       }
     },
-    async searchAssociationCandidates(association) {
+    async searchAssociationCandidates(association,fromReview=false) {
       if (!association) return
       try {
         const response = await listTransferResources({
@@ -1055,12 +1200,12 @@ export default {
           projectId: item.projectId,
           fields: item.fields || [],
         }))
-        const target = (this.preview.associations || []).find((item) => item.referenceKey === association.referenceKey)
+        const target = fromReview ? association : (this.preview?.associations || []).find((item) => item.referenceKey === association.referenceKey)
         if (target) {
           target.candidates = candidates
           const targetResourceId = association.targetResourceId || this.resourceBindingsDraft[association.targetKey]
           if (target.childPath && targetResourceId) {
-            const fieldsResponse = await listTransferResourceFields('DATA_OBJECT', targetResourceId)
+            const fieldsResponse = await listTransferResourceFields(association.targetResourceType,targetResourceId)
             target.fieldCandidates = fieldsResponse.data || []
           }
         }
@@ -1069,6 +1214,10 @@ export default {
       }
     },
     resourceActionOptions(item) {
+      if (item.sourceVersionMode === 'FIXED' && item.conflictType === 'FIXED_VERSION') return [
+        { value: 'NEW_FIXED', label: '新建独立版本，保留生产版' },
+        { value: 'OVERWRITE_FIXED', label: '覆盖生产同号版本' },
+      ]
       if (item.conflictType === 'TYPE_CONFLICT') return [{ value: 'SUFFIX', label: '新建并追加后缀' }]
       return [
         { value: 'REUSE', label: '复用现有内容' },
@@ -1077,6 +1226,12 @@ export default {
       ]
     },
     validateTargetOptions() {
+      if(this.globalMode==='EXISTING' && !this.globalTarget){ElMessage.warning('请选择独立全局内容的目标项目');return false}
+      if(this.globalMode==='NEW' && !this.globalCode.trim()){ElMessage.warning('请填写独立全局内容的目标项目编码');return false}
+      if(this.inventory.length>1 && !this.isProjectSet){
+        if(this.setTargetIssue){ElMessage.warning(this.setTargetIssue);return false}
+        return this.inventory.some(member=>!this.skippedProjects.includes(member.code))
+      }
       if (this.options.targetScope === 'PROJECT' && this.options.createProject) {
         const error = reservedCodeError(this.options.projectCode)
         if (error) { this.$message.warning(error); return false }

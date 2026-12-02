@@ -2,7 +2,9 @@
   <section v-if="activity" class="transfer-activity" :aria-label="activity.title + '进度'">
     <div class="progress-line">
       <el-progress :percentage="activity.percent" :status="barStatus" :show-text="false" />
-      <span>{{ activity.percent }}%</span>
+      <span v-if="activity.status === 'failed'" role="status">执行失败</span>
+      <span v-else-if="activity.status === 'warning'" role="status">待处理</span>
+      <span v-else>{{ activity.percent }}%</span>
     </div>
     <button type="button" class="current-action" :aria-label="'查看' + activity.title + '执行日志'" @click="visible = true">
       {{ currentMessage }}

@@ -100,7 +100,8 @@ public class RuleGovernanceSubmissionService {
         // A different draft may own the compatibility projection; freeze the selected revision instead.
         if (fieldAnalyzer != null && definitionService != null) {
             var definition = definitionService.getById(revision.getDefinitionId());
-            var fields = fieldAnalyzer.resolveFields(definition.getId(), revision.getModelJson(), definition.getModelType(), definition.getProjectId());
+            var fields = ImportedRuleFieldLabels.apply(revision.getImportFieldLabelsJson(), fieldAnalyzer.resolveFields(
+                    definition.getId(),revision.getModelJson(),definition.getModelType(),definition.getProjectId()));
             RuleDefinitionContent content = new RuleDefinitionContent();
             content.setDefinitionId(revision.getDefinitionId()); content.setModelJson(revision.getModelJson());
             content.setCompiledScript(revision.getCompiledScript()); content.setCompiledType(revision.getCompiledType());

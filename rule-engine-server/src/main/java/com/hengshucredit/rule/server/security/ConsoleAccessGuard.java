@@ -43,6 +43,7 @@ public class ConsoleAccessGuard {
     }
 
     public boolean canResource(String type, String action) {
+        if ("TRANSFER_PLAN".equals(type)) return can("transfer:view") && ("view".equals(action) || can("transfer:import"));
         String module = resourceModule(type);
         if (can(module + ":" + action)) return true;
         if ("variable".equals(module) && (can("constant:" + action) || can("builtin-constant:" + action))) return true;
@@ -68,6 +69,7 @@ public class ConsoleAccessGuard {
             case "BILLING_CONFIG" -> "billing";
             case "SYSTEM_SETTING" -> "system";
             case "EXPERIMENT" -> "experiment";
+            case "TRANSFER_PLAN" -> "transfer";
             default -> throw new IllegalArgumentException("不支持的资源类型: " + type);
         };
     }

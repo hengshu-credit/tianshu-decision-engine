@@ -86,18 +86,20 @@ public class RuleTestTargetResolver {
         if ("PREVIEW".equals(source.getSourceType())) {
             namespaceGuard.requireLocalNamespace(definition, source.getBaseSourceType(), Long.valueOf(source.getBaseSourceId()));
             return draftTarget(definition, projectId,
-                    modelJson, modelType == null || modelType.isBlank() ? definition.getModelType() : modelType, identity);
+                    modelJson, modelType == null || modelType.isBlank() ? definition.getModelType() : modelType, identity,null);
         }
 
         RuleDefinitionVersion version = null;
         Long sourceId = Long.valueOf(source.getSourceId());
         Long revisionId = sourceId;
         if ("VERSION".equals(source.getSourceType())) {
-            version = definitionService.getVersionById(definitionId, sourceId);
+            version = definitionService.getDesignerVersion(definitionId, sourceId);
             if (version == null) throw new IllegalArgumentException("指定版本快照不存在或不属于当前规则");
             revisionId = version.getRevisionId();
         }
-        RuleRevision revision = revisionId == null ? null : revisionMapper.selectById(revisionId);
+        Long selectedRevision=revisionId;
+        RuleRevision revision = selectedRevision==null ? null : version==null ? revisionMapper.selectById(selectedRevision)
+                : com.hengshucredit.rule.server.security.PublishedDependencyRead.readPublished(()->revisionMapper.selectById(selectedRevision));
         if (revision == null || !definitionId.equals(revision.getDefinitionId()) || "DELETED".equals(revision.getState()))
             throw new IllegalArgumentException("指定修订不存在、已删除或不属于当前规则");
         identity.setRevisionId(String.valueOf(revision.getId()));
@@ -109,7 +111,7 @@ public class RuleTestTargetResolver {
                 throw new RuleGovernanceException(409, "TEST_DRAFT_LOCK_CONFLICT", "草稿已变化，请重新加载测试字段后重试", List.of());
             namespaceGuard.requireLocalNamespace(definition, revision);
             identity.setLockVersion(revision.getLockVersion());
-            return draftTarget(definition, projectId, revision.getModelJson(), definition.getModelType(), identity);
+            return draftTarget(definition, projectId, revision.getModelJson(), definition.getModelType(), identity,revision.getImportFieldLabelsJson());
         }
         if (source.getLockVersion() != null)
             throw new RuleGovernanceException(409, "TEST_DRAFT_STATE_CHANGED", "草稿状态已变化，请重新选择测试来源", List.of());
@@ -142,11 +144,12 @@ public class RuleTestTargetResolver {
     }
 
     private Target draftTarget(RuleDefinition definition, Long projectId, String modelJson, String modelType,
-                               RuleTestExecutionIdentity identity) {
+                               RuleTestExecutionIdentity identity, String importLabels) {
         modelType = modelType == null ? definition.getModelType() : modelType.trim().toUpperCase(java.util.Locale.ROOT);
         CompileResult compiled = compileService.compilePreview(definition.getId(), modelJson, modelType);
         if (!compiled.isSuccess()) throw new IllegalArgumentException(compiled.getErrorMessage());
-        RuleFieldAnalyzer.ResolvedFields fields = fieldAnalyzer.resolveFields(definition.getId(), modelJson, modelType, projectId);
+        RuleFieldAnalyzer.ResolvedFields fields = ImportedRuleFieldLabels.apply(importLabels,
+                fieldAnalyzer.resolveFields(definition.getId(), modelJson, modelType, projectId));
         var error = fields.getDiagnostics().stream().filter(issue -> "ERROR".equals(issue.getSeverity())).findFirst();
         if (error.isPresent()) throw new IllegalArgumentException(error.get().getMessage());
         return target(definition, projectId, modelJson, modelType, compiled.getCompiledScript(), fields, null, null, identity);

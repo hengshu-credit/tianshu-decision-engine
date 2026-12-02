@@ -125,15 +125,26 @@ public class RuleReferenceNamespaceGuard {
         if (revisionId != null) { traversal.path.remove(revisionId); traversal.completed.add(revisionId); }
     }
 
+    @jakarta.annotation.Resource private RuleVersionBindingService publishedBindings;
+
+    private RuleRevision loadVersionRevision(Long id,boolean published) {
+        return published ? com.hengshucredit.rule.server.security.PublishedDependencyRead.readPublished(()->loadRevision(id)) : loadRevision(id);
+    }
+
     private void visitVersion(Long definitionId, Long versionId, Traversal traversal) {
         RuleDefinitionVersion version = positive(versionId) ? loadVersion(versionId) : null;
+        boolean bound=false;
+        if(version==null && positive(versionId) && publishedBindings!=null) {
+            version=publishedBindings.designSnapshot(definitionId,versionId);
+            bound=version!=null;
+        }
         if (version == null || !versionId.equals(version.getId()) || !definitionId.equals(version.getDefinitionId())) throw unverifiable();
         if (version.getRevisionId() == null) {
             // Pre-artifact local snapshots are supported, but cannot establish provenance in an imported workspace.
             if (version.getArtifactId() != null || version.getArtifactDigest() != null || hasImportedDeployment(definitionId)) throw unverifiable();
             return;
         }
-        RuleRevision revision = loadRevision(version.getRevisionId());
+        RuleRevision revision = loadVersionRevision(version.getRevisionId(),bound);
         if (revision == null || !Objects.equals(version.getArtifactId(), revision.getArtifactId())) throw unverifiable();
         if (version.getArtifactId() == null && version.getArtifactDigest() != null) throw unverifiable();
         visitRevision(definitionId, revision, traversal);

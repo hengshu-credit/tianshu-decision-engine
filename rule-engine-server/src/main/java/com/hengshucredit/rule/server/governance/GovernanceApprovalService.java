@@ -1107,7 +1107,7 @@ public class GovernanceApprovalService {
 
     private void restrictVisibleResources(LambdaQueryWrapper<GovernanceApprovalRequest> query) {
         if (accessGuard == null) return;
-        List<String> types = List.of("VARIABLE", "DATA_OBJECT", "FIELD_VALIDATION", "MODEL", "EXTERNAL_DATASOURCE", "EXTERNAL_API", "DATABASE", "SFTP", "FUNCTION", "RULE", "RULE_PROJECT_BINDING", "LIST_LIBRARY", "LIST_RECORD_BATCH", "BILLING_CONFIG", "EXPERIMENT", "PROJECT", "SYSTEM_SETTING");
+        List<String> types = List.of("VARIABLE", "DATA_OBJECT", "FIELD_VALIDATION", "MODEL", "EXTERNAL_DATASOURCE", "EXTERNAL_API", "DATABASE", "SFTP", "FUNCTION", "RULE", "RULE_PROJECT_BINDING", "LIST_LIBRARY", "LIST_RECORD_BATCH", "BILLING_CONFIG", "EXPERIMENT", "PROJECT", "SYSTEM_SETTING", "TRANSFER_PLAN");
         List<String> visible = types.stream().filter(type -> accessGuard.canResource(type, "view")).toList();
         if (visible.isEmpty()) query.eq(GovernanceApprovalRequest::getId, -1L);
         else query.in(GovernanceApprovalRequest::getResourceType, visible);
@@ -1119,10 +1119,15 @@ public class GovernanceApprovalService {
         return value == null ? 0L : value;
     }
 
+    @jakarta.annotation.Resource @org.springframework.context.annotation.Lazy
+    private com.hengshucredit.rule.server.transfer.TransferImportPlanService importPlans;
+
     public GovernanceRequestDetail detail(Long requestId) {
         GovernanceApprovalRequest request =
                 requireRequest(requestId);
         requireResourcePermission(request.getResourceType(), "view");
+        if ("TRANSFER_PLAN".equals(request.getResourceType()))
+            importPlans.requireReviewVisibility(request.getId(),request.getDraftSnapshotJson());
         GovernedResourceVersion base =
                 findVersion(request.getBaseVersionId());
         ResourceSnapshot left = base == null
@@ -1452,7 +1457,7 @@ public class GovernanceApprovalService {
                                     GovernedResource resource) {
         if (request.getPublishMode() != null) {
             if (resource == null || "DELETED".equals(resource.getEffectiveStatus())) return true;
-            if ("NEW".equals(request.getPublishMode())) return false;
+            if ("NEW".equals(request.getPublishMode()) || "NEW_FIXED".equals(request.getPublishMode())) return false;
             try {
                 return !Objects.equals(request.getExpectedTargetSnapshotId(),
                         versionHead(request.getResourceType(), request.getResourceId(), request.getTargetVersionId()).getId());

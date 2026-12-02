@@ -33,17 +33,19 @@ export function listTransferVersionCandidates(refType, resourceId) {
   return request({ ...metadataResponse, url: '/rule/transfer/version-candidates', method: 'get', params: { refType, resourceId } })
 }
 
-export function transferProjectSet(file, digest = null, activity = null, serverEnd = 98, updateFunctions = false, setTargets = {}, setOverwriteSelections) {
+export function transferProjectSet(file, digest = null, activity = null, serverEnd = 98, updateFunctions = false, setTargets = {}, setOverwriteSelections, skipTestCases = false) {
   const options = { updateFunctions, setTargets }
+  if (skipTestCases) options.skipTestCases = true
   if (digest && setOverwriteSelections !== undefined) options.setOverwriteSelections = setOverwriteSelections
-  if (activity) return executeTransferTask({ operation: digest ? 'SET_IMPORT' : 'SET_PREVIEW', digest, options }, file, activity, serverEnd)
+  if (activity) return executeTransferTask({ operation: digest ? 'SET_PLAN_SUBMIT' : 'SET_PREVIEW', digest, options }, file, activity, serverEnd)
   const data = new FormData()
   data.append('file', file)
+  if (skipTestCases) data.append('skipTestCases', 'true')
   data.append('updateFunctions', String(updateFunctions))
   data.append('setTargets', JSON.stringify(setTargets))
   if (options.setOverwriteSelections) data.append('setOverwriteSelections', JSON.stringify(options.setOverwriteSelections))
   if (digest) data.append('digest', digest)
-  return request({ ...metadataResponse, url: '/rule/transfer/project-set/' + (digest ? 'import' : 'preview'), method: 'post', data, timeout: transferFileTimeoutMs })
+  return request({ ...metadataResponse, url: '/rule/transfer/project-set/' + (digest ? 'plans/submit' : 'preview'), method: 'post', data, timeout: transferFileTimeoutMs })
 }
 
 export function previewResourceTransfer(file, options = null, activity = null) {
@@ -62,14 +64,14 @@ export function previewResourceTransfer(file, options = null, activity = null) {
 }
 
 export function importResourceTransfer(file, options, activity = null, verifyAfterImport = false) {
-  if (activity) return executeTransferTask({ operation: verifyAfterImport ? 'IMPORT_AND_VERIFY' : 'IMPORT', options },
+  if (activity) return executeTransferTask({ operation: 'PLAN_SUBMIT', options },
     file, activity, verifyAfterImport ? 75 : 98)
   const form = new FormData()
   form.append('file', file)
   form.append('options', JSON.stringify(options || {}))
   return request({
     ...metadataResponse,
-    url: '/rule/transfer/import',
+    url: '/rule/transfer/plans/submit',
     timeout: transferFileTimeoutMs,
     method: 'post',
     data: form,

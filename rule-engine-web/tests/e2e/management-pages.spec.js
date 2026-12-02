@@ -4,7 +4,7 @@ const { createManagementApiData } = require('./support/managementFixtures.cjs')
 
 test('从实验管理创建全局实验、选择已发布全局规则并重新编辑同一草稿', async ({ page }) => {
   const origin = process.env.E2E_DEV_BASE_URL || 'http://tianshu.local'
-  const permissions = ['experiment:view', 'experiment:edit', 'rule:view']
+  const permissions = ['experiment:view', 'experiment:create', 'experiment:edit', 'rule:view']
   let snapshot
   const rule = { id: 81, ruleCode: 'GLOBAL_APPROVED', ruleName: '已发布全局规则', projectId: 0,
     scope: 'GLOBAL', status: 1, publishedVersion: 1, modelType: 'SCRIPT' }

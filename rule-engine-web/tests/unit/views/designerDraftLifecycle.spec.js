@@ -404,7 +404,7 @@ describe('九类设计器草稿保护', () => {
     resolveRetry({ data: { id: 81, definitionId: 30, version: 1, modelJson: JSON.stringify(model) } })
     await flushPromises()
 
-    expect(definitionApi.getVersionById).toHaveBeenNthCalledWith(2, 30, '81')
+    expect(definitionApi.getVersionById).toHaveBeenNthCalledWith(2, 30, '81', true)
     expect(wrapper.vm.viewRevision).toMatchObject({ id: 81, sourceType: 'VERSION' })
     assertLoaded(wrapper.vm)
     expect(wrapper.get('[data-action="save"]').attributes('disabled')).toBeUndefined()

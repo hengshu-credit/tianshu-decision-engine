@@ -7,7 +7,6 @@ import com.hengshucredit.rule.server.transfer.OfflineResourceTransferService;
 import com.hengshucredit.rule.server.transfer.TransferRootRequest;
 import com.hengshucredit.rule.server.transfer.TransferImportOptions;
 import com.hengshucredit.rule.server.transfer.TransferExportRequest;
-import com.hengshucredit.rule.server.transfer.OfflineResourceImportService;
 import com.hengshucredit.rule.server.service.ConsoleOperatorResolver;
 import com.hengshucredit.rule.server.service.RuleLineageService;
 import com.hengshucredit.rule.server.service.OfflineTransferLogService;
@@ -36,7 +35,6 @@ public class OfflineResourceTransferController {
         return ApiResponse.ok(versionTransfers.candidates(refType, resourceId));
     }
     @Resource private OfflineResourceTransferService service;
-    @Resource private OfflineResourceImportService importService;
     @Resource private ConsoleOperatorResolver operatorResolver;
     @Resource private RuleLineageService lineageService;
     @Resource private OfflineTransferLogService logService;
@@ -139,19 +137,49 @@ public class OfflineResourceTransferController {
     @RequirePermission("transfer:import")
     public ApiResponse<com.hengshucredit.rule.server.transfer.TransferProjectSetService.Result> previewSet(
             @RequestPart("file") MultipartFile file, @RequestParam(defaultValue = "false") boolean updateFunctions,
+            @RequestParam(defaultValue = "false") boolean skipTestCases,
             @RequestPart(value = "setTargets", required = false) String setTargets,
             @RequestPart(value = "setOverwriteSelections", required = false) String selections) {
-        return ApiResponse.ok(projectSets.preview(file, updateFunctions, parseSetTargets(setTargets), parseSetSelections(selections)));
+        return ApiResponse.ok(projectSets.preview(file, updateFunctions, parseSetTargets(setTargets), parseSetSelections(selections), skipTestCases));
     }
 
-    @PostMapping(value = "/project-set/import", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    @PostMapping(value = {"/project-set/import", "/project-set/plans/submit"}, consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     @RequirePermission("transfer:import")
-    public ApiResponse<com.hengshucredit.rule.server.transfer.TransferProjectSetService.Result> importSet(
+    public ApiResponse<Map<String,Object>> importSet(
             @RequestPart("file") MultipartFile file, @RequestPart("digest") String digest,
             @RequestParam(defaultValue = "false") boolean updateFunctions,
+            @RequestParam(defaultValue = "false") boolean skipTestCases,
             @RequestPart(value = "setTargets", required = false) String setTargets,
             @RequestPart(value = "setOverwriteSelections", required = false) String selections) {
-        return ApiResponse.ok(projectSets.apply(file, digest, operatorResolver.resolve(), updateFunctions, parseSetTargets(setTargets), parseSetSelections(selections)));
+        var options = new com.hengshucredit.rule.server.transfer.TransferImportOptions(null,"PROJECT","REUSE","REUSE","",true,null,null,
+                Map.of(),false,java.util.List.of(),Map.of(),Map.of(),Map.of(),Map.of(),updateFunctions,parseSetTargets(setTargets),
+                null,parseSetSelections(selections),skipTestCases);
+        return ApiResponse.ok(stage(file,true,digest,options));
+    }
+
+    @jakarta.annotation.Resource private com.hengshucredit.rule.server.transfer.TransferImportPlanService importPlans;
+
+    private Map<String,Object> stage(MultipartFile file, boolean set, String digest, TransferImportOptions options) {
+        java.nio.file.Path archive = null;
+        try {
+            archive = java.nio.file.Files.createTempFile("import-review-", ".zip");
+            file.transferTo(archive);
+            return importPlans.submit(archive,set,digest,options,operatorResolver.resolve());
+        } catch (java.io.IOException e) {
+            throw new java.io.UncheckedIOException("无法读取导入制品",e);
+        } finally {
+            if (archive!=null) try { java.nio.file.Files.deleteIfExists(archive); } catch (java.io.IOException e) { archive.toFile().deleteOnExit(); }
+        }
+    }
+
+    @GetMapping("/plans/{id}")
+    @RequirePermission("transfer:view")
+    public ApiResponse<Map<String,Object>> importPlan(@PathVariable long id) { return ApiResponse.ok(importPlans.detail(id)); }
+
+    @PostMapping("/plans/{id}/retry")
+    @RequirePermission("transfer:import")
+    public ApiResponse<Map<String,Object>> retryPlan(@PathVariable long id) {
+        return ApiResponse.ok(importPlans.retry(id,operatorResolver.resolve()));
     }
 
     private static Map<String,Long> parseSetTargets(String json) {
@@ -173,7 +201,7 @@ public class OfflineResourceTransferController {
         return ApiResponse.ok(service.resourceFields(resourceType, resourceId));
     }
 
-    @PostMapping(value = "/import", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    @PostMapping(value = {"/import", "/plans/submit"}, consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     @RequirePermission("transfer:import")
     public ApiResponse<Map<String, Object>> importPackage(@RequestPart("file") MultipartFile file,
                                                 @RequestPart("options") String options) {
@@ -181,11 +209,7 @@ public class OfflineResourceTransferController {
             if (file == null || file.isEmpty()) return ApiResponse.fail(com.hengshucredit.rule.model.PlatformCode.REQUEST_REJECTED, "离线迁移包不能为空");
             TransferImportOptions parsed = JSON.parseObject(options, TransferImportOptions.class);
             parsed.requireSinglePackageOptions();
-            String operator = operatorResolver == null ? ConsoleOperatorResolver.SYSTEM_CONSOLE : operatorResolver.resolve();
-            Map<String, Object> result = importService.apply(file.getBytes(), parsed, operator);
-            result.put("options", parsed);
-            if (logService != null) logService.recordImport(file.getBytes(), result, operator, null);
-            return ApiResponse.ok(result);
+            return ApiResponse.ok(stage(file,false,null,parsed));
         } catch (com.hengshucredit.rule.server.security.ConsoleAccessDeniedException denied) {
             throw denied;
         } catch (IllegalArgumentException error) {

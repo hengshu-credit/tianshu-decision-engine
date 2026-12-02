@@ -289,7 +289,7 @@ test('复杂交叉表从草稿切到加载失败的生产版时，版本与提�
   const draftBox = await header.boundingBox()
   await page.screenshot({ path: testInfo.outputPath('draft-toolbar.png') })
 
-  await page.route('**/api/rule/definition/107/versions/82', route => route.fulfill({
+  await page.route('**/api/rule/definition/107/versions/82?design=true', route => route.fulfill({
     status: 200, contentType: 'application/json',
     body: JSON.stringify({ code: 400, message: '指定修订不存在、已删除或不属于当前规则' }),
   }))
@@ -325,7 +325,7 @@ test('版本读取失败在页内重试恢复，不弹确认也不创建草稿',
   const { apiData } = manualDraftFixtures(109, JSON.stringify({ script: 'result = 2' }))
   const { requests, assertClean } = await installDistRoutes(page, { apiData })
   let attempts = 0
-  await page.route('**/api/rule/definition/109/versions/82', async route => {
+  await page.route('**/api/rule/definition/109/versions/82?design=true', async route => {
     attempts++
     await route.fulfill({
       status: 200,

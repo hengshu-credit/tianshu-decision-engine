@@ -238,8 +238,8 @@ export function getVersion(definitionId, version) {
   return request({ ...metadataResponse, url: `/rule/definition/version/${definitionId}/${version}`, method: 'get' })
 }
 
-export function getVersionById(definitionId, versionId) {
-  return request({ ...metadataResponse, url: `/rule/definition/${definitionId}/versions/${versionId}`, method: 'get' })
+export function getVersionById(definitionId, versionId, design = false) {
+  return request({ ...metadataResponse, url: `/rule/definition/${definitionId}/versions/${versionId}`, method: 'get', ...(design ? { params: { design: true } } : {}) })
 }
 
 export function createDraftFromSource(definitionId, data) {
@@ -388,4 +388,3 @@ export function getRuleRegressionReport(definitionId, reportId) {
 export function checkRuleRegressionReports(definitionId, revisionId) {
   return request({ ...metadataResponse, url: `/rule/definition/${definitionId}/api-scenarios/reports/check`, method: 'post', data: { revisionId } })
 }
-

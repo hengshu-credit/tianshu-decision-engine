@@ -5,8 +5,9 @@ import { operationPagePath, recordConsoleActivity } from './operationActivity'
 const modules = { LEDGER_ARTICLE: 'ledger', SYSTEM_SETTING: 'system', VARIABLE: 'variable', CONSTANT: 'constant', DATA_OBJECT_ROOT: 'object', DATA_OBJECT: 'object', DATA_FIELD: 'object', DATA_OBJECT_FIELD: 'object', FIELD_VALIDATION: 'validation', MODEL: 'model', MODEL_OUTPUT: 'model', FUNCTION: 'function', EXTERNAL_API: 'datasource', EXTERNAL_DATASOURCE: 'datasource', DATABASE: 'database', SFTP: 'sftp', RULE: 'rule', RULE_PROJECT_BINDING: 'rule', LIST: 'list', LIST_LIBRARY: 'list', LIST_RECORD_BATCH: 'list', PROJECT: 'project', BILLING_CONFIG: 'billing', EXPERIMENT: 'experiment' }
 const types = { standalone: 'VARIABLE', constant: 'CONSTANT', object: 'DATA_OBJECT', model: 'MODEL', external: 'EXTERNAL_API', rule: 'RULE', list: 'LIST_LIBRARY', database: 'DATABASE', sftp: 'SFTP', function: 'FUNCTION' }
 
-export function resourceViewPermission(type) { return ['variable','constant','object','validation','function'].includes(modules[type]) ? moduleViews(modules[type]) : modules[type] ? modules[type] + ':view' : '' }
+export function resourceViewPermission(type) { if (type === 'TRANSFER_PLAN') return 'transfer:view'; return ['variable','constant','object','validation','function'].includes(modules[type]) ? moduleViews(modules[type]) : modules[type] ? modules[type] + ':view' : '' }
 export function resourceActionPermission(type, action, owner) {
+  if (type === 'TRANSFER_PLAN') return action === 'view' ? 'transfer:view' : 'transfer:import'
   if (owner && ['variable','constant','object','validation','function'].includes(modules[type])) return resourcePermission(modules[type], owner, action)
   if (['variable','constant','object','validation','function'].includes(modules[type])) {
     const options = [modules[type], 'builtin-' + modules[type]]

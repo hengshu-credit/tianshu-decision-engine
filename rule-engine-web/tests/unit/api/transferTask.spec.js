@@ -29,7 +29,7 @@ it('分块精确覆盖文件，确认导入复用已预检的上传，切换身�
   const selections = { A: { 'RULE:1': 'checked' }, B: {} }
   await transferProjectSet(file, 'digest', startActivity('导入'), 98, true, targets, selections)
   expect(tasks.map(t => [t.operation, t.digest, t.options])).toEqual([
-    ['SET_PREVIEW', null, { updateFunctions: true, setTargets: targets }], ['SET_IMPORT', 'digest', { updateFunctions: true, setTargets: targets, setOverwriteSelections: selections }],
+    ['SET_PREVIEW', null, { updateFunctions: true, setTargets: targets }], ['SET_PLAN_SUBMIT', 'digest', { updateFunctions: true, setTargets: targets, setOverwriteSelections: selections }],
   ])
   expect(chunks).toEqual([[0, 4], [1, 4], [2, 2]].map(([i, size]) => ['/rule/transfer/uploads/1/' + i, size]))
   expect(tasks.map(t => t.uploadId)).toEqual(['1', '1'])
@@ -50,7 +50,7 @@ it('同步项目合集预检与导入携带同一更新选项，旧调用默认�
   ])).toEqual([
     ['/rule/transfer/project-set/preview', 'false', null, {}, null],
     ['/rule/transfer/project-set/preview', 'true', null, { A: '7' }, null],
-    ['/rule/transfer/project-set/import', 'true', 'digest', { A: '7' }, '{}'],
+    ['/rule/transfer/project-set/plans/submit', 'true', 'digest', { A: '7' }, '{}'],
   ])
 })
 

@@ -37,3 +37,22 @@ describe('graphDesignerTools', () => {
     ]))
   })
 })
+
+test('历史拒绝返回转接节点沿原分支继续，普通空动作仍可定位', () => {
+  const nodes = [
+    {id:'gate',type:'exclusive-gateway',properties:{nodeName:'申请结果'}},
+    {id:'return',type:'script-task',properties:{nodeName:'申请拒绝返回',actionData:[],actions:[]}},
+    {id:'other',type:'script-task',properties:{nodeName:'记录结果',actionData:[]}},
+    {id:'next',type:'end-event',properties:{nodeName:'继续处理'}},
+  ]
+  const edges = [
+    {id:'reject',sourceNodeId:'gate',targetNodeId:'return'},
+    {id:'pass',sourceNodeId:'gate',targetNodeId:'other'},
+    {id:'route',sourceNodeId:'return',targetNodeId:'next'},
+    {id:'join',sourceNodeId:'other',targetNodeId:'next'},
+  ]
+  const issues=collectGraphConfigurationIssues({nodes,edges},'FLOW')
+  expect(issues.some(issue=>issue.elementId==='return' && issue.message.includes('未配置动作'))).toBe(false)
+  expect(issues.some(issue=>issue.elementId==='other' && issue.message.includes('未配置动作'))).toBe(true)
+  expect(edges.find(e=>e.id==='route').targetNodeId).toBe('next')
+})

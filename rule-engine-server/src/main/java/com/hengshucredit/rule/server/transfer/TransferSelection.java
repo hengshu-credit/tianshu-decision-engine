@@ -13,7 +13,8 @@ final class TransferSelection {
     static List<TransferBundle.Resource> select(TransferBundle bundle,
                                                 TransferImportOptions options) {
         List<String> requested = options == null ? List.of() : options.normalizedSelectedResourceKeys();
-        if (requested.isEmpty()) return bundle.resources();
+        boolean skipCases = options != null && options.skipTestCases();
+        if (requested.isEmpty() && !skipCases && (options==null || options.decisions()==null)) return bundle.resources();
         Set<String> available = bundle.resources().stream()
                 .map(TransferBundle.Resource::key).collect(java.util.stream.Collectors.toCollection(LinkedHashSet::new));
         Set<String> selected = new LinkedHashSet<>(requested);
@@ -24,13 +25,25 @@ final class TransferSelection {
         }
         List<TransferBundle.Resource> result = new ArrayList<>();
         for (TransferBundle.Resource resource : bundle.resources()) {
-            if (!selected.contains(resource.key())) continue;
+            if (!selected.isEmpty() && !selected.contains(resource.key())) continue;
             List<TransferBundle.Reference> references = resource.references().stream()
-                    .map(reference -> selected.contains(reference.targetKey())
+                    .map(reference -> selected.isEmpty() || selected.contains(reference.targetKey())
                             ? reference : reference.asExternal())
                     .toList();
-            result.add(new TransferBundle.Resource(resource.key(), resource.configuration(), references,
-                    resource.requiredEnvironmentFields(), resource.versionReferences(), resource.pageSettings()));
+            boolean omitCases = skipCases && TransferPageSettings.hasTestCases(TransferKey.parse(resource.key()).type());
+            var choice = options == null ? null : options.decision(resource.key());
+            var configuration = resource.configuration();
+            Integer business = resource.fixedBusinessVersion();
+            if (choice != null) {
+                var type = TransferKey.parse(resource.key()).type();
+                configuration = TransferBundle.copyConfiguration(configuration);
+                if (choice.targetCode()!=null && !choice.targetCode().isBlank()) configuration.put(type.codeField, choice.targetCode());
+                if (choice.targetName()!=null && !choice.targetName().isBlank()) configuration.put(type.nameField, choice.targetName());
+                if ("OVERWRITE_FIXED".equals(choice.action()) || "NEW_VERSION".equals(choice.action()) && !choice.latest())
+                    business = choice.targetVersion();
+            }
+            result.add(new TransferBundle.Resource(resource.key(), configuration, references, resource.requiredEnvironmentFields(),
+                    resource.versionReferences(), omitCases ? List.of() : resource.pageSettings(), business, resource.latestResourceKey()));
         }
         return result;
     }

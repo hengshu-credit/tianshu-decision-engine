@@ -113,6 +113,22 @@ public class RuleVersionBindingService {
         return binding;
     }
 
+    /** Metadata and design of a currently active business binding visible in this rule's project. */
+    public RuleDefinitionVersion designSnapshot(Long definitionId,Long snapshotId) {
+        if(definitionId==null || snapshotId==null) return null;
+        boolean published=readPublished(() -> bindings(definitionId)).stream().anyMatch(binding ->
+                Integer.valueOf(1).equals(binding.getStatus()) && snapshotId.equals(binding.getSnapshotId()));
+        if(!published)return null;
+        return readPublished(() -> versionMapper.selectList(new LambdaQueryWrapper<RuleDefinitionVersion>()
+                .select(RuleDefinitionVersion::getId,RuleDefinitionVersion::getDefinitionId,RuleDefinitionVersion::getVersion,
+                        RuleDefinitionVersion::getBusinessVersion,RuleDefinitionVersion::getVersionBindingId,RuleDefinitionVersion::getBindingGeneration,
+                        RuleDefinitionVersion::getRevisionId,RuleDefinitionVersion::getArtifactId,RuleDefinitionVersion::getArtifactDigest,
+                        RuleDefinitionVersion::getModelJson,RuleDefinitionVersion::getCompiledScript,RuleDefinitionVersion::getCompiledType,
+                        RuleDefinitionVersion::getOpenApiConfigJson)
+                .eq(RuleDefinitionVersion::getDefinitionId,definitionId).eq(RuleDefinitionVersion::getId,snapshotId)))
+                .stream().findFirst().orElse(null);
+    }
+
     public RuleDefinitionVersion resolveSnapshot(Long definitionId, Long bindingId) {
         RuleVersionBinding binding = requireBinding(definitionId, bindingId);
         return resolveSnapshot(binding);
