@@ -760,7 +760,16 @@ test('顶部详情页签长标题渐隐，关闭仅悬停或键盘聚焦时显�
   await expect(close).toHaveCSS('opacity', '0')
   await expect(close).toHaveCSS('pointer-events', 'none')
   await expect(tab).toHaveCSS('padding-right', '8px')
-  await expect(page.locator('.workspace-tab__main[data-path="/project"] .workspace-tab__title')).toHaveCSS('mask-image', 'none')
+  const projectTab = page.locator('.workspace-tab__main[data-path="/project"]')
+  const projectTitle = projectTab.locator('.workspace-tab__title')
+  await expect(projectTitle).toHaveCSS('mask-image', 'none')
+  expect(await projectTitle.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
+  await page.clock.install()
+  await projectTab.hover()
+  // 越过提示的 300ms 悬停延迟，确保短标题不会随后弹出。
+  await page.clock.runFor(600)
+  await expect(page.locator('.workspace-tab-tooltip:visible')).toHaveCount(0)
+  await page.mouse.move(1000, 400)
   await expect.poll(() => title.evaluate(element => ({
     truncated: element.scrollWidth > element.clientWidth,
     overflow: getComputedStyle(element).textOverflow,

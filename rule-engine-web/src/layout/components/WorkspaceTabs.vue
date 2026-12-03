@@ -10,6 +10,7 @@
         @contextmenu.prevent.stop="openContextMenu($event, tab.fullPath)"
       >
         <el-tooltip
+          :disabled="!overflowingPaths.includes(tab.fullPath)"
           :content="tab.title"
           placement="bottom"
           :show-after="300"
