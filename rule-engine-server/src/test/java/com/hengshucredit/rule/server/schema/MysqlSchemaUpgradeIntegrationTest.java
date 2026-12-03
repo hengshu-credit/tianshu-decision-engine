@@ -1,6 +1,8 @@
 package com.hengshucredit.rule.server.schema;
 
 import com.hengshucredit.rule.server.config.SchemaInitializationConfig;
+import com.hengshucredit.rule.server.service.InitialDataInitializer;
+import com.hengshucredit.rule.server.service.InitialDataProperties;
 import com.hengshucredit.rule.server.testdata.BuiltinMockRules;
 import java.nio.charset.StandardCharsets;
 import java.sql.Connection;
@@ -17,6 +19,8 @@ import org.junit.Assume;
 import org.junit.Before;
 import org.junit.Test;
 import org.springframework.core.io.ClassPathResource;
+import org.springframework.core.io.DefaultResourceLoader;
+import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.boot.autoconfigure.sql.init.SqlInitializationProperties;
 import org.springframework.boot.sql.init.DatabaseInitializationMode;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
@@ -136,6 +140,60 @@ public class MysqlSchemaUpgradeIntegrationTest {
         assertTrue(assertThrows(IllegalStateException.class, () -> upgrade(schema)).getMessage().contains("分区"));
     }
 
+
+    @Test public void startupSeedsEveryExampleAndPreservesProductionChoices() throws Exception {
+        var source = new org.springframework.jdbc.datasource.SingleConnectionDataSource(connection, true);
+        var schema = new SqlInitializationProperties();
+        schema.setMode(DatabaseInitializationMode.ALWAYS);
+        schema.setSchemaLocations(List.of("classpath:sql/schema.sql"));
+        new SchemaInitializationConfig().dataSourceScriptDatabaseInitializer(source, schema).initializeDatabase();
+
+        var settings = new InitialDataProperties();
+        settings.setEnabled(true);
+        var startup = new InitialDataInitializer();
+        ReflectionTestUtils.setField(startup, "properties", settings);
+        ReflectionTestUtils.setField(startup, "dataSource", source);
+        ReflectionTestUtils.setField(startup, "resourceLoader", new DefaultResourceLoader());
+        startup.initialize();
+
+        String missing = "example_mode IS NULL OR (example_mode='RULE' AND mock_rule_id IS NULL)";
+        assertEquals("0", scalar("SELECT COUNT(*) FROM rule_variable WHERE built_in=1 AND (" + missing + ")"));
+        assertEquals("0", scalar("SELECT COUNT(*) FROM rule_data_object_field WHERE " + missing));
+        assertEquals("person.fullName", scalar("SELECT r.seed_key FROM rule_mock_rule r JOIN rule_variable v ON v.mock_rule_id=r.id WHERE v.var_code='name'"));
+        assertEquals("AUTO", scalar("SELECT example_mode FROM rule_variable WHERE var_code='sex'"));
+        String amountId = scalar("SELECT mock_rule_id FROM rule_variable WHERE var_code='amount'");
+        String count = scalar("SELECT COUNT(*) FROM rule_mock_rule");
+        execute("UPDATE rule_mock_rule SET name='本地编辑' WHERE id=" + amountId);
+        execute("UPDATE rule_variable SET example_mode=NULL,mock_rule_id=NULL,example_value='人工姓名' WHERE var_code='name'");
+        execute("UPDATE rule_variable SET example_mode='NONE',mock_rule_id=NULL WHERE var_code='age'");
+        execute("UPDATE rule_variable SET example_mode='AUTO',mock_rule_id=NULL WHERE var_code='score'");
+        execute("UPDATE rule_variable SET example_mode='CASE',mock_rule_id=NULL,"
+                + "example_case_binding=JSON_OBJECT('type','RULE','id','72','pointer','/n') WHERE var_code='number_of_children'");
+        execute("UPDATE rule_variable SET mock_rule_id=" + amountId + " WHERE var_code='freeze_days'");
+        execute("UPDATE rule_variable SET example_mode=NULL,mock_rule_id=NULL WHERE var_code IN ('mobile_no','apply_amount','loan_amount')");
+        execute("UPDATE rule_variable SET built_in=0 WHERE var_code='loan_amount'");
+        execute("UPDATE rule_variable SET example_mode=NULL,mock_rule_id=NULL WHERE var_code='email'");
+        execute("UPDATE rule_mock_rule SET match_names='联系邮箱， $.email' WHERE seed_key='v2.text'");
+        execute("INSERT INTO rule_mock_field_binding(rule_id,variable_id) SELECT " + amountId + ",id FROM rule_variable WHERE var_code='apply_amount'");
+        execute("UPDATE rule_data_object SET example_mode='FIXED',example_value='{}' WHERE object_code='bankcard'");
+        execute("UPDATE rule_data_object_field SET example_mode=NULL,mock_rule_id=NULL WHERE var_code='bank_card_no'");
+        for (int i = 0; i < 2; i++) {
+            settings.setEnabled(i == 1);
+            startup.initialize();
+            assertEquals(count, scalar("SELECT COUNT(*) FROM rule_mock_rule"));
+            assertEquals("本地编辑", scalar("SELECT name FROM rule_mock_rule WHERE id=" + amountId));
+            assertEquals("人工姓名", scalar("SELECT example_value FROM rule_variable WHERE var_code='name' AND mock_rule_id IS NULL"));
+            assertEquals("NONE", scalar("SELECT example_mode FROM rule_variable WHERE var_code='age'"));
+            assertEquals("AUTO", scalar("SELECT example_mode FROM rule_variable WHERE var_code='score'"));
+            assertEquals("72", scalar("SELECT example_case_binding->>'$.id' FROM rule_variable WHERE var_code='number_of_children' AND example_mode='CASE'"));
+            assertEquals(amountId, scalar("SELECT mock_rule_id FROM rule_variable WHERE var_code='freeze_days'"));
+            assertEquals("RULE", scalar("SELECT example_mode FROM rule_variable WHERE var_code='mobile_no'"));
+            assertEquals("1", scalar("SELECT COUNT(*) FROM rule_variable WHERE var_code='email' AND mock_rule_id IS NULL"));
+            assertEquals("2", scalar("SELECT COUNT(*) FROM rule_variable WHERE var_code IN ('apply_amount','loan_amount') AND mock_rule_id IS NULL"));
+            assertEquals("1", scalar("SELECT COUNT(*) FROM rule_data_object_field WHERE var_code='bank_card_no' AND example_mode IS NULL"));
+        }
+    }
+
     @Test public void packagedMockSeedsUpgradeInPlaceAndPreserveFieldBindingsAndUserEdits() throws Exception {
         String schema = new ClassPathResource("sql/schema.sql").getContentAsString(StandardCharsets.UTF_8);
         upgrade(schema);
@@ -252,6 +310,19 @@ public class MysqlSchemaUpgradeIntegrationTest {
     }
 
     private int upgrade(String schema) throws SQLException { return new MysqlSchemaUpgrade(connection).run(schema); }
+
+    @Test public void upgradesExistingRuleBodiesAndVerifiesLineageMultiValuedIndexesOnRestart() throws Exception {
+        String schema = new ClassPathResource("sql/schema.sql").getContentAsString(StandardCharsets.UTF_8);
+        String previous = schema.replaceAll("(?m)^  (?:`lineage_(?:ref_ids|indexed_digest|index_pending)`|KEY `idx_lineage_(?:pending|ref_ids)`).*\\R", "");
+        assertNotEquals(schema, previous);
+        upgrade(previous);
+        execute("INSERT INTO rule_definition(id,project_id,rule_code,rule_name,model_type) VALUES (101,0,'legacy','原有规则','SCRIPT')");
+        execute("INSERT INTO rule_definition_content(definition_id,model_json) VALUES (101,'{}')");
+        assertTrue(upgrade(schema) > 0);
+        assertEquals("1", scalar("SELECT lineage_index_pending FROM rule_definition_content WHERE definition_id=101"));
+        assertEquals("4", scalar("SELECT COUNT(*) FROM information_schema.statistics WHERE table_schema=DATABASE() AND index_name='idx_lineage_ref_ids' AND expression IS NOT NULL"));
+        assertEquals(0, upgrade(schema));
+    }
     private void execute(String sql) throws SQLException { try (var stmt = connection.createStatement()) { stmt.execute(sql); } }
     private String scalar(String sql) throws SQLException {
         try (var stmt = connection.createStatement(); var row = stmt.executeQuery(sql)) { assertTrue(row.next()); return row.getString(1); }

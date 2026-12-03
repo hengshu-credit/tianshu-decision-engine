@@ -55,9 +55,12 @@ public record MockRule(Long id, String name, String valueType, String matchNames
     }
     boolean matches(String key, String label) {
         if (matchNames.isBlank()) return false;
-        return Arrays.stream(matchNames.split("[,，]")).map(String::trim)
+        return matchKeys(matchNames).anyMatch(s -> s.equalsIgnoreCase(key) || s.equalsIgnoreCase(label));
+    }
+    static java.util.stream.Stream<String> matchKeys(String names) {
+        return Arrays.stream(names.split("[,，]")).map(String::trim)
                 .map(s -> s.startsWith("$.") ? s.substring(2) : s)
-                .anyMatch(s -> !s.isEmpty() && (s.equalsIgnoreCase(key) || s.equalsIgnoreCase(label)));
+                .filter(s -> !s.isEmpty());
     }
     void validate() {
         if (name == null || name.isBlank() || name.length() > 128 || matchNames == null || matchNames.length() > 512

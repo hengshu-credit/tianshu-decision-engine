@@ -1,5 +1,6 @@
 package com.hengshucredit.rule.server.service;
 
+import com.hengshucredit.rule.server.testdata.InitialFieldExamples;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -20,8 +21,7 @@ import java.util.List;
 
 /**
  * Runs optional, idempotent startup data scripts after the schema has been
- * initialized.  The scripts must only insert missing rows; existing rows are
- * never updated or deleted by this component.
+ * initialized, then fills missing example settings on existing built-in fields.
  */
 @Service
 @DependsOn("schemaSyncService")
@@ -40,17 +40,10 @@ public class InitialDataInitializer {
 
     @PostConstruct
     public void initialize() {
-        if (!properties.isEnabled()) {
-            return;
-        }
-        List<String> locations = properties.getLocations();
-        if (locations == null || locations.isEmpty()) {
-            log.info("[InitialData] 已启用，但未配置初始化脚本，跳过");
-            return;
-        }
+        List<String> locations = properties.isEnabled() ? properties.getLocations() : List.of();
         int executed = 0;
         try (Connection connection = dataSource.getConnection()) {
-            String lockName = "tianshu:initial-data:" + String.valueOf(connection.getCatalog());
+            String lockName = lockName(connection.getCatalog());
             if (!acquireLock(connection, lockName)) {
                 throw new IllegalStateException("等待其他 server 执行初始配置超时");
             }
@@ -69,6 +62,15 @@ public class InitialDataInitializer {
                     populator.populate(connection);
                     executed++;
                 }
+                connection.setAutoCommit(false);
+                try {
+                    int filled = InitialFieldExamples.fillMissing(connection);
+                    connection.commit();
+                    log.info("[InitialData] 已检查内置字段示例，补齐 {} 项", filled);
+                } catch (Exception error) {
+                    connection.rollback();
+                    throw error;
+                }
             } finally {
                 releaseLock(connection, lockName);
             }
@@ -76,6 +78,13 @@ public class InitialDataInitializer {
         } catch (Exception e) {
             throw new IllegalStateException("启动初始化数据失败，已停止服务启动", e);
         }
+    }
+
+    public static String lockName(String database) {
+        String name = "tianshu:initial-data:" + database;
+        // 保留既有部署的锁名；MySQL 对命名锁有 64 字符上限。
+        return name.length() <= 64 ? name : "tianshu:long-db:" + java.util.UUID.nameUUIDFromBytes(
+                database.getBytes(StandardCharsets.UTF_8));
     }
 
     private boolean acquireLock(Connection connection, String lockName) throws SQLException {

@@ -22,6 +22,7 @@ import com.hengshucredit.rule.server.service.ModelFileStore;
 import com.hengshucredit.rule.server.service.ModelVersionTestService;
 import com.hengshucredit.rule.server.service.RuleModelService;
 import org.springframework.context.ApplicationContext;
+import com.hengshucredit.rule.server.service.InitialDataInitializer;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.transaction.support.TransactionTemplate;
 
@@ -58,8 +59,11 @@ public final class CreditExampleImport {
         List<String> lines = Files.readAllLines(sql);
         // The named lock must outlive the transaction (including its commit).
         try (Connection lock = context.getBean(DataSource.class).getConnection();
-             PreparedStatement acquire = lock.prepareStatement("SELECT GET_LOCK(CONCAT('tianshu:initial-data:', DATABASE()),120)");
-             PreparedStatement release = lock.prepareStatement("SELECT RELEASE_LOCK(CONCAT('tianshu:initial-data:', DATABASE()))")) {
+             PreparedStatement acquire = lock.prepareStatement("SELECT GET_LOCK(?,120)");
+             PreparedStatement release = lock.prepareStatement("SELECT RELEASE_LOCK(?)")) {
+            String lockName = InitialDataInitializer.lockName(lock.getCatalog());
+            acquire.setString(1, lockName);
+            release.setString(1, lockName);
             try (var result = acquire.executeQuery()) {
                 if (!result.next() || result.getInt(1) != 1) throw new IllegalStateException("样例导入锁超时");
             }

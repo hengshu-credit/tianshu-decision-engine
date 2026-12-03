@@ -8,6 +8,8 @@
 
 `initial-data.sql` 是可选的变量与数据对象初始配置。服务端设置 `RULE_ENGINE_INITIAL_DATA_ENABLED=true` 后，每次启动执行该脚本；变量目标写入 `GLOBAL + project_id=0`，但只要已有任意 `GLOBAL` 同 `var_code` 就跳过，数据对象按 `GLOBAL + project_id=0 + object_code`、对象字段按对象编码和字段编码查找，只插入缺失配置，已有记录（包括人工修改）不会被覆盖，也不依赖自增 ID。需要替换内容时通过 `RULE_ENGINE_INITIAL_DATA_LOCATION` 指定另一个幂等 SQL 资源。
 
+服务端每次启动按 `mock/initial-field-examples.json` 核对已导入的内置全局字段。导入开关控制是否新增变量与对象，关闭后仍会检查库内已有字段。缺少示例的字段通过本库 ID 绑定对应的 Mock 规则，带选项的预置枚举使用自动取样。已有固定示例（含旧版预置值）、显式模式、用例和规则绑定继续生效。对象整体已有示例时保留其子字段配置。计算变量的示例仅作测试元数据，运行时沿用原计算来源。
+
 样例数据只保留 `docker/rule-engine-mysql/data-tianshu-example.sql`，需在服务端启动完成并确认目标数据库后单独导入；Docker Compose 默认不导入，启用 `example-data` profile 后才会执行只插入的导入。
 
 旧库如果此前尚未完成历史统计索引或账单归属回填，这些按版本选择的操作不会随新包自动执行。可在停写和备份后按对应旧版本的条件处理。[最后一次单独交付这些工具的版本](https://github.com/hengshu-credit/tianshu-decision-engine/tree/e2cb29fe0297952b938908e2890db609f048628f)

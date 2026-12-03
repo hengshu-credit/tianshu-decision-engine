@@ -2,7 +2,7 @@ SET NAMES utf8mb4;
 SET character_set_connection = utf8mb4;
 SET collation_connection = utf8mb4_unicode_ci;
 
--- 可选启动种子数据：只补齐缺失配置，不更新已有记录。
+-- 可选启动种子数据：只补齐缺失配置。InitialFieldExamples 在导入后按字段绑定动态示例。
 -- 名单/API/数据库的演示来源变量由样例脚本创建，不预置缺少依赖的固定 ID 配置。
 -- 变量写入 GLOBAL + project_id=0，但只要已有任意 GLOBAL 同 var_code 就跳过；对象以 GLOBAL + project_id=0 + object_code 幂等。
 INSERT INTO rule_data_object (built_in, project_id, `scope`, object_code, object_label, script_name, object_type, source_type, source_content, parent_object_id, status, create_time, update_time) VALUES
@@ -14,43 +14,43 @@ INSERT INTO rule_data_object (built_in, project_id, `scope`, object_code, object
 ON DUPLICATE KEY UPDATE id = id;
 
 INSERT INTO rule_variable (built_in,project_id,`scope`,var_code,var_label,script_name,var_type,var_source,source_config,default_value,value_range,example_value,description,sort_order,status,create_time,update_time)
-SELECT 1,0,'GLOBAL','credit_id','授信编号','credit_id','STRING','INPUT',NULL,'','','C0000000001','',0,1,'2026-07-03 22:53:45','2026-07-03 22:53:45'
+SELECT 1,0,'GLOBAL','credit_id','授信编号','credit_id','STRING','INPUT',NULL,'','',NULL,'',0,1,'2026-07-03 22:53:45','2026-07-03 22:53:45'
 WHERE NOT EXISTS (SELECT 1 FROM rule_variable existing
   WHERE existing.scope = 'GLOBAL' AND existing.var_code = 'credit_id');
 INSERT INTO rule_variable (built_in,project_id,`scope`,var_code,var_label,script_name,var_type,var_source,source_config,default_value,value_range,example_value,description,sort_order,status,create_time,update_time)
-SELECT 1,0,'GLOBAL','loan_id','借款编号','loan_id','STRING','INPUT',NULL,'','','L0000000001','',0,1,'2026-07-03 22:54:50','2026-07-03 22:54:50'
+SELECT 1,0,'GLOBAL','loan_id','借款编号','loan_id','STRING','INPUT',NULL,'','',NULL,'',0,1,'2026-07-03 22:54:50','2026-07-03 22:54:50'
 WHERE NOT EXISTS (SELECT 1 FROM rule_variable existing
   WHERE existing.scope = 'GLOBAL' AND existing.var_code = 'loan_id');
 INSERT INTO rule_variable (built_in,project_id,`scope`,var_code,var_label,script_name,var_type,var_source,source_config,default_value,value_range,example_value,description,sort_order,status,create_time,update_time)
-SELECT 1,0,'GLOBAL','request_id','请求编号','request_id','STRING','INPUT',NULL,'','','R0000000001','',0,1,'2026-07-03 22:55:59','2026-07-03 22:55:59'
+SELECT 1,0,'GLOBAL','request_id','请求编号','request_id','STRING','INPUT',NULL,'','',NULL,'',0,1,'2026-07-03 22:55:59','2026-07-03 22:55:59'
 WHERE NOT EXISTS (SELECT 1 FROM rule_variable existing
   WHERE existing.scope = 'GLOBAL' AND existing.var_code = 'request_id');
 INSERT INTO rule_variable (built_in,project_id,`scope`,var_code,var_label,script_name,var_type,var_source,source_config,default_value,value_range,example_value,description,sort_order,status,create_time,update_time)
-SELECT 1,0,'GLOBAL','user_id','用户编号','user_id','STRING','INPUT',NULL,'','','U0000000001','',0,1,'2026-07-03 22:56:30','2026-07-03 22:56:30'
+SELECT 1,0,'GLOBAL','user_id','用户编号','user_id','STRING','INPUT',NULL,'','',NULL,'',0,1,'2026-07-03 22:56:30','2026-07-03 22:56:30'
 WHERE NOT EXISTS (SELECT 1 FROM rule_variable existing
   WHERE existing.scope = 'GLOBAL' AND existing.var_code = 'user_id');
 INSERT INTO rule_variable (built_in,project_id,`scope`,var_code,var_label,script_name,var_type,var_source,source_config,default_value,value_range,example_value,description,sort_order,status,create_time,update_time)
-SELECT 1,0,'GLOBAL','name','姓名','name','STRING','INPUT',NULL,'','','横枢','',0,1,'2026-07-03 22:57:40','2026-07-03 22:57:40'
+SELECT 1,0,'GLOBAL','name','姓名','name','STRING','INPUT',NULL,'','',NULL,'',0,1,'2026-07-03 22:57:40','2026-07-03 22:57:40'
 WHERE NOT EXISTS (SELECT 1 FROM rule_variable existing
   WHERE existing.scope = 'GLOBAL' AND existing.var_code = 'name');
 INSERT INTO rule_variable (built_in,project_id,`scope`,var_code,var_label,script_name,var_type,var_source,source_config,default_value,value_range,example_value,description,sort_order,status,create_time,update_time)
-SELECT 1,0,'GLOBAL','idcard_no','身份证号','idcard_no','STRING','INPUT',NULL,'','','500107200503133193','示例值为随机生成',0,1,'2026-07-03 22:58:43','2026-07-03 22:58:43'
+SELECT 1,0,'GLOBAL','idcard_no','身份证号','idcard_no','STRING','INPUT',NULL,'','',NULL,'示例值为随机生成',0,1,'2026-07-03 22:58:43','2026-07-03 22:58:43'
 WHERE NOT EXISTS (SELECT 1 FROM rule_variable existing
   WHERE existing.scope = 'GLOBAL' AND existing.var_code = 'idcard_no');
 INSERT INTO rule_variable (built_in,project_id,`scope`,var_code,var_label,script_name,var_type,var_source,source_config,default_value,value_range,example_value,description,sort_order,status,create_time,update_time)
-SELECT 1,0,'GLOBAL','mobile_no','手机号','mobile_no','STRING','INPUT',NULL,'','','14519144474','示例值随机生成',0,1,'2026-07-03 22:59:40','2026-07-03 22:59:40'
+SELECT 1,0,'GLOBAL','mobile_no','手机号','mobile_no','STRING','INPUT',NULL,'','',NULL,'示例值随机生成',0,1,'2026-07-03 22:59:40','2026-07-03 22:59:40'
 WHERE NOT EXISTS (SELECT 1 FROM rule_variable existing
   WHERE existing.scope = 'GLOBAL' AND existing.var_code = 'mobile_no');
 INSERT INTO rule_variable (built_in,project_id,`scope`,var_code,var_label,script_name,var_type,var_source,source_config,default_value,value_range,example_value,description,sort_order,status,create_time,update_time)
-SELECT 1,0,'GLOBAL','credit_time','授信时间','credit_time','DATE','INPUT',NULL,'','','2026-01-04 05:20:00','',0,1,'2026-07-03 23:02:25','2026-07-03 23:02:25'
+SELECT 1,0,'GLOBAL','credit_time','授信时间','credit_time','DATE','INPUT',NULL,'','',NULL,'',0,1,'2026-07-03 23:02:25','2026-07-03 23:02:25'
 WHERE NOT EXISTS (SELECT 1 FROM rule_variable existing
   WHERE existing.scope = 'GLOBAL' AND existing.var_code = 'credit_time');
 INSERT INTO rule_variable (built_in,project_id,`scope`,var_code,var_label,script_name,var_type,var_source,source_config,default_value,value_range,example_value,description,sort_order,status,create_time,update_time)
-SELECT 1,0,'GLOBAL','loan_time','借款时间','loan_time','DATE','INPUT',NULL,'','','2026-03-01 05:41:31','',0,1,'2026-07-03 23:03:57','2026-07-03 23:03:57'
+SELECT 1,0,'GLOBAL','loan_time','借款时间','loan_time','DATE','INPUT',NULL,'','',NULL,'',0,1,'2026-07-03 23:03:57','2026-07-03 23:03:57'
 WHERE NOT EXISTS (SELECT 1 FROM rule_variable existing
   WHERE existing.scope = 'GLOBAL' AND existing.var_code = 'loan_time');
 INSERT INTO rule_variable (built_in,project_id,`scope`,var_code,var_label,script_name,var_type,var_source,source_config,default_value,value_range,example_value,description,sort_order,status,create_time,update_time)
-SELECT 1,0,'GLOBAL','request_time','请求时间','request_time','DATE','INPUT',NULL,'','','2026-04-01 13:14:52','',0,1,'2026-07-03 23:04:48','2026-07-03 23:04:48'
+SELECT 1,0,'GLOBAL','request_time','请求时间','request_time','DATE','INPUT',NULL,'','',NULL,'',0,1,'2026-07-03 23:04:48','2026-07-03 23:04:48'
 WHERE NOT EXISTS (SELECT 1 FROM rule_variable existing
   WHERE existing.scope = 'GLOBAL' AND existing.var_code = 'request_time');
 INSERT INTO rule_variable (built_in,project_id,`scope`,var_code,var_label,script_name,var_type,var_source,source_config,default_value,value_range,example_value,description,sort_order,status,create_time,update_time)
@@ -58,15 +58,15 @@ SELECT 1,0,'GLOBAL','contacts','联系人数组','contacts','LIST','INPUT',NULL,
 WHERE NOT EXISTS (SELECT 1 FROM rule_variable existing
   WHERE existing.scope = 'GLOBAL' AND existing.var_code = 'contacts');
 INSERT INTO rule_variable (built_in,project_id,`scope`,var_code,var_label,script_name,var_type,var_source,source_config,default_value,value_range,example_value,description,sort_order,status,create_time,update_time)
-SELECT 1,0,'GLOBAL','nation','民族','nation','STRING','INPUT',NULL,'','','汉','',0,1,'2026-07-04 00:57:37','2026-07-04 00:57:37'
+SELECT 1,0,'GLOBAL','nation','民族','nation','STRING','INPUT',NULL,'','',NULL,'',0,1,'2026-07-04 00:57:37','2026-07-04 00:57:37'
 WHERE NOT EXISTS (SELECT 1 FROM rule_variable existing
   WHERE existing.scope = 'GLOBAL' AND existing.var_code = 'nation');
 INSERT INTO rule_variable (built_in,project_id,`scope`,var_code,var_label,script_name,var_type,var_source,source_config,default_value,value_range,example_value,description,sort_order,status,create_time,update_time)
-SELECT 1,0,'GLOBAL','sex','性别','sex','ENUM','INPUT',NULL,'','','男','',0,1,'2026-07-04 00:58:04','2026-07-04 00:58:04'
+SELECT 1,0,'GLOBAL','sex','性别','sex','ENUM','INPUT',NULL,'','',NULL,'',0,1,'2026-07-04 00:58:04','2026-07-04 00:58:04'
 WHERE NOT EXISTS (SELECT 1 FROM rule_variable existing
   WHERE existing.scope = 'GLOBAL' AND existing.var_code = 'sex');
 INSERT INTO rule_variable (built_in,project_id,`scope`,var_code,var_label,script_name,var_type,var_source,source_config,default_value,value_range,example_value,description,sort_order,status,create_time,update_time)
-SELECT 1,0,'GLOBAL','device_id','设备号','device_id','STRING','INPUT',NULL,'','','5ede5aab-24d6-4c8a-9598-e186ce9512cb','',0,1,'2026-07-04 01:01:28','2026-07-04 01:01:28'
+SELECT 1,0,'GLOBAL','device_id','设备号','device_id','STRING','INPUT',NULL,'','',NULL,'',0,1,'2026-07-04 01:01:28','2026-07-04 01:01:28'
 WHERE NOT EXISTS (SELECT 1 FROM rule_variable existing
   WHERE existing.scope = 'GLOBAL' AND existing.var_code = 'device_id');
 INSERT INTO rule_variable (built_in,project_id,`scope`,var_code,var_label,script_name,var_type,var_source,source_config,default_value,value_range,example_value,description,sort_order,status,create_time,update_time)
@@ -110,27 +110,27 @@ SELECT 1,0,'GLOBAL','oaid','开放匿名设备标识','oaid','STRING','INPUT',NU
 WHERE NOT EXISTS (SELECT 1 FROM rule_variable existing
   WHERE existing.scope = 'GLOBAL' AND existing.var_code = 'oaid');
 INSERT INTO rule_variable (built_in,project_id,`scope`,var_code,var_label,script_name,var_type,var_source,source_config,default_value,value_range,example_value,description,sort_order,status,create_time,update_time)
-SELECT 1,0,'GLOBAL','idcard_address','户籍地址','idcard_address','STRING','INPUT',NULL,'','','广东省珠海市斗门县吾斯塘路755号','示例值为随机生成',0,1,'2026-07-04 01:09:00','2026-07-04 01:09:00'
+SELECT 1,0,'GLOBAL','idcard_address','户籍地址','idcard_address','STRING','INPUT',NULL,'','',NULL,'示例值为随机生成',0,1,'2026-07-04 01:09:00','2026-07-04 01:09:00'
 WHERE NOT EXISTS (SELECT 1 FROM rule_variable existing
   WHERE existing.scope = 'GLOBAL' AND existing.var_code = 'idcard_address');
 INSERT INTO rule_variable (built_in,project_id,`scope`,var_code,var_label,script_name,var_type,var_source,source_config,default_value,value_range,example_value,description,sort_order,status,create_time,update_time)
-SELECT 1,0,'GLOBAL','live_address','居住地址','live_address','STRING','INPUT',NULL,'','','广东省珠海市斗门县吾斯塘路755号','示例值为随机生成',0,1,'2026-07-04 01:10:12','2026-07-04 01:10:12'
+SELECT 1,0,'GLOBAL','live_address','居住地址','live_address','STRING','INPUT',NULL,'','',NULL,'示例值为随机生成',0,1,'2026-07-04 01:10:12','2026-07-04 01:10:12'
 WHERE NOT EXISTS (SELECT 1 FROM rule_variable existing
   WHERE existing.scope = 'GLOBAL' AND existing.var_code = 'live_address');
 INSERT INTO rule_variable (built_in,project_id,`scope`,var_code,var_label,script_name,var_type,var_source,source_config,default_value,value_range,example_value,description,sort_order,status,create_time,update_time)
-SELECT 1,0,'GLOBAL','company_address','公司地址','company_address','STRING','INPUT',NULL,'','','广东省珠海市斗门县吾斯塘路755号','示例值为随机生成',0,1,'2026-07-04 01:11:14','2026-07-04 01:11:14'
+SELECT 1,0,'GLOBAL','company_address','公司地址','company_address','STRING','INPUT',NULL,'','',NULL,'示例值为随机生成',0,1,'2026-07-04 01:11:14','2026-07-04 01:11:14'
 WHERE NOT EXISTS (SELECT 1 FROM rule_variable existing
   WHERE existing.scope = 'GLOBAL' AND existing.var_code = 'company_address');
 INSERT INTO rule_variable (built_in,project_id,`scope`,var_code,var_label,script_name,var_type,var_source,source_config,default_value,value_range,example_value,description,sort_order,status,create_time,update_time)
-SELECT 1,0,'GLOBAL','sender_address','发货地址','sender_address','STRING','INPUT',NULL,'','','广东省珠海市斗门县吾斯塘路755号','示例值为随机生成',0,1,'2026-07-04 01:12:53','2026-07-04 01:12:53'
+SELECT 1,0,'GLOBAL','sender_address','发货地址','sender_address','STRING','INPUT',NULL,'','',NULL,'示例值为随机生成',0,1,'2026-07-04 01:12:53','2026-07-04 01:12:53'
 WHERE NOT EXISTS (SELECT 1 FROM rule_variable existing
   WHERE existing.scope = 'GLOBAL' AND existing.var_code = 'sender_address');
 INSERT INTO rule_variable (built_in,project_id,`scope`,var_code,var_label,script_name,var_type,var_source,source_config,default_value,value_range,example_value,description,sort_order,status,create_time,update_time)
-SELECT 1,0,'GLOBAL','delivery_address','收货地址','delivery_address','STRING','INPUT',NULL,'','','广东省珠海市斗门县吾斯塘路755号','示例值为随机生成',0,1,'2026-07-04 01:13:26','2026-07-04 01:13:26'
+SELECT 1,0,'GLOBAL','delivery_address','收货地址','delivery_address','STRING','INPUT',NULL,'','',NULL,'示例值为随机生成',0,1,'2026-07-04 01:13:26','2026-07-04 01:13:26'
 WHERE NOT EXISTS (SELECT 1 FROM rule_variable existing
   WHERE existing.scope = 'GLOBAL' AND existing.var_code = 'delivery_address');
 INSERT INTO rule_variable (built_in,project_id,`scope`,var_code,var_label,script_name,var_type,var_source,source_config,default_value,value_range,example_value,description,sort_order,status,create_time,update_time)
-SELECT 1,0,'GLOBAL','address','地址','address','STRING','INPUT',NULL,'','','广东省珠海市斗门县吾斯塘路755号','示例值为随机生成',0,1,'2026-07-04 01:13:55','2026-07-04 01:13:55'
+SELECT 1,0,'GLOBAL','address','地址','address','STRING','INPUT',NULL,'','',NULL,'示例值为随机生成',0,1,'2026-07-04 01:13:55','2026-07-04 01:13:55'
 WHERE NOT EXISTS (SELECT 1 FROM rule_variable existing
   WHERE existing.scope = 'GLOBAL' AND existing.var_code = 'address');
 INSERT INTO rule_variable (built_in,project_id,`scope`,var_code,var_label,script_name,var_type,var_source,source_config,default_value,value_range,example_value,description,sort_order,status,create_time,update_time)
@@ -150,23 +150,23 @@ SELECT 1,0,'GLOBAL','sender_mobile','发货人手机号','sender_mobile','STRING
 WHERE NOT EXISTS (SELECT 1 FROM rule_variable existing
   WHERE existing.scope = 'GLOBAL' AND existing.var_code = 'sender_mobile');
 INSERT INTO rule_variable (built_in,project_id,`scope`,var_code,var_label,script_name,var_type,var_source,source_config,default_value,value_range,example_value,description,sort_order,status,create_time,update_time)
-SELECT 1,0,'GLOBAL','idcard_issue_date','身份证开始有效期','idcard_issue_date','STRING','INPUT',NULL,'','','2015-01-01','',0,1,'2026-07-04 01:17:01','2026-07-04 01:33:46'
+SELECT 1,0,'GLOBAL','idcard_issue_date','身份证开始有效期','idcard_issue_date','STRING','INPUT',NULL,'','',NULL,'',0,1,'2026-07-04 01:17:01','2026-07-04 01:33:46'
 WHERE NOT EXISTS (SELECT 1 FROM rule_variable existing
   WHERE existing.scope = 'GLOBAL' AND existing.var_code = 'idcard_issue_date');
 INSERT INTO rule_variable (built_in,project_id,`scope`,var_code,var_label,script_name,var_type,var_source,source_config,default_value,value_range,example_value,description,sort_order,status,create_time,update_time)
-SELECT 1,0,'GLOBAL','idcard_expiry_date','身份证结束有效期','idcard_expiry_date','STRING','INPUT',NULL,'','','长期','',0,1,'2026-07-04 01:17:36','2026-07-04 01:33:46'
+SELECT 1,0,'GLOBAL','idcard_expiry_date','身份证结束有效期','idcard_expiry_date','STRING','INPUT',NULL,'','',NULL,'',0,1,'2026-07-04 01:17:36','2026-07-04 01:33:46'
 WHERE NOT EXISTS (SELECT 1 FROM rule_variable existing
   WHERE existing.scope = 'GLOBAL' AND existing.var_code = 'idcard_expiry_date');
 INSERT INTO rule_variable (built_in,project_id,`scope`,var_code,var_label,script_name,var_type,var_source,source_config,default_value,value_range,example_value,description,sort_order,status,create_time,update_time)
-SELECT 1,0,'GLOBAL','age','年龄','age','NUMBER','INPUT',NULL,'','','22','',0,1,'2026-07-04 01:18:49','2026-07-04 01:18:49'
+SELECT 1,0,'GLOBAL','age','年龄','age','NUMBER','INPUT',NULL,'','',NULL,'',0,1,'2026-07-04 01:18:49','2026-07-04 01:18:49'
 WHERE NOT EXISTS (SELECT 1 FROM rule_variable existing
   WHERE existing.scope = 'GLOBAL' AND existing.var_code = 'age');
 INSERT INTO rule_variable (built_in,project_id,`scope`,var_code,var_label,script_name,var_type,var_source,source_config,default_value,value_range,example_value,description,sort_order,status,create_time,update_time)
-SELECT 1,0,'GLOBAL','idcard_validity_days','身份证有效天数','idcard_validity_days','NUMBER','INPUT',NULL,'','','180','',0,1,'2026-07-04 01:20:05','2026-07-04 01:20:05'
+SELECT 1,0,'GLOBAL','idcard_validity_days','身份证有效天数','idcard_validity_days','NUMBER','INPUT',NULL,'','',NULL,'',0,1,'2026-07-04 01:20:05','2026-07-04 01:20:05'
 WHERE NOT EXISTS (SELECT 1 FROM rule_variable existing
   WHERE existing.scope = 'GLOBAL' AND existing.var_code = 'idcard_validity_days');
 INSERT INTO rule_variable (built_in,project_id,`scope`,var_code,var_label,script_name,var_type,var_source,source_config,default_value,value_range,example_value,description,sort_order,status,create_time,update_time)
-SELECT 1,0,'GLOBAL','marital_status','婚姻状况','marital_status','STRING','INPUT',NULL,'','','已婚','',0,1,'2026-07-04 01:21:09','2026-07-04 01:21:09'
+SELECT 1,0,'GLOBAL','marital_status','婚姻状况','marital_status','STRING','INPUT',NULL,'','',NULL,'',0,1,'2026-07-04 01:21:09','2026-07-04 01:21:09'
 WHERE NOT EXISTS (SELECT 1 FROM rule_variable existing
   WHERE existing.scope = 'GLOBAL' AND existing.var_code = 'marital_status');
 INSERT INTO rule_variable (built_in,project_id,`scope`,var_code,var_label,script_name,var_type,var_source,source_config,default_value,value_range,example_value,description,sort_order,status,create_time,update_time)
@@ -174,7 +174,7 @@ SELECT 1,0,'GLOBAL','spouse_name','配偶姓名','spouse_name','STRING','INPUT',
 WHERE NOT EXISTS (SELECT 1 FROM rule_variable existing
   WHERE existing.scope = 'GLOBAL' AND existing.var_code = 'spouse_name');
 INSERT INTO rule_variable (built_in,project_id,`scope`,var_code,var_label,script_name,var_type,var_source,source_config,default_value,value_range,example_value,description,sort_order,status,create_time,update_time)
-SELECT 1,0,'GLOBAL','spouse_sex','配偶性别','spouse_sex','ENUM','INPUT',NULL,'','','女','',0,1,'2026-07-04 01:22:37','2026-07-04 01:22:37'
+SELECT 1,0,'GLOBAL','spouse_sex','配偶性别','spouse_sex','ENUM','INPUT',NULL,'','',NULL,'',0,1,'2026-07-04 01:22:37','2026-07-04 01:22:37'
 WHERE NOT EXISTS (SELECT 1 FROM rule_variable existing
   WHERE existing.scope = 'GLOBAL' AND existing.var_code = 'spouse_sex');
 INSERT INTO rule_variable (built_in,project_id,`scope`,var_code,var_label,script_name,var_type,var_source,source_config,default_value,value_range,example_value,description,sort_order,status,create_time,update_time)
@@ -186,19 +186,19 @@ SELECT 1,0,'GLOBAL','spouse_idcard_no','配偶身份证号','spouse_idcard_no','
 WHERE NOT EXISTS (SELECT 1 FROM rule_variable existing
   WHERE existing.scope = 'GLOBAL' AND existing.var_code = 'spouse_idcard_no');
 INSERT INTO rule_variable (built_in,project_id,`scope`,var_code,var_label,script_name,var_type,var_source,source_config,default_value,value_range,example_value,description,sort_order,status,create_time,update_time)
-SELECT 1,0,'GLOBAL','number_of_children','抚养孩童数量','number_of_children','NUMBER','INPUT',NULL,'','','1','',0,1,'2026-07-04 01:25:04','2026-07-04 01:25:04'
+SELECT 1,0,'GLOBAL','number_of_children','抚养孩童数量','number_of_children','NUMBER','INPUT',NULL,'','',NULL,'',0,1,'2026-07-04 01:25:04','2026-07-04 01:25:04'
 WHERE NOT EXISTS (SELECT 1 FROM rule_variable existing
   WHERE existing.scope = 'GLOBAL' AND existing.var_code = 'number_of_children');
 INSERT INTO rule_variable (built_in,project_id,`scope`,var_code,var_label,script_name,var_type,var_source,source_config,default_value,value_range,example_value,description,sort_order,status,create_time,update_time)
-SELECT 1,0,'GLOBAL','number_of_elderly_supported','赡养老人数量','number_of_elderly_supported','NUMBER','INPUT',NULL,'','','2','',0,1,'2026-07-04 01:26:18','2026-07-04 01:26:18'
+SELECT 1,0,'GLOBAL','number_of_elderly_supported','赡养老人数量','number_of_elderly_supported','NUMBER','INPUT',NULL,'','',NULL,'',0,1,'2026-07-04 01:26:18','2026-07-04 01:26:18'
 WHERE NOT EXISTS (SELECT 1 FROM rule_variable existing
   WHERE existing.scope = 'GLOBAL' AND existing.var_code = 'number_of_elderly_supported');
 INSERT INTO rule_variable (built_in,project_id,`scope`,var_code,var_label,script_name,var_type,var_source,source_config,default_value,value_range,example_value,description,sort_order,status,create_time,update_time)
-SELECT 1,0,'GLOBAL','education','学历','education','STRING','INPUT',NULL,'','','本科','',0,1,'2026-07-04 01:27:20','2026-07-04 01:29:16'
+SELECT 1,0,'GLOBAL','education','学历','education','STRING','INPUT',NULL,'','',NULL,'',0,1,'2026-07-04 01:27:20','2026-07-04 01:29:16'
 WHERE NOT EXISTS (SELECT 1 FROM rule_variable existing
   WHERE existing.scope = 'GLOBAL' AND existing.var_code = 'education');
 INSERT INTO rule_variable (built_in,project_id,`scope`,var_code,var_label,script_name,var_type,var_source,source_config,default_value,value_range,example_value,description,sort_order,status,create_time,update_time)
-SELECT 1,0,'GLOBAL','degree','学位','degree','STRING','INPUT',NULL,'','','经济学学士','',0,1,'2026-07-04 01:28:56','2026-07-04 01:28:56'
+SELECT 1,0,'GLOBAL','degree','学位','degree','STRING','INPUT',NULL,'','',NULL,'',0,1,'2026-07-04 01:28:56','2026-07-04 01:28:56'
 WHERE NOT EXISTS (SELECT 1 FROM rule_variable existing
   WHERE existing.scope = 'GLOBAL' AND existing.var_code = 'degree');
 INSERT INTO rule_variable (built_in,project_id,`scope`,var_code,var_label,script_name,var_type,var_source,source_config,default_value,value_range,example_value,description,sort_order,status,create_time,update_time)
@@ -206,7 +206,7 @@ SELECT 1,0,'GLOBAL','device_name','设备名称','device_name','STRING','INPUT',
 WHERE NOT EXISTS (SELECT 1 FROM rule_variable existing
   WHERE existing.scope = 'GLOBAL' AND existing.var_code = 'device_name');
 INSERT INTO rule_variable (built_in,project_id,`scope`,var_code,var_label,script_name,var_type,var_source,source_config,default_value,value_range,example_value,description,sort_order,status,create_time,update_time)
-SELECT 1,0,'GLOBAL','id_type','证件类型','id_type','STRING','INPUT',NULL,'','','身份证','',0,1,'2026-07-04 01:31:43','2026-07-04 01:31:43'
+SELECT 1,0,'GLOBAL','id_type','证件类型','id_type','STRING','INPUT',NULL,'','',NULL,'',0,1,'2026-07-04 01:31:43','2026-07-04 01:31:43'
 WHERE NOT EXISTS (SELECT 1 FROM rule_variable existing
   WHERE existing.scope = 'GLOBAL' AND existing.var_code = 'id_type');
 INSERT INTO rule_variable (built_in,project_id,`scope`,var_code,var_label,script_name,var_type,var_source,source_config,default_value,value_range,example_value,description,sort_order,status,create_time,update_time)
@@ -214,7 +214,7 @@ SELECT 1,0,'GLOBAL','idcard_issuing_authority','证件签发机关','idcard_issu
 WHERE NOT EXISTS (SELECT 1 FROM rule_variable existing
   WHERE existing.scope = 'GLOBAL' AND existing.var_code = 'idcard_issuing_authority');
 INSERT INTO rule_variable (built_in,project_id,`scope`,var_code,var_label,script_name,var_type,var_source,source_config,default_value,value_range,example_value,description,sort_order,status,create_time,update_time)
-SELECT 1,0,'GLOBAL','email','邮箱','email','STRING','INPUT',NULL,'','','hscredit@hengshucredit.com','',0,1,'2026-07-04 01:35:00','2026-07-04 01:35:00'
+SELECT 1,0,'GLOBAL','email','邮箱','email','STRING','INPUT',NULL,'','',NULL,'',0,1,'2026-07-04 01:35:00','2026-07-04 01:35:00'
 WHERE NOT EXISTS (SELECT 1 FROM rule_variable existing
   WHERE existing.scope = 'GLOBAL' AND existing.var_code = 'email');
 INSERT INTO rule_variable (built_in,project_id,`scope`,var_code,var_label,script_name,var_type,var_source,source_config,default_value,value_range,example_value,description,sort_order,status,create_time,update_time)
@@ -226,15 +226,15 @@ SELECT 1,0,'GLOBAL','residential_address','常住地址','residential_address','
 WHERE NOT EXISTS (SELECT 1 FROM rule_variable existing
   WHERE existing.scope = 'GLOBAL' AND existing.var_code = 'residential_address');
 INSERT INTO rule_variable (built_in,project_id,`scope`,var_code,var_label,script_name,var_type,var_source,source_config,default_value,value_range,example_value,description,sort_order,status,create_time,update_time)
-SELECT 1,0,'GLOBAL','country','国家','country','STRING','INPUT',NULL,'','','中国','',0,1,'2026-07-04 01:36:37','2026-07-04 01:36:37'
+SELECT 1,0,'GLOBAL','country','国家','country','STRING','INPUT',NULL,'','',NULL,'',0,1,'2026-07-04 01:36:37','2026-07-04 01:36:37'
 WHERE NOT EXISTS (SELECT 1 FROM rule_variable existing
   WHERE existing.scope = 'GLOBAL' AND existing.var_code = 'country');
 INSERT INTO rule_variable (built_in,project_id,`scope`,var_code,var_label,script_name,var_type,var_source,source_config,default_value,value_range,example_value,description,sort_order,status,create_time,update_time)
-SELECT 1,0,'GLOBAL','city','城市','city','STRING','INPUT',NULL,'','','上海市','',0,1,'2026-07-04 01:37:05','2026-07-04 01:37:05'
+SELECT 1,0,'GLOBAL','city','城市','city','STRING','INPUT',NULL,'','',NULL,'',0,1,'2026-07-04 01:37:05','2026-07-04 01:37:05'
 WHERE NOT EXISTS (SELECT 1 FROM rule_variable existing
   WHERE existing.scope = 'GLOBAL' AND existing.var_code = 'city');
 INSERT INTO rule_variable (built_in,project_id,`scope`,var_code,var_label,script_name,var_type,var_source,source_config,default_value,value_range,example_value,description,sort_order,status,create_time,update_time)
-SELECT 1,0,'GLOBAL','district','区/县','district','STRING','INPUT',NULL,'','','静安区','',0,1,'2026-07-04 01:37:30','2026-07-04 01:37:30'
+SELECT 1,0,'GLOBAL','district','区/县','district','STRING','INPUT',NULL,'','',NULL,'',0,1,'2026-07-04 01:37:30','2026-07-04 01:37:30'
 WHERE NOT EXISTS (SELECT 1 FROM rule_variable existing
   WHERE existing.scope = 'GLOBAL' AND existing.var_code = 'district');
 INSERT INTO rule_variable (built_in,project_id,`scope`,var_code,var_label,script_name,var_type,var_source,source_config,default_value,value_range,example_value,description,sort_order,status,create_time,update_time)
@@ -242,11 +242,11 @@ SELECT 1,0,'GLOBAL','detail_address','详细地址','detail_address','STRING','I
 WHERE NOT EXISTS (SELECT 1 FROM rule_variable existing
   WHERE existing.scope = 'GLOBAL' AND existing.var_code = 'detail_address');
 INSERT INTO rule_variable (built_in,project_id,`scope`,var_code,var_label,script_name,var_type,var_source,source_config,default_value,value_range,example_value,description,sort_order,status,create_time,update_time)
-SELECT 1,0,'GLOBAL','postal_code','邮政编码','postal_code','STRING','INPUT',NULL,'','','2000000','',0,1,'2026-07-04 01:38:36','2026-07-04 01:38:36'
+SELECT 1,0,'GLOBAL','postal_code','邮政编码','postal_code','STRING','INPUT',NULL,'','',NULL,'',0,1,'2026-07-04 01:38:36','2026-07-04 01:38:36'
 WHERE NOT EXISTS (SELECT 1 FROM rule_variable existing
   WHERE existing.scope = 'GLOBAL' AND existing.var_code = 'postal_code');
 INSERT INTO rule_variable (built_in,project_id,`scope`,var_code,var_label,script_name,var_type,var_source,source_config,default_value,value_range,example_value,description,sort_order,status,create_time,update_time)
-SELECT 1,0,'GLOBAL','employment_status','工作状态','employment_status','STRING','INPUT',NULL,'','','在职','',0,1,'2026-07-04 01:39:34','2026-07-04 01:39:34'
+SELECT 1,0,'GLOBAL','employment_status','工作状态','employment_status','STRING','INPUT',NULL,'','',NULL,'',0,1,'2026-07-04 01:39:34','2026-07-04 01:39:34'
 WHERE NOT EXISTS (SELECT 1 FROM rule_variable existing
   WHERE existing.scope = 'GLOBAL' AND existing.var_code = 'employment_status');
 INSERT INTO rule_variable (built_in,project_id,`scope`,var_code,var_label,script_name,var_type,var_source,source_config,default_value,value_range,example_value,description,sort_order,status,create_time,update_time)
@@ -294,7 +294,7 @@ SELECT 1,0,'GLOBAL','income_yearly','年收入','income_yearly','STRING','INPUT'
 WHERE NOT EXISTS (SELECT 1 FROM rule_variable existing
   WHERE existing.scope = 'GLOBAL' AND existing.var_code = 'income_yearly');
 INSERT INTO rule_variable (built_in,project_id,`scope`,var_code,var_label,script_name,var_type,var_source,source_config,default_value,value_range,example_value,description,sort_order,status,create_time,update_time)
-SELECT 1,0,'GLOBAL','currency','币种','currency','STRING','INPUT',NULL,'','','人民币','',0,1,'2026-07-04 01:44:31','2026-07-04 01:44:31'
+SELECT 1,0,'GLOBAL','currency','币种','currency','STRING','INPUT',NULL,'','',NULL,'',0,1,'2026-07-04 01:44:31','2026-07-04 01:44:31'
 WHERE NOT EXISTS (SELECT 1 FROM rule_variable existing
   WHERE existing.scope = 'GLOBAL' AND existing.var_code = 'currency');
 INSERT INTO rule_variable (built_in,project_id,`scope`,var_code,var_label,script_name,var_type,var_source,source_config,default_value,value_range,example_value,description,sort_order,status,create_time,update_time)
@@ -330,7 +330,7 @@ SELECT 1,0,'GLOBAL','device_brand','设备品牌','device_brand','STRING','INPUT
 WHERE NOT EXISTS (SELECT 1 FROM rule_variable existing
   WHERE existing.scope = 'GLOBAL' AND existing.var_code = 'device_brand');
 INSERT INTO rule_variable (built_in,project_id,`scope`,var_code,var_label,script_name,var_type,var_source,source_config,default_value,value_range,example_value,description,sort_order,status,create_time,update_time)
-SELECT 1,0,'GLOBAL','device_model','设备型号','device_model','STRING','INPUT',NULL,'','','iPhone 15','',0,1,'2026-07-04 01:55:09','2026-07-04 01:55:09'
+SELECT 1,0,'GLOBAL','device_model','设备型号','device_model','STRING','INPUT',NULL,'','',NULL,'',0,1,'2026-07-04 01:55:09','2026-07-04 01:55:09'
 WHERE NOT EXISTS (SELECT 1 FROM rule_variable existing
   WHERE existing.scope = 'GLOBAL' AND existing.var_code = 'device_model');
 INSERT INTO rule_variable (built_in,project_id,`scope`,var_code,var_label,script_name,var_type,var_source,source_config,default_value,value_range,example_value,description,sort_order,status,create_time,update_time)
@@ -374,23 +374,23 @@ SELECT 1,0,'GLOBAL','is_rooted','是否Root','is_rooted','STRING','INPUT',NULL,'
 WHERE NOT EXISTS (SELECT 1 FROM rule_variable existing
   WHERE existing.scope = 'GLOBAL' AND existing.var_code = 'is_rooted');
 INSERT INTO rule_variable (built_in,project_id,`scope`,var_code,var_label,script_name,var_type,var_source,source_config,default_value,value_range,example_value,description,sort_order,status,create_time,update_time)
-SELECT 1,0,'GLOBAL','is_jailbroken','是否越狱','is_jailbroken','NUMBER','INPUT',NULL,'','','1','',0,1,'2026-07-04 01:57:42','2026-07-04 01:57:42'
+SELECT 1,0,'GLOBAL','is_jailbroken','是否越狱','is_jailbroken','NUMBER','INPUT',NULL,'','',NULL,'',0,1,'2026-07-04 01:57:42','2026-07-04 01:57:42'
 WHERE NOT EXISTS (SELECT 1 FROM rule_variable existing
   WHERE existing.scope = 'GLOBAL' AND existing.var_code = 'is_jailbroken');
 INSERT INTO rule_variable (built_in,project_id,`scope`,var_code,var_label,script_name,var_type,var_source,source_config,default_value,value_range,example_value,description,sort_order,status,create_time,update_time)
-SELECT 1,0,'GLOBAL','is_emulator','是否模拟器','is_emulator','NUMBER','INPUT',NULL,'','','1','',0,1,'2026-07-04 01:57:50','2026-07-04 01:57:50'
+SELECT 1,0,'GLOBAL','is_emulator','是否模拟器','is_emulator','NUMBER','INPUT',NULL,'','',NULL,'',0,1,'2026-07-04 01:57:50','2026-07-04 01:57:50'
 WHERE NOT EXISTS (SELECT 1 FROM rule_variable existing
   WHERE existing.scope = 'GLOBAL' AND existing.var_code = 'is_emulator');
 INSERT INTO rule_variable (built_in,project_id,`scope`,var_code,var_label,script_name,var_type,var_source,source_config,default_value,value_range,example_value,description,sort_order,status,create_time,update_time)
-SELECT 1,0,'GLOBAL','is_proxy','是否代理','is_proxy','NUMBER','INPUT',NULL,'','','1','',0,1,'2026-07-04 01:58:17','2026-07-04 01:58:17'
+SELECT 1,0,'GLOBAL','is_proxy','是否代理','is_proxy','NUMBER','INPUT',NULL,'','',NULL,'',0,1,'2026-07-04 01:58:17','2026-07-04 01:58:17'
 WHERE NOT EXISTS (SELECT 1 FROM rule_variable existing
   WHERE existing.scope = 'GLOBAL' AND existing.var_code = 'is_proxy');
 INSERT INTO rule_variable (built_in,project_id,`scope`,var_code,var_label,script_name,var_type,var_source,source_config,default_value,value_range,example_value,description,sort_order,status,create_time,update_time)
-SELECT 1,0,'GLOBAL','is_remote_control_app_detected','是否存在远程控制软件','is_remote_control_app_detected','NUMBER','INPUT',NULL,'','','1','',0,1,'2026-07-04 01:59:07','2026-07-04 01:59:07'
+SELECT 1,0,'GLOBAL','is_remote_control_app_detected','是否存在远程控制软件','is_remote_control_app_detected','NUMBER','INPUT',NULL,'','',NULL,'',0,1,'2026-07-04 01:59:07','2026-07-04 01:59:07'
 WHERE NOT EXISTS (SELECT 1 FROM rule_variable existing
   WHERE existing.scope = 'GLOBAL' AND existing.var_code = 'is_remote_control_app_detected');
 INSERT INTO rule_variable (built_in,project_id,`scope`,var_code,var_label,script_name,var_type,var_source,source_config,default_value,value_range,example_value,description,sort_order,status,create_time,update_time)
-SELECT 1,0,'GLOBAL','browser_name','浏览器名称','browser_name','STRING','INPUT',NULL,'','','Chrome','',0,1,'2026-07-04 01:59:25','2026-07-04 01:59:25'
+SELECT 1,0,'GLOBAL','browser_name','浏览器名称','browser_name','STRING','INPUT',NULL,'','',NULL,'',0,1,'2026-07-04 01:59:25','2026-07-04 01:59:25'
 WHERE NOT EXISTS (SELECT 1 FROM rule_variable existing
   WHERE existing.scope = 'GLOBAL' AND existing.var_code = 'browser_name');
 INSERT INTO rule_variable (built_in,project_id,`scope`,var_code,var_label,script_name,var_type,var_source,source_config,default_value,value_range,example_value,description,sort_order,status,create_time,update_time)
@@ -458,7 +458,7 @@ SELECT 1,0,'GLOBAL','repayment_method','还款方式','repayment_method','STRING
 WHERE NOT EXISTS (SELECT 1 FROM rule_variable existing
   WHERE existing.scope = 'GLOBAL' AND existing.var_code = 'repayment_method');
 INSERT INTO rule_variable (built_in,project_id,`scope`,var_code,var_label,script_name,var_type,var_source,source_config,default_value,value_range,example_value,description,sort_order,status,create_time,update_time)
-SELECT 1,0,'GLOBAL','source_channel_code','渠道来源编码','source_channel_code','STRING','INPUT',NULL,'','','H5','',0,1,'2026-07-04 02:07:00','2026-07-04 02:07:00'
+SELECT 1,0,'GLOBAL','source_channel_code','渠道来源编码','source_channel_code','STRING','INPUT',NULL,'','',NULL,'',0,1,'2026-07-04 02:07:00','2026-07-04 02:07:00'
 WHERE NOT EXISTS (SELECT 1 FROM rule_variable existing
   WHERE existing.scope = 'GLOBAL' AND existing.var_code = 'source_channel_code');
 INSERT INTO rule_variable (built_in,project_id,`scope`,var_code,var_label,script_name,var_type,var_source,source_config,default_value,value_range,example_value,description,sort_order,status,create_time,update_time)
