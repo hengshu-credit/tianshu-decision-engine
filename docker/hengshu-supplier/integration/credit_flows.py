@@ -1,9 +1,10 @@
 """Build the three compact, editable HENGSHUCREDIT decision flows from the demo's original actions."""
 
 import json
+from pathlib import Path
 from uuid import NAMESPACE_URL, uuid5
 
-from project_archive import encode, lookup
+from project_archive import digest, encode, lookup
 
 
 FLOW_CODES = {"CREDIT_ADMISSION", "CREDIT_ADMISSION_PLUS", "CREDIT_WHITELIST"}
@@ -115,7 +116,15 @@ def connect(graph, src, dst, original=None):
                 properties=dict(conditionConfig=edge["conditionConfig"], conditionName=edge["name"],
                                 conditionExpr=edge["conditionExpression"], priority=edge["priority"]))
     if edge["name"]:
-        view["text"] = dict(value=edge["name"], x=(a["x"] + b["x"]) / 2, y=(a["y"] + b["y"]) / 2)
+        # Keep branch names beside vertical segments and above horizontal ones.
+        start, end = max(zip(points, points[1:]), key=lambda pair:
+                         abs(pair[0]["x"] - pair[1]["x"]) + abs(pair[0]["y"] - pair[1]["y"]))
+        x, y = (start["x"] + end["x"]) / 2, (start["y"] + end["y"]) / 2
+        if start["x"] == end["x"]:
+            x += len(edge["name"]) * 6 + 8
+        else:
+            y -= 12
+        view["text"] = dict(value=edge["name"], x=x, y=y)
     graph["logicflow"]["edges"].append(view)
 
 
@@ -198,3 +207,50 @@ def compact_credit_flow(row):
 def compact_credit_flows(rows):
     return {key for key, row in rows.items() if key.startswith("RULE:")
             and row["configuration"]["ruleCode"] in FLOW_CODES and compact_credit_flow(row)}
+
+
+def pricing_geometry_digest(visual):
+    # Resource IDs are rebound during import, but drawing IDs are stable. Ignore
+    # business properties and JSON object/array ordering when matching the seed.
+    nodes = [dict(id=n["id"], type=n.get("type"), x=n.get("x"), y=n.get("y"), text=n.get("text"),
+                  **{k: n.get("properties", {}).get(k) for k in ("nodeName", "width", "height")})
+             for n in visual.get("nodes", [])]
+    edges = [{k: v for k, v in e.items() if k != "properties"} |
+             {"edgeLineType": e.get("properties", {}).get("edgeLineType")} for e in visual.get("edges", [])]
+    return digest(encode([sorted(items, key=lambda item: item["id"]) for items in (nodes, edges)]))
+
+
+def update_pricing_layout(rows):
+    changes = set()
+    for key, row in rows.items():
+        cfg = row["configuration"]
+        if not key.startswith("RULE:") or cfg.get("ruleCode") != "LLDJ" or cfg.get("modelType") != "TREE":
+            continue
+        content = cfg["content"]
+        graph = json.loads(content["modelJson"])
+        visual = graph.get("logicflow")
+        if not isinstance(visual, dict) or not all(isinstance(visual.get(k), list) for k in ("nodes", "edges")):
+            continue
+        template = json.loads(Path(__file__).with_name("pricing_layout.json").read_bytes())
+        if graph.get("defaultEdgeLineType", "polyline") != "polyline" or pricing_geometry_digest(visual) != template["originalGeometryDigest"]:
+            continue
+        positions = {n["id"]: (n["x"], n["y"]) for n in visual["nodes"]}
+        business_nodes = graph.get("nodes")
+        if not isinstance(business_nodes, list) or len(business_nodes) != len(positions):
+            continue
+        if {n.get("id"): (n.get("x"), n.get("y")) for n in business_nodes} != positions:
+            continue
+        for n in graph["nodes"] + visual["nodes"]:
+            n["x"], n["y"] = template["nodes"][n["id"]]
+        for edge in visual["edges"]:
+            layout = template["edges"][edge["id"]]
+            source, target = layout["ports"]
+            edge["sourceAnchorId"] = f'{edge["sourceNodeId"]}_{source}'
+            edge["targetAnchorId"] = f'{edge["targetNodeId"]}_{target}'
+            points = [{"x": x, "y": y} for x, y in layout["points"]]
+            edge.update(startPoint=points[0], endPoint=points[-1], pointsList=points)
+            if "label" in layout:
+                edge["text"]["x"], edge["text"]["y"] = layout["label"]
+        content["modelJson"] = encode(graph).decode()
+        changes.add(key)
+    return changes

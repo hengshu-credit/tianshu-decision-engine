@@ -143,6 +143,7 @@
 <script>
 import { Rank, ZoomIn, ZoomOut } from '@element-plus/icons-vue'
 import GraphDesignerNavigator from '@/components/flow/GraphDesignerNavigator.vue'
+import { layoutArchivedSample } from '@/components/flow/archivedSampleLayout'
 import { layoutGraphByAnchors } from '@/components/flow/flowDesignerGraph'
 import ContentReference from './ContentReference.vue'
 import AsyncState from './AsyncState.vue'
@@ -230,6 +231,8 @@ export default {
       ]
     },
     graphSnapshot() {
+      const drawing = this.modelData?.logicflow
+      const layout = layoutArchivedSample(drawing, this.modelData?.defaultEdgeLineType)
       const sourceNodes = snapshotElements(this.modelData, 'nodes')
       const sourceEdges = snapshotElements(this.modelData, 'edges')
       const nodeDetails = this.buildNodeDetails(sourceNodes)
@@ -279,6 +282,15 @@ export default {
           },
         }
       })
+      // Keep execution evidence and the unmodified snapshot in the detail panel.
+      if (layout !== drawing) {
+        nodes.forEach((node, i) => Object.assign(node, { x: layout.nodes[i].x, y: layout.nodes[i].y }))
+        edges.forEach((edge, i) => {
+          const { startPoint, endPoint, pointsList, sourceAnchorId, targetAnchorId, text } = layout.edges[i]
+          Object.assign(edge, { startPoint, endPoint, pointsList, sourceAnchorId, targetAnchorId })
+          if (text && edge.text) Object.assign(edge.text, { x: text.x, y: text.y })
+        })
+      }
       return { nodes, edges }
     },
   },
@@ -479,6 +491,7 @@ export default {
         if (this.lf && typeof this.lf.destroy === 'function') this.lf.destroy()
         this.lf = createGraphCanvas({
           alignFlowAnchors: true,
+          snapGrid: false,
           container: canvas,
           plugins: [MiniMap, Snapshot],
           pluginsOptions: { miniMap: { width: 160, height: 100, rightPosition: 10, bottomPosition: 10, isShowHeader: false, isShowCloseIcon: false } },

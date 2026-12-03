@@ -61,6 +61,12 @@
           @locate-issue="locateGraphElement"
           @check="handleCheck"
         />
+        <canvas-align-menu
+          :count="selectedBusinessNodeCount"
+          :disabled="!canEditDraft || designerBusy"
+          selection-hint="按住 Ctrl、⌘ 或 Shift 点选，或使用「选区」框选至少 2 个节点"
+          @align="alignSelectedNodes"
+        />
         <el-select
           v-model="globalEdgeLineType"
           class="toolbar-edge-select"
@@ -222,7 +228,9 @@
       <div
         ref="canvasContainer"
         class="tree-canvas"
+        @pointerdown.capture="updateGraphSelectionModifier"
         :class="{
+          'is-multiselect-pressed': graphSelectionModifier,
           'is-node-active': activeElement && activeElement.baseType === 'node',
         }"
       />
@@ -477,6 +485,8 @@ import {
   Rank as ElIconRank,
 } from '@element-plus/icons-vue'
 
+import { withExactGraphCoordinates } from '@/components/flow/graphCanvas'
+import CanvasAlignMenu from '@/components/flow/CanvasAlignMenu.vue'
 import CanvasBackgroundSettings from '@/components/flow/CanvasBackgroundSettings.vue'
 
 import {
@@ -599,7 +609,8 @@ export default {
     EdgePropertiesEditor,
     GatewayBranchEditor,
     GraphDesignerNavigator,
-      CanvasBackgroundSettings,
+    CanvasAlignMenu,
+    CanvasBackgroundSettings,
     ElIconSetUp,
     ElIconClose,
     ElIconInfo,
@@ -673,11 +684,7 @@ export default {
     ...graphDesignerMethods,
 
     bindEvents() {
-      this.lf.on('node:click', ({ data }) => {
-        this.closeAnchorMenu()
-        this.selectNodeData(data)
-        this.$nextTick(() => this.updateSelectedBusinessNodeCount())
-      })
+      this.lf.on('node:click', this.onGraphNodeClick)
       this.lf.on('edge:click', ({ data }) => {
         this.closeAnchorMenu()
         this.selectEdgeData(data)
@@ -702,9 +709,7 @@ export default {
       this.lf.on('anchor:drag', this.onAnchorDrag)
       this.lf.on('anchor:dragend', this.onAnchorDragEnd)
       this.lf.on('anchor:click', this.onAnchorClick)
-      this.lf.on('selection:selected', () =>
-        this.updateSelectedBusinessNodeCount()
-      )
+      this.lf.on('selection:selected', this.onMultipleNodesSelected)
       this._connectionNotAllowedHandler = (payload) =>
         this.handleConnectionNotAllowed(payload)
       this.lf.on('connection:not-allowed', this._connectionNotAllowedHandler)
@@ -799,14 +804,14 @@ export default {
               modelData.logicflow,
               this.globalEdgeLineType
             )
-            this.lf.render(prepared)
+            withExactGraphCoordinates(this.lf, () => this.lf.render(prepared))
           } else if (modelData.nodes && modelData.nodes.length > 0) {
             const converted = this.convertLegacyModel(modelData)
             const prepared = prepareLogicFlowDataForRender(
               converted,
               this.globalEdgeLineType
             )
-            this.lf.render(prepared)
+            withExactGraphCoordinates(this.lf, () => this.lf.render(prepared))
           } else {
             this.lf.render(getDefaultFlowData())
           }

@@ -4,18 +4,21 @@ import LineageGraph from '@/views/lineage/LineageGraph.vue'
 import * as lineageApi from '@/api/lineage'
 
 test('点击色块打开节点信息，实际拖动只更新位置', () => {
+  const wrapper = mountPage()
   const model = { x: 100, y: 100, properties: { nodeId: 'VARIABLE:1' } }
-  const ctx = { positionOverrides: {}, selectedNodeId: null, lf: { getNodeModelById: () => model, getTransform: () => ({ SCALE_X: 1 }), selectElementById: vi.fn(), graphModel: { moveNode2Coordinate: vi.fn() } } }
-  LineageGraph.methods.beginLogicFlowNodeDrag.call(ctx, 'CURRENT', { button: 0, clientX: 10, clientY: 20 })
+  const ctx = wrapper.vm
+  ctx.lf = { getNodeModelById: () => model, getTransform: () => ({ SCALE_X: 1 }), selectElementById: vi.fn(), graphModel: { moveNode2Coordinate: vi.fn() }, destroy: vi.fn() }
+  ctx.beginLogicFlowNodeDrag('CURRENT', { button: 0, clientX: 10, clientY: 20 })
   document.dispatchEvent(new MouseEvent('pointerup'))
   expect(ctx.selectedNodeId).toBe('VARIABLE:1')
   expect(ctx.lf.selectElementById).toHaveBeenCalledWith('CURRENT')
   ctx.selectedNodeId = null
-  LineageGraph.methods.beginLogicFlowNodeDrag.call(ctx, 'CURRENT', { button: 0, clientX: 10, clientY: 20 })
+  ctx.beginLogicFlowNodeDrag('CURRENT', { button: 0, clientX: 10, clientY: 20 })
   document.dispatchEvent(new MouseEvent('pointermove', { clientX: 40, clientY: 50 }))
   document.dispatchEvent(new MouseEvent('pointerup'))
   expect(ctx.selectedNodeId).toBeNull()
   expect(ctx.lf.graphModel.moveNode2Coordinate).toHaveBeenCalled()
+  wrapper.unmount()
 })
 
 
@@ -87,6 +90,51 @@ function sharedOutputGraph() {
 afterEach(() => vi.clearAllMocks())
 
 describe('LineageGraph', () => {
+  test('修饰键切换节点选区，居中对齐沿用精确画布坐标并保留未选节点', async () => {
+    const wrapper = mountPage()
+    try {
+      const vm = wrapper.vm
+      vm.loadInitialGraph(graphResponse())
+      vm.positionOffset = { left: 13, top: 21 }
+      await nextTick()
+      const mockCanvas = {
+        getNodeModelById: id => vm.graphData.nodes.find(node => node.id === id),
+        clearSelectElements: vi.fn(), selectElementById: vi.fn(), deselectElementById: vi.fn(),
+        render: vi.fn(), fitView: vi.fn(), getTransform: () => ({ SCALE_X: 1 }), destroy: vi.fn(),
+      }
+      vm.lf = mockCanvas
+      const click = (id, modifiers) => {
+        vm.beginLogicFlowNodeDrag(id, { button: 0, clientX: 10, clientY: 10, ...modifiers })
+        document.dispatchEvent(new MouseEvent('pointerup'))
+      }
+      click('CURRENT', {})
+      expect(vm.selectedNodeId).toBe('VARIABLE:1')
+      click('API:7', { shiftKey: true })
+      expect(vm.selectedModelIds).toEqual(['CURRENT', 'API:7'])
+      expect(vm.selectedNodeId).toBeNull()
+      click('API:7', { ctrlKey: true })
+      expect(vm.selectedModelIds).toEqual(['CURRENT'])
+      click('API:7', { metaKey: true })
+      expect(vm.positionOverrides).toEqual({})
+
+      // 两个节点已经过一次不对称移动，中心线恰好落在网格之间。
+      vm.positionOverrides = { CURRENT: { left: 201, top: 20 }, 'API:7': { left: 250, top: 103 } }
+      const third = vm.graphData.nodes.find(node => node.id === 'RULE:9')
+      vm.alignSelectedNodes('middle')
+      await nextTick()
+      const rendered = mockCanvas.render.mock.lastCall[0].nodes
+      expect(rendered.find(node => node.id === 'CURRENT')).toMatchObject({ x: 301, y: 105.5 })
+      expect(rendered.find(node => node.id === 'API:7')).toMatchObject({ x: 350, y: 105.5 })
+      expect(rendered.find(node => node.id === 'RULE:9')).toEqual(third)
+      expect(mockCanvas.fitView).not.toHaveBeenCalled()
+      vm.query.direction = 'DOWNSTREAM'
+      await nextTick()
+      expect(vm.selectedModelIds).toEqual(['CURRENT'])
+      vm.resetGraph()
+      expect(vm.positionOverrides).toEqual({})
+      expect(vm.selectedModelIds).toEqual([])
+    } finally { wrapper.unmount() }
+  })
   test('切换节点类型时迟到的候选项和图不会写入新起点', async () => {
     const wrapper = mountPage()
     try {

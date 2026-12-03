@@ -1,5 +1,6 @@
 import { reservedCodeError } from '@/utils/reservedContentCode'
-import { createGraphCanvas } from '@/components/flow/graphCanvas'
+import { alignedPositions } from '@/utils/canvasAlignment'
+import { createGraphCanvas, withExactGraphCoordinates } from '@/components/flow/graphCanvas'
 
 import {
   SelectionSelect,
@@ -129,13 +130,23 @@ export default {
     }
   },
 
-  closePropertyPanel() {
+  finishPropertyEditing() {
     blurActiveDesignerControl()
     this.flushActiveEditor()
     this.activeElement = null
+    this.clearSelectedEdgeAnimation()
+  },
+
+  closePropertyPanel() {
+    this.finishPropertyEditing()
+    this.lf?.clearSelectElements()
     this.hasSelection = false
     this.selectedBusinessNodeCount = 0
-    this.clearSelectedEdgeAnimation()
+  },
+
+  onMultipleNodesSelected() {
+    this.finishPropertyEditing()
+    this.updateSelectedBusinessNodeCount()
   },
 
   onDesignerMouseDown(event) {
@@ -366,6 +377,10 @@ export default {
   },
 
   onGraphRendered() {
+    // 切换版本或重新布局会替换模型，原选区与属性面板也应一起重置。
+    this.activeElement = null
+    this.hasSelection = false
+    this.selectedBusinessNodeCount = 0
     if (typeof this.refreshStartNodeState === 'function')
       this.refreshStartNodeState()
     const miniMap = this.lf && this.lf.extension.miniMap
@@ -722,17 +737,29 @@ export default {
     return map[type] || 'info'
   },
 
+  onGraphNodeClick({ data, isMultiple }) {
+    this.closeAnchorMenu()
+    if (isMultiple) return this.onMultipleNodesSelected()
+    this.selectNodeData(data)
+    this.updateSelectedBusinessNodeCount()
+  },
+
+  alignSelectedNodes(kind) {
+    if (!this.lf || !this.canEditDraft || this.designerBusy) return
+    const graph = this.lf.graphModel
+    const nodes = graph.selectNodes.filter(node => !node.isGroup)
+    const changes = alignedPositions(nodes, kind)
+    if (!changes.length) return
+    // 默认历史观察器会合并相邻的快速操作。明确标记每条命令的前后状态。
+    this.lf.history.add(graph.modelToHistoryData())
+    for (const { id, x, y } of changes) graph.moveNode2Coordinate(id, x, y)
+    this.lf.history.add(graph.modelToHistoryData())
+  },
+
   updateSelectedBusinessNodeCount() {
     if (!this.lf) return
-    const selected = this.lf.getSelectElements(true) || {}
-    this.selectedBusinessNodeCount = (selected.nodes || []).filter((node) => {
-      const model = this.lf.getNodeModelById(node.id)
-      return model && !model.isGroup
-    }).length
-    this.hasSelection =
-      Boolean(this.activeElement) ||
-      this.selectedBusinessNodeCount > 0 ||
-      (selected.edges || []).length > 0
+    this.selectedBusinessNodeCount = this.lf.graphModel.selectNodes.filter(node => !node.isGroup).length
+    this.hasSelection = Boolean(this.activeElement)
   },
 
   toggleSelectionMode() {
@@ -886,11 +913,26 @@ export default {
   },
 
   undo() {
-    this.lf.undo()
+    this.restoreGraphHistory('undo')
   },
 
   redo() {
-    this.lf.redo()
+    this.restoreGraphHistory('redo')
+  },
+
+  restoreGraphHistory(operation) {
+    if (!this.lf.history[operation + 'Able']()) return
+    const selected = this.lf.getSelectElements(true)
+    this.clearSelectedEdgeAnimation()
+    this.activeElement = null
+    withExactGraphCoordinates(this.lf, () => this.lf[operation]())
+    for (const element of [...selected.nodes, ...selected.edges]) {
+      if (this.lf.getModelById(element.id)) this.lf.selectElementById(element.id, true)
+    }
+    // LogicFlow 会在异步观察回调中将恢复的当前状态重新入栈。连续撤销也需要该状态。
+    this.lf.history.add(this.lf.graphModel.modelToHistoryData())
+    this.updateSelectedBusinessNodeCount()
+    this.refreshStartNodeState()
   },
 
   convertLegacyModel,

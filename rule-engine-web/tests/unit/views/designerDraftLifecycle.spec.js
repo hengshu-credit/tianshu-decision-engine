@@ -23,6 +23,7 @@ vi.mock('@logicflow/core', () => {
       }
       this.graphModel = { edges: [] }
       this.graph = { nodes: [], edges: [] }
+      this.clearSelectElements = vi.fn()
     }
     register() {}
     addMenuConfig() {}
@@ -1031,6 +1032,7 @@ describe('九类设计器草稿保护', () => {
     await wrapper.get('.prop-close').trigger('click')
 
     expect(wrapper.vm.activeElement).toBeNull()
+    expect(wrapper.vm.lf.clearSelectElements).toHaveBeenCalled()
     expect(document.activeElement).not.toBe(propertyInput)
     propertyInputWrapper.remove()
     wrapper.unmount()

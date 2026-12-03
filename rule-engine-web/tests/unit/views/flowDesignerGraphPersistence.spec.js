@@ -27,6 +27,29 @@ function createHorizontalGraph() {
 }
 
 describe.each(DESIGNERS)('%s画布持久化', (name, designer) => {
+  test('对齐只移动所选业务节点，只读和忙碌状态都保持画布与历史原样', () => {
+    const selected = [
+      { id: 'start', x: 60, y: 100, width: 50, height: 50 },
+      { id: 'task', x: 250, y: 280, width: 160, height: 42 },
+      { id: 'group', x: 120, y: 10, width: 300, height: 200, isGroup: true },
+    ]
+    const graphModel = { selectNodes: selected, modelToHistoryData: vi.fn(() => ({})), moveNode2Coordinate: vi.fn() }
+    const history = { add: vi.fn() }
+    const context = { lf: { graphModel, history }, canEditDraft: false, designerBusy: false }
+    designer.methods.alignSelectedNodes.call(context, 'top')
+    context.canEditDraft = true
+    context.designerBusy = true
+    designer.methods.alignSelectedNodes.call(context, 'top')
+    expect(graphModel.moveNode2Coordinate).not.toHaveBeenCalled()
+    expect(history.add).not.toHaveBeenCalled()
+    context.designerBusy = false
+    designer.methods.alignSelectedNodes.call(context, 'distribute-x')
+    expect(history.add).not.toHaveBeenCalled()
+    designer.methods.alignSelectedNodes.call(context, 'top')
+    expect(graphModel.moveNode2Coordinate.mock.calls).toEqual([['task', 250, 96]])
+    expect(history.add).toHaveBeenCalledTimes(2)
+  })
+
   test('切换主题立即更新默认画布，缓存页恢复时补齐主题且离开后不残留监听', () => {
     const root = document.documentElement
     const originalStyle = root.getAttribute('style')

@@ -3,13 +3,43 @@ import { buildGraphNavigationItems, collectGraphConfigurationIssues } from '@/ut
 export default {
   data() {
     return {
+      graphSelectionModifier: '',
       graphNavigationTarget: '',
       graphNavigationOptions: [],
       graphConfigurationIssues: [],
       graphMiniMapVisible: false
     }
   },
+  mounted() {
+    this.bindGraphSelectionKeys()
+  },
+  activated() {
+    this.bindGraphSelectionKeys()
+  },
+  deactivated() {
+    this.unbindGraphSelectionKeys()
+  },
+  beforeUnmount() {
+    this.unbindGraphSelectionKeys()
+  },
   methods: {
+    bindGraphSelectionKeys() {
+      window.addEventListener('keydown', this.updateGraphSelectionModifier)
+      window.addEventListener('keyup', this.updateGraphSelectionModifier)
+      window.addEventListener('blur', this.updateGraphSelectionModifier)
+    },
+    unbindGraphSelectionKeys() {
+      window.removeEventListener('keydown', this.updateGraphSelectionModifier)
+      window.removeEventListener('keyup', this.updateGraphSelectionModifier)
+      window.removeEventListener('blur', this.updateGraphSelectionModifier)
+      this.updateGraphSelectionModifier({})
+    },
+    updateGraphSelectionModifier(event) {
+      const key = event.shiftKey ? 'shift' : event.metaKey ? 'meta' : event.ctrlKey ? 'ctrl' : ''
+      if (key === this.graphSelectionModifier) return
+      this.graphSelectionModifier = key
+      this.lf?.updateEditConfig({ multipleSelectKey: key })
+    },
     graphDataForTools() {
       if (!this.lf || typeof this.lf.getGraphData !== 'function') return { nodes: [], edges: [] }
       return this.lf.getGraphData() || { nodes: [], edges: [] }
@@ -39,6 +69,7 @@ export default {
         const node = (graph.nodes || []).find(value => value.id === item.elementId)
         if (node && typeof this.selectNodeData === 'function') this.selectNodeData(node)
       }
+      this.updateSelectedBusinessNodeCount?.()
       await this.focusGraphElement(item.elementId)
     },
     async focusGraphElement(elementId) {

@@ -1,4 +1,5 @@
 import { getSvgTextSize } from '@logicflow/core'
+import { layoutArchivedSample } from './archivedSampleLayout'
 
 /**
  * LogicFlow 内置连线类型：折线、直线、贝塞尔（产品「弧线」）
@@ -44,6 +45,7 @@ export function resolveEdgeLineType(edge, globalDefault) {
  */
 export function prepareLogicFlowDataForRender(lfGraph, globalDefault) {
   const g = normalizeDefaultEdgeLineType(globalDefault)
+  lfGraph = layoutArchivedSample(lfGraph, g)
   const nodes = lfGraph && Array.isArray(lfGraph.nodes) ? lfGraph.nodes.map(n => ({ ...n })) : []
   const edges = (lfGraph && Array.isArray(lfGraph.edges) ? lfGraph.edges : []).map(e => ({
     ...e,

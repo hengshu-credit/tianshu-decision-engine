@@ -9,6 +9,17 @@ import { createGroupMiniMap, registerThemedDynamicGroup } from './dynamicGroupNo
 
 const PRIMARY = 'var(--el-color-primary)'
 
+// 还原已保存的节点或历史记录时保留精确坐标，拖动节点时仍使用当前吸附设置。
+export function withExactGraphCoordinates(lf, restore) {
+  if (!lf.graphModel.editConfigModel?.snapGrid) return restore()
+  lf.updateEditConfig({ snapGrid: false })
+  try {
+    return restore()
+  } finally {
+    lf.updateEditConfig({ snapGrid: true })
+  }
+}
+
 // 决策树、决策流、血缘图共享网格、连线主题与节点注册；业务交互由调用方配置。
 export function createGraphCanvas(options) {
   // @logicflow/core 在 CJS/ESM 互操作场景下可能把构造函数挂在 default.default；

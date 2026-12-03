@@ -43,9 +43,11 @@ order_no: "21fddad4-401b-4aab-8c89-bf5dd000cd1d" and root_trace_id: "DFP00022026
 
 ![授信准入策略的决策结果](project-usage/project-usage-credit-order-output.png)
 
-要解释这个结果，打开详情的 **表达式追踪树**，沿本次留存的执行路径查看决策流和子规则节点。需要了解某个节点在完整策略中的位置时，再从 **规则管理** 打开 `CREDIT_ADMISSION` 的决策流设计器。
+要解释这个结果，打开详情的 **表达式追踪树**，沿本次留存的执行路径查看决策流和子规则节点。需要了解某个节点在完整策略中的位置时，再从 **规则管理** 打开 `CREDIT_ADMISSION` 的决策流设计器。图中七项准入检查沿主线从上往下执行，每项的拒绝出口位于右侧。所有检查通过后，沿底部折返的节点依次查看额度、期数和利率定价。
 
 ![在表达式追踪树查看该次授信实际执行的节点](project-usage/project-usage-credit-order-trace.png)
+
+下图是这版策略的完整布局。沿左侧从上向下查看七项准入检查，每行右侧是对应的拒绝出口。通过全部检查后，沿底部的额度、期数和定价节点继续执行。各分支在右侧的“授信结论分层”汇合。
 
 ![在授信准入策略设计器中对照完整决策流](project-usage/project-usage-credit-strategy-flow.png)
 

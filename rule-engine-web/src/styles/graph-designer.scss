@@ -227,6 +227,10 @@
     min-height: 0;
     min-width: 0;
   }
+  // 按住多选键时允许直接增减选框内的节点；松开后仍可拖动整个选区。
+  .#{$mode}-canvas.is-multiselect-pressed :deep(.lf-multiple-select) {
+    pointer-events: none;
+  }
   .#{$mode}-canvas.is-node-active :deep(.lf-mini-map) {
     pointer-events: none;
   }
@@ -512,7 +516,7 @@
   }
   @container (max-width: 64rem) {
     .toolbar-row-actions {
-      grid-template-columns: minmax(0, 1fr);
+      display: flex;
     }
   }
   @media (max-width: 1200px) {
@@ -521,11 +525,14 @@
     }
   }
   @media (max-width: 1400px) {
-    .toolbar-context :deep(.rule-designer-version-select .el-select),
-    .toolbar-context :deep(.graph-tools > .el-select),
+    .toolbar-context :deep(.rule-designer-version-select .el-select) {
+      width: 124px !important;
+    }
+    .toolbar-context :deep(.graph-tools > .el-select) {
+      width: 144px;
+    }
     .toolbar-edge-select {
-      width: 160px !important;
-      flex: 0 0 160px;
+      width: 76px !important;
     }
     .toolbar-node-button {
       width: 74px;

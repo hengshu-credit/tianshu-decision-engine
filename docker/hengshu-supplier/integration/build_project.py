@@ -8,7 +8,7 @@ import re
 import zipfile
 
 from project_archive import Project, digest, encode, pack, save
-from credit_flows import compact_credit_flows
+from credit_flows import compact_credit_flows, update_pricing_layout
 
 BASE_SHA = "116ec62597935fb080fea3d28e61191a60b0a81dd0450e21e04d3f876e0192c1"
 HTTP = "http://hengshu-supplier:28084"
@@ -263,6 +263,7 @@ def upgrade(project):
     workflow(rows["EXTERNAL_API:7"])
     rules(rows)
     compact_credit_flows(rows)
+    update_pricing_layout(rows)
 
 
 def build(source, out, fresh=False, supplier_cutover=False):

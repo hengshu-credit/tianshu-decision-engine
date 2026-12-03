@@ -81,6 +81,7 @@
       <div v-if="startNode" class="graph-toolbar" :inert="!lf" @pointerdown.stop>
         <el-button size="small" :icon="ElIconDownload" aria-label="下载PNG血缘图" @click="downloadPng">下载 PNG</el-button>
         <el-button size="small" :icon="ElIconMagicStick" @click="resetToBestLayout">一键美化</el-button>
+        <canvas-align-menu :count="selectedModelIds.length" selection-hint="按住 Shift、Ctrl 或 ⌘ 点击多个节点后对齐" @align="alignSelectedNodes" />
         <el-button size="small" :icon="ElIconMapLocation" :class="{ 'is-tool-active': miniMapVisible }" :aria-pressed="miniMapVisible" @click="toggleMiniMap">小地图</el-button>
         <el-button-group size="small">
           <el-button :icon="ElIconZoomIn" aria-label="放大血缘图" title="放大" @click="zoomIn" />
@@ -203,9 +204,11 @@ import {
 } from '@element-plus/icons-vue'
 import { getLineageGraph, listLineageOptions } from '@/api/lineage'
 import { lineageLayout } from '@/utils/lineageLayers'
+import { alignedPositions } from '@/utils/canvasAlignment'
 import { LINEAGE_NODE_COLORS, LINEAGE_NODE_WIDTH as CARD_W, LINEAGE_NODE_HEIGHT as CARD_H } from '@/components/flow/lineageNodeConstants'
 import GraphDesignerNavigator from '@/components/flow/GraphDesignerNavigator.vue'
 import CanvasBackgroundSettings from '@/components/flow/CanvasBackgroundSettings.vue'
+import CanvasAlignMenu from '@/components/flow/CanvasAlignMenu.vue'
 
 const LEVEL_STEP = 360
 const ROW_STEP = 104
@@ -278,6 +281,7 @@ export default {
       pointerInteraction: null,
       lf: null,
       selectedNodeId: null,
+      selectedModelIds: [],
       miniMapVisible: false,
       globalEdgeLineType: 'line',
       minZoom: MIN_SCALE,
@@ -322,7 +326,7 @@ export default {
     }
   },
   name: 'LineageGraph',
-  components: { GuidanceGroup, DismissibleGuidance, ContentReference, AsyncState, GraphDesignerNavigator, CanvasBackgroundSettings },
+  components: { GuidanceGroup, DismissibleGuidance, ContentReference, AsyncState, GraphDesignerNavigator, CanvasBackgroundSettings, CanvasAlignMenu },
   watch: {
     initialGraph: {
       deep: true,
@@ -351,8 +355,8 @@ export default {
         this.renderLineageGraph()
       },
     },
+    selectedModelIds: 'highlightSelectedRelations',
     selectedNodeId() {
-      this.highlightSelectedRelations()
       this.$nextTick(() => {
         this.resizeCanvas()
       })
@@ -719,20 +723,26 @@ export default {
         adjustEdge: false,
         adjustEdgeStartAndEnd: false,
         adjustNodePosition: false,
+        // 血缘卡片自行处理拖动，多选矩形会遮住选区内的卡片和展开按钮。
+        disabledTools: ['multiple-select-tool'],
         stopMoveGraph: false,
         stopZoomGraph: true,
         hideAnchors: true,
         nodeTextEdit: false,
         edgeTextEdit: false,
         stopScrollGraph: true,
-        snapGrid: true,
+        // 自动布局和卡片拖动各自吸附网格，重绘时保留居中、等距计算出的精确坐标。
+        snapGrid: false,
       })
       if (!this.lf) return
       this.applyCanvasSettings()
       this.lf.setZoomMiniSize(MIN_SCALE)
       this.lf.setZoomMaxSize(MAX_SCALE)
-      this.lf.on('node:click', ({ data }) => {
-        this.selectedNodeId = data.properties.nodeId
+      this.lf.on('node:click', ({ data, e }) => this.selectCanvasNode(data.id, data.properties.nodeId, e))
+      this.lf.on('edge:click', () => {
+        this.selectedModelIds.forEach(id => this.lf.deselectElementById(id))
+        this.selectedModelIds = []
+        this.selectedNodeId = null
       })
       this.lf.on('blank:click', this.closeNodePanel)
       this.lf.on('graph:transform', this.updateZoom)
@@ -803,7 +813,6 @@ export default {
           thickness: this.gridThickness,
         },
       })
-      this.lf.updateEditConfig?.({ snapGrid: this.snapGridEnabled })
       this.lf.graphModel?.updateBackgroundOptions?.({
         backgroundColor: this.backgroundEnabled ? (this.backgroundColor || this.themeBackgroundColor) : this.themeBackgroundColor,
         opacity: this.backgroundOpacity,
@@ -816,14 +825,41 @@ export default {
       if (!key) return
       const node = this.graphData.nodes.find(item => item.id === key)
       if (!node) return
-      this.selectedNodeId = node.properties.nodeId
-      this.lf?.selectElementById(node.id)
+      this.selectCanvasNode(node.id, node.properties.nodeId)
       if (this.viewport.scale < 0.75) this.lf?.zoom?.(1)
       this.lf?.focusOn?.(node.id)
     },
     closeNodePanel() {
       this.selectedNodeId = null
+      this.selectedModelIds = []
       this.lf?.clearSelectElements()
+    },
+    selectCanvasNode(id, nodeId, event) {
+      const multiple = event?.shiftKey || event?.ctrlKey || event?.metaKey
+      this.selectedNodeId = multiple ? null : nodeId
+      if (!multiple) {
+        this.selectedModelIds = [id]
+        this.lf?.selectElementById(id)
+      } else if (this.selectedModelIds.includes(id)) {
+        this.selectedModelIds = this.selectedModelIds.filter(item => item !== id)
+        this.lf?.deselectElementById(id)
+      } else {
+        this.selectedModelIds = [...this.selectedModelIds, id]
+        this.lf?.selectElementById(id, true)
+      }
+    },
+    alignSelectedNodes(kind) {
+      const selected = new Set(this.selectedModelIds)
+      const nodes = this.graphData.nodes.filter(node => selected.has(node.id))
+        .map(({ id, x, y }) => ({ id, x, y, width: CARD_W, height: CARD_H }))
+      const changes = alignedPositions(nodes, kind)
+      if (!changes.length) return
+      const overrides = { ...this.positionOverrides }
+      for (const { id, x, y } of changes) {
+        overrides[id] = { left: x - CARD_W / 2, top: y - CARD_H / 2 }
+      }
+      this.preserveGraphViewport = true
+      this.positionOverrides = overrides
     },
     resizeCanvas() {
       if (!this.lf) return
@@ -831,9 +867,9 @@ export default {
       if (container?.clientWidth && container.clientHeight) this.lf.resize(container.clientWidth, container.clientHeight)
     },
     highlightSelectedRelations() {
-      const current = this.selectedNodeId === this.startNode?.id ? 'CURRENT' : this.selectedNodeId
+      const selected = new Set(this.selectedModelIds)
       this.lf?.graphModel?.edges?.forEach(edge => {
-        const dim = current && edge.sourceNodeId !== current && edge.targetNodeId !== current
+        const dim = selected.size && !selected.has(edge.sourceNodeId) && !selected.has(edge.targetNodeId)
         edge.setStyle('opacity', dim ? 0.18 : 1)
       })
     },
@@ -850,11 +886,12 @@ export default {
           edge.querySelector('path, polyline')?.classList.add('edge-path')
         })
       })
-      const selected = data.nodes.find(node => node.properties.nodeId === this.selectedNodeId)
-      if (selected) {
-        this.lf.selectElementById(selected.id)
-        this.highlightSelectedRelations()
-      } else this.selectedNodeId = null
+      const visibleIds = new Set(data.nodes.map(node => node.id))
+      const visibleSelection = this.selectedModelIds.filter(id => visibleIds.has(id))
+      if (visibleSelection.length !== this.selectedModelIds.length) this.selectedModelIds = visibleSelection
+      visibleSelection.forEach(id => this.lf.selectElementById(id, true))
+      if (visibleSelection.length) this.highlightSelectedRelations()
+      if (!data.nodes.some(node => node.properties.nodeId === this.selectedNodeId)) this.selectedNodeId = null
       this.resizeCanvas()
       if (this.preserveGraphViewport) this.preserveGraphViewport = false
       else this.fitGraph()
@@ -873,19 +910,18 @@ export default {
         moved = true
         moveEvent.preventDefault()
         const scale = this.lf.getTransform().SCALE_X || 1
-        const x = Math.round((originX + (moveEvent.clientX - startX) / scale) / 20) * 20
-        const y = Math.round((originY + (moveEvent.clientY - startY) / scale) / 20) * 20
-        this.skipGraphRender = true
+        const x = this.snapCoordinate(originX + (moveEvent.clientX - startX) / scale)
+        const y = this.snapCoordinate(originY + (moveEvent.clientY - startY) / scale)
         this.lf.graphModel.moveNode2Coordinate(modelId, x, y, true)
       }
       const onUp = () => {
         document.removeEventListener('pointermove', onMove)
         document.removeEventListener('pointerup', onUp)
-        const current = this.lf.getNodeModelById(modelId)
+        const current = this.lf?.getNodeModelById(modelId)
         if (current) {
           if (!moved) {
-            this.selectedNodeId = current.properties.nodeId
-            this.lf.selectElementById(modelId)
+            this.selectCanvasNode(modelId, current.properties.nodeId, event)
+            return
           }
           this.skipGraphRender = true
           this.positionOverrides = {
@@ -910,15 +946,18 @@ export default {
         this.$message.error(error?.message || '血缘图下载失败，请重试')
       }
     },
+    snapCoordinate(value) {
+      return this.snapGridEnabled ? Math.round(value / this.gridSize) * this.gridSize : value
+    },
     toGraphNode(id, node, properties) {
       const position = this.nodePosition(id)
-      // LogicFlow 会在 render 时对齐节点；端点和卡片必须使用同一组中心坐标。
-      const snap = value => this.snapGridEnabled ? Math.round(value / this.gridSize) * this.gridSize : value
+      const x = position.left + CARD_W / 2
+      const y = position.top + CARD_H / 2
       return {
         id,
         type: 'lineage-node',
-        x: snap(position.left + CARD_W / 2),
-        y: snap(position.top + CARD_H / 2),
+        x: this.positionOverrides[id] ? x : this.snapCoordinate(x),
+        y: this.positionOverrides[id] ? y : this.snapCoordinate(y),
         properties: {
           nodeId: node.id,
           nodeType: node.type,
@@ -1033,6 +1072,7 @@ export default {
       this.pointerInteraction = null
       this.viewport = { x: 0, y: 0, scale: 1 }
       this.selectedNodeId = null
+      this.selectedModelIds = []
     },
     loadInitialGraph(data) {
       if (!data || !data.startNode) return
@@ -1163,10 +1203,8 @@ export default {
       this.pointerInteraction = null
     },
     nodePosition(instanceId) {
-      const position = (
-        this.positionOverrides[instanceId] ||
-        this.mindMapLayout.positions[instanceId] || { left: 0, top: 0 }
-      )
+      if (this.positionOverrides[instanceId]) return this.positionOverrides[instanceId]
+      const position = this.mindMapLayout.positions[instanceId] || { left: 0, top: 0 }
       return {
         left: position.left + this.positionOffset.left,
         top: position.top + this.positionOffset.top,

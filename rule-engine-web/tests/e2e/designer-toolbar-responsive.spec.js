@@ -11,11 +11,13 @@ for (const designer of [
     await page.addInitScript(config => localStorage.setItem('tianshu-ui-theme-v1', JSON.stringify(config)), {
       ...DEFAULT_THEME_CONFIG, accentMode: 'CUSTOM_SOLID', customSolidColor: '#563BFA',
     })
+    const origin = process.env.E2E_DEV_BASE_URL || 'http://tianshu.local'
     const { assertClean } = await installDistRoutes(page, {
+      origin, liveStatic: Boolean(process.env.E2E_DEV_BASE_URL),
       apiData: createDesignerApiData(),
     })
     await page.setViewportSize({ width: 900, height: 720 })
-    await page.goto(`http://tianshu.local/index.html#${designer.path}`)
+    await page.goto(`${origin}/index.html#${designer.path}`)
 
     const toolbar = page.locator(designer.toolbar)
     await expect(toolbar).toBeVisible()

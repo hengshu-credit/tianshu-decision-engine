@@ -514,8 +514,8 @@ function LineageNodeFactory(RectNode) {
             onKeyDown: event => {
               if (event.target !== event.currentTarget || !['Enter', ' '].includes(event.key)) return
               event.preventDefault()
-              model.graphModel.selectNodeById(model.id)
-              model.graphModel.eventCenter.emit('node:click', { data: model.getData() })
+              event.stopPropagation()
+              model.graphModel.eventCenter.emit('node:click', { data: model.getData(), e: event })
             },
             style: {
               '--lineage-node-color': color,

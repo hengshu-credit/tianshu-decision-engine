@@ -1,5 +1,7 @@
 import { mount } from '@test-utils'
 import { nextTick } from 'vue'
+import drawings from '../../fixtures/archivedStrategyDrawing.cjs'
+import { layoutArchivedSample } from '@/components/flow/archivedSampleLayout'
 import FlowTraceGraph from '@/components/common/FlowTraceGraph.vue'
 
 function mountGraph(cards = []) {
@@ -24,6 +26,17 @@ function mountGraph(cards = []) {
 }
 
 describe('FlowTraceGraph', () => {
+  it('执行轨迹沿用样例设计器的独立分支并保留原始快照', () => {
+    const original = drawings.archivedStrategyDrawing('current-LLDJ')
+    const layout = layoutArchivedSample(original, 'polyline')
+    const wrapper = mount(FlowTraceGraph, { props: { modelData: { logicflow: original }, cards: [] } })
+    const { nodes, edges } = wrapper.vm.graphSnapshot
+    expect(nodes.map(n => [n.x, n.y])).toEqual(layout.nodes.map(n => [n.x, n.y]))
+    expect(edges.map(e => e.pointsList)).toEqual(layout.edges.map(e => e.pointsList))
+    expect(edges.map(e => e.trace.snapshot.pointsList)).toEqual(original.edges.map(e => e.pointsList))
+    wrapper.unmount()
+  })
+
   it('按执行卡片回填节点和边状态，并提供节点详情', async () => {
     const wrapper = mountGraph([
       {

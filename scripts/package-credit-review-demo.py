@@ -10,7 +10,7 @@ import uuid
 import zipfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "docker/hengshu-supplier/integration"))
-from credit_flows import compact_credit_flows
+from credit_flows import compact_credit_flows, update_pricing_layout
 
 BASE = "CREDIT_ADMISSION"
 PLUS = "CREDIT_ADMISSION_PLUS"
@@ -840,6 +840,7 @@ class CreditDemo:
         self.extend(self.parent, False)
         self.extend(var, True)
         self.changed.update(compact_credit_flows(self.rows))
+        self.changed.update(update_pricing_layout(self.rows))
         exp = self.add(
             "EXPERIMENT",
             dict(

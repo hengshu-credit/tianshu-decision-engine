@@ -11,7 +11,7 @@ const { recordCapture } = require('./capture-manifest.cjs')
 const base = new URL(process.env.DOCS_DEMO_URL)
 assert.ok(['127.0.0.1', 'localhost', '[::1]'].includes(base.hostname), 'Use a local demo instance')
 const traceId = process.env.DOCS_CREDIT_TRACE
-assert.match(traceId || '', /^[A-Za-z0-9-]{20,64}$/)
+if (!process.argv[2] || ['order', 'calls', 'test'].includes(process.argv[2])) assert.match(traceId || '', /^[A-Za-z0-9-]{20,64}$/)
 const dist = path.resolve(__dirname, '../../rule-engine-web/dist')
 
 async function main() {
@@ -145,7 +145,7 @@ async function main() {
         detailViewport: { width: 1440, height: 850 }, redaction: '输入参数保留字段名与模拟订单号，其余输入值在浏览器绘制截图前遮盖。' })
       console.log('ORDER', payload.request_id, traceId, result.credit_limit, result.credit_period)
     }
-    if (active('analysis')) {
+    if (active('analysis') || active('lineage')) {
       await inProject('/lineage')
       const nodeType = page.locator('.query-panel .el-form-item').filter({ has: page.getByText('节点类型', { exact: true }) })
       await nodeType.locator('.el-select').click()
@@ -156,7 +156,16 @@ async function main() {
       await page.getByRole('option').filter({ hasText: /CREDIT_ADMISSION\)/ }).first().click()
       await page.getByRole('button', { name: '生成血缘图' }).click()
       await expect(page.getByRole('button', { name: '适配血缘图' })).toBeVisible()
+      const downstream = page.locator('.graph-canvas .branch-node.is-downstream')
+      for (let i = 0; i < 3; i++) await downstream.nth(i).click({ modifiers: ['Shift'] })
+      await expect(page.locator('.graph-canvas .lf-node-selected')).toHaveCount(3)
+      await page.getByRole('button', { name: '对齐与分布' }).click()
+      await expect(page.locator('.el-dropdown-menu:visible').getByRole('menuitem')).toHaveCount(8)
+      await expect(page.getByRole('menuitem', { name: '纵向等距' })).toBeEnabled()
       await shot('lineage')
+      save('credit-lineage', { project: 'HENGSHUCREDIT', rule: 'CREDIT_ADMISSION', selectedNodes: 3 })
+    }
+    if (active('analysis')) {
       await inProject('/experiment')
       await row('CREDIT_LIMIT_30_70').getByRole('button', { name: '详情', exact: true }).click()
       await expect(page.locator('.el-form-item').filter({ has: page.getByText('实验编码', { exact: true }) }).locator('input').first()).toHaveValue('CREDIT_LIMIT_30_70')
@@ -240,23 +249,27 @@ async function main() {
       await search.close()
       save('credit-runtime', { destination: target.pathname + target.hash })
     }
-    if (active('strategy')) {
+    if (active('strategy') || active('strategy-flow')) {
       await inProject('/rule')
       await page.getByPlaceholder('规则编码', { exact: true }).fill('CREDIT_ADMISSION')
       await page.getByRole('button', { name: '查询', exact: true }).click()
       const credit = row('CREDIT_ADMISSION')
       await expect(credit).toBeVisible()
-      await shot('rules')
+      if (active('strategy')) await shot('rules')
       await credit.getByRole('button', { name: '详情', exact: true }).click()
       await expect(page.getByRole('heading', { name: '授信准入策略', exact: true })).toBeVisible()
       await expect(page.getByTestId('view-design')).toBeVisible()
-      await shot('rule-detail')
-      await page.getByText('审计时间线', { exact: true }).scrollIntoViewIfNeeded()
-      await shot('08-rule-release-published')
+      if (active('strategy')) {
+        await shot('rule-detail')
+        await page.getByText('审计时间线', { exact: true }).scrollIntoViewIfNeeded()
+        await shot('08-rule-release-published')
+        save('credit-strategy', { project: 'HENGSHUCREDIT', rule: 'CREDIT_ADMISSION' })
+      }
       await page.getByTestId('view-design').click()
       await expect(page).toHaveURL(/designer\/flow/)
       await expect(page.locator('.lf-graph svg').first()).toBeVisible()
       const canvas = page.locator('.flow-canvas')
+      await expect(page.locator('.zoom-input')).toContainText('100%')
       const nodes = canvas.locator('.lf-node:not(.lf-mini-map .lf-node)')
       await expect(nodes.filter({ hasText: /^开始$/ })).toBeVisible()
       await expect(nodes.filter({ hasText: /^返回$/ })).toBeVisible()
@@ -267,21 +280,28 @@ async function main() {
           right: Math.max(...boxes.map(box => box.right)), bottom: Math.max(...boxes.map(box => box.bottom))
         }
       })
-      // Preserve the designer's natural 100% scale and widen its viewport to the full rule.
+      // Capture the diagram at native scale, including the tall rows of admission checks.
       const before = await graphBounds()
-      const flowViewport = { width: Math.ceil(before.right + 100), height: screenshotViewport.height }
+      const available = await canvas.boundingBox()
+      const margin = 30
+      const flowViewport = {
+        width: screenshotViewport.width + Math.max(0, Math.ceil(before.right + margin + 2 - available.x - available.width)),
+        height: screenshotViewport.height + Math.max(0, Math.ceil(before.bottom + margin + 2 - available.y - available.height)),
+      }
       await page.setViewportSize(flowViewport)
-      await expect.poll(async () => (await canvas.boundingBox()).width).toBeGreaterThan(before.right - before.left + 60)
+      await expect.poll(async () => {
+        const box = await canvas.boundingBox()
+        return box.x + box.width >= before.right + margin && box.y + box.height >= before.bottom + margin
+      }).toBe(true)
       const bounds = await graphBounds()
       const visible = await canvas.boundingBox()
-      const margin = 30
       const clip = { x: Math.floor(bounds.left - margin), y: Math.floor(bounds.top - margin),
         width: Math.ceil(bounds.right - bounds.left + margin * 2), height: Math.ceil(bounds.bottom - bounds.top + margin * 2) }
       assert.ok(clip.x >= visible.x && clip.y >= visible.y &&
         clip.x + clip.width <= visible.x + visible.width && clip.y + clip.height <= visible.y + visible.height,
-      'The complete flow, including the final return node, must fit inside the visible canvas')
+      `Full flow outside canvas: clip=${JSON.stringify(clip)}, canvas=${JSON.stringify(visible)}`)
       await shot('credit-strategy-flow', page, { clip })
-      save('credit-strategy', { project: 'HENGSHUCREDIT', rule: 'CREDIT_ADMISSION', flowViewport,
+      save('credit-strategy-flow', { project: 'HENGSHUCREDIT', rule: 'CREDIT_ADMISSION', flowViewport,
         flowImage: { width: clip.width, height: clip.height, nodes: await nodes.count(), zoomPercent: 100 } })
 
     }
@@ -290,6 +310,6 @@ async function main() {
     fs.rmSync(stage, { recursive: true, force: true })
   }
 }
-const groups = ['catalog', 'order', 'strategy', 'analysis', 'calls', 'test', 'runtime']
+const groups = ['catalog', 'order', 'strategy', 'strategy-flow', 'analysis', 'lineage', 'calls', 'test', 'runtime']
 assert.ok(!process.argv[2] || groups.includes(process.argv[2]), 'Unknown capture group')
 main().catch(error => { console.error(error.message); process.exitCode = 1 })

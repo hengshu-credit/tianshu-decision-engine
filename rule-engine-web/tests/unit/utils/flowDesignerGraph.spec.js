@@ -608,4 +608,26 @@ describe('flowDesignerGraph', () => {
     expect(result.edges[0].type).toBe(type)
     expect(result.edges[0]).not.toHaveProperty('pointsList')
   })
+
+  test.each([['x', 'y', 1, 3], ['y', 'x', 2, 0]])(
+    '六路分档在 %s 方向分叉与汇合时，同侧分支各有独立折弯，不会重叠成长线',
+    (axis, cross, out, into) => {
+      const tasks = Array.from({ length: 6 }, (_, i) => ({ id: 'tier-' + i, type: 'script-task', x: 0, y: 0 }))
+      const edge = (from, to) => ({ id: from + '-' + to, type: 'polyline', sourceNodeId: from,
+        targetNodeId: to, sourceAnchorId: from + '_' + out, targetAnchorId: to + '_' + into })
+      const graph = {
+        nodes: [{ id: 'choose', type: 'exclusive-gateway', x: 0, y: 0 }, ...tasks, { id: 'join', type: 'join-gateway', x: 0, y: 0 }],
+        edges: tasks.flatMap(node => [edge('choose', node.id), edge(node.id, 'join')]),
+      }
+      const layout = layoutGraphByAnchors(graph, { gridSize: 20 })
+      for (const atSource of [true, false]) {
+        const branches = layout.edges.filter(e => atSource ? e.sourceNodeId === 'choose' : e.targetNodeId === 'join')
+        for (const sign of [-1, 1]) {
+          const side = branches.filter(e => Math.sign(e.endPoint[cross] - e.startPoint[cross]) === sign)
+          expect(side).toHaveLength(3)
+          expect(new Set(side.map(e => e.pointsList[1][axis])).size).toBe(3)
+        }
+      }
+      expect(layoutGraphByAnchors(layout, { gridSize: 20 })).toEqual(layout)
+    })
 })

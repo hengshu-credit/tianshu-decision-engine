@@ -95,21 +95,10 @@
       "capturedAt": "2026-12-02T20:30:09.913Z",
       "project": "HENGSHUCREDIT",
       "rule": "CREDIT_ADMISSION",
-      "flowViewport": {
-        "width": 5241,
-        "height": 1440
-      },
-      "flowImage": {
-        "width": 4830,
-        "height": 289,
-        "nodes": 33,
-        "zoomPercent": 100
-      },
       "images": [
         "project-usage-02-rule-list.png",
         "project-usage-08-rule-detail.png",
-        "project-usage-08-rule-release-published.png",
-        "project-usage-credit-strategy-flow.png"
+        "project-usage-08-rule-release-published.png"
       ]
     },
     "credit-analysis": {
@@ -118,7 +107,6 @@
       "project": "HENGSHUCREDIT",
       "experiment": "CREDIT_LIMIT_30_70",
       "images": [
-        "project-usage-14-lineage.png",
         "project-usage-15-experiment-config.png",
         "project-usage-15-experiment-trace.png"
       ]
@@ -154,6 +142,35 @@
       "images": [
         "project-usage-05-rule-test.png",
         "project-usage-05-rule-trace-tree.png"
+      ]
+    },
+    "credit-lineage": {
+      "source": "当前生产构建连接隔离演示后端；从控制台登录并读取演示项目与历史业务记录。",
+      "capturedAt": "2026-12-03T01:25:42.372Z",
+      "project": "HENGSHUCREDIT",
+      "rule": "CREDIT_ADMISSION",
+      "selectedNodes": 3,
+      "images": [
+        "project-usage-14-lineage.png"
+      ]
+    },
+    "credit-strategy-flow": {
+      "source": "当前生产构建连接隔离演示后端；从控制台登录并读取演示项目与历史业务记录。",
+      "capturedAt": "2026-12-03T01:43:46.133Z",
+      "project": "HENGSHUCREDIT",
+      "rule": "CREDIT_ADMISSION",
+      "flowViewport": {
+        "width": 2560,
+        "height": 1599
+      },
+      "flowImage": {
+        "width": 1185,
+        "height": 1276,
+        "nodes": 33,
+        "zoomPercent": 100
+      },
+      "images": [
+        "project-usage-credit-strategy-flow.png"
       ]
     }
   }

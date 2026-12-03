@@ -107,7 +107,7 @@ def plan(source, upgraded, live, mapping):
                 observed = json.loads(field["transformOperand"]) if field.get("transformOperand") else None
                 add(f"/outputFields/{index}/transformOperand/@json", json.loads(before), json.loads(after), observed)
         elif key.startswith("RULE:"):
-            if identity(old) in FLOW_CODES:
+            if identity(old) in FLOW_CODES or identity(old) == "LLDJ":
                 # Bind both graph surfaces to site IDs before comparing the entire graph, including
                 # layout and actions. A site edit must become a conflict, not a partial rewrite.
                 def site_flow(row):

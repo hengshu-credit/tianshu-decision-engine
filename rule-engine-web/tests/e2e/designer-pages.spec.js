@@ -557,12 +557,13 @@ for (const designer of [
       modelJson,
       createTime: '2026-07-23 12:00:00'
     }])
-    const { assertClean } = await installDistRoutes(page, { apiData })
-    await page.goto(`http://tianshu.local/index.html#${designer.path}`)
+    const origin = process.env.E2E_DEV_BASE_URL || 'http://tianshu.local'
+    const { assertClean } = await installDistRoutes(page, { origin, liveStatic: Boolean(process.env.E2E_DEV_BASE_URL), apiData })
+    await page.goto(`${origin}/index.html#${designer.path}`)
 
     const edge = page.locator(`${designer.canvasClass} .lf-edge:not(.lf-mini-map .lf-edge)`).first()
     await expect(edge).toBeVisible()
-    await edge.locator('.lf-edge-append').click({ force: true })
+    await edge.locator('.lf-edge-append').click()
 
     const leftField = page.getByPlaceholder('选择左操作数...')
     await expect(leftField).toBeVisible()
@@ -651,6 +652,98 @@ for (const designer of designers.filter(item => ['决策树', '决策流'].inclu
     expect(Math.abs(deltaX) + Math.abs(deltaY)).toBeGreaterThan(0)
     expect(deltaX % 20).toBe(0)
     expect(deltaY % 20).toBe(0)
+    assertClean()
+  })
+}
+
+for (const [design, id] of [['tree', 102], ['flow', 103]]) {
+  test(`${design} 多选节点对齐与等距后可逐步撤销、重做并重开草稿`, async ({ page }) => {
+    const nodes = [
+      { id: 'start', type: 'start-event', x: 100, y: 120 },
+      { id: 'task', type: 'script-task', x: 320, y: 240, properties: { nodeName: '检查资料' } },
+      { id: 'gate', type: 'exclusive-gateway', x: 640, y: 160, properties: { nodeName: '风险判断' } },
+      { id: 'other', type: 'script-task', x: 320, y: 400, properties: { nodeName: '后续审核' } },
+    ]
+    const edges = [{
+      id: 'branch', type: 'polyline', sourceNodeId: 'gate', targetNodeId: 'other',
+      sourceAnchorId: 'gate_2', targetAnchorId: 'other_0',
+      properties: { conditionName: '符合条件', conditionExpr: 'age > 18', leftVarId: 19, priority: 10 },
+    }]
+    const { apiData, saves } = manualDraftFixtures(id, JSON.stringify({ logicflow: { nodes, edges } }))
+    apiData.set(`POST /api/rule/definition/validateCallCycle/${id}`, { valid: true })
+    const origin = process.env.E2E_DEV_BASE_URL || 'http://tianshu.local'
+    const { assertClean } = await installDistRoutes(page, { origin, liveStatic: Boolean(process.env.E2E_DEV_BASE_URL), apiData })
+    await page.setViewportSize({ width: 2080, height: 1000 })
+    await page.goto(`${origin}/index.html#/designer/${design}/${id}`)
+    const canvas = page.locator(`.${design}-canvas`)
+    const shapes = canvas.locator('.lf-node:not(.lf-mini-map .lf-node) .lf-node-content')
+    const byName = name => shapes.filter({ hasText: name }).first()
+    const menu = page.getByRole('button', { name: '对齐与分布' })
+    const align = async name => {
+      await menu.click()
+      await page.getByRole('menuitem', { name, exact: true }).click()
+    }
+    const geometry = () => shapes.evaluateAll(elements => Object.fromEntries(elements.map(node => {
+      const { x, y, width, height } = node.querySelector('rect,polygon,circle').getBBox()
+      const name = node.querySelector('title')?.textContent || node.querySelector('text').textContent
+      return [name, { x, y, width, height }]
+    })))
+    await expect(shapes).toHaveCount(4)
+    const before = await geometry()
+    await menu.click()
+    await expect(page.getByRole('menuitem', { name: '顶对齐' })).toHaveAttribute('aria-disabled', 'true')
+    await page.keyboard.press('Escape')
+
+    if (design === 'tree') {
+      await byName('开始').click({ modifiers: ['Control'] })
+      await byName('风险判断').click({ modifiers: ['Shift'] })
+      await menu.click()
+      await expect(page.getByRole('menuitem', { name: '横向等距' })).toHaveAttribute('aria-disabled', 'true')
+      await page.keyboard.press('Escape')
+      await byName('检查资料').click({ modifiers: ['Meta'] })
+    } else {
+      await page.getByRole('button', { name: '选区', exact: true }).click()
+      const first = await byName('开始').boundingBox()
+      const last = await byName('风险判断').boundingBox()
+      const middle = await byName('检查资料').boundingBox()
+      await page.mouse.move(first.x - 15, first.y - 15)
+      await page.mouse.down()
+      await page.mouse.move(last.x + last.width + 15, middle.y + middle.height + 15, { steps: 12 })
+      await page.mouse.up()
+      await page.getByRole('button', { name: '选区', exact: true }).click()
+    }
+
+    await align('顶对齐')
+    const top = await geometry()
+    expect(top['检查资料'].y).toBe(top['开始'].y)
+    expect(top['风险判断'].y).toBe(top['开始'].y)
+    expect(top['后续审核']).toEqual(before['后续审核'])
+    await align('横向等距')
+    const aligned = await geometry()
+    expect(aligned['检查资料'].x).not.toBe(top['检查资料'].x)
+    expect(aligned['检查资料'].x - aligned['开始'].x - aligned['开始'].width)
+      .toBe(aligned['风险判断'].x - aligned['检查资料'].x - aligned['检查资料'].width)
+    await page.getByRole('button', { name: '撤销', exact: true }).click()
+    await expect.poll(geometry).toEqual(top)
+    await page.getByRole('button', { name: '撤销', exact: true }).click()
+    await expect.poll(geometry).toEqual(before)
+    for (const expected of [top, aligned]) {
+      await page.getByRole('button', { name: '重做', exact: true }).click()
+      await expect.poll(geometry).toEqual(expected)
+    }
+    await page.getByRole('button', { name: '保存', exact: true }).click()
+    await expect(page).toHaveURL(/sourceType=REVISION&sourceId=901/)
+    const saved = JSON.parse(saves[0].modelJson)
+    const branch = saved.logicflow.edges[0]
+    expect(branch).toMatchObject(edges[0])
+    const source = aligned['风险判断'], target = aligned['后续审核']
+    expect(branch.startPoint).toEqual({ x: source.x + source.width / 2, y: source.y + source.height })
+    expect(branch.endPoint).toEqual({ x: target.x + target.width / 2, y: target.y })
+    expect(branch.pointsList[0]).toEqual(branch.startPoint)
+    expect(branch.pointsList.at(-1)).toEqual(branch.endPoint)
+    await page.reload()
+    await expect(page.getByTestId('designer-version-select')).toContainText('草稿 · 3')
+    await expect.poll(geometry).toEqual(aligned)
     assertClean()
   })
 }

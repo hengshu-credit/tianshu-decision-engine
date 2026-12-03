@@ -22,6 +22,10 @@
     box-shadow: 0 0 0 2px color-mix(in srgb, var(--el-color-primary) 24%, transparent),
       var(--tianshu-shadow-medium);
   }
+  .lf-node-selected .lineage-lf-node {
+    outline: 2px solid var(--el-color-primary);
+    outline-offset: 2px;
+  }
   .lineage-lf-node.is-cycle {
     border-left: 1px dashed var(--tianshu-warning-border);
     border-top-color: var(--tianshu-warning-border);

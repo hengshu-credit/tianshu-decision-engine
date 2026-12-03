@@ -465,6 +465,44 @@ function snapCoordinate(value, gridSize) {
   return gridSize > 0 ? Math.round(value / gridSize) * gridSize : value
 }
 
+// 同一锚点同侧的多条分支会在同一折线上叠住。远端分支先转弯，近端分支随后转弯；
+// 汇入同一端口时反向计算。两侧各一条的对称分叉仍共用原主干。
+function separateCoincidentBranches(edges, routes, crossesOtherNode, atSource) {
+  const groups = new Map()
+  for (const edge of edges) {
+    const route = routes.get(edge)
+    if (!route || edge.pointsList?.length !== 4) continue
+    const { axis } = route
+    const cross = axis === 'x' ? 'y' : 'x'
+    const common = atSource ? edge.startPoint : edge.endPoint
+    const other = atSource ? edge.endPoint : edge.startPoint
+    const offset = other[cross] - common[cross]
+    const key = JSON.stringify([atSource ? edge.sourceNodeId : edge.targetNodeId,
+      common.x, common.y, axis, edge.pointsList[1][axis], Math.sign(offset)])
+    if (!groups.has(key)) groups.set(key, [])
+    groups.get(key).push({ edge, common, other, axis, distance: Math.abs(offset) })
+  }
+
+  for (const branches of groups.values()) {
+    if (branches.length < 2) continue
+    branches.sort((a, b) => b.distance - a.distance)
+    const corridor = Math.min(...branches.map(({ common, other, axis }) => Math.abs(common[axis] - other[axis])))
+    const spacing = Math.min(16, corridor / (branches.length + 1))
+    const lanes = branches.map(({ common, other, axis }, i) =>
+      common[axis] + Math.sign(other[axis] - common[axis]) * (i + 1) * spacing)
+    const paths = branches.map(({ edge, axis }, i) => orthogonalRoute(edge.startPoint, edge.endPoint, axis, lanes[i]))
+    // 保留已经验证过的路径，若新通道会穿过其他节点就不移动这一组。
+    if (branches.some(({ edge }, i) => crossesOtherNode(edge, paths[i]))) continue
+    branches.forEach(({ edge, axis, other }, i) => {
+      edge.pointsList = paths[i]
+      if (edge.text) {
+        const value = typeof edge.text === 'string' ? edge.text : edge.text.value
+        edge.text = { value, ...other, [axis]: (other[axis] + lanes[i]) / 2 }
+      }
+    })
+  }
+}
+
 function routeLayoutEdges(nodes, edges, byId, anchors, options) {
   const groups = new Map()
   edges.forEach(edge => {
@@ -536,6 +574,8 @@ function routeLayoutEdges(nodes, edges, byId, anchors, options) {
       }
     })
   })
+  separateCoincidentBranches(edges, routes, crossesOtherNode, true)
+  separateCoincidentBranches(edges, routes, crossesOtherNode, false)
 }
 
 export function layoutGraphByAnchors(graph, layoutOptions = {}) {

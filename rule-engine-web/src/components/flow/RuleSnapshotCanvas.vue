@@ -22,7 +22,7 @@ function render() {
   try {
     canvas ??= createGraphCanvas({
       alignFlowAnchors: true,
-      container: container.value, plugins: [DynamicGroup], isSilentMode: true, keyboard: { enabled: false },
+      container: container.value, snapGrid: false, plugins: [DynamicGroup], isSilentMode: true, keyboard: { enabled: false },
       stopScrollGraph: true, stopZoomGraph: true, adjustNodePosition: false,
     })
     // LogicFlow normalizes its input in place. Both preview panes own a separate copy.

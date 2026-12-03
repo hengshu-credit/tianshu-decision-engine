@@ -38,6 +38,8 @@ try {
 
 已有当前构建时，可在相同环境下运行 `node scripts/docs/capture-credit.cjs`，或在末尾附加一个分组名 `catalog`、`strategy`、`test`、`analysis`、`calls`、`order`、`runtime`。浏览器在实际服务的源下加载本次构建的静态文件，所有业务请求使用正常登录的会话。采集脚本按项目编码进入工作台，再从界面选择规则、实验、外数接口和历史流水。输入输出图单独截取日志详情卡片，保留模拟订单号，并遮盖进件个人字段和外数原始报文。授信决策流按原始字号采集全部节点和连线，点击原图可查看完整 33 个节点。其他画面使用 2560 × 1440 视口。
 
+只更新授信策略流原图时，运行 `node scripts/docs/capture-credit.cjs strategy-flow`。只更新血缘图时，运行 `node scripts/docs/capture-credit.cjs lineage`。血缘截图选择三个下游节点并展开“对齐与分布”，展示八种排列操作。这两个分组均可直接使用已登录账号的凭据采集，无需提供历史流水号。
+
 ## Kibana 订单视图
 
 设置 `KIBANA_DOCS_URL` 为本地 Kibana 入口（包括配置的基础路径），并在当前进程提供个人只读账号的 `KIBANA_DOCS_USERNAME`、`KIBANA_DOCS_PASSWORD`。在 `rule-engine-web` 目录执行：
