@@ -116,14 +116,10 @@ def connect(graph, src, dst, original=None):
                 properties=dict(conditionConfig=edge["conditionConfig"], conditionName=edge["name"],
                                 conditionExpr=edge["conditionExpression"], priority=edge["priority"]))
     if edge["name"]:
-        # Keep branch names beside vertical segments and above horizontal ones.
+        # Center each decision label on its branch segment.
         start, end = max(zip(points, points[1:]), key=lambda pair:
                          abs(pair[0]["x"] - pair[1]["x"]) + abs(pair[0]["y"] - pair[1]["y"]))
         x, y = (start["x"] + end["x"]) / 2, (start["y"] + end["y"]) / 2
-        if start["x"] == end["x"]:
-            x += len(edge["name"]) * 6 + 8
-        else:
-            y -= 12
         view["text"] = dict(value=edge["name"], x=x, y=y)
     graph["logicflow"]["edges"].append(view)
 

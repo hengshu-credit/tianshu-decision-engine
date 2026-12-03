@@ -2,6 +2,7 @@ const { expect, test } = require('@playwright/test')
 const { installDistRoutes } = require('./support/distRoutes.cjs')
 const { createDesignerApiData } = require('./support/designerFixtures.cjs')
 const { withTestExecutionIdentity } = require('./support/testExecutionFixtures.cjs')
+const { archivedStrategyDrawing } = require('../fixtures/archivedStrategyDrawing.cjs')
 
 const designers = [
   ['table', 101, 'TABLE', '添加行'], ['tree', 102, 'TREE', '结束'],
@@ -305,6 +306,8 @@ for (const route of ['flow', 'tree']) for (const direction of ['right', 'bottom'
     expect(await readPositions()).toEqual(positions)
     const label = page.locator(`.${route}-canvas .lf-line-text:not(.lf-mini-map .lf-line-text)`).filter({ hasText: '达标' })
     await expect(label.locator('rect')).toHaveCSS('fill', 'none')
+    await expect(label.locator('text').first()).toHaveCSS('paint-order', /^stroke/)
+    await expect(label.locator('text').first()).not.toHaveCSS('stroke', 'none')
     await label.hover()
     await expect(label.locator('rect')).toHaveCSS('fill', 'none')
     await label.click()
@@ -368,6 +371,117 @@ for (const route of ['flow', 'tree']) for (const direction of ['right', 'bottom'
     harness.assertClean()
   })
 }
+
+async function openFlowDrawing(page, graph) {
+  const data = fixtures(103)
+  data.apiData.set('/api/rule/definition/103/versions/81', {
+    id: 81, version: 1, modelJson: JSON.stringify({ logicflow: graph, defaultEdgeLineType: 'polyline' })
+  })
+  const origin = process.env.E2E_DEV_BASE_URL || 'http://tianshu.local'
+  const harness = await installDistRoutes(page, { apiData: data.apiData, origin, liveStatic: Boolean(process.env.E2E_DEV_BASE_URL) })
+  await page.setViewportSize({ width: 1920, height: 1200 })
+  await page.goto(`${origin}/#/designer/flow/103`)
+  const canvas = page.locator('.flow-canvas')
+  await expect(canvas.locator('.lf-node:not(.lf-mini-map .lf-node)')).toHaveCount(graph.nodes.length, { timeout: 25000 })
+  return { canvas, harness }
+}
+
+test('历史授信流程一键美化后八条入边共用汇合通道，各自标签可点选并随草稿重开', async ({ page }) => {
+  const graph = archivedStrategyDrawing('legacy-CREDIT_ADMISSION')
+  const target = graph.nodes.find(node => node.properties.nodeName === '授信结论分层')
+  const branches = graph.edges.filter(edge => edge.targetNodeId === target.id)
+  expect(graph.nodes).toHaveLength(33)
+  expect(branches).toHaveLength(8)
+  const { canvas, harness } = await openFlowDrawing(page, graph)
+  const beautify = page.getByRole('button', { name: '一键美化', exact: true })
+  const shape = id => canvas.locator(`.lf-edge:not(.lf-mini-map .lf-edge) polyline[marker-end="url(#marker-end-${id})"]`)
+  const readBranch = id => shape(id).evaluate(line => {
+    const points = Array.from(line.points, ({ x, y }) => ({ x, y }))
+    // 忽略圆角采样点，从 SVG 直接读取各直线段所在的水平行和垂直列。
+    const legs = points.slice(1).flatMap((point, i) => {
+      const prev = points[i]
+      if (point.x === prev.x && point.y !== prev.y) return [{ x: point.x }]
+      if (point.y === prev.y && point.x !== prev.x) return [{ y: point.y }]
+      return []
+    })
+    const label = line.closest('.lf-edge').querySelector('.lf-line-text text')
+    return {
+      start: points[0], end: points.at(-1), legs,
+      label: label && { x: Number(label.getAttribute('x')), y: Number(label.getAttribute('y')), value: label.textContent },
+    }
+  })
+  const readBranches = () => Promise.all(branches.map(edge => readBranch(edge.id)))
+  await beautify.click()
+  const paths = await readBranches()
+  const port = paths[0].end
+  const verticalLeg = paths.flatMap(path => path.legs).find(leg => 'x' in leg)
+  expect(verticalLeg).toBeDefined()
+  const trunk = verticalLeg.x
+  expect(trunk).toBeLessThan(port.x)
+  for (const { start, end, legs } of paths) {
+    expect(start.x).toBeLessThan(trunk)
+    expect(end).toEqual(port)
+    expect(legs).toEqual(start.y === port.y ? [{ y: port.y }] : [{ y: start.y }, { x: trunk }, { y: port.y }])
+  }
+  // 原图的八条汇入连线都没有文字；业务人员可在每条独立支段上选中该边并命名。
+  const conditionName = page.getByPlaceholder('如：是、否、金额>500')
+  const names = branches.map(edge => graph.nodes.find(node => node.id === edge.sourceNodeId).properties.nodeName)
+  for (const [i, edge] of branches.entries()) {
+    const { start } = paths[i]
+    const { x, y } = await shape(edge.id).evaluate((line, p) => {
+      const screen = new DOMPoint(p.x, p.y).matrixTransform(line.getScreenCTM())
+      return { x: screen.x, y: screen.y }
+    }, { x: (start.x + trunk) / 2, y: start.y })
+    await page.mouse.click(x, y)
+    await expect(conditionName).toHaveValue('')
+    await conditionName.fill(names[i])
+    await page.getByRole('button', { name: '关闭属性面板' }).click()
+    await expect(conditionName).toBeHidden()
+  }
+  await beautify.click()
+  const labeled = await readBranches()
+  for (const [i, branch] of labeled.entries()) {
+    expect(branch).toEqual({ ...paths[i], label: { x: (paths[i].start.x + trunk) / 2, y: paths[i].start.y, value: names[i] } })
+  }
+  for (const name of [names[0], names.at(-1)]) {
+    await canvas.locator('.lf-line-text:not(.lf-mini-map .lf-line-text)').getByText(name, { exact: true }).click()
+    await expect(conditionName).toHaveValue(name)
+    await page.getByRole('button', { name: '关闭属性面板' }).click()
+    await expect(conditionName).toBeHidden()
+  }
+  await page.locator('main .rule-designer-actions [data-action="save"]').click()
+  await expect(page).toHaveURL(/sourceId=9001/)
+  await page.reload()
+  expect(await readBranches()).toEqual(labeled)
+  harness.assertClean()
+})
+
+test('一键美化后直线、混向折线及弧线标签落在实际 SVG 路径的弧长中点', async ({ page }) => {
+  const types = ['line', 'polyline', 'bezier']
+  const graph = {
+    nodes: [
+      { id: 'gate', type: 'exclusive-gateway', x: 200, y: 200 },
+      ...types.map((id, i) => ({ id, type: 'script-task', x: 520, y: 200 + 120 * i }))
+    ],
+    edges: types.map(type => ({
+      id: type + '-edge', type, sourceNodeId: 'gate', targetNodeId: type, sourceAnchorId: 'gate_1', targetAnchorId: type + '_0',
+      properties: { edgeLineType: type, conditionName: type }, text: { value: type, x: 10, y: 10 }
+    }))
+  }
+  const { canvas, harness } = await openFlowDrawing(page, graph)
+  await page.getByRole('button', { name: '一键美化', exact: true }).click()
+  await expect(page.getByText(/画布已根据连线锚点自动排布/)).toBeVisible()
+  for (const [i, expectedTag] of ['line', 'polyline', 'path'].entries()) {
+    const shape = canvas.locator(`.lf-edge:not(.lf-mini-map .lf-edge) [marker-end="url(#marker-end-${types[i]}-edge)"]`)
+    expect(await shape.evaluate(path => path.tagName)).toBe(expectedTag)
+    await expect.poll(() => shape.evaluate(path => {
+      const center = path.getPointAtLength(path.getTotalLength() / 2)
+      const text = path.closest('.lf-edge').querySelector('.lf-line-text text')
+      return Math.hypot(Number(text.getAttribute('x')) - center.x, Number(text.getAttribute('y')) - center.y)
+    }), { message: types[i] + ' 标签与实际中点的像素偏差' }).toBeLessThan(1)
+  }
+  harness.assertClean()
+})
 
 test('草稿新增与覆盖、取消切版、保存并切换、发布绑定请求', async ({ page }) => {
   const data = fixtures(109)

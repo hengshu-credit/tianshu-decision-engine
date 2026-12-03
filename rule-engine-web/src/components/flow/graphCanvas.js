@@ -56,8 +56,12 @@ export function createGraphCanvas(options) {
     snapGrid: true,
     style: {
       nodeText: { overflowMode: 'ellipsis', fontSize: 12 },
-      // 保留两行分支文字之间的点击区域，点击标签仍可打开条件。
-      edgeText: { fontSize: 12, background: { fill: 'none', 'pointer-events': 'all' } },
+      // 用画布色描出字形轮廓，线上的文字仍可辨认；透明命中区也覆盖多行间隙。
+      edgeText: {
+        fontSize: 12, fill: 'var(--tianshu-text-primary)', stroke: 'var(--tianshu-bg-workspace)',
+        strokeWidth: 3, strokeLinejoin: 'round', 'paint-order': 'stroke fill',
+        background: { fill: 'none', 'pointer-events': 'all' },
+      },
       polyline: edgeStyle(),
       line: edgeStyle(),
       bezier: edgeStyle(),

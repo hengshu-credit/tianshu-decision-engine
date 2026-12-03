@@ -405,10 +405,17 @@ function prepareLayoutAnchors(edges, byId, incoming) {
   // 同向汇合的并行分支使用同一个迎向来线的入口，让聚合节点回到各分支中间。
   incoming.forEach((entries, id) => {
     if (entries.length < 2) return
-    const direction = resolveAnchorIdDirection(entries[0].sourceAnchorId)
-    if (entries.every(edge => resolveAnchorIdDirection(edge.sourceAnchorId) === direction)) {
-      entries.forEach(edge => setLayoutAnchor(edge, byId.get(id), 'target', OPPOSITE_DIRECTION[direction]))
+    const byDirection = new Map()
+    for (const edge of entries) {
+      if (edge.type && edge.type !== 'polyline') continue
+      const direction = resolveAnchorIdDirection(edge.sourceAnchorId)
+      if (!byDirection.has(direction)) byDirection.set(direction, [])
+      byDirection.get(direction).push(edge)
     }
+    byDirection.forEach((group, direction) => {
+      if (new Set(group.map(edge => edge.sourceNodeId)).size < 2) return
+      group.forEach(edge => setLayoutAnchor(edge, byId.get(id), 'target', OPPOSITE_DIRECTION[direction]))
+    })
   })
 }
 
@@ -465,19 +472,31 @@ function snapCoordinate(value, gridSize) {
   return gridSize > 0 ? Math.round(value / gridSize) * gridSize : value
 }
 
-// 同一锚点同侧的多条分支会在同一折线上叠住。远端分支先转弯，近端分支随后转弯；
-// 汇入同一端口时反向计算。两侧各一条的对称分叉仍共用原主干。
-function separateCoincidentBranches(edges, routes, crossesOtherNode, atSource) {
+function setLayoutRoute(edge, points, axis, lane, branchEnd) {
+  edge.pointsList = points
+  edge.startPoint = points[0]
+  edge.endPoint = points.at(-1)
+  if (!edge.text) return
+  const value = typeof edge.text === 'string' ? edge.text : edge.text.value
+  if (branchEnd) {
+    edge.text = { value, ...branchEnd, [axis]: (branchEnd[axis] + lane) / 2 }
+  } else if (points.length === 2) {
+    edge.text = { value, x: (points[0].x + points[1].x) / 2, y: (points[0].y + points[1].y) / 2 }
+  }
+}
+
+// 同侧分出的远端分支先转弯，让每条分支的独立线段都能标注条件。
+function separateOutgoingBranches(edges, routes, crossesOtherNode) {
   const groups = new Map()
   for (const edge of edges) {
     const route = routes.get(edge)
     if (!route || edge.pointsList?.length !== 4) continue
     const { axis } = route
     const cross = axis === 'x' ? 'y' : 'x'
-    const common = atSource ? edge.startPoint : edge.endPoint
-    const other = atSource ? edge.endPoint : edge.startPoint
+    const common = edge.startPoint
+    const other = edge.endPoint
     const offset = other[cross] - common[cross]
-    const key = JSON.stringify([atSource ? edge.sourceNodeId : edge.targetNodeId,
+    const key = JSON.stringify([edge.sourceNodeId,
       common.x, common.y, axis, edge.pointsList[1][axis], Math.sign(offset)])
     if (!groups.has(key)) groups.set(key, [])
     groups.get(key).push({ edge, common, other, axis, distance: Math.abs(offset) })
@@ -494,17 +513,48 @@ function separateCoincidentBranches(edges, routes, crossesOtherNode, atSource) {
     // 保留已经验证过的路径，若新通道会穿过其他节点就不移动这一组。
     if (branches.some(({ edge }, i) => crossesOtherNode(edge, paths[i]))) continue
     branches.forEach(({ edge, axis, other }, i) => {
-      edge.pointsList = paths[i]
-      if (edge.text) {
-        const value = typeof edge.text === 'string' ? edge.text : edge.text.value
-        edge.text = { value, ...other, [axis]: (other[axis] + lanes[i]) / 2 }
-      }
+      setLayoutRoute(edge, paths[i], axis, lanes[i], other)
     })
+  }
+}
+
+// 汇合通道沿出边方向位于最靠前的来源端口与目标端口之间。
+function routeIncomingBranches(group, nodes, anchors, endpoint, crossesOtherNode, centeredLane) {
+  if (new Set(group.map(edge => edge.sourceNodeId)).size < 2) return
+  const vector = DIRECTION_VECTOR[anchors.get(group[0]).sourceDirection]
+  const axis = vector.x ? 'x' : 'y', sign = vector[axis]
+  const end = endpoint(group[0], 'target')
+  const starts = group.map(edge => endpoint(edge, 'source'))
+  const lower = Math.max(...starts.map(p => p[axis] * sign)), upper = end[axis] * sign
+  if (lower >= upper) return
+  const tryLane = projected => {
+    const lane = projected * sign
+    const paths = starts.map(start => orthogonalRoute(start, end, axis, lane))
+    if (paths.some((path, i) => crossesOtherNode(group[i], path))) return false
+    group.forEach((edge, i) => setLayoutRoute(edge, paths[i], axis, lane, starts[i]))
+    return true
+  }
+  if (centeredLane > lower && centeredLane < upper && tryLane(centeredLane)) return
+  if (tryLane(upper - Math.min(LAYOUT_GRID_SIZE, (upper - lower) / 2))) return
+
+  // 主干越过节点边界才会改变碰撞结果。只需试边界之间的空隙，窄于一格也可汇合。
+  const boundaries = [lower, upper]
+  for (const node of nodes) {
+    const size = getLayoutNodeSize(node)
+    const radius = (axis === 'x' ? size.width : size.height) / 2
+    for (const boundary of [node[axis] * sign - radius, node[axis] * sign + radius]) {
+      if (boundary > lower && boundary < upper) boundaries.push(boundary)
+    }
+  }
+  boundaries.sort((a, b) => b - a)
+  for (let i = 1; i < boundaries.length; i++) {
+    if (boundaries[i] < boundaries[i - 1] && tryLane((boundaries[i] + boundaries[i - 1]) / 2)) return
   }
 }
 
 function routeLayoutEdges(nodes, edges, byId, anchors, options) {
   const groups = new Map()
+  const incomingGroups = new Map()
   edges.forEach(edge => {
     const anchor = anchors.get(edge)
     // 直线、弧线及混合方向锚点继续使用各自的路由器。
@@ -512,6 +562,8 @@ function routeLayoutEdges(nodes, edges, byId, anchors, options) {
     const key = JSON.stringify([edge.sourceNodeId, edge.sourceAnchorId || anchor.sourceDirection])
     if (!groups.has(key)) groups.set(key, [])
     groups.get(key).push(edge)
+    if (!incomingGroups.has(edge.targetAnchorId)) incomingGroups.set(edge.targetAnchorId, [])
+    incomingGroups.get(edge.targetAnchorId).push(edge)
   })
   const endpoint = (edge, role) => {
     const node = byId.get(role === 'source' ? edge.sourceNodeId : edge.targetNodeId)
@@ -541,6 +593,7 @@ function routeLayoutEdges(nodes, edges, byId, anchors, options) {
     group.forEach(edge => routes.set(edge, { axis, sign, lane, bent }))
   })
 
+  const centeredLanes = new Map()
   nodes.forEach(node => {
     const incoming = edges.filter(edge => edge.targetNodeId === node.id)
     const outgoing = edges.filter(edge => edge.sourceNodeId === node.id)
@@ -556,7 +609,10 @@ function routeLayoutEdges(nodes, edges, byId, anchors, options) {
     if (after - before < (axis === 'x' ? size.width : size.height) + LAYOUT_GRID_SIZE * 2) return
     const candidate = { x: node.x, y: node.y, [axis]: snapCoordinate((before + after) / 2 * sign, options.gridSize) }
     const others = nodes.filter(other => other.id !== node.id).map(other => ({ node: other, x: other.x, y: other.y }))
-    if (!overlapsPlacedNode(candidate, node, others, options.collisionGap)) node[axis] = candidate[axis]
+    if (!overlapsPlacedNode(candidate, node, others, options.collisionGap)) {
+      node[axis] = candidate[axis]
+      centeredLanes.set(node.id, before)
+    }
   })
 
   groups.forEach(group => {
@@ -565,17 +621,13 @@ function routeLayoutEdges(nodes, edges, byId, anchors, options) {
     const paths = group.map(edge => orthogonalRoute(endpoint(edge, 'source'), endpoint(edge, 'target'), route.axis, route.lane))
     if (group.some((edge, index) => crossesOtherNode(edge, paths[index]))) return
     group.forEach((edge, index) => {
-      edge.pointsList = paths[index]
-      edge.startPoint = paths[index][0]
-      edge.endPoint = paths[index].at(-1)
-      if (edge.text && group.length > 1) {
-        const end = edge.endPoint
-        edge.text = { value: edge.text, ...end, [route.axis]: (end[route.axis] + route.lane) / 2 }
-      }
+      const path = paths[index]
+      setLayoutRoute(edge, path, route.axis, route.lane, group.length > 1 ? path.at(-1) : null)
     })
   })
-  separateCoincidentBranches(edges, routes, crossesOtherNode, true)
-  separateCoincidentBranches(edges, routes, crossesOtherNode, false)
+  separateOutgoingBranches(edges, routes, crossesOtherNode)
+  incomingGroups.forEach(group => routeIncomingBranches(group, nodes, anchors, endpoint, crossesOtherNode,
+    centeredLanes.get(group[0].targetNodeId)))
 }
 
 export function layoutGraphByAnchors(graph, layoutOptions = {}) {

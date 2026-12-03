@@ -1,3 +1,5 @@
+import { generateRoundedCorners } from '@logicflow/core/es/util/geometry'
+
 // LogicFlow snaps nodes before it constructs edges. Resolve the saved port on the
 // actual node model, since the serialized coordinates can predate a move or resize.
 function endpoint(node, id, point) {
@@ -45,6 +47,21 @@ function alignRoute(type, route, start, end) {
 
 function anchoredModel(Model, type) {
   return class extends Model {
+    formatText(data) {
+      // 显式标签坐标包含分支中点和手动拖动的位置。只有自动定位的文字才需要量取整条路径。
+      if (typeof data.text !== 'string' || !data.text || type === 'line') return super.formatText(data)
+      const shape = document.createElementNS('http://www.w3.org/2000/svg', 'path')
+      if (type === 'bezier') {
+        shape.setAttribute('d', this.path)
+      } else {
+        const radius = this.properties.radius ?? this.getEdgeStyle().radius
+        const points = radius > 0 ? generateRoundedCorners(this.pointsList, radius, false) : this.pointsList
+        shape.setAttribute('d', 'M' + points.map(p => `${p.x},${p.y}`).join(' L'))
+      }
+      const { x, y } = shape.getPointAtLength(shape.getTotalLength() / 2)
+      return super.formatText({ ...data, text: { value: data.text, x, y } })
+    }
+
     initEdgeData(data) {
       const route = data.pointsList
       const from = endpoint(this.graphModel.getNodeModelById(data.sourceNodeId), data.sourceAnchorId, route?.[0] || data.startPoint)

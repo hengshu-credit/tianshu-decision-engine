@@ -13,7 +13,7 @@
 
 混合存储验收启用了 `RULE_SEARCH_ENABLED=true`。MySQL 保存订单、断点和账单，ES 承接日志与历史特征查询。[连接参数及索引核对方法](../../../docs/elasticsearch-log-storage.md)
 
-项目包 SHA-256 为 `716e75b0f70ba282fa4629e1c7ad771e1ed2f646b72de93dfee046f422810ce4`。利率定价树按 A 至 F 档分行，额度保护与加额版的四个条件标签位于各自连线旁。
+项目包 SHA-256 为 `0ca4d96ef04b80138af26b2ba9d0c0ead63f064639fb9102f1dd090a0ff20ff5`。利率定价树按 A 至 F 档分行，各档标签居中显示在对应支线上。额度保护与加额版的四个条件标签也位于各自支线的中点。
 
 ## 复测
 

@@ -268,6 +268,17 @@ async function main() {
       await page.getByTestId('view-design').click()
       await expect(page).toHaveURL(/designer\/flow/)
       await expect(page.locator('.lf-graph svg').first()).toBeVisible()
+      // 手册展示已发布策略；已有本地草稿时也从版本选择器打开生产版。
+      const version = page.getByTestId('designer-version-select')
+      await expect(version).toContainText(/草稿|生产|已发布/)
+      if ((await version.innerText()).includes('草稿')) {
+        await version.click()
+        await page.getByRole('option', { name: /^生产 · / }).first().click()
+        await expect(page).toHaveURL(/sourceType=VERSION/)
+        await page.reload()
+        await expect(version).toContainText('生产')
+        await expect(page.getByTestId('designer-info')).toContainText('已加载，尚未修改')
+      }
       const canvas = page.locator('.flow-canvas')
       await expect(page.locator('.zoom-input')).toContainText('100%')
       const nodes = canvas.locator('.lf-node:not(.lf-mini-map .lf-node)')

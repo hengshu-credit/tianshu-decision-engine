@@ -5,7 +5,7 @@ import pricingLayout from '../../../../docker/hengshu-supplier/integration/prici
 const creditStart = 'node_1795020845618_5mgk4jda2'
 const pricingStart = 'node_1795024197447_aroi1hfqw'
 const signatures = new Map([
-  ['71969e6e', 'compactPlus'], // Separate legacy labels from the four decision paths
+  ['31276b86', 'labels'], // Compact PLUS in the previously shipped package
   ['f6b9dac0', 'pricing'], // LLDJ in both the SQL seed and the transfer package
   ['f0539e3e', 'admission'], // SQL seed, one independent end per rejection
   ['93ade95c', 'admission'], // admission with post-review steps
@@ -14,6 +14,15 @@ const signatures = new Map([
   ['24bc5b88', 'kyc'], // landmarks
   ['76291e3a', 'kyc'], // liveness
   ['902c97cf', 'kyc'], // consistency
+  // Exact presentations from the previous release, including copies saved by the designer.
+  ['3c195b2c', 'placedAdmission'],
+  ['7e50932b', 'placedAdmission'],
+  ['b05e58f8', 'labels'],
+  ['4c5d080a', 'pricing'],
+  ['aa4854d0', 'kyc'],
+  ['ae4c7a21', 'kyc'], // The designer omits empty KYC edge text on save
+  ['abe6b496', 'kyc'],
+  ['ff3a72d0', 'kyc'],
 ])
 
 function geometrySignature({ nodes, edges }) {
@@ -44,13 +53,11 @@ function anchor(node, side) {
   return { x: node.x + [0, width / 2, 0, -width / 2][side], y: node.y + [-height / 2, 0, height / 2, 0][side] }
 }
 
-function branchLabel(points, value) {
+function branchLabel(points) {
   const segments = points.slice(1).map((end, index) => ({ start: points[index], end }))
   const length = ({ start, end }) => Math.abs(start.x - end.x) + Math.abs(start.y - end.y)
   const { start, end } = segments.reduce((best, next) => length(next) > length(best) ? next : best)
-  const vertical = start.x === end.x
-  const x = (start.x + end.x) / 2, y = (start.y + end.y) / 2
-  return vertical ? [x + Array.from(value).length * 6 + 8, y] : [x, y - 12]
+  return [(start.x + end.x) / 2, (start.y + end.y) / 2]
 }
 
 function router(edges) {
@@ -66,7 +73,7 @@ function router(edges) {
     edge.pointsList = points
     if (edge.text) {
       const value = typeof edge.text === 'string' ? edge.text : edge.text.value
-      const [x, y] = labelPoint || branchLabel(points, value)
+      const [x, y] = labelPoint || branchLabel(points)
       edge.text = { ...(typeof edge.text === 'object' ? edge.text : {}), value, x, y }
     }
   }
@@ -74,22 +81,28 @@ function router(edges) {
 
 // Leave through the outer ports for the top and bottom rows. The middle
 // branches peel off a few pixels apart and own the full horizontal label lane.
-function fanBranches(hub, branches, connect, incoming = false) {
+function fanBranches(hub, branches, connect) {
   branches.forEach((branch, index) => {
-    const sign = incoming ? -1 : 1
-    const branchPort = incoming ? 1 : 3
-    const middlePort = incoming ? 3 : 1
     const outer = index === 0 || index === branches.length - 1
-    const port = outer ? (index === 0 ? 0 : 2) : middlePort
+    const port = outer ? (index === 0 ? 0 : 2) : 1
     const depth = Math.min(index, branches.length - index - 1)
-    const lane = outer ? hub.x : anchor(hub, port).x + sign * depth * 10
+    const lane = outer ? hub.x : anchor(hub, port).x + depth * 10
     const bends = []
     if (!outer && branch.y !== hub.y) bends.push([lane, hub.y])
     if (branch.y !== hub.y) bends.push([lane, branch.y])
-    const caption = [(lane + anchor(branch, branchPort).x) / 2, branch.y - 12]
-    if (incoming) connect(branch, hub, branchPort, port, bends.reverse(), caption)
-    else connect(hub, branch, port, branchPort, bends, caption)
+    const startX = branch.y === hub.y ? anchor(hub, port).x : lane
+    connect(hub, branch, port, 3, bends, [(startX + anchor(branch, 3).x) / 2, branch.y])
   })
+}
+
+function mergeBranches(hub, branches, connect) {
+  const targetX = anchor(hub, 3).x
+  const trunkX = (Math.max(...branches.map(n => anchor(n, 1).x)) + targetX) / 2
+  for (const branch of branches) {
+    const bends = branch.y === hub.y ? [] : [[trunkX, branch.y], [trunkX, hub.y]]
+    const caption = [(anchor(branch, 1).x + trunkX) / 2, branch.y]
+    connect(branch, hub, 1, 3, bends, caption)
+  }
 }
 
 // The archive builders consume this same geometry when writing a new LLDJ package.
@@ -121,7 +134,7 @@ function layoutKyc(nodes, edges, connect) {
   branches.forEach((n, i) => place(n, gateX + 360, 80 + i * 120))
   place(join, gateX + 600, centerY)
   fanBranches(gate, branches, connect)
-  fanBranches(join, branches, connect, true)
+  mergeBranches(join, branches, connect)
   let previous = join
   for (let i = 0; i < nodes.length; i++) {
     const edge = edges.find(e => e.sourceNodeId === previous.id)
@@ -183,10 +196,9 @@ function layoutAdmission(nodes, connect) {
   connect(tail[2], tail[3], 1, 3)
   connect(tail[3], tail[4], 0, 2)
   if (nodes.length === 28) return
-  // Eight paths meet at the post-review step. The previous release drew them
-  // through the same row of early exits and over the same final segment.
+  // The seven rejections and the approval share one trunk into the post-review step.
   place(nodes[28], 860, 600)
-  fanBranches(nodes[28], [...exits, tail[4]], connect, true)
+  mergeBranches(nodes[28], [...exits, tail[4]], connect)
   nodes.slice(29, 33).forEach((node, index) => {
     place(node, 1080, 600 - 120 * index)
     connect(nodes[28 + index], node, index ? 0 : 1, index ? 2 : 3)
@@ -216,15 +228,21 @@ export function layoutArchivedSample(graph, defaultType) {
   const name = signatures.get(geometrySignature(graph))
   if (!name) return graph
   const result = { ...graph, nodes: nodes.map(n => ({ ...n })), edges: edges.map(e => ({ ...e })) }
-  if (name === 'compactPlus') {
+  const connect = router(result.edges)
+  if (name === 'labels' || name === 'placedAdmission') {
+    if (name === 'placedAdmission') {
+      const hub = result.nodes.find(n => n.properties.nodeName === '授信结论分层')
+      const byId = new Map(result.nodes.map(n => [n.id, n]))
+      const branches = result.edges.filter(e => e.targetNodeId === hub.id).map(e => byId.get(e.sourceNodeId))
+      mergeBranches(hub, branches, connect)
+    }
     for (const edge of result.edges) {
       if (!edge.text?.value) continue
-      const [x, y] = branchLabel(edge.pointsList, edge.text.value)
+      const [x, y] = branchLabel(edge.pointsList)
       edge.text = { ...edge.text, x, y }
     }
     return result
   }
-  const connect = router(result.edges)
   if (name === 'pricing') layoutPricing(result.nodes, result.edges, connect)
   else if (name === 'kyc') layoutKyc(result.nodes, result.edges, connect)
   else if (name === 'whitelist') layoutWhitelist(result.nodes, connect)

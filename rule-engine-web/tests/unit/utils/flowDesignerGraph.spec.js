@@ -17,6 +17,26 @@ import {
   resolveEdgeDirections,
   updateAnchorGesture
 } from '@/components/flow/flowDesignerGraph'
+import { layoutArchivedSample } from '@/components/flow/archivedSampleLayout'
+import drawings from '../../fixtures/archivedStrategyDrawing.cjs'
+
+function expectMergeTrunk(edges, axis, cross, targetPort) {
+  const end = edges[0].endPoint
+  const lane = edges.find(edge => edge.startPoint[cross] !== end[cross]).pointsList[1][axis]
+  for (const edge of edges) {
+    const start = edge.startPoint
+    expect(edge.targetAnchorId).toBe(edge.targetNodeId + '_' + targetPort)
+    expect(edge.endPoint).toEqual(end)
+    expect(lane).toBeGreaterThan(Math.min(start[axis], end[axis]))
+    expect(lane).toBeLessThan(Math.max(start[axis], end[axis]))
+    const branchEnd = { ...start, [axis]: lane }
+    const bends = start[cross] === end[cross] ? [] : [branchEnd, { ...end, [axis]: lane }]
+    expect(edge.pointsList).toEqual([start, ...bends, end])
+    if (edge.text?.value) {
+      expect(edge.text).toMatchObject({ [axis]: (start[axis] + lane) / 2, [cross]: start[cross] })
+    }
+  }
+}
 
 describe('flowDesignerGraph', () => {
   test('清理设计器输入控件焦点但不干扰画布外的普通焦点', () => {
@@ -609,25 +629,122 @@ describe('flowDesignerGraph', () => {
     expect(result.edges[0]).not.toHaveProperty('pointsList')
   })
 
-  test.each([['x', 'y', 1, 3], ['y', 'x', 2, 0]])(
-    '六路分档在 %s 方向分叉与汇合时，同侧分支各有独立折弯，不会重叠成长线',
+  test.each([['x', 'y', 1, 3], ['y', 'x', 2, 0], ['x', 'y', 3, 1], ['y', 'x', 0, 2]])(
+    '从 %s 轴沿 %s 轴分档（端口 %i），六路出边独立折弯、入边共用主干、标签位于各自支线中点',
     (axis, cross, out, into) => {
       const tasks = Array.from({ length: 6 }, (_, i) => ({ id: 'tier-' + i, type: 'script-task', x: 0, y: 0 }))
       const edge = (from, to) => ({ id: from + '-' + to, type: 'polyline', sourceNodeId: from,
         targetNodeId: to, sourceAnchorId: from + '_' + out, targetAnchorId: to + '_' + into })
       const graph = {
         nodes: [{ id: 'choose', type: 'exclusive-gateway', x: 0, y: 0 }, ...tasks, { id: 'join', type: 'join-gateway', x: 0, y: 0 }],
-        edges: tasks.flatMap(node => [edge('choose', node.id), edge(node.id, 'join')]),
+        edges: tasks.flatMap(node => [edge('choose', node.id), { ...edge(node.id, 'join'), text: node.id }]),
       }
       const layout = layoutGraphByAnchors(graph, { gridSize: 20 })
-      for (const atSource of [true, false]) {
-        const branches = layout.edges.filter(e => atSource ? e.sourceNodeId === 'choose' : e.targetNodeId === 'join')
-        for (const sign of [-1, 1]) {
-          const side = branches.filter(e => Math.sign(e.endPoint[cross] - e.startPoint[cross]) === sign)
-          expect(side).toHaveLength(3)
-          expect(new Set(side.map(e => e.pointsList[1][axis])).size).toBe(3)
-        }
+      const outgoing = layout.edges.filter(e => e.sourceNodeId === 'choose')
+      for (const sign of [-1, 1]) {
+        const side = outgoing.filter(e => Math.sign(e.endPoint[cross] - e.startPoint[cross]) === sign)
+        expect(side).toHaveLength(3)
+        expect(new Set(side.map(e => e.pointsList[1][axis])).size).toBe(3)
       }
+      const incoming = layout.edges.filter(e => e.targetNodeId === 'join')
+      expect(incoming.map(e => e.text.value)).toEqual(tasks.map(n => n.id))
+      expectMergeTrunk(incoming, axis, cross, into)
       expect(layoutGraphByAnchors(layout, { gridSize: 20 })).toEqual(layout)
     })
+
+  test.each(['当前', '历史上下端口'])('%s 布局的授信准入 PLUS 八路结果经同一竖线进入授信结论分层', version => {
+    const graph = layoutArchivedSample(drawings.archivedStrategyDrawing('legacy-CREDIT_ADMISSION_PLUS'), 'polyline')
+    const target = graph.nodes.find(node => node.properties.nodeName === '授信结论分层')
+    const original = graph.edges.filter(edge => edge.targetNodeId === target.id)
+    expect(original).toHaveLength(8)
+    if (version === '历史上下端口') {
+      // 历史版本把首尾两路存到了目标节点的顶端与底端。
+      original[0].targetAnchorId = target.id + '_0'
+      original.at(-1).targetAnchorId = target.id + '_2'
+    }
+    const result = layoutGraphByAnchors(graph, { gridSize: 20 })
+    const merged = result.edges.filter(edge => edge.targetNodeId === target.id)
+    expectMergeTrunk(merged, 'x', 'y', 3)
+    for (const [index, edge] of merged.entries()) {
+      expect(edge).toMatchObject({ id: original[index].id, sourceNodeId: original[index].sourceNodeId,
+        properties: original[index].properties })
+      expect(edge.text).toBe(original[index].text)
+      for (const node of result.nodes.filter(n => n.id !== edge.sourceNodeId && n.id !== target.id)) {
+        const { width, height } = node.properties
+        edge.pointsList.slice(1).forEach((b, i) => {
+          const a = edge.pointsList[i]
+          expect(Math.max(a.x, b.x) < node.x - width / 2 || Math.min(a.x, b.x) > node.x + width / 2 ||
+            Math.max(a.y, b.y) < node.y - height / 2 || Math.min(a.y, b.y) > node.y + height / 2,
+          edge.id + ' 穿过 ' + node.properties.nodeName).toBe(true)
+        })
+      }
+    }
+  })
+
+  test('不同方向汇入时只统一同方向的折线入口，保留弧线和单独的垂直入口', () => {
+    const graph = {
+      nodes: ['a', 'down', 'b', 'curve', 'target'].map(id => ({ id, type: 'script-task', x: 0, y: 0 })),
+      edges: [
+        ['a', 1, 0, 'polyline'], ['b', 1, 3, 'polyline'],
+        ['down', 2, 0, 'polyline'], ['curve', 1, 2, 'bezier'],
+      ].map(([source, out, into, type]) => ({
+        id: source, type, sourceNodeId: source, targetNodeId: 'target',
+        sourceAnchorId: source + '_' + out, targetAnchorId: 'target_' + into,
+      })),
+    }
+    const layout = layoutGraphByAnchors(graph, { rootColumns: 1 })
+    expectMergeTrunk(layout.edges.slice(0, 2), 'x', 'y', 3)
+    expect(layout.edges[2].targetAnchorId).toBe('target_0')
+    expect(layout.edges[3].targetAnchorId).toBe('target_2')
+    expect(layout.edges[3]).not.toHaveProperty('pointsList')
+  })
+
+  test('主干靠近目标时遇到障碍，沿节点间空隙重新选取公共折点', () => {
+    const graph = {
+      nodes: ['a', 'root', 'b', 'block', 'target'].map(id => ({
+        id, type: id === 'target' ? 'join-gateway' : 'script-task', x: 0, y: 0,
+      })),
+      edges: [['root', 'block'], ['a', 'target'], ['b', 'target']].map(([source, target]) => ({
+        type: 'polyline', sourceNodeId: source, targetNodeId: target,
+        sourceAnchorId: source + '_1', targetAnchorId: target + '_3',
+      })),
+    }
+    const layout = layoutGraphByAnchors(graph, { rootColumns: 1 })
+    const obstacle = layout.nodes.find(n => n.id === 'block')
+    const incoming = layout.edges.slice(1)
+    expectMergeTrunk(incoming, 'x', 'y', 3)
+    // 目标端口前的默认通道被 block 横向覆盖；可用通道在其左边界外。
+    const end = incoming[0].endPoint
+    expect(Math.abs((end.x - 20) - obstacle.x)).toBeLessThan(80)
+    const bent = incoming.find(edge => edge.pointsList.length > 2)
+    expect(bent.pointsList[1].x).toBeLessThan(obstacle.x - 80)
+    expect(obstacle.y).toBeGreaterThan(Math.min(bent.startPoint.y, end.y))
+    expect(obstacle.y).toBeLessThan(Math.max(bent.startPoint.y, end.y))
+  })
+
+  test('同一节点两侧均有分支时，节点仍在汇入与分出主干正中', () => {
+    const nodes = ['root', 'a', 'b', 'middle', 'c', 'd'].map(id => ({
+      id, type: id === 'middle' ? 'exclusive-gateway' : 'script-task', x: 0, y: 0,
+    }))
+    const edges = [['root', 'a'], ['root', 'b'], ['a', 'middle'], ['b', 'middle'], ['middle', 'c'], ['middle', 'd']]
+      .map(([from, to]) => ({ type: 'polyline', sourceNodeId: from, targetNodeId: to,
+        sourceAnchorId: from + '_1', targetAnchorId: to + '_3' }))
+    const layout = layoutGraphByAnchors({ nodes, edges }, { gridSize: 20 })
+    const middle = layout.nodes.find(n => n.id === 'middle')
+    const incoming = layout.edges.filter(edge => edge.targetNodeId === middle.id)
+    const outgoing = layout.edges.filter(edge => edge.sourceNodeId === middle.id)
+    expectMergeTrunk(incoming, 'x', 'y', 3)
+    expect(new Set(outgoing.map(edge => edge.pointsList[1].x)).size).toBe(1)
+    expect(middle.x).toBe((incoming[0].pointsList[1].x + outgoing[0].pointsList[1].x) / 2)
+  })
+
+  test('两端口之间不足一个网格时仍能建立公共折线', () => {
+    const nodes = ['a', 'b', 'join'].map(id => ({ id, type: 'script-task', x: 0, y: 0 }))
+    const edges = nodes.slice(0, 2).map(({ id }) => ({
+      type: 'polyline', sourceNodeId: id, targetNodeId: 'join', sourceAnchorId: id + '_1', targetAnchorId: 'join_3',
+    }))
+    const graph = layoutGraphByAnchors({ nodes, edges }, { rootColumns: 1, horizontalGap: 166 })
+    expect(graph.edges[0].endPoint.x - graph.edges[0].startPoint.x).toBe(6)
+    expectMergeTrunk(graph.edges, 'x', 'y', 3)
+  })
 })

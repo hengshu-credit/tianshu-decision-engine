@@ -17,6 +17,19 @@ def require(ok, message):
         raise ValueError(message)
 
 
+def verify_label_centers(cfg):
+    graph = json.loads(cfg["content"]["modelJson"])["logicflow"]
+    labels = [e for e in graph["edges"] if e.get("text", {}).get("value")]
+    pricing = cfg["ruleCode"] == "LLDJ"
+    require(len(labels) == (6 if pricing else 4), f"{cfg['ruleCode']} 的条件标签数不符")
+    for edge in labels:
+        points, label = edge["pointsList"], edge["text"]
+        segment = points[-2:] if pricing else max(zip(points, points[1:]), key=lambda pair:
+            sum(abs(pair[0][k] - pair[1][k]) for k in ("x", "y")))
+        require(all(label[k] == (segment[0][k] + segment[1][k]) / 2 for k in ("x", "y")),
+                f"{cfg['ruleCode']} 的条件标签未在对应支段居中")
+
+
 def verify_flow(cfg):
     graph = json.loads(cfg["content"]["modelJson"])
     nodes = {n["id"]: n for n in graph["nodes"]}
@@ -57,6 +70,10 @@ def verify(source_path, original_set, prod_path, fresh_path, supplier_cutover=Fa
     require(prod.entries["model-files/1.bin"] == base.entries["model-files/1.bin"] == fresh.entries["model-files/1.bin"],
             "主 A 卡模型二进制发生变化")
     require(prod.resources == fresh.resources, "生产包与新库包未使用同一份七参配置")
+    for row in prod.resources.values():
+        cfg = row["configuration"]
+        if cfg.get("ruleCode") in ("CREDIT_ADMISSION_PLUS", "LLDJ"):
+            verify_label_centers(cfg)
     model = deepcopy(prod.resources["MODEL:1"])
     model["configuration"]["outputFields"][0]["transformOperand"] = base.resources["MODEL:1"]["configuration"]["outputFields"][0]["transformOperand"]
     expected = deepcopy(base.resources["MODEL:1"])

@@ -3,7 +3,7 @@ import { layoutArchivedSample } from '@/components/flow/archivedSampleLayout'
 import { prepareLogicFlowDataForRender } from '@/components/flow/edgeLineType'
 import drawings from '../../fixtures/archivedStrategyDrawing.cjs'
 
-const { archivedStrategyDrawing } = drawings
+const { archivedStrategyDrawing, checkArchivedMerge } = drawings
 function segments(graph) {
   return graph.edges.flatMap(edge => edge.pointsList.slice(1).map((end, i) => {
     const start = edge.pointsList[i]
@@ -11,10 +11,6 @@ function segments(graph) {
     expect(start.x === end.x || start.y === end.y).toBe(true)
     return { edge, start, end }
   }))
-}
-
-function intervalOverlap(a, b, c, d) {
-  return Math.min(Math.max(a, b), Math.max(c, d)) - Math.max(Math.min(a, b), Math.min(c, d))
 }
 
 describe('已交付演示策略的原始布局', () => {
@@ -52,6 +48,15 @@ describe('已交付演示策略的原始布局', () => {
       expect(graph.edges.map(e => [e.id, e.sourceNodeId, e.targetNodeId, e.properties, e.text?.value]))
         .toEqual(saved.edges.map(e => [e.id, e.sourceNodeId, e.targetNodeId, e.properties, e.text?.value]))
       const paths = segments(graph)
+      const onTrunk = checkArchivedMerge(expect, name, graph, new Map(graph.edges.map(e => [e.id, e.pointsList])))
+      for (const edge of graph.edges.filter(e => e.text?.value)) {
+        const caption = edge.text
+        const split = graph.nodes.find(n => n.id === edge.sourceNodeId)?.type === 'exclusive-gateway'
+        const candidates = split ? [edge.pointsList.slice(-2)] :
+          edge.pointsList.slice(1).map((end, i) => [edge.pointsList[i], end])
+        expect(candidates.some(([a, b]) => (a.x + b.x) / 2 === caption.x && (a.y + b.y) / 2 === caption.y),
+          edge.id + ' 标签应居中压在本分支线上').toBe(true)
+      }
       for (const [index, { start, end, edge }] of paths.entries()) {
         for (const node of graph.nodes.filter(n => ![edge.sourceNodeId, edge.targetNodeId].includes(n.id))) {
           const dx = node.properties.width / 2, dy = node.properties.height / 2
@@ -62,8 +67,11 @@ describe('已交付演示策略的原始布局', () => {
         for (const other of paths.slice(index + 1).filter(s => s.edge.id !== edge.id)) {
           for (const [axis, cross] of [['x', 'y'], ['y', 'x']]) {
             if (start[cross] !== end[cross] || other.start[cross] !== other.end[cross] || start[cross] !== other.start[cross]) continue
-            expect(intervalOverlap(start[axis], end[axis], other.start[axis], other.end[axis]),
-              edge.id + ' 与 ' + other.edge.id + ' 共线').toBeLessThanOrEqual(30)
+            const low = Math.max(Math.min(start[axis], end[axis]), Math.min(other.start[axis], other.end[axis]))
+            const high = Math.min(Math.max(start[axis], end[axis]), Math.max(other.start[axis], other.end[axis]))
+            if (!onTrunk(edge.id, other.edge.id, axis, start[cross], low, high)) {
+              expect(high - low, edge.id + ' 与 ' + other.edge.id + ' 意外共线').toBeLessThanOrEqual(30)
+            }
           }
           const a = start.y === end.y ? { start, end } : other
           const b = a === other ? { start, end } : other
@@ -96,5 +104,17 @@ describe('已交付演示策略的原始布局', () => {
     }
     const graph = archivedStrategyDrawing('current-LLDJ')
     expect(layoutArchivedSample(graph, 'line')).toBe(graph)
+  })
+
+  it('上版保存的授信流程与首次打开得到同一条汇合干线，手动改过的旧图保留原样', () => {
+    const saved = archivedStrategyDrawing('saved-CREDIT_ADMISSION')
+    const original = archivedStrategyDrawing('legacy-CREDIT_ADMISSION')
+    const migrated = layoutArchivedSample(saved, 'polyline')
+    const fresh = layoutArchivedSample(original, 'polyline')
+    expect(migrated.nodes).toEqual(fresh.nodes)
+    expect(migrated.edges).toEqual(fresh.edges)
+    expect(layoutArchivedSample(migrated, 'polyline')).toBe(migrated)
+    saved.edges.find(e => e.text).text.y++
+    expect(layoutArchivedSample(saved, 'polyline')).toBe(saved)
   })
 })
