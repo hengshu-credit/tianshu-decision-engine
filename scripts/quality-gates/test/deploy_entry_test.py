@@ -348,6 +348,54 @@ class DeployTest(unittest.TestCase):
         for command in (c for c in self.commands if 'up' in c):
             self.assertEqual(Path(command[command.index('-f') + 1]).parent, legacy / 'docker')
 
+    def assert_preflight_failure_keeps_files(self, app_root, exception, message):
+        current = app_root / 'current'
+        history = app_root / 'history'
+        self.write(current / '.server.jar-update-earlier/old', 'recoverable older artifact')
+        self.write(history / 'earlier/keep', 'existing release history')
+
+        def contents(folder):
+            return {path.relative_to(folder): path.read_bytes() if path.is_file() else None
+                    for path in folder.rglob('*')}
+
+        before = contents(current), contents(history)
+        self.commands.clear()
+        with self.assertRaisesRegex(exception, message):
+            self.deploy()
+        self.assertEqual(contents(current), before[0])
+        self.assertEqual(contents(history), before[1])
+        self.assertFalse(any('stop' in cmd or 'up' in cmd for cmd in self.commands))
+
+    def test_second_service_mount_failure_cleans_only_this_preflight(self):
+        app_root = self.make_nested_legacy()
+        self.adopt()
+        discover = deployment.discover_plans
+
+        def missing_web_mount(*args):
+            plans = discover(*args)
+            plan = next(item for item in plans if 'web' in item['services'])
+            self.assertLess(plan['services'].index('server'), plan['services'].index('web'))
+            plan['config']['services']['web']['volumes'] = []
+            return plans
+
+        with patch.object(deployment, 'discover_plans', side_effect=missing_web_mount):
+            self.assert_preflight_failure_keeps_files(app_root, deployment.DeployError, '制品挂载：web')
+
+    def test_build_info_copy_failure_cleans_partial_file_and_all_staged_artifacts(self):
+        app_root = self.make_nested_legacy()
+        self.adopt()
+        copy = deployment.shutil.copy2
+
+        def partial_build_info(src, dst, *args, **kwargs):
+            if Path(src) == self.release / 'BUILD-INFO.txt' and Path(dst).parent.name.startswith('.build-info-update-'):
+                self.assertTrue(any((app_root / 'current').glob('.dist-update-*/new/index.html')))
+                Path(dst).write_bytes(b'partial')
+                raise OSError('build info copy interrupted')
+            return copy(src, dst, *args, **kwargs)
+
+        with patch.object(deployment.shutil, 'copy2', side_effect=partial_build_info):
+            self.assert_preflight_failure_keeps_files(app_root, OSError, 'build info copy interrupted')
+
     def test_versioned_updates_previous_only_after_success_and_never_restarts_infrastructure(self):
         legacy = self.make_nested_legacy()
         self.adopt()

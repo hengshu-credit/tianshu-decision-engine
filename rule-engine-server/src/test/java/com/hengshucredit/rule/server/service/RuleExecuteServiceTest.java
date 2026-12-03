@@ -35,6 +35,7 @@ import java.util.Set;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
 
@@ -211,7 +212,23 @@ public class RuleExecuteServiceTest {
         assertEquals("未保存画布输出不能被旧输出契约覆盖", Map.of("newScore", 5.0), result.getResult());
     }
 
-    @Test public void publishedScorecardReturnsTheSameDeclaredOutputsWithTraceEnabledOrDisabled() {
+    @Test public void publishedTablePreservesExplicitNullAndFillsOnlyMissingDeclaredOutputs() {
+        RuleExecuteService service = publishedVisualModelService();
+        RulePublished published = new RulePublished();
+        published.setDefinitionId(10L); published.setRuleCode("RISK_RULE"); published.setProjectCode("project_a");
+        published.setVersion(1); published.setModelType("TABLE"); published.setModelJson("{}");
+        published.setCompiledScript("notAssigned = 7; _result = {\"decision\": null, \"privateValue\": 99}; _result");
+        for (boolean trace : new boolean[]{false, true}) {
+            RuleResult result = service.executePublished(published, Map.of("decision", 50), 1L, "PUBLIC_API", null, trace, trace);
+            assertTrue(result.getErrorMessage(), result.isSuccess());
+            Map<?, ?> outputs = (Map<?, ?>) result.getResult();
+            assertEquals(Set.of("decision", "notAssigned"), outputs.keySet());
+            assertNull(outputs.get("decision"));
+            assertEquals(7, outputs.get("notAssigned"));
+        }
+    }
+
+    private RuleExecuteService publishedVisualModelService() {
         QLExpressEngine engine = new QLExpressEngine();
         RuleExecuteService service = newService();
         TerminationDefinitionService definitions = new TerminationDefinitionService();
@@ -234,6 +251,11 @@ public class RuleExecuteServiceTest {
         ReflectionTestUtils.setField(service, "billingService", new RecordingBillingService());
         ReflectionTestUtils.setField(service, "functionService", new FakeFunctionService());
         ReflectionTestUtils.setField(service, "functionRegistrar", new FunctionRegistrar());
+        return service;
+    }
+
+    @Test public void publishedScorecardReturnsTheSameDeclaredOutputsWithTraceEnabledOrDisabled() {
+        RuleExecuteService service = publishedVisualModelService();
         String model = "{\"initialScore\":0,\"resultVar\":{\"varCode\":\"decision\"},\"scoreItems\":[{\"condVar\":\"age\",\"condOperator\":\">=\",\"condValue\":\"18\",\"condVarType\":\"NUMBER\",\"score\":5}]}";
         CompileResult compiled = new com.hengshucredit.rule.core.compiler.ScorecardCompiler().compile(model);
         assertTrue(compiled.getErrorMessage(), compiled.isSuccess());

@@ -25,6 +25,24 @@ function createContext(overrides = {}) {
 }
 
 describe('ApiDetail helpers', () => {
+  test('从数据源新建接口保留大整数 ID，远程搜索和翻页沿用项目范围', async () => {
+    const id = '9007199254740993'
+    const projectId = '9007199254740995'
+    const ctx = createContext({ isCreateMode: true, contextProjectId: projectId,
+      $route: { params: {}, query: { datasourceId: id, projectId } } })
+    datasourceApi.listDatasources.mockResolvedValue({ data: { records: [], total: 0 } })
+    datasourceApi.getDatasource.mockResolvedValueOnce({ data: { id, projectId, scope: 'PROJECT' } })
+    ctx.loadApiPickerOptions = vi.fn()
+    await ctx.initializeRoute()
+    expect(ctx.initializationError).toBe('')
+    expect(ctx.form.datasourceId).toBe(id)
+    expect(datasourceApi.getDatasource).toHaveBeenCalledWith(id)
+    expect(ctx.loadApiPickerOptions).toHaveBeenCalledWith(projectId)
+    await ctx.fetchDatasourceChoices({ query: '征信', pageNum: 2, pageSize: 20 })
+    expect(datasourceApi.listDatasources).toHaveBeenLastCalledWith({
+      projectId, datasourceName: '征信', pageNum: 2, pageSize: 20, status: 1,
+    })
+  })
   test('已保存审批草稿的对象形链路配置可以重新打开编辑', async () => {
     const ctx = createContext({ initializationId: 1, $route: { path: '/datasource/api/20', params: { id: '20' } } })
     datasourceApi.getApiConfig.mockResolvedValueOnce({ data: { id: 20, executionConfig: JSON.stringify(emptyExecution()) } })

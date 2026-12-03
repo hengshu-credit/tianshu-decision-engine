@@ -1578,10 +1578,6 @@ export default {
   },
   async created() {
     this.detailRoutePath = this.$route.path || ''
-    this.contextProjectId = routeProjectId(
-      this.$route,
-      this.$store && this.$store.state.currentProject
-    )
     await this.initializeRoute()
   },
   activated() {
@@ -1658,6 +1654,7 @@ export default {
     },
     async initializeRoute() {
       if (!this.ownsDetailRoute()) return
+      this.contextProjectId = routeProjectId(this.$route, this.$store?.state?.currentProject)
       const requestId = this.initializationId = (this.initializationId || 0) + 1
       this.invalidateTestRequests()
       this.initializing = true
@@ -1675,7 +1672,8 @@ export default {
         if (this.isCreateMode) {
           this.form.executionConfig = JSON.stringify(emptyExecution())
           if (this.$route.query.datasourceId) {
-            this.form.datasourceId = Number(this.$route.query.datasourceId)
+            this.form.datasourceId = normalizeProjectId(this.$route.query.datasourceId)
+            if (!this.form.datasourceId) throw new Error('数据源标识无效，请返回数据源列表重新选择')
             await this.ensureSelectedDatasource()
             await this.loadApiPickerOptions(
               this.resolveDatasourceProjectId(this.form.datasourceId)
@@ -1809,15 +1807,14 @@ export default {
     emptyAuthConfig() { return emptyApiAuthConfig() },
     emptyScriptVariableRow() { return { name: '', value: null, sensitive: true } },
     async loadDatasourceOptions() {
-      const res = await listDatasources({
-        pageNum: 1,
-          pageSize: 20,
-        status: 1,
-        ...(this.contextProjectId
-          ? { projectId: this.contextProjectId }
-          : {}),
-      })
+      const res = await this.queryDatasourceOptions({ pageNum: 1, pageSize: 20 })
       this.datasourceOptions = (res.data && res.data.records) || []
+    },
+    queryDatasourceOptions({ query, pageNum, pageSize }) {
+      return listDatasources({ pageNum, pageSize, status: 1,
+        ...(this.contextProjectId ? { projectId: this.contextProjectId } : {}),
+        ...(query ? { datasourceName: query } : {}),
+      })
     },
     async ensureSelectedDatasource() {
       const id = this.form.datasourceId
@@ -1827,7 +1824,7 @@ export default {
       this.datasourceOptions.push(response.data)
     },
     async fetchDatasourceChoices({ query, pageNum, pageSize }) {
-      const response = await listDatasources({ pageNum, pageSize, status: 1, ...(query ? { datasourceName: query } : {}) })
+      const response = await this.queryDatasourceOptions({ query, pageNum, pageSize })
       const data = response.data || {}
       const records = data.records || []
       const known = new Map(this.datasourceOptions.map(item => [String(item.id), item]))

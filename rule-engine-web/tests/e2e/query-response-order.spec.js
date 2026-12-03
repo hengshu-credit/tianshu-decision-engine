@@ -20,6 +20,56 @@ async function select(page, container, label, option) {
   await page.getByRole('option', { name: option, exact: true }).click()
 }
 
+test('审批列表首屏、筛选和翻页失败后按当前条件重试，旧记录不可操作', async ({ page }) => {
+  const origin = process.env.E2E_DEV_BASE_URL || 'http://tianshu.local'
+  const data = createDocsApiData()
+  const row = data.get('/api/rule/governance/requests').records[0]
+  const harness = await installDistRoutes(page, { origin, liveStatic: Boolean(process.env.E2E_DEV_BASE_URL), apiData: data })
+  let failing = true
+  const calls = []
+  await page.route('**/api/rule/governance/requests?**', async route => {
+    const query = new URL(route.request().url()).searchParams
+    const type = query.get('resourceType') || 'ALL'
+    const pageNum = query.get('pageNum')
+    calls.push([type, pageNum])
+    const response = failing ? platformResponse(null, 'SYSTEM_ERROR', '审批查询暂不可用') :
+      platformResponse({ records: [{ ...row, id: Number(pageNum), requestNo: type + '-' + pageNum }], total: 21 })
+    await route.fulfill({ status: failing ? 500 : 200, json: response })
+  })
+  await page.goto(origin + '/#/approval')
+  const pane = page.locator('.approval-page')
+  const retry = pane.getByRole('button', { name: '重新加载' })
+  async function expectUnavailable() {
+    await expect(retry).toBeVisible()
+    await expect(pane).toContainText('审批查询暂不可用')
+    await expect(pane.getByText('当前没有等待处理的审批')).toHaveCount(0)
+    await expect(pane.getByRole('button', { name: /^(查看|通过|驳回)$/ })).toHaveCount(0)
+    await expect(pane.locator('.el-pagination')).toHaveCount(0)
+  }
+  await expectUnavailable()
+  failing = false
+  await retry.click()
+  await expect(pane.getByRole('row').filter({ hasText: 'ALL-1' })).toBeVisible()
+  await select(page, pane, '资源类型', '规则')
+  failing = true
+  await pane.getByRole('button', { name: '查询', exact: true }).click()
+  await expectUnavailable()
+  failing = false
+  await retry.click()
+  await expect(pane.getByRole('row').filter({ hasText: 'RULE-1' })).toBeVisible()
+  failing = true
+  await pane.locator('.el-pagination .btn-next').click()
+  await expectUnavailable()
+  failing = false
+  await retry.click()
+  await expect(pane.getByRole('row').filter({ hasText: 'RULE-2' }).getByRole('button', { name: '查看' })).toBeVisible()
+  await expect(pane.locator('.el-pager .is-active')).toHaveText('2')
+  expect(calls.slice(-4)).toEqual([['RULE', '1'], ['RULE', '1'], ['RULE', '2'], ['RULE', '2']])
+  expect(harness.unmatchedRequests).toEqual([])
+  expect(harness.pageErrors).toEqual([])
+  expect(harness.consoleErrors).toEqual(Array(3).fill(expect.stringMatching(/Failed to load resource:.*\b500\b/)))
+})
+
 test('变量列表真实超时后自动恢复，查询失败时可原地重试', async ({ page }) => {
   test.setTimeout(55000)
   const origin = process.env.E2E_DEV_BASE_URL || 'http://tianshu.local'

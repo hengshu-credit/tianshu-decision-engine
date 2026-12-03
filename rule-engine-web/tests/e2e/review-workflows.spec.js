@@ -1,6 +1,7 @@
 const { test, expect } = require('@playwright/test')
 const { installDistRoutes } = require('./support/distRoutes.cjs')
 const { createManagementApiData } = require('./support/managementFixtures.cjs')
+const { createDetailApiData } = require('./support/detailFixtures.cjs')
 
 const origin = process.env.E2E_DEV_BASE_URL || 'http://tianshu.local'
 async function prepare(page, data) {
@@ -37,6 +38,42 @@ test('规则创建搜索第 1001 个项目，取消关闭保留输入，提交�
   await expect(dialog).not.toBeVisible()
   expect(submitted).toMatchObject({ projectId: '1001', ruleCode: 'Keep_Mixed_Code', ruleName: '分页项目规则', scope: 'PROJECT' })
   expect(queries).toContain('项目1001')
+  harness.assertClean()
+})
+
+test('项目数据源行新建接口，搜索仍在本项目且草稿绑定原数据源', async ({ page }) => {
+  const data = new Map([...createDetailApiData(), ...createManagementApiData()])
+  const source = { ...data.get('/api/rule/datasource/list').records[0], id: '9007199254740993' }
+  const other = { ...source, id: '9007199254740992', projectId: 2, datasourceName: '其他项目征信供应商' }
+  let draft
+  const queries = []
+  data.set('/api/rule/datasource/list', ({ url }) => {
+    queries.push(url.searchParams)
+    const records = url.searchParams.get('projectId') === '1' ? [source] : [source, other]
+    return { records, total: records.length }
+  })
+  data.set('/api/rule/datasource/' + source.id, source)
+  data.set('POST /api/rule/governance/drafts', ({ request }) => {
+    draft = request.postDataJSON()
+    return { id: '91' }
+  })
+  const harness = await prepare(page, data)
+  await page.goto(`${origin}/#/datasource?projectId=1`)
+  await page.getByRole('row').filter({ hasText: source.datasourceName }).getByRole('button', { name: '加接口' }).click()
+  await expect(page).toHaveURL(new RegExp('datasourceId=' + source.id))
+  const field = page.locator('.el-form-item').filter({ hasText: '所属数据源' }).first()
+  await expect(field).toContainText(source.datasourceName)
+  await field.locator('input').fill('征信')
+  await expect.poll(() => queries.some(query => query.get('datasourceName') === '征信')).toBe(true)
+  await expect(page.getByRole('option', { name: /其他项目/ })).toHaveCount(0)
+  await page.getByRole('option', { name: /征信供应商/ }).click()
+  await page.getByPlaceholder('如 query_credit_report').fill('Credit_Check')
+  await page.getByPlaceholder('如 查询征信报告').fill('查询征信')
+  await page.getByPlaceholder('/v1/report/query 或完整 URL').fill('/credit')
+  await page.getByRole('button', { name: '保存草稿', exact: true }).click()
+  await expect.poll(() => draft?.action).toBe('CREATE')
+  expect(String(draft.projectId)).toBe('1')
+  expect(JSON.parse(draft.snapshotJson)).toMatchObject({ datasourceId: source.id, apiCode: 'Credit_Check' })
   harness.assertClean()
 })
 

@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """发布包的 Linux 应用部署入口；只使用 Python 3 标准库。"""
 import argparse
+from contextlib import ExitStack
 from datetime import datetime, timezone
 import hashlib
 import json
@@ -234,7 +235,13 @@ def discover_plans(command, target, sdk=False, client_only=False):
     return sorted(plans, key=lambda p: 'server' not in p['services'])
 
 
-def prepare_artifacts(release, target, plans, backup):
+def preflight_directory(parent, prefix, cleanup):
+    directory = Path(tempfile.mkdtemp(prefix=prefix, dir=parent))
+    cleanup.callback(shutil.rmtree, directory)
+    return directory
+
+
+def prepare_artifacts(release, target, plans, backup, cleanup):
     artifacts = {}
     for plan in plans:
         for service in plan['services']:
@@ -256,18 +263,13 @@ def prepare_artifacts(release, target, plans, backup):
             if destination in artifacts:
                 continue
             destination.parent.mkdir(parents=True, exist_ok=True)
-            stage = Path(tempfile.mkdtemp(prefix='.' + name + '-update-', dir=destination.parent))
+            stage = preflight_directory(destination.parent, '.' + name + '-update-', cleanup)
             item = {'destination': destination, 'stage': stage, 'installed': False}
             artifacts[destination] = item
-            try:
-                copy = shutil.copytree if source.is_dir() else shutil.copy2
-                copy(source, stage / 'new')
-                if destination.exists() and not (target / LAYOUT_FILE).is_file():
-                    copy(destination, backup / (str(len(artifacts)) + '-' + name))
-            except BaseException:
-                for entry in artifacts.values():
-                    shutil.rmtree(entry['stage'])
-                raise
+            copy = shutil.copytree if source.is_dir() else shutil.copy2
+            copy(source, stage / 'new')
+            if destination.exists() and not (target / LAYOUT_FILE).is_file():
+                copy(destination, backup / (str(len(artifacts)) + '-' + name))
     return list(artifacts.values())
 
 
@@ -595,18 +597,21 @@ def deploy(release, target, command, sdk=False, client_only=False, migration=Non
     app_root = target / 'deploy-prod'
     backup_root = app_root / 'history' if versioned else target / 'backups'
     backup_root.mkdir(parents=True, exist_ok=True)
-    backup = Path(tempfile.mkdtemp(prefix='update-', dir=backup_root))
-    backup.chmod(0o700)
-    if versioned:
-        shutil.copytree(app_root / 'current', backup / 'previous')
-    artifacts = prepare_artifacts(release, target, plans, backup)
-    shutil.copy2(release / 'BUILD-INFO.txt', backup / 'new-BUILD-INFO.txt')
-    if versioned:
-        destination = app_root / 'current/BUILD-INFO.txt'
-        stage = Path(tempfile.mkdtemp(prefix='.build-info-update-', dir=destination.parent))
-        shutil.copy2(release / 'BUILD-INFO.txt', stage / 'new')
-        artifacts.append({'destination': destination, 'stage': stage, 'installed': False})
-    print('[2/5] 配置与新制品检查完成；备份：' + str(backup), flush=True)
+    with ExitStack() as cleanup:
+        backup = preflight_directory(backup_root, 'update-', cleanup)
+        backup.chmod(0o700)
+        if versioned:
+            shutil.copytree(app_root / 'current', backup / 'previous')
+        artifacts = prepare_artifacts(release, target, plans, backup, cleanup)
+        shutil.copy2(release / 'BUILD-INFO.txt', backup / 'new-BUILD-INFO.txt')
+        if versioned:
+            destination = app_root / 'current/BUILD-INFO.txt'
+            stage = preflight_directory(destination.parent, '.build-info-update-', cleanup)
+            shutil.copy2(release / 'BUILD-INFO.txt', stage / 'new')
+            artifacts.append({'destination': destination, 'stage': stage, 'installed': False})
+        print('[2/5] 配置与新制品检查完成；备份：' + str(backup), flush=True)
+        # 从停服开始，备份和暂存的旧制品交由下方回退流程管理。
+        cleanup.pop_all()
     try:
         stop_apps(plans, target)
         print('[3/5] 旧应用已停止，共享 MySQL / Redis / Kafka 保持运行。', flush=True)

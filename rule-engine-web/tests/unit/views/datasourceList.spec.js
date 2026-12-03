@@ -16,6 +16,16 @@ function createContext(overrides = {}) {
 }
 
 describe('DatasourceList helpers', () => {
+  test('项目名称仍在加载时点击新建也携带当前项目', async () => {
+    let reject
+    projectApi.getProject.mockImplementationOnce(() => new Promise((_, fail) => { reject = fail }))
+    const ctx = createContext({ $route: { query: { projectId: '7' } }, $router: { push: vi.fn() }, $message: { error: vi.fn() } })
+    const loading = DatasourceList.created.call(ctx)
+    ctx.handleCreateDatasource()
+    expect(ctx.$router.push).toHaveBeenCalledWith({ path: '/datasource/source/new', query: { projectId: 7 } })
+    reject(new Error('项目详情未返回'))
+    await loading
+  })
   test('列表新建和编辑统一跳转当前配置页面', async () => {
     const ctx = createContext({ contextProjectId: 7, $router: { push: vi.fn() } })
     ctx.handleCreateDatasource()

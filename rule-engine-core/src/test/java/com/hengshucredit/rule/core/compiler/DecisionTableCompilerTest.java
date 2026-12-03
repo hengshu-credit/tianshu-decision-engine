@@ -46,6 +46,63 @@ public class DecisionTableCompilerTest {
     }
 
     @Test
+    public void readsOriginalInputBeforeWritingItAndReturnsOnlyAssignedValues() {
+        String model = """
+                {"hitPolicy":"%s","rules":[
+                  {"conditionRoot":{"type":"leaf","leftOperand":{"kind":"PATH","value":"request.amount","valueType":"NUMBER"},
+                                    "operator":"==","rightOperand":{"kind":"LITERAL","value":100,"valueType":"NUMBER"}},
+                   "actions":[{"targetOperand":{"kind":"PATH","value":"request.amount"},
+                               "valueOperand":{"kind":"PATH","value":"discount"}}]},
+                  {"conditions":[{"varCode":"flag","varType":"NUMBER","operator":"==","value":"1"}],
+                   "actions":[{"varCode":"discount","varType":"NUMBER","value":"20"}]}]}
+                """;
+        for (String policy : java.util.List.of("FIRST", "ALL", "UNIQUE")) {
+            CompileResult compiled = compile(model.formatted(policy));
+            assertTrue(compiled.getErrorMessage(), compiled.isSuccess());
+            for (int amount : new int[]{100, 50}) {
+                var inputs = new LinkedHashMap<String, Object>(Map.of(
+                        "request", new LinkedHashMap<>(Map.of("amount", amount)), "discount", 80, "flag", 0));
+                var execution = engine.execute(compiled.getCompiledScript(), inputs);
+                assertTrue(execution.getErrorMessage(), execution.isSuccess());
+                Map<?, ?> output = (Map<?, ?>) execution.getResult();
+                assertEquals(java.util.Set.of("request.amount", "discount"), output.keySet());
+                assertEquals(policy, amount == 100 ? Integer.valueOf(80) : null, output.get("request.amount"));
+                assertNull(policy, output.get("discount"));
+            }
+        }
+    }
+
+    @Test
+    public void legacyPathsMayReadResultAndTableAccumulatorNamesBeforeReturning() {
+        String model = """
+                {"rules":[{"conditions":[{"varCode":"_result","varType":"NUMBER","operator":"==","value":"100"}],
+                           "actions":[{"varCode":"answer","varType":"NUMBER","value":"_tableOutputs"}]}]}
+                """;
+        var compiled = compile(model);
+        assertTrue(compiled.getErrorMessage(), compiled.isSuccess());
+        var execution = engine.execute(compiled.getCompiledScript(),
+                new LinkedHashMap<>(Map.of("_result", 100, "_tableOutputs", 80)));
+        assertTrue(execution.getErrorMessage(), execution.isSuccess());
+        assertEquals(Map.of("answer", 80), execution.getResult());
+    }
+
+    @Test
+    public void allPolicyLetsLaterConditionsReadEarlierAssignments() {
+        String model = """
+                {"hitPolicy":"ALL","rules":[
+                  {"conditions":[{"varCode":"amount","varType":"NUMBER","operator":"==","value":"100"}],
+                   "actions":[{"varCode":"amount","varType":"NUMBER","value":"80"}]},
+                  {"conditions":[{"varCode":"amount","varType":"NUMBER","operator":"==","value":"80"}],
+                   "actions":[{"varCode":"amount","varType":"NUMBER","value":"70"}]}]}
+                """;
+        var compiled = compile(model);
+        assertTrue(compiled.getErrorMessage(), compiled.isSuccess());
+        var execution = engine.execute(compiled.getCompiledScript(), new LinkedHashMap<>(Map.of("amount", 100)));
+        assertTrue(execution.getErrorMessage(), execution.isSuccess());
+        assertEquals(Map.of("amount", 70), execution.getResult());
+    }
+
+    @Test
     public void legacyUniqueConflictCallWithoutRowArgumentsStillWorks() {
         java.util.concurrent.atomic.AtomicInteger actions = new java.util.concurrent.atomic.AtomicInteger();
         engine.getRunner().addFunction("recordLegacyDecision", (com.alibaba.qlexpress4.runtime.function.CustomFunction)
@@ -187,14 +244,18 @@ public class DecisionTableCompilerTest {
                 "}");
         assertTrue(r.isSuccess());
         String script = r.getCompiledScript();
-        // hitPolicy 默认 FIRST：先 null 初始化（RuleScriptResultCollector），
-        // 第一条规则匹配后块内赋值，返回 _result（QLExpress 返回最后表达式值）
-        assertTrue("script: " + script, script.contains("rate = null"));
-        assertTrue("script: " + script, script.contains("fee = null"));
+        // 所有输出都在结果中预留空值；FIRST 命中第一行后只返回该行写入的值。
+        assertTrue("script: " + script, script.contains("\"rate\": null"));
+        assertTrue("script: " + script, script.contains("\"fee\": null"));
         assertTrue("script: " + script, script.contains("rate = 0.05"));
         assertTrue("script: " + script, script.contains("fee = 10"));
         // 返回 _result 而非 return 关键字
         assertTrue("script: " + script, script.contains("_result"));
+        var execution = engine.execute(script, new LinkedHashMap<>());
+        assertTrue(execution.getErrorMessage(), execution.isSuccess());
+        Map<?, ?> output = (Map<?, ?>) execution.getResult();
+        assertEquals(0.05, ((Number) output.get("rate")).doubleValue(), 0.0);
+        assertEquals(10, ((Number) output.get("fee")).intValue());
     }
 
     /** VarContext 解析 varId -> scriptName（需用 conditionRoot 格式，新格式才走 VarContext） */
@@ -560,8 +621,7 @@ public class DecisionTableCompilerTest {
 
     /**
      * 动作 value 缺失时跳过规则体内的赋值。
-     * 注意：outputVarCodes 会为 result 生成顶层 `result = null`（初始化），
-     * 但规则 if 块内不应出现 `result = "xxx"` 或 `result = xxx`。
+     * 输出仍应包含 result 键，且不能回显调用方同名输入。
      */
     @Test
     public void test动作value为空_跳过规则内赋值() {
@@ -573,15 +633,13 @@ public class DecisionTableCompilerTest {
                 "}");
         assertTrue(r.isSuccess());
         String script = r.getCompiledScript();
-        // output 初始化生成 result = null 是正常的（输出预初始化）
-        // 但 if 块内不应出现 result = ... 赋值（value 缺失应跳过）
-        // if 块内是 { 后到 } 之间的内容
-        int ifBlockStart = script.indexOf("{");
-        int ifBlockEnd = script.indexOf("}");
-        if (ifBlockStart >= 0 && ifBlockEnd >= 0) {
-            String ruleBody = script.substring(ifBlockStart, ifBlockEnd);
-            assertFalse("规则体内不应生成赋值（value 缺失）", ruleBody.contains("result ="));
-        }
+        int ifBlockStart = script.indexOf("if (true) {");
+        assertTrue(script, ifBlockStart >= 0);
+        String ruleBody = script.substring(ifBlockStart, script.indexOf("}", ifBlockStart));
+        assertFalse("规则体内不应生成赋值（value 缺失）", ruleBody.contains("="));
+        var execution = engine.execute(script, new LinkedHashMap<>(Map.of("result", "original")));
+        assertTrue(execution.getErrorMessage(), execution.isSuccess());
+        assertEquals(java.util.Collections.singletonMap("result", null), execution.getResult());
     }
 
     /** 字符串类型动作值含引号时正确转义 */

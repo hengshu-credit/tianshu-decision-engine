@@ -106,7 +106,7 @@ class SavedTestDirectory {
         String projection = switch (type) {
             case API -> "r.datasource_id,r.api_name,r.api_code,"+draftField("execution_config","executionConfig")+","+draftField("test_sample_params","testSampleParams");
             case MODEL -> "r.scope,r.project_id,r.model_name,r.model_code,"+draftField("model_config","modelConfig");
-            case FUNCTION -> "r.scope,r.project_id,r.func_name,r.func_code,"+draftField("params_json","paramsJson");
+            case FUNCTION -> "r.scope,r.project_id,r.built_in,r.func_name,r.func_code,"+draftField("params_json","paramsJson");
             default -> throw new IllegalArgumentException("资源不支持工作区样例");
         };
         return "workspace_"+type+" AS (SELECT r.id,r.status,"+projection+" FROM "+type.table+" r "

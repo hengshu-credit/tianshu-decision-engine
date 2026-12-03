@@ -252,6 +252,78 @@ public class L1MemoryCacheTest {
         return rule(code, 0);
     }
 
+    @Test
+    public void overlappingSnapshotPreservesRepublishedIdentityAndIgnoresOldBinding() {
+        var cache = new L1MemoryCache(4);
+        CachedRule prior = rule("A", 5);
+        prior.setDefinitionId(11L);
+        CachedRule fixed = rule("A", 5);
+        fixed.setDefinitionId(11L);
+        fixed.setVersionBindingId(51L);
+        fixed.setFixedVersion(true);
+        cache.put(prior);
+        cache.put(fixed);
+        long beforeDelete = cache.revision();
+        cache.remove("A");
+        CachedRule republished = rule("A", 1);
+        republished.setDefinitionId(12L);
+        cache.put(republished);
+        assertTrue(cache.replaceSnapshot(java.util.List.of(prior, fixed), beforeDelete));
+        org.junit.Assert.assertSame(republished, cache.get("A"));
+        org.junit.Assert.assertSame(republished, cache.getById(12L, null));
+        assertNull(cache.getById(11L, null));
+        assertNull(cache.getById(11L, 51L));
+        cache.remove("A");
+        assertNull(cache.get("A"));
+        assertNull(cache.getById(12L, null));
+    }
+
+    @Test
+    public void forgottenRevocationRejectsStaleSnapshotButFreshSnapshotCanRestoreCode() {
+        var cache = new L1MemoryCache(1);
+        CachedRule prior = rule("A", 10);
+        cache.put(prior);
+        long start = cache.revision();
+        cache.remove("A");
+        cache.put(rule("B", 2));
+        assertFalse(cache.replaceSnapshot(java.util.List.of(prior), start));
+        assertNull(cache.get("A"));
+        assertEquals(2, cache.get("B").getVersion());
+        assertTrue(cache.replaceSnapshot(java.util.List.of(rule("A", 1)), cache.revision()));
+        assertEquals(1, cache.size());
+        assertEquals(1, cache.get("A").getVersion());
+    }
+
+    @Test
+    public void newerSnapshotWinsOverAnEarlierIndividualRefresh() {
+        var cache = new L1MemoryCache(1);
+        cache.put(rule("A", 1));
+        CachedRule loaded = cache.refresh("A", () -> {
+            cache.replaceSnapshot(Collections.emptyList());
+            return rule("A", 2);
+        });
+        assertNull(loaded);
+        assertNull(cache.get("A"));
+    }
+
+    @Test
+    public void fixedBindingLoadCannotUseResponsePredatingInvalidation() {
+        var cache = new L1MemoryCache(1);
+        var calls = new AtomicInteger();
+        CachedRule current = cache.loadById(11L, 51L, (id, binding) -> {
+            boolean first = calls.incrementAndGet() == 1;
+            if (first) cache.invalidateVersions(11L);
+            CachedRule fixed = rule("A", 1);
+            fixed.setDefinitionId(11L);
+            fixed.setVersionBindingId(51L);
+            fixed.setBindingGeneration(first ? 1L : 2L);
+            fixed.setFixedVersion(true);
+            return fixed;
+        });
+        assertEquals(Long.valueOf(2L), current.getBindingGeneration());
+        assertEquals(2, calls.get());
+    }
+
     private CachedRule rule(String code, int version) {
         CachedRule rule = new CachedRule();
         rule.setRuleCode(code);

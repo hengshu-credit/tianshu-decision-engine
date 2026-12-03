@@ -168,10 +168,9 @@ class ClientRuleRuntimeInvoker {
         if (rule == null) {
             rule = l1Cache.getById(id, binding);
             if (rule == null) {
-                rule = httpSyncClient.fetchRuleById(id, binding);
-                if (rule == null || !id.equals(rule.getDefinitionId()) || (binding != null && !binding.equals(rule.getVersionBindingId())))
+                rule = l1Cache.loadById(id, binding, httpSyncClient::fetchRuleById);
+                if (rule == null)
                     throw new IllegalArgumentException("指定规则版本不存在或不可访问: " + key);
-                rule = l1Cache.putAndGet(rule);
             }
             frame.resolvedRules.put(key, rule);
         }
@@ -344,10 +343,7 @@ class ClientRuleRuntimeInvoker {
         if (codeRuleLoader != null) return codeRuleLoader.apply(ruleCode);
         CachedRule cached = l1Cache.get(ruleCode);
         if (cached == null) {
-            cached = httpSyncClient.fetchRule(ruleCode);
-            if (cached != null) {
-                cached = l1Cache.putAndGet(cached);
-            }
+            cached = l1Cache.load(ruleCode, httpSyncClient::fetchRule);
         }
         return cached;
     }

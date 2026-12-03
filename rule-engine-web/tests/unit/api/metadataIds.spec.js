@@ -5,6 +5,7 @@ vi.unmock('@/api/artifact')
 vi.unmock('@/api/transfer')
 vi.unmock('@/api/lineage')
 vi.unmock('@/api/experiment')
+vi.unmock('@/api/datasource')
 
 import axios from 'axios'
 import request from '@/api/request'
@@ -14,10 +15,16 @@ import * as artifact from '@/api/artifact'
 import * as transfer from '@/api/transfer'
 import * as lineage from '@/api/lineage'
 import * as experiment from '@/api/experiment'
+import * as datasource from '@/api/datasource'
 
 let wire
 const response = '{"code":200,"data":{"id":9007199254740993,"revisionId":9007199254740994,"lockVersion":9007199254740995}}'
 const metadataCalls = [
+  ['datasource list', () => datasource.listDatasources({})],
+  ['datasource detail', () => datasource.getDatasource('7')],
+  ['API configuration list', () => datasource.listApiConfigs({})],
+  ['available API configurations', () => datasource.listAvailableApiConfigs('7')],
+  ['API configuration detail', () => datasource.getApiConfig('7')],
   ['definition detail', () => definition.getDefinitionDetail('7')],
   ['detail alias', () => definition.getDetail('7')],
   ['definition list', () => definition.listDefinitions({})],

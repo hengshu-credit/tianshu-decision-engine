@@ -29,10 +29,27 @@ public final class RuleScriptResultCollector {
             return;
         }
         StringBuilder head = new StringBuilder();
+        appendMissingParents(head, uniq);
+        for (String code : uniq) {
+            head.append(code).append(" = null\n");
+        }
+        script.insert(0, head);
+    }
+
+    /** 决策表的输入可能同时是动作目标，只在结果 Map 中预留未命中的空值。 */
+    static void appendDecisionTableOutputInit(StringBuilder script, String outputMap, Collection<String> varCodes) {
+        appendMissingParents(script, varCodes);
+        script.append("Map ").append(outputMap).append(" = {");
+        java.util.StringJoiner entries = new java.util.StringJoiner(", ");
+        for (String code : varCodes) entries.add(ActionOperandCompiler.quoteString(code) + ": null");
+        script.append(entries).append("};\n");
+    }
+
+    private static void appendMissingParents(StringBuilder head, Collection<String> codes) {
         // 收集需要初始化的父对象路径（去重、保持插入顺序）。父对象可能已经是输入对象，
         // 只能在为空时创建，不能直接赋值为空对象覆盖调用方数据。
         LinkedHashSet<String> parentInitSet = new LinkedHashSet<>();
-        for (String code : uniq) {
+        for (String code : codes) {
             if (code.contains(".")) {
                 // 提取父路径，如 "user.address.city" → 需要初始化 "user" 和 "user.address"
                 String parent = code.substring(0, code.lastIndexOf('.'));
@@ -53,11 +70,6 @@ public final class RuleScriptResultCollector {
                     .append("\", ").append(p).append(");\n")
                     .append("}\n");
         }
-        // 再初始化字段本身（嵌套属性此时父对象已存在，不会空指针）
-        for (String code : uniq) {
-            head.append(code).append(" = null\n");
-        }
-        script.insert(0, head);
     }
 
     /**
@@ -78,6 +90,10 @@ public final class RuleScriptResultCollector {
     }
 
     public static void appendResultMapAssignment(StringBuilder script, Collection<String> varCodes) {
+        appendResultMapAssignment(script, varCodes, null);
+    }
+
+    static void appendResultMapAssignment(StringBuilder script, Collection<String> varCodes, String outputMap) {
         LinkedHashSet<String> uniq = uniqueNonEmpty(varCodes);
         script.append("_result = {");
         boolean first = true;
@@ -86,7 +102,10 @@ public final class RuleScriptResultCollector {
                 script.append(", ");
             }
             first = false;
-            script.append("\"").append(escapeJsonKeyForMapLiteral(code)).append("\": ").append(code);
+            String key = ActionOperandCompiler.quoteString(code);
+            script.append(key).append(": ");
+            if (outputMap == null) script.append(code);
+            else script.append(outputMap).append("[").append(key).append("]");
         }
         script.append("}\n");
     }

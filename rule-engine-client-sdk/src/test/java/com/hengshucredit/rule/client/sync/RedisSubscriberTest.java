@@ -208,6 +208,45 @@ public class RedisSubscriberTest {
     }
 
     @Test
+    public void latePublishResponseOrFailureCannotUndoDeleteAndRepublish() throws Exception {
+        for (boolean failOldRequest : new boolean[]{false, true}) {
+            var cache = new L1MemoryCache(2);
+            var captured = new CountDownLatch(1);
+            var release = new CountDownLatch(1);
+            var fetches = new AtomicInteger();
+            var subscriber = new RedisSubscriber(cache, null, "project-a", code -> {
+                CachedRule fetched = rule(code);
+                if (fetches.incrementAndGet() == 1) {
+                    captured.countDown();
+                    await(release);
+                    if (failOldRequest) throw new IllegalStateException("old request failed");
+                    fetched.setDefinitionId(11L);
+                    fetched.setVersion(5);
+                } else {
+                    fetched.setDefinitionId(12L);
+                    fetched.setVersion(1);
+                }
+                return fetched;
+            });
+            var executor = Executors.newSingleThreadExecutor();
+            try {
+                var first = executor.submit(() -> handleUnchecked(subscriber, publish("old")));
+                assertTrue(captured.await(3, TimeUnit.SECONDS));
+                handle(subscriber, removal(1));
+                handle(subscriber, publish("new"));
+                release.countDown();
+                first.get(3, TimeUnit.SECONDS);
+                assertEquals(Long.valueOf(12L), cache.get("ROOT").getDefinitionId());
+                assertNull(cache.getById(11L, null));
+                assertEquals(1, cache.getById(12L, null).getVersion());
+            } finally {
+                release.countDown();
+                executor.shutdownNow();
+            }
+        }
+    }
+
+    @Test
     public void concurrentDuplicateCanRetryWhenFirstHandlerFails() throws Exception {
         AtomicInteger fetches = new AtomicInteger();
         CountDownLatch entered = new CountDownLatch(1);

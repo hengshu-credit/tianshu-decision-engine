@@ -324,17 +324,22 @@ public class RuleEngineClient {
 
     /** 冷启动或缓存淘汰时，同一规则只允许一个线程回源，其余线程共享加载结果。 */
     private CachedRule getOrLoadRule(String ruleCode) {
-        CachedRule cached = l1Cache.get(ruleCode);
-        if (cached != null) return cached;
-        CompletableFuture<CachedRule> created = new CompletableFuture<>();
-        CompletableFuture<CachedRule> existing = ruleLoads.putIfAbsent(ruleCode, created);
-        if (existing != null) return awaitRuleLoad(existing);
+        CompletableFuture<CachedRule> created;
+        while (true) {
+            CachedRule cached = l1Cache.get(ruleCode);
+            if (cached != null) return cached;
+            created = new CompletableFuture<>();
+            CompletableFuture<CachedRule> existing = ruleLoads.putIfAbsent(ruleCode, created);
+            if (existing == null) break;
+            if (awaitRuleLoad(existing) == null) return l1Cache.get(ruleCode);
+            // 槽位中的结果可能已下线或被淘汰，重新读取当前缓存，缺失时共享下一次回源。
+            ruleLoads.remove(ruleCode, existing);
+        }
         try {
             // 首次读取后可能已有上一批加载完成，取得加载槽位后必须再次确认。
             CachedRule loaded = l1Cache.get(ruleCode);
             if (loaded == null) {
-                loaded = httpSyncClient.fetchRule(ruleCode);
-                if (loaded != null) loaded = l1Cache.putAndGet(loaded);
+                loaded = l1Cache.load(ruleCode, httpSyncClient::fetchRule);
             }
             created.complete(loaded);
             return loaded;
@@ -384,10 +389,7 @@ public class RuleEngineClient {
         if (config.isServerSideExecution()) {
             throw new IllegalStateException("serverSideExecution=true 时规则由服务端统一管理，不能刷新本地缓存");
         }
-        CachedRule rule = httpSyncClient.fetchRule(ruleCode);
-        if (rule != null) {
-            l1Cache.put(rule);
-        }
+        l1Cache.refresh(ruleCode, () -> httpSyncClient.fetchRule(ruleCode));
     }
 
     public void refreshAll() {
@@ -469,11 +471,13 @@ public class RuleEngineClient {
     private synchronized void fullSync() {
         syncFunctions();
         try {
+            long start = l1Cache.revision();
             List<CachedRule> rules = httpSyncClient.fetchAll();
-            if (rules == null) {
+            if (rules == null) return;
+            if (!l1Cache.replaceSnapshot(rules, start)) {
+                log.warn("规则全量请求期间的变更超过缓存记录范围，保留当前缓存并等待下一次同步");
                 return;
             }
-            l1Cache.replaceSnapshot(rules);
             try { codeMapping = httpSyncClient.fetchCodeMapping(); }
             catch (RuntimeException error) { log.warn("结果码映射同步失败，保留上一生效版本: {}", error.getMessage()); }
             log.debug("Full sync completed, {} rules", rules.size());

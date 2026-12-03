@@ -30,6 +30,48 @@ import router from '@/router'
 import * as governanceApi from '@/api/governance'
 
 describe('统一审批列表', () => {
+  test('翻页期间清除旧行，失败后按原筛选与页码重新查询', async () => {
+    const wrapper = shallowMount(ApprovalList)
+    await flushPromises()
+    expect(wrapper.vm.records.map(row => row.id)).toEqual([12])
+    wrapper.vm.pageNum = 2
+    wrapper.vm.filters.resourceType = 'RULE'
+    let rejectPage
+    governanceApi.listGovernanceRequests.mockImplementationOnce(() => new Promise((_, reject) => { rejectPage = reject }))
+    const pending = wrapper.vm.loadRequests()
+    try {
+      expect(wrapper.vm.records).toEqual([])
+    } finally {
+      rejectPage(new Error('审批查询暂不可用'))
+      await pending.catch(() => {})
+    }
+    expect(wrapper.vm.loadError).toContain('审批查询暂不可用')
+    expect(wrapper.vm.actionsById.size).toBe(0)
+    expect(wrapper.vm.total).toBe(0)
+    governanceApi.listGovernanceRequests.mockResolvedValueOnce({ data: { records: [{ id: 21 }], total: 21 } })
+    await wrapper.vm.loadRequests()
+    expect(governanceApi.listGovernanceRequests).toHaveBeenLastCalledWith(expect.objectContaining({ resourceType: 'RULE', pageNum: 2 }))
+    expect(wrapper.vm.records.map(row => row.id)).toEqual([21])
+    expect(wrapper.vm.loadError).toBe('')
+    wrapper.unmount()
+  })
+
+  test('过期请求失败不能抹掉新页签已显示的记录', async () => {
+    const wrapper = shallowMount(ApprovalList)
+    await flushPromises()
+    let rejectOld
+    governanceApi.listGovernanceRequests.mockImplementationOnce(() => new Promise((_, reject) => { rejectOld = reject }))
+    const old = wrapper.vm.loadRequests()
+    wrapper.vm.activeScope = 'COMPLETED'
+    governanceApi.listGovernanceRequests.mockResolvedValueOnce({ data: { records: [{ id: 88 }], total: 1 } })
+    await wrapper.vm.loadRequests()
+    rejectOld(new Error('旧查询超时'))
+    await old
+    expect(wrapper.vm.records.map(row => row.id)).toEqual([88])
+    expect(wrapper.vm.loadError).toBe('')
+    wrapper.unmount()
+  })
+
   test('旧查询晚返回不能覆盖新页签，旧查询结束不能提前清除加载状态', async () => {
     const wrapper = shallowMount(ApprovalList)
     await flushPromises()

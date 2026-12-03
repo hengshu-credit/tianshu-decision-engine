@@ -4,7 +4,7 @@
       <el-tabs v-model="activeScope" @tab-change="changeScope">
         <el-tab-pane v-for="scope in taskScopes" :key="scope.name" :name="scope.name" :label="scope.label">
           <template #label>
-            {{ scope.label }}<span v-if="scope.count" class="scope-count" aria-hidden="true">{{ summary[scope.count] }}</span>
+            {{ scope.label }}<span v-if="scope.count" class="scope-count" aria-hidden="true">{{ summary[scope.count] ?? '—' }}</span>
           </template>
         </el-tab-pane>
       </el-tabs>
@@ -48,7 +48,8 @@
       </div>
     </div>
 
-    <el-table border size="small" show-overflow-tooltip
+    <async-state v-if="loadError" compact :error="loadError" @retry="refreshApprovals" />
+    <el-table v-else border size="small" show-overflow-tooltip
       :aria-busy="loading"
       :data="records"
       row-key="id"
@@ -112,10 +113,10 @@
           </div>
         </template>
       </el-table-column>
-      <template #empty>{{ emptyTitle }}</template>
+      <template #empty><span v-if="!loading">{{ emptyTitle }}</span></template>
     </el-table>
 
-    <el-pagination v-model:current-page="pageNum" v-model:page-size="pageSize"
+    <el-pagination v-if="!loading && !loadError" v-model:current-page="pageNum" v-model:page-size="pageSize"
       layout="total, sizes, prev, pager, next" :page-sizes="[10, 20, 30, 50, 100, 200, 500]" :total="total"
       @current-change="loadRequests" @size-change="search" />
     <approval-action-dialog ref="actionDialog" @refresh="refreshApprovals" />
@@ -134,6 +135,7 @@ import {
 } from '@/api/governance'
 import { routeProjectId } from '@/utils/projectContext'
 import RemoteFilterSelect from '@/components/RemoteFilterSelect.vue'
+import AsyncState from '@/components/common/AsyncState.vue'
 import TableColumnSettings from '@/components/common/TableColumnSettings.vue'
 import { operationColumnWidth as getOperationColumnWidth } from '@/utils/operationColumnWidth'
 
@@ -206,7 +208,7 @@ const RESOURCE_OPTIONS = [
 export default {
   mixins: [pageTabState('activeScope', ['PENDING', 'MY_DRAFT', 'MINE', 'COMPLETED', 'ALL'])],
   name: 'ApprovalList',
-  components: { ApprovalActionDialog, RemoteFilterSelect, TableColumnSettings },
+  components: { ApprovalActionDialog, AsyncState, RemoteFilterSelect, TableColumnSettings },
   data() {
     return {
       columnStorageKey,
@@ -241,17 +243,13 @@ export default {
         status: '',
         action: '',
       },
-      summary: {
-        pendingCount: 0,
-        myDraftCount: 0,
-        myRequestCount: 0,
-        completedCount: 0,
-      },
+      summary: {},
       records: [],
       pageNum: 1,
       pageSize: 20,
       total: 0,
       loading: false,
+      loadError: '',
       requestSequence: 0,
       hasActivated: false,
       summarySequence: 0,
@@ -334,16 +332,21 @@ export default {
     },
     async loadSummary() {
       const sequence = ++this.summarySequence
-      const response = await getGovernanceSummary({
-        ...(this.contextProjectId
-          ? { projectId: this.contextProjectId }
-          : {}),
-      })
-      if (sequence === this.summarySequence) this.summary = { ...this.summary, ...(response.data || {}) }
+      try {
+        const response = await getGovernanceSummary({
+          ...(this.contextProjectId ? { projectId: this.contextProjectId } : {}),
+        })
+        if (sequence === this.summarySequence) this.summary = response.data || {}
+      } catch {
+        if (sequence === this.summarySequence) this.summary = {}
+      }
     },
     async loadRequests() {
       const sequence = ++this.requestSequence
       this.loading = true
+      this.records = []
+      this.total = 0
+      this.loadError = ''
       try {
         const response = await listGovernanceRequests({
           ...this.scopeQuery,
@@ -355,18 +358,23 @@ export default {
           pageNum: this.pageNum,
           pageSize: this.pageSize
         })
-        const page = response.data || {}
         if (sequence !== this.requestSequence) return
+        const page = response.data
+        if (!Array.isArray(page?.records) || page.total == null) throw new Error('审批记录分页数据不完整')
         const lastPage = Math.max(1, Math.ceil(Number(page.total || 0) / this.pageSize))
         if (!page.records?.length && this.pageNum > lastPage) {
           this.pageNum = lastPage
           return this.loadRequests()
         }
-        const rows = (page.records || []).map(approvalTableRow)
+        const rows = page.records.map(approvalTableRow)
         this.records = rows
-        this.total = Number(page.total || 0)
+        this.total = Number(page.total)
+        this.loading = false
         const labeled = await completeApprovalLabels(rows)
         if (sequence === this.requestSequence) this.records = labeled
+      } catch (error) {
+        if (sequence === this.requestSequence) this.loadError = error?.message
+          ? '审批列表读取失败：' + error.message : '审批列表读取失败，请重新加载'
       } finally {
         if (sequence === this.requestSequence) this.loading = false
       }

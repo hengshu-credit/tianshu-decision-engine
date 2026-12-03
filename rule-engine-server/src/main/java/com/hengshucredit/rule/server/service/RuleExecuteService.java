@@ -345,7 +345,14 @@ public class RuleExecuteService {
         }
         Map<String, Object> outputs = runtimeRuleInvoker.collectTerminationResult();
         if (!outputs.isEmpty()) {
-            result.setResult(outputs);
+            if ("TABLE".equalsIgnoreCase(modelType) && result.getResult() instanceof Map<?, ?> tableOutputs) {
+                // 决策表的未命中字段会显式返回 null；仅旧脚本缺少该键时从会话补齐。
+                Map<String, Object> projected = new LinkedHashMap<>(outputs);
+                projected.replaceAll((name, value) -> tableOutputs.containsKey(name) ? tableOutputs.get(name) : value);
+                result.setResult(projected);
+            } else {
+                result.setResult(outputs);
+            }
         }
     }
 

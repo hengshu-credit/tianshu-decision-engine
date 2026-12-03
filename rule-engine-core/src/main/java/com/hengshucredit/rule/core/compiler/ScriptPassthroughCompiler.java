@@ -3,9 +3,14 @@ package com.hengshucredit.rule.core.compiler;
 import com.alibaba.fastjson.JSON;
 import com.alibaba.fastjson.JSONArray;
 import com.alibaba.fastjson.JSONObject;
+import com.alibaba.qlexpress4.aparser.QLParser;
+import com.alibaba.qlexpress4.aparser.QLParserBaseVisitor;
+import com.alibaba.qlexpress4.exception.QLSyntaxException;
+import com.hengshucredit.rule.core.engine.QLExpressEngineFactory;
 import com.hengshucredit.rule.core.script.QLScriptAnalysis;
 import com.hengshucredit.rule.core.script.QLScriptAnalyzer;
 
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.Map;
@@ -62,52 +67,40 @@ public class ScriptPassthroughCompiler implements RuleCompiler {
         }
         if (expressions.isEmpty()) return script;
 
-        StringBuilder out = new StringBuilder(script.length());
-        boolean singleQuoted = false, doubleQuoted = false, lineComment = false, blockComment = false, escaped = false;
-        for (int i = 0; i < script.length();) {
-            char ch = script.charAt(i);
-            char next = i + 1 < script.length() ? script.charAt(i + 1) : '\0';
-            if (lineComment) {
-                out.append(ch); i++;
-                if (ch == '\n' || ch == '\r') lineComment = false;
-                continue;
-            }
-            if (blockComment) {
-                out.append(ch); i++;
-                if (ch == '*' && next == '/') { out.append(next); i++; blockComment = false; }
-                continue;
-            }
-            if (!singleQuoted && !doubleQuoted && ch == '/' && next == '/') {
-                out.append(ch).append(next); i += 2; lineComment = true; continue;
-            }
-            if (!singleQuoted && !doubleQuoted && ch == '/' && next == '*') {
-                out.append(ch).append(next); i += 2; blockComment = true; continue;
-            }
-            if (singleQuoted || doubleQuoted) {
-                out.append(ch); i++;
-                if (escaped) escaped = false;
-                else if (ch == '\\') escaped = true;
-                else if (singleQuoted && ch == '\'') singleQuoted = false;
-                else if (doubleQuoted && ch == '"') doubleQuoted = false;
-                continue;
-            }
-            if (ch == '\'') { out.append(ch); i++; singleQuoted = true; continue; }
-            if (ch == '"') { out.append(ch); i++; doubleQuoted = true; continue; }
-            if (Character.isLetter(ch) || ch == '_') {
-                int end = i + 1;
-                while (end < script.length()) {
-                    char tokenChar = script.charAt(end);
-                    if (!Character.isLetterOrDigit(tokenChar) && tokenChar != '_') break;
-                    end++;
-                }
-                String token = script.substring(i, end);
-                out.append(expressions.containsKey(token) ? expressions.get(token) : token);
-                i = end;
-                continue;
-            }
-            out.append(ch); i++;
+        QLParser.ProgramContext tree;
+        try {
+            tree = QLExpressEngineFactory.getInstance().parseToSyntaxTree(script);
+        } catch (QLSyntaxException invalid) {
+            throw new IllegalArgumentException("QL_PARSE_ERROR: " + invalid.getMessage(), invalid);
         }
-        return out.toString();
+        var reads = new ArrayList<QLParser.VarIdContext>();
+        tree.accept(new QLParserBaseVisitor<Void>() {
+            @Override
+            public Void visitVarIdExpr(QLParser.VarIdExprContext expression) {
+                if (expression.LPAREN() == null && expressions.containsKey(expression.varId().getText())) {
+                    reads.add(expression.varId());
+                }
+                // 函数名称和成员名称不引用常量，实参中的变量仍须绑定。
+                if (expression.argumentList() != null) expression.argumentList().accept(this);
+                return null;
+            }
+
+            @Override
+            public Void visitVarId(QLParser.VarIdContext binding) {
+                // 读取已由 visitVarIdExpr 处理，其余绑定位置不能写入或声明同名常量。
+                if (expressions.containsKey(binding.getText())) {
+                    throw new IllegalArgumentException("常量字段不允许赋值或重新声明: " + binding.getText());
+                }
+                return null;
+            }
+        });
+        StringBuilder out = new StringBuilder(script.length());
+        int cursor = 0;
+        for (var read : reads) {
+            out.append(script, cursor, read.getStart().getStartIndex()).append(expressions.get(read.getText()));
+            cursor = read.getStop().getStopIndex() + 1;
+        }
+        return out.append(script, cursor, script.length()).toString();
     }
 
     private String wrapResultIfNeeded(String script) {

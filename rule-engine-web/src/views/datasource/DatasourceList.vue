@@ -733,12 +733,12 @@ export default {
     )
     let contextReady = true
     if (contextProjectId) {
+      this.contextProjectId = contextProjectId
       try {
         const response = await getProject(contextProjectId)
         if (!response.data) throw new Error('项目不存在')
         this.applyProjectContext(response.data)
       } catch (e) {
-        this.contextProjectId = contextProjectId
         contextReady = false
         this.$message.error(e.message || '加载项目范围失败')
       }

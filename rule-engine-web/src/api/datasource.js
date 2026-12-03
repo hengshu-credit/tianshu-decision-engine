@@ -1,12 +1,13 @@
 import request from './request'
 import { createResourceDraft } from './governance'
+import { metadataResponse } from '@/utils/metadataResponse'
 
 export function listDatasources(params) {
-  return request({ url: '/rule/datasource/list', method: 'get', params })
+  return request({ ...metadataResponse, url: '/rule/datasource/list', method: 'get', params })
 }
 
 export function getDatasource(id) {
-  return request({ url: `/rule/datasource/${id}`, method: 'get' })
+  return request({ ...metadataResponse, url: `/rule/datasource/${id}`, method: 'get' })
 }
 
 export function createDatasource(data) {
@@ -29,15 +30,15 @@ export function deleteDatasource(id) {
 }
 
 export function listApiConfigs(params) {
-  return request({ url: '/rule/datasource/api-config/list', method: 'get', params })
+  return request({ ...metadataResponse, url: '/rule/datasource/api-config/list', method: 'get', params })
 }
 
 export function listAvailableApiConfigs(projectId) {
-  return request({ url: '/rule/datasource/api-config/available', method: 'get', params: { projectId } })
+  return request({ ...metadataResponse, url: '/rule/datasource/api-config/available', method: 'get', params: { projectId } })
 }
 
 export function getApiConfig(id) {
-  return request({ url: `/rule/datasource/api-config/${id}`, method: 'get' })
+  return request({ ...metadataResponse, url: `/rule/datasource/api-config/${id}`, method: 'get' })
 }
 
 export async function createApiConfig(data) {

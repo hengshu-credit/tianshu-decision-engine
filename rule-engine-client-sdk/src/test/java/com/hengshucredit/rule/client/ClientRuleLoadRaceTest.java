@@ -26,6 +26,101 @@ import static org.junit.Assert.*;
 public class ClientRuleLoadRaceTest {
 
     @Test
+    public void fullRefreshCannotRestoreRuleRemovedWhileSnapshotWasInFlight() throws Exception {
+        RuleEngineClient client = client();
+        L1MemoryCache cache = (L1MemoryCache) get(client, "l1Cache");
+        CachedRule old = rule("ROOT", 3, 1L, 30);
+        cache.put(old);
+        CountDownLatch captured = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        set(client, "httpSyncClient", new HttpSyncClient("http://localhost", 1000) {
+            @Override public java.util.List<com.alibaba.fastjson.JSONObject> fetchFunctions(long id) { return null; }
+            @Override public com.hengshucredit.rule.model.ExternalCodeMapping fetchCodeMapping() {
+                return com.hengshucredit.rule.model.ExternalCodeMapping.DEFAULT;
+            }
+            @Override public java.util.List<CachedRule> fetchAll() {
+                captured.countDown();
+                await(release);
+                return java.util.List.of(old, rule("CHILD", 1, 1L, 10));
+            }
+        });
+        var executor = Executors.newSingleThreadExecutor();
+        try {
+            var refresh = executor.submit(client::refreshAll);
+            assertTrue(captured.await(3, TimeUnit.SECONDS));
+            cache.remove("ROOT");
+            release.countDown();
+            refresh.get(3, TimeUnit.SECONDS);
+            assertNull(cache.get("ROOT"));
+            assertNull(cache.getById(1L, null));
+            assertResult(10, client.execute("CHILD", new LinkedHashMap<>()));
+        } finally {
+            release.countDown();
+            executor.shutdownNow();
+            client.close();
+        }
+    }
+
+    @Test
+    public void slowBusinessLoadCannotRestoreARevokedRule() throws Exception {
+        RuleEngineClient client = client();
+        var cache = (L1MemoryCache) get(client, "l1Cache");
+        AtomicBoolean inFlight = new AtomicBoolean(true);
+        set(client, "httpSyncClient", new HttpSyncClient("http://localhost", 1000) {
+            @Override public CachedRule fetchRule(String code) {
+                if (inFlight.getAndSet(false)) {
+                    cache.remove(code);
+                    return rule(code, 3, 1L, 30);
+                }
+                return null;
+            }
+        });
+        try {
+            assertFalse(client.execute("ROOT", new LinkedHashMap<>()).isSuccess());
+            assertNull(cache.getById(1L, null));
+        } finally {
+            client.close();
+        }
+    }
+
+    @Test
+    public void newExecutionCannotJoinACompletedRevokedLoad() throws Exception {
+        RuleEngineClient client = client();
+        var cache = (L1MemoryCache) get(client, "l1Cache");
+        var captured = new CountDownLatch(1);
+        var release = new CountDownLatch(1);
+        var requests = new AtomicInteger();
+        set(client, "httpSyncClient", new HttpSyncClient("http://localhost", 1000) {
+            @Override public CachedRule fetchRule(String code) {
+                if (requests.incrementAndGet() > 1) return null;
+                captured.countDown();
+                await(release);
+                return rule(code, 1, 1L, 10);
+            }
+        });
+        var executor = Executors.newSingleThreadExecutor();
+        try {
+            var first = executor.submit(() -> client.execute("ROOT", new LinkedHashMap<>()));
+            assertTrue(captured.await(3, TimeUnit.SECONDS));
+            var loads = (Map<?, ?>) get(client, "ruleLoads");
+            var shared = (java.util.concurrent.CompletableFuture<?>) loads.get("ROOT");
+            // 首次加载完成的通知已发出，加载线程尚未清理共享槽位。
+            var next = shared.thenApply(ignored -> {
+                cache.remove("ROOT");
+                return client.execute("ROOT", new LinkedHashMap<>());
+            });
+            release.countDown();
+            assertResult(10, first.get(3, TimeUnit.SECONDS));
+            assertFalse(next.get(3, TimeUnit.SECONDS).isSuccess());
+            assertEquals(2, requests.get());
+        } finally {
+            release.countDown();
+            executor.shutdownNow();
+            client.close();
+        }
+    }
+
+    @Test
     public void delayedCacheMissRechecksAfterPreviousLoaderCompletes() throws Exception {
         RuleEngineClient client = client();
         CountDownLatch missed = new CountDownLatch(1);

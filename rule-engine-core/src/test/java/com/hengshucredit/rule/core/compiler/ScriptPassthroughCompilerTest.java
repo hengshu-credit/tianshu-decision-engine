@@ -99,6 +99,25 @@ public class ScriptPassthroughCompilerTest {
     }
 
     @Test
+    public void inlinesConstantReadsWithoutChangingMemberPathsOrFunctionNames() {
+        String script = """
+                label = "🐱 RATE";
+                total = RATE + row. /* RATE */ RATE + row['RATE'] + RATE();
+                """;
+        String model = com.alibaba.fastjson.JSON.toJSONString(Map.of("script", script, "scriptVarRefs",
+                java.util.List.of(Map.of("refCode", "RATE", "varId", 8, "refType", "CONSTANT"))));
+        var context = new VarContext(Map.of(), Map.of(), Map.of(), Map.of(8L, "3"));
+        var compiled = new ScriptPassthroughCompiler().compile(model, context);
+        assertTrue(compiled.getErrorMessage(), compiled.isSuccess());
+        QLExpressEngine engine = new QLExpressEngine();
+        engine.getRunner().addFunction("RATE", (state, args) -> 2);
+        var execution = engine.execute(compiled.getCompiledScript(),
+                new java.util.LinkedHashMap<>(Map.of("row", Map.of("RATE", 7))));
+        assertTrue(execution.getErrorMessage(), execution.isSuccess());
+        assertEquals(Map.of("label", "🐱 RATE", "total", 19), execution.getResult());
+    }
+
+    @Test
     public void missingReferencedConstantFailsInsteadOfFallingBackToRawJson() {
         String model = "{\"script\":\"value = EMPTY_STRING\","
                 + "\"scriptVarRefs\":[{\"refCode\":\"EMPTY_STRING\",\"varId\":99,\"refType\":\"CONSTANT\"}]}";

@@ -54,15 +54,19 @@ public class DecisionTableCompiler implements RuleCompiler {
 
             LinkedHashSet<String> outputVarCodes = collectOutputVarCodes(rules, globalActionDefs, varContext);
 
+            StringBuilder businessNames = new StringBuilder(model.toJSONString());
+            if (varContext != null) businessNames.append(varContext.getReservedScriptExpressions());
+            String outputMap = unusedPrefix("_tableOutputs", businessNames);
             StringBuilder script = new StringBuilder();
+            if (!outputVarCodes.isEmpty()) {
+                RuleScriptResultCollector.appendDecisionTableOutputInit(script, outputMap, outputVarCodes);
+            }
             boolean isFirst = "FIRST".equals(hitPolicy);
             boolean isUnique = "UNIQUE".equals(hitPolicy);
             List<String> uniquePredicates = new ArrayList<>();
             List<String> uniqueActions = new ArrayList<>();
-            String uniquePrefix = "_unique";
+            String uniquePrefix = unusedPrefix("_unique", businessNames);
             if (isUnique) {
-                StringBuilder businessExpressions = new StringBuilder();
-                if (varContext != null) businessExpressions.append(varContext.getReservedScriptExpressions());
                 for (int i = 0; i < rules.size(); i++) {
                     JSONObject rule = rules.getJSONObject(i);
                     JSONArray conditions = rule.getJSONArray("conditions");
@@ -70,12 +74,9 @@ public class DecisionTableCompiler implements RuleCompiler {
                             conditions == null ? new JSONArray() : conditions, legacyColumnDefs, varContext));
                     JSONArray actions = rule.getJSONArray("actions");
                     StringBuilder assignments = new StringBuilder();
-                    appendRuleAssignments(assignments, actions == null ? new JSONArray() : actions, globalActionDefs, varContext);
+                    appendRuleAssignments(assignments, actions == null ? new JSONArray() : actions, globalActionDefs, varContext, outputMap);
                     uniqueActions.add(assignments.toString());
-                    businessExpressions.append(uniquePredicates.get(i)).append(assignments);
                 }
-                // 临时变量不得覆盖用户输入的字段，包括 VarContext 解析后的实际脚本名。
-                while (businessExpressions.indexOf(uniquePrefix) >= 0) uniquePrefix += "_";
                 script.append(uniquePrefix).append("HitCount = 0;\n").append(uniquePrefix).append("MatchedRow = -1;\n");
                 script.append(uniquePrefix).append("MatchedRows = \"\";\n");
                 // 先确认唯一命中，再执行动作；条件只计算一次，避免冲突时已产生函数调用等副作用。
@@ -110,15 +111,15 @@ public class DecisionTableCompiler implements RuleCompiler {
                 script.append(") {\n");
 
                 if (isUnique) script.append(uniqueActions.get(i));
-                else appendRuleAssignments(script, ruleActions, globalActionDefs, varContext);
+                else appendRuleAssignments(script, ruleActions, globalActionDefs, varContext, outputMap);
 
                 script.append("}");
                 if (!isFirst) script.append("\n");
             }
             script.append("\n");
             if (!outputVarCodes.isEmpty()) {
-                RuleScriptResultCollector.prependOutputNullInits(script, outputVarCodes);
-                RuleScriptResultCollector.appendResultMapReturn(script, outputVarCodes);
+                RuleScriptResultCollector.appendResultMapAssignment(script, outputVarCodes, outputMap);
+                script.append("_result\n");
             }
 
             return CompileResult.ok(script.toString(), "QLEXPRESS");
@@ -179,12 +180,15 @@ public class DecisionTableCompiler implements RuleCompiler {
         return collectOutputVarCodes(rules, globalActionDefs, null);
     }
 
-    /**
-     * 输出单条规则 then 体内的赋值语句。
-     * 输出变量名通过 {@link VarContext} 解析为 scriptName（与条件解析一致），
-     * 保证 QLExpress 中赋值的变量名与脚本输出期望一致。
-     */
-    static void appendRuleAssignments(StringBuilder script, JSONArray ruleActions, JSONArray globalActionDefs, VarContext varContext) {
+    /** 兼容历史局部路径和通过稳定 ID 解析得到的实际脚本名。 */
+    private static String unusedPrefix(String prefix, StringBuilder businessNames) {
+        while (businessNames.indexOf(prefix) >= 0) prefix += "_";
+        return prefix;
+    }
+
+    /** 将所选行的受管目标解析到实际路径，按动作顺序赋值。 */
+    private static void appendRuleAssignments(StringBuilder script, JSONArray ruleActions, JSONArray globalActionDefs,
+                                              VarContext varContext, String outputMap) {
         for (int k = 0; k < ruleActions.size(); k++) {
             JSONObject act = ruleActions.getJSONObject(k);
             JSONObject actDef = k < globalActionDefs.size() ? globalActionDefs.getJSONObject(k) : null;
@@ -193,7 +197,8 @@ public class DecisionTableCompiler implements RuleCompiler {
                 String target = OperandCompiler.compile(act.getJSONObject("targetOperand"), varContext);
                 String valueExpression = OperandCompiler.compile(act.getJSONObject("valueOperand"), varContext);
                 if (!target.trim().isEmpty() && !valueExpression.trim().isEmpty()) {
-                    script.append("    ").append(target).append(" = ").append(valueExpression).append(";\n");
+                    appendActionTarget(script, target, outputMap);
+                    script.append(valueExpression).append(";\n");
                 }
                 continue;
             }
@@ -227,7 +232,7 @@ public class DecisionTableCompiler implements RuleCompiler {
             }
 
             String resolvedVar = resolveVar(varId, refType, varCode.trim(), varContext);
-            script.append("    ").append(resolvedVar).append(" = ");
+            appendActionTarget(script, resolvedVar, outputMap);
             if ("STRING".equals(varType) || "ENUM".equals(varType)) {
                 script.append("\"").append(value.replace("\\", "\\\\").replace("\"", "\\\"")).append("\"");
             } else {
@@ -237,11 +242,10 @@ public class DecisionTableCompiler implements RuleCompiler {
         }
     }
 
-    /**
-     * 同上，无 VarContext 的兼容重载。
-     */
-    static void appendRuleAssignments(StringBuilder script, JSONArray ruleActions, JSONArray globalActionDefs) {
-        appendRuleAssignments(script, ruleActions, globalActionDefs, null);
+    private static void appendActionTarget(StringBuilder script, String target, String outputMap) {
+        // 右侧仅求值一次。后续行读取已更新字段，返回 Map 仅记录真正执行的动作。
+        script.append("    ").append(outputMap).append("[").append(ActionOperandCompiler.quoteString(target))
+              .append("] = ").append(target).append(" = ");
     }
 
     /**

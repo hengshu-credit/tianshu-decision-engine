@@ -82,12 +82,25 @@ async function save(page, overwrite = false) {
   await expect(page).toHaveURL(/sourceId=/)
   return body.data
 }
-async function execute(page) {
+async function execute(page, params) {
   await page.locator('.rule-designer-actions [data-action="test"]').click()
   const dialog = page.getByRole('dialog', { name: '测试执行', exact: true })
+  if (params !== undefined) {
+    await expect(dialog.getByRole('button', { name: '执行测试', exact: true })).toBeEnabled()
+    const editor = dialog.locator('.monaco-editor[role="code"]')
+    const json = JSON.stringify(params)
+    await page.context().grantPermissions(['clipboard-read', 'clipboard-write'], { origin: new URL(page.url()).origin })
+    await editor.click()
+    await page.keyboard.press('Control+A')
+    await page.evaluate(value => navigator.clipboard.writeText(value), json)
+    await page.keyboard.press('Control+V')
+    await expect(dialog.locator('.json-error')).toHaveCount(0)
+  }
   const response = page.waitForResponse(item => item.url().endsWith('/definition/execute') && item.request().method() === 'POST')
   await dialog.getByRole('button', { name: '执行测试', exact: true }).click()
-  const body = await (await response).json()
+  const execution = await response
+  if (params !== undefined) expect(execution.request().postDataJSON().params).toEqual(params)
+  const body = await execution.json()
   expect(body.code, body.message).toBe('000000')
   expect(body.data.success, body.data.errorMessage).toBe(true)
   await expect(dialog.getByText('执行成功', { exact: true })).toBeVisible()
