@@ -2,7 +2,10 @@
   <div class="fp-row" :class="{ 'fp-row--selected': selected, 'fp-row--parent': node.children.length, 'fp-row--disabled': !node.selectable && node.item && !node.item._versionGroup }" :style="{ '--field-depth': depth }" role="row" :aria-selected="selected" :aria-level="depth + 1" :aria-expanded="node.children.length ? expanded : undefined" tabindex="0" @click.stop="$emit('preview', $event)" @dblclick.stop="$emit('confirm')" @keydown.enter.prevent.stop="$emit('confirm')" @keydown.space.prevent.stop="$emit('preview', $event)">
     <div class="fp-content">
       <div v-for="(part, index) in columns" :key="part.key" class="fp-cell" :class="'fp-cell--' + part.key" :style="{ gridColumn: index + 1 }" role="gridcell" :aria-label="part.title" :title="part.title">
-        <span v-if="part.key === 'version' && !part.override" class="fp-version-cell" @click.stop @dblclick.stop @keydown.stop><slot name="version"><span :class="partClass(part)">{{ part.text }}</span></slot></span>
+        <span v-if="part.key === 'type' && !part.override" class="content-ref">
+          <span :class="contentPartClass(part)" data-content-part="type">{{ part.text }}</span>
+        </span>
+        <span v-else-if="part.key === 'version' && !part.override" class="fp-version-cell" @click.stop @dblclick.stop @keydown.stop><slot name="version"><span :class="partClass(part)">{{ part.text }}</span></slot></span>
         <span v-else :class="partClass(part)" :data-content-part="part.key" :style="part.key === 'name' ? { marginLeft: Math.min(depth, 3) * 8 + 'px' } : {}"><span v-if="part.key === 'name' && node.children.length" class="fp-branch" aria-hidden="true">{{ expanded ? '▾' : '▸' }}</span>{{ part.text }}</span>
         <button v-if="part.key === 'name' && node.item && node.selectable && node.children.length" type="button" class="fp-select-parent" title="选择整个字段" @click.stop="$emit('confirm')">选</button>
       </div>
@@ -11,6 +14,7 @@
 </template>
 <script>
 import { fieldPickerRowColumns } from '@/utils/fieldPickerRowColumns'
+import { contentPartClass } from '@/utils/contentReference'
 export default {
   name: 'FieldPickerRow',
   props: { node: { type: Object, required: true }, depth: { type: Number, default: 0 }, selected: Boolean, expanded: Boolean },
@@ -18,7 +22,7 @@ export default {
   computed: {
     columns() { return fieldPickerRowColumns(this.node) },
   },
-  methods: { partClass(part) { return `fp-cell-label content-ref__${part.key}` } },
+  methods: { contentPartClass, partClass(part) { return `fp-cell-label content-ref__${part.key}` } },
 }
 </script>
 <style scoped>

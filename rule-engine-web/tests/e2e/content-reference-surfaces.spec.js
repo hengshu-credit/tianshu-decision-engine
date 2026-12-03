@@ -135,18 +135,26 @@ test('引用标签不消耗光标步数，选中修改仅作用于真实编码',
   harness.assertClean()
 })
 
-for (const embedded of [true, false]) test(`${embedded ? '常驻' : '弹出'}明细为无色块四列表格，表头联动调宽且始终铺满`, async ({ page }) => {
+for (const embedded of [true, false]) test(`${embedded ? '常驻' : '弹出'}表格显示数据类型标签，表头联动调宽且始终铺满`, async ({ page }) => {
   let harness
   if (embedded) harness = await openReferenceScript(page)
   else {
-    harness = await installDistRoutes(page, { apiData: createDesignerApiData() })
-    await page.goto('http://tianshu.local/#/designer/table/101')
+    const origin = process.env.E2E_DEV_BASE_URL || 'http://tianshu.local'
+    harness = await installDistRoutes(page, { origin, liveStatic: Boolean(process.env.E2E_DEV_BASE_URL), apiData: createDesignerApiData() })
+    await page.goto(origin + '/#/designer/table/101')
     await page.getByRole('button', { name: '添加行', exact: true }).click()
     await page.getByPlaceholder('选择左操作数...').click()
   }
   const picker = page.locator('.fp-panel:visible')
   await expect(picker.getByRole('columnheader')).toHaveText(['数据类型', '名称', '编码', '版本'])
-  const backgrounds = await picker.locator('.fp-cell-label').evaluateAll(elements => elements.map(element => ({ color: getComputedStyle(element).backgroundColor, image: getComputedStyle(element).backgroundImage })))
+  const typeLabels = picker.locator('.fp-cell--type [data-content-part="type"]')
+  await expect(typeLabels.first()).toBeVisible()
+  expect(await typeLabels.evaluateAll(elements => elements.every(label => {
+    const style = getComputedStyle(label)
+    return (style.backgroundColor !== 'rgba(0, 0, 0, 0)' || style.backgroundImage !== 'none')
+      && label.getBoundingClientRect().width <= label.closest('.fp-cell').clientWidth
+  }))).toBe(true)
+  const backgrounds = await picker.locator('.fp-cell:not(.fp-cell--type) .fp-cell-label').evaluateAll(elements => elements.map(element => ({ color: getComputedStyle(element).backgroundColor, image: getComputedStyle(element).backgroundImage })))
   expect(backgrounds.length).toBeGreaterThan(0)
   expect(backgrounds.every(style => style.color === 'rgba(0, 0, 0, 0)' && style.image === 'none')).toBe(true)
   const measure = () => picker.evaluate(element => ({
@@ -462,10 +470,17 @@ test('选择器与决策表回显同一自定义类型', async ({ page }) => {
   const panel = page.locator('.fp-panel:visible')
   await panel.getByRole('textbox', { name: '搜索内容名称或编码' }).fill('riskScore')
   const row = panel.getByRole('row').filter({ has: page.getByRole('gridcell', { name: 'riskScore', exact: true }) })
-  await expect(row.locator('.content-ref__type')).toHaveText('RiskScore')
+  const pickerBadge = row.locator('.content-ref__type')
+  await expect(pickerBadge).toHaveText('RiskScore')
+  const badgeStyle = element => {
+    const { backgroundColor, backgroundImage, color } = getComputedStyle(element)
+    return { backgroundColor, backgroundImage, color }
+  }
+  const pickerStyle = await pickerBadge.evaluate(badgeStyle)
   await row.dblclick()
   const badge = input.locator('xpath=ancestor::div[contains(@class,"vp-reference")]').locator('.content-ref__type')
   await expect(badge).toHaveText('RiskScore')
+  expect(await badge.evaluate(badgeStyle)).toEqual(pickerStyle)
   expect(await badge.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true)
   harness.assertClean()
 })
