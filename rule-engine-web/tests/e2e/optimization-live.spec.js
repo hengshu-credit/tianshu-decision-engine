@@ -296,11 +296,11 @@ test('隔离环境通过 UI 建立只读、配置与审批角色并验证权限�
     } finally { await context.close() }
   }
 })
-test('配置人提交、审批人复核、只读运营从台账定位同一次变更', async ({ page, browser }) => {
+test('配置人提交、审批人复核、只读运营从审批管理定位同一次变更', async ({ page, browser }) => {
   test.skip(!baseUrl || !process.env.E2E_ISOLATED_OPTIMIZATION, '需要独立的验收环境')
   test.setTimeout(180000)
   const suffix = String(Date.now()), password = require('node:crypto').randomBytes(18).toString('hex')
-  const common = ['查看项目管理', '查看审批', '查看台账记录']
+  const common = ['查看项目管理', '查看审批']
   const cross = '跨账户查看记录（仍受模块及项目授权限制）'
   const roles = [
     { key: 'editor', label: '交接配置', permissions: [...common, '编辑项目管理', '提交项目管理审批', '提交审批'] },
@@ -315,7 +315,7 @@ test('配置人提交、审批人复核、只读运营从台账定位同一次�
     const context = await browser.newContext()
     try {
       const view = await context.newPage()
-      await login(view, `opt_${role.key}_${suffix}`, password, role.key === 'editor' ? '/project' : '/ledger')
+      await login(view, `opt_${role.key}_${suffix}`, password, role.key === 'editor' ? '/project' : '/approval')
       if (role.key === 'editor') {
         await view.getByRole('button', { name: '新建项目', exact: true }).click()
         const form = view.getByRole('dialog', { name: '新建项目' })
@@ -329,7 +329,7 @@ test('配置人提交、审批人复核、只读运营从台账定位同一次�
         expect((await response.json()).code).toBe('000000')
         requestId = response.url().match(/\/requests\/(\d+)\/submit$/)[1]
       } else {
-        await view.getByRole('tab', { name: '变更交接' }).click()
+        await view.getByRole('tab', { name: '全部记录', exact: true }).click()
         await view.getByRole('row').filter({ hasText: name }).getByRole('button', { name: '查看' }).click()
         await expect(view).toHaveURL(new RegExp('/approval/' + requestId + '(?:\\?|$)'))
         if (role.key === 'reviewer') await approveCurrent(view)

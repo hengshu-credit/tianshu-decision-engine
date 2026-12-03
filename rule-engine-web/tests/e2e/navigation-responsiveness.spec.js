@@ -81,6 +81,22 @@ test('外数接口详情的测试编辑器按页签加载，切换后保留测�
   harness.assertClean()
 })
 
+test('旧台账交接链接打开时间线，审批列表从审批管理进入', async ({ page }) => {
+  const apiData = createDocsApiData()
+  apiData.set('/api/rule/ledger/events', [])
+  apiData.set('/api/rule/ledger/timeline', { records: [], total: 0 })
+  const harness = await installDistRoutes(page, { origin, liveStatic: Boolean(process.env.E2E_DEV_BASE_URL), apiData })
+  await page.goto(origin + '/#/ledger?tab=changes')
+  const main = page.locator('.layout-main')
+  await expect(main.getByRole('tab', { name: '时间线', exact: true })).toHaveAttribute('aria-selected', 'true')
+  await expect(main.getByRole('tab')).toHaveText(['时间线', '文章管理', '素材库', '事件与类型'])
+  expect(harness.requests.some(request => new URL(request.url).pathname.startsWith('/api/rule/governance/requests'))).toBe(false)
+  await page.locator('[data-menu-path="/approval"]').click()
+  await main.getByRole('tab', { name: '全部记录', exact: true }).click()
+  await expect(main.getByText('DEMO-20260930-001', { exact: true })).toBeVisible()
+  harness.assertClean()
+})
+
 test('逐一点击全部菜单与子页签，往返切换后仍可交互并记录响应耗时', async ({ page, navigationAudit }, testInfo) => {
   test.setTimeout(180000)
   const apiData = createDocsApiData()
@@ -180,7 +196,7 @@ test('逐一点击全部菜单与子页签，往返切换后仍可交互并记�
       await expect(pane).toHaveAttribute('aria-hidden', 'false')
       await expect(pane).not.toHaveAttribute('inert', '')
       if (menu.index === '/ledger') {
-        const evidence = { 时间线: ledgerTitle, 文章管理: ledgerTitle, 素材库: '验收截图.png', 事件与类型: ledgerEvent.title, 变更交接: 'DEMO-20260930-001' }
+        const evidence = { 时间线: ledgerTitle, 文章管理: ledgerTitle, 素材库: '验收截图.png', 事件与类型: ledgerEvent.title }
         expect(evidence).toHaveProperty(name.trim())
         await expect(pane).toContainText(evidence[name.trim()])
       }

@@ -207,7 +207,6 @@ export default {
   mixins: [pageTabState('activeScope', ['PENDING', 'MY_DRAFT', 'MINE', 'COMPLETED', 'ALL'])],
   name: 'ApprovalList',
   components: { ApprovalActionDialog, RemoteFilterSelect, TableColumnSettings },
-  props: { initialScope: { type: String, default: 'PENDING' } },
   data() {
     return {
       columnStorageKey,
@@ -235,7 +234,7 @@ export default {
       resourceOptions: RESOURCE_OPTIONS,
       statusOptions: STATUS_OPTIONS,
       actionOptions: ACTION_OPTIONS,
-      activeScope: this.initialScope,
+      activeScope: 'PENDING',
       filters: {
         keyword: '',
         resourceType: '',

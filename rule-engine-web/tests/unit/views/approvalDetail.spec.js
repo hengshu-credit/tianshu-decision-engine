@@ -302,7 +302,7 @@ describe('统一审批详情', () => {
     })
     await flushPromises()
     const original = window.history.state
-    window.history.replaceState({ back: '/ledger?tab=changes' }, '')
+    window.history.replaceState({ back: '/project?projectId=9' }, '')
     try {
       wrapper.vm.actionCompleted('approve', { id: 12, status: 'APPROVED' })
     } finally {
