@@ -1,4 +1,4 @@
-import { compactVersion } from './resourceVersion'
+import { compactVersion, pickerVersionNumber } from './resourceVersion'
 
 const typeOf = item => item?._refType || item?.refType || item?._ref?.refType
 const idOf = item => item?._varId ?? item?.refId ?? item?.id
@@ -25,7 +25,7 @@ function versionLabel(value, option) {
   if (value.protocolPath || value.refType === 'API_CONTEXT') return ''
   if (value.refType === 'CONSTANT' && !value.versionMode) return ''
   if (value.versionMode === 'FIXED') return compactVersion({ ...value, version: option?.version ?? value.version, displayVersion: option?.displayVersion ?? value.displayVersion })
-  const number = option?.displayVersion ?? option?.version ?? option?._ref?.modelVersion ?? option?._ref?.objectVersion ?? option?.varObj?.version ?? value.displayVersion ?? value.version
+  const number = pickerVersionNumber(option) ?? value.displayVersion ?? value.version
   return value.versionMode ? compactVersion({ ...value, version: number, displayVersion: number }) : number != null ? `v${number}` : value.refId != null ? '最新' : ''
 }
 

@@ -326,7 +326,7 @@ export default {
             modelCode,
             modelId: m.id,
             modelLabel,
-            modelVersion: m.currentVersion ?? m.version,
+            modelVersion: m.businessVersion ?? m.publishedVersion ?? m.currentVersion ?? m.version,
             modelInputFields: inputFields
           })
         })
@@ -359,6 +359,7 @@ export default {
             apiId,
             apiCode,
             apiLabel,
+            displayVersion: api.displayVersion,
             relativePath: field.value,
             varObj: { id: apiId, apiCode, apiName: apiLabel, refType: 'EXTERNAL_API', relativePath: field.value },
           })

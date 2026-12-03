@@ -14,7 +14,7 @@ export function listVariables(params, options = {}) {
 
 export function listVariablesByProject(projectId) {
   if (!hasPermission(['variable:view','builtin-variable:view','constant:view','builtin-constant:view'])) return Promise.resolve({ data: [] })
-  return request({ url: `/rule/variable/project/${projectId}`, method: 'get' })
+  return request({ ...metadataResponse, url: `/rule/variable/project/${projectId}`, method: 'get' })
 }
 
 export function getVariable(id) {
@@ -60,7 +60,7 @@ export function testVariable(id, params, rootDefinitionId) {
 
 export function getVariableSourceOptions(params) {
   return request({
-    url: '/rule/variable/source-options',
+    ...metadataResponse, url: '/rule/variable/source-options',
     method: 'get',
     params
   })

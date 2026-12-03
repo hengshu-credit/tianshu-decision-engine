@@ -11,18 +11,18 @@ export const REFERENCE_PICKER_CATEGORIES = Object.freeze([
 ])
 
 export const API_PICKER_CATEGORIES = Object.freeze([
-  { key: 'api-auth', label: '当前 API · 鉴权', icon: '⚿' },
-  { key: 'api-request', label: '当前 API · 请求', icon: '↗' },
-  { key: 'api-headers', label: '请求 Headers', icon: 'H' },
-  { key: 'api-body', label: '请求 Body / Form', icon: '{}' },
-  { key: 'api-query', label: '请求 Query', icon: '?' },
-  { key: 'api-cookies', label: '请求 Cookies', icon: 'C' },
-  { key: 'api-response', label: '当前 API · 响应', icon: '↙' },
-  { key: 'api-result', label: '自定义响应结构', icon: '◇' },
-  { key: 'api-input', label: '链路入参', icon: '→' },
-  { key: 'api-steps', label: '已完成步骤', icon: '≡' },
-  { key: 'api-callback', label: '回调地址', icon: '↩' },
-  { key: 'api-status', label: '调用状态与追踪', icon: 'i' },
+  { key: 'api-auth', label: '当前 API · 鉴权', icon: 'Key' },
+  { key: 'api-request', label: '当前 API · 请求', icon: 'TopRight' },
+  { key: 'api-headers', label: '请求 Headers', icon: 'Tickets' },
+  { key: 'api-body', label: '请求 Body / Form', icon: 'Document' },
+  { key: 'api-query', label: '请求 Query', icon: 'Search' },
+  { key: 'api-cookies', label: '请求 Cookies', icon: 'CollectionTag' },
+  { key: 'api-response', label: '当前 API · 响应', icon: 'BottomLeft' },
+  { key: 'api-result', label: '自定义响应结构', icon: 'Files' },
+  { key: 'api-input', label: '链路入参', icon: 'Right' },
+  { key: 'api-steps', label: '已完成步骤', icon: 'List' },
+  { key: 'api-callback', label: '回调地址', icon: 'RefreshLeft' },
+  { key: 'api-status', label: '调用状态与追踪', icon: 'Monitor' },
 ])
 
 export function pickerReferenceCategory(item) {

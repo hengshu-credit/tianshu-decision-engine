@@ -2,7 +2,7 @@
   <div class="resource-content-picker">
   <div v-if="multiple && value?.length" class="resource-content-tags"><el-tag v-for="id in value" :key="id" :closable="!disabled" @close="remove(id)"><content-reference :value="resourceOption(id)" /></el-tag></div>
   <var-picker v-bind="$attrs" :value="multiple ? null : value" :vars="options" :selected-vars="selectedOptions" :version-selection="versionSelection" :visible-tags="[category]" :selectable-tags="[category]" value-key="id" :allow-custom="false" :placeholder="placeholder" :disabled="disabled" @input="change">
-    <template #version="{ item }"><field-version-select v-if="versionSelection && item" :item="item" :selection="staged[String(item.id)] || (String(item.id) === String(value) ? versionSelection : {})" @change="selectVersion(item, $event)" @loading="pending[String(item.id)] = $event" /><span v-else>{{ (item?.resource?.currentVersion ?? item?.resource?.version) != null ? `最新 · v${item.resource.currentVersion ?? item.resource.version}` : '—' }}</span></template>
+    <template v-if="versionSelection" #version="{ item }"><field-version-select v-if="item" :item="item" :selection="staged[String(item.id)] || (String(item.id) === String(value) ? versionSelection : {})" @change="selectVersion(item, $event)" @loading="pending[String(item.id)] = $event" /></template>
   </var-picker>
   </div>
 </template>
@@ -10,7 +10,7 @@
 import VarPicker from './VarPicker.vue'
 import ContentReference from './ContentReference.vue'
 import FieldVersionSelect from './FieldVersionSelect.vue'
-import { compactVersion } from '@/utils/resourceVersion'
+import { compactVersion, versionFields } from '@/utils/resourceVersion'
 export default {
   name: 'ResourcePicker',
   inheritAttrs: false,
@@ -25,7 +25,8 @@ export default {
       varCode: item.apiCode || item.modelCode || item.functionCode || item.funcCode || item.objectCode || item.listCode || item.datasourceCode || item.ruleCode || item.code || '',
       varLabel: item.apiName || item.modelName || item.functionLabel || item.funcName || item.functionName || item.objectName || item.objectLabel || item.listName || item.datasourceName || item.ruleName || item.name || '',
       varType: ({ model: 'MODEL', function: item.returnType || 'FUNCTION', object: 'OBJECT', list: 'LIST', database: 'DATABASE', sftp: 'SFTP', rule: 'RULE' })[this.category] || 'API',
-      versionMode: 'LATEST', version: item.currentVersion ?? item.version, resource: item })) },
+      versionMode: 'LATEST', version: item.displayVersion ?? item.businessVersion ?? item.currentVersion ?? item.version, resource: item,
+      ...versionFields(this.staged[String(item.id)] || (String(item.id) === String(this.value) && this.versionSelection)) })) },
   },
   methods: {
     change(id) {

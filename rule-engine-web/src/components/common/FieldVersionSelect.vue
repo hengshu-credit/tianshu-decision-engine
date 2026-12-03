@@ -8,8 +8,7 @@
 </template>
 <script>
 import { listFieldVersions, getFieldVersion, getFieldVersionFields } from '@/api/fieldPickerVersion'
-import { resourceVersionIdentity } from '@/utils/resourceVersion'
-import { versionDisplayLabel } from '@/utils/versionRestore'
+import { fieldVersionOptionLabel, pickerVersionLabel, pickerVersionNumber, resourceVersionIdentity } from '@/utils/resourceVersion'
 export default {
   name: 'FieldVersionSelect',
   props: { item: { type: Object, default: null }, selection: { type: Object, default: () => ({}) }, disabled: Boolean },
@@ -19,16 +18,18 @@ export default {
     identity() { return resourceVersionIdentity(this.item) },
     identityKey() { return this.identity ? `${this.identity.refType}:${this.identity.refId}:${this.identity.ownerId}` : '' },
     selected() { return this.selection.versionMode === 'FIXED' ? this.versionKey(this.selection) : 'LATEST' },
-    latest() { return this.versions[0]?.version ?? this.item?._ref?.modelVersion ?? this.item?.function?.version ?? this.item?.varObj?.version },
-    latestLabel() { const display = this.versions[0]?.displayVersion ?? this.latest; return `最新${display != null ? '·v' + display : ''}` },
-    fallback() { return this.latest != null ? `v${this.latest}` : '—' },
+    production() { return this.versions.find(entry => entry.latest === true) },
+    latest() { return this.production?.displayVersion ?? this.production?.version
+      ?? (!this.loaded && this.item?.versionMode !== 'FIXED' ? pickerVersionNumber(this.item) : null) },
+    latestLabel() { return this.latest != null ? `最新 · v${this.latest}` : '最新' },
+    fallback() { return pickerVersionLabel(this.item) },
     title() { return this.selected === 'LATEST' ? `跟随${this.latestLabel}` : `固定使用 ${this.versionLabel(this.selection)}` },
   },
   watch: { identityKey() { this.requestNumber++; this.versions = []; this.loaded = false; this.loading = false } },
   beforeUnmount() { this.requestNumber++; this.$emit('loading', false) },
   methods: {
     versionKey(entry) { return (entry.versionSource ? entry.versionSource + ':' : '') + String(entry.versionId) },
-    versionLabel(entry) { return `${entry.versionSource === 'BUSINESS_VERSION' ? '业务 ' : entry.versionSource === 'FUNCTION_HISTORY' ? '旧' : ''}${versionDisplayLabel(entry)}` },
+    versionLabel: fieldVersionOptionLabel,
     async load(visible) {
       if (!visible) { this.loaded = false; return }
       if (!this.identity || this.loaded || this.loading) return

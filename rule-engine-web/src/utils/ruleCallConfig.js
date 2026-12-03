@@ -78,9 +78,12 @@ export function collectRuleCallsInModel(model) {
   return calls
 }
 
-export function selectedRuleCallVersion(versions, call) {
+export function selectedRuleCallVersion(versions, call, publishedVersion) {
   if (!Array.isArray(versions)) return null
   if (call.versionMode === 'FIXED') return versions.find(item => String(item.bindingId) === String(call.versionBindingId)) || null
+  if (versions.some(item => 'latest' in item)) return versions.find(item => item.latest === true) || null
+  if (publishedVersion != null) return versions.find(item => String(item.version) === String(publishedVersion)) || null
+  // 兼容旧制品中只保存了版本列表的规则。
   return versions.reduce((latest, item) => Number.isSafeInteger(item.version) && item.version > 0
     && (!latest || item.version > latest.version) ? item : latest, null)
 }
@@ -123,7 +126,7 @@ export function validateRuleCallBlock(call, context = {}) {
     if (!hasTarget) return '启用结果映射后必须配置目标字段'
     if (hasOutput) {
       if (!Array.isArray(rule.executionVersions)) return '所选规则的发布字段尚未读取，请重新校验或展开调用配置重试'
-      const version = selectedRuleCallVersion(rule.executionVersions, call)
+      const version = selectedRuleCallVersion(rule.executionVersions, call, rule.publishedVersion)
       if (!version || version.available === false || !Array.isArray(version.outputFields)) return '所选规则版本没有可验证的发布字段，请检查版本是否可用'
       if (!version.outputFields.some(field => String(field.scriptName || field.fieldName) === String(call.outputField))) {
         return '映射的输出字段不属于所选发布版本，请重新选择'

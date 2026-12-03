@@ -15,7 +15,7 @@ for (const scheme of ['LIGHT', 'DARK']) test(`${scheme} 函数选入后逐个配
   await page.getByPlaceholder('选择左操作数...').click()
   const panel = page.locator('.fp-panel:visible')
   await panel.getByRole('button', { name: /^函数 \/ 方法/ }).click()
-  await expect(panel).toContainText('最新·v3')
+  await expect(panel.locator('.fp-row').filter({ hasText: '列表求和' })).toContainText('最新 · v3')
   await panel.locator('.fp-row').filter({ hasText: '列表求和' }).locator('.content-ref__name').dblclick()
   await expect(page).toHaveURL(/\/designer\/table\/101$/)
   await page.getByRole('button', { name: '配置参数 values', exact: true }).click()
@@ -289,4 +289,84 @@ test('规则集阈值在独立面板内编辑，双栏页面保留完整摘要',
   await rightPopover.getByRole('button', { name: '应用阈值', exact: true }).click()
   await expect(rightField).toHaveValue('1234567890')
   assertClean()
+})
+
+test('窄屏决策表按列筛选九千对象字段，键盘返回选择器并选用子字段', async ({ page }) => {
+  test.setTimeout(90000)
+  await page.setViewportSize({ width: 560, height: 800 })
+  const origin = process.env.E2E_DEV_BASE_URL || 'http://tianshu.local'
+  const apiData = createDesignerApiData()
+  apiData.set('/api/rule/dataobject/tree/1', [{ object: { id: 27, objectCode: 'Report', objectLabel: '报告' }, variables:
+    Array.from({ length: 9000 }, (_, i) => ({ id: 30000 + i, varCode: 'score' + i, varLabel: '评分' + i, varType: 'NUMBER' })),
+  }])
+  const harness = await installDistRoutes(page, { origin, liveStatic: Boolean(process.env.E2E_DEV_BASE_URL), apiData })
+  await page.goto(origin + '/#/designer/table/101')
+  await page.getByRole('button', { name: '添加行', exact: true }).click()
+  const field = page.getByPlaceholder('选择左操作数...')
+  await field.click()
+  const picker = page.getByRole('dialog', { name: '内容选择器', exact: true })
+  const codeFilter = picker.getByRole('button', { name: '筛选编码', exact: true })
+  await codeFilter.click()
+  const codeInput = picker.getByRole('textbox', { name: '搜索编码候选值' })
+  await expect(codeInput).toBeFocused()
+  expect(await picker.locator('.fp-filter-choice').count()).toBeLessThanOrEqual(50)
+  await codeInput.fill('SCORE899')
+  await expect(picker.locator('.fp-filter-choice')).toHaveCount(11)
+  await codeInput.press('Enter')
+  await expect(picker.locator('.fp-pagination')).toContainText('共 12 项')
+  await picker.getByRole('button', { name: '筛选名称', exact: true }).click()
+  await picker.getByRole('textbox', { name: '搜索名称候选值' }).fill('8999')
+  await picker.getByRole('button', { name: '评分8999', exact: true }).click()
+  await expect(picker.locator('.fp-row')).toHaveCount(2)
+  const versionFilter = picker.getByRole('button', { name: '筛选版本', exact: true })
+  await versionFilter.click()
+  await expect.poll(async () => {
+    const menu = await picker.locator('.fp-filter-menu').boundingBox()
+    const panel = await picker.boundingBox()
+    return menu && menu.x >= panel.x - 1 && menu.x + menu.width <= panel.x + panel.width + 1
+      && menu.y >= panel.y - 1 && menu.y + menu.height <= panel.y + panel.height + 1
+  }).toBe(true)
+  await picker.getByRole('textbox', { name: '搜索版本候选值' }).press('Escape')
+  await expect(versionFilter).toBeFocused()
+  await expect(picker).toBeVisible()
+  await picker.getByRole('gridcell', { name: 'Report.score8999', exact: true }).dblclick()
+  await expect(picker).toBeHidden()
+  await expect(field).toHaveValue(/Report\.score8999/)
+  harness.assertClean()
+})
+
+test('脚本常驻面板最右列表头的候选在面板内可见，选用筛选结果插入脚本', async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem('tianshu-ui-theme-v1', JSON.stringify({
+    schemaVersion: 1, colorScheme: 'DARK', accentPreset: 'THEME_BLUE', sidebarTheme: 'DARK',
+    contentWidth: 'FLUID', fixedSidebar: true, colorWeak: false,
+  })))
+  const origin = process.env.E2E_DEV_BASE_URL || 'http://tianshu.local'
+  const apiData = createDesignerApiData()
+  const harness = await installDistRoutes(page, { origin, liveStatic: Boolean(process.env.E2E_DEV_BASE_URL), apiData })
+  await page.goto(origin + '/#/designer/script/109')
+  const picker = page.getByRole('complementary', { name: '天枢决策引擎内容选择器' })
+  await picker.getByRole('button', { name: '筛选版本', exact: true }).click()
+  const menu = picker.getByRole('dialog', { name: '筛选版本' })
+  const input = menu.getByRole('textbox', { name: '搜索版本候选值' })
+  await expect(input).toBeFocused()
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark')
+  const surface = await picker.evaluate(element => getComputedStyle(element).backgroundColor)
+  await expect(input).toHaveCSS('background-color', surface)
+  await expect(menu.locator('.fp-filter-choice').first()).toHaveCSS('background-color', surface)
+  await expect.poll(async () => {
+    const box = await menu.boundingBox(), bounds = await picker.boundingBox()
+    return box && box.x >= bounds.x - 1 && box.x + box.width <= bounds.x + bounds.width + 1
+  }).toBe(true)
+  await picker.getByRole('textbox', { name: '搜索内容名称或编码' }).click()
+  await expect(menu).toHaveCount(0)
+  await picker.getByRole('button', { name: '筛选名称', exact: true }).click()
+  const name = picker.getByRole('textbox', { name: '搜索名称候选值' })
+  await name.fill('收入')
+  await name.press('ArrowDown')
+  await expect(picker.getByRole('button', { name: '收入', exact: true })).toBeFocused()
+  await page.keyboard.press('Enter')
+  await picker.getByRole('gridcell', { name: 'income', exact: true }).dblclick()
+  await expect(page.getByRole('textbox', { name: /Editor content/ })).toHaveValue(/income/)
+  await expect(picker).toBeVisible()
+  harness.assertClean()
 })

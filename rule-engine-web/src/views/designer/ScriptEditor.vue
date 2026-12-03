@@ -364,7 +364,7 @@ export default {
       return [...this.varPickerOptions, ...(this.projectFunctions || []).map(fn => ({
         varCode: fn.funcCode + '()', refCode: fn.funcCode, _varId: fn.id, _refType: 'FUNCTION',
         _function: true, function: fn, catalogMode: fn.catalogMode,
-        varLabel: fn.funcName, varType: fn.returnType || 'FUNCTION', version: fn.currentVersion ?? fn.version,
+        varLabel: fn.funcName, varType: fn.returnType || 'FUNCTION', version: fn.displayVersion ?? fn.currentVersion ?? fn.version,
       }))].map(item => {
         const version = this.referenceVersions?.[qlReferenceVersionKey({ option: item }, this.referenceCatalogMode)]?.version
         return version == null ? item : { ...item, version }
@@ -430,12 +430,17 @@ export default {
       for (const reference of this.scriptReferences) {
         const key = qlReferenceVersionKey(reference, this.referenceCatalogMode)
         if (!key || this.referenceVersions[key]) continue
+        if (reference.version != null) {
+          this.referenceVersions[key] = { version: reference.version }
+          continue
+        }
         this.referenceVersions[key] = { loading: true }
         pending.push((async () => {
           try {
             const response = await listFieldVersions(qlReferenceVersionIdentity(reference, this.referenceCatalogMode))
             if (request !== this.referenceVersionRequest) return
-            this.referenceVersions[key] = { version: response.data?.[0]?.displayVersion ?? response.data?.[0]?.version }
+            const current = response.data?.find(entry => entry.latest === true)
+            this.referenceVersions[key] = { version: current?.displayVersion ?? current?.version }
           } catch {
             if (request === this.referenceVersionRequest) this.referenceVersions[key] = { error: true }
           }

@@ -18,13 +18,21 @@ function context() {
 beforeEach(() => vi.clearAllMocks())
 
 test('同一对象多个字段只读取一次版本，重复编辑复用结果', async () => {
-  listFieldVersions.mockResolvedValue({ data: [{ version: 5 }] })
+  listFieldVersions.mockResolvedValue({ data: [{ version: 10, displayVersion: 7, latest: false }, { version: 9, displayVersion: 5, latest: true }] })
   const view = context()
   await ScriptEditor.methods.loadReferenceVersions.call(view)
   await ScriptEditor.methods.loadReferenceVersions.call(view)
   expect(listFieldVersions).toHaveBeenCalledTimes(1)
   expect(listFieldVersions).toHaveBeenCalledWith(expect.objectContaining({ ownerId: '10', module: 'dataobject' }))
   expect(view.referenceVersions).toEqual({ 'dataobject:10': { version: 5 } })
+})
+
+test('已有目录正式版本时无需为脚本的每个引用读取历史', async () => {
+  const view = context()
+  view.scriptReferences.forEach(reference => { reference.version = 3 })
+  await ScriptEditor.methods.loadReferenceVersions.call(view)
+  expect(listFieldVersions).not.toHaveBeenCalled()
+  expect(view.referenceVersions).toEqual({ 'dataobject:10': { version: 3 } })
 })
 
 test('冻结历史目录绝不读取当前资源版本', async () => {

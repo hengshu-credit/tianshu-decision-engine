@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { shallowMount, flushPromises } from '@vue/test-utils'
+import { pickerVersionLabel, resourceVersionIdentity } from '@/utils/resourceVersion'
 import FieldVersionSelect from '@/components/common/FieldVersionSelect.vue'
 import { listFieldVersions, getFieldVersion, getFieldVersionFields } from '@/api/fieldPickerVersion'
 
@@ -10,6 +11,31 @@ const fixed = { versionMode: 'FIXED', versionId: '9007199254740993', version: 2,
 
 describe('字段版本选择', () => {
   beforeEach(() => vi.clearAllMocks())
+  it('打开字段前显示目录生产业务号，查看历史后仍跟随生产指针', async () => {
+    const field = { ...item, varObj: { displayVersion: 2 } }
+    const wrapper = shallowMount(FieldVersionSelect, { props: { item: field } })
+    expect(wrapper.vm.latestLabel).toBe('最新 · v2')
+    expect(listFieldVersions).not.toHaveBeenCalled()
+    listFieldVersions.mockResolvedValue({ data: [
+      { versionId: '6', displayVersion: 5, version: 8, latest: false, versionSource: 'BUSINESS_VERSION' },
+      { versionId: '7', displayVersion: 3, version: 9, latest: true, versionSource: 'BUSINESS_VERSION' },
+    ] })
+    await wrapper.vm.load(true)
+    expect(wrapper.vm.latestLabel).toBe('最新 · v3')
+    await wrapper.vm.change('LATEST')
+    expect(wrapper.emitted('change')[0][0]).toEqual({ versionMode: 'LATEST', version: 3, versionOwnerId: '19', versionId: null })
+    wrapper.unmount()
+  })
+  it('区分父对象生产版本、固定修订、冻结目录和无独立版本的字段', () => {
+    const field = { _refType: 'DATA_OBJECT', _varId: '13', _ref: { objectId: '9007199254740993', objectVersion: 3 } }
+    expect(pickerVersionLabel(field)).toBe('最新 · v3')
+    expect(resourceVersionIdentity(field).ownerId).toBe('9007199254740993')
+    expect(resourceVersionIdentity({ _refType: 'DATA_OBJECT', _varId: '13' })).toBeNull()
+    expect(pickerVersionLabel({ ...field, versionMode: 'FIXED', versionSource: 'BUSINESS_VERSION', displayVersion: 1, version: 5 })).toBe('业务 v1 · 记录 5')
+    expect(pickerVersionLabel({ ...field, catalogMode: 'FROZEN' })).toBe('v3')
+    expect(pickerVersionLabel({ _refType: 'API_CONTEXT', id: '13' })).toBe('—')
+    expect(pickerVersionLabel(item)).toBe('最新')
+  })
   it('再次打开下拉会读取新发布的版本', async () => {
     listFieldVersions.mockResolvedValueOnce({ data: [{ versionId: '11', version: 1 }] }).mockResolvedValueOnce({ data: [{ versionId: '12', version: 2 }, { versionId: '11', version: 1 }] })
     const wrapper = shallowMount(FieldVersionSelect, { props: { item } })
@@ -29,7 +55,7 @@ describe('字段版本选择', () => {
     wrapper.unmount()
   })
   it('打开下拉才读取版本；选择固定版本先读取历史元信息；选择最新移除固定 ID', async () => {
-    listFieldVersions.mockResolvedValue({ data: [{ versionId: fixed.versionId, version: 2 }] })
+    listFieldVersions.mockResolvedValue({ data: [{ versionId: fixed.versionId, version: 2, latest: true }] })
     getFieldVersion.mockResolvedValue({ data: fixed })
     const wrapper = shallowMount(FieldVersionSelect, { props: { item } })
     expect(listFieldVersions).not.toHaveBeenCalled()

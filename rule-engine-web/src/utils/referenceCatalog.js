@@ -73,6 +73,7 @@ export function buildReferenceCatalog(variables = [], objectTree = [], models = 
     const object = group.object || group
     const objectCode = object.scriptName || object.objectCode || ''
     const objectLabel = object.objectLabel || object.objectCode || ''
+    const objectVersion = object.displayVersion ?? object.currentVersion ?? object.version
     const fields = group.flatVariables || flattenObjectFields(group.variables)
     const fieldById = new Map((fields || []).map(field => [String(field.id), field]))
     ;(fields || []).forEach(field => {
@@ -103,7 +104,8 @@ export function buildReferenceCatalog(variables = [], objectTree = [], models = 
           recordResult: field.recordResult === true || source?.recordResult === true,
           objectCode,
           objectId: object.id,
-          objectVersion: object.currentVersion ?? object.version,
+          objectVersion,
+          objectType: object.objectType,
           objectRawCode: object.objectCode || '',
           objectLabel
         }
@@ -114,7 +116,7 @@ export function buildReferenceCatalog(variables = [], objectTree = [], models = 
       id: object.id, refType: 'DATA_OBJECT_ROOT', refCode: objectCode, label: objectLabel,
       varType: 'OBJECT', category: 'object', varObj: object,
       extra: { rootReference: true, sourceType: 'dataObject', varSource: object.sourceType || 'INPUT',
-        objectId: object.id, objectCode, objectLabel, objectVersion: object.currentVersion ?? object.version },
+        objectId: object.id, objectCode, objectLabel, objectType: object.objectType, objectVersion },
     }), 'dataObject')
   })
 
@@ -122,6 +124,8 @@ export function buildReferenceCatalog(variables = [], objectTree = [], models = 
     const modelCode = model.modelCode || ''
     if (!modelCode) return
     const modelLabel = model.modelName || modelCode
+    const modelVersion = model.displayVersion ?? model.businessVersion ?? model.currentVersion ?? model.version
+    const modelFormat = model.modelFormat
     const inputFields = model.inputFields || []
     ;(model.outputFields || []).forEach(field => {
       const outputCode = field.fieldName || field.featureName || field.scriptName || ''
@@ -139,14 +143,14 @@ export function buildReferenceCatalog(variables = [], objectTree = [], models = 
           modelName: modelLabel,
           modelInputFields: inputFields
         }),
-        extra: { sourceType: 'model', varSource: 'MODEL', recordResult: field.recordResult === true, modelCode, modelId: model.id, modelVersion: model.currentVersion ?? model.version, modelLabel, modelInputFields: inputFields }
+        extra: { sourceType: 'model', varSource: 'MODEL', recordResult: field.recordResult === true, modelCode, modelId: model.id, modelVersion, modelFormat, modelLabel, modelInputFields: inputFields }
       })
       addRef(entry, 'model')
     })
     if (model.id != null) addRef(refEntry({
       id: model.id, refType: 'MODEL', refCode: modelCode, label: modelLabel, varType: 'OBJECT', category: 'model', varObj: model,
       extra: { rootReference: true, sourceType: 'model', varSource: 'MODEL', modelId: model.id, modelCode, modelLabel,
-        modelVersion: model.currentVersion ?? model.version, modelInputFields: inputFields },
+        modelVersion, modelFormat, modelInputFields: inputFields },
     }), 'model')
   })
 

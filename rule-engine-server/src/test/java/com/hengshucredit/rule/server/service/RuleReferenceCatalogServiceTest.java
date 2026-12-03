@@ -17,6 +17,23 @@ import java.util.Map;
 import static org.junit.Assert.*;
 
 public class RuleReferenceCatalogServiceTest {
+    @Test public void frozenObjectsKeepDeclaredTypeFromTheirOwnSnapshotOrPinnedVersion() {
+        Fixture fixture = new Fixture();
+        RuleDataObject object = new RuleDataObject();
+        object.setId(41L);
+        object.setObjectCode("Application");
+        object.setObjectType("INPUT");
+        fixture.snapshot.getDataObjects().add(object);
+        fixture.snapshot.getResourceVersions().put("DATA_OBJECT_ROOT:42:101", com.alibaba.fastjson.JSON.parseObject("""
+                {"refType":"DATA_OBJECT_ROOT","refId":42,"versionId":101,"version":2,
+                 "payload":{"id":42,"objectCode":"Decision","objectType":"OUTPUT","fields":[]}}
+                """));
+        var catalog = fixture.service.getCatalog(101L, "REVISION", "201");
+        var objects = catalog.getObjectTree().stream().map(group -> (Map<?, ?>) group.get("object")).toList();
+        assertEquals(List.of("41", "42"), objects.stream().map(row -> row.get("id")).toList());
+        assertEquals(List.of("INPUT", "OUTPUT"), objects.stream().map(row -> row.get("objectType")).toList());
+    }
+
     @Test public void pinnedScriptMetadataKeepsVersionIdentityAndExcludesImplementations() {
         Fixture fixture = new Fixture();
         fixture.snapshot.getResourceVersions().put("VARIABLE:548:948", com.alibaba.fastjson.JSON.parseObject("{\"refType\":\"VARIABLE\",\"refId\":548,\"versionId\":948,\"versionSource\":\"BUSINESS_VERSION\",\"version\":7,\"displayVersion\":3,\"payload\":{\"id\":548,\"varCode\":\"Age_Original\",\"varLabel\":\"历史年龄\",\"varType\":\"INTEGER\",\"sourceConfig\":\"SECRET\"}}"));

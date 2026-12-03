@@ -39,6 +39,7 @@ public class VariableSourceReferenceValidator {
     @Resource
     private com.hengshucredit.rule.server.security.ConsoleAccessGuard accessGuard;
 
+    @Resource private com.hengshucredit.rule.server.mapper.GovernedResourceMapper governedResources;
     @Resource
     private RuleExternalApiConfigMapper apiConfigMapper;
 
@@ -121,10 +122,15 @@ public class VariableSourceReferenceValidator {
         listOptions.sort(ordering);
         sftpOptions.sort(ordering);
         return new VariableSourceCatalog(
-                accessGuard == null || accessGuard.can("datasource:view") ? List.copyOf(apiOptions) : List.of(),
-                accessGuard == null || accessGuard.can("database:view") ? List.copyOf(databaseOptions) : List.of(),
-                accessGuard == null || accessGuard.can("list:view") ? List.copyOf(listOptions) : List.of(),
-                accessGuard == null || accessGuard.can("sftp:view") ? List.copyOf(sftpOptions) : List.of());
+                accessGuard == null || accessGuard.can("datasource:view") ? versionedOptions("EXTERNAL_API", apiOptions) : List.of(),
+                accessGuard == null || accessGuard.can("database:view") ? versionedOptions("DATABASE", databaseOptions) : List.of(),
+                accessGuard == null || accessGuard.can("list:view") ? versionedOptions("LIST_LIBRARY", listOptions) : List.of(),
+                accessGuard == null || accessGuard.can("sftp:view") ? versionedOptions("SFTP", sftpOptions) : List.of());
+    }
+
+    private List<VariableSourceOption> versionedOptions(String type, List<VariableSourceOption> options) {
+        var versions = governedResources.productionVersions(type, options.stream().map(VariableSourceOption::id).toList());
+        return options.stream().map(option -> option.withVersion(versions.get(option.id()))).toList();
     }
 
     /** 设计器与变量来源复用相同范围，仅返回选择内容所需的元数据，不返回鉴权或样例值。 */
@@ -132,10 +138,13 @@ public class VariableSourceReferenceValidator {
         if (accessGuard != null && !accessGuard.can("datasource:view")) return List.of();
         var sources = compatibleApiSources(normalizeScope(null, projectId), projectId);
         List<Map<String, Object>> result = new ArrayList<>();
-        for (var api : availableApis(sources, true)) {
+        var apis = availableApis(sources, true);
+        var versions = governedResources.productionVersions("EXTERNAL_API", apis.stream().map(RuleExternalApiConfig::getId).toList());
+        for (var api : apis) {
             var source = sources.get(api.getDatasourceId());
             Map<String, Object> metadata = new LinkedHashMap<>();
             metadata.put("id", String.valueOf(api.getId()));
+            metadata.put("displayVersion", versions.get(api.getId()));
             metadata.put("apiCode", api.getApiCode()); metadata.put("apiName", api.getApiName());
             metadata.put("scope", source.getScope()); metadata.put("projectId", source.getProjectId() == null ? null : String.valueOf(source.getProjectId()));
             metadata.put("resultFields", com.hengshucredit.rule.server.service.ExternalApiResponseSchema.catalog(api));

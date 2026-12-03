@@ -236,7 +236,7 @@ public final class DashboardResponses {
                                   Long projectId,
                                   String code,
                                   String varSource,
-                                  Object constantValue) {
+                                  Object constantValue, Integer displayVersion) {
     }
 
     public record Settings(boolean editable,

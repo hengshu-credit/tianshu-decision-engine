@@ -1428,6 +1428,7 @@ import {
   buildReferenceCatalog,
   resolveDetailReference,
 } from '@/utils/referenceCatalog'
+import { pickerVersionNumber } from '@/utils/resourceVersion'
 import { formatTestOutput, normalizeTestResult } from '@/utils/testResult'
 import { revisionTestSource, executionSourceKey, executionSourceLabel, requireExecutionIdentity } from '@/utils/ruleTestExecutionSource'
 import {
@@ -1806,13 +1807,9 @@ export default {
       return this.openApiPickerItems(this.rule && this.rule.inputFieldsJson)
     },
     openIdempotencyOptions() {
-      return this.openInputOptions.map((item) => ({
+      return this.openInputPickerItems.map((item) => ({
         ...item,
-        id: item.refId,
-        refType: String(item.value).split(':')[0],
-        varCode: item.scriptName,
-        varLabel: item.label,
-        varType: item.targetType,
+        varType: this.openMappingTargetType(item.fieldType),
       }))
     },
     idempotencyFunctions() {
@@ -2024,19 +2021,30 @@ export default {
             EXTERNAL_API: 'external',
           }[String(refType).toUpperCase()] || 'standalone'
           const display = this.openApiFieldDisplay(field)
+          const live = field.versionMode === 'FIXED' || this.selectedRevisionReadonly
+            ? null : this.getFieldVarMap({ varId: field.varId, refType })
           return {
+            ...live,
             ...field,
             ...(refType === 'DATA_OBJECT_ROOT' && {
               rootReference: true, objectId: field.varId, objectCode: display.fieldCode, objectLabel: display.fieldName,
             }),
+            ...(refType === 'MODEL' && {
+              rootReference: true, modelId: field.varId, modelCode: display.fieldCode, modelLabel: display.fieldName,
+            }),
+            // 映射只能绑定规则实际声明的入参或出参；所属模型/对象可用于导航。
+            groupSelectable: false,
+            displayVersion: pickerVersionNumber(live) ?? field.displayVersion,
             id: field.varId,
             _varId: field.varId,
+            refType,
             _refType: refType,
             varCode: display.fieldCode,
             varLabel: display.fieldName,
             varLabelText: display.fieldName,
             varType: display.fieldType,
             _ref: {
+              ...live?._ref,
               ...(field._ref || {}),
               category,
               refType,

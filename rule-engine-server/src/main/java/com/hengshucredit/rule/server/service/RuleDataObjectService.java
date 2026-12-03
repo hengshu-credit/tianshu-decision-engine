@@ -7,6 +7,7 @@ import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
 import com.hengshucredit.rule.model.dto.ParsedField;
 import com.hengshucredit.rule.model.dto.ParsedObject;
+import com.hengshucredit.rule.server.governance.VersionedCatalogEntry;
 import com.hengshucredit.rule.model.entity.RuleDataObject;
 import com.hengshucredit.rule.model.entity.RuleDataObjectField;
 import com.hengshucredit.rule.model.entity.RuleDataObjectFieldOption;
@@ -29,6 +30,7 @@ import java.util.stream.Collectors;
 @Service
 public class RuleDataObjectService extends ServiceImpl<RuleDataObjectMapper, RuleDataObject> {
 
+    @Resource private com.hengshucredit.rule.server.mapper.GovernedResourceMapper governedResources;
     /** 作用域：全局 */
     public static final String SCOPE_GLOBAL = "GLOBAL";
     /** 作用域：项目级 */
@@ -556,10 +558,12 @@ public class RuleDataObjectService extends ServiceImpl<RuleDataObjectMapper, Rul
         Map<Long, List<RuleDataObjectField>> byObject = allFields.stream()
                 .collect(Collectors.groupingBy(RuleDataObjectField::getObjectId));
 
+        if (objects.isEmpty()) return List.of();
+        var versions = governedResources.productionVersions("DATA_OBJECT", objects.stream().map(RuleDataObject::getId).toList());
         List<Map<String, Object>> tree = new ArrayList<>();
         for (RuleDataObject obj : objects) {
             Map<String, Object> node = new HashMap<>();
-            node.put("object", obj);
+            node.put("object", new VersionedCatalogEntry<>(obj, versions.get(obj.getId())));
             String objScriptName = obj.getScriptName();
             List<Map<String, Object>> vars = buildNestedVariableRows(byObject.getOrDefault(obj.getId(), Collections.emptyList()), objScriptName);
             node.put("variables", vars);

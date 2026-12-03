@@ -1,5 +1,7 @@
 import { pickerReferenceCategory } from './pickerCategories'
 import { declaredContentType } from '@/constants/varTypes'
+import { VARIABLE_SOURCE_OPTIONS } from '@/constants/variableSources'
+import { RULE_MODEL_LABELS } from './ruleCallConfig'
 
 export const FIELD_ROW_HEIGHT = 36
 export const FIELD_PAGE_SIZES = [25, 50, 100, 200, 500]
@@ -72,15 +74,17 @@ export function buildFieldTree(items) {
     nodes.set(key, node)
     if (!group) { roots.push(node); continue }
     if (!groups.has(group.key)) {
-      const parent = { key: `group:${group.key}`, name: group.label, code: group.code, category: group.category, protocol: group.protocol, type: group.category === 'model' ? 'MODEL' : 'OBJECT', item: null, version: item._ref?.modelVersion, catalogMode: item.catalogMode, parent: null, children: [], selectable: false }
+      const ref = item._ref || {}
+      const parent = { key: `group:${group.key}`, name: group.label, code: group.code, category: group.category, protocol: group.protocol, type: group.category === 'model' ? 'MODEL' : 'OBJECT', item: null, version: ref.modelVersion ?? ref.objectVersion, catalogMode: item.catalogMode, parent: null, children: [], selectable: false }
       if (group.id != null && ['model', 'object'].includes(group.category)) parent.item = {
         _versionGroup: true, _varId: group.id, _refType: group.category === 'model' ? 'MODEL' : 'DATA_OBJECT_ROOT',
         versionOwnerId: group.id, varCode: group.code, varLabel: group.label, varType: parent.type,
-        _ref: { category: group.category, modelVersion: item._ref?.modelVersion }, ...item._groupVersion,
+        _ref: { category: group.category, modelVersion: ref.modelVersion, objectVersion: ref.objectVersion,
+          modelFormat: ref.modelFormat, objectType: ref.objectType }, ...item._groupVersion,
         catalogMode: item.catalogMode,
       }
       // 数据对象/模型根节点也可作为整体字段引用；类型过滤仍会按目标类型收紧 selectable。
-      parent.selectable = !!parent.item
+      parent.selectable = !!parent.item && item.groupSelectable !== false
       groups.set(group.key, { parent, fields: [] })
       if (!group.protocol) { nodes.set(parent.key, parent); roots.push(parent) }
     }
@@ -133,27 +137,58 @@ export function fieldAncestors(node) {
   return parents
 }
 
-/** 二级目录只组织当前有权查看的节点，不改变字段身份或真实父子关联。 */
+const subtypeLabels = {
+  standalone: { ...Object.fromEntries(VARIABLE_SOURCE_OPTIONS.map(option => [option.value, option.label])), ENGINE: '引擎内部字段' },
+  constant: { SYSTEM: '系统常量', CUSTOM: '自定义常量' },
+  object: { INPUT: '输入对象', OUTPUT: '输出对象', INOUT: '输入输出' },
+  model: { ONNX: 'ONNX', PMML: 'PMML' },
+  rule: RULE_MODEL_LABELS,
+  list: { BLACK: '黑名单', WHITE: '白名单', GREY: '灰名单', OTHER: '其他' },
+  function: { SCRIPT: 'QL 脚本', JAVA: 'Java 类', BEAN: 'Spring Bean' },
+}
+
+function fieldSubtype(category, item) {
+  if (!item) return null
+  const ref = item._ref || {}
+  const raw = item.resource || item.function || item.rule || item.varObj || ref.varObj || {}
+  switch (category) {
+    case 'standalone': {
+      const source = item.varSource ?? ref.varSource ?? raw.varSource
+      return source === 'DATABASE' ? 'DB' : source
+    }
+    case 'constant': {
+      const system = item.systemConstant ?? raw.systemConstant
+      if (typeof system !== 'boolean') return null
+      return system ? 'SYSTEM' : 'CUSTOM'
+    }
+    case 'object': return item.objectType ?? ref.objectType ?? raw.objectType
+    case 'model': return item.modelFormat ?? ref.modelFormat ?? raw.modelFormat
+    case 'rule': return item.modelType ?? raw.modelType
+    case 'list': return item.listType ?? raw.listType
+    case 'function': return item.implType ?? raw.implType
+    default: return null
+  }
+}
+
+/** 二级目录只接受已知业务类型。实例名称、编码和未知类型都保留在右侧。 */
 export function fieldCategoryGroups(tree) {
   const groups = new Map()
-  const sourceLabels = { INPUT: '输入字段', DERIVED: '衍生字段', API: '外数接口字段', DB: '数据库字段', DATABASE: '数据库字段', LIST: '名单字段', SFTP: 'SFTP 字段', MODEL: '模型字段' }
   for (const root of tree.roots) {
-    const item = root.item || {}, ref = item._ref || {}, value = item.varObj || {}
-    const resource = ['object', 'model', 'external'].includes(root.category)
-    const source = item.varSource || value.varSource || ref.varSource || 'INPUT'
-    const groupCode = item.groupCode || ref.groupCode || value.groupCode || 'default'
-    const implementation = item.function?.implType || item.implType || 'all'
-    const code = resource ? root.key : root.category === 'standalone' ? source : root.category === 'constant' ? groupCode : root.category === 'function' ? implementation : 'all'
-    const label = resource ? root.name : root.category === 'standalone' ? sourceLabels[source] || source
-      : root.category === 'constant' ? item.groupLabel || ref.groupLabel || value.groupLabel || '未分组常量'
-        : root.category === 'function' ? ({ SCRIPT: 'QL 脚本', JAVA: 'Java 方法', BEAN: 'Spring Bean', all: '全部内容' })[implementation] || implementation : '全部内容'
+    const code = fieldSubtype(root.category, root.item)
+    if (code == null || !Object.hasOwn(subtypeLabels[root.category], code)) continue
     const key = `${root.category}:${code}`
-    if (!groups.has(key)) groups.set(key, { key, category: root.category, label, roots: [], count: 0 })
-    const group = groups.get(key)
-    group.roots.push(root)
-    group.count++
+    if (!groups.has(key)) groups.set(key, [])
+    groups.get(key).push(root)
   }
-  return [...groups.values()]
+  const result = []
+  for (const [category, labels] of Object.entries(subtypeLabels)) {
+    for (const [code, label] of Object.entries(labels)) {
+      const key = `${category}:${code}`
+      const roots = groups.get(key)
+      if (roots) result.push({ key, category, label, roots, count: roots.length })
+    }
+  }
+  return result
 }
 
 export function filterFieldTree(tree, expectedType) {
@@ -171,7 +206,7 @@ export function filterFieldTree(tree, expectedType) {
 }
 
 /** Query matching preserves ancestors without materializing any DOM. */
-export function visibleFieldRows(tree, expanded, category, query) {
+export function visibleFieldRows(tree, expanded, category, query, expandAll = false) {
   const keyword = String(query || '').trim().toLowerCase()
   const searchFields = node => [node.name, node.code, node.item?.searchText || '']
   const matches = new Set()
@@ -192,9 +227,10 @@ export function visibleFieldRows(tree, expanded, category, query) {
   const visit = (node, depth, inheritedMatch = false) => {
     if (category !== 'all' && node.category !== category) return
     if (keyword && !inheritedMatch && !matches.has(node.key)) return
-    result.push({ node, depth })
     const ownMatch = inheritedMatch || (keyword && searchFields(node).some(value => value.toLowerCase().includes(keyword)))
-    if (keyword || expanded.has(node.key)) ordered(node.children).forEach(child => visit(child, depth + 1, ownMatch))
+    // 全目录列筛选必须区分全局搜索命中的内容和仅供定位的祖先。
+    result.push(expandAll && keyword && !ownMatch ? { node, depth, contextOnly: true } : { node, depth })
+    if (expandAll || keyword || expanded.has(node.key)) ordered(node.children).forEach(child => visit(child, depth + 1, ownMatch))
   }
   ordered(tree.roots).forEach(node => visit(node, 0))
   return result

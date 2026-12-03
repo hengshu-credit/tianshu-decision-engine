@@ -11,6 +11,10 @@ public interface DashboardMappingRepository {
 
     RuleVariable findVariable(Long id);
 
+    default java.util.Map<Long, Integer> productionVersions(String type, List<Long> ids) {
+        return java.util.Map.of();
+    }
+
     record SystemDefaults(String mappingsJson, long version) { }
 
     default SystemDefaults findSystemDefaults() {

@@ -2,11 +2,7 @@ import { h, ref } from 'vue'
 import { ElMessageBox } from 'element-plus'
 import VersionRestoreOptions from '@/components/common/VersionRestoreOptions.vue'
 
-export function versionDisplayLabel(version) {
-  const number = version.displayVersion ?? version.businessVersion ?? version.versionNo ?? version.version
-  const record = version.revisionNo ?? version.version
-  return `v${number}${record != null && String(record) !== String(number) ? ` · 记录 ${record}` : ''}`
-}
+export { versionDisplayLabel } from './resourceVersion'
 
 export async function chooseVersionRestore(version) {
   const mode = ref('NEW')

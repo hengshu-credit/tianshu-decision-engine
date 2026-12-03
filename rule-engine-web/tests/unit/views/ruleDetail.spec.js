@@ -9,6 +9,7 @@ import { ElButton } from 'element-plus/es/components/button/index.mjs'
 import * as definitionApi from '@/api/definition'
 import * as variableApi from '@/api/variable'
 import * as artifactApi from '@/api/artifact'
+import { buildFieldTree } from '@/utils/fieldPicker'
 import RuleDetail from '@/views/rule/RuleDetail.vue'
 
 afterEach(() => { vi.clearAllMocks() })
@@ -1153,6 +1154,28 @@ describe('RuleDetail — 开放接口契约', () => {
       varType: 'STRING',
     })
     expect(wrapper.vm.$options.components.VarPicker).toBeDefined()
+    wrapper.unmount()
+  })
+
+  test('开放映射使用相同类型和 ID 的业务元数据，固定版本保留保存时的内容', async () => {
+    const wrapper = await mountAndWait()
+    wrapper.vm.buildVarOptions([{ id: 1, varCode: 'age', varSource: 'INPUT', displayVersion: 8 }], [], [{
+      id: 23, modelCode: 'scoreModel', modelFormat: 'ONNX', businessVersion: 5, currentVersion: 9,
+      outputFields: [{ id: 1, fieldName: 'score', fieldType: 'NUMBER' }],
+    }])
+    const [variable, output, fixed] = wrapper.vm.openApiPickerItems([
+      { varId: 1, fieldName: 'age', fieldType: 'NUMBER' },
+      { varId: 1, refType: 'MODEL_OUTPUT', fieldName: 'score', fieldType: 'NUMBER' },
+      { varId: 1, refType: 'MODEL_OUTPUT', fieldName: 'oldScore', fieldType: 'NUMBER', versionMode: 'FIXED', version: 2 },
+    ])
+    expect(variable).toMatchObject({ _refType: 'VARIABLE', varSource: 'INPUT', displayVersion: 8 })
+    expect(output).toMatchObject({ _refType: 'MODEL_OUTPUT', displayVersion: 5, _ref: { modelId: 23, modelFormat: 'ONNX' } })
+    expect(fixed).toMatchObject({ varCode: 'oldScore', versionMode: 'FIXED', version: 2 })
+    expect(fixed.displayVersion).toBeUndefined()
+    expect(fixed._ref.modelFormat).toBeUndefined()
+    const owner = buildFieldTree([output]).roots[0]
+    expect(owner.selectable).toBe(false)
+    expect(owner.children[0].selectable).toBe(true)
     wrapper.unmount()
   })
 

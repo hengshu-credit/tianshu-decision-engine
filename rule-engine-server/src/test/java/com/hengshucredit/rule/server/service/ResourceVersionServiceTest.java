@@ -152,6 +152,27 @@ public class ResourceVersionServiceTest {
         return version;
     }
 
+    @Test public void catalogMarksOnlyTheProductionBusinessHead() {
+        var active = version("VARIABLE", "{\"id\":11}");
+        active.setBusinessVersion(2);
+        var other = JSON.parseObject(JSON.toJSONString(active), GovernedResourceVersion.class);
+        other.setId(92L); other.setBusinessVersion(3); other.setVersionNo(4); versions.put(92L, other);
+        var resource = new com.hengshucredit.rule.model.entity.GovernedResource();
+        resource.setEffectiveVersionId(active.getId());
+        ReflectionTestUtils.setField(service, "bootstrap", new com.hengshucredit.rule.server.governance.GovernanceResourceBootstrapService() {
+            @Override public com.hengshucredit.rule.model.entity.GovernedResource ensure(String type, Long id) {
+                assertEquals("VARIABLE", type); assertEquals(Long.valueOf(11), id);
+                return resource;
+            }
+        });
+        var catalog = service.catalog("VARIABLE", 11L);
+        assertEquals(3, catalog.get(0).get("displayVersion"));
+        var production = catalog.stream().filter(entry -> Boolean.TRUE.equals(entry.get("latest"))).toList();
+        assertEquals(1, production.size());
+        assertEquals("91", production.get(0).get("versionId"));
+        assertEquals(2, production.get(0).get("displayVersion"));
+    }
+
     @Test public void fixedConstantUsesHistoricalValueAndValidatesOwnership() {
         version("VARIABLE", "{\"id\":11,\"projectId\":5,\"scope\":\"PROJECT\",\"varSource\":\"CONSTANT\",\"varType\":\"INTEGER\",\"defaultValue\":\"42\"}");
         var call = new ResourceVersionCall("CONSTANT", 11L, 91L, "", List.of());

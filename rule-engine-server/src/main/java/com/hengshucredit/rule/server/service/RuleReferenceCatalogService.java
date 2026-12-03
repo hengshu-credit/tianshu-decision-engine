@@ -150,7 +150,7 @@ public class RuleReferenceCatalogService {
         Map<String, Map<String, Object>> objects = new LinkedHashMap<>();
         for (var object : snapshot.getDataObjects()) {
             Map<String, Object> group = new LinkedHashMap<>();
-            group.put("object", row(object, "id", "objectCode", "objectLabel", "scriptName", "projectId", "scope", "builtIn"));
+            group.put("object", row(object, "id", "objectCode", "objectLabel", "objectType", "scriptName", "projectId", "scope", "builtIn"));
             group.put("variables", new ArrayList<Map<String, Object>>()); objects.put(object.getId().toString(), group);
         }
         for (var field : snapshot.getDataObjectFields()) {
@@ -167,7 +167,7 @@ public class RuleReferenceCatalogService {
         }
         catalog.getObjectTree().addAll(objects.values());
         for (var model : snapshot.getModels()) {
-            Map<String, Object> value = row(model, "id", "modelCode", "modelName", "modelType", "modelFormat", "currentVersion");
+            Map<String, Object> value = row(model, "id", "modelCode", "modelName", "modelType", "modelFormat", "currentVersion", "businessVersion");
             value.put("inputFields", fields(model.getInputFields())); value.put("outputFields", fields(model.getOutputFields())); catalog.getModels().add(value);
         }
         for (var function : snapshot.getFunctions()) catalog.getFunctions().add(row(function, "id", "funcCode", "funcName", "returnType", "projectId", "scope", "builtIn", "paramsJson", "implType"));
@@ -178,17 +178,22 @@ public class RuleReferenceCatalogService {
             if ("VARIABLE".equals(type) || "CONSTANT".equals(type)) {
                 Map<String, Object> variable = row(payload.toJavaObject(com.hengshucredit.rule.model.entity.RuleVariable.class),
                         "id", "varCode", "varLabel", "scriptName", "varType", "varSource", "projectId", "scope", "builtIn", "systemConstant", "defaultValue", "status");
+                variable.put("displayVersion", pinned.getInteger("displayVersion"));
                 variable.put("version", pinned.getInteger("version")); catalog.getVariables().add(variable);
             } else if ("FUNCTION".equals(type)) {
                 Map<String, Object> function = row(payload.toJavaObject(RuleFunction.class), "id", "funcCode", "funcName", "returnType", "projectId", "scope", "builtIn", "paramsJson", "implType");
+                function.put("displayVersion", pinned.getInteger("displayVersion"));
                 function.put("version", pinned.getInteger("version")); catalog.getFunctions().add(function);
             } else if (type != null && type.startsWith("MODEL")) {
                 var metadata = com.alibaba.fastjson.JSON.parseObject(payload.getString("executionSnapshotJson")).getJSONObject("model");
                 var model = metadata.toJavaObject(com.hengshucredit.rule.model.entity.RuleModel.class);
-                Map<String, Object> value = row(model, "id", "modelCode", "modelName", "modelType", "modelFormat", "currentVersion");
+                Map<String, Object> value = row(model, "id", "modelCode", "modelName", "modelType", "modelFormat", "currentVersion", "businessVersion");
+                value.put("displayVersion", pinned.getInteger("displayVersion"));
                 value.put("inputFields", fields(model.getInputFields())); value.put("outputFields", fields(model.getOutputFields())); catalog.getModels().add(value);
             } else if ("DATA_OBJECT".equals(type) || "DATA_OBJECT_ROOT".equals(type)) {
-                Map<String, Object> object = row(payload.toJavaObject(com.hengshucredit.rule.model.entity.RuleDataObject.class), "id", "objectCode", "objectLabel", "scriptName", "projectId", "scope", "builtIn");
+                Map<String, Object> object = row(payload.toJavaObject(com.hengshucredit.rule.model.entity.RuleDataObject.class), "id", "objectCode", "objectLabel", "objectType", "scriptName", "projectId", "scope", "builtIn");
+                object.put("displayVersion", pinned.getInteger("displayVersion"));
+                object.put("version", pinned.getInteger("version"));
                 List<Map<String, Object>> fields = new ArrayList<>();
                 var members = payload.getJSONArray("fields").toJavaList(com.hengshucredit.rule.model.entity.RuleDataObjectField.class);
                 var byId = DataObjectScriptPath.index(members);
@@ -201,6 +206,7 @@ public class RuleReferenceCatalogService {
             } else if ("EXTERNAL_API".equals(type)) {
                 var api = payload.toJavaObject(com.hengshucredit.rule.model.entity.RuleExternalApiConfig.class);
                 Map<String, Object> metadata = row(api, "id", "apiCode", "apiName");
+                metadata.put("displayVersion", pinned.getInteger("displayVersion"));
                 metadata.put("resultFields", ExternalApiResponseSchema.catalog(api));
                 catalog.getApis().add(metadata);
             }

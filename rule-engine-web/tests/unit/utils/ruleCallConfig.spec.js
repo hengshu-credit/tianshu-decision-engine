@@ -10,10 +10,12 @@ describe('ruleCallConfig', () => {
   test('最新版输出校验使用已发布字段，不用另一个未发布草稿的字段', () => {
     const rule = { id: 8, status: 1, outputFields: [{ scriptName: 'draft_score' }], executionVersions: [
       { bindingId: '81', version: 1, available: true, outputFields: [{ scriptName: 'old_score' }] },
-      { bindingId: '82', version: 2, available: true, outputFields: [{ scriptName: 'published_score' }] }
+      { bindingId: '82', version: 2, latest: true, available: true, outputFields: [{ scriptName: 'published_score' }] },
+      { bindingId: '83', version: 3, latest: false, available: true, outputFields: [{ scriptName: 'fixed_only' }] }
     ] }
     const call = { ruleId: 8, versionMode: 'LATEST', outputField: 'published_score', targetOperand: { kind: 'REFERENCE', refId: 9 } }
     expect(validateRuleCallBlock(call, { rules: [rule] })).toBe('')
+    expect(validateRuleCallBlock({ ...call, outputField: 'fixed_only' }, { rules: [rule] })).toContain('所选发布版本')
     expect(validateRuleCallBlock({ ...call, outputField: 'draft_score' }, { rules: [rule] })).toContain('所选发布版本')
     expect(validateRuleCallBlock({ ...call, versionMode: 'FIXED', versionBindingId: '81', outputField: 'published_score' }, { rules: [rule] })).toContain('所选发布版本')
   })

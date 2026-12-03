@@ -10,24 +10,13 @@
   </div>
 </template>
 <script>
-import { contentReferenceParts } from '@/utils/contentReference'
-import { FIELD_PICKER_COLUMNS } from '@/utils/fieldPickerPreferences'
+import { fieldPickerRowColumns } from '@/utils/fieldPickerRowColumns'
 export default {
   name: 'FieldPickerRow',
   props: { node: { type: Object, required: true }, depth: { type: Number, default: 0 }, selected: Boolean, expanded: Boolean },
   emits: ['preview', 'confirm'],
   computed: {
-    content() { return { ...this.node.item, varLabelText: this.node.name, varCode: this.node.code, varType: this.node.type,
-      _refType: this.node.item?._refType || ({ object: 'DATA_OBJECT_ROOT', model: 'MODEL', function: 'FUNCTION', external: 'EXTERNAL_API', constant: 'CONSTANT' })[this.node.category] || 'VARIABLE', version: this.node.item?.version ?? this.node.version } },
-    columns() {
-      const parts = contentReferenceParts(this.content)
-      return FIELD_PICKER_COLUMNS.map(({ key }) => {
-        const value = this.node.item?.pickerColumns?.[key]
-        if (value) return { key, text: value, title: value, override: true }
-        const part = parts.filter(part => part.key === key)
-        return { key, text: part.map(item => item.text).join(' · ') || '—', title: part.map(item => item.title).join(' · ') || '—', family: part[0]?.family }
-      })
-    },
+    columns() { return fieldPickerRowColumns(this.node) },
   },
   methods: { partClass(part) { return `fp-cell-label content-ref__${part.key}` } },
 }

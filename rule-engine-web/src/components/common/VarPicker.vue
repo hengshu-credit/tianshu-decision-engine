@@ -1515,7 +1515,7 @@ export default {
       if (openPickers.at(-1) !== this) return
       const active = event.target
       if (this.editorMode && this.editorKind === 'EXPRESSION' && active?.closest?.('input, textarea, [contenteditable="true"], [role="combobox"]')) return
-      if (active?.closest?.('.monaco-editor, [role="combobox"][aria-expanded="true"]')) return
+      if (active?.closest?.('.monaco-editor, .fp-filter-menu, [role="combobox"][aria-expanded="true"]')) return
       event.preventDefault()
       event.stopPropagation()
       event.stopImmediatePropagation?.()

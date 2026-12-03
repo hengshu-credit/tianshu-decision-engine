@@ -19,6 +19,13 @@ public class MybatisDashboardMappingRepository
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.hengshucredit.rule.server.security.ConsoleDataPermissionHandler consoleDataScope;
 
+    @jakarta.annotation.Resource private com.hengshucredit.rule.server.mapper.GovernedResourceMapper governedResources;
+
+    @Override
+    public java.util.Map<Long, Integer> productionVersions(String type, List<Long> ids) {
+        return governedResources.productionVersions(type, ids);
+    }
+
     private final RuleVariableMapper variableMapper;
     private final RuleDataObjectFieldMapper dataObjectFieldMapper;
     private final RuleDataObjectMapper dataObjectMapper;

@@ -14,12 +14,44 @@ export function compactVersion(source) {
   return source.versionMode === 'FIXED' ? `${source.versionSource === 'FUNCTION_HISTORY' ? '旧' : ''}${number}` : `最新${number ? '·' + number : ''}`
 }
 
+/** 读取目录所属资源的业务号。引用自身的历史绑定优先于当前目录。 */
+export function pickerVersionNumber(item) {
+  if (!item) return null
+  if (item.versionMode === 'FIXED') return item.displayVersion ?? item.version
+  return item.resource?.displayVersion ?? item.function?.displayVersion ?? item.varObj?.displayVersion
+    ?? item._ref?.displayVersion ?? item._ref?.objectVersion ?? item._ref?.modelVersion
+    ?? item.displayVersion ?? item.resource?.businessVersion ?? item.function?.businessVersion
+    ?? item.version ?? item.resource?.version ?? item.function?.version ?? item.varObj?.version
+}
+
+export function versionDisplayLabel(version) {
+  const number = version.displayVersion ?? version.businessVersion ?? version.versionNo ?? version.version
+  const record = version.revisionNo ?? version.version
+  return `v${number}${record != null && String(record) !== String(number) ? ` · 记录 ${record}` : ''}`
+}
+
+export function fieldVersionOptionLabel(entry) {
+  if (entry?.displayVersion == null && entry?.version == null) return '指定版本'
+  const source = entry.versionSource === 'BUSINESS_VERSION' ? '业务 ' : entry.versionSource === 'FUNCTION_HISTORY' ? '旧' : ''
+  return source + versionDisplayLabel(entry)
+}
+
+export function pickerVersionLabel(item, fallbackVersion) {
+  if (item?.pickerVersionLabel) return item.pickerVersionLabel
+  if (item?.versionMode === 'FIXED') return fieldVersionOptionLabel(item)
+  const version = pickerVersionNumber(item) ?? fallbackVersion
+  const frozen = item?.catalogMode === 'FROZEN' || item?.function?.catalogMode === 'FROZEN'
+  if (version != null) return frozen ? `v${version}` : `最新 · v${version}`
+  return !frozen && (item?.versionMode === 'LATEST' || resourceVersionIdentity(item)) ? '最新' : '—'
+}
+
 export function resourceVersionIdentity(item) {
   if (!item || item._operation || item.catalogMode === 'FROZEN' || item.function?.catalogMode === 'FROZEN') return null
   const type = item._function ? 'FUNCTION' : item._refType || item.refType || item._ref?.refType
   const refId = item._function ? item.function?.id ?? item.function?.functionId : item._varId ?? item.refId ?? item.id
   const module = { VARIABLE: 'variable', CONSTANT: 'variable', DATA_OBJECT: 'dataobject', DATA_OBJECT_ROOT: 'dataobject', MODEL: 'model', MODEL_OUTPUT: 'model', FUNCTION: 'function', EXTERNAL_API: 'datasource' }[type]
-  const ownerId = item.versionOwnerId ?? ({ DATA_OBJECT: item._ref?.objectId ?? item.objectId, MODEL_OUTPUT: item._ref?.modelId ?? item.modelId }[type]) ?? refId
+  const ownerId = item.versionOwnerId ?? (type === 'DATA_OBJECT' ? item._ref?.objectId ?? item.objectId ?? item.varObj?.objectId
+    : type === 'MODEL_OUTPUT' ? item._ref?.modelId ?? item.modelId ?? item.varObj?.modelId : refId)
   if (!module || !refId || !ownerId) return null
   return { module, refType: type, refId: String(refId), ownerId: String(ownerId) }
 }

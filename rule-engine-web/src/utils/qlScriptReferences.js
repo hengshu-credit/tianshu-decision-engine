@@ -1,5 +1,5 @@
 import { createPathOperand, resolvePathOperand } from '@/utils/operand'
-import { resourceVersionIdentity } from '@/utils/resourceVersion'
+import { pickerVersionNumber, resourceVersionIdentity } from '@/utils/resourceVersion'
 import { fieldTypeIcon } from '@/utils/fieldPicker'
 import { contentReferenceParts, contentPartClass, contentTypeFamily } from './contentReference'
 import { declaredContentType } from '@/constants/varTypes'
@@ -313,7 +313,7 @@ export function collectQlScriptReferences(script, options = [], functions = [], 
         varType: builtin ? engineReturnTypes[path.code] : '', builtin }
       decoratedCallEnd = path.segments.at(-1).end
       result.push({ start: token.start, end: path.segments.at(-1).end, code: script.slice(token.start, path.segments.at(-1).end), option,
-        label: option.varLabelText || path.code, version: option.varObj?.currentVersion ?? option.varObj?.version,
+        label: option.varLabelText || path.code, version: pickerVersionNumber(option) ?? option.varObj?.currentVersion,
         bound: !!known && bindings.some(binding => binding.refType === 'FUNCTION' && String(binding.varId) === String(known._varId)) })
       const pinned = pinnedCallReference(path.code, tokens, index, versionReferences)
       if (pinned) result.push(pinned)
@@ -335,9 +335,8 @@ export function collectQlScriptReferences(script, options = [], functions = [], 
       outputKey,
       label: binding?.label || option.varLabelText || option._ref?.refLabel?.label || option.varLabel || option.varCode,
       bound: Boolean(binding),
-      version: binding?.versionMode === 'FIXED' ? binding.version
-        : option._ref?.modelVersion ?? option._ref?.objectVersion ?? option.modelVersion ?? option.objectVersion
-          ?? option.varObj?.currentVersion ?? option.varObj?.version,
+      version: binding?.versionMode === 'FIXED' ? binding.displayVersion ?? binding.version
+        : pickerVersionNumber(option) ?? option.modelVersion ?? option.objectVersion ?? option.varObj?.currentVersion,
     })
   })
   return result

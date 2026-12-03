@@ -2,7 +2,7 @@ import { createReferenceOperand } from './operand'
 import { contentSourceIcon, contentSummary, contentTypeCode, contentTypeTitle, currentReferenceOption, recordedValueType } from './contentDisplay'
 import { declaredContentType } from '@/constants/varTypes'
 import { operandKindMeta } from './operand'
-import { compactVersion } from './resourceVersion'
+import { compactVersion, pickerVersionNumber } from './resourceVersion'
 import { matchPathContent } from './pathContentMatch'
 import { fieldTypeIcon } from './fieldPicker'
 import { normalizeVarType } from '@/constants/conditionOperators'
@@ -24,7 +24,7 @@ export function contentReferenceValue(value = {}, options = []) {
     varLabel: source.varLabelText || source.varLabel || source.refLabel?.label || source.fieldLabel || source.fieldName || source.modelName || source.objectLabel || source.objectName || source.apiName || source.ruleName || source.funcName || source.functionLabel || source.listName || source.name || source.label || '',
     varType: declaredContentType({ ...source, refType }),
   }), builtin: source.builtin, resolvedVersion: source.resolvedVersion,
-    version: source.displayVersion ?? source.version ?? source._ref?.modelVersion ?? source._ref?.objectVersion ?? source.varObj?.version ?? source.resource?.version ?? source.function?.version,
+    version: source.versionMode === 'FIXED' ? source.version : pickerVersionNumber(source),
   }
 }
 
@@ -86,12 +86,12 @@ export function contentReferenceParts(value, catalog = [], sensitive = false, mo
     const name = match?.label || option?.varLabelText || option?.varLabel || node.label || code
     parts.push({ key: 'name', text: name }, { key: 'code', text: code })
     const rawVersion = node.versionMode === 'FIXED' ? node.displayVersion ?? node.version
-      : option?.displayVersion ?? option?.version ?? option?._ref?.modelVersion ?? option?._ref?.objectVersion ?? option?.varObj?.version ?? node.displayVersion ?? node.version
+      : pickerVersionNumber(option) ?? node.displayVersion ?? node.version
     const protocol = node.protocolPath || node.refType === 'API_CONTEXT'
     const unbound = node.refId == null && node.functionId == null
     if (!protocol && !(mode === 'editor' && (node.builtin || unbound && rawVersion == null && !node.versionMode))) {
       const fallback = node.versionMode === 'FIXED' ? '版本未提供' : '最新'
-      const text = node.builtin ? '内置' : match?.version || compactVersion({ ...node, version: rawVersion }) || (rawVersion != null ? `v${rawVersion}` : fallback)
+      const text = node.builtin ? '内置' : match?.version || compactVersion(node.versionMode === 'FIXED' ? node : { ...node, version: rawVersion, displayVersion: rawVersion }) || (rawVersion != null ? `v${rawVersion}` : fallback)
       const version = mode === 'trace' && (!node.builtin || traceContext) ? traceVersionPart(node, rawVersion, traceContext) : { text }
       parts.push({ key: 'version', ...version })
     }

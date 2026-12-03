@@ -14,6 +14,7 @@
   </div>
 </template>
 <script>
+import { selectedRuleCallVersion } from '@/utils/ruleCallConfig'
 import { listPublishedVersions } from '@/api/definition'
 export default {
   name: 'RuleCallVersionSelect',
@@ -23,7 +24,7 @@ export default {
   data: () => ({ versions: [], loading: false, error: false, requestSequence: 0 }),
   computed: {
     latestLabel() {
-      const latest = this.versions.reduce((result, item) => Number(item.version) > Number(result?.version || 0) ? item : result, null)
+      const latest = selectedRuleCallVersion(this.versions, { versionMode: 'LATEST' })
       return latest ? `最新 · v${latest.version}` : '最新版'
     },
     contextKey() { return `${this.catalogMode}:${this.catalogKey}:${this.ruleId || ''}` },

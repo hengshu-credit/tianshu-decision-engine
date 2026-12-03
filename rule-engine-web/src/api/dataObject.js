@@ -38,7 +38,7 @@ export function validateDataObjectFieldReference(objectId, field) {
 
 export function getVariableTree(projectId) {
   if (!hasPermission(['object:view','builtin-object:view'])) return Promise.resolve({ data: { tree: [], objectIdMap: {} } })
-  return request({ url: `/rule/dataobject/tree/${projectId}`, method: 'get' })
+  return request({ ...metadataResponse, url: `/rule/dataobject/tree/${projectId}`, method: 'get' })
 }
 
 export async function createOrUpdateDataObject(obj) {

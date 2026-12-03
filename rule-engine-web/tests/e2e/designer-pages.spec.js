@@ -1035,8 +1035,8 @@ for (const colorScheme of ['LIGHT', 'DARK']) {
       { id: 6, varCode: 'orders.amount', varLabel: '订单金额', varType: 'NUMBER', parentFieldId: 5 },
     )
     apiData.set('/api/rule/function/project/1/all', [{ id: 77, funcCode: 'risk', funcName: '风险计算', returnType: 'NUMBER' }])
-    apiData.set('/api/rule/function/picker-versions/77', [{ versionId: 777, version: 4 }])
-    apiData.set('/api/rule/dataobject/picker-versions/10', [{ versionId: 501, version: 3 }])
+    apiData.set('/api/rule/function/picker-versions/77', [{ versionId: 777, version: 4, latest: true }])
+    apiData.set('/api/rule/dataobject/picker-versions/10', [{ versionId: 501, version: 3, latest: true }])
     let modelJson = '{}'
     const revision = () => ({ id: 2109, definitionId: 109, revisionNo: 1, state: 'DRAFT', lockVersion: 0, modelJson })
     apiData.set('/api/rule/definition/109/revisions', () => [revision()])

@@ -1,7 +1,7 @@
 import { fieldTypeIcon } from '@/utils/fieldPicker'
 import { contentSourceIcon, contentTypeTitle } from '@/utils/contentDisplay'
 import { declaredContentType } from '@/constants/varTypes'
-import { resourceVersionIdentity } from '@/utils/resourceVersion'
+import { pickerVersionNumber, resourceVersionIdentity } from '@/utils/resourceVersion'
 
 function versionKey(reference) {
   const identity = resourceVersionIdentity(reference)
@@ -24,9 +24,7 @@ function completionPrefix(linePrefix) {
 }
 
 function referenceVersion(ref) {
-  const version = ref?.displayVersion ?? ref?.version ?? ref?.modelVersion ?? ref?.objectVersion
-    ?? ref?._ref?.modelVersion ?? ref?._ref?.objectVersion
-    ?? ref?.varObj?.currentVersion ?? ref?.varObj?.version
+  const version = pickerVersionNumber(ref) ?? ref?.modelVersion ?? ref?.objectVersion ?? ref?.varObj?.currentVersion
   return version == null ? '' : `v${version}`
 }
 

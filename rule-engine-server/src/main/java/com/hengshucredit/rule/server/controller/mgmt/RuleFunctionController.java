@@ -24,6 +24,7 @@ import java.util.Map;
 @RequestMapping("/api/rule/function")
 public class RuleFunctionController {
 
+    @Resource private com.hengshucredit.rule.server.mapper.GovernedResourceMapper governedResources;
     @Resource
     private RuleFunctionService functionService;
 
@@ -119,12 +120,14 @@ public class RuleFunctionController {
     @GetMapping("/project/{projectId}/all")
     @RequirePermission(value="function:view", anyOf={"builtin-function:view"})
     public ApiResponse<List<FunctionPickerOption>> listAllByProject(@PathVariable Long projectId) {
-        return ApiResponse.ok(functionService.listByProject(projectId).stream()
-                .map(function -> new FunctionPickerOption(function, RuleFunctionService.supportsLegacyPdo(function))).toList());
+        var functions = functionService.listByProject(projectId);
+        var versions = governedResources.productionVersions("FUNCTION", functions.stream().map(RuleFunction::getId).toList());
+        return ApiResponse.ok(functions.stream().map(function -> new FunctionPickerOption(function,
+                RuleFunctionService.supportsLegacyPdo(function), versions.get(function.getId()))).toList());
     }
 
     public record FunctionPickerOption(@com.fasterxml.jackson.annotation.JsonUnwrapped RuleFunction function,
-                                       boolean supportsLegacyPdo) { }
+                                       boolean supportsLegacyPdo, Integer displayVersion) { }
 
     @GetMapping("/{id}")
     @RequirePermission(value="function:view", anyOf={"builtin-function:view"})

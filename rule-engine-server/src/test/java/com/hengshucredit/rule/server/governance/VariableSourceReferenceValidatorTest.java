@@ -64,6 +64,11 @@ public class VariableSourceReferenceValidatorTest {
         RuleListLibrary foreignList = list(32L, 8L, "PROJECT", 1);
 
         validator = new VariableSourceReferenceValidator();
+        var governed = com.hengshucredit.rule.server.mapper.GovernedResourceMapper.class;
+        ReflectionTestUtils.setField(validator, "governedResources", Proxy.newProxyInstance(
+                governed.getClassLoader(), new Class<?>[]{governed}, (proxy, method, args) ->
+                        "productionVersions".equals(method.getName()) && "EXTERNAL_API".equals(args[0])
+                                ? Map.of(9007199254740993L, 4) : Map.of()));
         ReflectionTestUtils.setField(validator, "apiConfigMapper",
                 mapper(RuleExternalApiConfigMapper.class,
                         List.of(globalApi, projectApi, foreignApi)));
@@ -126,6 +131,7 @@ public class VariableSourceReferenceValidatorTest {
         api.setExecutionConfig("{\"version\":2,\"requestFields\":[],\"responseBranches\":[{\"id\":\"result\",\"mode\":\"VALUE\",\"sample\":{\"Score\":99,\"Comment\":\"private-test-sample\"},\"value\":{\"kind\":\"PATH\",\"value\":\"response.body\"}}]}");
         var metadata = validator.apiReferenceCatalog(0L).get(0);
         Assert.assertEquals("9007199254740993", metadata.get("id"));
+        Assert.assertEquals(4, metadata.get("displayVersion"));
         String text = com.alibaba.fastjson.JSON.toJSONString(metadata);
         Assert.assertTrue(text.contains("body.Score"));
         Assert.assertFalse(text.contains("private-test-secret"));

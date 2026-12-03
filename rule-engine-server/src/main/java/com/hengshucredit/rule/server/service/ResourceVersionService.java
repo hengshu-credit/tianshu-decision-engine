@@ -332,12 +332,13 @@ public class ResourceVersionService {
     public List<Map<String, Object>> catalog(String refType, Long ownerId) {
         List<Map<String, Object>> result = new ArrayList<>();
         String governedType = refType.startsWith("MODEL") ? "MODEL" : governanceType(refType);
-        bootstrap.ensure(governedType, ownerId);
+        var resource = bootstrap.ensure(governedType, ownerId);
         List<GovernedResourceVersion> history = versionHistory(governedType, ownerId);
         for (GovernedResourceVersion head : ResourceVersionLines.heads(history)) {
             if (!ResourceVersionLines.published(head)) continue;
             Map<String, Object> item = versionOption(head.getId(), head.getVersionNo(), ownerId);
             item.put("displayVersion", head.getDisplayVersion()); item.put("versionSource", "BUSINESS_VERSION");
+            item.put("latest", Objects.equals(head.getId(), resource.getEffectiveVersionId()));
             result.add(item);
         }
         if (refType.startsWith("MODEL")) {

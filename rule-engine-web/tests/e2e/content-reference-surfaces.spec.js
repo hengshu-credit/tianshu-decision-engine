@@ -67,31 +67,46 @@ async function openReferenceScript(page, script = 'age + 1', configure = () => {
     modelJson: JSON.stringify({ script, scriptVarRefs: [{ refCode: 'age', varId: 1, refType: 'VARIABLE' }] }) }
   data.set('/api/rule/definition/109/revisions', [revision])
   data.set('/api/rule/definition/109/revisions/2109', revision)
-  const harness = await installDistRoutes(page, { apiData: data })
-  await page.goto('http://tianshu.local/#/designer/script/109')
+  const origin = process.env.E2E_DEV_BASE_URL || 'http://tianshu.local'
+  const harness = await installDistRoutes(page, { apiData: data, origin, liveStatic: !!process.env.E2E_DEV_BASE_URL })
+  await page.goto(origin + '/#/designer/script/109')
   await expect(page.locator('.view-lines .content-ref__code').first()).toBeVisible()
   await expect(page.locator('.view-lines .content-ref__version').filter({ hasText: /v1/ }).first()).toBeVisible()
   return harness
 }
 
-for (const embedded of [true, false]) test(`${embedded ? '常驻' : '弹出'}分类栏可拖拽，分类只计一级内容`, async ({ page }) => {
-  const configure = data => data.get('/api/rule/dataobject/tree/1')[0].variables.push({ id: 51, varCode: 'extra', varLabel: '额外子字段', varType: 'NUMBER' })
+for (const embedded of [true, false]) test(`${embedded ? '常驻' : '弹出'}分类栏可拖拽，只在手动展开时显示业务类型`, async ({ page }) => {
+  const configure = data => {
+    data.get('/api/rule/dataobject/tree/1')[0].variables.push({ id: 51, varCode: 'extra', varLabel: '额外子字段', varType: 'NUMBER' })
+    data.get('/api/rule/variable/project/1').push({ id: 52, varCode: 'riskResult', varLabel: '风险结果', varType: 'STRING', varSource: 'COMPUTED' })
+  }
   let harness
   if (embedded) harness = await openReferenceScript(page, 'age + 1', configure)
   else {
     const data = createDesignerApiData(); configure(data)
-    harness = await installDistRoutes(page, { apiData: data })
-    await page.goto('http://tianshu.local/#/designer/table/101')
+    const origin = process.env.E2E_DEV_BASE_URL || 'http://tianshu.local'
+    harness = await installDistRoutes(page, { apiData: data, origin, liveStatic: !!process.env.E2E_DEV_BASE_URL })
+    await page.goto(origin + '/#/designer/table/101')
     await page.getByRole('button', { name: '添加行', exact: true }).click()
     await page.getByPlaceholder('选择左操作数...').click()
   }
   const picker = page.locator('.fp-panel:visible'), nav = picker.getByRole('navigation', { name: '内容分类' })
-  const category = nav.locator('.fp-category-group > button').filter({ hasText: '数据对象' })
+  const category = nav.getByRole('button', { name: /^数据对象/ })
   await expect(category.locator('small')).toHaveText('1')
   await category.click()
-  await expect(nav.locator('.fp-subcategory')).toHaveText(['税务请求'])
-  await expect(nav.locator('.fp-subcategory small')).toHaveCount(0)
+  await expect(nav.locator('.fp-subcategory')).toHaveCount(0)
+  await expect(nav).not.toContainText('税务请求')
   await expect(nav).not.toContainText('额外子字段')
+  await expect(picker.getByRole('row').filter({ hasText: '税务请求' })).toBeVisible()
+  await nav.getByRole('button', { name: /^变量\s*\d+/ }).click()
+  await expect(nav.locator('.fp-subcategory')).toHaveCount(0)
+  await nav.getByRole('button', { name: '展开变量类型' }).click()
+  await nav.getByRole('button', { name: '变量：规则计算结果', exact: true }).click()
+  await expect(picker.locator('.fp-row')).toHaveCount(1)
+  await expect(picker.locator('.fp-row')).toContainText('riskResult')
+  await nav.getByRole('button', { name: '收起变量类型' }).click()
+  await expect(nav.locator('.fp-subcategory')).toHaveCount(0)
+  await expect(picker.locator('.fp-row').filter({ hasText: 'income' })).toBeVisible()
   const before = (await nav.boundingBox()).width
   const handle = await picker.getByRole('separator', { name: '调整分类栏宽度', exact: true }).boundingBox()
   await page.mouse.move(handle.x + handle.width / 2, handle.y + 50)
@@ -457,7 +472,9 @@ test('选择器与决策表回显同一自定义类型', async ({ page }) => {
 
 for (const width of [1440, 560]) test(`${width}px 常驻内容选择器保留二级分类、表格、插入和收起状态`, async ({ page }, testInfo) => {
   await page.setViewportSize({ width, height: 900 })
-  const harness = await openReferenceScript(page)
+  const harness = await openReferenceScript(page, 'age + 1', data => {
+    data.get('/api/rule/dataobject/tree/1')[0].object.objectType = 'INPUT'
+  })
   const picker = page.getByRole('complementary', { name: '天枢决策引擎内容选择器', exact: true })
   await expect(picker).toBeVisible()
   await expect(picker.getByRole('columnheader', { name: '值 / 路径', exact: true })).toHaveCount(0)
@@ -471,7 +488,10 @@ for (const width of [1440, 560]) test(`${width}px 常驻内容选择器保留二
   }
   const navigation = picker.getByRole('navigation', { name: '内容分类', exact: true })
   await navigation.getByRole('button', { name: /^数据对象/ }).click()
-  await navigation.getByRole('button', { name: '数据对象：税务请求', exact: true }).click()
+  await expect(navigation).not.toContainText('税务请求')
+  await navigation.getByRole('button', { name: '展开数据对象类型', exact: true }).click()
+  await navigation.getByRole('button', { name: '数据对象：输入对象', exact: true }).click()
+  await picker.locator('.fp-row').filter({ hasText: '税务请求' }).locator('.content-ref__name').click()
   await expect(picker.locator('.fp-row')).toContainText(['税务请求', '金额'])
   const navBox = await navigation.boundingBox(), tableBox = await picker.getByRole('treegrid').boundingBox()
   expect(navBox.x + navBox.width).toBeLessThanOrEqual(tableBox.x + 1)

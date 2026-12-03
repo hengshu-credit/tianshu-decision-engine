@@ -106,7 +106,7 @@ function createDesignerApiData() {
     { id: 109, modelType: 'SCRIPT', ruleCode: 'ql_script' }
   ]
   for (const [module, ids] of [['variable', [1, 2, 3]], ['dataobject', [10]], ['model', [20]]]) {
-    for (const id of ids) routes.set(`/api/rule/${module}/picker-versions/${id}`, [{ versionId: id + 500, version: 1, ownerId: id }])
+    for (const id of ids) routes.set(`/api/rule/${module}/picker-versions/${id}`, [{ versionId: id + 500, version: 1, latest: true, ownerId: id }])
   }
   for (const definition of definitions) {
     const initialModelJson = definition.modelType === 'SCORE_ADV'

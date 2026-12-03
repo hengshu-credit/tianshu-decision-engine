@@ -77,7 +77,7 @@
 
 <script>
 import { $emit } from '../../utils/gogocodeTransfer'
-import { RULE_MODEL_LABELS } from '@/utils/ruleCallConfig'
+import { RULE_MODEL_LABELS, selectedRuleCallVersion } from '@/utils/ruleCallConfig'
 import VarPicker from './VarPicker.vue'
 import RuleCallVersionSelect from '@/components/flow/RuleCallVersionSelect.vue'
 
@@ -102,12 +102,11 @@ export default {
       if (!this.versioned || !this.ruleId) return null
       const versions = this.knownVersions[String(this.ruleId)] || this.selectedRule?.executionVersions || []
       const selected = this.versionFor(this.ruleId)
-      const version = selected.versionMode === 'FIXED' ? versions.find(item => String(item.bindingId) === String(selected.versionBindingId))?.version
-        : versions.reduce((result, item) => Math.max(result, Number(item.version) || 0), 0) || this.selectedRule?.publishedVersion
+      const version = this.selectionNumber(this.selectedRule, versions, selected)
       return { versionMode: selected.versionMode, version }
     },
     selectionContext() { return `${this.catalogMode}:${this.catalogKey}:${this.ruleId}:${this.versionMode}:${this.versionBindingId}` },
-    pickerRules() { return this.rules.map(rule => ({ id: rule.id, _varId: rule.id, _refType: 'RULE', varCode: rule.ruleCode, varLabel: rule.ruleName, varType: 'RULE', _ref: { category: 'rule' }, disabled: this.isRuleDisabled(rule), rule })) },
+    pickerRules() { return this.rules.map(rule => ({ id: rule.id, _varId: rule.id, _refType: 'RULE', varCode: rule.ruleCode, varLabel: rule.ruleName, varType: 'RULE', _ref: { category: 'rule' }, disabled: this.isRuleDisabled(rule), pickerVersionLabel: this.versionLabel({ id: rule.id, rule }), rule })) },
     selectedRule() {
       if (this.ruleId != null) {
         const byId = this.rules.find(
@@ -141,13 +140,17 @@ export default {
     onVersionFields(payload) { if (payload.versions) this.knownVersions[payload.ruleId] = payload.versions; this.$emit('fields', payload) },
     onVersionChange(id, version) { this.draftVersions[String(id)] = version; if (String(id) === String(this.ruleId)) this.onChange(id) },
     versionFor(id) { return this.draftVersions[String(id)] || (String(id) === String(this.ruleId) ? { versionMode: this.versionMode, versionBindingId: this.versionBindingId } : { versionMode: 'LATEST', versionBindingId: null }) },
+    selectionNumber(rule, versions, selected) {
+      const entry = selectedRuleCallVersion(versions, selected, rule?.publishedVersion)
+      if (entry || selected.versionMode === 'FIXED' || versions.some(item => 'latest' in item)) return entry?.version
+      return rule?.publishedVersion
+    },
     versionLabel(item) {
       if (!item) return '—'
       const versions = this.knownVersions[String(item.id)] || item.rule.executionVersions || []
       const selected = this.versionFor(item.id)
       if (selected.versionMode === 'FIXED') return `v${versions.find(version => String(version.bindingId) === String(selected.versionBindingId))?.version ?? '（指定）'}`
-      const latest = versions.reduce((result, version) => Number(version.version) > Number(result?.version || 0) ? version : result, null)
-      const current = latest?.version ?? item.rule.publishedVersion
+      const current = this.selectionNumber(item.rule, versions, selected)
       return current != null && Number(current) > 0 ? `最新 · v${current}` : '最新版'
     },
     onChange(ruleId) {

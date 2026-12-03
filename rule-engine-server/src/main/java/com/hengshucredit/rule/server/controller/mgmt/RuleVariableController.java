@@ -4,6 +4,7 @@ import com.hengshucredit.rule.model.ApiResponse;
 
 import com.hengshucredit.rule.model.dto.RuleValidationResult;
 import com.hengshucredit.rule.model.dto.VariableSourcePreviewRequest;
+import com.hengshucredit.rule.server.governance.VersionedCatalogEntry;
 import com.hengshucredit.rule.model.entity.RuleVariable;
 import com.hengshucredit.rule.model.entity.RuleVariableOption;
 import com.hengshucredit.rule.server.governance.GovernanceBatchImportService;
@@ -28,6 +29,7 @@ import java.util.Map;
 @RequestMapping("/api/rule/variable")
 public class RuleVariableController {
 
+    @Resource private com.hengshucredit.rule.server.mapper.GovernedResourceMapper governedResources;
     @Resource
     private RuleVariableService variableService;
     @Resource private com.hengshucredit.rule.server.security.ConsoleResourceAccess resourceAccess;
@@ -134,9 +136,13 @@ public class RuleVariableController {
 
     @GetMapping("/project/{projectId:\\d+}")
     @RequirePermission(value="variable:view", anyOf={"builtin-variable:view","constant:view","builtin-constant:view"})
-    public ApiResponse<List<RuleVariable>> listByProject(@PathVariable Long projectId,
+    public ApiResponse<List<VersionedCatalogEntry<RuleVariable>>> listByProject(@PathVariable Long projectId,
             @RequestParam(required = false) String varSource) {
-        return ApiResponse.ok(variableService.listByProject(projectId, varSource));
+        var variables = variableService.listByProject(projectId, varSource);
+        var versions = governedResources.productionVersions("VARIABLE", variables.stream().map(RuleVariable::getId).toList());
+        return ApiResponse.ok(variables.stream()
+                .map(variable -> new VersionedCatalogEntry<>(variable, versions.get(variable.getId())))
+                .toList());
     }
 
     @GetMapping("/source-options")

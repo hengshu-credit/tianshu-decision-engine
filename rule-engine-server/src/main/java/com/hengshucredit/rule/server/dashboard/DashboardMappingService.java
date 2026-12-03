@@ -160,15 +160,17 @@ public class DashboardMappingService {
                     field.displayName(), settingsMapping(resolved.get(field))));
         }
         List<DashboardResponses.ReferenceOption> options = new ArrayList<>();
-        for (RuleVariable variable
-                : referenceRepository.listVariables(projectId)) {
+        var variables = referenceRepository.listVariables(projectId);
+        var variableVersions = referenceRepository.productionVersions("VARIABLE", variables.stream().map(RuleVariable::getId).toList());
+        for (RuleVariable variable : variables) {
             options.add(new DashboardResponses.ReferenceOption(VARIABLE,
                     variable.getId(), displayLabel(variable.getVarLabel(), variable.getVarCode()), variable.getVarType(),
                     variable.getScope(), variable.getProjectId(), variable.getVarCode(), variable.getVarSource(),
-                    "CONSTANT".equals(variable.getVarSource()) ? variable.getDefaultValue() : null));
+                    "CONSTANT".equals(variable.getVarSource()) ? variable.getDefaultValue() : null, variableVersions.get(variable.getId())));
         }
-        for (RuleDataObjectField field
-                : referenceRepository.listDataObjectFields(projectId)) {
+        var objectFields = referenceRepository.listDataObjectFields(projectId);
+        var objectVersions = referenceRepository.productionVersions("DATA_OBJECT", objectFields.stream().map(RuleDataObjectField::getObjectId).toList());
+        for (RuleDataObjectField field : objectFields) {
             RuleDataObject object = referenceRepository.findDataObject(
                     field.getObjectId());
             if (object == null || !Integer.valueOf(1).equals(object.getStatus())) {
@@ -180,7 +182,7 @@ public class DashboardMappingService {
                     DATA_OBJECT_FIELD, field.getId(), objectLabel + "."
                     + displayLabel(field.getVarLabel(), field.getVarCode()),
                     field.getVarType(), field.getScope(), field.getProjectId(),
-                    String.join(".", objectFieldPath(object, field)), "INPUT", null));
+                    String.join(".", objectFieldPath(object, field)), "INPUT", null, objectVersions.get(object.getId())));
         }
         return new DashboardResponses.Settings(editable, projectId,
                 projectOverride, fields, options, defaultVersion);

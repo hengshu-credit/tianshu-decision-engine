@@ -116,7 +116,7 @@
             :disabled="!settings.editable"
             placeholder="选择引擎字段或常量"
             @input="selectFieldReference(row, $event)"
-          ><template #version>当前生效</template></var-picker>
+          />
         </template>
       </el-table-column>
       <el-table-column label="JSON 来源" width="140">
@@ -401,7 +401,7 @@ export default {
     pickerOption(option) {
       const refType = option.varSource === 'CONSTANT' ? 'CONSTANT' : option.refType === 'DATA_OBJECT_FIELD' ? 'DATA_OBJECT' : option.refType
       return { id: option.refId, _varId: option.refId, _refType: refType, varCode: option.code || '', varLabel: option.label,
-        varType: option.valueType, varSource: option.varSource, constantValue: option.constantValue, versionMode: 'LATEST', catalogMode: 'FROZEN',
+        varType: option.valueType, varSource: option.varSource, constantValue: option.constantValue, displayVersion: option.displayVersion, pickerVersionLabel: option.displayVersion == null ? '当前生效' : `当前生效 · v${option.displayVersion}`, versionMode: 'LATEST', catalogMode: 'FROZEN',
         _ref: { category: refType === 'CONSTANT' ? 'constant' : refType === 'DATA_OBJECT' ? 'object' : 'standalone' } }
     },
     fieldPickerOptions(row) {

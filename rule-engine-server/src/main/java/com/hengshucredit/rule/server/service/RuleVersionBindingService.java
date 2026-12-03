@@ -6,6 +6,7 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.hengshucredit.rule.model.entity.*;
 import com.hengshucredit.rule.server.mapper.RuleDefinitionVersionMapper;
+import com.hengshucredit.rule.server.mapper.RulePublishedMapper;
 import com.hengshucredit.rule.server.mapper.RuleVersionBindingMapper;
 import jakarta.annotation.Resource;
 import org.springframework.stereotype.Service;
@@ -17,6 +18,7 @@ import java.util.*;
 public class RuleVersionBindingService {
     @Resource private RuleVersionBindingMapper bindingMapper;
     @Resource private RuleDefinitionVersionMapper versionMapper;
+    @Resource private RulePublishedMapper publishedMapper;
     @Resource private com.hengshucredit.rule.server.artifact.PublishedRuleFieldSnapshotResolver fieldSnapshotResolver;
 
     /** Caller holds the definition row lock. Existing immutable history is never rewritten. */
@@ -185,11 +187,16 @@ public class RuleVersionBindingService {
                 .eq(RuleDefinitionVersion::getDefinitionId, definitionId)))) {
             snapshots.put(version.getId(), version);
         }
+        var production = publishedMapper.selectOne(new LambdaQueryWrapper<RulePublished>()
+                .select(RulePublished::getVersion, RulePublished::getRevisionId)
+                .eq(RulePublished::getDefinitionId, definitionId).eq(RulePublished::getStatus, 1));
         for (RuleVersionBinding binding : readPublished(() -> bindings(definitionId))) {
             RuleDefinitionVersion snapshot = snapshots.get(binding.getSnapshotId());
             if (snapshot == null || !Integer.valueOf(1).equals(binding.getStatus())) continue;
             Map<String, Object> row = new LinkedHashMap<>();
             row.put("id", snapshot.getId()); row.put("version", binding.getVersionNo());
+            row.put("latest", production != null && Objects.equals(production.getVersion(), binding.getVersionNo())
+                    && Objects.equals(production.getRevisionId(), snapshot.getRevisionId()));
             row.put("bindingId", binding.getId()); row.put("generation", binding.getGeneration());
             row.put("revisionId", snapshot.getRevisionId()); row.put("publishTime", snapshot.getPublishTime());
             boolean available = snapshot.getArtifactId() != null && snapshot.getRevisionId() != null;
