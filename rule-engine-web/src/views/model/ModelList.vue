@@ -384,25 +384,43 @@
           <div class="runtime-hint">仅用于分类与筛选。PMML 按文件识别；无法确定算法时标为通用模型，不影响推理。</div>
         </el-form-item>
         <el-form-item label="模型文件" prop="file">
-          <el-radio-group v-model="fileSource" aria-label="模型文件来源">
-            <el-radio-button value="LOCAL">本地上传</el-radio-button>
-            <el-radio-button v-permission="{ code: 'builtin-sftp:download', scope: 'GLOBAL' }" value="SFTP">内置 SFTP</el-radio-button>
-          </el-radio-group>
-          <el-input v-if="fileSource === 'SFTP'" v-model.trim="sftpPath" placeholder="个人上传目录中的路径，如 models/score.pmml" />
-          <el-upload v-else
-            ref="upload"
-            action="#"
-            :auto-upload="false"
-            :limit="1"
-            :accept="supportedModelAccept"
-            :on-change="handleFileChange"
-            :file-list="fileList"
-          >
-            <el-button size="small" type="primary">选择文件</el-button>
-            <template v-slot:tip>
-              <span class="el-upload__tip">支持 .pmml、.onnx；自动解析输入输出字段，测试参数在详情页填写</span>
+          <div class="model-file-field">
+            <el-radio-group v-model="fileSource" aria-label="模型文件来源">
+              <el-radio value="LOCAL">本地上传</el-radio>
+              <el-radio v-permission="{ code: 'builtin-sftp:download', scope: 'GLOBAL' }" value="SFTP">内置 SFTP</el-radio>
+            </el-radio-group>
+            <template v-if="fileSource === 'SFTP'">
+              <el-input
+                v-model.trim="sftpPath"
+                aria-label="SFTP 文件路径"
+                placeholder="例如 models/score.pmml"
+                :prefix-icon="FolderOpened"
+                clearable
+              />
+              <p class="model-file-hint">填写模型文件在个人上传目录中的相对路径，支持 .pmml 和 .onnx。</p>
             </template>
-          </el-upload>
+            <template v-else>
+              <el-upload
+                ref="upload"
+                class="model-file-upload"
+                drag
+                action="#"
+                :auto-upload="false"
+                :accept="supportedModelAccept"
+                :show-file-list="fileList.length > 0"
+                :on-change="handleFileChange"
+                :on-remove="clearSelectedFile"
+                :file-list="fileList"
+              >
+                <el-icon class="model-file-icon" aria-hidden="true"><DocumentAdd /></el-icon>
+                <span class="model-file-prompt">
+                  <strong>{{ selectedFile ? '更换文件' : '选择文件' }}</strong> 或拖入模型
+                  <small>支持 .pmml 和 .onnx</small>
+                </span>
+              </el-upload>
+              <p class="model-file-hint">上传后自动解析输入输出字段，可在模型详情页填写测试参数。</p>
+            </template>
+          </div>
         </el-form-item>
         <template v-if="isOnnxFile">
           <el-form-item label="ONNX 推理任务" required>
@@ -816,6 +834,8 @@ import configurationDialogsMixin from '@/mixins/configurationDialogsMixin'
 import { completeResourceChange } from '@/utils/governanceWorkspace'
 import { markRaw } from 'vue'
 import {
+  DocumentAdd,
+  FolderOpened,
   InfoFilled as ElIconInfo,
   Upload as ElIconUpload2,
 } from '@element-plus/icons-vue'
@@ -1061,6 +1081,7 @@ export default {
         ],
       },
       ElIconUpload2: markRaw(ElIconUpload2),
+      FolderOpened: markRaw(FolderOpened),
     }
   },
   components: { ModelFieldCount, DismissibleGuidance, ProjectResourceSelect, GovernancePublishAction, GovernanceWorkspaceToolbar,
@@ -1070,6 +1091,7 @@ export default {
     RemoteFilterSelect,
     ProjectFilterSelect,
     ModelImpactDialog,
+    DocumentAdd,
     ElIconInfo,
   },
   name: 'ModelList',
@@ -1378,22 +1400,23 @@ export default {
         this.uploadForm.projectId = this.contextProjectId
       }
       this.uploadProgress = 0
-      this.fileList = []
-      this.selectedFile = null
-      this.selectedFileName = ''
+      this.clearSelectedFile()
       this.uploadVisible = true
       this.$nextTick(() => {
         if (this.$refs.uploadForm) this.$refs.uploadForm.clearValidate()
       })
+    },
+    clearSelectedFile() {
+      this.fileList = []
+      this.selectedFile = null
+      this.selectedFileName = ''
     },
     handleFileChange(file, files) {
       if (this.uploading) return
       const fileName = file.name || (file.raw && file.raw.name) || ''
       const lowerName = fileName.toLowerCase()
       if (!lowerName.endsWith('.onnx') && !lowerName.endsWith('.pmml')) {
-        this.selectedFile = null
-        this.selectedFileName = ''
-        this.fileList = []
+        this.clearSelectedFile()
         if (this.$refs.upload && this.$refs.upload.clearFiles)
           this.$refs.upload.clearFiles()
         this.$message.error('仅支持 ONNX、PMML 格式的模型文件')
@@ -1582,6 +1605,65 @@ export default {
 </script>
 
 <style scoped>
+.model-file-field {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
+}
+.model-file-upload :deep(.el-upload),
+.model-file-upload :deep(.el-upload-dragger) {
+  width: 100%;
+}
+.model-file-upload :deep(.el-upload-dragger) {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 16px;
+  text-align: left;
+  background: var(--tianshu-bg-soft);
+}
+.model-file-upload :deep(.el-upload:focus-visible .el-upload-dragger),
+.model-file-upload :deep(.el-upload-dragger.is-dragover) {
+  border-color: var(--el-color-primary);
+  background: var(--tianshu-primary-soft-bg);
+}
+.model-file-icon {
+  flex: none;
+  width: 32px;
+  height: 32px;
+  border-radius: 6px;
+  font-size: 20px;
+  color: var(--tianshu-text-secondary);
+  background: var(--tianshu-bg-muted);
+}
+@container workspace-dialog (max-width: 420px) {
+  .model-file-upload :deep(.el-upload-dragger) {
+    gap: 8px;
+    padding-inline: 8px;
+  }
+  .model-file-icon {
+    width: 24px;
+    height: 24px;
+    font-size: 18px;
+  }
+}
+.model-file-prompt {
+  line-height: 1.5;
+  color: var(--tianshu-text-secondary);
+}
+.model-file-prompt strong {
+  color: var(--tianshu-primary-text);
+}
+.model-file-prompt small,
+.model-file-hint {
+  display: block;
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--tianshu-text-secondary);
+}
 .tab-filter-row {
   display: flex;
   gap: 8px;
