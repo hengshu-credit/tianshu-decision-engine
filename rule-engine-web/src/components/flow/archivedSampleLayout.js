@@ -20,6 +20,8 @@ const signatures = new Map([
   ['7e50932b', 'placedAdmission'],
   ['a4e77318', 'placedAdmission'], // 已共用主干、但主干紧贴结论节点的授信与加额版
   ['18726395', 'placedAdmission'],
+  ['289baeec', 'placedAdmission'], // 共用主干、入口直段为 30px 的已交付布局
+  ['2c9500ed', 'placedAdmission'],
   ['b05e58f8', 'labels'],
   ['4c5d080a', 'pricing'],
   ['aa4854d0', 'kyc'],
@@ -98,18 +100,25 @@ function fanBranches(hub, branches, connect) {
   })
 }
 
-function mergeBranches(hub, branches, connect, entryGap = 0) {
+function mergeBranches(hub, branches, connect) {
   const sourceX = Math.max(...branches.map(n => anchor(n, 1).x))
-  // 最短支路留出折线圆角的 12px，只把结论节点移动到足以容纳入口直段的位置。
-  const corridor = anchor(hub, 3).x - sourceX
-  if (entryGap > 0) hub.x += Math.max(0, 12 + entryGap - corridor)
   const targetX = anchor(hub, 3).x
-  const trunkX = Math.min((sourceX + targetX) / 2, targetX - entryGap)
+  const trunkX = (sourceX + targetX) / 2
   for (const branch of branches) {
     const bends = branch.y === hub.y ? [] : [[trunkX, branch.y], [trunkX, hub.y]]
     const caption = [(anchor(branch, 1).x + trunkX) / 2, branch.y]
     connect(branch, hub, 1, 3, bends, caption)
   }
+}
+
+function mergeAdmissionResults(hub, exits, approved, result, connect) {
+  // 通过出口与七个拒绝出口共用一列，把公共主干放在出口列与结论节点之间。
+  place(result, exits[0].x, result.y)
+  const turnY = (anchor(approved, 0).y + anchor(result, 2).y) / 2
+  connect(approved, result, 0, 2, [[approved.x, turnY], [result.x, turnY]])
+  const halfWidth = hub.x - anchor(hub, 3).x
+  hub.x = anchor(result, 1).x + 2 * MERGE_ENTRY_GAP + halfWidth
+  mergeBranches(hub, [...exits, result], connect)
 }
 
 // The archive builders consume this same geometry when writing a new LLDJ package.
@@ -201,11 +210,13 @@ function layoutAdmission(nodes, connect) {
   connect(tail[0], tail[1], 2, 0)
   connect(tail[1], tail[2], 1, 3)
   connect(tail[2], tail[3], 1, 3)
-  connect(tail[3], tail[4], 0, 2)
-  if (nodes.length === 28) return
+  if (nodes.length === 28) {
+    connect(tail[3], tail[4], 0, 2)
+    return
+  }
   // The seven rejections and the approval share one trunk into the post-review step.
   place(nodes[28], 860, 600)
-  mergeBranches(nodes[28], [...exits, tail[4]], connect, MERGE_ENTRY_GAP)
+  mergeAdmissionResults(nodes[28], exits, tail[3], tail[4], connect)
   nodes.slice(29, 33).forEach((node, index) => {
     place(node, 1080, 600 - 120 * index)
     connect(nodes[28 + index], node, index ? 0 : 1, index ? 2 : 3)
@@ -241,7 +252,9 @@ export function layoutArchivedSample(graph, defaultType) {
       const hub = result.nodes.find(n => n.properties.nodeName === '授信结论分层')
       const byId = new Map(result.nodes.map(n => [n.id, n]))
       const branches = result.edges.filter(e => e.targetNodeId === hub.id).map(e => byId.get(e.sourceNodeId))
-      mergeBranches(hub, branches, connect, MERGE_ENTRY_GAP)
+      const returned = branches.reduce((bottom, n) => n.y > bottom.y ? n : bottom)
+      const approval = result.edges.find(e => e.targetNodeId === returned.id)
+      mergeAdmissionResults(hub, branches.filter(n => n !== returned), byId.get(approval.sourceNodeId), returned, connect)
       const outgoing = result.edges.find(e => e.sourceNodeId === hub.id)
       connect(hub, byId.get(outgoing.targetNodeId), 1, 3)
     }

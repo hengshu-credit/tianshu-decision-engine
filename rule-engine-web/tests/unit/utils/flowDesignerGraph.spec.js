@@ -650,16 +650,19 @@ describe('flowDesignerGraph', () => {
       expect(incoming.map(e => e.text.value)).toEqual(tasks.map(n => n.id))
       expectMergeTrunk(incoming, axis, cross, into)
       const bent = incoming.find(e => e.pointsList.length > 2)
-      expect(Math.abs(bent.endPoint[axis] - bent.pointsList.at(-2)[axis])).toBeGreaterThanOrEqual(30)
+      expect(Math.abs(bent.endPoint[axis] - bent.pointsList.at(-2)[axis])).toBe(80)
       expect(layoutGraphByAnchors(layout, { gridSize: 20 })).toEqual(layout)
+      expect(layoutGraphByAnchors(graph, { gridSize: 20, horizontalGap: 240, verticalGap: 160 })).toEqual(layout)
     })
 
-  test.each(['当前', '历史上下端口'])('%s 布局的授信准入 PLUS 八路结果经同一竖线进入授信结论分层', version => {
-    const graph = layoutArchivedSample(drawings.archivedStrategyDrawing('legacy-CREDIT_ADMISSION_PLUS'), 'polyline')
+  test.each([
+    ['legacy-CREDIT_ADMISSION', false], ['legacy-CREDIT_ADMISSION_PLUS', false], ['legacy-CREDIT_ADMISSION_PLUS', true],
+  ])('%s 八路结果共用距授信结论 80px 的竖线，兼容历史端口 %s', (name, legacyPorts) => {
+    const graph = layoutArchivedSample(drawings.archivedStrategyDrawing(name), 'polyline')
     const target = graph.nodes.find(node => node.properties.nodeName === '授信结论分层')
     const original = graph.edges.filter(edge => edge.targetNodeId === target.id)
     expect(original).toHaveLength(8)
-    if (version === '历史上下端口') {
+    if (legacyPorts) {
       // 历史版本把首尾两路存到了目标节点的顶端与底端。
       original[0].targetAnchorId = target.id + '_0'
       original.at(-1).targetAnchorId = target.id + '_2'
@@ -667,6 +670,13 @@ describe('flowDesignerGraph', () => {
     const result = layoutGraphByAnchors(graph, { gridSize: 20 })
     const merged = result.edges.filter(edge => edge.targetNodeId === target.id)
     expectMergeTrunk(merged, 'x', 'y', 3)
+    const bent = merged.find(edge => edge.pointsList.length > 2)
+    expect(bent.endPoint.x - bent.pointsList.at(-2).x).toBe(80)
+    const hub = result.nodes.find(node => node.id === target.id)
+    const after = result.edges.find(edge => edge.sourceNodeId === hub.id)
+    const next = result.nodes.find(node => node.id === after.targetNodeId)
+    expect(next.x - hub.x).toBe(240)
+    expect(layoutGraphByAnchors(result, { gridSize: 20 })).toEqual(result)
     for (const [index, edge] of merged.entries()) {
       expect(edge).toMatchObject({ id: original[index].id, sourceNodeId: original[index].sourceNodeId,
         properties: original[index].properties })
@@ -711,13 +721,13 @@ describe('flowDesignerGraph', () => {
         sourceAnchorId: source + '_1', targetAnchorId: target + '_3',
       })),
     }
-    const layout = layoutGraphByAnchors(graph, { rootColumns: 1 })
+    const layout = layoutGraphByAnchors(graph, { rootColumns: 1, gridSize: 20 })
     const obstacle = layout.nodes.find(n => n.id === 'block')
     const incoming = layout.edges.slice(1)
     expectMergeTrunk(incoming, 'x', 'y', 3)
     // 目标端口前的默认通道被 block 横向覆盖；可用通道在其左边界外。
     const end = incoming[0].endPoint
-    expect(Math.abs((end.x - 30) - obstacle.x)).toBeLessThan(80)
+    expect(Math.abs((end.x - 80) - obstacle.x)).toBeLessThan(80)
     const bent = incoming.find(edge => edge.pointsList.length > 2)
     expect(bent.pointsList[1].x).toBeLessThan(obstacle.x - 80)
     expect(obstacle.y).toBeGreaterThan(Math.min(bent.startPoint.y, end.y))
@@ -748,5 +758,6 @@ describe('flowDesignerGraph', () => {
     const graph = layoutGraphByAnchors({ nodes, edges }, { rootColumns: 1, horizontalGap: 166 })
     expect(graph.edges[0].endPoint.x - graph.edges[0].startPoint.x).toBe(6)
     expectMergeTrunk(graph.edges, 'x', 'y', 3)
+    expect(graph.edges[0].endPoint.x - graph.edges[0].pointsList[1].x).toBe(3)
   })
 })

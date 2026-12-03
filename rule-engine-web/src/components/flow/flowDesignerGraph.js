@@ -79,8 +79,8 @@ const ANCHOR_DIRECTIONS = ['top', 'right', 'bottom', 'left']
 
 const OPPOSITE_DIRECTION = { top: 'bottom', right: 'left', bottom: 'top', left: 'right' }
 const LAYOUT_GRID_SIZE = 20
-// 入口直段同时容纳折线圆角和箭头，使汇合点与节点轮廓分开。
-export const MERGE_ENTRY_GAP = 30
+// 公共主干与目标端口之间留出半个执行动作节点的宽度。
+export const MERGE_ENTRY_GAP = 80
 
 const DEFAULT_LAYOUT_OPTIONS = {
   horizontalGap: 240,
@@ -405,6 +405,7 @@ function prepareLayoutAnchors(edges, byId, incoming) {
     setLayoutAnchor(edge, target, 'target', targetDirection || OPPOSITE_DIRECTION[direction])
   })
   // 同向汇合的并行分支使用同一个迎向来线的入口，让聚合节点回到各分支中间。
+  const merges = []
   incoming.forEach((entries, id) => {
     if (entries.length < 2) return
     const byDirection = new Map()
@@ -417,8 +418,11 @@ function prepareLayoutAnchors(edges, byId, incoming) {
     byDirection.forEach((group, direction) => {
       if (new Set(group.map(edge => edge.sourceNodeId)).size < 2) return
       group.forEach(edge => setLayoutAnchor(edge, byId.get(id), 'target', OPPOSITE_DIRECTION[direction]))
+      const polylines = group.filter(edge => edge.type === 'polyline')
+      if (new Set(polylines.map(edge => edge.sourceNodeId)).size > 1) merges.push(polylines)
     })
   })
+  return merges
 }
 
 export function branchCaption(properties = {}, legacyText = '') {
@@ -521,8 +525,11 @@ function separateOutgoingBranches(edges, routes, crossesOtherNode) {
 }
 
 // 汇合通道沿出边方向位于最靠前的来源端口与目标端口之间。
-function routeIncomingBranches(group, nodes, anchors, endpoint, crossesOtherNode, centeredLane) {
-  if (new Set(group.map(edge => edge.sourceNodeId)).size < 2) return
+function preferredMergeLane(lower, upper) {
+  return upper - Math.min(MERGE_ENTRY_GAP, (upper - lower) / 2)
+}
+
+function routeIncomingBranches(group, nodes, anchors, endpoint, crossesOtherNode) {
   const vector = DIRECTION_VECTOR[anchors.get(group[0]).sourceDirection]
   const axis = vector.x ? 'x' : 'y', sign = vector[axis]
   const end = endpoint(group[0], 'target')
@@ -536,9 +543,7 @@ function routeIncomingBranches(group, nodes, anchors, endpoint, crossesOtherNode
     group.forEach((edge, i) => setLayoutRoute(edge, paths[i], axis, lane, starts[i]))
     return true
   }
-  const preferredLane = upper - Math.min(MERGE_ENTRY_GAP, (upper - lower) / 2)
-  if (centeredLane > lower && centeredLane <= preferredLane && tryLane(centeredLane)) return
-  if (tryLane(preferredLane)) return
+  if (tryLane(preferredMergeLane(lower, upper))) return
 
   // 主干越过节点边界才会改变碰撞结果。只需试边界之间的空隙，窄于一格也可汇合。
   const boundaries = [lower, upper]
@@ -555,9 +560,8 @@ function routeIncomingBranches(group, nodes, anchors, endpoint, crossesOtherNode
   }
 }
 
-function routeLayoutEdges(nodes, edges, byId, anchors, options) {
+function routeLayoutEdges(nodes, edges, byId, anchors, merges, options) {
   const groups = new Map()
-  const incomingGroups = new Map()
   edges.forEach(edge => {
     const anchor = anchors.get(edge)
     // 直线、弧线及混合方向锚点继续使用各自的路由器。
@@ -565,8 +569,6 @@ function routeLayoutEdges(nodes, edges, byId, anchors, options) {
     const key = JSON.stringify([edge.sourceNodeId, edge.sourceAnchorId || anchor.sourceDirection])
     if (!groups.has(key)) groups.set(key, [])
     groups.get(key).push(edge)
-    if (!incomingGroups.has(edge.targetAnchorId)) incomingGroups.set(edge.targetAnchorId, [])
-    incomingGroups.get(edge.targetAnchorId).push(edge)
   })
   const endpoint = (edge, role) => {
     const node = byId.get(role === 'source' ? edge.sourceNodeId : edge.targetNodeId)
@@ -596,7 +598,7 @@ function routeLayoutEdges(nodes, edges, byId, anchors, options) {
     group.forEach(edge => routes.set(edge, { axis, sign, lane, bent }))
   })
 
-  const centeredLanes = new Map()
+  const mergeTargets = new Set(merges.map(group => group[0].targetNodeId))
   nodes.forEach(node => {
     const incoming = edges.filter(edge => edge.targetNodeId === node.id)
     const outgoing = edges.filter(edge => edge.sourceNodeId === node.id)
@@ -606,6 +608,18 @@ function routeLayoutEdges(nodes, edges, byId, anchors, options) {
     if (!reference || connected.some(route => !route || route.axis !== reference.axis || route.sign !== reference.sign)) return
     if (!incoming.some(edge => routes.get(edge).bent) || !outgoing.some(edge => routes.get(edge).bent)) return
     const { axis, sign } = reference
+    if (mergeTargets.has(node.id)) {
+      // 入线按目标端口预留直段；将出线主干对称放置，保持拓扑布局分配的节点间距。
+      const lower = Math.max(...incoming.map(edge => endpoint(edge, 'source')[axis] * sign))
+      const upper = endpoint(incoming[0], 'target')[axis] * sign
+      if (lower >= upper) return
+      const lane = 2 * node[axis] - preferredMergeLane(lower, upper) * sign
+      if (outgoing.every(edge => (endpoint(edge, 'target')[axis] - lane) * sign >= LAYOUT_GRID_SIZE &&
+        !crossesOtherNode(edge, orthogonalRoute(endpoint(edge, 'source'), endpoint(edge, 'target'), axis, lane)))) {
+        outgoing.forEach(edge => { routes.get(edge).lane = lane })
+      }
+      return
+    }
     const before = Math.max(...incoming.map(edge => routes.get(edge).lane * sign))
     const after = Math.min(...outgoing.map(edge => routes.get(edge).lane * sign))
     const size = getLayoutNodeSize(node)
@@ -614,7 +628,6 @@ function routeLayoutEdges(nodes, edges, byId, anchors, options) {
     const others = nodes.filter(other => other.id !== node.id).map(other => ({ node: other, x: other.x, y: other.y }))
     if (!overlapsPlacedNode(candidate, node, others, options.collisionGap)) {
       node[axis] = candidate[axis]
-      centeredLanes.set(node.id, before)
     }
   })
 
@@ -629,8 +642,7 @@ function routeLayoutEdges(nodes, edges, byId, anchors, options) {
     })
   })
   separateOutgoingBranches(edges, routes, crossesOtherNode)
-  incomingGroups.forEach(group => routeIncomingBranches(group, nodes, anchors, endpoint, crossesOtherNode,
-    centeredLanes.get(group[0].targetNodeId)))
+  merges.forEach(group => routeIncomingBranches(group, nodes, anchors, endpoint, crossesOtherNode))
 }
 
 export function layoutGraphByAnchors(graph, layoutOptions = {}) {
@@ -641,7 +653,7 @@ export function layoutGraphByAnchors(graph, layoutOptions = {}) {
   const edges = (result.edges || []).filter(edge => byId.has(edge.sourceNodeId) && byId.has(edge.targetNodeId))
   const incoming = new Map(businessNodes.map(node => [node.id, []]))
   edges.forEach(edge => incoming.get(edge.targetNodeId).push(edge))
-  prepareLayoutAnchors(edges, byId, incoming)
+  const merges = prepareLayoutAnchors(edges, byId, incoming)
   const branchGaps = new Map()
   edges.forEach(edge => {
     if (byId.get(edge.sourceNodeId).type !== 'exclusive-gateway') return
@@ -668,6 +680,19 @@ export function layoutGraphByAnchors(graph, layoutOptions = {}) {
     }]
   }))
   const offsets = branchOffsets(businessNodes, edges, byId, edgeDirections, incoming, options)
+  const mergeGaps = new Map()
+  for (const group of merges) {
+    for (const edge of group) {
+      const anchor = anchors.get(edge)
+      const axis = DIRECTION_VECTOR[anchor.sourceDirection].x ? 'x' : 'y'
+      const gap = axis === 'x' ? 'horizontalGap' : 'verticalGap'
+      // 调用方主动缩短层距时保留紧凑布局，狭窄通道在路由时取中点。
+      if (options[gap] < DEFAULT_LAYOUT_OPTIONS[gap]) continue
+      const required = Math.abs(anchor.source[axis]) + Math.abs(anchor.target[axis]) + 2 * MERGE_ENTRY_GAP
+      const step = options.gridSize
+      mergeGaps.set(edge, step > 0 ? Math.ceil(required / step) * step : required)
+    }
+  }
   const positions = new Map()
   const placed = []
   const roots = businessNodes.filter(node => !incoming.get(node.id).length)
@@ -683,8 +708,8 @@ export function layoutGraphByAnchors(graph, layoutOptions = {}) {
       const direction = edgeDirections.get(edge)
       const offset = offsets.get(edge)
       const position = {
-        x: source.x + direction.x * Math.max(options.horizontalGap, branchGaps.get(edge.sourceNodeId) || 0),
-        y: source.y + direction.y * options.verticalGap,
+        x: source.x + direction.x * Math.max(options.horizontalGap, branchGaps.get(edge.sourceNodeId) || 0, mergeGaps.get(edge) || 0),
+        y: source.y + direction.y * Math.max(options.verticalGap, mergeGaps.get(edge) || 0),
         direction,
       }
       position[offset.axis] += offset.value
@@ -710,7 +735,7 @@ export function layoutGraphByAnchors(graph, layoutOptions = {}) {
   })
 
   ;(result.edges || []).forEach(clearEdgeGeometry)
-  routeLayoutEdges(businessNodes, edges, byId, anchors, options)
+  routeLayoutEdges(businessNodes, edges, byId, anchors, merges, options)
   refreshDynamicGroupBounds(result.nodes || [])
   return result
 }

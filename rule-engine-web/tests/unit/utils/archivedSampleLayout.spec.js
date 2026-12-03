@@ -118,16 +118,20 @@ describe('已交付演示策略的原始布局', () => {
     expect(layoutArchivedSample(saved, 'polyline')).toBe(saved)
   })
 
-  it.each(['legacy-CREDIT_ADMISSION', 'legacy-CREDIT_ADMISSION_PLUS'])('%s 的八路汇合与目标箭头之间留出直段', name => {
+  it.each(['legacy-CREDIT_ADMISSION', 'legacy-CREDIT_ADMISSION_PLUS'])('%s 八路先汇入左侧竖线，再以半个节点宽的直线进入结论', name => {
     const graph = layoutArchivedSample(archivedStrategyDrawing(name), 'polyline')
     const hub = graph.nodes.find(n => n.properties.nodeName === '授信结论分层')
     const incoming = graph.edges.filter(e => e.targetNodeId === hub.id)
     expect(incoming).toHaveLength(8)
+    expect(new Set(incoming.map(e => e.startPoint.x)).size).toBe(1)
     for (const edge of incoming) {
       expect(edge.endPoint.x).toBe(hub.x - hub.properties.width / 2)
       const bend = edge.pointsList.at(-2)
       expect(bend.y).toBe(edge.endPoint.y)
-      expect(edge.endPoint.x - bend.x).toBeGreaterThanOrEqual(30)
+      expect(edge.endPoint.x - bend.x).toBe(hub.properties.width / 2)
+      expect(bend.x - edge.startPoint.x).toBe(hub.properties.width / 2)
     }
+    const outgoing = graph.edges.find(e => e.sourceNodeId === hub.id)
+    expect(outgoing.endPoint.x - outgoing.startPoint.x).toBeGreaterThanOrEqual(60)
   })
 })
