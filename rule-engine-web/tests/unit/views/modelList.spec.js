@@ -479,7 +479,7 @@ describe('ModelList — 上传模型', () => {
     wrapper.vm.handleUpload()
     Object.assign(wrapper.vm.uploadForm, { scope: 'GLOBAL', modelCode: 'regression', modelName: '回归' })
     wrapper.vm.handleFileChange({ name: 'model.pmml', raw: new Blob(['pmml']) }, [])
-    modelApi.uploadModel.mockResolvedValue({ data: { id: 10 } })
+    modelApi.uploadModel.mockResolvedValue({ data: { resourceId: '9007199254740993', id: '9007199254740995', action: 'CREATE' } })
     wrapper.vm.handleDoUpload()
     await new Promise(resolve => setTimeout(resolve, 20))
     const payload = modelApi.uploadModel.mock.calls[0][0]
@@ -487,6 +487,7 @@ describe('ModelList — 上传模型', () => {
     expect(payload.has('testParams')).toBe(false)
     expect(payload.has('onnxTaskType')).toBe(false)
     expect(wrapper.vm.uploadVisible).toBe(false)
+    expect(wrapper.vm.$router.push).toHaveBeenCalledWith({ path: '/model/9007199254740993', query: { testDraft: '9007199254740995' } })
   })
 
   test('通用 ONNX 不填写图片任务即可上传，手动大类保留', async () => {

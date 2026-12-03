@@ -145,6 +145,26 @@ public class GovernanceApprovalService {
         return GovernanceRequestView.from(request);
     }
 
+    public GovernanceRequestView editableModelDraft(Long modelId, Long requestId, String actor) {
+        return GovernanceRequestView.from(requireModelTrialDraft(modelId, requestId, actor));
+    }
+
+    /** 单次读取同一申请的公开配置及受保护文件；调用者不得将申请实体返回给控制台。 */
+    public GovernanceApprovalRequest requireModelTrialDraft(Long modelId, Long requestId, String actor) {
+        GovernanceApprovalRequest request = requireRequest(requestId);
+        if (!"MODEL".equals(request.getResourceType()) || modelId == null || modelId <= 0
+                || !modelId.equals(request.getResourceId()) || !"EDITING".equals(request.getStatus())
+                || !ownsRequest(actor, request.getApplicant())
+                || !Set.of("CREATE", "UPDATE", "RESTORE", "ENABLE").contains(request.getAction())) {
+            throw new IllegalArgumentException("请选择当前账户可编辑的模型配置草稿");
+        }
+        requireRequestAction(request, draftPermission(request.getAction()));
+        if ("CREATE".equals(request.getAction()) && !draftResourceIds("MODEL", List.of(modelId)).contains(modelId)) {
+            throw new IllegalArgumentException("新增模型草稿已变化，请刷新后重新测试");
+        }
+        return request;
+    }
+
     /** Internal trial use only; the encrypted payload must never be returned by a controller. */
     public ResourceSnapshot editableCredentialSnapshot(String type, Long id, String actor) {
         GovernanceRequestView view = editableWorkspace(type, id, actor);

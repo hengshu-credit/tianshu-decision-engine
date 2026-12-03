@@ -1,5 +1,6 @@
 const { expect, test } = require('@playwright/test')
 const { installDistRoutes } = require('./support/distRoutes.cjs')
+const { createDetailApiData } = require('./support/detailFixtures.cjs')
 const { createManagementApiData } = require('./support/managementFixtures.cjs')
 
 test('从实验管理创建全局实验、选择已发布全局规则并重新编辑同一草稿', async ({ page }) => {
@@ -282,3 +283,69 @@ for (const pageCase of pages) {
     assertClean()
   })
 }
+
+test('从上传模型到草稿执行、保存参数，再由列表进入同一未发布模型', async ({ page }) => {
+  const origin = process.env.E2E_DEV_BASE_URL || 'http://tianshu.local'
+  const routes = new Map([...createManagementApiData(), ...createDetailApiData()])
+  const model = {
+    ...routes.get('/api/rule/model/41'), modelCode: 'before_publish', modelName: '发布前测试模型',
+    scope: 'GLOBAL', projectId: 0, currentVersion: 0, publishedVersion: null, status: 0
+  }
+  const draft = { id: '91', resourceId: '41', action: 'CREATE', status: 'EDITING', applicant: 'e2e', resourceType: 'MODEL' }
+  const target = '/api/rule/model/draft/41/91'
+  let uploaded = false
+  let revision = 1
+  let sample = '{"age":19}'
+  const identity = () => ({ modelId: '41', draftId: '91', executionSource: 'DRAFT', modelDigest: 'file', configurationDigest: 'config-' + revision, snapshotDigest: 'snapshot-' + revision })
+  routes.set('/api/rule/model/list', () => ({ records: uploaded ? [model] : [], total: uploaded ? 1 : 0 }))
+  routes.set('/api/rule/model/checkCode', false)
+  routes.set('POST /api/rule/model/upload', ({ request }) => {
+    expect(request.postDataBuffer().toString()).toContain('candidate.pmml')
+    uploaded = true
+    return draft
+  })
+  routes.set('/api/rule/model/41', model)
+  routes.set('/api/rule/governance/workspaces/MODEL/41', () => ({ ...draft, draftSnapshotJson: JSON.stringify(model) }))
+  routes.set('/api/rule/resource-versions/MODEL/41', { drafts: [draft], actor: 'e2e', history: [], versions: [] })
+  routes.set('/api/rule/model/versions/41', [])
+  routes.set(target + '/test-context', () => ({
+    ...identity(), model,
+    schema: { inputs: [{ scriptName: 'age', label: '年龄', valueType: 'INTEGER' }], outputs: [], sampleParamsJson: sample }
+  }))
+  routes.set('POST ' + target + '/testParams', ({ request }) => {
+    const body = request.postDataJSON()
+    expect(body).toEqual({ expectedSnapshotDigest: 'snapshot-1', testParams: '{"age":35}' })
+    sample = body.testParams
+    revision++
+    return draft
+  })
+  routes.set('POST ' + target + '/execute', ({ request, url }) => {
+    expect(url.searchParams.get('configurationDigest')).toBe('config-' + revision)
+    return { ...identity(), success: true, outputs: { result: request.postDataJSON().age * 2 } }
+  })
+  const harness = await installDistRoutes(page, { apiData: routes, origin, liveStatic: Boolean(process.env.E2E_DEV_BASE_URL) })
+  await page.goto(origin + '/index.html#/model')
+  await page.getByRole('button', { name: '上传模型' }).click()
+  const upload = page.getByRole('dialog', { name: '上传模型' })
+  await upload.getByText('全局', { exact: true }).click()
+  await upload.getByPlaceholder('英文编码，如 credit_score_model').fill(model.modelCode)
+  await upload.getByPlaceholder('中文名称，如 信用评分模型').fill(model.modelName)
+  await upload.locator('input[type=file]').setInputFiles({ name: 'candidate.pmml', mimeType: 'application/xml', buffer: Buffer.from('<PMML/>') })
+  await upload.getByRole('button', { name: '上传', exact: true }).click()
+  const dialog = page.getByRole('dialog', { name: '模型测试' })
+  await expect(dialog.getByTestId('model-test-version')).toContainText('发布前草稿 #91')
+  const age = dialog.locator('.test-field-cell').filter({ hasText: '年龄' }).locator('input')
+  await age.fill('35')
+  await dialog.getByRole('button', { name: '保存测试参数' }).click()
+  await expect.poll(() => revision).toBe(2)
+  await expect(age).toHaveValue('35')
+  await dialog.getByRole('button', { name: '执行测试' }).click()
+  await expect(dialog.locator('pre')).toContainText('70')
+  await dialog.getByRole('button', { name: '关闭', exact: true }).last().click()
+  await page.getByRole('button', { name: '返回', exact: true }).click()
+  await page.getByRole('row').filter({ hasText: model.modelName }).getByRole('button', { name: '详情' }).click()
+  await page.getByTestId('model-open-test').click()
+  await expect(dialog.getByTestId('model-test-version')).toContainText('发布前草稿 #91')
+  await expect(age).toHaveValue('35')
+  harness.assertClean()
+})

@@ -223,18 +223,20 @@ describe('RuleTest — 初始化与数据加载', () => {
     } finally { page.unmount() }
   })
 
-  test('选择规则后单次和批量执行采用明确草稿来源及其Schema', async () => {
+  test.each([false, true])('选择规则后单次和批量执行采用明确草稿来源及其Schema，已有生产版本 %s', async hasProduction => {
     const source = { sourceType: 'REVISION', sourceId: '22', lockVersion: 4 }
     const executionIdentity = { ...source, definitionId: '1', revisionId: '22' }
     definitionApi.listRuleRevisions.mockResolvedValueOnce({ data: [
-      { id: '21', definitionId: '1', revisionNo: 1, state: 'PUBLISHED', artifactId: '91' },
+      ...(hasProduction ? [{ id: '21', definitionId: '1', revisionNo: 1, state: 'PUBLISHED', artifactId: '91' }] : []),
       { id: '22', definitionId: '1', revisionNo: 2, state: 'DRAFT', lockVersion: 4, sourceType: 'REVISION', sourceId: '21' },
     ] })
-    definitionApi.listPublishedVersions.mockResolvedValueOnce({ data: [] })
+    definitionApi.listPublishedVersions.mockResolvedValueOnce({ data: hasProduction
+      ? [{ id: '91', version: 1, bindingId: '71', available: true }] : [] })
     definitionApi.getRuleRevision.mockResolvedValueOnce({ data: { id: '22', definitionId: '1', modelJson: '{}' } })
     definitionApi.getRuleTestSchema.mockResolvedValueOnce({ data: { inputs: [], outputs: [], sampleParams: {}, executionIdentity } })
     wrapper.vm.selectedRuleId = 1
     await wrapper.vm.onRuleChange()
+    expect(wrapper.vm.selectedTestSourceValue).toBe('REVISION:22')
     expect(definitionApi.getRuleTestSchema).toHaveBeenLastCalledWith(expect.objectContaining({ executionSource: source }))
     definitionApi.executeApiScenarioValidated.mockResolvedValue(validatedResult({ data: { success: true, result: 9, executionIdentity } }))
     await wrapper.vm.handleExecute()
@@ -244,6 +246,18 @@ describe('RuleTest — 初始化与数据加载', () => {
     await wrapper.vm.executeSelectedTestCases()
     expect(definitionApi.executeApiScenarioValidated.mock.lastCall[1].executionSource).toEqual(source)
     expect(wrapper.vm.batchResults[0].success).toBe(true)
+  })
+
+  test('没有草稿时默认选择当前生产版本', async () => {
+    definitionApi.listRuleRevisions.mockResolvedValueOnce({ data: [
+      { id: '21', revisionNo: 1, state: 'PUBLISHED' },
+    ] })
+    definitionApi.listPublishedVersions.mockResolvedValueOnce({ data: [
+      { id: '91', version: 1, bindingId: '71', available: true },
+    ] })
+    wrapper.vm.selectedRuleId = 1
+    await wrapper.vm.loadExecutionSources()
+    expect(wrapper.vm.selectedExecutionSource).toEqual({ sourceType: 'LATEST' })
   })
 
   test('测试版本响应格式损坏不能伪装成无修订并改测工作区', async () => {

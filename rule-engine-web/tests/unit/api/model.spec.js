@@ -6,6 +6,9 @@ import {
   analyzeModelImpact,
   deleteModel,
   executeModel,
+  executeModelDraft,
+  getModelDraftTestContext,
+  saveModelDraftTestParams,
   getModelVersionTestContext,
   publishModel,
   replaceModel,
@@ -74,6 +77,24 @@ describe('model API', () => {
     expect(request).toHaveBeenCalledWith(expect.objectContaining({
       data: raw, headers: { 'Content-Type': 'application/json' }, params: { version: 1 }
     }))
+  })
+
+  test('草稿读取、执行与保存参数均绑定资源和申请，保留请求内精确数值', async () => {
+    const modelId = '9007199254740993'
+    const draftId = '9007199254740997'
+    const path = `/rule/model/draft/${modelId}/${draftId}`
+    const raw = '{"customerId":9007199254740995}'
+    await getModelDraftTestContext(modelId, draftId)
+    await executeModelDraft(modelId, draftId, 'config', raw, 95000)
+    await saveModelDraftTestParams(modelId, draftId, 'snapshot', raw)
+    expect(request).toHaveBeenNthCalledWith(1, { url: path + '/test-context', method: 'get' })
+    expect(request).toHaveBeenNthCalledWith(2, {
+      url: path + '/execute', method: 'post', headers: { 'Content-Type': 'application/json' },
+      data: raw, timeout: 95000, params: { configurationDigest: 'config' }
+    })
+    expect(request).toHaveBeenNthCalledWith(3, {
+      ...metadataResponse, url: path + '/testParams', method: 'post', data: { expectedSnapshotDigest: 'snapshot', testParams: raw }
+    })
   })
 
   test('模型删除由后端判断是否需要审批，文件替换仍携带影响分析令牌', async () => {

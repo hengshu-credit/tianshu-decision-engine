@@ -1427,7 +1427,8 @@ public class VariableSourceResolver {
         try {
             modelResult = options.getInvocationCache().resolve(sourceKey, () -> {
                 Map<String, Object> modelParams = buildModelParams(detail, resolvedParams, options);
-                RuntimeTraceService.ModuleTrace runtimeTrace = startRuntimeTrace(
+                boolean draftRoot = model.getId().equals(options.getDraftTestModelId());
+                RuntimeTraceService.ModuleTrace runtimeTrace = draftRoot ? null : startRuntimeTrace(
                         "MODEL", model.getProjectId(), model.getId(), modelCode);
                 long start = System.currentTimeMillis();
                 try {
@@ -1445,14 +1446,14 @@ public class VariableSourceResolver {
                     }
                     updateRuntimeTrace(runtimeTrace, model, result);
                     completeRuntimeTrace(runtimeTrace, true, null, System.currentTimeMillis() - start);
-                    logModelExecution(model, modelParams, result, null, System.currentTimeMillis() - start,
+                    if (!draftRoot) logModelExecution(model, modelParams, result, null, System.currentTimeMillis() - start,
                             runtimeTrace, null);
                     return result;
                 } catch (RuntimeException error) {
                     updateRuntimeTrace(runtimeTrace, model, Map.of(
                             "executionStatus", ExecutionCapacityException.find(error) != null ? "THROTTLED" : "ERROR"));
                     completeRuntimeTrace(runtimeTrace, false, error.getMessage(), System.currentTimeMillis() - start);
-                    logModelExecution(model, modelParams, null, error.getMessage(), System.currentTimeMillis() - start,
+                    if (!draftRoot) logModelExecution(model, modelParams, null, error.getMessage(), System.currentTimeMillis() - start,
                             runtimeTrace, ExecutionCapacityException.find(error) != null ? "THROTTLED" : "ERROR");
                     throw error;
                 }

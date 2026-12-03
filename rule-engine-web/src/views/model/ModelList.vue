@@ -840,6 +840,7 @@ import {
   Upload as ElIconUpload2,
 } from '@element-plus/icons-vue'
 import * as api from '@/api/model'
+import { hasPermission } from '@/security/permissionState'
 import { listProjects } from '@/api/project'
 import {
   clearPageState,
@@ -1489,6 +1490,10 @@ export default {
           })
           this.uploadVisible = false
           await completeResourceChange(this, response, () => this.load())
+          const draft = response?.data
+          if (draft?.resourceId && draft.id && hasPermission('model:edit', this.uploadForm)) {
+            await this.$router.push({ path: '/model/' + draft.resourceId, query: { testDraft: String(draft.id) } })
+          }
         } catch (e) {
           this.$message.error(e.message || '上传失败')
         } finally {

@@ -60,6 +60,8 @@ public class VariableResolveOptions {
     private boolean apiExpression;
     private java.util.List<Map<String, Object>> databasePreviewRows;
     private com.hengshucredit.rule.server.artifact.ArtifactRuntimeSnapshotService.RuntimeSnapshot runtimeSnapshot;
+    /** 控制台单独按草稿身份记录根模型测试，依赖仍沿用各自的实际调用记录。 */
+    private Long draftTestModelId;
     private Long executionProjectId;
     @com.fasterxml.jackson.annotation.JsonIgnore
     private ProjectAuthContext projectAuthContext;

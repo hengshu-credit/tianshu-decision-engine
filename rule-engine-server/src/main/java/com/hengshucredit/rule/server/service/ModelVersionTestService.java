@@ -39,6 +39,25 @@ public class ModelVersionTestService {
     private final RuleTestExpectationService exactJson = new RuleTestExpectationService();
 
     public String capture(RuleModel model) {
+        Prepared prepared = prepare(model);
+        Map<String, Object> metadata = exactJson.readJsonObject(CanonicalJson.write(model), "模型元信息");
+        metadata.remove("modelContent");
+        Map<String, Object> snapshot = new LinkedHashMap<>();
+        snapshot.put("formatVersion", 1);
+        snapshot.put("model", metadata);
+        snapshot.put("schema", prepared.schema());
+        if (modelFiles != null) snapshot.put("packageFile", modelFiles.savePackage(prepared.encoded()));
+        else snapshot.put("packageContent", Base64.getEncoder().encodeToString(prepared.encoded()));
+        snapshot.put("packageDigest", prepared.packageDigest());
+        snapshot.put("artifactDigest", prepared.artifactDigest());
+        snapshot.put("unavailableReasons", prepared.unavailable());
+        return CanonicalJson.write(snapshot);
+    }
+
+    private record Prepared(byte[] encoded, String artifactDigest, String packageDigest, RuleTestSchema schema,
+                            ArtifactRuntimeSnapshotService.RuntimeSnapshot runtime, List<String> unavailable) {}
+
+    private Prepared prepare(RuleModel model) {
         var closure = dependencyClosure.resolveModelSnapshot(model);
         List<String> unavailable = new ArrayList<>();
         closure.getIssues().stream().filter(issue -> "ERROR".equals(issue.getSeverity()))
@@ -90,30 +109,27 @@ public class ModelVersionTestService {
         byte[] encoded = codec.encode(pack);
         var decoded = codec.decodeRuntime(encoded);
         RuleTestSchema schema = null;
+        ArtifactRuntimeSnapshotService.RuntimeSnapshot runtime = null;
         try {
-            var runtime = runtimeSnapshots.loadModelVersion(encoded, decoded.getArtifactDigest(), decoded.getPackageDigest(), model.getProjectId());
+            runtime = runtimeSnapshots.loadModelVersion(encoded, decoded.getArtifactDigest(), decoded.getPackageDigest(), model.getProjectId());
             schema = schemas.buildModelSnapshot(model, runtime);
         } catch (IllegalArgumentException error) {
             unavailable.add("模型版本输入结构无法完整解析：" + error.getMessage());
         }
-        Map<String, Object> metadata = exactJson.readJsonObject(CanonicalJson.write(model), "模型元信息");
-        metadata.remove("modelContent");
-        Map<String, Object> snapshot = new LinkedHashMap<>();
-        snapshot.put("formatVersion", 1);
-        snapshot.put("model", metadata);
-        snapshot.put("schema", schema);
-        if (modelFiles != null) snapshot.put("packageFile", modelFiles.savePackage(encoded));
-        else snapshot.put("packageContent", Base64.getEncoder().encodeToString(encoded));
-        snapshot.put("packageDigest", decoded.getPackageDigest());
-        snapshot.put("artifactDigest", decoded.getArtifactDigest());
-        snapshot.put("unavailableReasons", unavailable.stream().distinct().toList());
-        return CanonicalJson.write(snapshot);
+        return new Prepared(encoded, decoded.getArtifactDigest(), decoded.getPackageDigest(), schema, runtime,
+                unavailable.stream().distinct().toList());
     }
 
     public Map<String, Object> context(RuleModelVersion version) {
         Loaded loaded = load(version);
         Map<String, Object> result = attribution(version, loaded.model());
-        Map<String, Object> model = exactJson.readJsonObject(CanonicalJson.write(loaded.metadata()), "模型元信息");
+        result.put("model", publicModel(loaded.metadata()));
+        result.put("schema", schemas.withExamples(loaded.schema(), loaded.runtime(), loaded.model().getProjectId()));
+        return result;
+    }
+
+    private Map<String, Object> publicModel(RuleModel metadata) {
+        Map<String, Object> model = exactJson.readJsonObject(CanonicalJson.write(metadata), "模型元信息");
         model.remove("modelContent");
         // 只转换实体身份字段；样例和模型业务配置保持原类型与原文。
         for (String key : List.of("id", "projectId")) if (model.get(key) != null) model.put(key, String.valueOf(model.get(key)));
@@ -127,8 +143,53 @@ public class ModelVersionTestService {
                 }
             }
         }
-        result.put("model", model);
-        result.put("schema", schemas.withExamples(loaded.schema(), loaded.runtime(), loaded.model().getProjectId()));
+        return model;
+    }
+
+    Map<String, Object> draftContext(ModelDraftTestService.Draft draft) {
+        Prepared prepared = prepareDraft(draft);
+        Map<String, Object> result = draftAttribution(draft, prepared);
+        Map<String, Object> metadata = publicModel(draft.model());
+        metadata.remove("currentVersion");
+        result.put("model", metadata);
+        result.put("schema", schemas.withExamples(prepared.schema(), prepared.runtime(), draft.model().getProjectId()));
+        return result;
+    }
+
+    Map<String, Object> executeDraft(ModelDraftTestService.Draft draft, String expectedDigest, Map<String, Object> params) {
+        Prepared prepared = prepareDraft(draft);
+        Map<String, Object> identity = draftAttribution(draft, prepared);
+        if (!identity.get("configurationDigest").equals(expectedDigest))
+            throw new IllegalArgumentException("模型草稿或其依赖已变化，请重新打开测试");
+        VariableResolveOptions options = VariableResolveOptions.defaults();
+        options.setDraftTestModelId(draft.model().getId());
+        var result = execute(prepared.runtime(), draft.model(), params, options);
+        result.remove("version");
+        result.putAll(identity);
+        return result;
+    }
+
+    private Prepared prepareDraft(ModelDraftTestService.Draft draft) {
+        Prepared prepared = prepare(draft.model());
+        if (!prepared.unavailable().isEmpty())
+            throw new IllegalArgumentException("模型草稿暂不能执行：" + String.join("；", prepared.unavailable()));
+        return prepared;
+    }
+
+    private Map<String, Object> draftAttribution(ModelDraftTestService.Draft draft, Prepared prepared) {
+        RuleModel model = draft.model();
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("executionSource", "DRAFT");
+        result.put("draftId", draft.requestId().toString());
+        result.put("modelId", model.getId().toString());
+        result.put("modelCode", model.getModelCode());
+        result.put("modelName", model.getModelName());
+        result.put("projectId", model.getProjectId() == null ? null : model.getProjectId().toString());
+        result.put("projectCode", model.getProjectCode());
+        result.put("modelDigest", model.getModelDigest());
+        result.put("snapshotDigest", draft.snapshotDigest());
+        result.put("configurationDigest", Sha256Digests.text(CanonicalJson.write(
+                List.of(draft.requestId(), draft.snapshotDigest(), prepared.artifactDigest()))));
         return result;
     }
 
@@ -150,6 +211,13 @@ public class ModelVersionTestService {
             throw new IllegalArgumentException("指定模型版本超出本次执行范围");
         if (parent != null && parent.isImported()) runtime.inheritImportedOrigin();
         RuleModel model = loaded.model();
+        Map<String, Object> result = execute(runtime, model, params, options);
+        result.putAll(attribution(version, model));
+        return result;
+    }
+
+    private Map<String, Object> execute(ArtifactRuntimeSnapshotService.RuntimeSnapshot runtime, RuleModel model,
+                                        Map<String, Object> params, VariableResolveOptions options) {
         options.setRequiredScriptNames(Set.of(model.getModelCode()));
         options.setRequiredNamesUpstreamOnly(true);
         if (options.getExecutionProjectId() == null) options.setExecutionProjectId(model.getProjectId());
@@ -157,10 +225,8 @@ public class ModelVersionTestService {
         DerivedVariableService.prepareSnapshot(options, null, runtime);
         variableSourceResolver.resolveIntoSnapshot(runtime.getVariables(), runtime.getModels(), runtime.getFunctions(),
                 params == null ? new LinkedHashMap<>() : new LinkedHashMap<>(params), options);
-        Map<String, Object> result = new LinkedHashMap<>(options.getInvocationCache().resolve("MODEL:" + model.getId(),
+        return new LinkedHashMap<>(options.getInvocationCache().resolve("MODEL:" + model.getId(),
                 () -> { throw new IllegalStateException("选定模型版本未进入执行计划"); }));
-        result.putAll(attribution(version, model));
-        return result;
     }
 
     private Map<String, Object> attribution(RuleModelVersion version, RuleModel model) {

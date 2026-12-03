@@ -11,6 +11,9 @@ vi.mock('@/api/model', () => ({
   updateModelOutputField: vi.fn(),
   executeModel: vi.fn(),
   getModelVersionTestContext: vi.fn(),
+  getModelDraftTestContext: vi.fn(),
+  executeModelDraft: vi.fn(),
+  saveModelDraftTestParams: vi.fn(),
   getTestParams: vi.fn(),
   saveTestParams: vi.fn(),
   listAllModelsByProject: vi.fn(),
@@ -43,6 +46,8 @@ import * as variableApi from '@/api/variable'
 import * as dataObjectApi from '@/api/dataObject'
 import * as functionApi from '@/api/function'
 import * as definitionApi from '@/api/definition'
+import * as governanceApi from '@/api/governance'
+import * as versionApi from '@/api/resourceVersions'
 import ModelDetail from '@/views/model/ModelDetail.vue'
 
 test('从审批返回模型详情刷新生效配置，但保留尚未保存的字段编辑', () => {
@@ -126,7 +131,7 @@ function mockTestContext(model = mockModel(), schema) {
 // ─── 测试用例 ─────────────────────────────────────────────
 
 
-async function mountAndWait(modelData = mockModel()) {
+async function mountAndWait(modelData = mockModel(), query = {}) {
   modelApi.getModel.mockResolvedValue({ data: modelData })
   modelApi.getModelVersionTestContext.mockReset().mockResolvedValue({ data: mockTestContext(modelData) })
   modelApi.listVersions.mockResolvedValue({ data: [{ version: modelData.currentVersion }] })
@@ -139,7 +144,7 @@ async function mountAndWait(modelData = mockModel()) {
   const wrapper = mount(ModelDetail, {
     props: { id: '1' },
     mocks: {
-      $route: { params: { id: 1 } },
+      $route: { params: { id: 1 }, query },
       $router: { push: vi.fn(), replace: vi.fn() },
       $message: { success: vi.fn(), error: vi.fn() },
       $confirm: vi.fn().mockResolvedValue(true)
@@ -304,6 +309,78 @@ describe('ModelDetail — 指定版本测试', () => {
     await wrapper.vm.handleSaveParams()
     expect(modelApi.saveTestParams).not.toHaveBeenCalled()
     expect(wrapper.vm.$message.error).toHaveBeenCalledWith('历史版本的测试参数不能覆盖当前模型配置')
+  })
+})
+
+describe('ModelDetail — 发布前草稿测试', () => {
+  let wrapper
+  const draftId = '9007199254740993'
+  const draft = { id: draftId, resourceId: 1, action: 'CREATE', status: 'EDITING', applicant: 'tester' }
+  const identity = { modelId: '1', draftId, executionSource: 'DRAFT', modelDigest: 'new-file', configurationDigest: 'draft-config', snapshotDigest: 'draft-snapshot' }
+  const context = { ...identity, model: { ...mockModel(), currentVersion: undefined },
+    schema: { inputs: [{ scriptName: 'draftInput', label: '草稿输入', valueType: 'INTEGER' }], outputs: [], sampleParamsJson: '{"draftInput":19}' } }
+  beforeEach(() => {
+    vi.spyOn(governanceApi, 'getWorkspaceDraft').mockResolvedValue({ data: draft })
+    vi.spyOn(versionApi, 'getResourceVersions').mockResolvedValue({ data: { drafts: [draft], actor: 'tester' } })
+    modelApi.getModelDraftTestContext.mockResolvedValue({ data: context })
+    modelApi.executeModelDraft.mockResolvedValue({ data: { ...identity, success: true, outputs: { score: 45 } } })
+  })
+  afterEach(() => { wrapper?.unmount(); vi.restoreAllMocks() })
+
+  test.each([{}, { testDraft: draftId }])('未发布上传从详情按钮或上传跳转载入同一草稿 %o', async query => {
+    wrapper = await mountAndWait({ ...mockModel(), currentVersion: 0, publishedVersion: null }, query)
+    if (!query.testDraft) await wrapper.get('[data-testid="model-open-test"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.vm.testDraftIds).toEqual([draftId])
+    expect(wrapper.vm.testReady).toBe(true)
+    expect(wrapper.vm.testParams).toEqual({ draftInput: 19 })
+    expect(wrapper.vm.isHistoricalModelTest).toBe(false)
+    await wrapper.vm.doTest()
+    expect(modelApi.executeModelDraft).toHaveBeenCalledWith(1, draftId, 'draft-config', '{"draftInput":19}', 95000)
+    expect(wrapper.vm.testResult.output).toEqual({ score: 45 })
+    expect(modelApi.getModelVersionTestContext).not.toHaveBeenCalled()
+    expect(modelApi.executeModel).not.toHaveBeenCalled()
+  })
+
+  test('可从现行版本选择本人并行草稿，不列出其他申请人或待审批申请', async () => {
+    governanceApi.getWorkspaceDraft.mockResolvedValue({ data: null })
+    versionApi.getResourceVersions.mockResolvedValue({ data: { actor: 'tester', drafts: [
+      { ...draft, action: 'RESTORE' }, { ...draft, id: '3', applicant: 'another' }, { ...draft, id: '4', status: 'PENDING' }
+    ] } })
+    wrapper = await mountAndWait()
+    await wrapper.vm.openTestDialog()
+    expect(wrapper.vm.testVersion).toBe(1)
+    expect(wrapper.vm.testDraftIds).toEqual([draftId])
+    await wrapper.vm.openTestDialog('d:' + draftId)
+    expect(modelApi.getModelDraftTestContext).toHaveBeenCalledWith(1, draftId)
+    expect(wrapper.vm.testVersionContext).toEqual(context)
+  })
+
+  test('其他草稿的快照和执行结果都不能作为所选草稿的成功凭据', async () => {
+    wrapper = await mountAndWait()
+    modelApi.getModelDraftTestContext.mockResolvedValueOnce({ data: { ...context, draftId: '9007199254740992' } })
+    await wrapper.vm.openTestDialog()
+    expect(wrapper.vm.testReady).toBe(false)
+    expect(modelApi.getModelVersionTestContext).not.toHaveBeenCalled()
+    await wrapper.vm.openTestDialog()
+    modelApi.executeModelDraft.mockResolvedValueOnce({ data: { ...identity, snapshotDigest: 'changed', success: true, outputs: { score: 99 } } })
+    await wrapper.vm.doTest()
+    expect(wrapper.vm.testResult.success).toBe(false)
+    expect(wrapper.vm.testResult.output).toBeUndefined()
+  })
+
+  test('仅保存到已载入的草稿，保存成功后更新摘要再执行', async () => {
+    wrapper = await mountAndWait()
+    await wrapper.vm.openTestDialog()
+    wrapper.vm.testParams.draftInput = '37'
+    modelApi.saveModelDraftTestParams.mockResolvedValue({ data: draft })
+    modelApi.getModelDraftTestContext.mockResolvedValueOnce({ data: { ...context, configurationDigest: 'reloaded', snapshotDigest: 'new-snapshot' } })
+    await wrapper.vm.handleSaveParams()
+    expect(modelApi.saveModelDraftTestParams).toHaveBeenCalledWith(1, draftId, 'draft-snapshot', '{"draftInput":37}')
+    expect(modelApi.saveTestParams).not.toHaveBeenCalled()
+    expect(wrapper.vm.testVersionContext.snapshotDigest).toBe('new-snapshot')
+    await wrapper.vm.doTest()
+    expect(modelApi.executeModelDraft.mock.calls.at(-1)[2]).toBe('reloaded')
   })
 })
 

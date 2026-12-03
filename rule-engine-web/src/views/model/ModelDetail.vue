@@ -621,11 +621,13 @@
     >
       <resource-test-cases kind="MODEL" :owner="model" v-if="testVisible && model.id" :key="'cases-' + testVersion" :endpoint="'/rule/model/'+model.id+'/test-cases'" :params="testJsonStr" :outcome="testResult" @apply="value => { testMode = 'json'; testJsonStr = value; syncJsonToParams(); testResult = null }" />
       <div class="version-compare-toolbar model-test-version-toolbar" data-testid="model-test-version-toolbar">
-        <span>测试版本</span>
+        <span>测试目标</span>
         <el-select :model-value="testVersion" :disabled="testSaving" data-testid="model-test-version" @change="openTestDialog">
+          <el-option v-for="id in testDraftIds" :key="'d:' + id" :value="'d:' + id" :label="'发布前草稿 #' + id" />
           <el-option v-for="item in testVersionOptions" :key="item.version" :value="item.version"
             :label="modelTestVersionLabel(item.version)" />
         </el-select>
+        <span v-if="testDraftCatalogError" class="field-help">{{ testDraftCatalogError }}</span>
         <span v-if="isHistoricalModelTest" class="field-help">历史版本仅供测试，参数不会覆盖当前配置。</span>
       </div>
       <div
@@ -660,7 +662,8 @@
               >
             </div>
             <el-button v-permission="{ code: 'model:edit', projectId: model.projectId, scope: model.scope }"
-              v-if="testLoadStatus === 'DEGRADED'"
+              v-if="testLoadStatus === 'DEGRADED' || testVersionContext?.draftId"
+              :disabled="testSaving"
               link
               type="primary"
               @click="openTestDialog(testVersion)"
@@ -716,9 +719,9 @@
         </div>
 
         <el-alert
-          v-if="model.modelFormat && !supportsOnlineExecution"
+          v-if="testModel.modelFormat && !supportsOnlineExecution"
           :title="
-            model.modelFormat +
+            testModel.modelFormat +
             ' 格式暂不支持在线执行；当前仅支持 PMML 和 ONNX'
           "
           type="warning"
@@ -729,7 +732,7 @@
           v-else
           :title="
             '模型执行超时 ' +
-            (model.executionTimeoutMs || 120000) +
+            (testModel.executionTimeoutMs || 120000) +
             ' ms；页面请求超时 ' +
             modelRequestTimeoutMs +
             ' ms'
@@ -926,7 +929,8 @@ import { historicalVersionMethods } from '@/mixins/historicalVersionMixin'
 import VersionSnapshotPanel from '@/components/common/VersionSnapshotPanel.vue'
 import { loadPagedCatalog } from '@/utils/pagedCatalog'
 import { hasPermission } from '@/security/permissionState'
-import { editableResource, submitGovernanceRequest } from '@/api/governance'
+import { getWorkspaceDraft, submitGovernanceRequest } from '@/api/governance'
+import { parseMetadataResponse } from '@/utils/metadataResponse'
 import { completeResourceChange } from '@/utils/governanceWorkspace'
 import { getResourceVersions } from '@/api/resourceVersions'
 import ResourceVersionManager from '@/components/common/ResourceVersionManager.vue'
@@ -1000,6 +1004,9 @@ const MODEL_TYPE_LABELS = {
   ML: '通用模型',
 }
 
+const testableDraft = draft => draft?.status === 'EDITING' && ['CREATE', 'UPDATE', 'RESTORE', 'ENABLE'].includes(draft.action)
+const positiveId = value => /^[1-9]\d*$/.test(String(value ?? ''))
+
 export default {
   data() {
     return {
@@ -1039,6 +1046,10 @@ export default {
       testParamSource: 'DEFAULTS',
       testSetupRequestId: 0,
       testVersion: null,
+      workspaceDraft: null,
+      effectiveTestVersion: null,
+      testDraftIds: [],
+      testDraftCatalogError: '',
       testVersionContext: null,
       testVersionOptions: [],
       testMode: 'manual',
@@ -1112,14 +1123,14 @@ export default {
         return {}
       }
     },
+    testModel() {
+      return this.testVersionContext?.model || this.model
+    },
     supportsOnlineExecution() {
-      return (
-        this.model &&
-        (this.model.modelFormat === 'PMML' || this.model.modelFormat === 'ONNX')
-      )
+      return ['PMML', 'ONNX'].includes(this.testModel.modelFormat)
     },
     genericOnnxInputs() {
-      const model = this.testVersionContext?.model || this.model
+      const model = this.testModel
       const config = this.parseModelConfig(model.modelConfig)
       if (model.modelFormat !== 'ONNX' || config.onnxTaskType !== 'GENERIC') return []
       return Object.entries(config.nodeMetadata?.inputs || {}).map(([name, metadata]) => ({
@@ -1174,10 +1185,10 @@ export default {
       )
     },
     modelRequestTimeoutMs() {
-      return (this.testVersionContext?.model?.executionTimeoutMs || this.model.executionTimeoutMs || 120000) + 5000
+      return (this.testModel.executionTimeoutMs || 120000) + 5000
     },
     isHistoricalModelTest() {
-      return Boolean(this.testVersionContext && String(this.testVersion) !== String(this.testVersionContext.currentVersion))
+      return Boolean(this.testVersionContext && this.testVersionContext.draftId == null && String(this.testVersion) !== String(this.testVersionContext.currentVersion))
     },
     testLoadStatusTitle() {
       return this.testLoadStatus === 'DEGRADED'
@@ -1271,8 +1282,10 @@ export default {
   async created() {
     await this.load()
     const version = this.$route?.query?.testVersion
-    if (this.model?.id && (version === 'current' || /^[1-9]\d*$/.test(version || ''))) {
-      this.openTestDialog(version === 'current' ? undefined : Number(version))
+    const draftId = this.$route?.query?.testDraft
+    if (this.model?.id) {
+      if (positiveId(draftId) && hasPermission('model:edit', this.model)) this.openTestDialog('d:' + draftId)
+      else if (version === 'current' || positiveId(version)) this.openTestDialog(version === 'current' ? 'current' : Number(version))
     }
   },
   activated() {
@@ -1547,8 +1560,11 @@ export default {
       this.loading = true
       try {
         const res = await api.getModel(id)
-        if (res.data?.id && hasPermission('model:edit', res.data)) res.data = await editableResource('MODEL', res.data.id, res.data)
-        this.model = res.data || {}
+        const draft = res.data?.id && hasPermission('model:edit', res.data)
+          ? (await getWorkspaceDraft('MODEL', res.data.id))?.data : null
+        this.workspaceDraft = testableDraft(draft) ? { id: draft.id, action: draft.action } : null
+        this.effectiveTestVersion = draft?.action === 'CREATE' ? null : res.data?.currentVersion
+        this.model = draft?.draftSnapshotJson ? parseMetadataResponse(draft.draftSnapshotJson) : res.data || {}
         this.normalizeModelFields()
         // 模型加载后加载变量库
         await this.loadVars()
@@ -1983,12 +1999,26 @@ export default {
     },
 
     // ========== 模型测试 ==========
+    async loadTestDraftCatalog(requestId, modelId) {
+      try {
+        const { data } = await getResourceVersions('MODEL', modelId)
+        if (!this.isActiveTestSetup(requestId, modelId)) return
+        const owners = data?.actorNames || [data?.actor]
+        const drafts = (data?.drafts || []).filter(draft => testableDraft(draft) && draft.applicant && owners.includes(draft.applicant))
+        this.testDraftIds = [...new Set([...this.testDraftIds, ...drafts.map(draft => String(draft.id))])]
+      } catch {
+        if (this.isActiveTestSetup(requestId, modelId)) this.testDraftCatalogError = '草稿目录加载失败，请重新打开测试以刷新目录。'
+      }
+    },
     async openTestDialog(selectedVersion) {
       if (this.loading || !this.model.id) return
       const requestId = ++this.testSetupRequestId
       const modelId = this.model.id
-      const version = typeof selectedVersion === 'number' || typeof selectedVersion === 'string'
-        ? selectedVersion : this.model.currentVersion
+      const defaultTarget = this.workspaceDraft ? 'd:' + this.workspaceDraft.id : this.effectiveTestVersion
+      let version = defaultTarget
+      if (selectedVersion === 'current') version = this.effectiveTestVersion
+      else if (typeof selectedVersion === 'number' || typeof selectedVersion === 'string') version = selectedVersion
+      const draftId = /^d:([1-9]\d*)$/.exec(String(version))?.[1]
       this.testVersion = version
       this.testVersionContext = null
       this.testExecutionRequestId++
@@ -1998,6 +2028,10 @@ export default {
       this.testLoadStatus = 'LOADING'
       this.testLoadError = ''
       this.testLoadWarnings = []
+      this.testDraftCatalogError = ''
+      this.testDraftIds = [...new Set([this.workspaceDraft?.id, draftId].filter(positiveId).map(String))]
+      this.testVersionOptions = this.workspaceDraft?.action === 'CREATE' ? [] : this.versionList.length
+        ? [...this.versionList] : [this.effectiveTestVersion].filter(positiveId).map(value => ({ version: value }))
       this.testParamSource = 'DEFAULTS'
       this.testFields = []
       this.testParams = {}
@@ -2012,8 +2046,7 @@ export default {
 
       try {
         const warnings = []
-        if (!/^[1-9]\d*$/.test(String(version || ''))) throw new Error('模型尚无可测试的配置版本，请先保存并审批模型配置')
-        this.testVersionOptions = this.versionList.length ? [...this.versionList] : [{ version }]
+        if (hasPermission('model:edit', this.model)) this.loadTestDraftCatalog(requestId, modelId)
         api.listVersions(modelId).then((response) => {
           if (!this.isActiveTestSetup(requestId, modelId)) return
           const versions = response.data || []
@@ -2021,13 +2054,18 @@ export default {
         }).catch(() => {
           // 版本目录加载失败不改变用户已经选定的版本；执行上下文仍必须独立验证成功。
         })
-        const response = await api.getModelVersionTestContext(modelId, version)
+        if (!draftId && !positiveId(version)) throw new Error('请选择可测试的模型草稿或已发布版本')
+        const response = draftId ? await api.getModelDraftTestContext(modelId, draftId)
+          : await api.getModelVersionTestContext(modelId, version)
         if (!this.isActiveTestSetup(requestId, modelId)) return
         const context = response.data
-        if (!context || String(context.modelId) !== String(modelId) || String(context.version) !== String(version)
-          || !/^[1-9]\d*$/.test(String(context.currentVersion || ''))
+        const sameTarget = draftId
+          ? String(context?.draftId) === draftId && context.snapshotDigest && context.executionSource === 'DRAFT'
+          : context?.draftId == null && String(context?.version) === String(version) && positiveId(context?.currentVersion)
+            && String(context?.model?.currentVersion) === String(version)
+        if (!sameTarget || String(context.modelId) !== String(modelId)
           || !context.configurationDigest || !context.modelDigest || !context.model
-          || String(context.model.id) !== String(modelId) || String(context.model.currentVersion) !== String(version)
+          || String(context.model.id) !== String(modelId)
           || !Array.isArray(context.schema?.inputs) || !Array.isArray(context.schema?.outputs)) {
           throw new Error('模型版本执行快照不完整或与选定版本不一致')
         }
@@ -2040,10 +2078,7 @@ export default {
         let configParams = null
         let configParamSource = 'CONFIG_SAMPLE'
         try {
-          const sampleModel = String(version) === String(context.currentVersion) && hasPermission('model:edit',freshModel)
-            ? await editableResource('MODEL',modelId,freshModel) : freshModel
-          if (!this.isActiveTestSetup(requestId, modelId)) return
-          const rawConfig = sampleModel?.modelConfig
+          const rawConfig = freshModel.modelConfig
           const config =
             typeof rawConfig === 'string'
               ? JSON.parse(rawConfig)
@@ -2115,7 +2150,7 @@ export default {
       }
     },
     modelTestVersionLabel(version) {
-      const current = this.testVersionContext?.currentVersion
+      const current = this.testVersionContext?.currentVersion ?? this.effectiveTestVersion
       const entry = this.testVersionOptions.find(item => String(item.version) === String(version)) || { version }
       return `${versionDisplayLabel(entry)}${current == null ? '' : String(version) === String(current) ? ' · 载入时现行版本' : ' · 历史配置'}`
     },
@@ -2266,14 +2301,16 @@ export default {
       catch (error) { this.$message.error('测试参数无效: ' + error.message); return }
       this.testExecuting = true
       try {
-        const res = await api.executeModel(
-          modelId,
-          stringifyExactJson(params),
-          this.modelRequestTimeoutMs,
-          context.version
-        )
+        const paramsJson = stringifyExactJson(params)
+        const res = context.draftId == null
+          ? await api.executeModel(modelId, paramsJson, this.modelRequestTimeoutMs, context.version)
+          : await api.executeModelDraft(modelId, context.draftId, context.configurationDigest, paramsJson, this.modelRequestTimeoutMs)
         if (!this.isActiveTestExecution(requestId, modelId)) return
-        if (String(res.data?.version) !== String(context.version)
+        const sameTarget = context.draftId == null
+          ? res.data?.draftId == null && String(res.data?.version) === String(context.version)
+          : String(res.data?.draftId) === String(context.draftId) && String(res.data?.modelId) === String(modelId)
+            && res.data?.executionSource === context.executionSource && res.data?.snapshotDigest === context.snapshotDigest
+        if (!sameTarget
           || res.data?.configurationDigest !== context.configurationDigest || res.data?.modelDigest !== context.modelDigest) {
           throw new Error('执行结果与选定模型版本不一致，请重新载入后测试')
         }
@@ -2313,13 +2350,16 @@ export default {
       catch (error) { this.$message.error('测试参数无效: ' + error.message); return }
       this.testSaving = true
       try {
-        const response = await api.saveTestParams(
-          modelId,
-          stringifyExactJson(params),
-          this.testVersionContext.version
-        )
+        const context = this.testVersionContext
+        const paramsJson = stringifyExactJson(params)
+        const response = context.draftId == null
+          ? await api.saveTestParams(modelId, paramsJson, context.version)
+          : await api.saveModelDraftTestParams(modelId, context.draftId, context.snapshotDigest, paramsJson)
         if (!this.isActiveTestSave(requestId, modelId)) return
         await completeResourceChange(this, response, () => this.load())
+        if (context.draftId != null && this.isActiveTestSave(requestId, modelId)) {
+          await this.openTestDialog('d:' + context.draftId)
+        }
       } catch (e) {
         if (this.isActiveTestSave(requestId, modelId)) {
           this.$message.error('保存失败: ' + (e.message || e))

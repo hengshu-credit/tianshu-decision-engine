@@ -48,6 +48,7 @@ public class RuleModelService {
     @Resource @org.springframework.context.annotation.Lazy private ResourceVersionService resourceVersions;
     @Resource @org.springframework.context.annotation.Lazy
     private ModelVersionTestService modelVersionTests;
+    @Resource private ModelDraftTestService modelDraftTests;
 
 
     public static final String SCOPE_GLOBAL = "GLOBAL";
@@ -1056,6 +1057,17 @@ public class RuleModelService {
         return modelVersionTests.execute(requireTestVersion(modelId, version), params);
     }
 
+    public Map<String, Object> draftTestContext(Long modelId, Long draftId, String actor) {
+        return modelVersionTests.draftContext(modelDraftTests.load(modelId, draftId, actor));
+    }
+
+    public Map<String, Object> executeDraft(Long modelId, Long draftId, String actor, String configurationDigest,
+                                           Map<String, Object> params) {
+        if (configurationDigest == null || configurationDigest.isBlank())
+            throw new IllegalArgumentException("缺少草稿配置摘要，请重新打开测试");
+        return modelVersionTests.executeDraft(modelDraftTests.load(modelId, draftId, actor), configurationDigest, params);
+    }
+
     private RuleModelVersion requireTestVersion(Long modelId, Integer version) {
         if (version == null || version <= 0) throw new IllegalArgumentException("请选择有效的模型版本");
         RuleModelVersion snapshot = getVersionWithContent(modelId, version);
@@ -1068,9 +1080,14 @@ public class RuleModelService {
         return snapshot;
     }
 
+    public void validateSavedTestParams(String testParams) {
+        validateTestParamsSize(testParams);
+        new RuleTestExpectationService().readJsonObject(testParams, "测试参数");
+    }
+
     /** 调用者与创建审批草稿保持同一事务，行锁防止把旧样例挂到新配置。 */
     public RuleModel prepareVersionSampleDraft(Long modelId, Integer version, String testParams) {
-        validateTestParamsSize(testParams);
+        validateSavedTestParams(testParams);
         RuleModel model = modelMapper.selectOne(new LambdaQueryWrapper<RuleModel>()
                 .eq(RuleModel::getId, modelId).last("FOR UPDATE"));
         if (model == null || Integer.valueOf(-1).equals(model.getStatus())) throw new IllegalArgumentException("模型不存在或已删除");
@@ -1078,7 +1095,6 @@ public class RuleModelService {
             throw new IllegalArgumentException("模型当前版本已变化，不能把历史版本样例覆盖到当前配置");
         }
         modelVersionTests.context(requireTestVersion(modelId, version));
-        new RuleTestExpectationService().readJsonObject(testParams, "测试参数");
         com.alibaba.fastjson.JSONObject config = emptyText(model.getModelConfig())
                 ? new com.alibaba.fastjson.JSONObject() : com.alibaba.fastjson.JSON.parseObject(model.getModelConfig());
         config.put("testParams", testParams);

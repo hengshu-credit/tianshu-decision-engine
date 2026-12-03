@@ -853,8 +853,9 @@ export default {
         const businessOptions = versions.filter(item => item.bindingId != null && item.available !== false).map(item => ({
           value: `BUSINESS_VERSION:${item.bindingId}`, source: { sourceType: 'BUSINESS_VERSION', sourceId: String(item.bindingId) }, label: `指定业务版本 v${item.version}（跟随覆盖发布）`,
         }))
-        this.testSourceOptions = [...(businessOptions.length ? [{ value: 'LATEST', source: { sourceType: 'LATEST' }, label: '最新版（当前生产）' }] : []),
-          ...businessOptions, ...revisionOptions.filter(item => item.source.lockVersion != null), ...versionOptions,
+        this.testSourceOptions = [...revisionOptions.filter(item => item.source.lockVersion != null),
+          ...(businessOptions.length ? [{ value: 'LATEST', source: { sourceType: 'LATEST' }, label: '最新版（当前生产）' }] : []),
+          ...businessOptions, ...versionOptions,
           ...revisionOptions.filter(item => item.source.lockVersion == null)]
         if (!this.testSourceOptions.length) this.testSourceOptions = [{ value: 'WORKSPACE', source: { sourceType: 'WORKSPACE' }, label: '旧版工作区（没有修订记录）' }]
         this.selectedTestSourceValue = this.testSourceOptions[0].value

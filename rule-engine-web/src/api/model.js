@@ -25,6 +25,7 @@ export function checkModelCode(modelCode, scope, projectId, excludeId) {
 /** 上传模型文件 */
 export function uploadModel(formData, onUploadProgress) {
   return request({
+    ...metadataResponse,
     url: '/rule/model/upload',
     method: 'post',
     data: formData,
@@ -116,6 +117,26 @@ export function executeModel(id, params, timeoutMs, version) {
 /** 一次读取选定模型版本的冻结字段、样例与执行归因。 */
 export function getModelVersionTestContext(id, version) {
   return request({ url: `/rule/model/version/${id}/${version}/test-context`, method: 'get' })
+}
+
+export function getModelDraftTestContext(id, draftId) {
+  return request({ url: `/rule/model/draft/${id}/${draftId}/test-context`, method: 'get' })
+}
+
+export function executeModelDraft(id, draftId, configurationDigest, paramsJson, timeout) {
+  return request({
+    url: `/rule/model/draft/${id}/${draftId}/execute`, method: 'post',
+    params: { configurationDigest }, data: paramsJson, timeout,
+    headers: { 'Content-Type': 'application/json' }
+  })
+}
+
+export function saveModelDraftTestParams(id, draftId, expectedSnapshotDigest, testParams) {
+  return request({
+    ...metadataResponse,
+    url: `/rule/model/draft/${id}/${draftId}/testParams`, method: 'post',
+    data: { expectedSnapshotDigest, testParams }
+  })
 }
 
 /** 保存模型测试参数（JSON） */

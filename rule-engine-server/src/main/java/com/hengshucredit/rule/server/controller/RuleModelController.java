@@ -15,6 +15,7 @@ import com.hengshucredit.rule.server.governance.GovernanceApprovalService;
 import com.hengshucredit.rule.server.governance.GovernanceRequestView;
 import com.hengshucredit.rule.server.governance.GovernedProjectionMutation;
 import com.hengshucredit.rule.server.governance.LegacyGovernanceRestoreService;
+import com.hengshucredit.rule.server.security.ConsoleAccessDeniedException;
 import com.hengshucredit.rule.server.security.RequirePermission;
 import com.hengshucredit.rule.server.service.ConsoleOperatorResolver;
 import com.hengshucredit.rule.server.service.RuleModelService;
@@ -25,8 +26,11 @@ import org.springframework.web.bind.annotation.*;
 import org.springframework.web.multipart.MultipartFile;
 
 import jakarta.annotation.Resource;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
+import java.util.function.Function;
 
 @RestController
 @RequestMapping("/api/rule/model")
@@ -289,15 +293,45 @@ public class RuleModelController {
     @PostMapping("/execute/{id}")
     public ApiResponse<Map<String, Object>> execute(@PathVariable Long id, @RequestBody String requestJson,
                                           @RequestParam(required = false) Integer version) {
-        long start = System.currentTimeMillis();
         RuleModel model = version == null ? modelService.getDetail(id) : new RuleModel();
+        if (version == null && model != null && Integer.valueOf(0).equals(model.getStatus())
+                && governanceApprovalService.draftResourceIds("MODEL", List.of(id)).contains(id)) {
+            throw new IllegalArgumentException("请选择要测试的模型草稿");
+        }
         if (version != null) model.setId(id);
-        Map<String, Object> params = Map.of();
+        Map<String, Object> target = version == null ? Map.of() : Map.of("modelId", id.toString(), "version", version);
+        return executeTest(model, target, requestJson, params -> version == null
+                ? modelService.execute(id, params) : modelService.executeVersion(id, version, params));
+    }
+
+    @GetMapping("/draft/{id}/{requestId}/test-context")
+    @RequirePermission("model:edit")
+    public ApiResponse<Map<String, Object>> draftTestContext(@PathVariable Long id, @PathVariable Long requestId) {
+        return ApiResponse.ok(modelService.draftTestContext(id, requestId, operatorResolver.resolve()));
+    }
+
+    @PostMapping("/draft/{id}/{requestId}/execute")
+    @RequirePermission("model:edit")
+    public ApiResponse<Map<String, Object>> executeDraft(@PathVariable Long id, @PathVariable Long requestId,
+            @RequestParam String configurationDigest, @RequestBody String requestJson) {
+        RuleModel model = new RuleModel();
+        model.setId(id);
+        Map<String, Object> target = Map.of("modelId", id.toString(), "draftId", requestId.toString(),
+                "configurationDigest", configurationDigest);
+        return executeTest(model, target, requestJson, params ->
+                modelService.executeDraft(id, requestId, operatorResolver.resolve(), configurationDigest, params));
+    }
+
+    private ApiResponse<Map<String, Object>> executeTest(RuleModel model, Map<String, Object> target,
+            String requestJson, Function<Map<String, Object>, Map<String, Object>> execute) {
+        long start = System.currentTimeMillis();
+        Map<String, Object> logRequest = new LinkedHashMap<>(target);
         try {
-            params = new com.hengshucredit.rule.server.service.RuleTestExpectationService().readJsonObject(requestJson, "模型测试参数");
-            Map<String, Object> result = version == null ? modelService.execute(id, params)
-                    : modelService.executeVersion(id, version, params);
-            if (version != null) {
+            var params = new com.hengshucredit.rule.server.service.RuleTestExpectationService().readJsonObject(requestJson, "模型测试参数");
+            if (target.isEmpty()) logRequest = params;
+            else logRequest.put("params", params);
+            Map<String, Object> result = execute.apply(params);
+            if (!target.isEmpty()) {
                 model.setModelCode((String) result.get("modelCode"));
                 model.setModelName((String) result.get("modelName"));
                 model.setProjectCode((String) result.get("projectCode"));
@@ -305,28 +339,30 @@ public class RuleModelController {
             }
             if (!modelExecutionSucceeded(result)) {
                 String error = modelExecutionError(result);
-                logModelExecute(model, modelTestLogRequest(id, version, params), result,
+                logModelExecute(model, logRequest, result,
                         error, System.currentTimeMillis() - start);
                 com.hengshucredit.rule.model.PlatformCode code = "THROTTLED".equals(result.get("executionStatus"))
                         ? com.hengshucredit.rule.model.PlatformCode.CAPACITY_EXCEEDED
                         : com.hengshucredit.rule.model.PlatformCode.MODEL_EXECUTION_ERROR;
                 return ApiResponse.fail(code, error);
             }
-            logModelExecute(model, modelTestLogRequest(id, version, params), result, null, System.currentTimeMillis() - start);
+            logModelExecute(model, logRequest, result, null, System.currentTimeMillis() - start);
             return ApiResponse.ok(result);
         } catch (IllegalArgumentException e) {
-            logModelExecute(model, modelTestLogRequest(id, version, params), null, e.getMessage(), System.currentTimeMillis() - start);
+            logModelExecute(model, logRequest, null, e.getMessage(), System.currentTimeMillis() - start);
             return ApiResponse.fail(e);
+        } catch (ConsoleAccessDeniedException denied) {
+            throw denied;
         } catch (RuntimeException e) {
             ExecutionCapacityException capacity = ExecutionCapacityException.find(e);
             if (capacity != null) {
-                logModelExecute(model, modelTestLogRequest(id, version, params), null,
+                logModelExecute(model, logRequest, null,
                         capacity.getMessage(), System.currentTimeMillis() - start);
                 return ApiResponse.fail(com.hengshucredit.rule.model.PlatformCode.CAPACITY_EXCEEDED, capacity.getMessage());
             }
             String msg = e.getMessage();
             if (msg == null || msg.isEmpty()) msg = e.toString();
-            logModelExecute(model, modelTestLogRequest(id, version, params), null, "模型执行失败: " + msg, System.currentTimeMillis() - start);
+            logModelExecute(model, logRequest, null, "模型执行失败: " + msg, System.currentTimeMillis() - start);
             return ApiResponse.fail(com.hengshucredit.rule.model.PlatformCode.MODEL_EXECUTION_ERROR, msg);
         }
     }
@@ -342,10 +378,6 @@ public class RuleModelController {
         Object value = result.get("error");
         if (value == null) value = result.get("message");
         return value == null ? "模型执行失败" : String.valueOf(value);
-    }
-
-    private Map<String, Object> modelTestLogRequest(Long id, Integer version, Map<String, Object> params) {
-        return version == null ? params : Map.of("modelId", String.valueOf(id), "version", version, "params", params);
     }
 
     @GetMapping("/version/{id}/{version}/test-context")
@@ -364,11 +396,30 @@ public class RuleModelController {
         GovernanceRequestView workspace = governanceApprovalService.editableWorkspace("MODEL",id,actor);
         String summary = "修改模型 v" + version + " 的测试参数";
         if (workspace == null) return ApiResponse.ok(createModelDraft(draft, "UPDATE", summary));
-        // 测试入口只改样例，保留同一工作区尚未发布的字段、制品及其他配置。
+        return saveWorkspaceSample(workspace, body.get("testParams"), actor, summary);
+    }
+
+    @PostMapping("/draft/{id}/{requestId}/testParams")
+    @RequirePermission("model:edit")
+    @org.springframework.transaction.annotation.Transactional
+    public ApiResponse<GovernanceRequestView> saveDraftTestParams(@PathVariable Long id, @PathVariable Long requestId,
+            @RequestBody Map<String, String> body) {
+        String actor = operatorResolver.resolve();
+        GovernanceRequestView workspace = governanceApprovalService.editableModelDraft(id, requestId, actor);
+        if (workspace.snapshotDigest() == null || !Objects.equals(workspace.snapshotDigest(), body.get("expectedSnapshotDigest"))) {
+            throw new IllegalArgumentException("模型草稿已变更，请重新载入后保存测试参数");
+        }
+        String params = body.get("testParams");
+        modelService.validateSavedTestParams(params);
+        return saveWorkspaceSample(workspace, params, actor, "修改模型草稿的测试参数");
+    }
+
+    private ApiResponse<GovernanceRequestView> saveWorkspaceSample(GovernanceRequestView workspace,
+            String params, String actor, String summary) {
         var snapshot = JSON.parseObject(workspace.draftSnapshotJson());
         String raw = snapshot.getString("modelConfig");
         var config = raw == null || raw.isBlank() ? new com.alibaba.fastjson.JSONObject() : JSON.parseObject(raw);
-        config.put("testParams",body.get("testParams"));
+        config.put("testParams",params);
         config.put("testParamsSource","SAVED");
         snapshot.put("modelConfig",config.toJSONString());
         var change = new GovernanceDraftRequest();
