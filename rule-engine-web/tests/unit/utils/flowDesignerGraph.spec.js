@@ -649,6 +649,8 @@ describe('flowDesignerGraph', () => {
       const incoming = layout.edges.filter(e => e.targetNodeId === 'join')
       expect(incoming.map(e => e.text.value)).toEqual(tasks.map(n => n.id))
       expectMergeTrunk(incoming, axis, cross, into)
+      const bent = incoming.find(e => e.pointsList.length > 2)
+      expect(Math.abs(bent.endPoint[axis] - bent.pointsList.at(-2)[axis])).toBeGreaterThanOrEqual(30)
       expect(layoutGraphByAnchors(layout, { gridSize: 20 })).toEqual(layout)
     })
 
@@ -715,7 +717,7 @@ describe('flowDesignerGraph', () => {
     expectMergeTrunk(incoming, 'x', 'y', 3)
     // 目标端口前的默认通道被 block 横向覆盖；可用通道在其左边界外。
     const end = incoming[0].endPoint
-    expect(Math.abs((end.x - 20) - obstacle.x)).toBeLessThan(80)
+    expect(Math.abs((end.x - 30) - obstacle.x)).toBeLessThan(80)
     const bent = incoming.find(edge => edge.pointsList.length > 2)
     expect(bent.pointsList[1].x).toBeLessThan(obstacle.x - 80)
     expect(obstacle.y).toBeGreaterThan(Math.min(bent.startPoint.y, end.y))

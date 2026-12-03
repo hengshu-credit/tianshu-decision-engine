@@ -417,7 +417,7 @@ test('历史授信流程一键美化后八条入边共用汇合通道，各自�
   const verticalLeg = paths.flatMap(path => path.legs).find(leg => 'x' in leg)
   expect(verticalLeg).toBeDefined()
   const trunk = verticalLeg.x
-  expect(trunk).toBeLessThan(port.x)
+  expect(port.x - trunk).toBeGreaterThanOrEqual(30)
   for (const { start, end, legs } of paths) {
     expect(start.x).toBeLessThan(trunk)
     expect(end).toEqual(port)

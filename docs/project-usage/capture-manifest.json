@@ -156,7 +156,7 @@
     },
     "credit-strategy-flow": {
       "source": "当前生产构建连接隔离演示后端；从控制台登录并读取演示项目与历史业务记录。",
-      "capturedAt": "2026-12-03T03:03:53.884Z",
+      "capturedAt": "2026-12-03T03:41:17.395Z",
       "project": "HENGSHUCREDIT",
       "rule": "CREDIT_ADMISSION",
       "flowViewport": {

@@ -79,6 +79,8 @@ const ANCHOR_DIRECTIONS = ['top', 'right', 'bottom', 'left']
 
 const OPPOSITE_DIRECTION = { top: 'bottom', right: 'left', bottom: 'top', left: 'right' }
 const LAYOUT_GRID_SIZE = 20
+// 入口直段同时容纳折线圆角和箭头，使汇合点与节点轮廓分开。
+export const MERGE_ENTRY_GAP = 30
 
 const DEFAULT_LAYOUT_OPTIONS = {
   horizontalGap: 240,
@@ -534,8 +536,9 @@ function routeIncomingBranches(group, nodes, anchors, endpoint, crossesOtherNode
     group.forEach((edge, i) => setLayoutRoute(edge, paths[i], axis, lane, starts[i]))
     return true
   }
-  if (centeredLane > lower && centeredLane < upper && tryLane(centeredLane)) return
-  if (tryLane(upper - Math.min(LAYOUT_GRID_SIZE, (upper - lower) / 2))) return
+  const preferredLane = upper - Math.min(MERGE_ENTRY_GAP, (upper - lower) / 2)
+  if (centeredLane > lower && centeredLane <= preferredLane && tryLane(centeredLane)) return
+  if (tryLane(preferredLane)) return
 
   // 主干越过节点边界才会改变碰撞结果。只需试边界之间的空隙，窄于一格也可汇合。
   const boundaries = [lower, upper]

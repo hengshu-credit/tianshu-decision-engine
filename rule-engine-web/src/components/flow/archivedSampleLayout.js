@@ -1,4 +1,5 @@
 import pricingLayout from '../../../../docker/hengshu-supplier/integration/pricing_layout.json'
+import { MERGE_ENTRY_GAP } from './flowDesignerGraph'
 
 // Archived sample drawings keep their IDs across imports. Compare their original geometry,
 // including hand-routable bends and label positions, before applying a presentation layout.
@@ -17,6 +18,8 @@ const signatures = new Map([
   // Exact presentations from the previous release, including copies saved by the designer.
   ['3c195b2c', 'placedAdmission'],
   ['7e50932b', 'placedAdmission'],
+  ['a4e77318', 'placedAdmission'], // 已共用主干、但主干紧贴结论节点的授信与加额版
+  ['18726395', 'placedAdmission'],
   ['b05e58f8', 'labels'],
   ['4c5d080a', 'pricing'],
   ['aa4854d0', 'kyc'],
@@ -95,9 +98,13 @@ function fanBranches(hub, branches, connect) {
   })
 }
 
-function mergeBranches(hub, branches, connect) {
+function mergeBranches(hub, branches, connect, entryGap = 0) {
+  const sourceX = Math.max(...branches.map(n => anchor(n, 1).x))
+  // 最短支路留出折线圆角的 12px，只把结论节点移动到足以容纳入口直段的位置。
+  const corridor = anchor(hub, 3).x - sourceX
+  if (entryGap > 0) hub.x += Math.max(0, 12 + entryGap - corridor)
   const targetX = anchor(hub, 3).x
-  const trunkX = (Math.max(...branches.map(n => anchor(n, 1).x)) + targetX) / 2
+  const trunkX = Math.min((sourceX + targetX) / 2, targetX - entryGap)
   for (const branch of branches) {
     const bends = branch.y === hub.y ? [] : [[trunkX, branch.y], [trunkX, hub.y]]
     const caption = [(anchor(branch, 1).x + trunkX) / 2, branch.y]
@@ -198,7 +205,7 @@ function layoutAdmission(nodes, connect) {
   if (nodes.length === 28) return
   // The seven rejections and the approval share one trunk into the post-review step.
   place(nodes[28], 860, 600)
-  mergeBranches(nodes[28], [...exits, tail[4]], connect)
+  mergeBranches(nodes[28], [...exits, tail[4]], connect, MERGE_ENTRY_GAP)
   nodes.slice(29, 33).forEach((node, index) => {
     place(node, 1080, 600 - 120 * index)
     connect(nodes[28 + index], node, index ? 0 : 1, index ? 2 : 3)
@@ -234,7 +241,9 @@ export function layoutArchivedSample(graph, defaultType) {
       const hub = result.nodes.find(n => n.properties.nodeName === '授信结论分层')
       const byId = new Map(result.nodes.map(n => [n.id, n]))
       const branches = result.edges.filter(e => e.targetNodeId === hub.id).map(e => byId.get(e.sourceNodeId))
-      mergeBranches(hub, branches, connect)
+      mergeBranches(hub, branches, connect, MERGE_ENTRY_GAP)
+      const outgoing = result.edges.find(e => e.sourceNodeId === hub.id)
+      connect(hub, byId.get(outgoing.targetNodeId), 1, 3)
     }
     for (const edge of result.edges) {
       if (!edge.text?.value) continue
