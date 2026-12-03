@@ -47,7 +47,7 @@
             <div class="hero-actions">
               <a class="button button-quiet button-link" href="https://hengshucredit.com/" target="_blank" rel="noreferrer"><span class="button-icon button-icon-logo"><img src="project-usage/hengshucredit_animated.svg" alt="" /></span><span>官网</span></a>
               <a class="button button-quiet button-link" href="https://github.com/hengshu-credit/tianshu-decision-engine" target="_blank" rel="noreferrer"><span class="button-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 22v-4a4.8 4.8 0 0 0-1-3.5c3 0 6-2 6-5.5.08-1.25-.27-2.48-1-3.5.28-1.15.28-2.35 0-3.5 0 0-1 0-3 1.5-2.64-.5-5.36-.5-8 0C6 2 5 2 5 2c-.3 1.15-.3 2.35 0 3.5A5.4 5.4 0 0 0 4 9c0 3.5 3 5.5 6 5.5-.39.49-.68 1.05-.85 1.65-.17.6-.22 1.23-.15 1.85v4M9 18c-4.51 2-5-2-7-2" /></svg></span><span>开源</span></a>
-              <a class="button button-quiet button-link" href="#params"><span class="button-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h3m4 0h11M3 12h11m4 0h3M3 18h5m4 0h9" /><circle cx="8" cy="6" r="2" /><circle cx="16" cy="12" r="2" /><circle cx="10" cy="18" r="2" /></svg></span><span>参数</span></a>
+              <a class="button button-primary button-link" href="#params"><span class="button-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h3m4 0h11M3 12h11m4 0h3M3 18h5m4 0h9" /><circle cx="8" cy="6" r="2" /><circle cx="16" cy="12" r="2" /><circle cx="10" cy="18" r="2" /></svg></span><span>参数</span></a>
               <a class="button button-quiet button-link" href="java-service-integration.html"><span class="button-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 3v5m8-5v5M6 8h12v3a6 6 0 0 1-12 0V8Zm6 9v4" /></svg></span><span>接入</span></a>
             </div>
           </div>
@@ -65,7 +65,7 @@
           </div>
         </section>
 
-        <div class="notice notice-blue"><span class="notice-icon">i</span><p>每个部署模块都可以单独执行。生产环境请使用 Secret/KMS 注入密码和密钥，并在 readiness 返回 UP 后再接入业务流量。</p></div>
+        <div class="notice notice-blue"><span class="notice-icon" aria-hidden="true">i</span><p>每个部署模块都可以单独执行。生产环境请使用 Secret/KMS 注入密码和密钥，并在 readiness 返回 UP 后再接入业务流量。</p></div>
 
         <div class="deployment-body">
 <section class="manual-section deployment-section" id="console-bootstrap" data-search="管理员初始化与恢复 首次启动后访问控制台，会自动进入注册页面。设置超级管理员用户名、显示名称和密码即可完成初始化，不依赖 SMTP；无需在环境文件填写管理员账号或密码。初始化标记及账户保存于当前 MySQL 数据库，重启保留原账户和引擎内容。已有系统升级后不会重新开放首次初始化。 系统仅保留一个 SUPER_ADMIN 身份。历史重复超管在升级启动或签发恢复码时合并：优先保留初始化标记指向的有效账号，否则选择最早的有效超管；全部停用时保留标记账号，标记无效则保留最早的超管供恢复。主账号 ID 和授权不变，其余超管归档并撤销登录及令牌；原操作人名称保留，草稿和迁移记录归属由主账号继承。合并后账户列表不展示归档账号，不能重新启用或向其他账号分配超管角色；普通账号及其授权不受影响。 普通用户随后仍按邮箱注册和管理员授权流程使用系统。只使用 .env.server 、 .env.client 及对应 .example 模板，其他环境文件不参与配置。 若超管账号和密码都忘记，由具备服务器权限的运维生成一次性恢复码： # 本仓库服务端 Compose：沿用原项目名和配置，只执行维护命令
@@ -649,8 +649,8 @@ curl -X POST http://localhost:8080/api/rule/sync/execute/RC_PRICING_TABLE \
               <span>上海市 · <a href="https://hengshucredit.com/" target="_blank" rel="noreferrer">hengshucredit.com ↗</a></span>
             </div>
             <div class="footer-social">
-              <a class="footer-qr" href="https://hengshucredit.com/" target="_blank" rel="noreferrer"><img src="project-usage/itlubber.svg" alt="微信号二维码" /><span>微信号</span></a>
-              <a class="footer-qr footer-qr--official" href="project-usage/hscreditlab.png" target="_blank" rel="noreferrer"><img src="project-usage/hscreditlab.png" alt="公众号 hscreditlab 二维码" /><span>公众号：hscreditlab</span></a>
+              <a class="footer-qr" href="project-usage/itlubber.svg" target="_blank" rel="noreferrer"><img src="project-usage/itlubber.svg" alt="微信 itlubber 二维码" /><span>微信：itlubber</span></a>
+              <a class="footer-qr" href="project-usage/hscreditlab.png" target="_blank" rel="noreferrer"><img src="project-usage/hscreditlab.png" alt="公众号 hscreditlab 二维码" /><span>公众号：hscreditlab</span></a>
             </div>
           </div>
         </footer>

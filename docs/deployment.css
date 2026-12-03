@@ -5,7 +5,7 @@
   gap: clamp(28px, 3vw, 48px);
   height: auto;
   min-height: 0;
-  padding: 76px 0 62px;
+  padding: clamp(32px, 4vw, 56px) 0 24px;
 }
 
 .deployment-page .deployment-hero .hero-main {
@@ -23,7 +23,7 @@
   min-height: 420px;
   overflow: hidden;
   border: 1px solid rgba(126, 145, 255, .28);
-  border-radius: 18px;
+  border-radius: 0;
   color: #eaf0ff;
   background: radial-gradient(circle at 50% 45%, rgba(54, 76, 178, .48), transparent 42%), #090f2a;
   box-shadow: 0 28px 70px rgba(31, 47, 125, .2), inset 0 1px 0 rgba(255, 255, 255, .1);
@@ -35,7 +35,7 @@
 .hero-visual-head i { display: inline-block; width: 6px; height: 6px; margin-right: 6px; border-radius: 50%; background: #46e4d4; box-shadow: 0 0 0 4px rgba(70, 228, 212, .12), 0 0 14px #46e4d4; }
 .hero-visual-head b { color: #67e6c9; font-size: 8px; }
 .hero-visual-stage { position: relative; min-height: 333px; }
-.hero-visual-node { position: absolute; z-index: 2; display: grid; place-items: center; width: 112px; min-height: 78px; padding: 10px 8px; border: 1px solid rgba(132, 151, 255, .55); border-radius: 12px; text-align: center; background: rgba(20, 31, 78, .88); box-shadow: 0 0 0 7px rgba(80, 98, 221, .1), 0 12px 28px rgba(0, 0, 0, .2); }
+.hero-visual-node { position: absolute; z-index: 2; display: grid; place-items: center; width: 112px; min-height: 78px; padding: 10px 8px; border: 1px solid rgba(132, 151, 255, .55); border-radius: 0; text-align: center; background: rgba(20, 31, 78, .88); box-shadow: 0 0 0 7px rgba(80, 98, 221, .1), 0 12px 28px rgba(0, 0, 0, .2); }
 .hero-visual-node span { color: #6be7d3; font: 800 9px/1 ui-monospace, monospace; }
 .hero-visual-node strong { margin-top: 6px; color: #fff; font-size: 11px; letter-spacing: .06em; }
 .hero-visual-node small { margin-top: 3px; color: #9ba8d4; font-size: 9px; }
@@ -62,7 +62,7 @@
 }
 
 @media (max-width: 540px) {
-  .hero-visual { min-height: 330px; border-radius: 15px; }
+  .hero-visual { min-height: 330px; }
   .hero-visual-stage { min-height: 243px; }
   .hero-visual-node { width: 94px; min-height: 70px; }
   .hero-visual-flow { min-height: 243px; gap: 4px; }
@@ -79,7 +79,6 @@
 }
 
 .deployment-page .deployment-hero .hero-actions {
-  display: flex;
   align-items: center;
   flex-wrap: wrap;
   gap: 12px;
@@ -114,10 +113,12 @@
 
 .deployment-page .deployment-section {
   overflow: visible;
+  overflow-wrap: anywhere;
 }
 
 .deployment-page .deployment-section h2 {
   max-width: 900px;
+  font-size: clamp(22px, 2.3vw, 28px);
   margin-top: 0;
 }
 
@@ -136,6 +137,8 @@
 .deployment-page .deployment-section p,
 .deployment-page .deployment-section li {
   color: var(--ink-muted);
+  font-size: 15px;
+  line-height: 1.75;
 }
 
 .deployment-page .deployment-section > p {
@@ -168,7 +171,7 @@
   border-spacing: 0;
   overflow: hidden;
   border: 1px solid var(--line);
-  border-radius: 14px;
+  border-radius: 0;
   background: var(--surface);
   box-shadow: 0 8px 24px rgba(30, 43, 81, .04);
 }
@@ -179,14 +182,13 @@
   border-bottom: 1px solid var(--line);
   text-align: left;
   vertical-align: top;
-  font-size: 12px;
+  font-size: 14px;
   line-height: 1.55;
 }
 
 .deployment-page .deployment-section th {
   color: var(--ink);
   background: var(--surface-soft);
-  font-size: 11px;
   font-weight: 800;
 }
 
@@ -197,7 +199,7 @@
 .deployment-page .deployment-section code {
   padding: 2px 5px;
   border: 1px solid rgba(75, 92, 255, .13);
-  border-radius: 5px;
+  border-radius: 0;
   color: var(--brand-deep);
   background: #eef1ff;
   font: 12px/1.4 ui-monospace, SFMono-Regular, Consolas, monospace;
@@ -206,13 +208,14 @@
 .deployment-page .deployment-section pre {
   max-width: 100%;
   margin: 17px 0 28px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
   padding: 17px 19px;
   overflow-x: auto;
   border: 1px solid rgba(126, 145, 255, .22);
-  border-radius: 13px;
+  border-radius: 0;
   color: #eaf0ff;
   background: #10142d;
-  box-shadow: 0 16px 35px rgba(16, 20, 45, .12);
 }
 
 .deployment-page .deployment-section pre code {
@@ -220,7 +223,7 @@
   border: 0;
   color: inherit;
   background: transparent;
-  font-size: 12px;
+  font-size: 13px;
   line-height: 1.65;
 }
 
@@ -241,13 +244,13 @@
   padding-top: 4px;
 }
 
-body.dark .deployment-page .deployment-section code {
+body.dark.deployment-page .deployment-section :not(pre) > code {
   border-color: #354170;
   color: var(--brand);
   background: #20294b;
 }
 
-body.dark .deployment-page .deployment-section table {
+body.dark.deployment-page .deployment-section table {
   box-shadow: none;
 }
 
@@ -269,13 +272,9 @@ body.dark .deployment-page .deployment-section table {
 
 @media (max-width: 540px) {
   .deployment-page .deployment-section pre {
-    margin-right: -2px;
-    margin-left: -2px;
-    border-radius: 10px;
     padding: 14px;
   }
 
-  .deployment-page .deployment-section pre code {
-    font-size: 11px;
-  }
 }
+
+.deployment-page .deployment-section::before { content: none; }
