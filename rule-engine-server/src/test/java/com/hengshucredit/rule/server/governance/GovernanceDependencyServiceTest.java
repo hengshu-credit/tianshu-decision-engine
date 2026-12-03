@@ -60,8 +60,14 @@ public class GovernanceDependencyServiceTest {
         java.util.List<com.hengshucredit.rule.model.entity.GovernanceDependencySnapshot> stored = new java.util.ArrayList<>();
         var mapper = java.lang.reflect.Proxy.newProxyInstance(getClass().getClassLoader(),
                 new Class<?>[]{com.hengshucredit.rule.server.mapper.GovernanceDependencySnapshotMapper.class}, (proxy, method, args) -> {
-                    if ("insert".equals(method.getName())) { stored.add((com.hengshucredit.rule.model.entity.GovernanceDependencySnapshot) args[0]); return 1; }
+                    if ("insert".equals(method.getName())) {
+                        var row = (com.hengshucredit.rule.model.entity.GovernanceDependencySnapshot) args[0];
+                        row.setId((long) stored.size() + 1);
+                        stored.add(row);
+                        return 1;
+                    }
                     if ("selectList".equals(method.getName())) return stored;
+                    if ("lockPreceding".equals(method.getName())) return List.of();
                     return 0;
                 });
         org.springframework.test.util.ReflectionTestUtils.setField(service, "dependencySnapshotMapper", mapper);

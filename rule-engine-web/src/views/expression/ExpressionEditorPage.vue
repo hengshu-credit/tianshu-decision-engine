@@ -19,8 +19,8 @@
           >
           <el-button size="small" @click="undo">撤销</el-button>
           <el-button size="small" @click="redo">重做</el-button>
-          <el-button v-if="activeSession.ruleId != null" size="small" :icon="ElIconVideoPlay" @click="openTest"
-            >测试</el-button
+          <el-button size="small" :icon="ElIconVideoPlay" @click="openTest"
+            >{{ localTrial ? '本地试算' : '测试' }}</el-button
           >
           <el-button
             v-permission="activeSession.ruleId == null ? [] : 'rule:edit'"
@@ -59,13 +59,14 @@
       </div>
 
       <el-dialog
-        title="测试当前表达式"
+        :title="localTrial ? '本地试算' : '测试当前表达式'"
         v-model="testVisible"
         width="680px"
         append-to-body
         :close-on-click-modal="false"
       >
-        <div class="expression-test-mode">
+        <p v-if="localTrial">本次仅使用手填样例计算，支持数值比较、加减乘、文本拼接与布尔判断。</p>
+        <div v-else class="expression-test-mode">
           <span>输入字段范围</span>
           <el-radio-group
             :model-value="resolutionMode"
@@ -77,7 +78,7 @@
           </el-radio-group>
         </div>
         <el-alert
-          v-if="resolutionMode === 'DEEP'"
+          v-if="!localTrial && resolutionMode === 'DEEP'"
           class="expression-test-warning"
           type="warning"
           :closable="false"
@@ -147,7 +148,7 @@
         >
           <div>
             <strong>{{ testResult.success ? '测试通过' : '测试失败' }}</strong>
-            <span>{{ testResult.executeTimeMs || 0 }} ms</span>
+            <span v-if="!localTrial">{{ testResult.executeTimeMs || 0 }} ms</span>
           </div>
           <pre v-if="testResult.success">{{
             formatResult(testResult.result)
@@ -156,8 +157,8 @@
         </section>
         <template #footer>
           <el-button @click="testVisible = false">关闭</el-button>
-          <el-button type="primary" :loading="testing" @click="runTest"
-            >开始测试</el-button
+          <el-button type="primary" :loading="testing" :disabled="localTrial && diagnostics.length > 0" @click="runTest"
+            >{{ localTrial ? '计算' : '开始测试' }}</el-button
           >
         </template>
       </el-dialog>
@@ -175,6 +176,7 @@ import {
 } from '@element-plus/icons-vue'
 import ExpressionEditorDialog from '@/components/expression/ExpressionEditorDialog.vue'
 import { cloneOperand } from '@/utils/operand'
+import { describeLocalTrial, evaluateLocalTrial } from '@/utils/localExpressionTrial'
 import {
   compileExpression,
   executeExpression,
@@ -214,6 +216,7 @@ export default {
     this.persistDraft()
   },
   computed: {
+    localTrial() { return this.activeSession?.ruleId == null },
     destinationLabel() { return this.activeSession?.ruleId == null ? '配置' : '规则' },
     session() {
       const getter = this.$store.getters['expressionSessions/sessionById']
@@ -327,6 +330,17 @@ export default {
       if (errors.length) return
       this.testVisible = true
       this.testResult = null
+      if (this.localTrial) {
+        this.testFields = []
+        this.runtimeNodes = []
+        this.diagnostics = []
+        this.testValues = Object.create(null)
+        try {
+          this.testFields = describeLocalTrial(this.currentDraft())
+          for (const field of this.testFields) this.testValues[field.scriptName] = this.editableValue(field, null)
+        } catch (error) { this.diagnostics = [error.message] }
+        return
+      }
       await this.loadTestSchema()
     },
     async changeResolutionMode(mode) {
@@ -374,12 +388,17 @@ export default {
       this.testing = true
       this.testResult = null
       try {
+        if (this.localTrial) {
+          this.testResult = { success: true, result: evaluateLocalTrial(this.currentDraft(), this.testValues) }
+          return
+        }
         const response = await executeExpression(
           this.requestPayload(this.buildTestParams())
         )
         this.testResult = this.responseData(response)
       } catch (error) {
-        if (error && error.message) this.$message.error(error.message)
+        if (this.localTrial) this.testResult = { success: false, errorMessage: error.message }
+        else if (error && error.message) this.$message.error(error.message)
       } finally {
         this.testing = false
       }

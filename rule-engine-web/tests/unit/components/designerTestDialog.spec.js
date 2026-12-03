@@ -6,6 +6,54 @@ import { ElAlert } from 'element-plus/es/components/alert/index.mjs'
 const TraceTree = (await vi.importActual('../../../src/components/common/TraceTree.vue')).default
 
 describe('DesignerTestDialog unified schema', () => {
+  test('同草稿重开保留字段模式与编辑，切换规则后使用新样例和字段模式', async () => {
+    definitionApi.getRuleTestSchema.mockResolvedValue({ data: { inputs: [{ scriptName: 'Amount', valueType: 'NUMBER' }], sampleParams: { Amount: 1 } } })
+    const wrapper = shallowMount(DesignerTestDialog, { props: { definitionId: 7 } })
+    try {
+      await wrapper.vm.open()
+      expect(wrapper.vm.inputMode).toBe('fields')
+      wrapper.vm.editField(wrapper.vm.inputRows[0], 'VALUE', '99')
+      await wrapper.vm.open()
+      expect(wrapper.vm.inputMode).toBe('fields')
+      expect(wrapper.vm.inputRows[0].text).toBe('99')
+      wrapper.vm.changeInputMode('json')
+      await wrapper.vm.open()
+      expect(wrapper.vm.inputMode).toBe('json')
+      expect(JSON.parse(wrapper.vm.paramsJson)).toEqual({ Amount: 99 })
+      await wrapper.setProps({ definitionId: 8 })
+      await wrapper.vm.open()
+      expect(wrapper.vm.inputMode).toBe('fields')
+      expect(wrapper.vm.inputRows[0].text).toBe('1')
+    } finally { wrapper.unmount() }
+  })
+  test('带编辑过的样例重开弹窗后，JSON 仅保留一个编辑器并在切回字段时卸载', async () => {
+    const schema = { data: { inputs: [{ scriptName: 'Amount', valueType: 'NUMBER' }], sampleParams: { Amount: 1 } } }
+    definitionApi.getRuleTestSchema.mockResolvedValue(schema)
+    const wrapper = shallowMount(DesignerTestDialog, {
+      props: { definitionId: 7 },
+      stubs: {
+        'el-dialog': { template: '<div><slot /></div>' },
+        MonacoEditor: { template: '<div class="input-editor-stub" />' },
+      },
+    })
+    try {
+      await wrapper.setProps({ visible: true })
+      await vi.waitFor(() => expect(wrapper.vm.inputMode).toBe('fields'))
+      wrapper.vm.editField(wrapper.vm.inputRows[0], 'VALUE', '99')
+      wrapper.vm.changeInputMode('json')
+      await wrapper.vm.$nextTick()
+      await wrapper.setProps({ visible: false })
+      let resolveSchema
+      definitionApi.getRuleTestSchema.mockImplementationOnce(() => new Promise(resolve => { resolveSchema = resolve }))
+      await wrapper.setProps({ visible: true })
+      resolveSchema(schema)
+      await vi.waitFor(() => expect(wrapper.vm.schemaLoading).toBe(false))
+      expect(wrapper.findAll('.input-editor-stub')).toHaveLength(1)
+      wrapper.vm.changeInputMode('fields')
+      await wrapper.vm.$nextTick()
+      expect(wrapper.findAll('.input-editor-stub')).toHaveLength(0)
+    } finally { wrapper.unmount() }
+  })
   test('执行问题定位携带本次测试的画布快照并关闭弹窗', async () => {
     const wrapper = shallowMount(DesignerTestDialog, { props: { definitionId: 7 } })
     await wrapper.setData({ testedModelJson: '{"rules":[{},{}]}' })

@@ -35,4 +35,14 @@ public class CachedRule {
     /** 根规则提前终止时需要返回的输出字段脚本名（顺序与规则定义一致） */
     private List<String> outputScriptNames;
     private long lastUpdateTime;
+
+    /** 保存准备当时的输入，兼容无摘要的历史发布以及调用方重复使用的可变规则对象。 */
+    PreparationKey preparationKey() {
+        return new PreparationKey(artifactDigest, definitionId, revisionId, version, fixedVersion,
+                versionBindingId, bindingGeneration, requiresServerExecution, compiledScript,
+                frozenFunctions == null ? null : com.alibaba.fastjson.JSON.toJSONString(frozenFunctions));
+    }
+
+    record PreparationKey(String digest, Long definitionId, Long revisionId, int version, boolean fixed,
+                          Long bindingId, Long generation, boolean serverOnly, String script, String functions) { }
 }

@@ -68,6 +68,7 @@ public class RuleLineageService {
     @Resource private RuleVariableMapper variableMapper;
     @Resource private RuleDefinitionMapper definitionMapper;
     @Resource private RuleDefinitionContentMapper definitionContentMapper;
+    @Resource private com.hengshucredit.rule.server.mapper.RuleRevisionMapper revisionMapper;
     @Resource private RulePublishedMapper publishedMapper;
     @Resource private RuleDefinitionInputFieldMapper definitionInputFieldMapper;
     @Resource private RuleDefinitionOutputFieldMapper definitionOutputFieldMapper;
@@ -191,7 +192,7 @@ public class RuleLineageService {
 
     public Map<String, Object> graph(String nodeType, Long nodeId, String direction, Integer maxDepth) {
         if (accessGuard != null) accessGuard.requireResource(normalizeType(nodeType), "view");
-        Neighborhood request = new Neighborhood();
+        Neighborhood request = new Neighborhood(false);
         FullGraph full = request.graph;
         String startKey = nodeKey(normalizeType(nodeType), nodeId);
         if (!request.load(startKey)) {
@@ -242,13 +243,15 @@ public class RuleLineageService {
     }
     private Long identity(Object value, String name) { return property(value, name) instanceof Number id ? id.longValue() : null; }
     private String textProperty(Object value, String name) { Object field = property(value, name); return field == null ? null : String.valueOf(field); }
-    private <T> List<T> nodeRows(NodeSource<T> source, String column, Long id) {
+    private <T> List<T> nodeRows(NodeSource<T> source, String column, Long id, boolean bounded) {
         if (source == null || source.mapper() == null) return List.of();
-        return source.mapper().selectList(new QueryWrapper<T>().select(source.columns().split(",")).eq(column, id).and(q -> q.isNull("status").or().ne("status", -1)).last("LIMIT " + (MAX_DISPLAY_NODES + 1)));
+        return source.mapper().selectList(new QueryWrapper<T>().select(source.columns().split(",")).eq(column, id).and(q -> q.isNull("status").or().ne("status", -1)).last(bounded, "LIMIT " + (MAX_DISPLAY_NODES + 1)));
     }
 
     /** 每次请求独立缓存已授权节点，沿稳定 ID 扩展；不缓存其他账户的范围。 */
     private final class Neighborhood {
+        private final boolean governance;
+        private Neighborhood(boolean governance) { this.governance = governance; }
         private final FullGraph graph = new FullGraph();
         private final Map<String, Object> entities = new LinkedHashMap<>();
         private final Map<String, Object> prefetched = new LinkedHashMap<>();
@@ -261,13 +264,13 @@ public class RuleLineageService {
             String type = key.substring(0, separator);
             Long id;
             try { id = Long.valueOf(key.substring(separator + 1)); } catch (NumberFormatException error) { return false; }
-            if (id <= 0 || accessGuard != null && !accessGuard.can(com.hengshucredit.rule.server.security.ConsoleAccessGuard.resourceModule(type) + ":view")) return false;
+            if (id <= 0 || !governance && accessGuard != null && !accessGuard.can(com.hengshucredit.rule.server.security.ConsoleAccessGuard.resourceModule(type) + ":view")) return false;
             NodeSource<?> source = nodeSource(type);
             if (source == null) return false;
-            List<?> rows = prefetched.containsKey(key) ? List.of(prefetched.remove(key)) : nodeRows(source, "id", id);
+            List<?> rows = prefetched.containsKey(key) ? List.of(prefetched.remove(key)) : nodeRows(source, "id", id, false);
             for (Object row : rows) {
                 if (!id.equals(identity(row, "id")) || Integer.valueOf(-1).equals(property(row, "status"))) continue;
-                if (graph.nodes.size() >= MAX_DISPLAY_NODES) throw new IllegalArgumentException("血缘展示超过 " + MAX_DISPLAY_NODES + " 个节点，请选择更具体的资源起点或减小查询深度；未返回不完整图");
+                if (!governance && graph.nodes.size() >= MAX_DISPLAY_NODES) throw new IllegalArgumentException("血缘展示超过 " + MAX_DISPLAY_NODES + " 个节点，请选择更具体的资源起点或减小查询深度；未返回不完整图");
                 entities.put(key, row);
                 String code = "DATA_FIELD".equals(type) && hasText(textProperty(row, "scriptName")) ? textProperty(row, "scriptName") : textProperty(row, source.code());
                 if (source.valueType() == null) addNode(graph, type, id, code, textProperty(row, source.label()));
@@ -302,10 +305,14 @@ public class RuleLineageService {
         }
 
         private void children(FullGraph candidate, String type, String column, Long id, String parentKey, boolean probe) {
-            for (Object child : nodeRows(nodeSource(type), column, id)) {
+            for (Object child : nodeRows(nodeSource(type), column, id, !governance)) {
                 String key = nodeKey(type, identity(child, "id"));
                 prefetched.put(key, child);
-                if (load(key)) ownership(candidate, key);
+                if (load(key)) {
+                    ownership(candidate, key);
+                    if (governance && parentKey.startsWith("DATA_OBJECT:") && "DATA_FIELD".equals(type)
+                            && id.equals(identity(child, "objectId"))) addReference(candidate, parentKey, key);
+                }
                 if (probe && candidate.outgoingEdges.containsKey(parentKey)) return;
             }
         }
@@ -360,18 +367,19 @@ public class RuleLineageService {
             if (!Set.of("PROJECT", "DATASOURCE").contains(type)) {
                 var inputQuery = new QueryWrapper<RuleDefinitionInputField>().select("definition_id", "var_id", "ref_type");
                 var outputQuery = new QueryWrapper<RuleDefinitionOutputField>().select("definition_id", "var_id", "ref_type");
-                if ("RULE".equals(type)) { inputQuery.eq("definition_id", id); outputQuery.eq("definition_id", id); }
+                if (!governance && "RULE".equals(type)) { inputQuery.eq("definition_id", id); outputQuery.eq("definition_id", id); }
                 else { inputQuery.eq("var_id", id).in("ref_type", refTypes(type)); outputQuery.eq("var_id", id).in("ref_type", refTypes(type)); }
                 for (var field : definitionInputFieldMapper.selectList(inputQuery)) addEdge(candidate, refNodeKey(field.getRefType(), field.getVarId()), nodeKey("RULE", field.getDefinitionId()), "规则输入");
-                for (var field : definitionOutputFieldMapper.selectList(outputQuery)) addEdge(candidate, nodeKey("RULE", field.getDefinitionId()), refNodeKey(field.getRefType(), field.getVarId()), "规则输出");
+                for (var field : definitionOutputFieldMapper.selectList(outputQuery)) addEdge(candidate, nodeKey("RULE", field.getDefinitionId()), refNodeKey(field.getRefType(), field.getVarId()), "规则输出", true);
 
                 var modelOutputs = new QueryWrapper<RuleModelOutputField>().select("id", "model_id", "ref_type", "var_id");
-                if ("MODEL".equals(type)) modelOutputs.eq("model_id", id);
+                if ("MODEL".equals(type) && governance) modelOutputs.and(q -> q.eq("model_id", id).or().eq("var_id", id).in("ref_type", refTypes(type)));
+                else if ("MODEL".equals(type)) modelOutputs.eq("model_id", id);
                 else modelOutputs.eq("var_id", id).in("ref_type", refTypes(type));
                 var ownOutputs = modelOutputFieldMapper.selectList(modelOutputs);
                 List<Long> searchIds = new ArrayList<>(List.of(id));
                 if ("MODEL".equals(type)) for (var output : ownOutputs) if (id.equals(output.getModelId()) && output.getId() != null) searchIds.add(output.getId());
-                for (var field : ownOutputs) addEdge(candidate, nodeKey("MODEL", field.getModelId()), refNodeKey(field.getRefType(), field.getVarId()), "模型输出");
+                for (var field : ownOutputs) addEdge(candidate, nodeKey("MODEL", field.getModelId()), refNodeKey(field.getRefType(), field.getVarId()), "模型输出", true);
                 var modelInputs = new QueryWrapper<RuleModelInputField>().select("id", "model_id", "status", "source_operand", "default_operand", "ref_type", "var_id");
                 modelInputs.and(q -> {
                     if ("MODEL".equals(type)) q.eq("model_id", id).or();
@@ -394,6 +402,16 @@ public class RuleLineageService {
                 var variables = new QueryWrapper<RuleVariable>().select("id", "var_source", "source_config", "status");
                 variables.and(q -> { for (int i = 0; i < searchIds.size(); i++) { if (i > 0) q.or(); q.like("source_config", String.valueOf(searchIds.get(i))); } });
                 if ("DOWNSTREAM".equals(direction)) for (var variable : variableMapper.selectList(variables)) if (!Integer.valueOf(-1).equals(variable.getStatus())) variableEdges(candidate, variable);
+            }
+            if ("RULE".equals(type) || governance && Set.of("VARIABLE", "FUNCTION", "MODEL", "API", "DATA_FIELD", "LIST").contains(type)) {
+                boolean byOwner = !governance && "UPSTREAM".equals(direction);
+                ruleReferences(candidate, id, byOwner, type);
+            }
+            if (governance) {
+                for (String consumer : candidate.referenceConsumers.getOrDefault(key, Set.of())) {
+                    if (load(consumer)) addReference(graph, key, consumer);
+                }
+                return;
             }
             for (var edge : candidate.edges) {
                 String from = (String) edge.get("from"), to = (String) edge.get("to");
@@ -430,9 +448,11 @@ public class RuleLineageService {
     /** 一个对象的多个字段共享本次查询的邻接索引，不跨请求缓存权限或配置。 */
     public Map<Long, List<Map<String, Object>>> directReferenceConsumers(String nodeType, List<Long> nodeIds) {
         if (nodeIds.isEmpty()) return Map.of();
-        FullGraph full = buildFullGraph();
         String type = normalizeType(nodeType);
-        if (Set.of("RULE", "VARIABLE", "FUNCTION", "MODEL", "API", "DATA_FIELD", "LIST").contains(type)) addRuleCallReferences(full);
+        Neighborhood request = new Neighborhood(true);
+        for (Long id : new LinkedHashSet<>(nodeIds)) request.expand(nodeKey(type, id), "DOWNSTREAM", false);
+        FullGraph full = request.graph;
+        enrichNodeVersions(full);
         Map<Long, List<Map<String, Object>>> result = new LinkedHashMap<>();
         for (Long nodeId : nodeIds) {
             String target = nodeKey(type, nodeId);
@@ -446,45 +466,60 @@ public class RuleLineageService {
         return result;
     }
 
-    private void addRuleCallReferences(FullGraph graph) {
-        Set<Long> definitionIds = new LinkedHashSet<>();
-        for (Map<String, Object> node : graph.nodes.values()) {
-            if ("RULE".equals(node.get("type"))) definitionIds.add((Long) node.get("refId"));
+    // 从父规则按 ID 查配置；从目标按引用 ID 粗筛，再用共享语法解析确认类型与 ID。
+    private <T> QueryWrapper<T> ruleReferenceCandidates(long id, boolean byOwner, String... columns) {
+        var query = new QueryWrapper<T>().select(columns);
+        if (byOwner) return query.eq("definition_id", id);
+        // 同一条查询检查 DB 自动维护的脏标记和多值索引，写入与回填交错时仍能看到匹配来源。
+        return query.and(q -> q.eq("lineage_index_pending", 1)
+                .or().apply("JSON_OVERLAPS(lineage_ref_ids,JSON_ARRAY(0,CAST({0} AS SIGNED),CAST({1} AS SIGNED)))",
+                        id, RuleLineageReferenceIndex.bucket(id)));
+    }
+
+    private void ruleReferences(FullGraph graph, long id, boolean byOwner, String type) {
+        String target = byOwner ? null : nodeKey(type, id);
+        for (var row : definitionContentMapper.selectList(ruleReferenceCandidates(id, byOwner, "definition_id", "model_json"))) {
+            if (!byOwner || Long.valueOf(id).equals(row.getDefinitionId()))
+                addRuleReferences(graph, row.getDefinitionId(), row.getModelJson(), target, "工作区");
         }
-        if (definitionIds.isEmpty()) return;
-        // 只在治理依赖保护查询中加载静态引用所需JSON，不给普通血缘图加载整份脚本。
-        for (RuleDefinitionContent content : definitionContentMapper.selectList(new LambdaQueryWrapper<RuleDefinitionContent>()
-                .select(RuleDefinitionContent::getDefinitionId, RuleDefinitionContent::getModelJson)
-                .in(RuleDefinitionContent::getDefinitionId, definitionIds))) {
-            if (definitionIds.contains(content.getDefinitionId())) {
-                addRuleCallReferences(graph, content.getDefinitionId(), content.getModelJson());
+        if (revisionMapper != null) {
+            var stages = Map.of("DRAFT", "草稿", "REVIEW", "审核中", "APPROVED", "已批准");
+            var query = this.<com.hengshucredit.rule.model.entity.RuleRevision>ruleReferenceCandidates(id, byOwner,
+                    "definition_id", "revision_no", "state", "model_json").in("state", stages.keySet());
+            for (var row : revisionMapper.selectList(query)) {
+                if (stages.containsKey(row.getState()) && (!byOwner || Long.valueOf(id).equals(row.getDefinitionId())))
+                    addRuleReferences(graph, row.getDefinitionId(), row.getModelJson(), target, stages.get(row.getState()) + "修订 " + row.getRevisionNo());
             }
         }
-        for (RulePublished published : publishedMapper.selectList(new LambdaQueryWrapper<RulePublished>()
-                .select(RulePublished::getDefinitionId, RulePublished::getModelJson, RulePublished::getStatus)
-                .in(RulePublished::getDefinitionId, definitionIds).eq(RulePublished::getStatus, 1))) {
-            // 当前草稿移除调用，不代表仍在线的已发布版本已移除调用。
-            if (Integer.valueOf(1).equals(published.getStatus()) && definitionIds.contains(published.getDefinitionId())) {
-                addRuleCallReferences(graph, published.getDefinitionId(), published.getModelJson());
-            }
+        var publishedQuery = this.<RulePublished>ruleReferenceCandidates(id, byOwner, "definition_id", "status", "version", "model_json");
+        for (var row : publishedMapper.selectList(publishedQuery.eq("status", 1))) {
+            if (Integer.valueOf(1).equals(row.getStatus()) && (!byOwner || Long.valueOf(id).equals(row.getDefinitionId())))
+                addRuleReferences(graph, row.getDefinitionId(), row.getModelJson(), target, versionLabel("线上", row.getVersion()));
         }
-        if (ruleVersionBindings != null && ruleVersionSnapshots != null) {
-            List<Long> snapshotIds = ruleVersionBindings.selectList(new LambdaQueryWrapper<com.hengshucredit.rule.model.entity.RuleVersionBinding>()
-                    .select(com.hengshucredit.rule.model.entity.RuleVersionBinding::getSnapshotId, com.hengshucredit.rule.model.entity.RuleVersionBinding::getDefinitionId,
-                            com.hengshucredit.rule.model.entity.RuleVersionBinding::getStatus)
-                    .in(com.hengshucredit.rule.model.entity.RuleVersionBinding::getDefinitionId, definitionIds)
-                    .eq(com.hengshucredit.rule.model.entity.RuleVersionBinding::getStatus, 1)).stream()
-                    .filter(binding -> Integer.valueOf(1).equals(binding.getStatus()) && definitionIds.contains(binding.getDefinitionId()))
-                    .map(com.hengshucredit.rule.model.entity.RuleVersionBinding::getSnapshotId).filter(java.util.Objects::nonNull).distinct().toList();
-            if (!snapshotIds.isEmpty()) for (var snapshot : ruleVersionSnapshots.selectList(new LambdaQueryWrapper<com.hengshucredit.rule.model.entity.RuleDefinitionVersion>()
-                    .select(com.hengshucredit.rule.model.entity.RuleDefinitionVersion::getDefinitionId, com.hengshucredit.rule.model.entity.RuleDefinitionVersion::getModelJson)
-                    .in(com.hengshucredit.rule.model.entity.RuleDefinitionVersion::getId, snapshotIds))) {
-                if (definitionIds.contains(snapshot.getDefinitionId())) addRuleCallReferences(graph, snapshot.getDefinitionId(), snapshot.getModelJson());
-            }
+        if (ruleVersionBindings == null || ruleVersionSnapshots == null) return;
+        var versionQuery = this.<com.hengshucredit.rule.model.entity.RuleDefinitionVersion>ruleReferenceCandidates(id, byOwner,
+                "id", "definition_id", "business_version", "model_json");
+        versionQuery.inSql("id", "SELECT snapshot_id FROM rule_version_binding WHERE status=1");
+        var snapshots = com.hengshucredit.rule.server.security.PublishedDependencyRead.readPublished(() -> ruleVersionSnapshots.selectList(versionQuery));
+        if (snapshots.isEmpty()) return;
+        var snapshotIds = snapshots.stream().map(com.hengshucredit.rule.model.entity.RuleDefinitionVersion::getId).toList();
+        Map<Long,Long> active = new LinkedHashMap<>();
+        for (var binding : com.hengshucredit.rule.server.security.PublishedDependencyRead.readPublished(() -> ruleVersionBindings.selectList(new QueryWrapper<com.hengshucredit.rule.model.entity.RuleVersionBinding>()
+                .select("snapshot_id", "definition_id", "status").eq("status", 1).in("snapshot_id", snapshotIds)))) {
+            if (Integer.valueOf(1).equals(binding.getStatus())) active.put(binding.getSnapshotId(), binding.getDefinitionId());
+        }
+        for (var row : snapshots) {
+            if (row.getDefinitionId() != null && row.getDefinitionId().equals(active.get(row.getId()))
+                    && (!byOwner || Long.valueOf(id).equals(row.getDefinitionId())))
+                addRuleReferences(graph, row.getDefinitionId(), row.getModelJson(), target, versionLabel("线上业务版本", row.getBusinessVersion()));
         }
     }
 
-    private void addRuleCallReferences(FullGraph graph, Long ownerId, String modelJson) {
+    private String versionLabel(String source, Integer version) {
+        return version == null ? source : source + " v" + version;
+    }
+
+    private void addRuleReferences(FullGraph graph, Long ownerId, String modelJson, String targetKey, String source) {
         if (!hasText(modelJson)) return;
         List<OperandDependencyCollector.Reference> references;
         try {
@@ -498,7 +533,9 @@ public class RuleLineageService {
             if (reference.getRefId() == null) continue;
             String target = Set.of("RULE", "FUNCTION").contains(type) ? nodeKey(type, reference.getRefId())
                     : "EXTERNAL_API".equals(type) ? nodeKey("API", reference.getRefId()) : refNodeKey(type, reference.getRefId());
-            addReference(graph, target, nodeKey("RULE", ownerId));
+            if (targetKey != null && !targetKey.equals(target)) continue;
+            if ("RULE".equals(type)) addEdge(graph, target, nodeKey("RULE", ownerId), "调用规则 · " + source);
+            else addReference(graph, target, nodeKey("RULE", ownerId));
         }
     }
 
@@ -578,111 +615,6 @@ public class RuleLineageService {
         return maxDepth;
     }
 
-    private FullGraph buildFullGraph() {
-        // 构图只读取标签和引用列，不把连接凭据、接口报文或脚本内容搬入堆内存。
-        FullGraph graph = new FullGraph();
-        List<RuleProject> projects = projectMapper.selectList(new QueryWrapper<RuleProject>().select("id", "project_code", "project_name", "status"));
-        for (RuleProject item : projects) {
-            if (Integer.valueOf(-1).equals(item.getStatus())) continue;
-            addNode(graph, "PROJECT", item.getId(), item.getProjectCode(), item.getProjectName());
-        }
-        List<RuleVariable> variables = variableMapper.selectList(new QueryWrapper<RuleVariable>().select("id", "project_id", "var_code", "var_label", "var_type", "status", "var_source", "source_config"));
-        for (RuleVariable item : variables) {
-            if (Integer.valueOf(-1).equals(item.getStatus())) continue;
-            addNode(graph, "VARIABLE", item.getId(), item.getVarCode(), item.getVarLabel(), item.getVarType());
-            addProjectEdge(graph, item.getProjectId(), nodeKey("VARIABLE", item.getId()));
-        }
-        Set<Long> deletedObjectIds = new LinkedHashSet<>();
-        for (RuleDataObject item : dataObjectMapper.selectList(new QueryWrapper<RuleDataObject>().select("id", "project_id", "object_code", "object_label", "status"))) {
-            if (Integer.valueOf(-1).equals(item.getStatus())) {
-                deletedObjectIds.add(item.getId());
-                continue;
-            }
-            addNode(graph, "DATA_OBJECT", item.getId(), item.getObjectCode(), item.getObjectLabel());
-            addProjectEdge(graph, item.getProjectId(), nodeKey("DATA_OBJECT", item.getId()));
-        }
-        // 对象整体删除后，其历史字段不能以独立项目字段的身份重新进入当前引用图。
-        List<RuleDataObjectField> objectFields = dataObjectFieldMapper.selectList(new QueryWrapper<RuleDataObjectField>().select("id", "object_id", "parent_field_id", "project_id", "script_name", "var_code", "var_label", "var_type", "status"))
-                .stream().filter(item -> !Integer.valueOf(-1).equals(item.getStatus())
-                        && !deletedObjectIds.contains(item.getObjectId())).toList();
-        for (RuleDataObjectField item : objectFields) {
-            addNode(graph, "DATA_FIELD", item.getId(), item.getScriptName() != null ? item.getScriptName() : item.getVarCode(), item.getVarLabel(), item.getVarType());
-            String objectKey = nodeKey("DATA_OBJECT", item.getObjectId());
-            if (graph.nodes.containsKey(objectKey) && item.getId() != null) {
-                graph.nodes.get(nodeKey("DATA_FIELD", item.getId())).put("objectNodeId", objectKey);
-            }
-        }
-        for (RuleDataObjectField item : objectFields) {
-            String fieldKey = nodeKey("DATA_FIELD", item.getId());
-            String objectKey = nodeKey("DATA_OBJECT", item.getObjectId());
-            if (graph.nodes.containsKey(objectKey) && graph.nodes.containsKey(fieldKey)) {
-                String parentKey = nodeKey("DATA_FIELD", item.getParentFieldId());
-                Map<String, Object> parent = graph.nodes.get(parentKey);
-                if (parent == null || parentKey.equals(fieldKey) || !objectKey.equals(parent.get("objectNodeId"))) {
-                    parentKey = objectKey;
-                }
-                graph.nodes.get(fieldKey).put("parentNodeId", parentKey);
-                graph.nodes.get(parentKey).put("hasFieldChildren", true);
-                addEdge(graph, parentKey, fieldKey, "包含字段");
-            } else {
-                addProjectEdge(graph, item.getProjectId(), fieldKey);
-            }
-        }
-        for (RuleDefinition item : definitionMapper.selectList(new QueryWrapper<RuleDefinition>().select("id", "project_id", "rule_code", "rule_name", "status"))) {
-            if (Integer.valueOf(-1).equals(item.getStatus())) continue;
-            addNode(graph, "RULE", item.getId(), item.getRuleCode(), item.getRuleName());
-            addProjectEdge(graph, item.getProjectId(), nodeKey("RULE", item.getId()));
-        }
-        for (RuleModel item : modelMapper.selectList(withoutModelContent())) {
-            if (Integer.valueOf(-1).equals(item.getStatus())) continue;
-            addNode(graph, "MODEL", item.getId(), item.getModelCode(), item.getModelName());
-            addProjectEdge(graph, item.getProjectId(), nodeKey("MODEL", item.getId()));
-        }
-        for (RuleExternalDatasource item : externalDatasourceMapper.selectList(new QueryWrapper<RuleExternalDatasource>().select("id", "project_id", "datasource_code", "datasource_name", "status"))) {
-            if (Integer.valueOf(-1).equals(item.getStatus())) continue;
-            addNode(graph, "DATASOURCE", item.getId(), item.getDatasourceCode(), item.getDatasourceName());
-            addProjectEdge(graph, item.getProjectId(), nodeKey("DATASOURCE", item.getId()));
-        }
-        for (RuleExternalApiConfig item : externalApiConfigMapper.selectList(new QueryWrapper<RuleExternalApiConfig>().select("id", "datasource_id", "api_code", "api_name", "status"))) {
-            if (Integer.valueOf(-1).equals(item.getStatus())) continue;
-            addNode(graph, "API", item.getId(), item.getApiCode(), item.getApiName());
-            if (item.getDatasourceId() != null) {
-                addEdge(graph, nodeKey("DATASOURCE", item.getDatasourceId()), nodeKey("API", item.getId()), "包含API");
-            }
-        }
-        for (RuleDbDatasource item : dbDatasourceMapper.selectList(new QueryWrapper<RuleDbDatasource>().select("id", "project_id", "datasource_code", "datasource_name", "status"))) {
-            if (Integer.valueOf(-1).equals(item.getStatus())) continue;
-            addNode(graph, "DB", item.getId(), item.getDatasourceCode(), item.getDatasourceName());
-            addProjectEdge(graph, item.getProjectId(), nodeKey("DB", item.getId()));
-        }
-        if (sftpDatasourceMapper != null) {
-            for (RuleSftpDatasource item : sftpDatasourceMapper.selectList(new QueryWrapper<RuleSftpDatasource>().select("id", "project_id", "datasource_code", "datasource_name", "status"))) {
-                if (Integer.valueOf(-1).equals(item.getStatus())) continue;
-                addNode(graph, "SFTP", item.getId(), item.getDatasourceCode(), item.getDatasourceName());
-                addProjectEdge(graph, item.getProjectId(), nodeKey("SFTP", item.getId()));
-            }
-        }
-        for (RuleListLibrary item : listLibraryMapper.selectList(new QueryWrapper<RuleListLibrary>().select("id", "project_id", "list_code", "list_name", "status"))) {
-            if (Integer.valueOf(-1).equals(item.getStatus())) continue;
-            addNode(graph, "LIST", item.getId(), item.getListCode(), item.getListName());
-            addProjectEdge(graph, item.getProjectId(), nodeKey("LIST", item.getId()));
-        }
-        if (functionMapper != null) {
-            for (RuleFunction item : functionMapper.selectList(new QueryWrapper<RuleFunction>().select("id", "project_id", "func_code", "func_name", "return_type", "status"))) {
-                if (Integer.valueOf(-1).equals(item.getStatus())) continue;
-                addNode(graph, "FUNCTION", item.getId(), item.getFuncCode(), item.getFuncName(), item.getReturnType());
-                addProjectEdge(graph, item.getProjectId(), nodeKey("FUNCTION", item.getId()));
-            }
-        }
-        addRuleFieldEdges(graph);
-        Map<Long, Long> outputModelIds = addModelFieldEdges(graph);
-        for (RuleVariable item : variables) {
-            if (!Integer.valueOf(-1).equals(item.getStatus())) addVariableSourceEdges(graph, item, outputModelIds);
-        }
-        enrichNodeVersions(graph);
-        return graph;
-    }
-
     /** 血缘节点与当前生效治理版本保持一致，避免只显示资源名称而无法判断依赖快照。 */
     private void enrichNodeVersions(FullGraph graph) {
         if (governedResourceMapper == null || graph.nodes.isEmpty()) return;
@@ -712,11 +644,6 @@ public class RuleLineageService {
             case "LIST_LIBRARY" -> "LIST";
             default -> normalizeType(resourceType);
         };
-    }
-
-    private LambdaQueryWrapper<RuleModel> withoutModelContent() {
-        return new LambdaQueryWrapper<RuleModel>()
-                .select(RuleModel::getId, RuleModel::getProjectId, RuleModel::getModelCode, RuleModel::getModelName, RuleModel::getStatus);
     }
 
     private void addVariableSourceEdges(FullGraph graph, RuleVariable variable, Map<Long, Long> outputModelIds) {
@@ -752,55 +679,6 @@ public class RuleLineageService {
         }
     }
 
-    private void addRuleFieldEdges(FullGraph graph) {
-        for (RuleDefinitionInputField field : definitionInputFieldMapper.selectList(new QueryWrapper<RuleDefinitionInputField>().select("definition_id", "var_id", "ref_type"))) {
-            String from = refNodeKey(field.getRefType(), field.getVarId());
-            String to = nodeKey("RULE", field.getDefinitionId());
-            if (from != null) addEdge(graph, from, to, "规则输入");
-        }
-        for (RuleDefinitionOutputField field : definitionOutputFieldMapper.selectList(new QueryWrapper<RuleDefinitionOutputField>().select("definition_id", "var_id", "ref_type"))) {
-            String from = nodeKey("RULE", field.getDefinitionId());
-            String to = refNodeKey(field.getRefType(), field.getVarId());
-            if (to != null) addEdge(graph, from, to, "规则输出", true);
-        }
-    }
-
-    private Map<Long, Long> addModelFieldEdges(FullGraph graph) {
-        List<RuleModelOutputField> outputFields = modelOutputFieldMapper.selectList(
-                new QueryWrapper<RuleModelOutputField>().select("id", "model_id", "ref_type", "var_id"));
-        Map<Long, Long> outputModelIds = new LinkedHashMap<>();
-        for (RuleModelOutputField field : outputFields) {
-            if (field.getId() != null && field.getModelId() != null) {
-                outputModelIds.put(field.getId(), field.getModelId());
-            }
-        }
-        Set<String> inputEdgeKeys = new LinkedHashSet<>();
-        for (RuleModelInputField field : modelInputFieldMapper.selectList(new QueryWrapper<RuleModelInputField>().select("id", "model_id", "status", "source_operand", "default_operand", "ref_type", "var_id"))) {
-            if (Integer.valueOf(0).equals(field.getStatus())) continue;
-            String to = nodeKey("MODEL", field.getModelId());
-            boolean operandConfigured = hasText(field.getSourceOperand()) || hasText(field.getDefaultOperand());
-            if (operandConfigured) {
-                List<JSONObject> references = new ArrayList<>();
-                collectOperandReferences(field.getSourceOperand(), references);
-                collectOperandReferences(field.getDefaultOperand(), references);
-                for (JSONObject reference : references) {
-                    String from = modelInputRefNodeKey(
-                            reference.getString("refType"), reference.getLong("refId"), outputModelIds);
-                    addModelInputEdge(graph, inputEdgeKeys, from, to);
-                }
-                continue;
-            }
-            String from = modelInputRefNodeKey(field.getRefType(), field.getVarId(), outputModelIds);
-            addModelInputEdge(graph, inputEdgeKeys, from, to);
-        }
-        for (RuleModelOutputField field : outputFields) {
-            String from = nodeKey("MODEL", field.getModelId());
-            String to = refNodeKey(field.getRefType(), field.getVarId());
-            if (to != null) addEdge(graph, from, to, "模型输出", true);
-        }
-        return outputModelIds;
-    }
-
     private void collectOperandReferences(String operandJson, List<JSONObject> references) {
         if (!hasText(operandJson)) return;
         try {
@@ -818,14 +696,6 @@ public class RuleLineageService {
             return modelId == null ? null : nodeKey("MODEL", modelId);
         }
         return refNodeKey(type, refId);
-    }
-
-    private void addModelInputEdge(FullGraph graph, Set<String> inputEdgeKeys,
-                                   String from, String to) {
-        if (from == null || to == null) return;
-        if (inputEdgeKeys.add(from + "->" + to)) {
-            addEdge(graph, from, to, "模型输入");
-        }
     }
 
     private boolean hasText(String value) {

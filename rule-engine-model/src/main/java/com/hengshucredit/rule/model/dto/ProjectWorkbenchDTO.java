@@ -14,6 +14,8 @@ public class ProjectWorkbenchDTO {
     private Metrics metrics;
     private List<CheckItem> checks = new ArrayList<>();
     private RecentExecution recentExecution;
+    /** 各项查询的读取结果。EMPTY 表示确实没有记录，RESTRICTED 表示未经授权而未查询。 */
+    private Map<String, String> sectionStates = new java.util.LinkedHashMap<>();
     private List<String> warnings = new ArrayList<>();
     /** 全局规则预热状态，供项目工作台显示发布后的运行可用性。 */
     private Map<String, Object> warmup;

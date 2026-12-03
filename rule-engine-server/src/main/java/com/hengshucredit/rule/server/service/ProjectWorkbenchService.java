@@ -1,15 +1,14 @@
 package com.hengshucredit.rule.server.service;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
+import com.baomidou.mybatisplus.core.mapper.BaseMapper;
 import com.hengshucredit.rule.model.dto.ProjectWorkbenchDTO;
 import com.hengshucredit.rule.model.entity.GovernanceApprovalRequest;
-import com.hengshucredit.rule.model.entity.RuleDbDatasource;
 import com.hengshucredit.rule.model.entity.RuleDefinition;
 import com.hengshucredit.rule.model.entity.RuleExecutionLog;
-import com.hengshucredit.rule.model.entity.RuleExternalDatasource;
 import com.hengshucredit.rule.model.entity.RuleModel;
 import com.hengshucredit.rule.model.entity.RuleProject;
-import com.hengshucredit.rule.model.entity.RuleSftpDatasource;
 import com.hengshucredit.rule.model.entity.RuleVariable;
 import com.hengshucredit.rule.server.mapper.GovernanceApprovalRequestMapper;
 import com.hengshucredit.rule.server.mapper.RuleApiDocScenarioMapper;
@@ -32,6 +31,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Supplier;
+import java.util.function.LongConsumer;
 import java.util.stream.Collectors;
 
 @Slf4j
@@ -78,61 +78,30 @@ public class ProjectWorkbenchService {
         ProjectWorkbenchDTO.Metrics metrics = new ProjectWorkbenchDTO.Metrics();
         result.setMetrics(metrics);
 
-        metrics.setFieldCount(safeCount(result, "业务字段",
+        metrics.setFieldCount(read(result, Section.FIELD,
                 () -> variableMapper.selectCount(
                         new LambdaQueryWrapper<RuleVariable>()
                                 .eq(RuleVariable::getScope, "PROJECT")
                                 .eq(RuleVariable::getProjectId, projectId)
                                 .ne(RuleVariable::getStatus, -1))));
 
-        Long externalCount = safeCount(result, "外数数据源",
-                () -> externalDatasourceMapper.selectCount(
-                        new LambdaQueryWrapper<RuleExternalDatasource>()
-                                .eq(RuleExternalDatasource::getScope, "PROJECT")
-                                .eq(RuleExternalDatasource::getProjectId, projectId)
-                                .ne(RuleExternalDatasource::getStatus, -1)));
-        Long databaseCount = safeCount(result, "数据库数据源",
-                () -> dbDatasourceMapper.selectCount(
-                        new LambdaQueryWrapper<RuleDbDatasource>()
-                                .eq(RuleDbDatasource::getScope, "PROJECT")
-                                .eq(RuleDbDatasource::getProjectId, projectId)
-                                .ne(RuleDbDatasource::getStatus, -1)));
-        metrics.setExternalDataSourceCount(externalCount);
-        metrics.setDatabaseDataSourceCount(databaseCount);
-        Long sftpCount = safeCount(result, "SFTP 数据源", () -> sftpDatasourceMapper.selectCount(
-                new LambdaQueryWrapper<RuleSftpDatasource>().eq(RuleSftpDatasource::getScope, "PROJECT")
-                        .eq(RuleSftpDatasource::getProjectId, projectId).ne(RuleSftpDatasource::getStatus, -1)));
-        metrics.setSftpDataSourceCount(sftpCount);
-        metrics.setDataSourceCount(sum(sum(externalCount, databaseCount), sftpCount));
+        readSources(result, Section.EXTERNAL, externalDatasourceMapper, metrics::setExternalDataSourceCount,
+                metrics::setEnabledExternalDataSourceCount);
+        readSources(result, Section.DATABASE, dbDatasourceMapper, metrics::setDatabaseDataSourceCount,
+                metrics::setEnabledDatabaseDataSourceCount);
+        readSources(result, Section.SFTP, sftpDatasourceMapper, metrics::setSftpDataSourceCount,
+                metrics::setEnabledSftpDataSourceCount);
+        metrics.setDataSourceCount(sum(sum(metrics.getExternalDataSourceCount(), metrics.getDatabaseDataSourceCount()), metrics.getSftpDataSourceCount()));
+        metrics.setEnabledDataSourceCount(sum(sum(metrics.getEnabledExternalDataSourceCount(), metrics.getEnabledDatabaseDataSourceCount()), metrics.getEnabledSftpDataSourceCount()));
 
-        Long enabledExternalCount = safeCount(result, "启用的外数数据源",
-                () -> externalDatasourceMapper.selectCount(
-                        new LambdaQueryWrapper<RuleExternalDatasource>()
-                                .eq(RuleExternalDatasource::getScope, "PROJECT")
-                                .eq(RuleExternalDatasource::getProjectId, projectId)
-                                .eq(RuleExternalDatasource::getStatus, 1)));
-        Long enabledDatabaseCount = safeCount(result, "启用的数据库数据源",
-                () -> dbDatasourceMapper.selectCount(
-                        new LambdaQueryWrapper<RuleDbDatasource>()
-                                .eq(RuleDbDatasource::getScope, "PROJECT")
-                                .eq(RuleDbDatasource::getProjectId, projectId)
-                                .eq(RuleDbDatasource::getStatus, 1)));
-        metrics.setEnabledExternalDataSourceCount(enabledExternalCount);
-        metrics.setEnabledDatabaseDataSourceCount(enabledDatabaseCount);
-        Long enabledSftpCount = safeCount(result, "启用的 SFTP 数据源", () -> sftpDatasourceMapper.selectCount(
-                new LambdaQueryWrapper<RuleSftpDatasource>().eq(RuleSftpDatasource::getScope, "PROJECT")
-                        .eq(RuleSftpDatasource::getProjectId, projectId).eq(RuleSftpDatasource::getStatus, 1)));
-        metrics.setEnabledSftpDataSourceCount(enabledSftpCount);
-        metrics.setEnabledDataSourceCount(sum(sum(enabledExternalCount, enabledDatabaseCount), enabledSftpCount));
-
-        metrics.setModelCount(safeCount(result, "模型",
+        metrics.setModelCount(read(result, Section.MODEL,
                 () -> modelMapper.selectCount(
                         new LambdaQueryWrapper<RuleModel>()
                                 .eq(RuleModel::getScope, "PROJECT")
                                 .eq(RuleModel::getProjectId, projectId)
                                 .ne(RuleModel::getStatus, -1))));
 
-        List<RuleDefinition> rules = safeLoad(result, "项目规则",
+        List<RuleDefinition> rules = read(result, Section.RULE,
                 () -> definitionMapper.selectList(projectRuleQuery(projectId)));
         if (rules != null) {
             metrics.setRuleCount((long) rules.size());
@@ -145,19 +114,19 @@ public class ProjectWorkbenchService {
             loadScenarioCoverage(result, rules);
         }
 
-        metrics.setPendingApprovalCount(safeCount(result, "待审批事项",
+        metrics.setPendingApprovalCount(read(result, Section.APPROVAL,
                 () -> approvalRequestMapper.selectCount(
                         new LambdaQueryWrapper<GovernanceApprovalRequest>()
                                 .eq(GovernanceApprovalRequest::getProjectId, projectId)
                                 .eq(GovernanceApprovalRequest::getStatus, "PENDING"))));
 
         LocalDateTime recentBegin = LocalDateTime.now().minusHours(24);
-        metrics.setRecentExecutionCount(safeCount(result, "最近执行次数",
+        metrics.setRecentExecutionCount(read(result, Section.RUN_COUNT,
                 () -> executionLogMapper.selectLogicalCount(
                         new LambdaQueryWrapper<RuleExecutionLog>()
                                 .eq(RuleExecutionLog::getExecutionProjectId, projectId)
                                 .ge(RuleExecutionLog::getCreateTime, recentBegin))));
-        metrics.setRecentSuccessCount(safeCount(result, "最近成功次数",
+        metrics.setRecentSuccessCount(read(result, Section.RUN_SUCCESS,
                 () -> executionLogMapper.selectLogicalCount(
                         new LambdaQueryWrapper<RuleExecutionLog>()
                                 .eq(RuleExecutionLog::getExecutionProjectId, projectId)
@@ -167,7 +136,7 @@ public class ProjectWorkbenchService {
                 metrics.getRecentExecutionCount(),
                 metrics.getRecentSuccessCount()));
 
-        RuleExecutionLog latest = safeLoad(result, "最近一次执行",
+        RuleExecutionLog latest = read(result, Section.RECENT,
                 () -> executionLogMapper.selectRecentSummary(
                             new LambdaQueryWrapper<RuleExecutionLog>()
                                     .eq(RuleExecutionLog::getExecutionProjectId, projectId)
@@ -175,7 +144,7 @@ public class ProjectWorkbenchService {
                                     .orderByDesc(RuleExecutionLog::getId)
                                     .last("LIMIT 1")));
         result.setRecentExecution(toRecentExecution(latest));
-        result.setChecks(buildChecks(project, metrics, latest));
+        result.setChecks(buildChecks(project, metrics, latest, sourceChecks(result)));
         if (ruleWarmupStatus != null && canView(projectId, "rule:view")) {
             result.setWarmup(consoleProjects == null ? ruleWarmupStatus.details()
                     : consoleProjects.globalStatusSummary(ruleWarmupStatus.details(), "rule:view"));
@@ -201,7 +170,7 @@ public class ProjectWorkbenchService {
             case "FIELD" -> canView(projectId, "rule:view") && canView(projectId, "variable:view");
             case "RULE", "TEST", "PUBLISH", "WARMUP" -> canView(projectId, "rule:view");
             case "RUN" -> canView(projectId, "rule:view") && canView(projectId, "log:view");
-            case "SOURCE" -> canView(projectId, "datasource:view") && canView(projectId, "database:view");
+            case "SOURCE" -> true; // 各分类已独立鉴权，下方只处理全部可读的汇总项。
             case "MODEL" -> canView(projectId, "model:view");
             case "APPROVAL" -> canView(projectId, "approval:view");
             default -> canView(projectId, "project:view");
@@ -234,7 +203,7 @@ public class ProjectWorkbenchService {
         if (rules.isEmpty()) {
             return check("FIELD", "检查规则字段引用", "OPTIONAL",
                     "尚未创建规则；可按需使用项目字段、全局字段或无需字段的规则。",
-                    "CONFIGURE_RULES", "创建规则");
+                    "CREATE_RULE", "创建规则");
         }
         try {
             for (RuleReferenceIntegrityService.AuditReport audit : referenceIntegrityService.scanDefinitions(rules)) {
@@ -260,6 +229,11 @@ public class ProjectWorkbenchService {
     List<ProjectWorkbenchDTO.CheckItem> buildChecks(
             RuleProject project, ProjectWorkbenchDTO.Metrics metrics,
             RuleExecutionLog latest) {
+        return buildChecks(project, metrics, latest, List.of(sourceCheck(metrics)));
+    }
+
+    private List<ProjectWorkbenchDTO.CheckItem> buildChecks(RuleProject project, ProjectWorkbenchDTO.Metrics metrics,
+            RuleExecutionLog latest, List<ProjectWorkbenchDTO.CheckItem> sources) {
         List<ProjectWorkbenchDTO.CheckItem> checks = new ArrayList<>();
         checks.add(Integer.valueOf(1).equals(project.getStatus())
                 ? check("PROJECT", "启用项目", "READY",
@@ -271,7 +245,7 @@ public class ProjectWorkbenchService {
         // 资源数量仅用于概览；实际引用检查完成前不得推断规则字段已就绪。
         checks.add(unavailable("FIELD", "检查规则字段引用"));
 
-        checks.add(sourceCheck(metrics));
+        checks.addAll(sources);
 
         Long modelCount = metrics.getModelCount();
         checks.add(modelCount == null
@@ -294,7 +268,7 @@ public class ProjectWorkbenchService {
                 "CONFIGURE_RULES", "查看规则")
                 : check("RULE", "设计决策规则", "ACTION_REQUIRED",
                 "尚未创建或关联任何规则。",
-                "CONFIGURE_RULES", "创建规则"));
+                "CREATE_RULE", "创建规则"));
 
         checks.add(testCaseCheck(metrics));
 
@@ -318,7 +292,7 @@ public class ProjectWorkbenchService {
                 : totalRules != null && totalRules == 0
                 ? check("PUBLISH", "发布规则", "BLOCKED",
                 "需要先创建规则并完成测试。",
-                "CONFIGURE_RULES", "先创建规则")
+                "CREATE_RULE", "先创建规则")
                 : check("PUBLISH", "发布规则", "ACTION_REQUIRED",
                 "规则尚未发布，线上调用不会获得生效版本。",
                 "CONFIGURE_RULES", "进入生命周期"));
@@ -386,6 +360,32 @@ public class ProjectWorkbenchService {
                 sourceAction(metrics), "检查数据源");
     }
 
+    private List<ProjectWorkbenchDTO.CheckItem> sourceChecks(ProjectWorkbenchDTO result) {
+        var metrics = result.getMetrics();
+        if (metrics.getDataSourceCount() != null && metrics.getEnabledDataSourceCount() != null) {
+            return List.of(sourceCheck(metrics));
+        }
+        return List.of(
+                sourceCategory(result, Section.EXTERNAL, metrics.getExternalDataSourceCount(),
+                        metrics.getEnabledExternalDataSourceCount(), "CONFIGURE_EXTERNAL_SOURCES"),
+                sourceCategory(result, Section.DATABASE, metrics.getDatabaseDataSourceCount(),
+                        metrics.getEnabledDatabaseDataSourceCount(), "CONFIGURE_DATABASE_SOURCES"),
+                sourceCategory(result, Section.SFTP, metrics.getSftpDataSourceCount(),
+                        metrics.getEnabledSftpDataSourceCount(), "CONFIGURE_SFTP_SOURCES"));
+    }
+
+    private ProjectWorkbenchDTO.CheckItem sourceCategory(ProjectWorkbenchDTO result, Section category, Long total,
+                                                          Long enabled, String action) {
+        String code = category.name();
+        if ("RESTRICTED".equals(result.getSectionStates().get(code))) {
+            return check(code, category.label, "RESTRICTED", "当前账户没有此类来源的查看权限。", null, null);
+        }
+        if (total == null || enabled == null) return unavailable(code, category.label);
+        if (total == 0) return check(code, category.label, "OPTIONAL", "没有项目自有来源，可按业务需要接入。", action, "按需接入");
+        return check(code, category.label, enabled.equals(total) ? "READY" : "ATTENTION",
+                "已启用 " + enabled + " / " + total + " 个项目自有来源。", action, "查看来源");
+    }
+
     private String sourceAction(ProjectWorkbenchDTO.Metrics metrics) {
         Long external = metrics.getExternalDataSourceCount();
         Long enabledExternal = metrics.getEnabledExternalDataSourceCount();
@@ -413,7 +413,7 @@ public class ProjectWorkbenchService {
     }
 
     private LambdaQueryWrapper<RuleDefinition> projectRuleQuery(Long projectId) {
-        return new LambdaQueryWrapper<RuleDefinition>()
+        return new QueryWrapper<RuleDefinition>().select("id", "project_id", "rule_name", "status").lambda()
                 .ne(RuleDefinition::getStatus, -1)
                 .and(value -> value
                         .eq(RuleDefinition::getProjectId, projectId)
@@ -428,7 +428,7 @@ public class ProjectWorkbenchService {
                 .map(RuleDefinition::getId)
                 .toList();
         List<RuleApiDocScenarioMapper.EnabledCount> counts = ids.isEmpty() ? List.of()
-                : safeLoad(result, "测试场景", () -> scenarioMapper.countEnabledByDefinition(ids));
+                : read(result, Section.TEST, () -> scenarioMapper.countEnabledByDefinition(ids));
         if (counts == null) return;
         var coveredIds = counts.stream().map(RuleApiDocScenarioMapper.EnabledCount::definitionId)
                 .collect(Collectors.toSet());
@@ -444,7 +444,7 @@ public class ProjectWorkbenchService {
         Long covered = metrics.getTestCoveredRuleCount();
         if (total == null || covered == null) return unavailable("TEST", title);
         if (total == 0) {
-            return check("TEST", title, "BLOCKED", "创建规则后即可保存固定用例。", "CONFIGURE_RULES", "先创建规则");
+            return check("TEST", title, "BLOCKED", "创建规则后即可保存固定用例。", "CREATE_RULE", "先创建规则");
         }
         String summary = "共 " + total + " 条规则，其中 " + covered + " 条已有启用的固定用例。";
         if (covered < total) {
@@ -480,32 +480,57 @@ public class ProjectWorkbenchService {
         return value;
     }
 
-    private Long safeCount(ProjectWorkbenchDTO result, String label,
-                           Supplier<Long> loader) {
-        return safeLoad(result, label, loader);
+    private enum Section {
+        FIELD("业务字段", "variable:view"),
+        EXTERNAL("外数数据源", "datasource:view"),
+        DATABASE("数据库数据源", "database:view"),
+        SFTP("SFTP 数据源", "sftp:view"),
+        MODEL("模型", "model:view"),
+        RULE("项目规则", "rule:view"),
+        TEST("测试场景", "rule:view"),
+        APPROVAL("待审批事项", "approval:view"),
+        RUN_COUNT("最近执行次数", "log:view"),
+        RUN_SUCCESS("最近成功次数", "log:view"),
+        RECENT("最近一次执行", "log:view");
+
+        final String label;
+        final String permission;
+        Section(String label, String permission) {
+            this.label = label;
+            this.permission = permission;
+        }
     }
 
-    private <T> T safeLoad(ProjectWorkbenchDTO result, String label,
-                           Supplier<T> loader) {
-        String permission = switch (label) {
-            case "业务字段" -> "variable:view";
-            case "外数数据源", "启用的外数数据源" -> "datasource:view";
-            case "数据库数据源", "启用的数据库数据源" -> "database:view";
-            case "SFTP 数据源", "启用的 SFTP 数据源" -> "sftp:view";
-            case "模型" -> "model:view";
-            case "项目规则", "测试场景" -> "rule:view";
-            case "待审批事项" -> "approval:view";
-            case "最近执行次数", "最近成功次数", "最近一次执行" -> "log:view";
-            default -> "project:view";
-        };
-        if (!canView(result.getProject().getId(), permission)) return null;
-        try {
-            return loader.get();
-        } catch (RuntimeException error) {
-            log.warn("Project workbench metric failed: {}", label, error);
-            result.getWarnings().add(label + "暂时无法读取");
+    private <T> T read(ProjectWorkbenchDTO result, Section section, Supplier<T> query) {
+        var states = result.getSectionStates();
+        if (!canView(result.getProject().getId(), section.permission)) {
+            states.put(section.name(), "RESTRICTED");
             return null;
         }
+        try {
+            T value = query.get();
+            states.put(section.name(), value == null ? "EMPTY" : "READY");
+            return value;
+        } catch (RuntimeException error) {
+            log.warn("Project workbench metric failed: {}", section.label, error);
+            result.getWarnings().add(section.label + "暂时无法读取");
+            states.put(section.name(), "UNAVAILABLE");
+            return null;
+        }
+    }
+
+    private <T> void readSources(ProjectWorkbenchDTO result, Section section, BaseMapper<T> mapper,
+                                 LongConsumer total, LongConsumer enabled) {
+        read(result, section, () -> {
+            var counts = mapper.selectMaps(new QueryWrapper<T>()
+                    .select("COUNT(*) AS total", "COUNT(CASE WHEN status = 1 THEN 1 END) AS enabled")
+                    .eq("scope", "PROJECT").eq("project_id", result.getProject().getId()).ne("status", -1)).get(0);
+            long all = ((Number) counts.get("total")).longValue();
+            long active = ((Number) counts.get("enabled")).longValue();
+            total.accept(all);
+            enabled.accept(active);
+            return counts;
+        });
     }
 
     private Long sum(Long left, Long right) {

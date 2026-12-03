@@ -193,6 +193,36 @@ public class RuleLineageServiceTest {
         assertFalse(issues.get(0).message().contains("output"));
     }
 
+    @Test
+    public void explicitRuleCallsHaveTheSameCallerInBothDirectionsAndGovernance() {
+        var service = serviceWithRuleCaller(1, true, true, 1);
+        var content = new RuleDefinitionContent();
+        content.setDefinitionId(11L);
+        content.setModelJson("{\"kind\":\"RULE_CALL\",\"ruleId\":10}");
+        setMapper(service, "definitionContentMapper", RuleDefinitionContentMapper.class, List.of(content));
+        for (var graph : List.of(service.graph("RULE", 11L, "UPSTREAM", 1),
+                service.graph("RULE", 10L, "DOWNSTREAM", 1))) {
+            var origins = edges(graph).stream()
+                    .filter(row -> "RULE:10".equals(row.get("from")) && "RULE:11".equals(row.get("to")))
+                    .map(row -> row.get("label")).toList();
+            assertTrue(origins.toString(), origins.containsAll(List.of("调用规则 · 工作区", "调用规则 · 线上")));
+        }
+        assertEquals(List.of("RULE:11"), service.directReferenceConsumers("RULE", 10L).stream()
+                .map(row -> row.get("id")).toList());
+    }
+
+    @Test public void largeReferenceSetsUseBoundedBucketsWithoutDroppingAnyId() {
+        var refs = new com.alibaba.fastjson.JSONArray();
+        for (long id = 1; id <= 513; id++)
+            refs.add(Map.of("kind","RULE_CALL","ruleId",String.valueOf(Long.MAX_VALUE - id)));
+        var keys = RuleLineageReferenceIndex.keys(refs.toJSONString());
+        assertEquals(256, keys.size());
+        for (long id = 1; id <= 513; id++)
+            assertTrue(keys.contains(RuleLineageReferenceIndex.bucket(Long.MAX_VALUE - id)));
+        assertEquals(Set.of(0L), RuleLineageReferenceIndex.keys("{"));
+        assertTrue(RuleLineageReferenceIndex.keys("{}").isEmpty());
+    }
+
     @Test public void staticVersionCallsRemainDeletionBlockersAfterDraftRemovesThem() {
         RuleLineageService service = serviceWithRuleCaller(1, false, false, 1);
         setMapper(service, "definitionInputFieldMapper", RuleDefinitionInputFieldMapper.class, List.of());

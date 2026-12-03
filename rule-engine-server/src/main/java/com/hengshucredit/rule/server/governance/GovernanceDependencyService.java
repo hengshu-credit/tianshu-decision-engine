@@ -167,10 +167,14 @@ public class GovernanceDependencyService {
         if (dependencySnapshotMapper == null) {
             return;
         }
-        dependencySnapshotMapper.delete(new LambdaUpdateWrapper<
-                GovernanceDependencySnapshot>()
-                .eq(GovernanceDependencySnapshot::getRequestId,
-                        request.getId()));
+        if (report.dependencies().isEmpty()) {
+            dependencySnapshotMapper.delete(new LambdaUpdateWrapper<GovernanceDependencySnapshot>()
+                    .eq(GovernanceDependencySnapshot::getRequestId, request.getId()));
+            return;
+        }
+        // 外层事务已锁定或新建审批请求。先写新行，让按 request_id 清理旧行的范围止于本事务自己的记录。
+        // 空区间先 DELETE 再 INSERT 会让不同请求同时持有相同间隙锁，又相互等待插入意向。
+        Long firstNewId = null;
         for (GovernancePreflightReport.ResolvedDependency dependency
                 : report.dependencies()) {
             GovernanceDependencySnapshot row =
@@ -193,8 +197,19 @@ public class GovernanceDependencyService {
             row.setTargetDigest(dependency.targetDigest());
             row.setIssueCode(dependency.issueCode());
             row.setIssueMessage(dependency.issueMessage());
-            dependencySnapshotMapper.insert(row);
+            if (dependencySnapshotMapper.insert(row) != 1 || row.getId() == null) {
+                throw new IllegalStateException("审批依赖快照未成功写入");
+            }
+            if (firstNewId == null) firstNewId = row.getId();
         }
+        List<Long> preceding;
+        int batchSize = 500;
+        do {
+            preceding = dependencySnapshotMapper.lockPreceding(request.getId(), firstNewId, batchSize);
+            if (!preceding.isEmpty() && dependencySnapshotMapper.deleteByIds(preceding) != preceding.size()) {
+                throw new IllegalStateException("审批依赖旧快照清理不完整");
+            }
+        } while (preceding.size() == batchSize);
     }
 
     public List<GovernancePreflightReport.ResolvedDependency> load(

@@ -22,6 +22,7 @@ export function workbenchActionRoute(actionCode) {
 
 export function canUseWorkbenchAction(actionCode, projectId) {
   const resource = projectId ? { scope: 'PROJECT', projectId } : undefined
+  if (actionCode === 'CREATE_RULE') return hasPermission('rule:view', resource) && hasPermission('rule:create', resource)
   if (actionCode === 'REFRESH_WORKBENCH') return hasPermission('project:view', resource)
   if (actionCode === 'RETRY_WARMUP') return hasUnrestrictedPermissions('rule:view', 'rule:submit')
   if (actionCode === 'CONFIGURE_SFTP_SOURCES') return hasPermission('sftp:view', resource)
@@ -30,6 +31,7 @@ export function canUseWorkbenchAction(actionCode, projectId) {
 }
 
 export function workbenchActionPermissionHint(actionCode) {
+  if (actionCode === 'CREATE_RULE') return '创建规则需要当前项目的规则查看和新建权限'
   return actionCode === 'RETRY_WARMUP'
     ? '重新验证影响当前节点所有项目，需要全局及全部项目的规则查看、提交权限'
     : '当前账号没有此模块的访问权限'

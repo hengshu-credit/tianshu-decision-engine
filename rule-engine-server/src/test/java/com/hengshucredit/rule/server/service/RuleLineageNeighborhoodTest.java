@@ -60,8 +60,13 @@ public class RuleLineageNeighborhoodTest {
                 columns.add("`" + info.getKeyColumn() + "` BIGINT AUTO_INCREMENT PRIMARY KEY");
                 for (var column : info.getFieldList()) columns.add("`" + column.getColumn().replace("`", "") + "` " + sqlType(column.getPropertyType()));
                 jdbc.execute("CREATE TABLE IF NOT EXISTS `" + info.getTableName() + "` (" + String.join(",", columns) + ")");
+                if (Set.of("rule_definition_content","rule_revision","rule_published","rule_definition_version").contains(info.getTableName())) {
+                    jdbc.execute("ALTER TABLE " + info.getTableName() + " ADD lineage_index_pending TINYINT DEFAULT 1");
+                    jdbc.execute("ALTER TABLE " + info.getTableName() + " ADD lineage_ref_ids VARCHAR(4096)");
+                }
                 ReflectionTestUtils.setField(service, field.getName(), sessions.getMapper(field.getType()));
             }
+            jdbc.execute("CREATE ALIAS JSON_OVERLAPS FOR '" + getClass().getName() + ".overlaps'");
             jdbc.update("INSERT INTO rule_project(id,project_code,project_name) VALUES (1,'scale','scale')");
             var ids = java.util.stream.IntStream.rangeClosed(1, 10000).boxed().toList();
             jdbc.batchUpdate("INSERT INTO rule_variable(id,project_id,scope,var_code,var_label,var_type,var_source) VALUES (?,1,'PROJECT',?,?,'NUMBER','INPUT')", ids, 1000, (ps,id) -> { ps.setInt(1,id); ps.setString(2,"V"+id); ps.setString(3,"V"+id); });
@@ -79,6 +84,19 @@ public class RuleLineageNeighborhoodTest {
             var both = service.graph("VARIABLE", 1L, "ALL", 2);
             assertEquals(3, ((List<?>) both.get("nodes")).size());
             assertTrue("上游经过项目时不能读取该项目全部兄弟分支", counter.rows.get() > 0 && counter.rows.get() < 100);
+            jdbc.update("INSERT INTO rule_definition_content(definition_id,model_json) VALUES (2,?),(3,?)",
+                    "{\"kind\":\"RULE_CALL\",\"ruleId\":1}", "{\"kind\":\"RULE_CALL\",\"ruleId\":10}");
+            jdbc.update("INSERT INTO rule_definition(id,project_id,scope,rule_code,rule_name) VALUES(10001,2,'PROJECT','outside','outside')");
+            jdbc.update("INSERT INTO rule_definition_content(definition_id,model_json) VALUES (10001,?)", "{\"kind\":\"RULE_CALL\",\"ruleId\":1}");
+            jdbc.update("INSERT INTO rule_revision(definition_id,actor_user_id,state,revision_no,model_json) VALUES (4,10,'DRAFT',2,?),(5,11,'DRAFT',3,?)",
+                    "{\"kind\":\"RULE_CALL\",\"ruleId\":1}", "{\"kind\":\"RULE_CALL\",\"ruleId\":1}");
+            jdbc.update("INSERT INTO rule_definition_version(id,definition_id,actor_user_id,business_version,model_json) VALUES (21,6,11,2,?),(22,7,11,2,?)",
+                    "{\"kind\":\"RULE_CALL\",\"ruleId\":1}", "{\"kind\":\"RULE_CALL\",\"ruleId\":1}");
+            jdbc.update("INSERT INTO rule_version_binding(definition_id,snapshot_id,status) VALUES(6,21,1),(7,22,0)");
+            counter.rows.set(0);
+            assertEquals(Set.of("RULE:2", "RULE:4", "RULE:6"), service.directReferenceConsumers("RULE", 1L).stream()
+                    .map(row -> row.get("id")).collect(java.util.stream.Collectors.toSet()));
+            assertTrue("治理只读候选调用者，不应拉取其他项目或万条无关资源，实际行数=" + counter.rows.get(), counter.rows.get() < 100);
             identity.set(new com.hengshucredit.rule.server.security.ConsoleProjectAccess.Scope(11L, Set.of(2L), Set.of("variable:view", "rule:view", "project:view")));
             assertThrows("后续请求必须重新按项目权限过滤起点", IllegalArgumentException.class, () -> service.graph("VARIABLE", 1L, "DOWNSTREAM", 1));
             identity.set(new com.hengshucredit.rule.server.security.ConsoleProjectAccess.Scope(10L, Set.of(1L), Set.of("variable:view", "rule:view", "project:view")));
@@ -94,5 +112,10 @@ public class RuleLineageNeighborhoodTest {
         if (type == java.time.LocalDateTime.class || java.util.Date.class.isAssignableFrom(type)) return "TIMESTAMP";
         if (type == byte[].class) return "BLOB";
         return "VARCHAR(4096)";
+    }
+    public static boolean overlaps(String left, String right) {
+        if (left == null || right == null) return false;
+        return !java.util.Collections.disjoint(com.alibaba.fastjson.JSON.parseArray(left, Long.class),
+                com.alibaba.fastjson.JSON.parseArray(right, Long.class));
     }
 }

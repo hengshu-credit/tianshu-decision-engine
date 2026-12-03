@@ -54,6 +54,23 @@ public class TransferInstallationBindings {
         private final Map<String,Map<String,Object>> rows;
         Profile(Map<String,Map<String,Object>> rows) { this.rows = rows; }
         boolean configured() { return !rows.isEmpty(); }
+
+        List<Map<String,String>> review(String key, List<?> checks) {
+            var bindings = rows.getOrDefault(key, Map.of());
+            var result = new java.util.ArrayList<Map<String,String>>();
+            for (Object value : checks) {
+                if (!(value instanceof Map<?,?> check)) continue;
+                String field = String.valueOf(check.get("field"));
+                String name = field.startsWith("/") && field.indexOf('/', 1) < 0 ? field.substring(1) : field;
+                if (field.startsWith("/") && bindings.containsKey(name)) {
+                    var bound = bindings.get(name);
+                    boolean present = bound != null && !String.valueOf(bound).isBlank();
+                    result.add(TransferEnvironmentReview.row(field, present ? "BOUND" : "MISSING",
+                            present ? "本次安装配置已绑定该凭据" : "本次安装配置中的凭据为空"));
+                } else result.add(TransferEnvironmentReview.row(field, String.valueOf(check.get("status")), String.valueOf(check.get("message"))));
+            }
+            return result;
+        }
         void validateKeys(Set<String> keys) {
             if (!keys.containsAll(rows.keySet())) throw new IllegalArgumentException("安装级绑定包含不属于本子包的资源");
         }

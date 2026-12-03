@@ -402,6 +402,21 @@ test('开放接口内容选择器按规则设计样式展示类型、编码和�
   errors.assertClean()
 })
 
+test('名单导入一次上传即可翻页核对全部错行和重复数', async ({ page }) => {
+  const data = createDetailApiData()
+  const errors = Array.from({ length: 25 }, (_, index) => '第 ' + (index + 4) + ' 行：失效时间不能早于生效时间')
+  data.set('POST /api/rule/list/9/import', { totalCount: 27, duplicateCount: 1, addCount: 1, invalidCount: 25, errors, submittable: false })
+  const harness = await openDetailPage(page, '/list/9', data)
+  await page.locator('input[type=file]').first().setInputFiles({ name: '名单.xlsx', mimeType: 'application/octet-stream', buffer: Buffer.from('fixture') })
+  const feedback = page.locator('.batch-feedback:visible')
+  await expect(feedback).toContainText('重复 1 条，错误 25 条')
+  await expect(feedback.locator('.batch-feedback-errors li')).toHaveCount(20)
+  await feedback.locator('.btn-next').click()
+  await expect(feedback.locator('.batch-feedback-errors li')).toHaveCount(5)
+  await expect(feedback.locator('.batch-feedback-errors li').last()).toHaveText(errors[24])
+  harness.assertClean()
+})
+
 test('名单详情加载记录和变更日志且内容可复制', async ({ page }) => {
   const errors = await openDetailPage(page, '/list/9')
   await expect(page.locator('.detail-meta')).toContainText('mobile_black')

@@ -40,6 +40,9 @@ public final class TestSchemaTables {
         if (h2) {
             // H2 的索引名库内唯一，生成列使用 AS (...)，模型编码范围表达式用 CASEWHEN。
             ddl = ddl.replaceFirst("(?s)\\) ENGINE=.*", ")")
+                    // H2 没有 MySQL JSON 多值索引；方言测试保持新行待解析，回填与执行计划由 MySQL 用例核对。
+                    .replaceAll("(?m)^\\s*KEY `idx_lineage_ref_ids`[^\\r\\n]*\\R", "")
+                    .replaceAll("(?m)^\\s*`lineage_index_pending`[^\\r\\n]*", "  `lineage_index_pending` TINYINT DEFAULT 1,")
                     .replace(") STORED COMMENT", ") COMMENT")
                     .replace("AS (IF(", "AS (CASEWHEN(")
                     .replace(" CHARACTER SET utf8mb4 COLLATE utf8mb4_bin", "")

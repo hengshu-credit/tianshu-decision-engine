@@ -197,7 +197,22 @@ public class RuleListChangeBatchServiceTest {
         return record;
     }
 
+    @Test
+    public void allInvalidRowsIdentifyTheirExcelRowAndFieldWithoutCountingDuplicatesAsErrors() throws Exception {
+        var result = new TestService().stageImport(9L, workbookWithMixedRows(25), "owner");
+        Assert.assertFalse(result.isSubmittable());
+        Assert.assertEquals(Integer.valueOf(1), result.getDuplicateCount());
+        Assert.assertEquals(25, result.getErrors().size());
+        for (int i = 0; i < 25; i++) {
+            Assert.assertEquals("第 " + (i + 4) + " 行：失效时间不能早于生效时间", result.getErrors().get(i));
+        }
+    }
+
     private MockMultipartFile workbookWithMixedRows() throws Exception {
+        return workbookWithMixedRows(1);
+    }
+
+    private MockMultipartFile workbookWithMixedRows(int invalidRows) throws Exception {
         try (Workbook workbook = new XSSFWorkbook();
              ByteArrayOutputStream out = new ByteArrayOutputStream()) {
             Sheet sheet = workbook.createSheet("名单内容");
@@ -215,12 +230,14 @@ public class RuleListChangeBatchServiceTest {
             duplicate.createCell(0).setCellValue("13800138000");
             duplicate.createCell(1).setCellValue("手机号");
             duplicate.createCell(6).setCellValue("新增");
-            Row invalid = sheet.createRow(3);
-            invalid.createCell(0).setCellValue("13900139000");
-            invalid.createCell(1).setCellValue("手机号");
-            invalid.createCell(2).setCellValue("2026-12-31 00:00:00");
-            invalid.createCell(3).setCellValue("2026-01-01 00:00:00");
-            invalid.createCell(6).setCellValue("新增");
+            for (int i = 0; i < invalidRows; i++) {
+                Row invalid = sheet.createRow(3 + i);
+                invalid.createCell(0).setCellValue("13900139000");
+                invalid.createCell(1).setCellValue("手机号");
+                invalid.createCell(2).setCellValue("2026-12-31 00:00:00");
+                invalid.createCell(3).setCellValue("2026-01-01 00:00:00");
+                invalid.createCell(6).setCellValue("新增");
+            }
             workbook.write(out);
             return new MockMultipartFile("file", "list.xlsx",
                     "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",

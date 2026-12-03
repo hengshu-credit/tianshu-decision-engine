@@ -141,6 +141,11 @@
           >
         </div>
 
+        <div v-if="pendingBindingRenames.length" class="se-renames">
+          <span>引用字段编码已变更</span>
+          <el-button v-for="item in pendingBindingRenames" :key="item.ref.refType + ':' + item.ref.varId" link
+            @click="renameReview = item">{{ item.ref.refCode }} → {{ item.nextCode }} · 查看差异</el-button>
+        </div>
         <!-- 编辑器 -->
         <div class="se-editor-container">
           <MonacoEditor
@@ -170,6 +175,21 @@
       </div>
     </div>
 
+    <el-dialog :model-value="!!renameReview" title="确认脚本引用变更" width="min(780px, 95vw)" append-to-body @close="renameReview = null">
+      <template v-if="renameReview && renamePlan">
+        <p>{{ renameReview.ref.refType }} #{{ renameReview.ref.varId }} · {{ renameReview.ref.refCode }} → {{ renameReview.nextCode }}</p>
+        <el-alert v-if="renamePlan.error" type="warning" :closable="false" :title="renamePlan.error" />
+        <section v-for="line in renameDiff" :key="line.number" class="se-rename-line">
+          <strong>第 {{ line.number }} 行</strong><pre>− {{ line.before }}</pre><pre>+ {{ line.after }}</pre>
+        </section>
+        <p v-if="renamePlan.manual">已在脚本中手动替换编码，确认后更新稳定引用。</p>
+        <p v-if="renamePlan.removed">脚本中已无此引用，确认后移除对应绑定。</p>
+      </template>
+      <template #footer>
+        <el-button @click="renameReview = null">取消</el-button>
+        <el-button type="primary" :disabled="!renamePlan || !!renamePlan.error || !canEditDraft" @click="confirmBindingRename">确认变更</el-button>
+      </template>
+    </el-dialog>
     <!-- 测试弹窗 -->
     <designer-test-dialog
       @locate="locateDesignerIssue"
@@ -212,6 +232,8 @@ import {
   buildQlReferenceDecorations,
   qlReferenceVersionIdentity,
   qlReferenceVersionKey,
+  previewBindingRename,
+  usedScriptBindings,
 } from '@/utils/qlScriptReferences'
 import DesignerTestDialog from '@/components/common/DesignerTestDialog.vue'
 import RuleDraftReadOnly from '@/components/rule/RuleDraftReadOnly.vue'
@@ -229,6 +251,13 @@ import {
 const VAR_PANEL_WIDTH_KEY = 'qlexpress.scriptEditor.contentPickerWidth'
 const DEFAULT_VAR_PANEL_WIDTH = 560
 
+function bindingsForSave(vm) {
+  if (vm.referenceCatalogMode === 'FROZEN') return vm.scriptVarRefs
+  const used = new Set(usedScriptBindings(vm.script, vm.scriptVarRefs))
+  for (const item of vm.pendingBindingRenames || []) used.add(item.ref)
+  return vm.scriptVarRefs.filter(ref => used.has(ref))
+}
+
 export default {
   data() {
     return {
@@ -243,6 +272,7 @@ export default {
       scriptPickerSelection: '',
       /** 脚本中引用的变量映射：{refCode, varId}，与 modelJson.scriptVarRefs 保持同步 */
       scriptVarRefs: [],
+      renameReview: null,
       testVisible: false,
       testParamsTemplate: {},
       testParamsJson: '{}',
@@ -281,6 +311,24 @@ export default {
   name: 'ScriptEditor',
   mixins: [varPickerMixin, ruleDraftMixin],
   computed: {
+    pendingBindingRenames() {
+      if (!this.canEditDraft || this.referenceCatalogMode !== 'LIVE' || this.loadingVars) return []
+      return this.scriptVarRefs.flatMap(ref => {
+        const current = ref.refType === 'FUNCTION'
+          ? this.projectFunctions.find(fn => String(fn.id) === String(ref.varId))?.funcCode
+          : this.findRefByVarId(ref.varId, ref.refType)?.refCode
+        return current && current !== ref.refCode ? [{ ref, nextCode: current }] : []
+      })
+    },
+    renamePlan() {
+      const item = this.pendingBindingRenames.find(row => row.ref === this.renameReview?.ref && row.nextCode === this.renameReview.nextCode)
+      return item ? previewBindingRename(this.script, this.scriptVarRefs, item.ref, item.nextCode) : null
+    },
+    renameDiff() {
+      if (!this.renamePlan || this.renamePlan.error) return []
+      const after = this.renamePlan.after.split('\n')
+      return this.script.split('\n').flatMap((before, i) => before === after[i] ? [] : [{ number: i + 1, before, after: after[i] }])
+    },
     qlReferenceItems() { return markRaw(this.qlIntelligenceRefs()) },
     scriptReferenceCatalog() { return markRaw(createQlReferenceCatalog(this.varPickerOptions, this.projectFunctions, this.scriptVarRefs)) },
     scriptReferences() {
@@ -537,15 +585,7 @@ export default {
       }
     },
     serializeDesignerDraft() {
-      const refs = (this.scriptVarRefs || []).filter((ref) => {
-        if (ref.varId == null || !ref.refType || !ref.refCode) return false
-        const regex = new RegExp(
-          '(?<![\\p{L}\\p{N}_$])' + this.escapeRegex(ref.refCode) + '(?![\\p{L}\\p{N}_$])',
-          'u'
-        )
-        return regex.test(this.script || '')
-      })
-      return JSON.stringify({ script: this.script, scriptVarRefs: refs })
+      return JSON.stringify({ script: this.script, scriptVarRefs: bindingsForSave(this) })
     },
     async performDesignerSave() {
       // 保存前：从脚本中提取实际引用的变量，更新 scriptVarRefs
@@ -777,43 +817,15 @@ export default {
      * 禁止扫描资源目录后通过 refCode 反向推断 ID。
      */
     syncScriptVarRefsFromScript() {
-      if (!this.script) return
-      const script = this.script
-      const matched = (this.scriptVarRefs || []).filter((ref) => {
-        if (ref.varId == null || !ref.refType || !ref.refCode) return false
-        // 标识符边界同时支持中文与 $，并防止匹配到更长的字段名。
-        const regex = new RegExp(
-          '(?<![\\p{L}\\p{N}_$])' + this.escapeRegex(ref.refCode) + '(?![\\p{L}\\p{N}_$])',
-          'u'
-        )
-        return regex.test(script)
-      })
-      this.scriptVarRefs = matched
+      this.scriptVarRefs = bindingsForSave(this)
     },
-    escapeRegex(str) {
-      return str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-    },
-    /**
-     * 同步 modelJson.scriptVarRefs 中的变量引用。
-     * 当 projectRefs 加载完成后，用 varId 在 projectRefs 中查找最新的 refCode，
-     * 若 refCode 与脚本中实际使用的不同，说明变量编码被修改了，同步更新 scriptVarRefs。
-     */
-    _syncModelVarRefs() {
-      if (!this.scriptVarRefs || !this.scriptVarRefs.length) return
-      let changed = false
-      this.scriptVarRefs.forEach((ref) => {
-        if (!ref.varId) return
-        const newRef = this.findRefByVarId(ref.varId, ref.refType)
-        if (newRef && newRef.refCode !== ref.refCode) {
-          ref.refCode = newRef.refCode
-          ref.refType = newRef.refType
-          changed = true
-        } else if (newRef && ref.refType !== newRef.refType) {
-          ref.refType = newRef.refType
-          changed = true
-        }
-      })
-      if (changed) this.$forceUpdate()
+    confirmBindingRename() {
+      const plan = this.renamePlan, item = this.renameReview
+      if (!this.canEditDraft || !plan || plan.error) return
+      this.script = plan.after
+      this.scriptVarRefs = this.scriptVarRefs.flatMap(ref => ref !== item.ref ? [ref] :
+        plan.removed ? [] : [{ ...ref, refCode: item.nextCode }])
+      this.renameReview = null
     },
   },
 }
@@ -823,6 +835,7 @@ export default {
 .se-frozen-empty { display: flex; flex-direction: column; align-items: center; gap: 12px; line-height: 1.6; white-space: normal; }
 .se-frozen-empty strong { color: var(--tianshu-text-primary); font-weight: 500; }
 .se-designer {
+.se-renames { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 6px 12px; }
   position: relative;
   background: var(--tianshu-bg-workspace);
   min-height: 0;
@@ -1024,4 +1037,8 @@ export default {
   .se-var-panel.collapsed { height: 36px; }
   .se-resizer { display: none; }
 }
+</style>
+<style scoped>
+.se-rename-line pre { white-space: pre-wrap; overflow-wrap: anywhere; margin: 4px 0; }
+.se-rename-line { margin: 12px 0; }
 </style>

@@ -52,13 +52,28 @@ public class RuleReferenceIntegrityServiceTest {
         }
         var mapperType = com.hengshucredit.rule.server.mapper.RuleDefinitionContentMapper.class;
         Object mapper = java.lang.reflect.Proxy.newProxyInstance(mapperType.getClassLoader(), new Class<?>[]{mapperType},
-                (proxy, method, args) -> { contentLoads.incrementAndGet(); return contents; });
+                (proxy, method, args) -> {
+                    if ("modelDigests".equals(method.getName())) return contents.stream().map(content ->
+                            new com.hengshucredit.rule.server.mapper.RuleDefinitionContentMapper.ModelDigest(
+                                    content.getDefinitionId(), com.hengshucredit.rule.server.artifact.Sha256Digests.text(content.getModelJson()))).toList();
+                    contentLoads.incrementAndGet();
+                    return contents;
+                });
         ReflectionTestUtils.setField(service, "contentMapper", mapper);
         var reports = service.scanDefinitions(definitions);
         assertEquals(3, reports.size());
         assertTrue(reports.stream().allMatch(RuleReferenceIntegrityService.AuditReport::isValid));
         assertEquals(1, catalogLoads.get());
         assertEquals(1, contentLoads.get());
+        assertTrue(service.scanDefinitions(definitions).stream().allMatch(RuleReferenceIntegrityService.AuditReport::isValid));
+        assertEquals(1, contentLoads.get());
+        contents.get(0).setModelJson("{\"varCode\":\"missing\",\"_varId\":19,\"_refType\":\"VARIABLE\"}");
+        assertFalse(service.scanDefinitions(definitions).get(0).isValid());
+        assertEquals(2, contentLoads.get());
+        ReflectionTestUtils.setField(service, "variableService", new RuleVariableService() {
+            public Map<String, String> buildRefScriptNameMap(Long projectId) { return Map.of(); }
+        });
+        assertTrue(service.scanDefinitions(definitions).stream().noneMatch(RuleReferenceIntegrityService.AuditReport::isValid));
     }
 
     @Test

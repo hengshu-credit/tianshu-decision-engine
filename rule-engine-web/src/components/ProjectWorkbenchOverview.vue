@@ -57,6 +57,7 @@
         <span>{{ metric.label }}</span>
         <strong>{{ metric.value }}</strong>
         <small>{{ metric.hint }}</small>
+        <small v-for="line in metric.details" :key="line">{{ line }}</small>
       </div>
     </div>
 
@@ -129,7 +130,7 @@
               <p>查看最近执行结果；调用来源和修订以日志详情为准。</p>
             </div>
           </div>
-          <template v-if="recentExecution">
+          <template v-if="recentExecution && !loading && !error">
             <div class="recent-summary">
               <el-tag :type="recentExecution.success === 1 ? 'success' : 'danger'">
                 {{ recentExecution.success === 1 ? '执行成功' : '执行失败' }}
@@ -154,7 +155,7 @@
               查看执行日志
             </el-button>
           </template>
-          <el-empty v-else :image-size="56" description="暂无执行记录" />
+          <p v-else class="recent-status" role="status">{{ recentStatusText }}</p>
         </div>
       </div>
     </div>
@@ -234,6 +235,16 @@ export default {
     recentExecution() {
       return this.workbench && this.workbench.recentExecution
     },
+    recentStatusText() {
+      if (this.loading) return '正在读取最近一次执行'
+      if (this.error) return '读取失败，可刷新工作台重试'
+      if (!this.workbench) return '尚未读取执行记录'
+      const state = this.workbench.sectionStates?.RECENT
+      if (state === 'UNAVAILABLE') return '执行记录读取失败，可刷新工作台重试'
+      if (state === 'RESTRICTED' || !this.canUseAction('VIEW_LOGS')) return '当前项目无执行日志查看权限'
+      if (!state && this.warnings.some(message => message.includes('最近一次执行'))) return '执行记录读取失败，可刷新工作台重试'
+      return '暂无执行记录'
+    },
     accessibleChecks() {
       return this.checks.filter(item => item.status !== 'RESTRICTED')
     },
@@ -255,6 +266,21 @@ export default {
         .find(Boolean)
     },
     metricItems() {
+      const states = this.workbench?.sectionStates || {}
+      const valueFor = (key, value) => {
+        if (this.loading) return '读取中'
+        if (this.error || states[key] === 'UNAVAILABLE') return '读取失败'
+        if (states[key] === 'RESTRICTED') return '无查看权限'
+        return this.formatNumber(value)
+      }
+      const sourceDetails = [
+        ['外数', 'EXTERNAL', 'externalDataSourceCount', 'enabledExternalDataSourceCount'],
+        ['数据库', 'DATABASE', 'databaseDataSourceCount', 'enabledDatabaseDataSourceCount'],
+        ['SFTP', 'SFTP', 'sftpDataSourceCount', 'enabledSftpDataSourceCount'],
+      ].filter(([, key]) => states[key]).map(([label, key, total, enabled]) =>
+        label + '：' + (states[key] === 'READY'
+          ? this.metrics[enabled] + '/' + this.metrics[total]
+          : valueFor(key, null)))
       const totalSources = this.formatNumber(this.metrics.dataSourceCount)
       const enabledSources = this.formatNumber(
         this.metrics.enabledDataSourceCount
@@ -269,32 +295,34 @@ export default {
       return [
         {
           label: '业务字段',
-          value: this.formatNumber(this.metrics.fieldCount),
+          value: valueFor('FIELD', this.metrics.fieldCount),
           hint: '项目级变量',
         },
         {
           label: '启用数据源',
-          value: `${enabledSources}/${totalSources}`,
+          value: sourceDetails.length && (this.metrics.dataSourceCount == null || this.metrics.enabledDataSourceCount == null)
+            ? '按类别查看' : `${enabledSources}/${totalSources}`,
+          details: sourceDetails,
           hint: '项目自有外数、数据库与 SFTP；不含全局来源',
         },
         {
           label: '预测模型',
-          value: this.formatNumber(this.metrics.modelCount),
+          value: valueFor('MODEL', this.metrics.modelCount),
           hint: '项目级模型',
         },
         {
           label: '规则状态',
-          value: `${this.formatNumber(this.metrics.publishedRuleCount)} 已发布`,
-          hint: `${this.formatNumber(this.metrics.draftRuleCount)} 条草稿`,
+          value: valueFor('RULE', this.metrics.publishedRuleCount == null ? null : `${this.metrics.publishedRuleCount} 已发布`),
+          hint: this.metrics.draftRuleCount == null ? '项目可用规则' : `${this.metrics.draftRuleCount} 条草稿`,
         },
         {
           label: '待审批',
-          value: this.formatNumber(this.metrics.pendingApprovalCount),
+          value: valueFor('APPROVAL', this.metrics.pendingApprovalCount),
           hint: '等待处理的变更申请',
         },
         {
           label: '24 小时执行',
-          value: executionCount,
+          value: valueFor('RUN_COUNT', executionCount),
           hint: `成功率 ${successRate}`,
         },
       ]
@@ -534,6 +562,11 @@ export default {
 
 .recent-panel dl {
   margin: 0 0 8px;
+}
+
+.recent-status {
+  color: var(--tianshu-text-secondary);
+  font-size: 13px;
 }
 
 .recent-panel dl div {

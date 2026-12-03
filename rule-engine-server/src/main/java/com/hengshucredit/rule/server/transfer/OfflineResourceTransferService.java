@@ -383,8 +383,10 @@ public class OfflineResourceTransferService {
                 return edge;
             }).toList());
             var requirement = decoded.libraries().get(resource.key());
-            item.put("requiredEnvironmentFields", requirement == null ? resource.requiredEnvironmentFields()
-                    : resource.requiredEnvironmentFields().stream().filter(field -> !"目标环境需提供同名 Java 类或 Spring Bean".equals(field)).toList());
+            var requiredFields = requirement == null ? resource.requiredEnvironmentFields()
+                    : resource.requiredEnvironmentFields().stream().filter(field -> !"目标环境需提供同名 Java 类或 Spring Bean".equals(field)).toList();
+            item.put("requiredEnvironmentFields", requiredFields);
+            item.put("environmentChecks", TransferEnvironmentReview.check(requiredFields, null));
             if (requirement != null) item.put("functionJar", requirement.path());
             item.put("configurationOnly", DATA_FREE_TYPES.contains(key.type()));
             item.put("pageSettingCount", resource.pageSettings().size());
@@ -479,6 +481,9 @@ public class OfflineResourceTransferService {
                                 () -> governedResourceVersionMapper.selectById(governed.getEffectiveVersionId()));
                         if (head!=null) {
                             var live=CanonicalJson.readMap(head.getSnapshotJson());
+                            if (target.reused() || candidates.contains(key)) {
+                                item.put("environmentChecks", TransferEnvironmentReview.check(source.requiredEnvironmentFields(), live));
+                            }
                             item.put("targetCode",live.get(type.codeField)); item.put("targetName",live.get(type.nameField));
                             item.put("targetVersion",head.getDisplayVersion()); item.put("targetSnapshotId",head.getId());
                             item.put("targetDigest",head.getSnapshotDigest()); item.put("targetLatest",true);
@@ -537,11 +542,15 @@ public class OfflineResourceTransferService {
         var notes = new ArrayList<>(decoded.bundle().warnings());
         List<String> missingLibraries = new ArrayList<>();
         var jarCache = new java.util.HashMap<java.nio.file.Path,TransferFunctionLibraries.Library>();
+        var previewRowsByKey = resources.stream().collect(java.util.stream.Collectors.toMap(row -> row.get("key"), row -> row));
         for (var resource : active) {
             var library = decoded.libraries().get(resource.key());
             if (library != null) {
                 String issue = functionLibraries.issue(library, resource.configuration(), jarCache);
                 if (issue != null && !missingLibraries.contains(issue)) missingLibraries.add(issue);
+                previewRowsByKey.get(resource.key()).put("environmentChecks", List.of(TransferEnvironmentReview.row(
+                        "函数扩展 " + library.path(), issue == null ? "BOUND" : "MISSING",
+                        issue == null ? "目标扩展摘要匹配" : issue)));
             }
         }
         notes.addAll(missingLibraries);
@@ -959,7 +968,7 @@ public class OfflineResourceTransferService {
     private List<String> requiredEnvironmentFields(TransferResourceType type, Map<String, Object> configuration) {
         List<String> fields = new ArrayList<>();
         Object configured = configuration.get("_secretConfigured");
-        if (configured instanceof Map<?, ?> map) map.keySet().forEach(key -> fields.add(String.valueOf(key)));
+        if (configured instanceof Map<?, ?> map) map.forEach((key, present) -> { if (Boolean.TRUE.equals(present)) fields.add(String.valueOf(key)); });
         if ((type == TransferResourceType.FUNCTION)
                 && ("JAVA".equalsIgnoreCase(String.valueOf(configuration.get("implType")))
                 || "BEAN".equalsIgnoreCase(String.valueOf(configuration.get("implType"))))) {

@@ -106,6 +106,7 @@ public class ProjectWorkbenchExecutionOwnershipTest {
             var stub = Proxy.newProxyInstance(type.getClassLoader(), new Class<?>[]{type},
                     (proxy, method, arguments) -> switch (method.getName()) {
                         case "selectById" -> project;
+                        case "selectMaps" -> List.of(java.util.Map.of("total", 0L, "enabled", 0L));
                         case "selectCount", "selectLogicalCount" -> 0L;
                         case "selectList" -> rules;
                         default -> null;

@@ -583,6 +583,11 @@ export default {
         this.loadWorkbench()
         return
       }
+      if (item.actionCode === 'CREATE_RULE') {
+        this.activeProjectTab = 'rules'
+        this.openCreateRule()
+        return
+      }
       const uncoveredId = this.workbench?.metrics?.firstUncoveredRuleId
       if (item.actionCode === 'CONFIGURE_TEST_CASES' && uncoveredId) {
         return this.$router.push({ name: 'RuleDetail', params: { id: String(uncoveredId) },

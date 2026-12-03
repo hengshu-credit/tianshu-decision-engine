@@ -2,6 +2,28 @@ const { expect, test } = require('@playwright/test')
 const { installDistRoutes } = require('./support/distRoutes.cjs')
 const { createOperationsApiData } = require('./support/operationsFixtures.cjs')
 
+test('规则血缘双向定位父子关系并按节点显示草稿和线上版本', async ({ page }) => {
+  const apiData = createOperationsApiData()
+  const child = { id: 'RULE:10', type: 'RULE', refId: 10, label: '评分子规则', code: 'child', hasDownstream: true }
+  const parent = { id: 'RULE:11', type: 'RULE', refId: 11, label: '准入父规则', code: 'parent', hasUpstream: true }
+  apiData.set('/api/rule/lineage/options', [child, parent].map(node => ({ ...node, id: node.refId, displayName: node.label })))
+  apiData.set('/api/rule/lineage/graph', ({ url }) => ({
+    startNode: url.searchParams.get('nodeId') === '10' ? child : parent, nodes: [child, parent],
+    edges: ['工作区', '线上 v2'].map(label => ({ from: child.id, to: parent.id, label: '调用规则 · ' + label })),
+  }))
+  const harness = await installDistRoutes(page, { apiData })
+  for (const [start, direction, relation] of [[child, 'DOWNSTREAM', '下游准入父规则'], [parent, 'UPSTREAM', '上游评分子规则']]) {
+    await page.goto('http://tianshu.local/#/lineage?nodeType=RULE&nodeId=' + start.refId + '&direction=' + direction)
+    await page.locator('.graph-canvas [data-node-id="' + start.id + '"]').click()
+    const rows = page.getByTestId('lineage-node-info-panel').locator('.lineage-node-panel__related li')
+    await expect(rows).toHaveCount(1)
+    await expect(rows).toContainText([relation])
+    await expect(rows).toContainText(['调用规则 · 工作区、调用规则 · 线上 v2'])
+    await page.getByRole('button', { name: '关闭节点信息' }).click()
+  }
+  harness.assertClean()
+})
+
 test('血缘节点可多选、对齐和等距，连线随节点移动且美化可恢复原图', async ({ page }) => {
   const origin = process.env.E2E_DEV_BASE_URL || 'http://tianshu.local'
   const apiData = createOperationsApiData()

@@ -274,7 +274,8 @@ export function migrateReferences(data) {
 export const DEFAULT_RULE_REQUEST_TIMEOUT_MS = 180000
 
 export function executeRule(data, timeoutMs = DEFAULT_RULE_REQUEST_TIMEOUT_MS) {
-  return request({ acceptExecutionFailure: true, url: '/rule/definition/execute', method: 'post', data, timeout: timeoutMs })
+  return request({ acceptExecutionFailure: true, url: '/rule/definition/execute', method: 'post', data, timeout: timeoutMs,
+    ...(typeof data === 'string' ? { headers: { 'Content-Type': 'application/json' } } : {}) })
 }
 
 export function getRuleTestSchema(data) {

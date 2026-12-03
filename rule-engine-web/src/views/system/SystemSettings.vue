@@ -147,7 +147,7 @@ export default {
   mixins: [pageTabState('tab', vm => ['brand','mail','access','codes', ...(vm.canAudit ? ['history'] : [])])],
   name: 'SystemSettings',
   components: { DismissibleGuidance, NavigationBrand, LoginPage, WatermarkSettings, FontSettings },
-  data: () => ({ fontBusy: false, fontValid: true, tabLoading: false, tabError: '', tabRequestId: 0, imageAccept: BRAND_IMAGE_ACCEPT, brandImageFields: [{ id: 'logoId', url: 'logoUrl', label: '系统 Logo' }, { id: 'faviconId', url: 'faviconUrl', label: '浏览器图标' }], tab: 'brand', form: {}, saved: {}, drafts: {}, effectiveAccess: {}, catalog: [], managed: {}, history: [], historyPage: 1, historyTotal: 0, brand: systemBrand, loading: false, saving: false, mailPassword: '', assetPreviews: {}, codeSearch: '', codeGroup: '', codePage: 1, previewCode: '000000', testDialog: false, testRecipient: '', testing: false, mailResult: '', mailTemplate: 'reset', codeGroups: [{ value: '0', label: '成功' }, { value: '1', label: '请求参数' }, { value: '2', label: '规则与模型' }, { value: '3', label: '身份与权限' }, { value: '4', label: '执行与限流' }, { value: '5', label: '资源与额度' }, { value: '6', label: '外部调用' }, { value: '7', label: '治理与发布' }, { value: '9', label: '系统异常' }] }),
+  data: () => ({ fontBusy: false, fontValid: true, tabLoading: false, tabError: '', tabRequestId: 0, imageAccept: BRAND_IMAGE_ACCEPT, brandImageFields: [{ id: 'logoId', url: 'logoUrl', label: '系统 Logo' }, { id: 'faviconId', url: 'faviconUrl', label: '浏览器图标' }], tab: 'brand', form: {}, saved: {}, drafts: {}, effectiveAccess: {}, catalog: [], managed: {}, history: [], historyPage: 1, historyTotal: 0, brand: systemBrand, loading: false, saving: false, mailPassword: '', assetPreviews: {}, codeSearch: '', codeGroup: '', codePage: 1, previewCode: '000000', testDialog: false, testRecipient: '', testing: false, mailEvidence: null, mailGeneration: 0, mailTemplate: 'reset', codeGroups: [{ value: '0', label: '成功' }, { value: '1', label: '请求参数' }, { value: '2', label: '规则与模型' }, { value: '3', label: '身份与权限' }, { value: '4', label: '执行与限流' }, { value: '5', label: '资源与额度' }, { value: '6', label: '外部调用' }, { value: '7', label: '治理与发布' }, { value: '9', label: '系统异常' }] }),
   computed: {
     canEdit() { return hasPermission('system:edit') },
     canAudit() { return hasPermission('system:audit') },
@@ -162,7 +162,18 @@ export default {
     logoPreview() { return this.assetPreviews.logoId || resolveBrandImages(this.form.brand).logoUrl },
     faviconPreview() { return this.assetPreviews.faviconId || (this.form.brand?.faviconId || this.form.brand?.faviconUrl ? resolveBrandImages(this.form.brand).faviconUrl : this.logoPreview) },
     previewBrand() { return { ...this.form.brand, logoUrl: this.logoPreview, faviconUrl: this.faviconPreview } },
+    mailResult() {
+      const evidence = this.mailEvidence
+      if (!evidence) return ''
+      const result = evidence.generation === this.mailGeneration ? evidence.message : '邮件配置已变更，请重新测试。'
+      return [evidence.time, evidence.recipient, result].join(' · ')
+    },
     mailPasswordConfigured() { return Boolean(this.form.mail?._secretConfigured?.['/password']) },
+    mailTestSettingsKey() {
+      const config = this.form.mail || {}
+      return JSON.stringify([config.email, config.host, config.port, config.encryption, config.configVersion,
+        this.mailPasswordConfigured, this.drafts.mail?.snapshotDigest])
+    },
     filteredCodes() { const q = this.codeSearch.trim().toLowerCase(); return this.catalog.filter(row => (!this.codeGroup || row.code.startsWith(this.codeGroup)) && (!q || [row.code, row.message, this.mappingValue(row.code, 'code'), this.mappingValue(row.code, 'message')].some(value => String(value).toLowerCase().includes(q)))) },
     visibleCodes() { return this.filteredCodes.slice((this.codePage - 1) * 10, this.codePage * 10) },
     mappingPreview() { const row = this.catalog.find(item => item.code === this.previewCode) || { code: '000000', message: '成功', httpStatus: 200 }; const original = { success: row.code === '000000', code: row.code, message: row.message }; const external = this.form.codes?.enabled ? { ...original, code: this.mappingValue(row.code, 'code') || row.code, message: this.mappingValue(row.code, 'message') || row.message } : original; return { original: JSON.stringify(original, null, 2), external: JSON.stringify(external, null, 2), httpStatus: row.httpStatus } },
@@ -176,6 +187,8 @@ export default {
     },
   },
   watch: {
+    mailTestSettingsKey: { flush: 'sync', handler() { this.mailGeneration++ } },
+    mailPassword: { flush: 'sync', handler() { this.mailGeneration++ } },
     watermarkPreviewConfig: { deep: true, immediate: true, handler(value) { setWatermarkPreview(value) } },
   },
   created() { this.load() },
@@ -263,7 +276,26 @@ export default {
     changeMapping(code, key, value) { const mapping = { code: '', message: '', ...this.form.codes.mappings[code], [key]: value }; if (mapping.code || mapping.message) this.form.codes.mappings[code] = mapping; else delete this.form.codes.mappings[code]; this.previewCode = code },
     restoreMapping(code) { delete this.form.codes.mappings[code]; this.previewCode = code },
     openMailTest() { this.testRecipient = ''; this.testDialog = true },
-    async sendTest() { if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(this.testRecipient)) { this.$message.warning('请输入有效的测试收件邮箱'); return } this.testing = true; try { const config = clone(this.form.mail); if (this.mailPassword) config.password = this.mailPassword; await testSystemMail({ recipient: this.testRecipient, config, draftId: this.drafts.mail?.id, snapshotDigest: this.drafts.mail?.snapshotDigest }); this.mailResult = 'SMTP 服务已接受测试邮件，实际送达请查收邮箱。'; this.testDialog = false; this.$message.success(this.mailResult) } catch (error) { this.showError(error) } finally { this.testing = false } },
+    async sendTest() {
+      if (this.testing) return
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(this.testRecipient)) { this.$message.warning('请输入有效的测试收件邮箱'); return }
+      const evidence = { generation: this.mailGeneration, recipient: this.testRecipient, time: new Date().toLocaleString() }
+      this.testing = true
+      this.mailEvidence = { ...evidence, message: '正在发送测试邮件…' }
+      try {
+        const config = clone(this.form.mail)
+        if (this.mailPassword) config.password = this.mailPassword
+        await testSystemMail({ recipient: evidence.recipient, config, draftId: this.drafts.mail?.id, snapshotDigest: this.drafts.mail?.snapshotDigest })
+        this.mailEvidence = { ...evidence, message: 'SMTP 服务已接受测试邮件，实际送达请查收邮箱。' }
+        this.testDialog = false
+        if (evidence.generation === this.mailGeneration) this.$message.success(this.mailResult)
+      } catch (error) {
+        this.mailEvidence = { ...evidence, message: '测试失败：' + (error.message || '未取得发送结果') }
+        this.showError(error)
+      } finally {
+        this.testing = false
+      }
+    },
     showError(error) { if (!error?.requestErrorNotified) this.$message.error(error?.message || '系统配置操作失败') },
   },
 }

@@ -32,11 +32,11 @@
       <div class="batch-feedback-title">{{ batchFeedback.title }}</div>
       <div class="batch-feedback-summary">{{ batchFeedback.summary }}</div>
       <ul v-if="batchFeedback.errors.length" class="batch-feedback-errors">
-        <li v-for="(error, index) in batchFeedback.errors" :key="index">
+        <li v-for="(error, index) in batchFeedback.errors.slice((batchFeedback.page - 1) * 20, batchFeedback.page * 20)" :key="index">
           {{ error }}
         </li>
       </ul>
-      <div v-if="batchFeedback.moreErrors">仅显示前 {{ batchFeedback.errors.length }} 条错误，请修正后重新导入以检查其余行。</div>
+      <el-pagination v-if="batchFeedback.errors.length > 20" v-model:current-page="batchFeedback.page" :page-size="20" :total="batchFeedback.errors.length" layout="total, prev, pager, next" small />
       <el-button link type="primary" @click="batchFeedback = null">关闭提示</el-button>
     </div>
 
@@ -686,7 +686,7 @@ export default {
         this.$router.push('/approval/' + data.approvalRequestId)
         return true
       }
-      const errors = (data.errors || []).slice(0, 20)
+      const errors = data.errors || []
       const hasErrors = (data.invalidCount || 0) > 0 || errors.length > 0
       const allDuplicate = !hasErrors && validCount === 0 && data.duplicateCount > 0
       this.batchFeedback = {
@@ -695,7 +695,7 @@ export default {
         title: `${sourceLabel}${allDuplicate ? '无需变更' : '未提交审批'}`,
         summary,
         errors,
-        moreErrors: (data.invalidCount || 0) > errors.length,
+        page: 1,
       }
       if (allDuplicate) this.$message.info('所有记录均已存在，无需重复提交')
       else this.$message.warning(hasErrors ? '请按页面提示修正错误后重新提交' : '没有可提交的变更，请检查表格内容')

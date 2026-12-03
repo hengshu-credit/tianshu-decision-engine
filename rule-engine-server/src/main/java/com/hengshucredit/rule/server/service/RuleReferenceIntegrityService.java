@@ -4,6 +4,10 @@ import com.alibaba.fastjson.JSON;
 import com.alibaba.fastjson.JSONArray;
 import com.alibaba.fastjson.JSONObject;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
+import com.github.benmanes.caffeine.cache.Cache;
+import com.github.benmanes.caffeine.cache.Caffeine;
+import com.hengshucredit.rule.server.artifact.Sha256Digests;
 import com.hengshucredit.rule.model.entity.RuleDefinition;
 import com.hengshucredit.rule.model.entity.RuleDefinitionContent;
 import com.hengshucredit.rule.model.entity.RuleExternalDatasource;
@@ -47,6 +51,11 @@ public class RuleReferenceIntegrityService {
     @Resource
     private RuleFieldAnalyzer fieldAnalyzer;
 
+    // 仅复用通过校验的结果。每次均按当前权限读取模型摘要，以及用于判断引用存在性的资源键集合。
+    private record VerifiedModel(Long projectId, String catalogDigest, String modelDigest) {}
+    private record Catalog(Map<String, String> keys, String digest) {}
+    private final Cache<Long, VerifiedModel> verifiedModels = Caffeine.newBuilder().maximumSize(8192).build();
+
     public AuditReport scan(Long definitionId) {
         RuleDefinition definition = definitionMapper.selectById(definitionId);
         if (definition == null) {
@@ -78,16 +87,45 @@ public class RuleReferenceIntegrityService {
     /** 一次工作台检查中批量读取内容，并按所属项目复用引用目录，避免每条规则重复读取整个目录。 */
     public List<AuditReport> scanDefinitions(List<RuleDefinition> definitions) {
         if (definitions == null || definitions.isEmpty()) return Collections.emptyList();
-        List<Long> ids = definitions.stream().map(RuleDefinition::getId).toList();
-        List<RuleDefinitionContent> contents = contentMapper.selectList(
-                new LambdaQueryWrapper<RuleDefinitionContent>().in(RuleDefinitionContent::getDefinitionId, ids));
+        Map<Long, Catalog> catalogs = new LinkedHashMap<>();
+        Map<Long, VerifiedModel> candidates = new LinkedHashMap<>();
+        for (RuleDefinition rule : definitions) {
+            Catalog catalog = catalogs.computeIfAbsent(rule.getProjectId(), project -> {
+                Map<String, String> keys = referenceCatalog(project);
+                // 键由平台引用类型和整数 ID 构成；校验只依赖 containsKey，不依赖展示名称。
+                return new Catalog(keys, Sha256Digests.text(String.join("\n", new java.util.TreeSet<>(keys.keySet()))));
+            });
+            VerifiedModel prior = verifiedModels.getIfPresent(rule.getId());
+            if (prior != null && java.util.Objects.equals(rule.getProjectId(), prior.projectId())
+                    && catalog.digest().equals(prior.catalogDigest())) candidates.put(rule.getId(), prior);
+        }
+        Set<Long> verified = new LinkedHashSet<>();
+        List<Long> ids = new ArrayList<>(candidates.keySet());
+        for (int start = 0; start < ids.size(); start += 500) {
+            for (var current : contentMapper.modelDigests(ids.subList(start, Math.min(start + 500, ids.size())))) {
+                if (candidates.get(current.definitionId()).modelDigest().equals(current.digest())) verified.add(current.definitionId());
+            }
+        }
+        List<Long> missing = definitions.stream().map(RuleDefinition::getId).filter(id -> !verified.contains(id)).toList();
         Map<Long, String> models = new LinkedHashMap<>();
-        if (contents != null) contents.forEach(content -> models.put(content.getDefinitionId(), content.getModelJson()));
-        Map<Long, Map<String, String>> catalogs = new LinkedHashMap<>();
+        for (int start = 0; start < missing.size(); start += 500) {
+            List<RuleDefinitionContent> contents = contentMapper.selectList(new QueryWrapper<RuleDefinitionContent>()
+                    .select("definition_id", "model_json")
+                    .in("definition_id", missing.subList(start, Math.min(start + 500, missing.size()))));
+            contents.forEach(content -> models.put(content.getDefinitionId(), content.getModelJson()));
+        }
         List<AuditReport> reports = new ArrayList<>();
         for (RuleDefinition definition : definitions) {
-            Map<String, String> catalog = catalogs.computeIfAbsent(definition.getProjectId(), this::referenceCatalog);
-            reports.add(auditWithCatalog(definition.getId(), models.get(definition.getId()), catalog));
+            Long id = definition.getId();
+            if (verified.contains(id)) {
+                reports.add(new AuditReport(id, List.of()));
+                continue;
+            }
+            Catalog catalog = catalogs.get(definition.getProjectId());
+            String model = models.get(id);
+            AuditReport report = auditWithCatalog(id, model, catalog.keys());
+            reports.add(report);
+            if (report.isValid()) verifiedModels.put(id, new VerifiedModel(definition.getProjectId(), catalog.digest(), Sha256Digests.text(model)));
         }
         return reports;
     }

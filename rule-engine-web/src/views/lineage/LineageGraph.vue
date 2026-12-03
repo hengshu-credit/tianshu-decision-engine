@@ -164,6 +164,7 @@
             <ul class="lineage-node-panel__related">
               <li v-for="item in selectedNodeMeta.relatedLabels" :key="item.id">
                 <span>{{ item.direction === 'UPSTREAM' ? '上游' : '下游' }}</span>{{ item.label }}
+                <small v-if="item.calls.length">{{ item.calls.join('、') }}</small>
               </li>
             </ul>
           </div>
@@ -583,15 +584,19 @@ export default {
       const incoming = this.knownEdges.filter(edge => edge.to === node.id)
       const outgoing = this.knownEdges.filter(edge => edge.from === node.id)
       const branch = this.findBranch(node.id)
-      const related = [
-        ...incoming.map(edge => ({ id: `up-${edge.from}`, direction: 'UPSTREAM', label: this.knownNodes[edge.from]?.label || this.knownNodes[edge.from]?.code || edge.from })),
-        ...outgoing.map(edge => ({ id: `down-${edge.to}`, direction: 'DOWNSTREAM', label: this.knownNodes[edge.to]?.label || this.knownNodes[edge.to]?.code || edge.to })),
-      ]
+      const related = new Map()
+      for (const [edges, endpoint, direction] of [[incoming, 'from', 'UPSTREAM'], [outgoing, 'to', 'DOWNSTREAM']]) {
+        for (const edge of edges) {
+          const ref = edge[endpoint], id = direction + ':' + ref
+          if (!related.has(id)) related.set(id, { id, direction, label: this.knownNodes[ref]?.label || this.knownNodes[ref]?.code || ref, calls: [] })
+          if (edge.label?.startsWith('调用规则 · ')) related.get(id).calls.push(edge.label)
+        }
+      }
       return {
         direction: node.id === this.startNode?.id ? '当前节点' : branch?.direction === 'UPSTREAM' ? '上游' : '下游',
-        upstreamCount: incoming.length,
-        downstreamCount: outgoing.length,
-        relatedLabels: related.slice(0, 8),
+        upstreamCount: new Set(incoming.map(edge => edge.from)).size,
+        downstreamCount: new Set(outgoing.map(edge => edge.to)).size,
+        relatedLabels: [...related.values()].slice(0, 8),
       }
     },
     graphNavigationOptions() {

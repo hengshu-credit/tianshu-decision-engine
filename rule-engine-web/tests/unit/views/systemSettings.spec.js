@@ -20,6 +20,30 @@ const settings = () => ({
 })
 
 describe('系统配置', () => {
+  test('测试邮件绑定发起时的配置和收件人，迟到成功不能验证新配置，失败覆盖旧成功', async () => {
+    const wrapper = shallowMount(SystemSettings); await flushPromises()
+    const vm = wrapper.vm
+    vm.tab = 'mail'; await vm.refreshTab('mail')
+    vm.testRecipient = 'ops@example.test'
+    let finish
+    api.testSystemMail.mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
+    const pending = vm.sendTest()
+    vm.form.mail.host = 'new.example.test'
+    finish(); await pending
+    expect(vm.mailResult).toContain('重新测试')
+    await vm.sendTest()
+    expect(vm.mailResult).toContain('ops@example.test')
+    expect(vm.mailResult).toContain('已接受')
+    vm.form.mail = { ...vm.form.mail }
+    expect(vm.mailResult).toContain('已接受')
+    vm.mailPassword = 'changed'
+    expect(vm.mailResult).toContain('重新测试')
+    api.testSystemMail.mockRejectedValueOnce(new Error('连接失败'))
+    await vm.sendTest()
+    expect(vm.mailResult).toContain('连接失败')
+    expect(vm.mailResult).not.toContain('已接受')
+    wrapper.unmount()
+  })
   test('首屏请求期间切换页签，初始化完成后读取当前页签草稿', async () => {
     let release
     api.getSystemSettings.mockImplementationOnce(() => new Promise(resolve => { release = resolve }))

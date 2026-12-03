@@ -329,6 +329,27 @@ test('对外 code 允许多对一，经页面保存草稿、提交审批并查�
   assertClean()
 })
 
+test('通知邮箱试发记录对应本次收件人，修改地址后提示重测', async ({ page }) => {
+  const { apiData } = fixture()
+  apiData.set('POST /api/rule/system/settings/mail/test', null)
+  const harness = await installDistRoutes(page, { apiData })
+  await page.goto('http://tianshu.local/#/system/settings')
+  await page.getByRole('tab', { name: '通知邮箱', exact: true }).click()
+  const pane = page.locator('#pane-mail')
+  const host = pane.getByLabel('SMTP 服务器')
+  await host.fill('smtp.example.test')
+  await pane.getByRole('button', { name: '发送测试邮件' }).click()
+  const dialog = page.getByRole('dialog', { name: '发送测试邮件' })
+  await dialog.getByRole('textbox').fill('ops@example.test')
+  await dialog.getByRole('button', { name: '发送测试邮件' }).click()
+  await expect(pane.getByRole('status')).toContainText('ops@example.test')
+  await expect(pane.getByRole('status')).toContainText('已接受')
+  await host.fill('new.example.test')
+  await expect(pane.getByRole('status')).toContainText('重新测试')
+  await expect(pane.getByRole('status')).not.toContainText('已接受')
+  harness.assertClean()
+})
+
 test('通知邮箱预览与实际通知类型保持一致，页脚只保留一份公司信息', async ({ page }) => {
   const data = fixture()
   const origin = process.env.E2E_DEV_BASE_URL || 'http://tianshu.local'

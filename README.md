@@ -412,6 +412,8 @@ Java/Spring Bean 原生实现属于可信服务器代码能力，配置、导入
 
 ### 在数据库客户端查看 ER 图
 
+外接 MySQL 需要 8.0.17 或更高版本，Compose 默认使用 8.4.6。血缘引用使用 InnoDB 多值索引；旧库在服务启动时补列建索引，后台逐批回填，期间仍可查询已授权的规则关系。[升级与回填说明](docs/audits/2026-12-04-product-fixes.md#版本与数据升级)
+
 服务启动时按 `schema.sql` 创建或补齐物理外键。遇到同名约束冲突或 MySQL 因孤立引用拒绝补建外键时，server 记录失败对象并停止启动。
 
 在 DBeaver 刷新业务库，打开「表」目录的 ER 图，点击「自动排列」。查看单个业务域时，可多选相关表打开关系图。例如从 `rule_project`、`rule_definition`、`rule_definition_content`、`rule_definition_input_field` 和 `rule_definition_output_field` 开始，就能看到项目、规则、设计内容及出入参的关系。布局由客户端保存。[DBeaver 图表操作说明](https://dbeaver.com/docs/dbeaver/ER-Diagrams/)

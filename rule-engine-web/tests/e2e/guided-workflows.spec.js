@@ -170,15 +170,38 @@ test('项目工作台加载失败后可重试，且未取得结果时不显示�
   })
   await page.goto('http://tianshu.local/index.html#/project/1')
   await expect(page.getByText('正在检查', { exact: true })).toBeVisible()
+  await expect(page.locator('.recent-panel')).toContainText('正在读取最近一次执行')
   await expect(page.getByTestId('refresh-workbench')).toBeDisabled()
   releaseFirst()
   await expect(page.getByText('状态读取失败', { exact: true })).toBeVisible()
+  await expect(page.locator('.recent-panel')).toContainText('读取失败')
   await expect(page.getByText('当前检查项已就绪', { exact: true })).toHaveCount(0)
   await page.getByRole('button', { name: '重新加载', exact: true }).click()
   await expect(page.getByText('当前检查项已就绪', { exact: true })).toBeVisible()
+  await expect(page.locator('.recent-panel')).toContainText('暂无执行记录')
   expect(calls).toBe(2)
   expect(pageErrors).toEqual([])
   await page.screenshot({ path: testInfo.outputPath('workbench-recovered.png') })
+})
+
+test('工作台分别显示来源可见范围，从下一步直接在当前项目打开首条规则表单', async ({ page }) => {
+  const fixtures = workflowFixtures()
+  fixtures.set('/api/rule/project/1/workbench', {
+    metrics: { databaseDataSourceCount: 3, enabledDatabaseDataSourceCount: 2 },
+    checks: [{ code: 'RULE', title: '设计决策规则', status: 'ACTION_REQUIRED', actionCode: 'CREATE_RULE', actionLabel: '创建规则' }],
+    sectionStates: { RECENT: 'RESTRICTED', DATABASE: 'READY', EXTERNAL: 'RESTRICTED', SFTP: 'UNAVAILABLE' },
+  })
+  const { assertClean } = await installDistRoutes(page, { apiData: fixtures })
+  await page.goto('http://tianshu.local/index.html#/project/1')
+  const metrics = page.locator('.metrics-grid')
+  await expect(metrics).toContainText('数据库：2/3')
+  await expect(metrics).toContainText('外数：无查看权限')
+  await expect(metrics).toContainText('SFTP：读取失败')
+  await expect(page.locator('.recent-panel')).toContainText('无执行日志查看权限')
+  await page.locator('.next-action-card').getByRole('button', { name: '创建规则' }).click()
+  await expect(page.getByRole('dialog', { name: '新建规则' })).toBeVisible()
+  await expect(page).toHaveURL(/#\/project\/1(?:\?|$)/)
+  assertClean()
 })
 
 test('工作台显示执行失败建议并携带项目范围进入日志', async ({ page }, testInfo) => {

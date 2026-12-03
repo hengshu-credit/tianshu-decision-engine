@@ -68,6 +68,7 @@ public class L1MemoryCache {
         String key = key(rule);
         CacheEntry old = cache.get(key);
         if (old != null && older(rule, old.rule)) return old.rule;
+        var preparedFor = rule.preparationKey();
         if (cache.size() >= maxSize && !cache.containsKey(key)) {
             String toEvict;
             if (rule.isFixedVersion()) {
@@ -93,7 +94,9 @@ public class L1MemoryCache {
             latestById.values().removeIf(toEvict::equals);
             log.debug("L1 cache evicted: {}", toEvict);
         }
-        cache.put(key, new CacheEntry(rule, accessSequence.incrementAndGet()));
+        CacheEntry admitted = new CacheEntry(rule, accessSequence.incrementAndGet());
+        admitted.preparedFor = preparedFor;
+        cache.put(key, admitted);
         if (old != null && !old.rule.isFixedVersion()
                 && !java.util.Objects.equals(old.rule.getDefinitionId(), rule.getDefinitionId())) {
             latestById.remove(old.rule.getDefinitionId(), key);
@@ -256,7 +259,6 @@ public class L1MemoryCache {
                     continue;
                 }
                 if (changedSince(start, rule.getRuleCode(), rule.isFixedVersion() ? rule.getDefinitionId() : null)) continue;
-                prepareRule.accept(rule);
                 CacheEntry prior = cache.get(key(rule));
                 incoming.put(key(rule), new CacheEntry(prior != null && older(rule, prior.rule) ? prior.rule : rule, 0));
             }
@@ -288,7 +290,19 @@ public class L1MemoryCache {
                 retained.addAll(fixed.subList(0, Math.min(maxSize - retained.size(), fixed.size())));
             }
             ConcurrentHashMap<String, CacheEntry> snapshot = new ConcurrentHashMap<>(maxSize);
-            retained.forEach(entry -> snapshot.put(entry.getKey(), entry.getValue()));
+            for (var entry : retained) {
+                CachedRule rule = entry.getValue().rule;
+                CacheEntry prior = cache.get(entry.getKey());
+                var preparedFor = rule.preparationKey();
+                if (prior != null && preparedFor.equals(prior.preparedFor)) {
+                    rule.setPreparedScript(prior.rule.getPreparedScript());
+                    rule.setPreparedFunctions(prior.rule.getPreparedFunctions());
+                } else {
+                    prepareRule.accept(rule);
+                }
+                entry.getValue().preparedFor = preparedFor;
+                snapshot.put(entry.getKey(), entry.getValue());
+            }
             cache = snapshot;
             latestById.clear();
             snapshot.forEach((key, value) -> { if (!value.rule.isFixedVersion() && value.rule.getDefinitionId() != null) latestById.put(value.rule.getDefinitionId(), key); });
@@ -312,6 +326,7 @@ public class L1MemoryCache {
 
     private static final class CacheEntry {
         private final CachedRule rule;
+        private CachedRule.PreparationKey preparedFor;
         private volatile long lastAccess;
 
         private CacheEntry(CachedRule rule, long lastAccess) {

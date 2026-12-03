@@ -7,6 +7,17 @@ test('脚本字段栏提供模型输出，保持可插入的稳定引用ID', () 
 })
 
 describe('ScriptEditor stable references for Unicode identifiers', () => {
+  test('冻结修订保留原脚本及全部历史绑定，未确认的草稿改名仍保留旧 ID', () => {
+    const ref = { refCode: 'oldLimit', varId: '9007199254740993', refType: 'VARIABLE' }
+    const script = 'return currentLimit;'
+    for (const context of [
+      { referenceCatalogMode: 'FROZEN', script, scriptVarRefs: [ref] },
+      { referenceCatalogMode: 'LIVE', script, scriptVarRefs: [ref], pendingBindingRenames: [{ ref, nextCode: 'currentLimit' }] },
+    ]) {
+      expect(JSON.parse(ScriptEditor.methods.serializeDesignerDraft.call(context))).toEqual({ script, scriptVarRefs: [ref] })
+    }
+    expect(ScriptEditor.computed.pendingBindingRenames.call({ canEditDraft: false, referenceCatalogMode: 'FROZEN' })).toEqual([])
+  })
   function context(script, refCode) {
     return {
       script,

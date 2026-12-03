@@ -198,7 +198,14 @@ public class ProjectWorkbenchServiceTest {
         Object projects = java.lang.reflect.Proxy.newProxyInstance(mapperType.getClassLoader(),
                 new Class<?>[]{mapperType}, (proxy, method, args) -> project(1));
         org.springframework.test.util.ReflectionTestUtils.setField(service, "projectMapper", projects);
-        var items = checks(service.getWorkbench(9L).getChecks());
+        var result = service.getWorkbench(9L);
+        var items = checks(result.getChecks());
+        assertEquals("RESTRICTED", result.getSectionStates().get("RECENT"));
+        assertEquals("UNAVAILABLE", result.getSectionStates().get("APPROVAL"));
+        for (String source : java.util.List.of("EXTERNAL", "DATABASE", "SFTP")) {
+            assertEquals("RESTRICTED", items.get(source).getStatus());
+            org.junit.Assert.assertNull(items.get(source).getActionCode());
+        }
         assertEquals("RESTRICTED", items.get("MODEL").getStatus());
         org.junit.Assert.assertNull(items.get("MODEL").getActionCode());
         assertEquals("UNAVAILABLE", items.get("APPROVAL").getStatus());

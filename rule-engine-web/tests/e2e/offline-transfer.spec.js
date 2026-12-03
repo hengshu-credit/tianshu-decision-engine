@@ -397,6 +397,29 @@ test('普通包覆盖清单可取消、全选或仅导入新增，窄屏表格�
   fixture.assertClean()
 })
 
+test('混合配置包逐资源列出目标环境复核结论', async ({ page }) => {
+  const resources = [
+    { key: 'SFTP:1', resourceType: 'SFTP', resourceName: '合同归档', destinationProjectId: 0, environmentChecks: [
+      { field: '/password', status: 'BOUND', message: '目标生效配置已保存该凭据' },
+      { field: '/knownHosts', status: 'MISSING', message: '目标生效配置标记该凭据为空' }] },
+    { key: 'DATABASE:2', resourceType: 'DATABASE', resourceName: '分析库', destinationProjectId: 0,
+      environmentChecks: [{ field: '连接地址', status: 'UNKNOWN', message: '需在目标环境核对' }] },
+    { key: 'RULE:3', resourceType: 'RULE', resourceName: '普通规则', environmentChecks: [] },
+  ]
+  const fixture = await installTransferRoutes(page, null, { roots: ['RULE:3'], resources })
+  await page.goto(baseUrl + '#/transfer')
+  await upload(page, 'mixed.zip', 'mixed')
+  await chooseScope(page, '全局')
+  await page.getByRole('button', { name: '预览冲突', exact: true }).click()
+  await returnFromReview(page)
+  const panel = page.getByRole('region', { name: '目标环境复核' })
+  await expect(panel.getByRole('row').filter({ hasText: '密码' })).toContainText('已绑定')
+  await expect(panel.getByRole('row').filter({ hasText: '主机指纹' })).toContainText('确认缺失')
+  await expect(panel.getByRole('row').filter({ hasText: '分析库' })).toContainText('无法检查')
+  await expect(panel).not.toContainText('普通规则')
+  fixture.assertClean()
+})
+
 test('普通包变量可从同码复用改为逐项覆盖，重新预检后单独授权', async ({ page }) => {
   const variable = { key: 'VARIABLE:1', resourceCode: 'LIMIT', resourceType: 'VARIABLE',
     targetId: '75', canOverwriteVersion: true, reviewable: true, conflictType: 'CONFIG_CONFLICT' }

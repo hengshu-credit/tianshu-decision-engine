@@ -10,6 +10,14 @@ import org.apache.ibatis.annotations.Select;
 public interface GovernanceDependencySnapshotMapper
         extends BaseMapper<GovernanceDependencySnapshot> {
     @Select("""
+            SELECT d.id FROM governance_dependency_snapshot d FORCE INDEX (idx_governance_dependency_request)
+            WHERE d.request_id = #{requestId} AND d.id < #{firstNewId}
+            ORDER BY d.id LIMIT #{limit} FOR UPDATE
+            """)
+    java.util.List<Long> lockPreceding(@Param("requestId") Long requestId, @Param("firstNewId") Long firstNewId,
+                                       @Param("limit") int limit);
+
+    @Select("""
             SELECT DISTINCT r.request_no
             FROM governance_dependency_snapshot d
             JOIN governance_approval_request r ON r.id = d.request_id

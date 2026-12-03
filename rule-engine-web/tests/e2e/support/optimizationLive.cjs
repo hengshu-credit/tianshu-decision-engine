@@ -87,6 +87,8 @@ async function execute(page, params) {
   const dialog = page.getByRole('dialog', { name: '测试执行', exact: true })
   if (params !== undefined) {
     await expect(dialog.getByRole('button', { name: '执行测试', exact: true })).toBeEnabled()
+    const jsonMode = dialog.getByText('JSON 编辑', { exact: true })
+    if (await jsonMode.count()) await jsonMode.click()
     const editor = dialog.locator('.monaco-editor[role="code"]')
     const json = JSON.stringify(params)
     await page.context().grantPermissions(['clipboard-read', 'clipboard-write'], { origin: new URL(page.url()).origin })

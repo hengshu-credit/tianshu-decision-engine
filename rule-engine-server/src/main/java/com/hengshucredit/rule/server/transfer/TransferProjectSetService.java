@@ -551,7 +551,10 @@ public class TransferProjectSetService {
         var lineage = Lineage.from(bundle);
         return new Project(code, rows.size(), settings, examples, profile.configured(), issues, lineage, functionUpdates,
                 resourceUpdates, candidates, skippedResources(rows, lineage, selection, false), List.of(), rows.stream().map(item -> {
-                    var row = CanonicalJson.readMap(CanonicalJson.write(item)); row.put("member",code); return row;
+                    var row = CanonicalJson.readMap(CanonicalJson.write(item));
+                    if (profile.configured() && row.get("environmentChecks") instanceof List<?> checks)
+                        row.put("environmentChecks", profile.review(String.valueOf(row.get("key")), checks));
+                    row.put("member",code); return row;
                 }).toList());
     }
 

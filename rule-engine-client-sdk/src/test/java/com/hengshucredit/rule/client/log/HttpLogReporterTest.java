@@ -35,6 +35,33 @@ public class HttpLogReporterTest {
     private HttpServer server;
     private ExecutorService serverExecutor;
 
+    @Test
+    public void partialReceiptCountsOnePermanentRejectionIndependently() throws Exception {
+        var receivedHeader = new java.util.concurrent.atomic.AtomicReference<String>();
+        var arrived = new CountDownLatch(1);
+        String serverUrl = startServer(exchange -> {
+            receivedHeader.set(exchange.getRequestHeaders().getFirst("X-Rule-Log-Receipt"));
+            arrived.countDown();
+            respond(exchange, 200, "{\"code\":\"000000\",\"message\":\"成功\",\"success\":true,"
+                    + "\"data\":{\"received\":50,\"rejected\":[{\"index\":17,\"code\":\""
+                    + com.hengshucredit.rule.model.PlatformCode.fromHttpStatus(403).code() + "\"}]}}");
+        });
+        var reporter = configuredReporter(serverUrl, 60, 50, 2000);
+        var entries = new java.util.ArrayList<RuleExecutionLog>();
+        for (int i = 0; i < 50; i++) {
+            var entry = log("RULE");
+            entry.setTraceId(com.hengshucredit.rule.core.trace.TraceIdGenerator.generate("QL", "P", "0001"));
+            entries.add(entry);
+        }
+        reporter.report(entries);
+        try { assertTrue(arrived.await(3, TimeUnit.SECONDS)); }
+        finally { reporter.close(); }
+        assertEquals("1", receivedHeader.get());
+        assertEquals(49, reporter.getReportedLogCount());
+        assertEquals(1, reporter.getFailedLogCount());
+        assertEquals(0, reporter.getRetryCount());
+    }
+
     @After
     public void tearDown() {
         if (server != null) server.stop(0);

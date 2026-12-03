@@ -68,7 +68,6 @@ public class RuleListChangeBatchService {
             DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
     private static final DateTimeFormatter DATE_FORMAT =
             DateTimeFormatter.ofPattern("yyyy-MM-dd");
-    private static final int ERROR_LIMIT = 20;
     private static final int SAMPLE_LIMIT = 5;
     private static final int MAX_IMPORT_ROWS = 100_000;
 
@@ -376,7 +375,7 @@ public class RuleListChangeBatchService {
                         duplicate(item, "名单内容已存在");
                     }
                 } else if (target == null) {
-                    invalidate(item, "名单记录不存在");
+                    invalidate(item, item.getTargetRecordId() == null ? "名单内容、内容类型：名单记录不存在" : "记录ID：名单记录不存在");
                 } else {
                     item.setTargetRecordId(target.getId());
                     item.setBaselineDigest(recordDigest(target));
@@ -544,10 +543,9 @@ public class RuleListChangeBatchService {
         result.setContentDigest(batch.getContentDigest());
         List<String> errors = new ArrayList<>();
         for (RuleListChangeItem item : items) {
-            if (VALID.equals(item.getValidationStatus())) continue;
+            if (!INVALID.equals(item.getValidationStatus())) continue;
             errors.add("第 " + item.getRowNumber() + " 行："
                     + item.getValidationMessage());
-            if (errors.size() == ERROR_LIMIT) break;
         }
         if (items.isEmpty()) errors.add("文件中没有可处理的名单数据");
         result.setErrors(errors);
@@ -630,9 +628,9 @@ public class RuleListChangeBatchService {
                     record.setItemContent(cellText(row, 0, formatter));
                     record.setItemType(cellText(row, 1, formatter));
                     record.setEffectiveTime(cellDateTime(
-                            row.getCell(2), formatter));
+                            row.getCell(2), formatter, "生效时间"));
                     record.setExpireTime(cellDateTime(
-                            row.getCell(3), formatter));
+                            row.getCell(3), formatter, "失效时间"));
                     record.setReason(cellText(row, 4, formatter));
                     record.setRemark(cellText(row, 5, formatter));
                     operation = cellText(row, 6, formatter);
@@ -857,7 +855,7 @@ public class RuleListChangeBatchService {
     }
 
     private LocalDateTime cellDateTime(
-            Cell cell, DataFormatter formatter) {
+            Cell cell, DataFormatter formatter, String column) {
         if (cell == null) return null;
         if (cell.getCellType() == CellType.NUMERIC
                 && DateUtil.isCellDateFormatted(cell)) {
@@ -875,7 +873,7 @@ public class RuleListChangeBatchService {
                         .atTime(LocalTime.MIN);
             } catch (RuntimeException invalid) {
                 throw new IllegalArgumentException(
-                        "日期格式应为 yyyy-MM-dd HH:mm:ss", invalid);
+                        column + "格式应为 yyyy-MM-dd 或 yyyy-MM-dd HH:mm:ss", invalid);
             }
         }
     }

@@ -119,6 +119,7 @@
             </div>
             <span v-if="project.resources != null">{{ project.resources }} 个资源 · {{ project.settings }} 项附属配置 · {{ project.exampleRecords || 0 }} 条预置名单记录</span>
             <span v-if="project.installationBound"> · 已配置本安装凭据</span>
+            <transfer-environment-review :resources="project.reviewRows" :project-name="memberNamesDraft[project.code] || project.code" />
             <details v-if="project.issues?.length && !setResult.applied" :open="project.issues.some(issue => issue.includes('权限'))" class="set-issues">
               <summary>查看预检问题（{{ project.issues.length }} 项）</summary>
               <ul><li v-for="[message, count] in project.issueCounts" :key="message">{{ message }}<span v-if="count > 1">（{{ count }} 项）</span></li></ul>
@@ -307,9 +308,7 @@
         <strong>随包函数扩展</strong>
         <ul><li v-for="jar in previewFunctionJars" :key="jar"><code>{{ jar }}</code></li></ul>
       </div>
-      <el-alert v-if="preview.resources?.some(item => item.requiredEnvironmentFields?.length)" type="info" :closable="false" title="目标环境需要补充配置" class="preview-warning">
-        请在目标环境配置外数和数据库凭据。Java 扩展随包携带时须与执行节点已部署的 JAR 摘要一致；Spring Bean 须由目标应用提供。
-      </el-alert>
+      <transfer-environment-review :resources="preview.resources" />
     </section>
 
       </el-tab-pane>
@@ -393,6 +392,7 @@ import { pageTabState } from '@/mixins/pageTabState'
 import { reservedCodeError } from '@/utils/reservedContentCode'
 import DismissibleGuidance from '@/components/common/DismissibleGuidance.vue'
 import TransferVersionBindingRow from '@/components/transfer/TransferVersionBindingRow.vue'
+import TransferEnvironmentReview from '@/components/transfer/TransferEnvironmentReview.vue'
 import ResourceVersionSelect from '@/components/common/ResourceVersionSelect.vue'
 import { ElMessage } from 'element-plus'
 import { transferProjectSet, exportResourceTransfer, previewResourceTransfer, listTransferResources, listTransferResourceFields, listTransferLogs, getTransferLog, getTransferLogLineage } from '@/api/transfer'
@@ -443,7 +443,7 @@ export default {
   created() { if (this.activeTab === 'logs') this.loadLogs() },
   mixins: [pageTabState('activeTab', ['transfer', 'logs'])],
   name: 'OfflineTransfer',
-  components: { TransferPlanHistory, TransferPlanReceipt, TransferImportReview, TransferActivity, TransferSkippedResources, DismissibleGuidance, RemoteFilterSelect, ProjectResourceSelect, LineageGraph, TransferAssociationPanel, TransferVersionBindingRow, ResourceVersionSelect },
+  components: { TransferPlanHistory, TransferPlanReceipt, TransferImportReview, TransferActivity, TransferSkippedResources, DismissibleGuidance, RemoteFilterSelect, ProjectResourceSelect, LineageGraph, TransferAssociationPanel, TransferVersionBindingRow, TransferEnvironmentReview, ResourceVersionSelect },
   data() {
     return {
       roots: [newRoot(1, this.fetchRootOptionsByKey)],

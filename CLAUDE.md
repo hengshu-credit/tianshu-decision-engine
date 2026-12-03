@@ -43,7 +43,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 - JDK 17
 - Maven 3.6+
-- MySQL 8
+- MySQL 8.0.17 或更高版本（血缘候选引用使用 InnoDB 多值索引，Compose 默认 8.4.6）
 - Redis（与 server 使用同一实例，含密码和 database）
 - Node.js 20.19+（Vite 8 最低要求；不设置最高版本；建议使用当前维护中的 LTS，已验证 Node.js 26.4.0）
 

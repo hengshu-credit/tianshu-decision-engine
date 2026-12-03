@@ -303,6 +303,10 @@ public final class MysqlSchemaUpgrade {
         try (var s = connection.createStatement(); var r = s.executeQuery("SHOW FULL COLUMNS FROM " + id(table))) {
             while (r.next()) {
                 String name = r.getString("Field");
+                // MySQL 的临时表把函数索引的内部生成列也列在 SHOW FULL COLUMNS 中。
+                // SHOW CREATE 已将它表述为索引；显式声明的用户列继续按原定义核对。
+                if (!defs.columns.containsKey(name) && name.startsWith("!hidden!")
+                        && "VIRTUAL GENERATED".equals(r.getString("Extra"))) continue;
                 out.put(name, new Column(r.getString("Type"), r.getString("Collation"), "YES".equals(r.getString("Null")),
                         r.getString("Default"), Objects.toString(r.getString("Extra"), ""), defs.columns.get(name)));
             }

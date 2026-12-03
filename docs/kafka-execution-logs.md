@@ -9,6 +9,8 @@ Kafka 用于完整 Java SDK **本地执行**后的日志上报。规则同步仍
 - Kafka 发送失败可交给已有的有界 HTTP 上报器补报，必须配置有效的项目鉴权。HTTP 补报使用正常鉴权接口，不发送凭据到 Kafka。
 - 关闭 `log-report-enabled` 或使用 `server-side-execution` 时，不发送客户端日志；应用自定义 `ExecutionLogReporter` 仍优先。
 - Kafka 接收成功后的重投以及 HTTP 补报可能重复到达。服务端按稳定的 `traceId` 校验身份并幂等接收；日志、追踪登记和计费在同一数据库事务内处理。
+- 当 HTTP 批次每条日志都携带 `traceId` 时，SDK 用 `X-Rule-Log-Receipt: 1` 请求逐条回执。服务端先尝试整批提交，遇到永久记录校验错误才拆批定位。回执的 `data.received` 是原始条数，`data.rejected` 列出拒收项的零起始下标和平台码。SDK 为每个拒收项记录告警，`getRejectedLogCount()` 统计永久拒收，`getFailedLogCount()` 包含这些记录。
+- 数据库暂时不可用或回执丢失时，SDK 重投原批次，服务端按稳定 trace 校验已经登记的执行。旧服务端继续返回原先的整批结果，旧 SDK 和缺少 trace 的历史请求继续使用原接口。
 - SDK 队列和 HTTP 补报队列是内存队列，进程崩溃、满队列或补报最终失败仍可能丢日志。本实现不承诺端到端零丢失；需要强审计保证时应采用服务端执行及其持久化恢复链路。
 
 ## 按项目隔离主题

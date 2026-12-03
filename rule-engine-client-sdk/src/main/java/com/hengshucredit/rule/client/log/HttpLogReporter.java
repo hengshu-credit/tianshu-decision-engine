@@ -1,6 +1,9 @@
 package com.hengshucredit.rule.client.log;
 
 import com.alibaba.fastjson.JSON;
+import com.alibaba.fastjson.JSONObject;
+import com.hengshucredit.rule.model.PlatformCode;
+import com.hengshucredit.rule.model.dto.ClientLogReceipt;
 import com.hengshucredit.rule.client.http.PlatformHttpResponses;
 import com.hengshucredit.rule.client.auth.ClientAuthConfig;
 import com.hengshucredit.rule.client.auth.ClientRequestAuthenticator;
@@ -45,6 +48,7 @@ public class HttpLogReporter implements ExecutionLogReporter {
     private final AtomicLong retryCount = new AtomicLong();
     private final AtomicLong failedBatchCount = new AtomicLong();
     private final AtomicLong failedLogCount = new AtomicLong();
+    private final AtomicLong rejectedLogCount = new AtomicLong();
     private final AtomicLong reportedLogCount = new AtomicLong();
     private final Object lifecycleLock = new Object();
     private volatile Thread worker;
@@ -150,6 +154,10 @@ public class HttpLogReporter implements ExecutionLogReporter {
         return reportedLogCount.get();
     }
 
+    public long getRejectedLogCount() {
+        return rejectedLogCount.get();
+    }
+
     private void runLoop(long workerGeneration) {
         try {
             while (shouldContinue(workerGeneration)) {
@@ -216,9 +224,20 @@ public class HttpLogReporter implements ExecutionLogReporter {
             if (!beginAttempt(workerGeneration, attempt)) break;
             attempts = attempt;
             try {
-                sendBatch(batch, workerGeneration);
-                reportedLogCount.addAndGet(batch.size());
-                clearActiveBatch(workerGeneration);
+                List<ClientLogReceipt.Rejection> rejected = sendBatch(batch, workerGeneration);
+                synchronized (lifecycleLock) {
+                    if (!activeFailureAccounted) {
+                        reportedLogCount.addAndGet(batch.size() - rejected.size());
+                        failedLogCount.addAndGet(rejected.size());
+                        rejectedLogCount.addAndGet(rejected.size());
+                    }
+                    clearActiveBatch(workerGeneration);
+                }
+                for (var item : rejected) {
+                    String trace = batch.get(item.index()).getTraceId();
+                    log.warn("客户端执行日志被永久拒收，index={}，traceId={}，code={}", item.index(),
+                            com.hengshucredit.rule.core.trace.TraceIdGenerator.isValid(trace) ? trace : "invalid", item.code());
+                }
                 return;
             } catch (ShutdownAbortException e) {
                 lastFailure = e;
@@ -260,9 +279,12 @@ public class HttpLogReporter implements ExecutionLogReporter {
         }
     }
 
-    private void sendBatch(List<RuleExecutionLog> batch, long workerGeneration) throws Exception {
+    private List<ClientLogReceipt.Rejection> sendBatch(List<RuleExecutionLog> batch, long workerGeneration) throws Exception {
         RequestBody body = RequestBody.create(JSON.toJSONString(batch), JSON_TYPE);
-        Request request = new Request.Builder().url(reportUrl).post(body).build();
+        var builder = new Request.Builder().url(reportUrl).post(body);
+        boolean supportsReceipt = batch.stream().allMatch(log -> log.getTraceId() != null && !log.getTraceId().isBlank());
+        if (supportsReceipt) builder.header(ClientLogReceipt.HEADER, "1");
+        Request request = builder.build();
         if (authenticator != null) request = authenticator.authenticate(request);
         Call call = httpClient.newCall(request);
         synchronized (lifecycleLock) {
@@ -273,7 +295,11 @@ public class HttpLogReporter implements ExecutionLogReporter {
             activeCallGeneration = workerGeneration;
         }
         try (Response response = call.execute()) {
-            PlatformHttpResponses.requireSuccess(response, PlatformHttpResponses.read(response));
+            var envelope = PlatformHttpResponses.read(response);
+            PlatformHttpResponses.requireSuccess(response, envelope);
+            // 旧服务端成功时 data 为空，保留整批已确认的契约。
+            if (!supportsReceipt || envelope.get("data") == null) return List.of();
+            return readRejected(envelope.get("data"), batch.size());
         } finally {
             synchronized (lifecycleLock) {
                 if (activeCall == call && activeCallGeneration == workerGeneration) {
@@ -282,6 +308,26 @@ public class HttpLogReporter implements ExecutionLogReporter {
                 }
             }
         }
+    }
+
+    private List<ClientLogReceipt.Rejection> readRejected(Object data, int batchSize) throws IOException {
+        if (!(data instanceof JSONObject receipt) || !Integer.valueOf(batchSize).equals(receipt.get("received"))
+                || !(receipt.get("rejected") instanceof List<?> entries)) throw new IOException("日志接收回执无效");
+        boolean[] seen = new boolean[batchSize];
+        var rejected = new ArrayList<ClientLogReceipt.Rejection>();
+        for (Object entry : entries) {
+            if (!(entry instanceof JSONObject item) || !(item.get("index") instanceof Integer index)
+                    || index < 0 || index >= batchSize || seen[index] || !(item.get("code") instanceof String code)) {
+                throw new IOException("日志拒收回执无效");
+            }
+            PlatformCode status = PlatformCode.find(code);
+            if (status == null || !(status.httpStatus() == 400 || status.httpStatus() == 403 || status.httpStatus() == 409)) {
+                throw new IOException("日志拒收回执缺少永久拒收状态");
+            }
+            seen[index] = true;
+            rejected.add(new ClientLogReceipt.Rejection(index, code));
+        }
+        return rejected;
     }
 
     @Override

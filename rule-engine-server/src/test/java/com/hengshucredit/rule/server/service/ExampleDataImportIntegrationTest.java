@@ -104,6 +104,11 @@ public class ExampleDataImportIntegrationTest {
         }
     }
 
+    static void withIsolatedEngine(java.util.function.BiConsumer<ConfigurableApplicationContext, JdbcTemplate> check)
+            throws Exception {
+        try (Database db = new Database()) { check.accept(db.context, db.jdbc); }
+    }
+
     private static final class Database implements AutoCloseable {
         private final String name = "codex_seed_" + UUID.randomUUID().toString().replace("-", "");
         private final DriverManagerDataSource admin;

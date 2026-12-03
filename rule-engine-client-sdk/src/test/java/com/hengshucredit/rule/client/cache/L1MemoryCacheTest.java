@@ -19,6 +19,40 @@ import static org.junit.Assert.assertTrue;
 
 public class L1MemoryCacheTest {
     @Test
+    public void snapshotPreparesOnlyRetainedChangedPublications() {
+        var prepared = new AtomicInteger();
+        var cache = new L1MemoryCache(2, rule -> prepared.incrementAndGet());
+        CachedRule a = rule("A", 1);
+        a.setArtifactDigest("one");
+        CachedRule b = rule("B", 1);
+        cache.replaceSnapshot(java.util.List.of(a, b, rule("cold", 1)));
+        assertEquals(2, prepared.get());
+        var same = rule("A", 1);
+        same.setArtifactDigest("one");
+        same.setLastUpdateTime(100);
+        cache.replaceSnapshot(java.util.List.of(same, rule("B", 1), rule("cold", 1)));
+        assertEquals(2, prepared.get());
+        same = rule("A", 1);
+        same.setBindingGeneration(2L);
+        same.setArtifactDigest("one");
+        cache.replaceSnapshot(java.util.List.of(same, rule("added", 2)));
+        assertEquals(4, prepared.get());
+        assertNull(cache.get("B"));
+        assertEquals(Long.valueOf(2L), cache.get("A").getBindingGeneration());
+    }
+
+    @Test
+    public void changingAnExistingSnapshotObjectInvalidatesItsPreparedScript() {
+        var engine = new com.hengshucredit.rule.core.engine.QLExpressEngine();
+        var cache = new L1MemoryCache(1, rule -> rule.setPreparedScript(engine.prepare(rule.getCompiledScript())));
+        CachedRule rule = rule("legacy", 1);
+        rule.setCompiledScript("return 1;");
+        cache.replaceSnapshot(java.util.List.of(rule));
+        rule.setCompiledScript("return 2;");
+        cache.replaceSnapshot(java.util.List.of(rule));
+        assertEquals(2, engine.execute(cache.get("legacy").getPreparedScript(), Map.of(), false).getResult());
+    }
+    @Test
     public void preparesBeforeAdmissionAndRejectsInvalidSnapshotAtomically() {
         com.hengshucredit.rule.core.engine.QLExpressEngine engine = new com.hengshucredit.rule.core.engine.QLExpressEngine();
         L1MemoryCache cache = new L1MemoryCache(10,

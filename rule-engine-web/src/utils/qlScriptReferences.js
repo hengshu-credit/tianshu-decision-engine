@@ -74,6 +74,114 @@ function resultObjectReferences(tokens) {
   return { keys, bodyTokens }
 }
 
+// 只在静态可定位的语法位置修改编码。复杂作用域或动态成员保留原绑定，由编辑者处理。
+function bindingIndex(script) {
+  const tokens = tokenize(String(script || '')), { keys } = resultObjectReferences(tokens)
+  const roots = new Map(), outputs = new Map(), uncertainRoots = new Set(), locals = new Set()
+  const scopes = [new Set()]
+  const complexScope = tokens.some((t, i) => ['function', 'for', 'catch', 'class', 'macro', 'def', '`'].includes(t.text) ||
+    ['-', '='].includes(t.text) && tokens[i + 1]?.text === '>')
+  const add = (index, code, position) => {
+    if (!index.has(code)) index.set(code, [])
+    index.get(code).push(position)
+  }
+  tokens.forEach((token, i) => {
+    if (token.text === '{') scopes.push(new Set())
+    if (token.text === '}' && scopes.length > 1) scopes.pop()
+    if (keys.has(i)) { add(outputs, keys.get(i), i); return }
+    if (!token.identifier || tokens[i - 1]?.text === '.') return
+    const previous = tokens[i - 1]?.text || ''
+    if (tokens[i + 1]?.text === ':' && ['{', ','].includes(previous)) return
+    if (complexScope) uncertainRoots.add(token.text)
+    if (/^(var|boolean|byte|short|int|long|float|double|char|String|Object|List|Map|BigDecimal|Integer|Long|Double|Boolean)$/.test(previous)) {
+      scopes.at(-1).add(token.text)
+      locals.add(token.text)
+      return
+    }
+    if (tokens[i - 1]?.identifier && !['return', 'throw', 'case'].includes(previous) ||
+        previous === ']' && tokens[i - 2]?.text === '[' ||
+        previous === '>' && tokens.slice(Math.max(0, i - 8), i).some(t => t.text === '<')) uncertainRoots.add(token.text)
+    if (!scopes.some(scope => scope.has(token.text))) add(roots, token.text, i)
+  })
+  return { tokens, roots, outputs, uncertainRoots, locals }
+}
+
+function bindingOccurrences(index, binding) {
+  const { tokens, roots, outputs, uncertainRoots } = index
+  const names = binding.refCode.split('.')
+  const occurrences = binding.refType === 'FUNCTION' ? [] : (outputs.get(binding.refCode) || []).map(i => [{ token: tokens[i], outputKey: true }])
+  let uncertain = uncertainRoots.has(names[0])
+  ;(roots.get(names[0]) || []).forEach(i => {
+    const token = tokens[i]
+    const parts = [{ token }]
+    let at = i + 1
+    for (const name of names.slice(1)) {
+      if (tokens[at]?.text === '.' && tokens[at + 1]?.text === name) {
+        parts.push({ token: tokens[at + 1] })
+        at += 2
+      } else if (tokens[at]?.text === '[') {
+        const key = tokens[at + 1]?.text
+        if (!key || !/^(['"])[\p{L}_$][\p{L}\p{N}_$]*\1$/u.test(key) || tokens[at + 2]?.text !== ']') {
+          uncertain = true
+          return
+        }
+        if (key.slice(1, -1) !== name) return
+        parts.push({ token: tokens[at + 1], quote: key[0] })
+        at += 3
+      } else {
+        if (['?', '*'].includes(tokens[at]?.text) && tokens[at + 1]?.text === '.') uncertain = true
+        return
+      }
+    }
+    if ((tokens[at]?.text === '(') === (binding.refType === 'FUNCTION')) occurrences.push(parts)
+  })
+  return { occurrences, uncertain }
+}
+
+export function usedScriptBindings(script, bindings = []) {
+  if (!bindings.length) return []
+  const index = bindingIndex(script)
+  return bindings.filter(ref => {
+    if (ref.varId == null || !ref.refCode || !ref.refType) return false
+    const usage = bindingOccurrences(index, ref)
+    return usage.occurrences.length > 0 || usage.uncertain
+  })
+}
+
+export function previewBindingRename(script, bindings, ref, nextCode) {
+  const blocked = error => ({ error, after: script, changes: [] })
+  const oldNames = ref.refCode.split('.'), nextNames = nextCode.split('.')
+  if (oldNames.length !== nextNames.length || ![...oldNames, ...nextNames].every(n => /^[\p{L}_$][\p{L}\p{N}_$]*$/u.test(n)))
+    return blocked('路径层级或标识符语法已变，请手工核对引用。')
+  if (bindings.some(other => other !== ref && [ref.refCode,nextCode].includes(other.refCode) &&
+      (other.refType !== ref.refType || String(other.varId) !== String(ref.varId)))) return blocked('存在同名的其他稳定绑定，请手工核对。')
+  const index = bindingIndex(script)
+  for (const other of bindings) {
+    if (other === ref || !other.refCode) continue
+    const touchesChild = other.refCode.startsWith(ref.refCode + '.') || other.refCode.startsWith(nextCode + '.')
+    const changesParent = oldNames[0] !== nextNames[0] && (ref.refCode.startsWith(other.refCode + '.') || nextCode.startsWith(other.refCode + '.'))
+    if (touchesChild || changesParent) {
+      const related = bindingOccurrences(index, other)
+      if (related.occurrences.length || related.uncertain) return blocked('与另一稳定绑定共用路径，请手工核对后分别确认。')
+    }
+  }
+  const { occurrences, uncertain } = bindingOccurrences(index, ref)
+  if (uncertain) return blocked('包含动态访问或无法确定的作用域，请手工核对片段后重新选择字段。')
+  const next = bindingOccurrences(index, { ...ref, refCode: nextCode })
+  if (!occurrences.length && !uncertain && !next.uncertain)
+    return { error: '', after: script, changes: [], manual: !!next.occurrences.length, removed: !next.occurrences.length }
+  if (next.occurrences.length || next.uncertain || oldNames[0] !== nextNames[0] && index.locals.has(nextNames[0]))
+    return blocked('新编码已出现在脚本中，请手工核对后重新绑定。')
+  const edits = occurrences.flatMap(parts => parts.flatMap(({ token, quote, outputKey }, i) => {
+    const q = quote || (outputKey && /^["']/.test(token.text) ? token.text[0] : '')
+    const value = q + (outputKey ? nextCode : nextNames[i]) + q
+    return token.text === value ? [] : [{ start: token.start, end: token.end, value }]
+  })).sort((a,b) => b.start - a.start)
+  let after = script
+  for (const edit of edits) after = after.slice(0, edit.start) + edit.value + after.slice(edit.end)
+  return { error: '', after, changes: occurrences.map(parts => ({ start: parts[0].token.start, end: parts.at(-1).token.end })) }
+}
+
 function identity(option) {
   return `${option._refType}:${option._varId}`
 }

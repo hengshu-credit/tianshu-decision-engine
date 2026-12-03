@@ -13,7 +13,7 @@
       <dismissible-guidance guide-id="designer.test-impact" heading="测试调用与写入说明" label="测试调用与写入说明">
         画布预览按当前依赖真实执行。若配置了外数、数据库、SFTP 或名单动作，将按实际配置调用或写入，并应用计费规则。
       </dismissible-guidance>
-      <div
+      <details class="test-settings"><summary>执行设置</summary><div
         style="
           margin-bottom: 10px;
           display: flex;
@@ -30,9 +30,13 @@
           size="small"
         />
         <span style="color: var(--tianshu-text-tertiary)">毫秒</span>
-      </div>
+      </div></details>
       <dialog-resize-handle :visible="visible" :min-width="640" :min-height="420" />
-      <div class="editor-label">输入参数 JSON</div>
+      <div class="editor-label">输入参数</div>
+      <el-radio-group v-if="schemaFields.length" size="small" aria-label="输入方式" :model-value="inputMode" @update:model-value="changeInputMode">
+        <el-radio-button value="fields">按字段填写</el-radio-button>
+        <el-radio-button value="json">JSON 编辑</el-radio-button>
+      </el-radio-group>
       <div v-if="schemaLoading" class="schema-loading" role="status">正在加载字段样例，可以先编辑参数；已输入内容会保留。</div>
       <el-alert
         v-if="schemaDiagnostics.length"
@@ -42,11 +46,25 @@
         show-icon
         style="margin-bottom: 8px"
       />
-      <monaco-editor
+      <div v-if="schemaFields.length && inputMode === 'fields'" class="test-input-fields">
+        <div v-for="row in inputRows" :key="row.field.scriptName" class="test-input-row">
+          <label :for="'designer-input-' + row.field.scriptName">{{ row.field.fieldLabel }} · {{ row.field.fieldType }} <code>{{ row.field.scriptName }}</code></label>
+          <select :aria-label="row.field.scriptName + ' 值状态'" :value="row.mode" @change="editField(row, $event.target.value, row.initial)">
+            <option value="VALUE">填写值</option><option value="NULL">显式 null</option><option value="MISSING">不传此字段</option>
+          </select>
+          <select v-if="row.mode === 'VALUE' && row.type === 'BOOLEAN'" :id="'designer-input-' + row.field.scriptName" :value="row.text" @change="editField(row, 'VALUE', $event.target.value)">
+            <option>true</option><option>false</option>
+          </select>
+          <el-input v-else-if="row.mode === 'VALUE'" :id="'designer-input-' + row.field.scriptName" :aria-label="row.field.scriptName + ' 样例值'"
+            :type="['LIST','MAP','OBJECT'].includes(row.type) ? 'textarea' : 'text'" :model-value="row.text"
+            @update:model-value="editField(row, 'VALUE', $event)" />
+          <span v-if="fieldErrors[row.field.scriptName]" class="json-error">{{ fieldErrors[row.field.scriptName] }}</span>
+        </div>
+      </div>
+      <monaco-editor v-else
         v-model:value="paramsJson"
         language="json"
         height="max(160px, calc(260px + var(--dialog-resize-height-delta, 0px)))"
-        :key="editorKey"
         @change="validateJson"
       />
       <div v-if="jsonError" class="json-error">{{ jsonError }}</div>
@@ -61,7 +79,7 @@
         />
         <el-tabs v-model="activeTab" class="result-tabs">
           <el-tab-pane label="本次输入" name="input">
-            <pre class="result-pre">{{ formatJson(lastInput) }}</pre>
+            <pre class="result-pre">{{ lastInputText }}</pre>
           </el-tab-pane>
           <el-tab-pane label="执行输出" name="output">
             <pre class="result-pre">{{ formatOutput(result.output) }}</pre>
@@ -72,7 +90,7 @@
                 :trace-info="traceInfoJson"
                 :model-type="modelType"
                 :definition-model="testedTableModel"
-                :input-params="JSON.stringify(lastInput)"
+                :input-params="lastInputText"
                 :output-result="outputResultJson"
                 :execute-time-ms="result.executeTimeMs"
               />
@@ -88,9 +106,9 @@
       </div>
     </div>
     <template v-slot:footer>
-      <slot name="save-sample" :text="paramsJson" :disabled="schemaLoading || executing">
+      <slot name="save-sample" :text="paramsJson" :disabled="schemaLoading || executing || invalidInput">
         <save-rule-test-input v-if="targetType === 'RULE'" :definition-id="definitionId" :project-id="projectId"
-          :read-input="() => paramsJson" :disabled="schemaLoading || executing" @saved="defaultSaved" />
+          :read-input="() => paramsJson" :disabled="schemaLoading || executing || invalidInput" @saved="defaultSaved" />
       </slot>
       <el-button size="small" @click="close">关闭</el-button>
       <el-button size="small" :disabled="schemaLoading || executing" @click="resetParams">重置样例</el-button>
@@ -99,7 +117,7 @@
         type="primary"
         :icon="ElIconVideoPlay"
         :loading="executing"
-        :disabled="schemaLoading || executing"
+        :disabled="schemaLoading || executing || invalidInput"
         @click="execute"
       >
         执行测试
@@ -111,6 +129,9 @@
 <script>
 import SaveRuleTestInput from '@/components/test/SaveRuleTestInput.vue'
 import { parseExactJson, stringifyExactJson } from '@/utils/exactJson'
+import { schemaFieldsToTestFields } from '@/utils/testSchema'
+import { normalizeVarType } from '@/constants/conditionOperators'
+import { inputObject, inputAt, changeTestInput } from '@/utils/designerTestInputs'
 import DismissibleGuidance from '@/components/common/DismissibleGuidance.vue'
 import { parseDesignerModelJson } from '@/utils/designerModelJson'
 import { markRaw } from 'vue'
@@ -129,13 +150,17 @@ export default {
   data() {
     return {
       paramsJson: '{}',
+      inputMode: 'json',
+      schemaFields: [],
+      fieldEdits: Object.create(null),
+      fieldErrors: Object.create(null),
+      lastInputText: '',
       jsonError: '',
       result: null,
       lastInput: null,
       testedModelJson: null,
       pendingLocation: null,
       executing: false,
-      editorKey: 1,
       activeTab: 'output',
       resolvedTemplate: null,
       resolvedIdentity: null,
@@ -190,6 +215,18 @@ export default {
     },
   },
   computed: {
+    invalidInput() { return Boolean(this.jsonError) || Object.keys(this.fieldErrors).length > 0 },
+    inputRows() {
+      let input
+      try { input = inputObject(this.paramsJson) } catch { return [] }
+      return this.schemaFields.map(field => {
+        const name = field.scriptName, value = inputAt(input, name), type = normalizeVarType(field.fieldType)
+        const mode = value === undefined ? 'MISSING' : value === null ? 'NULL' : 'VALUE'
+        const text = typeof value === 'string' ? value : mode === 'VALUE' ? stringifyExactJson(value) : ''
+        return { field, mode, type, text: this.fieldEdits[name] ?? text,
+          initial: ({ NUMBER: '0', BOOLEAN: 'false', LIST: '[]', OBJECT: '{}', MAP: '{}' }[type] ?? '') }
+      })
+    },
     testedTableModel() {
       if (this.modelType !== 'TABLE' || !this.testedModelJson) return null
       try { return parseDesignerModelJson(this.testedModelJson) } catch { return null }
@@ -233,6 +270,21 @@ export default {
   },
   beforeUnmount() { this.invalidateRequests() },
   methods: {
+    changeInputMode(mode) {
+      if (Object.keys(this.fieldErrors).length) return this.$message.error('请先修正字段值')
+      if (mode === 'fields') {
+        try { inputObject(this.paramsJson) } catch (error) { return this.$message.error(error.message) }
+      }
+      this.inputMode = mode
+    },
+    editField(row, mode, text) {
+      const key = row.field.scriptName
+      try {
+        this.paramsJson = changeTestInput(this.paramsJson, row.field, mode, text)
+        delete this.fieldEdits[key]
+        delete this.fieldErrors[key]
+      } catch (error) { this.fieldEdits[key] = text; this.fieldErrors[key] = error.message }
+    },
     locateExecutionIssue(issue) {
       this.pendingLocation = { ...issue, checkedModelJson: this.testedModelJson }
       this.close()
@@ -279,13 +331,21 @@ export default {
       const owner = `${this.targetType}:${this.definitionId}:${this.projectId}:${executionSourceKey(this.executionSource)}`
       if (owner !== this.sampleOwnerKey) {
         this.sampleOwnerKey = owner
+        this.schemaFields = []
+        this.inputMode = 'json'
         this.resetParams()
       }
+      const hadFields = this.schemaFields.length > 0
       const inputAtOpen = this.paramsJson
-      const wasEdited = inputAtOpen !== this.lastGeneratedParams
+      const wasEdited = inputAtOpen !== this.lastGeneratedParams || Object.keys(this.fieldEdits).length > 0
       const requestId = ++this.schemaRequestId
       await this.loadTestSchema(requestId)
-      if (requestId === this.schemaRequestId && !wasEdited && this.paramsJson === inputAtOpen) this.resetParams()
+      if (requestId !== this.schemaRequestId) return
+      if (!this.schemaFields.length) this.inputMode = 'json'
+      if (!wasEdited && this.paramsJson === inputAtOpen && !Object.keys(this.fieldEdits).length) {
+        this.resetParams()
+        if (!hadFields && this.schemaFields.length) this.changeInputMode('fields')
+      }
     },
     invalidateRequests() {
       this.schemaRequestId++
@@ -312,6 +372,7 @@ export default {
         if (requestId !== this.schemaRequestId || context !== this.executionContextKey()) return
         requireExecutionIdentity(schema?.executionIdentity, definitionId, source)
         this.resolvedIdentity = schema?.executionIdentity || null
+        this.schemaFields = schemaFieldsToTestFields(schema?.inputs)
         if (schema && schema.sampleParams)
           this.resolvedTemplate = schema.sampleParamsJson || schema.sampleParams
         this.schemaDiagnostics =
@@ -337,6 +398,8 @@ export default {
       this.lastGeneratedParams = text
     },
     resetParams() {
+      this.fieldErrors = Object.create(null)
+      this.fieldEdits = Object.create(null)
       const template = this.savedSample ?? this.normalizeTemplate()
       try { this.paramsJson = stringifyExactJson(typeof template === 'string' ? parseExactJson(template) : template, 2) }
       catch { this.paramsJson = this.formatJson(template) }
@@ -369,12 +432,13 @@ export default {
         this.$message.error(this.schemaSourceError)
         return
       }
-      if (this.jsonError) {
+      if (this.invalidInput) {
         this.$message.error('请先修正 JSON 格式错误')
         return
       }
-      let params
+      let params, exact
       try {
+        exact = inputObject(this.paramsJson)
         params = JSON.parse(this.paramsJson || '{}')
       } catch (e) {
         this.jsonError = 'JSON 格式错误：' + e.message
@@ -387,18 +451,19 @@ export default {
       const source = this.executionSource ? { ...this.executionSource } : null
       this.result = null
       this.lastInput = params
+      this.lastInputText = this.paramsJson
       try {
         const sourcePayload = this.executionSourcePayload()
         this.testedModelJson = sourcePayload.modelJson || null
-        const res = await executeRule(
-          {
+        const payload = {
             definitionId: this.definitionId,
             projectId: Number(this.projectId) > 0 ? this.projectId : undefined,
             ...sourcePayload,
             params,
-          },
-          this.requestTimeoutMs
-        )
+          }
+        const wire = JSON.stringify(params) === stringifyExactJson(exact)
+          ? payload : stringifyExactJson({ ...payload, params: exact })
+        const res = await executeRule(wire, this.requestTimeoutMs)
         if (requestId !== this.executionRequestId || context !== this.executionContextKey()) return
         const result = normalizeTestResult(res)
         requireExecutionIdentity(result.executionIdentity, definitionId, source)
@@ -463,6 +528,14 @@ export default {
 .designer-test-dialog {
   min-height: 340px;
 }
+.test-settings { margin-bottom: 12px; }
+.test-settings summary { cursor: pointer; width: fit-content; }
+.test-settings[open] summary { margin-bottom: 8px; }
+.test-input-fields { display: grid; gap: 12px; margin: 12px 0; }
+.test-input-row { display: grid; gap: 6px 10px; grid-template-columns: auto minmax(0, 1fr); align-items: center; }
+.test-input-row label, .test-input-row .json-error { grid-column: 1 / -1; overflow-wrap: anywhere; }
+.test-input-row label code { margin-inline-start: 6px; color: var(--tianshu-text-secondary); }
+.test-input-row select { min-height: 30px; padding: 3px 7px; color: var(--el-text-color-primary); background: var(--el-bg-color); border: 1px solid var(--el-border-color); border-radius: 4px; }
 .editor-label {
   font-size: 13px;
   font-weight: 600;

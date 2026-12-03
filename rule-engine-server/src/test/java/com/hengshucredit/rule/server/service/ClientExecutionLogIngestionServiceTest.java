@@ -19,6 +19,7 @@ import org.springframework.transaction.support.AbstractPlatformTransactionManage
 import org.springframework.transaction.support.DefaultTransactionStatus;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
+import org.springframework.web.context.request.RequestContextHolder;
 
 import java.io.Serializable;
 import java.util.ArrayList;
@@ -229,6 +230,45 @@ public class ClientExecutionLogIngestionServiceTest {
         return (ClientExecutionLogIngestionService) factory.getProxy();
     }
 
+    @Test
+    public void mixedReportAndLostAcknowledgementChargeEachValidTraceOnce() throws Exception {
+        Fixture f = new Fixture();
+        f.requireTransaction = true;
+        var controller = new com.hengshucredit.rule.server.controller.sync.LogReportController();
+        ReflectionTestUtils.setField(controller, "ingestionService", proxy(f.service, new RecordingTransactionManager()));
+        var mvc = org.springframework.test.web.servlet.setup.MockMvcBuilders.standaloneSetup(controller).build();
+        List<RuleExecutionLog> logs = new ArrayList<>();
+        for (int i = 0; i < 50; i++) logs.add(entry());
+        logs.get(17).setRuleCode("DELETED");
+        String payload = JSON.toJSONString(logs);
+        var post = org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post("/api/rule/log/report")
+                .header("X-Rule-Log-Receipt", "1").requestAttr(ProjectAuthContext.REQUEST_ATTRIBUTE, auth())
+                .contentType("application/json").content(payload);
+        f.failingBillingTrace = logs.get(40).getTraceId();
+        var previousRequest = RequestContextHolder.getRequestAttributes();
+        try {
+            var failure = assertThrows(jakarta.servlet.ServletException.class, () -> mvc.perform(post));
+            assertTrue(failure.getCause() instanceof DataAccessResourceFailureException);
+        } finally {
+            // MockMvc.perform 在未处理异常返回时跳过请求恢复，不能让这个失败请求进入后续用例。
+            RequestContextHolder.setRequestAttributes(previousRequest);
+        }
+        assertEquals(24, f.logs.size());
+        assertEquals(24, f.billedScopes.size());
+        f.failingBillingTrace = null;
+        for (int delivery = 0; delivery < 2; delivery++) {
+            var response = mvc.perform(post).andReturn().getResponse();
+            var result = JSON.parseObject(response.getContentAsString(java.nio.charset.StandardCharsets.UTF_8));
+            assertEquals("000000", result.getString("code"));
+            var rejected = result.getJSONObject("data").getJSONArray("rejected");
+            assertEquals(1, rejected.size());
+            assertEquals(17, rejected.getJSONObject(0).getIntValue("index"));
+            assertEquals(49, f.registry.rows.size());
+            assertEquals(49, f.logs.size());
+            assertEquals(49, f.billedScopes.size());
+        }
+    }
+
     private static ProjectAuthContext auth() {
         return ProjectAuthContext.direct(1L, "CURRENT_PROJECT", 11L, "BASIC_MAIN", "BASIC");
     }
@@ -264,6 +304,7 @@ public class ClientExecutionLogIngestionServiceTest {
         boolean projectEnabled = true;
         boolean ruleAccessible = true;
         boolean failBilling;
+        String failingBillingTrace;
         boolean requireTransaction;
 
         Fixture() {
@@ -276,7 +317,7 @@ public class ClientExecutionLogIngestionServiceTest {
                 }
             });
             ReflectionTestUtils.setField(service, "billingService", new RuleBillingService() {
-                @Override public boolean isRuleAccessible(Long projectId, String code) { return ruleAccessible; }
+                @Override public boolean isRuleAccessible(Long projectId, String code) { return ruleAccessible && !"DELETED".equals(code); }
                 @Override protected RuleDefinition findDefinitionByRuleCode(String code, Long projectId) {
                     RuleDefinition rule = new RuleDefinition();
                     rule.setId(12L);
@@ -287,7 +328,8 @@ public class ClientExecutionLogIngestionServiceTest {
                 }
                 @Override public void recordEngineExecutionLog(RuleExecutionLog log, ProjectAuthContext auth) {
                     checkTransaction();
-                    if (failBilling) throw new DataAccessResourceFailureException("database unavailable");
+                    if (failBilling || failingBillingTrace != null && failingBillingTrace.equals(log.getTraceId()))
+                        throw new DataAccessResourceFailureException("database unavailable");
                     afterCommit(() -> billedScopes.add(auth));
                 }
             });
