@@ -158,7 +158,7 @@
           <span v-else>{{ ruleCellValue(row, column.key) }}</span>
         </template>
       </el-table-column>
-      <el-table-column class-name="table-operation-column" :show-overflow-tooltip="false" label="操作" :width="operationColumnWidth(['详情', '查看', '版本', '发布', '删除'])" align="center" fixed="right">
+      <el-table-column class-name="table-operation-column" :show-overflow-tooltip="false" label="操作" :width="operationColumnWidth(['详情', '设计', '版本', '发布', '删除'])" align="center" fixed="right">
         <template v-slot="{ row }">
           <div class="table-operation-group">
             <el-button
@@ -176,7 +176,7 @@
               type="info"
               data-testid="view-rule"
               @click="handleView(row)"
-              >查看</el-button
+              >设计</el-button
             >
             <governance-publish-action resource-type="RULE" :model-type="row.modelType" :resource-id="row.id" />
             <el-button

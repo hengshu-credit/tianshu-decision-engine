@@ -147,14 +147,14 @@ async function expectTextSelectable(locator, expectedText) {
   expect(selection.inert).toBe(false)
 }
 
-test('规则管理和项目规则的查看入口都按规则定义 ID 打开对应设计器', async ({ page }) => {
+test('规则管理和项目规则都按规则定义 ID 打开对应设计器', async ({ page }) => {
   const { assertClean } = await installDistRoutes(page, {
     apiData: createDocsApiData()
   })
 
   await page.goto('http://tianshu.local/index.html#/rule')
   const ruleRow = page.getByRole('row', { name: /face_identity_rule/ })
-  await ruleRow.getByTestId('view-rule').click()
+  await ruleRow.getByRole('button', { name: '设计', exact: true }).click()
   await expect(page).toHaveURL(/#\/designer\/flow\/101$/)
 
   await page.goto('http://tianshu.local/index.html#/project/1')

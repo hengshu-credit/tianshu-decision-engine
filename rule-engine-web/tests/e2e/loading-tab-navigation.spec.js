@@ -6,13 +6,13 @@ const { createDetailApiData } = require('./support/detailFixtures.cjs')
 const origin = process.env.E2E_DEV_BASE_URL || 'http://tianshu.local'
 const designers = ['table', 'tree', 'flow', 'ruleset', 'cross', 'score', 'cross-adv', 'score-adv', 'script']
 
-for (const entry of [...designers.map((kind, index) => ({ name: kind, id: 101 + index, path: `/designer/${kind}/${101 + index}`, button: '查看' })),
+for (const entry of [...designers.map((kind, index) => ({ name: kind, id: 101 + index, path: `/designer/${kind}/${101 + index}`, button: '设计' })),
   { name: '规则详情', id: 101, path: '/rule/101', button: '详情' }]) {
   test(`${entry.name} 数据未返回时可以点击顶部页签切回规则列表`, async ({ page }, testInfo) => {
     const apiData = entry.button === '详情' ? createDetailApiData() : new Map([...createDetailApiData(), ...createDesignerApiData()])
     const definition = apiData.get(`/api/rule/definition/${entry.id}`)
     apiData.set('/api/rule/definition/list', { records: [definition], total: 1 })
-    const endpoint = entry.button === '查看' ? `/api/rule/definition/${entry.id}/revisions` : `/api/rule/definition/detail/${entry.id}`
+    const endpoint = entry.button === '设计' ? `/api/rule/definition/${entry.id}/revisions` : `/api/rule/definition/detail/${entry.id}`
     const response = apiData.get(endpoint)
     let release, requested = false, returned = false
     const pending = new Promise(resolve => { release = resolve })

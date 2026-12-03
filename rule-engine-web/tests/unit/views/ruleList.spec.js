@@ -445,7 +445,7 @@ describe('RuleList — 规则操作', () => {
     expect(wrapper.vm.$router.push).toHaveBeenCalledWith('/rule/1')
   })
 
-  test('查看入口使用命名路由进入正确设计器', () => {
+  test('设计入口使用命名路由进入正确设计器', () => {
     const row = { id: 1, modelType: 'TABLE' }
     wrapper.vm.handleView(row)
     expect(wrapper.vm.$router.push).toHaveBeenCalledWith({
@@ -454,7 +454,7 @@ describe('RuleList — 规则操作', () => {
     })
   })
 
-  test('查看入口跳转到规则集设计器', () => {
+  test('设计入口跳转到规则集设计器', () => {
     const row = { id: 4, modelType: 'RULE_SET' }
     wrapper.vm.handleView(row)
     expect(wrapper.vm.$router.push).toHaveBeenCalledWith({
@@ -463,8 +463,8 @@ describe('RuleList — 规则操作', () => {
     })
   })
 
-  test('列表将原设计操作显示为查看', () => {
-    expect(wrapper.get('[data-testid="view-rule"]').text()).toBe('查看')
+  test('规则管理操作栏显示设计入口', () => {
+    expect(wrapper.get('[data-testid="view-rule"]').text()).toBe('设计')
   })
 
   test('列表操作不再重复展示生命周期入口', () => {
