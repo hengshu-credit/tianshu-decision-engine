@@ -125,6 +125,30 @@ public class OfflineTransferLogServiceTest {
     }
 
     @Test
+    public void archivedRuleImportKeepsGraphAliasAndRecordsSourceRuleId() {
+        String alias = "RULE:" + Long.MAX_VALUE;
+        var archivedRule = new TransferBundle.Resource(alias, Map.of("ruleCode", "credit"), List.of(),
+                List.of(), List.of(), List.of(), 2, "RULE:17");
+        var binding = new TransferBundle.Resource("RULE_VERSION:81", Map.of(),
+                List.of(new TransferBundle.Reference("/definitionId", alias, null)), List.of());
+        var bundle = new TransferBundle(List.of(binding.key()), List.of(binding, archivedRule), List.of());
+        var decoded = new TransferBundleCodec.Decoded(bundle, "digest", Map.of(), Map.of());
+        var logs = new java.util.ArrayList<OfflineTransferLog>();
+        var service = new OfflineTransferLogService() {
+            @Override public boolean save(OfflineTransferLog log) { return logs.add(log); }
+        };
+
+        service.recordDecodedImport(decoded, decoded.packageDigest(), Map.of(), "tester", null);
+
+        var graph = com.alibaba.fastjson.JSON.parseObject(logs.get(0).getContentJson()).getJSONObject("lineage");
+        var nodes = graph.getJSONArray("nodes");
+        assertEquals(81L, nodes.getJSONObject(0).getLongValue("refId"));
+        assertEquals(alias, nodes.getJSONObject(1).getString("id"));
+        assertEquals(17L, nodes.getJSONObject(1).getLongValue("refId"));
+        assertEquals(alias, graph.getJSONArray("edges").getJSONObject(0).getString("to"));
+    }
+
+    @Test
     public void lineageSnapshotContainsEdgesWhenBothResourcesExist() {
         OfflineTransferLogService service = new OfflineTransferLogService();
         TransferBundle bundle = new TransferBundle(List.of("RULE:1"), List.of(

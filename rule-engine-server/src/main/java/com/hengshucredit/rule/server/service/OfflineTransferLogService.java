@@ -10,6 +10,7 @@ import com.hengshucredit.rule.server.artifact.Sha256Digests;
 import com.hengshucredit.rule.server.mapper.OfflineTransferLogMapper;
 import com.hengshucredit.rule.server.transfer.TransferBundleCodec;
 import com.hengshucredit.rule.server.transfer.TransferBundle;
+import com.hengshucredit.rule.server.transfer.TransferKey;
 import com.hengshucredit.rule.server.transfer.TransferRootRequest;
 import com.hengshucredit.rule.server.transfer.TransferImportOptions;
 import com.hengshucredit.rule.server.transfer.OfflineResourceTransferService.ExportedPackage;
@@ -143,7 +144,8 @@ public class OfflineTransferLogService extends ServiceImpl<OfflineTransferLogMap
         List<Map<String, Object>> edges = new java.util.ArrayList<>();
         for (TransferBundle.Resource resource : bundle.resources()) {
             if (!selected.contains(resource.key())) continue;
-            var key = com.hengshucredit.rule.server.transfer.TransferKey.parse(resource.key());
+            String sourceKey = resource.latestResourceKey() == null ? resource.key() : resource.latestResourceKey();
+            var key = TransferKey.parse(sourceKey);
             Map<String, Object> node = new LinkedHashMap<>();
             node.put("id", resource.key());
             node.put("type", graphType(key.type().name()));
