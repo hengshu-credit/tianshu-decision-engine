@@ -328,7 +328,7 @@ test('列表操作使用稳定且可区分的主题提示色', async ({
       route: '/rule',
       actions: [
         ['详情', 'primary'],
-        ['查看', 'info'],
+        ['设计', 'info'],
         ['版本', 'primary'],
         ['删除', 'danger'],
       ],

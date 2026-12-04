@@ -1,6 +1,36 @@
 const { test, expect } = require('@playwright/test')
 const { installDistRoutes } = require('./support/distRoutes.cjs')
 
+test('SFTP 日志仅对可定位的成功文件读取显示预览', async ({ page }) => {
+  const origin = process.env.E2E_DEV_BASE_URL || 'http://tianshu.local'
+  const file = { remotePath: '/reports/example.txt' }
+  const records = [
+    ['TEST_CONNECTION', { operation: 'pwd' }, 1, 1, false],
+    ['TEST_CONNECTION_DRAFT', { operation: 'pwd' }, 1, null, false],
+    ['SFTP_VARIABLE_READ', file, 1, 1, true],
+    ['QUERY', file, 1, 1, true],
+    ['SFTP_VARIABLE_READ', { ...file, engineSftp: true }, 1, null, true],
+    ['SFTP_VARIABLE_READ', file, 1, null, false],
+    ['QUERY', { remotePath: '  ' }, 1, 1, false],
+    ['QUERY', file, 0, 1, false],
+  ].map(([actionType, body, success, targetRefId, previewable], index) => ({
+    id: index + 1, projectId: 1, traceId: `sftp-preview-${index}`, actionType,
+    requestBody: JSON.stringify(body), targetRefId, success, previewable,
+  }))
+  await installDistRoutes(page, { origin, liveStatic: Boolean(process.env.E2E_DEV_BASE_URL), apiData: new Map([
+    ['/api/rule/runtime-log/list', { records, total: records.length }],
+  ]) })
+  await page.route('**/api/rule/sftp/logs/3/content', route => route.fulfill({ contentType: 'text/plain', body: '文件内容示例' }))
+  await page.goto(origin + '/#/sftp/logs')
+  for (const record of records) {
+    const row = page.getByRole('row').filter({ hasText: record.traceId })
+    await expect(row).toBeVisible()
+    await expect(row.getByRole('button', { name: '预览' })).toHaveCount(record.previewable ? 1 : 0)
+  }
+  await page.getByRole('row').filter({ hasText: 'sftp-preview-2' }).getByRole('button', { name: '预览' }).click()
+  await expect(page.getByRole('dialog', { name: 'SFTP 文件预览' })).toContainText('文件内容示例')
+})
+
 test('项目管理统一配置全局项目鉴权，支持多机构、项目授权、SFTP 和脱敏编辑', async ({ page }) => {
   test.setTimeout(90000)
   const origin = process.env.E2E_DEV_BASE_URL || 'http://tianshu.local'
