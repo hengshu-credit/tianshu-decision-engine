@@ -2856,11 +2856,14 @@ CREATE TABLE IF NOT EXISTS `rule_ledger_draft_reference` (
 
 CREATE TABLE IF NOT EXISTS `engine_sftp_account` (
   `account_id` BIGINT NOT NULL COMMENT '已开通内置 SFTP 的控制台账户 ID',
-  `key_fingerprint` VARCHAR(128) CHARACTER SET ascii COLLATE ascii_bin NOT NULL COMMENT '获准登录该账户的 SSH 公钥 SHA-256 指纹',
+  `auth_mode` VARCHAR(32) NOT NULL DEFAULT 'PUBLIC_KEY' COMMENT '账户登录方式：跟随控制台密码、独立密码或仅 SSH 公钥，历史授权默认仅公钥',
+  `key_fingerprint` VARCHAR(128) CHARACTER SET ascii COLLATE ascii_bin COMMENT '仅公钥模式下获准登录的 SSH 公钥 SHA-256 指纹',
+  `password_hash` VARCHAR(128) CHARACTER SET ascii COLLATE ascii_bin COMMENT '独立密码模式的带算法标记的验证摘要，保留旧密码时使用原控制台摘要',
+  `auth_revision` VARCHAR(36) NOT NULL DEFAULT '' COMMENT '本次 SFTP 认证授权的随机版本，变更或重新开通后使原连接失效',
   `access_mode` VARCHAR(16) NOT NULL DEFAULT 'READ_WRITE' COMMENT '上传账户文件权限，READ_WRITE 可读写、READ_ONLY 只读、SUSPENDED 暂停登录',
   PRIMARY KEY (`account_id`),
   CONSTRAINT `fk_engine_sftp_account_user` FOREIGN KEY (`account_id`) REFERENCES `console_user` (`id`) ON DELETE CASCADE
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='内置 SFTP 上传账户公钥授权';
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='控制台账户的内置 SFTP 登录认证与文件访问授权';
 
 CREATE TABLE IF NOT EXISTS `rule_ledger_asset_file` (
   `asset_id` BIGINT NOT NULL COMMENT '通过扫描并重新编码的台账素材 ID',

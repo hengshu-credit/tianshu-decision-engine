@@ -24,6 +24,9 @@ import com.hengshucredit.rule.model.entity.ConsoleAccountToken;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.hengshucredit.rule.server.security.ConsolePermissionService;
 import com.hengshucredit.rule.server.security.ConsoleAccessGuard;
+import com.hengshucredit.rule.server.security.ConsoleAccessDeniedException;
+import com.hengshucredit.rule.server.sftp.EngineSftpAccounts;
+import com.hengshucredit.rule.server.mapper.ConsoleUserMapper.AccountState;
 import jakarta.annotation.Resource;
 import lombok.Data;
 import org.springframework.stereotype.Service;
@@ -47,7 +50,7 @@ public class ConsoleAccountManagementService {
     @Resource
     private ConsoleUserMapper userMapper;
     @Resource
-    private com.hengshucredit.rule.server.sftp.EngineSftpAccounts sftpAccounts;
+    private EngineSftpAccounts sftpAccounts;
     @Resource
     private ConsoleRoleMapper roleMapper;
     @Resource
@@ -80,12 +83,12 @@ public class ConsoleAccountManagementService {
                         .orderByAsc(ConsoleUser::getUsername));
         List<ConsoleUserDetail> result = new ArrayList<>(users.size());
         if (users.isEmpty()) return result;
-        var activity = new LinkedHashMap<Long, java.time.LocalDateTime>();
-        for (var row : userMapper.loginActivity(users.stream().map(ConsoleUser::getId).toList())) {
-            activity.put(row.userId(), row.lastLoginTime());
+        var states = new LinkedHashMap<Long, AccountState>();
+        for (var row : userMapper.accountStates(users.stream().map(ConsoleUser::getId).toList())) {
+            states.put(row.userId(), row);
         }
         for (ConsoleUser user : users) {
-            result.add(toUserDetail(user, activity.get(user.getId())));
+            result.add(toUserDetail(user, states.get(user.getId())));
         }
         return result;
     }
@@ -117,6 +120,17 @@ public class ConsoleAccountManagementService {
             throw new IllegalArgumentException("用户名不能为空");
         }
         boolean existingUser = request.getId() != null;
+        boolean configureSftp = Boolean.TRUE.equals(request.getDisableSftp()) || request.getSftpAuthMode() != null
+                || request.getSftpPublicKey() != null && !request.getSftpPublicKey().isBlank();
+        boolean resetPassword = existingUser && request.getPassword() != null && !request.getPassword().isBlank();
+        if (request.getSftpPasswordAction() != null && (!resetPassword || configureSftp)) {
+            throw new IllegalArgumentException("SFTP 密码处理方式仅适用于修改已有账户密码，请单独配置 SFTP 认证方式");
+        }
+        if (configureSftp) requireSftpPermission(null);
+        if (!configureSftp && request.getSftpPasswordAction() == null && request.getSftpPassword() != null
+                && !request.getSftpPassword().isEmpty()) {
+            throw new IllegalArgumentException("请指定独立 SFTP 密码的用途");
+        }
         if (request.getUsername().trim().length() < 3 || request.getUsername().trim().length() > 64) {
             throw new IllegalArgumentException("用户名长度必须为3到64位");
         }
@@ -180,11 +194,11 @@ public class ConsoleAccountManagementService {
                     revokeTokens(user.getId());
                 }
             }
-            if (request.getPassword() != null
-                    && !request.getPassword().isBlank()) {
+            if (resetPassword) {
                 if (request.getPassword().length() < 8) {
                     throw new IllegalArgumentException("密码不能少于8位");
                 }
+                changeSftpPassword(user, request.getSftpPasswordAction(), configureSftp ? null : request.getSftpPassword());
                 user.setPasswordHash(BCrypt.hashpw(request.getPassword()));
                 revokeTokens(user.getId());
             }
@@ -201,10 +215,14 @@ public class ConsoleAccountManagementService {
         if (existingUser) {
             bumpPermissionVersion(user, operator);
         }
-        boolean disableSftp = Boolean.TRUE.equals(request.getDisableSftp());
-        if (disableSftp || request.getSftpPublicKey() != null && !request.getSftpPublicKey().isBlank()) {
-            accessGuard.require("system:sftp-accounts");
-            sftpAccounts.configure(user.getId(), request.getSftpPublicKey(), disableSftp);
+        if (configureSftp) {
+            EngineSftpAccounts.AuthMode authMode = null;
+            if (request.getSftpAuthMode() != null) {
+                try { authMode = EngineSftpAccounts.AuthMode.valueOf(request.getSftpAuthMode()); }
+                catch (IllegalArgumentException e) { throw new IllegalArgumentException("请选择有效的 SFTP 认证方式"); }
+            }
+            sftpAccounts.configure(user.getId(), request.getSftpPublicKey(), Boolean.TRUE.equals(request.getDisableSftp()),
+                    authMode, request.getSftpPassword());
         }
         replaceProjects(user.getId(), request.getProjectIds(), operator);
         replaceProjectPermissions(user.getId(), request.getProjectPermissionOverrides());
@@ -256,25 +274,45 @@ public class ConsoleAccountManagementService {
 
     @Transactional
     public void resetPassword(Long userId, String rawPassword, String operator) {
+        resetPassword(userId, rawPassword, null, null, operator);
+    }
+
+    @Transactional
+    public void resetPassword(Long userId, String rawPassword, String sftpPasswordAction,
+                              String sftpPassword, String operator) {
         lockAccounts();
         requirePasswordResetPermission(userId);
         if (rawPassword == null || rawPassword.length() < 8) {
             throw new IllegalArgumentException("密码不能少于8位");
         }
         ConsoleUser user = requireUser(userId);
+        changeSftpPassword(user, sftpPasswordAction, sftpPassword);
         persistPasswordHash(user, BCrypt.hashpw(rawPassword), operator);
         appendAudit(userId, user.getUsername(), "ACCOUNT_PASSWORD_RESET", null);
     }
 
+    private void changeSftpPassword(ConsoleUser user, String action, String password) {
+        if (action != null || password != null && !password.isEmpty()) requireSftpPermission(user.getId());
+        sftpAccounts.changePassword(user.getId(), user.getPasswordHash(), action, password);
+    }
+
+    private void requireSftpPermission(Long allowOwnPasswordChange) {
+        var actor = projectAccess.current();
+        if (actor == null || actor.userId() == null ||
+                !(actor.userId().equals(allowOwnPasswordChange) || actor.globalCan("system:sftp-accounts"))) {
+            throw new ConsoleAccessDeniedException("system:sftp-accounts");
+        }
+    }
+
     @Transactional
-    public void configureSftp(Long userId, com.hengshucredit.rule.server.sftp.EngineSftpAccounts.AccessMode mode,
-                              String publicKey, boolean revoke, long revision, String operator) {
-        accessGuard.require("system:sftp-accounts");
+    public void configureSftp(Long userId, EngineSftpAccounts.AccessMode mode, String publicKey, boolean revoke,
+                              long revision, EngineSftpAccounts.AuthMode authMode, String password, String operator) {
+        requireSftpPermission(null);
         lockAccounts();
         ConsoleUser user = requireUser(userId);
         if (!java.util.Objects.equals(user.getPermissionVersion(), revision)) throw new IllegalStateException("账户已变更，请刷新后重试");
-        if (revoke && mode != null) throw new IllegalArgumentException("撤销公钥时不能同时设置读写权限");
-        sftpAccounts.configure(userId, publicKey, revoke);
+        if (revoke && mode != null) throw new IllegalArgumentException("关闭 SFTP 时不能同时设置读写权限");
+        sftpAccounts.configure(userId, publicKey, revoke, authMode, password);
         if (!revoke) sftpAccounts.setMode(userId, mode);
         bumpPermissionVersion(user, operator);
         appendAudit(userId, user.getUsername(), revoke ? "SFTP_ACCESS_REVOKE" : "SFTP_ACCESS_UPDATE",
@@ -523,11 +561,11 @@ public class ConsoleAccountManagementService {
     }
 
     private ConsoleUserDetail toUserDetail(ConsoleUser user) {
-        var activities = userMapper.loginActivity(List.of(user.getId()));
-        return toUserDetail(user, activities.isEmpty() ? null : activities.get(0).lastLoginTime());
+        var states = userMapper.accountStates(List.of(user.getId()));
+        return toUserDetail(user, states.isEmpty() ? null : states.get(0));
     }
 
-    private ConsoleUserDetail toUserDetail(ConsoleUser user, java.time.LocalDateTime latestLogin) {
+    private ConsoleUserDetail toUserDetail(ConsoleUser user, AccountState state) {
         List<ConsoleUserRole> memberships = userRoleMapper.selectList(
                 new LambdaQueryWrapper<ConsoleUserRole>()
                         .eq(ConsoleUserRole::getUserId, user.getId()));
@@ -540,6 +578,7 @@ public class ConsoleAccountManagementService {
         Map<String, String> overrides = overrideCodes(user.getId());
         ConsoleUserDetail detail = new ConsoleUserDetail();
         detail.setId(user.getId());
+        detail.setSftpAuthMode(state == null ? null : state.sftpAuthMode());
         detail.setUsername(user.getUsername());
         detail.setDisplayName(user.getDisplayName());
         detail.setEmail(user.getEmail());
@@ -552,6 +591,7 @@ public class ConsoleAccountManagementService {
         detail.setGlobalEditable(!Boolean.FALSE.equals(user.getGlobalEditable()));
         detail.setProjectPermissionOverrides(permissionService.projectOverrides(user.getId()));
         var legacyLogin = user.getLastLoginTime();
+        var latestLogin = state == null ? null : state.lastLoginTime();
         detail.setLastLoginTime(latestLogin != null && (legacyLogin == null || latestLogin.isAfter(legacyLogin))
                 ? latestLogin : legacyLogin);
         detail.setRoleIds(roleIds);
@@ -772,6 +812,7 @@ public class ConsoleAccountManagementService {
 
     @Data
     public static class ConsoleUserDetail {
+        private String sftpAuthMode;
         private List<Long> projectIds;
         private String projectAccessMode;
         private Boolean globalAccessible;

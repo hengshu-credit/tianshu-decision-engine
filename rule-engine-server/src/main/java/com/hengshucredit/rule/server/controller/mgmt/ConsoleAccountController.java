@@ -84,6 +84,8 @@ public class ConsoleAccountController {
             @RequestBody ConsolePasswordResetRequest request) {
         accountService.resetPassword(id,
                 request == null ? null : request.getPassword(),
+                request == null ? null : request.getSftpPasswordAction(),
+                request == null ? null : request.getSftpPassword(),
                 operatorResolver.resolve());
         return ApiResponse.ok();
     }

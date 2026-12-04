@@ -142,8 +142,8 @@ public final class EngineSftpServer {
         String subject = accounts.subject(login);
         var identity = new AtomicReference<EngineSftpAccounts.Identity>();
         boolean accepted = protection.authenticate(address, subject, () -> {
-            if (subject != null && subject.startsWith("USER:") && key != null)
-                identity.set(accounts.authenticate(login, key));
+            if (subject != null && subject.startsWith("USER:"))
+                identity.set(accounts.authenticate(login, key, supplied));
             else if (supplied != null)
                 identity.set(accounts.authenticateCredential(login, subject, address, supplied));
             return identity.get() != null;

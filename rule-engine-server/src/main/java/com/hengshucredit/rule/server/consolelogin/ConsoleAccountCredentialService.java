@@ -11,6 +11,7 @@ import com.hengshucredit.rule.server.mapper.ConsoleSecurityAuditLogMapper;
 import com.hengshucredit.rule.server.mapper.ConsoleRoleMapper;
 import com.hengshucredit.rule.server.mapper.ConsoleUserMapper;
 import com.hengshucredit.rule.server.mapper.ConsoleUserRoleMapper;
+import com.hengshucredit.rule.server.sftp.EngineSftpAccounts;
 import jakarta.annotation.Resource;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -37,6 +38,8 @@ public class ConsoleAccountCredentialService {
 
     @Resource
     private ConsoleUserMapper userMapper;
+    @Resource
+    private EngineSftpAccounts sftpAccounts;
     @Resource
     private ConsoleAccountTokenMapper tokenMapper;
     @Resource
@@ -178,17 +181,18 @@ public class ConsoleAccountCredentialService {
 
     @Transactional
     public void resetPassword(String token, String password, String requestIp) {
+        resetPassword(token, password, null, null, requestIp);
+    }
+
+    @Transactional
+    public void resetPassword(String token, String password, String sftpPasswordAction, String sftpPassword, String requestIp) {
         if (!passwordRecoveryEnabled()) throw new IllegalStateException("密码找回未启用");
         requirePassword(password);
         lockAccounts();
         ConsoleAccountToken accountToken = requireToken(token, PASSWORD_RESET);
-        ConsoleUser user = requireUser(accountToken.getUserId());
-        if (!Integer.valueOf(1).equals(user.getStatus()) || accountToken.getTargetEmail() == null
-                || !accountToken.getTargetEmail().equals(user.getEmail()) || user.getEmailVerifiedAt() == null) {
-            throw new IllegalArgumentException("账户状态或邮箱已变更，请重新申请重置链接");
-        }
-        requirePasswordChangePermission(user.getId());
+        ConsoleUser user = passwordRecoveryUser(accountToken);
         consume(accountToken);
+        sftpAccounts.changePassword(user.getId(), user.getPasswordHash(), sftpPasswordAction, sftpPassword);
         user.setPasswordHash(BCrypt.hashpw(password));
         user.setPermissionVersion(nextVersion(user));
         user.setUpdateBy(user.getUsername());
@@ -200,6 +204,12 @@ public class ConsoleAccountCredentialService {
     @Transactional
     public void changePassword(Long userId, String currentPassword,
                                String password, String requestIp) {
+        changePassword(userId, currentPassword, password, null, null, requestIp);
+    }
+
+    @Transactional
+    public void changePassword(Long userId, String currentPassword, String password, String sftpPasswordAction,
+                               String sftpPassword, String requestIp) {
         requirePassword(password);
         lockAccounts();
         ConsoleUser user = requireUser(userId);
@@ -209,6 +219,7 @@ public class ConsoleAccountCredentialService {
                 user.getPasswordHash())) {
             throw new IllegalArgumentException("当前密码错误");
         }
+        sftpAccounts.changePassword(userId, user.getPasswordHash(), sftpPasswordAction, sftpPassword);
         user.setPasswordHash(BCrypt.hashpw(password));
         user.setPermissionVersion(nextVersion(user));
         user.setUpdateBy(user.getUsername());
@@ -230,14 +241,17 @@ public class ConsoleAccountCredentialService {
     @Transactional
     public void emergencyReset(String username, String recoveryKey,
                                String password, String requestIp) {
+        emergencyReset(username, recoveryKey, password, null, null, requestIp);
+    }
+
+    @Transactional
+    public void emergencyReset(String username, String recoveryKey, String password, String sftpPasswordAction,
+                               String sftpPassword, String requestIp) {
         requirePassword(password);
         String newUsername = requireUsername(username);
         lockAccounts();
         ConsoleAccountToken token = requireToken(recoveryKey, ADMIN_RECOVERY);
-        ConsoleUser user = requireUser(token.getUserId());
-        if (!user.getId().equals(userMapper.administratorUserId()) || !isSuperAdministrator(user.getId())) {
-            throw new IllegalArgumentException("应急恢复信息无效");
-        }
+        ConsoleUser user = administratorRecoveryUser(token);
         if (userMapper.selectCount(new LambdaQueryWrapper<ConsoleUser>()
                 .and(q -> q.eq(ConsoleUser::getUsername, newUsername).or().eq(ConsoleUser::getOperatorName, newUsername).or().eq(ConsoleUser::getMergedUsername, newUsername))
                 .ne(ConsoleUser::getId, user.getId())
@@ -248,6 +262,7 @@ public class ConsoleAccountCredentialService {
         if (user.getOperatorName() == null) user.setOperatorName(user.getUsername());
         if (user.getUsername().equals(user.getDisplayName())) user.setDisplayName(newUsername);
         user.setUsername(newUsername);
+        sftpAccounts.changePassword(user.getId(), user.getPasswordHash(), sftpPasswordAction, sftpPassword);
         user.setPasswordHash(BCrypt.hashpw(password));
         user.setStatus(1);
         user.setRegistrationStatus("ACTIVE");
@@ -262,11 +277,44 @@ public class ConsoleAccountCredentialService {
         if (systemEvents != null) systemEvents.publishEvent(new com.hengshucredit.rule.server.system.SystemNotification("超级管理员恢复成功", "超级管理员账户已通过服务器恢复码完成恢复，请核对是否为授权操作。"));
     }
 
+    private ConsoleUser administratorRecoveryUser(ConsoleAccountToken token) {
+        ConsoleUser user = requireUser(token.getUserId());
+        if (!user.getId().equals(userMapper.administratorUserId()) || !isSuperAdministrator(user.getId())) {
+            throw new IllegalArgumentException("应急恢复信息无效");
+        }
+        return user;
+    }
+
+    private ConsoleUser passwordRecoveryUser(ConsoleAccountToken token) {
+        ConsoleUser user = requireUser(token.getUserId());
+        if (!Integer.valueOf(1).equals(user.getStatus()) || token.getTargetEmail() == null
+                || !token.getTargetEmail().equals(user.getEmail()) || user.getEmailVerifiedAt() == null) {
+            throw new IllegalArgumentException("账户状态或邮箱已变更，请重新申请重置链接");
+        }
+        requirePasswordChangePermission(user.getId());
+        return user;
+    }
+
+    public record RecoveryOptions(EngineSftpAccounts.AuthMode sftpAuthMode) {}
+
+    @Transactional(readOnly = true)
+    public RecoveryOptions recoveryOptions(String token, String recoveryKey) {
+        if ((token == null) == (recoveryKey == null)) throw new IllegalArgumentException("链接无效或已过期");
+        ConsoleUser user;
+        if (token != null) {
+            if (!passwordRecoveryEnabled()) throw new IllegalStateException("密码找回未启用");
+            user = passwordRecoveryUser(requireToken(token, PASSWORD_RESET));
+        } else {
+            user = administratorRecoveryUser(requireToken(recoveryKey, ADMIN_RECOVERY));
+        }
+        return new RecoveryOptions(sftpAccounts.authMode(user.getId()));
+    }
+
     public Profile profile(Long userId) {
         ConsoleUser user = requireUser(userId);
         return new Profile(user.getId(), user.getUsername(), user.getDisplayName(),
                 user.getEmail(), user.getEmailVerifiedAt(),
-                user.getRegistrationStatus());
+                user.getRegistrationStatus(), sftpAccounts.authMode(userId));
     }
 
     @Transactional
@@ -476,6 +524,6 @@ public class ConsoleAccountCredentialService {
 
     public record Profile(Long userId, String username, String displayName,
                           String email, LocalDateTime emailVerifiedAt,
-                          String registrationStatus) {
+                          String registrationStatus, EngineSftpAccounts.AuthMode sftpAuthMode) {
     }
 }

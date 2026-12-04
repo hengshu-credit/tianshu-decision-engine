@@ -1,6 +1,7 @@
 package com.hengshucredit.rule.model.dto;
 
 import lombok.Data;
+import lombok.ToString;
 
 import java.util.List;
 import java.util.Map;
@@ -16,8 +17,13 @@ public class ConsoleUserSaveRequest {
     private String username;
     private String displayName;
     private String email;
+    @ToString.Exclude
     private String password;
     private String sftpPublicKey;
+    private String sftpAuthMode;
+    private String sftpPasswordAction;
+    @ToString.Exclude
+    private String sftpPassword;
     private Boolean disableSftp;
     private Integer status;
     private List<Long> roleIds;

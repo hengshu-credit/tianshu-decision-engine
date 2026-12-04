@@ -95,12 +95,22 @@ public class ConsoleAuthController {
         return ApiResponse.ok();
     }
 
+    @PostMapping("/console/password-recovery/options")
+    public ApiResponse<ConsoleAccountCredentialService.RecoveryOptions> passwordRecoveryOptions(
+            @RequestBody RecoveryOptionsRequest body, HttpServletRequest request) {
+        requireCredentialService();
+        throttle("recovery-options", null, request);
+        return ApiResponse.ok(credentialService.recoveryOptions(body.token(), body.recoveryKey()));
+    }
+
     @PostMapping("/console/password-recovery/confirm")
     public ApiResponse<Void> confirmPasswordRecovery(@RequestBody PasswordResetRequest body,
                                            HttpServletRequest request) {
         requireCredentialService();
         credentialService.resetPassword(body == null ? null : body.getToken(),
                 body == null ? null : body.getPassword(),
+                body == null ? null : body.getSftpPasswordAction(),
+                body == null ? null : body.getSftpPassword(),
                 request.getRemoteAddr());
         return ApiResponse.ok();
     }
@@ -114,6 +124,8 @@ public class ConsoleAuthController {
                 body == null ? null : body.getUsername(),
                 body == null ? null : body.getRecoveryKey(),
                 body == null ? null : body.getPassword(),
+                body == null ? null : body.getSftpPasswordAction(),
+                body == null ? null : body.getSftpPassword(),
                 request.getRemoteAddr());
         return ApiResponse.ok();
     }
@@ -213,6 +225,8 @@ public class ConsoleAuthController {
         credentialService.changePassword(currentUserId(request),
                 body == null ? null : body.getCurrentPassword(),
                 body == null ? null : body.getPassword(),
+                body == null ? null : body.getSftpPasswordAction(),
+                body == null ? null : body.getSftpPassword(),
                 request.getRemoteAddr());
         HttpSession session = request.getSession(false);
         if (session != null) session.invalidate();
@@ -372,23 +386,30 @@ public class ConsoleAuthController {
         private String identifier;
     }
 
+    public record RecoveryOptionsRequest(String token, String recoveryKey) {
+        @Override public String toString() { return "RecoveryOptionsRequest"; }
+    }
+
+    @lombok.EqualsAndHashCode(callSuper = true)
     @Data
-    public static class PasswordResetRequest {
+    public static class PasswordResetRequest extends com.hengshucredit.rule.model.dto.ConsolePasswordResetRequest {
+        @lombok.ToString.Exclude
         private String token;
-        private String password;
     }
 
+    @lombok.EqualsAndHashCode(callSuper = true)
     @Data
-    public static class PasswordChangeRequest {
+    public static class PasswordChangeRequest extends com.hengshucredit.rule.model.dto.ConsolePasswordResetRequest {
+        @lombok.ToString.Exclude
         private String currentPassword;
-        private String password;
     }
 
+    @lombok.EqualsAndHashCode(callSuper = true)
     @Data
-    public static class EmergencyResetRequest {
+    public static class EmergencyResetRequest extends com.hengshucredit.rule.model.dto.ConsolePasswordResetRequest {
         private String username;
+        @lombok.ToString.Exclude
         private String recoveryKey;
-        private String password;
     }
 
     @Data

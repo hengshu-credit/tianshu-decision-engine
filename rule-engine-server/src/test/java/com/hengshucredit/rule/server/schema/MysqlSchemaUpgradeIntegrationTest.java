@@ -311,6 +311,20 @@ public class MysqlSchemaUpgradeIntegrationTest {
 
     private int upgrade(String schema) throws SQLException { return new MysqlSchemaUpgrade(connection).run(schema); }
 
+    @Test public void upgradesExistingSftpAuthorizationWithoutEnablingPasswordLogin() throws Exception {
+        String schema = new ClassPathResource("sql/schema.sql").getContentAsString(StandardCharsets.UTF_8);
+        upgrade(schema);
+        execute("ALTER TABLE engine_sftp_account DROP COLUMN auth_mode,DROP COLUMN password_hash,DROP COLUMN auth_revision,"
+                + "MODIFY key_fingerprint VARCHAR(128) CHARACTER SET ascii COLLATE ascii_bin NOT NULL COMMENT '已有的 SSH 公钥指纹'");
+        execute("INSERT INTO console_user(id,username,display_name,password_hash) VALUES(7,'sender','上传方','test')");
+        execute("INSERT INTO engine_sftp_account(account_id,key_fingerprint,access_mode) VALUES(7,'SHA256:before','READ_ONLY')");
+        assertTrue(upgrade(schema) > 0);
+        assertEquals("1", scalar("SELECT COUNT(*) FROM engine_sftp_account WHERE account_id=7 AND auth_mode='PUBLIC_KEY' "
+                + "AND key_fingerprint='SHA256:before' AND access_mode='READ_ONLY' AND password_hash IS NULL"));
+        execute("UPDATE engine_sftp_account SET key_fingerprint=NULL,auth_mode='CONSOLE_PASSWORD' WHERE account_id=7");
+        assertEquals(0, upgrade(schema));
+    }
+
     @Test public void upgradesExistingRuleBodiesAndVerifiesLineageMultiValuedIndexesOnRestart() throws Exception {
         String schema = new ClassPathResource("sql/schema.sql").getContentAsString(StandardCharsets.UTF_8);
         String previous = schema.replaceAll("(?m)^  (?:`lineage_(?:ref_ids|indexed_digest|index_pending)`|KEY `idx_lineage_(?:pending|ref_ids)`).*\\R", "");

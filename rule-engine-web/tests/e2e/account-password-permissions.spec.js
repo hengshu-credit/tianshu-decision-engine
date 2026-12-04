@@ -3,7 +3,7 @@ const { installDistRoutes } = require('./support/distRoutes.cjs')
 
 async function setup(page, permissions, accountRows = [{ id: 10, username: 'target', displayName: '目标账户', status: 1, roleIds: [2], roleCodes: [], projectIds: [1] }], options = {}) {
   const saved = []
-  const profile = { username: 'demo', displayName: '演示账户', email: '', registrationStatus: 'ACTIVE' }
+  const profile = { username: 'demo', displayName: '演示账户', email: '', registrationStatus: 'ACTIVE', ...options.profile }
   const fixtures = new Map([
     ['/api/auth/console/config', { loginEnabled: true }],
     ['/api/auth/console/me', { userId: 9, username: 'demo', permissionVersion: 1, permissions }],
@@ -13,7 +13,15 @@ async function setup(page, permissions, accountRows = [{ id: 10, username: 'targ
     ['PUT /api/auth/console/profile', ({ request }) => ({ ...profile, ...request.postDataJSON() })],
     ['POST /api/auth/console/password/change', ({ request }) => { saved.push(request.postDataJSON()); return null }],
     ['/api/rule/console/accounts', accountRows],
-    ['POST /api/rule/console/accounts', ({ request }) => { saved.push(request.postDataJSON()); return request.postDataJSON() }],
+    ['POST /api/rule/console/accounts', ({ request }) => {
+      const data = request.postDataJSON()
+      saved.push(data)
+      const row = accountRows.find(account => account.id === data.id)
+      if (row && data.sftpAuthMode) row.sftpAuthMode = data.sftpAuthMode
+      return { id: data.id }
+    }],
+    ['PUT /api/rule/console/accounts/10/password', ({ request }) => { saved.push(request.postDataJSON()); return null }],
+    ...(options.routes || []),
     ['/api/rule/console/roles', options.roles || []],
     ['/api/rule/console/permissions', options.catalog || []],
     ['PUT /api/rule/console/accounts/10/permissions', ({ request }) => {
@@ -103,6 +111,76 @@ async function choose(page, dialog, label, name) {
   const listId = await dialog.getByRole('combobox', { name: label, exact: true }).getAttribute('aria-controls')
   await page.locator('#' + listId).getByRole('option', { name, exact: true }).click()
 }
+
+test('SFTP 账户在编辑中开通独立密码，管理员重置可改为同步', async ({ page }) => {
+  const row = { id: 10, username: 'target', displayName: '目标账户', status: 1 }
+  const state = await setup(page, ['account:manage', 'account:password-reset', 'system:sftp-accounts'], [row])
+  await page.goto(state.origin + '/#/account')
+  await page.getByRole('button', { name: '编辑', exact: true }).click()
+  const edit = page.getByRole('dialog', { name: '编辑账户' })
+  await choose(page, edit, 'SFTP 上传账户', '开通 SFTP 登录')
+  await expect(edit.getByText('跟随控制台密码', { exact: true })).toBeVisible()
+  await choose(page, edit, 'SFTP 认证方式', '独立 SFTP 密码')
+  await edit.getByPlaceholder('输入独立 SFTP 密码').fill('SftpInitial123!')
+  await edit.getByRole('button', { name: '保存', exact: true }).click()
+  await expect(edit).toBeHidden()
+  expect(state.saved[0]).toMatchObject({ sftpAuthMode: 'INDEPENDENT_PASSWORD', sftpPassword: 'SftpInitial123!' })
+  expect(state.saved[0]).not.toHaveProperty('sftpPasswordAction')
+  await page.getByRole('button', { name: '确定', exact: true }).click()
+  await page.getByRole('button', { name: '重置密码', exact: true }).click()
+  const reset = page.getByRole('dialog', { name: '重置密码' })
+  await reset.getByLabel('新密码', { exact: true }).fill('ConsoleReset123!')
+  await expect(reset.getByText('保留当前 SFTP 密码', { exact: true })).toBeVisible()
+  await choose(page, reset, 'SFTP 登录密码', '同步新的控制台密码')
+  await reset.getByRole('button', { name: '确认重置' }).click()
+  await expect(reset).toBeHidden()
+  expect(state.saved[1]).toEqual({ password: 'ConsoleReset123!', sftpPasswordAction: 'FOLLOW' })
+  state.assertClean()
+})
+
+test('本人改密可保留原 SFTP 密码', async ({ page }) => {
+  const state = await setup(page, ['account:password-change'], [], { profile: { sftpAuthMode: 'CONSOLE_PASSWORD' } })
+  await page.goto(state.origin + '/#/account/profile')
+  for (const [label, value] of [['当前密码', 'OldPass123!'], ['新密码', 'ChangedPass123!'], ['确认新密码', 'ChangedPass123!']]) {
+    await page.getByLabel(label, { exact: true }).fill(value)
+  }
+  await expect(page.locator('.profile-grid').getByText('同步新的控制台密码', { exact: true })).toBeVisible()
+  await choose(page, page.locator('.profile-grid'), 'SFTP 登录密码', '保留当前 SFTP 密码')
+  await page.getByRole('button', { name: '修改密码', exact: true }).click()
+  await expect(page).toHaveURL(/#\/login/)
+  expect(state.saved[0].sftpPasswordAction).toBe('KEEP')
+  expect(state.saved[0]).not.toHaveProperty('sftpPassword')
+  state.assertClean()
+})
+
+for (const emergency of [true, false]) test(`${emergency ? '超管恢复' : '邮件找回'}验证恢复凭证后可单独设置 SFTP 密码`, async ({ page }) => {
+  const changes = [], lookup = []
+  const state = await setup(page, [], [], { routes: [
+    ['POST /api/auth/console/password-recovery/options', ({ request }) => {
+      lookup.push(request.postDataJSON())
+      return { sftpAuthMode: 'INDEPENDENT_PASSWORD' }
+    }],
+    ['POST /api/auth/console/' + (emergency ? 'emergency-password-reset' : 'password-recovery/confirm'), ({ request }) => {
+      changes.push(request.postDataJSON())
+      return null
+    }],
+  ] })
+  await page.goto(state.origin + (emergency ? '/#/admin-recovery' : '/#/password-reset?token=test-mail-token'))
+  if (emergency) {
+    await page.getByLabel('一次性恢复码').fill('test-recovery-code')
+    await page.getByLabel('新的超级管理员用户名').fill('new-admin')
+  }
+  await page.getByLabel('新密码', { exact: true }).fill('ConsoleReset123!')
+  await page.getByLabel(emergency ? '确认新密码' : '确认密码', { exact: true }).fill('ConsoleReset123!')
+  await expect(page.locator('.auth-form').getByText('保留当前 SFTP 密码', { exact: true })).toBeVisible()
+  expect(lookup).toEqual([emergency ? { recoveryKey: 'test-recovery-code' } : { token: 'test-mail-token' }])
+  await choose(page, page.locator('.auth-form'), 'SFTP 登录密码', '单独设置 SFTP 密码')
+  await page.getByLabel('新的 SFTP 密码').fill('SftpReset123!')
+  await page.getByRole('button', { name: emergency ? '重置超级管理员账号和密码' : '确认修改密码' }).click()
+  await expect.poll(() => changes.length).toBe(1)
+  expect(changes[0]).toMatchObject({ password: 'ConsoleReset123!', sftpPasswordAction: 'INDEPENDENT', sftpPassword: 'SftpReset123!' })
+  state.assertClean()
+})
 
 test('配置指定项目批量授权后预览项目与全局，保存再打开保留授权', async ({ page }) => {
   const state = await setup(page, ['account:role-assign'], undefined, { catalog, roles })

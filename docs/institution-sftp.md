@@ -15,7 +15,7 @@
 | API Key | **完整值**中的专属 SFTP 登录名，形如 `auth-…` | API Key 完整值 |
 | HMAC-SHA256 | 配置的 Access Key | 配置的 Secret 完整值 |
 
-HMAC 的 HTTP 调用继续签名。SFTP 客户端把同一 Access Key 和 Secret 填入账号与密码栏，密码在 SSH 加密连接中传输。引擎服务账号供业务节点访问存储，控制台上传账户沿用原有公钥登录方式。
+HMAC 的 HTTP 调用继续签名。SFTP 客户端把同一 Access Key 和 Secret 填入账号与密码栏，密码在 SSH 加密连接中传输。引擎服务账号供业务节点访问存储，控制台上传账户可使用控制台密码、独立密码或 SSH 公钥，开户方式见[内置 SFTP 账户配置](sftp-public-access.md)。
 
 ## 使用 OpenSSH 或图形客户端交件
 

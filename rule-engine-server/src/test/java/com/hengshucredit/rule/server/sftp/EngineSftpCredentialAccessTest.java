@@ -23,9 +23,113 @@ import java.security.KeyPair;
 import java.security.KeyPairGenerator;
 
 import static org.junit.Assert.*;
+import static com.hengshucredit.rule.server.sftp.EngineSftpAccounts.AuthMode.*;
 
 public class EngineSftpCredentialAccessTest {
     @Rule public TemporaryFolder directory = new TemporaryFolder();
+
+    @Test public void passwordChangesPreserveScopeAndRevokeOpenSftpSessions() throws Exception {
+        try (var fixture = new EngineSftpFixture(directory.getRoot().toPath()); var client = SshClient.setUpDefaultClient()) {
+            client.start();
+            var accounts = fixture.accounts;
+            String first = "initial-console-password", next = "changed-console-password";
+            String oldHash = cn.hutool.crypto.digest.BCrypt.hashpw(first);
+            fixture.db.update("UPDATE console_user SET password_hash=? WHERE id=7", oldHash);
+            assertNull(accounts.authMode(7));
+            accounts.changePassword(7, oldHash, null, null);
+            assertThrows(IllegalArgumentException.class, () -> accounts.changePassword(7, oldHash, "INDEPENDENT", next));
+            assertNull(accounts.authMode(7));
+            accounts.configure(7, null, false, null, null);
+            assertEquals(CONSOLE_PASSWORD, accounts.list("sender",1,10).getRecords().get(0).authMode());
+            assertThrows(IOException.class, () -> connect(client, fixture, "u7-p13", first, null));
+            try (var session = connect(client, fixture, "u7-p12", first, null);
+                 var sftp = SftpClientFactory.instance().createSftpClient(session)) {
+                try (var out = sftp.write("input")) { out.write(42); }
+                accounts.changePassword(7, oldHash, "KEEP", null);
+                fixture.db.update("UPDATE console_user SET password_hash=?,permission_version=permission_version+1 WHERE id=7",
+                        cn.hutool.crypto.digest.BCrypt.hashpw(next));
+                assertThrows(IOException.class, () -> sftp.stat("input"));
+            }
+            assertEquals(INDEPENDENT_PASSWORD, accounts.authMode(7));
+            assertThrows(IOException.class, () -> connect(client, fixture, "u7-p12", next, null));
+            String independent = "x".repeat(90) + "-dedicated";
+            try (var session = connect(client, fixture, "u7-p12", first, null);
+                 var sftp = SftpClientFactory.instance().createSftpClient(session)) {
+                try (var in = sftp.read("input")) { assertEquals(42, in.read()); }
+                accounts.changePassword(7, null, "INDEPENDENT", independent);
+                assertThrows(IOException.class, () -> sftp.stat("input"));
+            }
+            accounts.configure(7, null, false, INDEPENDENT_PASSWORD, "");
+            accounts.changePassword(7, null, "KEEP", null);
+            assertThrows(IOException.class, () -> connect(client, fixture, "u7", "x".repeat(90) + "-wrong", null));
+            assertThrows(IOException.class, () -> connect(client, fixture, "u7", first, null));
+            try (var session = connect(client, fixture, "u7", independent, null);
+                 var sftp = SftpClientFactory.instance().createSftpClient(session)) {
+                accounts.changePassword(7, null, "FOLLOW", null);
+                assertThrows(IOException.class, () -> sftp.stat("."));
+            }
+            assertNull(fixture.db.queryForObject("SELECT password_hash FROM engine_sftp_account WHERE account_id=7", String.class));
+            assertThrows(IOException.class, () -> connect(client, fixture, "u7", independent, null));
+            try (var session = connect(client, fixture, "u7", next, null);
+                 var sftp = SftpClientFactory.instance().createSftpClient(session)) {
+                accounts.configure(7, null, true);
+                accounts.configure(7, null, false, CONSOLE_PASSWORD, null);
+                assertThrows(IOException.class, () -> sftp.stat("."));
+            }
+        }
+    }
+
+    @Test public void legacyPublicKeyRowsStayKeyOnlyUntilAdministratorChangesTheMode() throws Exception {
+        try (var fixture = new EngineSftpFixture(directory.getRoot().toPath()); var client = SshClient.setUpDefaultClient()) {
+            client.start();
+            var accounts = fixture.accounts;
+            var key = KeyPairGenerator.getInstance("EC").generateKeyPair();
+            String publicKey = org.apache.sshd.common.config.keys.PublicKeyEntry.toString(key.getPublic());
+            String fingerprint = org.apache.sshd.common.config.keys.KeyUtils.getFingerPrint(
+                    org.apache.sshd.common.digest.BuiltinDigests.sha256, key.getPublic());
+            // 旧安装只写入这两列。数据库为既有行和旧版写入者使用相同的仅公钥默认值。
+            fixture.db.update("INSERT INTO engine_sftp_account(account_id,key_fingerprint) VALUES(7,?)", fingerprint);
+            String consolePassword = "legacy-console-password";
+            fixture.db.update("UPDATE console_user SET password_hash=? WHERE id=7", cn.hutool.crypto.digest.BCrypt.hashpw(consolePassword));
+            accounts.configure(7, null, false, null, null);
+            assertEquals(PUBLIC_KEY, accounts.authMode(7));
+            assertThrows(IllegalArgumentException.class, () -> accounts.changePassword(7, null, "FOLLOW", null));
+            assertThrows(IllegalArgumentException.class, () -> accounts.changePassword(7, null, "INDEPENDENT", consolePassword));
+            assertThrows(IOException.class, () -> connect(client, fixture, "u7", consolePassword, null));
+            assertThrows(IllegalArgumentException.class, () -> accounts.configure(7, publicKey, false, CONSOLE_PASSWORD, null));
+            assertThrows(IllegalArgumentException.class, () -> accounts.configure(7, null, false, INDEPENDENT_PASSWORD, "short"));
+            assertThrows(IllegalArgumentException.class, () -> accounts.configure(7, null, false, INDEPENDENT_PASSWORD, "x".repeat(257)));
+            String dedicated = "a".repeat(256);
+            try (var session = connect(client, fixture, "u7", null, key);
+                 var sftp = SftpClientFactory.instance().createSftpClient(session)) {
+                accounts.configure(7, null, false, INDEPENDENT_PASSWORD, dedicated);
+                assertThrows(IOException.class, () -> sftp.stat("."));
+            }
+            assertThrows(IOException.class, () -> connect(client, fixture, "u7", null, key));
+            assertThrows(IOException.class, () -> connect(client, fixture, "u7", consolePassword, null));
+            try (var session = connect(client, fixture, "u7", dedicated, null);
+                 var sftp = SftpClientFactory.instance().createSftpClient(session)) {
+                accounts.configure(7, publicKey, false);
+                assertThrows(IOException.class, () -> sftp.stat("."));
+            }
+            assertEquals(PUBLIC_KEY, accounts.authMode(7));
+            assertNull(fixture.db.queryForObject("SELECT password_hash FROM engine_sftp_account WHERE account_id=7", String.class));
+        }
+    }
+
+    @Test public void passwordFailuresAcrossProjectAndPersonalLoginShareOneAccountBan() throws Exception {
+        try (var fixture = new EngineSftpFixture(directory.getRoot().toPath()); var client = SshClient.setUpDefaultClient()) {
+            client.start();
+            client.setUserAuthFactories(java.util.List.of(org.apache.sshd.client.auth.password.UserAuthPasswordFactory.INSTANCE));
+            fixture.protection.save(new EngineSftpProtection.Policy(120,256,2,60,900,0));
+            fixture.accounts.configure(7, null, false, INDEPENDENT_PASSWORD, "dedicated-password");
+            assertThrows(IOException.class, () -> connect(client, fixture, "u7", "incorrect", null));
+            assertThrows(IOException.class, () -> connect(client, fixture, "u7-p12", "incorrect", null));
+            var ban = fixture.protection.bans(1,10).getRecords().stream().filter(b -> b.subject().equals("USER:7")).findFirst().orElseThrow();
+            assertEquals(2, ban.failures());
+            assertThrows(IOException.class, () -> connect(client, fixture, "u7-p12", "dedicated-password", null));
+        }
+    }
 
     @Test public void managementCreatesEnablesRotatesAndDisablesCredentialsUsedByTheSshListener() throws Exception {
         try (var fixture = new EngineSftpFixture(directory.getRoot().toPath()); var client = SshClient.setUpDefaultClient()) {

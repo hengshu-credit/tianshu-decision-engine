@@ -40,11 +40,15 @@ public class EngineSftpManagementController {
         return ApiResponse.ok(accounts.list(search,page,size));
     }
 
-    public record Access(EngineSftpAccounts.AccessMode mode, String publicKey, boolean revoke, long revision) {}
+    public record Access(EngineSftpAccounts.AccessMode mode, String publicKey, boolean revoke, long revision,
+                         EngineSftpAccounts.AuthMode authMode, String password) {
+        @Override public String toString() { return "Access[mode=" + mode + ", authMode=" + authMode + "]"; }
+    }
     @PutMapping("/accounts/{id}") @RequirePermission("system:sftp-accounts")
     public ApiResponse<Void> account(HttpServletRequest request,@PathVariable long id,@RequestBody Access data) {
         access.require(request,"system:sftp-accounts");
-        management.configureSftp(id,data.mode(),data.publicKey(),data.revoke(),data.revision(),operator.resolve());
+        management.configureSftp(id, data.mode(), data.publicKey(), data.revoke(), data.revision(),
+                data.authMode(), data.password(), operator.resolve());
         return ApiResponse.ok();
     }
 

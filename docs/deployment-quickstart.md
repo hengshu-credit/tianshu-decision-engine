@@ -144,7 +144,7 @@ docker compose --env-file .env.server -f docker/docker-compose.sftp.yml -f docke
 
 把日志中完整的 SHA256:… 填入 .env.server 的 ENGINE_SFTP_HOST_FINGERPRINT，保存后再启动 server。保留 SFTP 的 sftp-data 命名卷，重建容器后继续使用同一主机密钥。
 
-外部合作方可直接连 TCP 2222，或通过 Nginx Proxy Manager 的 Stream 连接 SFTP。可使用控制台公钥上传账户，也可为项目或机构凭据开通 SSH 密码登录。[SFTP 公网接入](sftp-public-access.md) · [机构鉴权](institution-auth.md)
+外部合作方可直接连 TCP 2222，或通过 Nginx Proxy Manager 的 Stream 连接 SFTP。控制台上传账户支持控制台密码、独立密码或 SSH 公钥。项目或机构凭据也可单独开通 SFTP。[SFTP 公网接入](sftp-public-access.md) · [机构鉴权](institution-auth.md)
 
 **ClamD** 是 ClamAV 的扫描服务，上传 ONNX 等模型和导入含模型的项目时会使用。**方式 B/C** 通过容器网络连接扫描服务。
 
@@ -245,7 +245,7 @@ docker compose --env-file .env.client --env-file .env.server -f docker/docker-co
 
 业务运行读取已导入的项目配置。保留模拟供应商、凭据卷和回执卷，以便查询原进件或日后重新预检。已有环境若长期需要安装级绑定，可将生成的 `server.volumes` 条目与对应的顶层 `volumes` 定义合入该安装原有的 Compose 后再重建。升级已有项目沿用原数据，合集按项目编码新建，编码冲突时先核对预检。[离线导入与继续验证发布](offline-project-sets.md)
 
-**机构与 SFTP**。进入 **项目管理 → 全局项目鉴权**，按机构新增凭据，同种方式可同时给多家机构使用。每条凭据可选择仅全局、全局及指定项目或全局及全部项目。勾选开通 SFTP 后，Basic 用原用户名密码，API Key 用控制台给出的 SFTP 登录名和原 Key，HMAC 用原 Access Key 和 Secret，一步登录。全项目 SDK 另配 Ed25519 密钥，server 只保存公钥。控制台中登记公钥的个人上传账号使用对应 SSH 私钥。[项目及 SDK 鉴权](institution-auth.md) · [机构 SFTP 登录](institution-sftp.md)
+**机构与 SFTP**。进入 **项目管理 → 全局项目鉴权**，按机构新增凭据，同种方式可同时给多家机构使用。每条凭据可选择仅全局、全局及指定项目或全局及全部项目。勾选开通 SFTP 后，Basic 用原用户名密码，API Key 用控制台给出的 SFTP 登录名和原 Key，HMAC 用原 Access Key 和 Secret，一步登录。全项目 SDK 另配 Ed25519 密钥，server 只保存公钥。控制台个人上传账户默认使用控制台密码，也可选择独立密码或 SSH 公钥。[项目及 SDK 鉴权](institution-auth.md) · [机构 SFTP 登录](institution-sftp.md)
 
 需要全项目 SDK 时，在受信客户端创建**本站专用**密钥。以下命令在新的私有目录执行。把 `public.b64` 注入 server 的 `RULE_GLOBAL_ACCESS_PUBLIC_KEY` 并设置 `RULE_GLOBAL_ACCESS_ENABLED=true`、`RULE_GLOBAL_ACCESS_KEY_ID`。客户端设置 `RULE_AUTH_TYPE=GLOBAL_KEY`、相同的 `RULE_GLOBAL_KEY_ID` 和来自 `private.b64` 的 `RULE_GLOBAL_PRIVATE_KEY`。
 

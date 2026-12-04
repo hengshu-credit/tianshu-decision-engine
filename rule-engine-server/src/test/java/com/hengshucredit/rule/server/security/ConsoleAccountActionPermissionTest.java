@@ -179,6 +179,49 @@ public class ConsoleAccountActionPermissionTest {
         f.accounts.saveUserPermissions(user.getId(), request, "admin");
     }
 
+    @Test public void adminNeedsSftpPermissionToProvisionOrSelectPasswordPolicy() throws Exception {
+        try (var f = new ConsoleAccountSecurityTest.Fixture()) {
+            f.initialize();
+            ConsoleUser manager = f.user("manager");
+            ConsoleUser target = f.user("target");
+            grant(f, manager, "account:manage", "account:password-reset");
+            MockMvc mvc = mvc(f);
+            var save = new LinkedHashMap<String, Object>();
+            save.put("id", target.getId());
+            save.put("username", target.getUsername());
+            save.put("sftpAuthMode", "INDEPENDENT_PASSWORD");
+            save.put("sftpPassword", "SftpOnly123!");
+            mvc.perform(post("/api/rule/console/accounts").session(f.session(manager))
+                    .contentType("application/json").content(JSON.toJSONString(save))).andExpect(status().isForbidden());
+            assertNull(f.accounts.getUser(target.getId()).getSftpAuthMode());
+            grant(f, manager, "account:manage", "account:password-reset", "system:sftp-accounts");
+            mvc.perform(post("/api/rule/console/accounts").session(f.session(manager))
+                    .contentType("application/json").content(JSON.toJSONString(save))).andExpect(status().isOk());
+            String originalHash = f.jdbc.queryForObject("SELECT password_hash FROM engine_sftp_account WHERE account_id=?",
+                    String.class, target.getId());
+            assertNotNull(originalHash);
+            assertNotEquals("SftpOnly123!", originalHash);
+            grant(f, manager, "account:manage", "account:password-reset");
+            mvc.perform(put("/api/rule/console/accounts/{id}/password", target.getId()).session(f.session(manager))
+                    .contentType("application/json").content("{\"password\":\"ChangedPass123!\",\"sftpPasswordAction\":\"FOLLOW\"}"))
+                    .andExpect(status().isForbidden());
+            assertTrue(f.login.authenticate("target", "OldPass123!").authenticated());
+            mvc.perform(put("/api/rule/console/accounts/{id}/password", target.getId()).session(f.session(manager))
+                    .contentType("application/json").content("{\"password\":\"ChangedPass123!\"}")).andExpect(status().isOk());
+            assertEquals(originalHash, f.jdbc.queryForObject("SELECT password_hash FROM engine_sftp_account WHERE account_id=?",
+                    String.class, target.getId()));
+            grant(f, manager, "account:manage", "account:password-reset", "system:sftp-accounts");
+            save.remove("sftpPassword");
+            save.remove("sftpAuthMode");
+            save.put("sftpPasswordAction", "FOLLOW");
+            save.put("password", "ChangedAgain123!");
+            mvc.perform(post("/api/rule/console/accounts").session(f.session(manager))
+                    .contentType("application/json").content(JSON.toJSONString(save))).andExpect(status().isOk());
+            assertEquals("CONSOLE_PASSWORD", f.accounts.getUser(target.getId()).getSftpAuthMode());
+            assertTrue(f.login.authenticate("target", "ChangedAgain123!").authenticated());
+        }
+    }
+
     private MockMvc mvc(ConsoleAccountSecurityTest.Fixture f) {
         ReflectionTestUtils.setField(f.accounts, "accessGuard", new ConsoleAccessGuard(f.props, f.permissions));
         var projects = new ConsoleProjectAccess();

@@ -26,8 +26,8 @@ export function changeConsoleAccountStatus(id, status) {
   })
 }
 
-export function resetConsoleAccountPassword(id, password) {
-  return request.put(`/rule/console/accounts/${id}/password`, { password })
+export function resetConsoleAccountPassword(id, password, sftpChange = {}) {
+  return request.put(`/rule/console/accounts/${id}/password`, { password, ...sftpChange })
 }
 
 export function listConsoleRoles() {

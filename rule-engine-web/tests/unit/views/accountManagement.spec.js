@@ -127,6 +127,46 @@ describe('账户与角色管理页面', () => {
     wrapper.unmount()
   })
 
+  test.each([
+    ['INDEPENDENT_PASSWORD', ['account:manage', 'account:password-reset', 'system:sftp-accounts'], 'KEEP'],
+    ['CONSOLE_PASSWORD', ['account:manage', 'account:password-reset', 'system:sftp-accounts'], 'FOLLOW'],
+    ['PUBLIC_KEY', ['account:manage', 'account:password-reset', 'system:sftp-accounts'], undefined],
+    ['CONSOLE_PASSWORD', ['account:manage', 'account:password-reset'], undefined],
+    [null, ['account:manage', 'account:password-reset', 'system:sftp-accounts'], undefined],
+  ])('编辑其他账户控制台密码按原认证方式 %s 和授权 %j 选择策略', async (sftpAuthMode, permissions, action) => {
+    vi.clearAllMocks()
+    setCurrentUser({ userId: 10, permissions })
+    const wrapper = mountPage()
+    await flushPromises()
+    wrapper.vm.openAccountDialog({ ...wrapper.vm.accounts[0], sftpAuthMode })
+    wrapper.vm.accountForm.password = 'EditedPass123!'
+    expect(!!wrapper.vm.showEditPasswordChoice).toBe(Boolean(action))
+    await wrapper.vm.saveAccount()
+    const [data] = accountApi.saveConsoleAccount.mock.calls[0]
+    expect(data.sftpPasswordAction).toBe(action)
+    expect(data).not.toHaveProperty('sftpPassword')
+    expect(data).not.toHaveProperty('sftpAuthMode')
+    wrapper.unmount()
+  })
+
+  test('编辑本人密码能单设 SFTP 密码，校验失败时不提交', async () => {
+    vi.clearAllMocks()
+    setCurrentUser({ userId: 9, permissions: ['account:manage', 'account:password-reset', 'account:password-change'] })
+    const wrapper = mountPage()
+    await flushPromises()
+    wrapper.vm.openAccountDialog({ ...wrapper.vm.accounts[0], sftpAuthMode: 'CONSOLE_PASSWORD' })
+    wrapper.vm.accountForm.password = 'ChangedPass123!'
+    wrapper.vm.editPasswordChoice = { action: 'INDEPENDENT', password: 'short' }
+    await wrapper.vm.saveAccount()
+    expect(accountApi.saveConsoleAccount).not.toHaveBeenCalled()
+    wrapper.vm.editPasswordChoice.password = 'SftpOnly123!'
+    await wrapper.vm.saveAccount()
+    expect(accountApi.saveConsoleAccount).toHaveBeenCalledWith(expect.objectContaining({
+      password: 'ChangedPass123!', sftpPasswordAction: 'INDEPENDENT', sftpPassword: 'SftpOnly123!',
+    }))
+    wrapper.unmount()
+  })
+
   test('只有账户查看权限时不请求无权查看的角色和权限目录', async() => {
     vi.clearAllMocks()
     setCurrentUser({ permissions: ['account:view'] })

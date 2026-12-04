@@ -29,7 +29,9 @@
           <el-form-item label="当前密码" prop="currentPassword"><el-input v-model="passwordForm.currentPassword" type="password" show-password autocomplete="current-password" /></el-form-item>
           <el-form-item label="新密码" prop="password"><el-input v-model="passwordForm.password" type="password" show-password autocomplete="new-password" /></el-form-item>
           <el-form-item label="确认新密码" prop="confirmPassword"><el-input v-model="passwordForm.confirmPassword" type="password" show-password autocomplete="new-password" /></el-form-item>
-          <el-button type="primary" :loading="changingPassword" @click="changePassword">修改密码</el-button>
+          <sftp-password-change-fields v-if="showSftpChoice" v-model="sftpChoice" />
+          <el-button type="primary" :disabled="!profileLoaded" :loading="changingPassword" @click="changePassword">修改密码</el-button>
+          <el-button v-if="!loading && !profileLoaded" link @click="loadProfile">重新加载账户设置</el-button>
         </el-form>
       </div>
       <div class="content-card">
@@ -42,22 +44,27 @@
 
 <script>
 import DismissibleGuidance from '@/components/common/DismissibleGuidance.vue'
+import SftpPasswordChangeFields from '@/components/auth/SftpPasswordChangeFields.vue'
+import { hasSftpPassword, sftpChangeError, sftpChangePayload, sftpPasswordChange } from '@/utils/consoleSftpCredentials'
 import { hasHiddenGuidance, restoreGuidance } from '@/utils/pageGuidance'
 import { ElMessage } from 'element-plus'
 import { changeConsolePassword, getConsoleProfile, updateConsoleProfile, resendConsoleEmailVerification } from '@/api/auth'
 import { clearCurrentUser, hasPermission } from '@/security/permissionState'
 
 export default {
-  components: { DismissibleGuidance },
+  components: { DismissibleGuidance, SftpPasswordChangeFields },
   name: 'AccountProfile',
   computed: {
     hasHiddenGuidance() { return hasHiddenGuidance.value },
     canChangePassword() { return hasPermission('account:password-change') },
+    showSftpChoice() { return this.profileLoaded && this.passwordForm.password && hasSftpPassword(this.profile.sftpAuthMode) },
   },
   data() {
     const validateConfirm = (rule, value, callback) => value !== this.passwordForm.password ? callback(new Error('两次输入的密码不一致')) : callback()
     return {
       loading: false,
+      profileLoaded: false,
+      sftpChoice: sftpPasswordChange(),
       savingProfile: false,
       changingPassword: false,
       resending: false,
@@ -70,7 +77,14 @@ export default {
       },
     }
   },
+  watch: {
+    'profile.sftpAuthMode'(mode) { this.sftpChoice = sftpPasswordChange(mode) },
+  },
   mounted() { this.loadProfile() },
+  deactivated() {
+    this.passwordForm = { currentPassword: '', password: '', confirmPassword: '' }
+    this.sftpChoice = sftpPasswordChange(this.profile.sftpAuthMode)
+  },
   methods: {
     restorePageGuidance() {
       restoreGuidance()
@@ -82,19 +96,25 @@ export default {
     },
     async loadProfile() {
       this.loading = true
-      try { const response = await getConsoleProfile(); this.profile = { ...this.profile, ...(response.data || {}) } } finally { this.loading = false }
+      try {
+        const response = await getConsoleProfile()
+        this.profile = { ...this.profile, ...(response.data || {}) }
+        this.profileLoaded = true
+      } catch { this.profileLoaded = false } finally { this.loading = false }
     },
     async saveProfile() {
       this.savingProfile = true
       try { const response = await updateConsoleProfile({ displayName: this.profile.displayName, email: this.profile.email }); this.profile = { ...this.profile, ...(response.data || {}) }; ElMessage.success(this.profile.emailVerifiedAt ? '个人资料已保存' : '资料已保存，验证邮件已发送') } finally { this.savingProfile = false }
     },
     changePassword() {
-      if (!this.canChangePassword) return
+      if (!this.canChangePassword || !this.profileLoaded || this.changingPassword) return
       this.$refs.passwordForm.validate(async valid => {
         if (!valid) return
+        const error = this.showSftpChoice && sftpChangeError(this.sftpChoice)
+        if (error) return ElMessage.warning(error)
         this.changingPassword = true
         try {
-          await changeConsolePassword({ ...this.passwordForm })
+          await changeConsolePassword({ ...this.passwordForm, ...(this.showSftpChoice ? sftpChangePayload(this.sftpChoice) : {}) })
           clearCurrentUser()
           ElMessage.success('密码已修改，请重新登录')
           this.$router.replace('/login')

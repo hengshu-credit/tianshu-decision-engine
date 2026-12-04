@@ -453,7 +453,8 @@ for (const width of [560, 1440]) test(`引擎 SFTP ${width}px 首行测试与服
   const permissions = ['sftp:view', 'sftp:edit', 'builtin-sftp:view', 'builtin-sftp:test', 'system:sftp-accounts', 'system:sftp-policy', 'system:sftp-unblock']
   let releasePolicy
   const policyReady = new Promise(resolve => { releasePolicy = resolve })
-  let account = { id: 24, username: 'supplier', displayName: '上传方', active: true, mode: 'READ_WRITE', revision: 7 }
+  let account = { id: 24, username: 'supplier', displayName: '上传方', active: true, mode: 'READ_WRITE', authMode: 'PUBLIC_KEY', revision: 7 }
+  let newAccount = { id: 25, username: 'newuser', displayName: '新上传方', active: true, mode: null, authMode: null, revision: 1 }
   let policy = { ipAttemptsPerMinute: 120, fileRequestsPerSecond: 256, failureThreshold: 8, failureWindowSeconds: 300, banSeconds: 900, revision: 2 }
   const ban = { subject: 'USER:24', reason: 'FAILURE', failures: 8, blockedUntil: Date.now() + 600000 }
   let blocks = [ban]
@@ -462,10 +463,16 @@ for (const width of [560, 1440]) test(`引擎 SFTP ${width}px 首行测试与服
     ['/api/auth/console/me', { userId: 1, username: 'operator', permissions, defaultPermissions: permissions, globalEditable: true }],
     ['/api/rule/sftp/list', { records: [{ id: 51, scope: 'GLOBAL', datasourceCode: 'EXTERNAL', datasourceName: '外部文件源', status: 1 }], total: 1 }],
     ['POST /api/rule/sftp/engine/test', null],
-    ['/api/rule/sftp/engine/accounts', () => ({ records: [account], total: 1 })],
+    ['/api/rule/sftp/engine/accounts', () => ({ records: [account, newAccount], total: 2 })],
     ['PUT /api/rule/sftp/engine/accounts/24', ({ request }) => {
-      expect(request.postDataJSON()).toEqual({ mode: 'READ_ONLY', publicKey: '', revoke: false, revision: 7 })
+      expect(request.postDataJSON()).toEqual({ mode: 'READ_ONLY', authMode: 'PUBLIC_KEY', revoke: false, revision: 7 })
       account = { ...account, mode: 'READ_ONLY', revision: 8 }
+      return null
+    }],
+    ['PUT /api/rule/sftp/engine/accounts/25', ({ request }) => {
+      const body = request.postDataJSON()
+      expect(body).toEqual({ mode: 'READ_WRITE', authMode: 'CONSOLE_PASSWORD', revoke: false, revision: 1 })
+      newAccount = { ...newAccount, mode: body.mode, authMode: body.authMode, revision: 2 }
       return null
     }],
     ['/api/rule/sftp/engine/policy', async () => { await policyReady; return policy }],
@@ -496,6 +503,13 @@ for (const width of [560, 1440]) test(`引擎 SFTP ${width}px 首行测试与服
   await engine.getByRole('button', { name: '服务配置', exact: true }).click()
   const settings = page.getByRole('dialog', { name: '引擎 SFTP 服务配置' })
   const row = settings.getByRole('row').filter({ hasText: 'supplier' })
+  const newRow = settings.getByRole('row').filter({ hasText: 'newuser' })
+  await newRow.getByRole('button', { name: '开通' }).click()
+  const signup = page.getByRole('dialog', { name: '开通 SFTP 上传账户' })
+  await expect(signup.getByText('跟随控制台密码', { exact: true })).toBeVisible()
+  await expect(signup.locator('input[type="password"],textarea')).toHaveCount(0)
+  await signup.getByRole('button', { name: '保存', exact: true }).click()
+  await expect(newRow).toContainText('跟随控制台密码')
   await row.getByRole('button', { name: '管理' }).click()
   const edit = page.getByRole('dialog', { name: '管理 SFTP 上传账户' })
   await edit.locator('.el-form-item').filter({ hasText: '账户权限' }).locator('.el-select').click()

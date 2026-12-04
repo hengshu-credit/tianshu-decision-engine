@@ -49,6 +49,10 @@ export function confirmConsolePasswordRecovery(data) {
   return request.post('/auth/console/password-recovery/confirm', data)
 }
 
+export function getConsoleRecoveryOptions(data) {
+  return request.post('/auth/console/password-recovery/options', data)
+}
+
 export function emergencyResetConsolePassword(data) {
   return request.post('/auth/console/emergency-password-reset', data)
 }

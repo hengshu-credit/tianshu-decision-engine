@@ -25,6 +25,7 @@
           <el-table-column label="显示名称" min-width="110" prop="displayName" />
           <el-table-column label="SFTP 登录名" min-width="100"><template #default="{ row }">{{ row.mode ? 'u' + row.id : '—' }}</template></el-table-column>
           <el-table-column label="文件权限" min-width="100"><template #default="{ row }">{{ modes[row.mode] || '未开通' }}{{ row.active ? '' : '（账户未启用）' }}</template></el-table-column>
+          <el-table-column label="认证方式" min-width="125"><template #default="{ row }">{{ sftpAuthModes[row.authMode] || '—' }}</template></el-table-column>
           <el-table-column label="操作" width="90" fixed="right"><template #default="{ row }">
             <el-button v-if="canAccounts" link type="primary" @click="edit(row)">{{ row.mode ? '管理' : '开通' }}</el-button>
           </template></el-table-column>
@@ -63,14 +64,12 @@
       <el-form-item label="控制台账户">{{ selected?.username }}</el-form-item>
       <el-form-item label="账户权限"><el-select v-model="mode">
         <el-option v-for="(label, value) in modes" :key="value" :label="label" :value="value" />
-        <el-option v-if="selected?.mode" label="关闭并撤销公钥" value="REVOKE" />
+        <el-option v-if="selected?.mode" label="关闭 SFTP 登录" value="REVOKE" />
       </el-select></el-form-item>
-      <el-form-item v-if="mode !== 'REVOKE'" label="上传方 SSH 公钥">
-        <el-input v-model="publicKey" type="textarea" :rows="3" autocomplete="off" :placeholder="selected?.mode ? '留空保留现有公钥，填写新公钥可换钥' : '填写单行 OpenSSH 公钥'" />
-      </el-form-item>
+      <sftp-credential-fields v-if="mode !== 'REVOKE'" v-model="credentials" :current-mode="selected?.authMode" />
       <p class="help">个人登录名为 u{{ selected?.id }}，项目登录名加上 -p项目ID。每个账户只能读写自己的目录，只读账户只能下载。</p>
     </el-form>
-    <template #footer><el-button :disabled="saving" @click="closeEditor()">取消</el-button><el-button type="primary" :loading="saving" :disabled="!!selected?.mode && mode === selected.mode && !publicKey.trim()" @click="saveAccount">保存</el-button></template>
+    <template #footer><el-button :disabled="saving" @click="closeEditor()">取消</el-button><el-button type="primary" :loading="saving" :disabled="!!selected?.mode && !editorChanged" @click="saveAccount">保存</el-button></template>
   </el-dialog>
 </template>
 
@@ -78,6 +77,8 @@
 import { computed, onDeactivated, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import AppLoadingIcon from '@/components/common/AppLoadingIcon.vue'
+import SftpCredentialFields from '@/components/auth/SftpCredentialFields.vue'
+import { sftpAuthModes, sftpCredentials, sftpCredentialError, sftpCredentialPayload } from '@/utils/consoleSftpCredentials'
 import { getCurrentUser, hasPermission } from '@/security/permissionState'
 import { listEngineSftpAccounts, saveEngineSftpAccount, getEngineSftpPolicy, saveEngineSftpPolicy, listEngineSftpBans, unblockEngineSftp } from '@/api/sftp'
 
@@ -87,7 +88,10 @@ const canUnblock = computed(() => hasPermission('system:sftp-unblock'))
 const visible = ref(false), editing = ref(false), loading = ref(false), saving = ref(false)
 const tab = ref('accounts'), search = ref(''), page = ref(1), total = ref(0), error = ref('')
 const accounts = ref([]), bans = ref([]), policy = ref(null), baseline = ref('')
-const selected = ref(null), mode = ref('READ_WRITE'), publicKey = ref('')
+const selected = ref(null), mode = ref('READ_WRITE'), credentials = ref(sftpCredentials())
+const editorChanged = computed(() => mode.value !== (selected.value?.mode || 'READ_WRITE')
+  || credentials.value.authMode !== (selected.value?.authMode || 'CONSOLE_PASSWORD')
+  || !!credentials.value.password || !!credentials.value.publicKey.trim())
 const modes = { READ_WRITE: '读写', READ_ONLY: '只读', SUSPENDED: '暂停登录' }
 const fields = [
   { key: 'ipAttemptsPerMinute', label: '每个 IP 的认证请求（次/分钟）', max: 60000 },
@@ -160,27 +164,27 @@ function changePage(value) { page.value = value; load() }
 function edit(row) {
   selected.value = row
   mode.value = row.mode || 'READ_WRITE'
-  publicKey.value = ''
+  credentials.value = sftpCredentials(row.authMode)
   editing.value = true
 }
 async function closeEditor(done) {
-  const changed = publicKey.value.trim() || mode.value !== (selected.value?.mode || 'READ_WRITE')
-  if (saving.value || (changed && !await confirm('放弃未保存的账户修改？', '关闭账户设置'))) return
+  if (saving.value || (editorChanged.value && !await confirm('放弃未保存的账户修改？', '关闭账户设置'))) return
   editing.value = false
-  publicKey.value = ''
+  credentials.value = sftpCredentials()
   if (typeof done === 'function') done()
 }
 async function saveAccount() {
   if (saving.value) return
   const row = selected.value
   const revoke = mode.value === 'REVOKE'
-  if (!row.mode && !publicKey.value.trim()) return ElMessage.warning('首次开通请填写公钥')
-  if (revoke && !await confirm('撤销该账户的 SFTP 公钥并关闭登录？', '撤销上传权限')) return
+  const validation = !revoke && sftpCredentialError(credentials.value, row.authMode)
+  if (validation) return ElMessage.warning(validation)
+  if (revoke && !await confirm('撤销该账户的 SFTP 凭据并关闭登录？', '撤销上传权限')) return
   saving.value = true
   try {
-    await saveEngineSftpAccount(row.id, { mode: revoke ? null : mode.value, publicKey: revoke ? null : publicKey.value.trim(), revoke, revision: row.revision })
+    await saveEngineSftpAccount(row.id, { mode: revoke ? null : mode.value, ...(revoke ? {} : sftpCredentialPayload(credentials.value)), revoke, revision: row.revision })
     editing.value = false
-    publicKey.value = ''
+    credentials.value = sftpCredentials()
     ElMessage.success('SFTP 账户权限已保存')
     await load()
   } catch (e) { if (!e.requestErrorNotified) ElMessage.error(e.message) }
@@ -208,7 +212,7 @@ async function release(row) {
   catch (e) { if (!e.requestErrorNotified) ElMessage.error(e.message) }
   finally { saving.value = false }
 }
-onDeactivated(() => { generation++; visible.value = false; editing.value = false; publicKey.value = ''; policy.value = null })
+onDeactivated(() => { generation++; visible.value = false; editing.value = false; credentials.value = sftpCredentials(); policy.value = null })
 </script>
 
 <style scoped>

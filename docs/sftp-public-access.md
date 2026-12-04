@@ -53,11 +53,21 @@ docker compose --env-file .env.server -f docker/docker-compose.sftp.yml -f docke
 
 合作机构使用 Basic、API Key 或 HMAC 凭据时，在「项目管理 → 全局项目鉴权」中开通 SFTP，可直接使用标准客户端进行一次 SSH 密码登录。[机构凭据与登录名](institution-sftp.md)
 
-升级后，超级管理员登录时会同步新增权限。普通角色和账户需在账户管理中显式授权。外部数据源的查看、新增、编辑、删除、测试、提交和审批可分别授权。日志列表及文件预览分别要求对应来源的 `sftp:logs` / `sftp:download` 或 `builtin-sftp:logs` / `builtin-sftp:download`。控制台账户使用公钥登录时，个人目录取全局权限，项目目录取所属项目权限。读取要求 `builtin-sftp:download`，写入要求 `builtin-sftp:upload` 且该公钥账户为读写模式。项目覆盖和跨账户记录限制继续生效。
+升级后，超级管理员登录时会同步新增权限。普通角色和账户需在账户管理中显式授权。外部数据源的查看、新增、编辑、删除、测试、提交和审批可分别授权。日志列表及文件预览分别要求对应来源的 `sftp:logs` / `sftp:download` 或 `builtin-sftp:logs` / `builtin-sftp:download`。控制台账户登录 SFTP 时，个人目录取全局权限，项目目录取所属项目权限。读取要求 `builtin-sftp:download`，写入要求 `builtin-sftp:upload` 且该上传账户为读写模式。项目覆盖和跨账户记录限制继续生效。
 
 内置服务的上传账户、限流策略、查看与解除封禁分别使用 `system:sftp-accounts`、`system:sftp-policy` 和 `system:sftp-unblock`，均需全局可编辑。模型替换需要所属范围的 `model:edit` 和 `model:replace`，下载含模型原件的决策制品和离线迁移包另需各模型的 `model:download`。
 
-在 **SFTP 管理 → 数据源配置 → 引擎内置 SFTP → 服务配置 → 上传账户** 中，选择获授权的控制台账户，登记对方的单行 OpenSSH 公钥，并选择只读或读写。上传方保管私钥。个人目录示例登录名为 `u42`，已获项目 17 权限的账户可用 `u42-p17` 进入自己的项目交件目录。实际登录名以控制台和项目授权为准。`engine-storage` 和 `ENGINE_SFTP_PASSWORD` 是引擎服务凭据，只保存在部署侧。
+在 **SFTP 管理 → 数据源配置 → 引擎内置 SFTP → 服务配置 → 上传账户** 中，选择获授权的控制台账户，选择账户权限和登录方式。新开通默认使用控制台密码，也可以设置独立密码或登记上传方的单行 OpenSSH 公钥。已有公钥账户继续使用原私钥。个人目录示例登录名为 `u42`，已获项目 17 权限的账户可用 `u42-p17` 进入自己的项目交件目录。在 SFTP 客户端填写上述登录名，认证方式选择密码或公钥。
+
+已开通密码登录的用户修改控制台密码时，可选择以下处理方式。
+
+| 选择 | 本次改密生效后 |
+| --- | --- |
+| 跟随控制台密码 | 使用新的控制台密码，以后继续同步 |
+| 保留当前 SFTP 密码 | 继续使用改密前有效的 SFTP 密码，以后独立管理 |
+| 单独设置 | 使用本次填写的独立密码，以后独立管理 |
+
+密码修改、切换登录方式或暂停账户后，已登录的上传方需重新认证。`engine-storage` 和 `ENGINE_SFTP_PASSWORD` 是引擎服务凭据，只保存在部署侧。
 
 从可信存储主机查看并向对方提供主机指纹。首次连接时，请核对客户端显示的 SHA-256 指纹。
 
@@ -65,10 +75,14 @@ docker compose --env-file .env.server -f docker/docker-compose.sftp.yml -f docke
 docker compose --env-file .env.server -f docker/docker-compose.sftp.yml logs --no-color sftp | grep 'SFTP host fingerprint' | tail -1
 ~~~
 
-用合作方的**外网网络**执行下列命令，替换用户名、域名和私钥路径。直接发布用 2222，NPM 示例用 22222。进入后执行 `pwd`、`ls`；有写入权限的账号可用唯一文件名上传并读回一个测试文件。
+用合作方的**外网网络**执行下列命令，替换用户名、域名，公钥账户还需替换私钥路径。直接发布用 2222，NPM 示例用 22222。进入后执行 `pwd`、`ls`；有写入权限的账号可用唯一文件名上传并读回一个测试文件。
 
 ~~~bash
+# 密码登录，在提示时输入密码
+sftp -P 2222 -o PreferredAuthentications=password u42@sftp.hengshucredit.com
+
+# 公钥登录
 sftp -o IdentitiesOnly=yes -P 2222 -i ~/.ssh/tianshu_upload u42-p17@sftp.hengshucredit.com
 ~~~
 
-如果连接超时，沿“DNS → 公网 TCP 放行/NAT → NPM Stream 或宿主机映射”检查；如果已经出现 SSH 主机指纹但登录失败，核对登录名、公钥、项目授权，以及控制台中的封禁记录。保留原 SFTP 数据卷，避免重建服务时改变文件和主机身份。
+如果连接超时，沿“DNS → 公网 TCP 放行/NAT → NPM Stream 或宿主机映射”检查；如果已经出现 SSH 主机指纹但登录失败，核对登录名、认证方式、密码或公钥、项目授权，以及控制台中的封禁记录。保留原 SFTP 数据卷，避免重建服务时改变文件和主机身份。

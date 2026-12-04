@@ -33,7 +33,7 @@ public final class BuiltinPermissionCatalog {
         group(list, "builtin-mock", "内置 MOCK 规则", "/variable", 195, "view edit");
         group(list, "sftp", "外部 SFTP 数据源", "/sftp", 410, GOVERNED + " test logs");
         group(list, "builtin-sftp", "内置 SFTP", "/sftp", 420, "view test logs download upload");
-        list.add(new ConsolePermissionCodes.PermissionDefinition("system:sftp-accounts", "管理上传账户与 SSH 公钥", "内置 SFTP", "ACTION", null, 425));
+        list.add(new ConsolePermissionCodes.PermissionDefinition("system:sftp-accounts", "管理上传账户与登录凭据", "内置 SFTP", "ACTION", null, 425));
         list.add(new ConsolePermissionCodes.PermissionDefinition("system:sftp-policy", "管理 SFTP 防护策略", "内置 SFTP", "ACTION", null, 426));
         list.add(new ConsolePermissionCodes.PermissionDefinition("system:sftp-unblock", "查看和解除 SFTP 封禁", "内置 SFTP", "ACTION", null, 427));
         group(list, "function", "业务函数", "/function", 500, GOVERNED);

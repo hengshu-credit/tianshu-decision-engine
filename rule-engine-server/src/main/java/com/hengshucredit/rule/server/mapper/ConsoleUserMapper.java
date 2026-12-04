@@ -44,13 +44,15 @@ public interface ConsoleUserMapper extends BaseMapper<ConsoleUser> {
     @Select("SELECT latest_sequence, minimum_sequence FROM console_user_session_state WHERE user_id=#{id}")
     SessionRange sessionRange(Long id);
 
-    record LoginActivity(Long userId, LocalDateTime lastLoginTime) {}
+    record AccountState(Long userId, LocalDateTime lastLoginTime, String sftpAuthMode) {}
 
     @Select("""
-            <script>SELECT user_id, last_login_time FROM console_user_login_activity WHERE user_id IN
+            <script>SELECT u.id AS user_id, a.last_login_time, s.auth_mode AS sftp_auth_mode FROM console_user u
+            LEFT JOIN console_user_login_activity a ON a.user_id=u.id
+            LEFT JOIN engine_sftp_account s ON s.account_id=u.id WHERE u.id IN
             <foreach collection="ids" item="id" open="(" separator="," close=")">#{id}</foreach></script>
             """)
-    List<LoginActivity> loginActivity(@Param("ids") List<Long> ids);
+    List<AccountState> accountStates(@Param("ids") List<Long> ids);
 
     @Select("SELECT id FROM console_security_lock WHERE id = 1 FOR UPDATE")
     Integer lockSecurity();

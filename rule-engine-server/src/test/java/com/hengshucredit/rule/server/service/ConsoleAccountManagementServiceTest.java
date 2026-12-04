@@ -64,6 +64,8 @@ public class ConsoleAccountManagementServiceTest {
     @Test
     public void passwordResetPersistsOnlyBcryptHash() {
         TestService service = new TestService();
+        ReflectionTestUtils.setField(service, "sftpAccounts", new com.hengshucredit.rule.server.sftp.EngineSftpAccounts(
+                new org.springframework.jdbc.core.JdbcTemplate()));
 
         service.resetPassword(7L, "new-secret", "admin");
 

@@ -193,18 +193,17 @@
           <el-input v-model="accountForm.email" type="email" placeholder="用于找回密码，可留空" />
         </el-form-item>
         <el-form-item v-if="!accountForm.id || canResetAccountPassword(accountForm)" :label="accountForm.id ? '新密码（留空不修改）' : '初始密码'">
-          <el-input v-model="accountForm.password" type="password" show-password />
+          <el-input v-model="accountForm.password" type="password" autocomplete="new-password" show-password />
         </el-form-item>
         <el-form-item v-if="canManageSftpAccounts" label="SFTP 上传账户">
           <el-select v-model="sftpAction">
             <el-option :label="accountForm.id ? '保留当前设置' : '不开通'" value="keep" />
-            <el-option label="开通或更换公钥" value="enable" />
+            <el-option :label="editedSftpMode ? '更改认证方式或凭据' : '开通 SFTP 登录'" value="enable" />
             <el-option v-if="accountForm.id" label="关闭 SFTP 登录" value="disable" />
           </el-select>
         </el-form-item>
-        <el-form-item v-if="sftpAction === 'enable'" label="上传方 SSH 公钥">
-          <el-input v-model="sftpPublicKey" type="textarea" placeholder="粘贴上传方提供的单行 OpenSSH 公钥" />
-        </el-form-item>
+        <sftp-credential-fields v-if="canManageSftpAccounts && sftpAction === 'enable'" v-model="credentials" :current-mode="editedSftpMode" />
+        <sftp-password-change-fields v-if="showEditPasswordChoice" v-model="editPasswordChoice" />
         <el-form-item v-if="canEditAccountPermissions" label="角色">
           <el-select v-model="accountForm.roleIds" multiple clearable>
             <el-option
@@ -397,8 +396,9 @@
       />
       <el-form label-position="top" class="password-form">
         <el-form-item label="新密码">
-          <el-input v-model="newPassword" type="password" show-password />
+          <el-input v-model="newPassword" type="password" autocomplete="new-password" show-password />
         </el-form-item>
+        <sftp-password-change-fields v-if="showResetPasswordChoice" v-model="resetPasswordChoice" />
       </el-form>
       <template #footer>
         <el-button :disabled="accountSaving" @click="closeConfigurationDialog('passwordDialogVisible')">取消</el-button>
@@ -412,6 +412,9 @@
 import { pageTabState } from '@/mixins/pageTabState'
 import { reservedCodeError } from '@/utils/reservedContentCode'
 import DismissibleGuidance from '@/components/common/DismissibleGuidance.vue'
+import SftpCredentialFields from '@/components/auth/SftpCredentialFields.vue'
+import SftpPasswordChangeFields from '@/components/auth/SftpPasswordChangeFields.vue'
+import { hasSftpPassword, sftpChangeError, sftpChangePayload, sftpCredentialError, sftpCredentialPayload, sftpCredentials, sftpPasswordChange } from '@/utils/consoleSftpCredentials'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { allowsScope, getCurrentUser, hasPermission, isProjectPermission } from '@/security/permissionState'
 import configurationDialogsMixin from '@/mixins/configurationDialogsMixin'
@@ -473,12 +476,12 @@ function emptyRoleForm() {
 
 export default {
   mixins: [pageTabState('activeTab', vm => [vm.canViewAccounts && 'accounts', vm.canViewRoles && 'roles', vm.canViewLogs && 'logs'].filter(Boolean)), configurationDialogsMixin([
-    { visible: 'accountDialogVisible', draft: vm => ({ form: vm.accountForm, sftpAction: vm.sftpAction, publicKey: vm.sftpPublicKey }), busy: vm => vm.accountSaving },
+    { visible: 'accountDialogVisible', draft: vm => ({ form: vm.accountForm, sftpAction: vm.sftpAction, credentials: vm.sftpAction === 'enable' ? vm.credentials : null, change: vm.showEditPasswordChoice ? vm.editPasswordChoice : null }), busy: vm => vm.accountSaving },
     { visible: 'roleDialogVisible', draft: vm => vm.roleForm, busy: vm => vm.accountSaving },
-    { visible: 'passwordDialogVisible', draft: vm => vm.newPassword, busy: vm => vm.accountSaving },
+    { visible: 'passwordDialogVisible', draft: vm => ({ password: vm.newPassword, change: vm.showResetPasswordChoice ? vm.resetPasswordChoice : null }), busy: vm => vm.accountSaving },
     { visible: 'permissionDialogVisible', draft: vm => ({ roles: vm.permissionRoleIds, projects: vm.permissionProjectIds, mode: vm.permissionProjectAccessMode, globalAccessible: vm.permissionGlobalAccessible, globalEditable: vm.permissionGlobalEditable, defaults: vm.overrideDraft, overrides: vm.projectOverrideDraft }), busy: vm => vm.accountSaving },
   ])],
-  components: { DismissibleGuidance, TableColumnSettings, OperationLogs, AccountListToolbar, AccountScopeFields },
+  components: { DismissibleGuidance, TableColumnSettings, OperationLogs, AccountListToolbar, AccountScopeFields, SftpCredentialFields, SftpPasswordChangeFields },
   name: 'AccountManagement',
   data() {
     return {
@@ -508,7 +511,10 @@ export default {
       projectOptions: [],
       accountDialogVisible: false,
       sftpAction: 'keep',
-      sftpPublicKey: '',
+      editedSftpMode: null,
+      credentials: sftpCredentials(),
+      editPasswordChoice: sftpPasswordChange(),
+      resetPasswordChoice: sftpPasswordChange(),
       accountSaving: false,
       accountEditEpoch: 0,
       permissionDialogVisible: false,
@@ -547,6 +553,14 @@ export default {
     },
     canAssignPermissions() { return hasPermission('account:role-assign') },
     canManageSftpAccounts() { return hasPermission('system:sftp-accounts') },
+    showEditPasswordChoice() {
+      return this.accountForm.password && this.sftpAction === 'keep' && hasSftpPassword(this.editedSftpMode)
+        && this.canChooseSftpPassword(this.accountForm)
+    },
+    showResetPasswordChoice() {
+      return this.newPassword && hasSftpPassword(this.passwordAccount?.sftpAuthMode)
+        && this.canChooseSftpPassword(this.passwordAccount)
+    },
     canResetPassword() { return hasPermission('account:password-reset') },
     canViewAccounts() {
       return hasPermission(['account:view', 'account:manage', 'account:role-assign', 'account:password-reset'])
@@ -651,6 +665,17 @@ export default {
     }
   },
   watch: {
+    accountDialogVisible(open) {
+      if (!open) {
+        this.accountForm.password = ''
+        this.credentials = sftpCredentials()
+        this.editPasswordChoice = sftpPasswordChange()
+      }
+    },
+    passwordDialogVisible(open) {
+      if (!open) { this.newPassword = ''; this.resetPasswordChoice = sftpPasswordChange() }
+    },
+    sftpAction() { this.credentials = sftpCredentials(this.editedSftpMode) },
     permissionProjectOptions(options) {
       if (!['DEFAULT', 'BATCH'].includes(this.permissionScope) && !options.some(p => String(p.id) === this.permissionScope)) this.permissionScope = 'DEFAULT'
       if (!options.length && this.permissionScope === 'BATCH') this.permissionScope = 'DEFAULT'
@@ -664,6 +689,10 @@ export default {
     if (!({ accounts: this.canViewAccounts, roles: this.canViewRoles, logs: this.canViewLogs })[this.activeTab]) this.activeTab = this.canViewAccounts ? 'accounts' : this.canViewRoles ? 'roles' : 'logs'
     this.loadData()
   },
+  deactivated() {
+    this.accountDialogVisible = false
+    this.passwordDialogVisible = false
+  },
   beforeUnmount() { this.accountEditEpoch++; this.newPassword = ''; this.accountForm.password = '' },
   methods: {
     reservedCodeError,
@@ -675,6 +704,9 @@ export default {
     canResetAccountPassword(account) {
       const requirement = this.passwordResetRequirement(account)
       return (Array.isArray(requirement) ? requirement : [requirement]).every(code => hasPermission(code))
+    },
+    canChooseSftpPassword(account) {
+      return this.canResetAccountPassword(account) && (this.canManageSftpAccounts || String(account.id) === String(getCurrentUser()?.userId))
     },
     async runAccountSave(request, complete) {
       if (this.accountSaving) return
@@ -716,7 +748,9 @@ export default {
     },
     openAccountDialog(account) {
       this.sftpAction = 'keep'
-      this.sftpPublicKey = ''
+      this.editedSftpMode = account?.sftpAuthMode || null
+      this.credentials = sftpCredentials(this.editedSftpMode)
+      this.editPasswordChoice = sftpPasswordChange(this.editedSftpMode)
       this.accountForm = account
         ? {
             id: account.id,
@@ -736,10 +770,19 @@ export default {
     },
     async saveAccount() {
       const payload = { ...this.accountForm }
-      if (this.sftpAction === 'enable') {
-        if (!this.sftpPublicKey.trim()) return ElMessage.warning('请填写上传方 SSH 公钥')
-        payload.sftpPublicKey = this.sftpPublicKey.trim()
-      } else if (this.sftpAction === 'disable') payload.disableSftp = true
+      if (this.canManageSftpAccounts && this.sftpAction === 'enable') {
+        const error = sftpCredentialError(this.credentials, this.editedSftpMode)
+        if (error) return ElMessage.warning(error)
+        const { authMode, password, publicKey } = sftpCredentialPayload(this.credentials)
+        payload.sftpAuthMode = authMode
+        if (password) payload.sftpPassword = password
+        if (publicKey) payload.sftpPublicKey = publicKey
+      } else if (this.canManageSftpAccounts && this.sftpAction === 'disable') payload.disableSftp = true
+      else if (this.showEditPasswordChoice) {
+        const error = sftpChangeError(this.editPasswordChoice)
+        if (error) return ElMessage.warning(error)
+        Object.assign(payload, sftpChangePayload(this.editPasswordChoice))
+      }
       if (!this.canEditAccountPermissions) {
         for (const key of ['roleIds', 'permissionOverrides', 'projectIds', 'projectAccessMode', 'globalAccessible', 'globalEditable', 'projectPermissionOverrides']) delete payload[key]
       }
@@ -749,7 +792,7 @@ export default {
         this.accountForm.password = ''
         if (this.sftpAction === 'enable' && result?.data?.id) {
           const login = 'u' + result.data.id
-          await this.$alert(`个人上传使用 ${login}，项目进件使用 ${login}-p项目ID。登录时使用对应私钥。`, 'SFTP 账户已开通')
+          await this.$alert(`个人上传使用 ${login}，项目进件使用 ${login}-p项目ID。`, 'SFTP 账户已配置')
         } else ElMessage.success('账户已保存')
         await this.loadData()
       })
@@ -830,16 +873,20 @@ export default {
     },
     openPasswordDialog(account) {
       this.passwordAccount = account
+      this.resetPasswordChoice = sftpPasswordChange(account.sftpAuthMode)
       this.newPassword = ''
       this.passwordDialogVisible = true
     },
     async savePassword() {
+      const error = this.showResetPasswordChoice && sftpChangeError(this.resetPasswordChoice)
+      if (error) return ElMessage.warning(error)
       return this.runAccountSave(() => resetConsoleAccountPassword(
-        this.passwordAccount.id, this.newPassword
-      ), () => {
+        this.passwordAccount.id, this.newPassword, this.showResetPasswordChoice ? sftpChangePayload(this.resetPasswordChoice) : {}
+      ), async () => {
       this.passwordDialogVisible = false
       this.newPassword = ''
       ElMessage.success('密码已重置')
+      await this.loadData()
       })
     },
     setRoleOverwrite(enabled) {

@@ -11,6 +11,7 @@ import com.hengshucredit.rule.server.consolelogin.*;
 import com.hengshucredit.rule.server.mapper.*;
 import com.hengshucredit.rule.server.security.*;
 import com.hengshucredit.rule.server.service.*;
+import com.hengshucredit.rule.server.sftp.EngineSftpAccounts;
 import com.hengshucredit.rule.server.controller.mgmt.ConsoleRoleController;
 import com.hengshucredit.rule.server.common.PlatformResponseAdvice;
 import com.hengshucredit.rule.server.config.MybatisPlusConfig;
@@ -53,7 +54,7 @@ public class ConsoleAccountSecurityTest {
         Fixture() throws Exception {
             var ds = new DriverManagerDataSource("jdbc:h2:mem:audit" + UUID.randomUUID().toString().replace("-", "") + ";MODE=MySQL;DB_CLOSE_DELAY=-1", "sa", "");
             jdbc = new JdbcTemplate(ds);
-            TestSchemaTables.create(jdbc, List.of("rule_project", "console_user_project", "console_user_project_permission", "console_security_lock", "rule_system_setting", "console_user_session_state", "console_user", "console_user_login_activity", "console_account_token", "console_role", "console_permission", "console_user_role", "console_role_permission", "console_user_permission_override", "console_security_audit_log"));
+            TestSchemaTables.create(jdbc, List.of("rule_project", "console_user_project", "console_user_project_permission", "console_security_lock", "rule_system_setting", "console_user_session_state", "console_user", "console_user_login_activity", "console_account_token", "console_role", "console_permission", "console_user_role", "console_role_permission", "console_user_permission_override", "console_security_audit_log", "engine_sftp_account"));
             jdbc.update("INSERT INTO rule_system_setting(id,config_json) VALUES (3,'{}')");
             jdbc.update("INSERT INTO console_security_lock (id) VALUES (1)");
             var config = new MybatisConfiguration();
@@ -76,6 +77,9 @@ public class ConsoleAccountSecurityTest {
             ReflectionTestUtils.setField(credential, "mailService", mail);
             ReflectionTestUtils.setField(credential, "permissionService", permissions);
             ReflectionTestUtils.setField(accounts, "permissionService", permissions);
+            var sftp = new EngineSftpAccounts(jdbc);
+            ReflectionTestUtils.setField(credential, "sftpAccounts", sftp);
+            ReflectionTestUtils.setField(accounts, "sftpAccounts", sftp);
             ReflectionTestUtils.setField(login, "permissionService", permissions);
             credential = transactional(credential, ConsoleAccountCredentialService.class, ds);
             accounts = transactional(accounts, ConsoleAccountManagementService.class, ds);
@@ -133,6 +137,58 @@ public class ConsoleAccountSecurityTest {
                     .content("{\"displayName\":\"changed-from-revoked-session\",\"email\":\"alice@example.test\"}"))
                     .andReturn().getResponse().getStatus();
             assertEquals("stale session was accepted and stored name=" + f.credential.profile(user.getId()).displayName(), 401, status);
+        }
+    }
+
+    @Test public void selfServiceKeepsPreviousSftpPasswordAndRecoveryCanRejoinConsolePassword() throws Exception {
+        try (var f = new Fixture()) {
+            f.initialize();
+            ConsoleUser user = f.user("sftp-user");
+            f.allowPasswordChange(user);
+            var sftp = new EngineSftpAccounts(f.jdbc);
+            sftp.configure(user.getId(), null, false, EngineSftpAccounts.AuthMode.CONSOLE_PASSWORD, null);
+            f.credential.changePassword(user.getId(), "OldPass123!", "ChangedPass123!", "KEEP", null, "127.0.0.1");
+            assertEquals(EngineSftpAccounts.AuthMode.INDEPENDENT_PASSWORD, f.credential.profile(user.getId()).sftpAuthMode());
+            String frozenHash = f.jdbc.queryForObject("SELECT password_hash FROM engine_sftp_account WHERE account_id=?",
+                    String.class, user.getId());
+            assertEquals("{bcrypt}" + user.getPasswordHash(), frozenHash);
+            assertEquals("INDEPENDENT_PASSWORD", f.accounts.getUser(user.getId()).getSftpAuthMode());
+            assertEquals("INDEPENDENT_PASSWORD", f.accounts.listUsers().stream().filter(row -> row.getId().equals(user.getId()))
+                    .findFirst().orElseThrow().getSftpAuthMode());
+
+            f.credential.requestPasswordReset("sftp-user", "https://console.example.test", "127.0.0.1");
+            String token = f.mail.token();
+            assertEquals(EngineSftpAccounts.AuthMode.INDEPENDENT_PASSWORD, f.credential.recoveryOptions(token, null).sftpAuthMode());
+            assertThrows(IllegalArgumentException.class, () -> f.credential.recoveryOptions(null, token));
+            assertThrows(IllegalArgumentException.class, () -> f.credential.recoveryOptions("sftp-user", null));
+            assertThrows(IllegalArgumentException.class, () -> f.credential.resetPassword(token, "RecoveredPass123!",
+                    "INDEPENDENT", "short", "127.0.0.1"));
+            assertEquals(frozenHash, f.jdbc.queryForObject("SELECT password_hash FROM engine_sftp_account WHERE account_id=?",
+                    String.class, user.getId()));
+            assertTrue(f.login.authenticate("sftp-user", "ChangedPass123!").authenticated());
+            f.credential.resetPassword(token, "RecoveredPass123!", "FOLLOW", null, "127.0.0.1");
+            assertEquals(EngineSftpAccounts.AuthMode.CONSOLE_PASSWORD, sftp.authMode(user.getId()));
+            assertTrue(f.login.authenticate("sftp-user", "RecoveredPass123!").authenticated());
+            assertThrows(IllegalArgumentException.class, () -> f.credential.recoveryOptions(token, null));
+        }
+    }
+
+    @Test public void emergencyOptionsRequireRecoveryCodeAndRotateBothPasswordsInOneTransaction() throws Exception {
+        try (var f = new Fixture()) {
+            long administrator = f.initialize().userId();
+            var sftp = new EngineSftpAccounts(f.jdbc);
+            sftp.configure(administrator, null, false, EngineSftpAccounts.AuthMode.CONSOLE_PASSWORD, null);
+            String code = f.recoveryCode();
+            assertThrows(IllegalArgumentException.class, () -> f.credential.recoveryOptions(code, null));
+            assertEquals(EngineSftpAccounts.AuthMode.CONSOLE_PASSWORD, f.credential.recoveryOptions(null, code).sftpAuthMode());
+            f.credential.emergencyReset("admin", code, "RecoveredPass123!", "INDEPENDENT", "SftpOnly123!", "127.0.0.1");
+            assertEquals(EngineSftpAccounts.AuthMode.INDEPENDENT_PASSWORD, sftp.authMode(administrator));
+            assertTrue(f.login.authenticate("admin", "RecoveredPass123!").authenticated());
+            assertThrows(IllegalArgumentException.class, () -> f.credential.recoveryOptions(null, code));
+            String audit = f.jdbc.queryForList("SELECT * FROM console_security_audit_log").toString();
+            assertFalse(audit.contains(code));
+            assertFalse(audit.contains("SftpOnly123!"));
+            assertFalse(audit.contains("RecoveredPass123!"));
         }
     }
     @Test public void newEmailMustLoseVerifiedState() throws Exception {
