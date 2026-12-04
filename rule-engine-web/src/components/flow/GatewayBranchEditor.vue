@@ -11,7 +11,11 @@
       <el-button link size="small" class="edge-priority-down" :disabled="index === count - 1" @click="$emit('move', 1)">下移</el-button>
     </div>
     <div class="branch-condition-summary">
-      <span>分流条件：</span><span>{{ conditionSummary }}</span>
+      <template v-if="customScript">
+        <span>分流条件：自定义表达式</span>
+        <ql-script-preview :value="customScript" :references="vars" :functions="functions" :version-references="versionReferences" />
+      </template>
+      <template v-else><span>分流条件：</span><span>{{ conditionSummary }}</span></template>
     </div>
     <div v-show="!collapsed" class="branch-editor">
       <edge-properties-editor
@@ -20,6 +24,7 @@
         :mode="mode"
         :vars="vars"
         :functions="functions"
+        :version-references="versionReferences"
         :list-options="listOptions"
         :selected-vars="selectedVars"
         :get-var-options-fn="getVarOptionsFn"
@@ -34,12 +39,13 @@
 
 <script>
 import EdgePropertiesEditor from './EdgePropertiesEditor.vue'
+import QlScriptPreview from '@/components/common/QlScriptPreview.vue'
 import { previewConditionTreeExpression } from '@/utils/decisionConditionTree'
 import { formatConditionTreeDescription } from '@/utils/expressionDisplay'
 
 export default {
   name: 'GatewayBranchEditor',
-  components: { EdgePropertiesEditor },
+  components: { EdgePropertiesEditor, QlScriptPreview },
   props: {
     edge: { type: Object, required: true },
     index: { type: Number, required: true },
@@ -49,6 +55,7 @@ export default {
     parseConditionConfig: { type: Function, required: true },
     vars: { type: Array, default: () => [] },
     functions: { type: Array, default: () => [] },
+    versionReferences: { type: Array, default: () => [] },
     listOptions: { type: Array, default: () => [] },
     selectedVars: { type: Array, default: () => [] },
     getVarOptionsFn: { type: Function, default: null },
@@ -58,12 +65,9 @@ export default {
     return { collapsed: false, form: {}, conditionRoot: null, mode: 'visual' }
   },
   computed: {
-    conditionSummary() {
-      if (this.mode === 'script' && this.form.conditionExpr) return '自定义表达式：' + this.form.conditionExpr
-      const empty = !this.conditionRoot || (this.conditionRoot.type === 'group' && !this.conditionRoot.children?.length)
-      if (empty) return this.form.conditionExpr ? '自定义表达式：' + this.form.conditionExpr : '默认分支（else）'
-      return formatConditionTreeDescription(this.conditionRoot)
-    },
+    emptyCondition() { return !this.conditionRoot || (this.conditionRoot.type === 'group' && !this.conditionRoot.children?.length) },
+    customScript() { return (this.mode === 'script' || this.emptyCondition) && this.form.conditionExpr },
+    conditionSummary() { return this.emptyCondition ? '默认分支（else）' : formatConditionTreeDescription(this.conditionRoot) },
   },
   watch: {
     'edge.properties': {
@@ -133,6 +137,5 @@ export default {
 .edge-priority, .branch-toggle-label { flex-shrink: 0; color: var(--tianshu-text-tertiary); font-size: 11px; }
 .branch-header :deep(.el-button) { margin: 0; padding: 0 2px; }
 .branch-condition-summary { padding: 8px 10px; font-size: 12px; line-height: 1.6; color: var(--tianshu-text-secondary); overflow-wrap: anywhere; }
-.branch-condition-summary code { font-family: 'Consolas', monospace; color: var(--el-color-primary); white-space: pre-wrap; }
 .branch-editor { padding: 10px; border-top: 1px solid var(--tianshu-border-subtle); }
 </style>

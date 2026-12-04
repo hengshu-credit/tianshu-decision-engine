@@ -12,7 +12,8 @@
       </div>
       <div v-if="!editing" class="expression-formula-preview__source">
         <span>执行脚本</span>
-        <pre class="expression-formula-preview__code" aria-label="执行脚本">{{ script || '配置表达式后生成脚本' }}</pre>
+        <ql-script-preview class="expression-formula-preview__code" aria-label="执行脚本" :value="script" :references="vars"
+          :functions="functions" empty-text="配置表达式后生成脚本" />
       </div>
     </div>
     <div v-if="editing" class="expression-formula-preview__editor">
@@ -39,6 +40,7 @@
 
 <script>
 import ContentExpression from '@/components/common/ContentExpression.vue'
+import QlScriptPreview from '@/components/common/QlScriptPreview.vue'
 import { $emit } from '../../utils/gogocodeTransfer'
 import MonacoEditor from '@/components/MonacoEditor.vue'
 import { compileOperand } from '@/utils/operand'
@@ -50,7 +52,7 @@ import {
 
 export default {
   name: 'ExpressionFormulaPreview',
-  components: { ContentExpression, MonacoEditor },
+  components: { ContentExpression, MonacoEditor, QlScriptPreview },
   props: {
     operand: { type: Object, default: null },
     vars: { type: Array, default: () => [] },
@@ -150,17 +152,6 @@ export default {
 .expression-formula-preview__source > span {
   color: var(--tianshu-text-tertiary);
   font-size: 12px;
-}
-.expression-formula-preview__code {
-  min-width: 0;
-  margin: 0;
-  padding: 8px 10px;
-  color: var(--tianshu-text-primary);
-  background: var(--tianshu-bg-muted);
-  border: 1px solid var(--tianshu-border-subtle);
-  font: 12px/1.6 Consolas, monospace;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
 }
 .expression-formula-preview__editor {
   padding: 10px;

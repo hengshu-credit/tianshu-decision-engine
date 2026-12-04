@@ -2,6 +2,18 @@ import { buildResourcePreview, pairPreviewSections } from '@/utils/resourceVersi
 import { buildRuleVersionDiff } from '@/utils/ruleVersionDiff'
 
 describe('版本业务预览', () => {
+  test('仅对运行时真正执行的资源配置使用脚本渲染，报文中的同名字段保持字面量', () => {
+    const resource = { requestScript: 'return input;', authMode: 'TOKEN_API', authApiConfig: JSON.stringify({
+      tokenResponseScript: 'return body;', body: { tokenResponseScript: '普通报文' },
+    }) }
+    const sections = buildResourcePreview(resource, 'EXTERNAL_API').sections
+    expect(sections.find(row => row.key === 'requestScript').nodes[0]).toMatchObject({ qlScript: 'return input;', scriptStage: 'request' })
+    const auth = sections.find(row => row.key === 'authApiConfig').nodes[0].children
+    expect(auth[0]).toMatchObject({ qlScript: 'return body;', scriptStage: 'tokenResponse' })
+    expect(auth[1].children[0]).not.toHaveProperty('qlScript')
+    const sql = buildResourcePreview({ sourceConfig: { sql: 'select 1', requestScript: '普通文本' } }, 'VARIABLE')
+    expect(sql.sections[0].nodes[0].children.every(field => !field.qlScript)).toBe(true)
+  })
   test.each(['listIds', 'entries'])('名单落库仅修改 %s 时预览和逐项对比都识别变化', changedKey => {
     const action = { type: 'list-write', listIds: ['101'], operation: 'MERGE', expiryMode: 'DURATION', duration: 30, durationUnit: 'DAYS', entries: [{ itemType: 'MOBILE', valueOperand: { kind: 'LITERAL', value: '13800000001', valueType: 'STRING' } }] }
     const original = { rules: [{ ruleName: '名单写入', actionData: [action] }] }

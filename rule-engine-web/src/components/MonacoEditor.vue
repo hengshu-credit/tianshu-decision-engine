@@ -1,5 +1,9 @@
 <template>
-  <div class="monaco-editor-frame" :class="{ 'is-resizable': initialScriptHeight > 0 }">
+  <div class="monaco-editor-frame" :class="{ 'is-resizable': initialScriptHeight > 0, 'has-reference-switch': hasReferenceSwitch }">
+    <div v-if="hasReferenceSwitch" class="monaco-reference-toolbar">
+      <el-switch v-model="localReferenceDecorations" size="small"
+        active-text="显示引用名称与版本" aria-label="显示引用名称与版本" />
+    </div>
     <div
       ref="container"
       v-bind="$attrs"
@@ -30,6 +34,7 @@ import {
   buildQlCompletionItems,
   buildQlHover,
   buildQlSignatureHelp,
+  normalizeQlEditorReferences,
 } from '@/utils/qlEditorIntelligence'
 import {
   buildQlReferenceDecorations,
@@ -102,7 +107,8 @@ export default {
     },
     showReferenceDecorations: {
       type: Boolean,
-      default: true,
+      // 设计器和预编译面板已有自己的工具栏。其余 QL 编辑器在组件内切换。
+      default: undefined,
     },
     versionReferences: { type: Array, default: () => [] },
     // 设计器已解析时共用结果，避免父子组件各扫描一次脚本。
@@ -119,6 +125,7 @@ export default {
   data() {
     return {
       editor: null,
+      localReferenceDecorations: true,
       customScriptHeight: null,
       contentHeight: 48,
       loading: true,
@@ -132,6 +139,8 @@ export default {
     }
   },
   computed: {
+    hasReferenceSwitch() { return this.language === 'ql' && this.showReferenceDecorations === undefined },
+    renderReferences() { return this.language === 'ql' && (this.showReferenceDecorations ?? this.localReferenceDecorations) },
     displayHeight() {
       if (this.height === 'auto') return this.contentHeight + 'px'
       return this.initialScriptHeight ? this.scriptHeight + 'px' : this.height
@@ -181,7 +190,7 @@ export default {
     referenceCatalogMode() { this.queueReferenceDecorations() },
     versionReferences: { deep: true, handler() { this.queueReferenceDecorations() } },
     referenceMatches() { this.queueReferenceDecorations() },
-    showReferenceDecorations() { this.queueReferenceDecorations() },
+    renderReferences() { this.queueReferenceDecorations() },
   },
   async mounted() {
     window.addEventListener(
@@ -357,14 +366,7 @@ export default {
       }
     },
     normalizedReferenceItems() {
-      return this.effectiveReferences().map((reference) => ({
-        ...reference,
-        varCode: reference.varCode || reference.refCode || reference.scriptName,
-        varLabelText: reference.varLabelText || reference.varLabel || reference.refLabel?.label || reference.label,
-        _varId: reference._varId != null ? reference._varId : reference.id,
-        _refType: reference._refType || reference.refType,
-        _ref: reference._ref || reference,
-      })).filter(reference => reference.varCode && reference._varId != null && reference._refType)
+      return normalizeQlEditorReferences(this.effectiveReferences())
     },
     clearReferenceDecorations() {
       if (!this.editor || !this.referenceDecorationIds.length) return
@@ -378,7 +380,7 @@ export default {
       this._referenceDecorationFrame = null
     },
     queueReferenceDecorations() {
-      if (!this.editor || this.language !== 'ql' || !this.showReferenceDecorations) {
+      if (!this.editor || !this.renderReferences) {
         this.cancelReferenceDecorations()
         this.clearReferenceDecorations()
         return
@@ -391,14 +393,14 @@ export default {
     },
     refreshReferenceDecorations() {
       this.cancelReferenceDecorations()
-      if (!this.editor || this.language !== 'ql' || !this.showReferenceDecorations) {
+      if (!this.editor || !this.renderReferences) {
         this.clearReferenceDecorations()
         return
       }
       const model = this.editor.getModel?.()
       if (!model || typeof model.getPositionAt !== 'function' || typeof this.editor.deltaDecorations !== 'function') return
       const matches = this.referenceMatches || collectQlScriptReferences(
-        this.editor.getValue?.() || this.value,
+        this.editor.getValue?.() ?? this.value,
         [], [], [], this.versionReferences, this.referenceCatalog
       )
       const decorations = buildQlReferenceDecorations(
@@ -518,7 +520,7 @@ export default {
           provideHover: async (model, position) => {
             if (!currentModel(model)) return null
             // 已渲染的引用由编码装饰统一提供完整提示，避免与通用悬浮信息重复。
-            if (!this.hoverProvider && this.showReferenceDecorations && model.getDecorationsInRange?.({
+            if (!this.hoverProvider && this.renderReferences && model.getDecorationsInRange?.({
               startLineNumber: position.lineNumber, endLineNumber: position.lineNumber,
               startColumn: position.column, endColumn: position.column,
             }).some(decoration => decoration.options.description === 'engine-content-code')) return null
@@ -936,7 +938,9 @@ export default {
 
 <style scoped>
 .monaco-editor-frame { display: contents; }
-.monaco-editor-frame.is-resizable { display: block; width: 100%; min-width: 0; }
+.monaco-editor-frame.is-resizable,
+.monaco-editor-frame.has-reference-switch { display: block; width: 100%; min-width: 0; }
+.monaco-reference-toolbar { display: flex; align-items: center; padding: 4px 0 6px; }
 .monaco-editor-container {
   width: 100%;
   min-width: 0;

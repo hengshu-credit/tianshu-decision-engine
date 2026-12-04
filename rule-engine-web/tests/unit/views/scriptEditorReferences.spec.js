@@ -1,4 +1,5 @@
 import ScriptEditor from '@/views/designer/ScriptEditor.vue'
+import MonacoEditor from '@/components/MonacoEditor.vue'
 import { collectQlScriptReferences } from '@/utils/qlScriptReferences'
 import { listFieldVersions } from '@/api/fieldPickerVersion'
 
@@ -58,20 +59,24 @@ test('切换版本后的旧请求不覆盖新目录，失败可显示明确状�
 
 test('关闭展示仅移除装饰，不替换源码、不触发编辑或保存', () => {
   const view = context()
-  view.monacoEditor = {
+  view.editor = {
     getModel: () => ({ getPositionAt: offset => ({ lineNumber: 1, column: offset + 1 }) }),
     deltaDecorations: vi.fn().mockReturnValue(['decoration']),
     executeEdits: vi.fn(), setValue: vi.fn(),
   }
   view.referenceDecorationIds = []
-  ScriptEditor.methods.refreshReferenceDecorations.call(view)
-  const decorations = view.monacoEditor.deltaDecorations.mock.calls[0][1]
+  view.referenceMatches = view.scriptReferences
+  view.renderReferences = true
+  view.cancelReferenceDecorations = MonacoEditor.methods.cancelReferenceDecorations
+  view.clearReferenceDecorations = MonacoEditor.methods.clearReferenceDecorations
+  MonacoEditor.methods.refreshReferenceDecorations.call(view)
+  const decorations = view.editor.deltaDecorations.mock.calls[0][1]
   expect(decorations).toHaveLength(10)
   const versions = decorations.filter(item => item.options.description === 'engine-content-version')
   expect(versions.map(item => item.options.after.content.trim())).toEqual(['最新', '最新'])
-  view.showEngineReferences = false
-  ScriptEditor.methods.refreshReferenceDecorations.call(view)
-  expect(view.monacoEditor.deltaDecorations).toHaveBeenLastCalledWith(['decoration'], [])
-  expect(view.monacoEditor.executeEdits).not.toHaveBeenCalled()
-  expect(view.monacoEditor.setValue).not.toHaveBeenCalled()
+  view.renderReferences = false
+  MonacoEditor.methods.refreshReferenceDecorations.call(view)
+  expect(view.editor.deltaDecorations).toHaveBeenLastCalledWith(['decoration'], [])
+  expect(view.editor.executeEdits).not.toHaveBeenCalled()
+  expect(view.editor.setValue).not.toHaveBeenCalled()
 })

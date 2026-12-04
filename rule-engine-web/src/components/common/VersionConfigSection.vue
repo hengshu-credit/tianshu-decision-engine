@@ -29,29 +29,27 @@
         </details>
       </template>
       <template v-else-if="section.nodes.length">
-        <template v-for="(item, index) in section.nodes" :key="index">
-          <monaco-editor v-if="item.key === 'script' && section.key === 'rule:script'" :value="item.text"
-            language="ql" read-only reference-catalog-mode="FROZEN" height="auto" :options="{ minimap: { enabled: false }, wordWrap: 'on' }" />
-          <version-business-node v-else :node="item" :bare="item.kind === 'settings' || item.title === section.title" />
-        </template>
+        <version-business-node v-for="(item, index) in section.nodes" :key="index"
+          :node="item" :bare="item.qlScript != null || item.kind === 'settings' || item.title === section.title" />
       </template>
       <p v-else class="missing">暂无{{ section.title }}</p>
     </template>
   </section>
 </template>
 <script setup>
-import { computed, defineAsyncComponent } from 'vue'
+import { computed, defineAsyncComponent, provide } from 'vue'
 import ScoreThresholdEditor from '@/components/decision/ScoreThresholdEditor.vue'
 import OperandValueDisplay from './OperandValueDisplay.vue'
 import VersionBusinessNode from './VersionBusinessNode.vue'
-import MonacoEditor from '@/components/MonacoEditor.vue'
 const RuleSnapshotCanvas = defineAsyncComponent(() => import('@/components/flow/RuleSnapshotCanvas.vue'))
 
 const props = defineProps({
   section: { type: Object, default: null },
+  catalog: { type: Object, default: null },
   absentLabel: { type: String, default: '' },
   versionLabel: { type: String, default: '' },
 })
+provide('versionScriptCatalog', computed(() => props.catalog))
 const columnLabels = computed(() => {
   const { columns, cells } = props.section.matrix
   const count = cells.reduce((count, row) => Math.max(count, row.length), columns.length)

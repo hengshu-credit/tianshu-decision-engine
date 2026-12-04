@@ -60,6 +60,7 @@
     <div v-else-if="modelType === 'SCRIPT'" class="rule-script-visual-diff">
       <div class="rule-script-diff-head">
         <strong>QL 脚本代码差异</strong>
+        <el-switch v-model="showReferences" size="small" active-text="显示引用名称与版本" aria-label="显示引用名称与版本" />
         <span>红色表示基准版本删除，绿色表示对比版本新增</span>
       </div>
       <monaco-diff-editor
@@ -67,8 +68,12 @@
         :modified="diff.script.rightScript"
         language="ql"
         :height="scriptHeight"
-        :references="scriptReferences"
-        :functions="scriptFunctions"
+        :original-catalog="originalCatalog"
+        :modified-catalog="modifiedCatalog"
+        reference-catalog-mode="FROZEN"
+        :original-bindings="diff.leftModel.scriptVarRefs"
+        :modified-bindings="diff.rightModel.scriptVarRefs"
+        :show-reference-decorations="showReferences"
       />
       <section v-if="diff.script.refLanes.length" class="rule-script-ref-diff">
         <div class="rule-script-ref-head">
@@ -130,9 +135,10 @@ export default {
       type: Object,
       required: true,
     },
-    references: { type: Array, default: () => [] },
-    functions: { type: Array, default: () => [] },
+    originalCatalog: { type: Object, default: null },
+    modifiedCatalog: { type: Object, default: null },
   },
+  data() { return { showReferences: true } },
   computed: {
     diff() {
       return buildRuleVersionDiff({
@@ -153,34 +159,6 @@ export default {
     },
     modelTypeLabel() {
       return MODEL_TYPE_LABELS[this.modelType] || '规则'
-    },
-    scriptReferences() {
-      const byKey = new Map((this.references || []).map(reference => [
-        `${reference._refType || reference.refType}:${reference._varId ?? reference.id}`,
-        reference,
-      ]))
-      const bindings = [this.leftVersion, this.rightVersion].flatMap(version => {
-        try {
-          const model = typeof version.modelJson === 'string' ? JSON.parse(version.modelJson) : version.modelJson
-          return Array.isArray(model?.scriptVarRefs) ? model.scriptVarRefs : []
-        } catch { return [] }
-      })
-      return bindings.map(binding => byKey.get(`${binding.refType}:${binding.varId}`)).filter(Boolean)
-    },
-    scriptFunctions() {
-      const functions = [...(this.functions || [])]
-      const codes = new Set(functions.map(item => item.funcCode || item.functionCode))
-      const bindings = [this.leftVersion, this.rightVersion].flatMap(version => {
-        try {
-          const model = typeof version.modelJson === 'string' ? JSON.parse(version.modelJson) : version.modelJson
-          return Array.isArray(model?.scriptVarRefs) ? model.scriptVarRefs : []
-        } catch { return [] }
-      })
-      bindings.filter(binding => binding.refType === 'FUNCTION' && binding.refCode && !codes.has(binding.refCode)).forEach(binding => {
-        functions.push({ id: binding.varId, funcCode: binding.refCode, funcName: binding.refCode })
-        codes.add(binding.refCode)
-      })
-      return functions
     },
   },
   methods: {
@@ -307,6 +285,7 @@ export default {
   background: var(--tianshu-success-bg);
   color: var(--tianshu-success-text);
 }
+.rule-script-diff-head { flex-wrap: wrap; }
 .rule-script-diff-head,
 .rule-script-ref-head {
   display: flex;

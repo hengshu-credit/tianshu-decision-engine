@@ -1,10 +1,10 @@
-import { shallowMount } from '@test-utils'
+import { mount, shallowMount } from '@test-utils'
 import ExpressionFormulaPreview from '@/components/expression/ExpressionFormulaPreview.vue'
 
 const vars = [{ _varId: 10, _refType: 'VARIABLE', varCode: 'age', varLabel: '年龄', varType: 'NUMBER' }]
 
 function mountPreview(operand = { kind: 'PATH', value: 'request.age', code: 'request.age' }) {
-  return shallowMount(ExpressionFormulaPreview, {
+  return mount(ExpressionFormulaPreview, {
     props: { operand, vars, functions: [] },
     stubs: {
       MonacoEditor: { name: 'MonacoEditor', template: '<textarea />' },
@@ -34,6 +34,23 @@ describe('ExpressionFormulaPreview', () => {
     await wrapper.setProps({ operand: null })
     expect(wrapper.get('.expression-formula-preview__code').text()).toBe('配置表达式后生成脚本')
     wrapper.unmount()
+  })
+
+  test('切换只读引用名称后仍可复制未经修改的表达式', async () => {
+    const wrapper = mountPreview({ kind: 'REFERENCE', refId: 10, refType: 'VARIABLE', code: 'age', value: 'age', label: '年龄', resolved: true })
+    try {
+      const script = wrapper.get('pre[aria-label="执行脚本"]')
+      expect(script.get('[data-content-part="name"]').attributes('data-label')).toBe('年龄')
+      expect(script.element.textContent).toBe('age')
+      const toggle = wrapper.findComponent({ name: 'ElSwitch' })
+      toggle.vm.$emit('update:modelValue', false)
+      await wrapper.vm.$nextTick()
+      expect(script.find('[data-content-part]').exists()).toBe(false)
+      expect(script.element.textContent).toBe('age')
+      toggle.vm.$emit('update:modelValue', true)
+      await wrapper.vm.$nextTick()
+      expect(script.get('[data-content-part="code"]').text()).toBe('age')
+    } finally { wrapper.unmount() }
   })
 
   test('双击进入编辑，取消恢复原脚本并回到预览', async() => {

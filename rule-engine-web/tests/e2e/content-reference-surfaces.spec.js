@@ -20,6 +20,37 @@ async function pick(page, input, code) {
 }
 const variable = { id: 1, varCode: 'clientCode', varLabel: '客户编码', varType: 'STRING', varSource: 'INPUT', version: 3 }
 
+test('函数实现脚本可切换原文并渲染当前列表页以外的引擎方法', async ({ page }) => {
+  const origin = process.env.E2E_DEV_BASE_URL || 'http://tianshu.local'
+  const script = 'requireCondition(prob != null, "需要概率");\nreturn numMax(0.01, prob);'
+  const fn = { id: 23, projectId: 1, scope: 'PROJECT', status: 1, funcCode: 'score', funcName: '评分转换',
+    implType: 'SCRIPT', returnType: 'NUMBER', paramsJson: '[]', implScript: script }
+  const catalog = [
+    { id: 51, funcCode: 'requireCondition', funcName: '校验脚本条件', returnType: 'BOOLEAN' },
+    { id: 52, funcCode: 'numMax', funcName: '两数最大值', returnType: 'NUMBER' },
+  ]
+  const apiData = new Map([
+    ['/api/rule/function/list', { records: [fn], total: 1 }],
+    ['/api/rule/function/project/1/all', catalog],
+  ])
+  const harness = await installDistRoutes(page, { origin, liveStatic: Boolean(process.env.E2E_DEV_BASE_URL), apiData })
+  await page.goto(origin + '/#/function')
+  await page.getByRole('row').filter({ hasText: '评分转换' }).getByRole('button', { name: '编辑', exact: true }).click()
+  const dialog = page.getByRole('dialog', { name: '编辑函数' })
+  const lines = dialog.locator('.monaco-editor .view-lines')
+  const toggle = dialog.getByRole('switch', { name: '显示引用名称与版本' })
+  await expect(lines).toContainText('校验脚本条件')
+  await expect(lines).toContainText('两数最大值')
+  await expect(lines).not.toContainText('未声明')
+  await toggle.press('Space')
+  await expect(lines.locator('.content-ref__metadata')).toHaveCount(0)
+  await expect(lines).toContainText('numMax')
+  await toggle.press('Space')
+  await expect(lines).toContainText('两数最大值')
+  expect(await page.evaluate(() => window.monaco.editor.getModels().find(model => model.getLanguageId() === 'ql').getValue())).toBe(script)
+  harness.assertClean()
+})
+
 for (const modelType of ['FLOW', 'SCRIPT', 'TREE']) test(`${modelType} 执行日志按函数和方法各自的返回类型展示标签`, async ({ page }) => {
   const origin = process.env.E2E_DEV_BASE_URL || 'http://tianshu.local'
   const apiData = createOperationsApiData()

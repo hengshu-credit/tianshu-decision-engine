@@ -186,17 +186,18 @@ function identity(option) {
   return `${option._refType}:${option._varId}`
 }
 
-const engineMethods = {
-  resourceVersionValue: '固定版本取值', invokeFunctionVersionById: '固定版本方法调用', resourceVersionStatus: '固定版本状态',
-}
 // 编译器生成的辅助调用可能不在项目方法目录内。Object 返回值取决于本次调用。
-const engineReturnTypes = {
-  resourceVersionValue: 'ANY', invokeFunctionVersionById: 'ANY', resourceVersionStatus: 'BOOLEAN',
-  setRuntimeValue: 'ANY', externalApiValue: 'ANY', writeRuleList: 'ANY', invokeFunctionById: 'ANY',
-  recordRuleSetItem: 'ANY', recordRuleSetSummary: 'ANY', sourceStatus: 'BOOLEAN', sourceStatusValue: 'ANY',
-  currentRule: 'MAP', currentRuleName: 'STRING', currentMatchedConditions: 'LIST', sizeOfValue: 'LONG',
-  hasMapValue: 'BOOLEAN', regexMatchValue: 'BOOLEAN', containsElementValue: 'BOOLEAN',
-  elementStartsWithValue: 'BOOLEAN', elementEndsWithValue: 'BOOLEAN',
+const engineMethods = {
+  resourceVersionValue: ['固定版本取值', 'ANY'], invokeFunctionVersionById: ['固定版本方法调用', 'ANY'],
+  resourceVersionStatus: ['固定版本状态', 'BOOLEAN'], setRuntimeValue: ['设置运行时值', 'ANY'],
+  externalApiValue: ['读取外数接口值', 'ANY'], writeRuleList: ['写入名单', 'ANY'],
+  invokeFunctionById: ['按 ID 调用方法', 'ANY'], recordRuleSetItem: ['记录规则集条目结果', 'ANY'],
+  recordRuleSetSummary: ['记录规则集汇总结果', 'ANY'], sourceStatus: ['判断来源状态', 'BOOLEAN'],
+  sourceStatusValue: ['读取来源状态', 'ANY'], currentRule: ['当前规则', 'MAP'],
+  currentRuleName: ['当前规则名称', 'STRING'], currentMatchedConditions: ['当前命中条件', 'LIST'],
+  sizeOfValue: ['读取长度', 'LONG'], hasMapValue: ['判断映射是否包含值', 'BOOLEAN'],
+  regexMatchValue: ['正则匹配', 'BOOLEAN'], containsElementValue: ['判断元素是否包含指定文本', 'BOOLEAN'],
+  elementStartsWithValue: ['匹配元素前缀', 'BOOLEAN'], elementEndsWithValue: ['匹配元素后缀', 'BOOLEAN'],
 }
 const syntaxCalls = new Set(['if', 'for', 'while', 'switch', 'catch', 'synchronized', 'return', 'throw', 'new', 'try', 'else', 'do'])
 function staticCallArguments(tokens, index) {
@@ -224,7 +225,7 @@ function staticString(token) {
 }
 
 function pinnedCallReference(code, tokens, index, pinned) {
-  if (!Object.hasOwn(engineMethods, code)) return null
+  if (!['resourceVersionValue', 'invokeFunctionVersionById', 'resourceVersionStatus'].includes(code)) return null
   const args = staticCallArguments(tokens, index)
   const functionCall = code === 'invokeFunctionVersionById'
   const refType = functionCall ? 'FUNCTION' : staticString(args[0])
@@ -248,7 +249,7 @@ function pinnedCallReference(code, tokens, index, pinned) {
 export function createQlReferenceCatalog(options = [], functions = [], bindings = []) {
   const functionOptions = functions.map(fn => ({
     varCode: fn.funcCode, varLabelText: fn.funcName, varType: declaredContentType(fn),
-    _varId: fn.id, _refType: 'FUNCTION', varObj: fn,
+    _varId: fn.id, _refType: 'FUNCTION', varObj: fn, builtin: fn.builtin === true,
   }))
   const allOptions = [...options, ...functionOptions]
   const byIdentity = new Map()
@@ -271,59 +272,48 @@ export function createQlReferenceCatalog(options = [], functions = [], bindings 
   }
   const byRoot = new Map()
   for (const option of displayOptions) {
-    if (!option.varCode || option._varId == null || !option._refType) continue
+    if (!option.varCode || !option._refType || (option._varId == null && !(option._refType === 'FUNCTION' && option.builtin))) continue
     const root = option.varCode.split(/[.[]/, 1)[0]
     const group = byRoot.get(root) || []
     group.push(option)
     byRoot.set(root, group)
   }
-  const functionsByCode = new Map()
-  for (const option of functionOptions) {
-    const group = functionsByCode.get(option.varCode) || []
-    group.push(option)
-    functionsByCode.set(option.varCode, group)
-  }
-  return { boundByCode, byRoot, functionsByCode }
+  return { boundByCode, byRoot }
 }
 
 /** 只生成展示标注，不从编码反推或写入 scriptVarRefs。 */
 export function collectQlScriptReferences(script, options = [], functions = [], bindings = [], versionReferences = [], catalog = createQlReferenceCatalog(options, functions, bindings)) {
   const tokens = tokenize(String(script || ''))
-  const { boundByCode, byRoot, functionsByCode } = catalog
+  const { boundByCode, byRoot } = catalog
   const locals = new Set(tokens.filter((token, index) => token.identifier &&
-    /^(var|boolean|byte|short|int|long|float|double|char|String|Object|List|Map)$/.test(tokens[index - 1]?.text)).map(token => token.text))
+    /^(function|def|macro|var|boolean|byte|short|int|long|float|double|char|String|Object|List|Map)$/.test(tokens[index - 1]?.text)).map(token => token.text))
   const { keys: outputKeys, bodyTokens: resultBodyTokens } = resultObjectReferences(tokens)
   const result = []
-  let decoratedCallEnd = -1
   tokens.forEach((token, index) => {
     const outputKey = outputKeys.has(index)
     // 输出只映射 key；value 可能是同名临时变量或任意表达式，保持原始代码。
-    if (token.start < decoratedCallEnd) return
-    if (!outputKey && (!token.identifier || tokens[index - 1]?.text === '.' && tokens[index + 1]?.text !== '(')) return
+    if (!outputKey && (!token.identifier || tokens[index - 1]?.text === '.' || locals.has(token.text))) return
     const code = outputKey ? outputKeys.get(index) : token.text
     const rootOptions = byRoot.get(code.split(/[.[]/, 1)[0]) || []
     const path = outputKey ? { code, segments: [{ code, end: token.end }], call: false } : readPath(tokens, index, rootOptions)
-    if (!outputKey && path.call && !syntaxCalls.has(path.code) && tokens[index - 1]?.text !== 'new') {
-      const bindingsForCode = boundByCode.get(path.code)
-      const matches = tokens[index - 1]?.text === '.' ? [] : (functionsByCode.get(path.code) || []).filter(item =>
-        !bindingsForCode || bindingsForCode.length === 1 && bindingsForCode[0].refType === 'FUNCTION' && String(bindingsForCode[0].varId) === String(item._varId))
-      const known = matches.length === 1 ? matches[0] : null
-      const builtin = tokens[index - 1]?.text !== '.' && !bindingsForCode && Object.hasOwn(engineReturnTypes, path.code)
-      const option = known || { _refType: 'FUNCTION', varCode: path.code, varLabelText: builtin && engineMethods[path.code] || path.code,
-        varType: builtin ? engineReturnTypes[path.code] : '', builtin }
-      decoratedCallEnd = path.segments.at(-1).end
-      result.push({ start: token.start, end: path.segments.at(-1).end, code: script.slice(token.start, path.segments.at(-1).end), option,
-        label: option.varLabelText || path.code, version: pickerVersionNumber(option) ?? option.varObj?.currentVersion,
-        bound: !!known && bindings.some(binding => binding.refType === 'FUNCTION' && String(binding.varId) === String(known._varId)) })
-      const pinned = pinnedCallReference(path.code, tokens, index, versionReferences)
+    if (!outputKey && path.call && path.code === token.text) {
+      if (syntaxCalls.has(path.code) || tokens[index - 1]?.text === 'new') return
+      const matches = rootOptions.filter(item => item._refType === 'FUNCTION' && item.varCode === path.code)
+      const builtin = !matches.length && !boundByCode.has(path.code) && Object.hasOwn(engineMethods, path.code)
+      if (matches.length !== 1 && !builtin) return
+      const option = matches[0] || { _refType: 'FUNCTION', varCode: path.code, varLabelText: engineMethods[path.code][0],
+        varType: engineMethods[path.code][1], builtin: true }
+      const binding = option.binding
+      result.push({ start: token.start, end: token.end, code: token.text, option,
+        label: binding?.label || option.varLabelText || token.text,
+        version: binding?.versionMode === 'FIXED' ? binding.displayVersion ?? binding.version : pickerVersionNumber(option) ?? option.varObj?.currentVersion,
+        bound: Boolean(binding) })
+      const pinned = option.builtin && pinnedCallReference(path.code, tokens, index, versionReferences)
       if (pinned) result.push(pinned)
       return
     }
     if (!outputKey && resultBodyTokens.has(index)) return
-    if (!outputKey && locals.has(token.text)) return
-    const candidates = rootOptions.filter(option =>
-      outputKey ? option.varCode === code && option._refType !== 'FUNCTION'
-        : option._refType === 'FUNCTION' ? path.call && path.code === token.text : !(path.call && path.code === token.text))
+    const candidates = rootOptions.filter(option => option._refType !== 'FUNCTION' && (!outputKey || option.varCode === code))
     const { operand } = resolvePathOperand(createPathOperand(path.code), candidates)
     if (!operand.resolved) return
     const segment = path.segments.find(item => item.code === operand.anchorPath)
@@ -375,15 +365,21 @@ function escapeMarkdown(value) {
   return plainLabel(value).replace(/[\\`*_{}[\]()<>#+.!|~-]/g, '\\$&')
 }
 
+export function qlReferenceDisplayParts(ref, versions = {}, catalogMode = 'LIVE') {
+  const state = versions[qlReferenceVersionKey(ref, catalogMode)]
+  const version = state?.version ?? ref.version
+  const parts = contentReferenceParts({ ...ref.option, varCode: ref.code, varLabelText: ref.label,
+    version, versionMode: ref.option.versionMode || (ref.option.binding?.versionMode === 'FIXED' ? 'FIXED' : undefined) }, [], false, 'editor')
+    .filter(part => ['source', 'type', 'name', 'code', 'version'].includes(part.key) && !(part.key === 'name' && part.text === ref.code))
+  const versionPart = parts.find(part => part.key === 'version')
+  if (versionPart && state?.loading && version == null) versionPart.text = '版本加载中'
+  return parts
+}
+
 export function buildQlReferenceDecorations(references, model, versions = {}, catalogMode = 'LIVE') {
   return references.flatMap(ref => {
     const state = versions[qlReferenceVersionKey(ref, catalogMode)]
-    const version = state?.version ?? ref.version
-    const parts = contentReferenceParts({ ...ref.option, varCode: ref.code, varLabelText: ref.label,
-      version, versionMode: ref.option.versionMode || (ref.option.binding?.versionMode === 'FIXED' ? 'FIXED' : undefined) }, [], false, 'editor')
-      .filter(part => ['source', 'type', 'name', 'code', 'version'].includes(part.key))
-    const versionPart = parts.find(part => part.key === 'version')
-    if (versionPart && state?.loading && version == null) versionPart.text = '版本加载中'
+    const parts = qlReferenceDisplayParts(ref, versions, catalogMode)
     const start = model.getPositionAt(ref.start), end = model.getPositionAt(ref.end)
     const hoverParts = ['source', 'type', 'name', 'code', 'version'].map(key => {
       const part = parts.find(part => part.key === key)

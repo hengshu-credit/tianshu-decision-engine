@@ -1,4 +1,4 @@
-import { API_MODULE_FIELDS, samplePathOptions, hasCondition } from './apiExecution'
+import { API_MODULE_FIELDS, samplePathOptions, hasCondition, parseExecution } from './apiExecution'
 
 const rawResponse = Object.freeze([
   { value: 'httpStatus', label: 'HTTP 状态码', type: 'INTEGER' },
@@ -76,6 +76,41 @@ export function apiStagePaths(config = {}, stage = 'RESULT', index = 0, branch =
   }
   return uniqueApiPaths([...base, ...actualRequest, ...stepPaths, ...samples, ...(['STEP_RESPONSE', 'STEP_POLL'].includes(stage) ? [...requestPaths, ...callbacks] : []),
     ...(branch && Object.hasOwn(branch, 'sample') ? samplePathOptions(branch.sample) : []), ...outputBranches.flatMap(response => responseStructure(response, '', target?.responseSample))])
+}
+
+export function appendExternalApiRefs(refs, apis) {
+  ;(apis || []).forEach(api => {
+    const apiId = api && api.id
+    if (apiId == null) return
+    const apiCode = api.apiCode || api.code || `api_${apiId}`
+    const apiLabel = api.apiName || api.name || apiCode
+    const paths = new Map(API_MODULE_FIELDS.map(field => [field.value, field]))
+    ;(api.resultFields || []).forEach(field => { if (field?.value) paths.set(field.value, field) })
+    if (api.executionConfig) {
+      try {
+        apiStagePaths(parseExecution(api.executionConfig), 'RESULT').forEach(field => {
+          if (field?.value && !paths.has(field.value)) paths.set(field.value, field)
+        })
+      } catch (error) { /* 当前 API 结构无效时仍保留通用调用上下文。 */ }
+    }
+    paths.forEach(field => {
+      const refCode = field.value === '$' ? apiCode : `${apiCode}.${field.value}`
+      refs.push({
+        id: apiId,
+        refCode,
+        refLabel: { label: `${apiLabel} · ${field.label}`, code: refCode },
+        varType: field.type || 'OBJECT',
+        category: 'external',
+        refType: 'EXTERNAL_API',
+        apiId,
+        apiCode,
+        apiLabel,
+        displayVersion: api.displayVersion,
+        relativePath: field.value,
+        varObj: { id: apiId, apiCode, apiName: apiLabel, refType: 'EXTERNAL_API', relativePath: field.value },
+      })
+    })
+  })
 }
 
 /** Capture paths are relative to the payload, independent of the runtime envelope. */

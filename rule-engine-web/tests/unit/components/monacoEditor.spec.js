@@ -2,6 +2,7 @@ import { mount } from '@test-utils'
 import { isProxy } from 'vue'
 import * as monaco from 'monaco-editor'
 import MonacoEditor from '@/components/MonacoEditor.vue'
+import { externalApiScriptEditors } from '@/utils/externalApiScriptEditors'
 
 describe('MonacoEditor', () => {
   test('加载 Monaco 期间卸载组件会取消等待，不留下计时器或创建编辑器', async () => {
@@ -171,6 +172,52 @@ describe('MonacoEditor', () => {
     expect(decorations[1].options.before.inlineClassName).toContain('content-ref__type--number')
     expect(decorations[2].options.before.content.trim()).toBe('风险分')
     expect(decorations[4].options.after.content.trim()).toBe('v4')
+    wrapper.unmount()
+  })
+
+  test('脚本开关只替换装饰，重新开启时使用当前未保存文本', async () => {
+    let frame
+    const raf = vi.spyOn(window, 'requestAnimationFrame').mockImplementation(callback => { frame = callback; return 1 })
+    const model = { getPositionAt: offset => ({ lineNumber: 1, column: offset + 1 }), setValue: vi.fn() }
+    editor.getModel.mockReturnValue(model)
+    editor.getValue.mockReturnValue('return body;')
+    editor.executeEdits = vi.fn()
+    editor.setSelection = vi.fn()
+    const wrapper = mount(MonacoEditor, {
+      props: { ...externalApiScriptEditors.response, value: 'return body;' },
+      stubs: { 'el-switch': {
+        props: ['modelValue'], emits: ['update:modelValue'],
+        template: '<button role="switch" :aria-checked="modelValue" @click="$emit(\'update:modelValue\', !modelValue)" />',
+      } },
+    })
+    try {
+      const toggle = wrapper.get('[role="switch"]')
+      expect(toggle.attributes('aria-checked')).toBe('true')
+      await toggle.trigger('click')
+      expect(editor.deltaDecorations).toHaveBeenLastCalledWith(['reference-decoration'], [])
+      editor.getValue.mockReturnValue('return apiMd5(rawBody);')
+      await toggle.trigger('click')
+      frame()
+      const names = editor.deltaDecorations.mock.lastCall[1].filter(item => item.options.description === 'engine-content-name')
+      expect(names.map(item => item.options.before.content.trim())).toEqual(['MD5 摘要', '原始响应文本'])
+      expect(editor.executeEdits).not.toHaveBeenCalled()
+      expect(editor.setSelection).not.toHaveBeenCalled()
+      expect(model.setValue).not.toHaveBeenCalled()
+      expect(monaco.editor.create).toHaveBeenCalledTimes(1)
+      expect(wrapper.emitted('update:value')).toBeUndefined()
+    } finally { wrapper.unmount(); raf.mockRestore() }
+  })
+
+  test.each(['json', 'sql', 'plaintext', 'javascript'])('%s 文本编辑器没有引擎开关', language => {
+    const wrapper = mount(MonacoEditor, { props: { language } })
+    expect(wrapper.find('[aria-label="显示引用名称与版本"]').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
+  test.each([true, false])('外部工具栏控制渲染状态 %s 时编辑器不重复创建开关', showReferenceDecorations => {
+    const wrapper = mount(MonacoEditor, { props: { language: 'ql', showReferenceDecorations } })
+    expect(wrapper.find('[aria-label="显示引用名称与版本"]').exists()).toBe(false)
+    expect(wrapper.vm.renderReferences).toBe(showReferenceDecorations)
     wrapper.unmount()
   })
 

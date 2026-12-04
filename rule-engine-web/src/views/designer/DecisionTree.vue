@@ -276,6 +276,7 @@
               <edge-properties-editor
                 :model-value="edgeProps"
                 :condition-root="edgeConditionRoot"
+                :version-references="scriptVersionReferences"
                 :mode="edgeCondMode"
                 :vars="varPickerOptions"
                 :functions="projectFunctions"
@@ -347,6 +348,7 @@
                     :priority="edgePriority(edge, ei)"
                     :target-name="edgeTargetName(edge)"
                     :parse-condition-config="parseConditionConfig"
+                    :version-references="scriptVersionReferences"
                     :vars="varPickerOptions"
                     :functions="projectFunctions"
                     :list-options="projectLists"
@@ -395,9 +397,8 @@
                 </div>
 
                 <div v-else class="cond-script">
-                  <pre class="script-readonly">{{
-                    scriptPreview || '（请在可视化模式配置动作）'
-                  }}</pre>
+                  <ql-script-preview :value="scriptPreview" :references="varPickerOptions" :functions="projectFunctions"
+                    :version-references="scriptVersionReferences" class="script-readonly" empty-text="（请在可视化模式配置动作）" />
                 </div>
 
                 <div class="hint-box" style="margin-top: 6px">
@@ -503,6 +504,7 @@ import varPickerMixin from '@/mixins/varPickerMixin'
 import ruleCallMixin from '@/mixins/ruleCallMixin'
 import ruleDraftMixin from '@/mixins/ruleDraftMixin'
 import ScriptPanel from '@/components/common/ScriptPanel.vue'
+import QlScriptPreview from '@/components/common/QlScriptPreview.vue'
 import DesignerTestDialog from '@/components/common/DesignerTestDialog.vue'
 import RuleDraftReadOnly from '@/components/rule/RuleDraftReadOnly.vue'
 import RuleDesignerActionBar from '@/components/rule/RuleDesignerActionBar.vue'
@@ -605,6 +607,7 @@ export default {
     EndNodeScopeDialog,
     FlowNodeAddMenu,
     ScriptPanel,
+    QlScriptPreview,
     ActionBlockEditor,
     EdgePropertiesEditor,
     GatewayBranchEditor,

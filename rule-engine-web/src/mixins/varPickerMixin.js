@@ -23,11 +23,10 @@ import { listAllFunctionsByProject } from '@/api/function'
 import { listAllModelsByProject } from '@/api/model'
 import { listLibraries } from '@/api/ruleList'
 import { listAvailableApiConfigs } from '@/api/datasource'
-import { API_MODULE_FIELDS, parseExecution } from '@/utils/apiExecution'
-import { apiStagePaths } from '@/utils/apiContext'
+import { appendExternalApiRefs } from '@/utils/apiContext'
 import { varTypeTagColor, varTypeLabel as _varTypeLabel } from '@/constants/varTypes'
 import { makeRefLabel } from '@/utils/varDisplay'
-import { buildPickerOptions, buildReferenceCatalog } from '@/utils/referenceCatalog'
+import { applyFrozenReferenceLabels, buildPickerOptions, buildReferenceCatalog } from '@/utils/referenceCatalog'
 import { collectOperandReferences, syncOperandReference } from '@/utils/operand'
 import { requireExecutionIdentity } from '@/utils/ruleTestExecutionSource'
 import { getCurrentUser, hasPermission } from '@/security/permissionState'
@@ -215,13 +214,7 @@ export default {
             this.referenceCatalogMode = 'FROZEN'
             this.applyReferenceCatalog(catalog.variables, catalog.objectTree, catalog.models, catalog.functions, catalog.apis, catalog.lists)
             this.projectFunctions = this.projectFunctions.map(fn => ({ ...fn, catalogMode: 'FROZEN' }))
-            for (const ref of this.projectRefs) {
-              const label = catalog.displayLabels?.[`${ref.refType}:${ref.id}`]
-              // Older script projections used the script identifier as their field label.
-              if (typeof label !== 'string' || !label || label === ref.refCode && ref.refLabel?.label) continue
-              ref.refLabel = { ...ref.refLabel, label }
-              ref.displayName = [label, ref.refCode].filter(Boolean).join(' ')
-            }
+            applyFrozenReferenceLabels(this.projectRefs, catalog.displayLabels)
             if (typeof this.applyFrozenRuleCallOptions === 'function') this.applyFrozenRuleCallOptions(catalog.rules, definitionId)
             for (const ref of this.projectRefs.filter(item => item.varType === 'ENUM')) {
               const raw = ref.varObj?.validValues || ref.varObj?.valueRange || []
@@ -332,40 +325,7 @@ export default {
         })
       })
     },
-    appendExternalApiRefs(refs, apis) {
-      ;(apis || []).forEach(api => {
-        const apiId = api && api.id
-        if (apiId == null) return
-        const apiCode = api.apiCode || api.code || `api_${apiId}`
-        const apiLabel = api.apiName || api.name || apiCode
-        const paths = new Map(API_MODULE_FIELDS.map(field => [field.value, field]))
-        ;(api.resultFields || []).forEach(field => { if (field?.value) paths.set(field.value, field) })
-        if (api.executionConfig) {
-          try {
-            apiStagePaths(parseExecution(api.executionConfig), 'RESULT').forEach(field => {
-              if (field?.value && !paths.has(field.value)) paths.set(field.value, field)
-            })
-          } catch (error) { /* 当前 API 结构无效时仍保留通用调用上下文。 */ }
-        }
-        paths.forEach(field => {
-          const refCode = field.value === '$' ? apiCode : `${apiCode}.${field.value}`
-          refs.push({
-            id: apiId,
-            refCode,
-            refLabel: { label: `${apiLabel} · ${field.label}`, code: refCode },
-            varType: field.type || 'OBJECT',
-            category: 'external',
-            refType: 'EXTERNAL_API',
-            apiId,
-            apiCode,
-            apiLabel,
-            displayVersion: api.displayVersion,
-            relativePath: field.value,
-            varObj: { id: apiId, apiCode, apiName: apiLabel, refType: 'EXTERNAL_API', relativePath: field.value },
-          })
-        })
-      })
-    },
+    appendExternalApiRefs,
 
     /**
      * 根据定义 ID 拉取项目下变量树、常量、对象字段与函数列表，并组装 projectRefs。

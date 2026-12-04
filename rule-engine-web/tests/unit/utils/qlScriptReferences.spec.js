@@ -30,22 +30,44 @@ describe('QL 脚本行内引擎引用', () => {
     }
     expect(unusedCode).not.toHaveBeenCalled()
   })
-  test('内置方法、普通方法和链式方法均逆向展示，不伪造函数 ID', () => {
+  test('标注内置方法，普通实例和链式方法保留源码，不伪造函数 ID', () => {
     const script = 'return resourceVersionValue("VARIABLE", "548", "BUSINESS_VERSION:948", "") + obj.getName().trim();'
     const refs = collectQlScriptReferences(script)
-    expect(refs.map(item => item.code)).toEqual(['resourceVersionValue', 'obj.getName', 'trim'])
+    expect(refs.map(item => item.code)).toEqual(['resourceVersionValue'])
     expect(refs[0].label).toBe('固定版本取值')
     expect(refs[0].option.builtin).toBe(true)
     expect(refs.every(item => item.option._varId == null)).toBe(true)
   })
   test('普通方法名不会命中对象原型属性而被冒充为引擎内置方法', () => {
     const refs = collectQlScriptReferences('constructor(); toString();')
-    expect(refs.map(item => item.label)).toEqual(['constructor', 'toString'])
-    expect(refs.every(item => item.option.builtin === false)).toBe(true)
+    expect(refs).toEqual([])
   })
   test('引擎辅助函数保留确定或动态的返回类型，同名成员不借用内置签名', () => {
     const refs = collectQlScriptReferences('sourceStatus(); sizeOfValue(); setRuntimeValue(); obj.sourceStatus();')
-    expect(refs.map(ref => ref.option.varType)).toEqual(['BOOLEAN', 'LONG', 'ANY', ''])
+    expect(refs.map(ref => ref.option.varType)).toEqual(['BOOLEAN', 'LONG', 'ANY'])
+  })
+  test('函数编码变更仍按已绑定 ID 展示名称与版本，缺失或冲突的绑定不认领同名函数', () => {
+    const catalog = [{ id: '8', funcCode: 'newRisk', funcName: '新计分', returnType: 'NUMBER', displayVersion: 3 },
+      { id: '9', funcCode: 'oldRisk', funcName: '另一方法', returnType: 'BOOLEAN' }]
+    const binding = { varId: '8', refType: 'FUNCTION', refCode: 'oldRisk' }
+    expect(collectQlScriptReferences('oldRisk()', [], catalog, [binding])).toMatchObject([
+      { code: 'oldRisk', label: '新计分', version: 3, bound: true, option: { _varId: '8', varType: 'NUMBER' } },
+    ])
+    expect(collectQlScriptReferences('oldRisk()', [], catalog, [{ ...binding, varId: '99' }])).toEqual([])
+    expect(collectQlScriptReferences('oldRisk()', [], catalog, [binding, { ...binding, varId: '9' }])).toEqual([])
+  })
+  test('局部方法声明、同名成员和未知调用不匹配目录，入参仍可标注', () => {
+    const refs = collectQlScriptReferences('function risk(x) { return x; }; risk(age); obj.risk(age); new risk(); unknown(age);', options, functions)
+    expect(refs.map(ref => ref.code)).toEqual(['age', 'age', 'age'])
+  })
+  test('支持明确声明的无资源 ID 内置签名，普通资源不能省略 ID', () => {
+    const catalog = createQlReferenceCatalog([], [
+      { funcCode: 'apiMd5', funcName: '计算 MD5', returnType: 'STRING', builtin: true },
+      { funcCode: 'unverified', funcName: '缺少身份', returnType: 'NUMBER' },
+    ])
+    const refs = collectQlScriptReferences('apiMd5(value); unverified();', [], [], [], [], catalog)
+    expect(refs).toMatchObject([{ label: '计算 MD5', option: { builtin: true, varType: 'STRING' }, bound: false }])
+    expect(refs[0].option._varId).toBeUndefined()
   })
   test('固定版本调用按 ID、版本来源和版本 ID 精确反解，不能串当前资源或其他版本', () => {
     const script = 'resourceVersionValue("VARIABLE", "9007199254740993", "BUSINESS_VERSION:948", "")'
@@ -54,6 +76,10 @@ describe('QL 脚本行内引擎引用', () => {
     expect(refs).toHaveLength(2)
     expect(refs[1]).toMatchObject({ inlineMetadata: true, code: 'Old_AGE', label: '历史年龄', version: 3, option: { _varId: '9007199254740993' } })
     expect(collectQlScriptReferences(script.replace(':948', ':949'), options, [], [], pinned)).toHaveLength(1)
+    const helper = { builtin: true, funcCode: 'resourceVersionValue', funcName: '固定版本取值', returnType: 'ANY' }
+    expect(collectQlScriptReferences(script, options, [helper], [], pinned)[1]).toEqual(refs[1])
+    const custom = { ...helper, builtin: false, id: '77', funcName: '历史同名函数' }
+    expect(collectQlScriptReferences(script, options, [custom], [], pinned)).toMatchObject([{ label: '历史同名函数' }])
     expect(script).toContain('"9007199254740993"')
   })
   test('入参、赋值出参和函数均可展示，源码与稳定引用不被改写', () => {
@@ -78,7 +104,7 @@ describe('QL 脚本行内引擎引用', () => {
 
   test('字符串、注释、相似名称、其他对象成员和非调用函数名不被渲染', () => {
     const script = `// age risk(age)\n"age" + 'result'; /* 客户.地址.城市 */\nother.age + ageExtra + risk + obj.risk(age);`
-    expect(collectQlScriptReferences(script, options, functions).map(ref => script.slice(ref.start, ref.end))).toEqual(['obj.risk', 'age'])
+    expect(collectQlScriptReferences(script, options, functions).map(ref => script.slice(ref.start, ref.end))).toEqual(['age'])
   })
 
   test('支持带空白的路径和字符串下标，未闭合字符串不误标注', () => {

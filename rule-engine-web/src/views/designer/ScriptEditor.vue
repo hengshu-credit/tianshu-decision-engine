@@ -229,7 +229,6 @@ import { listFieldVersions } from '@/api/fieldPickerVersion'
 import {
   collectQlScriptReferences,
   createQlReferenceCatalog,
-  buildQlReferenceDecorations,
   qlReferenceVersionIdentity,
   qlReferenceVersionKey,
   previewBindingRename,
@@ -280,7 +279,6 @@ export default {
       monacoEditor: null,
       qlProviderDisposables: [],
       showEngineReferences: true,
-      referenceDecorationIds: [],
       referenceVersions: {},
       referenceVersionRequest: 0,
       pendingVarInsertions: [],
@@ -405,19 +403,10 @@ export default {
   },
   beforeUnmount() {
     this.referenceVersionRequest++
-    this.monacoEditor?.deltaDecorations(this.referenceDecorationIds, [])
     this.stopVarPanelResize()
     this.disposeQlProviders()
   },
   methods: {
-    refreshReferenceDecorations() {
-      const editor = this.monacoEditor
-      const model = editor?.getModel()
-      if (!model) return
-      const decorations = this.showEngineReferences
-        ? buildQlReferenceDecorations(this.scriptReferences, model, this.referenceVersions, this.referenceCatalogMode) : []
-      this.referenceDecorationIds = editor.deltaDecorations(this.referenceDecorationIds, decorations)
-    },
     resetReferenceVersions() {
       this.referenceVersionRequest++
       this.referenceVersions = {}

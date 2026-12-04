@@ -29,6 +29,9 @@
   <div v-else class="config-value" :class="{ 'config-value--bare': bare }">
     <span v-if="!bare" class="config-label">{{ node.title }}</span>
     <operand-value-display v-if="node.operand" :operand="node.operand" compact />
+    <ql-script-preview v-else-if="typeof node.qlScript === 'string'" :value="node.qlScript" :bindings="node.bindings"
+      :references="scriptCatalog?.references" :functions="scriptCatalog?.functions"
+      :version-references="scriptCatalog?.versionReferences" empty-text="未配置" />
     <pre v-else-if="code" class="config-code">{{ node.text }}</pre>
     <span v-else>{{ node.text }}</span>
   </div>
@@ -36,13 +39,17 @@
 <script>
 import ConditionGroupEditor from '@/components/decision/ConditionGroupEditor.vue'
 import OperandValueDisplay from './OperandValueDisplay.vue'
+import QlScriptPreview from './QlScriptPreview.vue'
+import { externalApiScriptEditors } from '@/utils/externalApiScriptEditors'
 
 export default {
   name: 'VersionBusinessNode',
-  components: { ConditionGroupEditor, OperandValueDisplay },
+  components: { ConditionGroupEditor, OperandValueDisplay, QlScriptPreview },
+  inject: { versionScriptCatalog: { default: null } },
   props: { node: { type: Object, required: true }, bare: Boolean },
   data: () => ({ folded: false }),
   computed: {
+    scriptCatalog() { return this.node.scriptStage ? externalApiScriptEditors[this.node.scriptStage] : this.versionScriptCatalog },
     code() { return ['sql', 'sqlTemplate', 'querySql', 'script', 'implScript', 'requestScript', 'responseScript'].includes(this.node.key) },
     visibleChildren() {
       return this.node.children.filter(child => !(this.node.kind === 'action' && child.key === 'actionType' && this.node.title.startsWith(child.text)) && !(child.key === 'ruleName' && child.text === this.node.title))

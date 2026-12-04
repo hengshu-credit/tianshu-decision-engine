@@ -56,7 +56,10 @@
         生成表达式
       </el-button>
       <div v-if="conditionRoot?.children?.length || conditionRoot?.type === 'leaf'" class="generated-expr">{{ conditionSummary }}</div>
-      <details v-if="modelValue.conditionExpr" class="generated-expr"><summary>查看生成表达式</summary><code>{{ modelValue.conditionExpr }}</code></details>
+      <details v-if="modelValue.conditionExpr" class="generated-expr">
+        <summary>查看生成表达式</summary>
+        <ql-script-preview :value="modelValue.conditionExpr" :references="editorReferences" :functions="functions" :version-references="versionReferences" />
+      </details>
     </div>
     <MonacoEditor
       v-else
@@ -65,6 +68,7 @@
       height="110px"
       :references="editorReferences"
       :functions="functions"
+      :version-references="versionReferences"
       :options="{ ariaLabel: 'QLExpress 条件表达式', minimap: { enabled: false }, wordWrap: 'on' }"
       @update:value="updateProperty('conditionExpr', $event)"
     />
@@ -77,17 +81,19 @@ import { markRaw } from 'vue'
 import { Check } from '@element-plus/icons-vue'
 import ConditionGroupEditor from '@/components/decision/ConditionGroupEditor.vue'
 import MonacoEditor from '@/components/MonacoEditor.vue'
+import QlScriptPreview from '@/components/common/QlScriptPreview.vue'
 import { formatConditionTreeDescription } from '@/utils/expressionDisplay'
 
 export default {
   name: 'EdgePropertiesEditor',
-  components: { ConditionGroupEditor, MonacoEditor },
+  components: { ConditionGroupEditor, MonacoEditor, QlScriptPreview },
   props: {
     modelValue: { type: Object, required: true },
     conditionRoot: { type: Object, default: null },
     mode: { type: String, default: 'visual' },
     vars: { type: Array, default: () => [] },
     functions: { type: Array, default: () => [] },
+    versionReferences: { type: Array, default: () => [] },
     listOptions: { type: Array, default: () => [] },
     selectedVars: { type: Array, default: () => [] },
     getVarOptionsFn: { type: Function, default: null },
@@ -152,7 +158,6 @@ export default {
   background: var(--tianshu-designer-accent-bg);
   border: 1px solid var(--tianshu-designer-accent-border);
   border-radius: 4px;
-  code { font-family: 'Consolas', monospace; font-size: 12px; color: var(--el-color-primary); overflow-wrap: anywhere; }
 }
 .hint-box { padding: 6px 8px; font-size: 12px; line-height: 1.6; color: var(--tianshu-text-tertiary); background: var(--tianshu-bg-muted); border-radius: 4px; }
 .condition-hint { margin-top: 6px; }

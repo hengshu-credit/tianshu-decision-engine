@@ -43,6 +43,7 @@
       <version-preview-region v-show="!folded.has(row.key)" :label="(row.right || row.left).title">
         <div class="pane-grid">
           <version-config-section v-for="pane in panes" :key="pane.side" :section="row[pane.side]"
+            :catalog="pane.side === 'left' ? originalCatalog : modifiedCatalog"
             :version-label="comparing ? pane.label : ''" absent-label="此版本未配置" />
         </div>
       </version-preview-region>
@@ -61,6 +62,7 @@ const props = defineProps({
   original: { type: [String, Object], default: '' }, comparing: Boolean,
   originalLabel: { type: String, default: '基准版本' }, modifiedLabel: { type: String, default: '当前版本' },
   originalVersion: { type: Object, default: null }, modifiedVersion: { type: Object, default: null },
+  originalCatalog: { type: Object, default: null }, modifiedCatalog: { type: Object, default: null },
 })
 const tagType = { added: 'success', removed: 'danger', changed: 'warning' }
 const changeLabel = { added: '新增', removed: '移除', changed: '已修改' }

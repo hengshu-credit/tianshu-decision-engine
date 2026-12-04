@@ -196,6 +196,25 @@ describe('FunctionList — 函数操作', () => {
   beforeEach(async () => { wrapper = await mountAndWait() })
   afterEach(() => { if (wrapper) wrapper.unmount() })
 
+  test('脚本目录独立于分页筛选，切换作用域后丢弃上个项目迟到的声明', async () => {
+    let finishProjectRead
+    const builtin = { id: '51', funcCode: 'numMax', funcName: '两数最大值', returnType: 'NUMBER' }
+    functionApi.listAllFunctionsByProject
+      .mockImplementationOnce(() => new Promise(resolve => { finishProjectRead = resolve }))
+      .mockResolvedValueOnce({ data: [builtin] })
+    wrapper.vm.handleEdit({ id: '1', implType: 'SCRIPT', projectId: '17', scope: 'PROJECT' })
+    await nextTick()
+    expect(functionApi.listAllFunctionsByProject).toHaveBeenCalledWith('17')
+    wrapper.vm.editForm.scope = 'GLOBAL'
+    await nextTick()
+    await nextTick()
+    expect(functionApi.listAllFunctionsByProject).toHaveBeenCalledWith(0)
+    finishProjectRead({ data: [{ id: '66', funcCode: 'projectOnly', funcName: '仅项目可见', returnType: 'STRING' }] })
+    await nextTick()
+    expect(wrapper.vm.scriptFunctions).toEqual([builtin])
+    expect(wrapper.vm.funcList.map(fn => fn.funcCode)).not.toContain('numMax')
+  })
+
   test('handleCreate 打开创建弹窗并设置默认值', () => {
     wrapper.vm.handleCreate()
     expect(wrapper.vm.dialogVisible).toBe(true)

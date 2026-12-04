@@ -413,7 +413,7 @@
             v-model:value="editForm.implScript"
             language="ql"
             height="180px"
-            :functions="funcList"
+            :functions="scriptFunctions"
           />
         </el-form-item>
       </el-form>
@@ -583,6 +583,7 @@ import {
   createFunction,
   updateFunction,
   deleteFunction,
+  listAllFunctionsByProject,
   listFunctions,
   listVersions,
   compareVersions,
@@ -630,6 +631,7 @@ export default {
       projectLoadError: '',
       functionLoadError: '',
       funcList: [],
+      scriptFunctions: [],
       total: 0,
       qp: {
         pageNum: 1,
@@ -713,6 +715,10 @@ export default {
   },
   name: 'FunctionList',
   computed: {
+    scriptProjectId() {
+      if (!this.dialogVisible || this.editForm.implType !== 'SCRIPT') return null
+      return this.editForm.scope === 'PROJECT' ? this.editForm.projectId || 0 : 0
+    },
     functionCodeError() {
       if (this.originalBuiltinCode === this.editForm.funcCode && this.editForm.scope === 'GLOBAL') return ''
       return reservedCodeError(this.editForm.funcCode)
@@ -753,6 +759,18 @@ export default {
     this.loadFunctions()
   },
   watch: {
+    async scriptProjectId(projectId, _previous, onCleanup) {
+      this.scriptFunctions = []
+      if (projectId == null) return
+      let active = true
+      onCleanup(() => { active = false })
+      try {
+        const response = await listAllFunctionsByProject(projectId)
+        if (active) this.scriptFunctions = response?.data || []
+      } catch (error) {
+        if (active) this.notifyOperationError(error, '读取脚本函数目录失败')
+      }
+    },
     '$route.query.testId': { immediate: true, handler(id) {
       if (this.$route.path === '/function' && /^[1-9]\d*$/.test(id || '')) this.openSavedFunctionTest(id)
     } },

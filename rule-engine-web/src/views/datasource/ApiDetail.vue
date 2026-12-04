@@ -446,7 +446,7 @@
                 <el-form-item label="请求前置脚本">
                   <monaco-editor
                     v-model:value="form.requestScript"
-                    language="javascript"
+                    v-bind="externalApiScriptEditors.request"
                     height="300px"
                   />
                   <div class="field-help">
@@ -459,7 +459,7 @@
                 <el-form-item label="响应后置脚本">
                   <monaco-editor
                     v-model:value="form.responseScript"
-                    language="javascript"
+                    v-bind="externalApiScriptEditors.response"
                     height="300px"
                   />
                   <div class="field-help">
@@ -1260,6 +1260,7 @@ import {
   updateApiConfig,
 } from '@/api/datasource'
 import { apiStagePaths, captureFieldPaths } from '@/utils/apiContext'
+import { externalApiScriptEditors } from '@/utils/externalApiScriptEditors'
 import ApiRequestSampleEditor from '@/components/common/ApiRequestSampleEditor.vue'
 import ResponseConditionTreeEditor from '@/components/common/ResponseConditionTreeEditor.vue'
 import ResourcePreflightPanel from '@/components/common/ResourcePreflightPanel.vue'
@@ -1274,6 +1275,7 @@ export default {
   data() {
     return {
       datasourceOptions: [],
+      externalApiScriptEditors,
       initializing: true,
       initializationError: '',
       initializationId: 0,

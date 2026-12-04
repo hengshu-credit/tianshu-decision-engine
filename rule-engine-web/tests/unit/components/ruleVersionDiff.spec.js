@@ -69,7 +69,7 @@ describe('RuleVersionDiff', () => {
       { script: 'result = age + 1;', scriptVarRefs: [{ refCode: 'age', varId: 2, refType: 'VARIABLE' }] }
     )
     await wrapper.setProps({
-      references: [{ varCode: 'age', varLabel: '年龄', varType: 'INTEGER', _varId: 1, _refType: 'VARIABLE' }],
+      originalCatalog: { references: [{ varCode: 'age', varLabel: '年龄', varType: 'INTEGER', _varId: 1, _refType: 'VARIABLE' }] },
     })
     await wrapper.vm.$nextTick()
 
@@ -77,8 +77,18 @@ describe('RuleVersionDiff', () => {
     expect(wrapper.find('.rule-script-ref-diff').text()).toContain('变量 ID')
     expect(wrapper.find('.rule-script-ref-diff').text()).toContain('1')
     expect(wrapper.find('.rule-script-ref-diff').text()).toContain('2')
-    expect(originalEditor.deltaDecorations).toHaveBeenCalled()
-    expect(modifiedEditor.deltaDecorations).toHaveBeenCalled()
+    const toggle = wrapper.getComponent({ name: 'ElSwitch' })
+    for (const enabled of [false, true]) {
+      toggle.vm.$emit('update:modelValue', enabled)
+      await wrapper.vm.$nextTick()
+      const left = originalEditor.deltaDecorations.mock.lastCall[1]
+      const right = modifiedEditor.deltaDecorations.mock.lastCall[1]
+      expect(left.length > 0).toBe(enabled)
+      // 对比版本绑定另一个 ID，不能借用基准版本中同编码变量的元数据。
+      expect(right).toEqual([])
+    }
+    expect(originalModel.setValue).not.toHaveBeenCalled()
+    expect(modifiedModel.setValue).not.toHaveBeenCalled()
     wrapper.unmount()
     delete window.monaco
   })

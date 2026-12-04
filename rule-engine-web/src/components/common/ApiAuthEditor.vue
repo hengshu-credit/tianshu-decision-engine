@@ -26,7 +26,7 @@
         <el-form-item label="Token 放置方式"><el-select :model-value="value.tokenPlacement" @update:model-value="set('tokenPlacement', $event)"><el-option label="写入请求 Header" value="HEADER" /><el-option label="仅供请求脚本使用" value="SCRIPT_ONLY" /></el-select></el-form-item>
         <el-form-item label="Token Header"><el-input :model-value="value.tokenHeaderName" @update:model-value="set('tokenHeaderName', $event)" /></el-form-item>
         <el-form-item label="Token 前缀"><el-input :model-value="value.tokenPrefix" placeholder="如 Bearer 后跟空格，原样保留" @update:model-value="set('tokenPrefix', $event)" /></el-form-item>
-        <el-collapse><el-collapse-item title="Token 响应处理脚本"><monaco-editor :value="value.tokenResponseScript" language="javascript" height="160px" @update:value="set('tokenResponseScript', $event)" /></el-collapse-item></el-collapse>
+        <el-collapse><el-collapse-item title="Token 响应处理脚本"><monaco-editor :value="value.tokenResponseScript" v-bind="tokenScriptEditor" height="160px" @update:value="set('tokenResponseScript', $event)" /></el-collapse-item></el-collapse>
       </template>
     </template>
   </section>
@@ -37,11 +37,12 @@ import ApiObjectValueEditor from './ApiObjectValueEditor.vue'
 import ProtocolPathPicker from './ProtocolPathPicker.vue'
 import MonacoEditor from '@/components/MonacoEditor.vue'
 import { samplePathOptions } from '@/utils/apiExecution'
+import { externalApiScriptEditors } from '@/utils/externalApiScriptEditors'
 export default {
   components: { ApiValueEditor, ApiObjectValueEditor, ProtocolPathPicker, MonacoEditor },
   props: { value: { type: Object, required: true }, type: { type: String, required: true }, vars: { type: Array, default: () => [] }, functions: { type: Array, default: () => [] }, modules: { type: Array, default: () => [] } },
   emits: ['update:value'],
-  data() { return { sampleText: JSON.stringify(this.value.responseSample || {}, null, 2), sampleError: '', bodyError: '' } },
+  data() { return { tokenScriptEditor: externalApiScriptEditors.tokenResponse, sampleText: JSON.stringify(this.value.responseSample || {}, null, 2), sampleError: '', bodyError: '' } },
   computed: {
     rawBody() { return ['TOKEN_API', 'OAUTH2'].includes(this.type) && !/json|form/i.test(this.value.contentType || 'application/json') },
     responsePaths() { return [...(Object.hasOwn(this.value, 'responseSample') ? samplePathOptions(this.value.responseSample, 'body') : [{ value: 'body', label: '响应体', type: 'OBJECT' }]), { value: 'headers', label: '响应头', type: 'MAP' }, { value: 'httpStatus', label: 'HTTP 状态码', type: 'INTEGER' }] },

@@ -1345,15 +1345,16 @@
         <version-snapshot-panel v-else-if="versionCompare?.left && versionCompare?.right" historical comparing
           resource-type="RULE" :model-type="rule.modelType" :snapshot="versionCompare.right" :original="versionCompare.left"
           :original-label="versionDisplayLabel(versionCompare.left)" :modified-label="versionDisplayLabel(versionCompare.right)">
-          <template #detail>
+          <template #detail="{ originalCatalog, modifiedCatalog }">
             <rule-version-diff script-height="auto" :model-type="rule.modelType" :left-version="versionCompare.left" :right-version="versionCompare.right"
-              :references="ruleVersionReferences" :functions="idempotencyFunctions" />
+              :original-catalog="originalCatalog" :modified-catalog="modifiedCatalog" />
           </template>
-          <template #technical>
+          <template #technical="{ originalCatalog, modifiedCatalog }">
             <div class="version-compare-grid">
               <div v-for="side in ['left', 'right']" :key="side">
                 <strong>{{ versionDisplayLabel(versionCompare[side]) }} · 编译脚本</strong>
-                <pre>{{ versionCompare[side].compiledScript || '此版本未保存编译脚本' }}</pre>
+                <ql-script-preview :value="versionCompare[side].compiledScript" v-bind="side === 'left' ? originalCatalog : modifiedCatalog"
+                  :bindings="historicalScriptBindings(versionCompare[side].modelJson)" empty-text="此版本未保存编译脚本" />
               </div>
             </div>
           </template>
@@ -1391,6 +1392,8 @@ import { pageTabState } from '@/mixins/pageTabState'
 import { declaredContentType } from '@/constants/varTypes'
 import DismissibleGuidance from '@/components/common/DismissibleGuidance.vue'
 import VersionSnapshotPanel from '@/components/common/VersionSnapshotPanel.vue'
+import QlScriptPreview from '@/components/common/QlScriptPreview.vue'
+import { historicalScriptBindings } from '@/utils/historicalScriptCatalog'
 import { loadPagedCatalog } from '@/utils/pagedCatalog'
 import { PLATFORM_CODES } from '@/utils/platformResponse'
 
@@ -1662,6 +1665,7 @@ export default {
     }
   },
   components: { ResourceWorkspaceDrawer, DismissibleGuidance, VersionSnapshotPanel,
+    QlScriptPreview,
     SaveRuleTestInput, ApiScenarioPanel,
     RuleVersionDiff,
     RuleLifecyclePanel,
@@ -1815,9 +1819,6 @@ export default {
     idempotencyFunctions() {
       return IDEMPOTENCY_PURE_FUNCTIONS
     },
-    ruleVersionReferences() {
-      return Object.values(this.varMap || {})
-    },
     idempotencyFormulaPreview() {
       return (this.openApiForm.idempotency?.components || []).map((item, index) => ({
         index: index + 1,
@@ -1939,6 +1940,7 @@ export default {
     },
   },
   methods: {
+    historicalScriptBindings,
     importOpenRequestSample() {
       try {
         const sample = JSON.parse(this.openRequestSampleText)

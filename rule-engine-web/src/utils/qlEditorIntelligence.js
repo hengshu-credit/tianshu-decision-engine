@@ -3,6 +3,17 @@ import { contentSourceIcon, contentTypeTitle } from '@/utils/contentDisplay'
 import { declaredContentType } from '@/constants/varTypes'
 import { pickerVersionNumber, resourceVersionIdentity } from '@/utils/resourceVersion'
 
+export function normalizeQlEditorReferences(references) {
+  return references.map(reference => ({
+    ...reference,
+    varCode: reference.varCode || reference.refCode || reference.scriptName,
+    varLabelText: reference.varLabelText || reference.varLabel || reference.refLabel?.label || reference.label,
+    _varId: reference._varId ?? reference.id,
+    _refType: reference._refType || reference.refType,
+    _ref: reference._ref || reference,
+  })).filter(reference => reference.varCode && reference._varId != null && reference._refType)
+}
+
 function versionKey(reference) {
   const identity = resourceVersionIdentity(reference)
   return identity ? `${identity.module}:${identity.ownerId}` : ''

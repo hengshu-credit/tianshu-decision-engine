@@ -165,6 +165,16 @@ export function buildReferenceCatalog(variables = [], objectTree = [], models = 
   }
 }
 
+export function applyFrozenReferenceLabels(refs, labels) {
+  for (const ref of refs) {
+    const label = labels?.[`${ref.refType}:${ref.id}`]
+    // Older script projections used the script identifier as their field label.
+    if (typeof label !== 'string' || !label || label === ref.refCode && ref.refLabel?.label) continue
+    ref.refLabel = { ...ref.refLabel, label }
+    ref.displayName = [label, ref.refCode].filter(Boolean).join(' ')
+  }
+}
+
 export function buildDetailReferenceState(catalog) {
   const source = catalog || { refs: [], groups: [] }
   const itemByKey = new Map()

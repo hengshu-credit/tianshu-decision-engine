@@ -1,17 +1,52 @@
 package com.hengshucredit.rule.server.service;
 
+import com.alibaba.fastjson.JSON;
+import com.alibaba.fastjson.TypeReference;
+import com.alibaba.qlexpress4.Express4Runner;
+import com.hengshucredit.rule.model.entity.RuleFunction;
 import org.junit.Test;
+import org.springframework.test.util.ReflectionTestUtils;
 
+import java.lang.reflect.Method;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.Arrays;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
+import java.util.TreeMap;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotNull;
 
 public class ExternalApiScriptServiceTest {
 
     private final ExternalApiScriptService service = new ExternalApiScriptService();
+
+    @Test
+    public void scriptEditorCatalogMatchesRegisteredRuntimeFunctions() throws Exception {
+        Path file = Path.of("../rule-engine-web/src/utils/externalApiScriptFunctions.json");
+        Map<String, List<String>> editor = JSON.parseObject(Files.readString(file), new TypeReference<Map<String, List<String>>>() {});
+        Map<String, List<String>> expected = new TreeMap<>();
+        Express4Runner runner = (Express4Runner) ReflectionTestUtils.getField(service, "runner");
+        assertNotNull(runner);
+        for (RuleFunction fn : BuiltinFunctionCatalog.definitions()) {
+            if (runner.getFunction(fn.getFuncCode()) != null) {
+                expected.put(fn.getFuncCode(), List.of(fn.getFuncName(), fn.getReturnType()));
+            }
+        }
+        Map<Class<?>, String> returnTypes = Map.of(String.class, "STRING", long.class, "LONG", Object.class, "OBJECT");
+        for (Method method : ExternalApiScriptFunctions.class.getDeclaredMethods()) {
+            String code = method.getName();
+            if (!code.startsWith("api") || runner.getFunction(code) == null) continue;
+            List<String> declaration = editor.get(code);
+            assertNotNull(code, declaration);
+            assertFalse(code, declaration.get(0).isBlank());
+            expected.put(code, List.of(declaration.get(0), returnTypes.get(method.getReturnType())));
+        }
+        assertEquals(expected, editor);
+    }
 
     @Test public void apiScriptsCannotStartHiddenNetworkCalls() {
         org.junit.Assert.assertThrows(IllegalArgumentException.class, () -> service.executeRequest(

@@ -78,6 +78,8 @@ const apiData = new Map([
   }],
   ['/api/rule/definition/list', { records: [], total: 0 }],
   ['/api/rule/variable/project/1', []],
+  ['/api/rule/function/project/0/all', []],
+  ['/api/rule/function/project/1/all', []],
   ['/api/rule/runtime-log/list', { records: [], total: 0 }],
   ['/api/rule/ops/execution-metrics', {
     instanceId: 'e2e-node-1',

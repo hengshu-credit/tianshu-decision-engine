@@ -38,3 +38,14 @@ export function historicalSnapshot(type, version, modelType) {
   }
   return version
 }
+
+/** 部分快照将显示元数据与稳定身份一同保存，版本目录缺失时仅使用快照自身的证据。 */
+export function historicalBindingReferences(bindings = []) {
+  return bindings.filter(binding => binding?.refType && binding.varId != null && binding.refCode
+    && (binding.label || binding.varType || binding.valueType || binding.displayVersion != null || binding.version != null)).map(binding => ({
+    _varId: binding.varId, _refType: binding.refType, varCode: binding.refCode,
+    varLabelText: binding.label, varType: binding.varType || binding.valueType,
+    displayVersion: binding.displayVersion ?? binding.version,
+    versionMode: binding.versionMode,
+  }))
+}

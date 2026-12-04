@@ -40,6 +40,7 @@ const labels = {
   runtimeConstraintsJson: '运行要求', validationReportJson: '校验报告', trainingInfo: '训练信息', targetCategories: '目标类别',
   requestMapping: '请求字段映射', responseMapping: '响应字段映射', queryConfig: '查询参数', headerConfig: '请求头', executionConfig: '执行策略',
   conditionConfig: '分组条件', inputValidationConfig: '输入校验', bodyTemplate: '请求内容模板', requestScript: '请求处理脚本', responseScript: '响应处理脚本',
+  tokenResponseScript: 'Token 响应处理脚本',
   script: '执行脚本', scriptContent: '函数脚本', scriptVarRefs: '脚本引用', sql: '查询 SQL', sqlTemplate: '查询 SQL', querySql: '查询 SQL',
   projectId: '所属项目 ID', varId: '变量 ID', modelId: '模型 ID', ruleId: '规则 ID', apiId: '接口 ID', datasourceId: '数据源 ID',
   refObjectId: '引用对象 ID', requestObjectId: '请求对象 ID', responseObjectId: '响应对象 ID', versionBindingId: '固定版本 ID',
@@ -117,6 +118,9 @@ function ruleNode(item) {
   return { kind: item.kind, list: item.kind === 'list-entries', title: item.title, text: item.subtitle, children: [
     ...(item.fields || []).map(field => {
       if (field.key === 'listIds' && Array.isArray(field.value)) return { key: field.key, title: field.label, text: field.value.map(id => `名单 #${id}`).join('、') || '未配置' }
+      if (field.key === 'conditionExpression' && typeof field.value === 'string' && field.value) {
+        return { key: field.key, title: field.label, text: field.text, qlScript: field.value }
+      }
       if (field.value && typeof field.value === 'object') return node(field.key, field.value, field.label)
       return { key: field.key, title: field.label, text: enums[field.key]?.[field.value] || field.text }
     }),
@@ -128,6 +132,33 @@ function canonical(value) {
   if (Array.isArray(value)) return value.map(canonical)
   if (value && typeof value === 'object') return Object.fromEntries(Object.keys(value).sort().map(key => [key, canonical(value[key])]))
   return value
+}
+
+function tokenAuthConfig(resourceType, resource, key) {
+  const mode = resourceType === 'EXTERNAL_API' && key === 'authApiConfig' ? resource.authMode
+    : resourceType === 'EXTERNAL_DATASOURCE' && key === 'authConfig' ? resource.authType : null
+  return ['TOKEN_API', 'OAUTH2'].includes(mode)
+}
+
+function markSnapshotScripts(resourceType, resource, item, raw) {
+  if (resourceType === 'FUNCTION' && item.key === 'implScript' && ['SCRIPT', 'QLEXPRESS'].includes(resource.implType) && typeof raw === 'string') {
+    item.qlScript = raw
+  }
+  if (resourceType === 'EXTERNAL_API' && ['requestScript', 'responseScript'].includes(item.key) && typeof raw === 'string') {
+    item.qlScript = raw
+    item.scriptStage = item.key === 'requestScript' ? 'request' : 'response'
+  }
+  if (tokenAuthConfig(resourceType, resource, item.key)) {
+    const field = item.children?.find(child => child.key === 'tokenResponseScript')
+    const script = raw?.tokenResponseScript
+    if (field && typeof script === 'string') Object.assign(field, { qlScript: script, scriptStage: 'tokenResponse' })
+  }
+  if (resourceType === 'EXPERIMENT' && item.key === 'groups' && Array.isArray(raw)) {
+    item.children?.forEach((group, i) => {
+      const field = group.children?.find(child => child.key === 'conditionExpression')
+      if (field && raw[i]?.conditionExpression) field.qlScript = raw[i].conditionExpression
+    })
+  }
 }
 
 export function buildResourcePreview(snapshot, resourceType) {
@@ -144,8 +175,9 @@ export function buildResourcePreview(snapshot, resourceType) {
     for (const [key, raw] of Object.entries(configuration)) {
       if (technical.has(key)) continue
       if (resourceType === 'RULE' && (key === 'content' || key === 'modelJson')) continue
-      const decoded = decode(key, raw)
-      const item = node(key, raw)
+      const decoded = decode(tokenAuthConfig(resourceType, value, key) ? 'modelJson' : key, raw)
+      const item = node(key, decoded)
+      markSnapshotScripts(resourceType, value, item, decoded)
       const detail = decoded && typeof decoded === 'object' || structured.has(key) || ['modelContent', 'implScript', 'requestScript', 'responseScript'].includes(key)
       const entry = { key, title: item.title, nodes: [item], basic: !detail, signature: JSON.stringify(canonical(decoded)) }
       if (key === 'sourceConfig' && resourceType === 'VARIABLE' && item.children?.length) {
@@ -160,7 +192,10 @@ export function buildResourcePreview(snapshot, resourceType) {
       try {
         if (!model || typeof model !== 'object' || Array.isArray(model)) throw new Error()
         const ruleSections = value.modelType === 'SCRIPT'
-          ? [{ key: 'script', title: '脚本与引用', nodes: [node('script', model.script), node('scriptVarRefs', model.scriptVarRefs || [])] }]
+          ? [{ key: 'script', title: '脚本与引用', nodes: [
+            { ...node('script', model.script), qlScript: model.script, bindings: Array.isArray(model.scriptVarRefs) ? model.scriptVarRefs : [] },
+            node('scriptVarRefs', model.scriptVarRefs || []),
+          ] }]
           : buildRulePreviewSections(value.modelType, model).map(section => ({ ...section, nodes: section.nodes.map(ruleNode) }))
         if (!ruleSections.length) throw new Error()
         for (const section of ruleSections) {

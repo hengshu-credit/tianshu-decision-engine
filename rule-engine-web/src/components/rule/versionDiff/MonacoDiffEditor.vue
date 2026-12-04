@@ -31,6 +31,8 @@ import { waitForMonaco } from '@/utils/monacoLoader'
 import { identifyMonacoFields } from '@/utils/monacoFieldIds'
 import { followMonacoContentHeight } from '@/utils/monacoContentHeight'
 import { buildQlReferenceDecorations, collectQlScriptReferences } from '@/utils/qlScriptReferences'
+import { normalizeQlEditorReferences } from '@/utils/qlEditorIntelligence'
+import { historicalBindingReferences } from '@/utils/versionSnapshot'
 export default {
   components: {
     ElIconLoading,
@@ -53,8 +55,11 @@ export default {
       type: String,
       default: '480px',
     },
-    references: { type: Array, default: () => [] },
-    functions: { type: Array, default: () => [] },
+    originalCatalog: { type: Object, default: null },
+    modifiedCatalog: { type: Object, default: null },
+    originalBindings: { type: Array, default: () => [] },
+    modifiedBindings: { type: Array, default: () => [] },
+    showReferenceDecorations: { type: Boolean, default: true },
     referenceVersions: { type: Object, default: () => ({}) },
     referenceCatalogMode: { type: String, default: 'LIVE' },
   },
@@ -81,16 +86,20 @@ export default {
       this.updateModel(this.modifiedModel, value)
       this.$nextTick(() => this.refreshReferenceDecorations())
     },
-    references: { deep: true, handler() { this.refreshReferenceDecorations() } },
-    functions: { deep: true, handler() { this.refreshReferenceDecorations() } },
+    originalCatalog() { this.refreshReferenceDecorations() },
+    modifiedCatalog() { this.refreshReferenceDecorations() },
     referenceVersions: { deep: true, handler() { this.refreshReferenceDecorations() } },
     referenceCatalogMode() { this.refreshReferenceDecorations() },
+    originalBindings: { deep: true, handler() { this.refreshReferenceDecorations() } },
+    modifiedBindings: { deep: true, handler() { this.refreshReferenceDecorations() } },
+    showReferenceDecorations() { this.refreshReferenceDecorations() },
     language(value) {
       if (!window.monaco) return
       if (this.originalModel)
         window.monaco.editor.setModelLanguage(this.originalModel, value)
       if (this.modifiedModel)
         window.monaco.editor.setModelLanguage(this.modifiedModel, value)
+      this.refreshReferenceDecorations()
     },
   },
   async mounted() {
@@ -180,15 +189,6 @@ export default {
       if (!model.getValue || model.getValue() !== nextValue)
         model.setValue(nextValue)
     },
-    normalizedReferences() {
-      return (this.references || []).map(reference => ({
-        ...reference,
-        varCode: reference.varCode || reference.refCode || reference.scriptName,
-        varLabelText: reference.varLabelText || reference.varLabel || reference.refLabel?.label || reference.label,
-        _varId: reference._varId != null ? reference._varId : reference.id,
-        _refType: reference._refType || reference.refType,
-      })).filter(reference => reference.varCode && reference._varId != null && reference._refType)
-    },
     clearReferenceDecorations() {
       if (this.diffEditor?.getOriginalEditor && this.originalDecorationIds.length) {
         this.diffEditor.getOriginalEditor().deltaDecorations(this.originalDecorationIds, [])
@@ -201,16 +201,16 @@ export default {
     },
     refreshReferenceDecorations() {
       this.clearReferenceDecorations()
-      if (this.language !== 'ql' || !this.diffEditor?.getOriginalEditor || (!this.references.length && !this.functions.length)) return
-      const references = this.normalizedReferences()
-      const apply = (editor) => {
+      if (!this.showReferenceDecorations || this.language !== 'ql' || !this.diffEditor?.getOriginalEditor) return
+      const apply = (editor, bindings, catalog) => {
         const model = editor?.getModel?.()
         if (!model || typeof model.getPositionAt !== 'function') return []
-        const matches = collectQlScriptReferences(model.getValue(), references, this.functions)
-        return editor.deltaDecorations([], buildQlReferenceDecorations(matches, model, this.referenceVersions, this.referenceCatalogMode, { includeType: true }))
+        const references = normalizeQlEditorReferences(catalog?.references ?? historicalBindingReferences(bindings))
+        const matches = collectQlScriptReferences(model.getValue(), references, catalog?.functions, bindings, catalog?.versionReferences)
+        return editor.deltaDecorations([], buildQlReferenceDecorations(matches, model, this.referenceVersions, this.referenceCatalogMode))
       }
-      this.originalDecorationIds = apply(this.diffEditor.getOriginalEditor())
-      this.modifiedDecorationIds = apply(this.diffEditor.getModifiedEditor())
+      this.originalDecorationIds = apply(this.diffEditor.getOriginalEditor(), this.originalBindings, this.originalCatalog)
+      this.modifiedDecorationIds = apply(this.diffEditor.getModifiedEditor(), this.modifiedBindings, this.modifiedCatalog)
     },
     ensureQlLanguage(monaco) {
       if (this.language !== 'ql' || !monaco.languages) return
