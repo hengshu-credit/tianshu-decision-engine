@@ -434,7 +434,7 @@ describe('VarPicker', () => {
 
     expect(wrapper.vm.popoverVisible).toBe(true)
     expect(wrapper.vm.activeCategory).toBe('standalone')
-    expect(wrapper.vm.rightPage).toBe(2)
+    expect(wrapper.vm.rightPage).toBe(5)
   })
 
   test('输入框输入关键字后按编码和名称筛选字段，前缀命中优先', async () => {
@@ -554,7 +554,7 @@ describe('VarPicker', () => {
 
     expect(wrapper.vm.activeCategory).toBe('standalone')
     expect(wrapper.vm.currentValue).toBe('v99')
-    expect(wrapper.vm.rightPage).toBe(2)
+    expect(wrapper.vm.rightPage).toBe(5)
   })
 
   test('打开时同步定位，浏览期间不跳回；重开仍定位已配置字段', async () => {
@@ -610,7 +610,7 @@ describe('VarPicker', () => {
     const wrapper = mountPicker({ operandMode: true, vars, value: { kind: 'REFERENCE', refId: 149, refType: 'VARIABLE', code: 'sameCode' } })
     wrapper.vm.openPopover()
     await nextTick(); await flushPromises()
-    expect(wrapper.vm.rightPage).toBe(2)
+    expect(wrapper.vm.rightPage).toBe(5)
     expect(wrapper.findAll('.fp-row--selected')).toHaveLength(1)
     expect(wrapper.get('.fp-row--selected').text()).toContain('变量149')
     wrapper.vm.onRightPageChange(1)
@@ -618,7 +618,7 @@ describe('VarPicker', () => {
     await nextTick(); await flushPromises()
     wrapper.vm.openPopover()
     await nextTick(); await flushPromises()
-    expect(wrapper.vm.rightPage).toBe(2)
+    expect(wrapper.vm.rightPage).toBe(5)
     wrapper.unmount()
   })
 
@@ -629,7 +629,7 @@ describe('VarPicker', () => {
     wrapper.vm.openPopover()
     await nextTick(); await flushPromises()
     expect(wrapper.vm.activeCategory).toBe('function')
-    expect(wrapper.vm.rightPage).toBe(2)
+    expect(wrapper.vm.rightPage).toBe(5)
     expect(wrapper.findAll('.fp-row--selected')).toHaveLength(1)
     expect(wrapper.get('.fp-row--selected').text()).toContain('函数129')
     expect(wrapper.emitted().input).toBeUndefined()
@@ -648,7 +648,7 @@ describe('VarPicker', () => {
     await nextTick(); await flushPromises()
     expect(wrapper.vm.activeCategory).toBe(category)
     expect(wrapper.vm.expandedObject).toBe(category === 'model' ? 'model:current' : 'current')
-    expect(wrapper.vm.objectChildPage(wrapper.vm.rightItems[0])).toBe(2)
+    expect(wrapper.vm.objectChildPage(wrapper.vm.rightItems[0])).toBe(5)
     expect(wrapper.get('.fp-row--selected').text()).toContain('字段122')
     wrapper.unmount()
   })
@@ -659,7 +659,7 @@ describe('VarPicker', () => {
     wrapper.vm.openPopover()
     await wrapper.setProps({ vars: standaloneOptions(150) })
     expect(wrapper.vm.activeCategory).toBe('standalone')
-    expect(wrapper.vm.rightPage).toBe(2)
+    expect(wrapper.vm.rightPage).toBe(5)
     wrapper.unmount()
     const browsing = mountPicker({ operandMode: true, vars: standaloneOptions(1), value })
     browsing.vm.openPopover()

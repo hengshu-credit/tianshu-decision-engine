@@ -466,10 +466,10 @@ test('所选资源依赖未勾选内容时展示服务端问题并保留核对�
 
 test('迁移日志按操作、状态与正文组合查询，跨页匹配并能重置', async ({ page }, testInfo) => {
   const { assertClean } = await installTransferRoutes(page)
-  const logs = Array.from({ length: 21 }, (_, i) => ({
-    id: i + 1, operationType: i === 20 ? 'IMPORT' : 'EXPORT', status: i === 20 ? 'FAILED' : 'SUCCESS',
-    operator: i === 20 ? 'reviewer' : 'admin', packageDigest: 'digest-' + i, resourceCount: 1,
-    contentJson: i === 20 ? '{"resourceCode":"risk_%"}' : '{}', createTime: '2026-11-20 12:00:00',
+  const logs = Array.from({ length: 31 }, (_, i) => ({
+    id: i + 1, operationType: i === 30 ? 'IMPORT' : 'EXPORT', status: i === 30 ? 'FAILED' : 'SUCCESS',
+    operator: i === 30 ? 'reviewer' : 'admin', packageDigest: 'digest-' + i, resourceCount: 1,
+    contentJson: i === 30 ? '{"resourceCode":"risk_%"}' : '{}', createTime: '2026-11-20 12:00:00',
   }))
   const queries = []
   await page.route('**/api/rule/transfer/logs?*', async route => {
@@ -487,7 +487,7 @@ test('迁移日志按操作、状态与正文组合查询，跨页匹配并能�
   const card = page.locator('.transfer-log-card')
   await expect(card.getByRole('heading', { name: '迁移日志' })).toHaveCount(0)
   await expect(card.getByText('AUDIT LOG')).toHaveCount(0)
-  await expect(card.locator('.el-table__body tr')).toHaveCount(20)
+  await expect(card.locator('.el-table__body tr')).toHaveCount(30)
   await card.locator('.btn-next').click()
   await expect(card.getByRole('cell', { name: 'reviewer' })).toBeVisible()
   for (const [label, choice] of [['操作类型', '导入'], ['状态', '失败']]) {
@@ -501,7 +501,7 @@ test('迁移日志按操作、状态与正文组合查询，跨页匹配并能�
   await keyword.press('Enter')
   await expect.poll(() => queries.at(-1)).toMatchObject({ operationType: 'IMPORT', status: 'FAILED', keyword: 'risk_%', pageNum: '1' })
   await expect(card).toContainText('共 1 条')
-  await expect(card.getByRole('cell', { name: 'digest-20' })).toBeVisible()
+  await expect(card.getByRole('cell', { name: 'digest-30' })).toBeVisible()
   await card.getByRole('button', { name: '刷新' }).click()
   await expect(card.getByRole('cell', { name: 'reviewer' })).toBeVisible()
   await page.screenshot({ path: testInfo.outputPath('transfer-log-search.png') })
@@ -510,8 +510,8 @@ test('迁移日志按操作、状态与正文组合查询，跨页匹配并能�
   await expect(card.getByText('暂无匹配的迁移日志')).toBeVisible()
   await card.getByRole('button', { name: '重置' }).click()
   await expect(keyword).toHaveValue('')
-  await expect(card).toContainText('共 21 条')
-  await expect(card.locator('.el-table__body tr')).toHaveCount(20)
+  await expect(card).toContainText('共 31 条')
+  await expect(card.locator('.el-table__body tr')).toHaveCount(30)
   assertClean()
 })
 

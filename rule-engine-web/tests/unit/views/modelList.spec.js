@@ -144,7 +144,7 @@ test('模型退出项目范围后清除自动项目筛选并从第一页加载',
   projectWrapper.unmount()
 
   const globalWrapper = await mountAndWait()
-  expect(modelApi.listModels).toHaveBeenLastCalledWith({ pageNum: 1, pageSize: 20 })
+  expect(modelApi.listModels).toHaveBeenLastCalledWith({ pageNum: 1, pageSize: 30 })
   globalWrapper.unmount()
   sessionStorage.clear()
 })
@@ -248,7 +248,7 @@ describe('ModelList — 初始化与数据加载', () => {
 
   test('分页参数初始化正确', () => {
     expect(wrapper.vm.qp.pageNum).toBe(1)
-    expect(wrapper.vm.qp.pageSize).toBe(20)
+    expect(wrapper.vm.qp.pageSize).toBe(30)
     expect(wrapper.vm.qp.scope).toBe('')
     expect(wrapper.vm.qp.modelType).toBe('')
   })

@@ -1386,6 +1386,7 @@
 </template>
 
 <script>
+import { DEFAULT_TABLE_PAGE_SIZE } from '@/constants/pagination'
 import ResourceWorkspaceDrawer from '@/components/common/ResourceWorkspaceDrawer.vue'
 import { preflightDestination } from '@/utils/validationIssueLocation'
 import { pageTabState } from '@/mixins/pageTabState'
@@ -1620,7 +1621,7 @@ export default {
         ruleName: '',
         description: '',
       },
-      fieldPageSize: 20,
+      fieldPageSize: DEFAULT_TABLE_PAGE_SIZE,
       inputFieldPage: 1,
       outputFieldPage: 1,
       // 测试相关

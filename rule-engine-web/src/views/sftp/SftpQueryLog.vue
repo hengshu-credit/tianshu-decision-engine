@@ -31,6 +31,7 @@
 </template>
 
 <script>
+import { DEFAULT_TABLE_PAGE_SIZE } from '@/constants/pagination'
 import DismissibleGuidance from '@/components/common/DismissibleGuidance.vue'
 import ContentReference from '@/components/common/ContentReference.vue'
 import TableColumnSettings from '@/components/common/TableColumnSettings.vue'
@@ -48,7 +49,7 @@ export default {
     { key: 'cache', label: '缓存/来源', minWidth: 150 }, { key: 'retryCount', label: '重试', minWidth: 70 },
     { key: 'traceId', label: 'SFTP trace_id', minWidth: 190, required: true }, { key: 'ruleTraceId', label: '规则 trace_id', minWidth: 190 },
     { key: 'success', label: '结果', minWidth: 80 }, { key: 'errorMessage', label: '异常', minWidth: 220 }, { key: 'createTime', label: '触发时间', minWidth: 170 },
-  ], logColumnOrder: ['actionType', 'targetName', 'remotePath', 'requestUrl', 'cache', 'retryCount', 'traceId', 'ruleTraceId', 'success', 'errorMessage', 'createTime'], query: { pageNum: 1, pageSize: 20, moduleType: 'SFTP', projectCode: '', traceId: '', success: null }, rows: [], total: 0, loading: false, loadError: '', listRequestId: 0, previewVisible: false, previewLoading: false, previewError: '', previewRequestId: 0, previewController: null, previewUrl: '', previewKind: '', previewText: '' } },
+  ], logColumnOrder: ['actionType', 'targetName', 'remotePath', 'requestUrl', 'cache', 'retryCount', 'traceId', 'ruleTraceId', 'success', 'errorMessage', 'createTime'], query: { pageNum: 1, pageSize: DEFAULT_TABLE_PAGE_SIZE, moduleType: 'SFTP', projectCode: '', traceId: '', success: null }, rows: [], total: 0, loading: false, loadError: '', listRequestId: 0, previewVisible: false, previewLoading: false, previewError: '', previewRequestId: 0, previewController: null, previewUrl: '', previewKind: '', previewText: '' } },
   computed: {
     visibleLogColumns() { return this.logColumnOrder.map(key => this.logColumns.find(column => column.key === key)).filter(Boolean) },
   },

@@ -57,6 +57,52 @@ async function resizeDrawer(page, drawer, delta) {
   await expect.poll(async () => Math.round((await drawer.boundingBox()).width - before.width)).toBe(delta)
 }
 
+test('项目规则随主题切换表格内滚动与整页滚动', async ({ page }) => {
+  const origin = process.env.E2E_DEV_BASE_URL || 'http://tianshu.local'
+  const data = createDocsApiData()
+  const rule = data.get('/api/rule/definition/list').records[0]
+  data.set('/api/rule/definition/project-list/1', {
+    records: Array.from({ length: 30 }, (_, i) => ({ ...rule, id: i + 1 })), total: 30,
+  })
+  const harness = await installDistRoutes(page, { origin, liveStatic: Boolean(process.env.E2E_DEV_BASE_URL), apiData: data })
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await page.goto(origin + '/#/project/1')
+  await page.getByRole('tab', { name: '项目规则' }).click()
+  await chooseMode(page, 'FIXED')
+  const { table } = await expectFixedList(page)
+  const wrap = table.locator('.el-scrollbar__wrap').first()
+  await expect.poll(() => wrap.evaluate(el => el.scrollHeight - el.clientHeight)).toBeGreaterThan(100)
+  await chooseMode(page, 'AUTO')
+  await expect.poll(() => wrap.evaluate(el => el.scrollHeight - el.clientHeight)).toBeLessThanOrEqual(1)
+  await expect.poll(() => page.locator('.layout-main').evaluate(el => el.scrollHeight - el.clientHeight)).toBeGreaterThan(100)
+  harness.assertClean()
+})
+
+test('MOCK 规则默认显示 30 条，在末页也可调整每页条数', async ({ page }) => {
+  const origin = process.env.E2E_DEV_BASE_URL || 'http://tianshu.local'
+  const data = createDocsApiData()
+  data.set('/api/rule/test-data/rules', Array.from({ length: 32 }, (_, i) => ({
+    id: i + 1, name: '测试规则' + (i + 1), valueType: 'STRING', generator: 'FIXED',
+  })))
+  const harness = await installDistRoutes(page, { origin, liveStatic: Boolean(process.env.E2E_DEV_BASE_URL), apiData: data })
+  await page.goto(origin + '/#/variable')
+  await page.getByRole('tab', { name: 'MOCK 规则' }).click()
+  const panel = page.getByRole('tabpanel', { name: 'MOCK 规则' })
+  const rows = panel.locator('.el-table__body tr')
+  const pager = panel.locator('.el-pagination')
+  await expect(rows).toHaveCount(30)
+  await pager.getByRole('button', { name: '下一页' }).click()
+  await expect(rows.first()).toContainText('测试规则31')
+  await pager.locator('.el-select').click()
+  await page.getByRole('option', { name: '50条/页', exact: true }).click()
+  await expect(rows).toHaveCount(32)
+  await pager.locator('.el-select').click()
+  await page.getByRole('option', { name: '10条/页', exact: true }).click()
+  await expect(rows).toHaveCount(10)
+  await expect(rows.first()).toContainText('测试规则1')
+  harness.assertClean()
+})
+
 async function checkDrawerScroll(drawer, table, mode) {
   const body = drawer.locator('.el-drawer__body')
   const wrap = table.locator('.el-scrollbar__wrap').first()
@@ -162,8 +208,8 @@ for (const [index, [route, api]] of listCases.entries()) {
     const table = page.locator('.management-table:visible').first()
     await expect(table.locator('.el-table__body > tbody > tr').first()).toBeVisible()
     const pager = page.locator('.management-list-page .el-pagination:visible').last()
-    await expect(table.locator('.el-table__body > tbody > tr')).toHaveCount(20)
-    await expect(pager.locator('.el-select')).toHaveText('20条/页')
+    await expect(table.locator('.el-table__body > tbody > tr')).toHaveCount(30)
+    await expect(pager.locator('.el-select')).toHaveText('30条/页')
     await expectFixedList(page)
     await pager.locator('.el-select').click()
     await page.getByRole('option', { name: '50条/页', exact: true }).click()
@@ -223,7 +269,7 @@ for (const mode of ['FIXED', 'AUTO']) test(`变量每页 500 条在 ${mode} 模�
   await page.getByRole('option', { name: '500条/页', exact: true }).click()
   await expect(pager).toContainText('500条/页')
   await expect(table.getByText('field_1', { exact: true }).first()).toBeVisible()
-  expect(calls).toEqual([[1, 20], [1, 50]])
+  expect(calls).toEqual([[1, 30], [1, 50]])
   expect(harness.requests.some(r => new URL(r.url).pathname === '/api/rule/dataobject/tree')).toBe(false)
   const wrap = mode === 'FIXED' ? table.locator('.el-scrollbar__wrap').first() : page.locator('.layout-main')
   for (let chunk = 2; chunk <= 10; chunk++) {
@@ -477,7 +523,7 @@ test('对象字段分页、脚本名称显示和编辑使用当前行', async ({
     object: { ...node.object, id: 999, objectCode: 'Other', scriptName: 'OtherAlias' }, variables: [],
   })
   node.object.scriptName = null
-  node.variables = Array.from({ length: 21 }, (_, i) => ({
+  node.variables = Array.from({ length: 31 }, (_, i) => ({
     id: i + 1, objectId: node.object.id, varCode: 'code_' + i, varLabel: '字段 ' + i,
     varType: 'STRING', originalScriptName: 'alias_' + i, scriptName: 'path.alias_' + i,
   }))
@@ -516,12 +562,12 @@ test('对象字段分页、脚本名称显示和编辑使用当前行', async ({
   await expect(objectRow.locator('.object-tree-guide')).toHaveCSS('background-color', 'rgb(38, 57, 233)')
   await expect(other.locator('.object-tree-guide')).not.toHaveCSS('background-color', 'rgb(38, 57, 233)')
   await table.getByRole('button', { name: '下一页' }).click()
-  const last = table.getByRole('row').filter({ has: page.getByText('code_20', { exact: true }) })
-  await expect(last.getByRole('cell').nth(scriptIndex)).toHaveText('alias_20')
+  const last = table.getByRole('row').filter({ has: page.getByText('code_30', { exact: true }) })
+  await expect(last.getByRole('cell').nth(scriptIndex)).toHaveText('alias_30')
   await expect(table.getByText('code_0', { exact: true })).toHaveCount(0)
   await last.getByRole('button', { name: '编辑', exact: true }).click()
   const dialog = page.getByRole('dialog', { name: '编辑对象字段', exact: true })
-  await expect(dialog.getByRole('textbox', { name: /字段编码/ })).toHaveValue('code_20')
+  await expect(dialog.getByRole('textbox', { name: /字段编码/ })).toHaveValue('code_30')
   await dialog.getByRole('button', { name: '取消', exact: true }).click()
   await table.getByRole('button', { name: '上一页' }).click()
   await expect(table.getByText('code_0', { exact: true })).toBeVisible()

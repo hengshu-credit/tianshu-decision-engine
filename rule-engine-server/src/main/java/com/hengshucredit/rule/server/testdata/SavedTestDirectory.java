@@ -18,7 +18,7 @@ class SavedTestDirectory {
     private final ConsoleDataPermissionHandler permissions;
     private final ConsoleProjectAccess projects;
 
-    Map<String,Object> list(TestResource filter, String keyword, int page, String scope, Long projectId) {
+    Map<String,Object> list(TestResource filter, String keyword, int page, int pageSize, String scope, Long projectId) {
         String union = query(filter,false);
         String where = " WHERE (name LIKE ? OR resourceName LIKE ? OR code LIKE ?)";
         String search = "%"+keyword.trim()+"%";
@@ -26,8 +26,10 @@ class SavedTestDirectory {
         if (scope != null && !scope.isBlank()) { where += " AND scope=?"; args.add(scope); }
         if (projectId != null) { where += " AND projectId=?"; args.add(projectId); }
         Long total = jdbc.queryForObject("SELECT COUNT(*)"+union+where, Long.class,args.toArray());
-        args.add(20L*(Math.max(1,page)-1));
-        var rows = jdbc.queryForList("SELECT *"+union+where+" ORDER BY source='DEFAULT',type,ownerId DESC,source,id LIMIT 20 OFFSET ?",args.toArray());
+        int size = Math.max(1, Math.min(500, pageSize));
+        args.add(size);
+        args.add((long)size * (Math.max(1,page)-1));
+        var rows = jdbc.queryForList("SELECT *"+union+where+" ORDER BY source='DEFAULT',type,ownerId DESC,source,id LIMIT ? OFFSET ?",args.toArray());
         return Map.of("records",rows,"total",total == null ? 0 : total);
     }
 

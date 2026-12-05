@@ -30,6 +30,7 @@
   </section>
 </template>
 <script>
+import { DEFAULT_TABLE_PAGE_SIZE } from '@/constants/pagination'
 import DismissibleGuidance from '@/components/common/DismissibleGuidance.vue'
 import ProjectResourceSelect from '@/components/ProjectResourceSelect.vue'
 import TableColumnSettings from '@/components/common/TableColumnSettings.vue'
@@ -40,7 +41,7 @@ import { operationColumnWidth } from '@/utils/operationColumnWidth'
 export default {
   name: 'LedgerAssets', components: { DismissibleGuidance, ProjectResourceSelect, TableColumnSettings },
   props: { projectId: { type: [String, Number], default: null }, picker: Boolean }, emits: ['select', 'uploaded'],
-  data() { return { filters: { scope: this.projectId ? 'PROJECT' : '', projectId: this.projectId, status: '', keyword: '' }, records: [], selection: [], loading: false, generation: 0, page: 1, size: 20, total: 0, uploading: false, scanning: null, saving: false, editVisible: false, form: {}, referencesVisible: false, referenceRows: [], statuses: LEDGER_ASSET_STATUSES, columns: ['name', 'scope', 'status', 'owner', 'time'], columnOptions: [{ key: 'name', label: '素材' }, { key: 'scope', label: '归属' }, { key: 'status', label: '安全状态' }, { key: 'owner', label: '上传者' }, { key: 'time', label: '更新时间' }] } },
+  data() { return { filters: { scope: this.projectId ? 'PROJECT' : '', projectId: this.projectId, status: '', keyword: '' }, records: [], selection: [], loading: false, generation: 0, page: 1, size: DEFAULT_TABLE_PAGE_SIZE, total: 0, uploading: false, scanning: null, saving: false, editVisible: false, form: {}, referencesVisible: false, referenceRows: [], statuses: LEDGER_ASSET_STATUSES, columns: ['name', 'scope', 'status', 'owner', 'time'], columnOptions: [{ key: 'name', label: '素材' }, { key: 'scope', label: '归属' }, { key: 'status', label: '安全状态' }, { key: 'owner', label: '上传者' }, { key: 'time', label: '更新时间' }] } },
   computed: { canWrite() { return hasPermission('ledger:edit') }, userId() { return getCurrentUser()?.userId }, globalEditable() { return hasPermission('ledger:edit', { scope: 'GLOBAL' }) } },
   mounted() { this.load() }, beforeUnmount() { this.generation++ },
   activated() { if (this.generation > 0 && !this.loading) this.load() },

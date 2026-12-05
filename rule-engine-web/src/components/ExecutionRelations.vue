@@ -16,12 +16,13 @@
           <template #default="{ row }"><router-link v-if="location(row)" :to="location(row)">查看配置</router-link><span v-else>—</span></template>
         </el-table-column>
       </el-table>
-      <el-pagination v-if="total > 20" :current-page="page" :page-size="20" :total="total" layout="prev, pager, next" @current-change="changePage" />
+      <el-pagination v-if="total > tablePageSize" :current-page="page" :page-size="tablePageSize" :total="total" layout="prev, pager, next" @current-change="changePage" />
     </async-state>
     <el-button link @click="load">刷新记录</el-button>
   </section>
 </template>
 <script>
+import { DEFAULT_TABLE_PAGE_SIZE } from '@/constants/pagination'
 import AsyncState from '@/components/common/AsyncState.vue'
 import { listRuntimeLogs } from '@/api/runtimeLog'
 import { listExperimentLogs } from '@/api/experiment'
@@ -35,7 +36,7 @@ const fields = {
 }
 export default {
   name: 'ExecutionRelations', components: { AsyncState }, props: { detail: { type: Object, required: true } }, emits: ['view-trace'],
-  data: () => ({ section: 'calls', page: 1, total: 0, subtotals: [], rows: [], loading: false, error: '', generation: 0 }),
+  data: () => ({ tablePageSize: DEFAULT_TABLE_PAGE_SIZE, section: 'calls', page: 1, total: 0, subtotals: [], rows: [], loading: false, error: '', generation: 0 }),
   computed: {
     scope() { return this.detail.executionProjectId ? { projectId: this.detail.executionProjectId, scope: 'PROJECT' } : undefined },
     sections() { return [{ key: 'calls', label: '模块调用', permission: 'log:view' }, { key: 'experiment', label: '实验分流', permission: 'experiment:view' }, { key: 'billing', label: '计费明细', permission: 'billing:view' }].filter(item => hasPermission(item.permission, this.scope)) },
@@ -70,7 +71,7 @@ export default {
       this.rows = []; this.total = 0; this.subtotals = []; this.error = ''; this.loading = false
       if (!this.sections.some(item => item.key === this.section)) return
       this.loading = true
-      const paging = { pageNum: this.page, pageSize: 20, projectId: this.scope?.projectId }
+      const paging = { pageNum: this.page, pageSize: this.tablePageSize, projectId: this.scope?.projectId }
       const traceId = this.detail.traceId
       try {
         let response

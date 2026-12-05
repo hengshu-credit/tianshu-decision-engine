@@ -41,11 +41,12 @@
           <span v-if="row.status === 'PENDING' && isNewContentRequest(row)" class="workspace-help">驳回后可删除</span>
         </template></el-table-column>
       </el-table>
-      <el-pagination :current-page="page" :page-size="20" :total="total" :disabled="busy" :pager-count="5" layout="total, prev, pager, next" @update:current-page="changePage" />
+      <el-pagination :current-page="page" :page-size="tablePageSize" :total="total" :disabled="busy" :pager-count="5" layout="total, prev, pager, next" @update:current-page="changePage" />
     </resource-workspace-drawer>
   </span>
 </template>
 <script>
+import { DEFAULT_TABLE_PAGE_SIZE } from '@/constants/pagination'
 import { fieldViews } from '@/security/builtinPermissions'
 import ResourceWorkspaceDrawer from './common/ResourceWorkspaceDrawer.vue'
 import { listWorkspaceDrafts, listGovernanceRequests, submitGovernanceRequest, submitGovernanceDrafts, cancelGovernanceRequest, deleteResource } from '@/api/governance'
@@ -68,7 +69,7 @@ export default {
   name: 'GovernanceWorkspaceToolbar',
   components: { ResourceWorkspaceDrawer },
   props: { resourceType: { type: String, default: '' }, projectId: { type: [String, Number], default: null } },
-  data: () => ({ visible: false, loading: false, busy: false, status: 'EDITING', viewScope: 'MINE', page: 1, total: 0, rows: [], lastSubmitted: null, error: '', sequence: 0, statuses, selectedDrafts: [], batchFailures: [], batchSummary: '' }),
+  data: () => ({ tablePageSize: DEFAULT_TABLE_PAGE_SIZE, visible: false, loading: false, busy: false, status: 'EDITING', viewScope: 'MINE', page: 1, total: 0, rows: [], lastSubmitted: null, error: '', sequence: 0, statuses, selectedDrafts: [], batchFailures: [], batchSummary: '' }),
   computed: {
     tab() { return this.resourceType ? '' : 'FIELD' },
     canView() { return hasPermission(this.resourceType ? resourceViewPermission(this.resourceType) : fieldViews) },
@@ -112,7 +113,7 @@ export default {
       this.rows = []
       this.selectedDrafts = []
       try {
-        const params = { ...(this.resourceType ? { resourceType: this.resourceType } : { tab: this.tab }), projectId: this.contextProjectId, pageNum: this.page, pageSize: 20 }
+        const params = { ...(this.resourceType ? { resourceType: this.resourceType } : { tab: this.tab }), projectId: this.contextProjectId, pageNum: this.page, pageSize: this.tablePageSize }
         for (const status of candidates) {
           const response = this.viewScope === 'ALL' && this.canReview
             ? await listGovernanceRequests({ ...params, taskScope: 'ALL', status: status === 'ALL' ? undefined : status })

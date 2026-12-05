@@ -805,6 +805,7 @@
 </template>
 
 <script>
+import { DEFAULT_TABLE_PAGE_SIZE } from '@/constants/pagination'
 import ResourceWorkspaceDrawer from '@/components/common/ResourceWorkspaceDrawer.vue'
 import { pageTabState } from '@/mixins/pageTabState'
 import { reservedCodeRule, reservedCodeError } from '@/utils/reservedContentCode'
@@ -902,7 +903,7 @@ export default {
       logTotal: 0,
       logQuery: {
         pageNum: 1,
-        pageSize: 20,
+        pageSize: DEFAULT_TABLE_PAGE_SIZE,
         requestKey: '',
         traceId: '',
         stage: '',

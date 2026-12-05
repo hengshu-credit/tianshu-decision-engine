@@ -59,6 +59,7 @@
 </template>
 
 <script>
+import { DEFAULT_TABLE_PAGE_SIZE } from '@/constants/pagination'
 import ContentReference from '@/components/common/ContentReference.vue'
 import { getRuleRevisionFieldView } from '@/api/definition'
 import { varTypeLabel } from '@/constants/varTypes'
@@ -77,7 +78,7 @@ export default {
     workspaceAvailable: { type: Boolean, default: false },
   },
   emits: ['update:modelValue', 'workspace'],
-  data() { return { view: null, loading: false, error: '', requestId: 0, active: true, page: 1, pageSize: 20 } },
+  data() { return { view: null, loading: false, error: '', requestId: 0, active: true, page: 1, pageSize: DEFAULT_TABLE_PAGE_SIZE } },
   computed: {
     selectedRevision() { return this.revisions.find(item => String(item.id) === String(this.modelValue)) || {} },
     requestContext() { return JSON.stringify([this.definitionId, this.modelValue, this.selectedRevision.state, this.selectedRevision.lockVersion]) },

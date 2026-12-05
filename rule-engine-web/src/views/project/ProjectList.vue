@@ -208,6 +208,7 @@
 </template>
 
 <script>
+import { DEFAULT_TABLE_PAGE_SIZE } from '@/constants/pagination'
 import { reservedCodeRule, reservedCodeError } from '@/utils/reservedContentCode'
 import configurationDialogsMixin from '@/mixins/configurationDialogsMixin'
 import { DEFAULT_BRAND, loadSystemBrand } from '@/system/systemBrand'
@@ -251,7 +252,7 @@ export default {
       total: 0,
       qp: {
         pageNum: 1,
-        pageSize: 20,
+        pageSize: DEFAULT_TABLE_PAGE_SIZE,
         projectCode: '',
         projectName: '',
         status: '',

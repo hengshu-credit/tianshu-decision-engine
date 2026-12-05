@@ -9,8 +9,8 @@
         <el-option v-for="group in fakerGroups" :key="group.module" :label="group.label + ' · ' + group.module" :value="group.module" />
       </el-select></el-form-item>
     </template>
-    <el-pagination v-if="filtered.length > pageSize" v-model:current-page="page" :page-size="pageSize"
-      :total="filtered.length" layout="prev, pager, next, total" />
+    <el-pagination v-model:current-page="page" v-model:page-size="pageSize" :page-sizes="[10, 20, 30, 50, 100, 200, 500]"
+      :total="filtered.length" layout="total, sizes, prev, pager, next" @size-change="page = 1" />
     <template #actions="{ row }">
       <el-button link size="small" type="primary" :data-rule-id="row.id" @click="testRow(row)">测试</el-button>
       <el-button link type="primary" @click="edit(row)">{{ canEdit(row) ? '编辑' : '查看' }}</el-button>
@@ -50,6 +50,7 @@
   </test-directory-table>
 </template>
 <script setup>
+import { DEFAULT_TABLE_PAGE_SIZE } from '@/constants/pagination'
 import { computed, ref, watch, onMounted, onActivated, onDeactivated } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import TestDirectoryTable from './TestDirectoryTable.vue'
@@ -76,7 +77,7 @@ const editable = computed(() => draft.value.id ? canEdit(draft.value) : canCreat
 const bindingRule = ref(null), preview = ref(''), previewing = ref(false)
 const rules = ref([]), loading = ref(false), error = ref(''), draft = ref({}), visible = ref(false), saving = ref(false)
 const argsText = ref(''), testMode = ref(false), previewError = ref('')
-const page = ref(1), pageSize = 20
+const page = ref(1), pageSize = ref(DEFAULT_TABLE_PAGE_SIZE)
 const initialFilters = () => ({ category: '', keyword: '', scope: '', projectId: null })
 const filters = ref(initialFilters()), applied = ref(initialFilters())
 const columns = [
@@ -95,8 +96,8 @@ function matches(row, filter) {
     && keywords.includes(filter.keyword.trim().toLowerCase())
 }
 const filtered = computed(() => rules.value.filter(row => matches(row, applied.value)))
-const pageRows = computed(() => filtered.value.slice((page.value - 1) * pageSize, page.value * pageSize))
-watch(() => filtered.value.length, size => { page.value = Math.min(page.value, Math.max(1, Math.ceil(size / pageSize))) })
+const pageRows = computed(() => filtered.value.slice((page.value - 1) * pageSize.value, page.value * pageSize.value))
+watch(() => filtered.value.length, size => { page.value = Math.min(page.value, Math.max(1, Math.ceil(size / pageSize.value))) })
 function search() { applied.value = { ...filters.value }; page.value = 1 }
 function reset() { filters.value = initialFilters(); search() }
 function suggestions({ query, pageNum, pageSize: limit }) {

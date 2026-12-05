@@ -88,6 +88,7 @@
 </template>
 
 <script>
+import { DEFAULT_TABLE_PAGE_SIZE } from '@/constants/pagination'
 import { markRaw, useId } from 'vue'
 import FieldPickerRow from './FieldPickerRow.vue'
 import { pickerVersionLabel } from '@/utils/resourceVersion'
@@ -120,7 +121,7 @@ export default {
     selectedKeys: { type: Array, default: () => [] }, recentKeys: { type: Array, default: () => [] },
     query: { type: String, default: '' }, category: { type: String, default: 'all' },
     width: { type: Number, default: 780 }, height: { type: Number, default: 500 },
-    initialPageSize: { type: Number, default: 50 }, loading: Boolean, visible: Boolean,
+    initialPageSize: { type: Number, default: DEFAULT_TABLE_PAGE_SIZE }, loading: Boolean, visible: Boolean,
     manualKinds: { type: Array, default: () => [] }, expression: Boolean, editorMode: Boolean, editorKind: { type: String, default: 'EXPRESSION' },
     expectedType: { type: String, default: '' },
     visibleTags: { type: [Array, Object], default: null },

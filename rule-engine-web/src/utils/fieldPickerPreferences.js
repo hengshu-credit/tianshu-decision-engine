@@ -1,3 +1,4 @@
+import { DEFAULT_TABLE_PAGE_SIZE } from '@/constants/pagination'
 import { shallowRef } from 'vue'
 
 const PAGE_SIZE_KEY = 'tianshu-field-picker-page-size'
@@ -65,7 +66,7 @@ export function setPreferredFieldColumnWidths(value, storage = browserStorage())
 }
 export function normalizeFieldPageSize(value) {
   const size = Number(value)
-  return Number.isFinite(size) && size >= 1 ? Math.trunc(size) : 50
+  return Number.isFinite(size) && size >= 1 ? Math.trunc(size) : DEFAULT_TABLE_PAGE_SIZE
 }
 
 function browserStorage() {
@@ -73,7 +74,7 @@ function browserStorage() {
 }
 
 export function readFieldPageSize(storage = browserStorage()) {
-  try { return normalizeFieldPageSize(storage?.getItem(PAGE_SIZE_KEY)) } catch { return 50 }
+  try { return normalizeFieldPageSize(storage?.getItem(PAGE_SIZE_KEY)) } catch { return DEFAULT_TABLE_PAGE_SIZE }
 }
 
 export const preferredFieldPageSize = shallowRef(readFieldPageSize())

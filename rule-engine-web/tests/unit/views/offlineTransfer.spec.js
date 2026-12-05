@@ -704,7 +704,7 @@ describe('OfflineTransfer', () => {
     expect(wrapper.vm.logTotal).toBe(1)
     wrapper.vm.logFilters.keyword = '尚未查询'
     await wrapper.vm.loadLogs()
-    expect(transferApi.listTransferLogs).toHaveBeenLastCalledWith({ keyword: '资源A', operationType: 'IMPORT', status: 'FAILED', pageNum: 1, pageSize: 20, summaryOnly: true })
+    expect(transferApi.listTransferLogs).toHaveBeenLastCalledWith({ keyword: '资源A', operationType: 'IMPORT', status: 'FAILED', pageNum: 1, pageSize: 30, summaryOnly: true })
     wrapper.unmount()
   })
 

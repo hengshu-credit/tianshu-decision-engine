@@ -19,7 +19,7 @@
         <el-table-column label="状态" width="100"><template #default="{row}">{{ row.statusLabel || statusName(row.status) }}</template></el-table-column>
         <el-table-column class-name="table-operation-column" :show-overflow-tooltip="false" label="操作" width="150" fixed="right"><template #default="{row}"><el-button v-if="canEdit && row.canEdit" link type="primary" :disabled="deleting || eventClosing" @click="openEvent(row)">编辑</el-button><el-button v-if="canEdit && row.canEdit" link type="danger" :disabled="deleting" @click="removeEvent(row)">删除</el-button></template></el-table-column>
       </el-table>
-      <el-pagination :current-page="page" :page-size="20" :total="total" layout="total, prev, pager, next" @current-change="changePage" />
+      <el-pagination :current-page="page" :page-size="tablePageSize" :total="total" layout="total, prev, pager, next" @current-change="changePage" />
     </section>
     <section aria-label="事件类型管理">
       <h3>事件类型管理</h3>
@@ -36,6 +36,7 @@
   </section>
 </template>
 <script>
+import { DEFAULT_TABLE_PAGE_SIZE } from '@/constants/pagination'
 import { reservedCodeError } from '@/utils/reservedContentCode'
 import DismissibleGuidance from '@/components/common/DismissibleGuidance.vue'
 import LedgerEventDialog from './LedgerEventDialog.vue'
@@ -49,7 +50,7 @@ export default {
   components: { DismissibleGuidance, LedgerEventDialog },
   props: { projectId: { type: [String, Number], default: null } },
   mixins: [ledgerTypesMixin, configurationDraftMixin(vm => ({ event: vm.eventVisible ? vm.$refs.eventEditor?.form : null, type: vm.typeVisible ? vm.typeForm : null }), vm => vm.typeSaving || vm.deleting || Boolean(vm.eventVisible && vm.$refs.eventEditor?.busy))],
-  data: () => ({ keyword: '', typeKeyword: '', typeId: null, page: 1, total: 0, events: [], loading: false, error: '', generation: 0, mutationGeneration: 0, deleting: false, editingEvent: null, eventVisible: false, eventClosing: false, typeVisible: false, typeClosing: false, typeForm: {}, typeSaving: false }),
+  data: () => ({ tablePageSize: DEFAULT_TABLE_PAGE_SIZE, keyword: '', typeKeyword: '', typeId: null, page: 1, total: 0, events: [], loading: false, error: '', generation: 0, mutationGeneration: 0, deleting: false, editingEvent: null, eventVisible: false, eventClosing: false, typeVisible: false, typeClosing: false, typeForm: {}, typeSaving: false }),
   computed: {
     canEdit() { return hasPermission('ledger:edit') },
     canManageTypes() { return hasPermission('ledger:manage', { scope: 'GLOBAL' }) },
@@ -61,7 +62,7 @@ export default {
   methods: {
     reservedCodeError,
     statusName(value) { return LEDGER_EVENT_STATUSES.find(item => item.value === value)?.label || value },
-    async loadEvents() { const generation = ++this.generation; this.loading = true; this.error = ''; try { const response = await manageLedgerEvents({ keyword: this.keyword, typeId: this.typeId || undefined, pageNum: this.page, pageSize: 20 }); if (generation === this.generation) { this.events = response.data.records || []; this.total = response.data.total || 0 } } catch (error) { if (generation === this.generation) this.error = error.message || '事件读取失败' } finally { if (generation === this.generation) this.loading = false } },
+    async loadEvents() { const generation = ++this.generation; this.loading = true; this.error = ''; try { const response = await manageLedgerEvents({ keyword: this.keyword, typeId: this.typeId || undefined, pageNum: this.page, pageSize: this.tablePageSize }); if (generation === this.generation) { this.events = response.data.records || []; this.total = response.data.total || 0 } } catch (error) { if (generation === this.generation) this.error = error.message || '事件读取失败' } finally { if (generation === this.generation) this.loading = false } },
     search() { this.page = 1; this.loadEvents() }, changePage(page) { this.page = page; this.loadEvents() },
     async openEvent(event = null) { if (this.eventClosing || this.eventVisible || this.deleting) return; this.editingEvent = event; this.eventVisible = true; await this.$nextTick(); this.markConfigurationSaved() },
     async openType(type = null) { if (this.typeClosing || this.typeSaving || this.typeVisible || this.deleting) return; this.typeForm = type ? { ...type } : { code: '', name: '', sortOrder: 0 }; this.typeVisible = true; await this.$nextTick(); this.markConfigurationSaved() },

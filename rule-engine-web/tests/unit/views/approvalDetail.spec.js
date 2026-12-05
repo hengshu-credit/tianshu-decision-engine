@@ -190,7 +190,7 @@ describe('统一审批详情', () => {
     expect(wrapper.vm.resourceTitle).toBe('华融三步查询')
     expect(wrapper.findAll('.diff-row')).toHaveLength(0)
     await wrapper.setData({ fieldPanels: ['fields'], compareLeftKey: 'EMPTY' })
-    expect(wrapper.findAll('.diff-row')).toHaveLength(50)
+    expect(wrapper.findAll('.diff-row')).toHaveLength(30)
     await wrapper.setData({ fieldQuery: 'QY_9999' })
     expect(wrapper.findAll('.diff-row')).toHaveLength(1)
     expect(wrapper.find('.diff-row').text()).toContain('QY_9999')

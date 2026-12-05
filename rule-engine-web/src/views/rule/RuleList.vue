@@ -304,6 +304,7 @@
 </template>
 
 <script>
+import { DEFAULT_TABLE_PAGE_SIZE } from '@/constants/pagination'
 import { reservedCodeRule } from '@/utils/reservedContentCode'
 import GovernanceResourceStatus from '@/components/GovernanceResourceStatus.vue'
 import GovernancePublishAction from '@/components/GovernancePublishAction.vue'
@@ -368,7 +369,7 @@ export default {
       ],
       queryParams: {
         pageNum: 1,
-        pageSize: 20,
+        pageSize: DEFAULT_TABLE_PAGE_SIZE,
         scope: '',
         projectCode: '',
         projectName: '',

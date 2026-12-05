@@ -92,8 +92,9 @@ public class TestDataController {
     @RequirePermission("rule:view")
     public ApiResponse<Map<String,Object>> cases(@RequestParam(required=false) TestResource type,
             @RequestParam(defaultValue="") String keyword,@RequestParam(defaultValue="1") int page,
-            @RequestParam(required=false) String scope,@RequestParam(required=false) Long projectId) {
-        return ApiResponse.ok(directory.list(type,keyword,page,scope,projectId));
+            @RequestParam(required=false) String scope,@RequestParam(required=false) Long projectId,
+            @RequestParam(defaultValue="20") int pageSize) {
+        return ApiResponse.ok(directory.list(type,keyword,page,pageSize,scope,projectId));
     }
     @GetMapping("/{type}/catalog")
     @RequirePermission("rule:view")

@@ -49,7 +49,7 @@
           </template></el-table-column>
         </el-table>
       </section>
-      <el-pagination v-if="tab !== 'policy' && total > 20" :current-page="page" :page-size="20" :total="total"
+      <el-pagination v-if="tab !== 'policy' && total > DEFAULT_TABLE_PAGE_SIZE" :current-page="page" :page-size="DEFAULT_TABLE_PAGE_SIZE" :total="total"
         layout="prev,pager,next,total" @current-change="changePage" />
     </div>
     <template #footer>
@@ -74,6 +74,7 @@
 </template>
 
 <script setup>
+import { DEFAULT_TABLE_PAGE_SIZE } from '@/constants/pagination'
 import { computed, onDeactivated, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import AppLoadingIcon from '@/components/common/AppLoadingIcon.vue'
@@ -140,7 +141,7 @@ async function load() {
   error.value = ''
   loading.value = true
   try {
-    const params = { page: page.value, size: 20 }
+    const params = { page: page.value, size: DEFAULT_TABLE_PAGE_SIZE }
     const response = name === 'policy' ? await getEngineSftpPolicy() : name === 'bans'
       ? await listEngineSftpBans(params) : await listEngineSftpAccounts({ ...params, search: search.value })
     if (id !== generation) return
@@ -152,7 +153,7 @@ async function load() {
       if (name === 'bans') bans.value = result.records
       else accounts.value = result.records
       total.value = result.total
-      const last = Math.max(1, Math.ceil(result.total / 20))
+      const last = Math.max(1, Math.ceil(result.total / DEFAULT_TABLE_PAGE_SIZE))
       if (!result.records.length && page.value > last) { page.value = last; await load() }
     }
   } catch (e) {

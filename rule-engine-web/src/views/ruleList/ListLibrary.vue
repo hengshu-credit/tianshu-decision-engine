@@ -318,6 +318,7 @@
 </template>
 
 <script>
+import { DEFAULT_TABLE_PAGE_SIZE } from '@/constants/pagination'
 import { pageTabState } from '@/mixins/pageTabState'
 import { reservedCodeRule, reservedCodeError } from '@/utils/reservedContentCode'
 import DismissibleGuidance from '@/components/common/DismissibleGuidance.vue'
@@ -365,7 +366,7 @@ export default {
       total: 0,
       query: {
         pageNum: 1,
-        pageSize: 20,
+        pageSize: DEFAULT_TABLE_PAGE_SIZE,
         projectCode: '',
         projectName: '',
         scope: '',

@@ -2231,6 +2231,7 @@
 </template>
 
 <script>
+import { DEFAULT_TABLE_PAGE_SIZE } from '@/constants/pagination'
 import { pageTabState } from '@/mixins/pageTabState'
 import { reservedCodeRule, reservedCodeError } from '@/utils/reservedContentCode'
 import ExampleValueEditor from '@/components/test/ExampleValueEditor.vue'
@@ -2394,7 +2395,7 @@ export default {
       total: 0,
       qp: {
         pageNum: 1,
-        pageSize: 20,
+        pageSize: DEFAULT_TABLE_PAGE_SIZE,
         projectId: '',
         varType: '',
         varSource: '',
@@ -2564,7 +2565,7 @@ export default {
       constLoading: false,
       constQp: {
         pageNum: 1,
-        pageSize: 20,
+        pageSize: DEFAULT_TABLE_PAGE_SIZE,
         keyword: '',
         varType: '',
         scope: '',
@@ -2648,7 +2649,7 @@ export default {
       validationTotal: 0,
       validationQp: {
         pageNum: 1,
-        pageSize: 20,
+        pageSize: DEFAULT_TABLE_PAGE_SIZE,
         scope: '',
         projectId: '',
         validationType: '',
@@ -2673,11 +2674,11 @@ export default {
       varTypeFormOptions: VAR_TYPE_FORM_OPTIONS,
       // 数据对象 tab 分页与展开
       objPageNum: 1,
-      objPageSize: 20,
+      objPageSize: DEFAULT_TABLE_PAGE_SIZE,
       hoveredObjectGuides: [],
       objExpanded: {},
       objectFieldPageMap: {},
-      objectFieldPageSize: 20,
+      objectFieldPageSize: DEFAULT_TABLE_PAGE_SIZE,
       objQp: {
         scope: '',
         projectCode: '',

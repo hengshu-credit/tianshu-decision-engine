@@ -214,6 +214,7 @@
 </template>
 
 <script>
+import { DEFAULT_TABLE_PAGE_SIZE } from '@/constants/pagination'
 import ContentReference from '@/components/common/ContentReference.vue'
 import { markRaw } from 'vue'
 import {
@@ -257,7 +258,7 @@ export default {
       expandedGroupKey: '',
       groupChildPages: {},
       page: 1,
-      pageSize: 50,
+      pageSize: DEFAULT_TABLE_PAGE_SIZE,
       categoryWidth: 128,
       contentWidth: 300,
       resizeTarget: '',

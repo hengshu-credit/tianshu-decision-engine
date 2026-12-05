@@ -207,7 +207,7 @@
     <el-pagination
       v-model:current-page="page"
       v-model:page-size="size"
-      :page-sizes="[10, 20, 50, 100]"
+      :page-sizes="[10, 20, 30, 50, 100]"
       :total="filtered.length"
       layout="total, sizes, prev, pager, next"
     />
@@ -271,6 +271,7 @@
 </template>
 
 <script>
+import { DEFAULT_TABLE_PAGE_SIZE } from '@/constants/pagination'
 import { defineComponent, h, resolveComponent } from 'vue'
 import TransferAssociationPanel from './TransferAssociationPanel.vue'
 import TransferVersionBindingRow from './TransferVersionBindingRow.vue'
@@ -333,7 +334,7 @@ export default {
     choices: {},
     picked: new Set(),
     page: 1,
-    size: 20,
+    size: DEFAULT_TABLE_PAGE_SIZE,
     filters: {},
     compare: null,
     activeCell: null,

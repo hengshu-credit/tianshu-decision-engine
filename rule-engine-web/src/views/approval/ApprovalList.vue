@@ -124,6 +124,7 @@
 </template>
 
 <script>
+import { DEFAULT_TABLE_PAGE_SIZE } from '@/constants/pagination'
 import { pageTabState } from '@/mixins/pageTabState'
 import ApprovalActionDialog from './ApprovalActionDialog.vue'
 import { approvalActions } from './approvalActions'
@@ -246,7 +247,7 @@ export default {
       summary: {},
       records: [],
       pageNum: 1,
-      pageSize: 20,
+      pageSize: DEFAULT_TABLE_PAGE_SIZE,
       total: 0,
       loading: false,
       loadError: '',

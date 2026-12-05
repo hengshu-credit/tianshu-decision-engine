@@ -571,6 +571,7 @@
 </template>
 
 <script>
+import { DEFAULT_TABLE_PAGE_SIZE } from '@/constants/pagination'
 import { pageTabState } from '@/mixins/pageTabState'
 import GuidanceGroup from '@/components/common/GuidanceGroup.vue'
 import DismissibleGuidance from '@/components/common/DismissibleGuidance.vue'
@@ -650,7 +651,7 @@ export default {
       datasourceLoading: false,
       datasourceQuery: {
         pageNum: 1,
-        pageSize: 20,
+        pageSize: DEFAULT_TABLE_PAGE_SIZE,
         projectId: '',
         projectCode: '',
         projectName: '',
@@ -670,7 +671,7 @@ export default {
       apiLoading: false,
       apiQuery: {
         pageNum: 1,
-        pageSize: 20,
+        pageSize: DEFAULT_TABLE_PAGE_SIZE,
         projectId: '',
         projectCode: '',
         projectName: '',

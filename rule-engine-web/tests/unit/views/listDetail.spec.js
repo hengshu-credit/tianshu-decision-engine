@@ -152,7 +152,7 @@ describe('ListDetail governed record changes', () => {
     wrapper.vm.logTimeRange = ['2026-08-01 00:00:00', '2026-08-02 00:00:00']
     wrapper.vm.handleTrace({ itemType: 'MOBILE', itemContent: '13800138000' })
     await flush()
-    const identity = { pageNum: 1, pageSize: 20, itemType: 'MOBILE', itemContent: '13800138000' }
+    const identity = { pageNum: 1, pageSize: 30, itemType: 'MOBILE', itemContent: '13800138000' }
     expect(ruleListApi.listRecordLogs).toHaveBeenLastCalledWith(9, identity)
     wrapper.vm.logQuery.operation = 'UPDATE'
     wrapper.vm.resetLogQuery()
@@ -160,7 +160,7 @@ describe('ListDetail governed record changes', () => {
     expect(ruleListApi.listRecordLogs).toHaveBeenLastCalledWith(9, identity)
     wrapper.vm.clearTrace()
     await flush()
-    expect(ruleListApi.listRecordLogs).toHaveBeenLastCalledWith(9, { pageNum: 1, pageSize: 20 })
+    expect(ruleListApi.listRecordLogs).toHaveBeenLastCalledWith(9, { pageNum: 1, pageSize: 30 })
   })
 
   test('new record stages approval with normalized validity period', async () => {
@@ -233,7 +233,7 @@ describe('ListDetail governed record changes', () => {
     expect(wrapper.vm.activeTab).toBe('logs')
     expect(ruleListApi.listRecordLogs).toHaveBeenCalledWith(9, {
       pageNum: 1,
-      pageSize: 20,
+      pageSize: 30,
       itemType: 'MOBILE',
       itemContent: '13800138000'
     })
@@ -243,7 +243,7 @@ describe('ListDetail governed record changes', () => {
     await flush()
     expect(ruleListApi.listRecordLogs).toHaveBeenCalledWith(9, {
       pageNum: 2,
-      pageSize: 20,
+      pageSize: 30,
       itemType: 'MOBILE',
       itemContent: '13800138000'
     })
@@ -253,7 +253,7 @@ describe('ListDetail governed record changes', () => {
     await flush()
     expect(ruleListApi.listRecordLogs).toHaveBeenCalledWith(9, {
       pageNum: 1,
-      pageSize: 20
+      pageSize: 30
     })
   })
 

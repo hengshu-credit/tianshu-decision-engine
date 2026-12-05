@@ -921,6 +921,7 @@
 </template>
 
 <script>
+import { DEFAULT_TABLE_PAGE_SIZE } from '@/constants/pagination'
 import ResourceWorkspaceDrawer from '@/components/common/ResourceWorkspaceDrawer.vue'
 import { pageTabState } from '@/mixins/pageTabState'
 import ResourceTestCases from '@/components/common/ResourceTestCases.vue'
@@ -1066,7 +1067,7 @@ export default {
       testSaving: false,
       testResult: null,
       testDialogKey: 1,
-      fieldPageSize: 20,
+      fieldPageSize: DEFAULT_TABLE_PAGE_SIZE,
       inputFieldPage: 1,
       outputFieldPage: 1,
       versionVisible: false,

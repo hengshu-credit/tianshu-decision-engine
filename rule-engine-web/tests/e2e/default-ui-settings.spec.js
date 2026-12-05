@@ -314,15 +314,15 @@ test('默认主题与截图一致，预览取消、恢复默认、保存刷新�
   const root = page.locator('html')
   const tableRows = page.locator('.management-table .el-table__body > tbody > tr')
   const pager = page.locator('.management-list-page .el-pagination:visible')
-  await expect(tableRows).toHaveCount(20)
+  await expect(tableRows).toHaveCount(30)
   await pager.getByRole('button', { name: '下一页' }).click()
-  await expect(tableRows.first()).toContainText('DEFAULT_21')
+  await expect(tableRows.first()).toContainText('DEFAULT_31')
   await pager.locator('.el-select').click()
   await page.getByRole('option', { name: '10条/页', exact: true }).click()
   await expect(tableRows).toHaveCount(10)
   await pager.locator('.el-select').click()
-  await page.getByRole('option', { name: '20条/页', exact: true }).click()
-  await expect(tableRows).toHaveCount(20)
+  await page.getByRole('option', { name: '30条/页', exact: true }).click()
+  await expect(tableRows).toHaveCount(30)
   await expect(tableRows.first()).toContainText('DEFAULT_1')
 
   await page.locator('.layout-account-trigger').click()
@@ -355,7 +355,7 @@ test('默认主题与截图一致，预览取消、恢复默认、保存刷新�
   await page.screenshot({ path: testInfo.outputPath('default-theme-and-pagination.png') })
   await drawer.locator('[data-action="save"]').click()
   await page.reload()
-  await expect(tableRows).toHaveCount(20)
+  await expect(tableRows).toHaveCount(30)
   await expect(root).toHaveAttribute('data-theme', 'light')
   await expect(root).toHaveAttribute('data-table-scroll-mode', 'fixed')
   await expect(root).toHaveCSS('--tianshu-brand-background', 'linear-gradient(135deg, #873FF2 0%, #E14ECA 100%)')
@@ -374,7 +374,7 @@ for (const [route, tab, endpoint] of [
   ['sftp', null, '/api/rule/sftp/list'],
   ['sftp/logs', null, '/api/rule/runtime-log/list'],
 ]) {
-  test(`${route} ${tab || '列表'} 默认请求和分页选项均为 20 条`, async ({ page }) => {
+  test(`${route} ${tab || '列表'} 默认请求和分页选项均为 30 条`, async ({ page }) => {
     const origin = process.env.E2E_DEV_BASE_URL || 'http://tianshu.local'
     const apiData = createOperationsApiData()
     apiData.set('/api/rule/sftp/list', { records: [], total: 0 })
@@ -384,10 +384,10 @@ for (const [route, tab, endpoint] of [
     await page.goto(`${origin}/#/${route}`)
     if (tab) await page.getByRole('tab', { name: tab, exact: true }).click()
     const pager = page.locator('.management-list-page .el-pagination:visible').last()
-    await expect(pager.locator('.el-select')).toHaveText('20条/页')
+    await expect(pager.locator('.el-select')).toHaveText('30条/页')
     await expect.poll(() => requests.some(request => {
       const url = new URL(request.url)
-      return url.pathname === endpoint && url.searchParams.get('pageSize') === '20'
+      return url.pathname === endpoint && url.searchParams.get('pageSize') === '30'
     })).toBe(true)
     assertClean()
   })

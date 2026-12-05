@@ -25,6 +25,7 @@
   </section>
 </template>
 <script>
+import { DEFAULT_TABLE_PAGE_SIZE } from '@/constants/pagination'
 import dayjs from 'dayjs'
 import ledgerTypesMixin from '@/mixins/ledgerTypesMixin'
 import ProjectResourceSelect from '@/components/ProjectResourceSelect.vue'
@@ -36,7 +37,7 @@ export default {
   mixins: [ledgerTypesMixin],
   name: 'LedgerTimeline', components: { ProjectResourceSelect, LedgerEventDialog },
   props: { projectId: { type: [String, Number], default: null } },
-  data() { return { filters: { scope: this.projectId ? 'PROJECT' : '', projectId: this.projectId, eventIds: String(this.$route.query.eventIds || '').split(',').filter(value => /^[1-9]\d*$/.test(value)), category: '', keyword: '' }, range: [], events: [], records: [], page: 1, size: 20, total: 0, loading: false, hasLoaded: false, generation: 0, eventGeneration: 0, calendarGeneration: 0, months: {}, calendarPending: new Set(), eventDialog: false, editingEvent: null, shortcuts: ledgerDateShortcuts() } },
+  data() { return { filters: { scope: this.projectId ? 'PROJECT' : '', projectId: this.projectId, eventIds: String(this.$route.query.eventIds || '').split(',').filter(value => /^[1-9]\d*$/.test(value)), category: '', keyword: '' }, range: [], events: [], records: [], page: 1, size: DEFAULT_TABLE_PAGE_SIZE, total: 0, loading: false, hasLoaded: false, generation: 0, eventGeneration: 0, calendarGeneration: 0, months: {}, calendarPending: new Set(), eventDialog: false, editingEvent: null, shortcuts: ledgerDateShortcuts() } },
   computed: { canWrite() { return hasPermission('ledger:edit') }, selectedEvents() { return this.events.filter(event => this.filters.eventIds.some(id => String(id) === String(event.id))) } },
   watch: { projectId(value) { this.filters.scope = value ? 'PROJECT' : ''; this.filters.projectId = value; this.search() }, '$route.query.eventIds'(value) { if (this.$route.path === '/ledger' && value != null) { this.filters.eventIds = String(value).split(',').filter(id => /^[1-9]\d*$/.test(id)); this.searchEvents(''); this.search() } } },
   mounted() { this.searchEvents(''); this.load() },

@@ -1,5 +1,5 @@
 <template>
-  <div class="uiue-list-page">
+  <div class="uiue-list-page" :class="{ 'management-list-page': activeProjectTab === 'rules' }">
     <div class="uiue-detail-header">
       <div class="uiue-detail-header__title">
         <el-button
@@ -16,7 +16,7 @@
       </div>
     </div>
 
-    <el-tabs v-model="activeProjectTab" class="project-detail-tabs">
+    <el-tabs v-model="activeProjectTab" class="project-detail-tabs management-table-region">
       <el-tab-pane label="项目工作台" name="workbench">
         <project-workbench-overview
           :project-id="pid"
@@ -26,7 +26,7 @@
           @action="openWorkbenchAction"
         />
       </el-tab-pane>
-      <el-tab-pane label="项目规则" name="rules">
+      <el-tab-pane label="项目规则" name="rules" class="management-table-region">
 
     <dismissible-guidance guide-id="project.rules" label="项目规则说明">管理项目自有规则以及当前项目引用的全局规则。</dismissible-guidance>
 
@@ -127,7 +127,7 @@
     <el-alert v-if="listError" type="error" :closable="false" :title="listError">
       <el-button link @click="load">重新加载项目规则</el-button>
     </el-alert>
-    <el-table show-overflow-tooltip
+    <el-table class="management-table" show-overflow-tooltip
       :data="list"
       border
       size="small"
@@ -451,6 +451,7 @@
 </template>
 
 <script>
+import { DEFAULT_TABLE_PAGE_SIZE } from '@/constants/pagination'
 import { pageTabState } from '@/mixins/pageTabState'
 import { reservedCodeRule } from '@/utils/reservedContentCode'
 import DismissibleGuidance from '@/components/common/DismissibleGuidance.vue'
@@ -502,7 +503,7 @@ export default {
       total: 0,
       qp: {
         pageNum: 1,
-        pageSize: 20,
+        pageSize: DEFAULT_TABLE_PAGE_SIZE,
         scope: '',
         modelType: '',
         ruleCode: '',
@@ -524,7 +525,7 @@ export default {
       globalTotal: 0,
       globalQp: {
         pageNum: 1,
-        pageSize: 20,
+        pageSize: DEFAULT_TABLE_PAGE_SIZE,
         modelType: '',
         ruleCode: '',
         ruleName: '',
@@ -817,7 +818,7 @@ export default {
       this.addRuleDlgVis = true
       this.globalQp = {
         pageNum: 1,
-        pageSize: 20,
+        pageSize: DEFAULT_TABLE_PAGE_SIZE,
         modelType: '',
         ruleCode: '',
         ruleName: '',

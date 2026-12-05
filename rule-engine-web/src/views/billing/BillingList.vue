@@ -967,6 +967,7 @@
 </template>
 
 <script>
+import { DEFAULT_TABLE_PAGE_SIZE } from '@/constants/pagination'
 import { pageTabState } from '@/mixins/pageTabState'
 import { reservedCodeRule, reservedCodeError } from '@/utils/reservedContentCode'
 import { APPROVAL_REFRESH_KEY } from '@/utils/governanceWorkspace'
@@ -1079,7 +1080,7 @@ export default {
       configSaving: false,
       configQuery: {
         pageNum: 1,
-        pageSize: 20,
+        pageSize: DEFAULT_TABLE_PAGE_SIZE,
         projectCode: '',
         projectName: '',
         scope: '',
@@ -1128,7 +1129,7 @@ export default {
       recordDateRange: [],
       recordQuery: {
         pageNum: 1,
-        pageSize: 20,
+        pageSize: DEFAULT_TABLE_PAGE_SIZE,
         billingTarget: '',
         billingCode: '',
         projectCode: '',
@@ -1149,7 +1150,7 @@ export default {
       summaryDateRange: [],
       summaryQuery: {
         pageNum: 1,
-        pageSize: 20,
+        pageSize: DEFAULT_TABLE_PAGE_SIZE,
         billingTarget: '',
         billingCode: '',
         projectCode: '',

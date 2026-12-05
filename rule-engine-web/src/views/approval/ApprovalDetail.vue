@@ -171,7 +171,7 @@
                   </div>
                 </article>
                 <div v-if="!filteredChangedFields.length" class="no-diff">未找到匹配的变更字段</div>
-                <el-pagination v-if="filteredChangedFields.length > 50" v-model:current-page="fieldPage" :page-size="50" :total="filteredChangedFields.length" layout="total, prev, pager, next" />
+                <el-pagination v-if="filteredChangedFields.length > tablePageSize" v-model:current-page="fieldPage" :page-size="tablePageSize" :total="filteredChangedFields.length" layout="total, prev, pager, next" />
               </div>
             </el-collapse-item>
           </el-collapse>
@@ -340,6 +340,7 @@
 </template>
 
 <script>
+import { DEFAULT_TABLE_PAGE_SIZE } from '@/constants/pagination'
 import { normalizeProjectId } from '@/utils/projectContext'
 import VersionSnapshotPanel from '@/components/common/VersionSnapshotPanel.vue'
 import EditorHeightHandle from '@/components/common/EditorHeightHandle.vue'
@@ -377,6 +378,7 @@ export default {
   },
   data() {
     return {
+      tablePageSize: DEFAULT_TABLE_PAGE_SIZE,
       loading: false,
       detailSequence: 0,
       detail: {},
@@ -410,7 +412,7 @@ export default {
       return this.changedFields.filter(field => !query || String(field.key || '').toLowerCase().includes(query))
     },
     visibleChangedFields() {
-      return this.filteredChangedFields.slice((this.fieldPage - 1) * 50, this.fieldPage * 50)
+      return this.filteredChangedFields.slice((this.fieldPage - 1) * this.tablePageSize, this.fieldPage * this.tablePageSize)
     },
     compareOptions() {
       const currentLabel = this.request && this.request.status === 'EDITING'

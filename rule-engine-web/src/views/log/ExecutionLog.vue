@@ -602,6 +602,7 @@
 </template>
 
 <script>
+import { DEFAULT_TABLE_PAGE_SIZE } from '@/constants/pagination'
 import { pageTabState } from '@/mixins/pageTabState'
 import DismissibleGuidance from '@/components/common/DismissibleGuidance.vue'
 import ExecutionVersionFilter from '@/components/common/ExecutionVersionFilter.vue'
@@ -681,7 +682,7 @@ list: [],
 total: 0,
 qp: {
 pageNum: 1,
-pageSize: 20,
+pageSize: DEFAULT_TABLE_PAGE_SIZE,
 ruleCode: '',
 projectCode: '',
 projectName: '',
@@ -943,7 +944,7 @@ var allowedPageSizes = [10, 20, 30, 50, 100, 200, 500]
 var pageNum = Number(this.qp.pageNum)
 var pageSize = Number(this.qp.pageSize)
 this.qp.pageNum = Number.isInteger(pageNum) && pageNum > 0 ? pageNum : 1
-this.qp.pageSize = allowedPageSizes.indexOf(pageSize) >= 0 ? pageSize : 20
+this.qp.pageSize = allowedPageSizes.indexOf(pageSize) >= 0 ? pageSize : DEFAULT_TABLE_PAGE_SIZE
 },
 saveCachedState: function () {
 if (this.focusedTrace) return

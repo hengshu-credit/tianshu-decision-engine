@@ -429,6 +429,7 @@ import { markRaw } from 'vue'
 import { Refresh as ElIconRefresh } from '@element-plus/icons-vue'
 import TableColumnSettings from '@/components/common/TableColumnSettings.vue'
 import { ElMessage } from 'element-plus'
+import { DEFAULT_TABLE_PAGE_SIZE } from '@/constants/pagination'
 import { plantRenderPara } from '../../utils/gogocodeTransfer'
 import * as Vue from 'vue'
 import { getRuntimeCallPayload, listRuntimeLogs } from '@/api/runtimeLog'
@@ -505,7 +506,7 @@ export default {
       total: 0,
       query: {
         pageNum: 1,
-        pageSize: 20,
+        pageSize: DEFAULT_TABLE_PAGE_SIZE,
         actionType: '',
         projectCode: '',
         targetCode: '',

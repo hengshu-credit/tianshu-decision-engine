@@ -97,7 +97,7 @@ describe('ProjectList — 初始化与数据加载', () => {
 
   test('分页参数初始化正确', () => {
     expect(wrapper.vm.qp.pageNum).toBe(1)
-    expect(wrapper.vm.qp.pageSize).toBe(20)
+    expect(wrapper.vm.qp.pageSize).toBe(30)
     expect(wrapper.vm.qp.status).toBe('')
   })
 })

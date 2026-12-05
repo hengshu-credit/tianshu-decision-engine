@@ -189,7 +189,7 @@ test('变量退出项目范围后清除自动项目筛选并从第一页加载',
 
   const globalWrapper = await mountAndWait()
   const standaloneCall = variableApi.listVariables.mock.calls.filter(([params]) => params.standaloneOnly).at(-1)
-  expect(standaloneCall[0]).toEqual({ pageNum: 1, pageSize: 20, standaloneOnly: true })
+  expect(standaloneCall[0]).toEqual({ pageNum: 1, pageSize: 30, standaloneOnly: true })
   globalWrapper.unmount()
   sessionStorage.clear()
 })

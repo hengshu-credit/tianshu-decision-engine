@@ -20,7 +20,7 @@
       <el-table-column prop="createTime" label="执行时间" min-width="180" />
       <el-table-column label="操作" width="80" fixed="right"><template #default="{ row }"><el-button link @click="openDetail(row)">查看</el-button></template></el-table-column>
     </el-table>
-    <el-pagination :current-page="page" :page-size="20" :total="total" layout="total, prev, pager, next" @current-change="changePage" />
+    <el-pagination :current-page="page" :page-size="tablePageSize" :total="total" layout="total, prev, pager, next" @current-change="changePage" />
     <el-dialog v-model="detailVisible" title="回归报告详情" width="90%" append-to-body>
       <div :aria-busy="detailLoading">
         <el-alert v-if="detailError" :title="detailError" type="error" :closable="false" />
@@ -40,6 +40,7 @@
 </template>
 
 <script>
+import { DEFAULT_TABLE_PAGE_SIZE } from '@/constants/pagination'
 import { listRuleRegressionReports, getRuleRegressionReport, checkRuleRegressionReports } from '@/api/definition'
 import { validationLabel, validationTagType } from '@/utils/testValidationStatus'
 
@@ -49,7 +50,7 @@ export default {
   name: 'RegressionReportDrawer',
   props: { definitionId: { type: [String, Number], required: true }, revisionId: { type: [String, Number], default: null } },
   emits: ['close'],
-  data: () => ({ rows: [], total: 0, page: 1, loading: false, error: '', gate: null, checking: false, checkError: '', requestId: 0, checkId: 0,
+  data: () => ({ tablePageSize: DEFAULT_TABLE_PAGE_SIZE, rows: [], total: 0, page: 1, loading: false, error: '', gate: null, checking: false, checkError: '', requestId: 0, checkId: 0,
     detail: null, detailVisible: false, detailLoading: false, detailError: '', detailId: 0 }),
   computed: {
     validation() { return parsed(this.detail?.validationJson) },
@@ -81,7 +82,7 @@ export default {
       this.checkId++; this.gate = null; this.checking = false; this.checkError = ''
       this.loading = true; this.error = ''; this.rows = []; this.total = 0
       try {
-        const response = await listRuleRegressionReports(this.definitionId, { pageNum: this.page, pageSize: 20 })
+        const response = await listRuleRegressionReports(this.definitionId, { pageNum: this.page, pageSize: this.tablePageSize })
         if (requestId !== this.requestId) return
         this.rows = response?.data?.records || []; this.total = Number(response?.data?.total || 0)
       } catch (error) { if (requestId === this.requestId) this.error = '报告读取失败：' + error.message }

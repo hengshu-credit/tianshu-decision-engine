@@ -14,7 +14,7 @@
       <el-button v-else link type="primary" @click="open(row)">{{ row.type==='RULE' ? '管理场景' : editableRow(row) ? '编辑' : '详情' }}</el-button>
       <el-button v-if="row.source==='CASE' && row.type!=='RULE' && editableRow(row)" link type="danger" @click="remove(row)">删除</el-button>
     </template>
-    <el-pagination v-if="total>20" v-model:current-page="page" :total="total" :page-size="20" layout="prev, pager, next, total" @current-change="load" />
+    <el-pagination v-if="total>DEFAULT_TABLE_PAGE_SIZE" v-model:current-page="page" :total="total" :page-size="DEFAULT_TABLE_PAGE_SIZE" layout="prev, pager, next, total" @current-change="load" />
     <el-dialog v-model="inspecting" :title="sampleRow?.name || '测试样例'" width="min(680px, 95vw)" append-to-body>
       <template v-if="sampleRow">
         <p>{{ sampleRow.resourceName }} · {{ sampleRow.name }}</p>
@@ -50,6 +50,7 @@
   </test-directory-table>
 </template>
 <script setup>
+import { DEFAULT_TABLE_PAGE_SIZE } from '@/constants/pagination'
 import { computed, ref, onMounted, onActivated, onDeactivated, onBeforeUnmount } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { useRouter } from 'vue-router'
@@ -88,7 +89,7 @@ async function load() {
   const ticket = ++revision
   loading.value = true; error.value = ''; rows.value = []
   try {
-    const { data } = await listTestCases(requestFilters(applied.value, page.value))
+    const { data } = await listTestCases({ ...requestFilters(applied.value, page.value), pageSize: DEFAULT_TABLE_PAGE_SIZE })
     if (ticket === revision) { rows.value = data.records; total.value = data.total }
   } catch (e) { if (ticket === revision) error.value = e.message || '用例加载失败' }
   finally { if (ticket === revision) loading.value = false }

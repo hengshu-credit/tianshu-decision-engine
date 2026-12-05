@@ -398,7 +398,7 @@ describe('ExecutionLog — 初始化与数据加载', () => {
 
   test('初始日志请求严格使用当前页码和分页大小', () => {
     const call = requestApi.mock.calls.find(args => args[0] && args[0].url === '/rule/log/list')
-    expect(call[0].params).toMatchObject({ pageNum: 1, pageSize: 20 })
+    expect(call[0].params).toMatchObject({ pageNum: 1, pageSize: 30 })
   })
 
   test('list 数据正确赋值', () => {
@@ -521,7 +521,7 @@ describe('ExecutionLog — 筛选与分页', () => {
     expect(wrapper.vm.qp.pageNum).toBe(1)
   })
 
-  test('缓存中的非法 1000 页大小回落为默认 20', () => {
+  test('缓存中的非法 1000 页大小回落为默认 30', () => {
     window.sessionStorage.setItem('qlexpress.pageState.ExecutionLog:project:all', JSON.stringify({
       qp: { pageNum: 3, pageSize: 1000 }
     }))
@@ -529,7 +529,7 @@ describe('ExecutionLog — 筛选与分页', () => {
     wrapper.vm.restoreCachedState()
 
     expect(wrapper.vm.qp.pageNum).toBe(3)
-    expect(wrapper.vm.qp.pageSize).toBe(20)
+    expect(wrapper.vm.qp.pageSize).toBe(30)
     window.sessionStorage.removeItem('qlexpress.pageState.ExecutionLog:project:all')
   })
 

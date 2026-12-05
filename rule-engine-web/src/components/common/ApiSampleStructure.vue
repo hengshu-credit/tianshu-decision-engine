@@ -5,18 +5,19 @@
       <el-table-column prop="value" label="字段路径" min-width="320" show-overflow-tooltip />
       <el-table-column prop="type" label="样例类型" width="120" />
     </el-table>
-    <el-pagination v-if="filtered.length > 20" v-model:current-page="page" :page-size="20" :total="filtered.length" layout="total, prev, pager, next" />
+    <el-pagination v-if="filtered.length > tablePageSize" v-model:current-page="page" :page-size="tablePageSize" :total="filtered.length" layout="total, prev, pager, next" />
   </section>
 </template>
 <script>
+import { DEFAULT_TABLE_PAGE_SIZE } from '@/constants/pagination'
 import { samplePathOptions } from '@/utils/apiExecution'
 export default {
   props: { sample: { default: null }, prefix: { type: String, default: 'response.body' } },
-  data: () => ({ query: '', page: 1 }),
+  data: () => ({ tablePageSize: DEFAULT_TABLE_PAGE_SIZE, query: '', page: 1 }),
   computed: {
     paths() { return samplePathOptions(this.sample, this.prefix) },
     filtered() { return this.paths.filter(item => item.value.toLowerCase().includes(this.query.trim().toLowerCase())) },
-    visibleRows() { return this.filtered.slice((this.page - 1) * 20, this.page * 20) },
+    visibleRows() { return this.filtered.slice((this.page - 1) * this.tablePageSize, this.page * this.tablePageSize) },
   },
   watch: { sample() { this.page = 1 } },
 }

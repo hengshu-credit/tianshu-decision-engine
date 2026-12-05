@@ -25,6 +25,7 @@
   </section>
 </template>
 <script>
+import { DEFAULT_TABLE_PAGE_SIZE } from '@/constants/pagination'
 import ProjectResourceSelect from '@/components/ProjectResourceSelect.vue'
 import TableColumnSettings from '@/components/common/TableColumnSettings.vue'
 import LedgerVersions from './LedgerVersions.vue'
@@ -35,7 +36,7 @@ import { operationColumnWidth } from '@/utils/operationColumnWidth'
 export default {
   name: 'LedgerArticles', components: { ProjectResourceSelect, TableColumnSettings, LedgerVersions },
   props: { projectId: { type: [Number, String], default: null } },
-  data() { return { filters: { scope: this.projectId ? 'PROJECT' : '', projectId: this.projectId, status: '', keyword: '' }, records: [], loading: false, generation: 0, page: 1, size: 20, total: 0, columns: ['title', 'status', 'scope', 'owner', 'time'], columnOptions: [{ key: 'title', label: '文章标题' }, { key: 'status', label: '状态' }, { key: 'scope', label: '归属' }, { key: 'owner', label: '作者' }, { key: 'time', label: '更新时间' }] } },
+  data() { return { filters: { scope: this.projectId ? 'PROJECT' : '', projectId: this.projectId, status: '', keyword: '' }, records: [], loading: false, generation: 0, page: 1, size: DEFAULT_TABLE_PAGE_SIZE, total: 0, columns: ['title', 'status', 'scope', 'owner', 'time'], columnOptions: [{ key: 'title', label: '文章标题' }, { key: 'status', label: '状态' }, { key: 'scope', label: '归属' }, { key: 'owner', label: '作者' }, { key: 'time', label: '更新时间' }] } },
   computed: { canWrite() { return hasPermission('ledger:edit') } },
   mounted() { this.load() }, beforeUnmount() { this.generation++ },
   activated() { if (this.generation > 0 && !this.loading) this.load() },

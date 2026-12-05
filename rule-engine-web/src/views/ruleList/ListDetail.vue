@@ -32,11 +32,11 @@
       <div class="batch-feedback-title">{{ batchFeedback.title }}</div>
       <div class="batch-feedback-summary">{{ batchFeedback.summary }}</div>
       <ul v-if="batchFeedback.errors.length" class="batch-feedback-errors">
-        <li v-for="(error, index) in batchFeedback.errors.slice((batchFeedback.page - 1) * 20, batchFeedback.page * 20)" :key="index">
+        <li v-for="(error, index) in batchFeedback.errors.slice((batchFeedback.page - 1) * tablePageSize, batchFeedback.page * tablePageSize)" :key="index">
           {{ error }}
         </li>
       </ul>
-      <el-pagination v-if="batchFeedback.errors.length > 20" v-model:current-page="batchFeedback.page" :page-size="20" :total="batchFeedback.errors.length" layout="total, prev, pager, next" small />
+      <el-pagination v-if="batchFeedback.errors.length > tablePageSize" v-model:current-page="batchFeedback.page" :page-size="tablePageSize" :total="batchFeedback.errors.length" layout="total, prev, pager, next" small />
       <el-button link type="primary" @click="batchFeedback = null">关闭提示</el-button>
     </div>
 
@@ -400,6 +400,7 @@
 </template>
 
 <script>
+import { DEFAULT_TABLE_PAGE_SIZE } from '@/constants/pagination'
 import { pageTabState } from '@/mixins/pageTabState'
 import ConfigLayerGuide from '@/components/common/ConfigLayerGuide.vue'
 import workspaceTabTitleMixin from '@/mixins/workspaceTabTitleMixin'
@@ -421,11 +422,11 @@ import {
 import RemoteFilterSelect from '@/components/RemoteFilterSelect.vue'
 import { operationColumnWidth as getOperationColumnWidth } from '@/utils/operationColumnWidth'
 
-function emptyRecordQuery(pageSize = 20) {
+function emptyRecordQuery(pageSize = DEFAULT_TABLE_PAGE_SIZE) {
   return { pageNum: 1, pageSize, itemType: '', status: '', keyword: '', effectiveOnly: false }
 }
 
-function emptyLogQuery(pageSize = 20) {
+function emptyLogQuery(pageSize = DEFAULT_TABLE_PAGE_SIZE) {
   return { pageNum: 1, pageSize, itemType: '', operation: '', keyword: '' }
 }
 
@@ -433,6 +434,7 @@ export default {
   components: { ConfigLayerGuide, RemoteFilterSelect },
   data() {
     return {
+      tablePageSize: DEFAULT_TABLE_PAGE_SIZE,
       listId: this.$route.params.id,
       library: {},
       activeTab: 'records',

@@ -89,7 +89,7 @@ describe('ExpressionPalette', () => {
     const wrapper = mountPalette({ vars })
 
     expect(wrapper.vm.activeItems).toHaveLength(120)
-    expect(wrapper.vm.pagedItems).toHaveLength(50)
+    expect(wrapper.vm.pagedItems).toHaveLength(30)
     expect(wrapper.vm.categories.find(item => item.key === 'standalone').count).toBe(120)
   })
 

@@ -724,6 +724,7 @@
 </template>
 
 <script>
+import { DEFAULT_TABLE_PAGE_SIZE } from '@/constants/pagination'
 import { reservedCodeRule } from '@/utils/reservedContentCode'
 import { markRaw } from 'vue'
 import { Plus as ElIconPlus } from '@element-plus/icons-vue'
@@ -811,7 +812,7 @@ export default {
       tokenLoading: false,
       tokenList: [],
       tokenTotal: 0,
-      tokenQuery: { pageNum: 1, pageSize: 20 },
+      tokenQuery: { pageNum: 1, pageSize: DEFAULT_TABLE_PAGE_SIZE },
       fullTokenDialogVisible: false,
       fullToken: null,
       logLoading: false,
@@ -820,7 +821,7 @@ export default {
       logDateRange: [],
       logQuery: {
         pageNum: 1,
-        pageSize: 20,
+        pageSize: DEFAULT_TABLE_PAGE_SIZE,
         authType: '',
         authCode: '',
         tokenCode: '',

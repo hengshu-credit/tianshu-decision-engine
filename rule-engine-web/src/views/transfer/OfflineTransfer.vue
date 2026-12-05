@@ -388,6 +388,7 @@
 </template>
 
 <script>
+import { DEFAULT_TABLE_PAGE_SIZE } from '@/constants/pagination'
 import { pageTabState } from '@/mixins/pageTabState'
 import { reservedCodeError } from '@/utils/reservedContentCode'
 import DismissibleGuidance from '@/components/common/DismissibleGuidance.vue'
@@ -467,7 +468,7 @@ export default {
       previewRequestId: 0,
       previewError: '',
       activeTab: 'transfer', recordType: 'logs', planId: null, planVisible: false,
-      logs: [], logsLoading: false, logTotal: 0, logPageNum: 1, logPageSize: 20,
+      logs: [], logsLoading: false, logTotal: 0, logPageNum: 1, logPageSize: DEFAULT_TABLE_PAGE_SIZE,
       logFilters: emptyLogFilters(), appliedLogFilters: {}, logRequestId: 0, logLoadError: '',
       logDetail: null,
       logDetailVisible: false,

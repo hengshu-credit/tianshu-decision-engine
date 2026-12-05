@@ -22,11 +22,12 @@
       </el-table>
     </div>
     <p v-if="!output" class="request-fields-help">字段名按对方接口要求填写，不加格式前缀。同一请求体共用数据格式，切换时同步本表中的请求体字段；默认值留空表示不转换，填写后按输入内容处理。文件默认不预处理，需要时在取值表达式中组合 imageToBase64WithOptions。</p>
-    <el-pagination v-if="filteredFields.length > 20" v-model:current-page="page" :page-size="20" :total="filteredFields.length" layout="total, prev, pager, next" />
+    <el-pagination v-if="filteredFields.length > tablePageSize" v-model:current-page="page" :page-size="tablePageSize" :total="filteredFields.length" layout="total, prev, pager, next" />
     <el-button class="add-field" @click="add">添加字段</el-button>
   </div>
 </template>
 <script>
+import { DEFAULT_TABLE_PAGE_SIZE } from '@/constants/pagination'
 import ApiValueEditor from './ApiValueEditor.vue'
 import ProtocolPathPicker from './ProtocolPathPicker.vue'
 import { newApiField, API_MODULE_FIELDS } from '@/utils/apiExecution'
@@ -36,10 +37,10 @@ export default {
   components: { ApiValueEditor, ProtocolPathPicker },
   props: { fields: { type: Array, required: true }, paths: { type: Array, default: () => [] }, output: Boolean, allowOverrides: { type: Boolean, default: true }, vars: { type: Array, default: () => [] }, functions: { type: Array, default: () => [] }, modules: { type: Array, default: () => API_MODULE_FIELDS }, validationOptions: { type: Array, default: () => [] } },
   emits: ['update:fields'],
-  data: () => ({ positions: API_REQUEST_POSITIONS, bodyFormats: API_BODY_FORMATS, query: '', page: 1 }),
+  data: () => ({ tablePageSize: DEFAULT_TABLE_PAGE_SIZE, positions: API_REQUEST_POSITIONS, bodyFormats: API_BODY_FORMATS, query: '', page: 1 }),
   computed: {
     filteredFields() { return this.fields.filter(field => (field.path || '').toLowerCase().includes(this.query.trim().toLowerCase())) },
-    visibleFields() { return this.filteredFields.slice((this.page - 1) * 20, this.page * 20) },
+    visibleFields() { return this.filteredFields.slice((this.page - 1) * this.tablePageSize, this.page * this.tablePageSize) },
   },
   methods: {
     fieldPaths(row) { return this.paths.filter(path => !path.location || path.location === row.location) },
@@ -50,8 +51,8 @@ export default {
     setBodyFormat(format) { this.fields.filter(field => requestFieldPosition(field).value === 'BODY').forEach(field => { field.location = format }) },
     defaultValueText(field) { const value = field?.defaultValue; if (value == null) return ''; if (value && typeof value === 'object' && value.kind === 'LITERAL') return value.value == null ? '' : String(value.value); return typeof value === 'object' ? JSON.stringify(value) : String(value) },
     setDefaultValue(field, value) { const text = String(value ?? ''); if (!text) delete field.defaultValue; else field.defaultValue = text },
-    add() { this.query = ''; this.page = Math.ceil((this.fields.length + 1) / 20); const field = newApiField(); if (!this.output) field.location = this.fields.find(item => requestFieldPosition(item).value === 'BODY')?.location || 'JSON'; this.$emit('update:fields', [...this.fields, field]) },
-    remove(id) { this.$emit('update:fields', this.fields.filter(field => field.id !== id)); if ((this.page - 1) * 20 >= this.filteredFields.length - 1) this.page = Math.max(1, this.page - 1) },
+    add() { this.query = ''; this.page = Math.ceil((this.fields.length + 1) / this.tablePageSize); const field = newApiField(); if (!this.output) field.location = this.fields.find(item => requestFieldPosition(item).value === 'BODY')?.location || 'JSON'; this.$emit('update:fields', [...this.fields, field]) },
+    remove(id) { this.$emit('update:fields', this.fields.filter(field => field.id !== id)); if ((this.page - 1) * this.tablePageSize >= this.filteredFields.length - 1) this.page = Math.max(1, this.page - 1) },
   },
 }
 </script>

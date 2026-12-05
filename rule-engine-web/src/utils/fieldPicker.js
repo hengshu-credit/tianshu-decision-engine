@@ -4,7 +4,7 @@ import { VARIABLE_SOURCE_OPTIONS } from '@/constants/variableSources'
 import { RULE_MODEL_LABELS } from './ruleCallConfig'
 
 export const FIELD_ROW_HEIGHT = 36
-export const FIELD_PAGE_SIZES = [25, 50, 100, 200, 500]
+export const FIELD_PAGE_SIZES = [25, 30, 50, 100, 200, 500]
 
 const numericTypes = new Set(['NUMBER', 'INTEGER', 'INT', 'LONG', 'FLOAT', 'DOUBLE', 'DECIMAL', 'BIGDECIMAL', 'PROBABILITY'])
 export function pickerTypeMatches(actual, expected) {

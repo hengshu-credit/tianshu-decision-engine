@@ -73,6 +73,7 @@
 </template>
 
 <script>
+import { DEFAULT_TABLE_PAGE_SIZE } from '@/constants/pagination'
 import { reservedCodeRule, reservedCodeError } from '@/utils/reservedContentCode'
 import EngineSftpSettings from './EngineSftpSettings.vue'
 import DismissibleGuidance from '@/components/common/DismissibleGuidance.vue'
@@ -110,7 +111,7 @@ export default {
       { key: 'datasourceCode', label: '数据源编码', minWidth: 150, required: true }, { key: 'datasourceName', label: '数据源名称', minWidth: 150 },
       { key: 'address', label: 'SFTP 地址', minWidth: 220 }, { key: 'username', label: '认证用户', minWidth: 110 },
       { key: 'pool', label: '连接池', minWidth: 120, align: 'center' }, { key: 'status', label: '状态', minWidth: 150, align: 'center' },
-    ], datasourceColumnOrder: ['scope', 'projectName', 'datasourceCode', 'datasourceName', 'address', 'username', 'pool', 'status'], query: { pageNum: 1, pageSize: 20, projectCode: '', projectName: '', datasourceCode: '', status: null }, rows: [], total: 0, loading: false, loadError: '', listRequestId: 0, editRequestId: 0, dialogVisible: false, form: emptyForm(), saving: false, testing: false, connectionTestStatus: 'idle', connectionTestSignature: '', connectionTestMessage: '', testRequestId: 0, rules: { projectId: [{ validator: (_rule, value, callback) => callback(this.form.scope === 'PROJECT' && !(Number(value) > 0) ? new Error('请选择所属项目') : undefined), trigger: 'change' }], minIdle: [{ validator: (_rule, value, callback) => callback(Number(value) > Number(this.form.maxPoolSize) ? new Error('最小空闲连接数不能超过最大连接数') : undefined), trigger: 'change' }], datasourceCode: [reservedCodeRule, { required: true, message: '请输入数据源编码', trigger: 'blur' }], datasourceName: [{ required: true, message: '请输入数据源名称', trigger: 'blur' }], host: [{ required: true, message: '请输入 SFTP 主机', trigger: 'blur' }], username: [{ required: true, message: '请输入用户名', trigger: 'blur' }] } }
+    ], datasourceColumnOrder: ['scope', 'projectName', 'datasourceCode', 'datasourceName', 'address', 'username', 'pool', 'status'], query: { pageNum: 1, pageSize: DEFAULT_TABLE_PAGE_SIZE, projectCode: '', projectName: '', datasourceCode: '', status: null }, rows: [], total: 0, loading: false, loadError: '', listRequestId: 0, editRequestId: 0, dialogVisible: false, form: emptyForm(), saving: false, testing: false, connectionTestStatus: 'idle', connectionTestSignature: '', connectionTestMessage: '', testRequestId: 0, rules: { projectId: [{ validator: (_rule, value, callback) => callback(this.form.scope === 'PROJECT' && !(Number(value) > 0) ? new Error('请选择所属项目') : undefined), trigger: 'change' }], minIdle: [{ validator: (_rule, value, callback) => callback(Number(value) > Number(this.form.maxPoolSize) ? new Error('最小空闲连接数不能超过最大连接数') : undefined), trigger: 'change' }], datasourceCode: [reservedCodeRule, { required: true, message: '请输入数据源编码', trigger: 'blur' }], datasourceName: [{ required: true, message: '请输入数据源名称', trigger: 'blur' }], host: [{ required: true, message: '请输入 SFTP 主机', trigger: 'blur' }], username: [{ required: true, message: '请输入用户名', trigger: 'blur' }] } }
   },
   beforeUnmount() { this.listRequestId++; this.testRequestId++; this.editRequestId++ },
   watch: { dialogVisible: { flush: 'sync', handler(visible) { if (!visible) this.resetConnectionTest() } } },

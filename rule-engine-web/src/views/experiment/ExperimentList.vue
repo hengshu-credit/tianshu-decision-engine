@@ -460,6 +460,7 @@
 </template>
 
 <script>
+import { DEFAULT_TABLE_PAGE_SIZE } from '@/constants/pagination'
 import GuidanceGroup from '@/components/common/GuidanceGroup.vue'
 import ResourceVersionSelect from '@/components/common/ResourceVersionSelect.vue'
 import { formatExperimentJson } from '@/utils/experimentResponse'
@@ -516,7 +517,7 @@ export default {
       contextProjectId: null,
       query: {
         pageNum: 1,
-        pageSize: 20,
+        pageSize: DEFAULT_TABLE_PAGE_SIZE,
         projectId: '',
         projectCode: '',
         projectName: '',

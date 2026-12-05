@@ -34,7 +34,7 @@
       <el-table-column prop="clientIp" label="来源 IP" min-width="120" />
       <el-table-column label="操作" width="90" fixed="right"><template #default="{ row }"><el-button link type="primary" @click="openDetail(row)">详情</el-button></template></el-table-column>
     </el-table>
-    <el-pagination v-model:current-page="query.pageNum" v-model:page-size="query.pageSize" :page-sizes="[20, 50, 100]" :total="total" layout="total, sizes, prev, pager, next" @current-change="load" @size-change="search" />
+    <el-pagination v-model:current-page="query.pageNum" v-model:page-size="query.pageSize" :page-sizes="[20, 30, 50, 100]" :total="total" layout="total, sizes, prev, pager, next" @current-change="load" @size-change="search" />
     <el-dialog v-model="detailVisible" title="操作日志详情" width="min(760px, 94vw)">
       <div v-if="detail" class="log-detail">
         <el-descriptions :column="2" border>
@@ -59,9 +59,10 @@
 </template>
 
 <script>
+import { DEFAULT_TABLE_PAGE_SIZE } from '@/constants/pagination'
 import { listConsoleOperationLogs, getConsoleOperationLog } from '@/api/consoleAccount'
 
-const emptyQuery = () => ({ username: '', module: '', action: '', outcome: '', keyword: '', pageNum: 1, pageSize: 20 })
+const emptyQuery = () => ({ username: '', module: '', action: '', outcome: '', keyword: '', pageNum: 1, pageSize: DEFAULT_TABLE_PAGE_SIZE })
 export default {
   name: 'OperationLogs',
   data() {

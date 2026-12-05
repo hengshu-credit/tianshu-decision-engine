@@ -135,6 +135,7 @@
 </template>
 
 <script>
+import { DEFAULT_TABLE_PAGE_SIZE } from '@/constants/pagination'
 import { markRaw } from 'vue'
 import FieldPickerPanel from './FieldPickerPanel.vue'
 import ContentReference from './ContentReference.vue'
@@ -200,7 +201,7 @@ export default {
       /** 展开的数据对象 varCode */
       expandedObject: null,
       /** 大字段集合分页 */
-      fieldPageSize: 100,
+      fieldPageSize: DEFAULT_TABLE_PAGE_SIZE,
       rightPage: 1,
       objectChildPages: {},
       /** 弹窗尺寸，可通过右下角拖拽调整 */
