@@ -401,8 +401,19 @@ public class ArtifactRuntimeSnapshotService {
             throw new IllegalStateException("模型制品组件缺少冻结元数据: " + component.getPath());
         }
         RuleModel model = JSON.parseObject(JSON.toJSONString(modelMetadata), RuleModel.class);
-        model.setProjectId(executionProjectId);
-        model.setScope("PROJECT");
+        boolean python = com.hengshucredit.rule.server.model.ModelFileFormat.PYTHON.equalsIgnoreCase(model.getModelFormat());
+        if (python) {
+            model.setModelFormat(com.hengshucredit.rule.server.model.ModelFileFormat.PYTHON);
+            boolean global = "GLOBAL".equals(model.getScope()) && (model.getProjectId() == null || model.getProjectId() == 0);
+            boolean owned = "PROJECT".equals(model.getScope()) && model.getProjectId() != null && model.getProjectId() > 0
+                    && java.util.Objects.equals(model.getProjectId(), executionProjectId);
+            if (!global && !owned)
+                throw new IllegalArgumentException("冻结 Python 模型不属于当前执行项目，请在目标项目重建模型");
+        } else {
+            model.setProjectId(executionProjectId);
+            model.setScope("PROJECT");
+        }
+        Long fileOwner = model.getProjectId();
         model.setStatus(1);
         if (catalog) model.setModelContent(null);
         else if (modelFiles == null) model.setModelContent(modelContent(component, packageDigest));
@@ -414,7 +425,7 @@ public class ArtifactRuntimeSnapshotService {
             if (reference == null)
                 model.setModelContent(
                         modelFiles.fromVerifiedSnapshot(
-                                executionProjectId,
+                                fileOwner,
                                 filename,
                                 component.size(),
                                 component.digest(),
@@ -422,14 +433,14 @@ public class ArtifactRuntimeSnapshotService {
             else {
                 var key =
                         new ModelReferenceKey(
-                                executionProjectId, filename, component.digest(), component.size());
+                                fileOwner, filename, component.digest(), component.size());
                 model.setModelContent(
                         verifiedModels.get(
                                 key,
                                 modelKey -> {
                                     synchronized (coldRead) {
                                         return modelFiles.fromVerifiedSnapshot(
-                                                executionProjectId,
+                                                fileOwner,
                                                 filename,
                                                 component.size(),
                                                 component.digest(),

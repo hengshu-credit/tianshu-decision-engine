@@ -24,7 +24,7 @@ public class RuleModel {
     private String modelName;
     /** 模型大类：LR-逻辑回归/XGBOOST-XGBoost/LIGHTGBM-LightGBM/CATBOOST-CatBoost/RANDOM_FOREST-RandomForest/NEURAL_NET-神经网络/SVM-SVM */
     private String modelType;
-    /** 模型格式：PMML/ONNX/TENSORFLOW/LIGHTGBM/PICKLE */
+    /** 模型文件格式，支持 PMML、ONNX 和 PYTHON_PACKAGE。 */
     private String modelFormat;
     private String description;
 

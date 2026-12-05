@@ -9,6 +9,12 @@ function deferred() {
   return { promise, resolve }
 }
 
+function pageOf(records, query) {
+  const size = Number(query.get('pageSize'))
+  const start = (Number(query.get('pageNum')) - 1) * size
+  return { records: records.slice(start, start + size), total: records.length }
+}
+
 function field(page, container, label) {
   return container.locator('.el-form-item').filter({
     has: page.locator('.el-form-item__label').filter({ hasText: new RegExp(`^${label}$`) }),
@@ -32,8 +38,11 @@ test('审批列表首屏、筛选和翻页失败后按当前条件重试，旧�
     const type = query.get('resourceType') || 'ALL'
     const pageNum = query.get('pageNum')
     calls.push([type, pageNum])
+    const records = Array.from({ length: 31 }, (_, i) => ({
+      ...row, id: i + 1, requestNo: type + '-' + String(i + 1).padStart(2, '0'),
+    }))
     const response = failing ? platformResponse(null, 'SYSTEM_ERROR', '审批查询暂不可用') :
-      platformResponse({ records: [{ ...row, id: Number(pageNum), requestNo: type + '-' + pageNum }], total: 21 })
+      platformResponse(pageOf(records, query))
     await route.fulfill({ status: failing ? 500 : 200, json: response })
   })
   await page.goto(origin + '/#/approval')
@@ -49,20 +58,20 @@ test('审批列表首屏、筛选和翻页失败后按当前条件重试，旧�
   await expectUnavailable()
   failing = false
   await retry.click()
-  await expect(pane.getByRole('row').filter({ hasText: 'ALL-1' })).toBeVisible()
+  await expect(pane.getByRole('row').filter({ hasText: 'ALL-01' })).toBeVisible()
   await select(page, pane, '资源类型', '规则')
   failing = true
   await pane.getByRole('button', { name: '查询', exact: true }).click()
   await expectUnavailable()
   failing = false
   await retry.click()
-  await expect(pane.getByRole('row').filter({ hasText: 'RULE-1' })).toBeVisible()
+  await expect(pane.getByRole('row').filter({ hasText: 'RULE-01' })).toBeVisible()
   failing = true
   await pane.locator('.el-pagination .btn-next').click()
   await expectUnavailable()
   failing = false
   await retry.click()
-  await expect(pane.getByRole('row').filter({ hasText: 'RULE-2' }).getByRole('button', { name: '查看' })).toBeVisible()
+  await expect(pane.getByRole('row').filter({ hasText: 'RULE-31' }).getByRole('button', { name: '查看' })).toBeVisible()
   await expect(pane.locator('.el-pager .is-active')).toHaveText('2')
   expect(calls.slice(-4)).toEqual([['RULE', '1'], ['RULE', '1'], ['RULE', '2'], ['RULE', '2']])
   expect(harness.unmatchedRequests).toEqual([])
@@ -132,14 +141,19 @@ for (const theme of ['LIGHT', 'DARK']) {
       test(`${entry.tab} 翻页查询保持所选页码`, async ({ page }) => {
         const data = createDocsApiData()
         const record = data.get(entry.path).records[0]
-        data.set(entry.path, ({ url }) => ({ records: [{ ...record, [entry.key]: `PAGE_${url.searchParams.get('pageNum') || '1'}` }], total: 30 }))
+        const records = Array.from({ length: 31 }, (_, i) => ({
+          ...record, id: i + 1, [entry.key]: 'ROW_' + String(i + 1).padStart(2, '0'),
+        }))
+        data.set(entry.path, ({ url }) => pageOf(records, url.searchParams))
         const { assertClean } = await installDistRoutes(page, { apiData: data })
         await page.goto(`http://tianshu.local/index.html#${entry.route}`)
         await page.getByRole('tab', { name: entry.tab, exact: true }).click()
         const body = page.locator('.el-table:visible .el-table__body').first()
-        await expect(body).toContainText('PAGE_1')
+        await expect(body).toContainText('ROW_01')
+        await expect(body).not.toContainText('ROW_31')
         await page.locator('.el-pagination:visible .btn-next').click()
-        await expect(body).toContainText('PAGE_2')
+        await expect(body).toContainText('ROW_31')
+        await expect(body).not.toContainText('ROW_01')
         await expect(page.locator('.el-pagination:visible .el-pager .is-active')).toHaveText('2')
         assertClean()
       })
@@ -148,9 +162,11 @@ for (const theme of ['LIGHT', 'DARK']) {
         const data = createDocsApiData(), delayed = deferred(), started = deferred()
         const record = data.get(entry.path).records[0]
         const result = key => ({ records: [{ ...record, [entry.key]: key }], total: 1 })
+        const isOldTableRequest = url => url.pathname === entry.path &&
+          url.searchParams.get(entry.key) === 'OLD' && url.searchParams.get('pageSize') === '30'
         data.set(entry.path, ({ url }) => {
           const key = url.searchParams.get(entry.key) || 'INITIAL'
-          if (key === 'OLD' && url.searchParams.get('pageSize') === '20') {
+          if (isOldTableRequest(url)) {
             started.resolve()
             return delayed.promise
           }
@@ -170,10 +186,7 @@ for (const theme of ['LIGHT', 'DARK']) {
         await input.fill('CURRENT')
         await area.getByRole('button', { name: '查询', exact: true }).click()
         await expect(body).toContainText('CURRENT')
-        const oldResponse = page.waitForResponse(response => {
-          const url = new URL(response.url())
-          return url.pathname === entry.path && url.searchParams.get(entry.key) === 'OLD' && url.searchParams.get('pageSize') === '20'
-        })
+        const oldResponse = page.waitForResponse(response => isOldTableRequest(new URL(response.url())))
         delayed.resolve(result('OLD'))
         await (await oldResponse).finished()
         await input.click()

@@ -86,8 +86,6 @@ public class ConsoleRecordIsolationTest {
         createResourceTables(jdbc);
         jdbc.update("INSERT INTO rule_project(id,project_code,project_name) VALUES (9,'p9','项目9')");
         jdbc.update("INSERT INTO rule_variable(id,project_id,scope,var_code,var_label,var_type,var_source,built_in) VALUES(10,9,'PROJECT','amount','金额','NUMBER','INPUT',0)");
-        jdbc.execute("CREATE ALIAS JSON_EXTRACT FOR 'com.hengshucredit.rule.server.security.ConsoleRecordIsolationTest.jsonPath'");
-        jdbc.execute("CREATE ALIAS JSON_UNQUOTE FOR 'com.hengshucredit.rule.server.security.ConsoleRecordIsolationTest.unquote'");
         var own = handler(scope(false));
         assertEquals(List.of(1L), jdbc.queryForList(own.filterSql("SELECT id FROM governance_approval_request"), Long.class));
         assertEquals(List.of(1L), jdbc.queryForList(own.filterSql("SELECT id FROM console_operation_log"), Long.class));
@@ -111,11 +109,6 @@ public class ConsoleRecordIsolationTest {
         assertEquals(List.of(1L, 4L, 5L), jdbc.queryForList(cross.filterSql(query), Long.class));
         assertTrue(jdbc.queryForList(handler(scope(true)).filterSql(query), Long.class).isEmpty());
     }
-
-    public static String jsonPath(String json, String path) {
-        return com.alibaba.fastjson.JSON.parseObject(json).getString(path.substring(2));
-    }
-    public static String unquote(String text) { return text; }
 
     private static void createResourceTables(JdbcTemplate jdbc) throws Exception {
         @SuppressWarnings("unchecked") var tables = (Map<String, String>) ReflectionTestUtils.getField(ConsoleDataPermissionHandler.class, "RESOURCE_TABLES");

@@ -16,15 +16,25 @@
       <div class="uiue-detail-header__actions model-detail-actions">
         <resource-version-manager
           v-if="model.id"
-          :show-trigger="false"
+          :show-trigger="isPythonModel"
           resource-type="MODEL"
           :resource-id="model.id"
           has-legacy
           @legacy="openVersionDialog"
           @changed="load"
         />
-        <el-button v-if="model.id" v-permission="{ allOf: ['model:edit', 'model:replace'], projectId: model.projectId, scope: model.scope }" size="small" @click="openImpact('REPLACE')">替换模型文件</el-button>
-        <el-button v-if="model.id && canReadSftpInbox" v-permission="{ allOf: ['model:edit', 'model:replace'], projectId: model.projectId, scope: model.scope }" size="small" @click="openImpact('REPLACE', true)">从 SFTP 替换</el-button>
+        <template v-if="isPythonModel && canEditPython && hasReplacePermission">
+          <el-dropdown v-for="source in (canReadSftpInbox ? ['LOCAL','SFTP'] : ['LOCAL'])" :key="source"
+            trigger="click" @command="target => choosePythonReplacement(source, target)">
+            <el-button size="small">{{ source === 'LOCAL' ? '替换模型文件' : '从 SFTP 替换' }} ▾</el-button>
+            <template #dropdown><el-dropdown-menu>
+              <el-dropdown-item command="package">替换整个模型包</el-dropdown-item>
+              <el-dropdown-item command="files">更新包内文件（可多项）</el-dropdown-item>
+            </el-dropdown-menu></template>
+          </el-dropdown>
+        </template>
+        <el-button v-if="model.id && !isPythonModel" v-permission="{ allOf: ['model:edit', 'model:replace'], projectId: model.projectId, scope: model.scope }" size="small" @click="openImpact('REPLACE')">替换模型文件</el-button>
+        <el-button v-if="model.id && !isPythonModel && canReadSftpInbox" v-permission="{ allOf: ['model:edit', 'model:replace'], projectId: model.projectId, scope: model.scope }" size="small" @click="openImpact('REPLACE', true)">从 SFTP 替换</el-button>
         <el-button
           v-permission="{ code: 'model:edit', projectId: model.projectId, scope: model.scope }"
           size="small"
@@ -60,7 +70,7 @@
           >模型测试</el-button
         >
       </div>
-      <input ref="replaceFile" type="file" :accept="model.modelFormat === 'PMML' ? '.pmml' : '.onnx'" hidden @change="handleReplaceFile" />
+      <input ref="replaceFile" type="file" :accept="replaceAccept" hidden @change="handleReplaceFile" />
     </div>
 
     <!-- 基本信息 -->
@@ -81,7 +91,7 @@
         modelTypeLabel(model.modelType)
       }}</el-descriptions-item>
       <el-descriptions-item label="模型格式">{{
-        model.modelFormat
+        modelFormatLabel(model.modelFormat)
       }}</el-descriptions-item>
       <el-descriptions-item label="作用范围">{{
         model.scope === 'GLOBAL' ? '全局' : '项目级'
@@ -99,6 +109,16 @@
         <code class="model-digest">{{ model.modelDigest || '—' }}</code>
       </el-descriptions-item>
       <el-descriptions-item label="样例校验">{{ modelSampleStatus }}</el-descriptions-item>
+      <template v-if="isPythonModel">
+        <el-descriptions-item label="Python 环境版本"><span v-if="currentPythonEnvironment">{{ currentPythonEnvironment.name }} · </span><code class="model-digest">{{ parsedModelConfig.environmentVersionId || '待绑定' }}</code></el-descriptions-item>
+        <el-descriptions-item label="Python 解释器">{{ currentPythonEnvironment?.pythonVersion || parsedModelConfig.pythonVersion || '—' }}</el-descriptions-item>
+        <el-descriptions-item label="执行入口">{{ parsedModelConfig.entrypoint?.target || '待配置' }}{{ parsedModelConfig.entrypoint?.method ? '.' + parsedModelConfig.entrypoint.method : '' }}
+          <el-button v-if="canEditPython" link type="primary" @click="openPythonConfig('runtime')">配置</el-button>
+        </el-descriptions-item>
+        <el-descriptions-item label="输入模式">{{ parsedModelConfig.entrypoint?.inputMode }}</el-descriptions-item>
+        <el-descriptions-item label="执行摘要"><code class="model-digest">{{ parsedModelConfig.executionDigest || '—' }}</code></el-descriptions-item>
+        <el-descriptions-item label="生产运行状态"><el-button link type="primary" @click="openPythonRuntime">查看就绪节点</el-button></el-descriptions-item>
+      </template>
       <el-descriptions-item
         v-if="model.modelFormat === 'ONNX'"
         label="ONNX 推理任务"
@@ -126,7 +146,7 @@
         {{ onnxGpuSummary }}
       </el-descriptions-item>
       <el-descriptions-item
-        v-if="model.modelFormat === 'ONNX'"
+        v-if="model.modelFormat === 'ONNX' || isPythonModel"
         label="启动预加载"
         >{{ model.preloadOnStartup === 1 ? '是' : '否' }}</el-descriptions-item
       >
@@ -140,6 +160,7 @@
       resource-type="MODEL"
       :resource-id="model.id"
       :config-signature="preflightConfigSignature"
+      :draft-id="isPythonModel ? workspaceDraft?.id : null" :draft-digest="isPythonModel ? workspaceDraft?.snapshotDigest : ''"
       :show-action="false"
     />
 
@@ -179,9 +200,11 @@
             {{ model.inputFields ? model.inputFields.length : 0 }}
             个字段，请关联引擎变量
           </span>
-          <el-button size="small" :icon="ElIconRefresh" @click="load"
-            >刷新</el-button
-          >
+          <div class="uiue-action-group">
+            <el-button v-if="isPythonModel" size="small" @click="openPythonConfig('input')">输入契约</el-button>
+            <el-button v-if="isPythonModel && canEditPython" size="small" @click="generateDeclaration('input')">生成输入声明</el-button>
+            <el-button size="small" :icon="ElIconRefresh" @click="load">刷新</el-button>
+          </div>
         </div>
 
         <el-table show-overflow-tooltip
@@ -202,6 +225,10 @@
           <el-table-column prop="fieldName" label="字段名称" min-width="130">
             <template v-slot="{ row }">
               <span style="font-weight: 500">{{ row.fieldName }}</span>
+              <template v-if="isPythonModel">
+                <div class="python-field-metadata">{{ pythonFieldInfo('INPUT', row).types.join(' | ') }} · {{ pythonFieldInfo('INPUT', row).required ? '必填' : '可省略' }}</div>
+                <el-button link size="small" @click="openPythonConfig('input', row.fieldName)">字段详情</el-button>
+              </template>
             </template>
           </el-table-column>
           <!-- 对应变量 -->
@@ -355,9 +382,11 @@
             {{ model.outputFields ? model.outputFields.length : 0 }}
             个字段，请关联引擎变量
           </span>
-          <el-button size="small" :icon="ElIconRefresh" @click="load"
-            >刷新</el-button
-          >
+          <div class="uiue-action-group">
+            <el-button v-if="isPythonModel" size="small" @click="openPythonConfig('output')">输出契约</el-button>
+            <el-button v-if="isPythonModel && canEditPython" size="small" @click="generateDeclaration('output')">生成输出声明</el-button>
+            <el-button size="small" :icon="ElIconRefresh" @click="load">刷新</el-button>
+          </div>
         </div>
 
         <el-table
@@ -378,6 +407,10 @@
           <el-table-column prop="fieldName" label="字段名称" min-width="130">
             <template v-slot="{ row }">
               <span style="font-weight: 500">{{ row.fieldName }}</span>
+              <template v-if="isPythonModel">
+                <div class="python-field-metadata">{{ pythonFieldInfo('OUTPUT', row).types.join(' | ') }}</div>
+                <el-button link size="small" @click="openPythonConfig('output', row.fieldName)">字段详情</el-button>
+              </template>
             </template>
           </el-table-column>
           <!-- 对应变量 -->
@@ -527,7 +560,17 @@
           暂无输出字段
         </div>
       </el-tab-pane>
+      <el-tab-pane v-if="isPythonModel" label="文件与代码" name="files" lazy>
+        <python-model-files v-if="canReadPythonCode" ref="pythonFiles" :model-id="model.id" :draft="workspaceDraft" :version="model.currentVersion"
+          :config="parsedModelConfig" :editable="canEditPython" :sftp="canReadSftpInbox" :project-id="model.scope === 'GLOBAL' ? null : model.projectId"
+          @saved="pythonDraftSaved" @dirty="pythonFilesDirty = $event" @busy="pythonFilesBusy = $event" @create-draft="createPythonDraft" />
+        <el-empty v-else description="查看源码需要 Python 代码权限" :image-size="64" />
+      </el-tab-pane>
     </el-tabs>
+    <python-config-dialog v-if="configMode" :key="[configMode,workspaceDraft?.id].join(':')" :visible="true" :mode="configMode" :field-name="configField" :model="model"
+      :draft="workspaceDraft" :writable="canEditPython && !!workspaceDraft?.snapshotDigest" @close="closePythonConfig"
+      :can-start="canEditPython && !workspaceDraft" @create-draft="createPythonDraft"
+      @saved="pythonDraftSaved" @dirty="pythonConfigDirty = $event" @busy="pythonConfigBusy = $event" />
 
     <resource-workspace-drawer
       title="版本历史"
@@ -608,7 +651,27 @@
         :original-label="versionDisplayLabel(versionCompare.left)" :modified-label="versionDisplayLabel(versionCompare.right)" />
       <version-snapshot-panel v-else-if="versionPreview" historical resource-type="MODEL"
         :snapshot="versionPreview" :modified-label="versionDisplayLabel(versionPreview)" />
+      <python-model-files v-if="versionPreview && !versionCompare && isPythonModel && canReadPythonCode"
+        :model-id="model.id" :version="versionPreview.version" :config="parseModelConfig(versionPreview.modelConfig)"
+        :project-id="model.scope === 'GLOBAL' ? null : model.projectId" />
+      <python-version-files-diff v-if="isPythonModel && canReadPythonCode && versionCompare?.left && versionCompare?.right"
+        :model-id="model.id" :left="versionCompare.left" :right="versionCompare.right" />
     </resource-workspace-drawer>
+
+    <el-dialog v-model="runtimeVisible" title="Python 生产运行状态" width="min(760px, 94vw)">
+      <el-alert v-if="runtimeError" type="error" :title="runtimeError" :closable="false" />
+      <template v-else-if="pythonRuntime">
+        <el-descriptions :column="1" size="small" border>
+          <el-descriptions-item label="运行服务">{{ pythonRuntime.enabled ? '已启用' : '未启用' }}</el-descriptions-item>
+          <el-descriptions-item label="生产执行摘要"><code class="model-digest">{{ pythonRuntime.executionDigest || '暂无生效版本' }}</code></el-descriptions-item>
+        </el-descriptions>
+        <el-table :data="pythonRuntime.nodes || []" size="small" border empty-text="暂无节点就绪报告">
+          <el-table-column prop="index" label="节点" /><el-table-column label="就绪状态"><template #default="{ row }">{{ row.ready ? '就绪' : '未就绪' }}</template></el-table-column>
+        </el-table>
+      </template>
+      <span v-else role="status">正在获取生产节点状态…</span>
+      <template #footer><el-button @click="openPythonRuntime">刷新</el-button><el-button @click="runtimeVisible = false">关闭</el-button></template>
+    </el-dialog>
 
     <!-- 模型测试对话框 -->
     <el-dialog
@@ -722,7 +785,7 @@
           v-if="testModel.modelFormat && !supportsOnlineExecution"
           :title="
             testModel.modelFormat +
-            ' 格式暂不支持在线执行；当前仅支持 PMML 和 ONNX'
+            ' 格式暂不支持在线执行'
           "
           type="warning"
           :closable="false"
@@ -753,7 +816,9 @@
           </el-table>
         </template>
 
-        <div v-if="testMode === 'manual'" class="test-form-wrapper">
+        <python-test-input v-if="testModel.modelFormat === 'PYTHON_PACKAGE' && testMode === 'manual'" :key="testDialogKey"
+          v-model:value="testJsonStr" :schema="testPythonSchema" @invalid="pythonInputError = $event" />
+        <div v-else-if="testMode === 'manual'" class="test-form-wrapper">
           <div v-if="testFields.length > 0" class="test-form-grid">
             <div
               v-for="field in testFields"
@@ -963,6 +1028,12 @@ import OperandValueDisplay from '@/components/common/OperandValueDisplay.vue'
 import ContentExpression from '@/components/common/ContentExpression.vue'
 import ResourcePreflightPanel from '@/components/common/ResourcePreflightPanel.vue'
 import ModelImpactDialog from '@/components/model/ModelImpactDialog.vue'
+import PythonModelFiles from '@/components/model/PythonModelFiles.vue'
+import PythonConfigDialog from '@/components/model/PythonConfigDialog.vue'
+import PythonTestInput from '@/components/model/PythonTestInput.vue'
+import PythonVersionFilesDiff from '@/components/model/PythonVersionFilesDiff.vue'
+import { beginPythonModelDraft, getPythonEnvironment, getPythonRuntimeStatus } from '@/api/pythonModel'
+import { modelFormatLabel, PYTHON_PACKAGE, pythonField, pythonFileAccept, supportsModelExecution } from '@/utils/pythonModel'
 import { operationColumnWidth as getOperationColumnWidth } from '@/utils/operationColumnWidth'
 import {
   createFunctionOperand,
@@ -1048,6 +1119,18 @@ export default {
       testSetupRequestId: 0,
       testVersion: null,
       workspaceDraft: null,
+      pythonFilesDirty: false,
+      pythonFilesBusy: false,
+      configMode: '',
+      configField: '',
+      pythonConfigDirty: false,
+      pythonConfigBusy: false,
+      pythonInputError: '',
+      runtimeVisible: false,
+      pythonRuntime: null,
+      runtimeError: '',
+      runtimeSequence: 0,
+      currentPythonEnvironment: null,
       effectiveTestVersion: null,
       testDraftIds: [],
       testDraftCatalogError: '',
@@ -1092,6 +1175,7 @@ export default {
     OperandValueDisplay,
     ContentExpression,
     ModelImpactDialog,
+    PythonModelFiles, PythonConfigDialog, PythonTestInput, PythonVersionFilesDiff,
     ElIconArrowDown,
     ElIconInfo,
     ElIconEdit,
@@ -1099,16 +1183,26 @@ export default {
     ResourcePreflightPanel,
   },
   name: 'ModelDetail',
-  mixins: [pageTabState('activeModelTab', ['inputs', 'outputs']), configurationDraftMixin(vm => ({ model: vm.model })), workspaceTabTitleMixin(vm => vm.model.modelName)],
+  mixins: [pageTabState('activeModelTab', ['inputs', 'outputs', 'files']), configurationDraftMixin(vm => ({ model: vm.model,
+    pythonFilesDirty: vm.pythonFilesDirty, pythonConfigDirty: vm.pythonConfigDirty }), vm => vm.pythonFilesBusy || vm.pythonConfigBusy), workspaceTabTitleMixin(vm => vm.model.modelName)],
   computed: {
+    isPythonModel() { return this.model.modelFormat === PYTHON_PACKAGE },
+    pythonEnvironmentKey() { return this.isPythonModel && this.parsedModelConfig.environmentVersionId
+      ? [this.model.projectId || '', this.parsedModelConfig.environmentVersionId].join('/') : '' },
+    canReadPythonCode() { return hasPermission('model:python-code') },
+    canTestModelDraft() { return hasPermission('model:edit', this.model) && (!this.isPythonModel || this.canReadPythonCode) },
+    canEditPython() { return this.canReadPythonCode && hasPermission('model:edit', this.model) && this.hasReplacePermission },
+    hasReplacePermission() { return hasPermission('model:replace', this.model) },
+    replaceAccept() { return this.isPythonModel ? pythonFileAccept : this.model.modelFormat === 'PMML' ? '.pmml' : '.onnx' },
     canReadSftpInbox() { return hasPermission('builtin-sftp:download', { scope: 'GLOBAL' }) },
     preflightConfigSignature() {
       if (!this.model || !this.model.id) return ''
-      return [this.model.id, this.model.updateTime, this.model.currentVersion, this.model.publishedVersion].join(':')
+      return [this.model.id, this.model.updateTime, this.model.currentVersion, this.model.publishedVersion, this.workspaceDraft?.snapshotDigest].join(':')
     },
     modelSampleStatus() {
       try {
         const report = JSON.parse(this.model.validationReportJson || '{}')
+        if (this.isPythonModel) return ({ PASSED: '已执行并通过', FAILED: '验分失败' }[report.sampleStatus] || '暂无通过报告')
         return report.sampleStatus === 'PASSED' ? '已执行并通过' : '未提供样例（允许）'
       } catch {
         return '—'
@@ -1127,8 +1221,9 @@ export default {
     testModel() {
       return this.testVersionContext?.model || this.model
     },
+    testPythonSchema() { return this.parseModelConfig(this.testModel.modelConfig).inputSchema },
     supportsOnlineExecution() {
-      return ['PMML', 'ONNX'].includes(this.testModel.modelFormat)
+      return supportsModelExecution(this.testModel.modelFormat)
     },
     genericOnnxInputs() {
       const model = this.testModel
@@ -1285,16 +1380,87 @@ export default {
     const version = this.$route?.query?.testVersion
     const draftId = this.$route?.query?.testDraft
     if (this.model?.id) {
-      if (positiveId(draftId) && hasPermission('model:edit', this.model)) this.openTestDialog('d:' + draftId)
+      if (positiveId(draftId) && this.canTestModelDraft) this.openTestDialog('d:' + draftId)
       else if (version === 'current' || positiveId(version)) this.openTestDialog(version === 'current' ? 'current' : Number(version))
+      else if (this.isPythonModel && this.$route?.query?.runtime === '1') this.openPythonRuntime()
     }
   },
   activated() {
     if (!this.detailActivated) { this.detailActivated = true; return }
-    if (this.loading || this.testVisible || [...(this.model.inputFields || []), ...(this.model.outputFields || [])].some(field => field._editing)) return
+    if (this.loading || this.pythonFilesDirty || this.pythonFilesBusy || this.testVisible || [...(this.model.inputFields || []), ...(this.model.outputFields || [])].some(field => field._editing)) return
     this.load()
   },
+  deactivated() {
+    this.closePythonConfig(); this.runtimeVisible = false; this.runtimeSequence++
+    if (this.isPythonModel && this.testVisible) this.closeTestDialog()
+  },
+  watch: {
+    async pythonEnvironmentKey(key) {
+      this.currentPythonEnvironment = null
+      if (!key) return
+      try {
+        const response = await getPythonEnvironment(this.parsedModelConfig.environmentVersionId, this.model.scope === 'GLOBAL' ? null : this.model.projectId)
+        if (key === this.pythonEnvironmentKey) this.currentPythonEnvironment = response.data
+      } catch { /* 模型本身仍可按已冻结的环境版本 ID 展示。 */ }
+    },
+  },
   methods: {
+    modelFormatLabel,
+    pythonFieldInfo(direction, row) { return pythonField(this.parsedModelConfig, direction, row.fieldName) },
+    async generateDeclaration(direction) {
+      if (!this.workspaceDraft) await this.createPythonDraft()
+      if (!this.workspaceDraft) return
+      this.activeModelTab = 'files'; await this.$nextTick(); this.$refs.pythonFiles?.previewAdapter([direction])
+    },
+    async openPythonConfig(mode, field = '') {
+      if ((this.pythonFilesDirty || this.pythonFilesBusy) && !await this.confirmPythonFilesSaved()) return
+      if (!this.workspaceDraft && this.canEditPython && mode === 'runtime') {
+        await this.createPythonDraft()
+        if (!this.workspaceDraft) return
+      }
+      this.configMode = mode; this.configField = field
+    },
+    closePythonConfig() { this.configMode = ''; this.configField = ''; this.pythonConfigDirty = false; this.pythonConfigBusy = false },
+    async openPythonRuntime() {
+      const request = ++this.runtimeSequence
+      const id = this.model.id
+      this.runtimeVisible = true; this.pythonRuntime = null; this.runtimeError = ''
+      try {
+        const result = await getPythonRuntimeStatus(id)
+        if (request === this.runtimeSequence && id === this.model.id) this.pythonRuntime = result.data
+      } catch (error) { if (request === this.runtimeSequence && id === this.model.id) this.runtimeError = error.message || '运行状态读取失败' }
+    },
+    async pythonDraftSaved(draft) {
+      this.pythonFilesDirty = false; this.pythonConfigDirty = false
+      if (draft?.draftSnapshotJson) {
+        this.workspaceDraft = { id: draft.id, action: draft.action, snapshotDigest: draft.snapshotDigest }
+        this.model = parseMetadataResponse(draft.draftSnapshotJson)
+        this.normalizeModelFields(); this.markConfigurationSaved()
+      } else await this.load()
+    },
+    async createPythonDraft() {
+      if (!this.canEditPython || this.modelSaving) return
+      this.modelSaving = true
+      try {
+        const response = await beginPythonModelDraft(this.model.id, this.model.currentVersion)
+        await this.pythonDraftSaved(response.data)
+      } catch (error) { this.$message.error(error.message || '创建模型编辑草稿失败') }
+      finally { this.modelSaving = false }
+    },
+    async choosePythonReplacement(source, target) {
+      if (target === 'package') { if (await this.confirmPythonFilesSaved()) this.openImpact('REPLACE', source === 'SFTP'); return }
+      this.activeModelTab = 'files'
+      if (!this.workspaceDraft) await this.createPythonDraft()
+      await this.$nextTick()
+      this.$refs.pythonFiles?.openUpload(false, source)
+    },
+    async confirmPythonFilesSaved() {
+      if (this.pythonFilesBusy) return false
+      if (!this.pythonFilesDirty) return true
+      try { await this.$confirm('当前有未保存的文件修改。保存本次修改后继续？', '保存模型草稿', { confirmButtonText: '保存并继续', cancelButtonText: '继续编辑' }) }
+      catch { return false }
+      return Boolean(await this.$refs.pythonFiles?.save())
+    },
     ...historicalVersionMethods,
     operationColumnWidth(labels) { return getOperationColumnWidth(labels) },
     versionDisplayLabel,
@@ -1522,6 +1688,7 @@ export default {
       await this.$refs.modelPreflight?.runCheck?.()
     },
     async saveModelDraft() {
+      if (this.pythonFilesDirty) { await this.$refs.pythonFiles?.save(); return }
       if (this.modelSaving || !this.model.id || this.skipUnchangedConfiguration(this.model.id)) return
       this.modelSaving = true
       try {
@@ -1538,6 +1705,7 @@ export default {
     },
     async publishModelDraft() {
       if (this.modelPublishing || !this.model.id) return
+      if ((this.pythonFilesDirty || this.pythonFilesBusy) && !await this.confirmPythonFilesSaved()) return
       this.modelPublishing = true
       try {
         const response = await api.publishModel(this.model.id, '提交模型发布审批')
@@ -1561,9 +1729,9 @@ export default {
       this.loading = true
       try {
         const res = await api.getModel(id)
-        const draft = res.data?.id && hasPermission('model:edit', res.data)
+        const draft = res.data?.id && hasPermission('model:edit', res.data) && (res.data.modelFormat !== PYTHON_PACKAGE || this.canReadPythonCode)
           ? (await getWorkspaceDraft('MODEL', res.data.id))?.data : null
-        this.workspaceDraft = testableDraft(draft) ? { id: draft.id, action: draft.action } : null
+        this.workspaceDraft = testableDraft(draft) ? { id: draft.id, action: draft.action, snapshotDigest: draft.snapshotDigest } : null
         this.effectiveTestVersion = draft?.action === 'CREATE' ? null : res.data?.currentVersion
         this.model = draft?.draftSnapshotJson ? parseMetadataResponse(draft.draftSnapshotJson) : res.data || {}
         this.normalizeModelFields()
@@ -2013,6 +2181,7 @@ export default {
     },
     async openTestDialog(selectedVersion) {
       if (this.loading || !this.model.id) return
+      if ((this.pythonFilesDirty || this.pythonFilesBusy) && !await this.confirmPythonFilesSaved()) return
       const requestId = ++this.testSetupRequestId
       const modelId = this.model.id
       const defaultTarget = this.workspaceDraft ? 'd:' + this.workspaceDraft.id : this.effectiveTestVersion
@@ -2041,13 +2210,15 @@ export default {
       this.testExecuting = false
       this.testSaving = false
       this.testMode = 'manual'
+      this.pythonInputError = ''
       this.jsonEdited = false
       this.jsonError = ''
       this.testDialogKey++
 
       try {
         const warnings = []
-        if (hasPermission('model:edit', this.model)) this.loadTestDraftCatalog(requestId, modelId)
+        if (this.canTestModelDraft) this.loadTestDraftCatalog(requestId, modelId)
+        else if (draftId) throw new Error('当前账户没有测试此模型草稿的权限')
         api.listVersions(modelId).then((response) => {
           if (!this.isActiveTestSetup(requestId, modelId)) return
           const versions = response.data || []
@@ -2080,7 +2251,7 @@ export default {
         let configParamSource = 'CONFIG_SAMPLE'
         try {
           const rawConfig = freshModel.modelConfig
-          const config =
+          const config = freshModel.modelFormat === PYTHON_PACKAGE && typeof rawConfig === 'string' ? parseExactJson(rawConfig) :
             typeof rawConfig === 'string'
               ? JSON.parse(rawConfig)
               : rawConfig || {}
@@ -2126,7 +2297,7 @@ export default {
         }
 
         const testParams = flattenSchemaSample(testFields, initObj)
-        const jsonObj = Object.keys(initObj).length ? initObj : buildNestedSchemaParams(testFields, testParams)
+        const jsonObj = freshModel.modelFormat === PYTHON_PACKAGE || Object.keys(initObj).length ? initObj : buildNestedSchemaParams(testFields, testParams)
         Object.keys(testParams).forEach(key => { testParams[key] = this.testFormValue(testParams[key]) })
         if (!this.isActiveTestSetup(requestId, modelId)) return
 
@@ -2170,6 +2341,7 @@ export default {
       this.testExecuting = false
       this.testSaving = false
       this.testResult = null
+      this.testJsonStr = '{}'; this.testInputBaseJson = '{}'; this.testJsonSkeleton = '{}'; this.pythonInputError = ''
     },
     isActiveTestSetup(requestId, modelId) {
       return (
@@ -2188,6 +2360,10 @@ export default {
      */
     switchToJsonMode() {
       if (this.testMode === 'json') return
+      if (this.testModel.modelFormat === PYTHON_PACKAGE) {
+        if (this.pythonInputError) { this.$message.warning(this.pythonInputError); return }
+        this.testMode = 'json'; return
+      }
       this.testMode = 'json'
       this.syncParamsToJson()
     },
@@ -2198,6 +2374,10 @@ export default {
      */
     switchToManualMode() {
       if (this.testMode === 'manual') return
+      if (this.testModel.modelFormat === PYTHON_PACKAGE) {
+        try { this.readModelTestParams(); this.testMode = 'manual' } catch (error) { this.$message.warning(error.message) }
+        return
+      }
       this.testMode = 'manual'
       this.syncJsonToParams()
     },
@@ -2280,7 +2460,9 @@ export default {
       }
     },
     readModelTestParams() {
-      const params = this.testMode === 'json' ? parseExactJson(this.testJsonStr) : this.buildModelTestParams()
+      const python = this.testModel.modelFormat === PYTHON_PACKAGE
+      if (python && this.testMode === 'manual' && this.pythonInputError) throw new Error(this.pythonInputError)
+      const params = python || this.testMode === 'json' ? parseExactJson(this.testJsonStr) : this.buildModelTestParams()
       if (!params || typeof params !== 'object' || Array.isArray(params) || isExactNumber(params)) throw new Error('模型参数必须是 JSON 对象')
       return params
     },
@@ -2290,10 +2472,10 @@ export default {
       const context = this.testVersionContext
       if (!this.testReady || !context) return
       this.testResult = null
-      if (!['PMML', 'ONNX'].includes(context.model.modelFormat)) {
+      if (!supportsModelExecution(context.model.modelFormat)) {
         this.testResult = {
           success: false,
-          error: '当前仅支持 PMML 和 ONNX 模型在线执行',
+          error: '当前模型格式不支持在线执行',
         }
         return
       }
@@ -2383,6 +2565,9 @@ export default {
      */
     handleClearParams() {
       this.testInputBaseJson = '{}'
+      if (this.testModel.modelFormat === PYTHON_PACKAGE) {
+        this.testJsonStr = '{}'; this.pythonInputError = ''; this.jsonError = ''; this.jsonEdited = true; this.testResult = null; this.testDialogKey++; return
+      }
       this.testParams = {}
       this.testFields.forEach((f) => {
         if (f.fieldType === 'BOOLEAN') this.testParams[f.fieldName] = false
@@ -2406,6 +2591,7 @@ export default {
 </script>
 
 <style scoped>
+.python-field-metadata { color: var(--tianshu-text-secondary); font-size: 12px; }
 .script-name-text {
   font-family: 'Courier New', monospace;
   font-size: 13px;

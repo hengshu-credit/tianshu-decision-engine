@@ -1,0 +1,77 @@
+syntax = "proto3";
+package tianshu.python.v1;
+option java_package = "com.hengshucredit.rule.server.python.protocol";
+option java_multiple_files = true;
+
+service PythonRuntime {
+  rpc Catalog(Scope) returns (Document);
+  rpc GetProfiles(Scope) returns (Document);
+  rpc Inspect(InspectRequest) returns (Document);
+  rpc BuildEnvironment(BuildRequest) returns (Document);
+  rpc GetOperation(OperationRequest) returns (Document);
+  rpc Prepare(PrepareRequest) returns (Prepared);
+  rpc GetCapacity(ModelKey) returns (Document);
+  rpc EnsureReady(ModelKey) returns (Document);
+  rpc EnsurePreview(ModelKey) returns (Document);
+  rpc SyncResidency(Residency) returns (Document);
+  rpc Infer(InferRequest) returns (InferResponse);
+  rpc InferPreview(InferRequest) returns (InferResponse);
+  rpc Cancel(Task) returns (Document);
+  rpc CancelPreview(Task) returns (Document);
+  rpc Drain(ModelKey) returns (Document);
+  rpc RetireDrafts(RetireDraftRequest) returns (Document);
+  rpc ReadFile(FileRequest) returns (Document);
+  rpc ChangeFiles(ChangeRequest) returns (Document);
+}
+
+message ModelKey {
+  string project_id = 1;
+  string model_id = 2;
+  string execution_version = 3;
+  string execution_digest = 4;
+  string environment_version_id = 5;
+  string env_digest = 6;
+  string base_profile_digest = 7;
+}
+message Scope { string project_id = 1; }
+message Residency {
+  uint64 as_of_micros = 1;
+  repeated ModelKey models = 2;
+}
+message Document { bytes json = 1; }
+message BuildRequest { string project_id = 1; string name = 2; repeated string requirements = 3; string profile = 4; }
+message OperationRequest { string project_id = 1; string job_id = 2; }
+message InspectRequest { string project_id = 1; string filename = 2; string package_digest = 3; }
+message PrepareRequest {
+  string project_id = 1;
+  string model_id = 2;
+  string environment_version_id = 3;
+  string filename = 4;
+  string package_digest = 5;
+  bytes config_json = 6;
+  // Shared, operator-controlled content-addressed staging. Never a caller-supplied path.
+}
+message Prepared { ModelKey model = 1; bytes config_json = 2; }
+message InferRequest {
+  ModelKey model = 1;
+  string task_id = 2;
+  string attempt_id = 3;
+  string trace_id = 4;
+  uint64 remaining_ms = 5;
+  bytes input_json = 6;
+}
+message InferResponse {
+  ModelKey model = 1;
+  string task_id = 2;
+  string attempt_id = 3;
+  bytes output_json = 4;
+  string outcome = 5;
+}
+message Task { ModelKey model = 1; string task_id = 2; string attempt_id = 3; }
+message RetireDraftRequest {
+  string project_id = 1;
+  repeated ModelKey withdrawn = 2;
+  uint64 min_idle_ms = 3;
+}
+message FileRequest { ModelKey model = 1; string path = 2; bool download = 3; }
+message ChangeRequest { ModelKey model = 1; bytes changes_json = 2; }

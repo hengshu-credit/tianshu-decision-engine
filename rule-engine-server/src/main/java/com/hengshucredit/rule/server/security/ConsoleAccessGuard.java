@@ -58,7 +58,7 @@ public class ConsoleAccessGuard {
             case "CONSTANT" -> "constant";
             case "DATA_OBJECT_ROOT", "DATA_OBJECT", "DATA_OBJECT_FIELD", "DATA_FIELD" -> "object";
             case "FIELD_VALIDATION" -> "validation";
-            case "MODEL", "MODEL_OUTPUT", "MODEL_VERSION" -> "model";
+            case "MODEL", "MODEL_OUTPUT", "MODEL_VERSION", "PYTHON_ENVIRONMENT" -> "model";
             case "EXTERNAL_DATASOURCE", "EXTERNAL_API", "API", "DATASOURCE" -> "datasource";
             case "DATABASE", "DB", "DB_DATASOURCE" -> "database";
             case "SFTP", "SFTP_DATASOURCE" -> "sftp";

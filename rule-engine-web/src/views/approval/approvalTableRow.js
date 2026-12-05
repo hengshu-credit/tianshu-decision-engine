@@ -11,6 +11,7 @@ const resourceFields = {
   DATA_OBJECT: ['objectCode', 'objectLabel'],
   FIELD_VALIDATION: ['validationCode', 'validationName'],
   MODEL: ['modelCode', 'modelName'],
+  PYTHON_ENVIRONMENT: ['environmentVersionId', 'name'],
   FUNCTION: ['funcCode', 'funcName'],
   EXTERNAL_API: ['apiCode', 'apiName'],
   EXTERNAL_DATASOURCE: ['datasourceCode', 'datasourceName'],

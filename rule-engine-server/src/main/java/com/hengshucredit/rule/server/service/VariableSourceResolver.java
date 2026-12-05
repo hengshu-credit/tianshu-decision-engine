@@ -172,7 +172,14 @@ public class VariableSourceResolver {
     }
 
     public Map<String, Object> executeModel(RuleModel model, Map<String, Object> input, Long projectId) {
+        return executeModel(model,input,projectId,false);
+    }
+
+    Map<String, Object> executeModel(RuleModel model, Map<String, Object> input, Long projectId, boolean trial) {
         VariableResolveOptions options = VariableResolveOptions.defaults();
+        options.setPythonPreview(trial);
+        options.setTestedModelId(model.getId());
+        options.setTestedModelInput(input);
         options.setRequiredScriptNames(Set.of(model.getModelCode()));
         options.setRequiredNamesUpstreamOnly(true);
         resolveInto(projectId, input == null ? new LinkedHashMap<>() : new LinkedHashMap<>(input), options, model);
@@ -544,6 +551,8 @@ public class VariableSourceResolver {
             modelSnapshot.put("type", model.getModelType());
             modelSnapshot.put("content", model.getModelContent());
             modelSnapshot.put("version", model.getCurrentVersion());
+            if (com.hengshucredit.rule.server.model.ModelFileFormat.PYTHON.equals(model.getModelFormat()) && model.getModelConfig() != null)
+                modelSnapshot.put("executionDigest", JSON.parseObject(model.getModelConfig()).getString("executionDigest"));
             modelSnapshot.put("updateTime", model.getUpdateTime());
             if (detail != null) {
                 modelSnapshot.put("inputFields", JSON.toJSON(detail.getInputFields()));
@@ -746,6 +755,9 @@ public class VariableSourceResolver {
         copy.setForceRefreshSource(source.isForceRefreshSource());
         copy.setExplainTestValue(source.isExplainTestValue());
         copy.setRequiredNamesUpstreamOnly(source.isRequiredNamesUpstreamOnly());
+        copy.setTestedModelId(source.getTestedModelId());
+        copy.setPythonPreview(source.isPythonPreview());
+        copy.setTestedModelInput(source.getTestedModelInput());
         copy.setVariableReferencePaths(source.getVariableReferencePaths());
         copy.setDerivedReferencePaths(source.getDerivedReferencePaths());
         copy.setDerivedFunctions(source.getDerivedFunctions());
@@ -1420,6 +1432,8 @@ public class VariableSourceResolver {
         options.getInvocationCache().associateResponse(sourceKey, sourceKey);
         if (options.isOfflineReplay() && !hadResult) {
             options.getInvocationCache().recordReplayMissing("MODEL", sourceKey, modelCode);
+            if (detail != null && com.hengshucredit.rule.server.model.ModelFileFormat.PYTHON.equals(detail.getModelFormat()))
+                throw new IllegalStateException("离线回放缺少此 Python 执行版本的历史输出：" + modelCode);
             resolvedParams.put(modelCode, new LinkedHashMap<String, Object>());
             return;
         }
@@ -1450,17 +1464,27 @@ public class VariableSourceResolver {
                             runtimeTrace, null);
                     return result;
                 } catch (RuntimeException error) {
-                    updateRuntimeTrace(runtimeTrace, model, Map.of(
-                            "executionStatus", ExecutionCapacityException.find(error) != null ? "THROTTLED" : "ERROR"));
+                    String status = "ERROR";
+                    if (ExecutionCapacityException.find(error) != null) status = "THROTTLED";
+                    else if (error instanceof com.hengshucredit.rule.model.PlatformException failure) {
+                        status = switch(failure.platformStatus()) {
+                            case REQUEST_TIMEOUT -> "TIMEOUT";
+                            case SERVICE_UNAVAILABLE -> "UNAVAILABLE";
+                            case PARAMETER_INVALID -> "INVALID_INPUT";
+                            default -> "ERROR";
+                        };
+                    }
+                    updateRuntimeTrace(runtimeTrace, model, Map.of("executionStatus", status));
                     completeRuntimeTrace(runtimeTrace, false, error.getMessage(), System.currentTimeMillis() - start);
                     if (!draftRoot) logModelExecution(model, modelParams, null, error.getMessage(), System.currentTimeMillis() - start,
-                            runtimeTrace, ExecutionCapacityException.find(error) != null ? "THROTTLED" : "ERROR");
+                            runtimeTrace, status);
                     throw error;
                 }
             });
         } catch (RuntimeException e) {
             ExecutionCapacityException capacity = ExecutionCapacityException.find(e);
             if (capacity != null) throw capacity;
+            if (detail != null && com.hengshucredit.rule.server.model.ModelFileFormat.PYTHON.equals(detail.getModelFormat())) throw e;
             if (!requiresModelOutputStatus(detail, options)) throw e;
             recordModelOutcome(detail, options, isTimeout(e) ? "TIMEOUT" : "ERROR", null);
             resolvedParams.put(modelCode, new LinkedHashMap<String, Object>());
@@ -1475,13 +1499,16 @@ public class VariableSourceResolver {
                     List.of(), List.of(), List.of(detail), paths));
             Map<?, ?> outputValues = (Map<?, ?>) modelValue;
             for (RuleModelOutputField field : detail.getOutputFields()) {
-                Object value = outputValues.get(firstText(field.getFieldName(), field.getScriptName()));
-                if (value == null && hasText(field.getScriptName())) value = outputValues.get(field.getScriptName());
-                if (value == null && hasText(field.getFeatureName())) value = outputValues.get(field.getFeatureName());
-                options.getInvocationCache().rememberFieldResult("MODEL_OUTPUT:" + field.getId(), value);
+                boolean python = com.hengshucredit.rule.server.model.ModelFileFormat.PYTHON.equals(detail.getModelFormat());
+                Object value = outputValues.get(python ? field.getFieldName() : firstText(field.getFieldName(), field.getScriptName()));
+                if (!python && value == null && hasText(field.getScriptName())) value = outputValues.get(field.getScriptName());
+                if (!python && value == null && hasText(field.getFeatureName())) value = outputValues.get(field.getFeatureName());
+                boolean present = python ? outputValues.containsKey(field.getFieldName()) : value != null;
                 options.recordSourceState("MODEL_OUTPUT", field.getId(), "OUTCOME", "SUCCESS");
                 options.recordSourceState("MODEL_OUTPUT", field.getId(), "PRESENCE",
-                        value == null ? "MISSING" : "PRESENT");
+                        present ? "PRESENT" : "MISSING");
+                if (python && !present) continue;
+                options.getInvocationCache().rememberFieldResult("MODEL_OUTPUT:" + field.getId(), value);
                 OperandValueResolver.write(field.getTargetOperand(), resolvedParams, value, options.getDerivedReferencePaths());
             }
         }
@@ -1698,6 +1725,7 @@ public class VariableSourceResolver {
 
     private Map<String, Object> buildModelParams(RuleModel model, Map<String, Object> values,
                                                 VariableResolveOptions options) {
+        boolean python = com.hengshucredit.rule.server.model.ModelFileFormat.PYTHON.equals(model.getModelFormat());
         // 仅兼容显式的模型原生输入容器；受管引用不通过字段名称猜测。
         Map<String, Object> inputs = new LinkedHashMap<>(values);
         if (model.getInputFields() != null) {
@@ -1706,7 +1734,7 @@ public class VariableSourceResolver {
                 String name = firstText(field.getScriptName(), field.getFieldName());
                 if (!inputs.containsKey(name)) {
                     Object value = readPath(values, model.getModelCode() + "_fields." + name);
-                    if (value != null) inputs.put(name, value);
+                    if (value != null || python && PythonModelInputs.present(values, model.getModelCode() + "_fields." + name)) inputs.put(name, value);
                 }
             }
         }
@@ -1714,16 +1742,27 @@ public class VariableSourceResolver {
         if (paths == null) paths = options.getVariableReferencePaths();
         if (paths == null) paths = Collections.emptyMap();
         Map<String, Object> references = new LinkedHashMap<>();
-        paths.forEach((key, path) -> references.put(key,
-                com.hengshucredit.rule.server.derived.HistoryFieldValues.read(values, path)));
+        paths.forEach((key, path) -> {
+            if (!python || PythonModelInputs.present(values, path)) references.put(key,
+                    com.hengshucredit.rule.server.derived.HistoryFieldValues.read(values, path));
+        });
         OperandValueResolver.FunctionInvoker functions = (id, code, args) -> {
             if (id == null || options.getDerivedFunctions() == null) return invokeOperandFunction(id, code, args);
             RuleFunction function = options.getDerivedFunctions().get(id);
             if (function == null) throw new IllegalArgumentException("模型输入引用函数不在执行快照中: " + id);
             return ruleFunctionService.invokeSnapshot(function, args);
         };
-        Map<String, Object> bound = OperandValueResolver.bindModelInputs(model.getInputFields(), inputs, references, functions);
-        return new BoundModelInputs(bound, references, paths, options.getDerivedFunctions() != null);
+        Map<String,Object> supplied = null;
+        if (python) {
+            if (model.getId().equals(options.getTestedModelId())) supplied = options.getTestedModelInput();
+            else if (values.get(model.getModelCode() + "_fields") instanceof Map<?,?> container) {
+                supplied = new LinkedHashMap<>();
+                for (var entry : container.entrySet()) supplied.put((String) entry.getKey(), entry.getValue());
+            }
+        }
+        Map<String, Object> bound = python ? PythonModelInputs.bind(model.getInputFields(), inputs, references, functions, supplied)
+                : OperandValueResolver.bindModelInputs(model.getInputFields(), inputs, references, functions);
+        return new BoundModelInputs(bound, references, paths, options.getDerivedFunctions() != null, options.isPythonPreview());
     }
 
     private Object findUniqueNestedFieldValue(Map<String, Object> params, String fieldName) {
@@ -1789,7 +1828,7 @@ public class VariableSourceResolver {
         if (!hasText(scriptName)) {
             throw new IllegalArgumentException("变量缺少脚本名称");
         }
-        VariableResolveOptions options = VariableResolveOptions.defaults();
+        VariableResolveOptions options = VariableResolveOptions.consoleTest();
         options.setForceRefreshSource(true);
         options.setExplainTestValue(true);
         options.setRequiredScriptNames(new LinkedHashSet<>(Collections.singletonList(scriptName)));
@@ -1818,7 +1857,7 @@ public class VariableSourceResolver {
     public Map<String, Object> previewVariable(
             RuleVariable variable, Map<String, Object> inputParams) {
         try (var versions = resourceVersions == null ? null : resourceVersions.bind(variable == null ? null : variable.getProjectId(),
-                inputParams == null ? Map.of() : inputParams, VariableResolveOptions.defaults())) {
+                inputParams == null ? Map.of() : inputParams, VariableResolveOptions.consoleTest())) {
             return previewVersionedVariable(variable, inputParams);
         }
     }
@@ -1837,7 +1876,7 @@ public class VariableSourceResolver {
         if (!hasText(scriptName)) {
             throw new IllegalArgumentException("字段编码不能为空");
         }
-        VariableResolveOptions options = VariableResolveOptions.defaults();
+        VariableResolveOptions options = VariableResolveOptions.consoleTest();
         options.setForceRefreshSource(true);
         options.setCaptureDatabasePreview(true);
         options.setInvocationCache(new VariableResolutionInvocationCache());
@@ -2554,6 +2593,13 @@ public class VariableSourceResolver {
         log.setModelVersion(version instanceof Number
                 ? ((Number) version).intValue() : model.getCurrentVersion());
         log.setModelDigest(stringValue(result.get("modelDigest"), model.getModelDigest()));
+        log.setModelFormat(model.getModelFormat());
+        boolean python = com.hengshucredit.rule.server.model.ModelFileFormat.PYTHON.equals(model.getModelFormat());
+        if (python && model.getModelConfig() != null) {
+            var config = JSON.parseObject(model.getModelConfig());
+            log.setModelExecutionDigest(config.getString("executionDigest"));
+            log.setModelEnvDigest(config.getString("envDigest"));
+        }
         log.setConfigurationDigest(stringValue(result.get("configurationDigest"),
                 modelConfigurationDigest(model)));
         log.setConfiguredProvider(stringValue(result.get("configuredProvider")));
@@ -2563,8 +2609,8 @@ public class VariableSourceResolver {
         log.setSuccess(errorMessage == null ? 1 : 0);
         log.setRequestMethod("EXECUTE");
         log.setResponseStatus(errorMessage == null ? 200 : 500);
-        log.setRequestBody(runtimeCallLogService.toJson(requestBody));
-        log.setResponseBody(runtimeCallLogService.toJson(responseBody));
+        log.setRequestBody(runtimeCallLogService.toJson(python ? Map.of("fieldCount", requestBody instanceof Map<?,?> fields ? fields.size() : 0) : requestBody));
+        log.setResponseBody(runtimeCallLogService.toJson(python ? Map.of("outputCount", result.get("outputs") instanceof Map<?,?> outputs ? outputs.size() : 0) : responseBody));
         log.setErrorMessage(errorMessage);
         log.setCostTimeMs(costTimeMs);
         runtimeCallLogService.safeSave(log);
@@ -2595,12 +2641,15 @@ public class VariableSourceResolver {
         Object version = result == null ? null : result.get("version");
         details.put("modelVersion", version == null ? model == null ? null : model.getCurrentVersion() : version);
         if (result != null) {
-            for (String key : List.of("modelDigest", "configurationDigest", "configuredProvider",
+            for (String key : List.of("modelDigest", "configurationDigest", "executionDigest", "envDigest", "configuredProvider",
                     "effectiveProvider", "executionStatus")) {
                 if (result.containsKey(key)) details.put(key, result.get(key));
             }
             Object outputs = result.get("outputs");
-            if (outputs instanceof Map<?, ?> map) details.put("outputKeys", map.keySet().stream().map(String::valueOf).toList());
+            if (outputs instanceof Map<?, ?> map) {
+                if (model != null && com.hengshucredit.rule.server.model.ModelFileFormat.PYTHON.equals(model.getModelFormat())) details.put("outputCount",map.size());
+                else details.put("outputKeys", map.keySet().stream().map(String::valueOf).toList());
+            }
         }
         runtimeTraceService.updateModuleDetails(runtimeTrace, details);
     }

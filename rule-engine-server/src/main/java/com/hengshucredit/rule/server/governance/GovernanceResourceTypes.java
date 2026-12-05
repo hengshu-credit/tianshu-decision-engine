@@ -7,6 +7,7 @@ public final class GovernanceResourceTypes {
     public static final String VARIABLE = "VARIABLE";
     public static final String DATA_OBJECT = "DATA_OBJECT";
     public static final String MODEL = "MODEL";
+    public static final String PYTHON_ENVIRONMENT = "PYTHON_ENVIRONMENT";
     public static final String EXTERNAL_DATASOURCE =
             "EXTERNAL_DATASOURCE";
     public static final String EXTERNAL_API = "EXTERNAL_API";
@@ -26,7 +27,7 @@ public final class GovernanceResourceTypes {
 
     private static final Map<String, List<String>> TAB_TYPES = Map.of(
             "FIELD", List.of(VARIABLE, DATA_OBJECT, FIELD_VALIDATION),
-            "MODEL", List.of(MODEL),
+            "MODEL", List.of(MODEL, PYTHON_ENVIRONMENT),
             "DATASOURCE", List.of(
                     EXTERNAL_DATASOURCE, EXTERNAL_API),
             "DATABASE", List.of(DATABASE),

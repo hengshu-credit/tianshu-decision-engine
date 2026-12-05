@@ -12,6 +12,25 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  python-runtime:
+    name: Python runtime (real workers and gRPC)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: rule-engine-python-runtime
+    steps:
+      - uses: actions/checkout@v5
+      - uses: astral-sh/setup-uv@v7
+        with:
+          version: "0.13.5"
+      - run: uv python install 3.12.12
+      - run: uv sync --locked --managed-python --python 3.12.12
+      - run: uv run --locked python -m pytest -q
+      - name: Verify generated protocol
+        run: |
+          uv run --locked python -m grpc_tools.protoc -I. --python_out=. --grpc_python_out=. tianshu_runtime/protocol/runtime.proto
+          git diff --exit-code -- tianshu_runtime/protocol
   schema-comments:
     name: Schema comments (MySQL 8)
     runs-on: ubuntu-24.04

@@ -63,6 +63,7 @@ public class ArtifactDeploymentService {
     @Resource private com.hengshucredit.rule.server.security.ConsoleResourceAccess consoleResources;
     @Resource private com.hengshucredit.rule.server.security.ConsoleProjectAccess consoleProjects;
     @Resource private com.hengshucredit.rule.server.service.FunctionMethodCatalogService nativeFunctions;
+    @Resource @org.springframework.context.annotation.Lazy private com.hengshucredit.rule.server.service.RuleModelService modelService;
     private static final Set<String> MODEL_TYPES = Set.of(
             "TABLE", "TREE", "FLOW", "RULE_SET", "CROSS", "CROSS_ADV", "SCORE", "SCORE_ADV", "SCRIPT");
     @Resource
@@ -159,7 +160,7 @@ public class ArtifactDeploymentService {
             record.setMediaType(component.getMediaType());
             record.setContentDigest(Sha256Digests.bytes(component.getContent()));
             record.setContentSize((long) component.getContent().length);
-            record.setMetadataJson(CanonicalJson.write(metadata));
+            record.setMetadataJson(PythonArtifactModels.storedComponentMetadata(component, metadata));
             record.setCreateTime(LocalDateTime.now());
             insertComponent(record);
         }
@@ -220,6 +221,10 @@ public class ArtifactDeploymentService {
             validateTargetProject(targetProjectId);
         }
 
+        for (var component : decoded.getArtifactPackage().getComponents().values()) {
+            var python = PythonArtifactModels.component(component);
+            if (python != null) modelService.requireApprovedPythonArtifact(python, targetProjectId);
+        }
         Map<String, String> requirements = bindingRequirements(decoded.getArtifactPackage());
         Map<String, Long> requestedBindings = request.getBindings() == null
                 ? Collections.emptyMap() : request.getBindings();
@@ -282,8 +287,14 @@ public class ArtifactDeploymentService {
     }
 
     private void requireNativePackagePermission(DecisionArtifactPackage artifactPackage) {
-        if (nativeFunctions == null) return;
         for (var component : artifactPackage.getComponents().values()) {
+            var python = PythonArtifactModels.component(component);
+            if (python != null) {
+                if (modelService == null) throw new IllegalArgumentException("当前部署未配置 Python 模型");
+                modelService.requirePythonManagement();
+                modelService.verifyPythonBinding(python);
+            }
+            if (nativeFunctions == null) continue;
             String type = String.valueOf(component.getMetadata().get("resourceType"));
             if ("FUNCTION".equals(type)) nativeFunctions.requireNativePermission(com.alibaba.fastjson.JSON.parseObject(component.getContent(), com.hengshucredit.rule.model.entity.RuleFunction.class));
             if ("RESOURCE_VERSION".equals(type)) {
@@ -301,6 +312,12 @@ public class ArtifactDeploymentService {
         if (!local && consoleProjects != null) consoleProjects.requirePermission(download ? "rule:download" : "rule:view", null);
         for (var component : codec.decode(artifact.getPackageContent()).getArtifactPackage().getComponents().values()) {
             String type = String.valueOf(component.getMetadata().get("resourceType"));
+            var python = download ? PythonArtifactModels.component(component) : null;
+            if (python != null) {
+                if (modelService == null) throw new IllegalStateException("Python 模型原件的下载授权不可用");
+                modelService.requirePythonManagement();
+                if (consoleProjects != null) consoleProjects.requirePermission("model:download", python.getProjectId());
+            }
             if ("BINDING".equals(type)) {
                 var binding = com.alibaba.fastjson.JSON.parseObject(component.getContent());
                 accessGuard.requireResource(binding.getString("targetResourceType"), "view");

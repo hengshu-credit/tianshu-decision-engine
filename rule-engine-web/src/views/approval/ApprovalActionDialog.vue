@@ -19,7 +19,7 @@
 import { ElMessage } from 'element-plus'
 import { approveGovernanceRequest, cancelGovernanceRequest, rejectGovernanceRequest, submitGovernanceRequest } from '@/api/governance'
 import { isNewContentRequest } from '@/utils/governanceWorkspace'
-import { cancelLabel } from './approvalActions'
+import { cancelLabel, isPythonPublication } from './approvalActions'
 
 export default {
   name: 'ApprovalActionDialog',
@@ -30,6 +30,7 @@ export default {
   computed: {
     title() {
       if (this.action === 'cancel') return cancelLabel(this.request)
+      if (this.action === 'approve' && isPythonPublication(this.request)) return '同意并准备候选版本'
       return { submit: '提交审批', approve: '通过并立即生效', reject: '驳回申请' }[this.action] || ''
     },
   },
@@ -65,6 +66,8 @@ export default {
         }
         if (this.action === 'reject') {
           ElMessage.success(isNewContentRequest(this.request) ? '已驳回，新增草稿可继续编辑或删除' : '已驳回，资源继续使用当前生效版本')
+        } else if (this.action === 'approve' && response.data?.status === 'PENDING') {
+          ElMessage.success('审核决定已记录，正在等待候选版本就绪')
         } else {
           ElMessage.success({ submit: '已提交审批', approve: '已通过并生效', cancel: '已取消申请' }[this.action])
         }

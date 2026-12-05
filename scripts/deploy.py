@@ -14,10 +14,11 @@ import sys
 import tempfile
 
 
-APP_SERVICES = ('server', 'web', 'runtime-sdk', 'sdk')
+APP_SERVICES = ('python-runtime', 'server', 'web', 'runtime-sdk', 'sdk')
 SERVICE_ORDER = ('mysql', 'redis', 'kafka', 'elasticsearch') + APP_SERVICES
 LAYOUT_FILE = '.deployment-layout.json'
 ARTIFACTS = {'server': ('server.jar', '/app/app.jar'),
+             'python-runtime': ('python-runtime', '/opt/tianshu/runtime'),
              'web': ('dist', '/usr/share/nginx/html'),
              'runtime-sdk': ('runtime.jar', '/app/app.jar'),
              'sdk': ('runtime.jar', '/app/app.jar')}
@@ -93,6 +94,11 @@ def verify_release(release):
     actual = {file.relative_to(release).as_posix() for file in frontend if file.is_file()}
     if not actual.issubset(verified):
         raise DeployError('dist 存在未校验的文件，请解压到一个新的空目录。')
+    python = release / 'docker/runtime/python-runtime'
+    if python.exists():
+        if python.is_symlink() or any(p.is_symlink() or (p.is_file() and p.relative_to(release).as_posix() not in verified)
+                                      for p in python.rglob('*')):
+            raise DeployError('Python Runtime 含清单外的文件或符号链接。')
     return verified
 
 
@@ -118,6 +124,8 @@ def install_app_definitions(release, target, verified, sdk=False):
         else:
             names += ('docker/nginx/default.conf', 'docker/nginx/proxy.conf', 'docker/docker-compose.sftp.yml',
                       'docker/docker-compose.client.yml', 'docker/docker-compose.server.yml')
+    if 'docker/docker-compose.python.yml' in verified:
+        names += ('docker/docker-compose.python.yml',)
     for name in names:
         destination = target / name
         if name not in verified or destination.resolve() != destination:
@@ -158,6 +166,8 @@ def compose_plan(command, target, files, project=None, containers=(), sdk=False,
         if not file.is_file():
             raise DeployError('原 Compose 文件不存在：' + str(file))
         args += ['-f', str(file)]
+    if 'docker-compose.python.yml' in names:
+        args += ['--profile', 'python-runtime']
     config = json.loads(run(args + ['config', '--format', 'json'], cwd=target).stdout)
     counts = {}
     for item in containers:
@@ -201,6 +211,11 @@ def discover_plans(command, target, sdk=False, client_only=False):
     if (target / 'deploy-prod/docker').is_dir() and not (target / LAYOUT_FILE).is_file():
         raise DeployError('检测到旧 deploy-prod 布局；外层 env 是备份。请先执行 --adopt-layout，不能直接使用外层 env。')
     groups = container_groups(target)
+    # 启用可选 profile 后，未重建的 web 可能仍记录同项目的基础 Compose 文件。
+    for project, files in list(groups):
+        base = tuple(f for f in files if f.name != 'docker-compose.python.yml')
+        if base != files and (project, base) in groups:
+            groups[project, files].extend(groups.pop((project, base)))
     if client_only:
         groups = {key: [c for c in items if c['Config']['Labels']['com.docker.compose.service'] in ('sdk', 'runtime-sdk')]
                   for key, items in groups.items()}
@@ -213,6 +228,9 @@ def discover_plans(command, target, sdk=False, client_only=False):
                 continue
             files = tuple(target / name for name in saved['files'])
             key = (saved['project'], files)
+            if any(p == saved['project'] and fs != files and
+                   tuple(f for f in fs if f.name != 'docker-compose.python.yml') == files for p, fs in groups):
+                continue
             if key not in groups:
                 groups[key] = [{'Config': {'Labels': {'com.docker.compose.service': service}}}
                                for service in selected for _ in range(saved['counts'].get(service, 1))]
@@ -244,6 +262,7 @@ def preflight_directory(parent, prefix, cleanup):
 def prepare_artifacts(release, target, plans, backup, cleanup):
     artifacts = {}
     for plan in plans:
+        mounts = []
         for service in plan['services']:
             name, mount = ARTIFACTS[service]
             volumes = plan['config']['services'][service].get('volumes', [])
@@ -251,9 +270,14 @@ def prepare_artifacts(release, target, plans, backup, cleanup):
             if len(matches) != 1:
                 raise DeployError('应用必须使用明确的制品挂载：' + service)
             destination = Path(matches[0]['source']).absolute()
+            mounts.append((name, destination))
+            if service == 'server' and (release / 'docker/runtime/python-runtime/Dockerfile').is_file():
+                # 预置可选源码，不启动服务。首次启用和已启用后的更新都使用当前应用目录。
+                mounts.append(('python-runtime', destination.parent / 'python-runtime'))
+        for name, destination in mounts:
             if (target / LAYOUT_FILE).is_file() and destination.parent != target / 'deploy-prod/current':
                 raise DeployError('应用制品必须位于 deploy-prod/current，请检查 config/ 中的 RUNTIME_DIR。')
-            if destination.resolve() != destination or (name == 'dist' and destination.name != 'dist'):
+            if destination.resolve() != destination or (name in ('dist', 'python-runtime') and destination.name != name):
                 raise DeployError('请使用真实制品路径，前端目录名必须为 dist：' + str(destination))
             source = release / 'docker/runtime' / name
             if destination == source:
@@ -297,6 +321,10 @@ def start_apps(plans, target, backup=None):
                     save_schema_upgrade_log(plan, target, backup, since)
             else:
                 run(plan['args'] + args + [service], cwd=target)
+                if service == 'python-runtime':
+                    for index in range(1, plan['counts'].get(service, 1) + 1):
+                        run(plan['args'] + ['exec', '-T', '--index', str(index), service, '/opt/supervisor/bin/python',
+                                           '-m', 'tianshu_runtime.readiness', 'wait'], cwd=target)
 
 
 def save_schema_upgrade_log(plan, target, backup, since):
@@ -590,6 +618,26 @@ def adopt_layout(target, command):
         raise
 
 
+def verify_python_upgrade(release, target, plan, backup):
+    profile = plan['config']['services']['python-runtime']
+    image = profile['image']
+    source = str(release / 'docker/runtime/python-runtime')
+    override = {'volumes': [{'type': 'bind', 'source': source, 'target': '/opt/tianshu/runtime', 'read_only': True}]}
+    if profile.get('build') and '@' not in image:
+        stamp = hashlib.sha256((plan['project'] + digest(release / 'SHA256SUMS.txt')).encode()).hexdigest()[:24]
+        override.update(image='tianshu-python-candidate:' + stamp, build={'context': source})
+    overlay = backup / 'python-preflight.compose.json'
+    overlay.write_text(json.dumps({'services': {'python-runtime': override}}), encoding='utf-8')
+    args = plan['args'] + ['-f', str(overlay)]
+    if 'image' in override:
+        run(args + ['build', 'python-runtime'], cwd=target)
+    # 从独立节点缓存完整恢复并验分。失败时旧容器和现场镜像标签都保留。
+    run(args + ['run', '--rm', '--no-deps', '-T', '--entrypoint', '/opt/supervisor/bin/python',
+                'python-runtime', '-m', 'tianshu_runtime.readiness', 'preflight'], cwd=target)
+    if 'image' in override:
+        run(['docker', 'image', 'tag', override['image'], image], cwd=target)
+
+
 def deploy(release, target, command, sdk=False, client_only=False, migration=None):
     validate_layout(release, target)
     plans = discover_plans(command, target, sdk, client_only)
@@ -603,6 +651,9 @@ def deploy(release, target, command, sdk=False, client_only=False, migration=Non
         if versioned:
             shutil.copytree(app_root / 'current', backup / 'previous')
         artifacts = prepare_artifacts(release, target, plans, backup, cleanup)
+        for plan in plans:
+            if 'python-runtime' in plan['services']:
+                verify_python_upgrade(release, target, plan, backup)
         shutil.copy2(release / 'BUILD-INFO.txt', backup / 'new-BUILD-INFO.txt')
         if versioned:
             destination = app_root / 'current/BUILD-INFO.txt'

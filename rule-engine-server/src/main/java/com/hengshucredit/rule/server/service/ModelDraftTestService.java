@@ -24,7 +24,7 @@ public class ModelDraftTestService {
     @Resource private RuleModelMapper models;
     @Resource private RuleModelVersionMapper versions;
 
-    record Draft(Long requestId, String snapshotDigest, RuleModel model) {}
+    public record Draft(Long requestId, String snapshotDigest, RuleModel model) {}
 
     /** 同一读事务中绑定申请和文件；长时间推理在事务外进行。 */
     @Transactional(readOnly = true)

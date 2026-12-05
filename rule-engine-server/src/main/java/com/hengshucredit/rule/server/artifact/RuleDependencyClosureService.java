@@ -57,6 +57,7 @@ import java.util.TreeMap;
 @Service
 public class RuleDependencyClosureService {
     @Resource private ModelFileStore modelFiles;
+    @Resource @org.springframework.context.annotation.Lazy private com.hengshucredit.rule.server.service.RuleModelService modelService;
     @jakarta.annotation.Resource @org.springframework.context.annotation.Lazy
     private com.hengshucredit.rule.server.service.ResourceVersionService resourceVersions;
     @Resource
@@ -337,6 +338,7 @@ public class RuleDependencyClosureService {
                 try {
                     var call = new com.hengshucredit.rule.core.engine.ResourceVersionCall(type, reference.getRefId(), reference.getVersionId(), "", List.of(), null, null, reference.getVersionSource());
                     JSONObject snapshot = resourceVersions.snapshot(call, projectId);
+                    requirePythonDependency(PythonArtifactModels.fixed(snapshot));
                     byte[] bytes = CanonicalJson.writeBytes(snapshot);
                     String key = "RESOURCE_VERSION:" + call.bindingKey();
                     ArtifactDependency previous = dependencies.putIfAbsent(key, new ArtifactDependency(key, "RESOURCE_VERSION", reference.getRefId(), snapshot.getInteger("version"),
@@ -672,6 +674,10 @@ public class RuleDependencyClosureService {
             addFrozenModelVersion(snapshot, path, dependencies, issues);
             return;
         }
+        if (com.hengshucredit.rule.server.model.ModelFileFormat.PYTHON.equals(snapshot.getModelFormat())) {
+            issues.add(RuleValidationIssue.error("MODEL_VERSION_SNAPSHOT_INVALID", path, "MODEL", modelId, "Python 模型必须有完整的冻结版本"));
+            return;
+        }
         String stored = snapshot.getModelContent() == null ? model.getModelContent() : snapshot.getModelContent();
         byte[] content = modelFiles == null ? decodeModelContent(stored) : ModelFileStore.bytes(modelFiles,
                 model.getProjectId(), firstText(snapshot.getModelFileName(), model.getModelFileName(), null),
@@ -750,6 +756,7 @@ public class RuleDependencyClosureService {
             }
             ModelApiBindingComponent.verifyModelClosure(decoded.getArtifactPackage());
             for (DecisionArtifactPackage.Component component : decoded.getArtifactPackage().getComponents().values()) {
+                requirePythonDependency(PythonArtifactModels.component(component));
                 Map<String, Object> metadata = new LinkedHashMap<>(component.getMetadata());
                 String type = String.valueOf(metadata.get("resourceType"));
                 String key = String.valueOf(metadata.get("componentId"));
@@ -773,6 +780,12 @@ public class RuleDependencyClosureService {
         } catch (RuntimeException error) {
             issues.add(RuleValidationIssue.error("MODEL_VERSION_SNAPSHOT_INVALID", path, "MODEL", version.getModelId(), error.getMessage()));
         }
+    }
+
+    private void requirePythonDependency(RuleModel model) {
+        if (model == null) return;
+        if (modelService == null) throw new IllegalArgumentException("Python Runtime 未配置");
+        modelService.verifyPythonReady(model);
     }
 
     private void collectModelOperand(String json, Long projectId, Map<String, ArtifactDependency> dependencies,

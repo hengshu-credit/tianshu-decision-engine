@@ -62,6 +62,12 @@ public class VariableResolveOptions {
     private com.hengshucredit.rule.server.artifact.ArtifactRuntimeSnapshotService.RuntimeSnapshot runtimeSnapshot;
     /** 控制台单独按草稿身份记录根模型测试，依赖仍沿用各自的实际调用记录。 */
     private Long draftTestModelId;
+    /** 仅显式的草稿/历史试跑允许在调用前恢复目标精确版本。 */
+    @com.fasterxml.jackson.annotation.JsonIgnore
+    private boolean pythonPreview;
+    /** 单模型试跑只向该根模型传递用户提交的原生参数，依赖模型仍只接收自己的绑定。 */
+    private Long testedModelId;
+    private Map<String, Object> testedModelInput;
     private Long executionProjectId;
     @com.fasterxml.jackson.annotation.JsonIgnore
     private ProjectAuthContext projectAuthContext;
@@ -118,5 +124,11 @@ public class VariableResolveOptions {
 
     public static VariableResolveOptions defaults() {
         return new VariableResolveOptions();
+    }
+
+    public static VariableResolveOptions consoleTest() {
+        var options = defaults();
+        options.setPythonPreview(true);
+        return options;
     }
 }

@@ -53,7 +53,7 @@ public class RuleModelControllerTest {
                 return model;
             }
 
-            @Override public Map<String, Object> execute(Long id, Map<String, Object> params) {
+            @Override public Map<String, Object> executeManagementTest(Long id, Map<String, Object> params) {
                 return Map.of("success", false, "error", "模型输入不匹配");
             }
         };

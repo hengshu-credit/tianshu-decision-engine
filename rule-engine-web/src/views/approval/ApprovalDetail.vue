@@ -40,6 +40,8 @@
 
     <main :aria-busy="loading" class="detail-content">
       <template v-if="request">
+        <python-rollout-status v-if="pythonPublication" ref="pythonRollout" :request="request"
+          @state="rolloutState = $event" @completed="loadDetail" />
         <el-alert v-if="pendingNewContent"
           title="新增内容正在待审批，须先由审批人驳回，才能删除草稿。审批通过前不会投入生产。"
           type="info" :closable="false" show-icon />
@@ -358,7 +360,8 @@ import { listRuleRevisions } from '@/api/definition'
 import { hasPermission } from '@/security/permissionState'
 import ApprovalActionDialog from './ApprovalActionDialog.vue'
 import TransferPlanReceipt from '@/components/transfer/TransferPlanReceipt.vue'
-import { approvalActions, canManageDraft } from './approvalActions'
+import { approvalActions, canManageDraft, isPythonPublication } from './approvalActions'
+import PythonRolloutStatus from '@/components/model/PythonRolloutStatus.vue'
 import { formatSnapshotJson } from '@/utils/versionSnapshot'
 import { parseMetadataResponse } from '@/utils/metadataResponse'
 import { operationColumnWidth as getOperationColumnWidth } from '@/utils/operationColumnWidth'
@@ -369,7 +372,7 @@ import LineageGraph from '@/views/lineage/LineageGraph.vue'
 export default {
   name: 'ApprovalDetail',
   mixins: [workspaceTabTitleMixin(vm => vm.request ? vm.resourceTitle : '')],
-  components: { TransferPlanReceipt, ApprovalActionDialog, EditorHeightHandle, VersionSnapshotPanel, RuleVersionDiff, LineageGraph },
+  components: { TransferPlanReceipt, ApprovalActionDialog, EditorHeightHandle, VersionSnapshotPanel, RuleVersionDiff, LineageGraph, PythonRolloutStatus },
   setup() {
     return {
       route: useRoute(),
@@ -381,6 +384,7 @@ export default {
       tablePageSize: DEFAULT_TABLE_PAGE_SIZE,
       loading: false,
       detailSequence: 0,
+      rolloutState: null,
       detail: {},
       compareLeftKey: '',
       compareRightKey: 'CURRENT',
@@ -521,6 +525,7 @@ export default {
     resourceTitle() {
       if (!this.request) return '审批详情'
       const value = this.requestSnapshot()
+      if (this.request.resourceType === 'PYTHON_ENVIRONMENT') return value.name || value.environmentName || 'Python 环境版本'
       if (this.request.resourceType === 'TRANSFER_PLAN') return value.planName || '离线导入方案'
       if (this.isSystemSetting && value.settingName) return `系统配置 · ${value.settingName}`
       if (
@@ -560,7 +565,14 @@ export default {
       return '尚未预检'
     },
     canManageDraft() { return canManageDraft(this.request) },
-    availableActions() { return this.request ? approvalActions(this.request) : [] },
+    pythonPublication() { return isPythonPublication(this.request) },
+    availableActions() {
+      const actions = this.request ? approvalActions(this.request) : []
+      if (!this.pythonPublication) return actions
+      if (['QUEUED','PREPARING','READY'].includes(this.rolloutState)) return actions.filter(action => action.key !== 'approve')
+      if (this.rolloutState === 'FAILED') return actions.map(action => action.key === 'approve' ? { ...action, title: '重试候选预热' } : action)
+      return actions
+    },
     pendingNewContent() { return this.request?.status === 'PENDING' && isNewContentRequest(this.request) },
     releaseExplanation() {
       const changed = this.changedFields.length
@@ -732,6 +744,7 @@ export default {
     actionCompleted(action, updated) {
       if (String(this.route.params.id) !== String(this.request.id)) return
       if (updated?.status) this.detail.request = { ...this.request, ...updated }
+      if (action === 'approve' && updated?.status === 'PENDING') { this.$nextTick(() => this.$refs.pythonRollout?.load()); return }
       if (action === 'submit') return this.loadDetail()
       this.goBack()
     },
@@ -935,6 +948,7 @@ export default {
         DATA_OBJECT: '数据对象',
         OBJECT: '数据对象',
         MODEL: '模型',
+        PYTHON_ENVIRONMENT: 'Python 环境',
         MODEL_OUTPUT: '模型输出',
         API: '外数 API',
         EXTERNAL_DATASOURCE: '外数源',

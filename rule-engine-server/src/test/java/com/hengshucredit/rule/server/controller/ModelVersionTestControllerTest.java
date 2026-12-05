@@ -32,7 +32,7 @@ public class ModelVersionTestControllerTest {
                 model.setStatus(0);
                 return model;
             }
-            @Override public Map<String, Object> execute(Long id, Map<String, Object> params) {
+            @Override public Map<String, Object> executeManagementTest(Long id, Map<String, Object> params) {
                 throw new AssertionError("未发布模型不应从业务表直接执行");
             }
         });
@@ -59,7 +59,7 @@ public class ModelVersionTestControllerTest {
                 model.setCurrentVersion(2);
                 return model;
             }
-            @Override public Map<String, Object> execute(Long id, Map<String, Object> params) {
+            @Override public Map<String, Object> executeManagementTest(Long id, Map<String, Object> params) {
                 latestExecutions.incrementAndGet();
                 return Map.of("success", true, "outputs", Map.of("score", 99));
             }

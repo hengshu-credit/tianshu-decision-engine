@@ -36,6 +36,7 @@ export function releaseSourceFiles(directory) {
       || file.includes('\\') || file.split('/').includes('..')) throw new Error('源码清单包含非法相对路径')
     if (file.split('/').some(part => part.startsWith('.env') && !part.endsWith('.example'))) return false
     if (path.posix.normalize(file).startsWith('rule-engine-server/src/main/resources/sql/migrations/')) return false
+    if (/^(?:rule-engine-server\/)?data\/python-exchange\//.test(path.posix.normalize(file))) return false
     if (/^docker\/rule-engine-elasticsearch\/(data|logs|snapshots)\//.test(path.posix.normalize(file))) return false
     return existsSync(path.join(directory, file)) && statSync(path.join(directory, file)).isFile()
   }).sort()
@@ -116,6 +117,8 @@ async function main() {
     cpSync(path.join(sourceRoot, name), path.join(stageRoot, name), { recursive: true })
   }
   await copyKycExample(root, stageRoot)
+  // 从本次源码快照复制可选 Runtime，安装时由部署方选择是否启用。
+  cpSync(path.join(sourceRoot, 'rule-engine-python-runtime'), path.join(runtimeRoot, 'python-runtime'), { recursive: true })
   cpSync(path.join(sourceRoot, 'scripts/deploy.py'), path.join(stageRoot, 'deploy.py'))
   const entryScripts = ['prepare-install.sh', 'install-release.sh', 'compose-down.sh']
   for (const script of entryScripts) cpSync(path.join(sourceRoot, 'scripts', script), path.join(stageRoot, script))

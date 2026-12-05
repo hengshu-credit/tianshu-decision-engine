@@ -75,10 +75,10 @@ public class RuleExpressionTestService {
             ExpressionContext context = context(request);
             Map<String, Object> values = new LinkedHashMap<>();
             if (request.getParams() != null) values.putAll(request.getParams());
-            VariableResolveOptions versionOptions = VariableResolveOptions.defaults();
+            VariableResolveOptions versionOptions = VariableResolveOptions.consoleTest();
             try (var versions = resourceVersions == null ? null : resourceVersions.bind(context.definition.getProjectId(), values, versionOptions)) {
             if (MODE_DEEP.equals(context.mode)) {
-                VariableResolveOptions options = VariableResolveOptions.defaults();
+                VariableResolveOptions options = VariableResolveOptions.consoleTest();
                 options.setForceRefreshSource(true);
                 options.setRequiredNamesUpstreamOnly(true);
                 options.setRequiredScriptNames(requiredScriptNames(context));

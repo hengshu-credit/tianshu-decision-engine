@@ -120,6 +120,9 @@ public class LogSearchDocuments {
         doc.put("action_type", log.getActionType());
         doc.put("datasource_id", log.getDatasourceId());
         doc.put("target_ref_id", log.getTargetRefId());
+        if (log.getModelFormat() != null) doc.put("model_format", log.getModelFormat());
+        if (log.getModelExecutionDigest() != null) doc.put("model_execution_digest", log.getModelExecutionDigest());
+        if (log.getModelEnvDigest() != null) doc.put("model_env_digest", log.getModelEnvDigest());
         doc.put("target_code", log.getTargetCode());
         doc.put("success", log.getSuccess());
         doc.put("request_success", log.getRequestSuccess());

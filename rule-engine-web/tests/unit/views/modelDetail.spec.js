@@ -158,7 +158,7 @@ async function mountAndWait(modelData = mockModel(), query = {}) {
       'el-tag': true, 'el-tooltip': true,
       'el-divider': true, 'el-alert': true,
       'el-table': true, 'el-table-column': true,
-      'el-tabs': true, 'el-tab-pane': true,
+      'el-tabs': true, 'el-tab-pane': true, 'el-tree': true,
       'el-dialog': true, 'el-card': true,
       'el-date-picker': true, 'el-loading': true,
       'monaco-editor': true
@@ -388,6 +388,24 @@ describe('ModelDetail — 初始化与数据加载', () => {
   let wrapper
 
   beforeEach(async () => { wrapper = await mountAndWait() })
+
+  test('Python 固定版本按原模型测试上下文发送且匹配结果归因', async () => {
+    const model = { ...mockModel(), modelFormat: 'PYTHON_PACKAGE' }
+    const context = mockTestContext(model)
+    wrapper.vm.model = model
+    modelApi.getModelVersionTestContext.mockResolvedValue({ data: context })
+    modelApi.executeModel.mockResolvedValue({ data: {
+      success: true, outputs: { score: 21 }, version: context.version,
+      modelDigest: context.modelDigest, configurationDigest: context.configurationDigest,
+    } })
+    await wrapper.vm.openTestDialog(context.version)
+    expect(wrapper.vm.supportsOnlineExecution).toBe(true)
+    wrapper.vm.testMode = 'json'
+    wrapper.vm.testJsonStr = '{"score":null,"id":9007199254740993}'
+    await wrapper.vm.doTest()
+    expect(modelApi.executeModel).toHaveBeenCalledWith(1, '{"score":null,"id":9007199254740993}', 95000, context.version)
+    expect(wrapper.vm.testResult.output).toEqual({ score: 21 })
+  })
   afterEach(() => { if (wrapper) wrapper.unmount() })
 
   test('mounted 后调用 getModel', () => {

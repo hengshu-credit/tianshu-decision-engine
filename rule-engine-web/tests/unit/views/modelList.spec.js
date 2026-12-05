@@ -219,10 +219,10 @@ describe('ModelList — 初始化与数据加载', () => {
     expect(wrapper.vm.loading).toBe(false)
   })
 
-  test('页面只承诺 ONNX 和 PMML 文件格式', () => {
+  test('文件选择器列出已支持的模型文件格式', () => {
     const html = wrapper.html()
 
-    expect(wrapper.vm.supportedModelAccept).toBe('.onnx,.pmml')
+    expect(wrapper.vm.supportedModelAccept.split(',')).toEqual(['.onnx', '.pmml', '.py', '.zip', '.tar', '.tar.gz'])
     expect(html).toContain('ONNX')
     expect(html).toContain('PMML')
     expect(html).not.toContain('PICKLE')
@@ -452,7 +452,7 @@ describe('ModelList — 上传模型', () => {
     expect(wrapper.vm.fileList[0].name).toBe('file2.pmml')
   })
 
-  test('handleFileChange 拒绝所有非 ONNX 和 PMML 文件', () => {
+  test('handleFileChange 拒绝直接上传未受支持的反序列化文件', () => {
     const file = { name: 'model.pkl', raw: { name: 'model.pkl' } }
     const errorMessage = vi.spyOn(wrapper.vm.$message, 'error').mockImplementation(() => {})
 
@@ -460,7 +460,7 @@ describe('ModelList — 上传模型', () => {
 
     expect(wrapper.vm.selectedFile).toBeNull()
     expect(wrapper.vm.fileList).toEqual([])
-    expect(errorMessage).toHaveBeenCalledWith('仅支持 ONNX、PMML 格式的模型文件')
+    expect(errorMessage).toHaveBeenCalledWith(expect.stringContaining('支持'))
     errorMessage.mockRestore()
   })
 
@@ -473,6 +473,40 @@ describe('ModelList — 上传模型', () => {
     wrapper.vm.onOnnxTaskChange('SCRFD_FACE_DETECTION')
     expect(wrapper.vm.uploadForm.onnxConfig).toMatchObject({ inputWidth: 640, inputHeight: 640 })
     expect(wrapper.vm.uploadSupportsGpu).toBe(true)
+  })
+
+  test.each(['LOCAL', 'SFTP'])('Python %s 上传保留环境版本和验分 JSON 的原始数字', async source => {
+    wrapper.vm.handleUpload()
+    wrapper.vm.uploadForm.scope = 'GLOBAL'
+    wrapper.vm.fileSource = source
+    const raw = new File(['def evaluate(data): return data'], 'risk.bundle.tar.gz')
+    if (source === 'SFTP') wrapper.vm.sftpPath = 'models/risk.bundle.tar.gz'
+    else wrapper.vm.handleFileChange({ name: raw.name, raw }, [{ raw }])
+    expect(wrapper.vm.isPythonFile).toBe(true)
+    Object.assign(wrapper.vm.uploadForm.python, {
+      environmentVersionId: 'uv-env-1', target: 'risk.score:evaluate', kind: 'FUNCTION', inputMode: 'PAYLOAD',
+      warmupJson: '[{"input":{"id":9007199254740993},"expected":{"score":0.05}}]',
+    })
+    modelApi.uploadModel.mockResolvedValue({ data: { id: '51', resourceId: '7', action: 'CREATE' } })
+    await wrapper.vm.handleDoUpload()
+    const payload = modelApi.uploadModel.mock.calls.at(-1)[0]
+    expect(payload.get('pythonConfig')).toContain('"id":9007199254740993')
+    expect(JSON.parse(payload.get('pythonConfig'))).toMatchObject({ environmentVersionId: 'uv-env-1',
+      entrypoint: { kind: 'FUNCTION', target: 'risk.score:evaluate', inputMode: 'PAYLOAD' } })
+    expect(payload.has('onnxConfig')).toBe(false)
+    expect(payload.has(source === 'LOCAL' ? 'file' : 'sftpPath')).toBe(true)
+  })
+
+  test('Python 上传拒绝未确认预期结果的验分用例', async () => {
+    wrapper.vm.handleUpload()
+    wrapper.vm.uploadForm.scope = 'GLOBAL'
+    wrapper.vm.fileSource = 'SFTP'
+    wrapper.vm.sftpPath = 'models/score.py'
+    expect(wrapper.vm.isPythonFile).toBe(true)
+    Object.assign(wrapper.vm.uploadForm.python, { environmentVersionId: 'e', target: 'score:run', warmupJson: '[{"input":{}}]' })
+    await wrapper.vm.handleDoUpload()
+    expect(modelApi.uploadModel).not.toHaveBeenCalled()
+    expect(wrapper.vm.uploadVisible).toBe(true)
   })
 
   test('留空大类上传 PMML 时由后端识别，上传请求不再携带测试参数', async () => {

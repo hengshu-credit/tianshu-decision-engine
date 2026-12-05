@@ -9,6 +9,21 @@ import {
   setCurrentUser
 } from '@/security/permissionState'
 
+test('Python 源码权限要求默认全局授权，并与账户、角色管理权限叠加', () => {
+  const codes = ['model:python-code', 'account:manage', 'role:manage']
+  try {
+    setCurrentUser({ permissions: codes, defaultPermissions: codes.slice(1),
+      projectPermissionOverrides: { 7: { 'model:python-code': 'ALLOW' } } })
+    expect(hasPermission('model:python-code', { projectId: 7 })).toBe(false)
+    setCurrentUser({ permissions: codes, defaultPermissions: codes, projectAccessMode: 'SELECTED', projectIds: [7] })
+    expect(hasPermission('model:python-code')).toBe(false)
+    setCurrentUser({ permissions: codes.slice(0, 2) })
+    expect(hasPermission('model:python-code')).toBe(false)
+    setCurrentUser({ permissions: codes })
+    expect(hasPermission('model:python-code')).toBe(true)
+  } finally { clearCurrentUser() }
+})
+
 describe('控制台最终权限状态', () => {
   test('迁移浏览由当前范围的导入、导出或原独立查看派生，覆盖必须与导入同范围', () => {
     setCurrentUser({ permissions: ['transfer:export', 'transfer:import', 'transfer:overwrite'], defaultPermissions: [],

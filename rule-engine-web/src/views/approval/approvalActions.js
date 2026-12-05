@@ -2,6 +2,13 @@ import { getCurrentUser, hasPermission } from '@/security/permissionState'
 import { resourceActionPermission } from '@/security/pickerAccess'
 import { isNewContentRequest } from '@/utils/governanceWorkspace'
 
+export function isPythonPublication(row) {
+  if (row?.resourceType !== 'MODEL' || ['DISABLE', 'DELETE'].includes(row.action)) return false
+  const snapshot = row.submittedSnapshotJson || row.draftSnapshotJson
+  try { return (row.modelFormat || (typeof snapshot === 'string' ? JSON.parse(snapshot) : snapshot)?.modelFormat) === 'PYTHON_PACKAGE' }
+  catch { return false }
+}
+
 export function canManageDraft(row) {
   if (!row) return false
   const user = getCurrentUser()
@@ -22,7 +29,7 @@ export function approvalActions(row) {
   }
   if (row.status === 'PENDING' && hasPermission('approval:approve', row) &&
     hasPermission(resourceActionPermission(row.resourceType, 'view'), row) && hasPermission(resourceActionPermission(row.resourceType, 'approve'), row)) {
-    actions.push({ key: 'approve', label: '通过', title: '通过并生效', type: 'success' },
+    actions.push({ key: 'approve', label: '通过', title: isPythonPublication(row) ? '同意并准备候选版本' : '通过并生效', type: 'success' },
       { key: 'reject', label: '驳回', title: '驳回', type: 'danger' })
   }
   if ((row.status === 'EDITING' || (row.status === 'PENDING' && !isNewContentRequest(row))) && canManageDraft(row)) {

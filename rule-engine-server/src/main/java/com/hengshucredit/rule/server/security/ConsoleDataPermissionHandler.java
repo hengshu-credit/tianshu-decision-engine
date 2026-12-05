@@ -16,7 +16,7 @@ public class ConsoleDataPermissionHandler implements MultiDataPermissionHandler 
     public ConsoleDataPermissionHandler(ConsoleProjectAccess access) { this.access = access; }
 
     private static final Map<String, String> ROOT_MODULES = Map.ofEntries(
-            Map.entry("rule_system_setting", "system"),
+            Map.entry("rule_system_setting", "system"), Map.entry("rule_python_environment_version", "model"),
             Map.entry("rule_definition", "rule"), Map.entry("rule_variable", "variable"),
             Map.entry("rule_data_object", "object"), Map.entry("rule_data_object_field", "object"),
             Map.entry("rule_field_validation", "validation"), Map.entry("rule_model", "model"),
@@ -30,7 +30,7 @@ public class ConsoleDataPermissionHandler implements MultiDataPermissionHandler 
             Map.entry("DATA_OBJECT", "rule_data_object"), Map.entry("DATA_OBJECT_ROOT", "rule_data_object"),
             Map.entry("DATA_FIELD", "rule_data_object_field"), Map.entry("DATA_OBJECT_FIELD", "rule_data_object_field"),
             Map.entry("FIELD_VALIDATION", "rule_field_validation"), Map.entry("MODEL", "rule_model"),
-            Map.entry("MODEL_VERSION", "rule_model_version"),
+            Map.entry("MODEL_VERSION", "rule_model_version"), Map.entry("PYTHON_ENVIRONMENT", "rule_python_environment_version"),
             Map.entry("RULE_VERSION", "rule_version_binding"),
             Map.entry("FUNCTION", "rule_function"), Map.entry("LIST", "rule_list_library"),
             Map.entry("LIST_LIBRARY", "rule_list_library"), Map.entry("LIST_RECORD_BATCH", "rule_list_change_batch"),

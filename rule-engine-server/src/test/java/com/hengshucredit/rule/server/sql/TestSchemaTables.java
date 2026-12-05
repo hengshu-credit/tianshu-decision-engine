@@ -38,6 +38,11 @@ public final class TestSchemaTables {
         var parents = PARENT.matcher(ddl);
         while (parents.find()) create(jdbc, parents.group(1), definitions, visited, h2);
         if (h2) {
+            if ("rule_model_version".equals(table)) {
+                // 建表时 H2 会解析生成列函数；保留正式的 JSON 路径、格式判断和生成列索引。
+                jdbc.execute("CREATE ALIAS IF NOT EXISTS JSON_EXTRACT DETERMINISTIC FOR 'com.hengshucredit.rule.server.sql.TestSchemaTables.jsonExtract'");
+                jdbc.execute("CREATE ALIAS IF NOT EXISTS JSON_UNQUOTE DETERMINISTIC FOR 'com.hengshucredit.rule.server.sql.TestSchemaTables.jsonUnquote'");
+            }
             // H2 的索引名库内唯一，生成列使用 AS (...)，模型编码范围表达式用 CASEWHEN。
             ddl = ddl.replaceFirst("(?s)\\) ENGINE=.*", ")")
                     // H2 没有 MySQL JSON 多值索引；方言测试保持新行待解析，回填与执行计划由 MySQL 用例核对。
@@ -53,5 +58,19 @@ public final class TestSchemaTables {
             }
         }
         jdbc.execute(ddl);
+    }
+
+    public static String jsonExtract(String json, String path) {
+        if (json == null || path == null || !path.startsWith("$.")) return null;
+        Object value = com.alibaba.fastjson.JSON.parse(json);
+        for (String key : path.substring(2).split("\\.")) {
+            if (!(value instanceof Map<?,?> object) || !object.containsKey(key)) return null;
+            value = object.get(key);
+        }
+        return com.hengshucredit.rule.server.artifact.CanonicalJson.write(value);
+    }
+
+    public static String jsonUnquote(String value) {
+        return value != null && value.startsWith("\"") ? com.alibaba.fastjson.JSON.parseObject(value,String.class) : value;
     }
 }

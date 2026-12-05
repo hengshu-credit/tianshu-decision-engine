@@ -478,7 +478,9 @@ export default {
               ? `${referenceDetails(item)}\n${item.documentation}`
               : item.documentation }
           : item.documentation,
-        kind: item.kind === 'FUNCTION'
+        kind: item.kind === 'SNIPPET'
+          ? monaco.languages.CompletionItemKind?.Snippet ?? 27
+          : item.kind === 'FUNCTION'
           ? monaco.languages.CompletionItemKind?.Function || 1
           : monaco.languages.CompletionItemKind?.Field || 17,
         insertTextRules: item.snippet

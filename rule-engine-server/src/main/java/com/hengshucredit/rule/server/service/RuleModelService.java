@@ -1,6 +1,8 @@
 package com.hengshucredit.rule.server.service;
 
 import com.hengshucredit.rule.core.engine.ExecutionCapacityException;
+import com.alibaba.fastjson.JSON;
+import com.alibaba.fastjson.JSONObject;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
@@ -12,7 +14,12 @@ import com.hengshucredit.rule.core.pmml.PMMLModelExecutor;
 import com.hengshucredit.rule.core.function.BuiltinFunctionInvoker;
 import com.hengshucredit.rule.model.entity.*;
 import com.hengshucredit.rule.server.model.ModelArtifactValidator;
+import com.hengshucredit.rule.server.model.ModelFileFormat;
 import com.hengshucredit.rule.server.model.ModelValidationReport;
+import com.hengshucredit.rule.server.artifact.Sha256Digests;
+import com.hengshucredit.rule.server.artifact.CanonicalJson;
+import com.hengshucredit.rule.server.service.python.PythonRuntimeClient;
+import com.hengshucredit.rule.server.service.python.PythonUploadStore;
 import com.hengshucredit.rule.server.mapper.*;
 import com.hengshucredit.rule.server.service.onnx.OnnxRuntimeSessionManager;
 import com.hengshucredit.rule.server.service.onnx.OnnxModelExecutionService;
@@ -43,6 +50,10 @@ import java.util.stream.Collectors;
 @Service
 public class RuleModelService {
     @Resource private ModelFileStore modelFiles;
+    @Resource private PythonRuntimeClient pythonRuntime;
+    @Resource private PythonUploadStore pythonUploads;
+    @Resource private com.hengshucredit.rule.server.service.python.PythonEnvironmentRegistry pythonEnvironments;
+    @Resource private com.hengshucredit.rule.server.service.python.PythonModelPrivateData pythonPrivateData;
     @Resource private ModelReloadService modelReload;
     @Resource private com.hengshucredit.rule.server.security.ConsoleProjectAccess modelProjects;
     @Resource @org.springframework.context.annotation.Lazy private ResourceVersionService resourceVersions;
@@ -239,6 +250,8 @@ public class RuleModelService {
                 modelCode, modelName, modelType, description,
                 testParams, onnxTaskType, onnxConfig,
                 preloadOnStartup, executionTimeoutMs);
+        if (ModelFileFormat.PYTHON.equals(model.getModelFormat()))
+            throw new IllegalArgumentException("Python 模型必须通过治理上传、检查和审批");
         modelMapper.insert(model);
         persistModelFields(model.getId(), model.getInputFields(),
                 model.getOutputFields());
@@ -260,6 +273,14 @@ public class RuleModelService {
             String description, String testParams, String onnxTaskType,
             String onnxConfig, Integer preloadOnStartup,
             Integer executionTimeoutMs) {
+        return buildUploadSnapshot(file, projectId, scope, modelCode, modelName, modelType, description,
+                testParams, onnxTaskType, onnxConfig, preloadOnStartup, executionTimeoutMs, null);
+    }
+
+    public RuleModel buildUploadSnapshot(
+            MultipartFile file, Long projectId, String scope, String modelCode, String modelName, String modelType,
+            String description, String testParams, String onnxTaskType, String onnxConfig,
+            Integer preloadOnStartup, Integer executionTimeoutMs, String pythonConfig) {
         try {
             String normalizedScope = validateModelIdentity(
                     modelCode, modelName, scope, projectId, null);
@@ -269,10 +290,25 @@ public class RuleModelService {
                 modelProjects.requirePermission("model:create", owner);
             }
             validateModelFileSize(file);
-            byte[] fileBytes = com.hengshucredit.rule.server.upload.UploadSecurity.read(file, maxModelFileBytes > 0 ? maxModelFileBytes : DEFAULT_MAX_MODEL_FILE_BYTES);
-            String modelContent = modelFiles.accept(SCOPE_GLOBAL.equals(normalizedScope) ? 0L : projectId, file.getOriginalFilename(), fileBytes);
-            ValidatedModelFile parsed = validateModelFile(fileBytes, file.getOriginalFilename(),
-                    modelType, testParams, onnxTaskType, onnxConfig);
+            boolean python = ModelFileFormat.PYTHON.equals(detectFormat(file.getOriginalFilename()));
+            Long owner = SCOPE_GLOBAL.equals(normalizedScope) ? Long.valueOf(0) : projectId;
+            long limit = maxModelFileBytes > 0 ? maxModelFileBytes : DEFAULT_MAX_MODEL_FILE_BYTES;
+            ValidatedModelFile parsed;
+            String modelContent;
+            long fileSize;
+            if (python) {
+                requirePythonManagement();
+                requiredPythonRuntime();
+                var staged = pythonUploads.accept(file, limit);
+                parsed = pendingPythonFile(pythonConfig, staged.digest(), modelType, testParams);
+                modelContent = modelFiles.acceptPython(owner, file.getOriginalFilename(), staged);
+                fileSize = staged.size();
+            } else {
+                byte[] bytes = com.hengshucredit.rule.server.upload.UploadSecurity.read(file, limit);
+                modelContent = modelFiles.accept(owner, file.getOriginalFilename(), bytes);
+                parsed = validateModelFile(bytes, file.getOriginalFilename(), modelType, testParams, onnxTaskType, onnxConfig);
+                fileSize = bytes.length;
+            }
             String modelFormat = parsed.modelFormat;
             Map<String, Object> modelConfig = parsed.modelConfig;
             List<RuleModelInputField> inputFields = parsed.inputFields;
@@ -302,7 +338,7 @@ public class RuleModelService {
             model.setDescription(description);
             model.setModelContent(modelContent);
             model.setModelFileName(file.getOriginalFilename());
-            model.setModelFileSize((long) fileBytes.length);
+            model.setModelFileSize(fileSize);
             model.setModelDigest(validationReport.getModelDigest());
             model.setInputSchemaJson(com.alibaba.fastjson.JSON.toJSONString(validationReport.getInputSchema()));
             model.setOutputSchemaJson(com.alibaba.fastjson.JSON.toJSONString(validationReport.getOutputSchema()));
@@ -310,20 +346,151 @@ public class RuleModelService {
             model.setRuntimeConstraintsJson(com.alibaba.fastjson.JSON.toJSONString(
                     validationReport.getRuntimeConstraints()));
             if (!modelConfig.isEmpty()) {
-                model.setModelConfig(com.alibaba.fastjson.JSON.toJSONString(modelConfig));
+                model.setModelConfig(python ? CanonicalJson.write(modelConfig) : JSON.toJSONString(modelConfig));
             }
             model.setPreloadOnStartup(normalizedPreload(preloadOnStartup));
             model.setExecutionTimeoutMs(normalizedExecutionTimeout(executionTimeoutMs));
             model.setInputFieldCount(inputFields != null ? inputFields.size() : 0);
             model.setOutputFieldCount(outputFields != null ? outputFields.size() : 0);
             model.setCurrentVersion(1);
-            model.setStatus(1);
+            model.setStatus(python ? 0 : 1);
             model.setInputFields(inputFields);
             model.setOutputFields(outputFields);
             return model;
         } catch (IOException e) {
             throw new RuntimeException("读取模型文件失败: " + e.getMessage(), e);
         }
+    }
+
+    private ValidatedModelFile pendingPythonFile(String controls, String digest, String type, String sample) {
+        JSONObject source = PythonModelContract.controls(controls == null ? null : JSON.parseObject(controls));
+        // MySQL JSON 对浮点数可重新舍入。首次写入工作区尚无模型 ID，按字符串暂存精确配置，
+        // 拿到 ID 后立即预热、加密并替换，在同一治理事务中完成。
+        JSONObject config = new JSONObject(true);
+        config.put("pendingControlsJson", CanonicalJson.write(source));
+        if (sample != null && !sample.isBlank()) {
+            validateSavedTestParams(sample);
+            config.put("testParams", sample);
+            config.put("testParamsSource", "UPLOAD_SAMPLE");
+        }
+        var report = new ModelValidationReport();
+        report.setModelFormat(ModelFileFormat.PYTHON);
+        report.setModelDigest(digest);
+        report.setSampleStatus("PENDING");
+        return new ValidatedModelFile(ModelFileFormat.PYTHON, type, config, List.of(), List.of(), report);
+    }
+
+    public void requirePythonManagement() {
+        var actor = modelProjects == null ? null : modelProjects.current();
+        if (actor == null || actor.userId() == null)
+            throw new com.hengshucredit.rule.server.security.ConsoleAccessDeniedException("Python 模型代码操作需要可信管理员身份");
+        modelProjects.requirePermission("model:python-code", 0L);
+    }
+
+    private PythonRuntimeClient requiredPythonRuntime() {
+        if (pythonRuntime == null || !pythonRuntime.enabled()) throw new com.hengshucredit.rule.model.PlatformException(
+                com.hengshucredit.rule.model.PlatformCode.SERVICE_UNAVAILABLE, "Python Runtime 未启用或不可用");
+        return pythonRuntime;
+    }
+
+    /** 治理 DRAFT_CREATE 已插入停用工作区，此时才有可信模型 ID。事务失败将撤回该行。 */
+    public RuleModel prepareNewPythonWorkspace(Long modelId) {
+        requirePythonManagement();
+        RuleModel model = modelMapper.selectById(modelId);
+        if (model == null || !ModelFileFormat.PYTHON.equals(model.getModelFormat())
+                || !Integer.valueOf(0).equals(model.getStatus()) || model.getPublishedVersion() != null)
+            throw new IllegalArgumentException("只能准备尚未发布的 Python 模型工作区");
+        var original = JSON.parseObject(model.getModelConfig());
+        JSONObject config = PythonModelContract.controls(original.containsKey("pendingControlsJson")
+                ? JSON.parseObject(original.getString("pendingControlsJson")) : original);
+        if (original.getString("testParams") != null) {
+            pythonPrivateData.saveSample(model, original, original.getString("testParams"));
+            model.setModelConfig(CanonicalJson.write(original));
+        }
+        if (!model.getModelDigest().equals(ModelFileStore.contentDigest(model.getModelContent())))
+            throw new IllegalArgumentException("Python 模型文件与草稿摘要不一致");
+        PythonModelContract.apply(model, requiredPythonRuntime().prepareStaged(model, model.getModelFileName(), model.getModelDigest(), config));
+        modelMapper.updateById(model);
+        return model;
+    }
+
+    /** 调用者从治理层获取已授权的草稿，并使用其 snapshotDigest 做条件保存。 */
+    public RuleModel preparePythonReplacement(RuleModel model, String filename, PythonUploadStore.Verified staged, JSONObject controls) throws IOException {
+        requirePythonManagement();
+        modelProjects.requirePermission("model:replace", model.getProjectId());
+        JSONObject config = PythonModelContract.controls(controls == null ? requiredPythonRuntime().managementControls(model) : controls);
+        String ref = modelFiles.acceptPython(model.getProjectId(), filename, staged);
+        model.setModelContent(ref);
+        model.setModelFileName(filename);
+        model.setModelFileSize(staged.size());
+        model.setModelDigest(staged.digest());
+        model.setModelFormat(ModelFileFormat.PYTHON);
+        PythonModelContract.apply(model, requiredPythonRuntime().prepareStaged(model, filename, staged.digest(), config));
+        return model;
+    }
+
+    public RuleModel preparePythonReplacement(RuleModel model, String filename, byte[] bytes, JSONObject controls) {
+        requirePythonManagement();
+        if (model == null || model.getId() == null || !ModelFileFormat.PYTHON.equals(detectFormat(filename)))
+            throw new IllegalArgumentException("Python 模型替换缺少目标模型或文件格式不正确");
+        modelProjects.requirePermission("model:replace", model.getProjectId());
+        JSONObject config = PythonModelContract.controls(controls == null ? requiredPythonRuntime().managementControls(model) : controls);
+        String reference = modelFiles.accept(model.getProjectId(), filename, bytes);
+        model.setModelContent(reference);
+        model.setModelFileName(filename);
+        model.setModelFileSize((long) bytes.length);
+        model.setModelDigest(Sha256Digests.bytes(bytes));
+        model.setModelFormat(ModelFileFormat.PYTHON);
+        PythonModelContract.apply(model, requiredPythonRuntime().prepare(model, filename, bytes, config));
+        return model;
+    }
+
+    public void verifyPythonReady(RuleModel model) {
+        if (model != null && ModelFileFormat.PYTHON.equals(model.getModelFormat())) requiredPythonRuntime().verifyReady(model);
+    }
+
+    /** 只切换环境，复用已校验的不可变原件、绑定和私有用例。预热不会改变当前生产投影。 */
+    public void preparePythonEnvironmentChange(RuleModel model, String targetEnvironment) {
+        requirePythonManagement();
+        modelProjects.requirePermission("model:replace", model.getProjectId());
+        verifyPythonBinding(model);
+        var runtime = requiredPythonRuntime();
+        var controls = runtime.managementControls(model);
+        controls.put("environmentVersionId",targetEnvironment);
+        var previous = JSON.parseObject(model.getModelConfig());
+        var candidate = runtime.prepareStaged(model,model.getModelFileName(),model.getModelDigest(),
+                PythonModelContract.controls(controls));
+        if (!Objects.equals(previous.getString("contractDigest"),candidate.getString("contractDigest"))
+                || !CanonicalJson.sameDocument(model.getInputSchemaJson(),CanonicalJson.write(candidate.get("inputSchema")))
+                || !CanonicalJson.sameDocument(model.getOutputSchemaJson(),CanonicalJson.write(candidate.get("outputSchema"))))
+            throw new IllegalArgumentException("目标环境改变了模型契约，请单独核对字段及绑定");
+        PythonModelContract.applyRuntime(model,candidate);
+        validateDraftForPublication(model);
+    }
+
+    public void requireApprovedPythonArtifact(RuleModel model, Long projectId) {
+        verifyPythonBinding(model);
+        if (!SCOPE_GLOBAL.equals(model.getScope()) && !Objects.equals(projectId, model.getProjectId()))
+            throw new IllegalArgumentException("Python 模型需要在目标项目重新准备并审批");
+        RuleModelVersion version = getVersionWithContent(model.getId(), model.getCurrentVersion());
+        if (version == null || !Integer.valueOf(1).equals(version.getStatus())
+                || !Objects.equals(model.getModelDigest(), version.getModelDigest()) || version.getModelConfig() == null
+                || !Objects.equals(JSON.parseObject(model.getModelConfig()).getString("executionDigest"),
+                        JSON.parseObject(version.getModelConfig()).getString("executionDigest")))
+            throw new IllegalArgumentException("导入制品中的 Python 执行版本未在目标环境完成发布审批");
+        var published = ModelFileStore.checkedSnapshot(modelFiles, version.getExecutionSnapshotJson(), version.getExecutionSnapshotDigest()).get("model");
+        if (!(published instanceof Map<?,?> metadata) || !model.getCurrentVersion().toString().equals(String.valueOf(metadata.get("publishedVersion"))))
+            throw new IllegalArgumentException("导入制品中的 Python 模型版本尚未发布");
+        verifyPythonReady(model);
+    }
+
+    public void verifyPythonBinding(RuleModel model) {
+        if (model == null || !ModelFileFormat.PYTHON.equals(model.getModelFormat())) return;
+        boolean global = SCOPE_GLOBAL.equals(model.getScope()) && (model.getProjectId() == null || model.getProjectId() == 0);
+        boolean project = SCOPE_PROJECT.equals(model.getScope()) && model.getProjectId() != null && model.getProjectId() > 0;
+        if (!global && !project) throw new IllegalArgumentException("Python 模型的作用范围与所属项目不一致");
+        requiredPythonRuntime().verifyBinding(model);
+        PythonModelContract.verify(model);
     }
 
     private String validateModelIdentity(String modelCode, String modelName,
@@ -398,6 +565,7 @@ public class RuleModelService {
                                                   String requestedModelType, String testParams,
                                                   String onnxTaskType, String onnxConfig) {
         String modelFormat = detectFormat(fileName);
+        if (ModelFileFormat.PYTHON.equals(modelFormat)) throw new IllegalArgumentException("Python 模型应由隔离运行环境完成检查");
         String modelType = requestedModelType == null || requestedModelType.isBlank() ? null : requestedModelType;
         Map<String, Object> modelConfig = new LinkedHashMap<>();
         List<RuleModelInputField> inputFields;
@@ -678,6 +846,7 @@ public class RuleModelService {
      */
     public RuleModel create(RuleModel model) {
         validateSupportedFormat(model);
+        if (ModelFileFormat.PYTHON.equals(model.getModelFormat())) throw new IllegalArgumentException("Python 模型需要通过文件上传与审批");
         validateModelIdentity(model == null ? null : model.getModelCode(),
                 model == null ? null : model.getModelName(),
                 model == null ? null : model.getScope(),
@@ -751,6 +920,7 @@ public class RuleModelService {
 
     public Map<String, Object> runtimeCapabilities() {
         Map<String, Object> result = new LinkedHashMap<>(onnxSessionManager.runtimeCapabilities());
+        result.put("pythonEnabled", pythonRuntime != null && pythonRuntime.enabled());
         if (modelExecutionTimeoutExecutor != null) {
             result.put("modelExecution", modelExecutionTimeoutExecutor.snapshot());
         }
@@ -834,6 +1004,8 @@ public class RuleModelService {
         impactAnalysisService.assertCurrent(impactToken, "MODEL", modelId, "REPLACE");
         RuleModel model = modelMapper.selectById(modelId);
         if (model == null) throw new IllegalArgumentException("模型不存在");
+        if (ModelFileFormat.PYTHON.equals(model.getModelFormat()) || file != null && ModelFileFormat.PYTHON.equals(detectFormat(file.getOriginalFilename())))
+            throw new IllegalArgumentException("Python 模型只能通过治理草稿替换");
         try {
             if (modelProjects != null) {
                 modelProjects.requirePermission("model:edit", model.getProjectId());
@@ -888,6 +1060,11 @@ public class RuleModelService {
             Long modelId, MultipartFile file, String testParams,
             String onnxTaskType, String onnxConfig,
             String impactToken) {
+        return buildReplacementSnapshot(modelId, file, testParams, onnxTaskType, onnxConfig, impactToken, null);
+    }
+
+    public RuleModel buildReplacementSnapshot(Long modelId, MultipartFile file, String testParams,
+            String onnxTaskType, String onnxConfig, String impactToken, String pythonConfig) {
         impactAnalysisService.assertCurrent(
                 impactToken, "MODEL", modelId, "REPLACE");
         RuleModel model = modelMapper.selectById(modelId);
@@ -898,6 +1075,22 @@ public class RuleModelService {
                 modelProjects.requirePermission("model:replace", model.getProjectId());
             }
             validateModelFileSize(file);
+            if (ModelFileFormat.PYTHON.equals(detectFormat(file.getOriginalFilename()))) {
+                requirePythonManagement();
+                var staged = pythonUploads.accept(file, maxModelFileBytes > 0 ? maxModelFileBytes : DEFAULT_MAX_MODEL_FILE_BYTES);
+                model.setInputFields(listInputFields(modelId));
+                model.setOutputFields(listOutputFields(modelId));
+                if (testParams != null && !testParams.isBlank()) {
+                    validateSavedTestParams(testParams);
+                    JSONObject config = model.getModelConfig() == null ? new JSONObject() : JSON.parseObject(model.getModelConfig());
+                    pythonPrivateData.saveSample(model,config,testParams);
+                    config.put("testParamsSource", "UPLOAD_SAMPLE");
+                    model.setModelConfig(CanonicalJson.write(config));
+                }
+                return preparePythonReplacement(model, file.getOriginalFilename(), staged,
+                        pythonConfig == null || pythonConfig.isBlank() ? null : JSON.parseObject(pythonConfig));
+            }
+            if (ModelFileFormat.PYTHON.equals(model.getModelFormat())) requirePythonManagement();
             byte[] fileBytes = com.hengshucredit.rule.server.upload.UploadSecurity.read(file, maxModelFileBytes > 0 ? maxModelFileBytes : DEFAULT_MAX_MODEL_FILE_BYTES);
             String modelContent = modelFiles.accept(model.getProjectId(), file.getOriginalFilename(), fileBytes);
             ValidatedModelFile parsed = validateModelFile(
@@ -963,6 +1156,10 @@ public class RuleModelService {
         if (model == null) throw new IllegalArgumentException("模型不存在");
         validateSupportedFormat(model);
         validatePublishFields(modelId);
+        if (ModelFileFormat.PYTHON.equals(model.getModelFormat())) {
+            com.hengshucredit.rule.server.governance.PythonModelRollouts.requireReadyDecision(model);
+            pythonEnvironments.requirePublication(model);
+        }
         if (modelFiles != null) {
             String fileName = model.getModelFileName() == null ? "model." + model.getModelFormat().toLowerCase(Locale.ROOT) : model.getModelFileName();
             model.setModelContent(modelFiles.relocate(model.getProjectId(), fileName, model.getModelContent(), model.getModelDigest()));
@@ -1057,15 +1254,23 @@ public class RuleModelService {
         return modelVersionTests.execute(requireTestVersion(modelId, version), params);
     }
 
+    public RuleModel executableVersion(Long modelId, Integer version) {
+        return modelVersionTests.executableModel(requireTestVersion(modelId, version));
+    }
+
     public Map<String, Object> draftTestContext(Long modelId, Long draftId, String actor) {
-        return modelVersionTests.draftContext(modelDraftTests.load(modelId, draftId, actor));
+        var draft = modelDraftTests.load(modelId, draftId, actor);
+        if (ModelFileFormat.PYTHON.equals(draft.model().getModelFormat())) requirePythonManagement();
+        return modelVersionTests.draftContext(draft);
     }
 
     public Map<String, Object> executeDraft(Long modelId, Long draftId, String actor, String configurationDigest,
                                            Map<String, Object> params) {
         if (configurationDigest == null || configurationDigest.isBlank())
             throw new IllegalArgumentException("缺少草稿配置摘要，请重新打开测试");
-        return modelVersionTests.executeDraft(modelDraftTests.load(modelId, draftId, actor), configurationDigest, params);
+        var draft = modelDraftTests.load(modelId, draftId, actor);
+        if (ModelFileFormat.PYTHON.equals(draft.model().getModelFormat())) requirePythonManagement();
+        return modelVersionTests.executeDraft(draft, configurationDigest, params);
     }
 
     private RuleModelVersion requireTestVersion(Long modelId, Integer version) {
@@ -1097,9 +1302,8 @@ public class RuleModelService {
         modelVersionTests.context(requireTestVersion(modelId, version));
         com.alibaba.fastjson.JSONObject config = emptyText(model.getModelConfig())
                 ? new com.alibaba.fastjson.JSONObject() : com.alibaba.fastjson.JSON.parseObject(model.getModelConfig());
-        config.put("testParams", testParams);
-        config.put("testParamsSource", "SAVED");
-        model.setModelConfig(config.toJSONString());
+        storeTestSample(model,config,testParams);
+        model.setModelConfig(ModelFileFormat.PYTHON.equals(model.getModelFormat()) ? CanonicalJson.write(config) : config.toJSONString());
         model.setInputFields(listInputFields(modelId));
         model.setOutputFields(listOutputFields(modelId));
         return model;
@@ -1332,7 +1536,8 @@ public class RuleModelService {
         model.setCurrentVersion(version);
         model.setInputFields(listInputFields(model.getId()));
         model.setOutputFields(listOutputFields(model.getId()));
-        String executionSnapshot = modelVersionTests.capture(model);
+        var captured = modelVersionTests.captureForStorage(model);
+        String executionSnapshot = captured.snapshot();
         RuleModelVersion modelVersion = new RuleModelVersion();
         modelVersion.setExecutionSnapshotJson(executionSnapshot);
         modelVersion.setExecutionSnapshotDigest(com.hengshucredit.rule.server.artifact.Sha256Digests.text(executionSnapshot));
@@ -1348,7 +1553,7 @@ public class RuleModelService {
         modelVersion.setInputSchemaJson(model.getInputSchemaJson());
         modelVersion.setOutputSchemaJson(model.getOutputSchemaJson());
         modelVersion.setValidationReportJson(model.getValidationReportJson());
-        modelVersion.setRuntimeConstraintsJson(model.getRuntimeConstraintsJson());
+        modelVersion.setRuntimeConstraintsJson(captured.constraints());
         modelVersion.setSampleStatus(sampleStatus);
         modelVersion.setStatus(1);
         modelVersion.setChangeLog(changeLog);
@@ -1370,13 +1575,7 @@ public class RuleModelService {
      * 检测模型格式
      */
     private String detectFormat(String fileName) {
-        if (fileName == null || fileName.trim().isEmpty()) {
-            throw new IllegalArgumentException("模型文件名不能为空，仅支持 ONNX 和 PMML 格式");
-        }
-        String lower = fileName.trim().toLowerCase(java.util.Locale.ROOT);
-        if (lower.endsWith(".pmml")) return "PMML";
-        if (lower.endsWith(".onnx")) return "ONNX";
-        throw new IllegalArgumentException("不支持的模型格式，仅支持 ONNX 和 PMML");
+        return ModelFileFormat.detect(fileName);
     }
 
     // ========== PMML 纯 JPMML 实现 ==========
@@ -1637,6 +1836,14 @@ public class RuleModelService {
     }
 
     public Map<String, Object> execute(Long modelId, Map<String, Object> params) {
+        return execute(modelId, params, false);
+    }
+
+    public Map<String, Object> executeManagementTest(Long modelId, Map<String,Object> params) {
+        return execute(modelId, params, true);
+    }
+
+    private Map<String,Object> execute(Long modelId, Map<String,Object> params, boolean trial) {
         RuleModel model = modelMapper.selectById(modelId);
         if (model == null) {
             throw new IllegalArgumentException("模型不存在");
@@ -1646,13 +1853,20 @@ public class RuleModelService {
             throw new IllegalArgumentException("模型文件内容为空");
         }
 
+        boolean python = ModelFileFormat.PYTHON.equals(model.getModelFormat());
+        if (python) {
+            requiredPythonRuntime();
+            if (!Integer.valueOf(1).equals(model.getStatus()) || model.getPublishedVersion() == null)
+                throw new IllegalArgumentException("Python 模型尚未发布，请使用指定草稿试跑");
+        }
         if (!(params instanceof BoundModelInputs) && variableSourceResolver != null) {
             model.setInputFields(listInputFields(modelId));
             model.setOutputFields(listOutputFields(modelId));
-            return variableSourceResolver.executeModel(model, params, referenceProjectId(model));
+            return variableSourceResolver.executeModel(model, params, referenceProjectId(model), trial);
         }
 
         int timeoutMs = normalizedExecutionTimeout(model.getExecutionTimeoutMs());
+        if (python) return executePython(model, params, Collections.emptyMap(), timeoutMs, trial || previewInputs(params));
         return executeWithModelCapacity(model.getId(),
                 () -> executeConfiguredModel(model, params, Collections.emptyMap()), timeoutMs);
     }
@@ -1667,8 +1881,51 @@ public class RuleModelService {
         int timeoutMs = normalizedExecutionTimeout(model.getExecutionTimeoutMs());
         Map<Long, RuleFunction> frozenFunctions = functions == null
                 ? Collections.emptyMap() : functions;
+        if (ModelFileFormat.PYTHON.equals(model.getModelFormat())) return executePython(model, params, frozenFunctions, timeoutMs, previewInputs(params));
         return executeWithModelCapacity(model.getId(),
                 () -> executeConfiguredModel(model, params, frozenFunctions), timeoutMs);
+    }
+
+    private static boolean previewInputs(Map<String,Object> params) {
+        return params instanceof BoundModelInputs bound && bound.pythonPreview();
+    }
+
+    private Map<String, Object> executePython(RuleModel model, Map<String,Object> params, Map<Long,RuleFunction> functions,
+                                              int timeoutMs, boolean preview) {
+        PythonRuntimeClient runtime = requiredPythonRuntime();
+        if (preview) return runtime.withPreview(model, selected -> scorePython(model,params,functions,timeoutMs,selected));
+        return scorePython(model,params,functions,timeoutMs,(inputs,budget) -> runtime.infer(model,inputs,budget));
+    }
+
+    private Map<String,Object> scorePython(RuleModel model, Map<String,Object> params, Map<Long,RuleFunction> functions,
+                                           int timeoutMs, PythonRuntimeClient.Prediction selected) {
+        try (var deadline = RequestDeadlineContext.limit(timeoutMs)) {
+            long start = System.nanoTime();
+            List<RuleModelInputField> fields = model.getInputFields() == null ? listInputFields(model.getId()) : model.getInputFields();
+            Map<String,Object> values = params == null ? Collections.emptyMap() : params;
+            Map<String,Object> input = values instanceof BoundModelInputs ? values :
+                    PythonModelInputs.bind(fields, values, snapshotReferenceValues(fields, values),
+                            (id, code, args) -> invokeOperandFunction(id, code, args, functions), values);
+            int remaining = RequestDeadlineContext.remainingMillis();
+            if (remaining <= 0) throw new com.hengshucredit.rule.model.PlatformException(
+                    com.hengshucredit.rule.model.PlatformCode.REQUEST_TIMEOUT,"Python 模型请求截止时间已到");
+            Map<String,Object> raw = selected.infer(input, remaining);
+            if (raw == null) throw new IllegalStateException("Python Runtime 未返回有效的模型输出");
+            Map<String,Object> result = new LinkedHashMap<>();
+            result.put("outputs", applyOutputTransforms(model, values, raw, functions));
+            result.put("success", true);
+            result.put("modelCode", model.getModelCode());
+            result.put("modelFormat", ModelFileFormat.PYTHON);
+            result.put("version", model.getCurrentVersion());
+            result.put("modelDigest", model.getModelDigest());
+            result.put("configurationDigest", modelConfigurationDigest(model));
+            var config = JSON.parseObject(model.getModelConfig());
+            result.put("executionDigest", config.getString("executionDigest"));
+            result.put("envDigest", config.getString("envDigest"));
+            result.put("inputParams", input);
+            result.put("executeTimeMs", java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start));
+            return result;
+        }
     }
 
     private <T> T executeWithModelCapacity(Long modelId, Callable<T> task, int timeoutMs) {
@@ -1737,10 +1994,11 @@ public class RuleModelService {
     private void validateSupportedFormat(RuleModel model) {
         String format = model == null || model.getModelFormat() == null
                 ? "" : model.getModelFormat().trim().toUpperCase(java.util.Locale.ROOT);
-        if (!"ONNX".equals(format) && !"PMML".equals(format)) {
+        if (!"ONNX".equals(format) && !"PMML".equals(format) && !ModelFileFormat.PYTHON.equals(format)) {
             throw new IllegalArgumentException("不支持的模型格式 "
-                    + (format.isEmpty() ? "(empty)" : format) + "，仅支持 ONNX 和 PMML");
+                    + (format.isEmpty() ? "(empty)" : format) + "，仅支持 ONNX、PMML 和 Python 模型包");
         }
+        model.setModelFormat(format);
     }
 
     private byte[] modelBytes(RuleModel model) {
@@ -1850,12 +2108,15 @@ public class RuleModelService {
                     model.getProjectId(), model.getId(), false);
         }
         validateSupportedFormat(model);
+        verifyPythonBinding(model);
+        boolean python = ModelFileFormat.PYTHON.equals(model.getModelFormat());
         List<String> errors = new ArrayList<>();
         for (RuleModelInputField field : model.getInputFields() == null ? List.<RuleModelInputField>of() : model.getInputFields()) {
             if (field.getStatus() != null && field.getStatus() == 0) {
                 continue;
             }
-            validateFieldBinding(errors, "输入字段", field.getFieldName(), field.getFieldLabel(),
+            if (!python || field.getVarId() != null || !emptyText(field.getRefType()) || !emptyText(field.getSourceOperand()))
+                validateFieldBinding(errors, "输入字段", field.getFieldName(), field.getFieldLabel(),
                     field.getFieldType(), field.getVarId(), field.getRefType(), field.getScriptName(), field.getSourceOperand(), false);
             validateReferenceScope(errors, model, "输入字段", field.getRefType(), field.getVarId());
             validateOperandReferences(errors, model, "输入字段", field.getSourceOperand());
@@ -1863,7 +2124,8 @@ public class RuleModelService {
         }
 
         for (RuleModelOutputField field : model.getOutputFields() == null ? List.<RuleModelOutputField>of() : model.getOutputFields()) {
-            validateFieldBinding(errors, "输出字段", field.getFieldName(), field.getFieldLabel(),
+            if (!python || field.getVarId() != null || !emptyText(field.getRefType()) || !emptyText(field.getTargetOperand()))
+                validateFieldBinding(errors, "输出字段", field.getFieldName(), field.getFieldLabel(),
                     field.getFieldType(), field.getVarId(), field.getRefType(), field.getScriptName(), field.getTargetOperand(), true);
             validateReferenceScope(errors, model, "输出字段", field.getRefType(), field.getVarId());
             validateOperandReferences(errors, model, "输出字段", field.getTargetOperand());
@@ -2109,6 +2371,7 @@ public class RuleModelService {
         List<RuleModelOutputField> outputFields = model.getOutputFields() == null
                 ? listOutputFields(model.getId()) : model.getOutputFields();
         for (RuleModelOutputField field : outputFields) {
+            if (ModelFileFormat.PYTHON.equals(model.getModelFormat()) && !original.containsKey(field.getFieldName())) continue;
             Object rawValue = original.get(outputKey(field, original));
             OperandValueResolver.write(field.getTargetOperand(), context, rawValue,
                     params instanceof BoundModelInputs bound ? bound.referencePaths() : null);
@@ -2118,6 +2381,7 @@ public class RuleModelService {
             }
         }
         for (RuleModelOutputField field : outputFields) {
+            if (ModelFileFormat.PYTHON.equals(model.getModelFormat()) && !original.containsKey(field.getFieldName())) continue;
             String transformJson = field.getTransformOperand();
             if (transformJson == null || transformJson.trim().isEmpty()) continue;
             com.alibaba.fastjson.JSONObject transform = com.alibaba.fastjson.JSON.parseObject(transformJson);
@@ -2233,20 +2497,28 @@ public class RuleModelService {
         if (model == null) {
             throw new IllegalArgumentException("模型不存在");
         }
-        Map<String, Object> config;
+        JSONObject config;
         if (model.getModelConfig() != null && !model.getModelConfig().isEmpty()) {
             try {
                 config = com.alibaba.fastjson.JSON.parseObject(model.getModelConfig());
             } catch (Exception e) {
-                config = new HashMap<>();
+                config = new JSONObject();
             }
         } else {
-            config = new HashMap<>();
+            config = new JSONObject();
         }
-        config.put("testParams", testParams);
-        config.put("testParamsSource", "SAVED");
-        model.setModelConfig(com.alibaba.fastjson.JSON.toJSONString(config));
+        storeTestSample(model,config,testParams);
+        model.setModelConfig(ModelFileFormat.PYTHON.equals(model.getModelFormat()) ? CanonicalJson.write(config) : JSON.toJSONString(config));
         modelMapper.updateById(model);
+    }
+
+    public void storeTestSample(RuleModel model,JSONObject config,String params) {
+        if (ModelFileFormat.PYTHON.equals(model.getModelFormat())) {
+            pythonPrivateData.saveSample(model,config,params);
+            return;
+        }
+        config.put("testParams",params);
+        config.put("testParamsSource","SAVED");
     }
 
     /**
@@ -2259,6 +2531,11 @@ public class RuleModelService {
         }
         if (model.getModelConfig() == null || model.getModelConfig().isEmpty()) {
             return null;
+        }
+        if (ModelFileFormat.PYTHON.equals(model.getModelFormat())) {
+            var scope = modelProjects == null ? null : modelProjects.current();
+            if (scope == null || !scope.globalCan("model:python-code")) return null;
+            return pythonPrivateData.sample(model);
         }
         try {
             Map<String, Object> config = com.alibaba.fastjson.JSON.parseObject(model.getModelConfig());

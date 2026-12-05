@@ -6,6 +6,8 @@ Windows/macOS 可使用 Docker Desktop，Linux 可使用 Docker Engine 与现代
 
 ## 构建
 
+可选 Python Runtime 的启用、所需卷和升级方式见 [Python 模型包部署](python-model-packages.md)。
+
 在源码根目录执行，正式交付建议带 `--with-tests`：
 
 Windows PowerShell：

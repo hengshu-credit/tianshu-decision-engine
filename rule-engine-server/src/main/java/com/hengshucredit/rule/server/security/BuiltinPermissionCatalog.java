@@ -39,6 +39,7 @@ public final class BuiltinPermissionCatalog {
         group(list, "function", "业务函数", "/function", 500, GOVERNED);
         group(list, "builtin-function", "内置函数", "/function", 510, SEEDED);
         list.add(new ConsolePermissionCodes.PermissionDefinition("function:native", "配置原生函数（需全局管理员）", "业务函数", "ACTION", null, 519));
+        list.add(new ConsolePermissionCodes.PermissionDefinition("model:python-code", "管理可信 Python 代码与环境（需全局管理员）", "模型管理", "ACTION", null, 520));
     }
     private static void group(List<ConsolePermissionCodes.PermissionDefinition> list, String module, String name,
                               String path, int order, String actions) {

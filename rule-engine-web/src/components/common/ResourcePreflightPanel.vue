@@ -4,7 +4,8 @@
       <div>
         <div class="resource-preflight-title">配置预检</div>
         <div class="resource-preflight-subtitle">
-          只检查已保存生效配置，不读取当前未保存草稿，也不代表真实网络连接或审批通过。
+          <template v-if="draftId">检查草稿 #{{ draftId }} 当前已保存的修订及依赖。</template>
+          <template v-else>只检查已保存生效配置，不读取当前未保存草稿，也不代表真实网络连接或审批通过。</template>
         </div>
       </div>
       <el-button
@@ -37,7 +38,7 @@
       :closable="false"
       show-icon
       title="配置已发生变化，上次报告已过期"
-      description="请先保存并完成审批，再重新检查已保存配置。"
+      :description="draftId ? '请重新检查当前草稿修订。' : '请先保存并完成审批，再重新检查已保存配置。'"
     />
     <el-alert
       v-if="report"
@@ -60,6 +61,7 @@ import DismissibleGuidance from '@/components/common/DismissibleGuidance.vue'
 import { ElMessage } from 'element-plus'
 import RuleValidationReport from '@/components/rule/RuleValidationReport.vue'
 import { getResourcePreflight } from '@/api/preflight'
+import { getGovernanceRequest, preflightGovernanceRequest } from '@/api/governance'
 
 const MAX_ATTEMPTS = 3
 
@@ -70,6 +72,8 @@ export default {
     resourceType: { type: String, required: true },
     resourceId: { type: [String, Number], default: null },
     configSignature: { type: String, default: '' },
+    draftId: { type: [String,Number], default: null },
+    draftDigest: { type: String, default: '' },
     showAction: { type: Boolean, default: true }
   },
   emits: ['checked'],
@@ -143,20 +147,32 @@ export default {
       this.loading = true
       this.requestError = ''
       let lastError = null
+      const draft = this.draftId, digest = this.draftDigest
+      const signature = this.configSignature, id = this.resourceId, type = this.resourceType
+      const attempts = draft ? 1 : MAX_ATTEMPTS
       try {
-        for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt += 1) {
+        for (let attempt = 1; attempt <= attempts; attempt += 1) {
           try {
-            const response = await getResourcePreflight(this.resourceType, this.resourceId)
+            let response
+            if (draft) {
+              const result = await preflightGovernanceRequest(draft)
+              const { data } = await getGovernanceRequest(draft)
+              if (!digest || String(data?.request?.id) !== String(draft) || data.request.snapshotDigest !== digest) {
+                throw new Error('草稿修订已变化，请重新载入后再检查')
+              }
+              response = { data: { ...result.data, resourceType: type, resourceId: id, checkScope: 'DRAFT', snapshotDigest: digest } }
+            } else response = await getResourcePreflight(type, id)
+            if (id !== this.resourceId || type !== this.resourceType || draft !== this.draftId || digest !== this.draftDigest) return null
             const report = this.normalizeReport(response)
             this.report = report
             this.checkedResourceId = this.resourceId
             this.checkedResourceType = String(this.resourceType || '').toUpperCase()
-            this.checkedConfigSignature = String(this.configSignature || '')
+            this.checkedConfigSignature = String(signature || '')
             this.$emit('checked', report)
             return report
           } catch (error) {
             lastError = error
-            if (attempt < MAX_ATTEMPTS) await this.waitBeforeRetry(attempt)
+            if (attempt < attempts) await this.waitBeforeRetry(attempt)
           }
         }
         // 请求失败时不创建 valid=true 的兜底报告，避免页面误显示正常。

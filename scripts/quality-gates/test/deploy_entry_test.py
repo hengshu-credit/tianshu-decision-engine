@@ -549,6 +549,45 @@ class DeployTest(unittest.TestCase):
         self.assertIn('env-default-project', updates[0])
         self.assertEqual((self.target / 'docker/runtime/runtime.jar').read_text(), 'old-runtime')
 
+    def test_optional_python_source_is_staged_alongside_server_without_starting_or_building_it(self):
+        self.containers = []
+        code = 'docker/runtime/python-runtime/Dockerfile'
+        self.write(self.release / code, 'verified runtime')
+        manifest = self.release / 'SHA256SUMS.txt'
+        with manifest.open('a', encoding='utf-8') as output:
+            output.write(deployment.digest(self.release / code) + '  ' + code + '\n')
+        self.deploy()
+        self.assertEqual((self.target / code).read_text(), 'verified runtime')
+        self.assertFalse(any('python-runtime' in cmd for cmd in self.commands if 'up' in cmd or 'build' in cmd))
+
+    def test_incompatible_python_candidate_never_retags_the_existing_image(self):
+        backup = self.root / 'preflight'
+        backup.mkdir()
+        plan = {'args': ['docker','compose'], 'project':'one',
+                'config': {'services': {'python-runtime': {'build': {'context': 'current'}, 'image': 'local-one:1'}}}}
+        commands = []
+        def reject(argv, **_):
+            commands.append(argv)
+            if 'preflight' in argv:
+                raise deployment.DeployError('版本无法恢复')
+        with patch.object(deployment, 'run', side_effect=reject), self.assertRaises(deployment.DeployError):
+            deployment.verify_python_upgrade(self.release, self.target, plan, backup)
+        self.assertEqual(len(commands), 2)
+        self.assertIn('build', commands[0])
+        self.assertIn('preflight', commands[1])
+        override = json.loads((backup / 'python-preflight.compose.json').read_text())['services']['python-runtime']
+        self.assertNotEqual(override['image'], 'local-one:1')
+        self.assertEqual(Path(override['build']['context']), self.release / 'docker/runtime/python-runtime')
+
+    def test_all_python_replicas_check_their_own_loaded_versions(self):
+        plan = {'args':['docker','compose'], 'services':['python-runtime'], 'counts':{'python-runtime':2}}
+        with patch.object(deployment,'run') as run:
+            deployment.start_apps([plan],self.target)
+        commands = [call.args[0] for call in run.call_args_list]
+        self.assertIn('up', commands[0])
+        self.assertEqual([cmd[cmd.index('--index')+1] for cmd in commands[1:]], ['1','2'])
+        self.assertTrue(all(cmd[-1] == 'wait' for cmd in commands[1:]))
+
     def test_bootstrap_adds_es_files_and_preserves_existing_deployment_and_storage(self):
         destination = self.root / 'fresh'
         self.write(destination / '.env.server', 'existing credentials')

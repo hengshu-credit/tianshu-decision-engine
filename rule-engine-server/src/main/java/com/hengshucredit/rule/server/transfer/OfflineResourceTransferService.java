@@ -39,6 +39,7 @@ import java.util.Set;
  */
 @Service
 public class OfflineResourceTransferService {
+    @jakarta.annotation.Resource @org.springframework.context.annotation.Lazy private com.hengshucredit.rule.server.service.RuleModelService modelService;
     @Resource private ModelFileStore modelFiles;
     @Resource private com.hengshucredit.rule.server.security.ConsoleResourceAccess consoleResources;
     @Resource
@@ -160,6 +161,7 @@ public class OfflineResourceTransferService {
             // 模型文件不是凭据：还原后打入迁移包，目标治理适配器会再次加密保存。
             // 外数/数据库/鉴权敏感字段不还原，必须在目标环境重新配置。
             if (key.type() == TransferResourceType.MODEL && secretCodec != null) {
+                if (com.hengshucredit.rule.server.model.ModelFileFormat.PYTHON.equals(configuration.get("modelFormat"))) modelService.requirePythonManagement();
                 configuration = secretCodec.restore(snapshot);
                 Long snapshotId = selectedModelSnapshot(key, selectedVersions.get(key.value()), snapshot);
                 if (snapshotId != null) configuration.put("_transferSourceGovernedSnapshot", snapshotId);

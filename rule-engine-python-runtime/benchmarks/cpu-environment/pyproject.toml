@@ -1,0 +1,31 @@
+[project]
+name = "tianshu-cpu-profile-acceptance"
+version = "1.0.0"
+requires-python = "==3.12.*"
+dependencies = [
+  "numpy==2.2.6",
+  "pandas==2.3.3",
+  "pydantic==2.11.7",
+  "torch==2.5.1+cpu",
+  "torch-geometric==2.6.1",
+  "torch-scatter==2.1.2+pt25cpu",
+]
+
+[tool.uv]
+package = false
+environments = [
+  "sys_platform == 'linux' and platform_machine == 'x86_64'",
+  "sys_platform == 'win32' and platform_machine == 'AMD64'",
+]
+
+[tool.uv.sources]
+torch = { index = "pytorch-cpu" }
+torch-scatter = [
+  { url = "https://data.pyg.org/whl/torch-2.5.0%2Bcpu/torch_scatter-2.1.2%2Bpt25cpu-cp312-cp312-linux_x86_64.whl", marker = "sys_platform == 'linux'" },
+  { url = "https://data.pyg.org/whl/torch-2.5.0%2Bcpu/torch_scatter-2.1.2%2Bpt25cpu-cp312-cp312-win_amd64.whl", marker = "sys_platform == 'win32'" },
+]
+
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true

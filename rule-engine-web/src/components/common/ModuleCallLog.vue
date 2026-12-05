@@ -7,6 +7,12 @@
 
     <div class="log-filter uiue-search-container uiue-filter-toolbar">
       <el-form :inline="true" size="small" @keyup.enter="handleQuery">
+        <el-form-item v-if="moduleType === 'MODEL'" label="模型格式">
+          <el-select v-model="query.modelFormat" clearable placeholder="全部格式" style="width: 140px" @change="handleQuery">
+            <el-option label="PMML" value="PMML" /><el-option label="ONNX" value="ONNX" />
+            <el-option label="Python 模型包" value="PYTHON_PACKAGE" />
+          </el-select>
+        </el-form-item>
         <el-form-item label="动作">
           <el-select
             popper-class="filter-select-options"
@@ -217,6 +223,7 @@
             detail.ruleTraceId || '-'
           }}</el-descriptions-item>
           <template v-if="moduleType === 'MODEL'">
+            <el-descriptions-item label="执行模型格式">{{ modelFormatLabel(detail.modelFormat) || '未记录' }}</el-descriptions-item>
             <el-descriptions-item label="模型版本">{{ detail.modelVersion || '-' }}</el-descriptions-item>
             <el-descriptions-item label="配置摘要">{{ detail.configurationDigest || '-' }}</el-descriptions-item>
             <el-descriptions-item label="文件摘要" :span="2">{{ detail.modelDigest || '-' }}</el-descriptions-item>
@@ -345,6 +352,8 @@
         <template v-else-if="moduleType === 'MODEL'">
           <detail-block title="模型输入参数" :content="pretty(modelRequest)" />
           <detail-block title="模型输出结果" :content="pretty(modelResponse)" />
+          <detail-block v-if="detail.modelFormat === 'PYTHON_PACKAGE' && (detail.pythonDiagnostics || detail.runtimeDiagnostics)"
+            title="Python 执行诊断" :content="pretty(detail.pythonDiagnostics || detail.runtimeDiagnostics)" />
         </template>
 
         <template v-else>
@@ -424,12 +433,13 @@
 </template>
 
 <script>
+import { DEFAULT_TABLE_PAGE_SIZE } from '@/constants/pagination'
+import { modelFormatLabel } from '@/utils/pythonModel'
 import ContentReference from './ContentReference.vue'
 import { markRaw } from 'vue'
 import { Refresh as ElIconRefresh } from '@element-plus/icons-vue'
 import TableColumnSettings from '@/components/common/TableColumnSettings.vue'
 import { ElMessage } from 'element-plus'
-import { DEFAULT_TABLE_PAGE_SIZE } from '@/constants/pagination'
 import { plantRenderPara } from '../../utils/gogocodeTransfer'
 import * as Vue from 'vue'
 import { getRuntimeCallPayload, listRuntimeLogs } from '@/api/runtimeLog'
@@ -508,6 +518,7 @@ export default {
         pageNum: 1,
         pageSize: DEFAULT_TABLE_PAGE_SIZE,
         actionType: '',
+        modelFormat: '',
         projectCode: '',
         targetCode: '',
         traceId: '',
@@ -634,6 +645,7 @@ export default {
     this.load()
   },
   methods: {
+    modelFormatLabel,
     operationColumnWidth(labels) { return getOperationColumnWidth(labels) },
     fetchTargetCodeOptions({ query, pageNum, pageSize }) {
       return listRuntimeLogs(this.cleanParams({
@@ -668,6 +680,7 @@ export default {
         pageNum: 1,
         pageSize: this.query.pageSize,
         actionType: '',
+        modelFormat: '',
         projectCode: '',
         targetCode: '',
         traceId: '',

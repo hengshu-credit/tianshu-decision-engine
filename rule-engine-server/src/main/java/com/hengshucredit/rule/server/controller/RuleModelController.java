@@ -51,6 +51,7 @@ public class RuleModelController {
 
     @Resource
     private GovernanceApprovalService governanceApprovalService;
+    @Resource private com.hengshucredit.rule.server.governance.PythonModelRollouts pythonRollouts;
 
     @Resource
     private ConsoleOperatorResolver operatorResolver;
@@ -107,13 +108,14 @@ public class RuleModelController {
             @RequestParam(required = false) String onnxTaskType,
             @RequestParam(required = false) String onnxConfig,
             @RequestParam(defaultValue = "0") Integer preloadOnStartup,
-            @RequestParam(defaultValue = "120000") Integer executionTimeoutMs) {
+            @RequestParam(defaultValue = "120000") Integer executionTimeoutMs,
+            @RequestParam(required = false) String pythonConfig) {
         try {
             RuleModel model = modelService.buildUploadSnapshot(
                     sftpFiles.input(file, sftpPath), projectId, scope, modelCode, modelName,
                     modelType, description, testParams,
                     onnxTaskType, onnxConfig,
-                    preloadOnStartup, executionTimeoutMs);
+                    preloadOnStartup, executionTimeoutMs, pythonConfig);
             return ApiResponse.ok(createModelDraft(model, "CREATE",
                     changeLog == null || changeLog.isBlank()
                             ? "上传并新建模型" : changeLog));
@@ -228,11 +230,12 @@ public class RuleModelController {
                                 @RequestParam(required = false) String changeLog,
                                 @RequestParam(required = false) String testParams,
                                 @RequestParam(required = false) String onnxTaskType,
-                                @RequestParam(required = false) String onnxConfig) {
+                                @RequestParam(required = false) String onnxConfig,
+                                @RequestParam(required = false) String pythonConfig) {
         try {
             RuleModel model = modelService.buildReplacementSnapshot(
                     id, sftpFiles.input(file, sftpPath), testParams, onnxTaskType,
-                    onnxConfig, impactToken);
+                    onnxConfig, impactToken, pythonConfig);
             return ApiResponse.ok(createModelDraft(model, "UPDATE",
                     changeLog == null || changeLog.isBlank()
                             ? "替换模型文件" : changeLog));
@@ -244,6 +247,15 @@ public class RuleModelController {
     @GetMapping("/versions/{modelId}")
     public ApiResponse<List<RuleModelVersion>> listVersions(@PathVariable Long modelId) {
         return ApiResponse.ok(modelService.listVersions(modelId));
+    }
+
+    @GetMapping("/rollout/{modelId}/{requestId}")
+    @RequirePermission("model:view")
+    public ApiResponse<Map<String,Object>> pythonRollout(@PathVariable long modelId, @PathVariable long requestId) {
+        var request = governanceApprovalService.detail(requestId).request();
+        if (!"MODEL".equals(request.resourceType()) || !Objects.equals(request.resourceId(), modelId))
+            throw new IllegalArgumentException("审批单不属于该模型");
+        return ApiResponse.ok(pythonRollouts.status(requestId, modelId));
     }
 
     @GetMapping("/version/{modelId}/{version}")
@@ -301,7 +313,7 @@ public class RuleModelController {
         if (version != null) model.setId(id);
         Map<String, Object> target = version == null ? Map.of() : Map.of("modelId", id.toString(), "version", version);
         return executeTest(model, target, requestJson, params -> version == null
-                ? modelService.execute(id, params) : modelService.executeVersion(id, version, params));
+                ? modelService.executeManagementTest(id, params) : modelService.executeVersion(id, version, params));
     }
 
     @GetMapping("/draft/{id}/{requestId}/test-context")
@@ -334,6 +346,7 @@ public class RuleModelController {
             if (!target.isEmpty()) {
                 model.setModelCode((String) result.get("modelCode"));
                 model.setModelName((String) result.get("modelName"));
+                model.setModelFormat((String) result.get("modelFormat"));
                 model.setProjectCode((String) result.get("projectCode"));
                 if (result.get("projectId") != null) model.setProjectId(Long.valueOf(String.valueOf(result.get("projectId"))));
             }
@@ -353,6 +366,9 @@ public class RuleModelController {
             return ApiResponse.fail(e);
         } catch (ConsoleAccessDeniedException denied) {
             throw denied;
+        } catch (com.hengshucredit.rule.model.PlatformException failure) {
+            logModelExecute(model, logRequest, null, failure.getDetail(), System.currentTimeMillis() - start);
+            return ApiResponse.fail(failure);
         } catch (RuntimeException e) {
             ExecutionCapacityException capacity = ExecutionCapacityException.find(e);
             if (capacity != null) {
@@ -419,9 +435,9 @@ public class RuleModelController {
         var snapshot = JSON.parseObject(workspace.draftSnapshotJson());
         String raw = snapshot.getString("modelConfig");
         var config = raw == null || raw.isBlank() ? new com.alibaba.fastjson.JSONObject() : JSON.parseObject(raw);
-        config.put("testParams",params);
-        config.put("testParamsSource","SAVED");
-        snapshot.put("modelConfig",config.toJSONString());
+        modelService.storeTestSample(JSON.toJavaObject(snapshot,RuleModel.class),config,params);
+        snapshot.put("modelConfig",com.hengshucredit.rule.server.model.ModelFileFormat.PYTHON.equals(snapshot.getString("modelFormat"))
+                ? com.hengshucredit.rule.server.artifact.CanonicalJson.write(config) : config.toJSONString());
         var change = new GovernanceDraftRequest();
         change.setSnapshotJson(snapshot.toJSONString());
         change.setExpectedSnapshotDigest(workspace.snapshotDigest());
@@ -528,14 +544,22 @@ public class RuleModelController {
             log.setModelVersion(version == null ? model.getCurrentVersion()
                     : Integer.valueOf(String.valueOf(version)));
             log.setModelDigest(result == null ? null : stringValue(result.get("modelDigest")));
+            log.setModelFormat(result != null && result.get("modelFormat") != null ? stringValue(result.get("modelFormat")) : model.getModelFormat());
+            if (result != null) {
+                log.setModelExecutionDigest(stringValue(result.get("executionDigest")));
+                log.setModelEnvDigest(stringValue(result.get("envDigest")));
+            }
             log.setConfigurationDigest(result == null ? null : stringValue(result.get("configurationDigest")));
             log.setConfiguredProvider(result == null ? null : stringValue(result.get("configuredProvider")));
             log.setEffectiveProvider(result == null ? null : stringValue(result.get("effectiveProvider")));
             log.setExecutionStatus(result == null ? null : stringValue(result.get("executionStatus")));
         }
         log.setSuccess(errorMessage == null ? 1 : 0);
-        log.setRequestBody(runtimeCallLogService.toJson(params));
-        log.setResponseBody(runtimeCallLogService.toJson(result));
+        boolean privateBody = com.hengshucredit.rule.server.model.ModelFileFormat.PYTHON.equals(log.getModelFormat())
+                || errorMessage != null && log.getModelFormat() == null && (params.containsKey("draftId") || params.containsKey("version"));
+        log.setRequestBody(runtimeCallLogService.toJson(privateBody ? Map.of("fieldCount",params.size()) : params));
+        log.setResponseBody(runtimeCallLogService.toJson(privateBody
+                ? Map.of("outputCount",result != null && result.get("outputs") instanceof Map<?,?> outputs ? outputs.size() : 0) : result));
         log.setErrorMessage(errorMessage);
         log.setCostTimeMs(costTimeMs);
         runtimeCallLogService.safeSave(log);
@@ -553,7 +577,8 @@ public class RuleModelController {
                 ? null : model.getId());
         request.setProjectId(model.getProjectId());
         request.setAction(action);
-        request.setSnapshotJson(JSON.toJSONString(model));
+        request.setSnapshotJson(com.hengshucredit.rule.server.model.ModelFileFormat.PYTHON.equals(model.getModelFormat())
+                ? com.hengshucredit.rule.server.artifact.CanonicalJson.write(model) : JSON.toJSONString(model));
         request.setChangeSummary(changeSummary);
         return GovernanceRequestView.from(
                 governanceApprovalService.createDraft(

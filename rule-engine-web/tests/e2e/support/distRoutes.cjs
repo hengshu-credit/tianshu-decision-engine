@@ -93,6 +93,7 @@ const apiData = new Map([
     ruleWarmup: { state: 'READY', targetCount: 0, preparedCount: 0, failureCount: 0 }
   }],
   ['/api/rule/model/list', { records: [], total: 0 }],
+  ['/api/rule/python-environment/list', []],
   ['/api/rule/datasource/api-config/list', { records: [], total: 0 }],
   ['/api/rule/datasource/api-config/available', []],
   ['/api/rule/model/health', { healthy: true }],

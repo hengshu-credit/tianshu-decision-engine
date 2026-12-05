@@ -1,13 +1,31 @@
 import { flushPromises, mount } from '@test-utils'
 import { getResourcePreflight } from '@/api/preflight'
+import { getGovernanceRequest, preflightGovernanceRequest } from '@/api/governance'
 import ResourcePreflightPanel from '@/components/common/ResourcePreflightPanel.vue'
 
 vi.mock('@/api/preflight', () => ({
   getResourcePreflight: vi.fn(),
 }))
+vi.mock('@/api/governance', () => ({ getGovernanceRequest: vi.fn(), preflightGovernanceRequest: vi.fn() }))
 
 describe('ResourcePreflightPanel', () => {
   afterEach(() => vi.clearAllMocks())
+
+  test('Python 草稿预检核对服务端修订，报告不能归入另一份草稿快照', async () => {
+    preflightGovernanceRequest.mockResolvedValue({ data: { valid: true, errors: [], warnings: [] } })
+    getGovernanceRequest.mockResolvedValue({ data: { request: { id: '7', snapshotDigest: 'changed' } } })
+    const wrapper = mount(ResourcePreflightPanel, { props: { resourceType: 'MODEL', resourceId: '6', draftId: '7', draftDigest: 'shown' } })
+    try {
+      await wrapper.vm.runCheck()
+      expect(preflightGovernanceRequest).toHaveBeenCalledWith('7')
+      expect(getResourcePreflight).not.toHaveBeenCalled()
+      expect(wrapper.vm.report).toBeNull()
+      expect(wrapper.vm.requestError).toContain('修订')
+      getGovernanceRequest.mockResolvedValue({ data: { request: { id: '7', snapshotDigest: 'shown' } } })
+      await wrapper.vm.runCheck()
+      expect(wrapper.vm.report).toMatchObject({ checkScope: 'DRAFT', snapshotDigest: 'shown', valid: true })
+    } finally { wrapper.unmount() }
+  })
 
   test('展示已保存配置检查结果并保留检查范围', async () => {
     getResourcePreflight.mockResolvedValueOnce({

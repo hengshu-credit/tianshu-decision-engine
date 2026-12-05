@@ -1,0 +1,73 @@
+# 配合现有 server Compose 使用。每套安装使用自己的网络、交换卷、环境存储与凭据。
+services:
+  server:
+    environment:
+      RULE_PYTHON_ENDPOINTS: ${RULE_PYTHON_ENDPOINTS:-${DEPLOY_PROJECT:-tianshu-server}-python-api:50051}
+      PYTHON_MANAGEMENT_TOKEN: ${PYTHON_MANAGEMENT_TOKEN:?Set a distinct Python management token}
+      PYTHON_EXECUTION_TOKEN: ${PYTHON_EXECUTION_TOKEN:?Set a distinct Python execution token}
+      PYTHON_TRUSTED_NETWORK: "true"
+      PYTHON_EXCHANGE_DIR: /exchange
+      RULE_PYTHON_MAX_INFLIGHT: ${RULE_PYTHON_MAX_INFLIGHT:-64}
+      RULE_PYTHON_PREAPPROVED_ENVIRONMENTS: ${RULE_PYTHON_PREAPPROVED_ENVIRONMENTS:-}
+    volumes:
+      - python-incoming:/exchange/incoming
+      - python-exports:/exchange/exports:ro
+    networks: [rule-engine, python-bus]
+  python-runtime:
+    profiles: [python-runtime]
+    image: ${PYTHON_RUNTIME_IMAGE:-${DEPLOY_PROJECT:-tianshu-server}-python-runtime:1}
+    build:
+      context: ${PYTHON_RUNTIME_SOURCE:-${RUNTIME_DIR:-./runtime}/python-runtime}
+    init: true
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    pids_limit: ${PYTHON_PIDS_LIMIT:-256}
+    cpus: ${PYTHON_CPU_LIMIT:-2}
+    mem_limit: ${PYTHON_MEMORY_LIMIT:-2g}
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,size=512m,mode=1777
+    environment:
+      PYTHON_MANAGEMENT_TOKEN: ${PYTHON_MANAGEMENT_TOKEN}
+      PYTHON_EXECUTION_TOKEN: ${PYTHON_EXECUTION_TOKEN}
+      PYTHON_TRUSTED_NETWORK: "true"
+      PYTHON_RUNTIME_MAX_WORKERS: ${PYTHON_RUNTIME_MAX_WORKERS:-4}
+      PYTHON_RUNTIME_PREVIEW_WORKERS: ${PYTHON_RUNTIME_PREVIEW_WORKERS:-1}
+      PYTHON_RUNTIME_PREVIEW_CPU_BUDGET: ${PYTHON_RUNTIME_PREVIEW_CPU_BUDGET:-}
+      PYTHON_RUNTIME_PREVIEW_MEMORY_BUDGET_BYTES: ${PYTHON_RUNTIME_PREVIEW_MEMORY_BUDGET_BYTES:-}
+      PYTHON_RUNTIME_MAX_PROJECT_WORKERS: ${PYTHON_RUNTIME_MAX_PROJECT_WORKERS:-}
+      PYTHON_RUNTIME_POOL_QUEUE_CAPACITY: ${PYTHON_RUNTIME_POOL_QUEUE_CAPACITY:-2}
+      PYTHON_RUNTIME_QUEUE_CAPACITY: ${PYTHON_RUNTIME_QUEUE_CAPACITY:-}
+      PYTHON_RUNTIME_QUEUE_WAIT_MS: ${PYTHON_RUNTIME_QUEUE_WAIT_MS:-25}
+      PYTHON_RUNTIME_QUEUE_BYTES: ${PYTHON_RUNTIME_QUEUE_BYTES:-16777216}
+      PYTHON_RUNTIME_INFLIGHT_BYTES: ${PYTHON_RUNTIME_INFLIGHT_BYTES:-33554432}
+      PYTHON_RUNTIME_CPU_BUDGET: ${PYTHON_RUNTIME_CPU_BUDGET:-}
+      PYTHON_RUNTIME_MEMORY_BUDGET_BYTES: ${PYTHON_RUNTIME_MEMORY_BUDGET_BYTES:-}
+      PYTHON_RUNTIME_WORKER_MEMORY_BYTES: ${PYTHON_RUNTIME_WORKER_MEMORY_BYTES:-}
+      UPLOAD_ANTIVIRUS_HOST: ${UPLOAD_ANTIVIRUS_HOST:-upload-clamd}
+      UPLOAD_ANTIVIRUS_PORT: ${UPLOAD_ANTIVIRUS_PORT:-3310}
+    volumes:
+      - ${PYTHON_RUNTIME_SOURCE:-${RUNTIME_DIR:-./runtime}/python-runtime}:/opt/tianshu/runtime:ro
+      - python-state:/state
+      - /node
+      - python-incoming:/exchange/incoming:ro
+      - python-exports:/exchange/exports
+    networks:
+      python-bus:
+        aliases: ["${DEPLOY_PROJECT:-tianshu-server}-python-api"]
+      rule-engine: {}
+    healthcheck:
+      test: ["CMD", "/opt/supervisor/bin/python", "-c", "import socket; socket.create_connection(('127.0.0.1', 50051), 2).close()"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 60s
+    stop_grace_period: 45s
+volumes:
+  python-state:
+  python-incoming:
+  python-exports:
+networks:
+  python-bus:
+    internal: true

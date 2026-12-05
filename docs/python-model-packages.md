@@ -1,0 +1,52 @@
+# Python 模型包部署
+
+天枢控制台的「模型管理」支持 Python 文件、ZIP、TAR 和 tar.gz。Java 服务保留项目权限、字段绑定、执行归因、草稿和审批管理。独立的 Python Runtime 接收 gRPC 调用，每个 Worker 常驻一个冻结的模型版本和 uv 环境。已有部署可按需启用此服务。
+
+## 启用 Runtime
+
+先通过现有安装脚本更新应用。发布包把 Runtime 源码与锁文件放在当前应用的 `python-runtime/`，为安装目录补齐 `docker/docker-compose.python.yml`。在生效的 `config/.env.server` 中分别设置 `PYTHON_MANAGEMENT_TOKEN` 和 `PYTHON_EXECUTION_TOKEN`，使用两个不同的随机值，每个至少 32 个字符。确认本套服务的 `DEPLOY_PROJECT`、`ENGINE_NETWORK`、`RUNTIME_DIR` 和 `UPLOAD_ANTIVIRUS_HOST` 已配置。服务与 ClamD 必须可以互通。
+
+在使用服务端 Compose 的安装目录执行以下命令。启用时沿用现场项目名。部署由全量 Compose 管理时，继续使用现场的基础 Compose 和两份原环境文件，再叠加 Python 配置。
+
+```bash
+docker compose --env-file config/.env.server -f docker/docker-compose.server.yml -f docker/docker-compose.python.yml --profile python-runtime config --quiet
+docker compose --env-file config/.env.server -f docker/docker-compose.server.yml -f docker/docker-compose.python.yml --profile python-runtime up -d --build --no-deps python-runtime server
+docker compose --env-file config/.env.server -f docker/docker-compose.server.yml -f docker/docker-compose.python.yml --profile python-runtime ps python-runtime server
+```
+
+Runtime 默认没有宿主机端口，服务间连接使用本套部署的网络别名。管理和推理调用分别认证。项目级命名卷保存已校验原件、文件树清单、环境闭包及作业。节点本地目录保存可重建的解释器环境。备份时一并保留数据库、SFTP、部署主密钥、Python 交换卷和环境状态卷。源码检出目录验证时可将 `PYTHON_RUNTIME_SOURCE` 指向检出的 `rule-engine-python-runtime`。
+
+跨主机部署可在 Java 和 Runtime 各自的运行环境设置 `PYTHON_TLS_DIR`，挂入信任的 CA、服务端或客户端的证书及对应私钥。为每个节点配置可单独寻址的 endpoint，并在 Java 的 `RULE_PYTHON_ENDPOINTS` 中用逗号列出。节点需要同一套不可变环境制品、模型原件和执行记录。不同业务部署分别配置网络、数据目录、主密钥和调用凭据。
+
+## 控制台操作
+
+1. 在「Python 环境」选择全局或目标项目，指定依赖并构建。uv 固化解释器、实际 Wheel、SDK 和基座摘要。环境版本先完成构建校验，再经草稿与审批发布。退役可阻止新绑定，并为已冻结版本保留材料。
+2. 在模型列表上传文件或从已授权的个人 SFTP 收件目录选择文件。选择已发布的环境版本，通过静态解析选择或手动指定入口。普通函数采用 `module:function`，需要初始化状态时可选择工厂与实例方法。
+3. 选择整笔对象或函数参数绑定，检查字段、类型、默认值及输出映射。填写预热输入和预期输出。每个 Worker 均须验分。含代码的管理操作要求 `model:python-code` 及目标模块权限。
+4. 在草稿中测试。使用「文件与代码」更新代码或资源时，文件变更与入口配置按草稿摘要一并保存。出现冲突时载入当前草稿后再合并。历史版本的文件和用例只读。
+5. 提交审批。Python 模型的审批决定、候选就绪与实际生效有独立状态。审批任务在各配置节点核实冻结身份和容量后切换生效版本，失败可查看任务状态。回滚仍通过既有版本恢复和审批入口。
+
+「快捷改造」可以根据确认的入口和字段生成独立适配器，先预览差异，再与入口变更一起应用。已有业务函数内部的资源加载逻辑可由算法人员编辑，并用真实预热用例验证。
+
+更换依赖时，在环境详情查看关联模型，勾选当前生效的模型并选择已发布的目标环境。每个迁移草稿沿用原文件和回归用例，重新生成执行身份。界面分别显示已创建、冲突和失败的结果。历史引用只读，现行版本仍按原环境执行，直至新草稿完成审批与预热。
+
+## 并发容量和故障
+
+Java 复用 gRPC channel，以 `RULE_PYTHON_MAX_INFLIGHT` 控制本节点同时发起的调用。Runtime 统一按版本、项目和全局预算决定受理，并限制运行与排队的报文字节数。长时间占用 CPU 的模型应同时测量内部并行线程或子进程数、每 Worker 的峰值内存和实际计算耗时。
+
+管理试跑使用独立的预览进程与准入额度，`PYTHON_RUNTIME_PREVIEW_WORKERS` 默认值为 1。即使草稿和生产版绑定同一签名，试跑也使用自己的 Python 全局变量和模型实例。容器的内存和进程预算应能同时容纳在线进程、预览进程和发布时的候选进程。
+
+| 配置 | 作用 |
+| --- | --- |
+| `PYTHON_RUNTIME_MAX_WORKERS`、`PYTHON_RUNTIME_MAX_PROJECT_WORKERS` | 限定单节点和单项目常驻进程数，预留候选预热及旧版在途调用所需空间 |
+| `PYTHON_RUNTIME_POOL_QUEUE_CAPACITY`、`PYTHON_RUNTIME_QUEUE_CAPACITY`、`PYTHON_RUNTIME_QUEUE_WAIT_MS` | 同时限制队列深度与等候时间。单模型短队列默认 2 个请求、25 毫秒 |
+| `PYTHON_RUNTIME_QUEUE_BYTES`、`PYTHON_RUNTIME_INFLIGHT_BYTES` | 限制排队和正在执行的输入占用 |
+| `PYTHON_CPU_LIMIT`、`PYTHON_MEMORY_LIMIT`、`PYTHON_PIDS_LIMIT` | 对整个 Runtime 容器设置资源上限，包含所有 Worker 的原生线程及子进程 |
+
+按「目标每秒成功请求数 × 单笔平均占用 Worker 的秒数」估算同时执行槽位，再依据同机混合模型实测的尾延迟和内存留出余量。容量拒绝单独计数。已受理后遇到超时、连接中断或未知结果时不会自动重发。执行到期后主管清理进程树，补位 Worker 完成预热后才对外受理。
+
+同一容器内的 Worker 适用于同一信任域的已审核代码。不同信任域部署单独的 Runtime。CPU 运行时覆盖独立进程和依赖隔离，第三方代码沙箱和 GPU 需要各自的部署验收。集群滚动升级前确认新节点能够重建冻结版本，执行器或依赖不兼容时保留原节点，按新环境重新验分发布。
+
+模型原件及文件暂存采用流式扫描和摘要校验。现有规则冻结与导入导出的制品编解码仍有大小限制，默认单模型原件 256 MiB。跨部署迁移需要在目标环境重新绑定、预热和审批。独立部署使用不同的签名密钥时，源部署的模型配置只在原签名域内有效。
+
+环境制品恢复、私有 Wheel、草稿热池回收及通用压力工具见[运行时操作说明](../rule-engine-python-runtime/README.md)。

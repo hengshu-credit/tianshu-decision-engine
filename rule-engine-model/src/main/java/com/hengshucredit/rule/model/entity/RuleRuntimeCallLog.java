@@ -35,6 +35,9 @@ public class RuleRuntimeCallLog implements AccountOwnedRecord {
     /** 模型执行归因字段；其它模块保持为空。 */
     private Integer modelVersion;
     private String modelDigest;
+    private String modelFormat;
+    private String modelExecutionDigest;
+    private String modelEnvDigest;
     private String configurationDigest;
     private String configuredProvider;
     private String effectiveProvider;

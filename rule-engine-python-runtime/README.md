@@ -1,0 +1,66 @@
+# Python 模型运行时
+
+平台进程处理认证、制品、环境、队列和截止时间。每个模型执行版本使用其冻结环境中的常驻 CPython 进程。Worker 通过私有 socketpair 交换长度受限的 JSON。标准输出和标准错误自解释器启动起走独立日志通道，容量统计保留字节数。部署启用的模型代码与私有 Wheel 均须经过审核。Linux 进程组和 Windows Job Object 用于清理阻塞任务及其子进程。
+
+## 环境和离线恢复
+
+在 Runtime 安装目录运行运维命令。镜像内解释器为 `/opt/supervisor/bin/python`。本地开发可用 `uv run --locked python`。环境制品默认写在 `$PYTHON_STATE_DIR/environments`，`--state` 可显式选择共享目录。环境版本 ID 与环境内容摘要是两个独立字段，构建结果会返回两者。
+
+```sh
+python -m tianshu_runtime.environment_cli profiles
+python -m tianshu_runtime.environment_cli register-wheel --project 17 --file /approved/example_weights-1.0-py3-none-any.whl --sha256 "$APPROVED_SHA256"
+python -m tianshu_runtime.environment_cli build --project 17 --name score-cpu --requirement 'example-weights==1.0'
+python -m tianshu_runtime.environment_cli build --project 17 --name graph-cpu --profile torch-pyg-cpu
+python -m tianshu_runtime.environment_cli list --project 17
+python -m tianshu_runtime.environment_cli --installs /node/restored verify --project 17 --version-id "$ENVIRONMENT_VERSION_ID"
+```
+
+登记私有 Wheel 时核对文件摘要、文件名、包元数据和目标平台标签。项目 0 表示全局批准的 Wheel。同一项目的同名 Wheel 只绑定一份内容。平台 SDK 通过无外部构建依赖的 PEP 517 后端生成，可用 `uv build --wheel ./tianshu` 构建独立开发用 Wheel。
+
+环境构建会冻结受管 CPython 的可重定位文件归档、版本与 ABI、基座指纹、SDK、uv 锁文件以及目标平台实际安装的每个 Wheel。首次恢复从这些制品在最终安装前缀运行离线 `uv pip sync --require-hashes`，随后检查完整安装清单和依赖一致性。`verify` 还会逐个复核归档和 Wheel 的 SHA-256。空节点需要相容的基础系统和主管，镜像部署可用 `PYTHON_BASE_IMAGE_DIGEST` 声明固定镜像摘要。切换操作系统或原生 ABI 时应构建新的环境版本。
+
+Windows 会优先采用文件系统提供的 8.3 短路径启动 Worker，以兼容依赖中的深层原生模块和 Java 加载器。禁用 8.3 的卷应使用短的节点安装目录，例如 `D:\ts\node`，并实际加载环境中的原生依赖验收。
+
+### 受管软件源
+
+默认软件源为 PyPI。受管 CPU 图环境绑定 PyTorch CPU 索引和已核验的 torch-scatter 原生 Wheel。运维可将 `TIANSHU_PYTHON_SOURCES` 指向仅部署管理员可写的 JSON 文件，按包名明确指定企业源和下载主机。
+
+```json
+{
+  "defaultIndex": "https://pypi.org/simple",
+  "indexes": {
+    "enterprise": {
+      "url": "https://packages.example.com/simple",
+      "packages": ["example-weights"],
+      "wheelHosts": ["artifacts.example.com"],
+      "authHosts": ["artifacts.example.com"]
+    }
+  }
+}
+```
+
+构建进程从 `UV_INDEX_ENTERPRISE_USERNAME` 和 `UV_INDEX_ENTERPRISE_PASSWORD` 读取该源凭据。下载器只向对应索引主机和显式授权的 `authHosts` 发送认证。模型进程使用独立的环境变量清单。
+
+## 草稿热池回收
+
+控制台的草稿、历史、当前模型和规则试跑使用独立的预览进程与管理 RPC。预览 Worker 使用同一签名契约和环境，每版本加载一份实例。单节点默认有一个预览槽，同一项目最多一个，繁忙时立即拒绝新的试跑。独立设置 `PYTHON_RUNTIME_PREVIEW_WORKERS`、`PYTHON_RUNTIME_PREVIEW_CPU_BUDGET` 和 `PYTHON_RUNTIME_PREVIEW_MEMORY_BUDGET_BYTES` 可调整该节点的试跑资源。在容器 CPU、内存和 PID 总预算中同时计入线上及预览进程。
+
+Java 根据 MySQL 已发布模型、可调用的规则制品和固定版本依赖生成在线版本清单。每次模型制品准备前或定期更新时，Runtime 保存最新清单至 `$PYTHON_STATE_DIR/residency/online.json`。启动后优先恢复清单中的冻结身份，可通过管理 RPC `GetCapacity` 的 `required`、`missing` 查看进度。草稿试跑前可显式恢复精确的冷版本。准备新版本遇到容量限制时，运行时可以回收无在线引用的空闲草稿，也会回收编辑冲突留下的候选。已受理的调用和在线固定引用在回收时受保护。
+
+运维可向管理端 `POST /api/rule/model/{id}/python-drafts/{draftId}/retire-pool` 提交含 `executionDigest` 的 JSON 对象。端点验证模型代码管理、项目审批和记录归属权限。审批单必须已撤回或驳回，当前模型、全部保留版本、其他活动草稿和发布任务都须能排除该执行身份。未知历史继续保留。
+
+每个节点独立报告 `RETIRED`、`COLD`、`IN_USE` 或 `UNAVAILABLE`。默认至少空闲 60 秒，可通过服务端 `RULE_PYTHON_DRAFT_MIN_IDLE_MS` 调整。节点保留冻结制品和契约，支持通过受权的版本就绪操作恢复。线上推理沿用原始预算，无自动重发。
+
+## 测试与基准
+
+`benchmarks.runtime_load` 可对一个或多个已预热版本进行混合压测，按版本分别输出成功、拒绝、超时、有效吞吐和延迟分位数。清单是本机 JSON 数组，每个元素包含 `endpoint`、`tokenEnv`、完整的 `key`（proto 字段名）和 `casesFile`。用例文件是包含 `input` 与 `expected` 的数组。通过环境变量提供推理凭据。指定 `--rate` 时延迟从计划到达时刻计算。命令为 `uv run --locked python -m benchmarks.runtime_load <本机清单> --clients 32 --requests 500 --rate 20`。
+
+```sh
+uv sync --locked
+uv run --locked pytest -q
+uv run --locked python -m benchmarks.worker_load --requests 500 --workers 2 --rate 250
+uv sync --project benchmarks/cpu-environment --locked --no-build
+uv run --locked python -m benchmarks.validate_cpu_profile benchmarks/cpu-environment/.venv/bin/python
+```
+
+Windows 将最后一条命令的解释器路径改为 `benchmarks/cpu-environment/.venv/Scripts/python.exe`。基准使用合成数据，分别输出直接 Python 调用、含 JSON 编解码的直接调用、1/4/8/16/32 并发及固定到达率的主管与 IPC 数据。报告包含所有请求的延迟、各结果计数、成功吞吐、CPU 时间以及操作系统提供的内存指标。Linux 报告驻留内存，Windows 报告 Job 的内存提交峰值。科学环境验证计算三节点 PyG 图与原生 scatter_max，并对照确定的逐字段输出。

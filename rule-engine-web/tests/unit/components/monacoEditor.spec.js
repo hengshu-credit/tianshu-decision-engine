@@ -208,10 +208,29 @@ describe('MonacoEditor', () => {
     } finally { wrapper.unmount(); raf.mockRestore() }
   })
 
-  test.each(['json', 'sql', 'plaintext', 'javascript'])('%s 文本编辑器没有引擎开关', language => {
+  test.each(['json', 'sql', 'plaintext', 'javascript', 'python', 'yaml'])('%s 文本编辑器没有引擎开关', language => {
     const wrapper = mount(MonacoEditor, { props: { language } })
     expect(wrapper.find('[aria-label="显示引用名称与版本"]').exists()).toBe(false)
     wrapper.unmount()
+  })
+
+  test('Python 片段只对当前文档生效，释放补全后不影响其他编辑器', async () => {
+    const model = { getLineContent: () => 'ts-', getWordUntilPosition: () => ({ startColumn: 1, endColumn: 4 }) }
+    editor.getModel.mockReturnValue(model)
+    const dispose = vi.fn()
+    monaco.languages.registerCompletionItemProvider.mockReturnValue({ dispose })
+    const wrapper = mount(MonacoEditor, { props: { language: 'python', completionItems: [{
+      label: 'ts-params', insertText: 'def ${1:predict}(data):\n    return data\n$0', kind: 'SNIPPET', snippet: true,
+    }] } })
+    await wrapper.vm.$nextTick()
+    const [language, provider] = monaco.languages.registerCompletionItemProvider.mock.calls.at(-1)
+    expect(language).toBe('python')
+    expect((await provider.provideCompletionItems({}, { lineNumber: 1, column: 4 })).suggestions).toEqual([])
+    const [item] = (await provider.provideCompletionItems(model, { lineNumber: 1, column: 4 })).suggestions
+    expect(item.insertTextRules).toBe(monaco.languages.CompletionItemInsertTextRule.InsertAsSnippet)
+    expect(item.kind).toBe(monaco.languages.CompletionItemKind.Snippet ?? 27)
+    wrapper.unmount()
+    expect(dispose).toHaveBeenCalledOnce()
   })
 
   test.each([true, false])('外部工具栏控制渲染状态 %s 时编辑器不重复创建开关', showReferenceDecorations => {

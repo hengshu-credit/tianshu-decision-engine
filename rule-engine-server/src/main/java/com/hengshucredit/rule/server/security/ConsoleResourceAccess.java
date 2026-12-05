@@ -76,6 +76,7 @@ public class ConsoleResourceAccess {
         }
         if (access.current() == null) return;
         for (String module : BuiltinPermissionCatalog.rowModules(jdbc, type, id, snapshot)) {
+            if ("PYTHON_ENVIRONMENT".equals(type) && !"view".equals(action)) access.requirePermission("model:python-code", 0L);
             access.requirePermission(module + ":view", projectId);
             access.requirePermission(module + ":" + action, projectId);
             if (!"view".equals(action)) ConsoleDataPermissionHandler.authorizeDraftAction(module, action);

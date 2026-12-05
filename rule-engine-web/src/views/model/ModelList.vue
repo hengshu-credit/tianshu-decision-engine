@@ -2,7 +2,7 @@
   <div class="uiue-list-page management-list-page">
     <!-- 提示信息 -->
     <dismissible-guidance guide-id="model.intro" label="模型管理提示">
-      <el-icon><el-icon-info /></el-icon> 支持导入 PMML、ONNX 模型，在规则中调用预测结果；上传后到详情页配置输入输出并执行测试。
+      <el-icon><el-icon-info /></el-icon> 支持导入 PMML、ONNX 和 Python 模型包。上传后可在详情页配置输入输出并执行测试。
     </dismissible-guidance>
 
     <el-tabs class="management-table-region" v-model="activeTab">
@@ -74,6 +74,7 @@
               >
                 <el-option label="PMML" value="PMML" />
                 <el-option label="ONNX" value="ONNX" />
+                <el-option label="Python 模型包" value="PYTHON_PACKAGE" />
               </el-select>
             </el-form-item>
             <el-form-item label="模型编码">
@@ -171,11 +172,12 @@
             >
           </el-table-column>
           <el-table-column v-if="columnKey === 'modelFormat'" label="模型格式" min-width="90" align="center">
-            <template v-slot="{ row }"
-              ><el-tag size="small" type="info">{{
-                row.modelFormat
-              }}</el-tag></template
-            >
+            <template v-slot="{ row }">
+              <el-tag size="small" type="info">{{ modelFormatLabel(row.modelFormat) }}</el-tag>
+              <div v-if="row.modelFormat === 'PYTHON_PACKAGE' && pythonConfig(row).environmentVersionId">
+                <el-button link type="primary" size="small" @click="viewEnvironment(row)">查看环境</el-button>
+              </div>
+            </template>
           </el-table-column>
           <el-table-column v-if="columnKey === 'provider'" label="配置设备" min-width="90" align="center">
             <template v-slot="{ row }">
@@ -206,12 +208,14 @@
                   {{ modelRuntimeStateLabel(row) }}
                 </el-tag>
               </el-tooltip>
+              <el-button v-else-if="row.modelFormat === 'PYTHON_PACKAGE'" size="small" link type="primary"
+                @click="$router.push({ path: '/model/' + row.id, query: { runtime: '1' } })">查看运行状态</el-button>
               <span v-else>—</span>
             </template>
           </el-table-column>
           <el-table-column v-if="columnKey === 'preload'" label="启动预加载" min-width="90" align="center">
             <template v-slot="{ row }">{{
-              row.modelFormat === 'ONNX' && row.preloadOnStartup === 1
+              ['ONNX', 'PYTHON_PACKAGE'].includes(row.modelFormat) && row.preloadOnStartup === 1
                 ? '是'
                 : '否'
             }}</template>
@@ -320,6 +324,10 @@
       <el-tab-pane class="management-table-region" label="模型执行日志" name="logs" lazy>
         <module-call-log class="management-table-region" module-type="MODEL" title="模型执行日志" />
       </el-tab-pane>
+      <el-tab-pane class="management-table-region" label="Python 环境" name="python-environments" lazy>
+        <python-environment-list ref="pythonEnvironments" :projects="projects" :context-project-id="contextProjectId" :active="activeTab === 'python-environments'"
+          @approval="id => $router.push('/approval/' + id)" />
+      </el-tab-pane>
     </el-tabs>
 
     <!-- 上传模型对话框 -->
@@ -397,7 +405,7 @@
                 :prefix-icon="FolderOpened"
                 clearable
               />
-              <p class="model-file-hint">填写模型文件在个人上传目录中的相对路径，支持 .pmml 和 .onnx。</p>
+              <p class="model-file-hint">填写个人上传目录中的相对路径。支持 {{ supportedModelAccept }}。</p>
             </template>
             <template v-else>
               <el-upload
@@ -415,13 +423,16 @@
                 <el-icon class="model-file-icon" aria-hidden="true"><DocumentAdd /></el-icon>
                 <span class="model-file-prompt">
                   <strong>{{ selectedFile ? '更换文件' : '选择文件' }}</strong> 或拖入模型
-                  <small>支持 .pmml 和 .onnx</small>
+                  <small>支持 {{ supportedModelAccept }}</small>
                 </span>
               </el-upload>
               <p class="model-file-hint">上传后自动解析输入输出字段，可在模型详情页填写测试参数。</p>
             </template>
           </div>
         </el-form-item>
+        <python-upload-fields v-if="isPythonFile && canManagePython" v-model:form="uploadForm.python"
+          :file="fileSource === 'LOCAL' ? selectedFile : null" :sftp-path="fileSource === 'SFTP' ? sftpPath : ''"
+          :project-id="uploadForm.scope === 'PROJECT' ? uploadForm.projectId : null" />
         <template v-if="isOnnxFile">
           <el-form-item label="ONNX 推理任务" required>
             <el-select
@@ -564,7 +575,7 @@
             </el-form-item>
           </template>
         </template>
-        <el-form-item v-if="isOnnxFile" label="启动预加载">
+        <el-form-item v-if="isOnnxFile || isPythonFile" label="启动预加载">
           <el-switch
             v-model="uploadForm.preloadOnStartup"
             :active-value="1"
@@ -694,7 +705,7 @@
         <el-form-item label="模型大类">{{
           modelTypeLabel(editForm.modelType)
         }}</el-form-item>
-        <el-form-item label="模型格式">{{ editForm.modelFormat }}</el-form-item>
+        <el-form-item label="模型格式">{{ modelFormatLabel(editForm.modelFormat) }}</el-form-item>
         <el-form-item label="作用范围">{{
           editForm.scope === 'GLOBAL' ? '全局' : '项目级'
         }}</el-form-item>
@@ -758,7 +769,7 @@
             />
           </el-form-item>
         </template>
-        <el-form-item v-if="editForm.modelFormat === 'ONNX'" label="启动预加载">
+        <el-form-item v-if="['ONNX', 'PYTHON_PACKAGE'].includes(editForm.modelFormat)" label="启动预加载">
           <el-switch
             v-model="editForm.preloadOnStartup"
             :active-value="1"
@@ -827,6 +838,9 @@ import { reservedCodeRule } from '@/utils/reservedContentCode'
 import DismissibleGuidance from '@/components/common/DismissibleGuidance.vue'
 import ProjectResourceSelect from '@/components/ProjectResourceSelect.vue'
 import ModelFieldCount from './ModelFieldCount.vue'
+import PythonUploadFields from '@/components/model/PythonUploadFields.vue'
+import PythonEnvironmentList from './PythonEnvironmentList.vue'
+import { createPythonConfigForm, isPythonPackageFile, modelFormatLabel, pythonConfigJson, pythonFileAccept } from '@/utils/pythonModel'
 import GovernancePublishAction from '@/components/GovernancePublishAction.vue'
 import GovernanceWorkspaceToolbar from '@/components/GovernanceWorkspaceToolbar.vue'
 import GovernanceResourceStatus from '@/components/GovernanceResourceStatus.vue'
@@ -889,6 +903,7 @@ const createUploadForm = () => ({
   changeLog: '',
   onnxTaskType: 'GENERIC',
   onnxConfig: {},
+  python: createPythonConfigForm(),
   preloadOnStartup: 0,
   executionTimeoutMs: 120000,
   ...createOnnxRuntimeConfig(),
@@ -913,7 +928,7 @@ const createEditForm = () => ({
 })
 
 export default {
-  mixins: [pageTabState('activeTab', ['list', 'logs']), governanceWorkspaceMixin, configurationDialogsMixin([
+  mixins: [pageTabState('activeTab', ['list', 'logs', 'python-environments']), governanceWorkspaceMixin, configurationDialogsMixin([
     { visible: 'uploadVisible', draft: vm => ({ form: vm.uploadForm, fileName: vm.selectedFileName, fileSource: vm.fileSource, sftpPath: vm.sftpPath }), busy: vm => vm.uploading },
     { visible: 'editVisible', draft: vm => vm.editForm, busy: vm => vm.editLoading },
     { visible: 'toGlobalVisible', draft: vm => vm.toGlobalForm, busy: vm => vm.toGlobalLoading },
@@ -947,7 +962,6 @@ export default {
       projects: [],
       projectList: [],
       contextProjectId: null,
-      supportedModelAccept: '.onnx,.pmml',
       filteredProjectCodes: [],
       filteredProjectNames: [],
       qp: {
@@ -1087,6 +1101,7 @@ export default {
     }
   },
   components: { ModelFieldCount, DismissibleGuidance, ProjectResourceSelect, GovernancePublishAction, GovernanceWorkspaceToolbar,
+    PythonUploadFields, PythonEnvironmentList,
     GovernanceResourceStatus,
     TableColumnSettings,
     ModuleCallLog,
@@ -1097,7 +1112,15 @@ export default {
     ElIconInfo,
   },
   name: 'ModelList',
+  watch: {
+    uploadVisible(open) {
+      if (!open) { this.uploadForm.python = createPythonConfigForm(); this.clearSelectedFile(); this.sftpPath = '' }
+    },
+  },
   computed: {
+    canManagePython() { return hasPermission('model:python-code') },
+    supportedModelAccept() { return this.canManagePython ? '.onnx,.pmml,' + pythonFileAccept : '.onnx,.pmml' },
+    isPythonFile() { return isPythonPackageFile(this.fileSource === 'SFTP' ? this.sftpPath : this.selectedFileName) },
     isOnnxFile() {
       const name =
         this.fileSource === 'SFTP' ? this.sftpPath : (this.selectedFile?.name || this.selectedFileName)
@@ -1163,6 +1186,13 @@ export default {
     this.load()
   },
   methods: {
+    modelFormatLabel,
+    pythonConfig(row) { return parseOnnxModelConfig(row.modelConfig) },
+    async viewEnvironment(row) {
+      this.activeTab = 'python-environments'
+      await this.$nextTick()
+      await this.$refs.pythonEnvironments?.showEnvironment(this.pythonConfig(row).environmentVersionId, row.projectId)
+    },
     operationColumnWidth(labels) {
       return getOperationColumnWidth(labels)
     },
@@ -1417,11 +1447,11 @@ export default {
       if (this.uploading) return
       const fileName = file.name || (file.raw && file.raw.name) || ''
       const lowerName = fileName.toLowerCase()
-      if (!lowerName.endsWith('.onnx') && !lowerName.endsWith('.pmml')) {
+      if (!lowerName.endsWith('.onnx') && !lowerName.endsWith('.pmml') && !(this.canManagePython && isPythonPackageFile(lowerName))) {
         this.clearSelectedFile()
         if (this.$refs.upload && this.$refs.upload.clearFiles)
           this.$refs.upload.clearFiles()
-        this.$message.error('仅支持 ONNX、PMML 格式的模型文件')
+        this.$message.error('请选择支持的模型文件：' + this.supportedModelAccept)
         return
       }
       this.selectedFile = file.raw
@@ -1458,6 +1488,10 @@ export default {
           const formData = new FormData()
           if (this.fileSource === 'SFTP') formData.append('sftpPath', this.sftpPath)
           else formData.append('file', this.selectedFile)
+          if (this.isPythonFile) {
+            if (!this.canManagePython) throw new Error('当前账号缺少 Python 代码管理权限')
+            formData.append('pythonConfig', pythonConfigJson(this.uploadForm.python))
+          }
           // 修复: projectId 为 null 时不添加到 FormData，避免被转成字符串 "null" 导致后端 Long 类型转换失败
           if (this.uploadForm.scope !== 'GLOBAL' && this.uploadForm.projectId) {
             formData.append('projectId', this.uploadForm.projectId)

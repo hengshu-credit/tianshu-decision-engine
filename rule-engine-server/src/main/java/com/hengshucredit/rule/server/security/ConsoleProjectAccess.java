@@ -126,6 +126,14 @@ public class ConsoleProjectAccess {
         };
     }
 
+    /** 后台发布仅从持久审批决定取得账户 ID，每次执行重新读取其当前权限。 */
+    public <T> T withRecordedReviewer(long accountId, java.util.function.Supplier<T> action) {
+        Scope previous = ASYNC_SCOPE.get();
+        ASYNC_SCOPE.set(permissions.scope(accountId));
+        try { return action.get(); }
+        finally { if (previous == null) ASYNC_SCOPE.remove(); else ASYNC_SCOPE.set(previous); }
+    }
+
     public <T> java.util.concurrent.Callable<T> wrap(java.util.concurrent.Callable<T> action) {
         Scope captured = current();
         if (captured == null) return action;
@@ -174,7 +182,7 @@ public class ConsoleProjectAccess {
             if (code != null && code.startsWith("institution-auth:")) return permissions.contains(code) && (code.endsWith(":view") || globalEditable);
             if (code != null && code.startsWith("system:")) return permissions.contains(code)
                     && (code.equals("system:view") || code.equals("system:audit") || globalEditable);
-            if ("function:native".equals(code)) return allProjects && globalEditable && permissions.contains(code)
+            if ("function:native".equals(code) || "model:python-code".equals(code)) return allProjects && globalEditable && permissions.contains(code)
                     && permissions.contains("account:manage") && permissions.contains("role:manage");
             return permissions.contains(code) && (globalEditable || !isContentMutation(code));
         }
@@ -220,7 +228,7 @@ public class ConsoleProjectAccess {
         if (code == null) return false;
         if (code.startsWith("builtin-")) return Set.of("builtin-sftp:upload", "builtin-sftp:download", "builtin-sftp:logs").contains(code);
         return !(code.startsWith("account:") || code.startsWith("role:") || code.startsWith("system:")
-                || code.startsWith("institution-auth:") || code.equals("function:native"));
+                || code.startsWith("institution-auth:") || code.equals("function:native") || code.equals("model:python-code"));
     }
 
     public static boolean isContentMutation(String code) {

@@ -74,7 +74,7 @@ export function getCurrentUser() {
 export function isProjectPermission(code) {
   if (code.startsWith('builtin-')) return ['builtin-sftp:upload', 'builtin-sftp:download', 'builtin-sftp:logs'].includes(code)
   return !code.startsWith('account:') && !code.startsWith('role:') && !code.startsWith('system:')
-    && !code.startsWith('institution-auth:') && code !== 'function:native'
+    && !code.startsWith('institution-auth:') && !['function:native', 'model:python-code'].includes(code)
 }
 
 function isGlobalWrite(code) {
@@ -90,7 +90,7 @@ export function allowsScope(user, code, resource) {
   if (code === 'transfer:overwrite' && !allowsScope(user, 'transfer:import', resource)) return false
   const hasDefault = user.defaultPermissions.includes(code)
   if (code.startsWith('account:') || code.startsWith('role:')) return hasDefault
-  if (code === 'function:native') {
+  if (code === 'function:native' || code === 'model:python-code') {
     return hasDefault && user.projectAccessMode === 'ALL' && user.globalAccessible && user.globalEditable
       && user.defaultPermissions.includes('account:manage') && user.defaultPermissions.includes('role:manage')
   }

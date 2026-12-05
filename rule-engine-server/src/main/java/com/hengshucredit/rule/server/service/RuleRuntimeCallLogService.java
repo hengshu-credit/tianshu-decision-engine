@@ -60,7 +60,21 @@ public class RuleRuntimeCallLogService extends ServiceImpl<RuleRuntimeCallLogMap
                                               String targetCode, String traceId, String callId, Long projectId,
                                               String projectCode, Integer success, LocalDateTime startTime,
                                               LocalDateTime endTime) {
+        return pageList(pageNum, pageSize, moduleType, actionType, targetCode, traceId, callId, projectId,
+                projectCode, success, startTime, endTime, null);
+    }
+
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    public IPage<RuleRuntimeCallLog> pageList(int pageNum, int pageSize, String moduleType, String actionType,
+                                              String targetCode, String traceId, String callId, Long projectId,
+                                              String projectCode, Integer success, LocalDateTime startTime,
+                                              LocalDateTime endTime, String modelFormat) {
         LambdaQueryWrapper<RuleRuntimeCallLog> wrapper = new LambdaQueryWrapper<>();
+        if (hasText(modelFormat)) {
+            if (!"MODEL".equals(moduleType) || !java.util.Set.of("PMML","ONNX","PYTHON_PACKAGE").contains(modelFormat))
+                throw new IllegalArgumentException("请选择有效的模型调用日志格式");
+            wrapper.eq(RuleRuntimeCallLog::getModelFormat, modelFormat);
+        }
         if (hasText(moduleType)) {
             wrapper.eq(RuleRuntimeCallLog::getModuleType, moduleType);
         }

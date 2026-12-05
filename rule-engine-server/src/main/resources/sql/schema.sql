@@ -427,6 +427,58 @@ CREATE TABLE IF NOT EXISTS `governance_approval_event` (
   CONSTRAINT `fk_governance_approval_event_request` FOREIGN KEY (`request_id`) REFERENCES `governance_approval_request` (`id`) ON DELETE RESTRICT
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='统一生命周期审批历史事件';
 
+CREATE TABLE IF NOT EXISTS `rule_python_environment_version` (
+  `id` BIGINT NOT NULL AUTO_INCREMENT COMMENT 'Python 环境版本的治理资源 ID',
+  `version_key` CHAR(64) NOT NULL COMMENT '由项目、环境名称和完整环境摘要确定的不可变运行端版本标识',
+  `project_id` BIGINT DEFAULT NULL COMMENT '环境所属项目 ID，全局环境为空',
+  `scope` VARCHAR(16) NOT NULL COMMENT '环境可用范围：GLOBAL 为全局，PROJECT 为单项目',
+  `env_digest` CHAR(64) NOT NULL COMMENT '锁定依赖、解释器和运行基座的 SHA256 摘要',
+  `base_digest` CHAR(64) NOT NULL COMMENT '构建环境使用的受管运行基座 SHA256 摘要',
+  `manifest_json` LONGTEXT NOT NULL COMMENT '受管构建器返回的不可变环境清单，含精确依赖和锁文件摘要',
+  `state` VARCHAR(16) NOT NULL COMMENT '环境发布状态：BUILT 已构建、ACTIVE 已发布、RETIRED 已退役',
+  `create_time` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '平台首次登记环境版本的时间',
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uk_python_env_version_key` (`version_key`),
+  KEY `idx_python_env_owner` (`project_id`, `state`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='Python 环境不可变版本清单与新模型绑定的发布权限';
+
+CREATE TABLE IF NOT EXISTS rule_python_snippet (
+    id BIGINT NOT NULL AUTO_INCREMENT COMMENT 'Python 代码片段主键',
+    scope_type VARCHAR(16) NOT NULL COMMENT '共享范围，PERSONAL 为个人，PROJECT 为指定项目',
+    owner_account_id BIGINT NOT NULL COMMENT '创建片段的控制台账户主键',
+    project_id BIGINT NOT NULL DEFAULT 0 COMMENT '项目片段所属项目主键，个人片段为零',
+    name VARCHAR(100) NOT NULL COMMENT '供算法人员查找的片段名称',
+    trigger_word VARCHAR(80) NOT NULL COMMENT '编辑器中触发代码补全的关键词',
+    body TEXT NOT NULL COMMENT '可插入编辑器的 Python 代码片段正文',
+    revision INT NOT NULL DEFAULT 1 COMMENT '用于防止并发覆盖的片段修订号',
+    create_time DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '首次创建片段的时间',
+    update_time DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '最近一次更新片段的时间',
+    PRIMARY KEY (id),
+    KEY idx_python_snippet_owner (scope_type, owner_account_id),
+    KEY idx_python_snippet_project (scope_type, project_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='Python 模型编辑器个人和项目代码片段';
+
+CREATE TABLE IF NOT EXISTS `rule_python_model_rollout` (
+  `request_id` BIGINT NOT NULL COMMENT '模型治理审批单 ID，一次审批只登记一次发布决定',
+  `model_id` BIGINT NOT NULL COMMENT '候选版本所属的模型 ID',
+  `reviewer_user_id` BIGINT NOT NULL COMMENT '提交批准决定的控制台账户 ID，用于生效前复核权限',
+  `reviewer_name` VARCHAR(128) NOT NULL COMMENT '批准时记录的操作人名称',
+  `review_comment` VARCHAR(1024) DEFAULT NULL COMMENT '原批准人的审核意见',
+  `snapshot_digest` CHAR(64) NOT NULL COMMENT '已批准提交快照的 SHA256 摘要',
+  `execution_digest` CHAR(64) NOT NULL COMMENT '待预热 Python 执行版本的 SHA256 摘要',
+  `dependency_digest` CHAR(64) DEFAULT NULL COMMENT '审批时的依赖闭包摘要',
+  `base_version_id` BIGINT DEFAULT NULL COMMENT '审批时模型的生效版本 ID，首次上线为空',
+  `state` VARCHAR(16) NOT NULL COMMENT '发布协调状态，包括排队、预热、就绪、完成、失败和失效',
+  `claim_token` CHAR(36) DEFAULT NULL COMMENT '本次领取作业的唯一代号，阻止过期节点提交结果',
+  `lease_until` DATETIME(3) DEFAULT NULL COMMENT '作业领取或候选就绪证明的到期时间',
+  `error_message` VARCHAR(512) DEFAULT NULL COMMENT '受限长度的发布失败原因',
+  `decided_at` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) COMMENT '原始批准决定时间',
+  `updated_at` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3) COMMENT '最后一次发布状态变更时间',
+  PRIMARY KEY (`request_id`),
+  KEY `idx_python_rollout_work` (`state`, `lease_until`),
+  CONSTRAINT `fk_python_rollout_request` FOREIGN KEY (`request_id`) REFERENCES `governance_approval_request` (`id`) ON DELETE RESTRICT
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='可信 Python 模型审批决定、候选预热和原子生效作业';
+
 CREATE TABLE IF NOT EXISTS `governance_dependency_snapshot` (
   `id`                     BIGINT        NOT NULL AUTO_INCREMENT COMMENT '主键ID',
   `request_id`             BIGINT        NOT NULL                COMMENT '审批单ID',
@@ -1477,7 +1529,7 @@ CREATE TABLE IF NOT EXISTS `rule_model` (
   `model_code_scope_key` VARCHAR(256) GENERATED ALWAYS AS (IF(`scope` = 'GLOBAL', CONCAT('GLOBAL:', `model_code`), CONCAT('PROJECT:', COALESCE(`project_id`, 0), ':', `model_code`))) STORED COMMENT '模型编码作用域唯一键',
   `model_name`         VARCHAR(256) NOT NULL                COMMENT '模型名称（中文）',
   `model_type`         VARCHAR(32)  NOT NULL                COMMENT '模型类型：LR=逻辑回归，XGBOOST=梯度提升树，LIGHTGBM=轻量梯度提升树，CATBOOST=类别特征提升树，RANDOM_FOREST=随机森林，NEURAL_NET=神经网络，SVM=支持向量机，CLASSIFICATION=分类，REGRESSION=回归，CLUSTERING=聚类，ML=通用机器学习',
-  `model_format`       VARCHAR(32)  NOT NULL                COMMENT '模型文件格式：PMML=预测模型标记语言，ONNX=开放神经网络交换格式；当前仅支持这两种格式',
+  `model_format`       VARCHAR(32)  NOT NULL                COMMENT '模型文件格式：PMML=预测模型标记语言，ONNX=开放神经网络交换格式，PYTHON_PACKAGE=可信 Python 模型包',
   `description`        VARCHAR(512) DEFAULT NULL             COMMENT '模型描述',
   `model_content`      LONGTEXT     DEFAULT NULL             COMMENT '私有模型原件的不可变文件标识，兼容历史 Base64 内容',
   `model_file_name`    VARCHAR(256) DEFAULT NULL             COMMENT '上传时的文件名',
@@ -1565,7 +1617,7 @@ CREATE TABLE IF NOT EXISTS `rule_model_version` (
   `business_version`          INT DEFAULT NULL COMMENT '业务版本号',
   `execution_snapshot_json`   LONGTEXT DEFAULT NULL COMMENT '完整模型配置与冻结执行依赖',
   `execution_snapshot_digest` CHAR(64) DEFAULT NULL COMMENT '完整执行快照SHA256',
-  `model_format`             VARCHAR(32)  DEFAULT NULL COMMENT '模型文件格式：PMML=预测模型标记语言，ONNX=开放神经网络交换格式；当前仅支持这两种格式',
+  `model_format`             VARCHAR(32)  DEFAULT NULL COMMENT '冻结的模型文件格式：PMML=预测模型标记语言，ONNX=开放神经网络交换格式，PYTHON_PACKAGE=可信 Python 模型包',
   `model_file_name`          VARCHAR(256) DEFAULT NULL COMMENT '上传时的模型文件名快照',
   `model_file_size`          BIGINT       DEFAULT NULL COMMENT '模型文件大小，单位字节',
   `model_digest`             CHAR(64)     DEFAULT NULL COMMENT '模型文件原始内容的 SHA-256 摘要',
@@ -1580,11 +1632,13 @@ CREATE TABLE IF NOT EXISTS `rule_model_version` (
   `version`         INT          NOT NULL                COMMENT '版本号',
   `model_content`   LONGTEXT     NOT NULL                COMMENT '冻结版本的模型原件标识，兼容历史 Base64 内容',
   `model_config`    JSON         DEFAULT NULL             COMMENT '版本快照 - 模型配置',
+  `python_environment_version_key` CHAR(64) GENERATED ALWAYS AS (IF(`model_format` = 'PYTHON_PACKAGE', JSON_UNQUOTE(JSON_EXTRACT(`model_config`,'$.environmentVersionId')), NULL)) STORED COMMENT '冻结 Python 模型绑定的环境版本标识，其他模型格式为空',
   `change_log`      VARCHAR(512) DEFAULT NULL             COMMENT '变更说明',
   `publish_by`      VARCHAR(64)  DEFAULT NULL             COMMENT '发布人',
   `publish_time`    DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '发布时间',
   PRIMARY KEY (`id`),
   UNIQUE KEY `uk_model_version` (`model_id`, `version`),
+  KEY `idx_model_version_python_env` (`python_environment_version_key`, `model_id`, `version`),
   CONSTRAINT `fk_model_version_model` FOREIGN KEY (`model_id`) REFERENCES `rule_model` (`id`) ON DELETE RESTRICT
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='模型版本历史表';
 
@@ -1736,6 +1790,9 @@ CREATE TABLE IF NOT EXISTS `rule_runtime_call_log` (
   `target_name`     VARCHAR(128) DEFAULT NULL            COMMENT '目标名称',
   `model_version`   INT          DEFAULT NULL            COMMENT '模型业务执行版本',
   `model_digest`    CHAR(64)     DEFAULT NULL            COMMENT '模型文件摘要',
+  `model_format` VARCHAR(32) DEFAULT NULL COMMENT '本次调用使用的冻结模型格式，历史未知值留空',
+  `model_execution_digest` CHAR(64) DEFAULT NULL COMMENT '本次调用的 Python 不可变执行版本摘要',
+  `model_env_digest` CHAR(64) DEFAULT NULL COMMENT '本次调用的 Python 依赖环境内容摘要',
   `configuration_digest` CHAR(64) DEFAULT NULL          COMMENT '模型配置摘要',
   `configured_provider` VARCHAR(16) DEFAULT NULL        COMMENT '配置的模型执行设备：CPU=处理器，CUDA=显卡加速',
   `effective_provider` VARCHAR(16) DEFAULT NULL         COMMENT '实际模型执行设备：CPU=处理器，CUDA=显卡加速；显卡失败时可能回退处理器',

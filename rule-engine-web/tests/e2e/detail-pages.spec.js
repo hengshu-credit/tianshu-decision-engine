@@ -1,4 +1,5 @@
 const { expect, test } = require('@playwright/test')
+const path = require('node:path')
 const { installDistRoutes } = require('./support/distRoutes.cjs')
 const { createDetailApiData } = require('./support/detailFixtures.cjs')
 const { createDocsApiData } = require('./support/docsFixtures.cjs')
@@ -404,16 +405,21 @@ test('开放接口内容选择器按规则设计样式展示类型、编码和�
 
 test('名单导入一次上传即可翻页核对全部错行和重复数', async ({ page }) => {
   const data = createDetailApiData()
-  const errors = Array.from({ length: 25 }, (_, index) => '第 ' + (index + 4) + ' 行：失效时间不能早于生效时间')
-  data.set('POST /api/rule/list/9/import', { totalCount: 27, duplicateCount: 1, addCount: 1, invalidCount: 25, errors, submittable: false })
+  const errors = Array.from({ length: 35 }, (_, index) => '第 ' + (index + 4) + ' 行：失效时间不能早于生效时间')
+  let uploads = 0
+  data.set('POST /api/rule/list/9/import', () => {
+    uploads++
+    return { totalCount: 37, duplicateCount: 1, addCount: 1, invalidCount: errors.length, errors, submittable: false }
+  })
   const harness = await openDetailPage(page, '/list/9', data)
-  await page.locator('input[type=file]').first().setInputFiles({ name: '名单.xlsx', mimeType: 'application/octet-stream', buffer: Buffer.from('fixture') })
+  await page.locator('input[type=file]').first().setInputFiles(path.resolve(__dirname, '../fixtures/list-invalid-two-pages.xlsx'))
   const feedback = page.locator('.batch-feedback:visible')
-  await expect(feedback).toContainText('重复 1 条，错误 25 条')
-  await expect(feedback.locator('.batch-feedback-errors li')).toHaveCount(20)
+  await expect(feedback).toContainText('重复 1 条，错误 35 条')
+  const rows = feedback.locator('.batch-feedback-errors li')
+  await expect(rows).toHaveText(errors.slice(0, 30))
   await feedback.locator('.btn-next').click()
-  await expect(feedback.locator('.batch-feedback-errors li')).toHaveCount(5)
-  await expect(feedback.locator('.batch-feedback-errors li').last()).toHaveText(errors[24])
+  await expect(rows).toHaveText(errors.slice(30))
+  expect(uploads).toBe(1)
   harness.assertClean()
 })
 
@@ -457,6 +463,7 @@ test('名单详情筛选和操作同排，日志按类型、操作、关键字�
     { id: 1, itemType: 'MOBILE', itemContent: '13800138000', operation: 'ADD', reason: '导入', createTime: '2026-08-01 09:00:00' },
     { id: 2, itemType: 'MOBILE', itemContent: '13800138000', operation: 'UPDATE', reason: '人工核验', createTime: '2026-08-03 09:00:00' },
     { id: 3, itemType: 'IP', itemContent: '192.0.2.1', operation: 'DELETE', reason: '人工核验', createTime: '2026-08-03 10:00:00' },
+    { id: 4, itemType: 'MOBILE', itemContent: '13800138001', operation: 'UPDATE', reason: '人工核验', createTime: '2026-08-05 09:00:00' },
   ]
   const queries = []
   apiData.set('/api/rule/list/9/log', ({ url }) => {
@@ -494,7 +501,7 @@ test('名单详情筛选和操作同排，日志按类型、操作、关键字�
   await toolbar.getByPlaceholder('结束时间').fill('2026-08-04 23:59:59')
   await toolbar.getByPlaceholder('结束时间').press('Tab')
   await toolbar.getByRole('button', { name: '查询', exact: true }).click()
-  await expect.poll(() => queries.filter(query => query.pageSize === '20').at(-1)).toMatchObject({
+  await expect.poll(() => queries.filter(query => query.pageSize === '30').at(-1)).toMatchObject({
     pageNum: '1', itemType: 'MOBILE', operation: 'UPDATE', keyword: '人工核验',
     startTime: '2026-08-02 00:00:00', endTime: '2026-08-04 23:59:59'
   })
@@ -504,10 +511,10 @@ test('名单详情筛选和操作同排，日志按类型、操作、关键字�
   await keyword.press('Enter')
   await expect(pane.getByText('共 0 条', { exact: true })).toBeVisible()
   await toolbar.getByRole('button', { name: '重置', exact: true }).click()
-  await expect(pane.getByText('共 3 条', { exact: true })).toBeVisible()
+  await expect(pane.getByText('共 4 条', { exact: true })).toBeVisible()
   await expect(keyword).toHaveValue('')
   await expect(toolbar.getByPlaceholder('开始时间')).toHaveValue('')
-  expect(queries.filter(query => query.pageSize === '20').at(-1)).toEqual({ pageNum: '1', pageSize: '20' })
+  expect(queries.filter(query => query.pageSize === '30').at(-1)).toEqual({ pageNum: '1', pageSize: '30' })
   await page.setViewportSize({ width: 1280, height: 720 })
   await expectNoRootOverflow(page)
   errors.assertClean()

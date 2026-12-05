@@ -3,6 +3,8 @@ package com.hengshucredit.rule.server.service;
 import com.hengshucredit.rule.server.artifact.Sha256Digests;
 import com.hengshucredit.rule.server.artifact.DecisionArtifactPackage;
 import com.hengshucredit.rule.model.entity.DecisionArtifact;
+import com.hengshucredit.rule.server.model.ModelFileFormat;
+import com.hengshucredit.rule.server.service.python.PythonUploadStore;
 import com.hengshucredit.rule.server.upload.UploadSecurity;
 import com.hengshucredit.rule.server.sftp.SftpObjectStore;
 import org.springframework.beans.factory.annotation.Value;
@@ -31,7 +33,7 @@ import java.util.regex.Pattern;
 @Component
 public final class ModelFileStore {
     private static final String PREFIX = "ts-file-v1:";
-    private static final Pattern KEY = Pattern.compile("(models/[0-9]+|packages)/[0-9a-f]{2}/[\\p{L}\\p{N}_.-]+--[0-9a-f]{64}\\.(onnx|pmml|zip)");
+    private static final Pattern KEY = Pattern.compile("(models/[0-9]+|packages)/[0-9a-f]{2}/[\\p{L}\\p{N}_.-]+--[0-9a-f]{64}\\.(onnx|pmml|py|zip|tar(?:\\.gz)?|tgz)");
     private final Path root;
     private final SftpObjectStore shared;
     private final UploadSecurity security;
@@ -70,7 +72,8 @@ public final class ModelFileStore {
             return legacyBytes(content);
         }
         String name = filename == null || filename.isBlank() ? "model." + ("PMML".equalsIgnoreCase(format) ? "pmml" : "onnx") : filename;
-        if (isReference(content) && format != null && !content.toLowerCase(Locale.ROOT).endsWith("." + format.toLowerCase(Locale.ROOT))) {
+        if (format != null && (!format.equalsIgnoreCase(ModelFileFormat.detect(name))
+                || isReference(content) && !format.equalsIgnoreCase(ModelFileFormat.detect(content)))) {
             throw new IllegalArgumentException("模型文件与版本格式不一致");
         }
         return store.model(owner, name, content, digest);
@@ -79,7 +82,8 @@ public final class ModelFileStore {
     public static String contentDigest(String content) {
         if (!isReference(content)) return Sha256Digests.bytes(legacyBytes(content));
         if (!KEY.matcher(content.substring(PREFIX.length())).matches()) throw new IllegalArgumentException("模型文件标识无效");
-        return content.substring(content.lastIndexOf("--") + 2, content.lastIndexOf('.'));
+        int start = content.lastIndexOf("--") + 2;
+        return content.substring(start, start + 64);
     }
 
     private static byte[] legacyBytes(String content) {
@@ -121,6 +125,28 @@ public final class ModelFileStore {
         return saveOriginal(projectId, filename, bytes, false);
     }
 
+    public String acceptPython(Long owner, String filename, PythonUploadStore.Verified staged) throws IOException {
+        UploadSecurity.filename(filename);
+        if (!ModelFileFormat.PYTHON.equals(ModelFileFormat.detect(filename)) || staged.size() > fileLimit)
+            throw new IllegalArgumentException("Python 模型包格式或大小无效");
+        // 源文件逐块在 Runtime 解码，归档前缀可在传送到 SFTP 之前检查。
+        if (!filename.toLowerCase(Locale.ROOT).endsWith(".py")) {
+            try (var src = Files.newInputStream(staged.path())) { ModelFileFormat.checkPythonContainer(filename, src.readNBytes(512)); }
+        }
+        String ref = key(scope(owner), filename, staged.digest());
+        if (shared != null) shared.putArchive(ref, staged.digest(), staged.path(), staged.size());
+        else {
+            Path destination = path(ref);
+            Files.createDirectories(destination.getParent());
+            Path tmp = Files.createTempFile(destination.getParent(), ".python-", ".tmp");
+            try {
+                Files.copy(staged.path(), tmp, StandardCopyOption.REPLACE_EXISTING);
+                Files.move(tmp, destination, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+            } finally { Files.deleteIfExists(tmp); }
+        }
+        return ref;
+    }
+
     /** 冻结版本或数据库历史记录可复用已扫描的同摘要文件；外部新上传始终重新扫描。 */
     public String fromSnapshot(Long projectId, String filename, byte[] bytes) {
         return saveOriginal(projectId, filename, bytes, true);
@@ -132,8 +158,7 @@ public final class ModelFileStore {
         UploadSecurity.filename(filename);
         if (length <= 0 || length > fileLimit || digest == null || !digest.matches("[0-9a-f]{64}"))
             throw new IllegalArgumentException("冻结模型文件大小或摘要无效");
-        String lower = filename.toLowerCase(Locale.ROOT);
-        if (!lower.endsWith(".onnx") && !lower.endsWith(".pmml")) throw new IllegalArgumentException("仅支持 ONNX 或 PMML 原始模型文件");
+        ModelFileFormat.detect(filename);
         String reference = key(scope(projectId), filename, digest);
         if (shared != null ? shared.contains(reference) : Files.exists(path(reference), LinkOption.NOFOLLOW_LINKS)) {
             if (largeFiles.verifies(reference, digest, length)) return reference;
@@ -149,8 +174,7 @@ public final class ModelFileStore {
     private String saveOriginal(Long projectId, String filename, byte[] bytes, boolean trustedSnapshot) {
         UploadSecurity.filename(filename);
         if (bytes.length == 0 || bytes.length > fileLimit) throw new IllegalArgumentException("模型大小超过限制或为空");
-        String lower = filename.toLowerCase(Locale.ROOT);
-        if (!lower.endsWith(".onnx") && !lower.endsWith(".pmml")) throw new IllegalArgumentException("仅支持 ONNX 或 PMML 原始模型文件");
+        ModelFileFormat.detect(filename);
         String digest = Sha256Digests.bytes(bytes);
         String reference = key(scope(projectId), filename, digest);
         if (trustedSnapshot && (shared != null ? shared.contains(reference) : Files.exists(path(reference), LinkOption.NOFOLLOW_LINKS))) {
@@ -175,8 +199,12 @@ public final class ModelFileStore {
         if (!"CLEAN".equals(result.status())) {
             throw new IllegalArgumentException("模型安全检测 " + result.status() + "：" + result.message() + "。模型未入库");
         }
-        if (filename.toLowerCase(Locale.ROOT).endsWith(".pmml")) requireStandalonePmml(bytes);
-        else com.hengshucredit.rule.server.upload.StandaloneOnnx.require(bytes);
+        switch (ModelFileFormat.detect(filename)) {
+            case "PMML" -> requireStandalonePmml(bytes);
+            case "ONNX" -> com.hengshucredit.rule.server.upload.StandaloneOnnx.require(bytes);
+            case ModelFileFormat.PYTHON -> ModelFileFormat.checkPythonContainer(filename, bytes);
+            default -> throw new IllegalArgumentException("不支持的模型文件格式");
+        }
     }
 
     /** 外来迁移包只能携带原件，本机存储定位符不能从迁移包导入。 */
@@ -205,10 +233,10 @@ public final class ModelFileStore {
                 Object nested = c.getMetadata().get("model") instanceof Map<?,?> m ? m.get("modelFormat") : null;
                 String format = String.valueOf(nested == null ? declared : nested);
                 if (declared != null && !format.equalsIgnoreCase(declared.toString())) throw new IllegalArgumentException("制品模型格式声明冲突");
-                if (!format.equalsIgnoreCase("PMML") && !format.equalsIgnoreCase("ONNX")) {
-                    throw new IllegalArgumentException("制品包含未知格式的模型");
-                }
-                screen("embedded." + format, c.getContent());
+                String filename = c.getMetadata().get("model") instanceof Map<?,?> model && model.get("modelFileName") instanceof String name
+                        ? name : "embedded." + format;
+                if (!format.equalsIgnoreCase(ModelFileFormat.detect(filename))) throw new IllegalArgumentException("制品模型文件格式声明冲突");
+                screen(UploadSecurity.filename(filename), c.getContent());
             }
         }
     }
@@ -248,6 +276,28 @@ public final class ModelFileStore {
         return verifiedRead(content, expectedDigest);
     }
 
+    /** 治理快照只需验证原件归属及摘要，不展开归档也不在堆上构造完整副本。 */
+    public void verifyPythonReference(Long projectId, String ref, String expected) {
+        if (!isReference(ref) || !ref.startsWith(PREFIX + scope(projectId) + "/")
+                || !ModelFileFormat.PYTHON.equals(ModelFileFormat.detect(ref)) || !contentDigest(ref).equals(expected))
+            throw new IllegalArgumentException("Python 原件与项目归属或摘要不符");
+        Path local = path(ref);
+        try (var input = shared == null ? Files.newInputStream(local) : shared.openBoundModel(ref, expected)) {
+            var digest = java.security.MessageDigest.getInstance("SHA-256");
+            byte[] block = new byte[65536];
+            long size = 0;
+            for (int n; (n = input.read(block)) != -1;) {
+                size += n;
+                if (size > fileLimit) throw new IllegalArgumentException("Python 原件超过文件上限");
+                digest.update(block, 0, n);
+            }
+            if (size == 0 || !java.util.HexFormat.of().formatHex(digest.digest()).equals(expected))
+                throw new IllegalArgumentException("Python 原件内容与摘要不符");
+        } catch (IOException | java.security.NoSuchAlgorithmException error) {
+            throw new IllegalStateException("不能验证 Python 模型原件", error);
+        }
+    }
+
     public String relocate(Long owner, String filename, String content, String digest) {
         if (isReference(content)) {
             model(owner, filename, content, digest);
@@ -282,7 +332,7 @@ public final class ModelFileStore {
     }
 
     private static String key(String directory, String filename, String digest) {
-        int dot = filename.lastIndexOf('.');
+        int dot = filename.toLowerCase(Locale.ROOT).endsWith(".tar.gz") ? filename.length() - 7 : filename.lastIndexOf('.');
         String stem = filename.substring(0, dot).replaceAll("[^\\p{L}\\p{N}_.-]", "_");
         stem = stem.codePoints().limit(42).collect(StringBuilder::new, StringBuilder::appendCodePoint, StringBuilder::append).toString();
         if (stem.isBlank() || stem.matches("(?i)^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(\\..*)?$")) stem = "_" + stem;

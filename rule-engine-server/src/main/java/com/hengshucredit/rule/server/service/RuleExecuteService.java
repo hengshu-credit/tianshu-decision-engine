@@ -130,7 +130,7 @@ public class RuleExecuteService {
             ProjectAuthContext billingContext = target.projectId() == null ? null
                     : ProjectAuthContext.direct(target.projectId(), projectCode, null, null, null);
             result = executePublishedWithSnapshot(target.published(), params, target.projectId(), "CONSOLE_TEST",
-                    VariableResolveOptions.defaults(), "SERVER", billingContext, true, true, true, target.snapshot()).getResult();
+                    VariableResolveOptions.consoleTest(), "SERVER", billingContext, true, true, true, target.snapshot()).getResult();
         } else {
             result = executeTest(target.definition(), target.compiledScript(), target.modelJson(), target.modelType(),
                     target.fields().getInputFields(), target.fields().getOutputFields(), params, target.projectId(), target.identity());
@@ -219,7 +219,7 @@ public class RuleExecuteService {
                 referencePlan(null, directFields);
         Set<String> explicitReferenceTargets = referencePlan.captureExplicitTargets(params);
         VariableResolveOptions resolveOptions = withInputFields(
-                VariableResolveOptions.defaults(), inputFields, modelJson, directFields);
+                VariableResolveOptions.consoleTest(), inputFields, modelJson, directFields);
         includeReferenceSources(resolveOptions, referencePlan);
         resolveOptions.setExecutionProjectId(executionProjectId);
         Map<String, Object> executeParams = bindInputs(

@@ -57,6 +57,18 @@
       "type": "keyword",
       "ignore_above": 1024
     },
+    "model_format": {
+      "type": "keyword",
+      "ignore_above": 32
+    },
+    "model_execution_digest": {
+      "type": "keyword",
+      "ignore_above": 64
+    },
+    "model_env_digest": {
+      "type": "keyword",
+      "ignore_above": 64
+    },
     "auth_type": {
       "type": "keyword",
       "ignore_above": 1024

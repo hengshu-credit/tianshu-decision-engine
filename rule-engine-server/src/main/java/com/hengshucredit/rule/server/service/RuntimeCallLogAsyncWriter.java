@@ -87,6 +87,9 @@ public class RuntimeCallLogAsyncWriter {
         target.setTargetName(source.getTargetName());
         target.setModelVersion(source.getModelVersion());
         target.setModelDigest(source.getModelDigest());
+        target.setModelFormat(source.getModelFormat());
+        target.setModelExecutionDigest(source.getModelExecutionDigest());
+        target.setModelEnvDigest(source.getModelEnvDigest());
         target.setConfigurationDigest(source.getConfigurationDigest());
         target.setConfiguredProvider(source.getConfiguredProvider());
         target.setEffectiveProvider(source.getEffectiveProvider());

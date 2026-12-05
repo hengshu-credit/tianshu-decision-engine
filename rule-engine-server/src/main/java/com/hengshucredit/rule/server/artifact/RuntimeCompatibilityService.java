@@ -18,6 +18,7 @@ import java.util.Map;
 @Service
 public class RuntimeCompatibilityService {
     @Resource private ModelFileStore modelFiles;
+    @Resource @org.springframework.context.annotation.Lazy private com.hengshucredit.rule.server.service.RuleModelService modelService;
     private static final int JAVA_MAJOR = 17;
     private static final String QL_EXPRESS_VERSION = "4.1.3";
     private static final String JPMML_VERSION = "1.7.7";
@@ -50,6 +51,17 @@ public class RuntimeCompatibilityService {
         for (DecisionArtifactPackage.Component component : artifactPackage.getComponents().values()) {
             Map<String, Object> componentMetadata = component.getMetadata();
             String resourceType = text(componentMetadata.get("resourceType"));
+            var python = PythonArtifactModels.component(component);
+            if (python != null) {
+                try {
+                    if (modelService == null) throw new IllegalArgumentException("目标环境未配置 Python Runtime");
+                    if ("MODEL".equals(resourceType) && !component.digest().equals(python.getModelDigest()))
+                        throw new IllegalArgumentException("Python 模型组件与已检查的文件摘要不一致");
+                    modelService.verifyPythonBinding(python);
+                    modelService.verifyPythonReady(python);
+                } catch (RuntimeException error) { errors.add("Python 模型版本未就绪：" + error.getMessage()); }
+                continue;
+            }
             if ("MODEL".equals(resourceType)) {
                 validateEmbeddedModel(component, errors);
             }

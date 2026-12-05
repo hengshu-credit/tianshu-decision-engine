@@ -5,6 +5,8 @@ import org.springframework.web.multipart.MultipartFile;
 import java.io.ByteArrayOutputStream;
 import java.io.DataOutputStream;
 import java.io.IOException;
+import java.io.InputStream;
+import java.io.ByteArrayInputStream;
 import java.net.InetSocketAddress;
 import java.net.Socket;
 import java.nio.charset.StandardCharsets;
@@ -51,6 +53,11 @@ public class UploadSecurity {
     }
 
     public Result scan(byte[] content) {
+        return scan(new ByteArrayInputStream(content));
+    }
+
+    /** 调用方持有流，ClamD 使用与普通上传相同的限流、截止时间和放行规则。 */
+    public Result scan(InputStream content) {
         if (!scans.tryAcquire()) return new Result("PENDING", "安全检测队列已满，请稍后重试");
         try {
             return scanWithClamd(content);
@@ -59,7 +66,7 @@ public class UploadSecurity {
         }
     }
 
-    private Result scanWithClamd(byte[] content) {
+    private Result scanWithClamd(InputStream content) {
         if (properties.getAntivirusHost() == null || properties.getAntivirusHost().isBlank()) {
             return new Result("PENDING", "安全检测服务未配置，请在 server 的生效配置中设置 UPLOAD_ANTIVIRUS_HOST，并重建 server 容器使配置生效");
         }
@@ -73,9 +80,10 @@ public class UploadSecurity {
             socket.setSoTimeout(timeout);
             var output = new DataOutputStream(socket.getOutputStream());
             output.write("zINSTREAM\0".getBytes(StandardCharsets.US_ASCII));
-            for (int offset = 0; offset < content.length; offset += 8192) {
-                int count = Math.min(8192, content.length - offset);
-                output.writeInt(count); output.write(content, offset, count);
+            byte[] buffer = new byte[8192];
+            for (int count; (count = content.read(buffer)) != -1;) {
+                if (count == 0) continue;
+                output.writeInt(count); output.write(buffer, 0, count);
             }
             output.writeInt(0); output.flush();
             var response = new ByteArrayOutputStream();

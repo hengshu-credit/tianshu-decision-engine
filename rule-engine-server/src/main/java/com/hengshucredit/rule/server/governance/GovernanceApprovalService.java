@@ -42,6 +42,7 @@ import java.util.UUID;
 
 @Service
 public class GovernanceApprovalService {
+    @jakarta.annotation.Resource @org.springframework.context.annotation.Lazy private PythonModelRollouts pythonRollouts;
     @jakarta.annotation.Resource private com.hengshucredit.rule.server.service.ConsoleOperatorResolver operatorResolver;
     @jakarta.annotation.Resource private com.hengshucredit.rule.server.security.ConsoleResourceAccess consoleResources;
     @Autowired(required = false)
@@ -289,6 +290,28 @@ public class GovernanceApprovalService {
     }
 
     private GovernanceApprovalRequest createDraft(GovernanceDraftRequest draft, String actor, boolean importing, Set<Long> ruleDrafts) {
+        return createDraft(draft, actor, importing, ruleDrafts, false);
+    }
+
+    /** 以服务端的生效快照打开文件编辑会话。提交和发布仍须存在实际变更。 */
+    @Transactional
+    public GovernanceRequestView openPythonFileWorkspace(Long modelId, String actor) {
+        var existing = editableWorkspace("MODEL", modelId, actor);
+        if (existing != null) return editableModelDraft(modelId, existing.id(), actor);
+        ResourceSnapshot base = requireAdapter("MODEL").loadEffective(modelId);
+        if (base == null || !"PYTHON_PACKAGE".equals(com.alibaba.fastjson.JSON.parseObject(base.snapshotJson()).getString("modelFormat")))
+            throw new IllegalArgumentException("只有 Python 模型支持文件编辑");
+        var request = new GovernanceDraftRequest();
+        request.setResourceType("MODEL");
+        request.setResourceId(modelId);
+        request.setAction("UPDATE");
+        request.setSnapshotJson(base.snapshotJson());
+        request.setChangeSummary("编辑 Python 模型包");
+        return GovernanceRequestView.from(createDraft(request, actor, false, Set.of(), true));
+    }
+
+    private GovernanceApprovalRequest createDraft(GovernanceDraftRequest draft, String actor, boolean importing,
+                                                   Set<Long> ruleDrafts, boolean openingFileEditor) {
         if (draft == null) {
             throw new IllegalArgumentException("审批草稿不能为空");
         }
@@ -463,7 +486,7 @@ public class GovernanceApprovalService {
         request.setApplicant(applicant);
         // Explicit historical reuse opens an editable workspace for the selected business line.
         if (!"REUSE".equals(request.getRestoreMode()) || Objects.equals(request.getSourceVersionId(), resource.getEffectiveVersionId())) {
-            if (matchesProduction(request, normalized, resource)) {
+            if (!openingFileEditor && matchesProduction(request, normalized, resource)) {
                 if (importing) return null;
                 throw noProductionChange();
             }
@@ -626,7 +649,7 @@ public class GovernanceApprovalService {
     public GovernanceApprovalRequest approve(Long requestId,
                                              GovernanceReviewRequest review,
                                              String actor) {
-        return approve(requestId, review, actor, applied -> { });
+        return approveChecked(requestId, review, actor, null, false);
     }
 
     /** 供同一事务中的迁移流程接收落库时的准确 ID 映射，不通过编码反查。 */
@@ -635,6 +658,22 @@ public class GovernanceApprovalService {
                                              GovernanceReviewRequest review,
                                              String actor,
                                              java.util.function.Consumer<AppliedResource> appliedConsumer) {
+        return approveChecked(requestId, review, actor, appliedConsumer, false);
+    }
+
+    /** 调度器只携带数据库领取代号，审批身份、摘要及评论全部取自原始审核决定。 */
+    @Transactional
+    public void finishPythonRollout(long requestId, String claimToken) {
+        GovernanceApprovalRequest request = requireMutableRequest(requestId);
+        var original = pythonRollouts.lockReady(request, claimToken);
+        GovernanceReviewRequest review = new GovernanceReviewRequest();
+        review.setComment(original.comment());
+        var result = pythonRollouts.complete(original, () -> approveChecked(requestId, review, original.reviewer(), null, true));
+        pythonRollouts.finished(requestId, "APPROVED".equals(result.getStatus()));
+    }
+
+    private GovernanceApprovalRequest approveChecked(Long requestId, GovernanceReviewRequest review, String actor,
+            java.util.function.Consumer<AppliedResource> appliedConsumer, boolean completingPython) {
         GovernanceApprovalRequest request = requireMutableRequest(requestId);
         requireRequestAction(request, "approve");
         if (accessGuard != null) accessGuard.require("approval:approve");
@@ -675,6 +714,14 @@ public class GovernanceApprovalService {
                             : firstErrorMessage(currentReport));
         }
 
+        if (!completingPython && PythonModelRollouts.candidate(request, snapshot)) {
+            if (pythonRollouts == null || appliedConsumer != null)
+                throw new IllegalArgumentException("Python 模型需要独立的发布审批与运行环境预热");
+            if (pythonRollouts.enqueue(request, actor, review == null ? null : review.getComment(), snapshot)) {
+                appendEvent(request, "PYTHON_ROLLOUT", request.getStatus(), actor, "已批准候选，等待 Python Runtime 就绪", null);
+            }
+            return request;
+        }
         GovernedResourceVersion reusedVersion = "OVERWRITE".equals(request.getPublishMode())
                 ? versionHead(request.getResourceType(), request.getResourceId(), request.getTargetVersionId()) : "REUSE".equals(request.getRestoreMode())
                 ? requireRestoreVersion(request.getResourceType(), request.getResourceId(), request.getSourceVersionId()) : null;
@@ -775,7 +822,7 @@ public class GovernanceApprovalService {
         details.put("artifactId", applied.artifactId());
         appendEvent(request, "APPROVE", fromStatus, actor,
                 request.getReviewComment(), JSON.toJSONString(details));
-        appliedConsumer.accept(applied);
+        if (appliedConsumer != null) appliedConsumer.accept(applied);
         return request;
     }
 
@@ -794,6 +841,7 @@ public class GovernanceApprovalService {
         terminateAdapterWorkflow(request, actor,
                 review == null ? null : review.getComment(),
                 GovernanceRequestStatus.REJECTED.name());
+        if (pythonRollouts != null && "MODEL".equals(request.getResourceType())) pythonRollouts.invalidate(requestId);
         String fromStatus = request.getStatus();
         request.setStatus(GovernanceRequestStatus.REJECTED.name());
         request.setActiveResourceKey(null);
@@ -815,11 +863,13 @@ public class GovernanceApprovalService {
         requireTransition(request, GovernanceRequestStatus.CANCELLED);
         requireApplicant(request, actor);
         requireRequestAction(request, draftPermission(request.getAction()));
+        if (pythonRollouts != null && "MODEL".equals(request.getResourceType())) pythonRollouts.invalidate(requestId);
         if (GovernanceRequestStatus.PENDING.name().equals(request.getStatus()) && isUnapprovedNewContent(request)) {
             requireNotPendingNewContent(request);
         }
         if (GovernanceRequestStatus.EDITING.name().equals(request.getStatus())
                 && "CREATE".equals(request.getAction()) && request.getResourceId() != null && request.getResourceId() > 0
+                && !GovernanceResourceTypes.PYTHON_ENVIRONMENT.equals(request.getResourceType())
                 && isWorkspace(findResource(request.getResourceType(), request.getResourceId()))) {
             deleteResource(request.getResourceType(), request.getResourceId(), actor);
             return requireRequest(requestId);
@@ -1127,7 +1177,7 @@ public class GovernanceApprovalService {
 
     private void restrictVisibleResources(LambdaQueryWrapper<GovernanceApprovalRequest> query) {
         if (accessGuard == null) return;
-        List<String> types = List.of("VARIABLE", "DATA_OBJECT", "FIELD_VALIDATION", "MODEL", "EXTERNAL_DATASOURCE", "EXTERNAL_API", "DATABASE", "SFTP", "FUNCTION", "RULE", "RULE_PROJECT_BINDING", "LIST_LIBRARY", "LIST_RECORD_BATCH", "BILLING_CONFIG", "EXPERIMENT", "PROJECT", "SYSTEM_SETTING", "TRANSFER_PLAN");
+        List<String> types = List.of("VARIABLE", "DATA_OBJECT", "FIELD_VALIDATION", "MODEL", GovernanceResourceTypes.PYTHON_ENVIRONMENT, "EXTERNAL_DATASOURCE", "EXTERNAL_API", "DATABASE", "SFTP", "FUNCTION", "RULE", "RULE_PROJECT_BINDING", "LIST_LIBRARY", "LIST_RECORD_BATCH", "BILLING_CONFIG", "EXPERIMENT", "PROJECT", "SYSTEM_SETTING", "TRANSFER_PLAN");
         List<String> visible = types.stream().filter(type -> accessGuard.canResource(type, "view")).toList();
         if (visible.isEmpty()) query.eq(GovernanceApprovalRequest::getId, -1L);
         else query.in(GovernanceApprovalRequest::getResourceType, visible);

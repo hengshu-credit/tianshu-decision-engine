@@ -3,6 +3,51 @@ const { installDistRoutes } = require('./support/distRoutes.cjs')
 const { createDetailApiData } = require('./support/detailFixtures.cjs')
 const { createManagementApiData } = require('./support/managementFixtures.cjs')
 
+test('环境详情只迁移选定的现行执行版本，并展示成功与冲突的逐项回执', async ({ page }) => {
+  const origin = process.env.E2E_DEV_BASE_URL || 'http://tianshu.local'
+  const routes = new Map([...createManagementApiData(), ...createDetailApiData()])
+  const source = { id: 'a'.repeat(64), name: '源测试环境', state: 'ACTIVE', projectId: null }
+  const target = { id: 'b'.repeat(64), name: '目标测试环境', state: 'ACTIVE', projectId: null }
+  const first = { modelId: '9007199254740993', modelName: '合成模型甲', modelCode: 'example_one', current: true, version: 2, scope: 'PROJECT', projectId: 7, executionDigest: 'c'.repeat(64) }
+  const second = { ...first, modelId: '9007199254740995', modelName: '合成模型乙', modelCode: 'example_two', executionDigest: 'd'.repeat(64) }
+  const historical = { ...first, version: 1, current: false, executionDigest: 'e'.repeat(64) }
+  const api = '/api/rule/python-environment/'
+  routes.set('/api/auth/console/me', { username: 'e2e', permissions: ['account:manage','role:manage','model:view','model:edit','model:replace','model:python-code','approval:view'] })
+  routes.set(api + 'list', [source,target])
+  routes.set(api + source.id, source)
+  routes.set(api + source.id + '/models', { records: [first,second,historical], total: 3 })
+  let submission
+  routes.set('POST ' + api + source.id + '/migration-drafts', ({ request }) => {
+    submission = request.postDataJSON()
+    return { items: [
+      { modelId: first.modelId, executionDigest: first.executionDigest, status: 'CREATED', draftId: '907' },
+      { modelId: second.modelId, executionDigest: second.executionDigest, status: 'CONFLICT', message: '该模型已有编辑草稿' },
+    ] }
+  })
+  const harness = await installDistRoutes(page, { apiData: routes, origin, liveStatic: Boolean(process.env.E2E_DEV_BASE_URL) })
+  await page.goto(origin + '/index.html#/model')
+  await page.getByRole('tab', { name: 'Python 环境', exact: true }).click()
+  await page.getByRole('row').filter({ hasText: source.name }).getByRole('button', { name: '详情' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Python 环境详情' })
+  await dialog.getByRole('tab', { name: '关联模型' }).click()
+  const models = dialog.getByRole('region', { name: '环境关联模型' })
+  const currentRows = models.getByRole('row').filter({ hasText: '现行版本' })
+  await expect(models.getByRole('row').filter({ hasText: '历史版本' }).getByRole('checkbox')).toBeDisabled()
+  await currentRows.nth(0).locator('.el-checkbox').click()
+  await currentRows.nth(1).locator('.el-checkbox').click()
+  await models.getByRole('combobox', { name: '目标环境版本' }).click()
+  await page.getByRole('option', { name: new RegExp(target.name) }).click()
+  await models.getByRole('button', { name: '生成迁移草稿' }).click()
+  await expect(models.getByRole('button', { name: '查看草稿 #907' })).toBeVisible()
+  await expect(models.getByRole('row').filter({ hasText: '该模型已有编辑草稿' })).toContainText(second.modelName)
+  expect(submission).toEqual({ targetEnvironmentVersionId: target.id, models: [
+    { modelId: first.modelId, version: 2, executionDigest: first.executionDigest },
+    { modelId: second.modelId, version: 2, executionDigest: second.executionDigest },
+  ] })
+  expect(harness.requests.some(request => /\/requests\/\d+\/(?:submit|approve)$/.test(new URL(request.url).pathname))).toBe(false)
+  harness.assertClean()
+})
+
 test('从实验管理创建全局实验、选择已发布全局规则并重新编辑同一草稿', async ({ page }) => {
   const origin = process.env.E2E_DEV_BASE_URL || 'http://tianshu.local'
   const permissions = ['experiment:view', 'experiment:create', 'experiment:edit', 'rule:view']

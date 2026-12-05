@@ -98,7 +98,7 @@ public class ModelReloadService implements MessageListener {
                 .eq("model_id",id).eq("version",version).eq("status",1);
         if (startup) query.eq("model_format","PMML"); // ONNX 就绪检查使用已有的启动预热器。
         RuleModelVersion frozen = versions.selectOne(query);
-        if (frozen == null) return;
+        if (frozen == null || com.hengshucredit.rule.server.model.ModelFileFormat.PYTHON.equals(frozen.getModelFormat())) return;
         var config = frozen.getModelConfig() == null ? null : JSON.parseObject(frozen.getModelConfig());
         if (!startup && !(config != null && config.containsKey("preloadOnPublish")
                 ? config.getBooleanValue("preloadOnPublish") : preloadOnPublish)) return;

@@ -316,7 +316,7 @@ public class RuleModelServiceTest {
     }
 
     @Test
-    public void uploadRejectsEveryFormatExceptOnnxAndPmml() {
+    public void uploadRejectsUnknownAndUnsupportedStandaloneFormats() {
         assertUnsupportedUpload("model.pkl");
         assertUnsupportedUpload("model.pickle");
         assertUnsupportedUpload("model.dill");
@@ -1199,7 +1199,7 @@ public class RuleModelServiceTest {
         } catch (RuntimeException e) {
             assertTrue("应返回明确的格式校验错误而不是 " + e.getClass().getSimpleName(),
                     e instanceof IllegalArgumentException);
-            assertTrue(e.getMessage(), e.getMessage().contains("仅支持 ONNX 和 PMML"));
+            assertTrue(e.getMessage(), e.getMessage().contains("ONNX、PMML、Python"));
             return;
         }
         throw new AssertionError("Expected unsupported model format: " + fileName);
@@ -1211,7 +1211,7 @@ public class RuleModelServiceTest {
         } catch (RuntimeException e) {
             assertTrue("应返回明确的格式校验错误而不是 " + e.getClass().getSimpleName(),
                     e instanceof IllegalArgumentException);
-            assertTrue(e.getMessage(), e.getMessage().contains("仅支持 ONNX 和 PMML"));
+            assertTrue(e.getMessage(), e.getMessage().contains("仅支持 ONNX、PMML 和 Python 模型包"));
             return;
         }
         throw new AssertionError("Expected unsupported model format rejection");

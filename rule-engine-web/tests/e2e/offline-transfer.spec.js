@@ -279,7 +279,7 @@ test('离线迁移页面展示导出、目标范围和冲突策略流程', async
   await expect(page.locator('.menu-label', { hasText: '离线迁移' })).toBeVisible()
   expect(logRequests).toHaveLength(0)
   await page.getByRole('tab', { name: '迁移日志', exact: true }).click()
-  await expect.poll(() => logRequests).toEqual([{ pageNum: '1', pageSize: '20', summaryOnly: 'true' }])
+  await expect.poll(() => logRequests).toEqual([{ pageNum: '1', pageSize: '30', summaryOnly: 'true' }])
   await page.getByRole('tab', { name: '配置迁移', exact: true }).click()
   await expect(page.getByPlaceholder('新项目编码（可覆盖源编码）')).toBeVisible()
   await assertClean()
@@ -667,7 +667,7 @@ test('资源候选加载失败后显示行内说明，再次搜索可恢复', as
 
 for (const scheme of ['LIGHT', 'DARK']) {
   test(`${scheme} 全量导入对照保留跨页选择和目标编辑，提交后等待审批`, async ({ page }) => {
-    const items = Array.from({ length: 26 }, (_, index) => ({
+    const items = Array.from({ length: 36 }, (_, index) => ({
       key: 'VARIABLE:' + (index + 1), resourceCode: 'v' + (index + 1), resourceName: '变量 ' + (index + 1),
       sourceProjectCode: 'credit', sourceProjectName: '授信项目', resourceType: 'VARIABLE', scope: 'PROJECT',
       subtype: 'INPUT', builtIn: false, sourceVersion: 1, sourceLatest: null, targetVersion: 1, targetId: String(200 + index),
@@ -730,14 +730,16 @@ for (const scheme of ['LIGHT', 'DARK']) {
     await expect(codeCell).toHaveText('Preserve_Case')
     await codeCell.dblclick(); await codeEditor.fill('discard'); await codeEditor.press('Escape')
     await expect(codeCell).toHaveText('Preserve_Case')
+    await expect(dialog.getByRole('checkbox',{name:'勾选 v30',exact:true})).toHaveCount(1)
+    await expect(dialog.getByRole('checkbox',{name:'勾选 v36',exact:true})).toHaveCount(0)
     await dialog.locator('.el-pagination .btn-next').click()
-    await dialog.getByRole('checkbox',{name:'勾选 v26',exact:true}).locator('xpath=ancestor::label').click()
+    await dialog.getByRole('checkbox',{name:'勾选 v36',exact:true}).locator('xpath=ancestor::label').click()
     await dialog.locator('.el-pagination .btn-prev').click()
     await expect(dialog.getByRole('checkbox',{name:'勾选 v1',exact:true})).toBeChecked()
     await expect(codeCell).toHaveText('Preserve_Case')
     await dialog.getByRole('button',{name:'提交迁移审批（2）'}).click()
     await expect(page.getByRole('button',{name:'查看审批申请 991'})).toBeVisible()
-    expect(pending[0].map(row=>row.key)).toEqual(['VARIABLE:1','VARIABLE:26'])
+    expect(pending[0].map(row=>row.key)).toEqual(['VARIABLE:1','VARIABLE:36'])
     expect(pending[0][0].targetCode).toBe('Preserve_Case')
     expect(fixture.imports).toEqual([])
   })

@@ -28,6 +28,12 @@ public final class SftpObjectStore implements SharedFileStore {
 
     public boolean contains(String ref) { return client.contains(path(ref)); }
 
+    public java.io.InputStream openBoundModel(String ref, String expected) throws IOException {
+        String bound = new String(client.read(path(ref), 64), java.nio.charset.StandardCharsets.US_ASCII);
+        if (!bound.equals(expected)) throw new IllegalStateException("SFTP 文件引用与模型摘要不匹配");
+        return client.open(objectPath(bound));
+    }
+
     public void put(String ref, String digest, byte[] bytes) {
         if (ref.startsWith("ts-file-v1:")) {
             modelObject(ref, digest, new ByteArrayInputStream(bytes), bytes.length);
@@ -36,7 +42,7 @@ public final class SftpObjectStore implements SharedFileStore {
         }
     }
 
-    public void putArchive(String ref, String digest, Path archive, int length) {
+    public void putArchive(String ref, String digest, Path archive, long length) {
         try (var input = Files.newInputStream(archive)) { modelObject(ref, digest, input, length); }
         catch (IOException e) { throw new IllegalStateException("无法读取待保存的冻结制品", e); }
     }

@@ -193,7 +193,7 @@ public class DecisionArtifactService {
             record.setMediaType(component.getMediaType());
             record.setContentDigest(component.digest());
             record.setContentSize((long) component.size());
-            record.setMetadataJson(dependency == null ? null : CanonicalJson.write(dependency.getMetadata()));
+            record.setMetadataJson(PythonArtifactModels.storedComponentMetadata(component, dependency == null ? null : dependency.getMetadata()));
             record.setCreateTime(LocalDateTime.now());
             insertComponent(record);
         }

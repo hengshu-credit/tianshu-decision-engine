@@ -56,6 +56,8 @@ scripts/quality-gates/fixtures/request.local.json
 /output/
 /data/model-files/
 /rule-engine-server/data/model-files/
+/data/python-exchange/
+/rule-engine-server/data/python-exchange/
 /releases/
 /backups/
 /.deploy.lock/

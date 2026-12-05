@@ -39,7 +39,15 @@ public class ModelVersionTestService {
     private final RuleTestExpectationService exactJson = new RuleTestExpectationService();
 
     public String capture(RuleModel model) {
+        return captureForStorage(model).snapshot();
+    }
+
+    record Captured(String snapshot, String constraints) {}
+
+    Captured captureForStorage(RuleModel model) {
         Prepared prepared = prepare(model);
+        if (com.hengshucredit.rule.server.model.ModelFileFormat.PYTHON.equals(model.getModelFormat()) && !prepared.unavailable().isEmpty())
+            throw new IllegalArgumentException("Python 模型不能冻结为可执行版本：" + String.join("；",prepared.unavailable()));
         Map<String, Object> metadata = exactJson.readJsonObject(CanonicalJson.write(model), "模型元信息");
         metadata.remove("modelContent");
         Map<String, Object> snapshot = new LinkedHashMap<>();
@@ -51,11 +59,20 @@ public class ModelVersionTestService {
         snapshot.put("packageDigest", prepared.packageDigest());
         snapshot.put("artifactDigest", prepared.artifactDigest());
         snapshot.put("unavailableReasons", prepared.unavailable());
-        return CanonicalJson.write(snapshot);
+        String constraints = model.getRuntimeConstraintsJson();
+        var indexed = constraints != null && constraints.stripLeading().startsWith("{")
+                ? CanonicalJson.readMap(constraints) : new LinkedHashMap<String,Object>();
+        if (indexed.containsKey("pythonModelRefs") || !prepared.pythonRefs().isEmpty()) {
+            indexed.remove("pythonModelRefs");
+            if (!prepared.pythonRefs().isEmpty()) indexed.put("pythonModelRefs", prepared.pythonRefs());
+            constraints = CanonicalJson.write(indexed);
+        }
+        return new Captured(CanonicalJson.write(snapshot), constraints);
     }
 
     private record Prepared(byte[] encoded, String artifactDigest, String packageDigest, RuleTestSchema schema,
-                            ArtifactRuntimeSnapshotService.RuntimeSnapshot runtime, List<String> unavailable) {}
+                            ArtifactRuntimeSnapshotService.RuntimeSnapshot runtime, List<String> unavailable,
+                            List<com.hengshucredit.rule.server.artifact.PythonArtifactModels.Reference> pythonRefs) {}
 
     private Prepared prepare(RuleModel model) {
         var closure = dependencyClosure.resolveModelSnapshot(model);
@@ -116,8 +133,12 @@ public class ModelVersionTestService {
         } catch (IllegalArgumentException error) {
             unavailable.add("模型版本输入结构无法完整解析：" + error.getMessage());
         }
+        var refs = pack.getComponents().values().stream()
+                .flatMap(c -> com.hengshucredit.rule.server.artifact.PythonArtifactModels.residencyReferences(c).stream())
+                .filter(r -> r.businessAnchor() != null || r.modelId() != model.getId() || r.version() != model.getCurrentVersion())
+                .distinct().toList();
         return new Prepared(encoded, decoded.getArtifactDigest(), decoded.getPackageDigest(), schema, runtime,
-                unavailable.stream().distinct().toList());
+                unavailable.stream().distinct().toList(), refs);
     }
 
     public Map<String, Object> context(RuleModelVersion version) {
@@ -161,7 +182,7 @@ public class ModelVersionTestService {
         Map<String, Object> identity = draftAttribution(draft, prepared);
         if (!identity.get("configurationDigest").equals(expectedDigest))
             throw new IllegalArgumentException("模型草稿或其依赖已变化，请重新打开测试");
-        VariableResolveOptions options = VariableResolveOptions.defaults();
+        VariableResolveOptions options = VariableResolveOptions.consoleTest();
         options.setDraftTestModelId(draft.model().getId());
         var result = execute(prepared.runtime(), draft.model(), params, options);
         result.remove("version");
@@ -194,7 +215,7 @@ public class ModelVersionTestService {
     }
 
     public Map<String, Object> execute(RuleModelVersion version, Map<String, Object> params) {
-        return execute(version, params, VariableResolveOptions.defaults());
+        return execute(version, params, VariableResolveOptions.consoleTest());
     }
 
     public RuleModel executableModel(RuleModelVersion version) {
@@ -218,6 +239,8 @@ public class ModelVersionTestService {
 
     private Map<String, Object> execute(ArtifactRuntimeSnapshotService.RuntimeSnapshot runtime, RuleModel model,
                                         Map<String, Object> params, VariableResolveOptions options) {
+        options.setTestedModelId(model.getId());
+        options.setTestedModelInput(params);
         options.setRequiredScriptNames(Set.of(model.getModelCode()));
         options.setRequiredNamesUpstreamOnly(true);
         if (options.getExecutionProjectId() == null) options.setExecutionProjectId(model.getProjectId());
@@ -255,8 +278,9 @@ public class ModelVersionTestService {
         RuleModel restored = loaded.metadata();
         restored.setModelContent(loaded.model().getModelContent());
         // 字段是配置内容；历史物理行ID不能覆盖当前行，审批落库后重新捕获实际ID。
-        restored.getInputFields().forEach(field -> { if (!preserveFieldIds) field.setId(null); field.setModelId(restored.getId()); });
-        restored.getOutputFields().forEach(field -> { if (!preserveFieldIds) field.setId(null); field.setModelId(restored.getId()); });
+        boolean keepIdentity = preserveFieldIds || com.hengshucredit.rule.server.model.ModelFileFormat.PYTHON.equals(restored.getModelFormat());
+        restored.getInputFields().forEach(field -> { if (!keepIdentity) field.setId(null); field.setModelId(restored.getId()); });
+        restored.getOutputFields().forEach(field -> { if (!keepIdentity) field.setId(null); field.setModelId(restored.getId()); });
         return restored;
     }
 

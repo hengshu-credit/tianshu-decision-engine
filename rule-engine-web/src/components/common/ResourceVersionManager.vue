@@ -128,9 +128,13 @@ export default {
     canView() { return hasPermission(resourceActionPermission(this.resourceType, 'view')) },
     permissionScope() { return Object.hasOwn(this.workspace, 'projectId') ? { projectId: this.workspace.projectId, scope: this.workspace.scope } : undefined },
     canEdit() {
+      if (this.resourceType === 'PYTHON_ENVIRONMENT') return false
       if (this.provider) return this.workspace.canEdit === true && hasPermission(resourceActionPermission(this.resourceType, 'edit'))
       if (this.resourceType === 'FUNCTION') {
         try { if (['JAVA', 'BEAN'].includes(parseMetadataResponse(this.snapshot || '{}').implType) && !hasPermission('function:native')) return false } catch { return false }
+      }
+      if (this.resourceType === 'MODEL') {
+        try { if (parseMetadataResponse(this.snapshot || '{}').modelFormat === 'PYTHON_PACKAGE' && !hasPermission('model:python-code')) return false } catch { return false }
       }
       return hasPermission(resourceActionPermission(this.resourceType, 'edit'), this.permissionScope)
     },
