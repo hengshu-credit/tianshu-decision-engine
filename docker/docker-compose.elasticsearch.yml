@@ -1,5 +1,9 @@
 name: ${ELASTICSEARCH_PROJECT:-tianshu-elasticsearch}
 services:
+  es-authorization:
+    extends: {file: es-authorization.compose.yml, service: es-authorization}
+    depends_on:
+      elasticsearch: {condition: service_started}
   elasticsearch:
     image: ${ELASTICSEARCH_IMAGE:-docker.elastic.co/elasticsearch/elasticsearch:8.17.3}
     restart: unless-stopped

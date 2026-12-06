@@ -3,6 +3,7 @@
 set -euo pipefail
 exec python3 - "$@" <<'PY'
 import argparse
+import hashlib
 import json
 from pathlib import Path
 import re
@@ -47,18 +48,38 @@ def commands(root, all_services):
     if not any(file.is_file() for file in bases):
         raise ValueError('请在包含天枢 docker/ 部署定义的安装目录运行。')
 
-    ids = output(['docker', 'ps', '-aq', '--filter', 'label=com.docker.compose.project']).split()
-    if not ids:
-        return []
     # 仅读 Compose 标签。沿用创建容器时的项目名、配置文件顺序及 override。
-    labels = output(['docker', 'inspect', '--format', '{{json .Config.Labels}}', *ids])
+    for attempt in range(3):
+        ids = output(['docker', 'ps', '-aq', '--no-trunc', '--filter', 'label=com.docker.compose.project']).split()
+        if not ids:
+            return []
+        try:
+            labels = output(['docker', 'inspect', '--format', '{{json .Config.Labels}}', *ids])
+            break
+        except subprocess.CalledProcessError:
+            # 一次性授权容器可能在 ps 与 inspect 之间完成并自动移除。
+            if attempt == 2:
+                raise
     groups = {}
     outside = set()
     owners = {}
-    for line in labels.splitlines():
+    pending = []
+    for identifier, line in zip(ids, labels.splitlines()):
         item = json.loads(line)
         prefix = 'com.docker.compose.'
         project = item[prefix + 'project']
+        # The installer's detached retry uses the verified release's Compose file under releases/.
+        # A different installation may use the same service name; match its installation and project too.
+        if (item.get(prefix + 'oneoff', '').lower() == 'true' and item.get(prefix + 'service') == 'es-authorization'
+                and any(item.get('com.hengshucredit.tianshu.es-auth-owner') ==
+                        hashlib.sha256((str(install) + '\0' + project).encode()).hexdigest() for install in installs)):
+            if not re.fullmatch(r'[0-9a-f]{64}', identifier):
+                raise ValueError('无法确认 ES 后台授权任务的容器 ID。')
+            actual = subprocess.run(['docker', 'inspect', '--format', '{{.Name}}', identifier], capture_output=True, text=True)
+            owner = item['com.hengshucredit.tianshu.es-auth-owner']
+            if actual.returncode == 0 and actual.stdout.strip() == '/tianshu-es-auth-' + owner[:24]:
+                pending.append(['docker', 'rm', '-f', identifier])
+            continue
         files = tuple(Path(s).resolve() for s in item.get(prefix + 'project.config_files', '').split(',') if s)
         if not files or files[0] not in bases:
             outside.add(project)
@@ -83,11 +104,11 @@ def commands(root, all_services):
         groups.setdefault(group, set()).add(service)
 
     if not groups:
-        return []
+        return pending
     compose = detect_compose()
     down_help = output([*compose, 'down', '--help'])
     selective_down = re.search(r'\[SERVICES?(?:\.\.\.)?\]', down_help, re.IGNORECASE)
-    result = []
+    result = pending
     for (project, directory, files, envs), services in sorted(groups.items(), key=lambda pair: not bool(pair[1] & APP)):
         if project in outside:
             raise ValueError(f'项目名 {project} 同时被其他部署定义使用，请先核对归属。')
@@ -130,7 +151,12 @@ def main():
         for args in planned:
             print(' '.join(shlex.quote(str(arg)) for arg in args), flush=True)
             if not options.dry_run:
-                subprocess.run(args, check=True)
+                if args[:3] == ['docker', 'rm', '-f']:
+                    removed = subprocess.run(args, capture_output=True)
+                    if removed.returncode and output(['docker', 'ps', '-aq', '--filter', 'id=' + args[-1]]).strip():
+                        raise ValueError('无法停止本安装的 ES 后台授权任务。')
+                else:
+                    subprocess.run(args, check=True)
     finally:
         if not options.dry_run:
             lock.rmdir()

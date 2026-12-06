@@ -43,7 +43,7 @@ UPLOAD_ANTIVIRUS_PORT=3310
 
 ~~~bash
 docker compose --env-file .env.server -f docker/docker-compose.sftp.yml -f docker/docker-compose.sftp.engine-network.yml -f docker/publish-ports/sftp.yml up -d --wait sftp
-docker compose --env-file .env.server -f docker/docker-compose.elasticsearch.yml -f docker/publish-ports/elasticsearch.yml up -d elasticsearch
+docker compose --env-file .env.server -f docker/docker-compose.elasticsearch.yml -f docker/publish-ports/elasticsearch.yml run --rm -T es-authorization
 docker compose --env-file .env.server -f docker/docker-compose.kibana.yml -f docker/publish-ports/kibana.yml up -d kibana
 docker compose --env-file .env.server -f docker/docker-compose.clamd.yml -f docker/publish-ports/clamd.yml up -d --wait --wait-timeout 900 upload-clamd
 ~~~
@@ -52,11 +52,7 @@ SFTP 覆盖文件用 `!override` 将宿主机端口替换为 28090。若旧版 C
 
 若 Kibana 与 NPM 共用独立网络，设置 `NPM_NETWORK` 并在 `up` 前追加 `-f docker/docker-compose.kibana.npm-network.yml`。server 每次启动自动准备默认空间的订单查询会话，待 `logSearch.kibanaStatus=READY`，用获准的个人账户打开本站 `/es/` 即可查询。[按订单号查询](../../docs/kibana-order-history.md)
 
-仅部署 ES 时，待集群就绪后创建引擎写入账号。升级旧环境时沿用原账号、前缀及宿主端口，在本次发布包解压目录给下列命令加上 `--role-only` 以升级映射管理权限。[已有服务账号升级](../rule-engine-elasticsearch/README.md#已有服务账号升级)
-
-~~~bash
-python3 docker/rule-engine-elasticsearch/setup_es_user.py --port 28091 --prefix tianshu
-~~~
+ES 一次性授权服务使用同一份 env 中的管理员密码、索引前缀和应用凭据。上述命令及安装器均会核对授权，宿主机的端口覆盖随现有 Compose 配置生效。[已有服务账号升级](../rule-engine-elasticsearch/README.md#已有服务账号升级)
 
 Web 与 server 按现场拓扑**选一条**。以下以两个 server 副本为例，已有安装沿用实际副本数。
 

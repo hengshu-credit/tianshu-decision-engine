@@ -42,7 +42,7 @@ Compose 自动兼容现代 `docker compose` 与 `docker-compose`，优先前者�
 
 ## Elasticsearch
 
-已启用 ES 的安装首次升级到支持自动核对索引映射的版本时，在本次发布包解压目录使用账号工具的 `--role-only` 升级原标准日志角色。外部集群或 API Key 按相同索引范围补齐授权。启用检索的各 server 应在 `/api/rule/ops/execution-metrics` 返回 `logSearch.schemaReady=true`。[服务账号升级步骤](../docker/rule-engine-elasticsearch/README.md#已有服务账号升级)
+启用 ES 后，应用安装、更新和 `start server` 会自动用生效的服务端 env 核对日志权限。`start es` 启动后等待授权检查成功；`start kibana` 准备其服务令牌和 Discover 访问。凭据或同名角色冲突会在更新停旧应用前报错。旧标准写入角色会补齐 `operations` 索引。可在 `/api/rule/ops/execution-metrics` 检查 `logSearch.schemaReady`。[授权范围及外部集群](../docker/rule-engine-elasticsearch/README.md#已有服务账号升级)
 
 已运行天枢的安装先核对 ES 挂载。新装 ES 时，在外层 `docker/rule-engine-elasticsearch/` 准备 `data/` 和 `logs/`，再启动 `docker/docker-compose.elasticsearch.yml`。此前使用命名卷时，先从旧集群制作快照，并在新目录恢复和核对原索引，再启用引擎写入。[ES 部署与迁移步骤](../docker/rule-engine-elasticsearch/README.md)
 
@@ -66,7 +66,7 @@ docker compose --env-file .env.server -f docker/docker-compose.clamd.yml up -d -
 
 ## 单独启动服务
 
-在安装目录运行以下任意一条命令。首次准备完成或使用新版 ZIP 更新成功后，`install-release.sh` 和 `deploy.py` 会一起放在安装目录。旧安装也可以直接复制发布包根目录的这两个文件，使用已有的 Compose 定义和生效配置。
+在安装目录运行以下任意一条命令。首次准备完成或使用新版 ZIP 更新成功后，`install-release.sh` 和 `deploy.py` 会一起放在安装目录。自动 ES 授权使用本次发行版校验过的文件；旧安装首次启用此功能时使用完整 ZIP 更新，之后可继续使用现场固定的 Compose 定义。其他独立服务可直接使用同版的两个入口文件。
 
 ```bash
 bash install-release.sh start mysql

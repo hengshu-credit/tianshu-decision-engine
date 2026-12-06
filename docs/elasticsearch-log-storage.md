@@ -23,7 +23,7 @@
 
 运维事件按 UTC 发生月份写入 `<前缀>-operations-v1-yyyy.MM`。后台从每个 Python 管理端点读取最多 100 个事件，ES 确认后按原节点 ID 和事件 ID 回告。连接超时、部分写入失败或确认响应丢失时，各节点分别退避重试。同一事件在多个引擎实例上重读仍对应同一 ES 文档。Runtime 事件缓冲有容量上限，持续故障超过保留容量时可能丢失最旧事件。可在运行指标的 `logSearch.pythonLifecycle` 查看确认数、失败批次数、不符合协议的事件数，以及各 Runtime 自进程启动以来报告的丢弃数合计 `reportedDropsSinceRuntimeStart`。
 
-在 Kibana 创建数据视图 `<前缀>-operations-v1-*`，将时间字段设为 `created_at`。可为指定运维人员单独授予该索引模式的 `read`、`view_index_metadata` 和所在空间的 Discover 读取权限。此角色可读取该部署所有项目的运维事件。随包订单日志读者角色只覆盖执行与调用索引。
+在 Kibana 创建数据视图 `<前缀>-operations-v1-*`，将时间字段设为 `created_at`。自动授权会准备 `<前缀>_operations_reader`，可读取本部署各项目的运维事件。在服务端 env 填写 `KIBANA_OPERATIONS_READER_USERNAME` 和 `KIBANA_OPERATIONS_READER_PASSWORD` 可同时创建或核验指定人员账号。订单读者的可读范围是执行与调用索引。
 
 | 要查的问题 | Discover 的 KQL 示例 |
 | --- | --- |
@@ -66,7 +66,7 @@
 
 ## 部署和回切
 
-在 `.env.server` 中设置 `RULE_SEARCH_ENABLED=true`、`RULE_SEARCH_URL`、`RULE_SEARCH_INDEX_PREFIX`。生产集群可以使用 HTTPS 和限定前缀权限的 `RULE_SEARCH_API_KEY`，也支持 `RULE_SEARCH_USERNAME` 与 `RULE_SEARCH_PASSWORD`。服务账户需要集群权限 `manage_index_templates`，以及本前缀五类日志索引上的 `manage`、`index`、`read`。已有标准服务账号使用本次发布包账号工具的 `--role-only` 升级授权。自签发 CA 应加入服务器 JVM 信任库。[服务账号升级步骤](../docker/rule-engine-elasticsearch/README.md#已有服务账号升级)
+在生效的 `.env.server` 中设置 `RULE_SEARCH_ENABLED=true`、`RULE_SEARCH_URL`、`RULE_SEARCH_INDEX_PREFIX` 和引擎写入凭据。服务账号需要集群权限 `manage_index_templates` 以及本前缀五类日志索引的 `manage`、`index`、`read`。安装器会自动创建专用账号或升级旧标准角色，并核对已配置的自管写入身份。使用外部 HTTPS 时可显式委托自动授权，私有 CA 还需加入 server 的 JVM 信任库。[授权与部署设置](../docker/rule-engine-elasticsearch/README.md#已有服务账号升级)
 
 单节点部署使用安装目录内的 `docker/docker-compose.elasticsearch.yml`，宿主机的 `docker/rule-engine-elasticsearch/data/` 挂载到容器的 `/usr/share/elasticsearch/data`。首次创建目录并赋予镜像用户写权限，设置 `ELASTICSEARCH_BOOTSTRAP_PASSWORD`、核对已有 `ENGINE_NETWORK` 后启动。server 使用 `http://elasticsearch:9200`，宿主机端口绑定回环。旧命名卷切换前需先完成快照迁移和核验。[ES 部署、权限和旧卷迁移](../docker/rule-engine-elasticsearch/README.md)
 

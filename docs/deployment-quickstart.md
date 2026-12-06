@@ -113,17 +113,10 @@ docker compose --env-file .env.client --env-file .env.server -f docker/docker-co
 
 ~~~bash
 install -d -o 1000 -g 0 -m 0770 docker/rule-engine-elasticsearch/{data,logs}
-docker compose --env-file .env.server -f docker/docker-compose.elasticsearch.yml up -d elasticsearch
-curl --fail --retry 30 --retry-connrefused --retry-delay 2 -u elastic 'http://127.0.0.1:9200/_cluster/health?wait_for_status=yellow&timeout=60s'
+docker compose --env-file .env.server -f docker/docker-compose.elasticsearch.yml run --rm -T es-authorization
 ~~~
 
-若同时部署随包 Kibana，先按第 4 节配置和启动 Kibana，这会准备标准 ES 服务账号。仅部署 ES 时，运行一次账号工具。
-
-~~~bash
-python3 docker/rule-engine-elasticsearch/setup_es_user.py --port 9200 --prefix tianshu
-~~~
-
-健康响应应为 yellow 或 green 且 timed_out=false。账号工具提示输入 elastic 当前密码及 tianshu_logs 密码，后者应与 RULE_SEARCH_PASSWORD 相同。已有集群沿用实际凭据和前缀。[外部 ES 的 HTTPS 与 CA 设置](../docker/rule-engine-elasticsearch/README.md)
+在生效的 `.env.server` 中配置 `RULE_SEARCH_ENABLED=true`、`ELASTICSEARCH_BOOTSTRAP_PASSWORD`、`RULE_SEARCH_INDEX_PREFIX` 和引擎写入凭据。上面的 Compose 命令会启动 ES，等待认证就绪，再创建或核对本前缀的角色和已配置账号。安装入口 `bash install-release.sh start es` 也会自动完成授权。[外部 ES 与 CA 设置](../docker/rule-engine-elasticsearch/README.md#已有服务账号升级)
 
 **SFTP** 使用数据库做账号校验。包内独立 SFTP Compose 默认有自己的网络。首次在安装目录保存下面这个覆盖文件，让 SFTP 通过共享网络访问 mysql，也让容器内的 server 可以解析 sftp。覆盖文件中的 MYSQL_HOST 只对 SFTP 生效，因此宿主机 JAR 仍可使用 127.0.0.1 连接数据库。
 
@@ -300,7 +293,7 @@ bash install-release.sh 本次引擎发布包.zip
 
 安装器识别现有 Compose 和副本数，备份应用，替换 server、Web 以及已部署的 SDK，重建并等待健康检查。维护窗口内有短暂停服。数据库结构由 server 在命名锁内自动比对、升级、复核。已有机构凭据升级后默认仅全局，可在项目管理中逐条扩大范围。若现场 Compose 早于 ES 或 SFTP 功能，更新前先将本包相同拓扑中缺少的服务环境变量映射合入原定义。
 
-已启用新版随包 Kibana 时，部署引导会核对标准日志账号。仅启用 ES 的旧部署，在本次发布包解压目录执行一次 `python3 docker/rule-engine-elasticsearch/setup_es_user.py --port 9200 --prefix tianshu --role-only`，端口及前缀取现场值。该命令只升级标准服务账号授权。各 server 自动核对模板和现有月索引，等 `logSearch.schemaReady=true` 后恢复 ES 投递。外部集群、自定义角色与 API Key 由 ES 管理员补齐权限。需要调整单节点或高可用副本数时再单独运行 `log_replica_policy.py`。[服务账号、索引副本与旧卷迁移](../docker/rule-engine-elasticsearch/README.md)
+更新启用 ES 的 server 时，安装器在替换应用前使用本次已校验的发布文件和现场配置核对授权。原标准角色会补齐五类日志索引权限，密码不匹配或角色冲突会报告失败，旧应用继续运行。外部 HTTPS 集群可通过 `ELASTICSEARCH_MANAGED_BOOTSTRAP=true` 显式委托授权。[服务账号与升级](../docker/rule-engine-elasticsearch/README.md#已有服务账号升级)
 
 **旧日志查看入口**。已有 Kibana 的部署需先对照合并新版 Kibana Compose、引导脚本及 server 环境变量映射，保留现场配置，再启动 Kibana 并重建原副本。已有独立 Elasticvue 的部署，在维护窗口停止旧网页容器，复用原宿主机端口并切换 NPM 上游。原 ES 用户由管理员追加 Discover 角色。详细步骤含现有 Compose 合并和账号核验。[迁移已有入口](../docker/rule-engine-elasticsearch/README.md#从-elasticvue-切换)
 

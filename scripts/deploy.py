@@ -13,11 +13,16 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from urllib.parse import urlsplit
 
 
 APP_SERVICES = ('python-runtime', 'server', 'web', 'runtime-sdk', 'sdk')
 SERVICE_ORDER = ('mysql', 'redis', 'kafka', 'elasticsearch') + APP_SERVICES
 LAYOUT_FILE = '.deployment-layout.json'
+AUTH_RELEASE = '.es-authorization-release'
+PENDING_LABEL = 'com.hengshucredit.tianshu.es-auth-owner'
+AUTH_FILES = ('docker/es-authorization.compose.yml', 'docker/es-authorization.ca.yml',
+              'docker/rule-engine-elasticsearch/bootstrap_es.py')
 ARTIFACTS = {'server': ('server.jar', '/app/app.jar'),
              'python-runtime': ('python-runtime', '/opt/tianshu/runtime'),
              'web': ('dist', '/usr/share/nginx/html'),
@@ -36,9 +41,9 @@ def validate_layout(release, target):
         raise DeployError('新包必须解压到部署目录的 deploy-prod/releases/（旧平铺为 releases/）下，再指定外层目录为 --target。')
 
 
-def run(command, cwd=None, check=True, env=None):
+def run(command, cwd=None, check=True, env=None, input_text=None):
     result = subprocess.run(command, cwd=cwd, env=env, text=True, encoding='utf-8',
-                            stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=1800)
+                            input=input_text, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=1800)
     if check and result.returncode:
         # Compose config / inspect 中有凭据，不把完整输出写入终端或日志。
         raise DeployError('命令失败，请检查原配置及服务日志：' + ' '.join(map(str, command)))
@@ -110,7 +115,7 @@ def install_app_definitions(release, target, verified, sdk=False):
              'docker/docker-compose.kibana.ca.yml', 'docker/publish-ports/kibana.yml',
              'docker/rule-engine-elasticsearch/README.md', 'docker/rule-engine-elasticsearch/setup_es_user.py',
              'docker/rule-engine-elasticsearch/bootstrap_kibana.py', 'docker/rule-engine-elasticsearch/kibana_access.py',
-             'docker/rule-engine-elasticsearch/log_replica_policy.py', 'docker/rule-engine-elasticsearch/setup_kibana.py')
+             'docker/rule-engine-elasticsearch/log_replica_policy.py', 'docker/rule-engine-elasticsearch/setup_kibana.py') + AUTH_FILES
     if (target / LAYOUT_FILE).is_file():
         print('识别为已有部署，按布局记录更新应用。', flush=True)
     else:
@@ -140,10 +145,10 @@ def install_app_definitions(release, target, verified, sdk=False):
             replace_file(release / name, destination)
     es_tool = Path('docker/rule-engine-elasticsearch/setup_es_user.py')
     if digest(target / es_tool) != digest(release / es_tool):
-        print('现场 ES 账号脚本已保留。升级标准日志角色请使用本包脚本：' + str(release / es_tool), flush=True)
+        print('已保留现场 ES 账号脚本。安装器使用已校验的新包授权器；命令行工具见 ' + str(release / es_tool), flush=True)
     kibana = Path('docker/docker-compose.kibana.yml')
     if digest(target / kibana) != digest(release / kibana):
-        print('现场 Kibana 定义已保留。启用自动引导时请对照合并本包 Compose 和挂载的引导脚本：'
+        print('已保留现场 Kibana 定义。直接通过 Compose 启动时请核对引导脚本和令牌挂载：'
               + str(release / kibana), flush=True)
 
 
@@ -160,7 +165,8 @@ def compose_plan(command, target, files, project=None, containers=(), sdk=False,
     if project:
         args += ['--project-name', project]
     env_root = env_root or (target / 'config' if (target / LAYOUT_FILE).is_file() else target)
-    for env_file in env_files or [env_root / name for name in envs]:
+    env_files = env_files or [env_root / name for name in envs]
+    for env_file in env_files:
         if not env_file.is_file():
             raise DeployError('请先填写生效的环境文件：' + str(env_file))
         args += ['--env-file', str(env_file)]
@@ -187,12 +193,21 @@ def compose_plan(command, target, files, project=None, containers=(), sdk=False,
     if not project:
         args[len(command):len(command)] = ['--project-name', config['name']]
     return {'args': args, 'config': config, 'services': services, 'counts': counts,
-            'files': files, 'project': project or config['name'], 'containers': containers}
+            'files': files, 'env_files': env_files, 'project': project or config['name'], 'containers': containers}
 
 
 def compose_containers():
-    ids = run(['docker', 'ps', '-aq', '--filter', 'label=com.docker.compose.project']).stdout.split()
-    labels_output = run(['docker', 'inspect', '--format', '{{json .Config.Labels}}'] + ids).stdout if ids else ''
+    for attempt in range(3):
+        ids = run(['docker', 'ps', '-aq', '--filter', 'label=com.docker.compose.project']).stdout.split()
+        if not ids:
+            return []
+        try:
+            labels_output = run(['docker', 'inspect', '--format', '{{json .Config.Labels}}'] + ids).stdout
+            break
+        except DeployError:
+            # A completed --rm authorization job may disappear between the inventory and inspect.
+            if attempt == 2:
+                raise
     return [{'Config': {'Labels': json.loads(line)}, '_id': identifier}
             for identifier, line in zip(ids, labels_output.splitlines()) if line.strip()]
 
@@ -268,7 +283,22 @@ def existing_service_stack(docker_dir, service, groups, saved, project, files):
     return matches[0]
 
 
-def single_service_command(command, target, service, project=None, files=()):
+def installed_compose_plan(command, target, files, project, items, sdk=False, selected=None):
+    # 同一项目可能有多个副本，它们的工作目录及有序的环境文件必须一致。
+    contexts = {(c['Config']['Labels'].get('com.docker.compose.project.working_dir', ''),
+                 c['Config']['Labels'].get('com.docker.compose.project.environment_file', '')) for c in items}
+    if len(contexts) > 1:
+        raise DeployError('原项目的工作目录或环境文件不一致，请先核对容器配置。')
+    directory, envs = next(iter(contexts), ('', ''))
+    env_files = None
+    if envs and not (target / LAYOUT_FILE).is_file():
+        env_files = [Path(directory or target) / p for p in envs.split(',') if p]
+    if directory:
+        command = [*command, '--project-directory', directory]
+    return compose_plan(command, target, files, project, items, sdk, selected, env_files=env_files)
+
+
+def single_service_plan(command, target, service, project=None, files=()):
     check_install_layout(target)
     docker_dir = target / 'docker'
     if not docker_dir.is_dir():
@@ -295,19 +325,13 @@ def single_service_command(command, target, service, project=None, files=()):
         service = 'sdk'
 
     items = groups.get(key, [])
-    # 保留创建容器时指定的 project-directory、env 顺序和副本数；共享布局以 config/ 为准。
-    contexts = {(c['Config']['Labels'].get('com.docker.compose.project.working_dir', ''),
-                 c['Config']['Labels'].get('com.docker.compose.project.environment_file', '')) for c in items}
-    if len(contexts) > 1:
-        raise DeployError('原项目的工作目录或环境文件不一致，请先核对容器配置。')
-    directory, envs = next(iter(contexts), ('', ''))
-    if directory:
-        command = [*command, '--project-directory', directory]
-    env_files = [Path(p) for p in envs.split(',') if p] if not shared else None
-    plan = compose_plan(command, target, files, project, items, selected=[service], env_files=env_files)
+    plan = installed_compose_plan(command, target, files, project, items, selected=[service])
     for item in containers:
         labels = item['Config']['Labels']
         if labels.get('com.docker.compose.project') == plan['project']:
+            if (labels.get('com.docker.compose.service') == 'es-authorization'
+                    and labels.get(PENDING_LABEL) == pending_owner(target, plan['project'])):
+                continue
             first = labels.get('com.docker.compose.project.config_files', '').split(',')[0]
             if not first or Path(first).resolve().parent != docker_dir:
                 raise DeployError('项目名已被其他安装目录使用：' + plan['project'])
@@ -316,7 +340,235 @@ def single_service_command(command, target, service, project=None, files=()):
     replicas = plan['counts'].get(service) or saved.get(key, {}).get('counts', {}).get(service)
     if replicas:
         args += ['--scale', f'{service}={int(replicas)}']
-    return args + [service]
+    return plan, args + [service]
+
+
+def authorization_release(target):
+    # 可直接从已解压的新包运行 start es，为首次安装准备 ES。
+    entry = Path(__file__).resolve().parent
+    if entry != target and entry.parent in (target / 'releases', target / 'deploy-prod/releases'):
+        return entry
+    pointer = target / AUTH_RELEASE
+    if not pointer.exists() and not pointer.is_symlink():
+        return target
+    if pointer.is_symlink() or not pointer.is_file():
+        raise DeployError('ES 授权器发布目录记录无效。')
+    relative = Path(pointer.read_text(encoding='utf-8').strip())
+    release = target / relative
+    if relative.is_absolute() or '..' in relative.parts or release.resolve() != release or release.parent not in (
+            target / 'releases', target / 'deploy-prod/releases'):
+        raise DeployError('ES 授权器发布目录超出安装范围。')
+    return release
+
+
+def check_authorization_files(release, kibana):
+    names = set(AUTH_FILES) | {'docker/rule-engine-elasticsearch/kibana_access.py',
+                               'docker/rule-engine-elasticsearch/log_replica_policy.py'}
+    if kibana:
+        names.update(('docker/docker-compose.kibana.yml', 'docker/docker-compose.kibana.ca.yml',
+                      'docker/rule-engine-elasticsearch/bootstrap_kibana.py'))
+    manifest = release / 'SHA256SUMS.txt'
+    if manifest.is_file() and manifest.resolve() == manifest:
+        for line in manifest.read_text(encoding='utf-8').splitlines():
+            checksum, _, name = line.partition('  ')
+            if name in names:
+                path = release / name
+                if path.resolve() != path or not path.is_file() or digest(path) != checksum.lower():
+                    raise DeployError('ES 授权器文件校验失败：' + name)
+                names.remove(name)
+    if names:
+        raise DeployError('缺少已校验的 ES 授权器。请从本版完整 ZIP 执行安装或使用其中的 install-release.sh。')
+
+
+def authorization_options(args, target, kibana, environment=None):
+    # 交给 Compose 解释 env 的优先级、引用与引号；探测配置不读取任何凭据。
+    managed = '${ELASTICSEARCH_MANAGED_BOOTSTRAP:-auto}'
+    if kibana:
+        managed = '${KIBANA_MANAGED_BOOTSTRAP:-' + managed + '}'
+    probe = {'services': {'options': {'image': 'scratch', 'environment': {
+        'MANAGED': managed, 'SEARCH_ENABLED': '${RULE_SEARCH_ENABLED:-false}',
+        'ES_URL': '${RULE_SEARCH_URL:-http://elasticsearch:9200}', 'HOST_PORT': '${ELASTICSEARCH_HOST_PORT:-9200}',
+        'HAS_ADMIN': '${ELASTICSEARCH_BOOTSTRAP_PASSWORD:+true}', 'HAS_API_KEY': '${RULE_SEARCH_API_KEY:+true}',
+        'HAS_WRITER': '${RULE_SEARCH_USERNAME:+true}', 'HAS_PASSWORD': '${RULE_SEARCH_PASSWORD:+true}',
+        'CA_HOST_FILE': '${KIBANA_ES_CA_FILE:-}'}}}}
+    rendered = run(args + ['--project-directory', str(target / 'docker'), '-f', '-', 'config', '--format', 'json'],
+                   cwd=target, input_text=json.dumps(probe), env=environment)
+    return json.loads(rendered.stdout)['services']['options']['environment']
+
+
+def authorization_environment(config, service):
+    current = config['services'][service]
+    settings = current.get('environment', {})
+    # 凭据由子进程环境传入。原服务 YAML 覆盖过 env 的值时，以实际调用方为准。
+    environment = os.environ.copy()
+    # 独立任务沿用现场项目名，其他长期服务不在本次 -f 文件中。
+    environment['COMPOSE_REMOVE_ORPHANS'] = 'false'
+    if service == 'server':
+        for key, value in settings.items():
+            if (key.startswith('RULE_SEARCH_') or key in ('KIBANA_PUBLIC_URL', 'KIBANA_SETUP_USERNAME',
+                                                          'KIBANA_SETUP_API_KEY')) and value is not None:
+                environment[key] = str(value)
+    elif service == 'elasticsearch' and settings.get('ELASTIC_PASSWORD'):
+        environment['ELASTICSEARCH_BOOTSTRAP_PASSWORD'] = settings['ELASTIC_PASSWORD']
+    if service == 'kibana':
+        if 'ELASTICSEARCH_SERVICEACCOUNTTOKEN' in settings:
+            environment['KIBANA_SERVICE_ACCOUNT_TOKEN'] = settings['ELASTICSEARCH_SERVICEACCOUNTTOKEN'] or ''
+        if settings.get('TIANSHU_INDEX_PREFIX'):
+            environment['RULE_SEARCH_INDEX_PREFIX'] = settings['TIANSHU_INDEX_PREFIX']
+        if settings.get('ELASTICSEARCH_HOSTS'):
+            raw = settings['ELASTICSEARCH_HOSTS'].strip()
+            hosts = json.loads(raw) if raw.startswith('[') else [raw]
+            if not isinstance(hosts, list) or len(hosts) != 1 or not isinstance(hosts[0], str):
+                raise DeployError('自动引导需可确认的单一 Kibana ES 地址；请核对现场 Compose。')
+            environment['KIBANA_ELASTICSEARCH_URL'] = hosts[0]
+        mount = next((m for m in current.get('volumes', []) if m['target'] == '/run/tianshu-kibana'), None)
+        if mount and mount['type'] == 'volume':
+            environment['KIBANA_SERVICE_AUTH_VOLUME'] = config['volumes'][mount['source']]['name']
+        elif not settings.get('ELASTICSEARCH_SERVICEACCOUNTTOKEN'):
+            raise DeployError('现场 Kibana 缺少标准服务令牌卷。请合并本包 Kibana 定义或配置有效服务令牌。')
+        ca = settings.get('ELASTICSEARCH_SSL_CERTIFICATEAUTHORITIES')
+        if ca:
+            mount = next((m for m in current.get('volumes', []) if m['target'] == ca and m['type'] == 'bind'), None)
+            if not mount:
+                raise DeployError('请核对现场 Kibana 的 ES CA 挂载路径。')
+            environment['KIBANA_ES_CA_FILE'] = str(mount['source'])
+    return environment
+
+
+def pending_owner(target, project):
+    return hashlib.sha256((str(target) + '\0' + project).encode('utf-8')).hexdigest()
+
+
+def pending_name(owner):
+    return 'tianshu-es-auth-' + owner[:24]
+
+
+def remove_pending_authorization(target, project):
+    owner = pending_owner(target, project)
+    query = ['docker', 'ps', '--all', '--quiet', '--no-trunc', '--filter', 'name=^/' + pending_name(owner) + '$',
+             '--filter', 'label=' + PENDING_LABEL + '=' + owner, '--filter', 'label=com.docker.compose.project=' + project,
+             '--filter', 'label=com.docker.compose.service=es-authorization']
+    for identifier in run(query).stdout.split():
+        if not re.fullmatch(r'[0-9a-f]{64}', identifier):
+            raise DeployError('无法确认待清理的 ES 后台授权任务 ID。')
+        template = ('{{.Name}} {{index .Config.Labels "' + PENDING_LABEL + '"}} '
+                    '{{index .Config.Labels "com.docker.compose.project"}} '
+                    '{{index .Config.Labels "com.docker.compose.service"}}')
+        identity = run(['docker', 'inspect', '--format', template, identifier], check=False)
+        if identity.returncode:
+            if run(query + ['--filter', 'id=' + identifier]).stdout.strip():
+                raise DeployError('无法确认旧 ES 后台授权任务归属。')
+            continue
+        if identity.stdout.split() != ['/' + pending_name(owner), owner, project, 'es-authorization']:
+            continue
+        # 可能刚好已完成并自动移除；即使名称被重新占用，也只操作之前查到的 ID。
+        removed = run(['docker', 'rm', '-f', identifier], check=False)
+        if removed.returncode and run(query + ['--filter', 'id=' + identifier]).stdout.strip():
+            raise DeployError('无法清理本安装的旧 ES 后台授权任务。')
+
+
+def uses_external_authorization(options):
+    # 此探测也服务于只替换入口脚本的旧安装，不能依赖新版发布包中的 Python 模块。
+    try:
+        url = options['ES_URL']
+        address = urlsplit(url)
+        port = address.port or (443 if address.scheme == 'https' else 80)
+        valid = (address.hostname and address.scheme in ('http', 'https') and address.username is None
+                 and not address.query and not address.fragment and not any(c.isspace() for c in url))
+    except ValueError:
+        valid = False
+    if not valid:
+        raise DeployError('请配置有效 ES 地址，不得包含凭据、查询串或片段。')
+    local = (address.scheme == 'http' and address.path in ('', '/') and (
+        (address.hostname == 'elasticsearch' and port == 9200)
+        or (address.hostname in ('127.0.0.1', 'localhost', '::1') and str(port) == options['HOST_PORT'])))
+    if local and options['HAS_ADMIN']:
+        return False
+    if not options['HAS_API_KEY'] and not (options['HAS_WRITER'] and options['HAS_PASSWORD']):
+        raise DeployError('ES 自管授权需要配置写入用户名和密码或已有的 API Key。')
+    return True
+
+
+def authorize_search(command, target, plan, service, release=None, dry_run=False):
+    if service not in ('server', 'elasticsearch', 'kibana'):
+        return
+    config = plan['config']
+    current = config['services'][service]
+    settings = current.get('environment', {})
+    if service == 'server' and not dry_run:
+        remove_pending_authorization(target, plan['project'])
+    if service == 'server' and str(settings.get('RULE_SEARCH_ENABLED', 'false')).lower() != 'true':
+        return
+    kibana = service == 'kibana'
+    job = 'kibana-bootstrap' if kibana else 'es-authorization'
+    args = list(command) + ['--project-name', plan['project']]
+    for env_file in plan['env_files']:
+        args += ['--env-file', str(env_file)]
+    environment = None if kibana else authorization_environment(config, service)
+    options = authorization_options(args, target, kibana, environment)
+    mode = options['MANAGED'].lower()
+    if service == 'elasticsearch' and options['SEARCH_ENABLED'].lower() != 'true':
+        print('未启用 ES 日志检索，跳过引擎授权。', flush=True)
+        return
+    if mode == 'false':
+        if kibana and not settings.get('ELASTICSEARCH_SERVICEACCOUNTTOKEN'):
+            raise DeployError('Kibana 关闭自动引导时需要提供 KIBANA_SERVICE_ACCOUNT_TOKEN。')
+        print('已配置关闭 ' + job + ' 自动引导。', flush=True)
+        return
+    if not kibana and mode == 'auto' and uses_external_authorization(options):
+        print('当前 ES 授权由部署方管理，已跳过写入凭据和读者角色核对。', flush=True)
+        return
+    release = release or authorization_release(target)
+    check_authorization_files(release, kibana)
+    directory = release / 'docker'
+    args += ['--project-directory', str(directory), '-f',
+             str(directory / ('docker-compose.kibana.yml' if kibana else 'es-authorization.compose.yml'))]
+    if kibana:
+        environment = authorization_environment(config, service)
+    ca_file = environment.get('KIBANA_ES_CA_FILE') or options.get('CA_HOST_FILE')
+    if ca_file:
+        if not Path(ca_file).is_absolute():
+            raise DeployError('KIBANA_ES_CA_FILE 需要使用宿主机绝对路径。')
+        environment['KIBANA_ES_CA_FILE'] = ca_file
+        args += ['-f', str(directory / ('docker-compose.kibana.ca.yml' if kibana else 'es-authorization.ca.yml'))]
+    networks = current.get('networks') or config.get('networks', {})
+    if len(networks) > 1 and 'rule-engine' not in networks:
+        raise DeployError('无法确定现场 ES 授权器使用的网络，请核对 Compose 中的 rule-engine 网络。')
+    network_key = 'rule-engine' if 'rule-engine' in networks else next(iter(networks), None)
+    network = config.get('networks', {}).get(network_key)
+    network_input = None
+    if network:
+        environment['ENGINE_NETWORK'] = network['name']
+        if network_key == 'rule-engine' and not network.get('external'):
+            # 首次安装时 server 项目自己的网络可能还未创建。使用该项目原有的网络定义。
+            args += ['-f', '-']
+            network_input = json.dumps({'networks': {'rule-engine': dict(network, external=False)}})
+    args += ['run', '--rm', '--no-deps', '-T']
+    print(' '.join(shlex.quote(s) for s in args + [job]), flush=True)
+    if dry_run:
+        return
+    result = run(args + [job], cwd=target, check=False, env=environment, input_text=network_input)
+    if result.returncode == 75 and service == 'server' and mode == 'auto':
+        owner = pending_owner(target, plan['project'])
+        name = pending_name(owner)
+        retry = args + ['-d', '--name', name, '--label', PENDING_LABEL + '=' + owner, job,
+                        'python3', '-B', '/opt/tianshu/bootstrap_es.py', '--retry-unavailable']
+        try:
+            run(retry, cwd=target, env=environment, input_text=network_input)
+        except (DeployError, subprocess.TimeoutExpired):
+            remove_pending_authorization(target, plan['project'])
+            raise
+        print('ES 暂不可连接，授权待处理。后台任务将在 ES 恢复后完成授权；运行期间可查看 docker logs ' + name, flush=True)
+    elif result.returncode:
+        codes = ('ADMIN_CREDENTIALS|WRITER_CREDENTIALS|READER_CREDENTIALS|OPERATIONS_READER_CREDENTIALS|'
+                 'PERMISSION|CONFLICT|CONFIG|TLS|CA_FILE|NETWORK|RESPONSE')
+        for line in result.stderr.splitlines():
+            if len(line) <= 200 and re.fullmatch(r'TIANSHU_ES_AUTH_ERROR \[(' + codes + r')\] [^\x00-\x1f]+', line):
+                raise DeployError(line)
+        raise DeployError(f'{job} 引导失败（退出码 {result.returncode}），请检查 ES 连接、CA、管理员凭据及已有角色。')
+    else:
+        # 已校验脚本在标准输出中只报告运行结果；Compose 诊断与异常留在标准错误中。
+        print(result.stdout.strip() or (job + ' 已正常退出。'), flush=True)
 
 
 def start_service(argv):
@@ -336,12 +588,17 @@ def start_service(argv):
             except FileExistsError:
                 raise DeployError('安装目录已有部署操作，请等待完成。') from None
             cleanup.callback(lock.rmdir)
-        args = single_service_command(command, target, options.service, options.project_name, options.file)
+        plan, args = single_service_plan(command, target, options.service, options.project_name, options.file)
+        service = args[-1]
+        if service != 'elasticsearch':
+            authorize_search(command, target, plan, service, dry_run=options.dry_run)
         print(' '.join(shlex.quote(s) for s in args), flush=True)
         if not options.dry_run:
             result = subprocess.run(args, cwd=target, timeout=1800)
             if result.returncode:
                 raise DeployError(f'Compose 启动 {args[-1]} 失败，退出码 {result.returncode}。')
+        if service == 'elasticsearch':
+            authorize_search(command, target, plan, service, dry_run=options.dry_run)
 
 
 def discover_plans(command, target, sdk=False, client_only=False):
@@ -370,7 +627,7 @@ def discover_plans(command, target, sdk=False, client_only=False):
             if key not in groups:
                 groups[key] = [{'Config': {'Labels': {'com.docker.compose.service': service}}}
                                for service in selected for _ in range(saved['counts'].get(service, 1))]
-    plans = [compose_plan(command, target, list(files), project, items, sdk)
+    plans = [installed_compose_plan(command, target, list(files), project, items, sdk)
              for (project, files), items in groups.items()]
     if client_only:
         for plan in plans:
@@ -446,7 +703,8 @@ def start_apps(plans, target, backup=None):
             if service not in plan['services']:
                 continue
             # 普通更新只选择应用；一次性目录迁移按基础设施、server、web、SDK 顺序恢复。
-            args = ['up', '-d', '--no-deps', '--no-build', '--force-recreate', '--wait', '--wait-timeout', '300']
+            args = ['up', '-d', '--no-deps', '--no-build', '--force-recreate', '--remove-orphans=false',
+                    '--wait', '--wait-timeout', '300']
             if service in plan['counts']:
                 args += ['--scale', service + '=' + str(plan['counts'][service])]
             if service == 'server' and backup is not None:
@@ -790,6 +1048,8 @@ def deploy(release, target, command, sdk=False, client_only=False, migration=Non
         for plan in plans:
             if 'python-runtime' in plan['services']:
                 verify_python_upgrade(release, target, plan, backup)
+            if 'server' in plan['services'] and not client_only:
+                authorize_search(command, target, plan, 'server', release=release)
         shutil.copy2(release / 'BUILD-INFO.txt', backup / 'new-BUILD-INFO.txt')
         if versioned:
             destination = app_root / 'current/BUILD-INFO.txt'
@@ -892,9 +1152,15 @@ def main():
                 install_app_definitions(release, target, verified, options.sdk)
             deploy(release, target, command, options.sdk, options.client_only, migration)
             if options.install_app and release != target and 'install-release.sh' in verified:
-                for entry in ('deploy.py', 'install-release.sh'):
+                for entry in ('deploy.py', 'install-release.sh', 'compose-down.sh'):
+                    if entry not in verified:
+                        continue
                     replace_file(release / entry, target / entry)
-                (target / 'install-release.sh').chmod(0o755)
+                    if entry.endswith('.sh'):
+                        (target / entry).chmod(0o755)
+                with tempfile.NamedTemporaryFile(mode='w', dir=target, delete=False, encoding='utf-8') as tmp:
+                    tmp.write(release.relative_to(target).as_posix() + '\n')
+                Path(tmp.name).replace(target / AUTH_RELEASE)
     finally:
         lock.rmdir()
 

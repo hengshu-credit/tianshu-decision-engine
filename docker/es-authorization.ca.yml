@@ -1,0 +1,11 @@
+services:
+  es-authorization:
+    environment:
+      CA_FILE: /opt/tianshu/elasticsearch-ca.pem
+    volumes:
+      - type: bind
+        source: ${KIBANA_ES_CA_FILE:?Set the absolute path of the Elasticsearch CA PEM file}
+        target: /opt/tianshu/elasticsearch-ca.pem
+        read_only: true
+        bind:
+          create_host_path: false

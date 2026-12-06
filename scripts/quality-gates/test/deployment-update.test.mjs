@@ -65,6 +65,7 @@ test('首次准备实际发布文件，校验失败可重试，重复执行保�
     for (const file of ['docker/runtime/dist/index.html', 'install-release.sh', 'compose-down.sh', 'deploy.py']) {
       assert.equal(readFileSync(path.join(installed, file), 'utf8'), files[file])
     }
+    assert.ok(readFileSync(path.join(installed, 'SHA256SUMS.txt'), 'utf8').includes(hash(files['deploy.py']) + '  deploy.py'))
     assert.equal(readFileSync(path.join(installed, 'docker/rule-engine-sftp/server.jar'), 'utf8'), files['docker/runtime/server.jar'])
     assert.deepEqual(readFileSync(path.join(installed, name)), readFileSync(archive))
     assert.equal(readFileSync(path.join(installed, '.env.client'), 'utf8'), files['.env.client.example'])

@@ -4,18 +4,26 @@ services:
     image: python:3.12-alpine
     command: ["python3", "-B", "/opt/tianshu/bootstrap_kibana.py"]
     environment:
-      MANAGED: "${KIBANA_MANAGED_BOOTSTRAP:-auto}"
+      MANAGED: "${KIBANA_MANAGED_BOOTSTRAP:-${ELASTICSEARCH_MANAGED_BOOTSTRAP:-auto}}"
       ES_URL: "${KIBANA_ELASTICSEARCH_URL:-${RULE_SEARCH_URL:-http://elasticsearch:9200}}"
+      HOST_PORT: "${ELASTICSEARCH_HOST_PORT:-9200}"
+      SEARCH_ENABLED: "${RULE_SEARCH_ENABLED:-false}"
+      SETUP_USERNAME: "${KIBANA_SETUP_USERNAME:-}"
+      HAS_SETUP_KEY: "${KIBANA_SETUP_API_KEY:+true}"
       BOOTSTRAP_PASSWORD: "${ELASTICSEARCH_BOOTSTRAP_PASSWORD:-}"
       SERVICE_TOKEN: "${KIBANA_SERVICE_ACCOUNT_TOKEN:-}"
       INDEX_PREFIX: "${RULE_SEARCH_INDEX_PREFIX:-tianshu}"
       WRITER_USERNAME: "${RULE_SEARCH_USERNAME:-}"
       WRITER_PASSWORD: "${RULE_SEARCH_PASSWORD:-}"
+      WRITER_API_KEY: "${RULE_SEARCH_API_KEY:-}"
       READER_USERNAME: "${KIBANA_READER_USERNAME:-}"
       READER_PASSWORD: "${KIBANA_READER_PASSWORD:-}"
+      OPERATIONS_READER_USERNAME: "${KIBANA_OPERATIONS_READER_USERNAME:-}"
+      OPERATIONS_READER_PASSWORD: "${KIBANA_OPERATIONS_READER_PASSWORD:-}"
     volumes:
       - kibana-service-auth:/run/tianshu-kibana
       - ./rule-engine-elasticsearch/bootstrap_kibana.py:/opt/tianshu/bootstrap_kibana.py:ro
+      - ./rule-engine-elasticsearch/bootstrap_es.py:/opt/tianshu/bootstrap_es.py:ro
       - ./rule-engine-elasticsearch/kibana_access.py:/opt/tianshu/kibana_access.py:ro
       - ./rule-engine-elasticsearch/log_replica_policy.py:/opt/tianshu/log_replica_policy.py:ro
     networks: [rule-engine]
@@ -60,3 +68,4 @@ networks:
 
 volumes:
   kibana-service-auth:
+    name: ${KIBANA_SERVICE_AUTH_VOLUME:-${COMPOSE_PROJECT_NAME}_kibana-service-auth}

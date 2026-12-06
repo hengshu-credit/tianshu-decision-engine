@@ -104,7 +104,7 @@ docker compose --env-file "$SERVER_ENV" -f docker/docker-compose.elasticsearch.y
 
 若忘记的是 **ES 管理员**密码，将命令中的 `-u tianshu_reader` 换成 `-u elastic`，并同步管理员保管记录和部署侧的 bootstrap 配置。若忘记的是**引擎写日志账号**，可先从 Secret 中取回原值；确需重置则指定实际服务用户名，再更新 `RULE_SEARCH_PASSWORD`，让所有 server 读取新配置。ES API Key 丢失时签发同等索引范围的新 Key，切换全部调用方并验证投递后撤销旧 Key。外部托管 ES 或身份提供商账户，交由相应管理员按其流程恢复。[Elastic 8.17 官方工具](https://www.elastic.co/guide/en/elasticsearch/reference/8.17/reset-password.html)
 
-**新建引擎日志账号**可使用随包的 `python3 docker/rule-engine-elasticsearch/setup_es_user.py --port 28091 --prefix tianshu --role-only`。它对已存在用户核对原服务密码，不提供覆盖遗忘密码的功能。改密后验证执行日志的“运行状态”和新产生的一笔已授权测试日志是否完成检索投递，再使用个人账户在 Discover 中按该日志的追踪号验证查询。
+**新建引擎日志账号**时，将服务端 env 中的用户名和密码填成商定的专用凭据，再启动随包 ES 或运行应用更新。自动授权会核验已有账号的原密码。需要恢复遗失的密码时，使用 ES 管理员的密码恢复流程，随后同步更新 env，并在执行日志的「运行状态」及 Discover 核对一笔已授权测试记录。
 
 <a id="infrastructure"></a>
 

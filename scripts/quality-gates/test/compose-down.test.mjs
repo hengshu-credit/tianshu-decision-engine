@@ -1,5 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
 import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -29,8 +30,9 @@ for (const mode of ['plugin', 'standalone', 'early-v2', 'legacy-only']) {
       writeFileSync(path.join(cwd, 'labels'), labels + '\n')
       writeFileSync(path.join(bin, 'docker'), `#!/bin/sh
 case "$1" in
-  ps) echo 'app db es kibana'; exit 0;;
-  inspect) cat labels; exit 0;;
+  ps) if [ -f ids ]; then cat ids; else echo 'app db es kibana'; fi; exit 0;;
+  inspect) if [ "$3" = '{{.Name}}' ]; then cat pending-name; else cat labels; fi; exit 0;;
+  rm) echo "docker $*" >> actions; exit 0;;
   compose) [ "$MODE" = plugin ] || { echo 'See docker --help' >&2; exit 1; }; shift;;
   *) exit 55;;
 esac
@@ -75,6 +77,22 @@ esac
       const driver = mode === 'plugin' ? 'plugin' : 'standalone'
       assert.equal(readFileSync(path.join(cwd, 'actions'), 'utf8'), mode === 'early-v2'
         ? 'standalone stop server\nstandalone rm --force server\n' : driver + ' down --remove-orphans=false server\n')
+      const owner = createHash('sha256').update(cwd + '\0installed').digest('hex')
+      const pendingId = '1'.repeat(64)
+      const helper = { 'com.docker.compose.project': 'installed', 'com.docker.compose.service': 'es-authorization',
+        'com.docker.compose.oneoff': 'True', 'com.docker.compose.project.config_files': path.join(cwd, 'releases/new/docker/es-authorization.compose.yml'),
+        'com.hengshucredit.tianshu.es-auth-owner': owner }
+      writeFileSync(path.join(cwd, 'ids'), 'app db es kibana ' + pendingId)
+      writeFileSync(path.join(cwd, 'labels'), labels + '\n' + JSON.stringify(helper) + '\n')
+      writeFileSync(path.join(cwd, 'pending-name'), '/tianshu-es-auth-' + owner.slice(0, 24))
+      const planned = run('--dry-run')
+      assert.equal(planned.status, 0, planned.stderr)
+      assert.ok(planned.stdout.includes('docker rm -f ' + pendingId))
+      writeFileSync(path.join(cwd, 'actions'), '')
+      assert.equal(run().status, 0)
+      assert.ok(readFileSync(path.join(cwd, 'actions'), 'utf8').startsWith('docker rm -f ' + pendingId + '\n'))
+      writeFileSync(path.join(cwd, 'pending-name'), '/another-container')
+      assert.ok(!run('--dry-run').stdout.includes('docker rm -f'))
     } finally {
       rmSync(cwd, { recursive: true, force: true })
     }

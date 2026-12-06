@@ -89,22 +89,29 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 
-def client(url, username, pw, ca_file=None):
+class EsHttpError(RuntimeError):
+    def __init__(self, method, path, status):
+        super().__init__(f"{method} {path} 返回 HTTP {status}")
+        self.status = status
+
+
+def client(url, username, pw, ca_file=None, *, api_key=None):
     transport = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect(),
                                             urllib.request.HTTPSHandler(context=ssl.create_default_context(cafile=ca_file)))
-    auth = base64.b64encode(f"{username}:{pw}".encode()).decode()
+    auth = ("ApiKey " + api_key if api_key else
+            "Basic " + base64.b64encode(f"{username}:{pw}".encode()).decode())
 
     def api(method, path, body=None, *, optional=False):
         req = urllib.request.Request(url.rstrip("/") + path, method=method,
                                      data=json.dumps(body).encode() if body is not None else None,
-                                     headers={"Authorization": "Basic " + auth, "Content-Type": "application/json"})
+                                     headers={"Authorization": auth, "Content-Type": "application/json"})
         try:
             with transport.open(req, timeout=45) as response:
                 return json.load(response)
         except urllib.error.HTTPError as error:
             if optional and error.code == 404:
                 return {}
-            raise RuntimeError(f"{method} {path} 返回 HTTP {error.code}") from None
+            raise EsHttpError(method, path, error.code) from None
 
     return api
 

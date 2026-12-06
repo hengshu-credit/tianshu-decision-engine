@@ -1,0 +1,38 @@
+# 一次性 ES 权限引导。安装器也可单独运行此定义来更新已有集群。
+name: ${ELASTICSEARCH_PROJECT:-tianshu-elasticsearch}
+services:
+  es-authorization:
+    image: python:3.12-alpine
+    command: ["python3", "-B", "/opt/tianshu/bootstrap_es.py"]
+    restart: "no"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    environment:
+      MANAGED: "${ELASTICSEARCH_MANAGED_BOOTSTRAP:-auto}"
+      ES_URL: "${RULE_SEARCH_URL:-http://elasticsearch:9200}"
+      HOST_PORT: "${ELASTICSEARCH_HOST_PORT:-9200}"
+      SEARCH_ENABLED: "${RULE_SEARCH_ENABLED:-false}"
+      DISCOVER_SETUP: "${KIBANA_PUBLIC_URL:+true}"
+      SETUP_USERNAME: "${KIBANA_SETUP_USERNAME:-}"
+      HAS_SETUP_KEY: "${KIBANA_SETUP_API_KEY:+true}"
+      BOOTSTRAP_PASSWORD: "${ELASTICSEARCH_BOOTSTRAP_PASSWORD:-}"
+      INDEX_PREFIX: "${RULE_SEARCH_INDEX_PREFIX:-tianshu}"
+      WRITER_USERNAME: "${RULE_SEARCH_USERNAME:-}"
+      WRITER_PASSWORD: "${RULE_SEARCH_PASSWORD:-}"
+      WRITER_API_KEY: "${RULE_SEARCH_API_KEY:-}"
+      READER_USERNAME: "${KIBANA_READER_USERNAME:-}"
+      READER_PASSWORD: "${KIBANA_READER_PASSWORD:-}"
+      OPERATIONS_READER_USERNAME: "${KIBANA_OPERATIONS_READER_USERNAME:-}"
+      OPERATIONS_READER_PASSWORD: "${KIBANA_OPERATIONS_READER_PASSWORD:-}"
+      CA_HOST_FILE: "${KIBANA_ES_CA_FILE:-}"
+    volumes:
+      - ./rule-engine-elasticsearch/bootstrap_es.py:/opt/tianshu/bootstrap_es.py:ro
+      - ./rule-engine-elasticsearch/kibana_access.py:/opt/tianshu/kibana_access.py:ro
+      - ./rule-engine-elasticsearch/log_replica_policy.py:/opt/tianshu/log_replica_policy.py:ro
+    networks: [rule-engine]
+
+networks:
+  rule-engine:
+    external: true
+    name: ${ENGINE_NETWORK:-${DEPLOY_PROJECT:-tianshu-server}-engine}

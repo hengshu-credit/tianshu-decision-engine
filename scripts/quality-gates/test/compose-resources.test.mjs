@@ -138,6 +138,41 @@ test('ES 主文件及快照覆盖文件使用安装目录的持久化路径', ()
   }
 })
 
+test('独立 ES 及 Kibana 从生效 env 取得授权配置，应用容器只接收各自凭据', () => {
+  const env = { ...process.env, RULE_SEARCH_ENABLED: 'true', ELASTICSEARCH_MANAGED_BOOTSTRAP: 'true',
+    ELASTICSEARCH_BOOTSTRAP_PASSWORD: 'render-admin', RULE_SEARCH_PASSWORD: 'render-writer',
+    RULE_SEARCH_USERNAME: 'project_logs', RULE_SEARCH_INDEX_PREFIX: 'project',
+    KIBANA_READER_USERNAME: 'orders', KIBANA_READER_PASSWORD: 'render-order-reader',
+    KIBANA_OPERATIONS_READER_USERNAME: 'operators', KIBANA_OPERATIONS_READER_PASSWORD: 'render-ops-reader',
+    KIBANA_PUBLIC_URL: 'https://logs.example.org/es', KIBANA_SETUP_API_KEY: 'render-setup-key',
+    KIBANA_ES_CA_FILE: path.join(root, 'test-ca.pem') }
+  function render(...files) {
+    return JSON.parse(execFileSync('docker', ['compose', '-p', 'test-es-auth', '--env-file', '.env.server.example',
+      ...files.flatMap(file => ['-f', 'docker/' + file]), 'config', '--format', 'json'], { cwd: root, env, encoding: 'utf8' }))
+  }
+  const native = render('docker-compose.elasticsearch.yml', 'es-authorization.ca.yml').services
+  const standalone = render('es-authorization.compose.yml').services['es-authorization']
+  const kibana = render('docker-compose.kibana.yml').services
+  assert.equal(native['es-authorization'].depends_on.elasticsearch.condition, 'service_started')
+  assert.deepEqual(Object.keys(standalone.depends_on || {}), [])
+  for (const job of [standalone, native['es-authorization'], kibana['kibana-bootstrap']]) {
+    assert.equal(job.environment.BOOTSTRAP_PASSWORD, env.ELASTICSEARCH_BOOTSTRAP_PASSWORD)
+    assert.equal(job.environment.WRITER_PASSWORD, env.RULE_SEARCH_PASSWORD)
+    assert.equal(job.environment.OPERATIONS_READER_USERNAME, env.KIBANA_OPERATIONS_READER_USERNAME)
+    assert.equal(job.environment.READER_PASSWORD, env.KIBANA_READER_PASSWORD)
+    assert.equal(job.environment.HAS_SETUP_KEY, 'true')
+    assert.ok(!Object.values(job.environment).includes(env.KIBANA_SETUP_API_KEY))
+    assert.ok(job.volumes.some(m => m.read_only && m.target === '/opt/tianshu/bootstrap_es.py'))
+  }
+  assert.equal(standalone.environment.DISCOVER_SETUP, 'true')
+  assert.equal(native['es-authorization'].volumes.find(m => m.target === native['es-authorization'].environment.CA_FILE).source,
+    env.KIBANA_ES_CA_FILE)
+  for (const app of [kibana.kibana, render('docker-compose.server.yml').services.server]) {
+    assert.ok(!Object.values(app.environment).includes(env.ELASTICSEARCH_BOOTSTRAP_PASSWORD))
+    assert.ok(!Object.values(app.environment).includes(env.KIBANA_OPERATIONS_READER_PASSWORD))
+  }
+})
+
 test('各部署拓扑将每个服务的 CPU 和内存覆盖传递给 Docker', () => {
   const env = { ...process.env }
   for (const file of Object.keys(topologies)) {

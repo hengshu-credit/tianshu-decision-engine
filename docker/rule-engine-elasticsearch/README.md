@@ -34,38 +34,40 @@ ELASTICSEARCH_BOOTSTRAP_PASSWORD=<从本安装的密钥管理系统取得的强�
 
 目标主机无法访问镜像仓库时，可在可联网的 Linux amd64 主机用 `docker image save -o elasticsearch-8.17.3.tar docker.elastic.co/elasticsearch/elasticsearch:8.17.3` 导出相同版本的镜像，传至目标机后执行 `docker image load -i elasticsearch-8.17.3.tar`，再运行下面的 Compose 命令。
 
-## 2. 启动 ES 并创建应用账号
+## 2. 启动 ES 并自动授权
+
+先在生效的服务端 env 配置 `RULE_SEARCH_ENABLED=true`、`RULE_SEARCH_INDEX_PREFIX`、`ELASTICSEARCH_BOOTSTRAP_PASSWORD` 和引擎写入凭据。默认前缀为 `tianshu`，对应的标准写入账号是 `tianshu_logs`。管理员密码与服务账号密码分别使用现场的原值。离线安装还需提前准备 `python:3.12-alpine` 镜像。
+
+在安装目录执行 `bash install-release.sh start es` 即可启动并授权。若直接使用新版 Compose 文件，下面的命令会启动 ES 并等待一次性授权任务退出。平铺安装将 `config/.env.server` 换为 `.env.server`。
 
 ```bash
-docker compose --env-file config/.env.server -f docker/docker-compose.elasticsearch.yml config --quiet
-docker compose --env-file config/.env.server -f docker/docker-compose.elasticsearch.yml up -d elasticsearch
-docker compose --env-file config/.env.server -f docker/docker-compose.elasticsearch.yml ps elasticsearch
-curl --fail -u elastic 'http://127.0.0.1:9200/_cluster/health?wait_for_status=yellow&timeout=60s'
+docker compose --env-file config/.env.server -f docker/docker-compose.elasticsearch.yml run --rm -T es-authorization
 ```
 
-一起启用随包 Kibana 时，按下方 [Kibana Discover](#kibana-discover) 配置标准服务账号并启动 Kibana，部署引导会创建或核对该账号。仅部署 ES 时在集群就绪后执行：
+直接运行完整 ES Compose 的 `up -d` 也会启动授权任务。若只点名 `up -d elasticsearch`，Compose 仅启动 ES 容器。
 
-```bash
-python3 docker/rule-engine-elasticsearch/setup_es_user.py --port 9200 --prefix tianshu
-```
-
-等到 `curl` 返回 `timed_out: false` 且状态为 `yellow` 或 `green` 再继续。若启动期间连接尚未就绪，可查看容器日志并重新检查。修改了 9200 映射端口时，一并调整上面的回环地址和 `--port`。
-
-账号脚本以隐藏输入读取 ES 管理员密码和应用密码。示例创建服务账号 `tianshu_logs` 和角色 `tianshu_log_access`。集群权限 `manage_index_templates` 用于读取、模拟及更新模板，适用于整个集群。索引权限 `manage`、`index` 和 `read` 仅授予本前缀的 `execution-log-v1-*`、`runtime-call-v1-*`、`history-feature-v1-*`、`rule-step-v1-*`、`operations-v1-*` 五个模式。ES 8.17 更新存量字段映射需要索引级 `manage`，它也涵盖索引创建、元数据读取、刷新等管理操作。应用使用后两项权限写入和读取正文。[Elastic 更新映射权限](https://www.elastic.co/guide/en/elasticsearch/reference/8.17/indices-put-mapping.html) · [Elastic 索引和集群权限](https://www.elastic.co/guide/en/elasticsearch/reference/8.17/security-privileges.html)
+| 身份 | 自动处理范围 |
+| --- | --- |
+| 日志写入账号 | 创建或核验 `RULE_SEARCH_USERNAME`，维护本前缀的 `<前缀>_log_access`。该角色拥有集群模板管理权限，以及执行、调用、历史特征、规则步骤和运维五类索引的管理、写入及读取权限。 |
+| 订单读者 | 准备 `<前缀>_log_reader`，允许读取执行和调用日志、在默认空间使用 Discover。配置 `KIBANA_READER_USERNAME/PASSWORD` 可同时创建或核验个人账号。 |
+| 运维读者 | 准备 `<前缀>_operations_reader`，只读本前缀的运维索引，具有默认空间的 Discover 读取权限。配置 `KIBANA_OPERATIONS_READER_USERNAME/PASSWORD` 可同时创建或核验独立账号。 |
+| Kibana | `start kibana` 会准备并复用私有卷中的 `elastic/kibana` 服务令牌，也支持使用现场显式提供的令牌。标准写入账号负责创建数据视图时会自动补齐所需 Kibana 权限。 |
 
 ### 已有服务账号升级
 
-启用新版随包 Kibana 时，部署引导自动核对标准服务账号。仅部署 ES 的已有本机标准日志账号首次升级到支持自动比对 ES 结构的 server 时，使用**本次发布包中的账号脚本**运行一次。进入本包解压目录后执行下列命令，端口、前缀及密码使用该安装的现值。`--role-only` 仅处理账号授权，保留现场副本策略。
+日常 ZIP 更新和 `start server` 会读取生效的 `.env.server`，在启动 server 前核对授权。旧版四类索引的标准写入角色将自动补齐 `operations`；已有账号先验证原密码。不同权限的现场角色、停用的账户或错误密码会给出明确结果。对使用已有自定义角色的写入账号或 API Key，引导器核验有效权限，权限调整由该身份的管理方负责。授权任务不会更改索引副本策略。
 
-```bash
-python3 docker/rule-engine-elasticsearch/setup_es_user.py --port 9200 --prefix tianshu --role-only
-```
+在默认自动模式下，若本地 ES 尚未就绪，安装器会为 server 留下一个专属后台任务，继续启动引擎。ES 恢复后，任务自动补齐权限并退出，运行期间可用安装器输出的 `docker logs` 命令查看进度。凭据、证书和角色不匹配会明确报错。专门执行 `start es` 时会等待授权结果。
 
-`install-release.sh` 会打印本包解压目录，共享布局在 `deploy-prod/releases/update-XXXXXXXX/`，平铺布局在 `releases/update-XXXXXXXX/`。若安装根目录已有旧版账号脚本，安装器保留它并打印新版脚本的绝对路径。脚本核对原凭据，仅在角色与旧交付定义相符时升级，再次运行会复用同一角色。遇到自定义授权或角色限制时，ES 管理员应核对并手工补齐服务账号的权限。人员访问 Discover 的只读授权见下文。
-
-外部集群由 ES 管理员在现场 HTTPS 管理入口为服务账号或 API Key 配置上述权限及五个索引模式。已有 API Key 还需核对密钥本身的有效授权。包内账号脚本使用本机回环 HTTP 端口。
+`ELASTICSEARCH_MANAGED_BOOTSTRAP` 默认是 `auto`。随包 ES 使用容器地址 `http://elasticsearch:9200`；宿主机 JAR 使用本机回环和已配置的 `ELASTICSEARCH_HOST_PORT` 时，引导器会换用容器地址。要委托管理外部 ES，设置 `true`、受信任的 HTTPS 地址和有效管理员凭据；私有 CA 使用 `KIBANA_ES_CA_FILE`。安装器会挂载该文件，直接运行 Compose 时加 `-f docker/es-authorization.ca.yml`。`false` 适用于授权完全由部署方管理的环境。
 
 ## 3. 启用所有 server 副本
+
+仅对外部受托 HTTPS 集群执行一次核对时，可使用下面的独立 Compose 定义。使用系统受信 CA 时省略第二个 `-f`。
+
+```bash
+docker compose --env-file config/.env.server -f docker/es-authorization.compose.yml -f docker/es-authorization.ca.yml run --rm --no-deps -T es-authorization
+```
 
 在同一份服务端 env 中填写以下应用连接参数。
 
@@ -75,7 +77,7 @@ RULE_SEARCH_URL=http://elasticsearch:9200
 RULE_SEARCH_INDEX_PREFIX=tianshu
 RULE_SEARCH_API_KEY=
 RULE_SEARCH_USERNAME=tianshu_logs
-RULE_SEARCH_PASSWORD=<上一步填写的应用密码>
+RULE_SEARCH_PASSWORD=<该部署的应用密码>
 RULE_SEARCH_COMPACT_LOGS=false
 ```
 
@@ -91,7 +93,7 @@ bash install-release.sh 本次引擎发布包.zip
 
 ## 4. 验收和回切
 
-**日志副本策略。** 首次部署时，随包的 `setup_es_user.py` 在验证账号后读取 ES 的节点配置。只有集群完整返回、且唯一节点明确设置了 `discovery.type=single-node` 时，才为该前缀的执行日志、模块调用、历史特征、规则步骤和运维事件月索引配置 `auto_expand_replicas=0-1`。单节点保存一份主分片；如需容忍节点故障，应部署多个数据节点并规划固定副本数。多节点发现模式的集群即使暂时只剩一台，也会保留缺失副本告警。
+**日志副本策略。** 需要调整日志索引冗余时，使用独立的 `log_replica_policy.py` 核对 ES 节点配置。只有集群完整返回、且唯一节点明确设置了 `discovery.type=single-node` 时，才为该前缀的执行日志、模块调用、历史特征、规则步骤和运维事件月索引配置 `auto_expand_replicas=0-1`。单节点保存一份主分片；如需容忍节点故障，应部署多个数据节点并规划固定副本数。多节点发现模式的集群即使暂时只剩一台，也会保留缺失副本告警。
 
 **原有环境升级。** 升级到包含本修复的 server 后，使用 ES 运维账号在维护窗口执行一次下列命令。工具随发布包安装，支持重复执行。前缀使用当前部署的 `RULE_SEARCH_INDEX_PREFIX`。没有自定义该值时为 `tianshu`。
 
@@ -171,7 +173,7 @@ Kibana 8.17.3 与包内 Elasticsearch 同版。浏览器通过现有 Nginx Proxy
 
 ### 外部集群与已有 Kibana 部署
 
-外部受管 ES 由管理员预配服务端的五类日志索引和模板权限、读者角色，以及可维护默认空间 Discover 和 Data View Management 的受限凭据。使用随包 Kibana 连接外部 ES 时设置 `KIBANA_MANAGED_BOOTSTRAP=false`、`KIBANA_ELASTICSEARCH_URL` 和预先签发的 `KIBANA_SERVICE_ACCOUNT_TOKEN`。使用站点 CA 时设置 `KIBANA_ES_CA_FILE` 为宿主机 PEM 绝对路径，在 Kibana Compose 命令子命令之前追加 `-f docker/docker-compose.kibana.ca.yml`。仅给天枢 server 配置 `KIBANA_SETUP_*`。直接复用外部 Kibana 时，将 `KIBANA_PUBLIC_URL`、`KIBANA_INTERNAL_URL` 指向实际可访问的基址，天枢入口直达该空间的订单会话。[Elastic 服务令牌 API](https://www.elastic.co/guide/en/elasticsearch/reference/8.17/security-api-create-service-token.html)
+外部受管 ES 可显式委托自动授权，也可继续使用管理员预配的日志写入和读者身份。选择自管授权时设置 `KIBANA_MANAGED_BOOTSTRAP=false`、`KIBANA_ELASTICSEARCH_URL` 和预先签发的 `KIBANA_SERVICE_ACCOUNT_TOKEN`。使用站点 CA 时设置 `KIBANA_ES_CA_FILE` 为宿主机 PEM 绝对路径，在 Kibana Compose 命令子命令之前追加 `-f docker/docker-compose.kibana.ca.yml`。仅给天枢 server 配置 `KIBANA_SETUP_*`。直接复用外部 Kibana 时，将 `KIBANA_PUBLIC_URL`、`KIBANA_INTERNAL_URL` 指向实际可访问的基址，天枢入口直达该空间的订单会话。[Elastic 服务令牌 API](https://www.elastic.co/guide/en/elasticsearch/reference/8.17/security-api-create-service-token.html)
 
 已有随包 Kibana 的安装，应从本次释放的部署目录对照合并新版 `docker-compose.kibana.yml`、实际使用的覆盖文件及相邻的 `rule-engine-elasticsearch/` 引导脚本。保留现场端口、网络、项目名、ES 索引和数据目录。在原 server Compose 合入新版 `KIBANA_PUBLIC_URL`、`KIBANA_INTERNAL_URL` 和 `KIBANA_SETUP_*` 映射，按原副本数重建 server 并执行上面的 Kibana 启动命令。已有个人账号继续使用原密码；已签发的服务令牌可在切换期间沿用。
 
@@ -214,7 +216,7 @@ docker compose --env-file config/.env.server -f docker/docker-compose.elasticsea
 curl --fail -u elastic 'http://127.0.0.1:9200/_cluster/health?wait_for_status=yellow&timeout=60s'
 curl --fail -u elastic -X PUT http://127.0.0.1:9200/_snapshot/tianshu_move -H 'Content-Type: application/json' --data-binary '{"type":"fs","settings":{"location":"/mnt/tianshu-snapshots","readonly":true}}'
 curl --fail -u elastic -X POST "http://127.0.0.1:9200/_snapshot/tianshu_move/$snap/_restore?wait_for_completion=true" -H 'Content-Type: application/json' --data-binary '{"include_global_state":false,"feature_states":["none"]}'
-python3 docker/rule-engine-elasticsearch/setup_es_user.py --port 9200 --prefix tianshu
+docker compose --env-file config/.env.server -f docker/docker-compose.elasticsearch.yml -f docker/docker-compose.elasticsearch.snapshot.yml run --rm -T es-authorization
 ```
 
 4. 比对新旧索引数、逐索引文档数和样本 trace，按第 4 节确认实际挂载路径。原服务使用 API Key 时，从新集群签发并更新环境变量。使用前述账号密码时将 `RULE_SEARCH_API_KEY` 留空。恢复引擎时使用同一业务时区、主密钥和索引前缀，验证相应的索引模板、业务查单和新增日志。恢复写入前若核对失败，可停止新 ES，恢复旧主文件并按原 Compose 项目名重新启动旧卷。迁移完成后，在新集群注销临时仓库，再单用主文件重建 ES。注销仓库会保留磁盘上的快照文件。按站点备份策略将快照转存到独立存储。

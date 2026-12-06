@@ -38,7 +38,7 @@ class SingleServiceTest(unittest.TestCase):
         self.addCleanup(renderer.stop)
 
     def plan(self, service, **opts):
-        return deployment.single_service_command(['docker-compose'], self.root, service, **opts)
+        return deployment.single_service_plan(['docker-compose'], self.root, service, **opts)[1]
 
     def container(self, project, base, service, **extra):
         labels = {'project': project, 'service': service, 'project.config_files': str(base), **extra}
@@ -95,6 +95,15 @@ class SingleServiceTest(unittest.TestCase):
         self.assertRaisesRegex(deployment.DeployError, '多套', self.plan, 'mysql')
         self.assertIn('second', self.plan('mysql', project='second'))
 
+    def test_release_worker_of_this_installation_does_not_block_future_service_starts(self):
+        self.container('configured', self.root / 'releases/new/docker/es-authorization.compose.yml', 'es-authorization')
+        labels = self.containers[-1]['Config']['Labels']
+        labels['com.docker.compose.oneoff'] = 'True'
+        labels[deployment.PENDING_LABEL] = deployment.pending_owner(self.root, 'configured')
+        self.assertEqual(self.plan('mysql')[-1], 'mysql')
+        labels[deployment.PENDING_LABEL] = deployment.pending_owner(self.root.parent, 'configured')
+        self.assertRaisesRegex(deployment.DeployError, '其他安装', self.plan, 'mysql')
+
     def test_preview_and_failed_start_do_not_leave_a_lock_or_enter_the_update_path(self):
         lock = self.root / '.deploy.lock'
         with patch.object(Path, 'cwd', return_value=self.root), \
@@ -127,6 +136,17 @@ class DeployTest(unittest.TestCase):
         self.layout_mode = False
         self.fail_layout_service = None
         self.fail_new_config = False
+        self.search_settings = {}
+        self.managed = 'auto'
+        self.search_enabled = 'true'
+        self.ca_file = ''
+        self.auth_status = 0
+        self.auth_environment = {}
+        self.auth_probe = {'ES_URL': 'http://elasticsearch:9200', 'HOST_PORT': '9200', 'HAS_ADMIN': 'true',
+                           'HAS_WRITER': 'true', 'HAS_PASSWORD': 'true', 'HAS_API_KEY': ''}
+        self.auth_stderr = 'sensitive server response'
+        self.pending_worker = None
+        self.worker_timeout = False
         self.keep_old_data_path = False
         self.orphan_sdk = False
         self.corrupt_sdk_copy = False
@@ -171,21 +191,54 @@ class DeployTest(unittest.TestCase):
                                       'com.docker.compose.project': 'original-client' if client else 'original-server',
                                       'com.docker.compose.project.config_files': str(self.target / ('docker/docker-compose.client.yml' if client else 'docker/docker-compose.server.yml'))}}}
 
-    def fake_run(self, command, cwd=None, check=True, env=None):
+    def fake_run(self, command, cwd=None, check=True, env=None, input_text=None):
         self.commands.append(command)
         output = ''
         if 'logs' in command:
             output = self.schema_logs
         elif command[1:3] == ['ps', '-aq']:
             output = ' '.join(str(i) for i in range(len(self.containers)))
+        elif command[:3] == ['docker', 'ps', '--all']:
+            if self.pending_worker is not None:
+                owner, name, project, identifier = self.pending_worker
+                filters = {command[i+1] for i,v in enumerate(command) if v == '--filter'}
+                self.assertTrue({'name=^/' + name + '$', 'label=' + deployment.PENDING_LABEL + '=' + owner,
+                                 'label=com.docker.compose.project=' + project,
+                                 'label=com.docker.compose.service=es-authorization'} <= filters)
+                self.assertIn('--no-trunc', command)
+                output = identifier
+        elif command[:3] == ['docker', 'rm', '-f']:
+            self.assertEqual(command[-1], self.pending_worker[-1])
+            self.pending_worker = None
         elif command[1] == 'inspect':
-            if '{{json .Mounts}}' in command:
+            if any(deployment.PENDING_LABEL in part for part in command):
+                owner, name, project, identifier = self.pending_worker
+                self.assertEqual(command[-1], identifier)
+                output = ' '.join(('/' + name, owner, project, 'es-authorization'))
+            elif '{{json .Mounts}}' in command:
                 output = json.dumps(self.live_mounts[int(command[-1])])
             elif '{{json .Config.Env}}' in command:
                 output = json.dumps(self.sdk_env)
             else:
                 self.assertIn('{{json .Config.Labels}}', command)
                 output = '\n'.join(json.dumps(c['Config']['Labels']) for c in self.containers)
+        elif 'config' in command and input_text:
+            probe = json.loads(input_text)['services']['options']['environment']
+            self.assertIn('MANAGED', probe)
+            return subprocess.CompletedProcess(command, 0, json.dumps({'services': {'options': {'environment':
+                    {**self.auth_probe, 'MANAGED': self.managed, 'SEARCH_ENABLED': self.search_enabled,
+                     'CA_HOST_FILE': self.ca_file}}}}), '')
+        elif command[-1] == '--retry-unavailable':
+            self.assertIsNone(self.pending_worker)
+            owner = command[command.index('--label')+1].split('=', 1)[1]
+            self.pending_worker = (owner, command[command.index('--name')+1], command[command.index('--project-name')+1],
+                                   'b' * 64)
+            if self.worker_timeout:
+                raise subprocess.TimeoutExpired(command, 1800)
+            output = self.pending_worker[-1]
+        elif command[-1] in ('es-authorization', 'kibana-bootstrap') and 'run' in command:
+            self.auth_environment = env
+            return subprocess.CompletedProcess(command, self.auth_status, '', self.auth_stderr)
         elif 'config' in command:
             compose_file = Path(command[command.index('-f') + 1])
             if compose_file.name == 'docker-compose.elasticsearch.yml':
@@ -208,6 +261,8 @@ class DeployTest(unittest.TestCase):
             for service in services:
                 name, mount = deployment.ARTIFACTS[service]
                 config['services'][service] = {'volumes': [{'type': 'bind', 'source': str(runtime / name), 'target': mount}]}
+                if service == 'server':
+                    config['services'][service]['environment'] = self.search_settings
                 if service == 'runtime-sdk':
                     config['services'][service]['environment'] = {'SDK_ACCESS_TOKEN': 'active-sdk'}
             if self.layout_mode and 'server' in services:
@@ -243,6 +298,189 @@ class DeployTest(unittest.TestCase):
     def deploy(self, **kwargs):
         with patch.object(deployment, 'run', side_effect=self.fake_run):
             deployment.deploy(self.release, self.target, ['docker', 'compose'], **kwargs)
+
+    def prepare_auth_release(self):
+        resources = list(deployment.AUTH_FILES) + [
+            'docker/docker-compose.kibana.yml', 'docker/docker-compose.kibana.ca.yml',
+            'docker/rule-engine-elasticsearch/bootstrap_kibana.py',
+            'docker/rule-engine-elasticsearch/kibana_access.py', 'docker/rule-engine-elasticsearch/log_replica_policy.py']
+        with (self.release / 'SHA256SUMS.txt').open('a', encoding='utf-8') as manifest:
+            for name in resources:
+                self.write(self.release / name, 'checked ' + name)
+                manifest.write(deployment.digest(self.release / name) + '  ' + name + '\n')
+        self.write(self.target / deployment.AUTH_RELEASE, self.release.relative_to(self.target).as_posix())
+
+    def test_zip_update_runs_verified_job_before_stop_and_rejects_credentials_without_disclosure(self):
+        self.prepare_auth_release()
+        self.search_settings = {'RULE_SEARCH_ENABLED': 'true', 'RULE_SEARCH_PASSWORD': 'site-secret'}
+        self.ca_file = str(self.root / 'es-ca.pem')
+        self.auth_status = 1
+        stream = io.StringIO()
+        with redirect_stdout(stream), self.assertRaises(deployment.DeployError) as error:
+            self.deploy()
+        jobs = [c for c in self.commands if c[-1] == 'es-authorization']
+        self.assertEqual(len(jobs), 1)
+        self.assertIn('original-server', jobs[0])
+        self.assertIn(str(self.release / 'docker/es-authorization.ca.yml'), jobs[0])
+        self.assertEqual(jobs[0][-5:], ['run', '--rm', '--no-deps', '-T', 'es-authorization'])
+        self.assertEqual(self.auth_environment['RULE_SEARCH_PASSWORD'], 'site-secret')
+        self.assertEqual(self.auth_environment['COMPOSE_REMOVE_ORPHANS'], 'false')
+        self.assertNotIn('site-secret', str(jobs) + stream.getvalue() + str(error.exception))
+        self.assertNotIn('sensitive server response', str(error.exception))
+        self.assertFalse(any('stop' in c for c in self.commands))
+        self.assertEqual((self.target / 'docker/runtime/server.jar').read_text(), 'old-server')
+
+    def test_only_transient_unavailability_in_auto_mode_allows_server_update(self):
+        self.prepare_auth_release()
+        self.search_settings = {'RULE_SEARCH_ENABLED': 'true'}
+        self.auth_status = 75
+        self.managed = 'true'
+        self.assertRaises(deployment.DeployError, self.deploy)
+        self.assertFalse(any('stop' in c for c in self.commands))
+        self.commands.clear()
+        self.managed = 'auto'
+        output = io.StringIO()
+        with redirect_stdout(output):
+            self.deploy()
+        self.assertIn('授权待处理', output.getvalue())
+        owner = deployment.pending_owner(self.target, 'original-server')
+        self.assertIn('docker logs ' + deployment.pending_name(owner), output.getvalue())
+        retry = next(c for c in self.commands if c[-1] == '--retry-unavailable')
+        self.assertIn('--rm', retry)
+        self.assertIn('-d', retry)
+        self.assertIn('--no-deps', retry)
+        self.assertIn(deployment.PENDING_LABEL + '=' + owner, retry)
+        self.assertLess(next(i for i,c in enumerate(self.commands) if c[-1] == 'es-authorization'),
+                        next(i for i,c in enumerate(self.commands) if 'stop' in c))
+
+    def test_server_replaces_only_its_owned_worker_and_cleans_it_when_auth_is_disabled(self):
+        self.prepare_auth_release()
+        self.search_settings = {'RULE_SEARCH_ENABLED': 'true'}
+        self.auth_status = 75
+        self.deploy()
+        self.commands.clear()
+        self.deploy()
+        deletion = ['docker', 'rm', '-f', 'b' * 64]
+        self.assertLess(self.commands.index(deletion), next(i for i,c in enumerate(self.commands) if c[-1] == '--retry-unavailable'))
+        self.assertIsNotNone(self.pending_worker)
+        self.commands.clear()
+        self.managed = 'false'
+        self.deploy()
+        self.assertIn(deletion, self.commands)
+        self.assertIsNone(self.pending_worker)
+        self.assertFalse(any(c[-1] in ('es-authorization', '--retry-unavailable') for c in self.commands))
+
+    def test_background_launch_timeout_reclaims_its_own_container_and_keeps_old_server_running(self):
+        self.prepare_auth_release()
+        self.search_settings = {'RULE_SEARCH_ENABLED': 'true'}
+        self.auth_status = 75
+        self.worker_timeout = True
+        self.assertRaises(subprocess.TimeoutExpired, self.deploy)
+        self.assertFalse(any('stop' in c for c in self.commands))
+        self.assertIsNone(self.pending_worker)
+        self.assertIn(['docker', 'rm', '-f', 'b' * 64], self.commands)
+
+    def test_cleanup_leaves_same_named_container_with_wrong_owner_untouched(self):
+        owner = deployment.pending_owner(self.target, 'original-server')
+        outputs = [subprocess.CompletedProcess([], 0, 'a' * 64, ''),
+                   subprocess.CompletedProcess([], 0, '/' + deployment.pending_name(owner) + ' other original-server es-authorization', '')]
+        with patch.object(deployment, 'run', side_effect=outputs) as invoke:
+            deployment.remove_pending_authorization(self.target, 'original-server')
+        self.assertEqual([c.args[0][1] for c in invoke.call_args_list], ['ps', 'inspect'])
+
+    def test_auto_external_or_undelegated_search_skips_helper_files_and_network(self):
+        self.search_settings = {'RULE_SEARCH_ENABLED': 'true'}
+        self.auth_probe['ES_URL'] = 'https://external.example'
+        self.deploy()
+        self.auth_probe.update(ES_URL='http://127.0.0.1:19200', HOST_PORT='19200', HAS_ADMIN='')
+        self.deploy()
+        self.assertFalse(any(c[-1] in ('es-authorization', '--retry-unavailable') for c in self.commands))
+        self.auth_probe.update(HAS_WRITER='', HAS_PASSWORD='')
+        self.assertRaisesRegex(deployment.DeployError, '写入用户名和密码', self.deploy)
+        self.auth_probe['HAS_API_KEY'] = 'true'
+        self.deploy()
+        self.auth_probe['HAS_ADMIN'] = 'true'
+        self.assertRaisesRegex(deployment.DeployError, '完整 ZIP', self.deploy)
+
+    def test_actionable_auth_diagnostics_discard_other_stderr_lines(self):
+        self.prepare_auth_release()
+        self.search_settings = {'RULE_SEARCH_ENABLED': 'true'}
+        self.auth_status = 1
+        self.auth_stderr = 'private-data\nTIANSHU_ES_AUTH_ERROR [WRITER_CREDENTIALS] 写入凭据无效'
+        with self.assertRaises(deployment.DeployError) as error:
+            self.deploy()
+        self.assertIn('WRITER_CREDENTIALS', str(error.exception))
+        self.assertNotIn('private-data', str(error.exception))
+        self.assertIsNone(self.pending_worker)
+
+    def test_single_start_sequence_and_preview_use_release_job_original_network_envs_and_kibana_token_volume(self):
+        self.prepare_auth_release()
+        self.ca_file = str(self.root / 'custom-ca.pem')
+        env_files = [self.target / 'config/.env.client', self.target / 'config/.env.server']
+        services = {'elasticsearch': {}, 'kibana': {'environment': {
+            'ELASTICSEARCH_HOSTS': '["https://external-es:9200"]'}, 'volumes': [
+                {'target': '/run/tianshu-kibana', 'source': 'tokens', 'type': 'volume'}]}}
+        config = {'services': services, 'networks': {'rule-engine': {'name': 'site-net', 'external': True}},
+                  'volumes': {'tokens': {'name': 'original-token-volume'}}}
+        plan = {'config': config, 'project': 'site-project', 'env_files': env_files}
+        def select(command, target, name, *args):
+            return plan, command + ['up', deployment.SERVICE_ALIASES.get(name, name)]
+        def up(args, **kwargs):
+            self.commands.append(args)
+            return subprocess.CompletedProcess(args, 0)
+        with patch.object(Path, 'cwd', return_value=self.target), \
+                patch.object(deployment, 'detect_compose', return_value=['docker-compose']), \
+                patch.object(deployment, 'single_service_plan', side_effect=select), \
+                patch.object(deployment, 'run', side_effect=self.fake_run), patch.object(subprocess, 'run', side_effect=up):
+            for name, job in [('es', 'es-authorization'), ('kibana', 'kibana-bootstrap')]:
+                self.commands.clear()
+                stream = io.StringIO()
+                with redirect_stdout(stream):
+                    deployment.start_service([name, '--dry-run'])
+                self.assertIn('run --rm --no-deps -T ' + job, stream.getvalue())
+                self.assertFalse(any('run' in c or 'up' in c for c in self.commands))
+                deployment.start_service([name])
+                actions = [c for c in self.commands if 'run' in c or 'up' in c]
+                self.assertEqual([c[-1] for c in actions], ['elasticsearch', job] if name == 'es' else [job, 'kibana'])
+                launch = next(c for c in actions if 'run' in c)
+                self.assertEqual(launch[0], 'docker-compose')
+                self.assertIn('site-project', launch)
+                self.assertEqual([launch[i+1] for i,f in enumerate(launch) if f == '--env-file'], list(map(str, env_files)))
+                self.assertEqual(self.auth_environment['ENGINE_NETWORK'], 'site-net')
+                if name == 'kibana':
+                    self.assertIn(str(self.release / 'docker/docker-compose.kibana.ca.yml'), launch)
+                    self.assertEqual(self.auth_environment['KIBANA_SERVICE_AUTH_VOLUME'], 'original-token-volume')
+                    self.assertEqual(self.auth_environment['KIBANA_ELASTICSEARCH_URL'], 'https://external-es:9200')
+            self.auth_status = 75
+            self.assertRaises(deployment.DeployError, deployment.start_service, ['es'])
+            self.search_enabled = 'false'
+            (self.target / deployment.AUTH_RELEASE).unlink()
+            self.commands.clear()
+            deployment.start_service(['es'])
+            self.assertEqual([c[-1] for c in self.commands if 'run' in c or 'up' in c], ['elasticsearch'])
+
+    def test_unmanaged_or_disabled_server_and_client_only_need_no_new_files(self):
+        self.search_settings = {'RULE_SEARCH_ENABLED': 'true'}
+        self.managed = 'false'
+        self.deploy()
+        self.assertFalse(any(c[-1] == 'es-authorization' for c in self.commands))
+        self.managed = 'true'
+        self.commands.clear()
+        self.deploy(client_only=True)
+        self.assertFalse(any('-' in c or c[-1] == 'es-authorization' for c in self.commands))
+        self.search_settings['RULE_SEARCH_ENABLED'] = 'false'
+        self.deploy()
+        self.assertFalse(any('-' in c or c[-1] == 'es-authorization' for c in self.commands))
+
+    def test_authorization_pointer_and_scripts_cannot_escape_or_silently_fall_back(self):
+        self.prepare_auth_release()
+        self.assertEqual(deployment.authorization_release(self.target), self.release)
+        deployment.check_authorization_files(self.release, True)
+        self.write(self.release / deployment.AUTH_FILES[-1], 'modified')
+        self.assertRaisesRegex(deployment.DeployError, '校验失败', deployment.check_authorization_files, self.release, False)
+        self.write(self.target / deployment.AUTH_RELEASE, '../untrusted')
+        self.assertRaisesRegex(deployment.DeployError, '安装范围', deployment.authorization_release, self.target)
+        self.assertRaisesRegex(deployment.DeployError, '完整 ZIP', deployment.check_authorization_files, self.target, False)
 
     def make_nested_legacy(self):
         self.layout_mode = True
@@ -550,9 +788,12 @@ class DeployTest(unittest.TestCase):
         self.assertRaises(deployment.DeployError, deployment.validate_layout, self.target / 'docker/runtime', self.target)
         self.assertRaises(deployment.DeployError, deployment.validate_layout, self.release, Path.home().resolve())
 
-    def test_successful_zip_update_installs_both_single_service_entry_files(self):
+    def test_successful_zip_update_installs_checked_start_and_stop_entry_files(self):
         entry = self.release / 'install-release.sh'
         self.write(entry, '#!/bin/sh\nexit 0\n')
+        self.write(self.target / 'compose-down.sh', 'older stop entry')
+        stop = self.release / 'compose-down.sh'
+        self.write(stop, 'new stop entry')
         with (self.release / 'SHA256SUMS.txt').open('a', encoding='utf-8') as manifest:
             manifest.write(deployment.digest(entry) + '  install-release.sh\n')
         with patch.object(deployment, '__file__', str(self.release / 'deploy.py')), \
@@ -564,7 +805,11 @@ class DeployTest(unittest.TestCase):
             self.assertFalse((self.target / 'install-release.sh').exists())
             update.side_effect = None
             deployment.main()
-        for name in ('deploy.py', 'install-release.sh'):
+            self.assertEqual((self.target / 'compose-down.sh').read_text(), 'older stop entry')
+            with (self.release / 'SHA256SUMS.txt').open('a', encoding='utf-8') as manifest:
+                manifest.write(deployment.digest(stop) + '  compose-down.sh\n')
+            deployment.main()
+        for name in ('deploy.py', 'install-release.sh', 'compose-down.sh'):
             self.assertEqual((self.target / name).read_bytes(), (self.release / name).read_bytes())
         self.assertRaises(deployment.DeployError, deployment.validate_layout, self.release, Path(self.target.anchor))
 
@@ -713,7 +958,9 @@ class DeployTest(unittest.TestCase):
                  'docker/docker-compose.kibana.ca.yml', 'docker/publish-ports/kibana.yml',
                  'docker/rule-engine-elasticsearch/README.md', 'docker/rule-engine-elasticsearch/setup_es_user.py',
                  'docker/rule-engine-elasticsearch/bootstrap_kibana.py', 'docker/rule-engine-elasticsearch/kibana_access.py',
-                 'docker/rule-engine-elasticsearch/log_replica_policy.py', 'docker/rule-engine-elasticsearch/setup_kibana.py'}
+                 'docker/rule-engine-elasticsearch/log_replica_policy.py', 'docker/rule-engine-elasticsearch/setup_kibana.py',
+                 'docker/es-authorization.compose.yml', 'docker/es-authorization.ca.yml',
+                 'docker/rule-engine-elasticsearch/bootstrap_es.py'}
         for name in names:
             self.write(self.release / name, 'release file')
         deployment.install_app_definitions(self.release, destination, names)
@@ -799,7 +1046,7 @@ class EsServiceRoleTest(unittest.TestCase):
     def provision(self, *, role_only=False):
         def service(method, path):
             self.assertEqual((method, path), ('GET', '/_security/_authenticate'))
-            return {'username': self.user}
+            return {'username': self.user, 'roles': [self.role]}
 
         with patch.object(self.setup_tool, 'client', side_effect=[self.admin, service]), patch.object(self.setup_tool, 'reconcile') as replicas:
             user = self.setup_tool.provision(9200, 'qa', 'admin-test', 'service-test', role_only=role_only)
@@ -850,7 +1097,7 @@ class EsServiceRoleTest(unittest.TestCase):
     def test_discover_grants_merge_from_both_supported_writer_roles_and_survive_cli_rerun(self):
         import kibana_access
         def authenticate(method, path):
-            return {'username': self.user}
+            return {'username': self.user, 'roles': [self.role]}
         for privileges in (['create_index', 'index', 'read', 'maintenance'], ['manage', 'index', 'read']):
             with self.subTest(privileges=privileges):
                 previous = deepcopy(self.legacy)
@@ -878,7 +1125,7 @@ class EsServiceRoleTest(unittest.TestCase):
         self.roles[self.role]['applications'] = [dict(kibana_access.DISCOVER_SETUP[0], resources=['*'])]
         custom = deepcopy(self.roles[self.role])
         with self.assertRaisesRegex(ValueError, '同名角色'):
-            kibana_access.provision_standard_account(self.admin, lambda *_: {'username': self.user},
+            kibana_access.provision_standard_account(self.admin, lambda *_: {'username': self.user, 'roles': [self.role]},
                                                      'qa', 'unused', discover=True)
         self.assertEqual(self.roles[self.role], custom)
         self.assertFalse(self.writes)
@@ -888,7 +1135,9 @@ class KibanaBootstrapTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         with patch.object(sys, 'path', [str(ROOT / 'docker/rule-engine-elasticsearch'), *sys.path]):
+            import bootstrap_es
             import bootstrap_kibana
+        cls.es = bootstrap_es
         cls.tool = bootstrap_kibana
 
     def setUp(self):
@@ -906,36 +1155,61 @@ class KibanaBootstrapTest(unittest.TestCase):
             self.records[path]['enabled'] = True
         return {}
 
+    def client(self, url, user, password, ca):
+        self.assertEqual(url, 'http://elasticsearch:9200')
+        if user == 'elastic':
+            def admin(method, path, *args, **kwargs):
+                if path == '/_security/_authenticate':
+                    return {'username': 'elastic'}
+                return self.api(method, path, *args, **kwargs)
+            return admin
+
+        def authenticate(method, path):
+            self.assertEqual((method, path), ('GET', '/_security/_authenticate'))
+            record = self.records.get('/_security/user/' + user, {})
+            if record.get('password') != password:
+                raise self.es.EsHttpError(method, path, 401)
+            return {'username': user, 'roles': record['roles']}
+        return authenticate
+
+    def prepare_reader(self, username, password):
+        identity = self.client('http://elasticsearch:9200', username, password, None)
+        writes = self.es.reader_plan(self.api, 'qa', username, password, identity)
+        for path, body in writes:
+            self.api('PUT', path, body)
+
     def test_personal_account_reuses_password_and_role_ignores_grant_order(self):
         role, user = '/_security/role/qa_log_reader', '/_security/user/reader'
-        self.tool.prepare_reader(self.api, 'qa', '', '')
+        self.prepare_reader('', '')
         self.assertEqual(self.writes, [role])
-        self.tool.prepare_reader(self.api, 'qa', 'reader', 'initial-reader-password')
+        self.prepare_reader('reader', 'initial-reader-password')
         self.assertEqual(self.records[user]['roles'], ['qa_log_reader'])
         self.records[role]['indices'][0]['names'].reverse()
         self.records[role]['indices'][0]['privileges'].reverse()
         self.records[role]['indices'][0]['allow_restricted_indices'] = False
-        self.tool.prepare_reader(self.api, 'qa', 'reader', 'different-reader-password')
+        self.prepare_reader('reader', 'initial-reader-password')
+        with self.assertRaisesRegex(self.es.EsHttpError, '401'):
+            self.prepare_reader('reader', 'different-reader-password')
         self.assertEqual(self.records[user]['password'], 'initial-reader-password')
         self.assertEqual(self.writes, [role, user])
 
     def test_custom_reader_role_and_existing_account_are_never_overwritten(self):
-        self.tool.prepare_reader(self.api, 'qa', 'reader', 'initial-reader-password')
+        self.prepare_reader('reader', 'initial-reader-password')
         self.writes.clear()
         user, role = self.records['/_security/user/reader'], self.records['/_security/role/qa_log_reader']
         for changes in ({'roles': ['admin']}, {'enabled': False}):
             with self.subTest(changes=changes), patch.dict(user, changes), self.assertRaisesRegex(ValueError, '同名账户'):
-                self.tool.prepare_reader(self.api, 'qa', 'reader', 'different-reader-password')
+                self.prepare_reader('reader', 'different-reader-password')
         role['indices'][0]['field_security'] = {'grant': ['order_no']}
         with self.assertRaisesRegex(ValueError, '同名读者角色'):
-            self.tool.prepare_reader(self.api, 'qa', 'reader', 'different-reader-password')
+            self.prepare_reader('reader', 'initial-reader-password')
         self.assertEqual(user['password'], 'initial-reader-password')
         self.assertEqual(self.writes, [])
 
     def test_existing_personal_account_cannot_activate_a_missing_role_on_failed_setup(self):
         self.records['/_security/user/reader'] = {'roles': ['qa_log_reader', 'operator-role'], 'enabled': True}
         with self.assertRaisesRegex(ValueError, '同名账户'):
-            self.tool.prepare_reader(self.api, 'qa', 'reader', 'unused-reader-password')
+            self.prepare_reader('reader', 'unused-reader-password')
         self.assertFalse(self.writes)
         self.assertNotIn('/_security/role/qa_log_reader', self.records)
 
@@ -944,7 +1218,7 @@ class KibanaBootstrapTest(unittest.TestCase):
             for token in ('', 'provided-service-token'):
                 env = {'MANAGED': mode, 'ES_URL': url, 'SERVICE_TOKEN': token, 'BOOTSTRAP_PASSWORD': 'unused'}
                 with self.subTest(mode=mode, token=bool(token)), patch.dict(self.tool.os.environ, env, clear=True), \
-                        patch.object(self.tool, 'client') as client, patch.object(self.tool, 'ensure_token') as create:
+                        patch.object(self.es, 'client') as client, patch.object(self.tool, 'ensure_token') as create:
                     if token:
                         self.tool.main()
                     else:
@@ -957,20 +1231,23 @@ class KibanaBootstrapTest(unittest.TestCase):
         env = {'MANAGED': 'auto', 'ES_URL': 'http://elasticsearch:9200', 'INDEX_PREFIX': 'qa',
                'BOOTSTRAP_PASSWORD': 'admin-test', 'WRITER_USERNAME': 'qa_logs', 'WRITER_PASSWORD': 'writer-test',
                'READER_USERNAME': 'analyst', 'READER_PASSWORD': 'initial-reader-password', 'SERVICE_TOKEN': 'operator-token'}
-        def client(url, user, password, ca):
-            self.assertEqual(url, env['ES_URL'])
-            if user == 'elastic':
-                return self.api
-            self.assertEqual((user, password), ('qa_logs', 'writer-test'))
-            return lambda *_: {'username': user}
-        with patch.dict(self.tool.os.environ, env, clear=True), patch.object(self.tool, 'client', client), \
+        with patch.dict(self.tool.os.environ, env, clear=True), patch.object(self.es, 'client', self.client), \
+                patch.object(self.tool, 'valid_token', return_value=True) as validate, \
                 patch.object(self.tool, 'ensure_token') as mint:
+            validate.return_value = False
+            with self.assertRaisesRegex(ValueError, 'KIBANA_SERVICE_ACCOUNT_TOKEN'):
+                self.tool.main()
+            self.assertFalse(self.writes)
+            validate.return_value = True
+            self.tool.main()
             self.tool.main()
             self.tool.os.environ['READER_PASSWORD'] = 'changed-in-env'
-            self.tool.main()
+            with self.assertRaisesRegex(self.es.EsHttpError, '401'):
+                self.tool.main()
             mint.assert_not_called()
         self.assertEqual(self.writes, ['/_security/role/qa_log_access', '/_security/user/qa_logs',
-                                      '/_security/role/qa_log_reader', '/_security/user/analyst'])
+                                      '/_security/role/qa_log_reader', '/_security/user/analyst',
+                                      '/_security/role/qa_operations_reader'])
         self.assertEqual(self.records['/_security/user/analyst']['password'], 'initial-reader-password')
 
     def test_service_token_reuse_and_failed_replacement_keep_only_original_file(self):
