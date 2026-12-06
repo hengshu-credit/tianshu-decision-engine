@@ -50,10 +50,8 @@ export function testDescription(withTests, skipJavaBuild) {
 export function writeDeploymentReadme(sourceRoot, stageRoot) {
   // 入口路径使用 ASCII，兼容对 ZIP UTF-8 文件名支持不一致的解压工具。
   writeFileSync(path.join(stageRoot, 'README-DEPLOY.md'), readFileSync(path.join(sourceRoot, 'docs', 'server-upload.md'), 'utf8')
-    .replace('(release-packaging.md)', '(docs/release-packaging.md)')
-    .replace('(blue-green-deployment-design.md)', '(docs/blue-green-deployment-design.md)')
-    .replaceAll('(../docker/', '(docker/')
-    .replace('(deployment-flat-legacy.md)', '(docs/deployment-flat-legacy.md)'))
+    .replace(/\]\(([\w-]+\.md)(?=[)#])/g, '](docs/$1')
+    .replaceAll('(../docker/', '(docker/'))
 }
 
 async function sha256(file) {
@@ -158,6 +156,7 @@ async function main() {
     `构建平台：${buildPlatform}`, `构建镜像：${mavenImage} / ${nodeImage}`,
     `配置：${configRoot ? '附带指定配置；升级保留服务器现有配置' : '仅含示例模板，不含本机凭据'}`,
     `首次部署和日常更新在安装目录执行 bash install-release.sh ${archiveName}.zip，详细说明见 README-DEPLOY.md。`,
+    '单独启动服务：bash install-release.sh start mysql（也支持 redis、es、python 等）；附加 --dry-run 可预览实际 Compose 命令。',
     '目录布局：外层 config/docker 管理生效配置和共享服务，deploy-prod/current 为当前应用，previous 保留上一版。',
     '旧 deploy-prod 首次使用 --adopt-layout 整理；外层原 env 仅为备份，不参与启动。普通更新不重启共享基础设施。',
     '数据库结构由 server 启动时按 schema.sql 比对、升级和复核，结果见 [SchemaUpgrade] 日志。'
@@ -170,7 +169,7 @@ async function main() {
   const digest = await sha256(archive)
   writeFileSync(`${archive}.sha256`, `${digest}  ${path.basename(archive)}\n`)
   const entry = path.join(outputRoot, 'install-release.sh')
-  for (const script of entryScripts) cpSync(path.join(stageRoot, script), path.join(outputRoot, script))
+  for (const script of [...entryScripts, 'deploy.py']) cpSync(path.join(stageRoot, script), path.join(outputRoot, script))
   console.log(`\n部署包：${archive}\nSHA256：${digest}\n校验文件：${archive}.sha256\n部署与更新入口：${entry}\n停止入口：${path.join(outputRoot, 'compose-down.sh')}\n在安装目录执行 bash install-release.sh ${path.basename(archive)}`)
 }
 

@@ -91,6 +91,8 @@ MySQL root、MySQL 应用账号、Redis、Kafka、SFTP、ES 管理员、ES 日�
 
 ## 2. 启动六个基础服务
 
+也可在准备好的安装目录执行 `bash install-release.sh start mysql`。将 `mysql` 换成 `redis`、`kafka`、`es`、`sftp` 或 `clamd` 即可单独启动对应服务。下文的网络、凭据和数据目录准备同样适用。[已有项目、full 拓扑与单服务启动参数](server-upload.md#单独启动服务)
+
 **先启动 MySQL、Redis、Kafka。方式 A 或 B** 使用独立文件，MySQL 首次启动会创建共享网络。已有远程服务时直接填写连接信息。
 
 ~~~bash

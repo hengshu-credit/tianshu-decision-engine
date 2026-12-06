@@ -45,6 +45,7 @@ printf '%s\n' "$checksum" > "$ready/$name.sha256"
 
 mv -- "$release/docker" "$ready/docker"
 install -m 0755 -- "$release/install-release.sh" "$release/compose-down.sh" "$ready/"
+install -m 0644 -- "$release/deploy.py" "$ready/"
 for config in .env.server .env.client; do
   source_config="$release/$config.example"
   if [[ -f "$release/$config" ]]; then source_config="$release/$config"; fi

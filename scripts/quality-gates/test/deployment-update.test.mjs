@@ -62,7 +62,7 @@ test('首次准备实际发布文件，校验失败可重试，重复执行保�
     const success = prepareFiles('installation')
     assert.equal(success.status, 0, success.stderr)
     assert.match(success.stdout, /首次安装文件已准备好/)
-    for (const file of ['docker/runtime/dist/index.html', 'install-release.sh', 'compose-down.sh']) {
+    for (const file of ['docker/runtime/dist/index.html', 'install-release.sh', 'compose-down.sh', 'deploy.py']) {
       assert.equal(readFileSync(path.join(installed, file), 'utf8'), files[file])
     }
     assert.equal(readFileSync(path.join(installed, 'docker/rule-engine-sftp/server.jar'), 'utf8'), files['docker/runtime/server.jar'])

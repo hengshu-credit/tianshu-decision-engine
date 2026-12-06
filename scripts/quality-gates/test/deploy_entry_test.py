@@ -17,6 +17,102 @@ deployment = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(deployment)
 
 
+class SingleServiceTest(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory(prefix='single service ')
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name).resolve()
+        self.docker = self.root / 'docker'
+        self.docker.mkdir()
+        for name in ('mysql', 'redis', 'elasticsearch', 'server', 'full', 'python', 'snapshot'):
+            (self.docker / f'docker-compose.{name}.yml').touch()
+        for name in ('.env.server', '.env.client'):
+            (self.root / name).touch()
+        self.containers = []
+        inventory = patch.object(deployment, 'compose_containers', return_value=self.containers)
+        inventory.start()
+        self.addCleanup(inventory.stop)
+        config = {'name': 'configured', 'services': {name: {} for name in ('mysql', 'redis', 'elasticsearch', 'python-runtime', 'sdk')}}
+        renderer = patch.object(deployment, 'run', return_value=subprocess.CompletedProcess([], 0, json.dumps(config), ''))
+        renderer.start()
+        self.addCleanup(renderer.stop)
+
+    def plan(self, service, **opts):
+        return deployment.single_service_command(['docker-compose'], self.root, service, **opts)
+
+    def container(self, project, base, service, **extra):
+        labels = {'project': project, 'service': service, 'project.config_files': str(base), **extra}
+        self.containers.append({'Config': {'Labels': {'com.docker.compose.' + k: v for k, v in labels.items()}}})
+
+    def test_first_start_selects_only_requested_service_and_python_overlay(self):
+        for name, service, stack in [('mysql', 'mysql', 'mysql'), ('redis', 'redis', 'redis'),
+                                     ('es', 'elasticsearch', 'elasticsearch'), ('python', 'python-runtime', 'server')]:
+            with self.subTest(name=name):
+                args = self.plan(name)
+                self.assertEqual(args[0], 'docker-compose')
+                self.assertIn(str(self.docker / f'docker-compose.{stack}.yml'), args)
+                self.assertEqual(args[args.index('up'):], ['up', '-d', '--no-deps', '--no-recreate',
+                                 '--remove-orphans=false', '--wait', '--wait-timeout', '300', service])
+                self.assertEqual('--profile' in args, name == 'python')
+                if name == 'python':
+                    self.assertIn(str(self.docker / 'docker-compose.python.yml'), args)
+
+    def test_existing_custom_stack_keeps_env_workdir_overrides_and_replicas(self):
+        files = [self.docker / 'docker-compose.full.yml', self.docker / 'docker-compose.snapshot.yml']
+        env = self.root / '.env.server'
+        for _ in range(2):
+            self.container('actual', ','.join(map(str, files)), 'mysql',
+                           **{'project.working_dir': str(self.docker), 'project.environment_file': str(env)})
+        args = self.plan('mysql')
+        self.assertEqual(args[args.index('--project-name') + 1], 'actual')
+        self.assertEqual(args[args.index('--project-directory') + 1], str(self.docker))
+        self.assertEqual([args[i+1] for i, flag in enumerate(args) if flag == '-f'], list(map(str, files)))
+        self.assertEqual([args[i+1] for i, flag in enumerate(args) if flag == '--env-file'], [str(env)])
+        self.assertEqual(args[-3:], ['--scale', 'mysql=2', 'mysql'])
+        self.assertRaises(deployment.DeployError, self.plan, 'mysql', files=[self.docker / 'docker-compose.mysql.yml'])
+
+    def test_shared_full_topology_recovers_without_containers_and_uses_active_config(self):
+        (self.root / 'config').mkdir()
+        self.assertRaisesRegex(deployment.DeployError, '布局|deployment-layout', self.plan, 'redis')
+        for name in ('.env.server', '.env.client'):
+            (self.root / 'config' / name).touch()
+        record = {'project': 'old-project', 'files': ['docker/docker-compose.full.yml'],
+                  'services': ['server'], 'counts': {'server': 2}}
+        (self.root / deployment.LAYOUT_FILE).write_text(json.dumps({'projects': [record]}))
+        args = self.plan('python')
+        self.assertIn('old-project', args)
+        self.assertIn(str(self.docker / 'docker-compose.full.yml'), args)
+        self.assertIn(str(self.root / 'config/.env.client'), args)
+        self.assertNotIn(str(self.root / '.env.server'), args)
+        self.assertEqual(self.plan('sdk')[-1], 'sdk')
+
+    def test_rejects_foreign_project_and_ambiguous_local_candidates(self):
+        self.container('configured', self.root.parent / 'other/docker/docker-compose.redis.yml', 'redis')
+        self.assertRaisesRegex(deployment.DeployError, '其他安装', self.plan, 'redis')
+        self.containers.clear()
+        for project in ('first', 'second'):
+            self.container(project, self.docker / 'docker-compose.full.yml', 'mysql')
+        self.assertRaisesRegex(deployment.DeployError, '多套', self.plan, 'mysql')
+        self.assertIn('second', self.plan('mysql', project='second'))
+
+    def test_preview_and_failed_start_do_not_leave_a_lock_or_enter_the_update_path(self):
+        lock = self.root / '.deploy.lock'
+        with patch.object(Path, 'cwd', return_value=self.root), \
+                patch.object(deployment, 'detect_compose', return_value=['docker-compose']), \
+                patch.object(subprocess, 'run') as execute:
+            deployment.start_service(['redis', '--dry-run'])
+            execute.assert_not_called()
+            lock.mkdir()
+            self.assertRaises(deployment.DeployError, deployment.start_service, ['redis'])
+            self.assertTrue(lock.is_dir())
+            lock.rmdir()
+            execute.return_value = subprocess.CompletedProcess([], 7)
+            self.assertRaisesRegex(deployment.DeployError, '退出码 7', deployment.start_service, ['redis'])
+            self.assertEqual(execute.call_args.args[0][-1], 'redis')
+            self.assertFalse(lock.exists())
+            self.assertFalse((self.root / 'releases').exists())
+
+
 class DeployTest(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory(prefix='tianshu deploy ')
@@ -453,6 +549,23 @@ class DeployTest(unittest.TestCase):
         self.assertRaises(deployment.DeployError, deployment.validate_layout, self.root / 'release', self.target)
         self.assertRaises(deployment.DeployError, deployment.validate_layout, self.target / 'docker/runtime', self.target)
         self.assertRaises(deployment.DeployError, deployment.validate_layout, self.release, Path.home().resolve())
+
+    def test_successful_zip_update_installs_both_single_service_entry_files(self):
+        entry = self.release / 'install-release.sh'
+        self.write(entry, '#!/bin/sh\nexit 0\n')
+        with (self.release / 'SHA256SUMS.txt').open('a', encoding='utf-8') as manifest:
+            manifest.write(deployment.digest(entry) + '  install-release.sh\n')
+        with patch.object(deployment, '__file__', str(self.release / 'deploy.py')), \
+                patch.object(sys, 'argv', ['deploy.py', '--target', str(self.target), '--install-app']), \
+                patch.object(deployment, 'detect_compose', return_value=['docker', 'compose']), \
+                patch.object(deployment, 'install_app_definitions'), patch.object(deployment, 'deploy') as update:
+            update.side_effect = deployment.DeployError('failed update')
+            self.assertRaises(deployment.DeployError, deployment.main)
+            self.assertFalse((self.target / 'install-release.sh').exists())
+            update.side_effect = None
+            deployment.main()
+        for name in ('deploy.py', 'install-release.sh'):
+            self.assertEqual((self.target / name).read_bytes(), (self.release / name).read_bytes())
         self.assertRaises(deployment.DeployError, deployment.validate_layout, self.release, Path(self.target.anchor))
 
     def test_outside_release_fails_before_docker_or_file_updates(self):

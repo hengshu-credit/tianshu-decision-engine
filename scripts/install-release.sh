@@ -2,9 +2,20 @@
 # 在现有安装目录运行，首次和后续发布使用同一入口。
 set -euo pipefail
 
+usage() {
+  printf '%s\n' 'bash install-release.sh 发布包.zip [--sdk] [--migration-script 迁移脚本]' \
+    'bash install-release.sh start 服务 [--dry-run] [-p 原项目名] [-f Compose文件 ...]' \
+    '服务可选 mysql、redis、kafka、es、python、sftp、clamd、kibana、server、web、sdk。'
+}
 if (( $# < 1 )); then
-  echo '在安装目录执行 bash install-release.sh 发布包.zip [--sdk] [--migration-script 迁移脚本]，首次部署和更新使用同一命令。' >&2
+  usage >&2
   exit 2
+fi
+if [[ $1 == --help || $1 == -h ]]; then usage; exit 0; fi
+if [[ $1 == start ]]; then
+  helper="$(dirname -- "${BASH_SOURCE[0]}")/deploy.py"
+  [[ -f "$helper" ]] || { echo '请将同版 deploy.py 放在 install-release.sh 旁，或先用新版 ZIP 执行日常更新。' >&2; exit 1; }
+  exec python3 -B -X utf8 "$helper" "$@"
 fi
 
 target=$(pwd -P)

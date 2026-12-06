@@ -64,6 +64,28 @@ docker compose --env-file .env.server -f docker/docker-compose.clamd.yml up -d -
 3. 待扫描器健康后，在维护窗口使用本安装的 `install-release.sh` 和发布 ZIP 重建应用，使全部 server 副本读取新环境。沿用原 Compose 项目、覆盖文件和副本数。普通容器 restart 不会更新环境变量。可在每个 server 容器内执行 `printenv UPLOAD_ANTIVIRUS_HOST` 核对实际值。若仍为空，请检查原 server Compose 的 environment 段是否传入上述三个变量，以及最后一个覆盖文件是否改写它们。
 4. 返回「离线迁移」重新预检。扫描服务的可用性检查使用小样本，正式写入时仍逐个检测模型原件。当前三项目合集的最大原件约 249 MiB，配置文件为单文件与传输流预留 256 MiB。扫描器健康依赖可用的病毒库，请确保首次初始化及后续更新具备获取病毒库的条件。
 
+## 单独启动服务
+
+在安装目录运行以下任意一条命令。首次准备完成或使用新版 ZIP 更新成功后，`install-release.sh` 和 `deploy.py` 会一起放在安装目录。旧安装也可以直接复制发布包根目录的这两个文件，使用已有的 Compose 定义和生效配置。
+
+```bash
+bash install-release.sh start mysql
+bash install-release.sh start redis
+bash install-release.sh start es
+bash install-release.sh start python
+```
+
+`start` 还支持 `kafka`、`sftp`、`clamd`、`kibana`、`server`、`web` 和 `sdk`。脚本优先使用 `docker compose`，也支持独立的 `docker-compose` v2+。它对所选服务执行 `up -d --no-deps --no-recreate --wait`。已有容器原地启动，重复执行会检查运行状态；尚未创建时按所选定义创建。所用的外部网络、依赖服务、挂载目录和凭据须按[部署教程](deployment-quickstart.md)准备好。Python 首次接入引擎时还要按 [Python 模型包说明](python-model-packages.md)配置两端凭据并使 server 加载覆盖配置。
+
+加 `--dry-run` 可以先查看项目名、环境文件和 Compose 文件。脚本识别本安装运行中或已停止容器的配置，以及共享布局中已登记的项目。全新安装默认使用各服务的独立定义；首次使用 full 拓扑、原容器已被移除且曾指定项目名或覆盖文件时，可显式指定原配置。例如：
+
+```bash
+bash install-release.sh start mysql -p my-engine -f docker/docker-compose.full.yml --dry-run
+bash install-release.sh start python -p my-engine -f docker/docker-compose.full.yml
+```
+
+多个 `-f` 按原启动顺序填写。Python 会自动追加 `docker-compose.python.yml`。共享布局从 `config/` 读取 env。单服务启动和发布更新共用安装目录的部署锁。配置了容器健康检查的服务会等待检查通过，ES 启动后的集群检查见本页 Elasticsearch 一节。首次使用 Kibana 请先完成教程中的账号和令牌引导。
+
 ## 停止部署
 
 将与发布包一同提供的 `compose-down.sh` 放在安装目录，在该目录运行 `bash compose-down.sh --dry-run` 可查看目标项目和服务。运行 `bash compose-down.sh` 停止并移除 server、web 及已部署的 SDK 容器。需要同时关闭本安装管理的 MySQL、Redis、Kafka 等服务时，使用 `bash compose-down.sh --all`，也可加 `--dry-run` 预览。两种模式均保留数据卷和宿主机文件。停机脚本优先使用 `docker compose`，也支持独立的 `docker-compose` v2+。对于只能整组执行 `down` 的旧版 v2，脚本按选定服务执行 `stop` 和 `rm --force`，保留网络。

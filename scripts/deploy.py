@@ -8,6 +8,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -146,7 +147,8 @@ def install_app_definitions(release, target, verified, sdk=False):
               + str(release / kibana), flush=True)
 
 
-def compose_plan(command, target, files, project=None, containers=(), sdk=False, selected=None, env_root=None):
+def compose_plan(command, target, files, project=None, containers=(), sdk=False, selected=None, env_root=None,
+                 env_files=None):
     names = [file.name for file in files]
     if any(name in ('docker-compose.full.yml', 'docker-compose.yml') for name in names):
         envs = ['.env.client', '.env.server']
@@ -158,10 +160,10 @@ def compose_plan(command, target, files, project=None, containers=(), sdk=False,
     if project:
         args += ['--project-name', project]
     env_root = env_root or (target / 'config' if (target / LAYOUT_FILE).is_file() else target)
-    for name in envs:
-        if not (env_root / name).is_file():
-            raise DeployError('首次部署请先填写：' + str(env_root / name))
-        args += ['--env-file', str(env_root / name)]
+    for env_file in env_files or [env_root / name for name in envs]:
+        if not env_file.is_file():
+            raise DeployError('请先填写生效的环境文件：' + str(env_file))
+        args += ['--env-file', str(env_file)]
     for file in files:
         if not file.is_file():
             raise DeployError('原 Compose 文件不存在：' + str(file))
@@ -176,7 +178,9 @@ def compose_plan(command, target, files, project=None, containers=(), sdk=False,
     services = [name for name in APP_SERVICES if name in config['services']
                 and (name in ('server', 'web') or name in counts or sdk or envs == ['.env.client'])]
     if selected is not None:
-        services = [name for name in SERVICE_ORDER if name in selected and name in config['services']]
+        services = [name for name in dict.fromkeys(selected) if name in config['services']]
+        if not services:
+            raise DeployError('Compose 配置中找不到指定服务：' + ', '.join(selected))
     if not services:
         raise DeployError('没有找到可部署的应用服务。')
     # 固定解析后的项目名，保留通过 -p 创建的现有项目和命名卷。
@@ -186,15 +190,20 @@ def compose_plan(command, target, files, project=None, containers=(), sdk=False,
             'files': files, 'project': project or config['name'], 'containers': containers}
 
 
-def container_groups(target, services=APP_SERVICES):
+def compose_containers():
     ids = run(['docker', 'ps', '-aq', '--filter', 'label=com.docker.compose.project']).stdout.split()
     labels_output = run(['docker', 'inspect', '--format', '{{json .Config.Labels}}'] + ids).stdout if ids else ''
-    containers = [{'Config': {'Labels': json.loads(line)}, '_id': identifier}
-                  for identifier, line in zip(ids, labels_output.splitlines()) if line.strip()]
+    return [{'Config': {'Labels': json.loads(line)}, '_id': identifier}
+            for identifier, line in zip(ids, labels_output.splitlines()) if line.strip()]
+
+
+def container_groups(target, services=APP_SERVICES, containers=None):
     groups = {}
+    if containers is None:
+        containers = compose_containers()
     for item in containers:
         labels = item.get('Config', {}).get('Labels') or {}
-        if labels.get('com.docker.compose.service') not in services:
+        if services is not None and labels.get('com.docker.compose.service') not in services:
             continue
         if labels.get('com.docker.compose.oneoff', '').lower() == 'true':
             continue
@@ -205,11 +214,138 @@ def container_groups(target, services=APP_SERVICES):
     return groups
 
 
+def check_install_layout(target):
+    if not (target / LAYOUT_FILE).is_file():
+        if (target / 'config').is_dir() or (target / 'deploy-prod/current').exists():
+            raise DeployError('共享目录缺少 .deployment-layout.json，不能回退读取外层 env 备份；请恢复原布局记录。')
+        if (target / 'deploy-prod/docker').is_dir():
+            raise DeployError('检测到旧 deploy-prod 布局；外层 env 是备份。请在原运行目录操作或先执行 --adopt-layout。')
+
+
+# 第一项是首次启动的默认定义，其他项是可以承载同一服务的现有拓扑。
+SERVER_STACKS = ('docker-compose.server.yml', 'docker-compose.full.yml', 'docker-compose.yml')
+SERVICE_STACKS = {
+    **{s: ('docker-compose.' + s + '.yml', 'docker-compose.full.yml') for s in ('mysql', 'redis', 'kafka')},
+    'elasticsearch': ('docker-compose.elasticsearch.yml',), 'sftp': ('docker-compose.sftp.yml',),
+    'upload-clamd': ('docker-compose.clamd.yml',), 'kibana': ('docker-compose.kibana.yml',),
+    'server': SERVER_STACKS, 'web': SERVER_STACKS, 'python-runtime': SERVER_STACKS,
+    'runtime-sdk': ('docker-compose.client.yml', 'docker-compose.full.yml', 'docker-compose.yml'),
+}
+SERVICE_ALIASES = {'es': 'elasticsearch', 'python': 'python-runtime', 'clamd': 'upload-clamd', 'sdk': 'runtime-sdk'}
+
+
+def existing_service_stack(docker_dir, service, groups, saved, project, files):
+    """优先取服务自身的容器，其次是登记的安装，再匹配其他服务所在的拓扑。"""
+    names = {service, 'sdk'} if service == 'runtime-sdk' else {service}
+    candidates = []
+    for key in groups.keys() | saved.keys():
+        owner, stack = key
+        if not stack or stack[0].parent != docker_dir or (project and owner != project):
+            continue
+        labels = [c['Config']['Labels'] for c in groups.get(key, [])]
+        live = {item['com.docker.compose.service'] for item in labels}
+        recorded = set(saved.get(key, {}).get('services', []))
+        compatible = any(f.name in SERVICE_STACKS[service] for f in stack)
+        if live & names:
+            rank = 0
+        elif recorded & names:
+            rank = 1
+        elif compatible:
+            rank = 2 if service == 'python-runtime' and 'server' in live else 3
+        else:
+            continue
+        if files and stack != files[:len(stack)]:
+            if rank == 0:
+                raise DeployError('指定文件与已有服务的 Compose 配置不同，请保留原文件和覆盖顺序。')
+            continue
+        candidates.append(((rank, -len(stack) if files else 0), key))
+    if not candidates:
+        return None
+    best = min(rank for rank, _ in candidates)
+    matches = [key for rank, key in candidates if rank == best]
+    if len(matches) != 1:
+        raise DeployError('有多套匹配的部署，请用 -p 和 -f 指定原项目及完整 Compose 配置。')
+    return matches[0]
+
+
+def single_service_command(command, target, service, project=None, files=()):
+    check_install_layout(target)
+    docker_dir = target / 'docker'
+    if not docker_dir.is_dir():
+        raise DeployError('请在已准备好 docker/ 和环境配置的天枢安装目录运行。')
+    service = SERVICE_ALIASES.get(service, service)
+    files = tuple((target / f).resolve() for f in files)
+    if files and files[0].parent != docker_dir:
+        raise DeployError('首个 -f 必须指向本安装 docker/ 中的主 Compose 文件。')
+    containers = compose_containers()
+    groups = container_groups(target, services=None, containers=containers)
+    shared = (target / LAYOUT_FILE).is_file()
+    saved = {}
+    if shared:
+        for row in json.loads((target / LAYOUT_FILE).read_text(encoding='utf-8'))['projects']:
+            saved[row['project'], tuple((target / f).resolve() for f in row['files'])] = row
+    key = existing_service_stack(docker_dir, service, groups, saved, project, files)
+    if key:
+        project, original_files = key
+        files = files or original_files
+    files = list(files or [docker_dir / SERVICE_STACKS[service][0]])
+    if service == 'python-runtime' and 'docker-compose.python.yml' not in [file.name for file in files]:
+        files.append(docker_dir / 'docker-compose.python.yml')
+    if service == 'runtime-sdk' and any(f.name == 'docker-compose.full.yml' for f in files):
+        service = 'sdk'
+
+    items = groups.get(key, [])
+    # 保留创建容器时指定的 project-directory、env 顺序和副本数；共享布局以 config/ 为准。
+    contexts = {(c['Config']['Labels'].get('com.docker.compose.project.working_dir', ''),
+                 c['Config']['Labels'].get('com.docker.compose.project.environment_file', '')) for c in items}
+    if len(contexts) > 1:
+        raise DeployError('原项目的工作目录或环境文件不一致，请先核对容器配置。')
+    directory, envs = next(iter(contexts), ('', ''))
+    if directory:
+        command = [*command, '--project-directory', directory]
+    env_files = [Path(p) for p in envs.split(',') if p] if not shared else None
+    plan = compose_plan(command, target, files, project, items, selected=[service], env_files=env_files)
+    for item in containers:
+        labels = item['Config']['Labels']
+        if labels.get('com.docker.compose.project') == plan['project']:
+            first = labels.get('com.docker.compose.project.config_files', '').split(',')[0]
+            if not first or Path(first).resolve().parent != docker_dir:
+                raise DeployError('项目名已被其他安装目录使用：' + plan['project'])
+    args = plan['args'] + ['up', '-d', '--no-deps', '--no-recreate', '--remove-orphans=false',
+                           '--wait', '--wait-timeout', '900' if service == 'upload-clamd' else '300']
+    replicas = plan['counts'].get(service) or saved.get(key, {}).get('counts', {}).get(service)
+    if replicas:
+        args += ['--scale', f'{service}={int(replicas)}']
+    return args + [service]
+
+
+def start_service(argv):
+    parser = argparse.ArgumentParser(prog='install-release.sh start', description='使用本安装的 Compose 配置启动单项服务')
+    parser.add_argument('service', choices=sorted(SERVICE_STACKS.keys() | SERVICE_ALIASES.keys()))
+    parser.add_argument('-p', '--project-name', help='使用原 Compose 项目名')
+    parser.add_argument('-f', '--file', action='append', default=[], help='主 Compose 文件及有序覆盖文件，可重复')
+    parser.add_argument('--dry-run', action='store_true', help='解析配置并打印命令')
+    options = parser.parse_args(argv)
+    target = Path.cwd().resolve()
+    command = detect_compose()
+    with ExitStack() as cleanup:
+        if not options.dry_run:
+            lock = target / '.deploy.lock'
+            try:
+                lock.mkdir()
+            except FileExistsError:
+                raise DeployError('安装目录已有部署操作，请等待完成。') from None
+            cleanup.callback(lock.rmdir)
+        args = single_service_command(command, target, options.service, options.project_name, options.file)
+        print(' '.join(shlex.quote(s) for s in args), flush=True)
+        if not options.dry_run:
+            result = subprocess.run(args, cwd=target, timeout=1800)
+            if result.returncode:
+                raise DeployError(f'Compose 启动 {args[-1]} 失败，退出码 {result.returncode}。')
+
+
 def discover_plans(command, target, sdk=False, client_only=False):
-    if ((target / 'config').is_dir() or (target / 'deploy-prod/current').exists()) and not (target / LAYOUT_FILE).is_file():
-        raise DeployError('共享目录缺少 .deployment-layout.json，不能回退读取外层 env 备份；请恢复原布局记录。')
-    if (target / 'deploy-prod/docker').is_dir() and not (target / LAYOUT_FILE).is_file():
-        raise DeployError('检测到旧 deploy-prod 布局；外层 env 是备份。请先执行 --adopt-layout，不能直接使用外层 env。')
+    check_install_layout(target)
     groups = container_groups(target)
     # 启用可选 profile 后，未重建的 web 可能仍记录同项目的基础 Compose 文件。
     for project, files in list(groups):
@@ -716,6 +852,8 @@ def deploy(release, target, command, sdk=False, client_only=False, migration=Non
 
 
 def main():
+    if sys.argv[1:2] == ['start']:
+        return start_service(sys.argv[2:])
     parser = argparse.ArgumentParser(description='校验、备份、更新 JAR/dist 并重启应用；保留共享基础设施。')
     parser.add_argument('--target', type=Path, default=Path.cwd(), help='固定安装目录，默认当前目录')
     parser.add_argument('--install-app', action='store_true', help='在已配置数据库和 Redis 的新安装目录准备应用部署文件')
@@ -753,6 +891,10 @@ def main():
             if options.install_app:
                 install_app_definitions(release, target, verified, options.sdk)
             deploy(release, target, command, options.sdk, options.client_only, migration)
+            if options.install_app and release != target and 'install-release.sh' in verified:
+                for entry in ('deploy.py', 'install-release.sh'):
+                    replace_file(release / entry, target / entry)
+                (target / 'install-release.sh').chmod(0o755)
     finally:
         lock.rmdir()
 
