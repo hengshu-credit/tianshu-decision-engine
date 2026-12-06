@@ -2,6 +2,10 @@ package com.hengshucredit.rule.server.controller.open;
 
 import com.hengshucredit.rule.server.service.ExecutionDispatch;
 import com.hengshucredit.rule.server.service.ExecutionQueue;
+import com.hengshucredit.rule.server.service.ExecutionOrderResult;
+import com.hengshucredit.rule.server.service.HttpExecutionReceipts;
+import com.hengshucredit.rule.server.artifact.CanonicalJson;
+import com.hengshucredit.rule.server.openapi.OpenApiContractCodec;
 import com.hengshucredit.rule.server.auth.ProjectExecutionGuard;
 
 import com.hengshucredit.rule.core.trace.TraceIdGenerator;
@@ -63,6 +67,7 @@ public class OpenRuleController {
     @Resource
     private RuleIdempotencyService idempotencyService;
     @Resource private ExecutionQueue executionQueue;
+    @Resource private HttpExecutionReceipts receipts;
 
     @PostMapping("/{ruleCode}")
     public ResponseEntity<Object> execute(@PathVariable String ruleCode,
@@ -80,20 +85,42 @@ public class OpenRuleController {
             if (authContext == null) {
                 throw new OpenApiException(OpenApiStatuses.productUnauthorized());
             }
-            resolved = contractService.resolve(authContext.getAuthId(), headers.getFirst("X-Auth-Code"), ruleCode);
-            if (authContext.isInstitutionAccess() && !authContext.canAccessResourceProject(resolved.executionProjectId()))
-                throw new OpenApiException(OpenApiStatuses.requestProductUnauthorized());
-            var caller = authContext.isInstitutionAccess() ? authContext.withExecutionProject(resolved.executionProjectId()) : authContext;
+            var submission = new OpenSubmission();
+            String key = HttpExecutionReceipts.key(headers.getFirst(HttpExecutionReceipts.HEADER), authContext, "OPEN", ruleCode);
+            RuleIdempotencyService.Decision idempotency;
+            try {
+                if (key == null) idempotency = prepare(submission, authContext, headers, body, ruleCode);
+                else {
+                    String authCode = headers.getFirst("X-Auth-Code");
+                    if (authCode == null || !authCode.trim().equals(authContext.getAuthCode()))
+                        throw new OpenApiException(OpenApiStatuses.productUnauthorized());
+                    idempotency = receipts.accept(key, authContext, () -> {
+                        var decision = prepare(submission, authContext, headers, body, ruleCode);
+                        var contract = submission.contract;
+                        var frozen = new FrozenOpen(contract.getPublished().getOpenApiConfigJson(), contract.getOutputReferences());
+                        Long id = decision.getStatus() == RuleIdempotencyService.Status.CONFLICT ? null : decision.state().id();
+                        return new HttpExecutionReceipts.Registration<>(decision, openDigest(contract.getContract(), headers, body),
+                                id, null, CanonicalJson.write(frozen));
+                    });
+                }
+            } catch (HttpExecutionReceipts.Replay replay) {
+                var receipt = replay.receipt();
+                traceId = receipt.trace();
+                var frozen = CanonicalJson.readSnapshot(receipt.contract(), FrozenOpen.class);
+                var contract = OpenApiContractCodec.parse(frozen.config());
+                submission.contract = new OpenApiContractService.ResolvedContract(null, null, null, contract,
+                        List.of(), Map.of(), frozen.outputs());
+                if (!receipt.digest().equals(openDigest(contract, headers, body)))
+                    return render(contract, new OpenApiStatus(PlatformCode.IDEMPOTENCY_CONFLICT, null), traceId,
+                            errorValues("幂等键已被其他请求使用且请求内容不同"));
+                idempotency = idempotencyService.replay(traceId);
+            } finally {
+                resolved = submission.contract;
+            }
+            var caller = submission.caller;
             admissionCaller = caller;
-            traceId = traceId(resolved);
-            Map<String, Object> params = requestMapper.map(resolved.getContract(), body,
-                    firstHeaders(headers), resolved.getInputReferences());
-            fieldValidationService.validateInputFields(resolved.getInputFields(), params);
-            var dispatch = ExecutionDispatch.open(authContext, resolved.getContract().isRecordTrace()
-                    || resolved.getContract().isReturnTrace(), resolved.getContract().isRecordTrace());
-            RuleIdempotencyService.Decision idempotency = idempotencyService == null ? null
-                    : idempotencyService.submit(resolved.getPublished(), resolved.executionProjectId(), params,
-                            dispatch, executionQueue != null);
+            if (traceId == null) traceId = traceId(resolved);
+            Map<String,Object> params = submission.params;
             if (idempotency != null && hasText(idempotency.getRootTraceId())) traceId = idempotency.getRootTraceId();
             activeIdempotency = idempotency != null && idempotency.isClaimed() ? idempotency : null;
             if (idempotency == null) {
@@ -109,29 +136,15 @@ public class OpenRuleController {
                 return render(resolved.getContract(), status,
                         traceId, result.isSuccess() ? outputValues(resolved, result) : errorValues(result));
             }
-            if (idempotency.getStatus() == RuleIdempotencyService.Status.COMPLETED) {
-                RuleResult cached = idempotency.getResult();
-                if (hasText(cached.getTraceId())) traceId = cached.getTraceId();
-                OpenApiStatus cachedStatus = statusForResult(cached);
-                return render(resolved.getContract(), cachedStatus,
-                        traceId, cached.isSuccess() ? outputValues(resolved, cached) : errorValues(cached));
-            }
-            if (idempotency.getStatus() == RuleIdempotencyService.Status.CONFLICT) {
-                return render(resolved.getContract(), new OpenApiStatus(PlatformCode.IDEMPOTENCY_CONFLICT, null),
-                        traceId, errorValues("幂等键已被其他请求使用且请求内容不同"));
-            }
-            if (idempotency.getStatus() == RuleIdempotencyService.Status.IN_PROGRESS) {
-                return render(resolved.getContract(), new OpenApiStatus(PlatformCode.EXECUTION_IN_PROGRESS, null),
-                        traceId, errorValues("相同幂等键的请求正在执行"));
-            }
+            var saved = storedResponse(resolved, idempotency, traceId);
+            if (saved != null) return saved;
             OpenApiContractService.ResolvedContract executionContract = resolved;
             if (executionQueue != null) {
                 admitted = executionQueue.enter(caller);
                 if (!admitted) return deferOpen(resolved, traceId);
                 permit = executionQueue.permit(authContext);
                 idempotency = idempotencyService.resumeAccepted(idempotency.state(), resolved.getPublished(), params);
-                if (!idempotency.isClaimed()) return render(resolved.getContract(), new OpenApiStatus(PlatformCode.RESULT_PENDING, null), traceId,
-                        errorValues("订单已接收，可按追踪号查询执行结果"));
+                if (!idempotency.isClaimed()) return storedResponse(resolved, idempotencyService.replay(traceId), traceId);
                 activeIdempotency = idempotency;
             }
             var decision = idempotency;
@@ -154,22 +167,25 @@ public class OpenRuleController {
         } catch (ProjectExecutionGuard.Rejected busy) {
             return deferOpen(resolved, traceId);
         } catch (OpenRuleExecutionExecutor.TimedOut e) {
-            releaseIdempotency(activeIdempotency, e.getMessage());
+            if (!releasedWithoutUncertainty(activeIdempotency, e.getMessage())) return uncertain(resolved, traceId);
             return renderSafely(resolved, OpenApiStatuses.requestTimeout(),
                     traceId, errorValues("请求处理超时"));
         } catch (OpenRuleExecutionExecutor.Busy e) {
-            releaseIdempotency(activeIdempotency, e.getMessage());
+            if (!releasedWithoutUncertainty(activeIdempotency, e.getMessage())) return uncertain(resolved, traceId);
             return renderSafely(resolved, OpenApiStatuses.qpsConcurrencyExceeded(),
                     traceId, errorValues("QPS 或并发超过限制"));
         } catch (OpenApiException e) {
-            releaseIdempotency(activeIdempotency, e.getMessage());
+            if (!releasedWithoutUncertainty(activeIdempotency, e.getMessage())) return uncertain(resolved, traceId);
             return renderSafely(resolved, e.getStatus(), traceId, errorValues(e.getMessage()));
+        } catch (com.hengshucredit.rule.model.PlatformException denied) {
+            if (!releasedWithoutUncertainty(activeIdempotency, denied.getMessage())) return uncertain(resolved, traceId);
+            return renderSafely(resolved, new OpenApiStatus(denied.platformStatus(), denied.getDetail()), traceId, errorValues(denied.getDetail()));
         } catch (FieldValidationException e) {
-            releaseIdempotency(activeIdempotency, e.getMessage());
+            if (!releasedWithoutUncertainty(activeIdempotency, e.getMessage())) return uncertain(resolved, traceId);
             return renderSafely(resolved, OpenApiStatuses.parameterValidation(e.getMessage()),
                     traceId, validationErrorValues(e));
         } catch (RuntimeException e) {
-            releaseIdempotency(activeIdempotency, e.getMessage());
+            if (!releasedWithoutUncertainty(activeIdempotency, e.getMessage())) return uncertain(resolved, traceId);
             ExecutionCapacityException capacity = ExecutionCapacityException.find(e);
             if (capacity != null) {
                 return renderSafely(resolved, capacityStatus(capacity.getMessage()), traceId, errorValues(capacity));
@@ -186,16 +202,80 @@ public class OpenRuleController {
         }
     }
 
+    private ResponseEntity<Object> storedResponse(OpenApiContractService.ResolvedContract resolved,
+                                                 RuleIdempotencyService.Decision decision, String traceId) {
+        if (decision.getStatus() == RuleIdempotencyService.Status.COMPLETED) {
+            RuleResult cached = decision.getResult();
+            return render(resolved.getContract(), statusForResult(cached), hasText(cached.getTraceId()) ? cached.getTraceId() : traceId,
+                    cached.isSuccess() ? outputValues(resolved, cached) : errorValues(cached));
+        }
+        if (decision.getStatus() == RuleIdempotencyService.Status.CONFLICT)
+            return render(resolved.getContract(), new OpenApiStatus(PlatformCode.IDEMPOTENCY_CONFLICT, null),
+                    traceId, errorValues("幂等键已被其他请求使用且请求内容不同"));
+        if (decision.getStatus() != RuleIdempotencyService.Status.IN_PROGRESS) return null;
+        var state = decision.state();
+        if (state != null && !"PENDING".equals(ExecutionOrderResult.disposition(state.status(), state.leaseUntil()))) {
+            var failure = ExecutionOrderResult.failure("SUCCEEDED".equals(state.status()) ? "OUTCOME_UNKNOWN" : state.status(),
+                    traceId, state.attemptNo(), state.errorMessage());
+            return render(resolved.getContract(), new OpenApiStatus(failure.status(), failure.getDetail()),
+                    traceId, errorValues(failure.getDetail()));
+        }
+        return render(resolved.getContract(), new OpenApiStatus(PlatformCode.EXECUTION_IN_PROGRESS, null),
+                traceId, errorValues(state == null ? "相同幂等键的请求正在执行" : "订单状态 " + state.status()));
+    }
+
+    private static final class OpenSubmission {
+        OpenApiContractService.ResolvedContract contract;
+        Map<String,Object> params;
+        ProjectAuthContext caller;
+    }
+    private record FrozenOpen(String config, Map<String,String> outputs) {}
+
+    private RuleIdempotencyService.Decision prepare(OpenSubmission submission, ProjectAuthContext auth, HttpHeaders headers,
+                                                    Object body, String ruleCode) {
+        var resolved = contractService.resolve(auth.getAuthId(), headers.getFirst("X-Auth-Code"), ruleCode);
+        submission.contract = resolved;
+        if (auth.isInstitutionAccess() && !auth.canAccessResourceProject(resolved.executionProjectId()))
+            throw new OpenApiException(OpenApiStatuses.requestProductUnauthorized());
+        submission.caller = auth.isInstitutionAccess() ? auth.withExecutionProject(resolved.executionProjectId()) : auth;
+        submission.params = requestMapper.map(resolved.getContract(), body, firstHeaders(headers), resolved.getInputReferences());
+        fieldValidationService.validateInputFields(resolved.getInputFields(), submission.params);
+        var dispatch = ExecutionDispatch.open(auth, resolved.getContract().isRecordTrace() || resolved.getContract().isReturnTrace(),
+                resolved.getContract().isRecordTrace());
+        return idempotencyService == null ? null : idempotencyService.submit(resolved.getPublished(), resolved.executionProjectId(),
+                submission.params, dispatch, executionQueue != null);
+    }
+
+    private String openDigest(OpenApiContract contract, HttpHeaders headers, Object body) {
+        Map<String,String> mappedHeaders = new java.util.TreeMap<>();
+        for (var mapping : contract.getRequestMappings()) {
+            if ("HEADER".equalsIgnoreCase(mapping.getSourceType())) {
+                String name = mapping.getSourcePath().trim().toLowerCase(java.util.Locale.ROOT);
+                mappedHeaders.put(name, headers.getFirst(name));
+            }
+        }
+        return HttpExecutionReceipts.digest(java.util.Arrays.asList(body, mappedHeaders));
+    }
+
     private ResponseEntity<Object> deferOpen(OpenApiContractService.ResolvedContract resolved, String traceId) {
         executionQueue.defer(false, traceId);
         return render(resolved.getContract(), new OpenApiStatus(PlatformCode.RESULT_PENDING, null), traceId,
                 errorValues("订单已接收，可按追踪号查询执行结果"));
     }
 
-    private void releaseIdempotency(RuleIdempotencyService.Decision decision, String message) {
-        if (decision != null && idempotencyService != null) {
+    private boolean releasedWithoutUncertainty(RuleIdempotencyService.Decision decision, String message) {
+        if (decision == null) return true;
+        try {
             idempotencyService.release(decision, hasText(message) ? message : "规则执行异常");
-        }
+            return decision.state() == null || decision.state().dispatchJson() == null;
+        } catch (RuntimeException unavailable) {
+            return false;
+        } finally { idempotencyService.clear(decision); }
+    }
+
+    private ResponseEntity<Object> uncertain(OpenApiContractService.ResolvedContract resolved, String trace) {
+        return renderSafely(resolved, new OpenApiStatus(PlatformCode.EXECUTION_UNKNOWN, "暂时无法确认订单结果，请按追踪号核实"),
+                trace, errorValues("订单状态待核实"));
     }
 
     private OpenApiStatus statusForResult(RuleResult result) {

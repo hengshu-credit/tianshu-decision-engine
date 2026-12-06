@@ -104,4 +104,12 @@ public final class CanonicalJson {
             throw new IllegalArgumentException("JSON 格式无效", e);
         }
     }
+
+    public static Map<String, Object> readOrderParams(String value) {
+        try {
+            return MAPPER.readerFor(new TypeReference<Map<String,Object>>() {})
+                    .with(com.fasterxml.jackson.databind.DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS)
+                    .readValue(value);
+        } catch (IOException invalid) { throw new IllegalArgumentException("订单入参快照无效", invalid); }
+    }
 }

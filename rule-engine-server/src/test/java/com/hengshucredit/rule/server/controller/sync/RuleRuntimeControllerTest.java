@@ -23,6 +23,34 @@ import java.lang.reflect.Proxy;
 public class RuleRuntimeControllerTest {
 
     @Test
+    public void directCredentialCannotReadOrResumeAnotherOrderInTheSameProject() {
+        var owner = ProjectAuthContext.direct(8L, "P8", 31L, "A", "BASIC");
+        var sibling = ProjectAuthContext.direct(8L, "P8", 32L, "B", "BASIC");
+        var saved = com.hengshucredit.rule.server.artifact.CanonicalJson.write(
+                com.hengshucredit.rule.server.service.ExecutionDispatch.of(owner, "app", false, null));
+        var rule = new RuleExecutionStateService.State(1L,8L,9L,"R","key","digest","rule","SUCCEEDED",1,
+                3L,3L,"a",null,"{\"success\":true}",null,null,null,null,saved);
+        var controller = new RuleRuntimeController();
+        ReflectionTestUtils.setField(controller, "stateService", new RuleExecutionStateService() {
+            @Override public State findByRootTraceId(String trace) { return "rule".equals(trace) ? rule : null; }
+        });
+        ReflectionTestUtils.setField(controller, "experimentStateService", new com.hengshucredit.rule.server.service.RuleExperimentExecutionStateService() {
+            @Override public TraceRequest byTrace(String trace) {
+                return new TraceRequest(8L,"EX",null,"SUCCEEDED",1,"{\"success\":true}",null,null,saved);
+            }
+        });
+        var request = new MockHttpServletRequest();
+        for (String trace : java.util.List.of("rule", "experiment")) {
+            owner.withToken(11L,"renewed","VALID").attach(request);
+            Assert.assertEquals("000000", controller.getExecutionResult(trace, request).getCode());
+            sibling.attach(request);
+            Assert.assertEquals("501001", controller.getExecutionStatus(trace, request).getCode());
+            Assert.assertEquals("501001", controller.getExecutionResult(trace, request).getCode());
+            Assert.assertEquals("501001", controller.resumeExecution(trace, null, request).getCode());
+        }
+    }
+
+    @Test
     public void institutionOrderIsVisibleOnlyToItsCredentialAndRenewedToken() {
         var owner = ProjectAuthContext.institution(20L, 7L, "I7", "HMAC_SHA256", null, true);
         var dispatch = com.hengshucredit.rule.server.service.ExecutionDispatch.of(owner, "app", false, null);
@@ -190,7 +218,7 @@ public class RuleRuntimeControllerTest {
     }
 
     @Test
-    public void retryableFailureRemainsIntermediateAndResultEndpointWaits() {
+    public void retryableFailureKeepsDiagnosticsAndEndsPollingUntilExplicitResume() {
         RuleExecutionStateService.State retryable = new RuleExecutionStateService.State(
                 3L, 8L, 9L, "credit_rule", "key", "digest", "trace-retry", "FAILED_RETRYABLE", 3,
                 3L, 3L, "artifact", "{\"steps\":{}}", "{\"success\":false}", null, null, null, null);
@@ -206,7 +234,11 @@ public class RuleRuntimeControllerTest {
         Assert.assertEquals("FAILED_RETRYABLE", status.getData().getStatus());
         Assert.assertNull(status.getData().getResult());
         Assert.assertNotNull(status.getData().getIntermediate());
-        Assert.assertEquals("400008", controller.getExecutionResult("trace-retry", request).getCode());
+        Assert.assertEquals("FAILED", status.getData().getPollingDisposition());
+        var result = controller.getExecutionResult("trace-retry", request);
+        Assert.assertEquals("200001", result.getCode());
+        Assert.assertEquals("trace-retry", result.getTraceId());
+        Assert.assertEquals(3, ((Map<?,?>) result.getData()).get("attemptNo"));
     }
 
     @Test

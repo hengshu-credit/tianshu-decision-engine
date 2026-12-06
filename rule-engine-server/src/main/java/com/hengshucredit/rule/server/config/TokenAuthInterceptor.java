@@ -195,18 +195,20 @@ public class TokenAuthInterceptor implements HandlerInterceptor {
     static boolean institutionRoute(String method, String uri) {
         if ("GET".equals(method)) return uri.matches("/api/rule/runtime/executions/[^/]+(?:/result)?");
         return "POST".equals(method) && (uri.equals("/api/rule/auth/token")
-                || uri.matches("/api/rule/(?:sync/execute|runtime/experiment/execute|openapi)/[^/]+")
+                || uri.matches("/api/rule/(?:sync/(?:execute|orders)|runtime/experiment/execute|openapi)/[^/]+")
                 || uri.matches("/api/rule/runtime/executions/[^/]+/resume"));
     }
 
     private static boolean deferredExecution(String uri) {
         return uri.startsWith("/api/rule/runtime/experiment/execute/") || uri.startsWith("/api/rule/sync/execute/")
+                || uri.startsWith("/api/rule/sync/orders/")
                 || uri.startsWith("/api/rule/openapi/");
     }
 
     static boolean isExecutionPath(String uri) {
         return uri != null && (uri.startsWith("/api/rule/openapi/")
                 || uri.startsWith("/api/rule/sync/execute/")
+                || uri.startsWith("/api/rule/sync/orders/")
                 || uri.startsWith("/api/rule/runtime/experiment/execute/")
                 || uri.startsWith("/api/rule/runtime/executions/") && uri.endsWith("/resume"));
     }

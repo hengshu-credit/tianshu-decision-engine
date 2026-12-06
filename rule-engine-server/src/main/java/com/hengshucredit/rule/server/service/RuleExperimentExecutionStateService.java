@@ -19,6 +19,7 @@ import java.util.UUID;
 @Service
 public class RuleExperimentExecutionStateService {
     @Resource private JdbcTemplate jdbcTemplate;
+    @Resource private ExecutionOrderLifetime lifetime = ExecutionOrderLifetime.DEFAULT;
     @Resource private RuleExecutionStateService ruleStates;
     @Resource private ExecutionLeaseHeartbeat heartbeat;
     private final ThreadLocal<Decision> active = new ThreadLocal<>();
@@ -79,8 +80,8 @@ public class RuleExperimentExecutionStateService {
         String pin = CanonicalJson.write(selection);
         // Lease and selection are checked in the same write, before any group source or action starts.
         int changed = jdbcTemplate.update("UPDATE rule_experiment_execution_state SET dispatch_json=JSON_SET(COALESCE(dispatch_json,JSON_OBJECT()),?,CAST(? AS JSON)), "
-                        + "lease_until=DATE_ADD(NOW(6),INTERVAL 120 SECOND) WHERE id=? AND lease_owner=? AND lease_until>NOW(6) "
-                        + "AND (JSON_EXTRACT(dispatch_json,?) IS NULL OR JSON_EXTRACT(dispatch_json,?)=CAST(? AS JSON))",
+                        + "lease_until=DATE_ADD(NOW(6),INTERVAL 120 SECOND) WHERE id=? AND lease_owner=?" + lifetime.liveLease()
+                        + " AND (JSON_EXTRACT(dispatch_json,?) IS NULL OR JSON_EXTRACT(dispatch_json,?)=CAST(? AS JSON))",
                 path, pin, decision.state.id(), decision.owner, path, path, pin);
         if (changed != 1) throw new ConfigurationConflict("实验订单执行权、分组或策略修订已变更，请核对后恢复");
     }
@@ -96,7 +97,15 @@ public class RuleExperimentExecutionStateService {
                             String configDigest, ExecutionDispatch dispatch) {
         boolean keyed = request.getRequestKey() != null && !request.getRequestKey().isBlank();
         String key = sha256(keyed ? request.getRequestKey().trim() : UUID.randomUUID().toString());
-        if (dispatch != null) key = ExecutionDispatch.credentialKey(key, dispatch.institutionId(), dispatch.authId());
+        if (keyed && dispatch != null) {
+            var legacy = dispatch.institutionId() == null ? find(projectId, experimentId, key) : null;
+            if (legacy != null && legacy.dispatchJson() == null) {
+                deleteExpired(projectId, experimentId, key);
+                legacy = find(projectId, experimentId, key);
+                if (legacy != null && legacy.dispatchJson() == null) throw ExecutionDispatch.unattributedOrder();
+            }
+            key = dispatch.businessKey(key, legacy == null ? null : legacy.dispatchJson());
+        }
         String json = CanonicalJson.write(request);
         String digest = sha256(json);
         if (keyed) deleteExpired(projectId, experimentId, key);
@@ -108,18 +117,24 @@ public class RuleExperimentExecutionStateService {
                 projectId, experimentId, experimentCode, key, digest, json, trace, configDigest, CanonicalJson.write(dispatch));
         var state = find(projectId, experimentId, key);
         if (state == null) throw new IllegalStateException("实验订单登记失败");
-        if (!digest.equals(state.requestDigest())) return Decision.conflict();
-        if ("SUCCEEDED".equals(state.status()) && state.resultJson() != null)
-            return Decision.completed(state, RuleExperimentExecutionStateService.readResult(state.resultJson()));
-        if (!configDigest.equals(state.configDigest()) && state.dispatchJson()!=null && !canAdoptRoutingRepair(state, request)) return Decision.conflict();
-        if ("QUEUED".equals(state.status()) || "RUNNING".equals(state.status()) && Boolean.TRUE.equals(jdbcTemplate.queryForObject(
-                "SELECT lease_until<NOW(6) FROM rule_experiment_execution_state WHERE id=?", Boolean.class, state.id())))
-            return Decision.queued(state);
-        if (state.leaseOwner() == null && jdbcTemplate.update("UPDATE rule_experiment_execution_state SET status='QUEUED',lease_until=NULL,"
-                        + "dispatch_json=JSON_MERGE_PATCH(COALESCE(dispatch_json,JSON_OBJECT()),CAST(? AS JSON)),request_json=COALESCE(request_json,?),config_digest=?,finish_time=NULL,expire_time=DATE_ADD(NOW(6),INTERVAL 1 DAY) "
-                        + "WHERE id=? AND attempt_no=? AND status=? AND config_digest=? AND lease_owner IS NULL",
-                CanonicalJson.write(dispatch), json, configDigest, state.id(), state.attemptNo(), state.status(), state.configDigest()) == 1)
-            return Decision.queued(state);
+        if (!digest.equals(state.requestDigest())) return Decision.conflict(state);
+        if (trace.equals(state.experimentTraceId()) && "QUEUED".equals(state.status())) return Decision.queued(state);
+        return replay(state);
+    }
+
+    public Decision replay(String trace) {
+        var state = readState("experiment_trace_id=?", trace);
+        if (state == null) throw new IllegalStateException("实验订单已过保留期");
+        return replay(state);
+    }
+
+    private Decision replay(State state) {
+        if ("SUCCEEDED".equals(state.status()) && state.resultJson() != null) {
+            try { return Decision.completed(state, readSuccessfulResult(state.resultJson(), state.experimentTraceId())); }
+            catch (com.hengshucredit.rule.model.PlatformException invalid) {
+                if (invalid.platformStatus() != com.hengshucredit.rule.model.PlatformCode.EXECUTION_UNKNOWN) throw invalid;
+            }
+        }
         return Decision.inProgress(state);
     }
 
@@ -158,16 +173,15 @@ public class RuleExperimentExecutionStateService {
         }
         if (traceId != null && !traceId.equals(state.experimentTraceId())) return Decision.conflict();
         if (!requestDigest.equals(state.requestDigest())) return Decision.conflict();
-        if ("SUCCEEDED".equals(state.status()) && state.resultJson() != null) {
-            return Decision.completed(state, RuleExperimentExecutionStateService.readResult(state.resultJson()));
-        }
+        if ("SUCCEEDED".equals(state.status())) return replay(state);
         if (!configDigest.equals(state.configDigest()) && state.dispatchJson() != null && !canAdoptRoutingRepair(state, request)) return Decision.conflict();
         String owner = UUID.randomUUID().toString();
         boolean claimed = jdbcTemplate.update("UPDATE rule_experiment_execution_state SET lease_owner=?, "
                         + "lease_until=DATE_ADD(NOW(6), INTERVAL 120 SECOND), expire_time=DATE_ADD(NOW(6), INTERVAL 86400 SECOND), "
                         + "attempt_no=attempt_no+1, config_digest=?, request_json=COALESCE(request_json,?), status='RUNNING', result_json=NULL, finish_time=NULL "
                         + "WHERE id=? AND (status<>'SUCCEEDED' OR config_digest<>?) "
-                        + "AND (lease_owner IS NULL OR lease_until<NOW(6) OR lease_owner=?) AND attempt_no=? "
+                        + ExecutionOrderLifetime.RECLAIMABLE + lifetime.withinWindow()
+                        + " AND (lease_owner IS NULL OR lease_until<NOW(6) OR lease_owner=?) AND attempt_no=? "
                         + "AND (dispatch_json IS NULL OR config_digest=? OR (status='PAUSED_ROUTING' AND JSON_EXTRACT(dispatch_json,'$.strategy') IS NULL))",
                 owner, configDigest, requestJson, state.id(), configDigest, owner, state.attemptNo(), configDigest) == 1;
         if (!claimed && !configDigest.equals(state.configDigest())) return Decision.conflict();
@@ -180,7 +194,8 @@ public class RuleExperimentExecutionStateService {
         int changed = jdbcTemplate.update("UPDATE rule_experiment_execution_state SET status='RUNNING',attempt_no=attempt_no+1,"
                         + "lease_owner=?,lease_until=DATE_ADD(NOW(6),INTERVAL 120 SECOND),expire_time=DATE_ADD(NOW(6),INTERVAL 1 DAY),"
                         + "finish_time=NULL,result_json=NULL WHERE id=? AND experiment_trace_id=? AND attempt_no=? AND "
-                        + "(status='QUEUED' OR (status IN ('RUNNING','WAITING_EXTERNAL') AND lease_until<=NOW(6)))", owner,id,trace,attempt);
+                        + "(status='QUEUED' OR (status IN ('RUNNING','WAITING_EXTERNAL') AND lease_until<=NOW(6)))"
+                        + lifetime.withinWindow(), owner,id,trace,attempt);
         if (changed != 1) return null;
         State claimed = readState("id=? AND lease_owner=?", id,owner);
         if (claimed == null) throw new IllegalStateException("实验订单执行权已失效");
@@ -189,7 +204,7 @@ public class RuleExperimentExecutionStateService {
 
     public void awaitStrategy(Decision decision) {
         jdbcTemplate.update("UPDATE rule_experiment_execution_state SET status='QUEUED',lease_owner=NULL,"
-                        + "lease_until=DATE_ADD(NOW(6),INTERVAL 3 SECOND) WHERE id=? AND lease_owner=? AND lease_until>NOW(6)",
+                        + "lease_until=DATE_ADD(NOW(6),INTERVAL 3 SECOND) WHERE id=? AND lease_owner=?" + lifetime.liveLease(),
                 decision.state.id(), decision.owner);
     }
 
@@ -205,28 +220,44 @@ public class RuleExperimentExecutionStateService {
                             @com.fasterxml.jackson.annotation.JsonUnwrapped RuleExperimentExecuteResult result) { }
 
     static String writeResult(RuleExperimentExecuteResult result) {
-        return result == null ? "null" : CanonicalJson.write(new Snapshot(2, result));
+        return result == null ? "null" : ExecutionOrderResult.protect(CanonicalJson.write(new Snapshot(3, result)));
     }
 
     public static RuleExperimentExecuteResult readResult(String json) {
         if (json == null || "null".equals(json)) return null;
+        json = ExecutionOrderResult.verified(json);
         // Legacy experiment snapshots may contain FastJSON object references.
         if (!json.contains("\"$ref\"")) return CanonicalJson.readSnapshot(json, RuleExperimentExecuteResult.class);
         var raw = JSON.parseObject(json, com.alibaba.fastjson.parser.Feature.DisableSpecialKeyDetect);
-        return Integer.valueOf(2).equals(raw.getInteger("snapshotVersion"))
+        return raw.getIntValue("snapshotVersion") >= 2
                 ? CanonicalJson.readSnapshot(json, RuleExperimentExecuteResult.class)
                 : JSON.parseObject(json, RuleExperimentExecuteResult.class);
     }
 
+    public static RuleExperimentExecuteResult readSuccessfulResult(String json, String traceId) {
+        try {
+            var result = readResult(json);
+            if (result == null || !result.isSuccess() || result.getPlatformCode() != null &&
+                    !com.hengshucredit.rule.model.PlatformCode.SUCCESS.code().equals(result.getPlatformCode()) || result.getExperimentTraceId() != null
+                    && !java.util.Objects.equals(traceId, result.getExperimentTraceId())) throw ExecutionOrderResult.invalidSnapshot();
+            return result;
+        } catch (IllegalArgumentException | com.alibaba.fastjson.JSONException invalid) { throw ExecutionOrderResult.invalidSnapshot(); }
+    }
+
     public void complete(Decision decision, RuleExperimentExecuteResult result) {
         if (decision == null || !decision.claimed) return;
+        if (decision.state.dispatchJson() != null && (result == null || result.getExperimentTraceId() != null
+                && !java.util.Objects.equals(result.getExperimentTraceId(), decision.getTraceId())))
+            throw new IllegalStateException("引擎未返回原订单的有效实验结果");
         int changed = jdbcTemplate.update("UPDATE rule_experiment_execution_state SET status=?, result_json=?, "
-                        + "error_message=?, lease_owner=NULL, lease_until=CASE WHEN ? THEN DATE_ADD(NOW(6),INTERVAL 30 SECOND) ELSE NULL END, finish_time=NOW(6) "
-                        + "WHERE id=? AND lease_owner=? AND lease_until>NOW(6)",
+                        + "error_message=LEFT(?,1024), lease_owner=NULL, lease_until=CASE WHEN ? THEN DATE_ADD(NOW(6),INTERVAL 30 SECOND) ELSE NULL END, "
+                        + "expire_time=TIMESTAMPADD(DAY,1,NOW(6)), " + lifetime.renewBoundReceipt() + ", finish_time=NOW(6) "
+                        + "WHERE id=? AND lease_owner=?" + lifetime.liveLease(),
                 result != null && result.isSuccess() ? "SUCCEEDED"
                         : result != null && result.routingPaused() ? "PAUSED_ROUTING"
                         : result != null && result.platformStatus() == com.hengshucredit.rule.model.PlatformCode.RESULT_PENDING
-                        ? "WAITING_EXTERNAL" : "FAILED_RETRYABLE",
+                        ? "WAITING_EXTERNAL" : result != null && result.platformStatus() == com.hengshucredit.rule.model.PlatformCode.EXECUTION_UNKNOWN
+                        ? "OUTCOME_UNKNOWN" : "FAILED_RETRYABLE",
                 writeResult(result), result == null ? "实验结果为空" : result.getErrorMessage(),
                 !"CACHE_THEN_CALL".equals(decision.externalRecoveryMode) && canPollOriginal(decision.getTraceId(), result), decision.state.id(), decision.owner);
         if (changed != 1) throw new IllegalStateException("实验执行租约已失效，无法提交旧尝试结果");
@@ -239,9 +270,9 @@ public class RuleExperimentExecutionStateService {
 
     public void release(Decision decision, String errorMessage) {
         if (decision == null || !decision.claimed) return;
-        jdbcTemplate.update("UPDATE rule_experiment_execution_state SET status='FAILED_RETRYABLE', "
-                        + "error_message=?, lease_owner=NULL, lease_until=NULL, finish_time=NOW(6) "
-                        + "WHERE id=? AND lease_owner=? AND lease_until>NOW(6)",
+        jdbcTemplate.update("UPDATE rule_experiment_execution_state SET status=IF(dispatch_json IS NULL,'FAILED_RETRYABLE','OUTCOME_UNKNOWN'), "
+                        + "error_message=LEFT(?,1024), lease_owner=NULL, lease_until=NULL, finish_time=NOW(6) "
+                        + "WHERE id=? AND lease_owner=?" + lifetime.liveLease(),
                 errorMessage, decision.state.id(), decision.owner);
     }
 
@@ -252,15 +283,31 @@ public class RuleExperimentExecutionStateService {
     }
 
     public record TraceRequest(Long projectId, String experimentCode, RuleExperimentExecuteRequest request, String status,
-                               int attemptNo, String resultJson, String error, LocalDateTime expireTime, String dispatchJson) {}
+                               int attemptNo, String resultJson, String error, LocalDateTime expireTime, String dispatchJson,
+                               LocalDateTime leaseUntil) {
+        public TraceRequest(Long projectId, String experimentCode, RuleExperimentExecuteRequest request, String status,
+                            int attemptNo, String resultJson, String error, LocalDateTime expireTime, String dispatchJson) {
+            this(projectId, experimentCode, request, status, attemptNo, resultJson, error, expireTime, dispatchJson, null);
+        }
+    }
 
     public TraceRequest byTrace(String traceId) {
-        return jdbcTemplate.query("SELECT project_id,experiment_code,request_json,status,attempt_no,result_json,error_message,expire_time,dispatch_json "
-                + "FROM rule_experiment_execution_state WHERE experiment_trace_id=? AND (expire_time>NOW(6) OR status IN ('QUEUED','RUNNING') OR dispatch_json IS NOT NULL AND status<>'SUCCEEDED')",
+        return jdbcTemplate.query("SELECT project_id,experiment_code,request_json,status,attempt_no,result_json,error_message," + RuleExecutionStateService.RESULT_EXPIRY + ",dispatch_json,lease_until,request_digest "
+                + "FROM rule_experiment_execution_state WHERE experiment_trace_id=? AND (expire_time>NOW(6) OR http_receipt_until>NOW(6) OR status IN ('QUEUED','RUNNING','FAILED_FINAL','OUTCOME_UNKNOWN') OR dispatch_json IS NOT NULL AND status<>'SUCCEEDED')",
                 (rs, ignored) -> new TraceRequest(rs.getLong(1), rs.getString(2),
-                        JSON.parseObject(rs.getString(3), RuleExperimentExecuteRequest.class), rs.getString(4),
-                        rs.getInt(5), rs.getString(6), rs.getString(7), rs.getObject(8, LocalDateTime.class), rs.getString(9)), traceId)
+                        originalRequest(rs.getString(3), rs.getString(11)), rs.getString(4),
+                        rs.getInt(5), rs.getString(6), rs.getString(7), rs.getObject(8, LocalDateTime.class), rs.getString(9),
+                        rs.getObject(10, LocalDateTime.class)), traceId)
                 .stream().findFirst().orElse(null);
+    }
+
+    private RuleExperimentExecuteRequest originalRequest(String json, String digest) {
+        if (json == null || !sha256(json).equals(digest)) return null;
+        try {
+            return JSON.parseObject(json, RuleExperimentExecuteRequest.class);
+        } catch (RuntimeException invalid) {
+            return null;
+        }
     }
 
     public State find(Long projectId, Long experimentId, String keyHash) {
@@ -281,10 +328,7 @@ public class RuleExperimentExecutionStateService {
     }
 
     private void deleteExpired(Long projectId, Long experimentId, String keyHash) {
-        var traces = jdbcTemplate.queryForList("SELECT experiment_trace_id FROM rule_experiment_execution_state WHERE project_id=? AND experiment_id=? "
-                        + "AND request_key_hash=? AND expire_time<=NOW(6) AND (status='SUCCEEDED' OR dispatch_json IS NULL AND status NOT IN ('QUEUED','RUNNING')) "
-                        + "AND (lease_until IS NULL OR lease_until<=NOW(6)) FOR UPDATE SKIP LOCKED", String.class, projectId, experimentId, keyHash);
-        ruleStates.deleteTraces(true, traces);
+        ruleStates.deleteExpiredBusinessKey(true, projectId, experimentId, keyHash);
     }
 
     private String sha256(String value) {
@@ -325,12 +369,14 @@ public class RuleExperimentExecutionStateService {
         static Decision disabled() { return new Decision(false, null, null, null, Status.DISABLED, null); }
         static Decision claimed(State state, String owner, String digest) { return new Decision(true, state, owner, null, Status.CLAIMED, digest); }
         static Decision completed(State state, RuleExperimentExecuteResult result) { return new Decision(false, state, null, result, Status.COMPLETED, state.configDigest()); }
-        static Decision conflict() { return new Decision(false, null, null, null, Status.CONFLICT, null); }
+        static Decision conflict() { return conflict(null); }
+        static Decision conflict(State state) { return new Decision(false, state, null, null, Status.CONFLICT, null); }
         static Decision inProgress(State state) { return new Decision(false, state, null, null, Status.IN_PROGRESS, state.configDigest()); }
         static Decision queued(State state) { return new Decision(false, state, null, null, Status.QUEUED, state.configDigest()); }
         public Status getStatus() { return status; }
         public RuleExperimentExecuteResult getResult() { return result; }
         public String getTraceId() { return state == null ? null : state.experimentTraceId(); }
+        public State state() { return state; }
         public long getStateId() { return state.id(); }
         public int getAttemptNo() { return state == null ? 1 : state.attemptNo(); }
         public boolean isClaimed() { return claimed; }

@@ -250,6 +250,7 @@ public class RuleEngineClient {
             result.setResult(runtimeRuleInvoker.collectTerminationResult());
         } finally {
             result.setExecuteTimeMs(System.currentTimeMillis() - start);
+            com.hengshucredit.rule.model.dto.ExecutionOutputCheck.apply(result);
             runtimeRuleInvoker.completeRoot(result);
             runtimeRuleInvoker.exit();
         }
@@ -285,6 +286,7 @@ public class RuleEngineClient {
             result.setResult(runtimeRuleInvoker.collectTerminationResult());
         } finally {
             result.setExecuteTimeMs(System.currentTimeMillis() - start);
+            com.hengshucredit.rule.model.dto.ExecutionOutputCheck.apply(result);
             runtimeRuleInvoker.completeRoot(result);
             runtimeRuleInvoker.exit();
         }

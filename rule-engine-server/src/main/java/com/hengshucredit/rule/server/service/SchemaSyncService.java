@@ -183,7 +183,7 @@ public class SchemaSyncService {
             ensureExecutionPersistenceOutboxSchema();
             ensureTablesFromSchema(List.of("rule_history_bucket", "rule_history_index_state", "rule_history_root", "rule_history_numeric_field", "rule_application_history", "rule_execution_state",
                     "rule_execution_persistence_outbox",
-                    "rule_execution_checkpoint", "rule_experiment_execution_state"));
+                    "rule_execution_checkpoint", "rule_experiment_execution_state", "rule_http_execution_receipt"));
             for (String table : List.of("rule_execution_state", "rule_experiment_execution_state")) {
                 addColumnIfMissing(table, "dispatch_json", "`dispatch_json` JSON DEFAULT NULL COMMENT '服务端接单上下文，保存鉴权标识、执行方式及恢复选项，不含凭据'");
             }
@@ -191,9 +191,15 @@ public class SchemaSyncService {
             if (tableExists("rule_execution_state")) {
                 addColumnIfMissing("rule_execution_state", "result_json", "`result_json` LONGTEXT DEFAULT NULL COMMENT '已完成执行的结果快照，JSON 格式'");
                 addColumnIfMissing("rule_execution_state", "expire_time",
-                        "`expire_time` DATETIME(6) DEFAULT NULL COMMENT '幂等结果保留截止时间'");
+                        "`expire_time` DATETIME(6) DEFAULT NULL COMMENT '规则业务幂等键保留截止时间，完成后按完成时间续算'");
                 addIndexIfMissing("rule_execution_state", "idx_execution_state_expire", "`expire_time`");
             }
+            addColumnIfMissing("rule_execution_state","http_receipt_until",
+                    "`http_receipt_until` DATETIME(6) DEFAULT NULL COMMENT '原规则结果及关联 HTTP 接单回执最早可清理时间，未绑定 HTTP 幂等键时为空'");
+            addColumnIfMissing("rule_experiment_execution_state","http_receipt_until",
+                    "`http_receipt_until` DATETIME(6) DEFAULT NULL COMMENT '原实验结果及关联 HTTP 接单回执最早可清理时间，未绑定 HTTP 幂等键时为空'");
+            addIndexIfMissing("rule_execution_state","idx_execution_state_receipt_expire","`status`,`http_receipt_until`,`expire_time`");
+            addIndexIfMissing("rule_experiment_execution_state","idx_experiment_state_receipt_expire","`status`,`http_receipt_until`,`expire_time`");
         } catch (Exception e) {
             throw new IllegalStateException("旧版兼容数据库结构同步失败", e);
         }

@@ -2,6 +2,9 @@ package com.hengshucredit.rule.server.controller.sync;
 
 import com.hengshucredit.rule.server.service.ExecutionDispatch;
 import com.hengshucredit.rule.server.service.ExecutionQueue;
+import com.hengshucredit.rule.server.service.HttpExecutionReceipts;
+import com.hengshucredit.rule.server.service.ExecutionOrderResult;
+import com.hengshucredit.rule.model.PlatformException;
 import com.hengshucredit.rule.server.auth.ProjectExecutionGuard;
 
 import com.hengshucredit.rule.model.ApiResponse;
@@ -75,6 +78,7 @@ public class RuleSyncController {
     @Resource
     private RuleIdempotencyService idempotencyService;
     @Resource private ExecutionQueue executionQueue;
+    @Resource private HttpExecutionReceipts receipts;
 
     @GetMapping("/{ruleCode}")
     public ApiResponse<RulePublished> getByCode(@PathVariable String ruleCode, HttpServletRequest request) {
@@ -121,64 +125,71 @@ public class RuleSyncController {
     public ApiResponse<RuleResult> execute(@PathVariable String ruleCode,
                                  @RequestBody Map<String, Object> body,
                                  HttpServletRequest request) {
-        return executeBody(ruleCode, body, request);
+        return executeBody(ruleCode, body, request, false);
+    }
+
+    @PostMapping("/orders/{ruleCode}")
+    public ApiResponse<RuleResult> submitOrder(@PathVariable String ruleCode, @RequestBody Map<String,Object> body,
+                                               HttpServletRequest request) {
+        if (request.getHeader(HttpExecutionReceipts.HEADER) == null)
+            return ApiResponse.fail(PlatformCode.REQUIRED_FIELD_MISSING, "接单请求须提供 Idempotency-Key");
+        return executeBody(ruleCode, body, request, true);
     }
 
     @PostMapping(value = "/execute/{ruleCode}", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     public ApiResponse<RuleResult> executeMultipart(@PathVariable String ruleCode,
                                           MultipartHttpServletRequest request) {
-        return executeBody(ruleCode, buildMultipartBody(request.getParameterMap(), request.getFileMap()), request);
+        return executeBody(ruleCode, buildMultipartBody(request.getParameterMap(), request.getFileMap()), request, false);
     }
 
-    private ApiResponse<RuleResult> executeBody(String ruleCode, Map<String, Object> body, HttpServletRequest request) {
+    private ApiResponse<RuleResult> executeBody(String ruleCode, Map<String, Object> body, HttpServletRequest request, boolean asyncReceipt) {
         ProjectAuthContext auth = ProjectAuthContext.from(request);
         boolean institution = auth != null && auth.isInstitutionAccess();
         ProjectScope scope = resolveProjectScope(request);
         if (!institution && scope == null) {
             return ApiResponse.fail(PlatformCode.TOKEN_INVALID, "Unauthorized project token");
         }
-        var query = new LambdaQueryWrapper<RulePublished>().eq(RulePublished::getRuleCode, ruleCode)
-                .eq(RulePublished::getStatus, 1);
-        RulePublished published = institution ? publishedMapper.selectInstitutionPublication(ruleCode)
-                : publishedMapper.selectOne(appendProjectScope(query, scope));
-        if (published == null || institution && !auth.canAccessResourceProject(published.getProjectId())) {
-            return ApiResponse.fail(PlatformCode.RULE_NOT_FOUND, "Rule not found");
-        }
-        Long executionProjectId = institution ? published.getProjectId() : scope.global ? resolveDefinitionProjectId(published) : scope.projectId;
-        if (executionProjectId == null || (!institution && !scope.global && executionProjectId <= 0)) {
-            return ApiResponse.fail(com.hengshucredit.rule.model.PlatformCode.RESOURCE_NOT_FOUND, "Rule project not found");
-        }
         com.hengshucredit.rule.model.RuleExecutionRequest input;
-        try { input = com.hengshucredit.rule.model.RuleExecutionRequest.fromBody(body); }
-        catch (com.hengshucredit.rule.model.PlatformException error) { return ApiResponse.fail(error); }
-        Map<String, Object> params = input.getParams();
-        String clientAppName = input.getClientAppName();
-        boolean traceEnabled = input.getTraceEnabled() == null || input.getTraceEnabled();
-        var caller = institution ? auth.withExecutionProject(executionProjectId) : auth;
         String mode;
-        try { mode = OpenApiContract.IdempotencyConfig.requireRecoveryMode(request.getParameter("externalRecoveryMode")); }
-        catch (IllegalArgumentException invalid) { return ApiResponse.fail(invalid); }
-        RuleIdempotencyService.Decision idempotency = idempotencyService == null ? null
-                : idempotencyService.submit(published, executionProjectId, params,
-                        ExecutionDispatch.of(caller, clientAppName, traceEnabled, mode), executionQueue != null);
+        Prepared submission;
+        try {
+            input = com.hengshucredit.rule.model.RuleExecutionRequest.fromBody(body);
+            mode = OpenApiContract.IdempotencyConfig.requireRecoveryMode(request.getParameter("externalRecoveryMode"));
+            String key = HttpExecutionReceipts.key(request.getHeader(HttpExecutionReceipts.HEADER), auth, "SYNC", ruleCode);
+            if (key == null) submission = prepare(ruleCode, auth, scope, input, mode);
+            else submission = receipts.accept(key, auth, () -> {
+                var prepared = prepare(ruleCode, auth, scope, input, mode);
+                var decision = prepared.decision();
+                Long stateId = decision.getStatus() == RuleIdempotencyService.Status.CONFLICT ? null : decision.state().id();
+                return new HttpExecutionReceipts.Registration<>(prepared, HttpExecutionReceipts.ruleDigest(body, mode), stateId, null, null);
+            });
+        } catch (HttpExecutionReceipts.Replay replay) {
+            var receipt = replay.receipt();
+            if (!receipt.digest().equals(HttpExecutionReceipts.ruleDigest(body, request.getParameter("externalRecoveryMode"))))
+                return withTrace(ApiResponse.fail(PlatformCode.IDEMPOTENCY_CONFLICT, null), receipt.trace());
+            return replayTrace(receipt.trace());
+        } catch (org.springframework.dao.DataAccessException | org.springframework.transaction.TransactionException outage) {
+            return ApiResponse.fail(PlatformCode.SERVICE_UNAVAILABLE, "数据库暂不可用，接单尚未确认；请保留原请求并按原幂等键重查");
+        } catch (PlatformException | IllegalArgumentException invalid) { return ApiResponse.fail(invalid); }
+        var published = submission.published();
+        var executionProjectId = submission.projectId();
+        var caller = submission.caller();
+        var idempotency = submission.decision();
+        var params = input.getParams();
+        var clientAppName = input.getClientAppName();
+        boolean traceEnabled = input.getTraceEnabled() == null || input.getTraceEnabled();
         if (idempotency == null) {
             return ApiResponse.ok(executeService.executePublished(published, params, executionProjectId, clientAppName,
                     caller, traceEnabled, traceEnabled));
         }
-        if (idempotency.getStatus() == RuleIdempotencyService.Status.COMPLETED) return ApiResponse.ok(idempotency.getResult());
-        if (idempotency.getStatus() == RuleIdempotencyService.Status.CONFLICT) {
-            ApiResponse<RuleResult> response = ApiResponse.fail(PlatformCode.IDEMPOTENCY_CONFLICT, null);
-            response.setData(idempotencyStatus(idempotency, "CONFLICT"));
-            return response;
-        }
-        if (idempotency.getStatus() == RuleIdempotencyService.Status.IN_PROGRESS) {
-            ApiResponse<RuleResult> response = ApiResponse.fail(PlatformCode.EXECUTION_IN_PROGRESS, null);
-            response.setData(idempotencyStatus(idempotency, "IN_PROGRESS"));
-            return response;
-        }
+        if (idempotency.getStatus() == RuleIdempotencyService.Status.COMPLETED
+                || idempotency.getStatus() == RuleIdempotencyService.Status.CONFLICT
+                || idempotency.getStatus() == RuleIdempotencyService.Status.IN_PROGRESS) return replayDecision(idempotency);
         boolean admitted = false;
         ProjectExecutionGuard.Permit permit = null;
         String acceptedTrace = idempotency.getRootTraceId();
+        if (asyncReceipt && idempotency.getStatus() == RuleIdempotencyService.Status.QUEUED)
+            return executionQueue.defer(false, acceptedTrace);
         try {
             if (executionQueue != null) {
                 admitted = executionQueue.enter(caller);
@@ -188,7 +199,7 @@ public class RuleSyncController {
             }
             if (idempotency.getStatus() == RuleIdempotencyService.Status.QUEUED) {
                 idempotency = idempotencyService.resumeAccepted(idempotency.state(),published,params);
-                if (!idempotency.isClaimed()) return ExecutionQueue.pending(acceptedTrace);
+                if (!idempotency.isClaimed()) return replayDecision(idempotencyService.replay(acceptedTrace));
             }
             var dispatch = idempotency.state() == null ? null : idempotency.state().dispatch();
             idempotency.setExternalRecoveryMode(dispatch == null ? mode : dispatch.externalRecoveryMode());
@@ -196,17 +207,69 @@ public class RuleSyncController {
                     published, params, executionProjectId, clientAppName,
                     caller, traceEnabled, traceEnabled));
             idempotencyService.complete(idempotency, result, null);
+            if (result == null && acceptedTrace != null) return replayTrace(acceptedTrace);
             return ApiResponse.ok(result);
         } catch (ProjectExecutionGuard.Rejected busy) {
             return acceptedTrace == null ? ApiResponse.fail(PlatformCode.CAPACITY_EXCEEDED,null)
                     : executionQueue.defer(false, acceptedTrace);
         } catch (RuntimeException error) {
-            idempotencyService.release(idempotency, error.getMessage());
-            throw error;
+            if (acceptedTrace == null) {
+                idempotencyService.release(idempotency, error.getMessage());
+                throw error;
+            }
+            try {
+                idempotencyService.release(idempotency, error.getMessage());
+            } catch (RuntimeException persistenceFailure) {
+                // 结果或租约的提交回执可能在网络中丢失，重新读取订单确认。
+            } finally { idempotencyService.clear(idempotency); }
+            return replayTrace(acceptedTrace);
         } finally {
             if (permit != null) permit.close();
             if (admitted) executionQueue.leave(caller);
         }
+    }
+
+    private record Prepared(RulePublished published, Long projectId, ProjectAuthContext caller, RuleIdempotencyService.Decision decision) {}
+
+    private Prepared prepare(String ruleCode, ProjectAuthContext auth, ProjectScope scope,
+                             com.hengshucredit.rule.model.RuleExecutionRequest input, String mode) {
+        boolean institution = auth != null && auth.isInstitutionAccess();
+        var query = new LambdaQueryWrapper<RulePublished>().eq(RulePublished::getRuleCode, ruleCode).eq(RulePublished::getStatus, 1);
+        var published = institution ? publishedMapper.selectInstitutionPublication(ruleCode) : publishedMapper.selectOne(appendProjectScope(query, scope));
+        if (published == null || institution && !auth.canAccessResourceProject(published.getProjectId()))
+            throw new PlatformException(PlatformCode.RULE_NOT_FOUND, "Rule not found");
+        Long project = institution ? published.getProjectId() : scope.global ? resolveDefinitionProjectId(published) : scope.projectId;
+        if (project == null || !institution && !scope.global && project <= 0)
+            throw new PlatformException(PlatformCode.RESOURCE_NOT_FOUND, "Rule project not found");
+        var caller = institution ? auth.withExecutionProject(project) : auth;
+        boolean trace = input.getTraceEnabled() == null || input.getTraceEnabled();
+        var decision = idempotencyService == null ? null : idempotencyService.submit(published, project, input.getParams(),
+                ExecutionDispatch.of(caller, input.getClientAppName(), trace, mode), executionQueue != null);
+        return new Prepared(published, project, caller, decision);
+    }
+
+    private ApiResponse<RuleResult> replayTrace(String trace) {
+        try { return replayDecision(idempotencyService.replay(trace)); }
+        catch (RuntimeException unavailable) {
+            return withTrace(ApiResponse.fail(PlatformCode.EXECUTION_UNKNOWN, "已接单，暂时无法读取订单状态，请按追踪号核实"), trace);
+        }
+    }
+
+    private ApiResponse<RuleResult> replayDecision(RuleIdempotencyService.Decision decision) {
+        String trace = decision.getRootTraceId();
+        if (decision.getStatus() == RuleIdempotencyService.Status.COMPLETED) return withTrace(ApiResponse.ok(decision.getResult()), trace);
+        if (decision.getStatus() == RuleIdempotencyService.Status.CONFLICT)
+            return withTrace(ApiResponse.fail(PlatformCode.IDEMPOTENCY_CONFLICT, null, idempotencyStatus(decision, "CONFLICT")), trace);
+        var state = decision.state();
+        if (state != null && !"PENDING".equals(ExecutionOrderResult.disposition(state.status(), state.leaseUntil())))
+            return ExecutionOrderResult.failure("SUCCEEDED".equals(state.status()) ? "OUTCOME_UNKNOWN" : state.status(), trace, state.attemptNo(), state.errorMessage());
+        return withTrace(ApiResponse.fail(PlatformCode.EXECUTION_IN_PROGRESS, null,
+                idempotencyStatus(decision, state == null ? "IN_PROGRESS" : state.status())), trace);
+    }
+
+    private ApiResponse<RuleResult> withTrace(ApiResponse<RuleResult> response, String trace) {
+        response.setTraceId(trace);
+        return response;
     }
 
     static Map<String, Object> buildMultipartBody(Map<String, String[]> fields,

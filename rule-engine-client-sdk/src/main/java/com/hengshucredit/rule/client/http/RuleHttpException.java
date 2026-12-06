@@ -9,6 +9,7 @@ public class RuleHttpException extends PlatformException {
     private final String executionStatus;
     private final String traceId;
     private final Long retryAfterMs;
+    private String pollingDisposition;
 
     public RuleHttpException(String message, int httpStatus, String platformCode) {
         this(message, httpStatus, platformCode, null, null, null);
@@ -30,4 +31,6 @@ public class RuleHttpException extends PlatformException {
     public String getExecutionStatus() { return executionStatus; }
     public String getTraceId() { return traceId; }
     public Long getRetryAfterMs() { return retryAfterMs; }
+    public String getPollingDisposition() { return pollingDisposition; }
+    void setPollingDisposition(String value) { pollingDisposition = value; }
 }

@@ -53,7 +53,12 @@ services:
           memory: 768M
     environment:
       <<: *java-env
-      SPRING_PROFILES_ACTIVE: sdk
+      SPRING_PROFILES_ACTIVE: ${SDK_RUNTIME_PROFILE:-sdk}
+      DELIVERY_STORE_DIR: /data/orders
+      DELIVERY_STORE_KEY: ${DELIVERY_STORE_KEY:-}
+      DELIVERY_CALLER_SCOPE: ${DELIVERY_CALLER_SCOPE:-}
+      DELIVERY_HTTP_TIMEOUT_MS: ${DELIVERY_HTTP_TIMEOUT_MS:-5000}
+      DELIVERY_MAX_AGE_SECONDS: ${DELIVERY_MAX_AGE_SECONDS:-86400}
       SERVER_PORT: 7071
       RULE_SERVER_URL: "${RUNTIME_RULE_SERVER_URL:?Set RUNTIME_RULE_SERVER_URL to server IP:port or NPM URL}"
       RULE_AUTH_TYPE: ${RULE_AUTH_TYPE:-GLOBAL_KEY}
@@ -94,6 +99,7 @@ services:
         bind:
           create_host_path: false
       - runtime-sdk-logs:/data/logs
+      - runtime-orders:/data/orders
     command: ["java", "-jar", "/app/app.jar"]
     ports:
       - "${APP_BIND_ADDRESS:-127.0.0.1}:${RUNTIME_SDK_PORT:-7071}:7071"
@@ -101,6 +107,7 @@ services:
 
 volumes:
   runtime-sdk-logs:
+  runtime-orders:
 
 networks:
   rule-engine:

@@ -74,6 +74,9 @@ engine:
     bind-address: ${ENGINE_SFTP_BIND_ADDRESS:127.0.0.1}
 
 rule-engine:
+  execution-recovery:
+    max-age-seconds: ${RULE_ENGINE_EXECUTION_RECOVERY_MAX_AGE_SECONDS:86400}
+    http-receipt-retention-seconds: ${RULE_ENGINE_HTTP_RECEIPT_RETENTION_SECONDS:691200}
   search:
     enabled: ${RULE_SEARCH_ENABLED:false}
     url: ${RULE_SEARCH_URL:http://127.0.0.1:9200}

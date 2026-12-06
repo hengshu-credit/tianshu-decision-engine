@@ -18,18 +18,28 @@ import java.util.List;
 public class RuleExecutionStateService {
     @Resource
     private JdbcTemplate jdbcTemplate;
+    @Resource private ExecutionOrderLifetime lifetime = ExecutionOrderLifetime.DEFAULT;
+    static final String RESULT_EXPIRY = "COALESCE(GREATEST(expire_time,http_receipt_until),http_receipt_until,expire_time)";
 
     /**
      * Old completed snapshots may omit nulls or contain serializer references. Only the matching
      * successful physical audit revision can supply the original business output.
      */
     public com.alibaba.fastjson.JSONObject publicResult(State state) {
-        var stored =
-                JSON.parseObject(
-                        state.resultJson(),
-                        com.alibaba.fastjson.parser.Feature.DisableSpecialKeyDetect);
+        com.alibaba.fastjson.JSONObject stored;
+        try {
+            stored = JSON.parseObject(ExecutionOrderResult.verified(state.resultJson()), com.alibaba.fastjson.parser.Feature.DisableSpecialKeyDetect);
+            if ("SUCCEEDED".equals(state.status())) {
+                ExecutionOrderResult.verifySuccess(stored, state.rootTraceId(), "traceId");
+                if (stored.get("revisionId") != null && state.currentRevisionId() != null && !state.currentRevisionId().equals(stored.getLong("revisionId"))
+                        || stored.get("artifactDigest") != null && state.artifactDigest() != null && !state.artifactDigest().equals(stored.getString("artifactDigest")))
+                    throw ExecutionOrderResult.invalidSnapshot();
+                if (!stored.containsKey("success")) stored.put("success",true);
+            }
+        } catch (com.alibaba.fastjson.JSONException | NumberFormatException invalid) { throw ExecutionOrderResult.invalidSnapshot(); }
         stored.remove("experimentResolvedParams");
-        if (Integer.valueOf(2).equals(stored.remove("snapshotVersion"))
+        var version = stored.remove("snapshotVersion");
+        if (Integer.valueOf(2).equals(version) || Integer.valueOf(3).equals(version)
                 || jdbcTemplate == null
                 || !"SUCCEEDED".equals(state.status())) return stored;
         var outputs =
@@ -55,7 +65,9 @@ public class RuleExecutionStateService {
 
     public com.hengshucredit.rule.model.dto.RuleResult completedResult(State state) {
         var snapshot = publicResult(state);
-        var result = snapshot.toJavaObject(com.hengshucredit.rule.model.dto.RuleResult.class);
+        com.hengshucredit.rule.model.dto.RuleResult result;
+        try { result = snapshot.toJavaObject(com.hengshucredit.rule.model.dto.RuleResult.class); }
+        catch (com.alibaba.fastjson.JSONException | IllegalArgumentException invalid) { throw ExecutionOrderResult.invalidSnapshot(); }
         // FastJSON's bean coercion round-trips Object properties without null map values.
         // Keep the business subtree exactly as it will be returned by the /result endpoint.
         result.setResult(snapshot.get("result"));
@@ -67,7 +79,7 @@ public class RuleExecutionStateService {
         List<State> rows = jdbcTemplate.query(
                 "SELECT id, project_id, definition_id, rule_code, idempotency_key_hash, request_digest, "
                         + "root_trace_id, status, attempt_no, initial_revision_id, current_revision_id, "
-                        + "current_artifact_digest, checkpoint_json, result_json, lease_owner, lease_until, error_message, expire_time, dispatch_json "
+                        + "current_artifact_digest, checkpoint_json, result_json, lease_owner, lease_until, error_message, " + RESULT_EXPIRY + " AS expire_time, dispatch_json "
                         + "FROM rule_execution_state WHERE project_id = ? AND definition_id = ? "
                         + "AND idempotency_key_hash = ? LIMIT 1",
                 stateRowMapper(),
@@ -80,10 +92,28 @@ public class RuleExecutionStateService {
         List<State> rows = jdbcTemplate.query(
                 "SELECT id, project_id, definition_id, rule_code, idempotency_key_hash, request_digest, "
                         + "root_trace_id, status, attempt_no, initial_revision_id, current_revision_id, "
-                        + "current_artifact_digest, checkpoint_json, result_json, lease_owner, lease_until, error_message, expire_time, dispatch_json "
+                        + "current_artifact_digest, checkpoint_json, result_json, lease_owner, lease_until, error_message, " + RESULT_EXPIRY + " AS expire_time, dispatch_json "
                         + "FROM rule_execution_state WHERE root_trace_id = ? LIMIT 1",
                 stateRowMapper(), rootTraceId);
         return rows.isEmpty() ? null : rows.get(0);
+    }
+
+    public boolean sameCaller(com.hengshucredit.rule.server.auth.ProjectAuthContext auth, State state) {
+        if (auth.isGlobalAccess()) return true;
+        try {
+            var saved = JSON.parseObject(state.dispatchJson());
+            if (saved != null && saved.getString("parentExperimentTrace") != null
+                    && saved.get("authId") == null && saved.get("institutionId") == null && saved.get("globalKeyId") == null) {
+                var parents = jdbcTemplate.query("SELECT project_id,dispatch_json FROM rule_experiment_execution_state "
+                                + "WHERE experiment_trace_id=?", (rs, row) ->
+                                java.util.Objects.equals(state.projectId(), rs.getObject(1, Long.class))
+                                && ExecutionDispatch.sameCaller(auth, rs.getString(2)), saved.getString("parentExperimentTrace"));
+                if (!parents.isEmpty()) return parents.get(0);
+            }
+            return ExecutionDispatch.matchesOwner(auth, saved);
+        } catch (com.alibaba.fastjson.JSONException | NumberFormatException invalid) {
+            return false;
+        }
     }
 
     private RowMapper<State> stateRowMapper() {
@@ -137,21 +167,27 @@ public class RuleExecutionStateService {
                 projectId, definitionId, ruleCode, key, digest, trace, revision, revision, artifact, checkpoint, CanonicalJson.write(dispatch), ttl);
     }
 
-    boolean queueRetry(State state, Long revision, String artifact, ExecutionDispatch dispatch) {
-        return jdbcTemplate.update("UPDATE rule_execution_state SET status='QUEUED',current_revision_id=?,"
-                        + "current_artifact_digest=?,dispatch_json=?,lease_until=NULL,finish_time=NULL "
-                        + "WHERE id=? AND status=? AND attempt_no=? AND lease_owner IS NULL AND current_artifact_digest <=> ?",
-                revision, artifact, CanonicalJson.write(dispatch), state.id(), state.status(), state.attemptNo(), state.artifactDigest()) == 1;
+    @org.springframework.transaction.annotation.Transactional(isolation = org.springframework.transaction.annotation.Isolation.READ_COMMITTED)
+    public void deleteExpired(Long projectId, Long definitionId, String keyHash) {
+        deleteExpiredBusinessKey(false, projectId, definitionId, keyHash);
     }
 
     @org.springframework.transaction.annotation.Transactional(isolation = org.springframework.transaction.annotation.Isolation.READ_COMMITTED)
-    public void deleteExpired(Long projectId, Long definitionId, String keyHash) {
-        var traces = jdbcTemplate.queryForList("SELECT root_trace_id FROM rule_execution_state WHERE project_id=? "
-                        + "AND definition_id=? AND idempotency_key_hash=? AND expire_time<=NOW(6) "
-                        + "AND (status='SUCCEEDED' OR dispatch_json IS NULL AND status NOT IN ('RUNNING','QUEUED')) "
-                        + "AND (lease_until IS NULL OR lease_until<=NOW(6)) FOR UPDATE SKIP LOCKED",
-                String.class, projectId, definitionId, keyHash);
-        deleteTraces(false, traces);
+    public void deleteExpiredBusinessKey(boolean experiment, Long projectId, Long resourceId, String keyHash) {
+        String table = experiment ? "rule_experiment_execution_state" : "rule_execution_state";
+        String key = experiment ? "request_key_hash" : "idempotency_key_hash";
+        String resource = experiment ? "experiment_id" : "definition_id";
+        String trace = experiment ? "experiment_trace_id" : "root_trace_id";
+        String expired = " WHERE project_id=? AND " + resource + "=? AND " + key + "=? AND expire_time<=NOW(6)";
+        // 业务键可以重新接单，原追踪号和 HTTP 幂等键仍指向同一个旧结果。R+主键与业务键命名空间不相交。
+        jdbcTemplate.update("UPDATE " + table + " SET " + key + "=CONCAT('R',LPAD(HEX(id),63,'0'))" + expired
+                        + " AND status='SUCCEEDED' AND http_receipt_until>NOW(6)", projectId, resourceId, keyHash);
+        var traces = jdbcTemplate.queryForList("SELECT " + trace + " FROM " + table + expired
+                        + " AND (http_receipt_until IS NULL OR http_receipt_until<=NOW(6)) "
+                        + "AND (status='SUCCEEDED' OR dispatch_json IS NULL AND status NOT IN ('RUNNING','QUEUED','FAILED_FINAL','OUTCOME_UNKNOWN')) "
+                        + "AND (lease_until IS NULL OR lease_until<=NOW(6)) FOR UPDATE",
+                String.class, projectId, resourceId, keyHash);
+        deleteTraces(experiment, traces);
     }
 
     public boolean claim(Long id, String owner, int leaseSeconds) {
@@ -178,7 +214,9 @@ public class RuleExecutionStateService {
                         + "expire_time = DATE_ADD(NOW(6), INTERVAL ? SECOND), result_json = NULL, "
                         + "finish_time = NULL, update_time = NOW(6) "
                         + "WHERE id = ? AND (status <> 'SUCCEEDED' OR NOT (current_revision_id <=> ? AND current_artifact_digest <=> ?)) "
-                        + "AND (lease_owner IS NULL OR lease_until <= NOW(6) OR lease_owner = ?) "
+                        + ExecutionOrderLifetime.RECLAIMABLE + lifetime.withinWindow()
+                        + " AND NOT " + ExecutionOrderLifetime.STOPPED_PARENT
+                        + " AND (lease_owner IS NULL OR lease_until <= NOW(6) OR lease_owner = ?) "
                         + "AND (? IS NULL OR attempt_no=?) AND (NOT ? OR status IN ('QUEUED','RUNNING') OR status='WAITING_EXTERNAL' AND lease_until<=NOW(6))",
                 owner, leaseSeconds, currentRevisionId, currentArtifactDigest, retentionSeconds, id,
                 currentRevisionId, currentArtifactDigest, owner, expectedAttempt, expectedAttempt, queuedOnly) == 1;
@@ -197,9 +235,9 @@ public class RuleExecutionStateService {
         int effectiveLeaseSeconds = Math.max(30, Math.min(3600, leaseSeconds));
         int changed = jdbcTemplate.update(
                 "UPDATE rule_execution_state SET status = ?, checkpoint_json = ?, "
-                        + "current_revision_id = ?, current_artifact_digest = ?, error_message = ?, update_time = NOW(6) "
+                        + "current_revision_id = ?, current_artifact_digest = ?, error_message = LEFT(?,1024), update_time = NOW(6) "
                         + ", lease_until = DATE_ADD(NOW(6), INTERVAL ? SECOND) "
-                        + "WHERE id = ? AND lease_owner = ? AND lease_until > NOW(6)",
+                        + "WHERE id = ? AND lease_owner = ?" + lifetime.liveLease() + " AND NOT " + ExecutionOrderLifetime.STOPPED_PARENT,
                 status, checkpointJson, currentRevisionId, currentArtifactDigest, errorMessage,
                 effectiveLeaseSeconds, id, owner);
         if (changed != 1) throw new IllegalStateException("执行租约已失效，已停止写入旧断点");
@@ -233,7 +271,8 @@ public class RuleExecutionStateService {
         String source = " SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW(6), NOW(6)";
         if (stateId != null) {
             source += (experiment ? " FROM rule_experiment_execution_state" : " FROM rule_execution_state")
-                    + " WHERE id=? AND lease_owner=? AND lease_until>NOW(6)";
+                    + " WHERE id=? AND lease_owner=?" + lifetime.liveLease()
+                    + (experiment ? "" : " AND NOT " + ExecutionOrderLifetime.STOPPED_PARENT) + " FOR SHARE";
             args.add(stateId); args.add(owner);
         }
         int changed = jdbcTemplate.update(
@@ -303,7 +342,7 @@ public class RuleExecutionStateService {
     @org.springframework.transaction.annotation.Transactional(isolation = org.springframework.transaction.annotation.Isolation.READ_COMMITTED)
     public void finish(Long id, String owner, String status, String checkpointJson, String resultJson,
                        String errorMessage) {
-        finish(id, owner, status, checkpointJson, resultJson, errorMessage, false);
+        finish(id, owner, status, checkpointJson, resultJson, errorMessage, false, 86400);
     }
 
     boolean canPollOriginal(String trace, String child) {
@@ -319,13 +358,14 @@ public class RuleExecutionStateService {
 
     @org.springframework.transaction.annotation.Transactional(isolation = org.springframework.transaction.annotation.Isolation.READ_COMMITTED)
     public void finish(Long id, String owner, String status, String checkpointJson, String resultJson, String errorMessage,
-                       boolean pollOriginal) {
+                       boolean pollOriginal, int retentionSeconds) {
         int changed = jdbcTemplate.update(
-                "UPDATE rule_execution_state SET status = ?, checkpoint_json = ?, result_json = ?, error_message = ?, "
+                "UPDATE rule_execution_state SET status = ?, checkpoint_json = ?, result_json = ?, error_message = LEFT(?,1024), "
                         + "lease_owner=NULL,lease_until=CASE WHEN ? THEN DATE_ADD(NOW(6),INTERVAL 30 SECOND) ELSE NULL END, "
-                        + "finish_time = NOW(6), update_time = NOW(6) "
-                        + "WHERE id = ? AND lease_owner = ? AND lease_until > NOW(6)",
-                status, checkpointJson, resultJson, errorMessage, pollOriginal, id, owner);
+                        + "expire_time=TIMESTAMPADD(SECOND,?,NOW(6)), " + lifetime.renewBoundReceipt()
+                        + ", finish_time = NOW(6), update_time = NOW(6) "
+                        + "WHERE id = ? AND lease_owner = ?" + lifetime.liveLease() + " AND NOT " + ExecutionOrderLifetime.STOPPED_PARENT,
+                status, checkpointJson, resultJson, errorMessage, pollOriginal, retentionSeconds, id, owner);
         if (changed != 1) throw new IllegalStateException("执行租约已失效，无法提交旧尝试结果");
         persistCheckpoint(id);
     }
@@ -337,10 +377,11 @@ public class RuleExecutionStateService {
         String traceColumn = experiment ? "experiment_trace_id" : "root_trace_id";
         String parentCheck = experiment ? "" : " AND NOT EXISTS (SELECT 1 FROM rule_experiment_execution_state parent "
                 + "WHERE parent.experiment_trace_id=JSON_UNQUOTE(JSON_EXTRACT(s.dispatch_json,'$.parentExperimentTrace')) "
-                + "AND (parent.status<>'SUCCEEDED' OR parent.expire_time>NOW(6)))";
+                + "AND (parent.status<>'SUCCEEDED' OR parent.expire_time>NOW(6) OR parent.http_receipt_until>NOW(6)))";
         var traces = jdbcTemplate.queryForList("SELECT " + traceColumn + " FROM " + table + " s WHERE s.expire_time<=NOW(6) "
+                + "AND (s.http_receipt_until IS NULL OR s.http_receipt_until<=NOW(6)) "
                 + "AND s.status='SUCCEEDED' AND s.dispatch_json IS NOT NULL" + parentCheck
-                + " ORDER BY s.expire_time LIMIT 16 FOR UPDATE SKIP LOCKED", String.class);
+                + " ORDER BY s.http_receipt_until,s.expire_time LIMIT 16 FOR UPDATE SKIP LOCKED", String.class);
         deleteTraces(experiment, traces);
     }
 

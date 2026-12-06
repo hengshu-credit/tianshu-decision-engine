@@ -443,6 +443,8 @@ SDK 默认通过 Ed25519 全局鉴权同步全部已发布项目规则与函数�
 
 SDK 本地执行日志默认通过 HTTP 上报；需要 Kafka 时显式启用，并在服务端按主题绑定项目 ID。配置、失败补报、死信处理和旧版迁移见 [Kafka 执行日志上报](docs/kafka-execution-logs.md)。
 
+业务系统需要在引擎停机或更新期间继续收单时，可使用客户端 runtime 的持久投递入口。接单后按稳定订单号查询成功、失败或待核实结局，部署与接口见[客户端可靠投递](docs/reliable-rule-delivery.md)。
+
 完整环境变量、Docker Compose 启动命令、ONNX CPU/CUDA 配置和 SDK 接入示例见 [部署与接入说明](https://hengshu-credit.github.io/tianshu-decision-engine/deployment.html)；生产 JAR/dist 制品位于 `docker/runtime`。
 
 首次从源码启动时，先准备 MySQL 和 Redis，再启动独立 SFTP。从存储服务的可信日志取得 SHA256 主机指纹，在每个 server 和样例导入器的生效环境中填写可达的 SFTP 地址、服务账号、密码和指纹，然后启动 server、web 和所需的 SDK。可使用自管 SFTP，或按[独立 SFTP 部署说明](docker/README.md#启动独立-sftp)启动随包服务。纯计算规则同样需要业务节点在启动时连接默认文件仓。

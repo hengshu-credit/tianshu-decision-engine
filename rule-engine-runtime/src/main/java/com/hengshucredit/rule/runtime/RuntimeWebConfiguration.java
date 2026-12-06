@@ -20,8 +20,8 @@ public class RuntimeWebConfiguration implements WebMvcConfigurer {
                 "https://hengshu-credit.github.io,http://localhost:*,http://127.0.0.1:*");
         registry.addMapping("/api/**")
                 .allowedOriginPatterns(configured.split(","))
-                .allowedMethods("POST", "OPTIONS")
-                .allowedHeaders("Authorization", "Content-Type", "X-Auth-Code")
+                .allowedMethods("GET", "POST", "OPTIONS")
+                .allowedHeaders("Authorization", "Content-Type", "X-Auth-Code", "Idempotency-Key")
                 .exposedHeaders("X-Trace-Id", "Retry-After", "X-Rule-Standard-Code", "X-Rule-Code-Mapping-Version")
                 .allowCredentials(false)
                 .maxAge(600);

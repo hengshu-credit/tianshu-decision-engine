@@ -37,6 +37,7 @@ public class TokenExchangeManager {
         this.httpClient = new OkHttpClient.Builder()
                 .connectTimeout(timeoutMs, TimeUnit.MILLISECONDS)
                 .readTimeout(timeoutMs, TimeUnit.MILLISECONDS)
+                .callTimeout(timeoutMs, TimeUnit.MILLISECONDS)
                 .build();
         this.baseAuthenticator = new ClientRequestAuthenticator(authConfig, null);
     }

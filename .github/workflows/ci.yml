@@ -136,6 +136,11 @@ jobs:
       - name: Test the standalone Hengshu supplier
         run: mvn --batch-mode --no-transfer-progress -f docker/hengshu-supplier/pom.xml test
 
+      - name: Verify durable HTTP delivery across two process kills
+        run: |
+          mvn --batch-mode --no-transfer-progress -pl rule-engine-runtime -am package -DskipTests
+          python3 rule-engine-runtime/src/test/scripts/reliable_delivery_smoke.py rule-engine-runtime/target/rule-engine-runtime-1.0.0-SNAPSHOT.jar
+
   frontend:
     name: Frontend (Node 22)
     runs-on: ubuntu-24.04

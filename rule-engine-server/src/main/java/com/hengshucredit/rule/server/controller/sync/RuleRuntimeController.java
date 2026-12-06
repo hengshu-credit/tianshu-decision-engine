@@ -1,6 +1,9 @@
 package com.hengshucredit.rule.server.controller.sync;
 
 import com.hengshucredit.rule.server.service.ExecutionDispatch;
+import com.hengshucredit.rule.server.service.HttpExecutionReceipts;
+import com.hengshucredit.rule.server.service.ExecutionOrderResult;
+import com.hengshucredit.rule.model.PlatformException;
 import com.hengshucredit.rule.server.service.ExecutionQueue;
 import com.hengshucredit.rule.server.auth.ProjectExecutionGuard;
 import com.hengshucredit.rule.server.openapi.OpenApiContractService;
@@ -16,6 +19,7 @@ import com.hengshucredit.rule.server.auth.ProjectAuthContext;
 import com.hengshucredit.rule.model.PlatformCode;
 import com.hengshucredit.rule.server.service.RuleExperimentService;
 import com.hengshucredit.rule.server.service.RuleExecutionStateService;
+import com.hengshucredit.rule.server.service.ExecutionOrderResult;
 import com.hengshucredit.rule.server.service.RuleExperimentExecutionStateService;
 import com.hengshucredit.rule.server.service.RuleDefinitionService;
 import com.hengshucredit.rule.server.service.RuleRuntimeCallLogService;
@@ -41,6 +45,7 @@ public class RuleRuntimeController {
     @Resource
     private RuleExperimentService experimentService;
     @Resource private ExecutionQueue executionQueue;
+    @Resource private HttpExecutionReceipts receipts;
     @Resource private com.hengshucredit.rule.server.service.RuleProjectService projectService;
 
     @Resource
@@ -84,34 +89,51 @@ public class RuleRuntimeController {
         String acceptedTrace = null;
         ProjectAuthContext admissionCaller = auth;
         try {
-            var experiment = experimentService.getOne(new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<com.hengshucredit.rule.model.entity.RuleExperiment>()
-                    .eq(com.hengshucredit.rule.model.entity.RuleExperiment::getExperimentCode, experimentCode)
-                    .eq(com.hengshucredit.rule.model.entity.RuleExperiment::getStatus, 1));
-            if (!experimentService.availableToCaller(experiment, auth)) {
-                return ApiResponse.fail(com.hengshucredit.rule.model.PlatformCode.RESOURCE_NOT_FOUND, "Experiment not found");
-            }
-            Long executionProjectId = experiment.getProjectId() == null ? Long.valueOf(0) : experiment.getProjectId();
-            if (auth.isInstitutionAccess()) admissionCaller = auth.withExecutionProject(executionProjectId);
             String recoveryMode = com.hengshucredit.rule.server.openapi.OpenApiContract.IdempotencyConfig.requireRecoveryMode(
                     httpRequest.getParameter("externalRecoveryMode"));
-            var dispatch = ExecutionDispatch.of(auth, request.getClientAppName(), true, recoveryMode);
-            String digest = "FIXED".equals(request.getVersionMode()) ? experimentService.fixedFingerprint(experiment,request.getVersionId())
-                    : experimentService.executionFingerprint(experiment);
             boolean submit = executionQueue != null && resumeTrace == null;
-            var decision = submit
-                    ? experimentStateService.enqueue(executionProjectId, experiment.getId(), experimentCode, request, digest,
-                        dispatch)
-                    : experimentStateService.begin(executionProjectId, experiment.getId(), experimentCode, request, digest, resumeTrace, dispatch);
+            String key = resumeTrace == null ? HttpExecutionReceipts.key(httpRequest.getHeader(HttpExecutionReceipts.HEADER),
+                    auth, "EXPERIMENT", experimentCode) : null;
+            PreparedExperiment prepared;
+            if (key == null) prepared = prepareExperiment(experimentCode, request, auth, recoveryMode, resumeTrace, submit);
+            else {
+                String requestDigest = HttpExecutionReceipts.digest(java.util.Arrays.asList(request, recoveryMode));
+                try {
+                    prepared = receipts.accept(key, auth, () -> {
+                        var fresh = prepareExperiment(experimentCode, request, auth, recoveryMode, null, true);
+                        var decision = fresh.decision();
+                        Long id = decision.getStatus() == RuleExperimentExecutionStateService.Status.CONFLICT ? null : decision.getStateId();
+                        return new HttpExecutionReceipts.Registration<>(fresh, requestDigest, null, id, null);
+                    });
+                } catch (HttpExecutionReceipts.Replay replay) {
+                    acceptedTrace = replay.receipt().trace();
+                    if (!requestDigest.equals(replay.receipt().digest())) {
+                        var conflict = ApiResponse.<RuleExperimentExecuteResult>fail(PlatformCode.IDEMPOTENCY_CONFLICT, null);
+                        conflict.setTraceId(acceptedTrace);
+                        return conflict;
+                    }
+                    prepared = new PreparedExperiment(auth, experimentStateService.replay(acceptedTrace));
+                }
+            }
+            admissionCaller = prepared.caller();
+            var decision = prepared.decision();
             acceptedTrace = decision.getTraceId();
             activeDecision = decision.isClaimed() ? decision : null;
             if (decision.getStatus() == RuleExperimentExecutionStateService.Status.COMPLETED) {
-                return ApiResponse.ok(decision.getResult());
+                var completed = ApiResponse.ok(decision.getResult());
+                completed.setTraceId(acceptedTrace);
+                return completed;
             }
             if (decision.getStatus() == RuleExperimentExecutionStateService.Status.CONFLICT) {
-                return ApiResponse.fail(PlatformCode.IDEMPOTENCY_CONFLICT, null);
+                var conflict = ApiResponse.<RuleExperimentExecuteResult>fail(PlatformCode.IDEMPOTENCY_CONFLICT, null);
+                conflict.setTraceId(acceptedTrace);
+                return conflict;
             }
             if (decision.getStatus() == RuleExperimentExecutionStateService.Status.IN_PROGRESS) {
-                var response = ApiResponse.<RuleExperimentExecuteResult>fail(PlatformCode.EXECUTION_IN_PROGRESS,null);
+                var state = decision.state();
+                if (state != null && !"PENDING".equals(ExecutionOrderResult.disposition(state.status(), state.leaseUntil())))
+                    return ExecutionOrderResult.failure("SUCCEEDED".equals(state.status()) ? "OUTCOME_UNKNOWN" : state.status(), acceptedTrace, state.attemptNo(), state.errorMessage());
+                var response = ApiResponse.<RuleExperimentExecuteResult>fail(PlatformCode.EXECUTION_IN_PROGRESS, state == null ? null : state.status());
                 response.setTraceId(acceptedTrace);
                 return response;
             }
@@ -123,9 +145,13 @@ public class RuleRuntimeController {
             if (decision.getStatus() == RuleExperimentExecutionStateService.Status.QUEUED) {
                 var claim = experimentStateService.claimAccepted(decision.getStateId(),decision.getAttemptNo(),acceptedTrace);
                 if (claim == null) {
-                    var existing = experimentStateService.byTrace(acceptedTrace);
-                    if (existing != null && "SUCCEEDED".equals(existing.status()) && existing.resultJson() != null)
-                        return ApiResponse.ok(RuleExperimentExecutionStateService.readResult(existing.resultJson()));
+                    var existing = experimentStateService.replay(acceptedTrace);
+                    if (existing.getStatus() == RuleExperimentExecutionStateService.Status.COMPLETED)
+                        return ApiResponse.ok(existing.getResult());
+                    var state = existing.state();
+                    if (!"PENDING".equals(ExecutionOrderResult.disposition(state.status(), state.leaseUntil())))
+                        return ExecutionOrderResult.failure("SUCCEEDED".equals(state.status()) ? "OUTCOME_UNKNOWN" : state.status(),
+                                acceptedTrace, state.attemptNo(), state.errorMessage());
                     return ExecutionQueue.pending(acceptedTrace);
                 }
                 decision = claim;
@@ -137,25 +163,27 @@ public class RuleRuntimeController {
                     experimentCode, auth, request, running.getTraceId()));
             experimentStateService.complete(decision, result);
             activeDecision = null;
+            if (result == null) return ExecutionOrderResult.failure("FAILED_RETRYABLE", acceptedTrace, decision.getAttemptNo(), "实验执行结果为空");
             return ApiResponse.ok(result);
         } catch (RuleExperimentExecutionStateService.ConfigurationConflict mismatch) {
-            if (activeDecision != null) experimentStateService.release(activeDecision, mismatch.getMessage());
+            if (!experimentReleasedWithoutUncertainty(activeDecision, mismatch.getMessage())) return uncertainExperiment(acceptedTrace);
             var response = ApiResponse.<RuleExperimentExecuteResult>fail(PlatformCode.RESOURCE_CONFLICT, mismatch.getMessage());
             response.setTraceId(acceptedTrace);
             return response;
         } catch (RuleExperimentExecutionStateService.StrategyInProgress running) {
-            if (activeDecision != null) experimentStateService.awaitStrategy(activeDecision);
+            try { if (activeDecision != null) experimentStateService.awaitStrategy(activeDecision); }
+            catch (RuntimeException unavailable) { return uncertainExperiment(acceptedTrace); }
             return ExecutionQueue.pending(acceptedTrace);
         } catch (ProjectExecutionGuard.Rejected busy) {
             return acceptedTrace == null ? ApiResponse.fail(PlatformCode.CAPACITY_EXCEEDED,null)
                     : executionQueue.defer(true, acceptedTrace);
-        } catch (IllegalArgumentException e) {
-            if (activeDecision != null) experimentStateService.release(activeDecision, e.getMessage());
+        } catch (IllegalArgumentException | PlatformException e) {
+            if (!experimentReleasedWithoutUncertainty(activeDecision, e.getMessage())) return uncertainExperiment(acceptedTrace);
             var response = ApiResponse.<RuleExperimentExecuteResult>fail(e);
             response.setTraceId(acceptedTrace);
             return response;
         } catch (RuntimeException e) {
-            if (activeDecision != null) experimentStateService.release(activeDecision, e.getMessage());
+            if (!experimentReleasedWithoutUncertainty(activeDecision, e.getMessage())) return uncertainExperiment(acceptedTrace);
             var failed = ApiResponse.<RuleExperimentExecuteResult>fail(com.hengshucredit.rule.model.PlatformCode.SYSTEM_ERROR, "实验执行异常");
             failed.setTraceId(acceptedTrace);
             return failed;
@@ -163,6 +191,40 @@ public class RuleRuntimeController {
             if (permit != null) permit.close();
             if (admitted) executionQueue.leave(admissionCaller);
         }
+    }
+
+    private boolean experimentReleasedWithoutUncertainty(RuleExperimentExecutionStateService.Decision decision, String error) {
+        if (decision == null) return true;
+        try {
+            experimentStateService.release(decision, error);
+            return decision.state() == null || decision.state().dispatchJson() == null;
+        }
+        catch (RuntimeException unavailable) { return false; }
+    }
+
+    private ApiResponse<RuleExperimentExecuteResult> uncertainExperiment(String trace) {
+        var response = ApiResponse.<RuleExperimentExecuteResult>fail(PlatformCode.EXECUTION_UNKNOWN, "暂时无法确认实验订单结果，请按追踪号核实");
+        response.setTraceId(trace);
+        return response;
+    }
+
+    private record PreparedExperiment(ProjectAuthContext caller, RuleExperimentExecutionStateService.Decision decision) {}
+
+    private PreparedExperiment prepareExperiment(String code, RuleExperimentExecuteRequest request, ProjectAuthContext auth,
+                                                 String recoveryMode, String resumeTrace, boolean submit) {
+        var experiment = experimentService.getOne(new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<com.hengshucredit.rule.model.entity.RuleExperiment>()
+                .eq(com.hengshucredit.rule.model.entity.RuleExperiment::getExperimentCode, code)
+                .eq(com.hengshucredit.rule.model.entity.RuleExperiment::getStatus, 1));
+        if (!experimentService.availableToCaller(experiment, auth))
+            throw new PlatformException(PlatformCode.RESOURCE_NOT_FOUND, "Experiment not found");
+        Long projectId = experiment.getProjectId() == null ? Long.valueOf(0) : experiment.getProjectId();
+        var caller = auth.isInstitutionAccess() ? auth.withExecutionProject(projectId) : auth;
+        var dispatch = ExecutionDispatch.of(auth, request.getClientAppName(), true, recoveryMode);
+        String digest = "FIXED".equals(request.getVersionMode()) ? experimentService.fixedFingerprint(experiment,request.getVersionId())
+                : experimentService.executionFingerprint(experiment);
+        var decision = submit ? experimentStateService.enqueue(projectId, experiment.getId(), code, request, digest, dispatch)
+                : experimentStateService.begin(projectId, experiment.getId(), code, request, digest, resumeTrace, dispatch);
+        return new PreparedExperiment(caller, decision);
     }
 
     @GetMapping("/executions/{traceId}")
@@ -179,16 +241,19 @@ public class RuleRuntimeController {
                 RuleExecutionStatus status = new RuleExecutionStatus();
                 status.setTraceId(traceId);
                 status.setStatus(experiment.status());
+                status.setPollingDisposition(ExecutionOrderResult.disposition(experiment.status(), experiment.leaseUntil()));
                 status.setAttemptNo(experiment.attemptNo());
                 status.setExpireTime(experiment.expireTime());
                 status.setErrorMessage(experiment.error());
-                if (experiment.resultJson() != null) {
-                    var last = RuleExperimentExecutionStateService.readResult(experiment.resultJson());
-                    var group = last.getProductionGroup();
+                try {
+                    var last = "SUCCEEDED".equals(experiment.status())
+                            ? RuleExperimentExecutionStateService.readSuccessfulResult(experiment.resultJson(), traceId)
+                            : RuleExperimentExecutionStateService.readResult(experiment.resultJson());
+                    var group = last == null ? null : last.getProductionGroup();
                     if (group != null && group.getTraceId() != null) {
                         var child = stateService.findByRootTraceId(group.getTraceId());
                         if (child != null && java.util.Objects.equals(child.projectId(), experiment.projectId())
-                                && ExecutionDispatch.sameCaller(auth, child.dispatchJson())) {
+                                && stateService.sameCaller(auth, child)) {
                             if ("SUCCEEDED".equals(experiment.status())
                                     && child.resultJson() != null)
                                 status.setResult(
@@ -196,6 +261,8 @@ public class RuleRuntimeController {
                             else status.setIntermediate(intermediateState(child));
                         }
                     }
+                } catch (com.hengshucredit.rule.model.PlatformException | IllegalArgumentException | com.alibaba.fastjson.JSONException invalid) {
+                    markUnverified(status);
                 }
                 return ApiResponse.ok(status);
             }
@@ -206,14 +273,18 @@ public class RuleRuntimeController {
         RuleExecutionStatus status = new RuleExecutionStatus();
         status.setTraceId(state.rootTraceId());
         status.setStatus(state.status());
+        status.setPollingDisposition(ExecutionOrderResult.disposition(state.status(), state.leaseUntil()));
         status.setAttemptNo(state.attemptNo());
         status.setRevisionId(state.currentRevisionId());
         status.setArtifactDigest(state.artifactDigest());
         status.setErrorMessage(state.errorMessage());
         status.setExpireTime(state.expireTime());
-        if (state.resultJson() != null && isTerminalSuccess(state)) {
-            status.setResult(
-                    stateService.completedResult(state));
+        if (isTerminalSuccess(state)) {
+            try {
+                status.setResult(stateService.completedResult(state));
+            } catch (com.hengshucredit.rule.model.PlatformException invalid) {
+                markUnverified(status);
+            }
         } else {
             status.setIntermediate(intermediateState(state));
         }
@@ -259,6 +330,22 @@ public class RuleRuntimeController {
         return result;
     }
 
+    private static void markUnverified(RuleExecutionStatus status) {
+        status.setPollingDisposition("REVIEW");
+        status.setResult(null);
+        status.setErrorMessage("订单结果无法验证，请按追踪号核实");
+    }
+
+    private ApiResponse<?> orderOutcome(String trace, String state, int attempt, String disposition, String error) {
+        var meta = Map.of("traceId",trace,"status",state,"attemptNo",attempt,"pollingDisposition",disposition);
+        var response = "PENDING".equals(disposition)
+                ? ApiResponse.fail(PlatformCode.RESULT_PENDING, "订单已登记，正在处理", meta)
+                : ApiResponse.fail("FAILED".equals(disposition) ? PlatformCode.RESULT_ERROR : PlatformCode.EXECUTION_UNKNOWN,
+                    error == null || error.isBlank() ? "订单状态 " + state + "，请按追踪号核实" : error, meta);
+        response.setTraceId(trace);
+        return response;
+    }
+
     /** 单独读取已完成订单结果，客户端超时后不必重复提交执行请求。 */
     @GetMapping("/executions/{traceId}/result")
     public ApiResponse<?> getExecutionResult(@PathVariable String traceId,
@@ -270,17 +357,33 @@ public class RuleRuntimeController {
         RuleExecutionStateService.State state = stateService.findByRootTraceId(traceId);
         if (state == null) {
             var experiment = experimentByTrace(traceId, auth);
-            if (experiment != null) return "SUCCEEDED".equals(experiment.status()) && experiment.resultJson() != null
-                    ? ApiResponse.ok(RuleExperimentExecutionStateService.readResult(experiment.resultJson()))
-                    : ApiResponse.fail(PlatformCode.RESULT_PENDING, "实验结果尚未就绪");
+            if (experiment != null) {
+                String disposition = ExecutionOrderResult.disposition(experiment.status(), experiment.leaseUntil());
+                if ("SUCCEEDED".equals(disposition)) {
+                    try {
+                        var response = ApiResponse.ok(RuleExperimentExecutionStateService.readSuccessfulResult(experiment.resultJson(), traceId));
+                        response.setTraceId(traceId);
+                        return response;
+                    } catch (com.hengshucredit.rule.model.PlatformException invalid) {
+                        return orderOutcome(traceId,experiment.status(),experiment.attemptNo(),"REVIEW",invalid.getDetail());
+                    }
+                }
+                return orderOutcome(traceId,experiment.status(),experiment.attemptNo(),disposition,experiment.error());
+            }
         }
         if (!canReadState(auth, state, false)) {
             return ApiResponse.fail(com.hengshucredit.rule.model.PlatformCode.RESOURCE_NOT_FOUND, "Execution result not found");
         }
-        if (state.resultJson() == null || state.resultJson().isBlank() || !isTerminalSuccess(state)) {
-            return ApiResponse.fail(com.hengshucredit.rule.model.PlatformCode.RESULT_PENDING, "Execution result is not ready");
+        if (!isTerminalSuccess(state)) {
+            return orderOutcome(traceId,state.status(),state.attemptNo(),ExecutionOrderResult.disposition(state.status(),state.leaseUntil()),state.errorMessage());
         }
-        return ApiResponse.ok(stateService.publicResult(state));
+        try {
+            var response = ApiResponse.ok(stateService.publicResult(state));
+            response.setTraceId(traceId);
+            return response;
+        } catch (com.hengshucredit.rule.model.PlatformException invalid) {
+            return orderOutcome(traceId,state.status(),state.attemptNo(),"REVIEW",invalid.getDetail());
+        }
     }
 
     /** 使用原订单入参按 trace 恢复可重试执行；服务端校验摘要以防止跨订单恢复。 */
@@ -296,6 +399,12 @@ public class RuleRuntimeController {
         if (state == null) {
             var experiment = experimentByTrace(traceId, auth);
             if (experiment != null) {
+                if ("SUCCEEDED".equals(experiment.status()) && params != null && (experiment.request() == null ||
+                        !com.hengshucredit.rule.server.artifact.CanonicalJson.write(params).equals(
+                                com.hengshucredit.rule.server.artifact.CanonicalJson.write(experiment.request().getParams()))))
+                    return ApiResponse.fail(PlatformCode.IDEMPOTENCY_CONFLICT, "恢复入参与原实验订单不一致");
+                if ("FAILED_FINAL".equals(experiment.status()) || "OUTCOME_UNKNOWN".equals(experiment.status()) || "SUCCEEDED".equals(experiment.status()))
+                    return getExecutionResult(traceId, httpRequest);
                 if (experiment.request() == null) return ApiResponse.fail(PlatformCode.RESOURCE_CONFLICT, "历史实验未保存原请求，请按原订单号重试");
                 if (params != null) experiment.request().setParams(params);
                 var original = executionQueue == null ? auth : executionQueue.resumeIdentity(auth, experiment.projectId(), experiment.dispatchJson());
@@ -319,9 +428,9 @@ public class RuleRuntimeController {
                 return ApiResponse.fail(PlatformCode.PERMISSION_DENIED, null);
             }
         }
-        if (state.resultJson() != null && !state.resultJson().isBlank() && isTerminalSuccess(state)) {
+        if (isTerminalSuccess(state) || "FAILED_FINAL".equals(state.status()) || "OUTCOME_UNKNOWN".equals(state.status())) {
             if (params != null && !idempotencyService.sameRequest(state, params)) return ApiResponse.fail(PlatformCode.IDEMPOTENCY_CONFLICT, null);
-            return ApiResponse.ok(stateService.publicResult(state));
+            return getExecutionResult(traceId, httpRequest);
         }
         var groupOptions = state.groupOptions();
         if (state.parentExperimentTrace() != null && groupOptions == null) {
@@ -329,6 +438,8 @@ public class RuleRuntimeController {
             response.setTraceId(state.parentExperimentTrace());
             return response;
         }
+        if (state.dispatch() != null && state.currentRevisionId() == null && (state.artifactDigest() == null || state.artifactDigest().isBlank()))
+            return orderOutcome(traceId,state.status(),state.attemptNo(),"REVIEW","接单时的规则修订和制品摘要均缺失，请人工核实");
         var publishedQuery = new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<RulePublished>()
                 .eq(RulePublished::getDefinitionId, state.definitionId()).eq(RulePublished::getStatus, 1);
         if (executionAuth.isInstitutionAccess()) com.hengshucredit.rule.server.mapper.RulePublishedMapper
@@ -353,7 +464,14 @@ public class RuleRuntimeController {
         } catch (IllegalArgumentException error) {
             return ApiResponse.fail(com.hengshucredit.rule.model.PlatformCode.RESOURCE_CONFLICT, error.getMessage());
         }
-        if (!decision.isClaimed()) return ApiResponse.fail(PlatformCode.EXECUTION_IN_PROGRESS, "相同订单正在其他节点恢复执行");
+        if (!decision.isClaimed()) {
+            var latest = stateService.findByRootTraceId(traceId);
+            if (latest != null && !"RUNNING".equals(latest.status()) && !"QUEUED".equals(latest.status()))
+                return getExecutionResult(traceId, httpRequest);
+            var busy = ApiResponse.fail(PlatformCode.EXECUTION_IN_PROGRESS, "相同订单正在其他节点执行或等待领取");
+            busy.setTraceId(traceId);
+            return busy;
+        }
         try {
             RuleResult result = idempotencyService.withDecision(decision, () -> {
                 if (groupOptions != null) {
@@ -389,7 +507,7 @@ public class RuleRuntimeController {
     }
 
     private boolean canReadState(ProjectAuthContext auth, RuleExecutionStateService.State state, boolean allowLegacyStatus) {
-        if (state == null || !ExecutionDispatch.sameCaller(auth, state.dispatchJson())) return false;
+        if (state == null || !stateService.sameCaller(auth, state)) return false;
         if (ownsProject(auth, state.projectId())) return true;
         return allowLegacyStatus && !auth.isInstitutionAccess() && (state.projectId() == null || state.projectId() == 0)
                 && definitionService.isDefinitionAvailableInProject(state.definitionId(), auth.getProjectId());

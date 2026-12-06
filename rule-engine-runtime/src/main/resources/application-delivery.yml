@@ -1,0 +1,19 @@
+RUNTIME_ACCESS_TOKEN: ${SDK_ACCESS_TOKEN:}
+RULE_ALLOWED_CODES: ${SDK_RULE_ALLOWED_CODES:}
+DELIVERY_STORE_DIR: ${RUNTIME_ORDER_DIR:./data/orders}
+spring:
+  jackson:
+    deserialization:
+      use-big-decimal-for-floats: true
+      fail-on-trailing-tokens: true
+    parser:
+      strict-duplicate-detection: true
+management:
+  health:
+    redis:
+      enabled: false
+  endpoint:
+    health:
+      group:
+        readiness:
+          include: readinessState

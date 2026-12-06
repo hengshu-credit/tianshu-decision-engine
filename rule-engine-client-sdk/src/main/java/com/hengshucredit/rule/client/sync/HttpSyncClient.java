@@ -17,6 +17,7 @@ import com.alibaba.fastjson.JSONObject;
 import okhttp3.HttpUrl;
 import okhttp3.MediaType;
 import okhttp3.OkHttpClient;
+import okhttp3.Protocol;
 import okhttp3.Request;
 import okhttp3.RequestBody;
 import okhttp3.Response;
@@ -36,6 +37,15 @@ public class HttpSyncClient {
     private final HttpUrl baseUrl;
     private final ClientRequestAuthenticator authenticator;
     private volatile boolean codeMappingAvailable;
+
+    /** A failure before OkHttp acquired a connection for this POST cannot have submitted an order. */
+    public static final class OrderNotSentException extends java.io.IOException {
+        private OrderNotSentException(java.io.IOException cause) { super("订单尚未建立上游连接", cause); }
+    }
+
+    private static final class OrderExchange {
+        private volatile boolean connected;
+    }
 
     public HttpSyncClient(String serverUrl, int timeoutMs) {
         this(serverUrl, timeoutMs, (ClientRequestAuthenticator) null);
@@ -58,6 +68,11 @@ public class HttpSyncClient {
                 .connectTimeout(timeoutMs, TimeUnit.MILLISECONDS)
                 .readTimeout(timeoutMs, TimeUnit.MILLISECONDS)
                 .callTimeout(timeoutMs, TimeUnit.MILLISECONDS)
+                .addNetworkInterceptor(chain -> {
+                    var exchange = chain.request().tag(OrderExchange.class);
+                    if (exchange != null) exchange.connected = true;
+                    return chain.proceed(chain.request());
+                })
                 // 规则执行可能产生外部调用和计费，不能让 OkHttp 在连接失败时自动重放请求。
                 .retryOnConnectionFailure(false)
                 .followRedirects(false)
@@ -281,6 +296,56 @@ public class HttpSyncClient {
         HttpUrl.Builder url = baseUrl.newBuilder().addPathSegments("api/rule/runtime/executions").addPathSegment(traceId);
         if (resume) url.addPathSegment("resume");
         return url.build().toString();
+    }
+
+    /** Orders use a distinct route so a legacy server cannot silently ignore the key and execute twice. */
+    public JSONObject submitOrder(String ruleCode, String orderKey, String body) throws java.io.IOException {
+        requiredPathSegment(ruleCode, "ruleCode");
+        var url = baseUrl.newBuilder().addPathSegments("api/rule/sync/orders").addPathSegment(ruleCode).build();
+        var exchange = new OrderExchange();
+        var request = new Request.Builder().url(url).header("Idempotency-Key", orderKey).tag(OrderExchange.class, exchange)
+                .post(RequestBody.create(body, JSON_MEDIA_TYPE)).build();
+        try {
+            return readOrderResponse(httpClient.newCall(authenticate(request)).execute());
+        } catch (java.io.IOException error) {
+            if (!exchange.connected) throw new OrderNotSentException(error);
+            throw error;
+        }
+    }
+
+    public JSONObject readOrder(String traceId, boolean result) throws java.io.IOException {
+        requiredPathSegment(traceId, "traceId");
+        String url = stateUrl(traceId, false) + (result ? "/result" : "");
+        return readOrderResponse(executeRequest(url, null, true));
+    }
+
+    private JSONObject readOrderResponse(Response response) throws java.io.IOException {
+        try (response) {
+            return orderData(response);
+        } finally {
+            // HTTP/1.0 没有协商长连接时，上游可在回执后关闭。旧空闲连接会使下一笔投递误入网络退避。
+            if (response.protocol() == Protocol.HTTP_1_0 && !"keep-alive".equalsIgnoreCase(response.header("Connection"))) {
+                httpClient.connectionPool().evictAll();
+            }
+        }
+    }
+
+    private JSONObject orderData(Response response) throws java.io.IOException {
+        var envelope = PlatformHttpResponses.read(response);
+        JSONObject data = envelope.get("data") instanceof JSONObject object ? object : null;
+        String trace = response.header("X-Trace-Id");
+        for (Object candidate : new Object[]{envelope.get("traceId"), data == null ? null : data.get("traceId")}) {
+            if (candidate == null) continue;
+            if (!(candidate instanceof String value) || trace != null && !trace.equals(value)) {
+                throw new RuleHttpException("上游回执追踪号不一致", response.code(),
+                        PlatformCode.UPSTREAM_RESPONSE_INVALID.code(), "REVIEW", null, null);
+            }
+            trace = value;
+        }
+        PlatformHttpResponses.requireSuccess(response, envelope);
+        if (data == null) throw PlatformHttpResponses.invalid(response.code());
+        if (trace != null) data.put("traceId", trace);
+        return data;
     }
 
     private Response executeRequest(String url, Object body, boolean get) throws java.io.IOException {

@@ -11,6 +11,11 @@
     <description>SDK 本地执行接入服务；远程执行直接调用 Server API</description>
     <dependencies>
         <dependency>
+            <groupId>com.h2database</groupId>
+            <artifactId>h2</artifactId>
+            <scope>runtime</scope>
+        </dependency>
+        <dependency>
             <groupId>com.hengshucredit.rule</groupId>
             <artifactId>rule-engine-client-sdk</artifactId>
         </dependency>

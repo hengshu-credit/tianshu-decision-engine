@@ -63,10 +63,9 @@ public final class ExecutionAdmission {
     int depth() { return executing.getQueueLength(); }
     public long waitMillis() { return waitMillis; }
 
-    public boolean enterWorker() {
+    public boolean tryEnterWorker() {
         try {
-            executing.acquire();
-            return true;
+            return executing.tryAcquire(0, TimeUnit.MILLISECONDS);
         } catch (InterruptedException interrupted) {
             Thread.currentThread().interrupt();
             return false;

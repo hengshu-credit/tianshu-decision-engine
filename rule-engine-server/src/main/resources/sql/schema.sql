@@ -1929,19 +1929,20 @@ CREATE TABLE IF NOT EXISTS `rule_experiment_execution_state` (
   `project_id` BIGINT NOT NULL COMMENT '所属项目标识，关联 rule_project.id；0 表示全局资源',
   `experiment_id` BIGINT NOT NULL COMMENT '分流实验标识，关联 rule_experiment.id',
   `experiment_code` VARCHAR(128) NOT NULL COMMENT '实验编码快照',
-  `request_key_hash` CHAR(64) NOT NULL COMMENT '项目订单的 SHA-256 幂等摘要；机构订单为 I 加含机构和凭据标识的 63 位摘要',
+  `request_key_hash` CHAR(64) NOT NULL COMMENT '订单业务键摘要，P 为长期项目凭据，I 为机构凭据，R 为已释放业务键的原订单，历史项目键为十六进制摘要',
   `request_digest` CHAR(64) NOT NULL COMMENT '请求内容的 SHA-256 摘要，用于检查幂等重试内容是否相同',
   `request_json` LONGTEXT NULL COMMENT '用于按实验追踪号恢复的原始实验请求，旧记录可能为空',
   `experiment_trace_id` CHAR(36) NOT NULL COMMENT '分流实验本次逻辑执行的唯一追踪标识',
   `config_digest` CHAR(64) NOT NULL COMMENT '本次实验配置的 SHA-256 摘要',
   `dispatch_json` JSON DEFAULT NULL COMMENT '服务端接单上下文，保存鉴权标识、执行方式及恢复选项，不含凭据',
-  `status` VARCHAR(32) NOT NULL COMMENT '实验订单状态：QUEUED待执行、RUNNING执行中、SUCCEEDED已完成、WAITING_EXTERNAL等待外数、PAUSED_ROUTING等待修复分流条件、FAILED_RETRYABLE可重试',
+  `status` VARCHAR(32) NOT NULL COMMENT '实验订单状态：QUEUED待执行、RUNNING执行中、SUCCEEDED已完成、WAITING_EXTERNAL等待外数、PAUSED_ROUTING等待修复分流条件、FAILED_RETRYABLE可重试、FAILED_FINAL确定失败已终止、OUTCOME_UNKNOWN结果待核实已终止',
   `attempt_no` INT NOT NULL DEFAULT 1 COMMENT '同一逻辑请求的执行尝试序号',
   `result_json` LONGTEXT DEFAULT NULL COMMENT '已完成执行的结果快照，JSON 格式',
   `error_message` VARCHAR(1024) DEFAULT NULL COMMENT '失败原因或异常说明',
   `lease_owner` VARCHAR(128) DEFAULT NULL COMMENT '持有当前执行租约的实例或请求标识',
   `lease_until` DATETIME(6) DEFAULT NULL COMMENT '当前执行租约的到期时间',
-  `expire_time` DATETIME(6) DEFAULT NULL COMMENT '幂等结果的保留截止时间',
+  `expire_time` DATETIME(6) DEFAULT NULL COMMENT '实验业务幂等键保留截止时间，完成后按完成时间续算',
+  `http_receipt_until` DATETIME(6) DEFAULT NULL COMMENT '原实验结果及关联 HTTP 接单回执最早可清理时间，未绑定 HTTP 幂等键时为空',
   `create_time` DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6) COMMENT '记录创建时间',
   `update_time` DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6) ON UPDATE CURRENT_TIMESTAMP(6) COMMENT '记录最后更新时间',
   `finish_time` DATETIME(6) DEFAULT NULL COMMENT '本轮执行结束时间',
@@ -1949,7 +1950,8 @@ CREATE TABLE IF NOT EXISTS `rule_experiment_execution_state` (
   UNIQUE KEY `uk_experiment_execution_state_key` (`project_id`, `experiment_id`, `request_key_hash`),
   UNIQUE KEY `uk_experiment_execution_state_trace` (`experiment_trace_id`),
   KEY `idx_experiment_execution_state_lease` (`status`, `lease_until`),
-  KEY `idx_experiment_execution_state_expire` (`expire_time`)
+  KEY `idx_experiment_execution_state_expire` (`expire_time`),
+  KEY `idx_experiment_state_receipt_expire` (`status`, `http_receipt_until`, `expire_time`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='实验幂等执行状态';
 
 CREATE TABLE IF NOT EXISTS `rule_trace_registry` (
@@ -2224,11 +2226,11 @@ CREATE TABLE IF NOT EXISTS `rule_execution_state` (
   `project_id`            BIGINT       DEFAULT NULL COMMENT '所属项目标识，关联 rule_project.id；0 表示全局资源',
   `definition_id`         BIGINT       NOT NULL COMMENT '规则定义标识，关联 rule_definition.id',
   `rule_code`             VARCHAR(128) NOT NULL COMMENT '规则编码快照',
-  `idempotency_key_hash`  CHAR(64)     NOT NULL COMMENT '项目订单的 SHA-256 幂等摘要；机构订单为 I 加含机构和凭据标识的 63 位摘要',
+  `idempotency_key_hash`  CHAR(64)     NOT NULL COMMENT '订单业务键摘要，P 为长期项目凭据，I 为机构凭据，R 为已释放业务键的原订单，历史项目键为十六进制摘要',
   `request_digest`        CHAR(64)     NOT NULL COMMENT '请求内容的 SHA-256 摘要，用于检查幂等重试内容是否相同',
   `root_trace_id`         CHAR(36)     NOT NULL COMMENT '本次逻辑执行的根追踪标识',
   `dispatch_json` JSON DEFAULT NULL COMMENT '服务端接单上下文，保存鉴权标识、执行方式及恢复选项，不含凭据',
-  `status` VARCHAR(32) NOT NULL COMMENT '规则订单状态：QUEUED待执行、RUNNING执行中、SUCCEEDED成功、WAITING_EXTERNAL等待外数、UNKNOWN_RETRYABLE待核实、FAILED_RETRYABLE可重试',
+  `status` VARCHAR(32) NOT NULL COMMENT '规则订单状态：QUEUED待执行、RUNNING执行中、SUCCEEDED成功、WAITING_EXTERNAL等待外数、UNKNOWN_RETRYABLE待核实、FAILED_RETRYABLE可重试、FAILED_FINAL确定失败已终止、OUTCOME_UNKNOWN结果待核实已终止',
   `attempt_no`            INT          NOT NULL DEFAULT 1 COMMENT '同一逻辑请求的执行尝试序号',
   `initial_revision_id`   BIGINT       DEFAULT NULL COMMENT '首次执行使用的规则修订标识',
   `current_revision_id`   BIGINT       DEFAULT NULL COMMENT '最近执行尝试使用的规则修订标识',
@@ -2238,7 +2240,8 @@ CREATE TABLE IF NOT EXISTS `rule_execution_state` (
   `lease_owner`           VARCHAR(128) DEFAULT NULL COMMENT '持有当前执行租约的实例或请求标识',
   `lease_until`           DATETIME(6)  DEFAULT NULL COMMENT '当前执行租约的到期时间',
   `error_message`         VARCHAR(1024) DEFAULT NULL COMMENT '失败原因或异常说明',
-  `expire_time`           DATETIME(6)  DEFAULT NULL COMMENT '幂等结果保留截止时间',
+  `expire_time`           DATETIME(6)  DEFAULT NULL COMMENT '规则业务幂等键保留截止时间，完成后按完成时间续算',
+  `http_receipt_until`    DATETIME(6)  DEFAULT NULL COMMENT '原规则结果及关联 HTTP 接单回执最早可清理时间，未绑定 HTTP 幂等键时为空',
   `create_time`           DATETIME(6)  NOT NULL DEFAULT CURRENT_TIMESTAMP(6) COMMENT '记录创建时间',
   `update_time`           DATETIME(6)  NOT NULL DEFAULT CURRENT_TIMESTAMP(6) ON UPDATE CURRENT_TIMESTAMP(6) COMMENT '记录最后更新时间',
   `finish_time`           DATETIME(6)  DEFAULT NULL COMMENT '本轮执行结束时间',
@@ -2247,8 +2250,22 @@ CREATE TABLE IF NOT EXISTS `rule_execution_state` (
   UNIQUE KEY `uk_execution_state_trace` (`root_trace_id`),
   KEY `idx_execution_state_status_lease` (`status`, `lease_until`),
   KEY `idx_execution_state_expire` (`expire_time`),
+  KEY `idx_execution_state_receipt_expire` (`status`, `http_receipt_until`, `expire_time`),
   KEY `idx_execution_state_rule_time` (`rule_code`, `update_time`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='规则断点恢复状态，不作为执行日志';
+
+CREATE TABLE IF NOT EXISTS `rule_http_execution_receipt` (
+  `receipt_key` CHAR(64) NOT NULL COMMENT '调用入口、长期凭据、目标编码和 HTTP 幂等键的组合摘要',
+  `request_digest` CHAR(64) DEFAULT NULL COMMENT '首次接单时原 HTTP 业务请求内容摘要，用于识别异参重发',
+  `rule_state_id` BIGINT DEFAULT NULL COMMENT '规则订单状态标识，关联 rule_execution_state.id',
+  `experiment_state_id` BIGINT DEFAULT NULL COMMENT '实验订单状态标识，关联 rule_experiment_execution_state.id',
+  `response_contract` JSON DEFAULT NULL COMMENT '开放接口首次接单时的响应模板、输出引用及参与摘要的业务请求头配置',
+  PRIMARY KEY (`receipt_key`),
+  KEY `idx_http_receipt_rule` (`rule_state_id`),
+  KEY `idx_http_receipt_experiment` (`experiment_state_id`),
+  CONSTRAINT `fk_http_receipt_rule` FOREIGN KEY (`rule_state_id`) REFERENCES `rule_execution_state` (`id`) ON DELETE CASCADE,
+  CONSTRAINT `fk_http_receipt_experiment` FOREIGN KEY (`experiment_state_id`) REFERENCES `rule_experiment_execution_state` (`id`) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='业务 HTTP 请求与原规则或实验订单的接单回执';
 
 CREATE TABLE IF NOT EXISTS `rule_execution_persistence_outbox` (
   `id`              BIGINT       NOT NULL AUTO_INCREMENT COMMENT '主键标识',

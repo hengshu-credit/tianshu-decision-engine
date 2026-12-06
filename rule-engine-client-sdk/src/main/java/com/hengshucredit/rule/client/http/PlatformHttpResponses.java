@@ -16,7 +16,7 @@ public final class PlatformHttpResponses {
     public static JSONObject read(Response response) throws IOException {
         if (response.body() == null) throw invalid(response.code());
         JSONObject body;
-        try { body = JSON.parseObject(response.body().string()); }
+        try { body = JSON.parseObject(response.body().string(), com.alibaba.fastjson.parser.Feature.DisableSpecialKeyDetect); }
         catch (RuntimeException e) { throw invalid(response.code()); }
         if (body == null || !(body.get("code") instanceof String code)) {
             throw invalid(response.code());
@@ -101,6 +101,7 @@ public final class PlatformHttpResponses {
         String trace = trace(response, body);
         if (trace == null && data != null) trace = data.getString("traceId");
         RuleHttpException error = new RuleHttpException(body.getString("detail"), response.code(), code, status, trace, retryAfter(response));
+        if (data != null) error.setPollingDisposition(data.getString("pollingDisposition"));
         error.mapExternal(mapping(body)); return error;
     }
 

@@ -64,23 +64,42 @@ public class RuleIdempotencyService {
         int ttl = keyed ? config.getTtlSeconds() : 86400;
         Long scope = projectId == null ? 0L : projectId;
         String key = keyed ? resolveKey(published, scope, params, config).keyHash() : sha256(UUID.randomUUID().toString());
-        if (dispatch != null) key = ExecutionDispatch.credentialKey(key, dispatch.institutionId(), dispatch.authId());
+        if (keyed && dispatch != null) {
+            var legacy = dispatch.institutionId() == null ? stateService.find(scope, published.getDefinitionId(), key) : null;
+            if (legacy != null && legacy.dispatchJson() == null) {
+                stateService.deleteExpired(scope, published.getDefinitionId(), key);
+                legacy = stateService.find(scope, published.getDefinitionId(), key);
+                if (legacy != null && legacy.dispatchJson() == null) throw ExecutionDispatch.unattributedOrder();
+            }
+            key = dispatch.businessKey(key, legacy == null ? null : legacy.dispatchJson());
+        }
         var original = ExecutionRequestSnapshot.capture(params);
         String hash = sha256(CanonicalJson.write(original.digestInput()));
         if (keyed) stateService.deleteExpired(scope, published.getDefinitionId(), key);
-        stateService.enqueue(scope, published.getDefinitionId(), published.getRuleCode(), key, hash, newRootTrace(published, scope),
+        String newTrace = newRootTrace(published, scope);
+        stateService.enqueue(scope, published.getDefinitionId(), published.getRuleCode(), key, hash, newTrace,
                 published.getRevisionId(), published.getArtifactDigest(), ttl,
                 CanonicalJson.write(original.checkpoint()), dispatch);
         var state = stateService.find(scope, published.getDefinitionId(), key);
         if (state == null) throw new IllegalStateException("规则订单登记失败");
-        if (!hash.equals(state.requestDigest())) return Decision.conflict();
-        if ("SUCCEEDED".equals(state.status()) && state.resultJson() != null)
-            return Decision.completed(
-                    state, stateService.completedResult(state));
-        if (!Objects.equals(state.currentRevisionId(), published.getRevisionId()) || !Objects.equals(state.artifactDigest(), published.getArtifactDigest()))
-            return Decision.conflict();
-        if ("QUEUED".equals(state.status()) || state.leaseOwner() == null &&
-                stateService.queueRetry(state,published.getRevisionId(),published.getArtifactDigest(),dispatch)) return Decision.queued(state);
+        if (!hash.equals(state.requestDigest())) return Decision.conflict(state);
+        if (newTrace.equals(state.rootTraceId()) && "QUEUED".equals(state.status())) return Decision.queued(state);
+        return replay(state);
+    }
+
+    public Decision replay(String trace) {
+        var state = stateService.findByRootTraceId(trace);
+        if (state == null) throw new IllegalStateException("规则订单已过保留期");
+        return replay(state);
+    }
+
+    private Decision replay(RuleExecutionStateService.State state) {
+        if ("SUCCEEDED".equals(state.status()) && state.resultJson() != null) {
+            try { return Decision.completed(state, stateService.completedResult(state)); }
+            catch (com.hengshucredit.rule.model.PlatformException invalid) {
+                if (invalid.platformStatus() != com.hengshucredit.rule.model.PlatformCode.EXECUTION_UNKNOWN) throw invalid;
+            }
+        }
         return Decision.inProgress(state);
     }
 
@@ -96,11 +115,14 @@ public class RuleIdempotencyService {
         dispatch.put("listMatchTime", options.getListMatchTime());
         String key = sha256("EXPERIMENT:" + groupOrder);
         var auth = options.getProjectAuthContext();
-        if (auth != null && auth.isInstitutionAccess()) {
-            dispatch.put("institutionId", auth.getInstitutionId());
+        if (auth != null) {
             dispatch.put("authId", auth.getAuthId());
             dispatch.put("tokenId", auth.getTokenId());
-            key = ExecutionDispatch.credentialKey(key, auth.getInstitutionId(), auth.getAuthId());
+            if (auth.isGlobalAccess()) dispatch.put("globalKeyId", auth.getAuthCode());
+            if (auth.isInstitutionAccess()) {
+                dispatch.put("institutionId", auth.getInstitutionId());
+                key = ExecutionDispatch.credentialKey(key, auth.getInstitutionId(), auth.getAuthId());
+            }
         }
         return begin(published, projectId, params, key, 86400, CanonicalJson.write(dispatch));
     }
@@ -174,7 +196,7 @@ public class RuleIdempotencyService {
     public void recordRequestParams(Decision decision, Map<String, Object> params) {
         if (decision == null || !decision.claimed || decision.requestParams != null) return;
         var captured = ExecutionRequestSnapshot.capture(params);
-        decision.requestParams = new ExecutionRequestSnapshot.Snapshot(CanonicalJson.readMap(CanonicalJson.write(captured.params())), captured.files());
+        decision.requestParams = new ExecutionRequestSnapshot.Snapshot(CanonicalJson.readOrderParams(CanonicalJson.write(captured.params())), captured.files());
     }
 
     @SuppressWarnings("unchecked")
@@ -355,7 +377,7 @@ public class RuleIdempotencyService {
     }
 
     static String encodeResult(RuleResult result, Map<String, Object> params) {
-        return CanonicalJson.write(new StoredResult(result, params, 2));
+        return ExecutionOrderResult.protect(CanonicalJson.write(new StoredResult(result, params, 3)));
     }
 
     private record StoredResult(
@@ -378,6 +400,9 @@ public class RuleIdempotencyService {
             clear(decision);
             return;
         }
+        if (decision.state.dispatchJson() != null && (result == null || result.getTraceId() != null
+                && !Objects.equals(result.getTraceId(), decision.getRootTraceId())))
+            throw new IllegalStateException("引擎未返回原订单的有效规则结果");
         String status = result != null && result.isSuccess() ? "SUCCEEDED"
                 : result != null && "WAITING_EXTERNAL".equals(result.getExecutionStatus())
                 ? "WAITING_EXTERNAL"
@@ -387,7 +412,7 @@ public class RuleIdempotencyService {
         boolean pollOriginal = "WAITING_EXTERNAL".equals(status) && decision.state.dispatch() != null
                 && !"CACHE_THEN_CALL".equals(decision.externalRecoveryMode) && stateService.canPollOriginal(decision.getRootTraceId(), null);
         stateService.finish(decision.state.id(), decision.owner, status, effectiveCheckpoint,
-                resultJson, result == null ? "规则执行结果为空" : result.getErrorMessage(), pollOriginal);
+                resultJson, result == null ? "规则执行结果为空" : result.getErrorMessage(), pollOriginal, decision.ttlSeconds);
         current.remove();
     }
 
@@ -402,9 +427,13 @@ public class RuleIdempotencyService {
             clear(decision);
             return;
         }
-        stateService.finish(decision.state.id(), decision.owner, "FAILED_RETRYABLE",
-                decision.checkpointJson, null, errorMessage);
-        current.remove();
+        try {
+            // 已持久接单并进入执行后抛错，无法据此断言收费请求或其他动作从未发生。
+            String status = decision.state.dispatchJson() == null ? "FAILED_RETRYABLE" : "OUTCOME_UNKNOWN";
+            stateService.finish(decision.state.id(), decision.owner, status, decision.checkpointJson, null, errorMessage, false, decision.ttlSeconds);
+        } finally {
+            current.remove();
+        }
     }
 
     private OpenApiContract.IdempotencyConfig config(RulePublished published) {
@@ -522,7 +551,10 @@ public class RuleIdempotencyService {
         static Decision queued(RuleExecutionStateService.State state) {
             return new Decision(false, state, null, null, Status.QUEUED, 0, 0, state.currentRevisionId(), state.artifactDigest());
         }
-        static Decision conflict() { return new Decision(false, null, null, null, Status.CONFLICT, 0, 0, null, null); }
+        static Decision conflict() { return conflict(null); }
+        static Decision conflict(RuleExecutionStateService.State state) {
+            return new Decision(false, state, null, null, Status.CONFLICT, 0, 0, null, null);
+        }
         static Decision inProgress() { return inProgress(null); }
         static Decision inProgress(RuleExecutionStateService.State state) {
             return new Decision(false, state, null, null, Status.IN_PROGRESS, 0, 0,

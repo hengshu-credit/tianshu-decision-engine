@@ -274,6 +274,7 @@ public class RuleExecuteService {
         } finally {
             result.setExecuteTimeMs(System.currentTimeMillis() - executionStart);
             collectDeclaredOutputsIfNeeded(result, modelType);
+            com.hengshucredit.rule.model.dto.ExecutionOutputCheck.apply(result);
             if (ruleActions != null) ruleActions.finishListWrites(resolveOptions, result);
             runtimeRuleInvoker.completeRoot(result);
             runtimeRuleInvoker.exit();
@@ -575,6 +576,7 @@ public class RuleExecuteService {
         } finally {
             result.setExecuteTimeMs(System.currentTimeMillis() - executionStart);
             collectDeclaredOutputsIfNeeded(result, runtimeModelType);
+            com.hengshucredit.rule.model.dto.ExecutionOutputCheck.apply(result);
             if (ruleActions != null) ruleActions.finishListWrites(effectiveOptions, result);
             runtimeRuleInvoker.completeRoot(result);
             try {
