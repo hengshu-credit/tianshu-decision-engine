@@ -14,7 +14,7 @@ docker compose --env-file config/.env.server -f docker/docker-compose.server.yml
 docker compose --env-file config/.env.server -f docker/docker-compose.server.yml -f docker/docker-compose.python.yml --profile python-runtime ps python-runtime server
 ```
 
-Runtime 默认没有宿主机端口，服务间连接使用本套部署的网络别名。管理和推理调用分别认证。项目级命名卷保存已校验原件、文件树清单、环境闭包及作业。节点本地目录保存可重建的解释器环境。备份时一并保留数据库、SFTP、部署主密钥、Python 交换卷和环境状态卷。源码检出目录验证时可将 `PYTHON_RUNTIME_SOURCE` 指向检出的 `rule-engine-python-runtime`。
+Runtime 默认没有宿主机端口，服务间连接使用本套部署的网络别名。管理和推理调用分别认证。项目级命名卷保存已校验原件、文件树清单、环境闭包及作业。节点本地目录保存可重建的解释器环境。备份时一并保留数据库、SFTP、部署主密钥、Python 交换卷和环境状态卷。源码检出目录验证时可将 `PYTHON_RUNTIME_SOURCE` 指向检出的 `rule-engine-python`。
 
 跨主机部署可在 Java 和 Runtime 各自的运行环境设置 `PYTHON_TLS_DIR`，挂入信任的 CA、服务端或客户端的证书及对应私钥。为每个节点配置可单独寻址的 endpoint，并在 Java 的 `RULE_PYTHON_ENDPOINTS` 中用逗号列出。节点需要同一套不可变环境制品、模型原件和执行记录。不同业务部署分别配置网络、数据目录、主密钥和调用凭据。
 
@@ -49,4 +49,4 @@ Java 复用 gRPC channel，以 `RULE_PYTHON_MAX_INFLIGHT` 控制本节点同时�
 
 模型原件及文件暂存采用流式扫描和摘要校验。现有规则冻结与导入导出的制品编解码仍有大小限制，默认单模型原件 256 MiB。跨部署迁移需要在目标环境重新绑定、预热和审批。独立部署使用不同的签名密钥时，源部署的模型配置只在原签名域内有效。
 
-环境制品恢复、私有 Wheel、草稿热池回收及通用压力工具见[运行时操作说明](../rule-engine-python-runtime/README.md)。
+环境制品恢复、私有 Wheel、草稿热池回收及通用压力工具见[运行时操作说明](../rule-engine-python/README.md)。

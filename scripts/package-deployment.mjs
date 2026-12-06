@@ -118,7 +118,7 @@ async function main() {
   }
   await copyKycExample(root, stageRoot)
   // 从本次源码快照复制可选 Runtime，安装时由部署方选择是否启用。
-  cpSync(path.join(sourceRoot, 'rule-engine-python-runtime'), path.join(runtimeRoot, 'python-runtime'), { recursive: true })
+  cpSync(path.join(sourceRoot, 'rule-engine-python'), path.join(runtimeRoot, 'python-runtime'), { recursive: true })
   cpSync(path.join(sourceRoot, 'scripts/deploy.py'), path.join(stageRoot, 'deploy.py'))
   const entryScripts = ['prepare-install.sh', 'install-release.sh', 'compose-down.sh']
   for (const script of entryScripts) cpSync(path.join(sourceRoot, 'scripts', script), path.join(stageRoot, script))
