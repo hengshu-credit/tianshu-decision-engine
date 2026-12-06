@@ -1,5 +1,6 @@
 """认证控制面、不可变版本注册，以及到有界进程池的数据面。"""
 import asyncio
+from contextlib import contextmanager
 from dataclasses import asdict
 from functools import wraps
 import hmac
@@ -9,9 +10,11 @@ import os
 from pathlib import Path
 import re
 import signal
+import sqlite3
 import sys
 import uuid
 import tarfile
+import time
 import zipfile
 
 from filelock import FileLock, Timeout as LockTimeout
@@ -22,7 +25,11 @@ from .environments import Environments, atomic_json
 from .protocol import runtime_pb2 as pb, runtime_pb2_grpc as rpc
 from .residency import read_online, write_online
 from .supervisor import ModelKey, RuntimeFailure, Supervisor
+from .telemetry import CallStages, LifecycleJournal
 from .wheelhouse import CPU_PROFILES
+
+
+RPC_MESSAGE_LIMIT = 8 << 20
 
 
 def document(value):
@@ -36,6 +43,10 @@ def model_key(message):
 def checked_scope(project, model=None):
     if not re.fullmatch(r"0|[1-9]\d{0,18}", project) or (model is not None and not re.fullmatch(r"[1-9]\d{0,18}", model)):
         raise ValueError("模型或项目身份无效")
+
+
+class ControlBusy(ValueError):
+    pass
 
 
 def secure(management=True):
@@ -53,6 +64,8 @@ def secure(management=True):
                 await context.abort(grpc.StatusCode.FAILED_PRECONDITION, detail)
             except (zipfile.BadZipFile, tarfile.TarError):
                 await context.abort(grpc.StatusCode.INVALID_ARGUMENT, "模型归档格式错误或文件不完整")
+            except sqlite3.Error:
+                await context.abort(grpc.StatusCode.UNAVAILABLE, "Runtime 生命周期事件暂不可读写")
             except (ValueError, KeyError, TypeError, OSError) as exc:
                 # Control RPCs return bounded diagnostic text to trusted operators, without model inputs.
                 detail = str(exc)[:750] if management and isinstance(exc, ValueError) else "模型或制品不可用"
@@ -62,13 +75,17 @@ def secure(management=True):
 
 
 class Service(rpc.PythonRuntimeServicer):
-    def __init__(self, root, local, exchange, envs, supervisor, admin, execute, store=None):
+    def __init__(self, root, local, exchange, envs, supervisor, admin, execute, store=None, *, journal=None):
         if min(len(admin), len(execute)) < 32 or hmac.compare_digest(admin, execute):
             raise ValueError("请配置两个不同的、至少 32 字符的管理与执行凭据")
         self.admin, self.execute = admin, execute
         self.root, self.local = root, local
         self.envs, self.supervisor = envs, supervisor
         self.preview = preview_supervisor(supervisor)
+        self.journal = journal if journal is not None else LifecycleJournal(root, local)
+        self.journal_reads = asyncio.Semaphore(2)
+        self.supervisor.journal = self.preview.journal = self.journal
+        self.preview.mode = "PREVIEW"
         self.preview_control = asyncio.Semaphore(1)
         self.store = store or ArtifactStore(local / "artifacts", exchange)
         self.jobs = root / "jobs"
@@ -79,6 +96,7 @@ class Service(rpc.PythonRuntimeServicer):
         self.revision, required = read_online(root)
         self.supervisor.set_required(required)
         self.recovery = None
+        self.building = None
         sources = Path(__file__).parent
         self.worker_revision = hashed(encoded([(p.name, hashed(p.read_bytes().replace(b"\r\n", b"\n")))
                                                for p in sorted(sources.glob("*.py"))
@@ -101,6 +119,52 @@ class Service(rpc.PythonRuntimeServicer):
         # Per-node residency. Frozen records and shared artifacts survive eviction.
         return self.local / "cold-drafts" / self.record_path(key).relative_to(self.records)
 
+    async def close(self):
+        started = time.monotonic()
+        await asyncio.gather(self.supervisor.close(), self.preview.close())
+        if self.building is not None:
+            # Cancelling an asyncio scheduler cannot stop its uv build thread. Persist the actual terminal result.
+            await asyncio.gather(self.building, return_exceptions=True)
+        self.journal.emit("RUNTIME", "RUNTIME_STOP", since=started)
+        await self.journal.close()
+
+    @secure()
+    async def ReadLifecycleEvents(self, request, context):
+        return await self.journal_rpc(context, self.journal.read, request.limit or 100)
+
+    @secure()
+    async def AckLifecycleEvents(self, request, context):
+        return await self.journal_rpc(context, self.journal.ack, request.node_id, request.event_ids)
+
+    async def journal_rpc(self, context, operation, *args):
+        if self.journal_reads.locked():
+            await context.abort(grpc.StatusCode.RESOURCE_EXHAUSTED, "Runtime 生命周期事件通道正忙")
+        async with self.journal_reads:
+            return document(await asyncio.to_thread(operation, *args))
+
+    @contextmanager
+    def management_event(self, stage, **fields):
+        started = time.monotonic()
+        outcome = "SUCCESS"
+        try:
+            yield fields
+        except (Exception, asyncio.CancelledError) as exc:
+            if isinstance(exc, RuntimeFailure):
+                outcome = exc.kind
+            elif isinstance(exc, ControlBusy):
+                outcome = "NOT_ACCEPTED"
+            elif isinstance(exc, asyncio.CancelledError):
+                outcome = "CANCELLED"
+            elif isinstance(exc, TimeoutError):
+                outcome = "TIMEOUT"
+            elif isinstance(exc, (ValueError, KeyError, TypeError, zipfile.BadZipFile, tarfile.TarError)):
+                outcome = "INVALID_INPUT"
+            else:
+                outcome = "UNAVAILABLE"
+            raise
+        finally:
+            self.journal.emit("RUNTIME", stage, outcome, since=started, **fields)
+
     @secure()
     async def Catalog(self, request, context):
         checked_scope(request.project_id)
@@ -113,24 +177,28 @@ class Service(rpc.PythonRuntimeServicer):
 
     @secure()
     async def Inspect(self, request, context):
-        checked_scope(request.project_id)
-        if self.control.locked():
-            raise ValueError("模型检查通道正忙")
-        async with self.control:
-            tree = await asyncio.to_thread(self.store.materialize, request.filename, request.package_digest)
-            process = await asyncio.create_subprocess_exec(sys.executable, "-I", "-S", "-B",
-                str(Path(__file__).with_name("inspect_source.py")), str(self.store.trees / tree["treeDigest"]),
-                stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL)
-            try:
-                async with asyncio.timeout(10):
-                    output, _ = await process.communicate()
-                if process.returncode:
-                    raise ValueError("入口静态解析失败")
-                return document({**tree, "candidates": json.loads(output)})
-            finally:
-                if process.returncode is None:
-                    process.kill()
-                    await process.wait()
+        with self.management_event("MODEL_INSPECT", projectId=request.project_id) as summary:
+            checked_scope(request.project_id)
+            if self.control.locked():
+                raise ControlBusy("模型检查通道正忙")
+            async with self.control:
+                tree = await asyncio.to_thread(self.store.materialize, request.filename, request.package_digest)
+                process = await asyncio.create_subprocess_exec(sys.executable, "-I", "-S", "-B",
+                    str(Path(__file__).with_name("inspect_source.py")), str(self.store.trees / tree["treeDigest"]),
+                    stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL)
+                try:
+                    async with asyncio.timeout(10):
+                        output, _ = await process.communicate()
+                    if process.returncode:
+                        raise ValueError("入口静态解析失败")
+                    candidates = json.loads(output)
+                    response = document({**tree, "candidates": candidates})
+                    summary.update(candidateCount=len(candidates), outputBytes=response.ByteSize())
+                    return response
+                finally:
+                    if process.returncode is None:
+                        process.kill()
+                        await process.wait()
 
     @secure()
     async def BuildEnvironment(self, request, context):
@@ -143,7 +211,7 @@ class Service(rpc.PythonRuntimeServicer):
             raise ValueError("请填写环境名称")
         # The queue and claim are shared across replicas. A node crash releases the lease.
         def submit():
-            with FileLock(str(self.jobs / "submit.lock"), timeout=5):
+            with self.job_state_lock():
                 if sum(1 for p in self.jobs.glob("*.json") if json.loads(p.read_bytes())["state"] in {"PENDING", "RUNNING"}) >= 16:
                     raise ValueError("环境构建队列已满")
                 job = dict(jobId=uuid.uuid4().hex, project=request.project_id, name=request.name,
@@ -152,29 +220,56 @@ class Service(rpc.PythonRuntimeServicer):
                 return job
         return document(await asyncio.to_thread(submit))
 
-    def run_job(self):
-        try:
-            with FileLock(str(self.jobs / "build.lock"), timeout=0):
-                for path in sorted(self.jobs.glob("*.json")):
-                    job = json.loads(path.read_bytes())
-                    if job["state"] not in {"PENDING", "RUNNING"}:
-                        continue
+    def job_state_lock(self):
+        # A Windows reader can deny atomic replacement. Bind every job snapshot and replacement to this lock.
+        return FileLock(str(self.jobs / "submit.lock"), timeout=5)
+
+    def claim_job(self):
+        with self.job_state_lock():
+            for path in sorted(self.jobs.glob("*.json")):
+                job = json.loads(path.read_bytes())
+                if job["state"] in {"PENDING", "RUNNING"}:
                     job["state"] = "RUNNING"
                     atomic_json(path, job)
-                    try:
-                        job["environment"] = self.envs.build(job["project"], job["name"], job["requirements"],
-                                                            profile=job.get("profile", "custom"))
-                        job["state"] = "READY"
-                    except Exception as exc:
-                        job.update(state="FAILED", detail=str(exc)[:1500])
-                    atomic_json(path, job)
+                    return path, job
+
+    def build_next_job(self):
+        try:
+            with FileLock(str(self.jobs / "build.lock"), timeout=0):
+                claimed = self.claim_job()
+                if claimed is None:
                     return
+                path, job = claimed
+                started = time.monotonic()
+                try:
+                    job["environment"] = self.envs.build(job["project"], job["name"], job["requirements"],
+                                                        profile=job.get("profile", "custom"))
+                    job["state"] = "READY"
+                except Exception as exc:
+                    job.update(state="FAILED", detail=str(exc)[:1500])
+                with self.job_state_lock():
+                    atomic_json(path, job)
+                return started, job
         except LockTimeout:
             pass
 
+    async def run_job(self):
+        completed = await asyncio.to_thread(self.build_next_job)
+        if completed is not None:
+            started, job = completed
+            success = job["state"] == "READY"
+            requirements = job.get("requirements")
+            environment = job.get("environment")
+            self.journal.emit("RUNTIME", "ENVIRONMENT_BUILD", "SUCCESS" if success else "FAILED", since=started,
+                              projectId=job.get("project"), taskId=job.get("jobId", ""),
+                              requirementCount=len(requirements) if isinstance(requirements, list) else 0,
+                              environmentVersionId=environment.get("id") if success and isinstance(environment, dict) else "")
+
     async def run_jobs(self):
         while True:
-            await asyncio.to_thread(self.run_job)
+            self.building = asyncio.create_task(self.run_job())
+            await asyncio.shield(self.building)
+            self.building = None
             await asyncio.sleep(1)
 
     @secure()
@@ -182,7 +277,10 @@ class Service(rpc.PythonRuntimeServicer):
         checked_scope(request.project_id)
         if not re.fullmatch(r"[0-9a-f]{32}", request.job_id):
             raise ValueError("作业 ID 无效")
-        job = json.loads((self.jobs / (request.job_id + ".json")).read_bytes())
+        def snapshot():
+            with self.job_state_lock():
+                return json.loads((self.jobs / (request.job_id + ".json")).read_bytes())
+        job = await asyncio.to_thread(snapshot)
         if job["project"] != request.project_id:
             raise ValueError("未找到此项目的作业")
         return document(job)
@@ -191,7 +289,7 @@ class Service(rpc.PythonRuntimeServicer):
         checked_scope(project, model)
         control = self.preview_control if preview else self.control
         if control.locked():
-            raise ValueError("预热通道正忙，请稍后再试")
+            raise ControlBusy("预热通道正忙，请稍后再试")
         async with control:
             env, executable = await asyncio.to_thread(self.envs.resolve, project, env_id)
             tree = await asyncio.to_thread(self.store.materialize, filename, digest)
@@ -224,9 +322,15 @@ class Service(rpc.PythonRuntimeServicer):
 
     @secure()
     async def Prepare(self, request, context):
-        key, config = await self.load(request.project_id, request.model_id, request.environment_version_id,
-                                      request.filename, request.package_digest, json.loads(request.config_json))
-        return pb.Prepared(model=pb.ModelKey(**asdict(key)), config_json=encoded(config))
+        raw = request.config_json
+        with self.management_event("MODEL_PREPARE", projectId=request.project_id, modelId=request.model_id,
+                                   environmentVersionId=request.environment_version_id, inputBytes=len(raw)) as summary:
+            key, config = await self.load(request.project_id, request.model_id, request.environment_version_id,
+                                          request.filename, request.package_digest, json.loads(raw))
+            config_json = encoded(config)
+            summary.update(outputBytes=len(config_json), executionVersion=key.execution_version,
+                           executionDigest=key.execution_digest)
+            return pb.Prepared(model=pb.ModelKey(**asdict(key)), config_json=config_json)
 
     async def restore(self, key, *, preview=False):
         row = await asyncio.to_thread(self.record, key)
@@ -301,7 +405,12 @@ class Service(rpc.PythonRuntimeServicer):
         return await self.infer(self.preview, request, context)
 
     async def infer(self, pool, request, context):
+        start = time.monotonic()
+        input_bytes = request.input_json
+        stages = CallStages(request.trace_id, request.task_id, request.attempt_id, enabled=request.include_stage_summary)
+        stages.add("INFER_RECEIVE", "SUCCESS", start, inputBytes=len(input_bytes))
         key = model_key(request.model)
+        observed_key = key if key in pool.pools else None
         ms = request.remaining_ms
         if context.time_remaining() is not None:
             ms = min(ms, int(context.time_remaining() * 1000))
@@ -309,15 +418,29 @@ class Service(rpc.PythonRuntimeServicer):
             if ms <= 0:
                 outcome, result = "TIMEOUT", b""
             else:
-                result = await pool.infer(key, request.task_id, request.attempt_id, request.input_json, ms)
+                result = await pool.infer(key, request.task_id, request.attempt_id, input_bytes, ms, stages=stages)
                 outcome = "SUCCESS"
         except RuntimeFailure as exc:
             outcome, result = exc.kind, b""
         except asyncio.CancelledError:
             await pool.cancel(key, request.task_id, request.attempt_id)
+            pool.event("INFER_COMPLETE", "CANCELLED", key=observed_key, since=start, inputBytes=len(input_bytes), **stages.ids)
             raise
-        return pb.InferResponse(model=request.model, task_id=request.task_id, attempt_id=request.attempt_id,
-                                outcome=outcome, output_json=result)
+        stages.add("INFER_COMPLETE", outcome, start, inputBytes=len(input_bytes), outputBytes=len(result))
+        if stages.enabled or outcome != "SUCCESS":
+            pool.event("INFER_COMPLETE", outcome, key=observed_key, since=start, inputBytes=len(input_bytes),
+                       outputBytes=len(result), **stages.ids)
+        response = pb.InferResponse(model=request.model, task_id=request.task_id, attempt_id=request.attempt_id,
+                                    outcome=outcome, output_json=result)
+        if stages.enabled:
+            summary = stages.encode()
+            response.stage_summary_json = summary
+            # Avoid a second protobuf serialization on normal responses. Strings can use up to four UTF-8 bytes.
+            upper_bound = (len(result) + len(summary) + request.model.ByteSize()
+                           + 4 * (len(request.task_id) + len(request.attempt_id)) + 128)
+            if upper_bound > RPC_MESSAGE_LIMIT and response.ByteSize() > RPC_MESSAGE_LIMIT:
+                response.ClearField("stage_summary_json")
+        return response
 
     @secure(False)
     async def Cancel(self, request, context):
@@ -395,16 +518,15 @@ def preview_supervisor(online):
                       memory_budget_bytes=memory, worker_memory_bytes=per_worker)
 
 
-async def serve():
-    root = Path(os.environ["PYTHON_STATE_DIR"]).resolve()
-    node = Path(os.getenv("PYTHON_NODE_DIR", root / "node")).resolve()
+async def start_server(root, node, journal):
     envs = Environments(root / "environments", os.getenv("PYTHON_MANAGED_VERSION", "3.12.12"), node / "installed")
     admin, execute = os.getenv("PYTHON_MANAGEMENT_TOKEN", ""), os.getenv("PYTHON_EXECUTION_TOKEN", "")
-    svc = Service(root, node, Path(os.environ["PYTHON_EXCHANGE_DIR"]), envs, configured_supervisor(), admin, execute)
+    svc = Service(root, node, Path(os.environ["PYTHON_EXCHANGE_DIR"]), envs, configured_supervisor(), admin, execute,
+                  journal=journal)
     if not envs.catalog("0"):
         await asyncio.to_thread(envs.build, "0", "标准库 CPU", [])
     server = grpc.aio.server(maximum_concurrent_rpcs=256, options=[
-        ("grpc.max_receive_message_length", 8 << 20), ("grpc.max_send_message_length", 8 << 20),
+        ("grpc.max_receive_message_length", RPC_MESSAGE_LIMIT), ("grpc.max_send_message_length", RPC_MESSAGE_LIMIT),
         ("grpc.max_concurrent_streams", 128)])
     rpc.add_PythonRuntimeServicer_to_server(svc, server)
     address = os.getenv("PYTHON_LISTEN", "127.0.0.1:50051")
@@ -419,6 +541,21 @@ async def serve():
     else:
         raise ValueError("跨主机部署需要 mTLS，专用内部网络可显式允许明文")
     await server.start()
+    return svc, server
+
+
+async def serve():
+    started = time.monotonic()
+    root = Path(os.environ["PYTHON_STATE_DIR"]).resolve()
+    node = Path(os.getenv("PYTHON_NODE_DIR", root / "node")).resolve()
+    journal = LifecycleJournal(root, node)
+    try:
+        svc, server = await start_server(root, node, journal)
+    except Exception:
+        journal.emit("RUNTIME", "RUNTIME_START", "UNAVAILABLE", since=started)
+        await journal.close()
+        raise
+    journal.emit("RUNTIME", "RUNTIME_START", since=started)
     logging.info("Python Runtime 已启动")
     stop = asyncio.Event()
     loop = asyncio.get_running_loop()
@@ -440,7 +577,7 @@ async def serve():
             svc.recovery.cancel()
             tasks.append(svc.recovery)
         await asyncio.gather(*tasks, return_exceptions=True)
-        await asyncio.gather(svc.supervisor.close(), svc.preview.close())
+        await svc.close()
 
 
 if __name__ == "__main__":

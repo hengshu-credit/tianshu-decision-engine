@@ -124,6 +124,16 @@ class PythonRuntimeStub(object):
                 request_serializer=tianshu__runtime_dot_protocol_dot_runtime__pb2.ChangeRequest.SerializeToString,
                 response_deserializer=tianshu__runtime_dot_protocol_dot_runtime__pb2.Document.FromString,
                 _registered_method=True)
+        self.ReadLifecycleEvents = channel.unary_unary(
+                '/tianshu.python.v1.PythonRuntime/ReadLifecycleEvents',
+                request_serializer=tianshu__runtime_dot_protocol_dot_runtime__pb2.LifecycleReadRequest.SerializeToString,
+                response_deserializer=tianshu__runtime_dot_protocol_dot_runtime__pb2.Document.FromString,
+                _registered_method=True)
+        self.AckLifecycleEvents = channel.unary_unary(
+                '/tianshu.python.v1.PythonRuntime/AckLifecycleEvents',
+                request_serializer=tianshu__runtime_dot_protocol_dot_runtime__pb2.LifecycleAckRequest.SerializeToString,
+                response_deserializer=tianshu__runtime_dot_protocol_dot_runtime__pb2.Document.FromString,
+                _registered_method=True)
 
 
 class PythonRuntimeServicer(object):
@@ -237,6 +247,18 @@ class PythonRuntimeServicer(object):
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
 
+    def ReadLifecycleEvents(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def AckLifecycleEvents(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
 
 def add_PythonRuntimeServicer_to_server(servicer, server):
     rpc_method_handlers = {
@@ -328,6 +350,16 @@ def add_PythonRuntimeServicer_to_server(servicer, server):
             'ChangeFiles': grpc.unary_unary_rpc_method_handler(
                     servicer.ChangeFiles,
                     request_deserializer=tianshu__runtime_dot_protocol_dot_runtime__pb2.ChangeRequest.FromString,
+                    response_serializer=tianshu__runtime_dot_protocol_dot_runtime__pb2.Document.SerializeToString,
+            ),
+            'ReadLifecycleEvents': grpc.unary_unary_rpc_method_handler(
+                    servicer.ReadLifecycleEvents,
+                    request_deserializer=tianshu__runtime_dot_protocol_dot_runtime__pb2.LifecycleReadRequest.FromString,
+                    response_serializer=tianshu__runtime_dot_protocol_dot_runtime__pb2.Document.SerializeToString,
+            ),
+            'AckLifecycleEvents': grpc.unary_unary_rpc_method_handler(
+                    servicer.AckLifecycleEvents,
+                    request_deserializer=tianshu__runtime_dot_protocol_dot_runtime__pb2.LifecycleAckRequest.FromString,
                     response_serializer=tianshu__runtime_dot_protocol_dot_runtime__pb2.Document.SerializeToString,
             ),
     }
@@ -816,6 +848,60 @@ class PythonRuntime(object):
             target,
             '/tianshu.python.v1.PythonRuntime/ChangeFiles',
             tianshu__runtime_dot_protocol_dot_runtime__pb2.ChangeRequest.SerializeToString,
+            tianshu__runtime_dot_protocol_dot_runtime__pb2.Document.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def ReadLifecycleEvents(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/tianshu.python.v1.PythonRuntime/ReadLifecycleEvents',
+            tianshu__runtime_dot_protocol_dot_runtime__pb2.LifecycleReadRequest.SerializeToString,
+            tianshu__runtime_dot_protocol_dot_runtime__pb2.Document.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def AckLifecycleEvents(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/tianshu.python.v1.PythonRuntime/AckLifecycleEvents',
+            tianshu__runtime_dot_protocol_dot_runtime__pb2.LifecycleAckRequest.SerializeToString,
             tianshu__runtime_dot_protocol_dot_runtime__pb2.Document.FromString,
             options,
             channel_credentials,

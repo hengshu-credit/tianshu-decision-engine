@@ -35,10 +35,10 @@ final class ElasticLogSchema {
     private final String prefix;
     private final ObjectNode desired;
 
-    ElasticLogSchema(ElasticLogClient es, String prefix, ObjectMapper json) {
+    ElasticLogSchema(ElasticLogClient es, String prefix, ObjectMapper json, String resource) {
         this.es = es;
         this.prefix = prefix;
-        try (var stream = getClass().getResourceAsStream("/elasticsearch/log-mappings.json")) {
+        try (var stream = getClass().getResourceAsStream(resource)) {
             if (stream == null) throw new SchemaException("缺少 ES 日志映射契约");
             desired = (ObjectNode) json.readTree(stream);
         } catch (IOException e) {
@@ -56,16 +56,17 @@ final class ElasticLogSchema {
     }
 
     void reconcile(Set<String> verifiedIndices, Set<String> replayIndices) {
+        for (String kind : KINDS) reconcile(kind, verifiedIndices, replayIndices);
+    }
+
+    void reconcile(String kind, Set<String> verifiedIndices, Set<String> replayIndices) {
         YearMonth now = YearMonth.now();
-        for (String kind : KINDS) {
-            String family = prefix + "-" + kind + "-v1";
-            boolean newer = reconcileTemplate(family);
-            // A higher-priority operator template may win even after the managed template was
-            // saved.
-            verifyEffective(family + "-" + now.format(MONTH));
-            verifyEffective(family + "-" + now.plusMonths(1).format(MONTH));
-            reconcileIndices(family, newer, verifiedIndices, replayIndices);
-        }
+        String family = prefix + "-" + kind + "-v1";
+        boolean newer = reconcileTemplate(family);
+        // A higher-priority operator template may win even after the managed template was saved.
+        verifyEffective(family + "-" + now.format(MONTH));
+        verifyEffective(family + "-" + now.plusMonths(1).format(MONTH));
+        reconcileIndices(family, newer, verifiedIndices, replayIndices);
     }
 
     private boolean reconcileTemplate(String name) {

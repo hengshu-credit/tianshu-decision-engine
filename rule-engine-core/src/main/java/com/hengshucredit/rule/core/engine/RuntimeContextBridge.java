@@ -25,6 +25,13 @@ public final class RuntimeContextBridge {
 
     public static void clear() { CURRENT.remove(); }
 
+    /** Logging outside rule execution must not allocate or install a request context. */
+    public static String currentTraceIdIfPresent() {
+        RequestContext context = CURRENT.get();
+        Object trace = context == null ? null : context.currentRule().get("traceId");
+        return trace instanceof String value ? value : null;
+    }
+
     static RequestContext executionContext() {
         RequestContext context = CURRENT.get();
         return context == null ? new RequestContext() : context;

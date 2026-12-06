@@ -53,6 +53,25 @@ test('运行状态不根据错误文案猜测容量，已有SUCCESS和DONE保持
   }
 })
 
+test('Python 阶段归属当前模型调用，历史模型继续显示原摘要', () => {
+  const stage = { type: 'PYTHON_INFER', taskId: 'task-a', children: [{ type: 'WORKER_EXECUTE' }] }
+  const wrapper = mountTraceTree({ traceInfo: JSON.stringify({
+    schemaVersion: 2, traceKind: 'RULE', traceId: 'root', children: [],
+    events: [
+      { type: 'MODULE_CALL', moduleType: 'MODEL', traceId: 'model-a', traceSteps: [stage] },
+      { type: 'MODULE_CALL', moduleType: 'MODEL', traceId: 'model-b', modelVersion: 3 },
+    ],
+  }) })
+  try {
+    const modules = wrapper.findAll('.rule-trace-module')
+    const trace = modules[0].findComponent({ name: 'ExternalCallTrace' })
+    expect(trace.props('title')).toBe('模型调用过程')
+    expect(trace.props('steps')).toEqual([stage])
+    expect(modules[1].text()).toContain('版本 v3')
+    expect(modules[1].findComponent({ name: 'ExternalCallTrace' }).exists()).toBe(false)
+  } finally { wrapper.unmount() }
+})
+
 function assignNode(target, value, evaluated = true, rhsValue = value) {
   return {
     type: 'OPERATOR',

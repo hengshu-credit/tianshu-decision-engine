@@ -12,11 +12,40 @@
 | 调用日志 | 外数逻辑调用、尝试、步骤、数据库、名单、模型和 SFTP 调用按原事件粒度写 `runtime-call`。混合模式在接收时落库，随后异步投递。正文开关、脱敏副本与原始报文的读取权限沿用原接口。 |
 | 历史特征 | `history-feature` 按逻辑执行修订替换。只有带受管快照、执行成功的正式根记录参与统计。来源为 `CLIENT_SERVER` 或 `EXPERIMENT_LIVE`。失败重试使上一成功修订退出。控制台试算保留审计记录。 |
 | 规则集统计 | `rule-step` 在一个文档内替换同一执行的所有规则集帧、条件项及其耗时。统计按当前修订计算精确频数、命中率和 P95/P99。窗口超过 5 万行或投影不完整时走已有 SQL 聚合。追踪解析与统计明细展开交由已有后台补齐器，待提取修订在统计覆盖数中显示。其他设计器的完整节点树在执行文档中。 |
+| 运维事件 | `operations` 保存引擎日志模板和 Python Runtime 生命周期诊断。两个来源在后台分别缓冲和投递。 |
 | 看板和计费 | 运行耗时与模块调用指标支持 ES 维度读取。可变业务映射、进件去重、管理配置、计费流水和账单继续使用 MySQL。 |
 
 物理日志行同时是检索投递待办。行内修订、下次可领取时间和领取次数随原记录一起提交。历史数据获得初始待办，启动后逐批补齐。各节点在短事务内用 `FOR UPDATE SKIP LOCKED` 领取，提交后才做网络 I/O。固定月索引、物理身份和 ES 外部版本共同防止迟到写入覆盖新修订。一个执行的全部索引项均收到成功且可见的确认后才清除待办。部分失败、超时和进程退出由共享租约与退避重试恢复。
 
 正式根事实与待计费事件在同一个 MySQL 事务中提交后才确认请求。下一笔请求能在任一 server 上读取它。已有的计费消费者仍负责幂等入账。ES 停止或索引延迟期间，决策和查询可以继续读取 MySQL。MySQL 无法提交正式事实时，请求会报告持久化失败。
+
+## 查询引擎与 Python Runtime 运维事件
+
+运维事件按 UTC 发生月份写入 `<前缀>-operations-v1-yyyy.MM`。后台从每个 Python 管理端点读取最多 100 个事件，ES 确认后按原节点 ID 和事件 ID 回告。连接超时、部分写入失败或确认响应丢失时，各节点分别退避重试。同一事件在多个引擎实例上重读仍对应同一 ES 文档。Runtime 事件缓冲有容量上限，持续故障超过保留容量时可能丢失最旧事件。可在运行指标的 `logSearch.pythonLifecycle` 查看确认数、失败批次数、不符合协议的事件数，以及各 Runtime 自进程启动以来报告的丢弃数合计 `reportedDropsSinceRuntimeStart`。
+
+在 Kibana 创建数据视图 `<前缀>-operations-v1-*`，将时间字段设为 `created_at`。可为指定运维人员单独授予该索引模式的 `read`、`view_index_metadata` 和所在空间的 Discover 读取权限。此角色可读取该部署所有项目的运维事件。随包订单日志读者角色只覆盖执行与调用索引。
+
+| 要查的问题 | Discover 的 KQL 示例 |
+| --- | --- |
+| 查看规则本身和其下某次 Python 模型调用的诊断 | `trace_id:"规则帧追踪号" or trace_id:"模型调用追踪号"` |
+| 只查看一次 Python 推理尝试 | `trace_id:"模型调用追踪号" and task_id:"任务 ID" and attempt_id:"尝试 ID"` |
+| 哪个模型的 worker 发生替换 | `source:"PYTHON_RUNTIME" and stage:"WORKER_REPLACE" and project_id:7 and model_id:12` |
+| 预览模型的资源加载或预热是否成功 | `mode:"PREVIEW" and stage:"MODEL_LOAD_WARMUP"` |
+| 哪些引擎实例报告异常 | `source:"ENGINE" and (level:"ERROR" or level:"WARN")` |
+
+按 `created_at` 排序后，使用 `node_id`、`generation`、`model_execution_digest` 区分节点、worker 和冻结版本。Python 事件的 `elapsed_ms`、`input_bytes`、`output_bytes`、`resource_modules`、`warmup_cases` 分别记录阶段耗时、输入输出字节数、资源模块数和预热用例数，按阶段有选择地填充。引擎事件使用 `logger`、`message_template` 和 `exception_type` 定位代码路径。规则上下文或调用标识可用时可按 `trace_id` 关联，节点启动、停止等事件可按节点和时间检索。
+
+在控制台打开执行日志的「表达式追踪树」，展开对应规则帧的「过程调用 → 模型调用过程」。按照实际执行路径可看到引擎入参映射、Python gRPC 调用、Runtime 接收、排队、工作进程执行、返回、引擎出参映射与写回。阶段列出状态、耗时、字段数或字节数。异步环境构建完成或失败、制品检查、预热、退池及节点启动可在运维索引中按相应项目、版本、工作进程代际、节点和时间查询。混跑旧 Runtime 时，Java 仍会记录本地可观测的调用。关闭表达式追踪后，常规模型调用日志继续按原配置记录。
+
+需要核对特定业务值时，可在 server 的生效环境中设置 `RULE_PYTHON_TRACE_VALUE_FIELDS`。例如，`{"7":{"45":{"inputs":["points"],"outputs":["score"]}}}` 表示项目 ID 7 下模型 ID 45 的原生输入 `points` 和原生输出 `score`；全局项目键为 `"0"`。已有固定 Compose 定义需要将这个变量传入 server。只有开启详细追踪的匹配模型才会在规则树的 Python 调用节点中出现 `input.selectedValues` 或 `output.selectedValues`。每侧最多 16 个明确命名的顶层字段，支持有界 JSON 数值、布尔值和显式 null；缺失字段不生成值。字符串、数组和对象保留原有摘要。模型调用日志继续只保存安全摘要，运维索引中也没有这些业务值。
+
+浏览器无法无损显示的有界整数或高精度小数以带 `type` 和 `exact` 的对象呈现，`exact` 保存精确数值文本。针对新增投影可配置精确的规则追踪遮罩，例如 `$[0].events[*].traceSteps[*].output.selectedValues.score`。若既有来源遮罩无法在模型映射后安全判定，新增字段退回摘要。超出追踪大小预算时先舍弃新增诊断，以便保留原表达式树。
+
+引擎在正常 Logback 输出之外收集 `com.hengshucredit.rule` 下按现有级别实际发出的日志事件，以及引擎启动、就绪、关闭事件。只有能在该 logger 所属类中核实的固定字符串才进入 `message_template`。动态拼接消息仅记录来源和级别等元数据。异常只保存类型。业务执行正文仍沿用原来的权限、脱敏、大小限制和 ES 开关。
+
+启用 `RULE_SEARCH_ENABLED=true` 后，写入线程先将引擎运维事件存入持久卷，投递线程逐项确认 ES 回执。每个进程最多缓冲 2,048 条，每个共享目录最多保存 256 个批次，每批最多 100 条。可在运行指标 `engineDiagnostics` 中查看等待落盘数、最近观察到的磁盘批数、确认数、投递/存储错误和缓冲溢出数。长时间中断超出容量时会丢弃新到的诊断，进程被强杀时仍在内存的诊断也可能丢失。原有执行日志和追踪继续走其 MySQL 持久路径。
+
+标准 Compose 使用 `server-logs` 卷下的 `/data/logs/engine-operations`。已有固定 Compose 文件的部署会根据执行日志恢复目录定位同一日志卷。自定义挂载可以用 `RULE_ENGINE_LOG_SPOOL_DIR` 指向可写、支持文件锁及原子替换的持久目录。多副本共享该目录时，任一存活副本均可补投已落盘批次。
 
 ## 历史计算
 
@@ -37,7 +66,7 @@
 
 ## 部署和回切
 
-在 `.env.server` 中设置 `RULE_SEARCH_ENABLED=true`、`RULE_SEARCH_URL`、`RULE_SEARCH_INDEX_PREFIX`。生产集群可以使用 HTTPS 和限定前缀权限的 `RULE_SEARCH_API_KEY`，也支持 `RULE_SEARCH_USERNAME` 与 `RULE_SEARCH_PASSWORD`。服务账户需要集群权限 `manage_index_templates`，以及本前缀四类日志索引上的 `manage`、`index`、`read`。已有标准服务账号使用本次发布包账号工具的 `--role-only` 升级授权。自签发 CA 应加入服务器 JVM 信任库。[服务账号升级步骤](../docker/rule-engine-elasticsearch/README.md#已有服务账号升级)
+在 `.env.server` 中设置 `RULE_SEARCH_ENABLED=true`、`RULE_SEARCH_URL`、`RULE_SEARCH_INDEX_PREFIX`。生产集群可以使用 HTTPS 和限定前缀权限的 `RULE_SEARCH_API_KEY`，也支持 `RULE_SEARCH_USERNAME` 与 `RULE_SEARCH_PASSWORD`。服务账户需要集群权限 `manage_index_templates`，以及本前缀五类日志索引上的 `manage`、`index`、`read`。已有标准服务账号使用本次发布包账号工具的 `--role-only` 升级授权。自签发 CA 应加入服务器 JVM 信任库。[服务账号升级步骤](../docker/rule-engine-elasticsearch/README.md#已有服务账号升级)
 
 单节点部署使用安装目录内的 `docker/docker-compose.elasticsearch.yml`，宿主机的 `docker/rule-engine-elasticsearch/data/` 挂载到容器的 `/usr/share/elasticsearch/data`。首次创建目录并赋予镜像用户写权限，设置 `ELASTICSEARCH_BOOTSTRAP_PASSWORD`、核对已有 `ENGINE_NETWORK` 后启动。server 使用 `http://elasticsearch:9200`，宿主机端口绑定回环。旧命名卷切换前需先完成快照迁移和核验。[ES 部署、权限和旧卷迁移](../docker/rule-engine-elasticsearch/README.md)
 

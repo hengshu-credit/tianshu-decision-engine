@@ -2,6 +2,18 @@ import { mount } from '@vue/test-utils'
 import ExternalCallTrace from '@/components/common/ExternalCallTrace.vue'
 
 describe('ExternalCallTrace', () => {
+  test('展示同次推理的任务、尝试、工作进程及零毫秒耗时', () => {
+    const wrapper = mount(ExternalCallTrace, { props: { title: '模型调用过程', steps: [{
+      label: '调用 Python', taskId: 'task-a', attemptId: 'try-b', status: 'SUCCESS',
+      children: [{ label: 'Python 工作进程执行', generation: 'gen-a', durationMs: 0, outcome: 'SUCCESS', output: { bytes: 42 } }],
+    }] } })
+    try {
+      for (const value of ['任务 ID', 'task-a', '尝试 ID', 'try-b', '工作进程代际', 'gen-a', '耗时（ms）', '42']) {
+        expect(wrapper.text()).toContain(value)
+      }
+      expect(wrapper.findAll('dd').some(field => field.text() === '0')).toBe(true)
+    } finally { wrapper.unmount() }
+  })
   test.each([{ value: { $ref: '$.externalCall.traceSteps' } }, { value: [] }])('嵌套阶段的无效或空首选值$value不遮蔽完整children', ({ value: traceSteps }) => {
     const children = [{ label: '子请求已发送', status: 'SENT' }, { label: '子响应已接收', status: 'SUCCESS' }]
     const steps = [{ label: '工作流步骤', output: { externalCall: { traceSteps }, body: { $ref: '供应商原文字段' } }, children }]

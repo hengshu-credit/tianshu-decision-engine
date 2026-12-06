@@ -10,7 +10,7 @@ import urllib.parse
 import urllib.request
 
 
-KINDS = ("execution-log", "runtime-call", "history-feature", "rule-step")
+KINDS = ("execution-log", "runtime-call", "history-feature", "rule-step", "operations")
 
 
 def reconcile(api, prefix, replicas=None):

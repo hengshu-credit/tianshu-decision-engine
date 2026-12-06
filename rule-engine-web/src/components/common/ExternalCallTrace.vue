@@ -74,6 +74,11 @@ const VALUE_FIELDS = [
 const META_FIELDS = [
   ['attempt', '尝试'],
   ['attemptNo', '尝试'],
+  ['taskId', '任务 ID'],
+  ['attemptId', '尝试 ID'],
+  ['durationMs', '耗时（ms）'],
+  ['outcome', '结果码'],
+  ['generation', '工作进程代际'],
   ['refType', '引用类型'],
   ['refId', '引用 ID'],
   ['targetPath', '写入路径'],

@@ -40,6 +40,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 @Service
 public class RuleRuntimeInvoker {
     @Resource private RuleActionRuntimeService ruleActions;
+    @Resource private PythonTraceValueFields pythonTraceValueFields;
 
     private static final Logger log = LoggerFactory.getLogger(RuleRuntimeInvoker.class);
     private static final Class<?>[] ONE_STRING = new Class<?>[]{String.class};
@@ -285,6 +286,7 @@ public class RuleRuntimeInvoker {
                 : "WAITING_EXTERNAL".equals(result.getExecutionStatus()) ? "WAITING_EXTERNAL"
                 : "THROTTLED".equals(result.getExecutionStatus()) ? "THROTTLED" : "FAILED");
         rootTrace.setDurationMs(result.getExecuteTimeMs());
+        if (session.isTraceEnabled() && pythonTraceValueFields != null) pythonTraceValueFields.publish(rootTrace);
         result.setTraceId(rootTrace.getTraceId());
         result.setTraces(session.isTraceEnabled() ? Collections.<Object>singletonList(rootTrace) : null);
     }

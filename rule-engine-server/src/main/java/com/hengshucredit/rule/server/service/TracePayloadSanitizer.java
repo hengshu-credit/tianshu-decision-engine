@@ -33,7 +33,9 @@ final class TracePayloadSanitizer {
                 // One invalid optional mask path must not break rule execution or log persistence.
             }
         }
-        return JSON.toJSONString(root);
+        return paths.contains("selectedValues")
+                ? JSON.toJSONString(root, com.alibaba.fastjson.serializer.SerializerFeature.WriteMapNullValue)
+                : JSON.toJSONString(root);
     }
 
     private static void maskAtPath(Object current, List<Object> tokens, int index) {
@@ -47,7 +49,7 @@ final class TracePayloadSanitizer {
         }
         if (index + 1 == tokens.size() - 1) {
             if (current instanceof JSONObject map && token instanceof String) {
-                map.put((String) token, "******");
+                if (!tokens.contains("selectedValues") || map.containsKey(token)) map.put((String) token, "******");
             } else if (current instanceof JSONArray list && token instanceof Integer) {
                 int position = (Integer) token;
                 if (position >= 0 && position < list.size()) {
@@ -65,7 +67,7 @@ final class TracePayloadSanitizer {
         if (next != null) maskAtPath(next, tokens, index + 1);
     }
 
-    private static List<Object> parsePath(String value) {
+    static List<Object> parsePath(String value) {
         if (value == null || value.isBlank() || !value.startsWith("$")) return List.of();
         List<Object> tokens = new ArrayList<>();
         tokens.add("$");
@@ -91,5 +93,5 @@ final class TracePayloadSanitizer {
         return tokens;
     }
 
-    private static final String WILDCARD = "[*]";
+    static final String WILDCARD = "[*]";
 }

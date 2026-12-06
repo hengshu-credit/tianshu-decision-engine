@@ -59,6 +59,9 @@ public final class RequestContext {
     private List<String> matchedConditions = Collections.emptyList();
     private Map<String, Object> constantValues;
     private Consumer<Map<String, Object>> traceEventListener;
+    private boolean ruleTraceEnabled;
+    public boolean isRuleTraceEnabled() { return ruleTraceEnabled; }
+    public void setRuleTraceEnabled(boolean enabled) { ruleTraceEnabled = enabled; }
     private Map<String, Map<String, Object>> sourceStates = Collections.emptyMap();
     private Consumer<String> sourceStateResolver;
     private final ArrayDeque<Map<String, Object>> executionContexts = new ArrayDeque<>();
@@ -353,6 +356,7 @@ public final class RequestContext {
         child.sourceExecutionPolicy = sourceExecutionPolicy;
         child.callIdentity = callIdentity;
         child.traceEventListener = listener;
+        child.ruleTraceEnabled = ruleTraceEnabled;
         child.functions = functions;
         child.functionBindingsPresent = functionBindingsPresent;
         child.externalFieldPaths = externalFieldPaths;

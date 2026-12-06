@@ -775,9 +775,10 @@ class EsServiceRoleTest(unittest.TestCase):
     def setUp(self):
         self.role = 'qa_log_access'
         self.user = 'qa_logs'
-        self.names = [f'qa-{kind}-v1-*' for kind in ('execution-log', 'runtime-call', 'history-feature', 'rule-step')]
+        original_names = [f'qa-{kind}-v1-*' for kind in ('execution-log', 'runtime-call', 'history-feature', 'rule-step')]
+        self.names = [*original_names, 'qa-operations-v1-*']
         self.legacy = {'cluster': ['manage_index_templates'],
-                       'indices': [{'names': list(reversed(self.names)),
+                       'indices': [{'names': list(reversed(original_names)),
                                     'privileges': ['maintenance', 'read', 'create_index', 'index'],
                                     'allow_restricted_indices': False}],
                        'metadata': {}, 'run_as': [], 'applications': [], 'transient_metadata': {'enabled': True}}

@@ -12,6 +12,7 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.net.http.HttpTimeoutException;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.time.LocalDateTime;
@@ -24,6 +25,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ScheduledThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.LongAdder;
 
 /** Versioned monthly indices. Retrying an event always addresses the same concrete document. */
@@ -33,7 +36,22 @@ public class ElasticLogClient {
     public static final String EXECUTION = "execution-log",
             CALL = "runtime-call",
             HISTORY = "history-feature",
-            STEPS = "rule-step";
+            STEPS = "rule-step",
+            OPERATIONS = "operations";
+    private static final ScheduledThreadPoolExecutor BODY_DEADLINES = newBodyDeadlines();
+
+    private static ScheduledThreadPoolExecutor newBodyDeadlines() {
+        var timer = new ScheduledThreadPoolExecutor(1, runnable -> {
+            var thread = new Thread(runnable, "es-response-deadline");
+            thread.setDaemon(true);
+            return thread;
+        });
+        timer.setRemoveOnCancelPolicy(true);
+        timer.setKeepAliveTime(30, TimeUnit.SECONDS);
+        timer.allowCoreThreadTimeOut(true);
+        return timer;
+    }
+
     private static final DateTimeFormatter MONTH = DateTimeFormatter.ofPattern("yyyy.MM");
     private final HttpClient http =
             HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(2)).build();
@@ -66,7 +84,7 @@ public class ElasticLogClient {
         this.json = json;
         this.endpoint = URI.create(endpoint.toString().replaceAll("/+$", "") + "/");
         this.prefix = prefix;
-        this.schema = new ElasticLogSchema(this, prefix, json);
+        this.schema = new ElasticLogSchema(this, prefix, json, "/elasticsearch/log-mappings.json");
         this.authorization =
                 !apiKey.isBlank()
                         ? "ApiKey " + apiKey
@@ -89,7 +107,11 @@ public class ElasticLogClient {
         }
     }
 
-    public record Document(String kind, Ref ref, Map<String, Object> source) {}
+    public record Document(String kind, Ref ref, Map<String, Object> source, String documentId) {
+        public Document(String kind, Ref ref, Map<String, Object> source) {
+            this(kind, ref, source, ref.key());
+        }
+    }
 
     public static String date(LocalDateTime time) {
         return time == null ? null : DateTimeFormatter.ISO_LOCAL_DATE_TIME.format(time);
@@ -102,7 +124,8 @@ public class ElasticLogClient {
     }
 
     String index(String kind, LocalDateTime time) {
-        if (!ElasticLogSchema.KINDS.contains(kind) || time.getYear() < 1 || time.getYear() > 9999)
+        if ((!ElasticLogSchema.KINDS.contains(kind) && !OPERATIONS.equals(kind))
+                || time.getYear() < 1 || time.getYear() > 9999)
             throw new IllegalArgumentException("ES 日志类别或月份无效");
         return prefix + "-" + kind + "-v1-" + MONTH.format(time);
     }
@@ -153,7 +176,7 @@ public class ElasticLogClient {
                                         "_index",
                                         index(document.kind(), ref.time()),
                                         "_id",
-                                        ref.key(),
+                                        document.documentId(),
                                         "version",
                                         ref.revision(),
                                         "version_type",
@@ -165,6 +188,10 @@ public class ElasticLogClient {
 
     List<Boolean> bulk(String body, List<Document> docs) {
         verifyWriteTargets(docs);
+        return sendVerifiedBulk(body, docs);
+    }
+
+    List<Boolean> sendVerifiedBulk(String body, List<Document> docs) {
         JsonNode items = request("POST", "_bulk?refresh=wait_for", body, true).path("items");
         if (!items.isArray() || items.size() != docs.size())
             throw new IllegalStateException("ES 批次确认数量不符");
@@ -173,7 +200,7 @@ public class ElasticLogClient {
             var item = items.get(i).path("index");
             Document doc = docs.get(i);
             accepted.add(
-                    doc.ref().key().equals(item.path("_id").asText())
+                    doc.documentId().equals(item.path("_id").asText())
                             && index(doc.kind(), doc.ref().time())
                                     .equals(item.path("_index").asText())
                             && item.path("status").asInt() >= 200
@@ -331,26 +358,36 @@ public class ElasticLogClient {
     }
 
     JsonNode request(String method, String path, String body, boolean ndjson) {
+        Duration timeout = Duration.ofSeconds(ndjson ? 15 : 4);
         var builder =
                 HttpRequest.newBuilder(endpoint.resolve(path))
-                        .timeout(Duration.ofSeconds(ndjson ? 15 : 4))
+                        .timeout(timeout)
                         .header(
                                 "Content-Type",
                                 ndjson ? "application/x-ndjson" : "application/json");
         if (authorization != null) builder.header("Authorization", authorization);
+        var request = builder.method(method, HttpRequest.BodyPublishers.ofString(body)).build();
+        long deadline = System.nanoTime() + timeout.toNanos();
         try {
-            var response =
-                    http.send(
-                            builder.method(method, HttpRequest.BodyPublishers.ofString(body))
-                                    .build(),
-                            HttpResponse.BodyHandlers.ofInputStream());
+            var response = http.send(request, HttpResponse.BodyHandlers.ofInputStream());
             try (var stream = response.body()) {
-                if (response.statusCode() / 100 != 2)
-                    throw httpFailure(response.statusCode(), path, stream);
-                JsonNode result = json.readTree(stream);
-                if (result == null || !result.isObject())
-                    throw new IllegalStateException("ES 响应格式无效");
-                return result;
+                // JDK 在收到响应头时就交付 InputStream，正文继续使用本次请求的剩余预算。
+                long remaining = deadline - System.nanoTime();
+                if (remaining <= 0) throw new HttpTimeoutException("ES 响应读取超时");
+                var expiry = BODY_DEADLINES.schedule(() -> {
+                    try { stream.close(); } catch (IOException ignored) { }
+                }, remaining, TimeUnit.NANOSECONDS);
+                try {
+                    if (response.statusCode() / 100 != 2)
+                        throw httpFailure(response.statusCode(), path, stream);
+                    JsonNode result = json.readTree(stream);
+                    if (System.nanoTime() - deadline >= 0) throw new HttpTimeoutException("ES 响应读取超时");
+                    if (result == null || !result.isObject())
+                        throw new IllegalStateException("ES 响应格式无效");
+                    return result;
+                } finally {
+                    expiry.cancel(false);
+                }
             }
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();

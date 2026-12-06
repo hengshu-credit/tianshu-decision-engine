@@ -22,6 +22,19 @@ describe('ModuleCallLog', () => {
     vi.clearAllMocks()
   })
 
+  test('模型调用详情读取持久化的阶段和输入输出，旧记录不产生额外阶段', async () => {
+    const wrapper = mount(ModuleCallLog, { props: { moduleType: 'MODEL' } })
+    try {
+      const row = { success: 1, requestBody: '{"value":0}', responseBody: '{"score":6}' }
+      await wrapper.vm.openDetail({ ...row, traceSteps: JSON.stringify([{ label: '调用 Python', status: 'SUCCESS' }]) })
+      expect(wrapper.find('[aria-label="模型调用过程"]').text()).toContain('调用 Python')
+      expect(wrapper.vm.modelRequest).toEqual({ value: 0 })
+      expect(wrapper.vm.modelResponse).toEqual({ score: 6 })
+      await wrapper.vm.openDetail(row)
+      expect(wrapper.find('[aria-label="模型调用过程"]').exists()).toBe(false)
+    } finally { wrapper.unmount() }
+  })
+
   test('名单详情以业务语言展示匹配过程，同时完整保留原始报文', async () => {
     const wrapper = mount(ModuleCallLog, { props: { moduleType: 'LIST' } })
     const request = { listIds: [4, 2], queryValues: ['测试手机号', 0, false], combinationMode: 'ALL_FIELDS_ANY_LIST', itemTypes: ['MOBILE', 'ID_CARD'], matchMode: 'IN_LIST' }

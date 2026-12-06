@@ -77,6 +77,8 @@ public class LogSearchDelivery {
     private boolean compactLogs;
 
     private final KibanaDiscoverSetup kibana;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private PythonLifecycleDelivery pythonLifecycle;
 
     private final LongAdder delivered = new LongAdder();
     private final LongAdder failures = new LongAdder();
@@ -370,6 +372,7 @@ public class LogSearchDelivery {
     public Map<String, Object> metrics() {
         Map<String, Object> result = new LinkedHashMap<>(client.readMetrics());
         kibana.addMetrics(result);
+        if (pythonLifecycle != null) result.put("pythonLifecycle", pythonLifecycle.metrics());
         result.put("delivered", delivered.sum());
         result.put("failures", failures.sum());
         result.put("lastError", lastError);

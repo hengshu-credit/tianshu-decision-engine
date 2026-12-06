@@ -51,7 +51,7 @@ python3 docker/rule-engine-elasticsearch/setup_es_user.py --port 9200 --prefix t
 
 等到 `curl` 返回 `timed_out: false` 且状态为 `yellow` 或 `green` 再继续。若启动期间连接尚未就绪，可查看容器日志并重新检查。修改了 9200 映射端口时，一并调整上面的回环地址和 `--port`。
 
-账号脚本以隐藏输入读取 ES 管理员密码和应用密码。示例创建服务账号 `tianshu_logs` 和角色 `tianshu_log_access`。集群权限 `manage_index_templates` 用于读取、模拟及更新模板，适用于整个集群。索引权限 `manage`、`index` 和 `read` 仅授予本前缀的 `execution-log-v1-*`、`runtime-call-v1-*`、`history-feature-v1-*`、`rule-step-v1-*` 四个模式。ES 8.17 更新存量字段映射需要索引级 `manage`，它也涵盖索引创建、元数据读取、刷新等管理操作。应用使用后两项权限写入和读取正文。[Elastic 更新映射权限](https://www.elastic.co/guide/en/elasticsearch/reference/8.17/indices-put-mapping.html) · [Elastic 索引和集群权限](https://www.elastic.co/guide/en/elasticsearch/reference/8.17/security-privileges.html)
+账号脚本以隐藏输入读取 ES 管理员密码和应用密码。示例创建服务账号 `tianshu_logs` 和角色 `tianshu_log_access`。集群权限 `manage_index_templates` 用于读取、模拟及更新模板，适用于整个集群。索引权限 `manage`、`index` 和 `read` 仅授予本前缀的 `execution-log-v1-*`、`runtime-call-v1-*`、`history-feature-v1-*`、`rule-step-v1-*`、`operations-v1-*` 五个模式。ES 8.17 更新存量字段映射需要索引级 `manage`，它也涵盖索引创建、元数据读取、刷新等管理操作。应用使用后两项权限写入和读取正文。[Elastic 更新映射权限](https://www.elastic.co/guide/en/elasticsearch/reference/8.17/indices-put-mapping.html) · [Elastic 索引和集群权限](https://www.elastic.co/guide/en/elasticsearch/reference/8.17/security-privileges.html)
 
 ### 已有服务账号升级
 
@@ -63,7 +63,7 @@ python3 docker/rule-engine-elasticsearch/setup_es_user.py --port 9200 --prefix t
 
 `install-release.sh` 会打印本包解压目录，共享布局在 `deploy-prod/releases/update-XXXXXXXX/`，平铺布局在 `releases/update-XXXXXXXX/`。若安装根目录已有旧版账号脚本，安装器保留它并打印新版脚本的绝对路径。脚本核对原凭据，仅在角色与旧交付定义相符时升级，再次运行会复用同一角色。遇到自定义授权或角色限制时，ES 管理员应核对并手工补齐服务账号的权限。人员访问 Discover 的只读授权见下文。
 
-外部集群由 ES 管理员在现场 HTTPS 管理入口为服务账号或 API Key 配置上述权限及四个索引模式。已有 API Key 还需核对密钥本身的有效授权。包内账号脚本使用本机回环 HTTP 端口。
+外部集群由 ES 管理员在现场 HTTPS 管理入口为服务账号或 API Key 配置上述权限及五个索引模式。已有 API Key 还需核对密钥本身的有效授权。包内账号脚本使用本机回环 HTTP 端口。
 
 ## 3. 启用所有 server 副本
 
@@ -91,7 +91,7 @@ bash install-release.sh 本次引擎发布包.zip
 
 ## 4. 验收和回切
 
-**日志副本策略。** 首次部署时，随包的 `setup_es_user.py` 在验证账号后读取 ES 的节点配置。只有集群完整返回、且唯一节点明确设置了 `discovery.type=single-node` 时，才为该前缀的执行日志、模块调用、历史特征和规则步骤月索引配置 `auto_expand_replicas=0-1`。单节点保存一份主分片；如需容忍节点故障，应部署多个数据节点并规划固定副本数。多节点发现模式的集群即使暂时只剩一台，也会保留缺失副本告警。
+**日志副本策略。** 首次部署时，随包的 `setup_es_user.py` 在验证账号后读取 ES 的节点配置。只有集群完整返回、且唯一节点明确设置了 `discovery.type=single-node` 时，才为该前缀的执行日志、模块调用、历史特征、规则步骤和运维事件月索引配置 `auto_expand_replicas=0-1`。单节点保存一份主分片；如需容忍节点故障，应部署多个数据节点并规划固定副本数。多节点发现模式的集群即使暂时只剩一台，也会保留缺失副本告警。
 
 **原有环境升级。** 升级到包含本修复的 server 后，使用 ES 运维账号在维护窗口执行一次下列命令。工具随发布包安装，支持重复执行。前缀使用当前部署的 `RULE_SEARCH_INDEX_PREFIX`。没有自定义该值时为 `tianshu`。
 
@@ -99,7 +99,7 @@ bash install-release.sh 本次引擎发布包.zip
 python3 docker/rule-engine-elasticsearch/log_replica_policy.py --url http://127.0.0.1:9200 --prefix tianshu
 ```
 
-外部集群可以使用 `--url https://实际集群地址 --username 运维账号`，私有 CA 使用 `--ca-file` 指定。自动模式会保留现有月索引的自定义副本设置。部署方可显式传入 `--replicas 1`（或自身 SLA 要求的副本数）统一更新该前缀四类月索引和后续月份；将单节点部署改成高可用集群时应执行此步骤。显式设置固定副本数后，重复配置服务账号会沿用该策略。运维账号需要查看节点设置、管理模板以及更新目标索引设置的权限。
+外部集群可以使用 `--url https://实际集群地址 --username 运维账号`，私有 CA 使用 `--ca-file` 指定。自动模式会保留现有月索引的自定义副本设置。部署方可显式传入 `--replicas 1`（或自身 SLA 要求的副本数）统一更新该前缀五类月索引和后续月份；将单节点部署改成高可用集群时应执行此步骤。显式设置固定副本数后，重复配置服务账号会沿用该策略。运维账号需要查看节点设置、管理模板以及更新目标索引设置的权限。
 
 策略存储在 ES 组件模板 `<前缀>-log-replicas-v1` 中。server 在核对月索引模板时保留该组件引用及现场副本设置，未配置组件时使用 ES 的原有默认值。更高优先级自定义模板由部署方维护，须使最终生效的映射兼容服务端定义。升级后可分别核对实际月索引和未来月份的模板模拟结果（将月份、前缀替换成现场值）。
 
@@ -121,7 +121,7 @@ docker compose --env-file config/.env.server -f docker/docker-compose.server.yml
 curl --fail -u elastic 'http://127.0.0.1:9200/_index_template/tianshu-*-v1?filter_path=index_templates.name'
 ```
 
-应出现 `execution-log`、`runtime-call`、`history-feature`、`rule-step` 四套模板。在已鉴权的 `GET /api/rule/ops/execution-metrics` 响应中核对各 server 的 `logSearch.schemaReady=true`。若持续为 `false`，查看 `schemaStatus` 和 `lastError`；权限不足时先核对当前账号或 API Key，字段冲突时按返回的索引与字段检查实际映射。历史月份的缺失字段会自动补齐，类型冲突时保留索引、文档及 MySQL 待办，待修复后由后台重新核对。通过正式入口执行一笔规则，再打开控制台执行日志核对 trace。带数据的月索引会在投递时创建，可用应用账号检查文档数。
+应出现 `execution-log`、`runtime-call`、`history-feature`、`rule-step` 四套模板。首次投递引擎或 Python Runtime 运维事件时还会核对 `operations` 模板。在已鉴权的 `GET /api/rule/ops/execution-metrics` 响应中核对各 server 的 `logSearch.schemaReady=true`。若持续为 `false`，查看 `schemaStatus` 和 `lastError`；权限不足时先核对当前账号或 API Key，字段冲突时按返回的索引与字段检查实际映射。历史月份的缺失字段会自动补齐，类型冲突时保留索引、文档及 MySQL 待办，待修复后由后台重新核对。通过正式入口执行一笔规则，再打开控制台执行日志核对 trace。带数据的月索引会在投递时创建，可用应用账号检查文档数。
 
 ```bash
 curl --fail -u tianshu_logs 'http://127.0.0.1:9200/tianshu-execution-log-v1-*/_count?filter_path=count'
@@ -171,7 +171,7 @@ Kibana 8.17.3 与包内 Elasticsearch 同版。浏览器通过现有 Nginx Proxy
 
 ### 外部集群与已有 Kibana 部署
 
-外部受管 ES 由管理员预配服务端的四类日志索引和模板权限、读者角色，以及可维护默认空间 Discover 和 Data View Management 的受限凭据。使用随包 Kibana 连接外部 ES 时设置 `KIBANA_MANAGED_BOOTSTRAP=false`、`KIBANA_ELASTICSEARCH_URL` 和预先签发的 `KIBANA_SERVICE_ACCOUNT_TOKEN`。使用站点 CA 时设置 `KIBANA_ES_CA_FILE` 为宿主机 PEM 绝对路径，在 Kibana Compose 命令子命令之前追加 `-f docker/docker-compose.kibana.ca.yml`。仅给天枢 server 配置 `KIBANA_SETUP_*`。直接复用外部 Kibana 时，将 `KIBANA_PUBLIC_URL`、`KIBANA_INTERNAL_URL` 指向实际可访问的基址，天枢入口直达该空间的订单会话。[Elastic 服务令牌 API](https://www.elastic.co/guide/en/elasticsearch/reference/8.17/security-api-create-service-token.html)
+外部受管 ES 由管理员预配服务端的五类日志索引和模板权限、读者角色，以及可维护默认空间 Discover 和 Data View Management 的受限凭据。使用随包 Kibana 连接外部 ES 时设置 `KIBANA_MANAGED_BOOTSTRAP=false`、`KIBANA_ELASTICSEARCH_URL` 和预先签发的 `KIBANA_SERVICE_ACCOUNT_TOKEN`。使用站点 CA 时设置 `KIBANA_ES_CA_FILE` 为宿主机 PEM 绝对路径，在 Kibana Compose 命令子命令之前追加 `-f docker/docker-compose.kibana.ca.yml`。仅给天枢 server 配置 `KIBANA_SETUP_*`。直接复用外部 Kibana 时，将 `KIBANA_PUBLIC_URL`、`KIBANA_INTERNAL_URL` 指向实际可访问的基址，天枢入口直达该空间的订单会话。[Elastic 服务令牌 API](https://www.elastic.co/guide/en/elasticsearch/reference/8.17/security-api-create-service-token.html)
 
 已有随包 Kibana 的安装，应从本次释放的部署目录对照合并新版 `docker-compose.kibana.yml`、实际使用的覆盖文件及相邻的 `rule-engine-elasticsearch/` 引导脚本。保留现场端口、网络、项目名、ES 索引和数据目录。在原 server Compose 合入新版 `KIBANA_PUBLIC_URL`、`KIBANA_INTERNAL_URL` 和 `KIBANA_SETUP_*` 映射，按原副本数重建 server 并执行上面的 Kibana 启动命令。已有个人账号继续使用原密码；已签发的服务令牌可在切换期间沿用。
 
@@ -191,7 +191,7 @@ Kibana 8.17.3 与包内 Elasticsearch 同版。浏览器通过现有 Nginx Proxy
 
 先用正在运行的 ES 容器和上面的 `docker inspect` 命令查看挂载。类型为 `volume` 时，记录实际卷名、Compose 项目名、旧定义和 env。更新引擎会保留现场已有的 ES 定义。切换 ES 定义属于单独的维护操作，换成新文件后首次启动会打开新目录中的集群。
 
-下面迁移单节点上的天枢日志索引。示例前缀为 `tianshu`，旧主文件位于安装目录的 `docker/`。若使用自己的仓库或共享集群，沿用该集群的快照和恢复流程。完整集群迁移还需覆盖其他索引、系统功能状态、用户及密钥。这里的快照专门选择天枢的四类索引。该流程采用 Elastic 支持的索引快照和恢复接口。[Elastic 快照与恢复](https://www.elastic.co/guide/en/elasticsearch/reference/8.17/snapshot-restore.html)
+下面迁移单节点上的天枢日志索引。示例前缀为 `tianshu`，旧主文件位于安装目录的 `docker/`。若使用自己的仓库或共享集群，沿用该集群的快照和恢复流程。完整集群迁移还需覆盖其他索引、系统功能状态、用户及密钥。这里的快照专门选择天枢的五类索引。该流程采用 Elastic 支持的索引快照和恢复接口。[Elastic 快照与恢复](https://www.elastic.co/guide/en/elasticsearch/reference/8.17/snapshot-restore.html)
 
 1. 在维护窗口暂停相关写入，等 MySQL 待投递数归零，再暂停投递节点。保存旧 ES 的索引名、逐索引文档数，并选一笔已知 trace 作为恢复核对样本。保留旧 Compose 和命名卷。
 2. 使用现有快照仓库，或建立下列临时文件系统仓库。将交付包的 `docker/docker-compose.elasticsearch.snapshot.yml` 放到旧主文件旁边，仍用**旧主文件**启动 ES。附加文件只增加快照目录和 `path.repo`。
@@ -202,7 +202,7 @@ docker compose --env-file config/.env.server -f docker/docker-compose.elasticsea
 curl --fail -u elastic 'http://127.0.0.1:9200/_cluster/health?wait_for_status=yellow&timeout=60s'
 curl --fail -u elastic -X PUT http://127.0.0.1:9200/_snapshot/tianshu_move -H 'Content-Type: application/json' --data-binary '{"type":"fs","settings":{"location":"/mnt/tianshu-snapshots"}}'
 snap="move-$(date -u +%Y%m%d%H%M%S)"
-curl --fail -u elastic -X PUT "http://127.0.0.1:9200/_snapshot/tianshu_move/$snap?wait_for_completion=true" -H 'Content-Type: application/json' --data-binary '{"indices":"tianshu-execution-log-v1-*,tianshu-runtime-call-v1-*,tianshu-history-feature-v1-*,tianshu-rule-step-v1-*","ignore_unavailable":true,"include_global_state":false,"feature_states":["none"]}'
+curl --fail -u elastic -X PUT "http://127.0.0.1:9200/_snapshot/tianshu_move/$snap?wait_for_completion=true" -H 'Content-Type: application/json' --data-binary '{"indices":"tianshu-execution-log-v1-*,tianshu-runtime-call-v1-*,tianshu-history-feature-v1-*,tianshu-rule-step-v1-*,tianshu-operations-v1-*","ignore_unavailable":true,"include_global_state":false,"feature_states":["none"]}'
 ```
 
 3. 确认返回的快照状态为 `SUCCESS`、失败分片为零、索引清单与记录一致。记下 `$snap` 的值。停止旧 ES，备份旧主文件，并将**新版主文件**放到同一位置。用第 1 节的权限命令准备空的 `data/` 和可写的 `logs/`。原项目名和网络继续使用现场值。
@@ -217,7 +217,7 @@ curl --fail -u elastic -X POST "http://127.0.0.1:9200/_snapshot/tianshu_move/$sn
 python3 docker/rule-engine-elasticsearch/setup_es_user.py --port 9200 --prefix tianshu
 ```
 
-4. 比对新旧索引数、逐索引文档数和样本 trace，按第 4 节确认实际挂载路径。原服务使用 API Key 时，从新集群签发并更新环境变量。使用前述账号密码时将 `RULE_SEARCH_API_KEY` 留空。恢复引擎时使用同一业务时区、主密钥和索引前缀，验证四套模板、业务查单和新增日志。恢复写入前若核对失败，可停止新 ES，恢复旧主文件并按原 Compose 项目名重新启动旧卷。迁移完成后，在新集群注销临时仓库，再单用主文件重建 ES。注销仓库会保留磁盘上的快照文件。按站点备份策略将快照转存到独立存储。
+4. 比对新旧索引数、逐索引文档数和样本 trace，按第 4 节确认实际挂载路径。原服务使用 API Key 时，从新集群签发并更新环境变量。使用前述账号密码时将 `RULE_SEARCH_API_KEY` 留空。恢复引擎时使用同一业务时区、主密钥和索引前缀，验证相应的索引模板、业务查单和新增日志。恢复写入前若核对失败，可停止新 ES，恢复旧主文件并按原 Compose 项目名重新启动旧卷。迁移完成后，在新集群注销临时仓库，再单用主文件重建 ES。注销仓库会保留磁盘上的快照文件。按站点备份策略将快照转存到独立存储。
 
 ```bash
 curl --fail -u elastic -X DELETE http://127.0.0.1:9200/_snapshot/tianshu_move

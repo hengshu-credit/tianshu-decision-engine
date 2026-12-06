@@ -105,6 +105,36 @@ public class ElasticLogSchemaUpgradeIntegrationTest {
     }
 
     @Test
+    public void operationsReplayUsesOneDocumentPerNodeEventAndLinksEngineTrace() throws Exception {
+        var writer = new OperationalLogWriter(client(), json, prefix);
+        var at = java.time.Instant.parse("2026-12-01T12:00:00Z");
+        String index = family(ElasticLogClient.OPERATIONS) + "-2026.12";
+        resources.add("_index_template/" + family(ElasticLogClient.OPERATIONS));
+        resources.add(index);
+        String node = "a".repeat(32);
+        var engine = OperationalEvent.engine(UUID.randomUUID(), at, "engine-a", "WARN", "example.Worker",
+                "Worker timeout after {} retries", null, "integration-trace");
+        var python = OperationalEvent.python(node, json.createObjectNode().put("nodeId", node)
+                .put("eventId", "b".repeat(32)).put("occurredAtMs", at.toEpochMilli()).put("elapsedMs", 6)
+                .put("mode", "ONLINE").put("stage", "INFER_COMPLETE").put("outcome", "TIMEOUT")
+                .put("traceId", "integration-trace").put("projectId", "4").put("modelId", "9")
+                .put("exceptionMessage", "private-canary").put("inputBytes", 36));
+        assertEquals(List.of(true, true), writer.write(List.of(engine, python)));
+        assertEquals(List.of(true, true), new OperationalLogWriter(client(), json, prefix).write(List.of(engine, python)));
+        var result = api("POST", index + "/_search", """
+                {"query":{"term":{"trace_id":"integration-trace"}}}
+                """);
+        assertEquals(2, result.at("/hits/total/value").intValue());
+        assertFalse(result.toString().contains("private-canary"));
+        var match = api("POST", index + "/_search", """
+                {"query":{"bool":{"filter":[{"term":{"stage":"INFER_COMPLETE"}},{"term":{"project_id":4}},
+                {"term":{"node_id":"%s"}}]}}}
+                """.formatted(node));
+        assertEquals(1, match.at("/hits/total/value").intValue());
+        assertEquals(36, match.at("/hits/hits/0/_source/input_bytes").intValue());
+    }
+
+    @Test
     public void freshTemplatesApplyToEveryFamilyAndNewMonth() throws Exception {
         client().templates();
         for (String kind : FAMILIES) {

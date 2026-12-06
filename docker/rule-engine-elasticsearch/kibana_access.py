@@ -46,9 +46,12 @@ def provision_standard_account(api, service_api, prefix, app_password, *, discov
         previous = normalize_role(old_role)
         if "applications" in previous:
             definition["applications"] = DISCOVER_SETUP
-        legacy = {**definition, "indices": [{"names": index_names,
-                  "privileges": ["create_index", "index", "read", "maintenance"]}]}
-        if previous not in (normalize_role(definition), normalize_role(legacy)):
+        # Only migrate documented standard roles, including the previous four-index writer.
+        previous_names = [f"{prefix}-{kind}-v1-*" for kind in KINDS if kind != "operations"]
+        standard_roles = [normalize_role({**definition, "indices": [{"names": names, "privileges": grants}]})
+                          for names in (index_names, previous_names)
+                          for grants in (privileges, ["create_index", "index", "read", "maintenance"])]
+        if previous not in standard_roles:
             raise ValueError("同名角色已存在且授权不同，请先核对")
     if discover:
         definition["applications"] = DISCOVER_SETUP

@@ -1,0 +1,86 @@
+{
+  "dynamic": "strict",
+  "properties": {
+    "requirement_count": { "type": "long" },
+    "candidate_count": { "type": "long" },
+    "created_at": {
+      "type": "date",
+      "format": "strict_date_optional_time_nanos"
+    },
+    "source": {
+      "type": "keyword"
+    },
+    "node_id": {
+      "type": "keyword"
+    },
+    "event_id": {
+      "type": "keyword"
+    },
+    "event_type": {
+      "type": "keyword"
+    },
+    "level": {
+      "type": "keyword"
+    },
+    "logger": {
+      "type": "keyword"
+    },
+    "exception_type": {
+      "type": "keyword"
+    },
+    "message_template": {
+      "type": "text"
+    },
+    "mode": {
+      "type": "keyword"
+    },
+    "stage": {
+      "type": "keyword"
+    },
+    "outcome": {
+      "type": "keyword"
+    },
+    "elapsed_ms": {
+      "type": "long"
+    },
+    "project_id": {
+      "type": "long"
+    },
+    "model_id": {
+      "type": "long"
+    },
+    "execution_version": {
+      "type": "keyword"
+    },
+    "model_execution_digest": {
+      "type": "keyword"
+    },
+    "environment_version_id": {
+      "type": "keyword"
+    },
+    "generation": {
+      "type": "keyword"
+    },
+    "trace_id": {
+      "type": "keyword"
+    },
+    "task_id": {
+      "type": "keyword"
+    },
+    "attempt_id": {
+      "type": "keyword"
+    },
+    "input_bytes": {
+      "type": "long"
+    },
+    "output_bytes": {
+      "type": "long"
+    },
+    "warmup_cases": {
+      "type": "long"
+    },
+    "resource_modules": {
+      "type": "long"
+    }
+  }
+}

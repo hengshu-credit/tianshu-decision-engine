@@ -51,6 +51,18 @@ Java 根据 MySQL 已发布模型、可调用的规则制品和固定版本依�
 
 每个节点独立报告 `RETIRED`、`COLD`、`IN_USE` 或 `UNAVAILABLE`。默认至少空闲 60 秒，可通过服务端 `RULE_PYTHON_DRAFT_MIN_IDLE_MS` 调整。节点保留冻结制品和契约，支持通过受权的版本就绪操作恢复。线上推理沿用原始预算，无自动重发。
 
+## 预测阶段与生命周期事件
+
+调用方在 `Infer` 或 `InferPreview` 中设置 `include_stage_summary=true`，可从 `stage_summary_json` 取得 trace、task、attempt 三个关联 ID 和实际经过的接收、排队、Worker 执行、完成阶段。每次最多 16 段。输入、输出按 IPC 载荷字节数汇总。执行耗时从向 Worker 发起交换起算，包含 IPC 与返回值校验。排队被拒绝的请求只记录已发生的阶段。线上和预览分别使用各自的工作池。
+
+Runtime 将进程启动与关闭、Worker 启动、加载和预热结果、退池、释放、异常替换写入自治事件。所有失败预测和请求阶段摘要的成功预测各记一条 `INFER_COMPLETE`，可用 trace、task、attempt ID 与规则和模型调用日志关联。加载和预热耗时覆盖一次完整的 Worker 准备交换，可结合代际、预热用例数和资源模块数定位问题。稳定事件 ID 用于去重。输入与输出仅记大小，异常仅记平台结果码。
+
+管理面的 `ENVIRONMENT_BUILD` 在后台作业保存为 `READY` 或 `FAILED` 后记录，`taskId` 对应环境构建的作业 ID。`MODEL_INSPECT` 记录制品静态检查结果和候选入口数。`MODEL_PREPARE` 记录整次模型准备 RPC 的结果，包括配置解析、环境解析和制品冻结失败。各 Worker 的加载及预热由 `MODEL_LOAD_WARMUP` 单独记录。
+
+管理 RPC `ReadLifecycleEvents` 每次按来源节点返回至多 100 条事件，响应包含 `nodeId`。消费端持久写入后，通过 `AckLifecycleEvents` 提交该批 `node_id` 和成功写入的 `event_ids`。重复读取保留事件 ID，重复确认返回实际删除条数。运行中的节点独立消费。节点退出后，同部署节点可重投其已落盘的事件。共享的 `$PYTHON_STATE_DIR/lifecycle` 需要支持 SQLite 事务和系统文件锁，节点身份保存在 `$PYTHON_NODE_DIR/lifecycle`。保留共享状态卷即可在重建节点卷后接续旧批次。
+
+磁盘写入在后台执行，队列暂存最多 512 条，另有最多 100 条正在写入。每个来源节点最多保留 4096 条，部署合计最多 16384 条，容量满时淘汰旧记录。批读取中的 `droppedSinceStart` 统计当前进程观察到的容量丢弃次数。磁盘故障时保留有界队列并重试，断电或强制结束可能丢失尚未落盘的记录。
+
 ## 测试与基准
 
 `benchmarks.runtime_load` 可对一个或多个已预热版本进行混合压测，按版本分别输出成功、拒绝、超时、有效吞吐和延迟分位数。清单是本机 JSON 数组，每个元素包含 `endpoint`、`tokenEnv`、完整的 `key`（proto 字段名）和 `casesFile`。用例文件是包含 `input` 与 `expected` 的数组。通过环境变量提供推理凭据。指定 `--rate` 时延迟从计划到达时刻计算。命令为 `uv run --locked python -m benchmarks.runtime_load <本机清单> --clients 32 --requests 500 --rate 20`。

@@ -1,2 +1,4 @@
 org.springframework.boot.env.EnvironmentPostProcessor=\
 com.hengshucredit.rule.server.config.ServerEnvironmentPostProcessor
+org.springframework.context.ApplicationListener=\
+com.hengshucredit.rule.server.search.EngineLogBootstrap

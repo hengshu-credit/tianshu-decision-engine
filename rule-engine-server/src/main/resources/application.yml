@@ -79,6 +79,7 @@ rule-engine:
     http-receipt-retention-seconds: ${RULE_ENGINE_HTTP_RECEIPT_RETENTION_SECONDS:691200}
   search:
     enabled: ${RULE_SEARCH_ENABLED:false}
+    engine-log-directory: ${RULE_ENGINE_LOG_SPOOL_DIR:}
     url: ${RULE_SEARCH_URL:http://127.0.0.1:9200}
     index-prefix: ${RULE_SEARCH_INDEX_PREFIX:tianshu}
     compact-logs: ${RULE_SEARCH_COMPACT_LOGS:false}

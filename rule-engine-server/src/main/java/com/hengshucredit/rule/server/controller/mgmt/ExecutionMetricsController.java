@@ -59,6 +59,8 @@ public class ExecutionMetricsController {
     private LogRetentionService logRetentionService;
     @Autowired(required = false)
     private LogSearchDelivery searchDelivery;
+    @Autowired(required = false)
+    private com.hengshucredit.rule.server.search.EngineDiagnosticLogs engineDiagnostics;
     @Value("${RULE_ENGINE_INSTANCE_ID:}")
     private String configuredInstanceId;
 
@@ -83,6 +85,8 @@ public class ExecutionMetricsController {
         result.put("executionPersistenceOutbox", executionPersistenceOutboxService.snapshot());
         if (searchDelivery != null) result.put("logSearch",consoleProjects == null ? searchDelivery.metrics()
                 : consoleProjects.globalStatusSummary(searchDelivery.metrics(),"log:view"));
+        if (engineDiagnostics != null) result.put("engineDiagnostics", consoleProjects == null ? engineDiagnostics.metrics()
+                : consoleProjects.globalStatusSummary(engineDiagnostics.metrics(), "log:view"));
         result.put("logRetention", logRetentionService == null ? java.util.Collections.emptyMap()
                 : logRetentionService.snapshot());
         return ApiResponse.ok(result);

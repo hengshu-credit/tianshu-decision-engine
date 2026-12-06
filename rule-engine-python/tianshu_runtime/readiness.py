@@ -51,7 +51,7 @@ async def preflight():
             if not all(supervisor.is_ready(key) for key in keys):
                 raise ValueError("候选镜像未能同时恢复全部在线版本")
         finally:
-            await supervisor.close()
+            await service.close()
 
 
 async def wait_online(seconds):

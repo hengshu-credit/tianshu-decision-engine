@@ -14,6 +14,21 @@ const snapshot = {
 }
 
 describe('ExecutionMetricsPanel', () => {
+  test('运维日志积压及丢弃按快照显示，受限快照隐藏诊断详情', async () => {
+    runtimeLogApi.getExecutionMetrics.mockResolvedValueOnce({ data: {
+      ...snapshot, engineDiagnostics: { buffered: 0, diskBatches: 13, confirmed: 123, overflow: 8 },
+      logSearch: { pythonLifecycle: { confirmed: 42, failedBatches: 7, reportedDropsSinceRuntimeStart: 5 } },
+    } }).mockResolvedValueOnce({ data: { ...snapshot, engineDiagnostics: { detailsRestricted: true }, logSearch: { detailsRestricted: true } } })
+    const wrapper = mount(ExecutionMetricsPanel)
+    try {
+      await flushPromises()
+      const section = wrapper.find('[aria-label="ES 运维日志投递"]')
+      for (const value of ['引擎磁盘待投批次', '13', 'Python 已确认事件', '42', 'Python 节点报告丢弃']) expect(section.text()).toContain(value)
+      await wrapper.vm.loadMetrics()
+      await flushPromises()
+      expect(wrapper.find('[aria-label="ES 运维日志投递"]').exists()).toBe(false)
+    } finally { wrapper.unmount() }
+  })
   test('订单视图准备失败时显示脱敏原因，刷新后切换到已就绪的入口', async () => {
     const url = 'https://search.example.org/es/app/discover#/view/tianshu-order-history'
     runtimeLogApi.getExecutionMetrics.mockResolvedValueOnce({ data: {

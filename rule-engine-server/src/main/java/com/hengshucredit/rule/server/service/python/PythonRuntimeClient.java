@@ -14,6 +14,7 @@ import com.hengshucredit.rule.server.artifact.CanonicalJson;
 import com.hengshucredit.rule.server.artifact.Sha256Digests;
 import com.hengshucredit.rule.server.python.protocol.*;
 import com.hengshucredit.rule.server.service.RequestDeadlineContext;
+import com.hengshucredit.rule.server.service.PythonTraceValueFields;
 import io.grpc.ConnectivityState;
 import io.grpc.ManagedChannel;
 import io.grpc.Metadata;
@@ -46,6 +47,7 @@ import java.util.function.Function;
 @Service
 public final class PythonRuntimeClient {
     @jakarta.annotation.Resource private PythonEnvironmentRegistry environments;
+    @jakarta.annotation.Resource private PythonTraceValueFields traceValueFields;
     @jakarta.annotation.Resource private PythonModelPrivateData privateData;
     @jakarta.annotation.Resource @org.springframework.context.annotation.Lazy private PythonResidencyService residency;
     private static final int MAX_MESSAGE = 8 << 20;
@@ -261,6 +263,10 @@ public final class PythonRuntimeClient {
     }
 
     public <T> T withPreview(RuleModel model, Function<Prediction,T> score) {
+        return withPreview(model, null, score);
+    }
+
+    public <T> T withPreview(RuleModel model, PythonInferenceTrace trace, Function<Prediction,T> score) {
         if (!previewAdmission.tryAcquire()) throw capacity();
         try {
             ModelKey key = boundKey(model);
@@ -269,10 +275,28 @@ public final class PythonRuntimeClient {
             if (remaining <= 0) throw failure("TIMEOUT");
             var ready = node.admin.withDeadlineAfter(remaining,TimeUnit.MILLISECONDS).ensurePreview(key);
             if (!json(ready).getBooleanValue("ready")) throw failure("UNAVAILABLE");
-            return score.apply((inputs, budget) -> inferAt(node,key,inputs,budget,true,System.nanoTime()));
+            return score.apply((inputs, budget) -> inferAt(node,key,inputs,budget,true,System.nanoTime(),trace));
         } catch (StatusRuntimeException error) {
             throw error.getStatus().getCode() == io.grpc.Status.Code.DEADLINE_EXCEEDED ? failure("TIMEOUT") : failure("UNAVAILABLE");
         } finally { previewAdmission.release(); }
+    }
+
+    public int lifecycleNodeCount() { return nodes.size(); }
+
+    /** Lifecycle batches belong to a particular node; never round-robin an acknowledgement. */
+    public byte[] readLifecycleEvents(int nodeIndex, int limit) {
+        var request = LifecycleReadRequest.newBuilder().setLimit(limit).build();
+        return nodes.get(nodeIndex).admin.withDeadlineAfter(3, TimeUnit.SECONDS)
+                .readLifecycleEvents(request).getJson().toByteArray();
+    }
+
+    public int acknowledgeLifecycleEvents(int nodeIndex, String nodeId, List<String> eventIds) {
+        var request = LifecycleAckRequest.newBuilder().setNodeId(nodeId).addAllEventIds(eventIds).build();
+        var reply = json(nodes.get(nodeIndex).admin.withDeadlineAfter(3, TimeUnit.SECONDS).ackLifecycleEvents(request));
+        Integer acknowledged = reply.getInteger("acknowledged");
+        if (acknowledged == null || acknowledged < 0 || acknowledged > eventIds.size())
+            throw new IllegalStateException("Runtime 事件确认数量无效");
+        return acknowledged;
     }
 
     void syncResidency(Residency required) {
@@ -346,42 +370,80 @@ public final class PythonRuntimeClient {
         return nodes.get(start);
     }
     public Map<String, Object> infer(RuleModel model, Map<String, Object> inputs, int timeoutMs) {
+        return infer(model, inputs, timeoutMs, null);
+    }
+
+    public Map<String, Object> infer(RuleModel model, Map<String, Object> inputs, int timeoutMs, PythonInferenceTrace trace) {
         long started = System.nanoTime();
         if (!admission.tryAcquire()) throw capacity();
         try {
             ModelKey key = boundKey(model);
-            return inferAt(route(next), key, inputs, timeoutMs, false, started);
+            return inferAt(route(next), key, inputs, timeoutMs, false, started, trace);
         } finally { admission.release(); }
     }
 
-    private Map<String,Object> inferAt(Node node, ModelKey key, Map<String,Object> inputs, int timeoutMs, boolean preview, long started) {
-        try {
+    private Map<String,Object> inferAt(Node node, ModelKey key, Map<String,Object> inputs, int timeoutMs, boolean preview,
+                                       long started, PythonInferenceTrace trace) {
+        PythonInferenceTrace.Stage stage = trace == null ? null : trace.start("PYTHON_INFER", "调用 Python Runtime");
+        ByteString runtimeSummary = ByteString.EMPTY;
+        try (stage) {
             byte[] payload = CanonicalJson.writeBytes(inputs);
             if (payload.length > MAX_MESSAGE - 8192) throw new IllegalArgumentException("Python 模型输入超限");
             int remaining = Math.min(RequestDeadlineContext.remainingMillis(),
                     timeoutMs - (int)TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started));
-            if (remaining <= 0) throw failure("TIMEOUT");
+            if (remaining <= 0) {
+                if (stage != null) stage.outcome("TIMEOUT");
+                throw failure("TIMEOUT");
+            }
             String task = UUID.randomUUID().toString(), attempt = UUID.randomUUID().toString();
+            if (stage != null) stage.request(task, attempt, traceSummary(key, true, inputs, payload.length));
             var req = InferRequest.newBuilder().setModel(key).setTaskId(task).setAttemptId(attempt).setInputJson(ByteString.copyFrom(payload))
+                    .setTraceId(trace == null ? "" : trace.traceId()).setIncludeStageSummary(stage != null)
                     .setRemainingMs(remaining).build();
             var response = preview ? node.admin.withDeadlineAfter(remaining, TimeUnit.MILLISECONDS).inferPreview(req)
                     : node.data.withDeadlineAfter(remaining, TimeUnit.MILLISECONDS).infer(req);
-            if (!task.equals(response.getTaskId()) || !attempt.equals(response.getAttemptId()) || !key.equals(response.getModel()))
+            if (!task.equals(response.getTaskId()) || !attempt.equals(response.getAttemptId()) || !key.equals(response.getModel())) {
+                if (stage != null) stage.outcome("UNKNOWN_OUTCOME");
                 throw failure("UNKNOWN_OUTCOME");
+            }
+            if (stage != null) {
+                runtimeSummary = response.getStageSummaryJson();
+                stage.outcome("SUCCESS".equals(response.getOutcome()) ? "MODEL_ERROR" : response.getOutcome());
+            }
             if (!"SUCCESS".equals(response.getOutcome())) throw failure(response.getOutcome());
-            if (RequestDeadlineContext.remainingMillis() <= 0 || System.nanoTime() - started >= TimeUnit.MILLISECONDS.toNanos(timeoutMs))
+            if (RequestDeadlineContext.remainingMillis() <= 0 || System.nanoTime() - started >= TimeUnit.MILLISECONDS.toNanos(timeoutMs)) {
+                if (stage != null) stage.outcome("TIMEOUT");
                 throw failure("TIMEOUT");
+            }
             JSONObject obj = JSON.parseObject(response.getOutputJson().toStringUtf8());
             if (obj == null) throw failure("MODEL_ERROR");
+            if (stage != null) {
+                stage.outcome("SUCCESS");
+                stage.response(traceSummary(key, false, obj, response.getOutputJson().size()));
+                stage.success();
+            }
             return obj;
         } catch (StatusRuntimeException problem) {
+            if (stage != null) stage.outcome(switch (problem.getStatus().getCode()) {
+                case DEADLINE_EXCEEDED -> "TIMEOUT";
+                case RESOURCE_EXHAUSTED -> "NOT_ACCEPTED";
+                default -> "UNKNOWN_OUTCOME";
+            });
             throw switch (problem.getStatus().getCode()) {
                 case DEADLINE_EXCEEDED -> failure("TIMEOUT");
                 case RESOURCE_EXHAUSTED -> capacity();
                 default -> failure("UNKNOWN_OUTCOME");
             };
+        } finally {
+            // 先完成原有结果与截止时间校验，再解析可选遥测。
+            if (stage != null) stage.runtimeStages(runtimeSummary);
         }
     }
+    private Map<String, Object> traceSummary(ModelKey key, boolean input, Map<String, Object> values, int bytes) {
+        return traceValueFields == null ? Map.of("fieldCount", values.size(), "bytes", bytes)
+                : traceValueFields.summary(key, input, values, bytes);
+    }
+
     private static ExecutionCapacityException capacity() {
         return new ExecutionCapacityException(ExecutionCapacityException.Resource.MODEL_EXECUTION, "Python 模型执行容量已满");
     }

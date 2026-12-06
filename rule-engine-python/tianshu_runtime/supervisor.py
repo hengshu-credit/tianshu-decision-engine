@@ -46,6 +46,9 @@ class Attempt:
     size: int
     timer: object = None
     slot: object = None
+    stages: object = None
+    admitted: float = field(default_factory=time.monotonic)
+    execution_start: float | None = None
 
 
 @dataclass(eq=False)
@@ -57,6 +60,7 @@ class Slot:
     manager: asyncio.Task | None = None
     wake: asyncio.Event = field(default_factory=asyncio.Event)
     failures: deque = field(default_factory=deque)
+    prepare_started: float | None = None
 
 
 @dataclass(eq=False)
@@ -72,6 +76,8 @@ class Pool:
     slots: list
     prepared: asyncio.Future
     disposable: bool = False
+    warmup_cases: int = 0
+    resource_modules: int = 0
     state: str = "WARMING"
     contract: dict | None = None
     queue: OrderedDict = field(default_factory=OrderedDict)
@@ -130,6 +136,12 @@ class Supervisor:
         self.inflight_bytes = 0
         self.required = frozenset()
         self.reservations = {}
+        self.journal = None
+        self.mode = "ONLINE"
+
+    def event(self, stage, outcome="SUCCESS", **fields):
+        if self.journal is not None:
+            self.journal.emit(self.mode, stage, outcome, **fields)
 
     def set_required(self, keys):
         self.required = frozenset(keys)
@@ -207,6 +219,10 @@ class Supervisor:
             future.add_done_callback(lambda f: f.exception() if not f.cancelled() else None)
             pool = Pool(key, python, root, fingerprint, options, threads, memory, startup / 1000,
                         [Slot() for _ in range(workers)], future, disposable=disposable)
+            warmups = config.get("warmupCases")
+            resources = config.get("resourceModules", config.get("resources"))
+            pool.warmup_cases = len(warmups) if isinstance(warmups, list) else 0
+            pool.resource_modules = len(resources) if isinstance(resources, list) else 0
             self.pools[key] = pool
             if key.project_id not in self.projects:
                 self.projects.append(key.project_id)
@@ -264,7 +280,7 @@ class Supervisor:
                         total[name] = total.get(name, 0) + value
         return total
 
-    async def infer(self, key, task_id, attempt_id, input_bytes, timeout_ms):
+    async def infer(self, key, task_id, attempt_id, input_bytes, timeout_ms, *, stages=None):
         loop = asyncio.get_running_loop()
         now = loop.time()
         if type(timeout_ms) is not int or not 0 < timeout_ms <= 86_400_000:
@@ -292,8 +308,11 @@ class Supervisor:
                     or sum(len(p.queue) for p in project) >= self.project_queue
                     or pool.queued_bytes + size > self.pool_queue_bytes or self.queued_bytes + size > self.max_queued_bytes
                     or sum(p.queued_bytes for p in project) + size > self.project_queue_bytes):
+                if stages:
+                    stages.add("WORKER_QUEUE", "NOT_ACCEPTED", now, inputBytes=size)
                 raise RuntimeFailure("NOT_ACCEPTED", "worker queue is full")
         job = Attempt(task_id, attempt_id, input_bytes, deadline, loop.create_future(), size)
+        job.stages = stages
         self.active[identity] = job
         pool.last_use = time.monotonic()
         if slot:
@@ -327,6 +346,9 @@ class Supervisor:
 
     def _assign(self, pool, slot, job):
         self._dequeue(pool, job)
+        if job.stages:
+            job.stages.add("WORKER_QUEUE", "SUCCESS", job.admitted, inputBytes=job.size,
+                           generation=slot.process.generation)
         if job.timer:
             job.timer.cancel()
         job.timer = asyncio.get_running_loop().call_at(job.deadline, self._expired, pool.key, job.task, job.attempt)
@@ -363,6 +385,13 @@ class Supervisor:
     def _finish(self, pool, job, *, data=None, error=None):
         if job.done.done():
             return
+        if job.stages:
+            outcome = error.kind if error else "SUCCESS"
+            if job.execution_start is not None:
+                job.stages.add("WORKER_EXECUTE", outcome, job.execution_start, inputBytes=job.size,
+                               outputBytes=len(data) if data else 0, generation=job.slot.process.generation)
+            elif not job.slot:
+                job.stages.add("WORKER_QUEUE", outcome, job.admitted, inputBytes=job.size)
         self._dequeue(pool, job)
         self.active.pop((pool.key, job.task), None)
         job.timer.cancel()
@@ -422,9 +451,12 @@ class Supervisor:
             slot.io = None
 
     async def _serve(self, pool, slot):
+        started = time.monotonic()
         slot.process = await WorkerProcess.start(pool.python, pool.root, pool.threads, pool.memory)
+        self.event("WORKER_START", key=pool.key, since=started, generation=slot.process.generation)
         if pool.state not in ("WARMING", "ONLINE"):
             return False
+        slot.prepare_started = time.monotonic()
         async with asyncio.timeout(pool.startup_seconds):
             head, body = await self._exchange(slot, "prepare", "", "", pool.options, wire.MAX_CONTROL)
         if head["kind"] != "SUCCESS":
@@ -435,6 +467,10 @@ class Supervisor:
         if pool.contract is not None and pool.contract != contract:
             raise RuntimeFailure("MODEL_ERROR", "workers disagree on frozen contract")
         pool.contract = contract
+        self.event("MODEL_LOAD_WARMUP", key=pool.key, since=slot.prepare_started,
+                   generation=slot.process.generation, inputBytes=len(pool.options), outputBytes=len(body),
+                   warmupCases=pool.warmup_cases, resourceModules=pool.resource_modules)
+        slot.prepare_started = None
         slot.state = "READY"
         if pool.state == "WARMING" and all(s.state == "READY" and s.process.process.returncode is None for s in pool.slots):
             pool.state = "ONLINE"
@@ -458,6 +494,7 @@ class Supervisor:
                 if not job.done.done():
                     self._expired(pool.key, job.task, job.attempt)
                 return False
+            job.execution_start = time.monotonic()
             head, body = await self._exchange(slot, "infer", job.task, job.attempt, job.body, self.max_output)
             if head["kind"] == "SUCCESS" and not job.done.done():
                 # Large frames are checked off-loop with at most one validation per reserved worker.
@@ -488,6 +525,7 @@ class Supervisor:
         while pool.state in ("WARMING", "ONLINE"):
             graceful = False
             problem = None
+            started = time.monotonic()
             slot.state = "STARTING"
             try:
                 graceful = await self._serve(pool, slot)
@@ -500,6 +538,20 @@ class Supervisor:
             except (OSError, EOFError, ValueError, KeyError) as exc:
                 problem = RuntimeFailure("UNAVAILABLE", "worker exited or IPC failed: " + type(exc).__name__)
             finally:
+                generation = {"generation": slot.process.generation} if slot.process else {}
+                ids = slot.job.stages.ids if slot.job and slot.job.stages else {}
+                reason = problem.kind if problem else "CANCELLED"
+                if slot.job and slot.job.done.done() and not slot.job.done.cancelled():
+                    failure = slot.job.done.exception()
+                    if isinstance(failure, RuntimeFailure):
+                        reason = failure.kind
+                if slot.prepare_started is not None:
+                    self.event("MODEL_LOAD_WARMUP", reason, key=pool.key, since=slot.prepare_started,
+                               warmupCases=pool.warmup_cases, resourceModules=pool.resource_modules,
+                               inputBytes=len(pool.options), **generation)
+                    slot.prepare_started = None
+                elif not slot.process:
+                    self.event("WORKER_START", reason, key=pool.key, since=started)
                 if problem:
                     pool.last_failure = problem.detail
                     if pool.state == "WARMING":
@@ -509,13 +561,16 @@ class Supervisor:
                     self._finish(pool, slot.job, error=problem or RuntimeFailure("UNAVAILABLE", "worker retired"))
                 if slot.process:
                     # Keep the physical slot and input-byte reservation through process-tree cleanup.
+                    releasing = time.monotonic()
                     await slot.process.stop(graceful, self.grace)
+                    self.event("WORKER_RELEASE", key=pool.key, since=releasing, **generation, **ids)
                 slot.process = None
                 self._release(pool, slot)
                 self._dispatch()
             if pool.state not in ("WARMING", "ONLINE"):
                 break
             pool.replacements += 1
+            self.event("WORKER_REPLACE", reason, key=pool.key, **generation, **ids)
             now = time.monotonic()
             while slot.failures and slot.failures[0] < now - 30:
                 slot.failures.popleft()
@@ -531,6 +586,8 @@ class Supervisor:
         slot.state = "EXITED"
 
     def _begin_drain(self, pool, problem=None, force=False):
+        if pool.state != "DRAINING":
+            self.event("POOL_DRAIN", problem.kind if problem else "SUCCESS", key=pool.key)
         pool.state = "DRAINING"
         if not pool.prepared.done():
             pool.prepared.set_exception(problem or RuntimeFailure("UNAVAILABLE", "preparation cancelled"))

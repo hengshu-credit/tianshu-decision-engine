@@ -130,7 +130,9 @@
             </div>
           </div>
           <external-call-trace
+            v-if="event.moduleType !== 'MODEL' || event.traceSteps.length"
             :steps="moduleTraceSteps(event)"
+            :title="event.moduleType === 'MODEL' ? '模型调用过程' : undefined"
             :subtitle="moduleTraceSubtitle(event)"
             empty-text="历史记录未保存外数阶段链，仅保留模块调用摘要。"
             compact
@@ -4481,6 +4483,11 @@ export default {
 }
 .rule-trace-module + .rule-trace-module {
   margin-top: 6px;
+}
+.rule-trace-module > .external-call-trace {
+  flex: 1 0 100%;
+  min-width: 0;
+  box-sizing: border-box;
 }
 .rule-trace-module-type {
   color: var(--tianshu-text-secondary);

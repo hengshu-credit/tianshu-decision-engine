@@ -6,6 +6,7 @@ import sqlite3
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 import uuid
 
 import grpc
@@ -36,14 +37,13 @@ def compute(value: int) -> Output:
         envs = Environments(state / "environments", "3.12.12")
         env = await asyncio.to_thread(envs.build, "41", "risk", ["packaging==" + version])
         sup = Supervisor(max_workers=4)
-        self.addAsyncCleanup(sup.close)
         store = ArtifactStore(state / "node", state / "exchange", lambda _: None)
         store.inbox.mkdir()
         sha = hashed(self.source)
         (store.inbox / sha).write_bytes(self.source)
         admin, data = uuid.uuid4().hex, uuid.uuid4().hex
         service = Service(state, state / "node", state / "exchange", envs, sup, admin, data, store)
-        self.addAsyncCleanup(service.preview.close)
+        self.addAsyncCleanup(service.close)
         server = grpc.aio.server()
         rpc.add_PythonRuntimeServicer_to_server(service, server)
         port = server.add_insecure_port("127.0.0.1:0")
@@ -59,6 +59,82 @@ def compute(value: int) -> Output:
             filename="algorithm.py", package_digest=sha, config_json=encoded(config))
         key = (await stub.Prepare(prepare, metadata=metadata, timeout=20)).model
         return stub, key, metadata, (("authorization", "Bearer " + data),)
+
+    async def test_management_events_follow_terminal_build_inspect_and_prepare_results(self):
+        state = self.root / "admin"
+        envs = Environments(state / "env", "3.12.12")
+        store = ArtifactStore(state / "node", state / "exchange", lambda _: None)
+        store.inbox.mkdir()
+        svc = Service(state, state / "node", state / "exchange", envs, Supervisor(), "m"*32, "x"*32, store)
+        self.addAsyncCleanup(svc.close)
+        server = grpc.aio.server()
+        rpc.add_PythonRuntimeServicer_to_server(svc, server)
+        port = server.add_insecure_port("127.0.0.1:0")
+        await server.start()
+        self.addAsyncCleanup(server.stop, 0)
+        channel = grpc.aio.insecure_channel(f"127.0.0.1:{port}")
+        self.addAsyncCleanup(channel.close)
+        stub = rpc.PythonRuntimeStub(channel)
+        admin = (("authorization", "Bearer " + "m"*32),)
+
+        async def events():
+            if svc.journal.writer:
+                await svc.journal.writer
+            response = await stub.ReadLifecycleEvents(pb.LifecycleReadRequest(limit=100), metadata=admin)
+            return json.loads(response.json)["events"]
+
+        async def build():
+            req = pb.BuildRequest(project_id="8", name="private-build-name")
+            job = json.loads((await stub.BuildEnvironment(req, metadata=admin)).json)
+            self.assertEqual(job["state"], "PENDING")
+            self.assertFalse(any(e.get("taskId") == job["jobId"] for e in await events()))
+            operation = pb.OperationRequest(project_id="8", job_id=job["jobId"])
+            running = asyncio.create_task(svc.run_job())
+            try:
+                while not running.done():
+                    snapshot = json.loads((await stub.GetOperation(operation, metadata=admin, timeout=5)).json)
+                    self.assertIn(snapshot["state"], {"PENDING", "RUNNING", "READY", "FAILED"})
+                    await asyncio.wait({running}, timeout=.025)
+            finally:
+                await running
+            terminal = json.loads((await stub.GetOperation(operation, metadata=admin)).json)
+            matching = [e for e in await events() if e.get("taskId") == job["jobId"]]
+            self.assertEqual(len(matching), 1)
+            return terminal, matching[0]
+
+        ready, ok = await build()
+        self.assertEqual(ready["state"], "READY")
+        self.assertEqual((ok["stage"], ok["outcome"], ok["projectId"], ok["environmentVersionId"], ok["requirementCount"]),
+                         ("ENVIRONMENT_BUILD", "SUCCESS", "8", ready["environment"]["id"], 0))
+        with patch.object(envs, "build", side_effect=ValueError("private-build-exception")):
+            failed, bad = await build()
+        self.assertEqual((failed["state"], bad["stage"], bad["outcome"]), ("FAILED", "ENVIRONMENT_BUILD", "FAILED"))
+        self.assertNotIn("environmentVersionId", bad)
+
+        source = b"def private_candidate(payload): return payload"
+        digest = hashed(source)
+        (store.inbox / digest).write_bytes(source)
+        inspect = pb.InspectRequest(project_id="8", filename="private_file.py", package_digest=digest)
+        response = await stub.Inspect(inspect, metadata=admin)
+        self.assertEqual(len(json.loads(response.json)["candidates"]), 1)
+        inspect.package_digest = "invalid-private-digest"
+        with self.assertRaises(grpc.aio.AioRpcError) as inspect_failure:
+            await stub.Inspect(inspect, metadata=admin)
+        self.assertEqual(inspect_failure.exception.code(), grpc.StatusCode.FAILED_PRECONDITION)
+        req = pb.PrepareRequest(project_id="8", model_id="9", environment_version_id="private-environment",
+                                config_json=b"private-invalid-config")
+        with self.assertRaises(grpc.aio.AioRpcError) as prep_failure:
+            await stub.Prepare(req, metadata=admin)
+        self.assertEqual(prep_failure.exception.code(), grpc.StatusCode.FAILED_PRECONDITION)
+        with self.assertRaises(grpc.aio.AioRpcError) as denied:
+            await stub.Prepare(req, metadata=(("authorization", "Bearer " + "x"*32),))
+        self.assertEqual(denied.exception.code(), grpc.StatusCode.PERMISSION_DENIED)
+        rows = await events()
+        self.assertEqual([(r["stage"], r["outcome"]) for r in rows[2:]], [
+            ("MODEL_INSPECT", "SUCCESS"), ("MODEL_INSPECT", "INVALID_INPUT"), ("MODEL_PREPARE", "INVALID_INPUT")])
+        self.assertEqual((rows[2]["candidateCount"], rows[2]["outputBytes"]), (1, response.ByteSize()))
+        self.assertEqual((rows[-1]["projectId"], rows[-1]["modelId"], rows[-1]["inputBytes"]), ("8", "9", len(req.config_json)))
+        self.assertNotIn("private", json.dumps(rows))
 
     async def test_concurrent_deployments_identical_ids_keep_dependencies_credentials_and_results_isolated(self):
         a, b = await asyncio.gather(self.deployment("a", "24.2"), self.deployment("b", "25.0"))
@@ -120,9 +196,8 @@ def compute(value: int) -> Output:
             store = ArtifactStore(self.root / local / "artifacts", self.root / "exchange", lambda _: None)
             store.inbox.mkdir(exist_ok=True)
             sup = Supervisor(max_workers=4)
-            self.addAsyncCleanup(sup.close)
             result = Service(self.root, self.root / local, self.root / "exchange", LocalEnvironment(), sup, admin, data, store)
-            self.addAsyncCleanup(result.preview.close)
+            self.addAsyncCleanup(result.close)
             return result
 
         svc = service("first")
@@ -182,8 +257,7 @@ def compute(value: int) -> Output:
         store.inbox.mkdir()
         svc = Service(state, state/"node", state/"exchange", TestEnv(), Supervisor(max_workers=4),
                       "m"*32, "x"*32, store)
-        self.addAsyncCleanup(svc.supervisor.close)
-        self.addAsyncCleanup(svc.preview.close)
+        self.addAsyncCleanup(svc.close)
         server = grpc.aio.server()
         rpc.add_PythonRuntimeServicer_to_server(svc,server)
         port = server.add_insecure_port("127.0.0.1:0")
@@ -202,17 +276,31 @@ def compute(value: int) -> Output:
                     "inputMode":"PAYLOAD"},"warmupCases":[{"input":{},"expected":{"warm":True}}]})),metadata=admin)).model
         def task(key, delay=0):
             return pb.InferRequest(model=key,task_id=uuid.uuid4().hex,attempt_id="a",remaining_ms=5000,
-                                   input_json=encoded({"business":True,"delay":delay}))
+                                   trace_id=uuid.uuid4().hex, include_stage_summary=True,
+                                   input_json=encoded({"business":True,"delay":delay,"private":"never-log-271"}))
         key = await prepare(code)
         await stub.EnsureReady(key,metadata=admin)
         await stub.SyncResidency(pb.Residency(as_of_micros=1,models=[key]),metadata=admin)
-        first = json.loads((await stub.Infer(task(key),metadata=data)).output_json)
+        req = task(key)
+        first_reply = await stub.Infer(req,metadata=data)
+        summary = json.loads(first_reply.stage_summary_json)
+        self.assertEqual((summary["traceId"], summary["taskId"], summary["attemptId"]), (req.trace_id, req.task_id, "a"))
+        self.assertEqual([s["stage"] for s in summary["stages"]],
+                         ["INFER_RECEIVE", "WORKER_QUEUE", "WORKER_EXECUTE", "INFER_COMPLETE"])
+        self.assertEqual(summary["stages"][2]["inputBytes"], len(req.input_json))
+        self.assertEqual(summary["stages"][2]["outputBytes"], len(first_reply.output_json))
+        self.assertNotIn(b"never-log-271", first_reply.stage_summary_json)
+        first = json.loads(first_reply.output_json)
         await stub.EnsurePreview(key,metadata=admin)
         long_preview = stub.InferPreview(task(key,2),metadata=admin)
         async with asyncio.timeout(3):
             while not json.loads((await stub.GetCapacity(pb.ModelKey(),metadata=admin)).json)["preview"]["busy"]:
                 await asyncio.sleep(.01)
-        self.assertEqual((await stub.InferPreview(task(key),metadata=admin)).outcome,"NOT_ACCEPTED")
+        overflow = await stub.InferPreview(task(key),metadata=admin)
+        self.assertEqual(overflow.outcome,"NOT_ACCEPTED")
+        self.assertIn(("WORKER_QUEUE", "NOT_ACCEPTED"),
+                      [(s["stage"], s["outcome"]) for s in json.loads(overflow.stage_summary_json)["stages"]])
+        self.assertNotIn("WORKER_EXECUTE", [s["stage"] for s in json.loads(overflow.stage_summary_json)["stages"]])
         live = json.loads((await stub.Infer(task(key),metadata=data)).output_json)
         self.assertEqual((live["n"],live["pid"]),(2,first["pid"]))
         next_key = await prepare(code+b"# next release")
@@ -234,9 +322,49 @@ def compute(value: int) -> Output:
             while not json.loads((await stub.GetCapacity(pb.ModelKey(), metadata=admin)).json)["preview"]["busy"]:
                 await asyncio.sleep(.01)
         await stub.CancelPreview(pb.Task(model=key, task_id=cancelled_request.task_id, attempt_id="a"), metadata=admin)
-        self.assertEqual((await cancelled).outcome, "CANCELLED")
+        cancelled_reply = await cancelled
+        self.assertEqual(cancelled_reply.outcome, "CANCELLED")
+        self.assertIn(("WORKER_EXECUTE", "CANCELLED"),
+                      [(s["stage"], s["outcome"]) for s in json.loads(cancelled_reply.stage_summary_json)["stages"]])
         after_cancel = json.loads((await stub.Infer(task(key), metadata=data)).output_json)
         self.assertEqual((after_cancel["n"],after_cancel["pid"]),(4,first["pid"]))
         with self.assertRaises(grpc.aio.AioRpcError) as denied:
             await stub.InferPreview(task(key),metadata=data)
         self.assertEqual(denied.exception.code(),grpc.StatusCode.PERMISSION_DENIED)
+
+        async with asyncio.timeout(5):
+            while svc.preview.capacity()["ready"] != 1:
+                await asyncio.sleep(.01)
+        await svc.journal.writer
+        read = pb.LifecycleReadRequest(limit=100)
+        with self.assertRaises(grpc.aio.AioRpcError) as denied:
+            await stub.ReadLifecycleEvents(read, metadata=data)
+        self.assertEqual(denied.exception.code(), grpc.StatusCode.PERMISSION_DENIED)
+        batch = json.loads((await stub.ReadLifecycleEvents(read, metadata=admin)).json)
+        stages = {e["stage"] for e in batch["events"]}
+        self.assertTrue({"WORKER_START", "MODEL_LOAD_WARMUP", "POOL_DRAIN", "WORKER_RELEASE", "WORKER_REPLACE"} <= stages)
+        for row in batch["events"]:
+            self.assertEqual((row["projectId"], row["modelId"]), ("1", "2"))
+        completed, = [e for e in batch["events"] if e["stage"] == "INFER_COMPLETE" and e["traceId"] == req.trace_id]
+        self.assertEqual((completed["outcome"], completed["mode"], completed["taskId"], completed["attemptId"],
+                          completed["inputBytes"], completed["outputBytes"]),
+                         ("SUCCESS", "ONLINE", req.task_id, req.attempt_id, len(req.input_json), len(first_reply.output_json)))
+        replaced, = [e for e in batch["events"] if e["stage"] == "WORKER_REPLACE" and e["traceId"] == cancelled_request.trace_id]
+        self.assertEqual((replaced["outcome"], replaced["mode"], replaced["taskId"]),
+                         ("CANCELLED", "PREVIEW", cancelled_request.task_id))
+        self.assertNotIn("never-log-271", json.dumps(batch))
+        ack = pb.LifecycleAckRequest(event_ids=[replaced["eventId"]], node_id=batch["nodeId"])
+        with self.assertRaises(grpc.aio.AioRpcError) as denied:
+            await stub.AckLifecycleEvents(ack, metadata=data)
+        self.assertEqual(denied.exception.code(), grpc.StatusCode.PERMISSION_DENIED)
+        for count in (1, 0):
+            self.assertEqual(json.loads((await stub.AckLifecycleEvents(ack, metadata=admin)).json)["acknowledged"], count)
+        old_client = task(key)
+        old_client.ClearField("include_stage_summary")
+        original = await stub.Infer(old_client, metadata=data)
+        self.assertFalse(original.stage_summary_json)
+        with patch("tianshu_runtime.server.RPC_MESSAGE_LIMIT", original.ByteSize()):
+            bounded = await stub.Infer(task(key), metadata=data)
+        self.assertEqual((bounded.outcome, bounded.ByteSize()), ("SUCCESS", original.ByteSize()))
+        self.assertEqual(json.loads(bounded.output_json)["n"], json.loads(original.output_json)["n"] + 1)
+        self.assertFalse(bounded.stage_summary_json)

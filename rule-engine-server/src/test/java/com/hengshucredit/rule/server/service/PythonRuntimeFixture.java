@@ -27,15 +27,19 @@ public final class PythonRuntimeFixture extends PythonRuntimeGrpc.PythonRuntimeI
     public volatile boolean differentContract;
     public volatile PrepareRequest prepared;
     public volatile InferRequest inferred;
+    public java.util.function.Function<InferRequest, ByteString> diagnostics = ignored -> ByteString.EMPTY;
     public volatile Residency residency;
     public final java.util.concurrent.atomic.AtomicInteger inferenceCalls = new java.util.concurrent.atomic.AtomicInteger();
     public final java.util.concurrent.atomic.AtomicInteger previewCalls = new java.util.concurrent.atomic.AtomicInteger();
     public final java.util.concurrent.atomic.AtomicInteger previewPrepares = new java.util.concurrent.atomic.AtomicInteger();
 
     public PythonRuntimeFixture(Path directory) throws IOException {
+        this(directory, 1);
+    }
+    public PythonRuntimeFixture(Path directory, int maxInflight) throws IOException {
         server = NettyServerBuilder.forAddress(new InetSocketAddress("127.0.0.1", 0)).addService(this).build().start();
         client = new PythonRuntimeClient("127.0.0.1:" + server.getPort(), "a".repeat(40), "d".repeat(40),
-                "s".repeat(40), directory, "", false, 1, 10);
+                "s".repeat(40), directory, "", false, maxInflight, 10);
         var keys = new com.hengshucredit.rule.server.auth.ProjectAuthProperties();
         keys.setActiveKeyId("test-key");
         keys.setMasterKeys(Map.of("test-key","isolated-environment-sample-key-for-tests"));
@@ -91,6 +95,7 @@ public final class PythonRuntimeFixture extends PythonRuntimeGrpc.PythonRuntimeI
         inferred = request;
         response.onNext(InferResponse.newBuilder().setModel(request.getModel()).setTaskId(request.getTaskId())
                 .setAttemptId(request.getAttemptId()).setOutcome(outcome)
+                .setStageSummaryJson(diagnostics.apply(request))
                 .setOutputJson(ByteString.copyFromUtf8("{\"score\":7}")).build());
         response.onCompleted();
     }

@@ -350,6 +350,7 @@
         </template>
 
         <template v-else-if="moduleType === 'MODEL'">
+          <external-call-trace v-if="modelTraceSteps.length" :steps="modelTraceSteps" title="模型调用过程" />
           <detail-block title="模型输入参数" :content="pretty(modelRequest)" />
           <detail-block title="模型输出结果" :content="pretty(modelResponse)" />
           <detail-block v-if="detail.modelFormat === 'PYTHON_PACKAGE' && (detail.pythonDiagnostics || detail.runtimeDiagnostics)"
@@ -611,6 +612,10 @@ export default {
     },
     modelRequest() {
       return this.parseJsonValue(this.detail && this.detail.requestBody)
+    },
+    modelTraceSteps() {
+      const steps = this.parseJsonValue(this.detail?.traceSteps)
+      return Array.isArray(steps) ? steps : []
     },
     modelResponse() {
       return this.parseJsonValue(this.detail && this.detail.responseBody)

@@ -1,7 +1,5 @@
 package com.hengshucredit.rule.server.service;
 
-import static com.hengshucredit.rule.server.service.SafeLogJson.toJsonSafely;
-
 import com.hengshucredit.rule.core.engine.ExecutionCapacityException;
 
 import com.alibaba.fastjson.JSON;
@@ -306,9 +304,7 @@ public class RuleExecuteService {
         log.setErrorMessage(result.getErrorMessage());
         log.setExecuteTimeMs(result.getExecuteTimeMs());
         if (result.getTraces() != null) {
-            log.setTraceInfo(TracePayloadBudget.limit(
-                    TracePayloadSanitizer.mask(toJsonSafely(result.getTraces()), traceMaskPaths),
-                    maxPersistTraceBytes));
+            log.setTraceInfo(TracePayloadBudget.persist(result.getTraces(), traceMaskPaths, maxPersistTraceBytes));
         }
         ProjectAuthContext billingContext = executionProjectId == null
                 ? null : ProjectAuthContext.direct(
@@ -614,9 +610,7 @@ public class RuleExecuteService {
         log.setErrorMessage(result.getErrorMessage());
         log.setExecuteTimeMs(result.getExecuteTimeMs());
         if (recordTrace && result.getTraces() != null) {
-            log.setTraceInfo(TracePayloadBudget.limit(
-                    TracePayloadSanitizer.mask(toJsonSafely(result.getTraces()), traceMaskPaths),
-                    maxPersistTraceBytes));
+            log.setTraceInfo(TracePayloadBudget.persist(result.getTraces(), traceMaskPaths, maxPersistTraceBytes));
         }
         // Published execution identity is part of the result contract even when
         // idempotency/recovery is disabled. Callers must be able to attribute a

@@ -119,6 +119,24 @@
         </div>
       </section>
 
+      <section v-if="engineDiagnostics || pythonLifecycle" class="execution-metrics-group" aria-label="ES 运维日志投递">
+        <div class="execution-metrics-group__heading"><h3>ES 运维日志投递</h3></div>
+        <div class="execution-metrics-grid">
+          <template v-if="engineDiagnostics">
+            <metric-item label="引擎待落盘事件" :value="formatNumber(engineDiagnostics.buffered)" />
+            <metric-item label="引擎磁盘待投批次" :value="formatNumber(engineDiagnostics.diskBatches)" />
+            <metric-item label="引擎已确认事件" :value="formatNumber(engineDiagnostics.confirmed)" />
+            <metric-item label="引擎缓冲丢弃" :value="formatNumber(engineDiagnostics.overflow)" :tone="warningTone(engineDiagnostics.overflow)" />
+            <metric-item label="引擎落盘 / 投递失败" :value="`${formatNumber(engineDiagnostics.storageErrors)} / ${formatNumber(engineDiagnostics.deliveryErrors)}`" />
+          </template>
+          <template v-if="pythonLifecycle">
+            <metric-item label="Python 已确认事件" :value="formatNumber(pythonLifecycle.confirmed)" />
+            <metric-item label="Python 失败批次" :value="formatNumber(pythonLifecycle.failedBatches)" :tone="warningTone(pythonLifecycle.failedBatches)" />
+            <metric-item label="Python 节点报告丢弃" :value="formatNumber(pythonLifecycle.reportedDropsSinceRuntimeStart)" :tone="warningTone(pythonLifecycle.reportedDropsSinceRuntimeStart)" />
+          </template>
+        </div>
+      </section>
+
       <section class="execution-metrics-group" data-testid="execution-metrics-outbox">
         <div class="execution-metrics-group__heading">
           <div>
@@ -235,6 +253,11 @@ export default {
     }
   },
   computed: {
+    engineDiagnostics() {
+      const diagnostics = this.metrics.engineDiagnostics
+      return diagnostics?.detailsRestricted ? null : diagnostics
+    },
+    pythonLifecycle() { return this.metrics.logSearch?.pythonLifecycle },
     kibanaSetupMessage() {
       const search = this.metrics.logSearch
       if (!search || search.detailsRestricted) return ''

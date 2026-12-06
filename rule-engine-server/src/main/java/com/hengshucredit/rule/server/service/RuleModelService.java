@@ -19,6 +19,7 @@ import com.hengshucredit.rule.server.model.ModelValidationReport;
 import com.hengshucredit.rule.server.artifact.Sha256Digests;
 import com.hengshucredit.rule.server.artifact.CanonicalJson;
 import com.hengshucredit.rule.server.service.python.PythonRuntimeClient;
+import com.hengshucredit.rule.server.service.python.PythonInferenceTrace;
 import com.hengshucredit.rule.server.service.python.PythonUploadStore;
 import com.hengshucredit.rule.server.mapper.*;
 import com.hengshucredit.rule.server.service.onnx.OnnxRuntimeSessionManager;
@@ -1893,12 +1894,13 @@ public class RuleModelService {
     private Map<String, Object> executePython(RuleModel model, Map<String,Object> params, Map<Long,RuleFunction> functions,
                                               int timeoutMs, boolean preview) {
         PythonRuntimeClient runtime = requiredPythonRuntime();
-        if (preview) return runtime.withPreview(model, selected -> scorePython(model,params,functions,timeoutMs,selected));
-        return scorePython(model,params,functions,timeoutMs,(inputs,budget) -> runtime.infer(model,inputs,budget));
+        PythonInferenceTrace trace = params instanceof BoundModelInputs bound ? bound.pythonTrace() : null;
+        if (preview) return runtime.withPreview(model, trace, selected -> scorePython(model, params, functions, timeoutMs, selected, trace));
+        return scorePython(model, params, functions, timeoutMs, (inputs, budget) -> runtime.infer(model, inputs, budget, trace), trace);
     }
 
     private Map<String,Object> scorePython(RuleModel model, Map<String,Object> params, Map<Long,RuleFunction> functions,
-                                           int timeoutMs, PythonRuntimeClient.Prediction selected) {
+                                           int timeoutMs, PythonRuntimeClient.Prediction selected, PythonInferenceTrace trace) {
         try (var deadline = RequestDeadlineContext.limit(timeoutMs)) {
             long start = System.nanoTime();
             List<RuleModelInputField> fields = model.getInputFields() == null ? listInputFields(model.getId()) : model.getInputFields();
@@ -1912,7 +1914,8 @@ public class RuleModelService {
             Map<String,Object> raw = selected.infer(input, remaining);
             if (raw == null) throw new IllegalStateException("Python Runtime 未返回有效的模型输出");
             Map<String,Object> result = new LinkedHashMap<>();
-            result.put("outputs", applyOutputTransforms(model, values, raw, functions));
+            result.put("outputs", PythonInferenceTrace.map(trace, "MODEL_OUTPUT_MAP", "引擎转换模型出参", raw,
+                    () -> applyOutputTransforms(model, values, raw, functions)));
             result.put("success", true);
             result.put("modelCode", model.getModelCode());
             result.put("modelFormat", ModelFileFormat.PYTHON);

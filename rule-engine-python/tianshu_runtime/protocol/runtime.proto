@@ -22,6 +22,8 @@ service PythonRuntime {
   rpc RetireDrafts(RetireDraftRequest) returns (Document);
   rpc ReadFile(FileRequest) returns (Document);
   rpc ChangeFiles(ChangeRequest) returns (Document);
+  rpc ReadLifecycleEvents(LifecycleReadRequest) returns (Document);
+  rpc AckLifecycleEvents(LifecycleAckRequest) returns (Document);
 }
 
 message ModelKey {
@@ -59,6 +61,7 @@ message InferRequest {
   string trace_id = 4;
   uint64 remaining_ms = 5;
   bytes input_json = 6;
+  bool include_stage_summary = 7;
 }
 message InferResponse {
   ModelKey model = 1;
@@ -66,7 +69,11 @@ message InferResponse {
   string attempt_id = 3;
   bytes output_json = 4;
   string outcome = 5;
+  // Size-only stage diagnostics. Absent when talking to older runtimes.
+  bytes stage_summary_json = 6;
 }
+message LifecycleReadRequest { uint32 limit = 1; }
+message LifecycleAckRequest { repeated string event_ids = 1; string node_id = 2; }
 message Task { ModelKey model = 1; string task_id = 2; string attempt_id = 3; }
 message RetireDraftRequest {
   string project_id = 1;

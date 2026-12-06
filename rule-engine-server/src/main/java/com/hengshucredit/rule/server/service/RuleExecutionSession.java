@@ -24,7 +24,6 @@ public class RuleExecutionSession {
     private final Map<String, Object> values;
     private final Map<String, Object> originalInput;
     private final boolean testMode;
-    private boolean traceEnabled = true;
     private final RuleExecutionSession previousSession;
 
     RuleExecutionSession getPreviousSession() { return previousSession; }
@@ -63,6 +62,7 @@ public class RuleExecutionSession {
                          List<String> rootOutputScriptNames,
                          ArtifactRuntimeSnapshotService.RuntimeSnapshot artifactRuntimeSnapshot,
                          RuleExecutionSession previousSession) {
+        requestContext.setRuleTraceEnabled(true);
         this.previousSession = previousSession;
         this.currentProjectId = projectId;
         this.currentProjectCode = projectCode;
@@ -109,7 +109,7 @@ public class RuleExecutionSession {
     }
 
     public boolean isTraceEnabled() {
-        return traceEnabled;
+        return requestContext.isRuleTraceEnabled();
     }
 
     public boolean isOfflineReplay() {
@@ -123,7 +123,7 @@ public class RuleExecutionSession {
     }
 
     void setTraceEnabled(boolean traceEnabled) {
-        this.traceEnabled = traceEnabled;
+        requestContext.setRuleTraceEnabled(traceEnabled);
     }
 
     public List<String> getRootOutputScriptNames() {

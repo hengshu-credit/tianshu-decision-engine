@@ -20,6 +20,7 @@ import com.hengshucredit.rule.model.entity.RuleModelOutputField;
 import com.hengshucredit.rule.model.entity.RuleRuntimeCallLog;
 import com.hengshucredit.rule.model.entity.RuleListLibrary;
 import com.hengshucredit.rule.model.entity.RuleVariable;
+import com.hengshucredit.rule.server.service.python.PythonInferenceTrace;
 import com.hengshucredit.rule.server.mapper.RuleExternalApiConfigMapper;
 import com.hengshucredit.rule.server.mapper.RuleExternalDatasourceMapper;
 import com.hengshucredit.rule.server.mapper.RuleListRecordMapper;
@@ -1437,13 +1438,31 @@ public class VariableSourceResolver {
             resolvedParams.put(modelCode, new LinkedHashMap<String, Object>());
             return;
         }
+        boolean python = detail != null && com.hengshucredit.rule.server.model.ModelFileFormat.PYTHON.equals(detail.getModelFormat());
+        PythonInferenceTrace inference = python ? new PythonInferenceTrace() : null;
         Map<String, Object> modelResult;
         try {
             modelResult = options.getInvocationCache().resolve(sourceKey, () -> {
-                Map<String, Object> modelParams = buildModelParams(detail, resolvedParams, options);
                 boolean draftRoot = model.getId().equals(options.getDraftTestModelId());
-                RuntimeTraceService.ModuleTrace runtimeTrace = draftRoot ? null : startRuntimeTrace(
+                // 入参映射也可能调用其他模型，每次执行只向本次模块事件写入阶段。
+                boolean collect = python && !draftRoot && RuntimeContextBridge.currentContext().isRuleTraceEnabled();
+                RuntimeTraceService.ModuleTrace pythonModule = collect
+                        ? startRuntimeTrace("MODEL", model.getProjectId(), model.getId(), modelCode) : null;
+                if (pythonModule != null) {
+                    inference.bind(pythonModule.getTraceId(), true);
+                    runtimeTraceService.updateModuleDetails(pythonModule, Map.of("traceSteps", inference.steps()));
+                }
+                Map<String, Object> modelParams;
+                try {
+                    modelParams = PythonInferenceTrace.map(inference, "MODEL_INPUT_BIND", "引擎映射模型入参",
+                            resolvedParams, () -> buildModelParams(detail, resolvedParams, options, inference));
+                } catch (RuntimeException error) {
+                    if (pythonModule != null) runtimeTraceService.completeModule(pythonModule, false, "模型入参映射失败", null);
+                    throw error;
+                }
+                RuntimeTraceService.ModuleTrace runtimeTrace = pythonModule != null || draftRoot ? pythonModule : startRuntimeTrace(
                         "MODEL", model.getProjectId(), model.getId(), modelCode);
+                if (python && runtimeTrace != null && pythonModule == null) inference.bind(runtimeTrace.getTraceId(), false);
                 long start = System.currentTimeMillis();
                 try {
                     Map<String, Object> result = model.getModelContent() == null
@@ -1492,6 +1511,29 @@ public class VariableSourceResolver {
         }
         Object outputs = modelResult.get("outputs");
         Object modelValue = outputs instanceof Map ? outputs : modelResult;
+        PythonInferenceTrace.Stage writeback = inference == null ? null : inference.start("MODEL_WRITEBACK", "引擎写回模型结果");
+        try {
+            writeModelOutputs(modelCode, modelValue, detail, options, resolvedParams, python);
+            if (writeback != null) {
+                writeback.writebackCounts(modelValue instanceof Map<?, ?> fields ? fields.size() : 0, resolvedParams.size());
+                writeback.success();
+            }
+        } finally {
+            if (writeback != null) writeback.close();
+        }
+        Map<String, Object> metadata = new LinkedHashMap<>();
+        metadata.put("modelCode", modelCode);
+        if (!hadResult) {
+            options.getInvocationCache().completeStep(new VariableResolutionInvocationCache.SourceStep(
+                    sourceKey, "MODEL", digests.configDigest(), digests.inputDigest(),
+                    digests.dependencyDigest(), "SUCCESS", modelValue, modelResult,
+                    options.getSourceStates(), metadata));
+        }
+        checkpoint(options, resolvedParams);
+    }
+
+    private void writeModelOutputs(String modelCode, Object modelValue, RuleModel detail, VariableResolveOptions options,
+                                   Map<String, Object> resolvedParams, boolean python) {
         resolvedParams.put(modelCode, modelValue);
         if (modelValue instanceof Map && detail != null && detail.getOutputFields() != null) {
             Map<String, String> paths = options.getDerivedReferencePaths() == null ? Map.of() : options.getDerivedReferencePaths();
@@ -1499,7 +1541,6 @@ public class VariableSourceResolver {
                     List.of(), List.of(), List.of(detail), paths));
             Map<?, ?> outputValues = (Map<?, ?>) modelValue;
             for (RuleModelOutputField field : detail.getOutputFields()) {
-                boolean python = com.hengshucredit.rule.server.model.ModelFileFormat.PYTHON.equals(detail.getModelFormat());
                 Object value = outputValues.get(python ? field.getFieldName() : firstText(field.getFieldName(), field.getScriptName()));
                 if (!python && value == null && hasText(field.getScriptName())) value = outputValues.get(field.getScriptName());
                 if (!python && value == null && hasText(field.getFeatureName())) value = outputValues.get(field.getFeatureName());
@@ -1512,15 +1553,6 @@ public class VariableSourceResolver {
                 OperandValueResolver.write(field.getTargetOperand(), resolvedParams, value, options.getDerivedReferencePaths());
             }
         }
-        Map<String, Object> metadata = new LinkedHashMap<>();
-        metadata.put("modelCode", modelCode);
-        if (!hadResult) {
-            options.getInvocationCache().completeStep(new VariableResolutionInvocationCache.SourceStep(
-                    sourceKey, "MODEL", digests.configDigest(), digests.inputDigest(),
-                    digests.dependencyDigest(), "SUCCESS", modelValue, modelResult,
-                    options.getSourceStates(), metadata));
-        }
-        checkpoint(options, resolvedParams);
     }
 
     private void collectApiOperandDependencies(Object node, Map<String, String> paths, Set<String> dependencies) {
@@ -1724,7 +1756,7 @@ public class VariableSourceResolver {
     }
 
     private Map<String, Object> buildModelParams(RuleModel model, Map<String, Object> values,
-                                                VariableResolveOptions options) {
+                                                VariableResolveOptions options, PythonInferenceTrace inference) {
         boolean python = com.hengshucredit.rule.server.model.ModelFileFormat.PYTHON.equals(model.getModelFormat());
         // 仅兼容显式的模型原生输入容器；受管引用不通过字段名称猜测。
         Map<String, Object> inputs = new LinkedHashMap<>(values);
@@ -1762,7 +1794,7 @@ public class VariableSourceResolver {
         }
         Map<String, Object> bound = python ? PythonModelInputs.bind(model.getInputFields(), inputs, references, functions, supplied)
                 : OperandValueResolver.bindModelInputs(model.getInputFields(), inputs, references, functions);
-        return new BoundModelInputs(bound, references, paths, options.getDerivedFunctions() != null, options.isPythonPreview());
+        return new BoundModelInputs(bound, references, paths, options.getDerivedFunctions() != null, options.isPythonPreview(), inference);
     }
 
     private Object findUniqueNestedFieldValue(Map<String, Object> params, String fieldName) {
@@ -2595,6 +2627,9 @@ public class VariableSourceResolver {
         log.setModelDigest(stringValue(result.get("modelDigest"), model.getModelDigest()));
         log.setModelFormat(model.getModelFormat());
         boolean python = com.hengshucredit.rule.server.model.ModelFileFormat.PYTHON.equals(model.getModelFormat());
+        if (requestBody instanceof BoundModelInputs bound && bound.pythonTrace() != null && bound.pythonTrace().enabled()) {
+            log.setTraceSteps(runtimeCallLogService.toJson(bound.pythonTrace().steps()));
+        }
         if (python && model.getModelConfig() != null) {
             var config = JSON.parseObject(model.getModelConfig());
             log.setModelExecutionDigest(config.getString("executionDigest"));
