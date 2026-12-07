@@ -140,11 +140,11 @@ bash install-release.sh tianshu-deployment-具体版本.zip
 cd /root/tianshu-decision-engine &&
 PKG=包文件名.zip &&
 sha256sum -c "$PKG.sha256" && test ! -L deploy-prod && mkdir -p deploy-prod/releases && test ! -L deploy-prod/releases &&
-RELEASE_DIR=$(mktemp -d "$PWD/deploy-prod/releases/update-XXXXXXXX") && python3 -X utf8 -m zipfile -e "$PKG" "$RELEASE_DIR" &&
+RELEASE_DIR=$(mktemp -d "$PWD/deploy-prod/releases/update-XXXXXXXX") && (umask 022 && python3 -X utf8 -m zipfile -e "$PKG" "$RELEASE_DIR") &&
 python3 -X utf8 "$RELEASE_DIR/deploy.py" --target "$PWD"
 ```
 
-`README-DEPLOY.md` 的正文使用 UTF-8。每次手工解压使用独立目录，并沿用安装目录中的配置和项目名。
+`README-DEPLOY.md` 的正文使用 UTF-8。每次手工解压使用独立的私有目录，并沿用安装目录中的配置和项目名。解包时单独设置 `umask 022`，使 Web 和 Python 容器的运行账户可读制品。入口脚本还会将随包私有 env 的权限限制为 `0600`。
 
 </details>
 

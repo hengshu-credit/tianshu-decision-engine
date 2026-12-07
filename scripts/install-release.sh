@@ -48,7 +48,11 @@ if [[ "$target" == / || "$target" == "$HOME" || -L "$releases" || -L "$target/de
 fi
 mkdir -p -- "$releases"
 release=$(mktemp -d "$releases/update-XXXXXXXX")
-python3 -X utf8 -m zipfile -e "$archive" "$release"
+# 制品会被挂载给非 root 容器。解包权限与现场终端的 umask 分开处理。
+(umask 022 && python3 -X utf8 -m zipfile -e "$archive" "$release")
+for config in "$release/.env.server" "$release/.env.client"; do
+  if [[ -f "$config" ]]; then chmod 0600 -- "$config"; fi
+done
 printf '已校验并解压至 %s\n' "$release"
 echo '正在识别安装环境。server 启动时会按本包 schema.sql 核对数据库并输出结构升级记录。'
 

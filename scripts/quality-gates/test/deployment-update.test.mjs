@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { existsSync, mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -99,12 +99,16 @@ assert sys.argv[1] == '--target' and Path(sys.argv[2]).resolve() == Path.cwd().r
 assert sys.argv[3] == '--install-app'
 Path('result.txt').write_text(json.dumps([str(Path(__file__).resolve().parent.relative_to(Path.cwd().resolve())), sys.argv[4:]]))
 `
-    const zip = spawnSync(interpreter, ['-c', 'import sys,zipfile; z=zipfile.ZipFile(sys.argv[1],"w"); z.writestr("deploy.py",sys.argv[2]); z.close()', archive, probe])
+    const zip = spawnSync(interpreter, ['-c', 'import json,sys,zipfile\nwith zipfile.ZipFile(sys.argv[1],"w") as z:\n for name, value in json.load(sys.stdin).items(): z.writestr(name,value)', archive], {
+      input: JSON.stringify({ 'deploy.py': probe, 'docker/runtime/dist/index.html': 'web',
+        '.env.server': 'private-server-fixture', '.env.client': 'private-client-fixture' }),
+      encoding: 'utf8'
+    })
     assert.equal(zip.status, 0)
     const digest = createHash('sha256').update(readFileSync(archive)).digest('hex')
     // Git Bash on Windows has python.exe rather than python3.
     if (process.platform === 'win32') writeFileSync(path.join(directory, 'python3'), '#!/bin/sh\nexec python "$@"\n')
-    const setup = process.platform === 'win32' ? 'export PATH="$PWD:$PATH"; ' : ''
+    const setup = 'umask 077; ' + (process.platform === 'win32' ? 'export PATH="$PWD:$PATH"; ' : '')
     const run = (initialData, ...options) => {
       const env = { ...process.env, SPRING_SQL_INIT_MODE: 'never', EXPECTED_INITIAL_DATA: initialData ?? 'from-env-file' }
       if (initialData === undefined) delete env.RULE_ENGINE_INITIAL_DATA_ENABLED
@@ -121,6 +125,16 @@ Path('result.txt').write_text(json.dumps([str(Path(__file__).resolve().parent.re
       const result = run(initialData)
       assert.equal(result.status, 0, result.stderr)
       assert.ok(existsSync(path.join(directory, 'result.txt')))
+      if (process.platform !== 'win32') {
+        const [location] = JSON.parse(readFileSync(path.join(directory, 'result.txt'), 'utf8'))
+        const release = path.join(directory, location)
+        assert.equal(statSync(release).mode & 0o777, 0o700)
+        assert.equal(statSync(path.join(release, 'docker/runtime/dist')).mode & 0o777, 0o755)
+        assert.equal(statSync(path.join(release, 'docker/runtime/dist/index.html')).mode & 0o777, 0o644)
+        for (const file of ['.env.server', '.env.client']) {
+          assert.equal(statSync(path.join(release, file)).mode & 0o777, 0o600)
+        }
+      }
     }
     assert.equal(readdirSync(path.join(directory, 'releases')).length, 3)
     writeFileSync(path.join(directory, '.deployment-layout.json'), '{}')
