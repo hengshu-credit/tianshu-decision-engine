@@ -3,9 +3,9 @@
 set -euo pipefail
 
 usage() {
-  printf '%s\n' 'bash install-release.sh 发布包.zip [--with mysql redis sftp es ...] [--sdk] [--migration-script 迁移脚本]' \
+  printf '%s\n' 'bash install-release.sh 发布包.zip [--with mysql redis sftp es ...] [--sdk] [--python-offline] [--migration-script 迁移脚本]' \
     'bash install-release.sh services' \
-    'bash install-release.sh start 服务 [服务 ...] [--dry-run] [-p 原项目名] [-f Compose文件 ...]' \
+    'bash install-release.sh start 服务 [服务 ...] [--dry-run] [--python-offline] [-p 原项目名] [-f Compose文件 ...]' \
     '同机部署：bash install-release.sh start core，可追加 es、kafka、clamd、kibana、python 或 sdk。'
 }
 if (( $# < 1 )); then

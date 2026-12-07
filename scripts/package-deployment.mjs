@@ -81,11 +81,14 @@ function listFiles(directory) {
 
 async function main() {
   if (process.argv.includes('--help')) {
-    console.log('用法：node scripts/package-deployment.mjs [--with-tests]\nWindows: ./scripts/package-deployment.ps1\nmacOS/Linux: sh scripts/package-deployment.sh\n需要 Node.js 20.19+、Docker Linux 容器和现代 docker compose 或 docker-compose。\n输出 output/ 下的 ZIP、.zip.sha256、prepare-install.sh、install-release.sh 和 compose-down.sh。')
+    console.log('用法：node scripts/package-deployment.mjs [--with-tests] [--with-python-image]\nWindows: ./scripts/package-deployment.ps1\nmacOS/Linux: sh scripts/package-deployment.sh\n需要 Node.js 20.19+、Docker Linux 容器和现代 docker compose 或 docker-compose。\n输出 output/ 下的 ZIP、.zip.sha256、prepare-install.sh、install-release.sh 和 compose-down.sh。\n--with-python-image 同时交付本版 Python Runtime 的离线镜像 TAR 和 SHA256。')
     return
   }
-  for (const arg of process.argv.slice(2)) if (arg !== '--with-tests') throw new Error(`未知参数：${arg}`)
+  for (const arg of process.argv.slice(2)) {
+    if (!['--with-tests', '--with-python-image'].includes(arg)) throw new Error(`未知参数：${arg}`)
+  }
   const withTests = process.argv.includes('--with-tests') || process.env.PACKAGE_RUN_TESTS === 'true'
+  const withPythonImage = process.argv.includes('--with-python-image')
   const skipJavaBuild = process.env.PACKAGE_SKIP_JAVA === 'true'
   const outputRoot = path.join(root, 'output')
   const stamp = new Date().toISOString().replace(/[-:.]/g, '')
@@ -117,6 +120,20 @@ async function main() {
   await copyKycExample(root, stageRoot)
   // 从本次源码快照复制可选 Runtime，安装时由部署方选择是否启用。
   cpSync(path.join(sourceRoot, 'rule-engine-python'), path.join(runtimeRoot, 'python-runtime'), { recursive: true })
+  const pythonImage = `tianshu-python-runtime:${stamp}`
+  const pythonArchive = path.join(outputRoot, `${archiveName}-python-runtime.tar`)
+  if (withPythonImage) {
+    const docker = process.platform === 'win32' ? 'docker.exe' : 'docker'
+    for (const args of [
+      ['build', '--platform', buildPlatform, '--tag', pythonImage, path.join(runtimeRoot, 'python-runtime')],
+      ['image', 'save', '--output', pythonArchive, pythonImage],
+    ]) {
+      const result = spawnSync(docker, args, { cwd: root, stdio: 'inherit' })
+      if (result.error) throw result.error
+      if (result.status !== 0) throw new Error(`Python Runtime 离线镜像构建或导出失败，退出码：${result.status ?? 'unknown'}`)
+    }
+    writeFileSync(`${pythonArchive}.sha256`, `${await sha256(pythonArchive)}  ${path.basename(pythonArchive)}\n`)
+  }
   cpSync(path.join(sourceRoot, 'scripts/deploy.py'), path.join(stageRoot, 'deploy.py'))
   const entryScripts = ['prepare-install.sh', 'install-release.sh', 'compose-down.sh']
   for (const script of entryScripts) cpSync(path.join(sourceRoot, 'scripts', script), path.join(stageRoot, script))
@@ -154,6 +171,7 @@ async function main() {
     `构建模式：Docker Compose（${testDescription(withTests, skipJavaBuild)}）`,
     `Java 产物：${skipJavaBuild ? '复用已有 target，未重新构建' : '本次 Docker Maven CPU 构建'}`,
     `构建平台：${buildPlatform}`, `构建镜像：${mavenImage} / ${nodeImage}`,
+    `Python Runtime 离线镜像：${withPythonImage ? `${path.basename(pythonArchive)}（PYTHON_RUNTIME_IMAGE=${pythonImage}）` : '未构建'}`,
     `配置：${configRoot ? '附带指定配置；升级保留服务器现有配置' : '仅含示例模板，不含本机凭据'}`,
     `首次部署和日常更新在安装目录执行 bash install-release.sh ${archiveName}.zip，详细说明见 README-DEPLOY.md。`,
     '单独启动服务：bash install-release.sh start mysql（也支持 redis、es、python 等）；附加 --dry-run 可预览实际 Compose 命令。',
@@ -171,6 +189,7 @@ async function main() {
   const entry = path.join(outputRoot, 'install-release.sh')
   for (const script of [...entryScripts, 'deploy.py']) cpSync(path.join(stageRoot, script), path.join(outputRoot, script))
   console.log(`\n部署包：${archive}\nSHA256：${digest}\n校验文件：${archive}.sha256\n部署与更新入口：${entry}\n停止入口：${path.join(outputRoot, 'compose-down.sh')}\n在安装目录执行 bash install-release.sh ${path.basename(archive)}`)
+  if (withPythonImage) console.log(`Python Runtime 离线镜像：${pythonArchive}\n校验文件：${pythonArchive}.sha256\nPYTHON_RUNTIME_IMAGE=${pythonImage}`)
 }
 
 if (process.argv[1] && normalizedPath(process.argv[1]) === normalizedPath(fileURLToPath(import.meta.url))) {

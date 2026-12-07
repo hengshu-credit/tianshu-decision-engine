@@ -152,6 +152,21 @@ def prepare_access(env, url, *, discover=False, before_writes=None):
     connect_admin(api)
     if before_writes is not None:
         before_writes()
+    deadline = time.monotonic() + 60
+    while True:
+        try:
+            provision_access(env, api, url, prefix, reader_configs, needs_writer, discover)
+            return api
+        except EsHttpError as error:
+            if error.status != 503 or time.monotonic() >= deadline:
+                raise
+            # Re-read existing roles and users after 503. A previous write may have succeeded.
+            # Keep errors in this phase separate from the pre-authorization availability check.
+            time.sleep(2)
+
+
+def provision_access(env, api, url, prefix, reader_configs, needs_writer, discover):
+    ca = env.get('CA_FILE') or None
     plans = []
     for username, password, operations in reader_configs:
         label = 'OPERATIONS_READER' if operations else 'READER'
@@ -169,7 +184,6 @@ def prepare_access(env, url, *, discover=False, before_writes=None):
             api('PUT', path, definition)
         if username:
             verify_account(identity, username, role)
-    return api
 
 
 def main():
@@ -200,6 +214,8 @@ def diagnostic(error):
                 return label + '_CREDENTIALS', 'ES 拒绝认证（HTTP 401），请核对 ' + settings[label]
         if error.status == 403:
             return 'PERMISSION', 'ES 拒绝执行所需的 Security API 操作（HTTP 403）'
+        if error.status == 503:
+            return 'RESPONSE', 'ES Security API 持续返回 HTTP 503，请检查集群健康、安全索引主分片及磁盘空间'
         return 'RESPONSE', f'ES Security API 返回 HTTP {error.status:d}，请查看集群日志'
     if isinstance(error, (AccessConflict, IdentityMismatch)):
         return 'CONFLICT', str(error)

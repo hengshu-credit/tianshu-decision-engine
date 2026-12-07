@@ -42,7 +42,7 @@ Compose 自动兼容现代 `docker compose` 与 `docker-compose`，优先前者�
 
 ## Elasticsearch
 
-启用 ES 后，应用安装、更新和 `start server` 会自动用生效的服务端 env 核对日志权限。`start es` 启动后等待授权检查成功；`start kibana` 准备其服务令牌和 Discover 访问。凭据或同名角色冲突会在更新停旧应用前报错。旧标准写入角色会补齐 `operations` 索引。可在 `/api/rule/ops/execution-metrics` 检查 `logSearch.schemaReady`。[授权范围及外部集群](../docker/rule-engine-elasticsearch/README.md#已有服务账号升级)
+启用 ES 后，应用安装、更新和 `start server` 会自动用生效的服务端 env 核对日志权限。`start es` 启动 ES 后等待授权成功。`start kibana` 核对宿主机端口，再连接 ES 准备服务令牌和 Discover 访问。凭据缺失或同名角色冲突会在更新停旧应用前报错。旧标准写入角色会补齐 `operations` 索引。可在 `/api/rule/ops/execution-metrics` 检查 `logSearch.schemaReady`。 [授权范围及外部集群](../docker/rule-engine-elasticsearch/README.md#已有服务账号升级)
 
 已运行天枢的安装先核对 ES 挂载。新装 ES 时，在外层 `docker/rule-engine-elasticsearch/` 准备 `data/` 和 `logs/`，再启动 `docker/docker-compose.elasticsearch.yml`。此前使用命名卷时，先从旧集群制作快照，并在新目录恢复和核对原索引，再启用引擎写入。[ES 部署与迁移步骤](../docker/rule-engine-elasticsearch/README.md)
 
@@ -75,12 +75,13 @@ docker compose --env-file .env.server -f docker/docker-compose.clamd.yml up -d -
 | 查看计划 | `bash install-release.sh start core es --dry-run` |
 | 日常更新 | `bash install-release.sh 发布包.zip` |
 | 旧部署首次加入随包 ES | 配好 ES 连接、账号和管理员密码，并设置 `RULE_SEARCH_ENABLED=true`，运行 `bash install-release.sh 发布包.zip --with es`。先启动和授权 ES，再更新应用。仅使用远程 ES 时按日常更新执行。 |
+| 同机首次启动 ES 和 Kibana | 配好同一引擎网络、账号及 Kibana 端口后执行 `bash install-release.sh start es kibana`。已有 ES 时可只选 `kibana`。旧 Elasticvue 占用目标端口时先按[切换步骤](../docker/rule-engine-elasticsearch/README.md#从-elasticvue-切换)处理。 |
 
 同机 core 使用 `MYSQL_HOST=mysql`、`REDIS_HOST=redis`、`ENGINE_SFTP_HOST=sftp`、`ENGINE_SFTP_PORT=2222`，网络名和凭据按部署配置。`supplier` 为独立的模拟供应商；样例导入继续使用显式的 example-data 流程。首次启用 Python 的已有 server 需加载 Python 覆盖配置；启动 runtime 后按日常更新重建应用。
 
 不带检索环境变量映射的旧 server 由安装器叠加随包兼容配置，沿用原项目和 Compose 定义。标准 ES 采用的 `data`、`logs` 目录可由安装器补齐；Linux 非 root 且非 UID 1000 的环境按脚本提示准备目录。更早的内置 SFTP 安装需先衔接独立 SFTP，保留原文件和主机密钥、核对端口和原网关转发，再切换应用。使用 `--with sftp` 时可设 `SFTP_SERVER_JAR=./rule-engine-sftp/server.jar`，安装器会从已校验的 ZIP 补齐缺少的独立制品。
 
-在安装目录运行以下任意一条命令。首次准备完成或使用新版 ZIP 更新成功后，`install-release.sh` 和 `deploy.py` 会一起放在安装目录。自动 ES 授权使用本次发行版校验过的文件；旧安装首次启用此功能时使用完整 ZIP 更新，之后可继续使用现场固定的 Compose 定义。其他独立服务可直接使用同版的两个入口文件。
+在安装目录运行以下任意一条命令。首次准备完成，或新版 ZIP 通过校验并补齐部署定义后，安装器会在安装目录登记本次授权文件和配套入口。登记早于应用停服和制品切换。应用预检失败时，修正配置后可以在同一目录启动依赖服务，再重试更新。完整 ZIP 的解压路径会打印在终端，授权器仍按包内清单逐文件核验。
 
 ```bash
 bash install-release.sh start mysql
@@ -98,7 +99,18 @@ bash install-release.sh start mysql -p my-engine -f docker/docker-compose.full.y
 bash install-release.sh start python -p my-engine -f docker/docker-compose.full.yml
 ```
 
-多个 `-f` 按原启动顺序填写。Python 会自动追加 `docker-compose.python.yml`。共享布局从 `config/` 读取 env。单服务启动和发布更新共用安装目录的部署锁。配置了容器健康检查的服务会等待检查通过，ES 启动后的集群检查见本页 Elasticsearch 一节。首次使用 Kibana 请先完成教程中的账号和令牌引导。
+多个 `-f` 按原启动顺序填写。Python 会自动追加 `docker-compose.python.yml`，已有匹配镜像时直接使用本地镜像。显式追加 `--python-offline` 或配置 `pull_policy: never` 后，启动及更新预检仅使用本地镜像。共享布局从 `config/` 读取 env。单服务启动和发布更新共用安装目录的部署锁。Kibana 的引导在容器启动前自动执行。 [Python 离线镜像与启动](python-model-packages.md#启用-runtime)
+
+### 授权和服务启动排查
+
+| 现象 | 处理 |
+| --- | --- |
+| `ES 缺少写入用户名和密码` | 根据错误里的生效环境文件路径，填回原 `RULE_SEARCH_USERNAME` 和 `RULE_SEARCH_PASSWORD`，或原 `RULE_SEARCH_API_KEY`。首次开通使用独立写入身份。 |
+| `缺少已校验的 ES 授权器` | 用同版完整 ZIP 校验并登记入口。若本次包已经解压，在原安装根目录执行解压目录中的 `install-release.sh start es` 或 `start kibana`。 |
+| Kibana 连接 ES 失败 | 同机随包部署先启动 ES 并等待授权成功。复用已有 ES 时核对容器可达的 `KIBANA_ELASTICSEARCH_URL` 和实际 Docker 网络。 |
+| ES 容器健康，Security API 持续返回 `503` | 安装器会在短暂恢复时重新核对现有授权。超时后检查集群健康、`.security` 主分片和数据盘空间，再用原命令重试。 |
+| Kibana 宿主机端口被占用 | 根据安装器报告定位占用容器。若是原 Elasticvue 且需要复用该端口，只停止该网页服务，再启动 Kibana。 |
+| Python 构建提示 `proxyconnect` 或无法访问镜像仓库 | 核对 Docker/BuildKit 代理。可在联网构建机准备并校验同版镜像，在生产使用已导入镜像，追加 `--python-offline` 启动。 |
 
 ## 停止部署
 

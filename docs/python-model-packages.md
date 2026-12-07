@@ -4,19 +4,31 @@
 
 ## 启用 Runtime
 
-先通过现有安装脚本更新应用。发布包把 Runtime 源码与锁文件放在当前应用的 `python-runtime/`，为安装目录补齐 `docker/docker-compose.python.yml`。在生效的 `config/.env.server` 中分别设置 `PYTHON_MANAGEMENT_TOKEN` 和 `PYTHON_EXECUTION_TOKEN`，使用两个不同的随机值，每个至少 32 个字符。确认本套服务的 `DEPLOY_PROJECT`、`ENGINE_NETWORK`、`RUNTIME_DIR` 和 `UPLOAD_ANTIVIRUS_HOST` 已配置。服务与 ClamD 必须可以互通。
+先通过现有安装脚本更新应用。发布包把 Runtime 源码与锁文件放在当前应用的 `python-runtime/`，为安装目录补齐 `docker/docker-compose.python.yml`。在生效的服务端 env 中分别设置 `PYTHON_MANAGEMENT_TOKEN` 和 `PYTHON_EXECUTION_TOKEN`，使用两个不同的随机值，每个至少 32 个字符。共享布局使用 `config/.env.server`，平铺安装使用 `.env.server`。确认本套服务的 `DEPLOY_PROJECT`、`ENGINE_NETWORK`、`RUNTIME_DIR` 和 `UPLOAD_ANTIVIRUS_HOST` 已配置。服务与 ClamD 必须可以互通。
 
-在使用服务端 Compose 的安装目录执行以下命令。启用时沿用现场项目名。部署由全量 Compose 管理时，继续使用现场的基础 Compose 和两份原环境文件，再叠加 Python 配置。
+在安装目录运行 `bash install-release.sh start python`。标准 Compose 配置会复用匹配的本地镜像。使用已导入的镜像时，在生效 env 中填写对应的 `PYTHON_RUNTIME_IMAGE`，并追加 `--python-offline`，让安装器在创建容器前核对镜像是否存在。已有 server 首次接入 Runtime 时，待 Python 服务就绪，再按现场项目名、覆盖文件和副本数重建 server。全量 Compose 继续使用原主文件和两份原环境文件，再追加 Python 覆盖文件。
 
 ```bash
 docker compose --env-file config/.env.server -f docker/docker-compose.server.yml -f docker/docker-compose.python.yml --profile python-runtime config --quiet
-docker compose --env-file config/.env.server -f docker/docker-compose.server.yml -f docker/docker-compose.python.yml --profile python-runtime up -d --build --no-deps python-runtime server
+bash install-release.sh start python
+docker compose --env-file config/.env.server -f docker/docker-compose.server.yml -f docker/docker-compose.python.yml --profile python-runtime up -d --no-deps --wait server
 docker compose --env-file config/.env.server -f docker/docker-compose.server.yml -f docker/docker-compose.python.yml --profile python-runtime ps python-runtime server
 ```
 
 Runtime 默认没有宿主机端口，服务间连接使用本套部署的网络别名。管理和推理调用分别认证。项目级命名卷保存已校验原件、文件树清单、环境闭包及作业。节点本地目录保存可重建的解释器环境。备份时一并保留数据库、SFTP、部署主密钥、Python 交换卷和环境状态卷。源码检出目录验证时可将 `PYTHON_RUNTIME_SOURCE` 指向检出的 `rule-engine-python`。
 
 跨主机部署可在 Java 和 Runtime 各自的运行环境设置 `PYTHON_TLS_DIR`，挂入信任的 CA、服务端或客户端的证书及对应私钥。为每个节点配置可单独寻址的 endpoint，并在 Java 的 `RULE_PYTHON_ENDPOINTS` 中用逗号列出。节点需要同一套不可变环境制品、模型原件和执行记录。不同业务部署分别配置网络、数据目录、主密钥和调用凭据。
+
+### 镜像仓库不可达
+
+Docker 构建无法获得基础镜像时，检查运行 Docker 守护进程和 BuildKit 的主机代理。`proxyconnect tcp ... connection refused` 表示构建进程无法连到配置的代理。也可在联网构建机用 `node scripts/package-deployment.mjs --with-python-image` 生成同版 Runtime 镜像 TAR 和 SHA256，部署机校验后导入。
+
+```bash
+sha256sum -c 本次发布包-python-runtime.tar.sha256
+docker load --input 本次发布包-python-runtime.tar
+```
+
+将本次 `BUILD-INFO.txt` 里的 `PYTHON_RUNTIME_IMAGE` 写入生效 env，再执行 `bash install-release.sh start python --python-offline`。已有 Runtime 的环境更新应用时，使用 `bash install-release.sh 本次发布包.zip --python-offline`。两条命令都会使用本地镜像，应用更新仍会在停服前检查冻结模型的兼容性。镜像标签应与本次发布匹配。模型环境的解释器和 Wheel 继续按[离线环境恢复](../rule-engine-python/README.md)准备。
 
 ## 控制台操作
 

@@ -36,7 +36,7 @@ ELASTICSEARCH_BOOTSTRAP_PASSWORD=<从本安装的密钥管理系统取得的强�
 
 ## 2. 启动 ES 并自动授权
 
-先在生效的服务端 env 配置 `RULE_SEARCH_ENABLED=true`、`RULE_SEARCH_INDEX_PREFIX`、`ELASTICSEARCH_BOOTSTRAP_PASSWORD` 和引擎写入凭据。默认前缀为 `tianshu`，对应的标准写入账号是 `tianshu_logs`。管理员密码与服务账号密码分别使用现场的原值。离线安装还需提前准备 `python:3.12-alpine` 镜像。
+先在生效的服务端 env 配置 `RULE_SEARCH_ENABLED=true`、`RULE_SEARCH_INDEX_PREFIX`、`ELASTICSEARCH_BOOTSTRAP_PASSWORD`，以及 `RULE_SEARCH_USERNAME` 和 `RULE_SEARCH_PASSWORD`，或 `RULE_SEARCH_API_KEY`。默认前缀为 `tianshu`，对应的标准写入账号是 `tianshu_logs`。已有账号及管理员分别使用现场的原凭据。平铺安装读取 `.env.server`，共享布局读取 `config/.env.server`。离线安装还需提前准备 `python:3.12-alpine` 镜像。
 
 在安装目录执行 `bash install-release.sh start es` 即可启动并授权。若直接使用新版 Compose 文件，下面的命令会启动 ES 并等待一次性授权任务退出。平铺安装将 `config/.env.server` 换为 `.env.server`。
 
@@ -58,6 +58,17 @@ docker compose --env-file config/.env.server -f docker/docker-compose.elasticsea
 日常 ZIP 更新和 `start server` 会读取生效的 `.env.server`，在启动 server 前核对授权。旧版四类索引的标准写入角色将自动补齐 `operations`；已有账号先验证原密码。不同权限的现场角色、停用的账户或错误密码会给出明确结果。对使用已有自定义角色的写入账号或 API Key，引导器核验有效权限，权限调整由该身份的管理方负责。授权任务不会更改索引副本策略。
 
 在默认自动模式下，若本地 ES 尚未就绪，安装器会为 server 留下一个专属后台任务，继续启动引擎。ES 恢复后，任务自动补齐权限并退出，运行期间可用安装器输出的 `docker logs` 命令查看进度。凭据、证书和角色不匹配会明确报错。专门执行 `start es` 时会等待授权结果。
+
+ES 容器健康后，安全索引仍可能在恢复。管理员认证成功后，授权接口若短暂返回 `503`，授权器会在 60 秒的重试窗口内重新读取现有账号和角色，再补齐缺失授权。持续返回 `503` 时，用原项目和生效 env 查看集群健康与角色接口。`curl` 会提示输入管理员密码。
+
+```bash
+docker compose --env-file config/.env.server -f docker/docker-compose.elasticsearch.yml exec elasticsearch \
+  curl -sS -u elastic --max-time 70 -w '\nHTTP %{http_code}\n' \
+  'http://127.0.0.1:9200/_cluster/health?wait_for_status=yellow&timeout=60s&filter_path=status,timed_out,unassigned_primary_shards' \
+  'http://127.0.0.1:9200/_security/role?filter_path=error.type,error.reason,status'
+```
+
+两个请求均返回 `200`，集群为 `yellow` 或 `green` 且 `timed_out=false` 时，可重试原 `start es` 或更新命令。集群为 `red` 或权限接口持续 `503` 时，结合 ES 日志检查安全索引主分片及数据盘空间，沿用原数据挂载。 [集群健康 API](https://www.elastic.co/guide/en/elasticsearch/reference/8.17/cluster-health.html) · [主分片排查](https://www.elastic.co/docs/troubleshoot/elasticsearch/diagnose-unassigned-shards)
 
 `ELASTICSEARCH_MANAGED_BOOTSTRAP` 默认是 `auto`。随包 ES 使用容器地址 `http://elasticsearch:9200`；宿主机 JAR 使用本机回环和已配置的 `ELASTICSEARCH_HOST_PORT` 时，引导器会换用容器地址。要委托管理外部 ES，设置 `true`、受信任的 HTTPS 地址和有效管理员凭据；私有 CA 使用 `KIBANA_ES_CA_FILE`。安装器会挂载该文件，直接运行 Compose 时加 `-f docker/es-authorization.ca.yml`。`false` 适用于授权完全由部署方管理的环境。
 
@@ -180,13 +191,15 @@ Kibana 8.17.3 与包内 Elasticsearch 同版。浏览器通过现有 Nginx Proxy
 ### 从 Elasticvue 切换
 
 - 先记录原入口、端口、网络及 NPM 的 Custom Location，准备本版 Kibana Compose、所需覆盖文件和初始化工具。现有独立服务的升级以安装器打印的本版解压路径为准。将缺少的文件按原相对路径补到安装根目录。已启用 ES 的环境继续使用原集群、数据目录和索引前缀。
-- 在维护窗口，用原项目、原 env 和原 Compose 文件仅停止旧网页容器，释放原宿主端口。例如原来使用 Elasticvue 2 的标准共享布局运行以下命令。若运行的是第一版，使用现场实际的 `docker-compose.elasticvue.yml`。保留用于回切的旧定义。
+- 先确认 ES 已经完成授权。若 Kibana 无法解析 `elasticsearch:9200`，随包安装用 `bash install-release.sh start es` 启动并授权已有 ES，复用外部集群时核对 `KIBANA_ELASTICSEARCH_URL` 和容器网络。将 `KIBANA_HOST_PORT` 设为计划使用的端口，再检查占用情况。安装器会在授权之前报告占用目标端口的 Docker 容器。
+- 若确认旧 Elasticvue 占用要复用的端口，在维护窗口用原项目、原 env 和原 Compose 文件停止该网页服务。例如使用标准 Elasticvue 2 的共享布局执行以下命令。平铺安装使用 `.env.server`，旧版使用现场的 `docker-compose.elasticvue.yml`。保留原定义和容器以便回切。
 
   ```bash
-  docker compose --env-file config/.env.server -f docker/docker-compose.elasticvue2.yml stop elasticvue
+  docker compose --project-name tianshu-elasticvue --env-file config/.env.server -f docker/docker-compose.elasticvue2.yml stop elasticvue
+  bash install-release.sh start kibana
   ```
 
-- 依照上文配置新的 `KIBANA_*` 参数，可将 `KIBANA_HOST_PORT` 设为原 `ELASTICVUE_HOST_PORT` 的值。按上节合并新版 Kibana、server Compose 及引导脚本，移除原 `ELASTICVUE_PUBLIC_URL` 映射。用本版 JAR 和 Web 更新应用，按原拓扑及副本数加载新配置。NPM 的 `/es/` 上游切换至 `kibana:5601`，同时移除旧网页专用的 ES 直通转发（如 `/es/backend/`）。
+- `KIBANA_HOST_PORT` 可沿用已释放的 `ELASTICVUE_HOST_PORT`。若占用者是其他服务，核对端口用途和监听地址后再部署。按上节合并新版 Kibana、server Compose 及引导脚本，移除原 `ELASTICVUE_PUBLIC_URL` 映射。用本版 JAR 和 Web 更新应用，按原拓扑及副本数加载新配置。Kibana 健康后，将 NPM 的 `/es/` 上游切换至 `kibana:5601`，保留请求路径并移除旧网页专用的 ES 直通转发（如 `/es/backend/`）。跨主机反代使用配置的可信内网地址和实际发布端口。
 - 原个人 ES 账号沿用原密码。管理员逐人核对旧角色，分配上文的 Discover 角色，并收回已不需要的旧日志、集群监控或快照权限。ES 用户的有效权限是所有角色权限的并集。使用个人账户从天枢入口按已知追踪号找到结果后完成切换。
 
 ## 旧命名卷迁移

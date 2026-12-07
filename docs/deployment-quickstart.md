@@ -111,12 +111,13 @@ docker compose --env-file .env.client --env-file .env.server -f docker/docker-co
 
 **Elasticsearch** 将索引和日志分别挂载到 `docker/rule-engine-elasticsearch/data/` 和 `logs/`。标准 Linux Docker 的目录属主为 1000:0。ES 8.17 所在主机用 `sysctl vm.max_map_count` 核对，低于 1048576 时在该主机的 sysctl 配置中调到至少 1048576 并生效。[Elastic 的 Docker 部署要求](https://www.elastic.co/guide/en/elasticsearch/reference/8.17/docker.html)
 
+在生效的服务端 env 设置 `RULE_SEARCH_ENABLED=true`、`RULE_SEARCH_INDEX_PREFIX`、`ELASTICSEARCH_BOOTSTRAP_PASSWORD` 和引擎写入身份。原有账号使用原 `RULE_SEARCH_USERNAME` 与 `RULE_SEARCH_PASSWORD`，或已有 `RULE_SEARCH_API_KEY`。已有 ES 沿用原集群及数据挂载。安装器先检查配置，启动 ES 后自动核对写入和读者角色。
+
 ~~~bash
-install -d -o 1000 -g 0 -m 0770 docker/rule-engine-elasticsearch/{data,logs}
-docker compose --env-file .env.server -f docker/docker-compose.elasticsearch.yml run --rm -T es-authorization
+bash install-release.sh start es
 ~~~
 
-在生效的 `.env.server` 中配置 `RULE_SEARCH_ENABLED=true`、`ELASTICSEARCH_BOOTSTRAP_PASSWORD`、`RULE_SEARCH_INDEX_PREFIX` 和引擎写入凭据。上面的 Compose 命令会启动 ES，等待认证就绪，再创建或核对本前缀的角色和已配置账号。安装入口 `bash install-release.sh start es` 也会自动完成授权。[外部 ES 与 CA 设置](../docker/rule-engine-elasticsearch/README.md#已有服务账号升级)
+看到 `ES 日志写入授权及两类读者角色已核对` 后即可启动 Kibana。容器健康后安全接口短暂返回 `503` 会重试，持续失败时按授权排查步骤检查集群。 [外部 ES、CA 和授权排查](../docker/rule-engine-elasticsearch/README.md#已有服务账号升级)
 
 **SFTP** 使用同一数据库校验账号。同机容器部署填写 `ENGINE_SFTP_HOST=sftp`、`ENGINE_SFTP_PORT=2222`、`MYSQL_HOST=mysql` 和 `ENGINE_SFTP_PASSWORD`。首次使用 `start sftp` 或 `start core` 时，安装器选择随包的共享网络覆盖，在容器通过健康检查后从该容器本次启动日志取得 SHA256 指纹，并仅填写生效 env 中的空指纹。已填写的指纹和自定义覆盖保持原值。外部 SFTP 需由运维核对并填写其指纹。
 
@@ -193,13 +194,13 @@ docker compose --env-file .env.client --env-file .env.server -f docker/docker-co
 
 **首次注册**。先用 SSH 本地转发连接 Web，在运维电脑执行 `ssh -N -L 9090:127.0.0.1:9090 运维用户@服务器`，浏览器打开 `http://127.0.0.1:9090/#/register` 创建首个超管。随后在 NPM 的 Proxy Host 把业务域名转发至 Web，启用该域名的 HTTPS。示例为 `https://rule.hengshucredit.com/`。已有环境沿用已注册的账号。
 
-**启用 Kibana Discover**。在生效 env 设置 `RULE_SEARCH_ENABLED=true`、`KIBANA_PUBLIC_URL=https://rule.example.com/es`、原 ES 管理员密码和标准服务账号 `<前缀>_logs` 的凭据。要同时开通一位获准查看此前缀全部项目日志的个人读者，填写 `KIBANA_READER_USERNAME` 及至少 12 位的 `KIBANA_READER_PASSWORD`。在现有 NPM 将完整的 `/es/` 路径转发到 `kibana:5601`。以下为平铺安装命令。[独立网络、外部集群和 CA 配置](../docker/rule-engine-elasticsearch/README.md#kibana-discover)
+**启用 Kibana Discover**。完成 ES 启动与授权后，在生效 env 设置 `KIBANA_PUBLIC_URL=https://rule.example.com/es` 和 `KIBANA_HOST_PORT`。要同时开通一位获准查看此前缀全部项目日志的个人读者，填写 `KIBANA_READER_USERNAME` 及至少 12 位的 `KIBANA_READER_PASSWORD`。旧 Elasticvue 正占用目标端口时，先按切换步骤停止该网页服务。 [独立网络、外部集群和 CA 配置](../docker/rule-engine-elasticsearch/README.md#kibana-discover) · [Elasticvue 切换](../docker/rule-engine-elasticsearch/README.md#从-elasticvue-切换)
 
 ~~~bash
-docker compose --env-file .env.server -f docker/docker-compose.kibana.yml up -d kibana
+bash install-release.sh start kibana
 ~~~
 
-Kibana 启动前自动准备服务令牌、标准服务账号和读者角色。让所有 server 加载新配置；容器默认从 `http://kibana:5601/es`、JAR 默认从公开基址核对数据视图和订单会话，现场可用 `KIBANA_INTERNAL_URL` 覆盖。待 `logSearch.kibanaStatus=READY`，在 **执行日志 → 运行状态 → 打开 Kibana Discover** 或从本站 `/es/` 用个人 ES 账号登录，直接进入订单历史。在已有账号上授予 `<前缀>_log_reader` 也可访问。[CREDIT_ADMISSION 订单查询示例](kibana-order-history.md)
+Kibana 启动前自动准备服务令牌、标准服务账号和读者角色。Kibana 健康后，在 NPM 将完整的 `/es/` 路径转发到 `kibana:5601`。让所有 server 加载新配置。容器默认从 `http://kibana:5601/es`、JAR 默认从公开基址核对数据视图，可用 `KIBANA_INTERNAL_URL` 覆盖。待 `logSearch.kibanaStatus=READY`，在 **执行日志 → 运行状态 → 打开 Kibana Discover** 或从本站 `/es/` 用读者账号查单。 [订单查询示例](kibana-order-history.md)
 
 **三个演示项目**。先在天枢安装目录复制演示 ZIP 和对应的校验文件，再解压模拟供应商。
 
@@ -264,7 +265,7 @@ node scripts/package-deployment.mjs
 
 </details>
 
-**更新前**，记录当前副本数、端口、Compose 主文件和所有覆盖文件。若之前运行了演示初始化脚本并单独给 server 追加了临时覆盖，先按第 4 节恢复日常启动参数。备份 MySQL（含二进制模型，逻辑备份使用 `mysqldump --single-transaction --hex-blob`）、生效 env 与原 `RULE_AUTH_MASTER_KEY`、模型文件、SFTP 数据卷及主机密钥。使用 ES 时保存可恢复快照，使用演示绑定时保留私有卷。若首次开启 ES，先完成第 2 节的 ES 启动、账号验证和应用连接配置，再运行应用更新。
+**更新前**，记录当前副本数、端口、Compose 主文件和所有覆盖文件。若之前运行了演示初始化脚本并单独给 server 追加了临时覆盖，先按第 4 节恢复日常启动参数。备份 MySQL（含二进制模型，逻辑备份使用 `mysqldump --single-transaction --hex-blob`）、生效 env 与原 `RULE_AUTH_MASTER_KEY`、模型文件、SFTP 数据卷及主机密钥。使用 ES 时保存可恢复快照，使用演示绑定时保留私有卷。旧部署首次启用本机随包 ES 时先配置连接和写入身份，再在下面的更新命令末尾追加 `--with es`。安装器会先启动并授权 ES。
 
 **方式 B/C 日常更新**。在电脑上打开资料包，把里面这两个文件上传到服务器**原来运行天枢的安装目录**，也就是已有 `install-release.sh` 的目录。自己打包时，这两个文件来自 `output/`。
 

@@ -142,6 +142,57 @@ class SingleServiceTest(unittest.TestCase):
             self.assertFalse(lock.exists())
             self.assertFalse((self.root / 'releases').exists())
 
+    def test_start_python_uses_local_image_without_building_or_pulling(self):
+        plan = {'args': ['docker-compose'],
+                'config': {'services': {'python-runtime': {'image': 'fixture-python:1', 'build': {'context': '.'}}}}}
+        with patch.object(deployment, 'single_service_plan', return_value=(plan, ['docker-compose', 'up', 'python-runtime'])), \
+                patch.object(deployment, 'run', return_value=subprocess.CompletedProcess([], 0, '', '')) as execute, \
+                patch.object(subprocess, 'run', return_value=subprocess.CompletedProcess([], 0)) as start:
+            deployment.start_requested(['docker-compose'], self.root, ['python'])
+        execute.assert_called_once_with(['docker', 'image', 'inspect', '--format', '{{.Id}}', 'fixture-python:1'],
+                                        cwd=self.root, check=False)
+        self.assertEqual(start.call_args.args[0],
+                         ['docker-compose', 'up', '--no-build', '--pull', 'never', 'python-runtime'])
+
+    def test_offline_python_start_rejects_missing_image_before_compose_up(self):
+        plan = {'args': ['docker-compose'],
+                'config': {'services': {'python-runtime': {'image': 'fixture-python:1', 'build': {'context': '.'}}}}}
+        with patch.object(deployment, 'single_service_plan', return_value=(plan, ['docker-compose', 'up', 'python-runtime'])), \
+                patch.object(deployment, 'run', return_value=subprocess.CompletedProcess([], 1, '', '')) as execute, \
+                patch.object(subprocess, 'run') as start:
+            with self.assertRaisesRegex(deployment.DeployError, 'docker load'):
+                deployment.start_requested(['docker-compose'], self.root, ['python'], python_offline=True)
+        self.assertEqual(execute.call_count, 1)
+        start.assert_not_called()
+
+    def test_registry_failure_identifies_python_build_proxy_without_printing_response(self):
+        plan = {'args': ['docker-compose'],
+                'config': {'services': {'python-runtime': {'image': 'fixture-python:1', 'build': {'context': '.'}}}}}
+        with patch.object(deployment, 'single_service_plan', return_value=(plan, ['docker-compose', 'up', 'python-runtime'])), \
+                patch.object(deployment, 'run', side_effect=[
+                    subprocess.CompletedProcess([], 1, '', ''),
+                    subprocess.CompletedProcess([], 1, '', 'proxyconnect tcp: connection refused; private diagnostic')]), \
+                patch.object(subprocess, 'run') as start:
+            with self.assertRaisesRegex(deployment.DeployError, '代理.*--python-offline') as error:
+                deployment.start_requested(['docker-compose'], self.root, ['python'])
+        self.assertNotIn('private diagnostic', str(error.exception))
+        start.assert_not_called()
+
+    def test_occupied_kibana_port_reports_actual_owner_before_authorization(self):
+        plan = {'project': 'site-kibana', 'config': {'services': {'kibana': {
+            'ports': [{'target': 5601, 'published': '28092', 'host_ip': '127.0.0.1', 'protocol': 'tcp'}]}}}}
+        port_owner = {'name': '/site-elasticvue', 'project': 'legacy', 'service': 'elasticvue',
+                      'ports': {'8080/tcp': [{'HostIp': '0.0.0.0', 'HostPort': '28092'}]}}
+        with patch.object(deployment, 'single_service_plan', return_value=(plan, ['docker-compose', 'up', 'kibana'])), \
+                patch.object(deployment, 'run', side_effect=[
+                    subprocess.CompletedProcess([], 0, 'a' * 64 + '\n', ''),
+                    subprocess.CompletedProcess([], 0, json.dumps(port_owner), '')]), \
+                patch.object(deployment, 'authorize_search') as authorize, patch.object(subprocess, 'run') as start:
+            with self.assertRaisesRegex(deployment.DeployError, '28092.*site-elasticvue'):
+                deployment.start_requested(['docker-compose'], self.root, ['kibana'])
+        authorize.assert_not_called()
+        start.assert_not_called()
+
 
 class DeployTest(unittest.TestCase):
     def setUp(self):
@@ -433,6 +484,30 @@ class DeployTest(unittest.TestCase):
         self.assertIn('WRITER_CREDENTIALS', str(error.exception))
         self.assertNotIn('private-data', str(error.exception))
         self.assertIsNone(self.pending_worker)
+
+    def test_missing_writer_reports_active_environment_before_starting_a_job(self):
+        self.prepare_auth_release()
+        self.search_settings = {'RULE_SEARCH_ENABLED': 'true'}
+        self.auth_probe.update(HAS_WRITER='true', HAS_PASSWORD='')
+        with self.assertRaises(deployment.DeployError) as error:
+            self.deploy()
+        self.assertIn(str(self.target / '.env.server'), str(error.exception))
+        self.assertIn('RULE_SEARCH_PASSWORD', str(error.exception))
+        self.assertNotIn('RULE_SEARCH_USERNAME', str(error.exception))
+        self.assertFalse(any(c[-1] == 'es-authorization' or 'stop' in c for c in self.commands))
+
+    def test_bundled_kibana_missing_writer_reports_active_environment_before_authorization(self):
+        self.prepare_auth_release()
+        self.auth_probe.update(HAS_WRITER='true', HAS_PASSWORD='')
+        plan = {'project': 'site-kibana', 'env_files': [self.target / '.env.server'],
+                'config': {'services': {'kibana': {'environment': {'ELASTICSEARCH_HOSTS': '["http://elasticsearch:9200"]'},
+                                                   'volumes': [{'target': '/run/tianshu-kibana', 'source': 'auth',
+                                                                'type': 'volume'}]}},
+                           'volumes': {'auth': {'name': 'site-kibana-service-auth'}}}}
+        with patch.object(deployment, 'run', side_effect=self.fake_run):
+            with self.assertRaisesRegex(deployment.DeployError, r'\.env\.server.*RULE_SEARCH_PASSWORD'):
+                deployment.authorize_search(['docker', 'compose'], self.target, plan, 'kibana')
+        self.assertFalse(any('run' in command for command in self.commands))
 
     def test_single_start_sequence_and_preview_use_release_job_original_network_envs_and_kibana_token_volume(self):
         self.prepare_auth_release()
@@ -809,7 +884,7 @@ class DeployTest(unittest.TestCase):
         self.assertRaises(deployment.DeployError, deployment.validate_layout, self.target / 'docker/runtime', self.target)
         self.assertRaises(deployment.DeployError, deployment.validate_layout, self.release, Path.home().resolve())
 
-    def test_successful_zip_update_installs_checked_start_and_stop_entry_files(self):
+    def test_verified_zip_registers_independent_tools_even_if_app_update_fails(self):
         entry = self.release / 'install-release.sh'
         self.write(entry, '#!/bin/sh\nexit 0\n')
         self.write(self.target / 'compose-down.sh', 'older stop entry')
@@ -823,7 +898,9 @@ class DeployTest(unittest.TestCase):
                 patch.object(deployment, 'install_app_definitions'), patch.object(deployment, 'deploy') as update:
             update.side_effect = deployment.DeployError('failed update')
             self.assertRaises(deployment.DeployError, deployment.main)
-            self.assertFalse((self.target / 'install-release.sh').exists())
+            self.assertEqual((self.target / 'install-release.sh').read_bytes(), entry.read_bytes())
+            self.assertEqual((self.target / deployment.AUTH_RELEASE).read_text().strip(), 'releases/release')
+            self.assertEqual((self.target / 'docker/runtime/server.jar').read_text(), 'old-server')
             update.side_effect = None
             deployment.main()
             self.assertEqual((self.target / 'compose-down.sh').read_text(), 'older stop entry')
@@ -957,6 +1034,25 @@ class DeployTest(unittest.TestCase):
         override = json.loads((backup / 'python-preflight.compose.json').read_text())['services']['python-runtime']
         self.assertNotEqual(override['image'], 'local-one:1')
         self.assertEqual(Path(override['build']['context']), self.release / 'docker/runtime/python-runtime')
+
+    def test_offline_python_upgrade_preflights_preloaded_image_with_no_build_or_pull(self):
+        backup = self.root / 'offline-preflight'
+        backup.mkdir()
+        plan = {'args': ['docker', 'compose'], 'project': 'offline-site',
+                'config': {'services': {'python-runtime': {'image': 'python-runtime:release',
+                                                            'build': {'context': 'current'}}}}}
+        for flag in (True, False):
+            with self.subTest(flag=flag):
+                if not flag:
+                    plan['config']['services']['python-runtime']['pull_policy'] = 'never'
+                with patch.object(deployment, 'run', return_value=subprocess.CompletedProcess([], 0, '', '')) as execute:
+                    deployment.verify_python_upgrade(self.release, self.target, plan, backup, python_offline=flag)
+                inspect, preflight = [call.args[0] for call in execute.call_args_list]
+                self.assertEqual(inspect, ['docker', 'image', 'inspect', '--format', '{{.Id}}', 'python-runtime:release'])
+                self.assertIn('preflight', preflight)
+                self.assertEqual(preflight[preflight.index('--pull') + 1], 'never')
+                override = json.loads((backup / 'python-preflight.compose.json').read_text())
+                self.assertEqual(set(override['services']['python-runtime']), {'volumes'})
 
     def test_all_python_replicas_check_their_own_loaded_versions(self):
         plan = {'args':['docker','compose'], 'services':['python-runtime'], 'counts':{'python-runtime':2}}

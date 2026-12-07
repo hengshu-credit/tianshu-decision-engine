@@ -14,6 +14,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
 import java.util.ArrayList;
 import java.util.List;
@@ -279,9 +280,15 @@ public class ExecutionJournalOwnershipTest {
             DurableExecutionPersistenceJournal journal = new DurableExecutionPersistenceJournal();
             ReflectionTestUtils.setField(journal, "directory", args[0]);
             journal.initialize();
-            Files.writeString(Path.of(args[1]), String.valueOf(journal.append(entry("child-owner"))));
-            try { System.in.read(); }
-            finally { close(journal); }
+            Path ready = Path.of(args[1]);
+            Path pending = ready.resolveSibling(ready.getFileName() + ".tmp");
+            try {
+                Files.writeString(pending, String.valueOf(journal.append(entry("child-owner"))));
+                Files.move(pending, ready, StandardCopyOption.ATOMIC_MOVE);
+                System.in.read();
+            } finally {
+                close(journal);
+            }
         }
     }
 }

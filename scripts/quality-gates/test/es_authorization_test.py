@@ -181,7 +181,7 @@ class AuthorizationTest(unittest.TestCase):
             return self.client(url, user, password, ca)
 
         with patch.dict(es.os.environ, self.env, clear=True), patch.object(es, 'client', recovering_client), \
-                patch.object(es.time, 'monotonic', side_effect=[0, 61, 72, 133, 155]), \
+                patch.object(es.time, 'monotonic', side_effect=[0, 61, 72, 133, 155, 156]), \
                 patch.object(es.time, 'sleep') as sleep:
             self.assertEqual(es.run_authorization(es.main, retry_unavailable=True), 0)
             self.assertEqual([call.args for call in sleep.call_args_list], [(10,), (20,)])
@@ -210,6 +210,51 @@ class AuthorizationTest(unittest.TestCase):
                 self.assertIn('TIANSHU_ES_AUTH_ERROR [' + code + ']', log.getvalue())
                 self.assertNotIn('remote secret', log.getvalue())
                 sleep.assert_not_called()
+
+    def test_role_service_503_after_authentication_is_retried_without_duplicate_writes(self):
+        retried = False
+
+        def transient_client(*args, **kwargs):
+            request = self.client(*args, **kwargs)
+
+            def call(method, path, body=None, **options):
+                nonlocal retried
+                if method == 'PUT' and path == '/_security/user/qa_logs' and not retried:
+                    retried = True
+                    # The server applied the change, then failed to deliver the response.
+                    request(method, path, body, **options)
+                    raise es.EsHttpError(method, path, 503)
+                return request(method, path, body, **options)
+
+            return call
+
+        with patch.dict(es.os.environ, self.env, clear=True), patch.object(es, 'client', transient_client), \
+                patch.object(es.time, 'sleep') as sleep:
+            self.assertEqual(es.run_authorization(es.main), 0)
+        self.assertTrue(retried)
+        sleep.assert_called_once()
+        self.assertEqual(self.writes.count(('user', 'qa_logs')), 1)
+        self.assertEqual(len(self.writes), 6)
+
+    def test_persistent_503_after_authentication_does_not_allow_update(self):
+        def unavailable_client(*args, **kwargs):
+            request = self.client(*args, **kwargs)
+
+            def call(method, path, body=None, **options):
+                if path.startswith('/_security/role/'):
+                    raise es.EsHttpError(method, path, 503)
+                return request(method, path, body, **options)
+
+            return call
+
+        with patch.dict(es.os.environ, self.env, clear=True), patch.object(es, 'client', unavailable_client), \
+                patch.object(es.time, 'monotonic', side_effect=[0, 0, 1, 61]), \
+                patch.object(es.time, 'sleep') as sleep, patch.object(sys, 'stderr', new_callable=io.StringIO) as log:
+            self.assertEqual(es.run_authorization(es.main, retry_unavailable=True), 1)
+        sleep.assert_called_once()
+        self.assertIn('[RESPONSE]', log.getvalue())
+        self.assertIn('503', log.getvalue())
+        self.assertFalse(self.writes)
 
     def test_mismatched_existing_password_names_the_affected_setting_without_retry(self):
         self.run_main()

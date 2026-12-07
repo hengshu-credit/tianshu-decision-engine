@@ -424,11 +424,13 @@ def check_authorization_files(release, kibana):
 def authorization_options(args, target, kibana, environment=None):
     # 交给 Compose 解释 env 的优先级、引用与引号；探测配置不读取任何凭据。
     managed = '${ELASTICSEARCH_MANAGED_BOOTSTRAP:-auto}'
+    es_url = '${RULE_SEARCH_URL:-http://elasticsearch:9200}'
     if kibana:
         managed = '${KIBANA_MANAGED_BOOTSTRAP:-' + managed + '}'
+        es_url = '${KIBANA_ELASTICSEARCH_URL:-' + es_url + '}'
     probe = {'services': {'options': {'image': 'scratch', 'environment': {
         'MANAGED': managed, 'SEARCH_ENABLED': '${RULE_SEARCH_ENABLED:-false}',
-        'ES_URL': '${RULE_SEARCH_URL:-http://elasticsearch:9200}', 'HOST_PORT': '${ELASTICSEARCH_HOST_PORT:-9200}',
+        'ES_URL': es_url, 'HOST_PORT': '${ELASTICSEARCH_HOST_PORT:-9200}',
         'HAS_ADMIN': '${ELASTICSEARCH_BOOTSTRAP_PASSWORD:+true}', 'HAS_API_KEY': '${RULE_SEARCH_API_KEY:+true}',
         'HAS_WRITER': '${RULE_SEARCH_USERNAME:+true}', 'HAS_PASSWORD': '${RULE_SEARCH_PASSWORD:+true}',
         'CA_HOST_FILE': '${KIBANA_ES_CA_FILE:-}'}}}}
@@ -523,20 +525,16 @@ def uses_external_authorization(options):
     local = (address.scheme == 'http' and address.path in ('', '/') and (
         (address.hostname == 'elasticsearch' and port == 9200)
         or (address.hostname in ('127.0.0.1', 'localhost', '::1') and str(port) == options['HOST_PORT'])))
-    if local and options['HAS_ADMIN']:
-        return False
-    if not options['HAS_API_KEY'] and not (options['HAS_WRITER'] and options['HAS_PASSWORD']):
-        raise DeployError('ES 自管授权需要配置写入用户名和密码或已有的 API Key。')
-    return True
+    return not (local and options['HAS_ADMIN'])
 
 
-def authorize_search(command, target, plan, service, release=None, dry_run=False):
+def authorize_search(command, target, plan, service, release=None, dry_run=False, preflight=False):
     if service not in ('server', 'elasticsearch', 'kibana'):
         return
     config = plan['config']
     current = config['services'][service]
     settings = current.get('environment', {})
-    if service == 'server' and not dry_run:
+    if service == 'server' and not (dry_run or preflight):
         remove_pending_authorization(target, plan['project'])
     if service == 'server' and str(settings.get('RULE_SEARCH_ENABLED', 'false')).lower() != 'true':
         return
@@ -548,24 +546,39 @@ def authorize_search(command, target, plan, service, release=None, dry_run=False
     environment = None if kibana else authorization_environment(config, service)
     options = authorization_options(args, target, kibana, environment)
     mode = options['MANAGED'].lower()
+    if mode not in ('true', 'false', 'auto'):
+        raise DeployError('ES 自动授权模式需为 true、false 或 auto，请核对生效的环境文件。')
     if service == 'elasticsearch' and options['SEARCH_ENABLED'].lower() != 'true':
-        print('未启用 ES 日志检索，跳过引擎授权。', flush=True)
+        if not preflight:
+            print('未启用 ES 日志检索，跳过引擎授权。', flush=True)
         return
     if mode == 'false':
         if kibana and not settings.get('ELASTICSEARCH_SERVICEACCOUNTTOKEN'):
             raise DeployError('Kibana 关闭自动引导时需要提供 KIBANA_SERVICE_ACCOUNT_TOKEN。')
-        print('已配置关闭 ' + job + ' 自动引导。', flush=True)
+        if not preflight:
+            print('已配置关闭 ' + job + ' 自动引导。', flush=True)
         return
-    if not kibana and mode == 'auto' and uses_external_authorization(options):
-        print('当前 ES 授权由部署方管理，已跳过写入凭据和读者角色核对。', flush=True)
+    if kibana:
+        environment = authorization_environment(config, service)
+        options['ES_URL'] = environment.get('KIBANA_ELASTICSEARCH_URL', options['ES_URL'])
+    managed = mode == 'true' or not uses_external_authorization(options)
+    needs_writer = not kibana or (managed and (options['SEARCH_ENABLED'].lower() == 'true'
+                                              or options['HAS_WRITER'] or options['HAS_PASSWORD']))
+    if needs_writer and not options['HAS_API_KEY'] and not (options['HAS_WRITER'] and options['HAS_PASSWORD']):
+        missing = [name for flag, name in (('HAS_WRITER', 'RULE_SEARCH_USERNAME'),
+                                           ('HAS_PASSWORD', 'RULE_SEARCH_PASSWORD')) if not options[flag]]
+        env_paths = '、'.join(str(file) for file in plan['env_files'])
+        raise DeployError('ES 缺少写入用户名和密码。请在生效环境 ' + env_paths + ' 补齐 ' + '、'.join(missing)
+                          + '，或提供已有 RULE_SEARCH_API_KEY。')
+    if not kibana and not managed:
+        if not preflight:
+            print('当前 ES 授权由部署方管理，已跳过写入凭据和读者角色核对。', flush=True)
         return
     release = release or authorization_release(target)
     check_authorization_files(release, kibana)
     directory = release / 'docker'
     args += ['--project-directory', str(directory), '-f',
              str(directory / ('docker-compose.kibana.yml' if kibana else 'es-authorization.compose.yml'))]
-    if kibana:
-        environment = authorization_environment(config, service)
     ca_file = environment.get('KIBANA_ES_CA_FILE') or options.get('CA_HOST_FILE')
     if ca_file:
         if not Path(ca_file).is_absolute():
@@ -585,6 +598,8 @@ def authorize_search(command, target, plan, service, release=None, dry_run=False
             args += ['-f', '-']
             network_input = json.dumps({'networks': {'rule-engine': dict(network, external=False)}})
     args += ['run', '--rm', '--no-deps', '-T']
+    if preflight:
+        return
     print(' '.join(shlex.quote(s) for s in args + [job]), flush=True)
     if dry_run:
         return
@@ -600,6 +615,9 @@ def authorize_search(command, target, plan, service, release=None, dry_run=False
             remove_pending_authorization(target, plan['project'])
             raise
         print('ES 暂不可连接，授权待处理。后台任务将在 ES 恢复后完成授权；运行期间可查看 docker logs ' + name, flush=True)
+    elif result.returncode == 75 and kibana:
+        raise DeployError('Kibana 无法从容器网络连接到 ES。随包部署请先运行 bash install-release.sh start es，'
+                          '再启动 Kibana；复用已有 ES 时请核对 KIBANA_ELASTICSEARCH_URL 及原 Docker 网络。')
     elif result.returncode:
         codes = ('ADMIN_CREDENTIALS|WRITER_CREDENTIALS|READER_CREDENTIALS|OPERATIONS_READER_CREDENTIALS|'
                  'PERMISSION|CONFLICT|CONFIG|TLS|CA_FILE|NETWORK|RESPONSE')
@@ -682,7 +700,77 @@ def pin_local_sftp(command, target, plan):
     print('已将本安装 SFTP 主机指纹写入 ' + str(env_file), flush=True)
 
 
-def start_requested(command, target, names, project=None, files=(), dry_run=False, release=None):
+def check_kibana_ports(plan, target):
+    published = [port for port in plan['config']['services']['kibana'].get('ports', []) if port.get('published')]
+    if not published:
+        return
+    template = ('{"name":{{json .Name}},'
+                '"project":{{json (index .Config.Labels "com.docker.compose.project")}},'
+                '"service":{{json (index .Config.Labels "com.docker.compose.service")}},'
+                '"ports":{{json .NetworkSettings.Ports}}}')
+    for attempt in range(3):
+        ids = run(['docker', 'ps', '-q', '--no-trunc'], cwd=target).stdout.split()
+        if not ids:
+            return
+        details = run(['docker', 'inspect', '--format', template, *ids], cwd=target, check=False)
+        if details.returncode == 0:
+            break
+    else:
+        raise DeployError('容器列表发生变化，无法核对 Kibana 端口占用，请重试。')
+    wildcard = {'', '0.0.0.0', '::'}
+    for line in details.stdout.splitlines():
+        owner = json.loads(line)
+        if (owner['project'], owner['service']) == (plan['project'], 'kibana'):
+            continue
+        for container_port, bindings in (owner['ports'] or {}).items():
+            for binding in bindings or []:
+                host_ip = binding['HostIp']
+                for port in published:
+                    requested_ip = port.get('host_ip', '')
+                    if (str(port['published']) != binding['HostPort']
+                            or port.get('protocol', 'tcp') != container_port.partition('/')[2]
+                            or (host_ip != requested_ip and host_ip not in wildcard and requested_ip not in wildcard)):
+                        continue
+                    hint = ('。切换时先用原 Compose 停止 Elasticvue 网页服务，再重试 start kibana。'
+                            if owner['service'] == 'elasticvue'
+                            else '。请核对端口用途后再释放端口或调整 Kibana 的监听配置。')
+                    raise DeployError(f"Kibana 宿主机端口 {port['published']} 已由 {owner['name'].lstrip('/')} 占用" + hint)
+
+
+def local_python_image(image, target, offline):
+    result = run(['docker', 'image', 'inspect', '--format', '{{.Id}}', image], cwd=target, check=False)
+    if result.returncode and offline:
+        raise DeployError('本机缺少配置的 Python Runtime 镜像 ' + image
+                          + '。请 docker load 导入本版离线镜像并核对生效 .env.server 的 PYTHON_RUNTIME_IMAGE。')
+    return result.returncode == 0
+
+
+def python_start_flags(plan, target, offline, dry_run):
+    profile = plan['config']['services']['python-runtime']
+    image = profile['image']
+    policy = profile.get('pull_policy')
+    offline = offline or policy == 'never'
+    if not offline and policy in ('always', 'build'):
+        return []
+    if local_python_image(image, target, offline):
+        return ['--no-build', '--pull', 'never']
+    if not profile.get('build') or '@' in image:
+        return []
+    command = plan['args'] + ['build', 'python-runtime']
+    print(' '.join(shlex.quote(s) for s in command), flush=True)
+    if not dry_run:
+        result = run(command, cwd=target, check=False)
+        if result.returncode:
+            detail = result.stdout + result.stderr
+            if re.search(r'proxyconnect|failed to fetch anonymous token|registry|i/o timeout|context deadline', detail,
+                         re.IGNORECASE):
+                raise DeployError('Python 镜像构建无法访问镜像仓库。请核对 Docker/BuildKit 代理，'
+                                  '或在联网机器构建并导入镜像后使用 --python-offline。')
+            raise DeployError('Python 镜像构建失败，请用上述 Compose 构建命令检查构建日志。')
+    return ['--no-build', '--pull', 'never']
+
+
+def start_requested(command, target, names, project=None, files=(), dry_run=False, release=None, python_offline=False):
     services = ordered_services(names)
     if release is not None and 'sftp' in services:
         # Older sites can pin the independent SFTP executable before replacing the running server JAR.
@@ -695,7 +783,13 @@ def start_requested(command, target, names, project=None, files=(), dry_run=Fals
     for name in services:
         plan, args = single_service_plan(command, target, name, project, files, local_stack='mysql' in services,
                                          python_stack='python-runtime' in services)
+        if name == 'kibana':
+            check_kibana_ports(plan, target)
+        if name == 'python-runtime':
+            args[-1:-1] = python_start_flags(plan, target, python_offline, dry_run)
         if name == 'elasticsearch':
+            if not dry_run:
+                authorize_search(command, target, plan, name, release=release, preflight=True)
             es_directories(plan, target, dry_run)
         else:
             authorize_search(command, target, plan, name, release=release, dry_run=dry_run)
@@ -703,6 +797,9 @@ def start_requested(command, target, names, project=None, files=(), dry_run=Fals
         if not dry_run:
             result = subprocess.run(args, cwd=target, timeout=1800)
             if result.returncode:
+                if name == 'kibana':
+                    raise DeployError(f'Compose 启动 kibana 失败，退出码 {result.returncode}。'
+                                      '若日志提示 Bind 或 port is already allocated，请用 ss -ltnp 核对宿主机监听端口。')
                 raise DeployError(f'Compose 启动 {args[-1]} 失败，退出码 {result.returncode}。')
             if name == 'sftp':
                 pin_local_sftp(command, target, plan)
@@ -716,6 +813,7 @@ def start_service(argv):
     parser.add_argument('-p', '--project-name', help='使用原 Compose 项目名')
     parser.add_argument('-f', '--file', action='append', default=[], help='主 Compose 文件及有序覆盖文件，可重复')
     parser.add_argument('--dry-run', action='store_true', help='解析配置并打印命令')
+    parser.add_argument('--python-offline', action='store_true', help='Python Runtime 只使用已导入的本地镜像')
     options = parser.parse_args(argv)
     target = Path.cwd().resolve()
     command = detect_compose()
@@ -727,7 +825,8 @@ def start_service(argv):
             except FileExistsError:
                 raise DeployError('安装目录已有部署操作，请等待完成。') from None
             cleanup.callback(lock.rmdir)
-        start_requested(command, target, options.service, options.project_name, options.file, options.dry_run)
+        start_requested(command, target, options.service, options.project_name, options.file, options.dry_run,
+                        python_offline=options.python_offline)
 
 
 def discover_plans(command, target, sdk=False, client_only=False):
@@ -830,7 +929,7 @@ def stop_apps(plans, target):
                 run(plan['args'] + ['stop', service], cwd=target)
 
 
-def start_apps(plans, target, backup=None):
+def start_apps(plans, target, backup=None, python_offline=False):
     for service in SERVICE_ORDER:
         for plan in plans:
             if service not in plan['services']:
@@ -838,6 +937,8 @@ def start_apps(plans, target, backup=None):
             # 普通更新只选择应用；一次性目录迁移按基础设施、server、web、SDK 顺序恢复。
             args = ['up', '-d', '--no-deps', '--no-build', '--force-recreate', '--remove-orphans=false',
                     '--wait', '--wait-timeout', '300']
+            if service == 'python-runtime' and python_offline:
+                args += ['--pull', 'never']
             if service in plan['counts']:
                 args += ['--scale', service + '=' + str(plan['counts'][service])]
             if service == 'server' and backup is not None:
@@ -913,6 +1014,21 @@ def replace_file(source, destination):
     finally:
         if temporary.exists():
             temporary.unlink()
+
+
+def install_release_tools(release, target, verified):
+    # 独立服务使用已经完整校验的工具，应用制品仍走单独的更新与回退流程。
+    if release == target or 'install-release.sh' not in verified:
+        return
+    for entry in ('deploy.py', 'install-release.sh', 'compose-down.sh'):
+        if entry not in verified:
+            continue
+        replace_file(release / entry, target / entry)
+        if entry.endswith('.sh'):
+            (target / entry).chmod(0o755)
+    with tempfile.NamedTemporaryFile(mode='w', dir=target, delete=False, encoding='utf-8') as tmp:
+        tmp.write(release.relative_to(target).as_posix() + '\n')
+    Path(tmp.name).replace(target / AUTH_RELEASE)
 
 
 def copy_container_file(container_id, destination):
@@ -1145,12 +1261,15 @@ def adopt_layout(target, command):
         raise
 
 
-def verify_python_upgrade(release, target, plan, backup):
+def verify_python_upgrade(release, target, plan, backup, python_offline=False):
     profile = plan['config']['services']['python-runtime']
     image = profile['image']
+    python_offline = python_offline or profile.get('pull_policy') == 'never'
     source = str(release / 'docker/runtime/python-runtime')
     override = {'volumes': [{'type': 'bind', 'source': source, 'target': '/opt/tianshu/runtime', 'read_only': True}]}
-    if profile.get('build') and '@' not in image:
+    if python_offline:
+        local_python_image(image, target, offline=True)
+    elif profile.get('build') and '@' not in image:
         stamp = hashlib.sha256((plan['project'] + digest(release / 'SHA256SUMS.txt')).encode()).hexdigest()[:24]
         override.update(image='tianshu-python-candidate:' + stamp, build={'context': source})
     overlay = backup / 'python-preflight.compose.json'
@@ -1159,13 +1278,14 @@ def verify_python_upgrade(release, target, plan, backup):
     if 'image' in override:
         run(args + ['build', 'python-runtime'], cwd=target)
     # 从独立节点缓存完整恢复并验分。失败时旧容器和现场镜像标签都保留。
-    run(args + ['run', '--rm', '--no-deps', '-T', '--entrypoint', '/opt/supervisor/bin/python',
+    offline_args = ['--pull', 'never'] if python_offline else []
+    run(args + ['run', '--rm', '--no-deps', '-T'] + offline_args + ['--entrypoint', '/opt/supervisor/bin/python',
                 'python-runtime', '-m', 'tianshu_runtime.readiness', 'preflight'], cwd=target)
     if 'image' in override:
         run(['docker', 'image', 'tag', override['image'], image], cwd=target)
 
 
-def deploy(release, target, command, sdk=False, client_only=False, migration=None):
+def deploy(release, target, command, sdk=False, client_only=False, migration=None, python_offline=False):
     validate_layout(release, target)
     plans = discover_plans(command, target, sdk, client_only)
     for plan in plans:
@@ -1187,7 +1307,7 @@ def deploy(release, target, command, sdk=False, client_only=False, migration=Non
         artifacts = prepare_artifacts(release, target, plans, backup, cleanup)
         for plan in plans:
             if 'python-runtime' in plan['services']:
-                verify_python_upgrade(release, target, plan, backup)
+                verify_python_upgrade(release, target, plan, backup, python_offline)
             if 'server' in plan['services'] and not client_only:
                 authorize_search(command, target, plan, 'server', release=release)
         shutil.copy2(release / 'BUILD-INFO.txt', backup / 'new-BUILD-INFO.txt')
@@ -1218,7 +1338,7 @@ def deploy(release, target, command, sdk=False, client_only=False, migration=Non
                 raise
             item['installed'] = True
         print('[4/5] 应用制品已替换，正在重启并等待健康检查。', flush=True)
-        start_apps(plans, target, backup)
+        start_apps(plans, target, backup, python_offline)
         if versioned:
             previous = app_root / 'previous'
             if previous.exists():
@@ -1263,6 +1383,7 @@ def main():
                         choices=['mysql', 'redis', 'sftp', 'kafka', 'clamd', 'es', 'elasticsearch', 'kibana'],
                         help='应用更新前先启动选定的基础服务；示例：发布包.zip --with es')
     parser.add_argument('--sdk', action='store_true', help='首次同时启动 SDK；已有 SDK 自动更新')
+    parser.add_argument('--python-offline', action='store_true', help='Python 升级只使用已导入的本地镜像')
     parser.add_argument('--client-only', action='store_true', help='仅部署独立 SDK 机器')
     parser.add_argument('--adopt-layout', action='store_true', help='一次性整理旧 deploy-prod：共享服务和生效配置移到外层，保留原应用版本')
     parser.add_argument('--migration-script', type=Path, help='在停应用后、替换前执行指定 Bash 迁移脚本；脚本须先完成数据库备份')
@@ -1297,19 +1418,11 @@ def main():
         else:
             if options.install_app:
                 install_app_definitions(release, target, verified, options.sdk)
+                install_release_tools(release, target, verified)
                 if options.infrastructure:
-                    start_requested(command, target, options.infrastructure, release=release)
-            deploy(release, target, command, options.sdk, options.client_only, migration)
-            if options.install_app and release != target and 'install-release.sh' in verified:
-                for entry in ('deploy.py', 'install-release.sh', 'compose-down.sh'):
-                    if entry not in verified:
-                        continue
-                    replace_file(release / entry, target / entry)
-                    if entry.endswith('.sh'):
-                        (target / entry).chmod(0o755)
-                with tempfile.NamedTemporaryFile(mode='w', dir=target, delete=False, encoding='utf-8') as tmp:
-                    tmp.write(release.relative_to(target).as_posix() + '\n')
-                Path(tmp.name).replace(target / AUTH_RELEASE)
+                    start_requested(command, target, options.infrastructure, release=release,
+                                    python_offline=options.python_offline)
+            deploy(release, target, command, options.sdk, options.client_only, migration, options.python_offline)
     finally:
         lock.rmdir()
 

@@ -30,6 +30,8 @@ node scripts/package-deployment.mjs --with-tests
 
 `--help` 显示用法；省略 `--with-tests` 仅构建。入口允许从其他目录使用脚本绝对路径调用，路径可包含空格。构建容器由自动探测到的 Compose 命令启动，完成后自动移除；只保留 Maven/npm 缓存卷。构建目录与应用服务隔离，不停止现有应用，不覆盖工作区的 `target`、`rule-engine-web/dist`、`docker/runtime`。
 
+需要在镜像仓库不可达的部署机启用 Python Runtime 时，在联网构建机追加 `--with-python-image`。构建入口从同一源码快照按 `PACKAGE_PLATFORM` 生成可选的 `tianshu-deployment-版本-python-runtime.tar`、对应 SHA256，并在应用包的 `BUILD-INFO.txt` 中写明 `PYTHON_RUNTIME_IMAGE`。部署机校验并导入镜像后按离线方式启动。已有经校验的本地镜像可重复使用。 [镜像导入和启用步骤](python-model-packages.md#镜像仓库不可达)
+
 默认使用 `linux/amd64` 构建，适用于当前 x86-64 Linux 服务器；Apple Silicon 构建此目标需要 Docker 的 amd64 仿真支持。这里的“三端”指构建宿主机，产物部署到 Linux 容器，不是 Windows/macOS 原生可执行程序。需要原生 ARM 构建时可设置 `PACKAGE_PLATFORM=linux/arm64`，并在对应目标上验证模型运行库。本次实测环境为 Windows + Linux amd64 Docker；macOS 和原生 ARM 未实机验收。
 
 ## 输出与配置
