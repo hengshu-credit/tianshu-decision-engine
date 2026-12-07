@@ -3,16 +3,17 @@
 set -euo pipefail
 
 usage() {
-  printf '%s\n' 'bash install-release.sh 发布包.zip [--sdk] [--migration-script 迁移脚本]' \
-    'bash install-release.sh start 服务 [--dry-run] [-p 原项目名] [-f Compose文件 ...]' \
-    '服务可选 mysql、redis、kafka、es、python、sftp、clamd、kibana、server、web、sdk。'
+  printf '%s\n' 'bash install-release.sh 发布包.zip [--with mysql redis sftp es ...] [--sdk] [--migration-script 迁移脚本]' \
+    'bash install-release.sh services' \
+    'bash install-release.sh start 服务 [服务 ...] [--dry-run] [-p 原项目名] [-f Compose文件 ...]' \
+    '同机部署：bash install-release.sh start core，可追加 es、kafka、clamd、kibana、python 或 sdk。'
 }
 if (( $# < 1 )); then
   usage >&2
   exit 2
 fi
 if [[ $1 == --help || $1 == -h ]]; then usage; exit 0; fi
-if [[ $1 == start ]]; then
+if [[ $1 == start || $1 == services ]]; then
   helper="$(dirname -- "${BASH_SOURCE[0]}")/deploy.py"
   [[ -f "$helper" ]] || { echo '请将同版 deploy.py 放在 install-release.sh 旁，或先用新版 ZIP 执行日常更新。' >&2; exit 1; }
   exec python3 -B -X utf8 "$helper" "$@"

@@ -18,6 +18,27 @@ spec.loader.exec_module(deployment)
 
 
 class SingleServiceTest(unittest.TestCase):
+    def test_core_order_deduplicates_aliases_and_keeps_optional_services_explicit(self):
+        self.assertEqual(deployment.ordered_services(['web', 'core', 'redis']), list(deployment.CORE))
+        self.assertEqual(deployment.ordered_services(['sdk', 'python', 'core', 'es', 'python-runtime']),
+                         ['mysql', 'redis', 'sftp', 'elasticsearch', 'python-runtime', 'server', 'web', 'runtime-sdk'])
+
+    def test_pin_preserves_existing_settings_and_uses_local_container_identity(self):
+        file = self.root / '.env.server'
+        file.write_bytes(b'# preserved\r\nENGINE_SFTP_HOST_FINGERPRINT=\r\n')
+        plan = {'project': 'local', 'env_files': [file], 'args': ['docker', 'compose']}
+        pin = 'SHA256:' + 'A' * 43
+        with patch.object(deployment, 'run', side_effect=[subprocess.CompletedProcess([], 0, value, '') for value in
+                [json.dumps({'services': {'pin': {'environment': {'HOST': 'sftp', 'PIN': ''}}}}), 'container', 'timestamp',
+                 'SFTP host fingerprint ' + pin + '\n']]) as run:
+            deployment.pin_local_sftp(['docker','compose'], self.root, plan)
+            self.assertEqual(run.call_args.args[0][-1], 'container')
+        self.assertEqual(file.read_bytes(), b'# preserved\r\nENGINE_SFTP_HOST_FINGERPRINT=' + pin.encode() + b'\r\n')
+        with patch.object(deployment, 'run', return_value=subprocess.CompletedProcess([], 0,
+                json.dumps({'services': {'pin': {'environment': {'HOST': 'sftp', 'PIN': 'already-set'}}}}))) as run:
+            deployment.pin_local_sftp(['docker','compose'], self.root, plan)
+            self.assertEqual(run.call_count, 1)
+
     def setUp(self):
         tmp = tempfile.TemporaryDirectory(prefix='single service ')
         self.addCleanup(tmp.cleanup)
@@ -423,7 +444,7 @@ class DeployTest(unittest.TestCase):
         config = {'services': services, 'networks': {'rule-engine': {'name': 'site-net', 'external': True}},
                   'volumes': {'tokens': {'name': 'original-token-volume'}}}
         plan = {'config': config, 'project': 'site-project', 'env_files': env_files}
-        def select(command, target, name, *args):
+        def select(command, target, name, *args, **kwargs):
             return plan, command + ['up', deployment.SERVICE_ALIASES.get(name, name)]
         def up(args, **kwargs):
             self.commands.append(args)

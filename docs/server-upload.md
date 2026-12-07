@@ -66,6 +66,20 @@ docker compose --env-file .env.server -f docker/docker-compose.clamd.yml up -d -
 
 ## 单独启动服务
 
+在安装目录执行 `bash install-release.sh services` 可查看服务名、简称和对应的 Compose 文件。一次可以选择多个服务，脚本按启动顺序逐个等待就绪，遇到失败会报告服务名，修正后可用原命令重试。
+
+| 场景 | 命令 |
+| --- | --- |
+| 同机首次安装 | 用 `bash prepare-install.sh 安装目录 发布包.zip` 准备空目录。在该目录填好 env 后运行 `bash install-release.sh start core`，启动 MySQL、Redis、SFTP、server 和 Web。 |
+| 同机增加可选组件 | 例如首次运行 `bash install-release.sh start core kafka es python`。只选择本机需要的服务，远端数据库部署不使用 core。 |
+| 查看计划 | `bash install-release.sh start core es --dry-run` |
+| 日常更新 | `bash install-release.sh 发布包.zip` |
+| 旧部署首次加入随包 ES | 配好 ES 连接、账号和管理员密码，并设置 `RULE_SEARCH_ENABLED=true`，运行 `bash install-release.sh 发布包.zip --with es`。先启动和授权 ES，再更新应用。仅使用远程 ES 时按日常更新执行。 |
+
+同机 core 使用 `MYSQL_HOST=mysql`、`REDIS_HOST=redis`、`ENGINE_SFTP_HOST=sftp`、`ENGINE_SFTP_PORT=2222`，网络名和凭据按部署配置。`supplier` 为独立的模拟供应商；样例导入继续使用显式的 example-data 流程。首次启用 Python 的已有 server 需加载 Python 覆盖配置；启动 runtime 后按日常更新重建应用。
+
+不带检索环境变量映射的旧 server 由安装器叠加随包兼容配置，沿用原项目和 Compose 定义。标准 ES 采用的 `data`、`logs` 目录可由安装器补齐；Linux 非 root 且非 UID 1000 的环境按脚本提示准备目录。更早的内置 SFTP 安装需先衔接独立 SFTP，保留原文件和主机密钥、核对端口和原网关转发，再切换应用。使用 `--with sftp` 时可设 `SFTP_SERVER_JAR=./rule-engine-sftp/server.jar`，安装器会从已校验的 ZIP 补齐缺少的独立制品。
+
 在安装目录运行以下任意一条命令。首次准备完成或使用新版 ZIP 更新成功后，`install-release.sh` 和 `deploy.py` 会一起放在安装目录。自动 ES 授权使用本次发行版校验过的文件；旧安装首次启用此功能时使用完整 ZIP 更新，之后可继续使用现场固定的 Compose 定义。其他独立服务可直接使用同版的两个入口文件。
 
 ```bash

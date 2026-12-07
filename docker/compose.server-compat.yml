@@ -1,0 +1,4 @@
+# env_file 的优先级低于现场 Compose 的 environment，供缺少这些映射的旧 server 使用。
+services:
+  server:
+    env_file: [./server-compat.env]

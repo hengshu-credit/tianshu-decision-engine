@@ -63,4 +63,4 @@ if [[ -d "$target" ]]; then
   chmod --reference="$target" "$ready"
 fi
 mv -T -- "$ready" "$target"
-printf '首次安装文件已准备好。\n安装目录：%s\n下一步：编辑 %s/.env.server，再按教程第 2 节启动基础服务。\n' "$target" "$target"
+printf '首次安装文件已准备好。\n安装目录：%s\n填写 %s/.env.server 后，同机基础部署执行 bash install-release.sh start core；查看组件用 bash install-release.sh services。\n' "$target" "$target"

@@ -18,7 +18,7 @@ services:
       ENGINE_SFTP_PASSWORD: "${ENGINE_SFTP_PASSWORD:?Set ENGINE_SFTP_PASSWORD}"
     extra_hosts: ["host.docker.internal:host-gateway"]
     ports:
-      - "${ENGINE_SFTP_BIND_ADDRESS:-127.0.0.1}:${ENGINE_SFTP_PORT:-2222}:2222"
+      - "${ENGINE_SFTP_BIND_ADDRESS:-127.0.0.1}:${ENGINE_SFTP_HOST_PORT:-${ENGINE_SFTP_PORT:-2222}}:2222"
     volumes:
       - sftp-data:/data/sftp
       - type: bind

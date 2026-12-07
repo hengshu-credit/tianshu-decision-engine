@@ -118,26 +118,14 @@ docker compose --env-file .env.server -f docker/docker-compose.elasticsearch.yml
 
 在生效的 `.env.server` 中配置 `RULE_SEARCH_ENABLED=true`、`ELASTICSEARCH_BOOTSTRAP_PASSWORD`、`RULE_SEARCH_INDEX_PREFIX` 和引擎写入凭据。上面的 Compose 命令会启动 ES，等待认证就绪，再创建或核对本前缀的角色和已配置账号。安装入口 `bash install-release.sh start es` 也会自动完成授权。[外部 ES 与 CA 设置](../docker/rule-engine-elasticsearch/README.md#已有服务账号升级)
 
-**SFTP** 使用数据库做账号校验。包内独立 SFTP Compose 默认有自己的网络。首次在安装目录保存下面这个覆盖文件，让 SFTP 通过共享网络访问 mysql，也让容器内的 server 可以解析 sftp。覆盖文件中的 MYSQL_HOST 只对 SFTP 生效，因此宿主机 JAR 仍可使用 127.0.0.1 连接数据库。
+**SFTP** 使用同一数据库校验账号。同机容器部署填写 `ENGINE_SFTP_HOST=sftp`、`ENGINE_SFTP_PORT=2222`、`MYSQL_HOST=mysql` 和 `ENGINE_SFTP_PASSWORD`。首次使用 `start sftp` 或 `start core` 时，安装器选择随包的共享网络覆盖，在容器通过健康检查后从该容器本次启动日志取得 SHA256 指纹，并仅填写生效 env 中的空指纹。已填写的指纹和自定义覆盖保持原值。外部 SFTP 需由运维核对并填写其指纹。
+
+独立的宿主机映射端口通过 `ENGINE_SFTP_HOST_PORT` 设置。同机直接使用 Compose 时，采用如下组合，并将可信日志里的指纹填入 server 的生效 env。
 
 ~~~bash
-cat > docker/docker-compose.sftp.engine-network.yml <<'YAML'
-services:
-  sftp:
-    environment:
-      MYSQL_HOST: mysql
-      MYSQL_PORT: "3306"
-    networks: [engine]
-networks:
-  engine:
-    external: true
-    name: ${ENGINE_NETWORK:?Set ENGINE_NETWORK}
-YAML
 docker compose --env-file .env.server -f docker/docker-compose.sftp.yml -f docker/docker-compose.sftp.engine-network.yml up -d --wait sftp
 docker compose --env-file .env.server -f docker/docker-compose.sftp.yml -f docker/docker-compose.sftp.engine-network.yml logs --no-color sftp | grep 'SFTP host fingerprint' | tail -1
 ~~~
-
-把日志中完整的 SHA256:… 填入 .env.server 的 ENGINE_SFTP_HOST_FINGERPRINT，保存后再启动 server。保留 SFTP 的 sftp-data 命名卷，重建容器后继续使用同一主机密钥。
 
 外部合作方可直接连 TCP 2222，或通过 Nginx Proxy Manager 的 Stream 连接 SFTP。控制台上传账户支持控制台密码、独立密码或 SSH 公钥。项目或机构凭据也可单独开通 SFTP。[SFTP 公网接入](sftp-public-access.md) · [机构鉴权](institution-auth.md)
 

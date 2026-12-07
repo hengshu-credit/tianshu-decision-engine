@@ -132,6 +132,9 @@ def install_app_definitions(release, target, verified, sdk=False):
                       'docker/docker-compose.client.yml', 'docker/docker-compose.server.yml')
     if 'docker/docker-compose.python.yml' in verified:
         names += ('docker/docker-compose.python.yml',)
+    # 新增可选服务定义和旧版连接映射均只补缺。现场已有的主文件、挂载和网络覆盖保持优先。
+    names += tuple(name for name in ('docker/docker-compose.sftp.yml', 'docker/docker-compose.sftp.engine-network.yml',
+                  'docker/compose.server-compat.yml', 'docker/server-compat.env') if name in verified and name not in names)
     for name in names:
         destination = target / name
         if name not in verified or destination.resolve() != destination:
@@ -177,6 +180,17 @@ def compose_plan(command, target, files, project=None, containers=(), sdk=False,
     if 'docker-compose.python.yml' in names:
         args += ['--profile', 'python-runtime']
     config = json.loads(run(args + ['config', '--format', 'json'], cwd=target).stdout)
+    compat = target / 'docker/compose.server-compat.yml'
+    server = config['services'].get('server')
+    if server is not None and compat.is_file() and compat not in files:
+        original = server.get('environment', {})
+        if 'RULE_SEARCH_ENABLED' not in original or 'ENGINE_SFTP_HOST' not in original:
+            args.extend(['-f', str(compat)])
+            files = [*files, compat]
+            config = json.loads(run(args + ['config', '--format', 'json'], cwd=target).stdout)
+            effective = config['services']['server'].get('environment', {})
+            if any(effective.get(key) != value for key, value in original.items()):
+                raise DeployError('旧版 server 连接映射与现场环境覆盖冲突，请核对生效的 env_file。')
     counts = {}
     for item in containers:
         name = item['Config']['Labels']['com.docker.compose.service']
@@ -245,8 +259,26 @@ SERVICE_STACKS = {
     'upload-clamd': ('docker-compose.clamd.yml',), 'kibana': ('docker-compose.kibana.yml',),
     'server': SERVER_STACKS, 'web': SERVER_STACKS, 'python-runtime': SERVER_STACKS,
     'runtime-sdk': ('docker-compose.client.yml', 'docker-compose.full.yml', 'docker-compose.yml'),
+    'hengshu-supplier': ('docker-compose.hengshu-supplier.yml',),
 }
-SERVICE_ALIASES = {'es': 'elasticsearch', 'python': 'python-runtime', 'clamd': 'upload-clamd', 'sdk': 'runtime-sdk'}
+SERVICE_ALIASES = {'es': 'elasticsearch', 'python': 'python-runtime', 'clamd': 'upload-clamd',
+                   'sdk': 'runtime-sdk', 'supplier': 'hengshu-supplier'}
+CORE = ('mysql', 'redis', 'sftp', 'server', 'web')
+START_ORDER = ('mysql', 'redis', 'kafka', 'sftp', 'upload-clamd', 'elasticsearch', 'kibana',
+               'python-runtime', 'server', 'web', 'runtime-sdk', 'hengshu-supplier')
+
+
+def ordered_services(names):
+    requested = {SERVICE_ALIASES.get(item, item) for name in names for item in (CORE if name == 'core' else [name])}
+    return [name for name in START_ORDER if name in requested]
+
+
+def service_catalog():
+    aliases = {name: alias for alias, name in SERVICE_ALIASES.items()}
+    print('core = ' + ' '.join(CORE))
+    for name in START_ORDER:
+        print(f'{aliases.get(name, name):10} {name:18} docker/{SERVICE_STACKS[name][0]}'
+              + (' + docker/docker-compose.python.yml' if name == 'python-runtime' else ''))
 
 
 def existing_service_stack(docker_dir, service, groups, saved, project, files):
@@ -298,7 +330,7 @@ def installed_compose_plan(command, target, files, project, items, sdk=False, se
     return compose_plan(command, target, files, project, items, sdk, selected, env_files=env_files)
 
 
-def single_service_plan(command, target, service, project=None, files=()):
+def single_service_plan(command, target, service, project=None, files=(), local_stack=False, python_stack=False):
     check_install_layout(target)
     docker_dir = target / 'docker'
     if not docker_dir.is_dir():
@@ -318,8 +350,17 @@ def single_service_plan(command, target, service, project=None, files=()):
     if key:
         project, original_files = key
         files = files or original_files
+    if not key and not files and service == 'sftp':
+        shared_network = docker_dir / 'docker-compose.sftp.engine-network.yml'
+        if shared_network.is_file():
+            env_file = (target / 'config' if shared else target) / '.env.server'
+            probe = {'services': {'options': {'image': 'scratch', 'environment': {'HOST': '${ENGINE_SFTP_HOST:-}'}}}}
+            local = run([*command, '-p', project or 'tianshu-options', '--env-file', str(env_file),
+                         '-f', '-', 'config', '--format', 'json'], cwd=target, input_text=json.dumps(probe))
+            if local_stack or json.loads(local.stdout)['services']['options']['environment']['HOST'] == 'sftp':
+                files = [docker_dir / SERVICE_STACKS[service][0], shared_network]
     files = list(files or [docker_dir / SERVICE_STACKS[service][0]])
-    if service == 'python-runtime' and 'docker-compose.python.yml' not in [file.name for file in files]:
+    if (service == 'python-runtime' or python_stack and service in ('server', 'web')) and 'docker-compose.python.yml' not in [file.name for file in files]:
         files.append(docker_dir / 'docker-compose.python.yml')
     if service == 'runtime-sdk' and any(f.name == 'docker-compose.full.yml' for f in files):
         service = 'sdk'
@@ -571,9 +612,107 @@ def authorize_search(command, target, plan, service, release=None, dry_run=False
         print(result.stdout.strip() or (job + ' 已正常退出。'), flush=True)
 
 
+def es_directories(plan, target, dry_run):
+    base = target / 'docker/rule-engine-elasticsearch'
+    for mount in plan['config']['services']['elasticsearch'].get('volumes', []):
+        path = Path(mount.get('source', ''))
+        if mount.get('type') != 'bind' or path not in (base / 'data', base / 'logs') or path.is_dir():
+            continue
+        if path.resolve() != path or path.exists():
+            raise DeployError('ES 数据或日志目录无效：' + str(path))
+        print('准备 ES 目录：' + str(path), flush=True)
+        if dry_run:
+            continue
+        if os.name == 'posix' and os.geteuid() not in (0, 1000):
+            raise DeployError('请先为 ES 创建可写目录：sudo install -d -o 1000 -g 0 -m 0770 ' + shlex.quote(str(path)))
+        path.mkdir(parents=True, exist_ok=True)
+        if os.name == 'posix' and os.geteuid() == 0:
+            os.chown(path, 1000, 0)
+        path.chmod(0o770)
+
+
+def pin_local_sftp(command, target, plan):
+    env_file = (target / 'config' if (target / LAYOUT_FILE).is_file() else target) / '.env.server'
+    if env_file not in plan['env_files']:
+        return
+    probe = {'services': {'pin': {'image': 'scratch', 'environment': {
+        'HOST': '${ENGINE_SFTP_HOST:-}', 'PIN': '${ENGINE_SFTP_HOST_FINGERPRINT:-}'}}}}
+    args = [*command, '--project-name', plan['project']]
+    for path in plan['env_files']:
+        args += ['--env-file', str(path)]
+    rendered = run(args + ['-f', '-', 'config', '--format', 'json'], cwd=target, input_text=json.dumps(probe))
+    settings = json.loads(rendered.stdout)['services']['pin']['environment']
+    if settings['HOST'] != 'sftp':
+        return
+    if settings['PIN']:
+        return  # The server enforces the configured pin even after log rotation.
+    # Read only the latest startup of the actual local SFTP container, never trust a remote SSH handshake.
+    ids = run(plan['args'] + ['ps', '-q', 'sftp'], cwd=target).stdout.split()
+    if len(ids) != 1:
+        raise DeployError('无法唯一确认本安装的 SFTP 容器。')
+    started = run(['docker', 'inspect', '--format', '{{.State.StartedAt}}', ids[0]]).stdout.strip()
+    logs = run(['docker', 'logs', '--since', started, '--tail', '2000', ids[0]])
+    pins = set(re.findall(r'SFTP host fingerprint (SHA256:[A-Za-z0-9+/]{43})(?=\s|$)', logs.stdout + '\n' + logs.stderr))
+    if len(pins) != 1:
+        raise DeployError('请从该 SFTP 容器的启动日志核对 ENGINE_SFTP_HOST_FINGERPRINT。')
+    pin = pins.pop()
+    if env_file.resolve() != env_file:
+        raise DeployError('请在生效 env 中固定本机 SFTP 主机指纹：' + pin)
+    original = env_file.read_bytes()
+    key = b'ENGINE_SFTP_HOST_FINGERPRINT'
+    value = key + b'=' + pin.encode('ascii')
+    pattern = rb'(?m)^[ \t]*(?:export[ \t]+)?' + key + rb'[ \t]*=.*?(?=\r?$)'
+    matches = re.findall(pattern, original)
+    if matches and (len(matches) != 1 or matches[0].split(b'=', 1)[1].strip() not in (b'', b'""', b"''")):
+        raise DeployError('请在生效 env 中固定本机 SFTP 主机指纹：' + pin)
+    updated = re.sub(pattern, value, original) if matches else original + b'\n' + value + b'\n'
+    with tempfile.NamedTemporaryFile(dir=env_file.parent, delete=False) as temp:
+        tmp = Path(temp.name)
+    try:
+        tmp.write_bytes(updated)
+        shutil.copystat(env_file, tmp)
+        if os.name == 'posix' and os.geteuid() == 0:
+            stat = env_file.stat()
+            os.chown(tmp, stat.st_uid, stat.st_gid)
+        if env_file.read_bytes() != original:
+            raise DeployError('配置在启动期间发生变化，请重试。')
+        tmp.replace(env_file)
+    finally:
+        tmp.unlink(missing_ok=True)
+    print('已将本安装 SFTP 主机指纹写入 ' + str(env_file), flush=True)
+
+
+def start_requested(command, target, names, project=None, files=(), dry_run=False, release=None):
+    services = ordered_services(names)
+    if release is not None and 'sftp' in services:
+        # Older sites can pin the independent SFTP executable before replacing the running server JAR.
+        storage_jar = target / 'docker/rule-engine-sftp/server.jar'
+        if storage_jar.resolve() != storage_jar:
+            raise DeployError('请核对 SFTP 制品的实际路径。')
+        if not storage_jar.exists():
+            storage_jar.parent.mkdir(parents=True, exist_ok=True)
+            replace_file(release / 'docker/runtime/server.jar', storage_jar)
+    for name in services:
+        plan, args = single_service_plan(command, target, name, project, files, local_stack='mysql' in services,
+                                         python_stack='python-runtime' in services)
+        if name == 'elasticsearch':
+            es_directories(plan, target, dry_run)
+        else:
+            authorize_search(command, target, plan, name, release=release, dry_run=dry_run)
+        print(' '.join(shlex.quote(s) for s in args), flush=True)
+        if not dry_run:
+            result = subprocess.run(args, cwd=target, timeout=1800)
+            if result.returncode:
+                raise DeployError(f'Compose 启动 {args[-1]} 失败，退出码 {result.returncode}。')
+            if name == 'sftp':
+                pin_local_sftp(command, target, plan)
+        if name == 'elasticsearch':
+            authorize_search(command, target, plan, name, release=release, dry_run=dry_run)
+
+
 def start_service(argv):
     parser = argparse.ArgumentParser(prog='install-release.sh start', description='使用本安装的 Compose 配置启动单项服务')
-    parser.add_argument('service', choices=sorted(SERVICE_STACKS.keys() | SERVICE_ALIASES.keys()))
+    parser.add_argument('service', nargs='+', choices=sorted(SERVICE_STACKS.keys() | SERVICE_ALIASES.keys() | {'core'}))
     parser.add_argument('-p', '--project-name', help='使用原 Compose 项目名')
     parser.add_argument('-f', '--file', action='append', default=[], help='主 Compose 文件及有序覆盖文件，可重复')
     parser.add_argument('--dry-run', action='store_true', help='解析配置并打印命令')
@@ -588,27 +727,22 @@ def start_service(argv):
             except FileExistsError:
                 raise DeployError('安装目录已有部署操作，请等待完成。') from None
             cleanup.callback(lock.rmdir)
-        plan, args = single_service_plan(command, target, options.service, options.project_name, options.file)
-        service = args[-1]
-        if service != 'elasticsearch':
-            authorize_search(command, target, plan, service, dry_run=options.dry_run)
-        print(' '.join(shlex.quote(s) for s in args), flush=True)
-        if not options.dry_run:
-            result = subprocess.run(args, cwd=target, timeout=1800)
-            if result.returncode:
-                raise DeployError(f'Compose 启动 {args[-1]} 失败，退出码 {result.returncode}。')
-        if service == 'elasticsearch':
-            authorize_search(command, target, plan, service, dry_run=options.dry_run)
+        start_requested(command, target, options.service, options.project_name, options.file, options.dry_run)
 
 
 def discover_plans(command, target, sdk=False, client_only=False):
     check_install_layout(target)
     groups = container_groups(target)
     # 启用可选 profile 后，未重建的 web 可能仍记录同项目的基础 Compose 文件。
-    for project, files in list(groups):
-        base = tuple(f for f in files if f.name != 'docker-compose.python.yml')
-        if base != files and (project, base) in groups:
-            groups[project, files].extend(groups.pop((project, base)))
+    def extends_stack(files, base):
+        return files != base and tuple(f for f in files if f in base or f.name not in (
+            'docker-compose.python.yml', 'compose.server-compat.yml')) == base
+
+    for project, files in sorted(list(groups), key=lambda key: -len(key[1])):
+        if (project, files) in groups:
+            for owner, base in list(groups):
+                if project == owner and extends_stack(files, base):
+                    groups[project, files].extend(groups.pop((owner, base)))
     if client_only:
         groups = {key: [c for c in items if c['Config']['Labels']['com.docker.compose.service'] in ('sdk', 'runtime-sdk')]
                   for key, items in groups.items()}
@@ -621,8 +755,7 @@ def discover_plans(command, target, sdk=False, client_only=False):
                 continue
             files = tuple(target / name for name in saved['files'])
             key = (saved['project'], files)
-            if any(p == saved['project'] and fs != files and
-                   tuple(f for f in fs if f.name != 'docker-compose.python.yml') == files for p, fs in groups):
+            if any(p == saved['project'] and extends_stack(fs, files) for p, fs in groups):
                 continue
             if key not in groups:
                 groups[key] = [{'Config': {'Labels': {'com.docker.compose.service': service}}}
@@ -1035,6 +1168,13 @@ def verify_python_upgrade(release, target, plan, backup):
 def deploy(release, target, command, sdk=False, client_only=False, migration=None):
     validate_layout(release, target)
     plans = discover_plans(command, target, sdk, client_only)
+    for plan in plans:
+        if 'server' in plan['services']:
+            env = plan['config']['services']['server'].get('environment', {})
+            if 'RULE_ENGINE_SFTP_BIND' in env and not all(env.get(key) for key in (
+                    'ENGINE_SFTP_HOST', 'ENGINE_SFTP_PASSWORD', 'ENGINE_SFTP_HOST_FINGERPRINT')):
+                raise DeployError('检测到旧内置 SFTP。请先配置独立 SFTP 地址、服务密码和可信主机指纹，'
+                                  '并核对原文件卷与网关转发，再更新应用。')
     versioned = (target / LAYOUT_FILE).is_file()
     app_root = target / 'deploy-prod'
     backup_root = app_root / 'history' if versioned else target / 'backups'
@@ -1112,11 +1252,16 @@ def deploy(release, target, command, sdk=False, client_only=False, migration=Non
 
 
 def main():
+    if sys.argv[1:] == ['services']:
+        return service_catalog()
     if sys.argv[1:2] == ['start']:
         return start_service(sys.argv[2:])
     parser = argparse.ArgumentParser(description='校验、备份、更新 JAR/dist 并重启应用；保留共享基础设施。')
     parser.add_argument('--target', type=Path, default=Path.cwd(), help='固定安装目录，默认当前目录')
     parser.add_argument('--install-app', action='store_true', help='在已配置数据库和 Redis 的新安装目录准备应用部署文件')
+    parser.add_argument('--with', dest='infrastructure', nargs='+', default=[],
+                        choices=['mysql', 'redis', 'sftp', 'kafka', 'clamd', 'es', 'elasticsearch', 'kibana'],
+                        help='应用更新前先启动选定的基础服务；示例：发布包.zip --with es')
     parser.add_argument('--sdk', action='store_true', help='首次同时启动 SDK；已有 SDK 自动更新')
     parser.add_argument('--client-only', action='store_true', help='仅部署独立 SDK 机器')
     parser.add_argument('--adopt-layout', action='store_true', help='一次性整理旧 deploy-prod：共享服务和生效配置移到外层，保留原应用版本')
@@ -1135,6 +1280,8 @@ def main():
         raise DeployError('--adopt-layout 只整理目录；数据库迁移请在后续应用更新时执行。')
     if options.install_app and (options.adopt_layout or options.client_only):
         raise DeployError('应用安装入口用于 server/web；独立 SDK 或旧目录整理请直接使用 deploy.py。')
+    if options.infrastructure and not options.install_app:
+        raise DeployError('--with 用于 install-release.sh 发布包.zip 的安装或更新。')
     if migration and not migration.is_file():
         raise DeployError('迁移脚本不存在：' + str(migration))
     if not options.adopt_layout and (release / 'migrations/upgrade.sh').exists() and migration is None:
@@ -1150,6 +1297,8 @@ def main():
         else:
             if options.install_app:
                 install_app_definitions(release, target, verified, options.sdk)
+                if options.infrastructure:
+                    start_requested(command, target, options.infrastructure, release=release)
             deploy(release, target, command, options.sdk, options.client_only, migration)
             if options.install_app and release != target and 'install-release.sh' in verified:
                 for entry in ('deploy.py', 'install-release.sh', 'compose-down.sh'):

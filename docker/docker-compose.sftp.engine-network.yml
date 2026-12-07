@@ -1,0 +1,8 @@
+# 让 server 与 SFTP 使用容器服务名通信，数据库地址仍来自现场配置。
+services:
+  sftp:
+    networks: [engine]
+networks:
+  engine:
+    external: true
+    name: ${ENGINE_NETWORK:-${DEPLOY_PROJECT:-tianshu-server}-engine}
