@@ -39,8 +39,8 @@ import java.util.Set;
  */
 @Service
 public class OfflineResourceTransferService {
-    @jakarta.annotation.Resource @org.springframework.context.annotation.Lazy private com.hengshucredit.rule.server.service.RuleModelService modelService;
     @Resource private ModelFileStore modelFiles;
+    @Resource private TransferPythonModel pythonModels;
     @Resource private com.hengshucredit.rule.server.security.ConsoleResourceAccess consoleResources;
     @Resource
     private com.hengshucredit.rule.server.security.ConsoleAccessGuard accessGuard;
@@ -161,7 +161,6 @@ public class OfflineResourceTransferService {
             // 模型文件不是凭据：还原后打入迁移包，目标治理适配器会再次加密保存。
             // 外数/数据库/鉴权敏感字段不还原，必须在目标环境重新配置。
             if (key.type() == TransferResourceType.MODEL && secretCodec != null) {
-                if (com.hengshucredit.rule.server.model.ModelFileFormat.PYTHON.equals(configuration.get("modelFormat"))) modelService.requirePythonManagement();
                 configuration = secretCodec.restore(snapshot);
                 Long snapshotId = selectedModelSnapshot(key, selectedVersions.get(key.value()), snapshot);
                 if (snapshotId != null) configuration.put("_transferSourceGovernedSnapshot", snapshotId);
@@ -174,6 +173,7 @@ public class OfflineResourceTransferService {
                     if (fileVersion == null || !java.util.Objects.equals(key.id(), fileVersion.getModelId())) throw new IllegalArgumentException("迁移模型文件版本归属不匹配");
                     configuration.put("modelContent", fileVersion.getModelContent());
                 }
+                if (TransferPythonModel.applies(configuration)) pythonModels.export(configuration, key.id());
             }
             if (key.type() == TransferResourceType.MODEL && configuration.get("modelContent") instanceof String content
                     && ModelFileStore.isReference(content)) {
@@ -543,9 +543,29 @@ public class OfflineResourceTransferService {
         result.put("associations", associations);
         var notes = new ArrayList<>(decoded.bundle().warnings());
         List<String> missingLibraries = new ArrayList<>();
+        List<String> pythonIssues = new ArrayList<>();
         var jarCache = new java.util.HashMap<java.nio.file.Path,TransferFunctionLibraries.Library>();
         var previewRowsByKey = resources.stream().collect(java.util.stream.Collectors.toMap(row -> row.get("key"), row -> row));
         for (var resource : active) {
+            if (resource.key().startsWith("MODEL:") && TransferPythonModel.applies(resource.configuration())) {
+                var row = previewRowsByKey.get(resource.key());
+                row.put("pythonDraftOnly", true);
+                String message = "导入后生成 Python 模型草稿，验分后通过模型发布审批";
+                var decision = options.decision(resource.key());
+                boolean reusable = decision != null && "REUSE".equals(decision.action());
+                if (!reusable) {
+                    try {
+                        pythonModels.targetEnvironment(resource.configuration(),
+                                destinationProject(resource, options, preserveSourceScope, included));
+                        row.put("environmentChecks", List.of(TransferEnvironmentReview.row("Python 环境", "BOUND", message)));
+                    } catch (IllegalArgumentException | com.hengshucredit.rule.server.security.ConsoleAccessDeniedException error) {
+                        row.put("environmentChecks", List.of(TransferEnvironmentReview.row("Python 环境", "MISSING", error.getMessage())));
+                        String issue = resource.key() + "：" + error.getMessage();
+                        pythonIssues.add(issue);
+                        if (decision != null) problems.add(TransferPlanIssue.describe("", resources, issue));
+                    }
+                }
+            }
             var library = decoded.libraries().get(resource.key());
             if (library != null) {
                 String issue = functionLibraries.issue(library, resource.configuration(), jarCache);
@@ -557,6 +577,7 @@ public class OfflineResourceTransferService {
         }
         notes.addAll(missingLibraries);
         result.put("missingFunctionLibraries", missingLibraries);
+        if (!pythonIssues.isEmpty()) result.put("missingPythonEnvironments", pythonIssues);
         result.put("warnings", notes);
         result.put("listDataIncluded", false);
         result.put("targetScope", options.normalizedScope());

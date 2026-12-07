@@ -48,11 +48,16 @@ public class PythonEnvironmentRegistryTest {
             assertEquals(id,registry.observe(7L,catalog,false).getJSONObject(0).getLongValue("resourceId"));
             registry.requireActive(7L,key);
             assertThrows(IllegalArgumentException.class,()->registry.requireActive(8L,key));
+            String env = manifest.getString("envDigest"), base = manifest.getString("baseProfileDigest");
+            assertEquals(key, registry.transferEnvironment(7L, "4".repeat(64), env, base));
+            assertThrows(IllegalArgumentException.class, () -> registry.transferEnvironment(8L, key, env, base));
+            assertThrows(IllegalArgumentException.class, () -> registry.transferEnvironment(7L, key, env, "c".repeat(64)));
             registry.apply(new ApprovalApplyContext(20L,id,2,"DISABLE",snapshot,"reviewer",null));
             assertTrue(registry.observe(7L,catalog,false).isEmpty());
             assertEquals("RETIRED",registry.observe(7L,catalog,true).getJSONObject(0).getString("state"));
             assertEquals(snapshot.snapshotJson(),registry.loadEffective(id).snapshotJson());
             assertThrows(IllegalArgumentException.class,()->registry.requireActive(7L,key));
+            assertThrows(IllegalArgumentException.class, () -> registry.transferEnvironment(7L, key, env, base));
         } finally { db.execute("DROP ALL OBJECTS"); }
     }
 }

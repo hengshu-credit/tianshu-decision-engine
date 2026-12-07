@@ -47,6 +47,7 @@ import java.util.Set;
 @Service
 public class OfflineResourceImportService {
     @Resource private ModelFileStore modelFiles;
+    @Resource private TransferPythonModel pythonModels;
     @Resource private com.hengshucredit.rule.server.security.ConsoleProjectAccess consoleProjects;
     @Resource private com.hengshucredit.rule.server.security.ConsoleResourceAccess consoleResources;
     @Resource private com.hengshucredit.rule.server.security.ConsoleAccessGuard accessGuard;
@@ -462,6 +463,13 @@ public class OfflineResourceImportService {
             boolean approves = decision!=null ? "PUBLISH".equals(decision.delivery())
                     : sourceKey.type()==TransferResourceType.RULE ? publishImmediately : !deferredExperiment;
             boolean submits = approves || decision!=null && "SUBMIT".equals(decision.delivery());
+            boolean python = sourceKey.type() == TransferResourceType.MODEL && TransferPythonModel.applies(configuration);
+            if (python) {
+                if (existingId != null || options.fixedImport(resource))
+                    throw new IllegalArgumentException("Python 模型迁移需新建目标模型草稿。已有模型请选择复用或使用新编码");
+                approves = false;
+                submits = false;
+            }
             boolean changesModelFile = sourceKey.type() == TransferResourceType.MODEL && (originalModel != null
                     ? existing == null || !TransferProjectUpdate.sameModelFile(existing.configuration(), originalModel)
                     : configuration.get("modelContent") instanceof String content && (existing == null
@@ -470,7 +478,12 @@ public class OfflineResourceImportService {
             requireImportWrite(sourceKey.type(), existingId, configuration, resourceTargetProjectId, submits, approves,
                     changesModelFile && (fixed == null || fixed.overwrite()));
             if (sourceKey.type() == TransferResourceType.MODEL && modelFiles != null) {
-                if (originalModel == null) modelFiles.ingestConfiguration(configuration, resourceTargetProjectId);
+                if (python) {
+                    if (originalModel == null) throw new IllegalArgumentException("Python 迁移包缺少模型原件，请重新导出");
+                    byte[] original = originalModel.getContent();
+                    modelFiles.ingestConfiguration(configuration, resourceTargetProjectId, original);
+                    pythonModels.stage(configuration, resourceTargetProjectId, original);
+                } else if (originalModel == null) modelFiles.ingestConfiguration(configuration, resourceTargetProjectId);
                 else modelFiles.ingestConfiguration(configuration, resourceTargetProjectId, originalModel.getContent());
             }
             if (sourceKey.type() == TransferResourceType.MODEL) {
@@ -564,7 +577,13 @@ public class OfflineResourceImportService {
             }
             idMap.put(resource.key(), targetId);
             if (sourceKey.type() == TransferResourceType.EXTERNAL_API && existingId == null) newApis.add(targetId);
-            result.add(row(resource, targetId, existingId == null ? "CREATED" : fixed != null && !fixed.overwrite() ? "FIXED_CREATED" : "OVERWRITTEN", null));
+            if (python) {
+                var pending = row(resource, targetId, "DRAFT", "Python 模型已在目标环境验分，发布需模型审批");
+                pending.put("approvalRequestId", resourceApprovals.get(resource.key()));
+                result.add(pending);
+            } else {
+                result.add(row(resource, targetId, existingId == null ? "CREATED" : fixed != null && !fixed.overwrite() ? "FIXED_CREATED" : "OVERWRITTEN", null));
+            }
             } catch (IllegalArgumentException | IllegalStateException error) {
                 var choice=options.decision(resource.key());
                 if (choice==null || error instanceof TransferPlanIssue) throw error;
@@ -687,6 +706,8 @@ public class OfflineResourceImportService {
         if (imported.isEmpty()) return null;
         var request = imported.orElseThrow();
         resourceApprovals.put(key,request.getId());
+        if (type == TransferResourceType.MODEL && TransferPythonModel.applies(CanonicalJson.readMap(snapshot.snapshotJson())))
+            return request.getResourceId();
         var choice=options.decision(key);
         if (choice!=null && (!"PUBLISH".equals(choice.delivery()) || type==TransferResourceType.EXPERIMENT)) {
             if ("SUBMIT".equals(choice.delivery()) && type!=TransferResourceType.EXPERIMENT) {

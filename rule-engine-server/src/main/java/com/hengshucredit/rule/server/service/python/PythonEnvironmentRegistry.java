@@ -125,6 +125,20 @@ public class PythonEnvironmentRegistry implements GovernedResourceAdapter {
         requireActive(modelOwner,get(key));
     }
 
+    /** Rebind only to an approved target environment with the exact frozen dependency and base digests. */
+    public String transferEnvironment(Long modelOwner, String sourceKey, String envDigest, String baseDigest) {
+        var scope = projects.current();
+        return jdbc.query("SELECT " + COLUMNS + """
+                 FROM rule_python_environment_version
+                 WHERE state='ACTIVE' AND env_digest=? AND base_digest=? AND (project_id=? OR project_id IS NULL)
+                 ORDER BY (version_key=?) DESC, (project_id IS NOT NULL) DESC, id
+                """, ROW, envDigest, baseDigest, modelOwner, sourceKey).stream()
+                .filter(version -> scope == null || scope.can("model:view", version.projectId))
+                .map(Version::key)
+                .findFirst()
+                .orElseThrow(() -> new IllegalArgumentException("目标项目缺少已发布且依赖、运行基座摘要匹配的 Python 环境"));
+    }
+
     public void requireVisible(String key) {
         var version = get(key);
         projects.requireScope(version.projectId == null ? "GLOBAL" : "PROJECT", version.projectId);

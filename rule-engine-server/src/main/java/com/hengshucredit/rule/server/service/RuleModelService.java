@@ -395,7 +395,7 @@ public class RuleModelService {
     }
 
     /** 治理 DRAFT_CREATE 已插入停用工作区，此时才有可信模型 ID。事务失败将撤回该行。 */
-    public RuleModel prepareNewPythonWorkspace(Long modelId) {
+    public RuleModel prepareNewPythonWorkspace(Long modelId, RuleModel importedBindings) {
         requirePythonManagement();
         RuleModel model = modelMapper.selectById(modelId);
         if (model == null || !ModelFileFormat.PYTHON.equals(model.getModelFormat())
@@ -410,7 +410,16 @@ public class RuleModelService {
         }
         if (!model.getModelDigest().equals(ModelFileStore.contentDigest(model.getModelContent())))
             throw new IllegalArgumentException("Python 模型文件与草稿摘要不一致");
-        PythonModelContract.apply(model, requiredPythonRuntime().prepareStaged(model, model.getModelFileName(), model.getModelDigest(), config));
+        var prepared = requiredPythonRuntime().prepareStaged(model, model.getModelFileName(), model.getModelDigest(), config);
+        String expectedContract = original.getString("pendingTransferContract");
+        if (expectedContract != null) {
+            if (importedBindings == null || !expectedContract.equals(prepared.getString("contractDigest"))) {
+                throw new IllegalArgumentException("Python 迁移包的输入输出契约与目标环境预热结果不一致");
+            }
+            model.setInputFields(importedBindings.getInputFields());
+            model.setOutputFields(importedBindings.getOutputFields());
+        }
+        PythonModelContract.apply(model, prepared);
         modelMapper.updateById(model);
         return model;
     }

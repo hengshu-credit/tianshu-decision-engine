@@ -180,8 +180,9 @@ public class ModelGovernedResourceAdapter
     @Override
     protected AppliedResource applyAggregateWithResult(ApprovalApplyContext context, AppliedResource applied, Map<String, Object> snapshot) {
         if ("DRAFT_CREATE".equals(context.action()) && ModelFileFormat.PYTHON.equals(snapshot.get("modelFormat"))) {
-            RuleModel prepared = modelService.prepareNewPythonWorkspace(applied.resourceId());
-            applyFields(applied.resourceId(), Map.of("inputFields", prepared.getInputFields(),
+            var importedBindings = JSON.parseObject(CanonicalJson.write(snapshot), RuleModel.class);
+            RuleModel prepared = modelService.prepareNewPythonWorkspace(applied.resourceId(), importedBindings);
+            applyFields(applied.resourceId(), Map.of("modelFormat", ModelFileFormat.PYTHON, "inputFields", prepared.getInputFields(),
                     "outputFields", prepared.getOutputFields()), false);
             return applied;
         }

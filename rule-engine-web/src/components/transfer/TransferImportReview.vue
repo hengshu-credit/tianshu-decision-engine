@@ -42,7 +42,7 @@
         @click="
           rows
             .filter((r) => picked.has(r.rowId) && choices[r.rowId].action !== 'REUSE')
-            .forEach((r) => (choices[r.rowId].delivery = opt[0]))
+            .forEach((r) => (choices[r.rowId].delivery = r.pythonDraftOnly ? 'DRAFT' : opt[0]))
         "
         >{{ opt[1] }}</el-button
       >
@@ -191,7 +191,7 @@
             @update:model-value="filters.delivery = $event" /></template
         ><template #default="{ row }">
           <el-select
-            v-if="choices[row.rowId].action !== 'REUSE'"
+            v-if="choices[row.rowId].action !== 'REUSE' && !row.pythonDraftOnly"
             v-model="choices[row.rowId].delivery"
             :aria-label="row.resourceCode + ' 审批后处理'"
           >
@@ -200,6 +200,7 @@
               label="发布"
             />
           </el-select>
+          <span v-else-if="row.pythonDraftOnly && choices[row.rowId].action !== 'REUSE'">草稿</span>
           <span v-else>复用现有内容</span>
         </template></el-table-column
       >
@@ -396,10 +397,10 @@ export default {
           action:
             row.builtin === '是' || (row.resourceType === 'PROJECT' && row.targetId)
               ? 'REUSE'
-              : row.resourceType === 'PROJECT'
+              : row.resourceType === 'PROJECT' || row.pythonDraftOnly
                 ? 'CREATE'
                 : 'NEW_VERSION',
-          delivery: row.defaultDelivery || (row.resourceType === 'PROJECT' ? 'PUBLISH' : 'DRAFT'),
+          delivery: row.pythonDraftOnly ? 'DRAFT' : row.defaultDelivery || (row.resourceType === 'PROJECT' ? 'PUBLISH' : 'DRAFT'),
         }
         if (keep ? this.picked.has(row.rowId) : row.initiallySelected !== false) picked.add(row.rowId)
       }
@@ -431,6 +432,7 @@ export default {
     actions(row) {
       if (row.builtin === '是' || (row.resourceType === 'PROJECT' && row.targetId)) return [['REUSE', '复用']]
       if (row.resourceType === 'PROJECT') return [['CREATE', '新建项目']]
+      if (row.pythonDraftOnly) return row.targetId ? [['CREATE', '另行新增'], ['REUSE', '复用']] : [['CREATE', '新建模型']]
       const items = [
         ['NEW_VERSION', '新增版本'],
         ['CREATE', '另行新增'],

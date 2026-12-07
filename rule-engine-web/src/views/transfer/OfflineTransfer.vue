@@ -923,7 +923,8 @@ export default {
           const row=(project.reviewRows || []).find(r=>message.includes('（'+r.key+'）') || message.includes(r.key+' ') || message.startsWith(r.resourceType+' · '+r.resourceCode+'：'))
           return row?{member:project.code,rowId:project.code+'|'+row.key,code:row.resourceCode,version:row.targetVersion,
             field:message.includes('权限')?'permission':message.includes('版本')?'association':'action',message}:{member:project.code,message}
-        })) : [...(preview.problems || []), ...(preview.permissionIssues || []).filter(message => !preview.problems?.some(issue => issue.message === message)).map(message => ({ message }))]
+        })) : [...(preview.problems || []), ...[...(preview.permissionIssues || []), ...(preview.missingPythonEnvironments || [])]
+          .filter(message => !preview.problems?.some(issue => issue.message === message)).map(message => ({ message }))]
         if (preview.modelScanIssue) issues.push({ message: preview.modelScanIssue })
         if(issues.length || set && !preview.ready || !((set ? preview.digest : preview.packageDigest))){this.$refs.resourceReview?.fail?.(issues.length?issues:[{message:'请重新预检迁移方案'}]);endActivity(activity,'warning','请处理预检问题');return}
         if (!set && preview.packageDigest !== this.preview.packageDigest) throw new Error('预检摘要已变化，请重新核对原始 ZIP')

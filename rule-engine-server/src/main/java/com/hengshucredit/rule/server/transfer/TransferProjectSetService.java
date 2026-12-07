@@ -509,6 +509,7 @@ public class TransferProjectSetService {
         List<String> functionUpdates = new ArrayList<>();
         List<String> resourceUpdates = new ArrayList<>();
         if (preview.get("modelScanIssue") instanceof String issue) issues.add(issue);
+        issues.addAll(labels(preview.get("missingPythonEnvironments")));
         var conflicts = (List<?>) preview.get("conflicts");
         boolean chooseProject = !updateProject && conflicts.stream().anyMatch(value -> value instanceof TransferConflict conflict
                 && "PROJECT".equals(conflict.resourceType()) && "SELECT_PROJECT".equals(conflict.recommendedAction()));

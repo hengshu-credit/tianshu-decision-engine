@@ -177,7 +177,7 @@ public class TransferImportPlanService {
                 row.put("member", slice.code());
                 rows.add(row);
             }
-            for (String field : List.of("permissionIssues", "missingFunctionLibraries"))
+            for (String field : List.of("permissionIssues", "missingFunctionLibraries", "missingPythonEnvironments"))
                 if (part.get(field) instanceof List<?> items)
                     items.forEach(value -> issues.add(slice.code() + " · " + value));
             if (part.get("modelScanIssue") != null)
@@ -265,7 +265,7 @@ public class TransferImportPlanService {
                 TransferArchivedRuleVersions.expand(new TransferBundleCodec().decodeDeferred(file));
         if (inventory != null) inventory.capture("",decoded.bundle());
         var report = previewSingle(decoded, options, TransferProgress.NONE);
-        for (String field : List.of("permissionIssues", "missingFunctionLibraries"))
+        for (String field : List.of("permissionIssues", "missingFunctionLibraries", "missingPythonEnvironments"))
             if (report.get(field) instanceof List<?> issues && !issues.isEmpty())
                 throw new IllegalArgumentException(String.valueOf(issues.get(0)));
         if (report.get("modelScanIssue") instanceof String error)
