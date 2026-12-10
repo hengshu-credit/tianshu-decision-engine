@@ -102,6 +102,18 @@ public class KibanaDiscoverSetup {
         else if (outcome.status() == Status.CONFIG_ERROR) LOG.warn("Discover 配置未就绪 ({})", outcome.error());
     }
 
+    public boolean enabled() {
+        return outcome.status() != Status.DISABLED;
+    }
+
+    /** 使用 Discover 的只读接口验证实际空间和访问凭据。 */
+    public void testConnection() throws IOException, InterruptedException {
+        if (outcome.status() == Status.DISABLED) throw new IOException("Kibana 未配置");
+        if (outcome.status() == Status.CONFIG_ERROR) throw new IOException(outcome.error());
+        if (!api("GET", VIEWS, null, false).path("data_view").isArray())
+            throw new SetupFailure("Kibana 数据视图列表格式无效");
+    }
+
     void attempt() {
         Outcome previous = outcome;
         if (previous.status() != Status.PENDING && previous.status() != Status.RETRYING) return;

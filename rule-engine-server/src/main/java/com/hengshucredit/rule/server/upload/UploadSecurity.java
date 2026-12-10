@@ -56,6 +56,22 @@ public class UploadSecurity {
         return scan(new ByteArrayInputStream(content));
     }
 
+    public boolean configured() {
+        return properties.getAntivirusHost() != null && !properties.getAntivirusHost().isBlank();
+    }
+
+    /** PING 独立于扫描队列，上传繁忙时仍可验证守护进程。 */
+    public void testConnection() throws IOException {
+        try (var socket = new Socket()) {
+            socket.connect(new InetSocketAddress(properties.getAntivirusHost(), properties.getAntivirusPort()), 2000);
+            socket.setSoTimeout(2000);
+            socket.getOutputStream().write("zPING\0".getBytes(StandardCharsets.US_ASCII));
+            byte[] expected = "PONG\0".getBytes(StandardCharsets.US_ASCII);
+            if (!java.util.Arrays.equals(expected, socket.getInputStream().readNBytes(expected.length)))
+                throw new java.net.ProtocolException("ClamD PING 响应无效");
+        }
+    }
+
     /** 调用方持有流，ClamD 使用与普通上传相同的限流、截止时间和放行规则。 */
     public Result scan(InputStream content) {
         if (!scans.tryAcquire()) return new Result("PENDING", "安全检测队列已满，请稍后重试");
@@ -67,7 +83,7 @@ public class UploadSecurity {
     }
 
     private Result scanWithClamd(InputStream content) {
-        if (properties.getAntivirusHost() == null || properties.getAntivirusHost().isBlank()) {
+        if (!configured()) {
             return new Result("PENDING", "安全检测服务未配置，请在 server 的生效配置中设置 UPLOAD_ANTIVIRUS_HOST，并重建 server 容器使配置生效");
         }
         int timeout = Math.max(1000, Math.min(properties.getAntivirusTimeoutMs(), 30000));

@@ -109,6 +109,15 @@ public final class PythonRuntimeClient {
     }
 
     public boolean enabled() { return !nodes.isEmpty(); }
+
+    public String endpoint(int nodeIndex) {
+        return nodes.get(nodeIndex).channel.authority();
+    }
+
+    public void testConnection(int nodeIndex) {
+        nodes.get(nodeIndex).admin.withDeadlineAfter(3, TimeUnit.SECONDS).getProfiles(Scope.getDefaultInstance());
+    }
+
     private void requireEnabled() {
         if (!enabled()) throw new PlatformException(PlatformCode.SERVICE_UNAVAILABLE, "当前部署未启用 Python Runtime");
     }

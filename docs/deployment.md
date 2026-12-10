@@ -358,6 +358,16 @@ docker compose --project-name tianshu-server --env-file .env.server -f docker/do
 
 应用升级使用 `up -d --force-recreate` 重新读取挂载制品和配置，可能同时重启两个副本，不承诺零停机。启动成功后通过浏览器验证登录、项目、设计器、规则测试与执行日志，再由调用方验收真实鉴权、规则同步和执行。
 
+每个 server 副本就绪后会使用业务客户端检查连接，每项检查结束 30 秒后再检查。搜索 server 标准日志中的 `基础组件连接失败` 或 `component=clamd` 可定位故障。首次成功、恢复和未启用记为 INFO，失败及错误类型变化记为 WARN。若启动未到达就绪阶段，同一日志中可查看 Spring 启动异常、MySQL 错误码或 SFTP 认证错误。
+
+| 组件 | 启用条件和检查方式 |
+|---|---|
+| MySQL、Redis、默认 SFTP | 复用管理库连接池、Redis 连接工厂和已校验主机指纹的 SFTP 会话，分别执行 JDBC 校验、PING 和托管目录属性读取 |
+| ClamD | 配置上传扫描地址（可继承台账扫描地址）后检查 PING/PONG |
+| Elasticsearch | 启用日志检索后，使用引擎身份查询认证信息。无认证的部署检查 ES 版本响应 |
+| Kibana | 启用日志检索并配置 `KIBANA_PUBLIC_URL` 后，使用 Discover 的 API 地址和凭据读取数据视图列表 |
+| Python Runtime | 对 `RULE_PYTHON_ENDPOINTS` 的每个节点分别使用管理凭据调用只读 gRPC 接口 GetProfiles |
+
 ## 业务系统 SDK 集成
 
 外部客户直接调用 Server API，接口与字段文档从项目「API」按钮下载。以下配置属于可选 Java SDK `rule-engine-client-sdk`，本地执行时才需要 Redis 和规则同步。

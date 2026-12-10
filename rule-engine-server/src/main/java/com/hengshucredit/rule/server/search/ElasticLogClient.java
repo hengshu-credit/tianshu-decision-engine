@@ -134,6 +134,16 @@ public class ElasticLogClient {
         return prefix + "-" + HISTORY + "-v1-*";
     }
 
+    /** 确认 ES HTTP、认证和响应格式均可用。 */
+    public void testConnection() {
+        if (authorization == null) {
+            if (!request("GET", "", "", false).at("/version/number").isTextual())
+                throw new IllegalStateException("ES 版本响应无效");
+        } else if (!request("GET", "_security/_authenticate", "", false).path("username").isTextual()) {
+            throw new IllegalStateException("ES 身份响应无效");
+        }
+    }
+
     synchronized void templates() {
         schemaVerified = false;
         verifiedIndices.clear();

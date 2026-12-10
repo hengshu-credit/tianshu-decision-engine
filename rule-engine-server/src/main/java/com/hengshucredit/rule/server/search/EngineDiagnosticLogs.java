@@ -74,7 +74,7 @@ public final class EngineDiagnosticLogs extends UnsynchronizedAppenderBase<ILogg
 
     @Override protected void append(ILoggingEvent event) {
         String name = event.getLoggerName();
-        if (event.getLevel() == null || event.getLevel() == Level.OFF || event.getLevel() == Level.ALL
+        if (event.getLevel() == null || event.getLevel() == Level.OFF || event.getLevel().toInt() == Level.ALL_INT
                 || name == null || !CLASS.matcher(name).matches()) return;
         String text = event.getMessage();
         String exception = event.getThrowableProxy() == null ? null : event.getThrowableProxy().getClassName();
