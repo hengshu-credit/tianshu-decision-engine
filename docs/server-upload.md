@@ -73,6 +73,7 @@ docker compose --env-file .env.server -f docker/docker-compose.clamd.yml up -d -
 | 同机首次安装 | 用 `bash prepare-install.sh 安装目录 发布包.zip` 准备空目录。在该目录填好 env 后运行 `bash install-release.sh start core`，启动 MySQL、Redis、SFTP、server 和 Web。 |
 | 同机增加可选组件 | 例如首次运行 `bash install-release.sh start core kafka es python`。只选择本机需要的服务，远端数据库部署不使用 core。 |
 | 查看计划 | `bash install-release.sh start core es --dry-run` |
+| 核对运行态 | `bash install-release.sh verify core`，或用 `bash install-release.sh verify all` 核对本安装已部署组件 |
 | 日常更新 | `bash install-release.sh 发布包.zip` |
 | 旧部署首次加入随包 ES | 配好 ES 连接、账号和管理员密码，并设置 `RULE_SEARCH_ENABLED=true`，运行 `bash install-release.sh 发布包.zip --with es`。先启动和授权 ES，再更新应用。仅使用远程 ES 时按日常更新执行。 |
 | 同机首次启动 ES 和 Kibana | 配好同一引擎网络、账号及 Kibana 端口后执行 `bash install-release.sh start es kibana`。已有 ES 时可只选 `kibana`。旧 Elasticvue 占用目标端口时先按[切换步骤](../docker/rule-engine-elasticsearch/README.md#从-elasticvue-切换)处理。 |
@@ -90,7 +91,7 @@ bash install-release.sh start es
 bash install-release.sh start python
 ```
 
-`start` 还支持 `kafka`、`sftp`、`clamd`、`kibana`、`server`、`web` 和 `sdk`。脚本优先使用 `docker compose`，也支持独立的 `docker-compose` v2+。它对所选服务执行 `up -d --no-deps --no-recreate --wait`。已有容器原地启动，重复执行会检查运行状态；尚未创建时按所选定义创建。所用的外部网络、依赖服务、挂载目录和凭据须按[部署教程](deployment-quickstart.md)准备好。Python 首次接入引擎时还要按 [Python 模型包说明](python-model-packages.md)配置两端凭据并使 server 加载覆盖配置。
+`start` 还支持 `kafka`、`sftp`、`clamd`、`kibana`、`server`、`web` 和 `sdk`。脚本优先使用 `docker compose`，也支持独立的 `docker-compose` v2+。它对所选服务执行 `up -d --no-deps --wait`，配置改变时 Compose 重建对应容器；配置相同的服务复用原容器。启动后会核对容器运行状态、健康状态、副本数、实际环境变量和 Docker 网络。更新停服前，临时探测容器使用应用的网络、DNS 和主机映射对 MySQL、Redis、SFTP 的配置地址做限时 TCP 连接。远端服务与网络别名同样适用。随包 Java 镜像提供 bash 和 timeout。所用的外部网络、依赖服务、挂载目录和凭据须按[部署教程](deployment-quickstart.md)准备好。Python 首次接入引擎时还要按 [Python 模型包说明](python-model-packages.md)配置两端凭据并使 server 加载覆盖配置。
 
 加 `--dry-run` 可以先查看项目名、环境文件和 Compose 文件。脚本识别本安装运行中或已停止容器的配置，以及共享布局中已登记的项目。全新安装默认使用各服务的独立定义；首次使用 full 拓扑、原容器已被移除且曾指定项目名或覆盖文件时，可显式指定原配置。例如：
 
@@ -100,6 +101,8 @@ bash install-release.sh start python -p my-engine -f docker/docker-compose.full.
 ```
 
 多个 `-f` 按原启动顺序填写。Python 会自动追加 `docker-compose.python.yml`，已有匹配镜像时直接使用本地镜像。显式追加 `--python-offline` 或配置 `pull_policy: never` 后，启动及更新预检仅使用本地镜像。共享布局从 `config/` 读取 env。单服务启动和发布更新共用安装目录的部署锁。Kibana 的引导在容器启动前自动执行。 [Python 离线镜像与启动](python-model-packages.md#启用-runtime)
+
+`verify` 只读检查，不重建容器。它读取当前安装实际使用的 Compose 项目、环境文件和覆盖文件，检查每个副本的状态、实际环境、网络和宿主机端口，并在对应容器执行 MySQL 应用账号查询、Redis 认证 PING、Web 首页及上游 readiness、Python 管理 RPC 等只读探测。server 列出 Kafka、ES、Kibana、ClamD 和 Python 的功能开关；脚本还会逐副本汇总本次启动最近 2000 行日志中的业务客户端探测结果。可选组件连接失败时，发布保留服务端原有降级行为，独立运行 verify 会返回失败。日志轮转后缺少记录时会明确提示。实际订单、Kafka 消费和计费链路仍需使用已授权的业务用例验收。发布完成后建议执行 `bash install-release.sh verify all`，发现配置漂移时先修正生效 env，再重试发布。
 
 ### 授权和服务启动排查
 

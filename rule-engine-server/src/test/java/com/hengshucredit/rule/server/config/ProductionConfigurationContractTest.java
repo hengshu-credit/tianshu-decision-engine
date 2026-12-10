@@ -114,6 +114,11 @@ public class ProductionConfigurationContractTest {
         Assert.assertTrue(fullCompose.contains("redis:"));
         Assert.assertFalse(fullCompose.contains("mysql-init:"));
         Assert.assertTrue(fullCompose.contains("condition: service_healthy"));
+        Assert.assertTrue(fullCompose.contains("MYSQL_PORT: 3306"));
+        Assert.assertTrue(fullCompose.contains("REDIS_PORT: 6379"));
+        Assert.assertTrue(fullCompose.contains("SPRING_DATA_REDIS_PORT: 6379"));
+        Assert.assertFalse(fullCompose.contains("MYSQL_PORT: ${MYSQL_PORT:-3306}"));
+        Assert.assertFalse(fullCompose.contains("REDIS_PORT: ${REDIS_PORT:-6379}"));
         Assert.assertFalse(fullCompose.contains("  http:"));
         Assert.assertTrue(fullCompose.contains("  sdk:"));
         Assert.assertTrue(fullCompose.contains("RUNTIME_RULE_SERVER_URL:?Set RUNTIME_RULE_SERVER_URL"));

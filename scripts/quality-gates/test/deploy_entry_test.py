@@ -34,10 +34,17 @@ class SingleServiceTest(unittest.TestCase):
             deployment.pin_local_sftp(['docker','compose'], self.root, plan)
             self.assertEqual(run.call_args.args[0][-1], 'container')
         self.assertEqual(file.read_bytes(), b'# preserved\r\nENGINE_SFTP_HOST_FINGERPRINT=' + pin.encode() + b'\r\n')
-        with patch.object(deployment, 'run', return_value=subprocess.CompletedProcess([], 0,
-                json.dumps({'services': {'pin': {'environment': {'HOST': 'sftp', 'PIN': 'already-set'}}}}))) as run:
-            deployment.pin_local_sftp(['docker','compose'], self.root, plan)
-            self.assertEqual(run.call_count, 1)
+        for previous, output, mismatch in [(pin, pin, False), (pin, '', False), ('SHA256:' + 'B' * 43, pin, True)]:
+            replies = [json.dumps({'services': {'pin': {'environment': {'HOST': 'sftp', 'PIN': previous}}}}),
+                       'container', 'timestamp', 'SFTP host fingerprint ' + output]
+            with patch.object(deployment, 'run', side_effect=[
+                    subprocess.CompletedProcess([], 0, value, '') for value in replies]):
+                if mismatch:
+                    with self.assertRaisesRegex(deployment.DeployError, '指纹|FINGERPRINT'):
+                        deployment.pin_local_sftp(['docker', 'compose'], self.root, plan)
+                else:
+                    deployment.pin_local_sftp(['docker', 'compose'], self.root, plan)
+            self.assertEqual(file.read_bytes(), b'# preserved\r\nENGINE_SFTP_HOST_FINGERPRINT=' + pin.encode() + b'\r\n')
 
     def setUp(self):
         tmp = tempfile.TemporaryDirectory(prefix='single service ')
@@ -72,11 +79,89 @@ class SingleServiceTest(unittest.TestCase):
                 args = self.plan(name)
                 self.assertEqual(args[0], 'docker-compose')
                 self.assertIn(str(self.docker / f'docker-compose.{stack}.yml'), args)
-                self.assertEqual(args[args.index('up'):], ['up', '-d', '--no-deps', '--no-recreate',
+                self.assertEqual(args[args.index('up'):], ['up', '-d', '--no-deps',
                                  '--remove-orphans=false', '--wait', '--wait-timeout', '300', service])
                 self.assertEqual('--profile' in args, name == 'python')
                 if name == 'python':
                     self.assertIn(str(self.docker / 'docker-compose.python.yml'), args)
+
+    def test_probe_checks_actual_target_before_update_and_preserves_external_endpoints(self):
+        config = {'image': 'java-image', 'networks': {'rule-engine': None}, 'environment': {
+            'REDIS_HOST': 'redis.site.example', 'REDIS_PORT': '26379', 'REDIS_PASSWORD': 'private'}}
+        plan = {'services': ['server'], 'config': {'services': {'server': config}}, 'args': ['docker-compose']}
+        with patch.object(deployment, 'run', return_value=subprocess.CompletedProcess([], 1, 'CHECK_FAILED=Redis', '')) as run:
+            with self.assertRaisesRegex(deployment.DeployError, 'redis.site.example:26379'):
+                deployment.preflight_connections(plan, self.root)
+            self.assertNotIn('private', str(run.call_args))
+            self.assertIn('--rm', run.call_args.args[0])
+            run.return_value = subprocess.CompletedProcess([], 0, '', '')
+            deployment.preflight_connections(plan, self.root)
+
+    def test_runtime_check_rejects_container_environment_drift(self):
+        plan = {'project': 'site', 'services': ['server'], 'counts': {'server': 1},
+                'args': ['docker', 'compose'],
+                'config': {'services': {'server': {'environment': {'REDIS_HOST': 'redis'},
+                                                    'networks': ['rule-engine'], 'healthcheck': {'test': ['CMD']}}},
+                           'networks': {'rule-engine': {'name': 'site-engine'}}}}
+        def inspect(command, **_):
+            template = command[command.index('--format') + 1]
+            if template == '{{json .State}}':
+                return subprocess.CompletedProcess(command, 0, json.dumps({'Running': True,
+                                                                              'Health': {'Status': 'healthy'}}), '')
+            if template == '{{json .Config.Env}}':
+                return subprocess.CompletedProcess(command, 0, json.dumps(['REDIS_HOST=other']), '')
+            if template == '{{json .NetworkSettings.Networks}}':
+                return subprocess.CompletedProcess(command, 0, json.dumps({'site-engine': {}}), '')
+            raise AssertionError(command)
+        def invoke(command, **kwargs):
+            if command[-3:-1] == ['ps', '-q']:
+                return subprocess.CompletedProcess(command, 0, 'a' * 12 + '\n', '')
+            return inspect(command, **kwargs)
+        with patch.object(deployment, 'run', side_effect=invoke):
+            with self.assertRaisesRegex(deployment.DeployError, 'REDIS_HOST'):
+                deployment.verify_started_service(plan, self.root, 'server')
+
+    def test_verify_all_discovers_only_installed_services_including_independent_projects(self):
+        self.container('site', self.docker / 'docker-compose.server.yml', 'server')
+        self.container('site', self.docker / 'docker-compose.server.yml', 'web')
+        self.container('site-storage', self.docker / 'docker-compose.sftp.yml', 'sftp')
+        def select(cmd, target, name, project, files):
+            return {'services': [name]}, [name]
+        with patch.object(Path, 'cwd', return_value=self.root), patch.object(deployment, 'detect_compose'), \
+                patch.object(deployment, 'single_service_plan', side_effect=select), \
+                patch.object(deployment, 'verify_started_service') as verify:
+            deployment.verify_service([])
+            self.assertEqual([call.args[-1] for call in verify.call_args_list], ['sftp', 'server', 'web'])
+
+    def test_verify_literal_dollars_are_compared_with_container_values(self):
+        self.assertEqual(deployment._service_environment({'environment': {
+            'SAMPLE': 'v$$a$$$$b', 'FILTER': '^WEB_$$'}}), {'SAMPLE': 'v$a$$b', 'FILTER': '^WEB_$'})
+
+    def test_verify_reports_latest_component_check_per_node_without_printing_target(self):
+        logger = 'nfrastructureComponentConnectionReporter : 基础组件'
+        lines = [logger + '连接失败 component=python target=node-a reason=private-error',
+                 logger + '连接成功 component=python target=node-a',
+                 logger + '连接失败 component=python target=node-b reason=private-error',
+                 logger + '未启用 component=kibana']
+        result = subprocess.CompletedProcess([], 0, '\n'.join(lines), '')
+        with patch.object(deployment, 'run', return_value=result), redirect_stdout(io.StringIO()) as output:
+            with self.assertRaisesRegex(deployment.DeployError, 'python'):
+                deployment.report_component_checks('id', 'time', self.root, True)
+            self.assertIn('kibana=未启用', output.getvalue())
+            self.assertNotIn('private', output.getvalue())
+            self.assertNotIn('node-', output.getvalue())
+            result.stdout += '\n' + logger + '连接成功 component=python target=node-b'
+            deployment.report_component_checks('id', 'time', self.root, True)
+            self.assertIn('python=连接成功', output.getvalue())
+
+    def test_start_error_reports_safe_cause_without_echoing_credentials(self):
+        logs = 'Caused by: RedisConnectionFailureException private-example-password'
+        from contextlib import redirect_stderr
+        with patch.object(deployment, 'run', return_value=subprocess.CompletedProcess([], 0, logs, '')), \
+                redirect_stderr(io.StringIO()) as output:
+            deployment.report_start_failure({'args': ['docker', 'compose']}, self.root, 'server', 'timestamp')
+        self.assertIn('Redis 连接失败', output.getvalue())
+        self.assertNotIn('private-example-password', output.getvalue())
 
     def test_existing_custom_stack_keeps_env_workdir_overrides_and_replicas(self):
         files = [self.docker / 'docker-compose.full.yml', self.docker / 'docker-compose.snapshot.yml']
@@ -146,9 +231,11 @@ class SingleServiceTest(unittest.TestCase):
         plan = {'args': ['docker-compose'],
                 'config': {'services': {'python-runtime': {'image': 'fixture-python:1', 'build': {'context': '.'}}}}}
         with patch.object(deployment, 'single_service_plan', return_value=(plan, ['docker-compose', 'up', 'python-runtime'])), \
+                patch.object(deployment, 'verify_started_service') as verify, \
                 patch.object(deployment, 'run', return_value=subprocess.CompletedProcess([], 0, '', '')) as execute, \
                 patch.object(subprocess, 'run', return_value=subprocess.CompletedProcess([], 0)) as start:
             deployment.start_requested(['docker-compose'], self.root, ['python'])
+        verify.assert_called_once_with(plan, self.root, 'python-runtime')
         execute.assert_called_once_with(['docker', 'image', 'inspect', '--format', '{{.Id}}', 'fixture-python:1'],
                                         cwd=self.root, check=False)
         self.assertEqual(start.call_args.args[0],
@@ -268,6 +355,10 @@ class DeployTest(unittest.TestCase):
         output = ''
         if 'logs' in command:
             output = self.schema_logs
+        elif 'ps' in command and '-q' in command:
+            service = command[-1]
+            output = ' '.join(format(index + 1, 'x').rjust(12, '0') for index, item in enumerate(self.containers)
+                              if item['Config']['Labels'].get('com.docker.compose.service') == service)
         elif command[1:3] == ['ps', '-aq']:
             output = ' '.join(str(i) for i in range(len(self.containers)))
         elif command[:3] == ['docker', 'ps', '--all']:
@@ -289,8 +380,18 @@ class DeployTest(unittest.TestCase):
                 output = ' '.join(('/' + name, owner, project, 'es-authorization'))
             elif '{{json .Mounts}}' in command:
                 output = json.dumps(self.live_mounts[int(command[-1])])
+            elif '{{json .State}}' in command:
+                output = json.dumps({'Running': True})
+            elif '{{json .NetworkSettings.Networks}}' in command:
+                output = json.dumps({})
             elif '{{json .Config.Env}}' in command:
-                output = json.dumps(self.sdk_env)
+                identifier = command[-1]
+                index = int(identifier, 16) - 1 if len(identifier) >= 12 else int(identifier, 16)
+                service = self.containers[index]['Config']['Labels'].get('com.docker.compose.service') if 0 <= index < len(self.containers) else ''
+                values = self.search_settings if service == 'server' else (
+                    dict(item.split('=', 1) for item in self.sdk_env if '=' in item)
+                    if service in ('runtime-sdk', 'sdk') else {})
+                output = json.dumps([key + '=' + str(value) for key, value in values.items()])
             else:
                 self.assertIn('{{json .Config.Labels}}', command)
                 output = '\n'.join(json.dumps(c['Config']['Labels']) for c in self.containers)
@@ -351,6 +452,9 @@ class DeployTest(unittest.TestCase):
             output = hashlib.sha256(self.sdk_payloads.get(command[2], self.sdk_payload)).hexdigest() + '  /app/app.jar\n'
         elif 'up' in command and self.fail_start and command[-1] == 'web':
             raise deployment.DeployError('readiness failed')
+        elif 'up' in command and not self.layout_mode:
+            if not any(c['Config']['Labels']['com.docker.compose.service'] == command[-1] for c in self.containers):
+                self.containers.append(self.container(command[-1], client=command[-1] == 'runtime-sdk'))
         elif 'up' in command and self.layout_mode:
             base = Path(command[command.index('-f') + 1]).parent.parent
             if command[-1] == self.fail_layout_service and base == self.target:
@@ -527,6 +631,7 @@ class DeployTest(unittest.TestCase):
         with patch.object(Path, 'cwd', return_value=self.target), \
                 patch.object(deployment, 'detect_compose', return_value=['docker-compose']), \
                 patch.object(deployment, 'single_service_plan', side_effect=select), \
+                patch.object(deployment, 'verify_started_service'), \
                 patch.object(deployment, 'run', side_effect=self.fake_run), patch.object(subprocess, 'run', side_effect=up):
             for name, job in [('es', 'es-authorization'), ('kibana', 'kibana-bootstrap')]:
                 self.commands.clear()
@@ -1055,13 +1160,21 @@ class DeployTest(unittest.TestCase):
                 self.assertEqual(set(override['services']['python-runtime']), {'volumes'})
 
     def test_all_python_replicas_check_their_own_loaded_versions(self):
-        plan = {'args':['docker','compose'], 'services':['python-runtime'], 'counts':{'python-runtime':2}}
-        with patch.object(deployment,'run') as run:
-            deployment.start_apps([plan],self.target)
+        ids = ['a' * 12, 'b' * 12]
+        plan = {'args': ['docker', 'compose'], 'services': ['python-runtime'], 'counts': {'python-runtime': 2},
+                'config': {'services': {'python-runtime': {}}}}
+        def respond(cmd, **kwargs):
+            output = ''
+            if 'ps' in cmd:
+                output = '\n'.join(ids)
+            if 'inspect' in cmd:
+                output = json.dumps({'Running': True}) if '.State' in cmd[3] else '[]'
+            return subprocess.CompletedProcess(cmd, 0, output, '')
+        with patch.object(deployment, 'run', side_effect=respond) as run:
+            deployment.start_apps([plan], self.target)
         commands = [call.args[0] for call in run.call_args_list]
         self.assertIn('up', commands[0])
-        self.assertEqual([cmd[cmd.index('--index')+1] for cmd in commands[1:]], ['1','2'])
-        self.assertTrue(all(cmd[-1] == 'wait' for cmd in commands[1:]))
+        self.assertEqual([cmd[2] for cmd in commands if cmd[-1] == 'wait'], ids)
 
     def test_bootstrap_adds_es_files_and_preserves_existing_deployment_and_storage(self):
         destination = self.root / 'fresh'

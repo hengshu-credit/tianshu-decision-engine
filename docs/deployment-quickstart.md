@@ -109,6 +109,16 @@ docker compose --env-file .env.client --env-file .env.server -f docker/docker-co
 
 **三种方式接下来都准备 ES、SFTP 和 ClamD。** ES 和 ClamD 的 Compose 需要上面已经建立的 ENGINE_NETWORK。以下示例假定基础服务位于同一 Docker 主机。若复用远程 MySQL、Redis、Kafka，本机要运行 ES 等容器时先用 `docker network inspect 实际网络名` 确认引擎网络存在，首次可用 `docker network create 实际网络名` 创建。
 
+每个组件启动后都要确认它实际可用。安装目录的脚本会在 `start` 时应用配置变化，在发布更新时重建所选应用容器，核对健康状态、运行副本、实际环境变量和网络。发布完成后执行：
+
+~~~bash
+bash install-release.sh verify core
+# 已启用 ES、Kafka、Python、SDK 等组件时
+bash install-release.sh verify all
+~~~
+
+同一 Docker 网络中的应用连接本机 MySQL、Redis、SFTP 时，随包默认配置使用 `mysql:3306`、`redis:6379`、`sftp:2222`。宿主机映射端口只用于跨网络或宿主机诊断。核验失败会列出配置键名，先修正生效 `.env.server`，再重新执行发布入口。
+
 **Elasticsearch** 将索引和日志分别挂载到 `docker/rule-engine-elasticsearch/data/` 和 `logs/`。标准 Linux Docker 的目录属主为 1000:0。ES 8.17 所在主机用 `sysctl vm.max_map_count` 核对，低于 1048576 时在该主机的 sysctl 配置中调到至少 1048576 并生效。[Elastic 的 Docker 部署要求](https://www.elastic.co/guide/en/elasticsearch/reference/8.17/docker.html)
 
 在生效的服务端 env 设置 `RULE_SEARCH_ENABLED=true`、`RULE_SEARCH_INDEX_PREFIX`、`ELASTICSEARCH_BOOTSTRAP_PASSWORD` 和引擎写入身份。原有账号使用原 `RULE_SEARCH_USERNAME` 与 `RULE_SEARCH_PASSWORD`，或已有 `RULE_SEARCH_API_KEY`。已有 ES 沿用原集群及数据挂载。安装器先检查配置，启动 ES 后自动核对写入和读者角色。

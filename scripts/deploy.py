@@ -50,6 +50,205 @@ def run(command, cwd=None, check=True, env=None, input_text=None):
     return result
 
 
+def _string_value(value):
+    if isinstance(value, bool):
+        return str(value).lower()
+    return '' if value is None else str(value)
+
+
+def _service_environment(service_config):
+    environment = service_config.get('environment') or {}
+    if isinstance(environment, list):
+        return dict(item.split('=', 1) for item in environment if '=' in item)
+    # Compose serializes literal dollars doubled so that its JSON can be reused as an override.
+    return {str(key): _string_value(value).replace('$$', '$') for key, value in environment.items() if value is not None}
+
+
+def _configured_network_names(plan, service):
+    service_networks = plan['config']['services'][service].get('networks') or {}
+    if isinstance(service_networks, list):
+        keys = service_networks
+    else:
+        keys = service_networks.keys()
+    names = set()
+    for key in keys:
+        definition = plan['config'].get('networks', {}).get(key, {})
+        if isinstance(definition, dict):
+            names.add(str(definition.get('name') or f"{plan['project']}_{key}"))
+        else:
+            names.add(f"{plan['project']}_{key}")
+    return names
+
+
+def _inspect_json(identifier, template, target):
+    result = run(['docker', 'inspect', '--format', template, identifier], cwd=target, check=False)
+    if result.returncode or not result.stdout.strip():
+        raise DeployError('无法读取容器运行状态：' + identifier)
+    try:
+        return json.loads(result.stdout)
+    except json.JSONDecodeError as error:
+        raise DeployError('Docker 返回了无法解析的容器状态：' + identifier) from error
+
+
+def _compose_service_ids(plan, target, service):
+    result = run(plan['args'] + ['ps', '-q', service], cwd=target, check=False)
+    if result.returncode:
+        raise DeployError('无法读取 Compose 服务状态：' + service)
+    return [item for item in result.stdout.split() if re.fullmatch(r'[0-9a-fA-F]{12,64}', item)]
+
+
+def _expected_replicas(plan, service):
+    configured = plan['config']['services'].get(service, {})
+    requested = plan.get('counts', {}).get(service) or configured.get('scale', configured.get('deploy', {}).get('replicas', 1))
+    try:
+        return int(requested)
+    except (TypeError, ValueError) as error:
+        raise DeployError('服务副本数不是有效整数：' + service) from error
+
+
+def verify_started_service(plan, target, service, *, audit=False):
+    """确认 Compose 成功返回后，容器真的按解析后的配置运行。"""
+    service_config = plan['config']['services'][service]
+    identifiers = _compose_service_ids(plan, target, service)
+    expected = _expected_replicas(plan, service)
+    if len(identifiers) != expected:
+        raise DeployError(f'服务 {service} 实际运行 {len(identifiers)} 个副本，期望 {expected} 个。')
+    configured_environment = _service_environment(service_config)
+    expected_networks = _configured_network_names(plan, service)
+    if expected == 0:
+        print(f'{service} 配置为零副本。', flush=True)
+        return
+    completed_probe = None
+    for identifier in identifiers:
+        state = _inspect_json(identifier, '{{json .State}}', target)
+        if not state.get('Running'):
+            raise DeployError(f'服务 {service} 的容器未运行：{identifier}')
+        health = state.get('Health') or {}
+        check = service_config.get('healthcheck') or {}
+        expects_health = check and not check.get('disable') and check.get('test') != ['NONE']
+        if (expects_health or health) and health.get('Status') != 'healthy':
+            raise DeployError(f'服务 {service} 的容器健康状态为 {health.get("Status", "unknown")}：{identifier}')
+        live_environment = _inspect_json(identifier, '{{json .Config.Env}}', target)
+        live_environment = dict(item.split('=', 1) for item in live_environment or [] if '=' in item)
+        mismatched = sorted(key for key, value in configured_environment.items()
+                            if live_environment.get(key) != value)
+        if mismatched:
+            raise DeployError('服务 ' + service + ' 的容器环境与生效 Compose 配置不一致：' + ', '.join(mismatched))
+        if expected_networks:
+            live_networks = set(_inspect_json(identifier, '{{json .NetworkSettings.Networks}}', target).keys())
+            missing = sorted(expected_networks - live_networks)
+            if missing:
+                raise DeployError('服务 ' + service + ' 未加入生效网络：' + ', '.join(missing))
+        fixed_ports = [port for port in service_config.get('ports', []) if port.get('published')]
+        if fixed_ports:
+            actual_ports = _inspect_json(identifier, '{{json .HostConfig.PortBindings}}', target) or {}
+            for port in fixed_ports:
+                key = f"{port['target']}/{port.get('protocol', 'tcp')}"
+                published = str(port['published'])
+                bindings = actual_ports.get(key) or []
+                if not any(item['HostPort'] == published and (
+                        not port.get('host_ip') or item['HostIp'] == port['host_ip']) for item in bindings):
+                    raise DeployError(f'{service} 的 {key} 宿主机端口映射与 Compose 不一致。')
+        # Run read-only requests on the actual replica, including legacy Compose files.
+        probe = SERVICE_PROBES.get(service)
+        if service == 'elasticsearch' and configured_environment.get('xpack.security.http.ssl.enabled') == 'false':
+            probe = ['sh', '-ec', 'curl --retry 20 --retry-connrefused --retry-delay 2 -fsS --max-time 6 -u "elastic:$ELASTIC_PASSWORD" '
+                     'http://127.0.0.1:9200/_cluster/health >/dev/null']
+        if probe:
+            completed_probe = PROBE_DESCRIPTIONS.get(service, 'ES 集群健康接口')
+            result = run(['docker', 'exec', identifier, *probe], cwd=target, check=False)
+            if result.returncode:
+                raise DeployError(f'{service} 副本 {identifier[:12]} 功能探测失败：{completed_probe}')
+        if service == 'server' and state.get('StartedAt'):
+            report_component_checks(identifier, state['StartedAt'], target, audit)
+    if service == 'server':
+        switches = {'Kafka 日志消费': configured_environment.get('RULE_KAFKA_ENABLED', '').lower() == 'true',
+                    'ES 日志检索': configured_environment.get('RULE_SEARCH_ENABLED', '').lower() == 'true',
+                    'Kibana Discover': bool(configured_environment.get('KIBANA_PUBLIC_URL')) and
+                                       configured_environment.get('RULE_SEARCH_ENABLED', '').lower() == 'true',
+                    'ClamD 上传扫描': bool(configured_environment.get('UPLOAD_ANTIVIRUS_HOST')),
+                    'Python 模型执行': bool(configured_environment.get('RULE_PYTHON_ENDPOINTS'))}
+        print('server 功能配置：' + '，'.join(name + ('已启用' if enabled else '未启用')
+                                             for name, enabled in switches.items()), flush=True)
+    print(f'{service}: {len(identifiers)} 个副本运行，配置与网络已核对。'
+          + (completed_probe or ('已通过容器健康检查。' if health else '未定义容器健康检查。')), flush=True)
+
+
+def report_component_checks(identifier, started, target, audit):
+    result = run(['docker', 'logs', '--since', started, '--tail', '2000', identifier], cwd=target, check=False)
+    statuses = {}
+    for line in (result.stdout + '\n' + result.stderr).splitlines():
+        match = re.search(r'ComponentConnectionReporter\s*:\s*基础组件(未启用|连接成功|连接失败) '
+                          r'component=(mysql|redis|sftp|clamd|elasticsearch|kibana|python)\b(?: target=(\S+))?', line)
+        if match:
+            statuses[(match[2], match[3])] = match[1]
+    if result.returncode or not statuses:
+        print(f'server {identifier[:12]}：当前启动的最近日志无可用组件探测记录。')
+        return
+    by_component = {}
+    for (component, _), status in statuses.items():
+        by_component.setdefault(component, set()).add(status)
+    summary = {name: ('连接失败' if '连接失败' in values else '连接成功' if '连接成功' in values else '未启用')
+               for name, values in by_component.items()}
+    print(f'server {identifier[:12]} 最近探测：' + '，'.join(k + '=' + v for k, v in sorted(summary.items())))
+    if audit and '连接失败' in summary.values():
+        raise DeployError('应用最近一次组件探测失败：' + '、'.join(k for k, v in summary.items() if v == '连接失败'))
+
+
+SERVICE_PROBES = {
+    'mysql': ['sh', '-ec', 'MYSQL_PWD="$MYSQL_PASSWORD" mysql --protocol=TCP -h127.0.0.1 '
+              '-u"$MYSQL_USER" --connect-timeout=5 --database="$MYSQL_DATABASE" -Nse "SELECT 1" | grep -qx 1'],
+    'redis': ['sh', '-ec', 'REDISCLI_AUTH="$REDIS_PASSWORD" redis-cli --raw ping | grep -qx PONG'],
+    'web': ['sh', '-ec', 'wget -T 5 -qO /dev/null http://127.0.0.1/index.html && '
+            'wget -T 5 -qO- http://127.0.0.1:8080/actuator/health/readiness | grep -q ' + """'"status":"UP"'"""],
+    'python-runtime': ['/opt/supervisor/bin/python', '-m', 'tianshu_runtime.readiness', 'wait'],
+}
+PROBE_DESCRIPTIONS = {'mysql': '应用账号在目标库执行 SELECT 1', 'redis': '认证 PING 返回 PONG',
+                      'web': '首页和代理至 server 的 readiness', 'python-runtime': '管理 RPC 与在线模型就绪'}
+
+
+def preflight_connections(plan, target):
+    """Use a disposable client on the consumer networks, before stopping the installed apps."""
+    for service in plan['services']:
+        if service not in ('server', 'runtime-sdk', 'sdk'):
+            continue
+        consumer = plan['config']['services'][service]
+        env = _service_environment(consumer)
+        endpoints = [(label, env[host], env[port]) for label, host, port in (
+            ('MySQL', 'MYSQL_HOST', 'MYSQL_PORT'), ('Redis', 'REDIS_HOST', 'REDIS_PORT'),
+            ('SFTP', 'ENGINE_SFTP_HOST', 'ENGINE_SFTP_PORT')) if env.get(host) and env.get(port)]
+        for label, host, port in endpoints:
+            if not re.fullmatch(r'[a-zA-Z0-9_.:%-]+', host) or not port.isdecimal() or not 0 < int(port) <= 65535:
+                raise DeployError(f'{service} 的 {label} 连接地址或端口无效。')
+        if not endpoints:
+            continue
+        if service == 'server' and env.get('ENGINE_SFTP_HOST') == 'sftp':
+            validate_local_host_key(plan, target, env)
+        # Reuse networking options without copying published ports, data mounts or secrets.
+        probe = {key: consumer[key] for key in ('image', 'platform', 'extra_hosts', 'dns', 'dns_search',
+                                                  'dns_opt', 'network_mode') if key in consumer}
+        if consumer.get('networks'):
+            probe['networks'] = list(consumer['networks'])
+        probe['entrypoint'] = ['bash', '-ec']
+        probe['read_only'] = True
+        probe['cap_drop'] = ['ALL']
+        name = 'tianshu-connection-probe'
+        overlay = json.dumps({'services': {name: probe}})
+        script = ('while (( $# )); do '
+                  """if ! timeout 5 bash -c 'exec 3<>"/dev/tcp/$1/$2"' probe "$2" "$3"; then """
+                  'echo "CHECK_FAILED=$1"; exit 1; fi; shift 3; done')
+        argv = [value for endpoint in endpoints for value in endpoint]
+        result = run(plan['args'] + ['-f', '-', 'run', '--rm', '--no-deps', '-T', name, script, 'probe', *argv],
+                     cwd=target, input_text=overlay, check=False)
+        for label, host, port in endpoints:
+            if f'CHECK_FAILED={label}' in result.stdout.splitlines():
+                raise DeployError(f'{service} 无法从应用网络连接 {label} {host}:{port}。核对生效 env、'
+                                  '网络和监听端口。同机随包服务使用 mysql:3306、redis:6379、sftp:2222。')
+        if result.returncode:
+            raise DeployError(f'{service} 网络预检容器失败，请核对镜像中的 bash、timeout 及网络配置。')
+        print(service + ' TCP 连接通过：' + '、'.join(f'{label}={host}:{port}' for label, host, port in endpoints))
+
+
 def detect_compose():
     for command in (['docker', 'compose'], ['docker-compose']):
         try:
@@ -191,6 +390,15 @@ def compose_plan(command, target, files, project=None, containers=(), sdk=False,
             effective = config['services']['server'].get('environment', {})
             if any(effective.get(key) != value for key, value in original.items()):
                 raise DeployError('旧版 server 连接映射与现场环境覆盖冲突，请核对生效的 env_file。')
+    inherited = set()
+    for path in env_files:
+        assignments = re.findall(r'(?m)^\s*(?:export\s+)?([A-Za-z_][A-Za-z_0-9]*)\s*=',
+                                 path.read_text(encoding='utf-8-sig'))
+        inherited.update(set(assignments).intersection(os.environ))
+    inherited.discard('SPRING_SQL_INIT_MODE')  # explicitly forced by the ZIP upgrade entry
+    if inherited:
+        print('Compose 同名环境变量优先于 ' + '、'.join(map(str, env_files)) + '：'
+              + ', '.join(sorted(inherited)) + '。如需文件值，请 unset 对应变量。', flush=True)
     counts = {}
     for item in containers:
         name = item['Config']['Labels']['com.docker.compose.service']
@@ -376,7 +584,7 @@ def single_service_plan(command, target, service, project=None, files=(), local_
             first = labels.get('com.docker.compose.project.config_files', '').split(',')[0]
             if not first or Path(first).resolve().parent != docker_dir:
                 raise DeployError('项目名已被其他安装目录使用：' + plan['project'])
-    args = plan['args'] + ['up', '-d', '--no-deps', '--no-recreate', '--remove-orphans=false',
+    args = plan['args'] + ['up', '-d', '--no-deps', '--remove-orphans=false',
                            '--wait', '--wait-timeout', '900' if service == 'upload-clamd' else '300']
     replicas = plan['counts'].get(service) or saved.get(key, {}).get('counts', {}).get(service)
     if replicas:
@@ -649,6 +857,30 @@ def es_directories(plan, target, dry_run):
         path.chmod(0o770)
 
 
+def local_host_keys(identifier):
+    started = run(['docker', 'inspect', '--format', '{{.State.StartedAt}}', identifier]).stdout.strip()
+    logs = run(['docker', 'logs', '--since', started, '--tail', '2000', identifier])
+    return set(re.findall(r'SFTP host fingerprint (SHA256:[A-Za-z0-9+/]{43})(?=\s|$)', logs.stdout + '\n' + logs.stderr))
+
+
+def validate_local_host_key(plan, target, env):
+    expected = env.get('ENGINE_SFTP_HOST_FINGERPRINT', '')
+    if not expected:
+        raise DeployError('本机 SFTP 缺少 ENGINE_SFTP_HOST_FINGERPRINT，请先核对 SFTP 启动日志。')
+    networks = _configured_network_names(plan, 'server')
+    for items in container_groups(target, services={'sftp'}).values():
+        for item in items:
+            identifier = item['_id']
+            attached = _inspect_json(identifier, '{{json .NetworkSettings.Networks}}', target) or {}
+            if not any('sftp' in (attached[name].get('Aliases') or []) for name in networks.intersection(attached)):
+                continue
+            if not _inspect_json(identifier, '{{json .State}}', target).get('Running'):
+                continue
+            pins = local_host_keys(identifier)
+            if pins and pins != {expected}:
+                raise DeployError('应用配置的 ENGINE_SFTP_HOST_FINGERPRINT 与本安装 SFTP 当前启动日志不符，请核对指纹。')
+
+
 def pin_local_sftp(command, target, plan):
     env_file = (target / 'config' if (target / LAYOUT_FILE).is_file() else target) / '.env.server'
     if env_file not in plan['env_files']:
@@ -662,15 +894,15 @@ def pin_local_sftp(command, target, plan):
     settings = json.loads(rendered.stdout)['services']['pin']['environment']
     if settings['HOST'] != 'sftp':
         return
-    if settings['PIN']:
-        return  # The server enforces the configured pin even after log rotation.
     # Read only the latest startup of the actual local SFTP container, never trust a remote SSH handshake.
     ids = run(plan['args'] + ['ps', '-q', 'sftp'], cwd=target).stdout.split()
     if len(ids) != 1:
         raise DeployError('无法唯一确认本安装的 SFTP 容器。')
-    started = run(['docker', 'inspect', '--format', '{{.State.StartedAt}}', ids[0]]).stdout.strip()
-    logs = run(['docker', 'logs', '--since', started, '--tail', '2000', ids[0]])
-    pins = set(re.findall(r'SFTP host fingerprint (SHA256:[A-Za-z0-9+/]{43})(?=\s|$)', logs.stdout + '\n' + logs.stderr))
+    pins = local_host_keys(ids[0])
+    if settings['PIN']:
+        if pins and pins != {settings['PIN']}:
+            raise DeployError('本次 SFTP 启动日志与 ENGINE_SFTP_HOST_FINGERPRINT 不符，请核对主机密钥。')
+        return  # after log rotation, the application still verifies the configured pin
     if len(pins) != 1:
         raise DeployError('请从该 SFTP 容器的启动日志核对 ENGINE_SFTP_HOST_FINGERPRINT。')
     pin = pins.pop()
@@ -783,6 +1015,8 @@ def start_requested(command, target, names, project=None, files=(), dry_run=Fals
     for name in services:
         plan, args = single_service_plan(command, target, name, project, files, local_stack='mysql' in services,
                                          python_stack='python-runtime' in services)
+        if name in ('server', 'runtime-sdk') and not dry_run:
+            preflight_connections(plan, target)
         if name == 'kibana':
             check_kibana_ports(plan, target)
         if name == 'python-runtime':
@@ -795,12 +1029,15 @@ def start_requested(command, target, names, project=None, files=(), dry_run=Fals
             authorize_search(command, target, plan, name, release=release, dry_run=dry_run)
         print(' '.join(shlex.quote(s) for s in args), flush=True)
         if not dry_run:
+            since = datetime.now(timezone.utc).isoformat()
             result = subprocess.run(args, cwd=target, timeout=1800)
             if result.returncode:
+                report_start_failure(plan, target, args[-1], since)
                 if name == 'kibana':
                     raise DeployError(f'Compose 启动 kibana 失败，退出码 {result.returncode}。'
                                       '若日志提示 Bind 或 port is already allocated，请用 ss -ltnp 核对宿主机监听端口。')
                 raise DeployError(f'Compose 启动 {args[-1]} 失败，退出码 {result.returncode}。')
+            verify_started_service(plan, target, args[-1])
             if name == 'sftp':
                 pin_local_sftp(command, target, plan)
         if name == 'elasticsearch':
@@ -827,6 +1064,42 @@ def start_service(argv):
             cleanup.callback(lock.rmdir)
         start_requested(command, target, options.service, options.project_name, options.file, options.dry_run,
                         python_offline=options.python_offline)
+
+
+def verify_service(argv):
+    parser = argparse.ArgumentParser(prog='install-release.sh verify', description='核对已部署服务的运行态配置和健康状态')
+    parser.add_argument('service', nargs='*', help='省略或 all 检查本安装已部署服务，core 检查同机基础服务')
+    parser.add_argument('-p', '--project-name')
+    parser.add_argument('-f', '--file', action='append', default=[])
+    options = parser.parse_args(argv)
+    target = Path.cwd().resolve()
+    check_install_layout(target)
+    command = detect_compose()
+    names = options.service or ['all']
+    if names == ['all']:
+        groups = container_groups(target, services=None)
+        installed = {item['Config']['Labels']['com.docker.compose.service']
+                     for (project, _), items in groups.items() for item in items
+                     if not options.project_name or project == options.project_name}
+        if (target / LAYOUT_FILE).is_file():
+            for row in json.loads((target / LAYOUT_FILE).read_text(encoding='utf-8'))['projects']:
+                if not options.project_name or row['project'] == options.project_name:
+                    installed.update(row['services'])
+        names = [s for s in installed if s in SERVICE_STACKS or s == 'sdk']
+        if not names:
+            raise DeployError('本安装尚未发现已部署服务。')
+    elif any(s not in SERVICE_STACKS.keys() | SERVICE_ALIASES.keys() | {'core'} for s in names):
+        parser.error('未知服务；请运行 services 查看服务清单，all 单独使用')
+    failures = []
+    for name in ordered_services(names):
+        try:
+            plan, args = single_service_plan(command, target, name, options.project_name, options.file)
+            verify_started_service(plan, target, args[-1], audit=True)
+        except DeployError as error:
+            failures.append(f'{name}: {error}')
+    if failures:
+        raise DeployError('运行态核验失败：\n' + '\n'.join(failures))
+    print('服务运行态核验完成。', flush=True)
 
 
 def discover_plans(command, target, sdk=False, client_only=False):
@@ -941,18 +1214,34 @@ def start_apps(plans, target, backup=None, python_offline=False):
                 args += ['--pull', 'never']
             if service in plan['counts']:
                 args += ['--scale', service + '=' + str(plan['counts'][service])]
-            if service == 'server' and backup is not None:
-                since = datetime.now(timezone.utc).isoformat()
-                try:
-                    run(plan['args'] + args + [service], cwd=target)
-                finally:
-                    save_schema_upgrade_log(plan, target, backup, since)
-            else:
+            since = datetime.now(timezone.utc).isoformat()
+            try:
                 run(plan['args'] + args + [service], cwd=target)
-                if service == 'python-runtime':
-                    for index in range(1, plan['counts'].get(service, 1) + 1):
-                        run(plan['args'] + ['exec', '-T', '--index', str(index), service, '/opt/supervisor/bin/python',
-                                           '-m', 'tianshu_runtime.readiness', 'wait'], cwd=target)
+            except (DeployError, subprocess.TimeoutExpired):
+                report_start_failure(plan, target, service, since)
+                raise
+            finally:
+                if service == 'server' and backup is not None:
+                    save_schema_upgrade_log(plan, target, backup, since)
+            verify_started_service(plan, target, service)
+
+
+def report_start_failure(plan, target, service, since):
+    args = plan['args'] + ['logs', '--no-color', '--since', since, '--tail', '400', service]
+    print('启动失败，查看本次服务日志：' + ' '.join(map(shlex.quote, args)), file=sys.stderr)
+    # Match known signatures, never echo raw exception text (connection strings may contain credentials).
+    try:
+        logs = run(args, cwd=target, check=False)
+        signatures = {'Server key did not validate': 'SFTP 主机指纹不匹配，请核对 ENGINE_SFTP_HOST_FINGERPRINT',
+                      'RedisConnectionFailureException': 'Redis 连接失败，请核对 REDIS_HOST、REDIS_PORT 和认证',
+                      'WRONGPASS': 'Redis 拒绝认证，请核对实际实例的 REDIS_PASSWORD',
+                      'Communications link failure': 'MySQL 连接失败，请核对 MYSQL_HOST、MYSQL_PORT',
+                      'Access denied for user': 'MySQL 拒绝认证，请核对应用账户与授权'}
+        for signature, hint in signatures.items():
+            if signature in logs.stdout:
+                print(hint, file=sys.stderr)
+    except (OSError, DeployError, subprocess.TimeoutExpired):
+        pass  # preserve the original startup failure
 
 
 def save_schema_upgrade_log(plan, target, backup, since):
@@ -1289,6 +1578,8 @@ def deploy(release, target, command, sdk=False, client_only=False, migration=Non
     validate_layout(release, target)
     plans = discover_plans(command, target, sdk, client_only)
     for plan in plans:
+        preflight_connections(plan, target)
+    for plan in plans:
         if 'server' in plan['services']:
             env = plan['config']['services']['server'].get('environment', {})
             if 'RULE_ENGINE_SFTP_BIND' in env and not all(env.get(key) for key in (
@@ -1362,7 +1653,7 @@ def deploy(release, target, command, sdk=False, client_only=False, migration=Non
                 item['destination'].rename(item['stage'] / 'failed')
                 if (item['stage'] / 'old').exists():
                     (item['stage'] / 'old').rename(item['destination'])
-        print('部署失败；原制品已保留/恢复，应用保持停止。请检查迁移与数据库兼容性后重新部署。', file=sys.stderr)
+        print('部署失败；原制品已保留/恢复，应用保持停止。请根据上方失败服务及日志修复后重新部署。', file=sys.stderr)
         raise
     finally:
         for item in artifacts:
@@ -1376,6 +1667,8 @@ def main():
         return service_catalog()
     if sys.argv[1:2] == ['start']:
         return start_service(sys.argv[2:])
+    if sys.argv[1:2] in (['verify'], ['status']):
+        return verify_service(sys.argv[2:])
     parser = argparse.ArgumentParser(description='校验、备份、更新 JAR/dist 并重启应用；保留共享基础设施。')
     parser.add_argument('--target', type=Path, default=Path.cwd(), help='固定安装目录，默认当前目录')
     parser.add_argument('--install-app', action='store_true', help='在已配置数据库和 Redis 的新安装目录准备应用部署文件')
