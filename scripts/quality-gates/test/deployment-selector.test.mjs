@@ -27,6 +27,10 @@ test('标准发布入口附带可离线阅读的选择页，包名取本次实�
   try {
     packager.writeDeploymentSelector(root, dir, zip)
     const html = readFileSync(join(dir, 'DEPLOY.html'), 'utf8')
+    assert.equal(readFileSync(join(dir, 'docs/deployment-selector.html'), 'utf8'), html)
+    packager.writeDeploymentReadme(root, dir)
+    assert.ok(readFileSync(join(dir, 'README-DEPLOY.md'), 'utf8').includes('(docs/deployment.html#deployment-selector)'))
+    assert.doesNotMatch(html, /tianshu-deployment-VERSION\.zip/)
     assert.ok(html.includes(zip))
     assert.doesNotMatch(html, /prepare-install|--local|start core|<script[^>]+src=/)
     assert.ok(!packager.entryScripts.includes('prepare-install.sh'))
@@ -144,4 +148,19 @@ test('同机 SDK 复用应用网络和已有 Redis，不单独部署一套数据
   })
   assert.equal(sdk.networks['rule-engine'].external, true)
   assert.deepEqual(Object.keys(sdk.services), ['runtime-sdk'])
+})
+
+test('手册首页和上传指南都能进入内嵌清单，下载版复用同一份离线工具', () => {
+  const read = name => readFileSync(join(root, 'docs', name), 'utf8')
+  const target = 'deployment.html#deployment-selector'
+  for (const name of ['index.html', 'server-upload.html', 'README.md', 'deployment-quickstart.md']) {
+    assert.ok(read(name).includes(target), name)
+  }
+  const tutorial = read('deployment.html')
+  assert.ok(tutorial.includes('href="#deployment-selector"'))
+  assert.equal(tutorial.match(/id="deployment-selector"/g)?.length, 1)
+  assert.match(tutorial, /<iframe[^>]*src="deployment-selector\.html\?embed=1"/)
+  assert.match(tutorial, /<a href="deployment-selector\.html" download="DEPLOY.html"/)
+  assert.doesNotMatch(read('deployment-selector.html'), /<script[^>]+src=|<link[^>]+stylesheet/)
+  assert.ok(read('deployment.md').includes('deployment-selector.html'))
 })

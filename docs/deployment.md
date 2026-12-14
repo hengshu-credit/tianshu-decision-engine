@@ -1,8 +1,12 @@
 # 天枢决策引擎部署与接入
 
-本文介绍运行环境、Compose 部署参数与业务接入。上传服务器请先按 [部署与升级流程](server-upload.md) 执行，保护原配置、数据卷和加密主密钥。
+本文介绍运行环境、Compose 部署参数与业务接入。已有实例请按[更新指南](server-upload.md)操作，保留原配置、数据卷和加密主密钥。
 
 Docker 相关命令的单一入口是 [`docker/README.md`](../docker/README.md)，其中按服务端/客户端分离、外接数据库及完整单机 Compose 说明启动、验证和更新流程；本文保留参数、安全和业务接入细节。
+
+## 离线部署清单
+
+在[部署教程内使用清单](deployment.html#deployment-selector)，或[单独打开清单](deployment-selector.html)。填写实际 ZIP 文件名和新目录，按需选择本机服务，核对文件、挂载、配置模板和启动命令。默认只列出 server、web，外部依赖仅填写连接信息。页面不执行命令。点击“下载离线版”可将清单保存为单个 `DEPLOY.html`，在没有网络的电脑上打开。
 
 ## 管理员初始化与恢复
 
@@ -136,28 +140,22 @@ Compose 还会使用 `MYSQL_PUBLIC_PORT`、`REDIS_PUBLIC_PORT`、`CONSOLE_PUBLIC
 
 ### 数据库与基础设施
 
-```bash
-cp .env.server.example .env.server
-cp .env.client.example .env.client
-# 编辑 .env.server，替换全部 replace-with-* 占位值
-docker compose --env-file .env.client --env-file .env.server -f docker/docker-compose.mysql.yml up -d
-docker compose --env-file .env.client --env-file .env.server -f docker/docker-compose.redis.yml up -d
-# 选择外部数据库应用模式时单独执行：
-# docker compose --env-file .env.client --env-file .env.server -f docker/docker-compose.yml up -d
-# 选择完整单机模式时改为一条命令：
-# docker compose --env-file .env.client --env-file .env.server -f docker/docker-compose.full.yml up -d
-```
+首次安装请先使用[离线部署清单](deployment.html#deployment-selector)，按需解压文件并填写 `.env.server`。只有部署独立 SDK 时才需配置 `.env.client`。外部 MySQL、Redis、SFTP 只填写实际连接参数，跳过对应的本机启动命令。
 
-PowerShell 可使用 `Copy-Item .env.server.example .env.server
-Copy-Item .env.client.example .env.client`。Compose 不再提供 MySQL/Redis 共享默认密码；全新数据卷会根据 `MYSQL_USERNAME`、`MYSQL_PASSWORD` 创建应用账号。已有数据卷升级时，需由数据库管理员按最小权限原则预先创建或更新该账号。
+以下两条命令分别用于明确选择在本机运行 MySQL 或 Redis 的场景。新建数据库时使用独立凭据，复用已有库时请核对账号权限和备份。
+
+```bash
+docker compose --env-file .env.server -f docker/docker-compose.mysql.yml up -d --no-deps --wait mysql
+docker compose --env-file .env.server -f docker/docker-compose.redis.yml up -d --no-deps --wait redis
+```
 
 #### 复用已经运行的 Compose 容器
 
 如果 MySQL 和 Redis 已由 Docker Compose 启动，不需要再次创建容器。确认端口和健康状态：
 
 ```powershell
-docker compose --env-file .env.client --env-file .env.server -f docker/docker-compose.mysql.yml ps
-docker compose --env-file .env.client --env-file .env.server -f docker/docker-compose.redis.yml ps
+docker compose --env-file .env.server -f docker/docker-compose.mysql.yml ps
+docker compose --env-file .env.server -f docker/docker-compose.redis.yml ps
 ```
 
 服务端在宿主机上用 Maven 启动时，将 `.env.server` 设置为：

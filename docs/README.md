@@ -2,6 +2,12 @@
 
 `index.html` 是面向业务配置人员的前端控制台操作手册，复用 `docs/project-usage/` 下的真实页面截图，不依赖外部 CDN。当前页面按 17 个一级入口整理，重点展示九类规则的设计器与表达式追踪树、外数供应商/API/调用追踪、分流实验/分流追踪树，以及审批、离线迁移和账户权限。功能演示图统一按 2560 × 1440（2K）视口采集。
 
+## 离线部署清单
+
+从首页「部署与接入」进入[离线部署清单](deployment.html#deployment-selector)。也可以在部署教程顶部点击「离线部署清单」。选择需要在本机运行的服务，即可查看目录、挂载、配置模板和逐项命令。使用外部依赖时保留「外部已有」，页面不会执行命令或保存配置。
+
+点击「下载离线版」保存为 `DEPLOY.html`，或[单独打开清单](deployment-selector.html)。在线手册使用通用包名，操作时请替换为实际 ZIP 文件名。随发布包提供的清单已预填本版文件名。
+
 ## 本地预览
 
 新增台账功能的文章、版本、时间线、素材权限与安全检测配置见 [台账记录](ledger-records.md)。
@@ -16,7 +22,7 @@ python -m http.server 4173 --directory docs
 
 ## GitHub Pages
 
-`.github/workflows/pages.yml` 会在 `master` 分支的 `docs/` 内容变化时，将整个 `docs/` 目录发布到 GitHub Pages。部署完成后访问：
+`.github/workflows/pages.yml` 在 `master` 分支的推送通过 CI 后，将该提交的整个 `docs/` 目录发布到 GitHub Pages。部署完成后访问：
 
 <https://hengshu-credit.github.io/tianshu-decision-engine/>
 

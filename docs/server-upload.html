@@ -6,7 +6,10 @@
 <p><a href="deployment.html">返回部署参数与业务接入</a></p>
 <h1>共享环境与应用版本部署</h1>
 <p><strong>当前实现为重启式更新，会中断应用。</strong> 针对 16 GB / 4 核或更高配置，目标方案采用常驻网关和蓝绿双版本，设计及实施缺口见 <a href="blue-green-deployment-design.md">蓝绿部署设计</a>。本页命令尚不具备在线切流能力。</p>
-<p>固定外层目录为 <code>/root/tianshu-decision-engine</code>。外层原有 <code>.env.server</code>、<code>.env.client</code> 只是备份，<strong>不作为启动配置</strong>；当前运行配置来自旧 <code>deploy-prod</code> 内的 env。一次性整理后，生效配置放到外层 <code>config/</code>，MySQL、Redis、Kafka 和固定部署定义放到外层 <code>docker/</code>，内层只管理应用版本。</p>
+<h2>首次部署先选服务</h2>
+<p>在<a href="deployment.html#deployment-selector">离线部署清单</a>中填写 ZIP 文件名和新目录，选择本机服务，核对文件和命令后再逐项执行。外部 MySQL、Redis 和 SFTP 只填写连接配置。也可以<a href="deployment-selector.html" target="_blank" rel="noopener">单独打开清单</a>。</p>
+<h2>已有共享目录</h2>
+<p>以下仅适用于已有共享布局。固定外层目录为 <code>/root/tianshu-decision-engine</code>。外层原有 <code>.env.server</code>、<code>.env.client</code> 只是备份，<strong>不作为启动配置</strong>；当前运行配置来自旧 <code>deploy-prod</code> 内的 env。一次性整理后，生效配置放到外层 <code>config/</code>，MySQL、Redis、Kafka 和固定部署定义放到外层 <code>docker/</code>，内层只管理应用版本。</p>
 <pre><code class="language-text">/root/tianshu-decision-engine/
 ├── .env.server / .env.client        # 原来的备份，保留不改、不用于启动
 ├── config/
@@ -37,25 +40,20 @@
 └── tianshu-deployment-版本.zip.sha256
 </code></pre>
 <p>Compose 自动兼容现代 <code>docker compose</code> 与 <code>docker-compose</code>，优先前者；要求支持 <code>config --format json</code>、<code>up --wait</code>，不支持旧 Python Compose v1。服务器需要 Python 3.8+ 标准库和 Docker，无需 Maven、Node.js 或第三方 Python 包。构建入口见 <a href="release-packaging.md">跨平台发布构建</a>。</p>
-<h2>日常更新：五行命令</h2>
-<p>ZIP 和同名校验文件上传到外层固定目录。完成下面“一次性目录整理”后，每次更新只需要这五行，替换包文件名即可：</p>
-<pre><code class="language-bash">cd /root/tianshu-decision-engine &amp;&amp;
-PKG=包文件名.zip &amp;&amp;
-sha256sum -c &quot;$PKG.sha256&quot; &amp;&amp; test ! -L deploy-prod &amp;&amp; mkdir -p deploy-prod/releases &amp;&amp; test ! -L deploy-prod/releases &amp;&amp;
-RELEASE_DIR=$(mktemp -d &quot;$PWD/deploy-prod/releases/update-XXXXXXXX&quot;) &amp;&amp; python3 -X utf8 -m zipfile -e &quot;$PKG&quot; &quot;$RELEASE_DIR&quot; &amp;&amp;
-python3 -X utf8 &quot;$RELEASE_DIR/deploy.py&quot; --target &quot;$PWD&quot;
-</code></pre>
-<p>新包入口文档使用 ASCII 文件名 <code>README-DEPLOY.md</code>，正文仍为 UTF-8 中文。推荐按上述命令用 Python 标准库解压，避免解压工具与 locale 对中文文件名处理不一致。旧包若报 <code>README-部署.md</code> 缺失或校验失败，先核对 ZIP 的 SHA256，再用上述命令重新解压到新的 releases 子目录；不要覆盖运行目录、手工修改校验清单或跳过校验。</p>
-<p>脚本读取 <code>config/</code> 内的 env 和外层固定 Compose；只替换 <code>deploy-prod/current</code> 的 JAR、前端及版本信息，按原项目名和副本数重建应用并等待健康检查。MySQL、Redis、Kafka 不停止、不重建，外层 env 备份不复制、不比对、不覆盖。</p>
+<h2 id="update">已有部署的日常更新</h2>
+<p>在原安装目录上传 ZIP 和同名 <code>.zip.sha256</code>，将以下文件名替换为实际包名。更新会短暂停止应用，请预留维护窗口并备份数据库和生效配置。</p>
+<pre><code class="language-bash">bash install-release.sh 本次发布包.zip</code></pre>
+<p>入口校验 ZIP 并暂存完整发布件。平铺安装从根目录读取配置，共享布局从 <code>config/</code> 读取配置。普通更新保留原项目名、网络、端口和数据卷，不会为外部依赖创建本机服务。</p>
 <p><strong>只有新版健康检查通过，更新前的 current 才成为 previous。</strong> 已有 previous 移到本次 <code>history/update-*/older-previous/</code>，不自动删除。升级失败会恢复当前应用文件并保持应用停止，previous 保持原样；文件恢复不代表数据库回退。无 SDK 的环境不启动 SDK，已有 SDK 自动更新；独立 SDK 可使用 <code>--client-only</code>。</p>
 <h2>一次性目录整理：适用于现有 deploy-prod 环境</h2>
 <p>这一步只搬迁目录并恢复原来正在部署的版本，<strong>不安装新 JAR，不运行本次包的数据库迁移脚本</strong>。不要把外层备份 env 复制进 deploy-prod。</p>
-<p>先按上面的前四行校验并解压新包，然后把第五行改为：</p>
-<pre><code class="language-bash">python3 -X utf8 &quot;$RELEASE_DIR/deploy.py&quot; --target &quot;$PWD&quot; --adopt-layout
-</code></pre>
-<p>整理完成后，在同一会话执行普通更新即可：</p>
-<pre><code class="language-bash">python3 -X utf8 &quot;$RELEASE_DIR/deploy.py&quot; --target &quot;$PWD&quot;
-</code></pre>
+<p>只在维护窗口使用下列命令整理旧布局。先核对包名和目录，保护已有配置。</p>
+<pre><code class="language-bash">cd /root/tianshu-decision-engine &amp;&amp;
+PKG=本次发布包.zip &amp;&amp;
+sha256sum -c "$PKG.sha256" &amp;&amp; test ! -L deploy-prod &amp;&amp; mkdir -p deploy-prod/releases &amp;&amp; test ! -L deploy-prod/releases &amp;&amp;
+RELEASE_DIR=$(mktemp -d "$PWD/deploy-prod/releases/update-XXXXXXXX") &amp;&amp; (umask 022 &amp;&amp; python3 -X utf8 -m zipfile -e "$PKG" "$RELEASE_DIR") &amp;&amp;
+python3 -X utf8 "$RELEASE_DIR/deploy.py" --target "$PWD" --adopt-layout</code></pre>
+<p>整理完成后，在原安装目录按<a href="#update">日常更新步骤</a>执行更新。</p>
 <p>整理过程会：</p>
 <ol>
 <li>从旧容器读取原项目名、部署文件、服务和副本数；核对实际挂载与旧 Compose 一致。缺失容器、路径不符或数据卷名称不符时，在停止服务前拒绝整理，不猜测项目名。</li>
@@ -67,7 +65,7 @@ python3 -X utf8 &quot;$RELEASE_DIR/deploy.py&quot; --target &quot;$PWD&quot;
 <p>原文件与恢复摘要保存在 <code>legacy/before-layout-*/sdk-mount-recovery/</code>，不会覆盖外层 env 备份。若 SDK 恢复已成功、后续目录整理失败，回退到旧目录时仍保留取回的运行版 JAR 和修正后的有效路径；不能再把 SDK 指向已失效的外层路径。原内层文件与配置始终保留在恢复备份中。此恢复不修改新发布包或其校验清单。</p>
 <p><strong>第一次整理会有维护窗口，以后的普通更新只动应用。</strong> 提前完成数据库可恢复备份；二进制决策制品的 MySQL 备份使用 <code>--hex-blob</code> 配合 <code>--result-file</code> 或容器内原始管道。外部 MySQL/Redis/Kafka 不会被此命令管理；只整理本机旧目录对应的容器。自定义制品路径、目录外 override、外层已有 docker/config 或其他非标准结构会被拒绝，避免覆盖现有环境。</p>
 <p>整理后正常运维用 <code>--env-file config/.env.server</code> 或 <code>config/.env.client</code>，Compose 文件仍在 <code>docker/</code>。项目名以原部署和 <code>.deployment-layout.json</code> 记录为准，不能改名，也不要执行 <code>down -v</code> 或 <code>--remove-orphans</code>。Nginx Proxy Manager、HTTPS、端口和主密钥保持原值。</p>
-<p>本页的自动整理面向已经运行的旧 deploy-prod 安装。尚未安装的机器先按 <a href="../docker/README.md">Docker 部署说明</a> 初始化原部署；旧平铺安装的手工操作与回退保留在 <a href="deployment-flat-legacy.md">旧版维护说明</a>，不要把其中根目录 env 的用法套到整理后的环境。</p>
+<p>本页的自动整理面向已经运行的旧 deploy-prod 安装。尚未安装的机器先按 <a href="deployment.html#deployment-selector">离线部署清单</a> 选择服务和安装目录；旧平铺安装的手工操作与回退保留在 <a href="deployment-flat-legacy.md">旧版维护说明</a>，不要把其中根目录 env 的用法套到整理后的环境。</p>
 <h2>有数据库迁移的应用更新</h2>
 <p>业务库结构由 server 启动时统一升级。如需执行自备维护脚本，可在普通更新的最后一行追加以下参数。</p>
 <pre><code class="language-text">--migration-script /root/tianshu-decision-engine/本次迁移.sh

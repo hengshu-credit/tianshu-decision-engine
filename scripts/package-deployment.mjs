@@ -52,13 +52,16 @@ export const entryScripts = ['install-release.sh', 'compose-down.sh']
 export function writeDeploymentSelector(sourceRoot, stageRoot, archiveName) {
   if (!/^tianshu-deployment-[a-z0-9_-]+\.zip$/i.test(archiveName)) throw new Error('发布包名称无效')
   const html = readFileSync(path.join(sourceRoot, 'docs/deployment-selector.html'), 'utf8')
-  writeFileSync(path.join(stageRoot, 'DEPLOY.html'), html.replace('tianshu-deployment-VERSION.zip', archiveName))
+  const rendered = html.replace('tianshu-deployment-VERSION.zip', archiveName)
+  mkdirSync(path.join(stageRoot, 'docs'), { recursive: true })
+  writeFileSync(path.join(stageRoot, 'DEPLOY.html'), rendered)
+  writeFileSync(path.join(stageRoot, 'docs/deployment-selector.html'), rendered)
 }
 
 export function writeDeploymentReadme(sourceRoot, stageRoot) {
   // 入口路径使用 ASCII，兼容对 ZIP UTF-8 文件名支持不一致的解压工具。
   writeFileSync(path.join(stageRoot, 'README-DEPLOY.md'), readFileSync(path.join(sourceRoot, 'docs', 'server-upload.md'), 'utf8')
-    .replace(/\]\(([\w-]+\.md)(?=[)#])/g, '](docs/$1')
+    .replace(/\]\(([\w-]+\.(?:md|html))(?=[)#])/g, '](docs/$1')
     .replaceAll('(../docker/', '(docker/'))
 }
 

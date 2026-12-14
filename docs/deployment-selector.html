@@ -49,6 +49,24 @@ details pre{margin-top:9px}
 footer{font-size:13px;color:var(--muted);border-top:1px solid var(--line);margin-top:20px;padding-top:14px}
 #external{overflow-wrap:anywhere}
 @media(max-width:840px){main{grid-template-columns:1fr}.wrap{padding:18px 14px}article,aside{padding:16px}h1{font-size:23px}.brand{flex-wrap:wrap}}
+/* 教程已提供标题与操作入口，内嵌时沿用手册的阅读主题。 */
+:root.embedded{background:transparent;--blue:#364acb;--line:#e2e8f2}
+.embedded header{display:none}
+.embedded .wrap{padding:14px 0 0;max-width:none;gap:14px}
+.embedded :is(aside,article,pre,button,select,input){border-radius:0}
+@media(min-width:730px){
+  .embedded main{grid-template-columns:clamp(300px,39%,365px) minmax(0,1fr)}
+  .embedded :is(aside,article){padding:clamp(15px,2vw,22px)}
+}
+:root.embedded.dark{color-scheme:dark;color:#ecf1ff;--muted:#b7c1dd;--line:#354170;--blue:#b1beff;--soft:#212d54}
+.embedded.dark :is(aside,article,select,input,button){background:#171c34;border-color:var(--line)}
+.embedded.dark .row{border-color:var(--line)}
+.embedded.dark :is(pre.light,.tip){background:#20294b;color:#e2e8ff}
+.embedded.dark .n{color:#10142d}
+.embedded.dark .tag{color:#b1beff}
+.embedded.dark .tag.dependency{color:#95ecd6;background:#103c3b}
+.embedded.dark #error{background:#462b36;color:#ffceba}
+.embedded.dark select.local,.embedded.dark button:hover{background:var(--soft);border-color:#8397ff}
 @media print{main{display:block}.wrap{padding:0}article,aside{box-shadow:none;border:none}button{display:none}header,header *,pre{color:black!important;background:white!important}details pre{display:block}}
 </style>
 </head>
@@ -61,7 +79,8 @@ footer{font-size:13px;color:var(--muted);border-top:1px solid var(--line);margin
 <main class="wrap">
 <aside>
   <h2>安装位置</h2>
-  <label class="field">发布包文件名<input id="archive" value="tianshu-deployment-VERSION.zip" spellcheck="false"></label>
+  <label class="field">发布包文件名<input id="archive" value="tianshu-deployment-VERSION.zip" spellcheck="false" aria-describedby="archive-hint"></label>
+  <small id="archive-hint">请将 VERSION 替换为发布包文件名中的实际版本。</small>
   <label class="field">新安装目录<input id="destination" value="/root/tianshu-decision-engine" spellcheck="false"></label>
   <div class="heading"><h2>依赖选择</h2><button id="reset" type="button">恢复默认</button></div>
   <p class="muted">外接只配置地址与凭据。只有选择“本机部署”才会列出对应的本机启动命令。</p>
@@ -253,6 +272,9 @@ function planDeployment(choices, archive, destination) {
 }
 </script>
 <script>
+const embedded = window.parent !== window && new URLSearchParams(location.search).get('embed') === '1'
+// 在构建表单之前保存初始模板，导出时不带走用户选择或生成的命令。
+const originalPage = embedded && location.protocol === 'file:' ? '<!doctype html>\n' + document.documentElement.outerHTML : null
 const byId = id => document.getElementById(id)
 const options = [
   ['mysql','MySQL','业务数据与配置','external'],
@@ -289,6 +311,7 @@ for (const [key,title,desc,initial] of options) {
   byId('choices').append(row)
 }
 function refresh() {
+  byId('archive-hint').hidden = !byId('archive').value.includes('VERSION')
   const choices = {}
   for (const [key] of options) {
     choices[key] = byId(key).value
@@ -338,6 +361,26 @@ for (const button of document.querySelectorAll('[data-copy]')) {
   }
 }
 refresh()
+if (embedded) {
+  document.documentElement.classList.add('embedded')
+  window.addEventListener('message', event => {
+    if (event.source !== window.parent || (location.protocol !== 'file:' && event.origin !== location.origin)) return
+    if (event.data?.type === 'deployment-selector-theme') {
+      document.documentElement.classList.toggle('dark', event.data.dark === true)
+    } else if (event.data?.type === 'deployment-selector-download' && originalPage) {
+      const link = document.createElement('a')
+      link.href = URL.createObjectURL(new Blob([originalPage], { type: 'text/html;charset=utf-8' }))
+      link.download = 'DEPLOY.html'
+      link.click()
+      setTimeout(() => URL.revokeObjectURL(link.href), 1000)
+    }
+  })
+  const observer = new ResizeObserver(() => {
+    const height = Math.ceil(document.body.getBoundingClientRect().height)
+    window.parent.postMessage({ type: 'deployment-selector-height', height }, location.protocol === 'file:' ? '*' : location.origin)
+  })
+  observer.observe(document.body)
+}
 </script>
 </body>
 </html>
