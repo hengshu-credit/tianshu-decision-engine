@@ -69,7 +69,7 @@
         <div class="notice notice-blue"><span class="notice-icon" aria-hidden="true">i</span><p>每个部署模块都可以单独执行。生产环境请使用 Secret/KMS 注入密码和密钥，并在 readiness 返回 UP 后再接入业务流量。</p></div>
 
         <div class="deployment-body">
-          <section class="manual-section deployment-section" id="deployment-selector" aria-labelledby="planner-title" data-search="离线部署清单 首次部署 DEPLOY.html 目录 外部依赖 本机服务 运行状态 资源用量 日志监控 Linux Docker Compose MySQL Redis SFTP Kafka Elasticsearch Kibana ClamD Python SDK">
+          <section class="manual-section deployment-section" id="deployment-selector" aria-labelledby="planner-title" data-search="离线部署清单 首次部署 DEPLOY.html .env.server .env.client 32 位随机编码 密码生成器 目录 外部依赖 本机服务 运行状态 资源用量 日志监控 Linux Docker Compose MySQL Redis SFTP Kafka Elasticsearch Kibana ClamD Python SDK">
             <div class="planner-heading">
               <h2 id="planner-title">离线部署清单</h2>
               <div class="planner-links">
@@ -77,9 +77,9 @@
                 <a href="deployment-selector.html" download="DEPLOY.html">下载离线版</a>
               </div>
             </div>
-            <p>新安装默认使用统一项目 <code>tianshu</code>。选择本机组件后，下载 <code>compose.yaml</code> 和空白配置模板。原有 docker 目录和挂载路径不变。外部依赖只填写连接参数，已有部署可切回分项目模式。清单不会连接服务器或执行命令。</p>
+            <p>选择本机与外部服务后，先核对必填项。可在浏览器本地生成 32 位随机编码，为新凭据逐项填充。环境文件包含已填的值，请妥善保管。已有部署请沿用原主密钥。</p>
             <details class="planner-panel">
-              <summary>选择依赖，查看部署与监控命令</summary>
+              <summary>选择服务、生成环境文件和部署命令</summary>
               <iframe title="离线部署清单" src="deployment-selector.html?embed=1"></iframe>
             </details>
           </section>

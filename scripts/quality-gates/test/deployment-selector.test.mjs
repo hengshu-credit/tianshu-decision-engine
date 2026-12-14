@@ -312,3 +312,65 @@ test('本机 Kibana 连接外部 ES，不引入管理任务或 ES 文件挂载',
 test('项目名不允许注入命令、路径或不合法的 Compose 名称', () => {
   for (const value of ['abc;exit','../abc','-x','Example','x y','test:demo','']) assert.throws(()=>unified({},value))
 })
+
+const allLocal = Object.fromEntries(['mysql','redis','sftp','es','kafka','kibana','clamd','python','sdk'].map(key => [key,'local']))
+
+test('环境文件按部署位置和用途选择参数，覆盖两个示例的全部字段且不带示例密钥', () => {
+  const split = plan(allLocal)
+  const remote = unified({ python: 'external', es: 'external', kibana: 'local', sdk: 'local' })
+  const local = unified(allLocal)
+  for (const [file, texts] of [
+    ['server', [split.env, local.env, remote.env]], ['client', [split.sdkEnv, local.sdkEnv]]
+  ]) {
+    const template = readFileSync(join(root, '.env.' + file + '.example'), 'utf8')
+    const keys = text => [...text.matchAll(/^(?:# *)?([A-Z][A-Z_0-9]+)=/gm)].map(match => match[1])
+    const available = new Set(texts.flatMap(keys))
+    assert.deepEqual(keys(template).filter(key => !available.has(key)), [])
+    for (const text of texts) {
+      assert.equal(keys(text).length, new Set(keys(text)).size, '配置键必须唯一')
+      for (const [, secret] of template.matchAll(/^[A-Z_]+(?:PASSWORD|TOKEN|MASTER_KEY|PRIVATE_KEY|PUBLIC_KEY)=(.{16,})$/gm)) {
+        assert.ok(!text.includes(secret), '不得把公开的示例凭据写入部署文件')
+      }
+    }
+  }
+  assert.ok(local.env.indexOf('RULE_AUTH_MASTER_KEY=') < local.env.indexOf('SERVER_CPU_LIMIT='))
+  assert.ok(local.env.indexOf('PYTHON_EXECUTION_TOKEN=') < local.env.indexOf('SERVER_CPU_LIMIT='))
+  assert.match(local.env, /^REDIS_HOST_PORT=6379$/m)
+  assert.match(local.env, /^PYTHON_RUNTIME_MAX_WORKERS=4$/m)
+  assert.doesNotMatch(remote.env, /MYSQL_ROOT_PASSWORD|REDIS_MAXMEMORY|PYTHON_CPU_LIMIT|KAFKA_PASSWORD|CLAMAV_IMAGE/)
+  assert.match(remote.env, /^KIBANA_SERVICE_ACCOUNT_TOKEN=$/m)
+  assert.doesNotMatch(unified({}).env, /PYTHON_MANAGEMENT_TOKEN|KIBANA_PUBLIC_URL|KAFKA_SERVER_APPLICATION_JSON|RULE_SEARCH_PASSWORD/)
+})
+
+test('32 位编码只初始化新凭据，客户端复用同机 Redis，外部密码和指纹留空', async () => {
+  const { webcrypto } = await import('node:crypto')
+  const script = readFileSync(join(root, 'docs/deployment-selector.html'), 'utf8').match(/<script id="plan">([\s\S]*?)<\/script>/)[1]
+  const { randomCode, fillSecrets } = vm.runInNewContext(script + '\n;({randomCode, fillSecrets})', { crypto: webcrypto })
+  const generated = Array.from({length: 64}, () => randomCode())
+  assert.equal(new Set(generated).size, 64)
+  assert.ok(generated.every(code => /^[A-Za-z0-9_-]{32}$/.test(code) && new Set(code).size >= 8))
+  const values = { RULE_AUTH_MASTER_KEY: 'already-configured' }
+  fillSecrets(plan(allLocal), values)
+  assert.equal(values.RULE_AUTH_MASTER_KEY, 'already-configured')
+  const passwords = ['MYSQL_ROOT_PASSWORD','MYSQL_PASSWORD','REDIS_PASSWORD','ENGINE_SFTP_PASSWORD','KAFKA_PASSWORD',
+    'ELASTICSEARCH_BOOTSTRAP_PASSWORD','RULE_SEARCH_PASSWORD','PYTHON_MANAGEMENT_TOKEN','PYTHON_EXECUTION_TOKEN','SDK_ACCESS_TOKEN']
+  assert.ok(passwords.every(key => values[key]?.length === 32))
+  assert.equal(new Set(passwords.map(key => values[key])).size, passwords.length)
+  const external = {}
+  fillSecrets(unified({es:'external', python:'external', sdk:'local'}), external)
+  assert.deepEqual(Object.keys(external).sort(), ['RULE_AUTH_MASTER_KEY', 'SDK_ACCESS_TOKEN'])
+})
+
+test('导出的会话、邮件、日志留存和模型参数可经统一 Compose 传入 server', () => {
+  const selected = unified({})
+  const changes = {
+    SESSION_TIMEOUT:'45m', CONSOLE_SMTP_HOST:'smtp.example.org', CONSOLE_REGISTRATION_ENABLED:'false',
+    RULE_LOG_RETENTION_BATCH_SIZE:'321', RULE_MODEL_EXECUTION_PARALLELISM:'3', RULE_EXECUTION_QUEUE_CAPACITY:'77',
+  }
+  for (const [key, value] of Object.entries(changes)) {
+    assert.ok(selected.env.split('\n').some(line => line.startsWith(key + '=')), key)
+    selected.env = selected.env.replace(new RegExp('^' + key + '=.*$', 'm'), key + '=' + value)
+  }
+  const actual = checkUnified(selected).services.server.environment
+  for (const [key, value] of Object.entries(changes)) assert.equal(actual[key], value, key)
+})

@@ -184,7 +184,7 @@ async function main() {
     `构建平台：${buildPlatform}`, `构建镜像：${mavenImage} / ${nodeImage}`,
     `Python Runtime 离线镜像：${withPythonImage ? `${path.basename(pythonArchive)}（PYTHON_RUNTIME_IMAGE=${pythonImage}）` : '未构建'}`,
     `配置：${configRoot ? '附带指定配置；升级保留服务器现有配置' : '仅含示例模板，不含本机凭据'}`,
-    '首次部署打开 DEPLOY.html，选择本机组件并下载统一项目 docker/compose.yaml 和空白环境模板。默认依赖外接，原有安装保留原拓扑。',
+    '首次部署打开 DEPLOY.html，选择本机组件并下载统一项目 docker/compose.yaml 和对应的环境文件。默认依赖外接，原有安装保留原拓扑。',
     `已有安装日常更新在原目录执行 bash install-release.sh ${archiveName}.zip，详细说明见 README-DEPLOY.md。`,
     '逐项启动服务请使用部署清单中的 docker compose 命令。外部依赖仅填写连接参数。',
     '目录布局：外层 config/docker 管理生效配置和共享服务，deploy-prod/current 为当前应用，previous 保留上一版。',

@@ -3,111 +3,214 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
 <title>天枢决策引擎 · 首次部署清单</title>
 <style>
-:root{font:15px/1.6 "Microsoft YaHei",system-ui,sans-serif;color:#16273f;background:#f1f5fa;--muted:#51647d;--line:#dbe3ec;--blue:#2152bd;--soft:#edf3ff}
-*{box-sizing:border-box}
-body,h1,h2,h3,p{margin:0}
-header{background:#142748;color:white}
-.wrap{max-width:1240px;margin:auto;padding:24px 32px}
-.brand{font-size:14px;display:flex;justify-content:space-between;align-items:center;gap:12px;color:#d5e2ff}
-.logo{display:inline-grid;width:25px;height:25px;place-content:center;border-radius:8px;background:#5078ff;margin-right:9px;color:white}
-h1{font-size:27px;margin:18px 0 5px;letter-spacing:.5px}
-header p{color:#cdddf9}
-main{display:grid;grid-template-columns:minmax(310px,365px) minmax(0,1fr);align-items:start;gap:22px}
-article,aside{border:1px solid var(--line);border-radius:14px;background:white;min-width:0;padding:22px;box-shadow:0 3px 9px #23365305}
-h2{font-size:18px}h3{font-size:15px}
-small,.muted{color:var(--muted);font-size:13px}
-input,select,button{font:inherit;font-size:14px;color:inherit;border:1px solid #c7d4e4;background:white;border-radius:7px;padding:7px 10px}
-input:focus,select:focus,button:focus-visible,summary:focus-visible{outline:3px solid #90b5fa}
-input{width:100%;margin-top:5px;font-family:Consolas,monospace}
-label{font-weight:600;font-size:14px}
-label.field{display:block;margin-top:14px}
-.row{display:grid;grid-template-columns:1fr 108px;gap:10px;align-items:center;padding:9px 0;border-bottom:1px solid #e9edf4}
-.row small{display:block;font-weight:400;font-size:12px}
-select{width:100%;cursor:pointer;padding:7px 5px}
-select.local{border-color:#80a4eb;color:var(--blue);background:var(--soft);font-weight:600}
-button{color:var(--blue);cursor:pointer;white-space:nowrap;font-size:13px;padding:5px 12px;font-weight:600}
-button:hover{background:var(--soft);border-color:#acc4ef}
-.heading{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;margin-bottom:9px}
-.field+.heading{margin-top:22px}
-.field select{margin-top:5px}
-button:disabled{opacity:.52;cursor:not-allowed}
-.project-files{margin-top:15px;padding:12px 14px;border:1px solid var(--line);border-radius:7px}
-.project-files p{font-size:13px}
-.project-files details{margin:8px 0 0}
-.project-files summary{overflow-wrap:anywhere}
-.downloads{display:flex;flex-wrap:wrap;gap:8px;margin:10px 0 0}
-.downloads button{white-space:normal;overflow-wrap:anywhere}
-.downloads button:first-child{background:var(--blue);color:#fff}
-.embedded.dark .downloads button:first-child{background:var(--blue);color:#10142d}
-.project-files pre{max-height:320px;overflow:auto}
-.monitor .lifecycle{padding-top:10px;border-top:1px dashed var(--line);margin-top:10px}
-.lifecycle small{align-self:center}
-#project-info{overflow-wrap:anywhere}
-.group{color:var(--muted);font-size:12px;font-weight:600;margin:15px 0 0}
-.n{background:var(--blue);color:white;border-radius:7px;display:inline-grid;place-content:center;width:25px;height:25px;font-size:14px;margin-right:10px}
-section{margin:22px 0 0}
-section p,.tip{font-size:14px;color:var(--muted);margin:7px 0 10px}
-.tags{display:flex;flex-wrap:wrap;gap:7px;margin:10px 0}
-.tag{display:inline-block;background:var(--soft);color:#214d9c;border-radius:6px;padding:3px 9px;font:600 14px/1.6 Consolas,monospace}
-.tag.dependency{background:#e1f6ef;color:#086550}
-.tip{background:#f4f7fc;border-left:3px solid #809ed9;padding:9px 12px}
-#error{color:#a83021;background:#fff2eb;padding:14px;border-radius:8px}
-pre{margin:0;border-radius:9px;color:#e8f2ff;background:#182940;padding:14px 16px;font:13px/1.7 Consolas,monospace;white-space:pre-wrap;overflow-wrap:anywhere;tab-size:2}
-pre.light{background:#f4f7fb;color:#253952}
-details{margin:12px 0}
-summary{cursor:pointer;font-weight:600;color:var(--blue);font-size:14px}
-details pre{margin-top:9px}
-footer{font-size:13px;color:var(--muted);border-top:1px solid var(--line);margin-top:20px;padding-top:14px}
-#external{overflow-wrap:anywhere}
-.monitor{margin-top:16px;padding:14px 0 16px;border-block:1px solid var(--line)}
-.monitor .heading{margin-bottom:10px}
-.monitor select{width:auto;max-width:100%;padding-block:4px;font-size:13px}
-.monitor .modes{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:10px}
-.modes button{padding:5px 10px}
-.tags button{border-color:transparent;min-height:32px}
-.tags button:first-child{font-family:inherit}
-.tags button[aria-pressed=true],.monitor .modes button[aria-pressed=true]{border-color:var(--blue);background:var(--blue);color:#fff}
-.monitor-row{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
-.monitor-row + .monitor-row{margin-top:10px}
-.monitor-row pre{flex:1 1 280px;min-width:0;max-height:16em;overflow:auto;padding:11px 12px}
-.monitor-row button{margin-left:auto}
-.monitor p{font-size:13px;margin:8px 0 0;overflow-wrap:anywhere}
-
-@media(max-width:840px){main{grid-template-columns:1fr}.wrap{padding:18px 14px}article,aside{padding:16px}h1{font-size:23px}.brand{flex-wrap:wrap}}
-/* 教程已提供标题与操作入口，内嵌时沿用手册的阅读主题。 */
-:root.embedded{background:transparent;--blue:#364acb;--line:#e2e8f2}
-.embedded header{display:none}
-.embedded .wrap{padding:14px 0 0;max-width:none;gap:14px}
-.embedded :is(aside,article,pre,button,select,input){border-radius:0}
-@media(min-width:730px){
-  .embedded main{grid-template-columns:clamp(300px,39%,365px) minmax(0,1fr)}
-  .embedded :is(aside,article){padding:clamp(15px,2vw,22px)}
+/* 独立版和手册中的 iframe 共用这套离线样式。 */
+:root {
+  --ink:#182039; --muted:#5d6882; --paper:#f7f9fc; --surface:#fff; --soft:#f0f4fb;
+  --line:#e2e8f2; --border:#ccd5e5; --blue:#2739c8; --brand:#4b5cff; --tint:#edf0ff;
+  --teal:#087968; --danger:#b43823; --code:#101832; --mono:ui-monospace,Consolas,"Liberation Mono",monospace;
+  color-scheme:light; font:15px/1.65 Inter,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;
 }
-:root.embedded.dark{color-scheme:dark;color:#ecf1ff;--muted:#b7c1dd;--line:#354170;--blue:#b1beff;--soft:#212d54}
-.embedded.dark :is(aside,article,select,input,button){background:#171c34;border-color:var(--line)}
-.embedded.dark .row{border-color:var(--line)}
-.embedded.dark :is(pre.light,.tip){background:#20294b;color:#e2e8ff}
-.embedded.dark .n{color:#10142d}
-.embedded.dark .tags button[aria-pressed=true],.embedded.dark .monitor .modes button[aria-pressed=true]{color:#10142d;background:var(--blue)}
-.embedded.dark .tag{color:#b1beff}
-.embedded.dark .tag.dependency{color:#95ecd6;background:#103c3b}
-.embedded.dark #error{background:#462b36;color:#ffceba}
-.embedded.dark select.local,.embedded.dark button:hover{background:var(--soft);border-color:#8397ff}
-@media print{main{display:block}.wrap{padding:0}article,aside{box-shadow:none;border:none}button{display:none}header,header *,pre{color:black!important;background:white!important}details pre{display:block}}
+:root.dark {
+  color-scheme:dark; --ink:#ecf1ff; --muted:#b4bfdb; --paper:#0f1327; --surface:#171c34; --soft:#20294b;
+  --line:#303b60; --border:#445179; --blue:#b2beff; --brand:#8998ff; --tint:#26315c; --teal:#72e3cd; --danger:#ffb9ab;
+}
+* { box-sizing:border-box }
+[hidden] { display:none!important }
+body,h1,h2,h3,p,pre { margin:0 }
+body { background:var(--paper); color:var(--ink) }
+.wrap { width:min(100% - 64px,max(70vw,1176px)); margin:auto }
+header { background:var(--surface); border-bottom:1px solid var(--line) }
+.masthead,.intro,.heading,.files,.fill-bar { display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px }
+.masthead { min-height:72px }
+.brand,.tools,.offline,h2,.tags,.modes,.file-picker,.random-value,.row,.input-set,.monitor-row { display:flex; align-items:center; gap:8px }
+.brand { gap:10px; line-height:1.25 }
+.brand strong { font-size:14px; letter-spacing:.04em }
+.brand small { display:block; margin-top:3px; font-size:11px; color:var(--teal) }
+.intro { padding:30px 0 24px }
+h1 { font-size:clamp(32px,3vw,44px); letter-spacing:-.04em; line-height:1.2; margin-bottom:8px }
+em { color:var(--brand); font-style:normal }
+.intro p,.platform,.offline,.muted,small,footer,section p,#project-files p { color:var(--muted) }
+.platform,.offline,small,.muted,footer { font-size:13px }
+.offline svg { color:var(--teal) }
+.tools,.tags,.modes,.file-picker,.monitor-row { flex-wrap:wrap }
+.tools { gap:8px }
+.platform { margin-right:8px }
+svg { width:17px; height:17px; flex:none; vertical-align:middle; fill:none; stroke:currentColor; stroke-width:1.8; stroke-linecap:round; stroke-linejoin:round }
+main { display:grid; align-items:start; grid-template-columns:clamp(310px,27%,440px) minmax(0,1fr); gap:24px; padding-bottom:48px }
+aside,article { min-width:0; border:1px solid var(--line); background:var(--surface) }
+aside,.panel,#error { padding:24px }
+h2 { font-size:18px; line-height:1.5; letter-spacing:-.02em }
+h2 svg { width:19px; height:19px; color:var(--brand) }
+h3 { font-size:15px }
+input,select,button { font:inherit; font-size:14px; border:1px solid var(--border); border-radius:0; color:inherit; background:var(--surface); min-width:0 }
+input,select { padding:8px 10px; width:100%; height:39px }
+input { font:13px/1.45 var(--mono); text-overflow:ellipsis }
+input::placeholder { font:13px/1.45 "Segoe UI","Microsoft YaHei",sans-serif; color:var(--muted); opacity:.85 }
+input[readonly] { color:var(--muted); background:var(--soft) }
+button,select,summary { cursor:pointer }
+button { display:inline-flex; align-items:center; justify-content:center; gap:6px; padding:7px 12px; line-height:1.45; font-weight:600; font-size:13px; white-space:nowrap }
+button:hover:not(:disabled),select:hover { color:var(--blue); border-color:var(--brand); background:var(--tint) }
+button.primary,.modes button[aria-pressed=true],button.tag[aria-pressed=true] { background:var(--blue); color:var(--surface); border-color:var(--blue) }
+button.primary:hover:not(:disabled) { background:var(--ink); border-color:var(--ink); color:var(--surface) }
+button:disabled { opacity:.55; cursor:not-allowed }
+button:focus-visible,select:focus-visible,input:focus,summary:focus-visible { outline:2px solid var(--brand); outline-offset:2px }
+#theme { width:36px; height:36px; font-size:18px; color:var(--muted) }
+.text-button { color:var(--blue); background:transparent; padding:5px 0; border-color:transparent }
+.field { display:block; margin-top:14px; font-size:13px; font-weight:600 }
+.field :is(input,select) { display:block; margin-top:6px; font-weight:400 }
+#archive-hint,#project-info { display:block; margin-top:5px; font-size:12px }
+.dependencies { border-top:1px solid var(--line); padding-top:18px; margin-top:22px; gap:6px }
+.group { margin:14px 0 3px; color:var(--muted); font-size:12px; font-weight:600 }
+.row { padding:10px 0; justify-content:space-between; border-bottom:1px solid var(--line); font-weight:600; font-size:14px }
+.row small { display:block; font-weight:400; font-size:12px }
+.row select { width:108px; flex:none; padding:6px 8px; font-size:13px; font-weight:500; height:35px }
+select.local { color:var(--blue); background:var(--tint); border-color:var(--brand) }
+footer { margin-top:20px; padding-top:14px; border-top:1px solid var(--line) }
+.compact-toggle { display:none }
+aside footer { border:0; margin-top:0 }
+.views { display:flex; flex-wrap:wrap; gap:4px 24px; padding:0 24px; border-bottom:1px solid var(--line) }
+.views button { min-height:56px; padding:10px 2px; gap:8px; color:var(--muted); border:0; border-bottom:3px solid transparent; font-size:15px }
+.views button[aria-pressed=true] { color:var(--blue); border-bottom-color:var(--brand) }
+.generator { background:linear-gradient(110deg,#121a3a 15%,#1e3169 108%); color:#f5f8ff; padding:16px 20px; position:relative; isolation:isolate }
+.generator::after { content:""; position:absolute; inset:0; z-index:-1; background:linear-gradient(90deg, #90afff12 1px, transparent 1px),linear-gradient(#90afff12 1px,transparent 1px); background-size:24px 24px; mask-image:linear-gradient(to right,transparent,black) }
+.generator h2 { font-size:15px }
+.generator h2 svg { color:#64ded9 }
+.generator button { background:transparent; border-color:transparent; color:#d8e3ff; padding:4px 7px }
+.generator button:hover:not(:disabled) { color:white; background:#ffffff16; border-color:#ffffff50 }
+.random-value { justify-content:space-between; gap:10px; margin-top:8px }
+.random-value button { border-color:#9caee980; color:white; padding:6px 10px; flex:none }
+#random { font:600 clamp(16px,1.35vw,23px)/1.5 var(--mono); color:#90ede1; overflow-wrap:anywhere; min-width:0; letter-spacing:.025em; user-select:all }
+.fill-bar { padding:12px 16px; background:var(--soft); font-size:13px; color:var(--muted) }
+#notice:not(:empty) { margin-top:8px; color:var(--teal) }
+.files { margin-top:24px; padding-bottom:16px; border-bottom:1px solid var(--line) }
+.file-picker { gap:4px }
+.file-picker button { color:var(--muted); font:600 14px/1.5 var(--mono); padding:7px 10px; border-color:transparent }
+.file-picker [aria-pressed=true],#preview[aria-pressed=true] { background:var(--tint); color:var(--blue) }
+.summary,#project-files { margin-top:20px }
+#filter { max-width:240px; height:34px; font-family:inherit }
+#remaining { color:var(--muted); font-size:13px; font-weight:400; letter-spacing:0 }
+#remaining.ready { color:var(--teal) }
+#issues { color:var(--danger); font-size:13px; margin-top:10px; overflow-wrap:anywhere }
+.input-set select { font-size:13px }
+.input-set input[aria-invalid=true] { border-color:var(--danger) }
+#editor-hint { margin:8px 0 12px }
+#fields { container-type:inline-size }
+.bucket { margin-top:18px }
+.bucket:first-child { margin-top:12px }
+.bucket h2 { margin:24px 0 12px }
+.required-group + .required-group { margin-top:18px }
+.required-group h3 { padding:6px 0 8px; display:flex; align-items:center; gap:8px; font-weight:650 }
+.required-group h3::before { content:""; display:inline-block; height:14px; width:3px; background:var(--brand) }
+.bucket summary { padding:12px 14px; color:var(--ink); background:var(--soft); font-size:14px }
+.bucket summary span { color:var(--muted); margin-left:10px; font-size:12px; font-weight:400 }
+.bucket details { margin:6px 0 }
+.bucket details[open] { padding-bottom:12px }
+.bucket details[open] summary { margin-bottom:8px }
+.field-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px 18px }
+@container (min-width:1050px) { .field-grid { grid-template-columns:repeat(3,minmax(0,1fr)) } }
+@container (min-width:1500px) { .field-grid { grid-template-columns:repeat(4,minmax(0,1fr)) } }
+@container (max-width:570px) { .field-grid { grid-template-columns:minmax(0,1fr) } }
+.group-help { margin:0 0 8px }
+.entry { min-width:0; display:flex; flex-direction:column; justify-content:end }
+.entry label { display:flex; align-items:baseline; flex-wrap:wrap; gap:2px 7px; font-size:13px; color:var(--ink); margin-bottom:5px }
+.entry label code { font:12px/1.6 var(--mono); color:var(--muted); overflow-wrap:anywhere }
+.entry label code:only-child { color:var(--ink); font-size:13px }
+.needed::after { content:"*"; color:var(--danger); margin-left:3px }
+.input-set { gap:0 }
+.input-set button { color:var(--blue); height:39px; border-left:none; padding:6px 10px }
+.input-set input:focus { position:relative; z-index:1 }
+#empty { padding:32px 0; text-align:center }
+#raw, #project-files p, section p { margin:12px 0 }
+#raw pre,#composeYaml { max-height:720px; overflow:auto }
+#installation section + section,.monitor { margin-top:24px; padding-top:20px; border-top:1px solid var(--line) }
+.monitor select { width:auto; max-width:100% }
+.modes,.tags { margin:12px 0; flex-wrap:wrap }
+.lifecycle small { margin-left:4px }
+.monitor-row { margin-top:12px }
+.monitor-row pre { flex:1 1 320px; max-height:16em; overflow:auto }
+.monitor-row button { margin-left:auto }
+#monitor-hint,.tip { font-size:13px }
+.tip { background:var(--soft); border-left:3px solid var(--brand); padding:10px 14px; color:var(--muted) }
+#error { color:var(--danger); overflow-wrap:anywhere }
+.n { display:inline-grid; place-items:center; width:26px; height:26px; background:var(--tint); color:var(--blue); margin-right:10px }
+pre { padding:16px; background:var(--code); color:#e8f2ff; font:13px/1.75 var(--mono); white-space:pre-wrap; overflow-wrap:anywhere; min-width:0; tab-size:2 }
+pre.light { background:var(--soft); color:var(--ink) }
+details { margin-top:12px }
+summary { color:var(--blue); font-size:14px; font-weight:600 }
+details pre { margin-top:8px; max-height:300px; overflow:auto }
+.embedded body { background:transparent }
+.embedded header,.embedded .intro { display:none }
+.embedded main { width:100%; padding:14px 0 0; gap:16px }
+@media(min-width:960px) { :root:not(.embedded) header { position:sticky; top:0; z-index:3 } }
+@media(max-width:1100px) {
+  main { gap:16px; grid-template-columns:300px minmax(0,1fr) }
+  aside,.panel,#error { padding:16px }
+  .wrap { width:calc(100% - 36px) }
+  .views { gap:4px 14px; padding:0 16px }
+  .views button { font-size:14px }
+}
+@media(max-width:860px) {
+  main { grid-template-columns:minmax(0,1fr) }
+  .wrap { width:calc(100% - 28px) }
+  .intro { padding:22px 0 16px; gap:6px }
+  .masthead { min-height:60px }
+  .intro p { font-size:14px }
+  .compact-toggle { display:flex; width:100%; margin-top:10px; padding:10px; background:var(--soft); color:var(--blue); border-color:var(--line); white-space:normal }
+  #toggle-settings { justify-content:space-between; text-align:left; overflow-wrap:anywhere }
+  #toggle-settings::after { content:"展开 ▾"; flex:none }
+  #toggle-settings[aria-expanded=true]::after { content:"收起 ▴" }
+  #toggle-settings[aria-expanded=false] + #settings-body { display:none }
+  #choices { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:0 20px }
+  .group { grid-column:1/-1 }
+  aside footer { display:none }
+}
+@media(max-width:610px) {
+  #choices { display:block }
+  .platform { display:none }
+  .views { display:grid; grid-template-columns:1fr 1fr; gap:0; padding:0 }
+  .views button { min-height:42px }
+  .generator { padding:12px }
+  .generator .heading { gap:4px }
+  .generator button { font-size:12px }
+  .random-value { flex-wrap:wrap }
+  #random { font-size:clamp(11px,3.6vw,16px); letter-spacing:0 }
+  .fill-bar { gap:8px; padding:12px }
+  .files { margin-top:16px }
+  .file-picker button { font-size:13px; padding:6px }
+  #filter { max-width:none }
+  .input-set button { padding:6px 9px }
+  .tools { gap:6px }
+  .tools button { padding:7px 8px }
+  .row { padding:7px 0 }
+  aside,.panel,#error { padding:14px }
+}
+@media print {
+  main { display:block } header,button,.generator,.fill-bar,.tools,.views,.input-set,.entry,#raw,#notice { display:none!important }
+  .wrap { width:100%; padding:0 } pre { color:black; background:white }
+}
 </style>
 </head>
 <body>
-<header><div class="wrap">
-<div class="brand"><b><span class="logo">枢</span>天枢决策引擎</b><span>离线工具 · Linux / Docker Compose</span></div>
-<h1>首次部署清单</h1>
-<p>先选服务，再核对文件和命令。此页不连接服务器、不执行命令，也不保存任何配置。</p>
-</div></header>
+<header>
+  <div class="wrap masthead">
+    <div class="brand"><img width="36" height="36" alt="" src="data:image/svg+xml;base64,PHN2ZyB2ZXJzaW9uPSIxLjEiIGlkPSLlm77lsYJfMSIgeG1sbnM9Imh0dHA6Ly93d3cudzMub3JnLzIwMDAvc3ZnIiB4bWxuczp4bGluaz0iaHR0cDovL3d3dy53My5vcmcvMTk5OS94bGluayIgeD0iMHB4IiB5PSIwcHgiIHZpZXdCb3g9IjAgMCA1NjYuOTI5MTQgNTY2LjkyOTE0IiBzdHlsZT0iZW5hYmxlLWJhY2tncm91bmQ6bmV3IDAgMCA1NjYuOTI5MTQgNTY2LjkyOTE0OyIgeG1sOnNwYWNlPSJwcmVzZXJ2ZSI+DQo8ZGVmcz4NCiAgPCEtLSDlrprkuYnlhajlsYDlkIzmraXnmoTliqjmgIHmuJDlj5ggLS0+DQogIDxsaW5lYXJHcmFkaWVudCBpZD0iZ2xvd0dyYWQiIHgxPSIwJSIgeTE9IjAlIiB4Mj0iMTAwJSIgeTI9IjEwMCUiPg0KICAgIDxzdG9wIG9mZnNldD0iMCUiIHN0b3AtY29sb3I9IiMwMEY1RkYiPg0KICAgICAgPGFuaW1hdGUgYXR0cmlidXRlTmFtZT0ic3RvcC1jb2xvciIgdmFsdWVzPSIjMDBGNUZGOyM3QjJGRkY7I0ZGMDBDODsjMDBGNUZGIiBkdXI9IjRzIiByZXBlYXRDb3VudD0iaW5kZWZpbml0ZSI+PC9hbmltYXRlPg0KICAgIDwvc3RvcD4NCiAgICA8c3RvcCBvZmZzZXQ9IjUwJSIgc3RvcC1jb2xvcj0iIzdCMkZGRiI+DQogICAgICA8YW5pbWF0ZSBhdHRyaWJ1dGVOYW1lPSJzdG9wLWNvbG9yIiB2YWx1ZXM9IiM3QjJGRkY7I0ZGMDBDODsjMDBGNUZGOyM3QjJGRkYiIGR1cj0iNHMiIHJlcGVhdENvdW50PSJpbmRlZmluaXRlIj48L2FuaW1hdGU+DQogICAgPC9zdG9wPg0KICAgIDxzdG9wIG9mZnNldD0iMTAwJSIgc3RvcC1jb2xvcj0iI0ZGMDBDOCI+DQogICAgICA8YW5pbWF0ZSBhdHRyaWJ1dGVOYW1lPSJzdG9wLWNvbG9yIiB2YWx1ZXM9IiNGRjAwQzg7IzAwRjVGRjsjN0IyRkZGOyNGRjAwQzgiIGR1cj0iNHMiIHJlcGVhdENvdW50PSJpbmRlZmluaXRlIj48L2FuaW1hdGU+DQogICAgPC9zdG9wPg0KICA8L2xpbmVhckdyYWRpZW50Pg0KDQogIDwhLS0g5a6a5LmJ5Y+R5YWJ5ruk6ZWc77ya5LuF55So5LqO5bqV5bGCIC0tPg0KICA8ZmlsdGVyIGlkPSJzb2Z0R2xvdyIgeD0iLTIwJSIgeT0iLTIwJSIgd2lkdGg9IjE0MCUiIGhlaWdodD0iMTQwJSI+DQogICAgPGZlR2F1c3NpYW5CbHVyIHN0ZERldmlhdGlvbj0iOCIgcmVzdWx0PSJibHVyIj48L2ZlR2F1c3NpYW5CbHVyPg0KICAgIDxmZUNvbXBvc2l0ZSBpbj0iYmx1ciIgaW4yPSJTb3VyY2VHcmFwaGljIiBvcGVyYXRvcj0ib3ZlciI+PC9mZUNvbXBvc2l0ZT4NCiAgPC9maWx0ZXI+DQo8L2RlZnM+DQoNCjwhLS0g56ys5LiA5bGC77ya5bqV5bGC5Y+R5YWJ5bGC77yI5qih57OK77yM5L2c5Li66IOM5pmv5rCb5Zu077yJIC0tPg0KPGcgZmlsdGVyPSJ1cmwoI3NvZnRHbG93KSIgb3BhY2l0eT0iMC42Ij4NCgk8cGF0aCBmaWxsPSJ1cmwoI2dsb3dHcmFkKSIgZD0iTTE0NC4xNzkyOSw1MDAuMDA0OTFjLTEuNDY4NzUtMS41MjkzLTMuMjEzMzgtMi43MDg1LTUuMjMyOTEtMy41MzQ2N3MtNC4zMTQ5NC0xLjIzOTI2LTYuODg1MjUtMS4yMzkyNg0KCQljLTIuNjMyMzIsMC00Ljk3MzE0LDAuNDQ0ODItNy4wMjI5NCwxLjMzMTA1Yy0yLjA1MTI3LDAuODg4MTgtMy43Nzk3OSwyLjE1NzIzLTUuMTg3MDEsMy44MTAwNg0KCQljLTEuNDA4MiwxLjY1MjM0LTIuNDc4NTIsMy42MjU5OC0zLjIxMjg5LDUuOTIxMzljLTAuNzM0MzgsMi4yOTQ5Mi0xLjEwMTU2LDQuODE5MzQtMS4xMDE1Niw3LjU3Mzc2DQoJCWMwLDUuNjMxMzUsMS40MzcwMSwxMC4xNDQwNCw0LjMxNDQ1LDEzLjU0MDUzYzIuODc2NDYsMy4zOTY5Nyw2Ljk0NTgsNS4wOTUyMSwxMi4yMDk5NSw1LjA5NTIxDQoJCWMyLjc1MzkxLDAsNS4yMDExNy0wLjQ3MzE0LDcuMzQ0MjQtMS40MjI4NWMyLjE0MTYtMC45NDgyNCwzLjkxNjAyLTIuMjc5Myw1LjMyNDcxLTMuOTkzNjVsMTAuOTI0MzIsMTIuNTc3MTUNCgkJYy0yLjkzNzUsMi42MzIzMi02LjM5Niw0LjY1MTg2LTEwLjM3MzU0LDYuMDU5MDhjLTMuOTc5LDEuNDA3MjMtOC4zNTQsMi4xMTEzMy0xMy4xMjc5MywyLjExMTMzDQoJCWMtNS4wODA1NiwwLTkuNzAxMTYtMC44MTE1Mi0xMy44NjIzLTIuNDMyNjJjLTQuMTYyNi0xLjYyMTA5LTcuNzI3MDUtMy45MzE2NC0xMC42OTQ4Mi02LjkzMTE1DQoJCWMtMi45NjkyNC0yLjk5ODA1LTUuMjY0NjUtNi41NzgxMi02Ljg4NTI1LTEwLjc0MTIxYy0xLjYyMjU2LTQuMTYxMTMtMi40MzMxMS04LjgxMjk5LTIuNDMzMTEtMTMuOTUzNjENCgkJYzAtNS4wNzk2MiwwLjgxMDU1LTkuNjk5NzQsMi40MzMxMS0xMy44NjIzNGMxLjYyMDYxLTQuMTYxNjIsMy45MTYwMi03LjcyNjA3LDYuODg1MjUtMTAuNjk1MzENCgkJYzIuOTY3NzctMi45Njc3Nyw2LjU0Nzg1LTUuMjYyNywxMC43NDA3Mi02Ljg4NTI1YzQuMTkxNDEtMS42MjA2MSw4LjgyNzY0LTIuNDMyNjIsMTMuOTA4Mi0yLjQzMjYyDQoJCWM0Ljk1NzUyLDAsOS40ODU4NCwwLjc2NjExLDEzLjU4NjkxLDIuMjk0OTJjNC4wOTk2MSwxLjUzMDc2LDcuNjQ5OSwzLjczMzg5LDEwLjY0ODkzLDYuNjA5ODZMMTQ0LjE3OTI5LDUwMC4wMDQ5MXoiLz4NCgk8cGF0aCBmaWxsPSJ1cmwoI2dsb3dHcmFkKSIgZD0iTTE2NC43NDI3Nyw1NDUuOTk4MTF2LTIxLjExNDc1bDE2Ljc5OTgtMTUuNDIyODhoMjAuNTYzOTZjMi43NTM5MSwwLDQuODAzNzEtMC42NDI1OCw2LjE1MDg4LTEuOTI3NzMNCgkJYzEuMzQ1MjEtMS4yODUxNiwyLjAxOTUzLTIuNzIyNjYsMi4wMTk1My00LjMxNDk0YzAtMS41OTA4Mi0wLjY3NDMyLTMuMDEzNjctMi4wMTk1My00LjI2ODU1DQoJCWMtMS4zNDcxNy0xLjI1MzkxLTMuMzk2OTctMS44ODIzMi02LjE1MDg4LTEuODgyMzJoLTI0LjUxMTcybC0xMi44NTIwNS0xNS4zMzEwNWg0MC4wMjU4OA0KCQljMy44NTU5NiwwLDcuMjIxMTksMC42Mjg0MiwxMC4wOTg2MywxLjg4MTg0YzIuODc1OTgsMS4yNTUzNyw1LjI3ODMyLDIuODkyMDksNy4yMDY1NCw0LjkxMTYyDQoJCWMxLjkyNzczLDIuMDE5NTMsMy4zNjQ3NSw0LjMxNDk0LDQuMzE0NDUsNi44ODUyNWMwLjk0ODI0LDIuNTcwMzEsMS40MjI4NSw1LjIwMjY0LDEuNDIyODUsNy44OTUwMg0KCQljMCwyLjAxOTUzLTAuMjc1MzksMy45OTM2NS0wLjgyNjE3LDUuOTIxMzlzLTEuMzQ2NjgsMy43NjM3LTIuMzg2NzIsNS41MDgzM2MtMS4wNDE1LDEuNzQ0MTQtMi4zNTY5MywzLjMwNDY5LTMuOTQ3NzUsNC42ODE2NA0KCQljLTEuNTkxOCwxLjM3NzQ0LTMuNDU4MDEsMi41MjQ5LTUuNTk5NjEsMy40NDI4N2wxNC41MDQ4OCwyMy4xMzQyOGgtMTcuNjI2NDZsLTEzLjIxOTczLTIxLjIwNjU0aC0xNi4zNDA4MnYyMS4yMDY1NEgxNjQuNzQyNzd6Ii8+DQoJPHBhdGggZmlsbD0idXJsKCNnbG93R3JhZCkiIGQ9Ik0yOTIuMjU1OTUsNDgxLjczNTg3djE1LjMzMTA1aC0zNi44MTI5OXY4LjE3MDQxaDM2LjgxMjk5bC0xNi40MzI2MiwxNS4zMzEwOWgtMjAuMjg4NTd2MTAuMDk4NjNoMzYuNzIxMTl2MTUuMzMxMDUNCgkJaC01NC40Mzg5NnYtNjQuMjYyMjRIMjkyLjI1NTk1eiIvPg0KCTxwYXRoIGZpbGw9InVybCgjZ2xvd0dyYWQpIiBkPSJNMzAwLjUxNzY3LDUxNi4zNDU3NmwxNi44MDA3OC0xNS40MjI4OHYzMC4yMDMxNmgxMS41NjY0MWMyLjgxNDQ1LDAsNS4yNjM2Ny0wLjQ4OTI2LDcuMzQ0NzMtMS40Njg3NQ0KCQljMi4wODAwOC0wLjk3ODUyLDMuODI0MjItMi4yNjM2Nyw1LjIzMjQyLTMuODU1OTZjMS40MDcyMy0xLjU5MDgyLDIuNDYyODktMy40MTExMywzLjE2Njk5LTUuNDYyNA0KCQljMC43MDMxMi0yLjA0OTgsMS4wNTU2Ni00LjExNTIzLDEuMDU1NjYtNi4xOTYyOWMwLTIuMTQxNi0wLjM1MjU0LTQuMjM3MzQtMS4wNTU2Ni02LjI4ODYNCgkJYy0wLjcwNDEtMi4wNDk4LTEuNzU5NzctMy44NzAxMi0zLjE2Njk5LTUuNDYyNGMtMS40MDgyLTEuNTkwODItMy4xNTIzNC0yLjg3NTk4LTUuMjMyNDItMy44NTU5Ng0KCQljLTIuMDgxMDUtMC45NzgwMy00LjUzMDI3LTEuNDY4NzUtNy4zNDQ3My0xLjQ2ODc1aC0xNS41MTQ2NWwtMTIuODUyNTQtMTUuMzMxMDVoMzIuMDQwMDQNCgkJYzUuMTQwNjIsMCw5LjY1MzMyLDAuOTE3OTcsMTMuNTQwMDQsMi43NTQzOWMzLjg4NjcyLDEuODM1OTQsNy4xMTUyMyw0LjI2ODU1LDkuNjg1NTUsNy4yOTgzNA0KCQljMi41NzAzMSwzLjAyOTMsNC40OTgwNSw2LjQ1NzUyLDUuNzg0MTgsMTAuMjgxNzRjMS4yODUxNiwzLjgyNTY4LDEuOTI3NzMsNy43NTczMiwxLjkyNzczLDExLjc5NjkxDQoJCWMwLDQuMDM5MDYtMC42NDI1OCw3Ljk3MjE3LTEuOTI3NzMsMTEuNzk2MzljLTEuMjg2MTMsMy44MjU2OC0zLjIxMzg3LDcuMjUyNDQtNS43ODQxOCwxMC4yODIyMw0KCQljLTIuNTcwMzEsMy4wMjkzLTUuNzk4ODMsNS40NjE5MS05LjY4NTU1LDcuMjk4MzRjLTMuODg2NzIsMS44MzU5NC04LjM5OTQxLDIuNzUzOTEtMTMuNTQwMDQsMi43NTM5MWgtMzIuMDQwMDRWNTE2LjM0NTc2eiIvPg0KCTxwYXRoIGZpbGw9InVybCgjZ2xvd0dyYWQpIiBkPSJNMzcxLjc1NTk1LDU0NS45OTgxMXYtNjQuMjYyMjRoMTcuNjI2OTV2NjQuMjYyMjRIMzcxLjc1NTk1eiIvPg0KCTxwYXRoIGZpbGw9InVybCgjZ2xvd0dyYWQpIiBkPSJNMzk3LjY0MzY1LDQ4MS43MzU4N2g2My4xNjExM3YxNS4zMzEwNWgtMjIuMzA4NTl2MzIuNjgyMTZsLTE3LjYyNTk4LDE2LjI0OTAydi00OC45MzExOGgtMjMuMjI2NTZWNDgxLjczNTg3eiIvPg0KCTxwYXRoIGZpbGw9InVybCgjZ2xvd0dyYWQpIiBkPSJNMjk1Ljk2NjA5LDM3Ni45MTE0N2MxMS44MDQ3Miw1LjI2OTg0LDIzLjc4NDE4LTEuMjE4NDQsMjguMDU5MTctMTIuODcyMQ0KCQljOC43MjUyOC0xOC42NDMyNSwzNy40Nzk4Ni04MC4xNjQxNSw0MC44NjE0Mi04Ny40MzU2MWMwLjAzNzE0LTAuMTM1NzctMC4wMDM4NS0wLjI0NjQzLTAuMTg3MDQtMC4zNTg0Mw0KCQljLTAuNTcyOTQtMC4yMzg4My0xLjk2NDc4LTAuNjYzMDYtMi44NzI2NS0wLjgyNzQyYy0xMS43MDQzMi0yLjc0MDQyLTI0LjQyMjIxLTQuMDA2ODQtMzYuNzg1NDYtMy41NzA0DQoJCWMtMS4xMjkxNSwwLjEwMDY1LTEuODk1NDgtMC4wNzAzNC0yLjQ2NTkxLDAuNTQzMTJjLTIuNjg5NTgsNS43MzQ3NC0zMy40NzY1Myw3MS41NjQxNS0zNi40MDQzMyw3Ny44NjM3NA0KCQljLTQuNTMzNDgsOS42MDA1Ni0wLjMxMjEzLDIyLjE2Mzc2LDkuNjE0NDcsMjYuNTczMjFMMjk1Ljk2NjA5LDM3Ni45MTE0N3oiLz4NCgk8cGF0aCBmaWxsPSJ1cmwoI2dsb3dHcmFkKSIgZD0iTTExMS45MDQ4OCw0MjUuMDU0MTFjLTcuMTM5OTIsMTcuNDUxMjMsMTAuNjI2MTgsMzQuOTM1MywyNy42NjQxNSwyNS42MjI5OQ0KCQljMy4yNDM0NC0xLjYzOTI1LDYuNTYzMTktNS4yMTEzLDguMjU3ODMtOC4xOTg1NWM0LjE5ODA0LTguMjEwMzYsNTYuNTk4MjEtMTIxLjI2MjM2LDcwLjQ2MTUzLTE1MC43MzA5Mw0KCQljMS41MzI1LTMuMzIxNzIsMi41NzgyNi01LjQ1Mjg4LDIuODE2MzEtNi4wOTMxN2MtMC4wMDA3OC0wLjA2MTQ2LTAuMDQwMTYtMC4xMTI2Ny0wLjE0MDUyLTAuMTU3NTkNCgkJYy02LjQ5MDUyLTAuNzk0MzEtMTMuMzMwNzYtMS4zNTkwNC0xOS42OTUyMS0yLjc5OTA3Yy02LjAyNjIxLTEuMjQ0MzItMTEuOTA3NTUtMi44ODk0My0xNy42MjU2Ny00Ljg3MjU2DQoJCWMtMC43NTI3OC0wLjI4MTEtMi4zODU4Mi0wLjg2NDU5LTIuNzQyNDgtMC42ODM1M2MtMi42NDI0MSw1LjI2OTM4LTU1LjE1MTIzLDExOC4wODgyOS02OC45NTg0MywxNDcuODEwODVMMTExLjkwNDg4LDQyNS4wNTQxMXoiLz4NCgk8cGF0aCBmaWxsPSJ1cmwoI2dsb3dHcmFkKSIgZD0iTTQzMy45NTUwOCwzNC4xNTgyNGMtNC4zMDI5Miw4Ljg2Mzc5LTU5LjM0MTQzLDEyNy4yMzk0LTc4LjQzNDExLDE2OC4wMzE0Mw0KCQljLTAuMTY4NzksMC4yNDUwMS0wLjM2NjIxLDAuMTc2MDktMC44MTU1OCwwLjE3NDA5Yy0wLjc0MzUtMC4wNTI4Ny0yLjIyMzAyLTAuMjU5OTUtMy4yMjcwNS0wLjM4MDc0DQoJCWMtMTUuNDE5OC0xLjg2NjUyLTMyLjM1MzU1LTAuOTc3ODEtNDcuMjY1NTMsMy41NDc2NWMtOC4xNjk1MywyLjg0OTE1LTI1LjM2NTA4LDguODM0OTgtMzAuMzMxNywxMC41NjY3MQ0KCQljLTUuOTI4NTYsMi4wMTIzNy0xMi4xNjMwOSwzLjM0MDk2LTE4LjUzNjE5LDMuOTI4NWMtMS4yMzE3NSwwLjAzMDQ0LTMuOTg0MTIsMC41MTE0MS0zLjM5MjEyLTAuNjQxMg0KCQljMy42NDU4My04LjIwNjYsMjguMDMzNTEtNTkuMzcxMTUsMzEuMDM4MzktNjYuOTk0NThjMi44OTEyLTcuOTQyMDksMC42ODM5LTE2Ljk3NjI5LTUuNDA0MTEtMjIuMzAyODQNCgkJYy05LjgyNzQ4LTkuMDIzNDUtMjYuMTYxOTEtNC42NTI5Ni0zMS41NDAxNSw3LjM1NjQxYy03Ljg3Mjg2LDE2LjQzMDc3LTMxLjI2Mzc5LDY3LjIwMDctMzQuNDg2NCw3My44MTUyOQ0KCQljLTAuMTEyMjQsMC4xNjU5MS0wLjI3MDYxLDAuMjI5OTMtMC41NjQ2NywwLjE2NzgzYy0wLjU3MDM3LTAuMTU4NDktMi4xNDQ3LTAuOTM0OTQtMi45MzkyNy0xLjQxODgxDQoJCWMtMTkuNjI1NDktMTAuOTU3MjQtMzQuMTE4MzItMjkuNzAxNzItMzkuNTU5OTctNTEuNjUzNzNjLTE2LjAyMTk0LTYyLjI2MzExLDQ1LjkxMTA2LTExOC44NjMzMiwxMDYuNTkzNi05Ny4wMDIyOQ0KCQljMjEuNTg1MTQsNy41NDQ5MSwzOS4zMjIzMywyNC4yODczOSw0OC4xODY0OSw0NS4zMTUwOGMxLjk3MDU1LDQuNjYxNDcsMy4yMzQyNSw5LjI1MDk0LDcuMzE0MjQsMTIuOTcxMTQNCgkJYzYuODA1OTQsNi42MzU5MiwxOC40MzExMiw3LjE0MTcsMjUuODE0NzMsMS4xNTc1NmM1LjE0ODk2LTMuOTM5MzgsNy45MjYzNi0xMC40ODcyNSw3LjgwNzA3LTE2LjkyMDk2DQoJCWMtMC40OTUwOS01LjIyOTMyLTMuNDgwMjItMTEuMzUwMTktNS42MTA2OS0xNi4zMTEwN2MtMjAuNDU0MjUtNDUuMzg2My02OS43MTAyNC03NC43MjgwNS0xMTkuNjkwMjktNzAuNTI4ODENCgkJYy03Mi4xOTM4OCw0LjM2OTMzLTEyNi40MDE5MSw3Ni4wMzQ5LTExMC4xMzI0MiwxNDcuMzAzMDFjMTEuNjY5OTIsNTcuNDU3NjksNjcuMzQ5MTgsMTAwLjAyNDExLDEyNi4wODM5NSw5NS44NzA0Mg0KCQljMTMuMjY0NjYtMC43MTA2LDI1LjY0ODE1LTMuNjc5NjYsMzcuODE5NDEtOC4yMzE1NWM4LjA5MTQ5LTIuNjM3NTMsMTguOTY1MzktNy4wMzU5NSwyNy41MzEyOC05LjI4MTY4DQoJCWM1LjA1NTA1LTAuOTkzOTMsMTAuMjIxNzQtMS41NzkwOSwxNS41OTg1MS0xLjYwOTczYzQxLjQxNjQ0LTAuODg4NzksNzguMzQ3MDUsMzIuNDI4NzcsODEuOTkyNzEsNzMuMzMxMzkNCgkJYzcuMzkxMiw3MC44NjM1OS03NC45NDU5NSwxMTcuMjc2OTUtMTMxLjA5MzQxLDczLjIyMzU3Yy0xNy4wMTU1OS0xMi44MzU2LTM5LjQ3OTE5LDYuMTE1MjMtMjkuNzg2MDEsMjQuOTc3NzgNCgkJYzcuNDY4NDEsMTMuODQ1NCwzNy4yNTA2NCwyNS44NzUxOCw1Mi42NTgxNCwyOS4xNzc5MmMxOC4yNTU5OCw0LjE3MTExLDM4LjUxMTUxLDMuODk0NTMsNTcuMjM3NTUtMC43MjYyNg0KCQljMTA4LjYyOTczLTI3LjEyNjU2LDEyMy4wNzAyOC0xNzMuODI4OCwyNy43MjkyNS0yMjUuMzA5MzdjLTEuMTE5Mi0wLjY2ODczLTAuODMzMDctMC43MjMxOC0wLjY1MDU3LTEuMTU5NDQNCgkJYzEzLjU2NTk4LTMwLjg2Mzg2LDc1LjI4MzM2LTE1Ny42MDIwMiw3Ny43NjQ0LTE2OS4yNzYyMWMyLjE0ODI1LTIyLjI0ODUzLTI2Ljc2MzIxLTMwLjk2NTAyLTM3LjY1NzQ3LTExLjI1NzY4DQoJCUw0MzMuOTU1MDgsMzQuMTU4MjR6Ii8+DQo8L2c+DQoNCjwhLS0g56ys5LqM5bGC77ya6aG25bGC5riF5pmw5bGC77yIMTAwJSDplJDliKnvvIzml6DmqKHns4rvvIkgLS0+DQo8Zz4NCgk8cGF0aCBmaWxsPSJ1cmwoI2dsb3dHcmFkKSIgZD0iTTE0NC4xNzkyOSw1MDAuMDA0OTFjLTEuNDY4NzUtMS41MjkzLTMuMjEzMzgtMi43MDg1LTUuMjMyOTEtMy41MzQ2N3MtNC4zMTQ5NC0xLjIzOTI2LTYuODg1MjUtMS4yMzkyNg0KCQljLTIuNjMyMzIsMC00Ljk3MzE0LDAuNDQ0ODItNy4wMjI5NCwxLjMzMTA1Yy0yLjA1MTI3LDAuODg4MTgtMy43Nzk3OSwyLjE1NzIzLTUuMTg3MDEsMy44MTAwNg0KCQljLTEuNDA4MiwxLjY1MjM0LTIuNDc4NTIsMy42MjU5OC0zLjIxMjg5LDUuOTIxMzljLTAuNzM0MzgsMi4yOTQ5Mi0xLjEwMTU2LDQuODE5MzQtMS4xMDE1Niw3LjU3Mzc2DQoJCWMwLDUuNjMxMzUsMS40MzcwMSwxMC4xNDQwNCw0LjMxNDQ1LDEzLjU0MDUzYzIuODc2NDYsMy4zOTY5Nyw2Ljk0NTgsNS4wOTUyMSwxMi4yMDk5NSw1LjA5NTIxDQoJCWMyLjc1MzkxLDAsNS4yMDExNy0wLjQ3MzE0LDcuMzQ0MjQtMS40MjI4NWMyLjE0MTYtMC45NDgyNCwzLjkxNjAyLTIuMjc5Myw1LjMyNDcxLTMuOTkzNjVsMTAuOTI0MzIsMTIuNTc3MTUNCgkJYy0yLjkzNzUsMi42MzIzMi02LjM5Niw0LjY1MTg2LTEwLjM3MzU0LDYuMDU5MDhjLTMuOTc5LDEuNDA3MjMtOC4zNTQsMi4xMTEzMy0xMy4xMjc5MywyLjExMTMzDQoJCWMtNS4wODA1NiwwLTkuNzAxMTYtMC44MTE1Mi0xMy44NjIzLTIuNDMyNjJjLTQuMTYyNi0xLjYyMTA5LTcuNzI3MDUtMy45MzE2NC0xMC42OTQ4Mi02LjkzMTE1DQoJCWMtMi45NjkyNC0yLjk5ODA1LTUuMjY0NjUtNi41NzgxMi02Ljg4NTI1LTEwLjc0MTIxYy0xLjYyMjU2LTQuMTYxMTMtMi40MzMxMS04LjgxMjk5LTIuNDMzMTEtMTMuOTUzNjENCgkJYzAtNS4wNzk2MiwwLjgxMDU1LTkuNjk5NzQsMi40MzMxMS0xMy44NjIzNGMxLjYyMDYxLTQuMTYxNjIsMy45MTYwMi03LjcyNjA3LDYuODg1MjUtMTAuNjk1MzENCgkJYzIuOTY3NzctMi45Njc3Nyw2LjU0Nzg1LTUuMjYyNywxMC43NDA3Mi02Ljg4NTI1YzQuMTkxNDEtMS42MjA2MSw4LjgyNzY0LTIuNDMyNjIsMTMuOTA4Mi0yLjQzMjYyDQoJCWM0Ljk1NzUyLDAsOS40ODU4NCwwLjc2NjExLDEzLjU4NjkxLDIuMjk0OTJjNC4wOTk2MSwxLjUzMDc2LDcuNjQ5OSwzLjczMzg5LDEwLjY0ODkzLDYuNjA5ODZMMTQ0LjE3OTI5LDUwMC4wMDQ5MXoiLz4NCgk8cGF0aCBmaWxsPSJ1cmwoI2dsb3dHcmFkKSIgZD0iTTE2NC43NDI3Nyw1NDUuOTk4MTF2LTIxLjExNDc1bDE2Ljc5OTgtMTUuNDIyODhoMjAuNTYzOTZjMi43NTM5MSwwLDQuODAzNzEtMC42NDI1OCw2LjE1MDg4LTEuOTI3NzMNCgkJYzEuMzQ1MjEtMS4yODUxNiwyLjAxOTUzLTIuNzIyNjYsMi4wMTk1My00LjMxNDk0YzAtMS41OTA4Mi0wLjY3NDMyLTMuMDEzNjctMi4wMTk1My00LjI2ODU1DQoJCWMtMS4zNDcxNy0xLjI1MzkxLTMuMzk2OTctMS44ODIzMi02LjE1MDg4LTEuODgyMzJoLTI0LjUxMTcybC0xMi44NTIwNS0xNS4zMzEwNWg0MC4wMjU4OA0KCQljMy44NTU5NiwwLDcuMjIxMTksMC42Mjg0MiwxMC4wOTg2MywxLjg4MTg0YzIuODc1OTgsMS4yNTUzNyw1LjI3ODMyLDIuODkyMDksNy4yMDY1NCw0LjkxMTYyDQoJCWMxLjkyNzczLDIuMDE5NTMsMy4zNjQ3NSw0LjMxNDk0LDQuMzE0NDUsNi44ODUyNWMwLjk0ODI0LDIuNTcwMzEsMS40MjI4NSw1LjIwMjY0LDEuNDIyODUsNy44OTUwMg0KCQljMCwyLjAxOTUzLTAuMjc1MzksMy45OTM2NS0wLjgyNjE3LDUuOTIxMzlzLTEuMzQ2NjgsMy43NjM3LTIuMzg2NzIsNS41MDgzM2MtMS4wNDE1LDEuNzQ0MTQtMi4zNTY5MywzLjMwNDY5LTMuOTQ3NzUsNC42ODE2NA0KCQljLTEuNTkxOCwxLjM3NzQ0LTMuNDU4MDEsMi41MjQ5LTUuNTk5NjEsMy40NDI4N2wxNC41MDQ4OCwyMy4xMzQyOGgtMTcuNjI2NDZsLTEzLjIxOTczLTIxLjIwNjU0aC0xNi4zNDA4MnYyMS4yMDY1NEgxNjQuNzQyNzd6Ii8+DQoJPHBhdGggZmlsbD0idXJsKCNnbG93R3JhZCkiIGQ9Ik0yOTIuMjU1OTUsNDgxLjczNTg3djE1LjMzMTA1aC0zNi44MTI5OXY4LjE3MDQxaDM2LjgxMjk5bC0xNi40MzI2MiwxNS4zMzEwOWgtMjAuMjg4NTd2MTAuMDk4NjNoMzYuNzIxMTl2MTUuMzMxMDUNCgkJaC01NC40Mzg5NnYtNjQuMjYyMjRIMjkyLjI1NTk1eiIvPg0KCTxwYXRoIGZpbGw9InVybCgjZ2xvd0dyYWQpIiBkPSJNMzAwLjUxNzY3LDUxNi4zNDU3NmwxNi44MDA3OC0xNS40MjI4OHYzMC4yMDMxNmgxMS41NjY0MWMyLjgxNDQ1LDAsNS4yNjM2Ny0wLjQ4OTI2LDcuMzQ0NzMtMS40Njg3NQ0KCQljMi4wODAwOC0wLjk3ODUyLDMuODI0MjItMi4yNjM2Nyw1LjIzMjQyLTMuODU1OTZjMS40MDcyMy0xLjU5MDgyLDIuNDYyODktMy40MTExMywzLjE2Njk5LTUuNDYyNA0KCQljMC43MDMxMi0yLjA0OTgsMS4wNTU2Ni00LjExNTIzLDEuMDU1NjYtNi4xOTYyOWMwLTIuMTQxNi0wLjM1MjU0LTQuMjM3MzQtMS4wNTU2Ni02LjI4ODYNCgkJYy0wLjcwNDEtMi4wNDk4LTEuNzU5NzctMy44NzAxMi0zLjE2Njk5LTUuNDYyNGMtMS40MDgyLTEuNTkwODItMy4xNTIzNC0yLjg3NTk4LTUuMjMyNDItMy44NTU5Ng0KCQljLTIuMDgxMDUtMC45NzgwMy00LjUzMDI3LTEuNDY4NzUtNy4zNDQ3My0xLjQ2ODc1aC0xNS41MTQ2NWwtMTIuODUyNTQtMTUuMzMxMDVoMzIuMDQwMDQNCgkJYzUuMTQwNjIsMCw5LjY1MzMyLDAuOTE3OTcsMTMuNTQwMDQsMi43NTQzOWMzLjg4NjcyLDEuODM1OTQsNy4xMTUyMyw0LjI2ODU1LDkuNjg1NTUsNy4yOTgzNA0KCQljMi41NzAzMSwzLjAyOTMsNC40OTgwNSw2LjQ1NzUyLDUuNzg0MTgsMTAuMjgxNzRjMS4yODUxNiwzLjgyNTY4LDEuOTI3NzMsNy43NTczMiwxLjkyNzczLDExLjc5NjkxDQoJCWMwLDQuMDM5MDYtMC42NDI1OCw3Ljk3MjE3LTEuOTI3NzMsMTEuNzk2MzljLTEuMjg2MTMsMy44MjU2OC0zLjIxMzg3LDcuMjUyNDQtNS43ODQxOCwxMC4yODIyMw0KCQljLTIuNTcwMzEsMy4wMjkzLTUuNzk4ODMsNS40NjE5MS05LjY4NTU1LDcuMjk4MzRjLTMuODg2NzIsMS44MzU5NC04LjM5OTQxLDIuNzUzOTEtMTMuNTQwMDQsMi43NTM5MWgtMzIuMDQwMDRWNTE2LjM0NTc2eiIvPg0KCTxwYXRoIGZpbGw9InVybCgjZ2xvd0dyYWQpIiBkPSJNMzcxLjc1NTk1LDU0NS45OTgxMXYtNjQuMjYyMjRoMTcuNjI2OTV2NjQuMjYyMjRIMzcxLjc1NTk1eiIvPg0KCTxwYXRoIGZpbGw9InVybCgjZ2xvd0dyYWQpIiBkPSJNMzk3LjY0MzY1LDQ4MS43MzU4N2g2My4xNjExM3YxNS4zMzEwNWgtMjIuMzA4NTl2MzIuNjgyMTZsLTE3LjYyNTk4LDE2LjI0OTAydi00OC45MzExOGgtMjMuMjI2NTZWNDgxLjczNTg3eiIvPg0KCTxwYXRoIGZpbGw9InVybCgjZ2xvd0dyYWQpIiBkPSJNMjk1Ljk2NjA5LDM3Ni45MTE0N2MxMS44MDQ3Miw1LjI2OTg0LDIzLjc4NDE4LTEuMjE4NDQsMjguMDU5MTctMTIuODcyMQ0KCQljOC43MjUyOC0xOC42NDMyNSwzNy40Nzk4Ni04MC4xNjQxNSw0MC44NjE0Mi04Ny40MzU2MWMwLjAzNzE0LTAuMTM1NzctMC4wMDM4NS0wLjI0NjQzLTAuMTg3MDQtMC4zNTg0Mw0KCQljLTAuNTcyOTQtMC4yMzg4My0xLjk2NDc4LTAuNjYzMDYtMi44NzI2NS0wLjgyNzQyYy0xMS43MDQzMi0yLjc0MDQyLTI0LjQyMjIxLTQuMDA2ODQtMzYuNzg1NDYtMy41NzA0DQoJCWMtMS4xMjkxNSwwLjEwMDY1LTEuODk1NDgtMC4wNzAzNC0yLjQ2NTkxLDAuNTQzMTJjLTIuNjg5NTgsNS43MzQ3NC0zMy40NzY1Myw3MS41NjQxNS0zNi40MDQzMyw3Ny44NjM3NA0KCQljLTQuNTMzNDgsOS42MDA1Ni0wLjMxMjEzLDIyLjE2Mzc2LDkuNjE0NDcsMjYuNTczMjFMMjk1Ljk2NjA5LDM3Ni45MTE0N3oiLz4NCgk8cGF0aCBmaWxsPSJ1cmwoI2dsb3dHcmFkKSIgZD0iTTExMS45MDQ4OCw0MjUuMDU0MTFjLTcuMTM5OTIsMTcuNDUxMjMsMTAuNjI2MTgsMzQuOTM1MywyNy42NjQxNSwyNS42MjI5OQ0KCQljMy4yNDM0NC0xLjYzOTI1LDYuNTYzMTktNS4yMTEzLDguMjU3ODMtOC4xOTg1NWM0LjE5ODA0LTguMjEwMzYsNTYuNTk4MjEtMTIxLjI2MjM2LDcwLjQ2MTUzLTE1MC43MzA5Mw0KCQljMS41MzI1LTMuMzIxNzIsMi41NzgyNi01LjQ1Mjg4LDIuODE2MzEtNi4wOTMxN2MtMC4wMDA3OC0wLjA2MTQ2LTAuMDQwMTYtMC4xMTI2Ny0wLjE0MDUyLTAuMTU3NTkNCgkJYy02LjQ5MDUyLTAuNzk0MzEtMTMuMzMwNzYtMS4zNTkwNC0xOS42OTUyMS0yLjc5OTA3Yy02LjAyNjIxLTEuMjQ0MzItMTEuOTA3NTUtMi44ODk0My0xNy42MjU2Ny00Ljg3MjU2DQoJCWMtMC43NTI3OC0wLjI4MTEtMi4zODU4Mi0wLjg2NDU5LTIuNzQyNDgtMC42ODM1M2MtMi42NDI0MSw1LjI2OTM4LTU1LjE1MTIzLDExOC4wODgyOS02OC45NTg0MywxNDcuODEwODVMMTExLjkwNDg4LDQyNS4wNTQxMXoiLz4NCgk8cGF0aCBmaWxsPSJ1cmwoI2dsb3dHcmFkKSIgZD0iTTQzMy45NTUwOCwzNC4xNTgyNGMtNC4zMDI5Miw4Ljg2Mzc5LTU5LjM0MTQzLDEyNy4yMzk0LTc4LjQzNDExLDE2OC4wMzE0Mw0KCQljLTAuMTY4NzksMC4yNDUwMS0wLjM2NjIxLDAuMTc2MDktMC44MTU1OCwwLjE3NDA5Yy0wLjc0MzUtMC4wNTI4Ny0yLjIyMzAyLTAuMjU5OTUtMy4yMjcwNS0wLjM4MDc0DQoJCWMtMTUuNDE5OC0xLjg2NjUyLTMyLjM1MzU1LTAuOTc3ODEtNDcuMjY1NTMsMy41NDc2NWMtOC4xNjk1MywyLjg0OTE1LTI1LjM2NTA4LDguODM0OTgtMzAuMzMxNywxMC41NjY3MQ0KCQljLTUuOTI4NTYsMi4wMTIzNy0xMi4xNjMwOSwzLjM0MDk2LTE4LjUzNjE5LDMuOTI4NWMtMS4yMzE3NSwwLjAzMDQ0LTMuOTg0MTIsMC41MTE0MS0zLjM5MjEyLTAuNjQxMg0KCQljMy42NDU4My04LjIwNjYsMjguMDMzNTEtNTkuMzcxMTUsMzEuMDM4MzktNjYuOTk0NThjMi44OTEyLTcuOTQyMDksMC42ODM5LTE2Ljk3NjI5LTUuNDA0MTEtMjIuMzAyODQNCgkJYy05LjgyNzQ4LTkuMDIzNDUtMjYuMTYxOTEtNC42NTI5Ni0zMS41NDAxNSw3LjM1NjQxYy03Ljg3Mjg2LDE2LjQzMDc3LTMxLjI2Mzc5LDY3LjIwMDctMzQuNDg2NCw3My44MTUyOQ0KCQljLTAuMTEyMjQsMC4xNjU5MS0wLjI3MDYxLDAuMjI5OTMtMC41NjQ2NywwLjE2NzgzYy0wLjU3MDM3LTAuMTU4NDktMi4xNDQ3LTAuOTM0OTQtMi45MzkyNy0xLjQxODgxDQoJCWMtMTkuNjI1NDktMTAuOTU3MjQtMzQuMTE4MzItMjkuNzAxNzItMzkuNTU5OTctNTEuNjUzNzNjLTE2LjAyMTk0LTYyLjI2MzExLDQ1LjkxMTA2LTExOC44NjMzMiwxMDYuNTkzNi05Ny4wMDIyOQ0KCQljMjEuNTg1MTQsNy41NDQ5MSwzOS4zMjIzMywyNC4yODczOSw0OC4xODY0OSw0NS4zMTUwOGMxLjk3MDU1LDQuNjYxNDcsMy4yMzQyNSw5LjI1MDk0LDcuMzE0MjQsMTIuOTcxMTQNCgkJYzYuODA1OTQsNi42MzU5MiwxOC40MzExMiw3LjE0MTcsMjUuODE0NzMsMS4xNTc1NmM1LjE0ODk2LTMuOTM5MzgsNy45MjYzNi0xMC40ODcyNSw3LjgwNzA3LTE2LjkyMDk2DQoJCWMtMC40OTUwOS01LjIyOTMyLTMuNDgwMjItMTEuMzUwMTktNS42MTA2OS0xNi4zMTEwN2MtMjAuNDU0MjUtNDUuMzg2My02OS43MTAyNC03NC43MjgwNS0xMTkuNjkwMjktNzAuNTI4ODENCgkJYy03Mi4xOTM4OCw0LjM2OTMzLTEyNi40MDE5MSw3Ni4wMzQ5LTExMC4xMzI0MiwxNDcuMzAzMDFjMTEuNjY5OTIsNTcuNDU3NjksNjcuMzQ5MTgsMTAwLjAyNDExLDEyNi4wODM5NSw5NS44NzA0Mg0KCQljMTMuMjY0NjYtMC43MTA2LDI1LjY0ODE1LTMuNjc5NjYsMzcuODE5NDEtOC4yMzE1NWM4LjA5MTQ5LTIuNjM3NTMsMTguOTY1MzktNy4wMzU5NSwyNy41MzEyOC05LjI4MTY4DQoJCWM1LjA1NTA1LTAuOTkzOTMsMTAuMjIxNzQtMS41NzkwOSwxNS41OTg1MS0xLjYwOTczYzQxLjQxNjQ0LTAuODg4NzksNzguMzQ3MDUsMzIuNDI4NzcsODEuOTkyNzEsNzMuMzMxMzkNCgkJYzcuMzkxMiw3MC44NjM1OS03NC45NDU5NSwxMTcuMjc2OTUtMTMxLjA5MzQxLDczLjIyMzU3Yy0xNy4wMTU1OS0xMi44MzU2LTM5LjQ3OTE5LDYuMTE1MjMtMjkuNzg2MDEsMjQuOTc3NzgNCgkJYzcuNDY4NDEsMTMuODQ1NCwzNy4yNTA2NCwyNS44NzUxOCw1Mi42NTgxNCwyOS4xNzc5MmMxOC4yNTU5OCw0LjE3MTExLDM4LjUxMTUxLDMuODk0NTMsNTcuMjM3NTUtMC43MjYyNg0KCQljMTA4LjYyOTczLTI3LjEyNjU2LDEyMy4wNzAyOC0xNzMuODI4OCwyNy43MjkyNS0yMjUuMzA5MzdjLTEuMTE5Mi0wLjY2ODczLTAuODMzMDctMC43MjMxOC0wLjY1MDU3LTEuMTU5NDQNCgkJYzEzLjU2NTk4LTMwLjg2Mzg2LDc1LjI4MzM2LTE1Ny42MDIwMiw3Ny43NjQ0LTE2OS4yNzYyMWMyLjE0ODI1LTIyLjI0ODUzLTI2Ljc2MzIxLTMwLjk2NTAyLTM3LjY1NzQ3LTExLjI1NzY4DQoJCUw0MzMuOTU1MDgsMzQuMTU4MjR6Ii8+DQo8L2c+DQo8L3N2Zz4NCg==">
+      <span><strong>天枢决策引擎</strong><small>天工开物，枢衡定策</small></span>
+    </div>
+    <div class="tools"><span class="platform">Linux / Docker Compose</span><button id="theme" type="button" aria-label="切换深色模式" title="切换深色模式">☾</button></div>
+  </div>
+</header>
+<div class="wrap intro">
+  <div><h1>首次部署<em>清单</em></h1><p>选择本机服务和外部依赖，生成环境文件与部署命令。</p></div>
+  <div class="offline"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2l8 3v6c0 5-4 9-8 11-4-2-8-6-8-11V5z M8.5 12l2.5 2.5 4.5-5"/></svg> 仅在本页处理，刷新后清空</div>
+</div>
 <main class="wrap">
 <aside>
-  <h2>部署方式</h2>
+  <div class="heading"><h2><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h7m4 0h5M4 12h2m4 0h10M4 18h9m4 0h3 M11 4v4m-5 2v4m7 2v4"/></svg>部署设置</h2><button class="text-button" id="reset" type="button">恢复默认</button></div>
+  <button class="compact-toggle" id="toggle-settings" aria-expanded="false" aria-controls="settings-body"></button>
+  <div id="settings-body">
   <label class="field">Compose 项目
     <select id="topology">
       <option value="unified">统一项目（新安装）</option>
@@ -115,36 +218,78 @@ footer{font-size:13px;color:var(--muted);border-top:1px solid var(--line);margin
     </select>
   </label>
   <label class="field" id="project-field">项目名称<input id="project" value="tianshu" spellcheck="false"></label>
-  <p class="muted" id="project-info"></p>
+  <p class="muted" id="project-info" hidden>沿用原来的 Compose 文件、项目名和卷。</p>
   <label class="field">发布包文件名<input id="archive" value="tianshu-deployment-VERSION.zip" spellcheck="false" aria-describedby="archive-hint"></label>
-  <small id="archive-hint">请将 VERSION 替换为发布包文件名中的实际版本。</small>
+  <small id="archive-hint">将 VERSION 替换为实际版本号。</small>
   <label class="field">新安装目录<input id="destination" value="/root/tianshu-decision-engine" spellcheck="false"></label>
-  <div class="heading"><h2>依赖选择</h2><button id="reset" type="button">恢复默认</button></div>
-  <p class="muted">外接只配置地址与凭据。只有选择“本机部署”才会列出对应的本机启动命令。</p>
+  <div class="heading dependencies"><h2><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 7l10-5 10 5-10 5z M2 12l10 5 10-5M2 17l10 5 10-5"/></svg>服务选择</h2><button type="button" id="local-core" class="text-button">必需服务设为本机</button></div>
   <div id="choices"></div>
-  <footer>首次安装使用新目录。已有实例请使用原安装目录及原配置升级。不要在此页输入密码或主密钥。</footer>
+  <footer>已有实例请在原目录更新，沿用原项目名、数据卷与主密钥。</footer>
+  <button class="compact-toggle" id="finish-settings">完成选择，查看配置</button>
+  </div>
 </aside>
 <article>
   <div id="error" role="alert" hidden></div>
   <div id="result">
-    <div class="heading"><h2>本机服务 <span id="count"></span></h2><small>点击组件切换监控命令</small></div>
-    <div id="services" class="tags" role="group" aria-label="选择监控组件"></div>
-    <p id="external" class="muted"></p>
-    <section class="project-files" id="project-files" aria-label="统一项目文件">
-      <h3 id="project-title">统一项目</h3>
-      <p>解压后，把下方文件上传到安装根目录。第 3 步会把 compose.yaml 放入 docker/，并用空白模板创建 .env.server 和所选的 .env.client。</p>
-      <div class="downloads">
-        <button type="button" data-download="composeYaml" data-filename="compose.yaml">下载 compose.yaml</button>
-        <button type="button" data-download="env" data-filename="env.server">下载 env.server</button>
-        <button type="button" data-download="sdkEnv" data-filename="env.client" hidden>下载 env.client</button>
+    <nav class="views" aria-label="部署工具">
+      <button data-view="configuration" aria-pressed="true"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3h18v18H3zM3 9h18M10 9v12"/></svg>环境配置</button>
+      <button data-view="installation" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4h18v16H3z M7 9l3 3-3 3M13 15h4"/></svg>部署步骤</button>
+      <button data-view="monitoring" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12h5l3-8 4 16 3-8h5"/></svg>状态与日志</button>
+      <button data-view="update" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 10a9 9 0 0 0-15-5l-3 3m0-5v5h5M3 14a9 9 0 0 0 15 5l3-3m0 5v-5h-5"/></svg>版本更新</button>
+    </nav>
+    <div class="panel" id="configuration">
+      <section class="generator" aria-label="随机编码生成器">
+        <div class="heading">
+          <h2><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 14a6 6 0 1 0-4-4l-8 8v4h4v-3h3v-3h3z M16 7h.1"/></svg>32 位随机编码</h2>
+          <button id="randomize" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 10a9 9 0 0 0-15-5l-3 3m0-5v5h5M3 14a9 9 0 0 0 15 5l3-3m0 5v-5h-5"/></svg>重新生成</button>
+        </div>
+        <div class="random-value"><output id="random" aria-label="随机编码"></output><button data-copy="random"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 9h12v12H9z M15 6V3H3v12h3"/></svg>复制编码</button></div>
+      </section>
+      <div class="fill-bar">
+        <span id="fill-note">每个新凭据独立生成，保留已填内容。</span>
+        <button id="fill" class="primary" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l2.4 6.6L21 12l-6.6 2.4L12 21l-2.4-6.6L3 12l6.6-2.4z M20 2v4m-2-2h4"/></svg>一键填充空白凭据</button>
       </div>
-      <details>
-        <summary>预览 docker/compose.yaml</summary>
-        <p>清单引用解压出的原模块文件。仅包含选定组件，授权任务需单独执行。需使用支持 include 的 Docker Compose。</p>
-        <button type="button" data-copy="composeYaml">复制 YAML</button>
-        <pre class="light" id="composeYaml"></pre>
-      </details>
-    </section>
+      <p id="notice" class="muted" role="status"></p>
+      <div class="files">
+        <div class="file-picker" role="group" aria-label="配置文件">
+          <button data-file="env" aria-pressed="true">.env.server</button>
+          <button data-file="sdkEnv" aria-pressed="false" hidden>.env.client</button>
+          <button data-file="composeYaml" aria-pressed="false">compose.yaml</button>
+        </div>
+        <div class="tools">
+          <button type="button" id="preview" aria-pressed="false">预览明文</button>
+          <button type="button" id="copy-file" data-copy="env"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 9h12v12H9z M15 6V3H3v12h3"/></svg>复制</button>
+          <button type="button" data-download="env" data-filename="env.server" class="primary"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M3 15v5h18v-5"/></svg>下载</button>
+          <button type="button" data-download="sdkEnv" data-filename="env.client" class="primary" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M3 15v5h18v-5"/></svg>下载</button>
+          <button type="button" data-download="composeYaml" data-filename="compose.yaml" class="primary" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M3 15v5h18v-5"/></svg>下载</button>
+        </div>
+      </div>
+      <p id="issues" role="status" hidden></p>
+      <div id="project-files" hidden>
+        <h3 id="project-title"></h3>
+        <p>将文件放到 docker/compose.yaml，与所选模块一起使用。需要支持 include 的 Docker Compose。</p>
+        <pre id="composeYaml"></pre>
+      </div>
+      <div id="editor">
+        <div class="heading summary">
+          <h2 id="required-title">必填配置 <span id="remaining"></span></h2>
+          <input id="filter" type="search" placeholder="搜索配置项或服务" aria-label="搜索配置项或服务" autocomplete="off">
+        </div>
+        <p id="editor-hint" class="muted"></p>
+        <div id="fields"></div>
+        <div id="empty" class="muted" hidden>未找到匹配项，请调整关键词或服务选择。</div>
+      </div>
+      <div id="raw" hidden>
+        <p class="tip">当前文件包含已填的凭据，复制或下载后请妥善保管。</p>
+        <pre id="env"></pre>
+        <pre id="sdkEnv" hidden></pre>
+      </div>
+      <footer>下载的环境文件包含已填写的值。请仅在新安装时生成主密钥，并将其单独备份。</footer>
+    </div>
+    <div class="panel" id="monitoring" hidden>
+      <div class="heading"><h2>本机服务 <span id="count"></span></h2><small>选择组件查看命令</small></div>
+      <div id="services" class="tags" role="group" aria-label="选择监控组件"></div>
+      <p id="external" class="muted"></p>
     <section class="monitor" aria-label="运行状态与日志监控">
       <div class="heading">
         <h3>状态与日志</h3>
@@ -168,6 +313,8 @@ footer{font-size:13px;color:var(--muted);border-top:1px solid var(--line);margin
       <div id="monitor-commands" aria-live="polite"></div>
       <p id="monitor-hint"></p>
     </section>
+    </div>
+    <div id="installation" class="panel" hidden>
     <section>
       <div class="heading"><h3><span class="n">1</span>检查发布包</h3><button data-copy="inspect">复制检查命令</button></div>
       <p>在 ZIP 与同名 .sha256 所在目录运行。核对通过才列出选定文件，不写入安装目录。</p>
@@ -180,16 +327,9 @@ footer{font-size:13px;color:var(--muted);border-top:1px solid var(--line);margin
       <pre id="extract"></pre>
     </section>
     <section>
-      <div class="heading"><h3><span class="n">3</span>填写 .env.server</h3><button data-copy="env">复制配置模板</button></div>
-      <p>仅在新安装目录逐项核对后执行。配置文件使用 600 权限。进入编辑器后填写地址和凭据，分别生成并备份新密码和主密钥。</p>
+      <div class="heading"><h3><span class="n">3</span>安装环境文件</h3><button data-copy="edit">复制安装命令</button></div>
       <p id="file-reminder" class="tip"></p>
       <pre id="edit"></pre>
-      <details><summary>展开本次配置模板</summary><pre id="env" class="light"></pre></details>
-      <details id="sdkSection" hidden><summary>同机 SDK 的 .env.client 模板</summary>
-        <p>创建项目后填写真实项目 ID、编码、规则白名单和授权令牌。SDK 入口令牌独立生成。Redis 的地址、密码和库号与 server 一致。</p>
-        <button data-copy="sdkEnv">复制 SDK 模板</button>
-        <pre id="sdkEnv" class="light"></pre>
-      </details>
       <p class="tip" id="notes"></p>
     </section>
     <section>
@@ -197,16 +337,215 @@ footer{font-size:13px;color:var(--muted);border-top:1px solid var(--line);margin
       <p>在新安装目录逐行执行。先确认每组服务名和启动结果，出现错误先停止并排查。模板默认只对本机发布端口。</p>
       <pre id="commands"></pre>
     </section>
+    <footer>服务就绪后，通过控制台的首次注册页面初始化管理员。</footer>
+    </div>
+    <div class="panel" id="update" hidden>
     <section>
       <div class="heading"><h3>已有项目更新</h3><button data-copy="upgrade">复制更新命令</button></div>
       <p>将新 ZIP 和校验文件上传至原安装目录。在维护窗口备份数据库及配置，再按原拓扑更新应用。保留项目名和数据卷，不替换现场 Compose 文件。</p>
       <pre id="upgrade"></pre>
     </section>
-    <footer>服务正常后通过本机 9090 端口初始化管理员。此页展示首次部署操作。日常升级在原目录使用 bash install-release.sh 加本次 ZIP 文件名。</footer>
+    </div>
   </div>
 </article>
 </main>
 <script id="plan">
+// Single-file offline catalogue. Contract tests compare these groups with both .env examples.
+function environmentFiles(local, enabled, unified, project, externalNetwork) {
+  const projectName = unified ? project : 'tianshu-server'
+  const server = []
+  const client = []
+  function group(file, title, entries, kind = 'optional') {
+    const fields = entries.map(line => {
+      const split = line.indexOf('=')
+      const key = line.slice(0, split)
+      return { key, value: line.slice(split + 1), kind }
+    })
+    file.push({ title, fields, kind })
+  }
+  const required = (title, ...entries) => group(server, title, entries, 'required')
+  const optional = (title, ...entries) => group(server, title, entries)
+  const reference = (title, ...entries) => group(server, title, entries, 'reference')
+  const generate = ['RULE_AUTH_MASTER_KEY']
+  required('应用安全', 'RULE_AUTH_MASTER_KEY=', 'CORS_ALLOWED_ORIGIN_PATTERNS=http://127.0.0.1:9090')
+  required('MySQL', 'MYSQL_HOST=' + (local('mysql') ? 'mysql' : ''), 'MYSQL_PORT=3306', 'MYSQL_DATABASE=rule_engine',
+    'MYSQL_USERNAME=rule_engine_app', 'MYSQL_PASSWORD=', ...(local('mysql') ? ['MYSQL_ROOT_PASSWORD='] : []))
+  required('Redis', 'REDIS_HOST=' + (local('redis') ? 'redis' : ''), 'REDIS_PORT=6379', 'REDIS_DATABASE=0', 'REDIS_PASSWORD=')
+  required('SFTP', 'ENGINE_SFTP_HOST=' + (local('sftp') ? 'sftp' : ''), 'ENGINE_SFTP_PORT=2222',
+    'ENGINE_SFTP_USERNAME=engine-storage', 'ENGINE_SFTP_PASSWORD=', 'ENGINE_SFTP_HOST_FINGERPRINT=')
+  if (local('mysql')) generate.push('MYSQL_PASSWORD', 'MYSQL_ROOT_PASSWORD')
+  if (local('redis')) generate.push('REDIS_PASSWORD')
+  if (local('sftp')) generate.push('ENGINE_SFTP_PASSWORD')
+  if (enabled('kafka')) {
+    required('Kafka', 'KAFKA_BOOTSTRAP_SERVERS=' + (local('kafka') ? 'kafka:19092' : ''),
+      ...(local('kafka') ? ['KAFKA_ADVERTISED_HOST=127.0.0.1', 'KAFKA_USERNAME=tianshu', 'KAFKA_PASSWORD='] : []),
+      'KAFKA_SERVER_APPLICATION_JSON=')
+    if (local('kafka')) generate.push('KAFKA_PASSWORD')
+  }
+  if (enabled('es')) {
+    required('Elasticsearch', 'RULE_SEARCH_URL=' + (local('es') ? 'http://elasticsearch:9200' : ''),
+      'RULE_SEARCH_USERNAME=' + (local('es') ? 'tianshu_logs' : ''), 'RULE_SEARCH_PASSWORD=',
+      ...(local('es') ? ['ELASTICSEARCH_BOOTSTRAP_PASSWORD='] : ['RULE_SEARCH_API_KEY=']))
+    if (local('es')) generate.push('RULE_SEARCH_PASSWORD', 'ELASTICSEARCH_BOOTSTRAP_PASSWORD')
+  }
+  if (enabled('kibana')) {
+    required('Kibana', 'KIBANA_PUBLIC_URL=', 'KIBANA_INTERNAL_URL=' + (local('kibana') ? 'http://kibana:5601/es' : ''),
+      ...(local('kibana') && !local('es') ? ['KIBANA_SERVICE_ACCOUNT_TOKEN='] : []))
+  }
+  if (enabled('clamd')) required('ClamD', 'UPLOAD_ANTIVIRUS_HOST=' + (local('clamd') ? 'upload-clamd' : ''), 'UPLOAD_ANTIVIRUS_PORT=3310')
+  if (enabled('python')) {
+    required('Python Runtime', 'PYTHON_MANAGEMENT_TOKEN=', 'PYTHON_EXECUTION_TOKEN=',
+      ...(local('python') ? [] : ['RULE_PYTHON_ENDPOINTS=', 'PYTHON_CLIENT_TLS_DIR=', 'PYTHON_SHARED_EXCHANGE_DIR=']))
+    if (local('python')) generate.push('PYTHON_MANAGEMENT_TOKEN', 'PYTHON_EXECUTION_TOKEN')
+  }
+
+  optional('项目与网络', 'DEPLOY_PROJECT=' + projectName, 'ENGINE_NETWORK=' + projectName + '-engine',
+    'ENGINE_NETWORK_EXTERNAL=' + externalNetwork, 'RUNTIME_DIR=./runtime', 'SERVER_REPLICAS=2',
+    'APP_BIND_ADDRESS=127.0.0.1', 'FRONTEND_PORT=9090', 'SERVER_PUBLIC_BIND_ADDRESS=127.0.0.1', 'SERVER_PUBLIC_PORT=8080',
+    'WEB_TRUSTED_PROXY=', 'RULE_AUTH_TRUSTED_PROXY_CIDRS=', 'WEB_REAL_IP_HEADER=X-Real-IP')
+  optional('镜像与资源', 'JAVA_IMAGE=eclipse-temurin:17-jre-jammy', 'NGINX_IMAGE=nginx:1.29.1-alpine',
+    'SERVER_CPU_LIMIT=2', 'SERVER_MEMORY_LIMIT=3g', 'WEB_CPU_LIMIT=0.5', 'WEB_MEMORY_LIMIT=512m',
+    'SERVER_JAVA_TOOL_OPTIONS=-Xms256m -Xmx1536m -XX:MaxMetaspaceSize=256m -XX:MaxDirectMemorySize=256m -XX:+ExitOnOutOfMemoryError',
+    'SHUTDOWN_TIMEOUT=120s', 'SERVER_LOG_LEVEL=WARN', 'DOCKER_LOG_MAX_SIZE=10m', 'DOCKER_LOG_MAX_FILES=3')
+  optional('数据库初始化与会话', 'SPRING_SQL_INIT_MODE=always', 'RULE_ENGINE_INITIAL_DATA_ENABLED=false',
+    'RULE_ENGINE_INITIAL_DATA_LOCATION=classpath:sql/initial-data.sql', 'SESSION_REDIS_NAMESPACE=tianshu:session',
+    'SESSION_TIMEOUT=60m', 'MYSQL_ALLOW_MULTI_QUERIES=false')
+  if (local('mysql')) optional('MySQL 容器', 'MYSQL_IMAGE=mysql:8.4.6', 'MYSQL_CPU_LIMIT=2', 'MYSQL_MEMORY_LIMIT=4g',
+    'MYSQL_BIND_ADDRESS=127.0.0.1', 'MYSQL_HOST_PORT=3306', 'MYSQL_MAX_CONNECTIONS=300', 'MYSQL_BUFFER_POOL_SIZE=1536M')
+  if (local('redis')) optional('Redis 容器', 'REDIS_IMAGE=redis:8.2.1', 'REDIS_CPU_LIMIT=0.5', 'REDIS_MEMORY_LIMIT=512m',
+    'REDIS_BIND_ADDRESS=127.0.0.1', 'REDIS_HOST_PORT=6379', 'REDIS_MAXMEMORY=256mb')
+  if (local('sftp')) optional('SFTP 容器', ...(!unified ? ['SFTP_PROJECT=tianshu-sftp'] : []),
+    'ENGINE_SFTP_BIND_ADDRESS=127.0.0.1', 'ENGINE_SFTP_HOST_PORT=2222', 'SFTP_SERVER_JAR=./rule-engine-sftp/server.jar')
+  if (enabled('kafka')) optional('Kafka 日志消费', 'RULE_KAFKA_ENABLED=false', 'RULE_KAFKA_GROUP_ID=rule-engine-server',
+    ...(local('kafka') ? ['KAFKA_IMAGE=apache/kafka:4.0.2','KAFKA_CPU_LIMIT=1','KAFKA_MEMORY_LIMIT=2g',
+      'KAFKA_BIND_ADDRESS=127.0.0.1','KAFKA_HOST_PORT=9092'] : []))
+  if (enabled('es')) optional('日志检索', 'RULE_SEARCH_ENABLED=true', 'RULE_SEARCH_INDEX_PREFIX=tianshu',
+    'RULE_SEARCH_COMPACT_LOGS=false', 'ELASTICSEARCH_MANAGED_BOOTSTRAP=' + local('es'),
+    ...(local('es') ? ['RULE_SEARCH_API_KEY=', 'ELASTICSEARCH_HOST_PORT=9200',
+      'ELASTICSEARCH_IMAGE=docker.elastic.co/elasticsearch/elasticsearch:8.17.3'] : []),
+    ...(local('es') && !unified ? ['ELASTICSEARCH_PROJECT=tianshu-elasticsearch'] : []))
+  if (enabled('kibana')) {
+    optional('Kibana 访问与授权', 'KIBANA_SETUP_API_KEY=', 'KIBANA_SETUP_USERNAME=', 'KIBANA_SETUP_PASSWORD=',
+      ...(local('kibana') ? ['KIBANA_IMAGE=docker.elastic.co/kibana/kibana:8.17.3', 'KIBANA_HOST_PORT=8090',
+        'KIBANA_MANAGED_BOOTSTRAP=' + local('es'), 'KIBANA_ELASTICSEARCH_URL='] : []),
+      ...(local('kibana') && !unified ? ['KIBANA_PROJECT=tianshu-kibana', 'KIBANA_SERVICE_AUTH_VOLUME='] : []),
+      ...(local('es') ? ['KIBANA_READER_USERNAME=', 'KIBANA_READER_PASSWORD=',
+        'KIBANA_OPERATIONS_READER_USERNAME=', 'KIBANA_OPERATIONS_READER_PASSWORD='] : []))
+  }
+  if (enabled('clamd')) optional('上传扫描', 'UPLOAD_ANTIVIRUS_TIMEOUT_MS=30000',
+    ...(!unified && local('clamd') ? ['CLAMD_PROJECT=tianshu-upload-scan'] : []),
+    ...(local('clamd') ? ['CLAMAV_IMAGE=clamav/clamav:1.4'] : []))
+  if (enabled('python')) {
+    optional('Python 模型', 'RULE_PYTHON_MAX_INFLIGHT=64', 'RULE_PYTHON_PREAPPROVED_ENVIRONMENTS=', 'RULE_PYTHON_TRACE_VALUE_FIELDS=')
+    if (local('python')) optional('Python 容器与队列', 'RULE_PYTHON_ENDPOINTS=' + projectName + '-python-api:50051',
+      'PYTHON_RUNTIME_SOURCE=./runtime/python-runtime', 'PYTHON_RUNTIME_IMAGE=' + projectName + '-python-runtime:1',
+      'PYTHON_CPU_LIMIT=2', 'PYTHON_MEMORY_LIMIT=2g', 'PYTHON_PIDS_LIMIT=256', 'PYTHON_RUNTIME_MAX_WORKERS=4',
+      'PYTHON_RUNTIME_PREVIEW_WORKERS=1', 'PYTHON_RUNTIME_PREVIEW_CPU_BUDGET=', 'PYTHON_RUNTIME_PREVIEW_MEMORY_BUDGET_BYTES=',
+      'PYTHON_RUNTIME_MAX_PROJECT_WORKERS=', 'PYTHON_RUNTIME_POOL_QUEUE_CAPACITY=2', 'PYTHON_RUNTIME_QUEUE_CAPACITY=',
+      'PYTHON_RUNTIME_QUEUE_WAIT_MS=25', 'PYTHON_RUNTIME_QUEUE_BYTES=16777216', 'PYTHON_RUNTIME_INFLIGHT_BYTES=33554432',
+      'PYTHON_RUNTIME_CPU_BUDGET=', 'PYTHON_RUNTIME_MEMORY_BUDGET_BYTES=', 'PYTHON_RUNTIME_WORKER_MEMORY_BYTES=')
+  }
+  optional('全局签名', 'RULE_GLOBAL_ACCESS_ENABLED=false', 'RULE_GLOBAL_ACCESS_KEY_ID=default',
+    'RULE_GLOBAL_ACCESS_PUBLIC_KEY=', 'RULE_GLOBAL_ACCESS_TIME_WINDOW_SECONDS=300')
+  optional('模型、追踪与回调', 'MODEL_FILES_MOUNT=model-files', 'RULE_MODEL_MAX_FILE_SIZE_BYTES=268435456',
+    'RULE_MODEL_FILE_CACHE_BYTES=134217728', 'RULE_MODEL_WRITE_PAYLOAD_LIMIT_BYTES=0', 'RULE_MODEL_PRELOAD_ON_PUBLISH=true',
+    'ONNX_INTRA_OP_THREADS=1','RULE_TRACE_MAX_PERSIST_BYTES=0', 'RULE_EXECUTION_CALLBACK_PROJECT_IDS=',
+    'RULE_EXECUTION_CALLBACK_PARALLELISM=4', 'RULE_PROVIDER_IDEMPOTENT_ENDPOINTS=')
+  optional('持久化与恢复', 'RULE_EXECUTION_PERSISTENCE_JOURNAL_ENABLED=true', 'RULE_ENGINE_EXECUTION_RECOVERY_MAX_AGE_SECONDS=86400',
+    'RULE_ENGINE_HTTP_RECEIPT_RETENTION_SECONDS=691200','RULE_ENGINE_LOG_SPOOL_DIR=/data/logs/engine-operations')
+
+  optional('注册、密码找回与邮件', 'CONSOLE_REGISTRATION_ENABLED=false','CONSOLE_PASSWORD_RECOVERY_ENABLED=true',
+    'CONSOLE_MAIL_FROM=', 'CONSOLE_MAIL_BASE_URL=', 'CONSOLE_VERIFICATION_TTL_MINUTES=30',
+    'CONSOLE_PASSWORD_RESET_TTL_MINUTES=30', 'CONSOLE_SMTP_HOST=', 'CONSOLE_SMTP_PORT=587', 'CONSOLE_SMTP_USERNAME=',
+    'CONSOLE_SMTP_PASSWORD=', 'CONSOLE_SMTP_AUTH=true', 'CONSOLE_SMTP_STARTTLS=true')
+  optional('执行并发与追踪', 'RULE_EXECUTION_PARALLELISM=0', 'RULE_EXECUTION_QUEUE_CAPACITY=256', 'RULE_EXECUTION_QUEUE_WAIT_MS=90000',
+    'RULE_TRACE_MASK_PATHS=', 'SOURCE_RESOLUTION_PARALLELISM=4',
+    'RULE_DATABASE_MAX_CONCURRENT_QUERIES=128', 'RULE_RUNTIME_LOG_CONTENT_ENABLED=true', 'RULE_RUNTIME_LOG_MAX_FIELD_BYTES=0',
+    'ONNX_SESSION_CACHE_MAX_ENTRIES=16',
+    'RULE_MODEL_MAX_TEST_PARAMS_BYTES=1048576', 'RULE_MODEL_EXECUTION_PARALLELISM=8', 'RULE_MODEL_EXECUTION_QUEUE_CAPACITY=256',
+    'RULE_MODEL_MAX_CONCURRENT_PER_MODEL=8')
+  optional('持久化队列与重放', 'RULE_EXECUTION_PERSISTENCE_QUEUE_CAPACITY=5000',
+    'RULE_EXECUTION_PERSISTENCE_JOURNAL_MAX_ENTRY_BYTES=10485760', 'RULE_EXECUTION_PERSISTENCE_JOURNAL_REPLAY_DELAY_MS=5000',
+    'RULE_EXECUTION_PERSISTENCE_JOURNAL_REPLAY_BATCH_SIZE=1000')
+  optional('业务日志留存', 'RULE_LOG_RETENTION_ENABLED=false', 'RULE_LOG_RETENTION_INTERVAL_MS=86400000',
+    'RULE_LOG_RETENTION_BATCH_SIZE=1000', 'RULE_LOG_RETENTION_MAX_BATCHES_PER_TABLE=10', 'RULE_LOG_RETENTION_QUERY_TIMEOUT_SECONDS=5',
+    'RULE_AUTH_ACCESS_LOG_RETENTION_DAYS=0')
+  // 容器内端口与多副本日志目录由服务定义控制，保留源码和额外覆盖文件的参考项。
+  reference('源码开发与额外端口映射', 'SERVER_PORT=8080', 'VITE_PORT=9090', 'VITE_DEV_PROXY=', 'TIANSHU_SERVICE_BIND_IP=',
+    'EXAMPLE_ENGINE_URLS=', 'COMPOSE_PROJECT_NAME=', 'SPRING_SQL_INIT_CONTINUE_ON_ERROR=false')
+  reference('实例标识与本地目录', 'RULE_ENGINE_INSTANCE_ID=', 'RULE_MODEL_STORAGE_DIRECTORY=./data/model-files',
+    'RULE_EXECUTION_PERSISTENCE_JOURNAL_DIR=./logs/execution-persistence-journal',
+    'RULE_LIST_ACTION_JOURNAL_DIR=./logs/list-action-journal', 'RULE_LIST_ACTION_JOURNAL_SCAN_PARENT=false')
+  if (enabled('clamd')) reference('旧版扫描与端口覆盖', 'LEDGER_ANTIVIRUS_HOST=', 'LEDGER_ANTIVIRUS_PORT=3310',
+    'LEDGER_ANTIVIRUS_TIMEOUT_MS=10000', ...(local('clamd') ? ['CLAMD_HOST_PORT=3310'] : []))
+  if (local('kibana')) reference('Kibana 证书与代理覆盖', 'KIBANA_ES_CA_FILE=', 'NPM_NETWORK=')
+  if (local('sdk')) {
+    generate.push('SDK_ACCESS_TOKEN')
+    group(client, 'SDK 访问', ['SDK_ACCESS_TOKEN=', 'RUNTIME_RULE_SERVER_URL=http://web:8080',
+      'RUNTIME_CORS_ALLOWED_ORIGINS=http://127.0.0.1:9090', 'RULE_AUTH_TYPE=LEGACY_TOKEN', 'RUNTIME_PROJECT_ACCESS_TOKEN=',
+      'RUNTIME_RULE_PROJECT_ID=', 'RUNTIME_RULE_PROJECT_CODE=', 'SDK_RULE_ALLOWED_CODES='], 'required')
+    if (!unified) {
+      group(client, '与服务端共用 Redis', server.find(g => g.title === 'Redis').fields.map(f => f.key + '=' + f.value), 'required')
+      group(client, '客户端项目', ['DEPLOY_PROJECT=tianshu-client', 'ENGINE_NETWORK_EXTERNAL=true','ENGINE_NETWORK=tianshu-server-engine',
+        'APP_BIND_ADDRESS=127.0.0.1', 'RUNTIME_DIR=./runtime', 'JAVA_IMAGE=eclipse-temurin:17-jre-jammy',
+        'DOCKER_LOG_MAX_SIZE=10m','DOCKER_LOG_MAX_FILES=3','SHUTDOWN_TIMEOUT=120s'])
+    }
+    group(client, '运行时与缓存', ['SDK_RUNTIME_PROFILE=sdk', 'RUNTIME_SDK_PORT=7071','RUNTIME_TRACE_ENABLED=false',
+      'RULE_HTTP_TIMEOUT_MS=30000', 'SDK_CACHE_MAX_SIZE=1000', 'RUNTIME_LOG_LEVEL=WARN',
+      'RUNTIME_SDK_JAVA_TOOL_OPTIONS=-Xms128m -Xmx768m -XX:MaxMetaspaceSize=160m -XX:MaxDirectMemorySize=160m -XX:+ExitOnOutOfMemoryError'])
+    group(client, '日志上报', ['SDK_LOG_REPORT_ENABLED=true','SDK_LOG_REPORT_TRANSPORT=HTTP',
+      ...(enabled('kafka') ? ['SDK_KAFKA_LOG_TOPIC=rule-execution-log', 'SDK_KAFKA_HTTP_FALLBACK_ENABLED=true',
+        'KAFKA_SDK_APPLICATION_JSON=', ...(!unified ? ['KAFKA_BOOTSTRAP_SERVERS=' + (local('kafka') ? 'kafka:19092' : '')] : [])] : [])])
+    group(client, '全局签名与可靠投递', ['RULE_GLOBAL_KEY_ID=default','RULE_GLOBAL_PRIVATE_KEY=', 'DELIVERY_STORE_KEY=',
+      'DELIVERY_CALLER_SCOPE=','DELIVERY_HTTP_TIMEOUT_MS=5000', 'DELIVERY_MAX_AGE_SECONDS=86400'])
+    group(client, '其他鉴权方式与本地订单目录', ['RULE_USERNAME=', 'RULE_PASSWORD=', 'RULE_API_KEY_PLACEMENT=HEADER',
+      'RULE_API_KEY_NAME=X-Rule-Api-Key', 'RULE_API_KEY=', 'RULE_ACCESS_KEY=', 'RULE_HMAC_SECRET=',
+      'RULE_TOKEN_EXCHANGE_ENABLED=true', 'RUNTIME_ORDER_DIR=./data/orders'], 'reference')
+  }
+  return { server, client, generate }
+}
+
+function randomCode() {
+  const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-'
+  for (let attempt = 0; attempt < 8; attempt++) {
+    const bytes = crypto.getRandomValues(new Uint8Array(32))
+    const code = Array.from(bytes, byte => alphabet[byte & 63]).join('')
+    if (new Set(code).size >= 8) return code
+  }
+  throw Error('浏览器随机数不可用，请换用支持 Web Crypto 的浏览器。')
+}
+
+function fillSecrets(plan, values) {
+  for (const key of plan.generate) {
+    if (!values[key]) values[key] = randomCode()
+  }
+}
+
+function envText(groups, values = {}) {
+  const lines = []
+  let kind
+  for (const group of groups) {
+    if (group.kind !== kind) {
+      kind = group.kind
+      lines.push('# ' + { required: '必填配置 · 请核对地址和凭据', optional: '可选配置 · 按需调整',
+        reference: '参考配置 · 源码、JAR 或额外覆盖文件使用，当前部署未直接映射' }[kind])
+    }
+    lines.push('# ' + group.title)
+    if (group.title === '应用安全') lines.push('# 仅新安装时生成主密钥，已有环境应沿用已备份的原值。')
+    if (group.title === 'SFTP') lines.push('# 核对 SFTP 主机指纹后，填入完整 SHA256:… 再启动 server。')
+    if (group.title === 'Kafka') lines.push('# 创建项目后填写认证、主题与项目 ID 映射，再设 RULE_KAFKA_ENABLED=true。')
+    if (group.title === 'SDK 访问') lines.push('# 项目生效后取得上游凭据、项目 ID、编码和白名单。')
+    for (const field of group.fields) {
+      let value = values[field.key] ?? field.value
+      if (/[\n\r\0]/.test(value)) throw Error(field.key + ' 仅支持单行配置。')
+      if (/['"#$\\]|^\s|\s$/.test(value)) value = "'" + value.replaceAll("'", "\\'") + "'"
+      lines.push((kind === 'reference' ? '# ' : '') + field.key + '=' + value)
+    }
+    lines.push('')
+  }
+  return lines.join('\n').trimEnd()
+}
+
 function planDeployment(choices, archive, destination, topology = 'unified', project = 'tianshu') {
   const unified = topology === 'unified'
   if (!unified && topology !== 'split') throw Error('请选择部署方式')
@@ -234,16 +573,11 @@ function planDeployment(choices, archive, destination, topology = 'unified', pro
     files.push('docker/build.env')
     paths.unshift('docker/compose.yaml         保存下方生成的统一项目清单', 'docker/build.env            已有空文件，禁止模块隐式读取 .env')
   }
-  const env = ['DEPLOY_PROJECT=' + (unified ? project : 'tianshu-server'), 'ENGINE_NETWORK=' + (unified ? project : 'tianshu-server') + '-engine', 'RUNTIME_DIR=./runtime', 'SERVER_REPLICAS=2',
-    'APP_BIND_ADDRESS=127.0.0.1', 'FRONTEND_PORT=9090', 'SERVER_PUBLIC_BIND_ADDRESS=127.0.0.1', 'SERVER_PUBLIC_PORT=8080',
-    'CORS_ALLOWED_ORIGIN_PATTERNS=http://127.0.0.1:9090', 'RULE_AUTH_MASTER_KEY=', 'RULE_GLOBAL_ACCESS_ENABLED=false',
-    '', 'MYSQL_HOST=' + (local('mysql') ? 'mysql' : ''), 'MYSQL_PORT=3306', 'MYSQL_DATABASE=rule_engine', 'MYSQL_USERNAME=rule_engine_app', 'MYSQL_PASSWORD=',
-    'REDIS_HOST=' + (local('redis') ? 'redis' : ''), 'REDIS_PORT=6379', 'REDIS_DATABASE=0', 'REDIS_PASSWORD=',
-    'ENGINE_SFTP_HOST=' + (local('sftp') ? 'sftp' : ''), 'ENGINE_SFTP_PORT=2222', 'ENGINE_SFTP_USERNAME=engine-storage', 'ENGINE_SFTP_PASSWORD=', 'ENGINE_SFTP_HOST_FINGERPRINT=']
+  const externalNetwork = !unified && ['sftp','es','kibana','clamd'].some(local) && !['mysql','redis','kafka'].some(local)
+  const configuration = environmentFiles(local, enabled, unified, project, externalNetwork)
   const notes = ['核对外部依赖的真实端口、账号和地址。首次启动 server 会核对并升级目标库结构，使用已有库前请先备份。']
   const steps = []
   if (unified) {
-    env.push('ENGINE_NETWORK_EXTERNAL=false')
     steps.push('# 核对本机服务名，确认清单后逐项启动', unifiedCmd + ' config --services')
     if (local('sdk')) notes.push('第一次检查前同时准备 .env.client，先填独立的 SDK_ACCESS_TOKEN。项目生效后再填项目 ID 与授权，最后启动 SDK。')
   }
@@ -271,29 +605,24 @@ function planDeployment(choices, archive, destination, topology = 'unified', pro
     files.push('docker/' + file)
     return compose([file], service, options)
   }
-  if (!unified && ['sftp','es','kibana','clamd'].some(local) && !['mysql','redis','kafka'].some(local)) {
-    env.push('ENGINE_NETWORK_EXTERNAL=true')
+  if (externalNetwork) {
     steps.push('# 本机独立组件使用共享网络。若已单独准备好同名网络，跳过创建。', 'docker network create tianshu-server-engine')
     paths.push('已有或手动创建的网络 · tianshu-server-engine')
   }
   if (local('mysql')) {
     files.push('docker/credit-example.compose.yml', 'docker/rule-engine-mysql/conf.d/itlubber.cnf')
-    env.push('MYSQL_ROOT_PASSWORD=', 'MYSQL_BIND_ADDRESS=127.0.0.1')
     paths.push('docker/rule-engine-mysql/   conf.d、data、logs。示例定义仅供解析，不导入样例')
     component('mysql')
   }
   if (local('redis')) {
     files.push('docker/rule-engine-redis/redis.conf')
-    env.push('REDIS_BIND_ADDRESS=127.0.0.1')
     paths.push('docker/rule-engine-redis/   redis.conf、data、logs')
     component('redis')
   }
   if (enabled('kafka')) {
-    env.push('RULE_KAFKA_ENABLED=true', 'KAFKA_BOOTSTRAP_SERVERS=' + (local('kafka') ? 'kafka:19092' : ''), 'KAFKA_SERVER_APPLICATION_JSON=')
-    notes.push('Kafka 消费需要配置认证、主题及真实项目 ID 的绑定。')
+    notes.push('首次部署尚无项目时，先设 RULE_KAFKA_ENABLED=false。项目生效后配置认证、主题与真实项目 ID 的绑定，再开启消费。')
     if (local('kafka')) {
       files.push('docker/rule-engine-kafka/start-kafka.sh')
-      env.push('KAFKA_BIND_ADDRESS=127.0.0.1', 'KAFKA_ADVERTISED_HOST=127.0.0.1', 'KAFKA_USERNAME=tianshu', 'KAFKA_PASSWORD=')
       paths.push('docker/rule-engine-kafka/   启动文件。命名卷 kafka-data')
       component('kafka')
     }
@@ -302,26 +631,21 @@ function planDeployment(choices, archive, destination, topology = 'unified', pro
     const stack = ['docker-compose.sftp.yml']
     if (!unified) stack.push('docker-compose.sftp.engine-network.yml')
     files.push(...stack.map(file => 'docker/' + file))
-    env.push('ENGINE_SFTP_BIND_ADDRESS=127.0.0.1','SFTP_SERVER_JAR=./rule-engine-sftp/server.jar')
     paths.push('docker/rule-engine-sftp/    独立 JAR。命名卷 sftp-data')
     steps.push('test ! -e docker/rule-engine-sftp/server.jar && install -D -m 0644 docker/runtime/server.jar docker/rule-engine-sftp/server.jar')
     const cmd = compose(stack, 'sftp')
     steps.push(cmd + " logs --no-color sftp | grep 'SFTP host fingerprint' | tail -1", '# 核对本次指纹，将完整 SHA256 值填入 ENGINE_SFTP_HOST_FINGERPRINT 后继续', 'vi .env.server')
   } else notes.push('外部 SFTP 的 SHA256 指纹由服务提供方确认。')
   if (enabled('clamd')) {
-    env.push('UPLOAD_ANTIVIRUS_HOST=' + (local('clamd') ? 'upload-clamd' : ''), 'UPLOAD_ANTIVIRUS_PORT=3310')
     if (local('clamd')) {
       paths.push('命名卷 · signatures（病毒库）')
       component('clamd','upload-clamd','--wait-timeout 900 ')
     }
   } else notes.push('上传模型等需要扫描的文件前请配置 ClamD。')
   if (enabled('es')) {
-    env.push('RULE_SEARCH_ENABLED=true','RULE_SEARCH_URL=' + (local('es') ? 'http://elasticsearch:9200' : ''),'RULE_SEARCH_USERNAME=','RULE_SEARCH_PASSWORD=',
-      'ELASTICSEARCH_MANAGED_BOOTSTRAP=' + local('es'))
     if (local('es')) {
       files.push('docker/es-authorization.compose.yml', 'docker/rule-engine-elasticsearch/bootstrap_es.py',
         'docker/rule-engine-elasticsearch/kibana_access.py','docker/rule-engine-elasticsearch/log_replica_policy.py')
-      env.push('ELASTICSEARCH_BOOTSTRAP_PASSWORD=')
       paths.push('docker/rule-engine-elasticsearch/   授权工具、data、logs')
       steps.push('install -d -m 0770 -o 1000 -g 0 docker/rule-engine-elasticsearch/data docker/rule-engine-elasticsearch/logs')
       const cmd = component('elasticsearch')
@@ -329,27 +653,21 @@ function planDeployment(choices, archive, destination, topology = 'unified', pro
       steps.push('# 本机 ES 的一次性授权任务', cmd + ' run --rm --no-deps es-authorization')
     } else notes.push('外部 ES 填写已有写入账号，或单独提供 RULE_SEARCH_API_KEY。无需本机 ES 管理员密码。')
   }
-  if (enabled('kibana')) {
-    env.push('KIBANA_PUBLIC_URL=', 'KIBANA_INTERNAL_URL=' + (local('kibana') ? 'http://kibana:5601/es' : ''))
-    if (local('kibana')) {
-      files.push('docker/docker-compose.kibana.yml')
-      if (unified && local('es')) includeService('kibana-bootstrap', 'docker-compose.kibana.yml', ['    profiles: [setup]'])
-      paths.push('命名卷 · kibana-service-auth')
-      if (local('es')) {
-        files.push('docker/rule-engine-elasticsearch/bootstrap_kibana.py')
-        const cmd = unified ? unifiedCmd : 'docker compose --env-file .env.server -f docker/docker-compose.kibana.yml'
-        steps.push('# 本机 Kibana 的一次性授权任务', cmd + ' run --rm --no-deps kibana-bootstrap')
-      }
-      else {
-        env.push('KIBANA_MANAGED_BOOTSTRAP=false','KIBANA_SERVICE_ACCOUNT_TOKEN=')
-        notes.push('本机 Kibana 连接外部 ES 需填已有服务令牌。')
-      }
-      compose(['docker-compose.kibana.yml'], 'kibana')
+  if (local('kibana')) {
+    files.push('docker/docker-compose.kibana.yml')
+    if (unified && local('es')) includeService('kibana-bootstrap', 'docker-compose.kibana.yml', ['    profiles: [setup]'])
+    paths.push('命名卷 · kibana-service-auth')
+    if (local('es')) {
+      files.push('docker/rule-engine-elasticsearch/bootstrap_kibana.py')
+      const cmd = unified ? unifiedCmd : 'docker compose --env-file .env.server -f docker/docker-compose.kibana.yml'
+      steps.push('# 本机 Kibana 的一次性授权任务', cmd + ' run --rm --no-deps kibana-bootstrap')
+    } else {
+      notes.push('本机 Kibana 连接外部 ES 需填已有服务令牌。')
     }
+    compose(['docker-compose.kibana.yml'], 'kibana')
   }
   const stack = ['docker-compose.server.yml']
   if (enabled('python')) {
-    env.push('PYTHON_MANAGEMENT_TOKEN=', 'PYTHON_EXECUTION_TOKEN=')
     notes.push('Python 管理与执行令牌各至少 32 位，分别填写不同值。')
     if (local('python')) {
       files.push('docker/docker-compose.python.yml','docker/runtime/python-runtime/*')
@@ -359,23 +677,13 @@ function planDeployment(choices, archive, destination, topology = 'unified', pro
     } else {
       files.push('docker/compose.python-external.yml')
       stack.push('compose.python-external.yml')
-      env.push('RULE_PYTHON_ENDPOINTS=', 'PYTHON_CLIENT_TLS_DIR=', 'PYTHON_SHARED_EXCHANGE_DIR=')
       paths.push('外部 Python · 挂载已有证书目录和共享交换目录，不创建宿主机路径')
       notes.push('外部 Python 需现有共享交换目录与 mTLS 证书目录，含 ca.crt、client.crt、client.key。')
     }
   }
   compose(stack, 'server')
   compose(stack, 'web')
-  let sdkEnv = ''
   if (local('sdk')) {
-    const sdkShared = unified ? ['# Redis 和 APP_BIND_ADDRESS 统一在 .env.server 配置'] : [
-      'DEPLOY_PROJECT=tianshu-client','ENGINE_NETWORK=tianshu-server-engine','ENGINE_NETWORK_EXTERNAL=true',
-      'APP_BIND_ADDRESS=127.0.0.1','REDIS_HOST=' + (local('redis') ? 'redis' : ''),
-      'REDIS_PORT=6379','REDIS_DATABASE=0','REDIS_PASSWORD=']
-    sdkEnv = [...sdkShared,
-      'RUNTIME_RULE_SERVER_URL=http://web:8080','RULE_AUTH_TYPE=LEGACY_TOKEN',
-      'RUNTIME_PROJECT_ACCESS_TOKEN=','RUNTIME_RULE_PROJECT_ID=','RUNTIME_RULE_PROJECT_CODE=','SDK_RULE_ALLOWED_CODES=',
-      'SDK_ACCESS_TOKEN=','RUNTIME_CORS_ALLOWED_ORIGINS=http://127.0.0.1:9090'].join('\n')
     files.push('.env.client.example','docker/runtime/runtime.jar')
     paths.push('.env.client、docker/runtime/runtime.jar   SDK 专用配置和制品。命名卷 runtime-sdk-logs、runtime-orders')
     if (unified) steps.push('# 项目生效后，核对项目 ID、授权令牌和规则白名单，再启动 SDK', 'vi .env.client')
@@ -418,12 +726,14 @@ function planDeployment(choices, archive, destination, topology = 'unified', pro
     }
     return [...groups.values()]
   }
-  return { files, services: [...serviceCommands.keys()], monitor, sdkEnv, composeYaml, env:env.join('\n'), tree:destination + '/\n' + paths.map(item => '  ' + item).join('\n'),
+  return { files, services: [...serviceCommands.keys()], monitor, composeYaml, ...configuration,
+    env:envText(configuration.server), sdkEnv:envText(configuration.client), tree:destination + '/\n' + paths.map(item => '  ' + item).join('\n'),
     inspect:check + ' &&\nunzip -Z1 ' + archive + ' ' + globs,
     extract:check + ' &&\nmkdir -m 0755 ' + destination + ' &&\nunzip -n ' + archive + ' ' + globs + ' -d ' + destination,
     edit: unified ? ['cd ' + destination,
       'test ! -e docker/compose.yaml && test ! -e .env.server' + (local('sdk') ? ' && test ! -e .env.client' : ''),
       'test -f compose.yaml && test -f env.server' + (local('sdk') ? ' && test -f env.client' : ''),
+      'chmod 0600 env.server' + (local('sdk') ? ' env.client' : ''),
       'install -m 0644 compose.yaml docker/compose.yaml', 'install -m 0600 env.server .env.server',
       ...(local('sdk') ? ['install -m 0600 env.client .env.client'] : []),
       'vi .env.server', ...(local('sdk') ? ['vi .env.client'] : [])].join(' &&\n')
@@ -519,13 +829,385 @@ for (const button of document.querySelectorAll('[data-mode]')) {
     showMonitor()
   }
 }
+const fieldNames = {
+  RULE_AUTH_MASTER_KEY:'项目加密主密钥', CORS_ALLOWED_ORIGIN_PATTERNS:'控制台允许来源',
+  MYSQL_HOST:'数据库地址', MYSQL_PORT:'连接端口', MYSQL_DATABASE:'数据库名', MYSQL_USERNAME:'应用账号',
+  MYSQL_PASSWORD:'应用密码', MYSQL_ROOT_PASSWORD:'管理员密码',
+  REDIS_HOST:'Redis 地址', REDIS_PORT:'连接端口', REDIS_DATABASE:'数据库编号', REDIS_PASSWORD:'访问密码',
+  ENGINE_SFTP_HOST:'文件服务地址', ENGINE_SFTP_PORT:'连接端口', ENGINE_SFTP_USERNAME:'服务账号',
+  ENGINE_SFTP_PASSWORD:'服务密码', ENGINE_SFTP_HOST_FINGERPRINT:'主机指纹',
+  KAFKA_BOOTSTRAP_SERVERS:'引导地址', KAFKA_ADVERTISED_HOST:'广播地址', KAFKA_USERNAME:'SASL 账号',
+  KAFKA_PASSWORD:'SASL 密码', KAFKA_SERVER_APPLICATION_JSON:'消费认证与项目主题绑定',
+  RULE_SEARCH_URL:'集群地址', RULE_SEARCH_USERNAME:'写入账号', RULE_SEARCH_PASSWORD:'写入密码',
+  RULE_SEARCH_API_KEY:'已有 API Key', ELASTICSEARCH_BOOTSTRAP_PASSWORD:'集群管理员密码',
+  KIBANA_PUBLIC_URL:'浏览器访问地址', KIBANA_INTERNAL_URL:'服务端访问地址', KIBANA_SERVICE_ACCOUNT_TOKEN:'ES 服务令牌',
+  UPLOAD_ANTIVIRUS_HOST:'扫描服务地址', UPLOAD_ANTIVIRUS_PORT:'连接端口',
+  PYTHON_MANAGEMENT_TOKEN:'管理令牌', PYTHON_EXECUTION_TOKEN:'执行令牌', RULE_PYTHON_ENDPOINTS:'推理节点',
+  PYTHON_CLIENT_TLS_DIR:'客户端证书目录', PYTHON_SHARED_EXCHANGE_DIR:'共享交换目录',
+  SDK_ACCESS_TOKEN:'SDK 入口令牌', RUNTIME_RULE_SERVER_URL:'上游服务地址', RUNTIME_CORS_ALLOWED_ORIGINS:'客户端允许来源',
+  RULE_AUTH_TYPE:'项目鉴权方式', RUNTIME_PROJECT_ACCESS_TOKEN:'上游项目令牌', RUNTIME_RULE_PROJECT_ID:'项目 ID',
+  RUNTIME_RULE_PROJECT_CODE:'项目编码', SDK_RULE_ALLOWED_CODES:'规则白名单',
+  DEPLOY_PROJECT:'项目名称', ENGINE_NETWORK:'共享网络', ENGINE_NETWORK_EXTERNAL:'外部网络', RUNTIME_DIR:'制品目录',
+  SERVER_REPLICAS:'服务副本数', APP_BIND_ADDRESS:'Web 监听地址', FRONTEND_PORT:'Web 端口',
+  SERVER_PUBLIC_BIND_ADDRESS:'API 监听地址', SERVER_PUBLIC_PORT:'API 端口', SESSION_TIMEOUT:'会话超时',
+  ENGINE_SFTP_HOST_PORT:'宿主机端口', MYSQL_HOST_PORT:'宿主机端口', REDIS_HOST_PORT:'宿主机端口',
+  REDIS_MAXMEMORY:'Redis 内存上限', RULE_KAFKA_ENABLED:'开启消费', KAFKA_HOST_PORT:'宿主机端口',
+  SERVER_LOG_LEVEL:'日志级别', CONSOLE_SMTP_HOST:'SMTP 地址', CONSOLE_SMTP_PASSWORD:'SMTP 密码',
+  RULE_LOG_RETENTION_ENABLED:'启用定期清理', RULE_GLOBAL_ACCESS_ENABLED:'启用全局签名',
+  RULE_AUTH_ACCESS_LOG_RETENTION_DAYS:'鉴权日志保留天数', RULE_MODEL_MAX_FILE_SIZE_BYTES:'模型上限（字节）',
+}
+const placeholders = {
+  RULE_AUTH_MASTER_KEY:'至少 32 位，首次部署时生成', MYSQL_HOST:'填写容器可达的数据库地址',
+  REDIS_HOST:'填写容器可达的 Redis 地址', ENGINE_SFTP_HOST:'填写容器可达的 SFTP 地址',
+  ENGINE_SFTP_HOST_FINGERPRINT:'从可信启动日志或服务方获取 SHA256:…',
+  KAFKA_SERVER_APPLICATION_JSON:'项目生效后填写认证、主题与项目 ID 映射',
+  RULE_SEARCH_API_KEY:'与写入账号和密码二选一', KIBANA_PUBLIC_URL:'https://example.com/es',
+  KIBANA_SERVICE_ACCOUNT_TOKEN:'由外部 ES 签发', RULE_PYTHON_ENDPOINTS:'runtime.example.com:50051',
+  RUNTIME_PROJECT_ACCESS_TOKEN:'项目生效后填写已签发的令牌',
+  DELIVERY_STORE_KEY:'delivery 模式使用 32 字节密钥的 Base64',
+}
+const values = { env: {}, sdkEnv: {} }
+const sharedKeys = new Set(['REDIS_HOST','REDIS_PORT','REDIS_PASSWORD','REDIS_DATABASE','KAFKA_BOOTSTRAP_SERVERS','ENGINE_NETWORK'])
+let activeFile = 'env'
+let preview = false
+let previousChoices = {}
+function storageFor(file, key) {
+  return sharedKeys.has(key) ? values.env : values[file]
+}
+function fieldsFor(file) {
+  if (file === 'composeYaml') return []
+  return file === 'env' ? currentPlan.server : currentPlan.client
+}
+function readValue(file, field) {
+  const custom = storageFor(file, field.key)[field.key]
+  if (custom !== undefined) return custom
+  if (field.key === 'RULE_KAFKA_ENABLED' && values.env.KAFKA_SERVER_APPLICATION_JSON?.trim()) return 'true'
+  if (['CORS_ALLOWED_ORIGIN_PATTERNS','RUNTIME_CORS_ALLOWED_ORIGINS'].includes(field.key)) {
+    return 'http://127.0.0.1:' + (values.env.FRONTEND_PORT || '9090')
+  }
+  if (field.key === 'PYTHON_RUNTIME_SOURCE') return (values.env.RUNTIME_DIR || './runtime') + '/python-runtime'
+  return field.value
+}
+function clearChangedDependencies(choices) {
+  // Keep unrelated edits across service changes. A remote password must never become a local bootstrap value.
+  const belongsTo = {
+    mysql:/^MYSQL_/, redis:/^REDIS_/, sftp:/^(ENGINE_SFTP_|SFTP_)/, kafka:/^(KAFKA_|RULE_KAFKA_|SDK_KAFKA_)/,
+    es:/^(ELASTICSEARCH_|RULE_SEARCH_|KIBANA_SERVICE_ACCOUNT_TOKEN)/, kibana:/^KIBANA_/,
+    python:/^(PYTHON_|RULE_PYTHON_)/, clamd:/^(CLAM|UPLOAD_ANTIVIRUS_)/,
+  }
+  for (const [key, pattern] of Object.entries(belongsTo)) {
+    if (previousChoices[key] !== choices[key]) {
+      for (const data of Object.values(values)) {
+        for (const name of Object.keys(data)) if (pattern.test(name)) delete data[name]
+      }
+    }
+  }
+  if (choices.sdk !== previousChoices.sdk) values.sdkEnv = {}
+  if (choices.es !== previousChoices.es) {
+    for (const name of ['KIBANA_MANAGED_BOOTSTRAP','KIBANA_ELASTICSEARCH_URL','KIBANA_READER_USERNAME',
+      'KIBANA_READER_PASSWORD','KIBANA_OPERATIONS_READER_USERNAME','KIBANA_OPERATIONS_READER_PASSWORD']) delete values.env[name]
+  }
+  previousChoices = choices
+}
+function newCode() {
+  try {
+    byId('random').textContent = randomCode()
+  } catch {
+    byId('random').textContent = ''
+    byId('notice').textContent = '无法生成安全随机数，请使用支持 Web Crypto 的浏览器。'
+  }
+}
+function isMissing(field, file) {
+  if (field.kind !== 'required' || readValue(file, field).trim()) return false
+  if (field.key === 'RULE_SEARCH_API_KEY') return false
+  if (field.key === 'KAFKA_SERVER_APPLICATION_JSON' && values.env.RULE_KAFKA_ENABLED !== 'true') return false
+  if (['RULE_SEARCH_USERNAME','RULE_SEARCH_PASSWORD'].includes(field.key) && values.env.RULE_SEARCH_API_KEY) return false
+  return true
+}
+function validateFields(file) {
+  const issues = []
+  for (const {fields} of fieldsFor(file)) {
+    for (const field of fields) {
+      const {key} = field
+      const value = readValue(file,field)
+      let message
+      if (value && key.endsWith('_PORT') && (!/^\d+$/.test(value) || +value < 1 || +value > 65535)) message = '请输入 1 至 65535 的端口'
+      if (value && key === 'RULE_AUTH_MASTER_KEY' && (value.length < 32 || new Set(value).size < 8)) message = '至少 32 位且包含 8 种不同字符'
+      if (value && ['PYTHON_MANAGEMENT_TOKEN','PYTHON_EXECUTION_TOKEN','SDK_ACCESS_TOKEN'].includes(key) && value.length < 32) message = '至少 32 位'
+      if (value && key === 'KAFKA_PASSWORD' && !/^[A-Za-z0-9_-]{32,}$/.test(value)) message = '至少 32 位，仅用英文、数字、下划线或短横线'
+      if (value && key === 'PYTHON_EXECUTION_TOKEN' && value === values.env.PYTHON_MANAGEMENT_TOKEN) message = '执行令牌与管理令牌应使用不同值'
+      if (value && key === 'ENGINE_SFTP_HOST_FINGERPRINT' && !/^SHA256:[A-Za-z0-9+/]{43}$/.test(value)) message = '请填写完整 SHA256 主机指纹'
+      if (value && key.endsWith('_APPLICATION_JSON')) {
+        try { JSON.parse(value) } catch { message = '请填写单行 JSON' }
+      }
+      if (message) issues.push(key + ' ' + message)
+      byId('setting-' + key)?.setAttribute('aria-invalid', String(Boolean(message)))
+    }
+  }
+  return issues
+}
+function syncFiles() {
+  for (const file of ['env','sdkEnv']) {
+    const selected = Object.fromEntries(fieldsFor(file).flatMap(group =>
+      group.fields.map(field => [field.key, readValue(file, field)])))
+    byId(file).textContent = envText(fieldsFor(file), selected)
+  }
+  const issues = activeFile === 'composeYaml' ? [] : validateFields(activeFile)
+  byId('issues').hidden = !issues.length
+  byId('issues').textContent = issues.join('。')
+  const missing = fieldsFor(activeFile).flatMap(g => g.fields).filter(f => isMissing(f, activeFile)).length
+  byId('remaining').textContent = missing ? missing + ' 项待填写' : issues.length ? '请核对输入' : '已填写'
+  byId('remaining').classList.toggle('ready', !missing && !issues.length)
+  const count = currentPlan.generate.filter(key => !values.env[key] && !values.sdkEnv[key]).length
+  byId('fill').disabled = !count
+  byId('fill-note').textContent = count
+    ? '可为 ' + count + ' 项空白凭据分别生成独立编码，外部凭据需自行填写。'
+    : '新建服务的凭据已填入，请核对外部连接与指纹。'
+}
+function fieldControl(field, file) {
+  const key = field.key
+  const row = document.createElement('div')
+  row.className = 'entry'
+  const label = document.createElement('label')
+  label.htmlFor = 'setting-' + key
+  if (fieldNames[key]) {
+    const name = document.createElement('span')
+    name.textContent = fieldNames[key]
+    if (field.kind === 'required' && !['RULE_SEARCH_API_KEY','KAFKA_SERVER_APPLICATION_JSON'].includes(key) &&
+        !(previousChoices.es === 'external' && ['RULE_SEARCH_USERNAME','RULE_SEARCH_PASSWORD'].includes(key))) name.className = 'needed'
+    label.append(name)
+  }
+  const code = document.createElement('code')
+  code.textContent = key
+  label.append(code)
+  const set = document.createElement('div')
+  set.className = 'input-set'
+  const isSwitch = ['true','false'].includes(field.value) && key !== 'ENGINE_NETWORK_EXTERNAL'
+  const input = document.createElement(isSwitch ? 'select' : 'input')
+  if (isSwitch) {
+    input.add(new Option('开启 · true','true'))
+    input.add(new Option('关闭 · false','false'))
+  }
+  input.id = label.htmlFor
+  input.autocomplete = 'off'
+  input.spellcheck = false
+  input.setAttribute('aria-label', key)
+  const secret = /(?:_PASSWORD|_TOKEN|_MASTER_KEY|_API_KEY|_PRIVATE_KEY|_STORE_KEY|_APPLICATION_JSON)$/.test(key)
+  const canGenerate = currentPlan.generate.includes(key)
+  if (!isSwitch) input.type = secret ? 'password' : 'text'
+  input.value = readValue(file,field)
+  input.placeholder = placeholders[key] || (canGenerate ? '可自动生成 32 位编码' : field.kind === 'required' ? '填写已有服务的值' : '可留空')
+  input.readOnly = ['DEPLOY_PROJECT','ENGINE_NETWORK','ENGINE_NETWORK_EXTERNAL','SFTP_SERVER_JAR'].includes(key) ||
+    (file === 'sdkEnv' && sharedKeys.has(key)) ||
+    (previousChoices.mysql === 'local' && ['MYSQL_HOST','MYSQL_PORT'].includes(key)) ||
+    (previousChoices.redis === 'local' && ['REDIS_HOST','REDIS_PORT'].includes(key)) ||
+    (previousChoices.sftp === 'local' && ['ENGINE_SFTP_HOST','ENGINE_SFTP_PORT'].includes(key))
+  input.oninput = () => {
+    storageFor(file,key)[key] = input.value
+    byId('notice').textContent = ''
+    if (key === 'KAFKA_SERVER_APPLICATION_JSON') {
+      const enabled = byId('setting-RULE_KAFKA_ENABLED')
+      if (enabled) enabled.value = readValue(file, { key:'RULE_KAFKA_ENABLED', value:'false' })
+    }
+    if (key === 'FRONTEND_PORT' || key === 'RUNTIME_DIR') {
+      const name = key === 'FRONTEND_PORT' ? 'CORS_ALLOWED_ORIGIN_PATTERNS' : 'PYTHON_RUNTIME_SOURCE'
+      const linked = byId('setting-' + name)
+      if (linked) linked.value = readValue(file, { key:name })
+    }
+    syncFiles()
+  }
+  set.append(input)
+  if (canGenerate && !input.readOnly) {
+    const generate = document.createElement('button')
+    generate.type = 'button'
+    generate.textContent = '生成'
+    generate.setAttribute('aria-label','生成 ' + key)
+    generate.onclick = () => {
+      if (input.value && !confirm('替换已填写的 ' + key + '？')) return
+      try {
+        input.value = randomCode()
+      } catch {
+        byId('notice').textContent = '浏览器无法生成安全随机数。'
+        return
+      }
+      input.oninput()
+      byId('notice').textContent = '已为 ' + key + ' 生成独立编码。'
+    }
+    set.append(generate)
+  }
+  if (secret) {
+    const reveal = document.createElement('button')
+    reveal.type = 'button'
+    reveal.textContent = '显示'
+    reveal.setAttribute('aria-label','显示或隐藏 ' + key)
+    reveal.onclick = () => {
+      input.type = input.type === 'password' ? 'text' : 'password'
+      reveal.textContent = input.type === 'password' ? '显示' : '隐藏'
+    }
+    set.append(reveal)
+  }
+  row.append(label,set)
+  return row
+}
+function drawFields() {
+  const filter = byId('filter').value.trim().toLowerCase()
+  const container = byId('fields')
+  container.replaceChildren()
+  byId('required-title').firstChild.textContent = filter ? '搜索结果 ' : '必填配置 '
+  byId('remaining').hidden = Boolean(filter)
+  for (const kind of ['required','optional','reference']) {
+    const bucket = document.createElement('div')
+    bucket.className = 'bucket'
+    for (const group of fieldsFor(activeFile)) {
+      if (group.kind !== kind) continue
+      const fields = group.fields.filter(f =>
+        [group.title,f.key,fieldNames[f.key]].join(' ').toLowerCase().includes(filter))
+      if (!fields.length) continue
+      const block = document.createElement(kind === 'required' ? 'div' : 'details')
+      const heading = document.createElement(kind === 'required' ? 'h3' : 'summary')
+      heading.textContent = group.title
+      if (kind !== 'required') {
+        const count = document.createElement('span')
+        count.textContent = fields.length + ' 项'
+        heading.append(count)
+        block.open = Boolean(filter)
+      } else block.className = 'required-group'
+      block.append(heading)
+      if (group.title === 'Kafka' || group.title === 'SFTP' || (group.title === 'Elasticsearch' && previousChoices.es === 'external')) {
+        const hint = document.createElement('p')
+        hint.className = 'muted group-help'
+        if (group.title === 'Kafka') hint.textContent = '首次部署先准备 broker。填写认证和项目主题绑定后，默认开启消费，可在「Kafka 日志消费」中调整。'
+        if (group.title === 'SFTP') hint.textContent = previousChoices.sftp === 'local'
+          ? '启动 SFTP 后，从日志核对指纹，在启动 server 前回填。' : '向服务提供方核对并填写主机指纹。'
+        if (group.title === 'Elasticsearch') hint.textContent = '可使用已有 API Key，或同时填写写入账号与密码。'
+        block.append(hint)
+      }
+      if (kind === 'reference') {
+        const pre = document.createElement('pre')
+        pre.className = 'light'
+        pre.textContent = fields.map(f => f.key + '=' + f.value).join('\n')
+        block.append(pre)
+      } else {
+        const grid = document.createElement('div')
+        grid.className = 'field-grid'
+        grid.replaceChildren(...fields.map(field => fieldControl(field,activeFile)))
+        block.append(grid)
+      }
+      bucket.append(block)
+    }
+    if (!bucket.childElementCount) continue
+    if (kind !== 'required') {
+      const title = document.createElement('h2')
+      title.textContent = kind === 'optional' ? '可选配置' : '参考配置'
+      bucket.prepend(title)
+      if (kind === 'reference') {
+        const help = document.createElement('p')
+        help.className = 'muted'
+        help.textContent = '这些参数供源码、JAR 或额外 Compose 覆盖文件使用，导出时保留为注释。'
+        title.after(help)
+      }
+    }
+    container.append(bucket)
+  }
+  byId('empty').hidden = Boolean(container.childElementCount)
+}
+function showFile(file) {
+  activeFile = file
+  const yaml = file === 'composeYaml'
+  for (const button of document.querySelectorAll('[data-file]')) {
+    const name = button.dataset.file
+    button.hidden = name !== 'env' && !currentPlan[name]
+    button.setAttribute('aria-pressed', name === file)
+  }
+  for (const button of document.querySelectorAll('[data-download]')) {
+    button.hidden = button.dataset.download !== file
+    button.title = '下载 ' + button.dataset.filename
+  }
+  byId('copy-file').dataset.copy = file
+  byId('copy-file').title = '复制 ' + document.querySelector('[data-download="' + file + '"]').dataset.filename
+  byId('project-files').hidden = !yaml
+  byId('preview').hidden = yaml
+  byId('preview').setAttribute('aria-pressed', preview)
+  byId('preview').textContent = preview ? '返回编辑' : '预览明文'
+  byId('editor').hidden = yaml || preview
+  byId('raw').hidden = yaml || !preview
+  byId('env').hidden = file !== 'env'
+  byId('sdkEnv').hidden = file !== 'sdkEnv'
+  byId('editor-hint').textContent = file === 'env'
+    ? '本机服务使用容器内地址与端口。外接服务请填写应用容器可访问的地址。'
+    : 'SDK 入口令牌单独生成。项目生效后填写项目授权和规则白名单，Redis 与服务端共用。'
+  if (!yaml && !preview) drawFields()
+  syncFiles()
+}
+for (const button of document.querySelectorAll('[data-view]')) {
+  button.onclick = () => {
+    if (preview) {
+      preview = false
+      showFile(activeFile)
+    }
+    for (const view of document.querySelectorAll('[data-view]')) {
+      byId(view.dataset.view).hidden = view !== button
+      view.setAttribute('aria-pressed', view === button)
+    }
+  }
+}
+for (const button of document.querySelectorAll('[data-file]')) {
+  button.onclick = () => {
+    byId('filter').value = ''
+    preview = false
+    showFile(button.dataset.file)
+  }
+}
+byId('preview').onclick = () => {
+  preview = !preview
+  showFile(activeFile)
+}
+byId('filter').oninput = () => {
+  drawFields()
+  syncFiles()
+}
+byId('randomize').onclick = newCode
+byId('fill').onclick = () => {
+  const additions = { ...values.env, ...values.sdkEnv }
+  const filled = currentPlan.generate.filter(key => !additions[key])
+  try {
+    fillSecrets(currentPlan, additions)
+  } catch {
+    byId('notice').textContent = '浏览器无法生成安全随机数。'
+    return
+  }
+  for (const key of filled) {
+    const file = key === 'SDK_ACCESS_TOKEN' ? 'sdkEnv' : 'env'
+    values[file][key] = additions[key]
+  }
+  byId('notice').textContent = '已生成并填入 ' + filled.length + ' 项凭据，下载的环境文件将包含这些值。'
+  showFile(activeFile)
+}
+byId('theme').onclick = () => {
+  const dark = document.documentElement.classList.toggle('dark')
+  byId('theme').textContent = dark ? '☼' : '☾'
+  byId('theme').title = dark ? '切换浅色模式' : '切换深色模式'
+  byId('theme').setAttribute('aria-label',byId('theme').title)
+}
+byId('local-core').onclick = () => {
+  byId('filter').value = ''
+  preview = false
+  for (const key of ['mysql','redis','sftp']) byId(key).value = 'local'
+  refresh()
+}
+function toggleSettings(open) {
+  byId('toggle-settings').setAttribute('aria-expanded', String(open))
+}
+byId('toggle-settings').onclick = () => toggleSettings(byId('toggle-settings').getAttribute('aria-expanded') !== 'true')
+byId('finish-settings').onclick = () => {
+  if (byId('error').hidden) toggleSettings(false)
+  byId('toggle-settings').scrollIntoView({ block: 'center' })
+}
 function refresh() {
   byId('archive-hint').hidden = !byId('archive').value.includes('VERSION')
   const unified = byId('topology').value === 'unified'
   byId('project-field').hidden = !unified
-  byId('project-info').textContent = unified
-    ? '安装后请沿用原项目名。不同实例使用不同名称，避免混用网络与数据卷。'
-    : '沿用原来的 Compose 文件、项目名和卷。不要用新项目直接覆盖现有安装。'
+  byId('project-info').hidden = unified
   const choices = {}
   for (const [key] of options) {
     choices[key] = byId(key).value
@@ -535,19 +1217,21 @@ function refresh() {
     const project = byId('project').value.trim()
     const archive = byId('archive').value.trim()
     const plan = planDeployment(choices, archive, byId('destination').value.trim(), byId('topology').value, project)
-    byId('project-files').hidden = !unified
+    clearChangedDependencies(choices)
     byId('project-title').textContent = '统一项目 · ' + project
     byId('composeYaml').textContent = plan.composeYaml
     byId('upgrade').textContent = 'bash install-release.sh ' + archive
-    document.querySelector('[data-download="sdkEnv"]').hidden = !plan.sdkEnv
-    byId('file-reminder').hidden = !unified
-    byId('file-reminder').textContent = '先上传 compose.yaml、env.server' + (plan.sdkEnv ? '、env.client' : '') + '。本步骤只复制文件，不会启动服务或覆盖现有配置。'
-    byId('sdkSection').hidden = !plan.sdkEnv
-    byId('sdkEnv').textContent = plan.sdkEnv
+    byId('file-reminder').textContent = unified
+      ? '上传 compose.yaml、env.server' + (plan.sdkEnv ? '、env.client' : '') + ' 到新安装目录。核对配置后，将环境文件权限设为 600。'
+      : '复制「环境配置」中的文件内容，在新目录创建 .env.server 并粘贴。环境文件权限为 600。'
+    byId('notice').textContent = ''
     byId('error').hidden = true
     byId('result').hidden = false
+    byId('toggle-settings').textContent = '服务选择 · ' + (unified ? project : '分项目') + ' · ' + plan.services.length + ' 项本机服务'
     byId('count').textContent = '· ' + plan.services.length + ' 项'
     currentPlan = plan
+    if (activeFile !== 'env' && !plan[activeFile]) activeFile = 'env'
+    showFile(activeFile)
     if (!plan.services.includes(selectedService)) selectedService = ''
     byId('services').replaceChildren(...['', ...plan.services].map(service => {
       const tag = document.createElement('button')
@@ -564,21 +1248,39 @@ function refresh() {
     showMonitor()
     const external = options.filter(([key]) => choices[key] === 'external').map(item => item[1])
     byId('external').textContent = external.length ? '仅连接 · ' + external.join('、') : '当前未选择外部服务'
-    for (const id of ['inspect','tree','extract','env','edit','notes','commands']) byId(id).textContent = plan[id]
+    for (const id of ['inspect','tree','extract','edit','notes','commands']) byId(id).textContent = plan[id]
   } catch (error) {
+    toggleSettings(true)
     byId('result').hidden = true
     byId('error').hidden = false
     byId('error').textContent = error.message
   }
 }
 byId('reset').onclick = () => {
+  if ((Object.keys(values.env).length || Object.keys(values.sdkEnv).length) && !confirm('清空本页填写的配置并恢复默认选择？')) return
+  values.env = {}
+  values.sdkEnv = {}
+  activeFile = 'env'
+  preview = false
+  byId('filter').value = ''
+  for (const id of ['project','archive','destination']) byId(id).value = byId(id).defaultValue
+  byId('topology').value = 'unified'
+  newCode()
   selectedService = ''
   monitorMode = 'status'
   byId('monitor-layout').value = 'flat'
   for (const [key,,,initial] of options) byId(key).value = initial
   refresh()
 }
-document.querySelector('aside').addEventListener('input',refresh)
+document.querySelector('aside').addEventListener('input', event => {
+  if (event.target.matches('select')) {
+    preview = false
+    byId('filter').value = ''
+  }
+  if (event.target.id === 'kibana' && event.target.value !== 'off' && byId('es').value === 'off') byId('es').value = 'external'
+  if (event.target.id === 'es' && event.target.value === 'off') byId('kibana').value = 'off'
+  refresh()
+})
 for (const button of document.querySelectorAll('[data-download]')) {
   button.onclick = () => {
     const content = byId(button.dataset.download).textContent
@@ -592,21 +1294,28 @@ for (const button of document.querySelectorAll('[data-download]')) {
 }
 for (const button of document.querySelectorAll('[data-copy]')) wireCopy(button)
 function wireCopy(button) {
-  const caption = button.textContent
+  const caption = [...button.childNodes]
   button.onclick = async () => {
     const node = byId(button.dataset.copy)
+    if (!node.textContent) return
+    clearTimeout(button.restoreTimer)
     try {
       await navigator.clipboard.writeText(node.textContent)
       button.textContent = '已复制'
     } catch {
+      if (['env','sdkEnv'].includes(node.id)) {
+        preview = true
+        showFile(node.id)
+      }
       const detail = node.closest('details')
       if (detail) detail.open = true
       window.getSelection().selectAllChildren(node)
       button.textContent = '已选中，请手动复制'
     }
-    setTimeout(() => {button.textContent = caption},2000)
+    button.restoreTimer = setTimeout(() => button.replaceChildren(...caption), 2000)
   }
 }
+newCode()
 refresh()
 if (embedded) {
   document.documentElement.classList.add('embedded')

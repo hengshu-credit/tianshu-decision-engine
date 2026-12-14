@@ -1,6 +1,6 @@
 # 天枢决策引擎从零部署与版本更新
 
-本文以 Linux amd64 为例。在[部署教程的离线部署清单](deployment.html#deployment-selector)中选择依赖、预览本机目录和命令，或打开同版发布件中的 **DEPLOY.html**。页面离线运行，不读取服务器、不写文件、不启动服务。也可以直接使用下方手工步骤。
+本文以 Linux amd64 为例。在[部署教程的离线部署清单](deployment.html#deployment-selector)中选择依赖、预览本机目录和命令，或打开同版发布件中的 **DEPLOY.html**。页面离线运行，配置由浏览器生成，命令由部署人员在服务器执行。也可以直接使用下方手工步骤。
 
 **默认仅运行 server 和 web**。MySQL、Redis、平台 SFTP 必须可用，可以分别外接或由本机提供。其余服务按业务选择。已有环境直接看[第 5 节](#5-已有服务器更新)，首次登录见[第 4 节](#4-首次登录和业务接入)。
 
@@ -13,11 +13,13 @@
 
 ## 新安装使用统一项目
 
+新版清单与同版 `docker/docker-compose.server.yml` 配套，新增了会话、邮件、模型并发、执行队列与业务日志留存参数映射。旧安装若需要这些参数，请先核对并合入对应的 `server.environment` 配置。标记为「参考配置」的字段以注释导出。
+
 同一台主机上本套天枢使用一个 Compose 项目，默认项目名为 `tianshu`，共享网络为 `tianshu-engine`。工作目录、制品位置、模块文件与数据路径不变。在不同主机或不同业务系统间共享的服务选择「外部已有」。同一主机运行多套实例时分别核对项目名、网络名、端口和安装目录。
 
 1. 按第 1 节准备 Bash、Python 3、unzip、sha256sum、cmp 和 Docker。统一项目使用支持 [include](https://docs.docker.com/compose/how-tos/multiple-compose-files/include/) 和 [extends](https://docs.docker.com/compose/how-tos/multiple-compose-files/extends/) 的现代 Compose。本机 Kibana 使用 [`!reset`](https://docs.docker.com/reference/compose-file/merge/#reset-value) 清除默认启动依赖，只有本机 ES 才会列出一次性授权命令。在目标机用下方命令校验解析结果，旧版本仍可用原来的分项目方式。
-2. 打开本次发布件的 `DEPLOY.html`，保持「统一项目」，选择本机组件。点开 YAML 预览，核对项目名与服务清单。下载 `compose.yaml`、`env.server`，只在选择 SDK 时下载 `env.client`。这些文件不含实际密码。更改选择后请重新下载整套文件。
-3. 使用页面给出的命令校验 ZIP、检查路径、选择解压文件。把刚下载的配置上传到新安装根目录。按清单第 3 步把入口放到 `docker/compose.yaml`，并从空白模板创建根目录的 `.env.server` 和可选 `.env.client`。文件有重名时先核对，不直接覆盖。配置权限为 600，填入真实连接与独立凭据，备份主密钥。
+2. 打开本次发布件的 `DEPLOY.html`，保持「统一项目」，选择本机组件。在「环境配置」核对必填项，按需搜索可选参数。「一键填充空白凭据」使用浏览器安全随机数，为每个新凭据独立生成 32 位编码。外部密码、签发令牌、密钥对、主机指纹请向服务方核对。切换文件页签分别下载 `compose.yaml`、`env.server` 和可选的 `env.client`。环境文件包含填入的凭据，请妥善保管。切换服务位置后重新核对并下载。
+3. 使用页面给出的命令校验 ZIP、检查路径、选择解压文件。把刚下载的配置上传到新安装根目录。按清单第 3 步把入口放到 `docker/compose.yaml`，并从下载的环境文件创建根目录的 `.env.server` 和可选 `.env.client`。文件有重名时先核对，不直接覆盖。配置权限为 600，填入真实连接与独立凭据，备份主密钥。
 4. 使用清单中当前生成的命令核对、逐项启动。先准备明确选中的本机依赖，再启动 server 和 web。本机 SFTP 先单独复制制品、启动并核对指纹，再填写服务端配置。外部 SFTP 使用提供方确认的指纹。ES 和 Kibana 的一次性引导任务使用 setup profile，只有明确需要时单独执行。
 5. 本机 SDK 需要在第一次校验前准备两个 env，按 `.env.client`、`.env.server` 顺序读取，共用同一套 Redis 和网络。先填独立 SDK 入口令牌。项目生效后补齐项目令牌、真实项目 ID、项目编码与规则白名单，再单独启动 SDK。选择本机 Python 时使用清单给出的 `--profile python-runtime`。外部 Python 只挂入已有的证书与交换目录。
 
@@ -111,7 +113,7 @@ JAR 方案在新的 `/opt/tianshu` 目录只解压 `.env.server.example`、`dock
 
 ### 第四步　填写本机配置
 
-在安装目录创建 `.env.server`。下方创建操作会拒绝覆盖已有文件。直接将 DEPLOY.html 的空白模板贴入编辑器，或按 `.env.server.example` 逐项填写。私有配置包可在核验后手动取出自己的 env，保护其权限，切勿粘贴到清单页面。
+在安装目录创建 `.env.server`。下方创建操作会拒绝覆盖已有文件。直接将 DEPLOY.html「环境配置」中复制的内容贴入编辑器，或按 `.env.server.example` 逐项填写。私有配置包可在核验后手动取出自己的 env，保护其权限，切勿粘贴到清单页面。
 
 ~~~bash
 cd /root/tianshu-decision-engine &&

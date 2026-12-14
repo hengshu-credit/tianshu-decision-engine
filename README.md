@@ -406,7 +406,7 @@ Java/Spring Bean 原生实现属于可信服务器代码能力，配置、导入
 
 在「项目管理 → 全局项目鉴权」统一配置合作方的 Basic、API Key 或 HMAC 凭据。凭据可执行全局规则和实验，也可明确授权指定或全部项目；全部项目引擎客户端使用独立的 Ed25519 密钥。[全局项目鉴权与授权范围](docs/institution-auth.md)
 
-**首次部署**打开[离线部署清单](docs/deployment-selector.html)或本次发布件中的 `DEPLOY.html`。默认项目名为 `tianshu`，按需选择本机服务并下载统一的 `docker/compose.yaml` 及空白配置模板。保留原 docker 目录和挂载位置。外部 MySQL、Redis、SFTP 只配置连接，默认只列出 server 和 web。已有环境按原拓扑执行 `bash install-release.sh 本次发布包.zip`，不会自动合并项目。
+**首次部署**打开[离线部署清单](docs/deployment-selector.html)或本次发布件中的 `DEPLOY.html`。默认项目名为 `tianshu`，按需选择本机服务并下载统一的 `docker/compose.yaml` 及所选服务的环境文件。保留原 docker 目录和挂载位置。外部 MySQL、Redis、SFTP 只配置连接，默认只列出 server 和 web。已有环境按原拓扑执行 `bash install-release.sh 本次发布包.zip`，不会自动合并项目。
 
 首次安装和已有环境更新请使用[天枢从零部署与版本更新教程](docs/deployment-quickstart.md)。教程提供统一项目、JAR、分项目和 full 的部署步骤，以及同域 Kibana Discover、机构 SFTP、三个演示项目、升级与日志对账命令。
 

@@ -8,7 +8,7 @@ Docker 相关命令的单一入口是 [`docker/README.md`](../docker/README.md)�
 
 在[部署教程内使用清单](deployment.html#deployment-selector)，或[单独打开清单](deployment-selector.html)。填写实际 ZIP 文件名和新目录，按需选择本机服务，核对文件、挂载、配置模板和启动命令。默认只列出 server、web，外部依赖仅填写连接信息。页面不执行命令。点击“下载离线版”可将清单保存为单个 `DEPLOY.html`，在没有网络的电脑上打开。
 
-新安装保持「统一项目」并下载 compose.yaml、env.server 和可选的 env.client。按[统一项目步骤](deployment-quickstart.md#新安装使用统一项目)放入原目录。切换拓扑不会操作已部署实例，旧项目合并需单独执行[迁移检查](deployment-quickstart.md#已有部署迁移)。
+新安装保持「统一项目」，在「环境配置」中核对必填项，可按变量名搜索可选项。浏览器可生成 32 位随机编码，批量填充只为新建服务的空白凭据分别生成独立值。已有外部凭据、证书和 SFTP 指纹从可信来源取得。逐个选择文件并下载 compose.yaml、env.server 和可选的 env.client。环境文件包含已填的值，请妥善保管。按[统一项目步骤](deployment-quickstart.md#新安装使用统一项目)放入原目录。切换拓扑不会操作已部署实例，旧项目合并需单独执行[迁移检查](deployment-quickstart.md#已有部署迁移)。
 
 在「本机服务」中选择全部或单个组件，切换「状态与日志」即可复制相应命令。命令使用所选组件的环境和 Compose 覆盖文件。外部依赖不生成本机查询。详见[查看状态与日志](deployment-quickstart.md#查看状态与日志)。
 
