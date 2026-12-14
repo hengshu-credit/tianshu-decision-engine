@@ -32,6 +32,20 @@ button{color:var(--blue);cursor:pointer;white-space:nowrap;font-size:13px;paddin
 button:hover{background:var(--soft);border-color:#acc4ef}
 .heading{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;margin-bottom:9px}
 .field+.heading{margin-top:22px}
+.field select{margin-top:5px}
+button:disabled{opacity:.52;cursor:not-allowed}
+.project-files{margin-top:15px;padding:12px 14px;border:1px solid var(--line);border-radius:7px}
+.project-files p{font-size:13px}
+.project-files details{margin:8px 0 0}
+.project-files summary{overflow-wrap:anywhere}
+.downloads{display:flex;flex-wrap:wrap;gap:8px;margin:10px 0 0}
+.downloads button{white-space:normal;overflow-wrap:anywhere}
+.downloads button:first-child{background:var(--blue);color:#fff}
+.embedded.dark .downloads button:first-child{background:var(--blue);color:#10142d}
+.project-files pre{max-height:320px;overflow:auto}
+.monitor .lifecycle{padding-top:10px;border-top:1px dashed var(--line);margin-top:10px}
+.lifecycle small{align-self:center}
+#project-info{overflow-wrap:anywhere}
 .group{color:var(--muted);font-size:12px;font-weight:600;margin:15px 0 0}
 .n{background:var(--blue);color:white;border-radius:7px;display:inline-grid;place-content:center;width:25px;height:25px;font-size:14px;margin-right:10px}
 section{margin:22px 0 0}
@@ -93,7 +107,15 @@ footer{font-size:13px;color:var(--muted);border-top:1px solid var(--line);margin
 </div></header>
 <main class="wrap">
 <aside>
-  <h2>安装位置</h2>
+  <h2>部署方式</h2>
+  <label class="field">Compose 项目
+    <select id="topology">
+      <option value="unified">统一项目（新安装）</option>
+      <option value="split">分项目（兼容原部署）</option>
+    </select>
+  </label>
+  <label class="field" id="project-field">项目名称<input id="project" value="tianshu" spellcheck="false"></label>
+  <p class="muted" id="project-info"></p>
   <label class="field">发布包文件名<input id="archive" value="tianshu-deployment-VERSION.zip" spellcheck="false" aria-describedby="archive-hint"></label>
   <small id="archive-hint">请将 VERSION 替换为发布包文件名中的实际版本。</small>
   <label class="field">新安装目录<input id="destination" value="/root/tianshu-decision-engine" spellcheck="false"></label>
@@ -108,6 +130,21 @@ footer{font-size:13px;color:var(--muted);border-top:1px solid var(--line);margin
     <div class="heading"><h2>本机服务 <span id="count"></span></h2><small>点击组件切换监控命令</small></div>
     <div id="services" class="tags" role="group" aria-label="选择监控组件"></div>
     <p id="external" class="muted"></p>
+    <section class="project-files" id="project-files" aria-label="统一项目文件">
+      <h3 id="project-title">统一项目</h3>
+      <p>解压后，把下方文件上传到安装根目录。第 3 步会把 compose.yaml 放入 docker/，并用空白模板创建 .env.server 和所选的 .env.client。</p>
+      <div class="downloads">
+        <button type="button" data-download="composeYaml" data-filename="compose.yaml">下载 compose.yaml</button>
+        <button type="button" data-download="env" data-filename="env.server">下载 env.server</button>
+        <button type="button" data-download="sdkEnv" data-filename="env.client" hidden>下载 env.client</button>
+      </div>
+      <details>
+        <summary>预览 docker/compose.yaml</summary>
+        <p>清单引用解压出的原模块文件。仅包含选定组件，授权任务需单独执行。需使用支持 include 的 Docker Compose。</p>
+        <button type="button" data-copy="composeYaml">复制 YAML</button>
+        <pre class="light" id="composeYaml"></pre>
+      </details>
+    </section>
     <section class="monitor" aria-label="运行状态与日志监控">
       <div class="heading">
         <h3>状态与日志</h3>
@@ -121,6 +158,12 @@ footer{font-size:13px;color:var(--muted);border-top:1px solid var(--line);margin
         <button type="button" data-mode="stats">资源用量</button>
         <button type="button" data-mode="recent">最近日志</button>
         <button type="button" data-mode="follow">实时日志</button>
+      </div>
+      <div class="modes lifecycle" role="group" aria-label="单个服务维护">
+        <button type="button" data-mode="start">启动</button>
+        <button type="button" data-mode="stop">停止</button>
+        <button type="button" data-mode="restart">重启</button>
+        <small>选中单个组件后可用</small>
       </div>
       <div id="monitor-commands" aria-live="polite"></div>
       <p id="monitor-hint"></p>
@@ -138,7 +181,8 @@ footer{font-size:13px;color:var(--muted);border-top:1px solid var(--line);margin
     </section>
     <section>
       <div class="heading"><h3><span class="n">3</span>填写 .env.server</h3><button data-copy="env">复制配置模板</button></div>
-      <p>进入新目录，用权限 600 创建 .env.server。将下面的内容贴入文件，补齐空值并核对端口。每个新密码和主密钥应独立生成并备份。</p>
+      <p>仅在新安装目录逐项核对后执行。配置文件使用 600 权限。进入编辑器后填写地址和凭据，分别生成并备份新密码和主密钥。</p>
+      <p id="file-reminder" class="tip"></p>
       <pre id="edit"></pre>
       <details><summary>展开本次配置模板</summary><pre id="env" class="light"></pre></details>
       <details id="sdkSection" hidden><summary>同机 SDK 的 .env.client 模板</summary>
@@ -153,12 +197,20 @@ footer{font-size:13px;color:var(--muted);border-top:1px solid var(--line);margin
       <p>在新安装目录逐行执行。先确认每组服务名和启动结果，出现错误先停止并排查。模板默认只对本机发布端口。</p>
       <pre id="commands"></pre>
     </section>
+    <section>
+      <div class="heading"><h3>已有项目更新</h3><button data-copy="upgrade">复制更新命令</button></div>
+      <p>将新 ZIP 和校验文件上传至原安装目录。在维护窗口备份数据库及配置，再按原拓扑更新应用。保留项目名和数据卷，不替换现场 Compose 文件。</p>
+      <pre id="upgrade"></pre>
+    </section>
     <footer>服务正常后通过本机 9090 端口初始化管理员。此页展示首次部署操作。日常升级在原目录使用 bash install-release.sh 加本次 ZIP 文件名。</footer>
   </div>
 </article>
 </main>
 <script id="plan">
-function planDeployment(choices, archive, destination) {
+function planDeployment(choices, archive, destination, topology = 'unified', project = 'tianshu') {
+  const unified = topology === 'unified'
+  if (!unified && topology !== 'split') throw Error('请选择部署方式')
+  if (unified && !/^[a-z0-9][a-z0-9_-]*$/.test(project)) throw Error('项目名需以小写字母或数字开头，只能使用小写字母、数字、下划线和短横线。')
   if (!/^[a-zA-Z0-9][A-Za-z0-9_.-]*\.zip$/.test(archive)) throw Error('请只填 ZIP 文件名，使用字母、数字、点、下划线或短横线。')
   if (!/^\/(?:[A-Za-z0-9_~.-]+\/)+[A-Za-z0-9_~.-]+$/.test(destination) || destination.split('/').some(part => ['.', '..'].includes(part))) {
     throw Error('请输入新的绝对路径，例如 /opt/tianshu。不要使用空格或相对路径。')
@@ -167,11 +219,22 @@ function planDeployment(choices, archive, destination) {
   const enabled = key => local(key) || choices[key] === 'external'
   if (enabled('kibana') && !enabled('es')) throw Error('使用 Kibana 时，请明确选择 Elasticsearch 的位置。')
   const serviceCommands = new Map()
+  const unifiedCmd = 'docker compose ' + (local('sdk') ? '--env-file .env.client ' : '') +
+    '--env-file .env.server -f docker/compose.yaml' + (local('python') ? ' --profile python-runtime' : '')
+  const declarations = []
+  const volumes = []
+  function includeService(service, file, extra = []) {
+    declarations.push('  ' + service + ':', '    extends: {file: ' + file + ', service: ' + service + '}', ...extra)
+  }
   const files = ['.env.server.example', 'install-release.sh', 'deploy.py', 'compose-down.sh', 'SHA256SUMS.txt', 'BUILD-INFO.txt', 'README-DEPLOY.md',
     'docker/docker-compose.server.yml', 'docker/nginx/default.conf', 'docker/nginx/proxy.conf', 'docker/runtime/server.jar', 'docker/runtime/dist/*']
   const paths = ['.env.server                  由你创建，填写本机配置', 'docker/runtime/server.jar   应用制品', 'docker/runtime/dist/        控制台',
     'docker/nginx/               Web 代理配置', 'docker/docker-compose.server.yml   仅 server 和 web', '命名卷 · server-logs、model-files']
-  const env = ['DEPLOY_PROJECT=tianshu-server', 'ENGINE_NETWORK=tianshu-server-engine', 'RUNTIME_DIR=./runtime', 'SERVER_REPLICAS=2',
+  if (unified) {
+    files.push('docker/build.env')
+    paths.unshift('docker/compose.yaml         保存下方生成的统一项目清单', 'docker/build.env            已有空文件，禁止模块隐式读取 .env')
+  }
+  const env = ['DEPLOY_PROJECT=' + (unified ? project : 'tianshu-server'), 'ENGINE_NETWORK=' + (unified ? project : 'tianshu-server') + '-engine', 'RUNTIME_DIR=./runtime', 'SERVER_REPLICAS=2',
     'APP_BIND_ADDRESS=127.0.0.1', 'FRONTEND_PORT=9090', 'SERVER_PUBLIC_BIND_ADDRESS=127.0.0.1', 'SERVER_PUBLIC_PORT=8080',
     'CORS_ALLOWED_ORIGIN_PATTERNS=http://127.0.0.1:9090', 'RULE_AUTH_MASTER_KEY=', 'RULE_GLOBAL_ACCESS_ENABLED=false',
     '', 'MYSQL_HOST=' + (local('mysql') ? 'mysql' : ''), 'MYSQL_PORT=3306', 'MYSQL_DATABASE=rule_engine', 'MYSQL_USERNAME=rule_engine_app', 'MYSQL_PASSWORD=',
@@ -179,11 +242,28 @@ function planDeployment(choices, archive, destination) {
     'ENGINE_SFTP_HOST=' + (local('sftp') ? 'sftp' : ''), 'ENGINE_SFTP_PORT=2222', 'ENGINE_SFTP_USERNAME=engine-storage', 'ENGINE_SFTP_PASSWORD=', 'ENGINE_SFTP_HOST_FINGERPRINT=']
   const notes = ['核对外部依赖的真实端口、账号和地址。首次启动 server 会核对并升级目标库结构，使用已有库前请先备份。']
   const steps = []
+  if (unified) {
+    env.push('ENGINE_NETWORK_EXTERNAL=false')
+    steps.push('# 核对本机服务名，确认清单后逐项启动', unifiedCmd + ' config --services')
+    if (local('sdk')) notes.push('第一次检查前同时准备 .env.client，先填独立的 SDK_ACCESS_TOKEN。项目生效后再填项目 ID 与授权，最后启动 SDK。')
+  }
   function compose(stack, service, options = '') {
-    const cmd = 'docker compose --env-file ' + (service === 'runtime-sdk' ? '.env.client' : '.env.server') + ' ' +
+    const cmd = unified ? unifiedCmd : 'docker compose --env-file ' + (service === 'runtime-sdk' ? '.env.client' : '.env.server') + ' ' +
       stack.map(file => '-f docker/' + file).join(' ') + (stack.includes('docker-compose.python.yml') ? ' --profile python-runtime' : '')
     serviceCommands.set(service, cmd)
-    steps.push('# ' + service, cmd + ' config --services', cmd + ' up -d --no-deps --wait ' + options + service)
+    if (unified && !['server', 'web', 'python-runtime'].includes(service)) {
+      const extra = []
+      if (service === 'sftp') extra.push('    networks: [rule-engine]')
+      // 授权由清单单独执行，外部 ES 使用已有令牌，不引入引导容器。
+      if (service === 'kibana') extra.push('    depends_on: !reset {}')
+      includeService(service, stack[0], extra)
+      const mounts = { kafka:['kafka-data'], sftp:['sftp-data'], 'upload-clamd':['signatures'],
+        kibana:['kibana-service-auth'], 'runtime-sdk':['runtime-sdk-logs','runtime-orders'] }
+      volumes.push(...(mounts[service] || []))
+    }
+    steps.push('# ' + service)
+    if (!unified) steps.push(cmd + ' config --services')
+    steps.push(cmd + ' up -d --no-deps --wait ' + options + service)
     return cmd
   }
   function component(key, service = key, options = '') {
@@ -191,7 +271,7 @@ function planDeployment(choices, archive, destination) {
     files.push('docker/' + file)
     return compose([file], service, options)
   }
-  if (['sftp','es','kibana','clamd'].some(local) && !['mysql','redis','kafka'].some(local)) {
+  if (!unified && ['sftp','es','kibana','clamd'].some(local) && !['mysql','redis','kafka'].some(local)) {
     env.push('ENGINE_NETWORK_EXTERNAL=true')
     steps.push('# 本机独立组件使用共享网络。若已单独准备好同名网络，跳过创建。', 'docker network create tianshu-server-engine')
     paths.push('已有或手动创建的网络 · tianshu-server-engine')
@@ -219,7 +299,8 @@ function planDeployment(choices, archive, destination) {
     }
   }
   if (local('sftp')) {
-    const stack = ['docker-compose.sftp.yml','docker-compose.sftp.engine-network.yml']
+    const stack = ['docker-compose.sftp.yml']
+    if (!unified) stack.push('docker-compose.sftp.engine-network.yml')
     files.push(...stack.map(file => 'docker/' + file))
     env.push('ENGINE_SFTP_BIND_ADDRESS=127.0.0.1','SFTP_SERVER_JAR=./rule-engine-sftp/server.jar')
     paths.push('docker/rule-engine-sftp/    独立 JAR。命名卷 sftp-data')
@@ -244,6 +325,7 @@ function planDeployment(choices, archive, destination) {
       paths.push('docker/rule-engine-elasticsearch/   授权工具、data、logs')
       steps.push('install -d -m 0770 -o 1000 -g 0 docker/rule-engine-elasticsearch/data docker/rule-engine-elasticsearch/logs')
       const cmd = component('elasticsearch')
+      if (unified) includeService('es-authorization', 'es-authorization.compose.yml', ['    profiles: [setup]'])
       steps.push('# 本机 ES 的一次性授权任务', cmd + ' run --rm --no-deps es-authorization')
     } else notes.push('外部 ES 填写已有写入账号，或单独提供 RULE_SEARCH_API_KEY。无需本机 ES 管理员密码。')
   }
@@ -251,10 +333,12 @@ function planDeployment(choices, archive, destination) {
     env.push('KIBANA_PUBLIC_URL=', 'KIBANA_INTERNAL_URL=' + (local('kibana') ? 'http://kibana:5601/es' : ''))
     if (local('kibana')) {
       files.push('docker/docker-compose.kibana.yml')
+      if (unified && local('es')) includeService('kibana-bootstrap', 'docker-compose.kibana.yml', ['    profiles: [setup]'])
       paths.push('命名卷 · kibana-service-auth')
       if (local('es')) {
         files.push('docker/rule-engine-elasticsearch/bootstrap_kibana.py')
-        steps.push('# 本机 Kibana 的一次性授权任务', 'docker compose --env-file .env.server -f docker/docker-compose.kibana.yml run --rm --no-deps kibana-bootstrap')
+        const cmd = unified ? unifiedCmd : 'docker compose --env-file .env.server -f docker/docker-compose.kibana.yml'
+        steps.push('# 本机 Kibana 的一次性授权任务', cmd + ' run --rm --no-deps kibana-bootstrap')
       }
       else {
         env.push('KIBANA_MANAGED_BOOTSTRAP=false','KIBANA_SERVICE_ACCOUNT_TOKEN=')
@@ -284,16 +368,31 @@ function planDeployment(choices, archive, destination) {
   compose(stack, 'web')
   let sdkEnv = ''
   if (local('sdk')) {
-    sdkEnv = ['DEPLOY_PROJECT=tianshu-client','ENGINE_NETWORK=tianshu-server-engine','ENGINE_NETWORK_EXTERNAL=true',
-      'RUNTIME_RULE_SERVER_URL=http://web:8080','APP_BIND_ADDRESS=127.0.0.1','RULE_AUTH_TYPE=LEGACY_TOKEN',
+    const sdkShared = unified ? ['# Redis 和 APP_BIND_ADDRESS 统一在 .env.server 配置'] : [
+      'DEPLOY_PROJECT=tianshu-client','ENGINE_NETWORK=tianshu-server-engine','ENGINE_NETWORK_EXTERNAL=true',
+      'APP_BIND_ADDRESS=127.0.0.1','REDIS_HOST=' + (local('redis') ? 'redis' : ''),
+      'REDIS_PORT=6379','REDIS_DATABASE=0','REDIS_PASSWORD=']
+    sdkEnv = [...sdkShared,
+      'RUNTIME_RULE_SERVER_URL=http://web:8080','RULE_AUTH_TYPE=LEGACY_TOKEN',
       'RUNTIME_PROJECT_ACCESS_TOKEN=','RUNTIME_RULE_PROJECT_ID=','RUNTIME_RULE_PROJECT_CODE=','SDK_RULE_ALLOWED_CODES=',
-      'SDK_ACCESS_TOKEN=','RUNTIME_CORS_ALLOWED_ORIGINS=http://127.0.0.1:9090','REDIS_HOST=' + (local('redis') ? 'redis' : ''),
-      'REDIS_PORT=6379','REDIS_DATABASE=0','REDIS_PASSWORD='].join('\n')
+      'SDK_ACCESS_TOKEN=','RUNTIME_CORS_ALLOWED_ORIGINS=http://127.0.0.1:9090'].join('\n')
     files.push('.env.client.example','docker/runtime/runtime.jar')
     paths.push('.env.client、docker/runtime/runtime.jar   SDK 专用配置和制品。命名卷 runtime-sdk-logs、runtime-orders')
-    steps.push('# 按模板填写独立 .env.client，使用当前安装的项目凭据和可达的 server、Redis 地址', '(umask 077; set -C; : > .env.client) &&', 'vi .env.client')
+    if (unified) steps.push('# 项目生效后，核对项目 ID、授权令牌和规则白名单，再启动 SDK', 'vi .env.client')
+    else steps.push('# 按模板填写独立 .env.client，使用当前安装的项目凭据和可达的 server、Redis 地址', '(umask 077; set -C; : > .env.client) &&', 'vi .env.client')
     component('client','runtime-sdk')
   }
+  // include 保留原文件的路径基准，extends 只引入点选的服务，卷由统一项目声明。
+  const composeYaml = unified ? [
+    '# 保存到 docker/compose.yaml，与选中的模块文件放在同一目录。',
+    'name: ${DEPLOY_PROJECT:-' + project + '}',
+    'include:',
+    '  - path: [' + stack.join(', ') + ']',
+    '    env_file: ./build.env  # 空文件，生效变量来自命令中指定的 env',
+    ...(declarations.length ? ['services:', ...declarations] : []),
+    ...(volumes.length ? ['volumes:', ...volumes.map(name => '  ' + name + ': {}')] : []),
+    ''
+  ].join('\n') : ''
   const globs = files.map(file => "'" + file + "'").join(' ')
   const check = 'sha256sum ' + archive + ' | cmp - ' + archive + '.sha256'
   // 相同 Compose 文件和环境的组件可合并查询。stats 每次只能指定一个服务。
@@ -304,21 +403,31 @@ function planDeployment(choices, archive, destination) {
       recent: 'logs --timestamps --tail 200',
       follow: 'logs --follow --timestamps --tail 100',
     }
+    if (['start','stop','restart'].includes(mode)) {
+      if (!selected || !serviceCommands.has(selected)) throw Error('请先选择一个已部署的本机服务。')
+      actions[mode] = mode
+    }
     if (!Object.hasOwn(actions, mode)) throw Error('未知监控操作')
     const groups = new Map()
     for (const [service, command] of serviceCommands) {
       if (selected && service !== selected) continue
-      const prefix = shared ? command.replace('--env-file .env.', '--env-file config/.env.') : command
+      const prefix = shared ? command.replaceAll('--env-file .env.', '--env-file config/.env.') : command
       const key = mode === 'stats' ? service : prefix
       const base = groups.get(key) || prefix + ' ' + actions[mode]
       groups.set(key, base + ' ' + service)
     }
     return [...groups.values()]
   }
-  return { files, services: [...serviceCommands.keys()], monitor, sdkEnv, env:env.join('\n'), tree:destination + '/\n' + paths.map(item => '  ' + item).join('\n'),
+  return { files, services: [...serviceCommands.keys()], monitor, sdkEnv, composeYaml, env:env.join('\n'), tree:destination + '/\n' + paths.map(item => '  ' + item).join('\n'),
     inspect:check + ' &&\nunzip -Z1 ' + archive + ' ' + globs,
     extract:check + ' &&\nmkdir -m 0755 ' + destination + ' &&\nunzip -n ' + archive + ' ' + globs + ' -d ' + destination,
-    edit:'cd ' + destination + ' &&\n(umask 077; set -C; : > .env.server) &&\nvi .env.server',
+    edit: unified ? ['cd ' + destination,
+      'test ! -e docker/compose.yaml && test ! -e .env.server' + (local('sdk') ? ' && test ! -e .env.client' : ''),
+      'test -f compose.yaml && test -f env.server' + (local('sdk') ? ' && test -f env.client' : ''),
+      'install -m 0644 compose.yaml docker/compose.yaml', 'install -m 0600 env.server .env.server',
+      ...(local('sdk') ? ['install -m 0600 env.client .env.client'] : []),
+      'vi .env.server', ...(local('sdk') ? ['vi .env.client'] : [])].join(' &&\n')
+      : 'cd ' + destination + ' &&\n(umask 077; set -C; : > .env.server) &&\nvi .env.server',
     notes:notes.join(' '), commands:steps.join('\n') }
 }
 </script>
@@ -366,17 +475,22 @@ let selectedService = ''
 let monitorMode = 'status'
 function showMonitor() {
   if (!currentPlan) return
+  if (!selectedService && ['start', 'stop', 'restart'].includes(monitorMode)) monitorMode = 'status'
   for (const button of byId('services').children) {
     button.setAttribute('aria-pressed', button.dataset.service === selectedService)
   }
   for (const button of document.querySelectorAll('[data-mode]')) {
     button.setAttribute('aria-pressed', button.dataset.mode === monitorMode)
   }
+  for (const button of document.querySelectorAll('.lifecycle button')) button.disabled = !selectedService
   const lines = currentPlan.monitor(monitorMode, selectedService, byId('monitor-layout').value === 'shared')
   const follow = monitorMode === 'follow'
   // 持续跟踪不会自行结束，不把不同项目的跟踪命令拼在同一个复制按钮下。
   const blocks = follow ? lines : [lines.join('\n')]
   const hint = {
+    start: '只启动已创建的目标容器。新建服务请按下方部署步骤操作。',
+    stop: '会停止所选服务的所有副本，不删除容器或数据卷。先核对调用方影响。',
+    restart: '会重启所选服务的所有副本，不会加载已修改的环境文件。请安排维护窗口。',
     status: '包含运行和已停止的容器。请核对各副本状态及端口。',
     stats: '查看当前 CPU 和内存用量，每个组件单独采样一次。',
     recent: '每个容器最近 200 行，附带时间戳。',
@@ -407,13 +521,27 @@ for (const button of document.querySelectorAll('[data-mode]')) {
 }
 function refresh() {
   byId('archive-hint').hidden = !byId('archive').value.includes('VERSION')
+  const unified = byId('topology').value === 'unified'
+  byId('project-field').hidden = !unified
+  byId('project-info').textContent = unified
+    ? '安装后请沿用原项目名。不同实例使用不同名称，避免混用网络与数据卷。'
+    : '沿用原来的 Compose 文件、项目名和卷。不要用新项目直接覆盖现有安装。'
   const choices = {}
   for (const [key] of options) {
     choices[key] = byId(key).value
     byId(key).classList.toggle('local',choices[key] === 'local')
   }
   try {
-    const plan = planDeployment(choices, byId('archive').value.trim(), byId('destination').value.trim())
+    const project = byId('project').value.trim()
+    const archive = byId('archive').value.trim()
+    const plan = planDeployment(choices, archive, byId('destination').value.trim(), byId('topology').value, project)
+    byId('project-files').hidden = !unified
+    byId('project-title').textContent = '统一项目 · ' + project
+    byId('composeYaml').textContent = plan.composeYaml
+    byId('upgrade').textContent = 'bash install-release.sh ' + archive
+    document.querySelector('[data-download="sdkEnv"]').hidden = !plan.sdkEnv
+    byId('file-reminder').hidden = !unified
+    byId('file-reminder').textContent = '先上传 compose.yaml、env.server' + (plan.sdkEnv ? '、env.client' : '') + '。本步骤只复制文件，不会启动服务或覆盖现有配置。'
     byId('sdkSection').hidden = !plan.sdkEnv
     byId('sdkEnv').textContent = plan.sdkEnv
     byId('error').hidden = true
@@ -451,6 +579,17 @@ byId('reset').onclick = () => {
   refresh()
 }
 document.querySelector('aside').addEventListener('input',refresh)
+for (const button of document.querySelectorAll('[data-download]')) {
+  button.onclick = () => {
+    const content = byId(button.dataset.download).textContent
+    if (!content || byId('result').hidden) return
+    const link = document.createElement('a')
+    link.href = URL.createObjectURL(new Blob([content + '\n'], { type: 'text/plain;charset=utf-8' }))
+    link.download = button.dataset.filename
+    link.click()
+    setTimeout(() => URL.revokeObjectURL(link.href), 1000)
+  }
+}
 for (const button of document.querySelectorAll('[data-copy]')) wireCopy(button)
 function wireCopy(button) {
   const caption = button.textContent

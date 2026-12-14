@@ -77,6 +77,21 @@ esac
       const driver = mode === 'plugin' ? 'plugin' : 'standalone'
       assert.equal(readFileSync(path.join(cwd, 'actions'), 'utf8'), mode === 'early-v2'
         ? 'standalone stop server\nstandalone rm --force server\n' : driver + ' down --remove-orphans=false server\n')
+      // 新项目只停止应用服务，既不删除共享网络，也不触碰同一项目中的数据库。
+      const unified = path.join(cwd, 'docker/compose.yaml')
+      writeFileSync(unified, 'services:\n  runtime-sdk:\n    extends: {file: docker-compose.client.yml, service: runtime-sdk}\n')
+      const combined = ['server', 'mysql'].map(service => JSON.stringify({
+        'com.docker.compose.project': 'installed',
+        'com.docker.compose.service': service,
+        'com.docker.compose.project.config_files': unified
+      })).join('\n')
+      writeFileSync(path.join(cwd, 'labels'), combined + '\n')
+      const single = run('--dry-run')
+      assert.equal(single.status, 0, single.stderr)
+      assert.match(single.stdout, /\.env\.client.*\.env\.server.*compose\.yaml.*stop server/)
+      assert.doesNotMatch(single.stdout, /--profile '\*' down\b|stop mysql|--volumes/)
+      assert.match(run('--all', '--dry-run').stdout, /mysql server/)
+      writeFileSync(path.join(cwd, 'labels'), labels + '\n')
       const owner = createHash('sha256').update(cwd + '\0installed').digest('hex')
       const pendingId = '1'.repeat(64)
       const helper = { 'com.docker.compose.project': 'installed', 'com.docker.compose.service': 'es-authorization',

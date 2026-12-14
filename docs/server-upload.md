@@ -78,18 +78,19 @@ docker compose --env-file .env.server -f docker/docker-compose.clamd.yml up -d -
 
 ## 单独启动服务
 
-按已选择的 Compose 文件逐项核对服务名，使用明确的服务名和 `--no-deps`。以下针对新安装的平铺目录，已整理布局改用 `--env-file config/.env.server`，并保留原项目名、覆盖文件和副本数。
+新安装推荐[统一项目](deployment-quickstart.md#新安装使用统一项目)。打开 DEPLOY.html，选择组件后下载配置。入口保存到 `docker/compose.yaml`，原模块文件与挂载目录不动。以下是仅部署应用时的命令。
 
 ~~~bash
-docker compose --env-file .env.server -f docker/docker-compose.server.yml config --services
-docker compose --env-file .env.server -f docker/docker-compose.server.yml up -d --no-deps --wait server
-docker compose --env-file .env.server -f docker/docker-compose.server.yml up -d --no-deps --wait web
-docker compose --env-file .env.server -f docker/docker-compose.server.yml ps
+docker compose --env-file .env.server -f docker/compose.yaml config --services
+docker compose --env-file .env.server -f docker/compose.yaml up -d --no-deps --wait server
+docker compose --env-file .env.server -f docker/compose.yaml up -d --no-deps --wait web
+docker compose --env-file .env.server -f docker/compose.yaml ps --all
+docker compose --env-file .env.server -f docker/compose.yaml logs --follow --timestamps --tail 100
 ~~~
 
-如果使用外部依赖，到此即可。若单独增加本机组件，先核对所需文件和环境变量，按[分项启动步骤](deployment-quickstart.md#2-只启动明确选择的本机服务)操作。外部 ES 设置 `ELASTICSEARCH_MANAGED_BOOTSTRAP=false` 并使用已有写入凭据。外部 Python 使用 `compose.python-external.yml`，该文件仅为 server 添加连接和现有挂载。
+选择本机 SDK 时，每条命令按顺序指定 `--env-file .env.client --env-file .env.server`。选择本机 Python 时额外指定 `--profile python-runtime`。页面会自动反映这两项选择。不要对同一套服务交替使用独立模块文件和统一入口。
 
-日常更新不附加任何基础服务。兼容的 `--with` 参数只用于明确增加本机依赖的场景。例外操作可能创建选定服务的目录和卷，先核对备份和变更窗口。可用 `bash install-release.sh verify all` 核验已部署组件。旧版的批量启动别名已停用。
+已有分项目或 full 部署按原项目名、原 Compose 文件及原环境配置运行。已整理布局使用 config/ 下的 env。只有旧部署在明确增加本机依赖时才使用兼容的 `--with` 参数。统一项目更新不自动补齐服务或覆盖清单。需要合并旧项目时单独安排[迁移与回退](deployment-quickstart.md#已有部署迁移)。可用 `bash install-release.sh verify all` 核验本安装已部署组件。
 
 `verify` 只读检查，不重建容器。它读取当前安装实际使用的 Compose 项目、环境文件和覆盖文件，检查每个副本的状态、实际环境、网络和宿主机端口，并在对应容器执行 MySQL 应用账号查询、Redis 认证 PING、Web 首页及上游 readiness、Python 管理 RPC 等只读探测。server 列出 Kafka、ES、Kibana、ClamD 和 Python 的功能开关；脚本还会逐副本汇总本次启动最近 2000 行日志中的业务客户端探测结果。可选组件连接失败时，发布保留服务端原有降级行为，独立运行 verify 会返回失败。日志轮转后缺少记录时会明确提示。实际订单、Kafka 消费和计费链路仍需使用已授权的业务用例验收。发布完成后建议执行 `bash install-release.sh verify all`，发现配置漂移时先修正生效 env，再重试发布。
 

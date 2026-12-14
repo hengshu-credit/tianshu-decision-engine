@@ -1,5 +1,7 @@
 # 天枢决策引擎 Docker 部署
 
+**新安装**使用[离线清单](../docs/deployment-selector.html)选择本机服务，下载 `compose.yaml` 并按提示放到本目录，项目名默认 `tianshu`。外部依赖只提供连接，统一入口引用当前目录的模块定义，数据与制品继续使用原路径。完整示例见[统一部署与迁移](../docs/deployment-quickstart.md#新安装使用统一项目)。下文独立模块命令供分项目方式和原有环境使用，不要与同一实例的统一入口重复启动。
+
 服务端可接入 Elasticsearch，将执行日志、调用日志、追踪与历史特征分开索引。配置项、独立 Compose、存量补齐和回切流程见[日志混合存储](../docs/elasticsearch-log-storage.md)。
 
 ES 主文件为 `docker/docker-compose.elasticsearch.yml`，索引和文件日志分别位于安装目录的 `docker/rule-engine-elasticsearch/data/` 和 `logs/`。在已有 ES 上更换挂载前，按[独立 ES 部署与迁移](rule-engine-elasticsearch/README.md)完成快照及恢复核验。

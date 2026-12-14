@@ -19,6 +19,7 @@ from urllib.parse import urlsplit
 APP_SERVICES = ('python-runtime', 'server', 'web', 'runtime-sdk', 'sdk')
 SERVICE_ORDER = ('mysql', 'redis', 'kafka', 'elasticsearch') + APP_SERVICES
 LAYOUT_FILE = '.deployment-layout.json'
+UNIFIED_FILE = 'compose.yaml'
 AUTH_RELEASE = '.es-authorization-release'
 PENDING_LABEL = 'com.hengshucredit.tianshu.es-auth-owner'
 AUTH_FILES = ('docker/es-authorization.compose.yml', 'docker/es-authorization.ca.yml',
@@ -309,6 +310,12 @@ def verify_release(release):
 
 def install_app_definitions(release, target, verified, sdk=False, infrastructure=()):
     """只补齐用户点名的本机组件。连接参数、远端地址和包内模板都不代表启动意图。"""
+    if (target / 'docker' / UNIFIED_FILE).is_file():
+        check_install_layout(target)
+        if infrastructure or sdk:
+            raise DeployError('统一项目请先在清单中选取服务并手动部署，更新命令不追加 --with 或 --sdk。')
+        print('已保留现场 docker/compose.yaml 和各模块定义，只更新应用制品。', flush=True)
+        return
     selected = {SERVICE_ALIASES.get(name, name) for name in infrastructure}
     names = []
     if sdk:
@@ -373,7 +380,10 @@ def install_app_definitions(release, target, verified, sdk=False, infrastructure
 def compose_plan(command, target, files, project=None, containers=(), sdk=False, selected=None, env_root=None,
                  env_files=None):
     names = [file.name for file in files]
-    if any(name in ('docker-compose.full.yml', 'docker-compose.yml') for name in names):
+    # 清单仅在选取 SDK 时声明 runtime-sdk。容器标签里的实际 env 列表仍优先。
+    unified = next((file.read_text(encoding='utf-8-sig') for file in files
+                    if file.name == UNIFIED_FILE and file.is_file()), '')
+    if re.search(r'(?m)^[ \t]+runtime-sdk\s*:', unified) or any(name in ('docker-compose.full.yml', 'docker-compose.yml') for name in names):
         envs = ['.env.client', '.env.server']
     elif 'docker-compose.client.yml' in names:
         envs = ['.env.client']
@@ -392,7 +402,7 @@ def compose_plan(command, target, files, project=None, containers=(), sdk=False,
         if not file.is_file():
             raise DeployError('原 Compose 文件不存在：' + str(file))
         args += ['-f', str(file)]
-    if 'docker-compose.python.yml' in names:
+    if 'docker-compose.python.yml' in names or 'docker-compose.python.yml' in unified:
         args += ['--profile', 'python-runtime']
     config = json.loads(run(args + ['config', '--format', 'json'], cwd=target).stdout)
     compat = target / 'docker/compose.server-compat.yml'
@@ -517,7 +527,7 @@ def existing_service_stack(docker_dir, service, groups, saved, project, files):
         labels = [c['Config']['Labels'] for c in groups.get(key, [])]
         live = {item['com.docker.compose.service'] for item in labels}
         recorded = set(saved.get(key, {}).get('services', []))
-        compatible = any(f.name in SERVICE_STACKS[service] for f in stack)
+        compatible = any(f.name == UNIFIED_FILE or f.name in SERVICE_STACKS[service] for f in stack)
         if live & names:
             rank = 0
         elif recorded & names:
@@ -575,6 +585,8 @@ def single_service_plan(command, target, service, project=None, files=(), local_
     if key:
         project, original_files = key
         files = files or original_files
+    if not key and not files and (docker_dir / UNIFIED_FILE).is_file():
+        files = [docker_dir / UNIFIED_FILE]
     if not key and not files and service == 'sftp':
         shared_network = docker_dir / 'docker-compose.sftp.engine-network.yml'
         if shared_network.is_file():
@@ -585,7 +597,8 @@ def single_service_plan(command, target, service, project=None, files=(), local_
             if local_stack or json.loads(local.stdout)['services']['options']['environment']['HOST'] == 'sftp':
                 files = [docker_dir / SERVICE_STACKS[service][0], shared_network]
     files = list(files or [docker_dir / SERVICE_STACKS[service][0]])
-    if (service == 'python-runtime' or python_stack and service in ('server', 'web')) and 'docker-compose.python.yml' not in [file.name for file in files]:
+    if (service == 'python-runtime' or python_stack and service in ('server', 'web')) and not any(
+            file.name in (UNIFIED_FILE, 'docker-compose.python.yml') for file in files):
         files.append(docker_dir / 'docker-compose.python.yml')
     if service == 'runtime-sdk' and any(f.name == 'docker-compose.full.yml' for f in files):
         service = 'sdk'
@@ -1156,10 +1169,17 @@ def discover_plans(command, target, sdk=False, client_only=False):
     if client_only:
         for plan in plans:
             plan['services'] = [s for s in plan['services'] if s in ('sdk', 'runtime-sdk')]
+    unified = target / 'docker' / UNIFIED_FILE
     if not plans:
-        kind = 'client' if client_only else 'server'
-        plans.append(compose_plan(command, target, [target / f'docker/docker-compose.{kind}.yml']))
+        if unified.is_file():
+            plans.append(compose_plan(command, target, [unified], sdk=sdk,
+                                      selected=['runtime-sdk'] if client_only else None))
+        else:
+            kind = 'client' if client_only else 'server'
+            plans.append(compose_plan(command, target, [target / f'docker/docker-compose.{kind}.yml']))
     if sdk and not any(any(s in p['services'] for s in ('sdk', 'runtime-sdk')) for p in plans):
+        if unified.is_file():
+            raise DeployError('统一项目未选择 SDK，请先核对 docker/compose.yaml。')
         plans.append(compose_plan(command, target, [target / 'docker/docker-compose.client.yml']))
     seen = set()
     for plan in plans:

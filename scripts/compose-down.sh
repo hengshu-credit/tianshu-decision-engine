@@ -12,7 +12,7 @@ import subprocess
 import sys
 
 APP = {'server', 'web', 'sdk', 'runtime-sdk'}
-BASE_FILES = {'docker-compose.yml', 'docker-compose.full.yml', 'docker-compose.server.yml',
+BASE_FILES = {'compose.yaml', 'docker-compose.yml', 'docker-compose.full.yml', 'docker-compose.server.yml',
               'docker-compose.client.yml', 'docker-compose.mysql.yml', 'docker-compose.redis.yml',
               'docker-compose.kafka.yml', 'docker-compose.clamd.yml', 'docker-compose.elasticsearch.yml',
               'docker-compose.kibana.yml', 'docker-compose.sftp.yml', 'docker-compose.hengshu-supplier.yml',
@@ -94,7 +94,9 @@ def commands(root, all_services):
         if not envs:
             directory = root / 'config' if layout else bases[files[0]]
             names = ['.env.client'] if files[0].name == 'docker-compose.client.yml' else ['.env.server']
-            if files[0].name in ('docker-compose.yml', 'docker-compose.full.yml'):
+            unified_sdk = (files[0].name == 'compose.yaml' and files[0].is_file()
+                           and re.search(r'(?m)^[ \t]+runtime-sdk\s*:', files[0].read_text(encoding='utf-8-sig')))
+            if unified_sdk or files[0].name in ('docker-compose.yml', 'docker-compose.full.yml'):
                 names = ['.env.client', '.env.server']
             envs = tuple(directory / name for name in names)
         directory = item.get(prefix + 'project.working_dir') or str(files[0].parent)
@@ -123,7 +125,8 @@ def commands(root, all_services):
         if services - defined:
             raise ValueError(f'{project} 的容器和当前 Compose 服务定义不一致。')
         selected = sorted(services)
-        if selective_down:
+        # 统一项目中的网络和卷由应用与依赖共用，日常停应用不能拆除整个网络。
+        if selective_down and (all_services or files[0].name != 'compose.yaml'):
             result.append([*args, 'down', '--remove-orphans=false', *selected])
         else:
             # 早期 v2 的 down 只能关闭整组，逐服务停止并移除，保留共享设施和网络。

@@ -11,7 +11,7 @@ services:
       CLAMD_CONF_AlertExceedsMax: "yes"
     volumes:
       - signatures:/var/lib/clamav
-    networks: [engine]
+    networks: [rule-engine]
     healthcheck:
       test: [CMD, clamdcheck.sh]
       interval: 10s
@@ -23,6 +23,6 @@ volumes:
   signatures:
 
 networks:
-  engine:
+  rule-engine:
     external: true
     name: ${ENGINE_NETWORK:?Set ENGINE_NETWORK to the existing server network}

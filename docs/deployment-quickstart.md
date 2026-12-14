@@ -6,9 +6,32 @@
 
 | 方式 | 适用场景 | 文件和启动范围 |
 | --- | --- | --- |
+| 统一项目（新安装推荐） | 单台主机，支持混合外接 | 保留 docker/ 内原有路径。选择页生成 docker/compose.yaml，只引入所选服务 |
 | A · JAR | 已有 Java 和静态站点 | 只取 JAR、dist 和服务端模板，基础服务按需选 |
-| B · 独立 Compose（推荐） | 外部依赖或混合部署 | server 文件只定义应用。每个自建依赖单独选择 Compose 文件，分别启动 |
+| B · 分项目（兼容已有安装） | 外部依赖或混合部署 | server 文件只定义应用。每个自建依赖单独选择 Compose 文件，分别启动 |
 | C · full（兼容已有拓扑） | 明确要在同一套 Compose 中管理本机 MySQL、Redis 和 Kafka | full 固定包含这些定义，不适用于外接模式。请用原项目名及原挂载维护 |
+
+## 新安装使用统一项目
+
+同一台主机上本套天枢使用一个 Compose 项目，默认项目名为 `tianshu`，共享网络为 `tianshu-engine`。工作目录、制品位置、模块文件与数据路径不变。在不同主机或不同业务系统间共享的服务选择「外部已有」。同一主机运行多套实例时分别核对项目名、网络名、端口和安装目录。
+
+1. 按第 1 节准备 Bash、Python 3、unzip、sha256sum、cmp 和 Docker。统一项目使用支持 [include](https://docs.docker.com/compose/how-tos/multiple-compose-files/include/) 和 [extends](https://docs.docker.com/compose/how-tos/multiple-compose-files/extends/) 的现代 Compose。本机 Kibana 使用 [`!reset`](https://docs.docker.com/reference/compose-file/merge/#reset-value) 清除默认启动依赖，只有本机 ES 才会列出一次性授权命令。在目标机用下方命令校验解析结果，旧版本仍可用原来的分项目方式。
+2. 打开本次发布件的 `DEPLOY.html`，保持「统一项目」，选择本机组件。点开 YAML 预览，核对项目名与服务清单。下载 `compose.yaml`、`env.server`，只在选择 SDK 时下载 `env.client`。这些文件不含实际密码。更改选择后请重新下载整套文件。
+3. 使用页面给出的命令校验 ZIP、检查路径、选择解压文件。把刚下载的配置上传到新安装根目录。按清单第 3 步把入口放到 `docker/compose.yaml`，并从空白模板创建根目录的 `.env.server` 和可选 `.env.client`。文件有重名时先核对，不直接覆盖。配置权限为 600，填入真实连接与独立凭据，备份主密钥。
+4. 使用清单中当前生成的命令核对、逐项启动。先准备明确选中的本机依赖，再启动 server 和 web。本机 SFTP 先单独复制制品、启动并核对指纹，再填写服务端配置。外部 SFTP 使用提供方确认的指纹。ES 和 Kibana 的一次性引导任务使用 setup profile，只有明确需要时单独执行。
+5. 本机 SDK 需要在第一次校验前准备两个 env，按 `.env.client`、`.env.server` 顺序读取，共用同一套 Redis 和网络。先填独立 SDK 入口令牌。项目生效后补齐项目令牌、真实项目 ID、项目编码与规则白名单，再单独启动 SDK。选择本机 Python 时使用清单给出的 `--profile python-runtime`。外部 Python 只挂入已有的证书与交换目录。
+
+仅应用和外接依赖的示例。若选了 SDK、Python 或其他本机组件，请直接按清单中的命令执行。无需再运行后面的分项目命令。
+
+~~~bash
+docker compose --env-file .env.server -f docker/compose.yaml config --services
+docker compose --env-file .env.server -f docker/compose.yaml up -d --no-deps --wait server
+docker compose --env-file .env.server -f docker/compose.yaml up -d --no-deps --wait web
+docker compose --env-file .env.server -f docker/compose.yaml ps --all
+docker compose --env-file .env.server -f docker/compose.yaml logs --follow --timestamps --tail 100 server web
+~~~
+
+统一入口引用包内原文件。不要仅复制 YAML 而遗漏对应的模块、模板和制品。保留随包的空文件 `docker/build.env`，它防止 include 加载目录内遗留的 .env，业务配置仍从命令明确指定的环境文件读取。组件就绪后进入[首次登录](#4-首次登录和业务接入)。
 
 ## 目录与服务选择
 
@@ -16,6 +39,7 @@
 
 | 位置 | 何时出现 | 用途 |
 | --- | --- | --- |
+| `docker/compose.yaml` | 新统一项目 | 从清单保存，引用同目录现有模块文件，不改变挂载位置 |
 | `.env.server` | 手动填写 | 应用和所选本机组件的连接设置，权限 600 |
 | `docker/runtime/server.jar`、`docker/runtime/dist/`、`docker/nginx/` | 选取应用文件 | 后端、前端与代理配置 |
 | `docker/docker-compose.server.yml` | 独立应用 | server、web。使用 server-logs、model-files 应用卷 |
@@ -63,7 +87,7 @@ sha256sum 本次引擎发布包.zip | cmp - 本次引擎发布包.zip.sha256 && 
 
 ### 第三步　选择文件并手动解压
 
-**外接 MySQL、Redis、SFTP 的独立应用**。以下命令对已存在的安装目录会停止。确认安装位置再执行。只取列出的文件，不解压其他组件的定义或私有 env。
+**方式 B 的手动示例（分项目）**。统一项目按选择页的文件清单解压，须额外包含 docker/build.env。以下命令对已存在的安装目录会停止。确认安装位置再执行。只取列出的文件，不解压其他组件的定义或私有 env。
 
 ~~~bash
 sha256sum 本次引擎发布包.zip | cmp - 本次引擎发布包.zip.sha256 &&
@@ -123,6 +147,8 @@ vi .env.server
 
 ## 2. 只启动明确选择的本机服务
 
+本节供分项目和 JAR 方式使用。统一项目请用同一份 docker/compose.yaml，不能交替使用独立服务文件启动同一套服务。
+
 **全部依赖外接时直接到第 3 节。** 每一行只供选择该本机服务的用户使用。执行前可将对应命令的 `up` 及后续参数改成 `config --services` 核对服务名。不要直接执行未指定服务名的 `up`。
 
 ~~~bash
@@ -175,7 +201,7 @@ docker compose --env-file .env.server -f docker/docker-compose.clamd.yml -f dock
 
 **跨主机分离部署**时，在基础服务主机启动这些 Compose，并把应用端地址换成可达的内网 DNS/IP 和实际监听端口。Docker 服务名只能在对应网络内解析。MySQL、Redis、SFTP 和 Kafka 使用各自的绑定地址与映射端口。包内 ES 默认只发布 127.0.0.1:9200，ClamD 默认只有容器端口。跨主机时，为 ES 提供内网认证入口，为 ClamD 增加仅应用主机可达的内网端口。若 MySQL 也与 SFTP 分机，覆盖文件里的 MYSQL_HOST 和 MYSQL_PORT 同样填真实数据库地址。Kafka 对外公布的地址必须能从应用主机访问。
 
-## 3. 三选一，启动天枢应用
+## 3. 兼容部署方式的应用启动
 
 ### A · JAR 直接部署
 
@@ -285,6 +311,10 @@ docker compose --env-file .env.server -f docker/docker-compose.kafka.yml exec -T
 
 ## 5. 已有服务器更新
 
+统一项目也使用原有更新入口。保留现场 `docker/compose.yaml`、模块定义、网络、项目名和数据卷，根据实际应用容器更新 server、web 以及已部署的 Python Runtime 和 SDK。不要在统一项目的更新命令上追加 `--with` 或 `--sdk`。如需增减组件，先核对新的清单、实际配置和挂载，再单独实施。
+
+原分项目和 full 继续按容器标签与布局记录更新，不会自动合并。迁移是独立的维护操作，详见[已有部署迁移](#已有部署迁移)。
+
 <details>
 <summary>需要自己生成新版本 ZIP 时，在构建机上打包</summary>
 
@@ -298,7 +328,7 @@ node scripts/package-deployment.mjs
 
 **更新前**，记录当前副本数、端口、Compose 主文件和所有覆盖文件。若之前运行了演示初始化脚本并单独给 server 追加了临时覆盖，先按第 4 节恢复日常启动参数。备份 MySQL（含二进制模型，逻辑备份使用 `mysqldump --single-transaction --hex-blob`）、生效 env 与原 `RULE_AUTH_MASTER_KEY`、模型文件、SFTP 数据卷及主机密钥。使用 ES 时保存可恢复快照，使用演示绑定时保留私有卷。旧部署首次启用本机随包 ES 时先配置连接和写入身份，再在下面的更新命令末尾追加 `--with es`。安装器会先启动并授权 ES。
 
-**方式 B/C 日常更新**。在电脑上打开资料包，把里面这两个文件上传到服务器**原来运行天枢的安装目录**，也就是已有 `install-release.sh` 的目录。自己打包时，这两个文件来自 `output/`。
+**统一项目、方式 B/C 日常更新**。在电脑上打开资料包，把里面这两个文件上传到服务器**原来运行天枢的安装目录**，也就是已有 `install-release.sh` 的目录。自己打包时，这两个文件来自 `output/`。
 
 - `本次引擎发布包.zip`
 - `本次引擎发布包.zip.sha256`
@@ -364,17 +394,37 @@ docker compose --env-file "$ENVFILE" -f docker/docker-compose.sftp.yml -f docker
 
 **失败恢复**。查看安装器输出的备份路径、`schema-upgrade.log` 和 server 启动日志。若在停服、替换或重启阶段失败，安装器会尝试恢复原制品并保持应用停止。平铺备份在 `backups/update-*`，共享布局在 `deploy-prod/history/update-*`。成功更新后的上一版在共享布局的 `deploy-prod/previous/`。修正依赖、权限或配置后可以重跑安装命令。必须退版时，先确认库结构和日志正文与旧版兼容，需要时从升级前备份恢复数据库，再恢复相同版本的 JAR、dist 和 SFTP 服务。
 
+## 已有部署迁移
+
+原项目正常使用时可以继续保留。需要合并本机多个 Compose 项目时，单独安排维护窗口，先在隔离副本演练。不能仅修改 DEPLOY_PROJECT 后直接执行 up。
+
+1. **盘点**。记录每个旧项目名、原 -f 顺序、env、生效端口、网络和副本数。逐项核对容器的实际挂载来源，特别是 Kafka、SFTP、SDK 订单、Python 环境和交换目录。备份数据库与二进制制品、文件目录、主密钥、服务凭据、SFTP 主机密钥与所有命名卷，验收可恢复性。
+2. **编制候选清单**。以旧 server 项目名和旧网络名为首选，同机服务逐个勾选。保持旧目录和全部绑定挂载不变。先在独立副本或同目录候选文件中校验，不覆盖原定义。已整理的部署继续使用 config/ 下的 env 和实际 RUNTIME_DIR。原来的独立服务若有不同的逻辑网络键，仅在候选副本中按本版模块定义对齐，例如 ClamD 统一使用 rule-engine。
+3. **复用数据卷**。新项目名会影响默认卷名。对原属于其他项目的卷逐个绑定实际卷名，在声明该卷的文件中设置 external 和 name。例如下面的 sftp-data。server 通过 include 引入的卷在相应模块中调整，不能在入口重复声明同名资源。原网络由其他项目创建且继续沿用时设置 ENGINE_NETWORK_EXTERNAL=true。先确认网络和外部卷确实存在，不能用新空卷代替原数据。
+
+~~~yaml
+volumes:
+  sftp-data:
+    external: true
+    name: tianshu-sftp_sftp-data
+~~~
+
+示例卷名仅供说明，以原容器实际挂载为准。使用新旧文件分别执行 config 核对服务、卷、网络、别名及主机端口。注意完整渲染结果可能包含敏感凭据，切勿粘贴到工单。
+
+4. **切换**。停止业务入口和写入，按原项目逐项停止相关容器，妥善保留原定义与可恢复的旧实例。不要删除数据卷、使用 --remove-orphans 或让两个数据库容器同时挂载同一份数据。确认原服务释放端口、网络别名和文件后，才按候选清单逐个启动。核对数据库内容、SFTP 指纹、应用副本、规则实际版本、日志与费用。切换成功后确认不再有重复的旧容器标签被日常更新识别。
+5. **回退**。如果验证失败，先停止新项目写入和本次启动的容器，再核对数据结构与备份兼容性，恢复原 Compose 文件、项目名、环境和卷绑定。确认数据一致后逐项恢复旧服务。不要把此流程与旧版目录整理或版本升级合并执行。
+
 ## 查看状态与日志
 
 打开[离线部署清单](deployment.html#deployment-selector)，按已部署的拓扑选择本机组件。点击「全部」或组件名，再选择运行状态、资源用量、最近日志或实时日志。已有共享布局将配置位置切换到 `config/`。命令在原安装目录执行，若启用了自定义项目名或其他覆盖文件，请保留原来的 `-p` 与 `-f` 参数。
 
-以下示例适用于根目录使用 `.env.server` 的独立应用。状态查询包含已停止的容器。资源用量按服务采样。最近日志按容器取 200 行，实时日志先显示最近 100 行再持续跟踪。不同 Compose 组合的实时命令分别在独立终端执行，按 `Ctrl+C` 可停止查看，服务继续运行。
+以下示例适用于根目录使用 `.env.server` 的统一项目。状态查询包含已停止的容器。资源用量按服务采样。最近日志按容器取 200 行，实时日志先显示最近 100 行再持续跟踪。不同 Compose 组合的实时命令分别在独立终端执行，按 `Ctrl+C` 可停止查看，服务继续运行。
 
 ~~~bash
-docker compose --env-file .env.server -f docker/docker-compose.server.yml ps --all server web
-docker compose --env-file .env.server -f docker/docker-compose.server.yml stats --no-stream server
-docker compose --env-file .env.server -f docker/docker-compose.server.yml logs --timestamps --tail 200 server web
-docker compose --env-file .env.server -f docker/docker-compose.server.yml logs --follow --timestamps --tail 100 server
+docker compose --env-file .env.server -f docker/compose.yaml ps --all
+docker compose --env-file .env.server -f docker/compose.yaml stats --no-stream server
+docker compose --env-file .env.server -f docker/compose.yaml logs --timestamps --tail 200 server web
+docker compose --env-file .env.server -f docker/compose.yaml logs --follow --timestamps --tail 100
 ~~~
 
 ## 6. 上线验收

@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { readFileSync, existsSync, mkdtempSync, rmSync, writeFileSync, readdirSync } from 'node:fs'
+import { readFileSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync, readdirSync } from 'node:fs'
 import { execFileSync } from 'node:child_process'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -13,7 +13,7 @@ const zip = 'tianshu-deployment-20261214T010203000Z.zip'
 function plan(choices = {}, name = zip, destination = '/opt/tianshu') {
   const html = readFileSync(join(root, 'docs/deployment-selector.html'), 'utf8')
   const script = html.match(/<script id="plan">([\s\S]*?)<\/script>/)[1]
-  return vm.runInNewContext(script + '\nplanDeployment', {})(choices, name, destination)
+  return vm.runInNewContext(script + '\nplanDeployment', {})(choices, name, destination, 'split')
 }
 function render(files, extra = {}) {
   const args = ['compose', '--env-file', '.env.server.example', ...files.flatMap(name => ['-f', 'docker/' + name]), 'config', '--format', 'json']
@@ -199,4 +199,116 @@ test('各组件监控精确复用环境文件、Compose 覆盖和 profile，持�
     assert.ok(shared[0].startsWith('docker compose --env-file config/.env.' + env + ' -f docker/'))
   }
   assert.ok(!selected.commands.includes('config/.env.'))
+})
+
+function unified(choices, project = 'tianshu') {
+  const html = readFileSync(join(root, 'docs/deployment-selector.html'), 'utf8')
+  const script = html.match(/<script id="plan">([\s\S]*?)<\/script>/)[1]
+  const make = vm.runInNewContext(script + '\nplanDeployment', {})
+  return project === 'tianshu' ? make(choices, zip, '/opt/tianshu') : make(choices, zip, '/opt/tianshu', 'unified', project)
+}
+
+function checkUnified(selected) {
+  assert.ok(selected.composeYaml)
+  const dir = mkdtempSync(join(tmpdir(), 'ts-unified-'))
+  try {
+    mkdirSync(join(dir, 'docker'))
+    // 旧目录遗留的 .env 不应替代 --env-file 提供的本次部署配置。
+    writeFileSync(join(dir, 'docker/.env'), 'SERVER_LOG_LEVEL=DEBUG\nRULE_KAFKA_GROUP_ID=unexpected\n')
+    for (const file of selected.files.filter(f => f.endsWith('.yml') || f === 'docker/build.env')) {
+      writeFileSync(join(dir, file), readFileSync(join(root, file)))
+    }
+    writeFileSync(join(dir, 'docker/compose.yaml'), selected.composeYaml)
+    const fake = text => text.replace(/^([A-Z_0-9]+)=$/gm, '$1=fixture')
+    writeFileSync(join(dir, '.env.server'), fake(selected.env))
+    if (selected.sdkEnv) writeFileSync(join(dir, '.env.client'), fake(selected.sdkEnv))
+    const prefix = selected.monitor('status')[0].split(' ps ')[0]
+    const cmd = prefix.split(' ')
+    assert.equal(cmd.shift(), 'docker')
+    assert.ok(cmd.includes('docker/compose.yaml'))
+    const env = { ...process.env, PYTHON_CLIENT_TLS_DIR: '/test/certs', PYTHON_SHARED_EXCHANGE_DIR: '/test/share' }
+    for (const key of ['COMPOSE_PROJECT_NAME', 'COMPOSE_PROFILES', 'DEPLOY_PROJECT', 'ENGINE_NETWORK']) delete env[key]
+    const result = JSON.parse(execFileSync('docker', [...cmd, 'config', '--format', 'json'], { cwd: dir, env, encoding: 'utf8' }))
+    assert.deepEqual(Object.keys(result.services).sort(), [...selected.services].sort())
+    assert.notEqual(result.services.server.environment.RULE_KAFKA_GROUP_ID, 'unexpected')
+    // 更新入口会临时通过标准输入叠加探测容器，必须能看到 include 引入的应用网络。
+    const probe = { services: { 'tianshu-connection-probe': { image:'scratch', networks:['rule-engine'] } } }
+    execFileSync('docker', [...cmd, '-f', '-', 'config', '--quiet'], { cwd: dir, env, input: JSON.stringify(probe) })
+    for (const service of selected.services) {
+      assert.ok(result.services[service].networks['rule-engine'] !== undefined, service)
+      assert.ok(selected.commands.includes(prefix + ' up -d --no-deps --wait '))
+      assert.equal(selected.monitor('status', service)[0], prefix + ' ps --all ' + service)
+    }
+    assert.equal(selected.monitor('follow').length, 1)
+    assert.equal(selected.monitor('recent').length, 1)
+    assert.equal(selected.monitor('stats').length, selected.services.length)
+    assert.ok(!selected.commands.includes('network create'))
+    assert.equal(selected.monitor('restart','server')[0], prefix + ' restart server')
+    assert.equal(selected.monitor('stop','web')[0], prefix + ' stop web')
+    assert.equal(selected.monitor('start','web')[0], prefix + ' start web')
+    assert.throws(() => selected.monitor('stop'))
+    assert.doesNotMatch(selected.commands, /down -v|--remove-orphans/)
+    return result
+  } finally { rmSync(dir, { recursive: true, force: true }) }
+}
+
+test('统一清单默认只有应用，既有外部连接不会带入本地服务和卷', () => {
+  const selected = unified({ python:'external', es:'external', kafka:'external', clamd:'external', kibana:'external' })
+  const model = checkUnified(selected)
+  assert.equal(model.name, 'tianshu')
+  assert.equal(model.networks['rule-engine'].name, 'tianshu-engine')
+  assert.deepEqual(Object.keys(model.volumes).sort(), ['model-files','server-logs'])
+  assert.deepEqual(Object.keys(model.services).sort(), ['server','web'])
+  assert.equal(model.services.server.environment.RULE_PYTHON_ENDPOINTS, 'fixture')
+  assert.match(selected.monitor('status')[0], /--env-file \.env.server -f docker\/compose.yaml ps --all server web$/)
+  assert.doesNotMatch(selected.commands, /authorization|bootstrap|\.env\.client/)
+  assert.equal(selected.sdkEnv, '')
+})
+
+test('仅本机 SFTP 与外部数据库共享同一应用网络，保持原制品路径', () => {
+  const selected = unified({sftp:'local'}, 'ts_site-1')
+  const model = checkUnified(selected)
+  assert.deepEqual(Object.keys(model.services).sort(), ['server','sftp','web'])
+  assert.equal(model.name, 'ts_site-1')
+  assert.equal(model.services.sftp.environment.MYSQL_HOST, 'fixture')
+  assert.equal(model.services.server.environment.ENGINE_SFTP_HOST, 'sftp')
+  assert.equal(model.volumes['sftp-data'].name, 'ts_site-1_sftp-data')
+  assert.match(model.services.sftp.volumes.find(v=>v.target==='/app/server.jar').source, /docker[\\/]rule-engine-sftp[\\/]server.jar$/)
+  assert.doesNotMatch(selected.files.join(' '), /sftp.engine-network|compose.mysql|compose.redis/)
+  assert.ok(selected.commands.indexOf('logs --no-color sftp') < selected.commands.indexOf('--wait server'))
+})
+
+test('同机全部组件统一命令、卷和应用网络，授权任务仅按需启动', () => {
+  const selected = unified(Object.fromEntries(['mysql','redis','sftp','es','kafka','kibana','clamd','python','sdk'].map(key=>[key,'local'])))
+  const model = checkUnified(selected)
+  assert.equal(selected.services.length, 11)
+  assert.equal(model.name, 'tianshu')
+  assert.equal(model.services.server.environment.MYSQL_HOST,'mysql')
+  assert.equal(model.services.server.environment.REDIS_HOST,'redis')
+  assert.equal(model.services['runtime-sdk'].environment.RULE_SERVER_URL,'http://web:8080')
+  assert.equal(model.services['runtime-sdk'].environment.REDIS_HOST,'redis')
+  assert.doesNotMatch(selected.sdkEnv, /^(?:REDIS_|APP_BIND_ADDRESS=)/m)
+  assert.equal(model.networks['python-bus'].internal,true)
+  assert.match(model.services['python-runtime'].build.context, /docker[\\/]runtime[\\/]python-runtime$/)
+  assert.equal(model.volumes['kafka-data'].name,'tianshu_kafka-data')
+  assert.match(selected.monitor('status')[0], /^docker compose --env-file \.env\.client --env-file \.env\.server -f docker\/compose.yaml --profile python-runtime ps --all /)
+  assert.match(selected.monitor('follow','',true)[0], /--env-file config\/\.env\.client --env-file config\/\.env\.server/)
+  assert.ok(selected.commands.includes('run --rm --no-deps es-authorization'))
+  assert.ok(selected.commands.includes('run --rm --no-deps kibana-bootstrap'))
+  assert.ok(!selected.composeYaml.includes('fixture'))
+  assert.equal(selected.commands.split('\n').filter(line=>line.includes(' up ')).length,11)
+  assert.doesNotMatch(selected.commands, / -f docker\/docker-compose\./)
+})
+
+test('本机 Kibana 连接外部 ES，不引入管理任务或 ES 文件挂载', () => {
+  const selected = unified({es:'external', kibana:'local'})
+  const model = checkUnified(selected)
+  assert.deepEqual(Object.keys(model.services).sort(), ['kibana','server','web'])
+  assert.doesNotMatch(selected.composeYaml, /service: (?:es-authorization|kibana-bootstrap)|docker-compose.elasticsearch/)
+  assert.doesNotMatch(selected.commands, / run |bootstrap/)
+  assert.match(selected.env,/KIBANA_SERVICE_ACCOUNT_TOKEN=/)
+})
+
+test('项目名不允许注入命令、路径或不合法的 Compose 名称', () => {
+  for (const value of ['abc;exit','../abc','-x','Example','x y','test:demo','']) assert.throws(()=>unified({},value))
 })

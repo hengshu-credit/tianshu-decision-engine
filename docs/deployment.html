@@ -77,7 +77,7 @@
                 <a href="deployment-selector.html" download="DEPLOY.html">下载离线版</a>
               </div>
             </div>
-            <p>填写实际 ZIP 文件名和新安装目录，选择要在本机部署的服务。默认仅列出 server 和 web，MySQL、Redis、SFTP 使用外部连接。点选组件可复制状态和日志监控命令。清单只展示命令，不会连接服务器。</p>
+            <p>新安装默认使用统一项目 <code>tianshu</code>。选择本机组件后，下载 <code>compose.yaml</code> 和空白配置模板。原有 docker 目录和挂载路径不变。外部依赖只填写连接参数，已有部署可切回分项目模式。清单不会连接服务器或执行命令。</p>
             <details class="planner-panel">
               <summary>选择依赖，查看部署与监控命令</summary>
               <iframe title="离线部署清单" src="deployment-selector.html?embed=1"></iframe>
@@ -307,7 +307,12 @@ docker compose --project-name tianshu-server --env-file .env.server -f docker/do
 </thead>
 <tbody>
 <tr>
-<td>推荐分离部署</td>
+<td>统一项目（新安装推荐）</td>
+<td>server、web 与手动选择的本机组件。使用 <a href="#deployment-selector">离线部署清单</a> 生成 docker/compose.yaml</td>
+<td>支持独立外接或本机部署</td>
+</tr>
+<tr>
+<td>分项目部署（兼容）</td>
 <td>server + web；SDK、Kafka 按需独立管理</td>
 <td>复用现有实例</td>
 </tr>
@@ -361,7 +366,7 @@ npm run dev 开发访问地址为 http://localhost:9090/ ， /api 会代理到 h
 VITE_PORT=9091 修改后重启后端和 npm run dev ，访问 http://localhost:9091/ ， /api 会自动代理到 http://localhost:8081 。未配置时仍使用后端 8080 、前端 9090 ；前端端口被占用时会直接报错，不会自动切换端口。 后端运行在其他地址时，可额外设置 VITE_DEV_PROXY=http://后端地址:端口 ，该配置优先于 SERVER_PORT 推导的地址。系统环境变量优先于 .env.server 。这些配置不会改变生产静态站点的监听端口，生产前端仍需配置 Nginx 或容器端口映射。 前端生产静态服务器需要保留 dist/vs/ 下的 Monaco 资源，并将 AMD loader 生成的资源标识 URL 重写后再读取静态文件： /vs/css!vs/&lt;path&gt; 映射到 /vs/&lt;path&gt; ， /vs/nls!vs/&lt;path&gt; 映射到 /vs/&lt;path&gt;.js （已有 .js 后缀时不重复添加）。若静态服务器不支持此重写，规则设计器、SQL 和 JSON 编辑器会出现资源 404，页面控制台会报 Monaco 加载错误。 未设置 CORS_ALLOWED_ORIGIN_PATTERNS 时，后端默认允许所有来源（ * ）；生产环境建议显式填写实际 HTTPS 域名/IP，多个来源用英文逗号分隔。会话 Cookie 会根据请求协议自动决定是否附加 Secure ，不需要额外配置。"><h2>启动与配置</h2>
 <h3>数据库与基础设施</h3>
 <p>首次安装请先使用<a href="#deployment-selector">离线部署清单</a>，按需解压文件并填写 <code>.env.server</code>。只有部署独立 SDK 时才需配置 <code>.env.client</code>。外部 MySQL、Redis、SFTP 只填写实际连接参数，跳过对应的本机启动命令。</p>
-<p>以下两条命令分别用于明确选择在本机运行 MySQL 或 Redis 的场景。新建数据库时使用独立凭据，复用已有库时请核对账号权限和备份。</p>
+<p>以下两条命令仅供分项目模式使用。统一项目请使用离线清单生成的命令。新建数据库时使用独立凭据，复用已有库时请核对账号权限和备份。</p>
 <pre><code class="language-bash">docker compose --env-file .env.server -f docker/docker-compose.mysql.yml up -d --no-deps --wait mysql
 docker compose --env-file .env.server -f docker/docker-compose.redis.yml up -d --no-deps --wait redis
 </code></pre>

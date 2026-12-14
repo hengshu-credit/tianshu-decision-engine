@@ -78,6 +78,17 @@ class SingleServiceTest(unittest.TestCase):
         labels = {'project': project, 'service': service, 'project.config_files': str(base), **extra}
         self.containers.append({'Config': {'Labels': {'com.docker.compose.' + k: v for k, v in labels.items()}}})
 
+    def test_unified_start_uses_declared_services_only(self):
+        entry = self.docker / 'compose.yaml'
+        entry.write_text('name: tianshu\nservices:\n  runtime-sdk:\n    extends: {file: docker-compose.client.yml, service: runtime-sdk}\n')
+        args = self.plan('mysql')
+        self.assertIn(str(entry), args)
+        self.assertLess(args.index(str(self.root / '.env.client')), args.index(str(self.root / '.env.server')))
+        self.assertNotIn(str(self.docker / 'docker-compose.mysql.yml'), args)
+        with self.assertRaisesRegex(deployment.DeployError, '找不到指定服务'):
+            self.plan('sftp')
+        self.assertFalse((self.docker / 'rule-engine-sftp').exists())
+
     def test_first_start_selects_only_requested_service_and_python_overlay(self):
         for name, service, stack in [('mysql', 'mysql', 'mysql'), ('redis', 'redis', 'redis'),
                                      ('es', 'elasticsearch', 'elasticsearch'), ('python', 'python-runtime', 'server')]:
@@ -1122,6 +1133,27 @@ class DeployTest(unittest.TestCase):
             existing = deployment.compose_plan(['docker', 'compose'], self.target, files,
                                                containers=[self.container('server'), self.container('python-runtime')])
             self.assertEqual(existing['services'], ['python-runtime', 'server'])
+
+    def test_unified_release_never_restarts_infrastructure_or_changes_project(self):
+        entry = self.target / 'docker/compose.yaml'
+        self.write(entry, 'name: tianshu\ninclude:\n  - path: [docker-compose.server.yml]\n')
+        self.containers = [self.container(service) for service in ('mysql','sftp','redis','server','server','web')]
+        for container in self.containers:
+            labels = container['Config']['Labels']
+            labels['com.docker.compose.project'] = 'tianshu'
+            labels['com.docker.compose.project.config_files'] = str(entry)
+        self.deploy()
+        for command in [cmd for cmd in self.commands if 'up' in cmd or 'stop' in cmd]:
+            self.assertIn(str(entry), command)
+            self.assertIn('tianshu', command)
+            self.assertIn(command[-1], ('server','web'))
+        self.assertEqual([cmd[-1] for cmd in self.commands if 'up' in cmd], ['server','web'])
+        self.commands.clear()
+        self.containers = []
+        self.deploy()
+        self.assertTrue(all(str(entry) in c for c in self.commands if 'up' in c))
+        with self.assertRaisesRegex(deployment.DeployError, '统一'):
+            deployment.install_app_definitions(self.release, self.target, set(), infrastructure=['redis'])
 
     def test_fresh_server_install_does_not_start_optional_sdk(self):
         self.containers = []

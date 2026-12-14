@@ -8,6 +8,8 @@ Docker 相关命令的单一入口是 [`docker/README.md`](../docker/README.md)�
 
 在[部署教程内使用清单](deployment.html#deployment-selector)，或[单独打开清单](deployment-selector.html)。填写实际 ZIP 文件名和新目录，按需选择本机服务，核对文件、挂载、配置模板和启动命令。默认只列出 server、web，外部依赖仅填写连接信息。页面不执行命令。点击“下载离线版”可将清单保存为单个 `DEPLOY.html`，在没有网络的电脑上打开。
 
+新安装保持「统一项目」并下载 compose.yaml、env.server 和可选的 env.client。按[统一项目步骤](deployment-quickstart.md#新安装使用统一项目)放入原目录。切换拓扑不会操作已部署实例，旧项目合并需单独执行[迁移检查](deployment-quickstart.md#已有部署迁移)。
+
 在「本机服务」中选择全部或单个组件，切换「状态与日志」即可复制相应命令。命令使用所选组件的环境和 Compose 覆盖文件。外部依赖不生成本机查询。详见[查看状态与日志](deployment-quickstart.md#查看状态与日志)。
 
 ## 管理员初始化与恢复
@@ -92,7 +94,8 @@ Compose 还会使用 `MYSQL_PUBLIC_PORT`、`REDIS_PUBLIC_PORT`、`CONSOLE_PUBLIC
 
 | 方案 | 服务 | 数据库/Redis |
 |---|---|---|
-| 推荐分离部署 | server + web；SDK、Kafka 按需独立管理 | 复用现有实例 |
+| 统一项目（新安装推荐） | server、web 加上明确选择的本机组件，共用 docker/compose.yaml | 各自选择本机或外接 |
+| 分项目部署（兼容） | server + web；SDK、Kafka 按需独立管理 | 复用现有实例 |
 | 外接数据库 Compose | server + runtime-sdk + web | 外接实例 |
 | 完整单机 Compose | MySQL + Redis + Kafka + server + sdk + web | 内置实例 |
 
@@ -144,7 +147,7 @@ Compose 还会使用 `MYSQL_PUBLIC_PORT`、`REDIS_PUBLIC_PORT`、`CONSOLE_PUBLIC
 
 首次安装请先使用[离线部署清单](deployment.html#deployment-selector)，按需解压文件并填写 `.env.server`。只有部署独立 SDK 时才需配置 `.env.client`。外部 MySQL、Redis、SFTP 只填写实际连接参数，跳过对应的本机启动命令。
 
-以下两条命令分别用于明确选择在本机运行 MySQL 或 Redis 的场景。新建数据库时使用独立凭据，复用已有库时请核对账号权限和备份。
+以下两条命令仅供分项目模式使用。统一项目请使用离线清单生成的命令。新建数据库时使用独立凭据，复用已有库时请核对账号权限和备份。
 
 ```bash
 docker compose --env-file .env.server -f docker/docker-compose.mysql.yml up -d --no-deps --wait mysql
