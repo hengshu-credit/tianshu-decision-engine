@@ -164,3 +164,39 @@ test('手册首页和上传指南都能进入内嵌清单，下载版复用同�
   assert.doesNotMatch(read('deployment-selector.html'), /<script[^>]+src=|<link[^>]+stylesheet/)
   assert.ok(read('deployment.md').includes('deployment-selector.html'))
 })
+
+test('状态和日志只覆盖本机服务，同一组 Compose 的 server 与 web 合并显示', () => {
+  const selected = plan({ mysql: 'external', redis: 'external', sftp: 'external', kafka: 'external', python: 'external' })
+  const prefix = 'docker compose --env-file .env.server -f docker/docker-compose.server.yml -f docker/compose.python-external.yml'
+  assert.deepEqual([...selected.monitor('status')], [prefix + ' ps --all server web'])
+  assert.deepEqual([...selected.monitor('recent')], [prefix + ' logs --timestamps --tail 200 server web'])
+  assert.deepEqual([...selected.monitor('follow', 'server')], [prefix + ' logs --follow --timestamps --tail 100 server'])
+  assert.deepEqual([...selected.monitor('stats')], [prefix + ' stats --no-stream server', prefix + ' stats --no-stream web'])
+  assert.deepEqual([...selected.monitor('status', 'mysql')], [])
+  assert.throws(() => selected.monitor('up'))
+})
+
+test('各组件监控精确复用环境文件、Compose 覆盖和 profile，持续跟踪按栈分别复制', () => {
+  const selected = plan(Object.fromEntries(['mysql','redis','sftp','es','kafka','kibana','clamd','python','sdk'].map(key => [key,'local'])))
+  assert.equal(selected.services.length, 11)
+  const all = selected.monitor('follow')
+  assert.equal(all.length, 9)
+  assert.ok(all.some(line => line.endsWith('--profile python-runtime logs --follow --timestamps --tail 100 python-runtime server web')))
+  assert.ok(all.some(line => line.includes('-f docker/docker-compose.sftp.yml -f docker/docker-compose.sftp.engine-network.yml logs --follow')))
+  assert.ok(all.every(line => !line.includes('\n') && !line.includes('&&')))
+  for (const service of selected.services) {
+    const start = selected.commands.split('\n').find(line => line.includes(' up ') && line.endsWith(' ' + service))
+    const prefix = start.split(' up ')[0]
+    for (const mode of ['status', 'stats', 'recent', 'follow']) {
+      const rows = selected.monitor(mode, service)
+      assert.equal(rows.length, 1)
+      assert.ok(rows[0].startsWith(prefix + ' '))
+      assert.ok(rows[0].endsWith(' ' + service))
+      assert.doesNotMatch(rows[0], / (up|down|stop|restart|build|run|rm) /)
+    }
+    const shared = selected.monitor('status', service, true)
+    const env = service === 'runtime-sdk' ? 'client' : 'server'
+    assert.ok(shared[0].startsWith('docker compose --env-file config/.env.' + env + ' -f docker/'))
+  }
+  assert.ok(!selected.commands.includes('config/.env.'))
+})

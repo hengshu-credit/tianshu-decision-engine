@@ -364,6 +364,19 @@ docker compose --env-file "$ENVFILE" -f docker/docker-compose.sftp.yml -f docker
 
 **失败恢复**。查看安装器输出的备份路径、`schema-upgrade.log` 和 server 启动日志。若在停服、替换或重启阶段失败，安装器会尝试恢复原制品并保持应用停止。平铺备份在 `backups/update-*`，共享布局在 `deploy-prod/history/update-*`。成功更新后的上一版在共享布局的 `deploy-prod/previous/`。修正依赖、权限或配置后可以重跑安装命令。必须退版时，先确认库结构和日志正文与旧版兼容，需要时从升级前备份恢复数据库，再恢复相同版本的 JAR、dist 和 SFTP 服务。
 
+## 查看状态与日志
+
+打开[离线部署清单](deployment.html#deployment-selector)，按已部署的拓扑选择本机组件。点击「全部」或组件名，再选择运行状态、资源用量、最近日志或实时日志。已有共享布局将配置位置切换到 `config/`。命令在原安装目录执行，若启用了自定义项目名或其他覆盖文件，请保留原来的 `-p` 与 `-f` 参数。
+
+以下示例适用于根目录使用 `.env.server` 的独立应用。状态查询包含已停止的容器。资源用量按服务采样。最近日志按容器取 200 行，实时日志先显示最近 100 行再持续跟踪。不同 Compose 组合的实时命令分别在独立终端执行，按 `Ctrl+C` 可停止查看，服务继续运行。
+
+~~~bash
+docker compose --env-file .env.server -f docker/docker-compose.server.yml ps --all server web
+docker compose --env-file .env.server -f docker/docker-compose.server.yml stats --no-stream server
+docker compose --env-file .env.server -f docker/docker-compose.server.yml logs --timestamps --tail 200 server web
+docker compose --env-file .env.server -f docker/docker-compose.server.yml logs --follow --timestamps --tail 100 server
+~~~
+
 ## 6. 上线验收
 
 ~~~bash

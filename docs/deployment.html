@@ -69,7 +69,7 @@
         <div class="notice notice-blue"><span class="notice-icon" aria-hidden="true">i</span><p>每个部署模块都可以单独执行。生产环境请使用 Secret/KMS 注入密码和密钥，并在 readiness 返回 UP 后再接入业务流量。</p></div>
 
         <div class="deployment-body">
-          <section class="manual-section deployment-section" id="deployment-selector" aria-labelledby="planner-title" data-search="离线部署清单 首次部署 DEPLOY.html 目录 外部依赖 本机服务 Linux Docker Compose MySQL Redis SFTP Kafka Elasticsearch Kibana ClamD Python SDK">
+          <section class="manual-section deployment-section" id="deployment-selector" aria-labelledby="planner-title" data-search="离线部署清单 首次部署 DEPLOY.html 目录 外部依赖 本机服务 运行状态 资源用量 日志监控 Linux Docker Compose MySQL Redis SFTP Kafka Elasticsearch Kibana ClamD Python SDK">
             <div class="planner-heading">
               <h2 id="planner-title">离线部署清单</h2>
               <div class="planner-links">
@@ -77,9 +77,9 @@
                 <a href="deployment-selector.html" download="DEPLOY.html">下载离线版</a>
               </div>
             </div>
-            <p>填写实际 ZIP 文件名和新安装目录，选择要在本机部署的服务。默认仅列出 server 和 web，MySQL、Redis、SFTP 使用外部连接。清单只展示操作步骤，不执行命令。下载后可直接用浏览器打开，无需联网。</p>
+            <p>填写实际 ZIP 文件名和新安装目录，选择要在本机部署的服务。默认仅列出 server 和 web，MySQL、Redis、SFTP 使用外部连接。点选组件可复制状态和日志监控命令。清单只展示命令，不会连接服务器。</p>
             <details class="planner-panel">
-              <summary>选择依赖并预览部署步骤</summary>
+              <summary>选择依赖，查看部署与监控命令</summary>
               <iframe title="离线部署清单" src="deployment-selector.html?embed=1"></iframe>
             </details>
           </section>

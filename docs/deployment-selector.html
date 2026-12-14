@@ -30,7 +30,7 @@ select{width:100%;cursor:pointer;padding:7px 5px}
 select.local{border-color:#80a4eb;color:var(--blue);background:var(--soft);font-weight:600}
 button{color:var(--blue);cursor:pointer;white-space:nowrap;font-size:13px;padding:5px 12px;font-weight:600}
 button:hover{background:var(--soft);border-color:#acc4ef}
-.heading{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:9px}
+.heading{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;margin-bottom:9px}
 .field+.heading{margin-top:22px}
 .group{color:var(--muted);font-size:12px;font-weight:600;margin:15px 0 0}
 .n{background:var(--blue);color:white;border-radius:7px;display:inline-grid;place-content:center;width:25px;height:25px;font-size:14px;margin-right:10px}
@@ -48,6 +48,20 @@ summary{cursor:pointer;font-weight:600;color:var(--blue);font-size:14px}
 details pre{margin-top:9px}
 footer{font-size:13px;color:var(--muted);border-top:1px solid var(--line);margin-top:20px;padding-top:14px}
 #external{overflow-wrap:anywhere}
+.monitor{margin-top:16px;padding:14px 0 16px;border-block:1px solid var(--line)}
+.monitor .heading{margin-bottom:10px}
+.monitor select{width:auto;max-width:100%;padding-block:4px;font-size:13px}
+.monitor .modes{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:10px}
+.modes button{padding:5px 10px}
+.tags button{border-color:transparent;min-height:32px}
+.tags button:first-child{font-family:inherit}
+.tags button[aria-pressed=true],.monitor .modes button[aria-pressed=true]{border-color:var(--blue);background:var(--blue);color:#fff}
+.monitor-row{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+.monitor-row + .monitor-row{margin-top:10px}
+.monitor-row pre{flex:1 1 280px;min-width:0;max-height:16em;overflow:auto;padding:11px 12px}
+.monitor-row button{margin-left:auto}
+.monitor p{font-size:13px;margin:8px 0 0;overflow-wrap:anywhere}
+
 @media(max-width:840px){main{grid-template-columns:1fr}.wrap{padding:18px 14px}article,aside{padding:16px}h1{font-size:23px}.brand{flex-wrap:wrap}}
 /* 教程已提供标题与操作入口，内嵌时沿用手册的阅读主题。 */
 :root.embedded{background:transparent;--blue:#364acb;--line:#e2e8f2}
@@ -63,6 +77,7 @@ footer{font-size:13px;color:var(--muted);border-top:1px solid var(--line);margin
 .embedded.dark .row{border-color:var(--line)}
 .embedded.dark :is(pre.light,.tip){background:#20294b;color:#e2e8ff}
 .embedded.dark .n{color:#10142d}
+.embedded.dark .tags button[aria-pressed=true],.embedded.dark .monitor .modes button[aria-pressed=true]{color:#10142d;background:var(--blue)}
 .embedded.dark .tag{color:#b1beff}
 .embedded.dark .tag.dependency{color:#95ecd6;background:#103c3b}
 .embedded.dark #error{background:#462b36;color:#ffceba}
@@ -90,9 +105,26 @@ footer{font-size:13px;color:var(--muted);border-top:1px solid var(--line);margin
 <article>
   <div id="error" role="alert" hidden></div>
   <div id="result">
-    <div class="heading"><h2>本机服务 <span id="count"></span></h2><small>按启动顺序排列</small></div>
-    <div id="services" class="tags" aria-live="polite"></div>
+    <div class="heading"><h2>本机服务 <span id="count"></span></h2><small>点击组件切换监控命令</small></div>
+    <div id="services" class="tags" role="group" aria-label="选择监控组件"></div>
     <p id="external" class="muted"></p>
+    <section class="monitor" aria-label="运行状态与日志监控">
+      <div class="heading">
+        <h3>状态与日志</h3>
+        <select id="monitor-layout" aria-label="监控命令的环境文件位置">
+          <option value="flat">配置在安装根目录</option>
+          <option value="shared">配置在 config/</option>
+        </select>
+      </div>
+      <div class="modes" role="group" aria-label="选择监控内容">
+        <button type="button" data-mode="status">运行状态</button>
+        <button type="button" data-mode="stats">资源用量</button>
+        <button type="button" data-mode="recent">最近日志</button>
+        <button type="button" data-mode="follow">实时日志</button>
+      </div>
+      <div id="monitor-commands" aria-live="polite"></div>
+      <p id="monitor-hint"></p>
+    </section>
     <section>
       <div class="heading"><h3><span class="n">1</span>检查发布包</h3><button data-copy="inspect">复制检查命令</button></div>
       <p>在 ZIP 与同名 .sha256 所在目录运行。核对通过才列出选定文件，不写入安装目录。</p>
@@ -134,7 +166,7 @@ function planDeployment(choices, archive, destination) {
   const local = key => choices[key] === 'local'
   const enabled = key => local(key) || choices[key] === 'external'
   if (enabled('kibana') && !enabled('es')) throw Error('使用 Kibana 时，请明确选择 Elasticsearch 的位置。')
-  const services = []
+  const serviceCommands = new Map()
   const files = ['.env.server.example', 'install-release.sh', 'deploy.py', 'compose-down.sh', 'SHA256SUMS.txt', 'BUILD-INFO.txt', 'README-DEPLOY.md',
     'docker/docker-compose.server.yml', 'docker/nginx/default.conf', 'docker/nginx/proxy.conf', 'docker/runtime/server.jar', 'docker/runtime/dist/*']
   const paths = ['.env.server                  由你创建，填写本机配置', 'docker/runtime/server.jar   应用制品', 'docker/runtime/dist/        控制台',
@@ -150,7 +182,7 @@ function planDeployment(choices, archive, destination) {
   function compose(stack, service, options = '') {
     const cmd = 'docker compose --env-file ' + (service === 'runtime-sdk' ? '.env.client' : '.env.server') + ' ' +
       stack.map(file => '-f docker/' + file).join(' ') + (stack.includes('docker-compose.python.yml') ? ' --profile python-runtime' : '')
-    services.push(service)
+    serviceCommands.set(service, cmd)
     steps.push('# ' + service, cmd + ' config --services', cmd + ' up -d --no-deps --wait ' + options + service)
     return cmd
   }
@@ -264,7 +296,26 @@ function planDeployment(choices, archive, destination) {
   }
   const globs = files.map(file => "'" + file + "'").join(' ')
   const check = 'sha256sum ' + archive + ' | cmp - ' + archive + '.sha256'
-  return { files, services, sdkEnv, env:env.join('\n'), tree:destination + '/\n' + paths.map(item => '  ' + item).join('\n'),
+  // 相同 Compose 文件和环境的组件可合并查询。stats 每次只能指定一个服务。
+  function monitor(mode, selected = '', shared = false) {
+    const actions = {
+      status: 'ps --all',
+      stats: 'stats --no-stream',
+      recent: 'logs --timestamps --tail 200',
+      follow: 'logs --follow --timestamps --tail 100',
+    }
+    if (!Object.hasOwn(actions, mode)) throw Error('未知监控操作')
+    const groups = new Map()
+    for (const [service, command] of serviceCommands) {
+      if (selected && service !== selected) continue
+      const prefix = shared ? command.replace('--env-file .env.', '--env-file config/.env.') : command
+      const key = mode === 'stats' ? service : prefix
+      const base = groups.get(key) || prefix + ' ' + actions[mode]
+      groups.set(key, base + ' ' + service)
+    }
+    return [...groups.values()]
+  }
+  return { files, services: [...serviceCommands.keys()], monitor, sdkEnv, env:env.join('\n'), tree:destination + '/\n' + paths.map(item => '  ' + item).join('\n'),
     inspect:check + ' &&\nunzip -Z1 ' + archive + ' ' + globs,
     extract:check + ' &&\nmkdir -m 0755 ' + destination + ' &&\nunzip -n ' + archive + ' ' + globs + ' -d ' + destination,
     edit:'cd ' + destination + ' &&\n(umask 077; set -C; : > .env.server) &&\nvi .env.server',
@@ -310,6 +361,50 @@ for (const [key,title,desc,initial] of options) {
   row.append(name,input)
   byId('choices').append(row)
 }
+let currentPlan
+let selectedService = ''
+let monitorMode = 'status'
+function showMonitor() {
+  if (!currentPlan) return
+  for (const button of byId('services').children) {
+    button.setAttribute('aria-pressed', button.dataset.service === selectedService)
+  }
+  for (const button of document.querySelectorAll('[data-mode]')) {
+    button.setAttribute('aria-pressed', button.dataset.mode === monitorMode)
+  }
+  const lines = currentPlan.monitor(monitorMode, selectedService, byId('monitor-layout').value === 'shared')
+  const follow = monitorMode === 'follow'
+  // 持续跟踪不会自行结束，不把不同项目的跟踪命令拼在同一个复制按钮下。
+  const blocks = follow ? lines : [lines.join('\n')]
+  const hint = {
+    status: '包含运行和已停止的容器。请核对各副本状态及端口。',
+    stats: '查看当前 CPU 和内存用量，每个组件单独采样一次。',
+    recent: '每个容器最近 200 行，附带时间戳。',
+    follow: '从每个容器最近 100 行开始跟踪，按 Ctrl+C 退出查看，不停止服务。',
+  }[monitorMode]
+  byId('monitor-hint').textContent = '在安装目录执行。' + hint + (blocks.length > 1 ? '每条命令请在独立终端运行。' : '')
+  byId('monitor-commands').replaceChildren(...blocks.map((command, index) => {
+    const row = document.createElement('div')
+    row.className = 'monitor-row'
+    const pre = document.createElement('pre')
+    pre.id = 'monitor-command-' + index
+    pre.textContent = command
+    const copy = document.createElement('button')
+    copy.type = 'button'
+    copy.dataset.copy = pre.id
+    copy.textContent = !follow && lines.length > 1 ? '复制全部' : '复制命令'
+    wireCopy(copy)
+    row.append(pre, copy)
+    return row
+  }))
+}
+byId('monitor-layout').onchange = showMonitor
+for (const button of document.querySelectorAll('[data-mode]')) {
+  button.onclick = () => {
+    monitorMode = button.dataset.mode
+    showMonitor()
+  }
+}
 function refresh() {
   byId('archive-hint').hidden = !byId('archive').value.includes('VERSION')
   const choices = {}
@@ -324,12 +419,21 @@ function refresh() {
     byId('error').hidden = true
     byId('result').hidden = false
     byId('count').textContent = '· ' + plan.services.length + ' 项'
-    byId('services').replaceChildren(...plan.services.map(service => {
-      const tag = document.createElement('span')
-      tag.className = ['server','web'].includes(service) ? 'tag' : 'tag dependency'
-      tag.textContent = service
+    currentPlan = plan
+    if (!plan.services.includes(selectedService)) selectedService = ''
+    byId('services').replaceChildren(...['', ...plan.services].map(service => {
+      const tag = document.createElement('button')
+      tag.type = 'button'
+      tag.dataset.service = service
+      tag.className = !service || ['server','web'].includes(service) ? 'tag' : 'tag dependency'
+      tag.textContent = service || '全部'
+      tag.onclick = () => {
+        selectedService = service
+        showMonitor()
+      }
       return tag
     }))
+    showMonitor()
     const external = options.filter(([key]) => choices[key] === 'external').map(item => item[1])
     byId('external').textContent = external.length ? '仅连接 · ' + external.join('、') : '当前未选择外部服务'
     for (const id of ['inspect','tree','extract','env','edit','notes','commands']) byId(id).textContent = plan[id]
@@ -340,11 +444,15 @@ function refresh() {
   }
 }
 byId('reset').onclick = () => {
+  selectedService = ''
+  monitorMode = 'status'
+  byId('monitor-layout').value = 'flat'
   for (const [key,,,initial] of options) byId(key).value = initial
   refresh()
 }
 document.querySelector('aside').addEventListener('input',refresh)
-for (const button of document.querySelectorAll('[data-copy]')) {
+for (const button of document.querySelectorAll('[data-copy]')) wireCopy(button)
+function wireCopy(button) {
   const caption = button.textContent
   button.onclick = async () => {
     const node = byId(button.dataset.copy)

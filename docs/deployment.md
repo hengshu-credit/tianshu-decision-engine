@@ -8,6 +8,8 @@ Docker 相关命令的单一入口是 [`docker/README.md`](../docker/README.md)�
 
 在[部署教程内使用清单](deployment.html#deployment-selector)，或[单独打开清单](deployment-selector.html)。填写实际 ZIP 文件名和新目录，按需选择本机服务，核对文件、挂载、配置模板和启动命令。默认只列出 server、web，外部依赖仅填写连接信息。页面不执行命令。点击“下载离线版”可将清单保存为单个 `DEPLOY.html`，在没有网络的电脑上打开。
 
+在「本机服务」中选择全部或单个组件，切换「状态与日志」即可复制相应命令。命令使用所选组件的环境和 Compose 覆盖文件。外部依赖不生成本机查询。详见[查看状态与日志](deployment-quickstart.md#查看状态与日志)。
+
 ## 管理员初始化与恢复
 
 查找各服务密码、开通 Kibana Discover 账号或轮换项目密钥，请查阅[生产密码与凭据恢复手册](credential-recovery.md)。
