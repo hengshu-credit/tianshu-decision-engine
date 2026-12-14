@@ -51,7 +51,7 @@
         <section class="overview-grid">
           <article>
             <span>基准版本</span>
-            <strong>{{ request.baseVersionNo ? `V${request.baseVersionNo}` : '新资源' }}</strong>
+            <strong>{{ baseLabel }}</strong>
           </article>
           <article>
             <span>生命周期动作</span>
@@ -77,6 +77,13 @@
             </div>
             <span>审批前快速确认变更范围、影响和生效条件</span>
           </div>
+          <div class="review-scope" data-testid="approval-scope">
+            <strong>{{ ownership }}</strong>
+            <span v-if="request.resourceId">资源 #{{ request.resourceId }}</span>
+            <span v-if="request.baseVersionId">基准快照 #{{ request.baseVersionId }}</span>
+            <span v-if="request.targetVersionId">目标版本记录 #{{ request.targetVersionId }}</span>
+            <span v-if="request.snapshotDigest" :title="request.snapshotDigest">申请摘要 {{ request.snapshotDigest.slice(0, 12) }}</span>
+          </div>
           <div class="release-explanation-grid">
             <div v-for="item in releaseExplanation" :key="item.label" class="release-explanation-item">
               <span>{{ item.label }}</span>
@@ -84,6 +91,16 @@
               <small>{{ item.detail }}</small>
             </div>
           </div>
+          <p class="review-impact" role="status">
+            <template v-if="request.resourceType === 'RULE_PROJECT_BINDING'">本次只变更项目关联，共享规则本体保持不变。</template>
+            <template v-else-if="visibleImpact">
+              两层可见下游 {{ visibleImpact.count }} 项。
+              <strong v-if="visibleImpact.other.length">涉及其他项目 #{{ visibleImpact.other.join('、#') }}。</strong>
+              <span v-else-if="visibleImpact.projects.length">涉及项目 #{{ visibleImpact.projects.join('、#') }}。</span>
+              数据流只反映可见静态关系，动态引用和未展开的依赖需另行核对。
+            </template>
+            <template v-else>下游范围尚未确认，不能据此判断没有跨项目影响。</template>
+          </p>
         </section>
 
         <section
@@ -138,7 +155,7 @@
               />
             </el-select>
           </div>
-          <version-snapshot-panel :resource-type="request.resourceType" :snapshot="compareModified"
+          <version-snapshot-panel v-if="!missingComparisonBase" :resource-type="request.resourceType" :snapshot="compareModified"
             :original="compareOriginal" :comparing="compareLeftKey !== compareRightKey" :original-label="compareLeftLabel" :modified-label="compareRightLabel">
             <template v-if="compareLeftKey !== compareRightKey && businessRuleComparison" #detail>
               <rule-version-diff data-testid="business-config-diff" :model-type="businessRuleComparison.modelType"
@@ -251,6 +268,7 @@
                 :initial-node-type="lineageNodeType"
                 :initial-node-id="lineageNodeId"
                 initial-direction="ALL"
+                @graph-loaded="impactGraph = $event"
               />
               <lineage-graph v-else-if="approvalLineage" embedded fill-height :initial-graph="approvalLineage" />
               <div v-if="(detail.dependencies || []).length" class="dependency-details">
@@ -364,6 +382,7 @@ import { approvalActions, canManageDraft, isPythonPublication } from './approval
 import PythonRolloutStatus from '@/components/model/PythonRolloutStatus.vue'
 import { formatSnapshotJson } from '@/utils/versionSnapshot'
 import { parseMetadataResponse } from '@/utils/metadataResponse'
+import { resourceFieldLabel } from '@/utils/resourceVersionPreview'
 import { operationColumnWidth as getOperationColumnWidth } from '@/utils/operationColumnWidth'
 import { resolveDesignerRouteName } from '@/utils/ruleDesignerNavigation'
 import RuleVersionDiff from '@/components/rule/versionDiff/RuleVersionDiff.vue'
@@ -386,6 +405,7 @@ export default {
       detailSequence: 0,
       rolloutState: null,
       detail: {},
+      impactGraph: null,
       compareLeftKey: '',
       compareRightKey: 'CURRENT',
       versionPreviewVisible: false,
@@ -401,6 +421,39 @@ export default {
   computed: {
     request() {
       return this.detail.request || null
+    },
+    baseLabel() {
+      if (this.request.baseVersionNo != null) return `V${this.request.baseVersionNo}`
+      return !this.request.baseVersionId && this.request.action === 'CREATE' ? '新资源' : '未记录版本号'
+    },
+    ownership() {
+      const snapshot = this.requestSnapshot()
+      const binding = this.request.resourceType === 'RULE_PROJECT_BINDING'
+      const id = this.request.projectId ?? snapshot.projectId
+      if (id && String(id) !== '0') return `${binding ? '规则关联' : '项目级'} · 项目 #${id}`
+      if (!binding && (String(id) === '0' || snapshot.scope === 'GLOBAL')) return '全局资源'
+      return '归属未确认'
+    },
+    visibleImpact() {
+      const graph = this.impactGraph
+      if (!this.hasLiveLineage || graph?.startNode?.id !== `${this.lineageNodeType}:${this.lineageNodeId}`) return null
+      const nodes = new Map((graph.nodes || []).map(n => [n.id, n]))
+      const seen = new Set([graph.startNode.id])
+      let frontier = seen
+      const projects = new Set()
+      for (let depth = 0; depth < 2; depth++) {
+        const next = new Set()
+        for (const edge of graph.edges || []) {
+          if (!frontier.has(edge.from) || seen.has(edge.to) || !nodes.has(edge.to)) continue
+          next.add(edge.to)
+          const id = nodes.get(edge.to).projectId
+          if (id && String(id) !== '0') projects.add(String(id))
+        }
+        for (const id of next) seen.add(id)
+        frontier = next
+      }
+      const owner = this.request.projectId ?? this.requestSnapshot().projectId
+      return { count: seen.size - 1, projects: [...projects], other: owner && String(owner) !== '0' ? [...projects].filter(id => id !== String(owner)) : [] }
     },
     isSystemSetting() {
       return this.request?.resourceType === 'SYSTEM_SETTING'
@@ -424,7 +477,7 @@ export default {
         : '当前审批（冻结快照）'
       return [
         ...((this.detail.versions || []).some(version => String(version.id) === String(this.request?.baseVersionId)) ? [] : [
-          { label: this.request?.baseVersionId ? '基准快照不可用' : '空配置（新资源）', value: 'EMPTY' },
+          { label: this.request?.baseVersionId || this.request?.action !== 'CREATE' ? '基准快照不可用' : '空配置（新资源）', value: 'EMPTY' },
         ]),
         ...(this.detail.versions || []).map(version => ({
           label: this.governanceVersionLabel(version),
@@ -445,7 +498,11 @@ export default {
     compareRightLabel() {
       return this.comparisonLabel(this.compareRightKey)
     },
+    missingComparisonBase() {
+      return Boolean((this.request?.baseVersionId || this.request?.action !== 'CREATE') && [this.compareLeftKey, this.compareRightKey].includes('EMPTY'))
+    },
     compareStatusLabel() {
+      if (this.missingComparisonBase) return '基准快照不可用，无法核对完整差异'
       return this.prettySnapshot(this.compareOriginal) ===
         this.prettySnapshot(this.compareModified)
         ? '内容一致'
@@ -574,6 +631,24 @@ export default {
       return actions
     },
     pendingNewContent() { return this.request?.status === 'PENDING' && isNewContentRequest(this.request) },
+    changeHighlights() {
+      const descriptions = {
+        modelJson: '规则设计', content: '规则内容', scriptMode: '脚本模式', script: '规则脚本',
+        groups: '分组策略', inputFields: '输入字段', outputFields: '输出字段', validationQuery: '校验 SQL',
+        inputFieldsJson: '输入字段', outputFieldsJson: '输出字段',
+        maxPoolSize: '最大连接数', minIdle: '最小空闲连接数', connectionTimeoutMs: '连接超时',
+      }
+      const labels = new Set()
+      for (const item of this.changedFields) {
+        const path = String(item.key || '').replace(/^\$\./, '').replace(/\[\d+\]/g, '').split('.')
+        const key = path[0] === 'content' && path.length > 1 ? path[1] : path[0]
+        if (!key || /^(?:id|compileTime|createTime|updateTime|updateBy|createBy|compiledScript|compileStatus|lockVersion|_ruleRevisionId)$/.test(path.at(-1))) continue
+        const label = Object.hasOwn(descriptions, key) ? descriptions[key] : resourceFieldLabel(key)
+        if (label !== key) labels.add(label)
+        else if (/[\u4e00-\u9fff]/.test(item.label || '')) labels.add(item.label)
+      }
+      return [...labels].slice(0, 4).join('、') || '请展开字段明细核对变更'
+    },
     releaseExplanation() {
       const changed = this.changedFields.length
       const dependencies = (this.detail.dependencies || []).length
@@ -587,16 +662,16 @@ export default {
         {
           label: '配置变化',
           value: changed ? `${changed} 项字段变化` : '快照未发现字段差异',
-          detail: changed ? '请在下方版本对比中查看具体值' : '可能是新资源或结构化内容未展开',
+          detail: changed ? this.changeHighlights : '可能是新资源或结构化内容未展开',
         },
         {
-          label: '影响依赖',
+          label: '上游依赖',
           value: dependencies ? `${dependencies} 个依赖` : '无外部依赖',
           detail: this.preflightErrors.length ? `${this.preflightErrors.length} 个阻断问题待处理` : `${this.preflightStatusLabel}；提交时重新检查`,
         },
         {
           label: '生效条件',
-          value: ['PENDING', 'EDITING'].includes(status) ? '审批通过后生效' : '按当前状态继续',
+          value: ['PENDING', 'EDITING'].includes(status) ? '审批通过后生效' : this.statusLabel(status),
           detail: this.request?.publishMode === 'OVERWRITE'
             ? `审批通过后覆盖指定业务版本（目标记录 #${this.request.expectedTargetSnapshotId}），历史修订保留；覆盖旧版不会倒退最新版`
             : this.request?.publishMode === 'NEW' ? '审批通过后新增业务版本；其他版本的草稿和审批继续保留'
@@ -716,6 +791,10 @@ export default {
     },
     async loadDetail() {
       const sequence = ++this.detailSequence
+      if (String(this.request?.id) !== String(this.route.params.id)) {
+        this.impactGraph = null
+        this.detail = {}
+      }
       this.loading = true
       try {
         const response = await getGovernanceRequest(this.route.params.id)
@@ -851,7 +930,7 @@ export default {
     requestSnapshot() {
       const text = this.request.submittedSnapshotJson || this.request.draftSnapshotJson
       try {
-        return text ? JSON.parse(text) : {}
+        return text ? parseMetadataResponse(text) || {} : {}
       } catch (error) {
         return {}
       }
@@ -1025,6 +1104,10 @@ export default {
 </script>
 
 <style scoped>
+.review-scope { display: flex; flex-wrap: wrap; gap: 6px 18px; margin-bottom: 12px; color: var(--tianshu-text-secondary); overflow-wrap: anywhere; }
+.review-scope strong { color: var(--tianshu-text-primary); }
+.review-impact { margin: 12px 0 0; line-height: 1.65; color: var(--tianshu-text-secondary); overflow-wrap: anywhere; }
+.review-impact strong { color: var(--el-color-warning); }
 .release-explanation { margin-bottom: 16px; padding: 20px; }
 .release-explanation .section-heading { padding: 0; }
 .release-explanation-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
@@ -1033,7 +1116,8 @@ export default {
 .release-explanation-item strong { color: var(--tianshu-text-primary); font-size: 14px; }
 .release-explanation-item small { color: var(--tianshu-text-secondary); line-height: 1.45; }
 @media (max-width: 1000px) { .release-explanation-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
-@media (max-width: 680px) { .release-explanation-grid { grid-template-columns: 1fr; } }
+.release-explanation-item, .overview-grid article { min-width: 0; overflow-wrap: anywhere; }
+@media (max-width: 479px) { .release-explanation-grid { grid-template-columns: 1fr; } }
 .approval-detail-page {
   color: var(--tianshu-text-primary);
 }
@@ -1523,7 +1607,19 @@ export default {
     width: 100%;
   }
 
-  .overview-grid,
+  .overview-grid {
+    gap: 8px;
+    margin-bottom: 12px;
+  }
+
+  .overview-grid article {
+    padding: 9px 12px;
+    min-height: 64px;
+  }
+
+  .overview-grid span { margin-bottom: 4px; }
+  .overview-grid strong { font-size: 14px; }
+
   .diff-values {
     grid-template-columns: 1fr;
   }

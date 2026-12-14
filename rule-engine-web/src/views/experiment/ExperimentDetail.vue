@@ -114,6 +114,20 @@
 
     <el-tabs v-model="activeTab" class="detail-tabs">
       <el-tab-pane label="冠军挑战" name="champion">
+        <details class="traffic-preview" data-testid="traffic-preview">
+          <summary>预演分流分布与执行范围</summary>
+          <label>预计请求量 <el-input-number v-model="previewCount" size="small" :min="1" :max="1000000" :precision="0" /></label>
+          <p>仅按比例估算，不调用规则或外数，不写名单。实际随机分布可能波动，条件分流需用真实字段试算。</p>
+          <template v-for="section in previewSections" :key="section.label">
+            <strong>{{ section.label }} · {{ section.hint }}</strong>
+            <div v-for="(row, index) in section.rows" :key="index" class="traffic-row">
+              <span>{{ row.name }} · {{ row.rule }}</span>
+              <span>{{ row.count == null ? row.condition : row.ratio + '% · 约 ' + row.count + ' 笔' }}</span>
+            </div>
+            <p v-if="!section.rows.length">请核对各组比例和请求量，比例合计应为 100%。</p>
+          </template>
+          <p v-if="testFormGroups.length">测试组空跑不改变生产结论。若允许名单写入或开启外数，请核对实际写入和费用。</p>
+        </details>
         <div class="tab-toolbar">
           <div>
             <div class="tab-title">冠军组和挑战组配置</div>
@@ -879,6 +893,7 @@ export default {
       saving: false,
       contentLoaded: true,
       contextProjectId: null,
+      previewCount: 1000,
       rulesForProject: [],
       ruleCatalogState: 'ready',
       ruleFieldMap: {},
@@ -965,6 +980,15 @@ export default {
     },
     testFormGroups() {
       return this.form.groups.filter((g) => g.groupType === 'TEST')
+    },
+    previewSections() {
+      const normal = this.form.routingMode
+      const test = this.form.testRoutingMode
+      const result = [{ label: '生产组', rows: this.previewGroups(this.productionFormGroups, normal),
+        hint: normal === 'RATIO' ? '按比例分配' : this.form.routingErrorPolicy === 'PAUSE' ? '条件异常暂停订单' : '条件异常执行兜底' }]
+      if (this.testFormGroups.length) result.push({ label: '测试组', rows: this.previewGroups(this.testFormGroups, test),
+        hint: test === 'RATIO' ? '独立按比例分配' : Number(this.form.testExclusive) === 1 ? '互斥匹配' : '可同时命中多组' })
+      return result
     },
     ratioTotal() {
       return Number(
@@ -1584,6 +1608,25 @@ export default {
       if (group.conditionConfig) return requiredConditionError(group.conditionConfig)
       return group.conditionExpression?.trim() ? '' : '非兜底规则必须配置条件'
     },
+    previewGroups(groups, mode) {
+      const rows = groups.map(group => ({
+        name: group.groupName || group.groupCode || '未命名组',
+        rule: group.ruleId ? group.ruleCode || `规则 #${group.ruleId}` : '未选择执行规则',
+        condition: this.isFallbackGroup(group) ? '兜底' : '按条件匹配',
+        ratio: Number(group.trafficRatio ?? 0),
+      }))
+      if (mode === 'CONDITION') return rows
+      const count = this.previewCount
+      const units = rows.map(row => Math.round(row.ratio * 100))
+      if (!Number.isInteger(count) || count < 1 || units.some(value => value < 0) ||
+          units.reduce((sum, n) => sum + n, 0) !== 10000) return []
+      // 先向下取整，余下名额按小数部分从大到小分配。相同时保留页面顺序。
+      rows.forEach((row, i) => { row.count = Math.floor(count * units[i] / 10000) })
+      const left = count - rows.reduce((sum, row) => sum + row.count, 0)
+      const order = units.map((value, i) => ({ i, remainder: count * value % 10000 }))
+      order.sort((a, b) => b.remainder - a.remainder).slice(0, left).forEach(({ i }) => rows[i].count++)
+      return rows
+    },
     isFallbackGroup(group) {
       return !!(
         group &&
@@ -1778,6 +1821,19 @@ export default {
 </script>
 
 <style lang="scss" scoped>
+.traffic-preview {
+  padding: 10px 14px;
+  margin-bottom: 12px;
+  border: 1px solid var(--tianshu-border-subtle);
+  border-radius: 6px;
+  font-size: 13px;
+  line-height: 1.8;
+  overflow-wrap: anywhere;
+  summary { cursor: pointer; color: var(--el-color-primary); }
+  label, strong { display: block; margin-top: 10px; }
+  p { margin: 6px 0; color: var(--tianshu-text-secondary); }
+  .traffic-row { display: flex; justify-content: space-between; gap: 4px 12px; flex-wrap: wrap; }
+}
 .experiment-release-map { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-bottom: 12px; padding: 12px 14px; background: var(--tianshu-bg-surface); border: 1px solid var(--tianshu-border-subtle); border-radius: 6px; }
 .experiment-release-map > div:first-child { display: grid; gap: 4px; }
 .experiment-release-map strong { color: var(--tianshu-text-primary); }

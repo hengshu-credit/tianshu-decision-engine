@@ -1110,7 +1110,8 @@ if (ruleCode && !hasRule) {
   )
 }
 },
-async loadVarMap() {
+async loadVarMap(requestId = this.detailRequestId) {
+const pid = this.currentDetailProjectId()
 try {
   var r = await loadPagedCatalog(listVariables)
   var vars = r.data && r.data.records ? r.data.records : []
@@ -1121,15 +1122,16 @@ try {
       map[code] = vars[i].varLabel
     }
   }
-  var pid = this.currentDetailProjectId()
-  await this.appendDataObjectVarMap(map, pid)
-  await this.appendModelVarMap(map, pid)
-  this.varMap = map
+  if (requestId !== this.detailRequestId) return
+  const models = {}
+  await Promise.all([this.appendDataObjectVarMap(map, pid), this.appendModelVarMap(models, pid)])
+  if (requestId === this.detailRequestId) this.varMap = { ...map, ...models }
 } catch (e) {
   console.warn('加载变量映射失败:', e)
 }
 },
 currentDetailProjectId() {
+if (this.detail?.projectId != null) return this.detail.projectId
 if (!this.detail || !this.detail.projectCode) return 0
 for (var i = 0; i < this.projectList.length; i++) {
   if (this.projectList[i].projectCode === this.detail.projectCode) {
@@ -1191,17 +1193,10 @@ try {
 /**
 * 按当前日志所属项目加载启用函数列表，构建编码→中文名映射
 */
-async loadFunctionNameMap() {
+async loadFunctionNameMap(requestId = this.detailRequestId) {
 this.functionNameMap = {}
-if (!this.detail || !this.detail.projectCode) return
-var pid = null
-for (var i = 0; i < this.projectList.length; i++) {
-  if (this.projectList[i].projectCode === this.detail.projectCode) {
-    pid = this.projectList[i].id
-    break
-  }
-}
-if (!pid) return
+const pid = this.currentDetailProjectId()
+if (!pid || pid === '0') return
 try {
   var r = await listAllFunctionsByProject(pid)
   var funcData = r && r.data ? r.data : r
@@ -1215,7 +1210,7 @@ try {
     var f = list[j]
     if (f && f.funcCode && f.funcName) map[f.funcCode] = f.funcName
   }
-  this.functionNameMap = map
+  if (requestId === this.detailRequestId) this.functionNameMap = map
 } catch (e) {
   console.warn('加载函数中文名映射失败:', e)
 }
@@ -1246,6 +1241,12 @@ const requestId = ++this.detailRequestId
 this.replayLoadingId = null
 this.detailLoading = true
 this.detail = Object.assign({}, row)
+this.varMap = {}
+this.functionNameMap = {}
+this.modelData = null
+this.definitionModel = null
+this.modelSnapshotWarning = ''
+this.detailTab = 'basic'
 this.detailVis = true
 try {
   if (typeof row.traceAvailable === 'boolean') {
@@ -1255,11 +1256,7 @@ try {
   }
   await this.ensureDetailMetadata(this.detail)
   if (requestId !== this.detailRequestId || !this.detailVis) return
-  await this.loadVarMap()
-  if (requestId !== this.detailRequestId || !this.detailVis) return
-  await this.loadFunctionNameMap()
-  if (requestId !== this.detailRequestId || !this.detailVis) return
-  await this.loadModelJson()
+  await Promise.all([this.loadVarMap(requestId), this.loadFunctionNameMap(requestId), this.loadModelJson()])
 } catch (e) {
   if (requestId === this.detailRequestId) this.$message.error('加载日志详情失败')
 } finally {
@@ -1284,11 +1281,8 @@ async handleReplay(row) {
     this.detailVis = true
     await this.ensureDetailMetadata(this.detail)
     if (requestId !== this.detailRequestId || !this.detailVis) return
-    await this.loadVarMap()
+    await Promise.all([this.loadVarMap(requestId), this.loadFunctionNameMap(requestId), this.loadModelJson()])
     if (requestId !== this.detailRequestId || !this.detailVis) return
-    await this.loadFunctionNameMap()
-    if (requestId !== this.detailRequestId || !this.detailVis) return
-    await this.loadModelJson()
     this.detailTab = 'trace'
     if (this.detail.replayWarnings.length) {
       var warningText = this.detail.replayWarnings.join('\n')

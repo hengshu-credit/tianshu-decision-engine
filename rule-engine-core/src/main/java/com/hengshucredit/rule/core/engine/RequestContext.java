@@ -321,6 +321,28 @@ public final class RequestContext {
         }
     }
 
+    /** 子规则只替换当前帧，父帧的三份只读数据可以原样恢复。 */
+    public RuleFrameScope preserveRuleFrame() {
+        return new RuleFrameScope();
+    }
+
+    public final class RuleFrameScope implements AutoCloseable {
+        private final Map<String, Object> parentRule = rule;
+        private final List<String> parentConditions = matchedConditions;
+        private final Map<String, Map<String, Object>> parentStates = sourceStates;
+        private boolean closed;
+
+        private RuleFrameScope() { }
+
+        @Override public void close() {
+            if (closed) return;
+            rule = parentRule;
+            matchedConditions = parentConditions;
+            sourceStates = parentStates;
+            closed = true;
+        }
+    }
+
     public void setRuleContext(Map<String, Object> rule, List<String> matchedConditions) {
         Map<String, Object> safeRule = rule == null
                 ? Collections.<String, Object>emptyMap()

@@ -7,6 +7,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 
+import java.util.List;
 import java.util.Set;
 
 /** 审批事务提交后失效本节点连接池；跨节点失效需要独立的通知与收敛机制。 */
@@ -25,6 +26,15 @@ public class DatabaseGovernedResourceAdapter extends SimpleEntityGovernedResourc
                 Set.of("datasourceCode", "datasourceName", "dbType"),
                 CredentialChanges.DATABASE_FIELDS, secretCodec);
         this.pools = pools;
+    }
+
+    @Override
+    public List<GovernanceIssue> validate(ResourceSnapshot draft) {
+        List<GovernanceIssue> issues = super.validate(draft);
+        RuleDbDatasource value = com.alibaba.fastjson.JSON.parseObject(draft.snapshotJson(), RuleDbDatasource.class);
+        DBConnectPools.poolIssues(value).forEach((field, message) -> issues.add(
+                GovernanceIssue.error("DATABASE_POOL_INVALID", message, resourceType(), value.getId(), "$." + field)));
+        return issues;
     }
 
     @Override

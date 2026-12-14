@@ -472,8 +472,14 @@ public class RuleRuntimeInvokerTest {
         installPublishedFixture(invoker);
         invoker.enter("PARENT", 0L, null, new LinkedHashMap<String, Object>(), true);
         try {
+            RuntimeContextBridge.putSourceState("VARIABLE", 12L, "OUTCOME", "SUCCESS");
+            var before = RuntimeContextBridge.currentSourceStates();
             assertEquals("子规则", invoker.executeRuleById("2"));
             assertEquals("PARENT", RuntimeContextBridge.currentRule().get("code"));
+            org.junit.Assert.assertSame(before, RuntimeContextBridge.currentSourceStates());
+            assertEquals("SUCCESS", before.get("VARIABLE:12").get("OUTCOME"));
+            RuntimeContextBridge.putSourceState("VARIABLE", 12L, "OUTCOME", "FAILED");
+            assertEquals("SUCCESS", before.get("VARIABLE:12").get("OUTCOME"));
         } finally {
             invoker.exit();
         }

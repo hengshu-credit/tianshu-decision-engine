@@ -344,6 +344,9 @@
           </el-col>
         </el-row>
       </div>
+      <el-alert v-if="poolIssue" :title="poolIssue" type="warning" :closable="false" show-icon>
+        <el-button link type="primary" @click="advancedPanels = ['advanced']">检查高级连接设置</el-button>
+      </el-alert>
       <el-collapse v-model="advancedPanels" class="advanced-settings">
         <el-collapse-item title="高级连接设置（可选）" name="advanced">
           <el-row :gutter="12">
@@ -371,7 +374,7 @@
               <el-form-item label="连接超时">
                 <el-input-number
                   v-model="form.connectionTimeoutMs"
-                  :min="100"
+                  :min="250"
                   :step="500"
                   style="width: 100%"
                 />
@@ -516,6 +519,13 @@ export default {
     }
   },
   computed: {
+    poolIssue() {
+      const { maxPoolSize = 5, minIdle = 1, connectionTimeoutMs } = this.form
+      if ((maxPoolSize ?? 5) < 1) return '最大连接数至少为 1'
+      if ((minIdle ?? 1) < 0 || (minIdle ?? 1) > (maxPoolSize ?? 5)) return '最小空闲连接数应在 0 和最大连接数之间'
+      if (connectionTimeoutMs != null && connectionTimeoutMs < 250) return '连接超时至少为 250 毫秒'
+      return ''
+    },
     isCreateMode() {
       return !this.$route.params.id || this.$route.params.id === 'new'
     },
@@ -876,6 +886,7 @@ export default {
       return data
     },
     handleSubmit() {
+      if (this.poolIssue) return this.showPoolIssue()
       if (!this.configurationReady || this.jdbcResolutionRequired || this.saving) return
       this.$refs.form.validate(async (valid) => {
         if (!valid || !this.configurationReady || this.jdbcResolutionRequired || this.saving) return
@@ -900,7 +911,12 @@ export default {
         }
       })
     },
+    showPoolIssue() {
+      this.advancedPanels = ['advanced']
+      this.$message.warning(this.poolIssue)
+    },
     handleTestDraft() {
+      if (this.poolIssue) return this.showPoolIssue()
       if (!this.configurationReady || this.jdbcResolutionRequired) return
       this.$refs.form.validate(async (valid) => {
         if (!valid || !this.configurationReady || this.jdbcResolutionRequired || this.connectionTesting) return

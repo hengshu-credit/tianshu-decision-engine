@@ -19,6 +19,15 @@ function unsafeToken(token) {
 
 /** 仅明确元数据API使用；先保护原始数字标识，再按普通JSON语义读取其余数据。 */
 export function parseMetadataResponse(data) {
+  return parseResponse(data)
+}
+
+// 单独保护对账金额的十进制原文，避免通用 JSON 数值转换先丢失小数位。
+export function parseBillingSummary(data) {
+  return parseResponse(data, true)
+}
+
+function parseResponse(data, billing = false) {
   if (typeof data !== 'string') {
     const pending = [{ value: data, identity: false }]
     const visited = new Set()
@@ -42,6 +51,10 @@ export function parseMetadataResponse(data) {
     if (node.type === 'object') {
       for (const property of node.children || []) {
         const [key, value] = property.children
+        if (billing && key.value === 'totalAmount' && value.type === 'number') {
+          replacements.push({ offset: value.offset, end: value.offset + value.length, token: data.slice(value.offset, value.offset + value.length) })
+          continue
+        }
         pending.push({ node: value, identity: identityMap || isIdentityKey(key.value), identityMap: identityMap || isIdentityMap(key.value) })
       }
     } else if (node.type === 'array') {

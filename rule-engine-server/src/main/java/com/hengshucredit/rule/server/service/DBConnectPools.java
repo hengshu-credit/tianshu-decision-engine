@@ -177,8 +177,21 @@ public class DBConnectPools implements DisposableBean {
         return result;
     }
 
+    public static Map<String, String> poolIssues(RuleDbDatasource datasource) {
+        Map<String, String> issues = new LinkedHashMap<>();
+        int max = datasource.getMaxPoolSize() == null ? 5 : datasource.getMaxPoolSize();
+        int idle = datasource.getMinIdle() == null ? 1 : datasource.getMinIdle();
+        if (max < 1) issues.put("maxPoolSize", "最大连接数至少为 1");
+        if (idle < 0 || idle > max) issues.put("minIdle", "最小空闲连接数应在 0 和最大连接数之间");
+        Integer timeout = datasource.getConnectionTimeoutMs();
+        if (timeout != null && timeout < 250) issues.put("connectionTimeoutMs", "连接超时至少为 250 毫秒");
+        return issues;
+    }
+
     public void testConnection(RuleDbDatasource datasource) throws Exception {
         ensureOpen();
+        Map<String, String> issues = poolIssues(datasource);
+        if (!issues.isEmpty()) throw new IllegalArgumentException(String.join("，", issues.values()));
         String validationQuery = hasText(datasource.getValidationQuery())
                 ? datasource.getValidationQuery()
                 : "SELECT 1";
@@ -409,7 +422,7 @@ public class DBConnectPools implements DisposableBean {
             config.setDriverClassName(datasource.getDriverClassName());
         }
         config.setMaximumPoolSize(defaultInt(datasource.getMaxPoolSize(), 5));
-        config.setMinimumIdle(defaultInt(datasource.getMinIdle(), 1));
+        config.setMinimumIdle(datasource.getMinIdle() == null ? 1 : Math.max(0, datasource.getMinIdle()));
         config.setConnectionTimeout(defaultInt(datasource.getConnectionTimeoutMs(), 3000));
         config.setIdleTimeout(defaultInt(datasource.getIdleTimeoutMs(), 600000));
         if (hasText(datasource.getValidationQuery())) {

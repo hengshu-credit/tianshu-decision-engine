@@ -439,6 +439,8 @@
           </div>
           <p v-if="batchTotal" role="status">
             已完成 {{ batchResults.length }} / {{ batchTotal }} 个用例。
+            通过 {{ batchSummary.passed }} · 失败 {{ batchSummary.failed }} · 未校验 {{ batchSummary.unchecked }} · 剩余 {{ batchSummary.remaining }}。
+            本次统计仅对应所选用例，发布资格以当前修订的服务端预检为准。
             {{ batchStopRequested ? '已停止后续用例；已提交的请求会继续完成并保留结果。' : batchExecuting ? '正在执行当前用例。' : '批量执行结束。' }}
           </p>
           <p v-if="testCases.length" class="fixed-case-empty">发布前须用已保存的草稿验证全部启用用例。临时修改的输入和预期仅用于本次测试。</p>
@@ -481,6 +483,9 @@
           </async-state>
           <div v-if="testCases.length || batchExecuting" class="case-actions batch-actions">
             <span>已选 {{ selectedTestCaseIds.length }} 个用例</span>
+            <el-button v-permission="'rule:edit'" link size="small" :disabled="!enabledCaseIds.length || batchExecuting" @click="selectedTestCaseIds = [...enabledCaseIds]">选中全部启用用例（{{ enabledCaseIds.length }}）</el-button>
+            <el-button v-if="batchResults.some(row => row.validationStatus !== 'PASSED' || !row.success)" v-permission="'rule:edit'" link size="small" :disabled="batchExecuting"
+              @click="selectedTestCaseIds = batchResults.filter(row => row.validationStatus !== 'PASSED' || !row.success).map(row => row.scenarioId)">选中失败及未校验项</el-button>
               <el-button
                 link
                 size="small"
@@ -722,6 +727,18 @@ export default {
     this.ruleListRequestId++
   },
   computed: {
+    enabledCaseIds() {
+      return this.testCases.filter(item => Number(item.status) === 1).map(item => item.id)
+    },
+    batchSummary() {
+      const summary = { passed: 0, failed: 0, unchecked: 0, remaining: this.batchTotal - this.batchResults.length }
+      for (const row of this.batchResults) {
+        if (!row.success || ['FAILED', 'INVALID'].includes(row.validationStatus)) summary.failed++
+        else if (row.validationStatus === 'PASSED') summary.passed++
+        else summary.unchecked++
+      }
+      return summary
+    },
     testedDesigner() {
       const id = this.lastRawResponse?.data?.executionIdentity
       if (!id || String(id.definitionId) !== String(this.selectedRuleId)) return null
@@ -827,9 +844,7 @@ export default {
       const ruleId = this.selectedRuleId, requestId = ++this.testSourcesRequestId
       this.resetExecutionState()
       this.resetInputLoadState()
-      this.batchExecutionRequestId++
-      this.batchExecuting = false
-      this.batchResults = []
+      this.resetBatchResults()
       this.testSourcesLoading = true
       this.testSourcesError = ''
       this.testSourceOptions = []
@@ -874,9 +889,7 @@ export default {
       const contextRequestId = ++this.ruleContextRequestId
       this.resetExecutionState()
       this.resetInputLoadState()
-      this.batchExecutionRequestId++
-      this.batchExecuting = false
-      this.batchResults = []
+      this.resetBatchResults()
       await Promise.all([this.loadFunctionNameMap(contextRequestId), this.loadVarMap(contextRequestId), this.loadVariables()])
     },
     executionStatusLabel,
@@ -1155,18 +1168,21 @@ export default {
     retryRuleOptions() {
       return this.loadRulesByScope()
     },
+    resetBatchResults() {
+      ++this.batchExecutionRequestId
+      this.batchResults = []
+      this.batchTotal = 0
+      this.batchStopRequested = false
+      this.batchExecuting = false
+    },
     resetTestCases() {
       this.reportsVisible = false
       ++this.testCasesRequestId
-      ++this.batchExecutionRequestId
+      this.resetBatchResults()
       this.testCases = []
       this.selectedTestCaseIds = []
-      this.batchResults = []
       this.testCasesError = ''
-      this.batchTotal = 0
-      this.batchStopRequested = false
       this.testCasesLoading = false
-      this.batchExecuting = false
     },
     async loadTestCases({ preserveSelection = false } = {}) {
       const selected = new Set(preserveSelection ? this.selectedTestCaseIds.map(String) : [])
@@ -1314,7 +1330,7 @@ export default {
             requireExecutionIdentity(payload.execution.executionIdentity, ruleId, source)
             const normalized = normalizeTestResult(payload.execution)
             this.batchResults.push({
-              reportId: payload.reportId,
+              scenarioId: testCase.id, reportId: payload.reportId,
               scenarioName: testCase.scenarioName,
               executionIdentity: payload.execution.executionIdentity,
               success: normalized.success === true,
@@ -1325,7 +1341,7 @@ export default {
           } catch (e) {
             if (!this.isActiveBatchExecution(requestId, ruleId)) return
             this.batchResults.push({
-              scenarioName: testCase.scenarioName,
+              scenarioId: testCase.id, scenarioName: testCase.scenarioName,
               success: false,
               validationStatus: 'NOT_EVALUATED', validationMessage: e.message || '执行请求失败，未进行预期校验', checks: [], diffs: [],
             })

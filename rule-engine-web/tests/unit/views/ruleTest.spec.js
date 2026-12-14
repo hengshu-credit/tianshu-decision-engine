@@ -94,6 +94,33 @@ function makeStub(tag) {
 describe('RuleTest — 初始化与数据加载', () => {
   let wrapper
 
+  test('切换执行来源时清空旧批次进度和停止状态', async () => {
+    await wrapper.setData({ selectedRuleId: null, batchTotal: 6, batchStopRequested: true, batchResults: [{ success: false }] })
+    await wrapper.vm.loadExecutionSources()
+    expect(wrapper.vm.batchTotal).toBe(0)
+    expect(wrapper.vm.batchResults).toEqual([])
+    expect(wrapper.vm.batchStopRequested).toBe(false)
+  })
+
+  test.each([
+    ['TABLE', 1, { age: 18 }, { decision: '复核' }], ['TABLE', 2, { age: 25 }, { decision: '通过' }],
+    ['TREE', 1, { age: 18, income: 5000 }, { decision: '通过' }], ['TREE', 2, { age: 20, income: 4999 }, { decision: '复核' }],
+    ['FLOW', 1, { blocked: false, score: 600 }, { decision: '通过' }], ['FLOW', 2, { blocked: false, score: 599 }, { decision: '复核' }],
+    ['RULE_SET', 1, { overdue: 0, score: 599 }, { decision: '复核' }], ['RULE_SET', 2, { overdue: 0, score: 600 }, { decision: '通过' }],
+    ['CROSS', 1, { grade: 'B', months: 12 }, { limit: 3000 }], ['CROSS', 2, { grade: 'A', months: 12 }, { limit: 6000 }],
+    ['CROSS_ADV', 1, { score: 600, income: 4999 }, { limit: 5000 }], ['CROSS_ADV', 2, { score: 599, income: 5000 }, { limit: 2000 }],
+    ['SCORE', 1, { income: 4999 }, { score: 500 }], ['SCORE', 2, { income: 5001 }, { score: 600 }],
+    ['SCORE_ADV', 1, { income: 4999, overdue: 0 }, { score: 320 }], ['SCORE_ADV', 2, { income: 4999, overdue: 1 }, { score: 300 }],
+    ['SCRIPT', 1, { amount: 999 }, false], ['SCRIPT', 2, { amount: 1001 }, true],
+  ])('%s 切换边界样例 %i 保留零值和布尔假，不覆盖历史用例', async (modelType, exampleIndex, input, expected) => {
+    await wrapper.setData({ selectedRuleId: 101, selectedRule: { id: 101, modelType }, inputExecutionIdentity: { modelType },
+      inputLoadState: 'READY', examplesVisible: true, exampleIndex, loadedTestCase: { id: 42 } })
+    wrapper.vm.loadAcceptanceExample()
+    expect(JSON.parse(stringifyExactJson(wrapper.vm.buildParamMap()))).toEqual(input)
+    expect(JSON.parse(wrapper.vm.expectedSnapshotJson)).toEqual({ success: true, result: expected })
+    expect(wrapper.vm.loadedTestCase).toBeNull()
+  })
+
   test.each([
     ['TABLE', { age: 17 }, { decision: '拒绝' }], ['TREE', { age: 17, income: 6000 }, { decision: '拒绝' }],
     ['FLOW', { blocked: true, score: 700 }, { decision: '拒绝' }], ['RULE_SET', { overdue: 1, score: 550 }, { decision: '拒绝' }],

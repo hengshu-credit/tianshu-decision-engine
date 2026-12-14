@@ -19,7 +19,11 @@ export function executionDiagnosis(detail = {}) {
   for (const frame of frames.filter(frame => ['FAILED', 'ERROR', 'TIMEOUT'].includes(frame.status))) failures.push({ moduleType: 'RULE', resourceId: frame.ruleId, stageLabel: '规则执行', message: frame.errorMessage || detail.errorMessage || '具体失败步骤请查看执行时追踪' })
   const effects = events.filter(event => event.type === 'LIST_ACTION').map(event => ({ taskId: event.result?.taskId, status: event.result?.status || 'UNKNOWN', message: ({ QUEUED: '已持久化交接，尚不能证明已完成写入', PENDING_ROOT: '已命中，等待根规则结果', SKIPPED_FAILURE: '根规则失败，按动作配置跳过', SKIPPED_DRY_RUN: '按空跑策略跳过', SKIPPED_REPLAY: '历史回放跳过写入', REJECTED: '交接被拒绝', SKIPPED: '本次模式已跳过写入', SUCCESS: '追踪记录为成功' })[event.result?.status] || '未记录可确认的完成状态' }))
   const calls = events.filter(event => event.type === 'MODULE_CALL').map(event => ({ ...event, stageLabel: labels[event.moduleType] || event.moduleType || '运行模块' }))
-  return { failures, effects, calls, revisionId: detail.revisionId || frames[0]?.revisionId, artifactDigest: detail.artifactDigest || frames[0]?.artifactDigest, snapshot: frames.some(frame => Number(frame.schemaVersion) >= 2 && frame.modelJson), ruleId: frames[0]?.ruleId || detail.rootRuleId || detail.ruleId,
+  const slowest = calls.reduce((best, call) => {
+    if (typeof call.durationMs !== 'number' || !Number.isFinite(call.durationMs) || call.durationMs < 0) return best
+    return !best || call.durationMs > best.durationMs ? call : best
+  }, null)
+  return { failures, effects, calls, slowest, revisionId: detail.revisionId || frames[0]?.revisionId, artifactDigest: detail.artifactDigest || frames[0]?.artifactDigest, snapshot: frames.some(frame => Number(frame.schemaVersion) >= 2 && frame.modelJson), ruleId: frames[0]?.ruleId || detail.rootRuleId || detail.ruleId,
     mode: detail.replayed ? '历史离线回放' : '原始执行记录',
     retry: effects.some(effect => effect.status === 'QUEUED') ? '先按任务 ID 核对名单恢复队列及写入结果。已交接任务可能继续执行，不要重新触发整条规则。' : '先修复失败配置，再核对供应商请求、账单与名单写入是否已发生；确认幂等键和重复调用策略后才能重试。历史回放仅使用已保存快照，不是生产重试。' }
 }

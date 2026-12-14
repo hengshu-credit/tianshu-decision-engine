@@ -74,7 +74,33 @@ test('首次准备实际发布文件，校验失败可重试，重复执行保�
     assert.notEqual(prepareFiles('installation').status, 0)
     assert.equal(readFileSync(path.join(installed, '.env.server'), 'utf8'), 'existing-site')
 
+    const template = readFileSync(path.join(root, '.env.server.example'), 'utf8')
+    writeArchive({ ...files, '.env.server.example': template,
+      'install-release.sh': 'printf "%s\n" "$*" >> called.log\n' })
+    const local = prepareFiles('--local', 'local install')
+    assert.equal(local.status, 0, local.stderr)
+    const localPath = path.join(fixture, 'local install')
+    const localEnv = readFileSync(path.join(localPath, '.env.server'), 'utf8')
+    assert.match(localEnv, /^MYSQL_HOST=mysql$/m)
+    assert.match(localEnv, /^REDIS_HOST=redis$/m)
+    assert.match(localEnv, /^ENGINE_SFTP_HOST=sftp$/m)
+    assert.match(localEnv, /^RULE_GLOBAL_ACCESS_ENABLED=false$/m)
+    for (const key of ['MYSQL', 'REDIS', 'ENGINE_SFTP', 'APP', 'SERVER_PUBLIC']) {
+      assert.ok(localEnv.includes(key + '_BIND_ADDRESS=127.0.0.1'))
+    }
+    const secrets = ['MYSQL_PASSWORD', 'MYSQL_ROOT_PASSWORD', 'REDIS_PASSWORD', 'RULE_AUTH_MASTER_KEY', 'ENGINE_SFTP_PASSWORD']
+      .map(key => localEnv.match(new RegExp('^' + key + '=([a-f0-9]{64})$', 'm'))?.[1])
+    assert.equal(new Set(secrets).size, 5)
+    for (const secret of secrets) {
+      assert.ok(secret && !template.includes(secret) && !(local.stdout + local.stderr).includes(secret))
+    }
+    assert.equal(readFileSync(path.join(localPath, 'called.log'), 'utf8').trim(), 'start core\nverify core')
+    assert.notEqual(prepareFiles('--local', 'local install').status, 0)
+    assert.equal(readFileSync(path.join(localPath, '.env.server'), 'utf8'), localEnv)
+
     writeArchive({ ...files, '.env.server': 'SERVER_REPLICAS=4\n' })
+    assert.notEqual(prepareFiles('--local', 'private').status, 0)
+    assert.ok(!existsSync(path.join(fixture, 'private')))
     writeFileSync(path.join(media, 'tianshu-deployment-other.zip'), 'other release')
     assert.notEqual(prepareFiles('second installation').status, 0)
     const explicit = prepareFiles('second installation', path.join('upload files', name).split(path.sep).join('/'))

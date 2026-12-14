@@ -221,6 +221,7 @@ const MIN_SCALE = 0.4
 const MAX_SCALE = 2
 
 export default {
+  emits: ['graph-loaded'],
   props: {
     embedded: { type: Boolean, default: false },
     fillHeight: { type: Boolean, default: false },
@@ -1221,6 +1222,7 @@ export default {
         return
       }
       this.resetGraph()
+      this.$emit('graph-loaded', null)
       const requestId = this.graphRequestId
       const query = { ...this.query, maxDepth: 2 }
       this.loading = true
@@ -1233,6 +1235,7 @@ export default {
           return
         }
         this.startNode = data.startNode
+        this.$emit('graph-loaded', data)
         this.mergeGraph(data)
         if (query.direction !== 'DOWNSTREAM') {
           this.upstreamRoots = this.buildBranches(data, 'UPSTREAM', 2)

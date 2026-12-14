@@ -376,10 +376,13 @@
       <transfer-plan-receipt v-if="planVisible && planId" :id="planId" />
     </el-dialog>
     <el-dialog v-if="pageActive" v-model="logDetailVisible" title="迁移日志详情" width="900px">
+      <el-alert v-if="logDetailError" type="warning" :title="logDetailError" :closable="false">
+        <el-button link @click="openLogDetail({ id: selectedLogId })">重新加载日志与血缘</el-button>
+      </el-alert>
       <el-alert v-if="logDetail" :description="logDetail.errorMessage || undefined" :type="logDetail.status === 'SUCCESS' ? 'success' : 'warning'" :closable="false" :title="`${logDetail.operationType === 'EXPORT' ? '导出' : '导入'} · ${logDetail.status}`" />
       <pre v-if="logDetail" class="result-json">{{ logDetail.contentJson || '{}' }}</pre>
       <section class="log-lineage-section">
-        <div class="inline-lineage-toolbar"><strong>本次迁移血缘</strong><span v-if="!logLineageLoading && !logLineage?.nodes?.length">日志中没有可用血缘，缺失内容已跳过。</span></div>
+        <div class="inline-lineage-toolbar"><strong>本次迁移血缘</strong><span v-if="!logDetailError && !logLineageLoading && !logLineage?.nodes?.length">日志中没有可用血缘，缺失内容已跳过。</span></div>
         <lineage-graph v-if="logLineage?.nodes?.length" embedded :initial-graph="logLineage" />
         <div v-else-if="logLineageLoading" class="lineage-loading">正在生成血缘图…</div>
       </section>
@@ -471,6 +474,9 @@ export default {
       logs: [], logsLoading: false, logTotal: 0, logPageNum: 1, logPageSize: DEFAULT_TABLE_PAGE_SIZE,
       logFilters: emptyLogFilters(), appliedLogFilters: {}, logRequestId: 0, logLoadError: '',
       logDetail: null,
+      logDetailRequestId: 0,
+      logDetailError: '',
+      selectedLogId: null,
       logDetailVisible: false,
       logLineage: null,
       logLineageLoading: false,
@@ -586,6 +592,7 @@ export default {
     }
   },
   watch: {
+    logDetailVisible(visible) { if (!visible) this.logDetailRequestId++ },
     recordType(value) { if (value === 'logs') this.loadLogs() },
     scopeSignature: { flush: 'sync', handler() { this.invalidatePreview() } },
     optionsSignature() { this.planReceipt = null },
@@ -606,6 +613,7 @@ export default {
     this.importFile = null
     this.invalidatePreview()
     this.logRequestId++
+    this.logDetailRequestId++
   },
   methods: {
     reservedCodeError,
@@ -653,18 +661,23 @@ export default {
       } finally { if (requestId === this.logRequestId) this.logsLoading = false }
     },
     async openLogDetail(row) {
+      const requestId = ++this.logDetailRequestId
+      this.selectedLogId = row.id
       this.logDetailVisible = true
       this.logLineageLoading = true
-      try {
-        const [detail, lineage] = await Promise.all([getTransferLog(row.id), getTransferLogLineage(row.id)])
-        this.logDetail = detail.data || null
-        this.logLineage = lineage.data || null
-      } catch (error) {
-        this.logDetail = null
-        this.logLineage = null
-      } finally {
-        this.logLineageLoading = false
+      this.logDetail = null
+      this.logLineage = null
+      this.logDetailError = ''
+      const [detail, lineage] = await Promise.allSettled([getTransferLog(row.id), getTransferLogLineage(row.id)])
+      if (requestId !== this.logDetailRequestId || !this.logDetailVisible) return
+      this.logLineageLoading = false
+      if (detail.status !== 'fulfilled' || !detail.value?.data) {
+        this.logDetailError = '迁移日志加载失败，请检查权限后重试'
+        return
       }
+      this.logDetail = detail.value.data
+      if (lineage.status === 'fulfilled') this.logLineage = lineage.value?.data || null
+      else this.logDetailError = '本次迁移血缘加载失败，仍可查看日志内容'
     },
     addRoot() { this.roots.push(newRoot(this.nextRootKey++, this.fetchRootOptionsByKey)) },
     removeRoot(index) { this.roots.splice(index, 1) },

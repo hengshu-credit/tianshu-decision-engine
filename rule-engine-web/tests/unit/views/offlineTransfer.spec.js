@@ -708,6 +708,23 @@ describe('OfflineTransfer', () => {
     wrapper.unmount()
   })
 
+  test('切换日志后忽略迟到的详情，血缘失败不清空成功的日志', async () => {
+    const wrapper = shallowMount(OfflineTransfer)
+    let done
+    transferApi.getTransferLog.mockReturnValueOnce(new Promise(resolve => { done = resolve }))
+      .mockResolvedValueOnce({ data: { id: 2, status: 'SUCCESS' } })
+    transferApi.getTransferLogLineage.mockResolvedValueOnce({ data: { nodes: [{ id: 'RULE:1' }] } })
+      .mockRejectedValueOnce(new Error('血缘暂不可用'))
+    const old = wrapper.vm.openLogDetail({ id: 1 })
+    await wrapper.vm.openLogDetail({ id: 2 })
+    done({ data: { id: 1 } })
+    await old
+    expect(wrapper.vm.logDetail?.id).toBe(2)
+    expect(wrapper.vm.logLineage).toBeNull()
+    expect(wrapper.vm.logDetailError).toContain('血缘')
+    wrapper.unmount()
+  })
+
   test('查看迁移日志会同时请求实时血缘图', async () => {
     const wrapper = shallowMount(OfflineTransfer)
     transferApi.getTransferLog.mockResolvedValueOnce({ data: { id: 8, status: 'SUCCESS', contentJson: '{}' } })

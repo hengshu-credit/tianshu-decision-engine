@@ -76,6 +76,7 @@ public class RuleLineageServiceTest {
         assertTrue(start instanceof Map);
         assertEquals("INTEGER", ((Map<?, ?>) start).get("valueType"));
         assertEquals("Account_AGE", ((Map<?, ?>) start).get("code"));
+        assertEquals(1L, ((Map<?, ?>) start).get("projectId"));
         assertEquals(1L, ((Map<?, ?>) start).get("refId"));
     }
     @Test

@@ -682,7 +682,7 @@
       :close-on-click-modal="false"
       @closed="closeTestDialog"
     >
-      <resource-test-cases kind="MODEL" :owner="model" v-if="testVisible && model.id" :key="'cases-' + testVersion" :endpoint="'/rule/model/'+model.id+'/test-cases'" :params="testJsonStr" :outcome="testResult" @apply="value => { testMode = 'json'; testJsonStr = value; syncJsonToParams(); testResult = null }" />
+      <resource-test-cases kind="MODEL" :owner="model" v-if="testVisible && model.id" :key="'cases-' + testVersion" :endpoint="'/rule/model/'+model.id+'/test-cases'" :params="testJsonStr" :outcome="testResultOutdated ? null : testResult" @apply="value => { testMode = 'json'; testJsonStr = value; syncJsonToParams(); testResult = null }" />
       <div class="version-compare-toolbar model-test-version-toolbar" data-testid="model-test-version-toolbar">
         <span>测试目标</span>
         <el-select :model-value="testVersion" :disabled="testSaving" data-testid="model-test-version" @change="openTestDialog">
@@ -923,8 +923,8 @@
         <div v-if="testResult" style="margin-top: 16px">
           <el-divider content-position="left">执行结果</el-divider>
           <el-alert
-            :title="testResult.success ? '执行成功' : '执行失败'"
-            :type="testResult.success ? 'success' : 'error'"
+            :title="testResultOutdated ? '输入已变更，下方为上次结果，请重新执行测试' : testResult.success ? '执行成功' : '执行失败'"
+            :type="testResultOutdated ? 'warning' : testResult.success ? 'success' : 'error'"
             :closable="false"
             show-icon
             style="margin-bottom: 8px"
@@ -1149,6 +1149,7 @@ export default {
       testSaveRequestId: 0,
       testSaving: false,
       testResult: null,
+      testedParamsJson: '',
       testDialogKey: 1,
       fieldPageSize: DEFAULT_TABLE_PAGE_SIZE,
       inputFieldPage: 1,
@@ -1217,6 +1218,11 @@ export default {
       } catch (e) {
         return {}
       }
+    },
+    testResultOutdated() {
+      if (!this.testResult || !this.testedParamsJson) return false
+      try { return stringifyExactJson(this.readModelTestParams()) !== this.testedParamsJson }
+      catch { return true }
     },
     testModel() {
       return this.testVersionContext?.model || this.model
@@ -2485,6 +2491,7 @@ export default {
       this.testExecuting = true
       try {
         const paramsJson = stringifyExactJson(params)
+        this.testedParamsJson = paramsJson
         const res = context.draftId == null
           ? await api.executeModel(modelId, paramsJson, this.modelRequestTimeoutMs, context.version)
           : await api.executeModelDraft(modelId, context.draftId, context.configurationDigest, paramsJson, this.modelRequestTimeoutMs)
@@ -2498,7 +2505,7 @@ export default {
           throw new Error('执行结果与选定模型版本不一致，请重新载入后测试')
         }
         this.testResult = normalizeTestResult(res)
-        if (this.testResult.success) {
+        if (this.testResult.success && !this.testResultOutdated) {
           this.testJsonStr = stringifyExactJson(params, 2)
           this.jsonEdited = true
         }

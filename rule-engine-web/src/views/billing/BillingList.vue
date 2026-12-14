@@ -365,7 +365,12 @@
           <el-table-column v-if="columnKey === 'billingBasis'" prop="billingBasis" label="计费依据" min-width="130">
             <template v-slot="{ row }">{{ billingBasisLabel(row.billingBasis) }}</template>
           </el-table-column>
-          <el-table-column v-if="columnKey === 'rootTraceId'" prop="rootTraceId" label="关联 ID" min-width="300" show-overflow-tooltip />
+          <el-table-column v-if="columnKey === 'rootTraceId'" prop="rootTraceId" label="关联 ID" min-width="300" show-overflow-tooltip>
+            <template #default="{ row }">
+              <el-button v-if="canTrace(row)" link type="primary" title="查看对应执行日志" @click="openTrace(row)">{{ row.rootTraceId }}</el-button>
+              <span v-else>{{ row.rootTraceId || '—' }}</span>
+            </template>
+          </el-table-column>
           <el-table-column v-if="columnKey === 'billingTarget'" label="对象" width="90" align="center">
             <template v-slot="{ row }">{{
               optionLabel(billingTargetOptions, row.billingTarget)
@@ -579,6 +584,13 @@
           :type="summaryRefreshTask.status === 'FAILED' ? 'error' : 'info'"
           :closable="false" show-icon class="summary-refresh-status" data-testid="summary-refresh-status" />
 
+        <div v-if="summaryList.length && !summaryLoading && !summaryError" class="page-reconciliation" role="status" data-testid="billing-reconcile">
+          <strong>本页核对 · {{ summaryList.length }} 行</strong>
+          <span v-for="amount in pageReconciliation.totals" :key="amount">{{ amount }}</span>
+          <span v-if="pageReconciliation.missing">金额或币种待核对 {{ pageReconciliation.missing }} 行，未计入</span>
+          <span v-if="pageReconciliation.conflicts.length">总次数与成功、未成功次数待核对 · 第 {{ pageReconciliation.conflicts.join('、') }} 行</span>
+          <span v-else>各行次数相符</span>
+        </div>
         <el-table class="management-table" show-overflow-tooltip
           :data="summaryList"
           border
@@ -648,7 +660,7 @@
             align="right"
           >
             <template v-slot="{ row }"
-              >{{ row.currency || 'CNY' }} {{ row.totalAmount || 0 }}</template
+              >{{ row.currency || '—' }} {{ row.totalAmount ?? '—' }}</template
             >
           </el-table-column>
           <el-table-column v-if="columnKey === 'avgCostTimeMs'"
@@ -967,6 +979,7 @@
 </template>
 
 <script>
+import { hasPermission } from '@/security/permissionState'
 import { DEFAULT_TABLE_PAGE_SIZE } from '@/constants/pagination'
 import { pageTabState } from '@/mixins/pageTabState'
 import { reservedCodeRule, reservedCodeError } from '@/utils/reservedContentCode'
@@ -1196,6 +1209,28 @@ export default {
   components: { DismissibleGuidance, ExecutionVersionFilter, GovernancePublishAction, GovernanceWorkspaceToolbar,
     GovernanceResourceStatus, ProjectFilterSelect, ProjectResourceSelect, RemoteFilterSelect, TableColumnSettings },
   computed: {
+    pageReconciliation() {
+      // total_amount 是 DECIMAL(18,6)，按百万分之一原币求和，绝不跨币种累计。
+      const sums = new Map()
+      const conflicts = []
+      let missing = 0
+      this.summaryList.forEach((row, index) => {
+        const counts = [row.totalCount, row.successCount, row.failCount]
+        if (!counts.every(value => /^\d+$/.test(String(value)) && Number.isSafeInteger(Number(value))) ||
+            Number(row.totalCount) !== Number(row.successCount) + Number(row.failCount)) conflicts.push(index + 1)
+        const match = /^(-?)(\d+)(?:\.(\d{1,6}))?$/.exec(String(row.totalAmount))
+        const currency = String(row.currency || '').trim()
+        if (!match || !currency) { missing++; return }
+        const units = BigInt(match[1] + match[2] + (match[3] || '').padEnd(6, '0'))
+        sums.set(currency, (sums.get(currency) || 0n) + units)
+      })
+      const totals = Array.from(sums, ([currency, units]) => {
+        const digits = (units < 0n ? -units : units).toString().padStart(7, '0')
+        const fraction = digits.slice(-6).replace(/0+$/, '').padEnd(2, '0')
+        return `${currency} ${units < 0n ? '-' : ''}${digits.slice(0, -6)}.${fraction}`
+      })
+      return { totals, missing, conflicts }
+    },
     policyApiId() {
       return this.configDialogVisible && this.configForm.billingTarget === 'API' ? this.configForm.targetRefId : null
     },
@@ -1290,6 +1325,16 @@ export default {
     operationColumnWidth(labels) { return getOperationColumnWidth(labels) },
     trialStatusLabel,
     trialStatusType,
+    canTrace(row) {
+      return Boolean(row.rootTraceId) && row.billingBasis !== 'DRAFT_TRIAL' &&
+        hasPermission('log:view', row.projectId != null ? { projectId: row.projectId } : undefined)
+    },
+    openTrace(row) {
+      if (!this.canTrace(row)) return
+      const query = { traceId: row.rootTraceId }
+      if (row.projectId && String(row.projectId) !== '0') query.projectId = String(row.projectId)
+      this.$router.push({ path: '/log', query })
+    },
     billingBasisLabel(basis) {
       return { DRAFT_TRIAL: '草稿试运行', EXECUTION_SNAPSHOT: '执行时配置', CURRENT_CONFIG: '当前计费配置', LEGACY_REPLAY: '历史重放' }[basis] || basis || '未记录'
     },
@@ -1767,6 +1812,17 @@ export default {
   gap: 8px;
   color: var(--el-color-danger);
 }
+.page-reconciliation {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  margin: 0 0 10px;
+  color: var(--tianshu-text-secondary);
+  font-size: 13px;
+  line-height: 1.65;
+  overflow-wrap: anywhere;
+}
+.page-reconciliation strong { color: var(--tianshu-text-primary); }
 .billing-trial-detail {
   color: var(--tianshu-text-primary);
 

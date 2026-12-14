@@ -2,13 +2,27 @@
 
 本文以 Linux amd64 为例，命令在服务器 Bash 中执行。请使用同一次发布的引擎 ZIP、校验文件和安装脚本。文中的 `本次引擎发布包.zip` 替换为实际文件名。Kibana Discover 入口需要含 `docker/docker-compose.kibana.yml` 及相应 server、Web 的版本。
 
-**新装**先准备发布件和环境配置，启动六项基础服务，再从下表选一种方式启动天枢。**已有环境升级**可以直接跳到更新步骤。[首次登录和演示项目](#4-首次登录和业务接入) · [已有服务器更新](#5-已有服务器更新) · [上线验收](#6-上线验收)
+**同机快速安装**可使用下方的一条命令。**自定义部署**先准备发布件和环境配置，按需启动基础服务，再从下表选一种方式启动天枢。**已有环境升级**可以直接跳到更新步骤。[首次登录和演示项目](#4-首次登录和业务接入) · [已有服务器更新](#5-已有服务器更新) · [上线验收](#6-上线验收)
 
 | 方式 | 基础服务 | 天枢应用 | 日常更新 |
 | --- | --- | --- | --- |
 | A · JAR 直跑 | 可用已有服务，也可按第 2 节启动 | 宿主机 Java 运行 server，静态站点提供 Web | 停 Java 服务，切换 JAR 与 dist，再启动 |
 | B · 基础服务与天枢分开 | MySQL、Redis、Kafka、ES、SFTP、ClamD 独立 Compose | server Compose 提供 Web 和多个 server 副本 | 安装目录执行 install-release.sh |
 | C · full | full 提供 MySQL、Redis、Kafka。ES、SFTP、ClamD 单独启动 | full 同时提供 Web、多个 server、可选 SDK | 同一个 install-release.sh，自动识别已运行的 full 拓扑 |
+
+## 同机快速安装
+
+适合新 Linux 主机上首次体验核心决策流程。先按第 1 节准备 Docker、现代 Compose、Python 3 和同版发布件。将 `prepare-install.sh`、一个 `tianshu-deployment-*.zip` 及同名 `.zip.sha256` 放在 `/root/tianshu-upload/`。目标目录必须为空或不存在，请确保默认项目名和端口未被其他实例占用。
+
+~~~bash
+bash /root/tianshu-upload/prepare-install.sh --local /root/tianshu-decision-engine
+~~~
+
+1. 脚本核对 ZIP 和包内清单，生成独立的 MySQL、Redis、SFTP 密码与项目加密主密钥，写入安装目录的 `.env.server`。请单独备份此文件和 SFTP 主机密钥。此模式关闭全局密钥访问，SDK 仅保留配置模板。
+2. 依次启动 MySQL、Redis、SFTP、server、web。SFTP 指纹从本安装的服务启动日志读取并固定，再由应用校验。最后核对服务配置、每个副本和组件连接。打印成功后，从服务器本机访问 `http://127.0.0.1:9090/` 创建超级管理员。
+3. 默认仅监听回环地址，不会自动开放公网。需跨主机访问、使用外部数据库、私有配置或启用 SDK 时使用下方的自定义部署。需要附件或模型上传时还要准备 ClamD 并验证扫描，按场景配置 Python、Kafka、ES、Kibana 等可选服务。
+4. 若准备时校验失败，修正发布件后重试。若已生成配置而服务启动中断，保留安装目录，排查端口、镜像和连接后，在安装目录执行 `bash install-release.sh start core`，再执行 `bash install-release.sh verify core`。核验失败不代表数据已回退。
+5. 日常升级在原安装目录执行 `bash install-release.sh 本次引擎发布包.zip`。不要再次运行首次安装。保留原配置和数据，详见第 5 节。
 
 ## 1. 准备服务器和发布件
 

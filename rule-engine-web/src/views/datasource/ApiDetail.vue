@@ -1086,6 +1086,7 @@
                   会根据请求对象字段类型创建空字符串、0、false、{}、[]
                   等默认值。
                 </div>
+                <p class="field-help" data-testid="api-trial-summary" role="status">{{ trialSummary }}</p>
                 <div class="field-help">试运行会按当前配置访问鉴权与外数服务，可能产生供应商调用费用。修改配置或入参后，请重新验证，不能沿用旧结果作为当前配置的通过证据。</div>
               </div>
               <div>
@@ -1430,6 +1431,23 @@ export default {
     previewSnapshotChanged() { return this.previewSourceSignature !== this.capturePreviewSignature() },
     invokeSnapshotChanged() { return this.invokeSourceSignature !== this.captureTestSignature() },
     trialSnapshotChanged() { return Boolean(this.trialSourceSignature && this.trialSourceSignature !== this.captureTestSignature()) },
+    trialSummary() {
+      const form = this.form
+      let config
+      try { config = JSON.parse(form.executionConfig || '{}') }
+      catch { return '链路配置无法解析，请先检查请求及重试设置。' }
+      const steps = config?.steps?.length || 0
+      const branches = Array.isArray(config?.retryBranches) ? config.retryBranches : []
+      // 与 ExternalApiInvokeService.configuredRetryLimit 一致，鉴权及异步子步骤另计。
+      const retries = [form.retryCount, ...branches.map(branch => branch?.retryCount)].map(value => Number(value || 0))
+      if (retries.some(value => !Number.isInteger(value) || value < 0 || value > 10)) return '请先核对接口和分支重试次数。'
+      const attempts = 1 + Math.max(...retries)
+      const timeout = form.requestMode === 'ASYNC' ? form.asyncTimeoutMs ?? 30000 : form.timeoutMs ?? 3000
+      const billing = { QUERY: '查询计费', HIT: '命中计费', STEP_RESPONSE: '步骤响应计费' }[this.billingConfig?.mode] || '待核对'
+      const cache = form.responseCacheSeconds > 0 ? `响应缓存 ${form.responseCacheSeconds} 秒` : '未配置响应缓存'
+      const mode = form.requestMode === 'ASYNC' ? `异步 · ${steps} 个步骤` : '同步请求'
+      return `${mode} · 接口单轮最多尝试 ${attempts} 次 · 总超时设置 ${timeout} 毫秒 · ${cache} · ${billing}。鉴权和分步请求可能增加调用次数，实际收费请核对账单。`
+    },
     retryConfigurationMessage() { return retryConfigurationError(this.form) },
     effectivePreviewAuthMode() {
       if (this.form.authMode !== 'INHERIT') return String(this.form.authMode || 'NONE').toUpperCase()

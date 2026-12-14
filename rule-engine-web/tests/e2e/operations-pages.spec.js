@@ -1362,3 +1362,70 @@ test('根流水串起缓存、重试、模型、名单、实验和按币种计�
   await expect(page).toHaveURL(/#\/rule\/101/)
   assertClean()
 })
+
+test('审批可识别缺失基准，优先展示业务字段及目标身份', async ({ page }) => {
+  const fixtures = createDetailApiData()
+  fixtures.set('/api/rule/governance/requests/92', {
+    request: { id: 92, requestNo: 'GOV-92', resourceType: 'UNKNOWN', projectId: 12, resourceId: 9, status: 'PENDING',
+      action: 'UPDATE', baseVersionId: 192, targetVersionId: 22, submittedSnapshotJson: '{"timeoutMs":800}' },
+    diff: { fields: ['compileTime', 'id', 'updateTime', 'timeoutMs'].map(key => ({ key, changed: true, changeType: 'MODIFIED' })) },
+    versions: [], events: [], dependencies: [],
+  })
+  const { assertClean } = await installDistRoutes(page, { apiData: fixtures })
+  await page.goto('http://tianshu.local/#/approval/92')
+  const area = page.getByTestId('release-explanation')
+  await expect(area).toContainText('项目 #12')
+  await expect(area).toContainText('目标版本记录 #22')
+  await expect(area).toContainText('超时（毫秒）')
+  await expect(page.locator('.diff-summary')).toContainText('基准快照不可用')
+  await page.setViewportSize({ width: 520, height: 768 })
+  await expect(page.getByTestId('approval-scope')).toBeInViewport()
+  await expectNoRootOverflow(page)
+  assertClean()
+})
+
+test('迁移回执将缺项与计划版本差异单列，用户可过滤待核对项', async ({ page }) => {
+  const fixtures = createDetailApiData()
+  fixtures.set('/api/rule/governance/requests/93', {
+    request: { id: 93, resourceType: 'TRANSFER_PLAN', status: 'APPROVED', action: 'CREATE', submittedSnapshotJson: '{"id":11}' },
+    versions: [], events: [], dependencies: [],
+  })
+  fixtures.set('/api/rule/transfer/plans/11', {
+    planStatus: 'APPLIED', resources: ['a', 'b', 'c'].map(key => ({ key, resourceName: '核验资源' + key, plannedVersion: 3 })),
+    execution: { resources: [{ sourceKey: 'a', businessVersion: 3, status: 'PUBLISHED', targetId: 10 },
+      { sourceKey: 'c', businessVersion: 5, status: 'PUBLISHED', targetId: 11 }] },
+  })
+  const { assertClean } = await installDistRoutes(page, { apiData: fixtures })
+  await page.goto('http://tianshu.local/#/approval/93')
+  const receipt = page.locator('.plan-receipt')
+  await expect(receipt).toContainText('2 项待核对')
+  await expect(receipt).toContainText('缺少资源回执')
+  await expect(receipt).toContainText('实际版本与计划不符')
+  await receipt.getByText('仅看待核对项').click()
+  await expect(receipt.getByText('核验资源a')).toHaveCount(0)
+  await expect(receipt.getByText('核验资源b')).toBeVisible()
+  assertClean()
+})
+
+test('计费汇总分币核对且明细可定位到执行流水的耗时调用', async ({ page }) => {
+  const fixtures = createOperationsApiData()
+  const records = fixtures.get('/api/rule/billing/summary/list').records
+  records.push({ ...records[0], id: 85, currency: 'USD', totalAmount: '0.123456', totalCount: 12 })
+  fixtures.get('/api/rule/billing/record/list').records[0].rootTraceId = 'trace_rule_001'
+  fixtures.get('/api/rule/log/list').records[0].traceInfo = JSON.stringify([{ type: 'MODULE_CALL', moduleType: 'DB', durationMs: 12 }])
+  const { requests, assertClean } = await installDistRoutes(page, { apiData: fixtures })
+  await page.goto('http://tianshu.local/#/billing')
+  await activateTab(page, '计费汇总')
+  const review = page.getByTestId('billing-reconcile')
+  await expect(review).toContainText('CNY 0.10')
+  await expect(review).toContainText('USD 0.123456')
+  await expect(review).toContainText('第 2 行')
+  const pane = await activateTab(page, '计费明细')
+  await pane.getByRole('button', { name: 'trace_rule_001' }).click()
+  await expect(page).toHaveURL(/log\?traceId=trace_rule_001/)
+  const row = page.getByRole('row').filter({ hasText: 'trace_rule_001' })
+  await row.getByRole('button', { name: '详情' }).click()
+  await expect(page.getByTestId('slowest-module')).toContainText('12 ms')
+  expect(requests.some(item => item.url.includes('/log/list?') && new URL(item.url).searchParams.get('traceId') === 'trace_rule_001')).toBe(true)
+  assertClean()
+})

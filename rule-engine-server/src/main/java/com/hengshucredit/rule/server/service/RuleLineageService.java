@@ -275,6 +275,9 @@ public class RuleLineageService {
                 String code = "DATA_FIELD".equals(type) && hasText(textProperty(row, "scriptName")) ? textProperty(row, "scriptName") : textProperty(row, source.code());
                 if (source.valueType() == null) addNode(graph, type, id, code, textProperty(row, source.label()));
                 else addNode(graph, type, id, code, textProperty(row, source.label()), textProperty(row, source.valueType()));
+                // 仅使用已授权的当前行。无归属字段的节点保持未知，不按业务编码反查。
+                Long projectId = "PROJECT".equals(type) ? id : identity(row, "projectId");
+                if (!governance && projectId != null) graph.nodes.get(key).put("projectId", projectId);
                 if ("DATA_FIELD".equals(type)) {
                     Long objectId = identity(row, "objectId");
                     String objectKey = nodeKey("DATA_OBJECT", objectId);

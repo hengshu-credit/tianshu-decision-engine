@@ -421,9 +421,7 @@ public class RuleRuntimeInvoker {
         String publishedProjectCode = published == null ? null : published.getProjectCode();
         Long previousProjectId = session.getCurrentProjectId();
         String previousProjectCode = session.getCurrentProjectCode();
-        Map<String, Object> previousRule = RuntimeContextBridge.currentRule();
-        List<String> previousMatchedConditions = RuntimeContextBridge.currentMatchedConditions();
-        Map<String, Map<String, Object>> previousSourceStates = RuntimeContextBridge.currentSourceStates();
+        var parentFrame = RuntimeContextBridge.currentContext().preserveRuleFrame();
         Long projectId = institution ? caller.getExecutionProjectId()
                 : definition != null ? definition.getProjectId() : previousProjectId;
         String projectCode = hasText(publishedProjectCode)
@@ -568,8 +566,7 @@ public class RuleRuntimeInvoker {
             session.setCurrentProjectId(previousProjectId);
             session.setCurrentProjectCode(previousProjectCode);
             session.setCurrentArtifactSnapshot(callerArtifact);
-            RuntimeContextBridge.setRuleContext(previousRule, previousMatchedConditions);
-            RuntimeContextBridge.replaceSourceStates(previousSourceStates);
+            parentFrame.close();
         }
     }
 

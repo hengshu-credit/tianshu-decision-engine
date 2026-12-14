@@ -13,19 +13,19 @@ const examples = {
     ['两条命中取优先项', { overdue: 1, score: 550 }, { decision: '拒绝' }], ['仅评分命中', { overdue: 0, score: 599 }, { decision: '复核' }], ['都未命中', { overdue: 0, score: 600 }, { decision: '通过' }],
   ]],
   CROSS: ['行按 grade 的 A/B 两级，列按 months 的 6/12 期，四格 limit 分别为 8000、6000、5000、3000。', '核对行列维度及交点的输出字段', [
-    ['A 级六期', { grade: 'A', months: 6 }, { limit: 8000 }], ['B 级十二期', { grade: 'B', months: 12 }, { limit: 3000 }],
+    ['A 级六期', { grade: 'A', months: 6 }, { limit: 8000 }], ['B 级十二期', { grade: 'B', months: 12 }, { limit: 3000 }], ['A 级十二期', { grade: 'A', months: 12 }, { limit: 6000 }],
   ]],
   CROSS_ADV: ['行维度 score 达到 600 为高档，列维度 income 达到 5000 为高档。双高、仅行高和其他组合的结果分别为 limit=10000、5000、2000。', '检查维度区间的开闭及命中结果格', [
     ['两维同时触边', { score: 600, income: 5000 }, { limit: 10000 }], ['列在下界外', { score: 600, income: 4999 }, { limit: 5000 }], ['行在下界外', { score: 599, income: 5000 }, { limit: 2000 }],
   ]],
   SCORE: ['score 初始分为 500。income >= 5000 时加 50 分，权重为 2。', '核对初始分、评分项命中及加权贡献', [
-    ['恰好达到阈值', { income: 5000 }, { score: 600 }], ['未命中取初始分', { income: 4999 }, { score: 500 }],
+    ['恰好达到阈值', { income: 5000 }, { score: 600 }], ['未命中取初始分', { income: 4999 }, { score: 500 }], ['超过阈值', { income: 5001 }, { score: 600 }],
   ]],
   SCORE_ADV: ['score 初始为 300。收入维度 income >= 5000 加 40 分、权重 2，历史维度 overdue = 0 加 20 分、权重 1。', '分别核对收入和历史维度贡献，再核对总分', [
     ['两项贡献', { income: 5000, overdue: 0 }, { score: 400 }], ['仅历史贡献', { income: 4999, overdue: 0 }, { score: 320 }], ['两项均未命中', { income: 4999, overdue: 1 }, { score: 300 }],
   ]],
   SCRIPT: ['通过字段选择器插入 amount。在 QL 中返回 amount >= 1000 的布尔结果。', '核对字段引用 ID、实际入参及 QL 返回值类型', [
-    ['达到额度', { amount: 1000 }, true], ['低于额度', { amount: 999 }, false],
+    ['达到额度', { amount: 1000 }, true], ['低于额度', { amount: 999 }, false], ['高于额度', { amount: 1001 }, true],
   ]],
 }
 export default examples

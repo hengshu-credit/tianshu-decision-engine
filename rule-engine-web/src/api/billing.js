@@ -1,5 +1,5 @@
 import request from './request'
-import { metadataResponse } from '@/utils/metadataResponse'
+import { metadataResponse, parseBillingSummary } from '@/utils/metadataResponse'
 import { createResourceDraft } from './governance'
 
 export function listBillingConfigs(params) {
@@ -46,11 +46,11 @@ export function listTraceCharges(params) {
   return request({ ...metadataResponse, url: '/rule/billing/record/by-trace', method: 'get', params })
 }
 export function listBillingRecords(params) {
-  return request({ url: '/rule/billing/record/list', method: 'get', params })
+  return request({ ...metadataResponse, url: '/rule/billing/record/list', method: 'get', params })
 }
 
 export function listBillingSummaries(params) {
-  return request({ ...metadataResponse, url: '/rule/billing/summary/list', method: 'get', params })
+  return request({ transformResponse: [parseBillingSummary], url: '/rule/billing/summary/list', method: 'get', params })
 }
 
 export function refreshBillingSummary(data) {

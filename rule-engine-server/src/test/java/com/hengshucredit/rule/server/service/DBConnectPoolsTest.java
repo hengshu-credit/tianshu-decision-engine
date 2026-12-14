@@ -10,6 +10,24 @@ import static org.junit.Assert.assertTrue;
 public class DBConnectPoolsTest {
 
     @Test
+    public void draftAndApprovalRejectConflictingPoolSizesBeforeOpeningConnections() {
+        var datasource = new RuleDbDatasource();
+        datasource.setId(31L);
+        datasource.setMaxPoolSize(2);
+        datasource.setMinIdle(3);
+        datasource.setDatasourceCode("database");
+        datasource.setDatasourceName("测试库");
+        datasource.setDbType("MYSQL");
+        var pools = new DBConnectPools();
+        var failure = org.junit.Assert.assertThrows(IllegalArgumentException.class, () -> pools.testConnection(datasource));
+        assertTrue(failure.getMessage(), failure.getMessage().contains("最小空闲"));
+        var adapter = new com.hengshucredit.rule.server.governance.DatabaseGovernedResourceAdapter(null, null, pools);
+        var snapshot = new com.hengshucredit.rule.server.governance.ResourceSnapshot(
+                com.alibaba.fastjson.JSON.toJSONString(datasource), "ACTIVE", null, null);
+        assertTrue(adapter.validate(snapshot).stream().anyMatch(issue -> "$.minIdle".equals(issue.referencePath())));
+    }
+
+    @Test
     public void queryHonorsConfiguredRowCountAboveFiveHundred() throws Exception {
         java.util.Map<String, Object> settings = new java.util.HashMap<>();
         java.sql.ResultSetMetaData metadata = jdbcProxy(java.sql.ResultSetMetaData.class,

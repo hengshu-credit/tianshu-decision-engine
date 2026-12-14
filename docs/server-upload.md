@@ -2,6 +2,12 @@
 
 **当前实现为重启式更新，会中断应用。** 针对 16 GB / 4 核或更高配置，目标方案采用常驻网关和蓝绿双版本，设计及实施缺口见 [蓝绿部署设计](blue-green-deployment-design.md)。本页命令尚不具备在线切流能力。
 
+## 空目录快速安装
+
+只需同机核心服务时，将本版 `prepare-install.sh`、唯一一份标准引擎 ZIP 和匹配的 `.zip.sha256` 放在同一上传目录，从该目录执行 `bash prepare-install.sh --local /root/tianshu-decision-engine`。脚本生成独立配置并启动、核验 MySQL、Redis、SFTP、server 和 web。首次登录使用本机端口 9090。外部依赖、私有配置和已有安装请使用对应流程。详见[同机快速安装](deployment-quickstart.md#同机快速安装)。
+
+## 已有共享目录
+
 固定外层目录为 `/root/tianshu-decision-engine`。外层原有 `.env.server`、`.env.client` 只是备份，**不作为启动配置**；当前运行配置来自旧 `deploy-prod` 内的 env。一次性整理后，生效配置放到外层 `config/`，MySQL、Redis、Kafka 和固定部署定义放到外层 `docker/`，内层只管理应用版本。
 
 ```text

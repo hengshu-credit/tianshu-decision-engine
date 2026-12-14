@@ -81,6 +81,12 @@
       show-icon
     />
 
+    <p v-if="appliedFilters" class="dashboard-basis" data-testid="dashboard-basis" role="status">
+      当前数据 · {{ appliedFilters.projectId ? '项目 #' + appliedFilters.projectId : '授权项目范围' }} ·
+      {{ [appliedFilters.ruleCode, appliedFilters.ruleName].filter(Boolean).join(' / ') || '全部规则' }} ·
+      {{ appliedFilters.startTime }} 至 {{ appliedFilters.endTime }}
+      <strong v-if="filtersChanged">筛选已修改，点击查询后统一刷新</strong>
+    </p>
     <div class="dashboard-sections">
       <dashboard-section
         title="进件与决策"
@@ -405,6 +411,7 @@ export default {
     const mapView = readDashboardMapView(window.sessionStorage)
     return {
       filters,
+      appliedFilters: null,
       dateRange: [filters.startTime, filters.endTime],
       dateShortcuts: [
         { text: '今天', value: () => dashboardQuickRange(1) },
@@ -439,6 +446,12 @@ export default {
     }
   },
   computed: {
+    filtersChanged() {
+      if (!this.appliedFilters) return false
+      const current = this.queryParams()
+      return this.dateRange?.[0] !== this.appliedFilters.startTime || this.dateRange?.[1] !== this.appliedFilters.endTime ||
+        Object.keys(current).some(key => current[key] !== this.appliedFilters[key])
+    },
     applications() { return this.sections.applications.data || {} },
     summary() { return this.applications.summary || {} },
     mappingWarnings() {
@@ -734,10 +747,12 @@ export default {
       }
     },
     syncDateRange() {
-      if (Array.isArray(this.dateRange) && this.dateRange.length === 2) {
-        this.filters.startTime = this.dateRange[0]
-        this.filters.endTime = this.dateRange[1]
+      if (!Array.isArray(this.dateRange) || this.dateRange.length !== 2 || !this.dateRange.every(Boolean)) {
+        this.rangeError = '请选择完整的统计时间'
+        return false
       }
+      this.filters.startTime = this.dateRange[0]
+      this.filters.endTime = this.dateRange[1]
       const result = validateDashboardRange(
         this.filters.startTime, this.filters.endTime
       )
@@ -748,6 +763,10 @@ export default {
       if (!this.syncDateRange()) return Promise.resolve()
       this.filters.ruleCode = (this.filters.ruleCode || '').trim()
       this.filters.ruleName = (this.filters.ruleName || '').trim()
+      if (this.appliedFilters && this.filtersChanged) {
+        for (const section of Object.values(this.sections)) section.data = {}
+      }
+      this.appliedFilters = this.queryParams()
       writeDashboardFilters(window.sessionStorage, this.filters)
       return Promise.allSettled([
         this.loadApplications(),
@@ -771,7 +790,7 @@ export default {
       section.loading = true
       section.error = ''
       try {
-        const response = await loader(this.queryParams())
+        const response = await loader({ ...(this.appliedFilters || this.queryParams()) })
         if (section.requestId !== requestId) return
         section.data = response.data || {}
         section.loaded = true
@@ -794,7 +813,7 @@ export default {
         ruleName: this.filters.ruleName || ''
       }
       return this.filters.projectId
-        ? listProjectDefinitions(this.filters.projectId, params)
+        ? listProjectDefinitions(this.filters.projectId, { ...params, includeFields: false })
         : listDefinitions(params)
     },
     fetchRuleNameOptions({ query, pageNum, pageSize }) {
@@ -805,7 +824,7 @@ export default {
         ruleName: query || ''
       }
       return this.filters.projectId
-        ? listProjectDefinitions(this.filters.projectId, params)
+        ? listProjectDefinitions(this.filters.projectId, { ...params, includeFields: false })
         : listDefinitions(params)
     },
     handleThemeChange() { this.themeVersion += 1 },
@@ -874,6 +893,14 @@ export default {
   text-overflow: ellipsis;
 }
 
+.dashboard-basis {
+  margin: 0 0 12px;
+  line-height: 1.6;
+  font-size: 12px;
+  color: var(--tianshu-text-secondary);
+  overflow-wrap: anywhere;
+}
+.dashboard-basis strong { margin-left: 8px; color: var(--el-color-primary); }
 .dashboard-filters {
   display: flex;
   align-items: flex-start;

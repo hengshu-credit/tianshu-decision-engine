@@ -39,6 +39,26 @@ public class RuntimeContextProfile {
             sink = RuntimeContextBridge.currentMatchedConditions();
             sink = RuntimeContextBridge.sourceStatusMatches("VARIABLE", "1", "OUTCOME", "SUCCESS");
         });
+        // 相同的子帧切换和状态替换，比较父帧恢复的复制与分配开销。
+        RequestContext context = RuntimeContextBridge.currentContext();
+        Map<String, Object> child = Map.of("code", "child");
+        workloads.put("restore_by_copy", () -> {
+            var previous = context.currentRule();
+            var conditions = context.currentMatchedConditions();
+            var sources = context.currentSourceStates();
+            context.setRuleContext(child, List.of());
+            context.replaceSourceStates(Map.of());
+            context.setRuleContext(previous, conditions);
+            context.replaceSourceStates(sources);
+            sink = context.currentSourceStates();
+        });
+        workloads.put("restore_by_scope", () -> {
+            try (var ignored = context.preserveRuleFrame()) {
+                context.setRuleContext(child, List.of());
+                context.replaceSourceStates(Map.of());
+            }
+            sink = context.currentSourceStates();
+        });
         workloads.put("snapshot", () -> {
             RuntimeContextBridge.setRuleContext(rule, List.of("age >= 18"));
             RuntimeContextBridge.replaceSourceStates(states);
