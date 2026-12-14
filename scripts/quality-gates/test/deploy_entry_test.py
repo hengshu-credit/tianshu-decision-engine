@@ -23,6 +23,12 @@ class SingleServiceTest(unittest.TestCase):
         self.assertEqual(deployment.ordered_services(['sdk', 'python', 'core', 'es', 'python-runtime']),
                          ['mysql', 'redis', 'sftp', 'elasticsearch', 'python-runtime', 'server', 'web', 'runtime-sdk'])
 
+    def test_start_requires_individual_service_names_before_reading_docker(self):
+        with patch.object(deployment, 'detect_compose') as detect, redirect_stdout(io.StringIO()):
+            with self.assertRaisesRegex(deployment.DeployError, '逐项'):
+                deployment.start_service(['core'])
+            detect.assert_not_called()
+
     def test_pin_preserves_existing_settings_and_uses_local_container_identity(self):
         file = self.root / '.env.server'
         file.write_bytes(b'# preserved\r\nENGINE_SFTP_HOST_FINGERPRINT=\r\n')
@@ -1102,6 +1108,21 @@ class DeployTest(unittest.TestCase):
         self.assertEqual((self.target / 'docker/runtime/server.jar').read_text(), 'old-server')
         self.assertEqual([c[-1] for c in self.commands if 'up' in c], ['runtime-sdk'])
 
+    def test_existing_server_only_and_explicit_sdk_never_expand_to_web_or_local_python(self):
+        files = [self.target / 'docker/docker-compose.server.yml']
+        services = {'server': {}, 'web': {}, 'sdk': {}, 'python-runtime': {}}
+        rendered = json.dumps({'name': 'existing', 'services': services})
+        with patch.object(deployment, 'run', return_value=subprocess.CompletedProcess([], 0, rendered, '')):
+            app = deployment.compose_plan(['docker', 'compose'], self.target, files,
+                                          containers=[self.container('server')])
+            self.assertEqual(app['services'], ['server'])
+            with_sdk = deployment.compose_plan(['docker', 'compose'], self.target, files,
+                                               containers=[self.container('server')], sdk=True)
+            self.assertEqual(with_sdk['services'], ['server', 'sdk'])
+            existing = deployment.compose_plan(['docker', 'compose'], self.target, files,
+                                               containers=[self.container('server'), self.container('python-runtime')])
+            self.assertEqual(existing['services'], ['python-runtime', 'server'])
+
     def test_fresh_server_install_does_not_start_optional_sdk(self):
         self.containers = []
         self.deploy()
@@ -1110,13 +1131,16 @@ class DeployTest(unittest.TestCase):
         self.assertIn('env-default-project', updates[0])
         self.assertEqual((self.target / 'docker/runtime/runtime.jar').read_text(), 'old-runtime')
 
-    def test_optional_python_source_is_staged_alongside_server_without_starting_or_building_it(self):
+    def test_only_previously_installed_python_source_is_refreshed_without_starting_or_building_it(self):
         self.containers = []
         code = 'docker/runtime/python-runtime/Dockerfile'
         self.write(self.release / code, 'verified runtime')
         manifest = self.release / 'SHA256SUMS.txt'
         with manifest.open('a', encoding='utf-8') as output:
             output.write(deployment.digest(self.release / code) + '  ' + code + '\n')
+        self.deploy()
+        self.assertFalse((self.target / 'docker/runtime/python-runtime').exists())
+        self.write(self.target / code, 'existing explicit local runtime')
         self.deploy()
         self.assertEqual((self.target / code).read_text(), 'verified runtime')
         self.assertFalse(any('python-runtime' in cmd for cmd in self.commands if 'up' in cmd or 'build' in cmd))
@@ -1176,12 +1200,39 @@ class DeployTest(unittest.TestCase):
         self.assertIn('up', commands[0])
         self.assertEqual([cmd[2] for cmd in commands if cmd[-1] == 'wait'], ids)
 
+    def test_external_stack_writes_only_application_files_then_only_named_services(self):
+        destination = self.root / 'external'
+        self.write(destination / '.env.server', 'MYSQL_HOST=remote-db\nREDIS_HOST=remote-cache\nENGINE_SFTP_HOST=remote-files')
+        app = {'docker/nginx/default.conf', 'docker/nginx/proxy.conf', 'docker/docker-compose.server.yml'}
+        sftp = {'docker/docker-compose.sftp.yml', 'docker/docker-compose.sftp.engine-network.yml'}
+        local_db = {'docker/docker-compose.mysql.yml', 'docker/credit-example.compose.yml',
+                    'docker/rule-engine-mysql/conf.d/itlubber.cnf'}
+        optional = {'docker/docker-compose.' + name + '.yml' for name in
+                    ('client', 'python', 'redis', 'kafka', 'elasticsearch', 'kibana', 'clamd')}
+        names = app | sftp | local_db | optional
+        for name in names:
+            self.write(self.release / name, 'release file')
+        def files():
+            return {path.relative_to(destination).as_posix() for path in (destination / 'docker').rglob('*') if path.is_file()}
+        deployment.install_app_definitions(self.release, destination, names)
+        self.assertEqual(files(), app)
+        deployment.install_app_definitions(self.release, destination, names, infrastructure=['sftp'])
+        self.assertEqual(files(), app | sftp)
+        self.assertFalse((destination / 'docker/rule-engine-mysql').exists())
+        self.assertFalse((destination / 'docker/rule-engine-redis').exists())
+        deployment.install_app_definitions(self.release, destination, names, infrastructure=['mysql'])
+        self.assertEqual(files(), app | sftp | local_db)
+        self.assertIn('MYSQL_HOST=remote-db', (destination / '.env.server').read_text())
+        self.assertFalse((destination / '.env.client').exists())
+
     def test_bootstrap_adds_es_files_and_preserves_existing_deployment_and_storage(self):
         destination = self.root / 'fresh'
         self.write(destination / '.env.server', 'existing credentials')
+        self.write(destination / '.env.client', 'existing client')
         self.write(destination / 'docker/docker-compose.mysql.yml', 'existing MySQL')
         self.write(destination / 'docker/nginx/proxy.conf', 'custom proxy')
         names = {'docker/nginx/default.conf', 'docker/nginx/proxy.conf', 'docker/docker-compose.sftp.yml',
+                 'docker/docker-compose.sftp.engine-network.yml',
                  'docker/docker-compose.server.yml', 'docker/docker-compose.client.yml',
                  'docker/docker-compose.elasticsearch.yml', 'docker/docker-compose.elasticsearch.snapshot.yml',
                  'docker/docker-compose.kibana.yml', 'docker/docker-compose.kibana.npm-network.yml',
@@ -1193,7 +1244,8 @@ class DeployTest(unittest.TestCase):
                  'docker/rule-engine-elasticsearch/bootstrap_es.py'}
         for name in names:
             self.write(self.release / name, 'release file')
-        deployment.install_app_definitions(self.release, destination, names)
+        deployment.install_app_definitions(self.release, destination, names, sdk=True,
+                                               infrastructure=['sftp', 'es', 'kibana'])
         self.assertEqual((destination / 'docker/docker-compose.server.yml').read_text(), 'release file')
         self.assertEqual((destination / 'docker/nginx/proxy.conf').read_text(), 'custom proxy')
         self.assertEqual((destination / 'docker/docker-compose.mysql.yml').read_text(), 'existing MySQL')
@@ -1217,7 +1269,8 @@ class DeployTest(unittest.TestCase):
         self.write(destination / 'docker/docker-compose.server.yml', 'installed definition')
         output = io.StringIO()
         with redirect_stdout(output):
-            deployment.install_app_definitions(self.release, destination, names)
+            deployment.install_app_definitions(self.release, destination, names, sdk=True,
+                                               infrastructure=['sftp', 'es', 'kibana'])
         self.assertIn(str(self.release / setup_script), output.getvalue())
         self.assertIn(str(self.release / 'docker/docker-compose.kibana.yml'), output.getvalue())
         self.assertEqual((destination / setup_script).read_text(), 'existing role tool')
@@ -1225,7 +1278,8 @@ class DeployTest(unittest.TestCase):
         self.assertEqual(es.read_text(), 'existing ES definition with original volume')
         es.unlink()
         self.write(destination / deployment.LAYOUT_FILE, '{}')
-        deployment.install_app_definitions(self.release, destination, names)
+        deployment.install_app_definitions(self.release, destination, names, sdk=True,
+                                               infrastructure=['sftp', 'es', 'kibana'])
         self.assertEqual(es.read_text(), 'release file')
         self.assertEqual(data.read_text(), 'persisted ES data')
         self.assertEqual(kibana.read_text(), 'custom Kibana configuration')

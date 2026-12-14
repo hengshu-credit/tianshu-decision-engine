@@ -1,32 +1,36 @@
 # 天枢决策引擎从零部署与版本更新
 
-本文以 Linux amd64 为例，命令在服务器 Bash 中执行。请使用同一次发布的引擎 ZIP、校验文件和安装脚本。文中的 `本次引擎发布包.zip` 替换为实际文件名。Kibana Discover 入口需要含 `docker/docker-compose.kibana.yml` 及相应 server、Web 的版本。
+本文以 Linux amd64 为例。在电脑上直接打开同版发布件中的 **DEPLOY.html**，选择依赖、预览本机目录和命令。页面离线运行，不读取服务器、不写文件、不启动服务。也可以直接使用下方手工步骤。
 
-**同机快速安装**可使用下方的一条命令。**自定义部署**先准备发布件和环境配置，按需启动基础服务，再从下表选一种方式启动天枢。**已有环境升级**可以直接跳到更新步骤。[首次登录和演示项目](#4-首次登录和业务接入) · [已有服务器更新](#5-已有服务器更新) · [上线验收](#6-上线验收)
+**默认仅运行 server 和 web**。MySQL、Redis、平台 SFTP 必须可用，可以分别外接或由本机提供。其余服务按业务选择。已有环境直接看[第 5 节](#5-已有服务器更新)，首次登录见[第 4 节](#4-首次登录和业务接入)。
 
-| 方式 | 基础服务 | 天枢应用 | 日常更新 |
-| --- | --- | --- | --- |
-| A · JAR 直跑 | 可用已有服务，也可按第 2 节启动 | 宿主机 Java 运行 server，静态站点提供 Web | 停 Java 服务，切换 JAR 与 dist，再启动 |
-| B · 基础服务与天枢分开 | MySQL、Redis、Kafka、ES、SFTP、ClamD 独立 Compose | server Compose 提供 Web 和多个 server 副本 | 安装目录执行 install-release.sh |
-| C · full | full 提供 MySQL、Redis、Kafka。ES、SFTP、ClamD 单独启动 | full 同时提供 Web、多个 server、可选 SDK | 同一个 install-release.sh，自动识别已运行的 full 拓扑 |
+| 方式 | 适用场景 | 文件和启动范围 |
+| --- | --- | --- |
+| A · JAR | 已有 Java 和静态站点 | 只取 JAR、dist 和服务端模板，基础服务按需选 |
+| B · 独立 Compose（推荐） | 外部依赖或混合部署 | server 文件只定义应用。每个自建依赖单独选择 Compose 文件，分别启动 |
+| C · full（兼容已有拓扑） | 明确要在同一套 Compose 中管理本机 MySQL、Redis 和 Kafka | full 固定包含这些定义，不适用于外接模式。请用原项目名及原挂载维护 |
 
-## 同机快速安装
+## 目录与服务选择
 
-适合新 Linux 主机上首次体验核心决策流程。先按第 1 节准备 Docker、现代 Compose、Python 3 和同版发布件。将 `prepare-install.sh`、一个 `tianshu-deployment-*.zip` 及同名 `.zip.sha256` 放在 `/root/tianshu-upload/`。目标目录必须为空或不存在，请确保默认项目名和端口未被其他实例占用。
+下面列出新建独立 Compose 安装的实际位置。检查 ZIP 和 Compose 配置时不会创建数据目录。执行解压仅写入选定文件。挂载和卷按启动的服务生效。
 
-~~~bash
-bash /root/tianshu-upload/prepare-install.sh --local /root/tianshu-decision-engine
-~~~
-
-1. 脚本核对 ZIP 和包内清单，生成独立的 MySQL、Redis、SFTP 密码与项目加密主密钥，写入安装目录的 `.env.server`。请单独备份此文件和 SFTP 主机密钥。此模式关闭全局密钥访问，SDK 仅保留配置模板。
-2. 依次启动 MySQL、Redis、SFTP、server、web。SFTP 指纹从本安装的服务启动日志读取并固定，再由应用校验。最后核对服务配置、每个副本和组件连接。打印成功后，从服务器本机访问 `http://127.0.0.1:9090/` 创建超级管理员。
-3. 默认仅监听回环地址，不会自动开放公网。需跨主机访问、使用外部数据库、私有配置或启用 SDK 时使用下方的自定义部署。需要附件或模型上传时还要准备 ClamD 并验证扫描，按场景配置 Python、Kafka、ES、Kibana 等可选服务。
-4. 若准备时校验失败，修正发布件后重试。若已生成配置而服务启动中断，保留安装目录，排查端口、镜像和连接后，在安装目录执行 `bash install-release.sh start core`，再执行 `bash install-release.sh verify core`。核验失败不代表数据已回退。
-5. 日常升级在原安装目录执行 `bash install-release.sh 本次引擎发布包.zip`。不要再次运行首次安装。保留原配置和数据，详见第 5 节。
+| 位置 | 何时出现 | 用途 |
+| --- | --- | --- |
+| `.env.server` | 手动填写 | 应用和所选本机组件的连接设置，权限 600 |
+| `docker/runtime/server.jar`、`docker/runtime/dist/`、`docker/nginx/` | 选取应用文件 | 后端、前端与代理配置 |
+| `docker/docker-compose.server.yml` | 独立应用 | server、web。使用 server-logs、model-files 应用卷 |
+| `install-release.sh`、`deploy.py`、`compose-down.sh` | 选取维护工具 | 日常更新和维护，解压时不会执行 |
+| `docker/rule-engine-mysql/`、`docker/rule-engine-redis/` | 只在本机选择相应组件时 | 配置、数据和日志 |
+| `docker/rule-engine-sftp/`、sftp-data 卷 | 本机 SFTP | 独立的服务 JAR、文件及主机密钥 |
+| `docker/rule-engine-kafka/`、kafka-data 卷 | 本机 Kafka | 启动文件及消息 |
+| `docker/rule-engine-elasticsearch/` | 本机 ES 或 Kibana 引导 | 工具文件。只有本机 ES 需要 data 和 logs |
+| `docker/runtime/python-runtime/` | 本机 Python | 工作进程源码。外部 Python 只给 server 增加连接和现有目录挂载 |
+| `.env.client`、`docker/runtime/runtime.jar` | 选择本机 SDK | 独立运行时配置及制品 |
+| `releases/`、`backups/` | 平铺目录执行后续更新 | 包的暂存和备份，不是运行服务。已有共享布局沿用原 config 和 deploy-prod |
 
 ## 1. 准备服务器和发布件
 
-示例环境为 Ubuntu 24.04 LTS x86_64。安装主机准备 Python 3、curl、openssl 和 sha256sum。运行 Compose 的主机另装 Docker Engine 与现代 Compose 插件。方式 A 的 Java 主机可直接使用 `apt-get update` 和 `apt-get install -y openjdk-17-jre-headless` 安装 Java 17。域名 HTTPS 由现有 Nginx Proxy Manager（NPM）提供。[Ubuntu 安装 Docker](https://docs.docker.com/engine/install/ubuntu/) · [Ubuntu Java 17 运行时](https://packages.ubuntu.com/noble/openjdk-17-jre-headless)
+示例环境为 Ubuntu 24.04 LTS x86_64。安装主机准备 Python 3、curl、openssl、unzip、cmp 和 sha256sum。运行 Compose 的主机另装 Docker Engine 与现代 Compose 插件。方式 A 的 Java 主机可直接使用 `apt-get update` 和 `apt-get install -y openjdk-17-jre-headless` 安装 Java 17。域名 HTTPS 由现有 Nginx Proxy Manager（NPM）提供。[Ubuntu 安装 Docker](https://docs.docker.com/engine/install/ubuntu/) · [Ubuntu Java 17 运行时](https://packages.ubuntu.com/noble/openjdk-17-jre-headless)
 
 可选的 Discover 使用与包内 ES 配套的官方 Kibana 8.17.3 镜像和引导镜像 `python:3.12-alpine`。首次拉取基础服务镜像、构建模拟供应商和初始化 ClamAV 病毒库需要可达的软件源。隔离网络请提前准备对应镜像、构建依赖和病毒库。安装后在 Compose 主机检查版本及 `--wait` 支持。
 
@@ -46,46 +50,60 @@ python3 --version
 mkdir -p /root/tianshu-upload
 ~~~
 
-将当次的 `tianshu-deployment-*.zip`、同名 `.zip.sha256` 及 `prepare-install.sh` 从发布目录上传到 `/root/tianshu-upload/`。在此目录只保留一个待安装的引擎 ZIP。需要演示项目时，将对应的 `hengshu-demo-runtime.zip`、`hengshu-credit-routing-cache.project-set.zip` 及其校验文件放在同一目录。
+将当次的 ZIP 和同名 `.zip.sha256` 上传到 `/root/tianshu-upload/`。离线清单保留在操作电脑。下面用 `本次引擎发布包.zip` 代指实际文件名。
 
-### 第二步　检查引擎 ZIP
-
-在服务器上执行以下命令，确认输出显示引擎 ZIP 校验成功。第 3 步的准备脚本会再次校验并解压发布件。
+### 第二步　核对包和文件清单
 
 ~~~bash
 cd /root/tianshu-upload
-sha256sum -c tianshu-deployment-*.zip.sha256
+sha256sum 本次引擎发布包.zip | cmp - 本次引擎发布包.zip.sha256 && unzip -Z1 本次引擎发布包.zip
 ~~~
 
-### 第三步　按部署方式选一条命令
+确认包名、摘要和计划解压的路径。校验失败不要继续。发布包包括可选组件定义、许可证和源码，保留完整包以便后续查阅和重建。
 
-**用 Docker 运行天枢（分开部署或 full）**，复制这一行。
+### 第三步　选择文件并手动解压
+
+**外接 MySQL、Redis、SFTP 的独立应用**。以下命令对已存在的安装目录会停止。确认安装位置再执行。只取列出的文件，不解压其他组件的定义或私有 env。
 
 ~~~bash
-bash /root/tianshu-upload/prepare-install.sh /root/tianshu-decision-engine
+sha256sum 本次引擎发布包.zip | cmp - 本次引擎发布包.zip.sha256 &&
+mkdir -m 0755 /root/tianshu-decision-engine &&
+unzip -n 本次引擎发布包.zip '.env.server.example' 'install-release.sh' 'deploy.py' 'compose-down.sh' 'SHA256SUMS.txt' 'BUILD-INFO.txt' 'README-DEPLOY.md' 'docker/docker-compose.server.yml' 'docker/nginx/default.conf' 'docker/nginx/proxy.conf' 'docker/runtime/server.jar' 'docker/runtime/dist/*' -d /root/tianshu-decision-engine
 ~~~
 
-**直接用 Java 运行 JAR**，复制这一行。
+**混合部署**。使用 DEPLOY.html 的完整选择清单，或在上述解压命令的 `-d` 前加上选定文件。只添加所需行。例子如下。
 
-~~~bash
-bash /root/tianshu-upload/prepare-install.sh /opt/tianshu
-~~~
+| 用户选择 | 额外解压的文件 |
+| --- | --- |
+| 本机 MySQL | `docker/docker-compose.mysql.yml`、`docker/credit-example.compose.yml`、`docker/rule-engine-mysql/conf.d/itlubber.cnf`。示例文件用于解析 extends，不自动导入业务数据 |
+| 本机 Redis | `docker/docker-compose.redis.yml`、`docker/rule-engine-redis/redis.conf` |
+| 本机 SFTP | `docker/docker-compose.sftp.yml`、`docker/docker-compose.sftp.engine-network.yml` |
+| 本机 Kafka | `docker/docker-compose.kafka.yml`、`docker/rule-engine-kafka/start-kafka.sh` |
+| 本机 ClamD | `docker/docker-compose.clamd.yml` |
+| 本机 Python | `docker/docker-compose.python.yml` 和 `docker/runtime/python-runtime/*` |
+| 外部 Python | 只加 `docker/compose.python-external.yml`，不包含运行时服务 |
 
-看到 **“首次安装文件已准备好”** 就完成了这一步。脚本已校验引擎包，放好 Docker 文件、SFTP 用的 JAR，以及 `.env.server` 和 `.env.client`。如果提示目录已有文件，先确认是否为现有天枢安装，已有安装按第 5 节操作。
+JAR 方案在新的 `/opt/tianshu` 目录只解压 `.env.server.example`、`docker/runtime/server.jar` 以及 `docker/runtime/dist/*`。需要 SDK、ES 或 Kibana 时使用选择页显示的文件清单。已在运行 full 的服务器沿用旧目录，不能用上面的新装步骤覆盖。
 
 ### 第四步　填写本机配置
 
-Docker 部署执行 `cd /root/tianshu-decision-engine`，JAR 部署执行 `cd /opt/tianshu`。进入安装目录后，用 `vi .env.server` 或熟悉的编辑器填写本站配置，然后在这个目录按第 2 节启动服务。
+在安装目录创建 `.env.server`。下方创建操作会拒绝覆盖已有文件。直接将 DEPLOY.html 的空白模板贴入编辑器，或按 `.env.server.example` 逐项填写。私有配置包可在核验后手动取出自己的 env，保护其权限，切勿粘贴到清单页面。
 
-MySQL root、MySQL 应用账号、Redis、Kafka、SFTP、ES 管理员、ES 日志账号和 RULE_AUTH_MASTER_KEY **分别生成**独立随机值，例如每项运行一次 `openssl rand -hex 32`。ES 管理员和应用密码分别填入 ELASTICSEARCH_BOOTSTRAP_PASSWORD 和 RULE_SEARCH_PASSWORD。请为正式安装备份生效配置与主密钥。
+~~~bash
+cd /root/tianshu-decision-engine &&
+(umask 077; set -C; : > .env.server) &&
+vi .env.server
+~~~
+
+外部服务只填实际地址、端口和获授权的账号。外部 MySQL 无需 root 密码，外部 ES 无需本机引导密码。每个本机新凭据和 `RULE_AUTH_MASTER_KEY` 分别生成，示例命令为 `openssl rand -hex 32`。请妥善备份主密钥和生效配置。使用已有库前先备份，server 启动会核对表结构。
 
 | 配置 | 如何填 |
 | --- | --- |
 | 拓扑与端口 | 同机示例统一使用 DEPLOY_PROJECT=tianshu-server、ENGINE_NETWORK=tianshu-server-engine、RUNTIME_DIR=./runtime、SERVER_REPLICAS=2。Web 默认 9090，API 默认 8080。 |
-| MySQL、Redis | 设置 MYSQL_DATABASE、MYSQL_USERNAME、MYSQL_PASSWORD、MYSQL_ROOT_PASSWORD、REDIS_PASSWORD。应用数据库账号在本库需有读写、表/索引/视图 DDL、REFERENCES 和 CREATE TEMPORARY TABLES 权限。 |
+| MySQL、Redis | 设置 MYSQL_DATABASE、MYSQL_USERNAME、MYSQL_PASSWORD、REDIS_PASSWORD。仅新建本机 MySQL 时设置 MYSQL_ROOT_PASSWORD。应用数据库账号在本库需有读写、表/索引/视图 DDL、REFERENCES 和 CREATE TEMPORARY TABLES 权限。 |
 | Kafka | 设置 KAFKA_USERNAME、KAFKA_PASSWORD、KAFKA_ADVERTISED_HOST。最后一项填调用方可达的宿主机地址。broker 可先启动。启用日志消费时再设置 RULE_KAFKA_ENABLED=true，创建每个项目的主题和对应的 .DLT 主题，并通过 KAFKA_SERVER_APPLICATION_JSON 把主题绑定到目标库的真实项目 ID。 |
-| ES | 设置 ELASTICSEARCH_BOOTSTRAP_PASSWORD、RULE_SEARCH_ENABLED=true、RULE_SEARCH_INDEX_PREFIX、RULE_SEARCH_USERNAME 和 RULE_SEARCH_PASSWORD。默认前缀 tianshu 对应应用账号 tianshu_logs。 |
-| SFTP、ClamD | 设置 ENGINE_SFTP_USERNAME、ENGINE_SFTP_PASSWORD、SFTP_SERVER_JAR=./rule-engine-sftp/server.jar。首次启动后填真实主机指纹。ClamD 容器服务名为 upload-clamd，默认端口 3310。 |
+| ES | 外部 ES 设 ELASTICSEARCH_MANAGED_BOOTSTRAP=false，只有本机 ES 需要 ELASTICSEARCH_BOOTSTRAP_PASSWORD。设置 RULE_SEARCH_ENABLED=true、RULE_SEARCH_INDEX_PREFIX、RULE_SEARCH_USERNAME 和 RULE_SEARCH_PASSWORD。默认前缀 tianshu 对应应用账号 tianshu_logs。 |
+| SFTP、ClamD | 所有模式填写 ENGINE_SFTP_HOST、ENGINE_SFTP_PORT、ENGINE_SFTP_USERNAME、ENGINE_SFTP_PASSWORD 和 ENGINE_SFTP_HOST_FINGERPRINT。只有本机 SFTP 需要 SFTP_SERVER_JAR=./rule-engine-sftp/server.jar。ClamD 容器服务名为 upload-clamd，默认端口 3310。 |
 | 引擎鉴权 | 所有副本共用本安装的 RULE_AUTH_MASTER_KEY。CORS_ALLOWED_ORIGIN_PATTERNS 填操作端真实来源，例如 `https://rule.hengshucredit.com,http://127.0.0.1:9090`。只通过项目或机构 HTTP 凭据执行时，可设 RULE_GLOBAL_ACCESS_ENABLED=false。需要全项目 SDK 时按第 4 节配本安装的 Ed25519 密钥对。 |
 | full 配置 | 同时读取 .env.client、.env.server，同名值以最后的 .env.server 为准。full 在解析 Compose 时还要求 RUNTIME_RULE_SERVER_URL、SDK_ACCESS_TOKEN 和 RUNTIME_CORS_ALLOWED_ORIGINS 有值。容器内引擎地址可用 http://web:8080。runtime 访问令牌独立生成，来源填写实际调用方。 |
 
@@ -103,52 +121,36 @@ MySQL root、MySQL 应用账号、Redis、Kafka、SFTP、ES 管理员、ES 日�
 
 同机且通过 NPM/SSH 访问时，可将 APP_BIND_ADDRESS、SERVER_PUBLIC_BIND_ADDRESS、MYSQL_BIND_ADDRESS、REDIS_BIND_ADDRESS、KAFKA_BIND_ADDRESS、ENGINE_SFTP_BIND_ADDRESS 设为 127.0.0.1。NPM 到后端走已接入的 Docker 网络或可达的专用内网地址。需要跨机连接时，按真实入口分别设置绑定地址、路由和来源授权。
 
-## 2. 启动六个基础服务
+## 2. 只启动明确选择的本机服务
 
-也可在准备好的安装目录执行 `bash install-release.sh start mysql`。将 `mysql` 换成 `redis`、`kafka`、`es`、`sftp` 或 `clamd` 即可单独启动对应服务。下文的网络、凭据和数据目录准备同样适用。[已有项目、full 拓扑与单服务启动参数](server-upload.md#单独启动服务)
-
-**先启动 MySQL、Redis、Kafka。方式 A 或 B** 使用独立文件，MySQL 首次启动会创建共享网络。已有远程服务时直接填写连接信息。
+**全部依赖外接时直接到第 3 节。** 每一行只供选择该本机服务的用户使用。执行前可将对应命令的 `up` 及后续参数改成 `config --services` 核对服务名。不要直接执行未指定服务名的 `up`。
 
 ~~~bash
-docker compose --env-file .env.server -f docker/docker-compose.mysql.yml up -d --wait mysql
-docker compose --env-file .env.server -f docker/docker-compose.redis.yml up -d --wait redis
-docker compose --env-file .env.server -f docker/docker-compose.kafka.yml up -d --wait kafka
+docker compose --env-file .env.server -f docker/docker-compose.mysql.yml up -d --no-deps --wait mysql
+docker compose --env-file .env.server -f docker/docker-compose.redis.yml up -d --no-deps --wait redis
+docker compose --env-file .env.server -f docker/docker-compose.kafka.yml up -d --no-deps --wait kafka
 ~~~
 
-**方式 C** 用 full 的服务定义启动这三个组件。后续应用使用相同的 full 文件、env 顺序和项目名。
+如果选择以上任一服务，Compose 会建立本机共享网络。若三项均不在本机，而需要在本机单独启动 SFTP、ES、Kibana 或扫描服务，先确认共享网络。使用默认网络名且尚未存在时显式运行 `docker network create tianshu-server-engine`，在 `.env.server` 中设置 `ENGINE_NETWORK=tianshu-server-engine` 和 `ENGINE_NETWORK_EXTERNAL=true`。这时 server 复用已有网络，不负责创建或删除它。
+
+**外部 Python**。填写 `RULE_PYTHON_ENDPOINTS`、两个独立令牌 `PYTHON_MANAGEMENT_TOKEN` 和 `PYTHON_EXECUTION_TOKEN`，以及已有的 `PYTHON_CLIENT_TLS_DIR`、`PYTHON_SHARED_EXCHANGE_DIR`。证书目录包含 ca.crt、client.crt、client.key。交换目录应已与目标环境共享。第 3 节的 server、web 命令在主文件后追加 `-f docker/compose.python-external.yml`，仅向 server 传入连接和挂载参数。目录不存在应先核对，不自动创建。使用本机 Python 时改按[本机 Python 运行时](python-model-packages.md)部署，两种覆盖文件不可混用。
+
+**本机 Elasticsearch** 将索引和日志分别挂载到 `docker/rule-engine-elasticsearch/data/` 和 `logs/`。标准 Linux Docker 的目录属主为 1000:0。ES 8.17 所在主机用 `sysctl vm.max_map_count` 核对，低于 1048576 时在该主机的 sysctl 配置中调到至少 1048576 并生效。[Elastic 的 Docker 部署要求](https://www.elastic.co/guide/en/elasticsearch/reference/8.17/docker.html)
+
+在生效的服务端 env 设置 `RULE_SEARCH_ENABLED=true`、`RULE_SEARCH_INDEX_PREFIX`、`ELASTICSEARCH_BOOTSTRAP_PASSWORD` 和引擎写入身份。原有账号使用原 `RULE_SEARCH_USERNAME` 与 `RULE_SEARCH_PASSWORD`，或已有 `RULE_SEARCH_API_KEY`。已有 ES 沿用原集群及数据挂载。需要本机初始化授权时单独运行授权任务。
 
 ~~~bash
-docker compose --env-file .env.client --env-file .env.server -f docker/docker-compose.full.yml up -d --wait mysql redis kafka
-~~~
-
-**三种方式接下来都准备 ES、SFTP 和 ClamD。** ES 和 ClamD 的 Compose 需要上面已经建立的 ENGINE_NETWORK。以下示例假定基础服务位于同一 Docker 主机。若复用远程 MySQL、Redis、Kafka，本机要运行 ES 等容器时先用 `docker network inspect 实际网络名` 确认引擎网络存在，首次可用 `docker network create 实际网络名` 创建。
-
-每个组件启动后都要确认它实际可用。安装目录的脚本会在 `start` 时应用配置变化，在发布更新时重建所选应用容器，核对健康状态、运行副本、实际环境变量和网络。发布完成后执行：
-
-~~~bash
-bash install-release.sh verify core
-# 已启用 ES、Kafka、Python、SDK 等组件时
-bash install-release.sh verify all
-~~~
-
-同一 Docker 网络中的应用连接本机 MySQL、Redis、SFTP 时，随包默认配置使用 `mysql:3306`、`redis:6379`、`sftp:2222`。宿主机映射端口只用于跨网络或宿主机诊断。核验失败会列出配置键名，先修正生效 `.env.server`，再重新执行发布入口。
-
-**Elasticsearch** 将索引和日志分别挂载到 `docker/rule-engine-elasticsearch/data/` 和 `logs/`。标准 Linux Docker 的目录属主为 1000:0。ES 8.17 所在主机用 `sysctl vm.max_map_count` 核对，低于 1048576 时在该主机的 sysctl 配置中调到至少 1048576 并生效。[Elastic 的 Docker 部署要求](https://www.elastic.co/guide/en/elasticsearch/reference/8.17/docker.html)
-
-在生效的服务端 env 设置 `RULE_SEARCH_ENABLED=true`、`RULE_SEARCH_INDEX_PREFIX`、`ELASTICSEARCH_BOOTSTRAP_PASSWORD` 和引擎写入身份。原有账号使用原 `RULE_SEARCH_USERNAME` 与 `RULE_SEARCH_PASSWORD`，或已有 `RULE_SEARCH_API_KEY`。已有 ES 沿用原集群及数据挂载。安装器先检查配置，启动 ES 后自动核对写入和读者角色。
-
-~~~bash
-bash install-release.sh start es
+docker compose --env-file .env.server -f docker/docker-compose.elasticsearch.yml up -d --no-deps --wait elasticsearch
+docker compose --env-file .env.server -f docker/docker-compose.elasticsearch.yml run --rm --no-deps es-authorization
 ~~~
 
 看到 `ES 日志写入授权及两类读者角色已核对` 后即可启动 Kibana。容器健康后安全接口短暂返回 `503` 会重试，持续失败时按授权排查步骤检查集群。 [外部 ES、CA 和授权排查](../docker/rule-engine-elasticsearch/README.md#已有服务账号升级)
 
-**SFTP** 使用同一数据库校验账号。同机容器部署填写 `ENGINE_SFTP_HOST=sftp`、`ENGINE_SFTP_PORT=2222`、`MYSQL_HOST=mysql` 和 `ENGINE_SFTP_PASSWORD`。首次使用 `start sftp` 或 `start core` 时，安装器选择随包的共享网络覆盖，在容器通过健康检查后从该容器本次启动日志取得 SHA256 指纹，并仅填写生效 env 中的空指纹。已填写的指纹和自定义覆盖保持原值。外部 SFTP 需由运维核对并填写其指纹。
-
-独立的宿主机映射端口通过 `ENGINE_SFTP_HOST_PORT` 设置。同机直接使用 Compose 时，采用如下组合，并将可信日志里的指纹填入 server 的生效 env。
+**本机 SFTP** 使用业务数据库校验账号。仅本机选择 SFTP 时复制独立 JAR，设 `ENGINE_SFTP_HOST=sftp`、`ENGINE_SFTP_PORT=2222` 和 `SFTP_SERVER_JAR=./rule-engine-sftp/server.jar`。MySQL 在外部时保留原远程地址。指纹由用户从本机本次启动的可信日志核对并写入 env。外部 SFTP 直接使用对方确认的指纹，不复制 JAR、不启动本机 SFTP。
 
 ~~~bash
-docker compose --env-file .env.server -f docker/docker-compose.sftp.yml -f docker/docker-compose.sftp.engine-network.yml up -d --wait sftp
+test ! -e docker/rule-engine-sftp/server.jar && install -D -m 0644 docker/runtime/server.jar docker/rule-engine-sftp/server.jar
+docker compose --env-file .env.server -f docker/docker-compose.sftp.yml -f docker/docker-compose.sftp.engine-network.yml up -d --no-deps --wait sftp
 docker compose --env-file .env.server -f docker/docker-compose.sftp.yml -f docker/docker-compose.sftp.engine-network.yml logs --no-color sftp | grep 'SFTP host fingerprint' | tail -1
 ~~~
 
@@ -157,7 +159,7 @@ docker compose --env-file .env.server -f docker/docker-compose.sftp.yml -f docke
 **ClamD** 是 ClamAV 的扫描服务，上传 ONNX 等模型和导入含模型的项目时会使用。**方式 B/C** 通过容器网络连接扫描服务。
 
 ~~~bash
-docker compose --env-file .env.server -f docker/docker-compose.clamd.yml up -d --wait --wait-timeout 900 upload-clamd
+docker compose --env-file .env.server -f docker/docker-compose.clamd.yml up -d --no-deps --wait --wait-timeout 900 upload-clamd
 ~~~
 
 **方式 A** 选择下面这条带回环端口的启动方式，宿主机 Java 才能连接容器内的 3310。首次病毒库下载需要可用的软件源或内部镜像。
@@ -168,7 +170,7 @@ services:
   upload-clamd:
     ports: ["127.0.0.1:3310:3310"]
 YAML
-docker compose --env-file .env.server -f docker/docker-compose.clamd.yml -f docker/docker-compose.clamd.host.yml up -d --wait --wait-timeout 900 upload-clamd
+docker compose --env-file .env.server -f docker/docker-compose.clamd.yml -f docker/docker-compose.clamd.host.yml up -d --no-deps --wait --wait-timeout 900 upload-clamd
 ~~~
 
 **跨主机分离部署**时，在基础服务主机启动这些 Compose，并把应用端地址换成可达的内网 DNS/IP 和实际监听端口。Docker 服务名只能在对应网络内解析。MySQL、Redis、SFTP 和 Kafka 使用各自的绑定地址与映射端口。包内 ES 默认只发布 127.0.0.1:9200，ClamD 默认只有容器端口。跨主机时，为 ES 提供内网认证入口，为 ClamD 增加仅应用主机可达的内网端口。若 MySQL 也与 SFTP 分机，覆盖文件里的 MYSQL_HOST 和 MYSQL_PORT 同样填真实数据库地址。Kafka 对外公布的地址必须能从应用主机访问。
@@ -190,10 +192,12 @@ java -version
 
 ### B · 基础服务与天枢分开部署
 
-六个基础服务就绪、指纹已保存后，运行一个 Web 和两个 server。副本数按机器容量调整，每个副本分别占用 SERVER_MEMORY_LIMIT。
+实际依赖可达、SFTP 指纹已保存后，运行一个 Web 和两个 server。副本数按机器容量调整，每个副本分别占用 SERVER_MEMORY_LIMIT。
 
 ~~~bash
-docker compose --env-file .env.server -f docker/docker-compose.server.yml up -d --wait --scale server=2 server web
+docker compose --env-file .env.server -f docker/docker-compose.server.yml config --services
+docker compose --env-file .env.server -f docker/docker-compose.server.yml up -d --no-deps --wait server
+docker compose --env-file .env.server -f docker/docker-compose.server.yml up -d --no-deps --wait web
 docker compose --env-file .env.server -f docker/docker-compose.server.yml ps
 ~~~
 
@@ -201,17 +205,18 @@ Web 内的 Nginx 将 `/api/` 分配给多个 server。按第 1 节设置回环�
 
 ### C · full 部署
 
-完成第 2 节的 full 基础服务启动及 ES、SFTP、ClamD 准备后，在同一安装目录启动应用。
+仅供已选 full 的本机 MySQL、Redis 和 Kafka 拓扑。核对密钥和挂载，逐项确认要启动的服务。
 
 ~~~bash
-docker compose --env-file .env.client --env-file .env.server -f docker/docker-compose.full.yml up -d --wait --scale server=2 server web
+docker compose --env-file .env.client --env-file .env.server -f docker/docker-compose.full.yml up -d --no-deps --wait mysql redis kafka
+docker compose --env-file .env.client --env-file .env.server -f docker/docker-compose.full.yml up -d --no-deps --wait --scale server=2 server web
 docker compose --env-file .env.client --env-file .env.server -f docker/docker-compose.full.yml ps
 ~~~
 
-需要独立 SDK runtime 时，先在 .env.client 中填入与鉴权方式匹配的真实凭据和相应项目配置，然后启动 sdk（默认 7071，可用 RUNTIME_SDK_PORT 调整）。配置齐备时，以下命令一次启动 full 中的全部默认服务。
+需要独立 SDK runtime 时，先在 .env.client 中填入与鉴权方式匹配的真实凭据和相应项目配置，然后启动 sdk（默认 7071，可用 RUNTIME_SDK_PORT 调整）。仅在需要 SDK 时执行以下命令。
 
 ~~~bash
-docker compose --env-file .env.client --env-file .env.server -f docker/docker-compose.full.yml up -d --wait --scale server=2
+docker compose --env-file .env.client --env-file .env.server -f docker/docker-compose.full.yml up -d --no-deps --wait sdk
 ~~~
 
 ## 4. 首次登录和业务接入
@@ -221,10 +226,12 @@ docker compose --env-file .env.client --env-file .env.server -f docker/docker-co
 **启用 Kibana Discover**。完成 ES 启动与授权后，在生效 env 设置 `KIBANA_PUBLIC_URL=https://rule.example.com/es` 和 `KIBANA_HOST_PORT`。要同时开通一位获准查看此前缀全部项目日志的个人读者，填写 `KIBANA_READER_USERNAME` 及至少 12 位的 `KIBANA_READER_PASSWORD`。旧 Elasticvue 正占用目标端口时，先按切换步骤停止该网页服务。 [独立网络、外部集群和 CA 配置](../docker/rule-engine-elasticsearch/README.md#kibana-discover) · [Elasticvue 切换](../docker/rule-engine-elasticsearch/README.md#从-elasticvue-切换)
 
 ~~~bash
-bash install-release.sh start kibana
+# 仅本机 ES 且需要授权时选择下面的引导任务。外部 ES 请直接配置已有服务令牌。
+docker compose --env-file .env.server -f docker/docker-compose.kibana.yml run --rm --no-deps kibana-bootstrap
+docker compose --env-file .env.server -f docker/docker-compose.kibana.yml up -d --no-deps --wait kibana
 ~~~
 
-Kibana 启动前自动准备服务令牌、标准服务账号和读者角色。Kibana 健康后，在 NPM 将完整的 `/es/` 路径转发到 `kibana:5601`。让所有 server 加载新配置。容器默认从 `http://kibana:5601/es`、JAR 默认从公开基址核对数据视图，可用 `KIBANA_INTERNAL_URL` 覆盖。待 `logSearch.kibanaStatus=READY`，在 **执行日志 → 运行状态 → 打开 Kibana Discover** 或从本站 `/es/` 用读者账号查单。 [订单查询示例](kibana-order-history.md)
+外部 Kibana 只填写入口地址，跳过本机部署。Kibana 健康后，在 NPM 将完整的 `/es/` 路径转发到 `kibana:5601`。让所有 server 加载新配置。容器默认从 `http://kibana:5601/es`、JAR 默认从公开基址核对数据视图，可用 `KIBANA_INTERNAL_URL` 覆盖。待 `logSearch.kibanaStatus=READY`，在 **执行日志 → 运行状态 → 打开 Kibana Discover** 或从本站 `/es/` 用读者账号查单。 [订单查询示例](kibana-order-history.md)
 
 **三个演示项目**。先在天枢安装目录复制演示 ZIP 和对应的校验文件，再解压模拟供应商。
 

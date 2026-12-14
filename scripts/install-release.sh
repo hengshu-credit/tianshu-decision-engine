@@ -7,7 +7,7 @@ usage() {
     'bash install-release.sh services' \
     'bash install-release.sh verify [服务 ...]' \
     'bash install-release.sh start 服务 [服务 ...] [--dry-run] [--python-offline] [-p 原项目名] [-f Compose文件 ...]' \
-    '同机部署：bash install-release.sh start core，可追加 es、kafka、clamd、kibana、python 或 sdk。'
+    '首次安装按 README-DEPLOY.md 手动解压。只启动逐项列出的服务，外部连接无需启动本机服务。'
 }
 if (( $# < 1 )); then
   usage >&2

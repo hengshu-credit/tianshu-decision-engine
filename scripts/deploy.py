@@ -307,14 +307,34 @@ def verify_release(release):
     return verified
 
 
-def install_app_definitions(release, target, verified, sdk=False):
-    """补齐缺少的 ES、Kibana 部署文件；保留已有定义和数据挂载。"""
-    names = ('docker/docker-compose.elasticsearch.yml', 'docker/docker-compose.elasticsearch.snapshot.yml',
-             'docker/docker-compose.kibana.yml', 'docker/docker-compose.kibana.npm-network.yml',
-             'docker/docker-compose.kibana.ca.yml', 'docker/publish-ports/kibana.yml',
-             'docker/rule-engine-elasticsearch/README.md', 'docker/rule-engine-elasticsearch/setup_es_user.py',
-             'docker/rule-engine-elasticsearch/bootstrap_kibana.py', 'docker/rule-engine-elasticsearch/kibana_access.py',
-             'docker/rule-engine-elasticsearch/log_replica_policy.py', 'docker/rule-engine-elasticsearch/setup_kibana.py') + AUTH_FILES
+def install_app_definitions(release, target, verified, sdk=False, infrastructure=()):
+    """只补齐用户点名的本机组件。连接参数、远端地址和包内模板都不代表启动意图。"""
+    selected = {SERVICE_ALIASES.get(name, name) for name in infrastructure}
+    names = []
+    if sdk:
+        names.append('docker/docker-compose.client.yml')
+    for service in ('mysql', 'redis', 'kafka', 'upload-clamd', 'sftp', 'elasticsearch', 'kibana'):
+        if service in selected:
+            names.append('docker/' + SERVICE_STACKS[service][0])
+    if 'mysql' in selected:
+        names.extend(('docker/credit-example.compose.yml', 'docker/rule-engine-mysql/conf.d/itlubber.cnf'))
+    if 'redis' in selected:
+        names.append('docker/rule-engine-redis/redis.conf')
+    if 'kafka' in selected:
+        names.append('docker/rule-engine-kafka/start-kafka.sh')
+    if 'sftp' in selected:
+        names.append('docker/docker-compose.sftp.engine-network.yml')
+    if selected & {'elasticsearch', 'kibana'}:
+        names.extend((*AUTH_FILES, 'docker/rule-engine-elasticsearch/README.md',
+                      'docker/rule-engine-elasticsearch/kibana_access.py',
+                      'docker/rule-engine-elasticsearch/log_replica_policy.py'))
+    if 'elasticsearch' in selected:
+        names.extend(('docker/docker-compose.elasticsearch.snapshot.yml',
+                      'docker/rule-engine-elasticsearch/setup_es_user.py'))
+    if 'kibana' in selected:
+        names.extend(('docker/docker-compose.kibana.npm-network.yml', 'docker/docker-compose.kibana.ca.yml',
+                      'docker/publish-ports/kibana.yml', 'docker/rule-engine-elasticsearch/bootstrap_kibana.py',
+                      'docker/rule-engine-elasticsearch/setup_kibana.py'))
     if (target / LAYOUT_FILE).is_file():
         print('识别为已有部署，按布局记录更新应用。', flush=True)
     else:
@@ -327,13 +347,9 @@ def install_app_definitions(release, target, verified, sdk=False):
                 'docker-compose.server.yml', 'docker-compose.full.yml', 'docker-compose.yml')):
             print('识别为已有部署，使用现有 Compose 更新应用。', flush=True)
         else:
-            names += ('docker/nginx/default.conf', 'docker/nginx/proxy.conf', 'docker/docker-compose.sftp.yml',
-                      'docker/docker-compose.client.yml', 'docker/docker-compose.server.yml')
-    if 'docker/docker-compose.python.yml' in verified:
-        names += ('docker/docker-compose.python.yml',)
-    # 新增可选服务定义和旧版连接映射均只补缺。现场已有的主文件、挂载和网络覆盖保持优先。
-    names += tuple(name for name in ('docker/docker-compose.sftp.yml', 'docker/docker-compose.sftp.engine-network.yml',
-                  'docker/compose.server-compat.yml', 'docker/server-compat.env') if name in verified and name not in names)
+            names.extend(('docker/nginx/default.conf', 'docker/nginx/proxy.conf', 'docker/docker-compose.server.yml'))
+    # 老版本 server 仍需连接参数的兼容映射，覆盖文件本身不会定义其他服务。
+    names.extend(name for name in ('docker/compose.server-compat.yml', 'docker/server-compat.env') if name in verified)
     for name in names:
         destination = target / name
         if name not in verified or destination.resolve() != destination:
@@ -346,10 +362,10 @@ def install_app_definitions(release, target, verified, sdk=False):
             destination.parent.mkdir(parents=True, exist_ok=True)
             replace_file(release / name, destination)
     es_tool = Path('docker/rule-engine-elasticsearch/setup_es_user.py')
-    if digest(target / es_tool) != digest(release / es_tool):
+    if 'elasticsearch' in selected and digest(target / es_tool) != digest(release / es_tool):
         print('已保留现场 ES 账号脚本。安装器使用已校验的新包授权器；命令行工具见 ' + str(release / es_tool), flush=True)
     kibana = Path('docker/docker-compose.kibana.yml')
-    if digest(target / kibana) != digest(release / kibana):
+    if 'kibana' in selected and digest(target / kibana) != digest(release / kibana):
         print('已保留现场 Kibana 定义。直接通过 Compose 启动时请核对引导脚本和令牌挂载：'
               + str(release / kibana), flush=True)
 
@@ -404,7 +420,8 @@ def compose_plan(command, target, files, project=None, containers=(), sdk=False,
         name = item['Config']['Labels']['com.docker.compose.service']
         counts[name] = counts.get(name, 0) + 1
     services = [name for name in APP_SERVICES if name in config['services']
-                and (name in ('server', 'web') or name in counts or sdk or envs == ['.env.client'])]
+                and (name in counts or (not counts and name in ('server', 'web'))
+                     or (name in ('sdk', 'runtime-sdk') and (sdk or envs == ['.env.client'])))]
     if selected is not None:
         services = [name for name in dict.fromkeys(selected) if name in config['services']]
         if not services:
@@ -483,7 +500,7 @@ def ordered_services(names):
 
 def service_catalog():
     aliases = {name: alias for alias, name in SERVICE_ALIASES.items()}
-    print('core = ' + ' '.join(CORE))
+    print('仅启动明确列出的服务。core 只适用于 verify 检查。')
     for name in START_ORDER:
         print(f'{aliases.get(name, name):10} {name:18} docker/{SERVICE_STACKS[name][0]}'
               + (' + docker/docker-compose.python.yml' if name == 'python-runtime' else ''))
@@ -1052,6 +1069,8 @@ def start_service(argv):
     parser.add_argument('--dry-run', action='store_true', help='解析配置并打印命令')
     parser.add_argument('--python-offline', action='store_true', help='Python Runtime 只使用已导入的本地镜像')
     options = parser.parse_args(argv)
+    if 'core' in options.service:
+        raise DeployError('请逐项指定本机服务，外部依赖只填写连接配置。可用 services 查看清单。')
     target = Path.cwd().resolve()
     command = detect_compose()
     with ExitStack() as cleanup:
@@ -1108,7 +1127,7 @@ def discover_plans(command, target, sdk=False, client_only=False):
     # 启用可选 profile 后，未重建的 web 可能仍记录同项目的基础 Compose 文件。
     def extends_stack(files, base):
         return files != base and tuple(f for f in files if f in base or f.name not in (
-            'docker-compose.python.yml', 'compose.server-compat.yml')) == base
+            'docker-compose.python.yml', 'compose.python-external.yml', 'compose.server-compat.yml')) == base
 
     for project, files in sorted(list(groups), key=lambda key: -len(key[1])):
         if (project, files) in groups:
@@ -1169,8 +1188,9 @@ def prepare_artifacts(release, target, plans, backup, cleanup):
                 raise DeployError('应用必须使用明确的制品挂载：' + service)
             destination = Path(matches[0]['source']).absolute()
             mounts.append((name, destination))
-            if service == 'server' and (release / 'docker/runtime/python-runtime/Dockerfile').is_file():
-                # 预置可选源码，不启动服务。首次启用和已启用后的更新都使用当前应用目录。
+            if (service == 'server' and (destination.parent / 'python-runtime/Dockerfile').is_file()
+                    and (release / 'docker/runtime/python-runtime/Dockerfile').is_file()):
+                # 保留原来已安装的本机源码。外部 Python 仅更新 server，不创建本地运行目录。
                 mounts.append(('python-runtime', destination.parent / 'python-runtime'))
         for name, destination in mounts:
             if (target / LAYOUT_FILE).is_file() and destination.parent != target / 'deploy-prod/current':
@@ -1710,7 +1730,7 @@ def main():
             adopt_layout(target, command)
         else:
             if options.install_app:
-                install_app_definitions(release, target, verified, options.sdk)
+                install_app_definitions(release, target, verified, options.sdk, options.infrastructure)
                 install_release_tools(release, target, verified)
                 if options.infrastructure:
                     start_requested(command, target, options.infrastructure, release=release,

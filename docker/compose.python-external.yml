@@ -1,0 +1,23 @@
+# 只为 server 提供外部 Python 运行时的连接和已有目录。与 docker-compose.server.yml 叠加使用。
+services:
+  server:
+    environment:
+      RULE_PYTHON_ENDPOINTS: "${RULE_PYTHON_ENDPOINTS:?Set remote Python endpoints}"
+      PYTHON_MANAGEMENT_TOKEN: "${PYTHON_MANAGEMENT_TOKEN:?Set management token}"
+      PYTHON_EXECUTION_TOKEN: "${PYTHON_EXECUTION_TOKEN:?Set execution token}"
+      PYTHON_TLS_DIR: /tls
+      PYTHON_EXCHANGE_DIR: /exchange
+      RULE_PYTHON_MAX_INFLIGHT: ${RULE_PYTHON_MAX_INFLIGHT:-64}
+      RULE_PYTHON_PREAPPROVED_ENVIRONMENTS: ${RULE_PYTHON_PREAPPROVED_ENVIRONMENTS:-}
+    volumes:
+      - type: bind
+        source: "${PYTHON_CLIENT_TLS_DIR:?Set existing client certificate directory}"
+        target: /tls
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: "${PYTHON_SHARED_EXCHANGE_DIR:?Set existing shared exchange directory}"
+        target: /exchange
+        bind:
+          create_host_path: false

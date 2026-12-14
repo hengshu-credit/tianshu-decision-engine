@@ -1,0 +1,343 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>天枢决策引擎 · 首次部署清单</title>
+<style>
+:root{font:15px/1.6 "Microsoft YaHei",system-ui,sans-serif;color:#16273f;background:#f1f5fa;--muted:#51647d;--line:#dbe3ec;--blue:#2152bd;--soft:#edf3ff}
+*{box-sizing:border-box}
+body,h1,h2,h3,p{margin:0}
+header{background:#142748;color:white}
+.wrap{max-width:1240px;margin:auto;padding:24px 32px}
+.brand{font-size:14px;display:flex;justify-content:space-between;align-items:center;gap:12px;color:#d5e2ff}
+.logo{display:inline-grid;width:25px;height:25px;place-content:center;border-radius:8px;background:#5078ff;margin-right:9px;color:white}
+h1{font-size:27px;margin:18px 0 5px;letter-spacing:.5px}
+header p{color:#cdddf9}
+main{display:grid;grid-template-columns:minmax(310px,365px) minmax(0,1fr);align-items:start;gap:22px}
+article,aside{border:1px solid var(--line);border-radius:14px;background:white;min-width:0;padding:22px;box-shadow:0 3px 9px #23365305}
+h2{font-size:18px}h3{font-size:15px}
+small,.muted{color:var(--muted);font-size:13px}
+input,select,button{font:inherit;font-size:14px;color:inherit;border:1px solid #c7d4e4;background:white;border-radius:7px;padding:7px 10px}
+input:focus,select:focus,button:focus-visible,summary:focus-visible{outline:3px solid #90b5fa}
+input{width:100%;margin-top:5px;font-family:Consolas,monospace}
+label{font-weight:600;font-size:14px}
+label.field{display:block;margin-top:14px}
+.row{display:grid;grid-template-columns:1fr 108px;gap:10px;align-items:center;padding:9px 0;border-bottom:1px solid #e9edf4}
+.row small{display:block;font-weight:400;font-size:12px}
+select{width:100%;cursor:pointer;padding:7px 5px}
+select.local{border-color:#80a4eb;color:var(--blue);background:var(--soft);font-weight:600}
+button{color:var(--blue);cursor:pointer;white-space:nowrap;font-size:13px;padding:5px 12px;font-weight:600}
+button:hover{background:var(--soft);border-color:#acc4ef}
+.heading{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:9px}
+.field+.heading{margin-top:22px}
+.group{color:var(--muted);font-size:12px;font-weight:600;margin:15px 0 0}
+.n{background:var(--blue);color:white;border-radius:7px;display:inline-grid;place-content:center;width:25px;height:25px;font-size:14px;margin-right:10px}
+section{margin:22px 0 0}
+section p,.tip{font-size:14px;color:var(--muted);margin:7px 0 10px}
+.tags{display:flex;flex-wrap:wrap;gap:7px;margin:10px 0}
+.tag{display:inline-block;background:var(--soft);color:#214d9c;border-radius:6px;padding:3px 9px;font:600 14px/1.6 Consolas,monospace}
+.tag.dependency{background:#e1f6ef;color:#086550}
+.tip{background:#f4f7fc;border-left:3px solid #809ed9;padding:9px 12px}
+#error{color:#a83021;background:#fff2eb;padding:14px;border-radius:8px}
+pre{margin:0;border-radius:9px;color:#e8f2ff;background:#182940;padding:14px 16px;font:13px/1.7 Consolas,monospace;white-space:pre-wrap;overflow-wrap:anywhere;tab-size:2}
+pre.light{background:#f4f7fb;color:#253952}
+details{margin:12px 0}
+summary{cursor:pointer;font-weight:600;color:var(--blue);font-size:14px}
+details pre{margin-top:9px}
+footer{font-size:13px;color:var(--muted);border-top:1px solid var(--line);margin-top:20px;padding-top:14px}
+#external{overflow-wrap:anywhere}
+@media(max-width:840px){main{grid-template-columns:1fr}.wrap{padding:18px 14px}article,aside{padding:16px}h1{font-size:23px}.brand{flex-wrap:wrap}}
+@media print{main{display:block}.wrap{padding:0}article,aside{box-shadow:none;border:none}button{display:none}header,header *,pre{color:black!important;background:white!important}details pre{display:block}}
+</style>
+</head>
+<body>
+<header><div class="wrap">
+<div class="brand"><b><span class="logo">枢</span>天枢决策引擎</b><span>离线工具 · Linux / Docker Compose</span></div>
+<h1>首次部署清单</h1>
+<p>先选服务，再核对文件和命令。此页不连接服务器、不执行命令，也不保存任何配置。</p>
+</div></header>
+<main class="wrap">
+<aside>
+  <h2>安装位置</h2>
+  <label class="field">发布包文件名<input id="archive" value="tianshu-deployment-VERSION.zip" spellcheck="false"></label>
+  <label class="field">新安装目录<input id="destination" value="/root/tianshu-decision-engine" spellcheck="false"></label>
+  <div class="heading"><h2>依赖选择</h2><button id="reset" type="button">恢复默认</button></div>
+  <p class="muted">外接只配置地址与凭据。只有选择“本机部署”才会列出对应的本机启动命令。</p>
+  <div id="choices"></div>
+  <footer>首次安装使用新目录。已有实例请使用原安装目录及原配置升级。不要在此页输入密码或主密钥。</footer>
+</aside>
+<article>
+  <div id="error" role="alert" hidden></div>
+  <div id="result">
+    <div class="heading"><h2>本机服务 <span id="count"></span></h2><small>按启动顺序排列</small></div>
+    <div id="services" class="tags" aria-live="polite"></div>
+    <p id="external" class="muted"></p>
+    <section>
+      <div class="heading"><h3><span class="n">1</span>检查发布包</h3><button data-copy="inspect">复制检查命令</button></div>
+      <p>在 ZIP 与同名 .sha256 所在目录运行。核对通过才列出选定文件，不写入安装目录。</p>
+      <pre id="inspect"></pre>
+      <details open><summary>查看目录、挂载与用途</summary><pre id="tree" class="light"></pre></details>
+    </section>
+    <section>
+      <div class="heading"><h3><span class="n">2</span>手动解压</h3><button data-copy="extract">复制解压命令</button></div>
+      <p>先确认上方清单。再次核对摘要，创建全新目录，再按所选范围解压。目录已存在则停止。</p>
+      <pre id="extract"></pre>
+    </section>
+    <section>
+      <div class="heading"><h3><span class="n">3</span>填写 .env.server</h3><button data-copy="env">复制配置模板</button></div>
+      <p>进入新目录，用权限 600 创建 .env.server。将下面的内容贴入文件，补齐空值并核对端口。每个新密码和主密钥应独立生成并备份。</p>
+      <pre id="edit"></pre>
+      <details><summary>展开本次配置模板</summary><pre id="env" class="light"></pre></details>
+      <details id="sdkSection" hidden><summary>同机 SDK 的 .env.client 模板</summary>
+        <p>创建项目后填写真实项目 ID、编码、规则白名单和授权令牌。SDK 入口令牌独立生成。Redis 的地址、密码和库号与 server 一致。</p>
+        <button data-copy="sdkEnv">复制 SDK 模板</button>
+        <pre id="sdkEnv" class="light"></pre>
+      </details>
+      <p class="tip" id="notes"></p>
+    </section>
+    <section>
+      <div class="heading"><h3><span class="n">4</span>逐项检查和启动</h3><button data-copy="commands">复制命令清单</button></div>
+      <p>在新安装目录逐行执行。先确认每组服务名和启动结果，出现错误先停止并排查。模板默认只对本机发布端口。</p>
+      <pre id="commands"></pre>
+    </section>
+    <footer>服务正常后通过本机 9090 端口初始化管理员。此页展示首次部署操作。日常升级在原目录使用 bash install-release.sh 加本次 ZIP 文件名。</footer>
+  </div>
+</article>
+</main>
+<script id="plan">
+function planDeployment(choices, archive, destination) {
+  if (!/^[a-zA-Z0-9][A-Za-z0-9_.-]*\.zip$/.test(archive)) throw Error('请只填 ZIP 文件名，使用字母、数字、点、下划线或短横线。')
+  if (!/^\/(?:[A-Za-z0-9_~.-]+\/)+[A-Za-z0-9_~.-]+$/.test(destination) || destination.split('/').some(part => ['.', '..'].includes(part))) {
+    throw Error('请输入新的绝对路径，例如 /opt/tianshu。不要使用空格或相对路径。')
+  }
+  const local = key => choices[key] === 'local'
+  const enabled = key => local(key) || choices[key] === 'external'
+  if (enabled('kibana') && !enabled('es')) throw Error('使用 Kibana 时，请明确选择 Elasticsearch 的位置。')
+  const services = []
+  const files = ['.env.server.example', 'install-release.sh', 'deploy.py', 'compose-down.sh', 'SHA256SUMS.txt', 'BUILD-INFO.txt', 'README-DEPLOY.md',
+    'docker/docker-compose.server.yml', 'docker/nginx/default.conf', 'docker/nginx/proxy.conf', 'docker/runtime/server.jar', 'docker/runtime/dist/*']
+  const paths = ['.env.server                  由你创建，填写本机配置', 'docker/runtime/server.jar   应用制品', 'docker/runtime/dist/        控制台',
+    'docker/nginx/               Web 代理配置', 'docker/docker-compose.server.yml   仅 server 和 web', '命名卷 · server-logs、model-files']
+  const env = ['DEPLOY_PROJECT=tianshu-server', 'ENGINE_NETWORK=tianshu-server-engine', 'RUNTIME_DIR=./runtime', 'SERVER_REPLICAS=2',
+    'APP_BIND_ADDRESS=127.0.0.1', 'FRONTEND_PORT=9090', 'SERVER_PUBLIC_BIND_ADDRESS=127.0.0.1', 'SERVER_PUBLIC_PORT=8080',
+    'CORS_ALLOWED_ORIGIN_PATTERNS=http://127.0.0.1:9090', 'RULE_AUTH_MASTER_KEY=', 'RULE_GLOBAL_ACCESS_ENABLED=false',
+    '', 'MYSQL_HOST=' + (local('mysql') ? 'mysql' : ''), 'MYSQL_PORT=3306', 'MYSQL_DATABASE=rule_engine', 'MYSQL_USERNAME=rule_engine_app', 'MYSQL_PASSWORD=',
+    'REDIS_HOST=' + (local('redis') ? 'redis' : ''), 'REDIS_PORT=6379', 'REDIS_DATABASE=0', 'REDIS_PASSWORD=',
+    'ENGINE_SFTP_HOST=' + (local('sftp') ? 'sftp' : ''), 'ENGINE_SFTP_PORT=2222', 'ENGINE_SFTP_USERNAME=engine-storage', 'ENGINE_SFTP_PASSWORD=', 'ENGINE_SFTP_HOST_FINGERPRINT=']
+  const notes = ['核对外部依赖的真实端口、账号和地址。首次启动 server 会核对并升级目标库结构，使用已有库前请先备份。']
+  const steps = []
+  function compose(stack, service, options = '') {
+    const cmd = 'docker compose --env-file ' + (service === 'runtime-sdk' ? '.env.client' : '.env.server') + ' ' +
+      stack.map(file => '-f docker/' + file).join(' ') + (stack.includes('docker-compose.python.yml') ? ' --profile python-runtime' : '')
+    services.push(service)
+    steps.push('# ' + service, cmd + ' config --services', cmd + ' up -d --no-deps --wait ' + options + service)
+    return cmd
+  }
+  function component(key, service = key, options = '') {
+    const file = 'docker-compose.' + key + '.yml'
+    files.push('docker/' + file)
+    return compose([file], service, options)
+  }
+  if (['sftp','es','kibana','clamd'].some(local) && !['mysql','redis','kafka'].some(local)) {
+    env.push('ENGINE_NETWORK_EXTERNAL=true')
+    steps.push('# 本机独立组件使用共享网络。若已单独准备好同名网络，跳过创建。', 'docker network create tianshu-server-engine')
+    paths.push('已有或手动创建的网络 · tianshu-server-engine')
+  }
+  if (local('mysql')) {
+    files.push('docker/credit-example.compose.yml', 'docker/rule-engine-mysql/conf.d/itlubber.cnf')
+    env.push('MYSQL_ROOT_PASSWORD=', 'MYSQL_BIND_ADDRESS=127.0.0.1')
+    paths.push('docker/rule-engine-mysql/   conf.d、data、logs。示例定义仅供解析，不导入样例')
+    component('mysql')
+  }
+  if (local('redis')) {
+    files.push('docker/rule-engine-redis/redis.conf')
+    env.push('REDIS_BIND_ADDRESS=127.0.0.1')
+    paths.push('docker/rule-engine-redis/   redis.conf、data、logs')
+    component('redis')
+  }
+  if (enabled('kafka')) {
+    env.push('RULE_KAFKA_ENABLED=true', 'KAFKA_BOOTSTRAP_SERVERS=' + (local('kafka') ? 'kafka:19092' : ''), 'KAFKA_SERVER_APPLICATION_JSON=')
+    notes.push('Kafka 消费需要配置认证、主题及真实项目 ID 的绑定。')
+    if (local('kafka')) {
+      files.push('docker/rule-engine-kafka/start-kafka.sh')
+      env.push('KAFKA_BIND_ADDRESS=127.0.0.1', 'KAFKA_ADVERTISED_HOST=127.0.0.1', 'KAFKA_USERNAME=tianshu', 'KAFKA_PASSWORD=')
+      paths.push('docker/rule-engine-kafka/   启动文件。命名卷 kafka-data')
+      component('kafka')
+    }
+  }
+  if (local('sftp')) {
+    const stack = ['docker-compose.sftp.yml','docker-compose.sftp.engine-network.yml']
+    files.push(...stack.map(file => 'docker/' + file))
+    env.push('ENGINE_SFTP_BIND_ADDRESS=127.0.0.1','SFTP_SERVER_JAR=./rule-engine-sftp/server.jar')
+    paths.push('docker/rule-engine-sftp/    独立 JAR。命名卷 sftp-data')
+    steps.push('test ! -e docker/rule-engine-sftp/server.jar && install -D -m 0644 docker/runtime/server.jar docker/rule-engine-sftp/server.jar')
+    const cmd = compose(stack, 'sftp')
+    steps.push(cmd + " logs --no-color sftp | grep 'SFTP host fingerprint' | tail -1", '# 核对本次指纹，将完整 SHA256 值填入 ENGINE_SFTP_HOST_FINGERPRINT 后继续', 'vi .env.server')
+  } else notes.push('外部 SFTP 的 SHA256 指纹由服务提供方确认。')
+  if (enabled('clamd')) {
+    env.push('UPLOAD_ANTIVIRUS_HOST=' + (local('clamd') ? 'upload-clamd' : ''), 'UPLOAD_ANTIVIRUS_PORT=3310')
+    if (local('clamd')) {
+      paths.push('命名卷 · signatures（病毒库）')
+      component('clamd','upload-clamd','--wait-timeout 900 ')
+    }
+  } else notes.push('上传模型等需要扫描的文件前请配置 ClamD。')
+  if (enabled('es')) {
+    env.push('RULE_SEARCH_ENABLED=true','RULE_SEARCH_URL=' + (local('es') ? 'http://elasticsearch:9200' : ''),'RULE_SEARCH_USERNAME=','RULE_SEARCH_PASSWORD=',
+      'ELASTICSEARCH_MANAGED_BOOTSTRAP=' + local('es'))
+    if (local('es')) {
+      files.push('docker/es-authorization.compose.yml', 'docker/rule-engine-elasticsearch/bootstrap_es.py',
+        'docker/rule-engine-elasticsearch/kibana_access.py','docker/rule-engine-elasticsearch/log_replica_policy.py')
+      env.push('ELASTICSEARCH_BOOTSTRAP_PASSWORD=')
+      paths.push('docker/rule-engine-elasticsearch/   授权工具、data、logs')
+      steps.push('install -d -m 0770 -o 1000 -g 0 docker/rule-engine-elasticsearch/data docker/rule-engine-elasticsearch/logs')
+      const cmd = component('elasticsearch')
+      steps.push('# 本机 ES 的一次性授权任务', cmd + ' run --rm --no-deps es-authorization')
+    } else notes.push('外部 ES 填写已有写入账号，或单独提供 RULE_SEARCH_API_KEY。无需本机 ES 管理员密码。')
+  }
+  if (enabled('kibana')) {
+    env.push('KIBANA_PUBLIC_URL=', 'KIBANA_INTERNAL_URL=' + (local('kibana') ? 'http://kibana:5601/es' : ''))
+    if (local('kibana')) {
+      files.push('docker/docker-compose.kibana.yml')
+      paths.push('命名卷 · kibana-service-auth')
+      if (local('es')) {
+        files.push('docker/rule-engine-elasticsearch/bootstrap_kibana.py')
+        steps.push('# 本机 Kibana 的一次性授权任务', 'docker compose --env-file .env.server -f docker/docker-compose.kibana.yml run --rm --no-deps kibana-bootstrap')
+      }
+      else {
+        env.push('KIBANA_MANAGED_BOOTSTRAP=false','KIBANA_SERVICE_ACCOUNT_TOKEN=')
+        notes.push('本机 Kibana 连接外部 ES 需填已有服务令牌。')
+      }
+      compose(['docker-compose.kibana.yml'], 'kibana')
+    }
+  }
+  const stack = ['docker-compose.server.yml']
+  if (enabled('python')) {
+    env.push('PYTHON_MANAGEMENT_TOKEN=', 'PYTHON_EXECUTION_TOKEN=')
+    notes.push('Python 管理与执行令牌各至少 32 位，分别填写不同值。')
+    if (local('python')) {
+      files.push('docker/docker-compose.python.yml','docker/runtime/python-runtime/*')
+      paths.push('docker/runtime/python-runtime/   运行源码。命名卷 python-state、python-incoming、python-exports')
+      stack.push('docker-compose.python.yml')
+      compose(stack, 'python-runtime','--build ')
+    } else {
+      files.push('docker/compose.python-external.yml')
+      stack.push('compose.python-external.yml')
+      env.push('RULE_PYTHON_ENDPOINTS=', 'PYTHON_CLIENT_TLS_DIR=', 'PYTHON_SHARED_EXCHANGE_DIR=')
+      paths.push('外部 Python · 挂载已有证书目录和共享交换目录，不创建宿主机路径')
+      notes.push('外部 Python 需现有共享交换目录与 mTLS 证书目录，含 ca.crt、client.crt、client.key。')
+    }
+  }
+  compose(stack, 'server')
+  compose(stack, 'web')
+  let sdkEnv = ''
+  if (local('sdk')) {
+    sdkEnv = ['DEPLOY_PROJECT=tianshu-client','ENGINE_NETWORK=tianshu-server-engine','ENGINE_NETWORK_EXTERNAL=true',
+      'RUNTIME_RULE_SERVER_URL=http://web:8080','APP_BIND_ADDRESS=127.0.0.1','RULE_AUTH_TYPE=LEGACY_TOKEN',
+      'RUNTIME_PROJECT_ACCESS_TOKEN=','RUNTIME_RULE_PROJECT_ID=','RUNTIME_RULE_PROJECT_CODE=','SDK_RULE_ALLOWED_CODES=',
+      'SDK_ACCESS_TOKEN=','RUNTIME_CORS_ALLOWED_ORIGINS=http://127.0.0.1:9090','REDIS_HOST=' + (local('redis') ? 'redis' : ''),
+      'REDIS_PORT=6379','REDIS_DATABASE=0','REDIS_PASSWORD='].join('\n')
+    files.push('.env.client.example','docker/runtime/runtime.jar')
+    paths.push('.env.client、docker/runtime/runtime.jar   SDK 专用配置和制品。命名卷 runtime-sdk-logs、runtime-orders')
+    steps.push('# 按模板填写独立 .env.client，使用当前安装的项目凭据和可达的 server、Redis 地址', '(umask 077; set -C; : > .env.client) &&', 'vi .env.client')
+    component('client','runtime-sdk')
+  }
+  const globs = files.map(file => "'" + file + "'").join(' ')
+  const check = 'sha256sum ' + archive + ' | cmp - ' + archive + '.sha256'
+  return { files, services, sdkEnv, env:env.join('\n'), tree:destination + '/\n' + paths.map(item => '  ' + item).join('\n'),
+    inspect:check + ' &&\nunzip -Z1 ' + archive + ' ' + globs,
+    extract:check + ' &&\nmkdir -m 0755 ' + destination + ' &&\nunzip -n ' + archive + ' ' + globs + ' -d ' + destination,
+    edit:'cd ' + destination + ' &&\n(umask 077; set -C; : > .env.server) &&\nvi .env.server',
+    notes:notes.join(' '), commands:steps.join('\n') }
+}
+</script>
+<script>
+const byId = id => document.getElementById(id)
+const options = [
+  ['mysql','MySQL','业务数据与配置','external'],
+  ['redis','Redis','会话、缓存和规则推送','external'],
+  ['sftp','SFTP','模型与平台文件存储','external'],
+  ['kafka','Kafka','执行日志上报','off'],
+  ['es','Elasticsearch','日志检索','off'],
+  ['kibana','Kibana','日志分析，需指定 ES','off'],
+  ['clamd','ClamD','文件上传扫描','off'],
+  ['python','Python Runtime','Python 模型推理','off'],
+  ['sdk','SDK Runtime','独立客户端运行时','off'],
+]
+const labels = { external:'外部已有', local:'本机部署', off:'不启用' }
+for (const [key,title,desc,initial] of options) {
+  if (key === 'mysql' || key === 'kafka') {
+    const group = document.createElement('p')
+    group.className = 'group'
+    group.textContent = key === 'mysql' ? '运行必需' : '按业务启用'
+    byId('choices').append(group)
+  }
+  const row = document.createElement('label')
+  row.className = 'row'
+  const name = document.createElement('span')
+  name.textContent = title
+  const hint = document.createElement('small')
+  hint.textContent = desc
+  name.append(hint)
+  const input = document.createElement('select')
+  input.setAttribute('aria-label',title)
+  input.id = key
+  const modes = initial === 'external' ? ['external','local'] : key === 'sdk' ? ['off','local'] : ['off','external','local']
+  for (const mode of modes) input.add(new Option(labels[mode],mode))
+  row.append(name,input)
+  byId('choices').append(row)
+}
+function refresh() {
+  const choices = {}
+  for (const [key] of options) {
+    choices[key] = byId(key).value
+    byId(key).classList.toggle('local',choices[key] === 'local')
+  }
+  try {
+    const plan = planDeployment(choices, byId('archive').value.trim(), byId('destination').value.trim())
+    byId('sdkSection').hidden = !plan.sdkEnv
+    byId('sdkEnv').textContent = plan.sdkEnv
+    byId('error').hidden = true
+    byId('result').hidden = false
+    byId('count').textContent = '· ' + plan.services.length + ' 项'
+    byId('services').replaceChildren(...plan.services.map(service => {
+      const tag = document.createElement('span')
+      tag.className = ['server','web'].includes(service) ? 'tag' : 'tag dependency'
+      tag.textContent = service
+      return tag
+    }))
+    const external = options.filter(([key]) => choices[key] === 'external').map(item => item[1])
+    byId('external').textContent = external.length ? '仅连接 · ' + external.join('、') : '当前未选择外部服务'
+    for (const id of ['inspect','tree','extract','env','edit','notes','commands']) byId(id).textContent = plan[id]
+  } catch (error) {
+    byId('result').hidden = true
+    byId('error').hidden = false
+    byId('error').textContent = error.message
+  }
+}
+byId('reset').onclick = () => {
+  for (const [key,,,initial] of options) byId(key).value = initial
+  refresh()
+}
+document.querySelector('aside').addEventListener('input',refresh)
+for (const button of document.querySelectorAll('[data-copy]')) {
+  const caption = button.textContent
+  button.onclick = async () => {
+    const node = byId(button.dataset.copy)
+    try {
+      await navigator.clipboard.writeText(node.textContent)
+      button.textContent = '已复制'
+    } catch {
+      const detail = node.closest('details')
+      if (detail) detail.open = true
+      window.getSelection().selectAllChildren(node)
+      button.textContent = '已选中，请手动复制'
+    }
+    setTimeout(() => {button.textContent = caption},2000)
+  }
+}
+refresh()
+</script>
+</body>
+</html>

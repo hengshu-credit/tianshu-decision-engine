@@ -94,7 +94,8 @@ test('首次准备实际发布文件，校验失败可重试，重复执行保�
     for (const secret of secrets) {
       assert.ok(secret && !template.includes(secret) && !(local.stdout + local.stderr).includes(secret))
     }
-    assert.equal(readFileSync(path.join(localPath, 'called.log'), 'utf8').trim(), 'start core\nverify core')
+    assert.equal(existsSync(path.join(localPath, 'called.log')), false, '旧准备入口不得执行任何服务命令')
+    assert.doesNotMatch(local.stdout, /start core|已核验/)
     assert.notEqual(prepareFiles('--local', 'local install').status, 0)
     assert.equal(readFileSync(path.join(localPath, '.env.server'), 'utf8'), localEnv)
 

@@ -193,4 +193,4 @@ volumes:
 networks:
   rule-engine:
     name: ${ENGINE_NETWORK:-${DEPLOY_PROJECT:-tianshu-server}-engine}
-    driver: bridge
+    external: ${ENGINE_NETWORK_EXTERNAL:-false}

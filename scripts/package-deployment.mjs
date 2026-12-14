@@ -47,6 +47,14 @@ export function testDescription(withTests, skipJavaBuild) {
   return skipJavaBuild ? '前端 lint 和单元测试；复用 Java 产物，未运行后端测试' : '后端测试、前端 lint 和单元测试'
 }
 
+export const entryScripts = ['install-release.sh', 'compose-down.sh']
+
+export function writeDeploymentSelector(sourceRoot, stageRoot, archiveName) {
+  if (!/^tianshu-deployment-[a-z0-9_-]+\.zip$/i.test(archiveName)) throw new Error('发布包名称无效')
+  const html = readFileSync(path.join(sourceRoot, 'docs/deployment-selector.html'), 'utf8')
+  writeFileSync(path.join(stageRoot, 'DEPLOY.html'), html.replace('tianshu-deployment-VERSION.zip', archiveName))
+}
+
 export function writeDeploymentReadme(sourceRoot, stageRoot) {
   // 入口路径使用 ASCII，兼容对 ZIP UTF-8 文件名支持不一致的解压工具。
   writeFileSync(path.join(stageRoot, 'README-DEPLOY.md'), readFileSync(path.join(sourceRoot, 'docs', 'server-upload.md'), 'utf8')
@@ -81,7 +89,7 @@ function listFiles(directory) {
 
 async function main() {
   if (process.argv.includes('--help')) {
-    console.log('用法：node scripts/package-deployment.mjs [--with-tests] [--with-python-image]\nWindows: ./scripts/package-deployment.ps1\nmacOS/Linux: sh scripts/package-deployment.sh\n需要 Node.js 20.19+、Docker Linux 容器和现代 docker compose 或 docker-compose。\n输出 output/ 下的 ZIP、.zip.sha256、prepare-install.sh、install-release.sh 和 compose-down.sh。\n--with-python-image 同时交付本版 Python Runtime 的离线镜像 TAR 和 SHA256。')
+    console.log('用法：node scripts/package-deployment.mjs [--with-tests] [--with-python-image]\nWindows: ./scripts/package-deployment.ps1\nmacOS/Linux: sh scripts/package-deployment.sh\n需要 Node.js 20.19+、Docker Linux 容器和现代 docker compose 或 docker-compose。\n输出 output/ 下的 ZIP、.zip.sha256、离线清单 DEPLOY.html、install-release.sh 和 compose-down.sh。\n--with-python-image 同时交付本版 Python Runtime 的离线镜像 TAR 和 SHA256。')
     return
   }
   for (const arg of process.argv.slice(2)) {
@@ -135,7 +143,7 @@ async function main() {
     writeFileSync(`${pythonArchive}.sha256`, `${await sha256(pythonArchive)}  ${path.basename(pythonArchive)}\n`)
   }
   cpSync(path.join(sourceRoot, 'scripts/deploy.py'), path.join(stageRoot, 'deploy.py'))
-  const entryScripts = ['prepare-install.sh', 'install-release.sh', 'compose-down.sh']
+  writeDeploymentSelector(sourceRoot, stageRoot, `${archiveName}.zip`)
   for (const script of entryScripts) cpSync(path.join(sourceRoot, 'scripts', script), path.join(stageRoot, script))
   writeDeploymentReadme(sourceRoot, stageRoot)
   if (configRoot) for (const name of ['.env.server', '.env.client']) cpSync(path.join(configRoot, name), path.join(stageRoot, name))
@@ -173,9 +181,9 @@ async function main() {
     `构建平台：${buildPlatform}`, `构建镜像：${mavenImage} / ${nodeImage}`,
     `Python Runtime 离线镜像：${withPythonImage ? `${path.basename(pythonArchive)}（PYTHON_RUNTIME_IMAGE=${pythonImage}）` : '未构建'}`,
     `配置：${configRoot ? '附带指定配置；升级保留服务器现有配置' : '仅含示例模板，不含本机凭据'}`,
-    ...(configRoot ? [] : [`同机全新安装：bash prepare-install.sh --local /root/tianshu-decision-engine ${archiveName}.zip，默认仅本机访问。`]),
-    `已有安装日常更新在安装目录执行 bash install-release.sh ${archiveName}.zip，详细说明见 README-DEPLOY.md。`,
-    '单独启动服务：bash install-release.sh start mysql（也支持 redis、es、python 等）；附加 --dry-run 可预览实际 Compose 命令。',
+    '首次部署请打开 DEPLOY.html，手动选择本机服务，预览目录和解压命令。默认依赖外接，仅列出 server 与 web。',
+    `已有安装日常更新在原目录执行 bash install-release.sh ${archiveName}.zip，详细说明见 README-DEPLOY.md。`,
+    '逐项启动服务请使用部署清单中的 docker compose 命令。外部依赖仅填写连接参数。',
     '目录布局：外层 config/docker 管理生效配置和共享服务，deploy-prod/current 为当前应用，previous 保留上一版。',
     '旧 deploy-prod 首次使用 --adopt-layout 整理；外层原 env 仅为备份，不参与启动。普通更新不重启共享基础设施。',
     '数据库结构由 server 启动时按 schema.sql 比对、升级和复核，结果见 [SchemaUpgrade] 日志。'
@@ -188,8 +196,8 @@ async function main() {
   const digest = await sha256(archive)
   writeFileSync(`${archive}.sha256`, `${digest}  ${path.basename(archive)}\n`)
   const entry = path.join(outputRoot, 'install-release.sh')
-  for (const script of [...entryScripts, 'deploy.py']) cpSync(path.join(stageRoot, script), path.join(outputRoot, script))
-  console.log(`\n部署包：${archive}\nSHA256：${digest}\n校验文件：${archive}.sha256\n部署与更新入口：${entry}\n停止入口：${path.join(outputRoot, 'compose-down.sh')}\n在安装目录执行 bash install-release.sh ${path.basename(archive)}`)
+  for (const script of [...entryScripts, 'deploy.py', 'DEPLOY.html']) cpSync(path.join(stageRoot, script), path.join(outputRoot, script))
+  console.log(`\n部署包：${archive}\nSHA256：${digest}\n校验文件：${archive}.sha256\n首次部署清单：${path.join(outputRoot, 'DEPLOY.html')}\n更新入口：${entry}\n停止入口：${path.join(outputRoot, 'compose-down.sh')}\n已有安装更新时执行 bash install-release.sh ${path.basename(archive)}`)
   if (withPythonImage) console.log(`Python Runtime 离线镜像：${pythonArchive}\n校验文件：${pythonArchive}.sha256\nPYTHON_RUNTIME_IMAGE=${pythonImage}`)
 }
 

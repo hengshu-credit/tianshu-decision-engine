@@ -36,7 +36,7 @@ node scripts/package-deployment.mjs --with-tests
 
 ## 输出与配置
 
-`output/` 中生成时间戳目录、同名 ZIP、`.zip.sha256` 及配套脚本。新服务器上可用 `prepare-install.sh` 准备安装文件，已有服务器用 `install-release.sh` 更新。[按步骤安装或更新](deployment-quickstart.md)
+`output/` 中生成时间戳目录、同名 ZIP、`.zip.sha256` 及配套脚本。首次部署打开同目录的 `DEPLOY.html`，手动选择文件和本机服务。选择页预填实际 ZIP 文件名，可直接离线打开。已有服务器用 `install-release.sh` 更新。[按步骤安装或更新](deployment-quickstart.md)
 
 - `docker/runtime/server.jar`、`runtime.jar`（CPU ONNX）及 `dist/`。
 - 应用 Compose、Nginx/Kafka 配置和两份 `.env.*.example` 模板。

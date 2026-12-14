@@ -406,7 +406,7 @@ Java/Spring Bean 原生实现属于可信服务器代码能力，配置、导入
 
 在「项目管理 → 全局项目鉴权」统一配置合作方的 Basic、API Key 或 HMAC 凭据。凭据可执行全局规则和实验，也可明确授权指定或全部项目；全部项目引擎客户端使用独立的 Ed25519 密钥。[全局项目鉴权与授权范围](docs/institution-auth.md)
 
-新主机只需要同机核心服务时，将安装脚本、标准发布 ZIP 与匹配的校验文件放在同一目录，执行 `bash prepare-install.sh --local /root/tianshu-decision-engine`。初始化后仅监听本机，访问 `http://127.0.0.1:9090/` 创建首个管理员。请备份新生成的 `.env.server`。已有环境继续在原安装目录使用 `bash install-release.sh 本次发布包.zip`。
+**首次部署**打开[离线部署清单](docs/deployment-selector.html)或本次发布件中的 `DEPLOY.html`，选择哪些组件在本机运行。页面列出文件、目录、空白配置模板和逐项启动命令。外部 MySQL、Redis、SFTP 仅需填写连接信息，默认只启动 `server` 和 `web`。可选组件没有选中就不会生成对应的本机服务。已有安装仍在原目录执行 `bash install-release.sh 本次发布包.zip`。
 
 首次安装和已有环境更新请使用[天枢从零部署与版本更新教程](docs/deployment-quickstart.md)。教程提供六项基础服务、JAR / 分离 / full 三种启动方式，以及同域 Kibana Discover、机构 SFTP、三个演示项目、升级与日志对账命令。
 

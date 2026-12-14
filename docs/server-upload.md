@@ -2,13 +2,19 @@
 
 **当前实现为重启式更新，会中断应用。** 针对 16 GB / 4 核或更高配置，目标方案采用常驻网关和蓝绿双版本，设计及实施缺口见 [蓝绿部署设计](blue-green-deployment-design.md)。本页命令尚不具备在线切流能力。
 
-## 空目录快速安装
+## 首次部署先选服务
 
-只需同机核心服务时，将本版 `prepare-install.sh`、唯一一份标准引擎 ZIP 和匹配的 `.zip.sha256` 放在同一上传目录，从该目录执行 `bash prepare-install.sh --local /root/tianshu-decision-engine`。脚本生成独立配置并启动、核验 MySQL、Redis、SFTP、server 和 web。首次登录使用本机端口 9090。外部依赖、私有配置和已有安装请使用对应流程。详见[同机快速安装](deployment-quickstart.md#同机快速安装)。
+在电脑上打开发布包旁的 **DEPLOY.html**。填写发布包文件名和新的安装目录，逐个选择服务。页面只列出将解压的文件、会使用的目录和命令。先核对清单，确认后自行在服务器执行。无需初始化脚本。
+
+- **外部已有**只在 .env.server 填地址、端口和凭据。默认 MySQL、Redis、SFTP 均外接，不创建这些服务的本机容器、目录或数据卷。
+- **本机部署**只添加选中服务所需的文件和独立 Compose 操作。例如只选 SFTP 时保留现有 MySQL 和 Redis 地址。
+- **不启用**不加入本次清单。Kafka、ES、Kibana、ClamD、Python 和独立 SDK 按需选择。
+
+详细文件和目录说明见[从零部署与更新](deployment-quickstart.md#目录与服务选择)。新安装的平铺目录使用根目录 .env.server，只有独立 SDK 需要另配 .env.client。完整 ZIP 请另行保存，便于按需提取文件和对应源码。
 
 ## 已有共享目录
 
-固定外层目录为 `/root/tianshu-decision-engine`。外层原有 `.env.server`、`.env.client` 只是备份，**不作为启动配置**；当前运行配置来自旧 `deploy-prod` 内的 env。一次性整理后，生效配置放到外层 `config/`，MySQL、Redis、Kafka 和固定部署定义放到外层 `docker/`，内层只管理应用版本。
+以下仅适用于已有共享布局。固定外层目录为 `/root/tianshu-decision-engine`。外层原有 `.env.server`、`.env.client` 只是备份，**不作为启动配置**；当前运行配置来自旧 `deploy-prod` 内的 env。一次性整理后，生效配置放到外层 `config/`，MySQL、Redis、Kafka 和固定部署定义放到外层 `docker/`，内层只管理应用版本。
 
 ```text
 /root/tianshu-decision-engine/
@@ -48,13 +54,13 @@ Compose 自动兼容现代 `docker compose` 与 `docker-compose`，优先前者�
 
 ## Elasticsearch
 
-启用 ES 后，应用安装、更新和 `start server` 会自动用生效的服务端 env 核对日志权限。`start es` 启动 ES 后等待授权成功。`start kibana` 核对宿主机端口，再连接 ES 准备服务令牌和 Discover 访问。凭据缺失或同名角色冲突会在更新停旧应用前报错。旧标准写入角色会补齐 `operations` 索引。可在 `/api/rule/ops/execution-metrics` 检查 `logSearch.schemaReady`。 [授权范围及外部集群](../docker/rule-engine-elasticsearch/README.md#已有服务账号升级)
+外部 ES 仅填写已有的连接和写入凭据，并设置 `ELASTICSEARCH_MANAGED_BOOTSTRAP=false`。外部 Kibana 仅设置访问地址。选择本机 ES 或 Kibana 时才执行清单中对应的部署和授权步骤。如果使用外部 ES 和本机 Kibana，请配置现有的服务令牌，跳过本地授权引导。
 
 已运行天枢的安装先核对 ES 挂载。新装 ES 时，在外层 `docker/rule-engine-elasticsearch/` 准备 `data/` 和 `logs/`，再启动 `docker/docker-compose.elasticsearch.yml`。此前使用命名卷时，先从旧集群制作快照，并在新目录恢复和核对原索引，再启用引擎写入。[ES 部署与迁移步骤](../docker/rule-engine-elasticsearch/README.md)
 
 ## 默认文件服务
 
-先部署一台独立 SFTP，配置全部业务节点的地址、服务凭据和主机指纹，再启动应用。已有部署需要合并新 Compose 环境项，并搬迁上一版的上传目录与主机密钥。[独立 SFTP 部署与升级](../docker/README.md#启动独立-sftp)
+已有外部 SFTP 时，所有业务节点配置其地址、服务凭据和可信主机指纹即可。选择本机 SFTP 时先按清单独立启动它。已有部署需要合并新 Compose 环境项，并搬迁上一版的上传目录与主机密钥。[独立 SFTP 部署与升级](../docker/README.md#启动独立-sftp)
 
 ## 模型与素材上传扫描
 
@@ -72,41 +78,18 @@ docker compose --env-file .env.server -f docker/docker-compose.clamd.yml up -d -
 
 ## 单独启动服务
 
-在安装目录执行 `bash install-release.sh services` 可查看服务名、简称和对应的 Compose 文件。一次可以选择多个服务，脚本按启动顺序逐个等待就绪，遇到失败会报告服务名，修正后可用原命令重试。
+按已选择的 Compose 文件逐项核对服务名，使用明确的服务名和 `--no-deps`。以下针对新安装的平铺目录，已整理布局改用 `--env-file config/.env.server`，并保留原项目名、覆盖文件和副本数。
 
-| 场景 | 命令 |
-| --- | --- |
-| 同机首次安装 | 用 `bash prepare-install.sh 安装目录 发布包.zip` 准备空目录。在该目录填好 env 后运行 `bash install-release.sh start core`，启动 MySQL、Redis、SFTP、server 和 Web。 |
-| 同机增加可选组件 | 例如首次运行 `bash install-release.sh start core kafka es python`。只选择本机需要的服务，远端数据库部署不使用 core。 |
-| 查看计划 | `bash install-release.sh start core es --dry-run` |
-| 核对运行态 | `bash install-release.sh verify core`，或用 `bash install-release.sh verify all` 核对本安装已部署组件 |
-| 日常更新 | `bash install-release.sh 发布包.zip` |
-| 旧部署首次加入随包 ES | 配好 ES 连接、账号和管理员密码，并设置 `RULE_SEARCH_ENABLED=true`，运行 `bash install-release.sh 发布包.zip --with es`。先启动和授权 ES，再更新应用。仅使用远程 ES 时按日常更新执行。 |
-| 同机首次启动 ES 和 Kibana | 配好同一引擎网络、账号及 Kibana 端口后执行 `bash install-release.sh start es kibana`。已有 ES 时可只选 `kibana`。旧 Elasticvue 占用目标端口时先按[切换步骤](../docker/rule-engine-elasticsearch/README.md#从-elasticvue-切换)处理。 |
+~~~bash
+docker compose --env-file .env.server -f docker/docker-compose.server.yml config --services
+docker compose --env-file .env.server -f docker/docker-compose.server.yml up -d --no-deps --wait server
+docker compose --env-file .env.server -f docker/docker-compose.server.yml up -d --no-deps --wait web
+docker compose --env-file .env.server -f docker/docker-compose.server.yml ps
+~~~
 
-同机 core 使用 `MYSQL_HOST=mysql`、`REDIS_HOST=redis`、`ENGINE_SFTP_HOST=sftp`、`ENGINE_SFTP_PORT=2222`，网络名和凭据按部署配置。`supplier` 为独立的模拟供应商；样例导入继续使用显式的 example-data 流程。首次启用 Python 的已有 server 需加载 Python 覆盖配置；启动 runtime 后按日常更新重建应用。
+如果使用外部依赖，到此即可。若单独增加本机组件，先核对所需文件和环境变量，按[分项启动步骤](deployment-quickstart.md#2-只启动明确选择的本机服务)操作。外部 ES 设置 `ELASTICSEARCH_MANAGED_BOOTSTRAP=false` 并使用已有写入凭据。外部 Python 使用 `compose.python-external.yml`，该文件仅为 server 添加连接和现有挂载。
 
-不带检索环境变量映射的旧 server 由安装器叠加随包兼容配置，沿用原项目和 Compose 定义。标准 ES 采用的 `data`、`logs` 目录可由安装器补齐；Linux 非 root 且非 UID 1000 的环境按脚本提示准备目录。更早的内置 SFTP 安装需先衔接独立 SFTP，保留原文件和主机密钥、核对端口和原网关转发，再切换应用。使用 `--with sftp` 时可设 `SFTP_SERVER_JAR=./rule-engine-sftp/server.jar`，安装器会从已校验的 ZIP 补齐缺少的独立制品。
-
-在安装目录运行以下任意一条命令。首次准备完成，或新版 ZIP 通过校验并补齐部署定义后，安装器会在安装目录登记本次授权文件和配套入口。登记早于应用停服和制品切换。应用预检失败时，修正配置后可以在同一目录启动依赖服务，再重试更新。完整 ZIP 的解压路径会打印在终端，授权器仍按包内清单逐文件核验。
-
-```bash
-bash install-release.sh start mysql
-bash install-release.sh start redis
-bash install-release.sh start es
-bash install-release.sh start python
-```
-
-`start` 还支持 `kafka`、`sftp`、`clamd`、`kibana`、`server`、`web` 和 `sdk`。脚本优先使用 `docker compose`，也支持独立的 `docker-compose` v2+。它对所选服务执行 `up -d --no-deps --wait`，配置改变时 Compose 重建对应容器；配置相同的服务复用原容器。启动后会核对容器运行状态、健康状态、副本数、实际环境变量和 Docker 网络。更新停服前，临时探测容器使用应用的网络、DNS 和主机映射对 MySQL、Redis、SFTP 的配置地址做限时 TCP 连接。远端服务与网络别名同样适用。随包 Java 镜像提供 bash 和 timeout。所用的外部网络、依赖服务、挂载目录和凭据须按[部署教程](deployment-quickstart.md)准备好。Python 首次接入引擎时还要按 [Python 模型包说明](python-model-packages.md)配置两端凭据并使 server 加载覆盖配置。
-
-加 `--dry-run` 可以先查看项目名、环境文件和 Compose 文件。脚本识别本安装运行中或已停止容器的配置，以及共享布局中已登记的项目。全新安装默认使用各服务的独立定义；首次使用 full 拓扑、原容器已被移除且曾指定项目名或覆盖文件时，可显式指定原配置。例如：
-
-```bash
-bash install-release.sh start mysql -p my-engine -f docker/docker-compose.full.yml --dry-run
-bash install-release.sh start python -p my-engine -f docker/docker-compose.full.yml
-```
-
-多个 `-f` 按原启动顺序填写。Python 会自动追加 `docker-compose.python.yml`，已有匹配镜像时直接使用本地镜像。显式追加 `--python-offline` 或配置 `pull_policy: never` 后，启动及更新预检仅使用本地镜像。共享布局从 `config/` 读取 env。单服务启动和发布更新共用安装目录的部署锁。Kibana 的引导在容器启动前自动执行。 [Python 离线镜像与启动](python-model-packages.md#启用-runtime)
+日常更新不附加任何基础服务。兼容的 `--with` 参数只用于明确增加本机依赖的场景。例外操作可能创建选定服务的目录和卷，先核对备份和变更窗口。可用 `bash install-release.sh verify all` 核验已部署组件。旧版的批量启动别名已停用。
 
 `verify` 只读检查，不重建容器。它读取当前安装实际使用的 Compose 项目、环境文件和覆盖文件，检查每个副本的状态、实际环境、网络和宿主机端口，并在对应容器执行 MySQL 应用账号查询、Redis 认证 PING、Web 首页及上游 readiness、Python 管理 RPC 等只读探测。server 列出 Kafka、ES、Kibana、ClamD 和 Python 的功能开关；脚本还会逐副本汇总本次启动最近 2000 行日志中的业务客户端探测结果。可选组件连接失败时，发布保留服务端原有降级行为，独立运行 verify 会返回失败。日志轮转后缺少记录时会明确提示。实际订单、Kafka 消费和计费链路仍需使用已授权的业务用例验收。发布完成后建议执行 `bash install-release.sh verify all`，发现配置漂移时先修正生效 env，再重试发布。
 
@@ -115,7 +98,7 @@ bash install-release.sh start python -p my-engine -f docker/docker-compose.full.
 | 现象 | 处理 |
 | --- | --- |
 | `ES 缺少写入用户名和密码` | 根据错误里的生效环境文件路径，填回原 `RULE_SEARCH_USERNAME` 和 `RULE_SEARCH_PASSWORD`，或原 `RULE_SEARCH_API_KEY`。首次开通使用独立写入身份。 |
-| `缺少已校验的 ES 授权器` | 用同版完整 ZIP 校验并登记入口。若本次包已经解压，在原安装根目录执行解压目录中的 `install-release.sh start es` 或 `start kibana`。 |
+| `缺少已校验的 ES 授权器` | 用同版完整 ZIP 校验并登记入口。外部 ES 仅核对已有写入账号。本机授权任务见部署清单。 |
 | Kibana 连接 ES 失败 | 同机随包部署先启动 ES 并等待授权成功。复用已有 ES 时核对容器可达的 `KIBANA_ELASTICSEARCH_URL` 和实际 Docker 网络。 |
 | ES 容器健康，Security API 持续返回 `503` | 安装器会在短暂恢复时重新核对现有授权。超时后检查集群健康、`.security` 主分片和数据盘空间，再用原命令重试。 |
 | Kibana 宿主机端口被占用 | 根据安装器报告定位占用容器。若是原 Elasticvue 且需要复用该端口，只停止该网页服务，再启动 Kibana。 |
@@ -125,16 +108,16 @@ bash install-release.sh start python -p my-engine -f docker/docker-compose.full.
 
 将与发布包一同提供的 `compose-down.sh` 放在安装目录，在该目录运行 `bash compose-down.sh --dry-run` 可查看目标项目和服务。运行 `bash compose-down.sh` 停止并移除 server、web 及已部署的 SDK 容器。需要同时关闭本安装管理的 MySQL、Redis、Kafka 等服务时，使用 `bash compose-down.sh --all`，也可加 `--dry-run` 预览。两种模式均保留数据卷和宿主机文件。停机脚本优先使用 `docker compose`，也支持独立的 `docker-compose` v2+。对于只能整组执行 `down` 的旧版 v2，脚本按选定服务执行 `stop` 和 `rm --force`，保留网络。
 
-## 首次部署和日常更新
+## 已有部署的日常更新
 
-在安装目录运行同一个 `install-release.sh`。首次将发布包旁的入口脚本、ZIP 和同名 `.zip.sha256` 上传到该目录并准备实际的服务端 env、主密钥和可连接的 MySQL、Redis。安装目录已有当前入口时，以后只需上传新 ZIP 和校验文件，替换命令中的包名即可。
+在原安装目录上传新 ZIP 和同名 `.zip.sha256`，保留现场配置与数据，并替换命令中的包名。
 
 ```bash
 cd /root/tianshu-decision-engine
 bash install-release.sh tianshu-deployment-具体版本.zip
 ```
 
-入口先校验指定 ZIP，再调用这次包内的 `deploy.py`。首次部署补齐应用 Compose 和 Nginx 配置，空库由 server 创建表和系统常量，随后在控制台注册超管。已有安装按原项目名和副本数更新 JAR 与前端。平铺目录读取根目录的有效 env，已整理布局读取 `config/`。可选变量和对象由生效 env 中的 `RULE_ENGINE_INITIAL_DATA_ENABLED` 控制。仍在使用强制关闭该开关的旧版入口时，可用本次随包脚本替换一次。
+入口先校验指定 ZIP，再调用这次包内的 `deploy.py`。解压暂存目录保留完整发布包文件，与生效的 docker/ 分开管理。只读取到外部地址不会触发本机组件安装。已有安装按原项目名和副本数更新 JAR 与前端。平铺目录读取根目录的有效 env，已整理布局读取 `config/`。可选变量和对象由生效 env 中的 `RULE_ENGINE_INITIAL_DATA_ENABLED` 控制。仍在使用强制关闭该开关的旧版入口时，可用本次随包脚本替换一次。
 
 入口为本次运行启用 `SPRING_SQL_INIT_MODE=always`。server 根据新包中的 `schema.sql` 自动检查目标库。更新前请备份数据库并确认应用账号有 `CREATE TEMPORARY TABLES` 和所需 DDL 权限。server 健康检查结束时，终端显示实际改表对象和结果，`applied=0` 表示受管表已符合要求。完整的 `[SchemaUpgrade]` 日志在终端列出的本次备份目录里，文件名为 `schema-upgrade.log`。平铺安装的备份在 `backups/update-*/`，已整理布局在 `deploy-prod/history/update-*/`。发布说明要求回填历史数据等显式迁移时，在同一命令后追加 `--migration-script /绝对路径/本次迁移.sh`。
 

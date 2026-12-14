@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 默认仅准备文件。--local 在空目录完成同机初始化、启动及核验。
+# 仅保留旧版文件准备兼容。新包请按 README-DEPLOY.md 手动选择解压内容。
 set -euo pipefail
 
 fail() { printf '%s\n' "$*" >&2; exit 1; }
@@ -102,14 +102,4 @@ if [[ -d "$target" ]]; then
   chmod --reference="$target" "$ready"
 fi
 mv -T -- "$ready" "$target"
-if $local_install; then
-  printf '同机配置已写入 %s/.env.server，请妥善备份。\n' "$target"
-  cd -- "$target"
-  if ! bash install-release.sh start core; then
-    fail '服务启动未完成，配置与数据已保留。排查后在安装目录执行 bash install-release.sh start core 继续。'
-  fi
-  bash install-release.sh verify core
-  printf '同机核心服务已核验。请从本机访问 http://127.0.0.1:9090/ 初始化管理员。\n'
-  exit 0
-fi
-printf '首次安装文件已准备好。\n安装目录：%s\n填写 %s/.env.server 后，同机基础部署执行 bash install-release.sh start core；查看组件用 bash install-release.sh services。\n' "$target" "$target"
+printf '首次安装文件已准备好。\n安装目录：%s\n请核对 .env.server 并逐项选择要在本机运行的服务。未启动任何服务。\n' "$target"
