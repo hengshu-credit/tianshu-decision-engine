@@ -281,3 +281,27 @@ body {
     }
   }
 }
+
+/* 窄屏让短筛选项共用一行，日期区间和操作保留整行。 */
+@media (min-width: 480px) and (max-width: 560px) {
+  .management-list-page .uiue-search-container.uiue-filter-toolbar > .el-form {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px 12px;
+
+    > .el-form-item {
+      min-width: 0;
+      margin: 0;
+
+      &:has(.el-range-editor),
+      &:not(:has(.el-form-item__label)) {
+        grid-column: 1 / -1;
+      }
+
+      .el-form-item__content > * {
+        min-width: 0;
+        max-width: 100%;
+      }
+    }
+  }
+}

@@ -21,6 +21,11 @@ import com.hengshucredit.rule.server.mapper.RuleDefinitionVersionMapper;
 import com.hengshucredit.rule.server.common.RuleGovernanceException;
 import com.alibaba.fastjson.JSON;
 import com.alibaba.fastjson.JSONObject;
+import com.hengshucredit.rule.server.controller.mgmt.RuleDefinitionController;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 import org.junit.Test;
 import org.springframework.test.util.ReflectionTestUtils;
 import com.baomidou.mybatisplus.core.metadata.IPage;
@@ -46,6 +51,49 @@ import static org.junit.Assert.assertTrue;
 public class RuleDefinitionServiceTest {
 
     @Test
+    public void projectRuleListFiltersBeforePaginationAndLoadsFieldsOnlyOnDemand() throws Exception {
+        TableInfoHelper.initTableInfo(new MapperBuilderAssistant(new Configuration(), ""), RuleDefinition.class);
+        RuleDefinitionService service = new RuleDefinitionService();
+        List<LambdaQueryWrapper<?>> queries = new ArrayList<>();
+        List<String> fieldReads = new ArrayList<>();
+        ReflectionTestUtils.setField(service, "baseMapper", mapper(RuleDefinitionMapper.class, (proxy, method, args) -> {
+            if ("selectPage".equals(method.getName())) {
+                queries.add((LambdaQueryWrapper<?>) args[1]);
+                RuleDefinition record = new RuleDefinition();
+                record.setId(15L);
+                return page(args[0]).setRecords(List.of(record));
+            }
+            return defaultValue(method.getReturnType());
+        }));
+        InvocationHandler fields = (proxy, method, args) -> {
+            if ("selectList".equals(method.getName())) {
+                fieldReads.add(proxy.getClass().getName());
+                return List.of();
+            }
+            return defaultValue(method.getReturnType());
+        };
+        ReflectionTestUtils.setField(service, "inputFieldMapper", mapper(RuleDefinitionInputFieldMapper.class, fields));
+        ReflectionTestUtils.setField(service, "outputFieldMapper", mapper(RuleDefinitionOutputFieldMapper.class, fields));
+        RuleDefinitionController controller = new RuleDefinitionController();
+        ReflectionTestUtils.setField(controller, "definitionService", service);
+        MockMvc mvc = MockMvcBuilders.standaloneSetup(controller).build();
+        String url = "/api/rule/definition/project-list/9";
+        mvc.perform(get(url).param("projectId", "123").param("publishedVersion", "17")
+                .param("ruleName", "分级").param("includeFields", "false")).andExpect(status().isOk());
+        String sql = queries.get(0).getSqlSegment().toLowerCase().replace("_", "");
+        assertTrue(sql, sql.contains("publishedversion"));
+        assertTrue(sql, sql.contains("ruledefinitionref"));
+        var values = queries.get(0).getParamNameValuePairs().values();
+        assertTrue(values.contains("17") || values.contains(17));
+        assertTrue(values.contains("%分级%"));
+        assertTrue(values.contains(9L));
+        assertFalse(values.contains(123L));
+        assertEquals(0, fieldReads.size());
+        mvc.perform(get(url)).andExpect(status().isOk());
+        assertEquals(2, fieldReads.size());
+    }
+
+    @Test
     @SuppressWarnings("unchecked")
     public void pagedDefinitionQueriesUseStableCreateTimeAndIdOrder() {
         TableInfoHelper.initTableInfo(new MapperBuilderAssistant(new Configuration(), ""), RuleDefinition.class);
@@ -61,8 +109,9 @@ public class RuleDefinitionServiceTest {
         ReflectionTestUtils.setField(service, "baseMapper", mapper);
 
         service.pageList(new RuleQueryDTO());
-        service.pageListForProject(1, 10, null, null, null,
-                null, null, null, null, null, null, null, null);
+        RuleQueryDTO query = new RuleQueryDTO();
+        query.setPageSize(10);
+        service.pageListForProject(null, query, true);
 
         assertEquals(2, sqlSegments.size());
         for (String sqlSegment : sqlSegments) {
@@ -140,8 +189,7 @@ public class RuleDefinitionServiceTest {
             return defaultValue(method.getReturnType());
         }));
 
-        IPage<RuleDefinition> page = service.pageListForProject(1, 20, 7L, null, null,
-                null, null, null, null, null, null, null, null);
+        IPage<RuleDefinition> page = service.pageListForProject(7L, new RuleQueryDTO(), true);
 
         assertEquals(1, page.getRecords().size());
         assertEquals(1, page.getRecords().get(0).getInputFieldsJson().size());
@@ -203,9 +251,7 @@ public class RuleDefinitionServiceTest {
                             return defaultValue(method.getReturnType());
                         }));
 
-        IPage<RuleDefinition> page = service.pageListForProject(
-                1, 20, 9L, null, null, null, null,
-                null, null, null, null, null, null);
+        IPage<RuleDefinition> page = service.pageListForProject(9L, new RuleQueryDTO(), true);
 
         assertNull(page.getRecords().get(0).getProjectBindingId());
         assertEquals(Long.valueOf(15L),

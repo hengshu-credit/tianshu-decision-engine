@@ -387,55 +387,19 @@ public class RuleDefinitionService extends ServiceImpl<RuleDefinitionMapper, Rul
      * 获取项目中可用的规则（包括项目级规则和已添加的全局规则）
      * 已添加的全局规则通过关联表 rule_definition_ref 来记录
      */
-    public IPage<RuleDefinition> pageListForProject(int pageNum, int pageSize, Long projectId, String modelType, String keyword, String scope, String status, String ruleCode, String ruleName, String createBeginTime, String createEndTime, String updateBeginTime, String updateEndTime) {
-        LambdaQueryWrapper<RuleDefinition> wrapper = new LambdaQueryWrapper<>();
-        wrapper.ne(RuleDefinition::getStatus, -1);
-
-        // 查询条件：项目级规则 OR 已关联到该项目的全局规则（通过关联表）
+    public IPage<RuleDefinition> pageListForProject(Long projectId, RuleQueryDTO query, boolean includeFields) {
+        // 路径中的项目限定可用范围。普通查询的 projectId 等值条件会排除已关联的全局规则。
+        LambdaQueryWrapper<RuleDefinition> wrapper = buildWrapper(query);
         if (projectId != null && projectId > 0) {
-            // 使用子查询来获取关联的全局规则ID
-            wrapper.and(w -> w
-                    .eq(RuleDefinition::getProjectId, projectId)
-                    .or()
-                    .exists("SELECT 1 FROM rule_definition_ref rdr WHERE rdr.definition_id = rule_definition.id AND rdr.project_id = " + projectId));
-        }
-
-        if (modelType != null && !modelType.isEmpty()) {
-            wrapper.eq(RuleDefinition::getModelType, modelType);
-        }
-        if (scope != null && !scope.isEmpty()) {
-            wrapper.eq(RuleDefinition::getScope, scope);
-        }
-        if (status != null && !status.isEmpty()) {
-            wrapper.eq(RuleDefinition::getStatus, status);
-        }
-        if (ruleCode != null && !ruleCode.isEmpty()) {
-            wrapper.like(RuleDefinition::getRuleCode, ruleCode);
-        }
-        if (ruleName != null && !ruleName.isEmpty()) {
-            wrapper.like(RuleDefinition::getRuleName, ruleName);
-        }
-        if (createBeginTime != null && !createBeginTime.isEmpty()) {
-            wrapper.ge(RuleDefinition::getCreateTime, java.time.LocalDateTime.parse(createBeginTime + " 00:00:00", java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")));
-        }
-        if (createEndTime != null && !createEndTime.isEmpty()) {
-            wrapper.le(RuleDefinition::getCreateTime, java.time.LocalDateTime.parse(createEndTime + " 23:59:59", java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")));
-        }
-        if (updateBeginTime != null && !updateBeginTime.isEmpty()) {
-            wrapper.ge(RuleDefinition::getUpdateTime, java.time.LocalDateTime.parse(updateBeginTime + " 00:00:00", java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")));
-        }
-        if (updateEndTime != null && !updateEndTime.isEmpty()) {
-            wrapper.le(RuleDefinition::getUpdateTime, java.time.LocalDateTime.parse(updateEndTime + " 23:59:59", java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")));
-        }
-        if (keyword != null && !keyword.isEmpty()) {
-            wrapper.and(w -> w.like(RuleDefinition::getRuleName, keyword)
-                              .or()
-                              .like(RuleDefinition::getRuleCode, keyword));
+            wrapper.and(w -> w.eq(RuleDefinition::getProjectId, projectId)
+                    .or().exists("SELECT 1 FROM rule_definition_ref rdr WHERE rdr.definition_id = rule_definition.id AND rdr.project_id = {0}", projectId));
         }
         wrapper.orderByDesc(RuleDefinition::getCreateTime)
                 .orderByDesc(RuleDefinition::getId);
-        IPage<RuleDefinition> result = page(new Page<>(pageNum, pageSize), wrapper);
-        attachFieldMetadata(result.getRecords());
+        IPage<RuleDefinition> result = page(new Page<>(query.getPageNumOrDefault(), query.getPageSizeOrDefault()), wrapper);
+        if (includeFields) {
+            attachFieldMetadata(result.getRecords());
+        }
         attachProjectBindings(result.getRecords(), projectId);
         return result;
     }

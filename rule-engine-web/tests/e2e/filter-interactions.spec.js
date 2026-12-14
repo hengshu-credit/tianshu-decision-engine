@@ -356,3 +356,28 @@ test('审批筛选在宽屏内同排，窄屏换行且查询和重置均可用',
   expect(box.x + box.width).toBeLessThanOrEqual(390)
   assertClean()
 })
+
+for (const path of ['/log', '/rule']) {
+  test(`${path} 窄屏筛选后首屏仍能看到查询按钮与结果表头`, async ({ page }) => {
+    const { assertClean } = await installDistRoutes(page, { apiData: createDetailApiData() })
+    await page.setViewportSize({ width: 520, height: 768 })
+    await page.goto(`http://tianshu.local/index.html#${path}`)
+    const bar = page.locator('.uiue-filter-toolbar:visible').first()
+    await expect(bar.getByRole('button', { name: '查询', exact: true })).toBeInViewport({ ratio: 1 })
+    await expect(page.locator('.management-table:visible .el-table__header-wrapper').first()).toBeInViewport()
+    for (const width of [480, 520, 560, 390]) {
+      await page.setViewportSize({ width, height: 768 })
+      await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))))
+      const layout = await bar.evaluate(el => {
+        const items = Array.from(el.querySelectorAll('.el-form-item')).filter(item => item.clientWidth)
+        return {
+          overflow: Math.max(el.scrollWidth - el.clientWidth, ...items.map(item => item.scrollWidth - item.clientWidth)),
+          gap: el.getBoundingClientRect().bottom - el.querySelector('.btn-right').getBoundingClientRect().bottom,
+        }
+      })
+      expect(layout.overflow).toBeLessThanOrEqual(1)
+      expect(layout.gap).toBeGreaterThan(4)
+    }
+    assertClean()
+  })
+}

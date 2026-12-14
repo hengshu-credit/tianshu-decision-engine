@@ -6,10 +6,13 @@ import json
 import os
 import re
 import shutil
+import ssl
 import stat
 import tempfile
+import time
 import zipfile
 from pathlib import Path, PurePosixPath
+from urllib.error import URLError
 from urllib.parse import unquote, urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
@@ -122,8 +125,22 @@ class Wheelhouse:
                 raise ValueError("离线 Wheel 缺失或摘要不符")
             with tempfile.TemporaryDirectory(dir=target.parent) as work:
                 part = Path(work) / "wheel.part"
-                request = Request(link, headers={"Accept-Encoding": "identity", "User-Agent": "tianshu-wheelhouse/1"})
-                with build_opener(SafeRedirect()).open(authorize(request), timeout=180) as remote, part.open("wb") as out:
+                # Only retry interrupted connections before receiving a body. Preserve the
+                # connection budget and recheck each redirect and credential destination.
+                deadline = time.monotonic() + 180
+                for attempt in range(3):
+                    request = Request(link, headers={"Accept-Encoding": "identity", "User-Agent": "tianshu-wheelhouse/1"})
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0:
+                        raise TimeoutError("Wheel 下载连接超时")
+                    try:
+                        response = build_opener(SafeRedirect()).open(authorize(request), timeout=remaining)
+                        break
+                    except URLError as error:
+                        if attempt == 2 or not isinstance(error.reason, (ssl.SSLEOFError, ConnectionResetError, ConnectionAbortedError)):
+                            raise
+                        time.sleep(0.25 * (attempt + 1))
+                with response as remote, part.open("wb") as out:
                     header_length = remote.headers.get("Content-Length")
                     declared = int(header_length) if header_length is not None else None
                     if declared is not None and not 0 < declared <= MAX_WHEEL:

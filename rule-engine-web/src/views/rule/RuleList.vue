@@ -14,7 +14,7 @@
             <el-option label="项目" value="PROJECT" />
           </el-select>
         </el-form-item>
-        <el-form-item label="项目编码">
+        <el-form-item v-if="!contextProjectId" label="项目编码">
           <project-filter-select
             v-model:value="queryParams.projectCode"
             field="projectCode"
@@ -22,7 +22,7 @@
             style="width: 140px"
           />
         </el-form-item>
-        <el-form-item label="项目名称">
+        <el-form-item v-if="!contextProjectId" label="项目名称">
           <project-filter-select
             v-model:value="queryParams.projectName"
             field="projectName"
@@ -122,11 +122,15 @@
         </div>
       </div>
     </div>
+    <el-alert v-if="listError" type="error" :closable="false" :title="listError">
+      <el-button link @click="loadData">重新加载规则</el-button>
+    </el-alert>
     <el-table class="management-table" show-overflow-tooltip
       :data="tableData"
       border
       size="small"
       :aria-busy="loading"
+      :empty-text="listError ? '规则加载失败' : loading ? '正在加载规则' : '暂无符合条件的规则'"
       style="width: 100%"
     >
       <el-table-column
@@ -158,7 +162,7 @@
           <span v-else>{{ ruleCellValue(row, column.key) }}</span>
         </template>
       </el-table-column>
-      <el-table-column class-name="table-operation-column" :show-overflow-tooltip="false" label="操作" :width="operationColumnWidth(['详情', '设计', '版本', '发布', '删除'])" align="center" fixed="right">
+      <el-table-column class-name="table-operation-column" :show-overflow-tooltip="false" label="操作" :width="operationColumnWidth(['详情', '设计', '版本', '发布', contextProjectId ? '移出项目' : '删除'])" align="center" fixed="right">
         <template v-slot="{ row }">
           <div class="table-operation-group">
             <el-button
@@ -180,14 +184,14 @@
             >
             <governance-publish-action resource-type="RULE" :model-type="row.modelType" :resource-id="row.id" />
             <el-button
-              v-permission="{ code: 'rule:delete', projectId: row.projectId, scope: row.scope }"
+              v-permission="{ code: 'rule:delete', projectId: contextProjectId || row.projectId, scope: contextProjectId ? 'PROJECT' : row.scope }"
               link
               data-action="delete"
               size="small"
               type="danger"
               class="btn-delete"
               @click="handleDelete(row)"
-              >删除</el-button
+              >{{ isProjectBinding(row) ? '移出项目' : '删除' }}</el-button
             >
           </div>
         </template>
@@ -233,7 +237,7 @@
         label-width="100px"
         size="small"
       >
-        <el-form-item label="作用范围">
+        <el-form-item label="作用范围" prop="scope">
           <el-select
             v-model="form.scope"
             placeholder="选择作用范围"
@@ -278,7 +282,7 @@
             <el-option label="复杂评分卡" value="SCORE_ADV" />
             <el-option label="QL脚本" value="SCRIPT" />
           </el-select>
-          <rule-model-type-help :model-type="form.modelType" />
+          <rule-model-type-help :disabled="creating" v-model:model-type="form.modelType" />
         </el-form-item>
         <el-form-item label="描述"
           ><el-input
@@ -329,6 +333,7 @@ import ProjectFilterSelect from '@/components/ProjectFilterSelect.vue'
 import TableColumnSettings from '@/components/common/TableColumnSettings.vue'
 import { projectPageStateKey, routeProjectId } from '@/utils/projectContext'
 import { ruleDesignerLocation } from '@/utils/ruleDesignerNavigation'
+import { removeProjectRuleBinding } from '@/utils/projectRuleBinding'
 import RuleModelTypeHelp from '@/components/rule/RuleModelTypeHelp.vue'
 import { operationColumnWidth as getOperationColumnWidth } from '@/utils/operationColumnWidth'
 
@@ -339,6 +344,7 @@ export default {
   data() {
     return {
       loading: false,
+      listError: '',
       loadRequestId: 0,
       tableData: [],
       total: 0,
@@ -394,12 +400,13 @@ export default {
         scope: [
           { required: true, message: '请选择作用范围', trigger: 'change' },
         ],
+        projectId: [{ required: true, message: '请选择项目', trigger: 'change' }],
         ruleCode: [
           reservedCodeRule,
-          { required: true, message: '请输入规则编码', trigger: 'blur' },
+          { required: true, whitespace: true, message: '请输入规则编码', trigger: 'blur' },
         ],
         ruleName: [
-          { required: true, message: '请输入规则名称', trigger: 'blur' },
+          { required: true, whitespace: true, message: '请输入规则名称', trigger: 'blur' },
         ],
         modelType: [
           { required: true, message: '请选择模型类型', trigger: 'change' },
@@ -453,76 +460,43 @@ export default {
     saveCachedState() {
       savePageState(projectPageStateKey('RuleList', this.contextProjectId), { queryParams: this.queryParams })
     },
-    fetchRuleCodeOptions({ query, pageNum, pageSize }) {
-      const params = {
-        ...this.queryParams,
-        pageNum,
-        pageSize,
-        ruleCode: query || '',
+    queryRules(overrides = {}) {
+      const params = { ...this.queryParams, ...overrides }
+      if (this.contextProjectId) {
+        delete params.projectCode
+        delete params.projectName
+        delete params.projectId
+        params.includeFields = false
+      }
+      for (const key of Object.keys(params)) {
+        if (params[key] === '' || params[key] == null) delete params[key]
       }
       return this.contextProjectId
         ? listProjectDefinitions(this.contextProjectId, params)
         : listDefinitions(params)
     },
+    fetchRuleCodeOptions({ query, pageNum, pageSize }) {
+      return this.queryRules({ pageNum, pageSize, ruleCode: query || '' })
+    },
     fetchRuleNameOptions({ query, pageNum, pageSize }) {
-      const params = {
-        ...this.queryParams,
-        pageNum,
-        pageSize,
-        ruleName: query || '',
-      }
-      return this.contextProjectId
-        ? listProjectDefinitions(this.contextProjectId, params)
-        : listDefinitions(params)
+      return this.queryRules({ pageNum, pageSize, ruleName: query || '' })
     },
     async loadData() {
       const requestId = ++this.loadRequestId
       this.loading = true
+      this.listError = ''
       try {
         this.saveCachedState()
-        const params = { ...this.queryParams }
-        Object.keys(params).forEach((key) => {
-          if (
-            params[key] === '' ||
-            params[key] === null ||
-            params[key] === undefined
-          ) {
-            delete params[key]
-          }
-        })
-        const res = this.contextProjectId
-          ? await listProjectDefinitions(this.contextProjectId, params)
-          : await listDefinitions(params)
+        const res = await this.queryRules()
         if (requestId !== this.loadRequestId) return
 
-        // 兼容后端返回 IPage（{ records, total }）和直接返回数组两种格式
-        if (res.data) {
-          if (Array.isArray(res.data)) {
-            // 直接返回数组
-            this.tableData = res.data
-            this.total = res.data.length
-          } else if (res.data.records) {
-            // IPage 格式
-            this.tableData = res.data.records
-            this.total = res.data.total || 0
-          } else {
-            // 其他情况，尝试取第一个属性的值
-            const keys = Object.keys(res.data)
-            if (keys.length > 0) {
-              const firstValue = res.data[keys[0]]
-              if (Array.isArray(firstValue)) {
-                this.tableData = firstValue
-                this.total = firstValue.length
-              }
-            }
-          }
-        } else {
-          this.tableData = []
-          this.total = 0
-        }
+        const records = Array.isArray(res.data) ? res.data : res.data?.records
+        if (!Array.isArray(records)) throw new Error('规则列表数据不完整，请重新加载')
+        this.tableData = records
+        this.total = res.data.total ?? records.length
       } catch (e) {
         if (requestId !== this.loadRequestId) return
-        console.error('加载数据失败:', e)
+        this.listError = e?.message || '规则加载失败'
         this.tableData = []
         this.total = 0
       } finally {
@@ -628,8 +602,13 @@ export default {
     handleDetail(row) {
       this.$router.push(`/rule/${row.definitionId || row.id}`)
     },
+    isProjectBinding(row) {
+      return Boolean(this.contextProjectId) && row.scope === 'GLOBAL'
+    },
     handleDelete(row) {
-      return this.$confirm('确定删除规则「' + row.ruleName + '」？未审批通过且从未发布的新增规则将直接删除，其他规则将生成删除审批草稿。', '确认', {
+      if (this.isProjectBinding(row)) return removeProjectRuleBinding(this, row, this.contextProjectId)
+      const impact = row.scope === 'GLOBAL' ? '删除全局规则会影响所有引用该规则的项目。' : ''
+      return this.$confirm(impact + '确定删除规则「' + row.ruleName + '」？未审批通过且从未发布的新增规则将直接删除，其他规则将生成删除审批草稿。', '确认', {
         type: 'warning',
       })
         .then(async () => {

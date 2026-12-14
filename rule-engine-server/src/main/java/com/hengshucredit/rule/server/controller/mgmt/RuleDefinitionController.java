@@ -167,12 +167,28 @@ public class RuleDefinitionController {
             @RequestParam(required = false) String ruleCode,
             @RequestParam(required = false) String ruleName,
             @RequestParam(required = false) String status,
+            @RequestParam(required = false) String publishedVersion,
+            @RequestParam(defaultValue = "true") boolean includeFields,
             @RequestParam(required = false) String createBeginTime,
             @RequestParam(required = false) String createEndTime,
             @RequestParam(required = false) String updateBeginTime,
             @RequestParam(required = false) String updateEndTime,
             @RequestParam(required = false) String keyword) {
-        return ApiResponse.ok(definitionService.pageListForProject(pageNum, pageSize, projectId, modelType, keyword, scope, status, ruleCode, ruleName, createBeginTime, createEndTime, updateBeginTime, updateEndTime));
+        RuleQueryDTO query = new RuleQueryDTO();
+        query.setPageNum(pageNum);
+        query.setPageSize(pageSize);
+        query.setScope(scope);
+        query.setModelType(modelType);
+        query.setRuleCode(ruleCode);
+        query.setRuleName(ruleName);
+        query.setStatus(status);
+        query.setPublishedVersion(publishedVersion);
+        query.setCreateBeginTime(createBeginTime);
+        query.setCreateEndTime(createEndTime);
+        query.setUpdateBeginTime(updateBeginTime);
+        query.setUpdateEndTime(updateEndTime);
+        query.setKeyword(keyword);
+        return ApiResponse.ok(definitionService.pageListForProject(projectId, query, includeFields));
     }
 
     @GetMapping("/{id}")

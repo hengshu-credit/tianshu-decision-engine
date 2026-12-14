@@ -234,7 +234,7 @@
             >
             <governance-publish-action resource-type="RULE" :resource-id="row.definitionId || row.id" />
             <el-button
-              v-permission="'rule:delete'"
+              v-permission="{ code: 'rule:delete', projectId: pid, scope: 'PROJECT' }"
               link
               data-action="delete"
               size="small"
@@ -278,8 +278,8 @@
         :model="fm"
         :disabled="creating"
         :rules="{
-          ruleCode: [reservedCodeRule, { required: true, message: '请输入规则编码', trigger: 'blur' }],
-          ruleName: [{ required: true, message: '请输入规则名称', trigger: 'blur' }],
+          ruleCode: [reservedCodeRule, { required: true, whitespace: true, message: '请输入规则编码', trigger: 'blur' }],
+          ruleName: [{ required: true, whitespace: true, message: '请输入规则名称', trigger: 'blur' }],
           modelType: [{ required: true, message: '请选择模型类型', trigger: 'change' }],
         }"
         label-width="100px"
@@ -303,7 +303,7 @@
             <el-option label="复杂评分卡" value="SCORE_ADV" />
             <el-option label="QL脚本" value="SCRIPT" />
           </el-select>
-          <rule-model-type-help :model-type="fm.modelType" />
+          <rule-model-type-help :disabled="creating" v-model:model-type="fm.modelType" />
         </el-form-item>
         <el-form-item label="描述"
           ><el-input v-model="fm.description" type="textarea" :rows="2"
@@ -327,7 +327,7 @@
     <!-- 添加全局规则对话框 -->
     <el-dialog title="添加全局规则" v-model="addRuleDlgVis" width="800px">
       <div style="margin-bottom: 12px">
-        <el-form :inline="true" size="small">
+        <el-form :inline="true" size="small" @submit.prevent="queryGlobalRules">
           <el-form-item label="模型类型">
             <el-select
               v-model="globalQp.modelType"
@@ -360,7 +360,7 @@
             />
           </el-form-item>
           <el-form-item
-            ><el-button type="primary" size="small" @click="loadGlobalRules"
+            ><el-button type="primary" size="small" native-type="submit"
               >查询</el-button
             ><el-button size="small" @click="resetGlobalQuery"
               >重置</el-button
@@ -368,6 +368,9 @@
           >
         </el-form>
       </div>
+      <el-alert v-if="globalError" type="error" :closable="false" :title="globalError">
+        <el-button link @click="loadGlobalRules">重新加载全局规则</el-button>
+      </el-alert>
       <el-table show-overflow-tooltip
         :data="globalRuleList"
         border
@@ -419,6 +422,7 @@
               link
               size="small"
               type="success"
+              :disabled="globalLoading"
               @click="addGlobalToProject(row)"
               >添加</el-button
             >
@@ -471,7 +475,6 @@ import {
   listProjectDefinitions,
   createProjectBinding,
   deleteDefinition,
-  deleteProjectBinding,
 } from '@/api/definition'
 import { getProject, getProjectWorkbench, retryRuleWarmup } from '@/api/project'
 import request from '@/api/request'
@@ -479,6 +482,7 @@ import { restorePageState, savePageState } from '@/utils/pageStateCache'
 import ProjectWorkbenchOverview from '@/components/ProjectWorkbenchOverview.vue'
 import RemoteFilterSelect from '@/components/RemoteFilterSelect.vue'
 import { ruleDesignerLocation } from '@/utils/ruleDesignerNavigation'
+import { removeProjectRuleBinding } from '@/utils/projectRuleBinding'
 import RuleModelTypeHelp from '@/components/rule/RuleModelTypeHelp.vue'
 import { canUseWorkbenchAction, workbenchActionRoute } from '@/utils/workbenchActions'
 import { operationColumnWidth as getOperationColumnWidth } from '@/utils/operationColumnWidth'
@@ -521,6 +525,8 @@ export default {
       // 添加全局规则相关
       addRuleDlgVis: false,
       globalLoading: false,
+      globalRequestId: 0,
+      globalError: '',
       globalRuleList: [],
       globalTotal: 0,
       globalQp: {
@@ -654,7 +660,7 @@ export default {
         const r = await request({
           url: '/rule/definition/project-list/' + this.pid,
           method: 'get',
-          params: this.qp,
+          params: { ...this.qp, includeFields: false },
         })
         if (requestId !== this.listRequestId) return
         this.list = r.data.records
@@ -745,24 +751,7 @@ export default {
       })
     },
     async del(r) {
-      if (r.scope === 'GLOBAL') {
-        if (!r.projectBindingId) {
-          this.$message.warning('未找到项目关联记录，请刷新页面后重试')
-          return
-        }
-        await this.$confirm(
-          `确定将全局规则“${r.ruleName}”移出当前项目吗？共享规则本身不会被删除。`
-        )
-        const response = await deleteProjectBinding(
-          r.projectBindingId,
-          this.pid
-        )
-        this.$message.success('已生成移出项目审批草稿')
-        if (response.data && response.data.id) {
-          this.$router.push('/approval/' + response.data.id)
-        }
-        return
-      }
+      if (r.scope === 'GLOBAL') return removeProjectRuleBinding(this, r, this.pid)
       await this.$confirm(
         `确定删除项目规则“${r.ruleName}”吗？未审批通过且从未发布的新增规则将直接删除，其他规则将生成删除审批草稿。`
       )
@@ -808,10 +797,10 @@ export default {
       }
     },
     fetchRuleCodeOptions({ query, pageNum, pageSize }) {
-      return listProjectDefinitions(this.pid, { ...this.qp, ruleCode: query, pageNum, pageSize })
+      return listProjectDefinitions(this.pid, { ...this.qp, includeFields: false, ruleCode: query, pageNum, pageSize })
     },
     fetchRuleNameOptions({ query, pageNum, pageSize }) {
-      return listProjectDefinitions(this.pid, { ...this.qp, ruleName: query, pageNum, pageSize })
+      return listProjectDefinitions(this.pid, { ...this.qp, includeFields: false, ruleName: query, pageNum, pageSize })
     },
     // 打开添加全局规则对话框
     openAddRuleDialog() {
@@ -825,20 +814,31 @@ export default {
       }
       this.loadGlobalRules()
     },
-    // 加载全局规则列表
+    queryGlobalRules() {
+      this.globalQp.pageNum = 1
+      return this.loadGlobalRules()
+    },
     async loadGlobalRules() {
+      const requestId = ++this.globalRequestId
       this.globalLoading = true
+      this.globalError = ''
       try {
         this.saveCachedState()
         const r = await request({
           url: '/rule/definition/global-list',
           method: 'get',
-          params: this.globalQp,
+          params: { ...this.globalQp },
         })
+        if (requestId !== this.globalRequestId) return
         this.globalRuleList = r.data.records || []
         this.globalTotal = r.data.total
+      } catch (error) {
+        if (requestId !== this.globalRequestId) return
+        this.globalRuleList = []
+        this.globalTotal = 0
+        this.globalError = error?.message || '全局规则加载失败'
       } finally {
-        this.globalLoading = false
+        if (requestId === this.globalRequestId) this.globalLoading = false
       }
     },
     resetGlobalQuery() {

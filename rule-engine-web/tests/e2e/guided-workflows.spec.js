@@ -288,6 +288,17 @@ for (const entry of ['project', 'rule']) {
       await page.getByRole('option', { name: type, exact: true }).click()
       await expect(dialog.locator('.model-type-help')).toContainText(help)
     }
+    await page.setViewportSize({ width: 520, height: 720 })
+    await dialog.getByText('按业务场景选型', { exact: true }).click()
+    await expect(dialog.locator('.scenario-chooser button')).toHaveCount(9)
+    const body = dialog.locator('.el-dialog__body')
+    expect(await body.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1)
+    await dialog.getByRole('button', { name: /按两个条件查结果/ }).click()
+    await expect(dialog.locator('.model-type-help')).toContainText('交叉格')
+    await dialog.getByText('按业务场景选型', { exact: true }).click()
+    await dialog.getByRole('button', { name: /逐项打分后定级/ }).click()
+    await expect(dialog.locator('.model-type-help')).toContainText('按权重累加')
+    await page.setViewportSize({ width: 1280, height: 720 })
     await expect(dialog.locator('.model-type-help')).toContainText('通过校验和审批后再发布')
     const box = await dialog.boundingBox()
     expect(box.y).toBeGreaterThanOrEqual(0)
@@ -828,3 +839,60 @@ test('模型测试明确参数来源、降级原因并只发送当前表单参�
   expect(narrowSelect.x + narrowSelect.width).toBeLessThanOrEqual(narrowDialog.x + narrowDialog.width)
   assertClean()
 })
+
+test('项目范围的规则管理只移出共享规则，版本筛选和确认取消均不改变共享规则', async ({ page }) => {
+  const fixtures = workflowFixtures()
+  const row = { id: 30, ruleCode: 'Shared_limit', ruleName: '共享额度', projectBindingId: 65,
+    projectId: 0, scope: 'GLOBAL', publishedVersion: 7, modelType: 'TABLE', status: 1 }
+  const queries = []
+  fixtures.set('/api/rule/definition/project-list/1', ({ request }) => {
+    queries.push(new URL(request.url()).searchParams)
+    return { records: [row], total: 1 }
+  })
+  const unlink = '/api/rule/governance/resources/RULE_PROJECT_BINDING/65/delete'
+  fixtures.set('POST ' + unlink, { deleted: false, approvalRequestId: 912 })
+  fixtures.set('/api/rule/governance/requests/912', { id: 912, resourceType: 'RULE_PROJECT_BINDING',
+    action: 'DELETE', status: 'DRAFT', resourceId: 65, projectId: 1, dependencies: [] })
+  const { requests, assertClean } = await installDistRoutes(page, { apiData: fixtures })
+  await page.goto('http://tianshu.local/index.html#/rule?projectId=1')
+  const rule = page.getByRole('row').filter({ hasText: 'Shared_limit' })
+  await expect(rule.getByRole('button', { name: '删除', exact: true })).toHaveCount(0)
+  await expect(page.locator('.uiue-filter-toolbar').getByText('项目编码', { exact: true })).toHaveCount(0)
+  await page.getByPlaceholder('发布版本').fill('7')
+  await page.getByRole('button', { name: '查询', exact: true }).click()
+  await expect.poll(() => queries.at(-1)?.get('publishedVersion')).toBe('7')
+  expect(queries.at(-1).get('includeFields')).toBe('false')
+  const remove = rule.getByRole('button', { name: '移出项目', exact: true })
+  await remove.click()
+  const confirm = page.locator('.el-message-box')
+  await expect(confirm).toContainText('共享规则本身不会被删除')
+  await confirm.getByRole('button', { name: '取消' }).click()
+  await expect(confirm).toBeHidden()
+  expect(requests.filter(item => item.url.endsWith(unlink))).toHaveLength(0)
+  await remove.click()
+  await confirm.getByRole('button', { name: '确定' }).click()
+  await expect(page).toHaveURL(/#\/approval\/912$/)
+  expect(requests.filter(item => item.url.endsWith(unlink))).toHaveLength(1)
+  expect(requests.some(item => item.url.endsWith('/rules/30/delete'))).toBe(false)
+  assertClean()
+})
+
+for (const [permission, allowed] of [
+  ['variable:upload', ['导入 JSON 输入变量']],
+  ['object:upload', ['导入 Java 实体类', '导入 JSON 对象', '导入 DDL 建表语句']],
+  ['constant:upload', ['导入 Java 常量类', '导入 JSON 常量']],
+]) {
+  test(`批量导入菜单只显示已授权的格式 ${permission}`, async ({ page }) => {
+    const fixtures = workflowFixtures()
+    const permissions = ['variable:view', permission]
+    fixtures.set('/api/auth/console/preferences/theme', null)
+    fixtures.set('POST /api/rule/console/activity', null)
+    fixtures.set('/api/auth/console/config', { loginEnabled: true })
+    fixtures.set('/api/auth/console/me', { userId: 1, username: 'format-review', permissions, defaultPermissions: permissions })
+    const { assertClean } = await installDistRoutes(page, { apiData: fixtures })
+    await page.goto('http://tianshu.local/index.html#/variable')
+    await page.getByRole('button', { name: '批量导入' }).click()
+    await expect(page.getByRole('menuitem').filter({ hasText: '导入' })).toHaveText(allowed)
+    assertClean()
+  })
+}

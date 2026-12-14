@@ -309,3 +309,27 @@ describe('ProjectDetail 规则生命周期入口', () => {
     wrapper.unmount()
   })
 })
+
+test.each(['success', 'failure'])('关联全局规则搜索从首页开始，忽略较早请求的 %s', async result => {
+  const { wrapper } = await mountPage()
+  let resolve, reject
+  request.mockReturnValueOnce(new Promise((done, fail) => { resolve = done; reject = fail }))
+  wrapper.vm.globalQp.pageNum = 5
+  const old = wrapper.vm.loadGlobalRules()
+  wrapper.vm.globalQp.ruleName = '评分'
+  request.mockResolvedValueOnce({ data: { records: [{ id: 9 }], total: 1 } })
+  await wrapper.vm.queryGlobalRules()
+  expect(request.mock.calls[0][0].params.pageNum).toBe(5)
+  expect(request.mock.calls[1][0].params).toMatchObject({ pageNum: 1, ruleName: '评分' })
+  if (result === 'success') resolve({ data: { records: [{ id: 1 }], total: 31 } })
+  else reject(new Error('旧请求超时'))
+  await old
+  expect(wrapper.vm.globalRuleList).toEqual([{ id: 9 }])
+  expect(wrapper.vm.globalTotal).toBe(1)
+  expect(wrapper.vm.globalError).toBe('')
+  request.mockRejectedValueOnce(new Error('连接中断'))
+  await wrapper.vm.loadGlobalRules()
+  expect(wrapper.vm.globalRuleList).toEqual([])
+  expect(wrapper.vm.globalError).toContain('连接中断')
+  wrapper.unmount()
+})

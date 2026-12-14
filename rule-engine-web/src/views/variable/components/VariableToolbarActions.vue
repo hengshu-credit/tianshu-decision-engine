@@ -21,20 +21,20 @@
         ></el-button>
         <template v-slot:dropdown>
           <el-dropdown-menu>
-            <el-dropdown-item v-permission="'variable:upload'" command="json-variable" :icon="ElIconTickets">导入 JSON 输入变量</el-dropdown-item>
-            <el-dropdown-item divided v-permission="'object:upload'" command="java-entity" :icon="ElIconDocument"
+            <el-dropdown-item v-if="hasPermission('variable:upload')" command="json-variable" :icon="ElIconTickets">导入 JSON 输入变量</el-dropdown-item>
+            <el-dropdown-item v-if="hasPermission('object:upload')" :divided="hasPermission('variable:upload')" command="java-entity" :icon="ElIconDocument"
               >导入 Java 实体类</el-dropdown-item
             >
-            <el-dropdown-item v-permission="'object:upload'" command="json-object" :icon="ElIconTickets"
+            <el-dropdown-item v-if="hasPermission('object:upload')" command="json-object" :icon="ElIconTickets"
               >导入 JSON 对象</el-dropdown-item
             >
-            <el-dropdown-item v-permission="'object:upload'" command="ddl-table" :icon="ElIconSGrid"
+            <el-dropdown-item v-if="hasPermission('object:upload')" command="ddl-table" :icon="ElIconSGrid"
               >导入 DDL 建表语句</el-dropdown-item
             >
-            <el-dropdown-item v-permission="'constant:upload'" command="java-const" :icon="ElIconCoin" divided
+            <el-dropdown-item v-if="hasPermission('constant:upload')" command="java-const" :icon="ElIconCoin" :divided="hasPermission('variable:upload') || hasPermission('object:upload')"
               >导入 Java 常量类</el-dropdown-item
             >
-            <el-dropdown-item v-permission="'constant:upload'" command="json-const" :icon="ElIconPriceTag"
+            <el-dropdown-item v-if="hasPermission('constant:upload')" command="json-const" :icon="ElIconPriceTag"
               >导入 JSON 常量</el-dropdown-item
             >
           </el-dropdown-menu>
@@ -53,6 +53,7 @@
 
 <script>
 import { markRaw } from 'vue'
+import { hasPermission } from '@/security/permissionState'
 import {
   ArrowDown as ElIconArrowDown,
   Coin as ElIconCoin,
@@ -93,6 +94,7 @@ export default {
     },
   },
   emits: ['import', 'create', 'update:columnSettingsModelValue'],
+  methods: { hasPermission },
   data() {
     return {
       ElIconUpload2: markRaw(ElIconUpload2),

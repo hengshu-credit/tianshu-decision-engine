@@ -6,6 +6,7 @@ vi.mock('@/api/definition', () => ({
   listDefinitions: vi.fn(),
   listProjectDefinitions: vi.fn(),
   createDefinition: vi.fn(),
+  deleteProjectBinding: vi.fn(),
   deleteDefinition: vi.fn()
 }))
 
@@ -16,6 +17,8 @@ vi.mock('@/api/project', () => ({
 import * as definitionApi from '@/api/definition'
 import * as projectApi from '@/api/project'
 import RuleList from '@/views/rule/RuleList.vue'
+import RuleModelTypeHelp from '@/components/rule/RuleModelTypeHelp.vue'
+import { resolveDesignerRouteName } from '@/utils/ruleDesignerNavigation'
 import ProjectFilterSelect from '@/components/ProjectFilterSelect.vue'
 import ProjectResourceSelect from '@/components/ProjectResourceSelect.vue'
 import fs from 'fs'
@@ -516,4 +519,90 @@ describe('RuleList — 边界情况', () => {
     consoleSpy.mockRestore()
     wrapper.unmount()
   })
+})
+
+test('项目范围的全局规则只提移出审批，缺少关联 ID 或取消都不会删除原规则', async () => {
+  definitionApi.listProjectDefinitions.mockResolvedValue({ data: { records: [], total: 0 } })
+  const wrapper = mount(RuleList, createMountOptions({ projectId: '9' }))
+  await nextTick()
+  const row = { id: 30, scope: 'GLOBAL', projectId: 0, ruleName: '共享评分规则' }
+  await wrapper.vm.handleDelete(row)
+  expect(wrapper.vm.$confirm).not.toHaveBeenCalled()
+  expect(wrapper.vm.$message.warning).toHaveBeenCalledWith('未找到项目关联记录，请刷新页面后重试')
+  row.projectBindingId = 15
+  wrapper.vm.$confirm.mockRejectedValueOnce('cancel')
+  await wrapper.vm.handleDelete(row)
+  expect(definitionApi.deleteProjectBinding).not.toHaveBeenCalled()
+  wrapper.vm.$confirm.mockResolvedValueOnce('confirm')
+  definitionApi.deleteProjectBinding.mockResolvedValueOnce({ data: { id: 82 } })
+  await wrapper.vm.handleDelete(row)
+  expect(definitionApi.deleteProjectBinding).toHaveBeenCalledWith(15, 9)
+  expect(wrapper.vm.$router.push).toHaveBeenCalledWith('/approval/82')
+  expect(definitionApi.deleteDefinition).not.toHaveBeenCalled()
+  wrapper.unmount()
+})
+
+test('不在项目范围时删除全局规则仍走规则审批，提示跨项目影响', async () => {
+  const wrapper = await mountAndWait()
+  wrapper.vm.$confirm.mockResolvedValueOnce('confirm')
+  definitionApi.deleteDefinition.mockResolvedValueOnce({ data: { approvalRequestId: 73 } })
+  await wrapper.vm.handleDelete({ id: 30, scope: 'GLOBAL', ruleName: '共享评分规则' })
+  expect(wrapper.vm.$confirm.mock.calls[0][0]).toContain('所有引用')
+  expect(definitionApi.deleteDefinition).toHaveBeenCalledWith(30)
+  expect(definitionApi.deleteProjectBinding).not.toHaveBeenCalled()
+  wrapper.unmount()
+})
+
+test('项目规则及搜索建议保留版本条件，避免请求字段全集和无效的跨项目条件', async () => {
+  sessionStorage.clear()
+  definitionApi.listProjectDefinitions.mockResolvedValue({ data: { records: [], total: 0 } })
+  const wrapper = mount(RuleList, createMountOptions({ projectId: '9' }))
+  await nextTick()
+  Object.assign(wrapper.vm.queryParams, { projectCode: 'old', projectName: '旧名称', publishedVersion: '3' })
+  definitionApi.listProjectDefinitions.mockClear()
+  await wrapper.vm.loadData()
+  await wrapper.vm.fetchRuleCodeOptions({ query: 'abc', pageNum: 1, pageSize: 10 })
+  await wrapper.vm.fetchRuleNameOptions({ query: '测试', pageNum: 1, pageSize: 10 })
+  expect(definitionApi.listProjectDefinitions).toHaveBeenCalledTimes(3)
+  for (const [id, params] of definitionApi.listProjectDefinitions.mock.calls) {
+    expect(id).toBe(9)
+    expect(params).toMatchObject({ includeFields: false, publishedVersion: '3' })
+    expect(params).not.toHaveProperty('projectCode')
+    expect(params).not.toHaveProperty('projectName')
+  }
+  wrapper.unmount()
+  sessionStorage.clear()
+})
+
+test('规则加载失败和无匹配结果可区分，重试保留筛选条件', async () => {
+  const wrapper = await mountAndWait()
+  wrapper.vm.queryParams.ruleName = '限额'
+  definitionApi.listDefinitions.mockRejectedValueOnce(new Error('连接中断'))
+  await wrapper.vm.loadData()
+  expect(wrapper.vm.listError).toContain('连接中断')
+  expect(wrapper.vm.tableData).toEqual([])
+  definitionApi.listDefinitions.mockResolvedValueOnce({ data: { records: [], total: 0 } })
+  await wrapper.vm.loadData()
+  expect(wrapper.vm.listError).toBe('')
+  expect(definitionApi.listDefinitions).toHaveBeenLastCalledWith(expect.objectContaining({ ruleName: '限额' }))
+  wrapper.unmount()
+  sessionStorage.clear()
+})
+
+test('按业务场景选择九类模型时使用设计器对应类型，并同步展示测试建议', async () => {
+  const wrapper = mount(RuleModelTypeHelp, { props: { modelType: 'TABLE' } })
+  const choices = wrapper.findAll('button')
+  expect(choices).toHaveLength(9)
+  const selected = []
+  for (const choice of choices) {
+    await choice.trigger('click')
+    const type = wrapper.emitted('update:modelType').at(-1)[0]
+    selected.push(type)
+    expect(resolveDesignerRouteName(type)).toBeTruthy()
+    await wrapper.setProps({ modelType: type })
+    expect(wrapper.text()).toContain('建议测试')
+    expect(choice.attributes('aria-pressed')).toBe('true')
+  }
+  expect(new Set(selected).size).toBe(9)
+  wrapper.unmount()
 })
