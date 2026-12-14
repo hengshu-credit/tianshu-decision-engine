@@ -1,5 +1,6 @@
 import { reservedCodeError } from '@/utils/reservedContentCode'
 import { alignedPositions } from '@/utils/canvasAlignment'
+import canvasInteraction from './canvasInteraction'
 import { createGraphCanvas, withExactGraphCoordinates } from '@/components/flow/graphCanvas'
 
 import {
@@ -819,58 +820,7 @@ export default {
     else this.lf.extension.miniMap.hide()
   },
 
-  onCanvasSettingsChange(patch) {
-    Object.assign(this, patch || {})
-    if (patch && patch.backgroundEnabled && !this.backgroundColor) {
-      this.backgroundColor = this.getThemeCanvasColor()
-    }
-    this.applyCanvasSettings()
-    this.syncSelectedEdgeAnimation()
-  },
-
-  getThemeCanvasColor() {
-    return getComputedStyle(document.documentElement).getPropertyValue('--tianshu-bg-workspace').trim() || '#0f1629'
-  },
-
-  applyCanvasSettings() {
-    if (!this.lf) return
-    this.lf.graphModel?.updateGridOptions?.({
-      visible: this.gridVisible,
-      size: this.gridSize,
-      type: this.gridType,
-      config: {
-        ...(this.lf.graphModel.grid?.config || {}),
-        color: this.gridColor || getComputedStyle(document.documentElement).getPropertyValue('--tianshu-border-strong').trim(),
-        thickness: this.gridThickness,
-      },
-    })
-    this.lf.updateEditConfig?.({ snapGrid: this.snapGridEnabled })
-    this.lf.graphModel?.updateBackgroundOptions?.({
-      backgroundColor: this.backgroundEnabled ? (this.backgroundColor || this.getThemeCanvasColor()) : this.getThemeCanvasColor(),
-      opacity: this.backgroundOpacity,
-    })
-  },
-
-  syncSelectedEdgeAnimation() {
-    if (!this.lf) return
-    this.animatedEdgeIds.forEach((edgeId) => this.lf.closeEdgeAnimation?.(edgeId))
-    this.animatedEdgeIds = []
-    if (!this.edgeAnimationEnabled || !this.activeElement) return
-    const graph = this.lf.getGraphData?.() || { edges: [] }
-    const edgeIds = this.activeElement.baseType === 'edge'
-      ? [this.activeElement.id]
-      : (graph.edges || [])
-          .filter((edge) => edge.sourceNodeId === this.activeElement.id || edge.targetNodeId === this.activeElement.id)
-          .map((edge) => edge.id)
-    edgeIds.forEach((edgeId) => this.lf.openEdgeAnimation?.(edgeId))
-    this.animatedEdgeIds = edgeIds
-  },
-
-  clearSelectedEdgeAnimation() {
-    if (!this.lf) return
-    this.animatedEdgeIds.forEach((edgeId) => this.lf.closeEdgeAnimation?.(edgeId))
-    this.animatedEdgeIds = []
-  },
+  ...canvasInteraction,
 
   zoomIn() {
     this.lf.zoom(true)

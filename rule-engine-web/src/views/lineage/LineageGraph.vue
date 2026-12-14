@@ -78,39 +78,13 @@
           <i :style="{ background: nodeColor(item.value) }" />{{ item.label }}
         </span>
       </div>
-      <div v-if="startNode" class="graph-toolbar" :inert="!lf" @pointerdown.stop>
-        <el-button size="small" :icon="ElIconDownload" aria-label="下载PNG血缘图" @click="downloadPng">下载 PNG</el-button>
-        <el-button size="small" :icon="ElIconMagicStick" @click="resetToBestLayout">一键美化</el-button>
-        <canvas-align-menu :count="selectedModelIds.length" selection-hint="按住 Shift、Ctrl 或 ⌘ 点击多个节点后对齐" @align="alignSelectedNodes" />
-        <el-button size="small" :icon="ElIconMapLocation" :class="{ 'is-tool-active': miniMapVisible }" :aria-pressed="miniMapVisible" @click="toggleMiniMap">小地图</el-button>
-        <el-button-group size="small">
-          <el-button :icon="ElIconZoomIn" aria-label="放大血缘图" title="放大" @click="zoomIn" />
-          <el-button :icon="ElIconZoomOut" aria-label="缩小血缘图" title="缩小" @click="zoomOut" />
-          <el-button :icon="ElIconRank" aria-label="适配血缘图" title="适配画布" @click="fitGraph" />
-        </el-button-group>
-        <el-select
-          v-model="zoomInput"
-          class="zoom-input"
-          size="small"
-          filterable
-          allow-create
-          default-first-option
-          aria-label="血缘图缩放比例"
-          @change="onZoomInputChange"
-          @keyup.enter="onZoomInputChange"
-        >
-          <el-option v-for="preset in zoomPresets" :key="preset" :label="`${preset}%`" :value="`${preset}%`" />
-        </el-select>
-        <span class="zoom-percent">{{ zoomPercent }}%</span>
-        <graph-designer-navigator
-          v-model:target="graphNavigationTarget"
-          :options="graphNavigationOptions"
-          :issues="[]"
-          :show-mini-map="false"
-          :show-issues="false"
-          @search="searchGraphElements"
-          @locate="locateGraphNavigationItem"
-        />
+      <graph-toolbar v-if="startNode" :inert="!lf" v-model="zoomInput" v-model:target="graphNavigationTarget"
+        :mini-map-visible="miniMapVisible" :count="selectedModelIds.length" :zoom-presets="zoomPresets"
+        :zoom-percent="zoomPercent" :options="graphNavigationOptions"
+        @download-png="downloadPng" @reset-to-best-layout="resetToBestLayout" @align-selected-nodes="alignSelectedNodes"
+        @toggle-mini-map="toggleMiniMap" @zoom-in="zoomIn" @zoom-out="zoomOut" @fit-graph="fitGraph"
+        @on-zoom-input-change="onZoomInputChange" @search-graph-elements="searchGraphElements"
+        @locate-graph-navigation-item="locateGraphNavigationItem" @reset="resetView">
         <el-select v-model="globalEdgeLineType" class="toolbar-edge-select" size="small" aria-label="连线类型" @change="renderLineageGraph">
           <el-option label="折线" value="polyline" />
           <el-option label="直线" value="line" />
@@ -130,8 +104,7 @@
           :show-edge-animation="false"
           @change="onCanvasSettingsChange"
         />
-        <el-button size="small" :icon="ElIconRefreshLeft" aria-label="重置血缘图" @click="resetView">重置</el-button>
-      </div>
+      </graph-toolbar>
     </div>
 
     <div class="lineage-graph-layout">
@@ -195,21 +168,13 @@ import AsyncState from '@/components/common/AsyncState.vue'
 import { markRaw } from 'vue'
 import {
   Share as ElIconShare,
-  MagicStick as ElIconMagicStick,
-  MapLocation as ElIconMapLocation,
-  ZoomIn as ElIconZoomIn,
-  ZoomOut as ElIconZoomOut,
-  Rank as ElIconRank,
-  RefreshLeft as ElIconRefreshLeft,
-  Download as ElIconDownload,
 } from '@element-plus/icons-vue'
 import { getLineageGraph, listLineageOptions } from '@/api/lineage'
 import { lineageLayout } from '@/utils/lineageLayers'
 import { alignedPositions } from '@/utils/canvasAlignment'
 import { LINEAGE_NODE_COLORS, LINEAGE_NODE_WIDTH as CARD_W, LINEAGE_NODE_HEIGHT as CARD_H } from '@/components/flow/lineageNodeConstants'
-import GraphDesignerNavigator from '@/components/flow/GraphDesignerNavigator.vue'
+import GraphToolbar from '@/components/flow/GraphToolbar.vue'
 import CanvasBackgroundSettings from '@/components/flow/CanvasBackgroundSettings.vue'
-import CanvasAlignMenu from '@/components/flow/CanvasAlignMenu.vue'
 
 const LEVEL_STEP = 360
 const ROW_STEP = 104
@@ -303,13 +268,6 @@ export default {
       edgeAnimationEnabled: false,
       graphNavigationTarget: '',
       graphNavigationKeyword: '',
-      ElIconMagicStick: markRaw(ElIconMagicStick),
-      ElIconMapLocation: markRaw(ElIconMapLocation),
-      ElIconZoomIn: markRaw(ElIconZoomIn),
-      ElIconZoomOut: markRaw(ElIconZoomOut),
-      ElIconRank: markRaw(ElIconRank),
-      ElIconRefreshLeft: markRaw(ElIconRefreshLeft),
-      ElIconDownload: markRaw(ElIconDownload),
       query: { nodeType: 'VARIABLE', nodeId: '', direction: 'ALL' },
       nodeTypeOptions: [
         { label: '项目', value: 'PROJECT' },
@@ -328,7 +286,7 @@ export default {
     }
   },
   name: 'LineageGraph',
-  components: { GuidanceGroup, DismissibleGuidance, ContentReference, AsyncState, GraphDesignerNavigator, CanvasBackgroundSettings, CanvasAlignMenu },
+  components: { GuidanceGroup, DismissibleGuidance, ContentReference, AsyncState, GraphToolbar, CanvasBackgroundSettings },
   watch: {
     initialGraph: {
       deep: true,
@@ -1687,86 +1645,6 @@ export default {
   :deep(.lf-graph) {
     width: 100%;
     height: 100%;
-  }
-  .graph-toolbar {
-    --designer-toolbar-foreground: var(--tianshu-text-secondary);
-    --designer-toolbar-control-background: var(--tianshu-bg-surface);
-    --designer-toolbar-control-border: var(--tianshu-border);
-    --designer-toolbar-control-hover-background: var(--tianshu-bg-hover);
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    gap: 6px;
-    max-width: 100%;
-    box-sizing: border-box;
-    padding: 6px 8px;
-    border: 1px solid var(--designer-toolbar-control-border);
-    border-radius: 6px;
-    background: var(--tianshu-bg-surface);
-    box-shadow: var(--tianshu-shadow-small);
-    color: var(--designer-toolbar-foreground);
-    z-index: 2;
-  }
-  .graph-toolbar button {
-    min-width: 30px;
-    height: 30px;
-    padding: 0 8px;
-    border: 1px solid var(--designer-toolbar-control-border);
-    border-radius: 4px;
-    color: var(--designer-toolbar-foreground);
-    background: var(--designer-toolbar-control-background);
-    cursor: pointer;
-  }
-  .graph-toolbar button:hover,
-  .graph-toolbar button:focus-visible {
-    color: var(--designer-toolbar-foreground);
-    border-color: var(--el-color-primary-light-5);
-    background: var(--designer-toolbar-control-hover-background);
-    outline: none;
-  }
-  .graph-toolbar :deep(.el-button),
-  .graph-toolbar :deep(.el-select__wrapper) {
-    border-color: var(--designer-toolbar-control-border);
-    background: var(--designer-toolbar-control-background);
-    color: var(--designer-toolbar-foreground);
-  }
-  .graph-toolbar :deep(.el-button:hover),
-  .graph-toolbar :deep(.el-button:focus-visible),
-  .graph-toolbar :deep(.is-tool-active) {
-    border-color: var(--el-color-primary-light-5);
-    color: var(--el-color-primary);
-    background: var(--designer-toolbar-control-hover-background);
-  }
-  .graph-toolbar :deep(.el-button:not(.is-tool-active):focus:not(:focus-visible)) {
-    border-color: var(--designer-toolbar-control-border);
-    color: var(--designer-toolbar-foreground);
-    background: var(--designer-toolbar-control-background);
-    box-shadow: none;
-  }
-  .graph-toolbar :deep(.el-button + .el-button) {
-    margin-left: 0;
-  }
-  .graph-toolbar :deep(.el-button) {
-    --tianshu-button-text: var(--tianshu-primary-text);
-    --tianshu-button-soft-hover-bg: var(--tianshu-bg-hover);
-    --tianshu-button-soft-active-bg: color-mix(in srgb, var(--el-color-primary) 8%, var(--tianshu-bg-surface));
-    --tianshu-button-border: var(--el-color-primary-light-5);
-  }
-  .graph-toolbar :deep(.toolbar-edge-select) {
-    width: 120px;
-  }
-  .graph-toolbar :deep(.zoom-input) {
-    width: 92px;
-    flex: 0 0 92px;
-  }
-  .graph-toolbar :deep(.toolbar-canvas-settings) {
-    min-width: 100px;
-  }
-  .zoom-percent {
-    min-width: 44px;
-    color: var(--designer-toolbar-foreground);
-    font-size: 12px;
-    text-align: center;
   }
   @media (max-width: 800px) {
     .lineage-node-panel {

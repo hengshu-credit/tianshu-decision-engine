@@ -1,11 +1,11 @@
 <template>
-  <section class="flow-trace-graph" aria-label="决策流执行图">
+  <section class="flow-trace-graph" :aria-label="graphTitle">
     <div class="flow-trace-graph__head">
       <div>
-        <div class="flow-trace-graph__title">决策流执行图</div>
-        <div class="flow-trace-graph__subtitle">点击节点或连线查看本次执行的条件、表达式和结果</div>
+        <div class="flow-trace-graph__title">{{ graphTitle }}</div>
+        <div class="flow-trace-graph__subtitle">点击节点或连线查看条件、表达式和{{ snapshot ? '配置' : '结果' }}</div>
       </div>
-      <div class="flow-trace-graph__legend" aria-label="执行状态图例">
+      <div v-if="!snapshot" class="flow-trace-graph__legend" aria-label="执行状态图例">
         <span v-for="item in statusLegend" :key="item.value" class="flow-trace-legend-item">
           <i class="flow-trace-legend-dot" :class="'is-' + item.value" aria-hidden="true"></i>
           {{ item.label }}
@@ -15,24 +15,36 @@
 
     <div class="flow-trace-graph__body">
       <div class="flow-trace-canvas-wrap">
-        <div ref="canvas" class="flow-trace-canvas" data-testid="flow-trace-canvas"></div>
+        <div ref="canvas" class="flow-trace-canvas" :class="{ 'snapshot-graph__canvas': snapshot }" data-testid="flow-trace-canvas"></div>
         <div v-if="graphMounted" class="flow-trace-tools" role="group" aria-label="执行图视图操作">
-          <el-button size="small" @click="downloadPng">下载 PNG</el-button>
-          <el-button size="small" @click="arrangeView">一键美化</el-button>
-          <el-button size="small" :aria-pressed="miniMapVisible" @click="toggleMiniMap">小地图</el-button>
-          <el-button-group size="small">
-            <el-button aria-label="放大执行图" title="放大" @click="zoom(true)"><el-icon><zoom-in /></el-icon></el-button>
-            <el-button aria-label="缩小执行图" title="缩小" @click="zoom(false)"><el-icon><zoom-out /></el-icon></el-button>
-            <el-button aria-label="适配执行图" title="适配画布" @click="fitGraph"><el-icon><rank /></el-icon></el-button>
-          </el-button-group>
-          <el-button size="small" aria-label="恢复 100% 并居中" title="恢复 100% 并居中" @click="resetView">{{ zoomPercent }}%</el-button>
-          <el-select class="trace-zoom" :model-value="zoomPercent + '%'" size="small" aria-label="执行图缩放比例" @change="zoom($event / 100)">
-            <el-option v-for="scale in [25,50,75,100,125,150,200]" :key="scale" :label="scale + '%'" :value="scale" />
-          </el-select>
-          <graph-designer-navigator v-model:target="navigationTarget" :options="navigationOptions" :show-mini-map="false" :show-issues="false"
-            @search="searchText = $event" @locate="locateElement" />
-          <el-button size="small" :aria-pressed="gridVisible" @click="toggleGrid">网格</el-button>
-          <el-button size="small" @click="restoreSnapshot">重置</el-button>
+          <graph-toolbar preview name="执行图" @center="resetView" v-model="zoomInput" v-model:target="navigationTarget"
+        :mini-map-visible="miniMapVisible" :count="selectedModelIds.length" :zoom-presets="zoomPresets"
+        :zoom-percent="zoomPercent" :options="navigationOptions"
+        @download-png="downloadPng" @reset-to-best-layout="arrangeView" @align-selected-nodes="alignSelectedNodes"
+        @toggle-mini-map="toggleMiniMap" @zoom-in="zoom(true)" @zoom-out="zoom(false)" @fit-graph="fitGraph"
+        @on-zoom-input-change="onZoomInputChange" @search-graph-elements="searchText = $event"
+        @locate-graph-navigation-item="locateElement" @reset="restoreSnapshot">
+        <el-select v-model="globalEdgeLineType" class="toolbar-edge-select" size="small" aria-label="连线类型" @change="arrangeView">
+          <el-option label="折线" value="polyline" />
+          <el-option label="直线" value="line" />
+          <el-option label="弧线" value="bezier" />
+        </el-select>
+        <el-button size="small" :aria-pressed="gridVisible" @click="toggleGrid">网格</el-button>
+        <canvas-background-settings
+          :grid-visible="gridVisible"
+          :snap-grid-enabled="snapGridEnabled"
+          :grid-size="gridSize"
+          :grid-type="gridType"
+          :grid-thickness="gridThickness"
+          :grid-color="gridColor"
+          :background-opacity="backgroundOpacity"
+          :background-color="backgroundColor"
+          :background-enabled="backgroundEnabled"
+          :edge-animation-enabled="edgeAnimationEnabled"
+          :show-edge-animation="false"
+          @change="onCanvasSettingsChange"
+        />
+      </graph-toolbar>
         </div>
         <div v-if="!graphMounted" class="flow-trace-fallback" data-testid="flow-trace-fallback">
           <async-state v-if="graphLoading || graphError" compact :loading="graphLoading" :error="graphError" loading-text="正在加载执行图…" @retry="retryGraph" />
@@ -47,7 +59,7 @@
               @click="selectNode(node)"
             >
               <span>{{ node.properties.nodeName }}</span>
-              <small>{{ statusLabel(node.properties.traceStatus) }}</small>
+              <small v-if="!snapshot">{{ statusLabel(node.properties.traceStatus) }}</small>
             </button>
           </div>
         </div>
@@ -55,7 +67,7 @@
 
       <aside class="flow-trace-detail" data-testid="flow-trace-detail">
         <div class="flow-trace-detail__head">
-          <span class="flow-trace-detail__eyebrow">执行详情</span>
+          <span class="flow-trace-detail__eyebrow">{{ snapshot ? '配置详情' : '执行详情' }}</span>
           <button
             v-if="selected"
             type="button"
@@ -69,13 +81,21 @@
         <template v-if="selected">
           <div class="flow-trace-detail__title-row">
             <strong>{{ selected.title }}</strong>
-            <span class="flow-trace-status" :class="'is-' + selected.status">
+            <el-tag v-if="selectedChange" :type="changeTone[selectedChange.status]">{{ changeLabels[selectedChange.status] }}</el-tag>
+            <span v-if="!snapshot" class="flow-trace-status" :class="'is-' + selected.status">
               {{ statusLabel(selected.status) }}
             </span>
           </div>
           <div class="flow-trace-detail__meta">{{ selected.typeLabel }}</div>
 
-          <template v-if="selected.kind === 'node' && selected.execution">
+          <div v-if="selectedChange?.status === 'modified'" class="flow-trace-detail__section">
+            <strong>{{ selected.kind === 'node' ? '节点变化' : '连线变化' }}</strong>
+            <div v-for="(field, i) in selectedChange.fields" :key="i" class="change-value">
+              {{ field.label }} <del>{{ field.leftText }}</del> → <ins>{{ field.rightText }}</ins>
+            </div>
+          </div>
+          <runtime-assignment v-if="selected.execution?.write" :key="selected.snapshot.id" :write="selected.execution.write" />
+          <template v-else-if="selected.kind === 'node' && selected.execution">
             <div v-if="selected.execution.conditions && selected.execution.conditions.length" class="flow-trace-detail__section">
               <div class="flow-trace-detail__label">判断条件</div>
               <div v-for="(condition, index) in selected.execution.conditions" :key="index" class="flow-trace-condition">
@@ -125,6 +145,8 @@
               <div class="flow-trace-path">{{ selected.sourceName }} <span>→</span> {{ selected.targetName }}</div>
             </div>
           </template>
+          <graph-config v-if="snapshot || evidence || !selected.execution" :selected="selected" :model="modelData"
+            :graph="graphSnapshot" :evidence="evidence" @select="selectById" />
           <details :key="selected.kind + selected.snapshot.id" class="flow-trace-detail__section">
             <summary class="flow-trace-detail__label">{{ selected.kind === 'node' ? '节点配置' : '连线配置' }}</summary>
             <pre tabindex="0">{{ displayValue(selected.snapshot) }}</pre>
@@ -133,7 +155,7 @@
         <div v-else class="flow-trace-detail__empty">
           <span class="flow-trace-detail__empty-icon">↗</span>
           <strong>选择图中元素</strong>
-          <span>节点查看实际执行结果，连线查看分支条件和是否通过。</span>
+          <span>点击节点查看{{ snapshot ? '节点配置' : '实际执行结果' }}，点击连线查看分支条件及路径。</span>
         </div>
       </aside>
     </div>
@@ -141,8 +163,13 @@
 </template>
 
 <script>
-import { Rank, ZoomIn, ZoomOut } from '@element-plus/icons-vue'
-import GraphDesignerNavigator from '@/components/flow/GraphDesignerNavigator.vue'
+import GraphToolbar from '@/components/flow/GraphToolbar.vue'
+import CanvasBackgroundSettings from '@/components/flow/CanvasBackgroundSettings.vue'
+import canvasInteraction from '@/components/flow/canvasInteraction'
+import { alignedPositions } from '@/utils/canvasAlignment'
+import { changeLabels, changeTone } from '@/components/rule/preview/previewChanges'
+import RuntimeAssignment from '@/components/rule/preview/RuntimeAssignment.vue'
+import GraphConfig from '@/components/rule/preview/GraphConfig.vue'
 import { layoutArchivedSample } from '@/components/flow/archivedSampleLayout'
 import { layoutGraphByAnchors } from '@/components/flow/flowDesignerGraph'
 import ContentReference from './ContentReference.vue'
@@ -191,14 +218,20 @@ function snapshotElements(model, key) {
 }
 
 export default {
-  components: { GraphDesignerNavigator, ContentReference, AsyncState, Rank, ZoomIn, ZoomOut },
+  components: { GraphToolbar, CanvasBackgroundSettings, RuntimeAssignment, GraphConfig, ContentReference, AsyncState },
   name: 'FlowTraceGraph',
   props: {
     modelData: { type: Object, default: null },
+    modelType: { type: String, default: 'FLOW' }, snapshot: Boolean, initial: String,
+    changes: { type: Array, default: () => [] }, evidence: { type: Object, default: null },
     cards: { type: Array, default: () => [] },
   },
   data() {
     return {
+      animatedEdgeIds: [], selectedModelIds: [], edgeAnimationEnabled: true,
+      globalEdgeLineType: 'polyline', snapGridEnabled: true, gridSize: 20, gridType: 'dot', gridThickness: 1,
+      gridColor: '', backgroundColor: '', backgroundOpacity: 1, backgroundEnabled: false,
+      changeLabels, changeTone, zoomInput: '100%', zoomPresets: [25, 50, 75, 100, 125, 150, 200],
       lf: null,
       graphMounted: false,
       graphLoading: false,
@@ -214,6 +247,11 @@ export default {
     }
   },
   computed: {
+    graphTitle() { return ({ TABLE: '决策表', TREE: '决策树', FLOW: '决策流' }[this.modelType] || '规则') + (this.snapshot ? '配置预览' : '执行图') },
+    selectedChange() { return this.changes.find(c => c.kind === this.selected?.kind && c.id === this.selected?.snapshot.id) },
+    activeElement() {
+      return this.selected && this.selectedModelIds.length < 2 ? { id: this.selected.snapshot.id, baseType: this.selected.kind } : null
+    },
     navigationOptions() {
       const { nodes, edges } = this.graphSnapshot
       const keyword = this.searchText.trim().toLowerCase()
@@ -243,11 +281,14 @@ export default {
         const targetId = edge.targetNodeId || edge.target
         const sourceNode = nodeById.get(sourceId)
         const targetNode = nodeById.get(targetId)
-        const status = this.edgeStatus(sourceId, targetId, nodeDetails)
+        const status = this.evidence?.edges?.get(edge.id) || (this.snapshot || this.evidence ? 'pending' : this.edgeStatus(sourceId, targetId, nodeDetails))
         const condition = edge.conditionExpression || edge.conditionExpr || edge.properties?.conditionExpr || ''
         const conditionConfig = edge.conditionConfig || edge.properties?.conditionConfig
         const label = edge.name || edge.properties?.conditionName || edge.text?.value || (typeof edge.text === 'string' ? edge.text : '') || condition
-        const style = STATUS_STYLES[status] || STATUS_STYLES.pending
+        const diff = this.changes.find(c => c.kind === 'edge' && c.id === edge.id)
+        const style = this.snapshot
+          ? { stroke: diff ? 'var(--tianshu-' + changeTone[diff.status] + '-text)' : 'var(--el-color-primary)' }
+          : STATUS_STYLES[status] || STATUS_STYLES.pending
         return {
           ...edge,
           id: edge.id || `trace-edge-${index}`,
@@ -259,14 +300,15 @@ export default {
             ...(edge.properties || {}),
             conditionName: label,
             conditionExpr: condition,
-            traceStatus: status,
+            traceStatus: this.snapshot ? undefined : status,
+            changed: !!diff,
             style: {
               ...(edge.properties && edge.properties.style ? edge.properties.style : {}),
               stroke: style.stroke,
               selectedStroke: 'var(--el-color-primary)',
               hoverStroke: style.stroke,
-              strokeWidth: status === 'hit' ? 3 : 1.5,
-              strokeDasharray: status === 'skipped' || status === 'pending' ? '6 4' : undefined,
+              strokeWidth: 2, vectorEffect: 'non-scaling-stroke',
+              strokeDasharray: !this.snapshot && (status === 'skipped' || status === 'pending') ? '6 4' : undefined,
             },
           },
           trace: {
@@ -276,7 +318,7 @@ export default {
             typeLabel: '分支连线',
             condition,
             conditionConfig,
-            snapshot: edge,
+            snapshot: edge.id ? edge : { ...edge, id: 'trace-edge-' + index },
             sourceName: sourceNode ? sourceNode.node.properties.nodeName : sourceId,
             targetName: targetNode ? targetNode.node.properties.nodeName : targetId,
           },
@@ -295,6 +337,7 @@ export default {
     },
   },
   watch: {
+    zoomPercent(value) { this.zoomInput = value + '%' },
     graphSnapshot: {
       deep: true,
       handler() {
@@ -321,6 +364,26 @@ export default {
     this.lf = null
   },
   methods: {
+    ...canvasInteraction,
+    selectById(id) {
+      const element = [...this.graphSnapshot.nodes, ...this.graphSnapshot.edges].find(el => el.id === id)
+      if (element) {
+        this.selectedModelIds = []
+        this.selected = element.trace
+        this.syncCanvasSelection()
+      }
+    },
+    onZoomInputChange() {
+      const percent = parseFloat(this.zoomInput)
+      if (Number.isFinite(percent)) this.zoom(Math.max(0.1, Math.min(2, percent / 100)))
+      this.zoomInput = this.zoomPercent + '%'
+    },
+    alignSelectedNodes(kind) {
+      const selected = this.selectedModelIds.map(id => this.lf.getNodeModelById(id)).filter(Boolean)
+      const changes = alignedPositions(selected, kind)
+      for (const { id, x, y } of changes) this.lf.graphModel.moveNode2Coordinate(id, x, y)
+      if (changes.length) this.fitGraph()
+    },
     displayValue(value) {
       return typeof value === 'string' && value.length ? value : JSON.stringify(value, null, 2)
     },
@@ -330,7 +393,19 @@ export default {
       this.lf.zoom(direction, [(clientWidth / 2 - TRANSLATE_X) / SCALE_X, (clientHeight / 2 - TRANSLATE_Y) / SCALE_Y])
     },
     fitGraph() {
-      this.lf?.fitView?.(48, 48)
+      const lf = this.lf
+      const el = this.$refs.canvas
+      if (!lf || !el?.clientWidth || !el.clientHeight || !lf.graphModel.nodes.length) return
+      // 只调整绘制层次，保留分支在原图中的顺序。共用线段由命中、变更的实线覆盖。
+      for (const edge of lf.graphModel.edges) {
+        const { traceStatus, style, changed } = edge.properties
+        const layer = traceStatus === 'hit' || changed ? 0 : style?.strokeDasharray ? -2 : -1
+        if (edge.zIndex !== layer) lf.setElementZIndex(edge.id, layer)
+      }
+      const { width, height } = lf.graphModel.getVirtualRectSize()
+      const scale = Math.min((el.clientWidth - 48) / width, (el.clientHeight - 84) / height)
+      lf.zoom(Math.max(0.1, Math.min(2, scale)))
+      lf.translateCenter()
     },
     resetView() {
       this.lf.resetZoom()
@@ -357,22 +432,40 @@ export default {
       }
       if (this.selected) this.lf.selectElementById(id)
     },
+    syncCanvasSelection() {
+      const lf = this.lf
+      if (!lf) return
+      const id = this.selected?.snapshot.id
+      if (!id || this.selected.kind === 'edge') this.selectedModelIds = []
+      else if (!this.selectedModelIds.includes(id)) this.selectedModelIds = [id]
+      lf.clearSelectElements()
+      const ids = this.selectedModelIds.length ? this.selectedModelIds : id ? [id] : []
+      ids.forEach(key => lf.selectElementById(key, true, false))
+      this.syncSelectedEdgeAnimation()
+    },
     arrangeView() {
-      this.lf.render(layoutGraphByAnchors(this.graphSnapshot))
+      if (!this.lf) return
+      const snapshot = this.graphSnapshot
+      const edges = snapshot.edges.map(edge => ({ ...edge, type: this.globalEdgeLineType }))
+      const layout = layoutGraphByAnchors({ nodes: snapshot.nodes, edges },
+        { gridSize: this.snapGridEnabled ? this.gridSize : 0 })
+      this.clearSelectedEdgeAnimation()
+      this.lf.render(layout)
+      this.syncCanvasSelection()
       this.fitGraph()
     },
     restoreSnapshot() {
       this.selected = null
+      this.selectedModelIds = []
       this.navigationTarget = ''
       this.searchText = ''
+      this.globalEdgeLineType = 'polyline'
       if (this.miniMapVisible) this.toggleMiniMap()
-      if (!this.gridVisible) this.toggleGrid()
-      this.lf.render(this.graphSnapshot)
-      this.fitGraph()
+      this.arrangeView()
     },
     async downloadPng() {
       try {
-        await this.lf.getSnapshot('决策流执行图.png', { fileType: 'png', padding: 32, partial: false,
+        await this.lf.getSnapshot(this.graphTitle + '.png', { fileType: 'png', padding: 32, partial: false,
           backgroundColor: getComputedStyle(this.$refs.canvas.parentElement).backgroundColor })
       } catch (error) { this.$message.error(error.message || '执行图下载失败') }
     },
@@ -439,12 +532,14 @@ export default {
           typeLabel: NODE_TYPE_LABELS[item.type],
           execution: item.type === 'end' && endNodes.length === 1 ? finalCard : null,
         }
+        if (this.evidence) trace.status = this.evidence.nodes.get(item.node.id) || 'pending'
         const style = STATUS_STYLES[trace.status] || STATUS_STYLES.pending
         item.node.trace = { ...trace, snapshot: item.raw }
+        if (this.snapshot) return { ...item, trace }
         item.node.properties = {
           ...item.node.properties,
           traceStatus: trace.status,
-          traceStatusText: this.statusLabel(trace.status),
+          traceStatusText: '',
           style: {
             ...(item.node.properties.style || {}),
             stroke: style.stroke,
@@ -520,7 +615,12 @@ export default {
       this.miniMapVisible = false
       this.navigationTarget = ''
       this.searchText = ''
-      this.lf.render(this.graphSnapshot)
+      this.lf.updateEditConfig?.({ hideAnchors: false })
+      this.lf.setZoomMiniSize?.(0.1)
+      this.lf.setZoomMaxSize?.(2)
+      this.applyCanvasSettings()
+      this.arrangeView()
+      if (this.initial) this.selectById(this.initial)
       if (typeof this.lf.on === 'function') {
         this.lf.on('graph:transform', ({ transform }) => {
           this.zoomPercent = Math.round(transform.SCALE_X * 100)
@@ -528,7 +628,14 @@ export default {
         this.lf.on('node:click', payload => {
           const id = payload && payload.data && payload.data.id
           const node = this.graphSnapshot.nodes.find(item => item.id === id)
-          if (node) this.selectNode(node)
+          if (!node) return
+          const event = payload.e
+          const ids = new Set(event?.shiftKey || event?.ctrlKey || event?.metaKey ? this.selectedModelIds : [])
+          if (ids.has(id)) ids.delete(id)
+          else ids.add(id)
+          this.selectedModelIds = [...ids]
+          this.selected = this.graphSnapshot.nodes.find(n => n.id === this.selectedModelIds.at(-1))?.trace || null
+          this.syncCanvasSelection()
         })
         this.lf.on('edge:click', payload => {
           const id = payload && payload.data && payload.data.id
@@ -560,9 +667,11 @@ export default {
 .flow-trace-graph__body { display: grid; grid-template-columns: minmax(0, 1fr) clamp(255px, 30%, 380px); min-height: 470px; }
 .flow-trace-canvas-wrap { position: relative; min-width: 0; min-height: 470px; background: var(--tianshu-bg-workspace); }
 .flow-trace-canvas { width: 100%; height: 470px; }
-.flow-trace-tools { position: absolute; inset: 8px 8px auto; display: flex; justify-content: center; flex-wrap: wrap; align-items: center; gap: 6px; background: transparent; pointer-events: none; }
-.flow-trace-tools > * { pointer-events: auto; margin: 0; }
-.flow-trace-tools .trace-zoom { width: 80px; }
+.flow-trace-tools { display: flex; justify-content: center; align-items: center; padding: 10px; min-width: 0; }
+.flow-trace-tools :deep(.graph-toolbar) { flex: 0 1 auto; }
+.change-value { font-size: 12px; margin-top: 8px; }
+.change-value del { color: var(--tianshu-danger-text); background: var(--tianshu-danger-bg); }
+.change-value ins { color: var(--tianshu-success-text); background: var(--tianshu-success-bg); }
 .flow-trace-detail { min-width: 0; padding: 14px; border-left: 1px solid var(--tianshu-border-subtle); background: var(--tianshu-bg-surface); }
 .flow-trace-detail__head, .flow-trace-detail__title-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .flow-trace-detail__eyebrow, .flow-trace-detail__label { color: var(--tianshu-text-tertiary); font-size: 11px; font-weight: 700; }

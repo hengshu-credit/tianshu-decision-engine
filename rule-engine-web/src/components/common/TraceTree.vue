@@ -183,17 +183,25 @@
       </div>
     </div>
     <div v-else-if="hasTraceData">
+      <div v-if="canSwitchCanvas" class="trace-view-actions">
+        <el-tag v-if="tableDrawing?.conflict" type="danger">唯一命中冲突，未执行配置动作</el-tag>
+        <el-button type="primary" link @click="canvasVisible = !canvasVisible">
+          {{ canvasVisible ? effectiveType === 'TABLE' ? '返回决策表' : '返回分支树' : '查看画布' }}
+        </el-button>
+      </div>
+      <rule-canvas v-if="canSwitchCanvas && canvasVisible" :model-type="effectiveType" :model-data="tableDrawing || modelData"
+        :evidence="tableDrawing?.evidence || decisionPath" />
       <!-- ========== 决策流追踪（卡片式） ========== -->
       <!-- 执行日志详情：统一不展示各模型顶部标题横幅（规则名/耗时/版本/结果） -->
       <!-- SCRIPT：在能解析出 flowCards 时与 FLOW 共用同一时间线卡片；否则回退下方树形追踪 -->
-      <div v-if="showFlowCardTrace" class="fc-wrap">
-        <flow-trace-graph
-          v-if="effectiveType === 'FLOW' && modelData && modelData.nodes && modelData.nodes.length"
+      <div v-else-if="showFlowCardTrace" class="fc-wrap">
+        <rule-canvas
+          v-if="effectiveType === 'FLOW' && hasGraph"
           :model-data="modelData"
           :cards="flowExecutionCards"
         />
         <div
-          v-if="effectiveType === 'FLOW' && modelData && modelData.nodes && modelData.nodes.length"
+          v-if="effectiveType === 'FLOW' && hasGraph"
           class="rule-trace-section-title flow-card-detail-title"
         >
           表达式执行明细
@@ -213,6 +221,7 @@
                     ? '判'
                     : card.stepType === 'end'
                     ? '终'
+                    : card.write ? '赋'
                     : card.stepType === 'function'
                     ? '函'
                     : card.stepType === 'assign'
@@ -233,17 +242,18 @@
                   >
                 </div>
                 <div class="fc-card-body">
-                  <!-- 判断类 -->
-                  <template v-if="card.stepType === 'decision'">
+                  <runtime-assignment v-if="card.write" :write="card.write" />
+                  <template v-else-if="card.stepType === 'decision'">
                     <div
                       v-for="(c, ci) in card.conditions"
                       :key="ci"
                       class="fc-cond-row"
                       :style="ci > 0 ? 'padding-left:20px' : ''"
                     >
-                      <content-reference mode="trace" :value="c.leftOperand || c" />
+                      <field-value :operand="c.leftOperand || c" show :value="c.actualValue" />
                       <span class="fc-cond-op">{{ c.operator }}</span>
-                      <content-reference mode="trace" :value="c.rightOperand || { kind: 'LITERAL', value: c.compareDisplay, valueType: c.varType }" />
+                      <field-value :operand="c.rightOperand || { kind: 'LITERAL', value: c.compareDisplay, valueType: c.varType }"
+                        :show="!!c.rightOperand && c.rightOperand.kind !== 'LITERAL'" :value="c.compareValue" />
                       <span
                         class="fc-cond-check"
                         :class="c.result ? 'is-true' : 'is-false'"
@@ -293,7 +303,7 @@
                   </template>
                   <!-- 表达式与结果各自限宽；最终输出汇总占整行。 -->
                   <div
-                    v-if="card.stepType !== 'decision'"
+                    v-if="card.stepType !== 'decision' && !card.write"
                     class="fc-expr-row"
                     :class="{ 'fc-expr-row--result-only': card.targetVar === '_result' }"
                   >
@@ -357,6 +367,8 @@
         </div>
       </div>
 
+      <score-preview v-else-if="hasScoreConfig" :model-type="effectiveType" :definition-model="definitionModel"
+        running :records="effectiveScoreItems" :output="parsedOutput" />
       <!-- ========== 评分卡 / 复杂评分卡追踪 ========== -->
       <!-- SCORE / SCORE_ADV：简单评分卡本无顶部横幅；复杂评分卡与执行日志统一去掉标题区 -->
       <div
@@ -408,87 +420,13 @@
             </tr>
           </tbody>
         </table>
+        <p v-if="scoreFormulaDisplayText" class="legacy-score-formula">已记录的计分公式 {{ scoreFormulaDisplayText }}</p>
       </div>
 
-      <!-- ========== 交叉表追踪：矩阵展示 + 命中单元格高亮 ========== -->
-      <div
-        v-else-if="effectiveType === 'CROSS'"
-        class="mv-table mv-cross-trace"
-      >
-        <div v-if="traceCrossSimpleModel" class="trace-cross-matrix-wrap">
-          <table class="trace-cross-matrix trace-cross-matrix--simple">
-            <thead>
-              <tr>
-                <th class="trace-corner-cell">
-                  <div class="trace-corner-row">
-                    {{
-                      traceCrossSimpleModel.rowVar &&
-                      traceCrossSimpleModel.rowVar.varLabel
-                        ? traceCrossSimpleModel.rowVar.varLabel
-                        : '行'
-                    }}
-                  </div>
-                  <div class="trace-corner-divider" />
-                  <div class="trace-corner-col">
-                    {{
-                      traceCrossSimpleModel.colVar &&
-                      traceCrossSimpleModel.colVar.varLabel
-                        ? traceCrossSimpleModel.colVar.varLabel
-                        : '列'
-                    }}
-                  </div>
-                </th>
-                <th
-                  v-for="(ch, ci) in traceCrossSimpleModel.colHeaders"
-                  :key="'sch-' + ci"
-                  class="trace-col-header"
-                  :class="{
-                    'trace-cross-axis--hit':
-                      crossSimpleHitCoords && crossSimpleHitCoords.c === ci,
-                  }"
-                >
-                  {{ ch }}
-                </th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr
-                v-for="(rh, ri) in traceCrossSimpleModel.rowHeaders"
-                :key="'sr-' + ri"
-              >
-                <td
-                  class="trace-row-header"
-                  :class="{
-                    'trace-cross-axis--hit':
-                      crossSimpleHitCoords && crossSimpleHitCoords.r === ri,
-                  }"
-                >
-                  {{ rh }}
-                </td>
-                <td
-                  v-for="(ch, ci) in traceCrossSimpleModel.colHeaders"
-                  :key="'sc-' + ri + '-' + ci"
-                  class="trace-data-cell"
-                  :class="{
-                    'trace-cross-cell--hit':
-                      crossSimpleHitCoords &&
-                      crossSimpleHitCoords.r === ri &&
-                      crossSimpleHitCoords.c === ci,
-                  }"
-                >
-                  <span class="trace-cell-inner">{{
-                    traceCrossSimpleCellDisplay(ri, ci)
-                  }}</span>
-                </td>
-              </tr>
-            </tbody>
-          </table>
-          <div class="trace-cross-legend">
-            <span class="trace-cross-legend-dot" />
-            绿色高亮为本次执行命中的单元格（与设计器交叉矩阵一致）
-          </div>
-        </div>
-        <table v-else class="rt-table">
+      <matrix-preview v-else-if="hasMatrix" running :model-type="effectiveType"
+        :definition-model="definitionModel" :hit="matrixHit" :read-input="getInputValue" />
+      <div v-else-if="effectiveType === 'CROSS' || effectiveType === 'CROSS_ADV'" class="mv-table">
+        <table class="rt-table">
           <thead>
             <tr>
               <th>规则编号</th>
@@ -517,244 +455,10 @@
           </tbody>
         </table>
       </div>
-
-      <!-- ========== 复杂交叉表追踪：多维矩阵 + 命中高亮 ========== -->
-      <div
-        v-else-if="effectiveType === 'CROSS_ADV'"
-        class="mv-table mv-cross-trace"
-      >
-        <div v-if="traceCrossAdvModel" class="trace-cross-matrix-wrap">
-          <table class="trace-cross-matrix trace-cross-matrix--adv">
-            <thead>
-              <tr
-                v-for="(headerRow, level) in traceAdvColHeaderRows"
-                :key="'adv-ch-' + level"
-              >
-                <th
-                  v-if="level === 0"
-                  class="trace-corner-cell trace-corner-cell--adv"
-                  :rowspan="traceAdvColDimLevels"
-                  :colspan="traceAdvRowDimLevels"
-                >
-                  <div class="trace-corner-inner-adv">
-                    <div class="trace-corner-row">
-                      {{ traceAdvRowDimLabel }}
-                    </div>
-                    <div class="trace-corner-divider" />
-                    <div class="trace-corner-col">
-                      {{ traceAdvColDimLabel }}
-                    </div>
-                  </div>
-                </th>
-                <th
-                  v-for="(cell, hci) in headerRow"
-                  :key="'adv-chc-' + level + '-' + hci"
-                  class="trace-col-header"
-                  :colspan="cell.colspan"
-                  :class="{
-                    'trace-cross-axis--hit':
-                      crossAdvHitCoords &&
-                      crossAdvHitCoords.ci >= cell.colStart &&
-                      crossAdvHitCoords.ci < cell.colEnd,
-                  }"
-                >
-                  {{ cell.label }}
-                </th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr
-                v-for="(rowCombo, ri) in traceAdvRowCombinations"
-                :key="'adv-r-' + ri"
-              >
-                <td
-                  v-for="cell in traceAdvRowHeaderCells[ri]"
-                  :key="'adv-rh-' + ri + '-' + cell.level"
-                  class="trace-row-header"
-                  :rowspan="cell.rowspan"
-                  :class="{
-                    'trace-cross-axis--hit':
-                      crossAdvHitCoords &&
-                      crossAdvHitCoords.ri >= ri &&
-                      crossAdvHitCoords.ri < ri + cell.rowspan,
-                  }"
-                >
-                  {{ cell.label }}
-                </td>
-                <td
-                  v-for="(cc, ci) in traceAdvColCombinations"
-                  :key="'adv-d-' + ri + '-' + ci"
-                  class="trace-data-cell"
-                  :class="{
-                    'trace-cross-cell--hit':
-                      crossAdvHitCoords &&
-                      crossAdvHitCoords.ri === ri &&
-                      crossAdvHitCoords.ci === ci,
-                  }"
-                >
-                  <span class="trace-cell-inner">{{
-                    traceAdvCellDisplay(ri, ci)
-                  }}</span>
-                </td>
-              </tr>
-            </tbody>
-          </table>
-          <div class="trace-cross-legend">
-            <span class="trace-cross-legend-dot" />
-            绿色高亮为本次执行命中的单元格
-          </div>
-        </div>
-        <table v-else class="rt-table">
-          <thead>
-            <tr>
-              <th>规则编号</th>
-              <th v-for="c in ruleCols" :key="c"><content-reference mode="trace" :value="traceVariablesByCode.get(c) || { varCode: c, varLabel: varMap[c] }" /></th>
-              <th v-for="a in actionCols" :key="a"><content-reference mode="trace" :value="traceVariablesByCode.get(a) || { varCode: a, varLabel: varMap[a] }" /></th>
-              <th>当前匹配</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr
-              v-for="r in tableRules"
-              :key="r.no"
-              :class="{ 'rt-hit': r.hit }"
-            >
-              <td>R{{ r.no }}</td>
-              <td v-for="c in ruleCols" :key="c">
-                <strong v-if="r.hit">{{ r.conds[c] || '-' }}</strong
-                ><template v-else>{{ r.conds[c] || '-' }}</template>
-              </td>
-              <td v-for="a in actionCols" :key="a">{{ r.acts[a] || '-' }}</td>
-              <td>
-                <span v-if="r.hit" class="rt-badge">命中</span
-                ><span v-else>-</span>
-              </td>
-            </tr>
-          </tbody>
-        </table>
-      </div>
-
       <!-- 决策表和规则集共用逐条规则的追踪布局。 -->
-      <div v-else-if="effectiveType === 'TABLE' || effectiveType === 'RULE_SET'" class="mv-ruleset" :class="{ 'dt-trace': effectiveType === 'TABLE' }">
-        <div
-          class="rs-trace-summary"
-          :class="{ 'is-empty': traceHitRows.length === 0 }"
-        >
-          <span class="rs-summary-label">命中规则</span>
-          <template v-if="traceHitRows.length">
-            <span
-              v-for="row in traceHitRows"
-              :key="row.key"
-              class="rs-hit-pill"
-            >
-              {{ row.ruleCode }} {{ row.ruleName }}
-            </span>
-          </template>
-          <span v-else class="rs-summary-empty">{{ traceSummaryEmpty }}</span>
-          <span v-if="effectiveType === 'TABLE' && tablePolicyLabel" class="dt-trace-policy">命中策略 · {{ tablePolicyLabel }}</span>
-        </div>
-        <table class="rt-table rs-table">
-          <thead>
-            <tr>
-              <th>规则</th>
-              <th>条件明细</th>
-              <th>{{ effectiveType === 'TABLE' ? '配置动作' : '动作' }}</th>
-              <th>状态</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr
-              v-for="row in traceRuleRows"
-              :key="row.key"
-              :class="{
-                'rt-hit': row.hit,
-                'rs-row-skipped': row.status === 'skipped',
-              }"
-            >
-              <td class="rs-rule-cell">
-                <div class="rs-rule-code">{{ row.ruleCode }}</div>
-                <div v-if="row.ruleName" class="rs-rule-name">{{ row.ruleName }}</div>
-                <div v-if="row.priority != null" class="rs-rule-meta">
-                  优先级 {{ row.priority }} / 顺序 {{ row.order }}
-                </div>
-              </td>
-              <td class="rs-cond-cell">
-                <rule-set-condition-trace-node
-                  v-if="row.conditionTree"
-                  :node="row.conditionTree"
-                />
-                <div v-else-if="row.conditions?.length" class="rs-cond-tree">
-                  <template
-                    v-for="(item, idx) in row.conditions"
-                    :key="item.key || idx"
-                  >
-                    <div v-if="item.kind === 'join'" class="rs-cond-join">
-                      {{ item.text }}
-                    </div>
-                    <div
-                      v-else
-                      class="rs-cond-line"
-                      :class="{
-                        'is-pass': item.result === true,
-                        'is-fail': item.result === false,
-                      }"
-                    >
-                      <div class="rs-cond-var">
-                        <content-reference mode="trace" :value="item.contentOperand || { varCode: item.varCode, varLabel: item.varName, varType: item.varType }" />
-                      </div>
-                      <span class="rs-cond-part"
-                        >实际值 <strong>{{ item.actualText }}</strong></span
-                      >
-                      <span class="rs-cond-op">{{ item.operatorText }}</span>
-                      <span class="rs-cond-part"
-                        >阈值 <strong>{{ item.thresholdText }}</strong></span
-                      >
-                      <span
-                        class="rs-cond-result"
-                        :class="{
-                          'is-pass': item.result === true,
-                          'is-fail': item.result === false,
-                          'is-skip': item.result === null,
-                        }"
-                      >
-                        {{
-                          item.result === true
-                            ? '满足'
-                            : item.result === false
-                            ? '不满足'
-                            : '未执行'
-                        }}
-                      </span>
-                    </div>
-                  </template>
-                </div>
-                <span v-else>{{ row.conditionText || '—' }}</span>
-              </td>
-              <td class="rs-action-cell">
-                <span v-if="effectiveType === 'TABLE'" class="dt-action-heading">配置动作</span>
-                <div v-if="row.actions.length" class="rs-action-list">
-                  <div
-                    v-for="(action, ai) in row.actions"
-                    :key="row.key + '-act-' + ai"
-                    class="rs-action-line"
-                  >
-                    <content-reference v-if="action.targetOperand" mode="trace" :value="action.targetOperand" wrap />
-                    <code v-else>{{ action.targetCode }}</code>
-                    <span v-if="action.targetName">{{ action.targetName }}</span>
-                    <strong>= {{ action.valueText }}</strong>
-                  </div>
-                </div>
-                <span v-else>-</span>
-              </td>
-              <td class="rs-status-cell">
-                <span class="rs-status" :class="'rs-status--' + row.status">{{
-                  row.statusText
-                }}</span>
-              </td>
-            </tr>
-          </tbody>
-        </table>
-      </div>
+      <rule-rows v-else-if="effectiveType === 'TABLE' || effectiveType === 'RULE_SET'" running
+        :effective-type="effectiveType" :trace-rule-rows="traceRuleRows" :trace-hit-rows="traceHitRows"
+        :trace-summary-empty="traceSummaryEmpty" :table-policy-label="tablePolicyLabel" />
 
       <!-- ========== 默认：表达式追踪树 ========== -->
       <template v-else>
@@ -894,14 +598,21 @@ import {
 } from '@element-plus/icons-vue'
 import TraceNode from './TraceNode.vue'
 import DecisionTreeTraceNode from './DecisionTreeTraceNode.vue'
-import RuleSetConditionTraceNode from './RuleSetConditionTraceNode.vue'
+import RuleRows from '@/components/rule/preview/RuleRows.vue'
 import ExternalCallTrace from './ExternalCallTrace.vue'
-import FlowTraceGraph from './FlowTraceGraph.vue'
+import RuleCanvas from '@/components/rule/preview/RuleCanvas.vue'
+import MatrixPreview from '@/components/rule/preview/MatrixPreview.vue'
+import ScorePreview from '@/components/rule/preview/ScorePreview.vue'
+import FieldValue from '@/components/rule/preview/FieldValue.vue'
+import RuntimeAssignment from '@/components/rule/preview/RuntimeAssignment.vue'
+import { readRuntimeWrite, displayValue } from '@/components/rule/preview/runtimeWrite'
+import { decisionTableGraph, treeEvidence } from '@/utils/previewGraph'
 import { traceContentValue, traceResourceVersions } from '@/utils/contentReference'
 import { recordedValueType } from '@/utils/contentDisplay'
 import { declaredContentType } from '@/constants/varTypes'
 import { compileOperand, operandDisplay } from '@/utils/operand'
 import { resolveTraceReferences } from '@/utils/traceReference'
+import { parseMetadataResponse } from '@/utils/metadataResponse'
 import { executionStatusLabel, executionStatusHint } from '@/utils/executionStatus'
 import { formatConditionTreeDescription, formatExpressionFormula } from '@/utils/expressionDisplay'
 
@@ -955,9 +666,9 @@ export default {
   components: { ContentReference,
     TraceNode,
     DecisionTreeTraceNode,
-    RuleSetConditionTraceNode,
+    RuleRows,
     ExternalCallTrace,
-    FlowTraceGraph,
+    RuleCanvas, MatrixPreview, ScorePreview, RuntimeAssignment, FieldValue,
     ElIconFullScreen,
     ElIconClose,
     ElIconInfo,
@@ -1006,9 +717,10 @@ export default {
     return { getTraceVersionContext: () => this.traceVersionContext }
   },
   data: function () {
-    return { fullscreen: false }
+    return { fullscreen: false, canvasVisible: false }
   },
   watch: {
+    traceInfo() { this.canvasVisible = false },
     fullscreen: function (val) {
       if (val) document.addEventListener('keydown', this._onEsc)
       else document.removeEventListener('keydown', this._onEsc)
@@ -1018,6 +730,31 @@ export default {
     document.removeEventListener('keydown', this._onEsc)
   },
   computed: {
+    hasGraph() { return Boolean(this.modelData?.nodes?.length || this.modelData?.logicflow?.nodes?.length) },
+    canSwitchCanvas() {
+      return (this.effectiveType === 'TREE' && this.hasGraph) ||
+        (this.effectiveType === 'TABLE' && Boolean(this.definitionModel?.rules?.length))
+    },
+    tableDrawing() {
+      return this.canvasVisible && this.effectiveType === 'TABLE'
+        ? decisionTableGraph(this.definitionModel, this.decisionTableRows) : null
+    },
+    decisionPath() { return this.modelData && treeEvidence(this.modelData, this.treeData) },
+    hasMatrix() { return this.effectiveType === 'CROSS' && !!this.traceCrossSimpleModel ||
+      this.effectiveType === 'CROSS_ADV' && !!this.traceCrossAdvModel },
+    matrixHit() {
+      if (this.effectiveType === 'CROSS') return this.crossSimpleHitCoords
+      const hit = this.crossAdvHitCoords
+      return hit ? { r: hit.ri, c: hit.ci } : null
+    },
+    hasScoreConfig() {
+      return (this.effectiveType === 'SCORE' && Array.isArray(this.definitionModel?.scoreItems) && this.definitionModel.scoreItems.length > 0) ||
+        (this.effectiveType === 'SCORE_ADV' && Array.isArray(this.definitionModel?.dimensionGroups) && this.definitionModel.dimensionGroups.length > 0)
+    },
+    scoreTarget() {
+      const field = this.definitionModel?.resultVar
+      return field?.operand?.code || field?.varCode || 'totalScore'
+    },
     frameRuleLocation() {
       const frame = this.ruleTraceFrame
       const id = normalizeProjectId(frame?.ruleId)
@@ -1219,7 +956,7 @@ export default {
       if (modelJson && typeof modelJson === 'object') return modelJson
       if (typeof modelJson === 'string' && modelJson.trim()) {
         try {
-          return JSON.parse(modelJson)
+          return parseMetadataResponse(modelJson)
         } catch (e) {
           /* 兼容没有模型快照的历史追踪数据 */
         }
@@ -1593,11 +1330,11 @@ export default {
         var s = stmts[i]
         if (s.type === 'OPERATOR' && s.token === '=' && items.length === 0) {
           var vn = s.children && s.children[0] && s.children[0].token
-          if (vn === 'totalScore') {
+          if (vn === this.scoreTarget && typeof s.children?.[1]?.value === 'number') {
             var iv = this._getAssignLiteral(s)
             running = typeof iv === 'number' ? iv : 0
             items.push({
-              dimension: '基础分',
+              dimension: '基础分', initial: true,
               inputValue: '-',
               ruleText: '-',
               score: running,
@@ -1609,13 +1346,13 @@ export default {
           }
         } else if (s.type === 'IF') {
           var assigns = this._extractAssigns(s.children && s.children[1])
-          if (assigns.length > 0 && assigns[0].varName === 'totalScore') {
+          if (assigns.length > 0 && assigns[0].varName === this.scoreTarget) {
             var cond = s.children && s.children[0]
-            var condHit = cond && cond.value === true
+            var condHit = cond?.evaluated !== false && cond?.value === true
             var delta = this._getScoreDelta(s.children && s.children[1])
             var dim = this._getScoreDimension(cond)
             var inputVal = this._getScoreInputValue(cond)
-            if (condHit) running = running + delta
+            if (condHit) running = typeof assigns[0].value === 'number' ? assigns[0].value : running + delta
             items.push({
               dimension: dim,
               inputValue: inputVal,
@@ -1624,9 +1361,10 @@ export default {
               scoreDisplay: (delta >= 0 ? '+' : '') + delta,
               subtotalDisplay: condHit ? String(running) : '-',
               hit: condHit,
+              status: cond?.evaluated === false ? 'skipped' : typeof cond?.value !== 'boolean' ? 'missing' : condHit ? 'hit' : 'miss',
               isResult: false,
             })
-          } else if (assigns.length > 0 && assigns[0].varName === 'riskLevel') {
+          } else if (assigns.length > 0 && assigns[0].varName === (this.definitionModel?.levelVar?.operand?.code || this.definitionModel?.levelVar?.varCode || 'riskLevel')) {
             var condR = s.children && s.children[0]
             var hitR = condR && condR.value === true
             var rv = hitR
@@ -1638,7 +1376,7 @@ export default {
               ruleText: this._buildThresholdText(stmts, i),
               score: '',
               scoreDisplay: '',
-              subtotalDisplay: rv || '-',
+              subtotalDisplay: rv ?? '-',
               hit: true,
               isResult: true,
             })
@@ -1664,13 +1402,14 @@ export default {
           s.type === 'OPERATOR' &&
           s.token === '=' &&
           s.children &&
-          s.children[0]
+          s.children[0] && typeof s.children[1]?.value === 'number' &&
+          (!this.definitionModel?.resultVar || s.children[0].token === this.scoreTarget)
         ) {
           resCode = s.children[0].token
           var iv = this._getAssignLiteral(s)
           running = typeof iv === 'number' ? iv : 0
           items.push({
-            dimension: '基础分',
+            dimension: '基础分', initial: true,
             inputValue: '-',
             ruleText: '-',
             score: running,
@@ -1729,7 +1468,7 @@ export default {
                   stmts[i].children[0] &&
                   stmts[i].children[0].token
                 if (accumTarget === resCode) {
-                  if (anyHit) running = running + dimHitScore
+                  if (anyHit) running = typeof stmts[i].value === 'number' ? stmts[i].value : running + dimHitScore
                   for (var d2 = items.length - 1; d2 >= 0; d2--) {
                     if (items[d2].hit && !items[d2].isResult) {
                       items[d2].subtotalDisplay = String(running)
@@ -1802,7 +1541,7 @@ export default {
       for (var i = 0; i < items.length; i++) {
         var item = items[i]
         if (item.isResult) continue
-        if (item.dimension === '基础分') {
+        if (item.initial) {
           parts.push(String(item.score))
           continue
         }
@@ -1871,114 +1610,6 @@ export default {
       return m
     },
     /** 行维度笛卡尔积（复杂交叉表） */
-    traceAdvRowCombinations: function () {
-      if (!this.traceCrossAdvModel) return []
-      return this._cartesianProductSegs(this.traceCrossAdvModel.rowDimensions)
-    },
-    /** 列维度笛卡尔积（复杂交叉表） */
-    traceAdvColCombinations: function () {
-      if (!this.traceCrossAdvModel) return []
-      return this._cartesianProductSegs(this.traceCrossAdvModel.colDimensions)
-    },
-    traceAdvColDimLevels: function () {
-      if (!this.traceCrossAdvModel) return 1
-      return Math.max(1, this.traceCrossAdvModel.colDimensions.length)
-    },
-    traceAdvRowDimLevels: function () {
-      if (!this.traceCrossAdvModel) return 1
-      return Math.max(1, this.traceCrossAdvModel.rowDimensions.length)
-    },
-    traceAdvRowDimLabel: function () {
-      if (!this.traceCrossAdvModel) return '行'
-      var dims = this.traceCrossAdvModel.rowDimensions || []
-      return (
-        dims
-          .map(function (d) {
-            return d.varLabel || d.varCode || ''
-          })
-          .join(' / ') || '行'
-      )
-    },
-    traceAdvColDimLabel: function () {
-      if (!this.traceCrossAdvModel) return '列'
-      var dims = this.traceCrossAdvModel.colDimensions || []
-      return (
-        dims
-          .map(function (d) {
-            return d.varLabel || d.varCode || ''
-          })
-          .join(' / ') || '列'
-      )
-    },
-    /**
-     * 与 AdvancedCrossTable 一致的多级列表头；每格带 colStart/colEnd（数据列下标区间，左闭右开），
-     * 用于命中时同时高亮第一级合并列头。
-     */
-    traceAdvColHeaderRows: function () {
-      var m = this.traceCrossAdvModel
-      if (!m) return []
-      var dims = m.colDimensions || []
-      if (dims.length === 0) return []
-      var rows = []
-      for (var level = 0; level < dims.length; level++) {
-        var cells = []
-        var colspan = 1
-        for (var l = level + 1; l < dims.length; l++) {
-          colspan *= (dims[l].segments || []).length || 1
-        }
-        var repeat = 1
-        for (var l2 = 0; l2 < level; l2++) {
-          repeat *= (dims[l2].segments || []).length || 1
-        }
-        var segs = dims[level].segments || []
-        var colCursor = 0
-        for (var r = 0; r < repeat; r++) {
-          for (var s = 0; s < segs.length; s++) {
-            var seg = segs[s]
-            var colStart = colCursor
-            var colEnd = colCursor + colspan
-            cells.push({
-              label: seg.label || seg.value || '-',
-              colspan: colspan,
-              colStart: colStart,
-              colEnd: colEnd,
-            })
-            colCursor = colEnd
-          }
-        }
-        rows.push(cells)
-      }
-      return rows
-    },
-    /** 与 AdvancedCrossTable 一致的多级行表头（每行一组 td） */
-    traceAdvRowHeaderCells: function () {
-      var m = this.traceCrossAdvModel
-      if (!m) return []
-      var dims = m.rowDimensions || []
-      var combos = this.traceAdvRowCombinations
-      var totalRows = combos.length
-      var result = []
-      for (var ri = 0; ri < totalRows; ri++) {
-        var cells = []
-        for (var level = 0; level < dims.length; level++) {
-          var rowspan = 1
-          for (var l = level + 1; l < dims.length; l++) {
-            rowspan *= (dims[l].segments || []).length || 1
-          }
-          if (ri % rowspan === 0) {
-            var combo = combos[ri]
-            var seg = combo && combo[level]
-            cells.push({
-              label: seg ? seg.label || seg.value || '-' : '-',
-              rowspan: rowspan,
-              level: level,
-            })
-          }
-        }
-        result.push(cells)
-      }
-      return result
-    },
     /** 简单交叉：与编译器相同的非空单元格顺序下，命中分支对应的 (r,c) */
     crossSimpleHitCoords: function () {
       var m = this.traceCrossSimpleModel
@@ -2095,11 +1726,14 @@ export default {
       var nameIdx = { i: 0 }
       var nodeNames = this.orderedNodeNames
       this._buildFlowCards(stmts, cards, stepNo, nodeNames, nameIdx)
-      return cards
+      return cards.map(card => {
+        const write = card.stepType === 'function' && readRuntimeWrite(card.engineTrace)
+        return write ? { ...card, write, title: '写入' + (write.binding?.label || write.path), statusText: '赋值完成' } : card
+      })
     },
     flowCards: function () {
       var cards = this.flowExecutionCards.slice()
-      if (cards.length > 0) {
+      if (cards.length > 0 && !cards.at(-1).write) {
         cards[cards.length - 1] = {
           ...cards[cards.length - 1], stepType: 'end', title: '最终结果汇总',
           status: 'end', statusText: '流程结束',
@@ -3107,6 +2741,7 @@ export default {
     },
     _getScoreDelta: function (thenBlock) {
       var delta = 0
+      const target = this.scoreTarget
       var walk = function (n) {
         if (!n) return
         if (
@@ -3114,7 +2749,7 @@ export default {
           n.token === '=' &&
           n.children &&
           n.children[0] &&
-          n.children[0].token === 'totalScore'
+          n.children[0].token === target
         ) {
           var rhs = n.children[1]
           if (
@@ -3174,7 +2809,7 @@ export default {
         }
 
         var score = this._getDirectAssignScore(thenNode, dimVarName)
-        var statusText = condHit ? 'hit' : wasEvaluated ? 'miss' : 'skipped'
+        var statusText = condHit ? 'hit' : !wasEvaluated ? 'skipped' : typeof condNode.value === 'boolean' ? 'miss' : 'missing'
 
         items.push({
           dimension: dimName,
@@ -3470,8 +3105,8 @@ export default {
           edgeInfo && edgeInfo.name ? edgeInfo.name : condInfo.valueText || '是'
         thenChild.hit = condHit
         thenChild.status = this._resolveStatus(condHit, condEvaluated)
-        thenChild.conditionText =
-          edgeInfo && edgeInfo.name ? '' : condInfo.condText
+        thenChild.conditionText = this.treeConditionText(condNode) || condInfo.condText
+        thenChild.conditionTree = this._buildRuleSetConditionTree(this._tableConditionFromTrace(condNode), condNode)
         if (edgeInfo && edgeInfo.targetName && thenChild.resultVar) {
           thenChild.taskName = edgeInfo.targetName
         }
@@ -3605,8 +3240,8 @@ export default {
             : condInfo.valueText || condInfo.condText
         thenChild.hit = isHit
         thenChild.status = this._resolveStatus(isHit, wasEval)
-        thenChild.conditionText =
-          edgeInfo && edgeInfo.name ? '' : condInfo.condText
+        thenChild.conditionText = this.treeConditionText(condNode) || condInfo.condText
+        thenChild.conditionTree = this._buildRuleSetConditionTree(this._tableConditionFromTrace(condNode), condNode)
         if (edgeInfo && edgeInfo.targetName && thenChild.resultVar) {
           thenChild.taskName = edgeInfo.targetName
         }
@@ -3651,6 +3286,13 @@ export default {
           }
         }
       }
+    },
+    treeConditionText(node) {
+      if (!node || node.evaluated === false) return ''
+      return this._extractFlowConditions(node).map(c => {
+        const value = c.leftOperand?.evaluated === false ? '未执行' : displayValue(c.actualValue)
+        return (c.varLabel || c.varCode) + ' = ' + value + '，' + c.operator + ' ' + c.compareDisplay
+      }).join(' 且 ')
     },
     _parseTreeCond: function (condNode) {
       if (!condNode) return { varLabel: '?', valueText: '', condText: '' }
@@ -4267,6 +3909,7 @@ export default {
     },
     _traceFunctionCall(node) {
       return {
+        write: readRuntimeWrite(node),
         functionReference: traceContentValue(node, this.varMap, this.effectiveFunctionNameMap),
         funcArgs: this._buildFuncArgs(node),
       }
@@ -5242,7 +4885,9 @@ export default {
 }
 .mv-score {
   padding: 12px 0;
+  overflow: auto;
 }
+.legacy-score-formula { overflow-wrap: anywhere; font-size: 13px; }
 .sc-table {
   width: 100%;
   border-collapse: collapse;
@@ -5295,358 +4940,6 @@ export default {
 .sc-status--skipped {
   color: var(--tianshu-text-tertiary);
 }
-.trace-cross-matrix-wrap {
-  overflow-x: auto;
-  border-radius: 6px;
-  border: 1px solid var(--tianshu-border-subtle);
-  margin-top: 12px;
-  background: var(--tianshu-bg-muted);
-  padding: 12px;
-}
-.trace-cross-matrix {
-  border-collapse: collapse;
-  width: 100%;
-  background: var(--tianshu-bg-surface);
-}
-.trace-cross-matrix th,
-.trace-cross-matrix td {
-  border: 1px solid var(--tianshu-border-subtle);
-  padding: 8px 10px;
-  text-align: center;
-  vertical-align: middle;
-  font-size: 13px;
-}
-.trace-corner-cell {
-  background: var(--tianshu-bg-muted);
-  position: relative;
-  min-width: 100px;
-  min-height: 56px;
-  padding: 0 !important;
-}
-.trace-corner-inner-adv {
-  position: relative;
-  width: 100%;
-  min-height: 56px;
-}
-.trace-corner-row {
-  position: absolute;
-  bottom: 6px;
-  left: 8px;
-  font-size: 11px;
-  color: var(--tianshu-text-tertiary);
-}
-.trace-corner-col {
-  position: absolute;
-  top: 6px;
-  right: 8px;
-  font-size: 11px;
-  color: var(--tianshu-text-tertiary);
-}
-.trace-corner-divider {
-  position: absolute;
-  top: 0;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  background: linear-gradient(
-    to bottom right,
-    transparent calc(50% - 0.5px),
-    var(--tianshu-border-strong),
-    transparent calc(50% + 0.5px)
-  );
-  pointer-events: none;
-}
-.trace-col-header {
-  font-weight: 600;
-  color: var(--tianshu-text-primary);
-}
-.trace-cross-matrix--simple .trace-col-header {
-  background: var(--tianshu-info-bg);
-}
-.trace-cross-matrix--adv .trace-col-header {
-  background: var(--tianshu-info-bg);
-}
-.trace-row-header {
-  background: var(--tianshu-success-bg);
-  font-weight: 500;
-  color: var(--tianshu-text-primary);
-  white-space: nowrap;
-}
-.trace-cross-matrix--adv .trace-row-header {
-  background: var(--tianshu-success-bg);
-}
-.trace-data-cell {
-  background: var(--tianshu-bg-surface);
-}
-.trace-cell-inner {
-  display: inline-block;
-  min-width: 48px;
-  font-weight: 500;
-}
-.trace-cross-cell--hit {
-  background: var(--tianshu-success-bg) !important;
-  box-shadow: inset 0 0 0 2px var(--tianshu-success-text);
-  border-radius: 4px;
-}
-.trace-cross-axis--hit {
-  background: var(--tianshu-success-border) !important;
-  box-shadow: inset 0 0 0 1px var(--tianshu-success-text);
-}
-.trace-cross-legend {
-  margin-top: 10px;
-  font-size: 12px;
-  color: var(--tianshu-text-secondary);
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-.trace-cross-legend-dot {
-  width: 12px;
-  height: 12px;
-  border-radius: 3px;
-  background: var(--tianshu-success-bg);
-  border: 2px solid var(--tianshu-success-text);
-  flex-shrink: 0;
-}
-.mv-ruleset {
-  padding: 12px 0;
-}
-.dt-trace {
-  container-type: inline-size;
-  overflow-wrap: anywhere;
-}
-.dt-trace-policy {
-  margin-left: auto;
-  color: var(--tianshu-text-secondary);
-  font-size: 12px;
-}
-.dt-action-heading { display: none; }
-.dt-trace :deep(.rs-trace-leaf-var) { flex-basis: 100%; }
-.dt-trace :deep(.content-ref--wrap) { flex-wrap: wrap; }
-.dt-trace :deep(.content-ref__code), .dt-trace :deep(.content-ref__name) { flex: 0 1 auto; }
-.dt-trace .rs-action-line { align-items: flex-start; flex-direction: column; gap: 2px; }
-.dt-trace .rs-table { table-layout: fixed; }
-.dt-trace .rs-table th:first-child { width: 12%; }
-.dt-trace .rs-table th:nth-child(3) { width: 22%; }
-.dt-trace .rs-table th:last-child { width: 14%; }
-.dt-trace .rs-status { height: auto; min-height: 24px; padding: 2px 8px; }
-@container (max-width: 720px) {
-  .dt-trace .rs-table, .dt-trace tbody { display: block; }
-  .dt-trace thead { position: absolute; clip-path: inset(50%); }
-  .dt-trace tbody { display: grid; gap: 10px; }
-  .dt-trace tbody tr {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) auto;
-    padding: 10px;
-    gap: 8px;
-    border: 1px solid var(--tianshu-border);
-    border-radius: 8px;
-  }
-  .dt-trace .rs-table td { padding: 0; border: 0; background: transparent; }
-  .dt-trace .rs-row-skipped { background: var(--tianshu-bg-muted); }
-  .dt-trace .rs-status-cell { grid-area: 1 / 2; }
-  .dt-trace .rs-cond-cell, .dt-trace .rs-action-cell { grid-column: 1 / -1; min-width: 0; }
-  .dt-trace .dt-action-heading { display: block; margin-bottom: 4px; font-weight: 600; color: var(--tianshu-text-secondary); }
-}
-.rs-trace-summary {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 8px;
-  margin-bottom: 12px;
-  padding: 10px 12px;
-  border: 1px solid var(--tianshu-info-border);
-  border-radius: 8px;
-  background: var(--tianshu-info-bg);
-}
-.rs-trace-summary.is-empty {
-  border-color: var(--tianshu-border-subtle);
-  background: var(--tianshu-bg-muted);
-}
-.rs-summary-label {
-  color: var(--tianshu-text-secondary);
-  font-size: 12px;
-  font-weight: 600;
-}
-.rs-hit-pill {
-  display: inline-flex;
-  align-items: center;
-  min-height: 24px;
-  padding: 0 10px;
-  border-radius: 12px;
-  background: var(--tianshu-success-bg);
-  border: 1px solid var(--tianshu-success-border);
-  color: var(--tianshu-success-text);
-  font-size: 12px;
-  font-weight: 700;
-}
-.rs-summary-empty {
-  color: var(--tianshu-text-tertiary);
-  font-size: 12px;
-}
-.rs-table th:nth-child(1) {
-  width: 180px;
-}
-.rs-table th:nth-child(3) {
-  width: 220px;
-}
-.rs-table th:nth-child(4) {
-  width: 96px;
-}
-.rs-table td {
-  vertical-align: top;
-}
-.rs-rule-cell,
-.rs-cond-cell,
-.rs-action-cell {
-  text-align: left !important;
-}
-.rs-rule-code {
-  color: var(--tianshu-text-primary);
-  font-size: 13px;
-  font-weight: 700;
-}
-.rs-rule-name {
-  margin-top: 2px;
-  color: var(--tianshu-text-secondary);
-  font-size: 12px;
-}
-.rs-rule-meta {
-  margin-top: 6px;
-  color: var(--tianshu-text-tertiary);
-  font-size: 11px;
-}
-.rs-cond-tree {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-.rs-cond-join {
-  width: 28px;
-  height: 20px;
-  border-radius: 10px;
-  background: var(--tianshu-bg-muted);
-  color: var(--tianshu-text-secondary);
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  font-size: 11px;
-  font-weight: 700;
-}
-.rs-cond-line {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 6px;
-  padding: 7px 8px;
-  border: 1px solid var(--tianshu-border-subtle);
-  border-radius: 6px;
-  background: var(--tianshu-bg-surface);
-}
-.rs-cond-line.is-pass {
-  border-color: var(--tianshu-success-border);
-  background: var(--tianshu-success-bg);
-}
-.rs-cond-line.is-fail {
-  border-color: var(--tianshu-danger-border);
-  background: var(--tianshu-danger-bg);
-}
-.rs-cond-var {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  min-width: 180px;
-}
-.rs-cond-var code,
-.rs-action-line code {
-  padding: 1px 6px;
-  border-radius: 4px;
-  background: var(--tianshu-bg-muted);
-  color: var(--tianshu-info-text);
-  font-family: Consolas, Monaco, monospace;
-  font-size: 12px;
-}
-.rs-cond-var span,
-.rs-action-line span {
-  color: var(--tianshu-text-secondary);
-  font-size: 12px;
-}
-.rs-cond-part {
-  color: var(--tianshu-text-tertiary);
-  font-size: 12px;
-}
-.rs-cond-part strong {
-  color: var(--tianshu-text-primary);
-  font-weight: 700;
-}
-.rs-cond-op {
-  color: var(--tianshu-text-primary);
-  font-size: 12px;
-  font-weight: 700;
-}
-.rs-cond-result {
-  margin-left: auto;
-  padding: 1px 8px;
-  border-radius: 10px;
-  background: var(--tianshu-bg-muted);
-  color: var(--tianshu-text-tertiary);
-  font-size: 11px;
-  font-weight: 700;
-}
-.rs-cond-result.is-pass {
-  background: var(--tianshu-success-bg);
-  color: var(--tianshu-success-text);
-}
-.rs-cond-result.is-fail {
-  background: var(--tianshu-danger-bg);
-  color: var(--tianshu-danger-text);
-}
-.rs-action-list {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-.rs-action-line {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-.rs-action-line strong {
-  color: var(--tianshu-text-primary);
-  font-size: 12px;
-}
-.rs-status-cell {
-  text-align: center !important;
-  vertical-align: middle !important;
-}
-.rs-status {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-width: 56px;
-  height: 24px;
-  border-radius: 12px;
-  font-size: 12px;
-  font-weight: 700;
-}
-.rs-status--hit {
-  background: var(--tianshu-success-bg);
-  color: var(--tianshu-success-text);
-}
-.rs-status--miss {
-  background: var(--tianshu-danger-bg);
-  color: var(--tianshu-danger-text);
-}
-.rs-status--missing,
-.rs-status--skipped {
-  background: var(--tianshu-bg-muted);
-  color: var(--tianshu-text-tertiary);
-}
-.rs-row-skipped td {
-  color: var(--tianshu-text-tertiary);
-  background: var(--tianshu-bg-muted);
-}
 .mv-table {
   padding: 12px 0;
 }
@@ -5691,4 +4984,8 @@ export default {
   color: var(--tianshu-text-secondary);
   line-height: 1.8;
 }
+
+.trace-view-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; padding: 8px 0 12px; }
+.dt-legend { flex-wrap: wrap; }
+.mv-table { max-width: 100%; overflow: auto; }
 </style>

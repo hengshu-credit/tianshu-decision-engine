@@ -455,6 +455,7 @@ function ruleNode(rule, index, modelType, options = {}) {
   if (condition) children.push(conditionNode(condition, 0, 'rule.' + index + '.condition'))
   actionList.forEach((action, actionIndex) => children.push(actionNode(action, actionIndex, 'rule.' + index + '.action.' + actionIndex)))
   const fields = []
+  if (modelType === 'TABLE' && (item.ruleName || item.name)) fields.push(field('ruleName', '规则名称', item.ruleName || item.name))
   if (modelType === 'RULE_SET') {
     fields.push(field('ruleCode', '规则编码', code))
     fields.push(field('ruleName', '规则名称', item.ruleName || ''))
@@ -479,6 +480,9 @@ function graphNode(item, index, modelType) {
     field('gatewayDirection', '网关方向', node.gatewayDirection || ''),
     field('terminationScope', '终止范围', node.terminationScope || '')
   ]
+  for (const key of ['script', 'scriptContent', 'qlExpressScript', 'scriptMode', 'nodeDesc']) {
+    if (node[key] != null && node[key] !== '') fields.push(field(key, key === 'nodeDesc' ? '节点说明' : key === 'scriptMode' ? '脚本模式' : '节点脚本', node[key]))
+  }
   if (node.leftVarId != null) fields.push(field('leftVarId', '左侧字段引用', { refId: node.leftVarId, refType: node.leftRefType }))
   if (node.rightVarId != null) fields.push(field('rightVarId', '右侧字段引用', { refId: node.rightVarId, refType: node.rightRefType }))
   const children = (node.actionData || []).map((action, actionIndex) => actionNode(action, actionIndex, 'node.' + index + '.action.' + actionIndex))
@@ -597,7 +601,7 @@ function matrixCellNodes(model) {
         ? cellOperands[rowIndex][colIndex]
         : literalOperand(cellValue)
       result.push(semanticNode('matrix-cell', rowText + ' × ' + colText, {
-        matchKey: 'cell:' + rowText + ':' + colText,
+        matchKey: JSON.stringify([rowText, colText]),
         fields: [
           field('row', '行条件', rowOperands[rowIndex] || rows[rowIndex], rowText),
           field('column', '列条件', colOperands[colIndex] || cols[colIndex], colText),
@@ -638,7 +642,7 @@ function advancedCellNodes(model) {
       const rowCoordinate = rowCoordinates[rowIndex] || '第 ' + (rowIndex + 1) + ' 行'
       const colCoordinate = colCoordinates[colIndex] || '第 ' + (colIndex + 1) + ' 列'
       result.push(semanticNode('matrix-cell', rowCoordinate + ' × ' + colCoordinate, {
-        matchKey: 'cell:' + rowCoordinate + ':' + colCoordinate,
+        matchKey: JSON.stringify([rowCoordinate, colCoordinate]),
         fields: [referenceField('result', '结果', cellValue && typeof cellValue === 'object' ? cellValue : literalOperand(cellValue))]
       }))
     })
@@ -817,12 +821,35 @@ function sameSemanticValue(left, right) {
   return stableStringify(semanticComparable(left)) === stableStringify(semanticComparable(right))
 }
 
+// 矩阵按完整业务坐标配对，避免为每个结果格分配整张矩阵大小的比对行。
+function pairCells(left, right) {
+  const buckets = new Map()
+  for (const cell of left) {
+    if (!buckets.has(cell.matchKey)) buckets.set(cell.matchKey, [])
+    buckets.get(cell.matchKey).push(cell)
+  }
+  const matched = new Set()
+  const pairs = right.map(cell => {
+    const base = buckets.get(cell.matchKey)?.shift()
+    if (base) matched.add(base)
+    return { left: base || null, right: cell }
+  })
+  for (const cell of left) if (!matched.has(cell)) pairs.push({ left: cell, right: null })
+  return pairs
+}
+
 function pairSemanticNodes(left, right) {
-  return alignItems(left || [], right || [], {
+  const leftIndex = new Map((left || []).map((node, index) => [node, index]))
+  const rightIndex = new Map((right || []).map((node, index) => [node, index]))
+  const pair = (left?.[0] || right?.[0])?.kind === 'matrix-cell' ? pairCells : alignItems
+  return pair(left || [], right || [], {
     identity: semanticIdentity,
     signature: semanticSignature,
     equals: sameSemanticValue
-  }).map((pair, index) => buildSemanticLane(pair.left, pair.right, index))
+  }).map((pair, index) => ({
+    ...buildSemanticLane(pair.left, pair.right, index),
+    leftIndex: leftIndex.get(pair.left), rightIndex: rightIndex.get(pair.right),
+  }))
 }
 
 function buildSemanticLane(left, right, index) {

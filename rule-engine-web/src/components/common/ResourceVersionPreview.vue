@@ -40,7 +40,10 @@
         </button>
         <el-tag v-if="comparing && row.status !== 'same'" :type="tagType[row.status]" size="small">{{ changeLabel[row.status] }}</el-tag>
       </h4>
-      <version-preview-region v-show="!folded.has(row.key)" :label="(row.right || row.left).title">
+      <rule-preview v-if="isDesigner(row)" v-show="!folded.has(row.key)" :row="row" :panes="row.left ? panes : panes.slice(-1)"
+        :comparing="comparing && !!row.left" :left="left.designer" :right="right.designer"
+        :original-catalog="originalCatalog" :modified-catalog="modifiedCatalog" />
+      <version-preview-region v-else v-show="!folded.has(row.key)" :label="(row.right || row.left).title">
         <div class="pane-grid">
           <version-config-section v-for="pane in panes" :key="pane.side" :section="row[pane.side]"
             :catalog="pane.side === 'left' ? originalCatalog : modifiedCatalog"
@@ -55,6 +58,7 @@
 import { computed, nextTick, ref, watch } from 'vue'
 import { buildResourcePreview, pairPreviewSections } from '@/utils/resourceVersionPreview'
 import VersionConfigSection from './VersionConfigSection.vue'
+import RulePreview from '@/components/rule/preview/RulePreview.vue'
 import VersionPreviewRegion from './VersionPreviewRegion.vue'
 
 const props = defineProps({
@@ -117,8 +121,28 @@ const visibleRows = computed(() => changesOnly.value && props.comparing && chang
   ? rows.value.filter(row => row.status !== 'same') : rows.value)
 const isBasic = row => (!row.left || row.left.basic) && (!row.right || row.right.basic)
 const basicRows = computed(() => visibleRows.value.filter(isBasic))
+function isDesigner(row) {
+  const designer = right.value.designer
+  if (!row.right || !designer || (props.comparing && row.left && left.value.designer?.type !== designer.type)) return false
+  const { type, model } = designer
+  switch (row.key) {
+    case 'rule:rules': return Array.isArray(model.rules)
+    case 'rule:nodes': return Boolean(model.nodes?.length || model.logicflow?.nodes?.length)
+    case 'rule:cells': return type === 'CROSS' || Boolean(model.rowDimensions?.length && model.colDimensions?.length)
+    case 'rule:scoreItems': return Array.isArray(model.scoreItems)
+    case 'rule:dimensionGroups': return Array.isArray(model.dimensionGroups)
+    case 'rule:script': return props.comparing && !!row.left && typeof model.script === 'string' && typeof left.value.designer?.model.script === 'string'
+    case 'groups': return type === 'EXPERIMENT' && model.groups.length > 0
+    default: return false
+  }
+}
 const detailRows = computed(() => {
   const details = visibleRows.value.filter(row => !isBasic(row))
+  // 基础分、策略、分段或连线单独变化时也要显示相应的公式、矩阵或画布。
+  const designer = rows.value.find(isDesigner)
+  if (designer && !details.includes(designer) && details.some(r => r.key.startsWith('rule:'))) {
+    details.unshift(designer)
+  }
   // Put the designer first, followed by the rule's input and output contract.
   return [...details.filter(row => row.key.startsWith('rule:')), ...details.filter(row => !row.key.startsWith('rule:'))]
 })

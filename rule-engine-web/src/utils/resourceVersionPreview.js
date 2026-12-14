@@ -1,5 +1,6 @@
 import { parseMetadataResponse } from './metadataResponse'
 import { buildRulePreviewSections } from './ruleVersionDiff'
+import { normalizeGraph } from './previewGraph'
 import { varTypeLabel } from '@/constants/varTypes'
 
 const labels = {
@@ -109,7 +110,7 @@ function conditionModel(item) {
   return { type: 'leaf', ...fields }
 }
 
-function ruleNode(item) {
+export function ruleNode(item) {
   if (item.kind === 'condition-group' || item.kind === 'condition') {
     const condition = conditionModel(item)
     const group = condition.type === 'group' ? condition : { type: 'group', op: 'AND', children: [condition] }
@@ -167,6 +168,7 @@ export function buildResourcePreview(snapshot, resourceType) {
     if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error()
     if (!Object.keys(value).length) return { sections: [], warning: '' }
     const sections = []
+    let designer = null
     const basic = []
     let warning = ''
     const content = resourceType === 'RULE' ? decode('modelJson', value.content) : null
@@ -178,6 +180,9 @@ export function buildResourcePreview(snapshot, resourceType) {
       const decoded = decode(tokenAuthConfig(resourceType, value, key) ? 'modelJson' : key, raw)
       const item = node(key, decoded)
       markSnapshotScripts(resourceType, value, item, decoded)
+      if (resourceType === 'EXPERIMENT' && key === 'groups' && Array.isArray(decoded)) {
+        designer = { type: 'EXPERIMENT', model: { ...value, groups: decoded } }
+      }
       const detail = decoded && typeof decoded === 'object' || structured.has(key) || ['modelContent', 'implScript', 'requestScript', 'responseScript'].includes(key)
       const entry = { key, title: item.title, nodes: [item], basic: !detail, signature: JSON.stringify(canonical(decoded)) }
       if (key === 'sourceConfig' && resourceType === 'VARIABLE' && item.children?.length) {
@@ -191,6 +196,7 @@ export function buildResourcePreview(snapshot, resourceType) {
       if (value.modelType === 'SCRIPT' && typeof model === 'string') model = { script: model }
       try {
         if (!model || typeof model !== 'object' || Array.isArray(model)) throw new Error()
+        if (['TREE', 'FLOW'].includes(value.modelType)) model = normalizeGraph(model)
         const ruleSections = value.modelType === 'SCRIPT'
           ? [{ key: 'script', title: '脚本与引用', nodes: [
             { ...node('script', model.script), qlScript: model.script, bindings: Array.isArray(model.scriptVarRefs) ? model.scriptVarRefs : [] },
@@ -198,6 +204,7 @@ export function buildResourcePreview(snapshot, resourceType) {
           ] }]
           : buildRulePreviewSections(value.modelType, model).map(section => ({ ...section, nodes: section.nodes.map(ruleNode) }))
         if (!ruleSections.length) throw new Error()
+        designer = { type: value.modelType, model }
         for (const section of ruleSections) {
           const preview = { ...section, key: 'rule:' + section.key }
           if (section.key === 'nodes') {
@@ -210,12 +217,13 @@ export function buildResourcePreview(snapshot, resourceType) {
               ...item, children: [{ key: 'title', title: '评估维度', text: item.title }, ...item.children],
             })) }]
           }
-          preview.signature = JSON.stringify(canonical([section.nodes, section.matrix, preview.graph]))
+          // 画布坐标与折线拐点只影响布局，业务差异由节点配置和分支连线分别判断。
+          preview.signature = JSON.stringify(canonical([section.nodes, section.matrix]))
           sections.push(preview)
         }
       } catch { warning = '此规则的业务结构暂时无法预览，请展开下方原始 JSON 核对。' }
     }
-    return { sections: [...basic, ...sections], warning }
+    return { sections: [...basic, ...sections], warning, ...(designer && !warning ? { designer } : {}) }
   } catch {
     return { sections: [], warning: '版本快照格式异常，无法生成业务预览。原始内容仍可在下方查看。' }
   }

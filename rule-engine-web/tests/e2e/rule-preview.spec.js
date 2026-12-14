@@ -1,0 +1,161 @@
+const { test, expect } = require('@playwright/test')
+const { installDistRoutes } = require('./support/distRoutes.cjs')
+const { createOperationsApiData } = require('./support/operationsFixtures.cjs')
+const { createDocsApiData } = require('./support/docsFixtures.cjs')
+const { samples, snapshot, traceFrame } = require('./support/rulePreviewFixtures.cjs')
+const origin = process.env.E2E_DEV_BASE_URL || 'http://tianshu.local'
+
+function install(page, apiData) {
+  return installDistRoutes(page, { origin, liveStatic: Boolean(process.env.E2E_DEV_BASE_URL), apiData })
+}
+
+for (const [type, sample] of Object.entries(samples)) {
+  test('业务预览 · ' + sample.label + ' 通过审批界面查看具体差异', async ({ page }, info) => {
+    const request = { id: '900', requestNo: 'AUDIT-900', resourceType: type === 'EXPERIMENT' ? 'EXPERIMENT' : 'RULE',
+      resourceId: '101', action: 'UPDATE', status: 'EDITING', applicant: 'e2e', baseVersionId: '8', baseVersionNo: 1,
+      draftSnapshotJson: snapshot(type, sample.after) }
+    const versions = [{ id: '8', versionNo: 1, revisionNo: 1, snapshotJson: snapshot(type, sample.before) }]
+    const harness = await install(page, new Map([
+      ['/api/rule/governance/requests/900', { request, diff: { fields: [] }, versions, dependencies: [], events: [] }],
+      ['/api/rule/lineage/graph', { nodes: [], edges: [] }],
+    ]))
+    await page.setViewportSize({ width: 1720, height: 980 })
+    await page.goto(origin + '/#/approval/900')
+    const preview = page.locator('.version-preview-summary .rule-preview').first()
+    await expect(preview).toBeVisible()
+    await expect(preview).not.toContainText('未记录追踪')
+    if (type === 'SCRIPT') {
+      await expect(preview.locator('del')).toHaveText('700')
+      await expect(preview.locator('ins')).toHaveText('680')
+      await preview.getByText('只看差异', { exact: true }).click()
+      await expect(preview.locator('.code-row')).toHaveCount(2)
+      await preview.getByText('显示引用名称与版本', { exact: true }).click()
+      await expect(preview.locator('.content-ref')).toHaveCount(0)
+      await expect(preview.locator('del')).toHaveText('700')
+      await preview.getByText('只看差异', { exact: true }).click()
+    }
+    if (type.startsWith('SCORE')) {
+      await expect(preview.locator('.sc-table thead tr')).toHaveCount(4)
+      await expect(preview.locator('.right th.condition-column')).toHaveText('评估条件')
+      await expect(preview.locator('.right th.condition-column')).toHaveAttribute('rowspan', '2')
+      const condition = preview.locator('.right td.evaluation').first()
+      await expect(condition).toContainText('月收入')
+      await expect(condition.locator('.comparison b')).toHaveText('≥')
+      await expect(condition.locator('.comparison strong')).toHaveText('5000')
+      await expect(preview.locator('.right thead th').filter({ hasText: /^(评估字段|维度字段|判断关系|阈值)$/ })).toHaveCount(0)
+      await expect(preview.locator('.score-formula')).toHaveCount(2)
+      await expect(preview.locator('.left .expression')).toContainText(type === 'SCORE' ? '5000, 40, 0) × 2' : '0.8 × (IF(')
+      await expect(preview.locator('.right .expression')).toContainText(type === 'SCORE' ? '5000, 50, 0) × 2' : '1 × (IF(')
+      await expect(preview.locator('.right .changed.weighted').first()).toHaveText(type === 'SCORE' ? '+100' : '+80')
+    }
+    if (type.startsWith('CROSS')) {
+      await expect(preview.locator('.right .column-field')).toHaveText('申请期数')
+      await expect(preview.locator('.right .row-field')).toHaveCount(type === 'CROSS' ? 1 : 2)
+      await expect(preview.locator('.right td[data-change]')).toHaveText(type === 'CROSS' ? '6000' : '8000')
+    }
+    if (type === 'EXPERIMENT') {
+      await expect(preview.locator('.right')).toContainText('挑战组')
+      await expect(preview.locator('.right')).toContainText('20%')
+      await expect(preview.locator('.right')).toContainText('空跑测试组')
+    }
+    if (type === 'TABLE' || type === 'TREE') await preview.getByText('查看画布').click()
+    if (['FLOW','TREE','TABLE'].includes(type)) {
+      await expect(preview.locator('.lf-node').first()).toBeVisible()
+      await expect(preview.locator('[data-change=modified]').first()).toBeVisible()
+      await preview.locator('.graph-changes button').first().click()
+      await expect(preview.locator('.flow-trace-detail')).toContainText('修改')
+      await preview.getByText('基准画布', { exact: true }).click()
+      await expect(preview.locator('.lf-node').first()).toBeVisible()
+      await expect(preview.locator('.flow-trace-detail')).toContainText('修改')
+    }
+    if (type === 'RULE_SET') {
+      await expect(preview.locator('.right .rs-trace-group-op')).toContainText(['且', '或'])
+      await expect(preview.locator('.right .rs-trace-leaf[data-change]')).toHaveCount(1)
+    }
+    await preview.screenshot({ path: info.outputPath(type + '-approval.png'), animations: 'disabled' })
+    await page.setViewportSize({ width: 390, height: 850 })
+    await expect.poll(() => preview.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1)
+    harness.assertClean()
+  })
+}
+
+for (const type of ['TABLE','RULE_SET','FLOW','TREE','SCORE','SCORE_ADV','CROSS','CROSS_ADV','SCRIPT']) {
+  test('业务预览 · ' + type + ' 从执行日志打开追踪树', async ({ page }, info) => {
+    const data = createOperationsApiData()
+    const row = data.get('/api/rule/log/list').records[0]
+    const run = samples[type].run
+    Object.assign(row, { modelType: type, traceInfo: JSON.stringify(traceFrame(type)),
+      inputParams: JSON.stringify(run.input), outputResult: JSON.stringify(run.output) })
+    const harness = await install(page, data)
+    await page.setViewportSize({ width: 1720, height: 1030 })
+    await page.goto(origin + '/#/log')
+    await page.getByRole('row').filter({ hasText: row.traceId }).getByRole('button', { name: '详情' }).click()
+    await page.getByRole('tab', { name: '表达式追踪树' }).click()
+    const area = page.locator('.rule-trace-expression').first()
+    await expect(area).toBeVisible()
+    if (type === 'TREE') await expect(area).toContainText('5500')
+    if (type === 'TABLE') await expect(area).toContainText('首次命中后终止')
+    if (type === 'RULE_SET') await expect(area.locator('.rs-hit-pill')).toHaveCount(2)
+    if (type === 'SCRIPT') await expect(area.locator('.trace-field__actual')).toHaveText('= 712')
+    if (type.startsWith('CROSS')) await expect(area.locator('.trace-cross-cell--hit')).toHaveText(type === 'CROSS' ? '6000' : '8000')
+    if (type.startsWith('SCORE')) {
+      await expect(area.locator('.score-headline .total b')).toHaveText(type === 'SCORE' ? '600' : '400')
+      await expect(area.locator('tr.hit')).toHaveCount(type === 'SCORE' ? 1 : 2)
+      await expect(area.locator('.substitution strong')).toHaveText(type === 'SCORE'
+        ? '500 + (50 × 2) = 600' : '300 + (40 × 1 × 2) + (20 × 1 × 1) = 400')
+      if (type === 'SCORE_ADV') {
+        await expect(area.locator('tr.skipped td:nth-last-child(2)')).toHaveText('0')
+        await expect(area.locator('tr.skipped .reading')).toHaveCount(0)
+        await expect(area.locator('tr.hit .reading b')).toHaveText(['5500', '0'])
+      }
+    }
+    if (['TREE','TABLE'].includes(type)) await area.getByText('查看画布').click()
+    if (['TREE','TABLE','FLOW'].includes(type)) {
+      const canvas = area.locator('.flow-trace-canvas')
+      await expect(canvas.locator('.lf-node').first()).toBeVisible()
+      await expect(canvas.locator('.lf-node').filter({ hasText: '已执行' })).toHaveCount(0)
+      if (type === 'FLOW') {
+        await canvas.locator('.lf-node').filter({ hasText: '自动授信' }).click()
+        await expect(area.locator('.runtime-write .write-value strong')).toHaveText(['30,000','30,000'])
+        await area.locator('.flow-trace-detail .runtime-write > details > summary').click()
+        await expect(area.locator('.flow-trace-detail .runtime-write')).toContainText('setRuntimeValue("limit", 30000)')
+      }
+      const grip = area.getByRole('separator', { name: '调整画布宽度' })
+      await grip.scrollIntoViewIfNeeded()
+      const width = await canvas.evaluate(el => el.clientWidth)
+      const pos = await grip.boundingBox()
+      await page.mouse.move(pos.x + 5, pos.y + 50)
+      await page.mouse.down()
+      await page.mouse.move(pos.x - 95, pos.y + 50, { steps: 6 })
+      await page.mouse.up()
+      await expect.poll(() => canvas.evaluate(el => el.clientWidth)).toBe(width - 100)
+      await grip.dblclick()
+      await expect.poll(() => canvas.evaluate(el => el.clientWidth)).toBe(width)
+      await area.getByRole('separator', { name: '调整画布高度' }).press('ArrowDown')
+      await expect(canvas).toHaveCSS('height','502px')
+    }
+    await area.screenshot({ path: info.outputPath(type + '-trace.png'), animations: 'disabled' })
+    harness.assertClean()
+  })
+}
+
+test('业务预览 · 从规则版本抽屉切换两版脚本', async ({ page }) => {
+  const data = createDocsApiData()
+  const rule = data.get('/api/rule/definition/list').records[0]
+  const versions = [2,1].map(v => ({ versionId: String(v), version: v, revision: 1, latest: v === 2 }))
+  const history = versions.map(v => ({ id: v.versionId, versionNo: v.version, revisionNo: 1,
+    snapshotJson: snapshot('SCRIPT', v.latest ? samples.SCRIPT.after : samples.SCRIPT.before) }))
+  const base = '/api/rule/resource-versions/RULE/' + rule.id
+  data.set(base, { latestVersionId: '2', drafts: [], versions, history })
+  data.set(base + '/events', [])
+  const harness = await install(page,data)
+  await page.goto(origin + '/#/rule')
+  await page.getByRole('button', { name: '版本', exact: true }).first().click()
+  const drawer = page.getByRole('dialog', { name: '版本管理', exact: true })
+  await drawer.locator('.version-comparison-toolbar .el-select').click()
+  await page.getByRole('option', { name: 'v1 · 修订 1', exact: true }).click()
+  await expect(drawer.locator('.script-diff del')).toHaveText('700')
+  await drawer.getByRole('button', { name: '交换左右' }).click()
+  await expect(drawer.locator('.script-diff del')).toHaveText('680')
+  harness.assertClean()
+})

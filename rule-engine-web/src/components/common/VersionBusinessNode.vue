@@ -2,7 +2,7 @@
   <condition-group-editor v-if="node.group" :group="node.group" read-only compact />
   <div v-else-if="assignment" class="assignment-summary">
       <span class="config-label">赋值</span>
-      <operand-value-display :operand="assignment.target" compact />
+      <operand-value-display :operand="assignment.target" decorated />
       <span>＝</span>
       <operand-value-display :operand="assignment.value" compact />
   </div>

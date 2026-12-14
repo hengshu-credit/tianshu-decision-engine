@@ -8,6 +8,8 @@ function mountTraceTree(propsData) {
     props: propsData,
     stubs: {
       'trace-node': true,
+      'rule-rows': false,
+      'runtime-assignment': false,
       'decision-tree-trace-node': true,
       'rule-set-condition-trace-node': {
         name: 'RuleSetConditionTraceNode',

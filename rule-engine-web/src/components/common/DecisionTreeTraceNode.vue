@@ -22,7 +22,8 @@
           <span class="dtt-cond" v-if="child.conditionText"
             >({{ child.conditionText }})</span
           >
-          <span class="dtt-status-tag" :class="'dtt-tag--' + child.status">{{
+          <span v-if="child.change" class="change-badge">{{ child.change }}</span>
+          <span v-if="child.status !== 'config'" class="dtt-status-tag" :class="'dtt-tag--' + child.status">{{
             statusLabel(child.status)
           }}</span>
           <el-icon class="dtt-toggle"><el-icon-arrow-right /></el-icon>
@@ -36,6 +37,11 @@
             :is-root="false"
             :var-map="varMap"
           />
+          <div v-else-if="child.status === 'config'" class="config-leaf" :class="{ changed: child.change }">
+            <strong>{{ child.taskName }}</strong>
+            <span v-if="child.label">{{ child.label }}</span>
+            <version-business-node v-for="(item, i) in child.items" :key="i" :node="item" />
+          </div>
           <!-- 叶子节点 -->
           <div
             v-else
@@ -62,6 +68,8 @@
               class="dtt-func-item"
               :class="{ 'dtt-func-item--hit': child.status === 'hit' }"
             >
+              <runtime-assignment v-if="fc.write" :write="fc.write" />
+              <template v-else>
               <span class="dtt-func-icon">ƒ</span>
               <content-reference mode="trace" :value="fc.functionReference" />
               <span class="dtt-func-expr"
@@ -83,6 +91,7 @@
                     : String(fc.functionReference.value)
                 }}</span
               >
+              </template>
             </div>
           </div>
         </div>
@@ -93,9 +102,11 @@
 
 <script>
 import ContentReference from './ContentReference.vue'
+import RuntimeAssignment from '@/components/rule/preview/RuntimeAssignment.vue'
+import VersionBusinessNode from './VersionBusinessNode.vue'
 import { ArrowRight as ElIconArrowRight } from '@element-plus/icons-vue'
 export default {
-  components: { ContentReference,
+  components: { ContentReference, VersionBusinessNode, RuntimeAssignment,
     ElIconArrowRight,
   },
   name: 'DecisionTreeTraceNode',
@@ -121,7 +132,7 @@ export default {
     if (!this.node || !this.node.children) return
     for (var i = 0; i < this.node.children.length; i++) {
       var ch = this.node.children[i]
-      if (ch.status !== 'hit' && ch.status !== 'blocked') {
+      if (!['hit', 'blocked', 'config'].includes(ch.status)) {
         this.collapsed[i] = true
       }
     }
@@ -143,6 +154,13 @@ export default {
 </script>
 
 <style scoped>
+.config-leaf { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; padding: 6px 10px; background: var(--tianshu-bg-soft); border-radius: 4px; }
+.config-leaf.changed, .change-badge { background: var(--preview-fill); border: 1px solid var(--preview-accent); }
+.change-badge { padding: 1px 6px; border-radius: 4px; font-size: 12px; }
+.dtt-dot--config { border-color: var(--tianshu-border-strong); }
+.dtt .dtt-branch-head, .dtt .dtt-leaf { max-width: 100%; flex-wrap: wrap; overflow-wrap: anywhere; }
+.dtt .dtt-leaf-var { min-width: 0; max-width: 100%; }
+.dtt .dtt-leaf-var :deep(.content-ref) { flex-wrap: wrap; }
 .dtt {
   font-size: 13px;
   color: var(--tianshu-text-primary);

@@ -54,6 +54,7 @@ function mountPage() {
       $message: { warning: vi.fn(), error: vi.fn() }
     },
     stubs: {
+      'graph-toolbar': false,
       'el-form': true,
       'el-form-item': true,
       'el-select': true,

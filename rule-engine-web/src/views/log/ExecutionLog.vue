@@ -580,6 +580,16 @@
                 <el-badge v-if="detail.traceInfo" is-dot class="trace-badge" />
               </span>
             </template>
+            <template v-if="detail.replayed">
+              <el-alert :type="detail.replaySource === 'HISTORICAL_ARTIFACT' ? 'info' : 'warning'" :closable="false" show-icon
+                :title="'离线回溯 · ' + (detail.replaySource === 'HISTORICAL_ARTIFACT' ? '历史制品' : detail.replaySource === 'CURRENT_PUBLISHED' ? '当前发布版' : '制品来源未记录') + (detail.ruleVersion == null ? '' : ' v' + detail.ruleVersion)" />
+              <el-alert v-for="(warning, i) in detail.replayWarnings" :key="i" type="warning" :closable="false" :title="warning" />
+              <details v-if="detail.originalOutput != null" class="replay-output">
+                <summary>核对原执行与回溯输出</summary>
+                <strong>原执行</strong><pre class="log-pre">{{ fj(detail.originalOutput) }}</pre>
+                <strong>本次回溯</strong><pre class="log-pre">{{ fj(detail.outputResult) }}</pre>
+              </details>
+            </template>
             <el-alert v-if="modelSnapshotWarning" :title="modelSnapshotWarning" type="info" :closable="false" show-icon />
             <trace-tree
               :trace-info="detail.traceInfo"
@@ -1273,6 +1283,7 @@ async handleReplay(row) {
     var replay = response && response.data ? response.data : response
     if (!replay || !replay.replayed) throw new Error('回溯没有返回执行结果')
     this.detail = Object.assign({}, row, replay, {
+      originalOutput: row.outputResult,
       replayWarnings: Array.isArray(replay.warnings) ? replay.warnings : [],
       traceInfo: replay.traceInfo || null,
       inputParams: replay.inputParams,

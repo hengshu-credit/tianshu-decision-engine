@@ -4,7 +4,7 @@
       <span class="rs-trace-group-op">{{
         node.operator === 'OR' ? '或' : '且'
       }}</span>
-      <span class="rs-trace-group-result">{{ resultText }}</span>
+      <span v-if="!node.config" class="rs-trace-group-result">{{ resultText }}</span>
     </div>
     <div class="rs-trace-group-body">
       <rule-set-condition-trace-node
@@ -14,25 +14,27 @@
       />
     </div>
   </div>
-  <div v-else class="rs-trace-leaf" :class="resultClass">
+  <div v-else class="rs-trace-leaf" :class="resultClass" :data-change="node.change || undefined">
     <div class="rs-trace-leaf-var">
-      <content-reference mode="trace" wrap :value="node.contentOperand || { varCode: node.varCode, varLabel: node.varName, varType: node.varType }" />
+      <operand-value-display v-if="node.config" :operand="node.contentOperand" decorated />
+      <content-reference v-else mode="trace" wrap :value="node.contentOperand || { varCode: node.varCode, varLabel: node.varName, varType: node.varType }" />
     </div>
-    <span class="rs-trace-leaf-part"
+    <span v-if="!node.config" class="rs-trace-leaf-part"
       >{{ node.actualSource === 'input' ? '输入值' : '实际值' }} <strong>{{ node.actualText }}</strong></span
     >
     <span class="rs-trace-leaf-op">{{ node.operatorText }}</span>
     <span v-if="node.hasThreshold !== false" class="rs-trace-leaf-part"
-      ><content-reference mode="trace" wrap v-if="node.thresholdOperand" :value="node.thresholdOperand" /><template v-else>阈值 <strong>{{ node.thresholdText }}</strong></template></span
+      ><content-reference :mode="node.config ? 'configuration' : 'trace'" wrap v-if="node.thresholdOperand" :value="node.thresholdOperand" /><template v-else>阈值 <strong>{{ node.thresholdText }}</strong></template></span
     >
-    <span class="rs-trace-leaf-result">{{ resultText }}</span>
+    <span v-if="!node.config" class="rs-trace-leaf-result">{{ resultText }}</span>
   </div>
 </template>
 
 <script>
 import ContentReference from './ContentReference.vue'
+import OperandValueDisplay from './OperandValueDisplay.vue'
 export default {
-  components: { ContentReference },
+  components: { ContentReference, OperandValueDisplay },
   name: 'RuleSetConditionTraceNode',
   props: {
     node: { type: Object, required: true },
@@ -102,6 +104,7 @@ export default {
 .rs-trace-group.is-fail > .rs-trace-group-head .rs-trace-group-result {
   color: var(--tianshu-danger-text);
 }
+.rs-trace-group-body > .rs-trace-group { margin-inline-start: calc(4ch - 12px); }
 .rs-trace-group-body {
   min-width: 0;
 }
@@ -115,6 +118,7 @@ export default {
   border-radius: 6px;
   background: var(--tianshu-bg-surface);
 }
+.rs-trace-leaf[data-change] { box-shadow: inset 0 0 0 2px var(--preview-accent); }
 .rs-trace-leaf.is-pass {
   border-color: var(--tianshu-success-border);
   background: var(--tianshu-success-bg);

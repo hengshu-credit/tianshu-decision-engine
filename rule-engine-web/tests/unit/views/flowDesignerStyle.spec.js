@@ -12,7 +12,9 @@ function readSource(relativePath) {
     expect(source).toContain(`@include graph-designer('${mode}');`)
     const styles = fs.readFileSync(path.join(repoRoot, 'src/styles/graph-designer.scss'), 'utf8')
       .replaceAll('#{$mode}', mode)
-    return source + '\n' + styles + '\n' + fs.readFileSync(path.join(repoRoot, 'src/components/flow/graphDesignerMethods.js'), 'utf8')
+    const methods = fs.readFileSync(path.join(repoRoot, 'src/components/flow/graphDesignerMethods.js'), 'utf8')
+    expect(methods).toContain('...canvasInteraction')
+    return source + '\n' + styles + '\n' + methods + '\n' + readSource('src/components/flow/canvasInteraction.js')
   }
   return source
 }
