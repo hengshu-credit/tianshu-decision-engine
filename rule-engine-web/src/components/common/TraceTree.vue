@@ -1351,11 +1351,12 @@ export default {
             var condHit = cond?.evaluated !== false && cond?.value === true
             var delta = this._getScoreDelta(s.children && s.children[1])
             var dim = this._getScoreDimension(cond)
-            var inputVal = this._getScoreInputValue(cond)
+            const inputs = this._scoreConditionInputs(cond)
             if (condHit) running = typeof assigns[0].value === 'number' ? assigns[0].value : running + delta
             items.push({
               dimension: dim,
-              inputValue: inputVal,
+              inputValue: inputs[0] ?? '-',
+              inputs,
               ruleText: this._condTextSimple(cond),
               score: delta,
               scoreDisplay: (delta >= 0 ? '+' : '') + delta,
@@ -2791,9 +2792,6 @@ export default {
     _walkScoreAdvChain: function (ifNode, dimVarName) {
       var items = []
       var current = ifNode
-      var dimName = null
-      var inputValue = null
-
       while (current && current.type === 'IF') {
         var ch = current.children || []
         var condNode = ch[0]
@@ -2803,17 +2801,14 @@ export default {
         var wasEvaluated = condNode && condNode.evaluated !== false
         var condHit = wasEvaluated && condNode.value === true
 
-        if (!dimName) {
-          dimName = this._getScoreDimension(condNode)
-          inputValue = this._getScoreInputValue(condNode)
-        }
-
+        const inputs = this._scoreConditionInputs(condNode)
         var score = this._getDirectAssignScore(thenNode, dimVarName)
         var statusText = condHit ? 'hit' : !wasEvaluated ? 'skipped' : typeof condNode.value === 'boolean' ? 'miss' : 'missing'
 
         items.push({
-          dimension: dimName,
-          inputValue: inputValue,
+          dimension: this._getScoreDimension(condNode),
+          inputValue: inputs[0] ?? '-',
+          inputs,
           ruleText: this._condTextSimple(condNode),
           score: score,
           scoreDisplay: (score >= 0 ? '+' : '') + score,
@@ -2867,19 +2862,14 @@ export default {
       }
       return '-'
     },
-    _getScoreInputValue: function (condNode) {
-      if (!condNode) return '-'
-      var comps = this._flattenAnd(condNode)
-      if (comps.length === 0) return '-'
-      var first = comps[0]
-      if (first.children && first.children[0]) {
-        var vn = first.children[0].token
-        var val = this.getInputValue(vn)
-        if (val !== undefined) return this._fv(val)
-        if (first.children[0].value !== undefined)
-          return this._fv(first.children[0].value)
-      }
-      return '-'
+    _scoreConditionInputs(condition) {
+      if (!condition || condition.evaluated === false) return []
+      return this._flattenAnd(condition).map(comparison => {
+        const operand = comparison.children?.[0]
+        if (!operand || comparison.evaluated === false || operand.evaluated === false) return null
+        const value = this._traceNodeValue(operand)
+        return value === undefined ? null : displayValue(value)
+      })
     },
     getInputValue: function (key) {
       if (!key) return undefined

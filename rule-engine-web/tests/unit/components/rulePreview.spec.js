@@ -1,5 +1,6 @@
 import { mount } from '@test-utils'
 import ScorePreview from '@/components/rule/preview/ScorePreview.vue'
+import { scoreComparison } from '@/components/rule/preview/scoreFormula'
 import ResourceVersionPreview from '@/components/common/ResourceVersionPreview.vue'
 import MatrixPreview from '@/components/rule/preview/MatrixPreview.vue'
 import { readRuntimeWrite } from '@/components/rule/preview/runtimeWrite'
@@ -90,6 +91,23 @@ describe('统一规则预览的快照和执行证据', () => {
 })
 
 describe('评分卡底部计算公式', () => {
+  it.each([['>=','≥'], ['<=','≤'], ['==','='], ['!=','≠'], ['>','>'], ['<','<']])('比较符 %s 只缩写操作符，不改字段名、字符串或原始条件', (operator, expected) => {
+    const model = structuredClone(samples.SCORE.after)
+    const row = model.scoreItems[0]
+    row.condOperator = operator
+    row.leftOperand.label = '大于等于测试'
+    const wrapper = mount(ScorePreview, { props: { modelType: 'SCORE', definitionModel: model } })
+    expect(wrapper.get('.expression code').text()).toBe('IF(大于等于测试 ' + expected + ' 5000, 50, 0) × 2')
+    expect(row.condOperator).toBe(operator)
+    expect(scoreComparison({ operator }, '', '不等于').threshold).toBe('不等于')
+    wrapper.unmount()
+  })
+  it('区间保留闭区间，空值和布尔操作不额外拼接阈值', () => {
+    expect(scoreComparison({ operator: 'between', condValue: '0,5000' }, '介于', '0,5000')).toEqual({ symbol: '∈', threshold: '[0, 5000]' })
+    expect(scoreComparison({ operator: 'not_between', value: '0,5000' }, '不介于', '0,5000')).toEqual({ symbol: '∉', threshold: '[0, 5000]' })
+    expect(scoreComparison({ operator: 'is_null' }, '为空', 1)).toEqual({ symbol: '= null', threshold: '' })
+    expect(scoreComparison({ operator: 'is_false' }, '为假', 1)).toEqual({ symbol: '= false', threshold: '' })
+  })
   it('仅修改基础分时，只看差异仍有完整的左右公式', () => {
     const before = samples.SCORE.after
     const wrapper = mount(ResourceVersionPreview, { props: {
@@ -113,10 +131,11 @@ describe('评分卡底部计算公式', () => {
     const wrapper = mount(ScorePreview, { props: { definitionModel: config, modelType: 'SCORE_ADV' } })
     const text = wrapper.get('.expression').text()
     expect(text).toContain('0 × (IF(')
-    expect(text).toContain('且')
+    expect(text).toContain('&&')
     expect(text).toContain('× 2 + IF(')
     expect(text).toContain('-10, 0) × 1')
     expect(wrapper.find('.substitution').exists()).toBe(false)
+    expect(wrapper.find('.expression .formula-reading, .expression .term-value, .expression .formula-total').exists()).toBe(false)
     wrapper.unmount()
   })
   it.each(['SCORE', 'SCORE_ADV'])('%s 避开输出初始化的 null 赋值，按各自权重代入命中项', type => {
@@ -124,11 +143,53 @@ describe('评分卡底部计算公式', () => {
     const initial = { type: 'OPERATOR', token: '=', children: [{ type: 'VARIABLE', token: 'totalScore' }, { type: 'VALUE', value: null }] }
     const wrapper = mount(Trace, { props: { modelType: type, definitionModel: after, traceInfo: JSON.stringify([initial, ...run.trace]),
       inputParams: JSON.stringify(run.input), outputResult: JSON.stringify(run.output) } })
-    const text = wrapper.get('.expression').text()
-    expect(text).toContain(type === 'SCORE_ADV' ? '5000, 40, IF(月收入 大于等于 3000, 20, 0)) × 2' : '逾期次数 大于 0, -20, 0) × 1')
-    expect(wrapper.get('.substitution strong').text()).toBe(type === 'SCORE_ADV'
-      ? '300 + (40 × 1 × 2) + (20 × 1 × 1) = 400' : '500 + (50 × 2) = 600')
+    const formula = wrapper.get('.score-formula .expression')
+    const advanced = type === 'SCORE_ADV'
+    expect(formula.get('strong').text()).toBe(advanced ? 'totalScore = 300' : 'totalScore = 500')
+    expect(formula.findAll('.formula-reading').map(v => v.text())).toEqual(['5500', '0'])
+    expect(formula.findAll('.chosen').map(v => v.text())).toEqual(advanced ? ['40', '20'] : ['50', '0'])
+    expect(formula.findAll('.term-value').map(v => v.text())).toEqual(advanced ? ['80', '20'] : ['100', '0'])
+    expect(formula.findAll('.operand code').map(v => v.text())).toEqual(advanced
+      ? ['1 × (IF(月收入(5500) ≥ 5000, 40, IF(月收入 ≥ 3000, 20, 0)) × 2)', '1 × (IF(逾期次数(0) = 0, 20, 0) × 1)']
+      : ['IF(月收入(5500) ≥ 5000, 50, 0) × 2', 'IF(逾期次数(0) > 0, -20, 0) × 1'])
+    expect(formula.get('.formula-total').text()).toBe(advanced ? '= 400' : '= 600')
+    expect(wrapper.find('.substitution').exists()).toBe(false)
     expect(wrapper.vm.effectiveScoreItems[0].score).toBe(after.initialScore)
+    wrapper.unmount()
+  })
+  it('复杂评分卡在原公式内标记第二档命中，组内多个维度汇总后再核对总分', async () => {
+    const model = structuredClone(samples.SCORE_ADV.after)
+    const [first, second] = model.dimensionGroups
+    first.dimensions.push(second.dimensions[0])
+    model.dimensionGroups.pop()
+    first.weight = 0.5
+    const wrapper = mount(ScorePreview, { props: {
+      definitionModel: model, modelType: 'SCORE_ADV', running: true, output: { totalScore: 330 },
+      records: [
+        { status: 'miss', inputValue: '4900' },
+        { status: 'hit', inputValue: '4500', score: 20, subtotalDisplay: '320' },
+        { status: 'hit', inputValue: '0', score: 10, subtotalDisplay: '330' },
+      ],
+    } })
+    const formula = wrapper.get('.expression')
+    expect(formula.findAll('.formula-reading').map(el => el.text())).toEqual(['4900', '4500', '0'])
+    expect(formula.findAll('.chosen').map(el => el.text())).toEqual(['20', '20'])
+    expect(formula.get('.term-value').text()).toBe('30')
+    expect(formula.get('.formula-total').text()).toBe('= 330')
+    await wrapper.setProps({ output: { totalScore: 332 } })
+    expect(formula.find('.formula-total, .term-value').exists()).toBe(false)
+    expect(formula.text()).toContain('无法还原')
+    wrapper.unmount()
+  })
+  it('未命中和扣分在对应 IF 原位展示，不丢失最终零分', () => {
+    const model = { ...samples.SCORE.after, initialScore: 20 }
+    const wrapper = mount(ScorePreview, { props: {
+      modelType: 'SCORE', definitionModel: model, running: true, output: { totalScore: 0 },
+      records: [{ status: 'miss', inputValue: 0 }, { status: 'hit', score: -20, inputValue: 1, subtotalDisplay: '0' }],
+    } })
+    expect(wrapper.findAll('.expression .chosen').map(el => el.text())).toEqual(['0', '-20'])
+    expect(wrapper.findAll('.expression .term-value').map(el => el.text())).toEqual(['0', '-20'])
+    expect(wrapper.get('.expression .formula-total').text()).toBe('= 0')
     wrapper.unmount()
   })
   it('基础分和权重为零时保留零值，缺少追踪时不推算执行结果', () => {
@@ -136,7 +197,8 @@ describe('评分卡底部计算公式', () => {
     const wrapper = mount(ScorePreview, { props: { definitionModel: model, modelType: 'SCORE', running: true } })
     expect(wrapper.get('.expression').text()).toContain('总分 = 0')
     expect(wrapper.get('.expression').text()).toContain('IF(age > 18, -5, 0) × 0')
-    expect(wrapper.get('.substitution').text()).toContain('无法还原')
+    expect(wrapper.get('.expression .formula-warning').text()).toContain('无法还原')
+    expect(wrapper.find('.formula-total, .term-value, .formula-reading').exists()).toBe(false)
     expect(wrapper.get('.total').text()).toContain('未记录')
     wrapper.unmount()
   })

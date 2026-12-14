@@ -101,8 +101,14 @@ for (const type of ['TABLE','RULE_SET','FLOW','TREE','SCORE','SCORE_ADV','CROSS'
     if (type.startsWith('SCORE')) {
       await expect(area.locator('.score-headline .total b')).toHaveText(type === 'SCORE' ? '600' : '400')
       await expect(area.locator('tr.hit')).toHaveCount(type === 'SCORE' ? 1 : 2)
-      await expect(area.locator('.substitution strong')).toHaveText(type === 'SCORE'
-        ? '500 + (50 × 2) = 600' : '300 + (40 × 1 × 2) + (20 × 1 × 1) = 400')
+      const formula = area.locator('.score-formula .expression')
+      await expect(formula.locator('.formula-reading')).toHaveText(['5500', '0'])
+      await expect(formula).toContainText('月收入(5500) ≥ 5000')
+      await expect(formula).toContainText(type === 'SCORE' ? '逾期次数(0) > 0' : '逾期次数(0) = 0')
+      await expect(formula.locator('.chosen')).toHaveText(type === 'SCORE' ? ['50', '0'] : ['40', '20'])
+      await expect(formula.locator('.term-value')).toHaveText(type === 'SCORE' ? ['100', '0'] : ['80', '20'])
+      await expect(formula.locator('.formula-total')).toHaveText(type === 'SCORE' ? '= 600' : '= 400')
+      await expect(area.locator('.substitution')).toHaveCount(0)
       if (type === 'SCORE_ADV') {
         await expect(area.locator('tr.skipped td:nth-last-child(2)')).toHaveText('0')
         await expect(area.locator('tr.skipped .reading')).toHaveCount(0)

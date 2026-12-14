@@ -1,64 +1,133 @@
-function nameOf(field) {
-  return field?.label || field?.varLabel || field?.code || field?.varCode || ''
+import { formatConditionDescription, formatExpressionFormula } from '@/utils/expressionDisplay'
+import { operandFromReferenceFields } from '@/utils/operand'
+import { isRangeOperator, requireRangeBounds } from '@/utils/conditionRange'
+
+const symbols = {
+  '==': '=', '!=': '≠', '>': '>', '>=': '≥', '<': '<', '<=': '≤',
+  is_true: '= true', is_false: '= false', is_null: '= null', not_null: '≠ null',
+  in: '∈', not_in: '∉', in_array: '∈', not_in_array: '∉', between: '∈', not_between: '∉',
+  '&&': '&&', '||': '||', AND: '&&', OR: '||',
 }
 
-function predicate(row) {
-  if (row.formulaText) return row.formulaText
-  return [nameOf(row.field) || row.label, row.operator, row.threshold].filter(v => v != null && v !== '').join(' ')
-}
-
-// 复杂卡的同一维度按 if/else if 取首个满足项，后续分段不能再次加分。
-function firstMatch(rules) {
-  const result = []
-  let depth = 0
-  let fallback = '0'
-  for (const row of rules) {
-    if (row.unconditional) {
-      fallback = String(row.score)
-      break
+// 仅对结构化运算符做显示映射，不能替换字段名、字符串常量或原始脚本中的文本。
+export function scoreComparison(c, operator, value) {
+  const symbol = Object.hasOwn(symbols, c.operator) ? symbols[c.operator] : operator
+  if (['is_null', 'not_null', 'is_true', 'is_false'].includes(c.operator)) return { symbol, threshold: '' }
+  if (isRangeOperator(c.operator)) {
+    try {
+      const bounds = requireRangeBounds(c.rightOperand?.value ?? c.condValue ?? c.value,
+        c.leftOperand?.valueType || c.condVarType || c.varType,
+        c.rightOperand && c.rightOperand.kind !== 'LITERAL' ? 'VAR' : 'CONST')
+      return { symbol, threshold: '[' + bounds.join(', ') + ']' }
+    } catch {
+      return { symbol: operator, threshold: value }
     }
-    result.push('IF(' + predicate(row) + ', ' + row.score + ', ')
-    depth++
   }
-  return result.join('') + fallback + ')'.repeat(depth)
+  if (['in', 'not_in'].includes(c.operator) && (!c.rightOperand || c.rightOperand.kind === 'LITERAL')) {
+    return { symbol, threshold: '{' + (c.rightOperand?.value ?? c.condValue ?? c.value ?? '') + '}' }
+  }
+  return { symbol, threshold: value }
+}
+
+function reading(row, index = 0) {
+  if (row.status !== 'hit' && row.status !== 'miss') return null
+  if (row.record?.inputs) return row.record.inputs[index] ?? null
+  const value = index === 0 && !row.compound ? row.record?.inputValue : null
+  return value == null || value === '-' ? null : value
+}
+
+function predicate(parts, row) {
+  if (row.conditions?.length && row.formulaText) {
+    // 复合条件只在追踪与配置的子项一一对应时显示各自的求值。
+    row.conditions.forEach((condition, index) => {
+      if (index) parts.push({ text: ' && ' })
+      const actual = row.record?.inputs?.length === row.conditions.length ? reading(row, index) : null
+      const left = condition.leftOperand || operandFromReferenceFields(condition)
+      if (!left || !Object.hasOwn(symbols, condition.operator)) {
+        parts.push({ text: formatConditionDescription(condition), actual })
+        return
+      }
+      const raw = condition.rightOperand
+        ? formatExpressionFormula(condition.rightOperand, { humanReadable: true }) : condition.value
+      const { symbol, threshold } = scoreComparison(condition, condition.operator, raw)
+      parts.push({ text: formatExpressionFormula(left, { humanReadable: true }), actual })
+      parts.push({ text: ' ' + symbol + (threshold == null || threshold === '' ? '' : ' ' + threshold) })
+    })
+    return
+  }
+  if (row.formulaText) {
+    parts.push({ text: row.formulaText, actual: reading(row) })
+    return
+  }
+  const field = row.field
+  const name = field?.label || field?.varLabel || field?.code || field?.varCode || row.label || ''
+  parts.push({ text: name, actual: reading(row) })
+  parts.push({ text: ' ' + [row.symbol, row.threshold].filter(v => v != null && v !== '').join(' ') })
+}
+
+// 只给实际走到的返回分支着色，保留未执行的嵌套 IF，避免把同维度的多个分段重复计分。
+function firstMatch(parts, rules) {
+  let depth = 0
+  for (const row of rules) {
+    const chosen = row.status === 'hit'
+    if (!row.unconditional) {
+      parts.push({ text: 'IF(' })
+      predicate(parts, row)
+      parts.push({ text: ', ' })
+      depth++
+    }
+    parts.push({ text: String(row.score), chosen, skipped: row.status === 'skipped' })
+    if (row.unconditional) {
+      parts.push({ text: ')'.repeat(depth) })
+      return
+    }
+    parts.push({ text: ', ' })
+  }
+  parts.push({ text: '0', chosen: rules.every(row => row.status === 'miss') })
+  parts.push({ text: ')'.repeat(depth) })
+}
+
+function contribution(rows) {
+  let score = 0
+  for (const row of rows) {
+    if (!['hit', 'miss', 'skipped'].includes(row.status)) return null
+    if (row.status !== 'hit') continue
+    const value = row.record?.score
+    if (!Number.isFinite(value) || !Number.isFinite(row.weighted) || Math.abs(value - row.weighted) > 1e-8) return null
+    score += value
+  }
+  return score
 }
 
 export function scoreTerms(rows, advanced) {
-  if (!advanced) return rows.map(row => ({
-    key: row.key, text: 'IF(' + predicate(row) + ', ' + row.score + ', 0) × ' + row.weight,
-    changed: row.conditionChanged || row.fieldChanged || row.pointsChanged || row.weightChanged,
-  }))
   const terms = []
   for (let i = 0; i < rows.length;) {
     const first = rows[i]
     const end = Math.min(rows.length, i + (first.groupSpan || 1))
-    const dimensions = []
-    let changed = !!first.groupChanged
-    for (; i < end;) {
+    const group = rows.slice(i, end)
+    const parts = []
+    if (advanced) parts.push({ text: (first.group.weight ?? 1) + ' × (' })
+    while (i < end) {
       const row = rows[i]
       const count = row.fieldSpan || 1
-      const rules = rows.slice(i, i + count)
-      dimensions.push(firstMatch(rules) + ' × ' + row.weight)
-      changed ||= rules.some(r => r.conditionChanged || r.fieldChanged || r.pointsChanged || r.weightChanged)
+      firstMatch(parts, rows.slice(i, i + count))
+      parts.push({ text: ' × ' + row.weight })
       i += count
+      if (i < end) parts.push({ text: ' + ' })
     }
-    terms.push({ key: first.key, label: first.group.groupLabel || first.group.groupName || '维度组 ' + (terms.length + 1),
-      text: (first.group.weight ?? 1) + ' × (' + dimensions.join(' + ') + ')', changed })
+    if (advanced) parts.push({ text: ')' })
+    terms.push({
+      key: first.key,
+      label: advanced ? first.group.groupLabel || first.group.groupName || '维度组 ' + (terms.length + 1) : '',
+      parts, value: contribution(group),
+      changed: group.some(r => r.groupChanged || r.conditionChanged || r.fieldChanged || r.pointsChanged || r.weightChanged),
+    })
   }
   return terms
 }
 
-export function substitutedScore(rows, base, total) {
-  if (total == null || rows.some(r => r.status === 'missing')) return ''
-  const terms = []
-  let sum = Number(base)
-  for (const row of rows) {
-    if (row.status !== 'hit') continue
-    const value = Number(row.record.score)
-    if (!Number.isFinite(value) || Math.abs(value - row.weighted) > 1e-8) return ''
-    terms.push('(' + row.factors.join(' × ') + ')')
-    sum += value
-  }
-  if (!Number.isFinite(sum) || !Number.isFinite(Number(total)) || Math.abs(sum - Number(total)) > 1e-8) return ''
-  return [base, ...terms].join(' + ') + ' = ' + total
+export function verifiedTotal(terms, base, total) {
+  if (total == null || total === '' || !Number.isFinite(Number(total)) || terms.some(t => t.value === null)) return false
+  const sum = terms.reduce((s, t) => s + t.value, Number(base))
+  return Number.isFinite(sum) && Math.abs(sum - Number(total)) <= 1e-8
 }

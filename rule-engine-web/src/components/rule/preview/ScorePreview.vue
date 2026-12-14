@@ -78,14 +78,14 @@
           <b>+</b>
           <span class="operand" :class="{ changed: term.changed }">
             <small v-if="term.label">{{ term.label }}</small>
-            <code>{{ term.text }}</code>
+            <code><template v-for="(part, i) in term.parts" :key="i"><span
+              :class="{ chosen: part.chosen, muted: part.skipped }">{{ part.text }}</span><template
+              v-if="part.actual != null">(<b class="formula-reading" title="实际值">{{ part.actual }}</b>)</template></template></code>
+            <span v-if="running && verified" class="term-result">→ <strong class="term-value">{{ term.value }}</strong></span>
           </span>
         </span>
-      </div>
-      <div v-if="running" class="substitution">
-        <span>本次代入</span>
-        <strong v-if="calculation">{{ calculation }}</strong>
-        <span v-else>执行记录不足或与配置不一致，无法还原完整算式。</span>
+        <strong v-if="running && verified" class="formula-total">= {{ total }}</strong>
+        <span v-else-if="running" class="formula-warning">执行记录不足或与配置不一致，无法还原完整算式。</span>
       </div>
     </section>
   </div>
@@ -96,9 +96,7 @@ import ContentReference from '@/components/common/ContentReference.vue'
 import { formatConditionTreeDescription } from '@/utils/expressionDisplay'
 import { findConditionOperator } from '@/constants/conditionOperators'
 import { operandDisplay } from '@/utils/operand'
-import { scoreTerms, substitutedScore } from './scoreFormula'
-
-const symbols = { '==': '=', '!=': '≠', '>': '>', '>=': '≥', '<': '<', '<=': '≤' }
+import { scoreComparison, scoreTerms, verifiedTotal } from './scoreFormula'
 
 function fieldOf(item, legacy) {
   if (item?.operand || item?.leftOperand) return item.operand || item.leftOperand
@@ -156,7 +154,7 @@ export default {
               const formulaText = !conditions.length ? '无条件' : conditions.length === 1 && same ? ''
                 : formatConditionTreeDescription({ type: 'group', op: 'AND', children: conditions })
               list.push({ group, weight: dim.weight ?? 1, field, fieldSpan: i ? 0 : rules.length, label: dim.varLabel,
-                order: i + 1, key: [gi, di, i].join('/'), score: rule.score ?? 0, condition, formulaText, unconditional: !conditions.length, compound: conditions.length > 1,
+                order: i + 1, key: [gi, di, i].join('/'), score: rule.score ?? 0, condition, conditions, formulaText, unconditional: !conditions.length, compound: conditions.length > 1,
                 groupChanged: changed(header, 'weight', 'label'), fieldChanged: changed(dimension, 'operand'),
                 pointsChanged: changed(lane, 'score'), weightChanged: changed(dimension, 'weight'),
                 conditionChanged: lane?.children.some(c => c.status !== 'unchanged') })
@@ -189,12 +187,12 @@ export default {
         const status = !this.running ? '' : !record ? 'missing' : record.status || (record.hit ? 'hit' : 'miss')
         if (status === 'hit') subtotal = record.subtotalDisplay
         if (status === 'missing') subtotal = null
-        return { ...row, operator, symbol: symbols[c.operator] || operator, hasValue: !option?.noValue,
-          threshold: option?.noValue ? '' : c.rightOperand ? operandDisplay(c.rightOperand) : c.condValue ?? c.value ?? '—',
-          weighted, factors, record, status, subtotal, formula: factors.join(' × ') + ' = ' + weighted }
+        const value = option?.noValue ? '' : c.rightOperand ? operandDisplay(c.rightOperand) : c.condValue ?? c.value ?? '—'
+        return { ...row, operator, ...scoreComparison(c, operator, value), hasValue: !option?.noValue,
+          weighted, record, status, subtotal, formula: factors.join(' × ') + ' = ' + weighted }
       })
     },
-    calculation() { return substitutedScore(this.rows, this.initialScore, this.total) },
+    verified() { return verifiedTotal(this.terms, this.initialScore, this.total) },
   },
   methods: { signed(value) { return value > 0 ? '+' + value : String(value) } },
 }
@@ -226,7 +224,7 @@ export default {
 .score-headline, .score-note { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 20px; color: var(--tianshu-text-secondary); }
 .score-headline > span { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 .score-headline b { font-size: 16px; color: var(--tianshu-text-primary); }
-.score-headline .total b, .substitution strong { color: var(--tianshu-success-text); }
+.score-headline .total b, .formula-total { color: var(--tianshu-success-text); }
 .score-scroll { overflow: auto; max-width: 100%; }
 .sc-table { width: 100%; min-width: 560px; border-collapse: collapse; font-size: 13px; font-variant-numeric: tabular-nums; }
 .advanced { min-width: 714px; }
@@ -253,13 +251,19 @@ tbody th,td[rowspan]:not([rowspan="1"]) { background: var(--tianshu-bg-soft); }
 .score-note { font-size: 12px; line-height: 1.6; padding: 10px 14px; background: var(--tianshu-bg-soft); border: 1px solid var(--tianshu-border-subtle); border-top: 0; }
 .score-formula { margin-top: 16px; padding: 14px 16px; border: 1px solid var(--tianshu-border-subtle); border-radius: 6px; }
 .score-formula h4 { font-size: 14px; margin: 0 0 12px; }
-.expression, .term, .substitution { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; line-height: 1.65; overflow-wrap: anywhere; }
+.expression, .term { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; line-height: 1.65; overflow-wrap: anywhere; }
 .term { min-width: 0; max-width: 100%; flex-wrap: nowrap; }
-.term b { color: var(--tianshu-text-tertiary); }
+.term > b { color: var(--tianshu-text-tertiary); }
 .operand { background: var(--tianshu-bg-muted); border-radius: 4px; padding: 5px 9px; overflow-wrap: anywhere; }
 .operand.changed { box-shadow: inset 0 0 0 1px var(--preview-accent); background: var(--preview-fill); }
 .operand small { display: block; font-weight: 600; font-size: 12px; color: var(--tianshu-text-secondary); }
 .operand code { font: 13px/1.7 Consolas, monospace; }
-.substitution { gap: 12px; margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--tianshu-border-subtle); }
-.substitution strong { font-size: 14px; font-variant-numeric: tabular-nums; }
+.formula-reading { color: var(--tianshu-primary-text); }
+.chosen { background: var(--tianshu-success-bg); color: var(--tianshu-success-text); border-bottom: 2px solid currentColor; padding: 0 2px; font-weight: 700; }
+.muted { color: var(--tianshu-text-tertiary); }
+.term-result, .formula-total { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.term-result { color: var(--tianshu-text-secondary); margin-inline-start: 8px; }
+.term-value { color: var(--tianshu-text-primary); font-size: 14px; }
+.formula-total { font-size: 17px; }
+.formula-warning { color: var(--tianshu-warning-text); }
 </style>
