@@ -2,7 +2,7 @@ const { test, expect } = require('@playwright/test')
 const { installDistRoutes } = require('./support/distRoutes.cjs')
 const { createOperationsApiData } = require('./support/operationsFixtures.cjs')
 const { createDocsApiData } = require('./support/docsFixtures.cjs')
-const { samples, snapshot, traceFrame } = require('./support/rulePreviewFixtures.cjs')
+const { samples, snapshot, traceFrame, tieredScoreSample } = require('./support/rulePreviewFixtures.cjs')
 const origin = process.env.E2E_DEV_BASE_URL || 'http://tianshu.local'
 
 function install(page, apiData) {
@@ -46,8 +46,10 @@ for (const [type, sample] of Object.entries(samples)) {
       await expect(preview.locator('.score-formula')).toHaveCount(2)
       await expect(preview.locator('.score-formula .operand.changed')).toHaveCount(2)
       await expect(preview.locator('.score-formula .is-hit, .score-formula .branch-hit')).toHaveCount(0)
-      await expect(preview.locator('.left .expression')).toContainText(type === 'SCORE' ? '5000, 40, 0) × 2' : '0.8 × (IF(')
-      await expect(preview.locator('.right .expression')).toContainText(type === 'SCORE' ? '5000, 50, 0) × 2' : '1 × (IF(')
+      await expect(preview.locator('.left .expression code')).toHaveText(type === 'SCORE'
+        ? ['满足（月收入 ≥ 5000）时计 40 × 2', '满足（逾期次数 > 0）时计 -20'] : ['0.8 × (月收入 × 2)', '(逾期次数)'])
+      await expect(preview.locator('.right .expression code')).toHaveText(type === 'SCORE'
+        ? ['满足（月收入 ≥ 5000）时计 50 × 2', '满足（逾期次数 > 0）时计 -20'] : ['1 × (月收入 × 2)', '(逾期次数)'])
       await expect(preview.locator('.right .changed.weighted').first()).toHaveText(type === 'SCORE' ? '+100' : '+80')
     }
     if (type.startsWith('CROSS')) {
@@ -104,23 +106,26 @@ for (const type of ['TABLE','RULE_SET','FLOW','TREE','SCORE','SCORE_ADV','CROSS'
       await expect(area.locator('.score-headline .total b')).toHaveText(type === 'SCORE' ? '600' : '400')
       await expect(area.locator('tr.hit')).toHaveCount(type === 'SCORE' ? 1 : 2)
       const formula = area.locator('.score-formula .expression')
-      await expect(formula.locator('.formula-reading')).toHaveText(['5500', '0'])
+      await expect(formula.locator('.formula-reading')).toHaveText(type === 'SCORE' ? ['5500'] : ['5500', '0'])
       await expect(formula).toContainText('月收入(5500) ≥ 5000')
-      await expect(formula).toContainText(type === 'SCORE' ? '逾期次数(0) > 0' : '逾期次数(0) = 0')
-      await expect(formula.locator('.chosen')).toHaveText(type === 'SCORE' ? ['50', '0'] : ['40', '20'])
+      await expect(formula).not.toContainText(type === 'SCORE' ? '逾期次数' : '3000')
+      await expect(area.locator('.sc-table')).toContainText(type === 'SCORE' ? '逾期次数' : '3000')
+      await expect(formula.locator('.chosen')).toHaveText(type === 'SCORE' ? ['50'] : ['40', '20'])
       const hits = formula.locator('.operand.is-hit')
       await expect(hits).toHaveCount(type === 'SCORE' ? 1 : 2)
       await expect(hits.locator('.branch-hit')).toHaveText(type === 'SCORE'
-        ? ['月收入(5500) ≥ 5000, 50']
-        : ['月收入(5500) ≥ 5000, 40', '逾期次数(0) = 0, 20'])
+        ? ['月收入(5500) ≥ 5000 → 50']
+        : ['月收入(5500) ≥ 5000 → 40', '逾期次数(0) = 0 → 20'])
       const neutral = await area.locator('.sc-table thead th').first().evaluate(el => getComputedStyle(el).backgroundColor)
       for (const hit of await hits.all()) {
         await expect(hit).toHaveCSS('background-color', neutral)
         await expect(hit).toHaveCSS('box-shadow', 'none')
-        await expect(hit.locator('.branch-hit')).not.toHaveCSS('background-color', neutral)
-        await expect(hit.locator('.branch-hit')).not.toHaveCSS('background-color', 'rgba(0, 0, 0, 0)')
+        await expect(hit).toHaveCSS('border-top-width', '1px')
+        await expect(hit).not.toHaveCSS('border-top-color', 'rgba(0, 0, 0, 0)')
+        await expect(hit.locator('.branch-hit .chosen')).not.toHaveCSS('background-color', neutral)
+        await expect(hit.locator('.branch-hit .chosen')).not.toHaveCSS('background-color', 'rgba(0, 0, 0, 0)')
       }
-      await expect(formula.locator('.term-value')).toHaveText(type === 'SCORE' ? ['100', '0'] : ['80', '20'])
+      await expect(formula.locator('.term-value')).toHaveText(type === 'SCORE' ? ['100'] : ['80', '20'])
       await expect(formula.locator('.formula-total')).toHaveText(type === 'SCORE' ? '= 600' : '= 400')
       await expect(area.locator('.substitution')).toHaveCount(0)
       if (type === 'SCORE_ADV') {
@@ -158,6 +163,35 @@ for (const type of ['TABLE','RULE_SET','FLOW','TREE','SCORE','SCORE_ADV','CROSS'
     harness.assertClean()
   })
 }
+
+test('复杂评分卡 · 16 项明细只有一项命中时只将该项代入公式', async ({ page }, info) => {
+  const data = createOperationsApiData()
+  const row = data.get('/api/rule/log/list').records[0]
+  const { run } = tieredScoreSample
+  Object.assign(row, { modelType: 'SCORE_ADV', traceInfo: JSON.stringify(traceFrame('SCORE_ADV', tieredScoreSample)),
+    inputParams: JSON.stringify(run.input), outputResult: JSON.stringify(run.output) })
+  const harness = await install(page, data)
+  await page.goto(origin + '/#/log')
+  await page.getByRole('row').filter({ hasText: row.traceId }).getByRole('button', { name: '详情' }).click()
+  await page.getByRole('tab', { name: '表达式追踪树' }).click()
+  const area = page.locator('.rule-trace-expression').first()
+  const formula = area.locator('.score-formula')
+  await expect(area.locator('.group-weight')).toHaveText(['× 0.5', '× 1'])
+  await expect(area.locator('.dimension-weight')).toHaveText(['× 2', '× 1', '× 1'])
+  await expect(area.locator('tr.hit .weighted')).toHaveText('+40')
+  await expect(area.locator('tr.miss')).toHaveCount(14)
+  await expect(area.locator('tr.skipped')).toHaveCount(1)
+  await expect(formula.locator('.term')).toHaveCount(1)
+  await expect(formula.locator('.operand.is-hit code')).toHaveText('0.5 × (月收入(5500) ≥ 5000 → 40 × 2)')
+  await expect(formula.locator('.formula-dimension')).toHaveCount(1)
+  await expect(formula.locator('.term-value')).toHaveText('40')
+  await expect(formula.locator('.formula-total')).toHaveText('= 340')
+  await expect(formula).not.toContainText(/信用分|履约记录|逾期次数|未命中|跳过|3000|15000|IF\(/)
+  await formula.screenshot({ path: info.outputPath('mixed-score.png'), animations: 'disabled' })
+  await page.setViewportSize({ width: 390, height: 850 })
+  await expect.poll(() => formula.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1)
+  harness.assertClean()
+})
 
 test('业务预览 · 从规则版本抽屉切换两版脚本', async ({ page }) => {
   const data = createDocsApiData()

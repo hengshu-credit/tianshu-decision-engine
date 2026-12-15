@@ -188,6 +188,39 @@ const advancedScoreRun = {
     set('totalScore', 380), set('_dim_1_0', 0),
     branch(check('overdue', '==', 0, 0, true), block(set('_dim_1_0', 20))), set('totalScore', 400)],
 }
+
+// 同一组内只命中月收入，信用分和下一组的逾期次数都未命中。
+const incomeTiers = [
+  [50000, 150], [40000, 140], [35000, 130], [30000, 120], [25000, 110], [20000, 100],
+  [18000, 90], [15000, 80], [10000, 60], [8000, 50], [5000, 40], [3000, 20],
+]
+function tieredScore(weight) {
+  const model = advancedScore(weight)
+  const tiers = (code, levels) => levels.map(([min, score], i) => ({
+    id: i + 1, conditions: [leaf(code, '>=', min)], score,
+  }))
+  const dims = model.dimensionGroups[0].dimensions
+  dims[0].rules = tiers('income', incomeTiers)
+  dims.push({ ...field('creditScore'), weight: 1, rules: tiers('creditScore', [[780, 50], [720, 30], [680, 20]]) })
+  return model
+}
+const tieredScoreSample = sample('复杂评分卡', '综合行为评分', tieredScore, 0.8, 0.5, {
+  input: { income: 5500, creditScore: 615, overdue: 2 }, output: { totalScore: 340 },
+  trace: [
+    set('totalScore', 300), set('_dim_0_0', 0),
+    incomeTiers.reduceRight((next, [min, score]) => {
+      const skipped = min === 3000
+      return branch(check('income', '>=', skipped ? undefined : 5500, min, skipped ? undefined : min === 5000),
+        block(set('_dim_0_0', score)), next)
+    }, null),
+    set('totalScore', 340), set('_dim_0_1', 0),
+    branch(check('creditScore', '>=', 615, 780, false), block(set('_dim_0_1', 50)),
+      branch(check('creditScore', '>=', 615, 720, false), block(set('_dim_0_1', 30)),
+        branch(check('creditScore', '>=', 615, 680, false), block(set('_dim_0_1', 20))))),
+    set('totalScore', 340), set('_dim_1_0', 0),
+    branch(check('overdue', '==', 2, 0, false), block(set('_dim_1_0', 20))), set('totalScore', 340),
+  ],
+})
 function script(min) {
   return { script: 'if (creditScore >= ' + min + ') {\n    limit = 30000;\n} else {\n    limit = 0;\n}\n_result = {"limit": limit};\n_result',
     scriptVarRefs: ['creditScore', 'limit'].map(code => ({
@@ -250,12 +283,12 @@ function snapshot(type, model) {
   return JSON.stringify(type === 'EXPERIMENT' ? { ...model, experimentName: samples[type].name }
     : { ruleName: samples[type].name, modelType: type, content: { modelJson: JSON.stringify(model) } })
 }
-function traceFrame(type) {
-  const { name, run, after } = samples[type]
+function traceFrame(type, sample = samples[type]) {
+  const { name, run, after } = sample
   return type === 'EXPERIMENT' ? run.trace : {
     schemaVersion: 2, traceKind: 'RULE', traceId: 'preview-' + type, ruleName: name, ruleCode: 'age_rule',
     modelType: type, ruleVersion: 2, status: 'SUCCESS', durationMs: 5,
     modelJson: after, events: run.events || [], expressionTrace: run.trace,
   }
 }
-module.exports = { samples, labels, snapshot, traceFrame }
+module.exports = { samples, labels, snapshot, traceFrame, tieredScoreSample }

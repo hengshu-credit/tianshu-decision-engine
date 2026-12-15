@@ -36,11 +36,16 @@ function reading(row, index = 0) {
   return value == null || value === '-' ? null : value
 }
 
+function fieldName(row) {
+  const field = row.field
+  return field?.label || field?.varLabel || field?.code || field?.varCode || row.label || ''
+}
+
 function predicate(parts, row) {
   if (row.conditions?.length && row.formulaText) {
     // 复合条件只在追踪与配置的子项一一对应时显示各自的求值。
     row.conditions.forEach((condition, index) => {
-      if (index) parts.push({ text: ' && ' })
+      if (index) parts.push({ text: ' && ', breakBefore: row.conditions.length >= 3 })
       const actual = row.record?.inputs?.length === row.conditions.length ? reading(row, index) : null
       const left = condition.leftOperand || operandFromReferenceFields(condition)
       if (!left || !Object.hasOwn(symbols, condition.operator)) {
@@ -59,32 +64,23 @@ function predicate(parts, row) {
     parts.push({ text: row.formulaText, actual: reading(row) })
     return
   }
-  const field = row.field
-  const name = field?.label || field?.varLabel || field?.code || field?.varCode || row.label || ''
-  parts.push({ text: name, actual: reading(row) })
+  parts.push({ text: fieldName(row), actual: reading(row) })
   parts.push({ text: ' ' + [row.symbol, row.threshold].filter(v => v != null && v !== '').join(' ') })
 }
 
-// 条件和返回分值属于同一分支，后续嵌套的 IF 不继承这一档的命中状态。
-function firstMatch(parts, rules) {
-  let depth = 0
-  for (const row of rules) {
-    const condition = []
-    if (!row.unconditional) {
-      parts.push({ text: 'IF(' })
-      predicate(condition, row)
-      condition.push({ text: ', ' })
-      depth++
-    }
-    parts.push({ condition, text: String(row.score), status: row.status, chosen: row.status === 'hit' })
-    if (row.unconditional) {
-      parts.push({ text: ')'.repeat(depth) })
-      return
-    }
-    parts.push({ text: ', ' })
+// 配置按维度或条件概括，运行时只取实际命中的一档，未命中、跳过和缺失记录留在明细表。
+function dimensionFormula(rules, advanced, running, index) {
+  const first = rules[0]
+  const row = running ? rules.find(item => item.status === 'hit') : first
+  if (!row) return null
+  const condition = []
+  if (advanced && (!running || row.unconditional)) {
+    condition.push({ text: first.label || fieldName(first) || '维度 ' + (index + 1) })
+  } else predicate(condition, row)
+  return {
+    key: row.key, condition, score: advanced && !running ? null : row.score,
+    weight: first.weight, weightChanged: first.weightChanged,
   }
-  parts.push({ text: '0', chosen: rules.every(row => row.status === 'miss') })
-  parts.push({ text: ')'.repeat(depth) })
 }
 
 function contribution(rows) {
@@ -99,28 +95,29 @@ function contribution(rows) {
   return score
 }
 
-export function scoreTerms(rows, advanced) {
+export function scoreTerms(rows, advanced, running) {
   const terms = []
   for (let i = 0; i < rows.length;) {
     const first = rows[i]
     const end = Math.min(rows.length, i + (first.groupSpan || 1))
     const group = rows.slice(i, end)
-    const parts = []
-    if (advanced) parts.push({ text: (first.group.weight ?? 1) + ' × (' })
+    const dimensions = []
     while (i < end) {
       const row = rows[i]
       const count = row.fieldSpan || 1
-      firstMatch(parts, rows.slice(i, i + count))
-      parts.push({ text: ' × ' + row.weight })
+      const dimension = dimensionFormula(rows.slice(i, i + count), advanced, running, dimensions.length)
+      if (dimension) dimensions.push(dimension)
       i += count
-      if (i < end) parts.push({ text: ' + ' })
     }
-    if (advanced) parts.push({ text: ')' })
     terms.push({
       key: first.key,
       label: advanced ? first.group.groupLabel || first.group.groupName || '维度组 ' + (terms.length + 1) : '',
-      parts, value: contribution(group), hit: parts.some(part => part.status === 'hit'),
-      changed: group.some(r => r.groupChanged || r.conditionChanged || r.fieldChanged || r.pointsChanged || r.weightChanged),
+      groupWeight: advanced ? first.group.weight ?? 1 : null, groupChanged: first.groupChanged,
+      dimensions,
+      calculated: dimensions.length > 1 || (first.group?.weight ?? 1) !== 1 || dimensions.some(d => d.weight !== 1),
+      // 校验包含没有可见命中项的组，不能因隐藏明细而把缺失执行记录算成零。
+      value: running ? contribution(group) : null,
+      changed: group.some(r => r.groupChanged || r.labelChanged || r.conditionChanged || r.fieldChanged || r.pointsChanged || r.weightChanged),
     })
   }
   return terms

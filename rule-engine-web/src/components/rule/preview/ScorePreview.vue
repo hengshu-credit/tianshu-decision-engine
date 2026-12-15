@@ -4,7 +4,7 @@
       <span class="base">基础分 <b>{{ initialScore }}</b></span>
       <span class="counts"><template v-if="advanced">{{ definitionModel.dimensionGroups.length }} 个维度组 · </template>{{ rows.length }} 个评分项</span>
       <span v-if="resultField" class="target">结果字段 <content-reference :value="resultField" wrap /></span>
-      <span v-if="running" class="total">最终得分 <b>{{ total ?? '未记录' }}</b></span>
+      <span v-if="running" class="total">最终得分 <b>{{ displayScore(total) ?? '未记录' }}</b></span>
     </div>
     <div class="score-scroll" tabindex="0" :aria-label="advanced ? '复杂评分卡明细' : '评分卡明细'">
       <table class="sc-table" :class="{ advanced, running }">
@@ -29,7 +29,7 @@
         <tbody>
           <tr v-for="row in rows" :key="row.key" :class="[row.status, { 'group-start': row.groupSpan }]">
             <template v-if="row.groupSpan">
-              <th scope="rowgroup" :rowspan="row.groupSpan" class="group-name">
+              <th scope="rowgroup" :rowspan="row.groupSpan" class="group-name" :class="{ changed: row.labelChanged }">
                 {{ row.group.groupLabel || row.group.groupName || '未命名组' }}
                 <small>{{ row.groupSpan }} 个评分项</small>
               </th>
@@ -51,14 +51,14 @@
               </div>
             </td>
             <td class="numeric calc" :class="{ changed: row.pointsChanged }">{{ signed(row.score) }}</td>
-            <td v-if="row.groupSpan" :rowspan="row.groupSpan" :class="{ changed: row.groupChanged }">× {{ row.group.weight ?? 1 }}</td>
-            <td v-if="row.fieldSpan" :rowspan="row.fieldSpan" :class="{ changed: row.weightChanged }">× {{ row.weight }}</td>
+            <td v-if="row.groupSpan" class="group-weight" :rowspan="row.groupSpan" :class="{ changed: row.groupChanged }">× {{ row.group.weight ?? 1 }}</td>
+            <td v-if="row.fieldSpan" class="dimension-weight" :rowspan="row.fieldSpan" :class="{ changed: row.weightChanged }">× {{ row.weight }}</td>
             <td class="numeric weighted" :class="{ changed: row.groupChanged || row.pointsChanged || row.weightChanged }"
-              :title="row.formula"><strong :class="{ minus: row.weighted < 0 }">{{ signed(row.weighted) }}</strong></td>
+              :title="row.formula"><strong :class="{ minus: row.weighted < 0 }">{{ signed(displayScore(row.weighted)) }}</strong></td>
             <template v-if="running">
               <td class="state"><span>{{ stateLabels[row.status] }}</span></td>
-              <td class="numeric">{{ row.status === 'hit' ? signed(row.record.score) : row.status === 'missing' ? '—' : '0' }}</td>
-              <td class="numeric">{{ row.subtotal ?? '—' }}</td>
+              <td class="numeric">{{ row.status === 'hit' ? signed(displayScore(row.record.score)) : row.status === 'missing' ? '—' : '0' }}</td>
+              <td class="numeric">{{ displayScore(row.subtotal) ?? '—' }}</td>
             </template>
           </tr>
           <tr v-if="!rows.length"><td :colspan="(advanced ? 7 : 4) + (running ? 3 : 0)">暂无评分项</td></tr>
@@ -67,31 +67,43 @@
       </table>
     </div>
     <div class="score-note">
-      <span v-if="advanced">加权分 = 原始分 × 组权重 × 维度权重。同一维度按顺序取首个满足项。</span>
+      <span v-if="advanced">组得分 = 组权重 × 各维度（原始分 × 维度权重）之和。每个维度按顺序取首个满足项，全部未命中计 0 分。</span>
       <span v-else>加权分 = 原始分 × 权重。仅命中项计入总分。</span>
     </div>
     <section class="score-formula" aria-label="计算公式预览">
       <h4>计算公式预览</h4>
-      <div class="expression">
-        <strong>{{ resultName }} = {{ initialScore }}</strong>
-        <span v-for="term in terms" :key="term.key" class="term">
+      <div class="expression" :class="{ many: visibleTerms.length > 3 }">
+        <strong v-if="running && verified && !visibleTerms.length">{{ resultName }} <span class="formula-total">= {{ displayScore(total) }}</span></strong>
+        <strong v-else>{{ resultName }} = {{ initialScore }}</strong>
+        <span v-for="term in visibleTerms" :key="term.key" class="term">
           <b>+</b>
-          <span class="operand" :class="{ changed: term.changed, 'is-hit': term.hit }">
+          <span class="operand" :class="{ changed: term.changed, 'is-hit': running, multiple: term.dimensions.length > 1 }">
             <small v-if="term.label">{{ term.label }}</small>
             <code>
-              <span v-for="(part, i) in term.parts" :key="i"
-                :class="{ 'branch-hit': part.status === 'hit', muted: part.status === 'skipped' }"
-                :title="part.status === 'hit' ? '命中' : undefined">
-                <template v-for="(token, j) in part.condition" :key="j">{{ token.text }}<template
-                  v-if="token.actual != null">(<b class="formula-reading" title="实际值">{{ token.actual }}</b>)</template></template>
-                <span :class="{ chosen: part.chosen }">{{ part.text }}</span>
-              </span>
+              <span v-if="advanced" class="group-factor" :class="{ 'weight-change': term.groupChanged }" title="组权重"><template
+                v-if="term.groupWeight !== 1 || term.groupChanged">{{ term.groupWeight }} × </template>(</span>
+              <template v-for="(dimension, i) in term.dimensions" :key="dimension.key">
+                <span v-if="i" class="plus"> + </span>
+                <span class="formula-dimension">
+                  <span :class="{ 'branch-hit': running }">
+                    <template v-if="!advanced && !running">满足（</template>
+                    <template v-for="(token, j) in dimension.condition" :key="j"><br v-if="token.breakBefore">{{ token.text }}<template
+                      v-if="token.actual != null">(<b class="formula-reading" title="实际值">{{ token.actual }}</b>)</template></template>
+                    <template v-if="!advanced && !running">）时计 </template>
+                    <template v-if="running"> → </template>
+                    <span v-if="dimension.score != null" :class="{ chosen: running, 'term-value': running && verified && !term.calculated }">{{ dimension.score }}</span>
+                  </span>
+                  <span v-if="dimension.weight !== 1 || dimension.weightChanged" class="dimension-factor"
+                    :class="{ 'weight-change': dimension.weightChanged }" :title="advanced ? '维度权重' : '权重'"> × {{ dimension.weight }}</span>
+                </span>
+              </template>
+              <span v-if="advanced">)</span>
             </code>
-            <span v-if="running && verified" class="term-result">→ <strong class="term-value">{{ term.value }}</strong></span>
+            <span v-if="running && verified && term.calculated" class="term-result">= <strong class="term-value">{{ displayScore(term.value) }}</strong></span>
           </span>
         </span>
-        <strong v-if="running && verified" class="formula-total">= {{ total }}</strong>
-        <span v-else-if="running" class="formula-warning">执行记录不足或与配置不一致，无法还原完整算式。</span>
+        <strong v-if="running && verified && visibleTerms.length" class="formula-total">= {{ displayScore(total) }}</strong>
+        <span v-if="running && !verified" class="formula-warning">执行记录不足或与配置不一致，无法还原完整算式。</span>
       </div>
     </section>
   </div>
@@ -115,6 +127,12 @@ function changed(lane, ...keys) {
   return lane && (['added', 'removed'].includes(lane.status) || lane.fields.some(f => keys.includes(f.key) && f.status !== 'unchanged'))
 }
 
+// 沿用设计器的权重展示精度。实际得分与追踪的核对仍使用原始值。
+function displayScore(value) {
+  const n = Number(value)
+  return Number.isFinite(n) && !Number.isInteger(n) ? Number(n.toPrecision(15)) : value
+}
+
 export default {
   components: { ContentReference },
   props: {
@@ -126,7 +144,8 @@ export default {
     initialScore() { return this.definitionModel.initialScore ?? 0 },
     resultField() { return fieldOf(this.definitionModel.resultVar) },
     resultName() { return this.resultField?.code || this.resultField?.varCode || '总分' },
-    terms() { return scoreTerms(this.rows, this.advanced) },
+    terms() { return scoreTerms(this.rows, this.advanced, this.running) },
+    visibleTerms() { return this.terms.filter(term => term.dimensions.length) },
     resultRow() { return this.records.find(row => row.isResult) },
     stateLabels() { return { hit: '✓ 命中', miss: '未命中', skipped: '— 跳过', missing: '未记录' } },
     total() {
@@ -161,7 +180,7 @@ export default {
                 : formatConditionTreeDescription({ type: 'group', op: 'AND', children: conditions })
               list.push({ group, weight: dim.weight ?? 1, field, fieldSpan: i ? 0 : rules.length, label: dim.varLabel,
                 order: i + 1, key: [gi, di, i].join('/'), score: rule.score ?? 0, condition, conditions, formulaText, unconditional: !conditions.length, compound: conditions.length > 1,
-                groupChanged: changed(header, 'weight', 'label'), fieldChanged: changed(dimension, 'operand'),
+                groupChanged: changed(header, 'weight'), labelChanged: changed(header, 'label'), fieldChanged: changed(dimension, 'operand'),
                 pointsChanged: changed(lane, 'score'), weightChanged: changed(dimension, 'weight'),
                 conditionChanged: lane?.children.some(c => c.status !== 'unchanged') })
             })
@@ -187,20 +206,22 @@ export default {
         const c = row.condition
         const option = findConditionOperator(c.operator, c.leftOperand?.valueType || c.varType || c.condVarType, c.leftOperand || c)
         const operator = option?.label || c.operator
-        const factors = [row.score, row.group?.weight, row.weight].filter(v => v != null)
-        const weighted = factors.reduce((product, n) => product * n, 1)
+        // 编译器先合并组、维度权重，再乘原始分。执行记录中的 score 已经加权。
+        const groupWeight = row.group?.weight ?? 1
+        const weighted = row.score * (groupWeight * row.weight)
+        const factors = this.advanced ? [row.score, groupWeight, row.weight] : [row.score, row.weight]
         const record = records.length === list.length ? records[i] : null
-        const status = !this.running ? '' : !record ? 'missing' : record.status || (record.hit ? 'hit' : 'miss')
+        const status = !this.running ? '' : record?.status || (record?.hit == null ? 'missing' : record.hit ? 'hit' : 'miss')
         if (status === 'hit') subtotal = record.subtotalDisplay
         if (status === 'missing') subtotal = null
         const value = option?.noValue ? '' : c.rightOperand ? operandDisplay(c.rightOperand) : c.condValue ?? c.value ?? '—'
         return { ...row, operator, ...scoreComparison(c, operator, value), hasValue: !option?.noValue,
-          weighted, record, status, subtotal, formula: factors.join(' × ') + ' = ' + weighted }
+          weighted, record, status, subtotal, formula: factors.join(' × ') + ' = ' + displayScore(weighted) }
       })
     },
     verified() { return verifiedTotal(this.terms, this.initialScore, this.total) },
   },
-  methods: { signed(value) { return value > 0 ? '+' + value : String(value) } },
+  methods: { displayScore, signed(value) { return value > 0 ? '+' + value : String(value) } },
 }
 </script>
 
@@ -223,7 +244,7 @@ export default {
 .sc-table .weighted strong { color: var(--tianshu-primary-text); font-size: 14px; }
 .sc-table .weighted strong.minus { color: var(--tianshu-danger-text); }
 .sc-table .weighted.changed strong { color: inherit; }
-.sc-table td.changed { background: var(--preview-fill); box-shadow: inset 0 0 0 1px var(--preview-accent); }
+.sc-table .changed { background: var(--preview-fill); box-shadow: inset 0 0 0 1px var(--preview-accent); }
 .sc-table .hit .state span { display: inline-block; border: 1px solid var(--tianshu-success-border); border-radius: 4px; padding: 1px 6px; }
 .state { white-space: nowrap; }
 .sc-table tbody tr:hover td:not(.changed) { box-shadow: inset 0 -2px var(--tianshu-info-border); }
@@ -255,29 +276,38 @@ tbody th,td[rowspan]:not([rowspan="1"]) { background: var(--tianshu-bg-soft); }
 .hit .state { color: var(--tianshu-success-text); font-weight: 600; }
 .skipped td { background: var(--tianshu-bg-soft); color: var(--tianshu-text-tertiary); }
 .score-note { font-size: 12px; line-height: 1.6; padding: 10px 14px; background: var(--tianshu-bg-soft); border: 1px solid var(--tianshu-border-subtle); border-top: 0; }
-.score-formula { margin-top: 16px; padding: 14px 16px; border: 1px solid var(--tianshu-border-subtle); border-radius: 6px; }
+.score-formula {
+  --score-hit-line: color-mix(in srgb, var(--tianshu-success-text) 60%, var(--tianshu-success-border));
+  margin-top: 16px; padding: 14px 16px; border: 1px solid var(--tianshu-border-subtle); border-radius: 6px;
+}
 .score-formula h4 { font-size: 14px; margin: 0 0 12px; }
 .expression, .term { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; line-height: 1.65; overflow-wrap: anywhere; }
 .term { min-width: 0; max-width: 100%; flex-wrap: nowrap; }
-.term > b { color: var(--tianshu-text-tertiary); }
-.operand { background: var(--tianshu-bg-muted); border-radius: 4px; padding: 5px 9px; overflow-wrap: anywhere; }
+.term > b, .plus { color: var(--tianshu-text-tertiary); }
+.operand { min-width: 0; background: var(--tianshu-bg-muted); border: 1px solid transparent; border-radius: 4px; padding: 5px 9px; overflow-wrap: anywhere; }
 .operand.changed { box-shadow: inset 0 0 0 1px var(--preview-accent); background: var(--preview-fill); }
 .operand small { display: block; font-weight: 600; font-size: 12px; color: var(--tianshu-text-secondary); }
-.operand code { font: 13px/1.7 Consolas, monospace; }
-.formula-reading { color: var(--tianshu-primary-text); }
-.branch-hit {
-  padding: 2px 3px;
-  border-radius: 3px;
-  background: color-mix(in srgb, var(--tianshu-success-border) 40%, var(--tianshu-success-bg));
-  -webkit-box-decoration-break: clone;
-  box-decoration-break: clone;
+.operand code { font: 13px/1.8 Consolas, monospace; }
+.operand.is-hit:not(.multiple) { border-color: var(--score-hit-line); }
+.multiple.is-hit .formula-dimension {
+  display: inline-block;
+  max-width: 100%;
+  border: 1px solid var(--score-hit-line);
+  border-radius: 4px;
+  padding: 1px 5px;
+  margin-block: 2px;
+  box-sizing: border-box;
 }
-.chosen { border-bottom: 2px solid currentColor; font-weight: 700; }
-.branch-hit .chosen { color: var(--tianshu-success-text); }
-.muted { color: var(--tianshu-text-tertiary); }
+.group-factor, .dimension-factor { white-space: nowrap; }
+.weight-change { font-weight: 700; text-decoration: underline; text-underline-offset: 3px; }
+.formula-reading { color: var(--tianshu-primary-text); }
+.chosen { font-weight: 700; color: var(--tianshu-success-text); background: var(--tianshu-success-bg); padding: 1px 3px; border-radius: 3px; }
+.expression.many { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 390px), 1fr)); }
+.many > :not(.term) { grid-column: 1 / -1; }
+.many .operand { flex: 1; }
 .term-result, .formula-total { white-space: nowrap; font-variant-numeric: tabular-nums; }
 .term-result { color: var(--tianshu-text-secondary); margin-inline-start: 8px; }
-.term-value { color: var(--tianshu-text-primary); font-size: 14px; }
+.term-result .term-value { color: var(--tianshu-text-primary); font-size: 14px; }
 .formula-total { font-size: 17px; }
 .formula-warning { color: var(--tianshu-warning-text); }
 </style>
