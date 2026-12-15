@@ -34,6 +34,30 @@ describe('离线部署清单的配置记忆', () => {
     expect(errors.splice(0)).toEqual([])
   })
 
+  test('独立页使用手册页头切换部署内容，沿用阅读主题和已填配置', () => {
+    open({ 'tianshu-manual-theme': 'dark' })
+    const doc = dom.window.document
+    const header = doc.querySelector('.site-header .site-header-inner')
+    expect(header).not.toBeNull()
+    expect(header.querySelector('.brand-logo').getAttribute('src')).toMatch(/^data:image\/svg\+xml/)
+    expect(header.querySelector('.brand-copy strong').textContent).toBe('天枢决策引擎')
+    expect(doc.querySelector('.reading-progress span')).not.toBeNull()
+    expect(doc.documentElement.classList.contains('dark')).toBe(true)
+    expect(field('theme-toggle').textContent).toBe('☾')
+    field('theme-toggle').click()
+    expect(dom.window.localStorage.getItem('tianshu-manual-theme')).toBe('light')
+    edit('project', 'test-project')
+    const links = header.querySelectorAll('#toc.header-menu a')
+    expect([...links].map(link => link.hash)).toEqual(['#configuration', '#installation', '#monitoring', '#update'])
+    for (const link of links) {
+      link.click()
+      expect(header.querySelectorAll('.active')).toHaveLength(1)
+      expect(link.getAttribute('aria-current')).toBe('location')
+      expect([...doc.querySelectorAll('.panel:not([hidden])')].map(panel => panel.id)).toEqual([link.hash.slice(1)])
+    }
+    expect(field('project').value).toBe('test-project')
+  })
+
   test('重新打开后恢复所选服务和两份配置，清除时保留手册其他设置', () => {
     open({ 'tianshu-manual-theme': 'dark' })
     edit('project', 'site-a')
