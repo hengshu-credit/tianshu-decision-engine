@@ -1,5 +1,6 @@
 import { mount } from '@vue/test-utils'
 import ExternalCallTrace from '@/components/common/ExternalCallTrace.vue'
+import PreviewCodeEditor from '@/components/common/PreviewCodeEditor.vue'
 
 describe('ExternalCallTrace', () => {
   test('展示同次推理的任务、尝试、工作进程及零毫秒耗时', () => {
@@ -89,7 +90,9 @@ describe('ExternalCallTrace', () => {
     expect(nested.findAll('.external-call-trace-step-title span').map(item => item.text())).toEqual(children.map(step => step.label))
     expect(nested.findAll('.external-call-trace-status').map(item => item.text())).toEqual(['成功', '成功', '成功', '已发送', '成功', '成功'])
     expect(nested.findAll('.external-call-trace-index').map(item => item.text())).toEqual(['1', '2', '3', '4', '5', '6'])
-    expect(JSON.parse(wrapper.find('.external-call-trace-values pre').text())).toEqual(summary)
+    const result = wrapper.getComponent(PreviewCodeEditor)
+    expect(result.props('language')).toBe('json')
+    expect(JSON.parse(result.props('value'))).toEqual(summary)
     wrapper.unmount()
   })
 })

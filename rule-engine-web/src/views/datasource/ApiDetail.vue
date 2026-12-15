@@ -14,6 +14,8 @@
         </div>
       </div>
       <div class="detail-actions uiue-detail-header__actions">
+        <external-form-preview resource-type="EXTERNAL_API" :capture="captureConfiguration"
+          :disabled="initializing || Boolean(initializationError) || saving" />
         <el-button
           v-permission="(form.id ? 'datasource:edit' : 'datasource:create')"
           size="small"
@@ -613,6 +615,7 @@
                       style="width: 100%" /></el-form-item
                 ></el-col>
               </el-row>
+              <external-backoff :config="form" />
               <div class="retry-idempotency-confirm">
                 <el-form-item label="允许非幂等方法重试">
                   <el-switch
@@ -1196,6 +1199,8 @@
                 </el-form-item>
               </el-col>
             </el-row>
+            <external-exchange v-if="requestPreviewText" mode="preview" :data="requestPreviewText" />
+            <external-exchange v-if="invokeResultText" mode="invoke" :data="invokeResultText" />
             <el-form-item label="执行结果">
               <monaco-editor
                 v-model:value="invokeResultText"
@@ -1235,7 +1240,11 @@ import workspaceTabTitleMixin from '@/mixins/workspaceTabTitleMixin'
 import configurationDraftMixin from '@/mixins/configurationDraftMixin'
 import ApiExecutionEditor from './components/ApiExecutionEditor.vue'
 import ExternalCallTrace from '@/components/common/ExternalCallTrace.vue'
-import { selectTraceSteps } from '@/utils/externalCallTrace'
+import ExternalFormPreview from '@/components/external/ExternalFormPreview.vue'
+import ExternalExchange from '@/components/external/ExternalExchange.vue'
+import ExternalBackoff from '@/components/external/ExternalBackoff.vue'
+import { invocationTraceSteps } from '@/utils/externalCallTrace'
+import { maskExternal } from '@/utils/externalPreview'
 import { operationColumnWidth as getOperationColumnWidth } from '@/utils/operationColumnWidth'
 import { emptyExecution, newApiId, validateExecution, parseExecution } from '@/utils/apiExecution'
 import {
@@ -1411,6 +1420,9 @@ export default {
     ConfigLayerGuide,
     ApiExecutionEditor,
     ExternalCallTrace,
+    ExternalFormPreview,
+    ExternalExchange,
+    ExternalBackoff,
     MonacoEditor,
     ResponseConditionTreeEditor,
     ResourcePreflightPanel,
@@ -1422,12 +1434,7 @@ export default {
       const item = this.datasourceOptions.find(value => String(value.id) === String(this.form.datasourceId))
       return item ? { ...item, displayName: `${item.datasourceName || ''} / ${item.datasourceCode || ''}` } : null
     },
-    invokeTraceSteps() {
-      try {
-        const result = JSON.parse(this.invokeResultText)
-        return selectTraceSteps(result?.traceSteps, result?.externalCall?.traceSteps)
-      } catch (error) { return [] }
-    },
+    invokeTraceSteps() { return invocationTraceSteps(this.invokeResultText) },
     previewSnapshotChanged() { return this.previewSourceSignature !== this.capturePreviewSignature() },
     invokeSnapshotChanged() { return this.invokeSourceSignature !== this.captureTestSignature() },
     trialSnapshotChanged() { return Boolean(this.trialSourceSignature && this.trialSourceSignature !== this.captureTestSignature()) },
@@ -2055,15 +2062,27 @@ export default {
       if (typeof value === 'string') return value
       return JSON.stringify(value)
     },
+    structuredConfigFields() {
+      return {
+        authApiConfig: this.buildApiAuthConfig(),
+        cacheKeyConfig: this.jsonTextOrBlank(this.buildCacheKeyConfig()),
+        successCondition: this.jsonTextOrBlank(this.buildSuccessConditionConfig()),
+        exceptionCondition: this.jsonTextOrBlank(this.buildExceptionConditionConfig()),
+        retryCondition: this.jsonTextOrBlank(this.buildRetryConditionConfig()),
+        tokenFailureCondition: this.tokenFailureMode === 'CUSTOM' ? JSON.stringify(this.sanitizeApiConditionTree(this.tokenFailureConditionRoot)) : '',
+        billingCondition: this.jsonTextOrBlank(this.buildBillingConditionConfig()),
+        payloadCaptureConfig: this.buildPayloadCaptureConfig(),
+      }
+    },
     syncStructuredConfigToForm() {
-      this.form.authApiConfig = this.buildApiAuthConfig()
-      this.form.cacheKeyConfig = this.jsonTextOrBlank(this.buildCacheKeyConfig())
-      this.form.successCondition = this.jsonTextOrBlank(this.buildSuccessConditionConfig())
-      this.form.exceptionCondition = this.jsonTextOrBlank(this.buildExceptionConditionConfig())
-      this.form.retryCondition = this.jsonTextOrBlank(this.buildRetryConditionConfig())
-      this.form.tokenFailureCondition = this.tokenFailureMode === 'CUSTOM' ? JSON.stringify(this.sanitizeApiConditionTree(this.tokenFailureConditionRoot)) : ''
-      this.form.billingCondition = this.jsonTextOrBlank(this.buildBillingConditionConfig())
-      this.form.payloadCaptureConfig = this.buildPayloadCaptureConfig()
+      Object.assign(this.form, this.structuredConfigFields())
+    },
+    captureConfiguration() {
+      // 当前标签内的变动可能仍在等待合并。直接读取编辑器，预览不写回表单。
+      const active = this.$refs?.executionEditors?.find(editor => editor.config)
+      const owner = this.datasourceOptions.find(row => String(row.id) === String(this.form.datasourceId))
+      return { ...this.form, ...this.structuredConfigFields(), executionConfig: active?.config ?? this.form.executionConfig,
+        datasourceName: owner?.datasourceName, datasourceCode: owner?.datasourceCode }
     },
     buildApiAuthConfig() {
       if (this.$refs?.authEditor && !this.$refs.authEditor.validate()) throw new Error('请修正鉴权配置中的字段名')
@@ -2492,7 +2511,7 @@ export default {
         })
         if (context !== this.initializationId || requestId !== this.previewRequestId) return
         if (signature !== this.capturePreviewSignature()) { this.testFeedback = '配置或参数已变化，已忽略此前的预览，请重新生成'; return }
-        this.requestPreviewText = JSON.stringify(res.data || {}, null, 2)
+        this.requestPreviewText = JSON.stringify(maskExternal(res.data || {}), null, 2)
         this.previewSourceSignature = signature
         this.$message.success('请求预览已生成，未访问外部地址')
       } catch (error) {

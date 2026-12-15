@@ -209,7 +209,7 @@
           <el-descriptions-item label="动作">{{
             actionLabel(detail.actionType)
           }}</el-descriptions-item>
-          <el-descriptions-item :label="profile.targetLabel" :span="2"><content-reference :value="detailContent" mode="trace" wrap /></el-descriptions-item>
+          <el-descriptions-item :label="isAuthTest ? '数据源编码' : profile.targetLabel" :span="2"><content-reference :value="detailContent" mode="trace" wrap /></el-descriptions-item>
           <el-descriptions-item v-if="profile.showProject" label="项目编码">{{
             detail.projectCode || '-'
           }}</el-descriptions-item>
@@ -250,6 +250,7 @@
             show-icon
             :title="detailLoadError"
           />
+          <external-exchange mode="history" :data="detail" />
           <div class="detail-grid payload-meta">
             <div class="detail-kv">
               <span>调用 ID</span>
@@ -289,8 +290,9 @@
             </div>
           </div>
           <external-call-trace
+            v-if="apiPayloadLoaded && (!isAuthTest || apiPayload.traceSteps?.length)"
             :steps="apiPayload.traceSteps"
-            title="外数调用链"
+            :title="isAuthTest ? '鉴权调用链' : '外数调用链'"
             subtitle="从规则入参、鉴权到外部响应和引擎赋值的可关联过程"
             empty-text="历史记录未保存外数阶段链，仅保留调用摘要和受控报文。"
           />
@@ -317,7 +319,7 @@
               ><strong>{{ dbResponse.endTime || '-' }}</strong>
             </div>
           </div>
-          <detail-block title="SQL" :content="dbRequest.sql || '-'" />
+          <detail-block title="SQL" language="sql" :content="dbRequest.sql || '-'" />
           <detail-block
             title="SQL 参数"
             :content="pretty(dbRequest.paramFields || dbRequest.params)"
@@ -447,6 +449,8 @@ import { getRuntimeCallPayload, listRuntimeLogs } from '@/api/runtimeLog'
 import RemoteFilterSelect from '@/components/RemoteFilterSelect.vue'
 import ProjectFilterSelect from '@/components/ProjectFilterSelect.vue'
 import ExternalCallTrace from './ExternalCallTrace.vue'
+import PreviewCodeEditor from './PreviewCodeEditor.vue'
+import ExternalExchange from '@/components/external/ExternalExchange.vue'
 import ListMatchTrace from './ListMatchTrace.vue'
 import { listMatchOutcome, listMatchPayload } from '@/utils/listMatchTrace'
 import { operationColumnWidth as getOperationColumnWidth } from '@/utils/operationColumnWidth'
@@ -555,6 +559,7 @@ export default {
     RemoteFilterSelect,
     ProjectFilterSelect,
     ExternalCallTrace,
+    ExternalExchange,
     ListMatchTrace,
     DetailBlock: function render(_props, _context) {
       const ctx = {
@@ -569,11 +574,13 @@ export default {
           plantRenderPara({ class: 'detail-title' }),
           ctx.props.title
         ),
-        Vue.h(
-          'pre',
-          plantRenderPara({ class: 'log-pre' }),
-          ctx.props.content || '-'
-        ),
+        ctx.props.content && ctx.props.content !== '-'
+          ? Vue.h(PreviewCodeEditor, {
+              label: ctx.props.title,
+              value: ctx.props.content,
+              language: ctx.props.language || (/^\s*[[{]/.test(ctx.props.content) ? 'json' : 'plaintext'),
+            })
+          : Vue.h('span', '-'),
       ])
     },
   },
@@ -582,7 +589,13 @@ export default {
     title: { type: String, default: '' },
   },
   computed: {
-    detailContent() { const variable = ['DB_VARIABLE_QUERY', 'LIST_VARIABLE_MATCH', 'SFTP_VARIABLE_READ'].includes(this.detail?.actionType); return { refType: variable ? 'VARIABLE' : this.moduleType === 'DATASOURCE' ? 'EXTERNAL_API' : this.moduleType, refId: variable ? this.detail?.variableId : this.detail?.targetRefId, code: this.detail?.targetCode, label: this.detail?.targetName, valueType: this.detail?.valueType, version: this.detail?.modelVersion ?? this.detail?.targetVersion } },
+    isAuthTest() { return this.moduleType === 'DATASOURCE' && this.detail?.actionType === 'AUTH_TEST' },
+    detailContent() {
+      const variable = ['DB_VARIABLE_QUERY', 'LIST_VARIABLE_MATCH', 'SFTP_VARIABLE_READ'].includes(this.detail?.actionType)
+      const type = this.moduleType === 'DATASOURCE' ? (this.isAuthTest ? 'EXTERNAL_DATASOURCE' : 'EXTERNAL_API') : this.moduleType
+      return { refType: variable ? 'VARIABLE' : type, refId: variable ? this.detail?.variableId : this.detail?.targetRefId,
+        code: this.detail?.targetCode, label: this.detail?.targetName, valueType: this.detail?.valueType, version: this.detail?.modelVersion ?? this.detail?.targetVersion }
+    },
     moduleColumns() {
       const columns = [
         { key: 'actionType', label: '动作' },
@@ -924,18 +937,6 @@ export default {
   justify-content: flex-end;
   gap: 4px;
   text-align: right;
-}
-.log-pre {
-  background: var(--tianshu-bg-soft);
-  border: 1px solid var(--tianshu-border-subtle);
-  border-radius: 4px;
-  padding: 10px;
-  margin: 0;
-  max-height: 240px;
-  overflow: auto;
-  font-size: 12px;
-  line-height: 1.5;
-  font-family: Menlo, Monaco, Consolas, monospace;
 }
 .external-trace-chain {
   display: grid;

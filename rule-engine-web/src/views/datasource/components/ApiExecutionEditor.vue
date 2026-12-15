@@ -32,7 +32,13 @@
           <api-parameter-fields v-else v-model:fields="branch.outputFields" :paths="apiTargetPaths(branch.sample)" output :vars="[]" :functions="functions" :modules="responsePaths(branch)" />
           <el-collapse v-if="branch.sample"><el-collapse-item title="查看响应字段结构"><api-sample-structure :sample="branch.sample" /></el-collapse-item></el-collapse>
         </el-card>
-        <pre v-if="responsePreview" class="response-preview">{{ responsePreview }}</pre>
+        <template v-if="responsePreview && responseStepId == null">
+          <external-response :data="responsePreview" :branches="config.responseBranches" />
+          <details>
+            <summary>查看完整预览报文</summary>
+            <preview-code-editor class="response-preview" label="完整预览报文" :value="responsePreview" />
+          </details>
+        </template>
       </template></el-tab-pane>
       <el-tab-pane v-if="asyncMode" label="多步链路" name="steps"><template v-if="tab === 'steps'">
         <p class="field-help">可覆盖入参统一在“请求字段”声明，步骤中从“链路入参”选择。步骤 ID 创建后保持稳定。轮询仅重复当前步骤；回调地址可在提交步骤中从 callbacks.步骤ID.url 选择。总超时使用 API 基础配置。</p>
@@ -56,13 +62,27 @@
             <el-collapse>
               <el-collapse-item title="本步骤响应结构与条件分支">
                 <el-button @click="addStepResponse(step)">添加本步骤响应分支</el-button>
+                <el-button v-permission="'datasource:test'" :disabled="step.responseSample === undefined"
+                  title="使用当前步骤响应样例，按顺序判断全部响应分支" @click="previewResponse(null, step)">预览本步骤响应</el-button>
+                <p v-if="step.responseSample === undefined" class="field-help">请先导入本步骤响应样例，或使用下方分支样例预览。</p>
           <el-card v-for="(branch, branchIndex) in step.responseBranches" :key="branch.id" shadow="never" class="branch-card" draggable="true" @dragstart="startBranchDrag(`steps.${index}.responseBranches`, branchIndex, $event)" @dragover.prevent @drop="dropBranch(`steps.${index}.responseBranches`, branchIndex, $event)">
-                  <div class="panel-toolbar"><el-input v-model="branch.name" placeholder="分支名称" /><el-button @click="openSample(branch)">导入响应样例生成字段</el-button></div>
+                  <div class="panel-toolbar">
+                    <el-input v-model="branch.name" placeholder="分支名称" />
+                    <el-button @click="openSample(branch)">导入响应样例生成字段</el-button>
+                    <el-button v-if="branch.sample !== undefined" v-permission="'datasource:test'" @click="previewResponse(branch, step)">预览分支样例</el-button>
+                  </div>
                   <response-condition-tree-editor operand-mode :functions="functions" :group="branch.condition" :path-options="responsePaths(branch, index)" />
                   <el-radio-group v-model="branch.mode"><el-radio-button value="FIELDS">按字段组装</el-radio-button><el-radio-button value="VALUE">整体取值</el-radio-button></el-radio-group>
           <div v-if="branch.mode === 'VALUE'" class="response-value-mapping"><protocol-path-picker v-model:value="branch.outputPath" :paths="apiTargetPaths(branch.sample)" context-label="响应输出结构" placeholder="留空保留整体值；填写路径则嵌套输出，如 data.score" /><api-value-editor v-model:value="branch.value" :modules="responsePaths(branch, index)" :functions="functions" /></div>
           <api-parameter-fields v-else v-model:fields="branch.outputFields" :paths="apiTargetPaths(branch.sample)" output :vars="[]" :functions="functions" :modules="responsePaths(branch, index)" />
                 </el-card>
+                <template v-if="responsePreview && responseStepId === step.id">
+                  <external-response :data="responsePreview" :branches="step.responseBranches" />
+                  <details>
+                    <summary>查看本步骤完整预览报文</summary>
+                    <preview-code-editor class="response-preview" label="步骤预览报文" :value="responsePreview" />
+                  </details>
+                </template>
               </el-collapse-item>
               <el-collapse-item title="本步骤成功、异常与重试判断">
                 <el-form-item label="成功条件"><response-condition-tree-editor operand-mode :functions="functions" :group="step.successConditionTree" :path-options="stepConditionModules(index)" /></el-form-item>
@@ -75,8 +95,10 @@
               <el-form-item label="失败条件"><response-condition-tree-editor operand-mode :functions="functions" :group="step.poll.failure" :path-options="stepResponseModules(index)" /></el-form-item><el-form-item label="完成条件"><response-condition-tree-editor operand-mode :functions="functions" :group="step.poll.until" :path-options="stepResponseModules(index)" /></el-form-item>
               <el-form-item label="命中失败条件"><el-select v-model="step.poll.failureMode" aria-label="轮询失败处理"><el-option label="结束本次执行" value="TERMINATE" /><el-option label="继续查询原任务" value="CONTINUE" /></el-select></el-form-item>
               <div class="policy-row"><el-form-item label="轮询间隔毫秒"><el-input-number v-model="step.poll.intervalMs" :min="1" /></el-form-item><el-form-item label="最多尝试"><el-input-number v-model="step.poll.maxAttempts" :min="0" /><div class="field-help">0表示不限制查询次数，仍受等待超时约束</div></el-form-item><el-form-item label="退避倍数"><el-input-number v-model="step.poll.backoffMultiplier" :min="1" :max="10" /></el-form-item></div>
+              <external-backoff :config="step.poll" scope="poll" />
             </template>
             <div class="policy-row"><el-form-item label="失败重试次数"><el-input-number v-model="step.retryCount" :min="0" :max="10" /></el-form-item><el-form-item label="重试间隔毫秒"><el-input-number v-model="step.retryIntervalMs" :min="0" /></el-form-item><el-form-item label="退避倍数"><el-input-number v-model="step.retryBackoffMultiplier" :min="1" :max="10" /></el-form-item><el-checkbox :model-value="step.retryNonIdempotent === 1" @update:model-value="step.retryNonIdempotent = $event ? 1 : 0">允许非幂等请求重试</el-checkbox></div>
+            <external-backoff :config="step" :api="apiConfig" scope="step" />
           </template>
           <template v-else>
             <el-form-item label="回调地址模板"><el-input v-model="step.callback.url" :placeholder="callbackPlaceholder" /></el-form-item>
@@ -99,7 +121,9 @@
             <el-card v-for="(branch, index) in config[policy.key]" :key="branch.id" shadow="never" class="branch-card" draggable="true" @dragstart="startBranchDrag(policy.key, index, $event)" @dragover.prevent @drop="dropBranch(policy.key, index, $event)">
               <div class="panel-toolbar"><span class="branch-drag-handle" title="拖拽调整条件顺序">☷</span><el-input v-model="branch.name" placeholder="分支名称" /><el-button link type="danger" @click="config[policy.key].splice(index, 1)">删除</el-button></div>
               <response-condition-tree-editor operand-mode :functions="functions" :group="branch.condition" :path-options="policyModules(policy.key)" />
-              <template v-if="policy.key === 'retryBranches'"><el-form-item label="重试次数"><el-input-number v-model="branch.retryCount" :min="0" :max="10" /></el-form-item><el-form-item label="间隔毫秒"><el-input-number v-model="branch.retryIntervalMs" :min="0" /></el-form-item><el-form-item label="退避倍数"><el-input-number v-model="branch.retryBackoffMultiplier" :min="1" :max="10" /></el-form-item><el-checkbox :model-value="branch.retryNonIdempotent === 1" @update:model-value="branch.retryNonIdempotent = $event ? 1 : 0">允许非幂等请求重试</el-checkbox></template>
+              <template v-if="policy.key === 'retryBranches'"><el-form-item label="重试次数"><el-input-number v-model="branch.retryCount" :min="0" :max="10" /></el-form-item><el-form-item label="间隔毫秒"><el-input-number v-model="branch.retryIntervalMs" :min="0" /></el-form-item><el-form-item label="退避倍数"><el-input-number v-model="branch.retryBackoffMultiplier" :min="1" :max="10" /></el-form-item><el-checkbox :model-value="branch.retryNonIdempotent === 1" @update:model-value="branch.retryNonIdempotent = $event ? 1 : 0">允许非幂等请求重试</el-checkbox>
+                <external-backoff :config="branch" :api="apiConfig" scope="branch" />
+              </template>
               <el-form-item v-else label="异常兜底值"><api-value-editor v-model:value="branch.value" :modules="policyModules(policy.key)" :functions="functions" /></el-form-item>
             </el-card>
           </template></el-tab-pane>
@@ -118,6 +142,10 @@
 import DismissibleGuidance from '@/components/common/DismissibleGuidance.vue'
 import { computed, markRaw } from 'vue'
 import ApiParameterFields from '@/components/common/ApiParameterFields.vue'
+import ExternalResponse from '@/components/external/ExternalResponse.vue'
+import PreviewCodeEditor from '@/components/common/PreviewCodeEditor.vue'
+import ExternalBackoff from '@/components/external/ExternalBackoff.vue'
+import { maskExternal } from '@/utils/externalPreview'
 import ApiValueEditor from '@/components/common/ApiValueEditor.vue'
 import ApiAuthEditor from '@/components/common/ApiAuthEditor.vue'
 import { readApiAuthConfig, apiAuthConfig } from '@/utils/apiAuthConfig'
@@ -133,10 +161,11 @@ import { getVariableSourceOptions, listAvailableFieldValidations } from '@/api/v
 import { loadApiReferenceCatalog } from '@/utils/apiReferenceCatalog'
 import request from '@/api/request'
 export default {
-  components: { DismissibleGuidance, ApiParameterFields, ApiValueEditor, ApiAuthEditor, ApiRequestSampleEditor, ApiSampleStructure, ResponseConditionTreeEditor, ResourcePicker, ProtocolPathPicker, MonacoEditor },
+  components: { DismissibleGuidance, ApiParameterFields, ApiValueEditor, ApiAuthEditor, ApiRequestSampleEditor, ApiSampleStructure, ResponseConditionTreeEditor, ResourcePicker, ProtocolPathPicker, MonacoEditor, ExternalResponse, ExternalBackoff, PreviewCodeEditor },
   props: { value: { type: String, default: '' }, projectId: { type: [Number, String], default: 0 }, asyncMode: Boolean, apiConfig: { type: Object, default: () => ({}) }, embeddedTabs: Boolean, activeTab: { type: String, default: '' }, activePolicy: { type: String, default: '' } },
   emits: ['update:value', 'select-sample', 'select-mode', 'update:activeTab'],
   data() { return { config: parseExecution(this.value), emittedConfig: '', emitTimer: null, pathCatalogs: markRaw(new Map()), draggingBranch: null, tab: this.activeTab || 'request', policyTab: this.activePolicy || 'exceptionBranches', vars: [], functions: [], apis: [], validationOptions: [], loadNumber: 0, sampleVisible: false, sampleText: '{}', sampleBranch: null, sampleStrategy: 'AUTO', configImportVisible: false, configImportText: '', responsePreview: '',
+    responseSequence: 0, responseStepId: null,
     callbackPlaceholder: 'https://公网地址/api/external-callback/${invocationId}', contentTypes: ['application/json', 'application/x-www-form-urlencoded', 'multipart/form-data'],
     policies: [{ key: 'exceptionBranches', label: '异常判断' }, { key: 'retryBranches', label: '重试条件' }] } },
   computed: {
@@ -148,10 +177,14 @@ export default {
     tab(value) { if (this.embeddedTabs && value !== this.activeTab) this.$emit('update:activeTab', value) },
     activePolicy(value) { if (value && value !== this.policyTab) this.policyTab = value },
     value(text) { if (text !== this.emittedConfig) { this.config = parseExecution(text); this.pathCatalogs.clear() } },
-    config: { deep: true, handler(value) { this.queueConfigEmit(value) } },
+    config: { deep: true, handler(value) {
+      this.responseSequence++
+      this.responsePreview = ''
+      this.queueConfigEmit(value)
+    } },
     projectId: { immediate: true, handler() { this.loadOptions() } },
   },
-  beforeUnmount() { this.loadNumber++; if (this.emitTimer) clearTimeout(this.emitTimer) },
+  beforeUnmount() { this.loadNumber++; this.responseSequence++; if (this.emitTimer) clearTimeout(this.emitTimer) },
   methods: {
     hasCondition,
     apiTargetPaths,
@@ -236,7 +269,25 @@ export default {
         this.config = parseExecution(JSON.stringify(incoming)); this.$emit('select-mode', mode); this.configImportVisible = false
       } catch (error) { this.$message.error(error.message || '链路配置格式不正确') }
     },
-    async previewResponse(branch) { try { const response = await request.post(`/rule/datasource/api-config/${this.apiConfig.id || 0}/response-preview`, { config: { ...this.apiConfig, executionConfig: JSON.stringify(this.config) }, sample: { httpStatus: 200, body: branch.sample || {} } }); this.responsePreview = JSON.stringify(response.data, null, 2) } catch (error) { this.$message.error(error.message || '响应预览失败') } },
+    async previewResponse(branch, step) {
+      const sequence = ++this.responseSequence
+      this.responsePreview = ''
+      this.responseStepId = step?.id ?? null
+      try {
+        const body = branch && Object.hasOwn(branch, 'sample') ? branch.sample : (step || this.config).responseSample
+        if (step && (!step.id || body === undefined)) throw new Error('请先提供本步骤的响应样例')
+        const response = await request.post(`/rule/datasource/api-config/${this.apiConfig.id || 0}/response-preview`, {
+          config: { ...this.apiConfig, executionConfig: JSON.stringify(this.config) },
+          ...(step ? { stepId: step.id } : {}),
+          sample: { httpStatus: 200, body: body === undefined ? {} : body },
+        })
+        if (sequence !== this.responseSequence) return
+        if (step && response.data?.stepId !== step.id) throw new Error('响应步骤与当前预览不一致，请重新预览')
+        this.responsePreview = JSON.stringify(maskExternal(response.data), null, 2)
+      } catch (error) {
+        if (sequence === this.responseSequence) this.$message.error(error.message || '响应预览失败')
+      }
+    },
     addSample() { this.config.samples.push({ id: newApiId(), name: `样例 ${this.config.samples.length + 1}`, params: {} }) },
     setSample(sample, text) { try { sample.params = JSON.parse(text) } catch { /* Monaco 输入过程中允许暂时存在不完整 JSON。 */ } },
     authLabel(mode) { return ({ INHERIT: '继承鉴权', NONE: '无鉴权', API: '关联 API 鉴权' })[mode] || mode },
@@ -265,7 +316,7 @@ export default {
 .response-value-mapping { display: grid; grid-template-columns: minmax(180px, .8fr) minmax(220px, 1.2fr); gap: 8px; margin: 12px 0; }
 .field-help { color: var(--el-text-color-secondary); font-size: 12px; line-height: 1.6; margin: 12px 0; }
 .policy-row { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; }
-.response-preview { max-height: 400px; overflow: auto; padding: 12px; background: var(--el-fill-color-light); color: var(--el-text-color-primary); }
+.response-preview { margin-top: 8px; }
 @media (max-width: 900px) { .panel-toolbar { flex-wrap: wrap; } }
 @media (max-width: 720px) { .response-value-mapping { grid-template-columns: 1fr; } }
 </style>

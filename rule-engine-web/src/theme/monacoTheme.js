@@ -1,3 +1,10 @@
+// 编辑器和差异编辑器必须按同一套字形度量定位光标、引用装饰与行号。
+export const monacoTypography = Object.freeze({
+  fontFamily: '"Cascadia Mono", Consolas, Menlo, "Microsoft YaHei", "PingFang SC", monospace',
+  fontSize: 14,
+  lineHeight: 22,
+})
+
 const LIGHT_DEFAULTS = {
   background: '#F8FAFC',
   muted: '#F1F5F9',

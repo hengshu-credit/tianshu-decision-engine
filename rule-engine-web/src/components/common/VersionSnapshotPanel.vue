@@ -15,6 +15,8 @@
           <template v-if="rawPanels.includes('raw')">
             <json-version-diff v-if="comparing" :original="rawLeft" :modified="rawRight" height="auto"
               :original-label="originalLabel" :modified-label="modifiedLabel" />
+            <preview-code-editor v-else-if="isExternalResource(resourceType)" :value="formatSnapshotJson(rawRight)"
+              label="原始 JSON" fit-content />
             <pre v-else class="version-preview">{{ formatSnapshotJson(rawRight) }}</pre>
             <slot name="technical" :original-catalog="originalCatalog" :modified-catalog="modifiedCatalog" />
           </template>
@@ -28,6 +30,8 @@ import { computed, ref, shallowRef, watch } from 'vue'
 import ResourceVersionPreview from './ResourceVersionPreview.vue'
 import VersionPreviewRegion from './VersionPreviewRegion.vue'
 import JsonVersionDiff from './JsonVersionDiff.vue'
+import PreviewCodeEditor from './PreviewCodeEditor.vue'
+import { isExternalResource } from '@/utils/externalPreview'
 import { historicalSnapshot, formatSnapshotJson } from '@/utils/versionSnapshot'
 import { loadHistoricalScriptCatalog } from '@/utils/historicalScriptCatalog'
 

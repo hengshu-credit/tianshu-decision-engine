@@ -26,7 +26,7 @@
 import { markRaw } from 'vue'
 import ElIconLoading from '@/components/common/AppLoadingIcon.vue'
 import { $emit } from '../../../utils/gogocodeTransfer'
-import { getMonacoScrollbarOptions, syncMonacoTheme } from '@/theme/monacoTheme'
+import { getMonacoScrollbarOptions, monacoTypography, syncMonacoTheme } from '@/theme/monacoTheme'
 import { waitForMonaco } from '@/utils/monacoLoader'
 import { identifyMonacoFields } from '@/utils/monacoFieldIds'
 import { followMonacoContentHeight } from '@/utils/monacoContentHeight'
@@ -133,8 +133,7 @@ export default {
         renderIndicators: true,
         renderOverviewRuler: true,
         diffWordWrap: 'on',
-        fontSize: 13,
-        fontFamily: "Consolas, Monaco, 'Courier New', monospace",
+        ...monacoTypography,
         lineNumbers: 'on',
         minimap: { enabled: false },
         scrollBeyondLastLine: false,

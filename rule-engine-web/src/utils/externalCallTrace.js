@@ -2,3 +2,13 @@
 export function selectTraceSteps(...candidates) {
   return candidates.find(value => Array.isArray(value) && value.length > 0) || []
 }
+
+export function invocationTraceSteps(value) {
+  if (!value) return []
+  try {
+    const result = typeof value === 'string' ? JSON.parse(value) : value
+    return selectTraceSteps(result?.traceSteps, result?.externalCall?.traceSteps)
+  } catch {
+    return []
+  }
+}

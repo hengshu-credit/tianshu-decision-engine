@@ -21,3 +21,16 @@
 .monaco-editor .content-ref__first:not(.content-ref__first + .content-ref__first) { box-shadow: -1px 0 0 var(--el-color-primary), 0 -1px 0 var(--el-color-primary), 0 1px 0 var(--el-color-primary); }
 .monaco-editor .content-ref__last:not(:has(+ .content-ref__last)) { box-shadow: 1px 0 0 var(--el-color-primary), 0 -1px 0 var(--el-color-primary), 0 1px 0 var(--el-color-primary); }
 .monaco-editor-container.has-reference-decorations .cursors-layer .cursor { box-shadow: 0 0 0 1px var(--tianshu-content-code-text, #fff); }
+
+/* 预览中的路径、编码与相邻中文共用排版。源码和编辑器保留自己的等宽字体。 */
+:is(.version-preview-summary, .rule-preview, .trace-wrap, .external-call-trace, .external-exchange,
+    .response-assembly, .backoff-preview, .api-execution-editor, .scene-tools) {
+  code:not(:where(pre code, .monaco-editor code)) {
+    font-family: inherit;
+    font-size: inherit;
+    line-height: inherit;
+  }
+  .content-ref > .content-ref__segment.content-ref__code {
+    font-family: inherit;
+  }
+}

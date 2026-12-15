@@ -25,7 +25,7 @@
 import { markRaw } from 'vue'
 import EditorHeightHandle from './common/EditorHeightHandle.vue'
 import { $emit } from '../utils/gogocodeTransfer'
-import { getMonacoScrollbarOptions, syncMonacoTheme } from '@/theme/monacoTheme'
+import { getMonacoScrollbarOptions, monacoTypography, syncMonacoTheme } from '@/theme/monacoTheme'
 import { contentSourceIcon } from '@/utils/contentDisplay'
 import { waitForMonaco } from '@/utils/monacoLoader'
 import { identifyMonacoFields } from '@/utils/monacoFieldIds'
@@ -213,8 +213,7 @@ export default {
       theme: editorTheme,
       readOnly: this.readOnly,
       automaticLayout: true,
-      fontSize: 13,
-      fontFamily: "'Courier New', Consolas, monospace",
+      ...monacoTypography,
       lineNumbers: 'on',
       minimap: { enabled: false },
       scrollBeyondLastLine: false,

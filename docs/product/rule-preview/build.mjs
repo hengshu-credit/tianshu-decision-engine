@@ -17,7 +17,7 @@ const { output } = await build({
     alias: [{ find: /^@\/router$/, replacement: resolve(here, 'offlineRouter.js') },
       { find: '@', replacement: resolve(web, 'src') }],
     extensions: ['.mjs', '.js', '.ts', '.json', '.vue'],
-    dedupe: ['vue', 'element-plus', '@element-plus/icons-vue', '@logicflow/core', '@logicflow/extension', 'diff-match-patch'],
+    dedupe: ['vue', 'element-plus', '@element-plus/icons-vue', '@logicflow/core', '@logicflow/extension', 'diff-match-patch', 'monaco-editor'],
   },
   define: { 'process.env.NODE_ENV': JSON.stringify('production'), 'define.amd': 'false' },
   css: { preprocessorOptions: { scss: {
@@ -40,6 +40,6 @@ const html = (await readFile(resolve(here, 'index.html'), 'utf8'))
   .replace('<!-- styles -->', () => '<style>@font-face{font-family:AlimamaFangYuanTiVF;src:url(data:font/woff2;base64,' + font + ') format("woff2")}' + css.source + '</style>')
   .replace('<!-- entry -->', () => '<script type="module">' + chunks[0].code.replace(/<\/script/gi, '<\\/script') + '</script>')
 await mkdir(out, { recursive: true })
-for (const suffix of ['', '-v2', '-v3', '-v4', '-v5', '-v6', '-v7']) {
+for (const suffix of ['', '-v2', '-v3', '-v4', '-v5', '-v6', '-v7', '-v8', '-v9', '-v10']) {
   await writeFile(resolve(out, 'rule-preview' + suffix + '.html'), html)
 }

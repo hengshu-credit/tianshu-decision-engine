@@ -10,6 +10,10 @@ export function getDatasource(id) {
   return request({ ...metadataResponse, url: `/rule/datasource/${id}`, method: 'get' })
 }
 
+export function getDatasourceAuthPreview(id, params) {
+  return request.get(`/rule/datasource/${id}/auth-preview`, { ...metadataResponse, params, inlineError: true })
+}
+
 export function createDatasource(data) {
   return createResourceDraft('EXTERNAL_DATASOURCE', data, 'CREATE', {
     changeSummary: '新建外数数据源'

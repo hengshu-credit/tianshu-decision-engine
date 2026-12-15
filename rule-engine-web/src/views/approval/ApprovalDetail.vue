@@ -156,7 +156,8 @@
             </el-select>
           </div>
           <version-snapshot-panel v-if="!missingComparisonBase" :resource-type="request.resourceType" :snapshot="compareModified"
-            :original="compareOriginal" :comparing="compareLeftKey !== compareRightKey" :original-label="compareLeftLabel" :modified-label="compareRightLabel">
+            :original="compareOriginal" :comparing="compareLeftKey !== compareRightKey" :original-label="compareLeftLabel" :modified-label="compareRightLabel"
+            :original-version="apiPreviewVersion(compareLeftKey)" :modified-version="apiPreviewVersion(compareRightKey)">
             <template v-if="compareLeftKey !== compareRightKey && businessRuleComparison" #detail>
               <rule-version-diff data-testid="business-config-diff" :model-type="businessRuleComparison.modelType"
                 :left-version="businessRuleComparison.leftVersion" :right-version="businessRuleComparison.rightVersion" />
@@ -185,8 +186,11 @@
                     </span>
                   </header>
                   <div class="diff-values">
-                    <pre>{{ displayValue(field.leftValue, field.sensitive) }}</pre>
-                    <pre>{{ displayValue(field.rightValue, field.sensitive) }}</pre>
+                    <template v-for="side in ['leftValue','rightValue']" :key="side">
+                      <preview-code-editor v-if="fieldLanguage(field, side)" :language="fieldLanguage(field, side)"
+                        :label="field.key + (side === 'leftValue' ? ' · 基准' : ' · 当前')" :value="displayValue(field[side], false)" />
+                      <pre v-else>{{ displayValue(field[side], field.sensitive) }}</pre>
+                    </template>
                   </div>
                 </article>
                 <div v-if="!filteredChangedFields.length" class="no-diff">未找到匹配的变更字段</div>
@@ -354,7 +358,7 @@
     <approval-action-dialog ref="actionDialog" @completed="actionCompleted" @refresh="loadDetail" />
     <el-dialog v-model="versionPreviewVisible" :title="versionPreviewTitle" width="760px">
       <version-snapshot-panel v-if="versionPreviewVisible && request" :resource-type="request.resourceType"
-        :snapshot="versionPreviewSnapshot" :modified-label="versionPreviewTitle" />
+        :snapshot="versionPreviewSnapshot" :modified-label="versionPreviewTitle" :modified-version="versionPreviewRecord" />
     </el-dialog>
   </div>
 </template>
@@ -363,6 +367,8 @@
 import { DEFAULT_TABLE_PAGE_SIZE } from '@/constants/pagination'
 import { normalizeProjectId } from '@/utils/projectContext'
 import VersionSnapshotPanel from '@/components/common/VersionSnapshotPanel.vue'
+import PreviewCodeEditor from '@/components/common/PreviewCodeEditor.vue'
+import { isExternalResource } from '@/utils/externalPreview'
 import EditorHeightHandle from '@/components/common/EditorHeightHandle.vue'
 import workspaceTabTitleMixin from '@/mixins/workspaceTabTitleMixin'
 import { ElMessage } from 'element-plus'
@@ -391,7 +397,7 @@ import LineageGraph from '@/views/lineage/LineageGraph.vue'
 export default {
   name: 'ApprovalDetail',
   mixins: [workspaceTabTitleMixin(vm => vm.request ? vm.resourceTitle : '')],
-  components: { TransferPlanReceipt, ApprovalActionDialog, EditorHeightHandle, VersionSnapshotPanel, RuleVersionDiff, LineageGraph, PythonRolloutStatus },
+  components: { TransferPlanReceipt, ApprovalActionDialog, EditorHeightHandle, VersionSnapshotPanel, PreviewCodeEditor, RuleVersionDiff, LineageGraph, PythonRolloutStatus },
   setup() {
     return {
       route: useRoute(),
@@ -411,6 +417,7 @@ export default {
       versionPreviewVisible: false,
       versionPreviewTitle: '',
       versionPreviewSnapshot: '',
+      versionPreviewRecord: null,
       fieldQuery: '',
       fieldPanels: [],
       fieldPage: 1,
@@ -851,8 +858,14 @@ export default {
     },
     viewGovernanceVersion(version) {
       this.versionPreviewTitle = this.governanceVersionLabel(version)
+      this.versionPreviewRecord = this.request.resourceType === 'EXTERNAL_API' ? version : null
       this.versionPreviewSnapshot = version.snapshotJson || ''
       this.versionPreviewVisible = true
+    },
+    apiPreviewVersion(key) {
+      if (this.request?.resourceType !== 'EXTERNAL_API') return null
+      if (key === 'CURRENT') return this.request
+      return (this.detail.versions || []).find(row => key === `VERSION:${row.id}`) || null
     },
     comparisonSnapshot(key) {
       if (key === 'EMPTY') return '{}'
@@ -1010,6 +1023,12 @@ export default {
       } catch (error) {
         return {}
       }
+    },
+    fieldLanguage(field, side) {
+      const value = field[side]
+      if (!isExternalResource(this.request?.resourceType) || field.sensitive || value == null || value === '') return ''
+      if (typeof value === 'string' && /(?:^|\.)(requestScript|responseScript|tokenResponseScript)$/.test(field.key)) return 'ql'
+      return typeof value === 'object' || /^\s*[[{]/.test(value) ? 'json' : ''
     },
     displayValue(value, sensitive) {
       if (sensitive) {

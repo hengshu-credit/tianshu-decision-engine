@@ -14,6 +14,8 @@
         </div>
       </div>
       <div class="detail-actions uiue-detail-header__actions">
+        <external-form-preview resource-type="EXTERNAL_DATASOURCE" :capture="captureConfiguration"
+          :disabled="!configurationReady || saving" />
         <el-button
           v-permission="(form.id ? 'datasource:edit' : 'datasource:create')"
           size="small"
@@ -175,6 +177,7 @@ import { loadApiReferenceCatalog } from '@/utils/apiReferenceCatalog'
 import { editableResource } from '@/api/governance'
 import { completeResourceChange } from '@/utils/governanceWorkspace'
 import ApiAuthEditor from '@/components/common/ApiAuthEditor.vue'
+import ExternalFormPreview from '@/components/external/ExternalFormPreview.vue'
 import { emptyApiAuthConfig, readApiAuthConfig, apiAuthConfig } from '@/utils/apiAuthConfig'
 import workspaceTabTitleMixin from '@/mixins/workspaceTabTitleMixin'
 import {
@@ -190,7 +193,7 @@ export default {
   name: 'DatasourceDetail',
   mixins: [workspaceTabTitleMixin(vm => vm.form.datasourceName)],
   components: { ProjectResourceSelect,
-    MonacoEditor, ApiAuthEditor },
+    MonacoEditor, ApiAuthEditor, ExternalFormPreview },
   data() {
     return {
       savedConfiguration: null,
@@ -362,6 +365,9 @@ export default {
     onAuthTypeChange(type) {
       this.authConfig = this.emptyAuthConfig(type)
       if (type === 'NONE') this.form.authConfig = ''
+    },
+    captureConfiguration() {
+      return { ...this.form, authConfig: this.buildAuthConfig(this.form.authType, this.form.authConfig) }
     },
     normalizeForm(form) {
       const data = { ...form }

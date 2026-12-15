@@ -18,13 +18,13 @@
 import { computed, onBeforeUnmount, onMounted, ref, useId } from 'vue'
 import EditorHeightHandle from './EditorHeightHandle.vue'
 
-defineProps({ label: { type: String, required: true } })
+const props = defineProps({ label: { type: String, required: true }, expanded: Boolean })
 const regionId = useId()
 const content = ref(null)
 const contentHeight = ref(0)
 const defaultHeight = ref(480)
 const requestedHeight = ref(null)
-const fullHeight = ref(false)
+const fullHeight = ref(props.expanded)
 const limit = computed(() => requestedHeight.value ?? defaultHeight.value)
 const tall = computed(() => contentHeight.value > defaultHeight.value || contentHeight.value > limit.value)
 const shownHeight = computed(() => fullHeight.value ? contentHeight.value : Math.min(limit.value, contentHeight.value))

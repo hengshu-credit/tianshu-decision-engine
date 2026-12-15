@@ -7,7 +7,9 @@ import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.hengshucredit.rule.model.entity.RuleExternalApiConfig;
 import com.hengshucredit.rule.model.entity.RuleExternalDatasource;
 import com.hengshucredit.rule.server.governance.GovernedProjectionMutation;
+import com.hengshucredit.rule.server.service.DatasourceAuthPreviewService;
 import com.hengshucredit.rule.server.service.ExternalApiInvokeService;
+import com.hengshucredit.rule.server.service.ExternalStepResponsePreview;
 import com.hengshucredit.rule.server.service.RuleExternalApiConfigService;
 import com.hengshucredit.rule.server.service.RuleExternalDatasourceService;
 import org.springframework.web.bind.annotation.*;
@@ -64,6 +66,9 @@ public class ExternalDatasourceController {
 
     @Resource
     private RuleExternalDatasourceService datasourceService;
+
+    @Resource
+    private DatasourceAuthPreviewService authPreview;
 
     @Resource
     private RuleExternalApiConfigService apiConfigService;
@@ -174,8 +179,14 @@ public class ExternalDatasourceController {
         try {
             RuleExternalApiConfig api = JSON.parseObject(JSON.toJSONString(body.get("config")), RuleExternalApiConfig.class);
             api.setId(id);
-            Map<String, Object> sample = JSON.parseObject(JSON.toJSONString(body.get("sample")));
-            return ApiResponse.ok(externalApiInvokeService.previewResponse(api, sample == null ? Map.of() : sample));
+            Map<String, Object> sample = body.get("sample") == null ? Map.of()
+                    : com.hengshucredit.rule.server.artifact.CanonicalJson.readMap(
+                            com.hengshucredit.rule.server.artifact.CanonicalJson.write(body.get("sample")));
+            if (body.containsKey("stepId")) {
+                String stepId = body.get("stepId") instanceof String text ? text : null;
+                return ApiResponse.ok(ExternalStepResponsePreview.preview(externalApiInvokeService, api, stepId, sample));
+            }
+            return ApiResponse.ok(externalApiInvokeService.previewResponse(api, sample));
         } catch (IllegalArgumentException e) { return ApiResponse.fail(e); }
     }
 
@@ -272,6 +283,16 @@ public class ExternalDatasourceController {
         } catch (Exception e) {
             return ApiResponse.fail(e);
         }
+    }
+
+    @GetMapping("/{id:\\d+}/auth-preview")
+    @com.hengshucredit.rule.server.security.RequirePermission("datasource:view")
+    public ApiResponse<Map<String, Object>> previewDatasourceAuth(@PathVariable Long id,
+            @RequestParam(required = false) Long apiVersionId, @RequestParam(required = false) Long requestId) {
+        var preview = authPreview.preview(id, apiVersionId, requestId);
+        if (preview == null) return ApiResponse.fail(com.hengshucredit.rule.model.PlatformCode.RESOURCE_NOT_FOUND,
+                "数据源或对应的鉴权修订不可用");
+        return ApiResponse.ok(preview);
     }
 
     @PostMapping("/{id:\\d+}/auth-test")

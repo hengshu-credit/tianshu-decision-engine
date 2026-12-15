@@ -6,7 +6,15 @@
       <el-switch v-model="references" active-text="显示引用名称与版本" />
       <el-checkbox v-if="changes.length" v-model="only">只看差异</el-checkbox>
     </div>
-    <div class="config-panes" :class="{ paired: !single }" :style="{ '--rows': rows.length + 1 }">
+    <template v-if="useEditor">
+      <div class="config-panes paired">
+        <div class="version-label">{{ leftLabel }}</div>
+        <div class="version-label">{{ rightLabel }}</div>
+      </div>
+      <monaco-diff-editor :original="editorText('before')" :modified="editorText('after')" language="ql" height="auto"
+        :original-catalog="leftCatalog" :modified-catalog="rightCatalog" :show-reference-decorations="references" />
+    </template>
+    <div v-else class="config-panes" :class="{ paired: !single }" :style="{ '--rows': rows.length + 1 }">
       <section v-for="side in single ? ['after'] : ['before', 'after']" :key="side"
         class="config-only highlight" :class="side">
         <div class="version-label">{{ side === 'before' ? leftLabel : rightLabel }}</div>
@@ -28,7 +36,8 @@
 </template>
 <script setup>
 import { computed, ref, watch } from 'vue'
-import DiffMatchPatch from 'diff-match-patch'
+import MonacoDiffEditor from '@/components/rule/versionDiff/MonacoDiffEditor.vue'
+import { alignPreviewTokens } from '@/utils/previewDiff'
 import { contentPartClass } from '@/utils/contentReference'
 import { normalizeQlEditorReferences } from '@/utils/qlEditorIntelligence'
 import { historicalBindingReferences } from '@/utils/versionSnapshot'
@@ -36,7 +45,7 @@ import { collectQlScriptReferences, qlReferenceDisplayParts } from '@/utils/qlSc
 import { buildRuleVersionDiff } from '@/utils/ruleVersionDiff'
 
 const props = defineProps({ before: Object, after: Object, single: Boolean, leftLabel: String, rightLabel: String,
-  leftCatalog: Object, rightCatalog: Object })
+  leftCatalog: Object, rightCatalog: Object, useEditor: Boolean })
 const references = ref(true)
 const only = ref(false)
 watch(() => [props.before, props.after], () => { only.value = false })
@@ -45,36 +54,6 @@ const bindings = computed(() => {
   return diff.script.refLanes.flatMap(lane => lane.fields.filter(f => f.status !== 'unchanged')
     .map(f => ({ ...f, id: lane.key + f.key, name: (lane.right || lane.left).title })))
 })
-
-// 先按原始行对齐，再按词元比较。完整保留数值和运算符，引用色块不参与源码差异。
-function align(before, after) {
-  const ids = new Map()
-  const encode = items => items.map(item => {
-    if (!ids.has(item.text)) ids.set(item.text, String.fromCharCode(ids.size + 1))
-    return ids.get(item.text)
-  }).join('')
-  // 超长单行或超大脚本避免词元编号碰撞，保留两侧原文由完整代码对比查看。
-  if (before.length + after.length > 60000) return Array.from({ length: Math.max(before.length, after.length) },
-    (_, i) => ({ before: before[i], after: after[i], changed: before[i]?.text !== after[i]?.text }))
-  const ops = new DiffMatchPatch().diff_main(encode(before), encode(after), false)
-  const output = []
-  let l = 0, r = 0, a = 0, b = 0
-  function flush() {
-    while (a < l || b < r) output.push({ changed: true, before: a < l ? before[a++] : null, after: b < r ? after[b++] : null })
-  }
-  for (const [op, sequence] of ops) {
-    if (op === -1) l += sequence.length
-    else if (op === 1) r += sequence.length
-    else {
-      flush()
-      for (let i = 0; i < sequence.length; i++) output.push({ before: before[l++], after: after[r++] })
-      a = l
-      b = r
-    }
-  }
-  flush()
-  return output
-}
 
 function lines(model, catalog) {
   const source = (model.script || '').replace(/\r\n?/g, '\n')
@@ -99,10 +78,11 @@ function lines(model, catalog) {
   })
 }
 const allRows = computed(() => {
-  const pairs = align(lines(props.before, props.leftCatalog), lines(props.after, props.rightCatalog))
+  // 先按原始行对齐，再按词元比较。引用色块不参与源码差异。
+  const pairs = alignPreviewTokens(lines(props.before, props.leftCatalog), lines(props.after, props.rightCatalog))
   for (const row of pairs) {
     if (!row.changed) continue
-    const tokens = align(row.before?.tokens || [], row.after?.tokens || [])
+    const tokens = alignPreviewTokens(row.before?.tokens || [], row.after?.tokens || [])
     for (const pair of tokens) {
       if (pair.before) pair.before.changed = pair.changed
       if (pair.after) pair.after.changed = pair.changed
@@ -112,6 +92,10 @@ const allRows = computed(() => {
 })
 const changes = computed(() => allRows.value.filter(row => row.changed))
 const rows = computed(() => only.value ? changes.value : allRows.value)
+function editorText(side) {
+  if (!only.value) return props[side]?.script || ''
+  return changes.value.filter(row => row[side]).map(row => row[side].text).join('\n')
+}
 </script>
 <style scoped>
 .diff-tools { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; margin: 10px 0 4px; font-size: 12px; color: var(--tianshu-text-secondary); }

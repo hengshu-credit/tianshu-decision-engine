@@ -499,6 +499,7 @@
             height="170px"
           />
         </el-form-item>
+        <external-exchange v-if="authTestResultText" mode="auth" :data="authTestResultText" />
         <el-form-item label="测试结果">
           <monaco-editor
             v-model:value="authTestResultText"
@@ -543,6 +544,8 @@
             height="220px"
           />
         </el-form-item>
+        <external-exchange v-if="invokeResultText" mode="invoke" :data="invokeResultText" />
+        <external-call-trace v-if="invokeSteps.length" :steps="invokeSteps" title="外数调用链" />
         <el-form-item label="调用结果">
           <monaco-editor
             v-model:value="invokeResultText"
@@ -592,6 +595,10 @@ import {
 import { getProject } from '@/api/project'
 import { collectOperandInputPaths, setPathValue } from '@/utils/testParamTemplate'
 import ModuleCallLog from '@/components/common/ModuleCallLog.vue'
+import ExternalExchange from '@/components/external/ExternalExchange.vue'
+import ExternalCallTrace from '@/components/common/ExternalCallTrace.vue'
+import { invocationTraceSteps } from '@/utils/externalCallTrace'
+import { maskExternal } from '@/utils/externalPreview'
 import ExternalApiMonitor from '@/components/common/ExternalApiMonitor.vue'
 import MonacoEditor from '@/components/MonacoEditor'
 import RemoteFilterSelect from '@/components/RemoteFilterSelect.vue'
@@ -718,10 +725,15 @@ export default {
     GovernanceResourceStatus,
     TableColumnSettings,
     ModuleCallLog,
+    ExternalExchange,
+    ExternalCallTrace,
     ExternalApiMonitor,
     MonacoEditor,
     RemoteFilterSelect,
     ProjectFilterSelect,
+  },
+  computed: {
+    invokeSteps() { return invocationTraceSteps(this.invokeResultText) },
   },
   async created() {
     const requestedTab = this.rememberedPageTab?.() || this.$route?.query?.tab
@@ -924,8 +936,10 @@ export default {
       }
       this.invokeLoading = true
       try {
-        const res = await invokeApiConfig(this.invokeTarget.id, params)
-        this.invokeResultText = JSON.stringify(res.data || {}, null, 2)
+        const target = this.invokeTarget
+        const res = await invokeApiConfig(target.id, params)
+        if (target !== this.invokeTarget) return
+        this.invokeResultText = JSON.stringify(maskExternal(res.data || {}), null, 2)
         this.$message.success('调用完成')
       } finally {
         this.invokeLoading = false
@@ -944,7 +958,7 @@ export default {
       this.authTestLoading = true
       try {
         const res = await testDatasourceAuth(this.authTestTarget.id, params)
-        this.authTestResultText = JSON.stringify(res.data || {}, null, 2)
+        this.authTestResultText = JSON.stringify(maskExternal(res.data || {}), null, 2)
         this.$message.success('鉴权测试完成')
       } finally {
         this.authTestLoading = false
