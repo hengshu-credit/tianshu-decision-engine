@@ -88,6 +88,31 @@
         trace_id：<code>{{ ruleTraceFrame.traceId }}</code>
       </div>
 
+      <div
+        v-if="
+          ruleTraceFrame.expressionTrace &&
+          ruleTraceFrame.expressionTrace.length
+        "
+        class="rule-trace-expression"
+      >
+        <div class="rule-trace-section-title">规则执行过程</div>
+        <trace-tree
+          :trace-info="traceJson(ruleTraceFrame.expressionTrace)"
+          :var-map="varMap"
+          :model-type="ruleExpressionModelType"
+          :input-params="inputParams"
+          :output-result="outputResult"
+          :rule-name="ruleTraceFrame.ruleName"
+          :rule-version="executedRuleVersion"
+          :rule-revision-no="ruleRevisionNo"
+          :execute-time-ms="ruleTraceFrame.durationMs"
+          :model-data="ruleDefinitionModel"
+          :definition-model="ruleDefinitionModel"
+          :rule-set-events="ruleTraceFrame.events || []"
+          :function-name-map="functionNameMap"
+        />
+      </div>
+
       <div v-if="ruleModuleEvents.length" class="rule-trace-modules">
         <div class="rule-trace-section-title">过程调用</div>
         <div
@@ -138,31 +163,6 @@
             compact
           />
         </div>
-      </div>
-
-      <div
-        v-if="
-          ruleTraceFrame.expressionTrace &&
-          ruleTraceFrame.expressionTrace.length
-        "
-        class="rule-trace-expression"
-      >
-        <div class="rule-trace-section-title">规则执行过程</div>
-        <trace-tree
-          :trace-info="traceJson(ruleTraceFrame.expressionTrace)"
-          :var-map="varMap"
-          :model-type="ruleExpressionModelType"
-          :input-params="inputParams"
-          :output-result="outputResult"
-          :rule-name="ruleTraceFrame.ruleName"
-          :rule-version="executedRuleVersion"
-          :rule-revision-no="ruleRevisionNo"
-          :execute-time-ms="ruleTraceFrame.durationMs"
-          :model-data="ruleDefinitionModel"
-          :definition-model="ruleDefinitionModel"
-          :rule-set-events="ruleTraceFrame.events || []"
-          :function-name-map="functionNameMap"
-        />
       </div>
 
       <div v-if="ruleTraceChildren.length" class="rule-trace-children">
@@ -611,8 +611,7 @@ import { traceContentValue, traceResourceVersions } from '@/utils/contentReferen
 import { recordedValueType } from '@/utils/contentDisplay'
 import { declaredContentType } from '@/constants/varTypes'
 import { compileOperand, operandDisplay } from '@/utils/operand'
-import { resolveTraceReferences } from '@/utils/traceReference'
-import { parseMetadataResponse } from '@/utils/metadataResponse'
+import { readTraceData, readTraceModel } from '@/utils/traceSnapshot'
 import { executionStatusLabel, executionStatusHint } from '@/utils/executionStatus'
 import { formatConditionTreeDescription, formatExpressionFormula } from '@/utils/expressionDisplay'
 
@@ -675,7 +674,7 @@ export default {
   },
   name: 'TraceTree',
   props: {
-    traceInfo: { type: String, default: '' },
+    traceInfo: { type: [String, Object, Array], default: '' },
     varMap: {
       type: Object,
       default: function () {
@@ -776,7 +775,7 @@ export default {
     rawTraceData: function () {
       if (!this.traceInfo) return null
       try {
-        return resolveTraceReferences(JSON.parse(this.traceInfo))
+        return readTraceData(this.traceInfo)
       } catch (e) {
         return null
       }
@@ -945,22 +944,12 @@ export default {
       return returned
     },
     ruleExpressionModelType: function () {
-      return (
-        this.modelType ||
-        (this.ruleTraceFrame && this.ruleTraceFrame.modelType) ||
-        ''
-      )
+      return this.ruleTraceFrame?.modelType || this.modelType || ''
     },
     ruleDefinitionModel: function () {
-      var modelJson = this.ruleTraceFrame && this.ruleTraceFrame.modelJson
-      if (modelJson && typeof modelJson === 'object') return modelJson
-      if (typeof modelJson === 'string' && modelJson.trim()) {
-        try {
-          return parseMetadataResponse(modelJson)
-        } catch (e) {
-          /* 兼容没有模型快照的历史追踪数据 */
-        }
-      }
+      const snapshot = this.ruleTraceFrame?.modelJson
+      if (snapshot) return readTraceModel(snapshot, this.ruleExpressionModelType)
+      if (this.modelType && this.ruleExpressionModelType !== this.modelType) return null
       return this.definitionModel || this.modelData || null
     },
     traceData: function () {

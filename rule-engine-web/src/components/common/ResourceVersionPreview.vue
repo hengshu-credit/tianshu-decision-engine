@@ -42,42 +42,44 @@
         {{ group.title }}<span v-if="group.changes">{{ group.changes }}</span>
       </button>
     </nav>
-    <section v-if="basicRows.length" class="preview-section">
-      <h4>基本信息</h4>
-      <version-preview-region label="基本信息">
-        <dl class="basic-fields">
-          <div v-for="row in basicRows" :key="row.key" class="basic-field" :class="'is-' + row.status">
-            <dt>{{ (row.right || row.left).title }} <el-tag v-if="comparing && row.status !== 'same'" size="small" :type="tagType[row.status]">{{ changeLabel[row.status] }}</el-tag></dt>
-            <dd v-for="pane in panes" :key="pane.side"><span v-if="comparing" class="narrow-version-label">{{ pane.label }}</span>{{ row[pane.side]?.nodes[0].text ?? '此版本未配置' }}</dd>
+    <template v-for="row in displaySections" :key="row.key">
+      <section v-if="row === basicSection" class="preview-section">
+        <h4>基本信息</h4>
+        <version-preview-region label="基本信息">
+          <dl class="basic-fields">
+            <div v-for="basic in basicRows" :key="basic.key" class="basic-field" :class="'is-' + basic.status">
+              <dt>{{ (basic.right || basic.left).title }} <el-tag v-if="comparing && basic.status !== 'same'" size="small" :type="tagType[basic.status]">{{ changeLabel[basic.status] }}</el-tag></dt>
+              <dd v-for="pane in panes" :key="pane.side"><span v-if="comparing" class="narrow-version-label">{{ pane.label }}</span>{{ basic[pane.side]?.nodes[0].text ?? '此版本未配置' }}</dd>
+            </div>
+          </dl>
+        </version-preview-region>
+      </section>
+      <section v-else :ref="element => registerSection(row.key, element)"
+        class="preview-section business-preview-row" :class="'is-' + row.status" :data-section="row.key">
+        <h4>
+          <button type="button" class="section-toggle" :aria-expanded="!folded.has(row.key)" @click="toggleSection(row.key)">
+            <span aria-hidden="true">{{ folded.has(row.key) ? '▸' : '▾' }}</span>{{ (row.right || row.left).title }}
+          </button>
+          <el-tag v-if="comparing && row.status !== 'same'" :type="tagType[row.status]" size="small">{{ changeLabel[row.status] }}</el-tag>
+          <small v-else-if="api && row.hint" class="api-hint">{{ row.hint }}</small>
+        </h4>
+        <rule-preview v-if="isDesigner(row)" v-show="!folded.has(row.key)" :row="row" :panes="row.left ? panes : panes.slice(-1)"
+          :comparing="comparing && !!row.left" :left="left.designer" :right="right.designer"
+          :original-catalog="originalCatalog" :modified-catalog="modifiedCatalog" />
+        <external-steps v-else-if="api && row.key === 'steps'" v-show="!folded.has(row.key)"
+          :section="row" :panes="apiPanes" :comparing="comparing" :changes-only="filterChanges" />
+        <version-preview-region v-else v-show="!folded.has(row.key)" :label="(row.right || row.left).title"
+          :expanded="api && ['requestRules','response','exceptions','retryRules','billing'].includes(row.key)">
+          <external-section v-if="isExternalSection(row)" :section="row" :panes="panes" :comparing="comparing"
+            :changes-only="filterChanges" @reveal-auth="overview?.revealAuth($event)" />
+          <div v-else class="pane-grid">
+            <version-config-section v-for="pane in panes" :key="pane.side" :section="row[pane.side]"
+              :catalog="pane.side === 'left' ? originalCatalog : modifiedCatalog"
+              :version-label="comparing ? pane.label : ''" absent-label="此版本未配置" />
           </div>
-        </dl>
-      </version-preview-region>
-    </section>
-    <section v-for="row in shownDetails" :key="row.key" :ref="element => registerSection(row.key, element)"
-      class="preview-section business-preview-row" :class="'is-' + row.status" :data-section="row.key">
-      <h4>
-        <button type="button" class="section-toggle" :aria-expanded="!folded.has(row.key)" @click="toggleSection(row.key)">
-          <span aria-hidden="true">{{ folded.has(row.key) ? '▸' : '▾' }}</span>{{ (row.right || row.left).title }}
-        </button>
-        <el-tag v-if="comparing && row.status !== 'same'" :type="tagType[row.status]" size="small">{{ changeLabel[row.status] }}</el-tag>
-        <small v-else-if="api && row.hint" class="api-hint">{{ row.hint }}</small>
-      </h4>
-      <rule-preview v-if="isDesigner(row)" v-show="!folded.has(row.key)" :row="row" :panes="row.left ? panes : panes.slice(-1)"
-        :comparing="comparing && !!row.left" :left="left.designer" :right="right.designer"
-        :original-catalog="originalCatalog" :modified-catalog="modifiedCatalog" />
-      <external-steps v-else-if="api && row.key === 'steps'" v-show="!folded.has(row.key)"
-        :section="row" :panes="apiPanes" :comparing="comparing" :changes-only="filterChanges" />
-      <version-preview-region v-else v-show="!folded.has(row.key)" :label="(row.right || row.left).title"
-        :expanded="api && ['requestRules','response','exceptions','retryRules','billing'].includes(row.key)">
-        <external-section v-if="isExternalSection(row)" :section="row" :panes="panes" :comparing="comparing"
-          :changes-only="filterChanges" @reveal-auth="overview?.revealAuth($event)" />
-        <div v-else class="pane-grid">
-          <version-config-section v-for="pane in panes" :key="pane.side" :section="row[pane.side]"
-            :catalog="pane.side === 'left' ? originalCatalog : modifiedCatalog"
-            :version-label="comparing ? pane.label : ''" absent-label="此版本未配置" />
-        </div>
-      </version-preview-region>
-    </section>
+        </version-preview-region>
+      </section>
+    </template>
     <el-empty v-if="!rows.length && !warning" description="此快照暂无业务配置" :image-size="64" />
   </div>
 </template>
@@ -205,14 +207,18 @@ const detailRows = computed(() => {
     const order = apiPreviewGroups.flatMap(group => group.sections)
     return details.sort((a,b) => order.indexOf(a.key) - order.indexOf(b.key))
   }
-  // 基础分、策略、分段或连线单独变化时也要显示相应的公式、矩阵或画布。
-  const designer = rows.value.find(isDesigner)
-  if (designer && !details.includes(designer) && details.some(r => r.key.startsWith('rule:'))) {
-    details.unshift(designer)
-  }
-  // Put the designer first, followed by the rule's input and output contract.
-  return [...details.filter(row => row.key.startsWith('rule:')), ...details.filter(row => !row.key.startsWith('rule:'))]
+  // 单独调整基础分、分段、连线或分流方式时，对比仍须保留完整的规则视图。
+  const primary = primaryRow.value
+  const showContext = details.some(r => r.key.startsWith('rule:')) ||
+    (primary?.key === 'groups' && basicRows.value.some(r => ['routingMode', 'testRoutingMode'].includes(r.key)))
+  const rest = details.filter(row => row !== primary)
+  return [
+    ...(primary && (details.includes(primary) || showContext) ? [primary] : []),
+    ...rest.filter(row => row.key.startsWith('rule:')),
+    ...rest.filter(row => !row.key.startsWith('rule:')),
+  ]
 })
+const primaryRow = computed(() => rows.value.find(row => isDesigner(row) || row.key === 'rule:script'))
 const activeGroups = computed(() => apiPreviewGroups.flatMap(group => {
   const items = detailRows.value.filter(row => group.sections.includes(row.key))
   if (!items.length) return []
@@ -224,6 +230,13 @@ const shownDetails = computed(() => {
   if (!api.value || !apiGroup.value) return detailRows.value
   const group = activeGroups.value.find(item => item.key === apiGroup.value)
   return group ? detailRows.value.filter(row => group.sections.includes(row.key)) : detailRows.value
+})
+// 版本和审批先呈现实际规则，保留原有基本信息、输入输出和技术详情。
+const basicSection = Object.freeze({ key: 'preview:basic' })
+const displaySections = computed(() => {
+  const sections = [...shownDetails.value]
+  if (basicRows.value.length) sections.splice(primaryRow.value && sections[0] === primaryRow.value ? 1 : 0, 0, basicSection)
+  return sections
 })
 </script>
 <style scoped>

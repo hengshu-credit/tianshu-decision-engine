@@ -45,6 +45,7 @@ for (const [type, sample] of Object.entries(samples)) {
     await page.goto(origin + '/#/approval/900')
     const preview = page.locator('.version-preview-summary .rule-preview').first()
     await expect(preview).toBeVisible()
+    await expect(page.locator('.version-preview-summary .preview-section').first().locator('.rule-preview')).toBeVisible()
     await expect(preview).not.toContainText('未记录追踪')
     if (type === 'SCRIPT') {
       await expect(preview.locator('del')).toHaveText('700')
@@ -79,6 +80,13 @@ for (const [type, sample] of Object.entries(samples)) {
       await expect(preview.locator('.right .expression code')).toHaveText(type === 'SCORE'
         ? ['满足（月收入 ≥ 5000）时计 50 × 2', '满足（逾期次数 > 0）时计 -20'] : ['1 × (月收入 × 2)', '(逾期次数)'])
       await expect(preview.locator('.right .changed.weighted').first()).toHaveText(type === 'SCORE' ? '+100' : '+80')
+      const leftTable = preview.locator('.left .sc-table')
+      const rightTable = preview.locator('.right .sc-table')
+      expect(Math.abs((await leftTable.boundingBox()).y - (await rightTable.boundingBox()).y)).toBeLessThan(2)
+      if (type === 'SCORE_ADV') {
+        const oldWeight = await leftTable.locator('.group-weight.changed').evaluate(el => getComputedStyle(el).backgroundColor)
+        await expect(rightTable.locator('.group-weight.changed')).not.toHaveCSS('background-color', oldWeight)
+      }
     }
     if (type.startsWith('CROSS')) {
       await expect(preview.locator('.right .column-field')).toHaveText('申请期数')
@@ -107,6 +115,10 @@ for (const [type, sample] of Object.entries(samples)) {
     await preview.screenshot({ path: info.outputPath(type + '-approval.png'), animations: 'disabled' })
     await page.setViewportSize({ width: 390, height: 850 })
     await expect.poll(() => preview.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1)
+    if (type.startsWith('SCORE')) {
+      await expect.poll(() => preview.evaluate(el => el.querySelector('.right').getBoundingClientRect().top >=
+        el.querySelector('.left').getBoundingClientRect().bottom)).toBe(true)
+    }
     harness.assertClean()
   })
 }
@@ -207,6 +219,11 @@ test('复杂评分卡 · 16 项明细只有一项命中时只将该项代入公�
   await expect(area.locator('.group-weight')).toHaveText(['× 0.5', '× 1'])
   await expect(area.locator('.dimension-weight')).toHaveText(['× 2', '× 1', '× 1'])
   await expect(area.locator('tr.hit .weighted')).toHaveText('+40')
+  await expect.poll(() => area.locator('.score-scroll').evaluate(scroll => {
+    const row = scroll.querySelector('tr.hit').getBoundingClientRect()
+    return row.top >= scroll.querySelector('thead').getBoundingClientRect().bottom &&
+      row.bottom <= scroll.getBoundingClientRect().bottom + 1
+  })).toBe(true)
   await expect(area.locator('tr.miss')).toHaveCount(14)
   await expect(area.locator('tr.skipped')).toHaveCount(1)
   await expect(formula.locator('.term')).toHaveCount(1)
@@ -239,5 +256,72 @@ test('业务预览 · 从规则版本抽屉切换两版脚本', async ({ page })
   await expect(drawer.locator('.script-diff del')).toHaveText('700')
   await drawer.getByRole('button', { name: '交换左右' }).click()
   await expect(drawer.locator('.script-diff del')).toHaveText('680')
+  harness.assertClean()
+})
+
+test('业务预览 · 版本管理优先展示复杂评分卡，对比基础分时两侧原位标出变更', async ({ page }, info) => {
+  const data = createDocsApiData()
+  const rule = data.get('/api/rule/definition/list').records[0]
+  rule.modelType = 'SCORE_ADV'
+  const current = tieredScoreSample.after
+  const versions = [2, 1].map(v => ({ versionId: String(v), version: v, revision: 1, latest: v === 2 }))
+  const history = versions.map(v => ({ id: v.versionId, versionNo: v.version, revisionNo: 1,
+    snapshotJson: snapshot('SCORE_ADV', v.latest ? current : { ...current, initialScore: 260 }) }))
+  const base = '/api/rule/resource-versions/RULE/' + rule.id
+  data.set(base, { latestVersionId: '2', drafts: [], versions, history })
+  data.set(base + '/events', [])
+  const harness = await install(page, data)
+  await page.setViewportSize({ width: 1600, height: 980 })
+  await page.goto(origin + '/#/rule')
+  await page.getByRole('button', { name: '版本', exact: true }).first().click()
+  const drawer = page.getByRole('dialog', { name: '版本管理', exact: true })
+  const main = drawer.locator('.version-preview-summary .preview-section').first()
+  await expect(main).toHaveAttribute('data-section', 'rule:dimensionGroups')
+  await expect(main.locator('.expression code')).toHaveText(['0.5 × (月收入 × 2 + 信用分)', '(逾期次数)'])
+  await expect(main.locator('.sc-table tbody tr')).toHaveCount(16)
+  await expect(main.locator('.score-formula .chosen')).toHaveCount(0)
+  await main.screenshot({ path: info.outputPath('score-version.png'), animations: 'disabled' })
+  await drawer.locator('.version-comparison-toolbar .el-select').click()
+  await page.getByRole('option', { name: 'v1 · 修订 1', exact: true }).click()
+  await expect(main.locator('.formula-start .changed')).toHaveText(['260', '300'])
+  await expect(main.locator('.base.changed b')).toHaveText(['260', '300'])
+  await expect(main.locator('.operand.changed')).toHaveCount(0)
+  await expect(main.locator('.field-summary')).toContainText('初始分')
+  await drawer.getByRole('button', { name: '交换左右' }).click()
+  await expect(main.locator('.formula-start .changed')).toHaveText(['300', '260'])
+  harness.assertClean()
+})
+
+test('业务预览 · 日志回溯按执行帧还原命中公式并从原始日志补全输出差异', async ({ page }, info) => {
+  const data = createOperationsApiData()
+  const row = data.get('/api/rule/log/list').records[0]
+  Object.assign(row, { traceAvailable: false, modelType: 'TABLE', ruleVersion: 1 })
+  const { run } = tieredScoreSample
+  const replayFrame = traceFrame('SCORE_ADV', tieredScoreSample)
+  replayFrame.modelJson = JSON.stringify(replayFrame.modelJson)
+  data.set('/api/rule/log/' + row.id, { ...row, outputResult: '{"totalScore":320}' })
+  data.set('POST /api/rule/log/' + row.id + '/replay', {
+    replayed: true, replaySource: 'HISTORICAL_ARTIFACT', ruleVersion: 2, success: 1,
+    traceInfo: JSON.stringify([replayFrame]), inputParams: JSON.stringify(run.input), outputResult: JSON.stringify(run.output),
+  })
+  const harness = await install(page, data)
+  await page.setViewportSize({ width: 1600, height: 980 })
+  await page.goto(origin + '/#/log')
+  await page.getByRole('row').filter({ hasText: row.traceId }).getByRole('button', { name: '回溯' }).click()
+  const drawer = page.getByRole('dialog', { name: '日志详情' })
+  await expect(drawer).toContainText('离线回溯 · 历史制品 v2')
+  await expect(drawer.locator('.score-headline .hit-count')).toHaveText('命中 1 项')
+  await expect(drawer.locator('.score-scroll tr.hit')).toBeInViewport()
+  await expect(drawer.locator('.expression code')).toHaveText('0.5 × (月收入(5500) ≥ 5000 → 40 × 2)')
+  await expect(drawer.locator('.formula-total')).toHaveText('= 340')
+  await expect(drawer.locator('.json-version-diff')).toHaveCount(0)
+  await drawer.screenshot({ path: info.outputPath('score-replay.png'), animations: 'disabled' })
+  await drawer.getByText('核对原执行与回溯输出').click()
+  const comparison = drawer.locator('.json-version-diff')
+  await expect(comparison).toContainText('原执行 v1')
+  await expect(comparison).toContainText('本次回溯 v2')
+  await expect(comparison).toContainText('内容有差异')
+  await expect(comparison).toContainText('320')
+  await expect(comparison).toContainText('340')
   harness.assertClean()
 })

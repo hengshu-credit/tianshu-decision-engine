@@ -498,7 +498,7 @@
       </dismissible-guidance>
       <execution-metrics-panel />
     </section>
-    <el-drawer title="日志详情" v-model="detailVis" size="84%">
+    <el-drawer title="日志详情" v-model="detailVis" size="84%" resizable>
       <div style="padding: 16px" v-if="detail">
         <el-tabs v-model="detailTab">
           <el-tab-pane label="基本信息" name="basic">
@@ -584,14 +584,17 @@
               <el-alert :type="detail.replaySource === 'HISTORICAL_ARTIFACT' ? 'info' : 'warning'" :closable="false" show-icon
                 :title="'离线回溯 · ' + (detail.replaySource === 'HISTORICAL_ARTIFACT' ? '历史制品' : detail.replaySource === 'CURRENT_PUBLISHED' ? '当前发布版' : '制品来源未记录') + (detail.ruleVersion == null ? '' : ' v' + detail.ruleVersion)" />
               <el-alert v-for="(warning, i) in detail.replayWarnings" :key="i" type="warning" :closable="false" :title="warning" />
-              <details v-if="detail.originalOutput != null" class="replay-output">
+              <details v-if="detail.originalOutput != null" :key="detailRequestId" class="replay-output"
+                @toggle="replayOutputOpen = $event.target.open">
                 <summary>核对原执行与回溯输出</summary>
-                <strong>原执行</strong><pre class="log-pre">{{ fj(detail.originalOutput) }}</pre>
-                <strong>本次回溯</strong><pre class="log-pre">{{ fj(detail.outputResult) }}</pre>
+                <json-version-diff v-if="replayOutputOpen" :original="detail.originalOutput" :modified="detail.outputResult ?? ''"
+                  :original-label="detail.originalRuleVersion == null ? '原执行' : '原执行 v' + detail.originalRuleVersion"
+                  :modified-label="detail.ruleVersion == null ? '本次回溯' : '本次回溯 v' + detail.ruleVersion" height="300px" />
               </details>
+              <p v-else-if="detail.originalOutputWarning" class="replay-output" role="status">{{ detail.originalOutputWarning }}</p>
             </template>
             <el-alert v-if="modelSnapshotWarning" :title="modelSnapshotWarning" type="info" :closable="false" show-icon />
-            <trace-tree
+            <trace-tree :key="detailRequestId"
               :trace-info="detail.traceInfo"
               :var-map="varMap"
               :function-name-map="functionNameMap"
@@ -629,6 +632,7 @@ import { listAllFunctionsByProject } from '@/api/function'
 import { listAllModelsByProject } from '@/api/model'
 import { getExecutionLogDetail, getRuleSetStats, replayExecutionLog } from '@/api/runtimeLog'
 import TraceTree from '@/components/common/TraceTree.vue'
+import JsonVersionDiff from '@/components/common/JsonVersionDiff.vue'
 import AsyncState from '@/components/common/AsyncState.vue'
 import ProjectFilterSelect from '@/components/ProjectFilterSelect.vue'
 import RemoteFilterSelect from '@/components/RemoteFilterSelect.vue'
@@ -642,7 +646,7 @@ import {
 } from '@/utils/pageStateCache'
 import { normalizeProjectId, projectPageStateKey, routeProjectId } from '@/utils/projectContext'
 import { ruleSetCoverageHint } from '@/utils/ruleSetStatistics'
-import { resolveTraceReferences } from '@/utils/traceReference'
+import { readTraceData, readTraceModel } from '@/utils/traceSnapshot'
 import { loadPagedCatalog } from '@/utils/pagedCatalog'
 import { operationColumnWidth as getOperationColumnWidth } from '@/utils/operationColumnWidth'
 
@@ -652,6 +656,7 @@ export default {
     TableColumnSettings,
     ExecutionMetricsPanel,
     TraceTree,
+    JsonVersionDiff,
 AsyncState,
 ProjectFilterSelect,
 RemoteFilterSelect,
@@ -760,6 +765,7 @@ detail: null,
 detailLoading: false,
 detailRequestId: 0,
 replayLoadingId: null,
+replayOutputOpen: false,
 detailTab: 'basic',
 varMap: {},
 ruleMap: {},
@@ -831,6 +837,7 @@ detailRuleVersion: function () {
   var detail = this.detail
   if (!detail) return null
   if (detail.ruleVersion !== null && detail.ruleVersion !== undefined && detail.ruleVersion !== '') return detail.ruleVersion
+  if (detail.replayed) return null
   var rule = this.ruleList.find(function (item) {
     return item && item.ruleCode === detail.ruleCode
   })
@@ -840,7 +847,7 @@ detailRuleVersion: function () {
 },
 watch: {
 detailVis: function (val) {
-if (val) this.detailTab = 'basic'
+if (val) this.detailTab = this.detail?.replayed ? 'trace' : 'basic'
 else { this.detailRequestId++; this.detailLoading = false; this.replayLoadingId = null }
 },
 },
@@ -1232,30 +1239,35 @@ this.definitionModel = null
 this.modelSnapshotWarning = ''
 if (!this.detail || !this.detail.traceInfo) return
 try {
-  var frame = resolveTraceReferences(typeof this.detail.traceInfo === 'string' ? JSON.parse(this.detail.traceInfo) : this.detail.traceInfo)
+  var frame = readTraceData(this.detail.traceInfo)
   if (Array.isArray(frame) && frame.length === 1) frame = frame[0]
+  if (frame?.traceKind === 'EXPERIMENT_GROUP' || frame?.truncated) return
   if (!frame || frame.traceKind !== 'RULE' || !(Number(frame.schemaVersion) >= 2) || !frame.modelJson) {
     this.modelSnapshotWarning = '该日志未保存执行时的设计快照，无法还原历史图形；仍可查看已保存的表达式追踪。'
     return
   }
-  var model = typeof frame.modelJson === 'string' ? JSON.parse(frame.modelJson) : frame.modelJson
-  if (!model || typeof model !== 'object' || Array.isArray(model)) throw new Error('设计快照格式错误')
+  var model = readTraceModel(frame.modelJson, frame.modelType || this.detail.modelType)
+  if (!model) throw new Error('设计快照格式错误')
   this.definitionModel = model
   if (Array.isArray(model.nodes) && Array.isArray(model.edges)) this.modelData = { nodes: model.nodes, edges: model.edges }
 } catch (e) {
   this.modelSnapshotWarning = '执行时的设计快照无法解析，无法还原历史图形；仍可查看日志原有的追踪信息。'
 }
 },
-async handleViewDetail(row) {
-const requestId = ++this.detailRequestId
-this.replayLoadingId = null
-this.detailLoading = true
-this.detail = Object.assign({}, row)
+resetTracePreview() {
+this.replayOutputOpen = false
 this.varMap = {}
 this.functionNameMap = {}
 this.modelData = null
 this.definitionModel = null
 this.modelSnapshotWarning = ''
+},
+async handleViewDetail(row) {
+const requestId = ++this.detailRequestId
+this.replayLoadingId = null
+this.detailLoading = true
+this.resetTracePreview()
+this.detail = Object.assign({}, row)
 this.detailTab = 'basic'
 this.detailVis = true
 try {
@@ -1282,14 +1294,21 @@ async handleReplay(row) {
     if (requestId !== this.detailRequestId) return
     var replay = response && response.data ? response.data : response
     if (!replay || !replay.replayed) throw new Error('回溯没有返回执行结果')
+    this.resetTracePreview()
     this.detail = Object.assign({}, row, replay, {
-      originalOutput: row.outputResult,
+      originalOutput: row.outputResult ?? replay.originalOutput,
+      originalRuleVersion: row.ruleVersion,
+      ruleVersion: replay.ruleVersion ?? null,
       replayWarnings: Array.isArray(replay.warnings) ? replay.warnings : [],
       traceInfo: replay.traceInfo || null,
       inputParams: replay.inputParams,
       outputResult: replay.outputResult,
     })
     this.detailVis = true
+    // 日志列表通常只有摘要。按原日志 ID 与时间取回原输出，不能用本次回溯结果替代。
+    if (this.detail.originalOutput == null && row.createTime) {
+      this.loadOriginalOutput(row, requestId)
+    }
     await this.ensureDetailMetadata(this.detail)
     if (requestId !== this.detailRequestId || !this.detailVis) return
     await Promise.all([this.loadVarMap(requestId), this.loadFunctionNameMap(requestId), this.loadModelJson()])
@@ -1308,6 +1327,16 @@ async handleReplay(row) {
     if (requestId === this.detailRequestId && this.$message && typeof this.$message.error === 'function') this.$message.error(message)
   } finally {
     if (requestId === this.detailRequestId) this.replayLoadingId = null
+  }
+},
+async loadOriginalOutput(row, requestId) {
+  try {
+    const { data } = await getExecutionLogDetail(row.id, row.createTime)
+    if (requestId !== this.detailRequestId || !this.detailVis) return
+    this.detail.originalOutput = data?.outputResult
+    if (this.detail.originalOutput == null) this.detail.originalOutputWarning = '原执行未记录输出，无法对比。'
+  } catch {
+    if (requestId === this.detailRequestId && this.detailVis) this.detail.originalOutputWarning = '原执行输出读取失败，仍可查看本次回溯。'
   }
 },
 /** formatParams: formatParams 的别名，内部实现委托给 fj */
@@ -1476,6 +1505,17 @@ emits: ['pick']
     grid-template-columns: repeat(3, minmax(130px, 1fr));
   }
 }
+.replay-output {
+  margin: 12px 0;
+  padding: 10px 12px;
+  font-size: 13px;
+  color: var(--tianshu-text-secondary);
+  background: var(--tianshu-bg-soft);
+  border: 1px solid var(--tianshu-border-subtle);
+  border-radius: 4px;
+}
+.replay-output summary { cursor: pointer; color: var(--tianshu-primary-text); }
+.replay-output[open] summary { margin-bottom: 12px; }
 .log-pre {
   background: var(--tianshu-bg-muted);
   border: 1px solid var(--tianshu-border-subtle);

@@ -89,7 +89,8 @@
               <trace-tree
                 :trace-info="traceInfoJson"
                 :model-type="modelType"
-                :definition-model="testedTableModel"
+                :definition-model="testedModel"
+                :model-data="testedModel"
                 :input-params="lastInputText"
                 :output-result="outputResultJson"
                 :execute-time-ms="result.executeTimeMs"
@@ -133,7 +134,7 @@ import { schemaFieldsToTestFields } from '@/utils/testSchema'
 import { normalizeVarType } from '@/constants/conditionOperators'
 import { inputObject, inputAt, changeTestInput } from '@/utils/designerTestInputs'
 import DismissibleGuidance from '@/components/common/DismissibleGuidance.vue'
-import { parseDesignerModelJson } from '@/utils/designerModelJson'
+import { readTraceModel } from '@/utils/traceSnapshot'
 import { markRaw } from 'vue'
 import { VideoPlay as ElIconVideoPlay } from '@element-plus/icons-vue'
 import { $emit } from '../../utils/gogocodeTransfer'
@@ -227,9 +228,9 @@ export default {
           initial: ({ NUMBER: '0', BOOLEAN: 'false', LIST: '[]', OBJECT: '{}', MAP: '{}' }[type] ?? '') }
       })
     },
-    testedTableModel() {
-      if (this.modelType !== 'TABLE' || !this.testedModelJson) return null
-      try { return parseDesignerModelJson(this.testedModelJson) } catch { return null }
+    testedModel() {
+      // 仅给未带模型的旧追踪补充本次提交的快照，不能用正在编辑的内容还原历史执行。
+      return readTraceModel(this.testedModelJson, this.modelType)
     },
     resultThrottled() {
       return Boolean(this.result && this.result.executionStatus === 'THROTTLED')

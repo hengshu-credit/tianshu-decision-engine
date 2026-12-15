@@ -15,6 +15,30 @@ const { samples } = fixtures
 const Trace = (await vi.importActual('@/components/common/TraceTree.vue')).default
 
 describe('统一规则预览的快照和执行证据', () => {
+  it('追踪以执行帧为准，类型变化或快照损坏时不借用当前配置', async () => {
+    const frame = fixtures.traceFrame('SCORE_ADV')
+    const wrapper = mount(Trace, { props: {
+      traceInfo: JSON.stringify([frame]), modelType: 'TABLE', definitionModel: samples.TABLE.after,
+      inputParams: JSON.stringify(samples.SCORE_ADV.run.input), outputResult: '{"totalScore":400}',
+    } })
+    expect(wrapper.vm.ruleExpressionModelType).toBe('SCORE_ADV')
+    expect(wrapper.get('.score-formula .formula-total').text()).toBe('= 400')
+    await wrapper.setProps({ traceInfo: { ...frame, modelJson: '{broken' } })
+    expect(wrapper.vm.ruleDefinitionModel).toBeNull()
+    expect(wrapper.find('.score-formula').exists()).toBe(false)
+    await wrapper.setProps({ traceInfo: { ...frame, modelJson: null } })
+    expect(wrapper.vm.ruleDefinitionModel).toBeNull()
+    wrapper.unmount()
+  })
+
+  it('画布历史快照保留大整数引用并还原仅含 LogicFlow 的节点与边', () => {
+    const frame = { traceKind: 'RULE', schemaVersion: 2, modelType: 'TREE',
+      modelJson: '{"logicflow":{"nodes":[{"id":"start","type":"start-event"},{"id":"task","type":"script-task","properties":{"actionData":[{"_varId":9007199254740993}]}}],"edges":[{"id":"edge","sourceNodeId":"start","targetNodeId":"task"}]}}' }
+    const wrapper = mount(Trace, { props: { traceInfo: [frame] } })
+    expect(wrapper.vm.ruleDefinitionModel.nodes[1].actionData[0]._varId).toBe('9007199254740993')
+    expect(wrapper.vm.ruleDefinitionModel.edges[0]).toMatchObject({ id: 'edge', source: 'start', target: 'task' })
+    wrapper.unmount()
+  })
   it.each([0, false, '', null, { nested: [1, false] }])('运行时赋值保留值 %j 和目标路径', value => {
     const source = { type: 'FUNCTION', token: 'setRuntimeValue', evaluated: true, children: [
       { evaluated: true, value: 'applicant.amount' }, { evaluated: true, value },
@@ -117,6 +141,9 @@ describe('评分卡底部计算公式', () => {
     } })
     expect(wrapper.findAll('.score-formula .expression').map(v => v.get('strong').text()))
       .toEqual(['totalScore = 500', 'totalScore = 625'])
+    expect(wrapper.get('.preview-section').attributes('data-section')).toBe('rule:scoreItems')
+    expect(wrapper.findAll('.formula-start .changed').map(el => el.text())).toEqual(['500', '625'])
+    expect(wrapper.findAll('.operand.changed')).toHaveLength(0)
     wrapper.unmount()
   })
 

@@ -1,12 +1,13 @@
 <template>
   <div class="score-preview">
     <div class="score-headline">
-      <span class="base">基础分 <b>{{ initialScore }}</b></span>
+      <span class="base" :class="{ changed: baseChanged }">基础分 <b>{{ initialScore }}</b></span>
       <span class="counts"><template v-if="advanced">{{ definitionModel.dimensionGroups.length }} 个维度组 · </template>{{ rows.length }} 个评分项</span>
-      <span v-if="resultField" class="target">结果字段 <content-reference :value="resultField" wrap /></span>
+      <span v-if="resultField" class="target" :class="{ changed: targetChanged }">结果字段 <content-reference :value="resultField" wrap /></span>
+      <span v-if="running && verified" class="hit-count">命中 {{ hitCount }} 项</span>
       <span v-if="running" class="total">最终得分 <b>{{ displayScore(total) ?? '未记录' }}</b></span>
     </div>
-    <div class="score-scroll" tabindex="0" :aria-label="advanced ? '复杂评分卡明细' : '评分卡明细'">
+    <div ref="scroll" class="score-scroll" tabindex="0" :aria-label="advanced ? '复杂评分卡明细' : '评分卡明细'">
       <table class="sc-table" :class="{ advanced, running }">
         <thead>
           <tr>
@@ -29,9 +30,10 @@
         <tbody>
           <tr v-for="row in rows" :key="row.key" :class="[row.status, { 'group-start': row.groupSpan }]">
             <template v-if="row.groupSpan">
-              <th scope="rowgroup" :rowspan="row.groupSpan" class="group-name" :class="{ changed: row.labelChanged }">
-                {{ row.group.groupLabel || row.group.groupName || '未命名组' }}
-                <small>{{ row.groupSpan }} 个评分项</small>
+              <th scope="rowgroup" :rowspan="row.groupSpan" class="group-name" :class="{ changed: row.labelChanged, extended: row.groupSpan > 4 }">
+                <span>{{ row.group.groupLabel || row.group.groupName || '未命名组' }}
+                  <small>{{ row.groupSpan }} 个评分项</small>
+                </span>
               </th>
             </template>
             <td v-if="advanced"><span class="order">{{ row.order }}</span></td>
@@ -51,8 +53,8 @@
               </div>
             </td>
             <td class="numeric calc" :class="{ changed: row.pointsChanged }">{{ signed(row.score) }}</td>
-            <td v-if="row.groupSpan" class="group-weight" :rowspan="row.groupSpan" :class="{ changed: row.groupChanged }">× {{ row.group.weight ?? 1 }}</td>
-            <td v-if="row.fieldSpan" class="dimension-weight" :rowspan="row.fieldSpan" :class="{ changed: row.weightChanged }">× {{ row.weight }}</td>
+            <td v-if="row.groupSpan" class="group-weight" :rowspan="row.groupSpan" :class="{ changed: row.groupChanged, extended: row.groupSpan > 4 }"><span>× {{ row.group.weight ?? 1 }}</span></td>
+            <td v-if="row.fieldSpan" class="dimension-weight" :rowspan="row.fieldSpan" :class="{ changed: row.weightChanged, extended: row.fieldSpan > 4 }"><span>× {{ row.weight }}</span></td>
             <td class="numeric weighted" :class="{ changed: row.groupChanged || row.pointsChanged || row.weightChanged }"
               :title="row.formula"><strong :class="{ minus: row.weighted < 0 }">{{ signed(displayScore(row.weighted)) }}</strong></td>
             <template v-if="running">
@@ -76,7 +78,7 @@
         <strong class="formula-start">
           <span class="formula-literal">{{ resultName }}</span>
           <span v-if="running && verified && !visibleTerms.length" class="formula-total"> = {{ displayScore(total) }}</span>
-          <template v-else> = <span class="formula-literal">{{ initialScore }}</span></template>
+          <template v-else> = <span class="formula-literal" :class="{ changed: baseChanged }">{{ initialScore }}</span></template>
         </strong>
         <span v-for="term in visibleTerms" :key="term.key" class="term">
           <b>+</b>
@@ -139,12 +141,15 @@ function displayScore(value) {
 export default {
   components: { ContentReference },
   props: {
-    modelType: String, definitionModel: Object, running: Boolean,
+    modelType: String, definitionModel: Object, running: Boolean, settings: Object,
     records: { type: Array, default: () => [] }, lanes: { type: Array, default: () => [] }, side: String, output: { default: null },
   },
   computed: {
     advanced() { return this.modelType === 'SCORE_ADV' },
     initialScore() { return this.definitionModel.initialScore ?? 0 },
+    baseChanged() { return changed(this.settings, 'initialScore') },
+    targetChanged() { return changed(this.settings, 'resultVar') },
+    hitCount() { return this.rows.filter(row => row.status === 'hit').length },
     resultField() { return fieldOf(this.definitionModel.resultVar) },
     resultName() { return this.resultField?.code || this.resultField?.varCode || '总分' },
     terms() { return scoreTerms(this.rows, this.advanced, this.running) },
@@ -224,7 +229,39 @@ export default {
     },
     verified() { return verifiedTotal(this.terms, this.initialScore, this.total) },
   },
-  methods: { displayScore, signed(value) { return value > 0 ? '+' + value : String(value) } },
+  mounted() {
+    this.locateResult()
+    if (typeof ResizeObserver !== 'undefined') {
+      this.sizeObserver = new ResizeObserver(() => this.locateResult())
+      this.sizeObserver.observe(this.$refs.scroll)
+    }
+  },
+  beforeUnmount() { this.sizeObserver?.disconnect() },
+  watch: {
+    rows: { flush: 'post', handler() { this.locatedRows = null; this.locateResult() } },
+  },
+  methods: {
+    displayScore,
+    signed(value) { return value > 0 ? '+' + value : String(value) },
+    locateResult() {
+      const scroll = this.$refs.scroll
+      if (!scroll?.clientHeight) return
+      const header = scroll.querySelector('thead').offsetHeight
+      scroll.style.setProperty('--score-header-height', header + 'px')
+      // 抽屉和页签首次可见时只定位表格内部，不改变页面或其他版本的滚动位置。
+      if (this.locatedRows === this.rows) return
+      this.locatedRows = this.rows
+      const cell = scroll.querySelector(this.running ? 'tbody tr.hit' : 'tbody .changed')
+      const target = cell?.closest('tr')
+      scroll.scrollTop = 0
+      if (!target || scroll.scrollHeight <= scroll.clientHeight) return
+      const rect = target.getBoundingClientRect()
+      const offset = rect.top - scroll.getBoundingClientRect().top
+      if (offset + rect.height > scroll.clientHeight) {
+        scroll.scrollTop = offset - header - Math.max(0, (scroll.clientHeight - header - rect.height) / 2)
+      }
+    },
+  },
 }
 </script>
 
@@ -247,7 +284,7 @@ export default {
 .sc-table .weighted strong { color: var(--tianshu-primary-text); font-size: 14px; }
 .sc-table .weighted strong.minus { color: var(--tianshu-danger-text); }
 .sc-table .weighted.changed strong { color: inherit; }
-.sc-table .changed { background: var(--preview-fill); box-shadow: inset 0 0 0 1px var(--preview-accent); }
+.sc-table tbody :is(th, td).changed { background: var(--preview-fill); box-shadow: inset 0 0 0 1px var(--preview-accent); }
 .sc-table .hit .state span { display: inline-block; border: 1px solid var(--tianshu-success-border); border-radius: 4px; padding: 1px 6px; }
 .state { white-space: nowrap; }
 .sc-table tbody tr:hover td:not(.changed) { box-shadow: inset 0 -2px var(--tianshu-info-border); }
@@ -255,7 +292,16 @@ export default {
 .score-headline > span { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 .score-headline b { font-size: 16px; color: var(--tianshu-text-primary); }
 .score-headline .total b, .formula-total { color: var(--tianshu-success-text); }
-.score-scroll { overflow: auto; max-width: 100%; }
+.score-scroll { overflow: auto; max-width: 100%; max-height: clamp(240px, 34vh, 480px); }
+.sc-table thead { position: sticky; top: 0; z-index: 2; }
+.sc-table .extended { vertical-align: top; }
+.sc-table .extended > span { display: block; position: sticky; top: calc(var(--score-header-height, 80px) + 10px); }
+.score-headline .changed, .formula-start .changed {
+  background: var(--preview-fill);
+  box-shadow: inset 0 0 0 1px var(--preview-accent);
+  border-radius: 4px;
+  padding: 2px 6px;
+}
 .sc-table { width: 100%; min-width: 560px; border-collapse: collapse; font-size: 13px; font-variant-numeric: tabular-nums; }
 .advanced { min-width: 714px; }
 .running { min-width: 830px; }

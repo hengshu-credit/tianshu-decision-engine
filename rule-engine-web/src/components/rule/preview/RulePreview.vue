@@ -52,7 +52,7 @@
         <matrix-preview v-else-if="type.startsWith('CROSS')" :model-type="type" :definition-model="pane.model"
           :lanes="lanes" :side="pane.side" />
         <score-preview v-else-if="type.startsWith('SCORE')" :model-type="type" :definition-model="pane.model"
-          :lanes="lanes" :side="pane.side" />
+          :lanes="lanes" :settings="scoreSettings" :side="pane.side" />
         <template v-else-if="pane.tree">
           <decision-tree-trace-node :node="pane.tree" is-root />
           <details v-if="type === 'EXPERIMENT'" class="graph-details">
@@ -113,6 +113,8 @@ const diff = computed(() => {
   return buildRuleVersionDiff({ modelType: type.value, leftModelJson: props.left.model, rightModelJson: props.right.model })
 })
 const lanes = computed(() => diff.value?.sections.find(s => 'rule:' + s.key === props.row.key)?.lanes || [])
+const scoreSettings = computed(() => type.value.startsWith('SCORE')
+  ? diff.value?.sections.find(s => s.key === 'settings')?.lanes?.[0] : null)
 const fields = computed(() => {
   const result = []
   function collect(lane, parent) {
@@ -126,6 +128,7 @@ const fields = computed(() => {
     lane.fields.filter(f => f.status !== 'unchanged').forEach(field => result.push({ ...field, path }))
     lane.children.forEach(child => collect(child, path))
   }
+  if (scoreSettings.value) collect(scoreSettings.value, '')
   for (const lane of lanes.value) collect(lane, '')
   return result
 })
@@ -175,6 +178,11 @@ ins { color: var(--tianshu-success-text); background: var(--tianshu-success-bg);
 .rule-policy { font-size: 12px; margin: 6px 0; color: var(--tianshu-text-secondary); }
 summary { cursor: pointer; }
 .graph-details { margin-top: 12px; font-size: 13px; }
-@container version-preview (max-width: 1540px) { .paired.scores { grid-template-columns: minmax(0,1fr); } }
+@container version-preview (min-width: 1300px) and (max-width: 1540px) {
+  .paired.scores :deep(.sc-table.advanced) { min-width: 630px; }
+  .paired.scores :deep(.sc-table :is(th, td)) { padding-inline: 6px; }
+  .paired.scores :deep(.evaluation) { min-width: 220px; }
+}
+@container version-preview (width < 1300px) { .paired.scores { grid-template-columns: minmax(0,1fr); } }
 @container version-preview (max-width: 960px) { .paired { grid-template-columns: minmax(0,1fr); } }
 </style>

@@ -2,6 +2,7 @@ import { shallowMount } from '@test-utils'
 import DesignerTestDialog from '@/components/common/DesignerTestDialog.vue'
 import * as definitionApi from '@/api/definition'
 import { ElAlert } from 'element-plus/es/components/alert/index.mjs'
+import fixtures from '../../e2e/support/rulePreviewFixtures.cjs'
 
 const TraceTree = (await vi.importActual('../../../src/components/common/TraceTree.vue')).default
 
@@ -358,6 +359,29 @@ describe('DesignerTestDialog expression trace', () => {
     expect(wrapper.findComponent(TraceTree).props('outputResult')).toBe('')
     wrapper.unmount()
   })
+
+  test.each(['SCORE', 'SCORE_ADV', 'CROSS', 'CROSS_ADV', 'FLOW', 'TREE', 'TABLE', 'RULE_SET', 'SCRIPT'])(
+    '%s 无模型追踪使用点击执行时的配置，后续修改不影响已展示的结果', async modelType => {
+      const { after, before, run } = fixtures.samples[modelType]
+      let draft = after
+      const wrapper = shallowMount(DesignerTestDialog, {
+        props: { definitionId: 7, modelType, modelJsonProvider: () => JSON.stringify(draft) },
+        stubs: { TraceTree, ScorePreview: false, ContentReference: false },
+      })
+      try {
+        definitionApi.executeRule.mockResolvedValueOnce({ data: { success: true, result: run.output, traces: run.trace } })
+        await wrapper.setData({ paramsJson: JSON.stringify(run.input) })
+        await wrapper.vm.execute()
+        draft = before
+        await wrapper.vm.$nextTick()
+        const tree = wrapper.getComponent(TraceTree)
+        expect(tree.props('definitionModel')).toEqual(after)
+        expect(tree.props('modelData')).toEqual(after)
+        if (modelType.startsWith('SCORE')) {
+          expect(wrapper.get('.score-formula .formula-total').text()).toBe(modelType === 'SCORE' ? '= 600' : '= 400')
+        }
+      } finally { wrapper.unmount() }
+    })
 
   test.each([{ traces: undefined }, { traces: [] }])('无追踪数据 $traces 时显示空态，重新执行不残留上次追踪', async ({ traces }) => {
     definitionApi.executeRule
