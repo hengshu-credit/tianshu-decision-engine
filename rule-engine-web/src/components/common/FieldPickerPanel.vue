@@ -33,7 +33,7 @@
       <div class="fp-sidebar-hint">单击预览，双击或按 Enter 直接选用</div>
       </nav>
       <div class="fp-category-resizer" role="separator" aria-label="调整分类栏宽度" aria-orientation="vertical" :aria-valuenow="categoryWidth" :aria-valuemin="96" :aria-valuemax="maxCategoryWidth" tabindex="0" @pointerdown.prevent.stop="startMotion($event, 'categories')" @keydown.left.prevent="setCategoryWidth(categoryWidth - 16)" @keydown.right.prevent="setCategoryWidth(categoryWidth + 16)" @dblclick="resetCategoryWidth"><span /></div>
-      <main class="fp-main">
+      <div class="fp-main">
         <div class="fp-search"><el-input :model-value="query" size="small" clearable aria-label="搜索内容名称或编码" placeholder="搜索内容名称或编码" @update:model-value="search" /><button v-if="activeFilters.length" type="button" @click="clearColumnFilters">清除列筛选</button></div>
         <div v-if="selectedOutsideSearch" class="fp-located"><span>当前已选（不在搜索结果中）</span><button type="button" @click="preview = selectedNode">{{ selectedNode.name }}</button></div>
         <div ref="viewport" class="fp-viewport" role="treegrid" aria-label="可选内容" :aria-rowcount="rows.length + 1" @scroll="scrollTop = $event.target.scrollTop">
@@ -78,7 +78,7 @@
           <label><input :id="fieldId + '-page'" :value="page" type="number" min="1" :max="pageCount" aria-label="页码" @change="setPage(Number($event.target.value))" /> / {{ pageCount }}</label>
           <button type="button" aria-label="下一页" :disabled="page === pageCount" @click="setPage(page + 1)">›</button>
         </footer>
-      </main>
+      </div>
     </div>
     <field-picker-column-menu v-if="menuColumn" :id="fieldId + '-filter'" :key="menuColumn.key" :anchor="menuAnchor"
       :label="menuColumn.label" :choices="columnChoices" :applied="columnFilters[menuColumn.key]"

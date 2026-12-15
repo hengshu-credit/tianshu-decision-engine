@@ -98,6 +98,25 @@ function uncovered(cell) {
   return cell.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2))
 }
 
+// 表头和首行每一列都应移动相同距离，包括桌面端固定的时间、状态和操作列。
+async function scrollMobileTable(page, table) {
+  await expect(page.getByRole('button', { name: '操作列', exact: true })).toHaveCount(0)
+  const cells = table.locator('thead th, tbody tr:first-child > td')
+  const positions = () => cells.evaluateAll(nodes => nodes.map(node => node.getBoundingClientRect().left))
+  const before = await positions()
+  const wrap = table.locator('.el-scrollbar__wrap').first()
+  const distance = await wrap.evaluate(el => {
+    const start = el.scrollLeft
+    el.scrollLeft = el.scrollWidth
+    return el.scrollLeft - start
+  })
+  expect(distance).toBeGreaterThan(0)
+  await expect.poll(async () => {
+    const after = await positions()
+    return Math.max(...before.map((left, index) => Math.abs(left - after[index] - distance)))
+  }).toBeLessThan(1)
+}
+
 test.describe('手机表格', () => {
   test.use({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true })
 
@@ -111,14 +130,11 @@ test.describe('手机表格', () => {
       expect(await first.evaluate(uncovered)).toBe(true)
       expect(await table.locator('thead th').first().evaluate(uncovered)).toBe(true)
       await expect(table.locator('th.table-operation-column')).not.toBeInViewport()
-      const wrap = table.locator('.el-scrollbar__wrap').first()
-      await wrap.evaluate(el => { el.scrollLeft = el.scrollWidth })
+      await scrollMobileTable(page, table)
+      await expect(first).not.toBeInViewport()
       const action = table.locator('td.table-operation-column').first().locator('button:visible').last()
       await expect(action).toBeInViewport({ ratio: 1 })
       expect(await action.evaluate(uncovered)).toBe(true)
-      expect(await wrap.evaluate(el => el.scrollLeft)).toBeGreaterThan(0)
-      await wrap.evaluate(el => { el.scrollLeft = 0 })
-      await page.getByRole('button', { name: '操作列', exact: true }).tap()
       await expect(table.locator('td.table-operation-column button:visible').first()).toBeInViewport({ ratio: 1 })
       if (route === 'project') {
         await table.getByRole('button', { name: '进入', exact: true }).first().tap()
@@ -148,7 +164,7 @@ test.describe('手机表格', () => {
       expect(await page.locator(area).evaluate(el => el.scrollWidth - el.clientWidth), area).toBeLessThanOrEqual(1)
     }
     await page.setViewportSize({ width: 1280, height: 800 })
-    await expect(page.locator('.table-column-jump')).toBeHidden()
+    await expect(page.getByRole('button', { name: '操作列', exact: true })).toHaveCount(0)
     await expect(table.locator('td.table-operation-column').first()).toHaveCSS('position', 'sticky')
     assertClean()
   })
@@ -161,13 +177,18 @@ test.describe('手机表格', () => {
       const { assertClean } = await installDistRoutes(page, { apiData: listData(route) })
       await page.goto('http://tianshu.local/#/' + route)
       await page.getByRole('tab', { name: tab, exact: true }).tap()
+      await page.getByRole('button', { name: '设置表格显示字段' }).tap()
+      const panel = page.locator('.table-column-settings__panel:visible')
+      await expect(panel.getByText('时间', { exact: true })).toBeVisible()
+      await expect(panel.getByText('固定右侧', { exact: true })).toBeHidden()
+      await panel.getByRole('button', { name: '取消', exact: true }).tap()
       const table = page.locator('.module-call-log:visible .management-table')
       const first = table.locator('tbody td').first()
       await first.scrollIntoViewIfNeeded()
       expect(await first.evaluate(uncovered)).toBe(true)
       const time = table.getByRole('columnheader', { name: '时间', exact: true })
       await expect(time).not.toBeInViewport()
-      await table.locator('.el-scrollbar__wrap').first().evaluate(el => { el.scrollLeft = el.scrollWidth })
+      await scrollMobileTable(page, table)
       await expect(time).toBeInViewport({ ratio: 1 })
       await table.getByRole('button', { name: '详情', exact: true }).first().tap()
       const body = page.locator('.el-drawer:visible .el-drawer__body')
@@ -190,10 +211,12 @@ test.describe('手机表格', () => {
     await intro.getByRole('button', { name: '收起数据库管理提示' }).tap()
     await expect(intro.locator('.guidance-body')).toBeHidden()
     await page.setViewportSize({ width: 844, height: 390 })
-    const first = page.locator('.management-table:visible tbody td').first()
+    const table = page.locator('.management-table:visible').first()
+    const first = table.locator('tbody td').first()
     await first.scrollIntoViewIfNeeded()
     expect(await first.evaluate(uncovered)).toBe(true)
     await expect(page.locator('.mobile-menu-toggle')).toBeInViewport()
+    await scrollMobileTable(page, table)
     assertClean()
   })
 
@@ -214,7 +237,7 @@ test.describe('手机表格', () => {
     await range.getByRole('button', { name: '最近一周', exact: true }).tap()
     await page.getByRole('button', { name: '查询', exact: true }).tap()
     await expect(page.locator('.management-table .el-table__empty-text')).toBeVisible()
-    await expect(page.locator('.table-column-jump')).toBeHidden()
+    await expect(page.getByRole('button', { name: '操作列', exact: true })).toHaveCount(0)
     assertClean()
   })
 })

@@ -46,6 +46,20 @@ async function typeMonaco(page, editor, text) {
   await expect(editor.getByRole('textbox')).toHaveValue(text)
 }
 
+// Monaco 会把跨行的名称拆成多个 span。按源码区间拼回各次引用，仍逐项核对数量、顺序和完整文案。
+async function expectReferenceNames(editor, expected) {
+  const fragments = editor.locator('.view-lines .content-ref__name')
+  await expect.poll(() => fragments.evaluateAll(nodes => {
+    const names = new Map()
+    for (const node of nodes) {
+      const range = [...node.classList].find(name => /^content-ref__range-\d+-\d+$/.test(name))
+      if (!range) throw new Error('引用名称缺少源码区间')
+      names.set(range, (names.get(range) || '') + node.textContent)
+    }
+    return [...names.values()].map(name => name.replace(/\s+/g, ' ').trim())
+  })).toEqual(expected)
+}
+
 test('外数脚本分别渲染真实的请求、响应和 Token 上下文，切换后可继续编辑和撤销', async ({ page }) => {
   const origin = process.env.E2E_DEV_BASE_URL || 'http://tianshu.local'
   const { assertClean } = await installDistRoutes(page, {
@@ -63,7 +77,7 @@ test('外数脚本分别渲染真实的请求、响应和 Token 上下文，切�
   }
   const script = 'apiMd5(requestId)'
   await enter(request, script)
-  await expect(request.locator('.content-ref__name')).toHaveText(['MD5 摘要', '请求标识'])
+  await expectReferenceNames(request, ['MD5 摘要', '请求标识'])
   await page.keyboard.press('Control+Home')
   await page.keyboard.insertText('!')
   const toggle = request.getByRole('switch', { name: '显示引用名称与版本' })
@@ -78,7 +92,7 @@ test('外数脚本分别渲染真实的请求、响应和 Token 上下文，切�
   await expect.poll(source).toBe(script)
 
   await enter(response, 'strLength(rawBody) + httpStatus + requestId')
-  await expect(response.locator('.content-ref__name')).toHaveText(['字符串长度', '原始响应文本', 'HTTP 状态码'])
+  await expectReferenceNames(response, ['字符串长度', '原始响应文本', 'HTTP 状态码'])
   await page.getByRole('button', { name: /业务配置/ }).click()
   await page.getByRole('tab', { name: '接口鉴权', exact: true }).click()
   await page.locator('.el-select:visible').filter({ has: page.getByRole('combobox', { name: '接口鉴权', exact: true }) }).click()
@@ -86,7 +100,7 @@ test('外数脚本分别渲染真实的请求、响应和 Token 上下文，切�
   await page.getByText('Token 响应处理脚本', { exact: true }).click()
   const token = page.locator('.api-auth-editor:visible .el-collapse-item').filter({ hasText: 'Token 响应处理脚本' })
   await enter(token, 'return jsonParse(rawBody); // state')
-  await expect(token.locator('.content-ref__name')).toHaveText(['JSON 文本解析', '原始响应文本'])
+  await expectReferenceNames(token, ['JSON 文本解析', '原始响应文本'])
   await token.getByRole('switch', { name: '显示引用名称与版本' }).press('Space')
   await expect(token.locator('.content-ref__metadata')).toHaveCount(0)
   assertClean()

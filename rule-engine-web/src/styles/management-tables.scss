@@ -32,16 +32,9 @@ html[data-table-scroll-mode='fixed'] .layout-main > .management-list-page {
   }
 }
 
-.el-button.table-column-jump { display: none; }
-
 @media (max-width: 768px), (max-width: 1024px) and (pointer: coarse) {
-  // 只有同一列表存在可横滑的行操作时才提供快捷入口，空表和监控看板不显示。
-  :is(.uiue-filter-toolbar, .tab-filter-row):has(
-    ~ .management-table.el-table--scrollable-x td.table-operation-column,
-    ~ .management-table-region > .management-table.el-table--scrollable-x td.table-operation-column
-  ) .table-column-jump {
-    display: inline-flex;
-  }
+  // 手机端不冻结列，字段面板也不展示桌面端的固定标记。
+  .table-column-settings__fixed { display: none; }
 
   // Element Plus 对表头、表体和合计行分别设置 sticky 和行内偏移。
   // 手机端连同相邻的状态、时间列一起随表格滚动，保留每列原有宽度和顺序。
@@ -52,6 +45,18 @@ html[data-table-scroll-mode='fixed'] .layout-main > .management-list-page {
     z-index: auto;
 
     &::before { display: none; }
+  }
+
+  // 桌面操作列预留了所有权限下的按钮宽度。滑到末尾时把多余空白留在左边，
+  // 让标题和首个按钮都能进入视口，按钮过多时仍可随整张表横滑。
+  .management-table {
+    container-type: inline-size;
+
+    .table-operation-column > .cell {
+      min-width: min-content;
+      max-width: 100cqi;
+      margin-inline-start: auto;
+    }
   }
 
   // 触屏没有悬停，常显横向滚动位置，滑动范围止于当前表格。
