@@ -44,6 +44,8 @@ for (const [type, sample] of Object.entries(samples)) {
       await expect(condition.locator('.comparison strong')).toHaveText('5000')
       await expect(preview.locator('.right thead th').filter({ hasText: /^(评估字段|维度字段|判断关系|阈值)$/ })).toHaveCount(0)
       await expect(preview.locator('.score-formula')).toHaveCount(2)
+      await expect(preview.locator('.score-formula .operand.changed')).toHaveCount(2)
+      await expect(preview.locator('.score-formula .is-hit, .score-formula .branch-hit')).toHaveCount(0)
       await expect(preview.locator('.left .expression')).toContainText(type === 'SCORE' ? '5000, 40, 0) × 2' : '0.8 × (IF(')
       await expect(preview.locator('.right .expression')).toContainText(type === 'SCORE' ? '5000, 50, 0) × 2' : '1 × (IF(')
       await expect(preview.locator('.right .changed.weighted').first()).toHaveText(type === 'SCORE' ? '+100' : '+80')
@@ -106,6 +108,14 @@ for (const type of ['TABLE','RULE_SET','FLOW','TREE','SCORE','SCORE_ADV','CROSS'
       await expect(formula).toContainText('月收入(5500) ≥ 5000')
       await expect(formula).toContainText(type === 'SCORE' ? '逾期次数(0) > 0' : '逾期次数(0) = 0')
       await expect(formula.locator('.chosen')).toHaveText(type === 'SCORE' ? ['50', '0'] : ['40', '20'])
+      const hits = formula.locator('.operand.is-hit')
+      await expect(hits).toHaveCount(type === 'SCORE' ? 1 : 2)
+      await expect(hits.locator('.branch-hit')).toHaveText(type === 'SCORE'
+        ? ['月收入(5500) ≥ 5000, 50']
+        : ['月收入(5500) ≥ 5000, 40', '逾期次数(0) = 0, 20'])
+      const hitColor = await area.locator('tr.hit .evaluation').first().evaluate(el => getComputedStyle(el).backgroundColor)
+      await expect(hits.first()).toHaveCSS('background-color', hitColor)
+      await expect(hits.first().locator('.branch-hit')).not.toHaveCSS('background-color', 'rgba(0, 0, 0, 0)')
       await expect(formula.locator('.term-value')).toHaveText(type === 'SCORE' ? ['100', '0'] : ['80', '20'])
       await expect(formula.locator('.formula-total')).toHaveText(type === 'SCORE' ? '= 600' : '= 400')
       await expect(area.locator('.substitution')).toHaveCount(0)

@@ -65,18 +65,18 @@ function predicate(parts, row) {
   parts.push({ text: ' ' + [row.symbol, row.threshold].filter(v => v != null && v !== '').join(' ') })
 }
 
-// 只给实际走到的返回分支着色，保留未执行的嵌套 IF，避免把同维度的多个分段重复计分。
+// 条件和返回分值属于同一分支，后续嵌套的 IF 不继承这一档的命中状态。
 function firstMatch(parts, rules) {
   let depth = 0
   for (const row of rules) {
-    const chosen = row.status === 'hit'
+    const condition = []
     if (!row.unconditional) {
       parts.push({ text: 'IF(' })
-      predicate(parts, row)
-      parts.push({ text: ', ' })
+      predicate(condition, row)
+      condition.push({ text: ', ' })
       depth++
     }
-    parts.push({ text: String(row.score), chosen, skipped: row.status === 'skipped' })
+    parts.push({ condition, text: String(row.score), status: row.status, chosen: row.status === 'hit' })
     if (row.unconditional) {
       parts.push({ text: ')'.repeat(depth) })
       return
@@ -119,7 +119,7 @@ export function scoreTerms(rows, advanced) {
     terms.push({
       key: first.key,
       label: advanced ? first.group.groupLabel || first.group.groupName || '维度组 ' + (terms.length + 1) : '',
-      parts, value: contribution(group),
+      parts, value: contribution(group), hit: parts.some(part => part.status === 'hit'),
       changed: group.some(r => r.groupChanged || r.conditionChanged || r.fieldChanged || r.pointsChanged || r.weightChanged),
     })
   }

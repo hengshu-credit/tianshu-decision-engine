@@ -32,6 +32,8 @@
         <fastjson.version>2.0.43</fastjson.version>
         <okhttp.version>4.9.3</okhttp.version>
         <jpmml.version>1.7.7</jpmml.version>
+        <guava.version>33.5.0-jre</guava.version>
+        <commons-math3.version>3.6.1</commons-math3.version>
         <jsch.version>0.1.55</jsch.version>
         <poi.version>5.2.5</poi.version>
         <onnxruntime.version>1.26.0</onnxruntime.version>
@@ -125,6 +127,17 @@
                 <groupId>org.jpmml</groupId>
                 <artifactId>pmml-evaluator-metro</artifactId>
                 <version>${jpmml.version}</version>
+            </dependency>
+            <!-- 固定 JPMML 支持范围内的版本，避免构建时依赖远端版本列表。 -->
+            <dependency>
+                <groupId>com.google.guava</groupId>
+                <artifactId>guava</artifactId>
+                <version>${guava.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>org.apache.commons</groupId>
+                <artifactId>commons-math3</artifactId>
+                <version>${commons-math3.version}</version>
             </dependency>
             <dependency>
                 <groupId>com.jcraft</groupId>
