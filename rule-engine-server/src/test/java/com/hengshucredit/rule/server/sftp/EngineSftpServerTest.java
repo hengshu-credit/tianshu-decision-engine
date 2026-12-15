@@ -2,6 +2,7 @@ package com.hengshucredit.rule.server.sftp;
 
 import com.hengshucredit.rule.server.security.ConsoleProjectAccess;
 import org.apache.sshd.client.SshClient;
+import org.apache.sshd.client.session.ClientSession;
 import org.apache.sshd.common.config.keys.PublicKeyEntry;
 import org.apache.sshd.sftp.client.SftpClientFactory;
 import org.junit.Rule;
@@ -82,13 +83,22 @@ public class EngineSftpServerTest {
                     try (var in=a.read("report.txt")) { assertEquals(7,in.read()); }
                     fixture.accounts.setMode(8,EngineSftpAccounts.AccessMode.READ_ONLY);
                     assertThrows(IOException.class,()->b.stat("report.txt"));
+                    assertTrue("权限改变后旧会话必须关闭", sb.waitFor(Set.of(ClientSession.ClientSessionEvent.CLOSED), 5000)
+                            .contains(ClientSession.ClientSessionEvent.CLOSED));
                 }
             }
-            try (var session=client.connect("u8-p12","127.0.0.1",fixture.server.port()).verify(5000).getSession()) {
-                session.addPublicKeyIdentity(second); session.auth().verify(5000);
-                try (var reader=SftpClientFactory.instance().createSftpClient(session)) {
-                    assertThrows(IOException.class,()->{try(var out=reader.write("report.txt")){out.write(9);}});
-                    try(var in=reader.read("report.txt")){assertEquals(8,in.read());}
+            // 重新登录使用独立的 I/O 线程池，避免与被服务端强制断开的旧通道争用。
+            try (var readerClient = SshClient.setUpDefaultClient()) {
+                readerClient.start();
+                readerClient.addPublicKeyIdentity(second);
+                try (var session = readerClient.connect("u8-p12", "127.0.0.1", fixture.server.port()).verify(5000).getSession()) {
+                    session.auth().verify(5000);
+                    try (var reader = SftpClientFactory.instance().createSftpClient(session)) {
+                        assertThrows(IOException.class, () -> {
+                            try (var out = reader.write("report.txt")) { out.write(9); }
+                        });
+                        try (var in = reader.read("report.txt")) { assertEquals(8, in.read()); }
+                    }
                 }
             }
         }

@@ -374,3 +374,32 @@ test('导出的会话、邮件、日志留存和模型参数可经统一 Compose
   const actual = checkUnified(selected).services.server.environment
   for (const [key, value] of Object.entries(changes)) assert.equal(actual[key], value, key)
 })
+
+test('本机记录仅含当前可编辑的普通配置，排除凭据、含认证信息的地址及只读派生项', () => {
+  const html = readFileSync(join(root, 'docs/deployment-selector.html'), 'utf8')
+  const script = html.match(/<script id="plan">([\s\S]*?)<\/script>/)[1]
+  const filter = vm.runInNewContext(script + '\nrememberedFields', {})
+  const config = plan(allLocal)
+  const credentials = Object.fromEntries(config.generate.map(key => [key, 'sensitive']))
+  const saved = filter(config.server, {
+    ...credentials, RULE_SEARCH_API_KEY: 'sensitive', KIBANA_SETUP_PASSWORD: 'sensitive',
+    KAFKA_SERVER_APPLICATION_JSON: '{"password":"sensitive"}', CONSOLE_SMTP_PASSWORD: 'sensitive',
+    RULE_SEARCH_URL: 'https://user:sensitive@search.example', KIBANA_PUBLIC_URL: 'https://example.org/es?token=sensitive',
+    SERVER_JAVA_TOOL_OPTIONS: '-Ddb.password=sensitive', REDIS_PORT: '26379', DEPLOY_PROJECT: 'wrong',
+    SERVER_PORT: '9999', FRONTEND_PORT: '28085', SERVER_REPLICAS: '3', MYSQL_DATABASE: 'site_db',
+    RULE_SEARCH_ENABLED: 'false', RULE_LOG_RETENTION_ENABLED: 'invalid', UNKNOWN: 'ignore',
+  }, 'env', allLocal)
+  assert.deepEqual({ ...saved }, {
+    FRONTEND_PORT: '28085', SERVER_REPLICAS: '3', MYSQL_DATABASE: 'site_db', RULE_SEARCH_ENABLED: 'false',
+  })
+  const client = filter(config.client, {
+    ...credentials, REDIS_HOST:'stale', RUNTIME_PROJECT_ACCESS_TOKEN:'sensitive', RULE_GLOBAL_PRIVATE_KEY:'sensitive',
+    DELIVERY_STORE_KEY:'sensitive', SDK_RULE_ALLOWED_CODES:'rule_A,rule_B', KAFKA_SDK_APPLICATION_JSON:'sensitive',
+  }, 'sdkEnv', allLocal)
+  assert.deepEqual({ ...client }, { SDK_RULE_ALLOWED_CODES:'rule_A,rule_B' })
+  const external = filter(unified({}).server, {
+    REDIS_HOST:'redis.company', REDIS_PORT:'16379', REDIS_MAXMEMORY:'256mb', MYSQL_USERNAME:'app',
+    MYSQL_HOST:'bad\nKEY=value', MYSQL_DATABASE:42, RULE_KAFKA_GROUP_ID:'obsolete'
+  }, 'env', {})
+  assert.deepEqual({ ...external }, { REDIS_HOST:'redis.company', REDIS_PORT:'16379', MYSQL_USERNAME:'app' })
+})

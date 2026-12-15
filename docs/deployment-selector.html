@@ -62,6 +62,8 @@ button:focus-visible,select:focus-visible,input:focus,summary:focus-visible { ou
 .field { display:block; margin-top:14px; font-size:13px; font-weight:600 }
 .field :is(input,select) { display:block; margin-top:6px; font-weight:400 }
 #archive-hint,#project-info { display:block; margin-top:5px; font-size:12px }
+#save-state { margin-top:8px; font-size:12px; color:var(--muted) }
+#save-state.warning { color:var(--danger) }
 .dependencies { border-top:1px solid var(--line); padding-top:18px; margin-top:22px; gap:6px }
 .group { margin:14px 0 3px; color:var(--muted); font-size:12px; font-weight:600 }
 .row { padding:10px 0; justify-content:space-between; border-bottom:1px solid var(--line); font-weight:600; font-size:14px }
@@ -204,11 +206,12 @@ details pre { margin-top:8px; max-height:300px; overflow:auto }
 </header>
 <div class="wrap intro">
   <div><h1>首次部署<em>清单</em></h1><p>选择本机服务和外部依赖，生成环境文件与部署命令。</p></div>
-  <div class="offline"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2l8 3v6c0 5-4 9-8 11-4-2-8-6-8-11V5z M8.5 12l2.5 2.5 4.5-5"/></svg> 仅在本页处理，刷新后清空</div>
+  <div class="offline"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2l8 3v6c0 5-4 9-8 11-4-2-8-6-8-11V5z M8.5 12l2.5 2.5 4.5-5"/></svg> 密码、令牌和主密钥需另行保管</div>
 </div>
 <main class="wrap">
 <aside>
   <div class="heading"><h2><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h7m4 0h5M4 12h2m4 0h10M4 18h9m4 0h3 M11 4v4m-5 2v4m7 2v4"/></svg>部署设置</h2><button class="text-button" id="reset" type="button">恢复默认</button></div>
+  <p id="save-state" role="status">普通配置自动保存在当前浏览器。</p>
   <button class="compact-toggle" id="toggle-settings" aria-expanded="false" aria-controls="settings-body"></button>
   <div id="settings-body">
   <label class="field">Compose 项目
@@ -503,6 +506,35 @@ function environmentFiles(local, enabled, unified, project, externalNetwork) {
       'RULE_TOKEN_EXCHANGE_ENABLED=true', 'RUNTIME_ORDER_DIR=./data/orders'], 'reference')
   }
   return { server, client, generate }
+}
+
+const sharedKeys = new Set(['REDIS_HOST','REDIS_PORT','REDIS_PASSWORD','REDIS_DATABASE','KAFKA_BOOTSTRAP_SERVERS','ENGINE_NETWORK'])
+function lockedSetting(file, key, choices) {
+  return ['DEPLOY_PROJECT','ENGINE_NETWORK','ENGINE_NETWORK_EXTERNAL','SFTP_SERVER_JAR'].includes(key) ||
+    (file === 'sdkEnv' && sharedKeys.has(key)) ||
+    (choices.mysql === 'local' && ['MYSQL_HOST','MYSQL_PORT'].includes(key)) ||
+    (choices.redis === 'local' && ['REDIS_HOST','REDIS_PORT'].includes(key)) ||
+    (choices.sftp === 'local' && ['ENGINE_SFTP_HOST','ENGINE_SFTP_PORT'].includes(key))
+}
+function secretSetting(key) {
+  return /(?:_PASSWORD|_TOKEN|_MASTER_KEY|_API_KEY|_PRIVATE_KEY|_STORE_KEY|_APPLICATION_JSON|_ACCESS_KEY|_SECRET)$/.test(key)
+}
+// 写入和恢复共用当前方案的字段清单。只保存手工改动，派生值由 readValue 重新计算。
+function rememberedFields(groups, edits, file, choices) {
+  const result = {}
+  for (const {kind, fields} of groups) {
+    if (kind === 'reference') continue
+    for (const field of fields) {
+      const key = field.key
+      const value = edits?.[key]
+      if (typeof value !== 'string' || secretSetting(key) || lockedSetting(file, key, choices)) continue
+      if (['true','false'].includes(field.value) && !['true','false'].includes(value)) continue
+      // 地址与 JVM 参数也可能携带内嵌凭据。
+      if (/[\r\n\0]|:\/\/[^/\s]*@|(?:password|passwd|token|secret|api[-_]?key|authorization)\s*[:=]|-----BEGIN .*PRIVATE KEY/i.test(value)) continue
+      result[key] = value
+    }
+  }
+  return result
 }
 
 function randomCode() {
@@ -822,7 +854,10 @@ function showMonitor() {
     return row
   }))
 }
-byId('monitor-layout').onchange = showMonitor
+byId('monitor-layout').onchange = () => {
+  showMonitor()
+  saveSettings()
+}
 for (const button of document.querySelectorAll('[data-mode]')) {
   button.onclick = () => {
     monitorMode = button.dataset.mode
@@ -867,10 +902,69 @@ const placeholders = {
   DELIVERY_STORE_KEY:'delivery 模式使用 32 字节密钥的 Base64',
 }
 const values = { env: {}, sdkEnv: {} }
-const sharedKeys = new Set(['REDIS_HOST','REDIS_PORT','REDIS_PASSWORD','REDIS_DATABASE','KAFKA_BOOTSTRAP_SERVERS','ENGINE_NETWORK'])
 let activeFile = 'env'
 let preview = false
 let previousChoices = {}
+const settingsKey = 'tianshu-deployment-selector-v1'
+function showSaveState(message, warning = false) {
+  const state = byId('save-state')
+  state.classList.toggle('warning', warning)
+  if (state.textContent !== message) state.textContent = message
+}
+function saveSettings() {
+  if (!currentPlan || byId('result').hidden) return
+  const archive = byId('archive')
+  const settings = {
+    topology: byId('topology').value,
+    project: byId('project').value.trim(),
+    archive: archive.value.trim(),
+    defaultArchive: archive.defaultValue,
+    destination: byId('destination').value.trim(),
+    choices: previousChoices,
+    monitorLayout: byId('monitor-layout').value,
+    env: rememberedFields(currentPlan.server, values.env, 'env', previousChoices),
+    sdkEnv: rememberedFields(currentPlan.client, values.sdkEnv, 'sdkEnv', previousChoices),
+  }
+  try {
+    localStorage.setItem(settingsKey, JSON.stringify(settings))
+    showSaveState('普通配置已保存到当前浏览器。')
+  } catch {
+    showSaveState('本地保存失败，请在关闭页面前下载配置。', true)
+  }
+}
+function restoreSettings() {
+  let raw
+  try {
+    raw = localStorage.getItem(settingsKey)
+  } catch {
+    showSaveState('浏览器已限制本地存储，配置仅本次有效。', true)
+    return
+  }
+  if (!raw) return
+  try {
+    const saved = JSON.parse(raw)
+    const choices = {}
+    for (const [key,,,initial] of options) {
+      const mode = saved.choices?.[key] ?? initial
+      if (![...byId(key).options].some(option => option.value === mode)) throw Error('无效的服务选择')
+      choices[key] = mode
+    }
+    // 配套 ZIP 随发布件更新，旧版文件名仅在同版页面恢复。
+    const defaultArchive = byId('archive').defaultValue
+    const archive = saved.defaultArchive === defaultArchive ? saved.archive : defaultArchive
+    const { project, destination, topology } = saved
+    if (![archive,project,destination,topology].every(value => typeof value === 'string')) throw Error('无效的安装配置')
+    const plan = planDeployment(choices, archive, destination, topology, project)
+    values.env = rememberedFields(plan.server, saved.env, 'env', choices)
+    values.sdkEnv = rememberedFields(plan.client, saved.sdkEnv, 'sdkEnv', choices)
+    previousChoices = choices
+    for (const [key, value] of Object.entries({ ...choices, project, destination, topology, archive })) byId(key).value = value
+    byId('monitor-layout').value = saved.monitorLayout === 'shared' ? 'shared' : 'flat'
+    showSaveState('已恢复上次配置，敏感凭据请重新填写。')
+  } catch {
+    showSaveState('上次的配置无法读取，已使用默认设置。', true)
+  }
+}
 function storageFor(file, key) {
   return sharedKeys.has(key) ? values.env : values[file]
 }
@@ -992,16 +1086,12 @@ function fieldControl(field, file) {
   input.autocomplete = 'off'
   input.spellcheck = false
   input.setAttribute('aria-label', key)
-  const secret = /(?:_PASSWORD|_TOKEN|_MASTER_KEY|_API_KEY|_PRIVATE_KEY|_STORE_KEY|_APPLICATION_JSON)$/.test(key)
+  const secret = secretSetting(key)
   const canGenerate = currentPlan.generate.includes(key)
   if (!isSwitch) input.type = secret ? 'password' : 'text'
   input.value = readValue(file,field)
   input.placeholder = placeholders[key] || (canGenerate ? '可自动生成 32 位编码' : field.kind === 'required' ? '填写已有服务的值' : '可留空')
-  input.readOnly = ['DEPLOY_PROJECT','ENGINE_NETWORK','ENGINE_NETWORK_EXTERNAL','SFTP_SERVER_JAR'].includes(key) ||
-    (file === 'sdkEnv' && sharedKeys.has(key)) ||
-    (previousChoices.mysql === 'local' && ['MYSQL_HOST','MYSQL_PORT'].includes(key)) ||
-    (previousChoices.redis === 'local' && ['REDIS_HOST','REDIS_PORT'].includes(key)) ||
-    (previousChoices.sftp === 'local' && ['ENGINE_SFTP_HOST','ENGINE_SFTP_PORT'].includes(key))
+  input.readOnly = lockedSetting(file, key, previousChoices)
   input.oninput = () => {
     storageFor(file,key)[key] = input.value
     byId('notice').textContent = ''
@@ -1015,6 +1105,7 @@ function fieldControl(field, file) {
       if (linked) linked.value = readValue(file, { key:name })
     }
     syncFiles()
+    if (!secret) saveSettings()
   }
   set.append(input)
   if (canGenerate && !input.readOnly) {
@@ -1203,7 +1294,7 @@ byId('finish-settings').onclick = () => {
   if (byId('error').hidden) toggleSettings(false)
   byId('toggle-settings').scrollIntoView({ block: 'center' })
 }
-function refresh() {
+function refresh(save = true) {
   byId('archive-hint').hidden = !byId('archive').value.includes('VERSION')
   const unified = byId('topology').value === 'unified'
   byId('project-field').hidden = !unified
@@ -1249,6 +1340,7 @@ function refresh() {
     const external = options.filter(([key]) => choices[key] === 'external').map(item => item[1])
     byId('external').textContent = external.length ? '仅连接 · ' + external.join('、') : '当前未选择外部服务'
     for (const id of ['inspect','tree','extract','edit','notes','commands']) byId(id).textContent = plan[id]
+    if (save) saveSettings()
   } catch (error) {
     toggleSettings(true)
     byId('result').hidden = true
@@ -1257,7 +1349,7 @@ function refresh() {
   }
 }
 byId('reset').onclick = () => {
-  if ((Object.keys(values.env).length || Object.keys(values.sdkEnv).length) && !confirm('清空本页填写的配置并恢复默认选择？')) return
+  if (!confirm('清空本页填写的内容和浏览器中保存的部署配置，恢复默认设置？')) return
   values.env = {}
   values.sdkEnv = {}
   activeFile = 'env'
@@ -1270,7 +1362,13 @@ byId('reset').onclick = () => {
   monitorMode = 'status'
   byId('monitor-layout').value = 'flat'
   for (const [key,,,initial] of options) byId(key).value = initial
-  refresh()
+  refresh(false)
+  try {
+    localStorage.removeItem(settingsKey)
+    showSaveState('已清除本地记录，后续修改会自动保存。')
+  } catch {
+    showSaveState('本页已恢复默认，浏览器限制了本地记录的清除。', true)
+  }
 }
 document.querySelector('aside').addEventListener('input', event => {
   if (event.target.matches('select')) {
@@ -1315,8 +1413,9 @@ function wireCopy(button) {
     button.restoreTimer = setTimeout(() => button.replaceChildren(...caption), 2000)
   }
 }
+restoreSettings()
 newCode()
-refresh()
+refresh(false)
 if (embedded) {
   document.documentElement.classList.add('embedded')
   window.addEventListener('message', event => {
