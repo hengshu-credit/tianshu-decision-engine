@@ -1,8 +1,24 @@
 const { expect, test } = require('@playwright/test')
 const { installDistRoutes } = require('./support/distRoutes.cjs')
 const { createOperationsApiData } = require('./support/operationsFixtures.cjs')
+const { DEFAULT_THEME_CONFIG } = require('../../src/theme/themeConfig.js')
 
 const listPages = ['project', 'rule', 'variable', 'list', 'datasource', 'datasource?tab=api', 'database', 'model', 'function', 'experiment', 'log', 'billing', 'account', 'approval']
+
+function listData(route) {
+  const apiData = createOperationsApiData()
+  if (route === 'variable') apiData.set('/api/rule/variable/list', {
+    records: [{ id: 1, varCode: 'credit_status', varLabel: '授信状态', varType: 'ENUM', varSource: 'API', scope: 'PROJECT', status: 1 }], total: 1
+  })
+  if (route === 'model') apiData.get('/api/rule/model/list').records[0].publishedVersion = 1
+  apiData.set('/api/rule/console/accounts', [{ id: 1, username: 'reviewer', displayName: '业务审批账户', roleCodes: ['BUSINESS'], status: 1 }])
+  apiData.set('/api/rule/console/roles', [{ id: 1, roleCode: 'BUSINESS', roleName: '业务管理员', status: 1 }])
+  apiData.set('/api/rule/console/permissions', [])
+  apiData.set('/api/rule/governance/requests/summary', { pendingCount: 1 })
+  apiData.set('/api/rule/governance/requests', { records: [{ id: 1, requestNo: 'APPROVAL_001', resourceType: 'RULE', resourceName: '授信规则', action: 'UPDATE', status: 'PENDING', applicant: 'reviewer', createTime: '2026-09-07 10:00:00' }], total: 1 })
+  apiData.set('/api/rule/sftp/list', { records: [], total: 0 })
+  return apiData
+}
 
 for (const colorScheme of ['LIGHT', 'DARK']) {
   for (const route of listPages) {
@@ -14,16 +30,7 @@ for (const colorScheme of ['LIGHT', 'DARK']) {
           sidebarTheme: 'DARK', contentWidth: 'FLUID', fixedSidebar: true, colorWeak: false
         }))
       }, colorScheme)
-      const apiData = createOperationsApiData()
-      if (route === 'variable') apiData.set('/api/rule/variable/list', {
-        records: [{ id: 1, varCode: 'credit_status', varLabel: '授信状态', varType: 'ENUM', varSource: 'API', scope: 'PROJECT', status: 1 }], total: 1
-      })
-      if (route === 'model') apiData.get('/api/rule/model/list').records[0].publishedVersion = 1
-      apiData.set('/api/rule/console/accounts', [{ id: 1, username: 'reviewer', displayName: '业务审批账户', roleCodes: ['BUSINESS'], status: 1 }])
-      apiData.set('/api/rule/console/roles', [{ id: 1, roleCode: 'BUSINESS', roleName: '业务管理员', status: 1 }])
-      apiData.set('/api/rule/console/permissions', [])
-      apiData.set('/api/rule/governance/requests/summary', { pendingCount: 1 })
-      apiData.set('/api/rule/governance/requests', { records: [{ id: 1, requestNo: 'APPROVAL_001', resourceType: 'RULE', resourceName: '授信规则', action: 'UPDATE', status: 'PENDING', applicant: 'reviewer', createTime: '2026-09-07 10:00:00' }], total: 1 })
+      const apiData = listData(route)
       const { assertClean } = await installDistRoutes(page, { apiData })
       await page.goto(`http://tianshu.local/index.html#/${route}`)
       await expect(page.locator('html')).toHaveAttribute('data-theme', colorScheme.toLowerCase())
@@ -84,6 +91,133 @@ for (const colorScheme of ['LIGHT', 'DARK']) {
     })
   }
 }
+
+// 仅断言可见无法发现其它列盖在数据之上，取单元格的实际命中元素。
+function uncovered(cell) {
+  const box = cell.getBoundingClientRect()
+  return cell.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2))
+}
+
+test.describe('手机表格', () => {
+  test.use({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true })
+
+  for (const route of [...listPages, 'sftp']) {
+    test(route + ' 首屏展示数据，表内横滑能到达行操作', async ({ page }) => {
+      const { assertClean } = await installDistRoutes(page, { apiData: listData(route) })
+      await page.goto('http://tianshu.local/#/' + route)
+      const table = page.locator('.management-table:visible').first()
+      const first = table.locator('tbody td').first()
+      await expect(first).toBeInViewport({ ratio: 0.9 })
+      expect(await first.evaluate(uncovered)).toBe(true)
+      expect(await table.locator('thead th').first().evaluate(uncovered)).toBe(true)
+      await expect(table.locator('th.table-operation-column')).not.toBeInViewport()
+      const wrap = table.locator('.el-scrollbar__wrap').first()
+      await wrap.evaluate(el => { el.scrollLeft = el.scrollWidth })
+      const action = table.locator('td.table-operation-column').first().locator('button:visible').last()
+      await expect(action).toBeInViewport({ ratio: 1 })
+      expect(await action.evaluate(uncovered)).toBe(true)
+      expect(await wrap.evaluate(el => el.scrollLeft)).toBeGreaterThan(0)
+      await wrap.evaluate(el => { el.scrollLeft = 0 })
+      await page.getByRole('button', { name: '操作列', exact: true }).tap()
+      await expect(table.locator('td.table-operation-column button:visible').first()).toBeInViewport({ ratio: 1 })
+      if (route === 'project') {
+        await table.getByRole('button', { name: '进入', exact: true }).first().tap()
+        await page.getByRole('tab', { name: '项目规则', exact: true }).tap()
+        await expect(page.getByRole('tabpanel', { name: '项目规则' })).toContainText('age_rule')
+      }
+      assertClean()
+    })
+  }
+
+  test('小屏多页可以翻页，切回桌面后恢复固定操作列', async ({ page }) => {
+    await page.setViewportSize({ width: 320, height: 667 })
+    const apiData = listData('project')
+    apiData.set('/api/rule/project/list', ({ url }) => {
+      const pageNum = Number(url.searchParams.get('pageNum'))
+      return { records: [{ id: pageNum, projectCode: 'code_' + pageNum, projectName: '项目' + pageNum }], total: 10000 }
+    })
+    const { assertClean } = await installDistRoutes(page, { apiData })
+    await page.goto('http://tianshu.local/#/project')
+    const pager = page.locator('.management-list-page .el-pagination')
+    const next = pager.getByRole('button', { name: '下一页' })
+    await expect(next).toBeInViewport({ ratio: 1 })
+    await next.tap()
+    const table = page.locator('.management-table')
+    await expect(table.locator('tbody td').first()).toHaveText('code_2')
+    for (const area of ['.layout-main', '.management-list-page', '.uiue-filter-toolbar', '.el-pagination']) {
+      expect(await page.locator(area).evaluate(el => el.scrollWidth - el.clientWidth), area).toBeLessThanOrEqual(1)
+    }
+    await page.setViewportSize({ width: 1280, height: 800 })
+    await expect(page.locator('.table-column-jump')).toBeHidden()
+    await expect(table.locator('td.table-operation-column').first()).toHaveCSS('position', 'sticky')
+    assertClean()
+  })
+
+  for (const [route, tab] of [['database', '调用日志'], ['datasource', '调用日志'], ['model', '模型执行日志'], ['list', '名单日志']]) {
+    test(route + ' 日志的时间和操作随表格滚动，点开详情后长文本不撑宽抽屉', async ({ page }) => {
+      await page.addInitScript(config => localStorage.setItem('tianshu-ui-theme-v1', JSON.stringify(config)), {
+        ...DEFAULT_THEME_CONFIG, tableScrollMode: 'AUTO', colorScheme: 'DARK',
+      })
+      const { assertClean } = await installDistRoutes(page, { apiData: listData(route) })
+      await page.goto('http://tianshu.local/#/' + route)
+      await page.getByRole('tab', { name: tab, exact: true }).tap()
+      const table = page.locator('.module-call-log:visible .management-table')
+      const first = table.locator('tbody td').first()
+      await first.scrollIntoViewIfNeeded()
+      expect(await first.evaluate(uncovered)).toBe(true)
+      const time = table.getByRole('columnheader', { name: '时间', exact: true })
+      await expect(time).not.toBeInViewport()
+      await table.locator('.el-scrollbar__wrap').first().evaluate(el => { el.scrollLeft = el.scrollWidth })
+      await expect(time).toBeInViewport({ ratio: 1 })
+      await table.getByRole('button', { name: '详情', exact: true }).first().tap()
+      const body = page.locator('.el-drawer:visible .el-drawer__body')
+      await expect(body).toContainText('trace_' + route)
+      expect(await body.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1)
+      assertClean()
+    })
+  }
+
+  test('横屏仍能看到首列，说明和页脚可展开再收起', async ({ page }) => {
+    const { assertClean } = await installDistRoutes(page, { apiData: listData('database') })
+    await page.goto('http://tianshu.local/#/database')
+    const toggle = page.getByRole('button', { name: '开源与联系' })
+    await toggle.tap()
+    await expect(page.getByRole('link', { name: 'github.com/itlubber' })).toBeInViewport()
+    await toggle.tap()
+    const intro = page.getByRole('note', { name: '数据库管理提示' })
+    await intro.getByRole('button', { name: '展开数据库管理提示' }).tap()
+    await expect(intro.locator('.guidance-body')).toBeVisible()
+    await intro.getByRole('button', { name: '收起数据库管理提示' }).tap()
+    await expect(intro.locator('.guidance-body')).toBeHidden()
+    await page.setViewportSize({ width: 844, height: 390 })
+    const first = page.locator('.management-table:visible tbody td').first()
+    await first.scrollIntoViewIfNeeded()
+    expect(await first.evaluate(uncovered)).toBe(true)
+    await expect(page.locator('.mobile-menu-toggle')).toBeInViewport()
+    assertClean()
+  })
+
+  test('时间筛选的两个月份和确认入口在屏内，空表不显示操作列快捷入口', async ({ page }) => {
+    await page.setViewportSize({ width: 320, height: 667 })
+    const apiData = listData('log')
+    apiData.set('/api/rule/log/list', { records: [], total: 0 })
+    const { assertClean } = await installDistRoutes(page, { apiData })
+    await page.goto('http://tianshu.local/#/log')
+    await page.locator('.uiue-filter-toolbar .el-range-input').first().tap()
+    const range = page.locator('.el-date-range-picker:visible')
+    await expect(range.getByRole('button', { name: '确定', exact: true })).toBeInViewport({ ratio: 1 })
+    const months = range.locator('.el-date-range-picker__content')
+    await expect(months).toHaveCount(2)
+    const [first, last] = await months.evaluateAll(nodes => nodes.map(node => node.getBoundingClientRect().toJSON()))
+    expect(last.y).toBeGreaterThanOrEqual(first.bottom)
+    expect(await range.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1)
+    await range.getByRole('button', { name: '最近一周', exact: true }).tap()
+    await page.getByRole('button', { name: '查询', exact: true }).tap()
+    await expect(page.locator('.management-table .el-table__empty-text')).toBeVisible()
+    await expect(page.locator('.table-column-jump')).toBeHidden()
+    assertClean()
+  })
+})
 
 test('长函数参数保持单行并能悬停查看全文', async ({ page }) => {
   await page.setViewportSize({ width: 1920, height: 900 })

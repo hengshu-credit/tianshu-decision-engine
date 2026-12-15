@@ -31,3 +31,74 @@ html[data-table-scroll-mode='fixed'] .layout-main > .management-list-page {
     }
   }
 }
+
+.el-button.table-column-jump { display: none; }
+
+@media (max-width: 768px), (max-width: 1024px) and (pointer: coarse) {
+  // 只有同一列表存在可横滑的行操作时才提供快捷入口，空表和监控看板不显示。
+  :is(.uiue-filter-toolbar, .tab-filter-row):has(
+    ~ .management-table.el-table--scrollable-x td.table-operation-column,
+    ~ .management-table-region > .management-table.el-table--scrollable-x td.table-operation-column
+  ) .table-column-jump {
+    display: inline-flex;
+  }
+
+  // Element Plus 对表头、表体和合计行分别设置 sticky 和行内偏移。
+  // 手机端连同相邻的状态、时间列一起随表格滚动，保留每列原有宽度和顺序。
+  .el-table tr .el-table__cell:is(.el-table-fixed-column--left, .el-table-fixed-column--right),
+  .el-table tr th.el-table__fixed-right-patch {
+    position: relative !important;
+    inset-inline: auto !important;
+    z-index: auto;
+
+    &::before { display: none; }
+  }
+
+  // 触屏没有悬停，常显横向滚动位置，滑动范围止于当前表格。
+  .el-table--scrollable-x > .el-table__inner-wrapper > .el-table__body-wrapper > .el-scrollbar {
+    > .el-scrollbar__wrap { overscroll-behavior-x: contain; }
+    > .el-scrollbar__bar.is-horizontal {
+      display: block !important;
+      opacity: 1;
+    }
+  }
+
+  html[data-table-scroll-mode='fixed'] .layout-main > .management-list-page {
+    .management-table-region { min-width: 0; }
+    .management-table:has(> .el-table__inner-wrapper > .el-table__body-wrapper .el-table__row:nth-child(4)) {
+      min-height: clamp(160px, 30dvh, 280px);
+    }
+  }
+
+  .el-pagination {
+    --el-pagination-item-gap: 8px;
+    --el-pagination-button-height-small: 32px;
+    --el-pagination-button-width-small: 28px;
+    max-width: 100%;
+    flex-wrap: wrap;
+    row-gap: 4px;
+
+    .el-pager {
+      min-width: 0;
+      overflow-x: auto;
+      overscroll-behavior-x: contain;
+    }
+  }
+}
+
+// 总数与每页条数共用首行。页数较多时仅中间的页码滚动，两端的翻页按钮始终可点。
+@media (max-width: 560px) {
+  .el-pagination:has(> .el-pager) {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    margin-top: 8px !important;
+
+    > * { margin-inline: 0; }
+    > .el-pagination__total { grid-area: 1 / 1 / 2 / 3; justify-self: start; }
+    > .el-pagination__sizes { grid-area: 1 / 2 / 2 / 4; justify-self: end; }
+    > .btn-prev { grid-column: 1; }
+    > .el-pager { justify-self: center; max-width: 100%; }
+    > .btn-next { grid-column: 3; }
+    > .el-pagination__jump { grid-column: 1 / -1; justify-self: end; }
+  }
+}

@@ -2,6 +2,7 @@ const { expect, test } = require('@playwright/test')
 const { installDistRoutes } = require('./support/distRoutes.cjs')
 const { createOperationsApiData } = require('./support/operationsFixtures.cjs')
 const { createDesignerApiData } = require('./support/designerFixtures.cjs')
+const { DEFAULT_THEME_CONFIG } = require('../../src/theme/themeConfig.js')
 
 for (const colorScheme of ['LIGHT', 'DARK']) test(`${colorScheme} 内容选择器分类和字段区滚动条沿用全局主题`, async ({ page }, testInfo) => {
   await page.addInitScript(scheme => localStorage.setItem('tianshu-ui-theme-v1', JSON.stringify({
@@ -23,7 +24,7 @@ for (const colorScheme of ['LIGHT', 'DARK']) test(`${colorScheme} 内容选择�
   await page.mouse.down()
   await page.mouse.move(box.x + box.width - 4, box.y + 296, { steps: 6 })
   await page.mouse.up()
-  for (const selector of ['.fp-categories', '.fp-viewport']) {
+  for (const selector of ['.fp-category-list', '.fp-viewport']) {
     const scroll = panel.locator(selector)
     const style = await scroll.evaluate(element => {
       const reference = document.querySelector('.sidebar-menu')
@@ -50,6 +51,10 @@ for (const colorScheme of ['LIGHT', 'DARK']) test(`${colorScheme} 内容选择�
 })
 
 test('原生和 Element 滚动条共用主题，切换配色及夜间模式立即生效', async ({ page }) => {
+  // 从明确的纯色主题开始，避免默认渐变色影响纯色到渐变色的切换验证。
+  await page.addInitScript(config => localStorage.setItem('tianshu-ui-theme-v1', JSON.stringify(config)), {
+    ...DEFAULT_THEME_CONFIG, accentPreset: 'THEME_BLUE',
+  })
   const { assertClean } = await installDistRoutes(page)
   await page.setViewportSize({ width: 1280, height: 720 })
   await page.goto('http://tianshu.local/index.html#/project')
@@ -165,6 +170,7 @@ test('弹窗、下拉框和 Monaco 使用同一滚动条，编辑器仍可拖动
   await expect(dropdownBar.locator('.el-scrollbar__thumb')).toHaveCSS('background-image', style.thumb)
   await page.keyboard.press('Escape')
   await dialog.getByRole('button', { name: '取消', exact: true }).click()
+  await page.getByRole('button', { name: '继续离开', exact: true }).click()
   await expect(dialog).toBeHidden()
   assertClean()
 })

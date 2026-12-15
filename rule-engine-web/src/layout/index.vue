@@ -138,12 +138,16 @@
           />
         </router-view>
       </main>
-      <footer class="layout-footer">
+      <footer class="layout-footer" :class="{ 'is-expanded': footerExpanded }">
         <span class="layout-footer-copyright">
           © 2026
           <a href="https://hengshucredit.com/" target="_blank" rel="noopener noreferrer">上海衡枢真信科技有限公司</a>
-          · ALL RIGHTS RESERVED
+          <span> · ALL RIGHTS RESERVED</span>
         </span>
+        <button v-if="mobileViewport" type="button" class="layout-footer-toggle"
+          :aria-expanded="footerExpanded" @click="footerExpanded = !footerExpanded">
+          开源与联系 <app-icon :name="footerExpanded ? 'ArrowUp' : 'ArrowDown'" aria-hidden="true" />
+        </button>
         <span>
           开源地址：
           <a href="https://github.com/hengshu-credit" target="_blank" rel="noopener noreferrer">github.com/hengshu-credit</a>
@@ -255,13 +259,14 @@ export default {
   },
   data() {
     const sidebarState = readSidebarState(browserSessionStorage())
-    const mobileQuery = window.matchMedia?.('(max-width: 768px)')
+    const mobileQuery = window.matchMedia?.('(max-width: 768px), (max-width: 1024px) and (pointer: coarse)')
     const initialTheme = readLocalTheme(browserLocalStorage())
     return {
       navigation: navigationState,
       mobileQuery,
       mobileViewport: Boolean(mobileQuery?.matches),
       mobileMenuOpen: false,
+      footerExpanded: false,
       mobileMenuWidth: SIDEBAR_DEFAULT_WIDTH,
       sidebarWidth: sidebarState.width,
       lastExpandedWidth: sidebarState.lastExpandedWidth,
@@ -335,6 +340,7 @@ export default {
     isTopNavigation() { this.mobileMenuOpen = false },
     '$route.fullPath'() {
       this.mobileMenuOpen = false
+      this.footerExpanded = false
       this.openCurrentRoute()
       this.syncProjectContext()
     },
@@ -511,6 +517,7 @@ export default {
     },
     onMobileViewportChange(event) {
       this.mobileMenuOpen = false
+      this.footerExpanded = false
       this.mobileViewport = event.matches
     },
     toggleMobileMenu(event) {
@@ -944,6 +951,7 @@ export default {
   background: transparent;
   cursor: pointer;
 }
+.layout-footer-toggle { display: none; }
 .layout-footer-qr-image {
   display: block;
   width: 220px;
@@ -979,6 +987,48 @@ export default {
 
   .layout-account-name {
     max-width: 52px;
+  }
+}
+
+@media (max-width: 768px) {
+  .layout-main { padding: 8px; }
+}
+
+@media (max-width: 560px) {
+  .layout-main { padding: 4px; }
+  .layout-workspace { --layout-account-width: 72px; }
+  .layout-account-name, .top-navigation__brand strong { display: none; }
+  .top-navigation__brand { width: auto; padding-inline: 12px; }
+  .layout-footer {
+    padding: 4px 8px 8px;
+    gap: 0 8px;
+    line-height: 18px;
+    font-size: 11px;
+  }
+}
+
+@media (max-width: 480px) {
+  .layout-footer {
+    padding-block: 0 4px;
+    font-size: 12px;
+
+    &:not(.is-expanded) {
+      > :not(.layout-footer-copyright, .layout-footer-toggle),
+      .layout-footer-copyright span { display: none; }
+    }
+  }
+
+  .layout-footer-toggle {
+    display: inline-flex;
+    align-items: center;
+    min-height: 36px;
+    gap: 4px;
+    padding: 0 4px;
+    font: inherit;
+    color: var(--tianshu-primary-text);
+    background: transparent;
+    border: 0;
+    cursor: pointer;
   }
 }
 </style>

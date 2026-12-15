@@ -116,15 +116,42 @@ body {
 }
 
 @media (max-width: 720px) {
-  .uiue-detail-header {
+  .uiue-list-page .uiue-detail-header {
     align-items: flex-start;
     flex-direction: column;
+    gap: 8px;
+  }
+
+  .uiue-detail-header__title {
+    max-width: 100%;
+    overflow-wrap: anywhere;
   }
 
   .uiue-detail-header__actions {
     width: 100%;
     justify-content: flex-start;
   }
+
+  .layout-main .uiue-list-page.experiment-detail-page .base-form > .el-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .uiue-list-page .detail-form,
+  .experiment-detail-page .group-action-form {
+    .el-row > .el-col {
+      flex: 0 0 100%;
+      max-width: 100%;
+      padding-inline: 0 !important;
+    }
+
+    .el-form-item__content {
+      min-width: 0;
+      overflow-wrap: anywhere;
+    }
+  }
+
+  .lifecycle-panel .governance-revision-selector,
+  .lifecycle-panel .governance-revision-selector .el-select { max-width: 100%; }
 }
 
 .uiue-search-container {
@@ -168,17 +195,6 @@ body {
     flex: 0 0 auto;
     align-self: flex-start;
     margin: 0 0 10px auto;
-  }
-}
-
-@media (max-width: 768px) {
-  .uiue-search-container.uiue-filter-toolbar {
-    flex-wrap: wrap;
-
-    > .uiue-btn-bar {
-      width: 100%;
-      justify-content: flex-end;
-    }
   }
 }
 
@@ -226,82 +242,143 @@ body {
 }
 
 /* 管理列表在窄视口下使用同一套收缩规则，避免每个页面重复维护断点。 */
-@media (max-width: 768px) {
-  .layout-main {
-    padding: 12px;
-  }
+@media (max-width: 768px), (max-width: 1024px) and (pointer: coarse) {
+  .layout-main > .uiue-list-page { padding: 12px; }
 
-  .uiue-list-page {
-    padding: 14px;
-  }
+  // 栅格的负边距不能把详情页签和分流组表单撑宽。
+  .uiue-list-page .detail-form .el-row,
+  .experiment-detail-page .group-action-form .el-row { margin-inline: 0 !important; }
 
-  .management-list-page {
-    .uiue-search-container.uiue-filter-toolbar {
-      gap: 8px;
-
-      > .el-form,
-      > .uiue-btn-bar {
-        width: 100%;
-      }
-
-      > .uiue-btn-bar {
-        justify-content: flex-end;
-      }
+  .uiue-search-container.uiue-filter-toolbar {
+    flex-wrap: wrap;
+    > .uiue-btn-bar {
+      width: 100%;
+      justify-content: flex-end;
     }
+  }
 
-    .uiue-btn-bar {
-      margin-top: 8px;
-      margin-bottom: 12px;
+  .management-list-page .uiue-btn-bar { margin-block: 8px 12px; }
+
+  .uiue-list-page .uiue-search-container.uiue-filter-toolbar {
+    gap: 8px;
+    margin-bottom: 12px;
+    padding-bottom: 12px;
+
+    > .uiue-btn-bar { margin: 0; }
+    > .el-form { width: 100%; }
+  }
+
+  .uiue-list-page .uiue-btn-bar .btn-right {
+    width: 100%;
+    justify-content: flex-end;
+  }
+
+  .uiue-list-page .uiue-btn-bar .el-button--small { padding-inline: 10px; }
+
+  .management-list-page .tab-filter-row {
+    gap: 8px;
+    flex-wrap: wrap;
+
+    .tab-filter-fields {
+      display: grid;
+      width: 100%;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+
+      > :not(.el-button) { grid-column: span 2; }
+      > :is(.el-select, .el-input, .el-autocomplete), .el-autocomplete > .el-input {
+        width: 100% !important;
+        min-width: 0;
+      }
+
+      > .el-button { margin: 0; padding-inline: 8px; }
+    }
+    .uiue-btn-bar { margin-block: 0; }
+  }
+
+  // 短筛选项并排显示。自动补全控件外层和内层都带有行内宽度。
+  :is(.management-list-page, .dashboard-page) .uiue-search-container.uiue-filter-toolbar > .el-form {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+
+    &.approval-filters { grid-template-columns: minmax(0, 1fr); }
+
+    > .el-form-item {
+      min-width: 0;
+      width: 100% !important;
+      margin: 0;
+
+      &:has(.el-range-editor),
+      &:nth-child(odd):has(+ .el-form-item .el-range-editor),
+      &:has(.keyword-input),
+      &:not(:has(.el-form-item__label)) {
+        grid-column: 1 / -1;
+      }
+
+      // 末行只剩一个短筛选项时，右侧正好容纳查询和重置。
+      &:has(.el-form-item__label):not(:has(.el-range-editor)) + .el-form-item:last-child:not(:has(.el-form-item__label)) {
+        grid-column: auto;
+        align-self: end;
+        .el-button--small { padding-inline: 8px; }
+      }
+
+      .el-form-item__content,
+      .el-form-item__content > :not(.el-button) {
+        min-width: 0;
+        max-width: 100%;
+      }
+
+      .el-form-item__content > :is(.el-input, .el-select, .el-autocomplete, .el-date-editor),
+      .el-autocomplete > .el-input {
+        width: 100% !important;
+        min-width: 0;
+      }
     }
   }
 }
 
 @media (max-width: 560px) {
-  .uiue-list-page {
-    padding: 10px;
-    border-radius: 0;
-  }
+  .layout-main > .uiue-list-page { padding: 8px; }
 
-  .management-list-page {
-    .uiue-search-container .el-form {
-      width: 100%;
-    }
+  .layout-main .uiue-list-page .detail-form {
+    padding: 12px;
 
-    .uiue-search-container .el-form-item,
-    .uiue-search-container .el-form-item__content,
-    .uiue-search-container .el-input,
-    .uiue-search-container .el-select,
-    .uiue-search-container .el-date-editor {
-      width: 100% !important;
-    }
+    .el-form-item {
+      display: block;
 
-    .uiue-btn-bar .btn-right {
-      width: 100%;
-      justify-content: flex-end;
-    }
-  }
-}
-
-/* 窄屏让短筛选项共用一行，日期区间和操作保留整行。 */
-@media (min-width: 480px) and (max-width: 560px) {
-  .management-list-page .uiue-search-container.uiue-filter-toolbar > .el-form {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 10px 12px;
-
-    > .el-form-item {
-      min-width: 0;
-      margin: 0;
-
-      &:has(.el-range-editor),
-      &:not(:has(.el-form-item__label)) {
-        grid-column: 1 / -1;
+      > .el-form-item__label {
+        width: auto !important;
+        height: auto;
+        min-height: 0;
+        line-height: 22px;
+        padding: 0 0 4px;
+        justify-content: flex-start;
       }
 
-      .el-form-item__content > * {
-        min-width: 0;
-        max-width: 100%;
+      > .el-form-item__content {
+        margin-left: 0 !important;
+        > * { max-width: 100%; }
       }
+    }
+  }
+
+  :is(.management-list-page, .dashboard-page) .uiue-filter-toolbar > .el-form:not(.approval-filters) > .el-form-item {
+    flex-direction: column;
+    align-items: stretch;
+
+    .el-form-item__label {
+      min-height: 0;
+      height: auto;
+      line-height: 18px;
+      padding: 0 0 2px;
+      justify-content: flex-start;
+    }
+
+    .el-form-item__content { flex: none; }
+    .el-range-editor {
+      padding-inline: 6px;
+      .el-range-input { min-width: 0; flex: 1; font-size: 12px; }
+      .el-range-separator { flex: none; padding: 0 4px; }
     }
   }
 }

@@ -106,3 +106,36 @@
     padding-right: 6px;
   }
 }
+
+@media (max-width: 768px) {
+  .layout-main .uiue-compact-designer {
+    .rule-designer-actions,
+    .rule-designer-actions__buttons,
+    .rule-draft-read-only__actions,
+    .toolbar-left,
+    .base-config-item,
+    .sc-card-title {
+      max-width: 100%;
+      flex-wrap: wrap;
+    }
+
+    .designer-version-toolbar > .el-divider--vertical { display: none; }
+    .rule-designer-version-select {
+      max-width: 100%;
+      .el-select { min-width: 0; }
+    }
+    .rule-designer-actions__button { width: auto; min-width: 64px; }
+    .ct-dim-panel, .act-dim-row, .result-config {
+      flex-direction: column;
+      align-items: stretch;
+    }
+    .ct-dim-cross { padding-top: 0; }
+    .rs-summary { grid-template-columns: minmax(0, 1fr); }
+  }
+
+  // 图形工具栏换行后仍给画布留出操作空间。
+  .layout-main .uiue-compact-designer:is(.tree-designer, .flow-designer) {
+    overflow: auto;
+    .tree-body, .flow-body { min-height: 240px; }
+  }
+}

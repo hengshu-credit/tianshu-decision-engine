@@ -53,4 +53,8 @@ const visible = computed(() => !isGuidanceHidden(props.guideId) &&
   display: grid;
   gap: 4px;
 }
+@media (max-width: 768px) {
+  .management-list-page > .guidance-group { margin-bottom: 8px; }
+  .management-list-page > .guidance-group .guidance-group__items { gap: 4px; }
+}
 </style>

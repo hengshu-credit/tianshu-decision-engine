@@ -103,6 +103,9 @@
       </span>
     </template>
   </el-popover>
+  <el-button class="table-column-jump" size="small" plain @click="jumpToActions">
+    操作列 <span aria-hidden="true">→</span>
+  </el-button>
 </template>
 
 <script>
@@ -147,6 +150,17 @@ export default {
     storageKey() { this.open = false; this.restorePreference(true) },
   },
   methods: {
+    jumpToActions(event) {
+      // 页签可能同时挂载多张表。只滚动当前工具栏对应的表体，由 Element Plus 同步表头。
+      const region = event.currentTarget.closest('.uiue-filter-toolbar, .tab-filter-row')?.parentElement
+      const table = region?.querySelector(':scope > .management-table, :scope > .management-table-region > .management-table')
+      const body = table?.querySelector('.el-table__body-wrapper .el-scrollbar__wrap')
+      const action = body?.querySelector('td.table-operation-column')
+      if (!action) return
+      // 操作列比屏幕更宽时也要从第一个按钮开始显示。
+      body.scrollLeft = action.offsetLeft
+      table.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+    },
     restorePreference(resetMissing = false) {
       const saved = this.readSavedKeys()
       if (saved === null && !resetMissing) return

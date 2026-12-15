@@ -371,6 +371,41 @@ textarea[data-selected-hint]::placeholder,
 }
 
 /* ── 日期选择器 ── */
+@media (max-width: 768px) {
+  // 日期弹层挂在 body 上。快捷选项和两个月份纵向排列，确认按钮留在滚动区外。
+  .el-picker-panel.el-date-range-picker {
+    width: min(420px, calc(100vw - 24px));
+
+    .el-picker-panel__body-wrapper {
+      max-height: min(56dvh, 480px);
+      overflow-y: auto;
+      overscroll-behavior: contain;
+    }
+
+    .el-picker-panel__sidebar {
+      position: static;
+      display: flex;
+      flex-wrap: wrap;
+      width: 100%;
+      padding: 4px;
+      border-right: 0;
+    }
+
+    .el-picker-panel__shortcut { width: auto; min-height: 32px; padding-inline: 8px; }
+    .el-picker-panel__body { min-width: 0; margin-left: 0; }
+    .el-date-range-picker__time-header { display: grid; gap: 8px; }
+    .el-date-range-picker__time-header > span:not(.el-date-range-picker__editors-wrap) { display: none; }
+    .el-date-range-picker__editors-wrap { display: flex; }
+    .el-date-range-picker__time-picker-wrap { min-width: 0; flex: 1; }
+    .el-date-range-picker__content {
+      display: block;
+      float: none;
+      width: 100%;
+      padding: 12px;
+    }
+  }
+}
+
 .el-date-picker {
   .el-picker-panel__icon-btn:hover {
     color: var(--el-color-primary);
@@ -655,6 +690,29 @@ textarea[data-selected-hint]::placeholder,
 .el-descriptions__content {
   font-family: $font-family-base;
   font-variation-settings: var(--tianshu-font-variation);
+}
+
+@media (max-width: 560px) {
+  // 日志详情中的长编码和摘要按一对标签、内容一行显示。
+  .el-drawer:is(.rtl, .ltr):has(.log-detail, .trace-id-card) {
+    width: 100% !important;
+    --el-drawer-padding-primary: 12px;
+
+    > .el-drawer__header { margin-bottom: 0; }
+    .log-detail { padding: 0; }
+    .detail-grid, .runtime-identity-grid, .auth-attribution-grid { grid-template-columns: minmax(0, 1fr); }
+    .el-descriptions__table,
+    .el-descriptions__table > tbody { display: block; }
+    .el-descriptions__table > tbody > tr {
+      display: grid;
+      grid-template-columns: 96px minmax(0, 1fr);
+    }
+    .el-descriptions__cell {
+      min-width: 0;
+      overflow-wrap: anywhere;
+    }
+    .content-ref--wrap { flex-wrap: wrap; }
+  }
 }
 
 /* ── 下拉菜单选项 ── */
