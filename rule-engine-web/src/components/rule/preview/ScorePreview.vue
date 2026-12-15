@@ -261,19 +261,14 @@ tbody th,td[rowspan]:not([rowspan="1"]) { background: var(--tianshu-bg-soft); }
 .term { min-width: 0; max-width: 100%; flex-wrap: nowrap; }
 .term > b { color: var(--tianshu-text-tertiary); }
 .operand { background: var(--tianshu-bg-muted); border-radius: 4px; padding: 5px 9px; overflow-wrap: anywhere; }
-.operand.is-hit {
-  background: var(--tianshu-success-bg);
-  box-shadow: inset 3px 0 var(--tianshu-success-text), inset 0 0 0 1px var(--tianshu-success-border);
-}
 .operand.changed { box-shadow: inset 0 0 0 1px var(--preview-accent); background: var(--preview-fill); }
 .operand small { display: block; font-weight: 600; font-size: 12px; color: var(--tianshu-text-secondary); }
-.operand.is-hit small, .operand.is-hit .term-value { color: var(--tianshu-success-text); }
 .operand code { font: 13px/1.7 Consolas, monospace; }
 .formula-reading { color: var(--tianshu-primary-text); }
 .branch-hit {
   padding: 2px 3px;
   border-radius: 3px;
-  background: color-mix(in srgb, var(--tianshu-success-border) 60%, var(--tianshu-success-bg));
+  background: color-mix(in srgb, var(--tianshu-success-border) 40%, var(--tianshu-success-bg));
   -webkit-box-decoration-break: clone;
   box-decoration-break: clone;
 }

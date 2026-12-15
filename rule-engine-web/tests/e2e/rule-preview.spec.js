@@ -113,9 +113,13 @@ for (const type of ['TABLE','RULE_SET','FLOW','TREE','SCORE','SCORE_ADV','CROSS'
       await expect(hits.locator('.branch-hit')).toHaveText(type === 'SCORE'
         ? ['月收入(5500) ≥ 5000, 50']
         : ['月收入(5500) ≥ 5000, 40', '逾期次数(0) = 0, 20'])
-      const hitColor = await area.locator('tr.hit .evaluation').first().evaluate(el => getComputedStyle(el).backgroundColor)
-      await expect(hits.first()).toHaveCSS('background-color', hitColor)
-      await expect(hits.first().locator('.branch-hit')).not.toHaveCSS('background-color', 'rgba(0, 0, 0, 0)')
+      const neutral = await area.locator('.sc-table thead th').first().evaluate(el => getComputedStyle(el).backgroundColor)
+      for (const hit of await hits.all()) {
+        await expect(hit).toHaveCSS('background-color', neutral)
+        await expect(hit).toHaveCSS('box-shadow', 'none')
+        await expect(hit.locator('.branch-hit')).not.toHaveCSS('background-color', neutral)
+        await expect(hit.locator('.branch-hit')).not.toHaveCSS('background-color', 'rgba(0, 0, 0, 0)')
+      }
       await expect(formula.locator('.term-value')).toHaveText(type === 'SCORE' ? ['100', '0'] : ['80', '20'])
       await expect(formula.locator('.formula-total')).toHaveText(type === 'SCORE' ? '= 600' : '= 400')
       await expect(area.locator('.substitution')).toHaveCount(0)
