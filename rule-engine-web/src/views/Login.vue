@@ -55,7 +55,7 @@
               :loading="loading"
               native-type="submit"
             >
-              <template #loading><span class="login-spinner" aria-hidden="true" /></template>
+              <template #loading><span class="tianshu-spinner login-spinner" aria-hidden="true" /></template>
               {{ loading ? '登录中…' : '登录' }}
             </el-button>
           </el-form-item>

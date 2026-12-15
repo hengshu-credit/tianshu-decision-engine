@@ -26,7 +26,7 @@
             @mouseenter="$emit('preload', tab.fullPath)"
             @focus="$emit('preload', tab.fullPath)"
           >
-            <app-loading-icon v-if="pendingPath === tab.fullPath" aria-label="页面加载中" />
+            <span v-if="pendingPath === tab.fullPath" class="tianshu-spinner" aria-hidden="true" />
             <span class="workspace-tab__title" :class="{ 'is-overflowing': overflowingPaths.includes(tab.fullPath) }">{{ tab.displayTitle }}</span>
           </button>
         </el-tooltip>
@@ -75,7 +75,6 @@
 
 <script>
 import { Close as ElIconClose } from '@element-plus/icons-vue'
-import AppLoadingIcon from '@/components/common/AppLoadingIcon.vue'
 import { $emit } from '../../utils/gogocodeTransfer'
 import { SIDEBAR_MENUS } from '@/layout/layoutState'
 const TAB_TITLE_LABELS = {
@@ -86,7 +85,6 @@ const TAB_TITLE_LABELS = {
 }
 export default {
   components: {
-    AppLoadingIcon,
     ElIconClose,
   },
   name: 'WorkspaceTabs',
@@ -310,6 +308,7 @@ export default {
 }
 .workspace-tab__main {
   display: flex;
+  gap: 4px;
   flex: 1;
   min-width: 0;
   height: 100%;

@@ -47,8 +47,8 @@
 
 .el-button.is-loading > span > .el-icon:first-child { display: none; }
 
-/* 按钮复用登录反馈，中心点静止，仅旋转外侧两段圆弧。 */
-:is(.login-spinner, .el-button > .el-icon.is-loading) {
+/* 按钮和工作区页签共用加载动画，中心点静止，仅旋转外侧两段圆弧。 */
+:is(.tianshu-spinner, .el-button > .el-icon.is-loading) {
   position: relative;
   display: inline-block;
   width: 1em;
@@ -58,20 +58,20 @@
   flex: none;
   background: none;
 }
-:is(.login-spinner, .el-button > .el-icon.is-loading)::before,
-:is(.login-spinner, .el-button > .el-icon.is-loading)::after {
+:is(.tianshu-spinner, .el-button > .el-icon.is-loading)::before,
+:is(.tianshu-spinner, .el-button > .el-icon.is-loading)::after {
   content: '';
   position: absolute;
   border-radius: 50%;
 }
-:is(.login-spinner, .el-button > .el-icon.is-loading)::before {
+:is(.tianshu-spinner, .el-button > .el-icon.is-loading)::before {
   inset: 0;
   box-sizing: border-box;
   border: 2px solid transparent;
   border-block-color: currentColor;
   animation: button-spin 1.35s linear infinite;
 }
-:is(.login-spinner, .el-button > .el-icon.is-loading)::after {
+:is(.tianshu-spinner, .el-button > .el-icon.is-loading)::after {
   width: 24%;
   height: 24%;
   inset: 0;
@@ -80,7 +80,7 @@
 }
 @keyframes button-spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) {
-  :is(.login-spinner, .el-button > .el-icon.is-loading)::before { animation: none; }
+  :is(.tianshu-spinner, .el-button > .el-icon.is-loading)::before { animation: none; }
 }
 
 .app-bootstrap {
