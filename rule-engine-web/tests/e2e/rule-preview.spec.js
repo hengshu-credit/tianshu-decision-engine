@@ -9,6 +9,28 @@ function install(page, apiData) {
   return installDistRoutes(page, { origin, liveStatic: Boolean(process.env.E2E_DEV_BASE_URL), apiData })
 }
 
+async function checkScorePalette(formula, type) {
+  const colors = await formula.evaluate(el => {
+    const theme = getComputedStyle(el)
+    const swatch = document.createElement('span').style
+    const color = name => {
+      swatch.color = theme.getPropertyValue('--tianshu-' + name)
+      return swatch.color
+    }
+    return {
+      panel: color('warning-bg'), border: color('warning-border'), label: color('warning-text'),
+      group: color('designer-alt-bg'), groupBorder: color('designer-alt-border'),
+      dimension: color('primary-text'), score: color('success-bg'),
+    }
+  })
+  await expect(formula).toHaveCSS('background-color', colors.panel)
+  await expect(formula).toHaveCSS('border-top-color', colors.border)
+  await expect(formula.locator('.formula-start .formula-literal').first()).toHaveCSS('color', colors.label)
+  if (type === 'SCORE_ADV') await expect(formula.locator('.operand small').first()).toHaveCSS('color', colors.label)
+  await expect(formula.locator('.formula-dimension').first()).toHaveCSS('color', type === 'SCORE_ADV' ? colors.dimension : colors.label)
+  return colors
+}
+
 for (const [type, sample] of Object.entries(samples)) {
   test('业务预览 · ' + sample.label + ' 通过审批界面查看具体差异', async ({ page }, info) => {
     const request = { id: '900', requestNo: 'AUDIT-900', resourceType: type === 'EXPERIMENT' ? 'EXPERIMENT' : 'RULE',
@@ -46,6 +68,12 @@ for (const [type, sample] of Object.entries(samples)) {
       await expect(preview.locator('.score-formula')).toHaveCount(2)
       await expect(preview.locator('.score-formula .operand.changed')).toHaveCount(2)
       await expect(preview.locator('.score-formula .is-hit, .score-formula .branch-hit')).toHaveCount(0)
+      const formula = preview.locator('.right .score-formula')
+      const colors = await checkScorePalette(formula, type)
+      const unchanged = formula.locator('.operand:not(.changed)')
+      await expect(unchanged).toHaveCSS('background-color', colors.group)
+      await expect(unchanged).toHaveCSS('border-top-color', colors.groupBorder)
+      await expect(formula.locator('.operand.changed')).not.toHaveCSS('background-color', colors.group)
       await expect(preview.locator('.left .expression code')).toHaveText(type === 'SCORE'
         ? ['满足（月收入 ≥ 5000）时计 40 × 2', '满足（逾期次数 > 0）时计 -20'] : ['0.8 × (月收入 × 2)', '(逾期次数)'])
       await expect(preview.locator('.right .expression code')).toHaveText(type === 'SCORE'
@@ -116,14 +144,14 @@ for (const type of ['TABLE','RULE_SET','FLOW','TREE','SCORE','SCORE_ADV','CROSS'
       await expect(hits.locator('.branch-hit')).toHaveText(type === 'SCORE'
         ? ['月收入(5500) ≥ 5000 → 50']
         : ['月收入(5500) ≥ 5000 → 40', '逾期次数(0) = 0 → 20'])
-      const neutral = await area.locator('.sc-table thead th').first().evaluate(el => getComputedStyle(el).backgroundColor)
+      const colors = await checkScorePalette(area.locator('.score-formula'), type)
       for (const hit of await hits.all()) {
-        await expect(hit).toHaveCSS('background-color', neutral)
+        await expect(hit).toHaveCSS('background-color', colors.group)
         await expect(hit).toHaveCSS('box-shadow', 'none')
         await expect(hit).toHaveCSS('border-top-width', '1px')
         await expect(hit).not.toHaveCSS('border-top-color', 'rgba(0, 0, 0, 0)')
-        await expect(hit.locator('.branch-hit .chosen')).not.toHaveCSS('background-color', neutral)
-        await expect(hit.locator('.branch-hit .chosen')).not.toHaveCSS('background-color', 'rgba(0, 0, 0, 0)')
+        await expect(hit).not.toHaveCSS('border-top-color', colors.groupBorder)
+        await expect(hit.locator('.branch-hit .chosen')).toHaveCSS('background-color', colors.score)
       }
       await expect(formula.locator('.term-value')).toHaveText(type === 'SCORE' ? ['100'] : ['80', '20'])
       await expect(formula.locator('.formula-total')).toHaveText(type === 'SCORE' ? '= 600' : '= 400')

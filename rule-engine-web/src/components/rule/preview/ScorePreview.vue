@@ -70,18 +70,21 @@
       <span v-if="advanced">组得分 = 组权重 × 各维度（原始分 × 维度权重）之和。每个维度按顺序取首个满足项，全部未命中计 0 分。</span>
       <span v-else>加权分 = 原始分 × 权重。仅命中项计入总分。</span>
     </div>
-    <section class="score-formula" aria-label="计算公式预览">
+    <section class="score-formula" :class="{ 'advanced-formula': advanced }" aria-label="计算公式预览">
       <h4>计算公式预览</h4>
       <div class="expression" :class="{ many: visibleTerms.length > 3 }">
-        <strong v-if="running && verified && !visibleTerms.length">{{ resultName }} <span class="formula-total">= {{ displayScore(total) }}</span></strong>
-        <strong v-else>{{ resultName }} = {{ initialScore }}</strong>
+        <strong class="formula-start">
+          <span class="formula-literal">{{ resultName }}</span>
+          <span v-if="running && verified && !visibleTerms.length" class="formula-total"> = {{ displayScore(total) }}</span>
+          <template v-else> = <span class="formula-literal">{{ initialScore }}</span></template>
+        </strong>
         <span v-for="term in visibleTerms" :key="term.key" class="term">
           <b>+</b>
           <span class="operand" :class="{ changed: term.changed, 'is-hit': running, multiple: term.dimensions.length > 1 }">
             <small v-if="term.label">{{ term.label }}</small>
             <code>
               <span v-if="advanced" class="group-factor" :class="{ 'weight-change': term.groupChanged }" title="组权重"><template
-                v-if="term.groupWeight !== 1 || term.groupChanged">{{ term.groupWeight }} × </template>(</span>
+                v-if="term.groupWeight !== 1 || term.groupChanged"><span class="formula-literal">{{ term.groupWeight }}</span> × </template>(</span>
               <template v-for="(dimension, i) in term.dimensions" :key="dimension.key">
                 <span v-if="i" class="plus"> + </span>
                 <span class="formula-dimension">
@@ -91,10 +94,10 @@
                       v-if="token.actual != null">(<b class="formula-reading" title="实际值">{{ token.actual }}</b>)</template></template>
                     <template v-if="!advanced && !running">）时计 </template>
                     <template v-if="running"> → </template>
-                    <span v-if="dimension.score != null" :class="{ chosen: running, 'term-value': running && verified && !term.calculated }">{{ dimension.score }}</span>
+                    <span v-if="dimension.score != null" :class="{ 'formula-literal': !running, chosen: running, 'term-value': running && verified && !term.calculated }">{{ dimension.score }}</span>
                   </span>
                   <span v-if="dimension.weight !== 1 || dimension.weightChanged" class="dimension-factor"
-                    :class="{ 'weight-change': dimension.weightChanged }" :title="advanced ? '维度权重' : '权重'"> × {{ dimension.weight }}</span>
+                    :class="{ 'weight-change': dimension.weightChanged }" :title="advanced ? '维度权重' : '权重'"> × <span :class="{ 'formula-literal': !advanced }">{{ dimension.weight }}</span></span>
                 </span>
               </template>
               <span v-if="advanced">)</span>
@@ -278,16 +281,30 @@ tbody th,td[rowspan]:not([rowspan="1"]) { background: var(--tianshu-bg-soft); }
 .score-note { font-size: 12px; line-height: 1.6; padding: 10px 14px; background: var(--tianshu-bg-soft); border: 1px solid var(--tianshu-border-subtle); border-top: 0; }
 .score-formula {
   --score-hit-line: color-mix(in srgb, var(--tianshu-success-text) 60%, var(--tianshu-success-border));
-  margin-top: 16px; padding: 14px 16px; border: 1px solid var(--tianshu-border-subtle); border-radius: 6px;
+  --score-dimension-text: var(--tianshu-primary-text);
+  margin-top: 16px; padding: 14px 16px; border-radius: 6px;
+  background: var(--tianshu-warning-bg);
+  border: 1px solid var(--tianshu-warning-border);
 }
-.score-formula h4 { font-size: 14px; margin: 0 0 12px; }
+/* 深色下公式底色与审批差异色叠加，维度文字需要比普通表面更亮。 */
+[data-theme="dark"] .score-formula {
+  --score-dimension-text: color-mix(in srgb, var(--tianshu-primary-text) 65%, var(--tianshu-text-primary));
+}
+.score-formula h4 { font-size: 14px; margin: 0 0 12px; color: var(--tianshu-text-primary); }
 .expression, .term { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; line-height: 1.65; overflow-wrap: anywhere; }
 .term { min-width: 0; max-width: 100%; flex-wrap: nowrap; }
-.term > b, .plus { color: var(--tianshu-text-tertiary); }
-.operand { min-width: 0; background: var(--tianshu-bg-muted); border: 1px solid transparent; border-radius: 4px; padding: 5px 9px; overflow-wrap: anywhere; }
-.operand.changed { box-shadow: inset 0 0 0 1px var(--preview-accent); background: var(--preview-fill); }
-.operand small { display: block; font-weight: 600; font-size: 12px; color: var(--tianshu-text-secondary); }
+.formula-start, .term > b, .plus, .group-factor { color: var(--tianshu-text-secondary); }
+.formula-literal { background: rgba(0, 0, 0, 0.05); color: var(--tianshu-warning-text); padding: 1px 5px; border-radius: 3px; font-family: Consolas, monospace; }
+.operand {
+  min-width: 0; border-radius: 4px; padding: 5px 9px; overflow-wrap: anywhere;
+  background: var(--tianshu-designer-alt-bg);
+  border: 1px solid var(--tianshu-designer-alt-border);
+  color: var(--tianshu-warning-text);
+}
+.operand.changed { border-color: var(--preview-accent); background: var(--preview-fill); }
+.operand small { display: block; font-weight: 600; font-size: 12px; }
 .operand code { font: 13px/1.8 Consolas, monospace; }
+.advanced-formula .formula-dimension { color: var(--score-dimension-text); }
 .operand.is-hit:not(.multiple) { border-color: var(--score-hit-line); }
 .multiple.is-hit .formula-dimension {
   display: inline-block;
@@ -300,7 +317,7 @@ tbody th,td[rowspan]:not([rowspan="1"]) { background: var(--tianshu-bg-soft); }
 }
 .group-factor, .dimension-factor { white-space: nowrap; }
 .weight-change { font-weight: 700; text-decoration: underline; text-underline-offset: 3px; }
-.formula-reading { color: var(--tianshu-primary-text); }
+.formula-reading { color: var(--score-dimension-text); }
 .chosen { font-weight: 700; color: var(--tianshu-success-text); background: var(--tianshu-success-bg); padding: 1px 3px; border-radius: 3px; }
 .expression.many { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 390px), 1fr)); }
 .many > :not(.term) { grid-column: 1 / -1; }
