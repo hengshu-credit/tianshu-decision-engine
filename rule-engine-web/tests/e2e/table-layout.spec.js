@@ -92,6 +92,72 @@ for (const colorScheme of ['LIGHT', 'DARK']) {
   }
 }
 
+function editableListData(route) {
+  const apiData = listData(route)
+  apiData.set('/api/rule/governance/workspaces/states', ({ url }) => url.searchParams.get('ids').split(',').map(resourceId => ({
+    resourceId, effectiveStatus: 'ACTIVE', requestStatus: 'EDITING', action: 'UPDATE', owned: true,
+  })))
+  apiData.set('/api/rule/test-data/rules', [{ id: 41, projectId: 1, name: '订单编号', generator: 'UUID', valueType: 'STRING', builtin: false }])
+  apiData.set('/api/rule/sftp/list', { records: [{ id: 51, scope: 'GLOBAL', datasourceCode: 'EXTERNAL', datasourceName: '外部文件源', status: 1 }], total: 1 })
+  apiData.set('/api/rule/python-environment/list', [{ id: 'a'.repeat(64), resourceId: 61, name: '审批中环境', publicationStatus: 'PENDING', requestId: 62 }])
+  apiData.set('/api/rule/ledger/events', [])
+  apiData.set('/api/rule/ledger/timeline', { records: [], total: 0 })
+  apiData.set('/api/rule/ledger/articles', { records: [{ id: 71, title: '文章草稿', scope: 'GLOBAL', hasDraft: true, canEdit: true }], total: 1 })
+  return apiData
+}
+
+// 用同一行同时触发条件按钮，避免分别测试“发布”和“枚举”时漏掉最宽组合。
+for (const [route, tab, labels] of [
+  ['variable', '变量列表', ['详情', '编辑', '测试', '版本', '发布', '枚举', '删除']],
+  ['variable', 'MOCK 规则', ['测试', '编辑', '关联字段', '删除']],
+  ['sftp', '数据源配置', ['编辑', '测试', '版本', '发布', '删除']],
+  ['model', 'Python 环境', ['详情', '克隆', '版本', '查看审批']],
+  ['ledger', '文章管理', ['继续编辑', '发布', '版本', '删除草稿']],
+]) {
+  test(`${tab} 全部行操作同时显示时不裁剪末尾按钮`, async ({ page }) => {
+    const apiData = editableListData(route)
+    const origin = process.env.E2E_DEV_BASE_URL || 'http://tianshu.local'
+    const { assertClean } = await installDistRoutes(page, { apiData, origin, liveStatic: Boolean(process.env.E2E_DEV_BASE_URL) })
+    await page.setViewportSize({ width: 1100, height: 900 })
+    await page.goto(`${origin}/#/${route}`)
+    await page.getByRole('tab', { name: tab, exact: true }).click()
+    const cell = page.locator('.management-table:visible td.table-operation-column > .cell').last()
+    const buttons = cell.getByRole('button')
+    await expect(buttons).toHaveText(labels)
+    await expect(buttons.last()).toBeInViewport({ ratio: 1 })
+    expect(await cell.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1)
+    expect(await buttons.last().evaluate(uncovered)).toBe(true)
+    assertClean()
+  })
+}
+
+test('侧栏展开的窄窗口仍能查看变量编码并操作枚举草稿', async ({ page }) => {
+  await page.setViewportSize({ width: 820, height: 900 })
+  const origin = process.env.E2E_DEV_BASE_URL || 'http://tianshu.local'
+  const { assertClean } = await installDistRoutes(page, { apiData: editableListData('variable'), origin, liveStatic: Boolean(process.env.E2E_DEV_BASE_URL) })
+  await page.goto(origin + '/#/variable')
+  const table = page.locator('.var-list-section .management-table')
+  const remove = table.getByRole('button', { name: '删除', exact: true })
+  await expect(table.getByRole('button', { name: '发布', exact: true })).toBeVisible()
+  await remove.scrollIntoViewIfNeeded()
+  expect(await table.locator('tbody td').first().evaluate(uncovered)).toBe(true)
+  const code = table.getByRole('cell', { name: 'credit_status' })
+  await code.evaluate(el => el.scrollIntoView({ inline: 'start', block: 'nearest' }))
+  await expect.poll(() => code.evaluate(uncovered)).toBe(true)
+  await expect(remove).toBeInViewport({ ratio: 1 })
+  await page.setViewportSize({ width: 780, height: 900 })
+  await expect(remove).not.toBeInViewport()
+  await scrollMobileTable(page, table)
+  await expect(remove).toBeInViewport({ ratio: 1 })
+  await remove.click()
+  const dialog = page.getByRole('dialog', { name: '确认删除' })
+  await expect(dialog).toContainText('授信状态')
+  await dialog.getByRole('button', { name: '取消' }).click()
+  await page.setViewportSize({ width: 1280, height: 900 })
+  await expect(table.getByRole('columnheader', { name: '状态' })).toHaveCSS('position', 'sticky')
+  assertClean()
+})
+
 // 仅断言可见无法发现其它列盖在数据之上，取单元格的实际命中元素。
 function uncovered(cell) {
   const box = cell.getBoundingClientRect()

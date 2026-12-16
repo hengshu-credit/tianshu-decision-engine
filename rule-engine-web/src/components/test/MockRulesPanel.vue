@@ -1,7 +1,7 @@
 <template>
   <test-directory-table v-model:filters="filters" :columns="columns" :rows="pageRows" :loading="loading" :error="error"
     :suggestions="suggestions" :storage-key="columnStorageKey" placeholder="规则名称、方法或匹配字段"
-    empty-text="暂无匹配规则" :action-width="230" :create-label="canCreate ? '新增规则' : ''"
+    empty-text="暂无匹配规则" :action-width="operationColumnWidth(['测试', '编辑', '关联字段', '删除'])" :create-label="canCreate ? '新增规则' : ''"
     @search="search" @reset="reset" @refresh="load" @create="edit()">
     <template #filters>
       <el-form-item label="MOCK 分类"><el-select v-model="filters.category" clearable filterable placeholder="全部" style="width: 160px">
@@ -57,6 +57,7 @@ import TestDirectoryTable from './TestDirectoryTable.vue'
 import ScopeProjectFields from '@/components/common/ScopeProjectFields.vue'
 import FakerArgumentsEditor from './FakerArgumentsEditor.vue'
 import { parseExactJson, stringifyExactJson } from '@/utils/exactJson'
+import { operationColumnWidth } from '@/utils/operationColumnWidth'
 import MockFieldBindings from './MockFieldBindings.vue'
 import { previewMockRule, listMockRules, saveMockRule, deleteMockRule } from '@/api/testData'
 import { hasPermission } from '@/security/permissionState'

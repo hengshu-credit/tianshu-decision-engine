@@ -35,7 +35,7 @@
           <template v-else>{{ row[column.key] || '—' }}</template>
         </template>
       </el-table-column>
-      <el-table-column class-name="table-operation-column" :show-overflow-tooltip="false" label="操作" width="250" fixed="right" align="center">
+      <el-table-column class-name="table-operation-column" :show-overflow-tooltip="false" label="操作" :width="operationColumnWidth(['编辑', '测试', '版本', '发布', '删除'])" fixed="right" align="center">
         <template #default="{ row }">
           <template v-if="row === engineRow">
             <engine-sftp-settings />
@@ -87,6 +87,7 @@ import GovernancePublishAction from '@/components/GovernancePublishAction.vue'
 import ScopeProjectFields from '@/components/common/ScopeProjectFields.vue'
 import TableColumnSettings from '@/components/common/TableColumnSettings.vue'
 import { routeProjectId, withProjectContext } from '@/utils/projectContext'
+import { operationColumnWidth } from '@/utils/operationColumnWidth'
 import { hasPermission } from '@/security/permissionState'
 import credentialEditMixin from '@/mixins/credentialEditMixin'
 import configurationDraftMixin from '@/mixins/configurationDraftMixin'
@@ -128,6 +129,7 @@ export default {
   created() { this.query.projectId = routeProjectId(this.$route, this.$store?.state?.currentProject) },
   mounted() { this.load() },
   methods: {
+    operationColumnWidth,
     async load() {
       if (!this.canViewSources) { this.rows = []; this.total = 0; return }
       const requestId = ++this.listRequestId

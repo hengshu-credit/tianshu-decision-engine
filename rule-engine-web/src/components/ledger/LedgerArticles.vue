@@ -18,7 +18,7 @@
         <el-table-column v-if="column === 'owner'" prop="ownerName" label="作者" width="110" />
         <el-table-column v-if="column === 'time'" label="更新时间" width="170"><template #default="{ row }">{{ time(row.updateTime) }}</template></el-table-column>
       </template>
-      <el-table-column label="操作" :width="operationColumnWidth(['编辑', '发布', '版本', '删除草稿'])" fixed="right" class-name="table-operation-column"><template #default="{ row }"><div class="table-operation-group"><el-button v-if="row.canEdit" link type="primary" @click="edit(row)">{{ row.hasDraft ? '继续编辑' : '编辑' }}</el-button><el-button v-if="row.canEdit && row.hasDraft" link type="success" @click="edit(row, true)">发布</el-button><ledger-versions :article-id="row.id" @changed="load" /><el-button v-if="row.canEdit && row.hasDraft" link type="danger" @click="discard(row)">删除草稿</el-button></div></template></el-table-column>
+      <el-table-column label="操作" :width="operationColumnWidth(['继续编辑', '发布', '版本', '删除草稿'])" fixed="right" class-name="table-operation-column"><template #default="{ row }"><div class="table-operation-group"><el-button v-if="row.canEdit" link type="primary" @click="edit(row)">{{ row.hasDraft ? '继续编辑' : '编辑' }}</el-button><el-button v-if="row.canEdit && row.hasDraft" link type="success" @click="edit(row, true)">发布</el-button><ledger-versions :article-id="row.id" @changed="load" /><el-button v-if="row.canEdit && row.hasDraft" link type="danger" @click="discard(row)">删除草稿</el-button></div></template></el-table-column>
       <template #empty><el-empty description="暂无文章，可新建文章并保存草稿" /></template>
     </el-table>
     <el-pagination :current-page="page" :page-size="size" :total="total" layout="total, prev, pager, next" @current-change="changePage" />

@@ -39,7 +39,8 @@
         </el-table-column>
         <el-table-column v-else :prop="key" :label="allColumns.find(item => item.key === key)?.label" min-width="150" />
       </template>
-      <el-table-column label="操作" min-width="230" fixed="right" class-name="table-operation-column">
+      <el-table-column label="操作" :width="operationColumnWidth(['详情', '克隆', '版本', '查看审批'])"
+        fixed="right" class-name="table-operation-column" :show-overflow-tooltip="false">
         <template #default="{ row }">
           <el-button link type="primary" @click="openDetail(row)">详情</el-button>
           <el-button v-if="canBuild" link type="primary" @click="openBuild(row)">克隆</el-button>
@@ -121,6 +122,7 @@ import PythonEnvironmentModels from '@/components/model/PythonEnvironmentModels.
 import { buildPythonEnvironment, createPythonEnvironmentPublication, getPythonEnvironment, getPythonEnvironmentJob, getPythonProfiles, listPythonEnvironments } from '@/api/pythonModel'
 import { submitGovernanceRequest } from '@/api/governance'
 import { hasPermission } from '@/security/permissionState'
+import { operationColumnWidth } from '@/utils/operationColumnWidth'
 
 const props = defineProps({ projects: { type: Array, default: () => [] }, contextProjectId: { type: [String, Number], default: null }, active: Boolean })
 defineEmits(['approval'])

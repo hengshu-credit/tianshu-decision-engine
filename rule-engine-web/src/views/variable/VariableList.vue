@@ -239,7 +239,7 @@
                 ></governance-resource-status>
               </template>
             </el-table-column>
-            <el-table-column class-name="table-operation-column" :show-overflow-tooltip="false" label="操作" :width="operationColumnWidth(['详情', '编辑', '测试', '版本', '发布', '删除'])" align="center" fixed="right">
+            <el-table-column class-name="table-operation-column" :show-overflow-tooltip="false" label="操作" :width="operationColumnWidth(['详情', '编辑', '测试', '版本', '发布', '枚举', '删除'])" align="center" fixed="right">
               <template v-slot="{ row }">
                 <el-tag v-if="row.systemConstant" size="small" type="info">{{ row.varSource === 'ENGINE' ? '引擎内部字段' : '系统常量' }} · 只读</el-tag>
                 <template v-else>
@@ -5782,6 +5782,7 @@ export default {
   text-decoration: underline;
 }
 .var-tabs {
+  container: variable-tabs / inline-size;
   margin-bottom: 16px;
 }
 .tab-filter-row {
@@ -5805,7 +5806,21 @@ export default {
   flex: 0 0 auto;
   margin-left: auto;
 }
-@media (max-width: 768px) {
+/* 至少留出变量编码列的 130px。空间不足时先解除状态列（160px），再解除操作列（376px）的固定。 */
+@container variable-tabs (width < 666px) {
+  .var-list-section :deep(.el-table-fixed-column--right:not(.table-operation-column)) {
+    position: static !important;
+  }
+  .var-list-section :deep(.el-table-fixed-column--right:not(.table-operation-column)::before) {
+    display: none;
+  }
+}
+@container variable-tabs (width < 506px) {
+  .var-list-section :deep(.table-operation-column) {
+    position: static !important;
+  }
+}
+@container variable-tabs (max-width: 768px) {
   .tab-filter-row {
     flex-wrap: wrap;
   }
