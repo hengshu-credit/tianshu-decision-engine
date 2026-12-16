@@ -1,4 +1,5 @@
 const { expect, test } = require('@playwright/test')
+const { pathToFileURL } = require('node:url')
 const { installDistRoutes } = require('./support/distRoutes.cjs')
 const { createDetailApiData } = require('./support/detailFixtures.cjs')
 const { createManagementApiData } = require('./support/managementFixtures.cjs')
@@ -121,6 +122,52 @@ test('模型字段数按实际数量显示数字进出，旧列表缺少汇总�
   }
   expect(requests.filter(r => /\/model\/\d+$/.test(new URL(r.url).pathname)).map(r => new URL(r.url).pathname)).toEqual(['/api/rule/model/42'])
   assertClean()
+})
+
+test('项目 API 导出目录的说明、规则和实验等高，类型标识等大且相邻状态清晰', async ({ page }, testInfo) => {
+  const origin = process.env.E2E_DEV_BASE_URL || 'http://tianshu.local'
+  const apiData = createManagementApiData()
+  const project = apiData.get('/api/rule/project/list').records[0]
+  const longName = '授信准入评估与贷中风险监测的长名称接口'
+  apiData.set(`/api/rule/project/${project.id}/api-doc`, {
+    project,
+    rules: [{ id: 8, ruleName: longName, ruleCode: 'CREDIT_CHECK_LONG_RULE_CODE' }],
+    experiments: [{ experimentName: '策略分流', experimentCode: 'SPLIT' }]
+  })
+  const harness = await installDistRoutes(page, { apiData, origin, liveStatic: Boolean(process.env.E2E_DEV_BASE_URL) })
+  await page.goto(origin + '/index.html#/project')
+  const download = page.waitForEvent('download')
+  await page.getByRole('row').filter({ hasText: project.projectName }).getByRole('button', { name: 'API', exact: true }).click()
+  const file = testInfo.outputPath('project-api.html')
+  await (await download).saveAs(file)
+  await page.goto(pathToFileURL(file).href)
+  await page.evaluate(() => document.fonts.ready)
+  const rows = page.locator('.nav-items .nav-link')
+  await expect(rows).toHaveCount(3)
+  await expect(rows.first()).toHaveText('接入说明')
+  await expect(rows.nth(1)).toHaveAttribute('title', new RegExp(longName))
+  for (const width of [1440, 1024, 320]) {
+    await page.setViewportSize({ width, height: 800 })
+    await rows.last().hover()
+    const layout = await rows.evaluateAll(items => items.map(row => {
+      const type = row.firstElementChild.getBoundingClientRect()
+      const style = getComputedStyle(row)
+      return { height: row.getBoundingClientRect().height, typeWidth: type.width, typeHeight: type.height,
+        divider: style.borderBottomWidth, background: style.backgroundColor, overflow: row.scrollWidth - row.clientWidth }
+    }))
+    expect(layout[0].typeWidth).toBeGreaterThan(0)
+    for (const row of layout) {
+      expect(row.height).toBe(layout[0].height)
+      expect(row.typeHeight).toBe(layout[0].typeWidth)
+      expect(row.typeWidth).toBe(layout[0].typeWidth)
+      expect(row.divider).not.toBe('0px')
+      expect(row.overflow).toBeLessThanOrEqual(1)
+    }
+    expect(layout[1].background).not.toBe(layout[2].background)
+  }
+  await rows.first().click()
+  await expect(page.locator('#overview')).toBeVisible()
+  harness.assertClean()
 })
 
 const pages = [

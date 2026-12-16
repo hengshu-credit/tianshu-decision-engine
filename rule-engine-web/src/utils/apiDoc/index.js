@@ -88,7 +88,10 @@ function renderGuide(doc) {
 
 function renderNavigation(doc, logoSvg, brand) {
   const endpoints = [...doc.rules.map(rule => ({ value: rule.id || rule.ruleCode, name: rule.ruleName, code: rule.ruleCode })), ...doc.experiments.map(item => ({ value: item.id, name: item.experimentName, code: item.experimentCode }))]
-  const endpointLinks = endpoints.map((item, index) => `<button class="nav-link endpoint-link${index === 0 ? ' active' : ''}" type="button" data-endpoint-nav="${escapeHtml(item.value)}" title="${escapeHtml(item.name || item.code)} · ${escapeHtml(item.code)}"><span class="nav-method">POST</span><span class="nav-endpoint-text"><span>${escapeHtml(item.name || item.code)}</span><code>${escapeHtml(item.code)}</code></span></button>`).join('')
+  const endpointLinks = endpoints.map((item, index) => `<button class="nav-link endpoint-link${index === 0 ? ' active' : ''}" type="button" data-endpoint-nav="${escapeHtml(item.value)}" title="${escapeHtml(item.name || item.code)} · ${escapeHtml(item.code)}">
+    <span class="nav-type nav-method">POST</span>
+    <span class="nav-endpoint-text"><span>${escapeHtml(item.name || item.code)}</span><code>${escapeHtml(item.code)}</code></span>
+  </button>`).join('')
   return `<nav class="nav" aria-label="文档目录">
   <div class="brand">
     <div class="brand-header-title">
@@ -101,7 +104,7 @@ function renderNavigation(doc, logoSvg, brand) {
     <div class="nav-title">接口文档 <span>${endpoints.length} 个接口</span></div>
     <label class="nav-search"><span class="sr-only">搜索接口名称或编码</span><input id="endpoint-search" type="search" placeholder="搜索名称或编码" autocomplete="off"></label>
     <div class="nav-items">
-      <a class="nav-link guide-link" href="#overview">${guideIcon}接入说明</a>
+      <a class="nav-link guide-link" href="#overview"><span class="nav-type">${guideIcon}</span>接入说明</a>
       ${endpointLinks || '<div class="empty">暂无已发布接口</div>'}
       <p id="endpoint-search-empty" class="muted" hidden>没有匹配的接口</p>
     </div>
