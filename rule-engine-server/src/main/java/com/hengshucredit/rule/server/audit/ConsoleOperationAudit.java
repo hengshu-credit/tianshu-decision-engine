@@ -3,6 +3,7 @@ package com.hengshucredit.rule.server.audit;
 import com.hengshucredit.rule.model.ApiResponse;
 
 import com.hengshucredit.rule.model.entity.ConsoleOperationLog;
+import com.hengshucredit.rule.server.system.SystemSettingChanges;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import lombok.RequiredArgsConstructor;
@@ -17,6 +18,7 @@ import java.util.Map;
 @RequiredArgsConstructor
 public class ConsoleOperationAudit implements HandlerInterceptor {
     static final String STATE = ConsoleOperationAudit.class.getName();
+    private static final int SUMMARY_LIMIT = 160;
     private final OperationLogMetadataResolver metadata;
 
     static class State {
@@ -75,7 +77,13 @@ public class ConsoleOperationAudit implements HandlerInterceptor {
         Object approvalId = OperationLogMetadataResolver.property(data, "approvalRequestId");
         if (approvalId != null && approvalId.toString().matches("[0-9]{1,19}")) state.approvalId = approvalId.toString();
         state.deletionApproval = "DELETE".equals(state.log.getAction()) && Boolean.FALSE.equals(OperationLogMetadataResolver.property(data, "deleted")) && state.approvalId != null;
-        if (data instanceof com.hengshucredit.rule.server.governance.GovernanceRequestView) state.governanceAction = governanceAction(data);
+        if (data instanceof com.hengshucredit.rule.server.governance.GovernanceRequestView view) {
+            state.governanceAction = governanceAction(data);
+            if ("SYSTEM_SETTING".equals(view.resourceType())) {
+                if (view.id() != null) state.approvalId = view.id().toString();
+                if ("APPROVE".equals(state.log.getAction()) && !"APPROVED".equals(view.status())) state.executionFailed = true;
+            }
+        }
         metadata.describe(state.log, data);
     }
 
@@ -85,7 +93,31 @@ public class ConsoleOperationAudit implements HandlerInterceptor {
         if (!state.authorized) metadata.request(state.log, request, null);
         if (state.page != null) metadata.page(state.log, state.page);
         if (state.authorized && !"DENIED".equals(state.log.getOutcome())) completeMetadata(state.log);
-        state.log.setChangeSummary(limit(summary(state), 160));
+        String setting = "SYSTEM_SETTING".equals(state.log.getTargetType()) ? settingSummary(request, state) : null;
+        state.log.setChangeSummary(limit(setting != null ? setting : summary(state), SUMMARY_LIMIT));
+    }
+
+    private String settingSummary(HttpServletRequest request, State state) {
+        var record = state.log;
+        boolean success = "SUCCESS".equals(record.getOutcome());
+        String action = switch (record.getRequestPath()) {
+            case "/api/rule/system/settings/mail/test" -> "发送测试邮件";
+            case "/api/rule/system/settings/assets" -> "上传图片";
+            case "/api/rule/system/settings/fonts" -> "上传字体文件";
+            case "/api/rule/system/settings/brand" -> "保存配置";
+            case "/api/rule/governance/drafts" -> "保存草稿";
+            default -> switch (record.getAction()) {
+                case "SUBMIT" -> "提交审批";
+                case "APPROVE" -> success ? "审批通过并生效" : "审批未生效";
+                case "REJECT" -> "驳回审批";
+                case "CANCEL" -> "撤销申请";
+                case "UPDATE" -> record.getRequestPath().endsWith("/draft") ? "保存草稿" : null;
+                default -> null;
+            };
+        };
+        if (action == null) return null;
+        if (state.approvalId != null) action += " · 申请单 #" + state.approvalId;
+        return success ? SystemSettingChanges.summary(request, record.getTargetId(), action, SUMMARY_LIMIT) : action;
     }
 
     private void completeMetadata(ConsoleOperationLog record) {

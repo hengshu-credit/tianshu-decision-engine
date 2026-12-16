@@ -38,6 +38,7 @@ public class OperationLogMetadataResolver {
         if (path.startsWith("system/settings")) {
             log.setTargetType("SYSTEM_SETTING");
             String group = path.split("/").length > 2 ? path.split("/")[2] : "brand";
+            if (group.equals("assets") || group.equals("fonts")) group = "brand";
             log.setTargetId(Map.of("brand", "1", "mail", "2", "access", "3", "codes", "4").getOrDefault(group, "1"));
             log.setTargetName(Map.of("brand", "基本信息", "mail", "通知邮箱", "access", "登录与安全", "codes", "对外结果码").getOrDefault(group, "系统配置"));
             return;

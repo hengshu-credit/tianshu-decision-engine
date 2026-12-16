@@ -118,7 +118,11 @@
           <div class="mapping-preview"><div><strong>返回效果预览</strong><el-select v-model="previewCode"><el-option v-for="row in catalog" :key="row.code" :label="`${row.code} · ${row.message}`" :value="row.code" /></el-select></div><div class="settings-pair"><section><small>系统默认</small><pre>{{ mappingPreview.original }}</pre></section><section><small>对外返回 · HTTP {{ mappingPreview.httpStatus }}</small><pre>{{ mappingPreview.external }}</pre></section></div></div>
         </template>
       </el-tab-pane>
-      <el-tab-pane lazy v-if="canAudit" label="变更记录" name="history"><el-table :data="history" border><el-table-column label="时间" min-width="160"><template #default="{ row }">{{ row.createTime ? String(row.createTime).replace('T', ' ').slice(0, 19) : '—' }}</template></el-table-column><el-table-column prop="username" label="操作人" min-width="120" /><el-table-column prop="changeSummary" label="变更内容" min-width="260" /><el-table-column label="结果" width="100"><template #default="{ row }">{{ { SUCCESS: '成功', FAILED: '失败', DENIED: '拒绝' }[row.outcome] || row.outcome }}</template></el-table-column></el-table><el-pagination v-model:current-page="historyPage" :page-size="tablePageSize" :total="historyTotal" layout="total, prev, pager, next" @current-change="loadHistory" /></el-tab-pane>
+      <el-tab-pane lazy v-if="canAudit" label="变更记录" name="history">
+        <setting-history v-if="tab === 'history'" :records="history" @locate="locateSetting" />
+        <el-pagination v-model:current-page="historyPage" :page-size="tablePageSize" :total="historyTotal"
+                       layout="total, prev, pager, next" @current-change="loadHistory" />
+      </el-tab-pane>
     </el-tabs>
     <div v-if="tab !== 'history'" class="settings-footer"><small>{{ draft ? draft.status === 'EDITING' ? '草稿已保存，尚未提交审批' : '审批处理中，已生效配置保持不变' : dirty ? '有未保存的修改' : '当前为已生效配置' }}</small><div><el-button :disabled="!dirty || saving || fontBusy || configurationUnavailable" @click="cancelChanges">取消修改</el-button><el-button v-if="tab !== 'brand'" :disabled="!writable || !dirty" :loading="saving" @click="saveDraft">保存草稿</el-button><el-button v-if="tab === 'brand'" type="primary" :disabled="!writable || !dirty || fontBusy || !fontValid" :loading="saving" @click="saveBrand">保存配置</el-button><el-button v-else type="primary" :disabled="!canSubmit || (!dirty && !draft) || (draft && draft.status !== 'EDITING')" :loading="saving" @click="submit">提交审批</el-button><el-button v-if="draft && hasApprovalView" @click="$router.push('/approval/' + draft.id)">查看审批</el-button></div></div>
     <el-dialog v-model="testDialog" title="发送测试邮件" width="460px" :close-on-click-modal="false"><el-form label-position="top"><el-form-item label="测试收件人" required><el-input v-model="testRecipient" type="email" placeholder="仅用于本次测试" /></el-form-item></el-form><p>将使用当前表单配置发送真实测试邮件。</p><template #footer><el-button :disabled="testing" @click="testDialog = false">取消</el-button><el-button type="primary" :loading="testing" @click="sendTest">发送测试邮件</el-button></template></el-dialog>
@@ -126,6 +130,7 @@
 </template>
 
 <script>
+import SettingHistory from './SettingHistory.vue'
 import { DEFAULT_TABLE_PAGE_SIZE } from '@/constants/pagination'
 import { pageTabState } from '@/mixins/pageTabState'
 import DismissibleGuidance from '@/components/common/DismissibleGuidance.vue'
@@ -147,7 +152,7 @@ const groups = { brand: 1, mail: 2, access: 3, codes: 4 }
 export default {
   mixins: [pageTabState('tab', vm => ['brand','mail','access','codes', ...(vm.canAudit ? ['history'] : [])])],
   name: 'SystemSettings',
-  components: { DismissibleGuidance, NavigationBrand, LoginPage, WatermarkSettings, FontSettings },
+  components: { SettingHistory, DismissibleGuidance, NavigationBrand, LoginPage, WatermarkSettings, FontSettings },
   data: () => ({ tablePageSize: DEFAULT_TABLE_PAGE_SIZE, fontBusy: false, fontValid: true, tabLoading: false, tabError: '', tabRequestId: 0, imageAccept: BRAND_IMAGE_ACCEPT, brandImageFields: [{ id: 'logoId', url: 'logoUrl', label: '系统 Logo' }, { id: 'faviconId', url: 'faviconUrl', label: '浏览器图标' }], tab: 'brand', form: {}, saved: {}, drafts: {}, effectiveAccess: {}, catalog: [], managed: {}, history: [], historyPage: 1, historyTotal: 0, brand: systemBrand, loading: false, saving: false, mailPassword: '', assetPreviews: {}, codeSearch: '', codeGroup: '', codePage: 1, previewCode: '000000', testDialog: false, testRecipient: '', testing: false, mailEvidence: null, mailGeneration: 0, mailTemplate: 'reset', codeGroups: [{ value: '0', label: '成功' }, { value: '1', label: '请求参数' }, { value: '2', label: '规则与模型' }, { value: '3', label: '身份与权限' }, { value: '4', label: '执行与限流' }, { value: '5', label: '资源与额度' }, { value: '6', label: '外部调用' }, { value: '7', label: '治理与发布' }, { value: '9', label: '系统异常' }] }),
   computed: {
     canEdit() { return hasPermission('system:edit') },
@@ -255,6 +260,37 @@ export default {
     beforeTabLeave() { return this.confirmLeave() },
     cancelChanges() { this.form[this.tab] = clone(this.saved[this.tab]); this.mailPassword = ''; if (this.tab === 'brand') { Object.values(this.assetPreviews).forEach(URL.revokeObjectURL); this.assetPreviews = {} } },
     loadHistory() { return this.refreshTab('history') },
+    async locateSetting(tab, field = '') {
+      if (this.tab !== 'history' || !this.canAudit || !Object.hasOwn(groups, tab)) return
+      this.tab = tab
+      await this.refreshTab(tab)
+      if (this.tab !== tab || this.tabError) return
+      const code = tab === 'codes' && field.match(/^(\d{6}) \/ /)?.[1]
+      if (code) {
+        this.codeGroup = ''
+        this.codeSearch = code
+        this.codePage = 1
+      }
+      await this.$nextTick()
+      const pane = this.$el.querySelector('#pane-' + tab)
+      if (!pane || this.tab !== tab) return
+      // 只在当前页签内找可见表单。旧版字段更名或当前设置隐藏子项时，退回所属区域。
+      const section = field.startsWith('页面水印 / ') ? pane.querySelector('.watermark-settings')
+        : field.startsWith('引擎字体 / ') ? pane.querySelector('.font-settings') : null
+      const label = field.split('（')[0].replace(/^(页面水印|引擎字体) \/ /, '')
+      let target = Array.from((section || pane).querySelectorAll('.el-form-item__label'))
+        .find(el => el.textContent.trim().split('（')[0] === label)?.closest('.el-form-item')
+      if (code) {
+        const row = Array.from(pane.querySelectorAll('.el-table__row')).find(el => el.cells[0]?.textContent.trim() === code)
+        target = row?.cells[field.endsWith('对外描述') ? 3 : 2]
+      } else if (tab === 'codes') target = pane.querySelector('.code-actions')
+      if (section && !target) target = section.querySelector('header, h3')
+      const location = target || pane
+      location.scrollIntoView({ block: target ? 'center' : 'start', inline: 'nearest' })
+      if (target) {
+        target.animate([{ outline: '2px solid var(--el-color-primary)', outlineOffset: '4px' }, { outline: '2px solid transparent', outlineOffset: '4px' }], 2400)
+      }
+    },
     async selectAsset(file, field) {
       if (!this.canEdit || this.saving) return
       this.saving = true

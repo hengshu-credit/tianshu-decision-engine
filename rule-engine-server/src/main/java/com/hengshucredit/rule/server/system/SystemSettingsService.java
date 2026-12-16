@@ -162,7 +162,9 @@ public class SystemSettingsService {
             if (!"password".equals(key) && !value.containsKey(key)) throw new IllegalArgumentException("配置字段缺失: " + key);
         }
         value.put("settingName", label(group));
-        return secrets.normalize(new ResourceSnapshot(CanonicalJson.write(value), "ACTIVE", draft.secretPayloadCiphertext(), draft.secretDigest()), Set.of("password"));
+        var normalized = secrets.normalize(new ResourceSnapshot(CanonicalJson.write(value), "ACTIVE", draft.secretPayloadCiphertext(), draft.secretDigest()), Set.of("password"));
+        SystemSettingChanges.capture(id, () -> snapshot(id), normalized);
+        return normalized;
     }
 
     public void validate(ResourceSnapshot snapshot) {

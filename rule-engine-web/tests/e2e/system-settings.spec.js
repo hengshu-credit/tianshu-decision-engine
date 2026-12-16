@@ -491,3 +491,49 @@ test('引擎字体：上传、子字体与可变样式、保存失败及离开�
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
   assertClean()
 })
+
+test('变更记录按具体字段定位，历史保存不猜测字段，测试邮件和内部通知各自展示', async ({ page }) => {
+  const data = fixture()
+  const save = { action: 'UPDATE', targetId: '1', requestPath: '/api/rule/system/settings/brand', outcome: 'SUCCESS' }
+  data.history.push(
+    { ...save, id: 5, targetVersion: 'v4', changeSummary: '保存配置 · 系统副标题、页面水印 / 透明度（88% → 72%）' },
+    { ...save, id: 4, targetVersion: 'v3', changeSummary: '修改系统配置「基本信息」 #1（v3） / 系统配置管理页' },
+    { id: 3, action: 'DEBUG', targetId: '2', requestPath: '/api/rule/system/settings/mail/test', changeSummary: '调试系统配置「通知邮箱」 #2 / 系统配置管理页', outcome: 'FAILED' },
+    { id: 2, action: 'NOTIFY', targetId: '1', targetName: '系统邮件通知', changeSummary: '系统配置变更通知已发送', outcome: 'SUCCESS' },
+    { id: 1, action: 'SUBMIT', targetId: '4', changeSummary: '提交审批 · 申请单 #19 · 100002 / 对外描述', outcome: 'SUCCESS' }
+  )
+  const { assertClean } = await installDistRoutes(page, { apiData: data.apiData })
+  await page.goto('http://tianshu.local/index.html#/system/settings')
+  const history = page.getByRole('tab', { name: '变更记录', exact: true })
+  await history.click()
+  const table = page.locator('.setting-history')
+  const rows = table.locator('.el-table__row')
+  await expect(rows).toHaveCount(5)
+  await expect(rows.nth(1)).toContainText('历史记录未保存具体字段')
+  await expect(rows.nth(1)).toContainText('v3')
+  await expect(rows.nth(1)).not.toContainText('透明度')
+  await expect(rows.nth(2)).toContainText('发送测试邮件')
+  await expect(rows.nth(2)).toContainText('失败')
+  await expect(rows.nth(3)).toContainText('系统配置变更通知已发送')
+  await expect(rows.nth(3).getByRole('button')).toHaveCount(0)
+  await expect(table).not.toContainText('系统配置管理页')
+  await rows.first().getByRole('button', { name: '页面水印 / 透明度（88% → 72%）' }).click()
+  const control = page.getByRole('spinbutton', { name: '水印透明度百分比' })
+  await expect(control).toBeInViewport()
+  await expect(control).toHaveValue('88')
+  await history.click()
+  await rows.nth(2).getByRole('button', { name: '通知邮箱' }).click()
+  await expect(page.locator('#pane-mail input[type="email"]')).toBeEnabled()
+  await history.click()
+  await rows.last().getByRole('button', { name: '100002 / 对外描述' }).click()
+  await expect(page.getByPlaceholder('搜索系统码、对外 code 或描述')).toHaveValue('100002')
+  await expect(page.getByPlaceholder('必填字段缺失', { exact: true })).toBeInViewport()
+  await history.click()
+  await page.setViewportSize({ width: 390, height: 844 })
+  await expect(rows.first()).toBeVisible()
+  await expect(rows.first().locator('.metadata')).toBeVisible()
+  await expect(rows.first().getByRole('button', { name: /透明度/ })).toBeInViewport({ ratio: 1 })
+  await expect(rows.nth(2).locator('.result')).toHaveText('失败')
+  await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
+  assertClean()
+})
