@@ -35,6 +35,18 @@ docker compose --env-file .env.server -f docker/compose.yaml logs --follow --tim
 
 统一入口引用包内原文件。不要仅复制 YAML 而遗漏对应的模块、模板和制品。保留随包的空文件 `docker/build.env`，它防止 include 加载目录内遗留的 .env，业务配置仍从命令明确指定的环境文件读取。组件就绪后进入[首次登录](#4-首次登录和业务接入)。
 
+### Kibana 反代和 Python 镜像
+
+选择本机 Kibana 后，按代理位置选择接入方式。在 `KIBANA_PUBLIC_URL` 填写浏览器使用的完整地址，例如 `https://rule.example.com/es`。代理保留 `/es/` 路径。旧安装请在原项目合入对应覆盖并重建 Kibana。
+
+| 选择 | 清单生成的连接方式 |
+| --- | --- |
+| 同机回环或引擎网络 | 宿主机进程使用 `127.0.0.1` 和 `KIBANA_HOST_PORT`。已加入引擎网络的代理使用 `kibana:5601`。 |
+| 独立 NPM 容器网络 | 在 `NPM_NETWORK` 填写 NPM 已加入的网络名。清单只把 Kibana 加入该代理网络，使用 `kibana:5601`。 |
+| 跨主机内网地址 | 在 `TIANSHU_SERVICE_BIND_IP` 填写宿主机持有的可信内网 IPv4 地址。清单同时发布回环和内网端口，代理连接该内网地址和实际映射端口。 |
+
+本机 Python 选择「已导入本机镜像」时，先将校验过的镜像导入 Docker，并将 `PYTHON_RUNTIME_IMAGE` 填为本次实际标签。清单使用 `--no-build --pull never` 启动，并为版本更新追加 `--python-offline`。 [离线镜像步骤](python-model-packages.md#镜像仓库不可达)
+
 ## 目录与服务选择
 
 下面列出新建独立 Compose 安装的实际位置。检查 ZIP 和 Compose 配置时不会创建数据目录。执行解压仅写入选定文件。挂载和卷按启动的服务生效。

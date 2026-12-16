@@ -270,6 +270,19 @@ details pre { margin-top:8px; max-height:300px; overflow:auto }
   <label class="field">新安装目录<input id="destination" value="/root/tianshu-decision-engine" spellcheck="false"></label>
   <div class="heading dependencies"><h2><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 7l10-5 10 5-10 5z M2 12l10 5 10-5M2 17l10 5 10-5"/></svg>服务选择</h2><button type="button" id="local-core" class="text-button">必需服务设为本机</button></div>
   <div id="choices"></div>
+  <label class="field" id="kibana-proxy-field" hidden>Kibana 代理接入
+    <select id="kibanaProxy">
+      <option value="local">同机回环或引擎网络</option>
+      <option value="npm">独立 NPM 容器网络</option>
+      <option value="lan">跨主机内网地址</option>
+    </select>
+  </label>
+  <label class="field" id="python-image-field" hidden>Python 镜像来源
+    <select id="pythonImage">
+      <option value="build">现场构建</option>
+      <option value="offline">已导入本机镜像</option>
+    </select>
+  </label>
   <footer>已有实例请在原目录更新，沿用原项目名、数据卷与主密钥。</footer>
   <button class="compact-toggle" id="finish-settings">完成选择，查看配置</button>
   </div>
@@ -384,6 +397,8 @@ details pre { margin-top:8px; max-height:300px; overflow:auto }
       <div class="heading"><h3>已有项目更新</h3><button data-copy="upgrade">复制更新命令</button></div>
       <p>将新 ZIP 和校验文件上传至原安装目录。在维护窗口备份数据库及配置，再按原拓扑更新应用。保留项目名和数据卷，不替换现场 Compose 文件。</p>
       <pre id="upgrade"></pre>
+      <p>更新前可预览历史目录占用。更新后按现场配置检查服务和入口。</p>
+      <pre id="checks"></pre>
     </section>
     </div>
   </div>
@@ -391,7 +406,7 @@ details pre { margin-top:8px; max-height:300px; overflow:auto }
 </main>
 <script id="plan">
 // Single-file offline catalogue. Contract tests compare these groups with both .env examples.
-function environmentFiles(local, enabled, unified, project, externalNetwork) {
+function environmentFiles(local, enabled, unified, project, externalNetwork, proxyMode) {
   const projectName = unified ? project : 'tianshu-server'
   const server = []
   const client = []
@@ -430,7 +445,9 @@ function environmentFiles(local, enabled, unified, project, externalNetwork) {
   }
   if (enabled('kibana')) {
     required('Kibana', 'KIBANA_PUBLIC_URL=', 'KIBANA_INTERNAL_URL=' + (local('kibana') ? 'http://kibana:5601/es' : ''),
-      ...(local('kibana') && !local('es') ? ['KIBANA_SERVICE_ACCOUNT_TOKEN='] : []))
+      ...(local('kibana') && !local('es') ? ['KIBANA_SERVICE_ACCOUNT_TOKEN='] : []),
+      ...(proxyMode === 'lan' ? ['TIANSHU_SERVICE_BIND_IP='] : []),
+      ...(proxyMode === 'npm' ? ['NPM_NETWORK='] : []))
   }
   if (enabled('clamd')) required('ClamD', 'UPLOAD_ANTIVIRUS_HOST=' + (local('clamd') ? 'upload-clamd' : ''), 'UPLOAD_ANTIVIRUS_PORT=3310')
   if (enabled('python')) {
@@ -511,14 +528,15 @@ function environmentFiles(local, enabled, unified, project, externalNetwork) {
     'RULE_LOG_RETENTION_BATCH_SIZE=1000', 'RULE_LOG_RETENTION_MAX_BATCHES_PER_TABLE=10', 'RULE_LOG_RETENTION_QUERY_TIMEOUT_SECONDS=5',
     'RULE_AUTH_ACCESS_LOG_RETENTION_DAYS=0')
   // 容器内端口与多副本日志目录由服务定义控制，保留源码和额外覆盖文件的参考项。
-  reference('源码开发与额外端口映射', 'SERVER_PORT=8080', 'VITE_PORT=9090', 'VITE_DEV_PROXY=', 'TIANSHU_SERVICE_BIND_IP=',
+  reference('源码开发与额外端口映射', 'SERVER_PORT=8080', 'VITE_PORT=9090', 'VITE_DEV_PROXY=',
+    ...(proxyMode === 'lan' ? [] : ['TIANSHU_SERVICE_BIND_IP=']),
     'EXAMPLE_ENGINE_URLS=', 'COMPOSE_PROJECT_NAME=', 'SPRING_SQL_INIT_CONTINUE_ON_ERROR=false')
   reference('实例标识与本地目录', 'RULE_ENGINE_INSTANCE_ID=', 'RULE_MODEL_STORAGE_DIRECTORY=./data/model-files',
     'RULE_EXECUTION_PERSISTENCE_JOURNAL_DIR=./logs/execution-persistence-journal',
     'RULE_LIST_ACTION_JOURNAL_DIR=./logs/list-action-journal', 'RULE_LIST_ACTION_JOURNAL_SCAN_PARENT=false')
   if (enabled('clamd')) reference('旧版扫描与端口覆盖', 'LEDGER_ANTIVIRUS_HOST=', 'LEDGER_ANTIVIRUS_PORT=3310',
     'LEDGER_ANTIVIRUS_TIMEOUT_MS=10000', ...(local('clamd') ? ['CLAMD_HOST_PORT=3310'] : []))
-  if (local('kibana')) reference('Kibana 证书与代理覆盖', 'KIBANA_ES_CA_FILE=', 'NPM_NETWORK=')
+  if (local('kibana')) reference('Kibana 证书与代理覆盖', 'KIBANA_ES_CA_FILE=', ...(proxyMode === 'npm' ? [] : ['NPM_NETWORK=']))
   if (local('sdk')) {
     generate.push('SDK_ACCESS_TOKEN')
     group(client, 'SDK 访问', ['SDK_ACCESS_TOKEN=', 'RUNTIME_RULE_SERVER_URL=http://web:8080',
@@ -625,6 +643,8 @@ function planDeployment(choices, archive, destination, topology = 'unified', pro
   }
   const local = key => choices[key] === 'local'
   const enabled = key => local(key) || choices[key] === 'external'
+  const proxyMode = local('kibana') ? choices.kibanaProxy || 'local' : 'local'
+  const offline = local('python') && choices.pythonImage === 'offline'
   if (enabled('kibana') && !enabled('es')) throw Error('使用 Kibana 时，请明确选择 Elasticsearch 的位置。')
   const serviceCommands = new Map()
   const unifiedCmd = 'docker compose ' + (local('sdk') ? '--env-file .env.client ' : '') +
@@ -643,7 +663,7 @@ function planDeployment(choices, archive, destination, topology = 'unified', pro
     paths.unshift('docker/compose.yaml         保存下方生成的统一项目清单', 'docker/build.env            已有空文件，禁止模块隐式读取 .env')
   }
   const externalNetwork = !unified && ['sftp','es','kibana','clamd'].some(local) && !['mysql','redis','kafka'].some(local)
-  const configuration = environmentFiles(local, enabled, unified, project, externalNetwork)
+  const configuration = environmentFiles(local, enabled, unified, project, externalNetwork, proxyMode)
   const notes = ['核对外部依赖的真实端口、账号和地址。首次启动 server 会核对并升级目标库结构，使用已有库前请先备份。']
   const steps = []
   if (unified) {
@@ -658,7 +678,12 @@ function planDeployment(choices, archive, destination, topology = 'unified', pro
       const extra = []
       if (service === 'sftp') extra.push('    networks: [rule-engine]')
       // 授权由清单单独执行，外部 ES 使用已有令牌，不引入引导容器。
-      if (service === 'kibana') extra.push('    depends_on: !reset {}')
+      if (service === 'kibana') {
+        extra.push('    depends_on: !reset {}')
+        if (proxyMode === 'npm') extra.push('    networks: [rule-engine, npm-ingress]')
+        if (proxyMode === 'lan') extra.push('    ports:',
+          '      - "${TIANSHU_SERVICE_BIND_IP:?Set a trusted interface IP}:${KIBANA_HOST_PORT:-8090}:5601"')
+      }
       includeService(service, stack[0], extra)
       const mounts = { kafka:['kafka-data'], sftp:['sftp-data'], 'upload-clamd':['signatures'],
         kibana:['kibana-service-auth'], 'runtime-sdk':['runtime-sdk-logs','runtime-orders'] }
@@ -713,7 +738,7 @@ function planDeployment(choices, archive, destination, topology = 'unified', pro
   } else notes.push('上传模型等需要扫描的文件前请配置 ClamD。')
   if (enabled('es')) {
     if (local('es')) {
-      files.push('docker/es-authorization.compose.yml', 'docker/rule-engine-elasticsearch/bootstrap_es.py',
+      files.push('docker/es-authorization.compose.yml', 'docker/es-authorization.ca.yml', 'docker/rule-engine-elasticsearch/bootstrap_es.py',
         'docker/rule-engine-elasticsearch/kibana_access.py','docker/rule-engine-elasticsearch/log_replica_policy.py')
       paths.push('docker/rule-engine-elasticsearch/   授权工具、data、logs')
       steps.push('install -d -m 0770 -o 1000 -g 0 docker/rule-engine-elasticsearch/data docker/rule-engine-elasticsearch/logs')
@@ -723,17 +748,27 @@ function planDeployment(choices, archive, destination, topology = 'unified', pro
     } else notes.push('外部 ES 填写已有写入账号，或单独提供 RULE_SEARCH_API_KEY。无需本机 ES 管理员密码。')
   }
   if (local('kibana')) {
-    files.push('docker/docker-compose.kibana.yml')
+    const kibanaStack = ['docker-compose.kibana.yml']
+    if (proxyMode === 'npm') {
+      if (!unified) kibanaStack.push('docker-compose.kibana.npm-network.yml')
+      notes.push('填写 NPM 所在的已有网络名，代理上游使用 http://kibana:5601，保留 /es/ 路径。')
+    } else if (proxyMode === 'lan') {
+      if (!unified) kibanaStack.push('publish-ports/kibana.yml')
+      notes.push('填写本机可信内网网卡的 IPv4 地址，代理上游使用该地址和 Kibana 宿主端口，保留 /es/ 路径。')
+    } else {
+      notes.push('同机进程使用回环地址和 Kibana 宿主端口。引擎网络内代理用 http://kibana:5601，保留 /es/ 路径。')
+    }
+    files.push(...kibanaStack.map(file => 'docker/' + file))
     if (unified && local('es')) includeService('kibana-bootstrap', 'docker-compose.kibana.yml', ['    profiles: [setup]'])
     paths.push('命名卷 · kibana-service-auth')
     if (local('es')) {
-      files.push('docker/rule-engine-elasticsearch/bootstrap_kibana.py')
+      files.push('docker/rule-engine-elasticsearch/bootstrap_kibana.py', 'docker/docker-compose.kibana.ca.yml')
       const cmd = unified ? unifiedCmd : 'docker compose --env-file .env.server -f docker/docker-compose.kibana.yml'
       steps.push('# 本机 Kibana 的一次性授权任务', cmd + ' run --rm --no-deps kibana-bootstrap')
     } else {
       notes.push('本机 Kibana 连接外部 ES 需填已有服务令牌。')
     }
-    compose(['docker-compose.kibana.yml'], 'kibana')
+    compose(kibanaStack, 'kibana')
   }
   const stack = ['docker-compose.server.yml']
   if (enabled('python')) {
@@ -742,7 +777,8 @@ function planDeployment(choices, archive, destination, topology = 'unified', pro
       files.push('docker/docker-compose.python.yml','docker/runtime/python-runtime/*')
       paths.push('docker/runtime/python-runtime/   运行源码。命名卷 python-state、python-incoming、python-exports')
       stack.push('docker-compose.python.yml')
-      compose(stack, 'python-runtime','--build ')
+      if (offline) notes.push('先校验并导入镜像，PYTHON_RUNTIME_IMAGE 填写实际本地标签。升级时预先导入对应版本。')
+      compose(stack, 'python-runtime', offline ? '--no-build --pull never ' : '--build ')
     } else {
       files.push('docker/compose.python-external.yml')
       stack.push('compose.python-external.yml')
@@ -759,6 +795,10 @@ function planDeployment(choices, archive, destination, topology = 'unified', pro
     else steps.push('# 按模板填写独立 .env.client，使用当前安装的项目凭据和可达的 server、Redis 地址', '(umask 077; set -C; : > .env.client) &&', 'vi .env.client')
     component('client','runtime-sdk')
   }
+  if (local('kibana')) {
+    steps.push('# 配好 /es/ 反向代理后，从部署主机检查入口', 'bash install-release.sh verify ' +
+      (local('es') ? 'es kibana' : 'kibana') + ' --public')
+  }
   // include 保留原文件的路径基准，extends 只引入点选的服务，卷由统一项目声明。
   const composeYaml = unified ? [
     '# 保存到 docker/compose.yaml，与选中的模块文件放在同一目录。',
@@ -767,6 +807,8 @@ function planDeployment(choices, archive, destination, topology = 'unified', pro
     '  - path: [' + stack.join(', ') + ']',
     '    env_file: ./build.env  # 空文件，生效变量来自命令中指定的 env',
     ...(declarations.length ? ['services:', ...declarations] : []),
+    ...(proxyMode === 'npm' ? ['networks:', '  npm-ingress:', '    external: true',
+      '    name: ${NPM_NETWORK:?Set the existing proxy network}'] : []),
     ...(volumes.length ? ['volumes:', ...volumes.map(name => '  ' + name + ': {}')] : []),
     ''
   ].join('\n') : ''
@@ -796,6 +838,8 @@ function planDeployment(choices, archive, destination, topology = 'unified', pro
     return [...groups.values()]
   }
   return { files, services: [...serviceCommands.keys()], monitor, composeYaml, ...configuration,
+    upgrade: 'bash install-release.sh ' + archive + (offline ? ' --python-offline' : ''),
+    checks: 'bash install-release.sh archive\nbash install-release.sh verify all' + (local('kibana') ? ' --public' : ''),
     env:envText(configuration.server), sdkEnv:envText(configuration.client), tree:destination + '/\n' + paths.map(item => '  ' + item).join('\n'),
     inspect:check + ' &&\nunzip -Z1 ' + archive + ' ' + globs,
     extract:check + ' &&\nmkdir -m 0755 ' + destination + ' &&\nunzip -n ' + archive + ' ' + globs + ' -d ' + destination,
@@ -902,6 +946,8 @@ for (const button of document.querySelectorAll('[data-mode]')) {
   }
 }
 const fieldNames = {
+  TIANSHU_SERVICE_BIND_IP:'Kibana 内网监听地址', NPM_NETWORK:'已有 NPM 网络名称',
+  KIBANA_HOST_PORT:'Kibana 宿主端口', PYTHON_RUNTIME_IMAGE:'Python 镜像名称及标签',
   RULE_AUTH_MASTER_KEY:'项目加密主密钥', CORS_ALLOWED_ORIGIN_PATTERNS:'控制台允许来源',
   MYSQL_HOST:'数据库地址', MYSQL_PORT:'连接端口', MYSQL_DATABASE:'数据库名', MYSQL_USERNAME:'应用账号',
   MYSQL_PASSWORD:'应用密码', MYSQL_ROOT_PASSWORD:'管理员密码',
@@ -986,6 +1032,11 @@ function restoreSettings() {
       if (![...byId(key).options].some(option => option.value === mode)) throw Error('无效的服务选择')
       choices[key] = mode
     }
+    for (const key of ['kibanaProxy','pythonImage']) {
+      const select = byId(key)
+      const mode = saved.choices?.[key]
+      choices[key] = [...select.options].some(item => item.value === mode) ? mode : select.options[0].value
+    }
     // 配套 ZIP 随发布件更新，旧版文件名仅在同版页面恢复。
     const defaultArchive = byId('archive').defaultValue
     const archive = saved.defaultArchive === defaultArchive ? saved.archive : defaultArchive
@@ -1067,6 +1118,11 @@ function validateFields(file) {
       if (value && ['PYTHON_MANAGEMENT_TOKEN','PYTHON_EXECUTION_TOKEN','SDK_ACCESS_TOKEN'].includes(key) && value.length < 32) message = '至少 32 位'
       if (value && key === 'KAFKA_PASSWORD' && !/^[A-Za-z0-9_-]{32,}$/.test(value)) message = '至少 32 位，仅用英文、数字、下划线或短横线'
       if (value && key === 'PYTHON_EXECUTION_TOKEN' && value === values.env.PYTHON_MANAGEMENT_TOKEN) message = '执行令牌与管理令牌应使用不同值'
+      if (value && key === 'TIANSHU_SERVICE_BIND_IP' && field.kind === 'required' &&
+        (!/^\d{1,3}(\.\d{1,3}){3}$/.test(value) || value.split('.').some(part => +part > 255 || String(+part) !== part) ||
+          /^(0|127)\./.test(value) || +value.split('.')[0] >= 224)) message = '请填写主机实际可用的内网 IPv4 地址'
+      if (value && key === 'KIBANA_PUBLIC_URL' && previousChoices.kibana === 'local' &&
+        !/^https?:\/\/[^/?#@\s]+\/es$/.test(value)) message = '请填写包含 /es 的公开地址，末尾去掉斜杠'
       if (value && key === 'ENGINE_SFTP_HOST_FINGERPRINT' && !/^SHA256:[A-Za-z0-9+/]{43}$/.test(value)) message = '请填写完整 SHA256 主机指纹'
       if (value && key.endsWith('_APPLICATION_JSON')) {
         try { JSON.parse(value) } catch { message = '请填写单行 JSON' }
@@ -1375,7 +1431,9 @@ function refresh(save = true) {
   const unified = byId('topology').value === 'unified'
   byId('project-field').hidden = !unified
   byId('project-info').hidden = unified
-  const choices = {}
+  byId('kibana-proxy-field').hidden = byId('kibana').value !== 'local'
+  byId('python-image-field').hidden = byId('python').value !== 'local'
+  const choices = { kibanaProxy: byId('kibanaProxy').value, pythonImage: byId('pythonImage').value }
   for (const [key] of options) {
     choices[key] = byId(key).value
     byId(key).classList.toggle('local',choices[key] === 'local')
@@ -1387,7 +1445,8 @@ function refresh(save = true) {
     clearChangedDependencies(choices)
     byId('project-title').textContent = '统一项目 · ' + project
     byId('composeYaml').textContent = plan.composeYaml
-    byId('upgrade').textContent = 'bash install-release.sh ' + archive
+    byId('upgrade').textContent = plan.upgrade
+    byId('checks').textContent = plan.checks
     byId('file-reminder').textContent = unified
       ? '上传 compose.yaml、env.server' + (plan.sdkEnv ? '、env.client' : '') + ' 到新安装目录。核对配置后，将环境文件权限设为 600。'
       : '复制「环境配置」中的文件内容，在新目录创建 .env.server 并粘贴。环境文件权限为 600。'
@@ -1433,6 +1492,8 @@ byId('reset').onclick = () => {
   byId('filter').value = ''
   for (const id of ['project','archive','destination']) byId(id).value = byId(id).defaultValue
   byId('topology').value = 'unified'
+  byId('kibanaProxy').value = 'local'
+  byId('pythonImage').value = 'build'
   newCode()
   selectedService = ''
   monitorMode = 'status'

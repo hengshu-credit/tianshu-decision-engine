@@ -315,6 +315,36 @@ test('项目名不允许注入命令、路径或不合法的 Compose 名称', ()
 
 const allLocal = Object.fromEntries(['mysql','redis','sftp','es','kafka','kibana','clamd','python','sdk'].map(key => [key,'local']))
 
+test('Kibana 内网绑定和独立代理网络随实际拓扑导出，Python 离线更新沿用本机镜像', () => {
+  const selection = { es:'local', kibana:'local', python:'local', pythonImage:'offline' }
+  const lan = unified({ ...selection, kibanaProxy:'lan' })
+  assert.match(lan.env, /^TIANSHU_SERVICE_BIND_IP=$/m)
+  lan.env = lan.env.replace('TIANSHU_SERVICE_BIND_IP=', 'TIANSHU_SERVICE_BIND_IP=192.0.2.18')
+    .replace('KIBANA_HOST_PORT=8090','KIBANA_HOST_PORT=28092')
+  const model = checkUnified(lan)
+  assert.deepEqual(model.services.kibana.ports.map(p => p.host_ip).sort(), ['127.0.0.1', '192.0.2.18'])
+  assert.ok(model.services.kibana.ports.every(p => String(p.published) === '28092'))
+  assert.match(lan.commands, /--no-build --pull never python-runtime/)
+  assert.doesNotMatch(lan.commands, /--build /)
+  assert.match(lan.upgrade, /--python-offline$/)
+  assert.match(lan.commands, /verify es kibana --public$/)
+  const npm = unified({ ...selection, kibanaProxy:'npm' })
+  assert.match(npm.env, /^NPM_NETWORK=$/m)
+  const npmModel = checkUnified(npm)
+  assert.ok(npmModel.networks['npm-ingress'].external)
+  assert.deepEqual(Object.keys(npmModel.services.kibana.networks).sort(), ['npm-ingress','rule-engine'])
+  assert.deepEqual(Object.keys(npmModel.services.elasticsearch.networks), ['rule-engine'])
+  for (const [mode, overlay] of [['lan','publish-ports/kibana.yml'], ['npm','docker-compose.kibana.npm-network.yml']]) {
+    const split = plan({ ...selection, kibanaProxy:mode })
+    assert.ok(split.files.includes('docker/' + overlay))
+    assert.ok(split.monitor('status','kibana')[0].includes('-f docker/' + overlay))
+    assert.ok(split.commands.includes('-f docker/' + overlay))
+    assert.ok(split.files.includes('docker/es-authorization.ca.yml'))
+    assert.ok(split.files.includes('docker/docker-compose.kibana.ca.yml'))
+  }
+  assert.doesNotMatch(unified({ python:'external', pythonImage:'offline' }).upgrade, /--python-offline/)
+})
+
 test('环境文件按部署位置和用途选择参数，覆盖两个示例的全部字段且不带示例密钥', () => {
   const split = plan(allLocal)
   const remote = unified({ python: 'external', es: 'external', kibana: 'local', sdk: 'local' })

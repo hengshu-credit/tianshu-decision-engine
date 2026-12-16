@@ -94,6 +94,29 @@ docker compose --env-file .env.server -f docker/compose.yaml logs --follow --tim
 
 `verify` 只读检查，不重建容器。它读取当前安装实际使用的 Compose 项目、环境文件和覆盖文件，检查每个副本的状态、实际环境、网络和宿主机端口，并在对应容器执行 MySQL 应用账号查询、Redis 认证 PING、Web 首页及上游 readiness、Python 管理 RPC 等只读探测。server 列出 Kafka、ES、Kibana、ClamD 和 Python 的功能开关；脚本还会逐副本汇总本次启动最近 2000 行日志中的业务客户端探测结果。可选组件连接失败时，发布保留服务端原有降级行为，独立运行 verify 会返回失败。日志轮转后缺少记录时会明确提示。实际订单、Kafka 消费和计费链路仍需使用已授权的业务用例验收。发布完成后建议执行 `bash install-release.sh verify all`，发现配置漂移时先修正生效 env，再重试发布。
 
+### Kibana 入口和读者验收
+
+在安装根目录执行。`verify all` 对随包 HTTP Elasticsearch 读取集群健康和索引状态，红色集群、主分片不可用、Kibana 或安全索引读写受限会返回失败。单节点仅缺少副本时允许黄色状态。首次登录前用户配置索引可能尚未创建，工具会提示当前检查范围。
+
+~~~bash
+bash install-release.sh verify es kibana
+bash install-release.sh verify kibana --public
+bash install-release.sh verify kibana --login
+~~~
+
+仅对本机已部署的服务点名。`--public` 从运行脚本的主机检查 `KIBANA_PUBLIC_URL` 下的状态、入口跳转和登录页面。`--login` 额外在终端输入专用读者凭据，建立一次真实会话并验证默认空间中的订单历史。远程登录需要 HTTPS，允许本机回环 HTTP。凭据和会话只在本次进程中使用。此检查适用于随包 Kibana 8.17 的 basic 登录，需先让 server 准备好 Discover 保存对象。
+
+### 发布空间与历史归档
+
+安装脚本在解包前比较归档展开大小和发布目录可用空间。新包在复制前按实际文件系统汇总新制品暂存及旧版备份，空间不足时会在停服前退出。上传的 ZIP 已占用空间，估算中只额外计算待写入内容。85% 为容量提醒线，ES 实际水位由集群设置决定。
+
+~~~bash
+bash install-release.sh archive
+bash install-release.sh archive --output /mnt/backup/tianshu-history.tar
+~~~
+
+第一条列出可归档的旧解包和备份目录及源文件总量。第二条将它们写入指定的新 tar，核对脚本输出的 SHA256 后，再按现场保留策略处理原件。请使用可写的独立备份盘和新文件名，历史包可能含私有配置。当前与上一版应用目录、授权器指向的版本、最近一次解包和最近一次备份均排除在候选范围外。归档本身保留源文件。
+
 ### 授权和服务启动排查
 
 | 现象 | 处理 |
@@ -103,6 +126,8 @@ docker compose --env-file .env.server -f docker/compose.yaml logs --follow --tim
 | Kibana 连接 ES 失败 | 同机随包部署先启动 ES 并等待授权成功。复用已有 ES 时核对容器可达的 `KIBANA_ELASTICSEARCH_URL` 和实际 Docker 网络。 |
 | ES 容器健康，Security API 持续返回 `503` | 安装器会在短暂恢复时重新核对现有授权。超时后检查集群健康、`.security` 主分片和数据盘空间，再用原命令重试。 |
 | Kibana 宿主机端口被占用 | 根据安装器报告定位占用容器。若是原 Elasticvue 且需要复用该端口，只停止该网页服务，再启动 Kibana。 |
+| 内部健康而外部访问 502 | 查看实际端口映射、NPM 共享网络和代理上游。修改端口或网络后按现场 Compose 重建 Kibana，再执行 `verify kibana --public`。 |
+| 登录页可打开，登录返回 500 | 检查 `.security-profile-8` 和会话索引的主分片、写入锁及磁盘水位。分片恢复后执行 `verify kibana --login`。 |
 | Python 构建提示 `proxyconnect` 或无法访问镜像仓库 | 核对 Docker/BuildKit 代理。可在联网构建机准备并校验同版镜像，在生产使用已导入镜像，追加 `--python-offline` 启动。 |
 
 ## 停止部署

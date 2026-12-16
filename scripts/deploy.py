@@ -3,7 +3,9 @@
 import argparse
 from contextlib import ExitStack
 from datetime import datetime, timezone
+import getpass
 import hashlib
+import http.cookiejar
 import json
 import os
 from pathlib import Path
@@ -12,8 +14,11 @@ import shlex
 import shutil
 import subprocess
 import sys
+import tarfile
 import tempfile
-from urllib.parse import urlsplit
+import urllib.error
+import urllib.request
+from urllib.parse import quote, urljoin, urlsplit
 
 
 APP_SERVICES = ('python-runtime', 'server', 'web', 'runtime-sdk', 'sdk')
@@ -107,6 +112,54 @@ def _expected_replicas(plan, service):
         raise DeployError('服务副本数不是有效整数：' + service) from error
 
 
+def check_es_health(health, blocks):
+    indices = health.get('indices', {})
+    unavailable = [name for name, state in indices.items()
+                   if state.get('status') == 'red' or state.get('unassigned_primary_shards')]
+    if health.get('status') not in ('green', 'yellow') or health.get('timed_out') or \
+            health.get('unassigned_primary_shards') or unavailable:
+        names = '、'.join(sorted(unavailable)[:12]) or '请检查集群分片和磁盘水位'
+        raise DeployError('ES 集群未就绪，健康请求超时或主分片不可用：' + names)
+    for name, restrictions in {'_cluster': blocks.get('global', {}), **blocks.get('indices', {})}.items():
+        if name != '_cluster' and not name.startswith(('.security', '.kibana')):
+            continue
+        for block in restrictions.values():
+            if any(level.lower() in ('write', 'read') for level in block.get('levels', [])):
+                raise DeployError(f'ES {name} 存在读取或写入限制，请检查磁盘水位和索引锁。')
+    if not any(name.startswith('.security-profile-') for name in indices):
+        print('ES 用户配置索引尚未初始化或不可见，建议使用 verify kibana --login 验证登录。')
+
+
+def verify_es(identifier, target, audit):
+    def read_api(path):
+        # 通过管道传递授权头，进程参数和异常均不含口令。
+        script = ('auth=$(printf "elastic:%s" "$ELASTIC_PASSWORD" | base64 -w0); '
+                  """printf 'Authorization: Basic %s\\n' "$auth" | """
+                  'curl -q -fsS -H @- --retry 10 --retry-connrefused --retry-delay 2 --max-time 8 "$1"')
+        command = ['docker', 'exec', identifier, 'sh', '-ec', script, 'probe', 'http://127.0.0.1:9200/' + path]
+        result = run(command, cwd=target, check=False)
+        if not result.returncode:
+            try:
+                payload = json.loads(result.stdout)
+                if isinstance(payload, dict) and 'error' not in payload:
+                    return payload
+            except ValueError:
+                pass
+        raise DeployError('ES 无法读取 ' + path.partition('?')[0] + '，请检查认证、权限及服务状态。')
+
+    query = '_cluster/health?level=indices&filter_path=status,timed_out,unassigned_primary_shards,indices.*.status'
+    if not audit:
+        query += '&wait_for_status=yellow&timeout=5s'
+    health = read_api(query)
+    blocks = read_api('_cluster/state/blocks?filter_path=blocks') if audit else {}
+    check_es_health(health, blocks.get('blocks', {}))
+    if audit:
+        stats = read_api('_nodes/_local/stats/fs?filter_path=nodes.*.fs.total')
+        for node in stats.get('nodes', {}).values():
+            space = node['fs']['total']
+            report_disk_usage('ES 数据盘', space['total_in_bytes'], space['available_in_bytes'])
+
+
 def verify_started_service(plan, target, service, *, audit=False):
     """确认 Compose 成功返回后，容器真的按解析后的配置运行。"""
     service_config = plan['config']['services'][service]
@@ -152,9 +205,12 @@ def verify_started_service(plan, target, service, *, audit=False):
                     raise DeployError(f'{service} 的 {key} 宿主机端口映射与 Compose 不一致。')
         # Run read-only requests on the actual replica, including legacy Compose files.
         probe = SERVICE_PROBES.get(service)
-        if service == 'elasticsearch' and configured_environment.get('xpack.security.http.ssl.enabled') == 'false':
-            probe = ['sh', '-ec', 'curl --retry 20 --retry-connrefused --retry-delay 2 -fsS --max-time 6 -u "elastic:$ELASTIC_PASSWORD" '
-                     'http://127.0.0.1:9200/_cluster/health >/dev/null']
+        if service == 'elasticsearch':
+            if configured_environment.get('xpack.security.http.ssl.enabled') == 'false':
+                verify_es(identifier, target, audit)
+                completed_probe = 'ES 主分片检查通过。'
+            else:
+                print('ES 使用自定义连接配置，未检查分片。请从集群管理端核对安全索引。')
         if probe:
             completed_probe = PROBE_DESCRIPTIONS.get(service, 'ES 集群健康接口')
             result = run(['docker', 'exec', identifier, *probe], cwd=target, check=False)
@@ -640,12 +696,17 @@ def authorization_release(target):
     return release
 
 
-def check_authorization_files(release, kibana):
+def check_authorization_files(release, kibana, require_ca=False):
     names = set(AUTH_FILES) | {'docker/rule-engine-elasticsearch/kibana_access.py',
                                'docker/rule-engine-elasticsearch/log_replica_policy.py'}
     if kibana:
         names.update(('docker/docker-compose.kibana.yml', 'docker/docker-compose.kibana.ca.yml',
                       'docker/rule-engine-elasticsearch/bootstrap_kibana.py'))
+    # 兼容按旧清单解压的安装。未启用 CA 时可缺少覆盖文件，已存在的文件仍要校验摘要。
+    for name in tuple(names):
+        if name.endswith('.ca.yml') and not (require_ca and ('kibana' in name) == kibana):
+            if not (release / name).exists() and not (release / name).is_symlink():
+                names.remove(name)
     manifest = release / 'SHA256SUMS.txt'
     if manifest.is_file() and manifest.resolve() == manifest:
         for line in manifest.read_text(encoding='utf-8').splitlines():
@@ -813,11 +874,11 @@ def authorize_search(command, target, plan, service, release=None, dry_run=False
             print('当前 ES 授权由部署方管理，已跳过写入凭据和读者角色核对。', flush=True)
         return
     release = release or authorization_release(target)
-    check_authorization_files(release, kibana)
+    ca_file = environment.get('KIBANA_ES_CA_FILE') or options.get('CA_HOST_FILE')
+    check_authorization_files(release, kibana, require_ca=bool(ca_file))
     directory = release / 'docker'
     args += ['--project-directory', str(directory), '-f',
              str(directory / ('docker-compose.kibana.yml' if kibana else 'es-authorization.compose.yml'))]
-    ca_file = environment.get('KIBANA_ES_CA_FILE') or options.get('CA_HOST_FILE')
     if ca_file:
         if not Path(ca_file).is_absolute():
             raise DeployError('KIBANA_ES_CA_FILE 需要使用宿主机绝对路径。')
@@ -1098,11 +1159,80 @@ def start_service(argv):
                         python_offline=options.python_offline)
 
 
+class NoProxyRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+def verify_kibana_entry(settings, login=False):
+    base = settings.get('SERVER_PUBLICBASEURL', '').rstrip('/')
+    address = urlsplit(base)
+    if (address.scheme not in ('http', 'https') or not address.hostname or address.username is not None
+            or address.query or address.fragment or address.path != settings.get('SERVER_BASEPATH', '/es')):
+        raise DeployError('请配置含正确路径的 KIBANA_PUBLIC_URL，例如 https://example.com/es。')
+    jar = http.cookiejar.CookieJar()
+    client = urllib.request.build_opener(NoProxyRedirect(), urllib.request.HTTPCookieProcessor(jar))
+
+    def fetch(path, data=None, page=False):
+        # Kibana 对浏览器页面返回登录跳转，对带内部 API 头的匿名请求返回 401。
+        headers = {'Accept': 'text/html'} if page else {'kbn-xsrf': 'tianshu-verify', 'x-elastic-internal-origin': 'Kibana'}
+        if data is not None:
+            headers['Content-Type'] = 'application/json'
+        request = urllib.request.Request(base + path, headers=headers,
+                                         data=None if data is None else json.dumps(data).encode())
+        try:
+            with client.open(request, timeout=15) as response:
+                if page:
+                    if not response.headers.get('kbn-name') or response.headers.get_content_type() != 'text/html':
+                        raise DeployError('Kibana 登录地址返回了其他页面，请检查代理上游与路径。')
+                    return
+                result = json.load(response)
+                if isinstance(result, dict):
+                    return result
+        except urllib.error.HTTPError as error:
+            if path == '/' and error.code in (301, 302, 303, 307, 308):
+                location = urlsplit(urljoin(base + '/', error.headers.get('Location', '')))
+                if (location.scheme, location.netloc, location.path) == (address.scheme, address.netloc, address.path + '/login'):
+                    return
+                raise DeployError('Kibana 登录跳转离开了预期域名或路径，请核对代理转发。') from None
+            raise DeployError(f'Kibana 入口 {path} 返回 HTTP {error.code}，请核对代理与服务日志。') from None
+        except (ValueError, OSError):
+            pass
+        raise DeployError('Kibana 入口请求失败，请核对域名、证书、代理上游和返回格式。')
+
+    if fetch('/api/status').get('status', {}).get('overall', {}).get('level') != 'available':
+        raise DeployError('Kibana 对外状态尚未达到 available。')
+    fetch('/', page=True)
+    fetch('/login', page=True)
+    print('Kibana 外部状态、入口和登录页检查通过。')
+    if not login:
+        return
+    if address.scheme != 'https' and address.hostname not in ('127.0.0.1', 'localhost', '::1'):
+        raise DeployError('远程登录验收需要可信 HTTPS 入口。')
+    if not sys.stdin.isatty():
+        raise DeployError('请在交互终端输入专用验收账号及密码。')
+    print('登录验收目标 ' + base)
+    username = input('验收账号：').strip()
+    password = getpass.getpass('验收密码：')
+    if not username or not password:
+        raise DeployError('验收账号和密码不能为空。')
+    fetch('/internal/security/login', {'providerType': 'basic', 'providerName': 'basic',
+          'currentURL': base + '/login', 'params': {'username': username, 'password': password}})
+    if fetch('/internal/security/me').get('username') != username:
+        raise DeployError('Kibana 登录会话身份核对失败。')
+    object_id = settings.get('TIANSHU_INDEX_PREFIX', 'tianshu') + '-order-history'
+    if fetch('/api/saved_objects/search/' + quote(object_id, safe='')).get('id') != object_id:
+        raise DeployError('Kibana 订单历史保存对象核对失败。')
+    print('Kibana 读者登录、会话身份和 Discover 订单历史读取通过。')
+
+
 def verify_service(argv):
     parser = argparse.ArgumentParser(prog='install-release.sh verify', description='核对已部署服务的运行态配置和健康状态')
     parser.add_argument('service', nargs='*', help='省略或 all 检查本安装已部署服务，core 检查同机基础服务')
     parser.add_argument('-p', '--project-name')
     parser.add_argument('-f', '--file', action='append', default=[])
+    parser.add_argument('--public', action='store_true', help='验证 Kibana 对外入口和登录页')
+    parser.add_argument('--login', action='store_true', help='交互登录 Kibana 并读取订单历史保存对象')
     options = parser.parse_args(argv)
     target = Path.cwd().resolve()
     check_install_layout(target)
@@ -1122,11 +1252,19 @@ def verify_service(argv):
             raise DeployError('本安装尚未发现已部署服务。')
     elif any(s not in SERVICE_STACKS.keys() | SERVICE_ALIASES.keys() | {'core'} for s in names):
         parser.error('未知服务；请运行 services 查看服务清单，all 单独使用')
+    check_entry = options.public or options.login
+    if check_entry and 'kibana' not in names:
+        raise DeployError('入口验收请指定已部署的 kibana 服务。')
     failures = []
     for name in ordered_services(names):
         try:
             plan, args = single_service_plan(command, target, name, options.project_name, options.file)
             verify_started_service(plan, target, args[-1], audit=True)
+            if name == 'kibana':
+                if check_entry:
+                    verify_kibana_entry(_service_environment(plan['config']['services'][name]), options.login)
+                if not options.login:
+                    print('本次未验证读者登录，交互验收可执行 bash install-release.sh verify kibana --login。')
         except DeployError as error:
             failures.append(f'{name}: {error}')
     if failures:
@@ -1196,8 +1334,79 @@ def preflight_directory(parent, prefix, cleanup):
     return directory
 
 
-def prepare_artifacts(release, target, plans, backup, cleanup):
-    artifacts = {}
+def tree_size(path):
+    if path.is_symlink():
+        raise DeployError('请核对目录中的符号链接：' + str(path))
+    if path.is_file():
+        return path.stat().st_size
+    return sum(tree_size(entry) for entry in path.iterdir())
+
+
+def report_disk_usage(label, total, free):
+    used = 100 * (1 - free / total)
+    print(f'{label} 已用 {used:.1f}%，可用 {free / 2**30:.2f} GiB。')
+    if used >= 85:
+        print('空间预警：请核对 ES 实际磁盘水位和分片分配情况，并检查可归档的旧版本。', file=sys.stderr)
+
+
+def check_deployment_space(copies):
+    filesystems = {}
+    for path, size in copies:
+        while not path.exists():
+            path = path.parent
+        device = path.stat().st_dev
+        root, total = filesystems.get(device, (path, 0))
+        filesystems[device] = (root, total + size)
+    for root, needed in filesystems.values():
+        usage = shutil.disk_usage(root)
+        print(f'制品暂存与备份预计需要 {needed / 2**20:.1f} MiB，所在路径 {root}')
+        if usage.free < needed:
+            raise DeployError(f'{root} 空间不足，可用 {usage.free / 2**20:.1f} MiB。请先核对 archive 预览。')
+        report_disk_usage('预计复制后', usage.total, usage.free - needed)
+
+
+def archive_history(argv):
+    parser = argparse.ArgumentParser(prog='install-release.sh archive', description='预览旧解包目录及备份，指定输出时写入独立归档')
+    parser.add_argument('--output', type=Path, help='新建 tar 文件，建议放到独立备份盘')
+    options = parser.parse_args(argv)
+    target = Path.cwd().resolve()
+    check_install_layout(target)
+    versioned = (target / LAYOUT_FILE).is_file()
+    base = target / 'deploy-prod' if versioned else target
+    pinned = authorization_release(target)
+    candidates = []
+    for directory in (base / 'releases', base / ('history' if versioned else 'backups')):
+        if directory.resolve() != directory:
+            raise DeployError('历史目录不能使用符号链接：' + str(directory))
+        entries = [p for p in directory.glob('update-*') if p.is_dir() and not p.is_symlink()]
+        # 分别保留最近的解包目录和最近一次更新的回退资料。
+        entries.sort(key=lambda p: (p.stat().st_mtime_ns, p.name), reverse=True)
+        candidates.extend(p for p in entries[1:] if p != pinned)
+    total = 0
+    for entry in candidates:
+        size = tree_size(entry)
+        total += size
+        print(f'{entry.relative_to(target)}  {size / 2**20:.1f} MiB')
+    print(f'可归档 {len(candidates)} 个目录，源文件合计 {total / 2**30:.2f} GiB。归档后保留原件。')
+    if not options.output or not candidates:
+        return
+    destination = options.output.absolute()
+    if destination.exists() or destination.is_symlink() or destination.resolve() != destination:
+        raise DeployError('请指定未占用的真实归档文件路径。')
+    if any(entry in destination.parents for entry in candidates):
+        raise DeployError('请将归档写入待归档目录以外的位置。')
+    with tempfile.NamedTemporaryFile(dir=destination.parent, prefix='.tianshu-archive-') as staging:
+        with tarfile.open(fileobj=staging, mode='w') as archive:
+            for entry in candidates:
+                archive.add(entry, arcname=entry.relative_to(target).as_posix())
+        staging.flush()
+        os.fsync(staging.fileno())
+        os.link(staging.name, destination)
+    print('已生成 ' + str(destination) + '，SHA256 ' + digest(destination))
+
+
+def artifact_sources(release, target, plans):
+    sources = {}
     for plan in plans:
         mounts = []
         for service in plan['services']:
@@ -1222,17 +1431,35 @@ def prepare_artifacts(release, target, plans, backup, cleanup):
                 if plan['counts']:
                     raise DeployError('已有部署不能直接解压覆盖运行目录，请把新包解压到独立目录。')
                 continue
-            if destination in artifacts:
-                continue
-            destination.parent.mkdir(parents=True, exist_ok=True)
-            stage = preflight_directory(destination.parent, '.' + name + '-update-', cleanup)
-            item = {'destination': destination, 'stage': stage, 'installed': False}
-            artifacts[destination] = item
-            copy = shutil.copytree if source.is_dir() else shutil.copy2
-            copy(source, stage / 'new')
-            if destination.exists() and not (target / LAYOUT_FILE).is_file():
-                copy(destination, backup / (str(len(artifacts)) + '-' + name))
-    return list(artifacts.values())
+            sources[destination] = source
+    return sources
+
+
+def prepare_artifacts(release, target, plans, backup, cleanup):
+    sources = artifact_sources(release, target, plans)
+    versioned = (target / LAYOUT_FILE).is_file()
+    current = target / 'deploy-prod/current'
+    copies = [(dest.parent, tree_size(source)) for dest, source in sources.items()]
+    if versioned:
+        copies.append((backup, tree_size(current)))
+    else:
+        copies.extend((backup, tree_size(dest)) for dest in sources if dest.exists())
+    es_data = target / 'docker/rule-engine-elasticsearch/data'
+    if es_data.is_dir():
+        copies.append((es_data, 0))
+    check_deployment_space(copies)
+    if versioned:
+        shutil.copytree(current, backup / 'previous')
+    artifacts = []
+    for destination, source in sources.items():
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        stage = preflight_directory(destination.parent, '.' + source.name + '-update-', cleanup)
+        artifacts.append({'destination': destination, 'stage': stage, 'installed': False})
+        copy = shutil.copytree if source.is_dir() else shutil.copy2
+        copy(source, stage / 'new')
+        if destination.exists() and not versioned:
+            copy(destination, backup / (str(len(artifacts)) + '-' + source.name))
+    return artifacts
 
 
 def stop_apps(plans, target):
@@ -1633,8 +1860,6 @@ def deploy(release, target, command, sdk=False, client_only=False, migration=Non
     with ExitStack() as cleanup:
         backup = preflight_directory(backup_root, 'update-', cleanup)
         backup.chmod(0o700)
-        if versioned:
-            shutil.copytree(app_root / 'current', backup / 'previous')
         artifacts = prepare_artifacts(release, target, plans, backup, cleanup)
         for plan in plans:
             if 'python-runtime' in plan['services']:
@@ -1703,6 +1928,16 @@ def deploy(release, target, command, sdk=False, client_only=False, migration=Non
 
 
 def main():
+    if sys.argv[1:2] == ['archive']:
+        lock = Path.cwd() / '.deploy.lock'
+        try:
+            lock.mkdir()
+        except FileExistsError:
+            raise DeployError('安装目录已有部署操作，请等待完成。') from None
+        try:
+            return archive_history(sys.argv[2:])
+        finally:
+            lock.rmdir()
     if sys.argv[1:] == ['services']:
         return service_catalog()
     if sys.argv[1:2] == ['start']:

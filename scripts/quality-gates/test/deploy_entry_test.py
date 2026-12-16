@@ -2,12 +2,15 @@ import hashlib
 import importlib.util
 import io
 import json
+import os
 from contextlib import redirect_stdout
 from copy import deepcopy
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import shutil
+import tarfile
 import unittest
 from unittest.mock import patch
 
@@ -18,6 +21,79 @@ spec.loader.exec_module(deployment)
 
 
 class SingleServiceTest(unittest.TestCase):
+    def test_red_profile_fails_even_when_es_returns_http_200(self):
+        profile = '.security-profile-8'
+        state = {'status': 'red', 'unassigned_primary_shards': 1,
+                 'indices': {profile: {'status': 'red'}}}
+        with self.assertRaisesRegex(deployment.DeployError, r'\.security-profile-8'):
+            deployment.check_es_health(state, {})
+        state.update(status='yellow', unassigned_primary_shards=0)
+        state['indices'][profile]['status'] = 'yellow'
+        deployment.check_es_health(state, {})
+        block = {'indices': {profile: {'12': {'levels': ['write'], 'description': 'private detail'}}}}
+        with self.assertRaisesRegex(deployment.DeployError, '写入') as error:
+            deployment.check_es_health(state, block)
+        self.assertNotIn('private detail', str(error.exception))
+        with self.assertRaises(deployment.DeployError):
+            deployment.check_es_health({}, {})
+        with self.assertRaises(deployment.DeployError):
+            deployment.check_es_health({'status': 'yellow', 'timed_out': True}, {})
+        with redirect_stdout(io.StringIO()) as output:
+            deployment.check_es_health({'status': 'green', 'indices': {}}, {})
+        self.assertIn('尚未', output.getvalue())
+
+    def test_disk_space_combines_copies_before_staging(self):
+        footprint = {'temporary': 600, 'backup': 700}
+        with patch.object(shutil, 'disk_usage', return_value=shutil._ntuple_diskusage(3000, 2000, 1000)):
+            with self.assertRaisesRegex(deployment.DeployError, '空间不足'):
+                deployment.check_deployment_space([(self.root / name, size) for name, size in footprint.items()])
+
+    def test_public_probe_rejects_wrong_redirect_and_never_follows_login_to_another_site(self):
+        settings = {'SERVER_PUBLICBASEURL': 'https://example.org/es'}
+        from urllib.error import HTTPError
+        client = unittest.mock.Mock()
+        def reply(request, **kwargs):
+            if request.full_url.endswith('/api/status'):
+                return io.BytesIO(b'{"status":{"overall":{"level":"available"}}}')
+            self.assertEqual(request.get_header('Accept'), 'text/html')
+            raise HTTPError(request.full_url, 302, 'redirect', {'Location': 'https://other.example/es/login'}, None)
+        client.open.side_effect = reply
+        with patch.object(deployment.urllib.request, 'build_opener', return_value=client), \
+                patch.object(deployment.getpass, 'getpass') as password:
+            with self.assertRaisesRegex(deployment.DeployError, '跳转'):
+                deployment.verify_kibana_entry(settings, login=True)
+            self.assertEqual(client.open.call_count, 2)
+            password.assert_not_called()
+
+    def test_es_http_success_with_red_profile_never_passes_audit(self):
+        responses = [subprocess.CompletedProcess([], 0, payload, '') for payload in [
+            '{"status":"red","indices":{".security-profile-8":{"status":"red"}}}', '{}']]
+        with patch.object(deployment, 'run', side_effect=responses):
+            with self.assertRaisesRegex(deployment.DeployError, r'\.security-profile-8'):
+                deployment.verify_es('es-id', self.root, True)
+
+    def test_history_preserves_pinned_release_and_latest_rollback(self):
+        for name in ('releases/update-first', 'releases/update-active', 'releases/update-newest',
+                     'backups/update-first', 'backups/update-newest', 'backups/manual'):
+            directory = self.root / name
+            directory.mkdir(parents=True)
+            (directory / 'sample').write_text('fixture')
+            if 'newest' in name:
+                os.utime(directory, (2000000000, 2000000000))
+        (self.root / deployment.AUTH_RELEASE).write_text('releases/update-active\n')
+        with patch.object(Path, 'cwd', return_value=self.root):
+            destination = self.root.parent / (self.root.name + '-history.tar')
+            self.addCleanup(destination.unlink, missing_ok=True)
+            deployment.archive_history([])
+            self.assertFalse(destination.exists())
+            deployment.archive_history(['--output', str(destination)])
+            with tarfile.open(destination) as archive:
+                self.assertEqual(sorted(n for n in archive.getnames() if n.endswith('sample')),
+                                 ['backups/update-first/sample', 'releases/update-first/sample'])
+            self.assertTrue((self.root / 'backups/update-first/sample').is_file())
+            with self.assertRaises(deployment.DeployError):
+                deployment.archive_history(['--output', str(destination)])
+
     def test_core_order_deduplicates_aliases_and_keeps_optional_services_explicit(self):
         self.assertEqual(deployment.ordered_services(['web', 'core', 'redis']), list(deployment.CORE))
         self.assertEqual(deployment.ordered_services(['sdk', 'python', 'core', 'es', 'python-runtime']),
@@ -699,6 +775,15 @@ class DeployTest(unittest.TestCase):
         self.write(self.target / deployment.AUTH_RELEASE, '../untrusted')
         self.assertRaisesRegex(deployment.DeployError, '安装范围', deployment.authorization_release, self.target)
         self.assertRaisesRegex(deployment.DeployError, '完整 ZIP', deployment.check_authorization_files, self.target, False)
+
+    def test_selection_can_omit_unused_ca_but_enabled_ca_must_be_verified(self):
+        self.prepare_auth_release()
+        for file in ['docker/es-authorization.ca.yml', 'docker/docker-compose.kibana.ca.yml']:
+            (self.release / file).unlink()
+        for kibana in (False, True):
+            deployment.check_authorization_files(self.release, kibana)
+            with self.assertRaisesRegex(deployment.DeployError, 'ca.yml'):
+                deployment.check_authorization_files(self.release, kibana, require_ca=True)
 
     def make_nested_legacy(self):
         self.layout_mode = True

@@ -5,7 +5,8 @@ set -euo pipefail
 usage() {
   printf '%s\n' 'bash install-release.sh 发布包.zip [--with mysql redis sftp es ...] [--sdk] [--python-offline] [--migration-script 迁移脚本]' \
     'bash install-release.sh services' \
-    'bash install-release.sh verify [服务 ...]' \
+    'bash install-release.sh verify [服务 ...] [--public | --login]' \
+    'bash install-release.sh archive [--output /备份盘/历史版本.tar]' \
     'bash install-release.sh start 服务 [服务 ...] [--dry-run] [--python-offline] [-p 原项目名] [-f Compose文件 ...]' \
     '首次安装按 README-DEPLOY.md 手动解压。只启动逐项列出的服务，外部连接无需启动本机服务。'
 }
@@ -14,7 +15,7 @@ if (( $# < 1 )); then
   exit 2
 fi
 if [[ $1 == --help || $1 == -h ]]; then usage; exit 0; fi
-if [[ $1 == start || $1 == services || $1 == verify || $1 == status ]]; then
+if [[ $1 == start || $1 == services || $1 == verify || $1 == status || $1 == archive ]]; then
   helper="$(dirname -- "${BASH_SOURCE[0]}")/deploy.py"
   [[ -f "$helper" ]] || { echo '请将同版 deploy.py 放在 install-release.sh 旁，或先用新版 ZIP 执行日常更新。' >&2; exit 1; }
   exec python3 -B -X utf8 "$helper" "$@"
@@ -48,6 +49,17 @@ if [[ "$target" == / || "$target" == "$HOME" || -L "$releases" || -L "$target/de
   exit 1
 fi
 mkdir -p -- "$releases"
+python3 -X utf8 - "$archive" "$releases" <<'PY'
+import os, shutil, sys, zipfile
+archive, directory = sys.argv[1:]
+usage = shutil.disk_usage(directory)
+with zipfile.ZipFile(archive) as package:
+    expanded = sum(entry.file_size for entry in package.infolist())
+print(f'发布包 {os.path.getsize(archive) / 2**20:.1f} MiB，解压预计 {expanded / 2**20:.1f} MiB，'
+      f'发布目录可用 {usage.free / 2**20:.1f} MiB。')
+if usage.free < expanded:
+    sys.exit('发布目录空间不足，请先检查历史版本及备份占用。')
+PY
 release=$(mktemp -d "$releases/update-XXXXXXXX")
 # 制品会被挂载给非 root 容器。解包权限与现场终端的 umask 分开处理。
 (umask 022 && python3 -X utf8 -m zipfile -e "$archive" "$release")
