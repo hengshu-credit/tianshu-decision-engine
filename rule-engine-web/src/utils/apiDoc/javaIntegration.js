@@ -71,9 +71,9 @@ public class DecisionController {
         return ResponseEntity.status(result.platformStatus().httpStatus()).body(result);
     }
 }`
-  return `<section id="java-integration" class="panel">
+  return `<section id="java-integration" hidden>
     <h2>Server API 与 Java 服务接入</h2>
-    <p class="lead">业务服务直接调用 Server API，规则在 Server 执行。使用下方各规则的请求样例和鉴权配置即可接入，无需额外安装客户端或部署转发服务。</p>
+    <p class="lead">业务服务可以直接调用 Server API，规则在 Server 执行。从目录选择规则，按接口页的请求样例和鉴权配置接入即可，无需额外安装客户端或部署转发服务。</p>
     <p>标准执行接口：<code>POST /api/rule/sync/execute/{ruleCode}</code>，请求体使用 <code>params</code>、<code>clientAppName</code> 和可选的 <code>traceEnabled</code>。已启用并发布开放接口的规则还提供 <code>POST /api/rule/openapi/{ruleCode}</code>，按发布契约映射请求和响应，并携带该鉴权配置的 <code>X-Auth-Code</code>。两种接口均使用 Server 的地址和项目调用凭据。</p>
     <p>业务端 → Java 服务 → 决策引擎 → Java 服务 → 业务端。项目凭据只保存在业务服务中，不下发浏览器或移动端。项目 API 按钮下载的文档包含各规则的字段、鉴权和多语言调用示例。</p>
     <p>项目凭据只能访问本项目规则及已关联的全局规则。全局规则需要先在项目中关联；跨项目接入使用各项目独立的凭据与客户端实例，不能通过请求参数切换权限。只执行已发布规则。</p>

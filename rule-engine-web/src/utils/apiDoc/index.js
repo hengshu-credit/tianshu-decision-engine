@@ -5,11 +5,13 @@ import { escapeHtml, serializeForScript } from './escape'
 import { buildExampleBody, normalizeApiDoc } from './model'
 import { renderOnlineRunner, renderOnlineRunnerScript } from './onlineRunner'
 import { renderLayoutScript, renderResizeHandles } from './layout'
+import { renderFieldTreeScript } from './fieldTree'
 import { renderCodeEditorScript } from './editor'
-import { buildEndpointScenarios, renderAuthentication, renderResponseContract, renderRuleEndpoint, renderExperimentEndpoint, renderRecovery, idempotencyDescription } from './sections'
+import { buildEndpointScenarios, guideIcon, renderAuthentication, renderResponseContract, renderRuleEndpoint, renderExperimentEndpoint, renderRecovery, idempotencyDescription } from './sections'
 import { apiDocStyles } from './styles'
 import { renderApiDocFont } from './font'
 import { renderJavaIntegration } from './javaIntegration'
+import { resolvePrimaryTextColor, scrollbarProperties } from '../../theme/themeRuntime'
 import {
   createPrimaryScale,
   mixThemeColors,
@@ -38,23 +40,50 @@ function renderThemeStyles(theme) {
   const runner = surface
   const runnerBorder = border
   const brandSoft = mixThemeColors(accent.primary, dark ? surface : '#FFFFFF', dark ? 0.85 : 0.9)
-  const brandText = dark ? mixThemeColors(accent.primary, '#FFFFFF', 0.45) : accent.primary
+  const brandText = resolvePrimaryTextColor(accent.primary, normalized.colorScheme)
+  const scrollbars = Object.entries(scrollbarProperties(accent, scale.rgb, normalized.colorScheme))
+    .map(([name, value]) => `${name}:${value}`).join(';')
   const gradient = accent.kind === 'gradient' ? accent.background : 'none'
-  return `<style>:root{color-scheme:${dark ? 'dark' : 'light'};--brand:${accent.primary};--brand-strong:${scale.dark2};--brand-soft:${brandSoft};--brand-text:${brandText};--bg:${background};--surface:${surface};--surface-soft:${surfaceSoft};--text:${text};--muted:${muted};--border:${border};--danger:${danger};--danger-soft:${dangerSoft};--success:${success};--success-soft:${successSoft};--warning:${warning};--warning-soft:${warningSoft};--code:${code};--runner:${runner};--runner-border:${runnerBorder};--brand-foreground:${accent.foreground};--brand-gradient:${gradient}}.button.primary{background:var(--brand);background-image:var(--brand-gradient);color:var(--brand-foreground)}</style>`
+  return `<style>:root{
+    color-scheme:${dark ? 'dark' : 'light'};
+    --brand:${accent.primary};--brand-strong:${scale.dark2};--brand-soft:${brandSoft};--brand-text:${brandText};
+    --bg:${background};--surface:${surface};--surface-soft:${surfaceSoft};--text:${text};--muted:${muted};--border:${border};
+    --danger:${danger};--danger-soft:${dangerSoft};--success:${success};--success-soft:${successSoft};--warning:${warning};--warning-soft:${warningSoft};
+    --code:${code};--runner:${runner};--runner-border:${runnerBorder};--brand-foreground:${accent.foreground};--brand-gradient:${gradient};
+    ${scrollbars}
+  }
+  .button.primary{background:var(--brand);background-image:var(--brand-gradient);color:var(--brand-foreground)}</style>`
 }
 
-function renderOverview(doc) {
-  return `<section id="overview" class="panel overview-panel">
-    <div class="section-kicker">开发者文档 / API REFERENCE</div>
-    <h1>${escapeHtml(doc.project.projectName || 'API 接口文档')}</h1>
-    <p class="lead"><code>${escapeHtml(doc.project.projectCode)}</code></p>
-    <p>${escapeHtml(doc.project.description || '本文档描述本项目的规则、分流实验与执行查询接口。')}</p>
-    <div class="notice">本文档中的全部凭据与参数值均为样例；生产环境请以平台单独提供的账号密码、Token、API Key 或 HMAC 密钥为准。</div>
-    <div class="overview-metrics"><span><strong>${doc.rules.length}</strong> 已发布规则</span><span><strong>${doc.experiments.length}</strong> 已启用实验</span><span><strong>${doc.authentications.length}</strong> 鉴权方式</span><span><strong>JSON</strong> 请求与响应</span></div>
-    <h2>快速接入</h2>
-    <ol class="quick-start"><li><strong>确认服务地址</strong><span>将示例域名替换为实际部署地址，保留网关路径前缀。</span></li><li><strong>配置鉴权与参数</strong><span>从左侧选择接口，按<a href="#authentication">认证鉴权</a>配置凭据，并填写 Body。</span></li><li><strong>调用并核对结果</strong><span>保存根追踪号。执行成功后读取业务结果，收到 HTTP 202 时查询原执行。</span></li></ol>
-    <div class="overview-actions"><button class="button primary" type="button" data-export-openapi>导出 OpenAPI 3.1</button><span class="muted">可直接导入 Postman 或 Apifox 进行接口管理</span></div>
-  </section>`
+function renderGuide(doc) {
+  const hasEndpoints = doc.rules.length + doc.experiments.length > 0
+  return `<div id="guide" class="panel"${hasEndpoints ? ' hidden' : ''}>
+    <div class="guide-heading"><h1>接入说明</h1>
+      ${hasEndpoints ? '<button type="button" data-guide-back>← 返回接口</button>' : ''}
+    </div>
+    <nav class="tabs guide-tabs" aria-label="接入说明章节">
+      <a class="tab" href="#overview">快速接入</a>
+      <a class="tab" href="#authentication">认证鉴权</a>
+      <a class="tab" href="#response-contract">响应码表</a>
+      <a class="tab" href="#execution-recovery">执行与恢复</a>
+      <a class="tab" href="#java-integration">Java 接入</a>
+    </nav>
+    <section id="overview">
+      <h2>${escapeHtml(doc.project.projectName || 'API 接口文档')} <code>${escapeHtml(doc.project.projectCode)}</code></h2>
+      ${doc.project.description ? `<p class="lead">${escapeHtml(doc.project.description)}</p>` : ''}
+      <div class="overview-metrics"><span><strong>${doc.rules.length}</strong> 已发布规则</span><span><strong>${doc.experiments.length}</strong> 已启用实验</span><span><strong>${doc.authentications.length}</strong> 鉴权方式</span></div>
+      <ol class="quick-start">
+        <li><strong>确认服务地址</strong><span>将示例域名替换为实际部署地址，保留网关路径前缀。</span></li>
+        <li><strong>配置鉴权与参数</strong><span>从目录选择接口，按<a href="#authentication">认证鉴权</a>配置凭据，填写 JSON 请求体。文档中的凭据和参数均为示例。</span></li>
+        <li><strong>调用并核对结果</strong><span>保存根追踪号，按<a href="#response-contract">响应码表</a>核对结果。收到 HTTP 202 时，<a href="#execution-recovery">查询原执行状态</a>。</span></li>
+      </ol>
+      <div class="overview-actions"><button class="button primary" type="button" data-export-openapi>导出 OpenAPI 3.1</button><span class="muted">可直接导入 Postman 或 Apifox 进行接口管理</span></div>
+    </section>
+    ${renderAuthentication(doc)}
+    ${renderResponseContract(doc.codeMapping)}
+    ${renderRecovery(doc.codeMapping)}
+    ${renderJavaIntegration(doc)}
+  </div>`
 }
 
 function renderNavigation(doc, logoSvg, brand) {
@@ -68,8 +97,15 @@ function renderNavigation(doc, logoSvg, brand) {
     </div>
     <div class="brand-project"><strong>${escapeHtml(doc.project.projectName || '未命名项目')}</strong><code>${escapeHtml(doc.project.projectCode || '-')}</code></div>
   </div>
-  <div class="nav-group"><div class="nav-title">接入说明</div><a class="nav-link" href="#overview">基础项目信息</a><a class="nav-link" href="#response-contract">通用响应约定与码表</a><a class="nav-link" href="#authentication">认证鉴权</a><a class="nav-link" href="#execution-recovery">执行状态与断点恢复</a><a class="nav-link" href="#java-integration">Java 服务接入</a></div>
-    <div class="nav-group"><div class="nav-title">API 接口 <span>${endpoints.length}</span></div><label class="nav-search"><span class="sr-only">搜索接口名称或编码</span><input id="endpoint-search" type="search" placeholder="搜索名称或编码" autocomplete="off"></label>${endpointLinks || '<div class="empty">暂无已发布接口</div>'}<p id="endpoint-search-empty" class="muted" hidden>没有匹配的接口</p></div>
+  <div class="nav-group">
+    <div class="nav-title">接口文档 <span>${endpoints.length} 个接口</span></div>
+    <label class="nav-search"><span class="sr-only">搜索接口名称或编码</span><input id="endpoint-search" type="search" placeholder="搜索名称或编码" autocomplete="off"></label>
+    <div class="nav-items">
+      <a class="nav-link guide-link" href="#overview">${guideIcon}接入说明</a>
+      ${endpointLinks || '<div class="empty">暂无已发布接口</div>'}
+      <p id="endpoint-search-empty" class="muted" hidden>没有匹配的接口</p>
+    </div>
+  </div>
   </nav>`
 }
 
@@ -84,6 +120,7 @@ function renderInteractionScript() {
       if (!link.hidden) count++;
     });
     document.getElementById('endpoint-search-empty').hidden = count > 0 || !query;
+    document.querySelector('.nav-items').scrollTop = 0;
   });
   document.addEventListener('click', function (event) {
     var exportOpenApi = event.target.closest('[data-export-openapi]');
@@ -102,28 +139,6 @@ function renderInteractionScript() {
       window.setTimeout(function () { URL.revokeObjectURL(objectUrl); }, 0);
       return;
     }
-    var fieldToggle = event.target.closest('[data-field-toggle]');
-    if (fieldToggle) {
-      var fieldId = fieldToggle.getAttribute('data-field-toggle');
-      var expanded = fieldToggle.getAttribute('aria-expanded') !== 'false';
-      fieldToggle.setAttribute('aria-expanded', expanded ? 'false' : 'true');
-      fieldToggle.setAttribute('aria-label', (expanded ? '展开 ' : '折叠 ') + fieldId);
-      var table = fieldToggle.closest('table');
-      if (table) {
-        table.querySelectorAll('[data-field-row]').forEach(function (row) {
-          var parentId = row.getAttribute('data-parent-id');
-          var hidden = false;
-          while (parentId) {
-            var parentToggle = table.querySelector('[data-field-toggle="' + CSS.escape(parentId) + '"]');
-            if (parentToggle && parentToggle.getAttribute('aria-expanded') === 'false') { hidden = true; break; }
-            var parentRow = table.querySelector('[data-field-row="' + CSS.escape(parentId) + '"]');
-            parentId = parentRow ? parentRow.getAttribute('data-parent-id') : '';
-          }
-          row.hidden = hidden;
-        });
-      }
-      return;
-    }
     var button = event.target.closest('[data-tab-target]');
     if (!button) return;
     var group = button.closest('[data-tabs]');
@@ -133,10 +148,6 @@ function renderInteractionScript() {
       var panel = document.getElementById(item.getAttribute('data-tab-target'));
       if (panel) panel.classList.toggle('active', item === button);
     });
-  });
-  var links = Array.from(document.querySelectorAll('.nav-link'));
-  links.forEach(function (link) {
-    link.addEventListener('click', function () { links.forEach(function (item) { item.classList.remove('active'); }); link.classList.add('active'); });
   });
 }());`
 }
@@ -178,18 +189,14 @@ export function generateApiDocHtml(doc, options = {}) {
     ${renderNavigation(normalized, logoSvg, brand)}
     ${resizeHandles.nav}
     <main class="content">
-      ${renderOverview(normalized)}
-      ${renderRecovery(normalized.codeMapping)}
-      ${renderResponseContract(normalized.codeMapping)}
-      ${renderAuthentication(normalized)}
-      ${renderJavaIntegration(normalized)}
-      ${endpointPanels || '<section class="panel empty">当前项目暂无可导出的已发布规则。</section>'}
+      ${renderGuide(normalized)}
+      ${endpointPanels}
     </main>
     ${resizeHandles.runner}
     ${renderOnlineRunner()}
   </div>
   <script>window.__API_DOC__=${serializeForScript(normalized)};window.__OPEN_API__=${serializeForScript(openApiDocument)};</script>
-  <script>${renderInteractionScript()}\n${renderCodeEditorScript()}\n${renderOnlineRunnerScript()}\n${renderLayoutScript()}</script>
+  <script>${renderInteractionScript()}\n${renderFieldTreeScript()}\n${renderCodeEditorScript()}\n${renderOnlineRunnerScript()}\n${renderLayoutScript()}</script>
 </body>
 </html>`
 }

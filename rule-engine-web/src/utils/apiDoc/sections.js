@@ -2,7 +2,7 @@ import { PLATFORM_CODES, PLATFORM_RESPONSE_CODES } from '../platformResponse'
 import { escapeAttribute, escapeHtml } from './escape'
 import { buildExampleBody } from './model'
 import { EXAMPLE_CREDENTIALS, generateCodeSamples } from './codeSamples'
-import { renderFieldTreeRows } from './fieldTree'
+import { renderFieldTable } from './fieldTree'
 import { executionStates, experimentParameters, experimentPath, recoveryParameter, runtimeOperations } from './runtimeContract'
 import { responseCodes } from './responseCodes'
 
@@ -75,10 +75,10 @@ export function renderAuthentication(doc) {
   const content = authentications.length
     ? `<div class="tabs" data-tabs="authentication">${tabs}</div>${panels}`
     : '<div class="empty">当前项目未启用可导出的鉴权方式，请联系平台管理员获取接入方式。</div>'
-  return `<section id="authentication" class="panel">
-    <h1>认证鉴权</h1>
-    <p class="lead">以下内容根据项目当前启用的鉴权方式生成，描述的是实际传递位置与签名规则。</p>
-    <div class="notice"><strong>安全提示：</strong>文档中的账号、密码、Token、Access Key 与密钥均仅为示例占位值；生产环境请以平台单独提供的账号密码、Token 或 Key 为准。</div>
+  return `<section id="authentication" hidden>
+    <h2>认证鉴权</h2>
+    <p>选择项目已启用的鉴权方式，按下方示例配置请求。</p>
+    <div class="notice">文档中的凭据仅为示例。请使用平台单独提供的账号、密码、Token 或密钥。</div>
     ${content}
     ${authentications.some(auth => auth.authType !== 'BEARER_TOKEN') ? '<h3>换取临时令牌</h3><p><code>POST /api/rule/auth/token</code> 使用已启用的项目基础凭据，请求体留空。从 <code>data.accessToken</code> 取令牌，后续发送 <code>Authorization: Bearer &lt;accessToken&gt;</code>。有效期与宽限期见 <code>expiresAt</code> 和 <code>graceExpiresAt</code>。开放接口还需要同一配置的 <code>X-Auth-Code</code>。</p>' : ''}
   </section>`
@@ -89,7 +89,7 @@ export function renderResponseContract(mapping) {
     const override = mapping?.enabled ? mapping.mappings?.[item.code] : null
     return '<tr><td><code>' + escapeHtml(override?.code || item.code) + '</code></td><td>' + escapeHtml(override?.message || item.message) + '</td><td>' + item.httpStatus + '</td></tr>'
   }).join('')
-  return '<section id="response-contract" class="panel"><h2>通用响应约定与码表</h2>' +
+  return '<section id="response-contract" hidden><h2>通用响应约定与码表</h2>' +
     '<p class="lead">通过 success 判断接口是否成功；code 与 message 按导出时的系统映射配置返回，多个系统码可以共用一个对外 code。未配置映射时，成功码为字符串 000000。detail 是本次请求的具体原因，HTTP 状态码保留标准语义。业务通过、拒绝或复核由 data 中的业务字段决定。</p>' +
     '<p>执行结果通过 traceId 关联，revisionId 和 artifactDigest 标识实际制品。等待外数或结果未知时先查询状态，避免重复执行。日/月限额编码为预留。</p>' +
     '<div class="table-wrap"><table><thead><tr><th>平台结果码</th><th>固定描述</th><th>HTTP 状态</th></tr></thead><tbody>' + rows + '</tbody></table></div></section>'
@@ -145,9 +145,12 @@ export function buildEndpointScenarios(rule) {
   return [...generated, ...business]
 }
 
-function renderFields(title, fields) {
-  const rows = renderFieldTreeRows(fields)
-  return `<h3>${escapeHtml(title)}</h3><div class="table-wrap"><table class="field-tree"><thead><tr><th>字段名称</th><th>类型</th><th>必填</th><th>说明</th><th>示例值</th></tr></thead><tbody>${rows || '<tr><td colspan="5" class="muted">无字段</td></tr>'}</tbody></table></div>`
+export const guideIcon = '<svg class="guide-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M12 6Q7 3 2 5v14q5-2 10 1 5-3 10-1V5q-5-2-10 1v14"/></svg>'
+
+function renderEndpointHeading(kind, title) {
+  return `<div class="endpoint-intro"><span>${escapeHtml(kind)}</span>
+    <a href="#overview">${guideIcon}查看接入说明</a>
+  </div><h2>${escapeHtml(title)}</h2>`
 }
 
 function renderScenarioTabs(rule) {
@@ -194,16 +197,16 @@ export function renderRuleEndpoint(rule, authentications, active = false) {
     ? `<div class="notice warning">字段契约未通过已发布制品校验：${escapeHtml((rule.schemaDiagnostics || []).join('；') || '请重新发布后再使用此文档。')}</div>`
     : ''
   return `<section id="endpoint-${escapeAttribute(rule.ruleCode)}" class="panel endpoint-panel${active ? ' active' : ''}" data-endpoint-id="${escapeAttribute(rule.ruleCode)}" data-endpoint-value="${escapeAttribute(rule.id || rule.ruleCode)}">
-    <div class="section-kicker">规则接口 / 同步执行</div><h2>${escapeHtml(rule.ruleName || rule.ruleCode)}</h2>
+    ${renderEndpointHeading('规则接口 / 同步执行', rule.ruleName || rule.ruleCode)}
     <div class="endpoint-head"><span class="method">POST</span><code class="path">${escapeHtml(path)}</code></div>
     <div class="endpoint-meta">${rule.publishedVersion != null ? `<span class="badge">发布版本 ${escapeHtml(rule.publishedVersion)}</span>` : ''}${rule.publishedRevisionId != null ? `<span class="badge">修订 ${escapeHtml(rule.publishedRevisionId)}</span>` : ''}${rule.modelTypeLabel ? `<span class="badge">${escapeHtml(rule.modelTypeLabel)}</span>` : ''}</div>
-    <p class="lead">${escapeHtml(rule.description || '执行已发布规则并返回统一平台响应。')}</p>${rule.openApiEnabled ? '<div class="notice">该规则同时提供普通同步执行和 OpenAPI 契约执行两种入口。</div>' : ''}${schemaNotice}
+    <p class="lead">${escapeHtml(rule.description || '执行已发布规则并返回统一平台响应。')}${rule.openApiEnabled ? ` <a href="#open-${encodeURIComponent(rule.ruleCode)}">查看 OpenAPI 契约执行入口</a>` : ''}</p>${schemaNotice}
     <h3>请求头 Header</h3><div class="table-wrap"><table><thead><tr><th>名称</th><th>必填</th><th>说明</th></tr></thead><tbody><tr><td><code>Content-Type</code></td><td>是</td><td><code>application/json</code></td></tr><tr><td>鉴权字段</td><td>是</td><td>选择一种已启用的<a href="#authentication">认证鉴权</a>方式传递</td></tr></tbody></table></div>
     <p>${escapeHtml(idempotencyDescription(rule))} <a href="#execution-recovery">执行状态与断点恢复</a></p>
-    ${renderFields('请求体 Body', normalFields)}
+    ${renderFieldTable('请求体 Body', normalFields)}
     <h3>参数结构</h3><pre><code>${escapeHtml(body)}</code></pre>
     <h3>响应头 Header</h3><div class="table-wrap"><table><thead><tr><th>名称</th><th>说明</th></tr></thead><tbody><tr><td><code>Content-Type</code></td><td><code>application/json</code></td></tr></tbody></table></div>
-    ${renderFields('响应体 Body', responseFields)}
+    ${renderFieldTable('响应体 Body', responseFields)}
     ${renderScenarioTabs(rule)}
     <h3>代码示例</h3>${renderCodeTabs(rule, authentications || [], endpoint)}${rule.openApiEnabled ? renderOpenApiEndpoint(rule, authentications, responseFields) : ''}
   </section>`
@@ -224,15 +227,15 @@ function renderOpenApiEndpoint(rule, authentications, responseFields) {
     { path: 'traceId', type: 'STRING', required: false, label: '执行追踪标识' },
     { path: 'data', type: 'JSON', required: false, label: '按已发布响应模板生成的业务数据' },
   ]
-  return '<div class="open-api-documentation">' +
-    '<h2>OpenAPI 契约执行入口</h2>' +
-    '<div class="notice">仅在规则已启用 OpenAPI 服务时生成。该入口使用已发布契约的请求映射、响应模板、幂等和错误码。</div>' +
+  return '<div class="open-api-documentation" id="open-' + escapeAttribute(rule.ruleCode) + '">' +
+    renderEndpointHeading(rule.ruleName || rule.ruleCode, 'OpenAPI 契约执行入口') +
     '<div class="endpoint-head"><span class="method">POST</span><code class="path">' + escapeHtml(path) + '</code><span class="badge">OpenAPI</span></div>' +
-    renderFields('契约请求头 Header', headers) +
-    renderFields('Body 映射字段', fields) +
+    '<p class="lead">此入口按已发布契约映射请求和响应，并使用契约配置的幂等策略和错误码。在线调用时，请将执行入口切换为「OpenAPI 契约」。</p>' +
+    renderFieldTable('契约请求头 Header', headers) +
+    renderFieldTable('Body 映射字段', fields) +
     (example === undefined ? '<p>数组下标较大，请按所列 JSONPath 填写请求体。</p>' : '') +
     '<pre><code>' + escapeHtml(body) + '</code></pre>' +
-    renderFields('OpenAPI 响应体', openFields) +
+    renderFieldTable('OpenAPI 响应体', openFields) +
     ['successDataTemplate', 'errorDataTemplate'].filter(key => contract[key] != null).map(key =>
       '<h3>' + (key === 'successDataTemplate' ? '成功' : '异常') + '响应的 data 模板</h3><pre><code>' + escapeHtml(JSON.stringify(contract[key], null, 2)) + '</code></pre>').join('') +
     ((contract.responseMappings || []).length ? '<p>模板中 <code>${response}</code> 的字段为 ' + contract.responseMappings.map(item => '<code>' + escapeHtml(item.targetField) + '</code>').join('、') + '。</p>' : '') +
@@ -259,11 +262,11 @@ export function renderExperimentEndpoint(experiment, auths, active) {
   const mode = experiment.routingMode === 'CONDITION'
     ? '生产按条件分流。条件执行异常时，' + (experiment.routingErrorPolicy === 'PAUSE' ? '暂停进件，修复后按原实验追踪号恢复。' : '执行配置的兜底组，未指定兜底组时使用冠军组。')
     : '生产分流方式为 ' + (experiment.routingMode || '当前实验配置') + '。'
-  return `<section class="panel endpoint-panel${active ? ' active' : ''}" data-endpoint-value="${escapeAttribute(experiment.id)}">
-    <h2>${escapeHtml(experiment.experimentName || experiment.experimentCode)}</h2>
+  return `<section id="experiment-${escapeAttribute(experiment.experimentCode)}" class="panel endpoint-panel${active ? ' active' : ''}" data-endpoint-value="${escapeAttribute(experiment.id)}">
+    ${renderEndpointHeading('分流实验 / 执行', experiment.experimentName || experiment.experimentCode)}
     <div class="endpoint-head"><span class="method">POST</span><code class="path">${escapeHtml(path)}</code></div>
     <p>${escapeHtml(experiment.description)} ${escapeHtml(mode)}</p>
-    ${renderFields('请求体 Body', [...fields, { path: 'params', type: 'OBJECT', label: '当前版本的进件字段。各组所需字段可能不同。' }, ...experiment.requestFields])}
+    ${renderFieldTable('请求体 Body', [...fields, { path: 'params', type: 'OBJECT', label: '当前版本的进件字段。各组所需字段可能不同。' }, ...experiment.requestFields])}
     ${experiment.inputFieldsAvailable ? '' : '<div class="notice">实验输入字段快照不可用。请核对实验组绑定的已发布规则版本后重新导出。</div>'}
     <p>每笔新进件请替换示例订单号。同一进件重试保留完整请求，包括 requestTime 与版本。分流取值仅决定分组。</p>
     <h3>读取实验结果</h3><p>用 <code>data.experimentTraceId</code> 跟踪整笔实验。正式决策取 <code>data.productionGroup.result</code>，组内追踪号在 <code>data.productionGroup.traceId</code>。<code>data.testGroups</code> 记录测试组的命中、跳过和执行结果。</p>
@@ -276,7 +279,7 @@ export function renderRecovery(mapping) {
   const code = systemCode => escapeHtml(rows.find(item => item.systemCode === systemCode)?.code || systemCode)
   const statusRows = Object.entries(executionStates).map(([state, action]) =>
     '<tr><td><code>' + state + '</code></td><td>' + action + '</td></tr>').join('')
-  return `<section id="execution-recovery" class="panel"><h2>执行状态与断点恢复</h2>
+  return `<section id="execution-recovery" hidden><h2>执行状态与断点恢复</h2>
     <p>提交后保存根追踪号。规则可从响应的 <code>traceId</code> 或 <code>data.traceId</code> 读取，实验还可从 <code>data.experimentTraceId</code> 读取。开放接口也返回 <code>X-Trace-Id</code>。用同项目凭据查询原订单。</p>
     <div class="table-wrap"><table><thead><tr><th>提交或查询响应</th><th>调用方处理</th></tr></thead><tbody>
       <tr><td>HTTP 202 · ${code('400006')} / ${code('400008')}</td><td>等待外数或最终结果。保留原追踪号，间隔查询执行状态。</td></tr>

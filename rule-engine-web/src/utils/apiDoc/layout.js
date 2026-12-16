@@ -25,23 +25,81 @@ export function renderLayoutScript() {
     dragSide = '';
     document.body.classList.remove('is-resizing');
   }
-  function activateEndpoint(endpointValue, shouldScroll, syncRunner) {
-    var value = String(endpointValue == null ? '' : endpointValue);
-    var activePanel = null;
-    document.querySelectorAll('.endpoint-panel').forEach(function (panel) {
-      var active = panel.getAttribute('data-endpoint-value') === value;
-      panel.classList.toggle('active', active);
-      if (active) activePanel = panel;
-    });
-    document.querySelectorAll('[data-endpoint-nav]').forEach(function (button) {
-      button.classList.toggle('active', button.getAttribute('data-endpoint-nav') === value);
-    });
-    var endpointSelect = document.getElementById('runner-endpoint');
-    if (syncRunner !== false && endpointSelect && endpointSelect.value !== value) {
-      endpointSelect.value = value;
-      endpointSelect.dispatchEvent(new Event('change', { bubbles: true }));
+  function markCurrent(link, current) {
+    link.classList.toggle('active', current);
+    if (current) link.setAttribute('aria-current', 'page');
+    else link.removeAttribute('aria-current');
+  }
+  function initializeNavigation() {
+    var guide = document.getElementById('guide');
+    var guideLink = document.querySelector('.guide-link');
+    var topics = guide.querySelectorAll(':scope > section');
+    var panels = Array.from(document.querySelectorAll('.endpoint-panel'));
+    var buttons = document.querySelectorAll('[data-endpoint-nav]');
+    var select = document.getElementById('runner-endpoint');
+    var content = document.querySelector('.content');
+    var lastTarget = panels[0];
+    var lastScroll = 0;
+
+    function show(target, push, scroll) {
+      var panel = target.closest('.endpoint-panel');
+      var readingGuide = target.parentElement === guide && target.matches('section');
+      if (!panel && !readingGuide) return;
+      if (readingGuide && guide.hidden) lastScroll = content.scrollTop;
+      if (panel) lastTarget = target;
+      guide.hidden = !readingGuide;
+      topics.forEach(function (topic) { topic.hidden = topic !== target; });
+      guide.querySelectorAll('.guide-tabs a').forEach(function (link) {
+        markCurrent(link, link.hash === '#' + target.id);
+      });
+      markCurrent(guideLink, readingGuide);
+      panels.forEach(function (item) { item.classList.toggle('active', item === panel); });
+      buttons.forEach(function (button) {
+        markCurrent(button, !!panel && button.dataset.endpointNav === panel.dataset.endpointValue);
+      });
+      if (panel && select.value !== panel.dataset.endpointValue) {
+        select.value = panel.dataset.endpointValue;
+        select.dispatchEvent(new Event('change', { bubbles: true }));
+      }
+      var hash = '#' + encodeURIComponent(target.id);
+      if (push && location.hash !== hash) history.pushState(null, '', hash);
+      if (scroll) (readingGuide ? guide : target).scrollIntoView({ block: 'start' });
     }
-    if (shouldScroll && activePanel) activePanel.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    function activateEndpoint(value, scroll) {
+      var panel = panels.find(function (item) { return item.dataset.endpointValue === String(value); });
+      if (panel) show(panel, true, scroll);
+    }
+    function readLocation() {
+      var target;
+      try { target = document.getElementById(decodeURIComponent(location.hash.slice(1))); } catch { /* 非法片段回到首页 */ }
+      if (!target || !target.matches('#guide > section, .endpoint-panel, .open-api-documentation')) {
+        target = panels[0] || document.getElementById('overview');
+      }
+      show(target, false, !!location.hash);
+    }
+    document.addEventListener('click', function (event) {
+      var link = event.target.closest('.guide-link, .content a[href^="#"]');
+      if (!link || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+      var target = document.getElementById(decodeURIComponent(link.hash.slice(1)));
+      if (!target) return;
+      event.preventDefault();
+      show(target, true, true);
+    });
+    buttons.forEach(function (button) {
+      button.addEventListener('click', function () { activateEndpoint(button.dataset.endpointNav, true); });
+    });
+    var back = guide.querySelector('[data-guide-back]');
+    if (back) back.addEventListener('click', function () {
+      show(lastTarget, true, true);
+      content.scrollTop = lastScroll;
+    });
+    select.addEventListener('change', function () {
+      var active = document.querySelector('.endpoint-panel.active');
+      if (!active || active.dataset.endpointValue !== select.value) activateEndpoint(select.value, true);
+    });
+    window.addEventListener('hashchange', readLocation);
+    readLocation();
+    window.ApiDocLayout = { activateEndpoint: activateEndpoint };
   }
   function initialize() {
     document.querySelectorAll('[data-resize]').forEach(function (handle) {
@@ -60,14 +118,7 @@ export function renderLayoutScript() {
     window.addEventListener('pointermove', function (event) { if (dragSide) setWidth(dragSide, event.clientX); });
     window.addEventListener('pointerup', stopDrag);
     window.addEventListener('pointercancel', stopDrag);
-    document.querySelectorAll('[data-endpoint-nav]').forEach(function (button) {
-      button.addEventListener('click', function () { activateEndpoint(button.getAttribute('data-endpoint-nav'), true, true); });
-    });
-    var endpointSelect = document.getElementById('runner-endpoint');
-    if (endpointSelect) endpointSelect.addEventListener('change', function () { activateEndpoint(endpointSelect.value, false, false); });
-    var first = document.querySelector('.endpoint-panel.active') || document.querySelector('.endpoint-panel');
-    if (first) activateEndpoint(first.getAttribute('data-endpoint-value'), false, true);
-    window.ApiDocLayout = { activateEndpoint: activateEndpoint };
+    initializeNavigation();
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', initialize); else initialize();
 }());`

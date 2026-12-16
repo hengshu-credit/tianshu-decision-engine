@@ -15,10 +15,8 @@ export function applyTheme(config, root = document.documentElement) {
   const scale = createPrimaryScale(preset.primary)
   const secondaryScale = createPrimaryScale(preset.secondary)
   const infoTone = createHintTone(scale, normalized.colorScheme === 'DARK')
-  const actionPalette = createActionPalette(
-    preset.primary,
-    normalized.colorScheme
-  )
+  const primaryText = resolvePrimaryTextColor(preset.primary, normalized.colorScheme)
+  const actionPalette = createActionPalette(primaryText, normalized.colorScheme)
 
   root.dataset.theme = normalized.colorScheme.toLowerCase()
   root.dataset.brandKind = preset.kind
@@ -68,34 +66,13 @@ export function applyTheme(config, root = document.documentElement) {
     setProperty(root, `--tianshu-action-${role}`, tone.color)
     setProperty(root, `--tianshu-action-${role}-rgb`, tone.rgb)
   }
-  const dark = normalized.colorScheme === 'DARK'
-  const actionSurfaces = [0.1, 0.14, 0.18, 0.22].map(weight =>
-    mixThemeColors(dark ? '#151D31' : '#FFFFFF', preset.primary, weight)
-  )
-  setProperty(root, '--tianshu-primary-text', ensureActionContrast(preset.primary, dark, actionSurfaces))
+  setProperty(root, '--tianshu-primary-text', primaryText)
   applySemanticStatusPalette(root, normalized.colorScheme)
   setProperty(root, '--tianshu-focus-ring', `rgba(${scale.rgb}, 0.18)`)
   setProperty(root, '--tianshu-primary-shadow', `rgba(${scale.rgb}, 0.16)`)
-  setProperty(
-    root,
-    '--tianshu-scrollbar-thumb',
-    preset.kind === 'gradient'
-      ? `linear-gradient(90deg, ${preset.primary} 0%, ${preset.secondary} 100%)`
-      : preset.primary
-  )
-  setProperty(root, '--tianshu-scrollbar-thumb-solid', preset.primary)
-  setProperty(
-    root,
-    '--tianshu-scrollbar-thumb-vertical',
-    preset.kind === 'gradient'
-      ? `linear-gradient(180deg, ${preset.primary} 0%, ${preset.secondary} 100%)`
-      : preset.primary
-  )
-  setProperty(
-    root,
-    '--tianshu-scrollbar-track',
-    `rgba(${scale.rgb}, ${normalized.colorScheme === 'DARK' ? 0.12 : 0.08})`
-  )
+  for (const [name, value] of Object.entries(scrollbarProperties(preset, scale.rgb, normalized.colorScheme))) {
+    setProperty(root, name, value)
+  }
   setProperty(root, '--tianshu-scrollbar-glow', `rgba(${scale.rgb}, 0.42)`)
 
   if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
@@ -104,6 +81,18 @@ export function applyTheme(config, root = document.documentElement) {
     }))
   }
   return normalized
+}
+
+export function scrollbarProperties(accent, rgb, colorScheme) {
+  const thumb = angle => accent.kind === 'gradient'
+    ? `linear-gradient(${angle}deg, ${accent.primary} 0%, ${accent.secondary} 100%)`
+    : accent.primary
+  return {
+    '--tianshu-scrollbar-thumb': thumb(90),
+    '--tianshu-scrollbar-thumb-vertical': thumb(180),
+    '--tianshu-scrollbar-thumb-solid': accent.primary,
+    '--tianshu-scrollbar-track': `rgba(${rgb}, ${colorScheme === 'DARK' ? 0.12 : 0.08})`,
+  }
 }
 
 export function readLocalTheme(storage) {
@@ -273,12 +262,16 @@ function minimumContrast(foreground, colors) {
   return Math.min(...samples.map(color => contrastRatio(foreground, color)))
 }
 
-function createActionPalette(primary, colorScheme) {
+export function resolvePrimaryTextColor(primary, colorScheme) {
   const dark = colorScheme === 'DARK'
   const surfaces = [0.1, 0.14, 0.18, 0.22].map(weight =>
     mixThemeColors(dark ? '#151D31' : '#FFFFFF', primary, weight)
   )
-  const themeColor = ensureActionContrast(primary, dark, surfaces)
+  return ensureActionContrast(primary, dark, surfaces)
+}
+
+function createActionPalette(themeColor, colorScheme) {
+  const dark = colorScheme === 'DARK'
   const dangerColor = ensureActionContrast(dark ? '#F87171' : '#DC2626', dark)
 
   return Object.fromEntries(actionRoles.map(role => {

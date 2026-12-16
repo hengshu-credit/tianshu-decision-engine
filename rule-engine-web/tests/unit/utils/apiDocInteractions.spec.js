@@ -18,12 +18,12 @@ describe('导出 API 文档真实脚本交互', () => {
   let dom
   let errors
 
-  beforeEach(async () => {
+  async function openDoc(data, hash = '') {
     errors = []
     const virtualConsole = new VirtualConsole()
     virtualConsole.on('jsdomError', error => errors.push(error.message))
-    dom = new JSDOM(generateApiDocHtml(doc, { logoSvg: '<svg></svg>' }), {
-      url: 'https://docs.example.com',
+    dom = new JSDOM(generateApiDocHtml(data, { logoSvg: '<svg></svg>' }), {
+      url: 'https://docs.example.com/' + hash,
       runScripts: 'dangerously',
       virtualConsole,
       beforeParse(window) {
@@ -36,9 +36,118 @@ describe('导出 API 文档真实脚本交互', () => {
       }
     })
     await new Promise(resolve => dom.window.addEventListener('load', resolve, { once: true }))
+  }
+
+  beforeEach(() => openDoc(doc))
+  afterEach(() => dom.window.close())
+
+  test('没有已发布接口时默认展示接入说明，仍可切换章节和导出 OpenAPI', async () => {
+    dom.window.close()
+    await openDoc({ project: doc.project })
+    const page = dom.window.document
+    expect(page.querySelector('.guide-link').getAttribute('aria-current')).toBe('page')
+    expect(page.querySelector('#guide').hidden).toBe(false)
+    expect(page.querySelector('#overview').hidden).toBe(false)
+    expect(page.querySelector('#overview [data-export-openapi]')).not.toBeNull()
+    expect(page.querySelector('[data-guide-back]')).toBeNull()
+    page.querySelector('.guide-tabs a[href="#authentication"]').click()
+    expect(page.querySelector('#authentication').hidden).toBe(false)
+    expect(errors).toEqual([])
   })
 
-  afterEach(() => dom.window.close())
+  test('可直接打开旧版说明锚点，浏览器回退恢复接口和调试栏', async () => {
+    dom.window.close()
+    await openDoc(doc, '#java-integration')
+    const page = dom.window.document
+    expect(page.querySelector('#guide').hidden).toBe(false)
+    expect(page.querySelector('#java-integration').hidden).toBe(false)
+    page.querySelector('[data-endpoint-nav="9"]').click()
+    page.querySelector('.guide-link').click()
+    dom.window.history.back()
+    await vi.waitFor(() => expect(page.querySelector('.endpoint-panel.active')?.id).toBe('endpoint-SECOND'))
+    expect(page.getElementById('runner-endpoint').value).toBe('9')
+    expect(errors).toEqual([])
+  })
+
+  test('接入说明位于同级目录首项，规则、开放入口和实验均可查看说明并返回原接口', () => {
+    const page = dom.window.document
+    const nav = page.querySelector('.nav-link')
+    expect(nav.textContent.trim()).toBe('接入说明')
+    expect(nav.nextElementSibling.dataset.endpointNav).toBe('8')
+    const guide = page.getElementById('guide')
+    expect(guide.hidden).toBe(true)
+    expect(page.querySelector('.endpoint-panel.active').id).toBe('endpoint-RISK')
+
+    for (const button of page.querySelectorAll('[data-endpoint-nav]')) {
+      button.click()
+      const panel = page.querySelector('.endpoint-panel.active')
+      const links = panel.querySelectorAll('a[href="#overview"]')
+      expect(links).toHaveLength(button.dataset.endpointNav === '8' ? 2 : 1)
+      for (const link of links) {
+        dom.window.ApiDocEditors.set('runner-body', '{"params":{"age":42}}')
+        link.click()
+        expect(guide.hidden).toBe(false)
+        expect(page.querySelector('.endpoint-panel.active')).toBeNull()
+        expect(page.querySelector('.nav-link.active')).toBe(nav)
+        expect(page.querySelector('#guide > section:not([hidden])').id).toBe('overview')
+        guide.querySelector('[data-guide-back]').click()
+        expect(guide.hidden).toBe(true)
+        expect(page.querySelector('.nav-link.active')).toBe(button)
+        expect(page.querySelector('.endpoint-panel.active')).toBe(panel)
+        expect(page.getElementById('runner-endpoint').value).toBe(button.dataset.endpointNav)
+        expect(JSON.parse(page.getElementById('runner-body').value)).toEqual({ params: { age: 42 } })
+      }
+    }
+    expect(errors).toEqual([])
+  })
+
+  test('正文锚点直达对应说明，切换调试接口时退出说明并更新目录', () => {
+    const page = dom.window.document
+    const guide = page.getElementById('guide')
+    for (const id of ['authentication', 'execution-recovery']) {
+      page.querySelector(`.endpoint-panel.active a[href="#${id}"]`).click()
+      expect(guide.hidden).toBe(false)
+      expect(guide.querySelector('section:not([hidden])').id).toBe(id)
+      guide.querySelector('[data-guide-back]').click()
+    }
+    page.querySelector('.nav-link').click()
+    for (const id of ['response-contract', 'java-integration', 'overview']) {
+      guide.querySelector(`a[href="#${id}"]`).click()
+      expect([...guide.querySelectorAll('section:not([hidden])')].map(item => item.id)).toEqual([id])
+    }
+    const select = page.getElementById('runner-endpoint')
+    select.value = '9'
+    select.dispatchEvent(new dom.window.Event('change'))
+    expect(guide.hidden).toBe(true)
+    expect(page.querySelector('.nav-link.active').dataset.endpointNav).toBe('9')
+    expect(page.querySelector('.endpoint-panel.active').id).toBe('endpoint-SECOND')
+    expect(errors).toEqual([])
+  })
+
+  test('字段树支持双击父行及按表收放，重新展开父级保留子级状态', () => {
+    const page = dom.window.document
+    const [request, response] = page.querySelectorAll('.endpoint-panel.active .field-tree')
+    const parent = request.querySelector('[data-field-toggle="params"]')
+    const child = request.querySelector('[data-field-toggle="params.customer"]')
+    const leaf = request.querySelector('[data-field-row="params.customer.age"]')
+    child.closest('tr').dispatchEvent(new dom.window.MouseEvent('dblclick', { bubbles: true }))
+    expect(leaf.hidden).toBe(true)
+    expect(child.getAttribute('aria-expanded')).toBe('false')
+    parent.click()
+    expect(child.closest('tr').hidden).toBe(true)
+    parent.click()
+    expect(child.closest('tr').hidden).toBe(false)
+    expect(leaf.hidden).toBe(true)
+    child.click()
+    expect(leaf.hidden).toBe(false)
+    const all = request.querySelector('[data-field-all]')
+    all.click()
+    expect(leaf.hidden).toBe(true)
+    expect(response.querySelector('tr[hidden]')).toBeNull()
+    all.click()
+    expect(request.querySelector('tr[hidden]')).toBeNull()
+    expect(errors).toEqual([])
+  })
 
   test('实验受理后沿用根追踪号查询和恢复，不会自动重发进件', async () => {
     const page = dom.window.document
@@ -82,6 +191,7 @@ describe('导出 API 文档真实脚本交互', () => {
     expect(page.querySelector('[data-endpoint-nav="9"]').hidden).toBe(false)
     filter('不存在的接口')
     expect(page.getElementById('endpoint-search-empty').hidden).toBe(false)
+    expect(page.querySelector('.guide-link').hidden).toBe(false)
     filter('')
     expect([...page.querySelectorAll('[data-endpoint-nav]')].every(link => !link.hidden)).toBe(true)
     expect(page.getElementById('endpoint-search-empty').hidden).toBe(true)

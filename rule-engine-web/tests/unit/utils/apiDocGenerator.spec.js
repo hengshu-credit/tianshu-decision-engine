@@ -356,5 +356,20 @@ describe('完整 API 文档生成器', () => {
     expect(html).toContain('--brand:#873FF2')
     expect(html).toContain('--bg:#101828')
     expect(html).toContain('--surface:#151D31')
+    expect(html).toContain('--tianshu-scrollbar-thumb-vertical:#873FF2')
+    expect(html).toContain('--tianshu-scrollbar-thumb-solid:#873FF2')
+    expect(html).toContain('--tianshu-scrollbar-track:rgba(135, 63, 242, 0.12)')
+  })
+
+  test('离线页面使用直角，横向和纵向滚动条按当前渐变方向分别着色', () => {
+    const html = generateApiDocHtml(doc, {
+      logoSvg: '<svg></svg>',
+      theme: { ...DEFAULT_THEME_CONFIG, accentMode: 'CUSTOM_GRADIENT', customGradientColors: ['#125DFF', '#E94FC7'] }
+    })
+    expect(html).toContain('*{box-sizing:border-box;border-radius:0}')
+    expect(html).not.toMatch(/border-radius:\s*(?!0[;}])\S+/)
+    expect(html).toContain('--tianshu-scrollbar-thumb:linear-gradient(90deg, #125DFF 0%, #E94FC7 100%)')
+    expect(html).toContain('--tianshu-scrollbar-thumb-vertical:linear-gradient(180deg, #125DFF 0%, #E94FC7 100%)')
+    expect(html).toContain('--tianshu-scrollbar-track:rgba(18, 93, 255, 0.08)')
   })
 })
