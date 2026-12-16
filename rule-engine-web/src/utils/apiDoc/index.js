@@ -1,5 +1,5 @@
 import { fieldsSchema, templateSchema } from './fieldSchema'
-import { addRuntimePaths, apiResponseHeaders, recoveryParameter, runtimeSchemas } from './runtimeContract'
+import { addRuntimePaths, apiResponseHeaders, projectEndpoints, recoveryParameter, runtimeSchemas } from './runtimeContract'
 import { responseCodes } from './responseCodes'
 import { escapeHtml, serializeForScript } from './escape'
 import { buildExampleBody, normalizeApiDoc } from './model'
@@ -7,7 +7,7 @@ import { renderOnlineRunner, renderOnlineRunnerScript } from './onlineRunner'
 import { renderLayoutScript, renderResizeHandles } from './layout'
 import { renderFieldTreeScript } from './fieldTree'
 import { renderCodeEditorScript } from './editor'
-import { buildEndpointScenarios, guideIcon, renderAuthentication, renderResponseContract, renderRuleEndpoint, renderExperimentEndpoint, renderRecovery, idempotencyDescription } from './sections'
+import { buildEndpointScenarios, guideIcon, renderAuthentication, renderProjectEndpoints, renderResponseContract, renderRuleEndpoint, renderExperimentEndpoint, renderRecovery, idempotencyDescription } from './sections'
 import { apiDocStyles } from './styles'
 import { renderApiDocFont } from './font'
 import { renderJavaIntegration } from './javaIntegration'
@@ -36,7 +36,7 @@ function renderThemeStyles(theme) {
   const successSoft = dark ? '#14382F' : '#ECFDF3'
   const warning = dark ? '#FEC84B' : '#B54708'
   const warningSoft = dark ? '#3B2C13' : '#FFFAEB'
-  const code = dark ? '#0B1220' : '#111827'
+  const code = mixThemeColors(surfaceSoft, accent.primary, dark ? 0.05 : 0.025)
   const runner = surface
   const runnerBorder = border
   const brandSoft = mixThemeColors(accent.primary, dark ? surface : '#FFFFFF', dark ? 0.85 : 0.9)
@@ -56,10 +56,10 @@ function renderThemeStyles(theme) {
 }
 
 function renderGuide(doc) {
-  const hasEndpoints = doc.rules.length + doc.experiments.length > 0
-  return `<div id="guide" class="panel"${hasEndpoints ? ' hidden' : ''}>
+  const hasBusiness = doc.rules.length + doc.experiments.length > 0
+  return `<div id="guide" class="panel"${hasBusiness ? ' hidden' : ''}>
     <div class="guide-heading"><h1>接入说明</h1>
-      ${hasEndpoints ? '<button type="button" data-guide-back>← 返回接口</button>' : ''}
+      <button type="button" data-guide-back${hasBusiness ? '' : ' hidden'}>← 返回接口</button>
     </div>
     <nav class="tabs guide-tabs" aria-label="接入说明章节">
       <a class="tab" href="#overview">快速接入</a>
@@ -73,7 +73,7 @@ function renderGuide(doc) {
       ${doc.project.description ? `<p class="lead">${escapeHtml(doc.project.description)}</p>` : ''}
       <div class="overview-metrics"><span><strong>${doc.rules.length}</strong> 已发布规则</span><span><strong>${doc.experiments.length}</strong> 已启用实验</span><span><strong>${doc.authentications.length}</strong> 鉴权方式</span></div>
       <ol class="quick-start">
-        <li><strong>确认服务地址</strong><span>将示例域名替换为实际部署地址，保留网关路径前缀。</span></li>
+        <li><strong>确认服务地址</strong><span>将示例域名替换为实际部署地址，保留网关路径前缀。内网可先做<a href="#checkReadiness">健康检查</a>。</span></li>
         <li><strong>配置鉴权与参数</strong><span>从目录选择接口，按<a href="#authentication">认证鉴权</a>配置凭据，填写 JSON 请求体。文档中的凭据和参数均为示例。</span></li>
         <li><strong>调用并核对结果</strong><span>保存根追踪号，按<a href="#response-contract">响应码表</a>核对结果。收到 HTTP 202 时，<a href="#execution-recovery">查询原执行状态</a>。</span></li>
       </ol>
@@ -87,9 +87,13 @@ function renderGuide(doc) {
 }
 
 function renderNavigation(doc, logoSvg, brand) {
-  const endpoints = [...doc.rules.map(rule => ({ value: rule.id || rule.ruleCode, name: rule.ruleName, code: rule.ruleCode })), ...doc.experiments.map(item => ({ value: item.id, name: item.experimentName, code: item.experimentCode }))]
-  const endpointLinks = endpoints.map((item, index) => `<button class="nav-link endpoint-link${index === 0 ? ' active' : ''}" type="button" data-endpoint-nav="${escapeHtml(item.value)}" title="${escapeHtml(item.name || item.code)} · ${escapeHtml(item.code)}">
-    <span class="nav-type nav-method">POST</span>
+  const endpoints = [
+    ...projectEndpoints.map(item => ({ value: item.id, name: item.title, code: item.path, method: item.method })),
+    ...doc.rules.map(rule => ({ value: rule.id || rule.ruleCode, name: rule.ruleName, code: rule.ruleCode })),
+    ...doc.experiments.map(item => ({ value: item.id, name: item.experimentName, code: item.experimentCode }))
+  ]
+  const endpointLinks = endpoints.map(item => `<button class="nav-link endpoint-link" type="button" data-endpoint-nav="${escapeHtml(item.value)}" title="${escapeHtml(item.name || item.code)} · ${escapeHtml(item.code)}">
+    <span class="nav-type nav-method${item.method === 'GET' ? ' get' : ''}">${item.method || 'POST'}</span>
     <span class="nav-endpoint-text"><span>${escapeHtml(item.name || item.code)}</span><code>${escapeHtml(item.code)}</code></span>
   </button>`).join('')
   return `<nav class="nav" aria-label="文档目录">
@@ -105,7 +109,7 @@ function renderNavigation(doc, logoSvg, brand) {
     <label class="nav-search"><span class="sr-only">搜索接口名称或编码</span><input id="endpoint-search" type="search" placeholder="搜索名称或编码" autocomplete="off"></label>
     <div class="nav-items">
       <a class="nav-link guide-link" href="#overview"><span class="nav-type">${guideIcon}</span>接入说明</a>
-      ${endpointLinks || '<div class="empty">暂无已发布接口</div>'}
+      ${endpointLinks}
       <p id="endpoint-search-empty" class="muted" hidden>没有匹配的接口</p>
     </div>
   </div>
@@ -171,6 +175,7 @@ export function generateApiDocHtml(doc, options = {}) {
   const normalized = normalizeApiDoc(doc)
   const openApiDocument = generateOpenApiDocument(doc)
   const endpointPanels = [
+    renderProjectEndpoints(normalized),
     ...normalized.rules.map((rule, index) => renderRuleEndpoint(rule, normalized.authentications, index === 0)),
     ...normalized.experiments.map((item, index) => renderExperimentEndpoint(item, normalized.authentications, !normalized.rules.length && index === 0))
   ].join('')

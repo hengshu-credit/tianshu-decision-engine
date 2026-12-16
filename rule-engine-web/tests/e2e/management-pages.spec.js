@@ -131,7 +131,9 @@ test('项目 API 导出目录的说明、规则和实验等高，类型标识等
   const longName = '授信准入评估与贷中风险监测的长名称接口'
   apiData.set(`/api/rule/project/${project.id}/api-doc`, {
     project,
-    rules: [{ id: 8, ruleName: longName, ruleCode: 'CREDIT_CHECK_LONG_RULE_CODE' }],
+    authentications: [{ authType: 'API_KEY', parameterName: 'X-Test-Key' }],
+    rules: [{ id: 8, ruleName: longName, ruleCode: 'CREDIT_CHECK_LONG_RULE_CODE', openApiEnabled: true,
+      openApiContract: { requestMappings: [{ sourceType: 'BODY', sourcePath: '$.amount', targetType: 'INTEGER', defaultValue: 25 }] } }],
     experiments: [{ experimentName: '策略分流', experimentCode: 'SPLIT' }]
   })
   const harness = await installDistRoutes(page, { apiData, origin, liveStatic: Boolean(process.env.E2E_DEV_BASE_URL) })
@@ -143,9 +145,25 @@ test('项目 API 导出目录的说明、规则和实验等高，类型标识等
   await page.goto(pathToFileURL(file).href)
   await page.evaluate(() => document.fonts.ready)
   const rows = page.locator('.nav-items .nav-link')
-  await expect(rows).toHaveCount(3)
+  await expect(rows).toHaveCount(5)
   await expect(rows.first()).toHaveText('接入说明')
-  await expect(rows.nth(1)).toHaveAttribute('title', new RegExp(longName))
+  await expect(rows.nth(1)).toContainText('认证鉴权')
+  await expect(rows.nth(2)).toContainText('健康检查')
+  await expect(rows.nth(3)).toHaveAttribute('title', new RegExp(longName))
+  const runner = page.locator('#online-runner')
+  const close = runner.getByRole('button', { name: '关闭', exact: true })
+  const state = page.locator('#runner-connection-state')
+  await expect(state).toBeVisible()
+  expect((await state.boundingBox()).height).toBe((await close.boundingBox()).height)
+  await close.click()
+  await expect(runner).toBeHidden()
+  const debug = page.locator('.endpoint-panel.active .endpoint-head [data-debug-entry="open"]')
+  await debug.click()
+  await expect(runner).toBeVisible()
+  await expect(page.locator('#runner-path')).toHaveText('/api/rule/openapi/CREDIT_CHECK_LONG_RULE_CODE')
+  expect(JSON.parse(await page.locator('#runner-body').inputValue())).toEqual({ amount: 25 })
+  await close.click()
+  await rows.nth(3).click()
   for (const width of [1440, 1024, 320]) {
     await page.setViewportSize({ width, height: 800 })
     await rows.last().hover()
@@ -163,8 +181,14 @@ test('项目 API 导出目录的说明、规则和实验等高，类型标识等
       expect(row.divider).not.toBe('0px')
       expect(row.overflow).toBeLessThanOrEqual(1)
     }
-    expect(layout[1].background).not.toBe(layout[2].background)
+    expect(layout[3].background).not.toBe(layout[4].background)
   }
+  await rows.nth(2).click()
+  await page.locator('.endpoint-panel.active').getByRole('button', { name: '调试' }).click()
+  await expect(page.locator('#runner-method')).toHaveText('GET')
+  await expect(page.locator('#runner-path')).toHaveText('/actuator/health/readiness')
+  await expect(page.locator('#runner-auth')).toBeHidden()
+  await close.click()
   await rows.first().click()
   await expect(page.locator('#overview')).toBeVisible()
   harness.assertClean()

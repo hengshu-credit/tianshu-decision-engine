@@ -3,7 +3,7 @@ import { escapeAttribute, escapeHtml } from './escape'
 import { buildExampleBody } from './model'
 import { EXAMPLE_CREDENTIALS, generateCodeSamples } from './codeSamples'
 import { renderFieldTable } from './fieldTree'
-import { executionStates, experimentParameters, experimentPath, recoveryParameter, runtimeOperations } from './runtimeContract'
+import { executionStates, experimentParameters, experimentPath, healthEndpoint, recoveryParameter, runtimeOperations, tokenEndpoint } from './runtimeContract'
 import { responseCodes } from './responseCodes'
 
 function prettyJson(value) {
@@ -64,23 +64,27 @@ NONCE</code></pre><p>RAW_QUERY 必须使用请求实际发送的原始查询串�
   return `<p>使用 Bearer Token：</p><pre><code>Authorization: Bearer ${escapeHtml(EXAMPLE_CREDENTIALS.BEARER_TOKEN)}</code></pre>`
 }
 
-export function renderAuthentication(doc) {
-  const authentications = Array.isArray(doc && doc.authentications) ? doc.authentications : []
-  const tabs = authentications.map((auth, index) => `<button class="tab${index === 0 ? ' active' : ''}" type="button" data-tab-target="auth-${index}">${escapeHtml(auth.authName || authLabel(auth.authType))}</button>`).join('')
-  const panels = authentications.map((auth, index) => `<div id="auth-${index}" class="tab-panel${index === 0 ? ' active' : ''}">
+function renderAuthTabs(authentications, prefix) {
+  const tabs = authentications.map((auth, index) => `<button class="tab${index === 0 ? ' active' : ''}" type="button" data-tab-target="${prefix}-${index}">${escapeHtml(auth.authName || authLabel(auth.authType))}</button>`).join('')
+  const panels = authentications.map((auth, index) => `<div id="${prefix}-${index}" class="tab-panel${index === 0 ? ' active' : ''}">
     <h3>${escapeHtml(authLabel(auth.authType))}</h3>
     ${authInstructions(auth)}
     <p class="muted">临时 Token 有效期：${escapeHtml(duration(auth.tokenTtlSeconds))}；冗余有效时间：${escapeHtml(duration(auth.tokenGraceSeconds))}。</p>
   </div>`).join('')
+  return `<div class="tabs" data-tabs="${prefix}">${tabs}</div>${panels}`
+}
+
+export function renderAuthentication(doc) {
+  const authentications = Array.isArray(doc && doc.authentications) ? doc.authentications : []
   const content = authentications.length
-    ? `<div class="tabs" data-tabs="authentication">${tabs}</div>${panels}`
+    ? renderAuthTabs(authentications, 'auth')
     : '<div class="empty">当前项目未启用可导出的鉴权方式，请联系平台管理员获取接入方式。</div>'
   return `<section id="authentication" hidden>
     <h2>认证鉴权</h2>
     <p>选择项目已启用的鉴权方式，按下方示例配置请求。</p>
     <div class="notice">文档中的凭据仅为示例。请使用平台单独提供的账号、密码、Token 或密钥。</div>
     ${content}
-    ${authentications.some(auth => auth.authType !== 'BEARER_TOKEN') ? '<h3>换取临时令牌</h3><p><code>POST /api/rule/auth/token</code> 使用已启用的项目基础凭据，请求体留空。从 <code>data.accessToken</code> 取令牌，后续发送 <code>Authorization: Bearer &lt;accessToken&gt;</code>。有效期与宽限期见 <code>expiresAt</code> 和 <code>graceExpiresAt</code>。开放接口还需要同一配置的 <code>X-Auth-Code</code>。</p>' : ''}
+    <p><a href="#issueProjectToken">查看认证鉴权接口并换取临时令牌</a></p>
   </section>`
 }
 
@@ -153,6 +157,43 @@ function renderEndpointHeading(kind, title) {
   </div><h2>${escapeHtml(title)}</h2>`
 }
 
+function renderEndpointBar(method, path, entry) {
+  return `<div class="endpoint-head"><span class="method${method === 'GET' ? ' get' : ''}">${escapeHtml(method)}</span><code class="path">${escapeHtml(path)}</code>
+    <button type="button" class="button primary runner-toggle" aria-controls="online-runner" data-debug-entry="${escapeAttribute(entry)}">调试</button>
+  </div>`
+}
+
+export function renderProjectEndpoints(doc) {
+  const base = doc.authentications.filter(auth => auth.authType !== 'BEARER_TOKEN')
+  const success = responseCodes(doc.codeMapping).find(row => row.systemCode === PLATFORM_CODES.SUCCESS.code)
+  const example = { success: true, code: success.code, message: success.message, data: {
+    accessToken: EXAMPLE_CREDENTIALS.BEARER_TOKEN, tokenType: 'Bearer', projectCode: doc.project.projectCode,
+    expiresInSeconds: 3600, graceExpiresInSeconds: 3900
+  } }
+  return `<section id="${tokenEndpoint.id}" class="panel endpoint-panel" data-endpoint-value="${tokenEndpoint.id}">
+    ${renderEndpointHeading('项目接入 / 临时令牌', tokenEndpoint.title)}
+    ${renderEndpointBar(tokenEndpoint.method, tokenEndpoint.path, tokenEndpoint.id)}
+    <p class="lead">使用一种已启用的项目基础凭据换取临时令牌。请求体留空，不能使用临时 Bearer Token 再次换取令牌。</p>
+    ${base.length ? renderAuthTabs(base, 'token-auth') : '<div class="notice">当前项目没有可用的基础凭据。请联系管理员配置后重新导出。</div>'}
+    <h3>成功响应示例</h3><pre><code>${escapeHtml(prettyJson(example))}</code></pre>
+    <p>读取 <code>data.accessToken</code>，后续请求发送 <code>Authorization: Bearer &lt;accessToken&gt;</code>。开放接口还需同一配置的 <code>X-Auth-Code</code>。</p>
+    <p>有效期与宽限期以实际响应的 <code>expiresAt</code> 和 <code>graceExpiresAt</code> 为准。令牌仅供业务服务使用，请勿分享含令牌的响应。</p>
+  </section>
+  <section id="${healthEndpoint.id}" class="panel endpoint-panel" data-endpoint-value="${healthEndpoint.id}">
+    ${renderEndpointHeading('服务状态 / 就绪探针', healthEndpoint.title)}
+    ${renderEndpointBar(healthEndpoint.method, healthEndpoint.path, healthEndpoint.id)}
+    <p class="lead">检查服务是否已准备好接收请求。检查范围包括应用就绪状态、MySQL、Redis、ONNX 和规则预热。</p>
+    <div class="notice">默认部署仅在内网提供此探针。请填写可访问探针的服务地址，浏览器直连还需要目标服务允许跨域。无需项目凭据和请求体。</div>
+    <h3>请求示例</h3><pre><code>curl -i http://127.0.0.1:8080${healthEndpoint.path}</code></pre>
+    <h3>就绪响应</h3><pre><code>${escapeHtml(prettyJson({ status: 'UP' }))}</code></pre>
+    <div class="table-wrap"><table><thead><tr><th>响应</th><th>处理方式</th></tr></thead><tbody>
+      <tr><td>HTTP 200 · UP</td><td>服务已就绪，可以调用业务接口。</td></tr>
+      <tr><td>HTTP 503</td><td>服务暂未就绪，请检查依赖服务和预热进度。</td></tr>
+      <tr><td>网页或 404</td><td>核对内网地址与网关转发路径。</td></tr>
+    </tbody></table></div>
+  </section>`
+}
+
 function renderScenarioTabs(rule) {
   const scenarios = buildEndpointScenarios(rule)
   const tabs = scenarios.map((item, index) => `<button class="tab${index === 0 ? ' active' : ''}" type="button" data-tab-target="scenario-${escapeAttribute(rule.ruleCode)}-${index}">${escapeHtml(item.title)}</button>`).join('')
@@ -198,7 +239,7 @@ export function renderRuleEndpoint(rule, authentications, active = false) {
     : ''
   return `<section id="endpoint-${escapeAttribute(rule.ruleCode)}" class="panel endpoint-panel${active ? ' active' : ''}" data-endpoint-id="${escapeAttribute(rule.ruleCode)}" data-endpoint-value="${escapeAttribute(rule.id || rule.ruleCode)}">
     ${renderEndpointHeading('规则接口 / 同步执行', rule.ruleName || rule.ruleCode)}
-    <div class="endpoint-head"><span class="method">POST</span><code class="path">${escapeHtml(path)}</code></div>
+    ${renderEndpointBar('POST', path, 'sync')}
     <div class="endpoint-meta">${rule.publishedVersion != null ? `<span class="badge">发布版本 ${escapeHtml(rule.publishedVersion)}</span>` : ''}${rule.publishedRevisionId != null ? `<span class="badge">修订 ${escapeHtml(rule.publishedRevisionId)}</span>` : ''}${rule.modelTypeLabel ? `<span class="badge">${escapeHtml(rule.modelTypeLabel)}</span>` : ''}</div>
     <p class="lead">${escapeHtml(rule.description || '执行已发布规则并返回统一平台响应。')}${rule.openApiEnabled ? ` <a href="#open-${encodeURIComponent(rule.ruleCode)}">查看 OpenAPI 契约执行入口</a>` : ''}</p>${schemaNotice}
     <h3>请求头 Header</h3><div class="table-wrap"><table><thead><tr><th>名称</th><th>必填</th><th>说明</th></tr></thead><tbody><tr><td><code>Content-Type</code></td><td>是</td><td><code>application/json</code></td></tr><tr><td>鉴权字段</td><td>是</td><td>选择一种已启用的<a href="#authentication">认证鉴权</a>方式传递</td></tr></tbody></table></div>
@@ -229,7 +270,7 @@ function renderOpenApiEndpoint(rule, authentications, responseFields) {
   ]
   return '<div class="open-api-documentation" id="open-' + escapeAttribute(rule.ruleCode) + '">' +
     renderEndpointHeading(rule.ruleName || rule.ruleCode, 'OpenAPI 契约执行入口') +
-    '<div class="endpoint-head"><span class="method">POST</span><code class="path">' + escapeHtml(path) + '</code><span class="badge">OpenAPI</span></div>' +
+    renderEndpointBar('POST', path, 'open') +
     '<p class="lead">此入口按已发布契约映射请求和响应，并使用契约配置的幂等策略和错误码。在线调用时，请将执行入口切换为「OpenAPI 契约」。</p>' +
     renderFieldTable('契约请求头 Header', headers) +
     renderFieldTable('Body 映射字段', fields) +
@@ -264,7 +305,7 @@ export function renderExperimentEndpoint(experiment, auths, active) {
     : '生产分流方式为 ' + (experiment.routingMode || '当前实验配置') + '。'
   return `<section id="experiment-${escapeAttribute(experiment.experimentCode)}" class="panel endpoint-panel${active ? ' active' : ''}" data-endpoint-value="${escapeAttribute(experiment.id)}">
     ${renderEndpointHeading('分流实验 / 执行', experiment.experimentName || experiment.experimentCode)}
-    <div class="endpoint-head"><span class="method">POST</span><code class="path">${escapeHtml(path)}</code></div>
+    ${renderEndpointBar('POST', path, 'experiment')}
     <p>${escapeHtml(experiment.description)} ${escapeHtml(mode)}</p>
     ${renderFieldTable('请求体 Body', [...fields, { path: 'params', type: 'OBJECT', label: '当前版本的进件字段。各组所需字段可能不同。' }, ...experiment.requestFields])}
     ${experiment.inputFieldsAvailable ? '' : '<div class="notice">实验输入字段快照不可用。请核对实验组绑定的已发布规则版本后重新导出。</div>'}
@@ -286,7 +327,7 @@ export function renderRecovery(mapping) {
       <tr><td>HTTP 409 · ${code('400005')} / ${code('400004')}</td><td>执行中时查询原订单。幂等冲突时核对原键、参数及版本。对外码合并时结合 detail 和可用的 X-Rule-Standard-Code 区分。</td></tr>
       <tr><td>HTTP 429 / 504 或客户端断线</td><td>有追踪号先查状态。限流按 Retry-After（若返回）退避。若没有追踪号，仅在已配置幂等的保留期内用相同键和原请求重试。</td></tr>
     </tbody></table></div>
-    ${runtimeOperations.map(item => '<h3>' + escapeHtml(item.title) + '</h3><code>' + item.method.toUpperCase() + ' ' + escapeHtml(item.path) + '</code><p>' + escapeHtml(item.description) + '</p>').join('')}
+    ${runtimeOperations.map(item => '<h3>' + escapeHtml(item.title) + '</h3>' + renderEndpointBar(item.method.toUpperCase(), item.path, item.id) + '<p>' + escapeHtml(item.description) + '</p>').join('')}
     <p><code>externalRecoveryMode</code> 是标准规则执行、实验执行和断点恢复的可选 Query 参数。${escapeHtml(recoveryParameter.description)}</p>
     <div class="table-wrap"><table><thead><tr><th>data.status</th><th>含义与下一步</th></tr></thead><tbody>${statusRows}</tbody></table></div>
   </section>`

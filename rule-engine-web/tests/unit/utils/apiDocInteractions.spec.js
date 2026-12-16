@@ -49,7 +49,8 @@ describe('导出 API 文档真实脚本交互', () => {
     expect(page.querySelector('#guide').hidden).toBe(false)
     expect(page.querySelector('#overview').hidden).toBe(false)
     expect(page.querySelector('#overview [data-export-openapi]')).not.toBeNull()
-    expect(page.querySelector('[data-guide-back]')).toBeNull()
+    expect(page.querySelector('[data-guide-back]').hidden).toBe(true)
+    expect([...page.querySelectorAll('[data-endpoint-nav]')].map(item => item.dataset.endpointNav)).toEqual(['issueProjectToken', 'checkReadiness'])
     page.querySelector('.guide-tabs a[href="#authentication"]').click()
     expect(page.querySelector('#authentication').hidden).toBe(false)
     expect(errors).toEqual([])
@@ -73,7 +74,8 @@ describe('导出 API 文档真实脚本交互', () => {
     const page = dom.window.document
     const nav = page.querySelector('.nav-link')
     expect(nav.textContent.trim()).toBe('接入说明')
-    expect(nav.nextElementSibling.dataset.endpointNav).toBe('8')
+    expect([...nav.parentElement.querySelectorAll('[data-endpoint-nav]')].map(item => item.dataset.endpointNav))
+      .toEqual(['issueProjectToken', 'checkReadiness', '8', '9', 'experiment:EXP'])
     const guide = page.getElementById('guide')
     expect(guide.hidden).toBe(true)
     expect(page.querySelector('.endpoint-panel.active').id).toBe('endpoint-RISK')
@@ -237,15 +239,75 @@ describe('导出 API 文档真实脚本交互', () => {
     expect(errors).toEqual([])
   })
 
-  test('桌面调试栏关闭后隐藏并释放空间，在线调用按钮可重新打开', () => {
+  test('桌面调试栏关闭后释放空间，URL 旁的调试按钮可重新打开并保留同一入口内容', () => {
     const page = dom.window.document
+    const button = page.querySelector('.endpoint-panel.active .endpoint-head [data-debug-entry="sync"]')
+    dom.window.ApiDocEditors.set('runner-body', '{"age":22}')
     page.getElementById('runner-close').click()
     expect(dom.window.getComputedStyle(page.getElementById('online-runner')).display).toBe('none')
-    expect(dom.window.getComputedStyle(page.getElementById('runner-toggle')).display).not.toBe('none')
-    page.getElementById('runner-toggle').click()
+    expect(dom.window.getComputedStyle(button).display).not.toBe('none')
+    expect(dom.window.getComputedStyle(button).position).not.toBe('fixed')
+    button.click()
     expect(dom.window.getComputedStyle(page.getElementById('online-runner')).display).not.toBe('none')
-    expect(dom.window.getComputedStyle(page.getElementById('runner-toggle')).display).toBe('none')
+    expect(dom.window.getComputedStyle(button).display).toBe('none')
+    expect(page.getElementById('runner-body').value).toBe('{"age":22}')
     expect(page.activeElement.id).toBe('runner-close')
+  })
+
+  test('同一规则不同 URL 及实验的调试按钮选择对应方法、路径和请求体，不会自动发送', () => {
+    const page = dom.window.document
+    const open = entry => {
+      page.getElementById('runner-close').click()
+      page.querySelector(`.endpoint-panel.active [data-debug-entry="${entry}"]`).click()
+      expect(page.getElementById('runner-entry').value).toBe(entry)
+      return JSON.parse(page.getElementById('runner-body').value)
+    }
+    expect(open('open')).toEqual({ age: 18 })
+    expect(page.getElementById('runner-path').textContent).toBe('/api/rule/openapi/RISK')
+    expect(open('sync').params.customer.age).toBe(17)
+    expect(page.getElementById('runner-path').textContent).toBe('/api/rule/sync/execute/RISK')
+    page.querySelector('[data-endpoint-nav="experiment:EXP"]').click()
+    expect(open('experiment').requestKey).toMatch(/^doc-/)
+    expect(page.getElementById('runner-path').textContent).toBe('/api/rule/runtime/experiment/execute/EXP')
+    expect(dom.window.fetch).not.toHaveBeenCalled()
+    expect(errors).toEqual([])
+  })
+
+  test('换令牌只用基础凭据，健康检查不带凭据和请求体，网页响应不会误判为就绪', async () => {
+    const page = dom.window.document
+    const send = async (response, count) => {
+      dom.window.fetch.mockResolvedValueOnce(new Response(response))
+      page.getElementById('runner-send').click()
+      await vi.waitFor(() => expect(dom.window.fetch).toHaveBeenCalledTimes(count))
+      await vi.waitFor(() => expect(page.getElementById('runner-send').disabled).toBe(false))
+      return dom.window.fetch.mock.calls[count - 1]
+    }
+    const auth = page.getElementById('runner-auth')
+    auth.value = '2'
+    auth.dispatchEvent(new dom.window.Event('change'))
+    page.querySelector('[data-endpoint-nav="issueProjectToken"]').click()
+    expect(auth.value).toBe('0')
+    expect(auth.options[2].disabled).toBe(true)
+    page.getElementById('credential-apiKey').value = 'example-key'
+    const [tokenUrl, token] = await send('{"success":true,"data":{"accessToken":"sample"}}', 1)
+    expect(tokenUrl).toBe('https://api.example.com/api/rule/auth/token')
+    expect(token.method).toBe('POST')
+    expect(token.headers.get('X-Partner-Key')).toBe('example-key')
+    expect(token.body).toBeUndefined()
+    page.querySelector('[data-endpoint-nav="checkReadiness"]').click()
+    expect(page.getElementById('runner-response-body').textContent).toBe('—')
+    expect(auth.parentElement.hidden).toBe(true)
+    const [url, health] = await send('<html>console</html>', 2)
+    expect(url).toBe('https://api.example.com/actuator/health/readiness')
+    expect(health.method).toBe('GET')
+    expect(health.credentials).toBe('omit')
+    expect([...health.headers]).toEqual([])
+    expect(health.body).toBeUndefined()
+    expect(page.getElementById('runner-status').textContent).toContain('核对内网地址')
+    await send('{"status":"UP"}', 3)
+    expect(page.getElementById('runner-status').textContent).toBe('服务已就绪')
+    expect(page.querySelector('#runner-response-body .code-token-key').textContent).toBe('"status"')
+    expect(errors).toEqual([])
   })
 
   test('准备请求时立即防止重复发送，取消后不会继续请求', async () => {
@@ -387,8 +449,10 @@ describe('导出 API 文档真实脚本交互', () => {
     expect(Object.keys(exported.paths)).toEqual([
       '/api/rule/sync/execute/RISK', '/api/rule/openapi/RISK', '/api/rule/sync/execute/SECOND',
       '/api/rule/runtime/experiment/execute/EXP', '/api/rule/runtime/executions/{traceId}', '/api/rule/runtime/executions/{traceId}/result',
-      '/api/rule/runtime/executions/{traceId}/resume', '/api/rule/runtime/external-calls/{callId}', '/api/rule/auth/token'
+      '/api/rule/runtime/executions/{traceId}/resume', '/api/rule/runtime/external-calls/{callId}', '/api/rule/auth/token',
+      '/actuator/health/readiness'
     ])
+    expect(exported.paths['/actuator/health/readiness'].get.security).toEqual([])
     await vi.waitFor(() => expect(dom.window.URL.revokeObjectURL).toHaveBeenCalledWith('blob:api-doc'))
     expect(errors).toEqual([])
   })

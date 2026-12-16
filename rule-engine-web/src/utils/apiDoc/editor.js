@@ -105,6 +105,12 @@ export function renderCodeEditorScript() {
     update(editor);
   }
   function initialize() {
+    document.querySelectorAll('.panel pre > code').forEach(function (block) {
+      var value = block.textContent;
+      if (!['{', '['].includes(value.trimStart()[0])) return;
+      try { JSON.parse(value); } catch { return; }
+      block.innerHTML = highlightJson(value);
+    });
     document.querySelectorAll('[data-code-editor]').forEach(function (root) {
       var input = root.querySelector('.code-editor-input');
       var editor = {
@@ -137,6 +143,7 @@ export function renderCodeEditorScript() {
       }
     });
     window.ApiDocEditors = {
+    highlightJson: highlightJson,
       get: function (id) { return editors[id] ? editors[id].input.value : ''; },
       set: function (id, value, updateInitial) {
         if (!editors[id]) return;

@@ -38,7 +38,9 @@ export function renderLayoutScript() {
     var buttons = document.querySelectorAll('[data-endpoint-nav]');
     var select = document.getElementById('runner-endpoint');
     var content = document.querySelector('.content');
-    var lastTarget = panels[0];
+    var back = guide.querySelector('[data-guide-back]');
+    var initial = document.querySelector('.endpoint-panel.active') || document.getElementById('overview');
+    var lastTarget = initial.closest('.endpoint-panel');
     var lastScroll = 0;
 
     function show(target, push, scroll) {
@@ -47,6 +49,7 @@ export function renderLayoutScript() {
       if (!panel && !readingGuide) return;
       if (readingGuide && guide.hidden) lastScroll = content.scrollTop;
       if (panel) lastTarget = target;
+      back.hidden = !lastTarget;
       guide.hidden = !readingGuide;
       topics.forEach(function (topic) { topic.hidden = topic !== target; });
       guide.querySelectorAll('.guide-tabs a').forEach(function (link) {
@@ -73,7 +76,7 @@ export function renderLayoutScript() {
       var target;
       try { target = document.getElementById(decodeURIComponent(location.hash.slice(1))); } catch { /* 非法片段回到首页 */ }
       if (!target || !target.matches('#guide > section, .endpoint-panel, .open-api-documentation')) {
-        target = panels[0] || document.getElementById('overview');
+        target = initial;
       }
       show(target, false, !!location.hash);
     }
@@ -88,8 +91,7 @@ export function renderLayoutScript() {
     buttons.forEach(function (button) {
       button.addEventListener('click', function () { activateEndpoint(button.dataset.endpointNav, true); });
     });
-    var back = guide.querySelector('[data-guide-back]');
-    if (back) back.addEventListener('click', function () {
+    back.addEventListener('click', function () {
       show(lastTarget, true, true);
       content.scrollTop = lastScroll;
     });

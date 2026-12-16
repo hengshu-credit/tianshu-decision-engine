@@ -2,6 +2,9 @@ import { responseCodes } from './responseCodes'
 import { fieldsSchema } from './fieldSchema'
 
 const runtimePath = '/api/rule/runtime'
+export const tokenEndpoint = { id: 'issueProjectToken', title: '认证鉴权', method: 'POST', path: '/api/rule/auth/token' }
+export const healthEndpoint = { id: 'checkReadiness', title: '健康检查', method: 'GET', path: '/actuator/health/readiness' }
+export const projectEndpoints = [tokenEndpoint, healthEndpoint]
 export const recoveryParameter = {
   name: 'externalRecoveryMode', in: 'query', required: false,
   schema: { type: 'string', enum: ['ORIGINAL_ONLY', 'CACHE_THEN_CALL'] },
@@ -104,9 +107,18 @@ export function addRuntimePaths(paths, doc, security) {
     }
     paths[item.path] = { [item.method]: operation }
   }
-  if (security.base.length) paths['/api/rule/auth/token'] = { post: {
-    operationId: 'issueProjectToken', summary: '项目基础凭据换取临时令牌', tags: ['认证鉴权'],
+  if (security.base.length) paths[tokenEndpoint.path] = { post: {
+    operationId: tokenEndpoint.id, summary: '项目基础凭据换取临时令牌', tags: [tokenEndpoint.title],
     description: '使用启用的项目基础凭据，无需 Body。后续以 Authorization: Bearer <accessToken> 调用项目接口。有效期取决于凭据配置。',
     security: security.base, responses: runtimeResponses(doc.codeMapping, 'ProjectToken', ['000000','300001','300002','400002'])
+  } }
+  const healthStatus = json(object({ status: str }))
+  paths[healthEndpoint.path] = { get: {
+    operationId: healthEndpoint.id, summary: '检查决策服务是否就绪', tags: [healthEndpoint.title], security: [],
+    description: '使用允许访问健康探针的内网服务地址，无需项目凭据。HTTP 200 且 status 为 UP 表示服务已就绪。',
+    responses: {
+      '200': { description: '服务就绪', content: healthStatus },
+      '503': { description: '服务暂未就绪', content: healthStatus }
+    }
   } }
 }

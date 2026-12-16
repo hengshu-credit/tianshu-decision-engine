@@ -1,14 +1,13 @@
 import { renderCodeEditor } from './editor'
-import { runtimeOperations } from './runtimeContract'
+import { projectEndpoints, runtimeOperations } from './runtimeContract'
 
 export function renderOnlineRunner() {
-  return `<button id="runner-toggle" class="button primary runner-toggle" type="button" aria-controls="online-runner">在线调用</button>
-  <aside id="online-runner" class="runner" aria-label="在线调用">
+  return `<aside id="online-runner" class="runner" aria-label="在线调用">
     <div class="runner-heading"><div><div class="runner-kicker">接口调试台</div><h2>在线调用</h2><p>凭据仅保留在当前页面内存</p></div><div class="runner-heading-actions"><span id="runner-connection-state" class="runner-connection-state">浏览器直连</span><button id="runner-close" class="button secondary" type="button">关闭</button></div></div>
     <div class="runner-config-grid">
       <label class="runner-base-url-field">服务地址 / Base URL<input id="runner-base-url" value="https://api.example.com" placeholder="https://api.example.com 或 https://gateway.example.com/risk" autocomplete="off" spellcheck="false"></label>
       <label>接口<select id="runner-endpoint"></select></label>
-      <label>执行入口<select id="runner-entry"><option value="sync">同步执行</option><option value="open">OpenAPI 契约</option><option value="experiment" hidden>执行分流实验</option>${runtimeOperations.map(item => `<option value="${item.id}">${item.title}</option>`).join('')}</select></label>
+      <label>执行入口<select id="runner-entry"><option value="sync">同步执行</option><option value="open">OpenAPI 契约</option><option value="experiment" hidden>执行分流实验</option>${[...projectEndpoints, ...runtimeOperations].map(item => `<option value="${item.id}">${item.title}</option>`).join('')}</select></label>
       <label id="runner-identifier-field" hidden><span id="runner-identifier-label"></span><input id="runner-identifier" autocomplete="off" spellcheck="false"></label>
       <label>鉴权方式<select id="runner-auth"></select></label>
       <label>超时（毫秒）<input id="runner-timeout" type="number" min="1000" max="180000" value="30000"></label>
@@ -73,20 +72,28 @@ export function renderOnlineRunnerScript() {
     base.hash = '';
     return base;
   }
-  var endpoints = doc.rules.concat(doc.experiments || []);
+  var services = ${JSON.stringify(projectEndpoints)};
+  var business = doc.rules.concat(doc.experiments || []);
+  var endpoints = services.concat(business);
   var runnerAuths = doc.authentications.slice();
   if (runnerAuths.length && !runnerAuths.some(function (auth) { return auth.authType === 'BEARER_TOKEN'; })) {
     runnerAuths.push({ authName: '临时 Bearer Token', authType: 'BEARER_TOKEN', managedHeaderNames: ['authorization','content-type','accept'] });
   }
-  var operations = ${JSON.stringify(runtimeOperations.map(({ id, method, path, idName }) => ({ id, method: method.toUpperCase(), path, idName })))};
+  var operations = services.concat(${JSON.stringify(runtimeOperations.map(({ id, method, path, idName }) => ({ id, method: method.toUpperCase(), path, idName })))});
   var traceValue = '', callValue = '';
   function currentEndpoint() { return endpoints.find(function (item) { return text(item.id || item.ruleCode) === state.endpointId; }) || endpoints[0]; }
   function currentOperation() { return operations.find(function (item) { return item.id === elements.entry.value; }); }
-  function currentAuth() { var index = Number(elements.auth.value); return runnerAuths[index] || null; }
+  function currentAuth() {
+    if (elements.entry.value === 'checkReadiness' || elements.auth.selectedIndex < 0) return null;
+    var auth = runnerAuths[Number(elements.auth.value)];
+    if (elements.entry.value === 'issueProjectToken' && auth?.authType === 'BEARER_TOKEN') return null;
+    return auth || null;
+  }
   function isOpenEntry(rule) { return Boolean(rule && rule.openApiEnabled && elements.entry.value === 'open'); }
   function endpointPath(rule) {
     var op = currentOperation();
     if (op) {
+      if (!op.idName) return op.path;
       var id = byId('runner-identifier').value.trim();
       return id ? op.path.replace('{' + op.idName + '}', function () { return encodeURIComponent(id); }) : op.path;
     }
@@ -124,36 +131,73 @@ export function renderOnlineRunnerScript() {
       return '<tr data-form-row="' + row.id + '"><td><input type="checkbox" data-form-field="enabled" ' + (row.enabled ? 'checked' : '') + ' aria-label="启用参数"></td><td><input value="' + escapeMarkup(row.name) + '" data-form-field="name" placeholder="参数名" autocomplete="off"></td><td><select data-form-field="type"><option value="TEXT"' + (row.type === 'TEXT' ? ' selected' : '') + '>Text</option><option value="FILE"' + (row.type === 'FILE' ? ' selected' : '') + '>File</option></select></td><td>' + valueControl + '</td><td><input value="' + escapeMarkup(row.description) + '" data-form-field="description" placeholder="说明" autocomplete="off"></td><td><button class="form-row-delete" type="button" data-form-row-delete="' + row.id + '" aria-label="删除参数">×</button></td></tr>';
     }).join('');
   }
+  function defaultEntry(rule) {
+    return rule.path ? rule.id : rule.experimentCode ? 'experiment' : 'sync';
+  }
   function renderEndpoint() {
     var rule = currentEndpoint();
+    if (state.controller) {
+      state.abortReason = '';
+      state.controller.abort();
+    }
+    elements.responseMeta.textContent = '';
+    elements.responseHeaders.textContent = '—';
+    elements.responseBody.textContent = '—';
     var experiment = Boolean(rule && rule.experimentCode);
     var sync = elements.entry.querySelector('[value="sync"]'), open = elements.entry.querySelector('[value="open"]');
     var exp = elements.entry.querySelector('[value="experiment"]');
-    sync.disabled = !rule || experiment;
+    sync.disabled = !!rule.path || experiment;
     open.disabled = !rule || !rule.openApiEnabled;
     exp.hidden = exp.disabled = !experiment;
-    if (!currentOperation() && (!rule || elements.entry.selectedOptions[0]?.disabled)) {
-      elements.entry.value = experiment ? 'experiment' : rule ? 'sync' : 'getExecutionStatus';
-    }
+    services.forEach(function (service) {
+      var option = elements.entry.querySelector('[value="' + service.id + '"]');
+      option.hidden = option.disabled = service !== rule;
+    });
+    if (elements.entry.selectedOptions[0]?.disabled) elements.entry.value = defaultEntry(rule);
     var op = currentOperation();
-    byId('runner-identifier-field').hidden = !op;
-    if (op) {
+    var health = op?.id === 'checkReadiness';
+    var token = op?.id === 'issueProjectToken';
+    var service = health || token;
+    byId('runner-identifier-field').hidden = !op?.idName;
+    if (op?.idName) {
       byId('runner-identifier-label').textContent = op.idName === 'callId' ? '外数调用号 callId' : '原订单根追踪号 traceId';
       byId('runner-identifier').value = op.idName === 'callId' ? callValue : traceValue;
     }
     byId('runner-method').textContent = op ? op.method : 'POST';
+    byId('runner-method').classList.toggle('get', op?.method === 'GET');
     elements.path.textContent = endpointPath(rule);
+    elements.entry.parentElement.hidden = service;
+    elements.auth.parentElement.hidden = health;
+    elements.credentials.closest('details').hidden = health;
+    Array.from(elements.auth.options).forEach(function (option) {
+      option.hidden = option.disabled = token && runnerAuths[Number(option.value)]?.authType === 'BEARER_TOKEN';
+    });
+    if (!elements.auth.selectedOptions.length || elements.auth.selectedOptions[0].disabled) {
+      elements.auth.selectedIndex = Array.from(elements.auth.options).findIndex(function (option) { return !option.disabled; });
+    }
+    if (health) elements.credentials.replaceChildren();
+    else renderCredentials();
+    elements.send.disabled = Boolean(state.controller) || (token && !currentAuth());
+    elements.copyCurl.disabled = token && !currentAuth();
+    var prompt = health ? '无需项目凭据或请求体，点击发送请求检查服务状态' :
+      token ? (currentAuth() ? '填写项目基础凭据后发送请求，换取临时令牌' : '项目未配置可换取令牌的基础凭据') :
+      op ? '填写调用标识与鉴权凭据后发送请求' : '填写鉴权与 Body 后，点击“发送请求”查看响应';
+    showState(prompt);
+    connectionHelp(health ? '请使用内网服务地址。健康检查不会发送项目凭据。' :
+      location.protocol === 'file:' ? '当前文档通过 file:// 打开，目标服务需要允许 Origin: null；也可以复制 cURL。' :
+      '浏览器会直接请求目标地址，目标服务需要允许当前文档来源的 CORS。');
+    document.querySelectorAll('.runner-tabs, .runner > .tab-panel').forEach(function (element) { element.hidden = service; });
     window.ApiDocEditors.set('runner-query', '', true);
     var managed = currentAuth()?.managedHeaderNames || [];
     var headers = isOpenEntry(rule) ? rule.openApiHeaderFields.filter(function (header) { return !managed.includes(header.name.toLowerCase()); }) : [];
     window.ApiDocEditors.set('runner-headers', headers.map(function (h) { return h.name + '=' + h.example; }).join('\\n'), true);
-    var example = op || !rule ? undefined : buildBody(rule);
+    var example = op ? undefined : buildBody(rule);
     window.ApiDocEditors.set('runner-body', example === undefined ? '' : JSON.stringify(example, null, 2), true);
     var canSendForm = !op && !experiment && !isOpenEntry(rule);
     document.querySelector('[data-body-type="form-data"]').disabled = !canSendForm;
-    document.querySelector('[data-body-type="json"]').disabled = op && op.method === 'GET';
+    document.querySelector('[data-body-type="json"]').disabled = service || op?.method === 'GET';
     setBodyType(op ? 'none' : 'json');
-    if (rule) resetFormRows(rule);
+    if (!op) resetFormRows(rule);
   }
   function credentialField(name, label, secret) {
     return '<label for="credential-' + name + '">' + label + '</label><input id="credential-' + name + '" ' + (secret ? 'type="password" ' : '') + 'autocomplete="off" value="' + escapeMarkup(state.credentialValues[name] || '') + '">';
@@ -292,16 +336,25 @@ export function renderOnlineRunnerScript() {
     var rule = currentEndpoint();
     var op = currentOperation();
     if (!op && !rule) throw new Error('当前没有可调用的接口');
-    if (op && !byId('runner-identifier').value.trim()) throw new Error('请填写 ' + op.idName);
+    if (op?.idName && !byId('runner-identifier').value.trim()) throw new Error('请填写 ' + op.idName);
+    var url = endpointUrl(elements.baseUrl.value, endpointPath(rule));
+    var auth = currentAuth();
+    if (op && !op.idName) {
+      var serviceHeaders = new Headers();
+      var empty = { body: undefined, signingBody: new Uint8Array(0) };
+      if (op.id === 'issueProjectToken') {
+        if (!auth) throw new Error('请选择项目基础凭据');
+        await applyAuthentication(auth, url, serviceHeaders, op.method, empty.signingBody);
+      }
+      return { method: op.method, operation: op, rule: rule, url: url, headers: serviceHeaders, auth: auth, prepared: empty };
+    }
     var queryError = window.ApiDocEditors.validate('runner-query');
     if (queryError) throw new Error(queryError);
     var headerError = window.ApiDocEditors.validate('runner-headers');
     if (headerError) throw new Error(headerError);
-    var url = endpointUrl(elements.baseUrl.value, endpointPath(rule));
     parseRows(window.ApiDocEditors.get('runner-query')).forEach(function (row) { url.searchParams.set(row.name, row.value); });
     var headers = new Headers();
     parseRows(window.ApiDocEditors.get('runner-headers')).forEach(function (row) { headers.set(row.name, row.value); });
-    var auth = currentAuth();
     var prepared = await prepareBody(headers, auth, url);
     var method = op ? op.method : 'POST';
     await applyAuthentication(auth, url, headers, method, prepared.signingBody);
@@ -351,6 +404,7 @@ export function renderOnlineRunnerScript() {
       connectionHelp('正在请求 ' + request.url.origin + '，请保持当前页面打开。');
       var response = await fetch(request.url.toString(), requestOptions);
       var responseText = await response.text();
+      if (controller.signal.aborted) throw new DOMException('Request aborted', 'AbortError');
       var responseValue, envelope;
       try { envelope = JSON.parse(responseText); responseValue = JSON.stringify(envelope, null, 2); } catch (error) { responseValue = responseText; }
       var data = envelope && envelope.data;
@@ -359,10 +413,16 @@ export function renderOnlineRunnerScript() {
       var headerLines = [];
       response.headers.forEach(function (value, name) { headerLines.push(name + ': ' + value); });
       elements.responseHeaders.textContent = headerLines.join('\\n') || '—';
-      elements.responseBody.textContent = responseValue || '（空响应）';
+      if (envelope !== undefined) elements.responseBody.innerHTML = window.ApiDocEditors.highlightJson(responseValue);
+      else elements.responseBody.textContent = responseValue || '（空响应）';
       var duration = Math.round(performance.now() - started);
       elements.responseMeta.innerHTML = '<span class="badge">HTTP ' + response.status + '</span><span class="badge">' + duration + ' ms</span>';
-      if (response.status === 202) {
+      if (request.operation?.id === 'checkReadiness') {
+        var ready = response.status === 200 && envelope?.status === 'UP';
+        var message = ready ? '服务已就绪' : envelope?.status ? '服务未就绪' : '未收到健康检查结果，请核对内网地址';
+        showState(message, ready ? 'success' : 'danger');
+        connectionHelp(message, !ready);
+      } else if (response.status === 202) {
         showState('已受理，结果尚未就绪', 'warning');
         connectionHelp('请切换到查询执行状态，使用原订单根追踪号。');
       } else if (response.status === 409 || response.status === 504) {
@@ -375,16 +435,17 @@ export function renderOnlineRunnerScript() {
       }
     } catch (error) {
       if (controller.signal.aborted) {
+        if (!state.abortReason) return;
         var abortMessage = state.abortReason === 'timeout' ? '请求超时' : '请求已取消';
         showState(abortMessage, 'danger');
-        connectionHelp(abortMessage + '。服务端可能仍在执行，请先查询原订单状态。');
+        connectionHelp(currentOperation() && !currentOperation().idName ? abortMessage : abortMessage + '。服务端可能仍在执行，请先查询原订单状态。');
       }
       else if (!sending) showState(error.message || '请求参数不正确', 'danger');
       else { showState(networkFailureMessage(error), 'danger'); connectionHelp(networkFailureMessage(error), true); }
     } finally {
       clearTimeout(timer);
       state.controller = null;
-      elements.send.disabled = false;
+      elements.send.disabled = elements.entry.value === 'issueProjectToken' && !currentAuth();
       elements.cancel.disabled = true;
     }
   }
@@ -393,25 +454,52 @@ export function renderOnlineRunnerScript() {
     document.querySelectorAll('[data-body-type]').forEach(function (button) { button.classList.toggle('active', button.getAttribute('data-body-type') === type); });
     document.querySelectorAll('[data-body-panel]').forEach(function (panel) { panel.classList.toggle('active', panel.getAttribute('data-body-panel') === type); });
   }
+  var opener;
   function setRunnerOpen(open) {
     document.body.classList.toggle('runner-collapsed', !open);
     document.body.classList.toggle('runner-expanded', open);
     byId('online-runner').classList.toggle('open', open);
-    byId(open ? 'runner-close' : 'runner-toggle').focus();
+    if (open) {
+      byId('online-runner').scrollTop = 0;
+      byId('runner-close').focus({ preventScroll: true });
+    } else {
+      var target = opener?.getClientRects().length ? opener : document.querySelector('.endpoint-panel.active [data-debug-entry], .nav-link.active');
+      target?.focus({ preventScroll: true });
+    }
+  }
+  function openFor(button) {
+    opener = button;
+    var value = button.closest('[data-endpoint-value]')?.dataset.endpointValue;
+    if (value && elements.endpoint.value !== value) {
+      elements.endpoint.value = value;
+      elements.endpoint.dispatchEvent(new Event('change'));
+    }
+    var entry = button.dataset.debugEntry;
+    if (elements.entry.value !== entry) {
+      elements.entry.value = entry;
+      renderEndpoint();
+    }
+    if (entry === 'issueProjectToken') elements.credentials.closest('details').open = true;
+    if (!currentOperation()) document.querySelector('[data-runner-tab="body"]').click();
+    setRunnerOpen(true);
   }
   function initialize() {
     elements = { baseUrl: byId('runner-base-url'), endpoint: byId('runner-endpoint'), auth: byId('runner-auth'), entry: byId('runner-entry'), authSummary: byId('runner-auth-summary'), credentials: byId('runner-credentials'), path: byId('runner-path'), timeout: byId('runner-timeout'), send: byId('runner-send'), cancel: byId('runner-cancel'), copyCurl: byId('runner-copy-curl'), copyResponse: byId('runner-copy-response'), usePageOrigin: byId('runner-use-page-origin'), connectionState: byId('runner-connection-state'), connectionHelp: byId('runner-connection-help'), formRows: byId('runner-form-data-rows'), formAdd: byId('runner-form-data-add'), status: byId('runner-status'), responseMeta: byId('runner-response-meta'), responseHeaders: byId('runner-response-headers'), responseBody: byId('runner-response-body') };
-    elements.endpoint.innerHTML = endpoints.map(function (rule) { return '<option value="' + escapeMarkup(rule.id || rule.ruleCode) + '">' + escapeMarkup(rule.experimentName || rule.ruleName || rule.ruleCode) + ' · ' + escapeMarkup(rule.experimentCode || rule.ruleCode) + '</option>'; }).join('');
+    elements.endpoint.innerHTML = endpoints.map(function (rule) {
+      var title = rule.title || (rule.experimentName || rule.ruleName || rule.ruleCode) + ' · ' + (rule.experimentCode || rule.ruleCode);
+      return '<option value="' + escapeMarkup(rule.id || rule.ruleCode) + '">' + escapeMarkup(title) + '</option>';
+    }).join('');
     elements.auth.innerHTML = runnerAuths.length ? runnerAuths.map(function (auth, index) { return '<option value="' + index + '">' + escapeMarkup(auth.authName || auth.authType) + '</option>'; }).join('') : '<option value="-1">未配置鉴权</option>';
+    var first = business[0] || services[0];
+    elements.endpoint.value = first.id || first.ruleCode;
     state.endpointId = elements.endpoint.value;
+    elements.entry.value = defaultEntry(first);
     renderEndpoint();
-    renderCredentials();
     var canUsePageOrigin = location.protocol === 'http:' || location.protocol === 'https:';
     elements.usePageOrigin.hidden = !canUsePageOrigin;
-    if (!canUsePageOrigin) connectionHelp('当前文档通过本地文件打开，浏览器直连目标服务需要允许 Origin: null；跨域失败时可复制 cURL。');
     elements.endpoint.addEventListener('change', function () {
       state.endpointId = elements.endpoint.value;
-      elements.entry.value = currentEndpoint()?.experimentCode ? 'experiment' : 'sync';
+      elements.entry.value = defaultEntry(currentEndpoint());
       traceValue = ''; callValue = ''; renderEndpoint();
     });
     byId('runner-identifier').addEventListener('input', function () {
@@ -453,7 +541,9 @@ export function renderOnlineRunnerScript() {
       renderFormRows();
     });
     document.querySelectorAll('[data-body-type]').forEach(function (button) { button.addEventListener('click', function () { setBodyType(button.getAttribute('data-body-type')); }); });
-    byId('runner-toggle').addEventListener('click', function () { setRunnerOpen(true); });
+    document.querySelectorAll('[data-debug-entry]').forEach(function (button) {
+      button.addEventListener('click', function () { openFor(button); });
+    });
     byId('runner-close').addEventListener('click', function () { setRunnerOpen(false); });
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', initialize); else initialize();
