@@ -4,9 +4,14 @@
     title="核对导入资源"
     width="94vw"
     class="transfer-review-dialog"
+    :close-on-click-modal="false"
+    :close-on-press-escape="!busy"
+    :show-close="!busy"
     destroy-on-close
   >
+    <div :inert="busy" class="review-body">
     <div class="uiue-search-container uiue-filter-toolbar review-filters">
+      <el-input v-model="keyword" clearable aria-label="搜索迁移资源" placeholder="搜索编码或名称" />
       <label v-for="filter in mainFilters" :key="filter.key"
         >{{ filter.label }}
         <el-select
@@ -20,6 +25,7 @@
           <el-option v-for="value in values(filter.key)" :key="value" :value="value" :label="value" />
         </el-select>
       </label>
+      <el-button v-if="keyword || Object.values(filters).some(items => items?.length)" link type="primary" @click="clearFilters">清空筛选</el-button>
     </div>
     <p v-if="rows.some((r) => r.sourceLatest === '未声明')">
       此包有资源未注明导出时的版本选择。双击生产内容的“是否最新”可指定发布后是否切换最新版。
@@ -228,8 +234,18 @@
         ></el-table-column
       >
     </el-table>
+    </div>
     <template #footer>
-      <el-button @click="visible = false">返回</el-button>
+      <div v-if="busy" role="status" class="review-progress">
+        <span>{{ activity?.phase }} · {{ activity?.percent }}%</span>
+        {{ activity?.entries.at(-1)?.message }}
+      </div>
+      <div v-else class="review-progress">
+        <span v-if="impact.overwrites">覆盖 {{ impact.overwrites }} 项</span>
+        <span>复用 {{ impact.reused }} 项</span>
+        <span>审批后发布 {{ impact.publish }} 项</span>
+      </div>
+      <el-button :disabled="busy" @click="visible = false">返回</el-button>
       <el-button type="primary" :loading="busy" :disabled="!picked.size" @click="submit"
         >提交迁移审批（{{ picked.size }}）</el-button
       >
@@ -327,7 +343,7 @@ const targetColumns = [
 export default {
   name: 'TransferImportReview',
   components: { ColumnFilter, TransferAssociationPanel, TransferVersionBindingRow },
-  props: { busy: Boolean },
+  props: { busy: Boolean, activity: Object },
   emits: ['submit', 'search'],
   data: () => ({
     visible: false,
@@ -337,6 +353,7 @@ export default {
     page: 1,
     size: DEFAULT_TABLE_PAGE_SIZE,
     filters: {},
+    keyword: '',
     compare: null,
     activeCell: null,
     buffer: '',
@@ -352,16 +369,33 @@ export default {
     ],
   }),
   computed: {
+    impact() {
+      const result = { overwrites: 0, reused: 0, publish: 0 }
+      for (const id of this.picked) {
+        const choice = this.choices[id]
+        if (choice.action === 'REUSE') result.reused++
+        else if (choice.delivery === 'PUBLISH') result.publish++
+        if (choice.action === 'OVERWRITE' || choice.action === 'OVERWRITE_FIXED'
+            || choice.action === 'NEW_VERSION' && choice.latest && choice.targetId) result.overwrites++
+      }
+      return result
+    },
     filtered() {
-      return this.rows.filter((row) =>
-        Object.entries(this.filters).every(([k, v]) => !v?.length || v.includes(this.display(row, k)))
-      )
+      const term = this.keyword.trim().toLowerCase()
+      const filters = Object.entries(this.filters).filter(([, values]) => values?.length)
+      if (!filters.length && !term) return this.rows
+      return this.rows.filter(row => {
+        if (term && !['resourceCode', 'resourceName', 'targetCode', 'targetName'].some(key =>
+          this.display(row, key).toLowerCase().includes(term))) return false
+        return filters.every(([key, values]) => values.includes(this.display(row, key)))
+      })
     },
     pageRows() {
       return this.filtered.slice((this.page - 1) * this.size, this.page * this.size)
     },
   },
   watch: {
+    keyword() { this.page = 1 },
     filters: {
       deep: true,
       handler() {
@@ -373,6 +407,10 @@ export default {
     },
   },
   methods: {
+    clearFilters() {
+      this.keyword = ''
+      this.filters = {}
+    },
     open(rows, keep = false) {
       const choices = {},
         picked = new Set()
@@ -409,9 +447,10 @@ export default {
       this.picked = picked
       this.issues = []
       this.activeCell = null
+      this.compare = null
       if (!keep) {
         this.page = 1
-        this.filters = {}
+        this.clearFilters()
       }
       this.visible = true
     },
@@ -494,7 +533,10 @@ export default {
       this.cancel()
     },
     locate(issue) {
-      this.filters = {}
+      this.clearFilters()
+      this.$nextTick(() => this.focusIssue(issue))
+    },
+    focusIssue(issue) {
       const i = this.rows.findIndex((r) => r.rowId === issue.rowId)
       if (i < 0) return
       this.page = Math.floor(i / this.size) + 1
@@ -513,7 +555,7 @@ export default {
       this.issues = issues
     },
     submit() {
-      if (this.activeCell || !this.picked.size) return
+      if (this.busy || this.activeCell || !this.picked.size) return
       this.issues = []
       const rows = this.rows
         .filter((r) => this.picked.has(r.rowId))
@@ -524,6 +566,10 @@ export default {
 }
 </script>
 <style scoped>
+.review-body { min-width: 0; }
+.review-progress { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; overflow-wrap: anywhere; text-align: left; margin: 0 auto 8px 0; font-size: 13px; }
+.review-progress span { font-weight: 600; color: var(--el-text-color-regular); }
+.review-filters > .el-input { width: min(240px, 100%); }
 .review-filters,
 .selection-bar {
   display: flex;
@@ -574,6 +620,8 @@ export default {
   height: 40px;
 }
 .el-pagination {
+  flex-wrap: wrap;
+  gap: 8px;
   margin: 12px 0;
   justify-content: flex-end;
 }

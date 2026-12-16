@@ -129,16 +129,7 @@ class TransferImportPlanStore {
                     id,
                     Long.valueOf(project.toString()));
         try (var input = Files.newInputStream(archive)) {
-            int part = 0;
-            for (byte[] block;
-                    (block = input.readNBytes(TransferTaskStore.PART_SIZE)).length > 0; ) {
-                db.update(
-                        "INSERT INTO offline_import_plan_part(plan_id,part_index,content)"
-                            + " VALUES(?,?,?)",
-                        id,
-                        part++,
-                        block);
-            }
+            TransferParts.PLAN.save(db, id, size, input);
         }
         return id;
     }
@@ -207,19 +198,7 @@ class TransferImportPlanStore {
 
     void writeFile(Plan plan, Path archive) throws IOException {
         try (var out = Files.newOutputStream(archive)) {
-            int count =
-                    (plan.size() + TransferTaskStore.PART_SIZE - 1) / TransferTaskStore.PART_SIZE;
-            for (int i = 0; i < count; i++) {
-                byte[] content =
-                        db.queryForObject(
-                                "SELECT content FROM offline_import_plan_part WHERE plan_id=? AND"
-                                    + " part_index=?",
-                                byte[].class,
-                                plan.id(),
-                                i);
-                if (content == null) throw new IllegalStateException("迁移制品缺少分块");
-                out.write(content);
-            }
+            TransferParts.PLAN.read(db, plan.id(), plan.size(), out);
         }
         if (Files.size(archive) != plan.size()) throw new IllegalStateException("迁移制品长度已变化");
     }

@@ -80,9 +80,10 @@ public class TransferImportPlanService {
         if (options.decisions() != null
                 && (options.decisions().rows() == null || options.decisions().rows().isEmpty()))
             throw new IllegalArgumentException("没有勾选需要提交的资源");
-        String fileDigest = digest(archive);
         var inventory = new TransferPackageInventory();
         var reviewed = review(archive, set, options, inventory);
+        // 普通包的预检摘要已经覆盖整个 ZIP。合集的确认摘要另含成员目标和选择，不能当作文件摘要。
+        String fileDigest = set ? digest(archive) : reviewed.digest();
         if (set && expected == null || expected != null && !expected.equals(reviewed.digest()))
             throw new IllegalArgumentException("导入目标或制品已变化，请重新预检");
         var intent = new LinkedHashMap<String, Object>();
@@ -90,15 +91,16 @@ public class TransferImportPlanService {
         intent.put("options", options);
         intent.put("confirmation", reviewed.digest());
         var rows = new ArrayList<Map<String, Object>>();
+        var choices = new HashMap<String, Map<String, TransferImportDecisions.Row>>();
+        if (options.decisions() != null) {
+            for (var choice : options.decisions().rows())
+                choices.computeIfAbsent(choice.member(), ignored -> new HashMap<>()).put(choice.key(), choice);
+        }
         for (var raw : reviewed.rows()) {
             var row = CanonicalJson.readMap(CanonicalJson.write(raw));
             if (options.decisions() != null) {
                 String member = Objects.toString(row.get("member"), "");
-                var choice =
-                        options.decisions().member(member).stream()
-                                .filter(item -> item.key().equals(row.get("key")))
-                                .findFirst()
-                                .orElse(null);
+                var choice = choices.getOrDefault(member, Map.of()).get(row.get("key"));
                 if (choice != null) {
                     if (choice.expectedTargetSnapshot() != null
                                     && !Objects.equals(
@@ -136,9 +138,8 @@ public class TransferImportPlanService {
         intent.put("packageName",TransferPackageInventory.fileName(fileName));
         intent.put("packageEntries",inventory.bind(set,options,rows));
         long id = store.create(key, scope.userId(), fileDigest, stamp, intent, archive);
-        var concurrent = store.find(id, true);
-        if (concurrent.approval() != null) return receipt(concurrent);
-        var plan = store.find(id, false);
+        var plan = store.find(id, true);
+        if (plan.approval() != null) return receipt(plan);
         var draft = new GovernanceDraftRequest();
         draft.setResourceType(TYPE);
         draft.setAction("CREATE");
@@ -157,7 +158,7 @@ public class TransferImportPlanService {
         return receipt(store.find(id, false));
     }
 
-    private record Review(String digest, List<?> rows, List<Long> projects) {}
+    private record Review(String digest, List<?> rows, List<Long> projects, TransferBundleCodec.Decoded single) {}
 
     Map<String, Object> previewSingle(
             TransferBundleCodec.Decoded decoded,
@@ -257,7 +258,7 @@ public class TransferImportPlanService {
                 if (!options.setTargets().containsKey(member.code())) targetProjects.add(-1L);
                 for (var item : member.reviewRows()) rows.add(item);
             }
-            return new Review(result.digest(), rows, List.copyOf(targetProjects));
+            return new Review(result.digest(), rows, List.copyOf(targetProjects), null);
         }
         options.requireSinglePackageOptions();
         if (Boolean.TRUE.equals(options.createProject())) targetProjects.add(-1L);
@@ -282,7 +283,7 @@ public class TransferImportPlanService {
             }
         var rows = report.get("resources") instanceof List<?> list ? list : List.of();
         if (targetProjects.isEmpty()) targetProjects.add(0L);
-        return new Review(decoded.packageDigest(), rows, List.copyOf(targetProjects));
+        return new Review(decoded.packageDigest(), rows, List.copyOf(targetProjects), decoded);
     }
 
     public Map<String, Object> snapshot(TransferImportPlanStore.Plan plan) {
@@ -377,9 +378,8 @@ public class TransferImportPlanService {
                                                     plan.intent().get("options"),
                                                     TransferImportOptions.class);
                                     boolean set = Boolean.TRUE.equals(plan.intent().get("set"));
-                                    TransferProgress progress =
-                                            (percent, message) ->
-                                                    store.progress(id, percent, message);
+                                    TransferProgress progress = TransferProgress.latest(
+                                            (percent, message) -> store.progress(id, percent, message));
                                     progress.report(1, "重新校验已审批制品和目标版本");
                                     var current = review(archive, set, options, null);
                                     if (!Objects.equals(
@@ -426,10 +426,8 @@ public class TransferImportPlanService {
                                         result =
                                                 CanonicalJson.readMap(CanonicalJson.write(applied));
                                     } else {
-                                        var decoded =
-                                                TransferArchivedRuleVersions.expand(
-                                                        new TransferBundleCodec()
-                                                                .decodeDeferred(archive));
+                                        // 仅在本次锁定方案的事务中复用刚复核的解析结果，模型原件仍按需校验读取。
+                                        var decoded = current.single();
                                         var actual = new ArrayList<Map<String, Object>>();
                                         var deliveries = new ArrayList<Map<String, Object>>();
                                         for (var slice :

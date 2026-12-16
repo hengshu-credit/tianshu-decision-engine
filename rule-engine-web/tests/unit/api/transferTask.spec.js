@@ -7,6 +7,46 @@ vi.mock('@/api/request', () => ({ default: vi.fn() }))
 
 afterEach(() => { vi.useRealTimers(); vi.resetAllMocks() })
 
+it('三路上传允许乱序确认，缺块失败时不提交，重试只补传缺块', async () => {
+  const sent = []
+  let fail
+  let tasks = 0
+  let active = 0
+  let peak = 0
+  const missing = new Promise((resolve, reject) => { fail = reject })
+  request.mockImplementation(async config => {
+    if (config.url.endsWith('/uploads')) return { data: { uploadId: 'file', partSize: 4 } }
+    if (config.method === 'put') {
+      const index = Number(config.url.split('/').at(-1))
+      sent.push(index)
+      peak = Math.max(peak, ++active)
+      try {
+        if (index === 1 && sent.length < 4) await missing
+        else await Promise.resolve()
+      } finally { active-- }
+      return {}
+    }
+    if (config.method === 'post') {
+      tasks++
+      expect(config.data.uploadId).toBe('file')
+      return { data: config.data.taskId }
+    }
+    return { data: { status: 'SUCCESS', actions: [], result: {} } }
+  })
+  const file = new File(['0123456789abcdefgh'], 'multi.zip')
+  const activity = startActivity('读取清单')
+  const first = executeTransferTask({ operation: 'INSPECT' }, file, activity)
+  await vi.waitFor(() => expect(activity.traffic.done).toBe(14))
+  expect(peak).toBe(3)
+  expect(tasks).toBe(0)
+  fail(new Error('中断'))
+  await expect(first).rejects.toThrow('中断')
+  expect(tasks).toBe(0)
+  await executeTransferTask({ operation: 'INSPECT' }, file, startActivity('继续上传'))
+  expect(sent).toEqual([0, 1, 2, 3, 4, 1])
+  expect(tasks).toBe(1)
+})
+
 it('分块精确覆盖文件，确认导入复用已预检的上传，切换身份后重新上传', async () => {
   let uploads = 0
   const chunks = []

@@ -155,6 +155,35 @@ async function submitReview(page, count) {
   await expect(page.getByText('迁移方案已提交，等待审批')).toBeVisible()
 }
 
+test('重下原包不重复导出，大清单分页并保留核对弹窗搜索和勾选', async ({ page }, info) => {
+  const resources = Array.from({ length: 150 }, (_, i) => ({
+    key: 'VARIABLE:' + (i + 1), resourceType: 'VARIABLE', resourceCode: 'Amount_' + (i + 1),
+  }))
+  const fixture = await installTransferRoutes(page, null, { roots: [resources[0].key], resources })
+  await page.goto(baseUrl + '#/transfer')
+  await exportAndUpload(page, info)
+  const again = page.waitForEvent('download')
+  await page.getByRole('button', { name: '重新下载上次导出包' }).click()
+  await (await again).saveAs(info.outputPath('second.zip'))
+  expect(fixture.exports).toHaveLength(1)
+  await chooseScope(page, '全局')
+  await page.getByRole('button', { name: '预览冲突', exact: true }).click()
+  const review = reviewDialog(page)
+  await review.getByRole('button', { name: '清空勾选' }).click()
+  await review.getByRole('textbox', { name: '搜索迁移资源' }).fill('amount_150')
+  await expect(review).toContainText('当前匹配 1 项')
+  await review.getByRole('button', { name: '选择全部匹配项' }).click()
+  await returnFromReview(page)
+  await expect(page.locator('.resource-review-row')).toHaveCount(30)
+  await expect(page.getByRole('button', { name: '展开血缘图（150 项）' })).toBeVisible()
+  await page.getByRole('button', { name: '核对导入资源', exact: true }).click()
+  await expect(review.getByRole('checkbox', { name: '勾选 Amount_150' })).toBeChecked()
+  await expect(review.getByRole('textbox', { name: '搜索迁移资源' })).toHaveValue('amount_150')
+  await submitReview(page, 1)
+  expect(fixture.imports[0].decisions.rows.map(row => row.key)).toEqual(['VARIABLE:150'])
+  fixture.assertClean()
+})
+
 test('导出前可只读预览所选资源的准确业务版本', async ({ page }) => {
   const fixture = await installTransferRoutes(page)
   await page.goto(baseUrl + '#/transfer')

@@ -28,6 +28,33 @@ import { listProjects } from '@/api/project'
 import OfflineTransfer from '@/views/transfer/OfflineTransfer.vue'
 
 describe('OfflineTransfer', () => {
+  test('编辑去向保留正在上传的原包，换包后迟到清单不能污染当前目标', async () => {
+    const wrapper = shallowMount(OfflineTransfer)
+    const vm = wrapper.vm
+    let resolveFirst, resolveSecond
+    executeTransferTask.mockReturnValueOnce(new Promise(resolve => { resolveFirst = resolve }))
+      .mockReturnValueOnce(new Promise(resolve => { resolveSecond = resolve }))
+    const first = vm.selectFile({ raw: new File(['first'], 'first.zip') })
+    const activity = vm.importActivity
+    vm.options.createProject = true
+    vm.options.projectCode = 'Target'
+    expect(activity.controller.signal.aborted).toBe(false)
+    expect(vm.importStep).toBe(0)
+    const second = vm.selectFile({ raw: new File(['next'], 'next.project-set.zip') })
+    expect(activity.controller.signal.aborted).toBe(true)
+    resolveFirst({ data: { members: [{ code: 'Old' }] } })
+    await first
+    expect(vm.inspecting).toBe(true)
+    expect(vm.inventory).toEqual([])
+    vm.options.updateFunctions = true
+    resolveSecond({ data: { members: [{ code: 'New' }] } })
+    await second
+    expect(vm.importStep).toBe(1)
+    expect(vm.setMemberCodes).toEqual(['New'])
+    expect(vm.options.updateFunctions).toBe(true)
+    wrapper.unmount()
+  })
+
   test('合集更新逐成员显式绑定目标，未选目标、重复目标及过期预检都不能确认', async () => {
     const wrapper = shallowMount(OfflineTransfer)
     const vm = wrapper.vm

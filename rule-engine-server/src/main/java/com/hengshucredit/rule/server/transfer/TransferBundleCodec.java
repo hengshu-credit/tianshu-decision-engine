@@ -13,7 +13,7 @@ import java.util.Set;
 /** 仅在用户导出请求中编码；复用 ZIP 完整性校验与解压预算，不写服务器文件或制品表。 */
 public final class TransferBundleCodec {
     public static final String PACKAGE_KIND = "TIANSHU_RESOURCE_TRANSFER";
-    private final DecisionArtifactPackageCodec zip = new DecisionArtifactPackageCodec();
+    private final DecisionArtifactPackageCodec zip = DecisionArtifactPackageCodec.forTransfer();
 
     public byte[] encode(TransferBundle bundle) {
         return encode(bundle, Map.of());

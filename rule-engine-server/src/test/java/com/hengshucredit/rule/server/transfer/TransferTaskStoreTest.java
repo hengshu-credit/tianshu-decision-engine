@@ -142,6 +142,47 @@ public class TransferTaskStoreTest {
         assertThrows(IllegalArgumentException.class, () -> store.owned(id, "b".repeat(64)));
     }
 
+    @Test public void batchesPreserveEveryActionAndFlushTheLastPartialBatch() {
+        store.create(id, session, "PREVIEW", "RUNNING", 0);
+        String key = id.toString();
+        var batches = new AtomicInteger();
+        var counting = new TransferTaskStore(db) {
+            @Override public void progressBatch(String task, List<TransferTaskProgress.Entry> entries) {
+                batches.incrementAndGet();
+                super.progressBatch(task, entries);
+            }
+        };
+        try (var progress = new TransferTaskProgress(counting, key)) {
+            for (int i = 0; i < 150; i++) progress.report(12, "资源 " + i);
+        }
+        var entries = store.actions(key, 0);
+        assertTrue(batches.get() < 15);
+        assertEquals(150, entries.size());
+        for (int i = 0; i < entries.size(); i++) assertEquals("资源 " + i, entries.get(i).message());
+    }
+
+    @Test public void multipleWindowsPreserveTailDigestAndRejectBrokenInteriorParts() throws Exception {
+        byte[] contents = new byte[TransferTaskStore.PART_SIZE * 5 + 19];
+        new java.util.Random(17).nextBytes(contents);
+        var key = id.toString();
+        var file = java.nio.file.Files.createTempFile("transfer-parts-", ".zip");
+        try {
+            java.nio.file.Files.write(file, contents);
+            store.create(id, session, "EXPORT", "RUNNING", 0);
+            var saved = store.saveExport(key, file);
+            assertEquals(com.hengshucredit.rule.server.artifact.Sha256Digests.bytes(contents), saved.digest());
+            store.finish(key, "SUCCESS", saved.size(), Map.of());
+            var task = store.owned(id, session);
+            var out = new ByteArrayOutputStream();
+            store.writeFile(task, out);
+            assertArrayEquals(contents, out.toByteArray());
+            db.update("UPDATE offline_transfer_part SET content=? WHERE task_id=? AND part_index=2", new byte[]{1}, key);
+            assertThrows(IllegalStateException.class, () -> store.writeFile(task, java.io.OutputStream.nullOutputStream()));
+            db.update("DELETE FROM offline_transfer_part WHERE task_id=? AND part_index=2", key);
+            assertThrows(IllegalArgumentException.class, () -> store.writeFile(task, java.io.OutputStream.nullOutputStream()));
+        } finally { java.nio.file.Files.deleteIfExists(file); }
+    }
+
     @Test public void projectSetTasksCarryExactTargetIdsIntoPreviewAndPendingApproval() throws Exception {
         var json = new com.fasterxml.jackson.databind.ObjectMapper();
         var options = json.readValue("{\"setTargets\":{\"HENGSHUCREDIT\":\"9007199254740993\"},\"skipTestCases\":true,\"updateFunctions\":true,\"setOverwriteSelections\":{\"HENGSHUCREDIT\":{\"RULE:31\":\"token\"}}}",

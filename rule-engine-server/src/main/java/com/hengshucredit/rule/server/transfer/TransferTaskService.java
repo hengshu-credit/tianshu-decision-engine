@@ -117,9 +117,8 @@ public class TransferTaskService {
 
     private void execute(Request request, TransferTaskStore.Task file, String actor) {
         String id = request.taskId().toString();
-        TransferProgress progress = (percent, message) -> store.progress(id, percent, message);
         TransferBundleCodec.Decoded decoded = null;
-        try {
+        try (var progress = new TransferTaskProgress(store, id)) {
             access.require(request.operation().permission());
             if (request.operation() == Operation.EXPORT) {
                 export(request, actor, id, progress);
@@ -137,6 +136,7 @@ public class TransferTaskService {
                 transaction.executeWithoutResult(tx -> {
                     Object result = process(request, file, archive, verified, actor, progress.range(8, 95, ""));
                     progress.report(97, "保存迁移结果");
+                    progress.flush();
                     store.finish(id, "SUCCESS", 0, result);
                 });
             } catch (RuntimeException failure) {
@@ -159,7 +159,7 @@ public class TransferTaskService {
         }
     }
 
-    private void export(Request request, String actor, String id, TransferProgress progress) throws IOException {
+    private void export(Request request, String actor, String id, TransferTaskProgress progress) throws IOException {
         var archive = Files.createTempFile("tianshu-export-", ".zip");
         try {
             transaction.executeWithoutResult(tx -> {
@@ -167,6 +167,7 @@ public class TransferTaskService {
                 try (var sink = Files.newOutputStream(archive)) {
                     var bundle = transfer.exportTo(selection.roots(), selection.recursive(), progress.range(0, 95, ""), sink);
                     progress.report(96, "保存配置包和导出审计记录");
+                    progress.flush();
                     var saved = store.saveExport(id, archive);
                     Long logId = audit.recordExport(selection.roots(), bundle, saved.digest(), actor);
                     store.finish(id, "SUCCESS", saved.size(), Map.of("logId", logId));

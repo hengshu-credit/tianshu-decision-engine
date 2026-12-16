@@ -8,15 +8,15 @@
       <article class="transfer-card export-card">
         <div class="card-heading">
           <div>
-            <span class="card-kicker">EXPORT</span>
+            <span class="card-kicker">源环境</span>
             <h2>导出配置</h2>
           </div>
           <div class="export-badges">
             <el-tag size="small" type="info" effect="plain">配置包即时生成</el-tag>
-            <el-tag size="small" type="info">按血缘带出上游</el-tag>
+            <el-tag size="small" type="info">{{ exportOnlySelected ? '仅所选资源' : '按血缘带出上游' }}</el-tag>
           </div>
         </div>
-        <p class="card-help">按名称或编码搜索要迁移的资源，可添加多个。系统会按血缘一并导出所依赖的配置。</p>
+        <p class="card-help">按名称或编码选择资源和版本。迁移整个项目时，将资源类型切换为“项目”并保留上游依赖。</p>
         <div v-for="(root, index) in roots" :key="root.key" class="root-row">
           <el-select v-model="root.resourceType" size="small" class="root-type" :aria-label="`第 ${index + 1} 项资源类型`" :disabled="exporting" @change="onRootTypeChange(root)">
             <el-option v-for="type in resourceTypes" :key="type.value" :label="type.label" :value="type.value" />
@@ -44,10 +44,15 @@
           只迁移所选内容，不带出上游依赖
         </el-checkbox>
         <div class="card-actions">
+          <span class="selection-count">已选 {{ exportLineageRoots.length }} / {{ roots.length }} 项</span>
           <el-button size="small" :disabled="exporting" @click="addRoot">添加根资源</el-button>
           <el-button v-permission="'transfer:export'" type="primary" :loading="exporting" @click="exportPackage">生成并下载配置包</el-button>
         </div>
         <transfer-activity :activity="exportActivity" :active="pageActive" />
+        <div v-if="exportActivity?.downloadId && !exporting" class="download-again">
+          <span>原包在当前会话内约保留一天，无需重新生成。</span>
+          <el-button v-permission="'transfer:export'" link type="primary" @click="downloadAgain">重新下载上次导出包</el-button>
+        </div>
         <section v-if="selectedExportRoot" class="inline-lineage-panel">
           <div class="inline-lineage-toolbar">
             <strong>源环境当前血缘</strong>
@@ -66,23 +71,37 @@
         </section>
       </article>
 
-      <article class="transfer-card">
+      <article class="transfer-card import-card">
         <div class="card-heading">
           <div>
-            <span class="card-kicker">IMPORT</span>
+            <span class="card-kicker">目标环境</span>
             <h2>导入配置</h2>
           </div>
-          <el-tag size="small" type="warning">整包送审</el-tag>
+          <el-button link type="primary" @click="showApplications">查看我的申请</el-button>
         </div>
+        <ol class="import-stages" aria-label="导入流程">
+          <li v-for="(step, index) in ['上传配置包', '确认去向', '核对资源', '整包送审']" :key="step"
+            :aria-current="index === importStep ? 'step' : undefined" :class="{ complete: index < importStep }">
+            <span>{{ index < importStep ? '✓' : index + 1 }}</span>{{ step }}
+          </li>
+        </ol>
         <el-upload drag :auto-upload="false" :show-file-list="false" accept=".zip" :disabled="applying" :on-change="selectFile">
           <div class="upload-copy">
             <strong>{{ importFile ? importFile.name : '拖入配置包，或点击选择 ZIP' }}</strong>
-            <span>选择离线配置包，或选择以 .project-set.zip 结尾的项目合集</span>
+            <span v-if="importFile">{{ transferSize(importFile.size) }} · {{ isProjectSet ? '项目合集' : '普通配置包' }} · 点击更换文件</span>
+            <span v-else>普通 ZIP 或 .project-set.zip 项目合集，最大 512 MiB</span>
           </div>
         </el-upload>
+        <transfer-activity :activity="importActivity" :active="pageActive" />
+        <el-button v-if="inspectFailed" type="primary" link @click="inspectFile">重试上传与清单读取</el-button>
+        <p v-if="inspecting" class="import-hint">读取清单期间可以先设置导入选项。</p>
+        <el-alert v-if="planReceipt" type="success" :closable="false" :title="planReceipt.planStatus==='PENDING' ? '迁移方案已提交，等待审批' : '已找到对应迁移方案，可查看审批与执行结果'">
+          <el-button v-if="planReceipt.planId || planReceipt.id" link @click="openPlan(planReceipt.planId || planReceipt.id)">查看送审清单</el-button>
+          <el-button v-permission="'approval:view'" link @click="$router.push('/approval/' + planReceipt.approvalRequestId)">查看审批申请 {{ planReceipt.approvalRequestId }}</el-button>
+        </el-alert>
         <el-checkbox v-model="options.updateFunctions" :disabled="!importFile || applying">预检已有函数方法变更</el-checkbox>
         <el-checkbox v-model="options.skipTestCases" :disabled="!importFile || applying">跳过包内固定用例，保留目标环境用例</el-checkbox>
-        <section v-if="!isProjectSet && inventory.length>1" class="import-options">
+        <section v-if="!isProjectSet && inventory.length>1 && options.targetScope === 'PROJECT'" class="import-options">
           <div v-for="member in inventory" :key="member.code" class="set-target-row">
             <strong>{{ member.name || member.code }} · {{ member.code }}</strong>
             <el-checkbox :model-value="skippedProjects.includes(member.code)" @change="value=>skipProject(member.code,value)">跳过项目</el-checkbox>
@@ -102,7 +121,7 @@
           <template v-if="globalMode==='NEW'"><el-input v-model="globalCode" placeholder="目标项目编码" /><el-input v-model="globalName" placeholder="目标项目名称" /></template>
         </div>
         <section v-if="isProjectSet" class="import-options">
-          <p>先预检以识别合集成员。每个成员默认新建项目，也可选择已有项目进行更新。</p>
+          <p>每个成员默认新建项目。可逐项选择已有项目或跳过，修改后需重新预检。</p>
           <div v-for="project in setMembers" :key="project.code">
             <div class="set-target-row">
               <strong>{{ project.code }}</strong>
@@ -141,8 +160,8 @@
           <p v-if="setTargetIssue" role="alert" class="root-error">{{ setTargetIssue }}</p>
           <el-alert v-if="previewError" :title="previewError" type="error" :closable="false" />
           <div class="card-actions">
-            <el-button v-permission="'transfer:import'" :loading="previewing" :disabled="inspecting || applying || !!setTargetIssue" @click="reviewSet()">预检项目合集</el-button>
-            <el-button v-permission="'transfer:import'" type="primary" :disabled="!setReviewAvailable || previewing || applying" @click="openResourceReview()">核对导入资源</el-button>
+            <el-button v-permission="'transfer:import'" :type="setReviewAvailable ? 'default' : 'primary'" :loading="previewing" :disabled="inspecting || inspectFailed || applying || !!setTargetIssue" @click="reviewSet()">预检项目合集</el-button>
+            <el-button v-permission="'transfer:import'" :type="setReviewAvailable ? 'primary' : 'default'" :disabled="!setReviewAvailable || previewing || applying" @click="openResourceReview(true)">核对导入资源</el-button>
           </div>
         </section>
         <template v-else>
@@ -155,7 +174,7 @@
                 <el-option label="全局" value="GLOBAL" />
               </el-select>
             </div>
-            <div class="import-field import-field--project">
+            <div v-if="inventory.length < 2" class="import-field import-field--project">
               <span class="import-field__label">目标项目</span>
               <div class="project-target-slot">
                 <remote-filter-select
@@ -171,9 +190,9 @@
                 <span v-show="options.targetScope === 'GLOBAL'" class="project-target-state">全局范围，不绑定项目</span>
               </div>
             </div>
-            <el-checkbox v-show="options.targetScope === 'PROJECT'" v-model="options.createProject" class="create-project-toggle">导入时新建项目</el-checkbox>
+            <el-checkbox v-show="inventory.length < 2 && options.targetScope === 'PROJECT'" v-model="options.createProject" class="create-project-toggle">导入时新建项目</el-checkbox>
           </div>
-          <div class="project-create-fields" :class="{ 'is-enabled': options.targetScope === 'PROJECT' && options.createProject }">
+          <div v-if="inventory.length < 2" class="project-create-fields" :class="{ 'is-enabled': options.targetScope === 'PROJECT' && options.createProject }">
             <div class="project-create-fields__heading">新建项目配置</div>
             <div v-show="options.targetScope === 'PROJECT' && options.createProject" class="project-create-fields__inputs">
               <el-form-item :error="reservedCodeError(options.projectCode)">
@@ -185,29 +204,37 @@
           </div>
           <div class="import-options__policies">
             <el-checkbox v-model="options.publishRules">导入并发布规则</el-checkbox>
-            <el-select v-model="options.variablePolicy" aria-label="变量同码策略" placeholder="变量同码策略">
-              <el-option label="同编码同类型复用" value="REUSE" />
-              <el-option label="新建并追加后缀" value="SUFFIX" />
-            </el-select>
-            <el-select v-model="options.resourcePolicy" aria-label="资源冲突策略" placeholder="资源冲突策略">
-              <el-option label="新建并追加后缀" value="SUFFIX" />
-              <el-option label="复用相同配置" value="REUSE" />
-            </el-select>
-            <el-input v-model="options.suffix" aria-label="新建后缀" placeholder="新建后缀，如 _dev" />
+            <div class="import-field">
+              <span class="import-field__label">变量同码策略</span>
+              <el-select v-model="options.variablePolicy" aria-label="变量同码策略" placeholder="变量同码策略">
+                <el-option label="同编码同类型复用" value="REUSE" />
+                <el-option label="新建并追加后缀" value="SUFFIX" />
+              </el-select>
+            </div>
+            <div class="import-field">
+              <span class="import-field__label">资源冲突策略</span>
+              <el-select v-model="options.resourcePolicy" aria-label="资源冲突策略" placeholder="资源冲突策略">
+                <el-option label="新建并追加后缀" value="SUFFIX" />
+                <el-option label="复用相同配置" value="REUSE" />
+              </el-select>
+            </div>
+            <div class="import-field">
+              <span class="import-field__label">新建后缀</span>
+              <el-input v-model="options.suffix" aria-label="新建后缀" placeholder="新建后缀，如 _dev" />
+            </div>
           </div>
         </el-form>
-        <p class="import-hint">项目级导入请选择目标项目，或勾选“导入时新建项目”；全局导入会把项目级资源转换为全局范围。修改文件或选项后需重新预览冲突。</p>
+        <p class="import-hint">修改去向或策略后需重新预览冲突，同一文件可复用上传结果。审批通过后才会写入目标环境。</p>
         <el-alert v-if="preview?.modelScanIssue" :title="preview.modelScanIssue" type="error" :closable="false" />
         <p v-if="options.publishRules && preview?.ruleCaseCount" class="import-hint">
           所选规则携带 {{ preview.ruleCaseCount }} 个固定用例。确认后先导入草稿和用例，再逐条回归、审批发布。回归可能调用已配置的外部服务。
         </p>
         <el-alert v-if="previewError" :title="previewError" type="error" :closable="false" />
         <div class="card-actions">
-          <el-button v-permission="'transfer:import'" :disabled="!importFile || applying || inspecting" :loading="previewing" @click="previewPackage">预览冲突</el-button>
-          <el-button v-permission="'transfer:import'" type="primary" :disabled="!reviewIsCurrent || !hasCurrentReviewRows || !!preview?.modelScanIssue || applying" @click="openResourceReview()">核对导入资源</el-button>
+          <el-button v-permission="'transfer:import'" :type="canReview ? 'default' : 'primary'" :disabled="!importFile || applying || inspecting || inspectFailed" :loading="previewing" @click="previewPackage">预览冲突</el-button>
+          <el-button v-permission="'transfer:import'" :type="canReview ? 'primary' : 'default'" :disabled="!canReview || applying || previewing" @click="openResourceReview(true)">核对导入资源</el-button>
         </div>
         </template>
-        <transfer-activity :activity="importActivity" :active="pageActive"  />
       </article>
     </section>
 
@@ -217,14 +244,17 @@
           <strong>配置包血缘</strong>
           <span>血缘来自离线包清单，不依赖目标环境现有配置。</span>
         </div>
+        <el-button v-if="largeLineage" size="small" @click="lineageExpanded = !lineageExpanded">
+          {{ lineageExpanded ? '收起血缘图' : '展开血缘图（' + previewLineageRoots.length + ' 项）' }}
+        </el-button>
         <el-select v-if="isProjectSet" :model-value="selectedLineageProject" size="small" aria-label="选择血缘项目" @update:model-value="selectLineageProject">
           <el-option v-for="project in setResult.projects" :key="project.code" :label="project.code" :value="project.code" />
         </el-select>
-        <el-select v-model="selectedLineageRoot" filterable size="small" aria-label="选择血缘起点">
+        <el-select v-if="!largeLineage || lineageExpanded" v-model="selectedLineageRoot" filterable size="small" aria-label="选择血缘起点">
           <el-option v-for="root in previewLineageRoots" :key="root.key" :label="root.label" :value="root.key" />
         </el-select>
       </div>
-      <lineage-graph v-if="offlineLineageGraph" embedded package-only :initial-graph="offlineLineageGraph" />
+      <lineage-graph v-if="(!largeLineage || lineageExpanded) && offlineLineageGraph" embedded package-only :initial-graph="offlineLineageGraph" />
     </section>
 
     <section v-if="preview" class="transfer-card preview-card">
@@ -252,7 +282,7 @@
           <span>取消勾选的资源会转为外部关联，导入时需要在下方选择目标内容。</span>
         </div>
         <el-checkbox-group v-model="selectedResourceKeysDraft" class="selected-resource-list__items">
-          <div v-for="item in preview.resources" :key="item.key" class="resource-review-row">
+          <div v-for="item in resourcePageRows" :key="item.key" class="resource-review-row">
             <el-checkbox :value="item.key">
               {{ item.resourceCode || item.key }} · {{ item.resourceType }}
             </el-checkbox>
@@ -276,6 +306,8 @@
             </el-select>
           </div>
         </el-checkbox-group>
+        <el-pagination v-if="preview.resources.length > reviewPageSize" v-model:current-page="resourcePage"
+          :total="preview.resources.length" :page-size="reviewPageSize" :pager-count="5" size="small" layout="total, prev, pager, next" />
       </div>
       <transfer-association-panel
         :associations="preview.associations || []"
@@ -294,13 +326,15 @@
           <transfer-version-binding-row v-else :source="source" :model-value="versionBindingsDraft[source.referenceKey] || {}" :disabled="applying || previewing" @update:model-value="versionBindingsDraft[source.referenceKey] = $event" />
         </div>
       </section>
-      <el-table v-if="previewDifferences.length" :data="previewDifferences" size="small" class="transfer-table">
+      <el-table v-if="previewDifferences.length" :data="differencePageRows" size="small" class="transfer-table">
         <el-table-column prop="resourceType" label="资源类型" width="150" />
         <el-table-column prop="resourceCode" label="编码" min-width="180" />
         <el-table-column prop="conflictType" label="冲突" width="180" />
         <el-table-column prop="recommendedAction" label="建议" width="150" />
         <el-table-column prop="message" label="处理说明" min-width="260" />
       </el-table>
+      <el-pagination v-if="previewDifferences.length > reviewPageSize" v-model:current-page="differencePage"
+        :total="previewDifferences.length" :page-size="reviewPageSize" :pager-count="5" size="small" layout="total, prev, pager, next" />
       <el-alert v-if="preview.warnings?.length" type="warning" :closable="false" title="导入包存在提示" class="preview-warning">
         <template #default><ul><li v-for="warning in preview.warnings" :key="warning">{{ warning }}</li></ul></template>
       </el-alert>
@@ -367,11 +401,7 @@
       </el-tab-pane>
     </el-tabs>
 
-    <transfer-import-review ref="resourceReview" :busy="applying" @submit="submitReview" @search="item=>searchAssociationCandidates(item,true)" />
-    <el-alert v-if="planReceipt" type="success" :closable="false" :title="planReceipt.planStatus==='PENDING' ? '迁移方案已提交，等待审批' : '已找到对应迁移方案，可查看审批与执行结果'">
-      <el-button v-if="planReceipt.planId || planReceipt.id" link @click="openPlan(planReceipt.planId || planReceipt.id)">查看送审清单</el-button>
-      <el-button v-permission="'approval:view'" link @click="$router.push('/approval/' + planReceipt.approvalRequestId)">查看审批申请 {{ planReceipt.approvalRequestId }}</el-button>
-    </el-alert>
+    <transfer-import-review ref="resourceReview" :busy="applying" :activity="importActivity" @submit="submitReview" @search="item=>searchAssociationCandidates(item,true)" />
     <el-dialog v-if="pageActive" v-model="planVisible" title="迁移申请详情" width="min(960px, 94vw)" destroy-on-close>
       <transfer-plan-receipt v-if="planVisible && planId" :id="planId" />
     </el-dialog>
@@ -414,7 +444,7 @@ import TransferPlanHistory from '@/components/transfer/TransferPlanHistory.vue'
 import TransferPlanReceipt from '@/components/transfer/TransferPlanReceipt.vue'
 import TransferImportReview from '@/components/transfer/TransferImportReview.vue'
 import TransferSkippedResources from '@/components/transfer/TransferSkippedResources.vue'
-import { startActivity, endActivity, executeTransferTask } from '@/api/transferTask'
+import { startActivity, endActivity, executeTransferTask, downloadTransfer, transferSize } from '@/api/transferTask'
 
 const RESOURCE_TYPES = [
   { value: 'PROJECT', label: '项目' },
@@ -470,6 +500,10 @@ export default {
       previewOptionsSignature: '',
       previewRequestId: 0,
       previewError: '',
+      resourcePage: 1,
+      differencePage: 1,
+      reviewPageSize: DEFAULT_TABLE_PAGE_SIZE,
+      lineageExpanded: false,
       activeTab: 'transfer', recordType: 'logs', planId: null, planVisible: false,
       logs: [], logsLoading: false, logTotal: 0, logPageNum: 1, logPageSize: DEFAULT_TABLE_PAGE_SIZE,
       logFilters: emptyLogFilters(), appliedLogFilters: {}, logRequestId: 0, logLoadError: '',
@@ -498,6 +532,14 @@ export default {
     }
   },
   computed: {
+    inspectFailed() { return this.importActivity?.status === 'failed' && this.importActivity?.inspection },
+    canReview() { return Boolean(this.reviewIsCurrent && this.hasCurrentReviewRows && !this.preview?.modelScanIssue) },
+    importStep() {
+      if (!this.importFile || this.inspecting || this.inspectFailed) return 0
+      if (this.planReceipt) return 4
+      if (this.applying) return 3
+      return (this.isProjectSet ? this.setReviewAvailable : this.canReview) ? 2 : 1
+    },
     scopeSignature() { return JSON.stringify(this.scopeDecisions()) },
     setMembers() {
       if (!this.setResult) return this.setMemberCodes.map(code => ({ code }))
@@ -521,6 +563,13 @@ export default {
     },
     setReviewAvailable() { return this.setResult?.projects?.some(project => project.reviewRows?.length && !this.skippedProjects.includes(project.code)) },
     hasCurrentReviewRows() { return Boolean(this.preview?.resources?.length) },
+    largeLineage() { return this.previewLineageRoots.length > 100 },
+    resourcePageRows() {
+      return this.preview.resources.slice((this.resourcePage - 1) * this.reviewPageSize, this.resourcePage * this.reviewPageSize)
+    },
+    differencePageRows() {
+      return this.previewDifferences.slice((this.differencePage - 1) * this.reviewPageSize, this.differencePage * this.reviewPageSize)
+    },
     reviewIsCurrent() { return this.importFile === this.previewFile && this.preview?.packageDigest && this.optionsSignature === this.previewOptionsSignature },
     isProjectSet() { return this.importFile?.name?.toLowerCase().endsWith('.project-set.zip') },
     resourceTypes() { return RESOURCE_TYPES.filter(item => hasPermission(resourceViewPermission(item.value))) },
@@ -574,14 +623,15 @@ export default {
       const edges = resources.flatMap(item => (item.references || []).map(reference => ({
         from: reference.targetKey, to: item.key, label: reference.path || '依赖',
       })))
+      const neighbors = new Map()
+      const link = (from, to) => {
+        if (!neighbors.has(from)) neighbors.set(from, [])
+        neighbors.get(from).push(to)
+      }
+      for (const { from, to } of edges) { link(from, to); link(to, from) }
       const related = new Set([selected.key])
-      const queue = [selected.key]
-      while (queue.length) {
-        const current = queue.shift()
-        edges.forEach(edge => {
-          if (edge.from === current && !related.has(edge.to)) { related.add(edge.to); queue.push(edge.to) }
-          if (edge.to === current && !related.has(edge.from)) { related.add(edge.from); queue.push(edge.from) }
-        })
+      for (const key of related) {
+        for (const neighbor of neighbors.get(key) || []) related.add(neighbor)
       }
       return {
         startNode: nodeMap.get(selected.key),
@@ -617,6 +667,11 @@ export default {
   },
   methods: {
     reservedCodeError,
+    transferSize,
+    showApplications() {
+      this.recordType = 'plans'
+      this.activeTab = 'logs'
+    },
     openPlan(id) { this.planId = id; this.planVisible = true },
     onTabChange(tab) { if (tab === 'logs' && this.recordType === 'logs') this.loadLogs() },
     logQuery(keyword) {
@@ -762,6 +817,8 @@ export default {
       return version == null ? '' : `指定 v${version}`
     },
     invalidatePreview() {
+      this.resourcePage = this.differencePage = 1
+      this.lineageExpanded = false
       this.planReceipt = null
       if (this.$refs.resourceReview) this.$refs.resourceReview.visible = false
       if (this.importActivity?.preview && this.importActivity.status === 'running') {
@@ -808,20 +865,25 @@ export default {
       this.fieldBindingsDraft = {}
       this.versionBindingsDraft = {}
       this.invalidatePreview()
+      return this.inspectFile()
+    },
+    async inspectFile() {
       const file=this.importFile
-      if (!file) return
-      const activity=startActivity('读取制品清单',true)
+      if (!file || this.inspecting || this.applying) return
+      // 清单只依赖原包。编辑导入目标会使预检失效，但不应取消上传。
+      const activity=startActivity('读取制品清单')
+      activity.inspection = true
       this.importActivity=activity
       this.inspecting=true
       try {
         const response=await executeTransferTask({operation:this.isProjectSet?'SET_INSPECT':'INSPECT'},file,activity)
-        if (file!==this.importFile) return
+        if (file!==this.importFile || activity!==this.importActivity) return
         this.inventory=response.data?.members || []
         if(this.isProjectSet)this.setMemberCodes=this.inventory.map(member=>member.code)
         endActivity(activity,'success','项目清单已读取，请确认导入去向')
       } catch(error) {
         if(file===this.importFile && !activity.controller.signal.aborted) endActivity(activity,'failed',error.message)
-      } finally { if(file===this.importFile)this.inspecting=false }
+      } finally { if(activity===this.importActivity)this.inspecting=false }
     },
     async fetchTargetProjects({ query, pageNum, pageSize }) {
       const response = await listProjects({ keyword: query, pageNum, pageSize })
@@ -849,10 +911,19 @@ export default {
         ElMessage.warning('导出资源重复，请移除重复项')
         return
       }
+      return this.savePackage('导出配置', activity => exportResourceTransfer(roots, { includeDependencies: !this.exportOnlySelected }, activity))
+    },
+    downloadAgain() {
+      const id = this.exportActivity?.downloadId
+      if (!id || this.exporting) return
+      this.exportError = ''
+      return this.savePackage('重新下载', activity => downloadTransfer(id, activity))
+    },
+    async savePackage(title, fetchPackage) {
       this.exporting = true
-      const activity = this.exportActivity = startActivity('导出配置')
+      const activity = this.exportActivity = startActivity(title)
       try {
-        const response = await exportResourceTransfer(roots, { includeDependencies: !this.exportOnlySelected }, activity)
+        const response = await fetchPackage(activity)
         activity.controller.signal.throwIfAborted()
         const url = URL.createObjectURL(response.data)
         const anchor = document.createElement('a')
@@ -863,11 +934,12 @@ export default {
         endActivity(activity, 'success', '导出完成，已开始下载配置包')
       } catch (error) {
         if (activity.controller.signal.aborted) return
-        this.exportError = error.message || '配置包生成失败，请重试'
+        this.exportError = error.message || (activity.downloadId ? '下载失败，请重新下载原包' : '配置包生成失败，请重试')
         endActivity(activity, 'failed', this.exportError)
       } finally { this.exporting = false }
     },
     selectLineageProject(code) {
+      this.lineageExpanded = false
       this.selectedLineageProject = code
       this.selectedLineageRoot = this.lineagePreview?.roots?.[0] || this.lineagePreview?.resources?.[0]?.key || ''
     },
@@ -878,7 +950,7 @@ export default {
     skipProject(code,value){this.skippedProjects=value?[...new Set([...this.skippedProjects,code])]:this.skippedProjects.filter(project=>project!==code)},
     scopeDecisions(rows=null){
       const projects={}
-      if(this.isProjectSet || this.inventory.length>1)for(const member of this.inventory){
+      if(this.isProjectSet || this.inventory.length>1 && this.options.targetScope === 'PROJECT')for(const member of this.inventory){
         const target=this.setTargetsDraft[member.code]
         projects[member.code]=this.skippedProjects.includes(member.code)?{mode:'SKIP'}:target
           ? {mode:'EXISTING',projectId:String(target)}
@@ -889,12 +961,13 @@ export default {
     openResourceReview(keep=false) {
       this.planReceipt = null
       const projects=this.isProjectSet ? (this.setResult?.projects || []) : [{code:'',reviewRows:this.preview?.resources || []}]
+      const selected = new Set(this.selectedResourceKeysDraft)
       const rows=projects.filter(group=>!this.skippedProjects.includes(group.code)).flatMap(group=>(group.reviewRows || []).map(item=>{
         const typeLabel=RESOURCE_TYPES.find(t=>t.value===item.resourceType)?.label || item.resourceType
         const member=item.member || group.code, sourceCode=item.sourceProjectCode || member
         const global = item.destinationProjectId != null && Number(item.destinationProjectId) === 0
         const scopeLabel = global ? '全局' : item.destinationProjectId || item.destinationCode ? '项目' : item.scope === 'GLOBAL' ? '全局' : '项目'
-        return {...item,initiallySelected:this.isProjectSet || this.selectedResourceKeysDraft.includes(item.key),member,rowId:member+'|'+item.key,typeLabel,subtype:item.subtype || '—',
+        return {...item,initiallySelected:this.isProjectSet || selected.has(item.key),member,rowId:member+'|'+item.key,typeLabel,subtype:item.subtype || '—',
           builtin:item.builtIn===true?'是':item.builtIn===false?'否':'待核对',projectCode:global ? '全局' : item.destinationCode || sourceCode || '全局',
           projectName:global ? '全局' : item.destinationName || item.sourceProjectName || sourceCode || '全局', scopeLabel,
           defaultDelivery:item.resourceType === 'RULE' && this.options.publishRules ? 'PUBLISH' : null,
@@ -941,8 +1014,11 @@ export default {
         if (preview.modelScanIssue) issues.push({ message: preview.modelScanIssue })
         if(issues.length || set && !preview.ready || !((set ? preview.digest : preview.packageDigest))){this.$refs.resourceReview?.fail?.(issues.length?issues:[{message:'请重新预检迁移方案'}]);endActivity(activity,'warning','请处理预检问题');return}
         if (!set && preview.packageDigest !== this.preview.packageDigest) throw new Error('预检摘要已变化，请重新核对原始 ZIP')
-        const selectedTokens=group=>Object.fromEntries((group.overwriteCandidates || []).filter(c=>rows.some(r=>(!set || r.member===group.code) && r.key===c.sourceKey
-          && (r.action==='OVERWRITE' || r.action==='OVERWRITE_FIXED' || r.action==='NEW_VERSION' && r.latest))).map(c=>[c.sourceKey,c.token]))
+        const overwriteKeys = new Set(rows.filter(row => row.action === 'OVERWRITE' || row.action === 'OVERWRITE_FIXED'
+          || row.action === 'NEW_VERSION' && row.latest).map(row => (set ? row.member : '') + '|' + row.key))
+        const selectedTokens = group => Object.fromEntries((group.overwriteCandidates || [])
+          .filter(candidate => overwriteKeys.has((set ? group.code : '') + '|' + candidate.sourceKey))
+          .map(candidate => [candidate.sourceKey, candidate.token]))
         if(set)options.setOverwriteSelections=Object.fromEntries(preview.projects.map(p=>[p.code,selectedTokens(p)]))
         else options.overwriteSelection=selectedTokens(preview)
         const response=await executeTransferTask({operation:set?'SET_PLAN_SUBMIT':'PLAN_SUBMIT',digest:set?preview.digest:preview.packageDigest,options},file,activity)
@@ -1048,11 +1124,12 @@ export default {
       }
     },
     normalizedOptions() {
-      const createProject = this.options.targetScope === 'PROJECT' && Boolean(this.options.createProject)
+      const singleTarget = this.inventory.length < 2 && this.options.targetScope === 'PROJECT'
+      const createProject = singleTarget && Boolean(this.options.createProject)
       return {
         ...this.options,
         createProject,
-        targetProjectId: this.options.targetScope === 'PROJECT' && !createProject && this.options.targetProjectId
+        targetProjectId: singleTarget && !createProject && this.options.targetProjectId
           ? this.options.targetProjectId : null,
         projectCode: createProject ? this.options.projectCode.trim() : null,
         projectName: createProject ? this.options.projectName.trim() : null,
@@ -1110,7 +1187,7 @@ export default {
     validateTargetOptions() {
       if(this.globalMode==='EXISTING' && !this.globalTarget){ElMessage.warning('请选择独立全局内容的目标项目');return false}
       if(this.globalMode==='NEW' && !this.globalCode.trim()){ElMessage.warning('请填写独立全局内容的目标项目编码');return false}
-      if(this.inventory.length>1 && !this.isProjectSet){
+      if(this.inventory.length>1 && !this.isProjectSet && this.options.targetScope === 'PROJECT'){
         if(this.setTargetIssue){ElMessage.warning(this.setTargetIssue);return false}
         return this.inventory.some(member=>!this.skippedProjects.includes(member.code))
       }
@@ -1137,7 +1214,20 @@ export default {
 .export-badges { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .transfer-page { padding-bottom: 36px; }
 .record-tabs { margin-bottom: 12px; }
-.transfer-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; }
+.transfer-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr); gap: 16px; align-items: start; }
+.import-card { container: import-card / inline-size; }
+.import-card :deep(.el-checkbox) { height: auto; min-height: 32px; white-space: normal; }
+.import-card :deep(.el-checkbox__label), .upload-copy { white-space: normal; overflow-wrap: anywhere; line-height: 1.5; }
+.import-card :deep(.el-upload-dragger) { padding: 16px; }
+.import-stages { display: flex; flex-wrap: wrap; gap: 8px 16px; padding: 0; margin: 16px 0; list-style: none; }
+.import-stages li { display: flex; align-items: center; gap: 6px; font-size: 13px; color: var(--el-text-color-secondary); }
+.import-stages li span { display: grid; place-items: center; width: 20px; height: 20px; border-radius: 50%; background: var(--el-fill-color); font-size: 12px; }
+.import-stages [aria-current] { color: var(--el-color-primary); font-weight: 600; }
+.import-stages [aria-current] span { background: var(--el-color-primary); color: var(--el-color-white); }
+.import-stages .complete span { color: var(--el-color-success); background: var(--el-color-success-light-9); }
+.download-again { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+.download-again span, .selection-count { color: var(--el-text-color-secondary); font-size: 12px; margin-right: auto; }
+.global-target { margin-top: 12px; }
 .transfer-card { min-width: 0; background: var(--el-bg-color-overlay); border: 1px solid var(--el-border-color-light); border-radius: 14px; padding: 20px; box-shadow: 0 8px 28px rgba(15, 23, 42, .05); }
 .export-card { min-width: 0; container: export-card / inline-size; }
 .export-card .card-heading, .export-card .card-actions, .export-card .inline-lineage-toolbar { flex-wrap: wrap; }
@@ -1166,7 +1256,8 @@ export default {
 .root-version { flex: 0 1 220px; width: 220px; max-width: 100%; }
 .root-remove { flex: none; align-self: center; margin-left: auto; }
 .root-error { margin: 6px 0 0; color: var(--el-color-danger); font-size: 12px; line-height: 1.5; }
-.card-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 18px; }
+.card-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; margin-top: 16px; }
+.card-actions .el-button + .el-button { margin-left: 0; }
 .upload-copy { display: flex; flex-direction: column; gap: 8px; color: var(--el-text-color-secondary); }
 .upload-copy strong { color: var(--el-text-color-primary); }
 .import-options { display: grid; gap: 12px; margin-top: 16px; }
@@ -1185,10 +1276,14 @@ export default {
 .project-create-fields.is-enabled { border-color: var(--el-color-primary-light-5); background: var(--tianshu-info-bg); }
 .project-create-fields__inputs { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin-top: 7px; }
 .project-create-fields__placeholder { display: block; margin-top: 7px; color: var(--el-text-color-placeholder); font-size: 12px; line-height: 1.5; }
-.import-options__policies { display: grid; grid-template-columns: auto repeat(3, minmax(0, 1fr)); gap: 10px; align-items: center; }
+.import-options__policies { display: grid; grid-template-columns: auto repeat(3, minmax(0, 1fr)); gap: 10px; align-items: end; }
 .import-options__policies .el-checkbox { white-space: nowrap; }
 .preview-card { margin-top: 18px; }
 .preview-summary { display: flex; flex-wrap: wrap; gap: 16px; padding: 16px 0; color: var(--el-text-color-secondary); font-size: 13px; }
+.preview-summary span, .resource-review-row { min-width: 0; overflow-wrap: anywhere; }
+.preview-card .el-pagination { margin-top: 12px; flex-wrap: wrap; justify-content: flex-end; }
+.resource-review-row :deep(.el-checkbox) { height: auto; white-space: normal; max-width: 100%; }
+.resource-review-row :deep(.el-checkbox__label) { white-space: normal; overflow-wrap: anywhere; }
 .selected-resource-list { margin-top: 16px; padding: 12px; border: 1px solid var(--el-border-color-lighter); border-radius: 10px; background: var(--el-bg-color); }
 .selected-resource-list__heading { display: flex; flex-wrap: wrap; gap: 8px; align-items: baseline; }
 .selected-resource-list__heading span { color: var(--el-text-color-secondary); font-size: 12px; }
@@ -1211,8 +1306,8 @@ export default {
 .import-hint { margin: 10px 0 0; color: var(--el-text-color-secondary); font-size: 12px; line-height: 1.5; }
 .preview-warning ul { margin: 0; padding-left: 18px; }
 .result-json { max-height: 360px; overflow: auto; background: var(--el-fill-color-light); padding: 12px; border-radius: 8px; font-size: 12px; }
-@media (max-width: 900px) { .transfer-grid { grid-template-columns: 1fr; } }
-@media (max-width: 900px) { .import-options__target, .import-options__policies { grid-template-columns: 1fr 1fr; } .create-project-toggle { grid-column: 1 / -1; margin-bottom: 0; } .import-options__policies .el-checkbox { grid-column: 1 / -1; } }
+@media (max-width: 1040px) { .transfer-grid { grid-template-columns: 1fr; } }
+@container import-card (max-width: 660px) { .import-options__target, .import-options__policies { grid-template-columns: repeat(2, minmax(0, 1fr)); } .create-project-toggle { grid-column: 1 / -1; margin-bottom: 0; } }
 @container export-card (max-width: 460px) { .root-type, .root-resource, .root-version { flex-basis: 100%; width: 100%; } }
-@media (max-width: 560px) { .import-options__target, .project-create-fields__inputs, .import-options__policies { grid-template-columns: 1fr; } .create-project-toggle, .import-options__policies .el-checkbox { grid-column: auto; } }
+@container import-card (max-width: 400px) { .import-options__target, .project-create-fields__inputs, .import-options__policies { grid-template-columns: minmax(0, 1fr); } .create-project-toggle { grid-column: auto; } }
 </style>

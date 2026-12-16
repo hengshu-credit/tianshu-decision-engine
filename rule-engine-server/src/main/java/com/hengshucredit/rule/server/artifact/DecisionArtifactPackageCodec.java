@@ -20,17 +20,27 @@ public class DecisionArtifactPackageCodec {
     private static final long MAX_UNCOMPRESSED_BYTES = 512L * 1024L * 1024L;
     private final int maxEntries;
     private final long maxUncompressedBytes;
+    private final int compressionLevel;
 
     public DecisionArtifactPackageCodec() {
         this(MAX_ENTRIES, MAX_UNCOMPRESSED_BYTES);
     }
 
     DecisionArtifactPackageCodec(int maxEntries, long maxUncompressedBytes) {
+        this(maxEntries, maxUncompressedBytes, java.util.zip.Deflater.BEST_COMPRESSION);
+    }
+
+    public static DecisionArtifactPackageCodec forTransfer() {
+        return new DecisionArtifactPackageCodec(MAX_ENTRIES, MAX_UNCOMPRESSED_BYTES, java.util.zip.Deflater.BEST_SPEED);
+    }
+
+    private DecisionArtifactPackageCodec(int maxEntries, long maxUncompressedBytes, int compressionLevel) {
         if (maxEntries <= 0 || maxUncompressedBytes <= 0) {
             throw new IllegalArgumentException("决策制品解包限制必须为正数");
         }
         this.maxEntries = maxEntries;
         this.maxUncompressedBytes = maxUncompressedBytes;
+        this.compressionLevel = compressionLevel;
     }
 
     public byte[] encode(DecisionArtifactPackage artifactPackage) {
@@ -97,8 +107,8 @@ public class DecisionArtifactPackageCodec {
     }
 
     private void writePackage(DecisionArtifactPackage artifactPackage, byte[] manifestBytes, java.io.OutputStream sink) throws IOException {
-        try (ZipOutputStream output = new ZipOutputStream(new java.io.BufferedOutputStream(sink))) {
-            output.setLevel(9);
+        try (ZipOutputStream output = new ZipOutputStream(new java.io.BufferedOutputStream(sink, 65536))) {
+            output.setLevel(compressionLevel);
             openEntry(output, DecisionArtifactPackage.MANIFEST_PATH);
             output.write(manifestBytes);
             output.closeEntry();
@@ -184,7 +194,8 @@ public class DecisionArtifactPackageCodec {
         if (file == null && (packageBytes == null || packageBytes.length == 0)) {
             throw new IllegalArgumentException("决策制品包不能为空");
         }
-        Map<String, VerifiedEntry> entries = readEntries(packageBytes, file, retainedPaths, catalog);
+        MessageDigest fileHash = file == null ? null : sha256();
+        Map<String, VerifiedEntry> entries = readEntries(packageBytes, file, retainedPaths, catalog, fileHash);
         VerifiedEntry manifestEntry = entries.remove(DecisionArtifactPackage.MANIFEST_PATH);
         if (manifestEntry == null) {
             throw new IllegalArgumentException("决策制品包缺少 manifest.json");
@@ -260,7 +271,7 @@ public class DecisionArtifactPackageCodec {
             throw new IllegalArgumentException("决策制品包包含未声明组件: " + unexpected);
         }
         return new DecodedPackage(artifactPackage, expectedArtifactDigest,
-                file == null ? Sha256Digests.bytes(packageBytes) : fileDigest(file));
+                file == null ? Sha256Digests.bytes(packageBytes) : java.util.HexFormat.of().formatHex(fileHash.digest()));
     }
 
     private Map<String, Object> baseManifest(DecisionArtifactPackage artifactPackage) {
@@ -286,14 +297,6 @@ public class DecisionArtifactPackageCodec {
 
     private record VerifiedEntry(byte[] content, long size, String digest) { }
 
-    private String fileDigest(java.nio.file.Path file) {
-        var hash = sha256();
-        try (var out = new java.security.DigestOutputStream(java.io.OutputStream.nullOutputStream(), hash)) {
-            java.nio.file.Files.copy(file, out);
-            return java.util.HexFormat.of().formatHex(hash.digest());
-        } catch (IOException error) { throw new IllegalStateException("无法核对迁移包摘要", error); }
-    }
-
     private static byte[] readTransferFileEntry(java.nio.file.Path file, String path, int size, String digest) {
         try (var archive = new java.util.zip.ZipFile(file.toFile())) {
             var entry = archive.getEntry(path);
@@ -307,11 +310,15 @@ public class DecisionArtifactPackageCodec {
         } catch (IOException invalid) { throw new IllegalArgumentException("无法读取已验证的迁移模型", invalid); }
     }
 
-    private Map<String, VerifiedEntry> readEntries(byte[] packageBytes, java.nio.file.Path file, Set<String> retainedPaths, boolean catalog) {
+    private Map<String, VerifiedEntry> readEntries(byte[] packageBytes, java.nio.file.Path file, Set<String> retainedPaths,
+                                                   boolean catalog, MessageDigest fileHash) {
         Map<String, VerifiedEntry> entries = new TreeMap<>();
         long totalBytes = 0L;
         Set<String> models = new HashSet<>();
-        try (ZipInputStream input = new ZipInputStream(file == null ? new ByteArrayInputStream(packageBytes) : java.nio.file.Files.newInputStream(file))) {
+        try (java.io.InputStream source = file == null ? new ByteArrayInputStream(packageBytes)
+                     : new java.io.BufferedInputStream(new java.security.DigestInputStream(
+                             java.nio.file.Files.newInputStream(file), fileHash), 65536);
+             ZipInputStream input = new ZipInputStream(source)) {
             byte[] chunk = new byte[65536];
             ZipEntry entry;
             while ((entry = input.getNextEntry()) != null) {
@@ -356,6 +363,8 @@ public class DecisionArtifactPackageCodec {
                     throw new IllegalArgumentException("决策制品包包含重复路径: " + path);
                 }
             }
+            // ZipInputStream 在中央目录前停止。原包摘要还须覆盖整个中央目录及末尾字节。
+            if (file != null) source.transferTo(java.io.OutputStream.nullOutputStream());
         } catch (IOException e) {
             throw new IllegalArgumentException("决策制品包格式无效", e);
         }

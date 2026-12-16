@@ -34,7 +34,8 @@ public class TransferTaskStore {
         if (id == null) throw new IllegalArgumentException("缺少迁移任务标识");
         var tasks = db.query("SELECT operation_type,status,file_size,result_json FROM offline_transfer_task WHERE task_id=? AND session_digest=?",
                 (rs, row) -> {
-                    var result = rs.getString(4) == null ? null : CanonicalJson.readMap(rs.getString(4));
+                    String json = rs.getString(4);
+                    var result = json == null ? null : CanonicalJson.readMap(json);
                     String fingerprint = result != null && result.get("requestDigest") instanceof String digest ? digest : null;
                     if (fingerprint != null) {
                         var payload = result.get("payload");
@@ -101,11 +102,7 @@ public class TransferTaskStore {
     }
 
     public void writeFile(Task file, OutputStream destination) throws IOException {
-        for (int index = 0; (long) index * PART_SIZE < file.size(); index++) {
-            byte[] bytes = part(file.id(), index);
-            if (partSize(file.size(), index) != bytes.length) throw new IllegalStateException("配置包分块长度异常");
-            destination.write(bytes);
-        }
+        TransferParts.TASK.read(db, file.id(), file.size(), destination);
     }
 
     record SavedFile(int size, String digest) { }
@@ -116,13 +113,7 @@ public class TransferTaskStore {
         try { hash = java.security.MessageDigest.getInstance("SHA-256"); }
         catch (java.security.NoSuchAlgorithmException impossible) { throw new IllegalStateException(impossible); }
         try (var stream = new java.security.DigestInputStream(java.nio.file.Files.newInputStream(archive), hash)) {
-            for (int index = 0; (long) index * PART_SIZE < size; index++) {
-                int length = partSize(size, index);
-                byte[] part = stream.readNBytes(length);
-                if (part.length != length) throw new IOException("导出文件不完整");
-                insertPart(id, index, part);
-            }
-            if (stream.read() != -1) throw new IOException("导出文件长度已变化");
+            TransferParts.TASK.save(db, id, size, stream);
         }
         return new SavedFile(size, java.util.HexFormat.of().formatHex(hash.digest()));
     }
@@ -135,9 +126,15 @@ public class TransferTaskStore {
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public void progress(String id, int percent, String message) {
+        progressBatch(id, List.of(new TransferTaskProgress.Entry(percent, message)));
+    }
+
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public void progressBatch(String id, List<TransferTaskProgress.Entry> entries) {
         if (db.update("UPDATE offline_transfer_task SET update_time=NOW(3) WHERE task_id=? AND status='RUNNING'", id) != 1)
             throw new IllegalStateException("迁移任务已结束");
-        db.update("INSERT INTO offline_transfer_action(task_id,progress,message) VALUES(?,?,?)", id, percent, message);
+        db.batchUpdate("INSERT INTO offline_transfer_action(task_id,progress,message) VALUES(?,?,?)",
+                entries.stream().map(entry -> new Object[]{id, entry.percent(), entry.message()}).toList());
     }
 
     public List<Action> actions(String id, long after) {

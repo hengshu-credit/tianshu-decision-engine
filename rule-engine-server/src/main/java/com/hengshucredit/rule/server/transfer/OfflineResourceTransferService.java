@@ -34,7 +34,7 @@ import java.util.Map;
 import java.util.Set;
 
 /**
- * 生成跨环境配置包。这里不写磁盘、不写制品表，只有用户点击导出接口时才在内存中生成 ZIP。
+ * 按请求生成跨环境配置包。任务入口流式写入 ZIP，同步入口返回字节数组。
  * 名单记录、执行日志、账单和访问凭据永远不进入配置包。
  */
 @Service
@@ -140,18 +140,17 @@ public class OfflineResourceTransferService {
                 }
             }
         }
-        Set<String> visiting = new LinkedHashSet<>();
+        Map<String, Map<String, String>> identities = new LinkedHashMap<>();
+        Map<Long, Map<Long, String>> fieldPaths = new LinkedHashMap<>();
         while (!queue.isEmpty()) {
             TransferKey key = queue.removeFirst();
+            if (resources.containsKey(key.value())) continue;
             if (accessGuard != null) accessGuard.requireResource(key.type().name(), "view");
             if (consoleResources != null) consoleResources.requireExport(key.type().name(), key.id());
-            if (resources.containsKey(key.value())) continue;
             int done = resources.size();
             progress.report(5 + 75 * done / (done + queue.size() + 1), "读取配置和依赖 · " + key.value());
-            if (!visiting.add(key.value())) throw new IllegalArgumentException("离线导出依赖形成循环: " + key.value());
             if (key.type() == TransferResourceType.RULE_VERSION) {
                 resources.put(key.value(), exportRuleVersion(key, queue, warnings, includeDependencies));
-                visiting.remove(key.value());
                 continue;
             }
             GovernedResourceAdapter adapter = adapterRegistry.require(key.type().name());
@@ -201,7 +200,7 @@ public class OfflineResourceTransferService {
                     if (consoleResources != null) consoleResources.require("MODEL",owner.id(),"view");
                     var modelSnapshot = exportSnapshot(owner, selectedVersions.get(owner.value()), adapterRegistry.require("MODEL"));
                     String slot = TransferModelFields.outputPath(CanonicalJson.readMap(modelSnapshot.snapshotJson()),fieldId);
-                    var identity = resourceIdentity(owner.type(),owner.id());
+                    var identity = identities.computeIfAbsent(owner.value(), ignored -> resourceIdentity(owner.type(),owner.id()));
                     references.add(new TransferBundle.Reference(pointer,owner.value(),slot,!includeDependencies,identity.get("code"),identity.get("name")));
                     if (includeDependencies) queue.addLast(owner);
                     continue;
@@ -218,18 +217,17 @@ public class OfflineResourceTransferService {
                     continue;
                 }
                 String pointer = toPointer(dependency.referencePath());
-                Object referencedValue = null;
-                try { TransferJsonPath.read(configuration, pointer); }
+                Object referencedValue;
+                try { referencedValue = TransferJsonPath.read(configuration, pointer); }
                 catch (RuntimeException missingPath) {
                     if (dependency.required()) throw new IllegalArgumentException("离线导出引用路径不存在: " + key.value() + pointer, missingPath);
                     warnings.add("可选依赖引用路径不存在: " + key.value() + pointer);
                     continue;
                 }
-                referencedValue = TransferJsonPath.read(configuration, pointer);
                 String targetKey = new TransferKey(targetType, dependency.targetResourceId()).value();
                 String childPath = childPath(targetType, dependency.targetResourceId(), referencedValue,
-                        dependency.referencePath());
-                Map<String, String> identity = resourceIdentity(targetType, dependency.targetResourceId());
+                        dependency.referencePath(), fieldPaths);
+                var identity = identities.computeIfAbsent(targetKey, ignored -> resourceIdentity(targetType, dependency.targetResourceId()));
                 references.add(new TransferBundle.Reference(pointer, targetKey, childPath,
                         !includeDependencies, identity.get("code"), identity.get("name")));
                 if (includeDependencies) queue.addLast(new TransferKey(targetType, dependency.targetResourceId()));
@@ -238,7 +236,6 @@ public class OfflineResourceTransferService {
                     references, requiredEnvironmentFields(key.type(), configuration), versionReferences,
                     pageSettings == null || !withPageSettings.contains(key) || selectedVersions.containsKey(key.value()) && "FIXED".equals(selectedVersions.get(key.value()).versionMode())
                             ? List.of() : pageSettings.export(key)));
-            visiting.remove(key.value());
         }
         progress.report(82, "核对随包函数扩展");
         Map<String,TransferFunctionLibraries.Library> libraries = new LinkedHashMap<>();
@@ -428,7 +425,9 @@ public class OfflineResourceTransferService {
         result.put("overwriteCandidates", review.items);
         if (preserveSourceScope) result.put("desiredSignatures", review.desiredSignatures);
         result.put("skippedResourceKeys", List.copyOf(skipped.keySet()));
-        var candidates = review.items.stream().map(TransferOverwriteCandidate::sourceKey).collect(java.util.stream.Collectors.toSet());
+        var overwrites = review.items.stream().collect(java.util.stream.Collectors.toMap(
+                TransferOverwriteCandidate::sourceKey, candidate -> candidate, (first, next) -> first));
+        var candidates = overwrites.keySet();
         var productionRows=new LinkedHashMap<String,GovernedResource>();
         var projectLabels=new java.util.HashMap<Long,Map<String,Object>>();
         if(governedResourceMapper!=null) {
@@ -494,9 +493,10 @@ public class OfflineResourceTransferService {
                     }
                 }
             }
-            review.items.stream().filter(candidate -> key.equals(candidate.sourceKey())).findFirst().ifPresent(candidate -> {
+            var candidate = overwrites.get(key);
+            if (candidate != null) {
                 item.put("changedFields",candidate.changedFields()); item.put("overwriteToken",candidate.token());
-            });
+            }
             if (skipped.containsKey(key)) {
                 item.put("selectedAction", "SKIP");
                 item.put("skipReason", skipped.get(key));
@@ -1010,21 +1010,24 @@ public class OfflineResourceTransferService {
     }
 
     private String childPath(TransferResourceType targetType, long targetId, Object referencedValue,
-                             String referencePath) {
+                             String referencePath, Map<Long, Map<Long, String>> fieldPaths) {
         if (targetType != TransferResourceType.DATA_OBJECT
                 || !DataObjectGovernanceReferences.isFieldReferencePath(referencePath)) return null;
         Long fieldId = longValue(referencedValue);
-        Map<String, Object> object = CanonicalJson.readMap(adapterRegistry.require(targetType.name())
-                .loadEffective(targetId).snapshotJson());
-        Object fields = object.get("fields");
-        if (fieldId != null && fields instanceof List<?> list) {
-            for (int index = 0; index < list.size(); index++) {
-                if (list.get(index) instanceof Map<?, ?> field
-                        && fieldId.equals(longValue(field.get("id")))) {
-                    return "/fields/" + index + "/id";
+        var paths = fieldPaths.computeIfAbsent(targetId, id -> {
+            var object = CanonicalJson.readMap(adapterRegistry.require(targetType.name()).loadEffective(id).snapshotJson());
+            var result = new LinkedHashMap<Long, String>();
+            if (object.get("fields") instanceof List<?> list) {
+                for (int index = 0; index < list.size(); index++) {
+                    if (list.get(index) instanceof Map<?, ?> field) {
+                        Long fieldKey = longValue(field.get("id"));
+                        if (fieldKey != null) result.putIfAbsent(fieldKey, "/fields/" + index + "/id");
+                    }
                 }
             }
-        }
+            return result;
+        });
+        if (fieldId != null && paths.containsKey(fieldId)) return paths.get(fieldId);
         throw new IllegalArgumentException("离线导出引用的数据对象字段不存在: DATA_OBJECT:" + targetId
                 + " 字段 " + referencedValue + "，引用路径 " + referencePath);
     }
@@ -1211,9 +1214,7 @@ public class OfflineResourceTransferService {
                 "TARGET_PROJECT_REQUIRED", null, "SELECT_PROJECT", "项目级资源需要先选择目标项目");
         var incoming = review.configuration(resource, targets, targetProject);
         String targetCode = identity(incoming, key.type());
-        List<GovernedResource> candidates = governedResourceMapper.selectList(new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<GovernedResource>()
-                .eq(GovernedResource::getResourceType, key.type().name()).eq(GovernedResource::getProjectId, targetProject).last(review.lock, "FOR UPDATE"));
-        for (GovernedResource candidate : candidates) {
+        for (GovernedResource candidate : review.candidates(key.type(), targetProject, targetCode)) {
             GovernedResourceVersion version = candidate.getEffectiveVersionId() == null ? null
                     : governedResourceVersionMapper.selectById(candidate.getEffectiveVersionId());
             if (version == null) continue;
@@ -1375,6 +1376,34 @@ public class OfflineResourceTransferService {
     }
 
     private final class Review {
+        private record Scope(TransferResourceType type, long projectId) {}
+        private final Map<Scope, Map<String, List<GovernedResource>>> byCode = new LinkedHashMap<>();
+        private final Set<TransferResourceType> repeated = java.util.EnumSet.noneOf(TransferResourceType.class);
+
+        // 只索引本轮预检中有权查看的候选行。按编码筛选后仍按真实 ID 加载并比较，保留同码 API 的数据源校验。
+        List<GovernedResource> candidates(TransferResourceType type, long project, String code) {
+            var scope = new Scope(type, project);
+            var index = byCode.get(scope);
+            if (index == null) {
+                var rows = governedResourceMapper.selectList(new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<GovernedResource>()
+                        .eq(GovernedResource::getResourceType, type.name()).eq(GovernedResource::getProjectId, project).last(lock, "FOR UPDATE"));
+                if (!repeated.contains(type)) return rows;
+                index = new LinkedHashMap<>();
+                for (var row : rows) {
+                    if (row.getEffectiveVersionId() == null) continue;
+                    var version = governedResourceVersionMapper.selectById(row.getEffectiveVersionId());
+                    if (version == null) continue;
+                    String snapshot = type == TransferResourceType.DATA_OBJECT
+                            ? adapterRegistry.require(type.name()).loadEffective(row.getResourceId()).snapshotJson()
+                            : version.getSnapshotJson();
+                    String candidateCode = identity(CanonicalJson.readMap(snapshot), type);
+                    index.computeIfAbsent(candidateCode, ignored -> new ArrayList<>()).add(row);
+                }
+                byCode.put(scope, index);
+            }
+            return index.getOrDefault(code, List.of());
+        }
+
         final String digest;
         final TransferImportOptions options;
         final boolean lock;
@@ -1388,6 +1417,11 @@ public class OfflineResourceTransferService {
             this.options = options;
             this.lock = lock;
             this.included = included;
+            var seen = java.util.EnumSet.noneOf(TransferResourceType.class);
+            for (String key : included.keySet()) {
+                var type = TransferKey.parse(key).type();
+                if (!seen.add(type)) repeated.add(type);
+            }
         }
 
         Map<String,Long> mappedIds(Map<String, PreviewTarget> targets) {
@@ -1397,6 +1431,7 @@ public class OfflineResourceTransferService {
         }
 
         TransferPageSettings.Review settings(TransferBundle.Resource resource, long targetId, Map<String, PreviewTarget> targets) {
+            if (resource.pageSettings().isEmpty()) return new TransferPageSettings.Review(List.of(), "");
             return reviewSettings(resource, targetId, options, included, mappedIds(targets), lock);
         }
 
