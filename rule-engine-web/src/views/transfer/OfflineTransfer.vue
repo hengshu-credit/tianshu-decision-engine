@@ -43,10 +43,12 @@
         <el-checkbox v-model="exportOnlySelected" :disabled="exporting">
           只迁移所选内容，不带出上游依赖
         </el-checkbox>
+        <transfer-sftp-options :busy="exporting" :summary="sftpSummary" @change="sftpOptions = $event" @reading="readingBaseline = $event" />
+        <p class="import-hint">Python 模型自动携带环境定义和依赖清单。源环境的连接凭据、私钥和包源认证不随包迁移。</p>
         <div class="card-actions">
           <span class="selection-count">已选 {{ exportLineageRoots.length }} / {{ roots.length }} 项</span>
           <el-button size="small" :disabled="exporting" @click="addRoot">添加根资源</el-button>
-          <el-button v-permission="'transfer:export'" type="primary" :loading="exporting" @click="exportPackage">生成并下载配置包</el-button>
+          <el-button v-permission="'transfer:export'" type="primary" :loading="exporting" :disabled="readingBaseline" @click="exportPackage">生成并下载配置包</el-button>
         </div>
         <transfer-activity :activity="exportActivity" :active="pageActive" />
         <div v-if="exportActivity?.downloadId && !exporting" class="download-again">
@@ -94,6 +96,13 @@
         </el-upload>
         <transfer-activity :activity="importActivity" :active="pageActive" />
         <el-button v-if="inspectFailed" type="primary" link @click="inspectFile">重试上传与清单读取</el-button>
+        <p v-if="importFile" class="import-hint">请在目标环境重新配置凭据。SFTP 快照将按摘要复用或写入目标项目内置 SFTP。</p>
+        <transfer-python-setup v-for="env in pythonEnvironments" :key="env.envDigest + ':' + env.projectId"
+          :definition="env" :busy="applying || previewing" @recheck="isProjectSet ? reviewSet() : previewPackage()" />
+        <p v-if="fileSnapshots.length" class="import-hint">
+          SFTP 文件快照 · {{ fileSnapshots.length }} 项引用，{{ new Set(fileSnapshots.map(file => file.sha256)).size }} 份不同文件。
+          复用已有变量时保留其原有文件。
+        </p>
         <p v-if="inspecting" class="import-hint">读取清单期间可以先设置导入选项。</p>
         <el-alert v-if="planReceipt" type="success" :closable="false" :title="planReceipt.planStatus==='PENDING' ? '迁移方案已提交，等待审批' : '已找到对应迁移方案，可查看审批与执行结果'">
           <el-button v-if="planReceipt.planId || planReceipt.id" link @click="openPlan(planReceipt.planId || planReceipt.id)">查看送审清单</el-button>
@@ -346,6 +355,9 @@
     </section>
 
       </el-tab-pane>
+      <el-tab-pane v-if="canManagePython" lazy label="Python 环境迁移" name="python">
+        <transfer-python-environments />
+      </el-tab-pane>
       <el-tab-pane lazy label="迁移日志" name="logs">
         <el-radio-group v-model="recordType" aria-label="迁移记录类型" class="record-tabs">
           <el-radio-button value="logs">操作日志</el-radio-button>
@@ -427,6 +439,9 @@ import { reservedCodeError } from '@/utils/reservedContentCode'
 import DismissibleGuidance from '@/components/common/DismissibleGuidance.vue'
 import TransferVersionBindingRow from '@/components/transfer/TransferVersionBindingRow.vue'
 import TransferEnvironmentReview from '@/components/transfer/TransferEnvironmentReview.vue'
+import TransferPythonSetup from '@/components/transfer/TransferPythonSetup.vue'
+import TransferPythonEnvironments from '@/components/transfer/TransferPythonEnvironments.vue'
+import TransferSftpOptions from '@/components/transfer/TransferSftpOptions.vue'
 import ResourceVersionSelect from '@/components/common/ResourceVersionSelect.vue'
 import { ElMessage } from 'element-plus'
 import { transferProjectSet, exportResourceTransfer, previewResourceTransfer, listTransferResources, listTransferResourceFields, listTransferLogs, getTransferLog, getTransferLogLineage } from '@/api/transfer'
@@ -475,9 +490,9 @@ const newRoot = (key, fetch) => ({
 
 export default {
   created() { if (this.activeTab === 'logs') this.loadLogs() },
-  mixins: [pageTabState('activeTab', ['transfer', 'logs'])],
+  mixins: [pageTabState('activeTab', vm => vm.canManagePython ? ['transfer', 'python', 'logs'] : ['transfer', 'logs'])],
   name: 'OfflineTransfer',
-  components: { TransferPlanHistory, TransferPlanReceipt, TransferImportReview, TransferActivity, TransferSkippedResources, DismissibleGuidance, RemoteFilterSelect, ProjectResourceSelect, LineageGraph, TransferAssociationPanel, TransferVersionBindingRow, TransferEnvironmentReview, ResourceVersionSelect },
+  components: { TransferPythonEnvironments, TransferPythonSetup, TransferSftpOptions, TransferPlanHistory, TransferPlanReceipt, TransferImportReview, TransferActivity, TransferSkippedResources, DismissibleGuidance, RemoteFilterSelect, ProjectResourceSelect, LineageGraph, TransferAssociationPanel, TransferVersionBindingRow, TransferEnvironmentReview, ResourceVersionSelect },
   data() {
     return {
       roots: [newRoot(1, this.fetchRootOptionsByKey)],
@@ -487,6 +502,9 @@ export default {
       importActivity: null,
       pageActive: true,
       exportOnlySelected: false,
+      sftpOptions: {},
+      readingBaseline: false,
+      sftpSummary: null,
       exportError: '',
       previewing: false,
       applying: false,
@@ -532,6 +550,23 @@ export default {
     }
   },
   computed: {
+    canManagePython() { return hasPermission('model:python-code') },
+    attachmentRows() {
+      const rows = this.isProjectSet ? (this.setResult?.projects || []).flatMap(item => item.reviewRows || []) : (this.preview?.resources || [])
+      return rows.filter(item => item.selectedAction !== 'SKIP')
+    },
+    fileSnapshots() { return this.attachmentRows.map(item => item.sftpFile).filter(Boolean) },
+    pythonEnvironments() {
+      const unique = new Map()
+      for (const { pythonEnvironment: env } of this.attachmentRows) {
+        if (env) unique.set(env.envDigest + ':' + env.projectId, env)
+      }
+      return [...unique.values()]
+    },
+    requiresSetup() {
+      return this.pythonEnvironments.some(env => !env.active)
+        || this.attachmentRows.some(row => row.sftpFile && row.environmentChecks?.some(check => check.status === 'MISSING'))
+    },
     inspectFailed() { return this.importActivity?.status === 'failed' && this.importActivity?.inspection },
     canReview() { return Boolean(this.reviewIsCurrent && this.hasCurrentReviewRows && !this.preview?.modelScanIssue) },
     importStep() {
@@ -900,7 +935,7 @@ export default {
       this.options.projectName = ''
     },
     async exportPackage() {
-      if (this.exporting) return
+      if (this.exporting || this.readingBaseline) return
       this.exportError = ''
       const roots = this.roots.map(item => ({ resourceType: item.resourceType, resourceId: item.resourceId, ...(item.versionSelection?.versionMode === 'FIXED' ? { versionMode: 'FIXED', versionId: item.versionSelection.versionId } : {}) }))
       if (!roots.length || roots.some(item => !/^[1-9]\d*$/.test(String(item.resourceId)) || BigInt(item.resourceId) > 9223372036854775807n)) {
@@ -911,7 +946,8 @@ export default {
         ElMessage.warning('导出资源重复，请移除重复项')
         return
       }
-      return this.savePackage('导出配置', activity => exportResourceTransfer(roots, { includeDependencies: !this.exportOnlySelected }, activity))
+      this.sftpSummary = null
+      return this.savePackage('导出配置', activity => exportResourceTransfer(roots, { includeDependencies: !this.exportOnlySelected, ...this.sftpOptions }, activity))
     },
     downloadAgain() {
       const id = this.exportActivity?.downloadId
@@ -925,6 +961,7 @@ export default {
       try {
         const response = await fetchPackage(activity)
         activity.controller.signal.throwIfAborted()
+        if (activity.sftp) this.sftpSummary = activity.sftp
         const url = URL.createObjectURL(response.data)
         const anchor = document.createElement('a')
         anchor.href = url
@@ -1055,7 +1092,7 @@ export default {
         this.setResult = response.data
         this.setMemberCodes = (this.inventory.length ? this.inventory : this.setResult.projects).map(project => project.code)
         this.selectLineageProject(this.setMemberCodes[0])
-        if (this.setReviewAvailable) this.openResourceReview()
+        if (this.setReviewAvailable && !this.requiresSetup) this.openResourceReview()
         endActivity(activity, this.setResult.ready ? 'success' : 'warning', this.setResult.ready ? '预检通过，请核对整包送审内容' : '请处理预检问题')
       } catch (error) {
         if (file === this.importFile && !activity.controller.signal.aborted) {
@@ -1110,7 +1147,7 @@ export default {
         this.previewFile = file
         // 服务端回填的资源选择和处理策略属于本次预检结果；后续手工修改仍使签名失效。
         this.previewOptionsSignature = this.optionsSignature
-        if(this.hasCurrentReviewRows && !this.preview.modelScanIssue)this.openResourceReview()
+        if(this.hasCurrentReviewRows && !this.preview.modelScanIssue && !this.requiresSetup)this.openResourceReview()
         const count = this.previewDifferences.length
         endActivity(activity, this.preview.permissionIssues?.length || this.preview.modelScanIssue || count ? 'warning' : 'success',
           this.preview.permissionIssues?.[0] || this.preview.modelScanIssue || (count ? `预检完成，有 ${count} 项差异待核对` : '预检完成，请核对导入选项'))

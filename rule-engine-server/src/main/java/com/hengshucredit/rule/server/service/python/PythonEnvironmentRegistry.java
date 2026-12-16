@@ -125,6 +125,34 @@ public class PythonEnvironmentRegistry implements GovernedResourceAdapter {
         requireActive(modelOwner,get(key));
     }
 
+    public boolean visibleForTransfer(Long owner) {
+        var scope = projects.current();
+        return scope != null && scope.can("model:view", owner);
+    }
+
+    public Map<String, Object> publishedTransferManifest(String key) {
+        var version = get(key);
+        projects.requireScope(version.projectId == null ? "GLOBAL" : "PROJECT", version.projectId);
+        for (String permission : List.of("transfer:export", "model:view", "model:download"))
+            projects.requirePermission(permission, version.projectId);
+        if (!"ACTIVE".equals(version.state)) throw new IllegalArgumentException("只能导出已发布的 Python 环境");
+        var result = CanonicalJson.readMap(version.manifest);
+        result.put("envDigest", version.env);
+        result.put("baseProfileDigest", version.base);
+        return result;
+    }
+
+    /** 只供本机导出器选取可移植字段。模型可使用同项目或全局的冻结环境。 */
+    public Map<String, Object> transferManifest(Long owner, String key, String envDigest, String baseDigest) {
+        var version = get(key);
+        projects.requirePermission("model:view", version.projectId);
+        projects.requirePermission("model:download", version.projectId);
+        if (version.projectId != null && !Objects.equals(version.projectId, owner)
+                || !version.env.equals(envDigest) || !version.base.equals(baseDigest))
+            throw new IllegalArgumentException("Python 环境归属或冻结摘要不匹配");
+        return CanonicalJson.readMap(version.manifest);
+    }
+
     /** Rebind only to an approved target environment with the exact frozen dependency and base digests. */
     public String transferEnvironment(Long modelOwner, String sourceKey, String envDigest, String baseDigest) {
         var scope = projects.current();

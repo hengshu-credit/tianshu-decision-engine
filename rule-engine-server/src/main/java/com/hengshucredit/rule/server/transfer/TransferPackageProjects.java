@@ -73,9 +73,7 @@ final class TransferPackageProjects {
                                     .toList(),
                             resources,
                             file.bundle().warnings());
-            var decoded =
-                    new TransferBundleCodec.Decoded(
-                            bundle, file.packageDigest(), file.libraries(), file.modelFiles());
+            var decoded = file.withBundle(bundle);
             var project =
                     resources.stream()
                             .filter(r -> r.key().startsWith("PROJECT:"))

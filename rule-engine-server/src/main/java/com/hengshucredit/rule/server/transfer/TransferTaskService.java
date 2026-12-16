@@ -29,6 +29,7 @@ import java.util.concurrent.TimeUnit;
 public class TransferTaskService {
     private static final Logger log = LoggerFactory.getLogger(TransferTaskService.class);
     @jakarta.annotation.Resource private TransferImportPlanService importPlans;
+    @jakarta.annotation.Resource private TransferSftpFiles sftpFiles;
     private final TransferTaskStore store;
     private final OfflineResourceTransferService transfer;
     private final TransferProjectSetService projectSets;
@@ -165,12 +166,19 @@ public class TransferTaskService {
             transaction.executeWithoutResult(tx -> {
                 var selection = request.selection();
                 try (var sink = Files.newOutputStream(archive)) {
-                    var bundle = transfer.exportTo(selection.roots(), selection.recursive(), progress.range(0, 95, ""), sink);
+                    var result = new java.util.LinkedHashMap<String, Object>();
+                    TransferBundle bundle;
+                    if (selection.includeSftpFiles()) {
+                        var packed = transfer.exportFiles(selection, progress.range(0, 95, ""), sink);
+                        bundle = packed.bundle();
+                        result.put("sftp", packed.summary());
+                    } else bundle = transfer.exportTo(selection.roots(), selection.recursive(), progress.range(0, 95, ""), sink);
                     progress.report(96, "保存配置包和导出审计记录");
                     progress.flush();
                     var saved = store.saveExport(id, archive);
                     Long logId = audit.recordExport(selection.roots(), bundle, saved.digest(), actor);
-                    store.finish(id, "SUCCESS", saved.size(), Map.of("logId", logId));
+                    result.put("logId", logId);
+                    store.finish(id, "SUCCESS", saved.size(), result);
                 } catch (IOException failure) {
                     throw new UncheckedIOException("无法保存离线迁移包", failure);
                 }
@@ -243,6 +251,7 @@ public class TransferTaskService {
         if (!(task.result().get("logId") instanceof Number logId) || audit.getById(logId.longValue()) == null)
             throw new com.hengshucredit.rule.server.security.ConsoleAccessDeniedException("无权下载该配置包");
         audit.requireExportPermissions(logId.longValue());
+        if (task.result().get("sftp") instanceof Map<?, ?> summary) sftpFiles.recheck(summary);
         return task;
     }
 

@@ -81,7 +81,8 @@ public class OfflineResourceTransferController {
         String operator = operatorResolver == null ? ConsoleOperatorResolver.SYSTEM_CONSOLE : operatorResolver.resolve();
         List<TransferRootRequest> roots = request == null ? List.of() : request.roots();
         try {
-            var exported = service.exportPackage(roots, request == null || request.recursive());
+            if (request == null) throw new IllegalArgumentException("请选择导出资源");
+            var exported = service.exportPackage(request);
             byte[] bytes = exported.bytes();
             if (logService != null) logService.recordExport(roots, exported, operator);
             return ResponseEntity.ok()

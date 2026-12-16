@@ -31,6 +31,7 @@
       此包有资源未注明导出时的版本选择。双击生产内容的“是否最新”可指定发布后是否切换最新版。
     </p>
     <div class="selection-bar">
+      <span v-if="snapshots">已选 {{ snapshots }} 个 SFTP 文件变量将改读目标项目内置 SFTP。复用的变量保持不变。</span>
       <span aria-live="polite">原始 ZIP 整包送审。可核对资源中，已选 {{ picked.size }} 项，未选 {{ rows.length - picked.size }} 项。当前匹配 {{ filtered.length }} 项</span>
       <el-button link @click="select(filtered, true)">选择全部匹配项</el-button>
       <el-button link @click="picked = new Set()">清空勾选</el-button>
@@ -369,6 +370,9 @@ export default {
     ],
   }),
   computed: {
+    snapshots() {
+      return this.rows.filter(row => row.sftpFile && this.picked.has(row.rowId) && this.choices[row.rowId].action !== 'REUSE').length
+    },
     impact() {
       const result = { overwrites: 0, reused: 0, publish: 0 }
       for (const id of this.picked) {

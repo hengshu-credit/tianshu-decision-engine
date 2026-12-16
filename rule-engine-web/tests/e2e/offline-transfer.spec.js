@@ -184,6 +184,84 @@ test('重下原包不重复导出，大清单分页并保留核对弹窗搜索�
   fixture.assertClean()
 })
 
+test('按需携带 SFTP 快照，只向导出任务发送已核对的摘要基线', async ({ page }) => {
+  const fixture = await installTransferRoutes(page)
+  const digest = 'a'.repeat(64)
+  await page.goto(baseUrl + '#/transfer')
+  await page.getByRole('combobox', { name: '第 1 项导出资源', exact: true }).fill('授信')
+  await page.getByRole('option', { name: '授信判断 (risk_rule) · 授信项目 / credit', exact: true }).click()
+  await expect(page.getByRole('checkbox', { name: '携带 SFTP 固定文件快照' })).not.toBeChecked()
+  await page.getByText('携带 SFTP 固定文件快照', { exact: true }).click()
+  const choose = page.locator('.file-options input[type=file]')
+  await choose.setInputFiles({ name: 'baseline.json', mimeType: 'application/json', buffer: Buffer.from('{}') })
+  await expect(page.getByText(/摘要清单无效/)).toBeVisible()
+  await choose.setInputFiles({ name: 'baseline.json', mimeType: 'application/json',
+    buffer: Buffer.from(JSON.stringify({ kind: 'TIANSHU_SFTP_BASELINE_V1', digests: [digest, digest] })) })
+  await expect(page.getByText('增量导出 · 已知 1 份文件')).toBeVisible()
+  const done = page.waitForEvent('download')
+  await page.getByRole('button', { name: '生成并下载配置包' }).click()
+  await done
+  expect(fixture.exports).toEqual([{ roots: [{ resourceType: 'RULE', resourceId: 101 }], includeDependencies: true,
+    includeSftpFiles: true, sftpBaseline: [digest] }])
+  await fixture.assertClean()
+})
+
+test('独立 Python 环境导出、检查、补齐和送审时校验基座与依赖摘要', async ({ page }, info) => {
+  const fixture = await installTransferRoutes(page)
+  const env = { format: 'TIANSHU_PYTHON_ENVIRONMENT_V1', name: '评分环境', profile: 'custom', pythonVersion: '3.12.8',
+    requirements: ['numpy>=1.24'], dependencies: ['numpy==1.26.4'], id: 'c'.repeat(64), envDigest: 'a'.repeat(64),
+    baseProfileDigest: 'b'.repeat(64), checksum: 'd'.repeat(64) }
+  const builds = []
+  const approvals = []
+  await page.route('**/api/rule/python-environment/**', async route => {
+    const request = route.request()
+    const path = new URL(request.url()).pathname
+    let data
+    if (path.endsWith('/list')) data = [{ ...env, state: 'ACTIVE' }]
+    else if (path.endsWith('/build')) {
+      builds.push(request.postDataJSON())
+      data = { state: 'READY', environment: { ...env, envDigest: builds.length === 1 ? '0'.repeat(64) : env.envDigest } }
+    } else if (path.endsWith('/publication')) {
+      approvals.push(path)
+      data = { id: '72', status: 'PENDING' }
+    } else throw new Error(path)
+    await route.fulfill({ json: platformResponse(data) })
+  })
+  await page.route('**/api/rule/transfer/python/**', async route => {
+    if (route.request().method() === 'GET') return route.fulfill({ json: platformResponse(env) })
+    expect(route.request().postDataJSON()).toEqual(env)
+    await route.fulfill({ json: platformResponse({ ...env, runtimeEnabled: true, missing: env.dependencies,
+      active: approvals.length > 0, projectId: null }) })
+  })
+  await page.goto(baseUrl + '#/transfer')
+  await page.getByRole('tab', { name: 'Python 环境迁移' }).click()
+  await page.getByRole('combobox', { name: '已发布环境' }).press('ArrowDown')
+  await page.getByRole('option', { name: /评分环境/ }).click()
+  const done = page.waitForEvent('download')
+  await page.getByRole('button', { name: '下载环境定义' }).click()
+  const file = info.outputPath('environment.json')
+  await (await done).saveAs(file)
+  await page.locator('.environments input[type=file]').setInputFiles(file)
+  await page.getByText('核对环境定义及依赖清单', { exact: true }).click()
+  await expect(page.locator('.python-setup')).toContainText('numpy==1.26.4')
+  expect(builds).toHaveLength(0)
+  for (let i = 0; i < 2; i++) {
+    await page.getByRole('button', { name: '补齐依赖并构建' }).click()
+    await page.getByRole('button', { name: '开始构建' }).click()
+    if (!i) {
+      await expect(page.getByRole('alert').filter({ hasText: '当前结果不能用于迁移' })).toBeVisible()
+      await expect(page.getByRole('button', { name: '提交环境发布审批' })).toHaveCount(0)
+    }
+  }
+  expect(builds[0]).toEqual({ name: env.name, profile: 'custom', requirements: env.requirements, projectId: null })
+  await page.getByRole('button', { name: '提交环境发布审批' }).click()
+  await expect(page.getByText(/核对申请 72/)).toBeVisible()
+  expect(approvals).toEqual(['/api/rule/python-environment/' + env.id + '/publication'])
+  await page.getByRole('button', { name: '重新预检', exact: true }).click()
+  await expect(page.locator('.python-setup')).toContainText('已匹配发布版本')
+  await fixture.assertClean()
+})
+
 test('导出前可只读预览所选资源的准确业务版本', async ({ page }) => {
   const fixture = await installTransferRoutes(page)
   await page.goto(baseUrl + '#/transfer')

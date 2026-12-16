@@ -41,6 +41,7 @@ import java.util.Set;
 public class OfflineResourceTransferService {
     @Resource private ModelFileStore modelFiles;
     @Resource private TransferPythonModel pythonModels;
+    @Resource private TransferSftpFiles sftpFiles;
     @Resource private com.hengshucredit.rule.server.security.ConsoleResourceAccess consoleResources;
     @Resource
     private com.hengshucredit.rule.server.security.ConsoleAccessGuard accessGuard;
@@ -92,6 +93,27 @@ public class OfflineResourceTransferService {
     }
 
     public record ExportedPackage(TransferBundle bundle, byte[] bytes) {}
+
+    @Transactional(readOnly = true)
+    public ExportedPackage exportPackage(TransferExportRequest request) {
+        if (!request.includeSftpFiles()) return exportPackage(request.roots(), request.recursive());
+        var out = new java.io.ByteArrayOutputStream();
+        try {
+            var file = exportFiles(request, TransferProgress.NONE, out);
+            return new ExportedPackage(file.bundle(), out.toByteArray());
+        } catch (java.io.IOException failure) {
+            throw new java.io.UncheckedIOException("配置包生成失败", failure);
+        }
+    }
+
+    TransferSftpFiles.Packed exportFiles(TransferExportRequest request, TransferProgress progress,
+                                         java.io.OutputStream sink) throws java.io.IOException {
+        var prepared = prepareExport(request.roots(), request.recursive(), progress);
+        var packed = sftpFiles.capture(prepared.bundle(), request.sftpBaseline(), progress);
+        progress.report(95, "打包 SFTP 文件 · " + packed.descriptors().size() + " 项引用，实际写入 " + packed.bodies().size() + " 份");
+        codec.encodeTo(packed, prepared.libraries(), sink);
+        return packed;
+    }
 
     @Transactional(readOnly = true)
     public ExportedPackage exportPackage(List<TransferRootRequest> requests, boolean includeDependencies) {
@@ -317,7 +339,8 @@ public class OfflineResourceTransferService {
 
     Map<String,Object> preview(TransferBundleCodec.Decoded decoded, TransferImportOptions submitted, TransferProgress progress,
                                boolean preserveSourceScope, boolean lock) {
-        List<TransferBundle.Resource> selectedResources = TransferImportScope.resolve(TransferSelection.select(decoded.bundle(), submitted),decoded.bundle(),submitted,projectUpdates);
+        var scoped = TransferImportScope.resolve(TransferSelection.select(decoded.bundle(), submitted),decoded.bundle(),submitted,projectUpdates);
+        var selectedResources = decoded.sftpFiles().isEmpty() ? scoped : sftpFiles.bind(scoped, decoded.sftpFiles());
         var authorization = packagePermissionIssues(selectedResources, submitted, preserveSourceScope);
         if (!authorization.isEmpty()) {
             if (lock) throw new IllegalArgumentException(String.join("；", authorization));
@@ -544,9 +567,31 @@ public class OfflineResourceTransferService {
         var notes = new ArrayList<>(decoded.bundle().warnings());
         List<String> missingLibraries = new ArrayList<>();
         List<String> pythonIssues = new ArrayList<>();
+        var fileChecks = new LinkedHashMap<String, String>();
+        var pythonCatalogs = new LinkedHashMap<Long, List<com.alibaba.fastjson.JSONObject>>();
+        var fileIssues = new LinkedHashSet<String>();
         var jarCache = new java.util.HashMap<java.nio.file.Path,TransferFunctionLibraries.Library>();
         var previewRowsByKey = resources.stream().collect(java.util.stream.Collectors.toMap(row -> row.get("key"), row -> row));
         for (var resource : active) {
+            var attachment = decoded.sftpFiles().get(resource.key());
+            if (attachment != null) {
+                var row = previewRowsByKey.get(resource.key());
+                var file = attachment.file();
+                row.put("sftpFile", file);
+                var choice = options.decision(resource.key());
+                boolean reuse = choice != null && "REUSE".equals(choice.action());
+                var owner = destinationProject(resource, options, preserveSourceScope, included);
+                try {
+                    String note = reuse ? "复用目标变量，保留现有文件" : fileChecks.computeIfAbsent(
+                            owner + ":" + file.sha256(), ignored -> sftpFiles.check(owner, file));
+                    row.put("environmentChecks", List.of(TransferEnvironmentReview.row("SFTP 文件", "BOUND", note)));
+                } catch (IllegalArgumentException | IllegalStateException | com.hengshucredit.rule.server.security.ConsoleAccessDeniedException failure) {
+                    String issue = resource.key() + "：" + failure.getMessage();
+                    fileIssues.add(issue);
+                    row.put("environmentChecks", List.of(TransferEnvironmentReview.row("SFTP 文件", "MISSING", issue)));
+                    problems.add(TransferPlanIssue.describe("", resources, issue));
+                }
+            }
             if (resource.key().startsWith("MODEL:") && TransferPythonModel.applies(resource.configuration())) {
                 var row = previewRowsByKey.get(resource.key());
                 row.put("pythonDraftOnly", true);
@@ -555,10 +600,21 @@ public class OfflineResourceTransferService {
                 boolean reusable = decision != null && "REUSE".equals(decision.action());
                 if (!reusable) {
                     try {
-                        pythonModels.targetEnvironment(resource.configuration(),
-                                destinationProject(resource, options, preserveSourceScope, included));
+                        var owner = destinationProject(resource, options, preserveSourceScope, included);
+                        var definition = pythonModels.inspect(resource.configuration(), owner);
+                        if (!definition.isEmpty()) row.put("pythonEnvironment", definition);
+                        String activeKey;
+                        try {
+                            activeKey = pythonModels.targetEnvironment(resource.configuration(), owner);
+                        } catch (IllegalArgumentException missing) {
+                            pythonModels.detect(definition, owner, pythonCatalogs, null);
+                            throw missing;
+                        }
+                        pythonModels.detect(definition, owner, pythonCatalogs, activeKey);
+                        if (!definition.isEmpty() && !Boolean.TRUE.equals(definition.get("active")))
+                            throw new IllegalArgumentException("已登记的 Python 环境在运行端不可用，请按清单补齐");
                         row.put("environmentChecks", List.of(TransferEnvironmentReview.row("Python 环境", "BOUND", message)));
-                    } catch (IllegalArgumentException | com.hengshucredit.rule.server.security.ConsoleAccessDeniedException error) {
+                    } catch (IllegalArgumentException | IllegalStateException | com.hengshucredit.rule.server.security.ConsoleAccessDeniedException error) {
                         row.put("environmentChecks", List.of(TransferEnvironmentReview.row("Python 环境", "MISSING", error.getMessage())));
                         String issue = resource.key() + "：" + error.getMessage();
                         pythonIssues.add(issue);
@@ -576,6 +632,10 @@ public class OfflineResourceTransferService {
             }
         }
         notes.addAll(missingLibraries);
+        if (!fileIssues.isEmpty()) {
+            fileIssues.addAll(writeIssues);
+            result.put("permissionIssues", List.copyOf(fileIssues));
+        }
         result.put("missingFunctionLibraries", missingLibraries);
         if (!pythonIssues.isEmpty()) result.put("missingPythonEnvironments", pythonIssues);
         result.put("warnings", notes);

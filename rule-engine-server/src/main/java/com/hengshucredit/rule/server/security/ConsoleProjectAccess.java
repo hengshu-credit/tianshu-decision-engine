@@ -88,6 +88,15 @@ public class ConsoleProjectAccess {
         }
     }
 
+    /** 预检和批准执行均以申请人作为项目文件归属，不能取审批人的账户目录。 */
+    public long importApplicantId() {
+        Scope applicant = IMPORT_APPLICANT.get();
+        if (applicant == null) applicant = current();
+        if (applicant == null || applicant.userId() == null || applicant.userId() <= 0)
+            throw new ConsoleAccessDeniedException("导入 SFTP 文件需要已登录的控制台账户");
+        return applicant.userId();
+    }
+
     public void requireGlobalEditable() {
         Scope scope = current();
         if (scope != null && !(scope.globalAccessible() && scope.globalEditable())) throw new ConsoleAccessDeniedException("当前账户只允许查看全局内容");

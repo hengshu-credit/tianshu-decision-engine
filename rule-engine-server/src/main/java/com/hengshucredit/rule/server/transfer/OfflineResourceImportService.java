@@ -48,6 +48,7 @@ import java.util.Set;
 public class OfflineResourceImportService {
     @Resource private ModelFileStore modelFiles;
     @Resource private TransferPythonModel pythonModels;
+    @Resource private TransferSftpFiles sftpFiles;
     @Resource private com.hengshucredit.rule.server.security.ConsoleProjectAccess consoleProjects;
     @Resource private com.hengshucredit.rule.server.security.ConsoleResourceAccess consoleResources;
     @Resource private com.hengshucredit.rule.server.security.ConsoleAccessGuard accessGuard;
@@ -104,7 +105,9 @@ public class OfflineResourceImportService {
         if (submitted == null) throw new IllegalArgumentException("请选择导入作用范围及目标项目");
         if (actor == null || actor.isBlank()) actor = ConsoleOperatorResolver.SYSTEM_CONSOLE;
         TransferBundle decodedBundle = decoded.bundle();
-        List<TransferBundle.Resource> selectedResources = TransferImportScope.resolve(TransferSelection.select(decodedBundle, submitted),decodedBundle,submitted,projectUpdates);
+        var scoped = TransferImportScope.resolve(TransferSelection.select(decodedBundle, submitted),decodedBundle,submitted,projectUpdates);
+        var selectedResources = decoded.sftpFiles().isEmpty() ? scoped : sftpFiles.bind(scoped, decoded.sftpFiles());
+        var restoredFiles = new HashSet<String>();
         var options=submitted.decisions()==null ? submitted : transferService.bindAvailable(decoded,submitted,selectedResources);
         selectedResources.forEach(TransferVersionReferences::descriptors);
         boolean updatingProject = preserveSourceScope && options.updatingSetProject();
@@ -477,6 +480,8 @@ public class OfflineResourceImportService {
                     || !ModelFileStore.contentDigest(content).equals(ModelFileStore.contentDigest(before))));
             requireImportWrite(sourceKey.type(), existingId, configuration, resourceTargetProjectId, submits, approves,
                     changesModelFile && (fixed == null || fixed.overwrite()));
+            var attachment = decoded.sftpFiles().get(resource.key());
+            if (attachment != null) sftpFiles.restore(resourceTargetProjectId, attachment, restoredFiles);
             if (sourceKey.type() == TransferResourceType.MODEL && modelFiles != null) {
                 if (python) {
                     if (originalModel == null) throw new IllegalArgumentException("Python 迁移包缺少模型原件，请重新导出");

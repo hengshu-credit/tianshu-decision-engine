@@ -332,7 +332,7 @@ public class DecisionArtifactPackageCodec {
                 if (entries.size() >= maxEntries) {
                     throw new IllegalArgumentException("决策制品包条目数量超过限制");
                 }
-                if (retainedPaths == null && path.startsWith("model-files/")) models.add(path);
+                if (retainedPaths == null && (path.startsWith("model-files/") || path.startsWith("sftp-files/"))) models.add(path);
                 boolean retain = !models.contains(path) && (retainedPaths == null || retainedPaths.contains(path)
                         || DecisionArtifactPackage.MANIFEST_PATH.equals(path));
                 ByteArrayOutputStream entryBuffer = retain ? new ByteArrayOutputStream() : null;

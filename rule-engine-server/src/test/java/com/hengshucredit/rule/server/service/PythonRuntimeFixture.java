@@ -26,6 +26,7 @@ public final class PythonRuntimeFixture extends PythonRuntimeGrpc.PythonRuntimeI
     public volatile String outcome = "SUCCESS";
     public volatile boolean differentContract;
     public volatile PrepareRequest prepared;
+    public volatile List<Map<String, Object>> catalogRows = List.of();
     public volatile InferRequest inferred;
     public java.util.function.Function<InferRequest, ByteString> diagnostics = ignored -> ByteString.EMPTY;
     public volatile Residency residency;
@@ -62,6 +63,10 @@ public final class PythonRuntimeFixture extends PythonRuntimeGrpc.PythonRuntimeI
         return config;
     }
     public String address() { return "127.0.0.1:" + server.getPort(); }
+    @Override public void catalog(Scope request, StreamObserver<Document> response) {
+        response.onNext(Document.newBuilder().setJson(ByteString.copyFrom(CanonicalJson.writeBytes(catalogRows))).build());
+        response.onCompleted();
+    }
     @Override public void prepare(PrepareRequest request, StreamObserver<Prepared> response) {
         prepared = request;
         JSONObject source = JSON.parseObject(request.getConfigJson().toStringUtf8());

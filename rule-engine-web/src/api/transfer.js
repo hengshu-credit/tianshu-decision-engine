@@ -5,6 +5,15 @@ import { metadataResponse } from '@/utils/metadataResponse'
 // 含模型原件的迁移请求还需要等待安全扫描、审批及事务提交。
 const transferFileTimeoutMs = 30 * 60 * 1000
 
+export function exportPythonDefinition(id) {
+  return request({ ...metadataResponse, url: '/rule/transfer/python/' + encodeURIComponent(id), method: 'get', inlineError: true })
+}
+
+export function checkPythonDefinition(definition, projectId) {
+  return request({ ...metadataResponse, url: '/rule/transfer/python/check', method: 'post',
+    params: { projectId: projectId || undefined }, data: definition, inlineError: true })
+}
+
 export function listTransferResources(params) {
   return request({ ...metadataResponse, url: '/rule/transfer/resources', method: 'get', params })
 }

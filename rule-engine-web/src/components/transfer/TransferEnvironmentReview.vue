@@ -15,7 +15,7 @@
 <script setup>
 import { computed } from 'vue'
 const props = defineProps({ resources: { type: Array, default: () => [] }, projectName: { type: String, default: '' } })
-const types = { DATABASE: '数据库', SFTP: 'SFTP 数据源', EXTERNAL_DATASOURCE: '外数数据源', EXTERNAL_API: '外数 API', FUNCTION: '函数' }
+const types = { MODEL: '模型', VARIABLE: '变量', DATABASE: '数据库', SFTP: 'SFTP 数据源', EXTERNAL_DATASOURCE: '外数数据源', EXTERNAL_API: '外数 API', FUNCTION: '函数' }
 const states = { BOUND: '已绑定', MISSING: '确认缺失', UNKNOWN: '无法检查' }
 const fields = { '/password': '密码', '/privateKey': '私钥', '/knownHosts': '主机指纹', '/passphrase': '私钥口令' }
 const checks = computed(() => props.resources.filter(item => item.selectedAction !== 'SKIP').flatMap(item => {

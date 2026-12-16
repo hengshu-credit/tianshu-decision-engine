@@ -162,6 +162,7 @@ export async function executeTransferTask(payload, file, activity, serverEnd = 9
     }
     if (data.status === 'SUCCESS') {
       if (payload.operation !== 'EXPORT') return { data: data.result }
+      if (data.result?.sftp) activity.sftp = data.result.sftp
       activity.percent = Math.max(98, activity.percent)
       return downloadTransfer(taskId, activity)
     }

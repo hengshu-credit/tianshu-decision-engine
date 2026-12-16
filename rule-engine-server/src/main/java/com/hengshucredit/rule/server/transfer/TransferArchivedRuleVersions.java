@@ -108,11 +108,7 @@ final class TransferArchivedRuleVersions {
                             item.fixedBusinessVersion(),
                             item.latestResourceKey()));
         }
-        return new TransferBundleCodec.Decoded(
-                new TransferBundle(decoded.bundle().roots(), result, decoded.bundle().warnings()),
-                decoded.packageDigest(),
-                decoded.libraries(),
-                decoded.modelFiles());
+        return decoded.withBundle(new TransferBundle(decoded.bundle().roots(), result, decoded.bundle().warnings()));
     }
 
     private static boolean sameId(Object first, Object second) {

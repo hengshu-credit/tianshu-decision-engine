@@ -20,15 +20,21 @@ public final class TransferBundleCodec {
     }
 
     byte[] encode(TransferBundle bundle, Map<String,TransferFunctionLibraries.Library> libraries) {
-        return zip.encode(archive(bundle, libraries));
+        return zip.encode(archive(bundle, libraries, null));
     }
 
     void encodeTo(TransferBundle bundle, Map<String,TransferFunctionLibraries.Library> libraries, java.io.OutputStream sink)
             throws java.io.IOException {
-        zip.encodeTo(archive(bundle, libraries), sink);
+        zip.encodeTo(archive(bundle, libraries, null), sink);
     }
 
-    private DecisionArtifactPackage archive(TransferBundle bundle, Map<String,TransferFunctionLibraries.Library> libraries) {
+    void encodeTo(TransferSftpFiles.Packed files, Map<String,TransferFunctionLibraries.Library> libraries,
+                  java.io.OutputStream sink) throws java.io.IOException {
+        zip.encodeTo(archive(files.bundle(), libraries, files), sink);
+    }
+
+    private DecisionArtifactPackage archive(TransferBundle bundle, Map<String,TransferFunctionLibraries.Library> libraries,
+                                            TransferSftpFiles.Packed files) {
         bundle.resources().forEach(TransferVersionReferences::descriptors);
         validate(bundle);
         DecisionArtifactPackage archive = new DecisionArtifactPackage();
@@ -38,9 +44,17 @@ public final class TransferBundleCodec {
         archive.putMetadata("resourceFormatVersion", bundle.resources().stream().anyMatch(r -> !r.pageSettings().isEmpty() || r.configuration().containsKey("_transferSourceModelVersion") || r.configuration().containsKey("_transferSourceGovernedSnapshot")) ? "4" : !libraries.isEmpty() ? "3" : includesModels ? "2" : "1");
         archive.putMetadata("roots", bundle.roots());
         archive.putMetadata("warnings", bundle.warnings());
+        if (files != null && !files.descriptors().isEmpty()) {
+            archive.putMetadata("resourceFormatVersion", "5");
+            files.bodies().forEach((sha, bytes) -> archive.addComponent("sftp-files/" + sha + ".bin", "application/octet-stream", bytes));
+        }
         Set<String> attached = new LinkedHashSet<>();
         for (var resource : bundle.resources()) {
             var configuration = new LinkedHashMap<>(resource.configuration());
+            stripCredentials(resource.key(), configuration);
+            if (configuration.containsKey("_transferSftp")) throw new IllegalArgumentException("配置包含保留的 SFTP 元数据");
+            if (files != null && files.descriptors().containsKey(resource.key()))
+                configuration.put("_transferSftp", files.descriptors().get(resource.key()));
             if (resource.key().startsWith("MODEL:") && configuration.get("modelContent") instanceof String content) {
                 String binary = binaryPath(resource.key());
                 archive.addBase64Component(binary, "application/octet-stream", content);
@@ -57,6 +71,9 @@ public final class TransferBundleCodec {
                     resource.requiredEnvironmentFields(), resource.versionReferences(), resource.pageSettings());
             archive.addComponent(path(resource.key()), "application/json", CanonicalJson.writeBytes(row));
         }
+        long size = archive.getComponents().values().stream().mapToLong(DecisionArtifactPackage.Component::size).sum();
+        if (size > TransferTaskStore.MAX_SIZE || archive.getComponents().size() >= 10000)
+            throw new IllegalArgumentException("配置包内容超过解包上限，请分批导出");
         return archive;
     }
 
@@ -85,14 +102,17 @@ public final class TransferBundleCodec {
         Map<String,DecisionArtifactPackage.Component> modelFiles = new LinkedHashMap<>();
         var archive = decoded.getArtifactPackage();
         if (!PACKAGE_KIND.equals(archive.getMetadata().get("packageKind"))
-                || !Set.of("1","2","3","4").contains(archive.getMetadata().getOrDefault("resourceFormatVersion","")))
-            throw new IllegalArgumentException("请选择天枢离线配置迁移包（版本 1 至 4）");
+                || !Set.of("1","2","3","4","5").contains(archive.getMetadata().getOrDefault("resourceFormatVersion","")))
+            throw new IllegalArgumentException("请选择天枢离线配置迁移包（版本 1 至 5）");
+        var sftpFiles = new LinkedHashMap<String, TransferSftpFiles.Attachment>();
+        var sftpPaths = new LinkedHashSet<String>();
         List<TransferBundle.Resource> resources = new ArrayList<>();
         Set<String> binaries = new LinkedHashSet<>();
         Map<String,TransferFunctionLibraries.Requirement> libraries = new LinkedHashMap<>();
         Set<String> verifiedJars = new LinkedHashSet<>();
         for (var component : archive.getComponents().values()) {
-            if (component.getPath().startsWith("model-files/") || component.getPath().startsWith("function-jars/")) continue;
+            if (component.getPath().startsWith("model-files/") || component.getPath().startsWith("function-jars/")
+                    || component.getPath().startsWith("sftp-files/")) continue;
             Map<String, Object> value = component.getPath().startsWith("resources/MODEL/")
                     ? CanonicalJson.readLegacyModelComponent(component.getContent()) : CanonicalJson.readMap(component.getContent());
             String key = requiredText(value.get("key"));
@@ -108,11 +128,32 @@ public final class TransferBundleCodec {
                         optionalText(reference.get("targetCode")), optionalText(reference.get("targetName"))));
             }
             var configuration = object(value.get("configuration"));
+            stripCredentials(key, configuration);
+            if (configuration.containsKey("_transferSftp")) {
+                var meta = object(configuration.remove("_transferSftp"));
+                if (!"5".equals(archive.getMetadata().get("resourceFormatVersion")) || !key.startsWith("VARIABLE:")
+                        || !"SFTP".equals(configuration.get("varSource")) || !(meta.get("included") instanceof Boolean included)
+                        || !(meta.get("size") instanceof Number size) || !size.toString().matches("[1-9][0-9]{0,7}"))
+                    throw new IllegalArgumentException("SFTP 文件绑定无效");
+                var descriptor = new TransferSftpFiles.Descriptor(requiredText(meta.get("sha256")), size.intValue(), included);
+                var source = TransferSftpFiles.sourceConfig(configuration);
+                if (!Boolean.TRUE.equals(source.get("engineSftp")) || source.get("sftpDatasourceId") != null
+                        || source.get("fileAddress") != null || source.get("uploadRemotePath") != null
+                        || !descriptor.relative().equals(source.get("remotePath"))
+                        || references.stream().anyMatch(ref -> ref.path().startsWith("/sourceConfig")))
+                    throw new IllegalArgumentException("SFTP 文件与变量路径不匹配");
+                var body = archive.getComponent(descriptor.entry());
+                if (included != (body != null) || body != null && (!descriptor.sha256().equals(body.digest())
+                        || descriptor.size() != body.size() || !"application/octet-stream".equals(body.getMediaType())))
+                    throw new IllegalArgumentException("SFTP 文件与清单不匹配");
+                if (included) sftpPaths.add(descriptor.entry());
+                sftpFiles.put(key, new TransferSftpFiles.Attachment(descriptor, body));
+            }
             Object library = configuration.remove("_transferFunctionJar");
             if (library != null) {
                 boolean bean = "BEAN".equals(configuration.get("implType"));
                 Object target = configuration.get(bean ? "implBeanName" : "implClass");
-                if (!Set.of("3","4").contains(archive.getMetadata().get("resourceFormatVersion")) || !key.startsWith("FUNCTION:")
+                if (!Set.of("3","4","5").contains(archive.getMetadata().get("resourceFormatVersion")) || !key.startsWith("FUNCTION:")
                         || (!bean && !"JAVA".equals(configuration.get("implType"))) || !(target instanceof String className) || className.isBlank()
                         || !(library instanceof String digest) || !digest.matches("[a-f0-9]{64}"))
                     throw new IllegalArgumentException("迁移函数 JAR 绑定无效：" + key);
@@ -136,7 +177,7 @@ public final class TransferBundleCodec {
             }
             List<Map<String,Object>> settings = value.get("pageSettings") instanceof List<?> list
                     ? list.stream().map(this::object).toList() : List.of();
-            if (!settings.isEmpty() && !"4".equals(archive.getMetadata().get("resourceFormatVersion")))
+            if (!settings.isEmpty() && !Set.of("4","5").contains(archive.getMetadata().get("resourceFormatVersion")))
                 throw new IllegalArgumentException("此迁移包版本不支持附属配置");
             resources.add(new TransferBundle.Resource(key, configuration, references,
                     strings(value.get("requiredEnvironmentFields")), value.get("versionReferences") instanceof List<?> versions
@@ -146,11 +187,39 @@ public final class TransferBundleCodec {
             throw new IllegalArgumentException("迁移包包含未绑定的模型原件");
         if (archive.getComponents().keySet().stream().anyMatch(p -> p.startsWith("function-jars/") && !verifiedJars.contains(p)))
             throw new IllegalArgumentException("迁移包包含未绑定的函数 JAR");
+        if (archive.getComponents().keySet().stream().anyMatch(p -> p.startsWith("sftp-files/") && !sftpPaths.contains(p)))
+            throw new IllegalArgumentException("迁移包包含未绑定的 SFTP 文件");
         TransferBundle bundle = new TransferBundle(strings(archive.getMetadata().get("roots")), resources,
                 strings(archive.getMetadata().get("warnings")));
         bundle.resources().forEach(TransferVersionReferences::descriptors);
         validate(bundle);
-        return new Decoded(bundle, decoded.getPackageDigest(), Map.copyOf(libraries), Map.copyOf(modelFiles));
+        return new Decoded(bundle, decoded.getPackageDigest(), Map.copyOf(libraries), Map.copyOf(modelFiles), Map.copyOf(sftpFiles));
+    }
+
+    /** 冻结快照通常已经脱敏。历史或手工组装的包也不能用源端凭据替换目标凭据。 */
+    private static void stripCredentials(String key, Map<String, Object> configuration) {
+        var type = TransferKey.parse(key).type();
+        Set<String> fields = switch (type) {
+            case SFTP -> com.hengshucredit.rule.server.governance.CredentialChanges.SFTP_FIELDS;
+            case DATABASE -> com.hengshucredit.rule.server.governance.CredentialChanges.DATABASE_FIELDS;
+            case EXTERNAL_DATASOURCE -> Set.of("authConfig");
+            case EXTERNAL_API -> Set.of("authApiConfig", "headerConfig", "asyncCallbackConfig", "signatureSecret");
+            case PROJECT -> Set.of("accessToken", "secret", "privateKey");
+            default -> Set.of();
+        };
+        configuration.keySet().removeIf(name -> fields.stream().anyMatch(name::equalsIgnoreCase)
+                || "clearCredentials".equalsIgnoreCase(name) || "secretPayloadCiphertext".equalsIgnoreCase(name));
+        if (type == TransferResourceType.EXTERNAL_API && configuration.get("executionConfig") != null) {
+            Object execution = configuration.get("executionConfig");
+            Object plan = execution instanceof String text && !text.isBlank() ? CanonicalJson.readMap(text) : execution;
+            if (plan instanceof Map<?, ?> map && map.get("steps") instanceof List<?> steps) {
+                boolean changed = false;
+                for (var step : steps)
+                    if (step instanceof Map<?, ?> item && item.get("callback") instanceof Map<?, ?> callback)
+                        changed |= callback.keySet().removeIf(name -> "signatureSecret".equalsIgnoreCase(String.valueOf(name)));
+                if (changed && execution instanceof String) configuration.put("executionConfig", CanonicalJson.write(plan));
+            }
+        }
     }
 
     private void validate(TransferBundle bundle) {
@@ -200,5 +269,14 @@ public final class TransferBundleCodec {
         return text;
     }
     private String optionalText(Object value) { return value == null ? null : requiredText(value); }
-    public record Decoded(TransferBundle bundle, String packageDigest, Map<String,TransferFunctionLibraries.Requirement> libraries, Map<String,DecisionArtifactPackage.Component> modelFiles) { }
+    public record Decoded(TransferBundle bundle, String packageDigest, Map<String,TransferFunctionLibraries.Requirement> libraries,
+                          Map<String,DecisionArtifactPackage.Component> modelFiles, Map<String,TransferSftpFiles.Attachment> sftpFiles) {
+        public Decoded(TransferBundle bundle, String packageDigest, Map<String,TransferFunctionLibraries.Requirement> libraries,
+                       Map<String,DecisionArtifactPackage.Component> modelFiles) {
+            this(bundle, packageDigest, libraries, modelFiles, Map.of());
+        }
+        Decoded withBundle(TransferBundle subset) {
+            return new Decoded(subset, packageDigest, libraries, modelFiles, sftpFiles);
+        }
+    }
 }
