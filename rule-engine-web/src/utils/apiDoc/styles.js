@@ -109,6 +109,7 @@ pre code{word-break:normal}
 .table-wrap tbody tr:not([hidden]):hover,.table-wrap tbody tr:focus-within{background:color-mix(in srgb,var(--table-tint) 12%,var(--surface))}
 .table-wrap td:first-child{min-width:110px}
 .field-tree{min-width:540px}
+.field-tree tr:has([data-field-toggle]){cursor:pointer}
 .field-tree td:nth-child(2),.field-tree td:nth-child(3){white-space:nowrap}
 .field-tree td:nth-child(4){min-width:128px}
 .field-tree td:last-child{min-width:104px;max-width:240px}

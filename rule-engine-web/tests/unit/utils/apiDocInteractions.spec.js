@@ -126,13 +126,22 @@ describe('导出 API 文档真实脚本交互', () => {
     expect(errors).toEqual([])
   })
 
-  test('字段树支持双击父行及按表收放，重新展开父级保留子级状态', () => {
+  test('字段树单击父行任一列可收放，保留子级状态且不影响其他表', () => {
     const page = dom.window.document
     const [request, response] = page.querySelectorAll('.endpoint-panel.active .field-tree')
     const parent = request.querySelector('[data-field-toggle="params"]')
     const child = request.querySelector('[data-field-toggle="params.customer"]')
     const leaf = request.querySelector('[data-field-row="params.customer.age"]')
-    child.closest('tr').dispatchEvent(new dom.window.MouseEvent('dblclick', { bubbles: true }))
+    const row = child.closest('tr')
+    for (const cell of row.cells) {
+      cell.click()
+      expect(leaf.hidden).toBe(true)
+      row.querySelector('.field-name code').click()
+      expect(leaf.hidden).toBe(false)
+    }
+    leaf.cells[0].click()
+    expect(leaf.hidden).toBe(false)
+    row.click()
     expect(leaf.hidden).toBe(true)
     expect(child.getAttribute('aria-expanded')).toBe('false')
     parent.click()

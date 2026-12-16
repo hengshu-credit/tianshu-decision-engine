@@ -91,7 +91,7 @@ function renderRows(rows) {
 export function renderFieldTable(title, fields) {
   const rows = buildFieldTreeRows(fields)
   const toggle = rows.some(row => row.hasChildren)
-    ? '<button type="button" data-field-all aria-expanded="true" title="点击箭头或双击父行可单独展开和折叠">全部折叠</button>'
+    ? '<button type="button" data-field-all aria-expanded="true" title="单击父行可单独展开或折叠">全部折叠</button>'
     : ''
   return `<h3>${escapeHtml(title)}</h3><div class="table-wrap">
     <table class="field-tree" aria-label="${escapeAttribute(title)}">
@@ -123,11 +123,11 @@ export function renderFieldTreeScript() {
   }
   document.addEventListener('click', function (event) {
     var button = event.target.closest('[data-field-toggle]') || event.target.closest('[data-field-all]');
-    if (button) toggleFields(button);
-  });
-  document.addEventListener('dblclick', function (event) {
+    if (button) return toggleFields(button);
     var row = event.target.closest('[data-field-row]');
-    if (!row || event.target.closest('button')) return;
+    if (!row) return;
+    var selection = window.getSelection();
+    if (selection && !selection.isCollapsed && row.contains(selection.anchorNode)) return;
     var toggle = row.querySelector('[data-field-toggle]');
     if (toggle) toggleFields(toggle);
   });
