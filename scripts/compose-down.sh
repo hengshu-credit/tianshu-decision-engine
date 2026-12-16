@@ -5,6 +5,8 @@ exec python3 - "$@" <<'PY'
 import argparse
 import hashlib
 import json
+import os
+import tempfile
 from pathlib import Path
 import re
 import shlex
@@ -37,7 +39,7 @@ def detect_compose():
     raise ValueError('找不到可用的 Compose v2+。请检查 docker compose version 或 docker-compose version。')
 
 
-def commands(root, all_services):
+def commands(root, all_services, dry_run):
     layout = (root / '.deployment-layout.json').is_file()
     if not layout and (root / 'config').is_dir():
         raise ValueError('缺少 .deployment-layout.json，请先核对生效配置目录。')
@@ -61,6 +63,7 @@ def commands(root, all_services):
             if attempt == 2:
                 raise
     groups = {}
+    applications = {}
     outside = set()
     owners = {}
     pending = []
@@ -87,7 +90,7 @@ def commands(root, all_services):
         if item.get(prefix + 'oneoff', '').lower() == 'true':
             continue
         service = item[prefix + 'service']
-        if not all_services and service not in APP:
+        if not all_services and service not in APP and service != 'python-runtime':
             continue
         recorded = item.get(prefix + 'project.environment_file', '')
         envs = tuple(Path(s).resolve() for s in recorded.split(',') if s)
@@ -103,7 +106,11 @@ def commands(root, all_services):
         group = project, directory, files, envs
         if owners.setdefault((project, service), group) != group:
             raise ValueError(f'{project}/{service} 有多套启动配置，请先核对容器归属。')
-        groups.setdefault(group, set()).add(service)
+        if (service in APP or service == 'python-runtime') and bases[files[0]] == root:
+            counts = applications.setdefault(group, {})
+            counts[service] = counts.get(service, 0) + 1
+        if all_services or service in APP:
+            groups.setdefault(group, set()).add(service)
 
     if not groups:
         return pending
@@ -132,6 +139,17 @@ def commands(root, all_services):
             # 早期 v2 的 down 只能关闭整组，逐服务停止并移除，保留共享设施和网络。
             result.append([*args, 'stop', *selected])
             result.append([*args, 'rm', '--force', *selected])
+    if applications and not dry_run:
+        # 删除容器也会删除 Compose 标签。首次手工部署尚无更新记录，先原子保存其归属和副本数。
+        record = root / '.deployment-apps.json'
+        if not record.exists() and not layout:
+            projects = [{'project': project, 'files': [os.path.relpath(f, root) for f in files],
+                         'env_files': [os.path.relpath(f, root) for f in envs], 'directory': directory,
+                         'services': sorted(counts), 'counts': counts, 'inventory': True}
+                        for (project, directory, files, envs), counts in applications.items()]
+            with tempfile.NamedTemporaryFile(mode='w', encoding='utf-8', dir=root, delete=False) as file:
+                json.dump({'projects': projects}, file, ensure_ascii=False)
+            Path(file.name).replace(record)
     return result
 
 
@@ -148,7 +166,7 @@ def main():
         except FileExistsError:
             raise ValueError('安装目录已有部署锁，请先核对正在执行的操作。') from None
     try:
-        planned = commands(root, options.all)
+        planned = commands(root, options.all, options.dry_run)
         if not planned:
             print('本安装没有匹配的容器。')
         for args in planned:

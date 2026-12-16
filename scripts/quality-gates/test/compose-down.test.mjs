@@ -72,8 +72,17 @@ esac
       assert.match(all.stdout, /docker-compose\.elasticsearch\.yml.*\belasticsearch\b/)
       assert.match(all.stdout, /docker-compose\.kibana\.yml.*\bkibana\b/)
       assert.match(preview.stdout, mode === 'plugin' ? /^docker compose / : /^docker-compose /)
+      const record = path.join(cwd, '.deployment-apps.json')
+      assert.throws(() => readFileSync(record), { code: 'ENOENT' })
       const actual = run()
       assert.equal(actual.status, 0, actual.stderr)
+      const saved = JSON.parse(readFileSync(record, 'utf8')).projects
+      assert.equal(saved.length, 1)
+      assert.equal(saved[0].project, 'installed')
+      assert.deepEqual(saved[0].services, ['server'])
+      assert.deepEqual(saved[0].counts, { server: 1 })
+      assert.deepEqual(saved[0].files, ['docker/docker-compose.full.yml'])
+      assert.deepEqual(saved[0].env_files, ['.env.client', '.env.server'])
       const driver = mode === 'plugin' ? 'plugin' : 'standalone'
       assert.equal(readFileSync(path.join(cwd, 'actions'), 'utf8'), mode === 'early-v2'
         ? 'standalone stop server\nstandalone rm --force server\n' : driver + ' down --remove-orphans=false server\n')

@@ -16,6 +16,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import time
 import urllib.error
 import urllib.request
 from urllib.parse import quote, urljoin, urlsplit
@@ -24,6 +25,7 @@ from urllib.parse import quote, urljoin, urlsplit
 APP_SERVICES = ('python-runtime', 'server', 'web', 'runtime-sdk', 'sdk')
 SERVICE_ORDER = ('mysql', 'redis', 'kafka', 'elasticsearch') + APP_SERVICES
 LAYOUT_FILE = '.deployment-layout.json'
+APP_RECORD = '.deployment-apps.json'
 UNIFIED_FILE = 'compose.yaml'
 AUTH_RELEASE = '.es-authorization-release'
 PENDING_LABEL = 'com.hengshucredit.tianshu.es-auth-owner'
@@ -105,7 +107,8 @@ def _compose_service_ids(plan, target, service):
 
 def _expected_replicas(plan, service):
     configured = plan['config']['services'].get(service, {})
-    requested = plan.get('counts', {}).get(service) or configured.get('scale', configured.get('deploy', {}).get('replicas', 1))
+    declared = configured.get('scale', configured.get('deploy', {}).get('replicas', 1))
+    requested = plan.get('counts', {}).get(service, declared)
     try:
         return int(requested)
     except (TypeError, ValueError) as error:
@@ -169,10 +172,11 @@ def verify_started_service(plan, target, service, *, audit=False):
         raise DeployError(f'服务 {service} 实际运行 {len(identifiers)} 个副本，期望 {expected} 个。')
     configured_environment = _service_environment(service_config)
     expected_networks = _configured_network_names(plan, service)
-    if expected == 0:
-        print(f'{service} 配置为零副本。', flush=True)
-        return
+    if expected <= 0:
+        raise DeployError(f'服务 {service} 期望副本数必须大于零，无法确认就绪。')
     completed_probe = None
+    degraded = []
+    check_errors = []
     for identifier in identifiers:
         state = _inspect_json(identifier, '{{json .State}}', target)
         if not state.get('Running'):
@@ -216,8 +220,14 @@ def verify_started_service(plan, target, service, *, audit=False):
             result = run(['docker', 'exec', identifier, *probe], cwd=target, check=False)
             if result.returncode:
                 raise DeployError(f'{service} 副本 {identifier[:12]} 功能探测失败：{completed_probe}')
-        if service == 'server' and state.get('StartedAt'):
-            report_component_checks(identifier, state['StartedAt'], target, audit)
+        if service == 'server':
+            try:
+                degraded.extend(read_component_checks(identifier, state.get('StartedAt'), target, configured_environment,
+                                                      audit, plan.get('require_snapshot', False)))
+            except DeployError as error:
+                check_errors.append(str(error))
+    if check_errors:
+        raise DeployError('；'.join(check_errors))
     if service == 'server':
         switches = {'Kafka 日志消费': configured_environment.get('RULE_KAFKA_ENABLED', '').lower() == 'true',
                     'ES 日志检索': configured_environment.get('RULE_SEARCH_ENABLED', '').lower() == 'true',
@@ -229,6 +239,82 @@ def verify_started_service(plan, target, service, *, audit=False):
                                              for name, enabled in switches.items()), flush=True)
     print(f'{service}: {len(identifiers)} 个副本运行，配置与网络已核对。'
           + (completed_probe or ('已通过容器健康检查。' if health else '未定义容器健康检查。')), flush=True)
+    return degraded
+
+
+def expected_checks(env):
+    search = env.get('RULE_SEARCH_ENABLED', '').lower() == 'true'
+    checks = {'mysql': True, 'redis': True, 'sftp': True,
+              'clamd': bool(env.get('UPLOAD_ANTIVIRUS_HOST', env.get('LEDGER_ANTIVIRUS_HOST', '')).strip()),
+              'elasticsearch': search, 'kibana': search and bool(env.get('KIBANA_PUBLIC_URL', '').strip())}
+    nodes = {item.strip() for item in env.get('RULE_PYTHON_ENDPOINTS', '').split(',') if item.strip()}
+    if nodes:
+        checks.update({f'python-{index + 1}': True for index in range(len(nodes))})
+    else:
+        checks['python'] = False
+    return checks
+
+
+def check_snapshot(identifier, report, env, started_ms, audit):
+    now = int(time.time() * 1000)
+    problems, summary = [], []
+    expected = expected_checks(env)
+    for name, enabled in expected.items():
+        entry = report.get(name)
+        status = entry.get('status') if isinstance(entry, dict) else None
+        stamp = entry.get('checkedAt') if isinstance(entry, dict) else None
+        fresh = (type(stamp) is int and started_ms <= stamp <= now + 5000
+                 and (not enabled or now - stamp <= 90000))
+        if not fresh:
+            result = '缺失或过期'
+        elif status == 'UP' and enabled:
+            result = '连接成功'
+        elif status == 'DISABLED' and not enabled:
+            result = '未启用'
+        else:
+            result = '连接失败' if status == 'DOWN' else '状态与配置不符'
+        summary.append(name + '=' + result)
+        if result not in ('连接成功', '未启用'):
+            problems.append(name)
+    print(f'server {identifier[:12]} 当前探测：' + '，'.join(summary), flush=True)
+    for key in report.keys() - expected.keys():
+        if re.fullmatch(r'python(?:-[0-9]+)?', key):
+            problems.append('python 节点数与配置不符')
+            break
+    if problems and (audit or set(problems).intersection(('mysql', 'redis', 'sftp'))):
+        raise DeployError(f'server {identifier[:12]} 组件核验失败：' + '、'.join(problems))
+    return problems
+
+
+def read_component_checks(identifier, started, target, env, audit, require_snapshot):
+    if not started:
+        raise DeployError('无法确认 server 容器启动时间，不能核验组件状态。')
+    # Docker 的时间戳可含纳秒，较早的 Python 只接受 3 或 6 位小数。
+    timestamp = re.sub(r'(\.\d{6})\d+', r'\1', started.replace('Z', '+00:00'))
+    started_ms = int(datetime.fromisoformat(timestamp).timestamp() * 1000)
+    # 探测在 ApplicationReadyEvent 后异步执行。只在启动时短暂等待第一轮，不把旧进程快照当成结果。
+    deadline = time.monotonic() + (0 if audit else 25)
+    expected = expected_checks(env)
+    while True:
+        result = run(['docker', 'exec', identifier, 'cat', '/tmp/tianshu-component-checks.json'],
+                     cwd=target, check=False)
+        try:
+            report = json.loads(result.stdout) if not result.returncode else {}
+        except ValueError:
+            report = {}
+        if not isinstance(report, dict):
+            report = {}
+        if all(isinstance(report.get(key), dict) and type(report[key].get('checkedAt')) is int
+               and report[key]['checkedAt'] >= started_ms for key in expected) or time.monotonic() >= deadline:
+            break
+        time.sleep(1)
+    if not report:
+        report_component_checks(identifier, started, target, audit)
+        if audit or require_snapshot:
+            raise DeployError(f'server {identifier[:12]} 缺少实时组件快照，请核对 JAR 版本及 /tmp 写入权限。')
+        print('未取得实时组件状态，仅显示旧版启动日志，组件待核验。', file=sys.stderr)
+        return ['状态未知']
+    return check_snapshot(identifier, report, env, started_ms, audit)
 
 
 def report_component_checks(identifier, started, target, audit):
@@ -262,6 +348,81 @@ SERVICE_PROBES = {
 }
 PROBE_DESCRIPTIONS = {'mysql': '应用账号在目标库执行 SELECT 1', 'redis': '认证 PING 返回 PONG',
                       'web': '首页和代理至 server 的 readiness', 'python-runtime': '管理 RPC 与在线模型就绪'}
+
+
+def validate_server_settings(env):
+    if env.get('RULE_GLOBAL_ACCESS_ENABLED', '').lower() == 'true' and not env.get('RULE_GLOBAL_ACCESS_PUBLIC_KEY', '').strip():
+        raise DeployError('已启用全局签名，请在停服前补齐 RULE_GLOBAL_ACCESS_PUBLIC_KEY。')
+    endpoints = env.get('RULE_PYTHON_ENDPOINTS', '').strip()
+    if endpoints:
+        for endpoint in endpoints.split(','):
+            if (not re.fullmatch(r'[A-Za-z0-9.-]+:[1-9][0-9]{0,4}', endpoint.strip())
+                    or int(endpoint.rsplit(':', 1)[1]) > 65535):
+                raise DeployError('RULE_PYTHON_ENDPOINTS 需要有效的主机名和端口，节点之间使用英文逗号。')
+        admin, data = env.get('PYTHON_MANAGEMENT_TOKEN', ''), env.get('PYTHON_EXECUTION_TOKEN', '')
+        if min(len(admin), len(data)) < 32 or admin == data:
+            raise DeployError('Python 管理与执行令牌须各至少 32 位且不同。')
+    if env.get('RULE_SEARCH_ENABLED', '').lower() == 'true' and 'RULE_SEARCH_URL' in env:
+        try:
+            url = urlsplit(env['RULE_SEARCH_URL'])
+            valid = (url.scheme in ('http', 'https') and url.hostname and url.username is None
+                     and not url.query and not url.fragment and url.port != 0)
+        except ValueError:
+            valid = False
+        if not valid:
+            raise DeployError('RULE_SEARCH_URL 需要有效的 HTTP(S) 地址，请将凭据单独配置。')
+
+
+def preflight_protocols(plan, target, release):
+    """在调用方网络运行新包的独立预检入口，不挂载现场目录或执行 Spring 初始化。"""
+    for service in plan['services']:
+        if service not in ('server', 'sdk', 'runtime-sdk'):
+            continue
+        consumer = plan['config']['services'][service]
+        env = _service_environment(consumer)
+        role = 'server' if service == 'server' else 'sdk'
+        settings = {key: env.get('SPRING_DATA_' + key, env.get(key, ''))
+                    for key in ('REDIS_HOST', 'REDIS_PORT', 'REDIS_PASSWORD', 'REDIS_DATABASE')}
+        if not settings['REDIS_DATABASE']:
+            settings['REDIS_DATABASE'] = '0'
+        if role == 'server':
+            validate_server_settings(env)
+            for key in ('MYSQL_HOST', 'MYSQL_PORT', 'MYSQL_DATABASE', 'MYSQL_USERNAME', 'MYSQL_PASSWORD',
+                        'ENGINE_SFTP_HOST', 'ENGINE_SFTP_PORT', 'ENGINE_SFTP_HOST_FINGERPRINT',
+                        'ENGINE_SFTP_USERNAME', 'ENGINE_SFTP_PASSWORD'):
+                settings[key] = env.get(key, '')
+        # 使用独立环境变量传递凭据，避免出现在命令行、临时覆盖文件或异常中。
+        process_env = os.environ.copy()
+        values = {'TIANSHU_PROBE_ROLE': role,
+                  'TIANSHU_FIRST_INSTALL': str(not plan['counts'].get('server')).lower()}
+        for key, value in settings.items():
+            source = 'TIANSHU_PREFLIGHT_' + key
+            process_env[source] = value
+            values[key] = '${' + source + ':-}'
+        probe = {key: consumer[key] for key in ('image', 'platform', 'extra_hosts', 'dns', 'dns_search',
+                                               'dns_opt', 'network_mode') if key in consumer}
+        if consumer.get('networks'):
+            probe['networks'] = list(consumer['networks'])
+        probe.update(environment=values, read_only=True, cap_drop=['ALL'], tmpfs=['/tmp:rw,nosuid,nodev,size=64m'],
+                     volumes=[{'type': 'bind', 'source': str(release / 'docker/runtime/server.jar'),
+                               'target': '/probe.jar', 'read_only': True, 'bind': {'create_host_path': False}}],
+                     entrypoint=['timeout', '-k', '3', '50', 'java', '-Xmx192m', '-jar', '/probe.jar',
+                                 '--check-infrastructure'])
+        name = 'tianshu-protocol-probe'
+        result = run(plan['args'] + ['-f', '-', 'run', '--rm', '--no-deps', '-T', name],
+                     cwd=target, check=False, env=process_env, input_text=json.dumps({'services': {name: probe}}))
+        lines = result.stdout.splitlines()
+        hints = {'mysql': 'MySQL 认证或 SELECT 1 失败，请核对目标库、应用账号和权限',
+                 'redis': 'Redis 认证、选库或 PING 失败，请核对密码及数据库编号',
+                 'sftp': 'SFTP 指纹、登录或托管目录校验失败，请核对服务账号和 ENGINE_SFTP_HOST_FINGERPRINT'}
+        for component, hint in hints.items():
+            if 'CHECK_FAILED=' + component in lines:
+                raise DeployError(f'{service} 发布前预检失败：{hint}。旧应用尚未停止。')
+        if result.returncode or 'CHECK_OK=' + role not in lines:
+            raise DeployError(f'{service} 协议预检未完成，请核对 JAR、Java 镜像、网络和超时。旧应用尚未停止。')
+        if 'CHECK_PENDING=sftp' in lines:
+            print('首次空库部署，本机 SFTP 认证依赖策略表，将在初始化后逐副本核验。', flush=True)
+        print(f'{service} 发布前协议预检通过。', flush=True)
 
 
 def preflight_connections(plan, target):
@@ -485,8 +646,15 @@ def compose_plan(command, target, files, project=None, containers=(), sdk=False,
     for item in containers:
         name = item['Config']['Labels']['com.docker.compose.service']
         counts[name] = counts.get(name, 0) + 1
+    for name, observed in list(counts.items()):
+        definition = config['services'].get(name, {})
+        declared = definition.get('scale', definition.get('deploy', {}).get('replicas'))
+        if declared is not None:
+            counts[name] = max(int(declared), observed)
+    # 兼容旧停机入口只留下 Python 的情况，保留原先只部署 server 的独立项目。
+    include_app = not counts or UNIFIED_FILE in names or set(counts) == {'python-runtime'}
     services = [name for name in APP_SERVICES if name in config['services']
-                and (name in counts or (not counts and name in ('server', 'web'))
+                and (name in counts or (include_app and name in ('server', 'web'))
                      or (name in ('sdk', 'runtime-sdk') and (sdk or envs == ['.env.client'])))]
     if selected is not None:
         services = [name for name in dict.fromkeys(selected) if name in config['services']]
@@ -572,6 +740,43 @@ def service_catalog():
               + (' + docker/docker-compose.python.yml' if name == 'python-runtime' else ''))
 
 
+def recorded_projects(target):
+    # 共享布局还登记了基础服务。平铺安装只记录曾经部署的应用，不能从文件存在推断 SDK 启动意图。
+    records = {}
+    for name in (LAYOUT_FILE, APP_RECORD):
+        file = target / name
+        if not file.exists():
+            continue
+        if file.is_symlink():
+            raise DeployError('部署记录不能是符号链接：' + name)
+        for row in json.loads(file.read_text(encoding='utf-8'))['projects']:
+            files = tuple((target / path).resolve() for path in row['files'])
+            if not files or files[0].parent != target / 'docker':
+                raise DeployError('部署记录主文件与当前安装不匹配：' + name)
+            key = row['project'], files
+            if key in records:
+                previous = records[key]
+                row['services'] = list(dict.fromkeys(previous['services'] + row['services']))
+                row['counts'] = {**previous.get('counts', {}), **row.get('counts', {})}
+            records[key] = row
+    return records
+
+
+def save_app_record(target, plans):
+    rows = []
+    for plan in plans:
+        names = [service for service in plan['services'] if service in APP_SERVICES]
+        if not names:
+            continue
+        rows.append({'project': plan['project'], 'files': [os.path.relpath(f, target) for f in plan['files']],
+                     'env_files': [os.path.relpath(f, target) for f in plan['env_files']],
+                     'directory': plan.get('directory', ''), 'services': names,
+                     'counts': {s: _expected_replicas(plan, s) for s in names}})
+    with tempfile.NamedTemporaryFile(mode='w', encoding='utf-8', dir=target, delete=False) as temp:
+        json.dump({'projects': rows}, temp, ensure_ascii=False)
+    Path(temp.name).replace(target / APP_RECORD)
+
+
 def existing_service_stack(docker_dir, service, groups, saved, project, files):
     """优先取服务自身的容器，其次是登记的安装，再匹配其他服务所在的拓扑。"""
     names = {service, 'sdk'} if service == 'runtime-sdk' else {service}
@@ -606,7 +811,7 @@ def existing_service_stack(docker_dir, service, groups, saved, project, files):
     return matches[0]
 
 
-def installed_compose_plan(command, target, files, project, items, sdk=False, selected=None):
+def installed_compose_plan(command, target, files, project, items, sdk=False, selected=None, record=None):
     # 同一项目可能有多个副本，它们的工作目录及有序的环境文件必须一致。
     contexts = {(c['Config']['Labels'].get('com.docker.compose.project.working_dir', ''),
                  c['Config']['Labels'].get('com.docker.compose.project.environment_file', '')) for c in items}
@@ -616,9 +821,34 @@ def installed_compose_plan(command, target, files, project, items, sdk=False, se
     env_files = None
     if envs and not (target / LAYOUT_FILE).is_file():
         env_files = [Path(directory or target) / p for p in envs.split(',') if p]
+    if not items and record:
+        directory = record.get('directory', '')
+        if record.get('env_files') and not (target / LAYOUT_FILE).is_file():
+            env_files = [(target / name).resolve() for name in record['env_files']]
     if directory:
         command = [*command, '--project-directory', directory]
-    return compose_plan(command, target, files, project, items, sdk, selected, env_files=env_files)
+    plan = compose_plan(command, target, files, project, items, sdk, selected, env_files=env_files)
+    plan['directory'] = directory
+    if record:
+        for name, count in record.get('counts', {}).items():
+            if name in plan['services']:
+                # 停机前首次采集到的容器数可能已经不足。成功发布的计划和迁移记录则保留显式 --scale。
+                if record.get('inventory'):
+                    count = max(int(count), _expected_replicas(plan, name))
+                plan['counts'][name] = int(count)
+    return plan
+
+
+def check_project_owner(plan, target, containers):
+    for item in containers:
+        labels = item['Config']['Labels']
+        if labels.get('com.docker.compose.project') == plan['project']:
+            if (labels.get('com.docker.compose.service') == 'es-authorization'
+                    and labels.get(PENDING_LABEL) == pending_owner(target, plan['project'])):
+                continue
+            first = labels.get('com.docker.compose.project.config_files', '').split(',')[0]
+            if not first or Path(first).resolve().parent != target / 'docker':
+                raise DeployError('项目名已被其他安装目录使用：' + plan['project'])
 
 
 def single_service_plan(command, target, service, project=None, files=(), local_stack=False, python_stack=False):
@@ -633,10 +863,7 @@ def single_service_plan(command, target, service, project=None, files=(), local_
     containers = compose_containers()
     groups = container_groups(target, services=None, containers=containers)
     shared = (target / LAYOUT_FILE).is_file()
-    saved = {}
-    if shared:
-        for row in json.loads((target / LAYOUT_FILE).read_text(encoding='utf-8'))['projects']:
-            saved[row['project'], tuple((target / f).resolve() for f in row['files'])] = row
+    saved = recorded_projects(target)
     key = existing_service_stack(docker_dir, service, groups, saved, project, files)
     if key:
         project, original_files = key
@@ -660,20 +887,12 @@ def single_service_plan(command, target, service, project=None, files=(), local_
         service = 'sdk'
 
     items = groups.get(key, [])
-    plan = installed_compose_plan(command, target, files, project, items, selected=[service])
-    for item in containers:
-        labels = item['Config']['Labels']
-        if labels.get('com.docker.compose.project') == plan['project']:
-            if (labels.get('com.docker.compose.service') == 'es-authorization'
-                    and labels.get(PENDING_LABEL) == pending_owner(target, plan['project'])):
-                continue
-            first = labels.get('com.docker.compose.project.config_files', '').split(',')[0]
-            if not first or Path(first).resolve().parent != docker_dir:
-                raise DeployError('项目名已被其他安装目录使用：' + plan['project'])
+    plan = installed_compose_plan(command, target, files, project, items, selected=[service], record=saved.get(key))
+    check_project_owner(plan, target, containers)
     args = plan['args'] + ['up', '-d', '--no-deps', '--remove-orphans=false',
                            '--wait', '--wait-timeout', '900' if service == 'upload-clamd' else '300']
-    replicas = plan['counts'].get(service) or saved.get(key, {}).get('counts', {}).get(service)
-    if replicas:
+    replicas = plan['counts'].get(service)
+    if replicas is not None:
         args += ['--scale', f'{service}={int(replicas)}']
     return plan, args + [service]
 
@@ -740,7 +959,7 @@ def authorization_options(args, target, kibana, environment=None):
 
 def authorization_environment(config, service):
     current = config['services'][service]
-    settings = current.get('environment', {})
+    settings = _service_environment(current)
     # 凭据由子进程环境传入。原服务 YAML 覆盖过 env 的值时，以实际调用方为准。
     environment = os.environ.copy()
     # 独立任务沿用现场项目名，其他长期服务不在本次 -f 文件中。
@@ -1103,10 +1322,13 @@ def start_requested(command, target, names, project=None, files=(), dry_run=Fals
         if not storage_jar.exists():
             storage_jar.parent.mkdir(parents=True, exist_ok=True)
             replace_file(release / 'docker/runtime/server.jar', storage_jar)
+    degraded = set()
     for name in services:
         plan, args = single_service_plan(command, target, name, project, files, local_stack='mysql' in services,
                                          python_stack='python-runtime' in services)
         if name in ('server', 'runtime-sdk') and not dry_run:
+            if name == 'server':
+                validate_server_settings(_service_environment(plan['config']['services']['server']))
             preflight_connections(plan, target)
         if name == 'kibana':
             check_kibana_ports(plan, target)
@@ -1128,11 +1350,15 @@ def start_requested(command, target, names, project=None, files=(), dry_run=Fals
                     raise DeployError(f'Compose 启动 kibana 失败，退出码 {result.returncode}。'
                                       '若日志提示 Bind 或 port is already allocated，请用 ss -ltnp 核对宿主机监听端口。')
                 raise DeployError(f'Compose 启动 {args[-1]} 失败，退出码 {result.returncode}。')
-            verify_started_service(plan, target, args[-1])
+            degraded.update(verify_started_service(plan, target, args[-1]) or [])
             if name == 'sftp':
                 pin_local_sftp(command, target, plan)
         if name == 'elasticsearch':
             authorize_search(command, target, plan, name, release=release, dry_run=dry_run)
+
+    if degraded:
+        print('已启动，组件降级或待核验：' + '、'.join(sorted(degraded)), file=sys.stderr)
+        return 2
 
 
 def start_service(argv):
@@ -1155,8 +1381,8 @@ def start_service(argv):
             except FileExistsError:
                 raise DeployError('安装目录已有部署操作，请等待完成。') from None
             cleanup.callback(lock.rmdir)
-        start_requested(command, target, options.service, options.project_name, options.file, options.dry_run,
-                        python_offline=options.python_offline)
+        return start_requested(command, target, options.service, options.project_name, options.file, options.dry_run,
+                               python_offline=options.python_offline)
 
 
 class NoProxyRedirect(urllib.request.HTTPRedirectHandler):
@@ -1243,10 +1469,11 @@ def verify_service(argv):
         installed = {item['Config']['Labels']['com.docker.compose.service']
                      for (project, _), items in groups.items() for item in items
                      if not options.project_name or project == options.project_name}
-        if (target / LAYOUT_FILE).is_file():
-            for row in json.loads((target / LAYOUT_FILE).read_text(encoding='utf-8'))['projects']:
-                if not options.project_name or row['project'] == options.project_name:
-                    installed.update(row['services'])
+        for row in recorded_projects(target).values():
+            if not options.project_name or row['project'] == options.project_name:
+                installed.update(row['services'])
+        if (target / 'docker' / UNIFIED_FILE).is_file() and (installed or not options.project_name):
+            installed.update(('server', 'web'))
         names = [s for s in installed if s in SERVICE_STACKS or s == 'sdk']
         if not names:
             raise DeployError('本安装尚未发现已部署服务。')
@@ -1274,7 +1501,8 @@ def verify_service(argv):
 
 def discover_plans(command, target, sdk=False, client_only=False):
     check_install_layout(target)
-    groups = container_groups(target)
+    containers = compose_containers()
+    groups = container_groups(target, containers=containers)
     # 启用可选 profile 后，未重建的 web 可能仍记录同项目的基础 Compose 文件。
     def extends_stack(files, base):
         return files != base and tuple(f for f in files if f in base or f.name not in (
@@ -1289,24 +1517,35 @@ def discover_plans(command, target, sdk=False, client_only=False):
         groups = {key: [c for c in items if c['Config']['Labels']['com.docker.compose.service'] in ('sdk', 'runtime-sdk')]
                   for key, items in groups.items()}
         groups = {key: items for key, items in groups.items() if items}
-    if (target / LAYOUT_FILE).is_file():
-        state = json.loads((target / LAYOUT_FILE).read_text(encoding='utf-8'))
-        for saved in state['projects']:
-            selected = [s for s in saved['services'] if s in APP_SERVICES and (not client_only or s in ('sdk', 'runtime-sdk'))]
-            if not selected:
-                continue
-            files = tuple(target / name for name in saved['files'])
-            key = (saved['project'], files)
-            if any(p == saved['project'] and extends_stack(fs, files) for p, fs in groups):
-                continue
-            if key not in groups:
-                groups[key] = [{'Config': {'Labels': {'com.docker.compose.service': service}}}
-                               for service in selected for _ in range(saved['counts'].get(service, 1))]
-    plans = [installed_compose_plan(command, target, list(files), project, items, sdk)
-             for (project, files), items in groups.items()]
-    if client_only:
-        for plan in plans:
+    saved = recorded_projects(target)
+    for (project, files), record in list(saved.items()):
+        selected = [s for s in record['services'] if s in APP_SERVICES and (not client_only or s in ('sdk', 'runtime-sdk'))]
+        if not selected:
+            continue
+        extensions = [fs for p, fs in groups if project == p and extends_stack(fs, files)]
+        if len(extensions) == 1:
+            saved[project, extensions[0]] = record
+        else:
+            groups.setdefault((project, files), [])
+    plans = []
+    for (project, files), items in groups.items():
+        record = saved.get((project, files))
+        selected = None
+        if record:
+            names = set(record['services']) | {item['Config']['Labels']['com.docker.compose.service'] for item in items}
+            if files[0].name == UNIFIED_FILE:
+                names.update(('server', 'web'))
+            if sdk and 'server' in names and 'sdk' not in names:
+                names.add('runtime-sdk')
+            selected = [s for s in APP_SERVICES if s in names and (not client_only or s in ('sdk', 'runtime-sdk'))]
+        plan = installed_compose_plan(command, target, list(files), project, items, sdk, selected, record)
+        if client_only:
             plan['services'] = [s for s in plan['services'] if s in ('sdk', 'runtime-sdk')]
+        if record:
+            missing = set(selected).intersection(record['services']) - set(plan['services'])
+            if missing:
+                raise DeployError('当前 Compose 缺少已登记的应用，请核对部署记录：' + '、'.join(sorted(missing)))
+        plans.append(plan)
     unified = target / 'docker' / UNIFIED_FILE
     if not plans:
         if unified.is_file():
@@ -1321,10 +1560,15 @@ def discover_plans(command, target, sdk=False, client_only=False):
         plans.append(compose_plan(command, target, [target / 'docker/docker-compose.client.yml']))
     seen = set()
     for plan in plans:
+        check_project_owner(plan, target, containers)
         for service in plan['services']:
+            if _expected_replicas(plan, service) < 1:
+                raise DeployError(f'{service} 期望副本数必须大于零。')
             if service in seen:
                 raise DeployError('同一目录发现多套应用部署，请先明确并分开安装目录。')
             seen.add(service)
+    if not client_only and 'server' not in seen:
+        raise DeployError('升级计划缺少 server，请核对本安装的 Compose 和应用部署记录。独立 SDK 请用 --client-only。')
     return sorted(plans, key=lambda p: 'server' not in p['services'])
 
 
@@ -1469,7 +1713,9 @@ def stop_apps(plans, target):
                 run(plan['args'] + ['stop', service], cwd=target)
 
 
-def start_apps(plans, target, backup=None, python_offline=False):
+def start_apps(plans, target, backup=None, python_offline=False, *, recovering=False):
+    errors = []
+    degraded = set()
     for service in SERVICE_ORDER:
         for plan in plans:
             if service not in plan['services']:
@@ -1484,13 +1730,18 @@ def start_apps(plans, target, backup=None, python_offline=False):
             since = datetime.now(timezone.utc).isoformat()
             try:
                 run(plan['args'] + args + [service], cwd=target)
-            except (DeployError, subprocess.TimeoutExpired):
+                degraded.update(verify_started_service(plan, target, service) or [])
+            except (DeployError, OSError, ValueError, subprocess.TimeoutExpired) as error:
                 report_start_failure(plan, target, service, since)
-                raise
+                if not recovering:
+                    raise
+                errors.append(f'{service}: {error}')
             finally:
                 if service == 'server' and backup is not None:
                     save_schema_upgrade_log(plan, target, backup, since)
-            verify_started_service(plan, target, service)
+    if errors:
+        raise DeployError('旧部署恢复不完整，请核对以下服务：' + '；'.join(errors))
+    return degraded
 
 
 def report_start_failure(plan, target, service, since):
@@ -1501,11 +1752,15 @@ def report_start_failure(plan, target, service, since):
         logs = run(args, cwd=target, check=False)
         signatures = {'Server key did not validate': 'SFTP 主机指纹不匹配，请核对 ENGINE_SFTP_HOST_FINGERPRINT',
                       'RedisConnectionFailureException': 'Redis 连接失败，请核对 REDIS_HOST、REDIS_PORT 和认证',
+                      '默认 SFTP 启动连接失败': 'SFTP 连接失败，请核对主机指纹、服务账号和托管目录',
+                      '请配置默认 SFTP': '请补齐 ENGINE_SFTP_HOST、服务账号、密码和 SHA256 主机指纹',
+                      'Python Runtime 地址格式': '请核对 RULE_PYTHON_ENDPOINTS 中每个节点的主机名与端口',
+                      'Global access public key must be configured': '启用全局签名时请配置 RULE_GLOBAL_ACCESS_PUBLIC_KEY',
                       'WRONGPASS': 'Redis 拒绝认证，请核对实际实例的 REDIS_PASSWORD',
                       'Communications link failure': 'MySQL 连接失败，请核对 MYSQL_HOST、MYSQL_PORT',
                       'Access denied for user': 'MySQL 拒绝认证，请核对应用账户与授权'}
         for signature, hint in signatures.items():
-            if signature in logs.stdout:
+            if signature in logs.stdout or signature in logs.stderr:
                 print(hint, file=sys.stderr)
     except (OSError, DeployError, subprocess.TimeoutExpired):
         pass  # preserve the original startup failure
@@ -1812,8 +2067,12 @@ def adopt_layout(target, command):
             (legacy / 'current/BUILD-INFO.txt').unlink()
         for source, destination in reversed(moved):
             destination.rename(source)
-        start_apps(old_plans, legacy)
-        print('目录整理失败，已恢复旧目录与旧部署。外层 env 备份未修改。', file=sys.stderr)
+        try:
+            start_apps(old_plans, legacy, recovering=True)
+        except DeployError as recovery:
+            print('已恢复旧目录。' + str(recovery), file=sys.stderr)
+        else:
+            print('目录整理失败，已恢复旧目录与旧部署。外层 env 备份未修改。', file=sys.stderr)
         raise
 
 
@@ -1846,13 +2105,14 @@ def deploy(release, target, command, sdk=False, client_only=False, migration=Non
     plans = discover_plans(command, target, sdk, client_only)
     for plan in plans:
         preflight_connections(plan, target)
-    for plan in plans:
         if 'server' in plan['services']:
             env = plan['config']['services']['server'].get('environment', {})
             if 'RULE_ENGINE_SFTP_BIND' in env and not all(env.get(key) for key in (
                     'ENGINE_SFTP_HOST', 'ENGINE_SFTP_PASSWORD', 'ENGINE_SFTP_HOST_FINGERPRINT')):
                 raise DeployError('检测到旧内置 SFTP。请先配置独立 SFTP 地址、服务密码和可信主机指纹，'
                                   '并核对原文件卷与网关转发，再更新应用。')
+        preflight_protocols(plan, target, release)
+        plan['require_snapshot'] = True
     versioned = (target / LAYOUT_FILE).is_file()
     app_root = target / 'deploy-prod'
     backup_root = app_root / 'history' if versioned else target / 'backups'
@@ -1894,18 +2154,29 @@ def deploy(release, target, command, sdk=False, client_only=False, migration=Non
                 raise
             item['installed'] = True
         print('[4/5] 应用制品已替换，正在重启并等待健康检查。', flush=True)
-        start_apps(plans, target, backup, python_offline)
+        degraded = start_apps(plans, target, backup, python_offline)
         if versioned:
             previous = app_root / 'previous'
             if previous.exists():
                 previous.rename(backup / 'older-previous')
             try:
                 (backup / 'previous').rename(previous)
+                if not client_only:
+                    save_app_record(target, plans)
             except BaseException:
+                if previous.exists():
+                    previous.rename(backup / 'previous')
                 if (backup / 'older-previous').exists():
                     (backup / 'older-previous').rename(previous)
                 raise
-        print('[5/5] 部署完成，应用均已就绪。原 env、配置和共享数据保留。', flush=True)
+        elif not client_only:
+            save_app_record(target, plans)
+        if degraded:
+            print('[5/5] 应用已更新，部分组件降级或待核验：' + '、'.join(sorted(degraded))
+                  + '。请修复后执行 bash install-release.sh verify all。', flush=True)
+        else:
+            print('[5/5] 部署完成，已核验应用：' + '、'.join(s for p in plans for s in p['services']), flush=True)
+        return 2 if degraded else 0
     except BaseException:
         # 启动阶段可能执行数据库 DDL，不自动启动旧版或声称数据库已回退。
         try:
@@ -1990,14 +2261,14 @@ def main():
                 if options.infrastructure:
                     start_requested(command, target, options.infrastructure, release=release,
                                     python_offline=options.python_offline)
-            deploy(release, target, command, options.sdk, options.client_only, migration, options.python_offline)
+            return deploy(release, target, command, options.sdk, options.client_only, migration, options.python_offline)
     finally:
         lock.rmdir()
 
 
 if __name__ == '__main__':
     try:
-        main()
+        sys.exit(main())
     except (DeployError, OSError, ValueError, subprocess.TimeoutExpired) as error:
         print('错误：' + str(error), file=sys.stderr)
         sys.exit(1)

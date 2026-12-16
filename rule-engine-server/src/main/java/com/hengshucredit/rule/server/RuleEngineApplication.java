@@ -10,6 +10,10 @@ import org.mybatis.spring.annotation.MapperScan;
 @MapperScan("com.hengshucredit.rule.server.mapper")
 public class RuleEngineApplication {
     public static void main(String[] args) {
+        if (args.length == 1 && "--check-infrastructure".equals(args[0])) {
+            System.exit(com.hengshucredit.rule.server.health.InfrastructurePreflight.run(System.getenv()));
+            return;
+        }
         if (java.util.Arrays.asList(args).contains("--engine-sftp-server")) {
             com.hengshucredit.rule.server.sftp.SftpDaemon.run(args);
             return;

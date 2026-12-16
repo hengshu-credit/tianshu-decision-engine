@@ -90,9 +90,21 @@ docker compose --env-file .env.server -f docker/compose.yaml logs --follow --tim
 
 选择本机 SDK 时，每条命令按顺序指定 `--env-file .env.client --env-file .env.server`。选择本机 Python 时额外指定 `--profile python-runtime`。页面会自动反映这两项选择。不要对同一套服务交替使用独立模块文件和统一入口。
 
+### 更新结果和故障恢复
+
+ZIP 更新在停止旧应用前，使用新版 JAR 从应用网络验证 MySQL 目标库的 `SELECT 1`、Redis 认证和选库、SFTP 主机指纹、服务账号及托管目录。预检容器只挂载只读 JAR。首次安装空库时，本机 SFTP 的认证依赖尚未创建的策略表，建表后再逐副本验证。
+
+| 更新退出码 | 含义与处理 |
+| --- | --- |
+| 0 | 本次计划内的应用就绪，已配置的七类连接探测通过 |
+| 1 | 更新失败。预检失败时旧应用继续运行。替换阶段失败时先核对备份、服务状态和数据库兼容性，再按原版本恢复或修复后重试 |
+| 2 | 新应用已运行，部分可选组件降级或待核验。修复后执行 `bash install-release.sh verify all`，全部通过时核验退出码为 0 |
+
+保留安装目录下的 `.deployment-apps.json`。它记录项目名、Compose 和环境文件路径、应用服务及副本数，供移除容器后重建。平铺目录首次执行停机脚本时也会保存应用记录。旧目录整理失败时，脚本恢复原路径后依次尝试启动原服务，逐项列出恢复异常并保留最初的错误。
+
 已有分项目或 full 部署按原项目名、原 Compose 文件及原环境配置运行。已整理布局使用 config/ 下的 env。只有旧部署在明确增加本机依赖时才使用兼容的 `--with` 参数。统一项目更新不自动补齐服务或覆盖清单。需要合并旧项目时单独安排[迁移与回退](deployment-quickstart.md#已有部署迁移)。可用 `bash install-release.sh verify all` 核验本安装已部署组件。
 
-`verify` 只读检查，不重建容器。它读取当前安装实际使用的 Compose 项目、环境文件和覆盖文件，检查每个副本的状态、实际环境、网络和宿主机端口，并在对应容器执行 MySQL 应用账号查询、Redis 认证 PING、Web 首页及上游 readiness、Python 管理 RPC 等只读探测。server 列出 Kafka、ES、Kibana、ClamD 和 Python 的功能开关；脚本还会逐副本汇总本次启动最近 2000 行日志中的业务客户端探测结果。可选组件连接失败时，发布保留服务端原有降级行为，独立运行 verify 会返回失败。日志轮转后缺少记录时会明确提示。实际订单、Kafka 消费和计费链路仍需使用已授权的业务用例验收。发布完成后建议执行 `bash install-release.sh verify all`，发现配置漂移时先修正生效 env，再重试发布。
+`verify` 只读检查，不重建容器。它读取当前安装实际使用的 Compose 项目、环境文件和覆盖文件，检查每个副本的状态、实际环境、网络和宿主机端口，并在对应容器执行 MySQL 应用账号查询、Redis 认证 PING、Web 首页及上游 readiness、Python 管理 RPC 等只读探测。server 列出 Kafka、ES、Kibana、ClamD 和 Python 的功能开关；脚本通过 `docker exec` 读取每个 server 容器的 `/tmp/tianshu-component-checks.json`。快照仅含组件标识、状态和检查时间。启用项每轮结束 30 秒后复查。早于本次启动、超过 90 秒、节点缺失或与配置不符的结果均无法通过核验。旧版本日志只供定位，独立核验在缺少实时快照时返回失败。实际订单、Kafka 消费和计费链路仍需使用已授权的业务用例验收。发布完成后建议执行 `bash install-release.sh verify all`，发现配置漂移时先修正生效 env，再重试发布。
 
 ### Kibana 入口和读者验收
 

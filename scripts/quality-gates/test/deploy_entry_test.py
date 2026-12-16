@@ -247,6 +247,90 @@ class SingleServiceTest(unittest.TestCase):
             deployment.report_component_checks('id', 'time', self.root, True)
             self.assertIn('python=连接成功', output.getvalue())
 
+    def test_snapshot_rejects_missing_expired_and_partial_probes_and_retains_python_failures(self):
+        import time
+        now = int(time.time() * 1000)
+        state = {name: {'status': 'UP', 'checkedAt': now} for name in
+                 ('mysql', 'redis', 'sftp', 'clamd', 'elasticsearch', 'kibana', 'python-1', 'python-2')}
+        env = {'UPLOAD_ANTIVIRUS_HOST': 'scanner', 'RULE_SEARCH_ENABLED': 'true',
+               'KIBANA_PUBLIC_URL': 'https://example.org/es', 'RULE_PYTHON_ENDPOINTS': 'a:50051,b:50051'}
+        for name, status in [('clamd', 'DOWN'), ('redis', 'DISABLED'), ('python-2', 'DOWN'),
+                             ('mysql', 'UNKNOWN'), ('sftp', 'STALE'), ('python-1', 'MISSING')]:
+            with self.subTest(name=name, status=status):
+                report = deepcopy(state)
+                if status == 'STALE':
+                    report[name]['checkedAt'] -= 120000
+                elif status == 'MISSING':
+                    del report[name]
+                else:
+                    report[name]['status'] = status
+                with self.assertRaisesRegex(deployment.DeployError, name.split('-')[0]):
+                    deployment.check_snapshot('abc', report, env, now - 300000, True)
+        self.assertFalse(deployment.check_snapshot('abc', state, env, now - 1000, True))
+        state['clamd']['status'] = 'DOWN'
+        self.assertTrue(deployment.check_snapshot('abc', state, env, now - 1000, False))
+        with self.assertRaisesRegex(deployment.DeployError, 'mysql'):
+            deployment.check_snapshot('abc', state, env, now + 1000, False)
+
+    def test_log_tail_cannot_certify_current_state_after_rotation(self):
+        log = 'InfrastructureComponentConnectionReporter : 基础组件连接成功 component=redis target=spring.data.redis'
+        for payload in ('', 'truncated', '{}'):
+            with self.subTest(payload=payload), patch.object(deployment, 'run', side_effect=[
+                    subprocess.CompletedProcess([], 0, payload, ''), subprocess.CompletedProcess([], 0, log, '')]):
+                with self.assertRaisesRegex(deployment.DeployError, '缺少实时组件快照'):
+                    deployment.read_component_checks('id', '2026-01-01T01:02:03.123456789Z', self.root,
+                                                     {'UPLOAD_ANTIVIRUS_HOST': 'scanner'}, True, False)
+
+    def test_saved_scale_and_deployment_scale_override_partial_inventory(self):
+        config = {'name': 'site', 'services': {'server': {'scale': 2}, 'web': {}, 'python-runtime': {}}}
+        entry = self.docker / 'compose.yaml'
+        entry.touch()
+        self.container('site', entry, 'python-runtime')
+        with patch.object(deployment, 'run', return_value=subprocess.CompletedProcess([], 0, json.dumps(config), '')):
+            plans = deployment.discover_plans(['docker', 'compose'], self.root)
+            self.assertEqual(plans[0]['services'], ['python-runtime', 'server', 'web'])
+            self.container('site', entry, 'server')
+            plan, args = deployment.single_service_plan(['docker', 'compose'], self.root, 'server')
+            self.assertEqual(deployment._expected_replicas(plan, 'server'), 2)
+            self.assertNotIn('server=1', args)
+            (self.root / 'config').mkdir()
+            (self.root / 'config/.env.server').touch()
+            saved = {'project': 'site', 'files': ['docker/compose.yaml'], 'services': ['server','web'],
+                     'counts': {'server': 3, 'web': 1}}
+            (self.root / deployment.LAYOUT_FILE).write_text(json.dumps({'projects': [saved]}))
+            plan, args = deployment.single_service_plan(['docker', 'compose'], self.root, 'server')
+            self.assertIn('server=3', args)
+            self.assertEqual(deployment._expected_replicas(plan, 'server'), 3)
+            self.assertEqual(deployment.discover_plans(['docker', 'compose'], self.root)[0]['counts']['server'], 3)
+
+    def test_invalid_login_and_endpoint_settings_are_rejected_before_restart(self):
+        for env, expected in [
+                ({'RULE_GLOBAL_ACCESS_ENABLED': 'true', 'RULE_GLOBAL_ACCESS_PUBLIC_KEY': ''}, 'RULE_GLOBAL_ACCESS_PUBLIC_KEY'),
+                ({'RULE_PYTHON_ENDPOINTS': 'qa_east-python-api:50051'}, 'RULE_PYTHON_ENDPOINTS'),
+                ({'RULE_PYTHON_ENDPOINTS': 'worker:70001'}, 'RULE_PYTHON_ENDPOINTS'),
+                ({'RULE_PYTHON_ENDPOINTS': 'worker:50051', 'PYTHON_MANAGEMENT_TOKEN': 'a' * 32,
+                  'PYTHON_EXECUTION_TOKEN': 'a' * 32}, '令牌'),
+                ({'RULE_SEARCH_ENABLED': 'true', 'RULE_SEARCH_URL': 'bad-url'}, 'RULE_SEARCH_URL')]:
+            with self.subTest(setting=expected), self.assertRaisesRegex(deployment.DeployError, expected):
+                deployment.validate_server_settings(env)
+        deployment.validate_server_settings({'RULE_SEARCH_ENABLED': 'false', 'RULE_SEARCH_URL': 'bad-url'})
+
+    def test_missing_recorded_service_cannot_be_recovered_into_another_project_directory(self):
+        entry = self.docker / 'compose.yaml'
+        entry.touch()
+        self.container('site', self.root.parent / 'other/docker/compose.yaml', 'server')
+        record = {'project': 'site', 'files': ['docker/compose.yaml'], 'services': ['server', 'web'],
+                  'counts': {'server': 2, 'web': 1}}
+        (self.root / deployment.APP_RECORD).write_text(json.dumps({'projects': [record]}))
+        response = json.dumps({'name': 'site', 'services': {'server': {}, 'web': {}}})
+        with patch.object(deployment, 'run', return_value=subprocess.CompletedProcess([], 0, response, '')):
+            with self.assertRaisesRegex(deployment.DeployError, '其他安装目录'):
+                deployment.discover_plans(['docker', 'compose'], self.root)
+
+    def test_authorization_uses_the_same_dollars_as_server(self):
+        config = {'services': {'server': {'environment': {'RULE_SEARCH_PASSWORD': 'pass$$word$$$$'}}}}
+        self.assertEqual(deployment.authorization_environment(config, 'server')['RULE_SEARCH_PASSWORD'], 'pass$word$$')
+
     def test_start_error_reports_safe_cause_without_echoing_credentials(self):
         logs = 'Caused by: RedisConnectionFailureException private-example-password'
         from contextlib import redirect_stderr
@@ -446,7 +530,14 @@ class DeployTest(unittest.TestCase):
     def fake_run(self, command, cwd=None, check=True, env=None, input_text=None):
         self.commands.append(command)
         output = ''
-        if 'logs' in command:
+        if '--check-infrastructure' in (input_text or ''):
+            role = json.loads(input_text)['services']['tianshu-protocol-probe']['environment']['TIANSHU_PROBE_ROLE']
+            output = 'CHECK_OK=' + role
+        elif command[:2] == ['docker', 'exec'] and command[-1] == '/tmp/tianshu-component-checks.json':
+            import time
+            output = json.dumps({key: {'status': 'UP' if enabled else 'DISABLED', 'checkedAt': int(time.time()*1000)}
+                                 for key, enabled in deployment.expected_checks(self.search_settings).items()})
+        elif 'logs' in command:
             output = self.schema_logs
         elif 'ps' in command and '-q' in command:
             service = command[-1]
@@ -474,7 +565,7 @@ class DeployTest(unittest.TestCase):
             elif '{{json .Mounts}}' in command:
                 output = json.dumps(self.live_mounts[int(command[-1])])
             elif '{{json .State}}' in command:
-                output = json.dumps({'Running': True})
+                output = json.dumps({'Running': True, 'StartedAt': '2025-01-01T00:00:00.000000000Z'})
             elif '{{json .NetworkSettings.Networks}}' in command:
                 output = json.dumps({})
             elif '{{json .Config.Env}}' in command:
@@ -546,8 +637,14 @@ class DeployTest(unittest.TestCase):
         elif 'up' in command and self.fail_start and command[-1] == 'web':
             raise deployment.DeployError('readiness failed')
         elif 'up' in command and not self.layout_mode:
-            if not any(c['Config']['Labels']['com.docker.compose.service'] == command[-1] for c in self.containers):
-                self.containers.append(self.container(command[-1], client=command[-1] == 'runtime-sdk'))
+            count = sum(c['Config']['Labels']['com.docker.compose.service'] == command[-1] for c in self.containers)
+            expected = int(command[command.index('--scale') + 1].split('=')[1]) if '--scale' in command else 1
+            for _ in range(count, expected):
+                item = self.container(command[-1], client=command[-1] == 'runtime-sdk')
+                item['Config']['Labels']['com.docker.compose.project'] = command[command.index('--project-name') + 1]
+                item['Config']['Labels']['com.docker.compose.project.config_files'] = ','.join(
+                    command[i + 1] for i, option in enumerate(command) if option == '-f')
+                self.containers.append(item)
         elif 'up' in command and self.layout_mode:
             base = Path(command[command.index('-f') + 1]).parent.parent
             if command[-1] == self.fail_layout_service and base == self.target:
@@ -761,10 +858,13 @@ class DeployTest(unittest.TestCase):
         self.managed = 'true'
         self.commands.clear()
         self.deploy(client_only=True)
-        self.assertFalse(any('-' in c or c[-1] == 'es-authorization' for c in self.commands))
+        self.assertEqual([c[-1] for c in self.commands if '-' in c or 'run' in c], ['tianshu-protocol-probe'])
+        self.assertFalse(any('es-authorization' in c for c in self.commands))
+        self.commands.clear()
         self.search_settings['RULE_SEARCH_ENABLED'] = 'false'
         self.deploy()
-        self.assertFalse(any('-' in c or c[-1] == 'es-authorization' for c in self.commands))
+        self.assertEqual([c[-1] for c in self.commands if '-' in c or 'run' in c], ['tianshu-protocol-probe'] * 2)
+        self.assertFalse(any('es-authorization' in c for c in self.commands))
 
     def test_authorization_pointer_and_scripts_cannot_escape_or_silently_fall_back(self):
         self.prepare_auth_release()
@@ -964,6 +1064,21 @@ class DeployTest(unittest.TestCase):
         self.assertFalse((self.target / deployment.LAYOUT_FILE).exists())
         self.assertEqual((self.target / '.env.server').read_text(), 'secret-server')
         self.assertIn('original-client', [c for c in self.commands if 'up' in c][-1])
+
+    def test_rollback_continues_after_probe_failure_and_keeps_original_error(self):
+        from contextlib import redirect_stderr
+        legacy = self.make_nested_legacy()
+        self.fail_new_config = True
+        def verify(plan, target, service):
+            if target == legacy and service == 'mysql':
+                raise deployment.DeployError('mysql probe failed')
+        with patch.object(deployment, 'verify_started_service', side_effect=verify), redirect_stderr(io.StringIO()) as errors:
+            with self.assertRaisesRegex(deployment.DeployError, 'new config failed'):
+                self.adopt()
+        self.assertEqual([c[-1] for c in self.commands if 'up' in c],
+                         ['mysql', 'redis', 'kafka', 'server', 'web', 'runtime-sdk'])
+        self.assertIn('mysql probe failed', errors.getvalue())
+        self.assertNotIn('已恢复旧目录与旧部署', errors.getvalue())
 
     def test_adopt_config_failure_after_move_restores_without_using_missing_old_files(self):
         legacy = self.make_nested_legacy()
@@ -1179,6 +1294,39 @@ class DeployTest(unittest.TestCase):
         self.assertIn('original-server', updates[0])
         self.assertIn('original-client', updates[-1])
 
+    def test_bad_protocol_prevents_stop_and_service_credentials_are_not_printed(self):
+        self.search_settings = {'MYSQL_HOST': 'wrong', 'MYSQL_PORT': '3306', 'MYSQL_PASSWORD': 'private-pw',
+                                'ENGINE_SFTP_HOST': 'files.remote', 'ENGINE_SFTP_PORT': '2222',
+                                'ENGINE_SFTP_HOST_FINGERPRINT': 'SHA256:' + 'a' * 43}
+        def execute(command, **kwargs):
+            if 'run' in command and '--check-infrastructure' in str(kwargs.get('input_text')):
+                self.assertNotIn('private-pw', str(command))
+                return subprocess.CompletedProcess(command, 1, 'CHECK_FAILED=mysql', 'private-pw')
+            return self.fake_run(command, **kwargs)
+        with patch.object(deployment, 'run', side_effect=execute), redirect_stdout(io.StringIO()) as logs:
+            with self.assertRaisesRegex(deployment.DeployError, 'MySQL') as failure:
+                deployment.deploy(self.release, self.target, ['docker', 'compose'])
+        self.assertNotIn('private-pw', str(failure.exception) + logs.getvalue())
+        self.assertFalse(any('stop' in c for c in self.commands))
+        self.assertEqual((self.target / 'docker/runtime/server.jar').read_text(), 'old-server')
+
+    def test_degraded_release_keeps_new_artifacts_and_returns_distinct_status(self):
+        self.search_settings = {'UPLOAD_ANTIVIRUS_HOST': 'scanner'}
+        def execute(command, **kwargs):
+            response = self.fake_run(command, **kwargs)
+            if command[-1] == '/tmp/tianshu-component-checks.json':
+                data = json.loads(response.stdout)
+                data['clamd']['status'] = 'DOWN'
+                response.stdout = json.dumps(data)
+            return response
+        with patch.object(deployment, 'run', side_effect=execute), redirect_stdout(io.StringIO()) as output:
+            self.assertEqual(2, deployment.deploy(self.release, self.target, ['docker', 'compose']))
+        self.assertIn('降级', output.getvalue())
+        self.assertNotIn('[5/5] 部署完成', output.getvalue())
+        self.assertEqual((self.target / 'docker/runtime/server.jar').read_text(), 'new-server')
+        self.assertEqual([c[-1] for c in self.commands if 'up' in c], ['server', 'web', 'runtime-sdk'])
+        self.assertNotIn('scanner', (self.target / deployment.APP_RECORD).read_text())
+
     def test_readiness_failure_restores_files_and_leaves_apps_stopped(self):
         self.fail_start = True
         self.assertRaises(deployment.DeployError, self.deploy)
@@ -1237,6 +1385,8 @@ class DeployTest(unittest.TestCase):
         self.containers = []
         self.deploy()
         self.assertTrue(all(str(entry) in c for c in self.commands if 'up' in c))
+        self.assertEqual([c[-1] for c in self.commands if 'up' in c], ['server', 'web'])
+        self.assertIn('server=2', next(c for c in self.commands if 'up' in c and c[-1] == 'server'))
         with self.assertRaisesRegex(deployment.DeployError, '统一'):
             deployment.install_app_definitions(self.release, self.target, set(), infrastructure=['redis'])
 

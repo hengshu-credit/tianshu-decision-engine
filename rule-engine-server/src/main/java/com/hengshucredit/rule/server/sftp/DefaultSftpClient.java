@@ -49,14 +49,30 @@ public final class DefaultSftpClient {
         this.password = password; this.fingerprint = fingerprint.trim();
     }
 
-    @PostConstruct
-    public void start() throws IOException {
+    private void startClient() {
         if (host.isBlank() || user.isBlank() || password.isBlank() || !fingerprint.startsWith("SHA256:"))
             throw new IllegalStateException("请配置默认 SFTP 地址、服务账号、密码和 SHA256 主机指纹");
         ssh.setServerKeyVerifier((session, address, key) ->
                 fingerprint.equals(KeyUtils.getFingerPrint(BuiltinDigests.sha256, key)));
         ssh.setUserAuthFactories(List.of(UserAuthPasswordFactory.INSTANCE));
         ssh.start();
+    }
+
+    /** 发布预检复用同一主机指纹和密码认证，禁止创建或改写目录。 */
+    public void preflight() throws IOException {
+        try {
+            startClient();
+            try (var sftp = channel()) {
+                if (!sftp.lstat("/managed").isDirectory()) throw new IOException("托管目录无效");
+            }
+        } finally {
+            close();
+        }
+    }
+
+    @PostConstruct
+    public void start() throws IOException {
+        startClient();
         try (var sftp = channel()) {
             directories(sftp, "/managed");
         } catch (IOException | RuntimeException e) {

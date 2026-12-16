@@ -12,6 +12,27 @@ import org.slf4j.LoggerFactory;
 import static org.junit.Assert.*;
 
 public class InfrastructureConnectionLogTest {
+    @Test public void snapshotKeepsFailedNodeAcrossUnrelatedUpdatesAndClearsItOnRecovery() throws Exception {
+        var directory = java.nio.file.Files.createTempDirectory("component-test");
+        var file = directory.resolve("status.json");
+        try {
+            var snapshot = new ComponentSnapshot(file);
+            var json = new com.fasterxml.jackson.databind.ObjectMapper();
+            snapshot.record("python-1", "DOWN");
+            snapshot.record("python-2", "UP");
+            snapshot.record("redis", "UP");
+            var state = json.readTree(file.toFile());
+            assertEquals("DOWN", state.at("/python-1/status").asText());
+            assertTrue(state.at("/python-1/checkedAt").asLong() > 0);
+            assertEquals("UP", state.at("/python-2/status").asText());
+            snapshot.record("python-1", "UP");
+            assertEquals("UP", json.readTree(file.toFile()).at("/python-1/status").asText());
+        } finally {
+            java.nio.file.Files.deleteIfExists(file);
+            java.nio.file.Files.deleteIfExists(directory);
+        }
+    }
+
     @Test public void logsOutageOnceAndRecoveryWithoutRpcDetails() {
         var logger = (Logger) LoggerFactory.getLogger(InfrastructureComponentConnectionReporter.class);
         var events = new ListAppender<ILoggingEvent>();

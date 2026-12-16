@@ -24,6 +24,7 @@ import org.springframework.stereotype.Component;
 @Component
 public final class InfrastructureComponentConnectionReporter {
     private static final Logger LOG = LoggerFactory.getLogger(InfrastructureComponentConnectionReporter.class);
+    private final ComponentSnapshot snapshot = ComponentSnapshot.forContainer();
     private final ScheduledExecutorService worker = Executors.newScheduledThreadPool(2, task -> {
         Thread thread = new Thread(task, "component-connection-check");
         thread.setDaemon(true);
@@ -72,16 +73,25 @@ public final class InfrastructureComponentConnectionReporter {
         if (!python.enabled()) disabled("python");
         for (int i = 0; i < python.lifecycleNodeCount(); i++) {
             int node = i;
-            monitor("python", python.endpoint(node), () -> python.testConnection(node));
+            monitor("python-" + (node + 1), "python", python.endpoint(node), () -> python.testConnection(node));
         }
     }
 
-    private static void disabled(String component) {
+    private void disabled(String component) {
+        snapshot.record(component, "DISABLED");
         LOG.info("基础组件未启用 component={}", component);
     }
 
     private void monitor(String component, String target, Probe probe) {
-        worker.scheduleWithFixedDelay(new ConnectionCheck(component, target, probe), 0, 30, TimeUnit.SECONDS);
+        monitor(component, component, target, probe);
+    }
+
+    private void monitor(String key, String component, String target, Probe probe) {
+        var check = new ConnectionCheck(component, target, probe);
+        worker.scheduleWithFixedDelay(() -> {
+            check.run();
+            if (!Thread.currentThread().isInterrupted()) snapshot.record(key, "UP".equals(check.previous) ? "UP" : "DOWN");
+        }, 0, 30, TimeUnit.SECONDS);
     }
 
     @FunctionalInterface
@@ -92,6 +102,9 @@ public final class InfrastructureComponentConnectionReporter {
         private final String target;
         private final Probe probe;
         private String previous;
+        private long failedAt;
+        private long lastWarning;
+        private int failures;
 
         ConnectionCheck(String component, String target, Probe probe) {
             this.component = component;
@@ -102,14 +115,25 @@ public final class InfrastructureComponentConnectionReporter {
         @Override public void run() {
             try {
                 probe.verify();
-                if (!"UP".equals(previous)) LOG.info("基础组件连接成功 component={} target={}", component, target);
+                if (failures > 0) {
+                    LOG.info("基础组件连接成功 component={} target={} 已恢复 failures={} durationSeconds={}",
+                            component, target, failures, TimeUnit.NANOSECONDS.toSeconds(System.nanoTime() - failedAt));
+                    failures = 0;
+                } else if (previous == null) {
+                    LOG.info("基础组件连接成功 component={} target={}", component, target);
+                }
                 previous = "UP";
             } catch (InterruptedException stopped) {
                 Thread.currentThread().interrupt();
             } catch (Exception failure) {
                 String reason = reason(failure);
-                if (!reason.equals(previous))
-                    LOG.warn("基础组件连接失败 component={} target={} reason={}", component, target, reason);
+                long now = System.nanoTime();
+                if (++failures == 1) failedAt = now;
+                if (!reason.equals(previous) || now - lastWarning >= TimeUnit.MINUTES.toNanos(5)) {
+                    LOG.warn("基础组件连接失败 component={} target={} reason={} failures={} durationSeconds={}",
+                            component, target, reason, failures, TimeUnit.NANOSECONDS.toSeconds(now - failedAt));
+                    lastWarning = now;
+                }
                 previous = reason;
             }
         }
