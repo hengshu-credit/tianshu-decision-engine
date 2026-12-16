@@ -12,7 +12,8 @@ export default defineComponent({
       default: () => [
         slots.default?.(),
         !attrs.fullscreen && !normalizeClass(attrs.class).split(' ').includes('resizable-config-dialog')
-          ? h(DialogResizeHandle, { visible: !!attrs.modelValue, minWidth: 280, minHeight: 180 })
+          // 未声明的属性在 attrs 中保留模板里的拼写，兼容 v-model 和 :model-value。
+          ? h(DialogResizeHandle, { visible: Boolean(attrs.modelValue ?? attrs['model-value']), minWidth: 280, minHeight: 180 })
           : null,
       ],
     })

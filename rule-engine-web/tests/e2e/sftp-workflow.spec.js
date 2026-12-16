@@ -31,6 +31,97 @@ test('SFTP 日志仅对可定位的成功文件读取显示预览', async ({ pag
   await expect(page.getByRole('dialog', { name: 'SFTP 文件预览' })).toContainText('文件内容示例')
 })
 
+test('项目调用鉴权在加载和切换页签时保持位置，拖拽后表格使用新的宽高', async ({ page }, testInfo) => {
+  const origin = process.env.E2E_DEV_BASE_URL || 'http://tianshu.local'
+  let release
+  const pending = new Promise(resolve => { release = resolve })
+  const auths = Array.from({ length: 16 }, (_, index) => ({
+    id: index + 1, authCode: 'API_' + (index + 1), authName: '接口调用方 ' + (index + 1),
+    authType: 'API_KEY', status: 1, identifierMasked: 'ab****', secretMasked: '****', tokenTtlSeconds: 7200,
+  }))
+  const { assertClean } = await installDistRoutes(page, {
+    origin, liveStatic: Boolean(process.env.E2E_DEV_BASE_URL),
+    apiData: new Map([
+      ['/api/rule/project/1/auth', async () => { await pending; return auths }],
+      ['/api/rule/project/1/auth/1/tokens', { records: [], total: 0 }],
+      ['/api/rule/project/1/auth/access-logs', { records: [], total: 0 }],
+    ]),
+  })
+  await page.setViewportSize({ width: 1376, height: 586 })
+  await page.goto(origin + '/#/project')
+  const entry = page.getByRole('row').filter({ hasText: 'e2e_project' }).getByRole('button', { name: '鉴权', exact: true })
+  const dialog = page.locator('.el-dialog.project-auth-dialog')
+  const handle = dialog.getByRole('separator', { name: '拖拽调整弹窗大小' })
+  const tab = name => dialog.getByRole('tab', { name, exact: true })
+  const table = dialog.locator('.el-table:visible').first()
+  const geometry = () => dialog.evaluate(el => {
+    const rect = el.getBoundingClientRect()
+    return [rect.x, rect.y, rect.width, rect.height, el.querySelector('.el-tabs__header').getBoundingClientRect().top]
+  })
+  const widthOverflow = () => dialog.evaluate(el => {
+    const body = el.querySelector('.el-dialog__body')
+    return Math.max(el.scrollWidth - el.clientWidth, body.scrollWidth - body.clientWidth)
+  })
+  await entry.click()
+  let initial
+  try {
+    await expect(table).toHaveAttribute('aria-busy', 'true')
+    await expect(handle).toBeVisible()
+    await expect.poll(() => dialog.evaluate(el => el.getAnimations().length)).toBe(0)
+    initial = await geometry()
+    expect(initial[1]).toBe((page.viewportSize().height - initial[3]) / 2)
+  } finally { release() }
+  await expect(table.getByText('API_1', { exact: true })).toBeVisible()
+  expect(await geometry()).toEqual(initial)
+  const scroll = table.locator('.el-table__body-wrapper .el-scrollbar__wrap')
+  expect(await scroll.evaluate(el => el.scrollHeight > el.clientHeight)).toBe(true)
+  await tab('临时 Token').click()
+  await expect(dialog.getByText('请选择鉴权配置查看临时 Token 记录')).toBeVisible()
+  expect(await geometry()).toEqual(initial)
+  await tab('访问审计').click()
+  await expect(table.getByText('暂无访问记录')).toBeVisible()
+  expect(await geometry()).toEqual(initial)
+  await tab('鉴权配置').click()
+  await table.getByRole('button', { name: 'Token 记录' }).first().click()
+  await expect(table.getByText('该鉴权尚未签发临时 Token')).toBeVisible()
+  expect(await geometry()).toEqual(initial)
+  await tab('鉴权配置').click()
+  const grip = await handle.boundingBox()
+  await page.mouse.move(grip.x + grip.width / 2, grip.y + grip.height / 2)
+  await page.mouse.down()
+  await page.mouse.move(grip.x - 132, grip.y - 24, { steps: 8 })
+  await page.mouse.up()
+  const resized = await geometry()
+  expect(resized[2]).toBeLessThan(initial[2] - 200)
+  expect(resized[3]).toBeLessThan(initial[3] - 40)
+  expect(await widthOverflow()).toBe(0)
+  await expect(table.locator('td.table-operation-column').first()).toHaveCSS('position', 'relative')
+  await tab('临时 Token').click()
+  await expect(table.getByText('该鉴权尚未签发临时 Token')).toBeVisible()
+  expect(await geometry()).toEqual(resized)
+  await tab('鉴权配置').click()
+  await handle.press('ArrowRight')
+  await handle.press('ArrowDown')
+  const expanded = await geometry()
+  expect(expanded[2]).toBeGreaterThan(resized[2])
+  expect(expanded[3]).toBeGreaterThan(resized[3])
+  await page.setViewportSize({ width: 375, height: 780 })
+  await tab('访问审计').click()
+  const date = dialog.locator('.log-filter .el-range-editor')
+  await expect(date).toBeVisible()
+  await date.scrollIntoViewIfNeeded()
+  await expect(date).toBeInViewport({ ratio: 1 })
+  expect(await widthOverflow()).toBe(0)
+  expect(await date.evaluate(el => el.getBoundingClientRect().right <= el.closest('form').getBoundingClientRect().right)).toBe(true)
+  await dialog.getByRole('button', { name: '查询', exact: true }).click()
+  await expect(table.getByText('暂无访问记录')).toBeVisible()
+  await expect(dialog.getByRole('button', { name: '关闭', exact: true })).toBeInViewport()
+  await dialog.screenshot({ path: testInfo.outputPath('project-auth-narrow.png') })
+  await dialog.getByRole('button', { name: '关闭', exact: true }).click()
+  await expect(dialog).toBeHidden()
+  assertClean()
+})
+
 test('项目管理统一配置全局项目鉴权，支持多机构、项目授权、SFTP 和脱敏编辑', async ({ page }) => {
   test.setTimeout(90000)
   const origin = process.env.E2E_DEV_BASE_URL || 'http://tianshu.local'
@@ -104,9 +195,11 @@ test('项目管理统一配置全局项目鉴权，支持多机构、项目授�
   await page.goto(origin + '/#/project')
   await page.getByRole('button', { name: '全局项目鉴权', exact: true }).click()
   const list = page.getByRole('dialog', { name: '全局项目鉴权', exact: true })
+  await expect(list.getByRole('separator', { name: '拖拽调整弹窗大小' })).toBeVisible()
   for (const [index, { institution, authType, identifier, existing, projectId, mode }] of configurations.entries()) {
     await list.getByRole('button', { name: '新增鉴权', exact: true }).click()
     const form = page.getByRole('dialog', { name: '新增鉴权', exact: true })
+    await expect(form.getByRole('separator', { name: '拖拽调整弹窗大小' })).toBeVisible()
     if (existing) {
       await form.getByRole('combobox', { name: '所属机构' }).click()
       await page.getByRole('option', { name: institution, exact: true }).click()

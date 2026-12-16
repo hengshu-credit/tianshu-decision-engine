@@ -4,7 +4,7 @@
     :title="institution ? '全局项目鉴权' : '项目调用鉴权'"
     :model-value="visible"
     width="1180px"
-    top="5vh"
+    transition="el-fade-in-linear"
     append-to-body
     @close="$emit('update:visible', false)"
   >
@@ -21,7 +21,7 @@
     </div>
     <p v-else class="project-help">可为同一机构配置多组凭据。每条凭据可调用全局规则和分流实验，项目访问范围由该凭据单独授权。</p>
 
-    <el-tabs v-model="activeTab" @tab-click="onTabClick">
+    <el-tabs v-model="activeTab" class="auth-tabs" @tab-click="onTabClick">
       <el-tab-pane label="鉴权配置" name="auth">
         <div class="section-toolbar">
           <div class="section-copy">
@@ -36,7 +36,7 @@
             >新增鉴权</el-button
           >
         </div>
-        <el-table show-overflow-tooltip
+        <el-table show-overflow-tooltip height="100%"
           :aria-busy="authLoading"
           :data="authList"
           border
@@ -205,7 +205,7 @@
             >生成临时 Token</el-button>
           </div>
         </div>
-        <el-table show-overflow-tooltip
+        <el-table show-overflow-tooltip height="100%"
           v-if="selectedAuth"
           :aria-busy="tokenLoading"
           :data="tokenList"
@@ -261,6 +261,7 @@
             </template>
           </el-table-column>
         </el-table>
+        <p v-else class="token-empty">请选择鉴权配置查看临时 Token 记录</p>
         <el-pagination
           v-if="selectedAuth"
           class="dialog-pagination"
@@ -332,7 +333,7 @@
             ><el-button @click="resetAccessLogs">重置</el-button></el-form-item
           >
         </el-form>
-        <el-table show-overflow-tooltip
+        <el-table show-overflow-tooltip height="100%"
           :aria-busy="logLoading"
           :data="accessLogs"
           border
@@ -1409,12 +1410,56 @@ export default {
 }
 </script>
 
+<style lang="scss">
+// 居中的弹窗保持外框稳定。列表占用可用空间，缩到放不下筛选栏时仅正文纵向滚动。
+.el-dialog.project-auth-dialog {
+  height: min(640px, calc(100dvh - 64px));
+
+  > .el-dialog__body {
+    display: flex;
+    flex-direction: column;
+  }
+}
+</style>
+
 <style lang="scss" scoped>
+.auth-tabs {
+  flex: 1 0 auto;
+  min-width: 0;
+
+  :deep(.el-tabs__content) {
+    display: flex;
+    flex: 1 0 auto;
+    overflow: visible;
+  }
+
+  .el-tab-pane {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    min-width: 0;
+  }
+
+  .el-table {
+    flex: 1 0 144px;
+    min-height: 144px;
+  }
+}
+.token-empty {
+  display: grid;
+  flex: 1 0 96px;
+  place-items: center;
+  margin: 0;
+  color: var(--tianshu-text-tertiary);
+  text-align: center;
+}
 .project-context {
   display: flex;
+  flex: none;
   justify-content: space-between;
   align-items: center;
   gap: 24px;
+  overflow-wrap: anywhere;
   padding: 12px 16px;
   margin-bottom: 16px;
   border: 1px solid var(--tianshu-info-border);
@@ -1445,6 +1490,7 @@ code {
 }
 .section-toolbar {
   display: flex;
+  flex-wrap: wrap;
   justify-content: space-between;
   align-items: center;
   gap: 16px;
@@ -1460,9 +1506,6 @@ code {
 }
 .auth-row-actions :deep(.el-button + .el-button) {
   margin-left: 0;
-}
-.token-toolbar {
-  flex-wrap: wrap;
 }
 .token-toolbar .el-select {
   width: min(320px, 100%);
@@ -1519,10 +1562,43 @@ code {
   border-radius: 4px;
   background: var(--tianshu-bg-soft);
 }
-@media (max-width: 1200px) {
+@container workspace-dialog (max-width: 960px) {
   .project-context {
     align-items: flex-start;
     flex-direction: column;
+    gap: 8px;
+  }
+  // 弹窗可独立于视口缩窄，宽操作列随表格横向滚动，避免遮挡鉴权信息。
+  .auth-tabs :deep(.el-table tr .el-table-fixed-column--right) {
+    position: relative !important;
+    inset-inline: auto !important;
+    z-index: auto;
+    &::before { display: none; }
+  }
+}
+@container workspace-dialog (max-width: 560px) {
+  .log-filter :deep(.el-form-item) {
+    display: flex;
+    flex-wrap: wrap;
+    margin-right: 0;
+  }
+  .log-filter :deep(.el-form-item__label) {
+    width: 80px;
+    justify-content: flex-start;
+  }
+  .log-filter :deep(.el-form-item__content) {
+    flex: 1 1 184px;
+  }
+  .log-filter :deep(.el-range-editor) {
+    width: 100%;
+    min-width: 0;
+    padding-inline: 4px;
+  }
+  .dialog-pagination {
+    display: flex;
+    flex-wrap: wrap;
+    row-gap: 4px;
+    :deep(.el-pager) { min-width: 0; overflow-x: auto; }
   }
 }
 </style>
