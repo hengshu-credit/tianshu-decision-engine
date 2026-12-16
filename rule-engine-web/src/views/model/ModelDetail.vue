@@ -105,8 +105,8 @@
       <el-descriptions-item label="文件大小">{{
         formatFileSize(model.modelFileSize)
       }}</el-descriptions-item>
-      <el-descriptions-item label="文件摘要">
-        <code class="model-digest">{{ model.modelDigest || '—' }}</code>
+      <el-descriptions-item label="文件校验值">
+        <model-digest :key="model.id" :value="model.modelDigest" />
       </el-descriptions-item>
       <el-descriptions-item label="样例校验">{{ modelSampleStatus }}</el-descriptions-item>
       <template v-if="isPythonModel">
@@ -116,7 +116,7 @@
           <el-button v-if="canEditPython" link type="primary" @click="openPythonConfig('runtime')">配置</el-button>
         </el-descriptions-item>
         <el-descriptions-item label="输入模式">{{ parsedModelConfig.entrypoint?.inputMode }}</el-descriptions-item>
-        <el-descriptions-item label="执行摘要"><code class="model-digest">{{ parsedModelConfig.executionDigest || '—' }}</code></el-descriptions-item>
+        <el-descriptions-item label="执行校验值"><model-digest execution :value="parsedModelConfig.executionDigest" /></el-descriptions-item>
         <el-descriptions-item label="生产运行状态"><el-button link type="primary" @click="openPythonRuntime">查看就绪节点</el-button></el-descriptions-item>
       </template>
       <el-descriptions-item
@@ -663,7 +663,7 @@
       <template v-else-if="pythonRuntime">
         <el-descriptions :column="1" size="small" border>
           <el-descriptions-item label="运行服务">{{ pythonRuntime.enabled ? '已启用' : '未启用' }}</el-descriptions-item>
-          <el-descriptions-item label="生产执行摘要"><code class="model-digest">{{ pythonRuntime.executionDigest || '暂无生效版本' }}</code></el-descriptions-item>
+          <el-descriptions-item label="生产执行校验值"><model-digest execution :value="pythonRuntime.executionDigest" empty-text="暂无生效版本" /></el-descriptions-item>
         </el-descriptions>
         <el-table :data="pythonRuntime.nodes || []" size="small" border empty-text="暂无节点就绪报告">
           <el-table-column prop="index" label="节点" /><el-table-column label="就绪状态"><template #default="{ row }">{{ row.ready ? '就绪' : '未就绪' }}</template></el-table-column>
@@ -980,6 +980,7 @@
       v-model="impactVisible"
       :model-id="model.id"
       :action="impactAction"
+      :from-sftp="replaceFromSftp"
       @confirmed="handleImpactConfirmed"
     />
   </div>
@@ -1028,6 +1029,7 @@ import OperandValueDisplay from '@/components/common/OperandValueDisplay.vue'
 import ContentExpression from '@/components/common/ContentExpression.vue'
 import ResourcePreflightPanel from '@/components/common/ResourcePreflightPanel.vue'
 import ModelImpactDialog from '@/components/model/ModelImpactDialog.vue'
+import ModelDigest from '@/components/model/ModelDigest.vue'
 import PythonModelFiles from '@/components/model/PythonModelFiles.vue'
 import PythonConfigDialog from '@/components/model/PythonConfigDialog.vue'
 import PythonTestInput from '@/components/model/PythonTestInput.vue'
@@ -1176,6 +1178,7 @@ export default {
     OperandValueDisplay,
     ContentExpression,
     ModelImpactDialog,
+    ModelDigest,
     PythonModelFiles, PythonConfigDialog, PythonTestInput, PythonVersionFilesDiff,
     ElIconArrowDown,
     ElIconInfo,

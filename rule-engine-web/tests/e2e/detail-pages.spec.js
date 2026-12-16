@@ -588,6 +588,113 @@ test('离开缓存规则详情后不再读取旧修订字段', async ({ page }) 
   errors.assertClean()
 })
 
+test('模型影响确认区分规则引用与已保存副本，技术详情默认收起，确认后再选文件', async ({ page }, testInfo) => {
+  const origin = process.env.E2E_DEV_BASE_URL || 'http://tianshu.local'
+  const apiData = createDetailApiData()
+  const startNode = { id: 'MODEL:41', type: 'MODEL', refId: 41, label: '信用评分模型', code: 'credit_score' }
+  const digest = 'abcd'.repeat(16)
+  const fileDigest = '0123'.repeat(16)
+  apiData.get('/api/rule/model/41').modelDigest = fileDigest
+  apiData.set('POST /api/rule/model/impact/41', ({ url }) => {
+    const action = url.searchParams.get('action')
+    const replacing = action === 'REPLACE'
+    const nodes = replacing ? [
+      { id: 'RULE:101', type: 'RULE', refId: 101, label: '授信准入规则' },
+      { id: 'VARIABLE:7', type: 'VARIABLE', refId: 7, label: '信用评分' },
+    ] : []
+    return {
+      analysisToken: 'model-impact-' + action, impactDigest: digest,
+      reportJson: JSON.stringify({
+        action, resourceType: 'MODEL', resourceId: 41, lineage: { startNode, nodes: [startNode, ...nodes] },
+        revisionReferences: replacing ? [
+          { definitionId: 101, revisionId: 117, revisionNo: 7, state: 'PUBLISHED', paths: ['$.a'] },
+          { definitionId: 101, revisionId: 118, revisionNo: 8, state: 'DRAFT', paths: ['$.a', '$.b'] },
+        ] : [],
+        frozenArtifactReferences: [18, 20].map(artifactId => ({ artifactId, sourceVersion: 1, immutable: true })),
+      }),
+    }
+  })
+  const { assertClean } = await installDistRoutes(page, { origin, liveStatic: !!process.env.E2E_DEV_BASE_URL, apiData })
+  await page.goto(origin + '/#/model')
+  const row = page.getByRole('row').filter({ hasText: '信用评分模型' })
+  await row.getByRole('button', { name: '详情', exact: true }).click()
+  const fileCheck = page.locator('.model-checksum')
+  await expect(fileCheck.locator('code')).toBeHidden()
+  await fileCheck.getByText('核对文件内容').click()
+  await expect(fileCheck.locator('code')).toHaveText(fileDigest)
+  await expect(fileCheck.locator('p')).toContainText('文件内容相同')
+  await fileCheck.getByText('核对文件内容').click()
+  await page.getByRole('button', { name: '替换模型文件', exact: true }).click()
+  const dialog = page.getByRole('dialog', { name: '模型引用影响确认' })
+  const confirm = dialog.getByTestId('confirm-impact')
+  await expect(dialog).toContainText('1 条规则的 2 个修订')
+  await expect(dialog.locator('a').filter({ hasText: '授信准入规则' })).toHaveAttribute('href', '#/rule/101')
+  await expect(dialog).toContainText('2 份决策制品已保存模型副本')
+  await expect(dialog).toContainText('制品 #18、#20')
+  await expect(dialog.locator('pre, code')).toHaveCount(0)
+  await expect(confirm).toBeDisabled()
+  await dialog.locator('.el-dialog').screenshot({ path: testInfo.outputPath('impact-replace.png') })
+  const handle = dialog.getByRole('separator', { name: '拖拽调整弹窗大小' })
+  const initial = await dialog.locator('.el-dialog').boundingBox()
+  await handle.press('ArrowRight')
+  await handle.press('ArrowDown')
+  const resized = await dialog.locator('.el-dialog').boundingBox()
+  expect(resized.width).toBeGreaterThan(initial.width)
+  expect(resized.height).toBeGreaterThan(initial.height)
+  await dialog.getByText('另有 1 项下游关联').click()
+  await expect(dialog.getByText('变量 · 信用评分')).toBeVisible()
+  await dialog.getByText('技术详情').click()
+  await expect(dialog.locator('code')).toHaveText(digest)
+  await expect(dialog.locator('pre')).toContainText('frozenArtifactReferences')
+  await page.setViewportSize({ width: 375, height: 760 })
+  await expect.poll(() => dialog.locator('.el-dialog__body').evaluate(el => el.scrollWidth - el.clientWidth)).toBe(0)
+  await dialog.getByText('技术详情').click()
+  await dialog.getByText('我已核对引用关系，了解本次操作的影响').click()
+  await expect(dialog.getByRole('checkbox')).toBeChecked()
+  await dialog.locator('.el-dialog').screenshot({ path: testInfo.outputPath('impact-mobile.png') })
+  await expect(confirm).toBeEnabled()
+  const chooser = page.waitForEvent('filechooser')
+  await confirm.click()
+  await (await chooser).setFiles([])
+  await expect(dialog).toBeHidden()
+  await page.setViewportSize({ width: 1280, height: 900 })
+  await page.getByRole('button', { name: '从 SFTP 替换' }).click()
+  await expect(confirm).toHaveText('填写 SFTP 路径')
+  await expect(confirm).toBeDisabled()
+  await dialog.getByRole('button', { name: '取消' }).click()
+  await page.locator('a.uiue-detail-back').click()
+  await row.getByRole('button', { name: '删除', exact: true }).click()
+  await expect(dialog).toContainText('删除模型 · 信用评分模型')
+  await expect(dialog).toContainText('本次检查未发现引用此模型的规则修订')
+  await expect(dialog).toContainText('本次操作不会改写它们')
+  await expect(confirm).toHaveText('继续删除')
+  await expect(confirm).toBeDisabled()
+  await dialog.getByRole('button', { name: '取消' }).click()
+  assertClean()
+})
+
+test('模型详情区分文件、运行配置和当前生产版本的校验值', async ({ page }) => {
+  const origin = process.env.E2E_DEV_BASE_URL || 'http://tianshu.local'
+  const apiData = createDetailApiData()
+  Object.assign(apiData.get('/api/rule/model/41'), {
+    modelFormat: 'PYTHON_PACKAGE', modelDigest: 'a'.repeat(64),
+    modelConfig: JSON.stringify({ executionDigest: 'b'.repeat(64), environmentVersionId: 'env1' }),
+  })
+  apiData.set('/api/rule/python-environment/env1', { name: '评分环境' })
+  apiData.set('/api/rule/model/41/runtime-status', { enabled: true, executionDigest: 'c'.repeat(64), nodes: [] })
+  const { assertClean } = await installDistRoutes(page, { origin, liveStatic: !!process.env.E2E_DEV_BASE_URL, apiData })
+  await page.goto(origin + '/#/model/41')
+  const execution = page.locator('main .model-checksum').filter({ hasText: '核对运行版本' })
+  await execution.locator('summary').click()
+  await expect(execution.locator('code')).toHaveText('b'.repeat(64))
+  await expect(execution.locator('p')).toContainText('运行环境、入口或配置变化')
+  await page.getByRole('button', { name: '查看就绪节点' }).click()
+  const current = page.getByRole('dialog', { name: 'Python 生产运行状态' }).locator('.model-checksum')
+  await current.locator('summary').click()
+  await expect(current.locator('code')).toHaveText('c'.repeat(64))
+  assertClean()
+})
+
 test('模型详情加载输入输出字段且字段内容可复制', async ({ page }) => {
   const errors = await openDetailPage(page, '/model/41')
   await expect(page.getByText('credit_score', { exact: true }).first()).toBeVisible()
