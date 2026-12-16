@@ -7,22 +7,23 @@
     <navigation-brand :brand="brand" :compact="compact" />
 
     <nav class="sidebar-menu" aria-label="主导航">
-      <button
+      <route-button
         v-for="menu in menus"
         :key="menu.index"
-        type="button"
+        bare
+        :to="menu.target || menu.index"
         class="sidebar-menu__item"
         :class="{ 'is-active': activeMenu === menu.index }"
         :data-menu-path="menu.index"
         :title="compact ? menu.label : ''"
         :aria-label="menu.label"
-        @click="$emit('navigate', menu.index)"
+        :navigate="() => $emit('navigate', menu.target || menu.index)"
         @mouseenter="$emit('preload', menu.index)"
         @focus="$emit('preload', menu.index)"
       >
         <app-icon :name="menu.icon" class="menu-icon" />
         <span v-if="!compact" class="menu-label">{{ menu.label }}</span>
-      </button>
+      </route-button>
       <button
         type="button"
         class="sidebar-collapse"

@@ -146,7 +146,7 @@ test('全部业务页面在密集桌面宽度下保持可读、可操作且无�
         }))
 
       const unnamedIconButtons = Array.from(
-        document.querySelectorAll('button')
+        document.querySelectorAll('button, a.route-button[href]')
       )
         .filter(isVisible)
         .filter((element) => !(element.innerText || '').trim())

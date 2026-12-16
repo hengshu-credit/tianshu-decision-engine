@@ -36,9 +36,9 @@
           :value="project.id"
         />
       </el-select>
-      <el-button link type="primary" @click="goWorkbench">
+      <route-button link type="primary" :to="'/project/' + currentProject.id">
         返回项目工作台
-      </el-button>
+      </route-button>
       <el-button link @click="leaveContext">退出项目范围</el-button>
     </div>
   </section>
@@ -140,10 +140,6 @@ export default {
           : null
         this.$message.error(e.message || '切换项目失败')
       }
-    },
-    goWorkbench() {
-      if (!this.currentProject) return
-      this.$router.push('/project/' + this.currentProject.id)
     },
     leaveContext() {
       const query = { ...this.$route.query }

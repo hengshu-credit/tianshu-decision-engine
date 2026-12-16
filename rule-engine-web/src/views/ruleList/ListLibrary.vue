@@ -170,13 +170,13 @@
           </template>
           <el-table-column fixed="right" class-name="table-operation-column" :show-overflow-tooltip="false" label="操作" :width="operationColumnWidth(['详情', '编辑', '版本', '发布', '删除'])" align="center">
             <template v-slot="{ row }">
-              <el-button
+              <route-button
               link
               data-action="detail"
               size="small"
               type="primary"
-              @click="$router.push('/list/' + row.id)"
-                >详情</el-button
+              :to="'/list/' + row.id"
+                >详情</route-button
               >
               <el-button
                 v-permission="'list:edit'"

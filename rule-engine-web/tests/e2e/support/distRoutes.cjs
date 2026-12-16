@@ -200,12 +200,17 @@ async function installDistRoutes(page, options = {}) {
   const unmatchedRequests = []
   const pageErrors = []
   const consoleErrors = []
-  page.on('pageerror', error => pageErrors.push(error.message))
-  page.on('console', message => {
-    if (message.type() === 'error') consoleErrors.push(message.text())
-    if (message.type() === 'warning' && /Failed to resolve (component|directive)/.test(message.text())) consoleErrors.push(message.text())
-  })
-  await page.route(`${options.origin || 'http://tianshu.local'}/**`, async route => {
+  function watchPage(target) {
+    target.on('pageerror', error => pageErrors.push(error.message))
+    target.on('console', message => {
+      if (message.type() === 'error') consoleErrors.push(message.text())
+      if (message.type() === 'warning' && /Failed to resolve (component|directive)/.test(message.text())) consoleErrors.push(message.text())
+    })
+  }
+  watchPage(page)
+  if (options.includePopups) page.context().on('page', watchPage)
+  const routing = options.includePopups ? page.context() : page
+  await routing.route(`${options.origin || 'http://tianshu.local'}/**`, async route => {
     const url = new URL(route.request().url())
     if (url.pathname.startsWith('/api/')) {
       const method = route.request().method()

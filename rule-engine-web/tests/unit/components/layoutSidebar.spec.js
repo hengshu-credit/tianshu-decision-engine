@@ -60,6 +60,11 @@ describe('LayoutSidebar', () => {
     const ruleItem = wrapper.find('[data-menu-path="/rule"]')
 
     expect(ruleItem.classes()).toContain('is-active')
+    expect(ruleItem.element.tagName).toBe('A')
+    expect(ruleItem.attributes('href')).toBe('#/rule')
+    ruleItem.element.addEventListener('click', event => event.preventDefault(), { once: true })
+    await ruleItem.trigger('click', { ctrlKey: true })
+    expect(wrapper.emitted('navigate')).toBeUndefined()
     await ruleItem.trigger('click')
     expect(wrapper.emitted('navigate')[0]).toEqual(['/rule'])
     wrapper.unmount()

@@ -9,13 +9,13 @@
     <!-- 页面头部 -->
     <div class="uiue-detail-header rule-detail-header">
       <div class="uiue-detail-header__title">
-        <el-button
+        <route-button
           size="small"
           :icon="ElIconBack"
           class="uiue-detail-back"
           aria-label="返回"
           title="返回规则列表"
-          @click="$router.push('/rule')"
+          to="/rule"
         />
         <h2 style="margin: 0">{{ rule.ruleName || '规则详情' }}</h2>
       </div>
@@ -163,6 +163,7 @@
       v-if="lifecycleRevision.id"
       class="governance-section"
       :lifecycle-revision="lifecycleRevision"
+      :designer-location="designerLocation('REVISION', lifecycleRevision.id)"
       :validation-report="preflightReport"
       :online-artifact-digest="publishedRevision.artifactDigest || ''"
       :online-revision="publishedRevision"
@@ -214,11 +215,11 @@
           @click="loadRepairPreview"
           >查看修复预览</el-button
         >
-        <el-button
+        <route-button
           size="small"
           type="primary"
-          @click="createLegacyDraft"
-          >进入设计</el-button
+          :to="designerLocation()" :navigate="createLegacyDraft"
+          >进入设计</route-button
         >
       </div>
       <div v-if="repairPreview.previewDigest" class="legacy-repair-preview">
@@ -226,7 +227,7 @@
           可恢复引用：{{ (repairPreview.recoverableReferenceKeys || []).length }}；
           未解析输入：{{ (repairPreview.unresolvedInputs || []).length }}
         </div>
-        <el-button
+        <route-button
           v-if="
             repairPreview.sourceRevisionId &&
             !(repairPreview.unresolvedInputs || []).length
@@ -234,8 +235,8 @@
           size="small"
           type="primary"
           :loading="repairSaving"
-          @click="openRevisionDesigner({ id: repairPreview.sourceRevisionId })"
-          >在设计页处理引用</el-button
+          :to="designerLocation('REVISION', repairPreview.sourceRevisionId)" :navigate="() => openRevisionDesigner({ id: repairPreview.sourceRevisionId })"
+          >在设计页处理引用</route-button
         >
       </div>
     </el-card>
@@ -1280,13 +1281,13 @@
               @click="restoreHistoricalVersion(row)"
               >恢复并编辑</el-button
             >
-            <el-button
+            <route-button
               link
               size="small"
               type="info"
               :disabled="forkingDesignerSource"
-              @click="openVersionDesigner(row)"
-              >查看设计</el-button
+              :to="designerLocation('VERSION', row.id)" :navigate="() => openVersionDesigner(row)"
+              >查看设计</route-button
             >
           </template>
         </el-table-column>
@@ -2334,21 +2335,26 @@ export default {
       const mode = await chooseVersionRestore(row.businessVersion || row.version)
       if (mode) await this.openDesignerSource('VERSION', row.id, true, mode)
     },
+    designerLocation(sourceType, sourceId, restoreMode) {
+      const name = this.designerRouteName(this.rule.modelType)
+      if (!name || !this.rule.id) return null
+      return {
+        name,
+        params: { id: String(this.rule.id) },
+        query: sourceType ? { sourceType, sourceId: String(sourceId), ...(restoreMode ? { restoreMode } : {}) } : {},
+      }
+    },
     async openDesignerSource(sourceType, sourceId, invalidatePendingFork = true, restoreMode) {
       if (invalidatePendingFork) {
         this.designerForkRequestId++
         this.forkingDesignerSource = false
       }
-      const routeName = this.designerRouteName(this.rule.modelType)
-      if (!routeName) {
+      const target = this.designerLocation(sourceType, sourceId, restoreMode)
+      if (!target) {
         this.$message.error('当前规则模型类型没有可用的设计器入口')
         return
       }
-      await this.$router.push({
-        name: routeName,
-        params: { id: String(this.rule.id) },
-        query: { sourceType, sourceId: String(sourceId), ...(restoreMode ? { restoreMode } : {}) },
-      })
+      await this.$router.push(target)
       this.versionVisible = false
     },
     async forkDesignerSource(sourceType, sourceId) {

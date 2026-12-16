@@ -100,13 +100,13 @@
       <el-table-column class-name="table-operation-column" :show-overflow-tooltip="false" label="操作" :width="operationColumnWidth(['进入', '编辑', '版本', '发布', '鉴权', 'API', '删除'])" align="center" fixed="right">
         <template v-slot="{ row }">
           <div class="table-operation-group project-action-links">
-            <el-button
+            <route-button
               link
               data-action="detail"
               size="small"
               type="success"
-              @click="$router.push('/project/' + row.id)"
-              >进入</el-button
+              :to="'/project/' + row.id"
+              >进入</route-button
             >
             <el-button v-permission="{ code: 'project:edit', projectId: row.id, scope: 'PROJECT' }" link data-action="edit" size="small" type="primary" @click="editWorkspace('PROJECT', row, handleEdit)"
               >编辑</el-button

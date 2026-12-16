@@ -378,8 +378,10 @@ test('SFTP 标签切换保留显式项目范围，键盘切换也能跳转', asy
     apiData: new Map([['/api/rule/sftp/list', { records: [], total: 0 }]]),
   })
   await page.goto(`${origin}/#/sftp?projectId=1`)
+  await expect(page.getByRole('tab', { name: '查询日志', exact: true }).locator('a')).toHaveAttribute('href', '#/sftp/logs?projectId=1')
   await page.getByRole('tab', { name: '查询日志', exact: true }).click()
   await expect(page).toHaveURL(`${origin}/#/sftp/logs?projectId=1`)
+  await expect(page.getByRole('tab', { name: '数据源配置', exact: true }).locator('a')).toHaveAttribute('href', '#/sftp?projectId=1')
   await expect(page.getByRole('tab', { name: '查询日志', exact: true })).toHaveAttribute('aria-selected', 'true')
   await page.getByRole('tab', { name: '查询日志', exact: true }).focus()
   await page.keyboard.press('ArrowLeft')

@@ -10,7 +10,7 @@ describe('函数签名影响说明', () => {
   beforeEach(() => { inspectFunctionImpact.mockReset() })
   function mountPanel(props, mocks = {}) {
     return mount(FunctionImpactPanel, { props, mocks, stubs: {
-      'el-button': { emits: ['click'], template: '<button @click="$emit(\'click\')"><slot /></button>' },
+      'el-button': { emits: ['click'], template: '<button @click="$emit(\'click\', $event)"><slot /></button>' },
       'el-alert': { props: ['title'], template: '<div role="alert">{{ title }}</div>' },
     } })
   }

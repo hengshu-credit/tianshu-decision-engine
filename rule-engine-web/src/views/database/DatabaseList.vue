@@ -95,13 +95,13 @@
             <div class="btn-right">
           <table-column-settings v-model="tableColumnOrders.databaseColumns" :columns="databaseColumns" storage-key="tianshu:table-columns:database-list" />
               <governance-workspace-toolbar resource-type="DATABASE" />
-              <el-button
+              <route-button
                 v-permission="'database:create'"
                 type="primary"
                 size="small"
                 :icon="ElIconPlus"
-                @click="handleCreate"
-                >新建数据库</el-button
+                :to="createLocation()" :navigate="handleCreate"
+                >新建数据库</route-button
               >
             </div>
           </div>
@@ -210,14 +210,14 @@
                 @click="openQuery(row)"
                 >查询</el-button
               >
-              <el-button
+              <route-button
                 v-permission="{ code: 'database:edit', projectId: row.projectId, scope: row.scope }"
                 link
                 data-action="edit"
                 size="small"
                 type="warning"
-                @click="handleEdit(row)"
-                >编辑</el-button
+                :to="'/database/' + row.id"
+                >编辑</route-button
               >
               <el-button v-permission="{ code: 'database:test', projectId: row.projectId, scope: row.scope }"
                 link
@@ -665,19 +665,11 @@ export default {
         }
       this.loadData()
     },
-    handleCreate() {
-      if (!this.contextProjectId) {
-        this.$router.push('/database/new')
-        return
-      }
-      this.$router.push({
-        path: '/database/new',
-        query: { projectId: this.contextProjectId },
-      })
+    createLocation() {
+      const path = '/database/new'
+      return this.contextProjectId ? { path, query: { projectId: this.contextProjectId } } : path
     },
-    handleEdit(row) {
-      this.$router.push('/database/' + row.id)
-    },
+    handleCreate() { this.$router.push(this.createLocation()) },
     handleDelete(row) {
       this.$confirm(
         '确定删除数据库数据源「' + row.datasourceName + '」?',

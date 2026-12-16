@@ -8,17 +8,17 @@
         <el-form-item label="关键词"><el-input v-model="filters.keyword" clearable placeholder="标题或正文" style="width:180px" /></el-form-item>
         <el-form-item><el-button type="primary" @click="search">查询</el-button><el-button @click="reset">重置</el-button></el-form-item>
       </el-form>
-      <div class="uiue-btn-bar"><div class="btn-right"><table-column-settings v-model="columns" :columns="columnOptions" storage-key="tianshu:table-columns:ledger-articles" /><el-button size="small" @click="load">刷新</el-button><el-button v-if="canWrite" type="primary" size="small" @click="create">新建文章</el-button></div></div>
+      <div class="uiue-btn-bar"><div class="btn-right"><table-column-settings v-model="columns" :columns="columnOptions" storage-key="tianshu:table-columns:ledger-articles" /><el-button size="small" @click="load">刷新</el-button><route-button v-if="canWrite" type="primary" size="small" :to="{ path: '/ledger/articles/new', query: { projectId: filters.projectId || undefined } }">新建文章</route-button></div></div>
     </div>
     <el-table :data="records" row-key="id" class="management-table" size="small" border :aria-busy="loading">
       <template v-for="column in columns" :key="column">
-        <el-table-column v-if="column === 'title'" label="文章标题" min-width="250"><template #default="{ row }"><el-button link type="primary" @click="open(row)">{{ row.title || '未命名草稿' }}</el-button><div class="ledger-table-summary">{{ row.summary }}</div></template></el-table-column>
+        <el-table-column v-if="column === 'title'" label="文章标题" min-width="250"><template #default="{ row }"><route-button link type="primary" :to="articleLocation(row)">{{ row.title || '未命名草稿' }}</route-button><div class="ledger-table-summary">{{ row.summary }}</div></template></el-table-column>
         <el-table-column v-if="column === 'status'" label="状态" width="145"><template #default="{ row }"><el-tag :type="row.publishedVersion ? 'success' : 'info'">{{ row.publishedVersion ? `已发布 v${row.publishedVersion}` : '未发布' }}</el-tag><el-tag v-if="row.hasDraft" type="warning">有草稿</el-tag></template></el-table-column>
         <el-table-column v-if="column === 'scope'" label="归属" min-width="135"><template #default="{ row }">{{ row.scope === 'PRIVATE' ? '仅自己' : row.scope === 'GLOBAL' ? '全局' : row.projectName || `项目 #${row.projectId}` }}</template></el-table-column>
         <el-table-column v-if="column === 'owner'" prop="ownerName" label="作者" width="110" />
         <el-table-column v-if="column === 'time'" label="更新时间" width="170"><template #default="{ row }">{{ time(row.updateTime) }}</template></el-table-column>
       </template>
-      <el-table-column label="操作" :width="operationColumnWidth(['继续编辑', '发布', '版本', '删除草稿'])" fixed="right" class-name="table-operation-column"><template #default="{ row }"><div class="table-operation-group"><el-button v-if="row.canEdit" link type="primary" @click="edit(row)">{{ row.hasDraft ? '继续编辑' : '编辑' }}</el-button><el-button v-if="row.canEdit && row.hasDraft" link type="success" @click="edit(row, true)">发布</el-button><ledger-versions :article-id="row.id" @changed="load" /><el-button v-if="row.canEdit && row.hasDraft" link type="danger" @click="discard(row)">删除草稿</el-button></div></template></el-table-column>
+      <el-table-column label="操作" :width="operationColumnWidth(['继续编辑', '发布', '版本', '删除草稿'])" fixed="right" class-name="table-operation-column"><template #default="{ row }"><div class="table-operation-group"><route-button v-if="row.canEdit" link type="primary" :to="editLocation(row)">{{ row.hasDraft ? '继续编辑' : '编辑' }}</route-button><route-button v-if="row.canEdit && row.hasDraft" link type="success" :to="editLocation(row, true)">发布</route-button><ledger-versions :article-id="row.id" @changed="load" /><el-button v-if="row.canEdit && row.hasDraft" link type="danger" @click="discard(row)">删除草稿</el-button></div></template></el-table-column>
       <template #empty><el-empty description="暂无文章，可新建文章并保存草稿" /></template>
     </el-table>
     <el-pagination :current-page="page" :page-size="size" :total="total" layout="total, prev, pager, next" @current-change="changePage" />
@@ -47,9 +47,13 @@ export default {
     search() { this.page = 1; this.load() }, changePage(page) { this.page = page; this.load() },
     scopeChanged() { if (this.filters.scope !== 'PROJECT') this.filters.projectId = null; this.search() },
     reset() { this.filters = { scope: this.projectId ? 'PROJECT' : '', projectId: this.projectId, status: '', keyword: '' }; this.search() },
-    create() { this.$router.push({ path: '/ledger/articles/new', query: { projectId: this.filters.projectId || undefined } }) },
-    edit(row, publish = false) { this.$router.push({ path: `/ledger/articles/${row.id}/edit`, query: { publish: publish ? '1' : undefined } }) },
-    open(row) { if (row.hasDraft && row.canEdit) this.edit(row); else if (row.publishedRevisionId) this.$router.push({ path: `/ledger/articles/${row.id}`, query: { revisionId: row.publishedRevisionId } }) },
+    editLocation(row, publish = false) {
+      return { path: '/ledger/articles/' + row.id + '/edit', query: { publish: publish ? '1' : undefined } }
+    },
+    articleLocation(row) {
+      if (row.hasDraft && row.canEdit) return this.editLocation(row)
+      return row.publishedRevisionId ? { path: '/ledger/articles/' + row.id, query: { revisionId: row.publishedRevisionId } } : null
+    },
     async discard(row) { try { await this.$confirm('删除此私有草稿？已发布文章及历史版本保持不变。', '删除草稿'); await discardLedgerDraft(row.id, row.version); this.$message.success('草稿已删除'); this.load() } catch { /* 用户取消或 request 已提示。 */ } },
   },
 }

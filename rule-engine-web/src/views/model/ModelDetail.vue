@@ -3,13 +3,13 @@
     <!-- 页面头部 -->
     <div class="uiue-detail-header model-detail-header">
       <div class="uiue-detail-header__title">
-        <el-button
+        <route-button
           size="small"
           :icon="ElIconBack"
           class="uiue-detail-back"
           aria-label="返回"
           title="返回模型列表"
-          @click="$router.push('/model')"
+          to="/model"
         />
         <h2 style="margin: 0">{{ model.modelName || '模型详情' }}</h2>
       </div>

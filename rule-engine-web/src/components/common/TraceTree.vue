@@ -80,7 +80,7 @@
             {{ ruleTraceStatusLabel(ruleTraceFrame.status) }}
           </span>
           <span>{{ ruleTraceFrame.durationMs || 0 }} ms</span>
-          <el-button v-if="frameRuleLocation" link type="primary" @click="$router.push(frameRuleLocation)">查看规则配置</el-button>
+          <route-button v-if="frameRuleLocation" link type="primary" :to="frameRuleLocation">查看规则配置</route-button>
         </div>
       </div>
 

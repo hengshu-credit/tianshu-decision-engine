@@ -165,22 +165,24 @@
       <el-table-column class-name="table-operation-column" :show-overflow-tooltip="false" label="操作" :width="operationColumnWidth(['详情', '设计', '版本', '发布', contextProjectId ? '移出项目' : '删除'])" align="center" fixed="right">
         <template v-slot="{ row }">
           <div class="table-operation-group">
-            <el-button
+            <route-button
               link
               data-action="detail"
               size="small"
               type="primary"
-              @click="handleDetail(row)"
-              >详情</el-button
+              :to="detailLocation(row)"
+              :navigate="() => handleDetail(row)"
+              >详情</route-button
             >
-            <el-button
+            <route-button
               link
               data-action="inspect"
               size="small"
               type="info"
               data-testid="view-rule"
-              @click="handleView(row)"
-              >设计</el-button
+              :to="ruleDesignerLocation(row)"
+              :navigate="() => handleView(row)"
+              >设计</route-button
             >
             <governance-publish-action resource-type="RULE" :model-type="row.modelType" :resource-id="row.id" />
             <el-button
@@ -591,6 +593,7 @@ export default {
         this.creating = false
       }
     },
+    ruleDesignerLocation,
     handleView(row) {
       const location = ruleDesignerLocation(row)
       if (!location) {
@@ -599,9 +602,8 @@ export default {
       }
       this.$router.push(location)
     },
-    handleDetail(row) {
-      this.$router.push(`/rule/${row.definitionId || row.id}`)
-    },
+    detailLocation(row) { return '/rule/' + (row.definitionId || row.id) },
+    handleDetail(row) { this.$router.push(this.detailLocation(row)) },
     isProjectBinding(row) {
       return Boolean(this.contextProjectId) && row.scope === 'GLOBAL'
     },

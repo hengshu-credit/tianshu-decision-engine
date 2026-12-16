@@ -208,8 +208,8 @@
                   {{ modelRuntimeStateLabel(row) }}
                 </el-tag>
               </el-tooltip>
-              <el-button v-else-if="row.modelFormat === 'PYTHON_PACKAGE'" size="small" link type="primary"
-                @click="$router.push({ path: '/model/' + row.id, query: { runtime: '1' } })">查看运行状态</el-button>
+              <route-button v-else-if="row.modelFormat === 'PYTHON_PACKAGE'" size="small" link type="primary"
+                :to="{ path: '/model/' + row.id, query: { runtime: '1' } }">查看运行状态</route-button>
               <span v-else>—</span>
             </template>
           </el-table-column>
@@ -261,13 +261,13 @@
           </template>
           <el-table-column class-name="table-operation-column" :show-overflow-tooltip="false" label="操作" :width="operationColumnWidth(['详情', '编辑', '版本', '发布', '转为全局', '删除'])" align="center" fixed="right">
             <template v-slot="{ row }">
-              <el-button
+              <route-button
                 link
                 data-action="detail"
                 size="small"
                 type="primary"
-                @click="$router.push('/model/' + row.id)"
-                >详情</el-button
+                :to="'/model/' + row.id"
+                >详情</route-button
               >
               <el-button v-permission="{ code: 'model:edit', projectId: row.projectId, scope: row.scope }"
                 link

@@ -36,14 +36,14 @@
     </div>
 
     <div class="action-row">
-      <el-button v-if="lifecycleRevision.id" data-testid="view-design" :disabled="actionLoading" @click="emitAction('view-design')">{{ state === 'DRAFT' ? '进入设计' : '查看设计' }}</el-button>
+      <route-button v-if="lifecycleRevision.id" data-testid="view-design" :disabled="actionLoading" :to="designerLocation" :navigate="() => emitAction('view-design')">{{ state === 'DRAFT' ? '进入设计' : '查看设计' }}</route-button>
       <el-button v-if="state === 'DRAFT'" data-testid="preflight" @click="emitAction('preflight')">发布前校验</el-button>
       <el-button v-if="state === 'DRAFT'" v-permission="{ allOf: ['approval:submit', 'rule:submit'] }" data-testid="submit" type="primary" @click="emitAction('submit')">提交评审</el-button>
-      <el-button v-if="state === 'REVIEW' && approvalRequestId" data-testid="go-approval" type="primary" @click="emitAction('go-approval')">前往统一审批</el-button>
+      <route-button v-if="state === 'REVIEW' && approvalRequestId" data-testid="go-approval" type="primary" :to="'/approval/' + approvalRequestId" :navigate="() => emitAction('go-approval')">前往统一审批</route-button>
       <el-button v-if="state === 'REVIEW' && !approvalRequestId" v-permission="'rule:approve'" data-testid="reject" :disabled="!comment.trim()" @click="emitAction('reject')">驳回本次申请</el-button>
       <el-button v-if="state === 'REVIEW' && !approvalRequestId" v-permission="'rule:approve'" data-testid="approve" type="primary" :disabled="approvalReasonMissing" @click="emitAction('approve')">批准并固化制品</el-button>
       <el-button v-if="state === 'APPROVED'" v-permission="'rule:submit'" data-testid="publish" type="primary" @click="emitAction('publish')">发布修订 v{{ lifecycleRevision.revisionNo }}</el-button>
-      <el-button v-if="['APPROVED', 'PUBLISHED', 'OFFLINE'].includes(state)" data-testid="edit-design" :loading="actionLoading" :disabled="actionLoading" @click="emitAction('edit-design')">基于此修订编辑</el-button>
+      <route-button v-if="['APPROVED', 'PUBLISHED', 'OFFLINE'].includes(state)" data-testid="edit-design" :loading="actionLoading" :disabled="actionLoading" :to="designerLocation" :navigate="() => emitAction('edit-design')">基于此修订编辑</route-button>
       <el-button v-if="['APPROVED', 'PUBLISHED', 'OFFLINE'].includes(state) && lifecycleRevision.artifactId" v-permission="'rule:download'" data-testid="download" @click="emitAction('download')">下载制品</el-button>
       <el-button v-if="['APPROVED', 'PUBLISHED', 'OFFLINE'].includes(state) && lifecycleRevision.artifactId" v-permission="{ allOf: ['rule:download', 'transfer:export'] }" data-testid="migration-download" @click="emitAction('migration-download')">下载当前配置迁移包</el-button>
       <el-button v-if="state === 'PUBLISHED'" v-permission="'rule:submit'" data-testid="offline" @click="emitAction('offline')">下线</el-button>
@@ -55,6 +55,7 @@
 export default {
   name: 'RuleLifecyclePanel',
   props: {
+    designerLocation: { type: Object, default: null },
     lifecycleRevision: { type: Object, default: () => ({ state: 'DRAFT' }) },
     validationReport: { type: Object, default: null },
     onlineArtifactDigest: { type: String, default: '' },

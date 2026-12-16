@@ -255,7 +255,7 @@ export default {
       const panelLeft = Math.max(0, Math.min(rect.left, document.documentElement.clientWidth - panelWidth))
       const panelHeight = parseFloat(getComputedStyle(wrap).maxHeight)
       const toolbar = reference.closest('.uiue-filter-toolbar, .tab-filter-row')
-      const buttons = toolbar?.querySelectorAll('button.el-button') || []
+      const buttons = toolbar?.querySelectorAll('button.el-button, a.el-button[href]') || []
       // 只检查候选层所在的水平范围。其他列换行不影响输入框与弹层之间的距离。
       const overlapsAction = Array.from(buttons).some(button => {
         const action = button.getBoundingClientRect()

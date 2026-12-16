@@ -2,13 +2,13 @@
   <div class="uiue-list-page" :class="{ 'management-list-page': activeProjectTab === 'rules' }">
     <div class="uiue-detail-header">
       <div class="uiue-detail-header__title">
-        <el-button
+        <route-button
           size="small"
           :icon="ElIconBack"
           class="uiue-detail-back"
           aria-label="返回"
           title="返回项目列表"
-          @click="$router.push('/project')"
+          to="/project"
         />
         <h2 style="margin: 0">
           {{ project ? project.projectName : '加载中...' }}
@@ -215,22 +215,23 @@
       <el-table-column class-name="table-operation-column" :show-overflow-tooltip="false" label="操作" :width="operationColumnWidth(['详情', '查看', '版本', '发布', '移出项目', '删除'])" align="center" fixed="right">
         <template v-slot="{ row }">
           <div class="table-operation-group">
-            <el-button
+            <route-button
               link
               data-action="detail"
               size="small"
               type="primary"
-              @click="detail(row)"
-              >详情</el-button
+              :to="{ name: 'RuleDetail', params: { id: row.definitionId || row.id } }"
+              >详情</route-button
             >
-            <el-button
+            <route-button
               link
               data-action="inspect"
               size="small"
               type="info"
               data-testid="view-rule"
-              @click="viewRule(row)"
-              >查看</el-button
+              :to="ruleDesignerLocation(row)"
+              :navigate="() => viewRule(row)"
+              >查看</route-button
             >
             <governance-publish-action resource-type="RULE" :resource-id="row.definitionId || row.id" />
             <el-button
@@ -484,7 +485,7 @@ import RemoteFilterSelect from '@/components/RemoteFilterSelect.vue'
 import { ruleDesignerLocation } from '@/utils/ruleDesignerNavigation'
 import { removeProjectRuleBinding } from '@/utils/projectRuleBinding'
 import RuleModelTypeHelp from '@/components/rule/RuleModelTypeHelp.vue'
-import { canUseWorkbenchAction, workbenchActionRoute } from '@/utils/workbenchActions'
+import { canUseWorkbenchAction, workbenchActionLocation } from '@/utils/workbenchActions'
 import { operationColumnWidth as getOperationColumnWidth } from '@/utils/operationColumnWidth'
 export default {
   name: 'ProjectDetail',
@@ -595,11 +596,6 @@ export default {
         this.openCreateRule()
         return
       }
-      const uncoveredId = this.workbench?.metrics?.firstUncoveredRuleId
-      if (item.actionCode === 'CONFIGURE_TEST_CASES' && uncoveredId) {
-        return this.$router.push({ name: 'RuleDetail', params: { id: String(uncoveredId) },
-          query: { projectId: this.pid, focus: 'api-scenarios' } })
-      }
       if (item.actionCode === 'RETRY_WARMUP') {
         try {
           await retryRuleWarmup()
@@ -610,12 +606,8 @@ export default {
         }
         return
       }
-      const path = workbenchActionRoute(item.actionCode)
-      if (!path) return
-      this.$router.push({
-        path,
-        query: { projectId: this.pid, ...(item.actionCode === 'VIEW_LOGS' && item.traceId ? { traceId: item.traceId } : {}) },
-      })
+      const target = workbenchActionLocation(item, this.pid, this.workbench?.metrics?.firstUncoveredRuleId)
+      if (target) return this.$router.push(target)
     },
     cacheKey() {
       return 'ProjectDetail:' + this.pid
@@ -722,6 +714,7 @@ export default {
       const s = String(date.getSeconds()).padStart(2, '0')
       return `${y}-${m}-${d} ${h}:${min}:${s}`
     },
+    ruleDesignerLocation,
     viewRule(r) {
       const location = ruleDesignerLocation(r)
       if (!location) {
@@ -729,12 +722,6 @@ export default {
         return
       }
       this.$router.push(location)
-    },
-    detail(r) {
-      this.$router.push({
-        name: 'RuleDetail',
-        params: { id: r.definitionId || r.id },
-      })
     },
     pub(r) {
       this.$router.push({

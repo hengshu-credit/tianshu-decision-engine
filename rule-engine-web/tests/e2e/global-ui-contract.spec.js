@@ -892,8 +892,9 @@ test('项目列表普通操作使用统一主题色，删除保留危险语义',
   })
   await page.goto('http://tianshu.local/index.html#/project')
   const row = page.getByRole('row').filter({ hasText: 'E2E 项目' })
-  const actions = row.locator('button[data-action]')
+  const actions = row.locator(':is(button, a[href])[data-action]')
   await expect(actions).toHaveCount(7)
+  await expect(row.locator('a[data-action="detail"]')).toHaveAttribute('href', '#/project/1')
   await expect(row.getByRole('button', { name: '发布', exact: true })).toBeEnabled()
   await actions.evaluateAll(async buttons => {
     await new Promise(requestAnimationFrame)

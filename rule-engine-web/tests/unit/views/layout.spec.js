@@ -308,9 +308,10 @@ function mountLayout(route = createRoute('/rule'), currentProject = null) {
   const router = {
     push: vi.fn().mockResolvedValue(undefined),
     replace: vi.fn().mockResolvedValue(undefined),
-    resolve: vi.fn(fullPath => {
+    resolve: vi.fn(target => {
+      const fullPath = typeof target === 'string' ? target : target.path + '?' + new URLSearchParams(target.query)
       const title = fullPath === '/project' ? '项目管理' : '规则管理'
-      return createRoute(fullPath, title)
+      return { ...createRoute(fullPath, title), href: '#' + fullPath }
     })
   }
   const wrapper = shallowMount(Layout, {
@@ -601,6 +602,14 @@ describe('Layout — 全局布局集成', () => {
     wrapper.unmount()
   })
 
+  test('菜单继承当前项目，切换已打开页签保留原项目和查询参数', async () => {
+    const { wrapper, router } = mountLayout(createRoute('/rule?projectId=9'), { id: 9 })
+    expect(wrapper.vm.sidebarMenus.find(item => item.index === '/variable').target).toEqual({ path: '/variable', query: { projectId: 9 } })
+    await wrapper.vm.activateTab('/variable?projectId=3&tag=a&tag=b')
+    expect(router.push).toHaveBeenCalledWith('/variable?projectId=3&tag=a&tag=b')
+    wrapper.unmount()
+  })
+
   test('顶部菜单保持全部一级入口平铺且账户区仍位于右上角', async() => {
     setPermissionEnforcement(true)
     setCurrentUser({ username: 'admin', permissions: SIDEBAR_MENUS.flatMap(menu => menu.permission).filter(Boolean) })
@@ -614,6 +623,7 @@ describe('Layout — 全局布局集成', () => {
     expect(wrapper.findComponent(LayoutSidebar).exists()).toBe(false)
     expect(wrapper.find('.layout-primary-topbar').exists()).toBe(true)
     expect(wrapper.findAll('.top-navigation__item')).toHaveLength(20)
+    expect(wrapper.get('a[data-menu-path="/project"]').attributes('href')).toBe('#/project')
     expect(wrapper.find('.top-navigation__more').exists()).toBe(false)
     expect(wrapper.find('.layout-account').exists()).toBe(true)
     expect(wrapper.findComponent(WorkspaceTabs).exists()).toBe(true)

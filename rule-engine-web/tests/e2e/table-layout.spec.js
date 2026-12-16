@@ -67,7 +67,7 @@ for (const colorScheme of ['LIGHT', 'DARK']) {
             context.fillRect(0, 0, 1, 1)
             if (context.getImageData(0, 0, 1, 1).data[3] !== 255) problems.push(`透明: ${cell.textContent.trim()}`)
           }
-          const buttons = [...cell.querySelectorAll('button')].filter(button => button.getBoundingClientRect().width > 0)
+          const buttons = [...cell.querySelectorAll('button, a.route-button[href]')].filter(button => button.getBoundingClientRect().width > 0)
           if (cell.classList.contains('el-table-fixed-column--right') && buttons.length) {
             const bounds = cell.getBoundingClientRect()
             const firstTop = buttons[0].getBoundingClientRect().top
@@ -198,10 +198,10 @@ test.describe('手机表格', () => {
       await expect(table.locator('th.table-operation-column')).not.toBeInViewport()
       await scrollMobileTable(page, table)
       await expect(first).not.toBeInViewport()
-      const action = table.locator('td.table-operation-column').first().locator('button:visible').last()
+      const action = table.locator('td.table-operation-column').first().locator(':is(button, a.route-button[href]):visible').last()
       await expect(action).toBeInViewport({ ratio: 1 })
       expect(await action.evaluate(uncovered)).toBe(true)
-      await expect(table.locator('td.table-operation-column button:visible').first()).toBeInViewport({ ratio: 1 })
+      await expect(table.locator('td.table-operation-column :is(button, a.route-button[href]):visible').first()).toBeInViewport({ ratio: 1 })
       if (route === 'project') {
         await table.getByRole('button', { name: '进入', exact: true }).first().tap()
         await page.getByRole('tab', { name: '项目规则', exact: true }).tap()

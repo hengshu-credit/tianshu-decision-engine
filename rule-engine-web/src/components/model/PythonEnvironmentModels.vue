@@ -9,7 +9,7 @@
       empty-text="当前范围没有关联模型" @selection-change="changeSelection">
       <el-table-column v-if="codePermission" type="selection" width="42" :selectable="selectable" reserve-selection />
       <el-table-column label="模型" min-width="155"><template #default="{ row }">
-        <el-button link type="primary" @click="$emit('model', row.modelId)">{{ row.modelName || row.modelCode }}</el-button>
+        <route-button link type="primary" :to="'/model/' + row.modelId" :navigate="() => $emit('model', row.modelId)">{{ row.modelName || row.modelCode }}</route-button>
         <small v-if="row.modelName">{{ row.modelCode }}</small>
       </template></el-table-column>
       <el-table-column label="所属项目" min-width="100"><template #default="{ row }">{{ ownerLabel(row) }}</template></el-table-column>
@@ -47,7 +47,7 @@
           <el-tag :type="statuses[row.status].type" size="small">{{ statuses[row.status].label }}</el-tag>
         </template></el-table-column>
         <el-table-column label="说明" min-width="165"><template #default="{ row }">
-          <el-button v-if="row.draftId && hasPermission('approval:view', row)" size="small" link type="primary" @click="$emit('approval', row.draftId)">查看草稿 #{{ row.draftId }}</el-button>
+          <route-button v-if="row.draftId && hasPermission('approval:view', row)" size="small" link type="primary" :to="'/approval/' + row.draftId" :navigate="() => $emit('approval', row.draftId)">查看草稿 #{{ row.draftId }}</route-button>
           <span v-else-if="row.draftId">草稿 #{{ row.draftId }}</span>
           <span v-if="row.message">{{ row.message }}</span>
         </template></el-table-column>

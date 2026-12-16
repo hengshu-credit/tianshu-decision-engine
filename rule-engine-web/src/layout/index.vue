@@ -29,21 +29,22 @@
           <strong>{{ brand.systemName }}</strong>
         </div>
         <nav class="top-navigation__menu" aria-label="主导航">
-          <button
+          <route-button
             v-for="menu in sidebarMenus"
             :key="menu.index"
-            type="button"
+            bare
+            :to="menu.target"
             class="top-navigation__item"
             :class="{ 'is-active': activeMenuIndex === menu.index }"
             :data-menu-path="menu.index"
             :aria-label="menu.label"
-            @click="navigateTo(menu.index)"
+            :navigate="() => navigateTo(menu.target)"
             @mouseenter="preloadPage(menu.index)"
             @focus="preloadPage(menu.index)"
           >
             <app-icon :name="menu.icon" />
             <span>{{ menu.label }}</span>
-          </button>
+          </route-button>
         </nav>
       </header>
       <header class="layout-topbar">
@@ -64,6 +65,7 @@
       <div class="layout-account">
           <el-dropdown
             v-if="accountDisplayName"
+            ref="accountDropdown"
             trigger="click"
             placement="bottom-end"
             popper-class="layout-account-dropdown layout-popup-menu"
@@ -92,8 +94,11 @@
                   command="settings"
                   data-account-command="settings"
                 >
-                  <app-icon name="User" />
-                  <span>用户设置</span>
+                  <route-button bare to="/account/profile" class="account-settings-link" tabindex="-1"
+                    :navigate="() => handleAccountCommand('settings')" @click.stop>
+                    <app-icon name="User" />
+                    <span>用户设置</span>
+                  </route-button>
                 </el-dropdown-item>
                 <el-dropdown-item
                   command="theme"
@@ -323,7 +328,12 @@ export default {
     },
     loginEnabled() { return isPermissionEnforced() },
     username() { return getCurrentUser()?.username || '' },
-    sidebarMenus() { return filterMenus(SIDEBAR_MENUS, { hidePublicWhenEmpty: true }) },
+    sidebarMenus() {
+      // 仅菜单继承当前项目。已有页签和重试目标保留各自完整的路由参数。
+      const projectId = normalizeProjectId(this.$route.query?.projectId) || this.$store.state.currentProject?.id
+      return filterMenus(SIDEBAR_MENUS, { hidePublicWhenEmpty: true })
+        .map(menu => ({ ...menu, target: withProjectContext(menu.index, projectId) }))
+    },
     accountDisplayName() {
       return this.loginEnabled ? this.username : '本地用户'
     },
@@ -395,19 +405,17 @@ export default {
       if (!isWorkspaceRoute(this.$route)) return
       this.$store.dispatch('workspaceTabs/open', this.routeTab(this.$route))
     },
-    async navigateTo(fullPath, options = {}) {
+    async navigateTo(target, options = {}) {
       if (this.mobileMenuOpen) this.closeMobileMenu(true)
-      if (!fullPath || (fullPath === this.$route.fullPath && !this.pendingRoute)) return
+      if (!target) return
+      const fullPath = typeof target === 'string' ? target : this.$router.resolve(target).fullPath
+      if (fullPath === this.$route.fullPath && !this.pendingRoute) return
       if (
         !options.skipDesignerGuard &&
         !(await confirmDesignerPathsCanClose([this.$route.fullPath]))
       ) {
         return { cancelled: true }
       }
-      const target = withProjectContext(
-        fullPath,
-        this.$store.state.currentProject && this.$store.state.currentProject.id
-      )
       return this.$router.push(target).catch((error) => {
         if (isNavigationFailure(error)) return
         // router.onError 已展示可重试反馈，避免点击事件产生未处理的 rejection。
@@ -574,6 +582,7 @@ export default {
     handleAccountCommand(command) {
       if (command === 'theme') return this.openThemeSettings()
       if (command === 'settings' && this.loginEnabled) {
+        this.$refs.accountDropdown?.handleClose?.()
         return this.navigateTo('/account/profile')
       }
       if (command === 'logout') return this.doLogout()
@@ -877,6 +886,13 @@ export default {
     outline: 2px solid var(--tianshu-focus-ring, rgba(38, 57, 233, 0.3));
     outline-offset: 2px;
   }
+}
+.account-settings-link {
+  display: flex;
+  align-items: center;
+  gap: inherit;
+  width: 100%;
+  color: inherit;
 }
 .layout-account-avatar,
 .layout-account-name {

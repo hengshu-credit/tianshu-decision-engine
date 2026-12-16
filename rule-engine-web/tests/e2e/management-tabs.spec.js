@@ -393,6 +393,7 @@ test('台账切换子页签只初始化新面板一次，返回时间线只重�
   const calls = name => requests.filter(r => new URL(r.url).pathname === '/api/rule/ledger/' + name).length
   await page.goto('http://tianshu.local/#/ledger')
   await expect.poll(() => calls('timeline')).toBe(1)
+  await expect(page.getByRole('tab', { name: '文章管理' }).locator('a')).toHaveAttribute('href', '#/ledger?tab=articles')
   for (const [title, endpoint] of [['文章管理', 'articles'], ['素材库', 'assets'], ['事件与类型', 'events/manage']]) {
     await activateTab(page, title)
     await expect.poll(() => calls(endpoint)).toBe(1)

@@ -330,7 +330,7 @@
             <div class="test-validation-result" data-testid="test-validation-result">
               <el-tag :type="validationStale ? 'info' : validationTagType(testValidation.status)">{{ validationStale ? '待重新校验' : validationLabel(testValidation.status) }}</el-tag>
               <p v-if="testValidation.status === 'FAILED' && !validationStale && (exampleHint || loadedTestCase?.description)">{{ exampleHint ? '排查位置' : '用例说明' }} · {{ exampleHint || loadedTestCase.description }}</p>
-              <el-button v-if="testValidation.status === 'FAILED' && !validationStale && testedDesigner" link type="primary" @click="$router.push(testedDesigner)">查看本次测试的设计版本</el-button>
+              <route-button v-if="testValidation.status === 'FAILED' && !validationStale && testedDesigner" link type="primary" :to="testedDesigner">查看本次测试的设计版本</route-button>
               <span>{{ validationStale ? '输入或预期已修改，请重新执行后查看校验结果' : testValidation.message }}</span>
               <template v-if="!validationStale">
                 <div v-for="(check, index) in testValidation.checks || []" :key="index">{{ check.label }}：{{ check.message }}<span v-if="check.status === 'FAILED'">；预期 {{ check.expectedJson }}，实际 {{ check.actualMissing ? '字段不存在' : check.actualJson }}</span></div>

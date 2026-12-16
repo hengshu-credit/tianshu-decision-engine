@@ -50,13 +50,13 @@
         <div class="btn-right">
           <table-column-settings v-model="tableColumnOrders.experimentColumns" :columns="experimentColumns" storage-key="tianshu:table-columns:experiment-list" />
           <governance-workspace-toolbar resource-type="EXPERIMENT" />
-          <el-button
+          <route-button
             v-permission="'experiment:create'"
             size="small"
             type="primary"
             :icon="ElIconPlus"
-            @click="handleCreate"
-            >新建实验</el-button
+            :to="createLocation()" :navigate="handleCreate"
+            >新建实验</route-button
           >
         </div>
       </div>
@@ -136,14 +136,14 @@
       </template>
       <el-table-column class-name="table-operation-column" :show-overflow-tooltip="false" label="操作" :width="operationColumnWidth(['详情', '验证执行', '版本', '发布', '删除'])" align="center" fixed="right">
         <template v-slot="{ row }">
-          <el-button
+          <route-button
             v-permission="{ code: 'experiment:edit', projectId: row.projectId, scope: row.scope }"
             link
             data-action="detail"
             size="small"
             type="primary"
-            @click="handleEdit(row)"
-            >详情</el-button
+            :to="'/experiment/detail/' + row.id"
+            >详情</route-button
           >
           <el-button
             v-permission="{ code: 'experiment:edit', projectId: row.projectId, scope: row.scope }"
@@ -599,17 +599,15 @@ export default {
       }
       this.loadExperiments()
     },
-    async handleCreate() {
-      this.$router.push({
+    createLocation() {
+      return {
         path: '/experiment/new',
         query: this.contextProjectId
           ? { projectId: this.contextProjectId }
           : {},
-      })
+      }
     },
-    async handleEdit(row) {
-      this.$router.push('/experiment/detail/' + row.id)
-    },
+    handleCreate() { this.$router.push(this.createLocation()) },
     async handleDelete(row) {
       await this.$confirm('确定删除实验 ' + row.experimentName + '？', '确认', {
         type: 'warning',

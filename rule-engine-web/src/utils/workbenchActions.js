@@ -20,6 +20,21 @@ export function workbenchActionRoute(actionCode) {
   return ACTION_ROUTES[actionCode] || null
 }
 
+export function workbenchActionLocation(item, projectId, uncoveredId) {
+  if (item.actionCode === 'CONFIGURE_TEST_CASES' && uncoveredId) {
+    return {
+      name: 'RuleDetail',
+      params: { id: String(uncoveredId) },
+      query: { projectId, focus: 'api-scenarios' },
+    }
+  }
+  const path = workbenchActionRoute(item.actionCode)
+  if (!path) return null
+  const query = { projectId }
+  if (item.actionCode === 'VIEW_LOGS' && item.traceId) query.traceId = item.traceId
+  return { path, query }
+}
+
 export function canUseWorkbenchAction(actionCode, projectId) {
   const resource = projectId ? { scope: 'PROJECT', projectId } : undefined
   if (actionCode === 'CREATE_RULE') return hasPermission('rule:view', resource) && hasPermission('rule:create', resource)

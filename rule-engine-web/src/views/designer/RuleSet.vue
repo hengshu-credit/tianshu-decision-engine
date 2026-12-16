@@ -325,12 +325,12 @@
               @click="loadVersionInDesigner(row)"
               >载入此版本</el-button
             >
-            <el-button
+            <route-button
               link
               size="small"
               type="success"
-              @click="openLifecycle"
-              >评审与发布</el-button
+              :to="lifecycleLocation()" :navigate="openLifecycle"
+              >评审与发布</route-button
             >
           </template>
         </el-table-column>
@@ -884,13 +884,14 @@ export default {
         this.$message.error(e.message || '版本载入失败')
       }
     },
-    openLifecycle() {
-      this.$router.push({
+    lifecycleLocation() {
+      return {
         name: 'RuleDetail',
         params: { id: this.definitionId },
         query: { focus: 'lifecycle' },
-      })
+      }
     },
+    openLifecycle() { this.$router.push(this.lifecycleLocation()) },
     formatVersionTime(value) {
       return value ? String(value).replace('T', ' ') : '-'
     },

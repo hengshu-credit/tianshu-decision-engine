@@ -2214,12 +2214,12 @@
       </div>
       <template v-slot:footer>
         <div>
-          <el-button
+          <route-button
             v-if="importResult.success"
             size="small"
             type="primary"
-            @click="goImportApprovals"
-            >前往审批管理</el-button
+            :to="importApprovalLocation()" :navigate="goImportApprovals"
+            >前往审批管理</route-button
           >
           <el-button size="small" @click="importResultVisible = false"
             >关闭</el-button
@@ -5718,10 +5718,13 @@ export default {
       }
     },
 
+    importApprovalLocation() {
+      const ids = this.importResult.requestIds || []
+      return ids.length === 1 ? '/approval/' + ids[0] : '/approval'
+    },
     goImportApprovals() {
       this.importResultVisible = false
-      const ids = this.importResult.requestIds || []
-      this.$router.push(ids.length === 1 ? '/approval/' + ids[0] : '/approval')
+      this.$router.push(this.importApprovalLocation())
     },
     // ── Helpers ──
     typeLabel: varTypeLabel,

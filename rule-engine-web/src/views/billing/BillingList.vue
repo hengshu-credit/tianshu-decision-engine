@@ -367,7 +367,7 @@
           </el-table-column>
           <el-table-column v-if="columnKey === 'rootTraceId'" prop="rootTraceId" label="关联 ID" min-width="300" show-overflow-tooltip>
             <template #default="{ row }">
-              <el-button v-if="canTrace(row)" link type="primary" title="查看对应执行日志" @click="openTrace(row)">{{ row.rootTraceId }}</el-button>
+              <route-button v-if="canTrace(row)" link type="primary" title="查看对应执行日志" :to="traceLocation(row)">{{ row.rootTraceId }}</route-button>
               <span v-else>{{ row.rootTraceId || '—' }}</span>
             </template>
           </el-table-column>
@@ -839,7 +839,7 @@
                 </div>
                 <div v-else class="field-help">
                   {{ apiPolicy?.mode === 'BRANCH' ? '本页只读。收费由接口执行配置中的响应分支决定，审批生效后自动同步。' : '本页只读。请在外数 API 的计费配置中调整，审批生效后自动同步。' }}
-                  <el-button v-permission="'datasource:view'" link type="primary" size="small" @click="openApiBillingSource">查看接口计费配置</el-button>
+                  <el-button v-permission="'datasource:view'" link type="primary" size="small" tag="a" target="_blank" rel="noopener" :href="$router.resolve({ path: '/datasource/api/' + policyApiId, query: { tab: 'billing' } }).href">查看接口计费配置</el-button>
                 </div>
                 <div v-if="apiPolicy?.stepId" class="field-help">
                   步骤 {{ apiPolicy.stepId }} 成功且 {{ apiPolicy.flagPath }} 为 true 时计费。
@@ -1286,10 +1286,6 @@ export default {
     if (this.activeTab === 'summary') this.loadSummaryRefreshTask()
   },
   methods: {
-    openApiBillingSource() {
-      const route = this.$router.resolve({ path: '/datasource/api/' + this.policyApiId, query: { tab: 'billing' } })
-      window.open(route.href, '_blank', 'noopener')
-    },
     listenForConfigChanges() {
       window.addEventListener('focus', this.refreshEffectiveConfigs)
       window.addEventListener('storage', this.onApprovalInOtherTab)
@@ -1329,11 +1325,10 @@ export default {
       return Boolean(row.rootTraceId) && row.billingBasis !== 'DRAFT_TRIAL' &&
         hasPermission('log:view', row.projectId != null ? { projectId: row.projectId } : undefined)
     },
-    openTrace(row) {
-      if (!this.canTrace(row)) return
+    traceLocation(row) {
       const query = { traceId: row.rootTraceId }
       if (row.projectId && String(row.projectId) !== '0') query.projectId = String(row.projectId)
-      this.$router.push({ path: '/log', query })
+      return { path: '/log', query }
     },
     billingBasisLabel(basis) {
       return { DRAFT_TRIAL: '草稿试运行', EXECUTION_SNAPSHOT: '执行时配置', CURRENT_CONFIG: '当前计费配置', LEGACY_REPLAY: '历史重放' }[basis] || basis || '未记录'

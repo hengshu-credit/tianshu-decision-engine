@@ -2,7 +2,7 @@
   <auth-page-shell title="忘记密码" subtitle="通过注册邮箱设置新密码">
     <div class="auth-back"><router-link to="/login">← 返回登录</router-link></div>
     <el-result v-if="sent" icon="success" title="邮件已发送" sub-title="如果该邮箱已注册，系统会发送密码重置链接，请查收邮件。">
-      <template #extra><el-button type="primary" @click="$router.replace('/login')">返回登录</el-button></template>
+      <template #extra><router-link to="/login" replace class="el-button el-button--primary">返回登录</router-link></template>
     </el-result>
     <el-form v-else ref="form" class="auth-form" :model="form" :rules="rules" label-position="top" @submit.prevent="submit">
       <el-form-item label="用户名或注册邮箱" prop="identifier"><el-input v-model="form.identifier" autocomplete="username" clearable placeholder="请输入用户名或邮箱" @keyup.enter="submit" /></el-form-item>

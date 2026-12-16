@@ -6,7 +6,9 @@
 
     <el-tabs model-value="datasource" class="sftp-tabs" :before-leave="navigateTab">
       <el-tab-pane label="数据源配置" name="datasource" />
-      <el-tab-pane v-if="canViewLogs" label="查询日志" name="logs" />
+      <el-tab-pane v-if="canViewLogs" label="查询日志" name="logs">
+        <template #label><route-tab-label :to="logsLocation()">查询日志</route-tab-label></template>
+      </el-tab-pane>
     </el-tabs>
 
     <div v-if="canViewSources" class="uiue-search-container uiue-filter-toolbar">
@@ -76,6 +78,7 @@
 import { DEFAULT_TABLE_PAGE_SIZE } from '@/constants/pagination'
 import { reservedCodeRule, reservedCodeError } from '@/utils/reservedContentCode'
 import EngineSftpSettings from './EngineSftpSettings.vue'
+import RouteTabLabel from '@/components/common/RouteTabLabel.vue'
 import DismissibleGuidance from '@/components/common/DismissibleGuidance.vue'
 import { createSftpDatasource, deleteSftpDatasource, getSftpDatasource, listSftpDatasources, testEngineSftp, testSftpDatasource, testSftpDatasourceDraft, updateSftpDatasource } from '@/api/sftp'
 import { editableResource } from '@/api/governance'
@@ -101,7 +104,7 @@ function emptyForm() {
 export default {
   name: 'SftpDatasourceList',
   mixins: [credentialEditMixin, draftProtection],
-  components: { EngineSftpSettings, DismissibleGuidance, ProjectFilterSelect, GovernanceWorkspaceToolbar, GovernanceResourceStatus, GovernancePublishAction, ScopeProjectFields, TableColumnSettings },
+  components: { RouteTabLabel, EngineSftpSettings, DismissibleGuidance, ProjectFilterSelect, GovernanceWorkspaceToolbar, GovernanceResourceStatus, GovernancePublishAction, ScopeProjectFields, TableColumnSettings },
   data() {
     return {
       repairDatasourceCode: false,
@@ -150,8 +153,9 @@ export default {
       }
     },
     handleQuery() { this.query.pageNum = 1; return this.load() },
+    logsLocation() { return withProjectContext('/sftp/logs', this.query.projectId) },
     async navigateTab(name) {
-      if (name === 'logs') await this.$router.push(withProjectContext('/sftp/logs', this.query.projectId))
+      if (name === 'logs') await this.$router.push(this.logsLocation())
       // 标签用于路由导航，不切换本页空面板，避免缓存离开时的错误选中项。
       return false
     },

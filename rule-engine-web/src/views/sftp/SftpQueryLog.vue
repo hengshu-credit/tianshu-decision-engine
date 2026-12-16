@@ -3,7 +3,12 @@
     <dismissible-guidance guide-id="sftp-log.intro" label="SFTP 查询日志提示" heading="SFTP 查询日志">
       记录变量或规则触发的 SFTP 文件读取、远端地址和 trace_id。预览会重新从对应数据源读取文件，页面不会保存文件副本。
     </dismissible-guidance>
-    <el-tabs model-value="logs" class="sftp-tabs" :before-leave="navigateTab"><el-tab-pane label="数据源配置" name="datasource" /><el-tab-pane label="查询日志" name="logs" /></el-tabs>
+    <el-tabs model-value="logs" class="sftp-tabs" :before-leave="navigateTab">
+      <el-tab-pane label="数据源配置" name="datasource">
+        <template #label><route-tab-label :to="sourceLocation()">数据源配置</route-tab-label></template>
+      </el-tab-pane>
+      <el-tab-pane label="查询日志" name="logs" />
+    </el-tabs>
     <div class="uiue-search-container uiue-filter-toolbar"><el-form :inline="true" size="small" @keyup.enter="handleQuery"><el-form-item label="项目编码"><project-filter-select v-model:value="query.projectCode" field="projectCode" placeholder="项目编码" style="width: 150px" /></el-form-item><el-form-item label="Trace ID"><el-input v-model="query.traceId" clearable placeholder="规则或模块 trace_id" style="width: 230px" /></el-form-item><el-form-item label="结果"><el-select v-model="query.success" clearable placeholder="全部" style="width: 100px"><el-option label="成功" :value="1" /><el-option label="失败" :value="0" /></el-select></el-form-item><el-form-item><el-button type="primary" @click="handleQuery">查询</el-button><el-button @click="reset">重置</el-button></el-form-item></el-form><div class="uiue-btn-bar"><div class="btn-right"><table-column-settings v-model="logColumnOrder" :columns="logColumns" storage-key="tianshu:table-columns:sftp-logs" /><el-button size="small" @click="load">刷新</el-button></div></div></div>
     <el-alert v-if="loadError" type="error" :closable="false" show-icon :title="loadError"><el-button link type="primary" :disabled="loading" @click="load">重新加载</el-button></el-alert>
     <el-table class="management-table" :data="rows" border size="small" :aria-busy="loading" show-overflow-tooltip>
@@ -34,6 +39,7 @@
 import { DEFAULT_TABLE_PAGE_SIZE } from '@/constants/pagination'
 import DismissibleGuidance from '@/components/common/DismissibleGuidance.vue'
 import ContentReference from '@/components/common/ContentReference.vue'
+import RouteTabLabel from '@/components/common/RouteTabLabel.vue'
 import TableColumnSettings from '@/components/common/TableColumnSettings.vue'
 import { listRuntimeLogs } from '@/api/runtimeLog'
 import { previewSftpLog } from '@/api/sftp'
@@ -42,7 +48,7 @@ import { routeProjectId, withProjectContext } from '@/utils/projectContext'
 
 export default {
   name: 'SftpQueryLog',
-  components: { DismissibleGuidance, ProjectFilterSelect, ContentReference, TableColumnSettings },
+  components: { RouteTabLabel, DismissibleGuidance, ProjectFilterSelect, ContentReference, TableColumnSettings },
   data() { return { logColumns: [
     { key: 'actionType', label: '触发动作', minWidth: 170 }, { key: 'targetName', label: '触发变量/数据源', minWidth: 150 },
     { key: 'remotePath', label: '文件路径', minWidth: 260 }, { key: 'requestUrl', label: '文件链接地址', minWidth: 260 },
@@ -76,8 +82,9 @@ export default {
       }
     },
     handleQuery() { this.query.pageNum = 1; return this.load() },
+    sourceLocation() { return withProjectContext('/sftp', this.query.projectId) },
     async navigateTab(name) {
-      if (name === 'datasource') await this.$router.push(withProjectContext('/sftp', this.query.projectId))
+      if (name === 'datasource') await this.$router.push(this.sourceLocation())
       // 标签用于路由导航，不切换本页空面板，避免缓存离开时的错误选中项。
       return false
     },

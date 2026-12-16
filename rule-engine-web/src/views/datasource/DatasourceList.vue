@@ -101,13 +101,13 @@
             <div class="btn-right">
           <table-column-settings v-model="tableColumnOrders.datasourceColumns" :columns="datasourceColumns" storage-key="tianshu:table-columns:datasource-list" />
               <governance-workspace-toolbar resource-type="EXTERNAL_DATASOURCE" />
-              <el-button
+              <route-button
                 v-permission="'datasource:create'"
                 type="primary"
                 size="small"
                 :icon="ElIconPlus"
-                @click="handleCreateDatasource"
-                >新建数据源</el-button
+                :to="createDatasourceLocation()" :navigate="handleCreateDatasource"
+                >新建数据源</route-button
               >
             </div>
           </div>
@@ -188,14 +188,14 @@
           </template>
           <el-table-column class-name="table-operation-column" :show-overflow-tooltip="false" label="操作" :width="operationColumnWidth(['编辑', '测试', '版本', '发布', '加接口', '删除'])" align="center" fixed="right">
             <template v-slot="{ row }">
-              <el-button
+              <route-button
                 v-permission="{ code: 'datasource:edit', projectId: (row.projectId ?? row.ownerProjectId), scope: (row.scope ?? row.ownerScope) }"
                 link
                 data-action="edit"
                 size="small"
                 type="warning"
-                @click="handleEditDatasource(row)"
-                >编辑</el-button
+                :to="'/datasource/source/' + row.id"
+                >编辑</route-button
               >
               <el-button v-permission="{ code: 'datasource:test', projectId: (row.projectId ?? row.ownerProjectId), scope: (row.scope ?? row.ownerScope) }"
                 link
@@ -206,15 +206,15 @@
                 >测试</el-button
               >
               <governance-publish-action resource-type="EXTERNAL_DATASOURCE" :resource-id="row.id" />
-              <el-button v-permission="{ code: 'datasource:create', projectId: (row.projectId ?? row.ownerProjectId), scope: (row.scope ?? row.ownerScope) }"
+              <route-button v-permission="{ code: 'datasource:create', projectId: (row.projectId ?? row.ownerProjectId), scope: (row.scope ?? row.ownerScope) }"
                 link
                 data-action="add"
                 size="small"
                 type="primary"
                 :disabled="row.status !== 1"
                 :title="row.status === 1 ? '配置接口' : '请先发布数据源，再配置接口'"
-                @click="handleCreateApi(row)"
-                >加接口</el-button
+                :to="createApiLocation(row)" :navigate="() => handleCreateApi(row)"
+                >加接口</route-button
               >
               <el-button
                 v-permission="{ code: 'datasource:delete', projectId: (row.projectId ?? row.ownerProjectId), scope: (row.scope ?? row.ownerScope) }"
@@ -334,13 +334,13 @@
             <div class="btn-right">
           <table-column-settings v-model="tableColumnOrders.apiColumns" :columns="apiColumns" storage-key="tianshu:table-columns:api-list" />
               <governance-workspace-toolbar resource-type="EXTERNAL_API" />
-              <el-button
+              <route-button
                 v-permission="'datasource:create'"
                 type="primary"
                 size="small"
                 :icon="ElIconPlus"
-                @click="handleCreateApi()"
-                >新建接口</el-button
+                :to="createApiLocation()" :navigate="() => handleCreateApi()"
+                >新建接口</route-button
               >
             </div>
           </div>
@@ -416,14 +416,14 @@
           </template>
           <el-table-column class-name="table-operation-column" :show-overflow-tooltip="false" label="操作" :width="operationColumnWidth(['编辑', '测试', '版本', '发布', '删除'])" align="center" fixed="right">
             <template v-slot="{ row }">
-              <el-button
+              <route-button
                 v-permission="{ code: 'datasource:edit', projectId: (row.projectId ?? row.ownerProjectId), scope: (row.scope ?? row.ownerScope) }"
                 link
                 data-action="edit"
                 size="small"
                 type="warning"
-                @click="handleEditApi(row)"
-                >编辑</el-button
+                :to="editApiLocation(row)" :navigate="() => handleEditApi(row)"
+                >编辑</route-button
               >
               <el-button v-permission="{ code: 'datasource:test', projectId: (row.projectId ?? row.ownerProjectId), scope: (row.scope ?? row.ownerScope) }"
                 link
@@ -874,35 +874,35 @@ export default {
       }
       this.loadApiConfigs()
     },
-    handleCreateDatasource() {
-      this.$router.push({
+    createDatasourceLocation() {
+      return {
         path: '/datasource/source/new',
         query: this.contextProjectId
           ? { projectId: this.contextProjectId }
           : {},
-      })
+      }
     },
-    handleEditDatasource(row) {
-      this.$router.push('/datasource/source/' + row.id)
-    },
+    handleCreateDatasource() { this.$router.push(this.createDatasourceLocation()) },
     handleTestDatasource(row) {
       this.authTestTarget = row
       this.authTestParamsText = '{}'
       this.authTestResultText = ''
       this.authTestDialogVisible = true
     },
-    async handleCreateApi(row) {
+    createApiLocation(row) {
       const query = {
         ...(row && row.id ? { datasourceId: row.id } : {}),
         ...(this.contextProjectId
           ? { projectId: this.contextProjectId }
           : {}),
       }
-      this.$router.push({ path: '/datasource/api/new', query })
+      return { path: '/datasource/api/new', query }
     },
-    async handleEditApi(row) {
-      this.$router.push('/datasource/api/' + row.id)
+    handleCreateApi(row) { this.$router.push(this.createApiLocation(row)) },
+    editApiLocation(row) {
+      return '/datasource/api/' + row.id
     },
+    handleEditApi(row) { this.$router.push(this.editApiLocation(row)) },
     handleInvokeApi(row) {
       this.invokeTarget = row
       this.invokeParamsText = this.buildApiInvokeParamTemplate(row)

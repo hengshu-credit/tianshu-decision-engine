@@ -8,9 +8,9 @@
     <div class="uiue-search-container uiue-filter-toolbar">
       <el-form :inline="true" size="small">
         <el-form-item>
-          <el-button class="uiue-detail-back" size="small" aria-label="返回看板" title="返回看板" @click="$router.push('/dashboard')">
+          <route-button class="uiue-detail-back" size="small" aria-label="返回看板" title="返回看板" to="/dashboard">
             <app-icon name="Back" />
-          </el-button>
+          </route-button>
         </el-form-item>
         <el-form-item v-if="canManageDefaults" label="配置类型">
           <el-radio-group v-model="editSystemDefaults" :disabled="saving" @change="changeScope">

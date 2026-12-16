@@ -20,7 +20,7 @@
         </div>
       </div>
       <p class="workspace-help">保存草稿后仍可编辑；发布审批通过后才生效。新增内容待审批时须先驳回才能删除。</p>
-      <el-button v-if="lastSubmitted && canReview" link type="primary" @click="review(lastSubmitted)">查看「{{ title(lastSubmitted) }}」的发布审批</el-button>
+      <route-button v-if="lastSubmitted && canReview" link type="primary" :to="'/approval/' + lastSubmitted.id" :navigate="() => review(lastSubmitted)">查看「{{ title(lastSubmitted) }}」的发布审批</route-button>
       <el-alert v-if="error" :title="error" type="error" :closable="false" show-icon />
       <el-alert v-if="batchFailures.length" :title="batchSummary" type="warning" show-icon @close="batchFailures = []">
         <ul class="submission-failures"><li v-for="{ draft, reason } in batchFailures" :key="draft.id">{{ title(draft) }}：{{ reason }}</li></ul>
@@ -35,7 +35,7 @@
         <el-table-column prop="updateTime" label="更新时间" min-width="170" />
         <el-table-column class-name="table-operation-column" :show-overflow-tooltip="false" label="操作" :width="operationColumnWidth(['发布', '查看详情', '删除草稿', '撤回'])" fixed="right"><template #default="{ row }">
           <el-button v-if="row.status === 'EDITING' && canPublish(row)" :data-request-id="row.id" link type="success" :disabled="busy" @click="publish(row)">{{ submitLabel(row) }}</el-button>
-          <el-button v-if="canReview" :data-review-id="row.id" link type="primary" :disabled="busy" @click="review(row)">查看详情</el-button>
+          <route-button v-if="canReview" :data-review-id="row.id" link type="primary" :disabled="busy" :to="'/approval/' + row.id" :navigate="() => review(row)">查看详情</route-button>
           <el-button v-if="viewScope === 'MINE' && row.status === 'EDITING' && row.action === 'CREATE' && canEdit(row)" link type="danger" :disabled="busy" @click="discard(row)">删除草稿</el-button>
           <el-button v-if="viewScope === 'MINE' && row.status === 'PENDING' && !isNewContentRequest(row) && canEdit(row)" link :disabled="busy" @click="withdraw(row)">撤回</el-button>
           <span v-if="row.status === 'PENDING' && isNewContentRequest(row)" class="workspace-help">驳回后可删除</span>

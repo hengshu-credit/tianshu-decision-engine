@@ -20,7 +20,7 @@
         <p>{{ sampleRow.resourceName }} · {{ sampleRow.name }}</p>
         <el-input type="textarea" :rows="10" :readonly="!sampleEditable" v-model="sampleJson" aria-label="样例输入 JSON" />
       </template>
-      <template #footer><el-button @click="inspecting=false">关闭</el-button><el-button v-if="sampleRow?.type !== 'VARIABLE' && (sampleRow?.type !== 'FUNCTION' || editableRow(sampleRow))" @click="openSource(sampleRow)">打开原配置</el-button>
+      <template #footer><el-button @click="inspecting=false">关闭</el-button><route-button v-if="sampleRow?.type !== 'VARIABLE' && (sampleRow?.type !== 'FUNCTION' || editableRow(sampleRow))" :to="sourceLocation(sampleRow)" :navigate="() => openSource(sampleRow)">打开原配置</route-button>
         <el-button v-if="sampleEditable" type="primary" :loading="saving" @click="saveSample">保存</el-button></template>
     </el-dialog>
     <el-dialog v-model="visible" :title="dialogTitle" width="min(920px, 95vw)" append-to-body @closed="load">
@@ -139,13 +139,17 @@ async function saveSample() {
     await load()
   } catch (e) { ElMessage.error(e.message || '保存样例失败') } finally { saving.value = false }
 }
+function sourceLocation(row) {
+  if (!row) return null
+  if (row.type === 'FUNCTION') return { path: '/function', query: { testId: row.ownerId } }
+  if (row.type === 'RULE' && row.source === 'DEFAULT') return '/rule/' + row.ownerId
+  if (row.type === 'API') return { path: '/datasource/api/'+row.ownerId, query: { tab: 'test', sampleId: row.source === 'API_NAMED' ? row.id : undefined } }
+  if (row.type === 'MODEL') return { path: '/model/'+row.ownerId, query: { testVersion: row.source === 'MODEL_VERSION' ? row.id : 'current' } }
+  return { path: '/designer/score/'+row.ownerId, query: row.source === 'REVISION' ? { sourceType: 'REVISION', sourceId: row.id } : {} }
+}
 function openSource(row) {
   inspecting.value = false
-  if (row.type === 'FUNCTION') return router.push({ path: '/function', query: { testId: row.ownerId } })
-  if (row.type === 'RULE' && row.source === 'DEFAULT') return router.push('/rule/' + row.ownerId)
-  if (row.type === 'API') return router.push({ path: '/datasource/api/'+row.ownerId, query: { tab: 'test', sampleId: row.source === 'API_NAMED' ? row.id : undefined } })
-  if (row.type === 'MODEL') return router.push({ path: '/model/'+row.ownerId, query: { testVersion: row.source === 'MODEL_VERSION' ? row.id : 'current' } })
-  return router.push({ path: '/designer/score/'+row.ownerId, query: row.source === 'REVISION' ? { sourceType: 'REVISION', sourceId: row.id } : {} })
+  return router.push(sourceLocation(row))
 }
 function resetOwner() { ownerRows.clear(); selected.value = null; ownerId.value = null }
 function create() {

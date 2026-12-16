@@ -6,7 +6,7 @@
       <h1>账户已激活</h1>
       <p>当前账户暂未分配系统权限，请联系管理员分配角色后使用决策引擎。</p>
       <div class="no-permission-actions">
-        <el-button type="primary" @click="$router.push('/account/profile')">个人设置</el-button>
+        <route-button type="primary" to="/account/profile">个人设置</route-button>
         <el-button @click="logout">退出登录</el-button>
       </div>
     </div>

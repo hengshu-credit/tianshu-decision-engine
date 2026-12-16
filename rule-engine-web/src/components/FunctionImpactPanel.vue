@@ -11,7 +11,7 @@
       <p>{{ report.changes.length ? `需要复核：${report.changes.join('、')}` : '声明签名与实现内容未改变' }}</p>
       <p>{{ report.message }}</p>
       <ul v-if="report.consumers.length"><li v-for="item in report.consumers" :key="item.id">
-        <el-button v-if="item.type === 'RULE'" link @click="$router.push('/rule/' + item.refId)">{{ item.label || item.code }}</el-button>
+        <route-button v-if="item.type === 'RULE'" link :to="'/rule/' + item.refId">{{ item.label || item.code }}</route-button>
         <span v-else>{{ item.label || item.code }}</span>（{{ typeLabel(item.type) }}，ID {{ item.refId }}）
       </li></ul>
       <p v-else>当前可识别范围内没有引用方。</p>

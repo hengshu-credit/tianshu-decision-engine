@@ -106,7 +106,7 @@
       <el-table-column class-name="table-operation-column" :show-overflow-tooltip="false" label="操作" :width="actionColumnWidth" align="center" fixed="right">
         <template #default="{ row }">
           <div class="table-operation-group" @click.stop>
-            <el-button link size="small" type="primary" @click="openDetail(row)">查看</el-button>
+            <route-button link size="small" type="primary" :to="detailLocation(row)">查看</route-button>
             <el-button v-for="action in actionsById.get(row.id)" :key="action.key"
               link size="small" :type="action.type" :title="action.title"
               @click="$refs.actionDialog.open(row, action.key)">{{ action.label }}</el-button>
@@ -405,15 +405,12 @@ export default {
       }
       this.search()
     },
+    detailLocation(row) {
+      const path = '/approval/' + row.id
+      return this.contextProjectId ? { path, query: { projectId: this.contextProjectId } } : path
+    },
     openDetail(row) {
-      if (!this.contextProjectId) {
-        router.push(`/approval/${row.id}`)
-        return
-      }
-      router.push({
-        path: `/approval/${row.id}`,
-        query: { projectId: this.contextProjectId },
-      })
+      router.push(this.detailLocation(row))
     },
     resourceTypeLabel(type) {
       return {

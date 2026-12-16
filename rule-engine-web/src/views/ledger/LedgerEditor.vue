@@ -1,6 +1,6 @@
 <template>
   <div class="uiue-list-page ledger-page ledger-editor-page" :aria-busy="loading">
-    <div class="uiue-detail-header"><div class="uiue-detail-header__title"><el-button class="uiue-detail-back" size="small" aria-label="返回文章管理" @click="back"><app-icon name="Back" /></el-button><h2>{{ articleId ? '编辑文章' : '新建文章' }}</h2><el-tag v-if="publishedVersion" size="small">当前发布 v{{ publishedVersion }}</el-tag></div><div class="uiue-detail-header__actions"><ledger-versions v-if="articleId" :article-id="articleId" /><el-button size="small" :disabled="loading || busy || !!loadError || identityCleared" @click="saveDraft">保存草稿</el-button><el-button type="primary" size="small" :disabled="loading || !!loadError || identityCleared" :loading="busy" @click="configure">保存并发布</el-button></div></div>
+    <div class="uiue-detail-header"><div class="uiue-detail-header__title"><route-button class="uiue-detail-back" size="small" aria-label="返回文章管理" :to="{ path: '/ledger', query: { tab: 'articles' } }"><app-icon name="Back" /></route-button><h2>{{ articleId ? '编辑文章' : '新建文章' }}</h2><el-tag v-if="publishedVersion" size="small">当前发布 v{{ publishedVersion }}</el-tag></div><div class="uiue-detail-header__actions"><ledger-versions v-if="articleId" :article-id="articleId" /><el-button size="small" :disabled="loading || busy || !!loadError || identityCleared" @click="saveDraft">保存草稿</el-button><el-button type="primary" size="small" :disabled="loading || !!loadError || identityCleared" :loading="busy" @click="configure">保存并发布</el-button></div></div>
     <el-alert v-if="loadError" :title="loadError" type="error" :closable="false"><el-button link @click="load">重试</el-button></el-alert>
     <template v-else-if="!identityCleared">
       <el-input v-model="content.title" class="ledger-title-input" maxlength="200" placeholder="输入文章标题" aria-label="文章标题" :disabled="busy || loading" @input="dirty = true" />
@@ -107,7 +107,6 @@ export default {
       try { await this.persistDraft(); const response = await publishLedgerArticle(this.articleId, this.version); if (generation !== this.generation || this.identityCleared) return; this.publishDialog = false; this.dirty = false; this.navigating = true; this.$message.success(`文章 v${response.data.versionNo} 已发布`); await this.$router.push({ path: `/ledger/articles/${this.articleId}`, query: { revisionId: response.data.id } }) }
       catch { /* 发布失败时已保存的草稿仍保留，弹窗不关闭。 */ } finally { this.busy = false; this.navigating = false }
     },
-    back() { this.$router.push({ path: '/ledger', query: { tab: 'articles' } }) },
     insertSnippet(value) { if (snippets[value]) this.$refs.markdown.insert(snippets[value]); this.snippet = '' },
     insertAsset(asset) { this.$refs.markdown.insertAsset(asset); this.assetPicker = false },
     assetUploaded(asset) { if (asset.scanStatus !== 'CLEAN') this.$message.info('可在素材库中查看检测状态并重试检测') },

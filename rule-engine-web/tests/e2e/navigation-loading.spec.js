@@ -13,6 +13,46 @@ function deferred() {
 }
 
 for (const navigationLayout of ['LEFT', 'TOP']) {
+  test(`${navigationLayout} 菜单、详情和工作区页签可在新标签页打开，原页面保留输入`, async ({ page }) => {
+    const apiData = createDetailApiData()
+    const { assertClean } = await installDistRoutes(page, { origin, liveStatic, apiData, includePopups: true })
+    await page.addInitScript(theme => {
+      localStorage.setItem('tianshu-ui-theme-v1', JSON.stringify(theme))
+    }, { ...DEFAULT_THEME_CONFIG, navigationLayout })
+    await page.goto(`${origin}/#/rule?projectId=1`)
+    const input = page.getByPlaceholder('规则编码', { exact: true })
+    await input.fill('保留筛选')
+    const openTab = async (link, options, path, visible) => {
+      await expect(link).toHaveAttribute('href', '#' + path)
+      const popupPromise = page.context().waitForEvent('page')
+      await link.click(options)
+      const popup = await popupPromise
+      try {
+        await expect(popup).toHaveURL(origin + '/#' + path)
+        await expect(popup.locator(visible).first()).toBeVisible()
+        await expect(page).toHaveURL(origin + '/#/rule?projectId=1')
+        await expect(input).toHaveValue('保留筛选')
+      } finally { await popup.close() }
+    }
+    const menu = page.locator(`${navigationLayout === 'TOP' ? '.top-navigation__menu' : '.sidebar-menu'} [data-menu-path="/variable"]`)
+    await menu.hover()
+    await menu.evaluate(el => {
+      document.addEventListener('contextmenu', event => { el.dataset.nativeMenu = String(!event.defaultPrevented) }, { once: true })
+    })
+    await menu.click({ button: 'right' })
+    await expect(menu).toHaveAttribute('data-native-menu', 'true')
+    await openTab(menu, { modifiers: ['ControlOrMeta'] }, '/variable?projectId=1', '[placeholder="变量编码"]')
+    await expect(page.locator('a[data-testid="view-rule"]').first()).toHaveAttribute('href', '#/designer/script/101')
+    const detail = page.locator('.layout-main a[data-action="detail"]').first()
+    await openTab(detail, { button: 'middle' }, '/rule/101', '[data-testid="rule-detail-content"]')
+    const tab = page.locator('a.workspace-tab__main')
+    await tab.click({ button: 'right' })
+    await openTab(page.getByRole('menuitem', { name: '在新标签页中打开' }), {}, '/rule?projectId=1', '[placeholder="规则编码"]')
+    await expect(page.locator('.workspace-tabs__context-menu')).toBeHidden()
+    await expect(page.locator('.workspace-tab')).toHaveCount(1)
+    assertClean()
+  })
+
   for (const initialPath of ['/project', '/rule/101']) {
     test(`${navigationLayout} 从 ${initialPath} 首次点击菜单无需再下载页面代码，直接显示目标页面`, async ({ page }) => {
       // 禁止空闲预热，避免缓存掩盖首次切换时的路由下载等待。
@@ -284,10 +324,17 @@ test('详情代码冷下载只在页签反馈，不挤动当前内容，完成�
 })
 
 test('未保存配置仍需确认，缓存页返回保留筛选输入', async ({ page }) => {
-  const { assertClean } = await installDistRoutes(page, { origin, liveStatic, apiData: createDetailApiData() })
+  const { assertClean } = await installDistRoutes(page, { origin, liveStatic, apiData: createDetailApiData(), includePopups: true })
   await page.goto(`${origin}/#/database/new`)
   const name = page.getByPlaceholder('如 客户核心库', { exact: true })
   await name.fill('尚未保存的配置')
+  const opened = page.context().waitForEvent('page')
+  await page.locator('[data-menu-path="/project"]').click({ modifiers: ['ControlOrMeta'] })
+  const project = await opened
+  await expect(project.getByRole('cell', { name: 'e2e_project', exact: true })).toBeVisible()
+  await project.close()
+  await expect(page.getByRole('dialog', { name: '未保存提醒' })).toHaveCount(0)
+  await expect(name).toHaveValue('尚未保存的配置')
   await page.locator('[data-menu-path="/project"]').click()
   await expect(page.getByRole('dialog', { name: '未保存提醒' })).toBeVisible()
   await page.getByRole('button', { name: '继续编辑', exact: true }).click()

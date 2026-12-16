@@ -59,7 +59,7 @@
             <el-empty v-else-if="!loading && !error" description="尚无生产版本，请先保存并发布资源" />
             <div v-else class="version-preview-placeholder" aria-hidden="true" />
             <div v-if="currentDraft && !provider" class="version-actions uiue-action-group">
-              <el-button v-if="canReview" :disabled="busy" @click="review">查看审批详情</el-button>
+              <route-button v-if="canReview" :disabled="busy" :to="'/approval/' + currentDraft.id" :navigate="review">查看审批详情</route-button>
               <el-button v-if="editableDraft && canEdit" type="danger" :disabled="busy" @click="discard">删除此草稿</el-button>
               <el-button v-if="editableDraft && canSubmit" type="primary" :loading="busy" @click="publish">提交发布审批</el-button>
             </div>

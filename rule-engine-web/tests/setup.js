@@ -1,4 +1,5 @@
 // tests/setup.js
+import RouteButton from '@/components/common/RouteButton.vue'
 // 在模块加载前注入依赖 mock（setupFiles 在测试文件之前执行）
 // 注意：vi.mock() 在 Jest 中会被提升（hoisting）且按模块路径去重，
 //       setup.js 的 mock 会覆盖测试文件中的同名 vi.mock()。
@@ -451,6 +452,7 @@ config.global.stubs = globalStubNames.reduce((stubs, name) => {
 // 内容展示是纯展示组件；浅挂载也保留真实分段，以校验各入口元信息而非空 stub。
 config.global.stubs.ContentReference = false
 config.global.stubs.ContentExpression = false
+config.global.stubs.RouteButton = RouteButton
 config.global.stubs['el-autocomplete'] = {
   name: 'ElAutocomplete',
   props: ['modelValue', 'size'],
@@ -463,6 +465,10 @@ config.global.stubs['el-table-column'] = {
   template: '<div><slot name="header" :column="{}" /><slot :row="{}" :$index="0" /></div>'
 }
 config.global.mocks = {
+  $router: {
+    resolve: to => ({ href: '#' + (typeof to === 'string' ? to : to.path) }),
+    push: vi.fn(),
+  },
   $message: { success: vi.fn(), error: vi.fn(), warning: vi.fn(), info: vi.fn() },
   $confirm: vi.fn().mockResolvedValue(true),
   $notify: vi.fn(),

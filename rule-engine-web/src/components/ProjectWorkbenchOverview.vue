@@ -41,15 +41,15 @@
         <strong>{{ nextCheck.title }}</strong>
         <p>{{ nextCheck.reason }}</p>
       </div>
-      <el-button
+      <route-button
         v-if="nextCheck.actionCode"
         type="primary"
         :disabled="!canUseAction(nextCheck.actionCode)"
         :title="canUseAction(nextCheck.actionCode) ? '' : actionPermissionHint(nextCheck.actionCode)"
-        @click="$emit('action', nextCheck)"
+        :to="actionLocation(nextCheck)" :navigate="() => $emit('action', nextCheck)"
       >
         {{ nextCheck.actionLabel || '立即处理' }}
-      </el-button>
+      </route-button>
     </div>
 
     <div class="metrics-grid" :aria-busy="loading">
@@ -84,16 +84,16 @@
               </div>
               <p>{{ item.reason }}</p>
             </div>
-            <el-button
+            <route-button
               v-if="item.actionCode"
               link
               type="primary"
               :disabled="!canUseAction(item.actionCode)"
               :title="canUseAction(item.actionCode) ? '' : actionPermissionHint(item.actionCode)"
-              @click="$emit('action', item)"
+              :to="actionLocation(item)" :navigate="() => $emit('action', item)"
             >
               {{ item.actionLabel || '查看' }}
-            </el-button>
+            </route-button>
           </div>
         </div>
         <el-empty v-else :image-size="64" :description="loading ? '正在读取检查结果' : '暂无检查结果，请重新加载'" />
@@ -108,15 +108,15 @@
             </div>
           </div>
           <div class="quick-actions">
-            <el-button
+            <route-button
               v-for="action in quickActions"
               :key="action.actionCode"
               plain
               :disabled="!canUseAction(action.actionCode)"
-              @click="$emit('action', action)"
+              :to="actionLocation(action)" :navigate="() => $emit('action', action)"
             >
               {{ action.actionLabel }}
-            </el-button>
+            </route-button>
           </div>
           <p v-if="quickActions.some(action => !canUseAction(action.actionCode))" class="permission-hint">
             灰色入口表示当前账号没有对应模块的访问权限，请联系项目管理员。
@@ -151,9 +151,9 @@
                 <dd>{{ recentExecution.createTime || '-' }}</dd>
               </div>
             </dl>
-            <el-button link type="primary" :disabled="!canUseAction(logAction.actionCode)" @click="$emit('action', { ...logAction, traceId: recentExecution.traceId })">
+            <route-button link type="primary" :disabled="!canUseAction(logAction.actionCode)" :to="actionLocation({ ...logAction, traceId: recentExecution.traceId })" :navigate="() => $emit('action', { ...logAction, traceId: recentExecution.traceId })">
               查看执行日志
-            </el-button>
+            </route-button>
           </template>
           <p v-else class="recent-status" role="status">{{ recentStatusText }}</p>
         </div>
@@ -164,7 +164,7 @@
 
 <script>
 import DismissibleGuidance from '@/components/common/DismissibleGuidance.vue'
-import { canUseWorkbenchAction, workbenchActionPermissionHint } from '@/utils/workbenchActions'
+import { canUseWorkbenchAction, workbenchActionLocation, workbenchActionPermissionHint } from '@/utils/workbenchActions'
 
 const STATUS_TEXT = {
   RESTRICTED: '无查看权限',
@@ -329,6 +329,9 @@ export default {
     },
   },
   methods: {
+    actionLocation(item) {
+      return workbenchActionLocation(item, this.projectId, this.metrics.firstUncoveredRuleId)
+    },
     actionPermissionHint: workbenchActionPermissionHint,
     canUseAction(actionCode) { return canUseWorkbenchAction(actionCode, this.projectId) },
     statusText(status) {

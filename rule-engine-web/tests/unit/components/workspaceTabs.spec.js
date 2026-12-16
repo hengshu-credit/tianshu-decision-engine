@@ -27,6 +27,43 @@ function mountTabs(overrides = {}) {
 }
 
 describe('WorkspaceTabs', () => {
+  test('页签与右键新标签入口保留完整地址，修饰键点击不激活当前工作区', async () => {
+    const fullPath = '/rule?projectId=9&focus=api-scenarios'
+    const wrapper = mountTabs({ tabs: [{ ...TABS[1], fullPath }] })
+    const link = wrapper.get('a.workspace-tab__main')
+    expect(link.attributes('href')).toBe('#' + fullPath)
+    for (const options of [{ ctrlKey: true }, { metaKey: true }, { shiftKey: true }, { altKey: true }, { button: 1 }]) {
+      const click = new MouseEvent('click', { bubbles: true, cancelable: true, ...options })
+      let handled
+      // 在链接处理器之后记录结果，再阻止 jsdom 尝试真实导航。
+      link.element.addEventListener('click', event => {
+        handled = event.defaultPrevented
+        event.preventDefault()
+      }, { once: true })
+      link.element.dispatchEvent(click)
+      expect(handled).toBe(false)
+    }
+    await link.trigger('contextmenu')
+    const newTab = wrapper.get('a[data-operation="new-tab"]')
+    expect(newTab.attributes('href')).toBe(link.attributes('href'))
+    expect(newTab.attributes('target')).toBe('_blank')
+    expect(newTab.attributes('rel')).toBe('noopener')
+    expect(wrapper.emitted('activate')).toBeUndefined()
+    expect(wrapper.emitted('operate')).toBeUndefined()
+    wrapper.unmount()
+  })
+
+  test.each(['ExpressionEditor', 'ConfigurationExpressionEditor'])('%s 仅在当前工作区激活，不提供失效链接', async name => {
+    const tab = { ...TABS[1], name, fullPath: '/expression/session' }
+    const wrapper = mountTabs({ tabs: [tab] })
+    const button = wrapper.get('button.workspace-tab__main')
+    await button.trigger('contextmenu')
+    expect(wrapper.find('[data-operation="new-tab"]').exists()).toBe(false)
+    await button.trigger('click')
+    expect(wrapper.emitted('activate')).toEqual([[tab.fullPath]])
+    wrapper.unmount()
+  })
+
   test('加载期间可切换页签或关闭目标页，其他关闭和刷新操作暂不可用', async () => {
     const wrapper = mountTabs({ pendingPath: '/rule' })
     expect(wrapper.get('[data-close="/project"]').element.disabled).toBe(true)

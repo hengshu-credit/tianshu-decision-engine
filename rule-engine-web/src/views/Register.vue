@@ -1,7 +1,7 @@
 <template>
   <auth-page-shell :title="initializationRequired ? '初始化超级管理员' : '注册账户'" :subtitle="initializationRequired ? '首次使用，请设置系统管理员账号和密码' : '验证邮箱后自动激活，登录后由管理员分配权限'">
     <el-result v-if="initialized" icon="success" title="超级管理员已创建" sub-title="账号已保存到系统，重启服务不会重新初始化。请使用刚设置的账号登录。">
-      <template #extra><el-button type="primary" @click="$router.replace('/login')">前往登录</el-button></template>
+      <template #extra><router-link to="/login" replace class="el-button el-button--primary">前往登录</router-link></template>
     </el-result>
     <div v-else-if="verifying" class="auth-state">
       <el-icon :size="28"><Loading /></el-icon>
@@ -9,11 +9,11 @@
     </div>
     <div v-else-if="verified" class="auth-state">
       <el-result icon="success" title="邮箱验证成功" sub-title="账户已激活，可以使用密码登录。">
-        <template #extra><el-button type="primary" @click="$router.replace('/login')">返回登录</el-button></template>
+        <template #extra><router-link to="/login" replace class="el-button el-button--primary">返回登录</router-link></template>
       </el-result>
     </div>
     <el-result v-else-if="configLoaded && !initializationRequired && !registrationEnabled" icon="info" title="系统已初始化" sub-title="当前未开放普通账户注册，请登录或联系管理员分配账户。">
-      <template #extra><el-button type="primary" @click="$router.replace('/login')">返回登录</el-button></template>
+      <template #extra><router-link to="/login" replace class="el-button el-button--primary">返回登录</router-link></template>
     </el-result>
     <template v-else>
       <div v-if="!initializationRequired" class="auth-back"><router-link to="/login">← 返回登录</router-link></div>

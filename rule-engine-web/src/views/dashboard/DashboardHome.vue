@@ -66,11 +66,11 @@
           <el-button @click="resetFilters">重置</el-button>
         </el-form-item>
       </el-form>
-      <el-button
+      <route-button
         class="dashboard-settings-button"
         size="small"
-        @click="$router.push('/dashboard/settings')"
-      >看板设置</el-button>
+        to="/dashboard/settings"
+      >看板设置</route-button>
     </div>
 
     <el-alert

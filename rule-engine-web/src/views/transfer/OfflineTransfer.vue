@@ -106,7 +106,7 @@
         <p v-if="inspecting" class="import-hint">读取清单期间可以先设置导入选项。</p>
         <el-alert v-if="planReceipt" type="success" :closable="false" :title="planReceipt.planStatus==='PENDING' ? '迁移方案已提交，等待审批' : '已找到对应迁移方案，可查看审批与执行结果'">
           <el-button v-if="planReceipt.planId || planReceipt.id" link @click="openPlan(planReceipt.planId || planReceipt.id)">查看送审清单</el-button>
-          <el-button v-permission="'approval:view'" link @click="$router.push('/approval/' + planReceipt.approvalRequestId)">查看审批申请 {{ planReceipt.approvalRequestId }}</el-button>
+          <route-button v-permission="'approval:view'" link :to="'/approval/' + planReceipt.approvalRequestId">查看审批申请 {{ planReceipt.approvalRequestId }}</route-button>
         </el-alert>
         <el-checkbox v-model="options.updateFunctions" :disabled="!importFile || applying">预检已有函数方法变更</el-checkbox>
         <el-checkbox v-model="options.skipTestCases" :disabled="!importFile || applying">跳过包内固定用例，保留目标环境用例</el-checkbox>

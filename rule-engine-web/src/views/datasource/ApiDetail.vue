@@ -2,7 +2,7 @@
   <div class="uiue-list-page api-detail-page">
     <div class="detail-header uiue-detail-header">
       <div class="uiue-detail-header__title">
-        <el-button size="small" class="uiue-detail-back" aria-label="返回" title="返回接口列表" @click="handleBack"><app-icon name="Back" /></el-button>
+        <route-button size="small" class="uiue-detail-back" aria-label="返回" title="返回接口列表" :to="backLocation()" :navigate="handleBack"><app-icon name="Back" /></route-button>
         <div>
         <div class="detail-title">
           {{ isCreateMode ? '新建外数 API 接口' : '编辑外数 API 接口' }}
@@ -2282,8 +2282,8 @@ export default {
       }
       return true
     },
-    handleBack() {
-      this.$router.push({
+    backLocation() {
+      return {
         path: '/datasource',
         query: {
           tab: 'api',
@@ -2291,8 +2291,9 @@ export default {
             ? { projectId: this.contextProjectId }
             : {}),
         },
-      })
+      }
     },
+    handleBack() { this.$router.push(this.backLocation()) },
     handleSave() {
       if (this.initializing || this.initializationError) return
       if (this.skipUnchangedConfiguration(this.form.id)) return

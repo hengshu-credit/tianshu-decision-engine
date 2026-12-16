@@ -16,6 +16,8 @@ test('A08 工作台只读角色可查看规则，但不可进入无权限字段�
   const { assertClean } = await installDistRoutes(page, { apiData: data })
   await page.goto('http://tianshu.local/index.html#/project/1')
   await expect(page.locator('.quick-actions').getByRole('button', { name: '业务字段', exact: true })).toBeDisabled()
+  await expect(page.locator('.quick-actions a[href]').filter({ hasText: '业务字段' })).toHaveCount(0)
+  await expect(page.locator('.quick-actions a').filter({ hasText: '规则设计' })).toHaveAttribute('href', '#/rule?projectId=1')
   await expect(page.getByText(/灰色入口表示当前账号没有对应模块/)).toBeVisible()
   await page.locator('.quick-actions').getByRole('button', { name: '规则设计', exact: true }).click()
   await expect(page).toHaveURL(/#\/rule\?projectId=1$/)

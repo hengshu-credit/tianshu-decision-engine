@@ -2,7 +2,7 @@
   <auth-page-shell title="设置新密码" subtitle="密码修改后需要重新登录">
     <div class="auth-back"><router-link to="/login">← 返回登录</router-link></div>
     <el-result v-if="completed" icon="success" title="密码已重置" sub-title="请使用新密码重新登录。">
-      <template #extra><el-button type="primary" @click="$router.replace('/login')">返回登录</el-button></template>
+      <template #extra><router-link to="/login" replace class="el-button el-button--primary">返回登录</router-link></template>
     </el-result>
     <el-form v-else ref="form" class="auth-form" :model="form" :rules="rules" label-position="top" @submit.prevent="submit">
       <el-form-item label="新密码" prop="password"><el-input v-model="form.password" type="password" autocomplete="new-password" show-password placeholder="至少8位" /></el-form-item>

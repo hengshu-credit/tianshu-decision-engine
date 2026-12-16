@@ -14,8 +14,8 @@
           <span>{{ activeSession.savedAt ? `草稿已暂存，尚未应用到${destinationLabel}` : `暂存仅保留当前草稿；应用后才会回填${destinationLabel}` }}</span>
         </div>
         <div class="expression-editor-page__actions">
-          <el-button size="small" :icon="ElIconBack" @click="goBack"
-            >返回</el-button
+          <route-button size="small" :icon="ElIconBack" :to="activeSession && activeSession.returnRoute" :navigate="goBack"
+            >返回</route-button
           >
           <el-button size="small" @click="undo">撤销</el-button>
           <el-button size="small" @click="redo">重做</el-button>

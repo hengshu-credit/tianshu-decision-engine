@@ -24,7 +24,7 @@
       />
       <div v-if="visible" class="rule-draft-read-only__actions">
         <el-button v-if="canTestFrozen && !loading" type="primary" size="small" data-testid="designer-frozen-test" @click="$emit('test-frozen')">测试所选冻结版本</el-button>
-        <el-button v-if="migrationRequired && !loading" plain type="primary" size="small" data-testid="designer-reference-migration" @click="$emit('open-migration')">离线迁移</el-button>
+        <route-button v-if="migrationRequired && !loading" plain type="primary" size="small" data-testid="designer-reference-migration" to="/transfer" :navigate="() => $emit('open-migration')">离线迁移</route-button>
         <el-button
           v-if="loadError && !loading"
           plain

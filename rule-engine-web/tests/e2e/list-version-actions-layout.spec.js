@@ -291,7 +291,7 @@ for (const colorScheme of ['LIGHT', 'DARK']) {
         for (const cell of element.querySelectorAll('td.table-operation-column')) {
           const content = cell.querySelector('.cell')
           if (content.scrollWidth > content.clientWidth + 1) issues.push('操作内容裁剪')
-          const buttons = [...cell.querySelectorAll('button')].filter(button => button.getBoundingClientRect().width)
+          const buttons = [...cell.querySelectorAll('button, a.route-button[href]')].filter(button => button.getBoundingClientRect().width)
           const bounds = cell.getBoundingClientRect()
           const top = buttons[0]?.getBoundingClientRect().top
           for (const button of buttons) {
@@ -301,7 +301,7 @@ for (const colorScheme of ['LIGHT', 'DARK']) {
         }
         return issues
       })
-      const actionTexts = (await table.locator('.el-table__body tr').first().locator('.table-operation-column button:visible').allTextContents()).map(text => text.trim())
+      const actionTexts = (await table.locator('.el-table__body tr').first().locator('.table-operation-column :is(button, a.route-button[href]):visible').allTextContents()).map(text => text.trim())
       const versionIndex = actionTexts.indexOf('版本')
       if (versionIndex >= 0) {
         for (const before of ['进入', '详情', '查看', '编辑', '查询', '测试', '验证执行']) {

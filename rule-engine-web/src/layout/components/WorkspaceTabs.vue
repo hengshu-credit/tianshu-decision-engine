@@ -7,7 +7,7 @@
         class="workspace-tab"
         :class="{ 'is-active': tab.fullPath === activePath }"
         :data-tab="tab.fullPath"
-        @contextmenu.prevent.stop="openContextMenu($event, tab.fullPath)"
+        @contextmenu="openContextMenu($event, tab)"
       >
         <el-tooltip
           :disabled="!overflowingPaths.includes(tab.fullPath)"
@@ -16,19 +16,20 @@
           :show-after="300"
           popper-class="workspace-tab-tooltip"
         >
-          <button
-            type="button"
+          <route-button
+            bare
+            :to="tab.link"
             class="workspace-tab__main"
             :data-path="tab.fullPath"
             :aria-label="tab.title"
             :aria-busy="pendingPath === tab.fullPath"
-            @click="$emit('activate', tab.fullPath)"
+            :navigate="() => $emit('activate', tab.fullPath)"
             @mouseenter="$emit('preload', tab.fullPath)"
             @focus="$emit('preload', tab.fullPath)"
           >
             <span v-if="pendingPath === tab.fullPath" class="tianshu-spinner" aria-hidden="true" />
             <span class="workspace-tab__title" :class="{ 'is-overflowing': overflowingPaths.includes(tab.fullPath) }">{{ tab.displayTitle }}</span>
-          </button>
+          </route-button>
         </el-tooltip>
         <button
           type="button"
@@ -50,6 +51,18 @@
       :style="{ left: contextMenu.left + 'px', top: contextMenu.top + 'px' }"
       role="menu"
     >
+      <a
+        v-if="contextMenu.href"
+        :href="contextMenu.href"
+        target="_blank"
+        rel="noopener"
+        role="menuitem"
+        class="layout-popup-menu__item"
+        data-operation="new-tab"
+      >
+        <app-icon name="TopRight" />
+        <span>在新标签页中打开</span>
+      </a>
       <button
         v-for="operation in operations"
         :key="operation.key"
@@ -130,6 +143,8 @@ export default {
         const title = topLevel ? tab.title : TAB_TITLE_LABELS[tab.title] || tab.title.replace(/(?:管理|详情|设计器|编辑器)$/, '').trim()
         return {
           ...tab,
+          // 表达式编辑会话只存在于当前窗口的 Vuex 中。
+          link: ['ExpressionEditor', 'ConfigurationExpressionEditor'].includes(tab.name) ? null : tab.fullPath,
           title: tab.detailTitle ? `${title} · ${tab.detailTitle}` : title,
           displayTitle: tab.detailTitle ? `${title}·${tab.detailTitle}` : title,
         }
@@ -174,9 +189,14 @@ export default {
       }).map(tab => tab.dataset.tab)
       if (paths.length !== this.overflowingPaths.length || paths.some((path, index) => path !== this.overflowingPaths[index])) this.overflowingPaths = paths
     },
-    openContextMenu(event, targetPath) {
+    openContextMenu(event, tab) {
+      this.closeContextMenu()
+      if (event.shiftKey && tab.link) return
+      event.preventDefault()
+      event.stopPropagation()
+      const href = tab.link && this.$router?.resolve?.(tab.link)?.href
       const menuWidth = 200
-      const menuHeight = 224
+      const menuHeight = 224 + (href ? 32 : 0)
       const viewportWidth =
         window.innerWidth || document.documentElement.clientWidth
       const viewportHeight =
@@ -191,7 +211,8 @@ export default {
           8,
           Math.min(event.clientY || 0, viewportHeight - menuHeight - 8)
         ),
-        targetPath,
+        targetPath: tab.fullPath,
+        href,
       }
     },
     closeContextMenu() {
@@ -388,6 +409,7 @@ export default {
   display: flex;
   width: 200px;
   flex-direction: column;
+  a { text-decoration: none; }
 }
 .workspace-tab-operation {
   display: flex;
