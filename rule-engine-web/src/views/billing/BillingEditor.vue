@@ -15,7 +15,7 @@
         </el-radio-group>
       </el-form-item>
       <div v-if="form.restricted" class="full">
-        <p>仅收窄原凭据权限。清单为空会拒绝全部调用，新接口需另行开通。</p>
+        <p>仅收窄原凭据权限。清单为空会拒绝全部调用，新接口需另行开通。只有已发布开放契约的规则可选择 OpenAPI。</p>
         <el-table border size="small" :data="products" max-height="300">
           <el-table-column label="执行项目" min-width="144" show-overflow-tooltip>
             <template #default="{ row }">{{ fullName(byId(catalog.projects,row.projectId)) }}</template>
@@ -26,7 +26,7 @@
           <el-table-column label="执行入口" min-width="225">
             <template #default="{ row }">
               <el-checkbox-group :model-value="grant(row)?.channels || []" @change="updateGrant(row, $event)">
-                <el-checkbox v-for="c in row.productType === 'EXPERIMENT' ? ['EXPERIMENT'] : ['SYNC','OPEN']" :key="c" :value="c">{{ channels[c] }}</el-checkbox>
+                <el-checkbox v-for="c in entryOptions(row)" :key="c" :value="c">{{ channels[c] }}{{ productChannels(row).includes(c) ? '' : '（已失效，请撤销）' }}</el-checkbox>
               </el-checkbox-group>
             </template>
           </el-table-column>
@@ -36,6 +36,7 @@
           <el-button link type="danger" @click="updateGrant(g, [])">撤销授权</el-button>
         </el-alert>
       </div>
+      <el-alert v-if="!canSave" class="full" type="warning" :closable="false" title="保存前须具备受影响项目的账单操作权限，变更机构清单还需对应项目的鉴权授权权限。" />
       <el-form-item label="余额不足">
         <el-radio-group v-model="form.stop">
           <el-radio-button :value="true">停止调用</el-radio-button><el-radio-button :value="false">仅预警</el-radio-button>
@@ -77,9 +78,9 @@
 import { computed, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { getWorkspaceDraft, createResourceDraft, saveGovernanceDraft, preflightGovernanceRequest, submitGovernanceRequest } from '@/api/governance'
-import { billingAuthority } from '@/security/billingPermissions'
+import { accountScopeAllowed, billingAuthority } from '@/security/billingPermissions'
 import { hasPermission } from '@/security/permissionState'
-import { fullName, productName, byId, channels, productKey, canAccess, fundPlans, isGlobal, prepareSnapshot, copy } from './billingControl'
+import { fullName, productName, byId, channels, productKey, canUseProduct, productChannels, fundPlans, isGlobal, prepareSnapshot, copy } from './billingControl'
 import PlanEditor from './PlanEditor.vue'
 import StrategyWorkspace from './StrategyWorkspace.vue'
 import RecipientField from './RecipientField.vue'
@@ -97,17 +98,23 @@ const dirty = ref(false)
 watch(fingerprint,value => { dirty.value = dirty.value || value !== initial }, { flush: 'sync' })
 watch([busy,dirty], ([saving,changed]) => emit('edit-state',{ busy:saving, dirty:changed }), { flush: 'sync' })
 const account = computed(() => byId(props.catalog.accounts,form.value.authId))
-const products = computed(() => props.catalog.products.filter(p => canAccess(account.value,p.projectId)))
+const products = computed(() => props.catalog.products.filter(p => canUseProduct(account.value,p)))
 const unknownGrants = computed(() => form.value.grants.filter(g => !products.value.some(p => productKey(p) === productKey(g))))
 const recipientField = ref()
 const owner = computed(() => ({ projectId: form.value.kind === 'FUND' ? account.value?.projectId : form.value.projectId }))
 const canSave = computed(() => {
   const f = form.value
   if (!billingAuthority(f.kind,owner.value.projectId)) return false
-  return hasPermission(f.id && request.value?.action !== 'CREATE' ? 'billing:edit' : 'billing:create',owner.value)
+  const action = f.id && request.value?.action !== 'CREATE' ? 'edit' : 'create'
+  return hasPermission('billing:' + action,owner.value)
+    && (f.kind !== 'ACCOUNT' || accountScopeAllowed(account.value, action, f))
 })
-const canSubmit = computed(() => hasPermission({ allOf: ['billing:submit','approval:submit'], ...owner.value }))
+const canSubmit = computed(() => hasPermission({ allOf: ['billing:submit','approval:submit'], ...owner.value })
+  && (form.value.kind !== 'ACCOUNT' || accountScopeAllowed(account.value,'submit',form.value)))
 function grant(p) { return form.value.grants.find(g => productKey(g) === productKey(p)) }
+function entryOptions(row) {
+  return [...new Set([...productChannels(row), ...(grant(row)?.channels || [])])]
+}
 function updateGrant(p, selected) {
   const grants = form.value.grants.filter(g => productKey(g) !== productKey(p))
   if (selected.length) grants.push({ projectId: p.projectId, productType: p.productType, apiId: p.id, channels: selected })

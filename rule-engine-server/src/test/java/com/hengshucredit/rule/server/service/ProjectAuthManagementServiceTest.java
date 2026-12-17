@@ -151,6 +151,16 @@ public class ProjectAuthManagementServiceTest {
         service.getFullAuth(8L, created.getId());
     }
 
+    @Test
+    public void rotatingDisabledLegacyCredentialPreservesStatusAndIdentity() {
+        var original = service.saveLegacyToken(service.projects.get(0), "original");
+        service.setAuthStatus(7L, original.getId(), 0);
+        var rotated = service.saveLegacyToken(service.projects.get(0), "replacement");
+        assertEquals(original.getId(), rotated.getId());
+        assertEquals("replacement", cipher.decrypt(rotated.getSecretCiphertext()));
+        assertEquals(Integer.valueOf(0), rotated.getStatus());
+    }
+
     private ProjectAuthSaveRequest basicRequest() {
         ProjectAuthSaveRequest request = new ProjectAuthSaveRequest();
         request.setAuthCode("BASIC_MAIN");

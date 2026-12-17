@@ -47,6 +47,10 @@ public class HttpExecutionReceiptsTest {
             app.getBean(ExecutionQueue.class).close();
             var receipts = app.getBean(HttpExecutionReceipts.class);
             var rules = app.getBean(RuleExecutionStateService.class);
+            db.update("INSERT INTO rule_project(id,project_code,project_name) VALUES(1,'P','回执测试')");
+            db.update("INSERT INTO rule_project_auth(id,project_id,auth_code,auth_name,auth_type,lookup_key,secret_ciphertext) "
+                    + "VALUES(1,1,'credential','回执测试','API_KEY',SHA2('receipt',256),'test')");
+            db.update("INSERT INTO rule_experiment(id,project_id,experiment_code,experiment_name,status) VALUES(2,1,'E','回执实验',1)");
             var caller = ProjectAuthContext.direct(1L,"P",1L,"credential","API_KEY");
             var dispatch = ExecutionDispatch.of(caller, "app", false, null);
             String digest = HttpExecutionReceipts.digest("input");
@@ -113,6 +117,8 @@ public class HttpExecutionReceiptsTest {
                     + "VALUES(11,1,'HTTP','R','接单规则','PROJECT','SCRIPT',1)");
             db.update("INSERT INTO rule_published(rule_code,definition_id,project_code,version,model_type,compiled_script) "
                     + "VALUES('R',11,'HTTP',1,'SCRIPT','return 42;')");
+            db.update("INSERT INTO rule_project_auth(id,project_id,auth_code,auth_name,auth_type,lookup_key,secret_ciphertext) "
+                    + "VALUES(12,1,'auth','接单测试','API_KEY',SHA2('test',256),'test')");
             var controller = app.getBean(RuleSyncController.class);
             var auth = ProjectAuthContext.direct(1L,"HTTP",12L,"auth","API_KEY");
             String key = UUID.randomUUID().toString();
@@ -149,8 +155,6 @@ public class HttpExecutionReceiptsTest {
 
     private static void verifyOpenContractAfterOffline(org.springframework.context.ApplicationContext app,
             org.springframework.jdbc.core.JdbcTemplate db, ProjectAuthContext auth, String key) {
-        db.update("INSERT INTO rule_project_auth(id,project_id,auth_code,auth_name,auth_type,lookup_key,secret_ciphertext) "
-                + "VALUES(12,1,'auth','接单测试','API_KEY',SHA2('test',256),'test')");
         db.update("UPDATE rule_published SET status=1, open_api_config_json=? WHERE definition_id=11",
                 "{\"enabled\":true,\"responseHeaders\":{\"X-Receipt-Policy\":\"original\"}}");
         var controller = app.getBean(com.hengshucredit.rule.server.controller.open.OpenRuleController.class);
@@ -200,6 +204,44 @@ public class HttpExecutionReceiptsTest {
         assertEquals(PlatformCode.IDEMPOTENCY_CONFLICT,conflict.status());
         assertEquals(first.getTraceId(),conflict.getTraceId());
         assertEquals(1, (int)db.queryForObject("SELECT COUNT(*) FROM rule_experiment_execution_state",Integer.class));
+    }
+
+    @Test(timeout=180000)
+    public void catalogPreviewAndAdmissionUseTheSamePublishedChannelAndCredential() throws Exception {
+        Assume.assumeTrue(Boolean.getBoolean("httpReceipts.integration"));
+        ExampleDataImportIntegrationTest.withIsolatedEngine((app, db) -> {
+            app.getBean(ExecutionQueue.class).close();
+            db.update("INSERT INTO rule_project(id,project_code,project_name) VALUES(7,'SALE','账单权限')");
+            db.update("INSERT INTO rule_project_auth(id,project_id,auth_code,auth_name,auth_type,lookup_key,secret_ciphertext) "
+                    + "VALUES(24,7,'CALLER','接单账户','API_KEY',SHA2('auth',256),'test')");
+            db.update("INSERT INTO rule_definition(id,project_id,rule_code,rule_name,scope,model_type,status) "
+                    + "VALUES(31,0,'PUBLIC_RULE','全局规则','GLOBAL','SCRIPT',1)");
+            db.update("INSERT INTO rule_definition_ref(definition_id,project_id) VALUES(31,7)");
+            db.update("INSERT INTO rule_published(rule_code,definition_id,version,model_type,compiled_script) "
+                    + "VALUES('PUBLIC_RULE',31,1,'SCRIPT','return 42;')");
+            var control = app.getBean(com.hengshucredit.rule.server.billing.BillingControlController.class);
+            var catalog = app.getBean(com.hengshucredit.rule.server.billing.BillingProducts.class)
+                    .catalog(app.getBean(com.hengshucredit.rule.server.billing.BillingAccess.class));
+            assertTrue(catalog.stream().anyMatch(p -> p.linked() && p.projectId()==7 && !p.openEnabled()));
+            assertTrue(catalog.stream().anyMatch(p -> !p.linked() && p.projectId()==0));
+            var input = com.alibaba.fastjson.JSON.parseObject("""
+                    {"projectId":7,"authId":24,"productType":"RULE","apiId":31,"channel":"OPEN"}
+                    """);
+            assertEquals("BLOCKED",control.preview(input).getData().get("status"));
+            input.put("channel","SYNC");
+            assertEquals("LEGACY",control.preview(input).getData().get("status"));
+            var caller = ProjectAuthContext.direct(7L,"SALE",24L,"CALLER","API_KEY");
+            var api = app.getBean(RuleSyncController.class);
+            var accepted = api.submitOrder("PUBLIC_RULE",Map.of("params",Map.of()),request(caller,"first"));
+            assertNotNull(accepted.getTraceId());
+            db.update("UPDATE rule_project_auth SET status=0 WHERE id=24");
+            assertEquals("BLOCKED",control.preview(input).getData().get("status"));
+            var denied = api.submitOrder("PUBLIC_RULE",Map.of("params",Map.of()),request(caller,"second"));
+            assertEquals(PlatformCode.PRODUCT_UNAUTHORIZED,denied.status());
+            assertEquals(Integer.valueOf(1),db.queryForObject("SELECT COUNT(*) FROM rule_execution_state",Integer.class));
+            assertThrows(IllegalArgumentException.class, () -> app.getBean(ProjectAuthService.class).deleteAuth(7L,24L,null));
+            assertEquals(Long.valueOf(24),db.queryForObject("SELECT id FROM rule_project_auth WHERE id=24",Long.class));
+        });
     }
 
     private static MockHttpServletRequest request(ProjectAuthContext auth, String key) {

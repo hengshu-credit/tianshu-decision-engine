@@ -41,20 +41,21 @@ public class BillingProducts {
     }
     public record Fields(List<Field> fields, List<Field> outputs) { }
     public record Product(long id, String productType, long projectId, String code, String name,
-                          List<Field> fields, List<Field> outputs) { }
+                          List<Field> fields, List<Field> outputs, boolean linked, boolean openEnabled) { }
 
     private static final String PRODUCTS = """
         SELECT d.id,'RULE' product_type,COALESCE(d.project_id,0) project_id,CONVERT(p.rule_code USING utf8mb4) COLLATE utf8mb4_bin code,
-                CONVERT(d.rule_name USING utf8mb4) COLLATE utf8mb4_bin name
+                CONVERT(d.rule_name USING utf8mb4) COLLATE utf8mb4_bin name,0 linked,p.open_api_config_json open_config
           FROM rule_definition d JOIN rule_published p ON p.definition_id=d.id AND p.status=1
+          WHERE (d.scope='GLOBAL' AND COALESCE(d.project_id,0)=0) OR (d.scope='PROJECT' AND d.project_id>0)
         UNION ALL
         SELECT d.id,'RULE',r.project_id,CONVERT(p.rule_code USING utf8mb4) COLLATE utf8mb4_bin,
-                 CONVERT(d.rule_name USING utf8mb4) COLLATE utf8mb4_bin
-          FROM rule_definition_ref r JOIN rule_definition d ON r.definition_id=d.id AND d.scope='GLOBAL'
+                 CONVERT(d.rule_name USING utf8mb4) COLLATE utf8mb4_bin,1,p.open_api_config_json
+          FROM rule_definition_ref r JOIN rule_definition d ON r.definition_id=d.id AND d.scope='GLOBAL' AND COALESCE(d.project_id,0)=0
           JOIN rule_published p ON p.definition_id=d.id AND p.status=1
         UNION ALL
         SELECT id,'EXPERIMENT',COALESCE(project_id,0),CONVERT(experiment_code USING utf8mb4) COLLATE utf8mb4_bin,
-                 CONVERT(experiment_name USING utf8mb4) COLLATE utf8mb4_bin FROM rule_experiment WHERE status=1
+                 CONVERT(experiment_name USING utf8mb4) COLLATE utf8mb4_bin,0,NULL FROM rule_experiment WHERE status=1
         """;
 
     public boolean valid(long project, String type, long id) {
@@ -66,24 +67,21 @@ public class BillingProducts {
 
     /** 审批时使用实际执行项目和长期凭据范围，不能依赖浏览器中可见的局部目录。 */
     List<Target> targets(long project, Long auth, boolean accountDefault) {
-        return jdbc.query("""
-                SELECT x.project_id, x.product_type, x.id FROM (
-                """ + PRODUCTS + """
-                ) x WHERE (? OR x.project_id=?)
-                AND (? IS NULL OR EXISTS (
-                    SELECT 1 FROM rule_project_auth a WHERE a.id=? AND (a.project_id=x.project_id OR
-                        (a.institution_id IS NOT NULL AND (x.project_id=0 OR a.project_access_mode='ALL' OR
-                            (a.project_access_mode='SELECTED' AND EXISTS (
-                                SELECT 1 FROM rule_auth_project_grant g WHERE g.auth_id=a.id AND g.project_id=x.project_id
-                            )))))
-                ))
-                """, (rs,n) -> new Target(rs.getLong(1), rs.getString(2), rs.getLong(3)),
-                accountDefault, project, auth, auth);
+        var caller = auth == null ? null : ProductAccess.credential(jdbc,auth);
+        if (auth != null && caller == null) return List.of();
+        List<Target> result = new ArrayList<>();
+        jdbc.query("SELECT x.project_id,x.product_type,x.id,x.linked FROM (" + PRODUCTS
+                + ") x WHERE (? OR x.project_id=?)", rs -> {
+            long owner = rs.getLong(1);
+            if (caller == null || caller.covers(owner,rs.getBoolean(4)))
+                result.add(new Target(owner,rs.getString(2),rs.getLong(3)));
+        }, accountDefault,project);
+        return result;
     }
 
     public List<Product> catalog(BillingAccess access) {
         var index = jdbc.query(PRODUCTS, (r,n) -> new Product(r.getLong(1), r.getString(2), r.getLong(3),
-                r.getString(4), r.getString(5), List.of(), List.of()));
+                r.getString(4), r.getString(5), List.of(), List.of(),r.getBoolean(6),ProductAccess.openEnabled(r.getString(7))));
         List<Product> products = new ArrayList<>();
         Map<String, Fields> cache = new LinkedHashMap<>();
         for (var p : index) {
@@ -91,7 +89,7 @@ public class BillingProducts {
                     !access.can("RULE".equals(p.productType()) ? "rule:view" : "experiment:view", p.projectId())) continue;
             var fields = cache.computeIfAbsent(p.productType()+p.id(), k -> resolve(p.productType(), p.id()));
             products.add(new Product(p.id(), p.productType(), p.projectId(), p.code(), p.name(),
-                    fields.fields(), fields.outputs()));
+                    fields.fields(), fields.outputs(),p.linked(),p.openEnabled()));
         }
         return products;
     }

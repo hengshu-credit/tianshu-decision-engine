@@ -320,7 +320,7 @@ public class ExecutionQueue {
                 .eq(RulePublished::getDefinitionId,state.definitionId()).eq(state.currentRevisionId()!=null,RulePublished::getRevisionId,state.currentRevisionId())
                 .eq(state.artifactDigest()!=null,RulePublished::getArtifactDigest,state.artifactDigest())
                 .eq(RulePublished::getStatus,1).last("LIMIT 1");
-        if (auth.isInstitutionAccess()) RulePublishedMapper.restrictToExecutionProject(query, state.projectId());
+        RulePublishedMapper.restrictToExecutionProject(query, state.projectId());
         var published = publishedRules.selectOne(query);
         if (published == null || !java.util.Objects.equals(published.getArtifactDigest(), state.artifactDigest())) {
             failBeforeStart("rule_execution_state",work,"接单时的已发布修订当前不可用");

@@ -580,11 +580,12 @@
               <table-column-settings v-model="tableColumnOrders.summaryColumns" :columns="summaryColumns" storage-key="tianshu:table-columns:billing-summary" />
               <el-button
                 v-permission="'billing:edit'"
+                :title="canRefreshSummary ? '按日期刷新全部项目汇总' : '刷新汇总需要全局及全部项目的账单查看和编辑权限'"
                 size="small"
                 type="primary"
                 :icon="ElIconRefresh"
                 :loading="summaryRefreshSubmitting || summaryRefreshActive"
-                :disabled="summaryRefreshSubmitting || summaryRefreshActive || !!summaryRefreshError"
+                :disabled="!canRefreshSummary || summaryRefreshSubmitting || summaryRefreshActive || !!summaryRefreshError"
                 @click="handleRefreshSummary"
                 >刷新汇总</el-button
               >
@@ -1001,7 +1002,7 @@ import BillingControl from './BillingControl.vue'
 import BillingSourceFilter from './BillingSourceFilter.vue'
 const controlTabs = { pricing: '账户定价', plans: '计价方案', policies: '调用策略', accounts: '鉴权账户', wallets: '账户余额', entries: '资金流水', alerts: '预警与异常' }
 
-import { hasPermission } from '@/security/permissionState'
+import { hasPermission, hasUnrestrictedPermissions } from '@/security/permissionState'
 import { DEFAULT_TABLE_PAGE_SIZE } from '@/constants/pagination'
 import { pageTabState } from '@/mixins/pageTabState'
 import { reservedCodeRule, reservedCodeError } from '@/utils/reservedContentCode'
@@ -1243,6 +1244,7 @@ export default {
   components: { BillingControl, BillingSourceFilter, DismissibleGuidance, ExecutionVersionFilter, GovernancePublishAction, GovernanceWorkspaceToolbar,
     GovernanceResourceStatus, ProjectFilterSelect, ProjectResourceSelect, RemoteFilterSelect, TableColumnSettings },
   computed: {
+    canRefreshSummary() { return hasUnrestrictedPermissions('billing:view', 'billing:edit') },
     pageReconciliation() {
       // total_amount 是 DECIMAL(18,6)，按百万分之一原币求和，绝不跨币种累计。
       const sums = new Map()

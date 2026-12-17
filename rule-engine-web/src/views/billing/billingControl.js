@@ -21,6 +21,10 @@ export const fullName = item => item ? [item.code,item.name].filter(Boolean).joi
 export const productName = p => (p.productType === 'EXPERIMENT' ? '实验 · ' : '规则 · ') + fullName(p)
 export const productKey = p => [p.projectId, p.productType, p.apiId ?? p.id].join(':')
 export const canAccess = (a,id) => !!a && (same(a.projectId,id) || isGlobal(a.projectId) && (a.allProjects || a.accessProjectIds?.some(pid => same(pid,id))))
+export const canUseProduct = (account,product) => canAccess(account,product.projectId)
+  && !(product.linked && isGlobal(account.projectId))
+export const productChannels = product => product.productType === 'EXPERIMENT' ? ['EXPERIMENT']
+  : product.openEnabled ? ['SYNC','OPEN'] : ['SYNC']
 export const allowedPlan = (p,id) => !!p && (isGlobal(p.projectId) || same(p.projectId,id))
 export const copy = item => JSON.parse(JSON.stringify(item))
 export const newPlan = () => ({
@@ -71,7 +75,7 @@ export function productFields(products, key = 'fields') {
 export function coveredProducts(policy, catalog) {
   const account = byId(catalog.accounts, policy.authId)
   return catalog.products.filter(product => {
-    if (policy.scope < 3 && !canAccess(account, product.projectId)) return false
+    if (policy.scope < 3 && !canUseProduct(account,product)) return false
     if (policy.scope !== 2 && !same(policy.projectId, product.projectId)) return false
     return ![0, 3].includes(policy.scope) || productKey(product) === productKey(policy)
   })
@@ -101,10 +105,10 @@ export function initialPolicyTarget(catalog, filters, binding, shared = false) {
   const fixed = project != null && project !== ''
   if (fixed && account && !canAccess(account,project)) throw new Error('所选账户无权访问该项目，请重新选择')
   const endpoint = catalog.products.find(p => (!product || productKey(p) === product)
-    && (!fixed || same(p.projectId,project)) && (!account || canAccess(account,p.projectId)))
+    && (!fixed || same(p.projectId,project)) && (!account || canUseProduct(account,p)))
   if (product && !endpoint) throw new Error('所选产品与项目或账户不匹配，请重新选择')
   const projectId = fixed ? project : endpoint?.projectId ?? account?.projectId ?? catalog.projects[0]?.id
-  const selected = account || catalog.accounts.find(a => canAccess(a,projectId))
+  const selected = account || catalog.accounts.find(a => endpoint ? canUseProduct(a,endpoint) : canAccess(a,projectId))
   return policyTarget(shared && !account ? 3 : 0, selected, projectId, endpoint ? productKey(endpoint) : '')
 }
 
@@ -124,8 +128,8 @@ export function fundPlans(catalog, authId) {
   const account = byId(catalog.accounts,authId)
   const ids = new Set()
   for (const product of catalog.products) {
-    if (!canAccess(account, product.projectId)) continue
-    if (account.restricted && !account.grants?.some(g => productKey(g) === productKey(product) && g.channels?.length)) continue
+    if (!canUseProduct(account,product) || Number(account.status) === 0) continue
+    if (account.restricted && !account.grants?.some(g => productKey(g) === productKey(product) && g.channels?.some(c => productChannels(product).includes(c)))) continue
     const matches = matchedPolicies(catalog.policies,authId,product)
     const binding = matches.find(r => r.planId)
     if (binding && matches.find(r => r.settlement && r.settlement !== 'inherit')?.settlement !== 'postpaid') ids.add(String(binding.planId))
@@ -189,7 +193,7 @@ export function prepareSnapshot(value,catalog) {
   else if (d.kind === 'POLICY') {
     if (d.scope < 3 && (!a || d.scope !== 2 && !canAccess(a,d.projectId))) throw new Error('请选择有权调用该项目的鉴权账户')
     if (d.scope === 2) d.projectId = a.projectId
-    if ([0,3].includes(d.scope) && !catalog.products.some(p => productKey(p) === productKey(d))) throw new Error('请选择对应项目的规则或实验')
+    if ([0,3].includes(d.scope) && !catalog.products.some(p => productKey(p) === productKey(d) && (d.scope === 3 || canUseProduct(a,p)))) throw new Error('请选择对应项目的规则或实验')
     if (d.scope !== 2 && d.projectId == null) throw new Error('请选择项目')
     const products = coveredProducts(d,catalog)
     if (!d.planId || d.scope >= 3) d.priceMode = 'list'
@@ -210,6 +214,13 @@ export function prepareSnapshot(value,catalog) {
     if (!amount(d.warn)) throw new Error('请输入非负预警余额，最多六位小数')
     Object.assign(d,deliveryAddresses(d))
     if (!d.restricted) d.grants = []
+    for (const grant of d.grants || []) {
+      const product = catalog.products.find(p => productKey(p) === productKey(grant))
+      if (!product || !canUseProduct(a,product) || !grant.channels?.length ||
+          grant.channels.some(c => !productChannels(product).includes(c))) {
+        throw new Error('授权清单包含不可用的产品或入口，请撤销后再保存')
+      }
+    }
   } else throw new Error('无法识别配置类型')
   return d
 }
@@ -250,10 +261,11 @@ export function catalogRows(section,catalog,q, page = null) {
     for (const product of products) {
       if (hasProject && !same(q.projectId,product.projectId) || q.product && q.product !== productKey(product)) continue
       for (const a of selected) {
-        if (!canAccess(a,product.projectId)) continue
+        if (!canUseProduct(a,product)) continue
         const matches = scopes.map((_,i) => rules.get(policyKey(policyTarget(i,a,product.projectId,productKey(product))))).filter(Boolean)
         const rule = matches.find(r => r.planId) || matches[0]
-        const allowed = a.restricted ? a.grants?.find(g => productKey(g) === productKey(product))?.channels : null
+        const available = productChannels(product)
+        const allowed = a.restricted ? a.grants?.find(g => productKey(g) === productKey(product))?.channels?.filter(c => available.includes(c)) : available
         const access = a.restricted ? allowed?.map(channel => channels[channel]).join('、') || '清单未授权' : '沿用原范围'
         const blockers = []
         if (a.status != null && Number(a.status) !== 1) blockers.push('凭据已停用')
@@ -262,8 +274,9 @@ export function catalogRows(section,catalog,q, page = null) {
           if (policy.enabled === false) blockers.push(scopes[policy.scope] + '已停用')
           if (policy.period?.length && (today < policy.period[0] || today > policy.period[1])) blockers.push(scopes[policy.scope] + '不在服务期')
         }
+        if (matches.length && !rule?.planId) blockers.push('未配置价格')
         const enabledLabel = blockers.join('、') || (!matches.length ? '沿用原有计费项' : '已启用')
-        add({ ...rule, enabledLabel, enabled: !blockers.length, scopeName: scopes[rule?.scope] || '未配置', authId: a.id, projectId: product.projectId,
+        add({ ...rule, openEnabled: product.openEnabled, channel:allowed?.[0], enabledLabel, enabled: !blockers.length, scopeName: scopes[rule?.scope] || '未配置', authId: a.id, projectId: product.projectId,
           productType: product.productType, apiId: product.id, policyId: rule?.id, policyIds: matches.map(p => p.id),
           settlement: matches.find(r => r.settlement && r.settlement !== 'inherit')?.settlement ?? (rule?.planId ? 'prepaid' : undefined), access })
       }

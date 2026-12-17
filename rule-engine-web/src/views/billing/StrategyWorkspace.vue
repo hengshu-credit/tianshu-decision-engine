@@ -100,7 +100,7 @@
 </template>
 <script setup>
 import { computed, ref } from 'vue'
-import { scopes, fullName, byId, policyKey, productKey, productName, policyTarget, canAccess, copy, same, isGlobal } from './billingControl'
+import { scopes, fullName, byId, policyKey, productKey, productName, policyTarget, canAccess, canUseProduct, copy, same, isGlobal } from './billingControl'
 import RuleEditor from './RuleEditor.vue'
 const props = defineProps({ catalog: Object, title: String, busy: Boolean, canSave: Boolean, canSubmit: Boolean, locked: Boolean, bound: Object })
 const rule = defineModel({ type: Object, required: true })
@@ -110,12 +110,15 @@ const projectBound = computed(() => props.bound && !isGlobal(props.bound.project
 const projects = computed(() => props.catalog.projects)
 const targetLocked = computed(() => props.locked || props.busy)
 const pick = ref({ ...rule.value, product: rule.value.apiId ? productKey(rule.value) : '' })
-const endpoints = computed(() => props.catalog.products.filter(p => same(p.projectId,pick.value.projectId)))
+const endpoints = computed(() => {
+  const account = pick.value.scope < 3 && byId(props.catalog.accounts,pick.value.authId)
+  return props.catalog.products.filter(p => same(p.projectId,pick.value.projectId) && (!account || canUseProduct(account,p)))
+})
 const accounts = computed(() => props.catalog.accounts.filter(a => pick.value.scope === 2 ? !projectBound.value || same(a.projectId,props.bound.projectId) : canAccess(a,pick.value.projectId)))
 const current = computed(() => props.catalog.policies.find(p => policyKey(p) === policyKey(rule.value)))
 const impact = computed(() => {
   const count = rule.value.scope < 3 ? Number(!!rule.value.authId) : accounts.value.length
-  const products = rule.value.scope === 2 ? props.catalog.products.filter(p => canAccess(byId(accounts.value,rule.value.authId),p.projectId)) : endpoints.value
+  const products = rule.value.scope === 2 ? props.catalog.products.filter(p => canUseProduct(byId(accounts.value,rule.value.authId),p)) : endpoints.value
   return '当前可见范围覆盖 ' + count + ' 个账户、' + (rule.value.apiId ? 1 : products.length) + ' 个产品。'
 })
 const edits = new Map()

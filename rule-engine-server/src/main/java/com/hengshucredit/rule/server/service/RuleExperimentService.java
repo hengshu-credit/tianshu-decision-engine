@@ -400,6 +400,10 @@ public class RuleExperimentService extends ServiceImpl<RuleExperimentMapper, Rul
                                                 String forcedExperimentTraceId, boolean runtimeRequest) {
         long start = System.currentTimeMillis();
         if (experiment == null) throw new IllegalArgumentException("分流实验不存在或未启用: " + experimentCode);
+        if (!runtimeRequest && consoleProjects != null) {
+            consoleProjects.requirePermission("experiment:view", experiment.getProjectId());
+            consoleProjects.requirePermission("experiment:edit", experiment.getProjectId());
+        }
         List<RuleExperimentGroup> groups = listGroups(experiment.getId());
         com.hengshucredit.rule.model.entity.GovernedResourceVersion selectedVersion = null;
         if (request != null && request.getVersionMode() != null && !Set.of("LATEST", "FIXED").contains(request.getVersionMode()))

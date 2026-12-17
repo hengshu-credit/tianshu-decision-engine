@@ -87,6 +87,11 @@ public class RuleIdempotencyService {
                 CanonicalJson.write(original.checkpoint()), dispatch);
         var state = stateService.find(scope, published.getDefinitionId(), key);
         if (state == null) throw new IllegalStateException("规则订单登记失败");
+        // 原业务键可在客户端重试，但不得跨入口用同步协议读取开放订单的原始结果。
+        var saved = state.dispatch();
+        if (dispatch != null && saved != null && dispatch.openContract() != saved.openContract())
+            throw new com.hengshucredit.rule.model.PlatformException(com.hengshucredit.rule.model.PlatformCode.IDEMPOTENCY_CONFLICT,
+                    "同一业务键已用于其他调用入口，请按原入口核实");
         if (!hash.equals(state.requestDigest())) return Decision.conflict(state);
         if (newTrace.equals(state.rootTraceId()) && "QUEUED".equals(state.status())) {
             if (billingExecution != null) billingExecution.admitRule(newTrace, dispatch, scope, published, params);

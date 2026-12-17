@@ -154,7 +154,7 @@ public class BillingRecordQuery {
                 if (view != View.ORDERS) where.and("a.project_id>0 AND a.project_id IN (:projects)");
             }
         }
-        where.eq(wallet ? "a.project_id" : "x.project_id", "projectId", filter.projectId);
+        where.eq(wallet ? "COALESCE(a.project_id,0)" : "x.project_id", "projectId", filter.projectId);
         where.eq("x.auth_id", "authId", filter.authId);
         where.eq("x.plan_id", "planId", filter.planId);
         if (has(filter.keyword)) where.args.put("keyword", filter.keyword.trim());

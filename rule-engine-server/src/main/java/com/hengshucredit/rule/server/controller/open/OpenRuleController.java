@@ -5,7 +5,9 @@ import com.hengshucredit.rule.server.service.ExecutionQueue;
 import com.hengshucredit.rule.server.service.ExecutionOrderResult;
 import com.hengshucredit.rule.server.service.HttpExecutionReceipts;
 import com.hengshucredit.rule.server.artifact.CanonicalJson;
-import com.hengshucredit.rule.server.openapi.OpenApiContractCodec;
+import com.hengshucredit.rule.server.openapi.OpenOrderResponse;
+
+import static com.hengshucredit.rule.server.openapi.OpenOrderResponse.outputValues;
 import com.hengshucredit.rule.server.auth.ProjectExecutionGuard;
 
 import com.hengshucredit.rule.core.trace.TraceIdGenerator;
@@ -97,7 +99,7 @@ public class OpenRuleController {
                     idempotency = receipts.accept(key, authContext, () -> {
                         var decision = prepare(submission, authContext, headers, body, ruleCode);
                         var contract = submission.contract;
-                        var frozen = new FrozenOpen(contract.getPublished().getOpenApiConfigJson(), contract.getOutputReferences());
+                        var frozen = new OpenOrderResponse(contract.getPublished().getOpenApiConfigJson(), contract.getOutputReferences());
                         Long id = decision.getStatus() == RuleIdempotencyService.Status.CONFLICT ? null : decision.state().id();
                         return new HttpExecutionReceipts.Registration<>(decision, openDigest(contract.getContract(), headers, body),
                                 id, null, CanonicalJson.write(frozen));
@@ -106,10 +108,8 @@ public class OpenRuleController {
             } catch (HttpExecutionReceipts.Replay replay) {
                 var receipt = replay.receipt();
                 traceId = receipt.trace();
-                var frozen = CanonicalJson.readSnapshot(receipt.contract(), FrozenOpen.class);
-                var contract = OpenApiContractCodec.parse(frozen.config());
-                submission.contract = new OpenApiContractService.ResolvedContract(null, null, null, contract,
-                        List.of(), Map.of(), frozen.outputs());
+                submission.contract = OpenOrderResponse.restore(receipt.contract());
+                var contract = submission.contract.getContract();
                 if (!receipt.digest().equals(openDigest(contract, headers, body)))
                     return render(contract, new OpenApiStatus(PlatformCode.IDEMPOTENCY_CONFLICT, null), traceId,
                             errorValues("幂等键已被其他请求使用且请求内容不同"));
@@ -205,6 +205,9 @@ public class OpenRuleController {
     private ResponseEntity<Object> storedResponse(OpenApiContractService.ResolvedContract resolved,
                                                  RuleIdempotencyService.Decision decision, String traceId) {
         if (decision.getStatus() == RuleIdempotencyService.Status.COMPLETED) {
+            var original = decision.state() == null ? null : decision.state().dispatch();
+            if (original != null && original.openContract() && original.openResponse() != null)
+                resolved = OpenOrderResponse.restore(original.openResponse());
             RuleResult cached = decision.getResult();
             return render(resolved.getContract(), statusForResult(cached), hasText(cached.getTraceId()) ? cached.getTraceId() : traceId,
                     cached.isSuccess() ? outputValues(resolved, cached) : errorValues(cached));
@@ -229,7 +232,6 @@ public class OpenRuleController {
         Map<String,Object> params;
         ProjectAuthContext caller;
     }
-    private record FrozenOpen(String config, Map<String,String> outputs) {}
 
     private RuleIdempotencyService.Decision prepare(OpenSubmission submission, ProjectAuthContext auth, HttpHeaders headers,
                                                     Object body, String ruleCode) {
@@ -240,8 +242,7 @@ public class OpenRuleController {
         submission.caller = auth.isInstitutionAccess() ? auth.withExecutionProject(resolved.executionProjectId()) : auth;
         submission.params = requestMapper.map(resolved.getContract(), body, firstHeaders(headers), resolved.getInputReferences());
         fieldValidationService.validateInputFields(resolved.getInputFields(), submission.params);
-        var dispatch = ExecutionDispatch.open(auth, resolved.getContract().isRecordTrace() || resolved.getContract().isReturnTrace(),
-                resolved.getContract().isRecordTrace());
+        var dispatch = ExecutionDispatch.open(auth, resolved);
         return idempotencyService == null ? null : idempotencyService.submit(resolved.getPublished(), resolved.executionProjectId(),
                 submission.params, dispatch, executionQueue != null);
     }
@@ -322,43 +323,6 @@ public class OpenRuleController {
             }
         }
         return ResponseEntity.status(rendered.getHttpStatus()).headers(responseHeaders).body(rendered.getBody());
-    }
-
-    private Map<String, Object> outputValues(OpenApiContractService.ResolvedContract resolved, RuleResult result) {
-        Map<String, Object> values = new LinkedHashMap<>();
-        values.put("result", result.getResult());
-        values.put("revisionId", result.getRevisionId());
-        values.put("artifactDigest", result.getArtifactDigest());
-        values.put("executionStatus", result.getExecutionStatus());
-        values.put("attemptNo", result.getAttemptNo());
-        values.put("resumed", result.isResumed());
-        values.put("reusedCount", result.getReusedCount());
-        values.put("reexecutedCount", result.getReexecutedCount());
-        for (Map.Entry<String, String> entry : resolved.getOutputReferences().entrySet()) {
-            values.put("output." + entry.getKey().replace(':', '.'), readPath(result.getResult(), entry.getValue()));
-        }
-        Map<String, Object> response = new LinkedHashMap<>();
-        for (OpenApiContract.ResponseMapping mapping : resolved.getContract().getResponseMappings()) {
-            String reference = OpenRequestMapper.referenceKey(
-                    mapping.getSourceRefType(), mapping.getSourceVarId());
-            String sourcePath = resolved.getOutputReferences().get(reference);
-            response.put(mapping.getTargetField(), readPath(result.getResult(), sourcePath));
-        }
-        values.put("response", response);
-        if (resolved.getContract().isReturnTrace()) values.put("trace", result.getTraces());
-        return values;
-    }
-
-    private Object readPath(Object root, String path) {
-        if (!(root instanceof Map) || !hasText(path)) return null;
-        Map<?, ?> map = (Map<?, ?>) root;
-        if (map.containsKey(path)) return map.get(path);
-        Object current = root;
-        for (String part : path.split("\\.")) {
-            if (!(current instanceof Map) || !((Map<?, ?>) current).containsKey(part)) return null;
-            current = ((Map<?, ?>) current).get(part);
-        }
-        return current;
     }
 
     private Map<String, Object> errorValues(String message) {

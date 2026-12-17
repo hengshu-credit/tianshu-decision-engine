@@ -76,7 +76,7 @@
         <el-button size="small" :loading="loading" @click="reload">刷新</el-button>
         <el-button v-if="section === 'orders' && applied.product" size="small" @click="emit('navigate','pricing',{projectId: applied.projectId,product: applied.product})">同接口比价</el-button>
         <el-button v-if="section === 'plans'" v-permission="'billing:create'" type="primary" size="small" @click="editPlan()">新建方案</el-button>
-        <el-button v-if="['pricing','policies'].includes(section)" v-permission="['billing:create','billing:edit']" type="primary" size="small" @click="configure()">{{ section === 'pricing' ? '配置定价' : '配置调用策略' }}</el-button>
+        <el-button v-if="['pricing','policies'].includes(section) && hasPermission(['billing:create','billing:edit'])" type="primary" size="small" @click="configure()">{{ section === 'pricing' ? '配置定价' : '配置调用策略' }}</el-button>
         <el-button v-if="walletView && (applied.authId ? canFund(applied) : catalog.accounts.some(a => canFund({authId:a.id})))" type="primary" size="small" @click="fund(applied.authId)">充值</el-button>
       </div></div>
     </div>
@@ -113,7 +113,7 @@
             <el-button v-permission="{ code: 'billing:edit', projectId: row.projectId }" link type="primary"
               @click="section === 'plans' ? editPlan(row) : editPolicy(row)">编辑</el-button>
             <el-button v-if="section === 'plans'" v-permission="{code:'billing:create',projectId:row.projectId}" link @click="copyPlan(row)">复制</el-button>
-            <el-button v-if="section === 'plans'" v-permission="['billing:create','billing:edit']" link type="primary" @click="configure(null, row)">绑定</el-button>
+            <el-button v-if="section === 'plans' && hasPermission(['billing:create','billing:edit'])" link type="primary" @click="configure(null, row)">绑定</el-button>
             <ResourceVersionManager v-if="row.id" resource-type="BILLING_POLICY" :resource-id="row.id" />
           </template>
           <template v-else-if="section === 'summary'">
@@ -163,7 +163,7 @@ import { ElMessage } from 'element-plus'
 import TableColumnSettings from '@/components/common/TableColumnSettings.vue'
 import ResourceVersionManager from '@/components/common/ResourceVersionManager.vue'
 import GovernanceResourceStatus from '@/components/GovernanceResourceStatus.vue'
-import { billingAuthority, canReadWallet, canPreviewStatement } from '@/security/billingPermissions'
+import { accountScopeAllowed, billingAuthority, canReadWallet, canPreviewStatement } from '@/security/billingPermissions'
 import GovernanceWorkspaceToolbar from '@/components/GovernanceWorkspaceToolbar.vue'
 import { hasPermission } from '@/security/permissionState'
 import { getGovernanceRequest, getWorkspaceDraft } from '@/api/governance'
@@ -171,7 +171,7 @@ import { loadBillingCatalog, loadBillingReport } from '@/api/billingControl'
 import { parseBillingControl } from '@/utils/metadataResponse'
 import { DEFAULT_TABLE_PAGE_SIZE } from '@/constants/pagination'
 import { operationColumnWidth } from '@/utils/operationColumnWidth'
-import { fullName, productName, productKey, byId, same, copy, isGlobal, accountSnapshot, canAccess,
+import { fullName, productName, productKey, byId, same, copy, isGlobal, accountSnapshot, canUseProduct,
   resolveIds, catalogRows, orderFilters, newPlan, initialPolicyTarget, policyKey, standards, orderStatus, scopes, pricingTypes } from './billingControl'
 import { controlColumns, cell } from './controlColumns'
 import { parseFreq } from './periods'
@@ -211,7 +211,7 @@ const frequency = ref(parseFreq(q.value.freq || 'MS'))
 const products = computed(() => {
   const account = byId(catalog.value.accounts,q.value.authId)
   return catalog.value.products.filter(p => (q.value.projectId == null || q.value.projectId === '' || same(p.projectId,q.value.projectId))
-    && (section !== 'pricing' || !q.value.authId || canAccess(account,p.projectId)))
+    && (section !== 'pricing' || !q.value.authId || canUseProduct(account,p)))
 })
 const loading = ref(false)
 const error = ref('')
@@ -325,7 +325,9 @@ function sameOrder(row) {
   search()
 }
 function canAuthorize(row) {
-  return row && billingAuthority('ACCOUNT',row.projectId) && hasPermission(row.configId ? 'billing:edit' : 'billing:create',row)
+  const action = row?.configId ? 'edit' : 'create'
+  return row && billingAuthority('ACCOUNT',row.projectId) && hasPermission('billing:' + action,row)
+    && accountScopeAllowed(row,action)
 }
 function editDraft(request) {
   if (request?.resourceType !== 'BILLING_POLICY' || request.status !== 'EDITING' || !request.draftSnapshotJson) {

@@ -24,6 +24,7 @@ final class BillingContracts {
         String pool() { return "A/" + auth + "/" + project + "/" + type + "/" + id; }
 
         boolean granted(JSONObject account) {
+            if (!ProductAccess.channelAllowed(type,channel,true)) return false;
             if (!account.getBooleanValue("restricted")) return true;
             JSONArray grants = account.getJSONArray("grants");
             if (grants == null) return false;
@@ -65,14 +66,7 @@ final class BillingContracts {
     }
 
     boolean controlled(long project, String type, long id) {
-        return !jdbc.queryForList("""
-                SELECT 1 FROM rule_billing_policy b LEFT JOIN rule_project_auth a ON a.id=b.auth_id
-                WHERE (b.kind='POLICY' AND (b.scope_level<>2 AND b.project_id=? OR b.scope_level=2 AND COALESCE(a.project_id,0) IN (0,?))
-                       AND (b.product_id IS NULL OR (b.product_type=? AND b.product_id=?)))
-                   OR (b.kind='ACCOUNT' AND b.project_id IN (0,?)
-                       AND JSON_UNQUOTE(JSON_EXTRACT(b.config_json,'$.restricted'))='true')
-                LIMIT 1
-                """, Integer.class, project, project, type, id, project).isEmpty();
+        return BillingSyncScope.load(jdbc, null, project, type).route(project,id) != BillingSyncScope.Route.LOCAL;
     }
 
     Match match(Target target, boolean lock) {

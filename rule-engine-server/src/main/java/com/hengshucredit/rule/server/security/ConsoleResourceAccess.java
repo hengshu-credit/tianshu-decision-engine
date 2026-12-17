@@ -75,6 +75,10 @@ public class ConsoleResourceAccess {
             return;
         }
         if (access.current() == null) return;
+        if ("BILLING_POLICY".equals(type) && snapshot != null && "ACCOUNT".equals(snapshot.getString("kind"))
+                && Long.valueOf(0).equals(projectId)) {
+            com.hengshucredit.rule.server.billing.ProductAccess.requireAccountAction(jdbc,access,snapshot,action);
+        }
         // 机构默认策略会影响该凭据的多个项目。按服务端当前动作判断，复核人不必兼有制单权限。
         if ("BILLING_POLICY".equals(type) && snapshot != null && "POLICY".equals(snapshot.getString("kind"))
                 && snapshot.getIntValue("scope") == 2 && Long.valueOf(0).equals(projectId)) {

@@ -9,7 +9,7 @@
       <el-form-item label="试算日期（北京时间）"><el-date-picker v-model="date" value-format="YYYY-MM-DD" placeholder="默认今天" /></el-form-item>
       <el-form-item label="执行入口">
         <el-radio-group v-model="channel">
-          <el-radio-button v-for="c in row.productType === 'EXPERIMENT' ? ['EXPERIMENT'] : ['SYNC','OPEN']" :key="c" :value="c">{{ channels[c] }}</el-radio-button>
+          <el-radio-button v-for="c in row.productType === 'EXPERIMENT' ? ['EXPERIMENT'] : row.openEnabled === false ? ['SYNC'] : ['SYNC','OPEN']" :key="c" :value="c">{{ channels[c] }}</el-radio-button>
         </el-radio-group>
       </el-form-item>
       <el-form-item label="查询主体"><el-input autocomplete="off" v-model="person" placeholder="按人数判断时填写测试标识" /></el-form-item>
@@ -40,7 +40,7 @@
     <template #footer>
       <el-button @click="visible = false">关闭</el-button>
       <el-button v-if="canFund(row) && (!quote?.plan || quote.prepaid)" @click="visible = false; emit('fund',row.authId)">充值</el-button>
-      <el-button v-permission="['billing:create','billing:edit']" @click="visible = false; emit('configure',row)">调整策略</el-button>
+      <el-button v-permission="{ anyOf: ['billing:create','billing:edit'], projectId:row.projectId }" @click="visible = false; emit('configure',row)">调整策略</el-button>
       <el-button type="primary" :loading="loading" @click="preview">试算</el-button>
     </template>
   </el-dialog>

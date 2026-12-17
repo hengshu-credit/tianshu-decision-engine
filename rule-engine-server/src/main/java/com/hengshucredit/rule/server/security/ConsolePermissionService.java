@@ -54,10 +54,19 @@ public class ConsolePermissionService {
     }
 
     public ConsoleProjectAccess.Scope scope(Long userId) {
+        return scope(userId, false);
+    }
+
+    /** 管理授权时也要核对停用账户将来重新启用时能取得的权限。禁止用此方法验证登录。 */
+    public ConsoleProjectAccess.Scope configuredScope(Long userId) {
+        return scope(userId, true);
+    }
+
+    private ConsoleProjectAccess.Scope scope(Long userId, boolean includeDisabled) {
         Set<String> defaults = effectivePermissions(userId);
         if (userMapper == null) return new ConsoleProjectAccess.Scope(userId, Set.of(), defaults, true, true, Map.of());
         var user = userId == null ? null : userMapper.selectById(userId);
-        if (user == null || user.getMergedIntoUserId() != null || !Integer.valueOf(1).equals(user.getStatus())) return new ConsoleProjectAccess.Scope(userId, Set.of(), Set.of());
+        if (user == null || user.getMergedIntoUserId() != null || (!includeDisabled && !Integer.valueOf(1).equals(user.getStatus()))) return new ConsoleProjectAccess.Scope(userId, Set.of(), Set.of());
         Set<Long> projectIds = userProjectMapper.selectList(new LambdaQueryWrapper<com.hengshucredit.rule.model.entity.ConsoleUserProject>()
                 .eq(com.hengshucredit.rule.model.entity.ConsoleUserProject::getUserId, userId)).stream()
                 .map(com.hengshucredit.rule.model.entity.ConsoleUserProject::getProjectId).collect(java.util.stream.Collectors.toSet());

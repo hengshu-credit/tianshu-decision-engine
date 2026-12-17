@@ -24,6 +24,19 @@ export function billingAuthority(kind, projectId) {
   return kind === 'PLAN' || kind === 'POLICY'
 }
 
+// 机构账户影响当前授权的全部项目。取消清单也要覆盖原来受限的项目。
+export function accountScopeAllowed(account, action, draft = null) {
+  if (!account || String(account.projectId) !== '0') return true
+  const changed = draft && (Boolean(account.restricted) !== Boolean(draft.restricted)
+    || (draft.restricted && JSON.stringify(account.grants || []) !== JSON.stringify(draft.grants || [])))
+  const codes = ['billing:' + action]
+  if (changed) codes.push('project-auth:grant')
+  if (account.allProjects) return hasUnrestrictedPermissions(...codes)
+  const ids = new Set([...(account.accessProjectIds || []),
+    ...(account.grants || []).map(g => g.projectId), ...(draft?.grants || []).map(g => g.projectId)])
+  return [...ids].every(projectId => String(projectId) === '0' || hasPermission({ allOf: codes, projectId }))
+}
+
 export function billingRequestAllowed(request, review = false) {
   if (request.resourceType !== 'BILLING_POLICY') return true
   try {

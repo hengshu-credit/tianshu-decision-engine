@@ -83,7 +83,7 @@
                   编辑
                 </el-button>
                 <el-button
-                  v-if="!isSuperAdmin(row)" v-permission="'account:role-assign'"
+                  v-if="!isSuperAdmin(row) && !isSelf(row)" v-permission="'account:role-assign'"
                   link
                   data-action="configure"
                   type="primary"
@@ -92,6 +92,7 @@
                   权限调整
                 </el-button>
                 <el-button
+                  v-if="!isSuperAdmin(row) || isSelf(row)"
                   v-permission="passwordResetRequirement(row)"
                   link
                   data-action="reset"
@@ -190,12 +191,13 @@
           <el-input v-model="accountForm.displayName" />
         </el-form-item>
         <el-form-item label="邮箱">
-          <el-input v-model="accountForm.email" type="email" placeholder="用于找回密码，可留空" />
+          <el-input v-model="accountForm.email" type="email" :disabled="!!accountForm.id && !canResetAccountPassword(accountForm)" placeholder="用于找回密码，可留空" />
+          <small v-if="accountForm.id && canResetAccountPassword(accountForm)">更换后须由本人验证新邮箱，验证前不能通过邮件找回密码。</small>
         </el-form-item>
         <el-form-item v-if="!accountForm.id || canResetAccountPassword(accountForm)" :label="accountForm.id ? '新密码（留空不修改）' : '初始密码'">
           <el-input v-model="accountForm.password" type="password" autocomplete="new-password" show-password />
         </el-form-item>
-        <el-form-item v-if="canManageSftpAccounts" label="SFTP 上传账户">
+        <el-form-item v-if="canManageSftpAccounts && !editingOtherAdministrator" label="SFTP 上传账户">
           <el-select v-model="sftpAction">
             <el-option :label="accountForm.id ? '保留当前设置' : '不开通'" value="keep" />
             <el-option :label="editedSftpMode ? '更改认证方式或凭据' : '开通 SFTP 登录'" value="enable" />
@@ -548,8 +550,12 @@ export default {
     filteredRoles() {
       return filterDirectory(this.roles, this.roleQuery, ['roleName', 'roleCode'])
     },
+    editingOtherAdministrator() {
+      return !this.isSelf(this.accountForm) && this.isSuperAdmin(this.accounts.find(row => row.id === this.accountForm.id))
+    },
     canEditAccountPermissions() {
-      return this.canAssignPermissions && !this.isSuperAdmin(this.accounts.find(row => row.id === this.accountForm.id))
+      return this.canAssignPermissions && !this.isSelf(this.accountForm)
+        && !this.isSuperAdmin(this.accounts.find(row => row.id === this.accountForm.id))
     },
     canAssignPermissions() { return hasPermission('account:role-assign') },
     canManageSftpAccounts() { return hasPermission('system:sftp-accounts') },
@@ -696,12 +702,15 @@ export default {
   beforeUnmount() { this.accountEditEpoch++; this.newPassword = ''; this.accountForm.password = '' },
   methods: {
     reservedCodeError,
+    isSelf(account) { return account?.id != null && String(account.id) === String(getCurrentUser()?.userId) },
     isSuperAdmin(account) { return account?.roleCodes?.includes('SUPER_ADMIN') === true },
     passwordResetRequirement(account) {
       return String(account.id) === String(getCurrentUser()?.userId)
         ? ['account:password-reset', 'account:password-change'] : 'account:password-reset'
     },
     canResetAccountPassword(account) {
+      const target = this.accounts.find(row => row.id === account.id) || account
+      if (this.isSuperAdmin(target) && !this.isSelf(target)) return false
       const requirement = this.passwordResetRequirement(account)
       return (Array.isArray(requirement) ? requirement : [requirement]).every(code => hasPermission(code))
     },
@@ -786,7 +795,10 @@ export default {
       if (!this.canEditAccountPermissions) {
         for (const key of ['roleIds', 'permissionOverrides', 'projectIds', 'projectAccessMode', 'globalAccessible', 'globalEditable', 'projectPermissionOverrides']) delete payload[key]
       }
-      if (payload.id && !this.canResetAccountPassword(payload)) delete payload.password
+      if (payload.id && !this.canResetAccountPassword(payload)) {
+        delete payload.password
+        payload.email = this.accounts.find(row => String(row.id) === String(payload.id))?.email || ''
+      }
       return this.runAccountSave(() => saveConsoleAccount(payload), async result => {
         this.accountDialogVisible = false
         this.accountForm.password = ''

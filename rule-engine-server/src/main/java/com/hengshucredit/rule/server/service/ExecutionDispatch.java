@@ -1,11 +1,19 @@
 package com.hengshucredit.rule.server.service;
 
 import com.hengshucredit.rule.server.auth.ProjectAuthContext;
+import com.hengshucredit.rule.server.openapi.OpenApiContractService;
+import com.hengshucredit.rule.server.openapi.OpenOrderResponse;
 
 /** Durable execution options. No token, signature or credential secret is persisted. */
 public record ExecutionDispatch(Long authId, String globalKeyId, Long tokenId, String clientAppName,
                                 boolean traceEnabled, Boolean recordTrace, boolean openContract, String externalRecoveryMode,
-                                Long institutionId) {
+                                Long institutionId, String openResponse) {
+    public ExecutionDispatch(Long authId, String globalKeyId, Long tokenId, String clientAppName,
+                             boolean traceEnabled, Boolean recordTrace, boolean openContract, String externalRecoveryMode,
+                             Long institutionId) {
+        this(authId,globalKeyId,tokenId,clientAppName,traceEnabled,recordTrace,openContract,externalRecoveryMode,institutionId,null);
+    }
+
     public ExecutionDispatch(Long authId, String globalKeyId, Long tokenId, String clientAppName,
                              boolean traceEnabled, Boolean recordTrace, boolean openContract, String externalRecoveryMode) {
         this(authId, globalKeyId, tokenId, clientAppName, traceEnabled, recordTrace, openContract, externalRecoveryMode, null);
@@ -65,6 +73,13 @@ public record ExecutionDispatch(Long authId, String globalKeyId, Long tokenId, S
     public static ExecutionDispatch of(ProjectAuthContext auth, String appName, boolean traceEnabled, String mode) {
         return new ExecutionDispatch(auth.getAuthId(), auth.isGlobalAccess() ? auth.getAuthCode() : null,
                 auth.getTokenId(), appName, traceEnabled, traceEnabled, false, mode, auth.getInstitutionId());
+    }
+
+    public static ExecutionDispatch open(ProjectAuthContext auth, OpenApiContractService.ResolvedContract resolved) {
+        var contract = resolved.getContract();
+        return new ExecutionDispatch(auth.getAuthId(), null, auth.getTokenId(), "OPEN_API",
+                contract.isRecordTrace() || contract.isReturnTrace(), contract.isRecordTrace(), true,
+                null, auth.getInstitutionId(), OpenOrderResponse.freeze(resolved));
     }
 
     public static ExecutionDispatch open(ProjectAuthContext auth, boolean collect, boolean record) {

@@ -158,9 +158,14 @@ public class AcceptedOrderRecoveryMysqlTest {
             rule(db,"broken-dispatch",1,"QUEUED",0);
             db.update("UPDATE rule_execution_state SET dispatch_json=JSON_ARRAY('bad') WHERE root_trace_id='broken-dispatch'");
             rule(db,"unpublished",1,"QUEUED",0);
-            db.update("INSERT INTO rule_definition(id,project_id,rule_code,rule_name,model_type) VALUES (81,0,'recover','接管验收','SCRIPT')");
+            db.update("INSERT INTO rule_project(id,project_code,project_name) VALUES(1,'linked','已关联'),(2,'removed','已撤销')");
+            db.update("INSERT INTO rule_definition(id,project_id,scope,rule_code,rule_name,model_type) VALUES (81,0,'GLOBAL','recover','接管验收','SCRIPT')");
+            db.update("INSERT INTO rule_definition_ref(definition_id,project_id) VALUES(81,1),(81,2)");
             db.update("INSERT INTO rule_published(rule_code,definition_id,version,model_type,compiled_script,revision_id,artifact_digest)"
                     + " VALUES ('recover',81,1,'SCRIPT','return 1;',1,'a')");
+            rule(db,"revoked",2,"QUEUED",0);
+            db.update("UPDATE rule_execution_state SET definition_id=81, checkpoint_json=JSON_OBJECT('requestParams',JSON_OBJECT()) WHERE root_trace_id='revoked'");
+            db.update("DELETE FROM rule_definition_ref WHERE definition_id=81 AND project_id=2");
             rule(db,"bad-params",1,"QUEUED",0);
             rule(db,"recoverable",1,"RUNNING",1);
             rule(db,"engine-crashed",1,"QUEUED",0);
@@ -187,15 +192,16 @@ public class AcceptedOrderRecoveryMysqlTest {
             queue.recoverOne(false);
             queue.recoverOne(true);
             long until = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
-            String completed = "SELECT (SELECT COUNT(*) FROM rule_execution_state WHERE root_trace_id IN ('broken-dispatch','unpublished','bad-params') "
+            String completed = "SELECT (SELECT COUNT(*) FROM rule_execution_state WHERE root_trace_id IN ('broken-dispatch','unpublished','bad-params','revoked') "
                     + "AND status='FAILED_FINAL' AND attempt_no=0) + (SELECT COUNT(*) FROM rule_execution_state "
                     + "WHERE root_trace_id='recoverable' AND status='SUCCEEDED' AND attempt_no=2) + (SELECT COUNT(*) FROM rule_execution_state "
                     + "WHERE root_trace_id='engine-crashed' AND status='OUTCOME_UNKNOWN' AND attempt_no=1) + (SELECT COUNT(*) FROM rule_experiment_execution_state "
                     + "WHERE experiment_trace_id='bad-request' AND status='FAILED_FINAL' AND attempt_no=0)";
-            while (System.nanoTime()<until && db.queryForObject(completed, Integer.class)<6) {
+            while (System.nanoTime()<until && db.queryForObject(completed, Integer.class)<7) {
                 java.util.concurrent.locks.LockSupport.parkNanos(TimeUnit.MILLISECONDS.toNanos(50));
             }
-            assertEquals(Integer.valueOf(6), db.queryForObject(completed, Integer.class));
+            assertEquals(Integer.valueOf(7), db.queryForObject(completed, Integer.class));
+            assertEquals("FAILED_FINAL",db.queryForObject("SELECT status FROM rule_execution_state WHERE root_trace_id='revoked'",String.class));
             assertEquals(List.of("ORIGINAL_ONLY"), List.copyOf(modes));
             assertEquals(Integer.valueOf(16), db.queryForObject("SELECT COUNT(*) FROM rule_execution_state WHERE project_id=71 AND status='QUEUED'", Integer.class));
         } finally { blocked.leave(); }

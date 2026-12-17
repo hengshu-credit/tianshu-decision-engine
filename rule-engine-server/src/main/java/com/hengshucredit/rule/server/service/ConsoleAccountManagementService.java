@@ -24,6 +24,8 @@ import com.hengshucredit.rule.model.entity.ConsoleAccountToken;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.hengshucredit.rule.server.security.ConsolePermissionService;
 import com.hengshucredit.rule.server.security.ConsoleAccessGuard;
+import com.hengshucredit.rule.server.security.ConsoleDelegation;
+import com.hengshucredit.rule.server.security.ConsoleProjectAccess;
 import com.hengshucredit.rule.server.security.ConsoleAccessDeniedException;
 import com.hengshucredit.rule.server.sftp.EngineSftpAccounts;
 import com.hengshucredit.rule.server.mapper.ConsoleUserMapper.AccountState;
@@ -68,7 +70,7 @@ public class ConsoleAccountManagementService {
     @Resource
     private ConsoleAccessGuard accessGuard;
     @Resource
-    private com.hengshucredit.rule.server.security.ConsoleProjectAccess projectAccess;
+    private ConsoleProjectAccess projectAccess;
     @Resource
     private ConsoleAccountTokenMapper tokenMapper;
     @Resource
@@ -101,28 +103,21 @@ public class ConsoleAccountManagementService {
     public ConsoleUserDetail saveUser(ConsoleUserSaveRequest request,
                                       String operator) {
         lockAccounts();
-        if (accessGuard != null) {
-            accessGuard.require(ACCOUNT_MANAGE);
-            if (request != null) {
-                // 普通账户编辑不能成为授权调整或密码重置的旁路；创建时的初始密码仍属于开户操作。
-                if (request.getRoleIds() != null || request.getPermissionOverrides() != null
-                        || request.getProjectIds() != null || request.getProjectAccessMode() != null
-                        || request.getGlobalAccessible() != null || request.getGlobalEditable() != null || request.getProjectPermissionOverrides() != null) {
-                    accessGuard.require("account:role-assign");
-                }
-                if (request.getId() != null && request.getPassword() != null && !request.getPassword().isBlank()) {
-                    requirePasswordResetPermission(request.getId());
-                }
-            }
-        }
+        if (accessGuard != null) accessGuard.require(ACCOUNT_MANAGE);
         if (request == null || request.getUsername() == null
                 || request.getUsername().isBlank()) {
             throw new IllegalArgumentException("用户名不能为空");
         }
         boolean existingUser = request.getId() != null;
+        boolean granting = request.getRoleIds() != null || request.getPermissionOverrides() != null
+                || request.getProjectIds() != null || request.getProjectAccessMode() != null
+                || request.getGlobalAccessible() != null || request.getGlobalEditable() != null
+                || request.getProjectPermissionOverrides() != null;
+        if (granting && accessGuard != null) accessGuard.require("account:role-assign");
         boolean configureSftp = Boolean.TRUE.equals(request.getDisableSftp()) || request.getSftpAuthMode() != null
                 || request.getSftpPublicKey() != null && !request.getSftpPublicKey().isBlank();
         boolean resetPassword = existingUser && request.getPassword() != null && !request.getPassword().isBlank();
+        if (resetPassword) requirePasswordResetPermission(request.getId());
         if (request.getSftpPasswordAction() != null && (!resetPassword || configureSftp)) {
             throw new IllegalArgumentException("SFTP 密码处理方式仅适用于修改已有账户密码，请单独配置 SFTP 认证方式");
         }
@@ -160,7 +155,8 @@ public class ConsoleAccountManagementService {
             user.setOperatorName(user.getUsername());
             user.setDisplayName(displayName(request));
             user.setEmail(requestedEmail);
-            user.setEmailVerifiedAt(user.getEmail() == null ? null : java.time.LocalDateTime.now());
+            // 管理员填入邮箱不代表收件人已验证该邮箱。
+            user.setEmailVerifiedAt(null);
             user.setRegistrationStatus("ACTIVE");
             user.setRegistrationSource("ADMIN");
             user.setPasswordHash(BCrypt.hashpw(request.getPassword()));
@@ -172,6 +168,10 @@ public class ConsoleAccountManagementService {
             userMapper.insert(user);
         } else {
             user = requireUser(request.getId());
+            boolean emailChanged = request.getEmail() != null && !java.util.Objects.equals(requestedEmail,user.getEmail());
+            boolean statusChanged = request.getStatus() != null && !request.getStatus().equals(user.getStatus());
+            if (granting || emailChanged || resetPassword || configureSftp || statusChanged)
+                requireAccountTarget(request.getId(), granting);
             applyProjectPolicy(user, request.getProjectAccessMode(), request.getGlobalAccessible(), request.getGlobalEditable());
             String username = request.getUsername().trim();
             if (!username.equals(user.getUsername())) {
@@ -180,10 +180,10 @@ public class ConsoleAccountManagementService {
             }
             user.setUsername(username);
             user.setDisplayName(displayName(request));
-            boolean emailChanged = request.getEmail() != null && !java.util.Objects.equals(requestedEmail, user.getEmail());
             if (emailChanged) {
+                requirePasswordResetPermission(user.getId());
                 user.setEmail(requestedEmail);
-                user.setEmailVerifiedAt(requestedEmail == null ? null : java.time.LocalDateTime.now());
+                user.setEmailVerifiedAt(null);
                 revokeTokens(user.getId());
             }
             if (request.getStatus() != null) {
@@ -204,7 +204,10 @@ public class ConsoleAccountManagementService {
             }
             user.setUpdateBy(operator);
             LambdaUpdateWrapper<ConsoleUser> update = new LambdaUpdateWrapper<ConsoleUser>().eq(ConsoleUser::getId, user.getId());
-            if (emailChanged && requestedEmail == null) update.set(ConsoleUser::getEmail, null).set(ConsoleUser::getEmailVerifiedAt, null);
+            if (emailChanged) {
+                update.set(ConsoleUser::getEmailVerifiedAt, null);
+                if (requestedEmail == null) update.set(ConsoleUser::getEmail, null);
+            }
             userMapper.update(user, update);
         }
         if (request.getRoleIds() != null
@@ -226,6 +229,7 @@ public class ConsoleAccountManagementService {
         }
         replaceProjects(user.getId(), request.getProjectIds(), operator);
         replaceProjectPermissions(user.getId(), request.getProjectPermissionOverrides());
+        if (granting) requireGrantedScope(user.getId());
         ensureAtLeastOneAdministrator();
         appendAudit(user.getId(), user.getUsername(),
                 request.getId() == null ? "ACCOUNT_CREATE" : "ACCOUNT_UPDATE",
@@ -240,6 +244,7 @@ public class ConsoleAccountManagementService {
             String operator) {
         lockAccounts();
         if (accessGuard != null) accessGuard.require("account:role-assign");
+        requireAccountTarget(userId, true);
         ConsoleUser user = requireUser(userId);
         if (request != null) applyProjectPolicy(user, request.getProjectAccessMode(), request.getGlobalAccessible(), request.getGlobalEditable());
         replaceUserPermissions(userId,
@@ -249,6 +254,7 @@ public class ConsoleAccountManagementService {
         replaceProjects(userId, request == null ? null : request.getProjectIds(), operator);
         replaceProjectPermissions(userId, request == null ? null : request.getProjectPermissionOverrides());
         bumpPermissionVersion(user, operator);
+        requireGrantedScope(userId);
         ensureAtLeastOneAdministrator();
         appendAudit(userId, user.getUsername(),
                 "ACCOUNT_PERMISSION_UPDATE", null);
@@ -267,6 +273,7 @@ public class ConsoleAccountManagementService {
                 && countOtherEnabledAdministrators(userId) == 0) {
             throw new LastAdministratorException();
         }
+        requireAccountTarget(userId, false);
         persistUserStatus(user, status, operator);
         appendAudit(userId, user.getUsername(),
                 status == 1 ? "ACCOUNT_ENABLE" : "ACCOUNT_DISABLE", null);
@@ -281,6 +288,7 @@ public class ConsoleAccountManagementService {
     public void resetPassword(Long userId, String rawPassword, String sftpPasswordAction,
                               String sftpPassword, String operator) {
         lockAccounts();
+        requireAccountTarget(userId, false);
         requirePasswordResetPermission(userId);
         if (rawPassword == null || rawPassword.length() < 8) {
             throw new IllegalArgumentException("密码不能少于8位");
@@ -309,6 +317,7 @@ public class ConsoleAccountManagementService {
                               long revision, EngineSftpAccounts.AuthMode authMode, String password, String operator) {
         requireSftpPermission(null);
         lockAccounts();
+        requireAccountTarget(userId, false);
         ConsoleUser user = requireUser(userId);
         if (!java.util.Objects.equals(user.getPermissionVersion(), revision)) throw new IllegalStateException("账户已变更，请刷新后重试");
         if (revoke && mode != null) throw new IllegalArgumentException("关闭 SFTP 时不能同时设置读写权限");
@@ -317,6 +326,51 @@ public class ConsoleAccountManagementService {
         bumpPermissionVersion(user, operator);
         appendAudit(userId, user.getUsername(), revoke ? "SFTP_ACCESS_REVOKE" : "SFTP_ACCESS_UPDATE",
                 revoke ? null : "{\"mode\":\"" + mode.name() + "\"}");
+    }
+
+    /** 账户安全锁内按稳定 ID 保护系统超管，并核验变更前的权限范围。 */
+    private void requireAccountTarget(Long target, boolean granting) {
+        var actor = projectAccess == null ? null : projectAccess.current();
+        if (actor == null) return;
+        Long owner = systemAdministratorId();
+        if (target.equals(owner) && (granting || !target.equals(actor.userId())))
+            throw new ConsoleAccessDeniedException("禁止代管系统超管的凭据和权限");
+        if (target.equals(actor.userId())) {
+            if (granting) throw new ConsoleAccessDeniedException("不能调整本人的授权");
+            return;
+        }
+        if (!java.util.Objects.equals(owner, actor.userId()) || owner == null)
+            ConsoleDelegation.requireCovered(actor, permissionService.configuredScope(target));
+    }
+
+    /** 整份授权生效后在同一事务内复核，覆盖角色继承、移除拒绝项和扩展项目范围。 */
+    private void requireGrantedScope(Long target) {
+        var actor = projectAccess == null ? null : projectAccess.current();
+        if (actor == null || actor.userId() != null && actor.userId().equals(systemAdministratorId())) return;
+        var assigned = permissionService.configuredScope(target);
+        if (assigned.allProjects() && !actor.allProjects()
+                || assigned.globalAccessible() && !actor.globalAccessible()
+                || assigned.globalAccessible() && assigned.globalEditable() && !actor.globalEditable()
+                || !assigned.projectIds().stream().allMatch(actor::allowsProject)
+                || !assigned.projectOverrides().keySet().stream().allMatch(actor::allowsProject))
+            throw new ConsoleAccessDeniedException("授权范围超出本人可管理的项目或全局范围");
+        ConsoleDelegation.requireCovered(actor, assigned);
+    }
+
+    private void requireRoleTarget(Long roleId, List<String> requested) {
+        var actor = projectAccess == null ? null : projectAccess.current();
+        if (actor == null) return;
+        if (roleId != null && "SUPER_ADMIN".equals(requireRole(roleId).getRoleCode()))
+            throw new ConsoleAccessDeniedException("不能修改系统超管角色");
+        if (actor.userId() != null && actor.userId().equals(systemAdministratorId())) return;
+        if (roleId != null) {
+            ConsoleDelegation.requireRole(actor, permissionCodesForRoles(List.of(roleId)));
+            for (var member : userRoleMapper.selectList(new LambdaQueryWrapper<ConsoleUserRole>()
+                    .eq(ConsoleUserRole::getRoleId, roleId))) {
+                requireAccountTarget(member.getUserId(), true);
+            }
+        }
+        if (requested != null) ConsoleDelegation.requireRole(actor, new LinkedHashSet<>(requested));
     }
 
     private void requirePasswordResetPermission(Long userId) {
@@ -350,6 +404,7 @@ public class ConsoleAccountManagementService {
             throw new IllegalArgumentException("角色编码和名称不能为空");
         }
         ConsoleRole role;
+        requireRoleTarget(request.getId(), request.getPermissionCodes());
         validateStatus(request.getStatus());
         if (request.getId() == null) {
             if ("SUPER_ADMIN".equalsIgnoreCase(request.getRoleCode().trim())) throw new IllegalArgumentException("系统角色编码不可用于新建角色");
@@ -402,6 +457,7 @@ public class ConsoleAccountManagementService {
         if (status == null || (status != 0 && status != 1)) {
             throw new IllegalArgumentException("角色状态必须为0或1");
         }
+        requireRoleTarget(roleId, null);
         ConsoleRole role = requireRole(roleId);
         if (status == 0 && "SUPER_ADMIN".equals(role.getRoleCode())) throw new IllegalArgumentException("系统超级管理员角色不能停用");
         role.setStatus(status);
@@ -609,7 +665,10 @@ public class ConsoleAccountManagementService {
     }
 
     public List<com.hengshucredit.rule.server.mapper.ConsoleUserProjectMapper.ProjectOption> projectOptions() {
-        return userProjectMapper.grantOptions();
+        var actor = projectAccess == null ? null : projectAccess.current();
+        var options = userProjectMapper.grantOptions();
+        if (actor == null || actor.allProjects() || actor.userId() != null && actor.userId().equals(systemAdministratorId())) return options;
+        return options.stream().filter(option -> actor.allowsProject(option.id())).toList();
     }
 
     private void replaceProjects(Long userId, List<Long> projectIds, String operator) {

@@ -146,7 +146,8 @@ public class ConsoleAccountActionPermissionTest {
             f.initialize();
             ConsoleUser manager = f.user("manager");
             ConsoleUser target = f.user("target");
-            grant(f, manager, "account:role-assign", "account:password-reset");
+            // 受托管理员只能分配自己在相同范围持有的权限，仍不需要 account:manage。
+            grant(f, manager, "account:role-assign", "account:password-reset", "rule:view");
             MockMvc mvc = mvc(f);
             mvc.perform(put("/api/rule/console/accounts/{id}/permissions", target.getId()).session(f.session(manager))
                     .contentType("application/json").content("{\"permissionOverrides\":{\"rule:view\":\"ALLOW\"}}"))

@@ -83,11 +83,7 @@ public class BillingAccess {
     }
 
     public boolean allowed(long authId, long project) {
-        return !jdbc.queryForList("""
-            SELECT id FROM rule_project_auth a WHERE a.id=? AND (a.project_id=? OR
-             (a.institution_id IS NOT NULL AND (?=0 OR a.project_access_mode='ALL' OR
-              (a.project_access_mode='SELECTED' AND EXISTS
-               (SELECT 1 FROM rule_auth_project_grant g WHERE g.auth_id=a.id AND g.project_id=?)))))
-            """, Long.class, authId, project, project, project).isEmpty();
+        var caller = ProductAccess.credential(jdbc,authId);
+        return caller != null && caller.allows(project);
     }
 }

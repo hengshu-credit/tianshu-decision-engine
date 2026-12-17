@@ -61,6 +61,7 @@ public class BillingBindings {
     }
 
     public boolean supportsPrepayment(long auth, long project, long plan) {
+        var caller = ProductAccess.credential(jdbc,auth);
         for (var item : products.targets(project, auth, true)) {
             var target = new BillingContracts.Target(auth, item.project(), item.type(), item.id(),
                     "RULE".equals(item.type()) ? "SYNC" : "EXPERIMENT");
@@ -68,8 +69,10 @@ public class BillingBindings {
             var binding = match.winner();
             if (binding == null || binding.getLongValue("planId") != plan) continue;
             if (match.payment() != null && "postpaid".equals(match.payment().getString("settlement"))) continue;
-            if (target.granted(match.account()) || "RULE".equals(item.type())
-                    && new BillingContracts.Target(auth, item.project(), item.type(), item.id(), "OPEN").granted(match.account()))
+            if (target.granted(match.account()) && ProductAccess.unavailable(jdbc,caller,item.project(),item.type(),
+                    item.id(),target.channel()) == null) return true;
+            if ("RULE".equals(item.type()) && new BillingContracts.Target(auth, item.project(), item.type(), item.id(), "OPEN")
+                    .granted(match.account()) && ProductAccess.unavailable(jdbc,caller,item.project(),item.type(),item.id(),"OPEN") == null)
                 return true;
         }
         return false;

@@ -54,16 +54,29 @@ public class BillingExecution {
     public void admitRule(String trace, ExecutionDispatch d,long project,RulePublished rule,Map<String,Object> params) {
         if (d==null) return;
         Long id=rule.getDefinitionId();
+        requireActive(d,project,"RULE",id,d.openContract() ? "OPEN" : "SYNC");
         engine.admitResolved(trace, d.authId(), project, "RULE", id, d.openContract() ? "OPEN" : "SYNC",
                 () -> products.published(rule), params, requestNo(null));
     }
 
     public void admitExperiment(String trace, ExecutionDispatch d, long project, long id, RuleExperimentExecuteRequest request) {
         if (d == null) return;
+        requireActive(d,project,"EXPERIMENT",id,"EXPERIMENT");
         engine.admitResolved(trace, d.authId(), project, "EXPERIMENT", id, "EXPERIMENT",
                 () -> "FIXED".equals(request.getVersionMode()) ? products.fixedExperiment(id,request.getVersionId())
                         : products.resolve("EXPERIMENT", id),
                 request.getParams(), requestNo(request.getRequestKey()));
+    }
+
+    /** 在订单事务中确认凭据与产品仍有效。部署签名交由计费引擎按受控范围处理。 */
+    private void requireActive(ExecutionDispatch dispatch, long project, String type, long id, String channel) {
+        if (dispatch.authId() == null || dispatch.authId() <= 0) return;
+        ProductAccess.lock(jdbc,dispatch.authId());
+        var caller = ProductAccess.credential(jdbc,dispatch.authId());
+        String reason = ProductAccess.unavailable(jdbc,caller,project,type,id,channel);
+        if (reason != null || !java.util.Objects.equals(caller.institution(),dispatch.institutionId()))
+            throw new PlatformException(com.hengshucredit.rule.model.PlatformCode.PRODUCT_UNAUTHORIZED,
+                    reason == null ? "调用方机构已变更" : reason);
     }
 
     public void checkChannel(ExecutionDispatch d, long project,String type,long id) {

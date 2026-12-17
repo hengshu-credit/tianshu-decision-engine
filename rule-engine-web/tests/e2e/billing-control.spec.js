@@ -4,7 +4,7 @@ const { createDocsApiData } = require('./support/docsFixtures.cjs')
 
 const authId = '9223372036854775806'
 const account = { id: authId, projectId: 1, name: '账单账户', code: 'ACCOUNT_A' }
-const product = { id: 5, projectId: 1, productType: 'RULE', code: 'RULE_A', name: '测试规则' }
+const product = { id: 5, projectId: 1, productType: 'RULE', code: 'RULE_A', name: '测试规则', openEnabled: true }
 const catalog = { projects: [{ id: 1, name: '测试项目', code: 'PRJ' }], accounts: [account], products: [product], plans: [], policies: [] }
 const base = '/api/rule/billing/control/'
 const target = { authId, projectId: 1, productType: 'RULE', apiId: 5 }
@@ -118,6 +118,19 @@ test('筛选汇总、只读预览、按已核准收件人二次确认并下钻�
   await button(page,'明细')
   await expect.poll(() => orders).toMatchObject({ authId, projectId:'1', productType:'RULE', apiId:'5', beginTime:bill.start, endTime:bill.until, billNo:'BD-A' })
   expect(orders).not.toHaveProperty('orderIds')
+  assertClean()
+})
+
+test('未发布开放契约时只能授权同步与下单', async ({page}) => {
+  const data = setup()
+  data.set(base + 'catalog', { ...catalog, products: [{ ...product, openEnabled: false }] })
+  const { assertClean } = await installDistRoutes(page, { apiData:data })
+  await page.goto('http://tianshu.local/index.html#/billing?authId=' + authId)
+  await button(page,'授权')
+  const dialog = page.getByRole('dialog',{ name:'账户授权' })
+  await dialog.getByText('仅允许清单',{exact:true}).click()
+  await expect(dialog.getByText('同步与下单',{exact:true})).toBeVisible()
+  await expect(dialog.getByText('OpenAPI',{exact:true})).toHaveCount(0)
   assertClean()
 })
 

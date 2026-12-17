@@ -81,6 +81,7 @@ public class ProjectAuthService {
     @Resource private RuleAuthInstitutionMapper institutions;
     @Resource private RuleAuthProjectGrantMapper projectGrants;
     @Resource private ConsoleProjectAccess consoleAccess;
+    @Resource private org.springframework.jdbc.core.JdbcTemplate jdbc;
     @Value("${engine.sftp.username:engine-storage}")
     private String storageLogin = "engine-storage";
 
@@ -373,12 +374,13 @@ public class ProjectAuthService {
         return toAuthDto(auth, false);
     }
 
-    @Transactional
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public void deleteAuth(Long projectId, Long authId, HttpServletRequest request) {
         RuleProjectAuth auth = requireAuth(projectId, authId);
         if (ProjectAuthType.LEGACY_TOKEN.equals(auth.getAuthType())) {
             throw new IllegalArgumentException("兼容项目令牌请通过停用或轮换进行管理");
         }
+        com.hengshucredit.rule.server.billing.ProductAccess.requireDeletable(jdbc, authId);
         if (projectId == null) {
             var subject = ProjectAuthContext.institution(auth.getInstitutionId(), authId, auth.getAuthCode(),
                     auth.getAuthType(), new ProjectAccessPolicy(), false);
@@ -506,8 +508,8 @@ public class ProjectAuthService {
             if (!project.getId().equals(auth.getProjectId())) {
                 throw new IllegalStateException("Legacy authentication code belongs to another project");
             }
+            // 轮换不改变停用状态，启用必须单独通过 project-auth:status。
             setSecret(auth, token, token);
-            auth.setStatus(1);
             updateAuth(auth);
         }
         return auth;

@@ -40,7 +40,10 @@ public class BillingControlController {
         Map<Long,JSONObject> accounts=new LinkedHashMap<>();
         jdbc.query("""
                 SELECT a.id,COALESCE(a.project_id,0),a.auth_code,a.auth_name,a.institution_id,
-                  a.project_access_mode,a.status FROM rule_project_auth a ORDER BY a.id
+                  a.project_access_mode,CASE WHEN a.institution_id IS NOT NULL AND COALESCE(i.status,0)<>1
+                    OR a.project_id IS NOT NULL AND COALESCE(p.status,0)<>1 THEN 0 ELSE a.status END
+                FROM rule_project_auth a LEFT JOIN rule_auth_institution i ON i.id=a.institution_id
+                LEFT JOIN rule_project p ON p.id=a.project_id ORDER BY a.id
                 """,rs->{
             long project=rs.getLong(2);
             if (!access.canViewAccount(project)) return;
@@ -92,13 +95,17 @@ public class BillingControlController {
         long project=input.getLongValue("projectId");
         String type=input.getString("productType");
         long auth=input.getLongValue("authId");
-        if(input.get("projectId")==null || project<0 || auth<=0 || !access.allowed(auth,project) ||
-                !products.valid(project,type,input.getLongValue("apiId")) ||
+        if(input.get("projectId")==null || project<0 || auth<=0 ||
                 !access.can("RULE".equals(type)?"rule:view":"experiment:view",project))
             throw new ConsoleAccessDeniedException("该账户或产品不可用");
         access.requireRead(project);
         access.requireRecipients(auth);
         access.requireWallet(auth);
+        String channel = input.getString("channel");
+        if (channel == null) channel = "EXPERIMENT".equals(type) ? "EXPERIMENT" : "SYNC";
+        var reason = ProductAccess.unavailable(jdbc,ProductAccess.credential(jdbc,auth),project,type,input.getLongValue("apiId"),channel);
+        if (reason != null) return ApiResponse.ok(Map.of("blocked",true,"status","BLOCKED","reason",reason,
+                "fee",java.math.BigDecimal.ZERO,"warnings",List.of()));
         return ApiResponse.ok(engine.preview(input));
     }
 }

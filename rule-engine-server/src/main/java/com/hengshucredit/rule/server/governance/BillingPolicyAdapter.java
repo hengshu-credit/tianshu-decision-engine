@@ -8,6 +8,7 @@ import com.hengshucredit.rule.server.billing.BillingAccess;
 import com.hengshucredit.rule.server.billing.BillingBindings;
 import com.hengshucredit.rule.server.billing.BillingEngine;
 import com.hengshucredit.rule.server.billing.BillingProducts;
+import com.hengshucredit.rule.server.billing.ProductAccess;
 import com.hengshucredit.rule.server.consolelogin.ConsoleMailService;
 import com.hengshucredit.rule.server.security.ConsoleProjectAccess;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -137,14 +138,22 @@ public final class BillingPolicyAdapter implements GovernedResourceAdapter {
                 price(d,"warn",true);
                 JSONArray grants=d.getJSONArray("grants");
                 check(grants!=null && grants.size()<=2000,"授权清单无效");
+                var caller = ProductAccess.credential(jdbc,auth);
+                Set<String> selected = new HashSet<>();
                 for(int i=0;i<grants.size();i++) {
                     var grant=grants.getJSONObject(i);
                     long owner=grant.getLongValue("projectId");
-                    check(grant.getLong("projectId")!=null && access.allowed(auth,owner),"不能超出凭据的项目授权");
+                    check(grant.getLong("projectId")!=null && caller != null && caller.allows(owner),"不能超出凭据的项目授权");
                     checkProduct(grant,owner);
                     JSONArray channels=grant.getJSONArray("channels");
-                    var permitted="RULE".equals(grant.getString("productType")) ? Set.of("SYNC","OPEN") : Set.of("EXPERIMENT");
-                    check(channels!=null && !channels.isEmpty() && permitted.containsAll(channels),"请明确授权的接口入口");
+                    String type = grant.getString("productType");
+                    long id = grant.getLongValue("apiId");
+                    check(selected.add(owner + "/" + type + "/" + id),"同一产品请合并选择授权入口");
+                    check(channels!=null && !channels.isEmpty(),"请明确授权的接口入口");
+                    for (int j=0;j<channels.size();j++) {
+                        String reason = ProductAccess.unavailable(jdbc,caller,owner,type,id,channels.getString(j));
+                        check(reason == null,reason);
+                    }
                 }
                 validateRecipients(d);
             }
@@ -248,6 +257,12 @@ public final class BillingPolicyAdapter implements GovernedResourceAdapter {
             long auth=d.getLongValue("authId");
             access.requireRecipients(auth);
             check(scope==2?access.owner(auth)==project:access.allowed(auth,project),"账户与策略项目不匹配");
+            if (product) {
+                String type = d.getString("productType");
+                String reason = ProductAccess.unavailable(jdbc,ProductAccess.credential(jdbc,auth),project,type,
+                        d.getLongValue("apiId"), "RULE".equals(type) ? "SYNC" : "EXPERIMENT");
+                check(reason == null, reason);
+            }
         } else check(d.getLong("authId")==null,"共享范围不能绑定单个账户");
         option(d,"settlement","inherit","prepaid","postpaid");
         option(d,"priceMode","custom","percent","list");
@@ -283,8 +298,12 @@ public final class BillingPolicyAdapter implements GovernedResourceAdapter {
     @Override public AppliedResource apply(ApprovalApplyContext context) {
         check(!context.isolatedPublication()&&!context.reuseVersion()&&!context.draftWrite(),"计价配置须审批发布为新版本");
         JSONObject d=JSON.parseObject(context.snapshot().snapshotJson());
+        if (!"PLAN".equals(d.getString("kind")) && d.getLong("authId") != null)
+            ProductAccess.lock(jdbc,d.getLongValue("authId"));
         verify(d,context.action());
         long project=d.getLongValue("projectId");
+        if (project == 0 && "ACCOUNT".equals(d.getString("kind")))
+            ProductAccess.requireAccountAction(jdbc,projects,d,"approve");
         String kind=d.getString("kind");
         boolean policy="POLICY".equals(kind);
         Long auth="PLAN".equals(kind)?null:d.getLong("authId");

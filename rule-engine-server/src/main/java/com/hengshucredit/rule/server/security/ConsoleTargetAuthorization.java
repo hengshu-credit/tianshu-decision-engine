@@ -72,6 +72,13 @@ public class ConsoleTargetAuthorization extends RequestBodyAdviceAdapter impleme
             resources.require(type, Long.valueOf(path.get("id").toString()), action);
             return;
         }
+        // 分流按加载到的实验判权，历史账单由发送服务按可见汇总查找真实配置，不能把汇总 ID 当成配置 ID。
+        if ("experiment:edit".equals(code) && uri.startsWith("/api/rule/experiment/execute/")) return;
+        if ("billing:send".equals(code) && uri.matches("/api/rule/billing/summary/[0-9]+/send")) return;
+        if ("billing:edit".equals(code) && uri.equals("/api/rule/billing/summary/refresh")) {
+            projects.requireUnrestrictedPermissions("billing:view", "billing:edit");
+            return;
+        }
         // 文件预览以日志为准，草稿预览从嵌套配置取所属范围，引用校验使用路径中的父对象。
         if (uri.matches("/api/rule/sftp/logs/[0-9]+/content")
                 || uri.equals("/api/rule/variable/preview") || uri.equals("/api/rule/function/script-test")

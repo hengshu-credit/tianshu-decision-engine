@@ -22,28 +22,46 @@ public final class BillingSyncScope {
     }
 
     static BillingSyncScope load(JdbcTemplate jdbc, Long auth, Long project) {
+        return load(jdbc,auth,project,"RULE");
+    }
+
+    static BillingSyncScope load(JdbcTemplate jdbc, Long auth, Long project, String productType) {
         boolean identified = auth != null && auth > 0;
+        Set<Long> institutions = new HashSet<>();
         BillingSyncScope scope = new BillingSyncScope(identified);
         // 无归属的 Kafka 日志和旧凭据不能代表任一收费账户，按整个项目的受控范围收紧。
         jdbc.query("""
-                SELECT b.kind,b.project_id,b.scope_level,b.product_id,b.config_json
+                SELECT b.kind,b.project_id,b.scope_level,b.product_id,b.config_json,b.auth_id
                 FROM rule_billing_policy b
                 WHERE b.kind IN ('ACCOUNT','POLICY')
-                  AND (b.product_type IS NULL OR b.product_type='RULE')
+                  AND (b.product_id IS NULL OR b.product_type=?)
                   AND (? IS NULL OR b.auth_id IS NULL OR b.auth_id=?)
                   AND (? IS NULL OR b.project_id=? OR b.scope_level=2 AND b.project_id=0
                        OR b.kind='ACCOUNT' AND b.project_id=0)
                 """, rs -> {
             var config = JSON.parseObject(rs.getString(5));
-            if ("ACCOUNT".equals(rs.getString(1))) {
-                if (identified) scope.account = config;
-                else if (config.getBooleanValue("restricted"))
-                    scope.add(rs.getLong(2) == 0 ? -1 : rs.getLong(2), 0, false);
-            } else {
-                long owner = rs.getInt(3) == 2 && rs.getLong(2) == 0 ? -1 : rs.getLong(2);
-                scope.add(owner, rs.getLong(4), config.getBooleanValue("enabled"));
+            boolean account = "ACCOUNT".equals(rs.getString(1));
+            long owner = rs.getLong(2);
+            if (account && identified) scope.account = config;
+            else if (!account || config.getBooleanValue("restricted")) {
+                if (!identified && owner == 0 && (account || rs.getInt(3) == 2)) institutions.add(rs.getLong(6));
+                else scope.add(owner, rs.getLong(4), !account && config.getBooleanValue("enabled"));
             }
-        }, identified ? auth : null, auth, project, project);
+        }, productType, identified ? auth : null, auth, project, project);
+        // 机构归属 0 表示全局产品。只有 ALL 才是项目通配，SELECTED 只展开当前获授权的项目。
+        if (!institutions.isEmpty()) {
+            new org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate(jdbc).query("""
+                    SELECT a.project_access_mode,g.project_id FROM rule_project_auth a
+                    LEFT JOIN rule_auth_project_grant g ON g.auth_id=a.id
+                    WHERE a.id IN (:ids) AND a.institution_id IS NOT NULL
+                    """, java.util.Map.of("ids",institutions), rs -> {
+                if (project == null || project == 0) scope.add(0,0,false);
+                if ("ALL".equals(rs.getString(1))) scope.add(-1,0,false);
+                Long linked = rs.getObject(2,Long.class);
+                if ("SELECTED".equals(rs.getString(1)) && linked != null && (project == null || project.equals(linked)))
+                    scope.add(linked,0,false);
+            });
+        }
         return scope;
     }
 
