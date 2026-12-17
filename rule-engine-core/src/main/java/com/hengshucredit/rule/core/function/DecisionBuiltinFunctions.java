@@ -2,6 +2,7 @@ package com.hengshucredit.rule.core.function;
 
 import com.alibaba.fastjson.JSON;
 import com.alibaba.fastjson.JSONPath;
+import com.hengshucredit.rule.core.engine.RuntimeContextBridge;
 
 import java.lang.reflect.Array;
 import java.math.BigDecimal;
@@ -1238,7 +1239,7 @@ public class DecisionBuiltinFunctions {
      * @return ISO 本地日期文本，例如 2026-12-17
      */
     public String currentDate() {
-        return LocalDate.now().format(DateTimeFormatter.ISO_LOCAL_DATE);
+        return RuntimeContextBridge.businessTime().toLocalDate().format(DateTimeFormatter.ISO_LOCAL_DATE);
     }
 
     /**
@@ -1247,7 +1248,7 @@ public class DecisionBuiltinFunctions {
      * @return 格式为 yyyy-MM-dd HH:mm:ss 的本地时间
      */
     public String currentDateTime() {
-        return LocalDateTime.now().format(DateTimeFormatter.ofPattern(DEFAULT_DATETIME_PATTERN));
+        return RuntimeContextBridge.businessTime().format(DateTimeFormatter.ofPattern(DEFAULT_DATETIME_PATTERN));
     }
 
     /**
@@ -1675,7 +1676,7 @@ public class DecisionBuiltinFunctions {
      */
     public long idCardAge(String idCard, Object currentDate, String calcMode) {
         LocalDate birthDate = idCardBirthLocalDate(idCard);
-        LocalDate effectiveDate = currentDate == null ? LocalDate.now() : toLocalDate(currentDate);
+        LocalDate effectiveDate = currentDate == null ? RuntimeContextBridge.businessTime().toLocalDate() : toLocalDate(currentDate);
         if (birthDate == null || effectiveDate == null || birthDate.isAfter(effectiveDate)) {
             return -1L;
         }

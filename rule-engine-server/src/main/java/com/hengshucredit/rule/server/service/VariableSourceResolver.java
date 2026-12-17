@@ -3191,6 +3191,7 @@ public class VariableSourceResolver {
         request.put("datasourceCode", datasource == null ? null : datasource.getDatasourceCode());
         request.put("datasourceName", datasource == null ? null : datasource.getDatasourceName());
         request.put("targetVariable", variable == null ? null : resolveScriptName(variable));
+        request.put("variableId", variable == null ? null : variable.getId());
         request.put("queryStatus", "RUNNING");
         request.put("startTime", startTime == null ? null : startTime.toString());
         request.put("sql", sql);

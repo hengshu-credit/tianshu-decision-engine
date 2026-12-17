@@ -1,4 +1,5 @@
 const { expect, test } = require('@playwright/test')
+const { reviewProductionRun, confirmProductionRun } = require('./support/ruleCaseTools.cjs')
 const { randomUUID, randomInt } = require('node:crypto')
 
 const base = process.env.E2E_DEMO_BASE_URL?.replace(/\/$/, '')
@@ -39,8 +40,8 @@ test('供应商、授信和 KYC 通过真实控制台执行并按追踪号读取
     await choice.click()
     await choice.locator('input').fill(code)
     await page.getByRole('option').filter({ hasText: new RegExp(`\\b${code}\\b`) }).first().click()
-    const run = page.getByRole('button', { name: '执行测试', exact: true })
-    await expect(run).toBeEnabled({ timeout: 90000 })
+    await page.getByText('生产调用', { exact: true }).click()
+    await expect(page.getByRole('button', { name: '提交审批', exact: true })).toBeEnabled({ timeout: 90000 })
     if (inputs[code]) {
       await page.getByText('表单填写', { exact: true }).first().click()
       const rows = page.locator('.param-row')
@@ -58,11 +59,10 @@ test('供应商、授信和 KYC 通过真实控制台执行并按追踪号读取
       await page.getByRole('button', { name: '载入样例', exact: true }).click()
       await expect(page.getByText(/已载入样例：/).last()).toBeVisible()
     }
-    const response = page.waitForResponse(r => r.request().method() === 'POST' && r.url().includes('/api-scenarios/execute-validated'), { timeout: 180000 })
-    await run.click()
-    const { data } = await (await response).json()
-    expect(data.execution.success, data.execution.errorMessage).toBe(true)
-    const result = data.execution.result
+    await reviewProductionRun(page)
+    const { results: [execution] } = await confirmProductionRun(page)
+    expect(execution.success, execution.errorMessage).toBe(true)
+    const result = execution.result
     if (code === 'CREDIT_ADMISSION') {
       expect(result).toMatchObject({ result: '0', credit_limit: 20000, credit_period: 12, priced_rate: 16 })
     } else if (code === 'KYC_FACE_CONSISTENCY') {
@@ -76,7 +76,7 @@ test('供应商、授信和 KYC 通过真实控制台执行并按追踪号读取
       expect(result.supplier_payload).toBeDefined()
     }
     await expect(page.locator('.test-result-card').getByText('执行成功', { exact: true })).toBeVisible()
-    runs.push({ code, trace: data.execution.traceId, result })
+    runs.push({ code, trace: execution.traceId, result })
   }
 
   await page.locator('.menu-label', { hasText: '执行日志' }).first().click()

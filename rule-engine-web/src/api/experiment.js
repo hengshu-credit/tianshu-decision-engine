@@ -1,7 +1,6 @@
 import request from './request'
 import { metadataResponse } from '@/utils/metadataResponse'
 import { createResourceDraft } from './governance'
-import { parseExperimentResponse } from '@/utils/experimentResponse'
 
 export function listExperiments(params) {
   return request({ ...metadataResponse, url: '/rule/experiment/list', method: 'get', params })
@@ -29,10 +28,6 @@ export function deleteExperiment(id) {
     resourceId: id,
     changeSummary: '删除分流实验'
   })
-}
-
-export function executeExperiment(experimentCode, data) {
-  return request({ acceptExecutionFailure: true, url: `/rule/experiment/execute/${experimentCode}`, method: 'post', data, transformResponse: [parseExperimentResponse] })
 }
 
 export function listVersions(experimentId) {

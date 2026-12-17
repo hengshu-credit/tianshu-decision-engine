@@ -122,6 +122,15 @@ public class RuleTestSchemaService {
         return schema;
     }
 
+    /** 单笔测试首次打开时复用已解析的目标加载样例，避免二次解析切换版本。 */
+    public RuleTestSchema buildWithExamples(RuleTestTargetResolver.Target target) {
+        RuleTestSchema schema = build(target);
+        RuleTestSchemaRequest request = new RuleTestSchemaRequest();
+        request.setTargetType("RULE");
+        request.setTargetId(target.definition().getId());
+        return withDefaultOrExamples(schema, request, target.snapshot(), target.projectId());
+    }
+
     /**
      * 预期比较直接复用本次选定的输出契约，无需重新查找运行输入。
      *

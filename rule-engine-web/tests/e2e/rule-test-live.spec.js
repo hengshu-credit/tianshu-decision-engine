@@ -45,18 +45,21 @@ test('真实规则测试收藏保留执行快照并完整恢复输入', async ({
   await page.getByRole('option').filter({ hasText: `(${rule.ruleCode})` }).click()
   await expect(page.locator('.input-load-state strong')).toHaveText(/测试输入已就绪|未识别到结构化输入/)
 
-  await page.getByRole('button', { name: '添加参数', exact: true }).click()
-  const snapshotRow = page.locator('.param-row').last()
-  await snapshotRow.locator('.param-key input').fill('uiSnapshotMarker')
+  const snapshotRow = page.locator('.param-row').filter({ has: page.locator('.param-key input') }).nth(1)
+  await expect(snapshotRow.locator('.param-key input')).toHaveValue('trace_id')
   await snapshotRow.locator('.param-value input').fill('original')
   const savedParamCount = await page.locator('.param-row').count()
   const executionResponse = page.waitForResponse(response =>
-    new URL(response.url()).pathname === `/api/rule/definition/${rule.id}/api-scenarios/execute-validated` && response.request().method() === 'POST')
+    new URL(response.url()).pathname === '/api/rule/test-runs/execute' && response.request().method() === 'POST')
   await page.getByRole('button', { name: '执行测试', exact: true }).click()
   const execution = await executionResponse
-  const executedParams = JSON.parse(execution.request().postDataJSON().requestJson).params
+  const submission = execution.request().postDataJSON().request
+  expect(String(submission.targetId)).toBe(String(rule.id))
+  expect(submission.mode).toBe('OFFLINE')
+  const [executedParams] = submission.rows
+  expect(executedParams.trace_id).toBe('original')
   await expect(page.locator('.test-result-content')).toBeVisible()
-  expect((await execution.json()).data?.execution?.success).toBe(true)
+  expect((await execution.json()).data?.results?.[0]?.success).toBe(true)
   await expect(page.getByTestId('test-validation-result')).toContainText('未设置预期')
 
   try {
@@ -69,7 +72,7 @@ test('真实规则测试收藏保留执行快照并完整恢复输入', async ({
       new URL(response.url()).pathname === `/api/rule/definition/${rule.id}/api-scenarios` && response.request().method() === 'POST')
     await prompt.getByRole('button', { name: '确定', exact: true }).click()
     const saved = await saveResponse
-    expect((await saved.json()).code).toBe(200)
+    expect((await saved.json()).code).toBe('000000')
     created = true
     expect(JSON.parse(saved.request().postDataJSON().requestJson).params).toEqual(executedParams)
     const fixedCase = page.locator('.fixed-case-row').filter({ hasText: caseName })
@@ -92,7 +95,7 @@ test('真实规则测试收藏保留执行快照并完整恢复输入', async ({
     await expect(page.locator('.param-row')).toHaveCount(savedParamCount)
     const loadedKeys = await page.locator('.param-key input').evaluateAll(inputs => inputs.map(input => input.value))
     expect(loadedKeys).not.toContain('uiTemporaryField')
-    const markerIndex = loadedKeys.indexOf('uiSnapshotMarker')
+    const markerIndex = loadedKeys.indexOf('trace_id')
     expect(markerIndex).toBeGreaterThanOrEqual(0)
     await expect(page.locator('.param-row').nth(markerIndex).locator('.param-value input')).toHaveValue('original')
     expect(pageErrors).toEqual([])

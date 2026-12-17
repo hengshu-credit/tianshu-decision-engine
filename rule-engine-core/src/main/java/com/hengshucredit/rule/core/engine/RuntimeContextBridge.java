@@ -38,6 +38,17 @@ public final class RuntimeContextBridge {
     /** 移除当前线程绑定。嵌套执行使用 ContextScope.close 以恢复外层上下文。 */
     public static void clear() { CURRENT.remove(); }
 
+    /** 读取当前策略时不为普通工具函数创建常驻线程上下文。 */
+    public static boolean offlineReplay() {
+        RequestContext context = CURRENT.get();
+        return context != null && context.sourceExecutionPolicy().offlineReplay();
+    }
+
+    /** 仅规则内业务日期使用订单时钟，执行超时等仍由宿主计时。 */
+    public static java.time.LocalDateTime businessTime() {
+        return offlineReplay() ? CURRENT.get().startedAt() : java.time.LocalDateTime.now();
+    }
+
     /**
      * 只读探查当前规则的追踪号，未绑定时返回 null，不为日志创建线程状态。
      *

@@ -27,10 +27,16 @@ public final class QLExpressScriptSecurity {
      * @return 按具体方法和构造器限定的安全策略
      */
     public static QLSecurityStrategy standardFunctionWhitelist() {
+        return standardFunctionWhitelist(true);
+    }
+
+    /** 回溯环境禁用直接构造系统当前时间，规则可通过带订单时钟的内置函数读取时间。 */
+    public static QLSecurityStrategy standardFunctionWhitelist(boolean allowSystemClock) {
         Set<Member> members = new HashSet<>();
         addStringMembers(members);
         addNumberMembers(members);
         addDateMembers(members);
+        if (allowSystemClock) addConstructor(members, Date.class);
         return new StrategyWhiteList(members);
     }
 
@@ -69,7 +75,6 @@ public final class QLExpressScriptSecurity {
      * @param members 正在构造的允许成员集合
      */
     private static void addDateMembers(Set<Member> members) {
-        addConstructor(members, Date.class);
         addConstructor(members, Date.class, int.class, int.class, int.class);
         addMethod(members, Date.class, "getYear");
         addMethod(members, Date.class, "getMonth");

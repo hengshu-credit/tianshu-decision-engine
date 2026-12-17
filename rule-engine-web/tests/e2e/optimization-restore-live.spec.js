@@ -47,7 +47,7 @@ test('隔离备份恢复后从生产 dist 登录，规则结果和持久化回�
   await page.getByRole('option').filter({ hasText: config.ruleCode }).click()
   const source = page.getByTestId('rule-test-source')
   await expect(source).toContainText('最新版（当前生产）')
-  const executed = page.waitForResponse(response => response.url().endsWith('/api-scenarios/execute-validated') && response.request().method() === 'POST')
+  const executed = page.waitForResponse(response => response.url().endsWith('/test-runs/execute') && response.request().method() === 'POST')
   await page.getByRole('button', { name: '执行测试', exact: true }).click()
   const executionResponse = await (await executed).json()
   expect(executionResponse.code).toBe('000000')

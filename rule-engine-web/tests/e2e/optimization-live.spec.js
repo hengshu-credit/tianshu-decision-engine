@@ -1,5 +1,5 @@
 const { confirmApproval } = require('./support/optimizationLive.cjs')
-const { openRuleCaseTools, returnToRuleTest } = require('./support/ruleCaseTools.cjs')
+const { openRuleCaseTools, returnToRuleTest, reviewProductionRun, confirmProductionRun } = require('./support/ruleCaseTools.cjs')
 const { test, expect } = require('@playwright/test')
 
 const baseUrl = process.env.E2E_BASE_URL
@@ -28,7 +28,7 @@ async function publishDatabase(page, name) {
 }
 async function selectTestRule(page, code) {
   await page.getByRole('navigation', { name: '主导航' }).getByRole('button', { name: '规则测试', exact: true }).click()
-  await page.getByRole('tab', { name: '规则测试', exact: true }).click()
+  await page.getByRole('tab', { name: '单笔测试', exact: true }).click()
   const choice = page.locator('.el-form-item').filter({ has: page.locator('.el-form-item__label', { hasText: /^规则$/ }) }).locator('.el-select')
   await choice.click()
   await choice.locator('input').fill(code)
@@ -190,6 +190,8 @@ test('隔离环境通过 UI 新建项目、提交审批、生效并测试数据�
   await page.locator('.expected-output-editor summary').click()
   await page.getByTestId('expectation-mode').getByText('JSON 快照', { exact: true }).click()
   await page.getByTestId('expectation-use-actual').click()
+  await page.getByText('生产调用', { exact: true }).click()
+  await expect(page.getByRole('button', { name: '提交审批', exact: true })).toBeEnabled()
   await openRuleCaseTools(page)
   await page.getByRole('button', { name: '保存为新用例', exact: true }).click()
   const favorite = page.getByRole('dialog', { name: '收藏测试用例', exact: true })
@@ -207,6 +209,15 @@ test('隔离环境通过 UI 新建项目、提交审批、生效并测试数据�
   await page.locator('.fixed-case-list').getByText(`固定42_${suffix}`, { exact: true }).click()
   await page.getByRole('button', { name: '批量执行', exact: true }).click()
   await expect(page.locator('.batch-result-table')).toContainText('校验通过', { timeout: 30000 })
+  await checkRegression(page, gate => { expect(gate.allowed).toBe(false); expect(gate.missingCount).toBe(1) })
+  await page.locator('.fixed-case-row').filter({ hasText: '固定42_' + suffix }).getByRole('button', { name: '载入', exact: true }).click()
+  await returnToRuleTest(page)
+  await page.getByText('生产调用', { exact: true }).click()
+  await reviewProductionRun(page)
+  const approved = await confirmProductionRun(page)
+  expect(approved.validation.status).toBe('PASSED')
+  expect(approved.reportId).toBeTruthy()
+  await openRuleCaseTools(page)
   await checkRegression(page, gate => { expect(gate.allowed).toBe(true); expect(gate.passedCount).toBe(1) })
   await page.screenshot({ path: testInfo.outputPath('regression-evidence-passed.png'), fullPage: true })
   await page.goto(designerUrl)

@@ -176,7 +176,7 @@ test('规则选项加载与列表使用相同面板，执行期间按钮显示�
   const options = deferred(), execution = deferred()
   const fixtures = createOperationsApiData()
   const optionsPath = '/api/rule/definition/list'
-  const executePath = 'POST /api/rule/definition/101/api-scenarios/execute-validated'
+  const executePath = 'POST /api/rule/test-runs/execute'
   const execute = fixtures.get(executePath)
   fixtures.set(executePath, async context => { await execution.promise; return execute(context) })
   const { assertClean } = await installDistRoutes(page, { origin, liveStatic, apiData: fixtures })

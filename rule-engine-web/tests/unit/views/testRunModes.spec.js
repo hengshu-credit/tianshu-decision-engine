@@ -1,0 +1,280 @@
+import { shallowMount, flushPromises } from '@test-utils'
+import { nextTick } from 'vue'
+import RuleTest from '@/views/test/RuleTest.vue'
+import BatchTestInput from '@/views/test/BatchTestInput.vue'
+import TestHistoryPicker from '@/views/test/TestHistoryPicker.vue'
+import { parseExactJson } from '@/utils/exactJson'
+import TestRunRecords from '@/views/test/TestRunRecords.vue'
+import * as api from '@/api/testRuns'
+import * as definitions from '@/api/definition'
+import * as experiments from '@/api/experiment'
+import { stringifyExactJson } from '@/utils/exactJson'
+
+vi.mock('@/api/testRuns', () => ({
+  getTestRunSchema: vi.fn(), submitTestRun: vi.fn(), executeTestRun: vi.fn(), getTestRun: vi.fn(),
+  listTestRuns: vi.fn(), reviewTestRun: vi.fn(), parseTestRunFile: vi.fn(), testRunHistory: vi.fn(),
+  testRunTemplate: vi.fn(), cancelTestRun: vi.fn(), downloadTestRun: vi.fn(),
+}))
+
+const source = { sourceType: 'REVISION', sourceId: '31', lockVersion: 2 }
+const identity = { definitionId: '9', ...source }
+const rule = { id: '9', ruleName: '信用分', projectId: '1', scope: 'PROJECT' }
+const fields = [
+  { scriptName: 'create_time', refType: 'SYSTEM' }, { scriptName: 'trace_id', refType: 'SYSTEM' },
+  { scriptName: 'customer.age', valueType: 'INTEGER', sourceType: 'INPUT' },
+  { scriptName: 'db.score', valueType: 'NUMBER', sourceType: 'DB' },
+  { scriptName: 'model.score', valueType: 'NUMBER', sourceType: 'MODEL' },
+]
+const schema = ({ mode, targetType, versionId }) => ({ data: { inputs: mode === 'OFFLINE' ? fields : [fields[2]],
+  sampleParams: { customer: { age: 0 } }, executionIdentity: targetType === 'EXPERIMENT'
+    ? (versionId ? { sourceType: 'VERSION', sourceId: versionId } : { sourceType: 'LATEST' }) : identity } })
+const production = { projectId: '1', targetType: 'RULE', targetId: '9', executionSource: source, mode: 'PRODUCTION',
+  batch: false, rows: [{ customer: { age: 0 } }] }
+const view = (status, request = production) => ({ data: { id: 'R001', status, ...request, rowCount: request.rows.length, request,
+  results: [{ success: true, result: false, executionIdentity: identity }], responseJson: '{"success":true,"result":false}' } })
+let page, vm, confirm
+
+beforeEach(async () => {
+  vi.clearAllMocks()
+  definitions.listDefinitions.mockResolvedValue({ data: { records: [rule] } })
+  definitions.listRuleRevisions.mockResolvedValue({ data: [{ id: 31, revisionNo: 3, state: 'DRAFT', lockVersion: 2 }] })
+  definitions.listPublishedVersions.mockResolvedValue({ data: [] })
+  definitions.listApiScenarios.mockResolvedValue({ data: [] })
+  api.getTestRunSchema.mockImplementation(schema)
+  api.submitTestRun.mockImplementation(request => view('PENDING', request))
+  api.getTestRun.mockResolvedValue(view('APPROVED'))
+  api.executeTestRun.mockImplementation(({ request }) => view('COMPLETED', request))
+  confirm = vi.fn().mockResolvedValue('confirm')
+  page = shallowMount(RuleTest, { mocks: { $route: { params: {} }, $confirm: confirm, $message: { warning: vi.fn(), error: vi.fn(), success: vi.fn() } } })
+  vm = page.vm
+  await nextTick()
+  vm.selectedRuleId = '9'
+  await vm.onRuleChange()
+})
+afterEach(() => page.unmount())
+
+test('默认离线，单笔和批量按同一份嵌套结构加载，未取到的数据为空且模型缺键，生产清除来源和系统字段', async () => {
+  expect(vm.runMode).toBe('OFFLINE')
+  expect(vm.runFields.map(field => field.scriptName)).toEqual(fields.map(field => field.scriptName))
+  const row = JSON.parse(stringifyExactJson(vm.buildParamMap()))
+  expect(row).toMatchObject({ create_time: expect.stringMatching(/^\d{4}-/), trace_id: expect.any(String), customer: { age: 0 }, db: { score: null } })
+  expect(row).not.toHaveProperty('model')
+  vm.params[3].value = '85'
+  vm.switchInputMode('json')
+  await vm.changeRunMode('PRODUCTION')
+  expect(JSON.parse(vm.paramsJson)).toEqual({ customer: { age: 0 } })
+  await vm.handleExecute()
+  expect(api.executeTestRun).not.toHaveBeenCalled()
+  vm.activeTestTab = 'batch'
+  await flushPromises()
+  expect(api.getTestRunSchema.mock.lastCall[0]).toMatchObject({ batch: true, mode: 'OFFLINE', targetId: '9' })
+  expect(vm.runFields.map(field => field.scriptName)).toEqual(fields.map(field => field.scriptName))
+})
+
+test('生产无业务字段时提示保持空对象，不提供手工添加入口', async () => {
+  api.getTestRunSchema.mockResolvedValueOnce({ data: { inputs: [], executionIdentity: identity } })
+  await vm.changeRunMode('PRODUCTION')
+  expect(vm.inputLoadStateDescription).toContain('保持空对象')
+  expect(page.find('.input-parameters-card').text()).not.toContain('手动添加')
+  expect(page.find('.input-parameters-card').text()).not.toContain('添加参数')
+  await vm.submitRun()
+  expect(api.submitTestRun.mock.lastCall[0].rows).toEqual([{}])
+})
+
+test.each([false, true])('单笔或整批分别确认提交、获批、执行，取消不发请求，一次授权只用一次，batch=%s', async batch => {
+  if (batch) { vm.activeTestTab = 'batch'; await flushPromises() }
+  await vm.changeRunMode('PRODUCTION')
+  const request = batch ? { ...production, batch, fileDigest: 'xyz', rows: [...production.rows, { customer: { age: 21 } }] } : production
+  if (batch) vm.setRunRows({ rows: request.rows, fileDigest: 'xyz' })
+  confirm.mockRejectedValueOnce('cancel')
+  await vm.submitRun()
+  expect(api.submitTestRun).not.toHaveBeenCalled()
+  await vm.submitRun()
+  expect(confirm.mock.lastCall[0]).toMatch(/计费/)
+  expect(JSON.parse(stringifyExactJson(api.submitTestRun.mock.lastCall[0]))).toMatchObject(request)
+  expect(vm.runRecord.status).toBe('PENDING')
+  await vm.handleExecute()
+  expect(api.executeTestRun).not.toHaveBeenCalled()
+  api.getTestRun.mockResolvedValueOnce(view('APPROVED', request))
+  await vm.refreshRun()
+  expect(vm.canExecuteRun).toBe(true)
+  confirm.mockRejectedValueOnce('cancel')
+  await vm.handleExecute()
+  expect(api.executeTestRun).not.toHaveBeenCalled()
+  await vm.handleExecute()
+  expect(confirm.mock.lastCall[1]).toBe('确认执行生产测试')
+  expect(JSON.parse(stringifyExactJson(api.executeTestRun.mock.lastCall[0]))).toMatchObject({ approvalId: 'R001', confirmed: true, request })
+  await vm.handleExecute()
+  expect(api.executeTestRun).toHaveBeenCalledTimes(1)
+  expect(vm.canExecuteRun).toBe(false)
+  expect(definitions.executeApiScenarioValidated).not.toHaveBeenCalled()
+})
+
+test('旧提交、旧审批刷新、旧确认弹窗都不能在输入、目标或页签变动后授予生产执行', async () => {
+  await vm.changeRunMode('PRODUCTION')
+  let finish
+  api.submitTestRun.mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
+  const submitting = vm.submitRun()
+  await nextTick()
+  vm.params[0].value = '10'
+  finish(view('APPROVED'))
+  await submitting
+  expect(vm.runRecord).toBeNull()
+  vm.params[0].value = '0'
+  await vm.submitRun()
+  api.getTestRun.mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
+  const refreshing = vm.refreshRun()
+  vm.params[0].value = '11'
+  vm.params[0].value = '0'
+  finish(view('APPROVED'))
+  await refreshing
+  expect(vm.canExecuteRun).toBe(false)
+  await vm.submitRun()
+  await vm.refreshRun()
+  confirm.mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
+  const executing = vm.handleExecute()
+  vm.activeTestTab = 'cases'
+  vm.activeTestTab = 'test'
+  finish('confirm')
+  await executing
+  expect(api.executeTestRun).not.toHaveBeenCalled()
+})
+
+test('修改已批文件行时清空审批及文件摘要，生产拒绝带入离线系统字段', async () => {
+  vm.activeTestTab = 'batch'
+  await flushPromises()
+  await vm.changeRunMode('PRODUCTION')
+  vm.setRunRows({ rows: production.rows, fileDigest: 'abc' })
+  await vm.submitRun()
+  vm.setRunRows({ rows: [{ customer: { age: 50 } }] })
+  expect(vm.runRecord).toBeNull()
+  expect(vm.runFileDigest).toBeFalsy()
+  vm.setRunRows({ rows: [{ trace_id: 'unexpected' }] })
+  await vm.submitRun()
+  expect(api.submitTestRun).toHaveBeenCalledTimes(1)
+})
+
+test('分流选择按实验和版本 ID 请求，不查询同 ID 的规则或用例', async () => {
+  experiments.listExperiments.mockResolvedValue({ data: { records: [{ id: '9', projectId: 8, experimentName: '流量对照' }] } })
+  await vm.changeTargetType('EXPERIMENT')
+  vm.selectedRuleId = '9'
+  await vm.onRuleChange()
+  vm.experimentVersion = { versionMode: 'FIXED', versionId: '888' }
+  await vm.onTestSourceChange()
+  expect(api.getTestRunSchema.mock.lastCall[0]).toMatchObject({ targetType: 'EXPERIMENT', targetId: '9', versionId: '888', projectId: 8 })
+  expect(definitions.listRuleRevisions).toHaveBeenCalledTimes(1)
+  expect(definitions.listApiScenarios).toHaveBeenCalledTimes(1)
+})
+
+test('生产模式下执行固定用例也只走离线预期校验，按用例保持 false 和 0', async () => {
+  await vm.changeRunMode('PRODUCTION')
+  vm.testCases = [{ id: 729, scenarioName: '边界', requestJson: '{"params":{"age":0,"paid":false}}', expectationJson: '{"mode":"NONE"}' }]
+  vm.selectedTestCaseIds = [729]
+  await vm.executeSelectedTestCases()
+  const body = JSON.parse(stringifyExactJson(api.executeTestRun.mock.lastCall[0]))
+  expect(body).toMatchObject({ scenarioId: 729, request: { mode: 'OFFLINE', batch: false, rows: [{ age: 0, paid: false, create_time: expect.any(String), trace_id: expect.any(String) }] } })
+  expect(body).not.toHaveProperty('approvalId')
+})
+
+test('历史回填和编辑保持原值，改成生产后只保留可执行的业务字段和用例预期', async () => {
+  const expectationJson = '{"mode":"FIELDS","checks":[]}'
+  await vm.applyTestCase({ id: 72, requestJson: '{"params":{"customer":{"age":18},"db":{"score":78},"trace_id":"T01"}}', expectationJson })
+  expect(vm.buildParamMap().trace_id).toBe('T01')
+  await vm.changeRunMode('PRODUCTION')
+  expect(stringifyExactJson(vm.buildParamMap())).toBe('{"customer":{"age":18}}')
+  expect(vm.loadedTestCase.id).toBe(72)
+  expect(vm.expectationJson).toBe(expectationJson)
+  await vm.submitRun()
+  const submitted = api.submitTestRun.mock.lastCall[0]
+  expect(submitted).toMatchObject({ scenarioId: 72, expectationJson, expectedResponseJson: '' })
+  definitions.getDefinition.mockResolvedValueOnce({ data: rule })
+  definitions.listApiScenarios.mockResolvedValueOnce({ data: [{ id: 72, requestJson: '{"params":{"customer":{"age":18}}}' }] })
+  await vm.restoreRun(view('APPROVED', submitted).data)
+  expect(vm.loadedTestCase.id).toBe(72)
+  await vm.handleExecute()
+  expect(api.executeTestRun.mock.lastCall[0].request).toEqual(submitted)
+  expect(api.executeTestRun.mock.lastCall[0]).toMatchObject({ scenarioId: 72, approvalId: 'R001', confirmed: true, expectationJson })
+})
+
+test('审批文本锁与数字草稿锁一致才可恢复，实际版本升级后旧审批不可复用', async () => {
+  const request = { ...production, targetId: 9, projectId: 1, executionSource: { ...source, sourceId: 31, lockVersion: '2' } }
+  definitions.getDefinition.mockResolvedValue({ data: rule })
+  await vm.restoreRun(view('APPROVED', request).data)
+  expect(vm.canExecuteRun).toBe(true)
+  const expired = { ...request, executionSource: { ...request.executionSource, lockVersion: '1' } }
+  await vm.restoreRun(view('APPROVED', expired).data)
+  expect(vm.runError).toContain('版本已变更')
+  expect(vm.canExecuteRun).toBe(false)
+  await vm.handleExecute()
+  expect(api.executeTestRun).not.toHaveBeenCalled()
+})
+
+test('已批准的申请支持通过测试记录恢复，载入精确原输入不提前执行，切换页签中止旧恢复请求', async () => {
+  definitions.getDefinition.mockResolvedValue({ data: rule })
+  const request = { ...production, rows: [parseExactJson('{"customer":{"age":9007199254740993}}')] }
+  await vm.restoreRun(view('APPROVED', request).data)
+  expect(vm.canExecuteRun).toBe(true)
+  expect(api.executeTestRun).not.toHaveBeenCalled()
+  await vm.handleExecute()
+  expect(stringifyExactJson(api.executeTestRun.mock.lastCall[0].request.rows)).toContain('9007199254740993')
+  let finish
+  definitions.getDefinition.mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
+  const pending = vm.restoreRun(view('APPROVED', request).data)
+  vm.activeTestTab = 'cases'
+  finish({ data: rule })
+  await pending
+  expect(vm.activeTestTab).toBe('cases')
+  expect(vm.canExecuteRun).toBe(false)
+})
+
+test('批量模式上传成功替换整批，上传解析未完成时离开页签不得回填', async () => {
+  const onReplace = vi.fn()
+  const props = { blankRow: vm.blankRunRow, onReplace, target: { ...production, batch: true, rows: [] }, fields: [fields[2]], rows: [], ready: true }
+  const panel = shallowMount(BatchTestInput, { props })
+  const data = { rows: production.rows, fileDigest: 'one' }
+  const event = { target: { files: [new File(['xx'], 'test.xlsx')] } }
+  api.parseTestRunFile.mockResolvedValueOnce({ data })
+  await panel.vm.upload(event)
+  expect(panel.emitted('replace')).toEqual([[data]])
+  let finish
+  api.parseTestRunFile.mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
+  const upload = panel.vm.upload(event)
+  panel.unmount()
+  finish({ data: { ...data, fileDigest: 'old' } })
+  await upload
+  expect(onReplace).toHaveBeenCalledTimes(1)
+})
+
+test('选择历史查询保留时间边界、数量、零值与空值，重复追踪号不能批量执行', async () => {
+  const row = { trace_id: '001', create_time: '2026-01-01 00:00:00', db: { score: null }, paid: false, age: 0 }
+  api.testRunHistory.mockResolvedValue({ data: { rows: [row] } })
+  const picker = shallowMount(TestHistoryPicker, { props: { target: vm.runTarget, fields } })
+  await picker.setData({ limit: 5, range: ['2026-01-01 00:00:00', '2026-01-02 00:00:00'] })
+  await picker.vm.load()
+  expect(api.testRunHistory.mock.lastCall[0]).toMatchObject({ limit: 5, startTime: '2026-01-01 00:00:00', endTime: '2026-01-02 00:00:00' })
+  vm.applyHistory(picker.vm.rows)
+  expect(JSON.parse(stringifyExactJson(vm.buildParamMap()))).toEqual(row)
+  picker.unmount()
+  vm.activeTestTab = 'batch'
+  await flushPromises()
+  vm.applyHistory([row, row])
+  await vm.handleExecute()
+  expect(api.executeTestRun).not.toHaveBeenCalled()
+  expect(vm.$message.warning).toHaveBeenCalledWith(expect.stringContaining('重复'))
+})
+
+test.each(['APPROVE', 'REJECT'])('审批列表读取生产申请详情后才能审核，%s 不触发执行', async action => {
+  api.listTestRuns.mockResolvedValue({ data: { total: 1, records: [view('PENDING').data] } })
+  api.getTestRun.mockResolvedValueOnce(view('PENDING'))
+  api.reviewTestRun.mockResolvedValueOnce(view(action === 'APPROVE' ? 'APPROVED' : 'REJECTED'))
+  const panel = shallowMount(TestRunRecords, { props: { review: true }, mocks: { $confirm: confirm } })
+  try {
+    await flushPromises()
+    expect(api.listTestRuns.mock.lastCall[0].review).toBe(true)
+    await panel.vm.inspect({ id: 'R001' })
+    panel.vm.comment = '核对完成'
+    await panel.vm.decide(action)
+    expect(api.reviewTestRun).toHaveBeenCalledWith('R001', action, '核对完成')
+    expect(api.executeTestRun).not.toHaveBeenCalled()
+  } finally { panel.unmount() }
+})

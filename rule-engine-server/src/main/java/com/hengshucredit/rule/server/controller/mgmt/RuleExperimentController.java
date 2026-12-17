@@ -204,19 +204,15 @@ public class RuleExperimentController {
     }
 
     /**
-     * 按编码执行实验，依配置路由到生产组并运行可用测试组。
+     * 旧版控制台的分流直调入口不再发起生产执行，业务运行入口不受影响。
      *
      * @param experimentCode 用于选择实验的原始编码
      * @param request 分流键、业务输入和可选实验版本
-     * @return 实验追踪号、主执行结论和分组结果
+     * @return 指向受控测试入口的诊断
      */
     @PostMapping("/execute/{experimentCode}")
     public ApiResponse<RuleExperimentExecuteResult> execute(@PathVariable String experimentCode,
                                                   @RequestBody(required = false) RuleExperimentExecuteRequest request) {
-        try {
-            return ApiResponse.ok(experimentService.execute(experimentCode, request));
-        } catch (IllegalArgumentException e) {
-            return ApiResponse.fail(e);
-        }
+        return ApiResponse.fail(new IllegalArgumentException("请到规则测试选择分流实验，生产调用须先提交审批"));
     }
 }

@@ -10,6 +10,12 @@ import path from 'path'
 import { generateTestInput, saveDefaultInput } from '@/api/testData'
 vi.mock('@/api/testData', () => ({ generateTestInput: vi.fn(), saveDefaultInput: vi.fn() }))
 import * as definitionApi from '@/api/definition'
+import { getTestRunSchema, executeTestRun } from '@/api/testRuns'
+vi.mock('@/api/testRuns', () => ({
+  getTestRunSchema: vi.fn(), executeTestRun: vi.fn(), getTestRun: vi.fn(), submitTestRun: vi.fn(),
+  reviewTestRun: vi.fn(), listTestRuns: vi.fn(), cancelTestRun: vi.fn(), testRunTemplate: vi.fn(),
+  parseTestRunFile: vi.fn(), testRunHistory: vi.fn(), downloadTestRun: vi.fn(),
+}))
 import * as variableApi from '@/api/variable'
 import * as projectApi from '@/api/project'
 import * as modelApi from '@/api/model'
@@ -19,7 +25,7 @@ import { ElDescriptions, ElDescriptionsItem } from 'element-plus/es/components/d
 import { stringifyExactJson } from '@/utils/exactJson'
 
 function validatedResult(response, validation = { status: 'NOT_CONFIGURED', message: '未设置预期', checks: [], diffs: [] }) {
-  return { data: { execution: response.data || response, responseJson: JSON.stringify(response), validation } }
+  return { data: { results: [response.data || response], responseJson: JSON.stringify(response), validation } }
 }
 
 afterEach(() => { vi.clearAllMocks() })
@@ -260,18 +266,18 @@ describe('RuleTest — 初始化与数据加载', () => {
     definitionApi.listPublishedVersions.mockResolvedValueOnce({ data: hasProduction
       ? [{ id: '91', version: 1, bindingId: '71', available: true }] : [] })
     definitionApi.getRuleRevision.mockResolvedValueOnce({ data: { id: '22', definitionId: '1', modelJson: '{}' } })
-    definitionApi.getRuleTestSchema.mockResolvedValueOnce({ data: { inputs: [], outputs: [], sampleParams: {}, executionIdentity } })
+    getTestRunSchema.mockResolvedValueOnce({ data: { inputs: [], outputs: [], sampleParams: {}, executionIdentity } })
     wrapper.vm.selectedRuleId = 1
     await wrapper.vm.onRuleChange()
     expect(wrapper.vm.selectedTestSourceValue).toBe('REVISION:22')
-    expect(definitionApi.getRuleTestSchema).toHaveBeenLastCalledWith(expect.objectContaining({ executionSource: source }))
-    definitionApi.executeApiScenarioValidated.mockResolvedValue(validatedResult({ data: { success: true, result: 9, executionIdentity } }))
+    expect(getTestRunSchema).toHaveBeenLastCalledWith(expect.objectContaining({ executionSource: source }))
+    executeTestRun.mockResolvedValue(validatedResult({ data: { success: true, result: 9, executionIdentity } }))
     await wrapper.vm.handleExecute()
-    expect(definitionApi.executeApiScenarioValidated.mock.lastCall[1].executionSource).toEqual(source)
+    expect(executeTestRun.mock.lastCall[0].request.executionSource).toEqual(source)
     wrapper.vm.testCases = [{ id: 71, scenarioName: '同修订样例', requestJson: '{"params":{}}', responseJson: '{"data":{"success":true,"result":9}}' }]
     wrapper.vm.selectedTestCaseIds = [71]
     await wrapper.vm.executeSelectedTestCases()
-    expect(definitionApi.executeApiScenarioValidated.mock.lastCall[1].executionSource).toEqual(source)
+    expect(executeTestRun.mock.lastCall[0].request.executionSource).toEqual(source)
     expect(wrapper.vm.batchResults[0].success).toBe(true)
   })
 
@@ -294,9 +300,9 @@ describe('RuleTest — 初始化与数据加载', () => {
     await wrapper.vm.onRuleChange()
     expect(wrapper.vm.testSourcesError).toContain('版本列表')
     expect(wrapper.vm.selectedExecutionSource).toBeNull()
-    expect(definitionApi.getRuleTestSchema).not.toHaveBeenCalled()
+    expect(getTestRunSchema).not.toHaveBeenCalled()
     await wrapper.vm.handleExecute()
-    expect(definitionApi.executeApiScenarioValidated).not.toHaveBeenCalled()
+    expect(executeTestRun).not.toHaveBeenCalled()
   })
 
   test.each(['LATEST', 'BUSINESS_VERSION'])('%s 的输入与设计来自同一版本，等待期间不能提交真实联调', async kind => {
@@ -305,15 +311,15 @@ describe('RuleTest — 初始化与数据加载', () => {
     await wrapper.setData({ selectedRuleId: 1, selectedRule: mockRules()[0], selectedTestSourceValue: 'source',
       testSourceOptions: [{ value: 'source', source }], testCases: [{ id: 5 }], selectedTestCaseIds: [5] })
     let finish
-    definitionApi.getRuleTestSchema.mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
+    getTestRunSchema.mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
     const loading = wrapper.vm.onTestSourceChange()
     expect(wrapper.vm.testContextReady).toBe(false)
     await wrapper.vm.handleExecute()
     await wrapper.vm.executeSelectedTestCases()
-    expect(definitionApi.executeApiScenarioValidated).not.toHaveBeenCalled()
+    expect(executeTestRun).not.toHaveBeenCalled()
     finish({ data: { executionIdentity: identity, inputs: [], modelJson: '{"nodes":[{"id":"published"}],"edges":[]}' } })
     await loading
-    expect(definitionApi.getRuleTestSchema).toHaveBeenCalledWith(expect.objectContaining({ executionSource: source, includeDesign: true }))
+    expect(getTestRunSchema).toHaveBeenCalledWith(expect.objectContaining({ executionSource: source, targetType: 'RULE', targetId: 1, mode: 'OFFLINE', batch: false }))
     expect(definitionApi.getContent).not.toHaveBeenCalled()
     expect(wrapper.vm.modelData.nodes[0].id).toBe('published')
     expect(wrapper.vm.testContextReady).toBe(true)
@@ -332,16 +338,16 @@ describe('RuleTest — 初始化与数据加载', () => {
     finish({ data: [{ id: '22', definitionId: '1', revisionNo: 2, state: 'DRAFT', lockVersion: 4 }] })
     await loading
     expect(vm.testSourceOptions).toEqual([])
-    expect(definitionApi.getRuleTestSchema).not.toHaveBeenCalled()
+    expect(getTestRunSchema).not.toHaveBeenCalled()
   })
 
   test('精确测试接口保留输入数字原文并把执行成功与未设置预期分开', async () => {
     wrapper.vm.selectedRuleId = 4
     wrapper.vm.params = [{ key: 'amount', value: '9007199254740993', type: 'NUMBER' }]
-    definitionApi.executeApiScenarioValidated.mockResolvedValueOnce(validatedResult({ data: { success: true, result: 5 } }))
+    executeTestRun.mockResolvedValueOnce(validatedResult({ data: { success: true, result: 5 } }))
     await wrapper.vm.handleExecute()
-    expect(definitionApi.executeApiScenarioValidated).toHaveBeenCalledOnce()
-    expect(definitionApi.executeApiScenarioValidated.mock.calls[0][1].requestJson).toContain('"amount":9007199254740993')
+    expect(executeTestRun).toHaveBeenCalledOnce()
+    expect(stringifyExactJson(executeTestRun.mock.calls[0][0].request.rows[0])).toContain('"amount":9007199254740993')
     expect(wrapper.vm.result.success).toBe(true)
     expect(wrapper.vm.testValidation.status).toBe('NOT_CONFIGURED')
   })
@@ -349,7 +355,7 @@ describe('RuleTest — 初始化与数据加载', () => {
   test('执行结果读取按业务值128层预算，响应封装不占层数且129层拒绝', () => {
     const nested = count => '{"next":'.repeat(count) + '9007199254740993' + '}'.repeat(count)
     const raw = count => '{"code":200,"data":{"success":true,"result":' + nested(count) + '}}'
-    const response = responseJson => ({ data: { execution: { success: true }, responseJson, validation: { status: 'NOT_CONFIGURED' } } })
+    const response = responseJson => ({ data: { results: [{ success: true }], responseJson, validation: { status: 'NOT_CONFIGURED' } } })
     const accepted = wrapper.vm.unwrapValidatedResponse(response(raw(128)))
     expect(accepted.responseJson).toBe(raw(128))
     expect(() => wrapper.vm.unwrapValidatedResponse(response(raw(129)))).toThrow(/深度/)
@@ -372,7 +378,7 @@ describe('RuleTest — 初始化与数据加载', () => {
   test('载入用例恢复ID预期及原JSON缺失/null/未知大数，不由执行结果自动生成预期', async () => {
     wrapper.vm.selectedRuleId = 4
     wrapper.vm.selectedRule = mockRules()[1]
-    definitionApi.getRuleTestSchema.mockResolvedValueOnce({ data: { inputs: [], outputs: [], sampleParams: {} } })
+    getTestRunSchema.mockResolvedValueOnce({ data: { inputs: [], outputs: [], sampleParams: {} } })
     definitionApi.listInputFields.mockResolvedValueOnce({ data: [] })
     const expectation = '{"version":1,"mode":"FIELDS","checks":[{"refType":"VARIABLE","refId":"19","valueType":"NUMBER","operator":"==","expected":{"kind":"LITERAL","valueType":"NUMBER","value":"5"}}]}'
     const requestJson = '{"metadata":{"keep":true},"params":{"n":9007199254740993,"nil":null,"a.b":1,"a":{"b":2}}}'
@@ -387,7 +393,7 @@ describe('RuleTest — 初始化与数据加载', () => {
     wrapper.vm.selectedRuleId = 4
     wrapper.vm.testCases = [{ id: 71, scenarioName: '预期不符', requestJson: '{"params":{}}', responseJson: '{}' }]
     wrapper.vm.selectedTestCaseIds = [71]
-    definitionApi.executeApiScenarioValidated.mockResolvedValueOnce(validatedResult({ data: { success: true, result: 5 } },
+    executeTestRun.mockResolvedValueOnce(validatedResult({ data: { success: true, result: 5 } },
       { status: 'FAILED', message: '实际输出不符合预期', checks: [], diffs: [] }))
     await wrapper.vm.executeSelectedTestCases()
     expect(wrapper.vm.batchResults[0]).toMatchObject({ success: true, validationStatus: 'FAILED' })
@@ -400,8 +406,8 @@ describe('RuleTest — 初始化与数据加载', () => {
     const config = '{"version":1,"mode":"FIELDS","checks":[{"refType":"VARIABLE","refId":"9007199254740993","valueType":"NUMBER","operator":"==","expected":{"kind":"LITERAL","valueType":"NUMBER","value":"9007199254740993"}}]}'
     wrapper.vm.expectationJson = config
     const raw = '{"code":200,"data":{"success":true,"result":{"amount":9007199254740993}}}'
-    definitionApi.executeApiScenarioValidated.mockResolvedValueOnce({ data: {
-      execution: JSON.parse(raw).data, responseJson: raw,
+    executeTestRun.mockResolvedValueOnce({ data: {
+      results: [JSON.parse(raw).data], responseJson: raw,
       validation: { status: 'PASSED', message: '所有输出字段预期均满足', checks: [], diffs: [] },
     } })
     await wrapper.vm.handleExecute()
@@ -417,7 +423,7 @@ describe('RuleTest — 初始化与数据加载', () => {
     expect(stored.expectationJson).toBe(config)
     expect(stored.responseJson).toBe(raw)
     expect(stored.requestJson).toContain('"amount":9007199254740993')
-    definitionApi.getRuleTestSchema.mockResolvedValueOnce({ data: { inputs: [], outputs: [], sampleParams: {} } })
+    getTestRunSchema.mockResolvedValueOnce({ data: { inputs: [], outputs: [], sampleParams: {} } })
     definitionApi.listInputFields.mockResolvedValueOnce({ data: [] })
     await wrapper.vm.applyTestCase(wrapper.vm.testCases[0])
     expect(wrapper.vm.expectationJson).toBe(config)
@@ -430,9 +436,12 @@ describe('RuleTest — 初始化与数据加载', () => {
     expect(definitionApi.updateApiScenario.mock.lastCall.slice(0, 2)).toEqual([4, 71])
     expect(stored.responseJson).toBe(raw)
     wrapper.vm.selectedTestCaseIds = [71]
-    definitionApi.executeApiScenarioValidated.mockResolvedValueOnce(validatedResult({ data: { success: true, result: 7 } }))
+    executeTestRun.mockResolvedValueOnce(validatedResult({ data: { success: true, result: 7 } }))
     await wrapper.vm.executeSelectedTestCases()
-    expect(definitionApi.executeApiScenarioValidated.mock.lastCall[1]).toMatchObject({ scenarioId: 71, expectationJson: stored.expectationJson, requestJson: stored.requestJson, expectedResponseJson: raw })
+    expect(executeTestRun.mock.lastCall[0]).toMatchObject({ scenarioId: 71, expectationJson: stored.expectationJson, expectedResponseJson: raw,
+      request: { mode: 'OFFLINE', targetId: 4, batch: false } })
+    const row = executeTestRun.mock.lastCall[0].request.rows[0]
+    expect(stringifyExactJson({ ...row, trace_id: undefined, create_time: undefined })).toBe('{"amount":9007199254740993}')
     expect(wrapper.vm.batchResults[0]).toMatchObject({ success: true, validationStatus: 'NOT_CONFIGURED' })
   })
 
@@ -443,7 +452,7 @@ describe('RuleTest — 初始化与数据加载', () => {
     wrapper.vm.$prompt = vi.fn().mockReturnValue(new Promise(resolve => { finishPrompt = resolve }))
     const saving = wrapper.vm.saveCurrentTestCase()
     expect(wrapper.vm.testCaseSaving).toBe(true)
-    definitionApi.getRuleTestSchema.mockResolvedValueOnce({ data: { inputs: [], outputs: [], sampleParams: {} } })
+    getTestRunSchema.mockResolvedValueOnce({ data: { inputs: [], outputs: [], sampleParams: {} } })
     definitionApi.listInputFields.mockResolvedValueOnce({ data: [] })
     await wrapper.vm.applyTestCase({ id: 72, scenarioName: '另一个用例', requestJson: '{"params":{}}', responseJson: '{}', expectationJson: '{"version":1,"mode":"NONE"}' })
     expect(wrapper.vm.testCaseSaving).toBe(false)
@@ -456,7 +465,7 @@ describe('RuleTest — 初始化与数据加载', () => {
     wrapper.vm.selectedRuleId = 4; wrapper.vm.selectedRule = mockRules()[1]
     wrapper.vm.params = [{ key: 'old', value: 'old-input', type: 'STRING' }]
     let finishSchema
-    definitionApi.getRuleTestSchema.mockReturnValueOnce(new Promise(resolve => { finishSchema = resolve }))
+    getTestRunSchema.mockReturnValueOnce(new Promise(resolve => { finishSchema = resolve }))
     const loading = wrapper.vm.applyTestCase({ id: 71, requestJson: '{"params":{"age":18}}', responseJson: '{}', expectationJson: '{"version":1,"mode":"NONE"}' })
     expect(wrapper.vm.expectationJson).toBe('{"version":1,"mode":"NONE"}')
     const edited = '{"version":1,"mode":"SNAPSHOT"}'
@@ -464,7 +473,7 @@ describe('RuleTest — 初始化与数据加载', () => {
     wrapper.vm.expectedSnapshotJson = '{"result":"user typed while loading"}'
     wrapper.vm.$message = { warning: vi.fn() }
     await wrapper.vm.handleExecute(); await wrapper.vm.saveCurrentTestCase('UPDATE')
-    expect(definitionApi.executeApiScenarioValidated).not.toHaveBeenCalled()
+    expect(executeTestRun).not.toHaveBeenCalled()
     expect(definitionApi.updateApiScenario).not.toHaveBeenCalled()
     finishSchema({ data: { inputs: [{ scriptName: 'age', valueType: 'NUMBER' }], outputs: [], sampleParams: { age: 0 } } })
     await loading
@@ -478,19 +487,19 @@ describe('RuleTest — 初始化与数据加载', () => {
     wrapper.vm.selectedRuleId = 4
     let resolveExecution
     const config = wrapper.vm.expectationJson
-    definitionApi.executeApiScenarioValidated.mockReturnValueOnce(new Promise(resolve => { resolveExecution = resolve }))
+    executeTestRun.mockReturnValueOnce(new Promise(resolve => { resolveExecution = resolve }))
     const executing = wrapper.vm.handleExecute()
     wrapper.vm.expectationJson = '{"version":1,"mode":"FIELDS","checks":[]}'
     resolveExecution(validatedResult({ data: { success: true, result: 5 } }))
     await executing
-    expect(definitionApi.executeApiScenarioValidated.mock.lastCall[1].expectationJson).toBe(config)
+    expect(executeTestRun.mock.lastCall[0].expectationJson).toBe(config)
     expect(wrapper.vm.validationStale).toBe(true)
     expect(wrapper.vm.expectationJson).toContain('FIELDS')
   })
 
   test('初次加载优先使用Schema精确样例原文，不采用已舍入的兼容字段', async () => {
     wrapper.vm.selectedRuleId = 4; wrapper.vm.selectedRule = mockRules()[1]
-    definitionApi.getRuleTestSchema.mockResolvedValueOnce({ data: {
+    getTestRunSchema.mockResolvedValueOnce({ data: {
       inputs: [{ refId: '9007199254740993', refType: 'VARIABLE', scriptName: 'amount', valueType: 'NUMBER' }],
       outputs: [{ refId: '9007199254740993', refType: 'VARIABLE', scriptName: 'result', valueType: 'NUMBER' }],
       sampleParams: { amount: 9007199254740992 }, sampleParamsJson: '{"amount":9007199254740993}',
@@ -503,7 +512,7 @@ describe('RuleTest — 初始化与数据加载', () => {
 
   test('Schema样例中同名原型字段作为普通业务输入保留', async () => {
     wrapper.vm.selectedRuleId = 4; wrapper.vm.selectedRule = mockRules()[1]
-    definitionApi.getRuleTestSchema.mockResolvedValueOnce({ data: {
+    getTestRunSchema.mockResolvedValueOnce({ data: {
       inputs: [{ refId: '19', refType: 'VARIABLE', scriptName: '__proto__', valueType: 'STRING' }],
       outputs: [], sampleParams: {}, sampleParamsJson: '{"__proto__":"business-data"}',
     } })
@@ -517,7 +526,7 @@ describe('RuleTest — 初始化与数据加载', () => {
     wrapper.vm.params = [{ key: 'amount', value: JSON.parse('9007199254740993'), type: 'NUMBER' }]
     wrapper.vm.$message = { warning: vi.fn() }
     await wrapper.vm.handleExecute()
-    expect(definitionApi.executeApiScenarioValidated).not.toHaveBeenCalled()
+    expect(executeTestRun).not.toHaveBeenCalled()
     expect(wrapper.vm.$message.warning).toHaveBeenCalledWith(expect.stringContaining('原始 JSON'))
   })
 
@@ -529,7 +538,7 @@ describe('RuleTest — 初始化与数据加载', () => {
     wrapper.vm.$message = { warning: vi.fn() }
     await wrapper.vm.handleExecute()
     await wrapper.vm.saveCurrentTestCase()
-    expect(definitionApi.executeApiScenarioValidated).not.toHaveBeenCalled()
+    expect(executeTestRun).not.toHaveBeenCalled()
     expect(definitionApi.createApiScenario).not.toHaveBeenCalled()
     expect(wrapper.vm.$message.warning).toHaveBeenCalledWith('请填写区间上限')
   })
@@ -737,14 +746,14 @@ describe('RuleTest — 辅助方法', () => {
     expect(wrapper.vm.inputMode).toBe('json')
     expect(wrapper.vm.paramsJson).toBe(json)
     await wrapper.vm.handleExecute()
-    expect(definitionApi.executeApiScenarioValidated).not.toHaveBeenCalled()
+    expect(executeTestRun).not.toHaveBeenCalled()
     expect(wrapper.vm.$message.warning).toHaveBeenCalled()
   })
 
   test('载入首条启用的有效请求，同步表单与 JSON 并保留精确数字', async () => {
     wrapper.vm.selectedRuleId = 1
     wrapper.vm.selectedRule = mockRules()[0]
-    definitionApi.getRuleTestSchema.mockResolvedValueOnce({ data: {
+    getTestRunSchema.mockResolvedValueOnce({ data: {
       inputs: [{ scriptName: 'customer.age', label: '年龄', valueType: 'INTEGER' }],
       sampleParamsJson: '{"customer":{"age":18},"id":9007199254740993}',
     } })
@@ -770,9 +779,10 @@ describe('RuleTest — 辅助方法', () => {
     wrapper.vm.selectedRuleId = 1
     wrapper.vm.inputMode = 'json'
     wrapper.vm.paramsJson = '{"id":9007199254740993,"flag":false}'
-    definitionApi.executeApiScenarioValidated.mockResolvedValueOnce(validatedResult({ data: mockExecutionResult() }))
+    executeTestRun.mockResolvedValueOnce(validatedResult({ data: mockExecutionResult() }))
     await wrapper.vm.handleExecute()
-    expect(definitionApi.executeApiScenarioValidated.mock.lastCall[1].requestJson).toContain('"params":{"id":9007199254740993,"flag":false}')
+    const input = executeTestRun.mock.lastCall[0].request.rows[0]
+    expect(stringifyExactJson({ ...input, trace_id: undefined, create_time: undefined })).toBe('{"id":9007199254740993,"flag":false}')
     wrapper.vm.paramsJson = '{}'
     expect(wrapper.vm.inputParamsJson).toBe('{"id":9007199254740993,"flag":false}')
     expect(wrapper.vm.validationStale).toBe(true)
@@ -784,11 +794,11 @@ describe('RuleTest — 辅助方法', () => {
     wrapper.vm.inputMode = 'json'
     wrapper.vm.paramsJson = '{"age":21,"extra":false}'
     const schema = { data: { inputs: [{ scriptName: 'age', label: '年龄', valueType: 'INTEGER' }], sampleParams: { age: 18 } } }
-    definitionApi.getRuleTestSchema.mockResolvedValueOnce(schema)
+    getTestRunSchema.mockResolvedValueOnce(schema)
     await wrapper.vm.loadVariables()
     expect(JSON.parse(wrapper.vm.paramsJson)).toEqual({ age: 21, extra: false })
     let resolveSchema
-    definitionApi.getRuleTestSchema.mockReturnValueOnce(new Promise(resolve => { resolveSchema = resolve }))
+    getTestRunSchema.mockReturnValueOnce(new Promise(resolve => { resolveSchema = resolve }))
     const loading = wrapper.vm.loadVariables()
     wrapper.vm.paramsJson = '{"age":27,"editedDuringLoad":true}'
     resolveSchema(schema)
@@ -801,7 +811,7 @@ describe('RuleTest — 辅助方法', () => {
     wrapper.vm.selectedRule = mockRules()[0]
     wrapper.vm.inputMode = 'json'
     wrapper.vm.paramsJson = '{invalid'
-    definitionApi.getRuleTestSchema.mockResolvedValueOnce(mockCrossTableSchema())
+    getTestRunSchema.mockResolvedValueOnce(mockCrossTableSchema())
     await wrapper.vm.applyTestCase({ requestJson: '{"params":{"id":9007199254740993,"empty":{}}}' })
     expect(wrapper.vm.inputJsonError).toBe('')
     expect(stringifyExactJson(wrapper.vm.buildParamMap())).toBe('{"id":9007199254740993,"empty":{}}')
@@ -949,7 +959,7 @@ describe('RuleTest — 加载变量（loadVariables）', () => {
     wrapper.vm.selectedRuleId = 4
     wrapper.vm.selectedRule = mockRules().find(r => r.id === 4)
 
-    definitionApi.getRuleTestSchema.mockResolvedValueOnce({ data: { inputs: [], sampleParams: {} } })
+    getTestRunSchema.mockResolvedValueOnce({ data: { inputs: [], sampleParams: {} } })
     definitionApi.listInputFields.mockResolvedValueOnce({ data: [] })
 
     await wrapper.vm.loadVariables()
@@ -965,7 +975,7 @@ describe('RuleTest — 加载变量（loadVariables）', () => {
     wrapper.vm.selectedRuleId = 1
     wrapper.vm.selectedRule = mockRules().find(r => r.id === 1)
 
-    definitionApi.getRuleTestSchema.mockResolvedValueOnce(mockCrossTableSchema())
+    getTestRunSchema.mockResolvedValueOnce(mockCrossTableSchema())
 
     await wrapper.vm.loadVariables()
     await nextTick()
@@ -980,7 +990,7 @@ describe('RuleTest — 加载变量（loadVariables）', () => {
     wrapper.vm.selectedRuleId = 9
     wrapper.vm.selectedRule = { id: 9, ruleCode: 'RS_RISK', ruleName: '风险规则集', modelType: 'RULE_SET', projectId: 1 }
 
-    definitionApi.getRuleTestSchema.mockResolvedValueOnce({ data: {
+    getTestRunSchema.mockResolvedValueOnce({ data: {
       inputs: [{ refId: 1, refType: 'VARIABLE', scriptName: 'taxpayerType', label: '客商类型', valueType: 'STRING' }],
       sampleParams: { taxpayerType: '' }
     } })
@@ -995,14 +1005,14 @@ describe('RuleTest — 加载变量（loadVariables）', () => {
   test('统一测试结构直接生成嵌套规则参数', async () => {
     wrapper.vm.selectedRuleId = 7
     wrapper.vm.selectedRule = { id: 7, ruleCode: 'JCL_TEST', modelType: 'FLOW', projectId: 1 }
-    definitionApi.getRuleTestSchema.mockResolvedValueOnce({ data: {
+    getTestRunSchema.mockResolvedValueOnce({ data: {
       inputs: [{ refId: 25, refType: 'DATA_OBJECT', scriptName: 'score_f1_fields.HYBASE_X115', label: '评分字段/HYBASE_X115', valueType: 'DOUBLE' }],
       sampleParams: { score_f1_fields: { HYBASE_X115: 0 } }
     } })
 
     await wrapper.vm.loadVariables()
 
-    expect(definitionApi.getRuleTestSchema).toHaveBeenCalledWith({ targetType: 'RULE', targetId: 7 })
+    expect(getTestRunSchema).toHaveBeenCalledWith({ targetType: 'RULE', targetId: 7, projectId: 1, mode: 'OFFLINE', batch: false, rows: [] })
     expect(wrapper.vm.params).toEqual([expect.objectContaining({ key: 'score_f1_fields.HYBASE_X115', value: 0, type: 'DOUBLE' })])
     expect(JSON.parse(stringifyExactJson(wrapper.vm.buildParamMap()))).toEqual({ score_f1_fields: { HYBASE_X115: 0 } })
   })
@@ -1016,7 +1026,7 @@ describe('RuleTest — 加载变量（loadVariables）', () => {
   test('统一测试结构失败后回退到规则输入字段并显示降级说明', async () => {
     wrapper.vm.selectedRuleId = 1
     wrapper.vm.selectedRule = mockRules()[0]
-    definitionApi.getRuleTestSchema.mockRejectedValueOnce(
+    getTestRunSchema.mockRejectedValueOnce(
       new Error('测试结构服务不可用')
     )
     definitionApi.listInputFields.mockResolvedValueOnce({ data: [{
@@ -1041,7 +1051,7 @@ describe('RuleTest — 加载变量（loadVariables）', () => {
   test('测试结构与回退字段都失败时显示可重试错误而非正常空状态', async () => {
     wrapper.vm.selectedRuleId = 1
     wrapper.vm.selectedRule = mockRules()[0]
-    definitionApi.getRuleTestSchema.mockRejectedValueOnce(
+    getTestRunSchema.mockRejectedValueOnce(
       new Error('测试结构加载失败')
     )
     definitionApi.listInputFields.mockRejectedValueOnce(
@@ -1062,7 +1072,7 @@ describe('RuleTest — 加载变量（loadVariables）', () => {
       key: 'taxpayerType', label: '客商类型', value: '用户已填写',
       type: 'STRING', fromVar: true, options: []
     }]
-    definitionApi.getRuleTestSchema.mockResolvedValueOnce(mockCrossTableSchema())
+    getTestRunSchema.mockResolvedValueOnce(mockCrossTableSchema())
 
     await wrapper.vm.loadVariables()
 
@@ -1074,7 +1084,7 @@ describe('RuleTest — 加载变量（loadVariables）', () => {
   test('快速切换规则时旧测试结构响应不能覆盖新规则参数', async () => {
     let resolveFirst
     let resolveSecond
-    definitionApi.getRuleTestSchema
+    getTestRunSchema
       .mockReturnValueOnce(new Promise(resolve => { resolveFirst = resolve }))
       .mockReturnValueOnce(new Promise(resolve => { resolveSecond = resolve }))
 
@@ -1100,7 +1110,7 @@ describe('RuleTest — 加载变量（loadVariables）', () => {
   test('测试结构诊断作为非阻断提示保留', async () => {
     wrapper.vm.selectedRuleId = 1
     wrapper.vm.selectedRule = mockRules()[0]
-    definitionApi.getRuleTestSchema.mockResolvedValueOnce({ data: {
+    getTestRunSchema.mockResolvedValueOnce({ data: {
       ...mockCrossTableSchema().data,
       diagnostics: ['动态脚本引用需要手工补充参数']
     } })
@@ -1116,7 +1126,7 @@ describe('RuleTest — 加载变量（loadVariables）', () => {
   test('枚举选项加载失败不阻断回退字段并给出提示', async () => {
     wrapper.vm.selectedRuleId = 1
     wrapper.vm.selectedRule = mockRules()[0]
-    definitionApi.getRuleTestSchema.mockRejectedValueOnce(
+    getTestRunSchema.mockRejectedValueOnce(
       new Error('测试结构服务不可用')
     )
     definitionApi.listInputFields.mockResolvedValueOnce({ data: [{
@@ -1201,7 +1211,7 @@ describe('RuleTest — 执行与结果展示', () => {
   })
 
   test('handleExecute 成功时设置 result', async () => {
-    definitionApi.executeApiScenarioValidated.mockResolvedValueOnce(validatedResult({ data: mockExecutionResult() }))
+    executeTestRun.mockResolvedValueOnce(validatedResult({ data: mockExecutionResult() }))
     wrapper.vm.selectedRuleId = 4
     wrapper.vm.params = [
       { key: 'taxpayerType', value: '小规模纳税人', type: 'STRING' },
@@ -1215,8 +1225,9 @@ describe('RuleTest — 执行与结果展示', () => {
     expect(wrapper.vm.result).not.toBeNull()
     expect(wrapper.vm.result.success).toBe(true)
     expect(wrapper.vm.result.result.taxRate).toBe(0.03)
-    expect(definitionApi.executeApiScenarioValidated).toHaveBeenCalledWith(4, expect.objectContaining({
-      requestJson: '{"clientAppName":"rule-test","params":{"taxpayerType":"小规模纳税人","goodsCategory":"服务"}}',
+    expect(executeTestRun).toHaveBeenCalledWith(expect.objectContaining({
+      request: { targetType: 'RULE', targetId: 4, batch: false, mode: 'OFFLINE',
+        rows: [{ trace_id: expect.any(String), create_time: expect.any(String), taxpayerType: '小规模纳税人', goodsCategory: '服务' }] },
       expectationJson: '{"version":1,"mode":"NONE","checks":[]}'
     }), 180000)
   })
@@ -1281,7 +1292,7 @@ describe('RuleTest — 执行与结果展示', () => {
       { id: 2, scenarioName: '普通错误', requestJson: '{}', responseJson: '{}' },
     ]
     wrapper.vm.selectedTestCaseIds = [1, 2]
-    definitionApi.executeApiScenarioValidated
+    executeTestRun
       .mockResolvedValueOnce(validatedResult({ data: { success: false, executionStatus: 'THROTTLED' } }))
       .mockResolvedValueOnce(validatedResult({ data: { success: false, errorMessage: 'THROTTLED' } }))
     await wrapper.vm.executeSelectedTestCases()
@@ -1290,7 +1301,7 @@ describe('RuleTest — 执行与结果展示', () => {
   })
 
   test('追踪入参固定为执行时快照，不随结果页编辑变化', async () => {
-    definitionApi.executeApiScenarioValidated.mockResolvedValueOnce(validatedResult({ data: mockExecutionResult() }))
+    executeTestRun.mockResolvedValueOnce(validatedResult({ data: mockExecutionResult() }))
     wrapper.vm.selectedRuleId = 4
     wrapper.vm.params = [{ key: 'age', value: '18', type: 'INTEGER' }]
 
@@ -1301,27 +1312,27 @@ describe('RuleTest — 执行与结果展示', () => {
   })
 
   test('project-scoped execution sends the effective project ID', async () => {
-    definitionApi.executeApiScenarioValidated.mockResolvedValueOnce(validatedResult({ data: mockExecutionResult() }))
+    executeTestRun.mockResolvedValueOnce(validatedResult({ data: mockExecutionResult() }))
     wrapper.vm.selectedRuleId = 4
     wrapper.vm.selectedProjectId = 7
 
     await wrapper.vm.handleExecute()
 
-    expect(definitionApi.executeApiScenarioValidated).toHaveBeenCalledWith(4, expect.objectContaining({
-      projectId: 7,
-      requestJson: '{"clientAppName":"rule-test","params":{}}'
+    expect(executeTestRun).toHaveBeenCalledWith(expect.objectContaining({
+      request: { targetType: 'RULE', targetId: 4, projectId: 7, batch: false, mode: 'OFFLINE',
+        rows: [{ trace_id: expect.any(String), create_time: expect.any(String) }] }
     }), 180000)
   })
 
   test('handleExecute 保留 false 输出', async () => {
-    definitionApi.executeApiScenarioValidated.mockResolvedValueOnce(validatedResult({ data: { success: true, result: false } }))
+    executeTestRun.mockResolvedValueOnce(validatedResult({ data: { success: true, result: false } }))
     wrapper.vm.selectedRuleId = 4
     await wrapper.vm.handleExecute()
     expect(wrapper.vm.result).toMatchObject({ hasOutput: true, output: false })
   })
 
   test('handleExecute 失败时设置错误信息到 result', async () => {
-    definitionApi.executeApiScenarioValidated.mockRejectedValueOnce(new Error('规则编译失败'))
+    executeTestRun.mockRejectedValueOnce(new Error('规则编译失败'))
     wrapper.vm.selectedRuleId = 4
     wrapper.vm.params = [{ key: 'taxpayerType', value: '小规模纳税人', type: 'STRING' }]
     wrapper.vm.$message = { success: vi.fn(), error: vi.fn() }
@@ -1336,7 +1347,7 @@ describe('RuleTest — 执行与结果展示', () => {
 
   test('执行期间切换规则不会保留旧响应或覆盖新规则结果', async () => {
     let resolveExecution
-    definitionApi.executeApiScenarioValidated.mockReturnValueOnce(
+    executeTestRun.mockReturnValueOnce(
       new Promise(resolve => { resolveExecution = resolve })
     )
     wrapper.vm.selectedRuleId = 1
@@ -1383,7 +1394,7 @@ describe('RuleTest — 执行与结果展示', () => {
     definitionApi.listApiScenarios.mockResolvedValueOnce({ data: cases })
     await wrapper.vm.loadTestCases()
     wrapper.vm.selectedTestCaseIds = [11, 12]
-    definitionApi.executeApiScenarioValidated
+    executeTestRun
       .mockResolvedValueOnce(validatedResult({ code: 200, data: { success: true, result: { level: 'A' }, executeTimeMs: 10 } },
         { status: 'PASSED', message: '与JSON预期快照一致', checks: [], diffs: [] }))
       .mockResolvedValueOnce(validatedResult({ code: 200, data: { success: true, result: { level: 'B' }, executeTimeMs: 20 } },
@@ -1391,8 +1402,8 @@ describe('RuleTest — 执行与结果展示', () => {
 
     await wrapper.vm.executeSelectedTestCases()
 
-    expect(definitionApi.executeApiScenarioValidated).toHaveBeenCalledTimes(2)
-    expect(definitionApi.executeApiScenarioValidated.mock.calls[0][1].projectId).toBe(7)
+    expect(executeTestRun).toHaveBeenCalledTimes(2)
+    expect(executeTestRun.mock.calls[0][0].request.projectId).toBe(7)
     expect(wrapper.vm.batchResults[0].diffs).toEqual([])
     expect(wrapper.vm.batchResults[1].diffs[0]).toMatchObject({ path: '$.result.level', expectedJson: '"A"', actualJson: '"B"' })
   })
@@ -1410,7 +1421,7 @@ describe('RuleTest — 执行与结果展示', () => {
   test('修改执行输入后不能把旧响应收藏成新输入的预期结果', async () => {
     wrapper.vm.selectedRuleId = 4
     wrapper.vm.params = [{ key: 'age', value: '18', type: 'INTEGER' }]
-    definitionApi.executeApiScenarioValidated.mockResolvedValueOnce(validatedResult({ data: { success: true, result: '通过' } }))
+    executeTestRun.mockResolvedValueOnce(validatedResult({ data: { success: true, result: '通过' } }))
     await wrapper.vm.handleExecute()
     wrapper.vm.params[0].value = '17'
     wrapper.vm.$prompt = vi.fn().mockResolvedValue({ value: '未成年' })
@@ -1431,7 +1442,7 @@ describe('RuleTest — 执行与结果展示', () => {
       responseJson: '{"data":{"success":false,"errorMessage":"年龄不能小于零"}}'
     }]
     wrapper.vm.selectedTestCaseIds = [11]
-    definitionApi.executeApiScenarioValidated.mockResolvedValueOnce(validatedResult({
+    executeTestRun.mockResolvedValueOnce(validatedResult({
       code: 200, data: { success: false, errorMessage: '年龄不能小于零' }
     }, { status: 'PASSED', message: '与错误场景快照一致', checks: [], diffs: [] }))
 
@@ -1444,7 +1455,7 @@ describe('RuleTest — 执行与结果展示', () => {
     wrapper.vm.selectedRuleId = 4
     wrapper.vm.params = [{ key: 'age', value: '18', type: 'INTEGER' }]
     const response = { data: { success: true, result: '通过' } }
-    definitionApi.executeApiScenarioValidated.mockResolvedValueOnce(validatedResult(response))
+    executeTestRun.mockResolvedValueOnce(validatedResult(response))
     await wrapper.vm.handleExecute()
     wrapper.vm.$prompt = vi.fn().mockResolvedValue({ value: '成年人' })
     wrapper.vm.$message = { success: vi.fn() }
@@ -1480,7 +1491,7 @@ describe('RuleTest — 执行与结果展示', () => {
       { key: 'optionalIncome', value: '20000', type: 'NUMBER', fromVar: true },
       { key: 'previousManual', value: '旧输入', type: 'STRING', fromVar: false }
     ]
-    definitionApi.getRuleTestSchema.mockResolvedValueOnce({ data: {
+    getTestRunSchema.mockResolvedValueOnce({ data: {
       inputs: [
         { refId: 1, refType: 'VARIABLE', scriptName: 'age', label: '年龄', valueType: 'INTEGER' },
         { refId: 2, refType: 'VARIABLE', scriptName: 'optionalIncome', label: '选填收入', valueType: 'NUMBER' }
@@ -1518,7 +1529,7 @@ describe('RuleTest — 执行与结果展示', () => {
 
   test('应用固定用例期间切换规则不会把旧参数写入新规则', async () => {
     let resolveSchema
-    definitionApi.getRuleTestSchema.mockReturnValueOnce(
+    getTestRunSchema.mockReturnValueOnce(
       new Promise(resolve => { resolveSchema = resolve })
     )
     wrapper.vm.selectedRuleId = 1
@@ -1556,7 +1567,7 @@ describe('RuleTest — 执行与结果展示', () => {
       responseJson: '{"code":200}'
     }]
     wrapper.vm.selectedTestCaseIds = [11]
-    definitionApi.executeApiScenarioValidated.mockReturnValueOnce(
+    executeTestRun.mockReturnValueOnce(
       new Promise(resolve => { resolveExecution = resolve })
     )
 
@@ -1575,14 +1586,14 @@ describe('RuleTest — 执行与结果展示', () => {
     wrapper.vm.selectedRuleId = 1
     wrapper.vm.testCases = [{ id: 11, scenarioName: '当前用例' }, { id: 12, scenarioName: '后续用例' }]
     wrapper.vm.selectedTestCaseIds = [11, 12]
-    definitionApi.executeApiScenarioValidated.mockClear()
-    definitionApi.executeApiScenarioValidated.mockReturnValueOnce(new Promise((_resolve, reject) => { rejectFirst = reject }))
+    executeTestRun.mockClear()
+    executeTestRun.mockReturnValueOnce(new Promise((_resolve, reject) => { rejectFirst = reject }))
     const executing = wrapper.vm.executeSelectedTestCases()
     wrapper.vm.stopBatchExecution()
     expect(wrapper.vm.batchExecuting).toBe(true)
     rejectFirst(new Error('当前用例执行失败'))
     await executing
-    expect(definitionApi.executeApiScenarioValidated).toHaveBeenCalledTimes(1)
+    expect(executeTestRun).toHaveBeenCalledTimes(1)
     expect(wrapper.vm.batchResults).toHaveLength(1)
     expect(wrapper.vm.batchResults[0]).toMatchObject({ scenarioName: '当前用例', success: false })
     expect(wrapper.vm.batchTotal).toBe(2)
@@ -1655,7 +1666,7 @@ describe('RuleTest — 完整集成流程：风险定价交叉表', () => {
     expect(wrapper.vm.selectedRule.modelType).toBe('CROSS')
 
     // 2. 模拟服务端基于 ID + ref_type 解析出的测试结构
-    definitionApi.getRuleTestSchema.mockResolvedValueOnce(mockCrossTableSchema())
+    getTestRunSchema.mockResolvedValueOnce(mockCrossTableSchema())
 
     await wrapper.vm.loadVariables()
     await nextTick()
@@ -1673,7 +1684,7 @@ describe('RuleTest — 完整集成流程：风险定价交叉表', () => {
     wrapper.vm.selectedRule = mockRules().find(r => r.id === 4)
 
     // 2. 加载变量
-    definitionApi.getRuleTestSchema.mockResolvedValueOnce(mockCrossTableSchema())
+    getTestRunSchema.mockResolvedValueOnce(mockCrossTableSchema())
     await wrapper.vm.loadVariables()
     await nextTick()
 
@@ -1684,7 +1695,7 @@ describe('RuleTest — 完整集成流程：风险定价交叉表', () => {
     goodsCategoryParam.value = '服务'
 
     // 4. 模拟执行结果
-    definitionApi.executeApiScenarioValidated.mockResolvedValueOnce(validatedResult({ data: mockExecutionResult() }))
+    executeTestRun.mockResolvedValueOnce(validatedResult({ data: mockExecutionResult() }))
     wrapper.vm.$message = { success: vi.fn(), error: vi.fn() }
 
     await wrapper.vm.handleExecute()
@@ -1702,7 +1713,7 @@ describe('RuleTest — 完整集成流程：风险定价交叉表', () => {
     wrapper.vm.selectedRule = mockRules().find(r => r.id === 4)
 
     // 2. 加载变量
-    definitionApi.getRuleTestSchema.mockResolvedValueOnce(mockCrossTableSchema())
+    getTestRunSchema.mockResolvedValueOnce(mockCrossTableSchema())
     await wrapper.vm.loadVariables()
     await nextTick()
 
@@ -1711,7 +1722,7 @@ describe('RuleTest — 完整集成流程：风险定价交叉表', () => {
     wrapper.vm.params.find(p => p.key === 'goodsCategory').value = '服务'
 
     // 4. 执行
-    definitionApi.executeApiScenarioValidated.mockResolvedValueOnce(validatedResult({ data: mockExecutionResult() }))
+    executeTestRun.mockResolvedValueOnce(validatedResult({ data: mockExecutionResult() }))
     wrapper.vm.$message = { success: vi.fn(), error: vi.fn() }
     await wrapper.vm.handleExecute()
     await nextTick()
@@ -1733,7 +1744,7 @@ describe('RuleTest — 完整集成流程：风险定价交叉表', () => {
     wrapper.vm.selectedRule = mockRules().find(r => r.id === 4)
 
     // 2. 加载变量
-    definitionApi.getRuleTestSchema.mockResolvedValueOnce(mockCrossTableSchema())
+    getTestRunSchema.mockResolvedValueOnce(mockCrossTableSchema())
     await wrapper.vm.loadVariables()
     await nextTick()
 

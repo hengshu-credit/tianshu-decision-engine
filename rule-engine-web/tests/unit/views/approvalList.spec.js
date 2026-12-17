@@ -109,7 +109,7 @@ describe('统一审批列表', () => {
     await flushPromises()
 
     expect(wrapper.vm.taskScopes.map(tab => tab.label)).toEqual([
-      '待处理', '我的草稿', '我的申请', '已结束', '全部记录'
+      '待处理', '我的草稿', '我的申请', '已结束', '全部记录', '生产测试审批'
     ])
     expect(wrapper.vm.activeScope).toBe('PENDING')
     expect(governanceApi.listGovernanceRequests).toHaveBeenCalledWith(

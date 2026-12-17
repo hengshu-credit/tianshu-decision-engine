@@ -46,8 +46,14 @@ public class RuleApiDocScenarioControllerTest {
             }
         });
         var request = new ApiScenarioExecutionRequest(); request.setRequestJson("{\"params\":{}}"); request.setExpectationJson("{\"version\":1,\"mode\":\"NONE\"}");
-        var response = controller.executeValidated(9L, request);
-        assertTrue(recorded[0]); assertEquals("9007199254740993", response.getData().reportId());
+        var offline = controller.executeValidated(9L, request);
+        assertFalse(recorded[0]);
+        assertEquals(null, offline.getData().reportId());
+        var evidence = (com.hengshucredit.rule.server.service.RuleRegressionEvidenceService)
+                ReflectionTestUtils.getField(controller, "regressionEvidence");
+        var response = new com.hengshucredit.rule.server.service.RuleScenarioRunner(scenarioService,executeService,
+                new RuleTestExpectationService(),new RuleTestSchemaService(),evidence).run(9L,request);
+        assertTrue(recorded[0]); assertEquals("9007199254740993", response.reportId());
     }
 
     @Test public void selectedTargetOutputValidationDoesNotReloadLiveInputsAfterExecution() {
@@ -75,7 +81,8 @@ public class RuleApiDocScenarioControllerTest {
         ReflectionTestUtils.setField(controller, "executeService", new RuleExecuteService() {
             @Override public com.hengshucredit.rule.server.service.RuleTestTargetResolver.Target resolveTestTarget(Long id,
                     com.hengshucredit.rule.model.dto.RuleTestExecutionSource source, String modelJson, String modelType, Long projectId) { return target; }
-            @Override public RuleResult testExecuteTarget(com.hengshucredit.rule.server.service.RuleTestTargetResolver.Target selected, Map<String, Object> params) {
+            @Override public RuleResult consoleOffline(Long id, Map<String,Object> params, Long projectId,
+                    com.hengshucredit.rule.server.service.RuleTestTargetResolver.Target selected) {
                 assertSame(target, selected); executed[0] = true;
                 RuleResult result = new RuleResult(); result.setSuccess(true); result.setResult(Map.of("score", 88)); return result;
             }
@@ -387,6 +394,10 @@ public class RuleApiDocScenarioControllerTest {
     }
 
     private static class FakeExecuteService extends RuleExecuteService {
+        @Override public RuleResult consoleOffline(Long id, Map<String,Object> params, Long projectId,
+                com.hengshucredit.rule.server.service.RuleTestTargetResolver.Target target) {
+            return testExecute(id,params,projectId);
+        }
         private Long definitionId;
         private Long projectId;
         private Map<String, Object> params;

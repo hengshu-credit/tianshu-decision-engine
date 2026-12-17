@@ -263,7 +263,7 @@ public class FunctionRegistrar {
      * @param function 函数
      * @return 函数是否由平台提供
      */
-    private boolean isBuiltin(RuleFunction function) {
+    boolean isBuiltin(RuleFunction function) {
         RuleFunction builtin = BUILTINS.get(function.getFuncCode());
         if (builtin != null && "JAVA".equals(builtin.getImplType()) && "JAVA".equals(function.getImplType())
                 && Objects.equals(builtin.getImplBeanName(), function.getImplBeanName())) {

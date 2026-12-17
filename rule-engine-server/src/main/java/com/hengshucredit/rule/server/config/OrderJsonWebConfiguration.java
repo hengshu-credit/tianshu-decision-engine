@@ -43,7 +43,8 @@ public class OrderJsonWebConfiguration implements WebMvcConfigurer {
              * @return 控制器及目标类型、媒体类型均匹配时为 true
              */
             @Override public boolean canRead(Type type, Class<?> controller, MediaType media) {
-                return controller != null && (RuleSyncController.class.isAssignableFrom(controller)
+                return controller != null && (com.hengshucredit.rule.server.ruletest.TestRunController.class.isAssignableFrom(controller)
+                        || RuleSyncController.class.isAssignableFrom(controller)
                         || RuleRuntimeController.class.isAssignableFrom(controller) || OpenRuleController.class.isAssignableFrom(controller))
                         && super.canRead(type,controller,media);
             }

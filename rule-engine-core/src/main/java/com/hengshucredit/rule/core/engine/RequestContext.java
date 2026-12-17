@@ -74,6 +74,13 @@ public final class RequestContext {
         sourceExecutionPolicy = Objects.requireNonNull(policy);
     }
 
+    /** 离线订单须在建立根规则帧前固定时钟，工作线程和嵌套规则沿用同一个时刻。 */
+    public void startOffline(java.time.LocalDateTime businessTime) {
+        if (!rootRule.isEmpty()) throw new IllegalStateException("根规则已开始执行，不能更换业务时间");
+        startedAt = Objects.requireNonNull(businessTime);
+        setSourceExecutionPolicy(new SourceExecutionPolicy(true, true, true, false, businessTime));
+    }
+
     private BiConsumer<String, Object> listener;
     private Map<String, Object> rule = Collections.emptyMap();
     private Map<String, Object> rootRule = Collections.emptyMap();

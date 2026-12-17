@@ -10,6 +10,8 @@
       </el-tabs>
     </section>
 
+    <test-run-records v-if="activeScope === 'TEST_RUNS'" ref="testApprovals" :project-id="contextProjectId" review />
+    <template v-else>
     <div class="filter-bar uiue-search-container uiue-filter-toolbar">
       <el-form inline size="small" class="approval-filters" @submit.prevent @keyup.enter="search">
         <el-form-item label="关键词" class="approval-keyword">
@@ -120,12 +122,14 @@
       layout="total, sizes, prev, pager, next" :page-sizes="[10, 20, 30, 50, 100, 200, 500]" :total="total"
       @current-change="loadRequests" @size-change="search" />
     <approval-action-dialog ref="actionDialog" @refresh="refreshApprovals" />
+    </template>
   </div>
 </template>
 
 <script>
 import { DEFAULT_TABLE_PAGE_SIZE } from '@/constants/pagination'
 import { pageTabState } from '@/mixins/pageTabState'
+import TestRunRecords from '../test/TestRunRecords.vue'
 import ApprovalActionDialog from './ApprovalActionDialog.vue'
 import { approvalActions } from './approvalActions'
 import { approvalTableRow, completeApprovalLabels } from './approvalTableRow'
@@ -209,9 +213,9 @@ const RESOURCE_OPTIONS = [
 ]
 
 export default {
-  mixins: [pageTabState('activeScope', ['PENDING', 'MY_DRAFT', 'MINE', 'COMPLETED', 'ALL'])],
+  mixins: [pageTabState('activeScope', ['PENDING', 'MY_DRAFT', 'MINE', 'COMPLETED', 'ALL', 'TEST_RUNS'])],
   name: 'ApprovalList',
-  components: { ApprovalActionDialog, AsyncState, RemoteFilterSelect, TableColumnSettings },
+  components: { TestRunRecords, ApprovalActionDialog, AsyncState, RemoteFilterSelect, TableColumnSettings },
   data() {
     return {
       columnStorageKey,
@@ -235,6 +239,7 @@ export default {
         { name: 'MINE', label: '我的申请', count: 'myRequestCount' },
         { name: 'COMPLETED', label: '已结束', count: 'completedCount' },
         { name: 'ALL', label: '全部记录' },
+        { name: 'TEST_RUNS', label: '生产测试审批' },
       ],
       resourceOptions: RESOURCE_OPTIONS,
       statusOptions: STATUS_OPTIONS,
@@ -346,6 +351,7 @@ export default {
     },
     async loadRequests() {
       const sequence = ++this.requestSequence
+      if (this.activeScope === 'TEST_RUNS') return this.$refs.testApprovals?.load()
       this.loading = true
       this.records = []
       this.total = 0

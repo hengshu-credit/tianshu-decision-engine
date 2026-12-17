@@ -1,5 +1,7 @@
 package com.hengshucredit.rule.core.function;
 
+import com.hengshucredit.rule.core.engine.RuntimeContextBridge;
+
 import java.awt.Graphics2D;
 import java.awt.RenderingHints;
 import java.awt.image.BufferedImage;
@@ -50,6 +52,7 @@ public class ImageInputFunctions {
      * @throws IllegalArgumentException 格式非法、下载失败或图片超过 10 MiB
      */
     public String imageToBase64(String image, double timeoutMs) {
+        if (RuntimeContextBridge.offlineReplay() && (image == null || image.isBlank() || isHttpUrl(image.trim()))) return null;
         if (image == null || image.trim().isEmpty()) {
             throw new IllegalArgumentException("图片内容不能为空");
         }
@@ -80,7 +83,9 @@ public class ImageInputFunctions {
      * @return 处理后文件的标准 Base64 文本
      */
     public String imageToBase64WithOptions(String image, double timeoutMs, Object options) {
-        byte[] bytes = Base64.getDecoder().decode(imageToBase64(image, timeoutMs));
+        String base64 = imageToBase64(image, timeoutMs);
+        if (base64 == null) return null;
+        byte[] bytes = Base64.getDecoder().decode(base64);
         Map<?, ?> config = options instanceof Map<?, ?> map ? map : Map.of();
         int maxBytes = positiveInt(config.get("maxBytes"), MAX_IMAGE_BYTES, "文件大小上限");
         int maxDimension = positiveInt(config.get("maxDimension"), 0, "图片分辨率上限");

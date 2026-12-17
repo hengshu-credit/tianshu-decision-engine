@@ -16,6 +16,7 @@ import com.hengshucredit.rule.model.entity.*;
 import com.hengshucredit.rule.server.common.RuleGovernanceException;
 import com.hengshucredit.rule.server.governance.GovernedProjectionMutation;
 import com.hengshucredit.rule.server.service.RuleCompileService;
+import com.hengshucredit.rule.server.service.ModelFileStore;
 import com.hengshucredit.rule.server.service.RuleCallCycleService;
 import com.hengshucredit.rule.server.service.RuleDefinitionService;
 import com.hengshucredit.rule.server.service.RuleDraftService;
@@ -379,20 +380,20 @@ public class RuleDefinitionController {
         Long executionProjectId = optionalPositiveLong(body.get("projectId"));
         com.hengshucredit.rule.model.dto.RuleTestExecutionSource source =
                 com.hengshucredit.rule.model.dto.RuleTestExecutionSource.from(body.get("executionSource"));
-        if (source != null) {
-            source.validate(modelJson);
-            String modelType = body.get("modelType") == null ? null : body.get("modelType").toString();
-            return ApiResponse.ok(executeService.testExecuteTarget(executeService.resolveTestTarget(
-                    definitionId, source, modelJson, modelType, executionProjectId), params));
+        if (source == null && modelJson != null && !modelJson.isBlank()) {
+            source = new com.hengshucredit.rule.model.dto.RuleTestExecutionSource();
+            source.setSourceType("PREVIEW");
+            source.setBaseSourceType("WORKSPACE");
+            source.setBaseSourceId(definitionId.toString());
         }
-        if (modelJson != null && !modelJson.trim().isEmpty()) {
-            String modelType = body.get("modelType") == null ? null : body.get("modelType").toString();
-            return ApiResponse.ok(executeService.testExecutePreview(
-                    definitionId, modelJson, modelType, params,
-                    executionProjectId));
-        }
-        return ApiResponse.ok(executeService.testExecute(
-                definitionId, params, executionProjectId));
+        if (source != null) source.validate(modelJson);
+        String modelType = body.get("modelType") == null ? null : body.get("modelType").toString();
+        var selected = source;
+        return ModelFileStore.localOnly(() -> {
+            var target = selected == null ? null : executeService.resolveTestTarget(
+                    definitionId, selected, modelJson, modelType, executionProjectId);
+            return ApiResponse.ok(executeService.consoleOffline(definitionId, params, executionProjectId, target));
+        });
     }
 
     /**

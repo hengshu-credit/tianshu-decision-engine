@@ -11,6 +11,7 @@ import com.hengshucredit.rule.core.compiler.CompileResult;
 import com.hengshucredit.rule.model.dto.RuleResult;
 import com.hengshucredit.rule.model.dto.RuleTestExecutionIdentity;
 import com.hengshucredit.rule.model.dto.RuleTestExecutionSource;
+import com.hengshucredit.rule.model.dto.RuleTestSchema;
 import com.hengshucredit.rule.model.entity.RuleDefinition;
 import com.hengshucredit.rule.model.entity.RuleDefinitionContent;
 import com.hengshucredit.rule.model.entity.RuleDefinitionInputField;
@@ -25,6 +26,7 @@ import org.springframework.stereotype.Service;
 
 import jakarta.annotation.Resource;
 import java.lang.reflect.Array;
+import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashMap;
@@ -41,6 +43,27 @@ import java.util.Set;
  */
 @Service
 public class RuleExecuteService {
+    @org.springframework.beans.factory.annotation.Autowired
+    @org.springframework.context.annotation.Lazy
+    private com.hengshucredit.rule.server.ruletest.TestRunDataService consoleTestData;
+
+    /** 旧控制台试算入口未持有执行授权，只能使用离线取值，禁止进入真实执行和计费链。 */
+    public RuleResult consoleOffline(Long id, Map<String,Object> params, Long projectId, RuleTestTargetResolver.Target target) {
+        return ModelFileStore.localOnly(() -> runConsoleOffline(id, params, projectId, target));
+    }
+
+    private RuleResult runConsoleOffline(Long id, Map<String,Object> params, Long projectId, RuleTestTargetResolver.Target target) {
+        if (target == null) {
+            var source = new com.hengshucredit.rule.model.dto.RuleTestExecutionSource();
+            source.setSourceType("WORKSPACE");
+            target = resolveTestTarget(id, source, null, null, projectId);
+        }
+        var schema = consoleTestData.offlineSchema(target);
+        var row = new LinkedHashMap<String, Object>(params == null ? Map.of() : params);
+        row.putIfAbsent("trace_id", java.util.UUID.randomUUID().toString());
+        row.putIfAbsent("create_time", LocalDateTime.now().format(java.time.format.DateTimeFormatter.ISO_LOCAL_DATE_TIME));
+        return new com.hengshucredit.rule.server.ruletest.OfflineTestExecutor(this).execute(target,row,schema,false);
+    }
     @Resource private RuleActionRuntimeService ruleActions;
     @Resource @org.springframework.context.annotation.Lazy private ResourceVersionService resourceVersions;
     @org.springframework.beans.factory.annotation.Value("${rule-engine.trace.max-persist-bytes:0}")
@@ -81,6 +104,9 @@ public class RuleExecuteService {
 
     @Resource
     private RuleRuntimeInvoker runtimeRuleInvoker;
+
+    @Resource
+    private OfflineRuleRuntime offlineRuntime;
 
     @Resource
     private ExecutionParameterBinder executionParameterBinder;
@@ -165,6 +191,59 @@ public class RuleExecuteService {
         }
         result.setExecutionIdentity(target.identity());
         return result;
+    }
+
+    /** 离线试算仅共享规则调用和输出语义，不进入来源、幂等恢复、日志或计费流程。 */
+    public RuleResult executeOfflineTarget(RuleTestTargetResolver.Target target, Map<String, Object> params,
+                                           RuleTestSchema schema, String traceId, LocalDateTime time, boolean collectTrace) {
+        return ModelFileStore.localOnly(() -> runOfflineTarget(target, params, schema, traceId, time, collectTrace));
+    }
+
+    private RuleResult runOfflineTarget(RuleTestTargetResolver.Target target, Map<String, Object> params,
+                                        RuleTestSchema schema, String traceId, LocalDateTime time, boolean collectTrace) {
+        long start = System.nanoTime();
+        var row = offlineRuntime.row(schema, traceId, time);
+        Map<String, Object> values = snapshotMap(params);
+        values.remove("__route_random");
+        values.remove("create_time");
+        values.remove("trace_id");
+        runtimeRuleInvoker.enterOffline(target, values, row);
+        try {
+            runtimeRuleInvoker.setTraceEnabled(collectTrace);
+            RuleResult result;
+            try {
+                values.putAll(RuntimeContextBridge.currentContext().engineFields());
+                List<RuleDefinitionInputField> direct = target.snapshot() == null
+                        ? directInputFields(target.modelJson(), target.modelType(), target.projectId())
+                        : ruleFieldAnalyzer == null ? target.fields().getInputFields()
+                        : ruleFieldAnalyzer.extractFrozenModelInputFields(target.modelJson(), target.modelType(), target.snapshot());
+                var plan = referencePlan(target.snapshot(), direct);
+                plan.apply(values, plan.captureExplicitTargets(values));
+                if (fieldValidationService != null) fieldValidationService.validateInputFields(target.fields().getInputFields(), values);
+                result = row.evaluate(target.projectId(), target.compiledScript(), target.modelType(),
+                        target.snapshot(), values, target.published() == null);
+            } catch (RuleTerminationSignal terminated) {
+                result = new RuleResult();
+                result.setSuccess(true);
+                result.setResult(runtimeRuleInvoker.collectTerminationResult());
+            } catch (RuntimeException failure) {
+                result = failedResult(failure.getMessage());
+                setFailureStatus(result, failure);
+            }
+            result.setExecutionIdentity(target.identity());
+            if (target.published() != null) {
+                result.setRevisionId(target.published().getRevisionId());
+                result.setArtifactDigest(target.published().getArtifactDigest());
+            }
+            collectDeclaredOutputsIfNeeded(result, target.modelType());
+            com.hengshucredit.rule.model.dto.ExecutionOutputCheck.apply(result);
+            row.attachIssues(result);
+            result.setExecuteTimeMs((System.nanoTime() - start) / 1_000_000);
+            runtimeRuleInvoker.completeRoot(result);
+            return result;
+        } finally {
+            runtimeRuleInvoker.exit();
+        }
     }
 
     /**
@@ -326,7 +405,7 @@ public class RuleExecuteService {
                         }
                         variableSourceResolver.resolveInto(executionProjectId, executeParams, resolveOptions);
                     })) {
-                result = qlExpressEngine.execute(qlExpressEngine.prepare(fullScript), context, true,
+                result = qlExpressEngine.execute(RuleRuntimeInvoker.prepareTestScript(qlExpressEngine,fullScript), context, true,
                         RuntimeContextBridge.currentContext());
             }
         } catch (RuleTerminationSignal e) {
@@ -772,7 +851,7 @@ public class RuleExecuteService {
                                     runtimeSnapshot.getModels(), runtimeSnapshot.getFunctions(), executeParams, effectiveOptions);
                         }
                     })) {
-                result = qlExpressEngine.execute(qlExpressEngine.prepare(runtimeScript), context, collectTrace,
+                result = qlExpressEngine.execute(RuleRuntimeInvoker.prepareTestScript(qlExpressEngine,runtimeScript), context, collectTrace,
                         RuntimeContextBridge.currentContext());
             }
         } catch (RuleTerminationSignal e) {

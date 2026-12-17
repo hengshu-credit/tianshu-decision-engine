@@ -18,7 +18,7 @@ export function revisionTestSource(revision) {
 
 /** 把来源、锁版本和预览基础来源一起序列化，供异步响应和页面选择做一致性比较。 */
 export function executionSourceKey(source) {
-  return JSON.stringify([source?.sourceType || '', source?.sourceId == null ? '' : String(source.sourceId), source?.lockVersion ?? null,
+  return JSON.stringify([source?.sourceType || '', source?.sourceId == null ? '' : String(source.sourceId), source?.lockVersion == null ? null : String(source.lockVersion),
     source?.baseSourceType || '', source?.baseSourceId == null ? '' : String(source.baseSourceId)])
 }
 

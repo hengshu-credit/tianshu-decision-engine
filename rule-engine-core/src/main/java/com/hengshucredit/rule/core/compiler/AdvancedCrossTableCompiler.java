@@ -7,6 +7,7 @@ import com.alibaba.fastjson.JSONObject;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 
 /**
  * 复杂交叉表编译器：支持多维行/列交叉 + 区间匹配。
@@ -197,8 +198,8 @@ public class AdvancedCrossTableCompiler implements RuleCompiler {
      * @param cell 旧版原值或结构化结果操作数
      * @return 单元格尚未配置时为 true
      */
-    private boolean isUnconfiguredCell(Object cell) {
-        if (cell instanceof JSONObject operand && "LITERAL".equals(operand.getString("kind"))) {
+    public static boolean isUnconfiguredCell(Object cell) {
+        if (cell instanceof Map<?, ?> operand && "LITERAL".equals(operand.get("kind"))) {
             Object value = operand.get("value");
             return value == null || "".equals(value);
         }

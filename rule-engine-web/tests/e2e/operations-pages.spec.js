@@ -1,3 +1,4 @@
+const { openRuleCaseTools, returnToRuleTest, reviewProductionRun, confirmProductionRun } = require('./support/ruleCaseTools.cjs')
 const { selectLegacySummary } = require('./support/billingSource.cjs')
 const { expect, test } = require('@playwright/test')
 const { installDistRoutes } = require('./support/distRoutes.cjs')
@@ -140,10 +141,12 @@ test('规则测试可选择规则、加载字段并展示执行结果', async ({
 
   await expect(page.getByText('测试输入已就绪', { exact: true })).toBeVisible()
   await expect(page.getByText(
-    '已从统一测试结构加载 1 个参数；重新加载会保留已填写值。',
+    '已从统一测试结构加载 3 个参数；重新加载会保留已填写值。',
     { exact: true }
   )).toBeVisible()
-  await expect(page.locator('.param-key input')).toHaveValue('age')
+  await expect(page.locator('.param-key input').nth(0)).toHaveValue('create_time')
+  await expect(page.locator('.param-key input').nth(1)).toHaveValue('trace_id')
+  await expect(page.locator('.param-key input').nth(2)).toHaveValue('age')
   await expect(page.getByText('(年龄)', { exact: true })).toBeVisible()
   await page.getByRole('button', { name: '执行测试' }).click()
   await expect(page.getByText('执行成功')).toBeVisible()
@@ -163,9 +166,9 @@ test('规则测试长表单可滚动到底并点击执行，窄屏底部也可�
   await page.getByRole('option', { name: /age_rule/ }).click()
   await expect(page.getByText('测试输入已就绪', { exact: true })).toBeVisible()
   await page.getByRole('button', { name: '加载MOCK数据', exact: true }).click()
-  await expect(page.locator('.param-value input').first()).toHaveValue('36')
+  await expect(page.locator('.param-value input').nth(2)).toHaveValue('36')
   for (let i = 0; i < 18; i++) await page.getByRole('button', { name: '添加参数' }).click()
-  await expect(page.locator('.param-row')).toHaveCount(19)
+  await expect(page.locator('.param-row')).toHaveCount(21)
   const left = page.locator('.test-left')
   const execute = page.getByRole('button', { name: '执行测试', exact: true })
   await expect(execute).toBeInViewport({ ratio: 1 })
@@ -199,9 +202,9 @@ test('规则测试长表单可滚动到底并点击执行，窄屏底部也可�
 test('规则测试在表单与 JSON 间同步输入、生成样例并校验执行参数', async ({ page }, testInfo) => {
   const fixtures = createOperationsApiData()
   let submitted
-  const execute = fixtures.get('POST /api/rule/definition/101/api-scenarios/execute-validated')
-  fixtures.set('POST /api/rule/definition/101/api-scenarios/execute-validated', context => {
-    submitted = context.request.postDataJSON()
+  const execute = fixtures.get('POST /api/rule/test-runs/execute')
+  fixtures.set('POST /api/rule/test-runs/execute', context => {
+    submitted = context.request.postData()
     return execute(context)
   })
   const { assertClean } = await installDistRoutes(page, { apiData: fixtures })
@@ -209,8 +212,8 @@ test('规则测试在表单与 JSON 间同步输入、生成样例并校验执�
   await page.goto('http://tianshu.local/index.html#/test')
   await page.locator('.test-left .el-form-item').filter({ hasText: '规则' }).locator('.el-select').click()
   await page.getByRole('option', { name: /age_rule/ }).click()
-  await expect(page.locator('.param-value input')).toHaveValue('18')
-  await page.locator('.param-value input').fill('27')
+  await expect(page.locator('.param-value input').nth(2)).toHaveValue('18')
+  await page.locator('.param-value input').nth(2).fill('27')
   await page.getByText('JSON 编辑', { exact: true }).click()
   const editor = page.getByTestId('rule-test-input-json')
   await expect(editor.locator('.view-lines')).toContainText('27')
@@ -222,13 +225,13 @@ test('规则测试在表单与 JSON 间同步输入、生成样例并校验执�
     await input.pressSequentially(text)
     await input.press('Escape')
   }
-  await editJson('{"age":21,"profile":{"vip":false},"ids":[9007199254740993],"empty":{}}')
+  await editJson('{"create_time":"2026-12-18 00:00:00","trace_id":"001","age":21,"profile":{"vip":false},"ids":[9007199254740993],"empty":{}}')
   await page.getByText('表单填写', { exact: true }).click()
-  await expect(page.locator('.param-row')).toHaveCount(4)
+  await expect(page.locator('.param-row')).toHaveCount(6)
   await page.getByText('JSON 编辑', { exact: true }).click()
   await page.getByRole('button', { name: '执行测试', exact: true }).click()
   await expect(page.getByText('执行成功', { exact: true })).toBeVisible()
-  expect(submitted.requestJson).toContain('"params":{"age":21,"profile":{"vip":false},"ids":[9007199254740993],"empty":{}}')
+  expect(submitted).toContain('"rows":[{"create_time":"2026-12-18 00:00:00","trace_id":"001","age":21,"profile":{"vip":false},"ids":[9007199254740993],"empty":{}}]')
   submitted = null
   await editJson('[]')
   await expect(editor.getByRole('alert')).toHaveText('输入参数必须是 JSON 对象')
@@ -239,9 +242,203 @@ test('规则测试在表单与 JSON 间同步输入、生成样例并校验执�
   await expect(editor.locator('.view-lines')).toContainText('24')
   await page.getByRole('button', { name: '执行测试', exact: true }).click()
   await expect(page.getByText('执行成功', { exact: true })).toBeVisible()
-  expect(JSON.parse(submitted.requestJson).params).toEqual({ age: 24 })
+  expect(JSON.parse(submitted).request.rows).toEqual([{ age: 24, trace_id: expect.any(String), create_time: expect.any(String) }])
   await page.screenshot({ path: testInfo.outputPath('rule-test-json.png') })
   assertClean()
+})
+
+for (const batch of [false, true]) {
+  test('生产调用审批 · ' + (batch ? '整批文件' : '单笔输入') + '确认、驳回、改值重审与一次性执行', async ({ page }) => {
+    test.setTimeout(60000)
+    const data = createOperationsApiData()
+    const approvals = [], executions = []
+    const root = '/api/rule/test-runs'
+    const rows = batch ? [{ age: 18 }, { age: 42 }] : [{ age: 24 }]
+    data.set('/api/rule/definition/101/api-scenarios', [{ id: 71, status: 1, scenarioName: '成年申请',
+      requestJson: '{"params":{"age":24}}', expectationJson: '{"version":1,"mode":"NONE","checks":[]}', responseJson: '{}' }])
+    const digest = 'a'.repeat(64)
+    data.set('/api/rule/governance/requests/summary', {})
+    data.set('/api/rule/governance/requests', { records: [], total: 0 })
+    data.set('POST ' + root + '/parse', ({ request }) => {
+      expect(request.headers()['content-type']).toContain('multipart/form-data')
+      expect(request.postData()).toContain('approved.xlsx')
+      return { rows, fileDigest: digest }
+    })
+    data.set('POST ' + root + '/submit', ({ request }) => {
+      const input = request.postDataJSON()
+      const task = { id: 'test-' + (approvals.length + 1), status: 'PENDING', batch, mode: 'PRODUCTION', targetId: 101, targetType: 'RULE',
+        projectId: 1, applicant: '测试员', targetName: '年龄判断规则', rowCount: input.rows.length, request: input }
+      approvals.push(task)
+      return task
+    })
+    data.set('/api/rule/definition/101', data.get('/api/rule/definition/list').records[0])
+    data.set(root + '/list', ({ url }) => {
+      const records = approvals.filter(task => url.searchParams.get('review') !== 'true' || task.status === 'PENDING')
+      return { records, total: records.length }
+    })
+    for (let n = 1; n <= 3; n++) {
+      const path = root + '/test-' + n
+      data.set(path, () => {
+        const task = approvals[n - 1]
+        const source = task.request.executionSource
+        return { ...task, request: { ...task.request, executionSource: { ...source, lockVersion: String(source.lockVersion) } } }
+      })
+      data.set('POST ' + path + '/review', ({ request }) => {
+        const { action, comment } = request.postDataJSON()
+        const task = approvals[n - 1]
+        task.comment = comment
+        task.status = action === 'APPROVE' ? 'APPROVED' : 'REJECTED'
+        return task
+      })
+    }
+    data.set('POST ' + root + '/execute', ({ request }) => {
+      const command = request.postDataJSON()
+      executions.push(command)
+      const task = approvals.find(entry => entry.id === command.approvalId)
+      const result = { success: true, traceId: 'generated-001', executeTimeMs: 6, result: { accepted: true },
+        executionIdentity: { ...command.request.executionSource, definitionId: '101' } }
+      return Object.assign(task, { status: 'COMPLETED', results: task.request.rows.map(() => result),
+        responseJson: JSON.stringify(result), summary: { success: task.rowCount, failed: 0 } })
+    })
+    const harness = await installDistRoutes(page, { apiData: data })
+    await page.goto('http://tianshu.local/index.html#/test')
+    await expect(page.locator('.test-page-tabs > .el-tabs__header [role="tab"]')).toHaveText(['单笔测试', '批量测试', '测试用例'])
+    if (batch) await page.getByRole('tab', { name: '批量测试' }).click()
+    await expect(page.getByRole('radio', { name: '离线测试' })).toBeChecked()
+    await page.locator('.test-left .el-form-item').filter({ hasText: '规则' }).locator('.el-select').click()
+    await page.getByRole('option', { name: /age_rule/ }).click()
+    await expect(page.getByText('选择历史', { exact: true })).toBeEnabled()
+    if (!batch) {
+      await openRuleCaseTools(page)
+      await page.locator('.fixed-case-row').getByRole('button', { name: '载入', exact: true }).click()
+      await returnToRuleTest(page)
+      await expect(page.locator('.param-value input').nth(2)).toHaveValue('24')
+    }
+    await page.getByText('生产调用', { exact: true }).click()
+    const button = name => page.getByRole('button', { name, exact: true })
+    const execute = button('执行测试')
+    await expect(execute).toBeDisabled()
+    const upload = () => page.locator('input[type=file]').setInputFiles({ name: 'approved.xlsx',
+      mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', buffer: Buffer.from('fixture') })
+    if (batch) await upload()
+    else await expect(page.locator('.param-key input')).toHaveValue('age')
+    await button('提交审批').click()
+    await page.locator('.el-message-box:visible').getByRole('button', { name: '取消', exact: true }).click()
+    expect(approvals).toHaveLength(0)
+    await reviewProductionRun(page, '驳回')
+    await reviewProductionRun(page)
+    expect(approvals[1].request).toMatchObject({ targetType: 'RULE', mode: 'PRODUCTION', batch, rows })
+    if (batch) await upload()
+    else {
+      expect(approvals[1].request).toMatchObject({ scenarioId: 71, expectedResponseJson: '{}', expectationJson: '{"version":1,"mode":"NONE","checks":[]}' })
+      await page.locator('.param-value input').fill('29')
+    }
+    await expect(execute).toBeDisabled()
+    const approved = await reviewProductionRun(page)
+    await execute.click()
+    await page.locator('.el-message-box:visible').getByRole('button', { name: '取消', exact: true }).click()
+    expect(executions).toHaveLength(0)
+    await confirmProductionRun(page)
+    expect(executions).toHaveLength(1)
+    expect(executions[0]).toMatchObject({ approvalId: approved.id, request: approved.request })
+    expect(executions[0].request.rows).toEqual(batch ? rows : [{ age: 29 }])
+    if (batch) {
+      expect(executions[0].request.fileDigest).toBe(digest)
+      await expect(page.locator('.run-summary')).toContainText('成功 2 · 失败 0')
+      await expect(button('下载结果')).toBeVisible()
+    } else await expect(page.locator('.test-result-content')).toContainText('generated-001')
+    await expect(execute).toBeDisabled()
+    await expectNoRootOverflow(page)
+    harness.assertClean()
+  })
+}
+
+test('规则测试按分流实验版本生成离线随机值和嵌套输入，生产调用清除随机值', async ({ page }) => {
+  const apiData = createOperationsApiData()
+  const submitted = []
+  apiData.set('POST /api/rule/test-runs/execute', ({ request }) => {
+    submitted.push(request.postDataJSON().request)
+    const result = { success: true, result: { decision: 'PASS' }, executeTimeMs: 3, executionIdentity: { sourceType: 'LATEST' } }
+    return { status: 'COMPLETED', responseJson: JSON.stringify(result), results: [result] }
+  })
+  const harness = await installDistRoutes(page, { apiData })
+  await page.goto('http://tianshu.local/index.html#/test')
+  await page.locator('.test-left .el-radio-group').getByText('分流实验', { exact: true }).click()
+  await page.getByRole('combobox', { name: '分流实验', exact: true }).click()
+  await page.getByRole('option', { name: /risk_ab/ }).click()
+  const keys = page.locator('.param-key input')
+  await expect(keys).toHaveCount(6)
+  await expect(keys.nth(2)).toHaveValue('profile.age')
+  await expect(keys.last()).toHaveValue('__route_random')
+  await page.locator('.param-row').last().locator('.param-value input').fill('0')
+  const execute = page.getByRole('button', { name: '执行测试', exact: true })
+  await execute.click()
+  await expect(page.locator('.test-result-content')).toContainText('PASS')
+  expect(submitted[0]).toMatchObject({ targetType: 'EXPERIMENT', mode: 'OFFLINE', targetId: 61, rows: [
+    { __route_random: 0, profile: { age: 28, isVip: false, customerType: 'NEW' } },
+  ] })
+  await page.getByText('生产调用', { exact: true }).click()
+  await expect(keys).toHaveCount(3)
+  await expect(keys.first()).toHaveValue('profile.age')
+  await expect(keys.last()).toHaveValue('profile.customerType')
+  await expect(execute).toBeDisabled()
+  expect(submitted).toHaveLength(1)
+  harness.assertClean()
+})
+
+test('批量测试回填历史并查看真实路径层级、评分和结果明细，查询汇总不触发重跑', async ({ page }) => {
+  const apiData = createOperationsApiData()
+  const rows = [{ trace_id: '0091', create_time: '2026-12-01 08:00:00', age: 0 }, { trace_id: '0092', create_time: '2026-12-02 08:00:00', age: 19 }]
+  let count = 0
+  apiData.set('POST /api/rule/test-runs/history', ({ request }) => {
+    expect(request.postDataJSON()).toMatchObject({ request: { batch: true, mode: 'OFFLINE', targetId: 101 }, limit: 20 })
+    return { rows }
+  })
+  apiData.set('POST /api/rule/test-runs/execute', ({ request }) => {
+    count++
+    expect(request.postDataJSON()).toMatchObject({ request: { batch: true, mode: 'OFFLINE', targetId: 101, rows } })
+    return { id: 'H1', status: 'RUNNING', rowCount: 2 }
+  })
+  const score = { pathId: 'b', kind: 'rule', name: '复核评分', modelType: 'SCORE_ADV', calls: 3, rootCount: 2, revisionId: 93,
+    scoreCount: 3, avgScore: 0, scoreP95: 12, scoreMedian: 0, children: [
+      { pathId: 'c', kind: 'dimension', name: '年龄维度', evaluated: 2, hit: 1, miss: 1, skip: 0, unknown: 1, avgScore: 0, children: [] },
+    ] }
+  apiData.set('/api/rule/test-runs/H1', {
+    id: 'H1', status: 'COMPLETED', rowCount: 2, batch: true, summary: { success: 2, failed: 0 },
+    traceSummary: { root: { executions: 2, success: 2, failed: 0, childCalls: 3, avgMs: 2, p95Ms: 4 },
+      coverage: { ready: 2, noTrace: 0, truncated: 0, invalid: 0, pending: 0 },
+      rootPaths: [{ pathId: 'a', kind: 'rule', name: '申请决策', modelType: 'FLOW', calls: 2, rootCount: 2, children: [score] }] },
+    results: rows.map(row => ({ traceId: row.trace_id, result: false, success: true, executeTimeMs: 2 })),
+  })
+  const harness = await installDistRoutes(page, { apiData })
+  await page.goto('http://tianshu.local/index.html#/test')
+  await page.getByRole('tab', { name: '批量测试' }).click()
+  await page.getByRole('combobox', { name: '规则', exact: true }).click()
+  await page.getByRole('option', { name: /age_rule/ }).click()
+  await page.getByRole('button', { name: '选择历史' }).click()
+  const picker = page.getByRole('dialog', { name: '选择历史' })
+  await expect(picker.getByRole('row').filter({ hasText: '0091' })).toBeVisible()
+  await picker.locator('thead .el-checkbox').click()
+  await picker.getByRole('button', { name: /回填已选 2 笔/ }).click()
+  await page.getByRole('button', { name: '执行测试' }).click()
+  await expect(page.locator('.trace-overview')).toContainText('子规则调用 3 次')
+  await page.locator('.node-select').filter({ hasText: '复核评分' }).click()
+  const report = page.locator('.trace-detail')
+  await expect(report).toContainText('复杂评分卡')
+  await expect(report).toContainText('调用 3 次')
+  await expect(report).toContainText('涉及 2 笔')
+  await expect(report).toContainText('50%')
+  await page.getByRole('textbox', { name: '搜索调用路径' }).fill('年龄维度')
+  await expect(page.locator('.path-list .tree-row')).toHaveCount(3)
+  await page.locator('.node-select').filter({ hasText: '年龄维度' }).click()
+  await expect(report).toContainText('未记录 1')
+  await page.getByRole('tab', { name: '结果明细' }).click()
+  await expect(page.locator('.run-summary').getByRole('row').filter({ hasText: '0091' })).toContainText('false')
+  await page.getByRole('tab', { name: '汇总统计' }).click()
+  await page.setViewportSize({ width: 390, height: 900 })
+  await expectNoRootOverflow(page)
+  expect(count).toBe(1)
+  harness.assertClean()
 })
 
 test('窄屏血缘起点在筛选面板内完整显示并可选择', async ({ page }) => {
@@ -608,73 +805,91 @@ test('分流实验列表、筛选与新建详情页可用', async ({ page }) => 
   assertClean()
 })
 
-test('分流实验验证执行加载 Schema 表单并提交嵌套参数', async ({ page }) => {
+test('分流实验验证执行加载 Schema 表单并提交嵌套参数，生产组与测试组须经审批', async ({ page }) => {
   const pageErrors = []
   page.on('pageerror', error => pageErrors.push(error.message))
   await page.setViewportSize({ width: 1440, height: 900 })
-  const { assertClean } = await installDistRoutes(page, {
-    apiData: createOperationsApiData()
+  const data = createOperationsApiData()
+  const sub = '/api/rule/test-runs'
+  let task, executed
+  data.set('/api/rule/governance/requests/summary', {})
+  data.set('/api/rule/governance/requests', { records: [], total: 0 })
+  data.set('POST ' + sub + '/submit', ({ request }) => {
+    const input = request.postDataJSON()
+    task = { ...input, request: input, id: 'group-check', rowCount: 1, applicant: '验收', status: 'PENDING', targetName: '风险策略实验' }
+    return task
   })
+  data.set(sub + '/list', ({ url }) => {
+    const records = url.searchParams.get('review') !== 'true' || task.status === 'PENDING' ? [task] : []
+    return { total: records.length, records }
+  })
+  data.set(sub + '/group-check', () => task)
+  data.set('POST ' + sub + '/group-check/review', ({ request }) => {
+    expect(request.postDataJSON().action).toBe('APPROVE')
+    task.status = 'APPROVED'
+    return task
+  })
+  data.set('POST ' + sub + '/execute', ({ request }) => {
+    const body = request.postDataJSON()
+    const execution = { success: true, result: false, executeTimeMs: 17, traceId: 'exp_trace_e2e_001' }
+    const response = { status: 'COMPLETED', results: [execution], responseJson: JSON.stringify(execution) }
+    if (body.request.mode === 'OFFLINE') return response
+    executed = body
+    return { ...response, experimentResult: {
+      success: true, experimentTraceId: execution.traceId, executeTimeMs: 17, tags: ['E2E', 'EXPERIMENT'],
+      productionGroup: { groupCode: 'champion', groupName: '冠军组', success: true, result: false },
+      testGroups: [{ groupCode: 'challenger', matched: true, success: true, ruleVersion: 1, result: 0 },
+        { groupCode: 'shadow', skipped: true, success: true }],
+    } }
+  })
+  const { assertClean, requests } = await installDistRoutes(page, { apiData: data })
   await page.goto('http://tianshu.local/index.html#/experiment')
-
   const experimentRow = page.getByRole('row').filter({ hasText: 'risk_ab' })
-  const schemaRequestPromise = page.waitForRequest(request =>
-    request.method() === 'POST' &&
-    new URL(request.url()).pathname === '/api/rule/test-schema'
-  )
+  const schemaRequestPromise = page.waitForRequest(request => request.method() === 'POST' &&
+    new URL(request.url()).pathname === sub + '/schema')
   await experimentRow.getByRole('button', { name: '验证执行', exact: true }).click()
   const schemaRequest = await schemaRequestPromise
   expect(schemaRequest.postDataJSON()).toEqual({
-    targetType: 'EXPERIMENT',
-    targetId: 61,
-    versionMode: 'LATEST',
-    versionId: null
+    targetType: 'EXPERIMENT', targetId: 61, projectId: 1, mode: 'OFFLINE', batch: false, rows: [],
   })
-
-  const dialog = page.getByRole('dialog', { name: '验证执行分流实验' })
-  await expect(dialog).toBeVisible()
-  await expect(dialog.getByText(/参数来源：Schema 样例/)).toBeVisible()
-  await expect(dialog.locator('.execution-field-grid')).toBeVisible()
-  await expect(dialog.locator('.execution-field-cell').filter({ hasText: '申请年龄' }))
-    .toBeVisible()
-  await expect(dialog.locator('.execution-field-cell').filter({ hasText: '是否会员' }))
-    .toBeVisible()
-
-  await dialog.locator('.execution-field-cell').filter({ hasText: '申请年龄' })
-    .locator('input').fill('35')
-  await dialog.locator('.execution-context-form .el-form-item')
-    .filter({ hasText: '请求唯一键' })
-    .locator('input:visible').fill('REQ-E2E-20260804')
-  await dialog.locator('.execution-context-form .el-form-item')
-    .filter({ hasText: '进件时间' })
-    .locator('input:visible').fill('2026-08-04T10:30:00')
-  // Commit the date by leaving the input on a non-interactive heading.
-  await dialog.getByText('实验验证', { exact: true }).click()
-
-  const executeRequestPromise = page.waitForRequest(request =>
-    request.method() === 'POST' &&
-    new URL(request.url()).pathname === '/api/rule/experiment/execute/risk_ab'
-  )
-  await dialog.getByRole('button', { name: '验证执行', exact: true }).click()
+  await expect(page).toHaveURL(/#\/test\?/)
+  await expect(page.getByRole('radio', { name: '分流实验', exact: true })).toBeChecked()
+  await expect(page.getByRole('radio', { name: '离线测试', exact: true })).toBeChecked()
+  await expect(page.getByRole('tab', { name: '单笔测试' })).toHaveAttribute('aria-selected', 'true')
+  await expect(page.locator('.execution-identity')).toContainText('风险策略实验')
+  await expect(page.locator('.resource-version-select')).toContainText('最新版')
+  const field = label => page.locator('.param-row').filter({ hasText: label }).locator('.param-value input')
+  await expect(field('申请年龄')).toHaveValue('28')
+  await expect(page.locator('.param-row').filter({ hasText: '是否会员' })).toContainText('false')
+  await expect(page.locator('.param-row').filter({ hasText: '客户类型' })).toContainText('NEW')
+  await field('申请年龄').fill('35')
+  await field('全局追踪 ID').fill('REQ-E2E-20260804')
+  await field('进件时间').fill('2026-08-04 10:30:00')
+  await field('分流随机值').fill('20')
+  const executeRequestPromise = page.waitForRequest(request => request.method() === 'POST' &&
+    new URL(request.url()).pathname === sub + '/execute')
+  await page.getByRole('button', { name: '执行测试', exact: true }).click()
   const executeRequest = await executeRequestPromise
-  expect(executeRequest.postDataJSON()).toEqual({
-    params: {
-      profile: {
-        age: 35,
-        isVip: false,
-        customerType: 'NEW'
-      }
-    },
-    requestKey: 'REQ-E2E-20260804',
-    requestTime: '2026-08-04T10:30:00',
-    versionMode: 'LATEST',
-    versionId: null
-  })
-
-  await expect(dialog.getByText('冠军组', { exact: true })).toBeVisible()
-  await expect(dialog.getByText('challenger', { exact: true })).toBeVisible()
-  await expect(dialog.locator('.execution-trace')).toContainText('exp_trace_e2e_001')
-  await expect(dialog.locator('.execution-trace')).toContainText('耗时：17 ms')
+  const profile = { age: 35, isVip: false, customerType: 'NEW' }
+  expect(executeRequest.postDataJSON()).toEqual({ request: {
+    targetType: 'EXPERIMENT', targetId: 61, projectId: 1, mode: 'OFFLINE', batch: false,
+    rows: [{ profile, trace_id: 'REQ-E2E-20260804', create_time: '2026-08-04 10:30:00', __route_random: 20 }],
+  } })
+  await expect(page.locator('.test-result-content')).toContainText('执行成功')
+  await page.getByText('生产调用', { exact: true }).click()
+  await reviewProductionRun(page)
+  expect(executed).toBeUndefined()
+  await confirmProductionRun(page)
+  expect(executed).toMatchObject({ approvalId: task.id, confirmed: true, request: { targetType: 'EXPERIMENT', targetId: 61, rows: [{ profile }] } })
+  expect(executed.request.rows).toEqual([{ profile }])
+  const result = page.getByRole('region', { name: '分流执行结果' })
+  await expect(result.getByText('冠军组', { exact: true })).toBeVisible()
+  await expect(result.getByText('challenger', { exact: true })).toBeVisible()
+  await expect(result.locator('.execution-trace')).toContainText('exp_trace_e2e_001')
+  await expect(result.locator('.execution-trace')).toContainText('耗时：17 ms')
+  await expect(result.locator('.execution-production-card pre')).toHaveText('false')
+  await expect(result.locator('.execution-test-group pre')).toHaveText('0')
+  expect(requests.some(request => request.url.includes('/experiment/execute/'))).toBe(false)
   await expectNoRootOverflow(page)
   expect(pageErrors).toEqual([])
   assertClean()
@@ -851,14 +1066,14 @@ test('夜间模式下运行页面的提示区、代码块和血缘画布使用�
   )
   const experimentRow = page.getByRole('row').filter({ hasText: 'risk_ab' })
   await experimentRow.getByRole('button', { name: '验证执行', exact: true }).click()
-  const executionDialog = page.getByRole('dialog', { name: '验证执行分流实验' })
+  const executionDialog = page.locator('.rule-test-page')
   await expectStyleUsesToken(
     executionDialog.locator('.execution-identity'),
     'backgroundColor',
     '--tianshu-info-bg'
   )
   await expectStyleUsesToken(
-    executionDialog.locator('.execution-readiness'),
+    executionDialog.locator('.input-load-state.is-ready'),
     'backgroundColor',
     '--tianshu-success-bg'
   )
@@ -1081,9 +1296,9 @@ test('输入参数的两组操作在桌面和窄屏内完整可见', async ({ pa
   for (const width of [1440, 768, 390]) {
     await page.setViewportSize({ width, height: 1000 })
     await expect(card.locator('.input-parameters-title button')).toHaveText(['重新加载字段', '加载MOCK数据'])
-    await expect(card.locator('.input-mode-toolbar button')).toHaveText(['载入样例', ' 添加参数'])
+    await expect(card.locator('.input-mode-toolbar button')).toHaveText(['选择历史', '载入样例', ' 添加参数'])
     const bounds = await card.boundingBox()
-    for (const name of ['重新加载字段', '加载MOCK数据', '载入样例', '添加参数']) {
+    for (const name of ['重新加载字段', '加载MOCK数据', '选择历史', '载入样例', '添加参数']) {
       const box = await card.getByRole('button', { name, exact: true }).boundingBox()
       expect(box.x).toBeGreaterThanOrEqual(bounds.x)
       expect(box.x + box.width).toBeLessThanOrEqual(bounds.x + bounds.width)

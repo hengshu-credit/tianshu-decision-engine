@@ -8,6 +8,14 @@ import java.util.Map;
 /** 实验中一个分组的路由和执行结果。先区分是否命中或跳过，再查看对应规则的业务输出和轨迹。 */
 @Data
 public class RuleExperimentGroupResult {
+    /** 本次实际采用的分组身份，仅在服务端汇总，保持对外响应协议。 */
+    @lombok.Getter(lombok.AccessLevel.NONE)
+    private transient Long groupId;
+    public Long groupId() { return groupId; }
+    /** 本组本次生效的分流百分比，未配置时为空。 */
+    @lombok.Getter(lombok.AccessLevel.NONE)
+    private transient java.math.BigDecimal ratio;
+    public java.math.BigDecimal ratio() { return ratio; }
     /** 本组规则执行追踪号，供回查子调用。 */
     private String traceId;
     /** PRODUCTION 表示生产阶段，TEST 表示对照测试阶段。 */

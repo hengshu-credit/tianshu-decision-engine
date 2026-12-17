@@ -118,7 +118,7 @@ public class RuleApiDocScenarioController {
             @RequestBody ApiScenarioExecutionRequest request) {
         return execute(() -> {
             return new com.hengshucredit.rule.server.service.RuleScenarioRunner(scenarioService,executeService,expectationService,
-                    testSchemaService,regressionEvidence).run(definitionId,request);
+                    testSchemaService,regressionEvidence).runOffline(definitionId,request);
         });
     }
 
@@ -218,8 +218,7 @@ public class RuleApiDocScenarioController {
                 ? (Map<String, Object>) body.get("params") : Collections.emptyMap();
         Long projectId = body == null || body.get("projectId") == null
                 ? null : Long.valueOf(body.get("projectId").toString());
-        return ApiResponse.ok(executeService.testExecute(
-                definitionId, params, projectId));
+        return ApiResponse.ok(executeService.consoleOffline(definitionId, params, projectId, null));
     }
 
     /**

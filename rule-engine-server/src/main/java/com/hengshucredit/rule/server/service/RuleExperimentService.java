@@ -21,6 +21,8 @@ import com.hengshucredit.rule.model.dto.RuleExperimentExecuteRequest;
 import com.hengshucredit.rule.model.dto.RuleExperimentExecuteResult;
 import com.hengshucredit.rule.model.dto.RuleExperimentGroupResult;
 import com.hengshucredit.rule.model.dto.RuleResult;
+import com.hengshucredit.rule.model.dto.RuleTestSchema;
+import com.hengshucredit.rule.server.ruletest.OfflineTestExecutor;
 import com.hengshucredit.rule.model.entity.RuleExperiment;
 import com.hengshucredit.rule.model.entity.RuleExperimentExecutionLog;
 import com.hengshucredit.rule.model.entity.RuleExperimentGroup;
@@ -510,6 +512,14 @@ public class RuleExperimentService extends ServiceImpl<RuleExperimentMapper, Rul
         return execute(findEnabledExperiment(experimentCode), experimentCode, request, forcedExperimentTraceId, runtimeRequest);
     }
 
+    /** 测试结构与实际路由复用相同的独立条件规则及项目校验，内联条件优先。 */
+    public RulePublished testConditionRule(RuleExperiment experiment) {
+        if (!ROUTING_CONDITION.equals(experiment.getRoutingMode())
+                || hasInlineConditionGroups(productionGroups(experiment.getGroups()))
+                || !hasText(experiment.getConditionRuleCode())) return null;
+        return findPublishedRule(experiment, experiment.getConditionRuleCode());
+    }
+
     /**
      * 选择当前或指定版本，核对配置并解析路由依赖，先执行生产组再处理测试组，暂停时保留追踪信息。
      *
@@ -522,6 +532,103 @@ public class RuleExperimentService extends ServiceImpl<RuleExperimentMapper, Rul
      */
     private RuleExperimentExecuteResult execute(RuleExperiment experiment, String experimentCode, RuleExperimentExecuteRequest request,
                                                 String forcedExperimentTraceId, boolean runtimeRequest) {
+        return execute(experiment, experimentCode, request, forcedExperimentTraceId, runtimeRequest, null);
+    }
+
+    /** 以同一次解析出的快照进行版本核对和分组执行，排队或批次中途换版不能沿用旧授权。 */
+    private record TestBindings(Map<RuleExperimentGroup,RulePublished> groups, RulePublished condition) {
+        RulePublished require(RuleExperimentGroup group) {
+            var published = groups.get(group);
+            if (published == null) throw new IllegalStateException("实验组绑定已变化，请重新提交测试");
+            return published;
+        }
+    }
+
+    private TestBindings verifyBindings(RuleExperiment experiment, String expected) {
+        var groups = experiment.getGroups();
+        var resolved = new java.util.IdentityHashMap<RuleExperimentGroup,RulePublished>();
+        StringBuilder fingerprint = new StringBuilder(configDigest(experiment,groups));
+        for (var group : groups) {
+            if (!isActive(group)) continue;
+            if (group.getRuleId()==null) throw new IllegalArgumentException("实验组缺少稳定的规则标识，请重新绑定");
+            var published = findPublishedRule(experiment,group);
+            fingerprint.append(':').append(published.getArtifactDigest());
+            resolved.put(group,published);
+        }
+        var condition = testConditionRule(experiment);
+        if (condition != null) fingerprint.append(':').append(condition.getArtifactDigest());
+        if (!sha256(fingerprint.toString()).equals(expected)) {
+            throw new IllegalStateException("实验或组规则版本已变更，请重新提交测试");
+        }
+        return new TestBindings(resolved,condition);
+    }
+
+    /** 生产测试经一次性审批后按 ID 进入正常实验链，时间和追踪号由引擎分配。 */
+    public RuleExperimentExecuteResult executeApprovedTest(Long id, Long versionId, Map<String,Object> params, String expected) {
+        RuleExperiment experiment = getDetail(id);
+        if (experiment == null || !Integer.valueOf(1).equals(experiment.getStatus())) {
+            throw new IllegalArgumentException("分流实验不存在或未启用");
+        }
+        var request = new RuleExperimentExecuteRequest();
+        request.setParams(params);
+        request.setVersionMode(versionId == null ? "LATEST" : "FIXED");
+        request.setVersionId(versionId);
+        request.setRequestTime(LocalDateTime.now());
+        request.setClientAppName("CONSOLE_TEST");
+        return execute(experiment,experiment.getExperimentCode(),request,null,false,expected);
+    }
+
+    /** 离线仅复用分组定义和判断顺序，绝不进入正式分流取值、实验日志或测试组派发。 */
+    public record OfflineChoice(RulePublished rule, RuleExperimentGroup group) {}
+
+    public OfflineChoice selectOfflineRule(Long id, Long versionId, Map<String,Object> row, RuleTestSchema schema,
+            OfflineTestExecutor offline, java.util.function.Function<RulePublished, Object> evaluateRule) {
+        RuleExperiment experiment = getDetail(id);
+        if (experiment == null) throw new IllegalArgumentException("分流实验不存在");
+        if (versionId != null) {
+            var version = resourceVersions.configurationVersion("EXPERIMENT",id,versionId);
+            RuleExperiment selected = JSON.parseObject(version.getSnapshotJson(),RuleExperiment.class);
+            if (!java.util.Objects.equals(selected.getProjectId(),experiment.getProjectId())) {
+                throw new IllegalArgumentException("分流快照不属于当前项目");
+            }
+            experiment = selected;
+        }
+        var bindings = verifyBindings(experiment, schema.getExecutionIdentity().getModelDigest());
+        var groups = productionGroups(experiment.getGroups());
+        RuleExperimentGroup chosen = null;
+        if (ROUTING_RATIO.equals(experiment.getRoutingMode())) {
+            Object original = row.get("__route_random");
+            if (original == null) return null;
+            chosen = chooseRatioGroup(groups, new BigDecimal(original.toString()));
+        } else if (hasInlineConditionGroups(groups)) {
+            RouteConditions conditions = prepareRouteConditions(experiment,groups);
+            RuleExperimentGroup fallback = null;
+            for (var group : groups) {
+                if (isFallbackGroup(group)) {
+                    if (fallback == null) fallback = group;
+                    continue;
+                }
+                String expression = conditions.expressions().getOrDefault(group,group.getConditionExpression());
+                Object matched = !hasText(expression) ? Boolean.TRUE
+                        : offline.evaluateCondition(experiment.getProjectId(),expression,row,schema);
+                com.hengshucredit.rule.server.ruletest.TestRunBindings.routeCondition(
+                        group.getId(),group.getGroupName(),matched);
+                if (Boolean.TRUE.equals(matched)) {
+                    chosen = group;
+                    break;
+                }
+            }
+            if (chosen == null) chosen = fallback;
+        } else if (hasText(experiment.getConditionRuleCode())) {
+            var route = bindings.condition();
+            Object result = evaluateRule.apply(route);
+            if (result != null) chosen = findGroupByRouteValue(groups,extractRouteGroupCode(result));
+        }
+        return chosen == null ? null : new OfflineChoice(bindings.require(chosen),chosen);
+    }
+
+    private RuleExperimentExecuteResult execute(RuleExperiment experiment, String experimentCode, RuleExperimentExecuteRequest request,
+                                                String forcedExperimentTraceId, boolean runtimeRequest, String approvedDigest) {
         long start = System.currentTimeMillis();
         if (experiment == null) throw new IllegalArgumentException("分流实验不存在或未启用: " + experimentCode);
         if (!runtimeRequest && consoleProjects != null) {
@@ -542,6 +649,7 @@ public class RuleExperimentService extends ServiceImpl<RuleExperimentMapper, Rul
             groups = selected.getGroups() == null ? List.of() : selected.getGroups();
         }
         experiment.setGroups(groups);
+        TestBindings bindings = approvedDigest == null ? null : verifyBindings(experiment,approvedDigest);
         validateRuntimeGroups(experiment, groups);
         validateGlobalRules(experiment, groups);
         String configDigest = configDigest(experiment, groups);
@@ -586,7 +694,8 @@ public class RuleExperimentService extends ServiceImpl<RuleExperimentMapper, Rul
                     try {
                         requestKey = resolveRequestKey(experiment, request, params);
                         result.setRequestKey(requestKey);
-                        productionChoice = chooseProductionGroup(experiment, groups, params, requestKey, clientAppName, conditions, routeCache, routeTrace);
+                        productionChoice = chooseProductionGroup(experiment, groups, params, requestKey, clientAppName, conditions, routeCache, routeTrace,
+                                bindings == null ? null : bindings.condition());
                     } catch (RuntimeException error) {
                         productionChoice = routeOnError(experiment, groups, routeTrace, error);
                     }
@@ -595,12 +704,13 @@ public class RuleExperimentService extends ServiceImpl<RuleExperimentMapper, Rul
                 RuleExperimentGroupResult productionResult = runGroup(experiment, productionChoice.group, copyParams(params),
                         requestKey, requestTime, clientAppName, "PRODUCTION", productionChoice.reason, true,
                         experimentTraceId, configDigest, productionChoice.routeTrace, runtimeRequest, routeCache,
-                        experimentStates == null ? null : experimentStates.externalRecoveryMode(), null);
+                        experimentStates == null ? null : experimentStates.externalRecoveryMode(),
+                        bindings == null ? null : bindings.require(productionChoice.group), bindings != null);
                 result.setProductionGroup(productionResult);
                 result.getTags().add(productionChoice.group.getGroupCode());
 
                 runTestGroups(experiment, groups, params, requestKey, requestTime, clientAppName, experimentTraceId,
-                        configDigest, runtimeRequest, routeCache, result);
+                        configDigest, runtimeRequest, routeCache, result,bindings);
                 result.setSuccess(productionResult.isSuccess());
                 if (productionResult.waitsForSource()) result.setPlatformCode(com.hengshucredit.rule.model.PlatformCode.RESULT_PENDING.code());
                 result.setErrorMessage(productionResult.getErrorMessage());
@@ -640,7 +750,7 @@ public class RuleExperimentService extends ServiceImpl<RuleExperimentMapper, Rul
     private void runTestGroups(RuleExperiment experiment, List<RuleExperimentGroup> groups, Map<String,Object> params,
                                String requestKey, LocalDateTime requestTime, String clientAppName, String experimentTraceId,
                                String configDigest, boolean runtimeRequest, VariableResolutionInvocationCache routeCache,
-                               RuleExperimentExecuteResult result) {
+                               RuleExperimentExecuteResult result, TestBindings bindings) {
         List<RouteChoice> testChoices = chooseTestGroups(experiment, groups, params, requestKey, routeCache, result.getTestGroups());
         List<RouteChoice> choices = new ArrayList<>();
         List<Future<RuleExperimentGroupResult>> queuedResults = new ArrayList<>();
@@ -656,8 +766,8 @@ public class RuleExperimentService extends ServiceImpl<RuleExperimentMapper, Rul
             boolean invokeExternal = Integer.valueOf(1).equals(testGroup.getInvokeExternalSource());
             try {
                 choices.add(testChoice);
-                var binding = durable ? findPublishedRule(experiment, testGroup) : null;
-                if (binding != null) experimentStates.pinTestStrategy(testGroup.getId(), binding);
+                var binding = bindings != null ? bindings.require(testGroup) : durable ? findPublishedRule(experiment, testGroup) : null;
+                if (durable && binding != null) experimentStates.pinTestStrategy(testGroup.getId(), binding);
                 var context = RuntimeContextBridge.captureContext();
                 java.util.concurrent.Callable<RuleExperimentGroupResult> task = () -> {
                     try (var scope = RuntimeContextBridge.installContext(context, null)) {
@@ -667,7 +777,8 @@ public class RuleExperimentService extends ServiceImpl<RuleExperimentMapper, Rul
                                 testChoice.routeTrace, durable, routeCache, recoveryMode, binding);
                     }
                 };
-                var groupTask = new java.util.concurrent.FutureTask<>(consoleProjects == null ? task : consoleProjects.wrap(task));
+                var scopedTask = com.hengshucredit.rule.server.ruletest.TestRunBindings.wrap(task);
+                var groupTask = new java.util.concurrent.FutureTask<>(consoleProjects == null ? scopedTask : consoleProjects.wrap(scopedTask));
                 try {
                     testExecutor.execute(groupTask);
                 } catch (RejectedExecutionException full) {
@@ -1040,7 +1151,13 @@ public class RuleExperimentService extends ServiceImpl<RuleExperimentMapper, Rul
         Map<String, RuleDefinitionInputField> dedup = new LinkedHashMap<>();
         for (RuleDefinitionInputField field : inputs) {
             String key = firstText(field.getScriptName(), field.getFieldName());
-            if (key != null) dedup.putIfAbsent(key, field);
+            if (key == null) continue;
+            var existing = dedup.putIfAbsent(key,field);
+            if (existing!=null && existing.getVarId()!=null && field.getVarId()!=null &&
+                    (!java.util.Objects.equals(existing.getVarId(),field.getVarId())
+                    || !java.util.Objects.equals(existing.getRefType(),field.getRefType()))) {
+                throw new IllegalArgumentException("分流输入字段同路径存在不同引用：" + key);
+            }
         }
         return new ArrayList<>(dedup.values());
     }
@@ -1110,6 +1227,12 @@ public class RuleExperimentService extends ServiceImpl<RuleExperimentMapper, Rul
     private RouteChoice chooseProductionGroup(RuleExperiment experiment, List<RuleExperimentGroup> groups,
             Map<String, Object> params, String requestKey, String clientAppName, RouteConditions conditions,
             VariableResolutionInvocationCache routeCache, List<Map<String,Object>> routeTrace) {
+        return chooseProductionGroup(experiment,groups,params,requestKey,clientAppName,conditions,routeCache,routeTrace,null);
+    }
+
+    private RouteChoice chooseProductionGroup(RuleExperiment experiment, List<RuleExperimentGroup> groups,
+            Map<String, Object> params, String requestKey, String clientAppName, RouteConditions conditions,
+            VariableResolutionInvocationCache routeCache, List<Map<String,Object>> routeTrace, RulePublished boundCondition) {
         List<RuleExperimentGroup> productionGroups = productionGroups(groups);
         RuleExperimentGroup champion = championGroup(groups);
         if (ROUTING_CONDITION.equals(experiment.getRoutingMode()) && hasInlineConditionGroups(productionGroups)) {
@@ -1131,7 +1254,8 @@ public class RuleExperimentService extends ServiceImpl<RuleExperimentMapper, Rul
             return routeChoice(champion, "冠军挑战条件未命中，回退冠军组", routeTrace);
         }
         if (ROUTING_CONDITION.equals(experiment.getRoutingMode()) && hasText(experiment.getConditionRuleCode())) {
-            RulePublished routingRule = findPublishedRule(experiment, experiment.getConditionRuleCode());
+            RulePublished routingRule = boundCondition != null ? boundCondition
+                    : findPublishedRule(experiment, experiment.getConditionRuleCode());
             var options = VariableResolveOptions.defaults();
             options.setInvocationCache(routeCache);
             // 条件路由没有独立子订单。受控实验由根订单结算，路由执行不再生成旧引擎应收。
@@ -1143,6 +1267,7 @@ public class RuleExperimentService extends ServiceImpl<RuleExperimentMapper, Rul
                     : executeService.executePublishedWithOptions(routingRule, params, experiment.getProjectId(),
                             clientAppName, options, "EXPERIMENT_ROUTE");
             Map<String, Object> conditionRuleTrace = new LinkedHashMap<>();
+            com.hengshucredit.rule.server.ruletest.TestRunBindings.routeRule(outcome.getResult());
             conditionRuleTrace.put("type", "CONDITION_RULE");
             conditionRuleTrace.put("ruleCode", experiment.getConditionRuleCode());
             conditionRuleTrace.put("traceId", outcome.getResult().getTraceId());
@@ -1326,7 +1451,8 @@ public class RuleExperimentService extends ServiceImpl<RuleExperimentMapper, Rul
                                                String experimentTraceId,
                                                String configDigest,
                                                List<Map<String, Object>> routeTrace, boolean durableExecution,
-                                               VariableResolutionInvocationCache routingCalls, String recoveryMode, RulePublished bound) {
+                                               VariableResolutionInvocationCache routingCalls, String recoveryMode, RulePublished bound,
+                                               boolean approvedTest) {
         RulePublished published = bound != null ? bound : findPublishedRule(experiment, group);
         boolean runtimeProduction = durableExecution && !"TEST".equals(stage);
         if (runtimeProduction && experimentStates != null) experimentStates.pinStrategy(group.getId(), published);
@@ -1369,6 +1495,11 @@ public class RuleExperimentService extends ServiceImpl<RuleExperimentMapper, Rul
                         throw error;
                     }
                 }
+            } else if (approvedTest) {
+                ProjectAuthContext billing = experiment.getProjectId() == null ? null
+                        : ProjectAuthContext.direct(experiment.getProjectId(),experiment.getProjectCode(),null,null,null);
+                outcome = executeService.executePublishedWithOptions(published,params,experiment.getProjectId(),clientAppName,
+                        options,"SERVER",billing,true,true,true);
             } else {
                 outcome = executeService.executePublishedWithOptions(published, params, experiment.getProjectId(), clientAppName,
                         options, runtimeProduction ? "EXPERIMENT_LIVE" : "EXPERIMENT_" + stage);
@@ -1424,7 +1555,7 @@ public class RuleExperimentService extends ServiceImpl<RuleExperimentMapper, Rul
                                                    String recoveryMode, RulePublished bound) {
         try {
             return runGroup(experiment, group, params, requestKey, requestTime, clientAppName,
-                    "TEST", routeReason, invokeExternalSource, experimentTraceId, configDigest, routeTrace, durable, routingCalls, recoveryMode, bound);
+                    "TEST", routeReason, invokeExternalSource, experimentTraceId, configDigest, routeTrace, durable, routingCalls, recoveryMode, bound, false);
         } catch (RuntimeException error) {
             if (error instanceof RuleExperimentExecutionStateService.StrategyInProgress pending) throw pending;
             RuleExperimentGroupResult failed = failedTestResult(group,
@@ -1487,6 +1618,8 @@ public class RuleExperimentService extends ServiceImpl<RuleExperimentMapper, Rul
                                                     String stage, String routeReason) {
         RuleResult ruleResult = outcome.getResult();
         RuleExperimentGroupResult result = new RuleExperimentGroupResult();
+        result.setGroupId(group.getId());
+        result.setRatio(group.getTrafficRatio());
         result.setTraceId(ruleResult.getTraceId());
         result.markWaitingForSource("WAITING_EXTERNAL".equals(ruleResult.getExecutionStatus()) || "UNKNOWN".equals(ruleResult.getExecutionStatus()));
         result.setStage(stage);
@@ -1763,6 +1896,10 @@ public class RuleExperimentService extends ServiceImpl<RuleExperimentMapper, Rul
         }
         Object value = result.getResult();
         boolean matched = result.isSuccess() && Boolean.TRUE.equals(value);
+        if (!GROUP_TEST.equals(group.getGroupType())) {
+            com.hengshucredit.rule.server.ruletest.TestRunBindings.routeCondition(
+                    group.getId(),group.getGroupName(),result.isSuccess() ? value : null);
+        }
         if (routeTrace != null) {
             Map<String, Object> condition = routeEvent("CONDITION_EVALUATED", "groupCode", group.getGroupCode());
             condition.put("expression", expression);

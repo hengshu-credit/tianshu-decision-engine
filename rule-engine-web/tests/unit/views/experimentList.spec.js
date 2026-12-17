@@ -1,8 +1,41 @@
 import ExperimentList from '@/views/experiment/ExperimentList.vue'
 import experimentListTemplate from '@/views/experiment/ExperimentList.vue?raw'
 import ProjectFilterSelect from '@/components/ProjectFilterSelect.vue'
-import { executeExperiment, listExperiments } from '@/api/experiment'
-import { getRuleTestSchema } from '@/api/definition'
+import { shallowMount, flushPromises } from '@test-utils'
+import RuleTest from '@/views/test/RuleTest.vue'
+import ruleTemplate from '@/views/test/RuleTest.vue?raw'
+import ExperimentRunResult from '@/views/test/ExperimentRunResult.vue'
+import resultTemplate from '@/views/test/ExperimentRunResult.vue?raw'
+import { stringifyExactJson } from '@/utils/exactJson'
+import { getTestRunSchema, executeTestRun } from '@/api/testRuns'
+import { getExperiment, executeExperiment, listExperiments } from '@/api/experiment'
+vi.mock('@/api/testRuns', () => ({
+  getTestRunSchema: vi.fn(), executeTestRun: vi.fn(), submitTestRun: vi.fn(), getTestRun: vi.fn(),
+  reviewTestRun: vi.fn(), listTestRuns: vi.fn(), cancelTestRun: vi.fn(), testRunTemplate: vi.fn(),
+  parseTestRunFile: vi.fn(), testRunHistory: vi.fn(), downloadTestRun: vi.fn(),
+}))
+let page
+const toJson = value => JSON.parse(stringifyExactJson(value))
+const response = () => ({ data: { results: [{ success: true }], responseJson: '{"success":true}', experimentResult: { tags: ['champion'] } } })
+const schema = (inputs, sampleParams = {}) => ({ data: { executionIdentity: { sourceType: 'LATEST' }, inputs, sampleParams } })
+
+function openPage(fields = [], sample, query = {}) {
+  getExperiment.mockResolvedValue({ data: { id: 9, projectId: 4, experimentName: '风险实验' } })
+  getTestRunSchema.mockResolvedValue(schema(fields, sample))
+  executeTestRun.mockResolvedValue(response())
+  page = shallowMount(RuleTest, { mocks: {
+    $route: { path: '/test', query: { targetType: 'EXPERIMENT', targetId: '9', projectId: '4', ...query } },
+    $message: { error: vi.fn(), warning: vi.fn() },
+  } })
+  return page.vm
+}
+
+afterEach(() => {
+  expect(executeExperiment).not.toHaveBeenCalled()
+  page?.unmount()
+  page = null
+  vi.resetAllMocks()
+})
 
 function createContext(overrides = {}) {
   const ctx = {
@@ -12,25 +45,6 @@ function createContext(overrides = {}) {
     total: 0,
     loading: false,
     rulesForProject: [],
-    testVisible: false,
-    testReady: false,
-    testLoadStatus: 'IDLE',
-    testLoadError: '',
-    testLoadWarnings: [],
-    testParamSource: 'DEFAULTS',
-    testSetupRequestId: 0,
-    testExecutionRequestId: 0,
-    testMode: 'manual',
-    testFields: [],
-    testParams: {},
-    complexTestFieldDrafts: {},
-    complexTestFieldErrors: {},
-    testJson: '{}',
-    jsonError: '',
-    testRequest: { requestKey: '', requestTime: '' },
-    testExperiment: { experimentCode: 'EXP_A' },
-    testResult: null,
-    testing: false,
     $message: { success: vi.fn(), error: vi.fn() },
     $refs: { form: { validate: cb => cb(true) } },
     $set(target, key, value) { target[key] = value },
@@ -65,45 +79,32 @@ describe('ExperimentList', () => {
     expect(query.projectId).toBe('')
   })
 
-  test('验证执行弹窗提供业务状态、字段入参和高级 JSON 入口', () => {
+  test('验证执行以实验、版本和项目 ID 进入规则测试，不携带实验编码和业务参数', () => {
+    const push = vi.fn()
+    const ctx = createContext({ $router: { push } })
+    ctx.handleTest({ id: '9007199254740993', projectId: 8, experimentCode: 'NEW_CODE' })
+    expect(push).toHaveBeenCalledWith({ path: '/test', query: {
+      targetType: 'EXPERIMENT', targetId: '9007199254740993', projectId: 8, mode: 'OFFLINE',
+    } })
+    ctx.handleTest({ id: 9, projectId: 8 }, { versionMode: 'FIXED', versionId: '9007199254740994' })
+    expect(push.mock.lastCall[0].query.versionId).toBe('9007199254740994')
     expect(experimentListTemplate).toContain('>验证执行</el-button')
-    expect(experimentListTemplate).toContain('执行准备状态')
-    expect(experimentListTemplate).toContain('字段化入参')
-    expect(experimentListTemplate).toContain('JSON 高级模式')
-    expect(experimentListTemplate).toContain('分流上下文')
-    expect(experimentListTemplate).toContain('原始执行结果')
-    expect(experimentListTemplate).toContain("testLoadStatus === 'ERROR'")
-    expect(experimentListTemplate).toContain('{{ testLoadError }}')
-    expect(experimentListTemplate).toContain('>重新加载</el-button')
-    expect(experimentListTemplate).toMatch(
-      /<style lang="scss">\r?\n\.experiment-execution-dialog/
-    )
-    expect(experimentListTemplate).toContain('max-width: calc(100vw - 24px)')
-    expect(experimentListTemplate).toContain('max-width: 100%')
-    expect(experimentListTemplate).toContain('overflow-x: auto')
-    expect(experimentListTemplate).toContain('overflow-wrap: anywhere')
+    expect(experimentListTemplate).not.toContain('executeExperiment')
+    for (const label of ['输入状态提示','表单填写','JSON 编辑','分流上下文','重新加载字段','inputLoadError']) expect(ruleTemplate).toContain(label)
+    for (const label of ['原始执行结果','overflow: auto','overflow-wrap: anywhere','max-width: 100%']) expect(resultTemplate).toContain(label)
   })
 
-  test('typed enum options render before primitive controls and keep field value types', () => {
-    const enumBranch = experimentListTemplate.indexOf(
-      'field.validValues && field.validValues.length'
-    )
-    const numberBranch = experimentListTemplate.indexOf('isNumberTestField(field)')
-    const ctx = createContext()
-
-    expect(enumBranch).toBeGreaterThan(-1)
-    expect(enumBranch).toBeLessThan(numberBranch)
-    expect(experimentListTemplate).toContain(
-      ':value="testFieldOptionValue(field, value)"'
-    )
-    expect(ctx.testFieldOptionValue).toBeTypeOf('function')
-    expect(ctx.testFieldOptionValue({ fieldType: 'NUMBER' }, '12.5')).toBe(12.5)
-    expect(ctx.testFieldOptionValue({ fieldType: 'INTEGER' }, '7')).toBe(7)
-    expect(ctx.testFieldOptionValue({ fieldType: 'BOOLEAN' }, 'false')).toBe(false)
-    expect(ctx.testFieldOptionValue({ fieldType: 'BOOLEAN' }, '1')).toBe(true)
-    expect(ctx.testFieldOptionValue({ fieldType: 'DATE' }, '2026-08-04')).toBe(
-      '2026-08-04'
-    )
+  test('分流枚举控件优先于基础类型，表单执行保持数值和布尔类型', async () => {
+    const vm = openPage([{ scriptName: 'amount', valueType: 'NUMBER', validValues: ['12.5','7'] },
+      { scriptName: 'years', valueType: 'INTEGER', validValues: ['7'] },
+      { scriptName: 'active', valueType: 'BOOLEAN', validValues: ['false','1'] },
+      { scriptName: 'day', valueType: 'DATE', validValues: ['2026-08-04'] }])
+    await flushPromises()
+    expect(ruleTemplate.indexOf('v-if="p.options?.length"')).toBeGreaterThan(-1)
+    expect(ruleTemplate.indexOf('v-if="p.options?.length"')).toBeLessThan(ruleTemplate.indexOf("p.type === 'BOOLEAN'"))
+    for (const p of vm.params) p.value = p.options[0].optionValue
+    expect(toJson(vm.buildParamMap())).toEqual({ amount: 12.5, years: 7, active: false, day: '2026-08-04' })
+    expect(vm.params[2].options[1].optionValue).toBe(true)
   })
 
   test('项目上下文限定实验列表并传递给新建页面', async () => {
@@ -134,377 +135,234 @@ describe('ExperimentList', () => {
     expect(ctx.experiments[0].experimentCode).toBe('EXP_A')
   })
 
-  test('doExecute submits parsed params and request metadata', async () => {
-    executeExperiment.mockResolvedValue({ data: { success: true, tags: ['champion'] } })
-    const ctx = createContext({
-      testReady: true,
-      testJson: '{"requestId":"REQ001","amount":100}',
-      testRequest: { requestKey: 'REQ001', requestTime: '2026-07-01T10:00:00' },
-      testExperiment: { experimentCode: 'EXP_A' }
+  test('离线分流带入指定追踪号和进件时间，按实验和版本 ID 执行', async () => {
+    getTestRunSchema.mockResolvedValueOnce({ data: { inputs: [], executionIdentity: { sourceType: 'VERSION', sourceId: '9007199254740993' } } })
+    const vm = openPage([], {}, { versionId: '9007199254740993' })
+    await flushPromises()
+    vm.inputMode = 'json'
+    vm.paramsJson = '{"trace_id":"REQ001","create_time":"2026-07-01 10:00:00","requestId":"REQ001","amount":100}'
+    await vm.handleExecute()
+    expect(toJson(executeTestRun.mock.lastCall[0].request)).toEqual({
+      mode: 'OFFLINE', targetId: 9, targetType: 'EXPERIMENT', projectId: 4, batch: false, versionId: '9007199254740993',
+      rows: [{ trace_id: 'REQ001', create_time: '2026-07-01 10:00:00', requestId: 'REQ001', amount: 100 }],
     })
-
-    await ctx.doExecute()
-
-    expect(executeExperiment).toHaveBeenCalledWith('EXP_A', {
-      params: { requestId: 'REQ001', amount: 100 },
-      requestKey: 'REQ001',
-      requestTime: '2026-07-01T10:00:00'
-    })
-    expect(ctx.testResult.tags).toEqual(['champion'])
+    expect(vm.runRecord.experimentResult.tags).toEqual(['champion'])
   })
 
-  test('handleTest enters LOADING first, then creates nested Schema form fields and SCHEMA_SAMPLE params', async () => {
-    const ctx = createContext()
-    const schema = deferred()
-    getRuleTestSchema.mockReturnValueOnce(schema.promise)
-
-    const opening = ctx.handleTest({ id: 9, experimentCode: 'EXP_SCHEMA' })
-
-    expect(ctx.testVisible).toBe(true)
-    expect(ctx.testLoadStatus).toBe('LOADING')
-
-    schema.resolve({ data: {
-      inputs: [
-        { refId: 1, refType: 'VARIABLE', scriptName: 'profile.age', valueType: 'INTEGER' },
-        { refId: 2, refType: 'VARIABLE', scriptName: 'profile.active', valueType: 'BOOLEAN' }
-      ],
-      sampleParams: { profile: { age: 36, active: true } }
-    } })
-    await opening
-
-    expect(getRuleTestSchema).toHaveBeenCalledWith({ targetType: 'EXPERIMENT', targetId: 9, versionMode: 'LATEST', versionId: null })
-    expect(ctx.testLoadStatus).toBe('READY')
-    expect(ctx.testReady).toBe(true)
-    expect(ctx.testParamSource).toBe('SCHEMA_SAMPLE')
-    expect(ctx.testFields.map(field => field.fieldName)).toEqual(['profile.age', 'profile.active'])
-    expect(ctx.testParams).toEqual({ 'profile.age': 36, 'profile.active': true })
-    expect(JSON.parse(ctx.testJson)).toEqual({ profile: { age: 36, active: true } })
+  test('加载分流字段前不可执行，加载后保持嵌套结构和 Schema 样例', async () => {
+    const pending = deferred()
+    getTestRunSchema.mockReturnValueOnce(pending.promise)
+    const vm = openPage()
+    await flushPromises()
+    expect(vm.inputLoadState).toBe('LOADING')
+    expect(vm.canExecuteRun).toBe(false)
+    pending.resolve(schema([{ scriptName: 'profile.age', valueType: 'INTEGER' }, { scriptName: 'profile.active', valueType: 'BOOLEAN' }],
+      { profile: { age: 36, active: true } }))
+    await flushPromises()
+    expect(getTestRunSchema).toHaveBeenCalledWith(expect.objectContaining({ targetType: 'EXPERIMENT', targetId: 9, mode: 'OFFLINE', projectId: 4 }))
+    expect(vm.inputLoadState).toBe('READY')
+    expect(vm.canExecuteRun).toBe(true)
+    expect(vm.params.map(param => param.key)).toEqual(['profile.age', 'profile.active'])
+    expect(toJson(vm.buildParamMap())).toEqual({ profile: { age: 36, active: true } })
   })
 
-  test('JSON advanced mode changes after Schema loading are submitted to the experiment API', async () => {
-    getRuleTestSchema.mockResolvedValueOnce({ data: {
-      inputs: [{ refId: 1, scriptName: 'profile.age', valueType: 'INTEGER' }],
-      sampleParams: { profile: { age: 36 } }
-    } })
-    executeExperiment.mockResolvedValueOnce({ data: { success: true } })
-    const ctx = createContext()
-
-    await ctx.handleTest({ id: 9, experimentCode: 'EXP_JSON_EDIT' })
-    expect(ctx.testMode).toBe('manual')
-    ctx.switchToJsonMode()
-    ctx.testJson = '{"profile":{"age":37}}'
-    ctx.onJsonInput()
-    await ctx.doExecute()
-
-    expect(ctx.testMode).toBe('json')
-    expect(executeExperiment).toHaveBeenCalledWith('EXP_JSON_EDIT', {
-      versionMode: 'LATEST', versionId: null,
-      params: { profile: { age: 37 } },
-      requestKey: '',
-      requestTime: null
-    })
+  test('高级 JSON 模式提交已编辑的年龄，不使用初始样例', async () => {
+    const vm = openPage([{ scriptName: 'profile.age', valueType: 'INTEGER' }], { profile: { age: 36 } })
+    await flushPromises()
+    expect(vm.inputMode).toBe('form')
+    vm.switchInputMode('json')
+    vm.paramsJson = '{"profile":{"age":37}}'
+    await vm.handleExecute()
+    expect(vm.inputMode).toBe('json')
+    expect(toJson(executeTestRun.mock.lastCall[0].request.rows[0]).profile).toEqual({ age: 37 })
   })
 
-  test('doExecute does not send a request while Schema loading has not completed', async () => {
-    const schema = deferred()
-    getRuleTestSchema.mockReturnValueOnce(schema.promise)
-    const ctx = createContext()
-
-    const opening = ctx.handleTest({ id: 9, experimentCode: 'EXP_LOADING' })
-    await ctx.doExecute()
-
-    expect(ctx.testLoadStatus).toBe('LOADING')
-    expect(executeExperiment).not.toHaveBeenCalled()
-
-    schema.resolve({ data: { inputs: [], sampleParams: {} } })
-    await opening
+  test('分流字段加载中不能发请求', async () => {
+    const pending = deferred()
+    getTestRunSchema.mockReturnValueOnce(pending.promise)
+    const vm = openPage()
+    await flushPromises()
+    await vm.handleExecute()
+    expect(vm.inputLoadState).toBe('LOADING')
+    expect(executeTestRun).not.toHaveBeenCalled()
+    pending.resolve(schema([]))
+    await flushPromises()
   })
 
-  test('handleTest uses typed field defaults and FIELD_DEFAULTS when Schema has no sample', async () => {
-    getRuleTestSchema.mockResolvedValueOnce({ data: {
-      inputs: [
-        { refId: 1, scriptName: 'credit.score', valueType: 'NUMBER' },
-        { refId: 2, scriptName: 'credit.approved', valueType: 'BOOLEAN' },
-        { refId: 3, scriptName: 'credit.tags', valueType: 'ARRAY' },
-        { refId: 4, scriptName: 'credit.meta', valueType: 'OBJECT' },
-        { refId: 5, scriptName: 'credit.note', valueType: 'STRING' }
-      ],
-      sampleParams: {}
-    } })
-    const ctx = createContext()
-
-    await ctx.handleTest({ id: 9, experimentCode: 'EXP_DEFAULTS' })
-
-    expect(ctx.testLoadStatus).toBe('READY')
-    expect(ctx.testParamSource).toBe('FIELD_DEFAULTS')
-    expect(ctx.testParams).toEqual({
-      'credit.score': 0,
-      'credit.approved': false,
-      'credit.tags': [],
-      'credit.meta': {},
-      'credit.note': ''
-    })
-    expect(JSON.parse(ctx.testJson)).toEqual({
-      credit: { score: 0, approved: false, tags: [], meta: {}, note: '' }
-    })
+  test('未提供样例按业务字段类型提供默认值，离线外部来源保持空值', async () => {
+    const vm = openPage(['NUMBER','BOOLEAN','ARRAY','OBJECT','STRING','NUMBER'].map((valueType, i) => ({
+      scriptName: 'credit.' + ['score','approved','tags','meta','note','dbScore'][i], valueType, sourceType: i === 5 ? 'DB' : 'INPUT',
+    })))
+    await flushPromises()
+    expect(vm.inputLoadState).toBe('READY')
+    const expected = { credit: { score: 0, approved: false, tags: [], meta: {}, note: '', dbScore: null } }
+    expect(toJson(vm.buildParamMap())).toEqual(expected)
+    vm.switchInputMode('json')
+    expect(JSON.parse(vm.paramsJson)).toEqual(expected)
   })
 
-  test('handleTest degrades to JSON with a readable reason when Schema fields cannot be formized', async () => {
-    getRuleTestSchema.mockResolvedValueOnce({ data: {
-      inputs: [{ refId: 1, refType: 'VARIABLE', valueType: 'NUMBER' }],
-      sampleParams: {},
-      diagnostics: []
-    } })
-    const ctx = createContext()
-
-    await ctx.handleTest({ id: 9, experimentCode: 'EXP_JSON_ONLY' })
-
-    expect(ctx.testLoadStatus).toBe('DEGRADED')
-    expect(ctx.testReady).toBe(true)
-    expect(ctx.testMode).toBe('json')
-    expect(ctx.testFields).toEqual([])
-    expect(ctx.testParams).toEqual({})
-    expect(ctx.testJson).toBe('{}')
-    expect(ctx.testLoadWarnings.join(' ')).toContain('无法生成字段化入参')
+  test('分流字段缺少路径时保留可读提示及 JSON 编辑入口', async () => {
+    const vm = openPage([{ refId: 1, valueType: 'NUMBER' }])
+    await flushPromises()
+    expect(vm.inputLoadState).toBe('EMPTY')
+    expect(vm.inputMode).toBe('json')
+    expect(vm.params).toEqual([])
+    expect(vm.paramsJson).toBe('{}')
+    expect(vm.inputLoadWarnings.join(' ')).toContain('无法生成字段化入参')
   })
 
-  test('handleTest enters ERROR with details when Schema initialization fails and blocks execution', async () => {
-    getRuleTestSchema.mockRejectedValueOnce({
-      response: { data: { message: '找不到有效规则，无法建立执行上下文' } }
-    })
-    const ctx = createContext()
-
-    await ctx.handleTest({ id: 9, experimentCode: 'EXP_ERROR' })
-    await ctx.doExecute()
-
-    expect(ctx.testLoadStatus).toBe('ERROR')
-    expect(ctx.testReady).toBe(false)
-    expect(ctx.testLoadError).toContain('找不到有效规则')
-    expect(ctx.testLoadWarnings).toEqual([])
-    expect(executeExperiment).not.toHaveBeenCalled()
+  test('Schema 初始化失败显示原因并禁止执行', async () => {
+    getTestRunSchema.mockRejectedValueOnce({ response: { data: { message: '找不到有效规则，无法建立执行上下文' } } })
+    const vm = openPage()
+    await flushPromises()
+    await vm.handleExecute()
+    expect(vm.inputLoadState).toBe('ERROR')
+    expect(vm.canExecuteRun).toBe(false)
+    expect(vm.inputLoadError).toContain('找不到有效规则')
+    expect(vm.inputLoadWarnings).toEqual([])
+    expect(executeTestRun).not.toHaveBeenCalled()
   })
 
-  test('form and JSON modes preserve nested Schema fields, while invalid JSON retains an error and blocks execution', async () => {
-    const ctx = createContext({
-      testVisible: true,
-      testReady: true,
-      testMode: 'manual',
-      testFields: [
-        { fieldName: 'profile.age', fieldType: 'INTEGER' },
-        { fieldName: 'profile.active', fieldType: 'BOOLEAN' }
-      ],
-      testParams: { 'profile.age': 36, 'profile.active': true }
-    })
-
-    expect(ctx.switchToJsonMode).toBeTypeOf('function')
-    ctx.switchToJsonMode()
-    expect(JSON.parse(ctx.testJson)).toEqual({ profile: { age: 36, active: true } })
-
-    ctx.testJson = '{"profile":{"age":37,"active":false}}'
-    ctx.switchToManualMode()
-    expect(ctx.testParams).toEqual({ 'profile.age': 37, 'profile.active': false })
-
-    ctx.switchToJsonMode()
-    ctx.testJson = '{invalid json'
-    ctx.onJsonInput()
-    await ctx.doExecute()
-
-    expect(ctx.jsonError).toContain('JSON 格式错误')
-    expect(executeExperiment).not.toHaveBeenCalled()
+  test('表单与 JSON 保持嵌套字段，错误 JSON 保留错误说明并阻止执行', async () => {
+    const vm = openPage([{ scriptName: 'profile.age', valueType: 'INTEGER' }, { scriptName: 'profile.active', valueType: 'BOOLEAN' }],
+      { profile: { age: 36, active: true } })
+    await flushPromises()
+    vm.switchInputMode('json')
+    expect(JSON.parse(vm.paramsJson)).toEqual({ profile: { age: 36, active: true } })
+    vm.paramsJson = '{"profile":{"age":37,"active":false}}'
+    vm.switchInputMode('form')
+    expect(toJson(vm.buildParamMap())).toEqual({ profile: { age: 37, active: false } })
+    vm.switchInputMode('json')
+    vm.paramsJson = '{invalid json'
+    await vm.handleExecute()
+    expect(vm.inputJsonError).toContain('JSON 格式错误')
+    expect(executeTestRun).not.toHaveBeenCalled()
   })
 
-  test('JSON advanced mode rejects mismatched complex values and stays in JSON mode', async () => {
-    const ctx = createContext({
-      testVisible: true,
-      testReady: true,
-      testMode: 'json',
-      testFields: [{ fieldName: 'profile.tags', fieldType: 'ARRAY' }],
-      testParams: { 'profile.tags': [] },
-      testJson: '{"profile":{"tags":{"not":"an array"}}}',
-      testExperiment: { experimentCode: 'EXP_TYPE' }
-    })
-
-    ctx.switchToManualMode()
-    await ctx.doExecute()
-
-    expect(ctx.testMode).toBe('json')
-    expect(ctx.jsonError).toContain('JSON 数组')
-    expect(executeExperiment).not.toHaveBeenCalled()
+  test('JSON 数组字段不能提供对象，继续保留 JSON 编辑状态', async () => {
+    const vm = openPage([{ scriptName: 'profile.tags', valueType: 'ARRAY' }])
+    await flushPromises()
+    vm.switchInputMode('json')
+    vm.paramsJson = '{"profile":{"tags":{"not":"an array"}}}'
+    vm.switchInputMode('form')
+    await vm.handleExecute()
+    expect(vm.inputMode).toBe('json')
+    expect(vm.inputJsonError).toContain('JSON 数组')
+    expect(executeTestRun).not.toHaveBeenCalled()
   })
 
-  test('removing a Schema field in JSON mode omits its stale value from field-form execution', async () => {
-    executeExperiment.mockResolvedValueOnce({ data: { success: true } })
-    const ctx = createContext({
-      testVisible: true,
-      testReady: true,
-      testMode: 'json',
-      testFields: [
-        { fieldName: 'profile.age', fieldType: 'INTEGER' },
-        { fieldName: 'profile.note', fieldType: 'STRING' }
-      ],
-      testParams: { 'profile.age': 36, 'profile.note': 'stale' },
-      testJson: '{"profile":{"age":37}}',
-      testExperiment: { experimentCode: 'EXP_REMOVED_FIELD' }
-    })
-
-    ctx.switchToManualMode()
-    await ctx.doExecute()
-
-    expect(ctx.testParams).toEqual({ 'profile.age': 37 })
-    expect(executeExperiment).toHaveBeenCalledWith('EXP_REMOVED_FIELD', {
-      params: { profile: { age: 37 } },
-      requestKey: '',
-      requestTime: null
-    })
+  test('从 JSON 移除字段后表单执行不能带入原值', async () => {
+    const vm = openPage([{ scriptName: 'profile.age', valueType: 'INTEGER' }, { scriptName: 'profile.note' }],
+      { profile: { age: 36, note: 'stale' } })
+    await flushPromises()
+    vm.switchInputMode('json')
+    vm.paramsJson = '{"profile":{"age":37}}'
+    vm.switchInputMode('form')
+    await vm.handleExecute()
+    expect(toJson(vm.buildParamMap())).toEqual({ profile: { age: 37 } })
+    expect(toJson(executeTestRun.mock.lastCall[0].request.rows[0]).profile).toEqual({ age: 37 })
   })
 
-  test('field-form execution submits nested params and request context without concurrent duplicate submission', async () => {
-    const request = deferred()
-    executeExperiment.mockReturnValueOnce(request.promise)
-    const ctx = createContext({
-      testVisible: true,
-      testReady: true,
-      testMode: 'manual',
-      testFields: [{ fieldName: 'profile.age', fieldType: 'INTEGER' }],
-      testParams: { 'profile.age': 36 },
-      testRequest: { requestKey: 'REQ-36', requestTime: '2026-08-04T09:30:00' },
-      testExperiment: { experimentCode: 'EXP_SUBMIT' }
-    })
-
-    const first = ctx.doExecute()
-    const repeated = ctx.doExecute()
-
-    expect(executeExperiment).toHaveBeenCalledTimes(1)
-    expect(executeExperiment).toHaveBeenCalledWith('EXP_SUBMIT', {
-      params: { profile: { age: 36 } },
-      requestKey: 'REQ-36',
-      requestTime: '2026-08-04T09:30:00'
-    })
-
-    request.resolve({ data: { success: true, tags: ['champion'] } })
-    await Promise.all([first, repeated])
-    expect(ctx.testResult.tags).toEqual(['champion'])
+  test('表单保持上下文并阻止并发重复提交', async () => {
+    const vm = openPage([{ scriptName: 'profile.age', valueType: 'INTEGER' }], { profile: { age: 36 } })
+    await flushPromises()
+    const pending = deferred()
+    executeTestRun.mockReturnValueOnce(pending.promise)
+    const first = vm.handleExecute()
+    await vm.handleExecute()
+    expect(executeTestRun).toHaveBeenCalledTimes(1)
+    expect(toJson(executeTestRun.mock.lastCall[0].request.rows[0])).toEqual({ profile: { age: 36 }, trace_id: expect.any(String), create_time: expect.any(String) })
+    pending.resolve(response())
+    await first
+    expect(vm.runRecord.experimentResult.tags).toEqual(['champion'])
   })
 
-  test('field form keeps complex ARRAY values typed and blocks malformed JSON', async () => {
-    executeExperiment.mockResolvedValueOnce({ data: { success: true } })
-    const ctx = createContext({
-      testVisible: true,
-      testReady: true,
-      testMode: 'manual',
-      testFields: [{ fieldName: 'profile.tags', fieldType: 'ARRAY' }],
-      testParams: { 'profile.tags': [] },
-      testExperiment: { experimentCode: 'EXP_COMPLEX' }
-    })
-
-    ctx.updateComplexTestField(ctx.testFields[0], '["new","priority"]')
-    await ctx.doExecute()
-
-    expect(executeExperiment).toHaveBeenCalledWith('EXP_COMPLEX', {
-      params: { profile: { tags: ['new', 'priority'] } },
-      requestKey: '',
-      requestTime: null
-    })
-
-    ctx.updateComplexTestField(ctx.testFields[0], '{invalid json')
-    await ctx.doExecute()
-
-    expect(ctx.complexTestFieldErrors['profile.tags']).toContain('JSON 格式错误')
-    expect(executeExperiment).toHaveBeenCalledTimes(1)
+  test('数组表单保持复杂值，非法 JSON 不发起执行', async () => {
+    const vm = openPage([{ scriptName: 'profile.tags', valueType: 'ARRAY' }])
+    await flushPromises()
+    vm.params[0].value = '["new","priority"]'
+    await vm.handleExecute()
+    expect(toJson(executeTestRun.mock.lastCall[0].request.rows[0]).profile).toEqual({ tags: ['new','priority'] })
+    vm.params[0].value = '{invalid json'
+    await vm.handleExecute()
+    expect(vm.complexFieldError(vm.params[0])).toContain('JSON 格式错误')
+    expect(executeTestRun).toHaveBeenCalledTimes(1)
   })
 
-  test('complex fields keep independent raw drafts and errors until every field is valid', async () => {
-    const ctx = createContext({
-      testVisible: true,
-      testReady: true,
-      testMode: 'manual',
-      testFields: [
-        { fieldName: 'profile.tags', fieldType: 'ARRAY' },
-        { fieldName: 'profile.meta', fieldType: 'OBJECT' }
-      ],
-      testParams: { 'profile.tags': [], 'profile.meta': {} },
-      testExperiment: { experimentCode: 'EXP_COMPLEX_ERRORS' }
-    })
-
-    ctx.updateComplexTestField(ctx.testFields[0], '["unfinished"')
-    expect(ctx.complexTestFieldDrafts['profile.tags']).toBe('["unfinished"')
-    expect(ctx.complexTestFieldErrors['profile.tags']).toContain('JSON 格式错误')
-
-    ctx.updateComplexTestField(ctx.testFields[1], '{"level":"A"}')
-    expect(ctx.complexTestFieldDrafts['profile.tags']).toBe('["unfinished"')
-    expect(ctx.formatComplexTestField(ctx.testFields[0])).toBe('["unfinished"')
-    expect(ctx.complexTestFieldErrors['profile.tags']).toContain('JSON 格式错误')
-    expect(ctx.complexTestFieldErrors['profile.meta']).toBeUndefined()
-
-    ctx.switchToJsonMode()
-    await ctx.doExecute()
-
-    expect(ctx.testMode).toBe('manual')
-    expect(executeExperiment).not.toHaveBeenCalled()
-
-    ctx.updateComplexTestField(ctx.testFields[0], '["complete"]')
-    ctx.switchToJsonMode()
-
-    expect(ctx.complexTestFieldErrors).toEqual({})
-    expect(ctx.testMode).toBe('json')
-    expect(JSON.parse(ctx.testJson)).toEqual({
-      profile: { tags: ['complete'], meta: { level: 'A' } }
-    })
+  test('复杂字段独立保留原文和错误，全部修正后才允许切换和执行', async () => {
+    const vm = openPage([{ scriptName: 'profile.tags', valueType: 'ARRAY' }, { scriptName: 'profile.meta', valueType: 'OBJECT' }])
+    await flushPromises()
+    vm.params[0].value = '["unfinished"'
+    expect(vm.complexFieldError(vm.params[0])).toContain('JSON 格式错误')
+    vm.params[1].value = '{"level":"A"}'
+    expect(vm.params[1].value).toBe('{"level":"A"}')
+    expect(vm.params[0].value).toBe('["unfinished"')
+    expect(vm.complexFieldError(vm.params[0])).toContain('JSON 格式错误')
+    expect(vm.complexFieldError(vm.params[1])).toBe('')
+    vm.switchInputMode('json')
+    await vm.handleExecute()
+    expect(vm.inputMode).toBe('form')
+    expect(executeTestRun).not.toHaveBeenCalled()
+    vm.params[0].value = '["complete"]'
+    expect(vm.complexFieldError(vm.params[0])).toBe('')
+    vm.switchInputMode('json')
+    expect(vm.inputMode).toBe('json')
+    expect(JSON.parse(vm.paramsJson)).toEqual({ profile: { tags: ['complete'], meta: { level: 'A' } } })
   })
 
-  test('closing the dialog invalidates an in-flight execution so its late response cannot write state', async () => {
-    const request = deferred()
-    executeExperiment.mockReturnValueOnce(request.promise)
-    const ctx = createContext({
-      testVisible: true,
-      testReady: true,
-      testMode: 'manual',
-      testFields: [{ fieldName: 'amount', fieldType: 'NUMBER' }],
-      testParams: { amount: 100 },
-      testExperiment: { experimentCode: 'EXP_CLOSE' }
-    })
-
-    const executing = ctx.doExecute()
-    expect(ctx.closeTestDialog).toBeTypeOf('function')
-    ctx.closeTestDialog()
-    request.resolve({ data: { success: true, tags: ['late-result'] } })
+  test('退出测试页时废弃在途执行的回调', async () => {
+    const vm = openPage()
+    await flushPromises()
+    const pending = deferred()
+    executeTestRun.mockReturnValueOnce(pending.promise)
+    const executing = vm.handleExecute()
+    vm.suspendRun()
+    pending.resolve(response())
     await executing
-
-    expect(ctx.testVisible).toBe(false)
-    expect(ctx.testResult).toBeNull()
-    expect(ctx.testing).toBe(false)
+    expect(vm.workspaceActive).toBe(false)
+    expect(vm.result).toBeNull()
+    expect(vm.executing).toBe(false)
   })
 
-  test('switching to another experiment keeps the new session intact when the old execution resolves late', async () => {
-    const oldExecution = deferred()
-    executeExperiment.mockReturnValueOnce(oldExecution.promise)
-    getRuleTestSchema.mockResolvedValueOnce({ data: {
-      inputs: [{ refId: 10, scriptName: 'session.version', valueType: 'STRING' }],
-      sampleParams: { session: { version: 'B' } }
-    } })
-    const ctx = createContext({
-      testVisible: true,
-      testReady: true,
-      testMode: 'manual',
-      testFields: [{ fieldName: 'amount', fieldType: 'NUMBER' }],
-      testParams: { amount: 100 },
-      testExperiment: { id: 9, experimentCode: 'EXP_A' }
-    })
-    const experimentB = { id: 10, experimentCode: 'EXP_B' }
-
-    const executing = ctx.doExecute()
-    await ctx.handleTest(experimentB)
-    oldExecution.resolve({ data: { success: true, tags: ['old-result'] } })
+  test('切换分流实验后迟到的响应不得覆盖新目标', async () => {
+    const vm = openPage()
+    await flushPromises()
+    const pending = deferred()
+    executeTestRun.mockReturnValueOnce(pending.promise)
+    const executing = vm.handleExecute()
+    getTestRunSchema.mockResolvedValueOnce(schema([{ scriptName: 'session.version' }], { session: { version: 'B' } }))
+    const target = { id: 10, experimentName: '实验 B', projectId: 4 }
+    vm.rules = [target]
+    vm.selectedRuleId = 10
+    await vm.onRuleChange()
+    pending.resolve(response())
     await executing
+    expect(vm.selectedRule).toEqual(target)
+    expect(toJson(vm.buildParamMap())).toEqual({ session: { version: 'B' } })
+    expect(vm.result).toBeNull()
+  })
 
-    expect(ctx.testVisible).toBe(true)
-    expect(ctx.testExperiment).toEqual(experimentB)
-    expect(ctx.testParams).toEqual({ 'session.version': 'B' })
-    expect(ctx.testResult).toBeNull()
+  test('跨项目分流链接不能带入其他项目目标或发起试跑', async () => {
+    const vm = openPage([], {}, { projectId: '7' })
+    await flushPromises()
+    expect(vm.runError).toContain('项目不一致')
+    expect(vm.selectedRuleId).toBeNull()
+    expect(vm.canExecuteRun).toBe(false)
+    expect(getTestRunSchema).not.toHaveBeenCalled()
+    expect(executeTestRun).not.toHaveBeenCalled()
+  })
+
+  test('分流链接项目或版本不匹配时禁用执行，不重试旧生产接口', async () => {
+    const vm = openPage([], {}, { versionId: '999' })
+    await flushPromises()
+    expect(vm.inputLoadState).toBe('ERROR')
+    expect(vm.canExecuteRun).toBe(false)
+    expect(vm.inputLoadError).toContain('版本不一致')
+    expect(executeTestRun).not.toHaveBeenCalled()
   })
 
   test('buildExecutionResultSummary distinguishes overall success, production outcomes, and test group outcomes', () => {
-    const ctx = createContext()
+    const ctx = ExperimentRunResult.methods
 
     expect(ctx.buildExecutionResultSummary).toBeTypeOf('function')
     expect(ctx.buildExecutionResultSummary({
@@ -544,7 +402,7 @@ describe('ExperimentList', () => {
   })
 
   test('分组摘要保留实际命中原因、版本和零值输出，避免只在原始JSON中解释', () => {
-    const ctx = createContext()
+    const ctx = ExperimentRunResult.methods
     const result = ctx.buildExecutionResultSummary({ success: true, productionGroup: { groupCode: 'champion', success: true,
       ruleCode: 'Stable_Rule', ruleVersion: 3, revisionId: '9007199254740993', routeReason: '比例分流命中桶位: 12.34', result: 0 } })
     expect(result.groups[0]).toMatchObject({ ruleCode: 'Stable_Rule', ruleVersion: 3, revisionId: '9007199254740993', routeReason: '比例分流命中桶位: 12.34', result: 0 })

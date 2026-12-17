@@ -10,6 +10,14 @@ describe('规则测试来源身份与业务说明', () => {
       .toEqual({ sourceType: 'PREVIEW', baseSourceType: 'WORKSPACE', baseSourceId: '1' })
     expect(previewTestSource(null, '1')).toBeNull()
   })
+  test('审批返回的文本锁版本与草稿目录中的数字等价，锁版本 0 不与缺失或其他值混淆', () => {
+    const source = { sourceType: 'REVISION', sourceId: '11', lockVersion: '0' }
+    expect(executionSourceKey(source)).toBe(executionSourceKey({ ...source, sourceId: 11, lockVersion: 0 }))
+    for (const lockVersion of [null, undefined, 1, '1', '00']) {
+      expect(executionSourceKey(source)).not.toBe(executionSourceKey({ ...source, lockVersion }))
+    }
+  })
+
   test('画布预览的不同基线属于不同会话，不能只比较PREVIEW类型', () => {
     expect(executionSourceKey({ sourceType: 'PREVIEW', baseSourceType: 'REVISION', baseSourceId: '81' }))
       .not.toBe(executionSourceKey({ sourceType: 'PREVIEW', baseSourceType: 'REVISION', baseSourceId: '82' }))

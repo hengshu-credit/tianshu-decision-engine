@@ -1,5 +1,6 @@
 function testExecutionIdentity(request) {
-  const body = request.postDataJSON() || {}
+  const payload = request.postDataJSON() || {}
+  const body = payload.request || payload
   const source = body.executionSource
   if (!source) return undefined
   const definitionId = body.definitionId || body.targetId || new URL(request.url()).pathname.match(/\/definition\/(\d+)\//)?.[1]

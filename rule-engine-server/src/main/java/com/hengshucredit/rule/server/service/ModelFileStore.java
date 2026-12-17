@@ -27,11 +27,38 @@ import java.util.Base64;
 import java.util.LinkedHashMap;
 import java.util.Locale;
 import java.util.Map;
+import java.util.function.Supplier;
 import java.util.regex.Pattern;
 
 /** 不可变模型原件及冻结制品。数据库只记录相对标识，传输包携带真实字节。 */
 @Component
 public final class ModelFileStore {
+    private record LocalFile(ModelFileStore store, String reference) {}
+    private static final ThreadLocal<Map<LocalFile, Supplier<byte[]>>> LOCAL_MODELS = new ThreadLocal<>();
+
+    /** 从解析目标到完成离线订单均只读本机。嵌套规则复用该笔已校验的归档引用，不污染生产缓存。 */
+    public static <T> T localOnly(Supplier<T> work) {
+        if (isLocalOnly()) return work.get();
+        LOCAL_MODELS.set(new LinkedHashMap<>());
+        try {
+            return work.get();
+        } finally {
+            LOCAL_MODELS.remove();
+        }
+    }
+
+    public static boolean isLocalOnly() { return LOCAL_MODELS.get() != null; }
+
+    public static final class LocalArtifactUnavailable extends IllegalArgumentException {
+        private LocalArtifactUnavailable() {
+            super("本地未找到可用的离线制品，请预先准备对应版本的制品文件");
+        }
+    }
+
+    private static void requireWritable() {
+        if (isLocalOnly()) throw new IllegalStateException("离线测试不允许写入、扫描或同步制品");
+    }
+
     private static final String PREFIX = "ts-file-v1:";
     private static final Pattern KEY = Pattern.compile("(models/[0-9]+|packages)/[0-9a-f]{2}/[\\p{L}\\p{N}_.-]+--[0-9a-f]{64}\\.(onnx|pmml|py|zip|tar(?:\\.gz)?|tgz)");
     private final Path root;
@@ -216,6 +243,7 @@ public final class ModelFileStore {
      * @throws IOException 读取历史模型原件失败
      */
     public String acceptPython(Long owner, String filename, PythonUploadStore.Verified staged) throws IOException {
+        requireWritable();
         UploadSecurity.filename(filename);
         if (!ModelFileFormat.PYTHON.equals(ModelFileFormat.detect(filename)) || staged.size() > fileLimit)
             throw new IllegalArgumentException("Python 模型包格式或大小无效");
@@ -266,6 +294,16 @@ public final class ModelFileStore {
             throw new IllegalArgumentException("冻结模型文件大小或摘要无效");
         ModelFileFormat.detect(filename);
         String reference = key(scope(projectId), filename, digest);
+        if (isLocalOnly()) {
+            // 已有输出时不展开任何模型。仅当本笔确实需要推理时，才读取绑定的本地制品组件。
+            LOCAL_MODELS.get().putIfAbsent(new LocalFile(this, reference), () -> {
+                byte[] original = source.get();
+                if (original == null || original.length != length) throw new LocalArtifactUnavailable();
+                checkDigest(original, digest);
+                return original;
+            });
+            return reference;
+        }
         if (shared != null ? shared.contains(reference) : Files.exists(path(reference), LinkOption.NOFOLLOW_LINKS)) {
             if (largeFiles.verifies(reference, digest, length)) return reference;
             if (verifiedRead(reference, digest).length != length) throw new IllegalArgumentException("冻结模型大小不匹配");
@@ -288,6 +326,7 @@ public final class ModelFileStore {
      * @throws IllegalArgumentException 模型大小超过限制或为空
      */
     private String saveOriginal(Long projectId, String filename, byte[] bytes, boolean trustedSnapshot) {
+        requireWritable();
         UploadSecurity.filename(filename);
         if (bytes.length == 0 || bytes.length > fileLimit) throw new IllegalArgumentException("模型大小超过限制或为空");
         ModelFileFormat.detect(filename);
@@ -308,6 +347,7 @@ public final class ModelFileStore {
      * @return 扫描问题，无可用值时返回 null
      */
     public String importScanIssue() {
+        requireWritable();
         var probe = security.scan("tianshu-upload-readiness".getBytes(StandardCharsets.US_ASCII));
         if ("CLEAN".equals(probe.status())) return null;
         return "模型扫描服务未就绪：" + probe.message() + "。请核对 ClamD、病毒库与服务端连接后重新预检。";
@@ -320,11 +360,16 @@ public final class ModelFileStore {
      * @param bytes 原始字节序列
      */
     private void screen(String filename, byte[] bytes) {
+        requireWritable();
         if (bytes.length == 0 || bytes.length > fileLimit) throw new IllegalArgumentException("模型文件大小无效");
         var result = security.scan(bytes);
         if (!"CLEAN".equals(result.status())) {
             throw new IllegalArgumentException("模型安全检测 " + result.status() + "：" + result.message() + "。模型未入库");
         }
+        checkStandalone(filename, bytes);
+    }
+
+    private static void checkStandalone(String filename, byte[] bytes) {
         switch (ModelFileFormat.detect(filename)) {
             case "PMML" -> requireStandalonePmml(bytes);
             case "ONNX" -> com.hengshucredit.rule.server.upload.StandaloneOnnx.require(bytes);
@@ -431,6 +476,7 @@ public final class ModelFileStore {
      * @return 归档的字节数组
      */
     public byte[] storeArchive(DecisionArtifactPackage pack, Path archive, String digest, int length) {
+        requireWritable();
         String ref = key("packages", "snapshot.zip", digest);
         shared.putArchive(ref, digest, archive, length);
         return ref.getBytes(StandardCharsets.UTF_8);
@@ -450,7 +496,10 @@ public final class ModelFileStore {
         if (!isReference(content)) {
             byte[] legacy = legacyBytes(content);
             checkDigest(legacy, expectedDigest);
-            fromSnapshot(projectId, fileName, legacy);
+            if (isLocalOnly()) {
+                if (legacy.length == 0 || legacy.length > fileLimit) throw new IllegalArgumentException("模型文件大小无效");
+                checkStandalone(fileName, legacy);
+            } else fromSnapshot(projectId, fileName, legacy);
             return legacy;
         }
         if (!content.startsWith(PREFIX + scope(projectId) + "/")) throw new IllegalArgumentException("模型文件不属于此作用域");
@@ -468,6 +517,10 @@ public final class ModelFileStore {
         if (!isReference(ref) || !ref.startsWith(PREFIX + scope(projectId) + "/")
                 || !ModelFileFormat.PYTHON.equals(ModelFileFormat.detect(ref)) || !contentDigest(ref).equals(expected))
             throw new IllegalArgumentException("Python 原件与项目归属或摘要不符");
+        if (isLocalOnly()) {
+            verifiedRead(ref, expected);
+            return;
+        }
         Path local = path(ref);
         try (var input = shared == null ? Files.newInputStream(local) : shared.openBoundModel(ref, expected)) {
             var digest = java.security.MessageDigest.getInstance("SHA-256");
@@ -597,6 +650,7 @@ public final class ModelFileStore {
      * @throws IllegalStateException 写入失败或本地存储卷不支持同目录原子重命名
      */
     private void install(String reference, byte[] bytes) {
+        requireWritable();
         if (shared != null) {
             shared.put(reference, contentDigest(reference), bytes);
             return;
@@ -652,6 +706,16 @@ public final class ModelFileStore {
         try {
             long limit = ref.startsWith(PREFIX + "models/") ? fileLimit : 512L * 1024 * 1024;
             byte[] bytes;
+            if (isLocalOnly()) {
+                if (Files.isRegularFile(path(ref), LinkOption.NOFOLLOW_LINKS)) {
+                    bytes = readFile(ref, limit);
+                    checkDigest(bytes, digest);
+                    return bytes;
+                }
+                var component = LOCAL_MODELS.get().get(new LocalFile(this, ref));
+                if (component == null) throw new LocalArtifactUnavailable();
+                return component.get();
+            }
             if (shared != null) {
                 if (!shared.contains(ref)) importLegacyFile(ref, digest, limit);
                 bytes = shared.read(ref, digest, limit);
@@ -697,6 +761,7 @@ public final class ModelFileStore {
      * @param expected 预期值
      */
     public void ensureShared(String ref, String expected) {
+        requireWritable();
         if (!isReference(ref)) throw new IllegalArgumentException("缺少不可变文件引用");
         String digest = contentDigest(ref);
         checkExpected(expected, digest);

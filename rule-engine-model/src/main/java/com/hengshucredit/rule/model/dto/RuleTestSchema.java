@@ -14,6 +14,8 @@ public class RuleTestSchema {
     private List<ResolvedField> inputs = new ArrayList<>();
     /** 由引擎解析的中间字段及其取值来源。 */
     private List<ResolvedField> runtimeNodes = new ArrayList<>();
+    /** 按子规则主键和业务版本绑定冻结本次测试允许调用的制品身份。 */
+    private Map<String, String> ruleBindings = new LinkedHashMap<>();
     /** 供展示结果和配置断言的输出字段。 */
     private List<ResolvedField> outputs = new ArrayList<>();
     /** 按字段路径组装的测试输入，可来自已存默认值或自动生成。 */

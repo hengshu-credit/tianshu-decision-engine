@@ -284,7 +284,7 @@ public class GraphScriptGenerator {
      * @param nodeMap 节点 ID 到定义的映射
      * @return 公共节点 ID，分支不足或无共同后续节点时为 null
      */
-    static String findMergeNode(String decisionNodeId,
+    public static String findMergeNode(String decisionNodeId,
                                 Map<String, List<JSONObject>> outEdgeMap,
                                 Map<String, JSONObject> nodeMap) {
         List<JSONObject> edges = outEdgeMap.getOrDefault(decisionNodeId, Collections.emptyList());
@@ -371,7 +371,7 @@ public class GraphScriptGenerator {
      * @param edge 决策节点出边
      * @return 存在可用的条件树或非空条件文本时为 true
      */
-    static boolean isConditionalEdge(JSONObject edge) {
+    public static boolean isConditionalEdge(JSONObject edge) {
         JSONObject conditionConfig = getConditionConfig(edge);
         if (hasUsableCondition(conditionConfig)) return true;
         String condExpr = edge.getString("conditionExpression");
@@ -384,7 +384,7 @@ public class GraphScriptGenerator {
      * @param edges 同一节点的出边
      * @return 供生成判断链使用的有序连线
      */
-    private static List<JSONObject> orderedEdges(List<JSONObject> edges) {
+    public static List<JSONObject> orderedEdges(List<JSONObject> edges) {
         if (edges == null || edges.size() < 2) return edges;
         List<JSONObject> ordered = new ArrayList<>(edges);
         Map<JSONObject, Integer> sourceOrder = new IdentityHashMap<>();

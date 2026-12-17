@@ -23,6 +23,7 @@ import com.hengshucredit.rule.model.entity.RulePublished;
 import com.hengshucredit.rule.model.entity.RuleFunction;
 import com.hengshucredit.rule.server.artifact.ArtifactRuntimeSnapshotService;
 import com.hengshucredit.rule.server.mapper.RulePublishedMapper;
+import com.hengshucredit.rule.server.ruletest.TestRunBindings;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
@@ -44,6 +45,11 @@ public class RuleRuntimeInvoker {
     @Resource private PythonTraceValueFields pythonTraceValueFields;
 
     private static final Logger log = LoggerFactory.getLogger(RuleRuntimeInvoker.class);
+
+    /** 生产测试与离线测试使用相同的原脚本位置，常规业务执行仍使用原编译脚本。 */
+    static QLExpressEngine.PreparedScript prepareTestScript(QLExpressEngine engine,String script) {
+        return engine.prepare(TestRunBindings.active() ? OfflineRuleRuntime.withCallSites(engine,script) : script);
+    }
     private static final Class<?>[] ONE_STRING = new Class<?>[]{String.class};
     private static final Class<?>[] TWO_STRINGS = new Class<?>[]{String.class, String.class};
     private static final Class<?>[] THREE_STRINGS = new Class<?>[]{String.class, String.class, String.class};
@@ -102,17 +108,31 @@ public class RuleRuntimeInvoker {
             return;
         }
         try {
-            runner.addFunctionOfServiceMethod("executeRule", this, "executeRule", ONE_STRING);
-            runner.addFunctionOfServiceMethod("executeRuleField", this, "executeRuleField", TWO_STRINGS);
-            runner.addFunctionOfServiceMethod("executeRuleById", this, "executeRuleById", ONE_STRING);
-            runner.addFunctionOfServiceMethod("executeRuleFieldById", this, "executeRuleFieldById", TWO_STRINGS);
-            runner.addFunctionOfServiceMethod("executeRuleVersionById", this, "executeRuleVersionById", TWO_STRINGS);
-            runner.addFunctionOfServiceMethod("executeRuleVersionFieldById", this, "executeRuleVersionFieldById", THREE_STRINGS);
-            runner.addFunctionOfServiceMethod("terminateAllRules", this, "terminateAllRules", NO_ARGS);
+            registerRuleFunctions(runner);
         } catch (Exception e) {
             registered.set(false);
             log.warn("Register rule runtime functions failed: {}", e.getMessage());
         }
+    }
+
+    /** 生产和离线运行器各注册一次，规则调用仍由当前会话决定。 */
+    void registerRuleFunctions(Express4Runner runner) {
+        runner.addFunction("__testCallSite", (context, args) -> {
+            Object value = args.getValue(0);
+            var session = currentSession();
+            if (session!=null && (session.offlineRow()!=null || TestRunBindings.active())
+                    && args.getValue(1) instanceof String site && site.matches("QL:[0-9]+:[0-9]+")) {
+                session.markCallSite(site);
+            }
+            return value;
+        });
+        runner.addFunctionOfServiceMethod("executeRule", this, "executeRule", ONE_STRING);
+        runner.addFunctionOfServiceMethod("executeRuleField", this, "executeRuleField", TWO_STRINGS);
+        runner.addFunctionOfServiceMethod("executeRuleById", this, "executeRuleById", ONE_STRING);
+        runner.addFunctionOfServiceMethod("executeRuleFieldById", this, "executeRuleFieldById", TWO_STRINGS);
+        runner.addFunctionOfServiceMethod("executeRuleVersionById", this, "executeRuleVersionById", TWO_STRINGS);
+        runner.addFunctionOfServiceMethod("executeRuleVersionFieldById", this, "executeRuleVersionFieldById", THREE_STRINGS);
+        runner.addFunctionOfServiceMethod("terminateAllRules", this, "terminateAllRules", NO_ARGS);
     }
 
     /**
@@ -318,6 +338,45 @@ public class RuleRuntimeInvoker {
                                List<String> rootOutputScriptNames,
                                ArtifactRuntimeSnapshotService.RuntimeSnapshot runtimeSnapshot,
                                String forcedRootTraceId) {
+        enterInternal(definition, executionProjectId, projectCode, values, originalInput, testMode, modelJson,
+                rootOutputScriptNames, runtimeSnapshot, forcedRootTraceId, null);
+    }
+
+    void enterOffline(RuleTestTargetResolver.Target target, Map<String, Object> values, OfflineRuleRuntime.Row row) {
+        var original = target.definition();
+        var rule = new RuleDefinition();
+        rule.setId(original.getId());
+        rule.setScope(original.getScope());
+        rule.setProjectId(original.getProjectId());
+        rule.setRuleCode(original.getRuleCode());
+        rule.setRuleName(original.getRuleName());
+        rule.setModelType(target.modelType());
+        var published = target.published();
+        if (published != null) {
+            rule.setExecutionVersion(published.getVersion());
+            rule.setExecutionRevisionId(published.getRevisionId());
+            rule.setExecutionArtifactDigest(published.getArtifactDigest());
+        } else if (target.identity() != null) {
+            var identity = target.identity();
+            rule.setExecutionVersion(identity.getVersionNo());
+            if (identity.getRevisionId() != null) rule.setExecutionRevisionId(Long.valueOf(identity.getRevisionId()));
+            rule.setExecutionArtifactDigest(identity.getArtifactDigest());
+        }
+        enterInternal(rule, target.projectId(), published == null ? null : published.getProjectCode(),
+                values, values, true, target.modelJson(), resolveOutputScriptNames(target.fields().getOutputFields()),
+                target.snapshot(), row.traceId(), row);
+        if (published != null) {
+            var trace = currentSession().getRootTrace();
+            trace.setVersionBindingId(published.getVersionBindingId());
+            trace.setBindingGeneration(published.getBindingGeneration());
+        }
+    }
+
+    private void enterInternal(RuleDefinition definition, Long executionProjectId, String projectCode,
+                               Map<String, Object> values, Map<String, Object> originalInput,
+                               boolean testMode, String modelJson, List<String> rootOutputScriptNames,
+                               ArtifactRuntimeSnapshotService.RuntimeSnapshot runtimeSnapshot,
+                               String forcedRootTraceId, OfflineRuleRuntime.Row offlineRow) {
         if (definition == null) {
             throw new IllegalArgumentException("规则定义不能为空");
         }
@@ -326,7 +385,7 @@ public class RuleRuntimeInvoker {
         rootTrace.setRuleVersion(definition.getExecutionVersion());
         rootTrace.setRevisionId(definition.getExecutionRevisionId());
         rootTrace.setArtifactDigest(definition.getExecutionArtifactDigest());
-        if (forcedRootTraceId != null && !forcedRootTraceId.isBlank()) {
+        if (offlineRow == null && forcedRootTraceId != null && !forcedRootTraceId.isBlank()) {
             if (forcedRootTraceId.length() < 7) {
                 throw new IllegalArgumentException("恢复执行的 trace_id 格式无效");
             }
@@ -355,6 +414,7 @@ public class RuleRuntimeInvoker {
                 executionProjectId, projectCode, values, originalInput, testMode,
                 definition.getRuleCode(), rootTrace, rootOutputScriptNames, runtimeSnapshot, currentSession.get());
         if (runtimeSnapshot != null) session.getInvocationCache().setRootVariables(runtimeSnapshot.getVariables());
+        if (offlineRow != null) session.bindOfflineRow(offlineRow);
         currentSession.set(session);
         session.bindContext();
         session.getRequestContext().setRootInput(session.getOriginalInput());
@@ -436,7 +496,7 @@ public class RuleRuntimeInvoker {
                 : "WAITING_EXTERNAL".equals(result.getExecutionStatus()) ? "WAITING_EXTERNAL"
                 : "THROTTLED".equals(result.getExecutionStatus()) ? "THROTTLED" : "FAILED");
         rootTrace.setDurationMs(result.getExecuteTimeMs());
-        if (session.isTraceEnabled() && pythonTraceValueFields != null) pythonTraceValueFields.publish(rootTrace);
+        if (!session.isOfflineReplay() && session.isTraceEnabled() && pythonTraceValueFields != null) pythonTraceValueFields.publish(rootTrace);
         result.setTraceId(rootTrace.getTraceId());
         result.setTraces(session.isTraceEnabled() ? Collections.<Object>singletonList(rootTrace) : null);
     }
@@ -600,6 +660,9 @@ public class RuleRuntimeInvoker {
         if (session == null) {
             throw new IllegalStateException("executeRule 只能在规则执行过程中调用");
         }
+        if (session.offlineRow() != null && !ModelFileStore.isLocalOnly()) {
+            throw new IllegalStateException("离线子规则缺少本地只读制品上下文");
+        }
         ArtifactRuntimeSnapshotService.RuntimeSnapshot callerArtifact = session.getCurrentArtifactSnapshot();
         if (callerArtifact != null && callerArtifact.isImported()) {
             if (definitionId == null) throw new IllegalStateException("导入制品的规则调用必须使用显式 ID 绑定");
@@ -637,6 +700,7 @@ public class RuleRuntimeInvoker {
             throw new IllegalArgumentException("调用规则不存在、未编译或未发布: "
                     + (definitionId == null ? ruleCode : definitionId));
         }
+        TestRunBindings.verify(published,bindingId);
         String compiledScript = published.getCompiledScript();
         Long targetDefinitionId = published.getDefinitionId();
         if (definition == null) {
@@ -653,7 +717,7 @@ public class RuleRuntimeInvoker {
         String previousProjectCode = session.getCurrentProjectCode();
         var parentFrame = RuntimeContextBridge.currentContext().preserveRuleFrame();
         Long projectId = institution ? caller.getExecutionProjectId()
-                : definition != null ? definition.getProjectId() : previousProjectId;
+                : TestRunBindings.projectOr(definition != null ? definition.getProjectId() : previousProjectId);
         String projectCode = hasText(publishedProjectCode)
                 ? publishedProjectCode : resolveProjectCode(projectId);
         ArtifactRuntimeSnapshotService.RuntimeSnapshot runtimeSnapshot = published.getArtifactId() == null ? null
@@ -670,7 +734,8 @@ public class RuleRuntimeInvoker {
         String childModelJson = runtimeSnapshot != null && runtimeSnapshot.getModelJson() != null
                 ? runtimeSnapshot.getModelJson() : published.getModelJson();
         RuleTraceFrame childTrace = createTraceFrame(definition, projectCode,
-                session.currentTrace().getTraceId(), childModelJson);
+                session.currentTrace().getTraceId(), childModelJson, session.offlineRow() == null ? null : session.offlineRow().traceId());
+        session.recordCallSite(childTrace);
         if (published != null) {
             childTrace.setRuleVersion(published.getVersion()); childTrace.setRevisionId(published.getRevisionId());
             childTrace.setArtifactDigest(published.getArtifactDigest()); childTrace.setVersionBindingId(published.getVersionBindingId());
@@ -683,15 +748,16 @@ public class RuleRuntimeInvoker {
         com.hengshucredit.rule.core.engine.RequestContext.FunctionScope functionScope = null;
         try {
             Map<String, CustomFunction> functionBindings = Collections.emptyMap();
-            if (functionRegistrar != null) {
+            if (session.offlineRow() == null && functionRegistrar != null) {
                 List<RuleFunction> functions = runtimeSnapshot == null
                         ? functionService == null ? Collections.emptyList() : functionService.listByProject(projectId)
                         : runtimeSnapshot.getFunctions();
                 functionBindings = functionRegistrar.prepareFunctions(functions, qlExpressEngine.getRunner());
                 functionScope = session.getRequestContext().bindFunctions(functionBindings);
             }
-            QLExpressEngine.PreparedScript preparedScript = qlExpressEngine.prepare(compiledScript);
-            if (functionRegistrar != null) {
+            QLExpressEngine.PreparedScript preparedScript = session.offlineRow() == null
+                    ? prepareTestScript(qlExpressEngine,compiledScript) : null;
+            if (session.offlineRow() == null && functionRegistrar != null) {
                 functionRegistrar.validateFunctionBindings(preparedScript.functionNames(), functionBindings,
                         qlExpressEngine.getRunner());
             }
@@ -712,12 +778,8 @@ public class RuleRuntimeInvoker {
             childRule.put("modelType", definition == null ? published.getModelType() : definition.getModelType());
             RuntimeContextBridge.setRuleContext(childRule, Collections.<String>emptyList());
 
-            VariableResolveOptions options = session.childSourceOptions();
-            options.setInvocationCache(session.getInvocationCache());
-            options.setStatusReferenceKeys(SourceStatusUsage.scan(childModelJson));
-            List<RuleDefinitionInputField> childFields = runtimeSnapshot == null
-                    ? definitionService.listInputFields(targetDefinitionId)
-                    : runtimeSnapshot.getInputFields();
+            List<RuleDefinitionInputField> childFields = runtimeSnapshot != null ? runtimeSnapshot.getInputFields()
+                    : session.offlineRow() == null ? definitionService.listInputFields(targetDefinitionId) : List.of();
             List<RuleDefinitionInputField> directFields = runtimeSnapshot == null
                     ? directInputFields(childModelJson, definition == null ? null : definition.getModelType(), projectId)
                     : frozenDirectInputFields(childModelJson, runtimeSnapshot, childFields,
@@ -726,6 +788,15 @@ public class RuleRuntimeInvoker {
                     referencePlan(runtimeSnapshot, directFields);
             Set<String> explicitReferenceTargets =
                     referencePlan.captureExplicitTargets(session.getValues());
+            if (session.offlineRow() != null) {
+                referencePlan.apply(session.getValues(), explicitReferenceTargets);
+                RuleResult child = session.offlineRow().evaluate(projectId, compiledScript, childTrace.getModelType(),
+                        runtimeSnapshot, session.getValues(), false);
+                return finishChild(childTrace, child, targetRuleCode);
+            }
+            VariableResolveOptions options = session.childSourceOptions();
+            options.setInvocationCache(session.getInvocationCache());
+            options.setStatusReferenceKeys(SourceStatusUsage.scan(childModelJson));
             Set<String> requiredNames = requiredInputNames(childFields);
             requiredNames.addAll(requiredInputNames(directFields));
             requiredNames.addAll(referencePlan.requiredSourceNames());
@@ -767,13 +838,7 @@ public class RuleRuntimeInvoker {
                 result = qlExpressEngine.execute(preparedScript,
                         context, session.isTraceEnabled(), session.getRequestContext());
             }
-            childTrace.setExpressionTrace(result.getTraces() == null
-                    ? Collections.<Object>emptyList() : result.getTraces());
-            childTrace.setStatus(result.isSuccess() ? "SUCCESS" : "FAILED");
-            if (!result.isSuccess()) {
-                throw new IllegalStateException("执行调用规则失败[" + targetRuleCode + "]: " + result.getErrorMessage());
-            }
-            return result.getResult();
+            return finishChild(childTrace, result, targetRuleCode);
         } catch (RuleTerminationSignal e) {
             childTrace.setStatus("SUCCESS");
             throw e;
@@ -798,6 +863,15 @@ public class RuleRuntimeInvoker {
             session.setCurrentArtifactSnapshot(callerArtifact);
             parentFrame.close();
         }
+    }
+
+    private Object finishChild(RuleTraceFrame childTrace, RuleResult result, String targetRuleCode) {
+        childTrace.setExpressionTrace(result.getTraces() == null ? Collections.emptyList() : result.getTraces());
+        childTrace.setStatus(result.isSuccess() ? "SUCCESS" : "FAILED");
+        if (!result.isSuccess()) {
+            throw new IllegalStateException("执行调用规则失败[" + targetRuleCode + "]: " + result.getErrorMessage());
+        }
+        return result.getResult();
     }
 
     /**
@@ -844,6 +918,8 @@ public class RuleRuntimeInvoker {
         var caller = VariableResolveOptions.currentProjectAuthContext();
         if (caller != null && caller.isInstitutionAccess()) {
             RulePublishedMapper.restrictToExecutionProject(wrapper, caller.getExecutionProjectId());
+        } else if (TestRunBindings.active()) {
+            RulePublishedMapper.restrictToExecutionProject(wrapper,TestRunBindings.projectOr(projectId));
         } else if (hasText(projectCode) || projectId != null && projectId > 0) {
             RulePublishedMapper.restrictToProject(wrapper, projectId);
         }
@@ -1031,7 +1107,7 @@ public class RuleRuntimeInvoker {
         boolean global = "GLOBAL".equalsIgnoreCase(definitionScope)
                 || projectId == null || projectId <= 0;
         String scopeType = global ? "G" : "P";
-        String scopeCode = global ? TraceIdGenerator.GLOBAL_SCOPE_CODE : resolveTraceScopeCode(projectId);
+        String scopeCode = global || hasText(forcedTraceId) ? TraceIdGenerator.GLOBAL_SCOPE_CODE : resolveTraceScopeCode(projectId);
         String typeCode = TraceIdGenerator.ruleTypeCode(modelType);
         String ruleCode = definition == null ? null : definition.getRuleCode();
         String traceId = forcedTraceId != null && !forcedTraceId.isBlank() ? forcedTraceId

@@ -1,6 +1,6 @@
 <template>
   <dismissible-guidance v-if="!dismissed" tag="section" role="region" class="execution-impact" label="执行模式与影响清单" @close="dismissed = true">
-    <div class="impact-heading"><strong>执行模式：真实联调</strong><el-tag size="small" type="warning">会实际调用或写入</el-tag></div>
+    <div class="impact-heading"><strong>执行模式：生产调用</strong><el-tag size="small" type="warning">会实际调用或写入</el-tag></div>
     <p class="impact-summary">外部调用、名单写入及计费按真实配置发生。版本来源决定执行哪份配置，选择草稿不会自动变为离线试算。</p>
     <details :open="loaded && !!(impact.calls.length || impact.writes.length)">
       <summary>{{ loaded ? `调用与写入清单：${impact.calls.length + impact.writes.length} 项静态识别结果` : '依赖清单尚未加载完整' }}（动态调用仍需核对）</summary>

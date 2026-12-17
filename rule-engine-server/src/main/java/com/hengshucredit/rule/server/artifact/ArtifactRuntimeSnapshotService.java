@@ -396,6 +396,15 @@ public class ArtifactRuntimeSnapshotService {
                             new String(stored, StandardCharsets.UTF_8),
                             artifact.getPackageDigest(),
                             artifact.getArtifactDigest());
+            if (ModelFileStore.isLocalOnly()) {
+                var known = catalogs.cache.getIfPresent(key);
+                if (known != null) return known;
+                var verified = codec.decodeCatalog(modelFiles.resolveArtifact(stored, key.packageDigest()));
+                if (!same(verified.getPackageDigest(), key.packageDigest())
+                        || !same(verified.getArtifactDigest(), key.artifactDigest()))
+                    throw new IllegalStateException("已发布决策制品摘要校验失败");
+                return verified;
+            }
             return catalogs.cache.get(
                     key,
                     ref -> {
@@ -430,7 +439,7 @@ public class ArtifactRuntimeSnapshotService {
         if (!same(decoded.getArtifactDigest(), artifact.getArtifactDigest())) {
             throw new IllegalStateException("已发布决策制品摘要校验失败");
         }
-        if (catalog || retainedPaths != null) return decoded; // A projection must never populate the full execution cache.
+        if (catalog || retainedPaths != null || ModelFileStore.isLocalOnly()) return decoded; // A projection must never populate the full execution cache.
         long weight = CanonicalJson.writeBytes(decoded.getArtifactPackage().getMetadata()).length;
         for (DecisionArtifactPackage.Component component : decoded.getArtifactPackage().getComponents().values()) {
             weight += component.size() + CanonicalJson.writeBytes(component.getMetadata()).length;
@@ -578,7 +587,11 @@ public class ArtifactRuntimeSnapshotService {
                                 component.size(),
                                 component.digest(),
                                 component::getContent));
-            else {
+            else if (ModelFileStore.isLocalOnly()) {
+                model.setModelContent(modelFiles.fromVerifiedSnapshot(fileOwner, filename, component.size(),
+                        component.digest(), () -> codec.readVerifiedModel(
+                                modelFiles.resolveArtifact(reference.getPackageContent(), packageDigest), component)));
+            } else {
                 var key =
                         new ModelReferenceKey(
                                 fileOwner, filename, component.digest(), component.size());

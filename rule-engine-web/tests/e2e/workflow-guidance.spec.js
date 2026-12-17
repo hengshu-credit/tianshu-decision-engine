@@ -226,10 +226,10 @@ test('发布概览集中展示选中修订、线上版本、依赖变更和过�
   harness.assertClean()
 })
 
-test('版本来源与真实联调模式分开展示，清单指出外数和名单写入', async ({ page }) => {
+test('版本来源与生产调用模式分开展示，清单指出外数和名单写入', async ({ page }) => {
   const data = createOperationsApiData()
-  const schema = data.get('POST /api/rule/test-schema')
-  data.set('POST /api/rule/test-schema', async context => ({ ...await schema(context), runtimeNodes: [{ refId: '7', sourceType: 'API', label: '征信取值' }, { refId: '8', sourceType: 'SFTP', label: '远端文件' }] }))
+  const schema = data.get('POST /api/rule/test-runs/schema')
+  data.set('POST /api/rule/test-runs/schema', async context => ({ ...await schema(context), runtimeNodes: [{ refId: '7', sourceType: 'API', label: '征信取值' }, { refId: '8', sourceType: 'SFTP', label: '远端文件' }] }))
   data.set('/api/rule/definition/101/revisions/41', { ...data.get('/api/rule/definition/101/revisions/41'), modelJson: JSON.stringify({ actionData: [{ type: 'api-call', apiId: '91' }, { type: 'list-write', listIds: ['2'], operation: 'ADD_ONLY' }] }) })
   const harness = await prepare(page, data)
   await page.goto(`${origin}/#/test`)
@@ -238,7 +238,9 @@ test('版本来源与真实联调模式分开展示，清单指出外数和名�
   await page.getByTestId('rule-test-source').click()
   await page.getByRole('option', { name: /草稿\s*1/ }).click()
   const panel = page.getByRole('region', { name: '执行模式与影响清单' })
-  await expect(panel).toContainText('执行模式：真实联调')
+  await expect(panel).toHaveCount(0)
+  await page.getByText('生产调用', { exact: true }).click()
+  await expect(panel).toContainText('执行模式：生产调用')
   await expect(panel).toContainText('征信取值')
   await expect(panel).toContainText('远端文件')
   await expect(panel).toContainText('名单 #2 · 仅新增')

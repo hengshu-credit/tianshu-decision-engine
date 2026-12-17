@@ -30,6 +30,15 @@ public class RuleScenarioRunner {
      */
     public ApiScenarioExecutionResponse run(
             Long definitionId, ApiScenarioExecutionRequest request) {
+        return execute(definitionId,request,false);
+    }
+
+    /** 旧控制台运行只做离线断言，不能作为生产发布证据。 */
+    public ApiScenarioExecutionResponse runOffline(Long definitionId, ApiScenarioExecutionRequest request) {
+        return ModelFileStore.localOnly(() -> execute(definitionId, request, true));
+    }
+
+    private ApiScenarioExecutionResponse execute(Long definitionId, ApiScenarioExecutionRequest request, boolean offline) {
         if (request == null) throw new IllegalArgumentException("测试请求不能为空");
         RuleApiDocScenario stored =
                 request.getScenarioId() == null
@@ -57,11 +66,31 @@ public class RuleScenarioRunner {
                         ? null
                         : executeService.resolveTestTarget(
                                 definitionId, request.getExecutionSource(), null, null, projectId);
-        var run =
+        return evaluate(definitionId,stored,input,config,expected,projectId,target,params,offline);
+    }
+
+    /** 生产审批只授权已经核验的目标、项目和输入，用例只参与证据校验，不能补写执行参数。 */
+    public ApiScenarioExecutionResponse approved(RuleTestTargetResolver.Target target, Map<String,Object> params,
+            RuleApiDocScenario stored, String config, String expected) {
+        String archived = stored.getRequestJson();
+        Long archivedProject = expectationService.requestProjectId(archived);
+        if (archivedProject != null && !archivedProject.equals(target.projectId())) {
+            throw new IllegalArgumentException("固定用例与审批执行项目不一致");
+        }
+        String input = com.hengshucredit.rule.server.artifact.CanonicalJson.write(expectationService.requestParams(archived))
+                .equals(com.hengshucredit.rule.server.artifact.CanonicalJson.write(params)) ? archived
+                : expectationService.writeJson(Map.of("params",params));
+        return evaluate(target.definition().getId(),stored,input,config,expected,target.projectId(),target,params,false);
+    }
+
+    private ApiScenarioExecutionResponse evaluate(Long definitionId, RuleApiDocScenario stored, String input,
+            String config, String expected, Long projectId, RuleTestTargetResolver.Target target,
+            Map<String,Object> params, boolean offline) {
+        var run = offline ? null :
                 regressionEvidence.begin(
                         definitionId, stored, target, input, config, expected, projectId);
         try {
-            RuleResult execution =
+            RuleResult execution = offline ? executeService.consoleOffline(definitionId,params,projectId,target) :
                     target == null
                             ? executeService.testExecute(definitionId, params, projectId)
                             : executeService.testExecuteTarget(target, params);
@@ -88,11 +117,11 @@ public class RuleScenarioRunner {
                 validation.setStatus("INVALID");
                 validation.setMessage("输出字段结构读取失败，无法校验预期：" + schemaError);
             }
-            String reportId = regressionEvidence.complete(run, execution, validation);
+            String reportId = offline ? null : regressionEvidence.complete(run, execution, validation);
             return new ApiScenarioExecutionResponse(
                     execution, responseSnapshot, validation, reportId);
         } catch (RuntimeException failure) {
-            regressionEvidence.fail(run, failure);
+            if (!offline) regressionEvidence.fail(run, failure);
             throw failure;
         }
     }

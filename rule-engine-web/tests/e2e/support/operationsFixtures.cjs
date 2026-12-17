@@ -152,7 +152,7 @@ function createOperationsApiData() {
       }
     }
     return {
-      ...(payload.includeDesign && payload.executionSource?.sourceType === 'REVISION' && String(payload.executionSource.sourceId) === String(revision.id)
+      ...((payload.includeDesign || payload.mode) && payload.executionSource?.sourceType === 'REVISION' && String(payload.executionSource.sourceId) === String(revision.id)
         ? { modelJson: routes.get(`/api/rule/definition/${revision.definitionId}/revisions/${revision.id}`).modelJson } : {}),
       inputs: [
         {
@@ -186,6 +186,25 @@ function createOperationsApiData() {
       responseJson: JSON.stringify(platformResponse(execution)),
       validation: { status: 'NOT_CONFIGURED', message: '未设置预期，不判断用例是否通过', checks: [], diffs: [] }
     }
+  })
+
+  routes.set('POST /api/rule/test-runs/schema', async context => {
+    const { mode, targetType, versionId } = context.request.postDataJSON()
+    const schema = await routes.get('POST /api/rule/test-schema')(context)
+    if (targetType === 'EXPERIMENT') schema.executionIdentity = versionId ? { sourceType: 'VERSION', sourceId: String(versionId) } : { sourceType: 'LATEST' }
+    if (mode !== 'OFFLINE') return schema
+    const system = [
+      { scriptName: 'create_time', label: '进件时间', valueType: 'STRING', refType: 'SYSTEM', sourceType: 'SYSTEM' },
+      { scriptName: 'trace_id', label: '全局追踪 ID', valueType: 'STRING', refType: 'SYSTEM', sourceType: 'SYSTEM' },
+    ]
+    const route = targetType === 'EXPERIMENT' ? [{ scriptName: '__route_random', label: '分流随机值', valueType: 'DECIMAL', refType: 'ROUTE' }] : []
+    return { ...schema, inputs: [...system, ...schema.inputs, ...route] }
+  })
+  routes.set('POST /api/rule/test-runs/execute', async context => {
+    const { request } = context.request.postDataJSON()
+    if (request.mode !== 'OFFLINE' || request.batch || request.rows.length !== 1) throw new Error('此夹具仅用于单笔离线测试')
+    const result = await routes.get('POST /api/rule/definition/101/api-scenarios/execute-validated')(context)
+    return { status: 'COMPLETED', results: [result.execution], validation: result.validation, responseJson: result.responseJson }
   })
 
   routes.set('/api/rule/lineage/options', [
@@ -268,32 +287,7 @@ function createOperationsApiData() {
     ],
     total: 1
   })
-  routes.set('POST /api/rule/experiment/execute/risk_ab', {
-    success: true,
-    experimentTraceId: 'exp_trace_e2e_001',
-    requestKey: 'REQ-E2E-20260804',
-    executeTimeMs: 17,
-    productionGroup: {
-      groupCode: 'champion',
-      groupName: '冠军组',
-      success: true
-    },
-    testGroups: [
-      {
-        groupCode: 'challenger',
-        groupName: '挑战组',
-        matched: true,
-        success: true
-      },
-      {
-        groupCode: 'shadow',
-        groupName: '空跑组',
-        skipped: true
-      }
-    ],
-    tags: ['E2E', 'EXPERIMENT']
-  })
-
+  routes.set('/api/rule/experiment/61', routes.get('/api/rule/experiment/list').records[0])
   routes.set('/api/rule/log/list', {
     records: [
       {

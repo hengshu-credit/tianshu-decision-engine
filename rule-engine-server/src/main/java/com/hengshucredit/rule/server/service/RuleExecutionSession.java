@@ -64,6 +64,23 @@ public class RuleExecutionSession {
     private final Deque<String> ruleStack = new ArrayDeque<>();
     private final Map<String, com.hengshucredit.rule.model.entity.RulePublished> resolvedRules = new LinkedHashMap<>();
     private VariableResolutionInvocationCache invocationCache = new VariableResolutionInvocationCache();
+    private OfflineRuleRuntime.Row offlineRow;
+    private String pendingCallSite;
+
+    void markCallSite(String site) { pendingCallSite = site; }
+
+    /** 调用点只属于当前执行会话，已执行的子规则才会消费对应位置。 */
+    void recordCallSite(RuleTraceFrame frame) {
+        if (pendingCallSite == null) return;
+        frame.getEvents().add(Map.of("type", "CALL_SITE", "site", pendingCallSite,
+                "siteName", "脚本位置 " + pendingCallSite.substring(3)));
+        pendingCallSite = null;
+    }
+    void bindOfflineRow(OfflineRuleRuntime.Row row) {
+        requestContext.startOffline(row.businessTime());
+        offlineRow = row;
+    }
+    OfflineRuleRuntime.Row offlineRow() { return offlineRow; }
     /**
      * 接入实验分流阶段的调用缓存，保留本次根规则变量，复用已完成的来源调用。
      *

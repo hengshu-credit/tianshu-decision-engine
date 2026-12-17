@@ -168,7 +168,7 @@ test('批量测试可停止后续请求并保留当前结果及进度', async ({
     { id: 1, scenarioName: '停止测试一', requestJson: '{"params":{"age":18}}', responseJson: '{}' },
     { id: 2, scenarioName: '停止测试二', requestJson: '{"params":{"age":19}}', responseJson: '{}' },
   ])
-  const key = 'POST /api/rule/definition/101/api-scenarios/execute-validated'
+  const key = 'POST /api/rule/test-runs/execute'
   const execute = data.get(key)
   let release, calls = 0
   data.set(key, async context => { calls++; await new Promise(resolve => { release = resolve }); return execute(context) })

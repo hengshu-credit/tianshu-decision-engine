@@ -310,6 +310,8 @@ public class ConsoleDataPermissionHandler implements MultiDataPermissionHandler 
             return own;
         }
         return switch (table) {
+            case "rule_test_run" -> testRunAccess(scope, a);
+            case "rule_test_result" -> child(scope, a, "run_id", "rule_test_run", depth);
             case "rule_project" -> (Boolean.TRUE.equals(mutation.get()) || projectContentRequest() ? projectPermission(scope, a + ".id", "project:view")
                     : projectLabels(scope, a + ".id")) + mutationPermission(scope, a + ".id", "project", false);
             case "rule_project_auth" -> "((" + a + ".institution_id IS NULL AND "
@@ -770,6 +772,21 @@ public class ConsoleDataPermissionHandler implements MultiDataPermissionHandler 
     private String scopedPermission(ConsoleProjectAccess.Scope scope, String column, String permission) {
         return "(" + (scope.globalCan(permission) ? "(" + column + " IS NULL OR " + column + " = 0)" : "1 = 0")
                 + " OR " + projectPermission(scope, column, permission) + ")";
+    }
+
+    /** 申请人读取本人的结果。处理他人生产申请还需目标模块审批权限，审批结束不授予逐单结果读取权。 */
+    private String testRunAccess(ConsoleProjectAccess.Scope scope, String a) {
+        if (scope.userId() == null) return "1 = 0";
+        String project = a + ".project_id";
+        String own = a + ".actor_user_id = " + scope.userId();
+        String approval = (scope.globalCan("account:cross-record-view") ? "" : "1 = 0 AND ")
+                + a + ".mode = 'PRODUCTION' AND " + a + ".status = 'PENDING' AND "
+                + scopedPermission(scope, project, "approval:approve") + " AND "
+                + scopedPermission(scope, project, "approval:view");
+        return java.util.stream.Stream.of("rule", "experiment").map(module -> "(" + a + ".target_type = '"
+                + module.toUpperCase(java.util.Locale.ROOT) + "' AND " + scopedPermission(scope, project, module + ":view")
+                + " AND (" + own + " OR (" + approval + " AND " + scopedPermission(scope, project, module + ":approve")
+                + ")))").collect(java.util.stream.Collectors.joining(" OR ", "(", ")"));
     }
 
     /**

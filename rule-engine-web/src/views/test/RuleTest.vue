@@ -1,8 +1,11 @@
 <template>
-  <div class="uiue-list-page rule-test-page" :class="{ 'management-list-page': activeTestTab !== 'test' }">
-    <el-tabs v-model="activeTestTab" class="test-page-tabs" :class="{ 'management-table-region': activeTestTab !== 'test' }" aria-label="规则测试工作区" @tab-change="onWorkspaceTabChange">
-      <el-tab-pane label="规则测试" name="test" class="test-workspace">
-    <config-layer-guide
+  <div class="uiue-list-page rule-test-page" :class="{ 'management-list-page': activeTestTab === 'cases' }">
+    <el-tabs v-model="activeTestTab" class="test-page-tabs" :class="{ 'management-table-region': activeTestTab === 'cases' }" aria-label="规则测试工作区" @tab-change="onWorkspaceTabChange">
+      <el-tab-pane label="单笔测试" name="test" aria-hidden="true" />
+      <el-tab-pane label="批量测试" name="batch" aria-hidden="true" />
+      <section v-show="activeTestTab !== 'cases'" class="test-workspace" :inert="restoringRun"
+        role="tabpanel" :aria-labelledby="'tab-' + activeTestTab">
+    <config-layer-guide v-if="!isBatchRun"
       guide-id="rule-test.steps"
       title="规则测试步骤"
       test-id="rule-test-layers"
@@ -12,16 +15,28 @@
         { key: 'trace', label: '执行并查看追踪', detail: '核对结果、耗时和命中路径' },
       ]"
     />
-    <execution-impact-panel v-if="selectedRuleId" :key="selectedRuleId + '/' + selectedTestSourceValue" :runtime-nodes="testRuntimeNodes" :model="definitionModel" :model-type="inputExecutionIdentity?.modelType || selectedRule?.modelType || ''" :loaded="!!inputExecutionIdentity && !!definitionModel" />
-    <dismissible-guidance v-else guide-id="rule-test.notice" label="测试调用与写入说明" heading="测试调用与写入说明">
-      先选择版本来源，再核对执行模式和影响清单。本页执行测试会按规则配置调用真实服务。
-    </dismissible-guidance>
+    <div class="run-heading">
+      <el-radio-group :model-value="runMode" size="small" aria-label="执行模式" @change="changeRunMode">
+        <el-radio-button value="OFFLINE">离线测试</el-radio-button>
+        <el-radio-button value="PRODUCTION">生产调用</el-radio-button>
+      </el-radio-group>
+      <span v-if="isProduction" class="production-note">真实调用、写入、留痕并按配置计费。{{ isBatchRun ? '整批' : '单笔' }}审批仅可执行一次，修改输入须重新申请。</span>
+      <span v-else>使用本次输入和进件时间，缺失来源按空值处理，不调用生产服务，不计费。</span>
+      <el-button size="small" @click="recordsVisible = true">测试记录</el-button>
+    </div>
+    <execution-impact-panel v-if="isProduction && selectedRuleId" :key="runContext" :runtime-nodes="testRuntimeNodes" :model="definitionModel" :model-type="inputExecutionIdentity?.modelType || selectedRule?.modelType || ''" :loaded="!!inputExecutionIdentity && !!definitionModel" />
     <div class="test-layout">
       <!-- 左侧：选择规则 + 参数输入 -->
       <div class="test-left">
         <div class="uiue-card">
-          <div class="uiue-card-title">选择规则</div>
+          <div class="uiue-card-title">{{ isExperiment ? '选择分流实验' : '选择规则' }}</div>
           <el-form size="small" label-width="80px">
+            <el-form-item label="测试目标">
+              <el-radio-group :model-value="targetType" aria-label="测试目标" @change="changeTargetType">
+                <el-radio-button value="RULE">规则</el-radio-button>
+                <el-radio-button value="EXPERIMENT">分流实验</el-radio-button>
+              </el-radio-group>
+            </el-form-item>
             <el-form-item label="筛选范围">
               <el-radio-group
                 v-model="ruleScope"
@@ -31,7 +46,7 @@
               >
                 <el-radio-button value="ALL">全部</el-radio-button>
                 <el-radio-button value="PROJECT">项目级</el-radio-button>
-                <el-radio-button value="GLOBAL">全局</el-radio-button>
+                <el-radio-button v-if="!isExperiment" value="GLOBAL">全局</el-radio-button>
               </el-radio-group>
             </el-form-item>
             <el-form-item label="项目" v-if="ruleScope === 'PROJECT'">
@@ -45,9 +60,9 @@
                 @change="onProjectChange"
                :projects="projects" />
             </el-form-item>
-            <el-form-item label="规则">
+            <el-form-item :label="isExperiment ? '分流实验' : '规则'">
               <remote-filter-select
-                :key="`${ruleScope}:${selectedProjectId}:${contextProjectId}`"
+                :key="`${targetType}:${ruleScope}:${selectedProjectId}:${contextProjectId}`"
                 v-model:value="selectedRuleId"
                 :fetch-options="fetchRuleChoicePage"
                 :selected-option="selectedRule ? { ...selectedRule, displayName: ruleOptionLabel(selectedRule) } : null"
@@ -56,7 +71,7 @@
                 :placeholder="
                   ruleScope === 'PROJECT' && !selectedProjectId
                     ? '请先选择项目'
-                    : '请选择规则'
+                    : isExperiment ? '请选择分流实验' : '请选择规则'
                 "
                 :disabled="ruleScope === 'PROJECT' && !selectedProjectId"
                 :loading="ruleListLoading"
@@ -65,11 +80,18 @@
               />
             </el-form-item>
             <el-form-item v-if="selectedRuleId" label="版本来源">
-              <el-select v-model="selectedTestSourceValue" :loading="testSourcesLoading" :disabled="testSourcesLoading" style="width: 100%" data-testid="rule-test-source" @change="onTestSourceChange">
+              <resource-version-select v-if="isExperiment" v-model="experimentVersion" resource-type="EXPERIMENT"
+                :resource-id="selectedRuleId" @change="onTestSourceChange" />
+              <el-select v-else v-model="selectedTestSourceValue" :loading="testSourcesLoading" :disabled="testSourcesLoading" style="width: 100%" data-testid="rule-test-source" @change="onTestSourceChange">
                 <el-option v-for="item in testSourceOptions" :key="item.value" :label="item.label" :value="item.value" />
               </el-select>
             </el-form-item>
           </el-form>
+          <div v-if="isExperiment && selectedRule" class="execution-identity">
+            <strong>分流上下文 · {{ selectedRule.experimentName }}</strong>
+            <span v-if="isProduction">生产组及测试组按审批版本执行，以系统生成的追踪号和进件时间为准。</span>
+            <span v-else>填写进件时间和追踪号。随机分流可指定 0 至 100 之间的随机值，不含 100，最多两位小数。</span>
+          </div>
           <el-alert v-if="testSourcesError" :title="testSourcesError" type="error" :closable="false" show-icon>
             <el-button link @click="reloadTestSources">重新加载测试版本</el-button>
           </el-alert>
@@ -88,7 +110,7 @@
           </div>
           <div v-if="ruleListError" class="test-setup-state is-error">
             <div>
-              <strong>规则列表加载失败</strong>
+              <strong>{{ isExperiment ? '分流实验' : '规则' }}列表加载失败</strong>
               <span>{{ ruleListError }}</span>
             </div>
             <el-button link size="small" @click="retryRuleOptions"
@@ -104,14 +126,14 @@
             class="test-setup-state is-empty"
           >
             <div>
-              <strong>当前范围没有可测试规则</strong>
-              <span>请先创建规则，或确认全局规则已绑定到当前项目。</span>
+              <strong>当前范围没有可测试{{ isExperiment ? '分流实验' : '规则' }}</strong>
+              <span v-if="!isExperiment">请先创建规则，或确认全局规则已绑定到当前项目。</span>
             </div>
             <el-button link size="small" @click="retryRuleOptions"
               >重新检查</el-button
             >
           </div>
-          <details v-if="selectedRule" class="rule-info">
+          <details v-if="selectedRule && !isExperiment" class="rule-info">
             <summary>规则与版本详情</summary>
             <el-descriptions :column="2" size="small" border>
               <el-descriptions-item label="规则编码">{{
@@ -145,6 +167,7 @@
         </div>
 
         <div
+          v-if="!isBatchRun"
           class="uiue-card input-parameters-card"
           style="margin-top: 12px"
           :inert="testCaseLoading || generatingMock"
@@ -153,7 +176,7 @@
             <span>输入参数</span>
             <div class="input-actions">
               <el-button size="small" :loading="inputLoadState === 'LOADING'" :disabled="!selectedRule || generatingMock || testSourcesLoading" @click="loadVariables">重新加载字段</el-button>
-              <el-button size="small" :loading="generatingMock" :disabled="!testContextReady || !selectedExecutionSource || inputLoadState !== 'READY' || executing || batchExecuting" @click="generateMock">加载MOCK数据</el-button>
+              <el-button v-if="!isExperiment" size="small" :loading="generatingMock" :disabled="!testContextReady || !selectedExecutionSource || inputLoadState !== 'READY' || executing || batchExecuting" @click="generateMock">加载MOCK数据</el-button>
             </div>
           </div>
           <div class="input-mode-toolbar">
@@ -162,8 +185,9 @@
               <el-radio-button value="json">JSON 编辑</el-radio-button>
             </el-radio-group>
             <div class="input-actions">
-              <el-button link size="small" :loading="testCasesLoading" :disabled="!testContextReady || executing" @click="loadRequestSample">载入样例</el-button>
-              <el-button v-if="inputMode === 'form'" link size="small" @click="addParam"><el-icon><el-icon-plus /></el-icon> 添加参数</el-button>
+              <el-button v-if="!isProduction" link size="small" :disabled="!testContextReady || executing" @click="sampleDialog = true">选择历史</el-button>
+              <el-button v-if="!isExperiment" link size="small" :loading="testCasesLoading" :disabled="!testContextReady || executing" @click="loadRequestSample">载入样例</el-button>
+              <el-button v-if="inputMode === 'form' && !isProduction" link size="small" @click="addParam"><el-icon><el-icon-plus /></el-icon> 添加参数</el-button>
             </div>
           </div>
           <dismissible-guidance
@@ -193,9 +217,9 @@
             style="color: var(--tianshu-text-tertiary); padding: 12px 0; text-align: center"
           >
             {{
-              selectedRule
-                ? '该规则暂无结构化输入，可直接执行或手动添加参数'
-                : '请选择规则后加载字段，或手动添加参数'
+              isProduction
+                ? selectedRule ? '当前版本无业务入参，提交审批后方可执行。' : '请选择测试目标和版本。'
+                : selectedRule ? '该规则暂无结构化输入，可直接执行或手动添加参数' : '请选择规则后加载字段，或手动添加参数'
             }}
           </div>
           <el-form v-else size="small" label-width="0">
@@ -207,46 +231,39 @@
                 :disabled="p.fromVar"
               />
               <span class="param-label" v-if="p.label">({{ p.label }})</span>
-              <template v-if="p.type === 'BOOLEAN'">
+              <template v-if="p.options?.length">
+                <el-select v-model="p.value" class="param-value" placeholder="选择枚举值" clearable filterable>
+                  <el-option v-for="opt in p.options" :key="String(opt.optionValue)"
+                    :label="opt.optionLabel" :value="opt.optionValue" />
+                </el-select>
+              </template>
+              <template v-else-if="p.type === 'BOOLEAN' || p.type === 'BOOL'">
                 <el-select
                   v-model="p.value"
                   class="param-value"
-                  placeholder="选择"
+                  clearable placeholder="选择"
                 >
-                  <el-option label="true" value="true" />
-                  <el-option label="false" value="false" />
+                  <el-option label="true" :value="true" />
+                  <el-option label="false" :value="false" />
                 </el-select>
               </template>
-              <template
-                v-else-if="
-                  p.type === 'ENUM' && p.options && p.options.length > 0
-                "
-              >
-                <el-select
-                  v-model="p.value"
-                  class="param-value"
-                  placeholder="选择枚举值"
-                  clearable
-                  filterable
-                >
-                  <el-option
-                    v-for="opt in p.options"
-                    :key="opt.optionValue"
-                    :label="opt.optionLabel + ' (' + opt.optionValue + ')'"
-                    :value="opt.optionValue"
-                  />
-                </el-select>
-              </template>
+              <el-date-picker v-else-if="p.type === 'DATE'" type="date" value-format="YYYY-MM-DD"
+                v-model="p.value" class="param-value" />
+              <div v-else-if="complexType(p.type)" class="param-value">
+                <el-input v-model="p.value" type="textarea" :rows="3" placeholder="填写 JSON 数组或对象" />
+                <span v-if="complexFieldError(p)" class="input-json-error" role="alert">{{ complexFieldError(p) }}</span>
+              </div>
               <template v-else>
                 <el-input
                   v-model="p.value"
-                  :placeholder="p.example || '参数值'"
+                  :placeholder="p.sourceType === 'MODEL' && p.value === undefined ? '未提供，可离线补算' : p.example || (p.fromVar && !isProduction ? '空值' : '参数值')"
                   class="param-value"
                 />
               </template>
               <el-button
                 link
                 size="small"
+                v-if="p.refType !== 'SYSTEM'"
                 class="btn-delete"
                 :aria-label="'删除参数 ' + (p.key || idx + 1)"
                 @click="params.splice(idx, 1)"
@@ -257,7 +274,7 @@
           </el-form>
         </div>
 
-        <div v-if="selectedRule" class="uiue-card">
+        <div v-if="selectedRule && !isExperiment && !isBatchRun" class="uiue-card">
           <expected-output-editor
             ref="expectationEditor"
             v-model="expectationJson"
@@ -267,6 +284,39 @@
           />
         </div>
 
+        <div v-if="isBatchRun" class="uiue-card">
+          <div class="uiue-card-title">准备批量数据</div>
+          <p v-if="!selectedRuleId" class="fixed-case-empty">请先选择目标和版本，再下载对应模板。</p>
+          <template v-else>
+            <el-alert v-if="inputLoadState === 'ERROR'" :title="inputLoadStateDescription" type="error" :closable="false">
+              <el-button link @click="loadVariables">重新加载字段</el-button>
+            </el-alert>
+            <template v-else-if="testContextReady">
+              <p class="fixed-case-empty">按模板第 4 行起填写，每批最多 500 笔，文件不超过 10 MiB。{{ isProduction ? '只填业务入参，追踪号和进件时间由系统生成。' : '追踪号须在本批内唯一。' }}</p>
+              <div class="input-actions">
+                <el-button size="small" @click="$refs.batchInput.download(false)">下载模板</el-button>
+                <el-button size="small" type="primary" plain @click="$refs.batchInput.chooseFile()">上传文件</el-button>
+                <el-button v-if="!isProduction" size="small" @click="sampleDialog = true">选择历史</el-button>
+              </div>
+              <details class="rule-info">
+                <summary>{{ runFields.length }} 个输入字段 · {{ testOutputFields.length }} 个输出字段</summary>
+                <div v-for="field in runFields" :key="field.scriptName" class="run-field">{{ field.scriptName }} · {{ field.label }} · {{ field.valueType }}</div>
+              </details>
+              <ul v-if="inputLoadWarnings.length" class="input-load-warnings"><li v-for="warning in inputLoadWarnings" :key="warning">{{ warning }}</li></ul>
+            </template>
+            <span v-else>正在加载输入字段…</span>
+          </template>
+        </div>
+        <div v-if="runRecord?.id" class="run-status" role="status">
+          <el-tag size="small" :type="runStatusType(runRecord.status)">{{ runStatusLabel(runRecord.status) }}</el-tag>
+          <span>{{ runRecord.id }}</span>
+          <el-button v-if="['PENDING', 'APPROVED', 'RUNNING', 'UNKNOWN'].includes(runRecord.status)" size="small" link type="primary"
+            :loading="runBusy === 'refresh'" @click="refreshRun">刷新状态</el-button>
+          <el-button v-if="isBatchRun && runRecord.status === 'RUNNING'" size="small" link type="danger" @click="stopRun">停止后续</el-button>
+          <span v-if="runRecord.comment">审批意见 · {{ runRecord.comment }}</span>
+          <span v-if="runRecord.error">{{ runRecord.error }}</span>
+        </div>
+        <el-alert v-if="runError" type="error" :title="runError" :closable="false" show-icon />
         <div class="test-actions">
           <label class="test-timeout-label">请求超时
             <el-input-number
@@ -279,23 +329,27 @@
             />
             <span class="test-timeout-unit">毫秒</span>
           </label>
-          <el-button v-if="acceptanceExamples" size="small" :disabled="!testContextReady || executing || batchExecuting || testCaseLoading" @click="exampleIndex = 0; examplesVisible = true">业务验收样例</el-button>
+          <el-button v-if="!isBatchRun && acceptanceExamples" size="small" :disabled="!testContextReady || executing || batchExecuting || testCaseLoading" @click="exampleIndex = 0; examplesVisible = true">业务验收样例</el-button>
+          <el-button v-if="isProduction" type="warning" plain :disabled="!canSubmitRun" :loading="runBusy === 'submit'" @click="submitRun">提交审批</el-button>
           <el-button
             type="primary"
             :loading="executing"
-            :disabled="!testContextReady || testCaseLoading || generatingMock"
+            :disabled="!canExecuteRun"
             @click="handleExecute"
-            v-permission="'rule:edit'"
           >
             <el-icon><el-icon-video-play /></el-icon> 执行测试
           </el-button>
-          <el-button link :disabled="testCaseLoading" @click="handleClear">清空输入</el-button>
+          <el-button link :disabled="testCaseLoading || executing" @click="isBatchRun ? setRunRows({ rows: [] }) : handleClear()">清空输入</el-button>
         </div>
       </div>
 
       <!-- 右侧：执行结果 -->
       <div class="test-right">
-        <div class="uiue-card test-result-card">
+        <batch-test-input v-if="isBatchRun" ref="batchInput" :key="runContext" :target="runTarget"
+          :blank-row="blankRunRow" :file-digest="runFileDigest" @uploading="onRunUpload"
+          :fields="runFields" :rows="runRows" :record="runRecord" :ready="testContextReady"
+          @replace="setRunRows" />
+        <div v-else class="uiue-card test-result-card">
           <div class="uiue-card-title">执行结果</div>
           <div v-if="!result && !executing" class="result-empty">
             <el-icon
@@ -325,9 +379,11 @@
             >
               <span v-if="resultThrottled">{{ executionStatusHint(result.executionStatus) }} </span>
               <span>耗时 {{ result.executeTimeMs }} ms</span>
+              <span v-if="result.traceId"> · 追踪号 {{ result.traceId }}</span>
             </el-alert>
 
-            <div class="test-validation-result" data-testid="test-validation-result">
+            <experiment-run-result v-if="isExperiment && runRecord?.experimentResult" :test-result="runRecord.experimentResult" />
+            <div v-if="!isExperiment" class="test-validation-result" data-testid="test-validation-result">
               <el-tag :type="validationStale ? 'info' : validationTagType(testValidation.status)">{{ validationStale ? '待重新校验' : validationLabel(testValidation.status) }}</el-tag>
               <p v-if="testValidation.status === 'FAILED' && !validationStale && (exampleHint || loadedTestCase?.description)">{{ exampleHint ? '排查位置' : '用例说明' }} · {{ exampleHint || loadedTestCase.description }}</p>
               <route-button v-if="testValidation.status === 'FAILED' && !validationStale && testedDesigner" link type="primary" :to="testedDesigner">查看本次测试的设计版本</route-button>
@@ -422,14 +478,16 @@
         </div>
       </div>
     </div>
-      </el-tab-pane>
+      </section>
       <el-tab-pane label="测试用例" name="cases" class="test-management management-table-region" lazy>
         <test-cases-panel ref="caseDirectory" v-if="activeTestTab === 'cases'" @apply="openCatalogCase" @default-saved="syncCatalogDefault">
           <template #toolbar-actions>
-            <el-button v-if="selectedRule" size="small" @click="openCaseTools">当前规则用例</el-button>
+            <el-button v-if="selectedRule && !isExperiment" size="small" @click="openCaseTools">当前规则用例</el-button>
           </template>
         </test-cases-panel>
-        <el-dialog v-if="selectedRule && activeTestTab === 'cases'" v-model="caseToolsVisible" :title="selectedRule.ruleName + ' · ' + selectedTestSourceLabel" width="min(760px, 94vw)" append-to-body>
+        <el-dialog v-if="selectedRule && !isExperiment && activeTestTab === 'cases'" v-model="caseToolsVisible" :title="selectedRule.ruleName + ' · ' + selectedTestSourceLabel" width="min(760px, 94vw)" append-to-body>
+          <el-alert v-if="!isProduction" type="warning" :closable="false" show-icon class="case-offline-warning"
+            title="离线输入包含进件时间、追踪号或来源替代值，仅适用于离线校验。需要发布回归证据时，请切换到生产调用，单独保存业务输入和预期，再提交审批并执行。" />
           <div class="case-actions">
               <el-button v-permission="'rule:edit'" link size="small" :disabled="testCaseLoading || savingCaseMode === 'UPDATE'" :loading="savingCaseMode === 'NEW'" @click="saveCurrentTestCase()"
                 ><el-icon><el-icon-star-off /></el-icon>
@@ -443,7 +501,7 @@
             本次统计仅对应所选用例，发布资格以当前修订的服务端预检为准。
             {{ batchStopRequested ? '已停止后续用例；已提交的请求会继续完成并保留结果。' : batchExecuting ? '正在执行当前用例。' : '批量执行结束。' }}
           </p>
-          <p v-if="testCases.length" class="fixed-case-empty">发布前须用已保存的草稿验证全部启用用例。临时修改的输入和预期仅用于本次测试。</p>
+          <p v-if="testCases.length" class="fixed-case-empty">批量执行用例仅做离线校验，不产生发布凭证。生产调用请先载入单笔测试并提交审批。</p>
           <div
             v-if="
               !testCasesLoading && !testCasesError && testCases.length === 0
@@ -535,6 +593,10 @@
         </el-dialog>
       </el-tab-pane>
     </el-tabs>
+    <test-history-picker v-if="sampleDialog" :target="runTarget" :fields="runFields" @apply="applyHistory" @close="sampleDialog = false" />
+    <el-dialog v-model="recordsVisible" title="测试记录" width="min(1080px, 96vw)" append-to-body destroy-on-close>
+      <test-run-records v-if="recordsVisible" :project-id="contextProjectId" @restore="restoreRun" />
+    </el-dialog>
     <el-dialog v-if="acceptanceExamples" v-model="examplesVisible" title="业务验收样例" width="min(640px, 94vw)" append-to-body>
       <p>这些样例适用于下列规则配置。请先核对当前修订的输入、输出与业务条件。</p>
       <p>{{ acceptanceExamples[0] }}</p>
@@ -551,6 +613,15 @@
 </template>
 
 <script>
+import ExperimentRunResult from './ExperimentRunResult.vue'
+import { getTestRunSchema, executeTestRun } from '@/api/testRuns'
+import { listExperiments } from '@/api/experiment'
+import ResourceVersionSelect from '@/components/common/ResourceVersionSelect.vue'
+import TestRunRecords from './TestRunRecords.vue'
+import BatchTestInput from './BatchTestInput.vue'
+import TestHistoryPicker from './TestHistoryPicker.vue'
+import testRunWorkspace from './testRunWorkspace'
+import { offlineDefaults } from './testRunTools'
 import { pageTabState } from '@/mixins/pageTabState'
 import TestCasesPanel from '@/components/test/TestCasesPanel.vue'
 import { generateTestInput } from '@/api/testData'
@@ -575,11 +646,9 @@ import {
   listRuleRevisions,
   listPublishedVersions,
   listInputFields,
-  getRuleTestSchema,
   listApiScenarios,
   createApiScenario,
   updateApiScenario,
-  executeApiScenarioValidated,
 } from '@/api/definition'
 import { getVariableOptions } from '@/api/variable'
 import { getDataObjectFieldOptions } from '@/api/dataObject'
@@ -603,6 +672,7 @@ import { normalizeProjectId, routeProjectId } from '@/utils/projectContext'
 import {
   normalizeTestSchema,
   schemaFieldsToTestFields,
+  readParamPath,
   flattenSchemaSample,
 } from '@/utils/testSchema'
 import {
@@ -611,8 +681,8 @@ import {
 } from '@/utils/testCaseTools'
 
 export default {
-  mixins: [pageTabState('activeTestTab', ['test', 'cases'])],
-  components: { TestCasesPanel, DismissibleGuidance, ExecutionImpactPanel, ProjectResourceSelect, RemoteFilterSelect, RegressionReportDrawer, RuleValidationReport,
+  mixins: [testRunWorkspace, pageTabState('activeTestTab', ['test', 'batch', 'cases'])],
+  components: { ExperimentRunResult, ResourceVersionSelect, TestRunRecords, BatchTestInput, TestHistoryPicker, TestCasesPanel, DismissibleGuidance, ExecutionImpactPanel, ProjectResourceSelect, RemoteFilterSelect, RegressionReportDrawer, RuleValidationReport,
     TraceTree,
     AsyncState,
     ConfigLayerGuide,
@@ -663,7 +733,6 @@ export default {
       inputExecutionIdentity: null,
       testRuntimeNodes: [],
       ruleContextRequestId: 0,
-      executionRequestId: 0,
       contextWarnings: [],
       executing: false,
       result: null,
@@ -710,6 +779,10 @@ export default {
       this.$store && this.$store.state.currentProject
     )
     this.contextProjectId = projectId
+    if (this.$route?.query?.targetType === 'EXPERIMENT') {
+      this.openExperimentLink(this.$route.query)
+      return
+    }
     if (projectId) this.applyProjectContext(projectId)
     else this.loadRulesByScope()
     this.loadVarMap()
@@ -719,7 +792,6 @@ export default {
     this.testSourcesRequestId++
     this.ruleContextRequestId++
     this.inputLoadRequestId++
-    this.executionRequestId++
     this.batchExecutionRequestId++
     this.testCasesRequestId++
     this.testCaseEditSession++
@@ -750,12 +822,13 @@ export default {
         ...(this.selectedProjectId ? { projectId: String(this.selectedProjectId) } : {}) } }
     },
     acceptanceExamples() {
+      if (this.isExperiment) return null
       return designerExamples[normalizeRuleModelType(this.inputExecutionIdentity?.modelType || this.selectedRule?.modelType)]
     },
     testCaseSaving() { return this.savingCaseMode !== null },
     testContextReady() {
       return !!this.selectedRuleId && !this.testSourcesLoading && !this.testSourcesError
-        && this.inputLoadState !== 'LOADING' && !(this.selectedExecutionSource && this.inputLoadState === 'ERROR')
+        && this.inputLoadState !== 'LOADING' && this.inputLoadState !== 'ERROR'
     },
     traceDesignMatches() {
       const digest = this.result?.executionIdentity?.modelDigest
@@ -769,6 +842,7 @@ export default {
       return this.testSourceOptions.find(item => item.value === this.selectedTestSourceValue)?.source || null
     },
     selectedTestSourceLabel() {
+      if (this.isExperiment) return this.experimentVersion.versionId ? '指定分流版本 #' + this.experimentVersion.versionId : '最新版（当前生产）'
       return this.testSourceOptions.find(item => item.value === this.selectedTestSourceValue)?.label || ''
     },
     resultThrottled() {
@@ -823,10 +897,11 @@ export default {
         return `已从${source}加载 ${this.params.length} 个参数；重新加载会保留已填写值。`
       }
       if (this.inputLoadState === 'EMPTY') {
-        return '该规则可能无需入参，也可以手动添加脚本所需参数。'
+        return this.isProduction ? '生产调用仅接受所选版本声明的业务入参，无入参时请保持空对象。'
+          : '该规则可能无需入参，也可以手动添加脚本所需参数。'
       }
       if (this.inputLoadState === 'ERROR') {
-        return this.inputLoadError || '无法确认规则需要哪些输入，可重试或手动添加参数。'
+        return this.inputLoadError || '无法确认当前版本需要哪些输入，请重新加载字段。'
       }
       return ''
     },
@@ -887,8 +962,7 @@ export default {
     },
     async onTestSourceChange() {
       const contextRequestId = ++this.ruleContextRequestId
-      this.resetExecutionState()
-      this.resetInputLoadState()
+      this.resetRunInputs()
       this.resetBatchResults()
       await Promise.all([this.loadFunctionNameMap(contextRequestId), this.loadVarMap(contextRequestId), this.loadVariables()])
     },
@@ -910,8 +984,9 @@ export default {
       this.loadedInputParamsJson = ''
     },
     unwrapValidatedResponse(response) {
-      const payload = this.unwrapResponse(response)
-      if (!payload || !payload.execution || typeof payload.responseJson !== 'string') throw new Error('测试服务未返回有效的执行结果')
+      const run = this.unwrapResponse(response)
+      const payload = { ...run, execution: run?.results?.[0] }
+      if (!payload.execution || typeof payload.responseJson !== 'string') throw new Error(payload.error || '测试服务未返回有效的执行结果')
       parseExecutionSnapshotJson(payload.responseJson)
       const allowed = ['PASSED', 'FAILED', 'NOT_CONFIGURED', 'INVALID', 'NOT_EVALUATED']
       const validation = payload.validation && allowed.includes(payload.validation.status)
@@ -943,6 +1018,7 @@ export default {
       await this.onProjectChange()
     },
     async loadRulesByScope() {
+      if (this.isExperiment && this.ruleScope === 'ALL') return this.loadRuleOptions(() => listExperiments({ pageNum: 1, pageSize: 20 }))
       if (this.ruleScope === 'ALL') {
         await this.loadRuleOptions(() =>
           listDefinitions({ pageNum: 1, pageSize: 20 })
@@ -981,7 +1057,7 @@ export default {
     },
     async loadVarMap(contextRequestId) {
       this.varMap = {}
-      if (this.selectedExecutionSource && this.selectedExecutionSource.sourceType !== 'WORKSPACE') return
+      if (this.isExperiment || this.selectedExecutionSource && this.selectedExecutionSource.sourceType !== 'WORKSPACE') return
       if (!this.selectedRuleId) return
       const ruleId = this.selectedRuleId
       try {
@@ -1006,7 +1082,7 @@ export default {
     },
     async loadFunctionNameMap(contextRequestId) {
       this.functionNameMap = {}
-      if (this.selectedExecutionSource && this.selectedExecutionSource.sourceType !== 'WORKSPACE') return
+      if (this.isExperiment || this.selectedExecutionSource && this.selectedExecutionSource.sourceType !== 'WORKSPACE') return
       if (!this.selectedRule) return
       const ruleId = this.selectedRuleId
       var pid = this.selectedRule.projectId
@@ -1096,7 +1172,7 @@ export default {
       }
       await this.loadProjectRules(this.selectedProjectId)
     },
-    async onRuleChange() {
+    async onRuleChange(version) {
       const contextRequestId = ++this.ruleContextRequestId
       this.selectedRule =
         this.rules.find((r) => String(r.id) === String(this.selectedRuleId)) || null
@@ -1106,6 +1182,13 @@ export default {
       this.resetExpectationContext()
       this.contextWarnings = []
       this.resetInputLoadState()
+      this.resetTestCases()
+      if (this.isExperiment) {
+        this.resetTestSources()
+        this.experimentVersion = version?.versionMode === 'FIXED' ? version : { versionId: null, versionMode: 'LATEST' }
+        if (this.selectedRule) await this.loadVariables()
+        return
+      }
       if (!await this.loadExecutionSources() || !this.isActiveRuleContext(contextRequestId, this.selectedRuleId)) return
       await Promise.all([
         this.loadFunctionNameMap(contextRequestId),
@@ -1115,6 +1198,7 @@ export default {
       ])
     },
     async loadProjectRules(projectId) {
+      if (this.isExperiment) return this.loadRuleOptions(() => listExperiments({ projectId, pageNum: 1, pageSize: 20 }))
       const targetProjectId = projectId
       return this.loadRuleOptions(() =>
         listProjectDefinitions(targetProjectId, {
@@ -1150,7 +1234,8 @@ export default {
       const params = { pageNum, pageSize, keyword: query || '', ...(this.ruleScope === 'GLOBAL' ? { scope: 'GLOBAL' } : {}) }
       const projectId = this.ruleScope === 'PROJECT' ? this.selectedProjectId : this.ruleScope === 'GLOBAL' ? this.contextProjectId : null
       try {
-        const response = projectId ? await listProjectDefinitions(projectId, params) : await listDefinitions(params)
+        const response = this.isExperiment ? await listExperiments({ ...params, projectId })
+          : projectId ? await listProjectDefinitions(projectId, params) : await listDefinitions(params)
         if (requestId !== this.ruleListRequestId) return { data: { records: [], total: 0 } }
         const data = response.data || {}
         const records = data.records || []
@@ -1187,7 +1272,7 @@ export default {
     async loadTestCases({ preserveSelection = false } = {}) {
       const selected = new Set(preserveSelection ? this.selectedTestCaseIds.map(String) : [])
       this.resetTestCases()
-      if (!this.selectedRuleId) return
+      if (!this.selectedRuleId || this.isExperiment) return
       const ruleId = this.selectedRuleId
       const requestId = ++this.testCasesRequestId
       this.testCasesLoading = true
@@ -1212,12 +1297,10 @@ export default {
     loadAcceptanceExample() {
       if (!this.testContextReady || !this.acceptanceExamples) return
       const [, input, expected] = this.acceptanceExamples[2][this.exampleIndex]
-      this.resetExecutionState()
       this.loadedTestCase = null
       this.loadedRequestJson = ''
       this.loadedInputParamsJson = ''
-      this.replaceParamsFromValues(input)
-      this.updateInputJson(stringifyExactJson(input, 2))
+      this.fillSample(input)
       this.expectationJson = '{"version":1,"mode":"SNAPSHOT"}'
       this.expectedSnapshotJson = stringifyExactJson({ success: true, result: expected }, 2)
       this.exampleHint = this.acceptanceExamples[1]
@@ -1278,6 +1361,11 @@ export default {
       }
     },
     async applyTestCase(testCase) {
+      if (this.isExperiment) return
+      if (this.isProduction) {
+        this.runMode = 'OFFLINE'
+        this.resetRunInputs()
+      }
       const ruleId = this.selectedRuleId
       const session = ++this.testCaseEditSession
       this.savingCaseMode = null
@@ -1292,8 +1380,7 @@ export default {
         const inputRequestId = this.inputLoadRequestId
         await loading
         if (!this.isActiveInputRequest(inputRequestId, ruleId) || session !== this.testCaseEditSession) return
-        this.replaceParamsFromValues(values)
-        this.updateInputJson(stringifyExactJson(values, 2))
+        this.fillSample(values)
         this.loadedTestCase = { ...testCase }
         this.loadedRequestJson = testCase.requestJson
         this.loadedInputParamsJson = stringifyExactJson(values)
@@ -1302,14 +1389,14 @@ export default {
       }
     },
     async executeSelectedTestCases() {
-      if (this.batchExecuting || !this.testContextReady) return
+      if (this.batchExecuting || !this.testContextReady || this.isExperiment) return
       const selected = this.testCases.filter(
         (testCase) => this.selectedTestCaseIds.indexOf(testCase.id) >= 0
       ).map(testCase => ({ ...testCase }))
       if (selected.length === 0) return
       const ruleId = this.selectedRuleId
-      const projectId = this.selectedProjectId
-      const source = this.selectedExecutionSource ? { ...this.selectedExecutionSource } : null
+      const target = { ...this.runTarget, batch: false, mode: 'OFFLINE' }
+      const source = target.executionSource
       const requestId = ++this.batchExecutionRequestId
       this.batchExecuting = true
       this.batchTotal = selected.length
@@ -1319,12 +1406,12 @@ export default {
         for (const testCase of selected) {
           if (this.batchStopRequested || !this.isActiveBatchExecution(requestId, ruleId)) break
           try {
-            const actual = await executeApiScenarioValidated(
-              ruleId,
-              { ...(source ? { executionSource: source } : {}), scenarioId: testCase.id, projectId: projectId || undefined, requestJson: testCase.requestJson || '{}',
-                expectationJson: testCase.expectationJson ?? '{"version":1,"mode":"SNAPSHOT"}', expectedResponseJson: testCase.responseJson || '{}' },
-              this.requestTimeoutMs
-            )
+            const actual = await executeTestRun({
+              request: { ...target, rows: [{ ...offlineDefaults(), ...scenarioParams(testCase.requestJson) }] },
+              scenarioId: testCase.id,
+              expectationJson: testCase.expectationJson ?? '{"version":1,"mode":"SNAPSHOT"}',
+              expectedResponseJson: testCase.responseJson || '{}',
+            }, this.requestTimeoutMs)
             if (!this.isActiveBatchExecution(requestId, ruleId)) return
             const payload = this.unwrapValidatedResponse(actual)
             requireExecutionIdentity(payload.execution.executionIdentity, ruleId, source)
@@ -1399,6 +1486,7 @@ export default {
       }
     },
     async loadInputVariables() {
+      this.invalidateRun()
       if (!this.selectedRule || !this.selectedRuleId) {
         this.resetInputLoadState()
         return
@@ -1423,16 +1511,20 @@ export default {
       this.inputLoadSource = ''
       this.inputLoadWarnings = []
       try {
-        var schema = normalizeTestSchema(
-          await getRuleTestSchema({
-            targetType: 'RULE',
-            targetId: ruleId,
-            ...(source ? { executionSource: source, includeDesign: true } : {}),
-            ...(source && this.selectedProjectId ? { projectId: this.selectedProjectId } : {}),
-          })
-        )
+        const response = await getTestRunSchema(this.runTarget)
+        // 本入口按模式展示完整输入清单。无历史样本的字段也应允许用户手动补值。
+        const raw = this.unwrapResponse(response)
+        if (!Array.isArray(raw?.inputs)) throw new Error('测试字段响应不完整，请重试')
+        const schema = normalizeTestSchema({ ...raw, generatedExamples: false })
         if (!this.isActiveInputRequest(requestId, ruleId)) return
-        if (source?.sourceType !== 'WORKSPACE' || schema.executionIdentity) requireExecutionIdentity(schema.executionIdentity, ruleId, source)
+        if (this.isExperiment) {
+          const version = this.experimentVersion.versionId
+          const identity = schema.executionIdentity
+          if (version ? identity?.sourceType !== 'VERSION' || String(identity.sourceId) !== String(version) : identity?.sourceType !== 'LATEST') {
+            throw new Error('测试响应与本次选择的分流版本不一致，请重新加载后测试')
+          }
+        } else if (source?.sourceType !== 'WORKSPACE' || schema.executionIdentity) requireExecutionIdentity(schema.executionIdentity, ruleId, source)
+        this.runFields = schema.inputs
         this.inputExecutionIdentity = schema.executionIdentity || null
         this.testRuntimeNodes = schema.runtimeNodes || []
         this.applyTestDesign(schema.modelJson)
@@ -1443,29 +1535,30 @@ export default {
         this.appendWarnings(warnings, schema.diagnostics)
         var schemaFields = schemaFieldsToTestFields(schema.inputs)
         // 与规则详情测试弹窗共用 Schema、字段转换和嵌套样例生成逻辑。
-        if (schema.savedDefault && !previousValues.size) {
-          this.replaceParamsFromValues(schema.sampleParams)
-          this.commitInputLoad(requestId,ruleId,this.params,'SCHEMA',warnings)
-          this.updateInputJson(stringifyExactJson(schema.sampleParams, 2))
-          return
+        if (this.isExperiment && !schemaFields.length && schema.inputs.length) {
+          warnings.push('缺少有效字段路径，无法生成字段化入参。请在 JSON 编辑中核对输入。')
+          this.inputMode = 'json'
         }
         if (schemaFields.length > 0) {
-          var schemaValues = flattenSchemaSample(
-            schemaFields,
-            schema.sampleParams
-          )
-          var schemaParams = schemaFields.map((field) => {
+          const defaults = this.isProduction ? {} : offlineDefaults()
+          const schemaParams = schemaFields.map((field) => {
+            const sample = readParamPath(schema.sampleParams, field.fieldName)
+            const initial = field.refType === 'SYSTEM' ? defaults[field.fieldName]
+              : sample !== undefined ? sample : field.sourceType === 'MODEL' ? undefined
+                : this.isExperiment && (field.sourceType === 'INPUT' || !field.sourceType)
+                  ? flattenSchemaSample([field], {})[field.fieldName] : null
             return {
               key: field.fieldName,
               label: field.fieldLabel,
               value: previousValues.has(field.fieldName)
                 ? previousValues.get(field.fieldName)
-                : this.caseDisplayValue(schemaValues[field.fieldName]),
+                : this.caseDisplayValue(initial),
               type: field.fieldType,
               refType: field.refType || '',
+              sourceType: field.sourceType || '',
               example: field.exampleValue || '',
               fromVar: true,
-              options: field.validValues || [],
+              options: this.inputOptions(field),
             }
           })
           this.commitInputLoad(
@@ -1500,13 +1593,13 @@ export default {
           )
           return
         }
-        if (schema.generatedExamples || source && source.sourceType !== 'WORKSPACE') {
+        if (raw.generatedExamples || source || this.isProduction || this.isExperiment) {
           this.commitInputLoad(requestId, ruleId, manualParams, 'SCHEMA', warnings)
           return
         }
       } catch (e) {
         if (!this.isActiveInputRequest(requestId, ruleId)) return
-        if (source && source.sourceType !== 'WORKSPACE') {
+        if (source || this.isProduction || this.isExperiment) {
           this.inputLoadState = 'ERROR'
           this.inputLoadError = this.requestErrorMessage(e, '所选版本的测试字段读取失败')
           return
@@ -1681,9 +1774,35 @@ export default {
         options: [],
       })
     },
+    inputOptions(field) {
+      return field.validValues.map(item => {
+        const value = item?.optionValue ?? item
+        let optionValue = value
+        if (['BOOLEAN', 'BOOL'].includes(field.fieldType)) {
+          optionValue = ['true','1'].includes(String(value).toLowerCase())
+        } else if (this.isNumberType(field.fieldType)) optionValue = String(value)
+        const optionLabel = item?.optionLabel ? item.optionLabel + ' (' + value + ')' : String(value)
+        return { optionValue, optionLabel }
+      })
+    },
+    complexType(type) { return ['LIST', 'ARRAY', 'VECTOR', 'OBJECT', 'MAP'].includes(type) },
+    validateComplex(type, key, value) {
+      if (value == null || !this.complexType(type)) return
+      if (['LIST', 'ARRAY', 'VECTOR'].includes(type)) {
+        if (!Array.isArray(value)) throw new Error('字段 ' + key + ' 请输入 JSON 数组')
+      } else if (typeof value !== 'object' || Array.isArray(value) || isExactNumber(value)) {
+        throw new Error('字段 ' + key + ' 请输入 JSON 对象')
+      }
+    },
+    complexFieldError(param) {
+      try { this.buildFormParamMap([param]); return '' } catch (error) { return error.message }
+    },
     parseInputJson() {
       const value = parseExactJson(this.paramsJson)
       if (!value || typeof value !== 'object' || Array.isArray(value) || isExactNumber(value)) throw new Error('输入参数必须是 JSON 对象')
+      for (const field of this.runFields) {
+        this.validateComplex(field.valueType, field.scriptName, readParamPath(value, field.scriptName))
+      }
       return value
     },
     updateInputJson(value) {
@@ -1720,9 +1839,7 @@ export default {
         try { values = parseExactJson(sample.requestJson).params }
         catch { continue }
         if (!values || typeof values !== 'object' || Array.isArray(values) || isExactNumber(values)) continue
-        this.replaceParamsFromValues(values)
-        this.updateInputJson(stringifyExactJson(values, 2))
-        this.resetExecutionState()
+        this.fillSample(values)
         this.notifySuccess('已载入样例：' + sample.scenarioName)
         return
       }
@@ -1741,9 +1858,7 @@ export default {
         requireExecutionIdentity(data.executionIdentity,ruleId,source)
         if (this.inputExecutionIdentity?.modelDigest && data.executionIdentity.modelDigest !== this.inputExecutionIdentity.modelDigest) throw new Error('测试版本已更新，请重新加载字段')
         const values = parseExactJson(data.paramsJson)
-        this.replaceParamsFromValues(values)
-        this.updateInputJson(stringifyExactJson(values, 2))
-        this.resetExecutionState()
+        this.fillSample(values)
       } catch (e) { this.notifyError(this.requestErrorMessage(e, '测试输入生成失败')) }
       finally { this.generatingMock = false }
     },
@@ -1758,12 +1873,15 @@ export default {
     },
     syncCatalogDefault(row,json) {
       if (row.type !== 'RULE' || String(this.selectedRuleId) !== String(row.ownerId)) return
-      this.replaceParamsFromValues(parseExactJson(json))
-      this.updateInputJson(json)
-      this.resetExecutionState()
+      if (this.isExperiment || this.isProduction) return
+      this.fillSample(parseExactJson(json))
     },
     async openCatalogCase(row) {
+      const session = ++this.testCaseEditSession
       const { data: rule } = await getDefinition(row.ownerId)
+      if (session !== this.testCaseEditSession || this.activeTestTab !== 'cases') return
+      this.targetType = 'RULE'
+      this.runMode = 'OFFLINE'
       const ownerProject = rule.scope === 'PROJECT' ? rule.projectId : null
       this.ruleScope = ownerProject && String(ownerProject) === String(this.contextProjectId) ? 'PROJECT' : 'ALL'
       this.selectedProjectId = this.ruleScope === 'PROJECT' ? ownerProject : null
@@ -1776,66 +1894,19 @@ export default {
       if (saved) await this.applyTestCase(saved)
       else this.notifyWarning('用例加载失败，请刷新用例列表')
     },
-    async handleExecute() {
-      if (!this.testContextReady || this.testCaseLoading || this.executing) return
-      const editorCheck = this.$refs.expectationEditor?.validate?.()
-      if (editorCheck && !editorCheck.valid) { this.notifyWarning(editorCheck.errors[0]); return }
-      const ruleId = this.selectedRuleId
-      const projectId = this.selectedProjectId
-      const source = this.selectedExecutionSource ? { ...this.selectedExecutionSource } : null
-      const requestId = ++this.executionRequestId
-      let requestJson
-      try {
-        requestJson = this.buildRequestJson()
-        this.executedInputParamsJson = stringifyExactJson(this.buildParamMap())
-      } catch (error) { this.notifyWarning(error.message); return }
-      const expectationJson = this.expectationJson ?? '{"version":1,"mode":"SNAPSHOT"}'
-      const expectedResponseJson = this.expectedSnapshotJson
-      const configuredExpectation = this.expectationJson
-      this.executing = true
-      this.result = null
-      this.lastRawResponse = null
-      this.lastRawResponseJson = ''
-      try {
-        const request = { requestJson, expectationJson, expectedResponseJson, ...(source ? { executionSource: source } : {}) }
-        if (projectId) {
-          request.projectId = projectId
-        }
-        const res = await executeApiScenarioValidated(
-          ruleId,
-          request,
-          this.requestTimeoutMs
-        )
-        if (!this.isActiveExecution(requestId, ruleId, projectId)) return
-        const payload = this.unwrapValidatedResponse(res)
-        requireExecutionIdentity(payload.execution.executionIdentity, ruleId, source)
-        this.lastRawResponse = { data: payload.execution }
-        this.lastRawResponseJson = payload.responseJson
-        this.result = normalizeTestResult(payload.execution)
-        this.testValidation = payload.validation
-        this.executedExpectationJson = configuredExpectation
-        this.executedExpectedSnapshotJson = expectedResponseJson
-        // 执行完成后切换到追踪树标签页
-        this.traceTab = 'tree'
-      } catch (e) {
-        if (!this.isActiveExecution(requestId, ruleId, projectId)) return
-        this.lastRawResponse = null
-        this.lastRawResponseJson = ''
-        this.testValidation = { status: 'NOT_EVALUATED', message: '执行请求未完成，未进行预期校验', checks: [], diffs: [] }
-        this.result = {
-          success: false,
-          errorMessage: e.message || '执行异常',
-          executeTimeMs: 0,
-        }
-      } finally {
-        if (this.isActiveExecution(requestId, ruleId, projectId)) {
-          this.executing = false
-        }
-      }
-    },
     handleClear() {
-      this.params = []
-      this.updateInputJson('{}')
+      if (this.runFields.some(field => field.scriptName === 'trace_id')) {
+        const values = offlineDefaults()
+        this.params = this.params.filter(p => p.fromVar).map(p => ({
+          ...p, value: p.refType === 'SYSTEM' ? values[p.key] : p.sourceType === 'MODEL' ? undefined : null,
+          fromCase: false,
+        }))
+        this.updateInputJson(stringifyExactJson(this.buildFormParamMap(), 2))
+      } else {
+        this.params = []
+        this.updateInputJson('{}')
+      }
+      this.invalidateRun()
       this.resetExecutionState()
     },
     handleClearParams() {
@@ -1848,6 +1919,7 @@ export default {
     },
     resetInputLoadState() {
       this.applyTestDesign(null)
+      this.runFields = []
       this.testRuntimeNodes = []
       this.inputExecutionIdentity = null
       ++this.inputLoadRequestId
@@ -1857,7 +1929,6 @@ export default {
       this.inputLoadWarnings = []
     },
     resetExecutionState() {
-      ++this.executionRequestId
       this.executing = false
       this.result = null
       this.lastRawResponse = null
@@ -1888,13 +1959,6 @@ export default {
       return (
         requestId === this.batchExecutionRequestId &&
         String(ruleId) === String(this.selectedRuleId)
-      )
-    },
-    isActiveExecution(requestId, ruleId, projectId) {
-      return (
-        requestId === this.executionRequestId &&
-        String(ruleId) === String(this.selectedRuleId) &&
-        String(projectId || '') === String(this.selectedProjectId || '')
       )
     },
     commitInputLoad(requestId, ruleId, params, source, warnings) {
@@ -1968,11 +2032,14 @@ export default {
           val = val === undefined ? undefined : cloneExactJson(p.caseValue)
         } else if (this.isNumberType(p.type) && val !== '' && val != null) {
           val = isExactNumber(val) ? val : createExactNumber(typeof val === 'number' ? exactNumberText(val) : String(val))
-        } else if (p.type === 'BOOLEAN' && val !== '' && val != null) {
+        } else if (['BOOLEAN', 'BOOL'].includes(p.type) && val !== '' && val != null) {
           val = val === true || val === 'true'
-        } else if (['LIST', 'ARRAY', 'OBJECT', 'MAP'].includes(p.type) && typeof val === 'string' && val !== '') {
+        } else if (this.complexType(p.type) && typeof val === 'string' && val !== '') {
           val = parseExactJson(val)
         }
+        if (val === undefined) continue
+        if (p.fromVar && val === '' && p.type !== 'STRING') val = null
+        this.validateComplex(p.type, p.key, val)
         this.setParamValue(paramMap, p.key, val, p.fromCase && p.key === p.caseKey ? p.casePath : null)
       }
       return paramMap
@@ -2017,6 +2084,7 @@ export default {
     },
     ruleOptionLabel(rule) {
       if (!rule) return ''
+      if (this.isExperiment) return [rule.experimentName, rule.experimentCode].filter(Boolean).join(' · ')
       const name = rule.ruleName || ''
       const code = rule.ruleCode ? ' (' + rule.ruleCode + ')' : ''
       if (rule.scope === 'GLOBAL') return '[全局] ' + name + code
@@ -2086,6 +2154,31 @@ export default {
 }
 .test-workspace > :deep(.config-layer-guide) { flex-shrink: 0; }
 .test-management { overflow: auto; }
+.execution-identity {
+  display: grid;
+  gap: 4px;
+  font-size: 12px;
+  padding: 12px;
+  line-height: 1.6;
+  background: var(--tianshu-info-bg);
+  color: var(--tianshu-info-text);
+  overflow-wrap: anywhere;
+}
+.run-heading, .run-status {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  flex-shrink: 0;
+  color: var(--tianshu-text-secondary);
+  font-size: 12px;
+  padding-bottom: 12px;
+  overflow-wrap: anywhere;
+}
+.run-heading > span { flex: 1 1 240px; }
+.run-heading .production-note { color: var(--tianshu-warning-text); }
+.run-field { margin-top: 8px; font-size: 12px; overflow-wrap: anywhere; }
+.test-workspace > :deep(.execution-impact) { max-height: 24vh; overflow: auto; flex-shrink: 0; }
 .test-layout {
   display: flex;
   flex: 1;
@@ -2163,6 +2256,7 @@ export default {
   font-size: 12px;
   line-height: 20px;
 }
+.case-offline-warning { margin-bottom: 12px; }
 .case-actions {
   display: flex;
   flex-wrap: wrap;

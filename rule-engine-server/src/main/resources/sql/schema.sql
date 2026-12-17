@@ -1293,6 +1293,47 @@ CREATE TABLE IF NOT EXISTS `rule_function_version` (
   KEY `idx_function_version_time` (`function_id`, `publish_time`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='函数版本历史表';
 
+CREATE TABLE IF NOT EXISTS `rule_test_run` (
+  `id` CHAR(36) NOT NULL COMMENT '测试任务唯一标识，生产调用同时作为一次性审批单号',
+  `project_id` BIGINT DEFAULT NULL COMMENT '实际执行项目主键，空表示全局范围',
+  `target_type` VARCHAR(16) NOT NULL COMMENT '执行目标类型，区分规则和分流实验',
+  `target_id` BIGINT NOT NULL COMMENT '与目标类型配套的规则或实验主键',
+  `target_name` VARCHAR(255) NOT NULL COMMENT '申请测试时的目标名称快照',
+  `actor_user_id` BIGINT NOT NULL COMMENT '发起测试的控制台账户主键',
+  `applicant` VARCHAR(128) NOT NULL COMMENT '申请人当时的操作人名称',
+  `reviewer_id` BIGINT DEFAULT NULL COMMENT '批准或驳回生产测试的账户主键',
+  `reviewer` VARCHAR(128) DEFAULT NULL COMMENT '审核时的操作人名称',
+  `review_comment` VARCHAR(1024) DEFAULT NULL COMMENT '生产测试审批意见',
+  `mode` VARCHAR(16) NOT NULL COMMENT '测试执行模式，区分离线测试和生产调用',
+  `batch` TINYINT NOT NULL COMMENT '是否为批量测试，零表示单笔',
+  `row_count` INT NOT NULL COMMENT '提交时冻结的订单总笔数',
+  `request_digest` CHAR(64) NOT NULL COMMENT '申请目标、模式、完整输入与原始文件摘要的联合摘要',
+  `target_digest` CHAR(64) NOT NULL COMMENT '审批时校验的执行版本及绑定依赖摘要',
+  `snapshot_cipher` LONGTEXT NOT NULL COMMENT '加密的测试输入及模板列定义，供执行和回填使用',
+  `summary_cipher` LONGTEXT DEFAULT NULL COMMENT '当前批次按调用路径汇总的加密统计结果，不保存逐单追踪树',
+  `status` VARCHAR(16) NOT NULL COMMENT '测试申请、执行及终止状态，批准后仅能领取一次',
+  `error_message` VARCHAR(512) DEFAULT NULL COMMENT '测试任务未能完成的原因摘要',
+  `created_at` DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6) COMMENT '提交审批或创建离线批次的时间',
+  `reviewed_at` DATETIME(6) DEFAULT NULL COMMENT '批准或驳回生产测试的时间',
+  `started_at` DATETIME(6) DEFAULT NULL COMMENT '测试任务被领取并开始执行的时间',
+  `updated_at` DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6) ON UPDATE CURRENT_TIMESTAMP(6) COMMENT '任务状态或处理进度最后变动时间',
+  PRIMARY KEY (`id`),
+  KEY `idx_test_owner_time` (`actor_user_id`,`created_at`),
+  KEY `idx_test_review` (`mode`,`status`,`project_id`,`created_at`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='控制台生产测试一次性审批和批量测试任务';
+
+CREATE TABLE IF NOT EXISTS `rule_test_result` (
+  `run_id` CHAR(36) NOT NULL COMMENT '结果所属的测试任务标识',
+  `row_no` INT NOT NULL COMMENT '样本在本批输入中的顺序，从一开始',
+  `trace_id` VARBINARY(512) DEFAULT NULL COMMENT '原单或本次生产执行的追踪号，按原始文本字节在批内唯一',
+  `started_at` DATETIME(6) NOT NULL COMMENT '引擎接收本笔测试的实际时间',
+  `success` TINYINT NOT NULL COMMENT '引擎是否成功执行，与业务通过或拒绝无关',
+  `result_cipher` LONGTEXT NOT NULL COMMENT '加密的逐单业务结果及必要错误说明，不含过程追踪和调用报文',
+  PRIMARY KEY (`run_id`,`row_no`),
+  UNIQUE KEY `uk_test_run_trace` (`run_id`,`trace_id`),
+  CONSTRAINT `fk_test_result_task` FOREIGN KEY (`run_id`) REFERENCES `rule_test_run` (`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='测试任务可下载的逐单结果';
+
 CREATE TABLE IF NOT EXISTS `rule_execution_log` (
   `es_order_checked` TINYINT NOT NULL DEFAULT 0 COMMENT '本次执行审计入参的订单号是否已核对，零表示等待后台核对',
   `es_order_no` VARCHAR(256) DEFAULT NULL COMMENT '从本次执行已留存入参中提取的业务订单号，用于关联同项目的模块调用',
