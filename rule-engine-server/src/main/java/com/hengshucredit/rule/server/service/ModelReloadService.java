@@ -32,7 +32,7 @@ import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 
-/** 审批事务提交后按真实生产版本预热；各节点在写事务之外各自建立推理会话。 */
+/** 发布节点在提交前按新快照预热，事务成功后通知其余节点加载同一版本。 */
 @Service
 public class ModelReloadService implements MessageListener {
     private static final Logger log = LoggerFactory.getLogger(ModelReloadService.class);
@@ -62,17 +62,28 @@ public class ModelReloadService implements MessageListener {
      * @param version 需要定位的版本号
      */
     public void afterPublication(long id, int version) {
-        Runnable committed = () -> {
-            enqueue(id, version, false);
+        Runnable broadcast = () -> {
             try { redis.convertAndSend(CHANNEL, node + ":" + id + ":" + version); }
             catch (RuntimeException error) { log.warn("无法广播模型热加载 modelId={} version={}", id, version, error); }
         };
         if (TransactionSynchronizationManager.isSynchronizationActive()) {
             TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
-                /** 事务提交后再执行后续操作。 */
-                @Override public void afterCommit() { committed.run(); }
+                private boolean prepared;
+                /** 当前事务可读到自己的新快照，其他请求仍读取上次已提交版本。预热异常阻止提交。 */
+                @Override public void beforeCommit(boolean readOnly) {
+                    loadCurrent(id, version, false);
+                    prepared = true;
+                }
+                /** 只广播已提交的版本。非标准事务适配器未触发预提交回调时仍在本地补载。 */
+                @Override public void afterCommit() {
+                    if (!prepared) enqueue(id, version, false);
+                    broadcast.run();
+                }
             });
-        } else committed.run();
+        } else {
+            loadCurrent(id, version, false);
+            broadcast.run();
+        }
     }
 
     /**

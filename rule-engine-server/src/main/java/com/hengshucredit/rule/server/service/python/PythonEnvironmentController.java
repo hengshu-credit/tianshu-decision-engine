@@ -8,6 +8,8 @@ import com.hengshucredit.rule.server.security.RequirePermission;
 import com.hengshucredit.rule.server.service.RuleModelService;
 import org.springframework.web.bind.annotation.*;
 import java.util.List;
+import java.util.Objects;
+import java.util.Set;
 
 /** 控制台管理 Python 环境的入口。构建提交给运行时，发布、退役和模型迁移交给治理流程审批。 */
 @RestController
@@ -71,6 +73,25 @@ public class PythonEnvironmentController {
     @GetMapping("/profiles")
     @RequirePermission("model:view")
     public ApiResponse<JSONArray> profiles() { return ApiResponse.ok(runtime.profiles()); }
+
+    /**
+     * 从受管软件源读取可选版本，私有包按所属项目隔离。
+     * @param projectId 环境所属项目，全局为空
+     * @param name 包名
+     * @param newerThan 升级时指定的当前版本
+     * @return 与构建目标平台兼容的版本列表
+     */
+    @GetMapping("/package-versions")
+    @RequirePermission("model:python-code")
+    public ApiResponse<JSONArray> packageVersions(@RequestParam(required = false) Long projectId,
+            @RequestParam String name, @RequestParam(defaultValue = "") String newerThan) {
+        models.requirePythonManagement();
+        check("model:view", projectId);
+        check("model:upload", projectId);
+        if (name.isBlank() || name.length() > 200 || newerThan.length() > 128)
+            throw new IllegalArgumentException("请核对依赖包名和版本");
+        return ApiResponse.ok(runtime.packageVersions(projectId, name.strip(), newerThan.strip()));
+    }
 
     /**
      * 分页查看绑定该环境的已发布模型，当前版本优先展示。
@@ -156,6 +177,46 @@ public class PythonEnvironmentController {
         check("model:upload", build.projectId());
         if (build.name() == null || build.requirements() == null) throw new IllegalArgumentException("请填写环境名称和依赖");
         return ApiResponse.ok(runtime.build(build.projectId(), build.name(), build.requirements(), build.profile()));
+    }
+
+    /**
+     * @param projectId 原版本所属项目，全局环境为空
+     * @param operation ADD、REMOVE、REINSTALL 或 UPGRADE
+     * @param packageName 依赖包名
+     * @param version 升级的可选目标版本
+     * @param requirements 批量新增的依赖声明，含空行及注释，以便定位错误行
+     */
+    public record DependencyChange(Long projectId, String operation, String packageName, String version, List<String> requirements) {}
+
+    /**
+     * 从用户可见且可构建的源版本派生候选环境。项目目录也能读取全局环境，必须核对实际归属。
+     *
+     * @param id 源环境的冻结版本标识
+     * @param change 批量新增或单包变更请求
+     * @return 可通过已有构建进度接口跟踪的任务
+     */
+    @PostMapping("/{id}/dependencies")
+    @RequirePermission("model:python-code")
+    public ApiResponse<JSONObject> changeDependency(@PathVariable String id, @RequestBody DependencyChange change) {
+        models.requirePythonManagement();
+        check("model:upload", change.projectId());
+        List<String> lines = change.requirements() == null ? List.of() : change.requirements();
+        String name = Objects.toString(change.packageName(), "").strip();
+        String version = Objects.toString(change.version(), "").strip();
+        boolean batch = "ADD".equals(change.operation());
+        if (!id.matches("[0-9a-f]{64}") || change.operation() == null
+                || !Set.of("ADD", "REMOVE", "REINSTALL", "UPGRADE").contains(change.operation())
+                || batch && (lines.isEmpty() || !name.isEmpty() || !version.isEmpty())
+                || !batch && (!lines.isEmpty() || name.isEmpty())
+                || name.length() > 200 || version.length() > 128 || lines.size() > 400
+                || lines.stream().anyMatch(line -> line == null || line.length() > 1024 || line.contains("\n") || line.contains("\r"))) {
+            throw new IllegalArgumentException("请核对环境版本、依赖操作、包名和目标版本");
+        }
+        JSONObject source = detail(id, change.projectId()).getData();
+        if (!Objects.equals(source.getLong("projectId"), change.projectId())) {
+            throw new IllegalArgumentException("请在环境所属项目内管理依赖");
+        }
+        return ApiResponse.ok(runtime.changeDependency(change.projectId(), id, change.operation(), name, version, lines));
     }
     /**
      * 轮询构建作业，完成时把运行时返回的环境清单同步到治理库。

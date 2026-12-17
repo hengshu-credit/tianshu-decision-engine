@@ -254,6 +254,38 @@ public final class PythonRuntimeClient {
                 .setProfile(profile == null ? "custom" : profile).addAllRequirements(requirements).build();
         return json(control(first(), s -> s.buildEnvironment(request)));
     }
+
+    /**
+     * 通过管理通道提交批量新增或单包变更，原依赖清单由运行时按源版本读取。
+     *
+     * @param owner 环境实际所属项目，全局为空
+     * @param source 原环境版本标识
+     * @param operation 依赖操作类型
+     * @param packageName 包名
+     * @param version 目标版本，空串按受管源解析
+     * @param lines 批量新增的依赖声明，其他操作为空列表
+     * @return 环境构建任务
+     */
+    public JSONObject changeDependency(Long owner, String source, String operation, String packageName, String version,
+                                       List<String> lines) {
+        var request = DependencyRequest.newBuilder().setProjectId(project(owner)).setSourceId(source)
+                .setOperation(operation).setPackageName(packageName).setVersion(version).addAllRequirements(lines).build();
+        return json(control(first(), s -> s.changeDependency(request)));
+    }
+
+    /**
+     * 向受管运行时查询兼容当前解释器的依赖版本。
+     * @param owner 所属项目，全局为空
+     * @param name 包名
+     * @param newerThan 原版本，仅升级时指定
+     * @return 按版本从高到低排序的候选项
+     */
+    public JSONArray packageVersions(Long owner, String name, String newerThan) {
+        var request = PackageVersionRequest.newBuilder().setProjectId(project(owner)).setPackageName(name)
+                .setNewerThan(newerThan).build();
+        Document result = control(first(), s -> s.withDeadlineAfter(10, TimeUnit.SECONDS).packageVersions(request));
+        return JSON.parseArray(result.getJson().toStringUtf8());
+    }
     /**
      * 用项目与任务标识查询已提交的环境构建。
      *
@@ -455,9 +487,26 @@ public final class PythonRuntimeClient {
      * @param model 绑定冻结执行身份的模型
      */
     public void verifyReady(RuleModel model) {
-        ModelKey key = boundKey(model);
+        requireReady(boundKey(model));
+    }
+
+    /**
+     * 按冻结身份验证每个推理节点。多节点可能串行恢复大模型，切换前再以共享短期限续期，
+     * 防止先完成节点的候选保护在等待后续节点时过期。
+     *
+     * @param key 已验签的线上或候选模型执行身份
+     */
+    void requireReady(ModelKey key) {
+        requireEnabled();
         for (Node node : nodes) if (!json(control(node, s -> s.ensureReady(key))).getBooleanValue("ready"))
             throw new IllegalStateException("Python 模型尚未完成预热");
+        if (nodes.size() > 1) {
+            var deadline = io.grpc.Deadline.after(10, TimeUnit.SECONDS);
+            for (Node node : nodes) {
+                if (!json(control(node, s -> s.withDeadline(deadline).ensureReady(key))).getBooleanValue("ready"))
+                    throw new IllegalStateException("Python 模型在切换前未能保持全部节点就绪");
+            }
+        }
     }
 
     /** 供试跑回调使用的单次预测入口，节点和执行身份已由客户端绑定。 */

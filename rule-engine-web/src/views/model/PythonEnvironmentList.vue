@@ -14,14 +14,16 @@
       <div class="uiue-btn-bar"><div class="btn-right">
         <table-column-settings v-model="columns" :columns="allColumns" storage-key="tianshu:table-columns:python-environments" />
         <el-button size="small" @click="load">刷新</el-button>
-        <el-button v-if="canBuild" size="small" type="primary" @click="openBuild()">构建环境</el-button>
+        <el-button v-if="canBuild" size="small" type="primary" :disabled="busy" @click="openBuild()">构建环境</el-button>
       </div></div>
     </div>
     <el-alert v-if="error" type="error" :title="error" :closable="false" />
-    <el-alert v-if="job" class="python-job" :title="'环境构建 · ' + jobLabel" :type="jobType" :closable="false">
+    <el-alert v-if="job" class="python-job" :title="jobTitle" :type="jobType" :closable="false">
       <p v-if="job.detail">{{ job.detail }}</p>
       <span>任务 {{ job.jobId }}</span>
       <el-button v-if="jobError" link @click="pollJob">重新获取状态</el-button>
+      <el-button v-if="job.state === 'READY' && job.environment" link type="primary"
+        @click="openDetail(job.environment)">查看结果版本依赖</el-button>
     </el-alert>
     <el-table :data="pageItems" class="management-table" size="small" border show-overflow-tooltip empty-text="当前范围没有匹配的环境版本">
       <template v-for="key in (columns || allColumns.map(item => item.key))" :key="key">
@@ -32,7 +34,7 @@
           <template #default="{ row }">{{ projectName(row.projectId) }}</template>
         </el-table-column>
         <el-table-column v-else-if="key === 'count'" label="依赖数" width="85">
-          <template #default="{ row }">{{ row.dependencies?.length ?? '—' }}</template>
+          <template #default="{ row }"><el-button link type="primary" aria-label="查看依赖管理" @click="openDetail(row)">{{ row.dependencies?.length ?? '—' }}</el-button></template>
         </el-table-column>
         <el-table-column v-else-if="key === 'state'" label="发布状态" width="108">
           <template #default="{ row }"><el-tag size="small" :type="stateOf(row) === 'ACTIVE' ? 'success' : 'info'">{{ stateLabels[stateOf(row)] || '未报告' }}</el-tag></template>
@@ -43,7 +45,7 @@
         fixed="right" class-name="table-operation-column" :show-overflow-tooltip="false">
         <template #default="{ row }">
           <el-button link type="primary" @click="openDetail(row)">详情</el-button>
-          <el-button v-if="canBuild" link type="primary" @click="openBuild(row)">克隆</el-button>
+          <el-button v-if="canBuild" link type="primary" :disabled="busy" @click="openBuild(row)">克隆</el-button>
           <resource-version-manager v-if="row.resourceId" resource-type="PYTHON_ENVIRONMENT" :resource-id="row.resourceId" @changed="load" />
           <el-button v-if="canSubmit(row) && ['BUILT','EDITING'].includes(stateOf(row))" link type="primary"
             :loading="publicationId === row.id" @click="publish(row)">发布</el-button>
@@ -57,40 +59,45 @@
     <el-pagination v-model:current-page="page" v-model:page-size="pageSize" :page-sizes="[10,20,30,50,100]"
       :total="filtered.length" layout="total,sizes,prev,pager,next" />
 
-    <el-dialog v-model="detailVisible" title="Python 环境详情" width="min(820px, 94vw)" destroy-on-close>
+    <el-dialog v-model="detailVisible" title="Python 环境详情" width="min(920px, 94vw)"
+      class="python-environment-detail" :close-on-click-modal="false" :close-on-press-escape="!submitting"
+      :show-close="!submitting" destroy-on-close>
       <el-alert v-if="detailError" type="error" :title="detailError" :closable="false" />
       <div v-else-if="detail" class="uiue-compact-workbench">
-        <el-descriptions border :column="2" size="small">
+        <el-descriptions border :column="detailColumns" size="small">
           <el-descriptions-item label="环境名称">{{ detail.name }}</el-descriptions-item>
           <el-descriptions-item label="解释器">{{ detail.pythonVersion }}</el-descriptions-item>
           <el-descriptions-item label="版本 ID">{{ detail.id }}</el-descriptions-item>
           <el-descriptions-item label="所属项目">{{ projectName(detail.projectId) }}</el-descriptions-item>
           <el-descriptions-item label="发布状态">{{ stateLabels[stateOf(detail)] || '未报告' }}</el-descriptions-item>
-          <el-descriptions-item label="依赖管理">uv</el-descriptions-item>
+          <el-descriptions-item label="包管理器">uv</el-descriptions-item>
           <el-descriptions-item label="环境摘要" :span="2"><code>{{ detail.envDigest }}</code></el-descriptions-item>
           <el-descriptions-item label="基座摘要" :span="2"><code>{{ detail.baseProfileDigest }}</code></el-descriptions-item>
         </el-descriptions>
-        <el-tabs>
-          <el-tab-pane label="直接依赖"><ul v-if="detail.requirements?.length" class="dependency-list">
-            <li v-for="item in detail.requirements" :key="dependencyText(item)"><code>{{ dependencyText(item) }}</code></li>
-          </ul><el-empty v-else description="此版本未声明直接依赖" :image-size="48" /></el-tab-pane>
-          <el-tab-pane label="已锁定的依赖"><ul v-if="detail.dependencies?.length" class="dependency-list">
-            <li v-for="item in detail.dependencies" :key="dependencyText(item)"><code>{{ dependencyText(item) }}</code></li>
-          </ul><el-empty v-else description="此版本未列出锁定依赖" :image-size="48" /></el-tab-pane>
-          <el-tab-pane v-if="detail.wheels?.length" label="Wheel 制品"><el-table size="small" :data="detail.wheels" border>
-            <el-table-column label="文件名"><template #default="{ row }">{{ row.file || row.filename || row.name }}</template></el-table-column>
-            <el-table-column prop="sha256" label="SHA-256" show-overflow-tooltip />
-          </el-table></el-tab-pane>
-          <el-tab-pane label="关联模型" name="models" lazy>
-            <python-environment-models :source-id="detail.id" :project-id="projectId || null" :projects="projects"
-              :page-size="pageSize" :get-batch="migrationBatch"
-              @model="id => { detailVisible = false; $router.push('/model/' + id) }"
-              @approval="id => { detailVisible = false; $emit('approval', id) }" />
-          </el-tab-pane>
-        </el-tabs>
+        <python-environment-dependencies :key="detail.id" :environment="detail" :editable="canManage(detail)"
+          :disabled="busy" :submitting="submitting" :error="dependencyError"
+          @submit="submitDependency" @clear-error="dependencyError = ''">
+          <el-alert v-if="job && (busy || job.environment?.id === detail.id || job.dependencyChange?.sourceId === detail.id)"
+            :type="jobType" :title="jobTitle" :closable="false">
+            <p v-if="job.detail">{{ job.detail }}</p>
+            <el-button v-if="jobError" link @click="pollJob">重新获取状态</el-button>
+          </el-alert>
+          <template #more>
+            <el-tab-pane v-if="detail.wheels?.length" label="Wheel 制品" name="wheels" lazy><el-table size="small" :data="detail.wheels" border>
+              <el-table-column label="文件名"><template #default="{ row }">{{ row.file || row.filename || row.name }}</template></el-table-column>
+              <el-table-column prop="sha256" label="SHA-256" show-overflow-tooltip />
+            </el-table></el-tab-pane>
+            <el-tab-pane label="关联模型" name="models" lazy>
+              <python-environment-models :source-id="detail.id" :project-id="projectId || null" :projects="projects"
+                :page-size="pageSize" :get-batch="migrationBatch"
+                @model="id => { detailVisible = false; $router.push('/model/' + id) }"
+                @approval="id => { detailVisible = false; $emit('approval', id) }" />
+            </el-tab-pane>
+          </template>
+        </python-environment-dependencies>
       </div>
       <span v-else role="status">正在读取环境版本…</span>
-      <template #footer><el-button @click="detailVisible = false">关闭</el-button></template>
+      <template #footer><el-button :disabled="submitting" @click="detailVisible = false">关闭</el-button></template>
     </el-dialog>
     <el-dialog v-model="buildVisible" title="构建 Python 环境" width="min(600px, 94vw)" :close-on-click-modal="false">
       <el-form label-width="100px" size="small" :disabled="submitting">
@@ -119,7 +126,8 @@ import ProjectResourceSelect from '@/components/ProjectResourceSelect.vue'
 import TableColumnSettings from '@/components/common/TableColumnSettings.vue'
 import ResourceVersionManager from '@/components/common/ResourceVersionManager.vue'
 import PythonEnvironmentModels from '@/components/model/PythonEnvironmentModels.vue'
-import { buildPythonEnvironment, createPythonEnvironmentPublication, getPythonEnvironment, getPythonEnvironmentJob, getPythonProfiles, listPythonEnvironments } from '@/api/pythonModel'
+import PythonEnvironmentDependencies from '@/components/model/PythonEnvironmentDependencies.vue'
+import { buildPythonEnvironment, changePythonDependency, createPythonEnvironmentPublication, getPythonEnvironment, getPythonEnvironmentJob, getPythonProfiles, listPythonEnvironments } from '@/api/pythonModel'
 import { submitGovernanceRequest } from '@/api/governance'
 import { hasPermission } from '@/security/permissionState'
 import { operationColumnWidth } from '@/utils/operationColumnWidth'
@@ -152,7 +160,10 @@ const filtered = computed(() => {
 })
 const pageItems = computed(() => filtered.value.slice((page.value - 1) * pageSize.value, page.value * pageSize.value))
 const canBuild = computed(() => hasPermission('model:python-code') && hasPermission('model:upload', { projectId: projectId.value }))
+const canManage = row => hasPermission('model:python-code') && hasPermission('model:upload', { projectId: row.projectId ?? null })
+const dependencyError = ref('')
 const detailVisible = ref(false)
+const detailColumns = ref(2)
 const detail = ref(null)
 const detailError = ref('')
 // 关闭弹窗后仍接收本次逐项回执。仅在当前账户的页面内存保留。
@@ -170,9 +181,18 @@ const requirements = ref('')
 const submitting = ref(false)
 const buildError = ref('')
 const job = ref(null)
+const jobProject = ref(null)
 const jobError = ref('')
+const busy = computed(() => ['PENDING', 'RUNNING'].includes(job.value?.state))
 const jobLabel = computed(() => jobError.value || ({ PENDING: '排队中', RUNNING: '构建中', READY: '已就绪', FAILED: '失败' }[job.value?.state] || job.value?.state || '未知'))
 const jobType = computed(() => jobError.value || job.value?.state === 'FAILED' ? 'error' : job.value?.state === 'READY' ? 'success' : 'info')
+const jobTitle = computed(() => {
+  const change = job.value?.dependencyChange
+  if (change?.requirements?.length) return '新增 ' + change.requirements.length + ' 条依赖声明 · ' + jobLabel.value
+  const operation = { ADD: '新增', REMOVE: '移除', REINSTALL: '重装', UPGRADE: '升级' }[change?.operation]
+  const action = operation ? operation + ' ' + change.packageName : '环境构建'
+  return action + ' · ' + jobLabel.value
+})
 const viewActive = ref(true)
 let sequence = 0
 let detailSequence = 0
@@ -191,9 +211,13 @@ async function load() {
 }
 async function openDetail(row) {
   const request = ++detailSequence
-  detailVisible.value = true
-  detail.value = null
+  detailColumns.value = window.innerWidth < 640 ? 1 : 2
   detailError.value = ''
+  dependencyError.value = ''
+  const cached = items.value.find(item => item.id === row.id) || row
+  detail.value = Array.isArray(cached.dependencies) ? cached : null
+  detailVisible.value = true
+  if (detail.value) return
   try {
     const result = await getPythonEnvironment(row.id, projectId.value)
     if (request === detailSequence) detail.value = result.data
@@ -227,6 +251,34 @@ async function publish(row, retire = false) {
   await load()
 }
 function stopPolling() { clearTimeout(timer); pollSequence++ }
+async function submitDependency(change) {
+  const source = detail.value
+  if (!source || !canManage(source) || submitting.value || busy.value) return
+  const owner = source.projectId ?? null
+  submitting.value = true
+  dependencyError.value = ''
+  try {
+    const result = await changePythonDependency(source.id, { ...change, projectId: owner })
+    if (detail.value?.id !== source.id) return
+    stopPolling()
+    jobProject.value = owner
+    jobError.value = ''
+    await updateJob(result.data)
+  } catch (cause) {
+    dependencyError.value = cause.message || '依赖变更提交失败'
+  } finally { submitting.value = false }
+}
+async function updateJob(result) {
+  job.value = result
+  if (result.state !== 'READY') { schedulePoll(); return }
+  if (result.environment && result.dependencyChange && result.dependencyChange.sourceId === detail.value?.id) {
+    detail.value = { ...result.environment, state: result.environment.state || 'BUILT' }
+  }
+  await load()
+  if (result.environment && detail.value?.id === result.environment.id) {
+    detail.value = items.value.find(item => item.id === result.environment.id) || detail.value
+  }
+}
 function schedulePoll() {
   clearTimeout(timer)
   if (viewActive.value && props.active && ['PENDING','RUNNING'].includes(job.value?.state)) timer = setTimeout(pollJob, 2000)
@@ -236,15 +288,13 @@ async function pollJob() {
   const request = ++pollSequence
   jobError.value = ''
   try {
-    const result = await getPythonEnvironmentJob(job.value.jobId, projectId.value)
+    const result = await getPythonEnvironmentJob(job.value.jobId, jobProject.value)
     if (request !== pollSequence) return
-    job.value = result.data
-    if (job.value.state === 'READY') await load()
-    else schedulePoll()
+    await updateJob(result.data)
   } catch (cause) { if (request === pollSequence) jobError.value = cause.message || '任务状态读取失败' }
 }
 async function submit() {
-  if (submitting.value || !canBuild.value || !buildName.value.trim()) return
+  if (submitting.value || busy.value || !canBuild.value || !buildName.value.trim()) return
   const scope = projectId.value
   submitting.value = true
   buildError.value = ''
@@ -253,17 +303,17 @@ async function submit() {
       requirements: requirements.value.split(/\r?\n/).map(line => line.trim()).filter(Boolean) })
     if (scope !== projectId.value) return
     stopPolling()
-    job.value = result.data
+    jobProject.value = scope
     jobError.value = ''
     buildVisible.value = false
-    if (job.value.state === 'READY') await load()
-    else schedulePoll()
+    await updateJob(result.data)
   } catch (cause) { buildError.value = cause.message || '环境构建提交失败' }
   finally { submitting.value = false }
 }
 watch([query, stateFilter, pageSize], () => { page.value = 1 })
 watch(projectId, () => {
   stopPolling(); detailSequence++; job.value = null; detailVisible.value = false; buildVisible.value = false
+  detail.value = null; jobProject.value = null
   items.value = []; page.value = 1; load()
 })
 watch(() => props.active, active => {
@@ -283,5 +333,13 @@ defineExpose({ showEnvironment })
 <style scoped>
 .python-job, .el-pagination { margin-block: 12px; }
 .uiue-compact-workbench code { overflow-wrap: anywhere; }
-.dependency-list { padding-inline-start: 20px; }
+:global(.el-dialog.python-environment-detail) { height: min(760px, 92dvh); }
+:global(.python-environment-detail .el-dialog__body) { scrollbar-gutter: stable; }
+.uiue-compact-workbench :deep(.el-descriptions__table) { table-layout: fixed; }
+.uiue-compact-workbench :deep(.el-descriptions__label) { width: 104px; }
+.uiue-compact-workbench :deep(.el-descriptions__content) { overflow-wrap: anywhere; word-break: break-all; }
+.uiue-compact-workbench :deep(.el-descriptions__cell) { line-height: 1.5; }
+@media (max-width: 640px) {
+  .uiue-compact-workbench :deep(.el-descriptions__label) { width: 72px; }
+}
 </style>

@@ -72,18 +72,34 @@ public class PythonModelRolloutsTest {
             ReflectionTestUtils.setField(rollouts, "projects", projects);
             ReflectionTestUtils.setField(rollouts, "approvals", approvals);
             ReflectionTestUtils.setField(rollouts, "runtime", mockRuntime.client);
+            var phases = new java.util.ArrayList<String>();
+            var manager = new org.springframework.jdbc.datasource.DataSourceTransactionManager(db.getDataSource());
+            var protection = new com.hengshucredit.rule.server.service.python.PythonResidencyService(db, mockRuntime.client, manager) {
+                @Override public void protectProduction(RuleModel candidate) {
+                    assertEquals(model.getId(), candidate.getId());
+                    assertFalse(applied.get());
+                    phases.add("protect");
+                }
+                @Override public void refresh() {
+                    assertTrue(applied.get());
+                    phases.add("switched");
+                }
+            };
+            ReflectionTestUtils.setField(rollouts, "residency", protection);
             assertTrue(projects.withRecordedReviewer(28, () -> rollouts.enqueue(request,"reviewer","approved score",snapshot)));
             assertFalse(projects.withRecordedReviewer(31, () -> rollouts.enqueue(request,"second","replacement comment",snapshot)));
             mockRuntime.ready = false;
             rollouts.runOne();
             assertFalse(applied.get());
             assertEquals("FAILED", rollouts.status(19,5).get("state"));
+            assertEquals(java.util.List.of("protect"), phases);
             assertEquals("PENDING", request.getStatus());
             mockRuntime.ready = true;
             assertTrue(projects.withRecordedReviewer(28, () -> rollouts.enqueue(request,"renamed","new comment",snapshot)));
             rollouts.runOne();
             assertTrue(applied.get());
             assertEquals("COMPLETED", rollouts.status(19,5).get("state"));
+            assertEquals(java.util.List.of("protect", "protect", "switched"), phases);
             assertThrows(IllegalStateException.class, () -> PythonModelRollouts.requireReadyDecision(model));
             request.setId(20L); applied.set(false);
             db.update("INSERT INTO governance_approval_request VALUES (20)");

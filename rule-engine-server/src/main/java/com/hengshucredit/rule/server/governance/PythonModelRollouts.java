@@ -193,13 +193,21 @@ public class PythonModelRollouts {
                 projects.requirePermission("approval:approve", request.getProjectId());
                 RuleModel model = JSON.parseObject(request.getSubmittedSnapshotJson(), RuleModel.class);
                 model.setId(request.getResourceId());
+                if (residency != null) residency.protectProduction(model);
                 runtime.verifyReady(model);
                 if (jdbc.update("""
                         UPDATE rule_python_model_rollout SET state='READY',lease_until=TIMESTAMPADD(SECOND,30,CURRENT_TIMESTAMP(3))
                         WHERE request_id=? AND state='PREPARING' AND claim_token=?
                         """, id, token) == 1) {
                     approvals.finishPythonRollout(id, token);
-                    if (residency != null) residency.poll();
+                    if (residency != null) {
+                        try { residency.refresh(); }
+                        catch (RuntimeException unavailable) {
+                            // 发布事务已完成，候选保护期内由后台重试，不能把已提交的决定标为失败。
+                            org.slf4j.LoggerFactory.getLogger(getClass()).warn("切换后的常驻清单待重试 requestId={}", id, unavailable);
+                            residency.poll();
+                        }
+                    }
                 }
                 return null;
             });

@@ -14,7 +14,9 @@ from urllib.parse import unquote
 from filelock import FileLock
 import packaging
 from packaging.requirements import Requirement
+from packaging.specifiers import SpecifierSet
 from packaging.utils import canonicalize_name
+from packaging.version import InvalidVersion, Version
 
 from .artifacts import encoded, hash_file, hashed, safe_digest
 from .interpreter_store import base_host, managed_interpreter
@@ -295,7 +297,126 @@ class Environments:
             normalized.add(str(item))
         return sorted(normalized)
 
-    def build(self, project, name, requirements, *, profile="custom"):
+    def dependency_change(self, project, source, operation, package, version="", requirements=None):
+        """按源版本验证依赖操作，不接受客户端提交的锁文件、路径、索引或安装命令。
+
+        输入参数
+            project (str) 必须与版本所属项目相同，全局为 0。
+            source (str) 环境版本 ID。
+            operation (str) ADD、REMOVE、UPGRADE 或 REINSTALL。
+            package (str) 包名，按 Python 包名规则比较。
+            version (str) 新增或升级的精确版本，空串由受管源解析。
+            requirements (list[str] | None) 批量新增时每行一条声明，支持空行和注释。
+
+        返回值
+            dict 可写入构建作业的规范变更记录。
+
+        使用示例
+            change = envs.dependency_change("11", env_id, "UPGRADE", "packaging", "25.0")
+        """
+        if operation not in {"ADD", "REMOVE", "UPGRADE", "REINSTALL"}:
+            raise ValueError("未知的依赖操作")
+        desc = self._manifest(scope(project), source)
+        if int(project) != (desc["projectId"] or 0):
+            raise ValueError("请在环境所属项目内管理依赖")
+        direct = {canonicalize_name(Requirement(item).name) for item in desc["requirements"]}
+        if requirements:
+            if operation != "ADD" or package or version or len(requirements) > 400:
+                raise ValueError("请单独提交新增依赖清单，最多 400 行（含注释）")
+            additions = []
+            for number, line in enumerate(requirements, 1):
+                raw = re.sub(r"(^|\s+)#.*$", "", line).strip()
+                if not raw:
+                    continue
+                try:
+                    spec, = self.requirements([raw])
+                except ValueError as error:
+                    raise ValueError(f"第 {number} 行不是有效的受管依赖声明，请检查包名和版本约束") from error
+                label = canonicalize_name(Requirement(spec).name)
+                if label in direct or label == "tianshu-model":
+                    raise ValueError(f"第 {number} 行的 {label} 已存在，请从依赖列表管理")
+                additions.append(spec)
+            if not additions:
+                raise ValueError("请至少填写一项新增依赖")
+            additions = sorted(set(additions))
+            self.requirements([*desc["requirements"], *additions])
+            return {"sourceId": source, "operation": operation, "requirements": additions}
+        if len(package) > 200 or not re.fullmatch(r"[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?", package):
+            raise ValueError("请填写有效的 Python 包名")
+        package = canonicalize_name(package)
+        if len(version) > 128 or (version and operation not in {"ADD", "UPGRADE"}):
+            raise ValueError("目标版本无效")
+        try:
+            version = str(Version(version)) if version else ""
+        except InvalidVersion as error:
+            raise ValueError("请填写有效的目标版本号，例如 2.2.6") from error
+        installed = dict(item.split("==", 1) for item in desc["dependencies"])
+        if package == "tianshu-model" and operation != "REINSTALL":
+            raise ValueError("平台 SDK 随运行时升级，不能单独增删或替换")
+        if operation == "ADD" and package in direct:
+            raise ValueError("已存在同名直接依赖，请选择升级或重装")
+        if operation == "REMOVE" and package not in direct:
+            raise ValueError("只能移除直接依赖，间接依赖由引用它的软件包决定")
+        if operation in {"UPGRADE", "REINSTALL"} and package not in installed:
+            raise ValueError("此环境未安装该依赖")
+        if operation == "UPGRADE" and version and Version(version) <= Version(installed[package]):
+            raise ValueError("升级目标必须高于当前版本 " + installed[package])
+        return {"sourceId": source, "operation": operation, "packageName": package, "version": version}
+
+    def apply_dependency_change(self, project, change, job_id):
+        """从原版本生成隔离的候选环境。重装只使用原锁及已验摘要的 Wheel，其他操作沿用原锁作为解析起点。
+
+        输入参数
+            project (str) 作业所属项目。
+            change (dict) dependency_change 校验后的单包操作。
+            job_id (str) 作业号，确保重装使用新安装目录，同一作业恢复时可复用。
+
+        返回值
+            dict 已完整安装和核验的环境版本清单。
+
+        使用示例
+            desc = envs.apply_dependency_change("11", change, job["jobId"])
+        """
+        project = scope(project)
+        source = self._manifest(project, change["sourceId"])
+        if int(project) != (source["projectId"] or 0):
+            raise ValueError("环境与作业所属项目不一致")
+        operation, target, version = change["operation"], change.get("packageName"), change.get("version")
+        folder = self.root / "locks" / source["envDigest"]
+        lock = (folder / "uv.lock").read_bytes()
+        if hashed(lock) != source["lockDigest"]:
+            raise ValueError("源环境锁文件摘要不匹配")
+        if operation == "REINSTALL":
+            config = (folder / "pyproject.toml").read_bytes()
+            if hashed(config) != source["pyprojectDigest"]:
+                raise ValueError("源环境项目文件摘要不匹配")
+            env = {k: v for k, v in source.items() if k not in {"envDigest", "id", "projectId", "name"}}
+            env["dependencyChange"] = {**change, "installationId": job_id}
+            return self._save(project, source["name"], env, lock, config)
+
+        # 清单已经展开了模板的所有声明，修改模板包后切到自定义，防止模板把旧版本加回来。
+        requirements = []
+        replaced = False
+        for raw in source["requirements"]:
+            req = Requirement(raw)
+            if canonicalize_name(req.name) == target:
+                if operation == "REMOVE":
+                    continue
+                if operation == "UPGRADE" and (req.marker is None or req.marker.evaluate()):
+                    req.specifier = SpecifierSet("==" + version if version else "")
+                    replaced = True
+            requirements.append(str(req))
+        if change.get("requirements"):
+            requirements.extend(change["requirements"])
+        elif operation == "ADD" or (operation == "UPGRADE" and not replaced):
+            requirements.append(target + ("==" + version if version else ""))
+        profile = source["profile"]
+        if not set(CPU_PROFILES[profile]).issubset(requirements):
+            profile = "custom"
+        return self.build(project, source["name"], requirements, profile=profile,
+                          previous=(source, lock, change))
+
+    def build(self, project, name, requirements, *, profile="custom", previous=None):
         """合并模板与用户依赖，按受管软件源和目标平台选择二进制包，使用 uv 生成并复核锁文件。
         缺失制品可能触发下载。锁定并离线安装成功后才发布目录记录，未批准来源、版本冲突或缺少兼容 Wheel 时失败。
 
@@ -304,6 +425,7 @@ class Environments:
             name (str) 非空的环境展示名，最多 100 个字符，参与生成版本标识。
             requirements (list[str]) 直接依赖声明，与 CPU 模板合并后仍受条数和来源限制。空列表可用于只需平台 SDK 的版本。
             profile (str) 仅限关键字，默认 custom，可选 general-cpu 或 torch-pyg-cpu。
+            previous (tuple | None) 单包变更时由主管传入原环境、已核验锁文件字节及变更记录。
 
         返回值
             dict[str, object] 含 id、projectId、envDigest、dependencies、wheels 和锁文件摘要的版本描述。id 用于授权查询，envDigest 用于按内容复用安装。
@@ -323,10 +445,22 @@ class Environments:
         project = scope(project)
         if profile not in CPU_PROFILES:
             raise ValueError("未知的 CPU 环境模板")
-        requirements = self.requirements([*self.requirements(requirements), *CPU_PROFILES[profile]])
+        requirements = self.requirements(sorted(set(self.requirements(requirements)) | set(CPU_PROFILES[profile])))
         if not isinstance(name, str) or not name.strip() or len(name) > 100:
             raise ValueError("环境名称无效")
         parsed = [Requirement(r) for r in requirements]
+        lock_options = []
+        if previous:
+            original, old_lock, change = previous
+            target = change.get("packageName")
+            installed = dict(item.split("==", 1) for item in original["dependencies"])
+            if change["operation"] == "UPGRADE":
+                lock_options = ["--upgrade-package", target]
+            # 私有包在 uv 解析前就选择具体 Wheel，优先保持其他直接私有包的原版本。
+            original_names = {canonicalize_name(Requirement(raw).name) for raw in original["requirements"]}
+            for label in sorted({canonicalize_name(req.name) for req in parsed} & original_names):
+                if label != target and label in installed:
+                    parsed.append(Requirement(label + "==" + installed[label]))
         selected = self.store.select_private(project, parsed, self.tags)
         selected["tianshu-model"] = self.sdk
         pins = [*requirements, "tianshu-model==" + self.sdk["version"]]
@@ -371,8 +505,11 @@ class Environments:
                          + "".join(f'[[tool.uv.index]]\nname = {json.dumps(k)}\nurl = {json.dumps(indexes[k])}\nexplicit = true\n'
                                    for k in sorted(indexes)))
             (work / "pyproject.toml").write_text(pyproject, encoding="utf-8")
+            if previous:
+                (work / "uv.lock").write_bytes(old_lock)
             registry = self.store.default_index
-            run([self.uv, "--no-config", "lock", "--no-build", "--default-index", registry, "--python", self.python], cwd=work)
+            run([self.uv, "--no-config", "lock", "--no-build", "--default-index", registry, "--python", self.python,
+                 *lock_options], cwd=work)
             lock = (work / "uv.lock").read_text(encoding="utf-8")
             resolved = tomllib.loads(lock)
             for package in resolved["package"]:
@@ -387,17 +524,42 @@ class Environments:
                          if row["action"] == "installed"}
             if inventory.get("tianshu-model") != self.sdk["version"]:
                 raise ValueError("uv 未报告环境内的 SDK")
+            if previous and change["operation"] == "UPGRADE":
+                if target not in inventory or Version(inventory[target]) <= Version(installed[target]):
+                    raise ValueError(f"{target} 没有高于 {installed[target]} 的兼容版本")
+            if previous and change["operation"] == "ADD" and target and target not in inventory:
+                raise ValueError(f"安装计划中缺少 {target}")
             wheels = self._freeze_wheels(resolved, inventory, selected)
         env = {"baseProfileDigest": self.base_digest, "pythonVersion": self.version, "requirements": requirements,
                "interpreter": self.runtime, "sdk": self.sdk, "baseProfile": self.base, "profile": profile,
                "dependencies": sorted([f"{k}=={v}" for k, v in inventory.items()]), "wheels": wheels,
                "lockDigest": hashed(lock.encode()), "pyprojectDigest": hashed(pyproject.encode())}
+        if previous:
+            env["dependencyChange"] = change
+        return self._save(project, name, env, lock.encode(), pyproject.encode())
+
+    def _save(self, project, name, env, lock, config):
+        """写入环境锁文件并离线安装，校验通过后原子登记版本。
+
+        输入参数
+            project (str) 环境所属项目。
+            name (str) 环境名称。
+            env (dict) 待冻结清单。
+            lock (bytes) uv.lock 内容。
+            config (bytes) pyproject.toml 内容。
+
+        返回值
+            dict 含版本 ID 和环境摘要的完整清单。
+
+        使用示例
+            desc = envs._save("11", "评分", env, lock, config)
+        """
         digest = hashed(encoded(env))
         folder = self.root / "locks" / digest
         folder.mkdir(exist_ok=True, parents=True)
         with FileLock(str(folder / "write.lock")):
-            (folder / "uv.lock").write_text(lock, encoding="utf-8", newline="\n")
-            (folder / "pyproject.toml").write_text(pyproject, encoding="utf-8", newline="\n")
+            (folder / "uv.lock").write_bytes(lock)
+            (folder / "pyproject.toml").write_bytes(config)
             self._install(digest, env)
         owner = None if project == "0" else int(project)
         version_id = hashed(encoded([owner, name, digest]))
@@ -626,6 +788,22 @@ class Environments:
                 record, exe = envs.resolve(11, desc["id"])
                 assert record["envDigest"] == desc["envDigest"] and exe.is_file()
         """
+        desc = self._manifest(project, version_id)
+        return desc, self._install(desc["envDigest"], desc)
+
+    def _manifest(self, project, version_id):
+        """读取并核对版本和基座摘要，不触碰原安装目录。
+
+        输入参数
+            project (int | str) 查询项目主键。
+            version_id (str) 完整环境版本 ID。
+
+        返回值
+            dict 已复核的环境清单。
+
+        使用示例
+            desc = envs._manifest("11", env_id)
+        """
         path = self.catalog_dir / (safe_digest(version_id) + ".json")
         if not path.exists():
             raise ValueError("未找到已发布的环境版本")
@@ -636,4 +814,4 @@ class Environments:
                 or desc["projectId"] not in (None, int(project))
                 or hashed(encoded([desc["projectId"], desc["name"], digest])) != version_id):
             raise ValueError("不可使用不同项目、基座或摘要的环境版本")
-        return desc, self._install(digest, env)
+        return desc

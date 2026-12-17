@@ -8,6 +8,8 @@ service PythonRuntime {
   rpc GetProfiles(Scope) returns (Document);
   rpc Inspect(InspectRequest) returns (Document);
   rpc BuildEnvironment(BuildRequest) returns (Document);
+  rpc ChangeDependency(DependencyRequest) returns (Document);
+  rpc PackageVersions(PackageVersionRequest) returns (Document);
   rpc GetOperation(OperationRequest) returns (Document);
   rpc Prepare(PrepareRequest) returns (Prepared);
   rpc GetCapacity(ModelKey) returns (Document);
@@ -36,12 +38,21 @@ message ModelKey {
   string base_profile_digest = 7;
 }
 message Scope { string project_id = 1; }
+message PackageVersionRequest { string project_id = 1; string package_name = 2; string newer_than = 3; }
 message Residency {
   uint64 as_of_micros = 1;
   repeated ModelKey models = 2;
 }
 message Document { bytes json = 1; }
 message BuildRequest { string project_id = 1; string name = 2; repeated string requirements = 3; string profile = 4; }
+message DependencyRequest {
+  string project_id = 1;
+  string source_id = 2;
+  string operation = 3;
+  string package_name = 4;
+  string version = 5;
+  repeated string requirements = 6;
+}
 message OperationRequest { string project_id = 1; string job_id = 2; }
 message InspectRequest { string project_id = 1; string filename = 2; string package_digest = 3; }
 message PrepareRequest {

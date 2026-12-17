@@ -25,6 +25,17 @@ export function buildPythonEnvironment(data) {
   return request.post(environments + '/build', data, metadataResponse)
 }
 
+export function changePythonDependency(id, data) {
+  return request.post(environments + '/' + encodeURIComponent(id) + '/dependencies', data,
+    { ...metadataResponse, inlineError: true })
+}
+
+export function getPythonPackageVersions(projectId, name, newerThan = '') {
+  return request.get(environments + '/package-versions', {
+    ...metadataResponse, inlineError: true, params: { projectId: projectId || undefined, name, newerThan: newerThan || undefined },
+  })
+}
+
 export function getPythonProfiles() {
   return request.get(environments + '/profiles', { ...metadataResponse, inlineError: true })
 }

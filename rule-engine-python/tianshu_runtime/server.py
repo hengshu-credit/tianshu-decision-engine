@@ -22,6 +22,7 @@ import grpc
 
 from .artifacts import ArtifactStore, encoded, hashed, safe_digest
 from .environments import Environments, atomic_json
+from .package_versions import package_versions
 from .protocol import runtime_pb2 as pb, runtime_pb2_grpc as rpc
 from .residency import read_online, write_online
 from .supervisor import ModelKey, RuntimeFailure, Supervisor
@@ -276,6 +277,7 @@ class Service(rpc.PythonRuntimeServicer):
         self.supervisor.journal = self.preview.journal = self.journal
         self.preview.mode = "PREVIEW"
         self.preview_control = asyncio.Semaphore(1)
+        self.version_queries = asyncio.Semaphore(4)
         self.store = store or ArtifactStore(local / "artifacts", exchange)
         self.jobs = root / "jobs"
         self.records = root / "versions"
@@ -598,31 +600,58 @@ class Service(rpc.PythonRuntimeServicer):
             raise ValueError("此基座未提供选定的环境模板")
         if not request.name.strip() or len(request.name) > 100:
             raise ValueError("请填写环境名称")
-        # The queue and claim are shared across replicas. A node crash releases the lease.
-        def submit():
-            """在作业状态锁内统计队列占用，未达 16 项才原子写入新记录。使用外层已校验的请求、依赖与模板，队列已满时抛出 ValueError。
+        return document(await asyncio.to_thread(self._enqueue_build, request.project_id, name=request.name,
+                                                requirements=requirements, profile=profile))
 
-            输入参数
-                无
+    @secure()
+    async def PackageVersions(self, request, context):
+        """按所属项目列出可匹配当前解释器的受管包版本。查询与模型准备使用独立并发额度。"""
+        checked_scope(request.project_id)
+        if self.version_queries.locked():
+            raise ControlBusy("版本查询繁忙，请稍后重试或手动填写版本")
+        async with self.version_queries:
+            return document(await asyncio.to_thread(package_versions, self.envs, request.project_id,
+                                                     request.package_name, request.newer_than))
 
-            返回值
-                dict[str, object] 已落盘的待构建记录，包含 jobId、project、name、requirements、profile 和 state。
+    @secure()
+    async def ChangeDependency(self, request, context):
+        """按精确环境版本提交单包变更，沿用构建队列和管理鉴权。
 
-            使用示例
-                import asyncio
+        输入参数
+            request (pb.DependencyRequest) 原版本、实际所属项目、操作、包名与可选目标版本。
+            context (grpc.aio.ServicerContext) 持有管理凭据的调用上下文。
 
-                # 仅在 BuildEnvironment 内调用，submit 闭包已绑定当前请求与校验后的配置。
-                job = await asyncio.to_thread(submit)
-                assert job["state"] == "PENDING"
-            """
-            with self.job_state_lock():
-                if sum(1 for p in self.jobs.glob("*.json") if json.loads(p.read_bytes())["state"] in {"PENDING", "RUNNING"}) >= 16:
-                    raise ValueError("环境构建队列已满")
-                job = dict(jobId=uuid.uuid4().hex, project=request.project_id, name=request.name,
-                           requirements=requirements, profile=profile, state="PENDING")
-                atomic_json(self.jobs / (job["jobId"] + ".json"), job)
-                return job
-        return document(await asyncio.to_thread(submit))
+        返回值
+            pb.Document 包含可用于 GetOperation 的 jobId。
+
+        使用示例
+            req = pb.DependencyRequest(project_id="0", source_id=env_id, operation="ADD", package_name="packaging")
+            reply = await stub.ChangeDependency(req, metadata=admin)
+        """
+        checked_scope(request.project_id)
+        change = await asyncio.to_thread(self.envs.dependency_change, request.project_id, request.source_id,
+                                         request.operation, request.package_name, request.version, list(request.requirements))
+        return document(await asyncio.to_thread(self._enqueue_build, request.project_id, dependencyChange=change))
+
+    def _enqueue_build(self, project, **settings):
+        """在副本共享的状态锁内校验队列容量并原子登记任务。
+
+        输入参数
+            project (str) 经校验的项目主键。
+            settings (dict) 构建参数或单包变更记录。
+
+        返回值
+            dict 新建的 PENDING 作业及其任务号。
+
+        使用示例
+            job = svc._enqueue_build("11", name="评分", requirements=[], profile="custom")
+        """
+        with self.job_state_lock():
+            if sum(1 for p in self.jobs.glob("*.json") if json.loads(p.read_bytes())["state"] in {"PENDING", "RUNNING"}) >= 16:
+                raise ValueError("环境构建队列已满")
+            job = dict(jobId=uuid.uuid4().hex, project=project, state="PENDING", **settings)
+            atomic_json(self.jobs / (job["jobId"] + ".json"), job)
+            return job
 
     def job_state_lock(self):
         """为共享队列的记录读取和原子替换提供同一把跨进程锁，避免并发读取阻止 Windows 上的文件替换。获取时最多等待 5 秒，超时抛出 filelock.Timeout。
@@ -691,8 +720,13 @@ class Service(rpc.PythonRuntimeServicer):
                 path, job = claimed
                 started = time.monotonic()
                 try:
-                    job["environment"] = self.envs.build(job["project"], job["name"], job["requirements"],
-                                                        profile=job.get("profile", "custom"))
+                    if "dependencyChange" in job:
+                        job["environment"] = self.envs.apply_dependency_change(
+                            job["project"], job["dependencyChange"], job["jobId"])
+                        job["requirements"] = job["environment"]["requirements"]
+                    else:
+                        job["environment"] = self.envs.build(job["project"], job["name"], job["requirements"],
+                                                            profile=job.get("profile", "custom"))
                     job["state"] = "READY"
                 except Exception as exc:
                     job.update(state="FAILED", detail=str(exc)[:1500])
@@ -976,7 +1010,10 @@ class Service(rpc.PythonRuntimeServicer):
         # Keep the observed generation admissible while the approval or rule publication transaction commits.
         # The next authoritative snapshot takes permanent ownership of any online binding.
         self.supervisor.reserve(key, 120)
-        return await self.ensure(key)
+        reply = await self.ensure(key)
+        # 离线恢复或大模型预热可能耗尽首次保护期，审批窗口从验分完成时重新计算。
+        self.supervisor.reserve(key, 120)
+        return reply
 
     @secure()
     async def EnsurePreview(self, request, context):
@@ -1012,7 +1049,7 @@ class Service(rpc.PythonRuntimeServicer):
             key (ModelKey) 由 model_key(prepared.model) 得到的内部版本键，保留完整项目、模型、执行及环境身份。
 
         返回值
-            pb.Document json 中的 ready 表示指定版本当前是否在线且存在存活的就绪或忙碌进程。
+            pb.Document json 中的 ready 表示版本在线且全部进程已预热、存活并处于就绪或忙碌状态。
 
         使用示例
             from tianshu_runtime.server import model_key
@@ -1024,7 +1061,12 @@ class Service(rpc.PythonRuntimeServicer):
         """
         if not self.supervisor.is_ready(key):
             await self.restore(key)
-        return document({"ready": self.supervisor.is_ready(key)})
+        # 日常推理可使用其余健康进程。发布时整池必须已完成预热，不能以部分容量接管流量。
+        pool = self.supervisor.pools.get(key)
+        ready = bool(pool and pool.state == "ONLINE" and pool.slots and all(
+            slot.state in ("READY", "BUSY") and slot.process is not None
+            and slot.process.process.returncode is None for slot in pool.slots))
+        return document({"ready": ready})
 
     @secure()
     async def SyncResidency(self, request, context):

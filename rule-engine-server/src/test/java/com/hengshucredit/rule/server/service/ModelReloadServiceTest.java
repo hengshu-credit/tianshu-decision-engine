@@ -13,6 +13,32 @@ import java.util.concurrent.TimeUnit;
 import static org.junit.Assert.*;
 
 public class ModelReloadServiceTest {
+    @Test public void localWarmupPrecedesCommitAndFailureCannotPublishNotification() {
+        List<String> events = new ArrayList<>();
+        var reload = new ModelReloadService() {
+            @Override void loadCurrent(long id, int version, boolean startup) {
+                events.add("warm/" + version);
+                if (version == 2) throw new IllegalStateException("cannot prepare candidate");
+            }
+        };
+        ReflectionTestUtils.setField(reload, "redis", new StringRedisTemplate() {
+            @Override public Long convertAndSend(String channel, Object message) {
+                events.add("notify/" + message.toString().split(":")[2]);
+                return 1L;
+            }
+        });
+        ReflectionTestUtils.setField(reload, "listeners", new RedisMessageListenerContainer());
+        var db = new org.springframework.jdbc.datasource.DriverManagerDataSource("jdbc:h2:mem:preload", "sa", "");
+        var tx = new org.springframework.transaction.support.TransactionTemplate(
+                new org.springframework.jdbc.datasource.DataSourceTransactionManager(db));
+        try {
+            tx.executeWithoutResult(status -> reload.afterPublication(11, 1));
+            assertEquals(List.of("warm/1", "notify/1"), events);
+            assertThrows(IllegalStateException.class, () -> tx.executeWithoutResult(status -> reload.afterPublication(11, 2)));
+            assertEquals(List.of("warm/1", "notify/1", "warm/2"), events);
+        } finally { reload.close(); }
+    }
+
     @Test public void onlyCommittedPublicationLoadsLocallyAndBroadcastsItsExactVersion() throws Exception {
         var loaded = new LinkedBlockingQueue<String>();
         List<String> sent = new ArrayList<>();

@@ -87,6 +87,23 @@ public class PythonResidencyService {
         if (runtime.enabled()) runtime.syncResidency(snapshot.execute(transaction -> capture()));
     }
 
+    /**
+     * 先保护当前已提交的生产版本及固定引用，再确认各节点已装载同一模型的在用版本。
+     * 在审批写事务之外执行，原版本无法恢复时不得切换。
+     *
+     * @param model 待接管流量的候选模型
+     */
+    public void protectProduction(RuleModel model) {
+        ModelKey candidate = runtime.boundKey(model);
+        Residency online = snapshot.execute(transaction -> capture());
+        runtime.syncResidency(online);
+        for (ModelKey current : online.getModelsList()) {
+            if (current.getModelId().equals(candidate.getModelId()) && !current.equals(candidate)) {
+                runtime.requireReady(current);
+            }
+        }
+    }
+
     /** 定时任务或持锁中的调用者触发后台核对，已有任务进行时跳过本轮，失败时保留上次确认的清单。 */
     @Scheduled(fixedDelayString = "${rule-engine.python-runtime.residency-poll-ms:15000}", initialDelay = 1000)
     public void poll() {

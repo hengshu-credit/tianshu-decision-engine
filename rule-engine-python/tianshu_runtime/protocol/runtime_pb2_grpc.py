@@ -54,6 +54,16 @@ class PythonRuntimeStub(object):
                 request_serializer=tianshu__runtime_dot_protocol_dot_runtime__pb2.BuildRequest.SerializeToString,
                 response_deserializer=tianshu__runtime_dot_protocol_dot_runtime__pb2.Document.FromString,
                 _registered_method=True)
+        self.ChangeDependency = channel.unary_unary(
+                '/tianshu.python.v1.PythonRuntime/ChangeDependency',
+                request_serializer=tianshu__runtime_dot_protocol_dot_runtime__pb2.DependencyRequest.SerializeToString,
+                response_deserializer=tianshu__runtime_dot_protocol_dot_runtime__pb2.Document.FromString,
+                _registered_method=True)
+        self.PackageVersions = channel.unary_unary(
+                '/tianshu.python.v1.PythonRuntime/PackageVersions',
+                request_serializer=tianshu__runtime_dot_protocol_dot_runtime__pb2.PackageVersionRequest.SerializeToString,
+                response_deserializer=tianshu__runtime_dot_protocol_dot_runtime__pb2.Document.FromString,
+                _registered_method=True)
         self.GetOperation = channel.unary_unary(
                 '/tianshu.python.v1.PythonRuntime/GetOperation',
                 request_serializer=tianshu__runtime_dot_protocol_dot_runtime__pb2.OperationRequest.SerializeToString,
@@ -158,6 +168,18 @@ class PythonRuntimeServicer(object):
         raise NotImplementedError('Method not implemented!')
 
     def BuildEnvironment(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def ChangeDependency(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def PackageVersions(self, request, context):
         """Missing associated documentation comment in .proto file."""
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')
@@ -280,6 +302,16 @@ def add_PythonRuntimeServicer_to_server(servicer, server):
             'BuildEnvironment': grpc.unary_unary_rpc_method_handler(
                     servicer.BuildEnvironment,
                     request_deserializer=tianshu__runtime_dot_protocol_dot_runtime__pb2.BuildRequest.FromString,
+                    response_serializer=tianshu__runtime_dot_protocol_dot_runtime__pb2.Document.SerializeToString,
+            ),
+            'ChangeDependency': grpc.unary_unary_rpc_method_handler(
+                    servicer.ChangeDependency,
+                    request_deserializer=tianshu__runtime_dot_protocol_dot_runtime__pb2.DependencyRequest.FromString,
+                    response_serializer=tianshu__runtime_dot_protocol_dot_runtime__pb2.Document.SerializeToString,
+            ),
+            'PackageVersions': grpc.unary_unary_rpc_method_handler(
+                    servicer.PackageVersions,
+                    request_deserializer=tianshu__runtime_dot_protocol_dot_runtime__pb2.PackageVersionRequest.FromString,
                     response_serializer=tianshu__runtime_dot_protocol_dot_runtime__pb2.Document.SerializeToString,
             ),
             'GetOperation': grpc.unary_unary_rpc_method_handler(
@@ -470,6 +502,60 @@ class PythonRuntime(object):
             target,
             '/tianshu.python.v1.PythonRuntime/BuildEnvironment',
             tianshu__runtime_dot_protocol_dot_runtime__pb2.BuildRequest.SerializeToString,
+            tianshu__runtime_dot_protocol_dot_runtime__pb2.Document.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def ChangeDependency(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/tianshu.python.v1.PythonRuntime/ChangeDependency',
+            tianshu__runtime_dot_protocol_dot_runtime__pb2.DependencyRequest.SerializeToString,
+            tianshu__runtime_dot_protocol_dot_runtime__pb2.Document.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def PackageVersions(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/tianshu.python.v1.PythonRuntime/PackageVersions',
+            tianshu__runtime_dot_protocol_dot_runtime__pb2.PackageVersionRequest.SerializeToString,
             tianshu__runtime_dot_protocol_dot_runtime__pb2.Document.FromString,
             options,
             channel_credentials,
