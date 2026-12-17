@@ -80,6 +80,7 @@ public class RuleExperimentService extends ServiceImpl<RuleExperimentMapper, Rul
             }, new ThreadPoolExecutor.AbortPolicy());
     @Resource private RuleIdempotencyService idempotencyService;
     @Resource private RuleExperimentExecutionStateService experimentStates;
+    @Resource private com.hengshucredit.rule.server.billing.BillingExecution billingExecution;
     @Resource private com.hengshucredit.rule.server.security.ConsoleProjectAccess consoleProjects;
     @Resource private RuleCompileService compileService;
     @Resource private FunctionRegistrar functionRegistrar;
@@ -830,8 +831,14 @@ public class RuleExperimentService extends ServiceImpl<RuleExperimentMapper, Rul
             RulePublished routingRule = findPublishedRule(experiment, experiment.getConditionRuleCode());
             var options = VariableResolveOptions.defaults();
             options.setInvocationCache(routeCache);
-            RuleExecuteService.ExecutionOutcome outcome = executeService.executePublishedWithOptions(
-                    routingRule, params, experiment.getProjectId(), clientAppName, options, "EXPERIMENT_ROUTE");
+            // 条件路由没有独立子订单。受控实验由根订单结算，路由执行不再生成旧引擎应收。
+            boolean managed = billingExecution != null && experimentStates != null
+                    && billingExecution.managed(experimentStates.activeTrace());
+            RuleExecuteService.ExecutionOutcome outcome = managed
+                    ? executeService.executePublishedWithOptions(routingRule, params, experiment.getProjectId(),
+                            clientAppName, options, "EXPERIMENT_ROUTE", null, true, true, false)
+                    : executeService.executePublishedWithOptions(routingRule, params, experiment.getProjectId(),
+                            clientAppName, options, "EXPERIMENT_ROUTE");
             Map<String, Object> conditionRuleTrace = new LinkedHashMap<>();
             conditionRuleTrace.put("type", "CONDITION_RULE");
             conditionRuleTrace.put("ruleCode", experiment.getConditionRuleCode());

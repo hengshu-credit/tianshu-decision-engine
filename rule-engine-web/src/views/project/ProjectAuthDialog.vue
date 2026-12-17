@@ -106,9 +106,13 @@
               >
             </template>
           </el-table-column>
-          <el-table-column class-name="table-operation-column" :show-overflow-tooltip="false" label="操作" :width="operationColumnWidth(institution ? ['完整值', '编辑', '重置密钥', '停用', '删除'] : ['完整值', '编辑', '重置密钥', '生成临时 Token', 'Token 记录', '停用', '删除'])" align="center" fixed="right">
+          <el-table-column class-name="table-operation-column" :show-overflow-tooltip="false" label="操作" :width="operationColumnWidth(institution ? ['账单', '完整值', '编辑', '重置密钥', '停用', '删除'] : ['账单', '完整值', '编辑', '重置密钥', '生成临时 Token', 'Token 记录', '停用', '删除'])" align="center" fixed="right">
             <template v-slot="{ row }">
               <div v-if="!institution || mayManageAccess(row)" class="auth-row-actions">
+                <route-button v-permission="{ code: 'billing:view', projectId: institution ? 0 : project.id }"
+                  link size="small" type="primary" title="查看调用与账单"
+                  :to="{ path: '/billing', query: { authId: String(row.id) } }"
+                  :navigate="() => openBilling(row)">账单</route-button>
                 <el-button
                   link
                   size="small"
@@ -914,6 +918,10 @@ export default {
   },
   beforeUnmount() { this.dialogGeneration++ },
   methods: {
+    openBilling(row) {
+      this.$emit('update:visible', false)
+      return this.$router.push({ path: '/billing', query: { authId: String(row.id) } })
+    },
     authPermission(action) {
       return this.institution ? { code: 'institution-auth:' + action, scope: 'GLOBAL' }
         : { code: 'project-auth:' + action, scope: 'PROJECT', projectId: this.project.id }

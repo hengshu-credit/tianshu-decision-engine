@@ -40,6 +40,7 @@ public class RuleBillingService extends ServiceImpl<RuleBillingConfigMapper, Rul
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.hengshucredit.rule.server.security.ConsoleRecordOwnership recordOwnership;
 
+    @jakarta.annotation.Resource private com.hengshucredit.rule.server.billing.BillingExecution billingExecution;
     private static final String TARGET_ENGINE = "ENGINE";
     private static final String TARGET_API = "API";
     private static final String API_BILLING_DESCRIPTION = "由 API 条件计费配置自动同步，API ID=";
@@ -399,6 +400,7 @@ public class RuleBillingService extends ServiceImpl<RuleBillingConfigMapper, Rul
         Long executionProjectId = authContext != null && authContext.getExecutionProjectId() != null
                 ? authContext.getExecutionProjectId()
                 : definition.getProjectId();
+        if (billingExecution != null && billingExecution.replacesLegacy(definition.getExecutionTraceId())) return List.of();
         List<RuleBillingConfig> configs = findActiveEngineConfigs(definition, now, executionProjectId);
         if (configs.isEmpty()) {
             return List.of();

@@ -2064,6 +2064,193 @@ CREATE TABLE IF NOT EXISTS `rule_sftp_datasource` (
   CONSTRAINT `fk_sftp_datasource_project_ref` FOREIGN KEY (`project_ref_id`) REFERENCES `rule_project` (`id`) ON DELETE RESTRICT
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='SFTP连接池数据源定义表';
 
+CREATE TABLE IF NOT EXISTS `rule_billing_policy` (
+  `id` BIGINT NOT NULL AUTO_INCREMENT COMMENT '已批准计价配置标识',
+  `kind` VARCHAR(24) NOT NULL COMMENT '配置类别：计价方案、调用策略、账户授权或充值单',
+  `scope` VARCHAR(16) NOT NULL COMMENT '控制台数据权限范围，GLOBAL全局或PROJECT项目级',
+  `project_id` BIGINT NOT NULL COMMENT '配置所属项目标识，零表示全局',
+  `auth_id` BIGINT DEFAULT NULL COMMENT '绑定的长期鉴权凭据标识，共享策略为空',
+  `product_type` VARCHAR(16) DEFAULT NULL COMMENT '计费产品类型，RULE为规则、EXPERIMENT为实验',
+  `product_id` BIGINT DEFAULT NULL COMMENT '绑定的规则定义或分流实验标识，非接口范围为空',
+  `scope_level` INT DEFAULT NULL COMMENT '策略匹配层级，零至四依次为账户接口、账户项目、账户、接口和项目',
+  `code` VARCHAR(128) NOT NULL COMMENT '业务配置编码，仅作展示和唯一性校验',
+  `name` VARCHAR(128) NOT NULL COMMENT '已审批生效的配置名称',
+  `target_key` VARCHAR(192) DEFAULT NULL COMMENT '按不可变范围标识组成的授权或策略唯一键，充值使用渠道收款凭证',
+  `config_json` JSON NOT NULL COMMENT '生效的计价、授权、用量限制或充值内容快照',
+  `version_no` INT NOT NULL COMMENT '对应的已发布治理业务版本号',
+  `create_time` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '首次发布配置的时间',
+  `update_time` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '最近一次批准变更的时间',
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uk_billing_policy_target` (`kind`,`target_key`),
+  UNIQUE KEY `uk_billing_policy_code` (`kind`,`code`),
+  KEY `idx_billing_policy_auth` (`kind`,`auth_id`),
+  KEY `idx_billing_policy_product` (`kind`,`project_id`,`product_type`,`product_id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='账单客户授权、方案、调用策略和充值审批的生效配置';
+
+CREATE TABLE IF NOT EXISTS `rule_billing_order` (
+  `id` BIGINT NOT NULL AUTO_INCREMENT COMMENT '客户计费订单主键',
+  `trace_id` VARCHAR(64) NOT NULL COMMENT '规则或实验首次接单的根追踪号，重试沿用',
+  `request_no` VARCHAR(256) NOT NULL COMMENT '业务请求编号，未提供时采用根追踪号',
+  `auth_id` BIGINT NOT NULL COMMENT '长期项目鉴权凭据标识',
+  `project_id` BIGINT NOT NULL COMMENT '调用实际执行项目标识',
+  `product_type` VARCHAR(16) NOT NULL COMMENT '调用产品类型，RULE规则或EXPERIMENT实验',
+  `product_id` BIGINT NOT NULL COMMENT '被调用的规则或实验定义标识',
+  `channel` VARCHAR(24) NOT NULL COMMENT '接单入口，SYNC同步、OPEN开放接口或EXPERIMENT实验',
+  `plan_id` BIGINT NOT NULL COMMENT '接单时选定的计价方案标识',
+  `plan_version` INT NOT NULL COMMENT '接单时已审批的计价方案版本号',
+  `policy_id` BIGINT NOT NULL COMMENT '命中价格的调用策略标识',
+  `status` VARCHAR(16) NOT NULL COMMENT '结算状态，PENDING待结、CHARGED已扣费、DUE后付应收、FREE全免、UNBILLED未计费、CANCELLED未执行已取消',
+  `settlement` VARCHAR(16) NOT NULL COMMENT '结算方式，prepaid预充值或postpaid后付费',
+  `amount` DECIMAL(24,6) NOT NULL DEFAULT 0 COMMENT '实际客户应收金额，单位元',
+  `unit_price` DECIMAL(24,6) NOT NULL DEFAULT 0 COMMENT '适用优惠后的单价，单位元',
+  `reserved` DECIMAL(24,6) NOT NULL DEFAULT 0 COMMENT '受理时冻结总额，含专款与通用余额，单位元',
+  `dedicated_reserved` DECIMAL(24,6) NOT NULL DEFAULT 0 COMMENT '受理时从指定计价方案钱包冻结的金额，单位元',
+  `subject_hash` CHAR(64) DEFAULT NULL COMMENT '约定主体字段在账户产品范围的加密摘要，未配置时为空',
+  `success` TINYINT DEFAULT NULL COMMENT '正式执行是否成功，未确认时为空',
+  `hit` TINYINT DEFAULT NULL COMMENT '按方案判定是否查得，未确认时为空',
+  `api_charged` TINYINT DEFAULT NULL COMMENT '正式返回是否满足接口收费条件，未确认时为空',
+  `occur_time` DATETIME(6) NOT NULL COMMENT '客户订单受理时间，按北京时间确定账期',
+  `settled_time` DATETIME(6) DEFAULT NULL COMMENT '完成结算或释放预占的北京时间',
+  `reason` VARCHAR(512) NOT NULL COMMENT '计价、优惠或未收费的原因说明',
+  `price_json` JSON NOT NULL COMMENT '接单约定的方案、策略、计数池与定价依据快照',
+  `report_pending` TINYINT NOT NULL DEFAULT 1 COMMENT '是否待计入小时汇总，1待汇总，0已汇总或未执行已取消',
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uk_billing_order_trace` (`trace_id`),
+  KEY `idx_order_report` (`report_pending`,`status`,`id`),
+  KEY `idx_order_report_auth` (`auth_id`,`report_pending`,`occur_time`),
+  KEY `idx_order_report_project` (`project_id`,`report_pending`,`occur_time`),
+  KEY `idx_order_auth_time` (`auth_id`,`occur_time`,`id`),
+  KEY `idx_order_project_time` (`project_id`,`occur_time`,`id`),
+  KEY `idx_order_request` (`auth_id`,`request_no`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='客户正式调用与唯一计费订单';
+
+CREATE TABLE IF NOT EXISTS `rule_billing_wallet` (
+  `auth_id` BIGINT NOT NULL COMMENT '钱包所属长期鉴权凭据标识',
+  `plan_id` BIGINT NOT NULL COMMENT '专款计价方案标识，0表示账户通用钱包',
+  `balance` DECIMAL(24,6) NOT NULL DEFAULT 0 COMMENT '账面余额，包含尚未扣款的冻结部分，单位元',
+  `frozen` DECIMAL(24,6) NOT NULL DEFAULT 0 COMMENT '已为在途订单预留的金额，单位元',
+  `update_time` DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6) ON UPDATE CURRENT_TIMESTAMP(6) COMMENT '最近一次余额或冻结额变更时间',
+  PRIMARY KEY (`auth_id`,`plan_id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='鉴权账户通用及方案专款钱包';
+
+CREATE TABLE IF NOT EXISTS `rule_billing_entry` (
+  `id` BIGINT NOT NULL AUTO_INCREMENT COMMENT '钱包资金分录主键',
+  `auth_id` BIGINT NOT NULL COMMENT '钱包所属长期鉴权凭据标识',
+  `plan_id` BIGINT NOT NULL COMMENT '入账的专款计价方案标识，0表示通用钱包',
+  `project_id` BIGINT NOT NULL COMMENT '实际执行或充值归属项目，0表示全局',
+  `trace_id` VARCHAR(64) DEFAULT NULL COMMENT '本笔预占或结算关联的订单根追踪号',
+  `fund_id` BIGINT DEFAULT NULL COMMENT '审批通过的充值配置单标识，仅充值时记录',
+  `type` VARCHAR(16) NOT NULL COMMENT '分录类型，CREDIT充值、FREEZE冻结、SETTLE结算及释放',
+  `ref` VARCHAR(256) NOT NULL COMMENT '充值收款凭证号或业务订单追踪号',
+  `delta` DECIMAL(24,6) NOT NULL COMMENT '账面金额变动，收入为正支出为负，单位元',
+  `frozen_delta` DECIMAL(24,6) NOT NULL COMMENT '冻结额变动，冻结为正释放为负，单位元',
+  `balance` DECIMAL(24,6) NOT NULL COMMENT '该分录记账后钱包账面余额，单位元',
+  `frozen` DECIMAL(24,6) NOT NULL COMMENT '该分录记账后钱包冻结余额，单位元',
+  `occur_time` DATETIME(6) NOT NULL COMMENT '分录实际记账北京时间',
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uk_entry_fund` (`fund_id`),
+  UNIQUE KEY `uk_entry_event` (`auth_id`,`type`,`ref`,`plan_id`),
+  KEY `idx_entry_auth` (`auth_id`,`occur_time`,`id`),
+  KEY `idx_entry_trace` (`trace_id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='鉴权账户充值、预占、扣款及解冻流水';
+
+CREATE TABLE IF NOT EXISTS `rule_billing_alert` (
+  `id` BIGINT NOT NULL AUTO_INCREMENT COMMENT '客户计费预警事件主键',
+  `auth_id` BIGINT NOT NULL COMMENT '触发预警的长期鉴权凭据标识',
+  `project_id` BIGINT NOT NULL COMMENT '触发预警的实际执行项目标识',
+  `plan_id` BIGINT NOT NULL COMMENT '触发预警的计价方案标识',
+  `trace_id` VARCHAR(64) NOT NULL COMMENT '首次触发当前预警的订单根追踪号',
+  `kind` VARCHAR(32) NOT NULL COMMENT '预警类别，BALANCE余额预警或QUOTA额度预警',
+  `content` VARCHAR(512) NOT NULL COMMENT '预警原因和触发范围说明',
+  `occur_time` DATETIME(6) NOT NULL COMMENT '预警发生北京时间',
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uk_billing_alert` (`trace_id`,`kind`),
+  KEY `idx_billing_alert_auth` (`auth_id`,`occur_time`,`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='客户账户余额与额度预警事件';
+
+CREATE TABLE IF NOT EXISTS `rule_billing_usage` (
+  `pool_key` VARCHAR(96) NOT NULL COMMENT '稳定计数范围，策略标识或长期凭据与项目产品的组合',
+  `month_start` DATE NOT NULL COMMENT '北京自然月第一天，跨月结算沿用受理月份',
+  `key_id` VARCHAR(128) NOT NULL COMMENT '当月主体摘要采用的密钥版本标识',
+  `calls` BIGINT NOT NULL DEFAULT 0 COMMENT '本范围当月已受理根订单笔数',
+  `paid` BIGINT NOT NULL DEFAULT 0 COMMENT '本范围当月结算金额大于零的笔数',
+  `pending` BIGINT NOT NULL DEFAULT 0 COMMENT '本范围当月可能收费的在途笔数',
+  `hits` BIGINT NOT NULL DEFAULT 0 COMMENT '本范围当月已确认查得的笔数',
+  `people` BIGINT NOT NULL DEFAULT 0 COMMENT '本范围当月去重主体人数',
+  PRIMARY KEY (`pool_key`,`month_start`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='客户计价与调用策略的自然月计数及预占';
+
+CREATE TABLE IF NOT EXISTS `rule_billing_subject` (
+  `pool_key` VARCHAR(96) NOT NULL COMMENT '主体去重对应的稳定计数范围',
+  `month_start` DATE NOT NULL COMMENT '北京自然月第一天，沿用订单受理月份',
+  `subject_hash` CHAR(64) NOT NULL COMMENT '按计数范围及月份加密的主体字段摘要',
+  `rank_no` BIGINT NOT NULL COMMENT '主体在本范围当月首次受理的顺序号',
+  PRIMARY KEY (`pool_key`,`month_start`,`subject_hash`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='按策略及账户产品范围去重的查询主体与优惠顺序';
+
+CREATE TABLE IF NOT EXISTS `rule_billing_rejection` (
+  `id` BIGINT NOT NULL AUTO_INCREMENT COMMENT '未受理的客户请求拦截记录主键',
+  `trace_id` VARCHAR(64) NOT NULL COMMENT '本次接单尝试的拦截追踪号，不关联正式计费订单',
+  `auth_id` BIGINT DEFAULT NULL COMMENT '发起请求的长期鉴权凭据标识，未绑定时为空',
+  `project_id` BIGINT NOT NULL COMMENT '请求执行的项目标识',
+  `product_type` VARCHAR(16) NOT NULL COMMENT '请求产品类型，RULE规则或EXPERIMENT实验',
+  `product_id` BIGINT NOT NULL COMMENT '请求的规则或实验定义标识',
+  `request_no` VARCHAR(256) NOT NULL COMMENT '业务请求编号，未提供时采用拦截追踪号',
+  `reason` VARCHAR(512) NOT NULL COMMENT '未通过接单检查的原因，不记录原始请求内容',
+  `occur_time` DATETIME(6) NOT NULL COMMENT '拦截发生北京时间',
+  PRIMARY KEY (`id`),
+  KEY `idx_rejection_auth` (`auth_id`,`occur_time`,`id`),
+  KEY `idx_rejection_project` (`project_id`,`occur_time`,`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='客户请求接单拦截审计记录';
+
+CREATE TABLE IF NOT EXISTS `rule_billing_hour` (
+  `id` BIGINT NOT NULL AUTO_INCREMENT COMMENT '客户小时汇总标识，供请求和主体去重使用',
+  `hour_start` DATETIME NOT NULL COMMENT '根订单受理所在北京时间整点，含起始时刻',
+  `auth_id` BIGINT NOT NULL COMMENT '订单使用的长期鉴权账户标识',
+  `project_id` BIGINT NOT NULL COMMENT '实际执行项目标识，零表示全局',
+  `product_type` VARCHAR(16) NOT NULL COMMENT '客户产品类别，规则或分流实验',
+  `product_id` BIGINT NOT NULL COMMENT '规则定义或分流实验标识',
+  `settlement` VARCHAR(16) NOT NULL COMMENT '订单结算方式，预充值或后付费',
+  `plan_id` BIGINT NOT NULL COMMENT '计价方案标识，零表示无计价方案',
+  `plan_version` INT NOT NULL COMMENT '受理时计价方案版本，零表示无版本',
+  `plan_code` VARCHAR(128) NOT NULL COMMENT '订单快照中的计价方案编码，无方案时为空串',
+  `plan_name` VARCHAR(128) NOT NULL COMMENT '订单快照中的计价方案名称，无方案时为空串',
+  `standard` VARCHAR(16) NOT NULL COMMENT '订单快照中的计费标准，查询、查得或按接口条件',
+  `policy_id` BIGINT NOT NULL COMMENT '命中的计价策略标识，零表示未命中',
+  `status` VARCHAR(16) NOT NULL COMMENT '订单结算结果，区分已扣费、应收、免费、未计费',
+  `calls` BIGINT NOT NULL COMMENT '已结算根订单的调用次数',
+  `identified_calls` BIGINT NOT NULL DEFAULT 0 COMMENT '已记录查询主体摘要的调用次数，用于判断人数统计的覆盖范围',
+  `hits` BIGINT NOT NULL COMMENT '按订单结果判定的查得次数',
+  `paid` BIGINT NOT NULL COMMENT '实际产生正应收费用的订单数',
+  `amount` DECIMAL(36,6) NOT NULL COMMENT '客户实际结算总金额，人民币元',
+  `lowest` DECIMAL(24,6) DEFAULT NULL COMMENT '正金额订单最低实际成交单价，人民币元',
+  `highest` DECIMAL(24,6) DEFAULT NULL COMMENT '正金额订单最高实际成交单价，人民币元',
+  `update_time` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '最近一次汇总入账时间',
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uk_billing_hour` (`auth_id`,`project_id`,`product_type`,`product_id`,`settlement`,`hour_start`,`plan_id`,`plan_version`,`policy_id`,`status`),
+  KEY `idx_billing_project_hour` (`project_id`,`hour_start`),
+  KEY `idx_billing_auth_hour` (`auth_id`,`hour_start`),
+  KEY `idx_billing_hour_start` (`hour_start`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='客户根订单的增量小时汇总，按稳定产品和方案版本隔离';
+
+CREATE TABLE IF NOT EXISTS `rule_billing_hour_key` (
+  `hour_id` BIGINT NOT NULL COMMENT '所属客户小时汇总标识',
+  `kind` CHAR(1) NOT NULL COMMENT '去重口径，R表示业务请求，S表示查询主体',
+  `key_hash` BINARY(32) NOT NULL COMMENT '业务请求号或受保护主体键的去重摘要，不含原始身份数据',
+  PRIMARY KEY (`hour_id`,`kind`,`key_hash`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='客户账单跨小时精确去重关系';
+
+CREATE TABLE IF NOT EXISTS `rule_billing_delivery` (
+  `request_id` CHAR(36) NOT NULL COMMENT '本次邮件预览分配的发送请求标识',
+  `recipient_hash` CHAR(64) NOT NULL COMMENT '逐地址投递的收件邮箱摘要或整组投递的固定防重标记',
+  `bill_no` VARCHAR(160) NOT NULL COMMENT '包含客户、项目、产品和账期的账单编号',
+  `digest` CHAR(64) NOT NULL COMMENT '包含预览内容、主题及主送抄送名单的发送摘要',
+  `status` VARCHAR(16) NOT NULL COMMENT '逐地址或整组投递状态，发送中、已发送或失败',
+  `update_time` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '最近一次投递状态变更时间',
+  PRIMARY KEY (`request_id`,`recipient_hash`),
+  KEY `idx_bill_delivery` (`bill_no`,`update_time`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='客户账单邮件按发送请求记录的逐地址及整组投递结果';
+
 CREATE TABLE IF NOT EXISTS `rule_billing_config` (
   `id`              BIGINT       NOT NULL AUTO_INCREMENT COMMENT '主键ID',
   `project_id`      BIGINT       NOT NULL DEFAULT 0      COMMENT '所属项目ID，0表示全局',

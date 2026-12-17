@@ -1,3 +1,4 @@
+const { selectLegacySummary } = require('./support/billingSource.cjs')
 const { expect, test } = require('@playwright/test')
 const { installDistRoutes } = require('./support/distRoutes.cjs')
 const { createOperationsApiData } = require('./support/operationsFixtures.cjs')
@@ -733,6 +734,7 @@ test('账单配置、明细、汇总及新建弹窗可用', async ({ page }) => 
   await expectTextSelectable(recordPane.getByText('TOKEN_E2E', { exact: true }), 'TOKEN_E2E')
 
   const summaryPane = await activateTab(page, '计费汇总')
+  await selectLegacySummary(page)
   await expect(summaryPane.getByText('2026-07-23', { exact: true })).toBeVisible()
   await expect(summaryPane.getByText('CNY 0.1', { exact: true })).toBeVisible()
   await expectNoRootOverflow(page)
@@ -1416,6 +1418,7 @@ test('计费汇总分币核对且明细可定位到执行流水的耗时调用',
   const { requests, assertClean } = await installDistRoutes(page, { apiData: fixtures })
   await page.goto('http://tianshu.local/#/billing')
   await activateTab(page, '计费汇总')
+  await selectLegacySummary(page)
   const review = page.getByTestId('billing-reconcile')
   await expect(review).toContainText('CNY 0.10')
   await expect(review).toContainText('USD 0.123456')

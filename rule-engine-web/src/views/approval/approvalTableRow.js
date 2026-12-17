@@ -19,6 +19,7 @@ const resourceFields = {
   SFTP: ['datasourceCode', 'datasourceName'],
   LIST_LIBRARY: ['listCode', 'listName'],
   LIST_RECORD_BATCH: ['listCode', 'listName'],
+  BILLING_POLICY: ['code', 'name'],
   BILLING_CONFIG: ['billingCode', 'billingName'],
   EXPERIMENT: ['experimentCode', 'experimentName'],
   TRANSFER_PLAN: ['planCode', 'planName'],

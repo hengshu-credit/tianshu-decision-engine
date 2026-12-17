@@ -22,7 +22,8 @@ public class ConsoleDataPermissionHandler implements MultiDataPermissionHandler 
             Map.entry("rule_field_validation", "validation"), Map.entry("rule_model", "model"),
             Map.entry("rule_function", "function"), Map.entry("rule_list_library", "list"),
             Map.entry("rule_external_datasource", "datasource"), Map.entry("rule_db_datasource", "database"),
-            Map.entry("rule_sftp_datasource", "sftp"), Map.entry("rule_billing_config", "billing"));
+            Map.entry("rule_sftp_datasource", "sftp"), Map.entry("rule_billing_config", "billing"),
+            Map.entry("rule_billing_policy", "billing"));
     private static final Map<String, String> RESOURCE_TABLES = Map.ofEntries(
             Map.entry("SYSTEM_SETTING", "rule_system_setting"),
             Map.entry("RULE", "rule_definition"), Map.entry("RULE_PROJECT_BINDING", "rule_definition_ref"),
@@ -39,6 +40,7 @@ public class ConsoleDataPermissionHandler implements MultiDataPermissionHandler 
             Map.entry("DATABASE", "rule_db_datasource"), Map.entry("DB", "rule_db_datasource"),
             Map.entry("DB_DATASOURCE", "rule_db_datasource"), Map.entry("SFTP_DATASOURCE", "rule_sftp_datasource"),
             Map.entry("SFTP", "rule_sftp_datasource"), Map.entry("BILLING_CONFIG", "rule_billing_config"),
+            Map.entry("BILLING_POLICY", "rule_billing_policy"),
             Map.entry("EXPERIMENT", "rule_experiment"), Map.entry("PROJECT", "rule_project"));
 
     @Override public Expression getSqlSegment(Table table, Expression where, String statementId) {
@@ -208,6 +210,8 @@ public class ConsoleDataPermissionHandler implements MultiDataPermissionHandler 
                 String globalWrite = scope.globalCan(action) ? a + ".scope = 'GLOBAL'" : "1 = 0";
                 own += " AND (" + globalWrite + " OR (" + a + ".scope = 'PROJECT' AND " + projectPermission(scope, a + ".project_id", action) + "))";
             }
+            if ("rule_billing_policy".equals(table) && scope.can("billing:view"))
+                own += " AND " + billingKind(scope, a + ".kind", a + ".project_id", a + ".auth_id");
             return own;
         }
         return switch (table) {
@@ -405,7 +409,10 @@ public class ConsoleDataPermissionHandler implements MultiDataPermissionHandler 
         var types = SPLIT_TYPES;
         String exclusions = types.stream().map(value -> "'" + value + "'").collect(java.util.stream.Collectors.joining(","));
         var clauses = new java.util.ArrayList<String>();
-        clauses.add("(" + type + " NOT IN (" + exclusions + ") AND " + resourceModule(scope,type,project) + ")");
+        clauses.add("(" + type + " NOT IN (" + exclusions + ",'BILLING_POLICY') AND " + resourceModule(scope,type,project) + ")");
+        if (scope.can("billing:view")) {
+            clauses.add("(" + type + "='BILLING_POLICY' AND " + governedBilling(scope, table, a, depth) + ")");
+        }
         for (String value : types) {
             String target = resourceTable(value);
             if (BuiltinPermissionCatalog.baseModules(target).stream().noneMatch(module ->
@@ -426,6 +433,51 @@ public class ConsoleDataPermissionHandler implements MultiDataPermissionHandler 
             clauses.add("(" + type + "='" + value + "' AND " + existing + ")");
         }
         return "(" + String.join(" OR ",clauses) + ")";
+    }
+
+    /** 版本经 governed_resource_id 继承此条件。正式配置仅按业务 resource_id 关联，不能用审批单或治理行主键。 */
+    private String governedBilling(ConsoleProjectAccess.Scope scope, String table, String a, int depth) {
+        String project = a + ".project_id";
+        String id = a + ".resource_id";
+        String policy = "sec_billing_" + depth;
+        String existing = "SELECT 1 FROM rule_billing_policy " + policy + " WHERE " + policy + ".id=" + id
+                + " AND " + policy + ".project_id=" + project + " AND ("
+                + resourcePredicate(scope, "rule_billing_policy", policy, depth + 1) + ")";
+        if (!"governance_approval_request".equals(table)) return "EXISTS (" + existing + ")";
+
+        // 首次申请尚未生成正式行。空草稿只能回退到提交快照，无法判定类型时拒绝。
+        String draft = "NULLIF(NULLIF(TRIM(" + a + ".draft_snapshot_json),''),'{}')";
+        String submitted = "NULLIF(NULLIF(TRIM(" + a + ".submitted_snapshot_json),''),'{}')";
+        String snapshot = "COALESCE(" + draft + "," + submitted + ")";
+        String json = "CASE WHEN JSON_VALID(" + snapshot + ") THEN " + snapshot + " ELSE '{}' END";
+        String kind = "JSON_UNQUOTE(JSON_EXTRACT(" + json + ",'$.kind'))";
+        String auth = "CAST(JSON_UNQUOTE(JSON_EXTRACT(" + json + ",'$.authId')) AS DECIMAL(20,0))";
+        String pending = scopedPermission(scope, project, "billing:view")
+                + mutationPermission(scope, project, "billing", true)
+                + " AND " + billingKind(scope, kind, project, auth);
+        // 申请详情同时含草稿和已提交快照，禁止通过改换类型或借用另一条可见配置的 ID 打开敏感申请。
+        String frozen = "CASE WHEN JSON_VALID(" + submitted + ") THEN " + submitted + " ELSE '{}' END";
+        String submittedKind = "JSON_UNQUOTE(JSON_EXTRACT(" + frozen + ",'$.kind'))";
+        String submittedAuth = "CAST(JSON_UNQUOTE(JSON_EXTRACT(" + frozen + ",'$.authId')) AS DECIMAL(20,0))";
+        String consistent = "(" + draft + " IS NULL OR " + submitted + " IS NULL OR (" + submittedKind + "=" + kind
+                + " AND (" + kind + " NOT IN ('ACCOUNT','FUND') OR " + auth + "=" + submittedAuth + ")))";
+        existing += " AND (" + snapshot + " IS NULL OR (" + policy + ".kind=" + kind
+                + " AND (" + policy + ".kind NOT IN ('ACCOUNT','FUND') OR " + policy + ".auth_id=" + auth + ")))";
+        return "(" + consistent + " AND (EXISTS (" + existing + ") OR (" + id + "=0 AND " + a + ".action='CREATE' AND " + pending + ")))";
+    }
+
+    private String billingKind(ConsoleProjectAccess.Scope scope, String kind, String project, String auth) {
+        boolean all = scope.globalCan("billing:view") && scope.allProjectPermission("billing:view");
+        String account = projectPermission(scope, project, "project-auth:view");
+        if (all && scope.globalCan("institution-auth:view")) account = "(" + account + " OR " + project + "=0)";
+        boolean audit = !Boolean.TRUE.equals(mutation.get()) && scope.globalCan("account:cross-record-view");
+        String fund = audit ? project + ">0" : projectPermission(scope, project, "billing:fund");
+        if (all && (audit || scope.globalCan("billing:fund") && scope.allProjectPermission("billing:fund")))
+            fund = "(" + fund + " OR " + project + "=0)";
+        String owner = "EXISTS (SELECT 1 FROM rule_project_auth sec_billing_auth WHERE sec_billing_auth.id="
+                + auth + " AND COALESCE(sec_billing_auth.project_id,0)=" + project + ")";
+        return "(" + kind + " IN ('PLAN','POLICY') OR (" + owner + " AND ((" + kind + "='ACCOUNT' AND "
+                + account + ") OR (" + kind + "='FUND' AND " + fund + "))))";
     }
 
     private static final java.util.List<String> SPLIT_TYPES = java.util.List.of("VARIABLE","CONSTANT","DATA_OBJECT","FIELD_VALIDATION","FUNCTION");

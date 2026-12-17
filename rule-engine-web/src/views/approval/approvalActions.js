@@ -1,3 +1,4 @@
+import { billingRequestAllowed } from '@/security/billingPermissions'
 import { getCurrentUser, hasPermission } from '@/security/permissionState'
 import { resourceActionPermission } from '@/security/pickerAccess'
 import { isNewContentRequest } from '@/utils/governanceWorkspace'
@@ -10,7 +11,7 @@ export function isPythonPublication(row) {
 }
 
 export function canManageDraft(row) {
-  if (!row) return false
+  if (!row || !billingRequestAllowed(row)) return false
   const user = getCurrentUser()
   return (!user || user.operatorNames.includes(row.applicant)) &&
     hasPermission(resourceActionPermission(row.resourceType, row.action === 'CREATE' ? 'create' : row.action === 'DELETE' ? 'delete' : 'edit'), row)
@@ -27,7 +28,7 @@ export function approvalActions(row) {
     hasPermission('approval:submit', row) && hasPermission(resourceActionPermission(row.resourceType, 'submit'), row)) {
     actions.push({ key: 'submit', label: '提交', title: '提交审批', type: 'primary' })
   }
-  if (row.status === 'PENDING' && hasPermission('approval:approve', row) &&
+  if (row.status === 'PENDING' && billingRequestAllowed(row, true) && hasPermission('approval:approve', row) &&
     hasPermission(resourceActionPermission(row.resourceType, 'view'), row) && hasPermission(resourceActionPermission(row.resourceType, 'approve'), row)) {
     actions.push({ key: 'approve', label: '通过', title: isPythonPublication(row) ? '同意并准备候选版本' : '通过并生效', type: 'success' },
       { key: 'reject', label: '驳回', title: '驳回', type: 'danger' })

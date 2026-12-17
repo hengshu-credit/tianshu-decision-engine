@@ -1,0 +1,104 @@
+package com.hengshucredit.rule.server.billing;
+
+import com.alibaba.fastjson.JSON;
+import com.alibaba.fastjson.JSONObject;
+import com.hengshucredit.rule.model.ApiResponse;
+import com.hengshucredit.rule.server.security.ConsoleAccessDeniedException;
+import com.hengshucredit.rule.server.security.RequirePermission;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RestController;
+
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+
+@RestController
+@RequestMapping("/api/rule/billing/control")
+@RequirePermission("billing:view")
+public class BillingControlController {
+    private final JdbcTemplate jdbc;
+    private final BillingProducts products;
+    private final BillingEngine engine;
+    private final BillingAccess access;
+
+    public BillingControlController(JdbcTemplate jdbc, BillingProducts products, BillingEngine engine, BillingAccess access) {
+        this.jdbc=jdbc;
+        this.products=products;
+        this.engine=engine;
+        this.access=access;
+    }
+
+    @GetMapping("/catalog")
+    public ApiResponse<Map<String,Object>> catalog() {
+        var projects = jdbc.queryForList("SELECT id,project_code AS code,project_name AS name FROM rule_project WHERE status=1 ORDER BY id")
+                .stream().filter(p->access.can("billing:view", ((Number)p.get("id")).longValue())).toList();
+        Map<Long,JSONObject> accounts=new LinkedHashMap<>();
+        jdbc.query("""
+                SELECT a.id,COALESCE(a.project_id,0),a.auth_code,a.auth_name,a.institution_id,
+                  a.project_access_mode,a.status FROM rule_project_auth a ORDER BY a.id
+                """,rs->{
+            long project=rs.getLong(2);
+            if (!access.canViewAccount(project)) return;
+            var a=new JSONObject();
+            a.put("id",rs.getLong(1));
+            a.put("projectId",project);
+            a.put("code",rs.getString(3));
+            a.put("name",rs.getString(4));
+            a.put("institutionId",rs.getObject(5));
+            a.put("allProjects","ALL".equals(rs.getString(6)));
+            a.put("status",rs.getInt(7));
+            a.put("accessProjectIds",new ArrayList<Long>());
+            accounts.put(rs.getLong(1),a);
+        });
+        Map<Long,List<Long>> grants=new LinkedHashMap<>();
+        jdbc.query("SELECT auth_id,project_id FROM rule_auth_project_grant",rs->{
+            if(accounts.containsKey(rs.getLong(1))&&access.can("billing:view",rs.getLong(2)))
+                grants.computeIfAbsent(rs.getLong(1),ignored->new ArrayList<>()).add(rs.getLong(2));
+        });
+        grants.forEach((id,ids)->accounts.get(id).put("accessProjectIds",ids));
+        List<JSONObject> plans=new ArrayList<>(),policies=new ArrayList<>(),funds=new ArrayList<>();
+        jdbc.query("SELECT id,project_id,kind,auth_id,version_no,config_json FROM rule_billing_policy WHERE kind<>'FUND' ORDER BY id",rs->{
+            long project=rs.getLong(2);
+            if(!access.can("billing:view",project))return;
+            Long auth=rs.getObject(4,Long.class);
+            if(auth!=null&&!accounts.containsKey(auth))return;
+            var d=JSON.parseObject(rs.getString(6));
+            long id=rs.getLong(1);
+            d.put("version",rs.getInt(5));
+            d.put("id",id);
+            switch(rs.getString(3)){
+                case "PLAN" -> plans.add(d);
+                case "POLICY" -> policies.add(d);
+                case "ACCOUNT" -> {
+                    var a=accounts.get(auth);
+                    a.put("configId",id);
+                    for(String field:List.of("version","restricted","stop","warn","grants","recipients","cc"))
+                        if(d.containsKey(field))a.put(field,d.get(field));
+                }
+                default -> throw new IllegalStateException("未知的账单配置类别");
+            }
+        });
+        return ApiResponse.ok(Map.of("projects",projects,"accounts",accounts.values(),"products",products.catalog(access),
+                "plans",plans,"policies",policies,"funds",funds));
+    }
+
+    @PostMapping("/preview")
+    public ApiResponse<Map<String,Object>> preview(@RequestBody JSONObject input) {
+        long project=input.getLongValue("projectId");
+        String type=input.getString("productType");
+        long auth=input.getLongValue("authId");
+        if(input.get("projectId")==null || project<0 || auth<=0 || !access.allowed(auth,project) ||
+                !products.valid(project,type,input.getLongValue("apiId")) ||
+                !access.can("RULE".equals(type)?"rule:view":"experiment:view",project))
+            throw new ConsoleAccessDeniedException("该账户或产品不可用");
+        access.requireRead(project);
+        access.requireRecipients(auth);
+        access.requireWallet(auth);
+        return ApiResponse.ok(engine.preview(input));
+    }
+}

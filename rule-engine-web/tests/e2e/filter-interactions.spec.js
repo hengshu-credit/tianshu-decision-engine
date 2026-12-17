@@ -1,3 +1,4 @@
+const { selectLegacySummary } = require('./support/billingSource.cjs')
 const { expect, test } = require('@playwright/test')
 const { installDistRoutes } = require('./support/distRoutes.cjs')
 const { createDetailApiData } = require('./support/detailFixtures.cjs')
@@ -59,6 +60,7 @@ for (const entry of cases) {
     const { assertClean } = await installDistRoutes(page, { apiData })
     await page.goto(`http://tianshu.local/index.html#${entry.path}`)
     if (entry.tab) await page.getByRole('tab', { name: entry.tab, exact: true }).click()
+    if (entry.tab === '计费汇总') await selectLegacySummary(page)
     const area = page.locator(entry.area || '.uiue-search-container:visible, .tab-filter-row:visible').first()
     const input = entry.placeholder
       ? area.getByPlaceholder(entry.placeholder, { exact: true })

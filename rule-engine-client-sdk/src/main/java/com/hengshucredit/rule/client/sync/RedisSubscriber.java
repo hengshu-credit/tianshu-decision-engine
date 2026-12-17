@@ -265,6 +265,11 @@ public class RedisSubscriber {
         String action = push.getAction();
         boolean handled = false;
 
+        if ("BILLING_REFRESH".equals(action)) {
+            // 已审批的凭据授权或调用策略可能收窄范围，下次访问必须重新获取服务端描述。
+            cache.clear();
+            return true;
+        }
         if ("PUBLISH".equals(action)) {
             CachedRule cached = cache.refreshPublished(push.getRuleCode(), push.getDefinitionId(), () -> resolvePublishedRule(push));
             if (cached == null) return false;

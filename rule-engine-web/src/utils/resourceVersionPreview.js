@@ -32,6 +32,13 @@ const labels = {
   trafficRatio: '流量比例', splitType: '分流方式', conditionValue: '命中值', conditionExpression: '命中条件', invokeExternalSource: '调用外部数据',
   funcCode: '函数编码', funcName: '函数名称', implType: '实现方式', implMethod: '调用方法', implClass: 'Java 类', implBeanName: '服务组件', returnType: '返回类型',
   libraryCode: '名单编码', libraryName: '名单名称', listType: '名单类型', matchType: '匹配方式', expireTime: '到期时间',
+  authId: '鉴权账户 ID', planId: '方案 ID', planVersion: '方案版本', productType: '产品类型', settlement: '结算方式',
+  priceMode: '账户定价', contractPrice: '专属单价（元）', percent: '支付比例（%）', standard: '计费标准', basis: '阶梯依据',
+  tiers: '价格档位', stages: '阶段性价格', price: '单价（元）', dates: '日期范围', end: '上限', period: '允许调用日期',
+  first: '前 N 优惠', firstPrice: '前 N 折扣价', timed: '启用限时折扣', timedPrice: '限时折扣价', discountDates: '折扣日期',
+  identity: '优惠识别字段', hitKey: '查得标记字段', apiKey: '计费标记字段', personKey: '人数识别字段', limit: '优惠名额',
+  calls: '调用上限', paid: '计费上限', people: '人数上限', hard: '超限停止调用', restricted: '仅允许清单', grants: '产品授权',
+  channels: '允许入口', stop: '余额不足停止调用', warn: '预警余额（元）', recipients: '账单收件人', cc: '账单抄送', sum: '充值金额（元）', ref: '收款凭证',
   billingCode: '计费编码', billingName: '计费名称', billingItemCode: '计费项', billingCondition: '计费条件', unitPrice: '单价', currency: '币种',
   validationName: '校验名称', validationType: '校验方式', validationValue: '校验值', errorMessage: '不通过提示',
   name: '名称', label: '显示名称', type: '类型', value: '取值', code: '编码', enabled: '启用', sortOrder: '排序',
@@ -50,6 +57,13 @@ const enums = {
   modelType: { TABLE: '决策表', TREE: '决策树', FLOW: '决策流', RULE_SET: '规则集', CROSS: '交叉表', SCORE: '评分卡', CROSS_ADV: '复杂交叉表', SCORE_ADV: '复杂评分卡', SCRIPT: 'QL 脚本' },
   varSource: { INPUT: '请求输入', CONSTANT: '常量', API: '外部接口', DB: '数据库查询', LIST: '名单匹配', SFTP: 'SFTP 文件读取', DERIVED: '衍生变量', COMPUTED: '计算得出', EXPRESSION: '表达式', SCRIPT: '脚本计算' },
   sourceType: { INPUT: '请求输入', API: '外部接口', DB: '数据库查询', LIST: '名单匹配', MANUAL: '手工配置' },
+  settlement: { prepaid: '预充值', postpaid: '后付费', inherit: '沿用上级' },
+  kind: { PLAN: '计价方案', POLICY: '调用策略', ACCOUNT: '鉴权账户', FUND: '充值' },
+  method: { fixed: '固定价格', tiered: '阶梯定价', period: '阶段性价格' },
+  first: { calls: '前 N 笔查询', hits: '前 N 笔查得', people: '前 N 人', none: '不启用' },
+  basis: { calls: '调用次数', paid: '计费次数' },
+  standard: { query: '查询', hit: '查得', api: '按接口计费条件' },
+  priceMode: { list: '方案原价', custom: '专属单价', percent: '按比例折扣' },
   scope: { GLOBAL: '全局共享', PROJECT: '项目内使用' },
   status: { 1: '启用', 0: '停用', ACTIVE: '启用', INACTIVE: '停用' },
   versionMode: { LATEST: '跟随最新版', FIXED: '固定版本' },
@@ -179,6 +193,11 @@ export function buildResourcePreview(snapshot, resourceType) {
       if (resourceType === 'RULE' && (key === 'content' || key === 'modelJson')) continue
       const decoded = decode(tokenAuthConfig(resourceType, value, key) ? 'modelJson' : key, raw)
       const item = node(key, decoded)
+      if (resourceType === 'BILLING_POLICY') {
+        if (key === 'kind') item.title = '配置类型'
+        if (key === 'method') item.title = '计价方式'
+        if (key === 'scope' && typeof raw === 'number') item.text = ['账户接口', '账户项目', '账户默认', '接口标准', '项目标准'][raw] || String(raw)
+      }
       markSnapshotScripts(resourceType, value, item, decoded)
       if (resourceType === 'EXPERIMENT' && key === 'groups' && Array.isArray(decoded)) {
         designer = { type: 'EXPERIMENT', model: { ...value, groups: decoded } }

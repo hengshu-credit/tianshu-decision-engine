@@ -1,3 +1,4 @@
+const { selectLegacySummary } = require('./support/billingSource.cjs')
 const { expect, test } = require('@playwright/test')
 const { installDistRoutes } = require('./support/distRoutes.cjs')
 const { createDocsApiData } = require('./support/docsFixtures.cjs')
@@ -605,6 +606,7 @@ test('账单和数据库标签切换后主表格继续填满剩余高度', async
   await chooseMode(page, 'FIXED')
   for (const name of ['计费明细', '计费汇总', '计费配置']) {
     await page.getByRole('tab', { name, exact: true }).click()
+    if (name === '计费汇总') await selectLegacySummary(page)
     await expectFixedList(page)
   }
   await page.getByRole('button', { name: '数据库管理', exact: true }).click()

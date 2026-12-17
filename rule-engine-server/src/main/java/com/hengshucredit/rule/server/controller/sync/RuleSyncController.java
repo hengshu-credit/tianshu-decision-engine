@@ -6,6 +6,7 @@ import com.hengshucredit.rule.server.service.HttpExecutionReceipts;
 import com.hengshucredit.rule.server.service.ExecutionOrderResult;
 import com.hengshucredit.rule.model.PlatformException;
 import com.hengshucredit.rule.server.auth.ProjectExecutionGuard;
+import com.hengshucredit.rule.server.billing.BillingSyncScope;
 
 import com.hengshucredit.rule.model.ApiResponse;
 
@@ -45,6 +46,34 @@ import java.util.stream.Collectors;
 @RestController
 @RequestMapping("/api/rule/sync")
 public class RuleSyncController {
+    @jakarta.annotation.Resource private com.hengshucredit.rule.server.billing.BillingExecution billingExecution;
+
+    private BillingSyncScope billingScope(ProjectScope scope, HttpServletRequest request) {
+        var auth = ProjectAuthContext.from(request);
+        return billingExecution == null ? null : billingExecution.syncScope(auth == null ? null : auth.getAuthId(), scope.projectId);
+    }
+
+    private RulePublished delivery(RulePublished published, ProjectScope scope, BillingSyncScope billing) {
+        if (published == null) return null;
+        if (billing != null && !billing.empty()) {
+            Long owner = scope.global ? resolveDefinitionProjectId(published) : scope.projectId;
+            if (owner == null || published.getDefinitionId() == null) return null;
+            var route = billing.route(owner, published.getDefinitionId());
+            if (route == BillingSyncScope.Route.DENIED) return null;
+            if (route == BillingSyncScope.Route.SERVER) {
+                // 受控规则只能下发路由信息，不能把脚本和模型交给离线执行器。
+                published.setRequiresServerExecution(true);
+                published.setServerExecutionReason("已配置授权或计费，请使用服务端执行");
+                published.setProjectId(owner);
+                published.setCompiledScript(null);
+                published.setModelJson(null);
+                published.setOpenApiConfigJson(null);
+                published.setFrozenFunctions(null);
+                return published;
+            }
+        }
+        return withOutputScriptNames(published);
+    }
     @Resource private com.hengshucredit.rule.server.service.RuleVersionBindingService versionBindingService;
     @Resource private com.hengshucredit.rule.server.artifact.ArtifactRuntimeSnapshotService artifactSnapshotService;
 
@@ -57,7 +86,8 @@ public class RuleSyncController {
                 .eq(RulePublished::getDefinitionId, definitionId).eq(RulePublished::getStatus, 1), scope));
         if (latest == null) return ApiResponse.fail(PlatformCode.RULE_NOT_FOUND, "Rule not found");
         RulePublished selected = versionBindingService.resolvePublished(latest, versionBindingId);
-        return ApiResponse.ok(withOutputScriptNames(selected));
+        var visible=delivery(selected, scope, billingScope(scope, request));
+        return visible==null?ApiResponse.fail(PlatformCode.RULE_NOT_FOUND,null):ApiResponse.ok(visible);
     }
 
     @Resource
@@ -90,7 +120,8 @@ public class RuleSyncController {
                 appendProjectScope(new LambdaQueryWrapper<RulePublished>()
                         .eq(RulePublished::getRuleCode, ruleCode)
                         .eq(RulePublished::getStatus, 1), scope));
-        return published == null ? ApiResponse.fail(PlatformCode.RULE_NOT_FOUND, null) : ApiResponse.ok(withOutputScriptNames(published));
+        var visible=delivery(published, scope, billingScope(scope, request));
+        return visible==null?ApiResponse.fail(PlatformCode.RULE_NOT_FOUND,null):ApiResponse.ok(visible);
     }
 
     @GetMapping("/all")
@@ -102,8 +133,9 @@ public class RuleSyncController {
         List<RulePublished> list = publishedMapper.selectList(
                 appendProjectScope(new LambdaQueryWrapper<RulePublished>()
                         .eq(RulePublished::getStatus, 1), scope));
-        for (int index = 0; index < list.size(); index++) list.set(index, withOutputScriptNames(list.get(index)));
-        return ApiResponse.ok(list);
+        var billing = billingScope(scope, request);
+        return ApiResponse.ok(list.stream().map(row -> delivery(row, scope, billing))
+                .filter(java.util.Objects::nonNull).toList());
     }
 
     @GetMapping("/versions")
@@ -114,9 +146,14 @@ public class RuleSyncController {
         }
         List<RulePublished> list = publishedMapper.selectList(
                 appendProjectScope(new LambdaQueryWrapper<RulePublished>()
-                        .select(RulePublished::getRuleCode, RulePublished::getVersion)
+                        .select(RulePublished::getDefinitionId, RulePublished::getRuleCode, RulePublished::getVersion)
                         .eq(RulePublished::getStatus, 1), scope));
-        Map<String, Integer> versions = list.stream()
+        var billing = billingScope(scope, request);
+        Map<String, Integer> versions = list.stream().filter(row -> {
+            if (billing == null || billing.empty()) return true;
+            Long owner = scope.global ? resolveDefinitionProjectId(row) : scope.projectId;
+            return owner != null && billing.route(owner, row.getDefinitionId()) != BillingSyncScope.Route.DENIED;
+        })
                 .collect(Collectors.toMap(RulePublished::getRuleCode, RulePublished::getVersion));
         return ApiResponse.ok(versions);
     }
@@ -323,6 +360,8 @@ public class RuleSyncController {
         if (!scope.global && !isAuthorizedProject(projectId, scope.projectId)) {
             return ApiResponse.fail(com.hengshucredit.rule.model.PlatformCode.PERMISSION_DENIED, "Project token does not match requested project");
         }
+        var billing = billingScope(scope, request);
+        if (billing != null && billing.restricted()) return ApiResponse.ok(List.of());
         return ApiResponse.ok(functionService.listByProject(projectId));
     }
 
@@ -332,6 +371,8 @@ public class RuleSyncController {
         if (scope == null || !scope.global) {
             return ApiResponse.fail(com.hengshucredit.rule.model.PlatformCode.PERMISSION_DENIED, "Global access is required");
         }
+        var billing = billingScope(scope, request);
+        if (billing != null && billing.restricted()) return ApiResponse.ok(List.of());
         return ApiResponse.ok(functionService.listAllEnabled());
     }
 

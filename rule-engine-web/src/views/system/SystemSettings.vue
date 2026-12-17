@@ -52,41 +52,7 @@
                 <el-option label="数据账单" value="billing" />
               </el-select>
             </div>
-            <article class="mail-letter">
-              <header><strong>{{ mailPreview.title }}</strong><div class="mail-brand"><img :src="brand.logoUrl" :alt="brand.systemName" /><div><b>{{ brand.systemName }}</b><small>{{ brand.subtitle }}</small></div></div></header>
-              <p>尊敬的{{ mailPreview.recipient || '用户' }}：</p>
-              <p>{{ mailPreview.text }}</p>
-              <template v-if="mailTemplate === 'billing'">
-                <h3 class="bill-heading">CNY 账单</h3>
-                <div class="bill-scroll" role="region" aria-label="账单明细" tabindex="0">
-                  <table>
-                    <thead><tr><th v-for="label in ['月份', '产品', '请求次数', '调用次数', '计费次数', '计费单价', '账单费用']" :key="label" scope="col">{{ label }}</th></tr></thead>
-                    <tbody>
-                      <tr class="bill-total"><th scope="row">本期合计</th><td>—</td><td>1500</td><td>1520</td><td>1450</td><td>—</td><td>364.50</td></tr>
-                      <tr class="bill-month"><th scope="row">2026-10</th><td>月度合计</td><td>1500</td><td>1520</td><td>1450</td><td>—</td><td>364.50</td></tr>
-                      <tr><th scope="row">2026-10</th><td>身份核验</td><td>1000</td><td>1010</td><td>960</td><td>0.15</td><td>144.00</td></tr>
-                      <tr><th scope="row">2026-10</th><td>企业查询</td><td>500</td><td>510</td><td>490</td><td>0.45</td><td>220.50</td></tr>
-                    </tbody>
-                  </table>
-                </div>
-                <p class="mail-note">请求次数按各产品的日汇总累加。</p>
-              </template>
-              <div v-if="mailPreview.highlight" class="mail-highlight">{{ mailPreview.highlight }}</div>
-              <span v-if="mailPreview.action" class="preview-button">{{ mailPreview.action }}</span>
-              <p v-if="mailPreview.action" class="mail-note">若非您本人操作，请忽略此邮件。请勿转发验证或重置链接。</p>
-              <footer>
-                <p>如有任何问题，欢迎随时沟通。</p>
-                <div class="mail-signature">
-                  <p>顺颂商祺！</p>
-                  <a href="mailto:hscredit@hengshucredit.com">hscredit@hengshucredit.com</a><br>
-                  <span>上海衡枢真信科技有限公司</span>
-                </div>
-                <div class="mail-brand-line">
-                  <span>HENGSHU CREDIT · 鉴真伪，斟信用，衡风险，枢定策</span>
-                  <a href="https://www.hengshucredit.com" target="_blank" rel="noopener noreferrer">www.hengshucredit.com</a>
-                </div>
-              </footer>
-            </article>
+            <mail-letter :mail-preview="mailPreview" :brand="brand" />
           </div>
         </div>
       </el-tab-pane>
@@ -137,6 +103,7 @@ import DismissibleGuidance from '@/components/common/DismissibleGuidance.vue'
 import { getSystemSettings, saveSystemBrand, uploadSystemAsset, testSystemMail, getSystemSettingsHistory } from '@/api/systemSettings'
 import { createResourceDraft, saveGovernanceDraft, submitGovernanceRequest, getWorkspaceDraft } from '@/api/governance'
 import { hasPermission } from '@/security/permissionState'
+import MailLetter from '@/components/common/MailLetter.vue'
 import NavigationBrand from '@/components/common/NavigationBrand.vue'
 import LoginPage from '@/views/Login.vue'
 import FontSettings from '@/views/system/FontSettings.vue'
@@ -152,7 +119,7 @@ const groups = { brand: 1, mail: 2, access: 3, codes: 4 }
 export default {
   mixins: [pageTabState('tab', vm => ['brand','mail','access','codes', ...(vm.canAudit ? ['history'] : [])])],
   name: 'SystemSettings',
-  components: { SettingHistory, DismissibleGuidance, NavigationBrand, LoginPage, WatermarkSettings, FontSettings },
+  components: { SettingHistory, DismissibleGuidance, MailLetter, NavigationBrand, LoginPage, WatermarkSettings, FontSettings },
   data: () => ({ tablePageSize: DEFAULT_TABLE_PAGE_SIZE, fontBusy: false, fontValid: true, tabLoading: false, tabError: '', tabRequestId: 0, imageAccept: BRAND_IMAGE_ACCEPT, brandImageFields: [{ id: 'logoId', url: 'logoUrl', label: '系统 Logo' }, { id: 'faviconId', url: 'faviconUrl', label: '浏览器图标' }], tab: 'brand', form: {}, saved: {}, drafts: {}, effectiveAccess: {}, catalog: [], managed: {}, history: [], historyPage: 1, historyTotal: 0, brand: systemBrand, loading: false, saving: false, mailPassword: '', assetPreviews: {}, codeSearch: '', codeGroup: '', codePage: 1, previewCode: '000000', testDialog: false, testRecipient: '', testing: false, mailEvidence: null, mailGeneration: 0, mailTemplate: 'reset', codeGroups: [{ value: '0', label: '成功' }, { value: '1', label: '请求参数' }, { value: '2', label: '规则与模型' }, { value: '3', label: '身份与权限' }, { value: '4', label: '执行与限流' }, { value: '5', label: '资源与额度' }, { value: '6', label: '外部调用' }, { value: '7', label: '治理与发布' }, { value: '9', label: '系统异常' }] }),
   computed: {
     canEdit() { return hasPermission('system:edit') },
@@ -188,7 +155,17 @@ export default {
         reset: { title: '密码重置通知', text: '我们收到了您的密码重置请求，请点击下方按钮设置新密码。', highlight: `链接有效期：${this.effectiveAccess.passwordResetTtlMinutes || 30} 分钟`, action: '设置新密码' },
         verify: { title: '账户邮箱验证', text: '请验证您的邮箱以完成账户激活，之后由管理员为您分配业务权限。', highlight: `链接有效期：${this.effectiveAccess.verificationTtlMinutes || 30} 分钟`, action: '验证邮箱并激活' },
         notice: { title: '系统配置变更通知', recipient: '管理员', text: '系统配置已更新并生效，请登录控制台查看变更记录。' },
-        billing: { title: '2026-10 数据服务账单', recipient: '示例项目团队', text: '您好！随信附上示例项目从 2026-10-01 到 2026-10-31 已汇总的数据服务账单，共 2 项产品，结算币种为 CNY。请核对下列费用，逐日明细见附件。' },
+        billing: { title: '2026-10 数据服务账单', recipient: '示例项目团队', text: '您好！随信附上示例项目从 2026-10-01 到 2026-10-31 已汇总的数据服务账单，共 2 项产品，结算币种为 CNY。请核对下列费用，逐日明细见附件。',
+          billing: {
+            currency: 'CNY',
+            rows: [
+              { kind: 'total', month: '本期合计', product: '—', requests: 1500, calls: 1520, charged: 1450, price: '—', amount: '364.50' },
+              { kind: 'month', month: '2026-10', product: '月度合计', requests: 1500, calls: 1520, charged: 1450, price: '—', amount: '364.50' },
+              { month: '2026-10', product: '身份核验', requests: 1000, calls: 1010, charged: 960, price: '0.15', amount: '144.00' },
+              { month: '2026-10', product: '企业查询', requests: 500, calls: 510, charged: 490, price: '0.45', amount: '220.50' }
+            ]
+          }
+        },
       }[this.mailTemplate]
     },
   },
@@ -345,7 +322,6 @@ export default {
 .brand-columns, .mail-columns { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 32px; padding: 12px 0; }
 .brand-upload { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; width: 100%; }
 .brand-upload img { width: 56px; height: 56px; object-fit: contain; }
-.preview-button { display: block; padding: 10px 16px; border-radius: 0; background: var(--tianshu-brand-background); color: var(--tianshu-brand-foreground); text-align: center; margin-top: 14px; }
 .brand-columns { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: start; }
 .brand-image-editor { width: 100%; }
 .brand-image-input { display: flex; gap: 12px; width: 100%; margin-bottom: 12px; }
@@ -355,34 +331,12 @@ export default {
 .brand-browser-preview { display: flex; align-items: center; gap: 8px; padding: 10px 16px; background: var(--tianshu-bg-soft); border: 1px solid var(--tianshu-border-subtle); border-radius: 8px; font-size: 12px; }
 .brand-browser-preview img { width: 16px; height: 16px; object-fit: contain; }
 .brand-browser-preview span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.mail-brand img { width: 32px; height: 32px; object-fit: contain; }
 .access-form { max-width: 720px; padding-top: 12px; }
 .settings-pair { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
 .settings-pair > * { min-width: 0; }
 .mail-preview-heading { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 12px; }
 .mail-preview-heading .el-select { width: 140px; }
 .mail-preview { min-width: 0; }
-.bill-heading { margin: 16px 0 6px; font-size: inherit; }
-.bill-scroll { overflow-x: auto; }
-.bill-scroll table { min-width: 100%; border-collapse: collapse; white-space: nowrap; line-height: 1.5; }
-.bill-scroll th, .bill-scroll td { padding: 5px; border-bottom: 1px solid var(--tianshu-border-subtle); }
-.bill-scroll thead { background: var(--el-color-primary); color: var(--tianshu-brand-foreground); }
-.bill-scroll tbody th, .bill-scroll tbody td:first-of-type { text-align: left; }
-.bill-scroll tbody th { font-weight: inherit; }
-.bill-scroll td { text-align: right; font-variant-numeric: tabular-nums; }
-.bill-total, .bill-month { font-weight: bold; }
-.bill-total { background: var(--tianshu-primary-soft-bg); }
-.bill-month { background: var(--tianshu-bg-soft); }
-.mail-letter { border: 1px solid var(--tianshu-border-subtle); border-radius: 0; padding: 20px; font-size: 12px; line-height: 1.7; }
-.mail-letter header { display: flex; justify-content: space-between; gap: 18px; align-items: center; border-bottom: 2px solid var(--el-color-primary); padding-bottom: 6px; }
-.mail-letter header > strong { font-size: 15px; }
-.mail-brand { display: flex; gap: 8px; align-items: center; font-size: 12px; }
-.mail-brand small { font-size: 12px; margin: 0; }
-.mail-highlight { padding: 10px; border-left: 3px solid var(--el-color-primary); background: var(--tianshu-primary-soft-bg); }
-.mail-note { color: var(--tianshu-text-tertiary); font-size: 12px; }
-.mail-signature { border-top: 2px solid var(--el-color-primary); padding: 0 0 18px; font-size: 12px; line-height: 1.7; }
-.mail-brand-line { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 8px; border-top: 1px solid var(--tianshu-border-subtle); padding-top: 12px; font-size: 12px; color: var(--tianshu-text-tertiary); }
-.mail-letter a { color: var(--el-color-primary); }
 .code-toolbar { margin-top: 14px; gap: 16px; }
 .code-filters, .code-actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .code-actions { margin-left: auto; }
@@ -393,5 +347,5 @@ export default {
 .mapping-preview .el-select { width: 260px; }.mapping-preview pre { padding: 14px; background: var(--tianshu-bg-soft); border-radius: 6px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .settings-footer { display: flex; justify-content: space-between; gap: 16px; align-items: center; flex-wrap: wrap; padding: 12px 0; }
 .settings-footer > div { display: flex; gap: 8px; flex-wrap: wrap; }.settings-footer .el-button + .el-button { margin-left: 0; }
-@media (max-width: 820px) { .brand-columns, .mail-columns, .settings-pair { grid-template-columns: 1fr; }.system-settings-tabs { padding: 12px; }.mail-letter header { flex-wrap: wrap; }.code-filters, .code-filters .el-input, .code-filters .el-select { width: 100%; }.settings-footer > div { margin-left: auto; } }
+@media (max-width: 820px) { .brand-columns, .mail-columns, .settings-pair { grid-template-columns: 1fr; }.system-settings-tabs { padding: 12px; }.code-filters, .code-filters .el-input, .code-filters .el-select { width: 100%; }.settings-footer > div { margin-left: auto; } }
 </style>

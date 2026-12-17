@@ -234,7 +234,7 @@ describe('系统配置', () => {
     wrapper.unmount()
   })
   test('邮件预览使用生效有效期，系统通知不显示验证按钮和安全提示', async () => {
-    const wrapper = shallowMount(SystemSettings); await flushPromises()
+    const wrapper = shallowMount(SystemSettings, { stubs: { MailLetter: false } }); await flushPromises()
     wrapper.vm.form.access.passwordResetTtlMinutes = 90
     expect(wrapper.vm.mailPreview.highlight).toBe('链接有效期：30 分钟')
     wrapper.vm.mailTemplate = 'notice'; await wrapper.vm.$nextTick()
@@ -243,6 +243,10 @@ describe('系统配置', () => {
     expect(wrapper.find('.mail-letter .mail-highlight').exists()).toBe(false)
     expect(wrapper.find('.mail-letter .mail-note').exists()).toBe(false)
     expect(wrapper.find('.mail-letter footer').text()).toContain('上海衡枢真信科技有限公司')
+    wrapper.vm.mailTemplate = 'billing'; await wrapper.vm.$nextTick()
+    expect(wrapper.find('.mail-letter .bill-total td:last-child').text()).toBe('364.50')
+    expect(wrapper.find('.mail-letter .bill-month').text()).toContain('月度合计')
+    expect(wrapper.findAll('.mail-letter .bill-scroll tbody tr')).toHaveLength(4)
     wrapper.unmount()
   })
 })

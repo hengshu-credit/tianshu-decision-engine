@@ -18,6 +18,8 @@ import java.util.UUID;
 /** 项目运行实验的跨节点幂等协调器。 */
 @Service
 public class RuleExperimentExecutionStateService {
+    @jakarta.annotation.Resource private com.hengshucredit.rule.server.billing.BillingExecution billingExecution;
+
     @Resource private JdbcTemplate jdbcTemplate;
     @Resource private ExecutionOrderLifetime lifetime = ExecutionOrderLifetime.DEFAULT;
     @Resource private RuleExecutionStateService ruleStates;
@@ -105,6 +107,7 @@ public class RuleExperimentExecutionStateService {
                 if (legacy != null && legacy.dispatchJson() == null) throw ExecutionDispatch.unattributedOrder();
             }
             key = dispatch.businessKey(key, legacy == null ? null : legacy.dispatchJson());
+            if (billingExecution != null) key = billingExecution.key(key,dispatch,projectId,"EXPERIMENT",experimentId);
         }
         String json = CanonicalJson.write(request);
         String digest = sha256(json);
@@ -118,7 +121,10 @@ public class RuleExperimentExecutionStateService {
         var state = find(projectId, experimentId, key);
         if (state == null) throw new IllegalStateException("实验订单登记失败");
         if (!digest.equals(state.requestDigest())) return Decision.conflict(state);
-        if (trace.equals(state.experimentTraceId()) && "QUEUED".equals(state.status())) return Decision.queued(state);
+        if (trace.equals(state.experimentTraceId()) && "QUEUED".equals(state.status())) {
+            if (billingExecution != null) billingExecution.admitExperiment(trace,dispatch,projectId,experimentId,request);
+            return Decision.queued(state);
+        }
         return replay(state);
     }
 
@@ -129,6 +135,7 @@ public class RuleExperimentExecutionStateService {
     }
 
     private Decision replay(State state) {
+        if (billingExecution != null) billingExecution.checkExperiment(state.experimentTraceId());
         if ("SUCCEEDED".equals(state.status()) && state.resultJson() != null) {
             try { return Decision.completed(state, readSuccessfulResult(state.resultJson(), state.experimentTraceId())); }
             catch (com.hengshucredit.rule.model.PlatformException invalid) {
@@ -244,11 +251,17 @@ public class RuleExperimentExecutionStateService {
         } catch (IllegalArgumentException | com.alibaba.fastjson.JSONException invalid) { throw ExecutionOrderResult.invalidSnapshot(); }
     }
 
+    @org.springframework.transaction.annotation.Transactional(isolation = org.springframework.transaction.annotation.Isolation.READ_COMMITTED)
     public void complete(Decision decision, RuleExperimentExecuteResult result) {
         if (decision == null || !decision.claimed) return;
         if (decision.state.dispatchJson() != null && (result == null || result.getExperimentTraceId() != null
                 && !java.util.Objects.equals(result.getExperimentTraceId(), decision.getTraceId())))
             throw new IllegalStateException("引擎未返回原订单的有效实验结果");
+        boolean customerOrder = billingExecution != null && decision.state.dispatchJson()!=null && result!=null
+                && !result.routingPaused()
+                && result.platformStatus()!=com.hengshucredit.rule.model.PlatformCode.RESULT_PENDING
+                && result.platformStatus()!=com.hengshucredit.rule.model.PlatformCode.EXECUTION_UNKNOWN
+                && billingExecution.managed(decision.getTraceId());
         int changed = jdbcTemplate.update("UPDATE rule_experiment_execution_state SET status=?, result_json=?, "
                         + "error_message=LEFT(?,1024), lease_owner=NULL, lease_until=CASE WHEN ? THEN DATE_ADD(NOW(6),INTERVAL 30 SECOND) ELSE NULL END, "
                         + "expire_time=TIMESTAMPADD(DAY,1,NOW(6)), " + lifetime.renewBoundReceipt() + ", finish_time=NOW(6) "
@@ -257,10 +270,11 @@ public class RuleExperimentExecutionStateService {
                         : result != null && result.routingPaused() ? "PAUSED_ROUTING"
                         : result != null && result.platformStatus() == com.hengshucredit.rule.model.PlatformCode.RESULT_PENDING
                         ? "WAITING_EXTERNAL" : result != null && result.platformStatus() == com.hengshucredit.rule.model.PlatformCode.EXECUTION_UNKNOWN
-                        ? "OUTCOME_UNKNOWN" : "FAILED_RETRYABLE",
+                        ? "OUTCOME_UNKNOWN" : customerOrder ? "FAILED_FINAL" : "FAILED_RETRYABLE",
                 writeResult(result), result == null ? "实验结果为空" : result.getErrorMessage(),
                 !"CACHE_THEN_CALL".equals(decision.externalRecoveryMode) && canPollOriginal(decision.getTraceId(), result), decision.state.id(), decision.owner);
         if (changed != 1) throw new IllegalStateException("实验执行租约已失效，无法提交旧尝试结果");
+        if (customerOrder) billingExecution.settleExperiment(decision.getTraceId(),result);
     }
 
     private boolean canAdoptRoutingRepair(State state, RuleExperimentExecuteRequest request) {

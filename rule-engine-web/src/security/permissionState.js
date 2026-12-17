@@ -82,7 +82,7 @@ function isGlobalWrite(code) {
   if (code.startsWith('institution-auth:')) return !code.endsWith(':view')
   if (code.startsWith('project-auth:')) return !code.endsWith(':view') && !code.endsWith(':logs')
   return /:(create|edit|delete|upload|submit|approve)$/.test(code)
-    || ['model:replace', 'ledger:manage', 'transfer:import', 'transfer:overwrite'].includes(code)
+    || ['billing:fund', 'billing:send', 'model:replace', 'ledger:manage', 'transfer:import', 'transfer:overwrite'].includes(code)
 }
 
 export function allowsScope(user, code, resource) {

@@ -111,8 +111,10 @@ const toolbarPages = [
 ]
 
 describe('管理页面筛选工具栏布局', () => {
-  test.each(toolbarPages)('%s 的操作按钮位于筛选表单右侧', (_name, component, count) => {
+  test.each(toolbarPages)('%s 的操作按钮位于筛选表单右侧', async (_name, component, count) => {
     const wrapper = renderPage(component)
+    // 客户汇总在独立子组件内。此处核对父页面的配置、历史明细和历史汇总工具栏。
+    if (component === BillingList) await wrapper.setData({ summaryMode: 'legacy' })
     const toolbars = wrapper.findAll('.uiue-filter-toolbar')
 
     expect(toolbars).toHaveLength(count)

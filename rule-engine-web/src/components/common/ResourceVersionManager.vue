@@ -19,10 +19,12 @@
             <el-button :disabled="busy || editing" @click="refreshVersions">刷新</el-button>
             <el-button v-if="hasLegacy" :disabled="busy || editing" @click="visible = false; $emit('legacy')">早期历史快照</el-button>
             <el-button v-if="canExport" :disabled="!snapshot || !!currentDraft || editing || busy || selectedVersionDeleted" @click="exportVersion">迁移此版本</el-button>
-            <el-button v-if="canEdit" type="primary" :disabled="loading || !snapshot || busy || editing || selectedVersionDeleted || !!currentDraft && !editableDraft" @click="edit">{{ editableDraft ? '编辑草稿' : '基于此版本编辑' }}</el-button>
+            <el-button v-if="billing && canEdit && currentVersion && !selectedVersionDeleted && String(currentVersion.id) !== String(workspace.latestVersionId)" type="primary" :disabled="loading || busy" @click="restoreBilling">恢复为新版本</el-button>
+            <el-button v-if="canEdit && !billing" type="primary" :disabled="loading || !snapshot || busy || editing || selectedVersionDeleted || !!currentDraft && !editableDraft" @click="edit">{{ editableDraft ? '编辑草稿' : '基于此版本编辑' }}</el-button>
           </div>
         </div>
-        <p class="version-help">{{ provider?.help || '草稿与生产并存。新增发布形成新版本；覆盖只更新指定版本，历史修订和变更记录保留。覆盖旧版本不会切换当前最新版。' }}</p>
+        <p v-if="billing" class="version-help">恢复只生成配置草稿，审批通过后创建新版本。余额、已用额度和历史账单保持不变。</p>
+        <p v-else class="version-help">{{ provider?.help || '草稿与生产并存。新增发布形成新版本；覆盖只更新指定版本，历史修订和变更记录保留。覆盖旧版本不会切换当前最新版。' }}</p>
         <template v-if="editing">
           <el-form label-width="100px" class="version-edit-form">
             <el-form-item label="变更说明"><el-input v-model="changeSummary" maxlength="500" placeholder="说明本次修改及原因" /></el-form-item>
@@ -71,7 +73,7 @@
               <el-table-column prop="changeSummary" label="变更说明" min-width="200" />
               <el-table-column prop="createBy" label="发布人" width="110" />
               <el-table-column prop="createTime" label="发布时间" min-width="170" />
-              <el-table-column class-name="table-operation-column" :show-overflow-tooltip="false" label="操作" :width="operationColumnWidth(provider ? ['预览'] : ['预览', '删除版本'])"><template #default="{ row }"><el-button link @click="previewVersion(row.versionId)">预览</el-button><el-button v-if="!provider && canEdit && !row.latest && !row.deleted" link type="danger" :disabled="busy" @click="remove(row)">删除版本</el-button></template></el-table-column>
+              <el-table-column class-name="table-operation-column" :show-overflow-tooltip="false" label="操作" :width="operationColumnWidth(provider ? ['预览'] : ['预览', '删除版本'])"><template #default="{ row }"><el-button link @click="previewVersion(row.versionId)">预览</el-button><el-button v-if="!provider && !billing && canEdit && !row.latest && !row.deleted" link type="danger" :disabled="busy" @click="remove(row)">删除版本</el-button></template></el-table-column>
             </el-table>
             <el-table :data="workspace.history || []" row-key="id" class="version-history workspace-table">
               <el-table-column label="历史修订" width="170"><template #default="{ row }">v{{ row.versionNo }} · 修订 {{ row.revisionNo }}</template></el-table-column>
@@ -84,7 +86,12 @@
             <historical-version-browser v-if="visible && tab === 'historical'" ref="historical" :resource-type="resourceType" :resource-id="resourceId" :model-type="modelType" />
           </el-tab-pane>
           <el-tab-pane label="变更记录" name="events" class="workspace-table-region">
-            <el-table class="workspace-table" :data="events" row-key="id"><el-table-column prop="createTime" label="时间" width="180" /><el-table-column prop="actor" label="操作人" width="120" /><el-table-column label="操作" width="130"><template #default="{ row }">{{ eventLabel(row.action) }}</template></el-table-column><el-table-column prop="comment" label="说明" /><el-table-column prop="requestId" label="审批单" width="100" /></el-table>
+            <el-table class="workspace-table" :data="events" row-key="id"><el-table-column prop="createTime" label="时间" width="180" /><el-table-column prop="actor" label="操作人" width="120" /><el-table-column label="操作" width="130"><template #default="{ row }">{{ eventLabel(row.action) }}</template></el-table-column><el-table-column prop="comment" label="说明" /><el-table-column prop="requestId" label="审批单" width="100">
+              <template #default="{ row }">
+                <route-button v-if="billing && canReview && row.requestId" link type="primary" :to="'/approval/' + row.requestId">{{ row.requestId }}</route-button>
+                <span v-else>{{ row.requestId || '—' }}</span>
+              </template>
+            </el-table-column></el-table>
           </el-tab-pane>
         </el-tabs>
       </div>
@@ -96,7 +103,7 @@ import ResourceWorkspaceDrawer from './ResourceWorkspaceDrawer.vue'
 import { resourceCodeIssue } from '@/utils/reservedContentCode'
 import { getResourceVersions, getResourceVersionEvents, getVersionDeletionImpact, createVersionDraft, deleteResourceVersion } from '@/api/resourceVersions'
 import MonacoEditor from '@/components/MonacoEditor.vue'
-import { saveGovernanceDraft, submitGovernanceRequest, cancelGovernanceRequest } from '@/api/governance'
+import { restoreGovernanceVersion, saveGovernanceDraft, submitGovernanceRequest, cancelGovernanceRequest } from '@/api/governance'
 import { exportResourceTransfer } from '@/api/transfer'
 import { hasPermission } from '@/security/permissionState'
 import { resourceActionPermission } from '@/security/pickerAccess'
@@ -127,7 +134,14 @@ export default {
     contextKey() { return `${this.resourceType}:${this.resourceId}` },
     canView() { return hasPermission(resourceActionPermission(this.resourceType, 'view')) },
     permissionScope() { return Object.hasOwn(this.workspace, 'projectId') ? { projectId: this.workspace.projectId, scope: this.workspace.scope } : undefined },
+    billing() { return this.resourceType === 'BILLING_POLICY' },
     canEdit() {
+      if (this.billing) {
+        const snapshot = this.editValueFromSnapshot()
+        if (!snapshot || snapshot.kind === 'FUND') return false
+        if (snapshot.kind === 'ACCOUNT' && !hasPermission(String(snapshot.projectId) === '0' ? 'institution-auth:edit' : 'project-auth:edit', snapshot)) return false
+        return hasPermission('billing:edit', snapshot)
+      }
       if (this.resourceType === 'PYTHON_ENVIRONMENT') return false
       if (this.provider) return this.workspace.canEdit === true && hasPermission(resourceActionPermission(this.resourceType, 'edit'))
       if (this.resourceType === 'FUNCTION') {
@@ -140,7 +154,7 @@ export default {
     },
     canSubmit() { return !this.provider && this.canEdit && hasPermission('approval:submit', this.permissionScope) && hasPermission(resourceActionPermission(this.resourceType, 'submit'), this.permissionScope) },
     canReview() { return !this.provider && hasPermission('approval:view') },
-    canExport() { return !this.provider && hasPermission('transfer:export', this.permissionScope) },
+    canExport() { return !this.billing && !this.provider && hasPermission('transfer:export', this.permissionScope) },
     activeVersions() { return (this.workspace.versions || []).filter(row => !row.deleted) },
     writableVersions() { return this.activeVersions.filter(row => !row.status || row.status === 'ACTIVE') },
     currentDraft() { return this.selected.startsWith('d:') ? (this.workspace.drafts || []).find(row => String(row.id) === this.selected.slice(2)) : null },
@@ -195,6 +209,15 @@ export default {
     },
     refreshVersions() {
       return this.tab === 'historical' ? this.$refs.historical?.load(true) : this.load()
+    },
+    editValueFromSnapshot() {
+      try { return parseMetadataResponse(this.snapshot) } catch { return null }
+    },
+    async restoreBilling() {
+      if (!this.billing || !this.canEdit || !this.currentVersion || this.selectedVersionDeleted) return
+      const version = this.currentVersion
+      await this.mutate(() => restoreGovernanceVersion(this.resourceType, this.resourceId, version.id, 'NEW'),
+        '使用 V' + version.versionNo + ' 的配置创建恢复草稿？审批通过后生效。', '已生成恢复草稿，请核对并提交审批')
     },
     async edit() {
       if (this.provider) {

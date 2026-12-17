@@ -27,6 +27,16 @@ export function parseBillingSummary(data) {
   return parseResponse(data, true)
 }
 
+const controlAmounts = new Set([
+  'balance', 'frozen', 'available', 'amount', 'unitPrice', 'delta', 'frozenDelta', 'netAmount',
+  'price', 'contractPrice', 'firstPrice', 'timedPrice', 'sum', 'warn', 'base', 'reserve', 'fee',
+  'unit', 'before', 'after', 'dedicated', 'dedicatedCost', 'reserved', 'dedicatedReserved',
+])
+
+export function parseBillingControl(data) {
+  return parseResponse(data, 'control')
+}
+
 function parseResponse(data, billing = false) {
   if (typeof data !== 'string') {
     const pending = [{ value: data, identity: false }]
@@ -51,7 +61,9 @@ function parseResponse(data, billing = false) {
     if (node.type === 'object') {
       for (const property of node.children || []) {
         const [key, value] = property.children
-        if (billing && key.value === 'totalAmount' && value.type === 'number') {
+        if (billing && value.type === 'number' && (key.value === 'totalAmount'
+          || billing === 'control' && (controlAmounts.has(key.value)
+            || key.value === 'total' && !node.children.some(p => p.children[0].value === 'records')))) {
           replacements.push({ offset: value.offset, end: value.offset + value.length, token: data.slice(value.offset, value.offset + value.length) })
           continue
         }

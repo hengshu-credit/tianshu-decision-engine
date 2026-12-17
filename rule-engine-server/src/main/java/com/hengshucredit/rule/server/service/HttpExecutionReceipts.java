@@ -33,8 +33,18 @@ public class HttpExecutionReceipts {
 
     public static String digest(Object value) { return HmacRequestSigner.sha256Hex(CanonicalJson.writeBytes(value)); }
 
+    /** 未带客户业务编号时保持已有回执摘要兼容；不同业务编号不得复用同一传输回执。 */
+    public static String requestDigest(Object value) {
+        if (org.springframework.web.context.request.RequestContextHolder.getRequestAttributes()
+                instanceof org.springframework.web.context.request.ServletRequestAttributes attrs) {
+            String number = attrs.getRequest().getHeader("X-Billing-Request-No");
+            if (number != null && !number.isBlank()) return digest(Arrays.asList("BILLING_REFERENCE",number,value));
+        }
+        return digest(value);
+    }
+
     public static String ruleDigest(Map<String,Object> body, String recoveryMode) {
-        return digest(Arrays.asList(ExecutionRequestSnapshot.capture(body).digestInput(), recoveryMode));
+        return requestDigest(Arrays.asList(ExecutionRequestSnapshot.capture(body).digestInput(), recoveryMode));
     }
 
     public record Registration<T>(T value, String digest, Long ruleId, Long experimentId, String contract) {}

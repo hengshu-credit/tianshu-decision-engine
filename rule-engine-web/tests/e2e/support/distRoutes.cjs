@@ -9,6 +9,8 @@ const apiData = new Map([
   ['/api/rule/governance/workspaces/states', ({ url }) => (url.searchParams.get('ids') || '').split(',').filter(Boolean).map(resourceId => ({ resourceId, effectiveStatus: null, hasEffectiveVersion: false, requestId: null, requestStatus: null, owned: false, hasRuleDraft: false }))],
   ['/api/rule/governance/workspaces/draft-ids', []],
   ['/api/rule/billing/summary/refresh', null],
+  ['/api/rule/billing/control/catalog', { accounts: [], products: [], projects: [], policies: [], plans: [] }],
+  ['/api/rule/billing/control/summary', { records: [], total: 0 }],
   ['/api/rule/governance/workspaces', { records: [], total: 0 }],
   ['/api/auth/console/config', { loginEnabled: false }],
   ['/api/auth/console/brand', {}],

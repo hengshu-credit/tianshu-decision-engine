@@ -75,6 +75,11 @@ public class ConsoleResourceAccess {
             return;
         }
         if (access.current() == null) return;
+        // 机构默认策略会影响该凭据的多个项目。按服务端当前动作判断，复核人不必兼有制单权限。
+        if ("BILLING_POLICY".equals(type) && snapshot != null && "POLICY".equals(snapshot.getString("kind"))
+                && snapshot.getIntValue("scope") == 2 && Long.valueOf(0).equals(projectId)) {
+            access.requireUnrestrictedPermissions("billing:" + action);
+        }
         for (String module : BuiltinPermissionCatalog.rowModules(jdbc, type, id, snapshot)) {
             if ("PYTHON_ENVIRONMENT".equals(type) && !"view".equals(action)) access.requirePermission("model:python-code", 0L);
             access.requirePermission(module + ":view", projectId);

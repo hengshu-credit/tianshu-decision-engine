@@ -1,3 +1,4 @@
+const { selectLegacySummary } = require('./support/billingSource.cjs')
 const { test, expect } = require('@playwright/test')
 const { installDistRoutes } = require('./support/distRoutes.cjs')
 const { createManagementApiData } = require('./support/managementFixtures.cjs')
@@ -43,6 +44,7 @@ for (const [title, path, tab, key] of cases) test(`${title}：字段目录、排
   await page.goto(`http://tianshu.local/#${path}`)
   const enterTab = async () => {
     if (tab) await page.getByRole('tab', { name: tab, exact: true }).click()
+    if (tab === '计费汇总') await selectLegacySummary(page)
   }
   await enterTab()
   const settings = page.locator(`[data-table-column-settings="tianshu:table-columns:${key}"]`)

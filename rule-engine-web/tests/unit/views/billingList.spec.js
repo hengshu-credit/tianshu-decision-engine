@@ -16,7 +16,8 @@ vi.mock('@/api/datasource', () => ({ listApiConfigs: vi.fn(), getApiConfig: vi.f
 
 test('计费汇总接入公共版本筛选并在查询和重置中保留正确语义', async () => {
   const wrapper = shallowMount(BillingList)
-  await wrapper.setData({ activeTab: 'summary' })
+  expect(wrapper.vm.summaryMode).toBe('customer')
+  await wrapper.setData({ activeTab: 'summary', summaryMode: 'legacy' })
   await flushPromises()
   const selector = wrapper.findAllComponents({ name: 'ExecutionVersionFilter' }).find(component => component.props('modelValue') === wrapper.vm.summaryQuery)
   expect(selector, '汇总页必须能选择规则版本').toBeDefined()
@@ -110,7 +111,8 @@ describe('BillingList 草稿试运行计费事实与当前状态', () => {
   test('汇总按计费时结果统计，不能把未完成的试运行计入最终失败率展示', async () => {
     const wrapper = await mountRecords()
     try {
-      await wrapper.setData({ activeTab: 'summary', summaryList: [{ totalCount: 4, successCount: 1, failCount: 3 }] })
+      await wrapper.setData({ activeTab: 'summary', summaryMode: 'legacy', summaryList: [{ totalCount: 4, successCount: 1, failCount: 3 }] })
+      await flushPromises()
       const table = wrapper.findAllComponents(ElTable).find(item => item.props('data') === wrapper.vm.summaryList)
       expect(table.text()).toContain('计费时成功')
       expect(table.text()).toContain('计费时未成功')
@@ -366,6 +368,7 @@ describe('BillingList target selector', () => {
         }
       }
     })
+    await wrapper.setData({ activeTab: 'summary', summaryMode: 'legacy' })
     await nextTick()
 
     expect(permissions).toContain('billing:edit')

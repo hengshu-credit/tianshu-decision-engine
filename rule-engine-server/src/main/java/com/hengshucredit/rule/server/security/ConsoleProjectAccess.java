@@ -245,6 +245,6 @@ public class ConsoleProjectAccess {
         if (code.startsWith("project-auth:")) return !code.endsWith(":view") && !code.endsWith(":logs");
         return code.endsWith(":create") || code.endsWith(":edit") || code.endsWith(":delete")
                 || code.endsWith(":upload") || code.endsWith(":approve") || code.endsWith(":submit")
-                || Set.of("model:replace", "ledger:manage", "transfer:import", "transfer:overwrite", "rule:deploy", "billing:send").contains(code);
+                || Set.of("model:replace", "ledger:manage", "transfer:import", "transfer:overwrite", "rule:deploy", "billing:send", "billing:fund").contains(code);
     }
 }

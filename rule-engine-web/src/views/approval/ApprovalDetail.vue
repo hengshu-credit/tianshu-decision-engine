@@ -28,6 +28,8 @@
           >
             依赖预检
           </el-button>
+          <route-button v-if="request.resourceType === 'BILLING_POLICY' && request.status === 'EDITING' && canManageDraft"
+            :to="{ path: '/billing', query: { billingDraft: String(request.id) } }">编辑草稿</route-button>
           <el-button v-for="action in availableActions" :key="action.key" :type="action.type"
             :plain="action.key === 'reject'" @click="$refs.actionDialog.open(request, action.key)">
             {{ action.title }}
@@ -224,7 +226,7 @@
                 <div class="approval-version-actions">
                   <el-button link type="info" @click="viewGovernanceVersion(row)">查看</el-button>
                   <el-button link type="primary" @click="compareGovernanceVersion(row)">对比</el-button>
-                  <el-button v-if="!isSystemSetting" v-permission="'approval:submit'" link type="primary" :disabled="row.deleted || ['EDITING', 'PENDING'].includes(request.status)" @click="restoreVersion(row)">恢复</el-button>
+                  <el-button v-if="!isSystemSetting && !isFund" v-permission="'approval:submit'" link type="primary" :disabled="row.deleted || ['EDITING', 'PENDING'].includes(request.status)" @click="restoreVersion(row)">恢复</el-button>
                 </div>
               </template>
             </el-table-column>
@@ -462,6 +464,7 @@ export default {
       const owner = this.request.projectId ?? this.requestSnapshot().projectId
       return { count: seen.size - 1, projects: [...projects], other: owner && String(owner) !== '0' ? [...projects].filter(id => id !== String(owner)) : [] }
     },
+    isFund() { return this.request?.resourceType === 'BILLING_POLICY' && this.requestSnapshot().kind === 'FUND' },
     isSystemSetting() {
       return this.request?.resourceType === 'SYSTEM_SETTING'
     },
@@ -589,6 +592,10 @@ export default {
     resourceTitle() {
       if (!this.request) return '审批详情'
       const value = this.requestSnapshot()
+      if (this.request.resourceType === 'BILLING_POLICY') {
+        if (value.kind === 'FUND') return [value.name, value.sum + ' 元', value.ref].join(' · ')
+        return value.name || '账单策略'
+      }
       if (this.request.resourceType === 'PYTHON_ENVIRONMENT') return value.name || value.environmentName || 'Python 环境版本'
       if (this.request.resourceType === 'TRANSFER_PLAN') return value.planName || '离线导入方案'
       if (this.isSystemSetting && value.settingName) return `系统配置 · ${value.settingName}`
@@ -835,8 +842,8 @@ export default {
       this.goBack()
     },
     async restoreVersion(version) {
-      if (version.deleted || this.isSystemSetting) return
-      const mode = await chooseVersionRestore(version.versionNo)
+      if (version.deleted || this.isSystemSetting || this.isFund) return
+      const mode = this.request.resourceType === 'BILLING_POLICY' ? 'NEW' : await chooseVersionRestore(version.versionNo)
       if (!mode) return
       const response = await restoreGovernanceVersion(
         this.request.resourceType,
@@ -1061,6 +1068,7 @@ export default {
         LIST: '名单库',
         LIST_RECORD_BATCH: '名单内容批次',
         FIELD_VALIDATION: '字段校验',
+        BILLING_POLICY: '账单策略',
         BILLING_CONFIG: '计费配置',
         SYSTEM_SETTING: '系统配置',
         EXPERIMENT: '分流', TRANSFER_PLAN: '迁移方案',

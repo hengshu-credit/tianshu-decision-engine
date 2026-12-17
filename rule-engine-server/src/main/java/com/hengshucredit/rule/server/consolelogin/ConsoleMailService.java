@@ -14,7 +14,9 @@ import org.springframework.mail.javamail.MimeMessageHelper;
 import org.springframework.stereotype.Service;
 import org.springframework.web.util.HtmlUtils;
 import java.nio.charset.StandardCharsets;
+import java.util.List;
 import java.util.Map;
+import java.util.TreeSet;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -78,7 +80,7 @@ public class ConsoleMailService {
         String plain = title + "\n\n尊敬的" + username + "：\n" + text
                 + (link == null ? "" : "\n" + link + "\n链接有效期：" + ttl + " 分钟") + PLAIN_FOOTER;
         try {
-            deliver(sender, from, name, email, title, plain,
+            deliver(sender, from, name, List.of(email), List.of(), title, plain,
                     html(name, (String) brand.get("subtitle"), title, username, text, link, action, ttl, logoSource, font, settings == null ? MailTheme.DEFAULT : settings.mailTheme()),
                     font, "cid:tianshu-logo".equals(logoSource) && assets != null ? assets.logo() : null, null, null);
         } catch (java.io.IOException error) {
@@ -100,6 +102,22 @@ public class ConsoleMailService {
                               String recipientName, String introduction, String plain, String tables,
                               String filename, byte[] attachment) {
         if (!validBillRecipient(email)) throw new IllegalArgumentException("请先在计费配置中设置有效的账单收件邮箱");
+        sendStatement(brand, List.of(email), List.of(), title, recipientName, introduction, plain, tables, filename, attachment);
+    }
+
+    /** 有抄送时全组共用一封邮件，主送和抄送地址彼此可见。无抄送只接受单独投递。 */
+    public void sendStatement(SystemBrandAssetService.StatementBrand brand, List<String> recipients, List<String> cc,
+                              String title, String recipientName, String introduction, String plain, String tables,
+                              String filename, byte[] attachment) {
+        if (recipients == null || recipients.isEmpty() || cc == null || cc.isEmpty() && recipients.size() > 1)
+            throw new IllegalArgumentException("请选择账单收件人，无抄送时请逐个投递");
+        var seen = new TreeSet<String>(String.CASE_INSENSITIVE_ORDER);
+        for (var group : List.of(recipients, cc)) {
+            for (var email : group) {
+                if (!validBillRecipient(email)) throw new IllegalArgumentException("账单收件或抄送邮箱无效");
+                if (!seen.add(email)) throw new IllegalArgumentException("账单收件和抄送邮箱不可重复");
+            }
+        }
         if (!configured()) throw new IllegalStateException("请先在系统设置中配置通知邮箱");
         Map<String, Object> config = settings == null ? null : settings.mail();
         try {
@@ -107,18 +125,21 @@ public class ConsoleMailService {
                     tables, "cid:tianshu-logo", brand.font(), brand.theme());
             deliver(config == null ? mailSender : sender(config),
                     config == null ? properties.getMail().getFrom() : (String) config.get("email"),
-                    brand.name(), email, title, plain + PLAIN_FOOTER, body, brand.font(), brand.logo(), filename, attachment);
+                    brand.name(), recipients, cc, title, plain + PLAIN_FOOTER, body, brand.font(), brand.logo(), filename, attachment);
         } catch (java.io.IOException error) {
             throw new IllegalStateException("通知邮件模板读取失败", error);
         }
     }
 
-    private void deliver(JavaMailSender sender, String from, String name, String email, String title,
+    private void deliver(JavaMailSender sender, String from, String name, List<String> recipients, List<String> cc, String title,
                          String plain, String body, EngineMailFont font, byte[] inlineLogo, String filename, byte[] attachment) {
         try {
             var message = sender.createMimeMessage();
             var helper = new MimeMessageHelper(message, MimeMessageHelper.MULTIPART_MODE_MIXED_RELATED, StandardCharsets.UTF_8.name());
-            helper.setFrom(from, name); helper.setTo(email); helper.setSubject(name + " · " + title);
+            helper.setFrom(from, name);
+            helper.setTo(recipients.toArray(String[]::new));
+            if (!cc.isEmpty()) helper.setCc(cc.toArray(String[]::new));
+            helper.setSubject(name + " · " + title);
             helper.setText(plain, body);
             if (inlineLogo != null) helper.addInline("tianshu-logo", new ByteArrayResource(inlineLogo), "image/png");
             helper.addInline("tianshu-font", font.file(), font.mimeType());

@@ -85,6 +85,7 @@ public final class ConsolePermissionCodes {
         definitions.add(new PermissionDefinition(
                 "account:password-change", "修改本人密码（含邮件找回）", "账户管理", "ACTION", null, 1008));
         definitions.add(new PermissionDefinition("rule:deploy", "部署决策制品", "规则管理", "ACTION", null, 610));
+        definitions.add(new PermissionDefinition("billing:fund", "登记及复核充值", "账单管理", "ACTION", null, 852));
         definitions.add(new PermissionDefinition("billing:send", "发送账单", "账单管理", "ACTION", null, 851));
         definitions.add(new PermissionDefinition("database:test", "测试连接与查询", "数据库管理", "ACTION", null, 408));
         definitions.add(new PermissionDefinition("datasource:test", "试调外部接口与鉴权", "外数管理", "ACTION", null, 308));

@@ -24,6 +24,8 @@ import java.util.concurrent.Callable;
 /** 规则显式幂等键和跨节点恢复状态协调器。 */
 @Service
 public class RuleIdempotencyService {
+    @jakarta.annotation.Resource private com.hengshucredit.rule.server.billing.BillingExecution billingExecution;
+
     private final ThreadLocal<Decision> current = new ThreadLocal<>();
 
     @Resource private RuleDefinitionService definitionService;
@@ -36,6 +38,7 @@ public class RuleIdempotencyService {
         return begin(published, projectId, params, null);
     }
 
+    @org.springframework.transaction.annotation.Transactional(isolation = org.springframework.transaction.annotation.Isolation.READ_COMMITTED)
     public Decision submit(RulePublished published, Long projectId, Map<String, Object> params,
                            ExecutionDispatch dispatch, boolean durableQueue) {
         if (durableQueue) return enqueue(published, projectId, params, dispatch);
@@ -58,6 +61,7 @@ public class RuleIdempotencyService {
         return begin(published, projectId, params, keyHash, config.getTtlSeconds(), null);
     }
 
+    @org.springframework.transaction.annotation.Transactional(isolation = org.springframework.transaction.annotation.Isolation.READ_COMMITTED)
     public Decision enqueue(RulePublished published, Long projectId, Map<String, Object> params, ExecutionDispatch dispatch) {
         var config = config(published);
         boolean keyed = config != null && config.isEnabled();
@@ -72,6 +76,7 @@ public class RuleIdempotencyService {
                 if (legacy != null && legacy.dispatchJson() == null) throw ExecutionDispatch.unattributedOrder();
             }
             key = dispatch.businessKey(key, legacy == null ? null : legacy.dispatchJson());
+            if (billingExecution != null) key = billingExecution.key(key, dispatch, scope, "RULE", published.getDefinitionId());
         }
         var original = ExecutionRequestSnapshot.capture(params);
         String hash = sha256(CanonicalJson.write(original.digestInput()));
@@ -83,7 +88,12 @@ public class RuleIdempotencyService {
         var state = stateService.find(scope, published.getDefinitionId(), key);
         if (state == null) throw new IllegalStateException("规则订单登记失败");
         if (!hash.equals(state.requestDigest())) return Decision.conflict(state);
-        if (newTrace.equals(state.rootTraceId()) && "QUEUED".equals(state.status())) return Decision.queued(state);
+        if (newTrace.equals(state.rootTraceId()) && "QUEUED".equals(state.status())) {
+            if (billingExecution != null) billingExecution.admitRule(newTrace, dispatch, scope, published, params);
+            return Decision.queued(state);
+        }
+        if (billingExecution != null && dispatch != null)
+            billingExecution.checkChannel(dispatch, scope, "RULE", published.getDefinitionId());
         return replay(state);
     }
 
@@ -94,6 +104,7 @@ public class RuleIdempotencyService {
     }
 
     private Decision replay(RuleExecutionStateService.State state) {
+        if (billingExecution != null) billingExecution.checkRule(state);
         if ("SUCCEEDED".equals(state.status()) && state.resultJson() != null) {
             try { return Decision.completed(state, stateService.completedResult(state)); }
             catch (com.hengshucredit.rule.model.PlatformException invalid) {
@@ -221,6 +232,7 @@ public class RuleIdempotencyService {
     private Decision resume(RuleExecutionStateService.State state, RulePublished published, Map<String,Object> params,
                             boolean accepted) {
         if (state == null || published == null) throw new IllegalArgumentException("订单执行状态或规则版本不存在");
+        if (billingExecution != null) billingExecution.checkRule(state);
         if (params == null) params = requestParams(state);
         if (params == null) throw new IllegalArgumentException("订单检查点未保存原始入参，无法仅凭 trace_id 恢复");
         if (!sameRequest(state, params)) {
@@ -368,6 +380,7 @@ public class RuleIdempotencyService {
         return CanonicalJson.write(checkpoint);
     }
 
+    @org.springframework.transaction.annotation.Transactional(isolation = org.springframework.transaction.annotation.Isolation.READ_COMMITTED)
     public void complete(Decision decision, RuleResult result, String checkpointJson) {
         completeStored(
                 decision,
@@ -408,11 +421,16 @@ public class RuleIdempotencyService {
                 ? "WAITING_EXTERNAL"
                 : result != null && "UNKNOWN".equals(result.getExecutionStatus())
                 ? "UNKNOWN_RETRYABLE" : "FAILED_RETRYABLE";
+        boolean customerOrder = billingExecution != null && decision.state.dispatch()!=null && result!=null
+                && ("SUCCEEDED".equals(status) || "FAILED_RETRYABLE".equals(status))
+                && billingExecution.managed(decision.getRootTraceId());
+        if (customerOrder && "FAILED_RETRYABLE".equals(status)) status = "FAILED_FINAL";
         String effectiveCheckpoint = checkpointJson == null ? decision.checkpointJson : checkpointJson;
         boolean pollOriginal = "WAITING_EXTERNAL".equals(status) && decision.state.dispatch() != null
                 && !"CACHE_THEN_CALL".equals(decision.externalRecoveryMode) && stateService.canPollOriginal(decision.getRootTraceId(), null);
         stateService.finish(decision.state.id(), decision.owner, status, effectiveCheckpoint,
                 resultJson, result == null ? "规则执行结果为空" : result.getErrorMessage(), pollOriginal, decision.ttlSeconds);
+        if (customerOrder) billingExecution.settleRule(decision.state, result);
         current.remove();
     }
 

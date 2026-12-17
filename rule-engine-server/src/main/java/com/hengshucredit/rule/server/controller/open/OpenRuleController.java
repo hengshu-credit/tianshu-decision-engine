@@ -254,7 +254,7 @@ public class OpenRuleController {
                 mappedHeaders.put(name, headers.getFirst(name));
             }
         }
-        return HttpExecutionReceipts.digest(java.util.Arrays.asList(body, mappedHeaders));
+        return HttpExecutionReceipts.requestDigest(java.util.Arrays.asList(body, mappedHeaders));
     }
 
     private ResponseEntity<Object> deferOpen(OpenApiContractService.ResolvedContract resolved, String traceId) {

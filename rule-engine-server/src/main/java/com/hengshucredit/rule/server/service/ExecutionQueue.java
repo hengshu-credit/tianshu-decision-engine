@@ -35,6 +35,7 @@ public class ExecutionQueue {
     private static final Logger log = LoggerFactory.getLogger(ExecutionQueue.class);
     @Resource private JdbcTemplate jdbc;
     @Resource private ExecutionOrderLifetime lifetime = ExecutionOrderLifetime.DEFAULT;
+    @jakarta.annotation.Resource private com.hengshucredit.rule.server.billing.BillingExecution billingExecution;
     @Resource private ExecutionAdmission admission;
     @Resource private ProjectExecutionGuard projectGuard;
     @Resource private ProjectAuthService authService;
@@ -273,6 +274,10 @@ public class ExecutionQueue {
 
     private void recoverExperiment(Work work, ExecutionDispatch saved, ProjectAuthContext auth) {
         var state = experiments.byTrace(work.trace());
+        if (billingExecution!=null && !billingExecution.permittedExperiment(work.trace())) {
+            failBeforeStart("rule_experiment_execution_state",work,"原实验授权已收回");
+            return;
+        }
         if (state == null || state.request() == null) {
             failBeforeStart("rule_experiment_execution_state", work, "缺少可恢复的原始实验请求");
             return;
@@ -299,6 +304,10 @@ public class ExecutionQueue {
     private void recoverRule(Work work, ExecutionDispatch saved, ProjectAuthContext auth) {
         var state = states.findByRootTraceId(work.trace());
         if (state == null || state.attemptNo()!=work.attempt() || !work.status().equals(state.status())) return;
+        if (billingExecution!=null && !billingExecution.permitted(state)) {
+            failBeforeStart("rule_execution_state",work,"原规则授权已收回");
+            return;
+        }
         if ("WAITING_EXTERNAL".equals(work.status()) && !states.canPollOriginal(work.trace(), null)) {
             failBeforeStart("rule_execution_state", work, "原外数回执缺失或状态不明，请核实原处理结果");
             return;

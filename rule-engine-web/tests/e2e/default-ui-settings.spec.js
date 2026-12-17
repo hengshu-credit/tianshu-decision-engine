@@ -1,3 +1,4 @@
+const { selectLegacySummary } = require('./support/billingSource.cjs')
 const { expect, test } = require('@playwright/test')
 const { installDistRoutes } = require('./support/distRoutes.cjs')
 const { createOperationsApiData } = require('./support/operationsFixtures.cjs')
@@ -383,6 +384,7 @@ for (const [route, tab, endpoint] of [
     })
     await page.goto(`${origin}/#/${route}`)
     if (tab) await page.getByRole('tab', { name: tab, exact: true }).click()
+    if (tab === '计费汇总') await selectLegacySummary(page)
     const pager = page.locator('.management-list-page .el-pagination:visible').last()
     await expect(pager.locator('.el-select')).toHaveText('30条/页')
     await expect.poll(() => requests.some(request => {

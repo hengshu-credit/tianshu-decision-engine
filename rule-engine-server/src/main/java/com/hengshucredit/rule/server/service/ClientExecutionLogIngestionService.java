@@ -23,6 +23,8 @@ import java.util.Objects;
 /** HTTP 与 Kafka 共用的客户端诊断日志边界。登记、日志和计费在同一数据库事务中提交。 */
 @Service
 public class ClientExecutionLogIngestionService {
+    @jakarta.annotation.Resource private com.hengshucredit.rule.server.billing.BillingExecution billingExecution;
+
     @Resource
     private RuleExecutionLogService logService;
     @Resource
@@ -60,6 +62,7 @@ public class ClientExecutionLogIngestionService {
         List<RuleExecutionLog> scoped = new ArrayList<>();
         Map<String, RuleTraceRegistry> traces = new LinkedHashMap<>();
         Map<String, Map<String, RuleTraceRegistry>> trees = new LinkedHashMap<>();
+        var billing = billingExecution == null ? null : billingExecution.syncScope(auth.getAuthId(), auth.getProjectId());
         for (RuleExecutionLog log : logs) {
             if (log == null) continue;
             RuleDefinition rule = resolveRule(log.getRuleCode(), null, auth.getProjectId(), auth.isGlobalAccess());
@@ -68,6 +71,9 @@ public class ClientExecutionLogIngestionService {
                     && !Objects.equals(log.getProjectCode(), auth.getProjectCode())) {
                 throw invalid(403, "Project token does not match log project");
             }
+            if (billing != null && billing.route(traceProjectId == null ? 0 : traceProjectId, rule.getId())
+                    != com.hengshucredit.rule.server.billing.BillingSyncScope.Route.LOCAL)
+                throw invalid(403,"受控规则只能由服务端执行及记账");
             sanitize(log, auth, rule);
             Map<String, RuleTraceRegistry> tree = new LinkedHashMap<>();
             try {

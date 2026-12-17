@@ -66,7 +66,7 @@ public class ConsoleAccessGuard {
             case "RULE", "RULE_VERSION", "RULE_PROJECT_BINDING" -> "rule";
             case "LIST", "LIST_LIBRARY", "LIST_RECORD_BATCH" -> "list";
             case "PROJECT" -> "project";
-            case "BILLING_CONFIG" -> "billing";
+            case "BILLING_CONFIG", "BILLING_POLICY" -> "billing";
             case "SYSTEM_SETTING" -> "system";
             case "EXPERIMENT" -> "experiment";
             case "TRANSFER_PLAN" -> "transfer";

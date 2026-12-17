@@ -52,7 +52,8 @@ public class GovernedResourceAdapterRegistryTest {
     public void billingConfigurationBelongsToTheProjectApprovalTab() {
         Assert.assertEquals(
                 List.of(GovernanceResourceTypes.PROJECT,
-                        GovernanceResourceTypes.BILLING_CONFIG),
+                        GovernanceResourceTypes.BILLING_CONFIG,
+                        GovernanceResourceTypes.BILLING_POLICY),
                 GovernanceResourceTypes.forTab("PROJECT"));
     }
 

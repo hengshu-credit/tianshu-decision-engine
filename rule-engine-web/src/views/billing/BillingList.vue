@@ -1,10 +1,10 @@
 <template>
   <div class="uiue-list-page billing-page management-list-page">
     <dismissible-guidance guide-id="billing.intro" label="账单管理提示" heading="账单管理">
-      统一配置规则执行、外数 API 和数据库查询的计费项，查看调用明细并按日生成汇总。
+      维护客户定价、调用权限与预充值。计费明细和汇总可切换客户账单与历史计费、供应商成本。
     </dismissible-guidance>
 
-    <el-tabs class="management-table-region" v-model="activeTab" @tab-click="onTabChange">
+    <el-tabs class="management-table-region" v-model="activeTab" :before-leave="beforeTabLeave" @tab-click="onTabChange">
       <el-tab-pane class="management-table-region" label="计费配置" name="config">
         <dismissible-guidance guide-id="billing.approval" label="计费审批说明">
           计费配置变更先审批、后生效；审批通过前，当前计费口径保持不变。计费明细查询和汇总刷新仍可即时使用。
@@ -216,9 +216,19 @@
         />
       </el-tab-pane>
 
+      <el-tab-pane v-for="(label,key) in controlTabs" :key="key" lazy class="management-table-region" :label="label" :name="key">
+        <BillingControl v-if="activeTab === key" :section="key" :revision="controlRevision" :filters="controlFilters[key]" :draft-id="controlDraft"
+          @search="controlFilters[key] = $event" @navigate="showControl" @editing="setControlEditing" @edit-state="setControlState" @draft-opened="controlDraft = null" />
+      </el-tab-pane>
       <el-tab-pane lazy class="management-table-region" label="计费明细" name="record">
+        <BillingControl v-if="activeTab === 'record' && recordMode === 'customer'" section="orders" :revision="controlRevision" :filters="controlFilters.orders"
+          @search="controlFilters.orders = $event" @navigate="showControl" @editing="setControlEditing" @edit-state="setControlState">
+          <template #source><BillingSourceFilter v-model="recordMode" :disabled="controlEditing" @change="onTabChange()" /></template>
+        </BillingControl>
+        <template v-if="recordMode === 'legacy'">
         <div class="uiue-search-container uiue-filter-toolbar">
           <el-form :inline="true" size="small" @keyup.enter="handleRecordQuery">
+            <BillingSourceFilter v-model="recordMode" :disabled="controlEditing" @change="onTabChange()" />
             <el-form-item label="项目编码">
               <project-filter-select
                 v-model:value="recordQuery.projectCode"
@@ -458,9 +468,15 @@
             }
           "
         />
+        </template>
       </el-tab-pane>
 
       <el-tab-pane lazy class="management-table-region" label="计费汇总" name="summary">
+        <BillingControl v-if="activeTab === 'summary' && summaryMode === 'customer'" section="summary" :revision="controlRevision" :filters="controlFilters.summary"
+          @search="controlFilters.summary = $event" @navigate="showControl" @editing="setControlEditing" @edit-state="setControlState">
+          <template #source><BillingSourceFilter v-model="summaryMode" summary :disabled="controlEditing" @change="onTabChange()" /></template>
+        </BillingControl>
+        <template v-if="summaryMode === 'legacy'">
         <dismissible-guidance data-testid="billing-summary-basis" guide-id="billing.summary-basis" label="计费汇总口径说明">
           成功和未成功按计费时记录统计，不代表试运行最终成功率；后续状态请在计费明细中查看。
         </dismissible-guidance>
@@ -470,6 +486,7 @@
             size="small"
             @keyup.enter="handleSummaryQuery"
           >
+            <BillingSourceFilter v-model="summaryMode" summary :disabled="controlEditing" @change="onTabChange()" />
             <el-form-item label="项目编码">
               <project-filter-select
                 v-model:value="summaryQuery.projectCode"
@@ -702,6 +719,7 @@
             }
           "
         />
+        </template>
       </el-tab-pane>
     </el-tabs>
 
@@ -979,6 +997,10 @@
 </template>
 
 <script>
+import BillingControl from './BillingControl.vue'
+import BillingSourceFilter from './BillingSourceFilter.vue'
+const controlTabs = { pricing: '账户定价', plans: '计价方案', policies: '调用策略', accounts: '鉴权账户', wallets: '账户余额', entries: '资金流水', alerts: '预警与异常' }
+
 import { hasPermission } from '@/security/permissionState'
 import { DEFAULT_TABLE_PAGE_SIZE } from '@/constants/pagination'
 import { pageTabState } from '@/mixins/pageTabState'
@@ -1022,7 +1044,10 @@ import { trialStatusLabel, trialStatusType } from '@/utils/apiTrialStatus'
 import { operationColumnWidth as getOperationColumnWidth } from '@/utils/operationColumnWidth'
 
 export default {
-  mixins: [pageTabState('activeTab', ['config', 'record', 'summary']), governanceWorkspaceMixin, configurationDialogsMixin([{ visible: 'configDialogVisible', draft: vm => vm.configForm, busy: vm => vm.configSaving }])],
+  mixins: [pageTabState('activeTab', ['config', ...Object.keys(controlTabs), 'record', 'summary']), governanceWorkspaceMixin, configurationDialogsMixin([
+    { visible: 'configDialogVisible', draft: vm => vm.configForm, busy: vm => vm.configSaving },
+    { visible: 'controlEditing', draft: vm => vm.controlDirty, busy: vm => vm.controlBusy },
+  ])],
   data() {
     return {
       repairBillingCode: false,
@@ -1074,6 +1099,15 @@ export default {
         { key: 'costTimeMs', label: '耗时(ms)' },
       ],
       activeTab: 'config',
+      controlTabs,
+      controlFilters: {},
+      controlDraft: null,
+      controlEditing: false,
+      controlBusy: false,
+      controlDirty: false,
+      controlRevision: 0,
+      recordMode: 'legacy',
+      summaryMode: 'customer',
       targetOptions: [],
       targetKnownOptions: {},
       targetLoading: false,
@@ -1206,7 +1240,7 @@ export default {
     }
   },
   name: 'BillingList',
-  components: { DismissibleGuidance, ExecutionVersionFilter, GovernancePublishAction, GovernanceWorkspaceToolbar,
+  components: { BillingControl, BillingSourceFilter, DismissibleGuidance, ExecutionVersionFilter, GovernancePublishAction, GovernanceWorkspaceToolbar,
     GovernanceResourceStatus, ProjectFilterSelect, ProjectResourceSelect, RemoteFilterSelect, TableColumnSettings },
   computed: {
     pageReconciliation() {
@@ -1259,9 +1293,15 @@ export default {
   },
   watch: {
     policyApiId() { this.loadApiPolicy() },
-    refreshDate() { if (this.activeTab === 'summary') this.loadSummaryRefreshTask() },
+    refreshDate() { if (this.activeTab === 'summary' && this.summaryMode !== 'customer') this.loadSummaryRefreshTask() },
   },
   created() {
+    const query = this.$route?.query
+    if (/^[1-9]\d*$/.test(query?.authId)) this.showControl('accounts', { authId: query.authId })
+    if (/^[1-9]\d*$/.test(query?.billingDraft)) {
+      this.activeTab = 'pricing'
+      this.controlDraft = query.billingDraft
+    }
     this.onTabChange()
   },
   mounted() { this.listenForConfigChanges() },
@@ -1283,7 +1323,7 @@ export default {
     this.listenForConfigChanges()
     if (this.refreshConfigOnReturn) this.refreshEffectiveConfigs()
     this.refreshConfigOnReturn = false
-    if (this.activeTab === 'summary') this.loadSummaryRefreshTask()
+    if (this.activeTab === 'summary' && this.summaryMode !== 'customer') this.loadSummaryRefreshTask()
   },
   methods: {
     listenForConfigChanges() {
@@ -1299,7 +1339,26 @@ export default {
     onApprovalInOtherTab(event) {
       if (event.key === APPROVAL_REFRESH_KEY) this.refreshEffectiveConfigs()
     },
+    setControlEditing(editing) {
+      this.controlBusy = false
+      this.controlDirty = false
+      this.controlEditing = editing
+    },
+    setControlState({ busy, dirty }) {
+      if (!this.controlEditing) return
+      this.controlBusy = busy
+      this.controlDirty = dirty
+    },
+    showControl(section, filters) {
+      if (this.controlEditing) return
+      this.controlFilters[section] = filters
+      if (section === 'orders') this.recordMode = 'customer'
+      if (section === 'summary') this.summaryMode = 'customer'
+      this.activeTab = section === 'orders' ? 'record' : section
+      this.stopSummaryRefresh()
+    },
     refreshEffectiveConfigs() {
+      this.controlRevision++
       if (this.activeTab === 'config') this.loadConfigs()
       if (this.policyApiId) this.loadApiPolicy()
     },
@@ -1461,7 +1520,13 @@ export default {
         if (requestId === this.summaryRequestId) this.summaryLoading = false
       }
     },
+    beforeTabLeave(next, current) {
+      if (!this.controlEditing || current === next) return true
+      this.$message.warning('请先保存草稿或取消当前编辑，再切换账单页签')
+      return false
+    },
     onTabChange(tab) {
+      if (this.controlEditing) return
       const paneName =
         tab && (tab.paneName ?? tab.name ?? (tab.props && tab.props.name))
       this.activeTab =
@@ -1469,8 +1534,8 @@ export default {
           ? paneName.value
           : paneName || this.activeTab
       if (this.activeTab === 'config') this.loadConfigs()
-      if (this.activeTab === 'record') this.loadRecords()
-      if (this.activeTab === 'summary') { this.loadSummaries(); this.loadSummaryRefreshTask() }
+      if (this.activeTab === 'record' && this.recordMode !== 'customer') this.loadRecords()
+      if (this.activeTab === 'summary' && this.summaryMode !== 'customer') { this.loadSummaries(); this.loadSummaryRefreshTask() }
       else this.stopSummaryRefresh()
     },
     handleConfigQuery() {
@@ -1789,6 +1854,7 @@ export default {
 </script>
 
 <style lang="scss" scoped>
+
 .billing-api-policy {
   width: 100%;
   min-width: 0;

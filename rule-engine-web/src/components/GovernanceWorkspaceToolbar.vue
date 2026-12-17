@@ -35,6 +35,7 @@
         <el-table-column prop="updateTime" label="更新时间" min-width="170" />
         <el-table-column class-name="table-operation-column" :show-overflow-tooltip="false" label="操作" :width="operationColumnWidth(['发布', '查看详情', '删除草稿', '撤回'])" fixed="right"><template #default="{ row }">
           <el-button v-if="row.status === 'EDITING' && canPublish(row)" :data-request-id="row.id" link type="success" :disabled="busy" @click="publish(row)">{{ submitLabel(row) }}</el-button>
+          <el-button v-if="resourceType === 'BILLING_POLICY' && viewScope === 'MINE' && row.status === 'EDITING' && canEdit(row)" link type="primary" :disabled="busy" @click="visible = false; $emit('edit-billing', row)">编辑</el-button>
           <route-button v-if="canReview" :data-review-id="row.id" link type="primary" :disabled="busy" :to="'/approval/' + row.id" :navigate="() => review(row)">查看详情</route-button>
           <el-button v-if="viewScope === 'MINE' && row.status === 'EDITING' && row.action === 'CREATE' && canEdit(row)" link type="danger" :disabled="busy" @click="discard(row)">删除草稿</el-button>
           <el-button v-if="viewScope === 'MINE' && row.status === 'PENDING' && !isNewContentRequest(row) && canEdit(row)" link :disabled="busy" @click="withdraw(row)">撤回</el-button>
@@ -50,6 +51,7 @@ import { DEFAULT_TABLE_PAGE_SIZE } from '@/constants/pagination'
 import { fieldViews } from '@/security/builtinPermissions'
 import ResourceWorkspaceDrawer from './common/ResourceWorkspaceDrawer.vue'
 import { listWorkspaceDrafts, listGovernanceRequests, submitGovernanceRequest, submitGovernanceDrafts, cancelGovernanceRequest, deleteResource } from '@/api/governance'
+import { billingRequestAllowed } from '@/security/billingPermissions'
 import { hasPermission } from '@/security/permissionState'
 import { resourceActionPermission, resourceViewPermission } from '@/security/pickerAccess'
 import { isNewContentRequest } from '@/utils/governanceWorkspace'
@@ -67,6 +69,7 @@ const statuses = [
 ]
 export default {
   name: 'GovernanceWorkspaceToolbar',
+  emits: ['edit-billing'],
   components: { ResourceWorkspaceDrawer },
   props: { resourceType: { type: String, default: '' }, projectId: { type: [String, Number], default: null } },
   data: () => ({ tablePageSize: DEFAULT_TABLE_PAGE_SIZE, visible: false, loading: false, busy: false, status: 'EDITING', viewScope: 'MINE', page: 1, total: 0, rows: [], lastSubmitted: null, error: '', sequence: 0, statuses, selectedDrafts: [], batchFailures: [], batchSummary: '' }),
@@ -87,8 +90,10 @@ export default {
   methods: {
     operationColumnWidth(labels) { return getOperationColumnWidth(labels) },
     isNewContentRequest,
-    canEdit(row) { return hasPermission(resourceActionPermission(row.resourceType, 'edit')) },
-    canPublish(row) { return this.viewScope === 'MINE' && this.canEdit(row) && hasPermission('approval:submit') && hasPermission(resourceActionPermission(row.resourceType, 'submit')) },
+    canEdit(row) {
+      if (row.resourceType === 'BILLING_POLICY') return billingRequestAllowed(row) && hasPermission(row.action === 'CREATE' ? 'billing:create' : 'billing:edit', row)
+      return hasPermission(resourceActionPermission(row.resourceType, 'edit')) },
+    canPublish(row) { return this.viewScope === 'MINE' && this.canEdit(row) && hasPermission('approval:submit',row) && hasPermission(resourceActionPermission(row.resourceType, 'submit'),row) },
     canSelectDraft(row) { return row.status === 'EDITING' && this.canPublish(row) },
     statusLabel(status) { return status === 'APPROVED' ? '已通过' : statuses.find(item => item.value === status)?.label || status },
     statusType(status) { return { APPROVED: 'success', PENDING: 'warning', REJECTED: 'danger', CONFLICT: 'danger' }[status] || 'info' },
@@ -133,7 +138,7 @@ export default {
     title(row) {
       let value = {}
       try { value = parseMetadataResponse(row.draftSnapshotJson || '{}') } catch { /* Preserve the request number for older incomplete records. */ }
-      const keys = { RULE: 'ruleName', PROJECT: 'projectName', VARIABLE: 'varLabel', DATA_OBJECT: 'objectLabel', MODEL: 'modelName', FUNCTION: 'funcName', EXTERNAL_API: 'apiName', EXTERNAL_DATASOURCE: 'datasourceName', DATABASE: 'datasourceName', SFTP: 'datasourceName', EXPERIMENT: 'experimentName', LIST_LIBRARY: 'listName', FIELD_VALIDATION: 'validationName', BILLING_CONFIG: 'billingName' }
+      const keys = { RULE: 'ruleName', PROJECT: 'projectName', VARIABLE: 'varLabel', DATA_OBJECT: 'objectLabel', MODEL: 'modelName', FUNCTION: 'funcName', EXTERNAL_API: 'apiName', EXTERNAL_DATASOURCE: 'datasourceName', DATABASE: 'datasourceName', SFTP: 'datasourceName', EXPERIMENT: 'experimentName', LIST_LIBRARY: 'listName', FIELD_VALIDATION: 'validationName', BILLING_CONFIG: 'billingName', BILLING_POLICY: 'name' }
       return value[keys[row.resourceType]] || row.requestNo
     },
     review(row) { this.visible = false; this.$router.push('/approval/' + row.id) },
@@ -176,7 +181,7 @@ export default {
       try {
         await this.$confirm(`删除「${this.title(row)}」的未发布草稿？`, '删除草稿')
         this.busy = true
-        if (String(row.resourceId || '').match(/^[1-9]\d*$/)) {
+        if (row.resourceType !== 'BILLING_POLICY' && String(row.resourceId || '').match(/^[1-9]\d*$/)) {
           const response = await deleteResource(row.resourceType, row.resourceId)
           if (!response.data?.deleted) { this.$message.success('已生成删除审批草稿'); await this.load(); return }
         } else await cancelGovernanceRequest(row.id, '删除未发布草稿')

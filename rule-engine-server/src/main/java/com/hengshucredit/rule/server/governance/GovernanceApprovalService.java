@@ -1177,7 +1177,7 @@ public class GovernanceApprovalService {
 
     private void restrictVisibleResources(LambdaQueryWrapper<GovernanceApprovalRequest> query) {
         if (accessGuard == null) return;
-        List<String> types = List.of("VARIABLE", "DATA_OBJECT", "FIELD_VALIDATION", "MODEL", GovernanceResourceTypes.PYTHON_ENVIRONMENT, "EXTERNAL_DATASOURCE", "EXTERNAL_API", "DATABASE", "SFTP", "FUNCTION", "RULE", "RULE_PROJECT_BINDING", "LIST_LIBRARY", "LIST_RECORD_BATCH", "BILLING_CONFIG", "EXPERIMENT", "PROJECT", "SYSTEM_SETTING", "TRANSFER_PLAN");
+        List<String> types = List.of("VARIABLE", "DATA_OBJECT", "FIELD_VALIDATION", "MODEL", GovernanceResourceTypes.PYTHON_ENVIRONMENT, "EXTERNAL_DATASOURCE", "EXTERNAL_API", "DATABASE", "SFTP", "FUNCTION", "RULE", "RULE_PROJECT_BINDING", "LIST_LIBRARY", "LIST_RECORD_BATCH", "BILLING_CONFIG", "BILLING_POLICY", "EXPERIMENT", "PROJECT", "SYSTEM_SETTING", "TRANSFER_PLAN");
         List<String> visible = types.stream().filter(type -> accessGuard.canResource(type, "view")).toList();
         if (visible.isEmpty()) query.eq(GovernanceApprovalRequest::getId, -1L);
         else query.in(GovernanceApprovalRequest::getResourceType, visible);
@@ -1899,6 +1899,10 @@ public class GovernanceApprovalService {
             case GovernanceResourceTypes.FIELD_VALIDATION ->
                     addScopedIdentity(identity, value, projectId,
                             "validationCode");
+            case GovernanceResourceTypes.BILLING_POLICY -> {
+                addIdentity(identity, "kind", value.get("kind"));
+                addIdentity(identity, "code", value.get("code"));
+            }
             case GovernanceResourceTypes.BILLING_CONFIG ->
                     addScopedIdentity(identity, value, projectId,
                             "billingCode");

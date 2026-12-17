@@ -97,7 +97,7 @@ public class RuleRuntimeController {
             PreparedExperiment prepared;
             if (key == null) prepared = prepareExperiment(experimentCode, request, auth, recoveryMode, resumeTrace, submit);
             else {
-                String requestDigest = HttpExecutionReceipts.digest(java.util.Arrays.asList(request, recoveryMode));
+                String requestDigest = HttpExecutionReceipts.requestDigest(java.util.Arrays.asList(request, recoveryMode));
                 try {
                     prepared = receipts.accept(key, auth, () -> {
                         var fresh = prepareExperiment(experimentCode, request, auth, recoveryMode, null, true);
@@ -493,10 +493,12 @@ public class RuleRuntimeController {
         }
     }
 
+    @jakarta.annotation.Resource private com.hengshucredit.rule.server.billing.BillingExecution billingExecution;
     private RuleExperimentExecutionStateService.TraceRequest experimentByTrace(String trace, ProjectAuthContext auth) {
         if (experimentStateService == null) return null;
         var found = experimentStateService.byTrace(trace);
         return found != null && ExecutionDispatch.sameCaller(auth, found.dispatchJson())
+                && (billingExecution == null || billingExecution.permittedExperiment(trace))
                 && ownsProject(auth, found.projectId())
                 ? found : null;
     }
@@ -508,6 +510,7 @@ public class RuleRuntimeController {
 
     private boolean canReadState(ProjectAuthContext auth, RuleExecutionStateService.State state, boolean allowLegacyStatus) {
         if (state == null || !stateService.sameCaller(auth, state)) return false;
+        if (billingExecution != null && !billingExecution.permitted(state)) return false;
         if (ownsProject(auth, state.projectId())) return true;
         return allowLegacyStatus && !auth.isInstitutionAccess() && (state.projectId() == null || state.projectId() == 0)
                 && definitionService.isDefinitionAvailableInProject(state.definitionId(), auth.getProjectId());
@@ -528,7 +531,9 @@ public class RuleRuntimeController {
         if (auth == null || (!auth.isGlobalAccess() && auth.getProjectId() == null)) {
             return ApiResponse.fail(com.hengshucredit.rule.model.PlatformCode.TOKEN_INVALID, "Unauthorized project token");
         }
-        if (auth.isInstitutionAccess()) return ApiResponse.fail(PlatformCode.PERMISSION_DENIED, null);
+        if (auth.isInstitutionAccess() || billingExecution != null
+                && billingExecution.syncScope(auth.getAuthId(), auth.getProjectId()).restricted())
+            return ApiResponse.fail(PlatformCode.PERMISSION_DENIED, null);
         Map<String, Object> payload = runtimeCallLogService.payloadByCallId(callId,
                 auth.isGlobalAccess() ? null : auth.getProjectId());
         if (payload == null || payload.isEmpty()) return ApiResponse.fail(com.hengshucredit.rule.model.PlatformCode.RESOURCE_NOT_FOUND, "External call not found");
