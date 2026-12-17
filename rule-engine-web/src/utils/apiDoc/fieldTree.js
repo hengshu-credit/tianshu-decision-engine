@@ -73,6 +73,10 @@ export function renderFieldTreeRows(fields) {
   return renderRows(buildFieldTreeRows(fields))
 }
 
+export function renderRequiredCell(required) {
+  return required ? '<td class="field-required">是</td>' : '<td>否</td>'
+}
+
 function renderRows(rows) {
   return rows.map(row => {
     const toggle = row.hasChildren
@@ -81,7 +85,7 @@ function renderRows(rows) {
     return `<tr data-field-row="${escapeAttribute(row.id)}" data-parent-id="${escapeAttribute(row.parentId)}" style="--field-depth:${row.depth}">
       <td><div class="field-name">${toggle}<code title="${escapeAttribute(row.path)}">${escapeHtml(row.name)}</code></div></td>
       <td>${escapeHtml(row.type || 'OBJECT')}</td>
-      <td>${row.required ? '是' : '否'}</td>
+      ${renderRequiredCell(row.required)}
       <td>${escapeHtml(row.label || '—')}</td>
       <td><code>${escapeHtml(displayExample(row.exampleValue))}</code></td>
     </tr>`

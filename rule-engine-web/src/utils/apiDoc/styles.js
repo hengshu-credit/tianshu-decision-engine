@@ -104,6 +104,7 @@ pre code{word-break:normal}
 .table-wrap th,.table-wrap td{padding:6px 10px;line-height:1.55}
 .table-wrap th{height:34px;background:color-mix(in srgb,var(--table-tint) 13%,var(--surface));border-bottom:1px solid var(--table-rule);font-weight:600}
 .table-wrap td{height:36px;overflow-wrap:anywhere}
+.table-wrap .field-required{color:var(--danger);font-weight:700}
 .table-wrap tbody tr{background:color-mix(in srgb,var(--table-tint) 2%,var(--surface))}
 .table-wrap tbody tr:nth-child(even of :not([hidden])){background:color-mix(in srgb,var(--table-tint) 5%,var(--surface))}
 .table-wrap tbody tr:not([hidden]):hover,.table-wrap tbody tr:focus-within{background:color-mix(in srgb,var(--table-tint) 12%,var(--surface))}

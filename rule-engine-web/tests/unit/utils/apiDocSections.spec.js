@@ -88,6 +88,27 @@ describe('API 文档内容区块', () => {
     expect(html).toContain('实际执行制品摘要')
   })
 
+  test('仅突出必填列中的“是”，覆盖固定请求头、嵌套字段、响应及开放契约', () => {
+    const root = document.createElement('div')
+    root.innerHTML = renderRuleEndpoint({
+      ruleCode: 'RISK',
+      requestFields: [{ path: 'params.customer.age', required: true }],
+      openApiEnabled: true,
+      openApiHeaderFields: [{ name: 'X-Auth-Code', required: true }],
+      openApiRequestFields: [{ path: 'amount', required: false, exampleValue: '是' }]
+    }, [])
+
+    const marked = [...root.querySelectorAll('td.field-required')]
+    expect(marked.map(cell => cell.parentElement.cells[0].textContent)).toEqual([
+      'Content-Type', '鉴权字段', 'params', 'age', 'code', 'message', 'success', 'success',
+      'X-Auth-Code', 'code', 'message', 'success'
+    ])
+    expect(marked.every(cell => cell.textContent === '是')).toBe(true)
+    const optional = root.querySelector('[data-field-row="amount"]')
+    expect(optional.cells[2].textContent).toBe('否')
+    expect(optional.querySelector('.field-required')).toBeNull()
+  })
+
   test('启用 OpenAPI 时保留普通执行区块并追加 OpenAPI 区块', () => {
     const html = renderRuleEndpoint({
       ruleCode: 'OPEN_RULE',

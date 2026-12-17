@@ -2,7 +2,7 @@ import { PLATFORM_CODES, PLATFORM_RESPONSE_CODES } from '../platformResponse'
 import { escapeAttribute, escapeHtml } from './escape'
 import { buildExampleBody } from './model'
 import { EXAMPLE_CREDENTIALS, generateCodeSamples } from './codeSamples'
-import { renderFieldTable } from './fieldTree'
+import { renderFieldTable, renderRequiredCell } from './fieldTree'
 import { executionStates, experimentParameters, experimentPath, healthEndpoint, recoveryParameter, runtimeOperations, tokenEndpoint } from './runtimeContract'
 import { responseCodes } from './responseCodes'
 
@@ -242,7 +242,10 @@ export function renderRuleEndpoint(rule, authentications, active = false) {
     ${renderEndpointBar('POST', path, 'sync')}
     <div class="endpoint-meta">${rule.publishedVersion != null ? `<span class="badge">发布版本 ${escapeHtml(rule.publishedVersion)}</span>` : ''}${rule.publishedRevisionId != null ? `<span class="badge">修订 ${escapeHtml(rule.publishedRevisionId)}</span>` : ''}${rule.modelTypeLabel ? `<span class="badge">${escapeHtml(rule.modelTypeLabel)}</span>` : ''}</div>
     <p class="lead">${escapeHtml(rule.description || '执行已发布规则并返回统一平台响应。')}${rule.openApiEnabled ? ` <a href="#open-${encodeURIComponent(rule.ruleCode)}">查看 OpenAPI 契约执行入口</a>` : ''}</p>${schemaNotice}
-    <h3>请求头 Header</h3><div class="table-wrap"><table><thead><tr><th>名称</th><th>必填</th><th>说明</th></tr></thead><tbody><tr><td><code>Content-Type</code></td><td>是</td><td><code>application/json</code></td></tr><tr><td>鉴权字段</td><td>是</td><td>选择一种已启用的<a href="#authentication">认证鉴权</a>方式传递</td></tr></tbody></table></div>
+    <h3>请求头 Header</h3><div class="table-wrap"><table><thead><tr><th>名称</th><th>必填</th><th>说明</th></tr></thead><tbody>
+      <tr><td><code>Content-Type</code></td>${renderRequiredCell(true)}<td><code>application/json</code></td></tr>
+      <tr><td>鉴权字段</td>${renderRequiredCell(true)}<td>选择一种已启用的<a href="#authentication">认证鉴权</a>方式传递</td></tr>
+    </tbody></table></div>
     <p>${escapeHtml(idempotencyDescription(rule))} <a href="#execution-recovery">执行状态与断点恢复</a></p>
     ${renderFieldTable('请求体 Body', normalFields)}
     <h3>参数结构</h3><pre><code>${escapeHtml(body)}</code></pre>
