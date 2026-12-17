@@ -21,11 +21,7 @@ import com.hengshucredit.rule.model.entity.RuleDefinitionContent;
 import jakarta.annotation.Resource;
 import java.util.Objects;
 
-/**
- * Bridges the rule designer revision workflow into the unified approval
- * workflow. The legacy revision submit and the unified request creation are
- * committed atomically.
- */
+/** 将规则修订与统一审批单绑定到同一事务。若审批申请创建或绑定失败，修订送审也回滚。 */
 @Service
 public class RuleGovernanceSubmissionService {
 
@@ -39,6 +35,15 @@ public class RuleGovernanceSubmissionService {
     @Resource private RuleDefinitionService definitionService;
     @Resource private RulePublicationValidator publicationValidator;
 
+    /**
+     * 在规则锁内核对两处并发变化。lockVersion 保护待送审的草稿，
+     * targetGeneration 保护将被覆盖的正式版本。预检、固定用例和版本图校验通过后才建单。
+     *
+     * @param definitionId 规则定义主键
+     * @param request NEW 不指定目标，OVERWRITE 使用版本列表中的绑定 ID 和代次
+     * @return 送审修订，含关联审批单 ID
+     * @throws IllegalStateException 草稿或目标代次已变化时要求调用方重新读取
+     */
     @Transactional
     public RuleRevision submitDesigner(Long definitionId, RuleDesignerPublishRequest request) {
         if (request == null || request.getRevisionId() == null || request.getLockVersion() == null
@@ -70,6 +75,15 @@ public class RuleGovernanceSubmissionService {
         return createApproval(review, action);
     }
 
+    /**
+     * 由 Spring 组装规则侧和统一审批侧的协作对象。
+     *
+     * @param lifecycleService 校验和变更修订状态
+     * @param approvalService 创建并提交审批单
+     * @param adapterRegistry 提供规则的生效快照
+     * @param operatorResolver 解析提交人身份
+     * @param revisionMapper 将审批单主键写回修订
+     */
     public RuleGovernanceSubmissionService(
             RuleLifecycleService lifecycleService,
             GovernanceApprovalService approvalService,
@@ -83,6 +97,13 @@ public class RuleGovernanceSubmissionService {
         this.revisionMapper = revisionMapper;
     }
 
+    /**
+     * 从修订生命周期入口送审，沿用修订已保存的发布设置。
+     *
+     * @param revisionId 待送审的草稿主键
+     * @param action 送审说明等操作信息
+     * @return 已绑定统一审批单的修订
+     */
     @Transactional
     public RuleRevision submit(
             Long revisionId,
@@ -90,6 +111,14 @@ public class RuleGovernanceSubmissionService {
         return createApproval(lifecycleService.submit(revisionId, action), action);
     }
 
+    /**
+     * 冻结所选修订的脚本、接口配置和字段，避免误用另一份草稿最后写入的工作区投影。
+     * 覆盖时把业务版本绑定转换为审批系统的当前已发布快照，供生效时检查并发变化。
+     *
+     * @param revision 已完成规则侧送审检查的修订
+     * @param action 申请说明，空白时使用修订号构造默认说明
+     * @return 已回填治理申请 ID 的同一修订
+     */
     private RuleRevision createApproval(RuleRevision revision, RuleLifecycleActionRequest action) {
         String actor = operatorResolver.resolve();
         ResourceSnapshot snapshot = adapterRegistry

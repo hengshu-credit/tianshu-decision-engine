@@ -29,6 +29,10 @@
 </template>
 
 <script>
+/**
+ * 受控版本选择器。modelValue 使用 VERSION:快照主键 或 REVISION:修订主键。
+ * change 只报告切换意图，等待父组件处理未保存修改后才改变选中项。删除事件单独传出完整草稿行。
+ */
 export default {
   name: 'RuleDesignerVersionSelect',
   props: {

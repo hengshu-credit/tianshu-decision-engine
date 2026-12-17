@@ -32,6 +32,10 @@ import {
 } from '@element-plus/icons-vue'
 import RuleValidationReport from '@/components/rule/RuleValidationReport.vue'
 import { validationPathLabel } from '@/utils/validationIssueLocation'
+/**
+ * 设计器统一操作栏。组件按 canEdit、canTest 和 busy 决定按钮状态，
+ * 通过同名事件把用户操作交给页面。编译、保存和送审由 ruleDraftMixin 处理。
+ */
 export default {
   name: 'RuleDesignerActionBar',
   components: { RuleValidationReport },
@@ -53,6 +57,7 @@ export default {
   watch: {
     report: {
       immediate: true,
+      /** 显式检查、存在错误或警告时自动展开。报告清空时同步收起上一次结果。 */
       handler(report) {
         if (!report) { this.reportVisible = false; return }
         const hasErrors = !report.valid || Boolean(report.errors?.length)
@@ -63,6 +68,7 @@ export default {
   },
   methods: {
     pathLabel: validationPathLabel,
+    /** 关闭报告并将原始诊断项交回页面。具体节点路径和版本有效性由设计器判断。 */
     locateIssue(issue) {
       this.reportVisible = false
       this.$emit('locate', issue)

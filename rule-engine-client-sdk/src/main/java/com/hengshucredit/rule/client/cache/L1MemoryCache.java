@@ -13,6 +13,10 @@ import java.util.function.BiFunction;
 import java.util.function.Function;
 import java.util.function.Supplier;
 
+/**
+ * 客户端进程内的有界缓存。最新版按规则编码读取，固定版本由定义 ID 和业务版本绑定 ID 定位。
+ * 本地 revision 标记并发变化，与服务端修订 ID 和业务版本号相互独立。
+ */
 public class L1MemoryCache {
 
     private static final Logger log = LoggerFactory.getLogger(L1MemoryCache.class);
@@ -29,10 +33,21 @@ public class L1MemoryCache {
     private final int maxSize;
     private final java.util.function.Consumer<CachedRule> prepareRule;
 
+    /**
+     * 创建不附加预解析回调的缓存。
+     *
+     * @param maxSize 正整数，最多保留的条目数
+     */
     public L1MemoryCache(int maxSize) {
         this(maxSize, rule -> {});
     }
 
+    /**
+     * 创建缓存，固定版本与最新版共享容量。
+     *
+     * @param maxSize 正整数，缓存最多保留的规则条目数
+     * @param prepareRule 入缓存前为规则准备脚本和函数的回调，应与执行时使用同一个引擎
+     */
     public L1MemoryCache(int maxSize, java.util.function.Consumer<CachedRule> prepareRule) {
         this.prepareRule = prepareRule;
         if (maxSize <= 0) {
@@ -42,6 +57,12 @@ public class L1MemoryCache {
         this.cache = new ConcurrentHashMap<>(maxSize);
     }
 
+    /**
+     * 命中时更新访问顺序，不触发远程拉取。
+     *
+     * @param ruleCode 最新版的规则调用编码
+     * @return 当前缓存条目或 null
+     */
     public CachedRule get(String ruleCode) {
         CacheEntry entry = cache.get(ruleCode);
         if (entry == null) return null;
@@ -49,11 +70,21 @@ public class L1MemoryCache {
         return entry.rule;
     }
 
+    /**
+     * 准备并尝试缓存规则。需要本次真正可执行的对象时调用 putAndGet。
+     *
+     * @param rule 服务端同步的规则及其版本信息
+     */
     public void put(CachedRule rule) {
         putAndGet(rule);
     }
 
-    /** 返回比较修订后应执行的对象；未获缓存槽位的固定版本仍可用于本次执行。 */
+    /**
+     * 返回比较修订后应执行的对象；未获缓存槽位的固定版本仍可用于本次执行。
+     *
+     * @param rule 本次拉取或推送的规则
+     * @return 通过版本比较后可执行的对象，未必等于传入对象
+     */
     public CachedRule putAndGet(CachedRule rule) {
         prepareRule.accept(rule);
         synchronized (cacheLock) {
@@ -105,7 +136,11 @@ public class L1MemoryCache {
         return rule;
     }
 
-    /** 在发起 HTTP 请求前取得，用于识别请求返回期间已生效的本地变更。 */
+    /**
+     * 在发起 HTTP 请求前取得，用于识别请求返回期间已生效的本地变更。
+     *
+     * @return 本地变更序号，供同一次请求完成时合并快照使用
+     */
     public long revision() {
         synchronized (cacheLock) { return revision; }
     }
@@ -125,11 +160,26 @@ public class L1MemoryCache {
                 || fixedDefinitionId != null && changes.getOrDefault(fixedDefinitionId, 0L) > start;
     }
 
-    /** 只接受发起回源后仍有效的响应。目标已被淘汰或变更记录已过期时重新向服务端确认。 */
+    /**
+     * 只接受发起回源后仍有效的响应。目标已被淘汰或变更记录已过期时重新向服务端确认。
+     *
+     * @param code 规则调用编码
+     * @param fetch 按编码读取当前规则的函数
+     * @return 已确认的规则，未找到时可能为空
+     */
     public CachedRule load(String code, Function<String, CachedRule> fetch) {
         return load(code, null, null, () -> fetch.apply(code));
     }
 
+    /**
+     * 为规则间调用按稳定身份回源。请求返回后核对定义和绑定，避免拿错同名规则。
+     *
+     * @param definitionId 被调用规则的定义主键
+     * @param bindingId 业务版本绑定主键，传 null 选择最新版
+     * @param fetch 按上述两个 ID 拉取规则的回调
+     * @return 本次应使用的规则，可能未占用缓存槽位
+     * @throws IllegalStateException 两轮请求期间都出现无法消解的并发变更
+     */
     public CachedRule loadById(Long definitionId, Long bindingId, BiFunction<Long, Long, CachedRule> fetch) {
         return load(null, definitionId, bindingId, () -> fetch.apply(definitionId, bindingId));
     }
@@ -156,11 +206,26 @@ public class L1MemoryCache {
         throw new IllegalStateException("规则加载期间持续变更，请重试");
     }
 
-    /** 发布推送与显式刷新共享此入口，迟到的响应或异常都不能覆盖后续推送。 */
+    /**
+     * 发布推送与显式刷新共享此入口，迟到的响应或异常都不能覆盖后续推送。
+     *
+     * @param code 待刷新的规则编码
+     * @param fetch 已绑定目标编码的拉取函数
+     * @return 刷新后应使用的条目，撤销时可能为空
+     */
     public CachedRule refresh(String code, Supplier<CachedRule> fetch) {
         return refresh(code, null, fetch, false);
     }
 
+    /**
+     * 收到发布推送时使旧的固定版本缓存失效，并重新拉取。若最新推送的拉取失败，
+     * 移除旧条目，让后续调用重新确认，避免继续执行已被替换的内容。
+     *
+     * @param code 最新版的调用编码
+     * @param definitionId 发布事件携带的定义主键，用于关联固定版本
+     * @param fetch 拉取新发布内容的函数
+     * @return 本次刷新或较新推送留下的有效条目，缺失时为空
+     */
     public CachedRule refreshPublished(String code, Long definitionId, Supplier<CachedRule> fetch) {
         return refresh(code, definitionId, fetch, true);
     }
@@ -195,6 +260,13 @@ public class L1MemoryCache {
         }
     }
 
+    /**
+     * 按稳定身份读取子规则，不自动发起回源。
+     *
+     * @param definitionId 被调用规则的定义主键
+     * @param bindingId 业务版本绑定主键，传 null 查最新版
+     * @return 选中版本的缓存对象或 null
+     */
     public CachedRule getById(Long definitionId, Long bindingId) {
         synchronized (cacheLock) {
             String key = bindingId == null ? latestById.get(definitionId) : versionKey(definitionId, bindingId);
@@ -202,6 +274,11 @@ public class L1MemoryCache {
         }
     }
 
+    /**
+     * 使给定规则的固定版本失效，保留按编码读取的最新版。
+     *
+     * @param definitionId 发布事件关联的定义主键
+     */
     public void invalidateVersions(Long definitionId) {
         synchronized (cacheLock) {
             if (definitionId != null) recordChange(definitionId);
@@ -219,6 +296,11 @@ public class L1MemoryCache {
                 && incoming.getBindingGeneration() < current.getBindingGeneration());
     }
 
+    /**
+     * 撤销该编码关联的最新版和固定版本，同时标记在途拉取结果需要重新核对。
+     *
+     * @param ruleCode 要撤销的规则编码
+     */
     public void remove(String ruleCode) {
         synchronized (cacheLock) {
             refreshes.remove(ruleCode);
@@ -229,6 +311,7 @@ public class L1MemoryCache {
         }
     }
 
+    /** 清空规则、反向索引和变更记录。清空前发出的请求不能直接写回旧快照。 */
     public void clear() {
         synchronized (cacheLock) {
             forgottenThrough = ++revision;
@@ -242,11 +325,21 @@ public class L1MemoryCache {
     /**
      * 使用服务端成功返回的完整快照原子替换本地缓存。
      * 构建快照过程中不会触碰当前缓存，避免同步失败或构建异常时丢失已缓存规则。
+     *
+     * @param rules 已确认完整的规则集合，正在发起远程同步时请使用带起始序号的重载
      */
     public void replaceSnapshot(List<CachedRule> rules) {
         synchronized (cacheLock) { replaceSnapshot(rules, revision); }
     }
 
+    /**
+     * 合并全量拉取和同时到达的推送。先保留最新版的热门条目，剩余容量才存固定版本。
+     * 在准备完成后一次性替换，避免读到半份快照。
+     *
+     * @param rules 服务端成功返回的完整列表，空列表表示没有规则，不能把请求失败转换为空列表
+     * @param start 发起 HTTP 请求前读取的 {@link #revision()}，不可在收到响应后才取
+     * @return false 表示期间的变更已无法可靠合并或有更新快照，本次结果被放弃
+     */
     public boolean replaceSnapshot(List<CachedRule> rules, long start) {
         if (rules == null) {
             throw new IllegalArgumentException("Rule snapshot must not be null");
@@ -313,10 +406,12 @@ public class L1MemoryCache {
         }
     }
 
+    /** {@return 最新版和固定版本实际占用的条目总数} */
     public int size() {
         return cache.size();
     }
 
+    /** {@return 规则编码到当前业务版本号的映射，排除固定版本且不改变访问顺序} */
     public Map<String, Integer> getVersions() {
         ConcurrentHashMap<String, CacheEntry> snapshot = cache;
         Map<String, Integer> versions = new LinkedHashMap<>();

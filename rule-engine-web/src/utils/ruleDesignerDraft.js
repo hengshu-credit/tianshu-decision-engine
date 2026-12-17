@@ -33,6 +33,12 @@ function canonicalDraft(modelJson) {
   }
 }
 
+/**
+ * 比较页面编辑状态。递归排序对象键，保留数组顺序，解析失败时直接比较原文的指纹。
+ *
+ * @param {string} modelJson 当前画布的序列化结果
+ * @returns {string} 长度及本地散列，仅用于快速比较，服务端仍按原文摘要和锁版本校验
+ */
 export function createDraftFingerprint(modelJson) {
   const source = canonicalDraft(modelJson)
   let hash = 0x811c9dc5
@@ -43,6 +49,12 @@ export function createDraftFingerprint(modelJson) {
   return `${source.length}:${(hash >>> 0).toString(16).padStart(8, '0')}`
 }
 
+/**
+ * 向调用方提供的存储显式写入恢复副本。普通编辑不会自动调用此方法。
+ *
+ * @param {Storage} storage 可用的会话存储
+ * @param {object} recovery 包含 definitionId、revisionId、lockVersion 和 modelJson 的草稿
+ */
 export function saveDraftRecovery(storage, recovery) {
   if (!storage || typeof storage.setItem !== 'function') return
   const key = recoveryKey(recovery)
@@ -63,6 +75,13 @@ export function saveDraftRecovery(storage, recovery) {
   }
 }
 
+/**
+ * 读取同一修订的恢复副本。锁版本变化、指纹不符或内容损坏时丢弃旧记录。
+ *
+ * @param {Storage} storage 写入时使用的存储
+ * @param {object} identity 从服务端重新读取的定义 ID、修订 ID 和锁版本
+ * @returns {object|null} 可供用户选择恢复的副本，无可用副本时返回 null
+ */
 export function readDraftRecovery(storage, identity) {
   if (!storage || typeof storage.getItem !== 'function') return null
   const key = recoveryKey(identity)

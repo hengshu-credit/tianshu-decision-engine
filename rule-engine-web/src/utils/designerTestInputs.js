@@ -1,6 +1,7 @@
 import { createExactNumber, isExactNumber, parseExactJson, stringifyExactJson } from '@/utils/exactJson'
 import { normalizeVarType } from '@/constants/conditionOperators'
 
+/** 按精确数字格式解析输入。空文本视为空对象，拒绝数组和标量作为整个参数表。 */
 export function inputObject(text) {
   const value = parseExactJson(text || '{}')
   if (!isObject(value)) throw new Error('输入参数必须是 JSON 对象')
@@ -11,15 +12,27 @@ function isObject(value) {
   return value !== null && typeof value === 'object' && !Array.isArray(value) && !isExactNumber(value)
 }
 
+/** 优先保留调用方已有的完整字段名。只有顶层不存在同名键时才把点号解释为嵌套路径。 */
 function pathParts(input, name) {
   return Object.hasOwn(input, name) ? [name] : name.split('.')
 }
 
+/** 按字段原名或嵌套路径取值，缺少路径返回 undefined，保留显式 null。 */
 export function inputAt(input, name) {
   return pathParts(input, name).reduce((value, key) =>
     isObject(value) && Object.hasOwn(value, key) ? value[key] : undefined, input)
 }
 
+/**
+ * 修改表单中的单个输入并返回新的完整 JSON。缺失、显式空值和有值是三种不同的测试场景。
+ *
+ * @param {string} text 编辑器中的 JSON 原文
+ * @param {object} field 使用 scriptName 定位字段，fieldType 决定输入转换方式
+ * @param {string} mode MISSING 删除键，NULL 写入 null，其他模式按类型写入 raw
+ * @param {string} raw 控件输入原文，布尔值传 true 或 false 的文本，数字不要预先转为 Number
+ * @returns {string} 保留精确数值的参数文本
+ * @throws {Error} 输入格式无效或父节点已是非对象值
+ */
 export function changeTestInput(text, field, mode, raw) {
   const input = inputObject(text)
   const parts = pathParts(input, field.scriptName)

@@ -35,6 +35,8 @@ public class VarContext {
 
     /**
      * 兼容旧调用签名；裸 ID 映射不参与受管字段解析。
+     *
+     * @param varIdToScriptName 仅保留旧参数位置，受管引用请使用带类型与主键映射的重载
      */
     public VarContext(Map<Long, String> varIdToScriptName) {
         this(varIdToScriptName, Collections.emptyMap(), Collections.emptyMap(), Collections.emptyMap());
@@ -63,6 +65,14 @@ public class VarContext {
         this(varIdToScriptName, ignoredVarCodeToScriptName, refIdToScriptName, Collections.emptyMap());
     }
 
+    /**
+     * 创建仅使用受管字段与常量的编译上下文。
+     *
+     * @param varIdToScriptName 兼容旧签名，不按裸 ID 查找
+     * @param ignoredVarCodeToScriptName 兼容旧签名，不按编码查找
+     * @param refIdToScriptName 以类型和主键定位的脚本名表
+     * @param constantIdToExpression 常量主键对应的可信表达式
+     */
     public VarContext(Map<Long, String> varIdToScriptName,
                       Map<String, String> ignoredVarCodeToScriptName,
                       Map<String, String> refIdToScriptName,
@@ -71,6 +81,16 @@ public class VarContext {
                 Collections.emptyMap(), Collections.emptyMap());
     }
 
+    /**
+     * 在字段和常量之外支持受管函数与定长签名校验。
+     *
+     * @param varIdToScriptName 兼容旧签名，不按裸 ID 查找
+     * @param ignoredVarCodeToScriptName 兼容旧签名，不按编码查找
+     * @param refIdToScriptName 以类型和主键定位的脚本名表
+     * @param constantIdToExpression 常量主键对应的可信表达式
+     * @param functionIdToCode 函数主键到调用名的映射
+     * @param functionIdToArity 函数主键到固定参数个数的映射
+     */
     public VarContext(Map<Long, String> varIdToScriptName,
                       Map<String, String> ignoredVarCodeToScriptName,
                       Map<String, String> refIdToScriptName,
@@ -81,6 +101,17 @@ public class VarContext {
                 functionIdToCode, functionIdToArity, Collections.emptySet());
     }
 
+    /**
+     * 为使用原生函数的项目保留函数主键调用信息。
+     *
+     * @param varIdToScriptName 兼容旧签名，不按裸 ID 查找
+     * @param ignoredVarCodeToScriptName 兼容旧签名，不按编码查找
+     * @param refIdToScriptName 以类型和主键定位的脚本名表
+     * @param constantIdToExpression 常量主键对应的可信表达式
+     * @param functionIdToCode 函数主键到调用名的映射
+     * @param functionIdToArity 函数主键到固定参数个数的映射
+     * @param nativeFunctionIds 生成原生调用时须携带主键的函数集合
+     */
     public VarContext(Map<Long, String> varIdToScriptName,
                       Map<String, String> ignoredVarCodeToScriptName,
                       Map<String, String> refIdToScriptName,
@@ -91,6 +122,18 @@ public class VarContext {
                 functionIdToCode, functionIdToArity, nativeFunctionIds, Map.of());
     }
 
+    /**
+     * 组装一次编译的引用表。字段、常量和函数映射在编译期间应保持稳定。
+     *
+     * @param varIdToScriptName 兼容旧签名，裸 ID 不参与受管引用解析
+     * @param ignoredVarCodeToScriptName 兼容旧签名，不按编码反查
+     * @param refIdToScriptName 类型与主键拼成的键到脚本名，如 {@code VARIABLE:17} 对应 {@code age}
+     * @param constantIdToExpression 常量主键到已编码的可信 QL 表达式
+     * @param functionIdToCode 已启用函数的主键到当前调用名
+     * @param functionIdToArity 固定签名的参数个数，缺少该项时不做定长检查
+     * @param nativeFunctionIds 需要按 ID 生成原生函数调用的集合
+     * @param legacyFunctionArities 兼容历史签名的参数个数，无旧签名时传空映射
+     */
     public VarContext(Map<Long, String> varIdToScriptName,
                       Map<String, String> ignoredVarCodeToScriptName,
                       Map<String, String> refIdToScriptName,
@@ -107,13 +150,25 @@ public class VarContext {
     }
 
     /**
-     * 根据引用类型和 ID 获取脚本引用名。
+     * 探查已登记的脚本名，缺少类型、ID 或映射时返回 null。生成脚本时使用
+     * {@link #resolveVar(Long, String, String)}，使失效引用产生明确的错误。
+     *
+     * @param refType 资源类型，例如 VARIABLE
+     * @param refId 该类型对应的主键
+     * @return 登记的脚本名，找不到时返回 null
      */
     public String getScriptName(String refType, Long refId) {
         if (refId == null || refType == null || refType.trim().isEmpty()) return null;
         return refIdToScriptName.get(refKey(refType, refId));
     }
 
+    /**
+     * 读取已编码的常量表达式，可直接嵌入生成脚本，调用方无需再次加引号。
+     *
+     * @param refId 常量资源主键
+     * @return 编译上下文中的可信表达式
+     * @throws IllegalArgumentException ID 缺失、未登记或表达式为空
+     */
     public String resolveConstant(Long refId) {
         if (refId == null) {
             throw new IllegalArgumentException("常量引用缺少 ID");
@@ -125,6 +180,14 @@ public class VarContext {
         return expression;
     }
 
+    /**
+     * 按 ID 查找当前函数名，同时校验调用点的实参数量。
+     *
+     * @param functionId 选择器保存的函数主键
+     * @param actualArity 当前调用的实参数量，无参传 0
+     * @return 现行函数编码。原生函数还需按 usesNativeFunctionId 决定调用形式
+     * @throws IllegalArgumentException 函数失效或实参数量与当前及兼容签名均不符
+     */
     public String resolveFunction(Long functionId, int actualArity) {
         if (functionId == null) {
             throw new IllegalArgumentException("受管方法引用缺少 ID");
@@ -142,9 +205,19 @@ public class VarContext {
         return code;
     }
 
+    /**
+     * 判断调用点是否应按原生函数主键生成调用。
+     *
+     * @param functionId 已校验的非空函数主键
+     * @return 该主键是否标记为原生函数
+     */
     public boolean usesNativeFunctionId(Long functionId) { return nativeFunctionIds.contains(functionId); }
 
-    /** 是否为空（无任何映射） */
+    /**
+     * 是否为空（无任何映射）
+     *
+     * @return 字段、常量、函数名和固定参数数量四份映射是否均为空
+     */
     public boolean isEmpty() {
         return refIdToScriptName.isEmpty() && constantIdToExpression.isEmpty()
                 && functionIdToCode.isEmpty() && functionIdToArity.isEmpty();

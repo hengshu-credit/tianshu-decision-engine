@@ -14,6 +14,18 @@ import java.util.Set;
 final class RuleVariableExecutionContext {
     private RuleVariableExecutionContext() { }
 
+    /**
+     * 为脚本建立一次执行的取值视图。FLOW 和 TREE 在无需提前获取来源状态时按根字段延迟加载，
+     * 对象叶子是否延迟由引用计划决定。请用 try-with-resources 及时解除状态解析器。
+     *
+     * @param modelType 规则模型类型编码
+     * @param values 已绑定的本次参数，解析结果和脚本赋值都会写入其中
+     * @param options 请求独占的来源选项，记录本轮需要的字段名与来源状态
+     * @param plan 根据实时定义或冻结快照建立的对象字段引用关系
+     * @param explicitTargets 从原始请求捕获的显式输入路径，避免自动补值覆盖用户输入
+     * @param resolve 读取当前 options 中选定的来源并将结果写入 values 的回调，可能调用多次
+     * @return 可直接传给 QL 执行器的 Map 视图
+     */
     static Scope prepare(String modelType, Map<String, Object> values,
             VariableResolveOptions options, DataObjectFieldReferenceResolver.ReferencePlan plan,
             Set<String> explicitTargets, Runnable resolve) {
@@ -61,6 +73,10 @@ final class RuleVariableExecutionContext {
 
         private static String root(String path) { return path.split("[.\\[]", 2)[0]; }
 
+        /**
+         * 临时把解析范围收窄到本轮所需来源，取值后同步对象字段和状态。
+         * 无论成功与否，都要恢复原范围，避免影响下一次读取。
+         */
         private void resolveNames(Set<String> selected) {
             options.setRequiredScriptNames(selected);
             options.setStatusReferenceKeys(plan.sourceStatusKeys(selected, statusKeys));
@@ -72,6 +88,7 @@ final class RuleVariableExecutionContext {
             } finally { options.setRequiredScriptNames(required); options.setStatusReferenceKeys(statusKeys); }
         }
 
+        /** 首次访问图规则的某个根字段时收集对应的直接输入，同时补齐当前路径缺少的引用来源。 */
         private void read(String path) {
             if (!active) return;
             Set<String> selected = new LinkedHashSet<>();
@@ -82,6 +99,7 @@ final class RuleVariableExecutionContext {
             if (!selected.isEmpty()) resolveNames(selected);
         }
 
+        /** 访问包含未取值子字段的对象时返回路径视图，读取具体叶子后才获取该叶子的来源。 */
         private Object value(String path) {
             read(path);
             Object value = HistoryFieldValues.read(values, path);
@@ -91,6 +109,7 @@ final class RuleVariableExecutionContext {
         }
 
         @Override public Object get(Object key) { return key instanceof String name ? value(name) : values.get(key); }
+        /** 只读已落入参数表的值，供运行时检查写入前状态，避免触发额外外数调用。 */
         @Override public Object runtimeValue(String key) { return values.get(key); }
         @Override public boolean containsKey(Object key) { return values.containsKey(key) || key instanceof String name && plan.lazyPaths().stream().anyMatch(path -> path.startsWith(name + ".")); }
         @Override public Set<Entry<String, Object>> entrySet() { return values.entrySet(); }

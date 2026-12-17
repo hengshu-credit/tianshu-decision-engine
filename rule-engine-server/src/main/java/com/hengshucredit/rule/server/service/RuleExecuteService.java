@@ -33,6 +33,12 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
+/**
+ * 服务端的规则执行入口。先决定运行哪一份设计，再绑定参数、变量来源和函数，
+ * 最后收集业务输出、追踪与计费信息。排查线上与控制台差异时，先核对执行项目、修订和制品摘要。
+ * <p>试算可能调用真实外部来源并写日志。预览脚本应走 RuleCompileService，
+ * 仅需验证模型时无需进入这里。
+ */
 @Service
 public class RuleExecuteService {
     @Resource private RuleActionRuntimeService ruleActions;
@@ -107,15 +113,39 @@ public class RuleExecuteService {
     @Resource
     private com.hengshucredit.rule.server.derived.DerivedVariableService derivedVariableService;
 
+    /**
+     * 在规则默认项目中试算已保存工作区。
+     *
+     * @param definitionId 规则定义主键
+     * @param params 按规则字段组织的输入
+     * @return 工作区试算结果
+     */
     public RuleResult testExecute(Long definitionId, Map<String, Object> params) {
         return testExecute(definitionId, params, null);
     }
 
+    /**
+     * 在执行前固定控制台选中的测试来源，防止试算途中取到另一份设计。
+     *
+     * @param definitionId 规则定义主键
+     * @param source 调用方已验证的 executionSource，指定草稿、快照、预览等来源
+     * @param modelJson 未保存预览的模型文本，测试已保存目标时按来源协议省略
+     * @param modelType 预览的模型类型
+     * @param projectId 可选的执行项目，用于确定全局规则的调用范围
+     * @return 目标身份、字段和可执行脚本，制品路径还带已校验的快照
+     */
     public RuleTestTargetResolver.Target resolveTestTarget(Long definitionId, RuleTestExecutionSource source,
                                                           String modelJson, String modelType, Long projectId) {
         return testTargetResolver.resolve(definitionId, source, modelJson, modelType, projectId);
     }
 
+    /**
+     * 按已解析目标分派测试。冻结目标走制品执行路径，实时设计使用该目标自己的字段与脚本。
+     *
+     * @param target 同一次调用中 resolveTestTarget 返回的目标
+     * @param params 业务输入，按规则字段原名传递
+     * @return 带 executionIdentity 的执行结果，前端应与发起测试时的选择核对
+     */
     public RuleResult testExecuteTarget(RuleTestTargetResolver.Target target, Map<String, Object> params) {
         RuleResult result;
         if (target.published() != null) {
@@ -137,6 +167,14 @@ public class RuleExecuteService {
         return result;
     }
 
+    /**
+     * 测试旧工作区最近一次编译成功的内容。没有成功的编译状态时直接返回失败。
+     *
+     * @param definitionId 规则定义主键
+     * @param params 本次业务输入，可传空 Map
+     * @param executionProjectId 显式指定的关联项目，省略时使用定义所属项目
+     * @return 试算结果。需要指定修订或快照时使用 testExecuteTarget
+     */
     public RuleResult testExecute(Long definitionId, Map<String, Object> params,
                                   Long executionProjectId) {
         RuleDefinition definition = definitionService.getById(definitionId);
@@ -169,12 +207,31 @@ public class RuleExecuteService {
                 effectiveProjectId(definition, executionProjectId), null);
     }
 
+    /**
+     * 按默认项目执行当前画布，避免创建临时草稿。
+     *
+     * @param definitionId 规则定义主键
+     * @param modelJson 设计器中的模型文本
+     * @param modelType 画布类型编码
+     * @param params 本次业务输入
+     * @return 试算结果或编译诊断
+     */
     public RuleResult testExecutePreview(Long definitionId, String modelJson, String modelType,
                                          Map<String, Object> params) {
         return testExecutePreview(definitionId, modelJson, modelType, params,
                 null);
     }
 
+    /**
+     * 兼容未指定 executionSource 的画布预览。用同一份模型编译脚本并解析字段，避免读取旧投影。
+     *
+     * @param definitionId 规则定义主键
+     * @param modelJson 包含未保存修改的完整画布文本
+     * @param modelType 空白时沿用定义中的模型类型
+     * @param params 业务输入
+     * @param executionProjectId 执行项目主键，允许为空
+     * @return 编译失败的诊断或带追踪的试算结果，不保存画布
+     */
     public RuleResult testExecutePreview(Long definitionId, String modelJson, String modelType,
                                          Map<String, Object> params,
                                          Long executionProjectId) {
@@ -202,6 +259,11 @@ public class RuleExecuteService {
                 fields.getInputFields(), fields.getOutputFields(), params, effectiveProjectId, null);
     }
 
+    /**
+     * 执行尚未冻结的设计。绑定当前项目函数和输入，在写入引擎内部字段前保存审计快照。
+     * <p>脚本、模型和输入输出字段必须来自同一目标。identity 为空时沿用旧工作区归属，
+     * 否则日志使用所选修订和版本。离开会话前须完成输出检查和名单写入收尾。
+     */
     private RuleResult executeTest(RuleDefinition definition, String compiledScript, String modelJson,
                                    String modelType,
                                    List<RuleDefinitionInputField> inputFields,
@@ -335,6 +397,10 @@ public class RuleExecuteService {
                 ? definition.getProjectId() : executionProjectId;
     }
 
+    /**
+     * 以声明的输出字段收集可视化模型结果。SCRIPT 有显式结果时保留原值。
+     * 决策表显式返回的 null 代表未命中，不能按缺少字段处理。
+     */
     private void collectDeclaredOutputsIfNeeded(RuleResult result, String modelType) {
         boolean visualModel = modelType != null && !"SCRIPT".equalsIgnoreCase(modelType.trim());
         if (result == null || !result.isSuccess() || (!visualModel && result.getResult() != null)) {
@@ -353,17 +419,48 @@ public class RuleExecuteService {
         }
     }
 
+    /**
+     * 执行发布记录，沿用当前调用身份并采集、记录追踪。
+     *
+     * @param published 已选定版本的规则发布记录
+     * @param params 本次原始业务输入
+     * @param projectId 执行项目主键
+     * @param clientAppName 调用应用名
+     * @return 包含运行状态和业务输出的结果
+     */
     public RuleResult executePublished(RulePublished published, Map<String, Object> params,
                                        Long projectId, String clientAppName) {
         return executePublished(published, params, projectId, clientAppName, null);
     }
 
+    /**
+     * 使用显式身份执行发布记录，默认采集和记录追踪。
+     *
+     * @param published 已选定版本的规则发布记录
+     * @param params 本次原始业务输入
+     * @param projectId 执行项目主键
+     * @param clientAppName 调用应用名
+     * @param authContext 上游验证的访问身份
+     * @return 包含运行状态和业务输出的结果
+     */
     public RuleResult executePublished(RulePublished published, Map<String, Object> params,
                                        Long projectId, String clientAppName,
                                        ProjectAuthContext authContext) {
         return executePublished(published, params, projectId, clientAppName, authContext, true, true);
     }
 
+    /**
+     * 以默认变量解析策略执行已选定的发布记录。规则数据源嵌套调用单独标为 INTERNAL_RULE。
+     *
+     * @param published 已校验访问范围和版本的发布记录
+     * @param params 业务输入，未提供的字段保持缺失
+     * @param projectId 调用所在项目主键
+     * @param clientAppName 日志中的调用应用标识，不承担项目授权
+     * @param authContext 上游鉴权得到的访问身份
+     * @param collectTrace 是否采集本次执行轨迹
+     * @param recordTrace 是否将已采集的轨迹写入日志
+     * @return 业务结果及本次实际执行的修订和制品归属
+     */
     public RuleResult executePublished(RulePublished published, Map<String, Object> params,
                                        Long projectId, String clientAppName,
                                        ProjectAuthContext authContext, boolean collectTrace,
@@ -374,6 +471,17 @@ public class RuleExecuteService {
                 collectTrace, recordTrace).getResult();
     }
 
+    /**
+     * 按调用来源与变量策略执行，使用当前身份并记录追踪。
+     *
+     * @param published 已选定版本的规则发布记录
+     * @param params 本次原始业务输入
+     * @param projectId 执行项目主键
+     * @param clientAppName 调用应用名
+     * @param resolveOptions 本次执行专用的变量取值选项
+     * @param source 日志与实验归属标识
+     * @return 包含执行结果及内部运行参数的对象
+     */
     public ExecutionOutcome executePublishedWithOptions(RulePublished published, Map<String, Object> params,
                                                         Long projectId, String clientAppName,
                                                         VariableResolveOptions resolveOptions,
@@ -382,6 +490,18 @@ public class RuleExecuteService {
                 resolveOptions, source, null);
     }
 
+    /**
+     * 按指定身份与变量策略执行并记录追踪。
+     *
+     * @param published 已选定版本的规则发布记录
+     * @param params 本次原始业务输入
+     * @param projectId 执行项目主键
+     * @param clientAppName 调用应用名
+     * @param resolveOptions 本次执行专用的变量取值选项
+     * @param source 日志与实验归属标识
+     * @param authContext 上游验证的访问身份
+     * @return 包含执行结果及内部运行参数的对象
+     */
     public ExecutionOutcome executePublishedWithOptions(RulePublished published, Map<String, Object> params,
                                                         Long projectId, String clientAppName,
                                                         VariableResolveOptions resolveOptions, String source,
@@ -390,6 +510,20 @@ public class RuleExecuteService {
                 resolveOptions, source, authContext, true, true);
     }
 
+    /**
+     * 分别控制轨迹的采集和日志记录，仍提交执行与计费信息。
+     *
+     * @param published 已选定版本的规则发布记录
+     * @param params 本次原始业务输入
+     * @param projectId 执行项目主键
+     * @param clientAppName 调用应用名
+     * @param resolveOptions 本次执行专用的变量取值选项
+     * @param source 日志与实验归属标识
+     * @param authContext 上游验证的访问身份
+     * @param collectTrace 是否采集轨迹
+     * @param recordTrace 是否将已采集的轨迹写入日志
+     * @return 包含执行结果及内部运行参数的对象
+     */
     public ExecutionOutcome executePublishedWithOptions(RulePublished published, Map<String, Object> params,
                                                         Long projectId, String clientAppName,
                                                         VariableResolveOptions resolveOptions, String source,
@@ -399,7 +533,21 @@ public class RuleExecuteService {
                 authContext, collectTrace, recordTrace, true);
     }
 
-    /** 执行指定发布内容；回溯场景可关闭持久化，避免把诊断执行写入生产日志和计费。 */
+    /**
+     * 执行指定发布记录并保留解析后的参数，供分流、回溯等上层流程使用。
+     *
+     * @param published 已选定版本的发布记录
+     * @param params 调用方提交的原始业务参数
+     * @param projectId 执行项目主键。机构访问还要检查授权项目绑定
+     * @param clientAppName 调用应用标识
+     * @param resolveOptions 本次调用独占的解析选项，执行中会填入来源状态与调用缓存
+     * @param source 日志来源，如 CLIENT_SERVER 或 EXPERIMENT_ROUTE
+     * @param authContext 访问身份，缺省时读取当前项目鉴权上下文
+     * @param collectTrace 是否让执行器采集表达式轨迹
+     * @param recordTrace 是否将已采集的轨迹写入执行日志
+     * @param persistExecution 是否提交本次引擎日志和计费。关闭此开关仍可能调用外部来源
+     * @return 规则结果及运行时参数，后者可能含中间值，不应直接透传给调用方
+     */
     public ExecutionOutcome executePublishedWithOptions(RulePublished published, Map<String, Object> params,
                                                         Long projectId, String clientAppName,
                                                         VariableResolveOptions resolveOptions, String source,
@@ -410,6 +558,12 @@ public class RuleExecuteService {
                 authContext, collectTrace, recordTrace, persistExecution, null);
     }
 
+    /**
+     * 制品执行主流程。verifiedSnapshot 只接收本次测试目标已验证的快照，
+     * 其他调用按发布记录的 artifactId 加载，无制品的历史记录才使用实时字段和函数。
+     * <p>在变量取值前恢复检查点，在退出根会话前保存本次进度。受控终止按成功收集输出，
+     * 容量不足、外部等待和未知结果分别保留状态，供调用层判断如何继续。
+     */
     private ExecutionOutcome executePublishedWithSnapshot(RulePublished published, Map<String, Object> params,
                                                         Long projectId, String clientAppName,
                                                         VariableResolveOptions resolveOptions, String source,
@@ -639,6 +793,10 @@ public class RuleExecuteService {
         return new ExecutionOutcome(result, executeParams);
     }
 
+    /**
+     * 提交日志和引擎计费。部分实验分支由实验模块另记日志，log 可为空，
+     * 此时仍须保留执行定义及鉴权信息以归属计费。
+     */
     private void persistExecution(RuleExecutionLog log, RuleDefinition definition,
                                   RuleResult result, ProjectAuthContext authContext) {
         if (executionPersistence != null) {
@@ -670,6 +828,10 @@ public class RuleExecuteService {
         return false;
     }
 
+    /**
+     * 沿异常链识别类型并回填平台码。容量拒绝、等待外部响应与结果未知具有不同恢复策略，
+     * 新增来源异常时保留原始 cause，避免依赖错误文案。
+     */
     private void setFailureStatus(RuleResult result, RuntimeException error) {
         com.hengshucredit.rule.model.PlatformCode code = com.hengshucredit.rule.model.PlatformErrors.classify(error);
         for (Throwable cause = error; cause != null; cause = cause.getCause()) {
@@ -731,6 +893,10 @@ public class RuleExecuteService {
         log.setAuthPhase(authContext.getAuthPhase());
     }
 
+    /**
+     * 初始化本次解析需要的脚本名。公开输入、直接引用和内部衍生变量都可能触发取值。
+     * 复用传入选项时会清空来源状态，已指定所需名称集合时保留该集合。
+     */
     private VariableResolveOptions withInputFields(VariableResolveOptions options,
                                                    List<RuleDefinitionInputField> inputFields,
                                                    String modelJson, List<RuleDefinitionInputField> directFields) {
@@ -765,6 +931,7 @@ public class RuleExecuteService {
         return effective;
     }
 
+    /** 优先使用执行会话的调用缓存，使同一请求的多次取值共享结果和检查点。 */
     private void bindInvocationCache(VariableResolveOptions options) {
         RuleExecutionSession session = runtimeRuleInvoker.currentSession();
         if (session != null) {
@@ -819,6 +986,7 @@ public class RuleExecuteService {
         return ruleFieldAnalyzer.resolveDirectModelInputFields(modelJson, modelType, projectId);
     }
 
+    /** 建立对象字段到来源变量的映射。制品必须使用冻结字段及变量，避免项目后续修改影响旧规则。 */
     private DataObjectFieldReferenceResolver.ReferencePlan referencePlan(
             ArtifactRuntimeSnapshotService.RuntimeSnapshot runtimeSnapshot,
             List<RuleDefinitionInputField> directFields) {
@@ -854,9 +1022,7 @@ public class RuleExecuteService {
         return functionRegistrar.prepareFunctions(functions, qlExpressEngine.getRunner());
     }
 
-    /**
-     * Log the bound scalar values, restoring caller-supplied empty values normalized for execution.
-     */
+    /** 生成日志输入。正常标量使用绑定后的值，递归保留调用方明确提交的 null、空串和空集合。 */
     private Object auditValue(Object submitted, Object bound) {
         if (bound == null
                 || submitted == null
@@ -914,19 +1080,28 @@ public class RuleExecuteService {
         return value;
     }
 
+    /** 内部执行结果。executeParams 保存执行后参数，原始入参审计应读取执行前快照。 */
     public static class ExecutionOutcome {
         private final RuleResult result;
         private final Map<String, Object> executeParams;
 
+        /**
+         * 将对外结果与内部参数分别保留。
+         *
+         * @param result 对外返回的决策结果
+         * @param executeParams 内部执行参数，包含可能在运行中补齐的值
+         */
         public ExecutionOutcome(RuleResult result, Map<String, Object> executeParams) {
             this.result = result;
             this.executeParams = executeParams;
         }
 
+        /** {@return 包含平台状态和业务输出的结果} */
         public RuleResult getResult() {
             return result;
         }
 
+        /** {@return 本次运行的参数表，可能包含中间变量和内部字段} */
         public Map<String, Object> getExecuteParams() {
             return executeParams;
         }

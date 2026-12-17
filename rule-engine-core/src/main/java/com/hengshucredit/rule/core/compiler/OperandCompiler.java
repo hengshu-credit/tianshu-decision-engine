@@ -9,6 +9,15 @@ public final class OperandCompiler {
     private OperandCompiler() {
     }
 
+    /**
+     * 递归生成表达式片段。固定版本先生成运行时调用，普通引用按上下文解析，
+     * 运算项和函数实参继续使用同一份变量上下文。
+     *
+     * @param operand 带 kind 的节点。普通 REFERENCE 传 refType、refId 和非空 code，FUNCTION 传 functionId 和 args
+     * @param varContext 受管引用的项目映射。兼容路径传 null 时可能直接使用模型中的文本
+     * @return 可嵌入条件或动作的 QL 表达式
+     * @throws IllegalArgumentException 节点类型、路径、运算项或受管引用不合法
+     */
     public static String compile(JSONObject operand, VarContext varContext) {
         if (operand == null) throw new IllegalArgumentException("表达式参数不能为空");
         String kind = operand.getString("kind");
@@ -177,6 +186,13 @@ public final class OperandCompiler {
         return "toStringValue";
     }
 
+    /**
+     * 把匹配值与名单配置组装成 listMatch 调用。
+     *
+     * @param operand LIST_QUERY 节点，包含名单主键、组合方式和匹配方式
+     * @param queryExpression 已由编译器生成的待匹配值表达式，不应直接拼入用户输入
+     * @return 包含匹配值的名单判断表达式
+     */
     static String compileListQuery(JSONObject operand, String queryExpression) {
         if (operand == null || !"LIST_QUERY".equals(operand.getString("kind"))) {
             throw new IllegalArgumentException("名单查询配置无效");
@@ -194,6 +210,13 @@ public final class OperandCompiler {
                 + compileArrayValues(itemTypes, "STRING") + ")";
     }
 
+    /**
+     * 按声明类型生成字面量。数字和集合使用已有文本，调用前应校验类型与格式。
+     *
+     * @param value 业务值或已经编码的结构化文本
+     * @param valueType 声明类型，省略时按字符串转义
+     * @return 可拼入脚本的字面量文本
+     */
     public static String compileLiteral(Object value, String valueType) {
         String text = value == null ? "" : String.valueOf(value);
         String type = valueType == null ? "STRING" : valueType.trim().toUpperCase();

@@ -7,10 +7,18 @@ import { PLATFORM_CODES, PLATFORM_SUCCESS_CODE, platformResponseMessage, accepts
 const REQUEST_ERROR_DEDUPE_MS = 1500
 const recentRequestErrors = new Map()
 
+/** 调用页面捕获异常后据此决定是否还需提示，同一错误被全局去重时也会返回 true。 */
 export function isRequestErrorNotified(error) {
   return Boolean(error && error.requestErrorNotified)
 }
 
+/**
+ * 集中处理错误通知。inlineError 让局部面板自行显示错误，登录失效仍走全局处理。
+ * 同一文案在短时间内只弹一次，先标记错误再去重，避免调用页面补弹。
+ *
+ * @param {string} message 已结合平台码和本次原因生成的提示
+ * @param {Error} [error] 关联请求异常，记录 requestErrorNotified 供页面读取
+ */
 function showRequestError(message, error) {
   // 局部查询面板负责重试和错误反馈。会话失效跳转后仍需全局提示。
   if (error?.config?.inlineError && error.response?.status !== 401 &&
@@ -29,12 +37,14 @@ function showRequestError(message, error) {
   else ElMessage.error(text)
 }
 
+// 控制台 API 统一从 /api 发起并携带会话。业务模块传相对路径，例如 /rule/definition/list。
 const service = axios.create({
   baseURL: '/api',
   timeout: 15000,
   withCredentials: true
 })
 
+// 记录发起操作的页面。仅清理查询参数中的空值，保留请求体中有业务含义的 null。
 service.interceptors.request.use(config => {
   const pagePath = operationPagePath(router.currentRoute.value)
   if (pagePath && pagePath !== '/login') config.headers['X-Console-Page'] = encodeURI(pagePath)
@@ -49,6 +59,11 @@ service.interceptors.request.use(config => {
   return config
 }, error => Promise.reject(error))
 
+/**
+ * 统一普通响应和 HTTP 异常两条路径。JSON 请求返回平台响应体，页面通过 response.data 读取业务值。
+ * 下载成功保留 Axios 响应供读取文件头。显式设置 acceptExecutionFailure 的测试请求，
+ * 只有符合平台约定的失败结果才会正常返回，页面仍需检查 success 并展示诊断。
+ */
 service.interceptors.response.use(
   response => {
     if (response.config && response.config.responseType === 'blob') {

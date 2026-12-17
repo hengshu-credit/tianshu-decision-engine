@@ -40,6 +40,11 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
 
+/**
+ * 设计器的编译与保存入口。编译任务只保留短期结果，草稿、操作记录和审批各有独立生命周期。
+ * <p>沿着一次编辑排查时，先用 definitionId 定位规则，再按 taskId 查编译、
+ * 按 requestId 查保存、按 revisionId 查修订。三种 ID 不能互换。
+ */
 @Service
 public class RuleDesignerService {
     private static final org.slf4j.Logger LOG = org.slf4j.LoggerFactory.getLogger(RuleDesignerService.class);
@@ -63,17 +68,40 @@ public class RuleDesignerService {
             60L, TimeUnit.SECONDS, new ArrayBlockingQueue<>(64),
             new CompileThreadFactory(), new ThreadPoolExecutor.AbortPolicy());
 
+    /**
+     * 同步检查当前画布。复用后台任务的来源校验和预检，不插入修订。
+     *
+     * @param definitionId 已存在的规则定义主键，决定模型类型与项目范围
+     * @param request 必填画布 JSON，可成对指定来源类型及来源主键
+     * @return 脚本生成结果和完整预检报告，两者可能给出不同结论
+     */
     public RuleDesignerCompileResponse compile(Long definitionId, RuleDesignerCompileRequest request) {
         requirePayload(request);
         return compilePrepared(prepare(definitionId, request));
     }
 
-    /** 提交后台编译任务，避免设计器请求被长时间的预检或脚本解析阻塞。 */
+    /**
+     * 提交后台编译任务，避免设计器请求被长时间的预检或脚本解析阻塞。
+     *
+     * @param definitionId 规则定义主键
+     * @param request 画布内容和可选来源
+     * @return 无需等待回调的任务快照
+     */
     public RuleDesignerCompileTaskResponse submitCompile(Long definitionId,
                                                           RuleDesignerCompileRequest request) {
         return submitCompile(definitionId, request, null);
     }
 
+    /**
+     * 在请求线程校验来源并构造临时修订，再把当前项目权限上下文带入有界线程池。
+     * 排队期间引用来源可能变化，工作线程仍须复核。队列满时清除任务占位。
+     *
+     * @param definitionId 规则定义主键，同时限定任务查询范围
+     * @param request 当前画布及可选来源，传入的 modelJson 会覆盖来源中的设计内容
+     * @param onComplete 可空，在工作线程写入终态后回调。请求超时不会取消编译
+     * @return 提交时的快照，短任务可能已完成。后续用返回的 taskId 查询
+     * @throws RuleGovernanceException 请求不合法或编译队列已满时抛出
+     */
     public RuleDesignerCompileTaskResponse submitCompile(Long definitionId, RuleDesignerCompileRequest request,
                                                           Consumer<RuleDesignerCompileTaskResponse> onComplete) {
         long submittedAt = System.currentTimeMillis();
@@ -100,6 +128,14 @@ public class RuleDesignerService {
         return task.snapshot();
     }
 
+    /**
+     * 先检查规则编辑权限，再查本机和 Redis。其他规则的任务与不存在的任务返回相同错误。
+     *
+     * @param definitionId 发起编译时的规则定义主键
+     * @param taskId 提交响应中的任务标识，不携带访问权限
+     * @return 此刻的任务状态，终态 SUCCEEDED 仍需检查 result.compileSuccess
+     * @throws RuleGovernanceException 没有可读取的对应任务时返回 COMPILE_TASK_NOT_FOUND
+     */
     public RuleDesignerCompileTaskResponse getCompileTask(Long definitionId,
                                                            String taskId) {
         if (consoleResources != null) consoleResources.require("RULE", definitionId, "edit");
@@ -108,12 +144,13 @@ public class RuleDesignerService {
         if (task != null && definitionId.equals(task.definitionId)) return task.snapshot();
         RuleDesignerCompileTaskResponse remote = readRemoteCompileTask(definitionId, taskId);
         if (remote != null) return remote;
-        if (task == null || !definitionId.equals(task.definitionId)) {
-            throw error(404, "COMPILE_TASK_NOT_FOUND", "编译任务不存在或已过期");
-        }
         throw error(404, "COMPILE_TASK_NOT_FOUND", "编译任务不存在或已过期");
     }
 
+    /**
+     * 区分任务异常与模型诊断。正常产出报告即为 SUCCEEDED，抛出异常才记为 FAILED。
+     * 先写结果再公布终态，最后唤醒等待方，断开的 HTTP 连接不影响后续查询。
+     */
     private void runCompileTask(CompileTask task, RuleRevision revision, Consumer<RuleDesignerCompileTaskResponse> onComplete) {
         task.startedAt = System.currentTimeMillis();
         task.status = "RUNNING";
@@ -142,6 +179,10 @@ public class RuleDesignerService {
         }
     }
 
+    /**
+     * 仅回收本机已完成任务。先按结束时间过期，再按完成顺序压缩数量和结果字符总量。
+     * 至少保留最近一份未过期结果，避免单份大报告完成后立即无法读取。
+     */
     @org.springframework.scheduling.annotation.Scheduled(fixedDelay = 60000)
     public void pruneCompileTasks() {
         long expireAt = System.currentTimeMillis() - TimeUnit.MINUTES.toMillis(30);
@@ -157,6 +198,12 @@ public class RuleDesignerService {
         }
     }
 
+    /**
+     * 从预检报告单独提取脚本生成状态。依赖或字段不符合发布要求时仍允许查看已生成的脚本。
+     *
+     * @param revision 携带本次画布内容的临时修订或待覆盖草稿
+     * @return 编译说明和预检报告，发布前仍须重新检查修订及固定用例
+     */
     private RuleDesignerCompileResponse compilePrepared(RuleRevision revision) {
         RulePreflightReport report = preview(revision);
         boolean compiled = report.getCompiledScript() != null && report.getErrors().stream()
@@ -172,6 +219,17 @@ public class RuleDesignerService {
         return response;
     }
 
+    /**
+     * 在同一事务中按规则加锁、识别重试、写入草稿并记录响应。网络超时后用原请求重试，
+     * 包括同一操作者、requestId 和请求内容。更改内容后应生成新的 requestId。
+     * <p>新增时从来源建立独立修订。覆盖时先核对锁版本，最终由 RuleDraftService
+     * 按旧锁版本条件更新。允许暂存有编译错误的设计，调用方需分别显示保存结果与诊断。
+     *
+     * @param definitionId 路径中的规则定义主键
+     * @param request NEW 不传目标修订和锁版本，OVERWRITE 必须传入两者
+     * @return 已保存的修订、设计版本和合并后的诊断。重复请求返回首次保存的快照
+     * @throws RuleGovernanceException 请求标识冲突、草稿已变化或编译任务不匹配等情况
+     */
     @Transactional
     public RuleDraftSaveResponse save(Long definitionId, RuleDesignerDraftRequest request) {
         requirePayload(request);
@@ -256,6 +314,14 @@ public class RuleDesignerService {
         }
     }
 
+    /**
+     * 按规则归属和 modelJson 原文摘要核对任务。重新排版 JSON 也可能导致摘要不同。
+     *
+     * @param definitionId 保存目标所属的规则
+     * @param request 仅复用本次画布对应的 compileTaskId
+     * @param revision 已填入待保存 modelJson 的修订
+     * @return 未指定任务时返回 null 触发同步编译，指定任务但过期或未完成时直接报错
+     */
     private RuleDesignerCompileResponse reuseCompileTask(Long definitionId,
                                                           RuleDesignerDraftRequest request,
                                                           RuleRevision revision) {
@@ -275,6 +341,10 @@ public class RuleDesignerService {
         return result;
     }
 
+    /**
+     * 在提交、开始和结束时刷新共享快照及过期时间。Redis 不可用时仅本机可读，
+     * 跨实例调用方需处理任务查不到的情况。
+     */
     private void persistCompileTask(CompileTask task) {
         if (task == null) return;
         try {
@@ -355,6 +425,7 @@ public class RuleDesignerService {
         if (lifecycleService.lockDefinition(definitionId) == null)
             throw error(400, "DEFINITION_NOT_FOUND", "规则定义不存在");
     }
+    /** 读取来源的配置和引用命名空间，再以本次画布为准替换模型。此处不分配修订号。 */
     private RuleRevision prepare(Long id, RuleDesignerCompileRequest request) {
         // prepareDesignerDraft 已校验工作区或显式版本的完整引用来源链。
         RuleRevision revision = lifecycleService.prepareDesignerDraft(id, request.getSourceType(), request.getSourceId());
@@ -383,6 +454,7 @@ public class RuleDesignerService {
         if (operationMapper.insert(operation) != 1) throw new IllegalStateException("保存幂等记录失败");
     }
 
+    /** 服务关闭时停止接收编译任务并请求中断后台线程。 */
     @PreDestroy
     public void closeCompileExecutor() {
         compileExecutor.shutdownNow();

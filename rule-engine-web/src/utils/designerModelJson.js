@@ -7,7 +7,14 @@ const LEGACY_REFERENCE_IDS = new Set([
 ])
 const LITERAL_VALUES = new Set(['value', 'values', 'constantValue', 'defaultValue', 'condValue', 'testParams', 'sampleParams'])
 
-/** 只保护设计器协议中的引用ID；固定值、脚本文字、图节点id不属于资源身份。 */
+/**
+ * 先定位设计器协议中的资源 ID，再把超出安全整数范围的有效标识保留为十进制字符串。
+ * 新增引用节点时同时检查 kind、type 及字段所在位置，避免把固定值或画布节点 ID 当作资源主键。
+ *
+ * @param {string} json 服务端返回的 modelJson 原文，不能先经 JSON.parse 再序列化
+ * @returns {*} 解析后的模型，非引用字段沿用普通 JSON 语义
+ * @throws {SyntaxError} 模型为空或不是严格 JSON
+ */
 export function parseDesignerModelJson(json) {
   const errors = []
   const root = parseTree(json, errors, { disallowComments: true, allowTrailingComma: false, allowEmptyContent: false })

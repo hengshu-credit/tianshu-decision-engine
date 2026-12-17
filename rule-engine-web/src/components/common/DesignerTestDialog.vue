@@ -147,6 +147,11 @@ import { normalizeTestResult, formatTestOutput } from '@/utils/testResult'
 import { executionStatusLabel, executionStatusHint } from '@/utils/executionStatus'
 import { executionSourceKey, executionSourceLabel, requireExecutionIdentity } from '@/utils/ruleTestExecutionSource'
 
+/**
+ * 九类设计器共用的试算窗口。调用方传入规则、项目和 executionSource。
+ * 预览时提供 modelJsonProvider 读取最新画布，指定修订或发布快照时仅按该来源执行。
+ * 字段编辑与 JSON 编辑共享 paramsJson，避免两套状态在切换输入方式时互相覆盖。
+ */
 export default {
   data() {
     return {
@@ -278,6 +283,13 @@ export default {
       }
       this.inputMode = mode
     },
+    /**
+     * 按类型更新 JSON，未通过校验的文本只留在 fieldEdits，避免污染可提交参数。
+     *
+     * @param {object} row 当前输入行，row.field 含字段路径和类型
+     * @param {'VALUE'|'MISSING'|'NULL'} mode 区分填写、不传和显式置空
+     * @param {string} text 输入原文或该类型的初始值
+     */
     editField(row, mode, text) {
       const key = row.field.scriptName
       try {
@@ -286,6 +298,7 @@ export default {
         delete this.fieldErrors[key]
       } catch (error) { this.fieldEdits[key] = text; this.fieldErrors[key] = error.message }
     },
+    /** 记录试算时的模型原文，弹窗关闭后再通知设计器定位，防止焦点被弹窗夺回。 */
     locateExecutionIssue(issue) {
       this.pendingLocation = { ...issue, checkedModelJson: this.testedModelJson }
       this.close()
@@ -306,10 +319,16 @@ export default {
       this.lastInput = null
       if (this.visible) this.open()
     },
+    /** 把定义、项目和来源组合成请求标识。仅预览及旧画布模式还需比较模型原文。 */
     executionContextKey() {
       return JSON.stringify([this.definitionId, this.projectId, executionSourceKey(this.executionSource),
         this.executionSource && this.executionSource.sourceType !== 'PREVIEW' ? null : this.currentModelJson()])
     },
+    /**
+     * 字段样例和正式点击测试共用此方法，避免展示某版字段却运行另一版脚本。
+     *
+     * @returns {object} 指定已保存目标时只含来源，预览时还带模型类型和画布快照
+     */
     executionSourcePayload() {
       if (this.executionSource && this.executionSource.sourceType !== 'PREVIEW') return { executionSource: { ...this.executionSource } }
       return {
@@ -318,6 +337,10 @@ export default {
         modelJson: this.currentModelJson(),
       }
     },
+    /**
+     * 以目标、项目和测试来源区分输入归属。同一来源重开保留手工编辑，
+     * 首次加载样例期间若用户已输入内容，也不能被稍后返回的默认值覆盖。
+     */
     async open() {
       this.pendingLocation = null
       this.executionRequestId++
@@ -354,6 +377,12 @@ export default {
       this.schemaLoading = false
       this.executing = false
     },
+    /**
+     * 按当前测试来源读取输入字段和样例。旧请求或错误来源的响应不能替换当前表单。
+     * 若所选来源解析失败，可展示已保存的默认样例，执行仍须先解决来源错误。
+     *
+     * @param {number} [requestId] 当前窗口本轮字段加载序号，关闭或换版时作废
+     */
     async loadTestSchema(requestId = ++this.schemaRequestId) {
       const modelJson = this.currentModelJson()
       if (!this.definitionId && !modelJson) return
@@ -427,6 +456,10 @@ export default {
         this.jsonError = 'JSON 格式错误：' + e.message
       }
     },
+    /**
+     * 固定本次输入和画布后提交试算。普通 JSON 往返会损失精度时改用精确序列化的请求文本。
+     * 展示前复核请求序号、画布与服务端返回的执行身份。结果中的错误和追踪一并保留。
+     */
     async execute() {
       if (this.schemaLoading || this.executing) return
       if (this.executionSource && this.schemaSourceError) {
@@ -495,6 +528,11 @@ export default {
       this.invalidateRequests()
       this.innerVisible = false
     },
+    /**
+     * 优先调用父设计器的取值函数，适用于尚未同步到属性的图节点或脚本编辑。
+     *
+     * @returns {string|null} 当前模型 JSON 原文，未提供模型时返回 null
+     */
     currentModelJson() {
       const currentModel = this.modelJsonProvider
         ? this.modelJsonProvider()

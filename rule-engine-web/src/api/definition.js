@@ -2,18 +2,34 @@ import request from './request'
 import { createResourceDraft } from './governance'
 import { metadataResponse, publicationRequest } from '@/utils/metadataResponse'
 
+/**
+ * 提交当前画布进行检查和编译，服务端最多先等待一秒，超时后按任务 ID 继续查询。
+ *
+ * @param {string|number} id 规则定义主键
+ * @param {object} data 必传 modelJson 字符串，可成对附带 sourceType 和 sourceId
+ * @returns {Promise<object>} 平台响应。data.status 表示任务状态，data.result.compileSuccess 表示脚本生成结果
+ */
 export function compileDesignerModel(id, data) {
   return request({ acceptExecutionFailure: true, url: `/rule/definition/${id}/designer/compile`, method: 'post', headers: { Prefer: 'wait=1' }, timeout: publicationRequest.timeout, data })
 }
 
+/** 用原规则主键和提交返回的 taskId 查询状态及报告，不能跨规则复用任务。 */
 export function getDesignerCompileTask(id, taskId) {
   return request({ acceptExecutionFailure: true, url: `/rule/definition/${id}/designer/compile/${encodeURIComponent(taskId)}`, method: 'get' })
 }
 
+/** 仅等待唤醒提示。响应 data 为布尔值，超时返回 false 也要重新查询任务状态。 */
 export function waitForDesignerCompileTask(id, taskId) {
   return request({ url: `/rule/definition/${id}/designer/compile/${encodeURIComponent(taskId)}/completion`, method: 'get' })
 }
 
+/**
+ * 按一次明确的保存意图写入草稿。组装请求和重试标识请复用 ruleDraftMixin.saveDraftModel。
+ *
+ * @param {string|number} id 规则定义主键
+ * @param {object} data 含 modelJson、requestId、saveMode。OVERWRITE 还须传 revisionId、lockVersion
+ * @returns {Promise<object>} data.revision 为保存结果，data.issues 可能仍有阻止发布的错误
+ */
 export function saveDesignerDraft(id, data) {
   return request({ ...publicationRequest, url: `/rule/definition/${id}/designer/drafts`, method: 'post', data })
 }
@@ -22,10 +38,24 @@ export function deleteDesignerDraft(id, revisionId, lockVersion) {
   return request({ url: `/rule/definition/${id}/revisions/${revisionId}`, method: 'delete', params: { lockVersion } })
 }
 
+/**
+ * 读取业务版本与当前快照的对应关系。
+ *
+ * @param {string|number} id 规则定义主键
+ * @param {boolean} [includeFields=true] 只展示选择器时传 false，避免解析字段详情
+ * @returns {Promise<object>} data 为版本行数组。id 打开快照，bindingId 和 generation 用于覆盖发布
+ */
 export function listPublishedVersions(id, includeFields = true) {
   return request({ ...metadataResponse, url: `/rule/definition/${id}/published-versions`, method: 'get', params: { includeFields } })
 }
 
+/**
+ * 提交发布审批。审批通过并生效前，生产执行仍使用原发布记录。
+ *
+ * @param {string|number} id 规则定义主键
+ * @param {object} data 包含 revisionId、lockVersion、publishMode 和说明。覆盖时传 targetVersionId 和 targetGeneration
+ * @returns {Promise<object>} 用 data.approvalRequestId 导航至审批详情
+ */
 export function publishDesignerDraft(id, data) {
   return request({ ...publicationRequest, url: `/rule/definition/${id}/designer/publish`, method: 'post', data })
 }
@@ -42,6 +72,7 @@ export function getDefinition(id, { inlineError = false } = {}) {
   return request({ ...metadataResponse, inlineError, url: `/rule/definition/${id}`, method: 'get' })
 }
 
+/** 按正在查看的修订或快照获取引用目录。source 为来源查询对象，实时目录不传历史来源。 */
 export function getRuleReferenceCatalog(id, source) {
   return request({ timeout: publicationRequest.timeout, url: `/rule/definition/${id}/reference-catalog`, method: 'get', params: source })
 }
@@ -129,6 +160,7 @@ export function copyRule(id) {
   return request({ url: `/rule/definition/copy/${id}`, method: 'post' })
 }
 
+/** 按定义 ID 编译并更新已保存工作区。检查未保存的设计器内容请调用 compileDesignerModel。 */
 export function compileRule(id) {
   return request({ acceptExecutionFailure: true, url: `/rule/definition/compile/${id}`, method: 'post' })
 }
@@ -238,6 +270,7 @@ export function getVersion(definitionId, version) {
   return request({ ...metadataResponse, url: `/rule/definition/version/${definitionId}/${version}`, method: 'get' })
 }
 
+/** 按快照主键取版本。设计器打开时传 design=true，versionId 不传展示用的版本号。 */
 export function getVersionById(definitionId, versionId, design = false) {
   return request({ ...metadataResponse, url: `/rule/definition/${definitionId}/versions/${versionId}`, method: 'get', ...(design ? { params: { design: true } } : {}) })
 }
@@ -273,6 +306,14 @@ export function migrateReferences(data) {
 
 export const DEFAULT_RULE_REQUEST_TIMEOUT_MS = 180000
 
+/**
+ * 控制台试算。executionSource 指定 REVISION 或 VERSION 时不可混入当前画布，
+ * PREVIEW 需要同时给出画布文本和可验证的编辑来源。
+ *
+ * @param {object|string} data 含 definitionId、params 等字段的请求体，精确数值场景可传完整 JSON 文本
+ * @param {number} [timeoutMs] HTTP 等待毫秒数，默认 180000
+ * @returns {Promise<object>} 响应可能包含失败轨迹，按执行状态判断并核对 executionIdentity
+ */
 export function executeRule(data, timeoutMs = DEFAULT_RULE_REQUEST_TIMEOUT_MS) {
   return request({ acceptExecutionFailure: true, url: '/rule/definition/execute', method: 'post', data, timeout: timeoutMs,
     ...(typeof data === 'string' ? { headers: { 'Content-Type': 'application/json' } } : {}) })

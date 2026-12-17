@@ -8,6 +8,7 @@
 </template>
 
 <script>
+// 对应 ruleDraftMixin 的 designerActionState。保存、预检和送审各自有独立结果。
 const LABELS = {
   CLEAN: '已加载，尚未修改', DIRTY: '有未保存修改', SAVING: '正在保存', COMPILING: '后台编译中',
   CHECKING: '正在校验当前配置', CHECKED: '当前配置校验通过',

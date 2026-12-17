@@ -43,6 +43,12 @@ function checkCurrentGraph(designer) {
   return designer.designerValidationReport
 }
 
+/**
+ * 九类设计器共享的版本读取、编辑保护、检查、编译、保存和送审流程。
+ * 页面负责用 loadContent() 还原视图，用 serializeDesignerDraft() 返回可保存的完整模型字符串。
+ * 初始化后调用 initializeDesignerDraftTracking() 建立比较基线，普通编辑只改内存。
+ * viewRevision 是正在看的来源，draftRevision 是列表里找到的草稿，两者可能不同。
+ */
 export default {
   components: { RuleDesignerStatus, RuleDesignerDialogs },
   data() {
@@ -104,6 +110,7 @@ export default {
       }
       return { path: String(query.validationPath), message: String(query.validationMessage || ''), revisionId: query.sourceId }
     },
+    /** 只接受成对的 REVISION 或 VERSION 与正整数 ID。保留字符串形式，避免大整数被舍入。 */
     requestedSource() {
       const query = this.$route?.query || {}
       const sourceType = query.sourceType
@@ -181,6 +188,10 @@ export default {
       return this.draftGuardLoaded && !this.draftGuardError && !!this.viewRevision && this.viewRevision.state !== 'DELETED' && hasPermission('rule:edit')
         && this.referenceCatalogMode !== 'UNAVAILABLE' && !this.loadingVars
     },
+    /**
+     * 未保存的修改、当前依赖预览及本地引用的历史设计走 PREVIEW，
+     * 其余从正在查看的修订推导测试来源。测试窗口和执行请求必须使用同一个来源。
+     */
     designerTestExecutionSource() {
       const localHistoricalSource = this.frozenReferenceCatalog?.referenceNamespace === 'LOCAL'
         && this.viewRevision && !['DRAFT', 'LEGACY'].includes(this.viewRevision.state)
@@ -258,6 +269,10 @@ export default {
     this.draftGuardNeedsRefresh = !this.isOwnExpressionRoute()
   },
   methods: {
+    /**
+     * 从冻结目录切到当前环境的可编辑引用。等待过程中若切换来源，放弃旧操作。
+     * 未完成本地引用迁移时禁止替换目录，避免把包内 ID 误认成本地资源。
+     */
     async enterDesignerLivePreview() {
       if (this.designerReferencePreview && this.loadingVars && this.referenceCatalogPromise) {
         const action = this.designerActionSnapshot()
@@ -274,6 +289,12 @@ export default {
       if (this.referenceCatalogMode !== 'LIVE') throw new Error(this.referenceCatalogError || '当前环境目录读取失败')
       this._trySyncModelVarRefs?.()
     },
+    /**
+     * 校验修订、锁版本和画布内容后，再定位到脚本行、图节点或表单字段。
+     * 新增表单控件时用 data-validation-path 对齐后端的模型路径，嵌套字段优先选最长匹配。
+     *
+     * @param {object} issue 诊断项，含 path 以及可选的 revisionId、checkedModelJson 或 details.line
+     */
     async locateDesignerIssue(issue) {
       if (issue && issue.stale) { this.$message.warning('校验后配置已变化，请返回生命周期重新校验'); return }
       if (issue && issue.revisionId && String(issue.revisionId) !== String(this.viewRevision && this.viewRevision.id)) {
@@ -347,6 +368,11 @@ export default {
         lockVersion: revision?.lockVersion,
       }
     },
+    /**
+     * 装载完成后记下干净状态，同时清除上一来源的任务 ID 和检查报告。
+     *
+     * @param {string} [modelJson] 已按当前设计器格式序列化的画布，省略时从组件重新读取
+     */
     initializeDesignerDraftTracking(modelJson) {
       if (this.designerRestoringRecovery) return
       const incoming = this.incomingValidationIssue
@@ -386,6 +412,11 @@ export default {
         sourceLabel: this.viewRevisionLabel,
       }
     },
+    /**
+     * 同步字段显示信息。仅当更新前没有用户改动或保存冲突时才重设基线。
+     *
+     * @param {Function} sync 同步执行的元数据回填函数，不能在回调内等待远程请求
+     */
     syncDesignerReferenceMetadata(sync) {
       this.captureDesignerDraftState()
       const wasClean = this.designerDraftTrackingReady && !this.designerRestoringRecovery &&
@@ -413,6 +444,10 @@ export default {
         this.captureDesignerDraftState()
       })
     },
+    /**
+     * 比较当前画布和基线，修改后清除与旧配置绑定的检查与编译结果。
+     * 该方法由更新周期和操作入口反复调用，不能在这里创建草稿。
+     */
     captureDesignerDraftState() {
       if (
         !this.designerDraftTrackingReady ||
@@ -452,6 +487,11 @@ export default {
         this.enterDesignerLivePreview().catch(error => { this.referenceCatalogError = error.message })
       }
     },
+    /**
+     * 保存期间仍允许编辑。用已提交的文本更新基线，再读取当前画布，保留请求发出后的改动。
+     *
+     * @param {string} modelJson 已获服务端确认的请求原文
+     */
     markDesignerDraftSaved(modelJson) {
       const fingerprint = createDraftFingerprint(modelJson)
       this.designerBaselineFingerprint = fingerprint
@@ -560,6 +600,11 @@ export default {
           String(this.draftGuardDefinitionId || '')
       )
     },
+    /**
+     * 发起来源刷新并保存共用 Promise，避免画布加载和保存各读一份修订。
+     *
+     * @param {boolean} reloadContent 首次创建由页面自行装载，路由切换时传 true 触发 loadContent
+     */
     startViewedRevisionRefresh(reloadContent) {
       if (!this.isOwnDesignerRoute()) return Promise.resolve(null)
       if (Object.hasOwn(this.$data, 'testVisible')) this.testVisible = false
@@ -602,6 +647,12 @@ export default {
     async loadDraftRevision() {
       return this.startViewedRevisionRefresh(false)
     },
+    /**
+     * 并行读取修订与发布版本。显式指定来源时只接受目标详情，失败后保持只读。
+     * 未指定时优先选业务版本号最大的快照，再选最新修订，均不存在才读旧工作区。
+     *
+     * @returns {Promise<object|null>} 仍属于本次请求的来源标识与刷新序号，过期或失败时返回 null
+     */
     async refreshViewedRevision() {
       const definitionId = this.definitionId || this.$route.params.id
       const source = this.requestedSource
@@ -778,6 +829,7 @@ export default {
       this.designerChoiceResolve = null
       if (resolve) resolve(choice)
     },
+    /** 构造编译和保存共用的来源。VERSION 用快照主键，REVISION 用修订主键，旧工作区省略两项。 */
     designerSourcePayload() {
       const view = this.viewRevision
       if (!view || view.state === 'LEGACY') return {}
@@ -785,12 +837,21 @@ export default {
       const exactId = this.viewExactRevisionId || String(view.id)
       return { sourceType: 'REVISION', sourceId: exactId }
     },
+    /** 异步操作前记录路由来源、刷新序号和可见修订，等待结束后交给 isCurrentViewAction 核对。 */
     designerActionSnapshot() {
       return { sourceKey: sourceKey(this.requestedSource), refreshToken: this.viewRefreshToken, viewId: String(this.viewRevision?.id) }
     },
     designerConfigurationMatches(action, modelJson) {
       return this.isCurrentViewAction(action) && createDraftFingerprint(this.serializeDesignerDraft()) === createDraftFingerprint(modelJson)
     },
+    /**
+     * 等待后台编译，收到完成提示后仍要读任务详情。切换来源或开始下一次等待会使旧结果失效。
+     *
+     * @param {string} definitionId 提交编译的规则主键
+     * @param {object} submitted 解包后的提交响应，兼容直接返回编译结果的接口
+     * @param {object} action 提交前的 designerActionSnapshot()
+     * @returns {Promise<object|false>} 编译报告或已过期标记。任务异常和等待超时向上抛出
+     */
     async waitForDesignerCompile(definitionId, submitted, action) {
       const taskId = submitted?.taskId
       if (!taskId) return submitted
@@ -814,6 +875,11 @@ export default {
       }
       return task
     },
+    /**
+     * 切换前处理未保存内容。选择保存时先等待服务端确认，期间再次修改则暂停切换。
+     *
+     * @param {string} value 版本选择器中的组合值，例如 REVISION:103 或 VERSION:75
+     */
     switchDesignerSource(value) {
       return this.runDesignerAction(async () => {
         const match = /^(REVISION|VERSION):([1-9]\d*)$/.exec(String(value || ''))
@@ -842,6 +908,16 @@ export default {
     async forkViewRevision() {
       return { revision: this.viewRevision }
     },
+    /**
+     * 按明确的保存意图提交画布。同一请求重试沿用 requestId，内容或目标变化则重新生成。
+     * 若服务端返回冲突，保留本地画布让用户核对，不能自动改成覆盖最新草稿。
+     *
+     * @param {string} modelJson 当前设计的 JSON 文本。切换引用目录或等待保存选择后可能重新序列化
+     * @param {object} [extra] 可附加接口映射，只有 updateOpenApiConfig 为 true 才更新
+     * @param {'NEW'|'OVERWRITE'} [extra.saveMode] 当前草稿可覆盖，历史来源只能新建
+     * @param {boolean} [extra.stayOnSource] 切版前保存时传 true，交由切版流程更新路由
+     * @returns {Promise<object|false>} 含 revision 的保存结果。取消、无可提交变更或来源过期时返回 false
+     */
     async saveDraftModel(modelJson, extra = {}) {
       if (this.draftGuardPromise) await this.draftGuardPromise
       if (!this.canEditDraft) throw new Error('当前规则没有可编辑内容、已被删除或没有编辑权限')
@@ -945,6 +1021,14 @@ export default {
         try { return await this.compileDesignerDraft({ checkOnly: true }) } finally { this.designerBusy = false }
       })
     },
+    /**
+     * 检查和编译使用同一份模型快照，均不触发保存。展示结果前再次核对来源和指纹，
+     * 防止等待期间的旧结果覆盖新配置。脚本生成成功后还要看 preflightReport.valid。
+     *
+     * @param {object} [options] 操作选项
+     * @param {boolean} [options.checkOnly=false] 只展示检查报告，不替换脚本预览
+     * @returns {Promise<object|false>} 编译结果、本地图校验报告或已失效标记
+     */
     async compileDesignerDraft({ checkOnly = false } = {}) {
       if (!this.canEditDraft) throw new Error('当前内容不可编译或没有编辑权限')
       if (!checkOnly) {
@@ -989,6 +1073,12 @@ export default {
         throw error
       }
     },
+    /**
+     * 对当前目标试算。仅 PREVIEW 随请求携带画布，避免历史快照混入未保存的编辑。
+     *
+     * @param {object} params 业务输入对象，不含请求外层字段
+     * @param {string} modelType 预览模型类型，如 SCRIPT 或 TABLE
+     */
     executeDesignerPreview(params, modelType) {
       if (!this.ensureDesignerReadyForTest()) return Promise.resolve(false)
       const executionSource = this.designerTestExecutionSource
@@ -1001,6 +1091,10 @@ export default {
         params,
       }))
     },
+    /**
+     * 获取已保存草稿的预检报告，同时匹配修订主键和锁版本。
+     * 接口失败响应中也可能带有效的阻断报告，应保留报告供页面逐项展示。
+     */
     async savedDraftPublicationReport(definitionId, { id, lockVersion }) {
       let report
       try {
@@ -1015,6 +1109,11 @@ export default {
       }
       return report
     },
+    /**
+     * 已保存且未变更的草稿直接重新预检，其他设计先编译并保存。用户确认期间若又有修改，
+     * 必须重新核对。覆盖发布使用 bindingId 和 generation，送审成功后按 approvalRequestId 打开审批单。
+     * 取消送审不会撤销前一步已经完成的保存。
+     */
     handlePublish() {
       return this.runDesignerAction(async () => {
         if (!hasPermission('rule:edit') || !hasPermission('rule:submit')) throw new Error('没有提交规则发布审批的权限')

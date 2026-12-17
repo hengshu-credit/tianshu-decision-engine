@@ -28,6 +28,10 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
+/**
+ * 把画布解析成可审核的字段契约、脚本与依赖清单。设计器可预览同一份报告，
+ * 正式送审与发布还须读取持久化修订并校验固定用例证据。
+ */
 @Service
 public class RulePreflightValidationService {
     private static final org.slf4j.Logger LOG = org.slf4j.LoggerFactory.getLogger(RulePreflightValidationService.class);
@@ -52,6 +56,12 @@ public class RulePreflightValidationService {
     private final RuleSchemaCompatibilityService compatibilityService =
             new RuleSchemaCompatibilityService();
 
+    /**
+     * 读取修订后预检。基础检查通过才追加固定用例门禁。
+     *
+     * @param revisionId 规则修订主键
+     * @return 供调用方展示的报告，错误和警告分别存放
+     */
     public RulePreflightReport validate(Long revisionId) {
         RuleRevision revision = loadRevision(revisionId);
         RulePreflightReport report = validatePreview(revision);
@@ -60,19 +70,37 @@ public class RulePreflightValidationService {
         return report;
     }
 
-    /** 与持久化预检共享校验，但绝不插入临时修订。 */
+    /**
+     * 与持久化预检共享校验，但绝不插入临时修订。
+     *
+     * @param revision 待检查的内存修订
+     * @return 包含回归摘要检查的预览报告
+     */
     public RulePreflightReport validatePreview(RuleRevision revision) {
         return validatePreview(revision, true);
     }
 
+    /**
+     * 预览内存中的修订，无需先插入草稿。
+     *
+     * @param revision 可以是由当前画布构造的临时修订
+     * @param includeRegressionSummary 是否在基础检查通过时附加用例摘要
+     * @return 当前分析报告，不能用作后续发布的授权依据
+     */
     public RulePreflightReport validatePreview(RuleRevision revision, boolean includeRegressionSummary) {
         return analyze(revision, includeRegressionSummary).report();
     }
 
-    /** Analysis stays within this operation; never reuse it as a later publication authorization. */
+    /** 一次操作内共享的解析结果。提前失败时字段、依赖和模型摘要可能为空。 */
     public record Analysis(RulePreflightReport report, RuleFieldAnalyzer.ResolvedFields fields,
                            RuleDependencyClosureService.DependencyClosure dependencies, String modelDigest) { }
 
+    /**
+     * 从数据库重新读取待发布修订，避免沿用设计器编译时的旧依赖或用例结论。
+     *
+     * @param revisionId 待校验的持久化修订主键
+     * @return 包含固定用例门禁结论的分析结果，调用方仍须检查报告有效性
+     */
     public Analysis analyzeForPublication(Long revisionId) {
         RuleRevision revision = loadRevision(revisionId);
         Analysis analysis = analyze(revision, true);
@@ -80,6 +108,15 @@ public class RulePreflightValidationService {
         return analysis;
     }
 
+    /**
+     * 按当前定义解析字段与引用，编译后用本次脚本计算依赖，再与历史版本比较接口兼容性。
+     * <p>新增诊断时保留路径、资源类型和资源主键。错误使报告失效，破坏性接口变化另记警告
+     * 及是否需要说明原因，不能只看脚本是否生成。
+     *
+     * @param revision 包含 definitionId、modelJson 和来源信息的修订
+     * @param includeRegressionSummary 为 true 时在有效报告中补充回归摘要，不在此处执行用例
+     * @return 本次分析使用的报告、字段、依赖及模型原文摘要
+     */
     public Analysis analyze(RuleRevision revision, boolean includeRegressionSummary) {
         long started = System.nanoTime();
         Map<String, Long> durations = new LinkedHashMap<>();
@@ -218,6 +255,10 @@ public class RulePreflightValidationService {
         return now;
     }
 
+    /**
+     * 树和流程可能同时保存业务节点与 LogicFlow 画布副本。
+     * 仅当元素 ID、相对路径及诊断内容都匹配时，去掉副本上的重复提示。
+     */
     private static void deduplicateCanvasCopies(List<RuleValidationIssue> issues, String modelJson) {
         if (issues.size() < 2 || modelJson == null || modelJson.isBlank()) return;
         Object tree;
@@ -260,6 +301,13 @@ public class RulePreflightValidationService {
         }
     }
 
+    /**
+     * 对字段契约和属性 Schema 生成摘要。字段表行号、所属定义和写入时间会随重建改变，
+     * 故不参与计算。新增字段属性时须确认它是否应影响发布差异判断。
+     *
+     * @param fields 本次模型解析出的输入、输出及属性约束
+     * @return 字段契约的 SHA-256 摘要
+     */
     public static String fieldDigest(RuleFieldAnalyzer.ResolvedFields fields) {
         return Sha256Digests.text(CanonicalJson.write(Map.of("inputs", fieldContracts(fields.getInputFields()),
                 "outputs", fieldContracts(fields.getOutputFields()), "inputProperties", fields.getInputPropertySchemas(),

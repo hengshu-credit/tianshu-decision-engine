@@ -55,6 +55,26 @@ public class RuleDesignerServiceTest {
     }
 
     @Test
+    public void taskLookupDoesNotRevealWhetherAnotherRuleOwnsTheTask() {
+        Fixture service = new Fixture();
+        try {
+            String taskId = service.submitCompile(30L, compileRequest("r1")).getTaskId();
+            assertEquals(taskId, service.getCompileTask(30L, taskId).getTaskId());
+            RuleGovernanceException foreign = assertThrows(RuleGovernanceException.class,
+                    () -> service.getCompileTask(31L, taskId));
+            RuleGovernanceException missing = assertThrows(RuleGovernanceException.class,
+                    () -> service.getCompileTask(31L, "missing"));
+            assertEquals(404, foreign.getHttpStatus());
+            assertEquals("COMPILE_TASK_NOT_FOUND", foreign.getCode());
+            assertEquals(foreign.getHttpStatus(), missing.getHttpStatus());
+            assertEquals(foreign.getCode(), missing.getCode());
+            assertEquals(foreign.getMessage(), missing.getMessage());
+        } finally {
+            service.closeCompileExecutor();
+        }
+    }
+
+    @Test
     public void saveReusesMatchingCompletedCompileTask() throws Exception {
         Fixture service = new Fixture();
         try {

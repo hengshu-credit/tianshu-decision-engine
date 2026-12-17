@@ -20,6 +20,10 @@ import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 
+/**
+ * 服务端与 Java SDK 共用的脚本执行器。引擎持有函数注册表和预解析缓存，
+ * 每次执行的业务参数、常量保护和追踪状态则随请求传入。
+ */
 public class QLExpressEngine {
 
     private static final Logger log = LoggerFactory.getLogger(QLExpressEngine.class);
@@ -49,6 +53,7 @@ public class QLExpressEngine {
     // Guarded by preparedScripts; cache hits only set the entry's second-chance bit.
     private final Deque<PreparedEntry> preparationOrder = new ArrayDeque<>();
 
+    /** 创建启用标准函数白名单的执行器，同时注册内置函数、缺失值运算和决策表冲突处理。 */
     public QLExpressEngine() {
         this.runner = new Express4Runner(InitOptions.builder()
                 .traceExpression(true)
@@ -59,6 +64,11 @@ public class QLExpressEngine {
         registerDecisionTableFunctions();
     }
 
+    /**
+     * 使用调用方提供的初始化配置。自定义执行器须自行配置安全策略及追踪能力。
+     *
+     * @param initOptions 创建底层执行器时使用的安全与解析选项
+     */
     public QLExpressEngine(InitOptions initOptions) {
         this.runner = new Express4Runner(initOptions);
         AggregateBuiltinFunctionRegistry.register(this.runner);
@@ -73,7 +83,14 @@ public class QLExpressEngine {
         });
     }
 
-    /** Parse, bind and collect static checks once. The cache is local to this runner and bounded. */
+    /**
+     * 按脚本原文在当前引擎内复用解析结果及静态检查信息。解析失败也会缓存，
+     * 重复准备同一份错误脚本将重新抛出原异常。缓存满时优先淘汰最近未使用的条目。
+     *
+     * @param script 非空 QL 源码，不能传设计器的 modelJson
+     * @return 只能交回本引擎执行的句柄，不包含任何一次请求的业务值
+     * @throws IllegalArgumentException 脚本为空时抛出
+     */
     public PreparedScript prepare(String script) {
         if (script == null || script.isBlank()) throw new IllegalArgumentException("QL 脚本不能为空");
         PreparedEntry cached = preparedScripts.get(script);
@@ -106,13 +123,20 @@ public class QLExpressEngine {
         }
     }
 
-    /** Publication/preview validation uses frozen constant metadata, not a running request. */
+    /**
+     * 发布或预热时，利用制品中的常量名检查赋值目标。每次都检查当前传入的常量集合。
+     *
+     * @param script 已编译的 QL 源码
+     * @param constantNames 当前规则受保护的常量名
+     * @return 通过静态赋值检查的预解析句柄
+     */
     public PreparedScript prepare(String script, Set<String> constantNames) {
         PreparedScript prepared = prepare(script);
         ScriptStaticChecks.assertDoesNotAssignConstants(prepared.assignmentRoots, constantNames);
         return prepared;
     }
 
+    /** 清除本引擎的预解析索引与底层编译缓存。正在执行的请求仍可持有之前取得的句柄。 */
     public void clearPreparedScripts() {
         synchronized (preparedScripts) {
             preparedScripts.clear();
@@ -121,28 +145,72 @@ public class QLExpressEngine {
         }
     }
 
+    /**
+     * 直接执行 QL，默认不采集表达式追踪。可变 Map 中的全局赋值可能写回调用方。
+     *
+     * @param script 待执行的 QL 源码
+     * @param context 本次请求的字段和值
+     * @return 不含表达式追踪的执行结果
+     */
     public RuleResult execute(String script, Map<String, Object> context) {
         return execute(script, context, false);
     }
 
+    /**
+     * 执行源码并指定是否追踪。
+     *
+     * @param script QL 源码
+     * @param context 参数及赋值写回使用的 Map
+     * @param trace 是否采集表达式轨迹
+     * @return 业务结果或脚本失败诊断
+     */
     public RuleResult execute(String script, Map<String, Object> context, boolean trace) {
         return execute(script, (Object) context, trace);
     }
 
-    /** Compatibility entry point for ad-hoc callers; published rules are prepared before activation. */
+    /**
+     * 直接执行源码。若无上层请求上下文，本次调用会使用新的上下文。
+     *
+     * @param script QL 源码，内部按需准备
+     * @param context 请求数据，Map 靠键名访问，普通对象通过字段上下文读取
+     * @param trace 是否采集表达式轨迹
+     * @return 包含返回值或执行错误的结果
+     */
     public RuleResult execute(String script, Object context, boolean trace) {
         return executeInternal(null, script, context, trace, RuntimeContextBridge.executionContext());
     }
 
+    /**
+     * 使用当前绑定的请求执行预解析脚本，无绑定时创建独立上下文。
+     *
+     * @param script 由本引擎准备的句柄
+     * @param context 本次调用的参数 Map 或对象
+     * @param trace 是否采集表达式轨迹
+     * @return 规则执行结果
+     */
     public RuleResult execute(PreparedScript script, Object context, boolean trace) {
         return execute(script, context, trace, RuntimeContextBridge.executionContext());
     }
 
+    /**
+     * 执行已准备的规则，显式传递当前请求的保护与追踪状态。嵌套执行退出时恢复外层作用域。
+     *
+     * @param script 本引擎 prepare 返回的句柄
+     * @param context 本次执行的数据。需要读回赋值时应使用独立的可写 Map
+     * @param trace 是否将表达式轨迹放入结果
+     * @param request 本次请求的上下文，含常量、引擎字段和运行时回调，不可跨请求共用
+     * @return 普通脚本错误反映在 success 和 errorMessage 中，受控终止和挂起信号交给上层处理
+     * @throws ExecutionCapacityException 底层报告容量不足时原样传播，供上层决定重试策略
+     */
     public RuleResult execute(PreparedScript script, Object context, boolean trace, RequestContext request) {
         return executeInternal(script, null, context, trace, request);
     }
 
     @SuppressWarnings("unchecked")
+    /**
+     * 源码和预解析句柄共用的执行路径。绑定参数后复查常量与引擎字段的写入限制，
+     * 执行完成再核对常量值。异常分支须区分控制信号、容量拒绝与业务诊断。
+     */
     private RuleResult executeInternal(PreparedScript prepared, String source, Object context,
                                        boolean trace, RequestContext request) {
         RuleResult ruleResult = new RuleResult();
@@ -211,6 +279,7 @@ public class QLExpressEngine {
         return ruleResult;
     }
 
+    /** 准备阶段产生的句柄。保留所属引擎、已解析脚本和静态检查结果，不保存每次调用的输入。 */
     public static final class PreparedScript {
         private final QLExpressEngine owner;
         private final LoadedParseCache loaded;
@@ -227,7 +296,11 @@ public class QLExpressEngine {
             this.preparationFailure = preparationFailure;
         }
 
-        /** 准备阶段提取的外部/自定义函数名，执行阶段不再重新解析脚本。 */
+        /**
+         * 准备阶段提取的外部/自定义函数名，执行阶段不再重新解析脚本。
+         *
+         * @return 不可修改的函数名集合
+         */
         public Set<String> functionNames() {
             return functionNames;
         }
@@ -254,6 +327,7 @@ public class QLExpressEngine {
         }
     }
 
+    /** {@return 当前实例使用的底层执行器，供注册运行时函数使用} */
     public Express4Runner getRunner() {
         return runner;
     }

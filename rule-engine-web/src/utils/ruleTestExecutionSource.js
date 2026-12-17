@@ -1,3 +1,9 @@
+/**
+ * 从已保存的设计生成测试来源。仅可变草稿附带锁版本，避免误测另一会话的新内容。
+ *
+ * @param {object} revision 设计器正在查看的修订、发布快照或旧工作区
+ * @returns {object|null} 请求中的 executionSource，无法确定来源时返回 null
+ */
 export function revisionTestSource(revision) {
   if (!revision) return null
   if (revision.state === 'LEGACY' || revision.sourceType === 'LEGACY_CONTENT') return { sourceType: 'WORKSPACE' }
@@ -10,11 +16,19 @@ export function revisionTestSource(revision) {
   }
 }
 
+/** 把来源、锁版本和预览基础来源一起序列化，供异步响应和页面选择做一致性比较。 */
 export function executionSourceKey(source) {
   return JSON.stringify([source?.sourceType || '', source?.sourceId == null ? '' : String(source.sourceId), source?.lockVersion ?? null,
     source?.baseSourceType || '', source?.baseSourceId == null ? '' : String(source.baseSourceId)])
 }
 
+/**
+ * 为未保存画布构造 PREVIEW。请求还需另传 modelJson，供服务端按当前依赖重新编译。
+ *
+ * @param {object} revision 开始编辑时的来源
+ * @param {string|number} definitionId 旧工作区以规则定义主键作为 baseSourceId
+ * @returns {object|null} 可验证的预览来源，缺少必要 ID 时返回 null
+ */
 export function previewTestSource(revision, definitionId) {
   if (!revision) return null
   const base = revisionTestSource(revision)
@@ -24,6 +38,14 @@ export function previewTestSource(revision, definitionId) {
   return { sourceType: 'PREVIEW', baseSourceType: base.sourceType, baseSourceId }
 }
 
+/**
+ * 在展示引用目录或试算结果前核对响应归属。只比较请求显式指定的身份字段。
+ *
+ * @param {object} identity 服务端返回的 executionIdentity
+ * @param {string|number} definitionId 发起请求的规则主键
+ * @param {object} source 请求时选择的来源。旧调用未指定时跳过校验
+ * @throws {Error} 返回来源、修订锁或预览基础来源与请求不一致
+ */
 export function requireExecutionIdentity(identity, definitionId, source) {
   if (!source) return
   if (!identity || String(identity.definitionId) !== String(definitionId)

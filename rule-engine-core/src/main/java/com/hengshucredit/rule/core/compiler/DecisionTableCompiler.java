@@ -10,14 +10,9 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * 决策表：将 JSON 模型编译为 QLExpress 脚本。
- * 条件支持每条规则上的 {@code conditionRoot} 树（与/或嵌套）或旧版「条件列 + 行条件数组」。
- * 动作支持每条规则内自带变量定义（varCode/varType/value），或旧版「全局 actions 列 + 行上仅 value」。
- *
- * <p>通过 {@link VarContext} 将模型 JSON 中的 varCode 解析为正确的 scriptName，
- * 解决变量管理中 varCode 与 scriptName 大小写不一致导致的运行时找不到变量问题。
- *
- * <p>VarContext 通过参数传递，不使用 ThreadLocal。
+ * 将决策表的条件、动作和命中策略转换为 QLExpress 脚本。新设计使用 conditionRoot
+ * 和结构化操作数，旧表仍可按列读取条件和动作。受管字段用类型与 ID 解析脚本名。
+ * <p>可从 DecisionTableWalkthroughTest 单步跟踪一行的输入、条件、赋值和未命中结果。
  */
 public class DecisionTableCompiler implements RuleCompiler {
 
@@ -26,11 +21,23 @@ public class DecisionTableCompiler implements RuleCompiler {
         return compile(modelJson, null);
     }
 
+    /**
+     * 编译整张表。按行顺序生成判断及动作，所有行共用本次编译的引用上下文。
+     *
+     * @param modelJson 含 rules 数组的设计文本，hitPolicy 缺省为 FIRST
+     * @param varContext 当前项目的字段、常量和函数映射
+     * @return 成功时脚本返回本表的已声明输出，模型或引用无效时返回编译诊断
+     */
     @Override
     public CompileResult compile(String modelJson, VarContext varContext) {
         return doCompile(modelJson, varContext);
     }
 
+    /**
+     * 先汇总所有可能的输出名，再生成执行分支。FIRST 使用互斥分支，
+     * ALL 逐行判断，前一行的写入可影响下一行。UNIQUE 先统计匹配行，再执行唯一命中行的动作，
+     * 避免冲突时已经执行部分动作。
+     */
     private CompileResult doCompile(String modelJson, VarContext varContext) {
         try {
             JSONObject model = JSON.parseObject(modelJson);
@@ -186,7 +193,15 @@ public class DecisionTableCompiler implements RuleCompiler {
         return prefix;
     }
 
-    /** 将所选行的受管目标解析到实际路径，按动作顺序赋值。 */
+    /**
+     * 按声明顺序生成当前行的赋值语句。
+     *
+     * @param script 接收代码的缓冲区
+     * @param ruleActions 当前行动作，优先使用成对的 targetOperand 和 valueOperand
+     * @param globalActionDefs 旧版表格按列存放的动作定义，与行动作按下标对齐
+     * @param varContext 用于解析赋值目标和右侧取值的同一套元数据
+     * @param outputMap 生成脚本中汇总输出的临时变量名
+     */
     private static void appendRuleAssignments(StringBuilder script, JSONArray ruleActions, JSONArray globalActionDefs,
                                               VarContext varContext, String outputMap) {
         for (int k = 0; k < ruleActions.size(); k++) {
@@ -261,7 +276,8 @@ public class DecisionTableCompiler implements RuleCompiler {
     }
 
     /**
-     * 递归编译条件树节点（组或叶）。
+     * 递归组合 group 和 leaf 条件。组按括号保留优先级，缺省连接方式为 AND。
+     * 空节点、空组和未知类型会生成 true，新增节点类型时应同时完善校验与编译分支。
      */
     static String compileConditionNode(JSONObject node, VarContext varContext) {
         if (node == null || node.isEmpty()) {
@@ -361,8 +377,8 @@ public class DecisionTableCompiler implements RuleCompiler {
     }
 
     /**
-     * 旧版：多列条件，全部 AND。
-     * 通过 VarContext 将 varCode 解析为正确的 scriptName。
+     * 按列对齐历史条件并用 AND 连接。受管资源从列定义或单元格读取 _varId 和 _refType，
+     * 只有未绑定资源的局部路径才可直接使用原编码。
      */
     static String compileLegacyFlatAnd(JSONArray ruleConditions, JSONArray conditions, VarContext varContext) {
         if (ruleConditions == null || ruleConditions.isEmpty()) {

@@ -9,6 +9,10 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.util.List;
 
+/**
+ * 校验进入独立运行时的请求。RUNTIME_ACCESS_TOKEN 用于下游业务调用，
+ * SDK 向服务端拉取规则使用另一套上游身份，二者应分别管理。
+ */
 final class RuntimeAccess {
     private final List<String> allowedCodes;
     private final boolean global;
@@ -28,6 +32,7 @@ final class RuntimeAccess {
         }
     }
 
+    /** 项目方式限制允许的规则编码。全局密钥方式免查此列表，仍须先完成接入令牌验证。 */
     void authorize(String rule) {
         if (!global && !allowedCodes.contains(rule)) {
             throw new PlatformException(PlatformCode.PRODUCT_UNAUTHORIZED, "规则不在允许执行的列表中");

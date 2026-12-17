@@ -41,6 +41,10 @@
 </template>
 
 <script>
+/**
+ * 承接 ruleDraftMixin.requestDesignerChoice，选择通过 resolve 事件返回。
+ * saveMode 决定草稿如何保存，publishMode 决定审批后如何更新正式版本，两项独立选择。
+ */
 export default {
   name: 'RuleDesignerDialogs',
   props: { choice: { type: Object, default: null } },
@@ -50,11 +54,13 @@ export default {
   watch: {
     choice: {
       immediate: true,
+      /** 每次打开按当前草稿重置默认选择和说明，避免沿用上次操作的覆盖目标。 */
       handler(choice) { this.saveMode = choice?.canOverwrite ? 'OVERWRITE' : 'NEW'; this.publishMode = choice?.publishMode || 'NEW'; this.targetVersionId = choice?.targetVersionId || ''; this.comment = '' },
     },
   },
   methods: {
     resolve(choice) { if (this.choice) this.$emit('resolve', choice) },
+    /** 关闭按钮也须返回 cancel，释放正在等待用户选择的调用方，再完成弹窗关闭。 */
     cancel(done) { this.resolve({ action: 'cancel' }); done() },
   },
 }

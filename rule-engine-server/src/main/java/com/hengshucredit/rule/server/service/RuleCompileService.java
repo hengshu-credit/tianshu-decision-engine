@@ -18,6 +18,10 @@ import java.util.Collections;
 import java.util.HashMap;
 import java.util.Map;
 
+/**
+ * 服务端模型编译入口。把规则类型和项目内的资源映射交给 core 编译器。
+ * 设计器预检、已保存工作区编译和单表达式试算对写入、调用环检查的要求不同，调用前先选入口。
+ */
 @Service
 public class RuleCompileService {
     @Resource private ResourceVersionService resourceVersions;
@@ -41,6 +45,7 @@ public class RuleCompileService {
     @Resource
     private RuleReferenceNamespaceGuard referenceNamespaceGuard;
 
+    /** 注册模型类型与编译器。实例会被多个请求共享，新增实现时将画布和中间状态限制在单次调用内。 */
     public RuleCompileService() {
         compilers.put("TABLE", new DecisionTableCompiler());
         compilers.put("TREE", new DecisionTreeCompiler());
@@ -53,6 +58,13 @@ public class RuleCompileService {
         compilers.put("RULE_SET", new RuleSetCompiler());
     }
 
+    /**
+     * 读取工作区并回写编译状态、脚本和时间。模型类型、调用环等前置检查失败时提前返回，
+     * 不会写入新的编译状态。设计器的未保存画布应走预览入口。
+     *
+     * @param definitionId 规则定义主键，模型类型和项目均从定义读取
+     * @return 本次编译结果。编译成功会切回 visual 模式，不生成发布版本
+     */
     public CompileResult compile(Long definitionId) {
         RuleDefinition definition = definitionService.getById(definitionId);
         if (definition == null) {
@@ -99,12 +111,26 @@ public class RuleCompileService {
         referenceNamespaceGuard.requireLocalWorkspace(definition, content);
     }
 
-    /** 编译设计器当前草稿，不覆盖已保存内容或编译状态。 */
+    /**
+     * 编译当前画布并检查规则调用环，供试算等需要可执行脚本的路径使用。不会修改工作区。
+     *
+     * @param definitionId 用于确定项目和调用环起点的规则定义主键
+     * @param modelJson 当前画布序列化后的模型原文
+     * @param modelType 可选类型编码，空白时使用已保存定义的模型类型
+     * @return 编译结果，失败时由调用方处理诊断
+     */
     public CompileResult compilePreview(Long definitionId, String modelJson, String modelType) {
         return compilePreview(definitionId, modelJson, modelType, true);
     }
 
-    /** 仅模型转换及 QL 语法解析；调用环等发布策略由预检报告负责，不执行脚本。 */
+    /**
+     * 供预检生成脚本并静态解析 QL。此处跳过独立调用环检查，依赖问题由预检汇总。
+     *
+     * @param definitionId 所属规则定义主键
+     * @param modelJson 待验证的完整模型文本
+     * @param modelType 模型类型编码，例如 TABLE 或 SCRIPT，省略时使用定义值
+     * @return 转换结果或首个 QL 解析错误，不执行脚本
+     */
     public CompileResult compileSyntaxPreview(Long definitionId, String modelJson, String modelType) {
         CompileResult result = compilePreview(definitionId, modelJson, modelType, false);
         if (!result.isSuccess()) return result;
@@ -140,7 +166,13 @@ public class RuleCompileService {
         return compiler.compile(modelJson, buildVarContext(definition.getProjectId()));
     }
 
-    /** 编译单个结构化表达式，不读取或修改规则内容、编译状态和版本。 */
+    /**
+     * 编译表达式编辑器中的单个操作数，不读取或改写规则内容和版本。
+     *
+     * @param definitionId 确定项目资源范围的规则定义主键
+     * @param operand 结构化操作数，例如 {@code {"kind":"REFERENCE","refType":"VARIABLE","refId":17,"code":"age"}}
+     * @return 可供试算的 QL 片段或引用诊断，实际取值留到执行阶段
+     */
     public CompileResult compileExpression(Long definitionId, Map<String, Object> operand) {
         RuleDefinition definition = definitionService.getById(definitionId);
         if (definition == null) {
@@ -163,6 +195,10 @@ public class RuleCompileService {
         }
     }
 
+    /**
+     * 逐层检查函数实参、运算项、访问器、转换和数组中的引用。
+     * 已固定版本的非函数引用由资源版本校验处理，固定函数的实参仍需逐项检查。
+     */
     private void validateExpressionReferences(JSONObject operand,
                                               Map<String, String> refIdToScriptName,
                                               Map<Long, String> constantIdToExpression) {
@@ -224,6 +260,13 @@ public class RuleCompileService {
         return buildVarContext(projectId, functionService.buildCompileMetadata(projectId));
     }
 
+    /**
+     * 组装同一项目范围的字段、常量和函数元数据。可复用调用方已加载的函数签名。
+     *
+     * @param projectId 规则所属项目，按变量服务的可见范围加载资源
+     * @param functions 本次编译使用的受管函数元数据
+     * @return 只供本次编译使用的资源解析上下文
+     */
     VarContext buildVarContext(Long projectId, RuleFunctionService.CompileMetadata functions) {
         Map<String, String> refIdToScriptName = variableService.buildRefScriptNameMap(projectId);
         Map<Long, String> constantIdToExpression = variableService.buildRefConstantExpressionMap(projectId);
@@ -231,9 +274,11 @@ public class RuleCompileService {
     }
 
     /**
-     * 验证手写脚本语法（不覆盖可视化模型编译结果）。
-     * 通过 QLExpress 引擎试解析脚本，语法错误立即返回，
-     * 运行时错误（变量未定义等）视为语法通过。
+     * 兼容手写脚本校验。先编译，再以空参数实际试跑，按异常信息识别语法错误。
+     * 仅需静态解析时使用 compileSyntaxPreview，避免触发执行。
+     *
+     * @param script 手写 QL 文本或含 script 字段的模型文本
+     * @return 非语法类试跑异常仍可能返回成功，不代表业务输入可执行
      */
     public CompileResult validateScript(String script) {
         CompileResult compileResult = new ScriptPassthroughCompiler().compile(script);

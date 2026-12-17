@@ -26,6 +26,7 @@ import './styles/scrollbars.scss'
 import './styles/content-reference.scss'
 import { bootstrapLocalTheme } from '@/theme/themeRuntime'
 
+// 挂载前先应用浏览器保存的主题，避免工作台首帧使用另一套颜色。
 bootstrapLocalTheme(window.localStorage, document.documentElement)
 
 // 全局注册 Monaco Editor 组件
@@ -37,6 +38,7 @@ document.addEventListener('click', event => recordTabVisit(event, router.current
 app.use(store)
 provideGlobalConfig({ size: 'small', locale: zhCn }, app, true)
 let workspaceUi
+// 公开登录相关页面跳过工作台依赖。并发导航复用同一个加载任务，失败时清空以便下次重试。
 router.beforeEach(to => {
   if (PUBLIC_AUTH_PATHS.has(to.path)) return
   if (!workspaceUi) {

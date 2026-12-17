@@ -14,6 +14,10 @@ import org.springframework.transaction.annotation.Transactional;
 import java.time.LocalDateTime;
 import java.util.*;
 
+/**
+ * 业务版本号、绑定主键与发布快照之间的转换。一次覆盖仍叫同一个业务版本，
+ * 但会新建快照并增加绑定代次。审计时要记录实际执行的修订和制品，不能按版本号倒推。
+ */
 @Service
 public class RuleVersionBindingService {
     @Resource private RuleVersionBindingMapper bindingMapper;
@@ -21,7 +25,12 @@ public class RuleVersionBindingService {
     @Resource private RulePublishedMapper publishedMapper;
     @Resource private com.hengshucredit.rule.server.artifact.PublishedRuleFieldSnapshotResolver fieldSnapshotResolver;
 
-    /** Caller holds the definition row lock. Existing immutable history is never rewritten. */
+    /**
+     * 持有规则定义行锁时调用。按业务版本补齐旧数据缺失的绑定，选择最新历史快照，
+     * 保留已有绑定和全部不可变历史记录。
+     *
+     * @param definitionId 已持有行锁的规则主键
+     */
     public void ensureLegacyBindings(Long definitionId) {
         Set<Integer> known = new HashSet<>();
         readPublished(() -> bindings(definitionId)).forEach(value -> known.add(value.getVersionNo()));
@@ -40,11 +49,22 @@ public class RuleVersionBindingService {
         }
     }
 
+    /**
+     * 读取用于展示和调用的版本号。
+     *
+     * @param snapshot 发布历史记录
+     * @return 业务版本号，旧记录没有该字段时使用历史序号
+     */
     public static int businessVersion(RuleDefinitionVersion snapshot) {
         return snapshot.getBusinessVersion() == null ? snapshot.getVersion() : snapshot.getBusinessVersion();
     }
 
-    /** Reserve the destination identity before importing dependent drafts. It becomes executable on approval. */
+    /**
+     * 迁移依赖草稿前预留可引用的目标。新增绑定的代次为 0，审批生效后才可执行。
+     *
+     * @param draft 目标草稿，新增时会回填 targetVersionId 和 targetGeneration
+     * @return 预留绑定，覆盖模式则返回现有有效绑定
+     */
     public RuleVersionBinding reserve(RuleRevision draft) {
         ensureLegacyBindings(draft.getDefinitionId());
         if ("OVERWRITE".equals(draft.getPublishMode())) return requireBinding(draft.getDefinitionId(), draft.getTargetVersionId());
@@ -61,7 +81,13 @@ public class RuleVersionBindingService {
         return target;
     }
 
-    /** Called only inside the publication transaction after locking the definition. */
+    /**
+     * 在已锁定规则定义的发布事务内插入快照，再按原代次更新绑定。覆盖冲突须整体回滚。
+     *
+     * @param revision 已审批的修订，指定新增、覆盖或使用预留绑定
+     * @param snapshot 待插入的新快照，调用方提供发布内容，本方法补齐历史序号和关联 ID
+     * @return 指向新快照的绑定。业务版本号可保持原值，代次递增
+     */
     @Transactional
     public RuleVersionBinding activate(RuleRevision revision, RuleDefinitionVersion snapshot) {
         ensureLegacyBindings(revision.getDefinitionId());
@@ -99,15 +125,35 @@ public class RuleVersionBindingService {
         return binding;
     }
 
+    /**
+     * 查找已分配的最大业务版本号，包括预留和下线的绑定。
+     *
+     * @param definitionId 所属规则主键
+     * @return 最大版本号，尚未分配时为 0
+     */
     public int latestBusinessVersion(Long definitionId) {
         return bindings(definitionId).stream().mapToInt(RuleVersionBinding::getVersionNo).max().orElse(0);
     }
 
+    /**
+     * 由业务版本号查找绑定，不检查在线状态。
+     *
+     * @param definitionId 所属规则主键
+     * @param versionNo 页面展示的业务版本号
+     * @return 对应版本的绑定，执行前还须确认是否生效
+     */
     public RuleVersionBinding requireBusinessVersion(Long definitionId, Integer versionNo) {
         return readPublished(() -> bindings(definitionId)).stream().filter(value -> Objects.equals(value.getVersionNo(), versionNo))
                 .findFirst().orElseThrow(() -> new IllegalArgumentException("原规则版本号不存在"));
     }
 
+    /**
+     * 按绑定主键限定规则归属并检查在线状态。
+     *
+     * @param definitionId 所属规则主键
+     * @param bindingId 已选中的业务版本绑定主键
+     * @return 可用的版本绑定
+     */
     public RuleVersionBinding requireBinding(Long definitionId, Long bindingId) {
         RuleVersionBinding binding = readPublished(() -> bindings(definitionId)).stream().filter(item -> Objects.equals(bindingId, item.getId()))
                 .findFirst().orElseThrow(() -> new IllegalArgumentException("指定规则版本不存在"));
@@ -115,7 +161,13 @@ public class RuleVersionBindingService {
         return binding;
     }
 
-    /** Metadata and design of a currently active business binding visible in this rule's project. */
+    /**
+     * 设计器按快照主键读取仍由有效业务版本指向的设计。缺少 ID 或已被覆盖时返回 null。
+     *
+     * @param definitionId 规则定义主键
+     * @param snapshotId 发布历史行主键
+     * @return 用于展示设计的快照或 null
+     */
     public RuleDefinitionVersion designSnapshot(Long definitionId,Long snapshotId) {
         if(definitionId==null || snapshotId==null) return null;
         boolean published=readPublished(() -> bindings(definitionId)).stream().anyMatch(binding ->
@@ -131,6 +183,13 @@ public class RuleVersionBindingService {
                 .stream().findFirst().orElse(null);
     }
 
+    /**
+     * 解析业务版本当前指向的快照，并检查该快照所属的规则。
+     *
+     * @param definitionId 所属规则主键
+     * @param bindingId 业务版本绑定主键
+     * @return 当前绑定代次对应的发布快照
+     */
     public RuleDefinitionVersion resolveSnapshot(Long definitionId, Long bindingId) {
         RuleVersionBinding binding = requireBinding(definitionId, bindingId);
         return resolveSnapshot(binding);
@@ -143,7 +202,14 @@ public class RuleVersionBindingService {
         return snapshot;
     }
 
-    /** The caller has already applied project scope and active-rule authorization. */
+    /**
+     * 调用前须完成项目范围和规则有效性授权。使用副本承载选择结果，以免改写共享发布对象。
+     *
+     * @param latest 已授权的当前发布记录
+     * @param bindingId 指定业务版本的绑定主键，传 null 则执行传入的发布记录
+     * @return 本次执行的脚本及归属。并发覆盖时按旧记录自身的修订与脚本匹配其代次
+     * @throws IllegalStateException 指定绑定已下线或缺少可执行的快照、制品或脚本
+     */
     public RulePublished resolvePublished(RulePublished latest, Long bindingId) {
         if (latest == null) throw new IllegalArgumentException("规则未发布或不可访问");
         RulePublished result = com.alibaba.fastjson.JSON.parseObject(com.alibaba.fastjson.JSON.toJSONString(latest), RulePublished.class);
@@ -174,10 +240,23 @@ public class RuleVersionBindingService {
         return result;
     }
 
+    /**
+     * 查询版本及其可用的字段详情。
+     *
+     * @param definitionId 规则定义主键
+     * @return 按业务版本降序排列的列表
+     */
     public List<Map<String, Object>> publishedVersions(Long definitionId) {
         return publishedVersions(definitionId, true);
     }
 
+    /**
+     * 为控制台生成版本下拉列表。行 id 用于打开快照，bindingId 和 generation 用于覆盖送审。
+     *
+     * @param definitionId 所属规则定义主键
+     * @param includeFields 是否额外解析可用制品的字段和诊断
+     * @return 按业务版本号降序的有效绑定。latest 标记当前生产修订，不能用列表首行替代
+     */
     public List<Map<String, Object>> publishedVersions(Long definitionId, boolean includeFields) {
         List<Map<String, Object>> result = new ArrayList<>();
         Map<Long, RuleDefinitionVersion> snapshots = new HashMap<>();

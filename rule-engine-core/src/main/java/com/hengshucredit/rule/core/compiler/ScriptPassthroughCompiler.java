@@ -17,8 +17,8 @@ import java.util.Map;
 import java.util.stream.Collectors;
 
 /**
- * QL脚本直通编译器：不做模型转换，仅将脚本原文存入编译结果。
- * 适用于技术人员直接编写 QLExpress 脚本的场景。
+ * SCRIPT 模型的编译器。保留用户脚本的业务逻辑，按引用内联常量，
+ * 并在没有显式结果且存在公开输出时补充返回映射。原始设计内容与最终执行脚本可能不同。
  */
 public class ScriptPassthroughCompiler implements RuleCompiler {
 
@@ -29,6 +29,13 @@ public class ScriptPassthroughCompiler implements RuleCompiler {
         return compile(modelJson, null);
     }
 
+    /**
+     * 解析设计器的脚本模型，兼容无法解析为 JSON 对象的原始 QL 文本。
+     *
+     * @param modelJson 例如 {@code {"script":"return 42;","scriptVarRefs":[]}}
+     * @param varContext 项目元数据，缺少上下文时跳过常量内联
+     * @return 生成的脚本，或空内容、无效引用和语法诊断
+     */
     @Override
     public CompileResult compile(String modelJson, VarContext varContext) {
         if (modelJson == null || modelJson.trim().isEmpty() || "{}".equals(modelJson.trim())) {
@@ -55,6 +62,10 @@ public class ScriptPassthroughCompiler implements RuleCompiler {
         }
     }
 
+    /**
+     * 通过 scriptVarRefs 中的 varId 解析常量，再用 refCode 定位语法树中的读取位置。
+     * 只替换对应标识符，避免误改字符串、同名成员和函数名。对同名赋值或声明直接报错。
+     */
     private String inlineConstants(String script, JSONArray refs, VarContext varContext) {
         if (script == null || refs == null || refs.isEmpty() || varContext == null) return script;
         Map<String, String> expressions = new HashMap<>();
@@ -103,6 +114,7 @@ public class ScriptPassthroughCompiler implements RuleCompiler {
         return out.append(script, cursor, script.length()).toString();
     }
 
+    /** 显式指定结果时沿用脚本。否则按首次出现顺序收集不重复的公开输出名并追加结果映射。 */
     private String wrapResultIfNeeded(String script) {
         QLScriptAnalysis analysis = scriptAnalyzer.analyze(script);
         if (analysis.hasErrors()) {

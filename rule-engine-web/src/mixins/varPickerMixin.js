@@ -36,6 +36,7 @@ function catalogOwner() {
   return user?.userId == null ? null : `${user.userId}:${user.permissionVersion ?? 0}`
 }
 
+/** 区分版本快照、修订和旧工作区。目录请求以来源主键定位，加上刷新序号用于判断能否复用。 */
 function designerCatalogRequest(view, definitionId, refreshToken) {
   const source = view?.state === 'VERSION'
     ? { sourceType: 'VERSION', sourceId: String(view.sourceId || view.id) }
@@ -125,6 +126,7 @@ export default {
   beforeUnmount() { this.referenceCatalogRequestId++ },
 
   methods: {
+    /** 切换来源前清空上一份目录、下拉选项和规则调用缓存。递增请求序号使在途响应失效。 */
     clearReferenceCatalog() {
       this.referenceCatalogRequestId++
       this.projectVars = []; this.projectRefs = []; this.projectFunctions = []
@@ -155,6 +157,16 @@ export default {
       if (this.loadingVars || this.designerBusy || this.referenceCatalogMode !== 'LIVE') return
       await this.loadDesignerReferenceCatalog(this.viewRevision, { livePreview: true })
     },
+    /**
+     * 先核对目录的执行身份和资源命名空间，再选择冻结目录或当前项目。不可用时保留错误，
+     * 不要拿同 ID 的本地资源替换历史配置。保存后也要核对账号、权限版本和项目才能复用。
+     *
+     * @param {object} view 正在查看的草稿、修订、快照或旧工作区
+     * @param {object} [options] 目录切换选项
+     * @param {boolean} [options.livePreview=false] 对允许本地编辑的来源切换到当前依赖
+     * @param {boolean} [options.afterSave=false] 保存后尝试复用已验证的实时目录
+     * @returns {Promise<object|null>} 校验后的目录，失败或请求过期时返回 null
+     */
     loadDesignerReferenceCatalog(view, { livePreview = false, afterSave = false } = {}) {
       const definitionId = String(this.definitionId || this.$route?.params?.id || '')
       const { source, key } = designerCatalogRequest(view, definitionId, this.viewRefreshToken)
@@ -328,7 +340,11 @@ export default {
     appendExternalApiRefs,
 
     /**
-     * 根据定义 ID 拉取项目下变量树、常量、对象字段与函数列表，并组装 projectRefs。
+     * 为实时设计加载可见资源。全局规则用 0 查询，项目规则用定义的 projectId。
+     * 设计器入口先等待修订守卫，避免先加载当前项目再覆盖历史快照。
+     *
+     * @param {string|number} definitionId 规则定义主键
+     * @param {object} [options] 目录内部调用传 managed、requestId 和共享的 definitionPromise，页面通常省略
      */
     async loadProjectVars(definitionId, options = {}) {
       if (this.usesDesignerReferenceCatalog && !options.managed) {
@@ -362,7 +378,7 @@ export default {
           return []
         }
 
-        // request 拦截器已返回 res.data，无需再访问 .data
+        // 按当前用户权限并发读取资源。受管目录中任一已授权请求失败，整份目录都不能用于编辑。
         const [varRes, objRes, funcRes, modelRes, listRes, apiRes] = await Promise.all([
           hasPermission(['variable:view','builtin-variable:view','constant:view','builtin-constant:view']) ? listVariablesByProject(pid).catch(optionalDirectory) : [],
           hasPermission(['object:view','builtin-object:view']) ? getVariableTree(pid).catch(optionalDirectory) : [],
@@ -376,7 +392,7 @@ export default {
         this.projectLists = this.normalizeListResponse(listRes)
         this.projectApis = this.normalizeListResponse(apiRes)
 
-        // request 拦截器已返回 res.data，varRes 直接是数组，无需 .data
+        // 统一解包平台响应，兼容直接返回列表或分页记录的调用方。
         const allVars = this.normalizeListResponse(varRes)
 
         // objRes 是 { tree: [...], objectIdMap: {...} }，需要取 tree 属性
@@ -421,7 +437,11 @@ export default {
     },
 
     /**
-     * 拉取枚举选项：变量 ENUM 走 variable；数据对象字段 ENUM 走 dataobject field。
+     * 按元数据主键获取实时枚举值。冻结目录只读取快照自带的枚举。
+     *
+     * @param {string} refCode 枚举展示缓存的键
+     * @param {object} varObj 变量或数据对象字段，objectField 决定使用哪类接口
+     * @param {number} [requestId] 所属目录的请求序号，切换版本后不再回填旧结果
      */
     async loadVarOptionsForRef(refCode, varObj, requestId = this.referenceCatalogRequestId) {
       if (this.referenceCatalogMode !== 'LIVE') return
@@ -440,8 +460,8 @@ export default {
     },
 
     /**
-     * 刷新项目变量/函数列表（设计器保存后调用）。
-     * 重新拉取当前项目下的所有数据，更新 projectVars、projectRefs、projectFunctions。
+     * 页签重新激活或保存后刷新引用。设计器按正在查看的来源重新确认目录，
+     * 其他页面按已加载项目刷新。afterSave 仅在服务端确认保存后传 true。
      */
     async refreshProjectRefs({ afterSave = false } = {}) {
       if (this.usesDesignerReferenceCatalog) return this.viewRevision
@@ -460,7 +480,7 @@ export default {
           hasPermission('datasource:view') ? Promise.resolve(listAvailableApiConfigs(pid)).catch(() => []) : []
         ])
         if (pid !== this.projectIdForRefs) return
-        // request 拦截器已返回 res.data，直接使用
+        // 等待列表期间若切换项目，上方的项目检查会丢弃旧响应。
         this.projectFunctions = this.normalizeListResponse(funcRes)
         this.projectLists = this.normalizeListResponse(listRes)
         this.projectApis = this.normalizeListResponse(apiRes)
@@ -497,6 +517,13 @@ export default {
       }
     },
 
+    /**
+     * 按类型与主键在当前目录中定位，兼容字符串和数字形式的同一个 ID。
+     *
+     * @param {string|number} id 资源主键
+     * @param {string} refType 选择器记录的资源类型，不能由 ID 或展示编码推断
+     * @returns {object|null} 对应的资源元数据。缺少类型或无法确认身份时返回 null
+     */
     getVarByIdentity(id, refType) {
       if (id == null || id === '' || !refType) return null
       const ref = this.projectRefs.find(item => {
@@ -531,6 +558,13 @@ export default {
       return null
     },
 
+    /**
+     * 递归收集动作、分支、参数及默认动作中的引用供选择器展示。
+     * 新增一种操作数位置时，同时检查 syncActionDataVarRefs 和后端字段分析是否覆盖该位置。
+     *
+     * @param {object[]} actionData 设计器保存的动作数组
+     * @returns {object[]} 引用项列表，可能有重复项，由上层按类型和主键去重
+     */
     collectActionDataVarItems(actionData) {
       const result = []
       const pushOperand = operand => {
@@ -600,6 +634,12 @@ export default {
       return map[field] || null
     },
 
+    /**
+     * 按稳定身份回填嵌套动作中的操作数和旧字段。失效引用保留在原位，交由校验报告定位。
+     *
+     * @param {object[]} actionData 待原地同步的动作数组
+     * @returns {boolean} 是否修改了任一引用
+     */
     syncActionDataVarRefs(actionData) {
       if (!Array.isArray(actionData)) return false
       let changed = false
@@ -693,18 +733,17 @@ export default {
       }
     },
 
-    /**
-     * 根据变量数据库 ID 在最新的 projectRefs 中查找对应引用
-     */
+    /** 按 varId 和 refType 共同定位当前目录的引用，返回完整引用项或 null。 */
     findRefByVarId(varId, refType) {
       if (!varId || !refType) return null
       return this.projectRefs.find(r => r.varObj && String(r.varObj.id) === String(varId) && r.refType === refType) || null
     },
 
     /**
-     * 同步单个变量引用项，只根据 _varId + _refType 更新展示编码和标签。
-     * @param {Object} item - 包含 {varCode, varLabel, _varId?} 的模型项
-     * @returns {boolean} 是否有更新
+     * 资源改名后更新设计器中的编码、标签和类型。不会根据旧编码补猜缺失的 ID。
+     *
+     * @param {object} item 原地更新的模型项，须有 varCode、_varId 和 _refType
+     * @returns {boolean} 是否实际修改了模型项
      */
     syncVarItem(item) {
       if (!item || !item.varCode) return false
