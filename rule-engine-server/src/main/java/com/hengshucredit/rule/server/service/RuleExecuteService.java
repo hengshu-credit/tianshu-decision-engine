@@ -282,12 +282,8 @@ public class RuleExecuteService {
                 VariableResolveOptions.consoleTest(), inputFields, modelJson, directFields);
         includeReferenceSources(resolveOptions, referencePlan);
         resolveOptions.setExecutionProjectId(executionProjectId);
-        Map<String, Object> executeParams = bindInputs(
+        Map<String, Object> executeParams = bindAndValidateInputs(
                 referencePlan.mergeBindingFields(inputFields), params, resolveOptions);
-        if (fieldValidationService != null) {
-            fieldValidationService.validateInputFields(
-                    referencePlan.mergeBindingFields(inputFields), executeParams);
-        }
         Map<String, Object> originalInput = snapshotMap(executeParams);
         String recordedInput =
                 SafeLogJson.output(
@@ -332,11 +328,7 @@ public class RuleExecuteService {
             result.setErrorMessage(e.getMessage());
             setFailureStatus(result, e);
         } finally {
-            result.setExecuteTimeMs(System.currentTimeMillis() - executionStart);
-            collectDeclaredOutputsIfNeeded(result, modelType);
-            com.hengshucredit.rule.model.dto.ExecutionOutputCheck.apply(result);
-            if (ruleActions != null) ruleActions.finishListWrites(resolveOptions, result);
-            runtimeRuleInvoker.completeRoot(result);
+            completeRootExecution(result, modelType, resolveOptions, executionStart);
             runtimeRuleInvoker.exit();
         }
 
@@ -360,14 +352,7 @@ public class RuleExecuteService {
         log.setStartedAt(historyStartedAt);
         log.setHistoryFields(JSON.toJSONString(resolveOptions.getInvocationCache().historySnapshot(inputFields, originalInput, executeParams),
                 com.alibaba.fastjson.serializer.SerializerFeature.WriteMapNullValue));
-        log.setInputParams(recordedInput);
-        log.setOutputResult(SafeLogJson.output(result.getResult()));
-        log.setSuccess(result.isSuccess() ? 1 : 0);
-        log.setErrorMessage(result.getErrorMessage());
-        log.setExecuteTimeMs(result.getExecuteTimeMs());
-        if (result.getTraces() != null) {
-            log.setTraceInfo(TracePayloadBudget.persist(result.getTraces(), traceMaskPaths, maxPersistTraceBytes));
-        }
+        fillExecutionLog(log, recordedInput, result, true);
         ProjectAuthContext billingContext = executionProjectId == null
                 ? null : ProjectAuthContext.direct(
                 executionProjectId, projectCode, null, null, null);
@@ -375,6 +360,43 @@ public class RuleExecuteService {
         persistExecution(log, definition, result, billingContext);
 
         return result;
+    }
+
+    /**
+     * 收集声明的输出并完成根规则追踪。输出检查可能改变成功状态，名单写入须按检查后的状态收尾。
+     * 此处保留运行会话，发布规则还要在退出前保存恢复检查点。
+     *
+     * @param result 本次执行结果，原地补充耗时、输出和追踪
+     * @param modelType 本次实际执行的模型类型，决定如何处理显式返回值
+     * @param options 本次调用的来源和名单写入上下文
+     * @param executionStart 进入脚本执行阶段的时间戳，单位为毫秒
+     */
+    private void completeRootExecution(RuleResult result, String modelType, VariableResolveOptions options,
+                                       long executionStart) {
+        result.setExecuteTimeMs(System.currentTimeMillis() - executionStart);
+        collectDeclaredOutputsIfNeeded(result, modelType);
+        com.hengshucredit.rule.model.dto.ExecutionOutputCheck.apply(result);
+        if (ruleActions != null) ruleActions.finishListWrites(options, result);
+        runtimeRuleInvoker.completeRoot(result);
+    }
+
+    /**
+     * 填充试算与正式执行共用的日志字段。项目归属、修订、制品与计费身份由各入口分别设置。
+     *
+     * @param log 已指定执行来源的日志对象
+     * @param recordedInput 执行前生成的审计输入，不能从已被脚本修改的变量表反推
+     * @param result 完成输出检查和根追踪后的结果
+     * @param recordTrace 是否按脱敏路径与字节上限保存轨迹，不影响返回给调用方的结果
+     */
+    private void fillExecutionLog(RuleExecutionLog log, String recordedInput, RuleResult result, boolean recordTrace) {
+        log.setInputParams(recordedInput);
+        log.setOutputResult(SafeLogJson.output(result.getResult()));
+        log.setSuccess(result.isSuccess() ? 1 : 0);
+        log.setErrorMessage(result.getErrorMessage());
+        log.setExecuteTimeMs(result.getExecuteTimeMs());
+        if (recordTrace && result.getTraces() != null) {
+            log.setTraceInfo(TracePayloadBudget.persist(result.getTraces(), traceMaskPaths, maxPersistTraceBytes));
+        }
     }
 
     private RuleResult failedResult(String message) {
@@ -626,12 +648,8 @@ public class RuleExecuteService {
                     effectiveOptions, runtimeModelJson, runtimeSnapshot);
         }
         includeReferenceSources(effectiveOptions, referencePlan);
-        Map<String, Object> executeParams = bindInputs(
+        Map<String, Object> executeParams = bindAndValidateInputs(
                 referencePlan.mergeBindingFields(inputFields), params, effectiveOptions);
-        if (fieldValidationService != null) {
-            fieldValidationService.validateInputFields(
-                    referencePlan.mergeBindingFields(inputFields), executeParams);
-        }
         Map<String, Object> originalInput = snapshotMap(executeParams);
         String recordedInput =
                 SafeLogJson.output(
@@ -724,11 +742,7 @@ public class RuleExecuteService {
             result.setErrorMessage(e.getMessage());
             setFailureStatus(result, e);
         } finally {
-            result.setExecuteTimeMs(System.currentTimeMillis() - executionStart);
-            collectDeclaredOutputsIfNeeded(result, runtimeModelType);
-            com.hengshucredit.rule.model.dto.ExecutionOutputCheck.apply(result);
-            if (ruleActions != null) ruleActions.finishListWrites(effectiveOptions, result);
-            runtimeRuleInvoker.completeRoot(result);
+            completeRootExecution(result, runtimeModelType, effectiveOptions, executionStart);
             try {
                 if (idempotencyService != null && idempotencyService.current() != null) {
                     idempotencyService.checkpoint(idempotencyService.current(),
@@ -758,17 +772,8 @@ public class RuleExecuteService {
         }
         log.setClientAppName(clientAppName);
         applyAuthAttribution(log, authContext);
-        log.setInputParams(recordedInput);
-        log.setOutputResult(SafeLogJson.output(result.getResult()));
-        log.setSuccess(result.isSuccess() ? 1 : 0);
-        log.setErrorMessage(result.getErrorMessage());
-        log.setExecuteTimeMs(result.getExecuteTimeMs());
-        if (recordTrace && result.getTraces() != null) {
-            log.setTraceInfo(TracePayloadBudget.persist(result.getTraces(), traceMaskPaths, maxPersistTraceBytes));
-        }
-        // Published execution identity is part of the result contract even when
-        // idempotency/recovery is disabled. Callers must be able to attribute a
-        // successful response to the immutable revision and artifact that ran.
+        fillExecutionLog(log, recordedInput, result, recordTrace);
+        // 即使未启用幂等恢复，调用方仍需按实际执行的修订和制品追溯结果。
         result.setRevisionId(published.getRevisionId());
         result.setArtifactDigest(published.getArtifactDigest());
         if (idempotencyService != null && idempotencyService.current() != null) {
@@ -1011,10 +1016,22 @@ public class RuleExecuteService {
         options.setRequiredScriptNames(names);
     }
 
-    private Map<String, Object> bindInputs(List<RuleDefinitionInputField> fields, Map<String, Object> params,
-                                           VariableResolveOptions options) {
+    /**
+     * 对同一份字段清单先绑定再校验。保留缺失字段，避免把未传入的对象路径误当成显式 null。
+     *
+     * @param fields 已合并对象引用目标和来源的字段，试算与正式执行各自从对应版本取得
+     * @param params 调用方提交的原始输入，允许为空
+     * @param options 当前执行的来源解析选项
+     * @return 校验通过的可写执行参数，后续赋值不应直接写入原始请求
+     */
+    private Map<String, Object> bindAndValidateInputs(List<RuleDefinitionInputField> fields,
+                                                       Map<String, Object> params, VariableResolveOptions options) {
         Map<String, Object> safeParams = params == null ? Collections.emptyMap() : params;
-        return executionParameterBinder.bindRuleInputsPreservingMissing(fields, safeParams, options);
+        Map<String, Object> values = executionParameterBinder.bindRuleInputsPreservingMissing(fields, safeParams, options);
+        if (fieldValidationService != null) {
+            fieldValidationService.validateInputFields(fields, values);
+        }
+        return values;
     }
 
     private Map<String, CustomFunction> prepareFunctions(List<RuleFunction> functions) {

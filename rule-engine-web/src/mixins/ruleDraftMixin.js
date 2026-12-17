@@ -23,6 +23,21 @@ function sourceKey(source) {
   return source ? `${source.sourceType}:${source.sourceId}` : ''
 }
 
+/**
+ * 将发布快照适配为设计器的只读来源。展示业务版本号，重新读取时仍使用快照主键。
+ * @param {object} snapshot 服务端版本详情
+ * @param {string} sourceId 路由或版本列表中保留的快照 ID 原文
+ */
+function versionView(snapshot, sourceId) {
+  return {
+    ...snapshot,
+    state: 'VERSION',
+    revisionNo: snapshot.businessVersion || snapshot.version,
+    sourceType: 'VERSION',
+    sourceId,
+  }
+}
+
 const REVISION_STATE_LABELS = {
   DRAFT: '待修改',
   REVIEW: '评审中',
@@ -644,6 +659,21 @@ export default {
         String(this.draftRevision?.id) === action.draftId
       )
     },
+    /**
+     * 直达详情和默认打开页面共用相同的修订排序。最新草稿供操作栏判断，
+     * 实际展示目标仍由路由或已发布版本决定。
+     * @param {object|Array} response 修订列表的平台响应或已解包数组
+     * @returns {Array} 按修订号降序排列的副本，不改动接口返回值
+     */
+    applyDesignerRevisions(response) {
+      const data = unwrap(response)
+      const revisions = Array.isArray(data) ? [...data] : []
+      revisions.sort((left, right) => Number(right.revisionNo || 0) - Number(left.revisionNo || 0))
+      this.draftRevision = revisions.find(item => item.state === 'DRAFT') || null
+      this.designerRevisions = revisions
+      return revisions
+    },
+
     async loadDraftRevision() {
       return this.startViewedRevisionRefresh(false)
     },
@@ -693,15 +723,7 @@ export default {
           if (!this.isCurrentSource(requestedSourceKey, refreshToken)) return null
 
           if (listResult.status === 'fulfilled') {
-            const data = unwrap(listResult.value)
-            const revisions = Array.isArray(data) ? [...data] : []
-            revisions.sort(
-              (left, right) =>
-                Number(right.revisionNo || 0) - Number(left.revisionNo || 0)
-            )
-            this.draftRevision =
-              revisions.find((item) => item.state === 'DRAFT') || null
-            this.designerRevisions = revisions
+            this.applyDesignerRevisions(listResult.value)
           } else {
             this.designerRevisions = []
           }
@@ -713,30 +735,15 @@ export default {
 
           const sourceData = unwrap(sourceResult.value)
           if (!sourceData) throw new Error('当前节点不存在')
-          this.viewRevision =
-            source.sourceType === 'VERSION'
-              ? {
-                  ...sourceData,
-                  state: 'VERSION',
-                  revisionNo: sourceData.businessVersion || sourceData.version,
-                  sourceType: 'VERSION',
-                  sourceId: source.sourceId,
-                }
-              : sourceData
+          this.viewRevision = source.sourceType === 'VERSION'
+            ? versionView(sourceData, source.sourceId)
+            : sourceData
           return { refreshToken, sourceKey: requestedSourceKey }
         }
 
         const response = await listPromise
         if (!this.isCurrentSource(requestedSourceKey, refreshToken)) return null
-        const data = unwrap(response)
-        const revisions = Array.isArray(data) ? [...data] : []
-        revisions.sort(
-          (left, right) =>
-            Number(right.revisionNo || 0) - Number(left.revisionNo || 0)
-        )
-        this.draftRevision =
-          revisions.find((item) => item.state === 'DRAFT') || null
-        this.designerRevisions = revisions
+        const revisions = this.applyDesignerRevisions(response)
         const versionResponse = await versionsPromise
         if (!this.isCurrentSource(requestedSourceKey, refreshToken)) return null
         const versions = this.normalizeDesignerVersions(versionResponse)
@@ -745,7 +752,7 @@ export default {
           const version = unwrap(await definitionApi.getVersionById(definitionId, versionId, true))
           if (!this.isCurrentSource(requestedSourceKey, refreshToken)) return null
           if (!version) throw new Error('最新版本不存在或无法读取')
-          this.viewRevision = { ...version, state: 'VERSION', revisionNo: version.businessVersion || version.version, sourceType: 'VERSION', sourceId: versionId }
+          this.viewRevision = versionView(version, versionId)
           return { refreshToken, sourceKey: requestedSourceKey }
         }
         this.viewRevision = revisions[0] || null

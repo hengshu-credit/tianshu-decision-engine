@@ -235,15 +235,8 @@ public class RuleEngineClient {
      * @param paramObj 与规则字段对应的 Java 对象，传 null 时按空 Map 处理
      * @return 包含执行状态、业务结果和追踪号的响应
      */
-    @SuppressWarnings("unchecked")
     public RuleResult execute(String ruleCode, Object paramObj) {
-        if (paramObj == null) {
-            return externalResult(() -> doExecute(ruleCode, Collections.emptyMap()));
-        }
-        if (paramObj instanceof Map) {
-            return externalResult(() -> doExecute(ruleCode, (Map<String, Object>) paramObj));
-        }
-        return externalResult(() -> doExecute(ruleCode, paramObj));
+        return externalResult(() -> doExecute(ruleCode, paramObj == null ? Collections.emptyMap() : paramObj));
     }
 
     /** 在本地执行结束后应用最近同步的对外结果码映射。远程响应已由服务端处理，避免再次映射。 */
@@ -269,15 +262,22 @@ public class RuleEngineClient {
                 input.getClientAppName() == null ? config.getAppName() : input.getClientAppName()));
     }
 
-    private RuleResult doExecute(String ruleCode, Map<String, Object> params) {
+    /** 未提供单次请求选项时，Map 与普通对象都沿用客户端的追踪和应用名配置。 */
+    private RuleResult doExecute(String ruleCode, Object params) {
         return doExecute(ruleCode, params, config.isTraceEnabled(), config.getAppName());
     }
 
     /**
      * 远程调用直接返回服务端结果。本地先检查规则能力，再用缓存中的脚本运行，
      * 在退出会话前收集输出和追踪。日志使用执行前记录的输入，避免把执行过程的赋值当作原始输入。
+     *
+     * @param ruleCode 已授权的规则编码
+     * @param params 保留原始 Map 或对象，交给引擎选择键值或对象字段访问方式
+     * @param collectTrace 本次解析出的追踪开关，根规则与子规则共用
+     * @param appName 本次执行的调用应用名，远程请求和本地上报使用同一取值
+     * @return 带业务结果或失败原因的执行记录，对外码映射由外层统一处理
      */
-    private RuleResult doExecute(String ruleCode, Map<String, Object> params, boolean collectTrace, String appName) {
+    private RuleResult doExecute(String ruleCode, Object params, boolean collectTrace, String appName) {
         if (config.isServerSideExecution()) {
             return httpSyncClient.executeRule(ruleCode, params, appName, collectTrace);
         }
@@ -313,42 +313,10 @@ public class RuleEngineClient {
         return result;
     }
 
-    private RuleResult doExecute(String ruleCode, Object params) {
-        if (config.isServerSideExecution()) {
-            return httpSyncClient.executeRule(ruleCode, params, config.getAppName(), config.isTraceEnabled());
-        }
-        long start = System.currentTimeMillis();
-
-        CachedRule cached = getOrLoadRule(ruleCode);
-        if (cached == null) {
-            RuleResult r = new RuleResult();
-            r.setSuccess(false);
-            r.setErrorMessage("规则未找到: " + ruleCode);
-            r.setPlatformCode(com.hengshucredit.rule.model.PlatformCode.RULE_NOT_FOUND.code());
-            return r;
-        }
-        ensureLocalPureRule(cached);
-
-        String originalInputJson = config.isLogReportEnabled() ? toJsonSafely(params) : null;
-        runtimeRuleInvoker.enter(cached, params);
-        RuleResult result = new RuleResult();
-        try {
-            result = engine.execute(cached.getPreparedScript(), params, config.isTraceEnabled(),
-                    runtimeRuleInvoker.requestContext());
-        } catch (RuleTerminationSignal e) {
-            result.setSuccess(true);
-            result.setResult(runtimeRuleInvoker.collectTerminationResult());
-        } finally {
-            result.setExecuteTimeMs(System.currentTimeMillis() - start);
-            com.hengshucredit.rule.model.dto.ExecutionOutputCheck.apply(result);
-            runtimeRuleInvoker.completeRoot(result);
-            runtimeRuleInvoker.exit();
-        }
-
-        reportLog(ruleCode, cached, originalInputJson, result, System.currentTimeMillis() - start, config.getAppName());
-        return result;
-    }
-
+    /**
+     * 只上报本地执行。以本次实际使用的缓存条目记录版本和制品，避免并发刷新后归到新版本。
+     * 上报异常单独记录，不改变已经交给业务方的决策结果。
+     */
     private void reportLog(String ruleCode, CachedRule cached, String originalInputJson,
                            RuleResult result, long costMs, String appName) {
         if (!config.isLogReportEnabled()) return;

@@ -82,18 +82,11 @@ public class RuleCompileService {
             return CompileResult.fail("暂不支持的模型类型: " + definition.getModelType());
         }
 
-        String cycleError = ruleCallCycleService.validateNoCycle(definitionId, content.getModelJson());
-        if (cycleError != null) {
-            return CompileResult.fail(cycleError);
-        }
+        String modelJson = content.getModelJson();
+        CompileResult failure = validateDependencies(definitionId, definition.getProjectId(), modelJson, true);
+        if (failure != null) return failure;
 
-        // 构建变量上下文：受管字段只通过 refType:id 查询正确的 scriptName。
-        try { if (resourceVersions != null) resourceVersions.validate(JSON.parse(content.getModelJson()), definition.getProjectId()); }
-        catch (IllegalArgumentException error) { return CompileResult.fail(error.getMessage()); }
-        VarContext varContext = buildVarContext(definition.getProjectId());
-
-        CompileResult result = compiler.compile(content.getModelJson(), varContext);
-
+        CompileResult result = compiler.compile(modelJson, buildVarContext(definition.getProjectId()));
         content.setCompileStatus(result.isSuccess() ? 1 : 2);
         content.setCompiledScript(result.getCompiledScript());
         content.setCompiledType(result.getCompiledType());
@@ -157,13 +150,35 @@ public class RuleCompileService {
         if (compiler == null) {
             return CompileResult.fail("暂不支持的模型类型: " + effectiveType);
         }
-        String cycleError = validateCycle ? ruleCallCycleService.validateNoCycle(definitionId, modelJson) : null;
-        if (cycleError != null) {
-            return CompileResult.fail(cycleError);
-        }
-        try { if (resourceVersions != null) resourceVersions.validate(JSON.parse(modelJson), definition.getProjectId()); }
-        catch (IllegalArgumentException error) { return CompileResult.fail(error.getMessage()); }
+        CompileResult failure = validateDependencies(definitionId, definition.getProjectId(), modelJson, validateCycle);
+        if (failure != null) return failure;
         return compiler.compile(modelJson, buildVarContext(definition.getProjectId()));
+    }
+
+    /**
+     * 工作区编译和预览共用依赖检查。先检查调用环，再按当前项目核对固定版本。
+     * 校验失败时尚未进入模型转换，工作区应保留原编译状态。
+     *
+     * @param definitionId 规则调用图的起点
+     * @param projectId 资源版本可见范围所属的项目
+     * @param modelJson 将要交给编译器的同一份设计原文
+     * @param validateCycle 纯语法预览传 false，仍需验证模型中的固定版本
+     * @return 首个阻断编译的诊断，通过时返回 null
+     */
+    private CompileResult validateDependencies(Long definitionId, Long projectId, String modelJson,
+                                               boolean validateCycle) {
+        if (validateCycle) {
+            String cycleError = ruleCallCycleService.validateNoCycle(definitionId, modelJson);
+            if (cycleError != null) return CompileResult.fail(cycleError);
+        }
+        if (resourceVersions != null) {
+            try {
+                resourceVersions.validate(JSON.parse(modelJson), projectId);
+            } catch (IllegalArgumentException error) {
+                return CompileResult.fail(error.getMessage());
+            }
+        }
+        return null;
     }
 
     /**

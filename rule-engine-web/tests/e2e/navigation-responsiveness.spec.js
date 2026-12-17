@@ -97,6 +97,34 @@ test('旧台账交接链接打开时间线，审批列表从审批管理进入',
   harness.assertClean()
 })
 
+const billingReports = {
+  账户余额: '/api/rule/billing/control/wallets',
+  资金流水: '/api/rule/billing/control/entries',
+  预警与异常: '/api/rule/billing/control/alerts',
+  计费汇总: '/api/rule/billing/control/summary',
+}
+
+function setAuditAccount(apiData, permissions) {
+  apiData.set('/api/auth/console/config', { loginEnabled: true })
+  apiData.set('/api/auth/console/me', { userId: 1, username: 'navigation-audit', permissions, defaultPermissions: permissions, permissionVersion: 1 })
+  apiData.set('/api/auth/console/preferences/theme', null)
+  apiData.set('POST /api/rule/console/activity', null)
+}
+
+test('只有账单查看权限时给出跨账户权限提示且不请求客户报表', async ({ page }) => {
+  const apiData = createDocsApiData()
+  setAuditAccount(apiData, ['billing:view'])
+  const harness = await installDistRoutes(page, { origin, liveStatic: Boolean(process.env.E2E_DEV_BASE_URL), apiData })
+  await page.goto(`${origin}/#/billing`)
+  for (const name of Object.keys(billingReports)) {
+    await page.getByRole('tab', { name, exact: true }).click()
+    await expect(page.getByRole('tabpanel', { name, exact: true })).toContainText('查看客户计费记录需要跨账户记录查看权限')
+  }
+  const paths = harness.requests.map(request => new URL(request.url).pathname)
+  for (const path of Object.values(billingReports)) expect(paths).not.toContain(path)
+  harness.assertClean()
+})
+
 test('逐一点击全部菜单与子页签，往返切换后仍可交互并记录响应耗时', async ({ page, navigationAudit }, testInfo) => {
   test.setTimeout(180000)
   const apiData = createDocsApiData()
@@ -104,11 +132,10 @@ test('逐一点击全部菜单与子页签，往返切换后仍可交互并记�
   apiData.set('GET /api/rule/test-data/rules', [])
   apiData.set('GET /api/rule/test-data/cases', { records: [], total: 0 })
   const projectCode = apiData.get('/api/rule/project/list').records[0].projectCode
-  const permissions = [...new Set(SIDEBAR_MENUS.flatMap(menu => menu.permission).filter(Boolean)), 'system:audit', 'account:audit']
-  apiData.set('/api/auth/console/config', { loginEnabled: true })
-  apiData.set('/api/auth/console/me', { userId: 1, username: 'navigation-audit', permissions, defaultPermissions: permissions, permissionVersion: 1 })
-  apiData.set('/api/auth/console/preferences/theme', null)
-  apiData.set('POST /api/rule/console/activity', null)
+  // 巡检要实际打开客户报表，除了账单菜单权限还需要独立的跨账户查看权限。
+  const menuPermissions = new Set(SIDEBAR_MENUS.flatMap(menu => menu.permission).filter(Boolean))
+  setAuditAccount(apiData, [...menuPermissions, 'system:audit', 'account:audit', 'account:cross-record-view'])
+  for (const path of Object.values(billingReports)) apiData.set(path, { records: [], total: 0 })
   apiData.set('/api/rule/sftp/list', { records: [], total: 0 })
   const ledgerEvent = { id: 1, title: '策略调整验收', scope: 'GLOBAL', status: 'ACCEPTANCE', canEdit: false }
   const ledgerTitle = '策略调整已发布，等待验收'
@@ -201,6 +228,9 @@ test('逐一点击全部菜单与子页签，往返切换后仍可交互并记�
         await expect(pane).toContainText(evidence[name.trim()])
       }
       await record('tab', `${menu.label}/${name.trim()}`)
+      if (menu.index === '/billing' && billingReports[name]) {
+        await expect.poll(() => harness.requests.some(request => new URL(request.url).pathname === billingReports[name])).toBe(true)
+      }
       if (menu.index === '/billing' || menu.index === '/system/settings') {
         const hiddenPanes = page.locator('.layout-main [role="tabpanel"][aria-hidden="true"]')
         for (const hidden of await hiddenPanes.all()) await expect(hidden).toHaveAttribute('inert', '')

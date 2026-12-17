@@ -10,11 +10,8 @@ import java.util.Set;
 
 import static org.junit.Assert.*;
 
-/**
- * 交接示例。只使用内存中的决策表和输入，即可单步检查从画布引用到业务结果的完整计算。
- * 运行方法见 docs/source-guide.md。本例不涉及项目权限、审批和外数调用。
- */
-public class DecisionTableWalkthroughTest {
+/** 决策表引用按类型和主键绑定，且不同请求的输出相互隔离。 */
+public class DecisionTableReferenceTest {
     // 画布保留旧编码。左、右操作数故意使用相同数字 ID，分别指向变量和常量。
     private static final String TABLE = """
             {
@@ -36,7 +33,6 @@ public class DecisionTableWalkthroughTest {
 
     @Test
     public void resolvesRenamedInputAndReusesScriptAcrossTheThreshold() {
-        // 正常运行时由 RuleCompileService 组装元数据。这里直接给出同一项目的字段和常量。
         VarContext references = new VarContext(Map.of(), Map.of(),
                 Map.of("VARIABLE:17", "creditScore", "VARIABLE:18", "decision"),
                 Map.of(17L, "600"));

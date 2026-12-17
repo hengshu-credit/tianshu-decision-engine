@@ -142,8 +142,8 @@ public class RuleDesignerService {
         pruneCompileTasks();
         CompileTask task = compileTasks.get(taskId);
         if (task != null && definitionId.equals(task.definitionId)) return task.snapshot();
-        RuleDesignerCompileTaskResponse remote = readRemoteCompileTask(definitionId, taskId);
-        if (remote != null) return remote;
+        CompileTask remote = readRemoteCompileTask(definitionId, taskId);
+        if (remote != null) return remote.snapshot();
         throw error(404, "COMPILE_TASK_NOT_FOUND", "编译任务不存在或已过期");
     }
 
@@ -327,18 +327,17 @@ public class RuleDesignerService {
                                                           RuleRevision revision) {
         if (request.getCompileTaskId() == null || request.getCompileTaskId().isBlank()) return null;
         CompileTask task = compileTasks.get(request.getCompileTaskId());
-        RemoteCompileTask remote = task == null ? readRemoteCompileTaskData(definitionId, request.getCompileTaskId()) : null;
-        String modelDigest = task == null ? remote == null ? null : remote.modelDigest : task.modelDigest;
-        if ((task == null && remote == null) || (task != null && !definitionId.equals(task.definitionId))
-                || !Sha256Digests.text(revision.getModelJson()).equals(modelDigest)) {
+        if (task == null) {
+            task = readRemoteCompileTask(definitionId, request.getCompileTaskId());
+        }
+        if (task == null || !definitionId.equals(task.definitionId)
+                || !Sha256Digests.text(revision.getModelJson()).equals(task.modelDigest)) {
             throw error(409, "COMPILE_TASK_STALE", "编译结果已过期或与当前配置不一致，请重新编译");
         }
-        String status = task == null ? remote.status : task.status;
-        RuleDesignerCompileResponse result = task == null ? remote.result : task.result;
-        if (!"SUCCEEDED".equals(status) || result == null) {
+        if (!"SUCCEEDED".equals(task.status) || task.result == null) {
             throw error(409, "COMPILE_TASK_NOT_READY", "编译尚未完成，请等待编译结束后再保存");
         }
-        return result;
+        return task.result;
     }
 
     /**
@@ -368,28 +367,22 @@ public class RuleDesignerService {
         }
     }
 
-    private RuleDesignerCompileTaskResponse readRemoteCompileTask(Long definitionId, String taskId) {
-        RemoteCompileTask task = readRemoteCompileTaskData(definitionId, taskId);
-        if (task == null) return null;
-        RuleDesignerCompileTaskResponse response = new RuleDesignerCompileTaskResponse();
-        response.setTaskId(taskId);
-        response.setStatus(task.status);
-        response.setResult(task.result);
-        response.setErrorMessage(task.errorMessage);
-        response.setSubmittedAt(task.submittedAt);
-        response.setStartedAt(task.startedAt);
-        response.setCompletedAt(task.completedAt);
-        return response;
-    }
-
-    private RemoteCompileTask readRemoteCompileTaskData(Long definitionId, String taskId) {
+    /**
+     * 从 Redis 读取其他节点写入的任务，沿用本机任务的响应转换和保存校验。
+     * 这里只还原快照，不放入本机任务表，避免后续查询一直读到其他节点早期的 RUNNING 状态。
+     *
+     * @param definitionId 已授权的规则定义主键，必须与共享记录中的归属一致
+     * @param taskId 提交编译时返回的任务标识
+     * @return 任务快照，记录过期、归属不符或共享存储不可用时返回 null
+     */
+    private CompileTask readRemoteCompileTask(Long definitionId, String taskId) {
         if (compileTaskRedis == null || taskId == null || taskId.isBlank()) return null;
         try {
             String raw = compileTaskRedis.opsForValue().get(compileTaskKey(taskId));
             if (raw == null) return null;
             com.alibaba.fastjson.JSONObject payload = JSON.parseObject(raw);
             if (!definitionId.equals(payload.getLong("definitionId"))) return null;
-            RemoteCompileTask task = new RemoteCompileTask();
+            CompileTask task = new CompileTask(taskId, definitionId);
             task.status = payload.getString("status");
             task.modelDigest = payload.getString("modelDigest");
             task.result = payload.getObject("result", RuleDesignerCompileResponse.class);
@@ -478,6 +471,7 @@ public class RuleDesignerService {
             this.definitionId = definitionId;
         }
 
+        /** 本机与跨节点查询共用的响应字段。模型摘要只用于服务端确认保存内容，不随响应返回。 */
         private RuleDesignerCompileTaskResponse snapshot() {
             RuleDesignerCompileTaskResponse response = new RuleDesignerCompileTaskResponse();
             response.setTaskId(taskId);
@@ -489,16 +483,6 @@ public class RuleDesignerService {
             response.setCompletedAt(completedAt);
             return response;
         }
-    }
-
-    private static final class RemoteCompileTask {
-        private String status;
-        private String modelDigest;
-        private RuleDesignerCompileResponse result;
-        private String errorMessage;
-        private long submittedAt;
-        private long startedAt;
-        private long completedAt;
     }
 
     private static final class CompileThreadFactory implements ThreadFactory {

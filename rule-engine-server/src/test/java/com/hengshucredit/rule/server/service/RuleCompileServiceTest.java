@@ -2,10 +2,13 @@ package com.hengshucredit.rule.server.service;
 
 import com.hengshucredit.rule.core.compiler.CompileResult;
 import com.hengshucredit.rule.model.entity.RuleDefinition;
+import com.hengshucredit.rule.model.entity.RuleDefinitionContent;
+import com.hengshucredit.rule.server.mapper.RuleDefinitionContentMapper;
 import org.junit.Test;
 import org.springframework.test.util.ReflectionTestUtils;
 
 import java.io.Serializable;
+import java.lang.reflect.Proxy;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.LinkedHashMap;
@@ -14,6 +17,51 @@ import java.util.Map;
 import static org.junit.Assert.*;
 
 public class RuleCompileServiceTest {
+
+    @Test
+    public void invalidVersionStopsAllCompilePathsBeforeWorkspaceWrite() {
+        RuleDefinitionContent content = new RuleDefinitionContent();
+        content.setModelJson("{\"script\":\"return 1;\"}");
+        content.setCompiledScript("return 0;");
+        content.setCompileStatus(1);
+        RuleCompileService service = new RuleCompileService() {
+            @Override protected void requireLocalWorkspace(RuleDefinition definition, RuleDefinitionContent stored) {
+                assertSame(content, stored);
+            }
+        };
+        ReflectionTestUtils.setField(service, "definitionService", new RuleDefinitionService() {
+            @Override public RuleDefinition getById(Serializable id) {
+                RuleDefinition definition = new RuleDefinition();
+                definition.setId(7L);
+                definition.setProjectId(3L);
+                definition.setModelType("SCRIPT");
+                return definition;
+            }
+            @Override public RuleDefinitionContent getContent(Long id) { return content; }
+        });
+        ReflectionTestUtils.setField(service, "ruleCallCycleService", new RuleCallCycleService() {
+            @Override public String validateNoCycle(Long id, String model) { return null; }
+        });
+        ReflectionTestUtils.setField(service, "resourceVersions", new ResourceVersionService() {
+            @Override public void validate(Object tree, Long projectId) {
+                assertEquals(Long.valueOf(3), projectId);
+                assertEquals("return 1;", ((Map<?, ?>) tree).get("script"));
+                throw new IllegalArgumentException("固定版本已不可用");
+            }
+        });
+        ReflectionTestUtils.setField(service, "contentMapper", Proxy.newProxyInstance(
+                RuleDefinitionContentMapper.class.getClassLoader(), new Class<?>[]{RuleDefinitionContentMapper.class},
+                (proxy, method, args) -> { throw new AssertionError("前置校验失败不得回写工作区"); }));
+
+        for (CompileResult result : Arrays.asList(service.compile(7L),
+                service.compilePreview(7L, content.getModelJson(), null),
+                service.compileSyntaxPreview(7L, content.getModelJson(), "SCRIPT"))) {
+            assertFalse(result.isSuccess());
+            assertEquals("固定版本已不可用", result.getErrorMessage());
+        }
+        assertEquals(Integer.valueOf(1), content.getCompileStatus());
+        assertEquals("return 0;", content.getCompiledScript());
+    }
 
     @Test
     public void syntaxPreviewSeparatesCyclePolicyAndDoesNotExecuteScript() {

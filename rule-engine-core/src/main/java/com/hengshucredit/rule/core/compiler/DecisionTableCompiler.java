@@ -12,7 +12,7 @@ import java.util.List;
 /**
  * 将决策表的条件、动作和命中策略转换为 QLExpress 脚本。新设计使用 conditionRoot
  * 和结构化操作数，旧表仍可按列读取条件和动作。受管字段用类型与 ID 解析脚本名。
- * <p>可从 DecisionTableWalkthroughTest 单步跟踪一行的输入、条件、赋值和未命中结果。
+ * <p>输出集合由各行的赋值目标决定。未命中的目标保留空值，不能从同名输入复制初始值。
  */
 public class DecisionTableCompiler implements RuleCompiler {
 
@@ -178,13 +178,6 @@ public class DecisionTableCompiler implements RuleCompiler {
             }
         }
         return set;
-    }
-
-    /**
-     * 同上，无 VarContext 的兼容重载。
-     */
-    static LinkedHashSet<String> collectOutputVarCodes(JSONArray rules, JSONArray globalActionDefs) {
-        return collectOutputVarCodes(rules, globalActionDefs, null);
     }
 
     /** 兼容历史局部路径和通过稳定 ID 解析得到的实际脚本名。 */
@@ -353,13 +346,15 @@ public class DecisionTableCompiler implements RuleCompiler {
     }
 
     /**
-     * 通过 VarContext 解析变量引用名。
-     * 受管引用必须通过 ID + ref_type 精确解析；无身份字段的局部标识符保持原样。
+     * 解析旧版列和行中保存的变量。关联字段必须同时具有主键、类型和项目上下文。
+     * 只有未携带资源身份的局部路径可以按原名使用。
+     *
+     * @param varId 条件或动作的资源主键
+     * @param refType 资源类型，决定应查哪类引用
+     * @param varCode 原配置中的编码，不能替代已失效的资源身份
+     * @param varContext 所属项目的编译上下文
+     * @return 脚本可使用的字段名、常量表达式或局部路径
      */
-    private static String resolveVar(Long varId, String varCode, VarContext varContext) {
-        return resolveVar(varId, null, varCode, varContext);
-    }
-
     private static String resolveVar(Long varId, String refType, String varCode, VarContext varContext) {
         boolean managedReference = varId != null || (refType != null && !refType.trim().isEmpty());
         if (managedReference && varContext == null) {
@@ -367,13 +362,6 @@ public class DecisionTableCompiler implements RuleCompiler {
         }
         if (varContext != null) return varContext.resolveVar(varId, refType, varCode);
         return varCode != null ? varCode : "";
-    }
-
-    /**
-     * 按类型格式化常量右侧（引号与转义）。
-     */
-    static String formatConstantRhs(String varType, String value) {
-        return ConditionExpressionBuilder.formatConstant(varType, value);
     }
 
     /**

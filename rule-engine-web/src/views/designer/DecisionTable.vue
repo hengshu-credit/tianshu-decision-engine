@@ -299,6 +299,26 @@ import {
 } from '@/utils/testSampleParams'
 import { getExpressionContext } from '@/constants/expressionContexts'
 
+/**
+ * 遍历每行条件与动作的所有操作数。已选字段汇总和引用更新走同一路径，
+ * 增加新操作数时在这里登记，避免字段能被选中却无法随资源改名更新。
+ *
+ * @param {object[]} rules 按设计顺序保存的决策表行
+ * @param {Function} visit 接收持有操作数的叶子或动作，以及该操作数的属性名
+ */
+function visitTableOperands(rules, visit) {
+  for (const rule of rules || []) {
+    walkConditionLeaves(rule.conditionRoot, leaf => {
+      visit(leaf, 'leftOperand')
+      visit(leaf, 'rightOperand')
+    })
+    for (const action of rule.actions || []) {
+      visit(action, 'targetOperand')
+      visit(action, 'valueOperand')
+    }
+  }
+}
+
 export default {
   data() {
     return {
@@ -354,36 +374,19 @@ export default {
       })
       return Array.from(s)
     },
+    /** 按条件和动作第一次使用的顺序展示字段。同一数字主键在不同资源类型下分别保留。 */
     selectedVarPickerOptions() {
       const result = []
       const seen = new Set()
-      const addItem = (item) => {
-        const option = this.findVarPickerOptionByModelItem(item)
-        if (!option) return
-        const key = this.varPickerOptionKey(option)
-        if (seen.has(key)) return
-        seen.add(key)
-        result.push(option)
-      }
-      const addOperand = (operand) => {
-        collectOperandReferences(operand).forEach((reference) =>
-          addItem({
-            varCode: reference.code,
-            _varId: reference.refId,
-            _refType: reference.refType,
-          })
-        )
-      }
-
-      ;(this.model.rules || []).forEach((rule) => {
-        walkConditionLeaves(rule.conditionRoot, (leaf) => {
-          addOperand(leaf.leftOperand)
-          addOperand(leaf.rightOperand)
-        })
-        ;(rule.actions || []).forEach((action) => {
-          addOperand(action.targetOperand)
-          addOperand(action.valueOperand)
-        })
+      visitTableOperands(this.model.rules, (holder, field) => {
+        for (const ref of collectOperandReferences(holder[field])) {
+          const option = this.findVarPickerOptionByModelItem({ _varId: ref.refId, _refType: ref.refType })
+          if (!option) continue
+          const key = this.varPickerOptionKey(option)
+          if (seen.has(key)) continue
+          seen.add(key)
+          result.push(option)
+        }
       })
       return result
     },
@@ -394,6 +397,10 @@ export default {
     this.loadContent()
   },
   methods: {
+    /**
+     * 等待公共版本守卫选定来源后再还原画布，用专用解析器保留大整数引用。
+     * 旧模型转换完成后才记录编辑基线，避免把兼容处理误判为用户修改。
+     */
     async loadContent() {
       try {
         if (this.draftGuardPromise) await this.draftGuardPromise
@@ -412,35 +419,22 @@ export default {
       }
     },
 
-    /**
-     * 同步条件叶与「变量比较」右侧引用到最新 projectRefs。
-     */
+    /** 只更新已有引用的显示信息。目录中找不到的资源交给预检诊断，不猜测同名替代项。 */
     _syncModelVarRefs() {
       let changed = false
-      const sync = (holder, field) => {
-        const result = syncOperandReference(
-          holder[field],
-          this.varPickerOptions
-        )
+      visitTableOperands(this.model.rules, (holder, field) => {
+        const result = syncOperandReference(holder[field], this.varPickerOptions)
         if (!result.changed) return
         holder[field] = result.operand
         changed = true
-      }
-      ;(this.model.rules || []).forEach((rule) => {
-        walkConditionLeaves(rule.conditionRoot, (leaf) => {
-          sync(leaf, 'leftOperand')
-          sync(leaf, 'rightOperand')
-        })
-        ;(rule.actions || []).forEach((action) => {
-          sync(action, 'targetOperand')
-          sync(action, 'valueOperand')
-        })
       })
       if (changed) this.$forceUpdate()
     },
 
     /**
-     * 判断规则动作是否已是「每行自带 varCode」的新结构（旧数据仅为 { value }）。
+     * 把旧动作的目标和固定值转换成两个独立操作数，已有结构化动作原样保留。
+     * @param {object} rule 当前规则行，原地更新 actions
+     * @param {object[]|null} legacyGlobalActions 旧表的公共动作列，行上未记录目标时按列下标补取
      */
     ensureRuleActionsShape(rule, legacyGlobalActions) {
       const actions = rule.actions || []
@@ -544,54 +538,6 @@ export default {
       action[field] = operand || null
     },
 
-    varPickerOptionKey(option) {
-      const id =
-        option &&
-        (option._varId != null
-          ? option._varId
-          : option.id != null
-          ? option.id
-          : option.varObj && option.varObj.id)
-      const refType =
-        option &&
-        (option._refType ||
-          option.refType ||
-          (option.varObj && option.varObj.refType) ||
-          (option._ref && option._ref.refType))
-      if (id != null && id !== '') return (refType || 'REF') + ':' + id
-      return ''
-    },
-
-    findVarPickerOptionByModelItem(item) {
-      if (!item) return null
-      const id =
-        item._varId != null
-          ? item._varId
-          : item.id != null
-          ? item.id
-          : item.varObj && item.varObj.id
-      const refType =
-        item._refType || item.refType || (item.varObj && item.varObj.refType)
-      if (id != null && id !== '' && refType) {
-        const byId = this.varPickerOptions.find((option) => {
-          const optionId =
-            option._varId != null
-              ? option._varId
-              : option.id != null
-              ? option.id
-              : option.varObj && option.varObj.id
-          const optionType =
-            option._refType ||
-            option.refType ||
-            (option.varObj && option.varObj.refType) ||
-            (option._ref && option._ref.refType)
-          return String(optionId) === String(id) && optionType === refType
-        })
-        if (byId) return byId
-      }
-      return null
-    },
-
     /**
      * 在本条规则末尾增加一条可独立配置变量的动作。
      */
@@ -643,18 +589,19 @@ export default {
       this.model.rules.splice(index, 1)
     },
 
+    /** 保存前统一旧字段格式，复用检查、编译和试算使用的序列化入口。 */
     async performDesignerSave() {
       this.normalizeModel()
-      const result = await this.saveDraftModel(JSON.stringify(this.model))
+      const result = await this.saveDraftModel(this.serializeDesignerDraft())
       if (!result) return false
       this.refreshProjectRefs({ afterSave: true })
       this.$message.success('草稿已保存')
       return result
-
     },
 
+    /** @returns {string} 当前完整决策表的 JSON 文本，序列化过程不改动画布。 */
     serializeDesignerDraft() {
-      return JSON.stringify(JSON.parse(JSON.stringify(this.model)))
+      return JSON.stringify(this.model)
     },
 
     handleSave() {

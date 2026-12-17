@@ -31,6 +31,34 @@ import { collectOperandReferences, syncOperandReference } from '@/utils/operand'
 import { requireExecutionIdentity } from '@/utils/ruleTestExecutionSource'
 import { getCurrentUser, hasPermission } from '@/security/permissionState'
 
+// 收集引用和刷新展示信息必须遍历相同的动作字段。嵌套分支、参数列表由各自的遍历器处理。
+const ACTION_OPERAND_FIELDS = [
+  'targetOperand', 'valueOperand', 'leftOperand', 'rightOperand', 'matchOperand',
+  'listOperand', 'checkOperand', 'trueOperand', 'falseOperand',
+]
+
+// 设计器存 _varId，目录存 id。旧记录可能只在 varObj 中保存主键。
+function pickerId(item) {
+  return item?._varId ?? item?.id ?? item?.varObj?.id
+}
+
+function pickerType(item) {
+  return item?._refType || item?.refType || item?.varObj?.refType || item?._ref?.refType
+}
+
+/**
+ * 在设计器选项或目录项中匹配同一资源。只把主键转为字符串比较，保留服务端返回的大整数精度。
+ * @param {object[]} items 当前来源已加载的选项或目录
+ * @param {number|string} id 资源主键，不能用业务编码代替
+ * @param {string} refType 与主键配套的资源类型
+ * @returns {object|null} 首个匹配项，身份不完整时不尝试按名称匹配
+ */
+function findPickerReference(items, id, refType) {
+  if (id == null || id === '' || !refType) return null
+  const key = String(id)
+  return items.find(item => String(pickerId(item)) === key && pickerType(item) === refType) || null
+}
+
 function catalogOwner() {
   const user = getCurrentUser()
   return user?.userId == null ? null : `${user.userId}:${user.permissionVersion ?? 0}`
@@ -252,24 +280,58 @@ export default {
       this.referenceCatalogPromise = load()
       return this.referenceCatalogPromise
     },
+    /**
+     * 将同一来源的元数据装配成变量面板和表达式选择器共用的目录。
+     * 冻结来源直接提供制品中的数组，实时来源先解包接口结果。这里不发起请求。
+     *
+     * @param {object[]} variables 普通变量和常量
+     * @param {object[]} objectTree 数据对象及其字段树
+     * @param {object[]} models 模型及输入输出字段
+     * @param {object[]} functions 可调用函数
+     * @param {object[]} apis 可读取结果字段的外数接口
+     * @param {object[]} lists 动作和条件可用的名单库
+     */
     applyReferenceCatalog(variables, objectTree, models, functions, apis, lists) {
-      this.projectFunctions = functions; this.projectApis = apis; this.projectLists = lists
+      this.projectFunctions = functions
+      this.projectLists = lists
+      this.projectApis = apis
       this.projectVars = variables.map(variable => {
         const label = makeRefLabel(variable, variable.varSource === 'CONSTANT' ? 'constant' : 'variable', '')
-        return { ...variable, varCode: variable.scriptName || variable.varCode, varLabel: label.label + ' ' + label.code,
-          varLabelText: label.label, varCodeText: label.code }
+        return {
+          ...variable,
+          varCode: variable.scriptName || variable.varCode,
+          varLabel: label.label + ' ' + label.code,
+          varLabelText: label.label,
+          varCodeText: label.code,
+        }
       })
-      this.projectRefs = buildReferenceCatalog(variables, objectTree, models).refs
-      this.appendExternalApiRefs(this.projectRefs, apis)
+      const refs = buildReferenceCatalog(variables, objectTree, models).refs
+      appendExternalApiRefs(refs, apis)
+      this.projectRefs = refs
     },
-    normalizeObjectFieldScriptName(field, objScriptName) {
-      const raw = (field && (field.scriptName || field.varCode)) || ''
-      return this.stripObjectPrefix(raw, objScriptName)
+
+    /**
+     * 首次加载与手动刷新共用的实时目录处理。调用方先确认项目或请求序号仍有效，
+     * 再回填引用和枚举。历史制品不得通过此入口查询本地的同号枚举。
+     *
+     * @param {object[]} responses 依次为变量、对象树、函数、模型、名单和外数接口的响应
+     * @param {number} [requestId] 当前目录请求序号，供异步枚举查询丢弃迟到结果
+     */
+    async applyLiveReferenceCatalog(responses, requestId = this.referenceCatalogRequestId) {
+      const [variables, objects, functions, models, lists, apis] = responses
+      this.applyReferenceCatalog(
+        this.normalizeListResponse(variables),
+        this.normalizeVariableTreeResponse(objects),
+        this.normalizeListResponse(models),
+        this.normalizeListResponse(functions),
+        this.normalizeListResponse(apis),
+        this.normalizeListResponse(lists)
+      )
+      this._trySyncModelVarRefs()
+      const enumRefs = this.projectRefs.filter(ref => ref.varType === 'ENUM')
+      await Promise.all(enumRefs.map(ref => this.loadVarOptionsForRef(ref.refCode, ref.varObj, requestId)))
     },
-    stripObjectPrefix(raw, objScriptName) {
-      const prefix = objScriptName ? objScriptName + '.' : ''
-      return prefix && raw.indexOf(prefix) === 0 ? raw.substring(prefix.length) : raw
-    },
+
     normalizeVariableTreeResponse(res) {
       const data = res && res.data ? res.data : res
       if (Array.isArray(data)) return data
@@ -282,63 +344,6 @@ export default {
       if (data && Array.isArray(data.records)) return data.records
       return []
     },
-    flattenObjectVariables(vars) {
-      const result = []
-      const visit = (rows) => {
-        const list = rows || []
-        list.forEach(row => {
-          result.push(row)
-          if (row.children && row.children.length) visit(row.children)
-        })
-      }
-      visit(vars)
-      return result
-    },
-    refTypeForVar(v) {
-      return v && v.varSource === 'CONSTANT' ? 'CONSTANT' : 'VARIABLE'
-    },
-    appendModelOutputRefs(refs, models) {
-      (models || []).forEach(m => {
-        const modelCode = m.modelCode || ''
-        if (!modelCode) return
-        const modelLabel = m.modelName || modelCode
-        const inputFields = m.inputFields || []
-        const outputFields = m.outputFields || []
-        outputFields.forEach(field => {
-          const outputCode = (field && (field.scriptName || field.fieldName)) || ''
-          if (!outputCode) return
-          const refCode = `${modelCode}.${outputCode}`
-          const fieldLabel = (field.fieldLabel || field.fieldName || outputCode)
-          const labelSource = {
-            id: field.id,
-            modelId: m.id,
-            modelCode,
-            modelName: modelLabel,
-            varCode: outputCode,
-            scriptName: outputCode,
-            varLabel: modelLabel + '/' + fieldLabel,
-            varType: field.fieldType || 'STRING',
-            refType: 'MODEL_OUTPUT',
-            modelInputFields: inputFields
-          }
-          refs.push({
-            refCode,
-            refLabel: makeRefLabel(labelSource, 'model', ''),
-            varType: labelSource.varType,
-            varObj: Object.assign({}, field, labelSource),
-            category: 'model',
-            refType: 'MODEL_OUTPUT',
-            modelCode,
-            modelId: m.id,
-            modelLabel,
-            modelVersion: m.businessVersion ?? m.publishedVersion ?? m.currentVersion ?? m.version,
-            modelInputFields: inputFields
-          })
-        })
-      })
-    },
-    appendExternalApiRefs,
-
     /**
      * 为实时设计加载可见资源。全局规则用 0 查询，项目规则用定义的 projectId。
      * 设计器入口先等待修订守卫，避免先加载当前项目再覆盖历史快照。
@@ -379,7 +384,7 @@ export default {
         }
 
         // 按当前用户权限并发读取资源。受管目录中任一已授权请求失败，整份目录都不能用于编辑。
-        const [varRes, objRes, funcRes, modelRes, listRes, apiRes] = await Promise.all([
+        const responses = await Promise.all([
           hasPermission(['variable:view','builtin-variable:view','constant:view','builtin-constant:view']) ? listVariablesByProject(pid).catch(optionalDirectory) : [],
           hasPermission(['object:view','builtin-object:view']) ? getVariableTree(pid).catch(optionalDirectory) : [],
           hasPermission(['function:view', 'builtin-function:view']) ? listAllFunctionsByProject(pid).catch(optionalDirectory) : [],
@@ -388,41 +393,7 @@ export default {
           hasPermission('datasource:view') ? Promise.resolve(listAvailableApiConfigs(pid)).catch(optionalDirectory) : []
         ])
         if (!this.referenceRequestCurrent(requestId)) return
-        this.projectFunctions = this.normalizeListResponse(funcRes)
-        this.projectLists = this.normalizeListResponse(listRes)
-        this.projectApis = this.normalizeListResponse(apiRes)
-
-        // 统一解包平台响应，兼容直接返回列表或分页记录的调用方。
-        const allVars = this.normalizeListResponse(varRes)
-
-        // objRes 是 { tree: [...], objectIdMap: {...} }，需要取 tree 属性
-        const objectTree = this.normalizeVariableTreeResponse(objRes)
-        const models = this.normalizeListResponse(modelRes)
-
-        // 兼容旧逻辑：projectVars 扁平存储，同时格式化 varLabel 供 PropertyPanel 等直接引用
-        this.projectVars = allVars.map(v => {
-          const refLabel = makeRefLabel(v, v.varSource === 'CONSTANT' ? 'constant' : 'variable', '')
-          return {
-            ...v,
-            varCode: v.scriptName || v.varCode,
-            varLabel: refLabel.label + ' ' + refLabel.code,
-            varLabelText: refLabel.label,
-            varCodeText: refLabel.code
-          }
-        })
-
-        const refs = buildReferenceCatalog(allVars, objectTree, models).refs
-        this.appendExternalApiRefs(refs, this.projectApis)
-
-        // 1. 普通变量（排除常量）
-        // 2. 常量：单段 scriptName（或 varCode）
-        // 3. 对象字段：对象 scriptName.字段 scriptName
-        this.projectRefs = refs
-
-        this._trySyncModelVarRefs()
-
-        const enumRefs = refs.filter(r => r.varType === 'ENUM')
-        await Promise.all(enumRefs.map(r => this.loadVarOptionsForRef(r.refCode, r.varObj, requestId)))
+        await this.applyLiveReferenceCatalog(responses, requestId)
       } catch (e) {
         if (!this.referenceRequestCurrent(requestId)) return
         if (options.managed) throw e
@@ -471,7 +442,7 @@ export default {
       this.varsLoadError = false
       try {
         const pid = this.projectIdForRefs
-        const [varRes, objRes, funcRes, modelRes, listRes, apiRes] = await Promise.all([
+        const responses = await Promise.all([
           listVariablesByProject(pid).catch(() => []),
           getVariableTree(pid).catch(() => []),
           listAllFunctionsByProject(pid).catch(() => []),
@@ -480,35 +451,7 @@ export default {
           hasPermission('datasource:view') ? Promise.resolve(listAvailableApiConfigs(pid)).catch(() => []) : []
         ])
         if (pid !== this.projectIdForRefs) return
-        // 等待列表期间若切换项目，上方的项目检查会丢弃旧响应。
-        this.projectFunctions = this.normalizeListResponse(funcRes)
-        this.projectLists = this.normalizeListResponse(listRes)
-        this.projectApis = this.normalizeListResponse(apiRes)
-
-        const allVars = this.normalizeListResponse(varRes)
-
-        // objRes 是 { tree: [...], objectIdMap: {...} }，需要取 tree 属性
-        const objectTree = this.normalizeVariableTreeResponse(objRes)
-        const models = this.normalizeListResponse(modelRes)
-
-        // 兼容旧逻辑：projectVars 扁平存储，同时格式化 varLabel 供 PropertyPanel 等直接引用
-        this.projectVars = allVars.map(v => {
-          const refLabel = makeRefLabel(v, v.varSource === 'CONSTANT' ? 'constant' : 'variable', '')
-          return {
-            ...v,
-            varCode: v.scriptName || v.varCode,
-            varLabel: refLabel.label + ' ' + refLabel.code,
-            varLabelText: refLabel.label,
-            varCodeText: refLabel.code
-          }
-        })
-
-        const refs = buildReferenceCatalog(allVars, objectTree, models).refs
-        this.appendExternalApiRefs(refs, this.projectApis)
-        this.projectRefs = refs
-        this._trySyncModelVarRefs()
-        const enumRefs = refs.filter(r => r.varType === 'ENUM')
-        await Promise.all(enumRefs.map(r => this.loadVarOptionsForRef(r.refCode, r.varObj)))
+        await this.applyLiveReferenceCatalog(responses)
       } catch (e) {
         this.projectApis = []
         this.varsLoadError = true
@@ -525,37 +468,19 @@ export default {
      * @returns {object|null} 对应的资源元数据。缺少类型或无法确认身份时返回 null
      */
     getVarByIdentity(id, refType) {
-      if (id == null || id === '' || !refType) return null
-      const ref = this.projectRefs.find(item => {
-        const optionId = item._varId != null ? item._varId : (item.id != null ? item.id : (item.varObj && item.varObj.id))
-        const optionType = item._refType || item.refType || (item.varObj && item.varObj.refType) || (item._ref && item._ref.refType)
-        return String(optionId) === String(id) && optionType === refType
-      })
+      const ref = findPickerReference(this.projectRefs, id, refType)
       return ref ? ref.varObj : null
     },
 
+    /** 只用于已选项展示去重。缺少类型时的 REF 占位符不能作为持久化引用。 */
     varPickerOptionKey(option) {
-      if (!option) return ''
-      const refType = option._refType || option.refType || (option.varObj && option.varObj.refType) || (option._ref && option._ref.refType) || ''
-      const id = option._varId != null ? option._varId : (option.id != null ? option.id : (option.varObj && option.varObj.id))
-      if (id != null && id !== '') return `${refType || 'REF'}:${id}`
-      return ''
+      const id = pickerId(option)
+      return id == null || id === '' ? '' : `${pickerType(option) || 'REF'}:${id}`
     },
 
+    /** 按模型项中的引用身份取回完整选择器选项，避免把显示编码当作关联条件。 */
     findVarPickerOptionByModelItem(item) {
-      if (item == null || item === '') return null
-      const source = typeof item === 'string' || typeof item === 'number' ? { varCode: item } : item
-      const id = source._varId != null ? source._varId : (source.id != null ? source.id : (source.varObj && source.varObj.id))
-      const refType = source._refType || source.refType || (source.varObj && source.varObj.refType) || (source._ref && source._ref.refType)
-      if (id != null && id !== '' && refType) {
-        const byId = this.varPickerOptions.find(option => {
-          const optionId = option._varId != null ? option._varId : (option.id != null ? option.id : (option.varObj && option.varObj.id))
-          const optionType = option._refType || option.refType || (option.varObj && option.varObj.refType) || (option._ref && option._ref.refType)
-          return String(optionId) === String(id) && optionType === refType
-        })
-        if (byId) return byId
-      }
-      return null
+      return findPickerReference(this.varPickerOptions, pickerId(item), pickerType(item))
     },
 
     /**
@@ -596,7 +521,7 @@ export default {
       const walkActions = actions => {
         const list = actions || []
         list.forEach(action => {
-          ['targetOperand', 'valueOperand', 'leftOperand', 'rightOperand', 'matchOperand', 'listOperand', 'checkOperand', 'trueOperand', 'falseOperand'].forEach(field => pushOperand(action[field]))
+          ACTION_OPERAND_FIELDS.forEach(field => pushOperand(action[field]))
           ;(action.args || []).forEach(pushOperand)
           ;(action.inOperands || []).forEach(pushOperand)
           ;(action.parts || []).forEach(part => pushOperand(part.operand))
@@ -674,7 +599,7 @@ export default {
       const walk = actions => {
         const rows = actions || []
         rows.forEach(action => {
-          ['targetOperand', 'valueOperand', 'leftOperand', 'rightOperand', 'matchOperand', 'listOperand', 'checkOperand', 'trueOperand', 'falseOperand'].forEach(field => syncOperand(action, field))
+          ACTION_OPERAND_FIELDS.forEach(field => syncOperand(action, field))
           syncOperandArray(action.args)
           syncOperandArray(action.inOperands)
           ;(action.parts || []).forEach(part => syncOperand(part, 'operand'))

@@ -6,7 +6,12 @@ import com.hengshucredit.rule.core.compiler.ScriptPassthroughCompiler;
 import com.hengshucredit.rule.model.dto.*;
 import com.hengshucredit.rule.model.entity.*;
 import com.hengshucredit.rule.server.common.RuleGovernanceException;
+import com.hengshucredit.rule.server.artifact.Sha256Digests;
 import org.junit.Test;
+import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.data.redis.core.ValueOperations;
+import org.springframework.test.util.ReflectionTestUtils;
+import java.lang.reflect.Proxy;
 import java.util.*;
 import static org.junit.Assert.*;
 
@@ -71,6 +76,53 @@ public class RuleDesignerServiceTest {
             assertEquals(foreign.getMessage(), missing.getMessage());
         } finally {
             service.closeCompileExecutor();
+        }
+    }
+
+    @Test
+    public void remoteTaskRetainsItsOwnerResultAndModelDigest() {
+        Fixture reader = new Fixture();
+        RuleDesignerDraftRequest save = request("remote-save");
+        save.setCompileTaskId("remote-task");
+        String payload = JSON.toJSONString(Map.of(
+                "definitionId", 30L, "status", "SUCCEEDED", "modelDigest", Sha256Digests.text(save.getModelJson()),
+                "submittedAt", 100L, "startedAt", 110L, "completedAt", 130L,
+                "result", Map.of("compileSuccess", true, "compiledScript", "return 42;",
+                        "compiledType", "QLEXPRESS", "preflightReport", new RulePreflightReport())));
+        ReflectionTestUtils.setField(reader, "compileTaskRedis", new StringRedisTemplate() {
+            @Override
+            @SuppressWarnings("unchecked")
+            public ValueOperations<String, String> opsForValue() {
+                return (ValueOperations<String, String>) Proxy.newProxyInstance(ValueOperations.class.getClassLoader(),
+                        new Class<?>[]{ValueOperations.class}, (proxy, method, args) -> {
+                            assertEquals("get", method.getName());
+                            assertEquals("rule:designer:compile:remote-task", args[0]);
+                            return payload;
+                        });
+            }
+        });
+        try {
+            RuleDesignerCompileTaskResponse task = reader.getCompileTask(30L, "remote-task");
+            assertEquals("remote-task", task.getTaskId());
+            assertEquals("SUCCEEDED", task.getStatus());
+            assertEquals("return 42;", task.getResult().getCompiledScript());
+            assertEquals(100L, task.getSubmittedAt());
+            assertEquals(110L, task.getStartedAt());
+            assertEquals(130L, task.getCompletedAt());
+            assertEquals("COMPILE_TASK_NOT_FOUND", assertThrows(RuleGovernanceException.class,
+                    () -> reader.getCompileTask(31L, "remote-task")).getCode());
+            assertEquals("COMPILE_TASK_STALE", assertThrows(RuleGovernanceException.class,
+                    () -> reader.save(31L, save)).getCode());
+            save.setModelJson("{\"script\":\"return 43;\"}");
+            assertEquals("COMPILE_TASK_STALE", assertThrows(RuleGovernanceException.class,
+                    () -> reader.save(30L, save)).getCode());
+            assertEquals(0, reader.saves);
+            save.setModelJson("{\"script\":\"return 42;\"}");
+            assertTrue(reader.save(30L, save).isCompileSuccess());
+            assertEquals(0, reader.previewCalls);
+            assertEquals(1, reader.saves);
+        } finally {
+            reader.closeCompileExecutor();
         }
     }
 

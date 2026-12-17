@@ -130,16 +130,17 @@ export function refreshFields(definitionId, modelJson) {
   })
 }
 
+// 保留现有页面导入名称。请求路径和大整数 ID 解析配置统一由下方的详情、字段接口维护。
 export function getDetail(id) {
-  return request({ ...metadataResponse, url: `/rule/definition/detail/${id}`, method: 'get' })
+  return getDefinitionDetail(id)
 }
 
 export function inputFields(definitionId) {
-  return request({ ...metadataResponse, url: `/rule/definition/inputFields/${definitionId}`, method: 'get' })
+  return listInputFields(definitionId)
 }
 
 export function outputFields(definitionId) {
-  return request({ ...metadataResponse, url: `/rule/definition/outputFields/${definitionId}`, method: 'get' })
+  return listOutputFields(definitionId)
 }
 
 export function publish(id) {
