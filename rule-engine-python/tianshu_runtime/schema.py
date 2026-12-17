@@ -18,13 +18,39 @@ from tianshu_runtime.wire import MAX_DEPTH, MAX_ITEMS, InputError, encode
 
 
 def pointer(path, key):
-    """将属性名或数组下标 key 追加到 JSON 指针 path，转义波浪号和斜线后返回完整路径，供字段目录和校验错误定位。"""
+    """将对象属性名或数组下标追加到 JSON 指针，先转义波浪号再转义斜线，供字段目录和校验错误精确定位。
+
+    输入参数
+        path (str) 父节点的 JSON 指针，根节点传空字符串。
+        key (str | int) 原始字段名或从零开始的数组下标。
+
+    返回值
+        str 追加一段并完成转义的指针，不改动原有路径。
+
+    使用示例
+        from tianshu_runtime.schema import pointer
+        path = pointer("/orders", 0)
+        assert pointer(path, "fee/tax~1") == "/orders/0/fee~1tax~01"
+    """
     token = str(key).replace("~", "~0").replace("/", "~1")
     return path + "/" + token
 
 
 def same_json(left, right):
-    """对 left 和 right 逐层比较 Python 类型、对象键、数组顺序与值，返回是否严格相等。用于默认值和枚举检查，区分布尔值与数字。"""
+    """比较默认值或枚举候选时递归核对 Python 类型和值。对象键的排列顺序不影响比较，数组顺序必须一致。布尔、整数与浮点数分别判断。
+
+    输入参数
+        left (object) 左侧已解码的 JSON 值。
+        right (object) 需要与左侧逐层比较的 JSON 值。
+
+    返回值
+        bool 所有对应位置的类型、键、元素顺序和值均一致时返回 True。
+
+    使用示例
+        from tianshu_runtime.schema import same_json
+        assert same_json({"a": 1, "b": [0]}, {"b": [0], "a": 1})
+        assert not same_json({"enabled": True}, {"enabled": 1})
+    """
     if type(left) is not type(right):
         return False
     if isinstance(left, dict):
@@ -35,13 +61,44 @@ def same_json(left, right):
 
 
 def _invalid(path, reason):
-    """在校验失败的位置抛出 InputError，包含截断至 240 字符的字段路径 path 和原因 reason，根节点以斜线表示。"""
+    """在契约校验失败处统一抛出 InputError，限制路径长度并给根节点提供明确位置。
+
+    输入参数
+        path (str) 错误所在的 JSON 指针，只保留前 240 个字符，空值显示为斜线。
+        reason (str) 具体违反的契约条件，避免包含敏感的原始取值。
+
+    返回值
+        NoReturn 始终抛出含字段位置和原因的 InputError。
+
+    使用示例
+        from tianshu_runtime.schema import _invalid
+        from tianshu_runtime.wire import InputError
+        try:
+            _invalid("/scores/0", "expected integer")
+        except InputError as exc:
+            assert str(exc).startswith("/scores/0")
+    """
     raise InputError(f"{path[:240] or '/'}: {reason}")
 
 
 def _scientific(value, kind, path):
-    """按输出节点类型 kind 将已加载的 NumPy、Torch 或 pandas 值 value 转为标量、列表或字典。
-    普通值原样返回，元素超限、形状或类型不受支持时按 path 报错，避免在适配前复制过大结果。
+    """将已加载的 NumPy、Torch 或 pandas 对象适配为当前输出节点可继续校验的值。转换前检查元素数量、类型及容器形状。
+    张量会脱离计算图并移至 CPU，不支持的类型或过大的数组会触发 InputError。
+
+    输入参数
+        value (object) 模型返回的单个值，可为标量、数组、张量、Series 或 DataFrame。
+        kind (str) 输出节点种类，多维数组要求 array，Series 也可映射为 object。
+        path (str) 当前值的 JSON 指针，用于报告不匹配的位置。
+
+    返回值
+        object 转换后的 Python 标量、列表或字典，未识别为上述科学计算对象的值原样返回。
+
+    使用示例
+        # 需要当前模型环境已安装 NumPy。
+        import numpy as np
+        from tianshu_runtime.schema import _scientific
+        scores = np.array([0.25, 0.75])
+        assert _scientific(scores, "array", "/scores") == [0.25, 0.75]
     """
     module = type(value).__module__.partition(".")[0]
     if module == "numpy":
@@ -71,8 +128,27 @@ def _scientific(value, kind, path):
 
 @dataclass
 class Column:
-    """描述对象中的一个字段。name 是 Python 原名，public 是交换名称，aliases 为额外可接受的输入名，node 负责类型转换与校验。
-    编译器还在此保存必填标志、缺省值和展示信息，供生成契约与处理缺失字段使用。
+    """描述契约对象中的一个字段，将 Python 原名与交换名称分开。把字段放入对象节点后调用 index 建立输入别名索引，实际取值检查由 node 执行。
+
+    输入参数
+        name (str) Python 参数、属性或字典键的原始名称。
+        node (Node) 本字段使用的类型适配和约束节点。
+        public (str) 请求和响应契约中的公开字段名。
+        aliases (tuple[str, ...]) 可额外接受的输入拼写，默认为空元组。
+        required (bool) 字段缺失时是否报错，默认 True。
+        default (object) 输入端缺省值，默认 MISSING，显式 None 与未设置不同。
+        label (str) 导出为 Schema 标题的展示名称，默认空串。
+        description (str) 字段说明，默认空串。
+        example (object) 对外展示的示例值，默认 MISSING，不参与缺省值填充。
+
+    返回值
+        Column 字段定义实例，供对象节点创建索引及导出字段契约。
+
+    使用示例
+        from tianshu_runtime.schema import Column, Node
+        age = Column("age", Node("integer"), "ageYears", aliases=("years",))
+        request = Node("object", fields={age.name: age}).index()
+        assert request.apply({"years": 21}, "", False) == {"age": 21}
     """
     name: str
     node: object
@@ -87,8 +163,31 @@ class Column:
 
 @dataclass
 class Node:
-    """表示契约树中的一个类型及其校验规则。对象维护字段与别名索引，数组保存元素规则，联合类型保存候选分支。
-    编译完成后用 schema 和 adapter 导出描述，用 apply 将单条输入转为模型参数，或把预测结果转为 JSON 值。
+    """表示契约树中的一个类型。通常由 TypeCompiler 或 from_schema 编译生成，手工创建对象节点后要调用 index。
+    使用 schema 和 adapter 导出结构与适配规则，用 apply 转换输入或校验输出。
+
+    输入参数
+        kind (str) 节点种类，如 object、array、integer、union，默认 any。
+        fields (dict[str, Column]) 按原生名称索引的对象字段，默认新建空字典。
+        extra (Node | None) 额外属性的校验节点，默认 None 表示禁止未声明属性。
+        item (Node | None) 普通数组的元素节点或 Pydantic 的结构校验节点，默认 None。
+        options (tuple[Node, ...]) 联合分支或定长元组各位置的节点，默认为空。
+        cls (type | None) 需还原或序列化的 Python 类型，默认 None。
+        fixed_tuple (bool) 是否按位置严格校验元组，默认 False。
+        format (str) 字符串的特殊格式，支持 decimal、date、date-time，默认空串。
+        rules (dict[str, object]) 数值、长度和枚举等约束，默认空字典，新增约束宜用 constrain。
+        regex (re.Pattern[str] | None) 已编译的普通字符串匹配规则，默认 None。
+        names (dict[str, Column]) 公开名和输入别名索引，默认空字典，由 index 重建。
+        raw_schema (dict | None) 原始公开结构，提供时供 schema 直接复制，默认 None。
+        native_schema (dict | None) 原生字段名结构的快照，默认 None。
+
+    返回值
+        Node 可复用的校验节点实例，包含类型信息及其嵌套字段或分支。
+
+    使用示例
+        from tianshu_runtime.schema import Node
+        batch = Node("array", item=Node("integer")).constrain({"minItems": 1})
+        assert batch.apply([4, 8], "", False) == [4, 8]
     """
     kind: str = "any"
     fields: dict = field(default_factory=dict)
@@ -105,8 +204,19 @@ class Node:
     native_schema: dict | None = None
 
     def index(self):
-        """创建对象节点或调整字段后调用，按公开名称和输入别名重建查找表并返回当前节点。
-        若不同字段的原名、公开名或兼容别名发生冲突则抛出 ValueError。
+        """新建对象或更改字段后重建 names 索引。字段原名、公开名和别名不能跨字段冲突，冲突时抛出 ValueError。
+
+        输入参数
+            无
+
+        返回值
+            Node 当前实例。names 仅登记公开名与允许接收的别名，供输入查找。
+
+        使用示例
+            from tianshu_runtime.schema import Column, Node
+            field = Column("amount", Node("number"), "total", aliases=("sum",))
+            root = Node("object", fields={"amount": field}).index()
+            assert root.names["sum"] is root.names["total"]
         """
         self.names = {}
         owned = {}
@@ -120,7 +230,19 @@ class Node:
         return self
 
     def adapter(self):
-        """递归导出类型、Python 适配类、字段名与接受的别名等信息。返回供冻结契约计算摘要的字典，使嵌套别名变化也能被检测。"""
+        """递归导出原生类型、嵌套字段、集合元素、候选分支以及公开名和可接受的别名。契约冻结时将这些信息计入摘要。
+
+        输入参数
+            无
+
+        返回值
+            dict[str, object] 包含 kind 的适配描述，按节点类型附加 pythonType、fields、items、alternatives 或 positions。
+
+        使用示例
+            from tianshu_runtime.schema import TypeCompiler
+            spec = TypeCompiler(False).compile(list[int]).adapter()
+            assert spec["kind"] == "array" and spec["items"]["kind"] == "integer"
+        """
         spec = {"kind": self.kind}
         if self.cls:
             spec["pythonType"] = self.cls.__module__ + "." + self.cls.__qualname__
@@ -136,7 +258,21 @@ class Node:
         return spec
 
     def schema(self, native=False):
-        """将当前节点递归导出为 JSON Schema 字典。默认使用公开名称，native 为真时按 Python 原名生成，供双方比对字段路径。"""
+        """按当前节点的结构与约束递归生成 JSON Schema。若已有对应方向的原始结构，复制后返回。
+
+        输入参数
+            native (bool) 默认 False，使用公开字段名。传 True 改用 Python 原生字段名。
+
+        返回值
+            dict[str, object] 可供契约展示的类型、属性、必填清单、默认值及相应限制。
+
+        使用示例
+            from tianshu_runtime.schema import Column, Node
+            field = Column("age", Node("integer"), "ageYears")
+            node = Node("object", fields={"age": field}).index()
+            assert node.schema()["required"] == ["ageYears"]
+            assert node.schema(native=True)["required"] == ["age"]
+        """
         if native and self.native_schema is not None:
             return copy.deepcopy(self.native_schema)
         if self.raw_schema is not None and not native:
@@ -179,8 +315,25 @@ class Node:
         return result
 
     def apply(self, value, path, output, depth=0, remaining=None):
-        """以 JSON 指针 path 定位 value。output 为假时把请求转换为 Python 值，为真时校验模型返回值并转为可交换的 JSON 值。
-        根调用使用空路径并省略 depth 与 remaining，递归时传递当前深度并共享剩余元素计数。校验不通过时按字段路径报告 InputError。
+        """按当前节点递归转换并校验一个值。输入时恢复原生名称和 Python 类型，输出时导出公开字段和可交换的 JSON 值。
+        超过深度、元素预算或字段约束时抛出带路径的 InputError。
+
+        输入参数
+            value (object) 已解码的请求值或 Python 模型返回的原生结果。
+            path (str) 当前 JSON 指针，处理整条记录时传空字符串。
+            output (bool) False 表示解析输入，True 表示校验并编码输出。
+            depth (int) 当前递归深度，根节点默认 0。
+            remaining (list[int] | None) 递归共享的单元素计数列表，原地扣减，默认 None 时按 MAX_ITEMS 初始化。
+
+        返回值
+            object 输入侧得到供模型使用的原生值，输出侧得到 JSON 可表示的标量、列表、字典或 None。
+
+        使用示例
+            from decimal import Decimal
+            from tianshu_runtime.schema import TypeCompiler
+            node = TypeCompiler(False).compile(Decimal)
+            value = node.apply("12.50", "/price", output=False)
+            assert node.apply(value, "/price", output=True) == "12.50"
         """
         if remaining is None:
             remaining = [MAX_ITEMS]
@@ -258,8 +411,24 @@ class Node:
         return value
 
     def _object(self, value, path, output, depth, remaining):
-        """处理 path 处的对象 value。按 output 方向选择字段索引，输入侧解析别名并复制默认值，输出侧将原名映射为公开名。
-        递归传入 depth 和共享计数 remaining，返回字典或输入端的数据类实例。重复拼写、缺失必填项及未授权的额外属性会报错。
+        """按转换方向匹配对象字段，输入侧识别别名并逐次复制默认值，输出侧从原名映射到公开名。
+        同一字段出现两种拼写、缺少必填项或存在未允许的额外属性时抛出 InputError。
+
+        输入参数
+            value (dict | object) 输入字典或原生输出对象。输出端也接受与 cls 匹配的数据类实例。
+            path (str) 当前对象在报文中的 JSON 指针。
+            output (bool) 输入解析传 False，输出转换传 True。
+            depth (int) 当前对象所在的递归深度，子项在此基础上加一。
+            remaining (list[int]) 已扣除本节点的共享剩余元素数，校验子项时继续扣减。
+
+        返回值
+            dict | object 按对应方向命名的字段映射。输入声明为数据类时返回构造好的数据类实例。
+
+        使用示例
+            from tianshu_runtime.schema import Column, Node
+            field = Column("qty", Node("integer"), "count", required=False, default=1)
+            node = Node("object", fields={"qty": field}).index()
+            assert node._object({}, "", False, 0, [10]) == {"qty": 1}
         """
         if output and self.cls and dataclasses.is_dataclass(self.cls) and isinstance(value, self.cls):
             value = {f.name: getattr(value, f.name) for f in dataclasses.fields(value)}
@@ -293,7 +462,22 @@ class Node:
         return result
 
     def _formatted(self, value, path, output):
-        """在 path 处校验十进制数、日期或带时区时间戳 value。按 output 方向和 Python 注解返回原生对象、合法输入字符串或规范化输出字符串。"""
+        """检查十进制数、日期或带时区时间戳。拒绝非有限十进制数、无时区的日期时间和超过 1024 个字符的输入，格式错误时抛出 InputError。
+
+        输入参数
+            value (str | decimal.Decimal | datetime.date | datetime.datetime) 输入的格式化字符串，或与输出注解一致的原生值。
+            path (str) 需要标出格式错误的字段路径。
+            output (bool) False 为输入解析，True 为输出规范化。
+
+        返回值
+            str | decimal.Decimal | datetime.date | datetime.datetime 输入按注解恢复原生值，只有显式格式约束时保留合法字符串，输出统一为字符串。
+
+        使用示例
+            from datetime import date
+            from tianshu_runtime.schema import TypeCompiler
+            node = TypeCompiler(False).compile(date)
+            assert node._formatted("2026-12-17", "/day", False) == date(2026, 12, 17)
+        """
         converter = {"decimal": decimal.Decimal, "date": datetime.date, "date-time": datetime.datetime}[self.format]
         try:
             if output and self.cls is converter:
@@ -317,7 +501,20 @@ class Node:
             _invalid(path, "invalid " + self.format)
 
     def _check(self, value, path):
-        """在类型适配后按当前规则检查 value 的枚举、长度、数值边界和正则约束。违反约束时以 path 标注出错字段，成功时直接返回。"""
+        """对已完成类型适配的值检查枚举、长度、数值界限和正则匹配。未满足约束时抛出带字段路径的 InputError。
+
+        输入参数
+            value (object) 已经按节点类型处理的标量或集合。
+            path (str) 错误信息中要标明的 JSON 指针。
+
+        返回值
+            None 校验通过时直接结束，不改写字段值。
+
+        使用示例
+            from tianshu_runtime.schema import Node
+            amount = Node("number").constrain({"minimum": 0})
+            amount._check(12.5, "/amount")
+        """
         rules = self.rules
         if "enum" in rules and not any(same_json(value, candidate) for candidate in rules["enum"]):
             _invalid(path, "unexpected enum value")
@@ -335,7 +532,20 @@ class Node:
             _invalid(path, "string does not match pattern")
 
     def constrain(self, rules):
-        """编译时将 rules 合并到当前节点并返回自身。检查数值边界和长度与字段类型是否相符，只为普通字符串预编译受支持的正则表达式。"""
+        """编译阶段将约束逐项加入当前节点，检查数值与长度限制是否适用，只为普通字符串预编译受支持的正则。
+        不兼容的边界或不支持的正则表达式会导致编译失败。
+
+        输入参数
+            rules (dict[str, object]) 以 Schema 关键字为键的约束，如 minimum、minItems 或 pattern。
+
+        返回值
+            Node 已原地更新规则的当前节点，可继续调用 schema 或 apply。
+
+        使用示例
+            from tianshu_runtime.schema import Node
+            code = Node("string").constrain({"pattern": "^[A-Z]+$", "maxLength": 3})
+            assert code.apply("CNY", "/currency", False) == "CNY"
+        """
         for k, v in rules.items():
             if k in ("minimum", "maximum", "exclusiveMinimum", "exclusiveMaximum"):
                 if self.kind not in ("integer", "number") or type(v) not in (int, float) or not math.isfinite(v):
@@ -355,15 +565,55 @@ class Node:
 
 
 class TypeCompiler:
-    """由执行器为输入和输出分别创建，解析类型注解、装饰器字段声明与嵌套对象，生成可复用的 Column 和 Node。"""
+    """把 Python 注解与装饰器声明编译成可复用的字段和节点。输入端和输出端应分别创建实例，避免混用方向相关的规则。
+
+    输入参数
+        output (bool) False 编译请求输入，True 编译模型输出，决定默认值、别名和 Pydantic 导出模式。
+
+    返回值
+        TypeCompiler 持有编译方向及递归检测状态的编译器实例。
+
+    使用示例
+        from tianshu_runtime.schema import TypeCompiler
+        compiler = TypeCompiler(output=True)
+        assert compiler.compile(tuple[int, str]).fixed_tuple
+    """
     def __init__(self, output):
-        """output 指定编译方向，影响默认值、别名和 Pydantic 模式。初始化空的活动类型集合，用于检测递归声明。"""
+        """设置本次编译的方向并初始化活动类型集合，递归解析数据类和 TypedDict 时用它识别自引用。
+
+        输入参数
+            output (bool) False 编译请求输入，True 编译模型输出，决定默认值、别名和 Pydantic 导出模式。
+
+        返回值
+            None 在实例上记录 output 并将 active 初始化为空集合。
+
+        使用示例
+            from tianshu_runtime.schema import TypeCompiler
+            compiler = TypeCompiler(output=False)
+            assert not compiler.output and not compiler.active
+        """
         self.output = output
         self.active = set()
 
     def column(self, name, hint, declaration=MISSING, required=True, native_default=False):
-        """按原生字段名 name、注解 hint 与可选声明 declaration 生成 Column。required 给出原生必填性，native_default 表示原生端可提供默认值。
-        合并字段约束时拒绝冲突声明，输入默认值先按契约试校验，输出字段不能指定默认值或额外输入别名。
+        """将单个形参或对象字段的注解、FieldSpec 和声明合成字段定义。约束冲突、重复元信息、输出默认值或额外输入别名都会导致编译失败。
+        输入默认值会先经过编码与试校验。
+
+        输入参数
+            name (str) 非空的 Python 原始字段名。
+            hint (object) 已解析的 Python 类型提示，可含 Annotated 和 FieldSpec。
+            declaration (object) 附加的类型、字段字典或 FieldSpec，默认 MISSING 表示没有显式声明。
+            required (bool) 由原生签名推断的必填性，默认 True，平台默认值可使输入变为可选。
+            native_default (bool) 原生端是否已有缺省值，默认 False，用于判断是否允许放宽必填约束。
+
+        返回值
+            Column 包含原名、公开名、别名、必填性、默认值和已编译子节点的字段。
+
+        使用示例
+            from tianshu import field
+            from tianshu_runtime.schema import TypeCompiler
+            col = TypeCompiler(False).column("age", int, field(alias="years", ge=0))
+            assert col.public == "years" and col.node.schema()["minimum"] == 0
         """
         if not isinstance(name, str) or not name:
             raise ValueError("field name must be a nonempty string")
@@ -415,8 +665,20 @@ class TypeCompiler:
                       spec.label, spec.description, copy.deepcopy(spec.example))
 
     def compile(self, hint, overlay=None):
-        """递归编译注解 hint，返回处理该类型的节点。可用 overlay 按字段补充对象声明，已知结构中的字段须与注解匹配。
-        识别基础类型、容器、枚举、数据类、TypedDict 和支持的 Pydantic 模型，拒绝递归类型与无法明确选择的对象联合。
+        """递归解析基础类型、容器、枚举、数据类、TypedDict 和支持的 Pydantic 模型。
+        拒绝递归类型、非字符串字典键、无法区分的对象联合以及不属于已知对象的补充字段。
+
+        输入参数
+            hint (object) 待编译的 Python 类型提示，未注解的 inspect.Parameter.empty 按 Any 处理。
+            overlay (dict[str, object] | None) 按原生字段名提供的额外对象声明，默认 None。
+
+        返回值
+            Node 与该注解及编译方向匹配的校验节点，可用于导出 Schema 或实际转换。
+
+        使用示例
+            from tianshu_runtime.schema import TypeCompiler
+            node = TypeCompiler(False).compile(tuple[int, str])
+            assert node.apply([7, "A"], "", False) == (7, "A")
         """
         if hint is inspect.Parameter.empty:
             hint = typing.Any
@@ -502,8 +764,27 @@ class TypeCompiler:
 
 
 def _pydantic_names(hint, node):
-    """根据 Pydantic 类型 hint 补全输入校验树 node 中的别名和可用原名，递归更新对象索引。
-    这样结构检查能识别模型允许的多个拼写，实际模型仍由 Pydantic 使用原始 JSON 构造一次。
+    """沿模型和容器注解递归补齐 Pydantic 输入 Schema 中未列出的兼容别名，并按模型配置决定是否同时接受原名。
+    不支持的别名路径及关闭别名校验的冲突配置会抛出 ValueError。
+
+    输入参数
+        hint (object) Pydantic 模型类或包含该模型的注解，可含联合、容器及 Annotated。
+        node (Node) 从同一模型的输入 JSON Schema 编译出的可变校验树。
+
+    返回值
+        None 原地更新字段的 aliases 并重建名称索引，随后仍由 Pydantic 根据原始 JSON 创建实例。
+
+    使用示例
+        # 需要模型环境已安装 Pydantic 2。
+        from pydantic import BaseModel, ConfigDict, Field
+        from tianshu_runtime.schema import _pydantic_names, from_schema
+        class Order(BaseModel):
+            model_config = ConfigDict(populate_by_name=True)
+            price: int = Field(alias="amount")
+        schema = Order.model_json_schema(by_alias=True)
+        node = from_schema(schema, False, annotations_from_model=True)
+        _pydantic_names(Order, node)
+        assert node.names["price"] is node.names["amount"]
     """
     # Pydantic's exported JSON Schema contains only its first accepted spelling. Teach the
     # strict structural check all spellings, then pass the original JSON to Pydantic exactly once.
@@ -541,8 +822,22 @@ def _pydantic_names(hint, node):
 
 
 def from_schema(schema, output, *, annotations_from_model=False):
-    """将显式 schema 编译为校验节点，output 决定按输入或输出约束处理默认值。annotations_from_model 表示声明来自模型导出，
-    这时输出默认值由模型自行处理。仅解析无环的本地 $defs 引用，拒绝超出交换协议范围的关键字或过大的结构。
+    """将显式 JSON Schema 编译为字段校验树。只支持无环的本地 $defs 引用，限制结构深度和解析总次数，拒绝不支持的关键字。
+    输入默认值必须通过子节点校验，显式输出和必填字段不能由平台填充默认值。
+
+    输入参数
+        schema (dict[str, object]) 根结构声明，可含 properties、required、items、anyOf、$defs 及支持的字段约束。
+        output (bool) False 校验输入契约，True 校验输出契约。
+        annotations_from_model (bool) 仅限关键字，默认 False。模型导出的输出默认值由模型自身负责。
+
+    返回值
+        Node 已完成引用展开和约束检查的根节点，包含 $defs 时保留原始公开结构的副本。
+
+    使用示例
+        from tianshu_runtime.schema import from_schema
+        spec = {"type": "object", "properties": {"qty": {"type": "integer", "default": 1}}}
+        node = from_schema(spec, output=False)
+        assert node.apply({}, "", False) == {"qty": 1}
     """
     budget = 2048
     decorations = {"$schema", "$defs", "title", "description", "examples", "default"}
@@ -550,8 +845,23 @@ def from_schema(schema, output, *, annotations_from_model=False):
               "minItems", "maxItems", "pattern", "enum"}
 
     def parse(doc, refs=(), depth=0):
-        """递归编译当前片段 doc，返回对应的校验节点。refs 保存当前引用链以检测环，depth 限制嵌套层数，
-        整份声明共享 2048 次解析预算，引用目标及未直接使用的定义也要通过检查。
+        """在 from_schema 内解析当前结构片段，按本次引用链识别循环。根声明、被引用节点及未直接用到的定义共享 2048 次解析预算。
+
+        输入参数
+            doc (dict[str, object]) 正在展开的子结构，引用从外层 schema 根节点解析。
+            refs (tuple[str, ...]) 本条路径已访问的本地引用，默认空元组。
+            depth (int) 当前递归深度，默认从 0 开始，子结构和引用目标各递增一层。
+
+        返回值
+            Node 当前片段对应的校验节点，结构非法、循环引用或超出预算时抛出 ValueError。
+
+        使用示例
+            # 通过外层入口触发内部 parse 对 $ref 和数组元素的递归解析。
+            from tianshu_runtime.schema import from_schema
+            spec = {"type": "array", "items": {"$ref": "#/$defs/count"},
+                    "$defs": {"count": {"type": "integer", "minimum": 1}}}
+            node = from_schema(spec, output=False)
+            assert node.apply([1, 3], "", False) == [1, 3]
         """
         nonlocal budget
         budget -= 1

@@ -21,8 +21,30 @@ print(json.dumps(dict(version=platform.python_version(), implementation=sys.impl
 
 
 def _archive(prefix, path):
-    """首次冻结时将安装前缀 prefix 下的文件按稳定顺序写入 path 指定的 TAR。
-    跳过字节码缓存，仅保留指向安装目录内部的相对链接，遇到外部链接或特殊文件时终止归档。
+    """把 CPython 安装前缀按稳定顺序打成未压缩 TAR，跳过缓存和 .pyc 文件，链接仅允许指向前缀内的目标。
+    遇到外部链接或不支持的特殊文件时抛出 ValueError，调用方应使用临时文件，完成后再发布。
+
+    输入参数
+        prefix (pathlib.Path) 已解析为绝对路径的解释器根目录，归档成员使用相对路径。
+        path (pathlib.Path) 位于源目录外的 TAR 输出位置，父目录应已存在，同名文件会被覆盖。
+
+    返回值
+        None 在 path 写出包含文件、目录及安全相对链接的解释器归档。
+
+    使用示例
+        # 在独立临时目录演示归档，避免覆盖正式解释器文件。
+        import tarfile
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from tianshu_runtime.interpreter_store import _archive
+        with TemporaryDirectory() as temp:
+            folder = Path(temp).resolve()
+            prefix = folder / "python"
+            prefix.mkdir()
+            (prefix / "version.txt").write_text("3.12.12", encoding="utf-8")
+            _archive(prefix, folder / "python.tar")
+            with tarfile.open(folder / "python.tar") as archive:
+                assert archive.getnames() == ["version.txt"]
     """
     with tarfile.open(path, "w") as tar:
         for source in sorted(prefix.rglob("*")):
@@ -51,9 +73,32 @@ def _archive(prefix, path):
 
 
 def managed_interpreter(root, installs, version, uv, run, atomic_json, host):
-    """初始化环境管理器时，按 CPython 精确版本 version 与主机特征 host 在共享目录 root 查找或创建解释器快照。
-    首次通过 run 调用受管 uv 和探测脚本，用 atomic_json 发布记录。按 installs 的同级目录加锁恢复，
-    核对摘要、安装前缀和 ABI 后返回节点可执行文件路径与冻结记录。校验失败时拒绝使用该解释器。
+    """按精确版本和主机特征查找冻结的 CPython。首次通过 uv 定位已受管的解释器并归档，节点缺失安装时加锁离线恢复。
+    校验归档、安装前缀、可执行文件摘要和 ABI。记录异常或校验失败时拒绝使用该解释器。
+
+    输入参数
+        root (pathlib.Path) 可读写的共享环境根目录，快照和归档存入其 interpreters 子目录。
+        installs (pathlib.Path) 节点安装根路径，在其同级的同名加 -interpreters 后缀目录恢复解释器。
+        version (str) 精确到补丁号的受管 CPython 版本，例如 3.12.12。
+        uv (str | pathlib.Path) 受管 uv 可执行文件路径，在没有共享快照时用于查找解释器。
+        run (Callable[..., str]) 接收命令参数列表并返回标准输出的执行函数，供查找和探测解释器使用。
+        atomic_json (Callable[[pathlib.Path, dict], None]) 把快照记录原子写入指定路径的函数。
+        host (dict[str, object]) base_host 返回的主机及基座特征，与版本共同决定快照索引。
+
+    返回值
+        tuple[pathlib.Path, dict[str, object]] 已核验的节点解释器路径及冻结记录，包含版本、soabi、归档摘要和可执行文件摘要。
+
+    使用示例
+        # 需已安装 uv 及其管理的 CPython 3.12.12。会在临时目录归档并还原整套解释器。
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from tianshu_runtime.environments import atomic_json, run
+        from tianshu_runtime.interpreter_store import base_host, managed_interpreter
+        with TemporaryDirectory() as temp:
+            root = Path(temp).resolve()
+            exe, info = managed_interpreter(root, root / "installed", "3.12.12",
+                                            "uv", run, atomic_json, base_host())
+            assert exe.is_file() and info["version"] == "3.12.12"
     """
     pool = root / "interpreters"
     pool.mkdir(parents=True, exist_ok=True)
@@ -115,7 +160,19 @@ def managed_interpreter(root, installs, version, uv, run, atomic_json, host):
 
 
 def base_host():
-    """构建与恢复共用当前主机的基座信息。返回部署配置、可选镜像摘要、系统与架构、运行库及 Java 启动器等指纹，供选择解释器快照。"""
+    """采集环境构建和离线恢复共用的基座特征。读取部署环境变量及当前系统信息，若配置镜像摘要则先检查其格式。
+
+    输入参数
+        无
+
+    返回值
+        dict[str, object] 包含 profile、imageDigest、system、arch、libc、javaLauncherSha256 和 osRelease 的主机描述。
+
+    使用示例
+        from tianshu_runtime.interpreter_store import base_host
+        host = base_host()
+        print(host["profile"], host["system"], host["arch"])
+    """
     archive_digest = os.getenv("PYTHON_BASE_IMAGE_DIGEST", "").removeprefix("sha256:")
     if archive_digest:
         safe_digest(archive_digest)

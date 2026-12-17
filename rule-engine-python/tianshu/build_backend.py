@@ -9,12 +9,29 @@ from pathlib import Path
 
 
 def _sdk_source(path):
-    """读取 path 中的 SDK 源码，返回构建 Wheel 使用的字节串。
-    已冻结环境以 Wheel 摘要标识基座。仅对已核对的中文说明版恢复其原始文档字符串并复核完整源码摘要。
-    以后修改源文件时直接打包新内容，保留版本变化。
+    """读取 SDK 单文件源码，统一换行，生成参与 Wheel 构建的字节。
+    冻结环境以安装包摘要标识基座。仅对已核验的纯说明修订还原历史文档字符串并复核原始摘要。
+    其他修订使用修改后的完整内容，不能沿用原执行身份。
+
+    输入参数
+        path (pathlib.Path) 模型 SDK 的 __init__.py 路径，调用进程需要有读取权限。
+
+    返回值
+        bytes 以 LF 换行的待打包源码。兼容处理无法还原已确认的原始内容时抛出 ValueError。
+
+    使用示例
+        from pathlib import Path
+        from tianshu import build_backend
+
+        source = Path(build_backend.__file__).with_name("__init__.py")
+        payload = build_backend._sdk_source(source)
+        assert b"def model(" in payload
     """
     source = path.read_bytes().replace(b"\r\n", b"\n")
-    if hashlib.sha256(source).hexdigest() != "95de77c9992dde2d9abbbaebc94002bd16f038d369a023bb6b76eaf3899b09d3":
+    if hashlib.sha256(source).hexdigest() not in (
+        "95de77c9992dde2d9abbbaebc94002bd16f038d369a023bb6b76eaf3899b09d3",
+        "d67a86c855b961ff2852b63d6fd3b26e28419f7daea03c0368858d4b6fc6ca37",
+    ):
         return source
     lines = source.splitlines(keepends=True)
     for node in ast.walk(ast.parse(source)):
@@ -33,8 +50,27 @@ def _sdk_source(path):
 
 
 def build_wheel(wheel_directory, config_settings=None, metadata_directory=None):
-    """构建工具传入输出目录 wheel_directory，返回生成的 Wheel 文件名。config_settings 与 metadata_directory 仅为兼容接口而保留。
-    从本项目读取源码和元数据，统一源码换行、归档权限及文件顺序，逐项计算 RECORD 摘要。
+    """执行 PEP 517 的单文件 SDK 构建。读取同目录的 pyproject.toml 和 SDK 源码，
+    按固定顺序打包并计算 RECORD。相同版本的同名 Wheel 会被覆盖，建议使用独立输出目录。
+
+    输入参数
+        wheel_directory (str | pathlib.Path) 已存在且可写的产物目录。
+        config_settings (dict | None) 构建前端传入的可选配置，此后端不读取，默认 None。
+        metadata_directory (str | pathlib.Path | None) 可选的预生成元数据目录。此后端直接生成元数据，默认 None。
+
+    返回值
+        str 生成的 Wheel 文件名。需要完整路径时与 wheel_directory 拼接。
+
+    使用示例
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from zipfile import ZipFile
+        from tianshu.build_backend import build_wheel
+
+        with TemporaryDirectory() as output:
+            filename = build_wheel(output)
+            with ZipFile(Path(output) / filename) as package:
+                assert "tianshu/__init__.py" in package.namelist()
     """
     root = Path(__file__).resolve().parent
     project = tomllib.loads((root / "pyproject.toml").read_text(encoding="utf-8"))["project"]

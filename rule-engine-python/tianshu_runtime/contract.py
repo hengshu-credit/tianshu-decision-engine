@@ -16,17 +16,52 @@ from tianshu_runtime.wire import MAX_CONTROL, InputError, decode, encode
 
 
 class ModelError(Exception):
-    """封装模型代码抛出的异常。执行阶段只向主管暴露异常类型，避免将业务输入或凭据带入诊断信息。"""
+    """表示模型入口在执行期间抛出的异常。向主管报告时只说明异常类型，避免把输入、凭据或内部堆栈写入对外诊断。
+
+    输入参数
+        args (tuple[object, ...]) 传给 Exception 的位置参数，通常只传一条不含敏感值的错误说明。
+
+    返回值
+        ModelError 保留错误说明的异常实例，可用 raise 和 from 关联原始异常。
+
+    使用示例
+        from tianshu_runtime.contract import ModelError
+        error = ModelError("model raised ArithmeticError")
+        assert "ArithmeticError" in str(error)
+    """
     pass
 
 
 class OutputError(ModelError):
-    """模型返回值违反输出契约或无法在限制内编码时抛出。Worker 回报模型错误后退出，由主管替换进程。"""
+    """标记模型输出与契约不符或无法按协议编码。Worker 按模型错误报告该异常并退出，由主管替换进程。
+
+    输入参数
+        args (tuple[object, ...]) 传给父类的异常参数，通常是一条字段校验原因或通用的输出错误提示。
+
+    返回值
+        OutputError 可作为 ModelError 捕获的输出异常实例。
+
+    使用示例
+        from tianshu_runtime.contract import ModelError, OutputError
+        error = OutputError("/score: expected integer")
+        assert isinstance(error, ModelError)
+    """
     pass
 
 
 def _names(value):
-    """解析入口配置中的点分名称 value，返回逐段的 Python 标识符。名称过长、片段非法或以双下划线开头时拒绝解析。"""
+    """按点号拆分 Python 模块名或属性路径。非字符串、长度超过 512、出现非法标识符或双下划线开头的片段时抛出 ValueError。
+
+    输入参数
+        value (str) 配置中的模块名或属性链，保留各段原始大小写。
+
+    返回值
+        list[str] 按出现顺序排列的标识符，可逐段用于路径拼接或属性查找。
+
+    使用示例
+        from tianshu_runtime.contract import _names
+        assert _names("scores.LoanModel.predict") == ["scores", "LoanModel", "predict"]
+    """
     if not isinstance(value, str) or len(value) > 512:
         raise ValueError("invalid module or symbol name")
     parts = value.split(".")
@@ -36,7 +71,24 @@ def _names(value):
 
 
 def _module(root, name):
-    """在模型根目录 root 内定位并导入模块 name，核对实际加载的文件与包内路径一致才返回模块，防止误用同名已安装包。"""
+    """导入指定的包或 Python 文件，核对文件位于模型根目录且实际加载路径与选定文件一致。
+    找不到包内文件、路径越界或与系统中的同名模块冲突时抛出 ValueError。首次导入会执行模块顶层代码。
+
+    输入参数
+        root (pathlib.Path) 已解析为绝对路径且可在 sys.path 中找到的受信模型包根目录。
+        name (str) 点分模块名，不带 .py 后缀或入口属性名。
+
+    返回值
+        types.ModuleType 已确认来自指定包目录的模块。
+
+    使用示例
+        # 以当前运行时包演示路径核验，只导入受信代码。
+        from pathlib import Path
+        from tianshu_runtime import schema
+        from tianshu_runtime.contract import _module
+        root = Path(schema.__file__).resolve().parents[1]
+        assert _module(root, "tianshu_runtime.schema") is schema
+    """
     path = root.joinpath(*_names(name))
     file = next((f.resolve() for f in [path / "__init__.py", path.with_suffix(".py")] if f.is_file()), None)
     if file is None or not file.is_relative_to(root):
@@ -48,7 +100,23 @@ def _module(root, name):
 
 
 def _symbol(root, name):
-    """根据配置 name 中以冒号分隔的模块名和属性路径，在 root 的模型包内查找并返回入口或生命周期钩子对象。"""
+    """解析模型入口或生命周期钩子，核对模块来源后逐段读取属性。表达式格式无效时抛出 ValueError，属性不存在时抛出 AttributeError。
+
+    输入参数
+        root (pathlib.Path) 已解析为绝对路径且可在 sys.path 中找到的受信模型包根目录。
+        name (str) 由一个冒号分隔模块名与属性链，例如 algorithm:Model.predict。
+
+    返回值
+        object 目标属性本身。若用作执行入口，调用方还须检查其签名和同步调用能力。
+
+    使用示例
+        from pathlib import Path
+        from tianshu_runtime import schema
+        from tianshu_runtime.contract import _symbol
+        root = Path(schema.__file__).resolve().parents[1]
+        compare = _symbol(root, "tianshu_runtime.schema:same_json")
+        assert compare({"n": 2}, {"n": 2})
+    """
     if not isinstance(name, str) or name.count(":") != 1:
         raise ValueError("expected module:symbol")
     module_name, symbol = name.split(":")
@@ -59,7 +127,19 @@ def _symbol(root, name):
 
 
 def _sync(target):
-    """检查 target 及解开装饰器后的实际调用函数。返回可用于检查签名的函数、类或绑定的 __call__，拒绝异步和生成器入口。"""
+    """检查待调用对象及其解开装饰器后的实现，拒绝非可调用对象、协程、生成器和异步生成器。检查过程不执行模型。
+
+    输入参数
+        target (object) 配置中解析出的函数、类、绑定方法或可调用实例。
+
+    返回值
+        Callable 可供读取签名和类型注解的函数、类或绑定的 __call__，不支持时抛出 ValueError。
+
+    使用示例
+        from tianshu_runtime.contract import _sync
+        from tianshu_runtime.schema import same_json
+        assert _sync(same_json) is same_json
+    """
     if not callable(target):
         raise ValueError("entry point must be callable")
     actual = target if inspect.isroutine(target) or inspect.isclass(target) else target.__call__
@@ -70,7 +150,20 @@ def _sync(target):
 
 
 def _hook(target):
-    """校验生命周期钩子 target 可以无参同步调用，执行一次并忽略普通返回值。返回可等待对象或生成器时判定钩子无效。"""
+    """确认生命周期钩子支持无参同步调用后执行一次。签名无法绑定时抛出 TypeError，返回可等待对象或生成器时抛出 ValueError。钩子异常会向上传播。
+
+    输入参数
+        target (Callable[[], object]) 已选定的初始化、预热或关闭函数。
+
+    返回值
+        None 保留钩子的业务副作用，忽略其普通返回值。
+
+    使用示例
+        from tianshu_runtime.contract import _hook
+        events = []
+        _hook(lambda: events.append("ready"))
+        assert events == ["ready"]
+    """
     _sync(target)
     inspect.signature(target).bind()
     result = target()
@@ -79,8 +172,21 @@ def _hook(target):
 
 
 def _read_schema(root, spec):
-    """配置 spec 为字符串时，按模型目录 root 内的相对文件读取并解码 JSON，限制在控制消息大小内。
-    内联声明直接返回，绝对路径、目录外文件或超限内容均拒绝加载。
+    """按文件或内联方式取得模型的输入输出声明。文件路径须在模型包内，内容不能超过控制消息上限。
+    绝对路径、越界或超限时抛出 ValueError，文件读取和 JSON 解码异常向上传播。
+
+    输入参数
+        root (pathlib.Path) 已展开并解析为绝对路径的模型包根目录。
+        spec (dict | str) 内联 JSON Schema，或相对于模型根目录的 UTF-8 JSON 文件名。
+
+    返回值
+        object 内联声明原样返回，文件则返回解码结果。后续由 from_schema 检查其结构。
+
+    使用示例
+        from pathlib import Path
+        from tianshu_runtime.contract import _read_schema
+        spec = {"type": "integer", "minimum": 0}
+        assert _read_schema(Path.cwd(), spec) is spec
     """
     if isinstance(spec, str):
         path = (root / spec).resolve()
@@ -91,8 +197,22 @@ def _read_schema(root, spec):
 
 
 def _overlay(native, explicit):
-    """将显式契约节点 explicit 按公开字段名递归合入注解节点 native，保留已有 Python 适配规则，返回最终节点。
-    编译过程中可原地更新节点和字段索引。类型、默认值或约束冲突，以及无默认值却放宽必填条件时会报错。
+    """按公开字段名递归合并显式契约与类型注解，保留可兼容的 Python 适配器，并重建对象名称索引。
+    类型、约束或默认值冲突，以及没有默认值却放宽必填要求时抛出 ValueError。
+
+    输入参数
+        native (Node) 注解生成的节点，合并可能直接修改其规则、字段或子节点。
+        explicit (Node) 从显式 Schema 编译的节点，可为未限定类型补充完整结构。
+
+    返回值
+        Node 最终生效的节点。宽泛类型可被显式声明替换，调用方应使用返回值。
+
+    使用示例
+        from tianshu_runtime.contract import _overlay
+        from tianshu_runtime.schema import Node, from_schema
+        policy = from_schema({"type": "integer", "minimum": 0}, output=False)
+        score = _overlay(Node("integer"), policy)
+        assert score.schema()["minimum"] == 0
     """
     if native.kind == "any":
         return explicit
@@ -144,8 +264,22 @@ def _overlay(native, explicit):
 
 
 def _matches(actual, expected, absolute, relative):
-    """预热时递归比较实际结果 actual 与期望 expected，返回是否匹配。absolute 和 relative 分别为绝对及相对误差上限。
-    等值的整型与浮点数可匹配，两侧均为整数或含超出双精度安全范围的大整数时不做近似比较。
+    """逐层核对预热结果，要求字典键相同、列表顺序一致，数值允许整型和浮点型精确等值。
+    两侧均为整数，或混合比较中的整数超出双精度安全范围时，不采用近似比较。
+
+    输入参数
+        actual (object) 本次预测产生的公开 JSON 值。
+        expected (object) 预热用例声明的期望 JSON 值。
+        absolute (int | float) 允许的非负绝对误差，单位与被比较的值相同。
+        relative (int | float) 允许的非负相对误差比例，两个容差均为零时要求精确等值。
+
+    返回值
+        bool 所有子项都满足比较条件时返回 True，布尔值与数字始终分开比较。
+
+    使用示例
+        from tianshu_runtime.contract import _matches
+        assert _matches({"score": 0.30000001}, {"score": 0.3}, 1e-6, 0)
+        assert not _matches({"valid": True}, {"valid": 1}, 0, 0)
     """
     if type(actual) in (int, float) and type(expected) in (int, float):
         # JSON uses one numeric domain. Python's mixed int/float equality compares the exact
@@ -165,11 +299,55 @@ def _matches(actual, expected, absolute, relative):
 
 
 class ModelExecutor:
-    """每代 Worker 建立一个执行器，加载模型、编译契约并预热一次。准备成功后可反复调用 execute，正常退出前调用 shutdown。"""
+    """为每代 Worker 导入一个受信的单条预测入口，编译字段契约并预热一次。加载失败时禁止进入就绪状态。
+    成功后可对多条输入分别调用 execute，退出前调用 shutdown。
+
+    输入参数
+        root (pathlib.Path) 当前 Worker 已展开且可信的模型包根目录，使用解析后的绝对路径。
+        config (dict[str, object]) entrypoint 指定 kind、target 和 inputMode。可另给字段声明、输出名称、冻结摘要、资源模块、钩子及预热用例。
+
+    返回值
+        ModelExecutor 已预热的执行器实例。contract 保存有效契约和 contractDigest，target 为本代进程实际调用的入口。
+
+    使用示例
+        # 在独立 Worker 中运行，导入受信的示例入口会修改模块搜索路径并冻结 SDK 资源注册。
+        from pathlib import Path
+        from tianshu_runtime import schema
+        from tianshu_runtime.contract import ModelExecutor
+        root = Path(schema.__file__).resolve().parents[1]
+        entry = dict(kind="FUNCTION", target="tianshu_runtime.schema:same_json", inputMode="PARAMETERS")
+        config = {"entrypoint": entry, "outputName": "same"}
+        model = ModelExecutor(root, config)
+        try:
+            assert model.execute({"left": [1], "right": [1]}) == {"same": True}
+        finally:
+            model.shutdown()
+    """
     def __init__(self, root, config):
-        """root 是已展开的模型目录，config 指定入口、资源模块、字段契约、钩子与预热用例。
-        将目录加入模块搜索路径，解析同步函数或工厂实例，核对 SDK 与冻结契约摘要，再按顺序预加载资源、执行钩子和用例。
-        任一步失败都会阻止该 Worker 进入就绪状态。
+        """检查已安装 SDK 版本，加入模型搜索路径并加载同步函数或无参工厂，按入口签名编译契约。
+        摘要核对通过后预加载资源，再按顺序执行预热钩子和用例。格式、签名或预热不符合要求时中止初始化。
+
+        输入参数
+            root (pathlib.Path) 当前 Worker 已展开且可信的模型包根目录，使用解析后的绝对路径。
+            config (dict[str, object]) entrypoint 指定 kind、target 和 inputMode。可另给字段声明、输出名称、冻结摘要、资源模块、钩子及预热用例。
+
+        返回值
+            None 在实例中保存入口、调用计划、输入输出节点及关闭钩子。初始化代码和预热用例会实际运行。
+
+        使用示例
+            # 在独立 Worker 中运行，导入受信的示例入口会修改模块搜索路径并冻结 SDK 资源注册。
+            from pathlib import Path
+            from tianshu_runtime import schema
+            from tianshu_runtime.contract import ModelExecutor
+            root = Path(schema.__file__).resolve().parents[1]
+            entry = dict(kind="FUNCTION", target="tianshu_runtime.schema:same_json", inputMode="PARAMETERS")
+            config = {"entrypoint": entry, "outputName": "same"}
+            config["warmupCases"] = [{"input": {"left": 1, "right": True}, "expected": {"same": False}}]
+            model = ModelExecutor(root, config)
+            try:
+                assert len(model.contract["contractDigest"]) == 64
+            finally:
+                model.shutdown()
         """
         self.root = root
         try:
@@ -253,8 +431,33 @@ class ModelExecutor:
         self.shutdown_hook = _symbol(root, config["shutdown"]) if config.get("shutdown") else None
 
     def _inputs(self, hints, declarations):
-        """把类型提示 hints 和装饰器中的字段声明 declarations 编译为输入节点，同时记录签名调用计划。
-        PAYLOAD 按一个位置参数处理，PARAMETERS 逐项处理原生默认值、可变位置参数和关键字参数。签名不兼容时拒绝加载。
+        """按入口签名编译输入节点，并把参数名称、类别和原生默认值依次追加到 call_plan。
+        PAYLOAD 接收单个位置实参，PARAMETERS 支持原生参数、可变位置参数和关键字参数。声明与签名不匹配时拒绝加载。
+
+        输入参数
+            hints (dict[str, object]) 已解析的类型提示，按 Python 形参原名索引，未声明的参数按 Any 处理。
+            declarations (dict[str, object] | None) 装饰器提供的字段声明。按参数传入时键必须属于入口签名，None 表示无附加声明。
+
+        返回值
+            Node 对应调用模式的输入校验树，供合并显式 Schema 后转换请求。
+
+        使用示例
+            # 在独立 Worker 中运行，导入受信的示例入口会修改模块搜索路径并冻结 SDK 资源注册。
+            from pathlib import Path
+            from tianshu_runtime import schema
+            from tianshu_runtime.contract import ModelExecutor
+            root = Path(schema.__file__).resolve().parents[1]
+            entry = dict(kind="FUNCTION", target="tianshu_runtime.schema:same_json", inputMode="PARAMETERS")
+            config = {"entrypoint": entry, "outputName": "same"}
+            model = ModelExecutor(root, config)
+            try:
+                from copy import copy
+                plan = copy(model)
+                plan.call_plan = []
+                node = plan._inputs({"left": int, "right": int}, None)
+                assert node.schema()["required"] == ["left", "right"]
+            finally:
+                model.shutdown()
         """
         compiler = TypeCompiler(False)
         if self.mode == "PAYLOAD":
@@ -296,8 +499,28 @@ class ModelExecutor:
         return Node("object", fields=fields).index()
 
     def _contract(self, entry):
-        """以入口配置 entry 和已编译的输入输出节点生成公开与原生 Schema、字段目录、适配规则和调用计划。
-        返回带 contractDigest 的契约字典。摘要取自添加摘要字段之前的规范 JSON，供多进程与恢复时核对。
+        """导出公开与原生 Schema、字段目录、调用计划和适配信息。加入摘要字段之前对排序后的紧凑 JSON 计算 SHA-256，供不同进程核验冻结契约。
+
+        输入参数
+            entry (dict[str, str]) 已通过入口选择检查的 entrypoint 配置，须与当前签名和输入模式一致。
+
+        返回值
+            dict[str, object] 含 inputSchema、outputSchema、fieldCatalog、adapterSpecs 和 contractDigest 等字段的契约。
+
+        使用示例
+            # 在独立 Worker 中运行，导入受信的示例入口会修改模块搜索路径并冻结 SDK 资源注册。
+            from pathlib import Path
+            from tianshu_runtime import schema
+            from tianshu_runtime.contract import ModelExecutor
+            root = Path(schema.__file__).resolve().parents[1]
+            entry = dict(kind="FUNCTION", target="tianshu_runtime.schema:same_json", inputMode="PARAMETERS")
+            config = {"entrypoint": entry, "outputName": "same"}
+            model = ModelExecutor(root, config)
+            try:
+                snapshot = model._contract(entry)
+                assert snapshot["contractDigest"] == model.contract["contractDigest"]
+            finally:
+                model.shutdown()
         """
         catalog = []
         for direction, root in (("INPUT", self.input), ("OUTPUT", self.output)):
@@ -317,8 +540,29 @@ class ModelExecutor:
         return result
 
     def _bind(self, native):
-        """将已校验的原生值 native 整理成调用模型所需的位置参数序列与关键字参数字典。
-        展开可变参数前补齐必要的位置默认值，附加关键字与保留名冲突或绑定失败时抛出 InputError。
+        """根据签名分配位置实参与关键字实参，在展开可变参数前补齐必要的位置默认值。额外关键字占用保留名称或最终绑定失败时抛出 InputError。
+
+        输入参数
+            native (object) 经输入节点转换的原生值。PARAMETERS 模式下为按 Python 参数名组织的字典，PAYLOAD 模式下为完整的单个值。
+
+        返回值
+            tuple[list | tuple, dict] 可用 *args 和 **kwargs 调用入口的实参对。PAYLOAD 返回单元素元组，PARAMETERS 返回位置参数列表。
+
+        使用示例
+            # 在独立 Worker 中运行，导入受信的示例入口会修改模块搜索路径并冻结 SDK 资源注册。
+            from pathlib import Path
+            from tianshu_runtime import schema
+            from tianshu_runtime.contract import ModelExecutor
+            root = Path(schema.__file__).resolve().parents[1]
+            entry = dict(kind="FUNCTION", target="tianshu_runtime.schema:same_json", inputMode="PARAMETERS")
+            config = {"entrypoint": entry, "outputName": "same"}
+            model = ModelExecutor(root, config)
+            try:
+                native = model.input.apply({"left": 7, "right": 7}, "", False)
+                args, kwargs = model._bind(native)
+                assert model.target(*args, **kwargs) is True
+            finally:
+                model.shutdown()
         """
         if self.mode == "PAYLOAD":
             return (native,), {}
@@ -345,8 +589,29 @@ class ModelExecutor:
         return args, kwargs
 
     def execute(self, payload):
-        """对解码后的单条 payload 应用输入映射，调用绑定入口，再按输出契约返回使用公开字段名的对象。
-        输入不合规、模型异常和无效输出分别报告 InputError、ModelError 和 OutputError。资源异常原样传播以触发进程替换。
+        """先转换输入并绑定签名，再调用同步入口，最后检查输出并应用公开字段名。
+        输入非法、模型异常和无效输出分别报告 InputError、ModelError 和 OutputError。资源异常原样传播以触发 Worker 替换。
+
+        输入参数
+            payload (object) 解码后的单条请求。按参数模式提交公开字段字典，整体载荷模式提交输入契约允许的值。
+
+        返回值
+            dict[str, object] 通过输出契约的 JSON 对象。指定 outputName 时，模型的原始结果作为该公开字段的值。
+
+        使用示例
+            # 在独立 Worker 中运行，导入受信的示例入口会修改模块搜索路径并冻结 SDK 资源注册。
+            from pathlib import Path
+            from tianshu_runtime import schema
+            from tianshu_runtime.contract import ModelExecutor
+            root = Path(schema.__file__).resolve().parents[1]
+            entry = dict(kind="FUNCTION", target="tianshu_runtime.schema:pointer", inputMode="PARAMETERS")
+            config = {"entrypoint": entry, "outputName": "path"}
+            model = ModelExecutor(root, config)
+            try:
+                result = model.execute({"path": "/orders", "key": "a/b"})
+                assert result == {"path": "/orders/a~1b"}
+            finally:
+                model.shutdown()
         """
         native = self.input.apply(payload, "", False)
         args, kwargs = self._bind(native)
@@ -364,7 +629,28 @@ class ModelExecutor:
             raise OutputError(str(exc) if isinstance(exc, InputError) else "invalid model output") from exc
 
     def shutdown(self):
-        """Worker 正常关闭时先执行配置指定的关闭钩子，再逆序执行 SDK 登记的钩子。钩子异常会中止后续调用并向上传播。"""
+        """Worker 正常退出时先调用配置的关闭钩子，再按注册的逆序执行 SDK 关闭钩子。任一钩子抛错会中断余下调用。
+
+        输入参数
+            无
+
+        返回值
+            None 执行钩子定义的清理操作。此方法没有重复调用保护，应由 Worker 在退出时调用一次。
+
+        使用示例
+            # 在独立 Worker 中运行，导入受信的示例入口会修改模块搜索路径并冻结 SDK 资源注册。
+            from pathlib import Path
+            from tianshu_runtime import schema
+            from tianshu_runtime.contract import ModelExecutor
+            root = Path(schema.__file__).resolve().parents[1]
+            entry = dict(kind="FUNCTION", target="tianshu_runtime.schema:same_json", inputMode="PARAMETERS")
+            config = {"entrypoint": entry, "outputName": "same"}
+            model = ModelExecutor(root, config)
+            try:
+                assert model.execute({"left": 2, "right": 3})["same"] is False
+            finally:
+                model.shutdown()
+        """
         if self.shutdown_hook:
             _hook(self.shutdown_hook)
         for hook in reversed(tianshu._registry.shutdowns):

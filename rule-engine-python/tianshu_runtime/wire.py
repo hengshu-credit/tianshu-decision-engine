@@ -14,17 +14,63 @@ SURROGATE = re.compile(r"[\ud800-\udfff]")
 
 
 class InputError(ValueError):
-    """JSON 解码或契约校验发现内容无效时抛出的异常。Worker 在输入阶段捕获后返回 INVALID_INPUT，避免执行模型。"""
+    """标识业务输入在 JSON 解码或契约校验阶段被拒绝。Worker 捕获这类输入错误后返回 INVALID_INPUT。
+
+    输入参数
+        args (tuple[object, ...]) 异常构造器的位置参数，通常传一条可以返回给调用者的字段错误说明。
+
+    返回值
+        InputError 可在输入校验边界捕获的 ValueError 子类实例。
+
+    使用示例
+        from tianshu_runtime.wire import InputError, decode
+
+        try:
+            decode(b'{"age":20,"age":21}')
+        except InputError as exc:
+            assert "duplicate JSON property" in str(exc)
+    """
     pass
 
 
 class ProtocolError(ValueError):
-    """通信帧的长度、版本或任务身份不符合约定时抛出，主管据此停止使用当前进程的通道。"""
+    """表示进程间通信帧违反协议，例如版本不支持、正文超限或返回任务身份不匹配。
+    主管收到此异常后不能把该帧作为当前任务的有效结果。
+
+    输入参数
+        args (tuple[object, ...]) 异常构造器的位置参数，通常包含具体的协议违约原因。
+
+    返回值
+        ProtocolError 表示通道或协议错误的异常实例。
+
+    使用示例
+        from tianshu_runtime.wire import ProtocolError, parse_header
+
+        try:
+            parse_header(b'{"v":2}')
+        except ProtocolError as exc:
+            assert "unsupported IPC header" in str(exc)
+    """
     pass
 
 
 def _pairs(pairs):
-    """由 JSON 解码器逐个对象传入键值对序列 pairs，返回字典。重复键会抛出 InputError，避免后值悄悄覆盖前值。"""
+    """作为 json.loads 的 object_pairs_hook，在构造字典前拒绝同一对象中的重复键。
+    嵌套对象分别检查，出现重名时抛出 InputError，防止后一个值覆盖前一个值。
+
+    输入参数
+        pairs (list[tuple[str, object]]) 解码器按原始顺序给出的属性名和值。应保留全部键值对。
+
+    返回值
+        dict[str, object] 已确认属性名唯一的对象。
+
+    使用示例
+        import json
+        from tianshu_runtime.wire import _pairs
+
+        order = json.loads('{"amount":120,"currency":"CNY"}', object_pairs_hook=_pairs)
+        assert order["amount"] == 120
+    """
     result = {}
     for key, value in pairs:
         if key in result:
@@ -34,8 +80,22 @@ def _pairs(pairs):
 
 
 def decode(raw):
-    """将 raw 中的 UTF-8 JSON 字节还原为 Python 值，遍历检查嵌套深度、元素数、Unicode 和数字合法性。
-    供控制头、契约与预测载荷共用。编码无效、属性重复或内容超限时抛出 InputError。
+    """解析控制头、模型契约或预测输入中的 UTF-8 JSON，并检查所有嵌套值。
+    编码损坏、键重复、孤立的 Unicode 代理码、非有限数或结构超限时抛出 InputError。
+
+    输入参数
+        raw (bytes) 一份完整的 JSON 字节串，不含帧头。根节点深度为 0，最大深度 48，
+            总计最多 200000 个值（含根节点）。字节上限由接收帧的调用方检查。
+
+    返回值
+        dict | list | str | int | float | bool | None JSON 对应的 Python 值，整数不经浮点转换。
+
+    使用示例
+        from tianshu_runtime.wire import decode
+
+        data = decode(b'{"id":9007199254740993,"tags":[null]}')
+        assert data["id"] == 9007199254740993
+        assert data["tags"] == [None]
     """
     try:
         value = json.loads(raw.decode("utf-8"), object_pairs_hook=_pairs)
@@ -65,8 +125,22 @@ def decode(raw):
 
 
 def encode(value, limit=MAX_CONTROL):
-    """将 value 分块编码成紧凑的 UTF-8 JSON 字节串，limit 为字节上限，默认采用控制消息额度。
-    调用方可传入独立的输出上限，超过上限或含非有限数字时拒绝编码。
+    """分块生成紧凑的 UTF-8 JSON。累计编码大小超限或数值非有限时抛出 ValueError，
+    对象无法序列化时抛出 TypeError。调用方可分别限制控制消息和模型输出。
+
+    输入参数
+        value (JSON兼容值) 待发送的字典、列表、字符串、数值、布尔值或 None。
+        limit (int) 编码后的最大字节数，默认 MAX_CONTROL，即 2 MiB。按字节计算中文字符占用。
+
+    返回值
+        bytes 可直接作为消息正文发送的 JSON 字节，不含长度前缀和控制头。
+
+    使用示例
+        from tianshu_runtime.wire import decode, encode
+
+        data = encode({"decision": "通过"}, limit=64)
+        assert len(data) <= 64
+        assert decode(data)["decision"] == "通过"
     """
     encoder = json.JSONEncoder(ensure_ascii=False, allow_nan=False, separators=(",", ":"))
     buf = bytearray()
@@ -80,15 +154,45 @@ def encode(value, limit=MAX_CONTROL):
 
 
 def frame_header(header, size):
-    """发送前将控制字段 header 与协议版本编码，按网络字节序写入头部长度及正文长度 size。
-    返回前缀和控制头组成的字节串，调用方另行写入正文。
+    """按网络字节序写入控制头和正文的长度，随后附上版本为 1 的 JSON 控制头。
+    控制头最多 4096 字节。发送时将本函数的结果与正文依次写入同一条连接。
+
+    输入参数
+        header (dict) 传输层生成的字段，含 generation、op、task、attempt。保留字段 v 由协议提供。
+        size (int) 已编码的正文字节数，传 len(body)，空正文传 0。取值必须适合无符号 32 位整数。
+
+    返回值
+        bytes 前 8 字节是两个长度，其后是编码后的控制头。结果不包含正文。
+
+    使用示例
+        from tianshu_runtime import wire
+
+        body = wire.encode({"amount": 21})
+        header = {"generation": "g1", "op": "infer", "task": "t1", "attempt": "1"}
+        packet = wire.frame_header(header, len(body)) + body
+        assert packet.endswith(body)
     """
     data = encode({"v": 1, **header}, MAX_HEADER)
     return PREFIX.pack(len(data), size) + data
 
 
 def sizes(prefix, limit):
-    """在分配或读取正文前，从固定长度 prefix 解出控制头及正文的字节数。返回这两个长度，头部无效或正文超过 limit 字节时抛出 ProtocolError。"""
+    """读取报文前验证帧中声明的长度，防止按无效长度读取数据。前缀长度不对会触发 struct.error，
+    控制头为空、控制头过大或正文超出当前接收上限时抛出 ProtocolError。
+
+    输入参数
+        prefix (bytes) 恰好 PREFIX.size 个字节，按顺序存放控制头长度和正文长度。
+        limit (int) 当前操作允许的最大正文字节数，不包含前缀和控制头。
+
+    返回值
+        tuple[int, int] 控制头和正文的字节数。接收端应按此顺序精确读取这两段数据。
+
+    使用示例
+        from tianshu_runtime.wire import PREFIX, sizes
+
+        header_size, body_size = sizes(PREFIX.pack(12, 256), limit=1024)
+        assert (header_size, body_size) == (12, 256)
+    """
     header, body = PREFIX.unpack(prefix)
     if not 0 < header <= MAX_HEADER or body > limit:
         raise ProtocolError("IPC frame length exceeds limit")
@@ -96,7 +200,22 @@ def sizes(prefix, limit):
 
 
 def parse_header(data):
-    """将控制头字节 data 解码为字典并核对整数版本号。返回支持的头部，格式或协议版本不匹配时拒绝继续读取。"""
+    """检查控制头的 JSON 格式和协议版本。解码错误抛出 InputError，根值不是对象或 v 不是整数 1 时
+    抛出 ProtocolError。进程代次和任务身份由收发层继续核对。
+
+    输入参数
+        data (bytes) 根据前缀长度单独取出的控制头字节，不含前缀或业务正文。
+
+    返回值
+        dict 控制字段及整数版本号 v，保留发送方提供的其他字段。
+
+    使用示例
+        from tianshu_runtime import wire
+
+        header = wire.frame_header({"op": "shutdown"}, 0)
+        fields = wire.parse_header(header[wire.PREFIX.size:])
+        assert fields == {"v": 1, "op": "shutdown"}
+    """
     header = decode(data)
     if not isinstance(header, dict) or type(header.get("v")) is not int or header["v"] != 1:
         raise ProtocolError("unsupported IPC header")

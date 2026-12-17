@@ -17,23 +17,80 @@ from filelock import FileLock
 
 
 def encoded(value):
-    """冻结清单和生成 RPC 文档时，将 value 按键排序后编码为紧凑的 UTF-8 JSON 字节串。非有限数会使编码失败。"""
+    """生成清单摘要和 RPC 所需的稳定 JSON 表示。按键排序并省略多余空白，保留 Unicode 字符。
+    传入非有限浮点数会抛出 ValueError，不支持的对象会导致 TypeError。
+
+    输入参数
+        value (JSON兼容值) 支持字典、列表、字符串、数字、布尔值或 None。对象键应为字符串。
+
+    返回值
+        bytes 紧凑的 UTF-8 JSON 字节串，可直接传给 hashed。
+
+    使用示例
+        from tianshu_runtime.artifacts import encoded
+
+        payload = encoded({"size": 1, "path": "score.py"})
+        assert payload == b'{"path":"score.py","size":1}'
+    """
     return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()
 
 
 def hashed(data):
-    """计算内存中 data 字节串的 SHA-256，返回用作制品标识的 64 位小写十六进制串。"""
+    """为内存中的一段内容计算 SHA-256，供文件去重和清单寻址使用。
+
+    输入参数
+        data (bytes | bytearray | memoryview) 要计算摘要的完整二进制内容。文本应先明确编码。
+
+    返回值
+        str 64 位小写十六进制摘要，内容相同则结果相同。
+
+    使用示例
+        from tianshu_runtime.artifacts import hashed
+
+        digest = hashed(b"abc")
+        assert digest == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+    """
     return hashlib.sha256(data).hexdigest()
 
 
 def hash_file(path):
-    """归档入库或离线核验时，按二进制读取 path 指向的文件，返回 SHA-256 十六进制串，避免整包驻留内存。"""
+    """流式计算磁盘文件的 SHA-256，供原件入库和恢复时核对完整性，无需一次性读取整个文件。
+
+    输入参数
+        path (pathlib.Path) 本地可读文件的路径。文件不存在或不可读时向调用方传递 OSError。
+
+    返回值
+        str 与对同一文件原始字节调用 hashed 一致的 64 位小写十六进制摘要。
+
+    使用示例
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from tianshu_runtime.artifacts import hash_file, hashed
+
+        with TemporaryDirectory() as folder:
+            source = Path(folder) / "score.py"
+            source.write_bytes(b"score = 42")
+            assert hash_file(source) == hashed(b"score = 42")
+    """
     with path.open("rb") as stream:
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
 def safe_path(value):
-    """在拼接文件树路径前检查包内相对路径 value。合法路径原样返回，越界片段、保留设备名等触发 ValueError。"""
+    """在拼接模型包内的相对路径前检查目录边界与跨平台文件名限制。
+    绝对路径、空段、点段、反斜杠、冒号及保留设备名等会触发 ValueError。此函数不检查磁盘文件是否存在。
+
+    输入参数
+        value (str) 用 / 分隔的非空包内相对路径，最多 512 个字符和 32 段，每段最多 160 个字符。
+
+    返回值
+        str 校验通过的原始路径，保留大小写和目录层次。
+
+    使用示例
+        from tianshu_runtime.artifacts import safe_path
+
+        assert safe_path("RiskModel/v1/score.py") == "RiskModel/v1/score.py"
+    """
     if not isinstance(value, str) or not value or len(value) > 512 or "\\" in value or ":" in value:
         raise ValueError("模型包路径无效")
     parts = value.split("/")
@@ -46,15 +103,47 @@ def safe_path(value):
 
 
 def safe_digest(value):
-    """在按摘要寻址前确认 value 恰为 64 位小写十六进制串。返回原串，格式错误抛出 ValueError。"""
+    """校验文件或版本标识能否用作摘要路径。格式错误时抛出 ValueError，文件内容仍需另行核验。
+
+    输入参数
+        value (str) 恰好由 64 个小写十六进制字符组成的 SHA-256 文本。
+
+    返回值
+        str 格式通过检查的原串，不会自动转小写或补齐长度。
+
+    使用示例
+        from tianshu_runtime.artifacts import hashed, safe_digest
+
+        digest = hashed(b"weights")
+        assert safe_digest(digest) == digest
+    """
     if not isinstance(value, str) or not re.fullmatch("[0-9a-f]{64}", value):
         raise ValueError("制品摘要无效")
     return value
 
 
 def scan_file(path):
-    """将 path 指向的临时文件按块发送给部署配置的扫描服务。仅收到明确的 OK 应答才正常返回。
-    扫描未配置、拒绝文件或连接失败都会抛出异常，使调用方停止入库。
+    """把待入库文件以最多 64 KiB 的分块送往 ClamAV 扫描服务。
+    未配置服务或未收到明确的通过应答时抛出 ValueError，网络及文件读写问题会传递 OSError。
+    调用方应在异常时停止入库。
+
+    输入参数
+        path (pathlib.Path) 待扫描的可读临时文件。按原始字节读取，不修改文件。
+            部署时以 UPLOAD_ANTIVIRUS_HOST 指定扫描主机，UPLOAD_ANTIVIRUS_PORT 默认 3310。
+
+    返回值
+        None 表示扫描服务确认通过。拒绝或连接失败均通过异常报告。
+
+    使用示例
+        # 运行前先在环境中配置可访问的扫描服务。
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from tianshu_runtime.artifacts import scan_file
+
+        with TemporaryDirectory() as folder:
+            path = Path(folder) / "score.py"
+            path.write_text("def predict(data): return data", encoding="utf-8")
+            scan_file(path)  # 正常返回后才继续保存该文件。
     """
     host = os.environ.get("UPLOAD_ANTIVIRUS_HOST", "")
     if not host:
@@ -71,8 +160,27 @@ def scan_file(path):
 
 
 class ArtifactStore:
-    """管理单个节点的模型文件树和按内容去重的文件。先用 materialize 得到清单，再凭清单预览、导出或编辑。
-    编辑结果单独写入交换目录，已冻结的文件树仍可供在用版本读取。
+    """管理单个节点的不可变模型目录与按摘要去重的文件。先 materialize 取得清单，
+    再用清单预览、导出或提交变更。编辑结果单独写入交换目录，已发布版本继续使用原目录。
+
+    输入参数
+        data (pathlib.Path) 当前节点的可写数据目录，存放按摘要命名的 blobs 和只读 trees。
+        exchange (pathlib.Path) 共享交换目录。上游把原件按摘要放入 incoming，本类把下载文件写入 exports。
+        scan (Callable[[Path], None]) 首次存入新内容前调用的扫描函数。默认 scan_file，扫描不通过必须抛出异常。
+
+    返回值
+        ArtifactStore 可处理同一节点上多份模型包的存储实例。构造时创建本地内容目录、文件树目录与共享导出目录。
+
+    使用示例
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from tianshu_runtime.artifacts import ArtifactStore
+
+        with TemporaryDirectory() as folder:
+            root = Path(folder)
+            store = ArtifactStore(root / "node", root / "exchange")
+            assert store.blobs.is_dir() and store.trees.is_dir()
+            assert store.exports == root / "exchange" / "exports"
     """
     max_files = 4096
     max_file = 256 * 1024**2
@@ -80,7 +188,26 @@ class ArtifactStore:
     max_text = 1024 * 1024
 
     def __init__(self, data, exchange, scan=scan_file):
-        """data 存放节点文件树和内容，exchange 对接共享收件与导出目录。scan 接收新文件的临时路径，拒绝时应抛出异常。"""
+        """初始化本地存储和交换目录。可重复使用已有目录，收件目录 incoming 由上传方准备。
+
+        输入参数
+            data (pathlib.Path) 当前节点的可写数据目录，存放按摘要命名的 blobs 和只读 trees。
+            exchange (pathlib.Path) 共享交换目录。上游把原件按摘要放入 incoming，本类把下载文件写入 exports。
+            scan (Callable[[Path], None]) 首次存入新内容前调用的扫描函数。默认 scan_file，扫描不通过必须抛出异常。
+
+        返回值
+            None 设置当前实例的目录路径和扫描回调。仅构造实例不会发出扫描请求。
+
+        使用示例
+            from pathlib import Path
+            from tempfile import TemporaryDirectory
+            from tianshu_runtime.artifacts import ArtifactStore, scan_file
+
+            with TemporaryDirectory() as folder:
+                root = Path(folder)
+                store = ArtifactStore(root / "data", root / "shared", scan=scan_file)
+                assert store.inbox == root / "shared" / "incoming"
+        """
         self.trees = data / "trees"
         self.blobs = data / "blobs"
         self.inbox = exchange / "incoming"
@@ -90,8 +217,33 @@ class ArtifactStore:
             folder.mkdir(parents=True, exist_ok=True)
 
     def materialize(self, filename, digest):
-        """入口检查、预热和恢复共用此步骤。digest 指向收件区原件，filename 决定按单个脚本、ZIP 或 TAR 读取。
-        核验原件、展开大小和文件路径后返回含 treeDigest 和 files 的清单。普通外层目录可去除，Python 包名保留。
+        """核验收件区原件，逐项检查并扫描新文件，然后生成可复用的只读文件树。
+        只含一层公共外目录时可去掉该目录，带 __init__.py 的包保留包名。
+        原件缺失、摘要不符、越界路径、特殊文件或解包超限时拒绝发布。
+
+        输入参数
+            filename (str) 上传时的原文件名，后缀决定按 .py、.zip、.tar、.tar.gz 或 .tgz 解析。
+            digest (str) 原件字节的 SHA-256 小写十六进制串，也是 incoming 目录中的文件名。
+
+        返回值
+            dict 包含 treeDigest 和按路径排序的 files。每项含 path、size（字节）和 sha256。
+                treeDigest 按展开后的清单计算，和上传原件的 digest 含义不同。
+
+        使用示例
+            # 扫描服务已配置。这里用一个临时收件区模拟上传方按摘要放置原件。
+            from pathlib import Path
+            from tempfile import TemporaryDirectory
+            from tianshu_runtime.artifacts import ArtifactStore, hashed
+
+            with TemporaryDirectory() as folder:
+                root = Path(folder)
+                store = ArtifactStore(root / "node", root / "exchange")
+                store.inbox.mkdir()
+                content = b"def predict(data): return data"
+                digest = hashed(content)
+                (store.inbox / digest).write_bytes(content)
+                manifest = store.materialize("score.py", digest)
+                assert manifest["files"][0]["sha256"] == digest
         """
         archive = self.inbox / safe_digest(digest)
         if archive.is_symlink() or not archive.is_file() or archive.stat().st_size > self.max_total or hash_file(archive) != digest:
@@ -100,8 +252,25 @@ class ArtifactStore:
         total = 0
 
         def store(path, size, stream):
-            """读取条目 stream 时按声明的 size 字节核对长度，累计展开体积并检查 path。
-            对新内容执行扫描和原子入库，再将路径、字节数及摘要追加到 entries。异常时清理临时文件。
+            """读取并核对一个文件条目。它会把字节数计入当前包的展开总量，校验 Python 源码并扫描未入库内容。
+            实际长度不符或超过限制时中止处理，通过 finally 清理临时文件。
+
+            输入参数
+                path (str) 条目在包内的相对路径，写入前按 safe_path 的规则检查。
+                size (int) 声明的解压后字节数，单文件最多 256 MiB，整个包最多 1 GiB。
+                stream (BinaryIO) 位于条目起始位置的二进制流，读完声明长度后须到达结尾。
+
+            返回值
+                None 成功时把 path、size 和 sha256 追加到外层 entries，并按内容摘要保存文件。
+
+            使用示例
+                # 在 materialize 的条目读取循环中使用局部函数 store。
+                from io import BytesIO
+                from tianshu_runtime.artifacts import hashed
+
+                source = b"value = 42"
+                store("logic.py", len(source), BytesIO(source))
+                assert entries[-1]["sha256"] == hashed(source)
             """
             nonlocal total
             total += size
@@ -178,8 +347,19 @@ class ArtifactStore:
         return self._tree(entries)
 
     def _tree(self, entries):
-        """由 entries 中的路径、长度和文件摘要生成稳定清单。拒绝缺少脚本、覆盖平台模块或跨平台文件名冲突的包。
-        按清单摘要加锁，复用已有目录或原子发布只读文件，返回目录摘要及按路径排序的条目。
+        """将已校验的文件条目按路径排序，计算目录摘要，然后加锁复用或发布只读文件树。
+        缺少 .py 脚本、覆盖平台模块、大小写或 Unicode 归一化后路径冲突时抛出 ValueError。
+
+        输入参数
+            entries (list[dict]) 由 materialize 生成的条目。每项包含 path、size 和 sha256，内容须已在本地 blobs 中。
+
+        返回值
+            dict 包含 treeDigest 和排序后的 files。最终目录位于 self.trees / treeDigest。
+
+        使用示例
+            # store 是当前 ArtifactStore，manifest 来自该实例的 materialize 调用。
+            reused = store._tree(list(reversed(manifest["files"])))
+            assert reused["treeDigest"] == manifest["treeDigest"]
         """
         entries = sorted(entries, key=lambda entry: entry["path"])
         if not any(e["path"].endswith(".py") for e in entries):
@@ -214,7 +394,21 @@ class ArtifactStore:
         return {"treeDigest": digest, "files": entries}
 
     def read(self, tree, path):
-        """文本预览按 tree 清单中的 path 读取内容，返回带 text 的文件条目。缺失、超过 1 MiB、含空字符或非 UTF-8 时失败。"""
+        """按清单读取 UTF-8 文本预览。文件不存在、超过 1 MiB、包含空字符或无法按 UTF-8 解码时失败。
+
+        输入参数
+            tree (dict) materialize 返回的受信清单，含 treeDigest 和 files，必须来自当前存储。
+            path (str) 清单内的相对路径，大小写须与 files 中的 path 一致。
+
+        返回值
+            dict 保留原条目的 path、sha256、size，增加解码后的 text 字段。原清单不会被修改。
+
+        使用示例
+            # store 是当前 ArtifactStore，manifest 是含 score.py 的文件清单。
+            entry = store.read(manifest, "score.py")
+            assert entry["path"] == "score.py"
+            assert len(entry["text"].encode("utf-8")) == entry["size"]
+        """
         entry = next((e for e in tree["files"] if e["path"] == safe_path(path)), None)
         if not entry or entry["size"] > self.max_text:
             raise ValueError("文件不存在或超过文本预览限制")
@@ -224,7 +418,24 @@ class ArtifactStore:
         return {**entry, "text": content.decode("utf-8")}
 
     def export(self, tree, path):
-        """下载时把 tree 中 path 对应的文件按摘要发布到共享导出区，返回含摘要和大小的条目，供调用方定位下载内容。"""
+        """将清单选中的原始文件按内容摘要发布到共享导出目录。相同摘要的文件可直接复用。
+        未找到指定条目时抛出 ValueError。
+
+        输入参数
+            tree (dict) materialize 返回的受信清单，含 treeDigest 和 files，必须来自当前存储。
+            path (str) 待导出的单个文件在清单内的相对路径，可指向文本或二进制文件。
+
+        返回值
+            dict 含 path、sha256 和 size。用 sha256 从 exports 目录定位文件，文件正文不包含在返回值中。
+
+        使用示例
+            # store 是当前 ArtifactStore，manifest 是含 score.py 的文件清单。
+            from tianshu_runtime.artifacts import hash_file
+
+            entry = store.export(manifest, "score.py")
+            download = store.exports / entry["sha256"]
+            assert hash_file(download) == entry["sha256"]
+        """
         path = safe_path(path)
         entry = next((e for e in tree["files"] if e["path"] == path), None)
         if not entry:
@@ -244,8 +455,25 @@ class ArtifactStore:
         return entry
 
     def change(self, tree, changes):
-        """在 tree 清单副本上依次应用 changes 的 1 至 128 项增删、移动或替换，修改既有文件前核对旧摘要。
-        内容相同返回 noChange 标志，否则导出新 ZIP 并返回 packageDigest 和字节数 size。失败不会改写原树。
+        """按顺序把编辑操作应用到清单副本，发生变化时生成新的 ZIP。原文件树和正在使用的版本保持不变。
+        旧摘要不匹配、路径非法或目标已存在时抛出 ValueError，调用方应重新核对清单。
+
+        输入参数
+            tree (dict) materialize 返回的受信清单，含 treeDigest 和 files，必须来自当前存储。
+            changes (list[dict]) 1 至 128 项操作，均含 op 和 path。修改已有项还要传 expectedOldSha256。
+                ADD_TEXT、REPLACE_TEXT 传 text，ADD_FILE、REPLACE_FILE 传收件区文件的 sourceDigest。
+                MOVE 另传目标路径 target，REMOVE 只删除指定项。
+
+        返回值
+            dict 无变化时仅含 noChange=True，否则含 packageDigest 和 size（字节）。新包存入 exports，尚未发布为模型。
+
+        使用示例
+            # store 是当前 ArtifactStore，manifest 是含 score.py 的文件清单。
+            entry = store.read(manifest, "score.py")
+            edit = {"op": "REPLACE_TEXT", "path": entry["path"],
+                    "expectedOldSha256": entry["sha256"], "text": entry["text"] + "\\n# v2"}
+            changed = store.change(manifest, [edit])
+            assert (store.exports / changed["packageDigest"]).stat().st_size == changed["size"]
         """
         import io
         if not isinstance(changes, list) or not 0 < len(changes) <= 128:

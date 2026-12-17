@@ -13,7 +13,24 @@ from tianshu_runtime import wire
 
 
 def windows_execution_path(path):
-    """Windows 启动前将解释器或模型目录 path 转成常规绝对路径，优先返回系统短路径以兼容原生加载器，无法获取时回退到原绝对路径。"""
+    """仅供 Windows 启动器使用。移除扩展路径前缀并优先采用系统提供的短路径，
+    让 CPython 和原生模型加载器能使用同一解释器或模型目录。
+
+    输入参数
+        path (Path) 解释器文件或模型根目录，先转成绝对路径。
+
+    返回值
+        Path 常规 Windows 路径，系统不提供短路径时沿用移除扩展前缀后的绝对路径。
+
+    使用示例
+        import sys
+        from pathlib import Path
+        from tianshu_runtime.transport import windows_execution_path
+
+        # 仅在 Windows 上检查当前解释器的启动路径。
+        python = windows_execution_path(Path(sys.executable))
+        assert python.is_file()
+    """
     from tianshu_runtime.windows_job import short_path
     # Native Java and ML loaders need a conventional path. CPython inherits its spelling in sys.prefix.
     value = str(path.absolute())
@@ -25,8 +42,26 @@ def windows_execution_path(path):
 
 
 def environment(python, temp, threads):
-    """给 Worker 生成独立的环境变量字典。按解释器 python 设置可执行文件搜索路径，把用户目录和临时目录指向 temp，
-    再用 threads 设置各数值库的线程数。仅继承必要的系统变量，避免把主管或软件源的凭据传给模型。
+    """为单个 Worker 构造独立环境，将用户目录和临时目录指向本代私有目录。
+    仅继承必要的系统、区域和 Java 设置，不复制主管的访问令牌和软件源配置。
+
+    输入参数
+        python (Path) 对应版本的解释器路径，用于构建可执行文件及原生依赖搜索路径。
+        temp (str) 本代 Worker 的临时目录绝对路径，启动前必须已创建。
+        threads (int) 每个原生计算库允许使用的线程数，由主管校验为正整数。
+
+    返回值
+        dict[str, str] 可传给子进程 env 参数的新映射，包含 PATH、临时目录及计算库线程设置。
+
+    使用示例
+        import sys
+        import tempfile
+        from pathlib import Path
+        from tianshu_runtime.transport import environment
+
+        with tempfile.TemporaryDirectory() as temp:
+            env = environment(Path(sys.executable), temp, 2)
+            assert env["OMP_NUM_THREADS"] == "2" and env["HOME"] == temp
     """
     keep = ("SYSTEMROOT", "WINDIR", "COMSPEC", "LANG", "LC_ALL", "TZ", "JAVA_HOME")
     env = {k: os.environ[k] for k in keep if os.environ.get(k)}
@@ -44,10 +79,66 @@ def environment(python, temp, threads):
 
 
 class WorkerProcess:
-    """管理单个 Worker 从启动到回收的资源。主管用 start 创建实例，顺序调用 exchange 完成准备和预测，最后用 stop 释放进程树。"""
+    """管理一代 Worker 的进程树、私有通信和用户日志管道。通常使用异步工厂 start，
+    再按顺序发送 prepare 和 infer，退出时在 finally 中调用 stop。直接构造仅用于启动器接管资源。
+
+    输入参数
+        process (asyncio.subprocess.Process) 已由启动器创建、标准输出和错误已合并到管道的子进程。
+        temp (tempfile.TemporaryDirectory) 本代私有目录，由 stop 在进程树退出后清理。
+        parent_socket (socket.socket) 主管持有的非阻塞套接字。
+        child_socket (socket.socket) 子进程端套接字，POSIX 在启动后关闭本地副本，Windows 首次通信时转交。
+
+    返回值
+        WorkerProcess 已开始监听子进程退出并排空日志的实例，模型是否就绪还要根据准备响应判断。
+
+    使用示例
+        import sys
+        import tempfile
+        from pathlib import Path
+        from tianshu_runtime import wire
+        from tianshu_runtime.transport import WorkerProcess
+
+        # 在异步函数内运行。示例只加载自己的临时模型，退出时回收该进程树。
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "algorithm.py").write_text('def predict(data): return {"score": data["n"] * 2}', encoding="utf-8")
+            worker = await WorkerProcess.start(Path(sys.executable), root, threads=1, memory_limit=0)
+            try:
+                entry = {"kind": "FUNCTION", "target": "algorithm:predict", "inputMode": "PAYLOAD"}
+                options = wire.encode({"config": {"entrypoint": entry}, "memoryLimitBytes": 0,
+                                       "maxInputBytes": 4096, "maxOutputBytes": 4096})
+                status, contract = await worker.exchange("prepare", "", "", options, wire.MAX_CONTROL)
+                assert status["kind"] == "SUCCESS"
+                status, body = await worker.exchange("infer", "t-1", "a-1", b'{"n": 4}', 4096)
+                assert status["kind"] == "SUCCESS" and wire.decode(body)["score"] == 8
+            finally:
+                await worker.stop(graceful=True, grace=0.3)
+    """
     def __init__(self, process, temp, parent_socket, child_socket):
-        """接管子进程 process、临时目录 temp 和套接字对 parent_socket、child_socket，分配本代唯一标识。
-        立即启动进程退出监听和日志读取任务，避免模型导入前的输出堵塞通信。
+        """接管启动器创建的子进程、临时目录和套接字对，分配本代唯一标识。
+        构造时须有正在运行的事件循环，以便立即监听退出并排空用户日志，避免启动阶段被管道阻塞。
+
+        输入参数
+            process (asyncio.subprocess.Process) 已由启动器创建、标准输出和错误已合并到管道的子进程。
+            temp (tempfile.TemporaryDirectory) 本代私有目录，由 stop 在进程树退出后清理。
+            parent_socket (socket.socket) 主管持有的非阻塞套接字。
+            child_socket (socket.socket) 子进程端套接字，POSIX 在启动后关闭本地副本，Windows 首次通信时转交。
+
+        返回值
+            None 初始化当前实例和两个后台任务，套接字在首次 exchange 时接入事件循环。
+
+        使用示例
+            from tianshu_runtime.transport import WorkerProcess
+
+            # 在 POSIX 的异步启动器中，process 已创建独立进程组并继承 child 的描述符。
+            # temp 是本代 TemporaryDirectory，parent 和 child 是专用套接字对。
+            parent.setblocking(False)
+            worker = WorkerProcess(process, temp, parent, child)
+            child.close()
+            try:
+                print(worker.generation)
+            finally:
+                await worker.stop(graceful=False, grace=0.3)
         """
         self.process = process
         self.temp = temp
@@ -62,9 +153,31 @@ class WorkerProcess:
 
     @classmethod
     async def start(cls, python, root, threads, memory_limit):
-        """用解释器 python 在模型目录 root 启动后台进程，threads 限制原生库线程数，memory_limit 以字节计。
-        Windows 先将挂起的进程纳入 Job，POSIX 使用独立进程组，Linux 内存上限由后续准备消息下发。
-        返回已启动的进程实例，调用方还须完成 prepare 交换才能预测。
+        """用隔离模式启动模型解释器，建立私有套接字和临时目录。Windows 先把挂起进程加入作业再恢复主线程，
+        POSIX 使用独立进程组，Linux 的内存上限由准备消息另行下发。启动时的系统错误会向上传播。
+
+        输入参数
+            python (Path) 已确认的模型环境解释器文件。
+            root (Path) 已审核的模型根目录，将作为子进程工作目录。
+            threads (int) 单进程各原生计算库的线程数。
+            memory_limit (int) Windows 作业的内存上限，单位为字节，零表示不追加限制。
+
+        返回值
+            WorkerProcess 启动完成的进程实例。首次通信必须为 prepare，成功后才能提交预测。
+
+        使用示例
+            import sys
+            import tempfile
+            from pathlib import Path
+            from tianshu_runtime.transport import WorkerProcess
+
+            # 在异步函数中仅检查进程启动。示例未加载模型，使用非优雅关闭回收本次进程。
+            with tempfile.TemporaryDirectory() as directory:
+                worker = await WorkerProcess.start(Path(sys.executable), Path(directory), 1, 0)
+                try:
+                    print(worker.process.pid)
+                finally:
+                    await worker.stop(graceful=False, grace=0.3)
         """
         temp = tempfile.TemporaryDirectory(prefix="tianshu-worker-")
         parent, child = socket.socketpair()
@@ -110,13 +223,41 @@ class WorkerProcess:
         return worker
 
     async def _discard_user_logs(self):
-        """进程启动时自动读取合并后的标准输出和错误流，直到管道关闭。仅累加 log_bytes，不保存模型输出正文。"""
+        """构造器自动启动的唯一日志读取任务，按块排空合并后的标准输出和错误管道，直到读取到文件尾。
+        不得为同一管道并发启动另一个读取任务。
+
+        输入参数
+            无
+
+        返回值
+            None 累加 log_bytes 字节数，丢弃原始内容，不保存客户日志。
+
+        使用示例
+            # 在异步清理阶段使用构造器已为 worker 启动的 _discard_user_logs 任务。
+            # worker 为本次 WorkerProcess，进程树已经退出，日志管道已关闭。
+            await worker.logs
+            discarded_bytes = worker.log_bytes
+            assert worker.logs.done() and discarded_bytes >= 0
+        """
         # Drain native and Python logs independently. Count bytes, retain zero customer text.
         while data := await self.process.stdout.read(64 * 1024):
             self.log_bytes += len(data)
 
     def usage(self):
-        """供主管采样 CPU 秒数和内存字节数。Windows 返回作业峰值提交量，Linux 返回当前及峰值驻留内存，进程信息已消失时可返回空字典。"""
+        """读取当前 Worker 的资源消耗。Windows 通过作业对象统计进程树，Linux 从进程状态文件提取主进程计数。
+        在进程清理前采样，避免对已关闭的 Windows 句柄查询。
+
+        输入参数
+            无
+
+        返回值
+            dict[str, int | float] cpuSeconds 为 CPU 秒数。Linux 还含 rssBytes 和 sumPeakRssBytes，Windows 含 sumPeakJobCommitBytes。进程信息缺失时可为空。
+
+        使用示例
+            # worker 为当前仍存活的 WorkerProcess。
+            usage = worker.usage()
+            cpu_seconds = usage.get("cpuSeconds", 0.0)
+        """
         if self.job:
             return self.job.usage()
         proc = Path("/proc") / str(self.process.pid)
@@ -133,8 +274,30 @@ class WorkerProcess:
             return {}
 
     async def exchange(self, op, task, attempt, content, max_response):
-        """向本代 Worker 发送操作 op、任务 task、尝试标识 attempt 和原始载荷 content。首次调用时建立私有连接。
-        max_response 限制响应体字节数。校验代次、任务归属与结果格式后返回响应头和字节串，协议异常时拒绝交付结果。
+        """独占通道完成一轮收发，首次使用时接入套接字。Windows 还会核对通道接收者属于当前作业。
+        进程提前结束可抛出 EOFError，长度、身份或结果结构不符时抛出 wire.ProtocolError。调用方负责设置等待期限。
+
+        输入参数
+            op (str) 操作名称，首帧为 prepare，后续为 infer 或 shutdown。
+            task (str) 推理任务标识，准备和关闭时传空串。
+            attempt (str) 本次尝试标识，准备和关闭时传空串。
+            content (bytes) 按操作编码的 JSON 字节，关闭时传空字节串。
+            max_response (int) 允许接收的正文最大字节数，关闭时为零。
+
+        返回值
+            tuple[dict[str, object], bytes] 返回已验证的控制头与原始正文，kind 表明结果类别，retire 为真时须回收进程。
+
+        使用示例
+            import asyncio
+            from tianshu_runtime import wire
+
+            # worker 是已经完成 prepare 且当前独占的 WorkerProcess，模型接受 n 字段。
+            async with asyncio.timeout(3):
+                header, raw = await worker.exchange("infer", "order-9", "try-1", wire.encode({"n": 2}), 4096)
+            if header["kind"] == "SUCCESS":
+                print(wire.decode(raw))
+            if header["retire"]:
+                await worker.stop(graceful=False, grace=0.3)
         """
         if self.writer is None:
             if self.job:
@@ -169,8 +332,20 @@ class WorkerProcess:
         return head, await reader.readexactly(body_size)
 
     async def stop(self, graceful, grace):
-        """主管回收进程时调用。graceful 为真时先请求执行关闭钩子，消息交换与退出等待各以 grace 秒为限。
-        随后终止残余进程树，关闭通道，等待日志任务和子进程退出，最后删除临时目录。
+        """停止本代 Worker。可先请求关闭钩子，再终止残留的整棵进程树、关闭通道并等待日志任务和进程退出。
+        仅由持有该实例的维护任务收尾时调用一次，避免并发通信或重复关闭句柄。
+
+        输入参数
+            graceful (bool) 正常退池时传 True，超时、取消或故障进程传 False 直接清理。
+            grace (float) 优雅关闭的等待秒数，关闭消息交换与等待退出分别使用该时限，后续进程树清理不计入。
+
+        返回值
+            None 释放本代进程、作业或进程组、套接字、日志管道及私有临时目录。
+
+        使用示例
+            # worker 是维护任务独占的 WorkerProcess，已完成准备且不再接收新请求。
+            await worker.stop(graceful=True, grace=0.3)
+            assert worker.process.returncode is not None
         """
         if graceful and self.process.returncode is None:
             try:

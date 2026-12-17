@@ -22,7 +22,26 @@ from .wheelhouse import CPU_PROFILES, SCATTER, Wheelhouse, scope, wheel_name
 
 
 def atomic_json(path, value):
-    """将可序列化的 value 写入 path 同目录的临时文件，刷新到磁盘后原子替换目标，避免其他副本读到不完整的清单或作业状态。"""
+    """将配置或作业状态编码为 JSON，在目标目录创建临时文件，刷新并同步到磁盘后原子替换目标。
+    写入失败时清理临时文件并传播异常，避免其他副本读到尚未写完的记录。
+
+    输入参数
+        path (pathlib.Path) 目标 JSON 文件路径，缺失的父目录自动创建，同名旧文件会被替换。
+        value (object) 可由平台 JSON 编码器序列化的记录，例如版本描述或构建状态。
+
+    返回值
+        None 成功后 path 指向新内容。
+
+    使用示例
+        import json
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from tianshu_runtime.environments import atomic_json
+        with TemporaryDirectory() as temp:
+            path = Path(temp) / "jobs" / "state.json"
+            atomic_json(path, {"status": "ready"})
+            assert json.loads(path.read_bytes()) == {"status": "ready"}
+    """
     path.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as out:
         tmp = Path(out.name)
@@ -37,8 +56,22 @@ def atomic_json(path, value):
 
 
 def run(args, cwd=None, **settings):
-    """环境构建器传入命令参数列表 args、工作目录 cwd 和额外环境变量 settings。仅向 uv 传递受管索引凭据。
-    成功返回去除首尾空白的标准输出。非零退出时遮蔽诊断中的 URL 和索引密码并抛出 ValueError，超时上限 900 秒。
+    """以环境构建器限定的环境变量执行受信命令，只有 uv 自动继承受管索引凭据。运行上限 900 秒。
+    非零退出时过滤诊断尾部的 URL 和已继承的索引密码后抛出 ValueError，超时则传播 TimeoutExpired。
+
+    输入参数
+        args (list[str | pathlib.Path]) 命令参数列表，首项为可执行文件，不经过 shell 解析。
+        cwd (str | pathlib.Path | None) 子进程的工作目录，默认 None 表示沿用当前目录。
+        settings (dict[str, str]) 以额外关键字传入的环境变量，覆盖同名默认值，仅可来自可信部署配置。
+
+    返回值
+        str 按 UTF-8 解码并去除首尾空白的标准输出。
+
+    使用示例
+        import sys
+        from tianshu_runtime.environments import run
+        version = run([sys.executable, "-I", "-c", "import platform; print(platform.python_version())"])
+        assert version.startswith("3.12.")
     """
     # Jobs receive deployer-supplied uv networking settings, never model-supplied options.
     env = {k: v for k, v in os.environ.items() if k in {
@@ -60,17 +93,65 @@ def run(args, cwd=None, **settings):
 
 
 def interpreter(prefix):
-    """根据操作系统拼出虚拟环境 prefix 下的 Python 可执行文件路径，供安装依赖和启动 Worker 使用。"""
+    """按当前操作系统拼接虚拟环境中的 Python 启动路径，供安装依赖和启动 Worker 使用。此处不创建环境或检查文件是否存在。
+
+    输入参数
+        prefix (pathlib.Path) 虚拟环境根目录。
+
+    返回值
+        pathlib.Path Windows 使用 Scripts/python.exe，其他平台使用 bin/python。
+
+    使用示例
+        from pathlib import Path
+        from tianshu_runtime.environments import interpreter
+        assert interpreter(Path("env")).name in {"python", "python.exe"}
+    """
     return prefix / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
 
 
 class Environments:
-    """管理共享的冻结环境与每个节点的独立安装。build 返回项目可用的版本描述，resolve 通过版本 ID 取回描述和解释器。
-    相同内容可复用安装目录，版本 ID 还绑定所属项目和环境名。
+    """管理共享冻结制品及节点本地安装。初始化时准备精确版本的解释器和平台 SDK，build 发布版本，resolve 按项目恢复。
+    同一内容可复用安装目录，版本主键还绑定项目与环境名称。初始化可能建立目录、归档解释器并离线构建 SDK。
+
+    输入参数
+        root (str | pathlib.Path) 可读写的共享根目录，保存解释器、SDK、Wheel、锁文件和版本目录。
+        version (str) 受管 CPython 的完整 3.12 补丁版本，须与解释器实际版本一致。
+        installs (str | pathlib.Path | None) 节点本地的虚拟环境安装根目录，默认使用 root 下的 installed。
+
+    返回值
+        Environments 绑定当前平台指纹、解释器和 Wheel 兼容标签顺序的环境管理器实例。
+
+    使用示例
+        # 需已安装 uv 与受管 CPython 3.12.12。示例在临时目录准备解释器和 SDK，退出后清理。
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from tianshu_runtime.environments import Environments
+        with TemporaryDirectory() as temp:
+            root = Path(temp)
+            envs = Environments(root / "state", "3.12.12")
+            assert envs.catalog(11) == []
     """
     def __init__(self, root, version, installs=None):
-        """用 root 保存制品和目录记录，installs 指定节点安装位置，省略时落在 root 下。version 必须精确到 CPython 3.12 的补丁版本。
-        准备受管解释器和 SDK，计算基座摘要并按目标解释器偏好排列 Wheel 标签，后续构建和恢复都以此为准。
+        """建立版本目录和节点安装目录，定位 uv 与受管 CPython，准备 SDK 后计算基座摘要和目标解释器的 Wheel 标签顺序。
+        版本格式不合法、缺少受管工具或冻结制品校验失败时中止初始化。
+
+        输入参数
+            root (str | pathlib.Path) 可读写的共享根目录，保存解释器、SDK、Wheel、锁文件和版本目录。
+            version (str) 受管 CPython 的完整 3.12 补丁版本，须与解释器实际版本一致。
+            installs (str | pathlib.Path | None) 节点本地的虚拟环境安装根目录，默认使用 root 下的 installed。
+
+        返回值
+            None 在实例中登记 python、runtime、sdk、base_digest、tags 及仓库路径。初始化会写入本地或共享缓存。
+
+        使用示例
+            # 需已安装 uv 与受管 CPython 3.12.12。示例在临时目录准备解释器和 SDK，退出后清理。
+            from pathlib import Path
+            from tempfile import TemporaryDirectory
+            from tianshu_runtime.environments import Environments
+            with TemporaryDirectory() as temp:
+                root = Path(temp)
+                envs = Environments(root / "state", "3.12.12", installs=root / "node")
+                assert envs.python.is_file() and envs.runtime["version"] == "3.12.12"
         """
         self.root = Path(root).resolve()
         self.installs = Path(installs or self.root / "installed").resolve()
@@ -96,8 +177,25 @@ class Environments:
         self.tags = {tag: i for i, tag in enumerate(taglist)}
 
     def _sdk(self):
-        """为当前 SDK 源码与构建配置查找已核验的 Wheel。缓存缺失或摘要不符时加锁离线构建，返回入库后的文件描述。
-        Wheel 摘要参与基座摘要计算，源码变动可能改变现有环境的可用性。
+        """按 SDK 源文件与构建配置的内容摘要定位已核验的 Wheel。缓存缺失或内容不符时持锁离线构建，写入制品仓库并原子发布记录。
+        Wheel 摘要参与基座校验，已有环境可能因 SDK 变化而不再兼容。
+
+        输入参数
+            无
+
+        返回值
+            dict[str, object] 平台 SDK 的文件记录，包含 name、version、file、sha256 和兼容标签。
+
+        使用示例
+            # 需已安装 uv 与受管 CPython 3.12.12。示例在临时目录准备解释器和 SDK，退出后清理。
+            from pathlib import Path
+            from tempfile import TemporaryDirectory
+            from tianshu_runtime.environments import Environments
+            with TemporaryDirectory() as temp:
+                root = Path(temp)
+                envs = Environments(root / "state", "3.12.12")
+                sdk = envs._sdk()
+                assert sdk["name"] == "tianshu-model" and sdk["sha256"] == envs.sdk["sha256"]
         """
         source = Path(__file__).resolve().parent.parent / "tianshu"
         identity = hashed(b"".join((source / f).read_bytes().replace(b"\r\n", b"\n") for f in
@@ -123,16 +221,68 @@ class Environments:
             return row
 
     def register_wheel(self, project, path, expected=None):
-        """运维登记时将本地 path 和可选的批准摘要 expected 交给 Wheel 仓库核验，返回项目 project 的登记条目。项目 0 表示全局批准。"""
+        """把已审核的依赖交给仓库核验并登记为项目可用的私有 Wheel。禁止替换平台 SDK 或将同一项目下的同名文件重新指向不同内容。
+
+        输入参数
+            project (int | str) 所属项目的数字主键或十进制文本，0 表示全局。
+            path (str | pathlib.Path) 已审核的本地 Wheel 文件，须为普通文件且名称与包元数据一致。
+            expected (str | None) 通过独立渠道取得的批准 SHA-256 十六进制摘要，默认 None 表示不额外核对指定摘要。
+
+        返回值
+            dict[str, object] 通过校验并登记的 Wheel 元数据，包含文件名、包版本、摘要、兼容标签和可选的依赖声明。
+
+        使用示例
+            # 需已安装 uv 与受管 CPython 3.12.12。示例在临时目录准备解释器和 SDK，退出后清理。
+            # APPROVED_WHEEL 指向已审核的非 SDK 包，APPROVED_SHA256 是独立批准的摘要。
+            import os
+            from pathlib import Path
+            from tempfile import TemporaryDirectory
+            from tianshu_runtime.environments import Environments
+            with TemporaryDirectory() as temp:
+                root = Path(temp)
+                envs = Environments(root / "state", "3.12.12")
+                row = envs.register_wheel(11, os.environ["APPROVED_WHEEL"], os.environ["APPROVED_SHA256"])
+                assert row["sha256"] == os.environ["APPROVED_SHA256"]
+        """
         return self.store.register(project, path, expected)
 
     def private_wheels(self, project):
-        """运维按 project 查询可用的私有 Wheel，返回全局与该项目的登记记录列表，每条带所属项目。"""
+        """查询项目可选择的私有 Wheel，包含全局批准的包。仅列出登记记录，不执行依赖解析、下载或安装。
+
+        输入参数
+            project (int | str) 查询项目的数字主键或十进制文本，同时允许读取全局版本。
+
+        返回值
+            list[dict] 先全局、后项目的登记清单，projectId 为 None 时表示全局批准。
+
+        使用示例
+            # 需已安装 uv 与受管 CPython 3.12.12。示例在临时目录准备解释器和 SDK，退出后清理。
+            from pathlib import Path
+            from tempfile import TemporaryDirectory
+            from tianshu_runtime.environments import Environments
+            with TemporaryDirectory() as temp:
+                root = Path(temp)
+                envs = Environments(root / "state", "3.12.12")
+                rows = envs.private_wheels(11)
+                assert all(row["projectId"] in (None, 11) for row in rows)
+        """
         return self.store.private(project)
 
     @staticmethod
     def requirements(values):
-        """构建前将 values 中至多 200 个依赖声明解析为规范字符串，去重排序后返回。拒绝直接 URL 和不符合要求的输入。"""
+        """使用 packaging 解析每条依赖并规范化、去重和排序。拒绝直接 URL、多行输入、非列表或超过大小限制的声明。
+
+        输入参数
+            values (list[str]) 至多 200 条包版本要求，每条不超过 512 个字符，允许附带版本区间或环境标记。
+
+        返回值
+            list[str] 排序后的唯一依赖声明，非法要求将触发 ValueError 或其子类。
+
+        使用示例
+            from tianshu_runtime.environments import Environments
+            specs = Environments.requirements(["packaging==25.0", "packaging==25.0"])
+            assert specs == ["packaging==25.0"]
+        """
         if not isinstance(values, list) or len(values) > 200:
             raise ValueError("环境依赖最多 200 项")
         normalized = set()
@@ -146,8 +296,29 @@ class Environments:
         return sorted(normalized)
 
     def build(self, project, name, requirements, *, profile="custom"):
-        """为 project 下的环境名 name 合并 requirements 与 profile 模板，按受管来源解析依赖，冻结锁文件和目标平台 Wheel。
-        离线安装成功后发布并返回版本描述。id 用于按项目查找版本，envDigest 用于按内容复用制品和节点安装。
+        """合并模板与用户依赖，按受管软件源和目标平台选择二进制包，使用 uv 生成并复核锁文件。
+        缺失制品可能触发下载。锁定并离线安装成功后才发布目录记录，未批准来源、版本冲突或缺少兼容 Wheel 时失败。
+
+        输入参数
+            project (int | str) 所属项目的数字主键或十进制文本，0 表示全局。
+            name (str) 非空的环境展示名，最多 100 个字符，参与生成版本标识。
+            requirements (list[str]) 直接依赖声明，与 CPU 模板合并后仍受条数和来源限制。空列表可用于只需平台 SDK 的版本。
+            profile (str) 仅限关键字，默认 custom，可选 general-cpu 或 torch-pyg-cpu。
+
+        返回值
+            dict[str, object] 含 id、projectId、envDigest、dependencies、wheels 和锁文件摘要的版本描述。id 用于授权查询，envDigest 用于按内容复用安装。
+
+        使用示例
+            # 需已安装 uv 与受管 CPython 3.12.12。示例在临时目录准备解释器和 SDK，退出后清理。
+            # 实际构建一次只含 SDK 的测试环境，不额外请求第三方包。
+            from pathlib import Path
+            from tempfile import TemporaryDirectory
+            from tianshu_runtime.environments import Environments
+            with TemporaryDirectory() as temp:
+                root = Path(temp)
+                envs = Environments(root / "state", "3.12.12")
+                desc = envs.build(11, "标准库评分", [], profile="custom")
+                assert desc["projectId"] == 11 and len(desc["id"]) == 64
         """
         project = scope(project)
         if profile not in CPU_PROFILES:
@@ -235,8 +406,30 @@ class Environments:
         return desc
 
     def _freeze_wheels(self, lock, inventory, selected):
-        """根据 uv 解析后的 lock 与目标安装清单 inventory，逐包确定实际使用的二进制文件。
-        selected 中已绑定的文件直接登记，其余按平台标签优先级选择并校验下载，返回包名、版本、文件名和摘要列表。
+        """按锁文件和实际安装计划为每个包选定一个 Wheel。优先复用绑定的本地制品，其余按平台标签优先级选择并校验下载。
+        包名版本不匹配、来源不受信或找不到匹配当前 ABI 的文件时拒绝冻结。
+
+        输入参数
+            lock (dict[str, object]) 解析 uv.lock 后的结构，package 数组含每个版本及可供选择的 wheels。
+            inventory (dict[str, str]) 实际安装计划的规范包名到精确版本号的映射。
+            selected (dict[str, dict]) 已绑定的本地包名与核准制品记录，包含平台 SDK。
+
+        返回值
+            list[dict[str, str]] 按包名排列的文件清单，每项保留 name、version、file 和 sha256。
+
+        使用示例
+            # 需已安装 uv 与受管 CPython 3.12.12。示例在临时目录准备解释器和 SDK，退出后清理。
+            # 只演示已入库 SDK 的冻结分支，其他包可能触发受管下载。
+            from pathlib import Path
+            from tempfile import TemporaryDirectory
+            from tianshu_runtime.environments import Environments
+            with TemporaryDirectory() as temp:
+                root = Path(temp)
+                envs = Environments(root / "state", "3.12.12")
+                sdk = envs.sdk
+                package = {"name": sdk["name"], "version": sdk["version"]}
+                rows = envs._freeze_wheels({"package": [package]}, {sdk["name"]: sdk["version"]}, {sdk["name"]: sdk})
+                assert rows[0]["sha256"] == sdk["sha256"]
         """
         all_packages = {(canonicalize_name(p["name"]), p["version"]): p for p in lock["package"]}
         result = []
@@ -266,8 +459,28 @@ class Environments:
         return result
 
     def _install(self, digest, env):
-        """按环境摘要 digest 锁定最终安装目录。已就绪时返回解释器路径，否则按 env 的锁文件及 Wheel 摘要离线重建。
-        安装清单与依赖关系核验通过后才写就绪标记，供后续恢复复用。
+        """按环境内容摘要锁定本地目录。命中就绪标记和现存解释器时复用，否则核验锁文件并用 uv 清理、重建该摘要下的虚拟环境。
+        只从已验证的本地 Wheel 安装，完整依赖核对通过后才写入就绪标记。
+
+        输入参数
+            digest (str) 已验证的环境内容摘要 envDigest，须为 64 位十六进制文本。
+            env (dict[str, object]) 与摘要对应的冻结记录，至少包含锁文件摘要、项目配置摘要、wheels 和完整 dependencies。
+
+        返回值
+            pathlib.Path 可执行的节点虚拟环境解释器路径。缺失制品、哈希或安装清单不一致时抛出异常。
+
+        使用示例
+            # 需已安装 uv 与受管 CPython 3.12.12。示例在临时目录准备解释器和 SDK，退出后清理。
+            # 仅操作临时安装目录。正式使用时先通过 resolve 核对项目与版本归属。
+            from pathlib import Path
+            from tempfile import TemporaryDirectory
+            from tianshu_runtime.environments import Environments
+            with TemporaryDirectory() as temp:
+                root = Path(temp)
+                envs = Environments(root / "state", "3.12.12")
+                desc = envs.build(11, "离线安装", [])
+                exe = envs._install(desc["envDigest"], desc)
+                assert exe.is_file()
         """
         prefix = self.installs / safe_digest(digest)
         ready = prefix / ".tianshu-ready"
@@ -296,7 +509,27 @@ class Environments:
         return executable
 
     def _verify_inventory(self, executable, env):
-        """对 executable 所属环境运行离线依赖检查，再与 env 的完整包名和版本列表比较。不一致时抛出 ValueError。"""
+        """离线运行 uv pip check 检查依赖关系，再将实际安装的完整包名和版本与冻结清单逐项比较。多装、少装或版本不一致时抛出 ValueError。
+
+        输入参数
+            executable (pathlib.Path) 目标虚拟环境的 Python 可执行文件。
+            env (dict[str, object]) 冻结环境记录，dependencies 是排序后的包名与精确版本字符串列表。
+
+        返回值
+            None 校验通过时正常结束，只查询环境，不重新安装依赖。
+
+        使用示例
+            # 需已安装 uv 与受管 CPython 3.12.12。示例在临时目录准备解释器和 SDK，退出后清理。
+            from pathlib import Path
+            from tempfile import TemporaryDirectory
+            from tianshu_runtime.environments import Environments
+            with TemporaryDirectory() as temp:
+                root = Path(temp)
+                envs = Environments(root / "state", "3.12.12")
+                desc = envs.build(11, "依赖核验", [])
+                record, exe = envs.resolve(11, desc["id"])
+                envs._verify_inventory(exe, record)
+        """
         run([self.uv, "--offline", "--no-config", "pip", "check", "--python", executable])
         inventory = json.loads(run([self.uv, "--offline", "--no-config", "pip", "list", "--python", executable,
                                     "--format", "json"]))
@@ -305,7 +538,26 @@ class Environments:
             raise ValueError("离线安装的完整依赖清单与冻结环境不一致")
 
     def catalog(self, project):
-        """控制台按 project 列举版本时，只返回当前基座兼容且属于该项目或全局的描述列表。"""
+        """读取当前基座可见的已发布版本，过滤其他项目私有版本和基座不兼容的记录。仅根据目录筛选，不检查每份制品的实际内容。
+
+        输入参数
+            project (int | str) 查询项目的数字主键或十进制文本，同时允许读取全局版本。
+
+        返回值
+            list[dict[str, object]] 按目录文件名排序的版本描述，含 id、name、projectId 与 envDigest 等字段。
+
+        使用示例
+            # 需已安装 uv 与受管 CPython 3.12.12。示例在临时目录准备解释器和 SDK，退出后清理。
+            from pathlib import Path
+            from tempfile import TemporaryDirectory
+            from tianshu_runtime.environments import Environments
+            with TemporaryDirectory() as temp:
+                root = Path(temp)
+                envs = Environments(root / "state", "3.12.12")
+                desc = envs.build(11, "项目专用", [])
+                assert desc["id"] in {row["id"] for row in envs.catalog(11)}
+                assert envs.catalog(12) == []
+        """
         result = []
         for path in sorted(self.catalog_dir.glob("*.json")):
             desc = json.loads(path.read_bytes())
@@ -314,8 +566,27 @@ class Environments:
         return result
 
     def verify(self, project, version_id):
-        """运维指定 project 和版本 ID version_id 后，先恢复环境，再逐一核验解释器归档、锁文件、项目配置、所有 Wheel 与安装清单。
-        失败时抛出异常，成功返回环境、基座、解释器与 SDK 的摘要，以及 Wheel 数量和清单核验结果。
+        """按项目和版本标识解析环境，必要时离线恢复，然后复核解释器归档、锁文件、项目配置、全部 Wheel 和安装清单。
+        制品缺失、摘要不一致或依赖验证失败时抛出异常。
+
+        输入参数
+            project (int | str) 查询项目的数字主键或十进制文本，同时允许读取全局版本。
+            version_id (str) build 或 catalog 返回的 id，即绑定项目、环境名和内容的 64 位十六进制摘要。
+
+        返回值
+            dict[str, object] 含环境、基座、解释器和 SDK 摘要，wheelCount 为核验包数，inventoryVerified 为 True 表示完整清单一致。
+
+        使用示例
+            # 需已安装 uv 与受管 CPython 3.12.12。示例在临时目录准备解释器和 SDK，退出后清理。
+            from pathlib import Path
+            from tempfile import TemporaryDirectory
+            from tianshu_runtime.environments import Environments
+            with TemporaryDirectory() as temp:
+                root = Path(temp)
+                envs = Environments(root / "state", "3.12.12")
+                desc = envs.build(11, "环境验收", [])
+                report = envs.verify(11, desc["id"])
+                assert report["inventoryVerified"] and report["wheelCount"] == len(desc["wheels"])
         """
         env, executable = self.resolve(project, version_id)
         digest = env["envDigest"]
@@ -333,8 +604,27 @@ class Environments:
                 "sdkDigest": env["sdk"]["sha256"], "inventoryVerified": True}
 
     def resolve(self, project, version_id):
-        """模型加载时按项目 project 与版本 ID version_id 查找记录，复核归属、基座及内容摘要。
-        必要时在节点离线安装，返回版本描述和解释器路径。越权、版本缺失或摘要不符时拒绝加载。
+        """根据版本 ID 读取已发布描述，重新计算环境内容和版本标识，核对项目归属及当前基座。必要时会在节点上离线重建安装目录。
+        版本不存在、越权、基座不兼容或内容校验失败时拒绝加载。
+
+        输入参数
+            project (int | str) 查询项目的数字主键或十进制文本，同时允许读取全局版本。
+            version_id (str) build 或 catalog 返回的 id，即绑定项目、环境名和内容的 64 位十六进制摘要。
+
+        返回值
+            tuple[dict[str, object], pathlib.Path] 通过身份校验的版本描述和节点内可直接用于启动 Worker 的 Python 解释器路径。
+
+        使用示例
+            # 需已安装 uv 与受管 CPython 3.12.12。示例在临时目录准备解释器和 SDK，退出后清理。
+            from pathlib import Path
+            from tempfile import TemporaryDirectory
+            from tianshu_runtime.environments import Environments
+            with TemporaryDirectory() as temp:
+                root = Path(temp)
+                envs = Environments(root / "state", "3.12.12")
+                desc = envs.build(11, "运行环境", [])
+                record, exe = envs.resolve(11, desc["id"])
+                assert record["envDigest"] == desc["envDigest"] and exe.is_file()
         """
         path = self.catalog_dir / (safe_digest(version_id) + ".json")
         if not path.exists():

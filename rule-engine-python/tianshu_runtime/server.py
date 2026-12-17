@@ -33,46 +33,161 @@ RPC_MESSAGE_LIMIT = 8 << 20
 
 
 def document(value):
-    """将 value 编码为按键排序的 UTF-8 JSON，装入协议的 Document 返回，供管理 RPC 传递没有独立消息类型的结果。"""
+    """将管理接口的结构化结果按键排序，编码为紧凑的 UTF-8 JSON 并装入通用响应。非有限数或不可序列化的对象会导致编码失败。
+
+    输入参数
+        value (dict | list | str | int | float | bool | None) 要传给客户端的 JSON 数据，嵌套对象的键应为字符串。
+
+    返回值
+        pb.Document 其 json 字段为序列化后的字节串，客户端可直接用 json.loads 解码。
+
+    使用示例
+        import json
+        from tianshu_runtime.server import document
+
+        response = document({"required": 2, "missing": 0})
+        assert json.loads(response.json)["missing"] == 0
+    """
     return pb.Document(json=encoded(value))
 
 
 def model_key(message):
-    """从 protobuf 消息 message 的全部身份字段构造不可变 ModelKey，供版本查找、进程池调度及取消请求共用。"""
+    """把协议中的七项版本身份转换为进程池和任务表使用的不可变键。缺少任一字段或任一字段长度超过 256 个字符时抛出 ValueError。
+
+    输入参数
+        message (pb.ModelKey) Prepare 返回的完整模型身份，包含项目、模型、执行版本与摘要、环境版本与摘要和基座摘要。
+
+    返回值
+        ModelKey 保留全部原始字段，可用于查询当前版本的进程池或核对冻结记录。
+
+    使用示例
+        from tianshu_runtime.server import model_key
+
+        # prepared 是管理端成功调用 Prepare 得到的 pb.Prepared。
+        key = model_key(prepared.model)
+        assert key.execution_digest == prepared.model.execution_digest
+    """
     return ModelKey(**{field.name: getattr(message, field.name) for field in message.DESCRIPTOR.fields})
 
 
 def worker_revision(sources):
-    """对 sources 目录中参与模型执行的四个模块计算修订摘要，供模型冻结和恢复时核对。
-    仅经核验的中文文档字符串修订沿用原执行身份。任一模块再次变更时，返回完整文件内容计算出的新摘要。
+    """按文件名排序后计算 worker、wire、schema 和 contract 模块的联合修订摘要。计算前统一换行符。
+    仅经核验的中文文档字符串修订沿用原执行身份，其他修订使用完整文件内容计算出的摘要。
+
+    输入参数
+        sources (pathlib.Path) 存放这四个 Python 源文件的运行时包目录，只扫描该目录的直接子文件。
+
+    返回值
+        str 64 位小写十六进制修订标识，模型准备时纳入执行摘要，恢复时与冻结记录核对。
+
+    使用示例
+        from pathlib import Path
+        from tianshu_runtime import server
+
+        revision = server.worker_revision(Path(server.__file__).parent)
+        assert len(revision) == 64
     """
     revision = hashed(encoded([(p.name, hashed(p.read_bytes().replace(b"\r\n", b"\n")))
                                for p in sorted(sources.glob("*.py"))
                                if p.stem in {"worker", "wire", "schema", "contract"}]))
-    if revision == "9942986f0216255531ee4fb730f004f899e118e103c37b16ebab87d1301d7cd5":
+    if revision in (
+        "9942986f0216255531ee4fb730f004f899e118e103c37b16ebab87d1301d7cd5",
+        "998717b6ed348cfa071ecc029788a786b965f805aa158d2905d4acda8a64e2ad",
+    ):
         return "7dee3bc29ce50ec0df043f51f4b493dabd1db464029a6ecdcf007d235be686f6"
     return revision
 
 
 def checked_scope(project, model=None):
-    """将 project 和可选的 model 用于文件路径或项目查询前，检查其十进制 ID 格式。仅项目可为零，格式无效时抛出 ValueError。"""
+    """在拼接版本文件路径或查询项目资源前检查标识格式。拒绝前导零、负数和过长的标识，格式不符时抛出 ValueError。
+
+    输入参数
+        project (str) 项目主键的十进制文本，最多 19 位，单独的 0 表示全局范围。
+        model (str | None) 可选的正整数模型主键文本，最多 19 位。默认 None 表示仅检查项目。
+
+    返回值
+        None 校验通过后调用方可继续处理原标识，函数不会修改标识或检查访问权限。
+
+    使用示例
+        from tianshu_runtime.server import checked_scope
+
+        checked_scope("0")
+        checked_scope("17", model="5")
+    """
     if not re.fullmatch(r"0|[1-9]\d{0,18}", project) or (model is not None and not re.fullmatch(r"[1-9]\d{0,18}", model)):
         raise ValueError("模型或项目身份无效")
 
 
 class ControlBusy(ValueError):
-    """标记检查或预热通道已占满。管理事件将此异常记作 NOT_ACCEPTED，调用方可稍后重新发起请求。"""
+    """模型检查或预热通道没有空位时抛出此异常。管理事件将本次操作记为 NOT_ACCEPTED，调用方可在资源释放后重试。
+
+    输入参数
+        *args (object) 沿用 ValueError 的异常参数，通常传入一条指明繁忙通道的简短说明，避免包含模型输入或凭据。
+
+    返回值
+        ControlBusy 待抛出的异常实例，str(error) 可取得这次拒绝的原因。
+
+    使用示例
+        from tianshu_runtime.server import ControlBusy
+
+        # svc 是正在处理管理请求的 Service 实例。
+        if svc.control.locked():
+            raise ControlBusy("模型检查通道正忙")
+    """
     pass
 
 
 def secure(management=True):
-    """创建 gRPC 鉴权装饰器。management 默认选择管理凭据，线上推理与取消显式选用执行凭据，后者限制错误详情的返回。"""
+    """为异步 gRPC 方法选择凭据并统一转换异常。线上推理和取消使用执行凭据，仅向调用方返回受限的失败信息。
+
+    输入参数
+        management (bool) 默认为 True，使用服务的管理凭据。设为 False 时使用独立的线上执行凭据。
+
+    返回值
+        Callable 接收异步服务方法的装饰器，包装后的方法保留原始名称和参数签名。
+
+    使用示例
+        from tianshu_runtime.server import document, secure
+
+        # 在服务类中定义管理方法，gRPC 调用时由装饰器检查管理凭据。
+        @secure()
+        async def GetCapacity(self, request, context):
+            return document(self.supervisor.capacity())
+    """
     def decorate(fn):
-        """包装异步 RPC 实现 fn，返回保留原方法元数据的调用入口，统一处理身份检查和异常到 gRPC 状态的转换。"""
+        """绑定本次 secure 选择的鉴权模式，保留业务方法元数据，并把鉴权和异常处理放到异步调用入口。
+
+        输入参数
+            fn (Callable) 未绑定的异步服务方法，依次接收服务实例、请求消息及 gRPC 上下文。
+
+        返回值
+            Callable 包装后的异步方法，等待完成后得到原方法的协议响应。
+
+        使用示例
+            from tianshu_runtime.server import Service, secure
+
+            # 取未装饰的实现，展示类定义阶段如何生成执行凭据包装器。
+            decorate = secure(management=False)
+            guarded_infer = decorate(Service.Infer.__wrapped__)
+        """
         @wraps(fn)
         async def call(self, request, context):
-            """从 context 元数据验证 Bearer 凭据，通过后把 request 与原上下文交给业务方法并返回其响应。
-            鉴权失败、中间存储不可用、归档无效或模型执行异常时，通过 context.abort 结束本次 RPC。
+            """从调用元数据核验 Bearer 凭据，通过后调用原方法。鉴权失败、归档损坏、日志库不可用或模型调用失败时通过 context.abort 结束请求。
+
+            输入参数
+                request (google.protobuf.message.Message) 与被装饰方法匹配的请求，原样传入业务处理逻辑。
+                context (grpc.aio.ServicerContext) 当前调用上下文，提供 authorization 元数据和中止调用所需的状态通道。
+
+            返回值
+                google.protobuf.message.Message 等待原异步方法完成后得到的响应。调用中止时不会返回业务消息。
+
+            使用示例
+                from tianshu_runtime.protocol import runtime_pb2 as pb
+                from tianshu_runtime.server import Service, secure
+
+                # svc 是服务实例，context 是本次携带有效管理元数据的服务端上下文。
+                call = secure()(Service.GetProfiles.__wrapped__)
+                response = await call(svc, pb.Scope(project_id="17"), context)
             """
             ticket = dict(context.invocation_metadata()).get("authorization", "")
             expected = self.admin if management else self.execute
@@ -96,13 +211,59 @@ def secure(management=True):
 
 
 class Service(rpc.PythonRuntimeServicer):
-    """供 Java 调用的 Python Runtime 服务。管理端准备冻结环境和执行版本，线上与预览请求在相互独立的进程池中执行。
-    每个 RPC 的 request 是协议消息，context 提供入站凭据、调用期限和错误通道，业务结果通过对应的 protobuf 响应返回。
+    """向 Java 管理端和执行端提供异步 Python Runtime 服务。环境构建和版本记录由部署共享，线上与预览进程池独立调度。
+    每个 RPC 从上下文读取凭据，按请求期限处理调用。服务停止时应等待 close 完成资源回收。
+
+    输入参数
+        root (pathlib.Path) 部署共享状态根目录，保存作业、冻结版本、在线清单和生命周期事件。
+        local (pathlib.Path) 当前节点的工作目录，用于缓存文件树、冷版本标记及节点身份。
+        exchange (pathlib.Path) 与管理端共享的文件交换根目录，包含 incoming 收件区和 exports 导出区。
+        envs (Environments) 负责构建环境、检查项目归属并解析指定版本解释器的环境管理器。
+        supervisor (Supervisor) 本节点的线上进程主管，负责预热、调度和回收，服务另建预览主管。
+        admin (str) 管理 RPC 使用的 ASCII 令牌，至少 32 个字符，不含 Bearer 前缀。
+        execute (str) 线上预测和取消使用的 ASCII 令牌，至少 32 个字符，必须与 admin 不同。
+        store (ArtifactStore | None) 可注入的制品仓库，默认 None 时使用节点缓存和共享交换目录。
+        journal (LifecycleJournal | None) 仅限关键字传入的事件日志，默认 None 时根据 root 和 local 创建。
+
+    返回值
+        Service 已关联制品、日志和版本目录的服务实例，可用 rpc.add_PythonRuntimeServicer_to_server 注册到异步服务器。
+
+    使用示例
+        import grpc
+        from tianshu_runtime.protocol import runtime_pb2_grpc as rpc
+        from tianshu_runtime.server import Service, configured_supervisor
+
+        # root、local、exchange 为部署目录，envs 已就绪，admin 与 execute 是从密钥服务取得的独立令牌。
+        svc = Service(root, local, exchange, envs, configured_supervisor(), admin, execute)
+        server = grpc.aio.server()
+        rpc.add_PythonRuntimeServicer_to_server(svc, server)
     """
     def __init__(self, root, local, exchange, envs, supervisor, admin, execute, store=None, *, journal=None):
-        """root 存放部署共享作业和版本，local 存放节点缓存，exchange 用于交换文件。envs 管理解释器，supervisor 管理线上进程。
-        admin 与 execute 必须是不同且各至少 32 字符的凭据。可注入制品库 store 与事件日志 journal，默认按目录创建。
-        构造时另建预览池，读取在线版本清单并计算 Worker 修订，供后续恢复核验。
+        """检查两类凭据并建立作业和版本目录，加载已有的在线版本清单和 Worker 修订，为两类进程池绑定同一事件日志。
+        凭据过短或相同会抛出 ValueError。构造阶段只登记必需版本，启动服务后再调用 start_recovery 恢复进程。
+
+        输入参数
+            root (pathlib.Path) 部署共享状态根目录，保存作业、冻结版本、在线清单和生命周期事件。
+            local (pathlib.Path) 当前节点的工作目录，用于缓存文件树、冷版本标记及节点身份。
+            exchange (pathlib.Path) 与管理端共享的文件交换根目录，包含 incoming 收件区和 exports 导出区。
+            envs (Environments) 负责构建环境、检查项目归属并解析指定版本解释器的环境管理器。
+            supervisor (Supervisor) 本节点的线上进程主管，负责预热、调度和回收，服务另建预览主管。
+            admin (str) 管理 RPC 使用的 ASCII 令牌，至少 32 个字符，不含 Bearer 前缀。
+            execute (str) 线上预测和取消使用的 ASCII 令牌，至少 32 个字符，必须与 admin 不同。
+            store (ArtifactStore | None) 可注入的制品仓库，默认 None 时使用节点缓存和共享交换目录。
+            journal (LifecycleJournal | None) 仅限关键字传入的事件日志，默认 None 时根据 root 和 local 创建。
+
+        返回值
+            None 初始化实例并设置主管、预览池和共享清单状态，实例由 Service 构造调用返回。
+
+        使用示例
+            from tianshu_runtime.server import Service, configured_supervisor
+
+            # 在异步启动流程内，envs 与 journal 已按当前部署初始化，两个令牌从部署环境读取。
+            # root、local 是共享与节点目录，exchange 指向管理端交换区。
+            svc = Service(root, local, exchange, envs, configured_supervisor(),
+                          admin, execute, journal=journal)
+            print(svc.supervisor.capacity()["required"])
         """
         if min(len(admin), len(execute)) < 32 or hmac.compare_digest(admin, execute):
             raise ValueError("请配置两个不同的、至少 32 字符的管理与执行凭据")
@@ -128,12 +289,42 @@ class Service(rpc.PythonRuntimeServicer):
         self.worker_revision = worker_revision(Path(__file__).parent)
 
     def record_path(self, key):
-        """先校验 key 的项目、模型及执行摘要，再返回冻结记录所在的 JSON 文件路径。这里只定位记录，是否存在由读取方判断。"""
+        """校验项目、模型和执行摘要后定位冻结记录。路径无效时抛出 ValueError，此步骤不检查记录是否存在。
+
+        输入参数
+            key (ModelKey) 由 model_key(prepared.model) 得到的内部版本键，保留完整项目、模型、执行及环境身份。
+
+        返回值
+            pathlib.Path 共享版本目录下按项目主键、模型主键和执行摘要组织的 JSON 文件路径。
+
+        使用示例
+            from tianshu_runtime.server import model_key
+
+            # svc 是 Service 实例，prepared 是当前部署成功准备版本后返回的 pb.Prepared。
+            key = model_key(prepared.model)
+            path = svc.record_path(key)
+            exists = path.is_file()
+        """
         checked_scope(key.project_id, key.model_id)
         return self.records / key.project_id / key.model_id / (safe_digest(key.execution_digest) + ".json")
 
     def record(self, key):
-        """恢复、文件读取和回收前按 key 读取冻结记录，七项身份全部相符才返回完整记录。记录不存在或身份不符时抛出 ValueError。"""
+        """读取冻结记录并逐项核对七个身份字段。记录缺失或身份不匹配时抛出 ValueError，防止错误版本进入恢复、文件读取或退池流程。
+
+        输入参数
+            key (ModelKey) 由 model_key(prepared.model) 得到的内部版本键，保留完整项目、模型、执行及环境身份。
+
+        返回值
+            dict[str, object] 包含 key、filename、digest、source、tree、workerRevision 和 contractDigest 的完整记录。
+
+        使用示例
+            from tianshu_runtime.server import model_key
+
+            # svc 是 Service 实例，prepared 是当前部署成功准备版本后返回的 pb.Prepared。
+            key = model_key(prepared.model)
+            frozen = svc.record(key)
+            assert frozen["key"]["execution_digest"] == key.execution_digest
+        """
         path = self.record_path(key)
         if not path.is_file():
             raise ValueError("未找到冻结执行版本")
@@ -143,12 +334,38 @@ class Service(rpc.PythonRuntimeServicer):
         return row
 
     def cold_marker(self, key):
-        """为已退池的 key 返回本节点的冷版本标记路径。标记与共享冻结记录分开存放，其他副本可以继续使用同一模型。"""
+        """定位当前节点的冷版本标记。该标记独立于共享制品和冻结记录，单个节点退池不影响其他副本使用同一版本。
+
+        输入参数
+            key (ModelKey) 由 model_key(prepared.model) 得到的内部版本键，保留完整项目、模型、执行及环境身份。
+
+        返回值
+            pathlib.Path 节点 cold-drafts 下与共享版本记录具有相同相对路径的标记位置。此方法不创建或删除文件。
+
+        使用示例
+            from tianshu_runtime.server import model_key
+
+            # svc 是 Service 实例，prepared 是当前部署成功准备版本后返回的 pb.Prepared。
+            key = model_key(prepared.model)
+            marked_cold = svc.cold_marker(key).is_file()
+        """
         # Per-node residency. Frozen records and shared artifacts survive eviction.
         return self.local / "cold-drafts" / self.record_path(key).relative_to(self.records)
 
     async def close(self):
-        """服务停止时并行关闭线上池和预览池，等待已认领构建写入真实终态，最后记录停止事件并关闭事件日志。"""
+        """并行关闭线上池与预览池，等待已认领的环境构建写入真实终态，然后记录停止事件并关闭日志。调用前应先停止接收 RPC 和调度新作业。
+
+        输入参数
+            无
+
+        返回值
+            None 等待结束时两个主管已关闭，日志已执行最后一次写入和租约释放。
+
+        使用示例
+            # server 是已启动的异步 gRPC 服务器，svc 是其 Service，后台调度与恢复任务已停止。
+            await server.stop(5)
+            await svc.close()
+        """
         started = time.monotonic()
         await asyncio.gather(self.supervisor.close(), self.preview.close())
         if self.building is not None:
@@ -159,16 +376,69 @@ class Service(rpc.PythonRuntimeServicer):
 
     @secure()
     async def ReadLifecycleEvents(self, request, context):
-        """管理端从一个可读来源取回最多 request.limit 条事件，零按 100 条处理。响应含节点 ID、未确认事件及当前进程的丢弃数。"""
+        """管理端从一个可读来源获取一批未确认事件。读取保留原事件 ID，消费方持久化后再通过 AckLifecycleEvents 确认。
+
+        输入参数
+            request (pb.LifecycleReadRequest) limit 指定本批事件数上限，1 至 100 有效，传 0 或不填按 100 处理。
+            context (grpc.aio.ServicerContext) gRPC 提供的服务端上下文，读取管理凭据并在拒绝请求时中止调用。
+
+        返回值
+            pb.Document json 中的 nodeId 标识事件来源，events 为按入库顺序排列的事件，droppedSinceStart 为本进程累计丢弃数。
+
+        使用示例
+            import json
+            from tianshu_runtime.protocol import runtime_pb2 as pb
+
+            # stub 是已连接的异步 PythonRuntimeStub，admin 是携带管理令牌的 gRPC 调用元数据。
+            request = pb.LifecycleReadRequest(limit=25)
+            reply = await stub.ReadLifecycleEvents(request, metadata=admin, timeout=3)
+            batch = json.loads(reply.json)
+            print(batch["nodeId"], len(batch["events"]))
+        """
         return await self.journal_rpc(context, self.journal.read, request.limit or 100)
 
     @secure()
     async def AckLifecycleEvents(self, request, context):
-        """消费方持久化成功后，提交读取批次的 request.node_id 和已写入的 event_ids，返回实际确认并删除的记录数。"""
+        """确认已持久化的事件。把确认发回读取该批次的节点，使用原批次提供的来源标识。重复确认只计入这次实际删除的记录。
+
+        输入参数
+            request (pb.LifecycleAckRequest) node_id 沿用读取结果的 nodeId，event_ids 仅填写已成功消费的事件 ID，单次最多 100 个。
+            context (grpc.aio.ServicerContext) gRPC 提供的服务端上下文，读取管理凭据并在拒绝请求时中止调用。
+
+        返回值
+            pb.Document json 中的 acknowledged 为实际删除条数。没有匹配记录或来源由其他活动节点持有时为零。
+
+        使用示例
+            import json
+            from tianshu_runtime.protocol import runtime_pb2 as pb
+
+            # stub 是已连接的异步 PythonRuntimeStub，admin 是携带管理令牌的 gRPC 调用元数据。
+            # batch 来自该 stub 的 ReadLifecycleEvents，saved_ids 仅含本批已持久化的事件 ID。
+            ids = [event["eventId"] for event in batch["events"] if event["eventId"] in saved_ids]
+            request = pb.LifecycleAckRequest(node_id=batch["nodeId"], event_ids=ids)
+            reply = await stub.AckLifecycleEvents(request, metadata=admin, timeout=3)
+            removed = json.loads(reply.json)["acknowledged"]
+        """
         return await self.journal_rpc(context, self.journal.ack, request.node_id, request.event_ids)
 
     async def journal_rpc(self, context, operation, *args):
-        """将日志读写函数 operation 和位置参数 args 交给线程执行，返回包装后的 Document。两个通道均繁忙时由 context 立即报告资源耗尽。"""
+        """将同步日志操作交给工作线程执行。两个读写通道均被占用时立即通过 context.abort 报告 RESOURCE_EXHAUSTED。
+
+        输入参数
+            context (grpc.aio.ServicerContext) 当前管理 RPC 的服务端上下文，忙碌时用于返回错误状态。
+            operation (Callable) 日志实例的同步 read 或 ack 方法，返回可编码为 JSON 的结果映射。
+            *args (object) 传给 operation 的位置实参。读取传批大小，确认依次传来源节点 ID 与事件 ID 序列。
+
+        返回值
+            pb.Document json 字段保存日志批次或确认数量，具体结构由 operation 决定。
+
+        使用示例
+            import json
+
+            # 在已通过管理鉴权的服务方法内，svc 是当前 Service，context 属于正在处理的 RPC。
+            page = await svc.journal_rpc(context, svc.journal.read, 25)
+            node_id = json.loads(page.json)["nodeId"]
+        """
         if self.journal_reads.locked():
             await context.abort(grpc.StatusCode.RESOURCE_EXHAUSTED, "Runtime 生命周期事件通道正忙")
         async with self.journal_reads:
@@ -176,7 +446,21 @@ class Service(rpc.PythonRuntimeServicer):
 
     @contextmanager
     def management_event(self, stage, **fields):
-        """在管理操作的 with 块中按 stage 计时，将 fields 字典交给调用方补充摘要。离开时按结果或异常写一条事件，随后继续传播异常。"""
+        """用 with 记录一次管理操作的耗时和结果。进入时交出可补充的摘要字典，退出时无论成功、失败或取消都发送事件，异常继续向外传播。
+
+        输入参数
+            stage (str) 管理阶段名称，例如 MODEL_INSPECT 或 MODEL_PREPARE，用于区分事件来源。
+            **fields (str | int) 供事件使用的项目或模型标识、字节数等安全摘要字段，不应传入明文载荷和异常文本。
+
+        返回值
+            contextlib.AbstractContextManager[dict] 进入时返回本次事件的字段字典，离开时将已补充的内容写入日志队列。
+
+        使用示例
+            # 在异步管理流程中，svc 是已创建的 Service，inspect_package 是已授权的异步检查操作。
+            with svc.management_event("MODEL_INSPECT", projectId="17") as fields:
+                candidates = await inspect_package()
+                fields["candidateCount"] = len(candidates)
+        """
         started = time.monotonic()
         outcome = "SUCCESS"
         try:
@@ -200,20 +484,68 @@ class Service(rpc.PythonRuntimeServicer):
 
     @secure()
     async def Catalog(self, request, context):
-        """按 request.project_id 查询当前基座兼容的项目和全局环境，返回环境版本描述列表，供模型配置选择。"""
+        """按项目读取当前基座兼容的环境目录，包含该项目和全局环境。标识格式无效时拒绝查询。
+
+        输入参数
+            request (pb.Scope) project_id 填项目主键的十进制文本，0 仅查询全局环境。
+            context (grpc.aio.ServicerContext) gRPC 提供的服务端上下文，读取管理凭据并在拒绝请求时中止调用。
+
+        返回值
+            pb.Document json 为环境描述数组。每项的 id 是后续准备使用的环境版本标识，envDigest 和 baseProfileDigest 分别标识环境内容与运行基座。
+
+        使用示例
+            import json
+            from tianshu_runtime.protocol import runtime_pb2 as pb
+
+            # stub 是已连接的异步 PythonRuntimeStub，admin 是携带管理令牌的 gRPC 调用元数据。
+            reply = await stub.Catalog(pb.Scope(project_id="17"), metadata=admin, timeout=5)
+            versions = [entry["id"] for entry in json.loads(reply.json)]
+        """
         checked_scope(request.project_id)
         return document(await asyncio.to_thread(self.envs.catalog, request.project_id))
 
     @secure()
     async def GetProfiles(self, request, context):
-        """返回本基座支持的 CPU 环境模板 ID 与展示名称列表。模板为部署级配置，所有项目共用。"""
+        """获取部署基座支持的 CPU 环境模板。模板由运行时统一维护，项目共享同一份目录。
+
+        输入参数
+            request (pb.Scope) 保留统一的作用域消息，不按 project_id 筛选，可传空消息。
+            context (grpc.aio.ServicerContext) gRPC 提供的服务端上下文，读取管理凭据并在拒绝请求时中止调用。
+
+        返回值
+            pb.Document json 为模板数组。id 用于 BuildEnvironment 的 profile 字段，name 是供选择时展示的名称。
+
+        使用示例
+            import json
+            from tianshu_runtime.protocol import runtime_pb2 as pb
+
+            # stub 是已连接的异步 PythonRuntimeStub，admin 是携带管理令牌的 gRPC 调用元数据。
+            reply = await stub.GetProfiles(pb.Scope(), metadata=admin, timeout=3)
+            names = {item["id"]: item["name"] for item in json.loads(reply.json)}
+        """
         names = {"custom": "自定义 CPU", "general-cpu": "通用 CPU", "torch-pyg-cpu": "Torch / PyG CPU"}
         return document([{"id": key, "name": names.get(key, key)} for key in CPU_PROFILES])
 
     @secure()
     async def Inspect(self, request, context):
-        """按 request 的项目、文件名和包摘要取得文件树，在独立进程静态解析入口，返回文件清单与 candidates 候选列表。
-        通道已满时立即拒绝，解析最多等待 10 秒，结束前回收尚未退出的检查进程。
+        """先核对收件区原件并展开文件树，再通过独立进程静态分析入口，不导入模型。通道已满时立即拒绝，静态解析最多等待 10 秒，退出时清理检查进程。
+
+        输入参数
+            request (pb.InspectRequest) project_id 标识项目，filename 指明包格式，package_digest 为已暂存原件的 SHA-256 小写十六进制摘要。
+            context (grpc.aio.ServicerContext) gRPC 提供的服务端上下文，读取管理凭据并在拒绝请求时中止调用。
+
+        返回值
+            pb.Document json 中的 treeDigest 和 files 描述展开的文件树，candidates 列出可选入口和静态推测的输入方式。
+
+        使用示例
+            import json
+            from tianshu_runtime.protocol import runtime_pb2 as pb
+
+            # stub 是已连接的异步 PythonRuntimeStub，admin 是携带管理令牌的 gRPC 调用元数据。
+            # algorithm.py 已经管理端暂存，digest 是该文件的实际 SHA-256 摘要。
+            request = pb.InspectRequest(project_id="17", filename="algorithm.py", package_digest=digest)
+            reply = await stub.Inspect(request, metadata=admin, timeout=20)
+            candidates = json.loads(reply.json)["candidates"]
         """
         with self.management_event("MODEL_INSPECT", projectId=request.project_id) as summary:
             checked_scope(request.project_id)
@@ -240,8 +572,24 @@ class Service(rpc.PythonRuntimeServicer):
 
     @secure()
     async def BuildEnvironment(self, request, context):
-        """校验 request 的项目、环境名称、依赖与 CPU 模板，登记一项共享构建作业。
-        返回带 jobId 的 PENDING 记录，管理端用 GetOperation 查询最终结果。
+        """校验名称、依赖来源和模板后在共享队列登记构建，所有副本合计最多保留 16 项待处理或运行中的作业。成功登记后用 GetOperation 查询实际构建结果。
+
+        输入参数
+            request (pb.BuildRequest) project_id 确定环境归属，name 为不超过 100 个字符的非空名称，requirements 是依赖声明序列，profile 为空时取 custom。
+            context (grpc.aio.ServicerContext) gRPC 提供的服务端上下文，读取管理凭据并在拒绝请求时中止调用。
+
+        返回值
+            pb.Document json 为新作业记录，state 初始为 PENDING，jobId 为 32 位小写十六进制作业标识。
+
+        使用示例
+            import json
+            from tianshu_runtime.protocol import runtime_pb2 as pb
+
+            # stub 是已连接的异步 PythonRuntimeStub，admin 是携带管理令牌的 gRPC 调用元数据。
+            request = pb.BuildRequest(project_id="17", name="评分环境", profile="custom",
+                                      requirements=["packaging==25.0"])
+            reply = await stub.BuildEnvironment(request, metadata=admin, timeout=10)
+            job_id = json.loads(reply.json)["jobId"]
         """
         checked_scope(request.project_id)
         requirements = self.envs.requirements(list(request.requirements))
@@ -252,7 +600,21 @@ class Service(rpc.PythonRuntimeServicer):
             raise ValueError("请填写环境名称")
         # The queue and claim are shared across replicas. A node crash releases the lease.
         def submit():
-            """在共享状态锁内统计待处理和运行中作业，未达 16 项时将当前请求原子写入队列并返回作业记录。已满则拒绝登记。"""
+            """在作业状态锁内统计队列占用，未达 16 项才原子写入新记录。使用外层已校验的请求、依赖与模板，队列已满时抛出 ValueError。
+
+            输入参数
+                无
+
+            返回值
+                dict[str, object] 已落盘的待构建记录，包含 jobId、project、name、requirements、profile 和 state。
+
+            使用示例
+                import asyncio
+
+                # 仅在 BuildEnvironment 内调用，submit 闭包已绑定当前请求与校验后的配置。
+                job = await asyncio.to_thread(submit)
+                assert job["state"] == "PENDING"
+            """
             with self.job_state_lock():
                 if sum(1 for p in self.jobs.glob("*.json") if json.loads(p.read_bytes())["state"] in {"PENDING", "RUNNING"}) >= 16:
                     raise ValueError("环境构建队列已满")
@@ -263,13 +625,37 @@ class Service(rpc.PythonRuntimeServicer):
         return document(await asyncio.to_thread(submit))
 
     def job_state_lock(self):
-        """返回最长等待 5 秒的跨进程文件锁。读取作业快照与替换状态文件均须持有该锁，避免并发读取阻止原子替换。"""
+        """为共享队列的记录读取和原子替换提供同一把跨进程锁，避免并发读取阻止 Windows 上的文件替换。获取时最多等待 5 秒，超时抛出 filelock.Timeout。
+
+        输入参数
+            无
+
+        返回值
+            filelock.FileLock 尚未获取的状态锁，进入 with 时加锁，离开时释放。
+
+        使用示例
+            # 在同步工作线程内，svc 是已初始化的 Service。
+            with svc.job_state_lock():
+                job_count = sum(1 for _ in svc.jobs.glob("*.json"))
+        """
         # A Windows reader can deny atomic replacement. Bind every job snapshot and replacement to this lock.
         return FileLock(str(self.jobs / "submit.lock"), timeout=5)
 
     def claim_job(self):
-        """持有构建锁的调度器调用此方法，选出一个 PENDING 作业或接管中断的 RUNNING 作业。
-        写回 RUNNING 后返回文件路径和作业记录，队列为空时返回 None。
+        """在调用方已持有构建锁的前提下，选取一个待处理任务或接管上次中断的运行中任务。按文件名排序，持有状态锁写回 RUNNING。
+
+        输入参数
+            无
+
+        返回值
+            tuple[pathlib.Path, dict[str, object]] | None 返回作业文件路径与更新后的记录。队列没有可认领任务时返回 None。
+
+        使用示例
+            # 仅在 build_next_job 持有 build.lock 的工作线程内执行，svc 为当前 Service。
+            claimed = svc.claim_job()
+            if claimed is not None:
+                path, job = claimed
+                assert job["state"] == "RUNNING"
         """
         with self.job_state_lock():
             for path in sorted(self.jobs.glob("*.json")):
@@ -280,8 +666,22 @@ class Service(rpc.PythonRuntimeServicer):
                     return path, job
 
     def build_next_job(self):
-        """工作线程尝试取得跨副本构建锁，认领并执行一个环境构建。写入 READY 或 FAILED 后返回单调时钟起点和终态记录。
-        没有可运行作业或未取得锁时返回 None，让调度器下轮再试。
+        """在同步工作线程中尝试取得跨副本构建锁并执行一项作业。构建成功后保存 READY 与环境描述，失败时保存 FAILED 和最多 1500 字符的诊断。
+
+        输入参数
+            无
+
+        返回值
+            tuple[float, dict[str, object]] | None 返回单调时钟记录的构建起点（秒）及已落盘的终态记录。无作业或锁等待超时时返回 None。
+
+        使用示例
+            import asyncio
+
+            # 在 svc 的作业调度协程内执行，阻塞的构建工作交给线程。
+            completed = await asyncio.to_thread(svc.build_next_job)
+            if completed is not None:
+                started, job = completed
+                print(job["jobId"], job["state"])
         """
         try:
             with FileLock(str(self.jobs / "build.lock"), timeout=0):
@@ -303,7 +703,18 @@ class Service(rpc.PythonRuntimeServicer):
             pass
 
     async def run_job(self):
-        """将一轮构建交给后台线程。仅在终态已写入后记录带作业 ID、依赖数量和可用环境 ID 的完成事件。"""
+        """将单轮构建交给后台线程，终态保存后记录一次 ENVIRONMENT_BUILD 事件。成功事件包含环境版本 ID，未取得作业时不写完成事件。
+
+        输入参数
+            无
+
+        返回值
+            None 作业结果保存在共享队列文件中，生命周期日志保留作业标识、依赖数量和最终状态。
+
+        使用示例
+            # svc 为尚未运行持续调度器的 Service，准备处理一项已提交的构建。
+            await svc.run_job()
+        """
         completed = await asyncio.to_thread(self.build_next_job)
         if completed is not None:
             started, job = completed
@@ -316,7 +727,26 @@ class Service(rpc.PythonRuntimeServicer):
                               environmentVersionId=environment.get("id") if success and isinstance(environment, dict) else "")
 
     async def run_jobs(self):
-        """服务启动后循环调度构建，每轮结束后等待 1 秒。用独立任务保护已开始的构建，便于关闭时等待实际结果。"""
+        """持续执行共享队列的构建任务，每轮结束后等待一秒。取消调度器时已开始的构建受保护，服务关闭阶段仍会等待其完成。
+
+        输入参数
+            无
+
+        返回值
+            None 调度循环正常运行时不会自行返回。停服时应取消并等待该协程，再调用 close 收尾。
+
+        使用示例
+            import asyncio
+
+            # svc 是当前服务，stop 是收到停服信号时置位的 asyncio.Event。
+            jobs = asyncio.create_task(svc.run_jobs())
+            try:
+                await stop.wait()
+            finally:
+                jobs.cancel()
+                await asyncio.gather(jobs, return_exceptions=True)
+                await svc.close()
+        """
         while True:
             self.building = asyncio.create_task(self.run_job())
             await asyncio.shield(self.building)
@@ -325,12 +755,47 @@ class Service(rpc.PythonRuntimeServicer):
 
     @secure()
     async def GetOperation(self, request, context):
-        """管理端传入 request.project_id 与 job_id 读取作业状态。返回对应项目的快照，作业 ID 格式不符或归属不符时拒绝查询。"""
+        """在共享状态锁下读取指定构建作业并核对项目归属。作业 ID 格式不符、记录缺失或项目不匹配时拒绝查询。
+
+        输入参数
+            request (pb.OperationRequest) project_id 应与提交作业时一致，job_id 为 BuildEnvironment 返回的 32 位小写十六进制 jobId。
+            context (grpc.aio.ServicerContext) gRPC 提供的服务端上下文，读取管理凭据并在拒绝请求时中止调用。
+
+        返回值
+            pb.Document json 为当前作业记录。state 可为 PENDING、RUNNING、READY 或 FAILED，成功时 environment 包含版本，失败时 detail 提供诊断。
+
+        使用示例
+            import json
+            from tianshu_runtime.protocol import runtime_pb2 as pb
+
+            # stub 是已连接的异步 PythonRuntimeStub，admin 是携带管理令牌的 gRPC 调用元数据。
+            # job_id 是本项目调用 BuildEnvironment 后取得的作业标识。
+            request = pb.OperationRequest(project_id="17", job_id=job_id)
+            reply = await stub.GetOperation(request, metadata=admin, timeout=5)
+            job = json.loads(reply.json)
+            if job["state"] == "READY":
+                env_id = job["environment"]["id"]
+        """
         checked_scope(request.project_id)
         if not re.fullmatch(r"[0-9a-f]{32}", request.job_id):
             raise ValueError("作业 ID 无效")
         def snapshot():
-            """在作业状态锁保护下读取本次请求对应的 JSON 快照，返回字典供外层复核项目归属。"""
+            """在线程内持有状态锁读取作业 JSON。作业 ID 已由外层验证，读取完毕仍须核对记录的项目主键。文件缺失或格式损坏时抛出异常。
+
+            输入参数
+                无
+
+            返回值
+                dict[str, object] 当前作业的状态快照，包含 project 和 state 等字段。
+
+            使用示例
+                import asyncio
+
+                # 仅在 GetOperation 中，snapshot 已捕获服务和当前的 request。
+                job = await asyncio.to_thread(snapshot)
+                if job["project"] != request.project_id:
+                    raise ValueError("未找到此项目的作业")
+            """
             with self.job_state_lock():
                 return json.loads((self.jobs / (request.job_id + ".json")).read_bytes())
         job = await asyncio.to_thread(snapshot)
@@ -339,9 +804,29 @@ class Service(rpc.PythonRuntimeServicer):
         return document(job)
 
     async def load(self, project, model, env_id, filename, digest, config, *, frozen=None, preview=False):
-        """为项目 project、模型 model 和环境版本 env_id 准备进程。filename 与 digest 指向上传包，config 指定入口、预热用例和资源预算。
-        恢复时按 frozen 复核执行身份及契约。preview 为真时仅预热一个独立预览进程，线上准备成功才写共享记录并清除本机冷标记。
-        返回不可变版本键和包含生效契约、文件树与各项摘要的配置。
+        """为指定环境和模型包解析解释器、展开文件树并预热进程。恢复时核对七项冻结身份与契约摘要，二者不符或通道繁忙时拒绝继续。
+        线上准备成功后保存共享记录并清除节点冷标记，预览仅在独立进程池加载一个实例。
+
+        输入参数
+            project (str) 模型所属项目的十进制主键，0 表示全局范围。
+            model (str) 模型的正整数主键文本，与项目共同限定版本归属。
+            env_id (str) 已登记的环境版本 ID，取自环境清单的 id 字段。
+            filename (str) 暂存包的原始文件名，扩展名决定文件读取方式。
+            digest (str) 暂存原件的 SHA-256 小写十六进制摘要，收件区按该值查找文件。
+            config (dict[str, object]) 必须提供 entrypoint，可配置 warmupCases、workers、启动超时毫秒数及内存字节上限等。
+            frozen (dict[str, object] | None) 仅限关键字传入，恢复时传 record 返回的旧记录，新建版本默认为 None。
+            preview (bool) 仅限关键字传入，默认 False 准备线上池，True 仅准备预览池。
+
+        返回值
+            tuple[ModelKey, dict[str, object]] 依次为不可变执行键和生效配置。配置包含字段契约、源配置、文件清单和各项摘要。
+
+        使用示例
+            # 在管理协程内，svc 为当前服务，env_id 为项目可用环境，digest 指向已暂存的 algorithm.py。
+            # 文件中 compute 函数按参数名接收 value 并返回对象。
+            config = {"entrypoint": {"kind": "FUNCTION", "target": "algorithm:compute",
+                                     "inputMode": "PARAMETERS"}}
+            key, active = await svc.load("17", "5", env_id, "algorithm.py", digest, config)
+            assert key.execution_digest == active["executionDigest"]
         """
         checked_scope(project, model)
         control = self.preview_control if preview else self.control
@@ -379,7 +864,30 @@ class Service(rpc.PythonRuntimeServicer):
 
     @secure()
     async def Prepare(self, request, context):
-        """管理端提交模型、环境版本、包标识与 config_json 后，完成加载、预热和冻结。返回 Prepared，其中 model 用于后续调用，config_json 为生效配置。"""
+        """在管理端完成环境和制品校验、模型预热与执行版本冻结。成功后持久化版本记录，并为本次准备操作写入生命周期事件。
+
+        输入参数
+            request (pb.PrepareRequest) project_id 和 model_id 确定归属，environment_version_id 指向环境版本，filename 和 package_digest 指向原件，config_json 是含入口声明的 UTF-8 JSON 字节串。
+            context (grpc.aio.ServicerContext) gRPC 提供的服务端上下文，读取管理凭据并在拒绝请求时中止调用。
+
+        返回值
+            pb.Prepared model 携带后续调用所需的完整身份，config_json 是包含 contractDigest 和 executionDigest 的生效配置字节串。
+
+        使用示例
+            import json
+            from tianshu_runtime.protocol import runtime_pb2 as pb
+
+            # stub 是已连接的异步 PythonRuntimeStub，admin 是携带管理令牌的 gRPC 调用元数据。
+            # env_id 来自可用环境，digest 指向已暂存的 algorithm.py，其中 compute(value) 返回 count 为 value 加一的对象。
+            entry = {"kind": "FUNCTION", "target": "algorithm:compute", "inputMode": "PARAMETERS"}
+            config = {"entrypoint": entry, "warmupCases": [{"input": {"value": 2}, "expected": {"count": 3}}]}
+            request = pb.PrepareRequest(
+                project_id="17", model_id="5", environment_version_id=env_id,
+                filename="algorithm.py", package_digest=digest, config_json=json.dumps(config).encode("utf-8"),
+            )
+            prepared = await stub.Prepare(request, metadata=admin, timeout=90)
+            contract = json.loads(prepared.config_json)
+        """
         raw = request.config_json
         with self.management_event("MODEL_PREPARE", projectId=request.project_id, modelId=request.model_id,
                                    environmentVersionId=request.environment_version_id, inputBytes=len(raw)) as summary:
@@ -391,7 +899,23 @@ class Service(rpc.PythonRuntimeServicer):
             return pb.Prepared(model=pb.ModelKey(**asdict(key)), config_json=config_json)
 
     async def restore(self, key, *, preview=False):
-        """按完整版本 key 从冻结记录重新加载线上池，preview 为真时加载预览池。Worker 修订、契约或重建的执行身份不符时拒绝恢复。"""
+        """从共享记录按精确执行身份恢复模型。Worker 修订不兼容、契约摘要缺失或重建后的身份发生变化时抛出 ValueError，避免把请求交给错误的版本。
+
+        输入参数
+            key (ModelKey) 由 model_key(prepared.model) 得到的内部版本键，保留完整项目、模型、执行及环境身份。
+            preview (bool) 仅可按关键字指定，默认 False 恢复线上版本，True 只恢复预览实例。
+
+        返回值
+            None 恢复后模型已在所选进程池完成加载和预热，仍使用传入的版本身份。
+
+        使用示例
+            from tianshu_runtime.server import model_key
+
+            # svc 是 Service 实例，prepared 是当前部署成功准备版本后返回的 pb.Prepared。
+            key = model_key(prepared.model)
+            await svc.restore(key, preview=True)
+            assert svc.preview.is_ready(key)
+        """
         row = await asyncio.to_thread(self.record, key)
         if row.get("workerRevision") != self.worker_revision or not row.get("contractDigest"):
             raise ValueError("冻结记录的 Worker 或契约修订不兼容，需要原执行器或重新验分发布")
@@ -402,7 +926,24 @@ class Service(rpc.PythonRuntimeServicer):
 
     @secure()
     async def GetCapacity(self, request, context):
-        """请求未提供执行摘要时返回线上和预览的容量快照。传入完整模型身份时只返回该版本在两个池中的就绪标志。"""
+        """查询当前节点的线上与预览进程容量，或按完整身份检查某个模型版本的就绪状态。此查询不会主动加载模型。
+
+        输入参数
+            request (pb.ModelKey) 执行摘要为空时查询节点整体容量，指定执行摘要时必须同时提交其余六项身份字段。
+            context (grpc.aio.ServicerContext) gRPC 提供的服务端上下文，读取管理凭据并在拒绝请求时中止调用。
+
+        返回值
+            pb.Document 整体查询的 json 包含 required、missing、workers、pools 及 preview 子对象。单个版本只返回 ready 和 previewReady 两个布尔值。
+
+        使用示例
+            import json
+            from tianshu_runtime.protocol import runtime_pb2 as pb
+
+            # stub 是已连接的异步 PythonRuntimeStub，admin 是携带管理令牌的 gRPC 调用元数据。
+            reply = await stub.GetCapacity(pb.ModelKey(), metadata=admin, timeout=3)
+            capacity = json.loads(reply.json)
+            print(capacity["missing"], capacity["preview"]["workers"])
+        """
         if not request.execution_digest:
             return document({**self.supervisor.capacity(), "preview": self.preview.capacity()})
         key = model_key(request)
@@ -410,7 +951,26 @@ class Service(rpc.PythonRuntimeServicer):
 
     @secure()
     async def EnsureReady(self, request, context):
-        """发布或审批前校验 request 对应的冻结记录，在接下来的 120 秒内避免因容量不足自动回收该版本，必要时恢复并返回线上就绪标志。"""
+        """发布或审批前核对冻结记录，必要时恢复线上版本。给尚未列入常驻清单的版本保留 120 秒，减少事务提交期间被容量回收的风险。
+
+        输入参数
+            request (pb.ModelKey) Prepare 返回的完整模型身份，包括执行摘要和环境摘要。
+            context (grpc.aio.ServicerContext) gRPC 提供的服务端上下文，读取管理凭据并在拒绝请求时中止调用。
+
+        返回值
+            pb.Document json 中的 ready 表示本节点当前是否至少有一个可用的线上进程。
+
+        使用示例
+            import json
+            from tianshu_runtime.protocol import runtime_pb2 as pb
+
+            # stub 是已连接的异步 PythonRuntimeStub，admin 是携带管理令牌的 gRPC 调用元数据。
+            # prepared 是当前部署成功调用 Prepare 得到的版本。
+            request = pb.ModelKey()
+            request.CopyFrom(prepared.model)
+            reply = await stub.EnsureReady(request, metadata=admin, timeout=90)
+            ready = json.loads(reply.json)["ready"]
+        """
         key = model_key(request)
         self.record(key)
         # Keep the observed generation admissible while the approval or rule publication transaction commits.
@@ -420,21 +980,73 @@ class Service(rpc.PythonRuntimeServicer):
 
     @secure()
     async def EnsurePreview(self, request, context):
-        """试跑前按 request 指定的完整版本检查独立预览池，缺失时从冻结记录恢复，返回预览就绪标志。"""
+        """试跑前检查预览池，目标版本尚未就绪时从共享记录恢复独立实例。预览池容量不足时可能拒绝准备。
+
+        输入参数
+            request (pb.ModelKey) 要试跑的已冻结模型版本，须完整保留 Prepare 返回的七项身份。
+            context (grpc.aio.ServicerContext) gRPC 提供的服务端上下文，读取管理凭据并在拒绝请求时中止调用。
+
+        返回值
+            pb.Document json 中的 ready 仅表示该节点的预览版本就绪状态。
+
+        使用示例
+            import json
+            from tianshu_runtime.protocol import runtime_pb2 as pb
+
+            # stub 是已连接的异步 PythonRuntimeStub，admin 是携带管理令牌的 gRPC 调用元数据。
+            # prepared 来自该版本的 Prepare 响应，后续试跑也使用同一节点。
+            request = pb.ModelKey()
+            request.CopyFrom(prepared.model)
+            reply = await stub.EnsurePreview(request, metadata=admin, timeout=90)
+            preview_ready = json.loads(reply.json)["ready"]
+        """
         key = model_key(request)
         if not self.preview.is_ready(key):
             await self.restore(key, preview=True)
         return document({"ready": self.preview.is_ready(key)})
 
     async def ensure(self, key):
-        """为线上版本 key 复用健康进程或等待恢复完成，返回带 ready 布尔值的 Document 供管理端判断。"""
+        """线上池已有健康进程时直接复用，否则等待 restore 按冻结记录恢复。该内部方法不分配临时保护期，发布前应由 EnsureReady 建立保护。
+
+        输入参数
+            key (ModelKey) 由 model_key(prepared.model) 得到的内部版本键，保留完整项目、模型、执行及环境身份。
+
+        返回值
+            pb.Document json 中的 ready 表示指定版本当前是否在线且存在存活的就绪或忙碌进程。
+
+        使用示例
+            from tianshu_runtime.server import model_key
+
+            # svc 是 Service 实例，prepared 是当前部署成功准备版本后返回的 pb.Prepared。
+            key = model_key(prepared.model)
+            reply = await svc.ensure(key)
+            print(reply.json)
+        """
         if not self.supervisor.is_ready(key):
             await self.restore(key)
         return document({"ready": self.supervisor.is_ready(key)})
 
     @secure()
     async def SyncResidency(self, request, context):
-        """将 request.models 作为完整在线集合，按 as_of_micros 采集时间更新共享清单。采用最新有效记录，触发缺失版本恢复并返回常驻版本数。"""
+        """按权威采集时间更新部署共享的完整在线清单，应用最新有效集合并触发缺失版本的后台恢复。同一时刻的清单内容冲突时拒绝更新。
+
+        输入参数
+            request (pb.Residency) as_of_micros 是 MySQL 采集时刻的正整数微秒值，models 必须覆盖所有应在线的完整版本键。空集合表示明确取消全部常驻要求。
+            context (grpc.aio.ServicerContext) gRPC 提供的服务端上下文，读取管理凭据并在拒绝请求时中止调用。
+
+        返回值
+            pb.Document json 中的 required 是本节点当前需常驻的去重版本数。实际恢复进度须再查 GetCapacity 的 missing。
+
+        使用示例
+            import json
+            from tianshu_runtime.protocol import runtime_pb2 as pb
+
+            # stub 是已连接的异步 PythonRuntimeStub，admin 是携带管理令牌的 gRPC 调用元数据。
+            # 仅限负责对账的管理任务。collected_us 和完整的 pb.ModelKey 列表 online_models 来自同一数据库快照。
+            request = pb.Residency(as_of_micros=collected_us, models=online_models)
+            reply = await stub.SyncResidency(request, metadata=admin, timeout=5)
+            required_count = json.loads(reply.json)["required"]
+        """
         keys = frozenset(model_key(message) for message in request.models)
         for key in keys:
             checked_scope(key.project_id, key.model_id)
@@ -447,13 +1059,38 @@ class Service(rpc.PythonRuntimeServicer):
         return document({"required": len(self.supervisor.required)})
 
     def start_recovery(self):
-        """启动或同步清单后检查常驻版本。若有未就绪项且没有正在运行的恢复任务，创建一个后台任务并保存引用。"""
+        """在服务启动或收到在线清单后触发缺失版本的后台恢复。有任务正在运行或所有必需版本已就绪时不会再创建任务。
+
+        输入参数
+            无
+
+        返回值
+            None 若需恢复，将新建的 asyncio.Task 保存在 self.recovery 中。调用方在运行中的事件循环内触发即可。
+
+        使用示例
+            # 在异步启动流程中，svc 是已载入在线清单的 Service。
+            svc.start_recovery()
+            if svc.recovery is not None:
+                await svc.recovery
+        """
         if (self.recovery is None or self.recovery.done()) and any(
                 not self.supervisor.is_ready(key) for key in self.supervisor.required):
             self.recovery = asyncio.create_task(self.recover_required())
 
     async def recover_required(self):
-        """按项目、模型和摘要依次恢复仍在清单中且未就绪的版本。单个版本失败时只记摘要前缀和异常类型，继续处理其余版本。"""
+        """按项目、模型和执行摘要的稳定顺序依次恢复常驻版本。跳过已就绪或已从清单移除的项。单项异常只记录摘要前缀和异常类型，继续尝试其他版本。
+
+        输入参数
+            无
+
+        返回值
+            None 完成一轮恢复尝试。处理结束仍可能存在未就绪项，可从主管容量快照中的 missing 读取数量。
+
+        使用示例
+            # 在没有其他恢复任务的启动阶段，svc 已加载该部署的常驻清单。
+            await svc.recover_required()
+            missing = svc.supervisor.capacity()["missing"]
+        """
         for key in sorted(self.supervisor.required, key=lambda k: (k.project_id, k.model_id, k.execution_digest)):
             if key not in self.supervisor.required or self.supervisor.is_ready(key):
                 continue
@@ -464,17 +1101,76 @@ class Service(rpc.PythonRuntimeServicer):
 
     @secure(False)
     async def Infer(self, request, context):
-        """使用执行凭据提交线上推理，request 包含冻结身份、输入 JSON、任务和剩余毫秒数。返回带结果码与输出字节的 InferResponse。"""
+        """使用执行凭据向线上进程池提交一次预测。模型须已就绪，任务标识用于本节点去重。请求超时或结果不明确时不会自动重发。
+
+        输入参数
+            request (pb.InferRequest) model 取完整冻结身份，task_id 和 attempt_id 标识本次任务与尝试，remaining_ms 为剩余毫秒数，input_json 为 UTF-8 JSON 字节，可选 trace_id 和阶段摘要开关。
+            context (grpc.aio.ServicerContext) gRPC 提供的服务端上下文，读取执行凭据并在拒绝请求时中止调用。
+
+        返回值
+            pb.InferResponse model、task_id 和 attempt_id 回显本次归属。outcome 为 SUCCESS 才读取 output_json，其他结果的输出字节为空。
+
+        使用示例
+            import json
+            import uuid
+            from tianshu_runtime.protocol import runtime_pb2 as pb
+
+            # stub 是已连接的异步 PythonRuntimeStub，execute 是携带执行令牌的 gRPC 调用元数据。
+            # prepared.model 对应已在线的版本，该版本的输入契约要求整数 value。
+            request = pb.InferRequest(
+                model=prepared.model, task_id=uuid.uuid4().hex, attempt_id=uuid.uuid4().hex,
+                remaining_ms=1500, input_json=json.dumps({"value": 2}).encode("utf-8"),
+            )
+            reply = await stub.Infer(request, metadata=execute, timeout=2)
+            if reply.outcome == "SUCCESS":
+                prediction = json.loads(reply.output_json)
+        """
         return await self.infer(self.supervisor, request, context)
 
     @secure()
     async def InferPreview(self, request, context):
-        """管理端将与线上同格式的 request 提交到预览池，返回试跑结果和按需生成的阶段摘要。该池有独立的模型状态与资源预算。"""
+        """管理端在独立预览进程池试跑已准备的版本。预览不占用线上进程，资源繁忙时不排队，返回 NOT_ACCEPTED。
+
+        输入参数
+            request (pb.InferRequest) model 为已准备的预览版本，task_id 和 attempt_id 用于精确取消，input_json 为请求字节，remaining_ms 限制剩余毫秒数。include_stage_summary 为真时请求阶段摘要。
+            context (grpc.aio.ServicerContext) gRPC 提供的服务端上下文，读取管理凭据并在拒绝请求时中止调用。
+
+        返回值
+            pb.InferResponse outcome 表示执行结论，成功结果在 output_json。stage_summary_json 可包含阶段状态与用时，未请求或响应超限时为空。
+
+        使用示例
+            import json
+            import uuid
+            from tianshu_runtime.protocol import runtime_pb2 as pb
+
+            # stub 是已连接的异步 PythonRuntimeStub，admin 是携带管理令牌的 gRPC 调用元数据。
+            # prepared.model 在本节点已通过 EnsurePreview 准备，输入契约包含整数 value。
+            request = pb.InferRequest(
+                model=prepared.model, task_id=uuid.uuid4().hex, attempt_id=uuid.uuid4().hex,
+                trace_id=uuid.uuid4().hex, remaining_ms=3000, input_json=b'{"value":2}',
+                include_stage_summary=True,
+            )
+            reply = await stub.InferPreview(request, metadata=admin, timeout=4)
+            stages = json.loads(reply.stage_summary_json)["stages"] if reply.stage_summary_json else []
+        """
         return await self.infer(self.preview, request, context)
 
     async def infer(self, pool, request, context):
-        """接收 request 的任务、尝试和输入信息，用剩余毫秒数与 context 的 RPC 期限中较短者限制 pool 的本次执行。
-        返回带任务归属和结果码的响应，失败时输出为空。取消会传播至指定池，诊断摘要使报文超限时仅舍弃摘要。
+        """线上与预览共用的单次推理流程。取剩余毫秒数和 RPC 期限中的较小值，预算耗尽时直接报告超时。取消会传播至所选池，再向上抛出取消异常。
+        失败或请求阶段摘要时写入完成事件。摘要使报文超过限制时仅舍弃摘要，保留原业务输出。
+
+        输入参数
+            pool (Supervisor) 接收本次请求的进程主管，线上使用 self.supervisor，预览使用 self.preview。
+            request (pb.InferRequest) 包含冻结身份、任务与尝试标识、跟踪号、输入字节、剩余毫秒数和可选摘要开关。
+            context (grpc.aio.ServicerContext) 已完成鉴权的 RPC 上下文，time_remaining 返回剩余秒数，无期限时为 None。
+
+        返回值
+            pb.InferResponse 回显版本、任务与尝试身份，outcome 给出实际结果码。失败时 output_json 为空，可选的 stage_summary_json 保存阶段诊断。
+
+        使用示例
+            # 在已通过执行鉴权的 Infer 方法内，self 是 Service，request 和 context 由 gRPC 传入。
+            reply = await self.infer(self.supervisor, request, context)
+            assert reply.task_id == request.task_id
         """
         start = time.monotonic()
         input_bytes = request.input_json
@@ -515,24 +1211,98 @@ class Service(rpc.PythonRuntimeServicer):
 
     @secure(False)
     async def Cancel(self, request, context):
-        """线上客户端按 request 的版本、任务和尝试 ID 取消一次推理，返回 cancelled 表示是否找到了匹配的在途请求。"""
+        """用原请求的版本、任务和尝试标识在本节点线上池发起取消。身份不匹配或任务已结束时不影响其他请求。
+
+        输入参数
+            request (pb.Task) model、task_id、attempt_id 必须与正在排队或执行的线上 Infer 请求一致。
+            context (grpc.aio.ServicerContext) gRPC 提供的服务端上下文，读取执行凭据并在拒绝请求时中止调用。
+
+        返回值
+            pb.Document json 中的 cancelled 表示是否命中了有效尝试并发起取消，进程树清理由主管继续完成。
+
+        使用示例
+            import json
+            from tianshu_runtime.protocol import runtime_pb2 as pb
+
+            # stub 是已连接的异步 PythonRuntimeStub，execute 是携带执行令牌的 gRPC 调用元数据。
+            # running 是本节点尚未完成且确需取消的 pb.InferRequest，保留原有三项标识。
+            request = pb.Task(model=running.model, task_id=running.task_id, attempt_id=running.attempt_id)
+            reply = await stub.Cancel(request, metadata=execute, timeout=3)
+            cancelled = json.loads(reply.json)["cancelled"]
+        """
         return document({"cancelled": await self.supervisor.cancel(model_key(request.model), request.task_id, request.attempt_id)})
 
     @secure()
     async def CancelPreview(self, request, context):
-        """管理端用 request 中的版本、任务和尝试 ID 取消对应试跑，返回 cancelled 标志，作用范围仅限预览池。"""
+        """取消独立预览池中的一次试跑。必须回到发起试跑的节点，调用不会中断同一模型的线上任务。
+
+        输入参数
+            request (pb.Task) model、task_id 和 attempt_id 从待取消的 InferPreview 请求原样复制。
+            context (grpc.aio.ServicerContext) gRPC 提供的服务端上下文，读取管理凭据并在拒绝请求时中止调用。
+
+        返回值
+            pb.Document json 中的 cancelled 为真表示已对匹配的预览尝试发起取消，任务不存在或尝试不符时为假。
+
+        使用示例
+            import json
+            from tianshu_runtime.protocol import runtime_pb2 as pb
+
+            # stub 是已连接的异步 PythonRuntimeStub，admin 是携带管理令牌的 gRPC 调用元数据。
+            # trial 是本节点已发起、尚未结束且确需取消的预览请求。
+            request = pb.Task(model=trial.model, task_id=trial.task_id, attempt_id=trial.attempt_id)
+            reply = await stub.CancelPreview(request, metadata=admin, timeout=3)
+            cancelled = json.loads(reply.json)["cancelled"]
+        """
         return document({"cancelled": await self.preview.cancel(model_key(request.model), request.task_id, request.attempt_id)})
 
     @secure()
     async def Drain(self, request, context):
-        """管理端指定完整版本 request，停止线上池受理新任务并等待执行任务和进程清理完成，返回 drained 标志。已退池时也可调用。"""
+        """停止指定线上版本接收新任务，拒绝等待队列中的请求，等待执行中的任务结束和进程清理完成。已退池时可重复调用，冻结记录仍可恢复。
+
+        输入参数
+            request (pb.ModelKey) 由管理端确认可以退出线上池的完整模型身份，使用准备阶段返回的原始字段。
+            context (grpc.aio.ServicerContext) gRPC 提供的服务端上下文，读取管理凭据并在拒绝请求时中止调用。
+
+        返回值
+            pb.Document json 中的 drained 为真表示本次退池完成或该版本原本就不在池内。
+
+        使用示例
+            import json
+            from tianshu_runtime.protocol import runtime_pb2 as pb
+
+            # stub 是已连接的异步 PythonRuntimeStub，admin 是携带管理令牌的 gRPC 调用元数据。
+            # retired_model 是已完成流量切换、经管理端确认允许退池的 pb.ModelKey。
+            request = pb.ModelKey()
+            request.CopyFrom(retired_model)
+            reply = await stub.Drain(request, metadata=admin, timeout=60)
+            drained = json.loads(reply.json)["drained"]
+        """
         await self.supervisor.drain(model_key(request))
         return document({"drained": True})
 
     @secure()
     async def RetireDrafts(self, request, context):
-        """管理端提交同项目的 1 至 64 个撤回版本和最短空闲时间 min_idle_ms，核对记录后尝试从线上池和预览池回收。
-        按执行摘要返回 IN_USE、RETIRED 或 COLD。两个池均无该版本时保存本机冷标记，保留共享制品供恢复。
+        """对已经撤回且允许回收的草稿，同时检查本节点的线上池和预览池。跨项目、冻结记录不匹配或参数超限时拒绝回收。
+        两池中均无该版本时保存本机冷标记，保留共享制品以便恢复。
+
+        输入参数
+            request (pb.RetireDraftRequest) project_id 是目标项目，withdrawn 包含同一项目的 1 至 64 个版本键。min_idle_ms 是最短空闲时间，单位毫秒，最大为 86400000。
+            context (grpc.aio.ServicerContext) gRPC 提供的服务端上下文，读取管理凭据并在拒绝请求时中止调用。
+
+        返回值
+            pb.Document json 中的 versions 按执行摘要返回状态。IN_USE 表示仍在池中，RETIRED 表示本次回收，COLD 表示此前已不在池中。
+
+        使用示例
+            import json
+            from tianshu_runtime.protocol import runtime_pb2 as pb
+
+            # stub 是已连接的异步 PythonRuntimeStub，admin 是携带管理令牌的 gRPC 调用元数据。
+            # withdrawn_model 是管理端已核实名下草稿撤回且无保留引用的 pb.ModelKey。
+            request = pb.RetireDraftRequest(
+                project_id=withdrawn_model.project_id, withdrawn=[withdrawn_model], min_idle_ms=60_000,
+            )
+            reply = await stub.RetireDrafts(request, metadata=admin, timeout=5)
+            status = json.loads(reply.json)["versions"][withdrawn_model.execution_digest]
         """
         checked_scope(request.project_id)
         if not 1 <= len(request.withdrawn) <= 64 or request.min_idle_ms > 86_400_000:
@@ -557,7 +1327,25 @@ class Service(rpc.PythonRuntimeServicer):
 
     @secure()
     async def ReadFile(self, request, context):
-        """根据 request.model 校验冻结记录，必要时重新展开包。按 request.path 预览文本，download 为真则导出文件并返回下载所需的条目。"""
+        """核对冻结版本后读取包内文件，本节点缺少文件树时先恢复原件。预览要求 UTF-8 文本且不超过 1 MiB，下载则将文件按摘要发布到共享导出区。
+
+        输入参数
+            request (pb.FileRequest) model 指定已冻结版本，path 是文件清单中的相对路径。download 默认 False 预览文本，True 导出原件。
+            context (grpc.aio.ServicerContext) gRPC 提供的服务端上下文，读取管理凭据并在拒绝请求时中止调用。
+
+        返回值
+            pb.Document json 含 path、size 和 sha256。预览时另有 text 字段，下载时使用摘要定位共享目录中的文件。
+
+        使用示例
+            import json
+            from tianshu_runtime.protocol import runtime_pb2 as pb
+
+            # stub 是已连接的异步 PythonRuntimeStub，admin 是携带管理令牌的 gRPC 调用元数据。
+            # prepared 为可访问的 pb.Prepared，其文件清单列出了可预览的 algorithm.py。
+            request = pb.FileRequest(model=prepared.model, path="algorithm.py", download=False)
+            reply = await stub.ReadFile(request, metadata=admin, timeout=10)
+            text = json.loads(reply.json)["text"]
+        """
         key = model_key(request.model)
         row = self.record(key)
         if not (self.store.trees / row["tree"]["treeDigest"]).is_dir():
@@ -567,7 +1355,28 @@ class Service(rpc.PythonRuntimeServicer):
 
     @secure()
     async def ChangeFiles(self, request, context):
-        """按 request.model 核验旧版本，在文件处理通道内按 changes_json 导出新包，返回新包摘要与大小或 noChange 标志，保留原版。"""
+        """复核原版本后顺序执行一组编辑，导出新 ZIP 并保留原件。通道已满、目标冲突或旧摘要不符时拒绝变更。
+
+        输入参数
+            request (pb.ChangeRequest) model 指定冻结来源，changes_json 是 1 至 128 个操作组成的 UTF-8 JSON 数组。改动已有文件时应提供 expectedOldSha256。
+            context (grpc.aio.ServicerContext) gRPC 提供的服务端上下文，读取管理凭据并在拒绝请求时中止调用。
+
+        返回值
+            pb.Document json 含导出包摘要 packageDigest 与字节数 size。若文件清单未改变，则只返回 noChange 为真。
+
+        使用示例
+            import json
+            from tianshu_runtime.protocol import runtime_pb2 as pb
+
+            # stub 是已连接的异步 PythonRuntimeStub，admin 是携带管理令牌的 gRPC 调用元数据。
+            # prepared 指向有权编辑的测试草稿原件，其清单中尚无 notes.txt。
+            edits = [{"op": "ADD_TEXT", "path": "notes.txt", "text": "记录本次试跑"}]
+            request = pb.ChangeRequest(
+                model=prepared.model, changes_json=json.dumps(edits, ensure_ascii=False).encode("utf-8"),
+            )
+            reply = await stub.ChangeFiles(request, metadata=admin, timeout=20)
+            package = json.loads(reply.json)
+        """
         row = self.record(model_key(request.model))
         if self.control.locked():
             raise ValueError("文件处理通道正忙")
@@ -577,7 +1386,22 @@ class Service(rpc.PythonRuntimeServicer):
 
 
 def configured_supervisor():
-    """从 PYTHON_RUNTIME_ 开头的部署配置读取进程、队列、等待毫秒数、CPU 与内存配额，构造并返回线上主管。未配置项采用主管默认值。"""
+    """读取以 PYTHON_RUNTIME_ 开头的部署选项，设置进程数、排队等待毫秒数、CPU 线程数和内存字节限额。
+    未提供的参数沿用 Supervisor 默认值，非整数或不合范围的配置会抛出 ValueError。
+
+    输入参数
+        无
+
+    返回值
+        Supervisor 新建的线上主管实例，准备模型时按其资源上限分配进程。
+
+    使用示例
+        from tianshu_runtime.server import configured_supervisor
+
+        online = configured_supervisor()
+        capacity = online.capacity()
+        print(capacity["maxWorkers"])
+    """
     options = {"MAX_WORKERS": "max_workers", "MAX_PROJECT_WORKERS": "max_project_workers",
                "QUEUE_CAPACITY": "max_queued", "POOL_QUEUE_CAPACITY": "max_pool_queue",
                "QUEUE_WAIT_MS": "max_queue_wait_ms", "QUEUE_BYTES": "max_queued_bytes",
@@ -588,7 +1412,21 @@ def configured_supervisor():
 
 
 def preview_supervisor(online):
-    """基于线上主管 online 的载荷上限和预览专用资源配置创建独立主管。每项目最多一个进程且不排队，忙时立即拒绝试跑。"""
+    """按预览专用配置创建独立主管。默认只有一个预览进程，每项目最多使用一个，不保留排队额度，繁忙时立即拒绝试跑。
+
+    输入参数
+        online (Supervisor) 已配置的线上主管，提供输入、输出和执行中字节上限，以及未单独配置时使用的 CPU 和内存预算。
+
+    返回值
+        Supervisor 具有独立的进程池、去重记录和资源计数的预览主管，Service 初始化时另为它设置预览事件模式。
+
+    使用示例
+        from tianshu_runtime.server import configured_supervisor, preview_supervisor
+
+        online = configured_supervisor()
+        preview = preview_supervisor(online)
+        assert preview.max_pool_queue == 0
+    """
     workers = int(os.getenv("PYTHON_RUNTIME_PREVIEW_WORKERS") or 1)
     cpu = int(os.getenv("PYTHON_RUNTIME_PREVIEW_CPU_BUDGET") or online.cpu_budget)
     memory = int(os.getenv("PYTHON_RUNTIME_PREVIEW_MEMORY_BUDGET_BYTES") or online.memory_budget)
@@ -600,8 +1438,28 @@ def preview_supervisor(online):
 
 
 async def start_server(root, node, journal):
-    """用共享目录 root、节点目录 node 和事件日志 journal 初始化服务。全局环境为空时先构建标准库环境，再按部署配置绑定 gRPC 端点。
-    返回服务对象和已启动的服务器。非回环明文监听必须显式声明可信网络，否则需要双向 TLS。
+    """加载共享环境与节点缓存，初始化管理和执行服务。无全局环境时先构建标准库环境，再按 PYTHON_LISTEN 配置启动 gRPC 监听。
+    配置 PYTHON_TLS_DIR 时要求双向 TLS，非回环明文监听须显式声明可信网络。调用方负责后续调度、恢复及关闭。
+
+    输入参数
+        root (pathlib.Path) 部署共享目录，包含环境、作业和冻结执行记录。
+        node (pathlib.Path) 节点工作目录，用于本机解释器安装、缓存和节点状态。
+        journal (LifecycleJournal) 当前部署和节点共用的生命周期日志实例，成功启动后交由 Service 管理。
+
+    返回值
+        tuple[Service, grpc.aio.Server] 依次为服务实现与已经开始监听的异步服务器，调用方停止服务器后应等待服务清理完成。
+
+    使用示例
+        from tianshu_runtime.server import start_server
+
+        # root、node 和 journal 已按部署初始化，交换目录、令牌和监听参数已配置。
+        # 在独立测试节点检查启动后的容量，结束时主动释放资源。
+        svc, server = await start_server(root, node, journal)
+        try:
+            print(svc.supervisor.capacity()["required"])
+        finally:
+            await server.stop(5)
+            await svc.close()
     """
     envs = Environments(root / "environments", os.getenv("PYTHON_MANAGED_VERSION", "3.12.12"), node / "installed")
     admin, execute = os.getenv("PYTHON_MANAGEMENT_TOKEN", ""), os.getenv("PYTHON_EXECUTION_TOKEN", "")
@@ -629,8 +1487,21 @@ async def start_server(root, node, journal):
 
 
 async def serve():
-    """运行时进程入口。从部署环境读取目录并启动 gRPC、环境构建调度与常驻版本恢复，收到停止信号后依次停服并清理任务和进程。
-    启动失败也会写入生命周期事件，关闭日志后继续抛出异常。
+    """运行时进程入口。根据部署环境创建事件日志并启动 gRPC、构建调度和在线版本恢复。收到停止信号后依次停止接收请求并清理后台任务和进程。
+    服务器启动失败时先登记失败事件并关闭日志，再将异常交给启动方。
+
+    输入参数
+        无
+
+    返回值
+        None 服务正常运行时持续等待停止信号，完成停服与资源回收后返回。
+
+    使用示例
+        from tianshu_runtime.server import serve
+
+        # 在独立进程主线程的事件循环中调用，已配置共享与节点目录、交换目录和两类令牌。
+        # 服务在收到 SIGINT 或 SIGTERM 后退出。
+        await serve()
     """
     started = time.monotonic()
     root = Path(os.environ["PYTHON_STATE_DIR"]).resolve()

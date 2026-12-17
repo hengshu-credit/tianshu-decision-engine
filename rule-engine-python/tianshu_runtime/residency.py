@@ -9,7 +9,23 @@ from .supervisor import ModelKey
 
 
 def read_online(root):
-    """服务启动或写入前，从共享目录 root 读取采集时间（微秒）和不可变的模型标识集合。无文件时返回零和空集合。"""
+    """服务启动或更新清单前，从共享目录读取采集时间和完整版本集合。文件缺失时使用初始状态，JSON 损坏或版本字段不完整时将异常交给调用方。
+
+    输入参数
+        root (pathlib.Path) 当前部署的共享状态根目录，在线清单位于其下的 residency/online.json。
+
+    返回值
+        tuple[int, frozenset[ModelKey]] 第一项是采集时间戳，单位微秒，第二项是去重后的模型版本键集合。尚无文件时返回零和空集合。
+
+    使用示例
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from tianshu_runtime.residency import read_online
+
+        with TemporaryDirectory() as state:
+            revision, models = read_online(Path(state))
+            assert revision == 0 and not models
+    """
     path = root / "residency" / "online.json"
     if not path.is_file():
         return 0, frozenset()
@@ -18,8 +34,28 @@ def read_online(root):
 
 
 def write_online(root, revision, keys):
-    """按 root 下的文件锁串行更新清单。revision 为采集时间（微秒），keys 为该时刻应在线的完整模型集合。
-    仅原子写入较新的清单，返回最终生效的时间和集合。同一时刻出现不同内容时抛出 ValueError。
+    """用文件锁串行处理多副本提交的清单。仅原子写入采集时间更晚的完整集合，旧清单不会覆盖新状态。
+    采集时间非正或相同时间对应不同内容时抛出 ValueError，获取共享锁最多等待 5 秒。
+
+    输入参数
+        root (pathlib.Path) 当前部署的共享状态根目录，在线清单位于其下的 residency/online.json。
+        revision (int) MySQL 采集完整清单时记录的正整数时间戳，单位微秒，用于决定跨副本更新顺序。
+        keys (frozenset[ModelKey]) 该时刻应常驻的全部版本键，空集合表示无常驻要求，不能只传增量。
+
+    返回值
+        tuple[int, frozenset[ModelKey]] 最终生效的采集时间与模型集合。请求较旧或内容重复时返回已经保存的版本。
+
+    使用示例
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from tianshu_runtime.residency import write_online
+
+        # 在临时目录模拟两次采集，验证迟到的旧清单不会覆盖较新的记录。
+        with TemporaryDirectory() as state:
+            root = Path(state)
+            write_online(root, 1_700_000_000_000_002, frozenset())
+            revision, models = write_online(root, 1_700_000_000_000_001, frozenset())
+            assert revision == 1_700_000_000_000_002
     """
     if revision <= 0:
         raise ValueError("缺少权威在线版本清单的采集时间")

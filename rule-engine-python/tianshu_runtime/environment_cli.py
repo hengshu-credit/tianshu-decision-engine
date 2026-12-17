@@ -10,8 +10,21 @@ from tianshu_runtime.wheelhouse import CPU_PROFILES
 
 
 def main():
-    """从命令行读取共享状态目录、节点安装目录和解释器版本，并按子命令登记 Wheel、构建、列出、恢复或验证环境。
-    profiles 直接列出模板。其余操作按项目执行，恢复和验证使用版本 ID，结果以 JSON 写到标准输出。
+    """读取命令行参数，按项目登记 Wheel、构建、列举、恢复或验证环境。profiles 只展示 CPU 模板，其他子命令会初始化受管目录。
+    状态根路径和解释器可通过 --state、--installs 与 --python 指定。参数非法时 argparse 会退出，制品核验错误向上传播。
+
+    输入参数
+        无
+
+    返回值
+        None 将子命令结果按 JSON 输出到标准输出。写入类操作会修改共享目录或当前节点安装目录。
+
+    使用示例
+        # 只查看模板，不初始化解释器或写入环境目录。
+        from unittest.mock import patch
+        from tianshu_runtime.environment_cli import main
+        with patch("sys.argv", ["environment_cli", "profiles"]):
+            main()
     """
     parser = argparse.ArgumentParser(description="管理受管 Python 环境和离线制品")
     parser.add_argument("--state", type=Path, default=Path(os.getenv("PYTHON_STATE_DIR", "/state")) / "environments")
