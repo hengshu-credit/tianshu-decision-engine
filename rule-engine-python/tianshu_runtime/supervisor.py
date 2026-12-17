@@ -3,6 +3,7 @@
 import asyncio
 import hashlib
 import json
+import math
 import os
 import random
 import time
@@ -12,6 +13,8 @@ from pathlib import Path
 
 from tianshu_runtime import wire
 from tianshu_runtime.transport import WorkerProcess
+
+INLINE_REPLY_LIMIT = 32 * 1024
 
 
 @dataclass(frozen=True)
@@ -182,6 +185,29 @@ class Slot:
     wake: asyncio.Event = field(default_factory=asyncio.Event)
     failures: deque = field(default_factory=deque)
     prepare_started: float | None = None
+
+
+@dataclass
+class ProjectLoad:
+    """同项目所有版本共享的即时用量。排队与执行分别记账，进程清理完成后才释放在途额度。
+
+    输入参数
+        queued (int) 等待中的请求数，初始为零。
+        queued_bytes (int) 排队输入总字节数，初始为零。
+        inflight_bytes (int) 占用执行槽位的输入字节数，初始为零。
+
+    返回值
+        ProjectLoad 由主管事件循环独占的项目用量记录。
+
+    使用示例
+        from tianshu_runtime.supervisor import ProjectLoad
+
+        usage = ProjectLoad()
+        assert usage.queued == usage.queued_bytes == usage.inflight_bytes == 0
+    """
+    queued: int = 0
+    queued_bytes: int = 0
+    inflight_bytes: int = 0
 
 
 @dataclass(eq=False)
@@ -382,7 +408,9 @@ class Supervisor:
         self.dedup_seconds = _bound(dedup_seconds, "dedup_seconds", 86_400)
         self.dedup_capacity = _bound(dedup_capacity, "dedup_capacity", 1_000_000)
         self.pools = {}
-        self.projects = deque()
+        self.projects: dict[str, ProjectLoad] = {}
+        # 只将有等待任务的项目及版本加入轮转，空闲池不参与调度扫描。
+        self.waiting: OrderedDict[str, OrderedDict[Pool, None]] = OrderedDict()
         self.active = {}
         self.recent = OrderedDict()
         self.closed = False
@@ -608,8 +636,7 @@ class Supervisor:
             pool.warmup_cases = len(warmups) if isinstance(warmups, list) else 0
             pool.resource_modules = len(resources) if isinstance(resources, list) else 0
             self.pools[key] = pool
-            if key.project_id not in self.projects:
-                self.projects.append(key.project_id)
+            self.projects.setdefault(key.project_id, ProjectLoad())
             for slot in pool.slots:
                 slot.manager = asyncio.create_task(self._maintain(pool, slot))
         try:
@@ -626,7 +653,7 @@ class Supervisor:
         return wire.decode(wire.encode(pool.contract))
 
     def _project(self, project_id):
-        """按项目身份取得当前登记的所有版本池，供跨版本配额核算与项目轮转使用。
+        """按项目身份取得当前登记的所有版本池，供退池时确认是否可释放项目计数。
 
         输入参数
             project_id (str) 需要统计的项目主键文本，与 ModelKey.project_id 完全匹配。
@@ -767,11 +794,11 @@ class Supervisor:
             raise RuntimeFailure("NOT_ACCEPTED", "input exceeds in-flight byte quota")
         slot = self._available(pool, size) if not pool.queue else None
         if slot is None:
-            project = self._project(key.project_id)
+            project = self.projects[key.project_id]
             if (not self.queue_wait or len(pool.queue) >= self.max_pool_queue or self.total_queued >= self.max_queue
-                    or sum(len(p.queue) for p in project) >= self.project_queue
+                    or project.queued >= self.project_queue
                     or pool.queued_bytes + size > self.pool_queue_bytes or self.queued_bytes + size > self.max_queued_bytes
-                    or sum(p.queued_bytes for p in project) + size > self.project_queue_bytes):
+                    or project.queued_bytes + size > self.project_queue_bytes):
                 if stages:
                     stages.add("WORKER_QUEUE", "NOT_ACCEPTED", now, inputBytes=size)
                 raise RuntimeFailure("NOT_ACCEPTED", "worker queue is full")
@@ -782,8 +809,12 @@ class Supervisor:
         if slot:
             self._assign(pool, slot, job)
         else:
+            if not pool.queue:
+                self.waiting.setdefault(key.project_id, OrderedDict())[pool] = None
             pool.queue[task_id] = job
             pool.queued_bytes += size
+            project.queued += 1
+            project.queued_bytes += size
             self.queued_bytes += size
             self.total_queued += 1
             job.timer = loop.call_at(min(deadline, now + self.queue_wait), self._expired, key, task_id, attempt_id)
@@ -814,7 +845,7 @@ class Supervisor:
         """
         if (pool.state != "ONLINE" or self.inflight_bytes + size > self.max_inflight or
                 pool.inflight_bytes + size > self.pool_inflight or
-                sum(p.inflight_bytes for p in self._project(pool.key.project_id)) + size > self.project_inflight):
+                self.projects[pool.key.project_id].inflight_bytes + size > self.project_inflight):
             return None
         return next((s for s in pool.slots if s.state == "READY" and s.process.process.returncode is None), None)
 
@@ -837,6 +868,15 @@ class Supervisor:
             sup._finish(pool, job, error=RuntimeFailure("CANCELLED", "queue cancelled"))
         """
         if pool.queue.pop(job.task, None) is not None:
+            project_id = pool.key.project_id
+            if not pool.queue:
+                versions = self.waiting[project_id]
+                del versions[pool]
+                if not versions:
+                    del self.waiting[project_id]
+            project = self.projects[project_id]
+            project.queued -= 1
+            project.queued_bytes -= job.size
             pool.queued_bytes -= job.size
             self.queued_bytes -= job.size
             self.total_queued -= 1
@@ -868,6 +908,7 @@ class Supervisor:
         job.timer = asyncio.get_running_loop().call_at(job.deadline, self._expired, pool.key, job.task, job.attempt)
         slot.state, slot.job, job.slot = "BUSY", job, slot
         pool.inflight_bytes += job.size
+        self.projects[pool.key.project_id].inflight_bytes += job.size
         self.inflight_bytes += job.size
         slot.wake.set()
 
@@ -886,29 +927,30 @@ class Supervisor:
             if sup.total_queued:
                 sup._dispatch()
         """
-        # One FIFO per version. Rotate projects after each grant of globally shared byte capacity.
-        for _ in range(self.total_queued):
-            granted = False
-            for _ in range(len(self.projects)):
-                project = self.projects[0]
-                self.projects.rotate(-1)
-                for pool in self._project(project):
-                    if not pool.queue:
-                        continue
+        if not self.waiting:
+            return
+        loop = asyncio.get_running_loop()
+        while self.waiting:
+            for project, versions in self.waiting.items():
+                for pool in versions:
                     job = next(iter(pool.queue.values()))
-                    if asyncio.get_running_loop().time() >= job.timer.when():
-                        self._expired(pool.key, job.task, job.attempt)
-                        granted = True
+                    if loop.time() >= job.timer.when():
+                        self._expired(pool.key, job.task, job.attempt, dispatch=False)
                         break
                     slot = self._available(pool, job.size)
                     if slot:
                         self._assign(pool, slot, job)
-                        granted = True
+                        if pool.queue:
+                            versions.move_to_end(pool)
+                        if versions:
+                            self.waiting.move_to_end(project)
                         break
-                if granted:
-                    break
-            if not granted:
+                else:
+                    continue
+                # 分派和过期均可能移除轮转项，重新从首个项目开始。
                 break
+            else:
+                return
 
     def _finish(self, pool, job, *, data=None, error=None):
         """结算一次尝试并清理计时器、活动记录和输入正文，重复完成时直接返回。只有已分派任务进入近期去重表。
@@ -976,7 +1018,7 @@ class Supervisor:
                 job.slot.io.cancel()
             job.slot.wake.set()
 
-    def _expired(self, key, task, attempt):
+    def _expired(self, key, task, attempt, *, dispatch=True):
         """排队或执行定时器到期时按任务与尝试标识核对当前记录，提前唤醒会重新计时。
         耗尽总预算或执行超时报告 TIMEOUT，只有排队时限耗尽时报告 NOT_ACCEPTED。
 
@@ -984,6 +1026,7 @@ class Supervisor:
             key (ModelKey) 目标版本的完整模型和环境身份。
             task (str) 该模型版本内的任务标识。
             attempt (str) 此次执行的尝试标识，必须与受理时记录的值一致。
+            dispatch (bool) 排队过期后检查下一笔，已在调度循环内时传 False 避免递归。
 
         返回值
             None 忽略旧回调，或通过当前尝试的 Future 报告失败并发起中断。
@@ -1004,7 +1047,10 @@ class Supervisor:
                 job.timer = loop.call_at(when, self._expired, key, task, attempt)
                 return
             kind = "TIMEOUT" if job.slot or loop.time() >= job.deadline else "NOT_ACCEPTED"
-            self._interrupt(self.pools[key], job, RuntimeFailure(kind, "model execution or queue budget expired"))
+            pool = self.pools[key]
+            self._interrupt(pool, job, RuntimeFailure(kind, "model execution or queue budget expired"))
+            if dispatch and job.slot is None and pool.queue:
+                self._dispatch()
 
     def _cancel(self, key, task, attempt):
         """在当前事件循环中同步检查并取消对应尝试。调用协程收到取消信号时也使用此入口。
@@ -1024,7 +1070,10 @@ class Supervisor:
         job = self.active.get((key, task))
         if job is None or job.attempt != attempt:
             return False
-        self._interrupt(self.pools[key], job, RuntimeFailure("CANCELLED", "model attempt cancelled"))
+        pool = self.pools[key]
+        self._interrupt(pool, job, RuntimeFailure("CANCELLED", "model attempt cancelled"))
+        if job.slot is None and pool.queue:
+            self._dispatch()
         return True
 
     async def cancel(self, key, task_id, attempt_id):
@@ -1062,6 +1111,7 @@ class Supervisor:
         if slot.job:
             pool.last_use = time.monotonic()
             pool.inflight_bytes -= slot.job.size
+            self.projects[pool.key.project_id].inflight_bytes -= slot.job.size
             self.inflight_bytes -= slot.job.size
             slot.job.slot = None
             slot.job = None
@@ -1134,20 +1184,18 @@ class Supervisor:
         if pool.state == "WARMING" and all(s.state == "READY" and s.process.process.returncode is None for s in pool.slots):
             pool.state = "ONLINE"
             pool.prepared.set_result(None)
+        self._dispatch()
         while pool.state in ("ONLINE", "WARMING") or slot.job is not None:
             if slot.job is None:
-                slot.state = "READY"
                 slot.wake.clear()
-                self._dispatch()
-                if slot.job is None:
-                    # Poll returncode as well: a model-created child may hold stderr across a worker crash.
-                    try:
-                        await asyncio.wait_for(slot.wake.wait(), .25)
-                    except TimeoutError:
-                        pass
-                    if slot.process.process.returncode is not None:
-                        raise EOFError("worker exited")
-                    continue
+                # Poll returncode as well: a model-created child may hold stderr across a worker crash.
+                try:
+                    await asyncio.wait_for(slot.wake.wait(), .25)
+                except TimeoutError:
+                    pass
+                if slot.process.process.returncode is not None:
+                    raise EOFError("worker exited")
+                continue
             job = slot.job
             if job.done.done() or asyncio.get_running_loop().time() >= job.deadline:
                 if not job.done.done():
@@ -1157,7 +1205,7 @@ class Supervisor:
             head, body = await self._exchange(slot, "infer", job.task, job.attempt, job.body, self.max_output)
             if head["kind"] == "SUCCESS" and not job.done.done():
                 # Large frames are checked off-loop with at most one validation per reserved worker.
-                valid = (await asyncio.to_thread(self._object_frame, body) if len(body) > 32 * 1024
+                valid = (await asyncio.to_thread(self._object_frame, body) if len(body) > INLINE_REPLY_LIMIT
                          else self._object_frame(body))
                 if not valid:
                     raise wire.ProtocolError("worker result is not an encoded object")
@@ -1173,6 +1221,9 @@ class Supervisor:
                 pool.last_failure = head["detail"]
                 return False
             self._release(pool, slot)
+            # 空闲时协程会一直挂起，及时放开正文以及 job.done 对同一大结果的引用。
+            del body, job
+            slot.state = "READY"
             self._dispatch()
         return True
 
@@ -1193,7 +1244,32 @@ class Supervisor:
             assert Supervisor._object_frame(b'{"score": 6}')
             assert not Supervisor._object_frame(b'[6]')
         """
-        return isinstance(wire.decode(body), dict)
+        # 严格 UTF-8 不会解码出孤立代理码。只有 JSON 的 \u 转义能引入代理码，
+        # 此时沿用通用解码器；其余大帧无需再对每个键和值做正则扫描。
+        if len(body) <= INLINE_REPLY_LIMIT or b"\\u" in body:
+            return isinstance(wire.decode(body), dict)
+        try:
+            root = json.loads(body.decode("utf-8"), object_pairs_hook=wire._pairs)
+        except wire.InputError:
+            raise
+        except (ValueError, RecursionError) as exc:
+            raise wire.InputError("invalid JSON encoding") from exc
+        pending = [(root, 0)]
+        remaining = wire.MAX_ITEMS - 1
+        while pending:
+            item, depth = pending.pop()
+            if isinstance(item, (list, dict)):
+                if depth == wire.MAX_DEPTH and item:
+                    raise wire.InputError("JSON nesting limit exceeded")
+                remaining -= len(item)
+                if remaining < 0:
+                    raise wire.InputError("JSON element limit exceeded")
+                # 仅容器和浮点数需要继续检查，避免为大数组内每个标量分配元组。
+                children = item.values() if isinstance(item, dict) else item
+                pending.extend((v, depth + 1) for v in children if type(v) in (list, dict, float))
+            elif isinstance(item, float) and not math.isfinite(item):
+                raise wire.InputError("non-finite JSON number")
+        return isinstance(root, dict)
 
     async def _maintain(self, pool, slot):
         """持续维护一个槽位，串联进程启动、通信、故障回收和替换。首轮预热失败时整池退出，
@@ -1331,7 +1407,7 @@ class Supervisor:
         if self.pools.get(key) is pool:
             self.pools.pop(key)
             if not self._project(key.project_id):
-                self.projects.remove(key.project_id)
+                del self.projects[key.project_id]
 
     async def drain_idle_drafts(self, draft_keys, referenced_keys, *, idle_ms=60_000):
         """从候选草稿中排除仍被引用或要求常驻的版本，只回收在线、无排队且全部槽位都空闲的池。

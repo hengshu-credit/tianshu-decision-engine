@@ -317,8 +317,12 @@ class WorkerProcess:
             self.reader, self.writer = await asyncio.open_connection(sock=self.socket)
         binding = {"generation": self.generation, "op": op, "task": task, "attempt": attempt}
         writer = self.writer
-        writer.write(wire.frame_header(binding, len(content)))
-        writer.write(content)
+        header = wire.frame_header(binding, len(content))
+        # 同一帧一次提交。支持 sendmsg 的事件循环可直接发送分散的头和正文。
+        if content:
+            writer.writelines((header, content))
+        else:
+            writer.write(header)
         await writer.drain()
         reader = self.reader
         head_size, body_size = wire.sizes(await reader.readexactly(wire.PREFIX.size), max_response)
