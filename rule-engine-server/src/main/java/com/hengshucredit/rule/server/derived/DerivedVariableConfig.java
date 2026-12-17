@@ -7,7 +7,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
 
-/** 衍生配置中只有 currentInputs 属于本次请求；历史侧引用不能成为对外入参。 */
+/** 衍生配置中只有 currentInputs 属于本次请求，历史侧引用不能成为对外入参。 */
 public final class DerivedVariableConfig {
     public static final Set<String> NUMERIC_AGGREGATES = Set.of(
             "SUM", "AVG", "STDDEV", "VARIANCE", "SAMPLE_STDDEV", "SAMPLE_VARIANCE");
@@ -15,8 +15,15 @@ public final class DerivedVariableConfig {
             "COUNT", "DISTINCT_COUNT", "SUM", "MAX", "MIN", "AVG", "STDDEV", "VARIANCE",
             "SAMPLE_STDDEV", "SAMPLE_VARIANCE", "STRING_LENGTH", "CUSTOM");
 
+    /** 仅通过静态方法解析与检查结构化衍生配置。 */
     private DerivedVariableConfig() { }
 
+    /**
+     * 收集表达式、首层关联、筛选及地理条件使用的当前输入。包含本次进件时补入统计所需字段。
+     *
+     * @param config 衍生表达式或历史统计的配置对象
+     * @return 本次请求应能求值的操作数列表
+     */
     public static List<JSONObject> currentInputs(JSONObject config) {
         List<JSONObject> inputs = new ArrayList<>();
         if ("EXPRESSION".equals(config.getString("mode"))) {
@@ -38,6 +45,12 @@ public final class DerivedVariableConfig {
         return inputs;
     }
 
+    /**
+     * 汇总时间、聚合值、主体、各层关联和地理条件涉及的历史字段。
+     *
+     * @param config 衍生表达式或历史统计的配置对象
+     * @return 需要从历史快照读取的引用列表
+     */
     public static List<JSONObject> historicalFields(JSONObject config) {
         List<JSONObject> fields = new ArrayList<>();
         if (!"HISTORY".equals(config.getString("mode"))) return fields;
@@ -60,6 +73,12 @@ public final class DerivedVariableConfig {
         return fields;
     }
 
+    /**
+     * 校验指定规则范围中每个主键为正数，并按数值去重排序。
+     *
+     * @param config 衍生表达式或历史统计的配置对象
+     * @return 可稳定用于查询和缓存键的规则主键列表
+     */
     static List<Long> selectedRuleIds(JSONObject config) {
         Object raw = config.get("ruleIds");
         require(raw instanceof List<?> ids && !ids.isEmpty(), "请至少选择一条统计规则");
@@ -76,6 +95,11 @@ public final class DerivedVariableConfig {
         return List.copyOf(ids);
     }
 
+    /**
+     * 按衍生模式检查统计范围、时间窗、聚合方式和最多八层关联，并递归校验本次输入。
+     *
+     * @param config 衍生表达式或历史统计的配置对象
+     */
     public static void validate(JSONObject config) {
         require(config != null, "请配置衍生逻辑");
         if ("EXPRESSION".equals(config.getString("mode"))) {
@@ -125,11 +149,22 @@ public final class DerivedVariableConfig {
         for (JSONObject input : currentInputs(config)) validateOperand(input);
     }
 
+    /**
+     * 判断是否以业务字段为统计时钟，全量窗口不需要时间字段。
+     *
+     * @param config 衍生表达式或历史统计的配置对象
+     * @return 所选时间字段，按进件时间统计时为空
+     */
     static JSONObject windowField(JSONObject config) {
         return !"ALL".equals(config.getString("windowUnit")) && "FIELD".equals(config.getString("timeSource"))
                 ? config.getJSONObject("timeField") : null;
     }
 
+    /**
+     * 校验窗口长度是 1 至 36500 的整数，使用业务时钟时检查时间引用及空值策略。
+     *
+     * @param config 衍生表达式或历史统计的配置对象
+     */
     private static void validateWindow(JSONObject config) {
         Long window = config.getLong("window");
         require(window != null && window > 0 && window <= 36500, "时间窗口必须是 1 至 36500 的整数");
@@ -144,6 +179,11 @@ public final class DerivedVariableConfig {
         }
     }
 
+    /**
+     * 校验全局或单步筛选中的历史字段、比较符及所需比较值。
+     *
+     * @param config 衍生表达式或历史统计的配置对象
+     */
     private static void validateFilters(JSONObject config) {
         for (JSONObject filter : objects(config, "filters")) {
             fieldKey(filter.getJSONObject("field"));
@@ -154,6 +194,11 @@ public final class DerivedVariableConfig {
         }
     }
 
+    /**
+     * 递归检查字段、函数参数、运算项和访问路径的结构，仅接受约定的操作数节点。
+     *
+     * @param operand 待检查的结构化操作数
+     */
     private static void validateOperand(JSONObject operand) {
         require(operand != null, "表达式参数不能为空");
         String kind = operand.getString("kind");
@@ -209,11 +254,23 @@ public final class DerivedVariableConfig {
         }
     }
 
+    /**
+     * 遍历数组表达式或函数参数时要求每项为对象。
+     *
+     * @param item 待核对的数组元素
+     * @return 非空操作数对象
+     */
     private static JSONObject arrayItem(Object item) {
         require(item instanceof JSONObject, "表达式数组项不能为空");
         return (JSONObject) item;
     }
 
+    /**
+     * 核验字段类型和正整数主键，生成跨进件使用的稳定引用标识。
+     *
+     * @param field 由资源类型和主键确定的字段引用
+     * @return 以冒号分隔的资源类型和主键
+     */
     public static String fieldKey(JSONObject field) {
         require(field != null && "REFERENCE".equals(field.getString("kind")), "请选择按 ID 关联的字段");
         String type = field.getString("refType");
@@ -223,6 +280,13 @@ public final class DerivedVariableConfig {
         return type + ":" + id;
     }
 
+    /**
+     * 读取指定配置数组并逐项检查空元素。
+     *
+     * @param config 衍生表达式或历史统计的配置对象
+     * @param key 需要读取的数组属性
+     * @return 按声明顺序排列的对象列表，未配置时为空列表
+     */
     public static List<JSONObject> objects(JSONObject config, String key) {
         JSONArray array = config.getJSONArray(key);
         List<JSONObject> result = new ArrayList<>();
@@ -236,14 +300,32 @@ public final class DerivedVariableConfig {
         return result;
     }
 
+    /**
+     * 将历史筛选条件右侧的比较值加入当前输入集合。
+     *
+     * @param config 衍生表达式或历史统计的配置对象
+     * @param inputs 用于累积本次请求操作数的列表
+     */
     private static void collectFilterInputs(JSONObject config, List<JSONObject> inputs) {
         for (JSONObject filter : objects(config, "filters")) add(inputs, filter.getJSONObject("value"));
     }
 
+    /**
+     * 为可选条件收集操作数，仅追加已提供的节点。
+     *
+     * @param inputs 用于累积本次请求操作数的列表
+     * @param operand 待检查的结构化操作数
+     */
     private static void add(List<JSONObject> inputs, JSONObject operand) {
         if (operand != null) inputs.add(operand);
     }
 
+    /**
+     * 校验条件不成立时抛出带业务原因的参数异常。
+     *
+     * @param condition 必须成立的校验结果
+     * @param message 失败时显示的配置问题
+     */
     public static void require(boolean condition, String message) {
         if (!condition) throw new IllegalArgumentException(message);
     }

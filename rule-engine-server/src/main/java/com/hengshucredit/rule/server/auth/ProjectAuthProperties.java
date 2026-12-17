@@ -13,6 +13,7 @@ import java.util.Map;
 import java.util.ArrayList;
 import java.util.List;
 
+/** 绑定项目凭据加密、签名时窗、入口保护和可信代理配置，启动时校验主密钥及已启用的全局访问参数。 */
 @Data
 @ConfigurationProperties(prefix = "rule-engine.project-auth")
 public class ProjectAuthProperties {
@@ -27,6 +28,7 @@ public class ProjectAuthProperties {
     private int guardRegistryMaxEntries = 2048;
     private GlobalAccess globalAccess = new GlobalAccess();
 
+    /** 配置加载后验证主密钥和全局签名设置，未显式指定密钥标识时登记派生标识和历史兼容别名。 */
     @PostConstruct
     public void validateMasterKeys() {
         String activeKey = resolveActiveKey();
@@ -59,6 +61,11 @@ public class ProjectAuthProperties {
         }
     }
 
+    /**
+     * 按显式配置的主密钥标识取值，未指定时选择首个非空密钥。
+     *
+     * @return 活动主密钥材料，没有匹配配置时为空
+     */
     private String resolveActiveKey() {
         if (activeKeyId != null && !activeKeyId.trim().isEmpty()) {
             return masterKeys.get(activeKeyId);
@@ -72,6 +79,12 @@ public class ProjectAuthProperties {
                 .orElse(null);
     }
 
+    /**
+     * 从主密钥摘要的前八个字节生成稳定内部标识，供密文定位。
+     *
+     * @param masterKey 部署提供的活动主密钥原文
+     * @return 带 auto- 前缀的十六进制标识
+     */
     private String generatedKeyId(String masterKey) {
         try {
             byte[] digest = MessageDigest.getInstance("SHA-256")
@@ -86,6 +99,7 @@ public class ProjectAuthProperties {
         }
     }
 
+    /** 全局签名的可选服务端配置。启用后按密钥标识、公钥和时间窗口校验请求。 */
     @Data
     public static class GlobalAccess {
         private boolean enabled;

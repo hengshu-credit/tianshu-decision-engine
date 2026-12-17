@@ -13,11 +13,17 @@ import java.util.Base64;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
-/** 仅从服务器命令行签发恢复码，不启动 HTTP 服务，不改动业务表。 */
+/** 仅供服务器命令行签发一次性超管恢复码，不启动 HTTP 服务，不更换业务数据或项目密钥。 */
 public final class ConsoleAdministratorRecovery {
     public static final String COMMAND = "--console-admin-recovery-code";
+    /** 通过命令行静态入口执行，无需创建恢复服务实例。 */
     private ConsoleAdministratorRecovery() { }
 
+    /**
+     * 加载服务端数据库配置，连接已初始化的业务库并输出本次恢复码。
+     *
+     * @return 命令行退出码，0 成功，1 失败
+     */
     public static int run() {
         Map<String, Object> settings = new LinkedHashMap<>(LocalEnvironmentProperties.load(Path.of(""), ".env.server"));
         settings.putAll(System.getenv());
@@ -44,6 +50,13 @@ public final class ConsoleAdministratorRecovery {
         return 1;
     }
 
+    /**
+     * 在账户锁内确认并合并超管，签发新的限时恢复码并保存摘要。
+     *
+     * @param connection 当前业务数据库的 JDBC 连接
+     * @return 供管理员一次性使用的恢复码原文
+     * @throws SQLException 写入应急恢复凭据失败
+     */
     public static String issue(Connection connection) throws SQLException {
         boolean autoCommit = connection.getAutoCommit();
         connection.setAutoCommit(false);
@@ -78,6 +91,14 @@ public final class ConsoleAdministratorRecovery {
         } finally { connection.setAutoCommit(autoCommit); }
     }
 
+    /**
+     * 从已加载的服务端配置读取命令需要的值。
+     *
+     * @param values 已载入的配置映射
+     * @param name 目标属性名
+     * @param fallback 属性缺失的备用值
+     * @return 配置项文本，不存在时使用默认值
+     */
     private static String setting(Map<String, Object> values, String name, String fallback) {
         return values.containsKey(name) ? String.valueOf(values.get(name)) : fallback;
     }

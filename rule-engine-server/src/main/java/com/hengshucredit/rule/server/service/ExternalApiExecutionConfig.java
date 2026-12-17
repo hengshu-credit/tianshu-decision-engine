@@ -13,7 +13,15 @@ public final class ExternalApiExecutionConfig {
     private static final java.util.regex.Pattern REQUEST_FIELD = java.util.regex.Pattern.compile(
             "(?:^|[./])executionConfig(?:[./]@json|\\[json\\])?(?:\\.requestFields\\[\\d+\\]|/requestFields/\\d+)$");
 
-    /** A V2 request-field default is an executable operand, unlike defaults on business variables. */
+    /**
+     * 遍历默认值配置中的操作数。
+     * A V2 request-field default is an executable operand, unlike defaults on business variables.
+     *
+     * @param value 待处理的原值
+     * @param path 需要定位的路径
+     * @param childPath 子级路径
+     * @param visitor 访问器
+     */
     public static void visitDefaultOperands(Object value, String path,
                                           java.util.function.BinaryOperator<String> childPath,
                                           java.util.function.BiConsumer<String, java.util.Map<?, ?>> visitor) {
@@ -26,6 +34,14 @@ public final class ExternalApiExecutionConfig {
         }
     }
 
+    /**
+     * 判断当前默认值是否来自请求字段。
+     *
+     * @param key 查找或写入时使用的键
+     * @param ownerPath 所属主体路径
+     * @param owner 资源归属方
+     * @return 当前默认值是否来自请求字段
+     */
     public static boolean isRequestFieldDefault(String key, String ownerPath, java.util.Map<?, ?> owner) {
         return "defaultValue".equals(key) && owner.containsKey("location") && owner.containsKey("id")
                 && owner.containsKey("path") && REQUEST_FIELD.matcher(ownerPath).find();
@@ -35,7 +51,14 @@ public final class ExternalApiExecutionConfig {
             .filter(function -> function.getImplClass() != null && Set.of("com.hengshucredit.rule.core.function.AggregateBuiltinFunctions",
                     "com.hengshucredit.rule.core.function.DecisionBuiltinFunctions", "com.hengshucredit.rule.core.function.DigestBuiltinFunctions").contains(function.getImplClass()))
             .map(com.hengshucredit.rule.model.entity.RuleFunction::getFuncCode).collect(java.util.stream.Collectors.toUnmodifiableSet());
+    /** 仅提供静态操作，禁止外部实例化。 */
     private ExternalApiExecutionConfig() { }
+    /**
+     * 验证固定版本引用的函数。调用入口见 {@code ResourceVersionService.resolve}。
+     *
+     * @param function 函数
+     * @throws IllegalArgumentException 外数配置仅支持无副作用的内置计算函数版本
+     */
     static void validateVersionFunction(com.hengshucredit.rule.model.entity.RuleFunction function) {
         if (!PURE_FUNCTIONS.contains(function.getFuncCode()) || !Set.of(
                 "com.hengshucredit.rule.core.function.AggregateBuiltinFunctions",
@@ -43,11 +66,23 @@ public final class ExternalApiExecutionConfig {
                 "com.hengshucredit.rule.core.function.DigestBuiltinFunctions").contains(function.getImplClass() == null ? "" : function.getImplClass()))
             throw new IllegalArgumentException("外数配置仅支持无副作用的内置计算函数版本");
     }
+    /**
+     * 校验表达式中的受管函数。调用入口见 {@code bindReferences}。
+     *
+     * @param operand 结构化表达式节点
+     * @throws IllegalArgumentException 外数配置表达式只支持无副作用的内置计算函数
+     */
     static void validateFunction(JSONObject operand) {
         if ("FUNCTION".equals(operand.getString("kind")) && !PURE_FUNCTIONS.contains(operand.getString("functionCode"))) {
             throw new IllegalArgumentException("外数配置表达式只支持无副作用的内置计算函数: " + operand.getString("functionCode"));
         }
     }
+    /**
+     * 绑定请求和响应配置中引用的资源。调用入口见 {@code ExternalApiAuthConfig.operand}。
+     *
+     * @param node 当前处理的节点
+     * @param paths 待处理的路径集合
+     */
     public static void bindReferences(Object node, java.util.Map<String, String> paths) {
         if (node instanceof JSONObject value) {
             validateFunction(value);
@@ -75,7 +110,12 @@ public final class ExternalApiExecutionConfig {
             });
         } else if (node instanceof Iterable<?> list) list.forEach(child -> bindReferences(child, paths));
     }
-    /** 真实调用只携带执行配置。预览、字段目录和调用身份仍读取完整的原配置。 */
+    /**
+     * 真实调用只携带执行配置。预览、字段目录和调用身份仍读取完整的原配置。
+     *
+     * @param api 当前接口配置
+     * @return 外数接口配置，无可用值时返回 null
+     */
     static RuleExternalApiConfig forInvocation(RuleExternalApiConfig api) {
         if (api == null) return null;
         String execution = api.getExecutionConfig();
@@ -107,6 +147,11 @@ public final class ExternalApiExecutionConfig {
         return runtime;
     }
 
+    /**
+     * 删除不参与正式调用的样例数据。供 {@code forInvocation} 使用。
+     *
+     * @param config 当前业务配置的字段和值
+     */
     private static void removeSamples(JSONObject config) {
         config.remove("requestSample");
         config.remove("responseSample");
@@ -118,6 +163,11 @@ public final class ExternalApiExecutionConfig {
         }
     }
 
+    /**
+     * 检查外数执行流程及各步骤配置。调用入口见 {@code ExternalStepResponsePreview.preview}。
+     *
+     * @param api 当前接口配置
+     */
     public static void validate(RuleExternalApiConfig api) {
         JSONObject spec = ExternalApiRequestPlan.specification(api);
         if (spec == null) return;
@@ -205,11 +255,24 @@ public final class ExternalApiExecutionConfig {
         }
     }
 
+    /**
+     * 检查已经填写的分支条件。供 {@code validate} 使用。
+     *
+     * @param raw 尚未转换的原始值
+     * @param label 对外展示的标签
+     */
     private static void validateConditionIfPresent(Object raw, String label) {
         if (!hasCondition(raw)) return;
         ExternalApiConfigValidator.validateCondition(raw, label);
     }
 
+    /**
+     * 判断分支是否声明了生效条件。调用入口见 {@code validate}。
+     *
+     * @param raw 尚未转换的原始值
+     * @return 分支是否声明了生效条件
+     * @throws IllegalArgumentException 条件必须是合法 JSON
+     */
     static boolean hasCondition(Object raw) {
         if (raw instanceof String text) {
             if (text.isBlank()) return false;
@@ -235,12 +298,25 @@ public final class ExternalApiExecutionConfig {
                 || map.get("operator") != null;
     }
 
+    /**
+     * 提取决定调用身份的配置字段。供 {@code validate} 使用。
+     *
+     * @param item 当前处理的条目，读取 {@code id}等字段
+     * @param ids 用于收集资源主键的集合，调用时原地追加
+     * @param label 对外展示的标签
+     * @return 决定调用身份的配置字段
+     */
     private static String identity(JSONObject item, Set<String> ids, String label) {
         String id = item.getString("id");
         if (id == null || !id.matches("[A-Za-z0-9_-]+") || !ids.add(id)) throw new IllegalArgumentException(label + " ID 必须非空且唯一");
         return id;
     }
 
+    /**
+     * 校验请求字段和映射约束。供 {@code validate} 使用。
+     *
+     * @param config 当前业务配置的字段和值
+     */
     private static void validateFields(JSONObject config) {
         Set<String> ids = new HashSet<>();
         Set<String> targets = new HashSet<>();
@@ -259,6 +335,12 @@ public final class ExternalApiExecutionConfig {
         }
     }
 
+    /**
+     * 校验响应分支的条件及结果映射。供 {@code validate} 使用。
+     *
+     * @param branch 分支
+     * @param label 对外展示的标签
+     */
     private static void validateResponseBranch(JSONObject branch, String label) {
         String mode = branch.getString("mode");
         if (mode != null && !Set.of("FIELDS", "VALUE").contains(mode.trim().toUpperCase(java.util.Locale.ROOT))) {
@@ -284,6 +366,14 @@ public final class ExternalApiExecutionConfig {
         }
     }
 
+    /**
+     * 验证步骤只引用可取得的上游结果。供 {@code validate} 使用。
+     *
+     * @param value 待处理的原值
+     * @param prior 前一份记录
+     * @param ownId 自己的主键
+     * @throws IllegalArgumentException 步骤
+     */
     private static void validateStepReferences(Object value, Set<String> prior, String ownId) {
         if (value instanceof java.util.Map<?, ?> map) map.forEach((key, child) -> {
             if (!Set.of("responseSample", "requestSample", "sample", "samples").contains(String.valueOf(key))) validateStepReferences(child, prior, ownId);

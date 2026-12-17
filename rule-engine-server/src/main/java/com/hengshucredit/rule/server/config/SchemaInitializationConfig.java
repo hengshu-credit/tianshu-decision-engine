@@ -20,16 +20,29 @@ import org.springframework.context.annotation.Configuration;
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.jdbc.datasource.init.ResourceDatabasePopulator;
 
+/** 在同一数据库命名锁下初始化或升级结构，确保多实例启动时只有持锁实例执行当前库的脚本。 */
 @Configuration(proxyBeanMethods = false)
 @EnableConfigurationProperties(SqlInitializationProperties.class)
 public class SchemaInitializationConfig {
     private static final Logger log = LoggerFactory.getLogger(SchemaInitializationConfig.class);
 
+    /**
+     * 使用应用数据源与 Spring 初始化设置创建带锁的数据库初始化器。
+     *
+     * @param source 已选定业务数据库的数据源
+     * @param properties 数据库脚本位置、编码及执行选项
+     * @return 接管脚本执行和结构升级的初始化组件
+     */
     @Bean
     public SqlDataSourceScriptDatabaseInitializer dataSourceScriptDatabaseInitializer(DataSource source, SqlInitializationProperties properties) {
         return new SqlDataSourceScriptDatabaseInitializer(source, properties) {
             private boolean schemaGroupProcessed;
 
+            /**
+             * 按当前库获取命名锁。标准 schema 交由升级器比对并安装内置配置，其他脚本按原设置执行，结束时释放锁，失败阻止启动。
+             *
+             * @param scripts Spring 本轮提供的脚本资源及解析设置
+             */
             @Override protected void runScripts(Scripts scripts) {
                 try (Connection connection = source.getConnection()) {
                     String catalog = connection.getCatalog();

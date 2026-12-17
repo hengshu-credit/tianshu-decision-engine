@@ -13,22 +13,42 @@ import org.springframework.stereotype.Component;
 import java.util.Collection;
 import java.util.Map;
 
-/** SQL 行过滤保护原记录，这里额外验证写入的新归属和子资源的父实体。 */
+/** 在 MyBatis 写入前检查实体、原记录和父资源的真实归属，防止依赖请求自报的作用域或内置来源。 */
 @Component
 public class ConsoleDataWriteInterceptor implements InnerInterceptor {
     private final ConsoleProjectAccess access;
     private final ConsoleDataPermissionHandler policy;
     private final JdbcTemplate jdbc;
 
+    /**
+     * 组合请求范围、行级策略和用于核验原记录的数据库访问工具。
+     *
+     * @param access 当前项目权限上下文
+     * @param policy 生成写入限制的行级策略
+     * @param jdbc 读取持久化归属的 JDBC 工具
+     */
     public ConsoleDataWriteInterceptor(ConsoleProjectAccess access, ConsoleDataPermissionHandler policy, JdbcTemplate jdbc) {
         this.access = access; this.policy = policy; this.jdbc = jdbc;
     }
 
+    /**
+     * 在执行写操作前检查控制台提交的实体参数，后台无控制台范围时按原流程执行。
+     *
+     * @param executor 当前 MyBatis 执行器
+     * @param statement 带 SQL 操作类型的映射语句
+     * @param parameter 待检查的实体或参数容器
+     */
     @Override public void beforeUpdate(Executor executor, MappedStatement statement, Object parameter) {
         if (statement.getId().contains(".mapper.Console") || access.current() == null) return;
         inspect(parameter, statement.getSqlCommandType());
     }
 
+    /**
+     * 递归检查参数集合，新增受保护资源时重置内置标记，更新时核对原记录、目标范围及父资源。
+     *
+     * @param value 待检查的实体、映射或集合
+     * @param command 本次数据库命令类型
+     */
     private void inspect(Object value, SqlCommandType command) {
         if (value == null) return;
         if (value instanceof Map<?, ?> map) {
@@ -117,6 +137,12 @@ public class ConsoleDataWriteInterceptor implements InnerInterceptor {
         }
     }
 
+    /**
+     * 使用当前写权限条件查询目标行，记录缺失或没有权限时统一拒绝。
+     *
+     * @param table 代码提供的资源表名
+     * @param id 待操作的记录主键
+     */
     public void requireRow(String table, Object id) {
         if (access.current() == null) return;
         if (!table.matches("[a-z_]+")) throw new IllegalArgumentException("无效资源类型");
@@ -125,7 +151,18 @@ public class ConsoleDataWriteInterceptor implements InnerInterceptor {
         if (count == null || count == 0) throw new ConsoleAccessDeniedException("资源不存在或未获项目/内容访问权限");
     }
 
+    /**
+     * 在直接持久化前对实体应用与 UPDATE 相同的范围校验。
+     *
+     * @param entity 准备保存的业务实体
+     */
     public void validateEntity(Object entity) { if (access.current() != null) inspect(entity, SqlCommandType.UPDATE); }
 
+    /**
+     * 从实体字段读取可用于关联检查的数字主键。
+     *
+     * @param value 原始属性值
+     * @return 数值对应的长整数，其他类型返回 null
+     */
     private Long number(Object value) { return value instanceof Number number ? number.longValue() : null; }
 }

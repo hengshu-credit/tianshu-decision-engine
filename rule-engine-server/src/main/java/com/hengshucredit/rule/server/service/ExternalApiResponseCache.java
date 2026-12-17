@@ -20,6 +20,7 @@ import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.LongSupplier;
 
+/** 管理外数响应复用和有效期，区分已缓存响应与需要真实发出的请求。 */
 @Component
 public class ExternalApiResponseCache {
 
@@ -33,12 +34,25 @@ public class ExternalApiResponseCache {
     private final AtomicLong coalesced = new AtomicLong();
     private final AtomicLong puts = new AtomicLong();
 
+    /**
+     * 使用默认配置完成外数接口响应缓存的初始化。
+     *
+     * @param properties 当前环境的配置项
+     * @param storeProvider 存储提供方
+     */
     @Autowired
     public ExternalApiResponseCache(ExternalCallProperties properties,
                                     ObjectProvider<RedisExternalResponseCacheStore> storeProvider) {
         this(properties, storeProvider.getIfAvailable(), System::currentTimeMillis);
     }
 
+    /**
+     * 初始化外数接口响应缓存所需的协作组件。
+     *
+     * @param properties 当前环境的配置项
+     * @param distributedStore 外数响应分布式存储组件
+     * @param currentTimeMillis 当前时间毫秒
+     */
     ExternalApiResponseCache(ExternalCallProperties properties,
                              ExternalResponseDistributedStore distributedStore,
                              LongSupplier currentTimeMillis) {
@@ -47,6 +61,13 @@ public class ExternalApiResponseCache {
         this.currentTimeMillis = currentTimeMillis;
     }
 
+    /**
+     * 按缓存键读取仍可用的响应。调用入口见 {@code ExternalApiInvokeService.invokeSelected}。
+     *
+     * @param config 外数接口的请求与响应配置
+     * @param cacheKey 缓存读写使用的键
+     * @return 缓存查询结果及其可用状态
+     */
     public Lookup get(RuleExternalApiConfig config, String cacheKey) {
         if (config == null || config.getId() == null || cacheKey == null) return null;
         ApiCache apiCache = apiCache(config);
@@ -74,6 +95,13 @@ public class ExternalApiResponseCache {
         return new Lookup(copy(cached.response), stale);
     }
 
+    /**
+     * 保存本次调用的响应供后续复用。调用入口见 {@code ExternalApiInvokeService.invokeAndRecord}。
+     *
+     * @param config 外数接口的请求与响应配置
+     * @param cacheKey 缓存读写使用的键
+     * @param response 本次响应的字段和值
+     */
     public void put(RuleExternalApiConfig config, String cacheKey, Map<String, Object> response) {
         if (config == null || config.getId() == null || cacheKey == null || response == null) return;
         int ttlSeconds = config.getResponseCacheSeconds() == null
@@ -99,6 +127,15 @@ public class ExternalApiResponseCache {
         }
     }
 
+    /**
+     * 相同缓存键的并发请求共享一次回源。调用入口见 {@code ExternalApiInvokeService.invokeSelected}。
+     *
+     * @param config 外数接口的请求与响应配置
+     * @param cacheKey 缓存读写使用的键
+     * @param loader 需要调度执行且会返回结果的任务
+     * @return 加载结果
+     * @throws Exception 读取共享的回源结果失败
+     */
     public LoadResult singleFlight(RuleExternalApiConfig config, String cacheKey,
                                    Callable<Map<String, Object>> loader) throws Exception {
         ApiCache apiCache = apiCache(config);
@@ -137,6 +174,16 @@ public class ExternalApiResponseCache {
         }
     }
 
+    /**
+     * 由取得加载权的调用方执行一次真实请求。供 {@code singleFlight} 使用。
+     *
+     * @param config 外数接口的请求与响应配置
+     * @param key 查找或写入时使用的键
+     * @param local 本地
+     * @param loader 需要调度执行且会返回结果的任务
+     * @return 加载结果
+     * @throws TimeoutException 跨节点等待同一外数响应超过请求时限
+     */
     private LoadResult loadOnce(RuleExternalApiConfig config, String key, ApiCache local,
                                 Callable<Map<String, Object>> loader) throws Exception {
         if (!local.settings.redisEnabled || distributedStore == null) return new LoadResult(loader.call(), false);
@@ -175,6 +222,11 @@ public class ExternalApiResponseCache {
         }
     }
 
+    /**
+     * 使指定接口缓存的旧响应失效。调用入口见 {@code RuleExternalApiConfigService.removeApiConfig}。
+     *
+     * @param apiConfigId 外数接口配置主键
+     */
     public synchronized void invalidate(Long apiConfigId) {
         if (apiConfigId == null) return;
         ApiCache removed = caches.remove(apiConfigId);
@@ -188,16 +240,32 @@ public class ExternalApiResponseCache {
         }
     }
 
+    /**
+     * 估算当前保存的响应数量。
+     *
+     * @param apiConfigId 外数接口配置主键
+     * @return 当前保存的响应数量
+     */
     synchronized long estimatedSize(Long apiConfigId) {
         ApiCache apiCache = caches.get(apiConfigId);
         return apiCache == null ? 0L : apiCache.cache.estimatedSize();
     }
 
+    /**
+     * 清理过期缓存。
+     *
+     * @param apiConfigId 外数接口配置主键
+     */
     synchronized void cleanUp(Long apiConfigId) {
         ApiCache apiCache = caches.get(apiConfigId);
         if (apiCache != null) apiCache.cache.cleanUp();
     }
 
+    /**
+     * 读取当前缓存规模与运行状态。
+     *
+     * @return 当前缓存规模与运行状态
+     */
     public synchronized Map<String, Object> snapshot() {
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("registeredApis", caches.size());
@@ -209,6 +277,12 @@ public class ExternalApiResponseCache {
         return result;
     }
 
+    /**
+     * 取得指定接口的响应缓存。供 {@code put} 使用。
+     *
+     * @param config 外数接口的请求与响应配置
+     * @return 接口缓存
+     */
     private synchronized ApiCache apiCache(RuleExternalApiConfig config) {
         CacheSettings settings = CacheSettings.from(config);
         ApiCache existing = caches.get(config.getId());
@@ -226,6 +300,13 @@ public class ExternalApiResponseCache {
         return created;
     }
 
+    /**
+     * 等待同一请求的回源结果。供 {@code singleFlight} 使用。
+     *
+     * @param future 异步结果
+     * @return 可供调用方使用的响应数据
+     * @throws Exception 读取共享的回源结果失败
+     */
     private Map<String, Object> await(CompletableFuture<Map<String, Object>> future) throws Exception {
         try {
             int remaining = RequestDeadlineContext.remainingMillis();
@@ -239,72 +320,150 @@ public class ExternalApiResponseCache {
         }
     }
 
+    /**
+     * 复制外数接口响应缓存，供后续处理使用。供 {@code put} 使用。
+     *
+     * @param value 待解析的键值数据
+     * @return 可供调用方使用的响应数据
+     */
     @SuppressWarnings("unchecked")
     private Map<String, Object> copy(Map<String, Object> value) {
         if (value == null) return new LinkedHashMap<>();
         return CanonicalJson.readSnapshot(CanonicalJson.write(value), LinkedHashMap.class);
     }
 
+    /** 表示一次缓存查询的命中情况及可能返回的内容。 */
     public static final class Lookup {
         private final Map<String, Object> response;
         private final boolean stale;
 
+        /**
+         * 构造查询，供外数接口响应缓存使用。
+         *
+         * @param response 本次响应的字段和值
+         * @param stale 是否过期
+         */
         private Lookup(Map<String, Object> response, boolean stale) {
             this.response = response;
             this.stale = stale;
         }
 
+        /**
+         * 读取响应。
+         *
+         * @return 本次调用的响应
+         */
         public Map<String, Object> getResponse() { return response; }
+        /**
+         * 判断是否为过期。
+         *
+         * @return 是否为过期
+         */
         public boolean isStale() { return stale; }
     }
 
+    /** 包含加载得到的内容和本次缓存命中情况。 */
     public static final class LoadResult {
         private final Map<String, Object> response;
         private final boolean shared;
 
+        /**
+         * 构造加载结果，供外数接口响应缓存使用。
+         *
+         * @param response 本次响应的字段和值
+         * @param shared 是否共享
+         */
         private LoadResult(Map<String, Object> response, boolean shared) {
             this.response = response;
             this.shared = shared;
         }
 
+        /**
+         * 读取响应。
+         *
+         * @return 本次调用的响应
+         */
         public Map<String, Object> getResponse() { return response; }
+        /**
+         * 判断是否为共享。
+         *
+         * @return 是否为共享
+         */
         public boolean isShared() { return shared; }
     }
 
+    /** 外数接口响应缓存使用的已缓存的响应。 */
     public static final class CachedResponse {
         private final Map<String, Object> response;
         private final long expiresAtMillis;
         private final long staleUntilMillis;
 
+        /**
+         * 构造已缓存的响应，供外数接口响应缓存使用。
+         *
+         * @param response 本次响应的字段和值
+         * @param expiresAtMillis 到期时间毫秒
+         * @param staleUntilMillis 过期截止时间毫秒
+         */
         public CachedResponse(Map<String, Object> response, long expiresAtMillis, long staleUntilMillis) {
             this.response = response;
             this.expiresAtMillis = expiresAtMillis;
             this.staleUntilMillis = staleUntilMillis;
         }
 
+        /**
+         * 读取响应。
+         *
+         * @return 本次调用的响应
+         */
         public Map<String, Object> getResponse() { return response; }
+        /**
+         * 读取到期时间毫秒。
+         *
+         * @return 到期时间毫秒
+         */
         public long getExpiresAtMillis() { return expiresAtMillis; }
+        /**
+         * 读取过期截止时间毫秒。
+         *
+         * @return 过期截止时间毫秒
+         */
         public long getStaleUntilMillis() { return staleUntilMillis; }
     }
 
+    /** 外数接口响应缓存使用的接口缓存。 */
     private static final class ApiCache {
         private final CacheSettings settings;
         private final Cache<String, CachedResponse> cache;
         private final ConcurrentHashMap<String, CompletableFuture<Map<String, Object>>> inFlight =
                 new ConcurrentHashMap<>();
 
+        /**
+         * 构造接口缓存，供外数接口响应缓存使用。
+         *
+         * @param settings 缓存设置
+         */
         private ApiCache(CacheSettings settings) {
             this.settings = settings;
             this.cache = Caffeine.newBuilder().maximumSize(settings.maxSize).build();
         }
     }
 
+    /** 外数接口响应缓存使用的缓存设置。 */
     private static final class CacheSettings {
         private final int maxSize;
         private final int maxBytes;
         private final boolean redisEnabled;
         private final int maxInFlight;
 
+        /**
+         * 构造缓存设置，供外数接口响应缓存使用。
+         *
+         * @param maxSize 最大大小
+         * @param maxBytes 最大字节数
+         * @param redisEnabled 是否启用Redis共享存储
+         * @param maxInFlight 最大内在途
+         */
         private CacheSettings(int maxSize, int maxBytes, boolean redisEnabled, int maxInFlight) {
             this.maxSize = maxSize;
             this.maxBytes = maxBytes;
@@ -312,6 +471,12 @@ public class ExternalApiResponseCache {
             this.maxInFlight = maxInFlight;
         }
 
+        /**
+         * 从接口配置解析响应缓存策略。
+         *
+         * @param config 外数接口的请求与响应配置
+         * @return 缓存设置
+         */
         private static CacheSettings from(RuleExternalApiConfig config) {
             int maxSize = config.getResponseCacheMaxSize() == null
                     ? 10000 : Math.max(1, config.getResponseCacheMaxSize());
@@ -323,6 +488,12 @@ public class ExternalApiResponseCache {
                     Math.max(1, Math.min(maxSize, maxConcurrent * 2)));
         }
 
+        /**
+         * 判断两个对象在当前比较规则下是否相同。
+         *
+         * @param other 另一方
+         * @return 两个对象是否相等
+         */
         @Override
         public boolean equals(Object other) {
             if (this == other) return true;
@@ -332,6 +503,11 @@ public class ExternalApiResponseCache {
                     && redisEnabled == that.redisEnabled && maxInFlight == that.maxInFlight;
         }
 
+        /**
+         * 计算与相等性判断一致的散列值。
+         *
+         * @return 用于散列集合的哈希值
+         */
         @Override
         public int hashCode() {
             int result = maxSize;

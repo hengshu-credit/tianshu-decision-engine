@@ -29,6 +29,7 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.stream.Collectors;
 
+/** 维护规则定义、工作区内容、字段投影和版本查询。按定义主键读取关联记录，发布状态由生命周期服务管理。 */
 @Service
 public class RuleDefinitionService extends ServiceImpl<RuleDefinitionMapper, RuleDefinition> {
 
@@ -73,6 +74,12 @@ public class RuleDefinitionService extends ServiceImpl<RuleDefinitionMapper, Rul
     @Resource
     private RuleApiDocScenarioService apiDocScenarioService;
 
+    /**
+     * 按项目范围和筛选条件查询规则列表，调用方通过分页对象获取总数和当前页。
+     *
+     * @param query 规则分页和可见范围筛选条件
+     * @return 符合条件的规则及总数
+     */
     public IPage<RuleDefinition> pageList(RuleQueryDTO query) {
         LambdaQueryWrapper<RuleDefinition> wrapper = buildWrapper(query);
         wrapper.orderByDesc(RuleDefinition::getCreateTime)
@@ -80,6 +87,12 @@ public class RuleDefinitionService extends ServiceImpl<RuleDefinitionMapper, Rul
         return page(new Page<>(query.getPageNumOrDefault(), query.getPageSizeOrDefault()), wrapper);
     }
 
+    /**
+     * 将规则、项目及创建与更新时间条件转换为查询约束，关键词匹配名称或编码。
+     *
+     * @param query 规则分页和可见范围筛选条件
+     * @return 可继续追加项目范围的查询条件
+     */
     private LambdaQueryWrapper<RuleDefinition> buildWrapper(RuleQueryDTO query) {
         LambdaQueryWrapper<RuleDefinition> wrapper = new LambdaQueryWrapper<>();
         wrapper.ne(RuleDefinition::getStatus, -1);
@@ -130,6 +143,12 @@ public class RuleDefinitionService extends ServiceImpl<RuleDefinitionMapper, Rul
         return wrapper;
     }
 
+    /**
+     * 新建规则定义及其工作区。项目主键为空或为零时创建全局规则，其他情况使用项目范围。
+     *
+     * @param definition 目标规则定义及其项目归属
+     * @return 包含持久化主键的规则定义
+     */
     @Transactional
     public RuleDefinition createWithContent(RuleDefinition definition) {
         ReservedContentCode.requireAllowed(definition.getRuleCode());
@@ -167,8 +186,9 @@ public class RuleDefinitionService extends ServiceImpl<RuleDefinitionMapper, Rul
     }
 
     /**
-     * 更新规则，同时根据 projectId 填充 projectCode 和 projectName。
-     * 兼容 projectId 变更、projectId 清零（全局规则）等场景。
+     * 按项目主键更新规则资料，同时修正作用域和所属项目的展示信息。
+     *
+     * @param definition 目标规则定义及其项目归属
      */
     @Transactional
     public void updateWithProjectInfo(RuleDefinition definition) {
@@ -181,8 +201,9 @@ public class RuleDefinitionService extends ServiceImpl<RuleDefinitionMapper, Rul
     }
 
     /**
-     * 统一根据 projectId 填充 scope、projectCode、projectName。
-     * 供 create / update 共用。
+     * 依据实际项目主键填充作用域、项目编码与名称，全局规则清理项目展示字段。
+     *
+     * @param definition 目标规则定义及其项目归属
      */
     private void populateProjectInfo(RuleDefinition definition) {
         if (definition.getProjectId() == null || definition.getProjectId() == 0) {
@@ -200,6 +221,11 @@ public class RuleDefinitionService extends ServiceImpl<RuleDefinitionMapper, Rul
         }
     }
 
+    /**
+     * 按定义主键清理输入输出字段和接口用例，删除规则定义及工作区内容。
+     *
+     * @param id 规则定义主键
+     */
     @Transactional
     public void deleteWithContent(Long id) {
         inputFieldMapper.delete(new LambdaQueryWrapper<RuleDefinitionInputField>()
@@ -212,19 +238,44 @@ public class RuleDefinitionService extends ServiceImpl<RuleDefinitionMapper, Rul
                 .eq(RuleDefinitionContent::getDefinitionId, id));
     }
 
+    /**
+     * 按定义主键读取当前工作区。查看某个历史版本时应改用版本查询。
+     *
+     * @param definitionId 规则定义主键
+     * @return 指定规则的当前设计内容
+     */
     public RuleDefinitionContent getContent(Long definitionId) {
         return contentMapper.selectOne(new LambdaQueryWrapper<RuleDefinitionContent>()
                 .eq(RuleDefinitionContent::getDefinitionId, definitionId));
     }
 
+    /**
+     * 拒绝只提交模型的旧保存入口，调用方需提供带修订和锁版本的保存请求。
+     *
+     * @param definitionId 规则定义主键
+     * @param modelJson 待解析的规则模型 JSON 原文
+     */
     public void saveContent(Long definitionId, String modelJson) {
         throw draftContractRequired();
     }
 
+    /**
+     * 拒绝无草稿身份和锁版本的旧写入方式，接口配置随完整草稿一起保存。
+     *
+     * @param definitionId 规则定义主键
+     * @param modelJson 待解析的规则模型 JSON 原文
+     * @param openApiConfigJson 开放接口请求与响应映射配置 JSON
+     */
     public void saveContent(Long definitionId, String modelJson, String openApiConfigJson) {
         throw draftContractRequired();
     }
 
+    /**
+     * 保存指定修订并刷新引用这条规则的上级字段。
+     *
+     * @param request 含定义、修订及锁版本的草稿保存请求
+     * @return 最新草稿及编译和字段诊断
+     */
     public RuleDraftSaveResponse saveContent(
             RuleDraftSaveRequest request) {
         RuleDraftSaveResponse saved =
@@ -233,6 +284,13 @@ public class RuleDefinitionService extends ServiceImpl<RuleDefinitionMapper, Rul
         return saved;
     }
 
+    /**
+     * 将当前设计暂存为修订，再刷新引用它的上级规则字段。
+     *
+     * @param definitionId 规则定义主键
+     * @param request 本次暂存的来源、模型副本及接口设置
+     * @return 已暂存的修订及下一次编辑所需的锁版本
+     */
     @Transactional
     public RuleDraftSaveResponse saveTemporaryDraft(Long definitionId,
             com.hengshucredit.rule.model.dto.RuleDraftSourceRequest request) {
@@ -241,6 +299,12 @@ public class RuleDefinitionService extends ServiceImpl<RuleDefinitionMapper, Rul
         return saved;
     }
 
+    /**
+     * 按历史序号倒序返回这条规则的发布快照。
+     *
+     * @param definitionId 规则定义主键
+     * @return 按发布序号倒序的历史记录
+     */
     public List<RuleDefinitionVersion> listVersions(Long definitionId) {
         return versionMapper.selectList(new LambdaQueryWrapper<RuleDefinitionVersion>()
                 .eq(RuleDefinitionVersion::getDefinitionId, definitionId)
@@ -249,11 +313,25 @@ public class RuleDefinitionService extends ServiceImpl<RuleDefinitionMapper, Rul
 
     @Resource @org.springframework.context.annotation.Lazy private RuleVersionBindingService publishedDesigns;
 
+    /**
+     * 供设计器打开历史内容。先查具体快照，不可见时再检查当前有效的业务版本绑定。
+     *
+     * @param definitionId 规则定义主键
+     * @param versionId 不可变发布快照主键
+     * @return 可用于恢复设计的快照，无法访问时为空
+     */
     public RuleDefinitionVersion getDesignerVersion(Long definitionId,Long versionId) {
         var version=getVersionById(definitionId,versionId);
         return version!=null || publishedDesigns==null ? version : publishedDesigns.designSnapshot(definitionId,versionId);
     }
 
+    /**
+     * 按定义主键和快照主键共同定位发布记录，防止取到其他规则的同号版本。
+     *
+     * @param definitionId 规则定义主键
+     * @param versionId 不可变发布快照主键
+     * @return 与定义匹配的快照，未找到时为空
+     */
     public RuleDefinitionVersion getVersionById(
             Long definitionId, Long versionId) {
         if (definitionId == null || versionId == null) {
@@ -265,12 +343,27 @@ public class RuleDefinitionService extends ServiceImpl<RuleDefinitionMapper, Rul
                 ? snapshot : null;
     }
 
+    /**
+     * 读取指定规则的历史序号所对应的发布快照。
+     *
+     * @param definitionId 规则定义主键
+     * @param version 要查看或恢复的历史版本号
+     * @return 匹配的版本快照，未命中时为空
+     */
     public RuleDefinitionVersion getVersion(Long definitionId, Integer version) {
         return versionMapper.selectOne(new LambdaQueryWrapper<RuleDefinitionVersion>()
                 .eq(RuleDefinitionVersion::getDefinitionId, definitionId)
                 .eq(RuleDefinitionVersion::getVersion, version));
     }
 
+    /**
+     * 对比同一规则两个历史版本的脚本和设计内容，供控制台展示差异。
+     *
+     * @param definitionId 规则定义主键
+     * @param leftVersion 比较基准版本号
+     * @param rightVersion 待比较的版本号
+     * @return 双方版本信息及配置和脚本差异
+     */
     public Map<String, Object> compareVersions(Long definitionId, Integer leftVersion, Integer rightVersion) {
         RuleDefinitionVersion left = getVersion(definitionId, leftVersion);
         RuleDefinitionVersion right = getVersion(definitionId, rightVersion);
@@ -286,6 +379,12 @@ public class RuleDefinitionService extends ServiceImpl<RuleDefinitionMapper, Rul
         return result;
     }
 
+    /**
+     * 用选中的历史快照新建草稿并刷新上级规则字段。此操作不直接切换生产版本。
+     *
+     * @param definitionId 规则定义主键
+     * @param version 要查看或恢复的历史版本号
+     */
     @Transactional
     public void rollbackToVersion(Long definitionId, Integer version) {
         RuleDefinition definition = getById(definitionId);
@@ -309,6 +408,13 @@ public class RuleDefinitionService extends ServiceImpl<RuleDefinitionMapper, Rul
         refreshParentFields(definitionId);
     }
 
+    /**
+     * 按原文比较可空的历史脚本或模型内容。
+     *
+     * @param left 基准文本
+     * @param right 目标文本
+     * @return 同为空或字符串相同时为 true
+     */
     private boolean equalsText(String left, String right) {
         if (left == null) {
             return right == null;
@@ -317,34 +423,55 @@ public class RuleDefinitionService extends ServiceImpl<RuleDefinitionMapper, Rul
     }
 
     /**
-     * 从模型内容重新解析输入/输出字段并持久化。
-     * 用于刷新规则详情页的字段列表。
+     * 拒绝缺少草稿锁信息的旧字段刷新调用，改由完整草稿保存请求触发结构重算。
+     *
+     * @param definitionId 规则定义主键
+     * @param modelJson 待解析的规则模型 JSON 原文
+     * @param modelType 选择规则编译和字段分析方式的设计器类型
      */
     public void refreshFields(Long definitionId, String modelJson, String modelType) {
         throw draftContractRequired();
     }
 
+    /**
+     * 保存当前草稿并按模型重新分析输入和输出字段。
+     *
+     * @param request 含定义、修订及锁版本的草稿保存请求
+     * @return 字段刷新后的修订和编译信息
+     */
     public RuleDraftSaveResponse refreshFields(
             RuleDraftSaveRequest request) {
         return saveContent(request);
     }
 
     /**
-     * 技术人员手动编辑脚本，直接写入 compiledScript，跳过编译器。
-     * compileStatus 置为 1（成功），compileMessage 标注来源，scriptMode 置为 script。
-     * 若规则已发布，自动同步更新已发布脚本并推送给客户端。
+     * 拒绝直接覆盖已编译脚本的旧入口，调用方须携带草稿主键和锁版本。
+     *
+     * @param definitionId 规则定义主键
+     * @param script 待分析的脚本原文
      */
     @Transactional
     public void saveScript(Long definitionId, String script) {
         throw draftContractRequired();
     }
 
+    /**
+     * 将脚本设计内容送入统一草稿流程，不直接切换线上规则。
+     *
+     * @param request 含定义、修订及锁版本的草稿保存请求
+     * @return 保存后的修订及脚本编译结论
+     */
     @Transactional
     public RuleDraftSaveResponse saveScript(
             RuleDraftSaveRequest request) {
         return saveContent(request);
     }
 
+    /**
+     * 为缺少并发信息的旧保存接口生成明确的治理错误。
+     *
+     * @return 提示使用完整草稿保存契约的异常
+     */
     private RuleGovernanceException draftContractRequired() {
         String code = "DRAFT_SAVE_CONTRACT_REQUIRED";
         String message = "写操作必须显式提供 revisionId、lockVersion 和 modelJson";
@@ -355,6 +482,15 @@ public class RuleDefinitionService extends ServiceImpl<RuleDefinitionMapper, Rul
                                 code, "$", message)));
     }
 
+    /**
+     * 根据当前草稿和编辑内容生成带锁版本的保存请求。
+     *
+     * @param draft 待修改的既有规则草稿
+     * @param modelJson 待解析的规则模型 JSON 原文
+     * @param openApiConfigJson 开放接口请求与响应映射配置 JSON
+     * @param updateOpenApiConfig 是否明确写入接口配置
+     * @return 可交给草稿服务处理的写入对象
+     */
     private RuleDraftSaveRequest draftRequest(
             RuleRevision draft, String modelJson, String openApiConfigJson,
             boolean updateOpenApiConfig) {
@@ -368,6 +504,13 @@ public class RuleDefinitionService extends ServiceImpl<RuleDefinitionMapper, Rul
         return request;
     }
 
+    /**
+     * 判断所选规则能否在指定项目中使用，包括项目与全局规则的关联。
+     *
+     * @param definitionId 规则定义主键
+     * @param projectId 当前业务所属项目主键
+     * @return 自有或已明确关联的规则返回 true
+     */
     public boolean isDefinitionAvailableInProject(Long definitionId, Long projectId) {
         if (definitionId == null || projectId == null) return false;
         RuleDefinition definition = getById(definitionId);
@@ -384,8 +527,12 @@ public class RuleDefinitionService extends ServiceImpl<RuleDefinitionMapper, Rul
     }
 
     /**
-     * 获取项目中可用的规则（包括项目级规则和已添加的全局规则）
-     * 已添加的全局规则通过关联表 rule_definition_ref 来记录
+     * 在当前项目范围中合并自有规则和已关联的全局规则，按需加载字段与关联主键。
+     *
+     * @param projectId 当前业务所属项目主键
+     * @param query 规则分页和可见范围筛选条件
+     * @param includeFields 是否一并加载输入输出字段配置
+     * @return 项目可用的规则页
      */
     public IPage<RuleDefinition> pageListForProject(Long projectId, RuleQueryDTO query, boolean includeFields) {
         // 路径中的项目限定可用范围。普通查询的 projectId 等值条件会排除已关联的全局规则。
@@ -404,6 +551,12 @@ public class RuleDefinitionService extends ServiceImpl<RuleDefinitionMapper, Rul
         return result;
     }
 
+    /**
+     * 按项目和定义主键批量查询关联记录，为全局规则补充绑定标识。
+     *
+     * @param definitions 当前页可见的规则定义
+     * @param projectId 当前业务所属项目主键
+     */
     private void attachProjectBindings(List<RuleDefinition> definitions,
                                        Long projectId) {
         if (definitions == null || definitions.isEmpty()
@@ -434,6 +587,11 @@ public class RuleDefinitionService extends ServiceImpl<RuleDefinitionMapper, Rul
                 bindingIds.get(definition.getId())));
     }
 
+    /**
+     * 按定义主键批量归集并回填输入与输出字段，避免逐条读取。
+     *
+     * @param definitions 当前页可见的规则定义
+     */
     private void attachFieldMetadata(List<RuleDefinition> definitions) {
         if (definitions == null || definitions.isEmpty()) return;
         List<Long> definitionIds = new ArrayList<>();
@@ -467,6 +625,12 @@ public class RuleDefinitionService extends ServiceImpl<RuleDefinitionMapper, Rul
         }
     }
 
+    /**
+     * 校验并更新工作区的编辑方式。
+     *
+     * @param definitionId 规则定义主键
+     * @param scriptMode visual 可视化或 script 脚本模式
+     */
     public void updateScriptMode(Long definitionId, String scriptMode) {
         if (lifecycleService != null) {
             lifecycleService.requireEditableDraft(definitionId);
@@ -481,7 +645,10 @@ public class RuleDefinitionService extends ServiceImpl<RuleDefinitionMapper, Rul
     // ========== 规则字段管理 ==========
 
     /**
-     * 获取规则详情（含输入输出字段）
+     * 查询规则定义并装配输入、输出字段。
+     *
+     * @param definitionId 规则定义主键
+     * @return 带字段配置的详情，规则不存在时为空
      */
     public RuleDefinition getDetail(Long definitionId) {
         RuleDefinition definition = getById(definitionId);
@@ -501,7 +668,10 @@ public class RuleDefinitionService extends ServiceImpl<RuleDefinitionMapper, Rul
     }
 
     /**
-     * 获取规则的输入字段列表
+     * 按规则主键加载输入字段及其取值定义。
+     *
+     * @param definitionId 规则定义主键
+     * @return 用于展示与编译的输入字段列表
      */
     public List<RuleDefinitionInputField> listInputFields(Long definitionId) {
         return inputFieldMapper.selectList(
@@ -511,7 +681,10 @@ public class RuleDefinitionService extends ServiceImpl<RuleDefinitionMapper, Rul
     }
 
     /**
-     * 获取规则的输出字段列表
+     * 按规则主键查询已配置的输出映射。
+     *
+     * @param definitionId 规则定义主键
+     * @return 按展示顺序排列的输出字段列表
      */
     public List<RuleDefinitionOutputField> listOutputFields(Long definitionId) {
         return outputFieldMapper.selectList(
@@ -521,7 +694,10 @@ public class RuleDefinitionService extends ServiceImpl<RuleDefinitionMapper, Rul
     }
 
     /**
-     * 更新规则输入字段（关联变量映射）
+     * 更新规则输入的关联主键、引用类型及校验配置，必要时刷新上级规则。
+     *
+     * @param fieldId 规则输入字段主键
+     * @param field 当前处理的字段定义
      */
     @Transactional
     public void updateInputField(Long fieldId, RuleDefinitionInputField field) {
@@ -558,10 +734,21 @@ public class RuleDefinitionService extends ServiceImpl<RuleDefinitionMapper, Rul
         refreshParentFields(existing.getDefinitionId());
     }
 
+    /**
+     * 从被调用规则出发刷新依赖它的上层定义，初始化去重集合。
+     *
+     * @param childDefinitionId 所调用子规则的定义主键
+     */
     private void refreshParentFields(Long childDefinitionId) {
         refreshParentFields(childDefinitionId, new LinkedHashSet<Long>());
     }
 
+    /**
+     * 递归定位父规则并刷新字段，使用访问集合避免重复更新。
+     *
+     * @param childDefinitionId 所调用子规则的定义主键
+     * @param visited 已处理的节点集合，用于避免重复遍历
+     */
     private void refreshParentFields(Long childDefinitionId, Set<Long> visited) {
         if (childDefinitionId == null || contentMapper == null || !visited.add(childDefinitionId)) return;
         List<RuleDefinitionContent> contents = contentMapper.selectList(
@@ -581,6 +768,13 @@ public class RuleDefinitionService extends ServiceImpl<RuleDefinitionMapper, Rul
         }
     }
 
+    /**
+     * 从模型引用检查是否直接调用给定规则。
+     *
+     * @param modelJson 待解析的规则模型 JSON 原文
+     * @param definitionId 规则定义主键
+     * @return 存在对应规则调用时为 true
+     */
     private boolean callsRule(String modelJson, Long definitionId) {
         for (RuleCallCycleService.RuleCallRef ref : RuleCallCycleService.collectRuleCallRefs(modelJson)) {
             if (Objects.equals(ref.getRuleId(), definitionId)) return true;
@@ -589,7 +783,10 @@ public class RuleDefinitionService extends ServiceImpl<RuleDefinitionMapper, Rul
     }
 
     /**
-     * 更新规则输出字段（关联变量映射）
+     * 更新规则输出字段的映射，保留目标类型和引用主键。
+     *
+     * @param fieldId 规则输出字段主键
+     * @param field 当前处理的字段定义
      */
     public void updateOutputField(Long fieldId, RuleDefinitionOutputField field) {
         RuleDefinitionOutputField existing = outputFieldMapper.selectById(fieldId);
@@ -610,7 +807,9 @@ public class RuleDefinitionService extends ServiceImpl<RuleDefinitionMapper, Rul
     }
 
     /**
-     * 删除规则时级联删除字段
+     * 删除指定规则的输入输出字段及关联定义。
+     *
+     * @param definitionId 规则定义主键
      */
     @Transactional
     public void deleteWithFields(Long definitionId) {

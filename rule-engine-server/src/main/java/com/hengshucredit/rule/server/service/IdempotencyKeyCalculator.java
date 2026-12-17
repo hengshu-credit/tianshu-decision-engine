@@ -22,6 +22,7 @@ import java.util.TreeMap;
 
 /** 计算规则用户配置的幂等键；只允许纯 Operand，不触发任何外部来源。 */
 public final class IdempotencyKeyCalculator {
+    /** 仅提供静态操作，禁止外部实例化。 */
     private IdempotencyKeyCalculator() { }
 
     private static final Set<String> FORBIDDEN_REFERENCE_TYPES = Set.of(
@@ -35,6 +36,14 @@ public final class IdempotencyKeyCalculator {
             "+", "-", "*", "/", "%", ">", ">=", "<", "<=", "==", "!=", "&&", "||");
     private static final Set<String> PURE_BUILTINS = pureBuiltinCodes();
 
+    /**
+     * 由输入参数和纯表达式计算订单幂等键。调用入口见 {@code RuleIdempotencyService.resolveKey}。
+     *
+     * @param configurationJson 配置的JSON文本
+     * @param input 供本次处理读取的输入字段
+     * @param referencePaths 引用路径
+     * @return 按纯表达式生成的幂等标识及相关元数据
+     */
     public static Result calculate(String configurationJson, Map<String, Object> input,
                                    Map<String, String> referencePaths) {
         if (configurationJson == null || configurationJson.trim().isEmpty()) {
@@ -48,11 +57,25 @@ public final class IdempotencyKeyCalculator {
         }
     }
 
+    /**
+     * 由输入参数和纯表达式计算订单幂等键。调用入口见 {@code RuleIdempotencyService.resolveKey}。
+     *
+     * @param configuration 当前生效的配置
+     * @param input 供本次处理读取的输入字段
+     * @param referencePaths 引用路径
+     * @return 按纯表达式生成的幂等标识及相关元数据
+     */
     public static Result calculate(Map<String, Object> configuration, Map<String, Object> input,
                                    Map<String, String> referencePaths) {
         return calculate((JSONObject) JSONObject.toJSON(configuration), input, referencePaths);
     }
 
+    /**
+     * 检查表达式是否满足幂等键计算要求。
+     *
+     * @param configuration 当前生效的配置
+     * @param referencePaths 引用路径
+     */
     public static void validate(JSONObject configuration, Map<String, String> referencePaths) {
         if (configuration == null || !configuration.getBooleanValue("enabled")) {
             throw new IllegalArgumentException("幂等键配置未启用");
@@ -83,6 +106,14 @@ public final class IdempotencyKeyCalculator {
         }
     }
 
+    /**
+     * 由输入参数和纯表达式计算订单幂等键。调用入口见 {@code RuleIdempotencyService.resolveKey}。
+     *
+     * @param configuration 当前生效的配置
+     * @param input 供本次处理读取的输入字段
+     * @param referencePaths 引用路径
+     * @return 按纯表达式生成的幂等标识及相关元数据
+     */
     public static Result calculate(JSONObject configuration, Map<String, Object> input,
                                    Map<String, String> referencePaths) {
         if (configuration == null || !configuration.getBooleanValue("enabled")) {
@@ -118,6 +149,14 @@ public final class IdempotencyKeyCalculator {
         return new Result(key, sha256(key), sha256(canonical(values)), parts.size());
     }
 
+    /**
+     * 计算单个表达式节点的值。供 {@code function} 使用。
+     *
+     * @param operand 结构化表达式节点
+     * @param values 按字段名或资源键组织的取值
+     * @param paths 待处理的路径集合
+     * @return 单个表达式节点的值，无可用值时返回 null
+     */
     private static Object evaluate(JSONObject operand, Map<String, Object> values, Map<String, String> paths) {
         if (operand == null) throw new IllegalArgumentException("幂等键表达式不能为空");
         String kind = text(operand.getString("kind")).toUpperCase();
@@ -154,6 +193,14 @@ public final class IdempotencyKeyCalculator {
         }
     }
 
+    /**
+     * 调用允许参与幂等键计算的纯函数。供 {@code evaluate} 使用。
+     *
+     * @param operand 结构化表达式节点
+     * @param values 按字段名或资源键组织的取值
+     * @param paths 待处理的路径集合
+     * @return 纯函数的计算值
+     */
     private static Object function(JSONObject operand, Map<String, Object> values, Map<String, String> paths) {
         if (operand.getLong("functionId") != null) throw new IllegalArgumentException("幂等键不能调用自定义函数");
         String code = text(operand.getString("functionCode"));
@@ -166,6 +213,14 @@ public final class IdempotencyKeyCalculator {
         return BuiltinFunctionInvoker.invoke(code, valuesList);
     }
 
+    /**
+     * 按运算符优先级计算幂等键表达式。供 {@code evaluate} 使用。
+     *
+     * @param operand 结构化表达式节点
+     * @param values 按字段名或资源键组织的取值
+     * @param paths 待处理的路径集合
+     * @return 按运算符优先级算出的结果
+     */
     private static Object operation(JSONObject operand, Map<String, Object> values, Map<String, String> paths) {
         JSONArray terms = operand.getJSONArray("terms");
         if (terms == null || terms.isEmpty()) throw new IllegalArgumentException("幂等键运算项不足");
@@ -186,6 +241,12 @@ public final class IdempotencyKeyCalculator {
         return operands.get(0);
     }
 
+    /**
+     * 确定运算符结合顺序。供 {@code operation} 使用。
+     *
+     * @param operator 比较或计算使用的运算符
+     * @return 运算符结合顺序
+     */
     private static int precedence(String operator) {
         if ("*".equals(operator) || "/".equals(operator) || "%".equals(operator)) return 6;
         if ("+".equals(operator) || "-".equals(operator)) return 5;
@@ -196,6 +257,13 @@ public final class IdempotencyKeyCalculator {
         return -1;
     }
 
+    /**
+     * 将当前运算符应用到操作数。供 {@code operation} 使用。
+     *
+     * @param values 用于收集输入值的集合，调用时原地追加
+     * @param operator 比较或计算使用的运算符
+     * @throws IllegalArgumentException 幂等键除数不能为零
+     */
     private static void apply(List<Object> values, String operator) {
         Object right = values.remove(values.size() - 1);
         Object left = values.remove(values.size() - 1);
@@ -221,6 +289,13 @@ public final class IdempotencyKeyCalculator {
         }
     }
 
+    /**
+     * 转换为配置指定的值类型。供 {@code evaluate} 使用。
+     *
+     * @param target 处理目标
+     * @param value 待处理的原值
+     * @return 配置指定的值类型，无可用值时返回 null
+     */
     private static Object cast(String target, Object value) {
         if (value == null) return null;
         String type = text(target).toUpperCase();
@@ -231,6 +306,13 @@ public final class IdempotencyKeyCalculator {
         return value;
     }
 
+    /**
+     * 按路径从对象、数组或字段映射中读取目标值。供 {@code evaluate} 使用。
+     *
+     * @param root 遍历的根节点
+     * @param path 需要定位的路径
+     * @return 路径，无可用值时返回 null
+     */
     private static Object readPath(Object root, String path) {
         Object current = root;
         for (String part : path.split("\\.")) {
@@ -240,6 +322,12 @@ public final class IdempotencyKeyCalculator {
         return current;
     }
 
+    /**
+     * 计算表达式对应的请求身份。供 {@code calculate} 使用。
+     *
+     * @param operand 结构化表达式节点
+     * @return 表达式对应的请求身份
+     */
     private static String identity(JSONObject operand) {
         if (operand != null && operand.getLong("refId") != null && !text(operand.getString("refType")).isEmpty()) {
             return text(operand.getString("refType")).toUpperCase() + ":" + operand.getLong("refId");
@@ -247,6 +335,12 @@ public final class IdempotencyKeyCalculator {
         return "EXPR:" + sha256(CanonicalJson.write(identityShape(operand)));
     }
 
+    /**
+     * 提取影响幂等身份的结构字段。供 {@code identity} 使用。
+     *
+     * @param value 待处理的原值
+     * @return 影响幂等身份的结构字段
+     */
     private static Object identityShape(Object value) {
         if (value instanceof JSONObject) {
             JSONObject object = (JSONObject) value;
@@ -279,10 +373,22 @@ public final class IdempotencyKeyCalculator {
         return value;
     }
 
+    /**
+     * 生成顺序稳定的可比较文本。供 {@code calculate} 使用。
+     *
+     * @param value 待处理的原值
+     * @return 可进行稳定比较的值表示
+     */
     private static String canonical(Object value) {
         return CanonicalJson.write(normalized(value));
     }
 
+    /**
+     * 统一参与比较的值表示。供 {@code canonical} 使用。
+     *
+     * @param value 待处理的原值
+     * @return 可进行稳定比较的值表示
+     */
     private static Object normalized(Object value) {
         if (value == null) return null;
         if (value instanceof Double d && !Double.isFinite(d) || value instanceof Float f && !Float.isFinite(f))
@@ -308,6 +414,12 @@ public final class IdempotencyKeyCalculator {
         return value;
     }
 
+    /**
+     * 判断输入是否为空或只含空白字符。
+     *
+     * @param value 待检查的文本，可为 null
+     * @return 输入是否为空或只含空白字符
+     */
     private static boolean blank(Object value) {
         if (value == null) return true;
         if (value instanceof String) return ((String) value).trim().isEmpty();
@@ -316,6 +428,13 @@ public final class IdempotencyKeyCalculator {
         return value.getClass().isArray() && java.lang.reflect.Array.getLength(value) == 0;
     }
 
+    /**
+     * 拒绝依赖外部来源或有副作用的表达式。供 {@code validate} 使用。
+     *
+     * @param operand 结构化表达式节点
+     * @param paths 待处理的路径集合
+     * @param enforceReferencePaths 是否强制执行引用路径
+     */
     private static void validatePure(JSONObject operand, Map<String, String> paths, boolean enforceReferencePaths) {
         if (operand == null) throw new IllegalArgumentException("幂等键表达式不能为空");
         String kind = text(operand.getString("kind")).toUpperCase();
@@ -360,6 +479,12 @@ public final class IdempotencyKeyCalculator {
         }
     }
 
+    /**
+     * 判断表达式中是否携带稳定的资源引用。供 {@code validate} 使用。
+     *
+     * @param operand 结构化表达式节点
+     * @return 表达式中是否携带稳定的资源引用
+     */
     private static boolean containsStableReference(JSONObject operand) {
         if (operand == null) return false;
         String kind = text(operand.getString("kind")).toUpperCase();
@@ -392,6 +517,13 @@ public final class IdempotencyKeyCalculator {
         return false;
     }
 
+    /**
+     * 规范化幂等表达式使用的引用路径。供 {@code validate} 使用。
+     *
+     * @param paths 待处理的路径集合
+     * @return 按资源身份确认的引用路径
+     * @throws IllegalArgumentException 幂等键引用键无效
+     */
     private static Map<String, String> normalizedReferencePaths(Map<String, String> paths) {
         Map<String, String> result = new LinkedHashMap<>();
         if (paths == null) return result;
@@ -406,18 +538,36 @@ public final class IdempotencyKeyCalculator {
         return result;
     }
 
+    /**
+     * 比较两侧数据并生成差异。供 {@code apply} 使用。
+     *
+     * @param left 左侧待比较值
+     * @param right 右侧待比较值
+     * @return 两侧数值或文本的比较结果
+     */
     private static int compare(Object left, Object right) {
         if (left instanceof Number && right instanceof Number) return number(left).compareTo(number(right));
         if (left == null || right == null) return left == right ? 0 : left == null ? -1 : 1;
         return String.valueOf(left).compareTo(String.valueOf(right));
     }
 
+    /**
+     * 将计算结果按布尔值解释。供 {@code apply} 使用。
+     *
+     * @param value 待处理的原值
+     * @return 本次操作是否成功
+     */
     private static boolean booleanValue(Object value) {
         if (value instanceof Boolean) return (Boolean) value;
         if (value instanceof Number) return number(value).compareTo(BigDecimal.ZERO) != 0;
         return Boolean.parseBoolean(String.valueOf(value));
     }
 
+    /**
+     * 列出允许参与纯计算的内置函数编码。
+     *
+     * @return 可用于幂等表达式的函数编码
+     */
     private static Set<String> pureBuiltinCodes() {
         Set<String> result = new LinkedHashSet<>();
         for (RuleFunction function : BuiltinFunctionCatalog.definitions()) {
@@ -435,8 +585,27 @@ public final class IdempotencyKeyCalculator {
         return Collections.unmodifiableSet(result);
     }
 
+    /**
+     * 将输入解析为数值。供 {@code cast} 使用。
+     *
+     * @param value 转换前的原始值
+     * @return 本次幂等键计算器的数值
+     */
     private static BigDecimal number(Object value) { return new BigDecimal(String.valueOf(value)); }
+    /**
+     * 取得输入的文本表示。供 {@code cast} 使用。
+     *
+     * @param value 待检查或整理的文本，可为空
+     * @return 输入的文本表示
+     */
     private static String text(String value) { return value == null ? "" : value.trim(); }
+    /**
+     * 计算输入内容的SHA-256摘要。
+     *
+     * @param value 待处理的原值
+     * @return 计算所得的SHA-256摘要
+     * @throws IllegalStateException SHA-256 不可用
+     */
     private static String sha256(String value) {
         try {
             byte[] bytes = MessageDigest.getInstance("SHA-256").digest(value.getBytes(StandardCharsets.UTF_8));
@@ -446,5 +615,13 @@ public final class IdempotencyKeyCalculator {
         } catch (Exception e) { throw new IllegalStateException("SHA-256 不可用", e); }
     }
 
+    /**
+     * 汇集本次操作的输出，供调用方在同一业务流程中使用。
+     *
+     * @param canonicalKey 规范化的键
+     * @param keyHash 键哈希
+     * @param inputDigest 输入摘要
+     * @param componentCount 组件数量
+     */
     public record Result(String canonicalKey, String keyHash, String inputDigest, int componentCount) { }
 }

@@ -15,24 +15,61 @@ public final class TransferBundleCodec {
     public static final String PACKAGE_KIND = "TIANSHU_RESOURCE_TRANSFER";
     private final DecisionArtifactPackageCodec zip = DecisionArtifactPackageCodec.forTransfer();
 
+    /**
+     * 生成不携带额外函数库的迁移包。
+     *
+     * @param bundle 迁移资源清单、起点与警告
+     * @return 编码后的 ZIP 字节
+     */
     public byte[] encode(TransferBundle bundle) {
         return encode(bundle, Map.of());
     }
 
+    /**
+     * 将业务清单和函数扩展组装成归档。
+     *
+     * @param bundle 迁移资源清单、起点与警告
+     * @param libraries 按资源键关联的函数扩展包
+     * @return 包含校验信息的迁移包字节
+     */
     byte[] encode(TransferBundle bundle, Map<String,TransferFunctionLibraries.Library> libraries) {
         return zip.encode(archive(bundle, libraries, null));
     }
 
+    /**
+     * 将资源及函数扩展归档直接写入目标流。
+     *
+     * @param bundle 迁移资源清单、起点与警告
+     * @param libraries 按资源键关联的函数扩展包
+     * @param sink 接收归档内容的输出流
+     * @throws java.io.IOException 写入 ZIP 失败
+     */
     void encodeTo(TransferBundle bundle, Map<String,TransferFunctionLibraries.Library> libraries, java.io.OutputStream sink)
             throws java.io.IOException {
         zip.encodeTo(archive(bundle, libraries, null), sink);
     }
 
+    /**
+     * 将带 SFTP 文件描述和正文的迁移包写到输出流。
+     *
+     * @param files 已核对的资源清单与文件集合
+     * @param libraries 按资源键关联的函数扩展包
+     * @param sink 接收归档内容的输出流
+     * @throws java.io.IOException 写入 ZIP 失败
+     */
     void encodeTo(TransferSftpFiles.Packed files, Map<String,TransferFunctionLibraries.Library> libraries,
                   java.io.OutputStream sink) throws java.io.IOException {
         zip.encodeTo(archive(files.bundle(), libraries, files), sink);
     }
 
+    /**
+     * 校验引用并移除凭据，分离模型原件，按摘要去重函数库和文件，最后检查组件总量。
+     *
+     * @param bundle 迁移资源清单、起点与警告
+     * @param libraries 按资源键关联的函数扩展包
+     * @param files 可选的 SFTP 文件清单与正文
+     * @return 待编码的迁移归档及格式元数据
+     */
     private DecisionArtifactPackage archive(TransferBundle bundle, Map<String,TransferFunctionLibraries.Library> libraries,
                                             TransferSftpFiles.Packed files) {
         bundle.resources().forEach(TransferVersionReferences::descriptors);
@@ -77,27 +114,65 @@ public final class TransferBundleCodec {
         return archive;
     }
 
+    /**
+     * 解码内存中的迁移包并将模型原件还原到配置。
+     *
+     * @param bytes 迁移包原始字节
+     * @return 带包摘要、业务清单及校验后附件的解码结果
+     */
     public Decoded decode(byte[] bytes) {
         return decode(bytes, false);
     }
 
-    /** 上传包的所有条目均验证摘要，大模型在实际导入该资源时才展开。 */
+    /**
+     * 上传包的所有条目均验证摘要，大模型在实际导入该资源时才展开。
+     *
+     * @param bytes 迁移包原始字节
+     * @return 带包摘要、业务清单及校验后附件的解码结果
+     */
     public Decoded decodeDeferred(byte[] bytes) {
         return decode(bytes, true);
     }
 
+    /**
+     * 校验内存归档后按所选策略处理模型正文。
+     *
+     * @param bytes 迁移包原始字节
+     * @param deferred 是否延迟展开模型原件
+     * @return 带包摘要、业务清单及校验后附件的解码结果
+     */
     private Decoded decode(byte[] bytes, boolean deferred) {
         return decode(zip.decodeRuntime(bytes), deferred);
     }
 
+    /**
+     * 从受限文件读取器解码迁移包，保留模型文件组件以供按需读取。
+     *
+     * @param file 待处理的迁移包文件
+     * @return 带包摘要、业务清单及校验后附件的解码结果
+     */
     public Decoded decodeDeferred(java.nio.file.Path file) {
         return decode(file, true);
     }
 
+    /**
+     * 校验磁盘 ZIP 后选择立即或延迟读取模型正文。
+     *
+     * @param file 待处理的迁移包文件
+     * @param deferred 是否延迟展开模型原件
+     * @return 带包摘要、业务清单及校验后附件的解码结果
+     */
     Decoded decode(java.nio.file.Path file, boolean deferred) {
         return decode(zip.decodeTransferFile(file), deferred);
     }
 
+    /**
+     * 核对格式版本、资源路径、附件身份与摘要，拒绝未绑定模型、函数库或 SFTP 文件。
+     *
+     * @param decoded 通过归档校验的制品包及其摘要
+     * @param deferred 是否延迟展开模型原件
+     * @return 带包摘要、业务清单及校验后附件的解码结果
+     */
     private Decoded decode(DecisionArtifactPackageCodec.DecodedPackage decoded, boolean deferred) {
         Map<String,DecisionArtifactPackage.Component> modelFiles = new LinkedHashMap<>();
         var archive = decoded.getArtifactPackage();
@@ -196,7 +271,12 @@ public final class TransferBundleCodec {
         return new Decoded(bundle, decoded.getPackageDigest(), Map.copyOf(libraries), Map.copyOf(modelFiles), Map.copyOf(sftpFiles));
     }
 
-    /** 冻结快照通常已经脱敏。历史或手工组装的包也不能用源端凭据替换目标凭据。 */
+    /**
+     * 冻结快照通常已经脱敏。历史或手工组装的包也不能用源端凭据替换目标凭据。
+     *
+     * @param key 包含资源类型与源主键的迁移键
+     * @param configuration 待迁移的业务配置
+     */
     private static void stripCredentials(String key, Map<String, Object> configuration) {
         var type = TransferKey.parse(key).type();
         Set<String> fields = switch (type) {
@@ -222,6 +302,11 @@ public final class TransferBundleCodec {
         }
     }
 
+    /**
+     * 检查起点与资源的唯一性、内部上游完整性及引用路径可读性。
+     *
+     * @param bundle 迁移资源清单、起点与警告
+     */
     private void validate(TransferBundle bundle) {
         if (bundle == null || bundle.roots().isEmpty() || bundle.resources().isEmpty())
             throw new IllegalArgumentException("请选择至少一个导出资源");
@@ -247,34 +332,93 @@ public final class TransferBundleCodec {
         }
     }
 
+    /**
+     * 根据资源类型和原始主键生成无业务名称的固定归档路径。
+     *
+     * @param key 包含资源类型与源主键的迁移键
+     * @return 资源 JSON 的包内路径
+     */
     private String path(String key) {
         TransferKey parsed = TransferKey.parse(key);
         return "resources/" + parsed.type().name() + "/" + parsed.id() + ".json";
     }
 
+    /**
+     * 按源模型主键定位独立的文件组件。
+     *
+     * @param key 包含资源类型与源主键的迁移键
+     * @return 模型二进制原件的包内路径
+     */
     private String binaryPath(String key) { return "model-files/" + TransferKey.parse(key).id() + ".bin"; }
 
+    /**
+     * 校验清单节点确为 JSON 对象后读取。
+     *
+     * @param value 待检查的字段值
+     * @return 资源或引用的字段映射
+     */
     @SuppressWarnings("unchecked")
     private Map<String, Object> object(Object value) {
         if (!(value instanceof Map<?, ?>)) throw new IllegalArgumentException("迁移资源内容必须是 JSON 对象");
         return (Map<String, Object>) value;
     }
 
+    /**
+     * 验证清单为数组并逐项读取非空文本。
+     *
+     * @param value 待检查的字段值
+     * @return 保持输入次序的文本列表
+     */
     private List<String> strings(Object value) {
         if (!(value instanceof List<?> list)) throw new IllegalArgumentException("迁移清单必须是数组");
         return list.stream().map(this::requiredText).toList();
     }
+    /**
+     * 校验迁移清单中的必填文本属性。
+     *
+     * @param value 待检查的字段值
+     * @return 非空白的原始字符串
+     */
     private String requiredText(Object value) {
         if (!(value instanceof String text) || text.isBlank()) throw new IllegalArgumentException("迁移清单缺少字符串字段");
         return text;
     }
+    /**
+     * 读取允许缺失的清单文本，存在时仍校验非空白。
+     *
+     * @param value 待检查的字段值
+     * @return 原始文本或 null
+     */
     private String optionalText(Object value) { return value == null ? null : requiredText(value); }
+    /**
+     * 完成归档完整性核验后的逻辑清单，按资源键保存可在写入阶段按需读取的附件。
+     *
+     * @param bundle 已解析的配置和依赖
+     * @param packageDigest 完整迁移包的摘要
+     * @param libraries 目标环境须已部署的函数库要求
+     * @param modelFiles 延迟展开的模型原始文件
+     * @param sftpFiles 随变量携带的 SFTP 文件描述和可选正文
+     */
     public record Decoded(TransferBundle bundle, String packageDigest, Map<String,TransferFunctionLibraries.Requirement> libraries,
                           Map<String,DecisionArtifactPackage.Component> modelFiles, Map<String,TransferSftpFiles.Attachment> sftpFiles) {
+        /**
+         * 兼容尚无 SFTP 附件的归档，保留原始摘要和模型组件。
+         *
+         * @param bundle 迁移资源清单、起点与警告
+         * @param packageDigest 迁移包整体摘要
+         * @param libraries 按资源键索引的函数库要求
+         * @param modelFiles 按资源键索引的模型原件
+         */
         public Decoded(TransferBundle bundle, String packageDigest, Map<String,TransferFunctionLibraries.Requirement> libraries,
                        Map<String,DecisionArtifactPackage.Component> modelFiles) {
             this(bundle, packageDigest, libraries, modelFiles, Map.of());
         }
+        /**
+         * 替换待处理的逻辑资源集合，继续沿用同一个原包摘要及附件。
+         *
+         * @param subset 本轮预检或导入所需的资源子集
+         * @return 带包摘要、业务清单及校验后附件的解码结果
+         */
         Decoded withBundle(TransferBundle subset) {
             return new Decoded(subset, packageDigest, libraries, modelFiles, sftpFiles);
         }

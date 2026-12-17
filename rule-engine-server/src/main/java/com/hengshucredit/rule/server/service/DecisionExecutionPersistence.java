@@ -70,12 +70,27 @@ public class DecisionExecutionPersistence implements AutoCloseable {
     private final AtomicLong lastFailureAt = new AtomicLong();
     @Value("${rule-engine.search.enabled:false}") private boolean sharedHistory;
 
+    /**
+     * 使用默认配置完成执行日志与计费的初始化。
+     *
+     * @param logService 规则执行日志业务服务
+     * @param billingService 计费业务服务
+     * @param capacity 容量
+     */
     public DecisionExecutionPersistence(RuleExecutionLogService logService,
                                         RuleBillingService billingService,
                                         @Value("${rule-engine.execution-persistence.queue-capacity:5000}") int capacity) {
         this(logService, billingService, capacity, null);
     }
 
+    /**
+     * 初始化执行日志与计费所需的协作组件。
+     *
+     * @param logService 规则执行日志业务服务
+     * @param billingService 计费业务服务
+     * @param capacity 容量
+     * @param recoveryOutbox 规则执行待写入事件业务服务
+     */
     @Autowired
     public DecisionExecutionPersistence(RuleExecutionLogService logService,
                                         RuleBillingService billingService,
@@ -93,11 +108,23 @@ public class DecisionExecutionPersistence implements AutoCloseable {
         });
     }
 
+    /** 启动执行结果的后台持久化和恢复流程。 */
     @PostConstruct
     public void start() {
         if (running.compareAndSet(false, true)) executor.submit(this::runLoop);
     }
 
+    /**
+     * 提交日志与计费事件，返回前确保有可恢复的写入依据。调用入口见 {@code RuleExecuteService.persistExecution}。
+     *
+     * @param log 记录执行身份、输入输出及耗时的日志
+     * @param definition 规则的基本信息和项目归属
+     * @param success 本次处理是否成功
+     * @param costTimeMs 本次调用耗时，单位为毫秒
+     * @param errorMessage 失败的具体说明
+     * @param authContext 本次操作的项目鉴权上下文
+     * @throws IllegalStateException 执行事件无法持久化，结果可能已经产生，请勿盲目重试
+     */
     public void offer(RuleExecutionLog log, RuleDefinition definition,
                       boolean success, Long costTimeMs, String errorMessage,
                       ProjectAuthContext authContext) {
@@ -136,6 +163,12 @@ public class DecisionExecutionPersistence implements AutoCloseable {
         }
     }
 
+    /**
+     * 尝试将待写事件登记到恢复存储。供 {@code offer} 使用。
+     *
+     * @param event 待处理的事件
+     * @return 本次操作是否成功
+     */
     private boolean storeForRecovery(Event event) {
         if (recoveryOutbox != null) {
             try {
@@ -153,6 +186,11 @@ public class DecisionExecutionPersistence implements AutoCloseable {
         return false;
     }
 
+    /**
+     * 查看持久化队列和恢复进度。
+     *
+     * @return 当前结果
+     */
     public Map<String, Object> snapshot() {
         Map<String, Object> result = new LinkedHashMap<>();
         int queueDepth = queue.size();
@@ -181,6 +219,7 @@ public class DecisionExecutionPersistence implements AutoCloseable {
         return result;
     }
 
+    /** 消费待写任务并重放尚未提交的事件。 */
     private void runLoop() {
         boolean recovering = false;
         boolean recoverBeforeNotification = false;
@@ -233,6 +272,12 @@ public class DecisionExecutionPersistence implements AutoCloseable {
         }
     }
 
+    /**
+     * 将一次执行的日志、计费和关联信息写入业务存储。供 {@code offer} 使用。
+     *
+     * @param event 待处理的事件
+     * @return 本次操作是否成功
+     */
     private boolean persist(Event event) {
         long started = System.nanoTime();
         boolean logSucceeded = !event.logPending || event.log == null
@@ -272,6 +317,11 @@ public class DecisionExecutionPersistence implements AutoCloseable {
         } finally { replayingJournal.set(false); }
     }
 
+    /**
+     * 分批读取本地恢复日志并处理已确认的记录。供 {@code replayJournal} 使用。
+     *
+     * @param source 持久化执行持久化持久化日志
+     */
     private void replayJournalBatch(DurableExecutionPersistenceJournal source) {
         List<DurableExecutionPersistenceJournal.Entry> entries = source.read(
                 Math.max(1, journalReplayBatchSize));
@@ -303,6 +353,12 @@ public class DecisionExecutionPersistence implements AutoCloseable {
         if (processed > 0) source.replacePrefix(processed, remaining);
     }
 
+    /**
+     * 将执行事件转换成可写入恢复日志的记录。供 {@code offer} 使用。
+     *
+     * @param event 待处理的事件
+     * @return 条目
+     */
     private DurableExecutionPersistenceJournal.Entry toJournalEntry(Event event) {
         ProjectAuthContext auth = event.authContext;
         return new DurableExecutionPersistenceJournal.Entry(
@@ -317,6 +373,12 @@ public class DecisionExecutionPersistence implements AutoCloseable {
                 event.logPending, event.billingPending, event.billingSnapshotJson);
     }
 
+    /**
+     * 从恢复日志还原本次待写事件。供 {@code replayJournalBatch} 使用。
+     *
+     * @param entry 当前条目
+     * @return 事件
+     */
     private Event fromJournalEntry(DurableExecutionPersistenceJournal.Entry entry) {
         RuleExecutionLog log = entry.logJson() == null ? null
                 : com.alibaba.fastjson.JSON.parseObject(entry.logJson(), RuleExecutionLog.class);
@@ -334,6 +396,13 @@ public class DecisionExecutionPersistence implements AutoCloseable {
                 entry.logPending(), entry.billingPending(), entry.billingSnapshotJson());
     }
 
+    /**
+     * 安排失败事件再次写入。供 {@code persist} 使用。
+     *
+     * @param operation 当前执行的操作
+     * @param action 要在当前执行策略下运行的任务
+     * @return 本次操作是否成功
+     */
     private boolean retry(String operation, Runnable action) {
         RuntimeException lastError = null;
         for (int attempt = 1; attempt <= 3; attempt++) {
@@ -364,6 +433,7 @@ public class DecisionExecutionPersistence implements AutoCloseable {
         return false;
     }
 
+    /** 关闭执行日志与计费，释放运行期间持有的资源。 */
     @PreDestroy
     @Override
     public void close() {
@@ -377,6 +447,7 @@ public class DecisionExecutionPersistence implements AutoCloseable {
         }
     }
 
+    /** 执行日志与计费使用的事件。 */
     private static final class Event {
         private final String eventId;
         private RuleExecutionPersistenceOutbox durableEvent;
@@ -390,6 +461,19 @@ public class DecisionExecutionPersistence implements AutoCloseable {
         private boolean logPending;
         private boolean billingPending;
 
+        /**
+         * 构造事件，供执行日志与计费使用。
+         *
+         * @param log 记录执行身份、输入输出及耗时的日志
+         * @param definition 规则的基本信息和项目归属
+         * @param success 本次处理是否成功
+         * @param costTimeMs 本次调用耗时，单位为毫秒
+         * @param errorMessage 失败的具体说明
+         * @param authContext 本次操作的项目鉴权上下文
+         * @param logPending 是否日志待处理
+         * @param billingPending 是否计费待处理
+         * @param billingSnapshotJson 计费快照的JSON文本
+         */
         private Event(RuleExecutionLog log, RuleDefinition definition, boolean success,
                       Long costTimeMs, String errorMessage, ProjectAuthContext authContext,
                       boolean logPending, boolean billingPending, String billingSnapshotJson) {
@@ -397,6 +481,20 @@ public class DecisionExecutionPersistence implements AutoCloseable {
                     errorMessage, authContext, logPending, billingPending, billingSnapshotJson);
         }
 
+        /**
+         * 构造事件，供执行日志与计费使用。
+         *
+         * @param eventId 事件主键
+         * @param log 记录执行身份、输入输出及耗时的日志
+         * @param definition 规则的基本信息和项目归属
+         * @param success 本次处理是否成功
+         * @param costTimeMs 本次调用耗时，单位为毫秒
+         * @param errorMessage 失败的具体说明
+         * @param authContext 本次操作的项目鉴权上下文
+         * @param logPending 是否日志待处理
+         * @param billingPending 是否计费待处理
+         * @param billingSnapshotJson 计费快照的JSON文本
+         */
         private Event(String eventId, RuleExecutionLog log, RuleDefinition definition, boolean success,
                       Long costTimeMs, String errorMessage, ProjectAuthContext authContext,
                       boolean logPending, boolean billingPending, String billingSnapshotJson) {

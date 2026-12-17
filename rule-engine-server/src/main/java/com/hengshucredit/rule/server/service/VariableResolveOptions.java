@@ -10,13 +10,25 @@ import java.util.Set;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
+/** 描述本次取值的项目身份、允许访问的来源和所需字段。执行期间会更新来源状态与调用缓存。 */
 @Data
 public class VariableResolveOptions {
+    /**
+     * 将当前选项转换为可供子规则继承的来源策略。调用入口见 {@code RuleExecutionSession.setSourceExecutionPolicy}。
+     *
+     * @return 来源执行策略
+     */
     public com.hengshucredit.rule.core.engine.RequestContext.SourceExecutionPolicy sourceExecutionPolicy() {
         return new com.hengshucredit.rule.core.engine.RequestContext.SourceExecutionPolicy(
                 offlineReplay, dryRun, skipApiSources, forceRefreshSource, listMatchTime);
     }
 
+    /**
+     * 根据父调用的取值策略初始化子规则选项。调用入口见 {@code RuleExecutionSession.childSourceOptions}。
+     *
+     * @param policy 本次生效的策略
+     * @return 本次取值使用的选项
+     */
     public static VariableResolveOptions fromSourceExecutionPolicy(
             com.hengshucredit.rule.core.engine.RequestContext.SourceExecutionPolicy policy) {
         VariableResolveOptions options = defaults();
@@ -31,6 +43,14 @@ public class VariableResolveOptions {
     private boolean skipApiSources;
     /** 影子/空跑执行只允许计算，不提交名单等规则副作用。 */
     private boolean dryRun;
+    /**
+     * 封装变量取值选项使用的分流实验分组。
+     *
+     * @param experimentId 分流实验主键
+     * @param groupId 分组主键
+     * @param groupType 分组类型
+     * @param traceId 执行追踪号
+     */
     public record ExperimentGroup(Long experimentId, Long groupId, String groupType, String traceId) {}
     private ExperimentGroup experimentGroup;
     /** 仅使用已装载的历史来源结果；缺失来源写入 null，禁止访问线上数据源。 */
@@ -72,27 +92,63 @@ public class VariableResolveOptions {
     @com.fasterxml.jackson.annotation.JsonIgnore
     private ProjectAuthContext projectAuthContext;
 
+    /**
+     * 封装变量取值选项使用的已核验身份。
+     *
+     * @param auth 已核验的调用身份、项目范围和凭据归属
+     */
     private record VerifiedIdentity(ProjectAuthContext auth) implements RequestContext.CallIdentity {}
 
+    /**
+     * 将项目访问身份绑定到执行上下文。调用入口见 {@code RuleExecutionSession.setSourceExecutionPolicy}。
+     *
+     * @param context 请求上下文
+     */
     void installCallIdentity(RequestContext context) {
         context.setCallIdentity(projectAuthContext == null ? null : new VerifiedIdentity(projectAuthContext));
     }
 
+    /**
+     * 从请求上下文取得项目身份。调用入口见 {@code currentProjectAuthContext}。
+     *
+     * @param context 请求上下文
+     * @return 当前请求的访问身份及授权项目
+     */
     static ProjectAuthContext projectAuthContext(RequestContext context) {
         return context.callIdentity() instanceof VerifiedIdentity identity ? identity.auth() : null;
     }
 
+    /**
+     * 获取当前线程绑定的项目调用身份。
+     *
+     * @return 当前请求的访问身份及授权项目
+     */
     public static ProjectAuthContext currentProjectAuthContext() {
         return projectAuthContext(RuntimeContextBridge.currentContext());
     }
     /** Freeze business-version heads for one execution, including nested resource resolutions. */
     private Map<String, com.hengshucredit.rule.model.entity.GovernedResourceVersion> businessVersionHeads = new java.util.concurrent.ConcurrentHashMap<>();
 
+    /**
+     * 检查本次规则是否需要读取指定来源的状态。调用入口见 {@code DataObjectSourceResolver.resolve}。
+     *
+     * @param refType 与引用主键配套的资源类型
+     * @param refId 被引用资源的主键
+     * @return 本次规则是否需要读取指定来源的状态
+     */
     public boolean requiresSourceStatus(String refType, Long refId) {
         return refId != null && refType != null && statusReferenceKeys != null
                 && statusReferenceKeys.contains(statusKey(refType, refId));
     }
 
+    /**
+     * 记录本次取值的一个状态维度。调用入口见 {@code DataObjectSourceResolver.resolve}。
+     *
+     * @param refType 与引用主键配套的资源类型
+     * @param refId 被引用资源的主键
+     * @param dimension 要记录的来源状态维度
+     * @param value 待处理的原值
+     */
     public void recordSourceState(String refType, Long refId, String dimension, Object value) {
         if (refType == null || refId == null || dimension == null) return;
         String key = statusKey(refType, refId);
@@ -104,6 +160,11 @@ public class VariableResolveOptions {
         state.put(dimension.trim().toUpperCase(), value);
     }
 
+    /**
+     * 把子任务取得的状态合入当前请求。调用入口见 {@code RuleIdempotencyService.restoreCheckpoint}。
+     *
+     * @param states 状态
+     */
     public void mergeSourceStates(Map<String, Map<String, Object>> states) {
         if (states == null || states.isEmpty()) return;
         for (Map.Entry<String, Map<String, Object>> entry : states.entrySet()) {
@@ -118,14 +179,31 @@ public class VariableResolveOptions {
         }
     }
 
+    /**
+     * 按类型和主键生成来源状态索引。供 {@code recordSourceState} 使用。
+     *
+     * @param refType 与引用主键配套的资源类型
+     * @param refId 被引用资源的主键
+     * @return 状态键
+     */
     private String statusKey(String refType, Long refId) {
         return refType.trim().toUpperCase() + ":" + refId;
     }
 
+    /**
+     * 建立常规规则执行的默认选项。
+     *
+     * @return 本次取值使用的选项
+     */
     public static VariableResolveOptions defaults() {
         return new VariableResolveOptions();
     }
 
+    /**
+     * 生成控制台试算使用的变量解析选项。
+     *
+     * @return 本次取值使用的选项
+     */
     public static VariableResolveOptions consoleTest() {
         var options = defaults();
         options.setPythonPreview(true);

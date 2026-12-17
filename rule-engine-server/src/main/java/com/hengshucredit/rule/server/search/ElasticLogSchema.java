@@ -17,7 +17,7 @@ import java.util.Set;
 import java.util.regex.Pattern;
 
 /**
- * Reconciles the application's mappings while leaving index data and deployment settings intact.
+ * 核对日志索引模板和有效映射，补齐兼容差异并保留部署设置，必要时标记历史月份暂不使用聚合。
  */
 final class ElasticLogSchema {
     static final List<String> KINDS =
@@ -35,6 +35,14 @@ final class ElasticLogSchema {
     private final String prefix;
     private final ObjectNode desired;
 
+    /**
+     * 从类路径读取日志索引所需的字段契约，供后续比对。
+     *
+     * @param es 日志检索客户端
+     * @param prefix 索引名称前缀
+     * @param json 序列化请求和解析响应的对象映射器
+     * @param resource 映射契约 JSON 的类路径
+     */
     ElasticLogSchema(ElasticLogClient es, String prefix, ObjectMapper json, String resource) {
         this.es = es;
         this.prefix = prefix;
@@ -47,18 +55,36 @@ final class ElasticLogSchema {
     }
 
     /**
-     * Messages contain only validated resource names, contract field names and fixed diagnostics.
+     * 表示日志检索结构与约定不符，消息限定为已验证的资源名、契约属性和固定诊断。
      */
     static final class SchemaException extends IllegalStateException {
+        /**
+         * 封装映射契约缺失、冲突或写入未确认的原因。
+         *
+         * @param message 诊断提示
+         */
         SchemaException(String message) {
             super(message);
         }
     }
 
+    /**
+     * 依次复核所有受管理的日志类别及已有月索引。
+     *
+     * @param verifiedIndices 收集已通过映射检查的月索引
+     * @param replayIndices 收集需重建历史数据的索引
+     */
     void reconcile(Set<String> verifiedIndices, Set<String> replayIndices) {
         for (String kind : KINDS) reconcile(kind, verifiedIndices, replayIndices);
     }
 
+    /**
+     * 更新指定类别模板，模拟本月和下月实际映射，再复核已有索引。
+     *
+     * @param kind 日志类别
+     * @param verifiedIndices 收集已通过映射检查的月索引
+     * @param replayIndices 收集需重建历史数据的索引
+     */
     void reconcile(String kind, Set<String> verifiedIndices, Set<String> replayIndices) {
         YearMonth now = YearMonth.now();
         String family = prefix + "-" + kind + "-v1";
@@ -69,6 +95,12 @@ final class ElasticLogSchema {
         reconcileIndices(family, newer, verifiedIndices, replayIndices);
     }
 
+    /**
+     * 按契约版本创建或更新模板，写后重新读取确认，保留高于本程序的版本。
+     *
+     * @param name 目标索引或模板名
+     * @return 目标模板版本较新、应避免降级时为 true
+     */
     private boolean reconcileTemplate(String name) {
         String path = "_index_template/" + name;
         ObjectNode current = readTemplate(name);
@@ -94,6 +126,12 @@ final class ElasticLogSchema {
         return false;
     }
 
+    /**
+     * 查询完全匹配名称的单一模板，区分真实缺失与异常响应。
+     *
+     * @param name 目标索引或模板名
+     * @return 索引模板对象，已确认不存在时为 null
+     */
     private ObjectNode readTemplate(String name) {
         String path = "_index_template/" + name;
         JsonNode response = request("GET", path, null, ABSENT);
@@ -107,6 +145,13 @@ final class ElasticLogSchema {
         return template;
     }
 
+    /**
+     * 在副本中修复受管字段和副本策略，拒绝接管其他索引范围或数据流模板。
+     *
+     * @param name 目标索引或模板名
+     * @param current 现有模板，首次创建时为空
+     * @return 待保存的兼容模板
+     */
     private ObjectNode makeTemplate(String name, ObjectNode current) {
         ObjectNode next = current == null ? JSON.objectNode() : current.deepCopy();
         ArrayNode patterns = JSON.arrayNode().add(name + "-*");
@@ -139,6 +184,12 @@ final class ElasticLogSchema {
         return next;
     }
 
+    /**
+     * 递归修正未来索引需要的字段类型及开关，保留可兼容的自定义元数据。
+     *
+     * @param actual 当前映射定义
+     * @param expected 应用声明的目标定义
+     */
     private static void correctTemplateFields(ObjectNode actual, ObjectNode expected) {
         for (var field : expected.path("properties").properties()) {
             String key = field.getKey();
@@ -162,6 +213,11 @@ final class ElasticLogSchema {
         }
     }
 
+    /**
+     * 模拟创建月索引并检查最终生效的映射和原文存储方式，识别高优先级模板覆盖。
+     *
+     * @param index 待检查的物理月索引名
+     */
     private void verifyEffective(String index) {
         JsonNode template =
                 request(
@@ -181,6 +237,14 @@ final class ElasticLogSchema {
         requireComplete(index, mappings);
     }
 
+    /**
+     * 逐月核对并补齐兼容字段，影响历史聚合时同步持久化重放标记。
+     *
+     * @param family 该日志类别的月索引前缀
+     * @param newer 模板是否高于当前应用支持的版本
+     * @param verifiedIndices 收集已通过映射检查的月索引
+     * @param replayIndices 收集需重建历史数据的索引
+     */
     private void reconcileIndices(
             String family, boolean newer, Set<String> verifiedIndices, Set<String> replayIndices) {
         String path = "_resolve/index/" + family + "-*?expand_wildcards=all";
@@ -220,7 +284,12 @@ final class ElasticLogSchema {
         }
     }
 
-    /** First write to a new calendar month (including historical backfill) in this process. */
+    /**
+     * 进程首次写入某月时确认目标是同名物理索引，缺失时先模拟再创建并复查。
+     *
+     * @param name 目标索引或模板名
+     * @return 该历史索引仍需重放时为 true
+     */
     boolean verifyWriteTarget(String name) {
         String path = "_resolve/index/" + name + "?expand_wildcards=all";
         JsonNode targets = request("GET", path, null, ABSENT);
@@ -246,6 +315,13 @@ final class ElasticLogSchema {
                 && requiresReplay(name, mappings);
     }
 
+    /**
+     * 读取并校验历史月份的重放标记。
+     *
+     * @param name 目标索引或模板名
+     * @param mappings 索引当前的字段映射
+     * @return 原文中的字段仍需重新索引时为 true
+     */
     private static boolean requiresReplay(String name, ObjectNode mappings) {
         JsonNode marker = mappings.path("_meta").path(REPLAY_KEY);
         if (!marker.isMissingNode() && !marker.isBoolean())
@@ -253,6 +329,12 @@ final class ElasticLogSchema {
         return marker.asBoolean();
     }
 
+    /**
+     * 读取精确的物理索引映射，核实索引保留完整原文。
+     *
+     * @param index 待检查的物理月索引名
+     * @return 已核对来源存储模式的字段映射
+     */
     private ObjectNode readMappings(String index) {
         JsonNode response = request("GET", index + "/_mapping", null);
         if (response.size() != 1
@@ -274,11 +356,23 @@ final class ElasticLogSchema {
         return mappings;
     }
 
+    /**
+     * 验证映射是否完整，仍有待补差异时报告第一处不符合项。
+     *
+     * @param name 目标索引或模板名
+     * @param mappings 索引当前的字段映射
+     */
     private void requireComplete(String name, ObjectNode mappings) {
         ObjectNode patch = mappingPatch(name, mappings);
         if (!patch.isEmpty()) throw conflict(name, firstDifference(patch), "有效映射未达到应用要求");
     }
 
+    /**
+     * 从非空映射补丁中递归定位首处差异。
+     *
+     * @param patch 待应用的映射差异
+     * @return 字段路径或首个配置键
+     */
     private static String firstDifference(ObjectNode patch) {
         JsonNode properties = patch.path("properties");
         if (properties.isObject() && !properties.isEmpty()) {
@@ -289,6 +383,13 @@ final class ElasticLogSchema {
         return patch.fieldNames().next();
     }
 
+    /**
+     * 检查原文、路由及嵌套字段前提后生成可兼容的映射增量。
+     *
+     * @param name 目标索引或模板名
+     * @param mappings 索引当前的字段映射
+     * @return 待补充或调整的字段定义，无差异时为空对象
+     */
     private ObjectNode mappingPatch(String name, ObjectNode mappings) {
         JsonNode source = mappings.path("_source");
         if (!source.path("enabled").asBoolean(true)
@@ -305,6 +406,15 @@ final class ElasticLogSchema {
         return fieldPatch(name, "", mappings, desired);
     }
 
+    /**
+     * 递归比较类型及检索语义，保留已有合法选项，只输出可在线补齐的差异。
+     *
+     * @param name 目标索引或模板名
+     * @param path 当前字段在映射中的路径
+     * @param actual 当前映射定义
+     * @param expected 应用声明的目标定义
+     * @return 当前字段和子项的最小变更集
+     */
     private static ObjectNode fieldPatch(
             String name, String path, ObjectNode actual, ObjectNode expected) {
         ObjectNode patch = JSON.objectNode();
@@ -361,18 +471,41 @@ final class ElasticLogSchema {
         return patch;
     }
 
+    /**
+     * 比对字段开关，缺省按启用处理，发现不兼容配置时中止。
+     *
+     * @param name 目标索引或模板名
+     * @param path 当前字段在映射中的路径
+     * @param actual 当前映射定义
+     * @param expected 应用声明的目标定义
+     * @param flag 待核对的布尔属性名
+     */
     private static void requireFlag(
             String name, String path, ObjectNode actual, ObjectNode expected, String flag) {
         if (actual.path(flag).asBoolean(true) != expected.path(flag).asBoolean(true))
             throw conflict(name, path + "." + flag, "字段映射参数不兼容");
     }
 
+    /**
+     * 访问或新建映射的对象子节点，已有同名非对象属性时拒绝修改。
+     *
+     * @param parent 父映射
+     * @param key 子属性名
+     * @param name 目标索引或模板名
+     * @return 可直接补充字段的子对象
+     */
     private static ObjectNode object(ObjectNode parent, String key, String name) {
         if (!parent.has(key)) return parent.putObject(key);
         if (parent.get(key) instanceof ObjectNode child) return child;
         throw conflict(name, key, "结构无效");
     }
 
+    /**
+     * 递归合并增量对象，未涉及的原映射项保持不变。
+     *
+     * @param target 待更新的模板节点
+     * @param delta 需要合并的映射增量
+     */
     private static void merge(ObjectNode target, ObjectNode delta) {
         for (var entry : delta.properties()) {
             if (target.get(entry.getKey()) instanceof ObjectNode child
@@ -381,10 +514,27 @@ final class ElasticLogSchema {
         }
     }
 
+    /**
+     * 调用索引管理接口，所有资源错误均按异常处理。
+     *
+     * @param method HTTP请求方法
+     * @param path 目标接口的相对路径
+     * @param body 待序列化的请求对象，可为空
+     * @return 经确认的 ES 响应
+     */
     private JsonNode request(String method, String path, ObjectNode body) {
         return request(method, path, body, null);
     }
 
+    /**
+     * 仅对明确预期的资源错误返回空值，PUT 还必须得到集群确认。
+     *
+     * @param method HTTP请求方法
+     * @param path 目标接口的相对路径
+     * @param body 待序列化的请求对象，可为空
+     * @param expectedError 允许忽略的精确资源错误类型
+     * @return 成功响应或符合预期资源状态时的 null
+     */
     private JsonNode request(
             String method,
             String path,
@@ -404,6 +554,14 @@ final class ElasticLogSchema {
         return result;
     }
 
+    /**
+     * 将冲突位置和原因合并为可定位的映射错误。
+     *
+     * @param name 目标索引或模板名
+     * @param field 不兼容的映射路径
+     * @param reason 无法自动应用的原因
+     * @return 带索引名、字段和原因的异常
+     */
     private static SchemaException conflict(String name, String field, String reason) {
         return new SchemaException("ES " + name + " [" + field + "] " + reason);
     }

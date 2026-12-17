@@ -23,6 +23,9 @@ import java.nio.file.*;
 import java.security.*;
 import java.util.*;
 
+/**
+ * 负责迁移方案从预检、封存到审批后执行和恢复。写入前复核目标版本与申请人权限，后续发布按确认步骤独立提交。
+ */
 @Service
 public class TransferImportPlanService {
     public static final String TYPE = "TRANSFER_PLAN";
@@ -42,6 +45,19 @@ public class TransferImportPlanService {
     @jakarta.annotation.Resource private TransferPlanPublication publication;
     @jakarta.annotation.Resource @Lazy private TransferTaskService tasks;
 
+    /**
+     * 装配离线审批、导入和审计能力，并准备独立事务以便分步恢复。
+     *
+     * @param store 迁移方案存储服务
+     * @param transfer 离线资源预检与导出服务
+     * @param importer 单包导入服务
+     * @param sets 项目合集处理服务
+     * @param approvals 统一审批服务
+     * @param projects 项目权限与调用身份服务
+     * @param audit 离线迁移审计服务
+     * @param json 读取封存选项的对象映射器
+     * @param transactions 独立阶段所用事务管理器
+     */
     public TransferImportPlanService(
             TransferImportPlanStore store,
             OfflineResourceTransferService transfer,
@@ -64,6 +80,18 @@ public class TransferImportPlanService {
         independent.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
     }
 
+    /**
+     * 核对原包和预检基线，按申请人、文件摘要和迁移意图幂等封存方案并提交统一审批。
+     *
+     * @param archive 原始迁移文件
+     * @param fileName 上传时的原始文件名
+     * @param set 是否为项目合集
+     * @param expected 客户端确认的预检摘要，合集必须提供
+     * @param options 目标范围、逐项策略和显式绑定等导入选项
+     * @param actor 当前操作人标识
+     * @return 新建或重复提交的方案回执
+     * @throws IOException 读取或归档原始文件失败
+     */
     @Transactional(rollbackFor = Exception.class)
     public Map<String, Object> submit(
             Path archive,
@@ -158,8 +186,24 @@ public class TransferImportPlanService {
         return receipt(store.find(id, false));
     }
 
+    /**
+     * 提交或恢复迁移方案前取得的预检结论。
+     *
+     * @param digest 绑定所选配置与目标的确认摘要
+     * @param rows 按资源列出的复核信息
+     * @param projects 用于授权的目标项目范围
+     * @param single 普通包可复用的解码结果，合集时为空
+     */
     private record Review(String digest, List<?> rows, List<Long> projects, TransferBundleCodec.Decoded single) {}
 
+    /**
+     * 按项目去向拆分普通包后分别预检，汇总各成员资源、权限问题和覆盖候选。
+     *
+     * @param decoded 已校验的迁移包清单及附件
+     * @param options 目标范围、逐项策略和显式绑定等导入选项
+     * @param progress 接收阶段进度和说明的回调
+     * @return 单包或多个目标的合并预检结果
+     */
     Map<String, Object> previewSingle(
             TransferBundleCodec.Decoded decoded,
             TransferImportOptions options,
@@ -195,6 +239,12 @@ public class TransferImportPlanService {
         return merged;
     }
 
+    /**
+     * 提取源、目标版本、摘要和覆盖令牌等用于防止预检后变化的字段。
+     *
+     * @param rows 预检得到的资源明细
+     * @return 按原顺序保留的目标基线
+     */
     private static List<Map<String, Object>> baseline(List<?> rows) {
         var result = new ArrayList<Map<String, Object>>();
         for (var raw : rows) {
@@ -217,6 +267,16 @@ public class TransferImportPlanService {
         return result;
     }
 
+    /**
+     * 重新检查单包或项目合集的绑定、环境和权限要求，记录所有目标范围。
+     *
+     * @param file 待处理的迁移包文件
+     * @param set 是否使用合集校验流程
+     * @param options 目标范围、逐项策略和显式绑定等导入选项
+     * @param inventory 可选的原包清单收集器
+     * @return 确认摘要、资源明细、目标项目及可选的单包解码结果
+     * @throws IOException 读取迁移文件失败
+     */
     private Review review(Path file, boolean set, TransferImportOptions options, TransferPackageInventory inventory)
             throws IOException {
         var targetProjects = new LinkedHashSet<Long>();
@@ -286,6 +346,12 @@ public class TransferImportPlanService {
         return new Review(decoded.packageDigest(), rows, List.copyOf(targetProjects), decoded);
     }
 
+    /**
+     * 提取审批所需的文件摘要、意图摘要、范围和资源数量。
+     *
+     * @param plan 已保存的迁移审批方案
+     * @return 用于核验封存方案的公开摘要字段
+     */
     public Map<String, Object> snapshot(TransferImportPlanStore.Plan plan) {
         var snapshot = new LinkedHashMap<String, Object>();
         snapshot.put("id", plan.id());
@@ -302,6 +368,12 @@ public class TransferImportPlanService {
         return snapshot;
     }
 
+    /**
+     * 对比封存的方案与申请快照，兼容历史完整明细格式，并核对所有目标的导入权限。
+     *
+     * @param snapshot 本次操作的资源快照
+     * @return 当前已核验的持久化方案
+     */
     TransferImportPlanStore.Plan verify(ResourceSnapshot snapshot) {
         var content = CanonicalJson.readMap(snapshot.snapshotJson());
         var plan = store.find(TransferVersionReferences.positive(content.get("id")), false);
@@ -320,6 +392,13 @@ public class TransferImportPlanService {
         return plan;
     }
 
+    /**
+     * 以原申请人身份复核导入、覆盖和发布权限，方案就绪后在审批事务提交时调度执行。
+     *
+     * @param plan 已保存的迁移审批方案
+     * @param requestId 审批申请主键
+     * @param actor 当前操作人标识
+     */
     void approved(TransferImportPlanStore.Plan plan, long requestId, String actor) {
         if (!Objects.equals(plan.approval(), requestId) || !"PENDING".equals(plan.status()))
             throw new IllegalStateException("迁移审批状态已变化");
@@ -333,6 +412,9 @@ public class TransferImportPlanService {
         store.status(plan.id(), "READY", Map.of());
         TransactionSynchronizationManager.registerSynchronization(
                 new TransactionSynchronization() {
+                    /**
+                     * 仅在审批事务成功提交后投递异步导入任务。
+                     */
                     @Override
                     public void afterCommit() {
                         tasks.scheduleApproved(() -> run(plan.id(), actor));
@@ -340,6 +422,13 @@ public class TransferImportPlanService {
                 });
     }
 
+    /**
+     * 校验申请已提交且可以查看后重新执行，保留已完成的步骤。
+     *
+     * @param id 迁移方案主键
+     * @param actor 当前操作人标识
+     * @return 重试后的授权方案详情
+     */
     public Map<String, Object> retry(long id, String actor) {
         var plan = store.find(id, false);
         if (plan.approval() == null) throw new IllegalStateException("迁移方案尚未提交");
@@ -348,6 +437,13 @@ public class TransferImportPlanService {
         return detail(id);
     }
 
+    /**
+     * 在独立事务中复核原包和生产基线，先暂存资源，再逐步执行交付并记录进度。失败时保存可定位的问题。
+     *
+     * @param id 迁移方案主键
+     * @param actor 当前操作人标识
+     * @return 成功或失败的方案回执，已完成步骤不会重复执行
+     */
     Map<String, Object> run(long id, String actor) {
         var authorized = store.find(id, false);
         requireScopes(projectIds(authorized), "transfer:import");
@@ -556,6 +652,12 @@ public class TransferImportPlanService {
         }
     }
 
+    /**
+     * 核对方案与审批申请确实关联后再检查回执查看权限。
+     *
+     * @param approval 正在查看的审批申请主键
+     * @param snapshotJson 资源配置的快照文本
+     */
     public void requireReviewVisibility(long approval, String snapshotJson) {
         var snapshot = CanonicalJson.readMap(snapshotJson);
         var plan = store.find(TransferVersionReferences.positive(snapshot.get("id")), false);
@@ -564,6 +666,11 @@ public class TransferImportPlanService {
         requireReceiptAccess(plan);
     }
 
+    /**
+     * 校验登录身份、目标项目及迁移权限，跨账户查看额外要求跨记录和审批权限。
+     *
+     * @param plan 已保存的迁移审批方案
+     */
     private void requireReceiptAccess(TransferImportPlanStore.Plan plan) {
         var current = projects.current();
         if (current == null || current.userId()==null) throw new com.hengshucredit.rule.server.security.ConsoleAccessDeniedException("迁移审批需控制台身份");
@@ -577,6 +684,11 @@ public class TransferImportPlanService {
         }
     }
 
+    /**
+     * 逐项核对当前账号对已绑定目标资源的查看权限。
+     *
+     * @param plan 已保存的迁移审批方案
+     */
     private void requireTargetVisibility(TransferImportPlanStore.Plan plan) {
         for (Object raw : (List<?>) plan.intent().get("resources")) {
             if (raw instanceof Map<?, ?> row
@@ -592,6 +704,13 @@ public class TransferImportPlanService {
     @jakarta.annotation.Resource
     private com.hengshucredit.rule.server.security.ConsoleDataPermissionHandler planPermissions;
 
+    /**
+     * 仅列出当前申请人在允许项目范围内的已提交导入包。
+     *
+     * @param page 页码，从一开始
+     * @param size 每页申请条数
+     * @return 本人迁移申请的分页摘要
+     */
     @Transactional(readOnly = true)
     public com.baomidou.mybatisplus.extension.plugins.pagination.Page<Map<String,Object>> applicantHistory(int page, int size) {
         var scope = projects.current();
@@ -600,6 +719,12 @@ public class TransferImportPlanService {
         return store.applicantHistory(scope.userId(), planPermissions.applicantPlanTargets(scope), page, size);
     }
 
+    /**
+     * 重新授权后展示原包清单、执行进度与审批意见。任一已选目标受限时隐藏资源对照和执行详情。
+     *
+     * @param id 迁移方案主键
+     * @return 当前账户有权查看的迁移回执详情
+     */
     public Map<String, Object> detail(long id) {
         var plan = store.find(id, false);
         if (plan.approval() == null) throw new IllegalStateException("迁移申请尚未创建");
@@ -636,6 +761,13 @@ public class TransferImportPlanService {
         return response;
     }
 
+    /**
+     * 按允许字段提取标量并丢弃嵌套内容，限制回执明细可见范围。
+     *
+     * @param raw 待筛选的原始明细
+     * @param fields 允许返回的字段名
+     * @return 可公开的逐项数据
+     */
     private static List<Map<String,Object>> safeRows(Object raw, String... fields) {
         if (!(raw instanceof List<?> rows)) return List.of();
         var result = new ArrayList<Map<String,Object>>();
@@ -650,6 +782,12 @@ public class TransferImportPlanService {
         return result;
     }
 
+    /**
+     * 从保存的原包恢复旧申请的文件清单，核对摘要后缓存恢复结果。
+     *
+     * @param plan 已保存的迁移审批方案
+     * @return 包含原始条目与选择标记的清单
+     */
     private List<Map<String,Object>> restoreInventory(TransferImportPlanStore.Plan plan) {
         Path file = null;
         try {
@@ -669,16 +807,33 @@ public class TransferImportPlanService {
         finally { if (file!=null) try { Files.deleteIfExists(file); } catch (IOException ignored) { file.toFile().deleteOnExit(); } }
     }
 
+    /**
+     * 从封存方案中提取本次实际授权范围。
+     *
+     * @param plan 已保存的迁移审批方案
+     * @return 各目标项目的身份列表，包括全局及新建占位值
+     */
     private static List<Long> projectIds(TransferImportPlanStore.Plan plan) {
         return ((List<?>) plan.intent().get("targetProjects"))
                 .stream().map(value -> Long.valueOf(value.toString())).toList();
     }
 
+    /**
+     * 优先取得封存的回执行，兼容只保存原始预检明细的旧方案。
+     *
+     * @param plan 已保存的迁移审批方案
+     * @return 本次审批使用的资源明细
+     */
     private static List<?> reviewRows(TransferImportPlanStore.Plan plan) {
         return (List<?>) plan.intent().getOrDefault("receiptRows", plan.intent().get("resources"));
     }
 
-    /** 历史申请缺少逐项授权凭据，按其已封存的原包和选项重新预检。 */
+    /**
+     * 历史申请缺少逐项授权凭据，按其已封存的原包和选项重新预检。
+     *
+     * @param plan 已保存的迁移审批方案
+     * @return 有逐项授权信息且通过基线复核的审核明细
+     */
     private List<?> approvalRows(TransferImportPlanStore.Plan plan) {
         var rows = reviewRows(plan);
         if (rows.stream().allMatch(item -> item instanceof Map<?,?> row
@@ -697,6 +852,11 @@ public class TransferImportPlanService {
         } catch (IOException error) { throw new UncheckedIOException("无法核对历史迁移方案",error); }
     }
 
+    /**
+     * 对所有标记需覆盖的资源按真实目标主键检查迁移覆盖权限。
+     *
+     * @param items 预检确认的资源明细
+     */
     private void requirePlannedOverwrites(List<?> items) {
         for (var item : items) {
             if (!(item instanceof Map<?,?> row) || !Boolean.TRUE.equals(row.get("requiresOverwrite"))) continue;
@@ -705,6 +865,11 @@ public class TransferImportPlanService {
         }
     }
 
+    /**
+     * 对需要发布的资源核对统一审批与业务模块审批权限，区分已有及新建目标。
+     *
+     * @param items 含交付操作和资源归属的审核行
+     */
     private void requirePublicationApprovals(List<?> items) {
         for (var item : items) {
             if (!(item instanceof Map<?,?> row) || !Boolean.TRUE.equals(row.get("requiresPublicationApproval"))) continue;
@@ -728,6 +893,12 @@ public class TransferImportPlanService {
         }
     }
 
+    /**
+     * 在执行每步交付前重新核对导入、覆盖、提交及发布权限，旧方案按实际结果补判覆盖。
+     *
+     * @param plan 已保存的迁移审批方案
+     * @param step 当前待执行的交付步骤
+     */
     private void requireDelivery(TransferImportPlanStore.Plan plan, Map<String,Object> step) {
         String type = String.valueOf(step.get("type"));
         long target = TransferVersionReferences.positive(step.get("targetId"));
@@ -753,11 +924,25 @@ public class TransferImportPlanService {
         }
     }
 
+    /**
+     * 同时比较项目成员和源资源键，避免跨成员误用同号记录。
+     *
+     * @param step 待执行步骤
+     * @param row 历史或已应用的资源行
+     * @param key 记录中保存资源键的属性名
+     * @return 步骤与记录指向同一资源时为 true
+     */
     private static boolean sameItem(Map<String,Object> step, Map<?,?> row, String key) {
         return Objects.equals(step.get("key"), row.get(key))
                 && Objects.equals(Objects.toString(step.get("member"), ""), Objects.toString(row.get("member"), ""));
     }
 
+    /**
+     * 对已有项目和待新建项目分别执行指定授权检查。
+     *
+     * @param ids 目标项目主键集合，负值表示新建范围
+     * @param permission 待检查的权限码
+     */
     private void requireScopes(List<Long> ids, String permission) {
         for (Long id : ids) {
             if (id < 0) {
@@ -766,6 +951,12 @@ public class TransferImportPlanService {
         }
     }
 
+    /**
+     * 生成可由临时任务保存的简要回执，敏感明细留给重新授权的详情入口。
+     *
+     * @param plan 已保存的迁移审批方案
+     * @return 方案、申请、状态及原包基本信息
+     */
     private Map<String, Object> receipt(TransferImportPlanStore.Plan plan) {
         var result = new LinkedHashMap<String, Object>();
         result.put("planId", plan.id());
@@ -781,6 +972,13 @@ public class TransferImportPlanService {
         return result;
     }
 
+    /**
+     * 流式读取整个迁移包文件计算摘要。
+     *
+     * @param file 待处理的迁移包文件
+     * @return 文件的 SHA-256 十六进制摘要
+     * @throws IOException 无法读取原包
+     */
     private static String digest(Path file) throws IOException {
         try {
             var hash = MessageDigest.getInstance("SHA-256");

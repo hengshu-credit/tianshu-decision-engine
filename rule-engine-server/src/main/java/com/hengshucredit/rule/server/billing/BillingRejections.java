@@ -19,6 +19,13 @@ public class BillingRejections implements AutoCloseable {
     private final HikariDataSource pool;
     private final Counter failures;
 
+    /**
+     * 初始化计费拒绝记录所需的协作组件。
+     *
+     * @param primary 优先采用的值
+     * @param meters 指标注册表
+     * @throws SQLException 建立拒绝事件的专用连接失败
+     */
     public BillingRejections(DataSource primary, MeterRegistry meters) throws SQLException {
         var config = new HikariConfig();
         primary.unwrap(HikariDataSource.class).copyStateTo(config);
@@ -36,6 +43,17 @@ public class BillingRejections implements AutoCloseable {
         pool = new HikariDataSource(config);
     }
 
+    /**
+     * 在独立的受限连接上记录订单被拒绝的原因。调用入口见 {@code BillingEngine.accept}。
+     *
+     * @param trace 当前追踪信息
+     * @param authId 鉴权账户主键
+     * @param projectId 业务所属项目的主键
+     * @param productType 产品类型
+     * @param productId 计费产品主键
+     * @param requestNo 请求流水号
+     * @param reason 本次处理的原因
+     */
     public void record(String trace, Long authId, long projectId, String productType, long productId,
                        String requestNo, String reason) {
         // 直接使用独立连接并立即归还，不注册到外层事务同步器。
@@ -60,6 +78,7 @@ public class BillingRejections implements AutoCloseable {
         }
     }
 
+    /** 关闭拒绝审计使用的专用连接资源。 */
     @PreDestroy
     @Override public void close() { pool.close(); }
 }

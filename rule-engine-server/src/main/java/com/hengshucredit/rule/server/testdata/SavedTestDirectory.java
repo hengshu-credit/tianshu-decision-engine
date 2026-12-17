@@ -18,6 +18,17 @@ class SavedTestDirectory {
     private final ConsoleDataPermissionHandler permissions;
     private final ConsoleProjectAccess projects;
 
+    /**
+     * 合并不同模块的可见用例和默认样例，再按资源、范围及关键字分页。
+     *
+     * @param filter 可选资源类型
+     * @param keyword 资源或用例检索词
+     * @param page 从1开始的页码
+     * @param pageSize 每页期望条数
+     * @param scope 作用范围筛选
+     * @param projectId 可选项目筛选
+     * @return 命中记录与总条数，单页最多500条
+     */
     Map<String,Object> list(TestResource filter, String keyword, int page, int pageSize, String scope, Long projectId) {
         String union = query(filter,false);
         String where = " WHERE (name LIKE ? OR resourceName LIKE ? OR code LIKE ?)";
@@ -33,6 +44,15 @@ class SavedTestDirectory {
         return Map.of("records",rows,"total",total == null ? 0 : total);
     }
 
+    /**
+     * 根据资源、来源和样例标识重新读取原始输入，移除或不可见时拒绝使用。
+     *
+     * @param type 测试样例所属资源类型
+     * @param source 样例来源分类
+     * @param owner 测试用例所属资源主键
+     * @param id 来源内的样例标识
+     * @return 当前保存的样例参数 JSON
+     */
     String sample(TestResource type,String source,long owner,String id) {
         var rows = jdbc.queryForList("SELECT paramsJson"+query(type,true)+" WHERE source=? AND ownerId=? AND id=?",
                 String.class,source,owner,id);
@@ -40,6 +60,13 @@ class SavedTestDirectory {
         return rows.get(0);
     }
 
+    /**
+     * 按资源类型组合固定用例、工作区、默认输入和历史版本样例，统一应用授权条件。
+     *
+     * @param filter 需要枚举的资源类型，空时遍历全部
+     * @param includeSample 是否同时读取样例输入正文
+     * @return 可用于列表和精确查询的联合子查询
+     */
     private String query(TestResource filter,boolean includeSample) {
         List<String> sources = new ArrayList<>();
         for (TestResource type : TestResource.values()) {
@@ -91,6 +118,12 @@ class SavedTestDirectory {
         return " FROM ("+with+String.join(" UNION ALL ",sources)+") entries";
     }
 
+    /**
+     * 判断当前账户能否使用接口、模型或函数的个人编辑内容。
+     *
+     * @param type 测试样例所属资源类型
+     * @return 是否应以工作区投影替代直接读取生效行
+     */
     private boolean useWorkspace(TestResource type) {
         String permission = switch (type) {
             case API -> "datasource:edit";
@@ -104,6 +137,12 @@ class SavedTestDirectory {
     }
 
     // 与模块编辑入口一致：只合并当前账户有权编辑的活动草稿，已提交/历史版本按生效记录展示。
+    /**
+     * 将本人的编辑中草稿与可见生效记录合并成独立数据源，供样例目录提取配置。
+     *
+     * @param type 测试样例所属资源类型
+     * @return 按资源命名的公共表表达式
+     */
     private String workspace(TestResource type) {
         String projection = switch (type) {
             case API -> "r.datasource_id,r.api_name,r.api_code,"+draftField("execution_config","executionConfig")+","+draftField("test_sample_params","testSampleParams");
@@ -119,11 +158,30 @@ class SavedTestDirectory {
                 +" WHERE r.status>=0 AND ("+permissions.predicate(type.table,"r")+") LIMIT 18446744073709551615)";
     }
 
+    /**
+     * 在草稿覆盖列中区分缺失与显式清空，只有缺失时才沿用生效值。
+     *
+     * @param column 资源表中保存原配置的列
+     * @param key 样例配置中的属性名
+     * @return 带原始列别名的条件表达式
+     */
     private String draftField(String column,String key) {
         String field = "JSON_EXTRACT(g.draft_snapshot_json,'$."+key+"')";
         return "CASE WHEN g.id IS NULL OR "+field+" IS NULL THEN r."+column
                 +" WHEN JSON_TYPE("+field+")='NULL' THEN NULL ELSE JSON_UNQUOTE("+field+") END AS "+column;
     }
+    /**
+     * 为单种样例来源统一输出资源、项目与样例标识，按需读取输入内容。
+     *
+     * @param includeSample 是否同时读取样例输入正文
+     * @param type 测试样例所属资源类型
+     * @param source 内置来源类别
+     * @param id 来源内的主键表达式
+     * @param name 显示名称表达式
+     * @param join 关联原始数据的连接片段
+     * @param filter 该来源特有的筛选条件
+     * @return 可参与目录合并的单段查询
+     */
     private String source(boolean includeSample,TestResource type,String source,String id,String name,String join,String filter) {
         String payload = !includeSample ? "" : ","+switch (source) {
             case "MODEL_SAMPLE" -> "JSON_UNQUOTE(JSON_EXTRACT(r.model_config,'$.testParams'))";
@@ -141,6 +199,13 @@ class SavedTestDirectory {
                 +owner+".scope AS scope,"+owner+".project_id AS projectId,p.project_name AS projectName"+payload
                 +" FROM "+(useWorkspace(type) ? "workspace_"+type : type.table)+" r "+parent+" LEFT JOIN rule_project p ON p.id="+owner+".project_id "+join+" WHERE r.status>=0 AND ("+permissions.predicate(type.table,"r")+") AND ("+filter+")";
     }
+    /**
+     * 检查合法 JSON 中的样例字段是否保存了非空对象或文本。
+     *
+     * @param column 资源表中保存原配置的列
+     * @param key 样例配置中的属性名
+     * @return 可直接用于样例筛选的条件
+     */
     private String hasSample(String column,String key) {
         String value = "JSON_EXTRACT(IF(JSON_VALID("+column+"),"+column+",NULL),'$."+key+"')";
         return "JSON_TYPE("+value+") IN ('OBJECT','STRING') AND JSON_UNQUOTE("+value+")<>''";

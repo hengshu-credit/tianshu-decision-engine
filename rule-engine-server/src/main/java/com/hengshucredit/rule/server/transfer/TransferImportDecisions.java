@@ -4,10 +4,32 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
-/** Import-only choices. Keys from different project-set members never share a source ID namespace. */
+/**
+ * 仅在导入时使用的确认选择。项目合集中各成员独立处理自己的资源 ID，禁止将同号资源跨成员合并。
+ *
+ * @param projects 按成员编码选择的项目去向
+ * @param global 独立全局内容的处理去向
+ * @param rows 用户逐项确认的操作及交付选择
+ */
 public record TransferImportDecisions(
         Map<String, Destination> projects, Destination global, List<Row> rows) {
+    /**
+     * 为一个来源项目或独立全局内容指定导入去向。
+     *
+     * @param mode 绑定已有项目、新建项目、保持全局或跳过
+     * @param projectId 已有目标项目主键
+     * @param code 新建项目的业务编码
+     * @param name 新建项目的名称
+     */
     public record Destination(String mode, Long projectId, String code, String name) {
+        /**
+         * 校验项目去向，使用已有项目时必须提供主键，新建时须给出编码。
+         *
+         * @param mode 已有、新建、全局或跳过
+         * @param projectId 已有目标项目主键
+         * @param code 新建项目编码
+         * @param name 新建项目名称
+         */
         public Destination {
             if (!Set.of("EXISTING", "NEW", "GLOBAL", "SKIP").contains(String.valueOf(mode)))
                 throw new IllegalArgumentException("请选择项目去向");
@@ -18,6 +40,24 @@ public record TransferImportDecisions(
         }
     }
 
+    /**
+     * 用户确认的一项资源处理决定，记录初次预检看到的目标版本，以便提交时识别并发变化。
+     *
+     * @param member 项目合集成员标识，普通未分组包为空串
+     * @param key 成员内的源资源键
+     * @param targetId 确认的目标资源主键
+     * @param targetCode 目标业务编码
+     * @param targetName 目标展示名称
+     * @param targetVersion 指定的目标业务版本号
+     * @param latest 新业务版本是否作为生产最新版
+     * @param action 复用、新建、覆盖或建立版本等操作
+     * @param delivery 保留草稿、提交审核或发布
+     * @param expectedTargetSnapshot 预检时确认的目标快照主键
+     * @param expectedTargetDigest 预检时确认的目标内容摘要
+     * @param resourceBindings 外部资源到目标主键的绑定
+     * @param fieldBindings 外部字段到目标字段的绑定
+     * @param versionBindings 明确核对过的固定版本绑定
+     */
     public record Row(
             String member,
             String key,
@@ -33,6 +73,24 @@ public record TransferImportDecisions(
             Map<String, Long> resourceBindings,
             Map<String, Long> fieldBindings,
             Map<String, TransferVersionBinding> versionBindings) {
+        /**
+         * 校验逐项迁移动作和交付方式，覆盖固定版本时必须指明正数业务版本号。
+         *
+         * @param member 所属项目合集成员标识
+         * @param key 包含资源类型与源主键的迁移键
+         * @param targetId 目标资源主键
+         * @param targetCode 目标编码
+         * @param targetName 目标展示名称
+         * @param targetVersion 指定的目标业务版本号
+         * @param latest 新增版本是否成为生产最新版
+         * @param action 资源导入方式
+         * @param delivery 保留草稿、提交审批或发布
+         * @param expectedTargetSnapshot 首次预检确认的目标快照主键
+         * @param expectedTargetDigest 首次预检确认的目标内容摘要
+         * @param resourceBindings 外部资源到目标主键的显式绑定
+         * @param fieldBindings 外部字段引用到目标字段主键的绑定
+         * @param versionBindings 固定版本向目标快照或绑定的显式映射
+         */
         public Row {
             TransferKey.parse(key);
             member = member == null ? "" : member;
@@ -48,6 +106,13 @@ public record TransferImportDecisions(
         }
     }
 
+    /**
+     * 固化项目和资源选择，拒绝同一成员内出现重复的资源键。
+     *
+     * @param projects 各成员项目的目标选择
+     * @param global 独立全局内容的目标选择
+     * @param rows 逐项处理决定
+     */
     public TransferImportDecisions {
         projects = projects == null ? Map.of() : Map.copyOf(projects);
         rows = rows == null ? null : List.copyOf(rows);
@@ -58,6 +123,12 @@ public record TransferImportDecisions(
                     throw new IllegalArgumentException("重复的迁移项：" + row.key());
     }
 
+    /**
+     * 按成员编码隔离不同项目中可能重号的资源。
+     *
+     * @param code 项目合集成员编码
+     * @return 该成员的处理决定列表
+     */
     public List<Row> member(String code) {
         return rows == null
                 ? List.of()

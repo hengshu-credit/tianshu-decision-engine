@@ -14,6 +14,7 @@ import java.io.IOException;
 import java.time.LocalDateTime;
 import java.util.Locale;
 
+/** 在过滤器入口记录会话、来源和计时信息，控制器处理结束后根据响应及异常确定结果并追加日志。 */
 @Slf4j
 @Component
 @Order(20)
@@ -24,6 +25,12 @@ public class ConsoleOperationAuditFilter extends OncePerRequestFilter {
     private final ConsoleOperationAudit audit;
     private final ConsoleOperationLogService logs;
 
+    /**
+     * 根据路径与请求方法决定是否跳过审计，保留登录和退出操作。
+     *
+     * @param request 当前 HTTP 请求
+     * @return 非控制台请求、同步执行等对外接口和普通预检请求返回 true
+     */
     @Override
     protected boolean shouldNotFilter(HttpServletRequest request) {
         String path = request.getRequestURI();
@@ -34,6 +41,15 @@ public class ConsoleOperationAuditFilter extends OncePerRequestFilter {
                 || "OPTIONS".equals(request.getMethod());
     }
 
+    /**
+     * 建立请求级审计状态并执行后续处理。在退出时为可识别的操作者记录成败和耗时，业务异常继续向上传递。
+     *
+     * @param request 当前 HTTP 请求
+     * @param response 读取最终 HTTP 状态的响应对象
+     * @param chain 继续处理登录、鉴权及控制器方法的过滤器链
+     * @throws ServletException 请求过滤或后续处理发生Servlet异常
+     * @throws IOException 执行请求拦截或返回响应失败
+     */
     @Override
     protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain chain) throws ServletException, IOException {
         var state = new ConsoleOperationAudit.State();
@@ -78,6 +94,12 @@ public class ConsoleOperationAuditFilter extends OncePerRequestFilter {
         }
     }
 
+    /**
+     * 从请求头白名单读取浏览器和语言信息，清理控制字符并限制长度。
+     *
+     * @param request 当前 HTTP 请求
+     * @return 规范化的请求头摘要 JSON，没有可用字段时为空
+     */
     static String browserHeaders(HttpServletRequest request) {
         var headers = new java.util.LinkedHashMap<String,String>();
         for (String name : java.util.List.of("User-Agent", "Accept-Language", "Sec-CH-UA", "Sec-CH-UA-Platform", "Sec-CH-UA-Mobile")) {
@@ -88,10 +110,22 @@ public class ConsoleOperationAuditFilter extends OncePerRequestFilter {
         return headers.isEmpty() ? null : com.hengshucredit.rule.server.artifact.CanonicalJson.write(headers);
     }
 
+    /**
+     * 清理前端提供的页面位置，剔除未经允许的参数。
+     *
+     * @param path 页面路径请求头或活动上报中的原值
+     * @return 可记录的相对路径，输入无效时为空
+     */
     public static String pagePath(String path) {
         return ConsoleOperationPage.sanitize(path);
     }
 
+    /**
+     * 将接口命名空间归入操作日志模块，同类页面和接口使用同一模块编码。
+     *
+     * @param path 已经匹配控制台审计范围的请求路径
+     * @return 供日志筛选的模块编码
+     */
     static String module(String path) {
         if (path.startsWith("/api/auth/console/")) return "account";
         String namespace = path.substring("/api/rule/".length()).split("/", 2)[0];
@@ -105,6 +139,13 @@ public class ConsoleOperationAuditFilter extends OncePerRequestFilter {
         };
     }
 
+    /**
+     * 结合请求方法和具体路径识别登录、查看、导出、审批或执行等初始动作。
+     *
+     * @param method 实际 HTTP 方法
+     * @param path 已经匹配控制台审计范围的请求路径
+     * @return 后续可由请求元信息修正的动作编码
+     */
     static String action(String method, String path) {
         if (path.equals("/api/auth/console/login")) return "LOGIN";
         if (path.equals("/api/auth/console/logout")) return "LOGOUT";

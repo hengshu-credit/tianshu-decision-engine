@@ -8,7 +8,16 @@ import java.util.Set;
 
 /** 数据库变量和数据对象共享稳定引用与类型转换。 */
 final class SqlParameterValues {
+    /** 仅提供静态操作，禁止外部实例化。 */
     private SqlParameterValues() { }
+    /**
+     * 提取查询参数绑定的字段路径。调用入口见 {@code resolve}。
+     *
+     * @param operand 结构化表达式节点
+     * @param paths 待处理的路径集合
+     * @return 查询参数绑定的字段路径
+     * @throws IllegalArgumentException SQL 参数引用字段不存在或已停用
+     */
     static String referencePath(Map<?, ?> operand, Map<String, String> paths) {
         String type = String.valueOf(operand.get("refType"));
         String key = type + ":" + operand.get("refId");
@@ -18,6 +27,15 @@ final class SqlParameterValues {
         }
         return paths.get(key);
     }
+    /**
+     * 按引用身份解析并转换SQL参数。调用入口见 {@code DataObjectSourceResolver.queryParams}。
+     *
+     * @param configured 已配置
+     * @param values 按字段名或资源键组织的取值
+     * @param paths 待处理的路径集合
+     * @param constants 常量
+     * @return SQL参数取值列表
+     */
     static List<Object> resolve(Object configured, Map<String, Object> values, Map<String, String> paths, Map<String, Object> constants) {
         if (configured == null) return List.of();
         if (!(configured instanceof List<?> items)) throw new IllegalArgumentException("SQL 参数必须是操作数数组");

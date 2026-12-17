@@ -24,6 +24,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
 
+/** 从资源引用关系评估配置变更影响，供审批或删除前核对。 */
 @Service
 public class ResourceImpactAnalysisService {
     private static final int TOKEN_TTL_MINUTES = 10;
@@ -39,6 +40,15 @@ public class ResourceImpactAnalysisService {
     @Resource
     private ConsoleOperatorResolver operatorResolver;
 
+    /**
+     * 收集变更资源的引用方和可能受到影响的执行路径。
+     *
+     * @param resourceType 资源类型编码
+     * @param resourceId 资源在所属类型下的主键
+     * @param action 本次操作类型
+     * @param actor 操作人标识
+     * @return 资源影响分析
+     */
     public ResourceImpactAnalysis analyze(String resourceType, Long resourceId,
                                           String action, String actor) {
         String normalizedType = requiredText(resourceType, "resourceType");
@@ -67,6 +77,15 @@ public class ResourceImpactAnalysisService {
         return analysis;
     }
 
+    /**
+     * 操作执行前重新核对影响分析是否仍有效。调用入口见 {@code RuleModelService.delete}。
+     *
+     * @param token 用于核验访问身份的令牌
+     * @param resourceType 资源类型编码
+     * @param resourceId 资源在所属类型下的主键
+     * @param action 本次操作类型
+     * @return 资源影响分析
+     */
     @Transactional
     public ResourceImpactAnalysis assertCurrent(String token, String resourceType,
                                                 Long resourceId, String action) {
@@ -99,6 +118,14 @@ public class ResourceImpactAnalysisService {
         return analysis;
     }
 
+    /**
+     * 读取当前操作对应的影响分析报告。供 {@code analyze} 使用。
+     *
+     * @param resourceType 资源类型编码，分支判断包括{@code MODEL}
+     * @param resourceId 资源在所属类型下的主键
+     * @param action 本次操作类型
+     * @return 包含{@code resourceType}、{@code resourceId}、{@code action}、{@code lineage}等字段的映射
+     */
     protected Map<String, Object> currentImpactReport(String resourceType, Long resourceId,
                                                       String action) {
         Map<String, Object> report = new LinkedHashMap<>();
@@ -113,6 +140,12 @@ public class ResourceImpactAnalysisService {
         return report;
     }
 
+    /**
+     * 查找引用模型修订的资源。供 {@code currentImpactReport} 使用。
+     *
+     * @param modelId 模型主键
+     * @return 模型修订引用列表
+     */
     private List<Map<String, Object>> modelRevisionReferences(Long modelId) {
         if (revisionMapper == null) {
             return List.of();
@@ -153,6 +186,12 @@ public class ResourceImpactAnalysisService {
         return references;
     }
 
+    /**
+     * 识别制品内冻结的模型依赖。供 {@code currentImpactReport} 使用。
+     *
+     * @param modelId 模型主键
+     * @return 制品内冻结的模型依赖列表
+     */
     private List<Map<String, Object>> modelArtifactReferences(Long modelId) {
         if (artifactComponentMapper == null) {
             return List.of();
@@ -178,16 +217,32 @@ public class ResourceImpactAnalysisService {
                 .toList();
     }
 
+    /**
+     * 保存本次影响分析。供 {@code analyze} 使用。
+     *
+     * @param analysis 分析
+     */
     protected void insertAnalysis(ResourceImpactAnalysis analysis) {
         analysisMapper.insert(analysis);
     }
 
+    /**
+     * 读取已生成的分析结果。供 {@code assertCurrent} 使用。
+     *
+     * @param token 用于核验访问身份的令牌
+     * @return 资源影响分析
+     */
     protected ResourceImpactAnalysis loadAnalysis(String token) {
         return analysisMapper.selectOne(new LambdaQueryWrapper<ResourceImpactAnalysis>()
                 .eq(ResourceImpactAnalysis::getAnalysisToken, token)
                 .last("LIMIT 1"));
     }
 
+    /**
+     * 更新影响分析的确认状态。供 {@code assertCurrent} 使用。
+     *
+     * @param analysis 分析
+     */
     protected void updateAnalysis(ResourceImpactAnalysis analysis) {
         int updated = analysisMapper.update(null,
                 new LambdaUpdateWrapper<ResourceImpactAnalysis>()
@@ -201,11 +256,23 @@ public class ResourceImpactAnalysisService {
         }
     }
 
+    /**
+     * 取得实际确认影响的操作人。供 {@code assertCurrent} 使用。
+     *
+     * @return 确认中操作人
+     */
     protected String confirmingActor() {
         return operatorResolver == null
                 ? ConsoleOperatorResolver.SYSTEM_CONSOLE : operatorResolver.resolve();
     }
 
+    /**
+     * 校验用于确认变更的必填说明。供 {@code analyze} 使用。
+     *
+     * @param value 待处理的原值
+     * @param field 当前处理的字段
+     * @return 必填文本
+     */
     private String requiredText(String value, String field) {
         if (value == null || value.isBlank()) {
             throw new IllegalArgumentException(field + " must not be blank");
@@ -213,6 +280,12 @@ public class ResourceImpactAnalysisService {
         return value.trim().toUpperCase(Locale.ROOT);
     }
 
+    /**
+     * 要求调用方提交可核对的影响分析标识。供 {@code assertCurrent} 使用。
+     *
+     * @param value 待处理的原值
+     * @return 必填令牌
+     */
     private String requiredToken(String value) {
         if (value == null || value.isBlank()) {
             throw new IllegalArgumentException("token must not be blank");

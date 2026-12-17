@@ -12,7 +12,9 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.util.*;
 
-/** Shared version workspace; module-specific validation and publication stay in their adapters. */
+/**
+ * 统一的资源版本工作区，提供版本展示、历史恢复草稿和删除影响检查，业务发布由各模块适配器执行。
+ */
 @Service
 public class ResourceVersionManagementService {
     @Resource private GovernanceApprovalService approvals;
@@ -26,6 +28,14 @@ public class ResourceVersionManagementService {
     @Resource private ConsoleAccessGuard access;
     @Resource private RuleVariableMapper variableMapper;
 
+    /**
+     * 汇总各业务版本、修订和可见草稿，无审批查看权限时仅列本人未发布内容。
+     *
+     * @param type 治理资源类型
+     * @param id 业务资源主键
+     * @param actor 当前操作人标识
+     * @return 版本工作区数据及项目归属
+     */
     public Map<String, Object> workspace(String type, Long id, String actor) {
         access.requireResource(type, "view");
         GovernedResource resource = bootstrap.ensure(type, id);
@@ -60,6 +70,13 @@ public class ResourceVersionManagementService {
         return result;
     }
 
+    /**
+     * 查询该资源全部申请的流转历史。
+     *
+     * @param type 治理资源类型
+     * @param id 业务资源主键
+     * @return 按事件主键倒序排列的审批事件
+     */
     public List<GovernanceApprovalEvent> history(String type, Long id) {
         access.requireResource(type, "view");
         List<Long> ids = requests.selectList(new LambdaQueryWrapper<GovernanceApprovalRequest>()
@@ -70,6 +87,15 @@ public class ResourceVersionManagementService {
                 .in(GovernanceApprovalEvent::getRequestId, ids).orderByDesc(GovernanceApprovalEvent::getId));
     }
 
+    /**
+     * 由指定版本或当前生效版本创建独立草稿，原凭据从服务端历史读取。
+     *
+     * @param type 治理资源类型
+     * @param id 业务资源主键
+     * @param draft 来源版本和发布选项，方法会填入资源归属及服务端凭据
+     * @param actor 当前操作人标识
+     * @return 新草稿的公开视图
+     */
     @Transactional
     public GovernanceRequestView create(String type, Long id, GovernanceDraftRequest draft, String actor) {
         access.requireResource(type, "edit");
@@ -88,6 +114,15 @@ public class ResourceVersionManagementService {
         return GovernanceRequestView.from(approvals.createDraft(draft, actor));
     }
 
+    /**
+     * 锁定资源并核对预览快照，复查删除影响后标记同一业务版本全部修订为已删除，规则还要停用绑定。
+     *
+     * @param type 治理资源类型
+     * @param id 业务资源主键
+     * @param versionId 版本记录主键
+     * @param expectedSnapshotId 删除预览确认的当前修订主键
+     * @param actor 当前操作人标识
+     */
     @Transactional
     public void deleteVersion(String type, Long id, Long versionId, Long expectedSnapshotId, String actor) {
         if ("VARIABLE".equalsIgnoreCase(type) || "CONSTANT".equalsIgnoreCase(type)) {
@@ -115,6 +150,14 @@ public class ResourceVersionManagementService {
         }
     }
 
+    /**
+     * 查询删除阻断原因并返回后续提交所需的快照身份。
+     *
+     * @param type 治理资源类型
+     * @param id 业务资源主键
+     * @param versionId 版本记录主键
+     * @return 是否可删除、问题列表与预期快照 ID
+     */
     public Map<String, Object> deletionImpact(String type, Long id, Long versionId) {
         access.requireResource(type, "edit");
         var resource = resources.selectOne(new LambdaQueryWrapper<GovernedResource>()
@@ -124,6 +167,14 @@ public class ResourceVersionManagementService {
         return Map.of("allowed", blockers.stream().noneMatch(GovernanceIssue::isError), "issues", blockers, "expectedSnapshotId", head.getId());
     }
 
+    /**
+     * 保护当前生产版本，其他业务版本继续检查固定引用。
+     *
+     * @param resource 受治理的资源记录
+     * @param head 待删除的当前修订
+     * @param history 资源完整版本历史
+     * @return 预检问题列表，通过时为空
+     */
     private List<GovernanceIssue> deletionIssues(GovernedResource resource, GovernedResourceVersion head, List<GovernedResourceVersion> history) {
         if (resource == null || Objects.equals(head.getId(), resource.getEffectiveVersionId()))
             return List.of(GovernanceIssue.error("CURRENT_PRODUCTION_VERSION", "当前生产最新版不能删除，请先发布替代版本", head.getResourceType(), head.getResourceId(), "$"));

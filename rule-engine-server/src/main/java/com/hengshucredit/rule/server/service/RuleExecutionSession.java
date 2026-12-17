@@ -22,6 +22,7 @@ public class RuleExecutionSession {
     public com.hengshucredit.rule.core.engine.RequestContext getRequestContext() { return requestContext; }
     /** 安装本次请求的内置函数上下文。退出时须配对调用 closeContext 恢复先前绑定。 */
     void bindContext() { contextScope = com.hengshucredit.rule.core.engine.RuntimeContextBridge.install(requestContext); }
+    /** 关闭本次规则请求的上下文绑定，恢复先前的执行现场。 */
     void closeContext() { contextScope.close(); }
 
 
@@ -32,14 +33,28 @@ public class RuleExecutionSession {
     private final boolean testMode;
     private final RuleExecutionSession previousSession;
 
+    /**
+     * 为嵌套执行结束后的恢复取得外层会话。
+     *
+     * @return 切入前的会话，没有上层调用时为空
+     */
     RuleExecutionSession getPreviousSession() { return previousSession; }
 
+    /**
+     * 将当前来源访问策略及调用人身份安装到执行请求上下文。
+     *
+     * @param options 本次执行的变量来源解析选项
+     */
     void setSourceExecutionPolicy(VariableResolveOptions options) {
         requestContext.setSourceExecutionPolicy(options.sourceExecutionPolicy());
         options.installCallIdentity(requestContext);
     }
 
-    /** 为子规则复制来源策略和项目鉴权身份，避免其字段选择污染父规则。 */
+    /**
+     * 为子规则复制来源策略和项目鉴权身份，避免其字段选择污染父规则。
+     *
+     * @return 独立的变量取值选项，保留本次请求的访问约束
+     */
     VariableResolveOptions childSourceOptions() {
         var options = VariableResolveOptions.fromSourceExecutionPolicy(requestContext.sourceExecutionPolicy());
         options.setProjectAuthContext(VariableResolveOptions.projectAuthContext(requestContext));
@@ -49,19 +64,43 @@ public class RuleExecutionSession {
     private final Deque<String> ruleStack = new ArrayDeque<>();
     private final Map<String, com.hengshucredit.rule.model.entity.RulePublished> resolvedRules = new LinkedHashMap<>();
     private VariableResolutionInvocationCache invocationCache = new VariableResolutionInvocationCache();
-    /** 接入实验分流阶段的调用缓存，保留本次根规则变量，复用已完成的来源调用。 */
+    /**
+     * 接入实验分流阶段的调用缓存，保留本次根规则变量，复用已完成的来源调用。
+     *
+     * @param cache 同一根请求内共享的取值缓存
+     */
     void useInvocationCache(VariableResolutionInvocationCache cache) {
         cache.setRootVariables(invocationCache.rootVariables());
         this.invocationCache = cache;
     }
 
+    /**
+     * 获取当前调用已定位的规则，供嵌套调用复用。
+     *
+     * @return 本会话持有的发布规则索引
+     */
     Map<String, com.hengshucredit.rule.model.entity.RulePublished> getResolvedRules() { return resolvedRules; }
+    /**
+     * 取得各来源共享的请求级缓存。
+     *
+     * @return 当前执行使用的变量调用缓存
+     */
     VariableResolutionInvocationCache getInvocationCache() { return invocationCache; }
     private final Deque<RuleTraceFrame> traceStack = new ArrayDeque<>();
     private final RuleTraceFrame rootTrace;
     private final ArtifactRuntimeSnapshotService.RuntimeSnapshot artifactRuntimeSnapshot;
     private ArtifactRuntimeSnapshotService.RuntimeSnapshot currentArtifactSnapshot;
+    /**
+     * 读取正在执行的规则对应的冻结依赖。
+     *
+     * @return 当前层的制品快照，无制品时可为空
+     */
     ArtifactRuntimeSnapshotService.RuntimeSnapshot getCurrentArtifactSnapshot() { return currentArtifactSnapshot; }
+    /**
+     * 在进入或退出子规则时切换当前制品，根制品保持不变。
+     *
+     * @param snapshot 当前执行目标的冻结运行时快照
+     */
     void setCurrentArtifactSnapshot(ArtifactRuntimeSnapshotService.RuntimeSnapshot snapshot) { currentArtifactSnapshot = snapshot; }
 
     /**
@@ -107,6 +146,11 @@ public class RuleExecutionSession {
         return currentProjectId;
     }
 
+    /**
+     * 更新当前调用层的项目主键，供嵌套资源取值使用。
+     *
+     * @param currentProjectId 本层实际执行项目
+     */
     void setCurrentProjectId(Long currentProjectId) {
         this.currentProjectId = currentProjectId;
     }
@@ -116,6 +160,11 @@ public class RuleExecutionSession {
         return currentProjectCode;
     }
 
+    /**
+     * 切换当前规则所处的项目编码，供后续追踪和调用使用。
+     *
+     * @param currentProjectCode 当前调用层项目编码
+     */
     void setCurrentProjectCode(String currentProjectCode) {
         this.currentProjectCode = currentProjectCode;
     }
@@ -145,12 +194,22 @@ public class RuleExecutionSession {
         return requestContext.sourceExecutionPolicy().offlineReplay();
     }
 
+    /**
+     * 标记本次运行是否按历史数据离线重放。
+     *
+     * @param offlineReplay 是否禁止重新访问真实外部来源
+     */
     void setOfflineReplay(boolean offlineReplay) {
         VariableResolveOptions options = childSourceOptions();
         options.setOfflineReplay(offlineReplay);
         setSourceExecutionPolicy(options);
     }
 
+    /**
+     * 控制本次执行的轨迹采集。
+     *
+     * @param traceEnabled 是否记录追踪信息
+     */
     void setTraceEnabled(boolean traceEnabled) {
         requestContext.setRuleTraceEnabled(traceEnabled);
     }
@@ -160,10 +219,20 @@ public class RuleExecutionSession {
         return rootOutputScriptNames;
     }
 
+    /**
+     * 供规则调用进入和退出时维护当前路径。
+     *
+     * @return 会话的规则调用栈
+     */
     Deque<String> getRuleStack() {
         return ruleStack;
     }
 
+    /**
+     * 读取嵌套规则使用的追踪层级。
+     *
+     * @return 当前会话的追踪节点栈
+     */
     Deque<RuleTraceFrame> getTraceStack() {
         return traceStack;
     }
@@ -178,6 +247,11 @@ public class RuleExecutionSession {
         return artifactRuntimeSnapshot;
     }
 
+    /**
+     * 获取当前调用要追加事件的追踪节点。
+     *
+     * @return 追踪栈顶节点，未开始追踪时可为空
+     */
     RuleTraceFrame currentTrace() {
         return traceStack.peekLast();
     }

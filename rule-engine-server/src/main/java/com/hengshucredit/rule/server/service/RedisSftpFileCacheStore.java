@@ -17,11 +17,23 @@ public class RedisSftpFileCacheStore implements SftpFileDistributedCache {
     private final StringRedisTemplate redisTemplate;
     private final CredentialCipher credentialCipher;
 
+    /**
+     * 初始化RedisSFTP文件缓存所需的协作组件。
+     *
+     * @param redisTemplate Redis模板
+     * @param credentialCipher 凭据加密器
+     */
     public RedisSftpFileCacheStore(StringRedisTemplate redisTemplate, CredentialCipher credentialCipher) {
         this.redisTemplate = redisTemplate;
         this.credentialCipher = credentialCipher;
     }
 
+    /**
+     * 读取当前文件的共享缓存。
+     *
+     * @param cacheKey 缓存读写使用的键
+     * @return 已缓存的文件，无可用值时返回 null
+     */
     @Override
     public CachedFile get(String cacheKey) {
         String key = key(cacheKey);
@@ -44,6 +56,12 @@ public class RedisSftpFileCacheStore implements SftpFileDistributedCache {
         }
     }
 
+    /**
+     * 写入已读取的文件数据。
+     *
+     * @param cacheKey 缓存读写使用的键
+     * @param value 已缓存的文件
+     */
     @Override
     public void put(String cacheKey, CachedFile value) {
         if (value == null || value.content() == null) return;
@@ -61,6 +79,11 @@ public class RedisSftpFileCacheStore implements SftpFileDistributedCache {
         }
     }
 
+    /**
+     * 清除指定数据源下所有已登记的文件缓存。
+     *
+     * @param datasourceId 数据源主键
+     */
     @Override
     public void invalidateDatasource(Long datasourceId) {
         if (datasourceId == null) return;
@@ -70,14 +93,32 @@ public class RedisSftpFileCacheStore implements SftpFileDistributedCache {
         redisTemplate.delete(index);
     }
 
+    /**
+     * 构造文件内容的缓存键。供 {@code put} 使用。
+     *
+     * @param cacheKey 缓存读写使用的键
+     * @return 文件内容的缓存键
+     */
     private String key(String cacheKey) {
         return PREFIX + sha256(cacheKey);
     }
 
+    /**
+     * 生成按数据源清理文件缓存的索引键。供 {@code put} 使用。
+     *
+     * @param datasourceId 数据源主键
+     * @return 索引键
+     */
     private String indexKey(Long datasourceId) {
         return PREFIX + "datasource:" + datasourceId + ":index";
     }
 
+    /**
+     * 从缓存标识中确定来源数据源的主键。供 {@code put} 使用。
+     *
+     * @param cacheKey 缓存读写使用的键
+     * @return 数据源主键，无可用值时返回 null
+     */
     private Long datasourceId(String cacheKey) {
         if (cacheKey == null || !cacheKey.startsWith("SFTP:")) return null;
         int separator = cacheKey.indexOf(':', 5);
@@ -89,6 +130,13 @@ public class RedisSftpFileCacheStore implements SftpFileDistributedCache {
         }
     }
 
+    /**
+     * 计算输入内容的SHA-256摘要。
+     *
+     * @param value 待处理的原值
+     * @return 计算所得的SHA-256摘要
+     * @throws IllegalStateException SFTP Redis缓存键摘要计算失败
+     */
     private String sha256(String value) {
         try {
             byte[] digest = java.security.MessageDigest.getInstance("SHA-256")

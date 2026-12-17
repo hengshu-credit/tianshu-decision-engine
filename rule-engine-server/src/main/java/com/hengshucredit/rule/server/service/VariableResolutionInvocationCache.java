@@ -26,6 +26,7 @@ import com.hengshucredit.rule.server.artifact.CanonicalJson;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 
+/** 保存同一次执行内已经完成的取值、调用和来源状态，供子规则复用以及检查点恢复。禁止在无关请求间共享。 */
 public class VariableResolutionInvocationCache {
 
     private final ConcurrentHashMap<String, CompletableFuture<Map<String, Object>>> apiResponses =
@@ -39,37 +40,94 @@ public class VariableResolutionInvocationCache {
     private final Map<Long, RuleExternalApiConfig> apis = new ConcurrentHashMap<>();
     private final Map<Long, RuleExternalDatasource> datasources = new ConcurrentHashMap<>();
 
+    /**
+     * 取得本次调用使用的接口配置。
+     *
+     * @param id 外数接口主键
+     * @param load 本次执行首次读取该主键时加载接口配置的回调
+     * @return 外数接口配置
+     */
     RuleExternalApiConfig api(Long id,
             java.util.function.Function<Long, RuleExternalApiConfig> load) {
         return id == null ? null : apis.computeIfAbsent(id, load);
     }
 
+    /**
+     * 取得当前取值对应的数据源。调用入口见 {@code VariableSourceResolver.collectApiConfigDependencies}。
+     *
+     * @param id 外数数据源主键
+     * @param load 本次执行首次读取该主键时加载数据源配置的回调
+     * @return 外数数据源
+     */
     RuleExternalDatasource datasource(Long id,
             java.util.function.Function<Long, RuleExternalDatasource> load) {
         return id == null ? null : datasources.computeIfAbsent(id, load);
     }
 
+    /**
+     * 访问根规则已登记的变量。
+     *
+     * @return 变量列表
+     */
     public List<RuleVariable> rootVariables() { return rootVariables; }
 
+    /**
+     * 设置根变量。
+     *
+     * @param variables 变量集合
+     */
     void setRootVariables(List<RuleVariable> variables) {
         rootVariables = List.copyOf(variables);
     }
 
+    /**
+     * 封装单次执行的取值缓存使用的字段数量。
+     *
+     * @param selection 选择
+     * @param field 当前处理的字段
+     * @param inputJson 输入的JSON文本
+     */
     private record FieldCount(IndexedHistoryCount.Selection selection,String field,String inputJson) {}
     private final Map<Object, Map<LocalDateTime, IndexedHistoryCount.Count>> historicalCounts =
             new ConcurrentHashMap<>();
 
+    /**
+     * 统计已登记的历史数据。
+     *
+     * @param selection 选择
+     * @param from 查询或统计的时间起点
+     * @param loader 在需要时提供值的回调
+     * @return 数量
+     */
     public IndexedHistoryCount.Count historyCount(
             IndexedHistoryCount.Selection selection, LocalDateTime from,
             Supplier<Map<LocalDateTime, IndexedHistoryCount.Count>> loader) {
         return cachedCount(selection,from,loader);
     }
 
+    /**
+     * 统计可追溯的历史字段。
+     *
+     * @param selection 选择
+     * @param field 当前处理的字段
+     * @param input 输入数据
+     * @param from 查询或统计的时间起点
+     * @param loader 在需要时提供值的回调
+     * @return 数量
+     */
     public IndexedHistoryCount.Count historyFieldCount(IndexedHistoryCount.Selection selection,String field,Object input,
             LocalDateTime from,Supplier<Map<LocalDateTime,IndexedHistoryCount.Count>> loader) {
         return cachedCount(new FieldCount(selection,field,com.alibaba.fastjson.JSON.toJSONString(input)),from,loader);
     }
 
+    /**
+     * 统计已经缓存的调用结果数量。供 {@code historyCount} 使用。
+     *
+     * @param key 查找或写入时使用的键
+     * @param from 查询或统计的时间起点
+     * @param loader 在需要时提供值的回调
+     * @return 数量
+     */
     private IndexedHistoryCount.Count cachedCount(Object key, LocalDateTime from,
             Supplier<Map<LocalDateTime,IndexedHistoryCount.Count>> loader) {
         return historicalCounts.compute(key, (ignored, previous) -> {
@@ -100,6 +158,11 @@ public class VariableResolutionInvocationCache {
     private String rootOrderTrace;
     private VariableResolutionInvocationCache inheritedCalls;
 
+    /**
+     * 继承前一阶段已经计费的外数调用。
+     *
+     * @param route 路由
+     */
     void inheritPaidCalls(VariableResolutionInvocationCache route) {
         this.inheritedCalls = route;
     }
@@ -107,10 +170,25 @@ public class VariableResolutionInvocationCache {
     private final Set<String> recoveredCalls = ConcurrentHashMap.newKeySet();
     private final Map<String,Set<String>> recoveredConsumers = new ConcurrentHashMap<>();
 
+    /**
+     * 要求恢复时能够核实原始调用身份。调用入口见 {@code ExternalApiConsumerService.resolveCall}。
+     *
+     * @param source 原始数据
+     * @param apiId 接口主键
+     * @param identity 身份
+     */
     void requireOriginalIdentity(String source, long apiId, String identity) {
         requireOriginalIdentity(source, apiId, identity, null);
     }
 
+    /**
+     * 要求恢复时能够核实原始调用身份。调用入口见 {@code ExternalApiConsumerService.resolveCall}。
+     *
+     * @param source 原始数据
+     * @param apiId 接口主键
+     * @param identity 身份
+     * @param context 本次调用的上下文
+     */
     void requireOriginalIdentity(String source, long apiId, String identity, String context) {
         if (recoveredCalls.contains(identity)) return;
         String prefix = "API_CHAIN:" + apiId + ":";
@@ -130,15 +208,40 @@ public class VariableResolutionInvocationCache {
         }
     }
 
+    /**
+     * 查找原始调用记录。调用入口见 {@code ExternalApiConsumerService.resolveCall}。
+     *
+     * @param key 查找或写入时使用的键
+     * @return 来源步骤
+     */
     SourceStep originalCall(String key) {
         SourceStep own = completedStep(key);
         return own != null || inheritedCalls == null ? own : inheritedCalls.completedStep(key);
     }
     private final PendingListActions listActions = new PendingListActions();
+    /**
+     * 取得本次执行尚待写入的名单动作。
+     *
+     * @return 待写入的名单动作
+     */
     PendingListActions listActions() { return listActions; }
 
     private final Map<String, Integer> actionVisits = new ConcurrentHashMap<>();
+    /**
+     * 设置订单追踪。
+     *
+     * @param trace 当前追踪信息
+     */
     void setOrderTrace(String trace) { rootOrderTrace = trace; }
+    /**
+     * 生成可用于重试去重的名单任务标识。
+     *
+     * @param project 当前项目记录
+     * @param rule 当前规则配置
+     * @param config 当前使用的配置
+     * @param values 同一上下文中的值集合
+     * @return 可用于重试去重的名单任务标识，无可用值时返回 null
+     */
     String listTaskId(Long project, Map<String,Object> rule, Object config, Object values) {
         if (rootOrderTrace == null) return null;
         var identity = java.util.Arrays.asList(rootOrderTrace, project, rule.get("id"), rule.get("revisionId"), config, values);
@@ -149,13 +252,38 @@ public class VariableResolutionInvocationCache {
 
     private boolean freshExternalCalls;
     private VariableResolutionInvocationCache originalCalls;
+    /**
+     * 读取本次已经关联的原始调用记录。
+     *
+     * @return 变量解析调用缓存
+     */
     VariableResolutionInvocationCache originalCalls() { return originalCalls == null ? this : originalCalls; }
+    /**
+     * 共享同一订单内的调用记录。
+     *
+     * @param parent 上级
+     */
     void shareOriginalCalls(VariableResolutionInvocationCache parent) { originalCalls = parent.originalCalls(); }
 
+    /**
+     * 设置新的外部调用。
+     *
+     * @param fresh 是否为本次新加载的结果
+     */
     void setFreshExternalCalls(boolean fresh) { freshExternalCalls = fresh; }
+    /**
+     * 设置恢复期间是否重新发出外数请求。
+     *
+     * @return 设置恢复期间是否重新发出外数请求
+     */
     boolean freshExternalCalls() { return freshExternalCalls; }
     private static final Object NULL_VALUE = new Object();
 
+    /**
+     * 收集已经完成的外数调用。
+     *
+     * @return 已经完成的外数调用列表
+     */
     public List<Map<String, Object>> completedApiCalls() {
         List<Map<String, Object>> calls = new ArrayList<>();
         apiResponses.forEach((key, future) -> {
@@ -165,15 +293,24 @@ public class VariableResolutionInvocationCache {
     }
 
     /**
+     * 在来源步骤结束后接收进度，供调用方保存恢复检查点。
      * Durable sink supplied by the logical execution coordinator. The cache remains usable
      * without a listener for previews and ordinary executions.
      */
     @FunctionalInterface
     public interface SourceStepListener {
+        /**
+         * 登记来源步骤完成时的通知逻辑。
+         *
+         * @param step 当前执行步骤
+         */
         void onCompleted(SourceStep step);
     }
 
-    /** A stable source checkpoint; it never contains pure QL assignment state. */
+    /**
+     * 表示一个可独立恢复的取值步骤及其已确认的结果。
+     * A stable source checkpoint; it never contains pure QL assignment state.
+     */
     public static final class SourceStep {
         private final String sourceKey;
         private final String sourceType;
@@ -186,6 +323,20 @@ public class VariableResolutionInvocationCache {
         private final Map<String, Map<String, Object>> sourceStates;
         private final Map<String, Object> metadata;
 
+        /**
+         * 构造来源步骤，供单次执行的取值缓存使用。
+         *
+         * @param sourceKey 来源标识键
+         * @param sourceType 来源类型
+         * @param configDigest 配置摘要
+         * @param inputDigest 输入摘要
+         * @param dependencyDigest 依赖摘要
+         * @param status 状态值
+         * @param value 待处理的原值
+         * @param response 本次响应的字段和值
+         * @param sourceStates 来源状态
+         * @param metadata 关联元数据
+         */
         public SourceStep(String sourceKey, String sourceType, String configDigest,
                           String inputDigest, String dependencyDigest, String status,
                           Object value, Map<String, Object> response,
@@ -203,17 +354,72 @@ public class VariableResolutionInvocationCache {
             this.metadata = copyMapStatic(metadata);
         }
 
+        /**
+         * 读取来源键。
+         *
+         * @return 来源标识键
+         */
         public String getSourceKey() { return sourceKey; }
+        /**
+         * 读取来源类型。
+         *
+         * @return 来源类型
+         */
         public String getSourceType() { return sourceType; }
+        /**
+         * 读取配置摘要。
+         *
+         * @return 配置摘要
+         */
         public String getConfigDigest() { return configDigest; }
+        /**
+         * 读取输入摘要。
+         *
+         * @return 输入摘要
+         */
         public String getInputDigest() { return inputDigest; }
+        /**
+         * 读取依赖摘要。
+         *
+         * @return 依赖摘要
+         */
         public String getDependencyDigest() { return dependencyDigest; }
+        /**
+         * 读取状态。
+         *
+         * @return 状态值
+         */
         public String getStatus() { return status; }
+        /**
+         * 读取值。
+         *
+         * @return 已完成步骤保存的值
+         */
         public Object getValue() { return copyValueStatic(value); }
+        /**
+         * 读取响应。
+         *
+         * @return 本次调用的响应
+         */
         public Map<String, Object> getResponse() { return copyMapStatic(response); }
+        /**
+         * 读取来源状态。
+         *
+         * @return 来源状态
+         */
         public Map<String, Map<String, Object>> getSourceStates() { return sourceStates; }
+        /**
+         * 读取元数据。
+         *
+         * @return 关联元数据
+         */
         public Map<String, Object> getMetadata() { return metadata; }
 
+        /**
+         * 将调用进度转换成可保存的字段。
+         *
+         * @return 当前结果
+         */
         public Map<String, Object> toMap() {
             Map<String, Object> result = new LinkedHashMap<>();
             result.put("sourceKey", sourceKey);
@@ -229,6 +435,13 @@ public class VariableResolutionInvocationCache {
             return result;
         }
 
+        /**
+         * 从已保存字段还原调用进度。
+         *
+         * @param sourceKey 来源标识键
+         * @param raw 尚未转换的原始值
+         * @return 来源步骤，无可用值时返回 null
+         */
         @SuppressWarnings("unchecked")
         public static SourceStep fromMap(String sourceKey, Object raw) {
             if (!(raw instanceof Map<?, ?> map)) return null;
@@ -258,29 +471,63 @@ public class VariableResolutionInvocationCache {
                     states, metadata);
         }
 
+        /**
+         * 将输入转换为字符串。
+         *
+         * @param value 转换前的原始值
+         * @return 字符串值
+         */
         private static String stringValue(Object value) {
             return value == null ? null : String.valueOf(value);
         }
     }
 
+    /**
+     * 设置来源步骤监听器。
+     *
+     * @param listener 监听器
+     */
     public void setSourceStepListener(SourceStepListener listener) {
         this.sourceStepListener = listener;
     }
 
+    /**
+     * 判断是否需要在来源完成时写入检查点。
+     *
+     * @return 是否需要在来源完成时写入检查点
+     */
     public boolean hasSourceStepListener() {
         return sourceStepListener != null;
     }
 
+    /**
+     * 查找已经完成的来源步骤。调用入口见 {@code pendingStep}。
+     *
+     * @param sourceKey 来源标识键
+     * @return 来源步骤
+     */
     public SourceStep completedStep(String sourceKey) {
         return sourceKey == null ? null : completedSteps.get(sourceKey);
     }
 
-    /** 返回待恢复的异步来源；成功步骤和普通失败步骤不会被当作恢复凭据。 */
+    /**
+     * 返回待恢复的异步来源；成功步骤和普通失败步骤不会被当作恢复凭据。
+     *
+     * @param sourceKey 来源标识键
+     * @return 来源步骤
+     */
     public SourceStep pendingStep(String sourceKey) {
         SourceStep step = completedStep(sourceKey);
         return step != null && "WAITING_EXTERNAL".equalsIgnoreCase(step.getStatus()) ? step : null;
     }
 
+    /**
+     * 记录离线回放时缺少的数据来源。调用入口见 {@code VariableSourceResolver.resolveOneVariable}。
+     *
+     * @param sourceType 来源类型
+     * @param sourceKey 来源标识键
+     * @param scriptName 规则脚本中的字段名
+     */
     public void recordReplayMissing(String sourceType, String sourceKey, String scriptName) {
         if (sourceKey == null) return;
         Map<String, Object> item = new LinkedHashMap<>();
@@ -290,10 +537,24 @@ public class VariableResolutionInvocationCache {
         replayMissingSources.putIfAbsent(sourceKey, item);
     }
 
+    /**
+     * 读取本次回放缺失的来源清单。
+     *
+     * @return 本次回放缺失的来源清单
+     */
     public List<Map<String, Object>> replayMissingSources() {
         return new ArrayList<>(replayMissingSources.values());
     }
 
+    /**
+     * 判断已保存的步骤结果能否用于当前计算。
+     *
+     * @param sourceKey 来源标识键
+     * @param configDigest 配置摘要
+     * @param inputDigest 输入摘要
+     * @param dependencyDigest 依赖摘要
+     * @return 满足条件时返回 true，否则返回 false
+     */
     public boolean hasReusableStep(String sourceKey, String configDigest,
                                    String inputDigest, String dependencyDigest) {
         SourceStep step = completedStep(sourceKey);
@@ -304,7 +565,13 @@ public class VariableResolutionInvocationCache {
                 && "SUCCESS".equalsIgnoreCase(step.getStatus());
     }
 
-    /** Persist first, then expose the step to the in-memory cache. */
+    /**
+     * 保存已完成步骤及其关联结果。
+     * Persist first, then expose the step to the in-memory cache.
+     * <p>调用入口见 {@code ExternalApiConsumerService.saveCall}。
+     *
+     * @param step 当前执行步骤
+     */
     public void completeStep(SourceStep step) {
         if (step == null || step.getSourceKey() == null) return;
         SourceStepListener listener = sourceStepListener;
@@ -312,6 +579,11 @@ public class VariableResolutionInvocationCache {
         completedSteps.put(step.getSourceKey(), step);
     }
 
+    /**
+     * 让依赖发生变化的步骤不再参与复用。调用入口见 {@code VariableSourceResolver.refreshCheckpointSources}。
+     *
+     * @param sourceKey 来源标识键
+     */
     public void invalidateStep(String sourceKey) {
         if (sourceKey == null) return;
         completedSteps.remove(sourceKey);
@@ -332,8 +604,19 @@ public class VariableResolutionInvocationCache {
         }
     }
 
+    /**
+     * 提取已完成步骤的检查点。
+     *
+     * @return 按来源索引的已完成步骤
+     */
     public Map<String, Object> snapshotCompletedSteps() { return snapshotCompletedSteps(false); }
 
+    /**
+     * 提取已完成步骤的检查点。调用入口见 {@code RuleIdempotencyService.snapshotCheckpoint}。
+     *
+     * @param separateReceipts 是否单独的回执
+     * @return 按来源索引的已完成步骤
+     */
     Map<String, Object> snapshotCompletedSteps(boolean separateReceipts) {
         Map<String, Object> result = new LinkedHashMap<>();
         completedSteps.forEach((key, step) -> {
@@ -345,6 +628,8 @@ public class VariableResolutionInvocationCache {
     /**
      * 仅导出不可重复来源写入的上下文根字段。纯 QL 赋值不进入检查点，
      * 这样规则版本变化后不会把旧的计算变量带入新脚本。
+     *
+     * @return 可用于恢复本次取值的快照
      */
     public Map<String, Object> snapshotSourceValues() {
         Map<String, Object> result = new LinkedHashMap<>();
@@ -359,6 +644,11 @@ public class VariableResolutionInvocationCache {
         return result;
     }
 
+    /**
+     * 从检查点恢复可复用的步骤。调用入口见 {@code RuleIdempotencyService.restoreCheckpoint}。
+     *
+     * @param values 按字段名或资源键组织的取值
+     */
     public void restoreCompletedSteps(Map<String, ?> values) {
         if (values == null) return;
         values.forEach((key, value) -> {
@@ -390,6 +680,12 @@ public class VariableResolutionInvocationCache {
         });
     }
 
+    /**
+     * 计算本次来源取值的内容摘要。调用入口见 {@code sourceValueDigestForPath}。
+     *
+     * @param sourceKey 来源标识键
+     * @return 本次来源取值的内容摘要，无可用值时返回 null
+     */
     public String sourceValueDigest(String sourceKey) {
         SourceStep step = completedStep(sourceKey);
         if (step == null) return null;
@@ -398,6 +694,12 @@ public class VariableResolutionInvocationCache {
         return sha256(CanonicalJson.write(value));
     }
 
+    /**
+     * 计算指定字段路径对应的值摘要。调用入口见 {@code VariableSourceResolver.sourceStepDigests}。
+     *
+     * @param path 需要定位的路径
+     * @return 指定字段路径对应的值摘要，无可用值时返回 null
+     */
     public String sourceValueDigestForPath(String path) {
         if (path == null) return null;
         for (SourceStep step : completedSteps.values()) {
@@ -413,10 +715,22 @@ public class VariableResolutionInvocationCache {
         return null;
     }
 
+    /**
+     * 取得用于核对来源配置的指纹。调用入口见 {@code VariableSourceResolver.sourceStepDigests}。
+     *
+     * @param sourceKey 来源标识键
+     * @return 来源指纹
+     */
     public String sourceFingerprint(String sourceKey) {
         return sourceKey == null ? null : sourceFingerprints.get(sourceKey);
     }
 
+    /**
+     * 登记数据对象路径与原始输入的对应关系。
+     *
+     * @param paths 待处理的路径集合
+     * @param original 修改前的原始数据
+     */
     public void registerObjectInputs(Map<String, String> paths, Map<String, Object> original) {
         paths.forEach((key, path) -> {
             if (key.startsWith("DATA_OBJECT:") && HistoryFieldValues.present(original, path)) {
@@ -426,28 +740,58 @@ public class VariableResolutionInvocationCache {
         });
     }
 
+    /**
+     * 登记将用于后续历史查询的字段。
+     *
+     * @param definitions 规则定义
+     */
     public void registerHistoryFields(Map<String, HistoricalFieldDefinition> definitions) {
         if (definitions != null) definitions.forEach(historyDefinitions::putIfAbsent);
     }
 
+    /**
+     * 补充历史查询所需的默认字段配置。
+     *
+     * @param definitions 规则定义
+     */
     public void registerHistoryDefaults(Map<String, HistoricalFieldDefinition> definitions) {
         if (definitions != null) definitions.forEach(historyDefaults::putIfAbsent);
     }
 
+    /**
+     * 保留已成功解析的单个字段结果。
+     *
+     * @param key 查找或写入时使用的键
+     * @param value 待处理的原值
+     */
     public void rememberFieldResult(String key, Object value) {
         fieldResults.putIfAbsent(key, value == null ? NULL_VALUE : copyValue(value));
     }
 
-    /** 返回当前根执行已成功取得的来源结果，供跨请求检查点持久化。 */
+    /**
+     * 返回当前根执行已成功取得的来源结果，供跨请求检查点持久化。
+     *
+     * @return 可用于恢复本次取值的快照
+     */
     public Map<String, Object> snapshotFieldResults() {
         Map<String, Object> result = new LinkedHashMap<>();
         fieldResults.forEach((key, value) -> result.put(key, value == NULL_VALUE ? null : copyValue(value)));
         return result;
     }
 
-    /** 返回已完成的 API/模型响应；未完成或失败的 Future 不进入检查点。 */
+    /**
+     * 返回已完成的 API/模型响应；未完成或失败的 Future 不进入检查点。
+     *
+     * @return 可用于恢复本次取值的快照
+     */
     public Map<String, Object> snapshotResponses() { return snapshotResponses(false); }
 
+    /**
+     * 保存本次可以用于恢复的响应快照。调用入口见 {@code RuleIdempotencyService.snapshotCheckpoint}。
+     *
+     * @param separateReceipts 是否单独的回执
+     * @return 可用于恢复本次取值的快照
+     */
     Map<String, Object> snapshotResponses(boolean separateReceipts) {
         Map<String, Object> result = new LinkedHashMap<>();
         apiResponses.forEach((key, future) -> {
@@ -459,6 +803,11 @@ public class VariableResolutionInvocationCache {
         return result;
     }
 
+    /**
+     * 保存变量值的独立快照。调用入口见 {@code RuleIdempotencyService.snapshotCheckpoint}。
+     *
+     * @return 变量值的独立快照
+     */
     public Map<String, Object> snapshotVariableResults() {
         Map<String, Object> result = new LinkedHashMap<>();
         variableResults.forEach((key, future) -> {
@@ -470,22 +819,42 @@ public class VariableResolutionInvocationCache {
         return result;
     }
 
+    /**
+     * 记录各来源当前配置的指纹。
+     *
+     * @return 各来源当前配置的指纹
+     */
     public Map<String, String> snapshotSourceFingerprints() {
         return new LinkedHashMap<>(sourceFingerprints);
     }
 
+    /**
+     * 还原检查点中登记的来源指纹。调用入口见 {@code RuleIdempotencyService.restoreCheckpoint}。
+     *
+     * @param values 按字段名或资源键组织的取值
+     */
     public void restoreSourceFingerprints(Map<String, String> values) {
         if (values != null) sourceFingerprints.putAll(values);
     }
 
+    /**
+     * 用重新计算的来源指纹替换原有集合。调用入口见 {@code VariableSourceResolver.refreshCheckpointSources}。
+     *
+     * @param values 按字段名或资源键组织的取值
+     */
     public void replaceSourceFingerprints(Map<String, String> values) {
         sourceFingerprints.clear();
         if (values != null) sourceFingerprints.putAll(values);
     }
 
     /**
+     * 清除已失效的不匹配的来源。
      * Drops only source results whose ID-bound configuration changed. Shared API responses are
      * retained while another unchanged source still owns the same request cache entry.
+     * <p>调用入口见 {@code VariableSourceResolver.refreshCheckpointSources}。
+     *
+     * @param current 当前生效的值
+     * @return 不匹配的来源集合
      */
     public Set<String> invalidateMismatchedSources(Map<String, String> current) {
         Set<String> changed = new HashSet<>();
@@ -498,22 +867,44 @@ public class VariableResolutionInvocationCache {
         return changed;
     }
 
+    /**
+     * 为已完成的来源记录本次使用的指纹。
+     *
+     * @param sourceKey 来源标识键
+     * @param fingerprint 指纹
+     */
     public void recordSourceFingerprint(String sourceKey, String fingerprint) {
         if (sourceKey != null && fingerprint != null) sourceFingerprints.put(sourceKey, fingerprint);
     }
 
+    /**
+     * 将外数响应缓存键关联到取值来源。调用入口见 {@code restoreCompletedSteps}。
+     *
+     * @param sourceKey 来源标识键
+     * @param responseKey 响应键
+     */
     public void associateResponse(String sourceKey, String responseKey) {
         if (sourceKey == null || responseKey == null) return;
         sourceResponseKeys.computeIfAbsent(sourceKey, ignored -> ConcurrentHashMap.newKeySet()).add(responseKey);
         responseSourceKeys.computeIfAbsent(responseKey, ignored -> ConcurrentHashMap.newKeySet()).add(sourceKey);
     }
 
+    /**
+     * 保存各取值来源与响应缓存键的对应关系。调用入口见 {@code RuleIdempotencyService.snapshotCheckpoint}。
+     *
+     * @return 取值来源到已缓存响应的对应关系
+     */
     public Map<String, List<String>> snapshotSourceResponseKeys() {
         Map<String, List<String>> result = new LinkedHashMap<>();
         sourceResponseKeys.forEach((key, values) -> result.put(key, new ArrayList<>(values)));
         return result;
     }
 
+    /**
+     * 恢复取值来源与响应缓存键的对应关系。调用入口见 {@code RuleIdempotencyService.restoreCheckpoint}。
+     *
+     * @param values 按字段名或资源键组织的取值
+     */
     public void restoreSourceResponseKeys(Map<String, ?> values) {
         if (values == null) return;
         values.forEach((source, rawKeys) -> {
@@ -528,15 +919,36 @@ public class VariableResolutionInvocationCache {
         });
     }
 
+    /**
+     * 从已确认的记录恢复外数响应。调用入口见 {@code restoreCompletedSteps}。
+     *
+     * @param key 查找或写入时使用的键
+     * @param value 待解析的键值数据
+     */
     public void restoreResponse(String key, Map<String, Object> value) {
         if (key == null || value == null) return;
         apiResponses.put(ExternalApiRequestPlan.checkpointIdentity(key), CompletableFuture.completedFuture(copyMap(value)));
     }
 
+    /**
+     * 恢复已计算的变量值。调用入口见 {@code restoreCompletedSteps}。
+     *
+     * @param key 查找或写入时使用的键
+     * @param scriptName 规则脚本中的字段名
+     * @param value 待处理的原值
+     */
     public void restoreVariableResult(String key, String scriptName, Object value) {
         restoreVariableResult(key, scriptName, value, Collections.emptyMap());
     }
 
+    /**
+     * 恢复已计算的变量值。调用入口见 {@code restoreCompletedSteps}。
+     *
+     * @param key 查找或写入时使用的键
+     * @param scriptName 规则脚本中的字段名
+     * @param value 待处理的原值
+     * @param sourceStates 来源状态
+     */
     public void restoreVariableResult(String key, String scriptName, Object value,
                                       Map<String, Map<String, Object>> sourceStates) {
         if (key == null) return;
@@ -545,10 +957,24 @@ public class VariableResolutionInvocationCache {
                 sourceStates, Collections.emptyList())));
     }
 
+    /**
+     * 回填单个字段的历史结果。
+     *
+     * @param key 查找或写入时使用的键
+     * @param value 待处理的原值
+     */
     public void restoreFieldResult(String key, Object value) {
         if (key != null) fieldResults.putIfAbsent(key, value == null ? NULL_VALUE : copyValue(value));
     }
 
+    /**
+     * 汇总输入和取值结果，供后续历史查询使用。
+     *
+     * @param inputs 规则输入字段集合
+     * @param original 修改前的原始数据
+     * @param values 按字段名或资源键组织的取值
+     * @return 包含{@code version}、{@code fields}、{@code apiIds}字段的映射
+     */
     public Map<String, Object> historySnapshot(List<RuleDefinitionInputField> inputs,
             Map<String, Object> original, Map<String, Object> values) {
         Map<String, Object> fields = new LinkedHashMap<>();
@@ -609,6 +1035,12 @@ public class VariableResolutionInvocationCache {
         return Map.of("version", 1, "fields", fields, "apiIds", apiIds);
     }
 
+    /**
+     * 解析响应缓存键中的外数接口主键。
+     *
+     * @param key 查找或写入时使用的键
+     * @return 缓存键中的接口主键
+     */
     private static Long apiIdFromCacheKey(String key) {
         String value = key.substring(4);
         int separator = value.indexOf(':');
@@ -620,11 +1052,24 @@ public class VariableResolutionInvocationCache {
         }
     }
 
+    /**
+     * 区分已解析的空值与尚未取值的变量。调用入口见 {@code RuleExecutionReplayService.restoreSourceLogs}。
+     *
+     * @param key 查找或写入时使用的键
+     * @return 本次操作是否成功
+     */
     public boolean hasVariableResult(String key) {
         CompletableFuture<SourceResolutionResult> value = variableResults.get(key);
         return value != null && value.isDone();
     }
 
+    /**
+     * 复用当前请求已取得的变量值，必要时执行取值回调。调用入口见 {@code VariableSourceResolver.resolveOneVariable}。
+     *
+     * @param key 查找或写入时使用的键
+     * @param supplier 在需要时提供值的回调
+     * @return 来源解析结果
+     */
     public SourceResolutionResult resolveVariable(String key, Supplier<SourceResolutionResult> supplier) {
         CompletableFuture<SourceResolutionResult> created = new CompletableFuture<>();
         CompletableFuture<SourceResolutionResult> existing = variableResults.putIfAbsent(key, created);
@@ -635,15 +1080,35 @@ public class VariableResolutionInvocationCache {
         return (existing == null ? created : existing).join();
     }
 
+    /**
+     * 取出本次请求保存的变量结果。
+     *
+     * @param key 查找或写入时使用的键
+     * @return 来源解析结果
+     */
     public SourceResolutionResult variableResult(String key) {
         return variableResults.get(key).join();
     }
 
+    /**
+     * 判断当前执行是否已取得该SFTP文件。
+     *
+     * @param key 查找或写入时使用的键
+     * @return 当前执行是否已取得该SFTP文件
+     */
     public boolean hasSftpFile(String key) {
         CompletableFuture<byte[]> value = sftpFiles.get(key);
         return value != null && value.isDone() && !value.isCompletedExceptionally();
     }
 
+    /**
+     * 合并同一请求内的SFTP文件读取。
+     *
+     * @param key 查找或写入时使用的键
+     * @param loader 需要调度执行且会返回结果的任务
+     * @return SFTP文件的字节数组
+     * @throws IllegalArgumentException SFTP文件调用键和加载器不能为空
+     */
     public byte[] resolveSftpFile(String key, java.util.concurrent.Callable<byte[]> loader) throws Exception {
         if (key == null || loader == null) throw new IllegalArgumentException("SFTP文件调用键和加载器不能为空");
         CompletableFuture<byte[]> created = new CompletableFuture<>();
@@ -668,11 +1133,24 @@ public class VariableResolutionInvocationCache {
         }
     }
 
+    /**
+     * 判断给定响应是否已有可复用记录。调用入口见 {@code VariableSourceResolver.resolveVariablesAndModels}。
+     *
+     * @param key 查找或写入时使用的键
+     * @return 给定响应是否已有可复用记录
+     */
     public boolean hasResponse(String key) {
         CompletableFuture<Map<String, Object>> value = apiResponses.get(key);
         return value != null && value.isDone();
     }
 
+    /**
+     * 按调用标识复用已有结果或执行本次加载。调用入口见 {@code ExternalApiConsumerService.resolveCall}。
+     *
+     * @param key 查找或写入时使用的键
+     * @param supplier 在需要时提供值的回调
+     * @return 当前执行可复用的调用结果
+     */
     public Map<String, Object> resolve(String key, Supplier<Map<String, Object>> supplier) {
         if (key == null || supplier == null) {
             throw new IllegalArgumentException("API response cache key and supplier must not be null");
@@ -701,6 +1179,12 @@ public class VariableResolutionInvocationCache {
         }
     }
 
+    /**
+     * 复制键值数据，供本次调用独立修改。供 {@code resolve} 使用。
+     *
+     * @param source 供读取或转换的源数据
+     * @return 以字符串为键的字段映射，无可用值时返回 null
+     */
     @SuppressWarnings("unchecked")
     private Map<String, Object> copyMap(Map<String, Object> source) {
         if (source == null) {
@@ -713,6 +1197,12 @@ public class VariableResolutionInvocationCache {
         return copy;
     }
 
+    /**
+     * 复制当前字段值。供 {@code copyMap} 使用。
+     *
+     * @param value 待处理的原值
+     * @return 复制当前字段值
+     */
     private Object copyValue(Object value) {
         if (value instanceof Map) {
             Map<String, Object> copy = new LinkedHashMap<>();
@@ -739,6 +1229,12 @@ public class VariableResolutionInvocationCache {
         return value;
     }
 
+    /**
+     * 复制字段映射。供 {@code toMap} 使用。
+     *
+     * @param source 供读取或转换的源数据
+     * @return 以字符串为键的字段映射，无可用值时返回 null
+     */
     @SuppressWarnings("unchecked")
     private static Map<String, Object> copyMapStatic(Map<?, ?> source) {
         if (source == null) return null;
@@ -747,6 +1243,12 @@ public class VariableResolutionInvocationCache {
         return copy;
     }
 
+    /**
+     * 避免在恢复记录间共享可变来源状态。供 {@code toMap} 使用。
+     *
+     * @param source 供读取或转换的源数据
+     * @return 复制后的来源状态记录
+     */
     private static Map<String, Map<String, Object>> copyStatesStatic(
             Map<String, Map<String, Object>> source) {
         if (source == null || source.isEmpty()) return Collections.emptyMap();
@@ -755,6 +1257,12 @@ public class VariableResolutionInvocationCache {
         return Collections.unmodifiableMap(copy);
     }
 
+    /**
+     * 复制检查点中可能包含的嵌套值。供 {@code toMap} 使用。
+     *
+     * @param value 待处理的原值
+     * @return 值静态
+     */
     private static Object copyValueStatic(Object value) {
         if (value instanceof Map<?, ?> map) return copyMapStatic(map);
         if (value instanceof List<?> list) {
@@ -771,6 +1279,13 @@ public class VariableResolutionInvocationCache {
         return value;
     }
 
+    /**
+     * 沿字段路径回填已恢复的结果。供 {@code snapshotSourceValues} 使用。
+     *
+     * @param values 按字段名或资源键组织的取值
+     * @param path 需要定位的路径
+     * @param value 待处理的原值
+     */
     @SuppressWarnings("unchecked")
     private static void putPath(Map<String, Object> values, String path, Object value) {
         String[] parts = path.split("\\.");
@@ -791,6 +1306,13 @@ public class VariableResolutionInvocationCache {
         }
     }
 
+    /**
+     * 计算输入内容的SHA-256摘要。
+     *
+     * @param value 待处理的原值
+     * @return 计算所得的SHA-256摘要
+     * @throws IllegalStateException 来源结果摘要计算失败
+     */
     private static String sha256(String value) {
         try {
             byte[] bytes = MessageDigest.getInstance("SHA-256")

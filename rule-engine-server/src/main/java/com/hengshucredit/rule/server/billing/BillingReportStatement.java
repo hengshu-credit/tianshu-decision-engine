@@ -21,21 +21,80 @@ import java.util.Comparator;
 import java.util.List;
 import java.util.TreeMap;
 
-/** 邮件正文、预览和四张工作表均由同一份已核对的账单数据生成。 */
+/**
+ * 邮件正文、预览和四张工作表均由同一份已核对的账单数据生成。
+ *
+ * @param name 配置名称
+ * @param preview 预览
+ * @param sheets 待生成的账单工作表
+ */
 record BillingReportStatement(String name, Preview preview, List<Sheet> sheets) {
+    /**
+     * 封装对账单使用的预览。
+     *
+     * @param recipient 收件人
+     * @param title 展示标题
+     * @param text 输入文本
+     * @param billing 计费
+     */
     record Preview(String recipient, String title, String text, Billing billing) {}
+    /**
+     * 封装对账单使用的计费。
+     *
+     * @param currency 币种
+     * @param rows 行集合
+     * @param summary 汇总
+     */
     record Billing(String currency, List<Row> rows, String summary) {}
+    /**
+     * 封装对账单使用的数据行。
+     *
+     * @param kind 业务类别
+     * @param month 业务归属月份
+     * @param product 产品
+     * @param requests 请求
+     * @param calls 调用
+     * @param charged 本次计费信息
+     * @param price 价格
+     * @param amount 金额
+     */
     record Row(String kind, String month, String product, long requests, long calls, long charged,
                String price, String amount) {
+        /**
+         * 生成明细行对应的单元格。
+         *
+         * @return 明细行对应的单元格列表
+         */
         List<Object> cells() { return List.of(month, product, requests, calls, charged, price, amount); }
     }
+    /**
+     * 封装对账单使用的工作表。
+     *
+     * @param name 配置名称
+     * @param title 展示标题
+     * @param headers 请求或响应的头字段
+     * @param rows 记录集合
+     */
     record Sheet(String name, String title, List<String> headers, List<List<Object>> rows) {}
     private static final List<String> COLUMNS = List.of("月份", "产品", "请求次数", "调用次数", "计费次数", "计费单价", "账单费用");
 
+    /**
+     * 依据同一份汇总结果生成可预览和发送的账单。调用入口见 {@code BillingReportController.send}。
+     *
+     * @param data 账单
+     * @return 计费报表账单
+     */
     static BillingReportStatement build(Statement data) {
         return build(data, data.observedAt());
     }
 
+    /**
+     * 依据同一份汇总结果生成可预览和发送的账单。调用入口见 {@code BillingReportController.send}。
+     *
+     * @param data 账单
+     * @param observedAt 观测到的时间
+     * @return 计费报表账单
+     */
     static BillingReportStatement build(Statement data, LocalDateTime observedAt) {
         var b = data.summary();
         boolean open = observedAt.isBefore(LocalDateTime.parse(b.until(), BillingReportPeriod.TIME));
@@ -107,24 +166,57 @@ record BillingReportStatement(String name, Preview preview, List<Sheet> sheets) 
         return new BillingReportStatement("数据服务账单_" + b.billNo() + ".xlsx", preview, sheets);
     }
 
+    /**
+     * 比对账单明细和总计，防止发送金额不一致。供 {@code build} 使用。
+     *
+     * @param t 总计
+     * @param bill 账单
+     * @throws IllegalArgumentException 账单金额或次数与明细不符，请重新查询
+     */
     private static void verify(Totals t, BillingReportQuery.Summary bill) {
         if (t.calls == 0 || t.calls != bill.calls() || t.hits != bill.hits() || t.paid != bill.paid()
                 || t.amount.compareTo(bill.total()) != 0)
             throw new IllegalArgumentException("账单金额或次数与明细不符，请重新查询");
     }
 
+    /**
+     * 格式化账单中的金额。供 {@code line} 使用。
+     *
+     * @param n 数量
+     * @return 金额
+     */
     private static String money(BigDecimal n) {
         return n.setScale(Math.max(2, n.stripTrailingZeros().scale())).toPlainString();
     }
+    /**
+     * 格式化合同单价。供 {@code line} 使用。
+     *
+     * @param t 总计
+     * @return 价格
+     */
     private static String price(Totals t) {
         if (t.paid == 0) return "—";
         String low = t.lowest.stripTrailingZeros().toPlainString();
         return t.lowest.compareTo(t.highest) == 0 ? low : low + "–" + t.highest.stripTrailingZeros().toPlainString();
     }
+    /**
+     * 生成账单的单行明细。供 {@code build} 使用。
+     *
+     * @param kind 业务类别
+     * @param month 业务归属月份
+     * @param product 产品
+     * @param t 总计
+     * @return 数据行
+     */
     private static Row line(String kind, String month, String product, Totals t) {
         return new Row(kind, month, product, t.requests, t.calls, t.paid, "product".equals(kind) ? price(t) : "—", money(t.amount));
     }
 
+    /**
+     * 生成纯文本邮件正文。
+     *
+     * @return 纯文本邮件正文
+     */
     String plain() {
         var out = new StringBuilder("尊敬的").append(preview.recipient).append("：\n").append(preview.text)
                 .append("\nCNY 账单\n").append(String.join("\t", COLUMNS));
@@ -132,6 +224,12 @@ record BillingReportStatement(String name, Preview preview, List<Sheet> sheets) 
         return out.append("\n请求次数按各产品的日汇总累加。\n").append(preview.billing.summary).toString();
     }
 
+    /**
+     * 生成带表格的邮件正文。
+     *
+     * @param theme 主题
+     * @return 带表格的邮件正文
+     */
     String html(MailTheme theme) {
         var out = new StringBuilder("<h3>CNY 账单</h3><div class='bill-scroll' style='overflow-x:auto'>")
                 .append("<table cellspacing='0' cellpadding='5' style='min-width:100%;font-size:12px;white-space:nowrap;color:")
@@ -153,6 +251,13 @@ record BillingReportStatement(String name, Preview preview, List<Sheet> sheets) 
                 .append(HtmlUtils.htmlEscape(preview.billing.summary, "UTF-8")).append("</p>").toString();
     }
 
+    /**
+     * 将账单内容写入工作簿。
+     *
+     * @param brand 品牌
+     * @return 工作簿的字节数组
+     * @throws IllegalStateException 账单附件生成失败
+     */
     byte[] workbook(StatementBrand brand) {
         try (var book = new XSSFWorkbook(); var bytes = new ByteArrayOutputStream()) {
             var header = book.createCellStyle();

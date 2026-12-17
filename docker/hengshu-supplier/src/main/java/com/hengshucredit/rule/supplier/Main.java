@@ -10,11 +10,23 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 
+/**
+ * 模拟供应商容器的启动入口，按命令初始化目录、导出接入配置或运行 SFTP 与 HTTP 服务。
+ */
 public final class Main {
+    /**
+     * 供应商就绪探测，短暂缓存状态库查询和收件目录访问的联合结果，避免每次探测重复连接。
+     */
     private static final class Readiness {
         private long nextCheck;
         private int status = 503;
 
+        /**
+         * 通过数据库查询及实际 SFTP 读取检查服务就绪状态，三秒内复用结果。
+         *
+         * @param ctx 供应商服务运行上下文
+         * @return 依赖均可用返回 200，否则返回 503
+         */
         synchronized int check(SupplierContext ctx) {
             long now = System.nanoTime();
             if (nextCheck != 0 && now - nextCheck < 0) return status;
@@ -32,6 +44,12 @@ public final class Main {
         }
     }
 
+    /**
+     * 按命令准备目录、导出单机构绑定或启动 HTTP、SFTP 服务，并为服务注册退出清理逻辑。
+     *
+     * @param args 首项为模式，导出时第二项为机构标识
+     * @throws Exception 初始化运行上下文或启动指定服务失败
+     */
     public static void main(String[] args) throws Exception {
         String mode = args[0];
         var ctx =

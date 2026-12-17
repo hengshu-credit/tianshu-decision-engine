@@ -8,8 +8,17 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 
+/**
+ * 运行时控制器异常处理器，保留平台分类、上游执行状态、追踪号和可用的重试建议。
+ */
 @RestControllerAdvice
 public class RuntimeExceptionHandler {
+    /**
+     * 统一处理请求解析、路由及上游异常。收到上游追踪号或重试时间时一并转发，重试时间按秒向上取整。
+     *
+     * @param error 控制器或 Spring MVC 抛出的异常
+     * @return 包含平台错误详情和可用执行状态的 JSON 响应
+     */
     @ExceptionHandler(Exception.class)
     public ResponseEntity<?> failure(Exception error) {
         PlatformCode code = PlatformErrors.classify(error);

@@ -1,4 +1,4 @@
-"""Single-event-loop admission and lifecycle ownership for immutable worker pools."""
+"""在同一个事件循环内管理模型进程池。请求从受理、排队到执行和取消共用一套时间与资源预算。"""
 
 import asyncio
 import hashlib
@@ -16,6 +16,7 @@ from tianshu_runtime.transport import WorkerProcess
 
 @dataclass(frozen=True)
 class ModelKey:
+    """进程池和去重记录使用的不可变键。项目、模型、执行版本及摘要、环境版本及摘要、基座摘要七项共同确定一次执行的归属。"""
     project_id: str
     model_id: str
     execution_version: str
@@ -25,12 +26,15 @@ class ModelKey:
     base_profile_digest: str
 
     def __post_init__(self):
+        """构造后自动检查七项身份字段，必须都是不超过 256 字符的非空字符串。字段不完整时抛出 ValueError，避免错误复用进程池。"""
         if any(not isinstance(v, str) or not v or len(v) > 256 for v in asdict(self).values()):
             raise ValueError("all seven immutable model identity fields are required")
 
 
 class RuntimeFailure(Exception):
+    """主管向 RPC 层传递可识别的失败结果。调用方按 kind 判断未受理、超时、取消、模型错误等情况。"""
     def __init__(self, kind, detail):
+        """kind 为平台结果码，detail 为内部诊断。异常消息最多保留 400 个字符，管理和执行接口分别决定能否回传详情。"""
         self.kind = kind
         self.detail = str(detail)[:400]
         super().__init__(self.detail)
@@ -38,6 +42,9 @@ class RuntimeFailure(Exception):
 
 @dataclass(eq=False)
 class Attempt:
+    """保存单次任务尝试的标识、输入字节及其大小、事件循环截止时刻（秒）和结果 Future。
+    受理时创建，排队期间持有定时器，分配到进程后还会绑定槽位，最终由主管完成 done。
+    """
     task: str
     attempt: str
     body: bytes
@@ -53,6 +60,7 @@ class Attempt:
 
 @dataclass(eq=False)
 class Slot:
+    """一个可反复更换 Worker 进程的并发位置。manager 负责该位置的整个生命周期，io 指向可取消的当前通信，wake 用于唤醒等待中的调度。"""
     state: str = "STARTING"
     process: WorkerProcess | None = None
     job: Attempt | None = None
@@ -65,6 +73,9 @@ class Slot:
 
 @dataclass(eq=False)
 class Pool:
+    """聚合同一 ModelKey 的解释器、模型目录、配置指纹及准备参数。每个槽位有独立进程，线程和内存预算按进程计算。
+    预热通过后共享冻结契约，排队请求按顺序等待，输入字节分别计入排队与执行配额。
+    """
     key: ModelKey
     python: Path
     root: Path
@@ -89,12 +100,16 @@ class Pool:
 
 
 def _bound(value, name, maximum, minimum=1):
+    """检查名为 name 的配置 value 是 minimum 到 maximum 之间的整数，含两端。合法时返回原值，布尔值或越界值触发 ValueError。"""
     if type(value) is not int or not minimum <= value <= maximum:
         raise ValueError(f"{name} must be an integer in [{minimum}, {maximum}]")
     return value
 
 
 class Supervisor:
+    """在一个事件循环内调度同类进程池。先 prepare 绑定冻结版本，infer 提交单次请求，最后用 drain 释放版本或用 close 关闭全部进程。
+    线上与预览各有独立实例，进程、任务去重和字节预算互不占用。
+    """
     def __init__(self, *, max_workers=None, max_pool_queue=2, max_queue_wait_ms=25,
                  max_queued=None, max_queued_bytes=16 << 20, max_inflight_bytes=32 << 20,
                  max_input_bytes=1 << 20, max_output_bytes=4 << 20,
@@ -102,6 +117,10 @@ class Supervisor:
                  max_project_queued_bytes=None, max_project_inflight_bytes=None, max_pool_inflight_bytes=None,
                  cpu_budget=None, memory_budget_bytes=0, worker_memory_bytes=0,
                  startup_timeout_ms=60_000, shutdown_grace_ms=300, dedup_seconds=60, dedup_capacity=8192):
+        """max_workers、max_project_workers 限制进程数。全局、项目、单池的排队条数及排队和执行中字节上限分别生效。
+        max_input_bytes、max_output_bytes 限制单次载荷。cpu_budget 按原生线程数分配，内存预算与单进程默认上限以字节计。
+        排队等待、启动超时和关闭宽限均用毫秒。dedup_seconds 和 dedup_capacity 限制已分派任务的去重时间与记录数。
+        """
         workers = int(os.environ.get("PYTHON_RUNTIME_MAX_WORKERS", "4")) if max_workers is None else max_workers
         self.max_workers = _bound(workers, "max_workers", 1024)
         self.max_project_workers = _bound(max_project_workers if max_project_workers is not None else max(1, (workers + 1) // 2),
@@ -140,29 +159,39 @@ class Supervisor:
         self.mode = "ONLINE"
 
     def event(self, stage, outcome="SUCCESS", **fields):
+        """将阶段 stage、结果码 outcome 和经筛选的 fields 按当前线上或预览模式送入生命周期日志，未绑定日志时直接返回。"""
         if self.journal is not None:
             self.journal.emit(self.mode, stage, outcome, **fields)
 
     def set_required(self, keys):
+        """按最新在线清单 keys 整体替换必须常驻的版本集合，并清除已转为常驻或已到期的临时保留记录。"""
         self.required = frozenset(keys)
         now = time.monotonic()
         self.reservations = {key: until for key, until in self.reservations.items()
                              if key not in self.required and until > now}
 
     def reserve(self, key, seconds):
+        """发布事务完成前将版本 key 临时保留 seconds 秒。仅延长已有期限，已在在线清单中的版本由清单保护。"""
         if key not in self.required:
             self.reservations[key] = max(self.reservations.get(key, 0), time.monotonic() + seconds)
 
     def _protected(self, key):
+        """容量不足时按 key 查询在线清单与临时保留期限，返回该版本是否应排除在自动回收候选之外。"""
         return key in self.required or self.reservations.get(key, 0) > time.monotonic()
 
     def _fits(self, key, workers, threads, memory, pools):
+        """在现有 pools 基础上，判断为 key 新增 workers 个进程能否满足节点、项目和 CPU、内存配额。
+        threads 和 memory 分别为每进程线程数及内存字节数。启用总内存预算时，未指定单进程额度也视为放不下。
+        """
         return (workers + sum(len(p.slots) for p in pools) <= self.max_workers
                 and workers + sum(len(p.slots) for p in pools if p.key.project_id == key.project_id) <= self.max_project_workers
                 and workers * threads + sum(len(p.slots) * p.threads for p in pools) <= self.cpu_budget
                 and (not self.memory_budget or memory and workers * memory + sum(len(p.slots) * p.memory for p in pools) <= self.memory_budget))
 
     async def _make_room(self, key, workers, threads, memory):
+        """准备 key 前按 workers 数量、单进程 threads 和 memory 字节数检查资源。确认能腾出足够空间后，优先回收本项目空闲最久的可丢弃版本。
+        等待退池后重新检查容量。全部合格候选都不足时抛出 NOT_ACCEPTED，避免无效回收。
+        """
         while key not in self.pools:
             if self.closed:
                 raise RuntimeFailure("UNAVAILABLE", "runtime is closing")
@@ -188,6 +217,9 @@ class Supervisor:
             await asyncio.gather(*(self.drain(pool.key) for pool in victims))
 
     async def prepare(self, key, python, root, config, *, disposable=False):
+        """为 key 指定虚拟环境解释器 python、模型根目录 root 和入口及资源配置 config。disposable 允许空闲且无保护时自动回收。
+        相同绑定的并发调用共享预热结果。首轮全部进程就绪并通过契约核验后返回契约副本，绑定冲突或准备失败抛出 RuntimeFailure。
+        """
         if self.closed:
             raise RuntimeFailure("UNAVAILABLE", "runtime is closing")
         try:
@@ -242,15 +274,18 @@ class Supervisor:
         return wire.decode(wire.encode(pool.contract))
 
     def _project(self, project_id):
+        """按 project_id 返回当前主管中属于该项目的进程池列表，供跨版本统计字节配额和轮转调度。"""
         return [p for p in self.pools.values() if p.key.project_id == project_id]
 
     def is_ready(self, key):
+        """查询 key 对应的池是否在线且至少有一个存活的就绪或忙碌进程。返回 True 时仍须检查空闲槽位和排队额度。"""
         pool = self.pools.get(key)
         return bool(pool and pool.state == "ONLINE" and any(
             s.state in ("READY", "BUSY") and s.process is not None and s.process.process.returncode is None
             for s in pool.slots))
 
     def capacity(self):
+        """为容量 RPC 生成当前快照，返回常驻与缺失数、进程和排队计数、输入字节占用及各池的空闲毫秒数、代次和日志字节数。"""
         pools = []
         for pool in self.pools.values():
             states = [s.state for s in pool.slots]
@@ -271,7 +306,7 @@ class Supervisor:
                 "inflightBytes": self.inflight_bytes, "pools": pools}
 
     def resource_usage(self):
-        """OS accounting for live worker generations, sampled outside the request hot path."""
+        """在推理路径之外按需采样存活且就绪或忙碌的进程，按指标累加并返回 CPU 秒数和当前平台可提供的内存字节统计。"""
         total = {"cpuSeconds": 0.0}
         for pool in self.pools.values():
             for slot in pool.slots:
@@ -281,6 +316,9 @@ class Supervisor:
         return total
 
     async def infer(self, key, task_id, attempt_id, input_bytes, timeout_ms, *, stages=None):
+        """给已就绪的 key 提交 JSON 字节串 input_bytes。按版本和 task_id 去重，用 attempt_id 精确取消，timeout_ms 包含排队与执行时间。
+        若传入 stages 则记录实际经过的阶段。成功返回输出 JSON 字节串，配额不足、重复任务或执行失败等通过 RuntimeFailure 区分。
+        """
         loop = asyncio.get_running_loop()
         now = loop.time()
         if type(timeout_ms) is not int or not 0 < timeout_ms <= 86_400_000:
@@ -332,6 +370,7 @@ class Supervisor:
             raise
 
     def _available(self, pool, size):
+        """为大小为 size 字节的输入检查节点、项目、pool 三层执行中配额，返回首个存活且空闲的槽位。池未上线或资源不足时返回 None。"""
         if (pool.state != "ONLINE" or self.inflight_bytes + size > self.max_inflight or
                 pool.inflight_bytes + size > self.pool_inflight or
                 sum(p.inflight_bytes for p in self._project(pool.key.project_id)) + size > self.project_inflight):
@@ -339,12 +378,14 @@ class Supervisor:
         return next((s for s in pool.slots if s.state == "READY" and s.process.process.returncode is None), None)
 
     def _dequeue(self, pool, job):
+        """从 pool 的等待队列移除 job。只有实际移除时才扣减池与主管的排队字节及总条数，因此直接分派和重复清理也可调用。"""
         if pool.queue.pop(job.task, None) is not None:
             pool.queued_bytes -= job.size
             self.queued_bytes -= job.size
             self.total_queued -= 1
 
     def _assign(self, pool, slot, job):
+        """将 pool 中的 job 交给空闲 slot，结清排队配额，按原截止时刻重设定时器，登记执行中字节并唤醒处理进程。"""
         self._dequeue(pool, job)
         if job.stages:
             job.stages.add("WORKER_QUEUE", "SUCCESS", job.admitted, inputBytes=job.size,
@@ -358,6 +399,7 @@ class Supervisor:
         slot.wake.set()
 
     def _dispatch(self):
+        """槽位可用或字节配额释放时触发。轮转项目并按版本从队首处理过期或可执行的请求，当前没有可分派任务时停止。"""
         # One FIFO per version. Rotate projects after each grant of globally shared byte capacity.
         for _ in range(self.total_queued):
             granted = False
@@ -383,6 +425,9 @@ class Supervisor:
                 break
 
     def _finish(self, pool, job, *, data=None, error=None):
+        """仅首次完成 pool 中的 job，清理计时和输入引用，并用 data 字节或 error 异常完成等待中的 Future。
+        只有已分派任务进入去重记录。执行中的字节配额仍由槽位持有，直到 _release 才扣除。
+        """
         if job.done.done():
             return
         if job.stages:
@@ -406,6 +451,7 @@ class Supervisor:
             job.done.set_exception(error)
 
     def _interrupt(self, pool, job, error):
+        """用 error 结束 pool 中的 job，若已分派则标记槽位正在取消并停止当前通信，由维护任务回收进程。"""
         self._finish(pool, job, error=error)
         if job.slot:
             job.slot.state = "CANCELLING"
@@ -414,6 +460,9 @@ class Supervisor:
             job.slot.wake.set()
 
     def _expired(self, key, task, attempt):
+        """定时器按版本 key、任务 task 和尝试 attempt 定位仍有效的请求。提前唤醒时重新计时，
+        达到总期限或执行超时返回 TIMEOUT，仅排队等待额度用尽则返回 NOT_ACCEPTED。
+        """
         job = self.active.get((key, task))
         if job is not None and job.attempt == attempt:
             loop = asyncio.get_running_loop()
@@ -426,6 +475,7 @@ class Supervisor:
             self._interrupt(self.pools[key], job, RuntimeFailure(kind, "model execution or queue budget expired"))
 
     def _cancel(self, key, task, attempt):
+        """按 key、task、attempt 查找同一次有效尝试，匹配时立即中断并返回 True，已结束或尝试不符时返回 False。"""
         job = self.active.get((key, task))
         if job is None or job.attempt != attempt:
             return False
@@ -433,9 +483,11 @@ class Supervisor:
         return True
 
     async def cancel(self, key, task_id, attempt_id):
+        """取消 RPC 传入版本 key、任务 task_id 和尝试 attempt_id。返回是否命中并发起取消，槽位的进程回收由维护任务继续处理。"""
         return self._cancel(key, task_id, attempt_id)
 
     def _release(self, pool, slot):
+        """请求正常结束或进程树清理完毕后调用，解除 pool 中 slot 与任务的双向关联，归还输入字节配额并更新最后使用时间。"""
         if slot.job:
             pool.last_use = time.monotonic()
             pool.inflight_bytes -= slot.job.size
@@ -444,6 +496,9 @@ class Supervisor:
             slot.job = None
 
     async def _exchange(self, slot, op, task, attempt, content, limit):
+        """将 slot 的单次通信登记为可取消任务。传入操作 op、任务 task、尝试 attempt、请求字节 content 和响应体字节上限 limit。
+        返回响应头和响应体，完成或异常后都清除当前通信引用。
+        """
         slot.io = asyncio.create_task(slot.process.exchange(op, task, attempt, content, limit))
         try:
             return await slot.io
@@ -451,6 +506,9 @@ class Supervisor:
             slot.io = None
 
     async def _serve(self, pool, slot):
+        """为 pool 的 slot 启动一代进程并完成加载、契约一致性检查和预热，然后依次处理分配的任务。
+        返回 True 表示正常退池，可运行关闭钩子。超时或需淘汰进程时返回 False 或抛出异常，交给维护任务收尾。
+        """
         started = time.monotonic()
         slot.process = await WorkerProcess.start(pool.python, pool.root, pool.threads, pool.memory)
         self.event("WORKER_START", key=pool.key, since=started, generation=slot.process.generation)
@@ -519,9 +577,13 @@ class Supervisor:
 
     @staticmethod
     def _object_frame(body):
+        """交付结果前解析响应体字节 body，返回最外层是否为 JSON 对象。编码或结构超限会抛出异常，较大响应由线程执行此检查。"""
         return isinstance(wire.decode(body), dict)
 
     async def _maintain(self, pool, slot):
+        """每个 pool 的 slot 各有一个常驻维护任务。负责启动、处理故障、回收进程树及配额，必要时延迟启动下一代。
+        首次预热失败触发整个池退出。在线进程反复失败时延长退避时间，已分派的请求不会自动重发。
+        """
         while pool.state in ("WARMING", "ONLINE"):
             graceful = False
             problem = None
@@ -586,6 +648,9 @@ class Supervisor:
         slot.state = "EXITED"
 
     def _begin_drain(self, pool, problem=None, force=False):
+        """立即关闭 pool 的新请求入口并拒绝排队任务。problem 传给仍在等待预热的调用方，force 为真时还中断正在执行的任务。
+        此步骤与空闲检查在同一轮事件循环完成，等待进程退出由 drain 负责。
+        """
         if pool.state != "DRAINING":
             self.event("POOL_DRAIN", problem.kind if problem else "SUCCESS", key=pool.key)
         pool.state = "DRAINING"
@@ -601,6 +666,7 @@ class Supervisor:
             slot.wake.set()
 
     async def drain(self, key):
+        """按版本 key 停止受理，等待执行中的请求结束和所有维护任务回收进程，再移除该池。版本已不存在时直接返回。"""
         pool = self.pools.get(key)
         if pool is None:
             return
@@ -612,7 +678,9 @@ class Supervisor:
                 self.projects.remove(key.project_id)
 
     async def drain_idle_drafts(self, draft_keys, referenced_keys, *, idle_ms=60_000):
-        """Management supplies exact eligible draft keys and currently protected version references."""
+        """在管理端给出的 draft_keys 中排除 referenced_keys 和在线必需版本，只回收无排队、所有槽位空闲且已闲置至少 idle_ms 毫秒的池。
+        先关闭受理再等待进程退出，返回本次实际退池的版本标识列表。
+        """
         _bound(idle_ms, "idle_ms", 86_400_000, 0)
         drafts = set(draft_keys) - set(referenced_keys)
         before = time.monotonic() - idle_ms / 1000
@@ -627,6 +695,7 @@ class Supervisor:
         return retiring
 
     async def close(self):
+        """关闭服务时调用。阻止新版本准备，强制取消各池正在执行的任务，等待所有进程树清理和进程池移除后返回。"""
         self.closed = True
         for pool in self.pools.values():
             self._begin_drain(pool, force=True)

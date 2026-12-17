@@ -32,6 +32,15 @@ public class ExternalApiTrialService {
     @Resource private RuleExternalDatasourceMapper datasourceMapper;
     @Resource private RuleVariableService variableService;
 
+    /**
+     * 冻结当前接口配置并创建真实试算任务。
+     *
+     * @param owner 资源归属方
+     * @param requestKey 请求关联键
+     * @param config 外数接口的请求与响应配置
+     * @param params 本次调用的业务参数，键为字段原名
+     * @return 当前试算的状态与可展示结果
+     */
     public Map<String, Object> create(String owner, String requestKey, RuleExternalApiConfig config,
                                        Map<String, Object> params) {
         if (config == null || config.getId() != null) throw new IllegalArgumentException("新建试运行不能指定正式 API ID");
@@ -54,30 +63,79 @@ public class ExternalApiTrialService {
         return "CREATED".equals(state.status()) ? execute(state) : view(state);
     }
 
+    /**
+     * 读取指定的外数试算。
+     *
+     * @param owner 资源归属方
+     * @param trialId 外数试算任务标识
+     * @return 当前试算的状态与可展示结果
+     */
     public Map<String, Object> get(String owner, String trialId) { return view(require(owner, trialId)); }
 
+    /**
+     * 查询符合条件的外数试算。
+     *
+     * @param owner 资源归属方
+     * @return 外数试算列表
+     */
     public List<Map<String, Object>> list(String owner) { return store.list(owner, 20).stream().map(this::view).toList(); }
 
+    /**
+     * 从已记录的步骤继续试算。
+     *
+     * @param owner 资源归属方
+     * @param trialId 外数试算任务标识
+     * @return 当前试算的状态与可展示结果
+     */
     public Map<String, Object> resume(String owner, String trialId) {
         ExternalApiTrialStore.State state = require(owner, trialId);
         return "WAITING".equals(state.status()) || "CREATED".equals(state.status()) ? execute(state) : view(state);
     }
 
+    /**
+     * 请求取消试算，保留已完成步骤的记录。
+     *
+     * @param owner 资源归属方
+     * @param trialId 外数试算任务标识
+     * @return 当前试算的状态与可展示结果
+     */
     public Map<String, Object> cancel(String owner, String trialId) {
         require(owner, trialId);
         return view(store.cancel(trialId, owner));
     }
 
+    /**
+     * 验证当前用户可访问所选试算。供 {@code cancel} 使用。
+     *
+     * @param owner 资源归属方
+     * @param id 目标记录的标识
+     * @return 运行状态
+     * @throws IllegalArgumentException 试运行不存在或不属于当前用户
+     */
     private ExternalApiTrialStore.State require(String owner, String id) {
         ExternalApiTrialStore.State state = store.get(id, owner);
         if (state == null) throw new IllegalArgumentException("试运行不存在或不属于当前用户");
         return state;
     }
 
+    /**
+     * 判断幂等请求是否仍使用相同输入。供 {@code create} 使用。
+     *
+     * @param state 状态
+     * @param digest 用于核对内容一致性的摘要
+     * @throws IllegalArgumentException 同一试运行请求标识不能更改配置或参数，请创建新的试运行
+     */
     private void sameRequest(ExternalApiTrialStore.State state, String digest) {
         if (!state.snapshotDigest().equals(digest)) throw new IllegalArgumentException("同一试运行请求标识不能更改配置或参数，请创建新的试运行");
     }
 
+    /**
+     * 固定本次试算的接口配置。供 {@code create} 使用。
+     *
+     * @param config 外数接口的请求与响应配置
+     * @param params 本次调用的业务参数，键为字段原名
+     * @return 本次试算固定使用的配置
+     */
     private JSONObject freeze(RuleExternalApiConfig config, Map<String, Object> params) {
         JSONObject snapshot = new JSONObject(true);
         snapshot.put("config", config);
@@ -118,6 +176,14 @@ public class ExternalApiTrialService {
         return JSON.parseObject(snapshot.toJSONString());
     }
 
+    /**
+     * 保存试算依赖的数据源信息。供 {@code freeze} 使用。
+     *
+     * @param id 数据源主键
+     * @param sources 来源
+     * @return 外数数据源
+     * @throws IllegalArgumentException 试运行必须选择已审批生效且启用的正式数据源
+     */
     private RuleExternalDatasource captureDatasource(Long id, JSONObject sources) {
         RuleExternalDatasource source = id == null || id <= 0 ? null : datasourceMapper.selectById(id);
         if (source == null || !Integer.valueOf(1).equals(source.getStatus())) throw new IllegalArgumentException("试运行必须选择已审批生效且启用的正式数据源");
@@ -125,6 +191,11 @@ public class ExternalApiTrialService {
         return source;
     }
 
+    /**
+     * 检查试算依据的依赖是否仍可使用。供 {@code execute} 使用。
+     *
+     * @param snapshot 本次操作所依据的快照
+     */
     private void checkDependencies(JSONObject snapshot) {
         for (Map.Entry<String, Object> entry : snapshot.getJSONObject("datasources").entrySet()) {
             RuleExternalDatasource source = datasourceMapper.selectById(Long.valueOf(entry.getKey()));
@@ -140,6 +211,13 @@ public class ExternalApiTrialService {
         }
     }
 
+    /**
+     * 检查试算依据的配置快照是否一致。供 {@code checkDependencies} 使用。
+     *
+     * @param current 当前生效的值
+     * @param frozen 冻结
+     * @return 试算依据的配置快照是否一致
+     */
     private boolean sameSnapshot(Object current, Object frozen) {
         if (!(frozen instanceof Map<?, ?> frozenFields)) return false;
         try {
@@ -154,6 +232,12 @@ public class ExternalApiTrialService {
         }
     }
 
+    /**
+     * 按本次冻结配置发起调用。供 {@code create} 使用。
+     *
+     * @param requested 调用方指定的值
+     * @return 当前试算的状态与可展示结果
+     */
     private Map<String, Object> execute(ExternalApiTrialStore.State requested) {
         String lease = UUID.randomUUID().toString();
         if (!store.claim(requested.trialId(), requested.owner(), lease, 30)) return view(require(requested.owner(), requested.trialId()));
@@ -213,8 +297,19 @@ public class ExternalApiTrialService {
         return view(require(initial.owner(), initial.trialId()));
     }
 
+    /**
+     * 确定一次调度可占用的时间。
+     *
+     * @return 固定返回 {@code 5000}
+     */
     int sliceMillis() { return 5000; }
 
+    /**
+     * 判断调用结果是否需人工核实。供 {@code execute} 使用。
+     *
+     * @param failure 捕获的{@code Throwable}，用于保留原始失败原因
+     * @return 调用结果是否需人工核实
+     */
     private boolean unknownOutcome(Throwable failure) {
         for (Throwable cause = failure; cause != null; cause = cause.getCause()) {
             if (cause instanceof ExternalApiInvokeService.ApiInvokeException api && api.isUnknown()) return true;
@@ -222,6 +317,13 @@ public class ExternalApiTrialService {
         return false;
     }
 
+    /**
+     * 生成可展示的试算详情。供 {@code cancel} 使用。
+     *
+     * @param state 状态
+     * @return 包含{@code trialId}、{@code requestKey}、{@code testMode}、{@code status}等字段的映射
+     * @throws IllegalArgumentException 试运行不存在或不属于当前用户
+     */
     private Map<String, Object> view(ExternalApiTrialStore.State state) {
         if (state == null) throw new IllegalArgumentException("试运行不存在或不属于当前用户");
         JSONObject snapshot = JSON.parseObject(state.snapshotJson());
@@ -247,9 +349,20 @@ public class ExternalApiTrialService {
         return result;
     }
 
+    /**
+     * 解析结构化的试算输入。供 {@code view} 使用。
+     *
+     * @param json JSON原文
+     * @return 结构化的试算输入
+     */
     private Map<String, Object> parseMap(String json) { return json == null ? new LinkedHashMap<>() : JSON.parseObject(json); }
 
-    /** 旧 Fastjson 把同一阶段数组的重复槽位写成 $ref；只恢复受控追踪字段，不解释供应商业务 JSON。 */
+    /**
+     * 旧 Fastjson 把同一阶段数组的重复槽位写成 $ref；只恢复受控追踪字段，不解释供应商业务 JSON。
+     *
+     * @param result 当前处理结果
+     * @return 旧版追踪数组
+     */
     @SuppressWarnings("unchecked")
     private Object restoreLegacyTraceArrays(Object result) {
         if (!(result instanceof Map<?, ?>)) return result;
@@ -288,6 +401,12 @@ public class ExternalApiTrialService {
         return result;
     }
 
+    /**
+     * 读取旧版试算保存的追踪关联。供 {@code restoreLegacyTraceArrays} 使用。
+     *
+     * @param value 待处理的原值
+     * @return 本次操作是否成功
+     */
     private boolean legacyTraceReference(Object value) {
         return value instanceof Map<?, ?> reference && reference.size() == 1
                 && reference.get("$ref") instanceof String path && path.startsWith("$.");

@@ -25,7 +25,7 @@ import org.springframework.beans.factory.annotation.Value;
 import java.util.Map;
 import java.lang.management.ManagementFactory;
 
-/** 管理端查看规则执行持久化队列和写入延迟。 */
+/** 读取当前服务实例的执行队列、依赖状态及预热情况。重新预热前须检查未受项目限制的相应权限。 */
 @RestController
 @RequestMapping("/api/rule/ops")
 public class ExecutionMetricsController {
@@ -64,6 +64,11 @@ public class ExecutionMetricsController {
     @Value("${RULE_ENGINE_INSTANCE_ID:}")
     private String configuredInstanceId;
 
+    /**
+     * 汇集执行持久化、数据源、缓存、投递及预热指标，按当前授权限制全局详情。需 {@code log:view} 权限。
+     *
+     * @return 带实例标识和观测时间的运行快照
+     */
     @GetMapping("/execution-metrics")
     @RequirePermission("log:view")
     public ApiResponse<Map<String, Object>> executionMetrics() {
@@ -92,12 +97,21 @@ public class ExecutionMetricsController {
         return ApiResponse.ok(result);
     }
 
+    /**
+     * 选择能区分多实例监控记录的标识。
+     *
+     * @return 优先取非空配置，未指定时使用 JVM 运行时名称
+     */
     private String instanceId() {
         if (configuredInstanceId != null && !configuredInstanceId.isBlank()) return configuredInstanceId;
         return ManagementFactory.getRuntimeMXBean().getName();
     }
 
-    /** 修复发布规则或函数后，允许运维在不重启服务的情况下重新验证预热。 */
+    /**
+     * 修复规则或函数后，以全范围规则查看及送审权限重新预热已发布规则，无需重启。需 {@code rule:submit} 权限。
+     *
+     * @return 本次规则脚本预热的检查结果
+     */
     @org.springframework.web.bind.annotation.PostMapping("/rule-warmup/retry")
     @RequirePermission("rule:submit")
     public ApiResponse<Map<String, Object>> retryRuleWarmup() {
@@ -105,6 +119,11 @@ public class ExecutionMetricsController {
         return ApiResponse.ok(ruleScriptPreparationService.warmupPublishedRules());
     }
 
+    /**
+     * 核对全范围模型查看和编辑权限后重新执行 ONNX 预热。需 {@code model:edit} 权限。
+     *
+     * @return 本次模型预热的运行状态
+     */
     @org.springframework.web.bind.annotation.PostMapping("/model-warmup/retry")
     @RequirePermission("model:edit")
     public ApiResponse<Map<String, Object>> retryModelWarmup() {

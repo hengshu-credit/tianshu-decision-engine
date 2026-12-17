@@ -24,6 +24,9 @@ import java.util.Map;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Function;
 
+/**
+ * 将规则间调用注册到本机脚本引擎。在一次根执行内复用已选子规则版本，并在返回时恢复上层函数、条件和追踪状态。
+ */
 class ClientRuleRuntimeInvoker {
 
     private static final Logger log = LoggerFactory.getLogger(ClientRuleRuntimeInvoker.class);
@@ -39,11 +42,28 @@ class ClientRuleRuntimeInvoker {
     private final AtomicBoolean registered = new AtomicBoolean(false);
     private final ThreadLocal<ExecutionFrame> currentFrame = new ThreadLocal<>();
 
+    /**
+     * 为子规则调用配置独立的缓存查询和回源流程。
+     *
+     * @param l1Cache 本机规则缓存
+     * @param httpSyncClient 缓存未命中时的同步客户端
+     * @param engine 执行子规则的引擎
+     * @param config 项目身份和追踪默认值
+     */
     ClientRuleRuntimeInvoker(L1MemoryCache l1Cache, HttpSyncClient httpSyncClient,
                              QLExpressEngine engine, RuleEngineClientConfig config) {
         this(l1Cache, httpSyncClient, engine, config, null);
     }
 
+    /**
+     * 接入根规则使用的按编码加载函数，使并发调用可以共享同一次回源。
+     *
+     * @param l1Cache 本机规则缓存
+     * @param httpSyncClient 按定义和版本绑定拉取规则的客户端
+     * @param engine 执行子规则的引擎
+     * @param config 项目身份和追踪默认值
+     * @param codeRuleLoader 可选加载函数，传 null 时自行查缓存和回源
+     */
     ClientRuleRuntimeInvoker(L1MemoryCache l1Cache, HttpSyncClient httpSyncClient,
                              QLExpressEngine engine, RuleEngineClientConfig config,
                              Function<String, CachedRule> codeRuleLoader) {
@@ -54,6 +74,11 @@ class ClientRuleRuntimeInvoker {
         this.codeRuleLoader = codeRuleLoader;
     }
 
+    /**
+     * 为脚本注册子规则、字段读取和全链终止函数。同一实例只注册一次，失败时允许重试。
+     *
+     * @param runner 本机执行引擎的 QLExpress 运行器
+     */
     void register(Express4Runner runner) {
         if (runner == null || !registered.compareAndSet(false, true)) {
             return;
@@ -72,6 +97,13 @@ class ClientRuleRuntimeInvoker {
         }
     }
 
+    /**
+     * 按编码解析根规则并进入执行作用域，执行结束后调用 exit。
+     *
+     * @param ruleCode 根规则调用编码
+     * @param context 根规则与子规则共享的参数对象
+     * @throws IllegalArgumentException 未找到规则
+     */
     void enter(String ruleCode, Object context) {
         CachedRule cached = getCachedRule(ruleCode);
         if (cached == null) {
@@ -80,10 +112,23 @@ class ClientRuleRuntimeInvoker {
         enter(cached, context);
     }
 
+    /**
+     * 使用客户端默认追踪开关进入根规则执行作用域。
+     *
+     * @param rule 已选定版本的根规则
+     * @param context 本次执行共享的参数对象
+     */
     void enter(CachedRule rule, Object context) {
         enter(rule, context, config.isTraceEnabled());
     }
 
+    /**
+     * 根规则执行前安装请求上下文、冻结函数、写入目标和追踪监听器，调用方须在 finally 中调用 exit。
+     *
+     * @param rule 决定根输出字段与函数绑定的规则
+     * @param context 根规则与子规则共享的参数对象
+     * @param traceEnabled 本次请求是否保留表达式追踪
+     */
     void enter(CachedRule rule, Object context, boolean traceEnabled) {
         ExecutionFrame frame = new ExecutionFrame();
         frame.traceEnabled = traceEnabled;
@@ -109,6 +154,11 @@ class ClientRuleRuntimeInvoker {
         setRuleContext(rule, frame.rootTrace.getTraceId());
     }
 
+    /**
+     * 在退出作用域前补齐根结果的追踪号，并按请求开关合并或清除表达式追踪。
+     *
+     * @param result 接收追踪信息的执行结果，原地更新
+     */
     void completeRoot(RuleResult result) {
         ExecutionFrame frame = currentFrame.get();
         if (frame == null || result == null) {
@@ -127,10 +177,18 @@ class ClientRuleRuntimeInvoker {
         }
     }
 
+    /**
+     * 在 enter 与 exit 之间取得子调用共享的请求状态。
+     *
+     * @return 当前线程执行帧中的请求上下文
+     */
     com.hengshucredit.rule.core.engine.RequestContext requestContext() {
         return currentFrame.get().requestContext;
     }
 
+    /**
+     * 结束根规则执行，依次恢复函数和上下文绑定并清除线程中的执行帧。
+     */
     void exit() {
         ExecutionFrame frame = currentFrame.get();
         if (frame != null) {
@@ -140,15 +198,65 @@ class ClientRuleRuntimeInvoker {
         currentFrame.remove();
     }
 
+    /**
+     * 供未导入的脚本按调用编码执行子规则。
+     *
+     * @param ruleCode 子规则调用编码
+     * @return 子规则返回的业务结果
+     */
     public Object executeRule(String ruleCode) {
         return doExecuteRule(ruleCode);
     }
 
+    /**
+     * 在当前请求内按定义 ID 解析并固定首次选中的最新版。
+     *
+     * @param ruleId 子规则定义 ID 的十进制文本
+     * @return 子规则返回的业务结果
+     */
     public Object executeRuleById(String ruleId) { return executeVersion(ruleId, null); }
+    /**
+     * 供脚本显式执行某个业务版本。
+     *
+     * @param ruleId 子规则定义 ID 文本
+     * @param bindingId 版本绑定 ID 文本
+     * @return 指定版本返回的业务结果
+     */
     public Object executeRuleVersionById(String ruleId, String bindingId) { return executeVersion(ruleId, bindingId); }
+    /**
+     * 执行按定义 ID 选取的最新版并读取单个输出。
+     *
+     * @param ruleId 子规则定义 ID 文本
+     * @param field 结果映射中的字段名
+     * @return 字段值，字段缺失或结果非映射时为 null
+     */
     public Object executeRuleFieldById(String ruleId, String field) { return output(executeVersion(ruleId, null), field); }
+    /**
+     * 执行固定版本并读取单个输出。
+     *
+     * @param ruleId 子规则定义 ID 文本
+     * @param bindingId 版本绑定 ID 文本
+     * @param field 结果映射中的字段名
+     * @return 字段值，字段缺失或结果非映射时为 null
+     */
     public Object executeRuleVersionFieldById(String ruleId, String bindingId, String field) { return output(executeVersion(ruleId, bindingId), field); }
+    /**
+     * 从子规则的映射结果读取指定输出，不对标量做属性反射。
+     *
+     * @param value 子规则业务结果
+     * @param field 原始字段名
+     * @return 命中的字段值，无法读取时为 null
+     */
     private Object output(Object value, String field) { return value instanceof Map<?, ?> map ? map.get(field) : null; }
+    /**
+     * 先映射导入制品的资源 ID，再按定义与绑定在本次请求内复用首次解析的规则。
+     *
+     * @param rawId 脚本记录的规则定义 ID
+     * @param rawBinding 版本绑定 ID，null 表示最新版
+     * @return 选定子规则的业务结果
+     * @throws IllegalStateException 缺少执行作用域或导入绑定
+     * @throws IllegalArgumentException ID 非法或指定版本不可用
+     */
     private Object executeVersion(String rawId, String rawBinding) {
         Long id = positiveId(rawId), binding = rawBinding == null ? null : positiveId(rawBinding);
         ExecutionFrame frame = currentFrame.get();
@@ -176,11 +284,25 @@ class ClientRuleRuntimeInvoker {
         }
         return doExecuteRule(rule.getRuleCode(), rule);
     }
+    /**
+     * 校验脚本传来的资源标识，拒绝零、符号和前导零。
+     *
+     * @param id 规则定义或版本绑定的 ID 文本
+     * @return 正整数主键
+     * @throws IllegalArgumentException 格式不合法或超出 long 范围
+     */
     private static Long positiveId(String id) {
         if (id == null || !id.matches("[1-9][0-9]*")) throw new IllegalArgumentException("规则或版本 ID 无效");
         return Long.valueOf(id);
     }
 
+    /**
+     * 按调用编码执行子规则，按需读取单个输出字段。
+     *
+     * @param ruleCode 子规则调用编码
+     * @param outputField 字段名，空白表示保留整个结果
+     * @return 完整结果或指定字段值，无法提取时为 null
+     */
     public Object executeRuleField(String ruleCode, String outputField) {
         Object result = doExecuteRule(ruleCode);
         if (!hasText(outputField) || result == null) {
@@ -195,6 +317,13 @@ class ClientRuleRuntimeInvoker {
         return null;
     }
 
+    /**
+     * 由脚本请求提前结束整条规则调用链。
+     *
+     * @return 仅用于匹配脚本函数签名，调用总会抛出信号或异常
+     * @throws RuleTerminationSignal 通知根执行入口收集输出
+     * @throws IllegalStateException 当前没有正在执行的规则
+     */
     public Object terminateAllRules() {
         if (currentFrame.get() == null) {
             throw new IllegalStateException("terminateAllRules 只能在规则执行过程中调用");
@@ -202,6 +331,11 @@ class ClientRuleRuntimeInvoker {
         throw new RuleTerminationSignal();
     }
 
+    /**
+     * 整条调用链提前结束时，从共享参数对象按根规则的输出声明收集已有值。
+     *
+     * @return 根规则输出映射，无执行帧时为空
+     */
     @SuppressWarnings("unchecked")
     Map<String, Object> collectTerminationResult() {
         ExecutionFrame frame = currentFrame.get();
@@ -217,12 +351,28 @@ class ClientRuleRuntimeInvoker {
         return RuleTerminationResultCollector.collect(values, frame.rootOutputScriptNames);
     }
 
+    /**
+     * 对按编码调用的脚本检查导入限制，再进入子规则执行流程。
+     *
+     * @param ruleCode 子规则调用编码
+     * @return 子规则业务结果
+     * @throws IllegalStateException 导入制品未使用显式 ID 绑定
+     */
     private Object doExecuteRule(String ruleCode) {
         ExecutionFrame frame = currentFrame.get();
         if (frame != null && frame.currentRule != null && frame.currentRule.isImported())
             throw new IllegalStateException("导入制品的规则调用必须使用显式 ID 绑定");
         return doExecuteRule(ruleCode, null);
     }
+    /**
+     * 检查循环和本机执行能力，切换子规则函数及追踪作用域。结束时恢复父规则和已命中条件。
+     *
+     * @param ruleCode 用于循环检测和追踪的子规则编码
+     * @param selected 按 ID 已确定的版本，null 时按编码加载
+     * @return 子规则返回的业务结果
+     * @throws IllegalStateException 缺少执行帧、发生循环、依赖服务端或子规则执行失败
+     * @throws RuleTerminationSignal 子规则要求终止整条调用链
+     */
     private Object doExecuteRule(String ruleCode, CachedRule selected) {
         if (!hasText(ruleCode)) {
             throw new IllegalArgumentException("调用规则编码不能为空");
@@ -277,6 +427,13 @@ class ClientRuleRuntimeInvoker {
         }
     }
 
+    /**
+     * 按模型及项目范围生成独立追踪号，记录修订和制品摘要。父子层级由调用方挂接。
+     *
+     * @param rule 提供规则身份和模型信息的缓存对象
+     * @param parentTraceId 调用方追踪号，根调用传 null，当前实现未写入追踪帧
+     * @return 初始状态为 RUNNING 的追踪帧
+     */
     private RuleTraceFrame createTraceFrame(CachedRule rule, String parentTraceId) {
         String modelType = rule == null || !hasText(rule.getModelType()) ? "SCRIPT" : rule.getModelType();
         Long ruleProjectId = rule == null ? null : rule.getProjectId();
@@ -302,6 +459,12 @@ class ClientRuleRuntimeInvoker {
         return trace;
     }
 
+    /**
+     * 进入根规则或子规则时更新脚本可见的规则身份，并清空已命中条件。
+     *
+     * @param rule 当前执行的规则
+     * @param traceId 本次规则调用的追踪号
+     */
     private void setRuleContext(CachedRule rule, String traceId) {
         Map<String, Object> context = new LinkedHashMap<>();
         context.put("code", rule == null ? null : rule.getRuleCode());
@@ -313,6 +476,12 @@ class ClientRuleRuntimeInvoker {
         RuntimeContextBridge.setRuleContext(context, Collections.<String>emptyList());
     }
 
+    /**
+     * 将脚本写入落到共享 Map，缺失或非映射的中间节点替换为新映射。
+     *
+     * @param path 以点分隔的字段路径
+     * @param value 写入末级字段的值
+     */
     @SuppressWarnings("unchecked")
     private void writeRuntimeValue(String path, Object value) {
         ExecutionFrame frame = currentFrame.get();
@@ -339,6 +508,12 @@ class ClientRuleRuntimeInvoker {
         }
     }
 
+    /**
+     * 优先使用客户端共享加载函数，否则先查本机缓存再向服务端拉取。
+     *
+     * @param ruleCode 规则调用编码
+     * @return 已解析的规则，未找到时为 null
+     */
     private CachedRule getCachedRule(String ruleCode) {
         if (codeRuleLoader != null) return codeRuleLoader.apply(ruleCode);
         CachedRule cached = l1Cache.get(ruleCode);
@@ -348,6 +523,13 @@ class ClientRuleRuntimeInvoker {
         return cached;
     }
 
+    /**
+     * 在循环调用异常中仅展示从首次重复节点开始的闭合路径。
+     *
+     * @param stack 当前调用栈，按根到叶排列
+     * @param next 即将重复调用的编码
+     * @return 用箭头连接的循环路径
+     */
     private static String buildCyclePath(Deque<String> stack, String next) {
         StringBuilder sb = new StringBuilder();
         boolean started = false;
@@ -365,10 +547,19 @@ class ClientRuleRuntimeInvoker {
         return sb.toString();
     }
 
+    /**
+     * 在解析规则编码、字段路径和模型类型前排除空值。
+     *
+     * @param value 待检查的文本
+     * @return 去掉首尾空白后仍有内容时为 true
+     */
     private static boolean hasText(String value) {
         return value != null && !value.trim().isEmpty();
     }
 
+    /**
+     * 当前线程一次根规则执行的状态，保存共享输入、规则调用栈、追踪树和本次已解析的子规则。
+     */
     private static class ExecutionFrame {
         private boolean traceEnabled;
         private final com.hengshucredit.rule.core.engine.RequestContext requestContext =

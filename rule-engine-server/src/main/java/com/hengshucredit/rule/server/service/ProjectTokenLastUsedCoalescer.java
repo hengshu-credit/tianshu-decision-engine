@@ -16,6 +16,7 @@ import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.TimeUnit;
 
+/** 合并同一令牌短时间内的访问时间更新，减少频繁写库。 */
 @Component
 public class ProjectTokenLastUsedCoalescer {
 
@@ -25,6 +26,12 @@ public class ProjectTokenLastUsedCoalescer {
     private final Cache<Long, Long> nextAllowedMillis;
     private final ScheduledExecutorService executor;
 
+    /**
+     * 初始化项目令牌最近使用合并器所需的协作组件。
+     *
+     * @param properties 当前环境的配置项
+     * @param tokenMapper 项目鉴权令牌数据访问接口
+     */
     public ProjectTokenLastUsedCoalescer(ExternalCallProperties properties,
                                          RuleProjectAuthTokenMapper tokenMapper) {
         this.properties = properties;
@@ -42,11 +49,18 @@ public class ProjectTokenLastUsedCoalescer {
         this.executor = Executors.newSingleThreadScheduledExecutor(factory);
     }
 
+    /** 启动项目令牌最近使用合并器。由容器在依赖注入完成后调用。 */
     @PostConstruct
     public void start() {
         executor.scheduleWithFixedDelay(this::safeFlush, 1L, 1L, TimeUnit.SECONDS);
     }
 
+    /**
+     * 暂存令牌最近一次成功访问的时间。调用入口见 {@code ProjectAuthService.authenticateBearerToken}。
+     *
+     * @param tokenId 令牌记录主键
+     * @param usedTime 已用时间
+     */
     public void touch(Long tokenId, LocalDateTime usedTime) {
         if (tokenId == null || usedTime == null) return;
         long nowMillis = usedTime.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli();
@@ -60,6 +74,7 @@ public class ProjectTokenLastUsedCoalescer {
         }
     }
 
+    /** 合并同一令牌的更新并批量写回数据库。调用入口见 {@code close}。 */
     void flush() {
         Map<Long, LocalDateTime> batch;
         synchronized (pending) {
@@ -76,6 +91,7 @@ public class ProjectTokenLastUsedCoalescer {
         }
     }
 
+    /** 定时写回令牌访问时间并隔离本次写入异常。 */
     private void safeFlush() {
         try {
             flush();
@@ -84,6 +100,7 @@ public class ProjectTokenLastUsedCoalescer {
         }
     }
 
+    /** 关闭项目令牌最近使用合并器，释放运行期间持有的资源。 */
     @PreDestroy
     public void close() {
         executor.shutdown();

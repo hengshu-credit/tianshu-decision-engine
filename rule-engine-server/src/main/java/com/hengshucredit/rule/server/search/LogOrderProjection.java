@@ -17,15 +17,26 @@ final class LogOrderProjection {
     private static final ObjectMapper JSON = new ObjectMapper();
     private static final List<String> INPUT_KEYS = List.of("request_id", "orderNo", "requestId",
             "applyNo", "applicationNo", "loanNo");
-    // Already queued, unclaimed rows will load the new projection on their first delivery.
-    // A claimed row needs a new external version so that an in-flight old bulk cannot win.
+    // 已排队但尚未领取的记录在首次发送时会读取新字段。
+    // 已领取的记录还需递增外部版本号，避免迟到的旧批次覆盖新内容。
     private static final String REQUEUE =
             " SET es_revision=es_revision+1,es_attempts=0,es_due_at=CURRENT_TIMESTAMP(6) WHERE ";
     private static final String CLAIMED_OR_DELIVERED = " AND (es_due_at IS NULL OR es_attempts>0)";
     private final JdbcTemplate jdbc;
 
+    /**
+     * 通过执行与实验记录关联日志的订单号检索字段。
+     *
+     * @param jdbc 查询日志原始记录的数据库入口
+     */
     LogOrderProjection(JdbcTemplate jdbc) { this.jdbc = jdbc; }
 
+    /**
+     * 只从原始输入的根属性提取非空文本或整数订单号，保留原大小写。
+     *
+     * @param input 执行输入的 JSON 文本
+     * @return 不超过 256 字符的订单号，无合法值时为 null
+     */
     static String orderNumber(String input) {
         if (input == null || input.isBlank()) return null;
         try {
@@ -43,12 +54,49 @@ final class LogOrderProjection {
         return null;
     }
 
+    /**
+     * 从根执行日志中领取的订单关联信息，用新旧单号判断是否重新投递下游日志。
+     *
+     * @param id 执行记录主键
+     * @param time 执行日志创建时间
+     * @param trace 根执行追踪号
+     * @param project 实际执行项目主键
+     * @param source 请求来源类型
+     * @param previous 此前保存的检索单号
+     * @param order 本次从输入提取的业务单号
+     */
     private record Root(long id, LocalDateTime time, String trace, Long project, String source,
                         String previous, String order) {}
+    /**
+     * 一条仍需核对关联的实验分组记录，支持早期缺少项目主键的日志。
+     *
+     * @param id 分组执行记录主键
+     * @param trace 子规则执行追踪号
+     * @param project 本次实际执行项目主键
+     * @param experiment 所属实验主键
+     * @param parent 父实验追踪号
+     */
     private record Group(long id, String trace, Long project, long experiment, String parent) {}
+    /**
+     * 唯一确定的实验父请求信息，用于向相关执行与调用日志补充检索维度。
+     *
+     * @param trace 实验执行追踪号
+     * @param requestKey 实验请求键，可作为关联的业务单号
+     */
     private record Experiment(String trace, String requestKey) {}
+    /**
+     * 从同项目根执行记录取得的关联信息，供调用日志沿用订单和实验归属。
+     *
+     * @param order 已提取的业务单号
+     * @param source 根执行的请求来源
+     */
     private record Identity(String order, String source) {}
 
+    /**
+     * 在独立批次锁读尚未处理的执行记录和实验分组，关联信息变化时重新排队相关日志。
+     *
+     * @param transaction 管理每批检查与重新排队的事务模板
+     */
     void prepare(TransactionTemplate transaction) {
         transaction.executeWithoutResult(status -> {
             var roots = jdbc.query("SELECT id,create_time,trace_id,execution_project_id,source,es_order_no,input_params"
@@ -85,6 +133,12 @@ final class LogOrderProjection {
         });
     }
 
+    /**
+     * 从实验执行状态和追踪登记核对旧日志的项目归属。
+     *
+     * @param group 项目归属缺失的实验分组记录
+     * @return 唯一确定的项目主键，缺少或冲突时为 null
+     */
     private Long historicalProject(Group group) {
         if (group.parent() == null) return null;
         var projects = jdbc.query("SELECT project_id FROM rule_experiment_execution_state WHERE experiment_trace_id=? AND experiment_id=?"
@@ -94,12 +148,26 @@ final class LogOrderProjection {
         return projects.size() == 1 ? projects.get(0) : null;
     }
 
+    /**
+     * 将同项目同一根追踪下已领取或已投递的调用记录重新排队。
+     *
+     * @param trace 根执行追踪号
+     * @param project 归属项目主键
+     */
     private void requeueCalls(String trace, Long project) {
         if (trace != null)
             jdbc.update("UPDATE rule_runtime_call_log" + REQUEUE + "es_order_trace_id=? AND project_id <=> ?"
                     + CLAIMED_OR_DELIVERED, trace, project);
     }
 
+    /**
+     * 仅当实验来源和项目内的子追踪能唯一定位父请求时关联实验。
+     *
+     * @param trace 子规则追踪号
+     * @param project 归属项目主键
+     * @param source 模拟接口来源标识
+     * @return 唯一父实验及其请求键，无法确定时为空列表
+     */
     private List<Experiment> experiments(String trace, Long project, String source) {
         if (trace == null || project == null || source == null
                 || !List.of("EXPERIMENT_LIVE", "EXPERIMENT_TEST", "EXPERIMENT_PRODUCTION").contains(source)) return List.of();
@@ -110,6 +178,15 @@ final class LogOrderProjection {
         return links.size() == 1 ? links : List.of();
     }
 
+    /**
+     * 将业务输入订单号及唯一父实验的请求键、追踪号补入执行文档。
+     *
+     * @param doc 接收检索字段的文档映射
+     * @param trace 当前执行追踪号
+     * @param project 归属项目主键
+     * @param source 模拟接口来源标识
+     * @param order 从原始输入提取的订单号
+     */
     void execution(Map<String,Object> doc, String trace, Long project, String source, String order) {
         var orders = new LinkedHashSet<String>();
         var traces = new LinkedHashSet<String>();
@@ -122,6 +199,13 @@ final class LogOrderProjection {
         if (!traces.isEmpty()) doc.put("experiment_trace_id", List.copyOf(traces));
     }
 
+    /**
+     * 共享锁读同项目最新一次根执行尝试，将订单和实验信息补到调用文档。
+     *
+     * @param doc 接收检索字段的文档映射
+     * @param root 所属根规则的追踪号
+     * @param project 归属项目主键
+     */
     void call(Map<String,Object> doc, String root, Long project) {
         if (root == null) return;
         // A new call may commit after prepare() has requeued the existing children but before its

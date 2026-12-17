@@ -22,6 +22,7 @@ from .wheelhouse import CPU_PROFILES, SCATTER, Wheelhouse, scope, wheel_name
 
 
 def atomic_json(path, value):
+    """将可序列化的 value 写入 path 同目录的临时文件，刷新到磁盘后原子替换目标，避免其他副本读到不完整的清单或作业状态。"""
     path.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as out:
         tmp = Path(out.name)
@@ -36,6 +37,9 @@ def atomic_json(path, value):
 
 
 def run(args, cwd=None, **settings):
+    """环境构建器传入命令参数列表 args、工作目录 cwd 和额外环境变量 settings。仅向 uv 传递受管索引凭据。
+    成功返回去除首尾空白的标准输出。非零退出时遮蔽诊断中的 URL 和索引密码并抛出 ValueError，超时上限 900 秒。
+    """
     # Jobs receive deployer-supplied uv networking settings, never model-supplied options.
     env = {k: v for k, v in os.environ.items() if k in {
         "PATH", "SYSTEMROOT", "TEMP", "TMP", "HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA",
@@ -56,11 +60,18 @@ def run(args, cwd=None, **settings):
 
 
 def interpreter(prefix):
+    """根据操作系统拼出虚拟环境 prefix 下的 Python 可执行文件路径，供安装依赖和启动 Worker 使用。"""
     return prefix / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
 
 
 class Environments:
+    """管理共享的冻结环境与每个节点的独立安装。build 返回项目可用的版本描述，resolve 通过版本 ID 取回描述和解释器。
+    相同内容可复用安装目录，版本 ID 还绑定所属项目和环境名。
+    """
     def __init__(self, root, version, installs=None):
+        """用 root 保存制品和目录记录，installs 指定节点安装位置，省略时落在 root 下。version 必须精确到 CPython 3.12 的补丁版本。
+        准备受管解释器和 SDK，计算基座摘要并按目标解释器偏好排列 Wheel 标签，后续构建和恢复都以此为准。
+        """
         self.root = Path(root).resolve()
         self.installs = Path(installs or self.root / "installed").resolve()
         self.installs.mkdir(exist_ok=True, parents=True)
@@ -85,6 +96,9 @@ class Environments:
         self.tags = {tag: i for i, tag in enumerate(taglist)}
 
     def _sdk(self):
+        """为当前 SDK 源码与构建配置查找已核验的 Wheel。缓存缺失或摘要不符时加锁离线构建，返回入库后的文件描述。
+        Wheel 摘要参与基座摘要计算，源码变动可能改变现有环境的可用性。
+        """
         source = Path(__file__).resolve().parent.parent / "tianshu"
         identity = hashed(b"".join((source / f).read_bytes().replace(b"\r\n", b"\n") for f in
                                    ("__init__.py", "pyproject.toml", "build_backend.py")))
@@ -109,13 +123,16 @@ class Environments:
             return row
 
     def register_wheel(self, project, path, expected=None):
+        """运维登记时将本地 path 和可选的批准摘要 expected 交给 Wheel 仓库核验，返回项目 project 的登记条目。项目 0 表示全局批准。"""
         return self.store.register(project, path, expected)
 
     def private_wheels(self, project):
+        """运维按 project 查询可用的私有 Wheel，返回全局与该项目的登记记录列表，每条带所属项目。"""
         return self.store.private(project)
 
     @staticmethod
     def requirements(values):
+        """构建前将 values 中至多 200 个依赖声明解析为规范字符串，去重排序后返回。拒绝直接 URL 和不符合要求的输入。"""
         if not isinstance(values, list) or len(values) > 200:
             raise ValueError("环境依赖最多 200 项")
         normalized = set()
@@ -129,6 +146,9 @@ class Environments:
         return sorted(normalized)
 
     def build(self, project, name, requirements, *, profile="custom"):
+        """为 project 下的环境名 name 合并 requirements 与 profile 模板，按受管来源解析依赖，冻结锁文件和目标平台 Wheel。
+        离线安装成功后发布并返回版本描述。id 用于按项目查找版本，envDigest 用于按内容复用制品和节点安装。
+        """
         project = scope(project)
         if profile not in CPU_PROFILES:
             raise ValueError("未知的 CPU 环境模板")
@@ -215,6 +235,9 @@ class Environments:
         return desc
 
     def _freeze_wheels(self, lock, inventory, selected):
+        """根据 uv 解析后的 lock 与目标安装清单 inventory，逐包确定实际使用的二进制文件。
+        selected 中已绑定的文件直接登记，其余按平台标签优先级选择并校验下载，返回包名、版本、文件名和摘要列表。
+        """
         all_packages = {(canonicalize_name(p["name"]), p["version"]): p for p in lock["package"]}
         result = []
         for name, version in sorted(inventory.items()):
@@ -243,6 +266,9 @@ class Environments:
         return result
 
     def _install(self, digest, env):
+        """按环境摘要 digest 锁定最终安装目录。已就绪时返回解释器路径，否则按 env 的锁文件及 Wheel 摘要离线重建。
+        安装清单与依赖关系核验通过后才写就绪标记，供后续恢复复用。
+        """
         prefix = self.installs / safe_digest(digest)
         ready = prefix / ".tianshu-ready"
         executable = interpreter(prefix)
@@ -270,6 +296,7 @@ class Environments:
         return executable
 
     def _verify_inventory(self, executable, env):
+        """对 executable 所属环境运行离线依赖检查，再与 env 的完整包名和版本列表比较。不一致时抛出 ValueError。"""
         run([self.uv, "--offline", "--no-config", "pip", "check", "--python", executable])
         inventory = json.loads(run([self.uv, "--offline", "--no-config", "pip", "list", "--python", executable,
                                     "--format", "json"]))
@@ -278,6 +305,7 @@ class Environments:
             raise ValueError("离线安装的完整依赖清单与冻结环境不一致")
 
     def catalog(self, project):
+        """控制台按 project 列举版本时，只返回当前基座兼容且属于该项目或全局的描述列表。"""
         result = []
         for path in sorted(self.catalog_dir.glob("*.json")):
             desc = json.loads(path.read_bytes())
@@ -286,6 +314,9 @@ class Environments:
         return result
 
     def verify(self, project, version_id):
+        """运维指定 project 和版本 ID version_id 后，先恢复环境，再逐一核验解释器归档、锁文件、项目配置、所有 Wheel 与安装清单。
+        失败时抛出异常，成功返回环境、基座、解释器与 SDK 的摘要，以及 Wheel 数量和清单核验结果。
+        """
         env, executable = self.resolve(project, version_id)
         digest = env["envDigest"]
         archive = self.root / "interpreters" / (env["interpreter"]["sha256"] + ".tar")
@@ -302,6 +333,9 @@ class Environments:
                 "sdkDigest": env["sdk"]["sha256"], "inventoryVerified": True}
 
     def resolve(self, project, version_id):
+        """模型加载时按项目 project 与版本 ID version_id 查找记录，复核归属、基座及内容摘要。
+        必要时在节点离线安装，返回版本描述和解释器路径。越权、版本缺失或摘要不符时拒绝加载。
+        """
         path = self.catalog_dir / (safe_digest(version_id) + ".json")
         if not path.exists():
             raise ValueError("未找到已发布的环境版本")

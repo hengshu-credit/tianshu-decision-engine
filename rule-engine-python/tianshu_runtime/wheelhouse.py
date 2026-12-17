@@ -1,4 +1,4 @@
-"""Operator-approved registries and project-scoped, content-addressed binary wheels."""
+"""按运维批准的软件源和项目归属管理二进制 Wheel，下载与离线安装共用按摘要定位的文件。"""
 
 import email
 import base64
@@ -35,19 +35,25 @@ SCATTER = {"linux_x86_64": "66d556de874e0e3d217a126ed6a3771e1c076311040fafa1a034
 
 
 def scope(value):
+    """在登记或选择 Wheel 前校验项目标识 value，返回范围为 0 到有符号 64 位整数上限的十进制字符串。0 代表全局，非法值抛出 ValueError。"""
     if not re.fullmatch(r"0|[1-9]\d{0,18}", str(value)) or int(value) > 2**63 - 1:
         raise ValueError("环境所属项目 ID 无效")
     return str(int(value))
 
 
 def wheel_name(filename):
+    """接收不含路径的 filename，校验后返回规范包名、版本、构建编号和兼容标签集合，供仓库比对元数据及平台。"""
     if not isinstance(filename, str) or Path(filename).name != filename or any(ch in filename for ch in "/\\:"):
         raise ValueError("Wheel 文件名无效")
     return parse_wheel_filename(filename)
 
 
 class Wheelhouse:
+    """将受管索引的下载策略和项目可用的私有 Wheel 汇集到共享仓库。环境构建器先选定本地候选，再按锁文件取回其余包。"""
     def __init__(self, root, atomic_json):
+        """root 为共享制品目录，atomic_json 是发布登记记录的写入函数。读取部署侧软件源配置，建立包名路由、下载主机和认证主机清单。
+        索引含凭据、授权主机越界或同一包绑定多个索引时拒绝初始化。
+        """
         self.root = root
         self.write_json = atomic_json
         config = {}
@@ -85,12 +91,14 @@ class Wheelhouse:
         self.hosts.update(host.lower() for host in config.get("wheelHosts", []))
 
     def _url(self, link):
+        """下载和跟随重定向前检查 link 的协议、主机和内嵌凭据。仅返回获准的 HTTPS 地址解析结果，否则抛出 ValueError。"""
         url = urlsplit(link)
         if url.scheme != "https" or url.netloc.lower() not in self.hosts or url.username or url.password:
             raise ValueError("Wheel 下载目标不在受管 HTTPS 地址清单内")
         return url
 
     def authorize(self, request):
+        """按 request 的目标主机选择索引。仅当该主机获准且用户名和密码齐备时为本次请求加认证头，返回原请求对象。"""
         host = self._url(request.full_url).netloc.lower()
         index = self.credentials.get(host)
         if index is not None:
@@ -102,10 +110,14 @@ class Wheelhouse:
         return request
 
     def path(self, entry):
+        """用 entry 中的文件名和 SHA-256 构造本地缓存路径。这里只校验两项格式，调用方读取前还需核验文件内容。"""
         wheel_name(entry["file"])
         return self.root / "wheels" / safe_digest(entry["sha256"]) / entry["file"]
 
     def fetch(self, entry, link, expected_size=None):
+        """按 entry 的文件名与摘要查找缓存。缺失时从批准的 link 下载，校验摘要、响应长度和可选的 expected_size 字节数。
+        成功后原子发布并返回路径。离线模式缓存不符时直接报错，仅在接收响应体前遇到指定连接中断才重试。
+        """
         self._url(link)
         target = self.path(entry)
         target.parent.mkdir(parents=True, exist_ok=True)
@@ -113,7 +125,11 @@ class Wheelhouse:
         authorize = self.authorize
 
         class SafeRedirect(HTTPRedirectHandler):
+            """下载器交给 urllib 的重定向处理器。每次跳转都按新目标重新核定下载权限和认证信息。"""
             def redirect_request(self, request, fp, code, msg, headers, newurl):
+                """urllib 传入原 request、响应流 fp、状态码 code、说明 msg、响应头 headers 与新地址 newurl。
+                先检查地址，再让父类决定能否重定向，返回按目标重新授权的请求或 None。
+                """
                 validate(newurl)
                 redirected = super().redirect_request(request, fp, code, msg, headers, newurl)
                 return authorize(redirected) if redirected is not None else None
@@ -158,6 +174,9 @@ class Wheelhouse:
         return target
 
     def store(self, path, expected=None):
+        """核验本地 path 和可选批准摘要 expected，检查归档路径、元数据及依赖来源。
+        内容按摘要入库后返回带平台标签及依赖声明的记录。项目可见性由 register 单独登记。
+        """
         path = Path(path)
         name, version, _, tags = wheel_name(path.name)
         if path.is_symlink() or not path.is_file() or not 0 < path.stat().st_size <= MAX_WHEEL:
@@ -201,6 +220,9 @@ class Wheelhouse:
         return entry
 
     def register(self, project, path, expected=None):
+        """将 path 对应的 Wheel 绑定到 project，可用 expected 限定批准摘要。返回已登记的元数据。
+        拒绝覆盖平台 SDK 或将同一项目内同名文件绑定到另一份内容。
+        """
         project = scope(project)
         entry = self.store(path, expected)
         if entry["name"] == "tianshu-model":
@@ -214,6 +236,7 @@ class Wheelhouse:
         return entry
 
     def private(self, project):
+        """查询 project 可使用的全部私有 Wheel。返回先全局、后项目的记录列表，全局记录的 projectId 为 None。"""
         records = []
         for owner in dict.fromkeys(["0", scope(project)]):
             for path in sorted((self.root / "private" / owner).glob("*.whl.json")):
@@ -221,6 +244,9 @@ class Wheelhouse:
         return records
 
     def select_private(self, project, requirements, tags):
+        """在 project 可见范围内按 requirements 的版本约束及 tags 的平台优先级选择 Wheel，并继续检查其依赖。
+        返回规范包名到入选记录的映射。无私有候选的包留给索引解析，已有候选却不兼容或最佳二进制不唯一时失败。
+        """
         records = self.private(project)
         constraints = {}
         result = {}

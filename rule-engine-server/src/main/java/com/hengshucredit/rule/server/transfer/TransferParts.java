@@ -16,14 +16,35 @@ enum TransferParts {
     private final String select;
     private final String insert;
 
+    /**
+     * 为预定义的表和归属列准备分块查询与批量插入语句。
+     *
+     * @param table 受控的分块表名
+     * @param owner 关联任务或方案的外键列名
+     */
     TransferParts(String table, String owner) {
         select = "SELECT part_index,content FROM " + table + " WHERE " + owner
                 + "=? AND part_index>=? AND part_index<? ORDER BY part_index";
         insert = "INSERT INTO " + table + "(" + owner + ",part_index,content) VALUES(?,?,?)";
     }
 
+    /**
+     * 一段按顺序持久化的归档内容，合并前核对序号和实际长度。
+     *
+     * @param index 从零开始的分块序号
+     * @param bytes 该分块的原始内容
+     */
     private record Part(int index, byte[] bytes) {}
 
+    /**
+     * 按窗口顺序读取归档分块，逐块检查索引连续性和预期长度。
+     *
+     * @param db 数据库读写入口
+     * @param id 任务或方案主键
+     * @param size 原文件总字节数
+     * @param out 接收完整文件内容的流
+     * @throws IOException 写入目标流失败
+     */
     void read(JdbcTemplate db, Object id, int size, OutputStream out) throws IOException {
         int count = count(size);
         for (int start = 0; start < count; start += WINDOW) {
@@ -41,6 +62,15 @@ enum TransferParts {
         }
     }
 
+    /**
+     * 依据预期大小分块并分批写入数据库，文件提前结束或有额外内容时中止。
+     *
+     * @param db 数据库读写入口
+     * @param id 任务或方案主键
+     * @param size 预期文件总字节数
+     * @param in 原始文件输入流
+     * @throws IOException 文件读取失败或实际大小不符
+     */
     void save(JdbcTemplate db, Object id, int size, InputStream in) throws IOException {
         int count = count(size);
         var batch = new ArrayList<Object[]>(WINDOW);
@@ -57,6 +87,12 @@ enum TransferParts {
         if (in.read() != -1) throw new IOException("配置包长度已变化");
     }
 
+    /**
+     * 按标准块大小向上取整计算分块数量。
+     *
+     * @param size 文件总字节数
+     * @return 正数分块总数
+     */
     private static int count(int size) {
         if (size <= 0) throw new IllegalArgumentException("配置包不能为空");
         return (size - 1) / TransferTaskStore.PART_SIZE + 1;

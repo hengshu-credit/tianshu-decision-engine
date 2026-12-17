@@ -24,23 +24,52 @@ final class ExternalApiPayloadCapturePolicy {
     private static final java.util.regex.Pattern SIMPLE_FIELD = java.util.regex.Pattern.compile("[A-Za-z_][A-Za-z0-9_]*");
     private static final Object WILDCARD = new Object();
 
+    /** 仅提供静态操作，禁止外部实例化。 */
     private ExternalApiPayloadCapturePolicy() { }
 
+    /**
+     * 校验外数报文留存规则。
+     *
+     * @param configJson 序列化的配置内容
+     */
     static void validate(String configJson) {
         parseConfig(configJson);
     }
 
+    /** 外数接口载荷采集策略使用的存储模式枚举。 */
     enum StorageMode { LEGACY, ORIGINAL_ONLY, PROCESSED_ONLY, BOTH }
 
+    /**
+     * 确定配置指定的报文存储方式。调用入口见 {@code ExternalApiInvokeService.compactPayload}。
+     *
+     * @param configJson 序列化的配置内容
+     * @param phase 阶段
+     * @return 存储模式
+     */
     static StorageMode storageMode(String configJson, String phase) {
         return mode(phaseConfig(parseConfig(configJson), phase));
     }
 
+    /**
+     * 解析留存模式。供 {@code capture} 使用。
+     *
+     * @param side 需要比较的一侧
+     * @return 存储模式
+     */
     private static StorageMode mode(JSONObject side) {
         String value = side.getString("storageMode");
         return value == null ? StorageMode.LEGACY : StorageMode.valueOf(value);
     }
 
+    /**
+     * 取得诊断副本中的原始正文。调用入口见 {@code ExternalApiInvokeService.doInvoke}。
+     *
+     * @param configJson 序列化的配置内容
+     * @param phase 阶段
+     * @param originalBody 原始请求体
+     * @param capture 采集
+     * @return 诊断副本中的原始正文，无可用值时返回 null
+     */
     static String originalBody(String configJson, String phase, String originalBody, Capture capture) {
         if (originalBody == null) return null;
         JSONObject config = parseConfig(configJson);
@@ -60,6 +89,14 @@ final class ExternalApiPayloadCapturePolicy {
         return null;
     }
 
+    /**
+     * 整理允许保留的原始正文。供 {@code originalBody} 使用。
+     *
+     * @param phaseConfig 阶段配置
+     * @param originalBody 原始请求体
+     * @param capture 采集
+     * @return 允许保留的原始正文，无可用值时返回 null
+     */
     private static String sanitizeOriginalBody(JSONObject phaseConfig, String originalBody, Capture capture) {
         List<FieldPolicy> policies = fieldPolicies(phaseConfig.get("oversizedFields"));
         if (policies.isEmpty()) return originalBody;
@@ -82,6 +119,16 @@ final class ExternalApiPayloadCapturePolicy {
         return JSON.toJSONString(structured);
     }
 
+    /**
+     * 按留存策略生成独立的报文副本。调用入口见 {@code ExternalApiInvokeService.capturePayload}。
+     *
+     * @param configJson 序列化的配置内容
+     * @param phase 阶段
+     * @param originalBody 原始请求体
+     * @param processedBody 已处理的请求体
+     * @param variables 可用变量集合
+     * @return 采集结果
+     */
     static Capture capture(String configJson, String phase, String originalBody,
                            Object processedBody, Map<String, Object> variables) {
         try {
@@ -164,11 +211,26 @@ final class ExternalApiPayloadCapturePolicy {
         }
     }
 
+    /**
+     * 按留存策略生成独立的报文副本。调用入口见 {@code ExternalApiInvokeService.capturePayload}。
+     *
+     * @param configJson 序列化的配置内容
+     * @param phase 阶段
+     * @param originalBody 原始请求体
+     * @param processedBody 已处理的请求体
+     * @return 采集结果
+     */
     static Capture capture(String configJson, String phase, String originalBody,
                            Object processedBody) {
         return capture(configJson, phase, originalBody, processedBody, Collections.emptyMap());
     }
 
+    /**
+     * 读取留存策略配置。供 {@code capture} 使用。
+     *
+     * @param configJson 序列化的配置内容
+     * @return 留存策略配置
+     */
     private static JSONObject parseConfig(String configJson) {
         if (configJson == null || configJson.isBlank()) return new JSONObject();
         try {
@@ -184,6 +246,13 @@ final class ExternalApiPayloadCapturePolicy {
         }
     }
 
+    /**
+     * 选择请求或响应阶段适用的配置。供 {@code capture} 使用。
+     *
+     * @param config 当前业务配置的字段和值
+     * @param phase 阶段
+     * @return 请求或响应阶段适用的配置
+     */
     private static JSONObject phaseConfig(JSONObject config, String phase) {
         Object value = config.get(phase);
         if (value == null) return new JSONObject();
@@ -229,17 +298,38 @@ final class ExternalApiPayloadCapturePolicy {
         return result;
     }
 
+    /**
+     * 判断是否启用了报文字段过滤。供 {@code capture} 使用。
+     *
+     * @param config 当前业务配置的字段和值，读取 {@code excludePaths}、{@code oversizedFields}、{@code maxFieldBytes}等字段
+     * @return 是否启用了报文字段过滤
+     */
     private static boolean hasFilters(JSONObject config) {
         return !stringList(config.get("excludePaths")).isEmpty()
                 || !fieldPolicies(config.get("oversizedFields")).isEmpty()
                 || integer(config.get("maxFieldBytes"), 0) > 0;
     }
 
+    /**
+     * 取得留存规则指向的字段路径。供 {@code capture} 使用。
+     *
+     * @param config 当前业务配置的字段和值
+     * @param key 查找或写入时使用的键
+     * @return 留存规则指向的字段路径
+     */
     private static String pathOf(JSONObject config, String key) {
         JSONObject decrypt = config.getJSONObject(key);
         return decrypt == null ? "$" : text(decrypt.get("path"), "$");
     }
 
+    /**
+     * 生成报文留存情况的元数据。供 {@code failed} 使用。
+     *
+     * @param omitted 当前流程省略的内容
+     * @param source 原始数据
+     * @param status 状态值
+     * @return 包含{@code status}、{@code source}、{@code omittedPaths}字段的映射
+     */
     private static Map<String, Object> metadata(Set<String> omitted, String source, String status) {
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("status", status);
@@ -248,6 +338,15 @@ final class ExternalApiPayloadCapturePolicy {
         return result;
     }
 
+    /**
+     * 只解密指定路径上的值。供 {@code capture} 使用。
+     *
+     * @param root 遍历的根节点
+     * @param path 需要定位的路径
+     * @param mode 处理模式
+     * @param key 查找或写入时使用的键
+     * @return 指定路径上的内容
+     */
     private static Object decryptAtPath(Object root, String path, String mode, String key) {
         List<Object> tokens = parsePath(path);
         if (tokens.isEmpty()) throw new IllegalArgumentException("报文解密路径无效: " + path);
@@ -259,6 +358,14 @@ final class ExternalApiPayloadCapturePolicy {
         return root;
     }
 
+    /**
+     * 解密留存配置指定的字段。供 {@code decryptAtPath} 使用。
+     *
+     * @param value 待处理的原值
+     * @param mode 处理模式
+     * @param key 查找或写入时使用的键
+     * @return 解密留存配置指定的字段
+     */
     private static Object decryptValue(Object value, String mode, String key) {
         if (!(value instanceof String)) throw new IllegalArgumentException("报文解密内容必须是字符串");
         try {
@@ -283,16 +390,34 @@ final class ExternalApiPayloadCapturePolicy {
         }
     }
 
+    /**
+     * 解析可按字段处理的JSON内容。供 {@code capture} 使用。
+     *
+     * @param value 转换前的原始值
+     * @return 可按字段处理的JSON内容，无可用值时返回 null
+     */
     private static Object parseJson(String value) {
         try { return JSON.parse(value); } catch (RuntimeException ignored) { return null; }
     }
 
+    /**
+     * 递归复制嵌套值，避免后续写入影响原对象。供 {@code capture} 使用。
+     *
+     * @param value 待处理的原值
+     * @return 深度副本，无可用值时返回 null
+     */
     private static Object deepCopy(Object value) {
         if (value == null) return null;
         if (value instanceof String || value instanceof Number || value instanceof Boolean) return value;
         return JSON.parse(JSON.toJSONString(value));
     }
 
+    /**
+     * 将策略配置解析成字符串列表。供 {@code capture} 使用。
+     *
+     * @param value 待处理的原值
+     * @return 字符串列表
+     */
     private static List<String> stringList(Object value) {
         if (value == null) return Collections.emptyList();
         if (!(value instanceof JSONArray) && !(value instanceof List)) {
@@ -307,12 +432,26 @@ final class ExternalApiPayloadCapturePolicy {
         return result;
     }
 
+    /**
+     * 读取整数形式的限制值。供 {@code capture} 使用。
+     *
+     * @param value 转换前的原始值
+     * @param fallback 未取得有效值时的备用值
+     * @return 整数形式的限制值
+     * @throws IllegalArgumentException maxFieldBytes 必须是整数
+     */
     private static int integer(Object value, int fallback) {
         if (value == null) return fallback;
         try { return new java.math.BigDecimal(String.valueOf(value)).intValueExact(); }
         catch (RuntimeException error) { throw new IllegalArgumentException("maxFieldBytes 必须是整数", error); }
     }
 
+    /**
+     * 拆分待处理的字段路径。供 {@code capture} 使用。
+     *
+     * @param value 转换前的原始值
+     * @return 路径列表
+     */
     private static List<Object> parsePath(String value) {
         if (value == null || value.isBlank() || !value.startsWith("$")) return Collections.emptyList();
         List<Object> tokens = new ArrayList<>();
@@ -353,6 +492,15 @@ final class ExternalApiPayloadCapturePolicy {
         return tokens;
     }
 
+    /**
+     * 删除目标路径上的敏感信息。供 {@code capture} 使用。
+     *
+     * @param current 当前生效的值
+     * @param tokens 令牌
+     * @param index 当前处理位置的下标
+     * @param originalPath 原始路径
+     * @param omitted 当前流程省略的内容
+     */
     private static void removeAtPath(Object current, List<Object> tokens, int index,
                                      String originalPath, Set<String> omitted) {
         if (index == tokens.size() - 1) return;
@@ -384,6 +532,12 @@ final class ExternalApiPayloadCapturePolicy {
         if (next != null) removeAtPath(next, tokens, index + 1, originalPath, omitted);
     }
 
+    /**
+     * 汇总逐字段的留存规则。供 {@code capture} 使用。
+     *
+     * @param value 待处理的原值
+     * @return 字段策略列表
+     */
     private static List<FieldPolicy> fieldPolicies(Object value) {
         if (value == null) return Collections.emptyList();
         if (!(value instanceof JSONArray) && !(value instanceof List)) {
@@ -407,6 +561,17 @@ final class ExternalApiPayloadCapturePolicy {
         return result;
     }
 
+    /**
+     * 将单条策略应用到对应字段。供 {@code capture} 使用。
+     *
+     * @param current 当前生效的值
+     * @param policy 本次生效的策略
+     * @param tokens 令牌
+     * @param index 当前处理位置的下标
+     * @param path 需要定位的路径
+     * @param omitted 当前流程省略的内容
+     * @param preservedPaths 保留的路径
+     */
     private static void applyFieldPolicy(Object current, FieldPolicy policy, List<Object> tokens,
                                          int index, String path, Set<String> omitted,
                                          Set<String> preservedPaths) {
@@ -457,6 +622,15 @@ final class ExternalApiPayloadCapturePolicy {
         }
     }
 
+    /**
+     * 限制超大字段占用的日志空间。供 {@code capture} 使用。
+     *
+     * @param current 当前生效的值
+     * @param maxBytes 最大字节数
+     * @param path 需要定位的路径
+     * @param omitted 当前流程省略的内容
+     * @param preservedPaths 保留的路径
+     */
     private static void trimLargeFields(Object current, int maxBytes, String path,
                                         Set<String> omitted, Set<String> preservedPaths) {
         if (current instanceof Map<?, ?> map) {
@@ -477,16 +651,37 @@ final class ExternalApiPayloadCapturePolicy {
         }
     }
 
+    /**
+     * 构造下一层字段的访问路径。供 {@code trimLargeFields} 使用。
+     *
+     * @param parent 上级
+     * @param key 查找或写入时使用的键
+     * @return 下一层字段的访问路径
+     */
     private static String childPath(String parent, Object key) {
         if (key instanceof Integer) return parent + "[" + key + "]";
         String name = String.valueOf(key);
         return SIMPLE_FIELD.matcher(name).matches() ? parent + "." + name : parent + "[" + JSON.toJSONString(name) + "]";
     }
 
+    /**
+     * 判断当前路径是否应保留原值。供 {@code trimLargeFields} 使用。
+     *
+     * @param path 需要定位的路径
+     * @param preservedPaths 保留的路径
+     * @return 当前路径是否应保留原值
+     */
     private static boolean isPreserved(String path, Set<String> preservedPaths) {
         return preservedPaths.stream().anyMatch(p -> path.equals(p) || path.startsWith(p + ".") || path.startsWith(p + "[") || p.startsWith(path + ".") || p.startsWith(path + "["));
     }
 
+    /**
+     * 按对象键或数组下标读取子项。供 {@code readAtPath} 使用。
+     *
+     * @param current 当前生效的值
+     * @param token 用于核验访问身份的令牌
+     * @return 当前对象属性或数组元素的值
+     */
     private static Object readChild(Object current, Object token) {
         if (current instanceof Map && token instanceof String) return ((Map<?, ?>) current).get(token);
         if (current instanceof List && token instanceof Integer) {
@@ -495,12 +690,29 @@ final class ExternalApiPayloadCapturePolicy {
         return null;
     }
 
+    /**
+     * 按留存配置中的路径取值。供 {@code decryptAtPath} 使用。
+     *
+     * @param root 遍历的根节点
+     * @param tokens 令牌
+     * @param index 当前处理位置的下标
+     * @return 指定路径上的内容
+     */
     private static Object readAtPath(Object root, List<Object> tokens, int index) {
         if (index == tokens.size() - 1) return root;
         Object next = readChild(root, tokens.get(index + 1));
         return next == null ? null : readAtPath(next, tokens, index + 1);
     }
 
+    /**
+     * 将字段替换为处理后的值。供 {@code decryptAtPath} 使用。
+     *
+     * @param root 遍历的根节点
+     * @param tokens 令牌
+     * @param index 当前处理位置的下标
+     * @param value 待处理的原值
+     * @return 本次操作是否成功
+     */
     private static boolean replaceAtPath(Object root, List<Object> tokens, int index, Object value) {
         if (index + 1 == tokens.size() - 1) {
             Object token = tokens.get(index + 1);
@@ -521,17 +733,59 @@ final class ExternalApiPayloadCapturePolicy {
         return next != null && replaceAtPath(next, tokens, index + 1, value);
     }
 
+    /**
+     * 取得输入的文本表示。供 {@code pathOf} 使用。
+     *
+     * @param value 待检查或整理的文本，可为空
+     * @param fallback 未取得有效值时的备用值
+     * @return 输入的文本表示
+     */
     private static String text(Object value, String fallback) { return value == null ? fallback : String.valueOf(value).trim(); }
 
+    /**
+     * 封装外数接口载荷采集策略使用的字段策略。
+     *
+     * @param path 需要定位的路径
+     * @param store 是否存储
+     */
     private record FieldPolicy(String path, boolean store) { }
 
+    /** 外数接口载荷采集策略使用的采集结果。 */
     static final class Capture {
         private final String capturedBody;
         private final Map<String, Object> metadata;
+        /**
+         * 构造采集，供外数接口载荷采集策略使用。
+         *
+         * @param capturedBody 采集结果请求体
+         * @param metadata 关联元数据
+         */
         private Capture(String capturedBody, Map<String, Object> metadata) { this.capturedBody = capturedBody; this.metadata = metadata; }
+        /**
+         * 标记本次没有可用的原始报文。
+         *
+         * @param source 原始数据
+         * @return 采集结果
+         */
         static Capture unavailable(String source) { return new Capture(null, ExternalApiPayloadCapturePolicy.metadata(Collections.<String>emptySet(), source, "UNAVAILABLE")); }
+        /**
+         * 记录报文采集失败的原因。
+         *
+         * @param message 返回或记录的提示信息
+         * @return 采集结果
+         */
         static Capture failed(String message) { Map<String, Object> m = ExternalApiPayloadCapturePolicy.metadata(Collections.<String>emptySet(), "", "FAILED"); m.put("message", message == null ? "报文留存处理失败" : message); return new Capture(null, m); }
+        /**
+         * 返回本次已经留存的正文。
+         *
+         * @return 本次已经留存的正文
+         */
         String capturedBody() { return capturedBody; }
+        /**
+         * 生成报文留存情况的元数据。
+         *
+         * @return 报文留存情况的元数据
+         */
         Map<String, Object> metadata() { return metadata; }
     }
 }

@@ -34,7 +34,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 
-/** 测试专用静态预期比较。只解释字段ID、比较方式和字面量，不编译或执行QL。 */
+/** 仅在固定用例测试中静态比较预期。只解释字段主键、比较方式和字面量，禁止将预期配置作为 QL 执行。 */
 @Service
 public class RuleTestExpectationService {
     private static final Object MISSING = new Object();
@@ -51,6 +51,15 @@ public class RuleTestExpectationService {
     private static final ObjectWriter EXECUTION_SNAPSHOT_WRITER = JSON_READER.copy()
             .addMixIn(RuleResult.class, ExecutionSnapshotMixin.class)
             .writer(new SimpleFilterProvider().addFilter("executionSnapshot", new SimpleBeanPropertyFilter() {
+                /**
+                 * 序列化快照时只跳过根执行对象的追踪属性，嵌套业务结果中的同名字段仍保留。
+                 *
+                 * @param bean 当前序列化对象
+                 * @param generator JSON输出生成器
+                 * @param provider 含根快照标记的序列化上下文
+                 * @param writer 当前属性对应的写入器
+                 * @throws Exception 序列化预期值字段失败
+                 */
                 @Override public void serializeAsField(Object bean, JsonGenerator generator,
                         SerializerProvider provider, PropertyWriter writer) throws Exception {
                     if (bean == provider.getAttribute(SNAPSHOT_ROOT) && "traces".equals(writer.getName())) return;
@@ -61,17 +70,34 @@ public class RuleTestExpectationService {
     private static final Set<String> OPERATORS = Set.of("==", "!=", ">", ">=", "<", "<=", "between", "not_between",
             "in", "not_in", "contains", "not_contains", "contains_any", "contains_all", "is_null", "not_null", "is_missing", "exists");
 
+    /**
+     * 用例保存前检查非空预期配置的版本、模式及比较项。
+     *
+     * @param expectationJson 固定用例保存的预期配置JSON
+     */
     public void validateConfiguration(String expectationJson) {
         if (expectationJson == null) return;
         configuration(expectationJson);
     }
 
+    /**
+     * 决定执行后是否还需解析输出契约，快照比较无需额外字段查询。
+     *
+     * @param expectationJson 固定用例保存的预期配置JSON
+     * @return 是否为字段预期模式
+     */
     public boolean needsOutputSchema(String expectationJson) {
         if (expectationJson == null) return false;
         try { return "FIELDS".equals(object(parse(expectationJson), "预期配置格式无效").get("mode")); }
         catch (IllegalArgumentException invalid) { return false; }
     }
 
+    /**
+     * 从测试请求取出 params 对象，未提供时初始化空输入。
+     *
+     * @param requestJson 用例保存的请求报文
+     * @return 可独立使用的参数映射
+     */
     @SuppressWarnings("unchecked")
     public Map<String, Object> requestParams(String requestJson) {
         Map<String, Object> request = object(parse(requestJson), "请求报文必须是JSON对象");
@@ -79,10 +105,23 @@ public class RuleTestExpectationService {
         return new LinkedHashMap<>(object(request.get("params"), "请求params必须是JSON对象"));
     }
 
+    /**
+     * 按对象结构读取用例配置或预期数据，错误提示中指明报文用途。
+     *
+     * @param json 请求或预期JSON原文
+     * @param label 用于定位错误的业务名称
+     * @return 已解析的 JSON 对象
+     */
     public Map<String, Object> readJsonObject(String json, String label) {
         return object(parse(json), label + "必须是JSON对象");
     }
 
+    /**
+     * 在选择测试项目时读取请求中的项目主键，拒绝非法整数。
+     *
+     * @param requestJson 用例保存的请求报文
+     * @return 显式项目主键，未指定时为空
+     */
     public Long requestProjectId(String requestJson) {
         Object value = readJsonObject(requestJson, "请求报文").get("projectId");
         if (value == null) return null;
@@ -90,12 +129,23 @@ public class RuleTestExpectationService {
         catch (NumberFormatException invalid) { throw new IllegalArgumentException("项目ID必须是有效整数"); }
     }
 
+    /**
+     * 为保存断言和响应生成合法的 JSON 文本，序列化失败时报告格式错误。
+     *
+     * @param value 待序列化的比较值
+     * @return 对应的 JSON 文本
+     */
     public String writeJson(Object value) {
         try { return JSON_READER.writeValueAsString(value); }
         catch (Exception invalid) { throw new IllegalArgumentException("结果无法保存为有效JSON"); }
     }
 
-    /** 业务结果快照沿用结果封装，不是HTTP原文；调试追踪由DTO.execution单独携带。 */
+    /**
+     * 沿用业务响应封装生成预期快照，调试追踪由执行对象单独携带，避免纳入 HTTP 传输或追踪差异。
+     *
+     * @param execution 服务端实际执行结果
+     * @return 可供后续比较的执行结果 JSON
+     */
     public String writeExecutionSnapshot(RuleResult execution) {
         try {
             // ObjectWriter属性属于本次写入，不修改共享执行对象或通用ObjectMapper。
@@ -105,9 +155,19 @@ public class RuleTestExpectationService {
         }
     }
 
+    /** 为执行快照专用序列化器声明过滤规则，使常规接口的追踪返回保持原样。 */
     @JsonFilter("executionSnapshot")
     private abstract static class ExecutionSnapshotMixin { }
 
+    /**
+     * 按配置选择跳过、逐字段核验或整份快照比较，分别报告未配置、执行失败和预期无效。
+     *
+     * @param expectationJson 固定用例保存的预期配置JSON
+     * @param expectedResponseJson 保存的业务响应快照
+     * @param actualResponseJson 当前执行生成的响应快照
+     * @param outputs 同一测试目标已经解析的输出字段
+     * @return 本次验证状态、具体检查及诊断
+     */
     public TestExpectationResult evaluate(String expectationJson, String expectedResponseJson,
                                           String actualResponseJson, List<ResolvedField> outputs) {
         try {
@@ -144,6 +204,13 @@ public class RuleTestExpectationService {
         }
     }
 
+    /**
+     * 比较预期与实际的业务结果，递归定位差异并最多展示一百项。
+     *
+     * @param expectedJson 保存的预期快照
+     * @param actualJson 当前执行快照
+     * @return 一致性结论、差异列表及是否截断
+     */
     public TestExpectationResult compareSnapshots(String expectedJson, String actualJson) {
         try {
             if (expectedJson == null || expectedJson.isBlank()) return result("NOT_CONFIGURED", "未保存JSON预期快照");
@@ -170,6 +237,12 @@ public class RuleTestExpectationService {
         }
     }
 
+    /**
+     * 核对配置版本与模式，字段模式逐项检查稳定引用、操作符和字面量，上限一百项。
+     *
+     * @param json 待解析的预期配置
+     * @return 供后续比较的配置对象
+     */
     private Map<String, Object> configuration(String json) {
         Map<String, Object> config = object(parse(json), "预期配置必须是JSON对象");
         if (!(config.get("version") instanceof Number version) || decimal(version).compareTo(BigDecimal.ONE) != 0) {
@@ -192,6 +265,13 @@ public class RuleTestExpectationService {
         return config;
     }
 
+    /**
+     * 用类型与主键在本次输出中精确定位，缺失、歧义、字段类型变化或没有路径时提示重选。
+     *
+     * @param check 当前断言定义
+     * @param outputs 同一测试目标已经解析的输出字段
+     * @return 唯一可读取的实际输出字段
+     */
     private ResolvedField resolveOutput(Map<String, Object> check, List<ResolvedField> outputs) {
         long id = refId(check.get("refId"));
         String refType = text(check.get("refType"));
@@ -206,6 +286,12 @@ public class RuleTestExpectationService {
         return field;
     }
 
+    /**
+     * 按输出类型限制比较方式，防止在不支持的类型上排序、匹配或判断区间。
+     *
+     * @param type 字段声明的值类型
+     * @param operator 预期比较方式
+     */
     private void validateOperator(String type, String operator) {
         if (VALUE_FREE.contains(operator) || "==".equals(operator) || "!=".equals(operator)) return;
         boolean allowed;
@@ -217,6 +303,12 @@ public class RuleTestExpectationService {
         if (!allowed) throw new IllegalArgumentException("该数据类型不支持所选比较方式");
     }
 
+    /**
+     * 校验预期配置保存的字段标识是正整数，避免按名称反查。
+     *
+     * @param value 断言中的原始引用ID
+     * @return 可用于精确定位的字段主键
+     */
     private long refId(Object value) {
         try {
             long id = Long.parseLong(String.valueOf(value));
@@ -225,6 +317,14 @@ public class RuleTestExpectationService {
         throw new IllegalArgumentException("请选择具有稳定ID的输出字段");
     }
 
+    /**
+     * 解析比较符要求的固定值、集合或闭区间，并检查区间上下界顺序。
+     *
+     * @param operandValue 预期操作数或区间定义
+     * @param type 字段声明的值类型
+     * @param operator 预期比较方式
+     * @return 已转换到指定类型的比较依据
+     */
     private Object expected(Object operandValue, String type, String operator) {
         Map<String, Object> operand = object(operandValue, "请填写预期值");
         if ("between".equals(operator) || "not_between".equals(operator)) {
@@ -253,6 +353,12 @@ public class RuleTestExpectationService {
         return literalOperand(operand);
     }
 
+    /**
+     * 仅接受固定字面量及将字符串常量显式转为数字的写法，拒绝字段引用、函数或可执行脚本。
+     *
+     * @param operand 保存的字面量节点
+     * @return 已解析的常量值
+     */
     private Object literalOperand(Map<String, Object> operand) {
         if ("CAST".equals(operand.get("kind")) && "NUMBER".equals(operand.get("targetType"))) {
             Map<String, Object> raw = object(operand.get("operand"), "数值预期格式无效");
@@ -263,6 +369,13 @@ public class RuleTestExpectationService {
         return literal(operand.get("value"), text(operand.get("valueType")));
     }
 
+    /**
+     * 根据声明类型解析数字、布尔、日期和复合 JSON，格式不合法时拒绝比较。
+     *
+     * @param value 原始预期值
+     * @param type 字段声明的值类型
+     * @return 与预期声明匹配的值
+     */
     private Object literal(Object value, String type) {
         if (value == null) return null;
         if (numeric(type)) return decimal(value);
@@ -280,6 +393,15 @@ public class RuleTestExpectationService {
         return String.valueOf(value);
     }
 
+    /**
+     * 先区分字段缺失与显式空值，再执行相等、集合、包含或区间判断，空值不会因否定条件自动通过。
+     *
+     * @param actual 按输出路径取得的实际值或缺失标记
+     * @param expected 已解析的期望值
+     * @param type 字段声明的值类型
+     * @param operator 预期比较方式
+     * @return 实际字段是否满足断言
+     */
     private boolean matches(Object actual, Object expected, String type, String operator) {
         if ("is_missing".equals(operator)) return actual == MISSING;
         if ("exists".equals(operator)) return actual != MISSING;
@@ -322,12 +444,26 @@ public class RuleTestExpectationService {
         };
     }
 
+    /**
+     * 将日期统一为毫秒时间戳、数字统一为十进制数后比较。
+     *
+     * @param left 比较左侧的值
+     * @param right 比较右侧的值
+     * @param type 字段声明的值类型
+     * @return 负数为小于，零为相等，正数为大于
+     */
     private int ordered(Object left, Object right, String type) {
         if (dateType(type)) return Long.compare(dateMillis(left), dateMillis(right));
         if (!numeric(type) || !(left instanceof Number) || !(right instanceof Number)) throw new IllegalArgumentException("大小和区间比较要求实际输出与预期为数值或日期");
         return decimal(left).compareTo(decimal(right));
     }
 
+    /**
+     * 接受整数毫秒时间戳和支持的日期时间文本，严格解析日期，避免截断小数。
+     *
+     * @param value 实际输出或预期中的时间值
+     * @return 自 Unix 纪元起的毫秒数
+     */
     private long dateMillis(Object value) {
         if (value instanceof Number) {
             try { return decimal(value).longValueExact(); }
@@ -349,9 +485,21 @@ public class RuleTestExpectationService {
         throw new IllegalArgumentException("日期预期或实际输出格式无效");
     }
 
+    /**
+     * 判断声明类型是否采用精确数字比较。
+     *
+     * @param type 字段声明的值类型
+     * @return 是否属于数值类型
+     */
     private boolean numeric(String type) {
         return Set.of("NUMBER", "BYTE", "SHORT", "INT", "INTEGER", "LONG", "FLOAT", "DOUBLE", "DECIMAL", "BIGDECIMAL", "PROBABILITY").contains(type.toUpperCase(Locale.ROOT));
     }
+    /**
+     * 将平台类型别名归入相同的断言比较类别。
+     *
+     * @param type 字段声明的值类型
+     * @return 数值、日期、布尔等比较类别
+     */
     private String family(String type) {
         if (numeric(type)) return "NUMBER";
         if (dateType(type)) return "DATE";
@@ -363,6 +511,13 @@ public class RuleTestExpectationService {
             default -> type.toUpperCase(Locale.ROOT);
         };
     }
+    /**
+     * 对照声明检查实际值结构和可解析性，避免用错误的运行类型通过断言。
+     *
+     * @param value 待校验的实际输出
+     * @param type 字段声明的值类型
+     * @return 当前值能否按声明的类型比较
+     */
     private boolean actualTypeMatches(Object value, String type) {
         return switch (family(type)) {
             case "NUMBER" -> value instanceof Number;
@@ -377,12 +532,32 @@ public class RuleTestExpectationService {
             default -> false;
         };
     }
+    /**
+     * 检查比较时是否需要把时间字段统一到毫秒。
+     *
+     * @param type 字段声明的值类型
+     * @return 是否为支持的日期或时间类型
+     */
     private boolean dateType(String type) { return Set.of("DATE", "DATETIME", "TIMESTAMP", "LOCALDATE", "LOCALDATETIME").contains(type.toUpperCase(Locale.ROOT)); }
+    /**
+     * 以十进制精度读取数值，不经二进制浮点中转。
+     *
+     * @param value 需要比较的数字或数值文本
+     * @return 可用于精确比较的数值
+     */
     private BigDecimal decimal(Object value) {
         try { return new BigDecimal(String.valueOf(value).trim()); }
         catch (RuntimeException invalid) { throw new IllegalArgumentException("请输入有效且可精确比较的数字"); }
     }
 
+    /**
+     * 在深度限制内递归比较对象键、数组顺序与数值，数字按值而非文本精度判断。
+     *
+     * @param left 比较左侧的值
+     * @param right 比较右侧的值
+     * @param depth 当前嵌套深度
+     * @return 两侧数据是否等价
+     */
     private boolean same(Object left, Object right, int depth) {
         if (depth > 128) throw new IllegalArgumentException("JSON嵌套超过可比较深度");
         if (left == right) return true;
@@ -399,6 +574,12 @@ public class RuleTestExpectationService {
         return left.equals(right);
     }
 
+    /**
+     * 在生成差异前限制快照嵌套深度，超过可比较范围时拒绝继续。
+     *
+     * @param value 当前快照节点
+     * @param depth 当前嵌套深度
+     */
     private void validateSnapshotDepth(Object value, int depth) {
         if (depth > 128) throw new IllegalArgumentException("JSON嵌套超过可比较深度");
         if (value instanceof Map<?, ?> object) {
@@ -408,6 +589,15 @@ public class RuleTestExpectationService {
         }
     }
 
+    /**
+     * 按对象属性或数组下标向下比较，记录不同位置和两侧值，达到上限后标记截断。
+     *
+     * @param expected 当前层预期值
+     * @param actual 当前层实际值
+     * @param path 当前字段或数组项路径
+     * @param result 累积差异与截断标志的校验结果
+     * @param depth 当前嵌套深度
+     */
     private void appendDiffs(Object expected, Object actual, String path, TestExpectationResult result, int depth) {
         if (same(expected, actual, depth)) return;
         if (result.getDiffs().size() >= MAX_DIFFS) { result.setTruncated(true); return; }
@@ -424,6 +614,12 @@ public class RuleTestExpectationService {
         }
     }
 
+    /**
+     * 只选取执行成功标志、业务输出与错误信息，排除可变的运行诊断。
+     *
+     * @param value 已解开响应外层的数据
+     * @return 参与整份快照比较的稳定属性
+     */
     private Map<String, Object> comparable(Map<String, Object> value) {
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("success", value.containsKey("success") ? value.get("success") : MISSING);
@@ -432,10 +628,23 @@ public class RuleTestExpectationService {
         result.put("errorMessage", error == null ? "" : error);
         return result;
     }
+    /**
+     * 兼容规则、模型及变量等执行结果使用的不同输出键。
+     *
+     * @param value 执行结果映射
+     * @return 首先命中的结果值，无字段时为缺失标记
+     */
     private Object output(Map<String, Object> value) {
         for (String key : List.of("result", "outputs", "value", "resolvedValue")) if (value.containsKey(key)) return value.get(key);
         return MISSING;
     }
+    /**
+     * 优先按完整键读取字段，未命中时沿点分路径逐层解析，保留显式空值。
+     *
+     * @param value 当前执行输出
+     * @param path 由契约确定的读取路径
+     * @return 实际结果或缺失标记
+     */
     private Object pathValue(Object value, String path) {
         if (!(value instanceof Map<?, ?> root) || path == null) return MISSING;
         if (root.containsKey(path)) return root.get(path);
@@ -446,23 +655,69 @@ public class RuleTestExpectationService {
         }
         return current;
     }
+    /**
+     * 使用测试专用 JSON 读取器解析原文，拒绝空内容及不可支持的数字。
+     *
+     * @param json 待检查的JSON文本
+     * @return 对象、数组或对应的 JSON 标量
+     */
     private Object parse(String json) {
         if (json == null || json.isBlank()) throw new IllegalArgumentException("JSON内容不能为空");
         try { return JSON_READER.readValue(json, Object.class); }
         catch (Exception invalid) { throw new IllegalArgumentException("JSON格式无效或数字超出支持范围"); }
     }
+    /**
+     * 兼容带 data 的统一响应与直接保存的执行对象。
+     *
+     * @param value 解析后的响应根节点
+     * @return 实际用于检查的业务数据映射
+     */
     private Map<String, Object> payload(Object value) {
         Map<String, Object> root = object(value, "执行结果快照必须是JSON对象");
         return root.get("data") instanceof Map<?, ?> ? object(root.get("data"), "执行结果格式无效") : root;
     }
+    /**
+     * 读取预期或结果属性前强制检查对象结构。
+     *
+     * @param value 待检查节点
+     * @param error 类型不符时显示的业务原因
+     * @return 可按字段名读取的原映射
+     */
     @SuppressWarnings("unchecked")
     private Map<String, Object> object(Object value, String error) {
         if (!(value instanceof Map<?, ?>)) throw new IllegalArgumentException(error);
         return (Map<String, Object>) value;
     }
+    /**
+     * 在遍历比较项或集合预期前检查数组类型。
+     *
+     * @param value 待检查节点
+     * @param error 类型不符时显示的业务原因
+     * @return 可按顺序读取的原列表
+     */
     private List<?> list(Object value, String error) { if (!(value instanceof List<?> values)) throw new IllegalArgumentException(error); return values; }
+    /**
+     * 统一可选标识与模式字段的文本形式。
+     *
+     * @param value 配置属性值
+     * @return 字段字符串，空引用返回空串
+     */
     private String text(Object value) { return value == null ? "" : String.valueOf(value); }
+    /**
+     * 选择结果展示或读取所用的优先名称。
+     *
+     * @param first 首选文本
+     * @param second 后备文本
+     * @return 首项非空白时取首项，否则取后备项
+     */
     private String firstText(String first, String second) { return first == null || first.isBlank() ? second : first; }
+    /**
+     * 为未配置、无法执行或格式异常等分支快速生成校验结论。
+     *
+     * @param status 校验状态码
+     * @param message 面向调用方的问题说明
+     * @return 已填写状态和原因的预期校验结果
+     */
     private TestExpectationResult result(String status, String message) {
         TestExpectationResult result = new TestExpectationResult(); result.setStatus(status); result.setMessage(message); return result;
     }

@@ -24,7 +24,12 @@ public enum TransferResourceType {
     public final String nameField;
     public final String permissionModule;
 
-    /** 仅用于包内清单预检。绑定已有资源后按目标库中的来源和类型再次精确授权。 */
+    /**
+     * 仅用于包内清单预检。绑定已有资源后按目标库中的来源和类型再次精确授权。
+     *
+     * @param source 源资源配置
+     * @return 当前资源可能对应的查看权限码，变量来源缺失时覆盖变量与常量
+     */
     java.util.List<String> viewPermissions(java.util.Map<String,Object> source) {
         String module = this == VARIABLE && "CONSTANT".equals(source.get("varSource")) ? "constant" : permissionModule;
         if (this == VARIABLE && !source.containsKey("varSource"))
@@ -35,6 +40,14 @@ public enum TransferResourceType {
         };
     }
 
+    /**
+     * 登记资源的受控表名、展示属性和权限模块。
+     *
+     * @param table 业务表名
+     * @param codeField 编码属性
+     * @param nameField 名称属性
+     * @param permissionModule 模块权限前缀
+     */
     TransferResourceType(String table, String codeField, String nameField, String permissionModule) {
         this.table = table;
         this.codeField = codeField;

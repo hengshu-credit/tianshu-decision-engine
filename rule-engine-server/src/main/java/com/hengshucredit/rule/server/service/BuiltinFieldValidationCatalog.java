@@ -9,6 +9,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
 
+/** 提供平台内置字段校验规则的定义和身份判断。 */
 public final class BuiltinFieldValidationCatalog {
 
     private static final Set<String> RESERVED_CODES = Collections.unmodifiableSet(
@@ -26,9 +27,15 @@ public final class BuiltinFieldValidationCatalog {
                     "builtin_ip_address"
             )));
 
+    /** 仅提供静态操作，禁止外部实例化。 */
     private BuiltinFieldValidationCatalog() {
     }
 
+    /**
+     * 提供平台内置校验规则清单。调用入口见 {@code BuiltinFieldValidationMetadataInitializer.initialize}。
+     *
+     * @return 字段校验规则列表
+     */
     static List<RuleFieldValidation> definitions() {
         List<RuleFieldValidation> definitions = new ArrayList<>();
         definitions.add(rule("builtin_required", "必填", "REQUIRED", null,
@@ -62,12 +69,29 @@ public final class BuiltinFieldValidationCatalog {
         return definitions;
     }
 
+    /**
+     * 取得业务配置不能占用的内置编码。
+     *
+     * @return 业务配置不能占用的内置编码集合
+     */
     public static Set<String> reservedCodes() { return RESERVED_CODES; }
 
+    /**
+     * 判断是否为保留编码。
+     *
+     * @param code 业务编码
+     * @return 是否为保留编码
+     */
     public static boolean isReservedCode(String code) {
         return code != null && RESERVED_CODES.contains(code);
     }
 
+    /**
+     * 判断字段校验规则是否属于平台内置定义。调用入口见 {@code RuleFieldValidationService.deleteRule}。
+     *
+     * @param rule 当前规则配置
+     * @return 字段校验规则是否属于平台内置定义
+     */
     public static boolean isBuiltin(RuleFieldValidation rule) {
         return rule != null
                 && RuleFieldValidationService.SCOPE_GLOBAL.equals(rule.getScope())
@@ -75,11 +99,32 @@ public final class BuiltinFieldValidationCatalog {
                 && isReservedCode(rule.getValidationCode());
     }
 
+    /**
+     * 创建基于正则表达式的校验定义。供 {@code definitions} 使用。
+     *
+     * @param code 业务编码
+     * @param name 配置名称
+     * @param pattern 模式
+     * @param errorMessage 失败的具体说明
+     * @param description 业务说明
+     * @return 字段校验规则
+     */
     private static RuleFieldValidation regex(String code, String name, String pattern,
                                              String errorMessage, String description) {
         return rule(code, name, "REGEX", pattern, errorMessage, description);
     }
 
+    /**
+     * 组装单条内置校验规则的元数据。供 {@code regex} 使用。
+     *
+     * @param code 业务编码
+     * @param name 配置名称
+     * @param type 用于选择处理分支的类型
+     * @param value 待处理的原值
+     * @param errorMessage 失败的具体说明
+     * @param description 业务说明
+     * @return 字段校验规则
+     */
     private static RuleFieldValidation rule(String code, String name, String type, String value,
                                             String errorMessage, String description) {
         RuleFieldValidation rule = new RuleFieldValidation();

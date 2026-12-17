@@ -10,13 +10,26 @@ import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 import java.util.LinkedHashMap;
 
-/** Bounded local copies of immutable database files too large for the heap cache. */
+/** 为大文件提供有容量限制的本地缓存，读取时按内容摘要核对文件。 */
 final class VerifiedFileCache implements AutoCloseable {
     private static final int BLOCK_BYTES = 64 * 1024;
+    /**
+     * 封装已核验文件缓存使用的条目。
+     *
+     * @param file 文件
+     * @param size 处理数量或容量上限
+     */
     private record Entry(FileChannel file, int size) { }
     private final LinkedHashMap<String, Entry> entries = new LinkedHashMap<>(16, 0.75f, true);
     private long bytes;
 
+    /**
+     * 读取节点上已验证的文件缓存。调用入口见 {@code ModelFileStore.verifiedRead}。
+     *
+     * @param key 查找或写入时使用的键
+     * @param digest 用于核对内容一致性的摘要
+     * @return 读取的字节数组，无可用值时返回 null
+     */
     synchronized byte[] read(String key, String digest) {
         Entry entry = entries.get(key);
         if (entry == null) return null;
@@ -37,6 +50,14 @@ final class VerifiedFileCache implements AutoCloseable {
         return null;
     }
 
+    /**
+     * 核对缓存内容是否匹配预期摘要。调用入口见 {@code ModelFileStore.fromVerifiedSnapshot}。
+     *
+     * @param key 查找或写入时使用的键
+     * @param digest 用于核对内容一致性的摘要
+     * @param length 数据长度
+     * @return 缓存内容是否匹配预期摘要
+     */
     synchronized boolean verifies(String key, String digest, int length) {
         Entry entry = entries.get(key);
         if (entry == null) return false;
@@ -64,6 +85,15 @@ final class VerifiedFileCache implements AutoCloseable {
         return false;
     }
 
+    /**
+     * 保存可复用的已验证文件。调用入口见 {@code ModelFileStore.verifiedRead}。
+     *
+     * 临时目录不可用时放弃本次缓存写入，调用方仍可以使用已读取的文件。
+     *
+     * @param key 缓存中的文件标识
+     * @param content 已通过完整性校验的文件字节
+     * @param limit 本地缓存允许使用的总字节数
+     */
     synchronized void put(String key, byte[] content, long limit) {
         if (content.length == 0 || content.length > limit || entries.containsKey(key)) return;
         while (entries.size() >= 64 || !entries.isEmpty() && bytes > limit - content.length) remove(entries.keySet().iterator().next());
@@ -90,16 +120,27 @@ final class VerifiedFileCache implements AutoCloseable {
         }
     }
 
+    /**
+     * 清除指定本地副本。供 {@code put} 使用。
+     *
+     * @param key 查找或写入时使用的键
+     */
     private void remove(String key) {
         Entry entry = entries.remove(key);
         bytes -= entry.size();
         close(entry.file());
     }
 
+    /**
+     * 关闭已核验文件缓存，释放运行期间持有的资源。
+     *
+     * @param file 文件
+     */
     private static void close(FileChannel file) {
         try { file.close(); } catch (IOException ignored) { }
     }
 
+    /** 关闭已核验文件缓存，释放运行期间持有的资源。 */
     @Override public synchronized void close() {
         entries.values().forEach(entry -> close(entry.file()));
         entries.clear();

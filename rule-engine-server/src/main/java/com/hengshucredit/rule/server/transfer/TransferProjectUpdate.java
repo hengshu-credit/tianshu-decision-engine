@@ -17,6 +17,14 @@ final class TransferProjectUpdate {
     private final GovernanceSecretCodec secrets;
     private final ConsoleResourceAccess access;
 
+    /**
+     * 为已有项目更新接入资源查询、凭据恢复和目标授权。
+     *
+     * @param jdbc 项目范围内的候选记录查询入口
+     * @param adapters 治理适配器注册表
+     * @param secrets 快照凭据保护组件
+     * @param access 当前操作人的访问控制服务
+     */
     TransferProjectUpdate(JdbcTemplate jdbc, GovernedResourceAdapterRegistry adapters, GovernanceSecretCodec secrets, ConsoleResourceAccess access) {
         this.jdbc = jdbc;
         this.adapters = adapters;
@@ -24,8 +32,25 @@ final class TransferProjectUpdate {
         this.access = access;
     }
 
+    /**
+     * 预检中查到的可用目标业务记录，写入前可锁定并复核身份。
+     *
+     * @param id 真实目标主键
+     * @param configuration 用于比较或保留目标连接的配置
+     * @param status 当前生效状态
+     * @param secretDigest 目标凭据稳定摘要
+     */
     record Target(long id, Map<String,Object> configuration, String status, String secretDigest) {}
 
+    /**
+     * 按项目、资源类别和编码查找唯一候选，接口还需匹配已映射的数据源，再核对大小写与可见性。
+     *
+     * @param type 迁移资源类型
+     * @param incoming 按目标身份改写后的导入配置
+     * @param owner 目标项目主键，全局资源使用零
+     * @param lock 是否为后续写入锁定目标记录
+     * @return 可用于比较的目标记录，未匹配时为 null
+     */
     Target find(TransferResourceType type, Map<String,Object> incoming, long owner, boolean lock) {
         String code = Objects.toString(incoming.get(type.codeField), "");
         if (code.isBlank()) throw new IllegalArgumentException("迁移配置缺少编码：" + type);
@@ -52,6 +77,15 @@ final class TransferProjectUpdate {
         return new Target(id,config,snapshot.effectiveStatus(),snapshot.secretDigest());
     }
 
+    /**
+     * 核验显式目标的真实归属与访问权限，写入阶段可锁定记录。
+     *
+     * @param type 迁移资源类型
+     * @param id 业务资源主键
+     * @param owner 目标项目主键，全局资源使用零
+     * @param lock 是否为后续写入锁定目标记录
+     * @return 目标身份、状态及可比配置
+     */
     Target byId(TransferResourceType type,long id,long owner,boolean lock) {
         access.require(type.name(),id,"view");
         Long actual=access.projectForResource(type.name(),id);
@@ -63,11 +97,24 @@ final class TransferProjectUpdate {
         return new Target(id,config,snapshot.effectiveStatus(),snapshot.secretDigest());
     }
 
+    /**
+     * 检查项目导入权限后读取非删除项目的展示身份。
+     *
+     * @param id 目标项目主键
+     * @return 项目名称及原始编码
+     */
     Map<String,Object> projectLabel(long id) {
         access.requirePermission("PROJECT",id,"transfer:import");
         return jdbc.queryForMap("SELECT project_code AS projectCode,project_name AS projectName FROM rule_project WHERE id=? AND status<>-1",id);
     }
 
+    /**
+     * 在目标全局库精确匹配编码并读取内置或系统常量标记，重复候选直接报错。
+     *
+     * @param type 迁移资源类型
+     * @param source 源资源配置
+     * @return 目标是可见的受保护全局资源时为 true
+     */
     boolean builtinGlobal(TransferResourceType type, Map<String,Object> source) {
         if (type!=TransferResourceType.VARIABLE && type!=TransferResourceType.DATA_OBJECT && type!=TransferResourceType.FUNCTION)
             return false;
@@ -81,11 +128,25 @@ final class TransferProjectUpdate {
         return true;
     }
 
+    /**
+     * 以资源活动键检查已有编辑和待审批申请。
+     *
+     * @param type 迁移资源类型
+     * @param id 业务资源主键
+     * @return 存在未结束申请时为 true
+     */
     boolean hasPendingDraft(TransferResourceType type, long id) {
         return !jdbc.queryForList("SELECT id FROM governance_approval_request WHERE active_resource_key=? AND status IN ('EDITING','PENDING') LIMIT 1",
                 Long.class, type.name() + ":" + id).isEmpty();
     }
 
+    /**
+     * 判断资源是否为全局共享项，外数接口优先沿数据源检查归属。
+     *
+     * @param resource 当前迁移资源及引用描述
+     * @param included 本次包含的资源索引
+     * @return 来源作用范围为全局时为 true
+     */
     static boolean shared(TransferBundle.Resource resource, Map<String,TransferBundle.Resource> included) {
         if (resource.key().startsWith("EXTERNAL_API:")) {
             var owner = included.get("EXTERNAL_DATASOURCE:" + resource.configuration().get("datasourceId"));
@@ -94,6 +155,13 @@ final class TransferProjectUpdate {
         return "GLOBAL".equals(resource.configuration().get("scope"));
     }
 
+    /**
+     * 更新已有项目时保留本机连接信息和凭据配置，移除来源清除指令及嵌套回调密钥。
+     *
+     * @param type 迁移资源类型
+     * @param incoming 按目标身份改写后的导入配置
+     * @param current 当前目标配置
+     */
     static void preserveConnection(TransferResourceType type, Map<String,Object> incoming, Map<String,Object> current) {
         List<String> fields = switch (type) {
             case DATABASE -> List.of("dbType","connectionMode","host","port","databaseName","jdbcParams","driverClassName","jdbcUrl",
@@ -121,6 +189,13 @@ final class TransferProjectUpdate {
         if (current.containsKey("_secretConfigured")) incoming.put("_secretConfigured", current.get("_secretConfigured"));
     }
 
+    /**
+     * 使用实际模型组件摘要与目标文件内容或已存版本的摘要比较。
+     *
+     * @param current 当前目标配置
+     * @param file 包中独立校验的模型二进制组件
+     * @return 文件存在且内容摘要一致时为 true
+     */
     static boolean sameModelFile(Map<String,Object> current, com.hengshucredit.rule.server.artifact.DecisionArtifactPackage.Component file) {
         if (file == null) return false;
         String targetDigest = current.get("modelContent") instanceof String stored
@@ -130,6 +205,17 @@ final class TransferProjectUpdate {
         return file.digest().equals(targetDigest);
     }
 
+    /**
+     * 核对类型、启用状态和可比业务字段，对共享资源和系统常量限制覆盖。
+     *
+     * @param type 迁移资源类型
+     * @param incoming 按目标身份改写后的导入配置
+     * @param current 当前目标配置
+     * @param status 业务表状态值
+     * @param shared 目标是否被多个项目共享
+     * @param file 包中独立校验的模型二进制组件
+     * @return 复用、覆盖或阻断的处理标记
+     */
     static String action(TransferResourceType type, Map<String,Object> incoming, Map<String,Object> current, String status, boolean shared,
                          com.hengshucredit.rule.server.artifact.DecisionArtifactPackage.Component file) {
         if (type == TransferResourceType.VARIABLE && !TransferResourceComparison.sameVariableType(incoming, current)) return "BLOCK";

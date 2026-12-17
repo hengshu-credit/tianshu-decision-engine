@@ -6,8 +6,11 @@ import lombok.Data;
  */
 @Data
 public class RuleDesignerPublishRequest {
+    /** 本次请求送审的草稿主键。 */
     private Long revisionId;
+    /** 重新读取草稿后取得的乐观锁版本。 */
     private Integer lockVersion;
+    /** NEW 新增业务版本，OVERWRITE 覆盖所选业务版本。 */
     private String publishMode;
     /** OVERWRITE 使用 published-versions 返回的 bindingId。行 id 指向历史快照。 */
     private Long targetVersionId;

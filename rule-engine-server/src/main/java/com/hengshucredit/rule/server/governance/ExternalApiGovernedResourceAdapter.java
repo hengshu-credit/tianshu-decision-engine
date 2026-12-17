@@ -13,6 +13,9 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
 
+/**
+ * 外数接口治理适配器，在项目范围内绑定执行字段和认证引用，校验请求响应契约并按实际发布状态同步计费配置。
+ */
 public class ExternalApiGovernedResourceAdapter extends SimpleEntityGovernedResourceAdapter<RuleExternalApiConfig> {
     @jakarta.annotation.Resource private com.hengshucredit.rule.server.service.RuleBillingService billingService;
     @jakarta.annotation.Resource private com.hengshucredit.rule.server.service.RuleVariableService variableService;
@@ -23,6 +26,14 @@ public class ExternalApiGovernedResourceAdapter extends SimpleEntityGovernedReso
     private final RuleExternalDatasourceMapper datasourceMapper;
     private final RuleDataObjectMapper dataObjectMapper;
 
+    /**
+     * 装配外数接口治理，保护鉴权与签名配置并校验请求和响应对象。
+     *
+     * @param store 业务实体读写接口
+     * @param secrets 快照凭据保护组件
+     * @param datasourceMapper 上游数据源查询
+     * @param dataObjectMapper 数据对象查询
+     */
     public ExternalApiGovernedResourceAdapter(EntityStore<RuleExternalApiConfig> store, GovernanceSecretCodec secrets,
                                               RuleExternalDatasourceMapper datasourceMapper,
                                               RuleDataObjectMapper dataObjectMapper) {
@@ -36,12 +47,24 @@ public class ExternalApiGovernedResourceAdapter extends SimpleEntityGovernedReso
         this.dataObjectMapper = dataObjectMapper;
     }
 
+    /**
+     * 恢复内部受保护配置后提取接口依赖，将对象字段关联到所属对象。
+     *
+     * @param draft 待处理的资源草稿快照
+     * @return 带引用路径和目标主键的依赖列表
+     */
     @Override
     public List<ResourceDependencyRef> collectDependencies(ResourceSnapshot draft) {
         return DataObjectGovernanceReferences.owners(dependenciesIn(
                 com.hengshucredit.rule.server.artifact.CanonicalJson.write(secrets.restore(draft))), dataObjectFieldMapper);
     }
 
+    /**
+     * 解析执行配置，按数据源所属项目绑定字段引用，再统一生成脱敏草稿。
+     *
+     * @param draft 待处理的资源草稿快照
+     * @return 供审批比对和应用的配置快照
+     */
     @Override
     public ResourceSnapshot normalizeDraft(ResourceSnapshot draft) {
         var snapshot = com.hengshucredit.rule.server.artifact.CanonicalJson.readMap(draft.snapshotJson());
@@ -60,6 +83,12 @@ public class ExternalApiGovernedResourceAdapter extends SimpleEntityGovernedReso
                 draft.effectiveStatus(), draft.secretPayloadCiphertext(), draft.secretDigest()));
     }
 
+    /**
+     * 在内部还原完整接口配置，检查数据源、对象、认证、执行与字段约束。
+     *
+     * @param draft 待处理的资源草稿快照
+     * @return 预检问题列表，通过时为空
+     */
     @Override
     public List<GovernanceIssue> validate(ResourceSnapshot draft) {
         List<GovernanceIssue> issues = new ArrayList<>(super.validate(draft));
@@ -89,6 +118,12 @@ public class ExternalApiGovernedResourceAdapter extends SimpleEntityGovernedReso
         return issues;
     }
 
+    /**
+     * 正式写入外数接口后按实际状态同步计费，工作区、投影恢复和独立发布跳过计费同步。
+     *
+     * @param context 审批动作、目标版本和待应用快照
+     * @return 实际写入的主键、版本及生效状态
+     */
     @Override
     public AppliedResource apply(ApprovalApplyContext context) {
         AppliedResource applied = super.apply(context);

@@ -18,13 +18,19 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 
-/** 专用单连接写池，不借用规则查询池；接收回执、名单与审计在同一事务中提交。 */
+/** 使用独立的单连接写入池，接收回执、名单记录与审计日志在同一事务中提交，避免占用规则查询连接。 */
 @Service
 public class RuleListActionWriter implements AutoCloseable {
     private final HikariDataSource writePool;
     private final JdbcTemplate jdbc;
     private final TransactionTemplate transaction;
 
+    /**
+     * 从主数据源复制连接设置，创建专用写入池并限制数据库等待时间。
+     *
+     * @param dataSource 用于读取连接配置的业务数据源
+     * @throws SQLException 初始化名单写入连接失败
+     */
     @org.springframework.beans.factory.annotation.Autowired
     public RuleListActionWriter(DataSource dataSource) throws SQLException {
         HikariConfig config = new HikariConfig();
@@ -38,14 +44,41 @@ public class RuleListActionWriter implements AutoCloseable {
         transaction.setTimeout(10);
     }
 
+    /**
+     * 直接使用外部管理的写入连接和事务，关闭时不接管连接池生命周期。
+     *
+     * @param jdbc 查询和写入业务库的JDBC模板
+     * @param transaction 控制回执与记录原子写入的事务模板
+     */
     RuleListActionWriter(JdbcTemplate jdbc, TransactionTemplate transaction) {
         this.writePool = null; this.jdbc = jdbc; this.transaction = transaction;
     }
 
+    /**
+     * 兼容未携带来源规则快照的任务，使用原动作时刻计算有效期。
+     *
+     * @param taskId 用于防止重复执行的任务标识
+     * @param projectId 业务所属项目主键，空值表示全局
+     * @param config 写名单动作及其有效期配置
+     * @param values 与内容类型一一对应的字段值
+     * @param actionTime 原规则动作发生时间，用于计算有效期
+     * @return 实际发生变化的记录数
+     */
     int write(String taskId, Long projectId, JSONObject config, List<?> values, LocalDateTime actionTime) {
         return write(taskId, projectId, config, values, actionTime, null);
     }
 
+    /**
+     * 先按任务标识登记回执，再按主键顺序锁定名单库并逐项写入，同时保存规则与实验归因。
+     *
+     * @param taskId 用于防止重复执行的任务标识
+     * @param projectId 业务所属项目主键，空值表示全局
+     * @param config 写名单动作及其有效期配置
+     * @param values 与内容类型一一对应的字段值
+     * @param actionTime 原规则动作发生时间，用于计算有效期
+     * @param rule 可选的规则与实验来源快照
+     * @return 实际变更条数，任务已处理时返回零
+     */
     int write(String taskId, Long projectId, JSONObject config, List<?> values,
               LocalDateTime actionTime, JSONObject rule) {
         LocalDateTime expires = validateRequest(config, values, actionTime);
@@ -88,6 +121,14 @@ public class RuleListActionWriter implements AutoCloseable {
         return count == null ? 0 : count;
     }
 
+    /**
+     * 校验动作结构、字段数量和标量长度，拒绝不晚于原动作时间的失效时间。
+     *
+     * @param config 写名单动作及其有效期配置
+     * @param values 与内容类型一一对应的字段值
+     * @param actionTime 原规则动作发生时间，用于计算有效期
+     * @return 按原动作时刻算出的失效时间，长期有效时为空
+     */
     static LocalDateTime validateRequest(JSONObject config, List<?> values, LocalDateTime actionTime) {
         ListWriteConfig.validate(config);
         var types = config.getJSONArray("itemTypes");
@@ -102,6 +143,25 @@ public class RuleListActionWriter implements AutoCloseable {
         return expires;
     }
 
+    /**
+     * 锁定同库同类型同内容的记录，按新增、覆盖、合并或移除语义决定是否落库和记录审计。
+     *
+     * @param listId 名单库主键
+     * @param type 名单内容类别
+     * @param content 非空标量的文本形式
+     * @param operation 名单变更动作
+     * @param now 原动作生效时刻
+     * @param expires 预期失效时刻，空表示长期
+     * @param taskId 用于防止重复执行的任务标识
+     * @param rootTraceId 根执行追踪标识
+     * @param ruleCode 来源规则编码
+     * @param ruleVersion 来源规则版本文本
+     * @param revisionId 来源修订主键文本
+     * @param artifactDigest 来源制品摘要
+     * @param sourceJson 包含追踪与实验归因的来源快照
+     * @param actorUserId 触发操作的控制台账户主键
+     * @return 实际改变一项返回 1，跳过返回 0
+     */
     private int writeRecord(Long listId, String type, String content, String operation,
                             LocalDateTime now, LocalDateTime expires, String taskId,
                             String rootTraceId, String ruleCode, String ruleVersion,
@@ -129,9 +189,16 @@ public class RuleListActionWriter implements AutoCloseable {
         return 1;
     }
 
+    /**
+     * 将数据库中的有效期按本地时间还原，空值继续表示无限制。
+     *
+     * @param value 数据库时间戳或本地日期时间
+     * @return 可比较的本地日期时间或空值
+     */
     private static LocalDateTime date(Object value) {
         return value == null ? null : value instanceof Timestamp stamp ? stamp.toLocalDateTime() : (LocalDateTime) value;
     }
 
+    /** 应用关闭时只释放本实例自行创建的专用写入池。 */
     @Override @PreDestroy public void close() { if (writePool != null) writePool.close(); }
 }

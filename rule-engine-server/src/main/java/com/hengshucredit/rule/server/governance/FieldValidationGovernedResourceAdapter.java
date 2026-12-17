@@ -30,6 +30,9 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.regex.Pattern;
 
+/**
+ * 字段校验规则治理适配器，保护系统内置规则和稳定身份，删除或停用前核实下游引用。
+ */
 public class FieldValidationGovernedResourceAdapter
         implements GovernedResourceAdapter {
 
@@ -44,6 +47,13 @@ public class FieldValidationGovernedResourceAdapter
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.hengshucredit.rule.server.service.FieldValidationReferenceScanner referenceScanner;
 
+    /**
+     * 装配字段校验规则读写和下游引用检查能力。
+     *
+     * @param validationMapper 字段校验规则读写接口
+     * @param projectMapper 项目归属查询接口
+     * @param inputFieldMapper 规则输入字段查询接口
+     */
     public FieldValidationGovernedResourceAdapter(
             RuleFieldValidationMapper validationMapper,
             RuleProjectMapper projectMapper,
@@ -53,11 +63,22 @@ public class FieldValidationGovernedResourceAdapter
         this.inputFieldMapper = inputFieldMapper;
     }
 
+    /**
+     * 标识字段校验规则的统一审批类型。
+     *
+     * @return 字段校验类型码 FIELD_VALIDATION
+     */
     @Override
     public String resourceType() {
         return GovernanceResourceTypes.FIELD_VALIDATION;
     }
 
+    /**
+     * 按主键读取已保存的字段校验规则并封装生效快照。
+     *
+     * @param resourceId 业务资源主键
+     * @return 供审批比对和应用的配置快照
+     */
     @Override
     public ResourceSnapshot loadEffective(Long resourceId) {
         RuleFieldValidation rule = validationMapper.selectById(resourceId);
@@ -70,6 +91,12 @@ public class FieldValidationGovernedResourceAdapter
                 null, null));
     }
 
+    /**
+     * 只保留可治理的规则字段并整理校验类型、归属与状态。
+     *
+     * @param draft 待处理的资源草稿快照
+     * @return 供审批比对和应用的配置快照
+     */
     @Override
     public ResourceSnapshot normalizeDraft(ResourceSnapshot draft) {
         Map<String, Object> source = CanonicalJson.readMap(
@@ -95,11 +122,24 @@ public class FieldValidationGovernedResourceAdapter
                 null, null);
     }
 
+    /**
+     * 默认按更新操作校验字段校验规则。
+     *
+     * @param draft 待处理的资源草稿快照
+     * @return 预检问题列表，通过时为空
+     */
     @Override
     public List<GovernanceIssue> validate(ResourceSnapshot draft) {
         return validate(draft, "UPDATE");
     }
 
+    /**
+     * 预检校验参数、内置保留编码、身份和状态变更，停用或删除时核对实际引用。
+     *
+     * @param draft 待处理的资源草稿快照
+     * @param action 本次申请的生命周期动作
+     * @return 预检问题列表，通过时为空
+     */
     @Override
     public List<GovernanceIssue> validate(ResourceSnapshot draft,
                                           String action) {
@@ -206,6 +246,12 @@ public class FieldValidationGovernedResourceAdapter
         return issues;
     }
 
+    /**
+     * 仅为项目范围的校验规则登记所属项目依赖。
+     *
+     * @param draft 待处理的资源草稿快照
+     * @return 带引用路径和目标主键的依赖列表
+     */
     @Override
     public List<ResourceDependencyRef> collectDependencies(
             ResourceSnapshot draft) {
@@ -222,15 +268,33 @@ public class FieldValidationGovernedResourceAdapter
                 "BELONGS_TO", true));
     }
 
+    /**
+     * 比较字段校验配置的版本变化。
+     *
+     * @param left 变更前的快照
+     * @param right 变更后的快照
+     * @return 按配置路径列出的变化
+     */
     @Override
     public ResourceDiff diff(ResourceSnapshot left,
                              ResourceSnapshot right) {
         return JsonResourceDiff.compare(left, right);
     }
 
+    /**
+     * 判断校验规则是否可保留未启用的工作区记录。
+     *
+     * @return 支持草稿工作区
+     */
     @Override
     public boolean supportsDraftWorkspace() { return true; }
 
+    /**
+     * 删除前再次核对引用，根据生命周期动作插入或更新校验规则的业务状态。
+     *
+     * @param context 审批动作、目标版本和待应用快照
+     * @return 实际写入的主键、版本及生效状态
+     */
     @Override
     public AppliedResource apply(ApprovalApplyContext context) {
         RuleFieldValidation rule = JSON.parseObject(
@@ -270,6 +334,12 @@ public class FieldValidationGovernedResourceAdapter
                 status, null);
     }
 
+    /**
+     * 查找仍在使用校验规则的配置，缺少统一扫描器时检查规则输入字段。
+     *
+     * @param id 校验规则主键
+     * @return 发现下游引用时为 true
+     */
     private boolean referenced(Long id) {
         if (referenceScanner != null) return referenceScanner.referenced(id);
         List<RuleDefinitionInputField> fields = inputFieldMapper.selectList(
@@ -293,6 +363,13 @@ public class FieldValidationGovernedResourceAdapter
         return false;
     }
 
+    /**
+     * 根据校验类型检查正则、数值、长度或枚举内容，必填检查无需附加值。
+     *
+     * @param type 校验类别
+     * @param value 校验值文本
+     * @return 配置符合该类型约束时为 true
+     */
     private boolean validValue(String type, String value) {
         if ("REQUIRED".equals(type)) return true;
         if (!hasText(value)) return false;
@@ -318,6 +395,16 @@ public class FieldValidationGovernedResourceAdapter
         }
     }
 
+    /**
+     * 必填文本为空时将带字段路径的错误追加到预检结果。
+     *
+     * @param issues 接收校验问题的列表
+     * @param value 待检查的字段值
+     * @param code 问题编码
+     * @param message 问题说明
+     * @param resourceId 业务资源主键
+     * @param path 配置字段路径
+     */
     private void required(List<GovernanceIssue> issues, String value,
                           String code, String message, Long resourceId,
                           String path) {
@@ -326,18 +413,40 @@ public class FieldValidationGovernedResourceAdapter
         }
     }
 
+    /**
+     * 将校验失败关联到当前适配器所管理的资源和字段。
+     *
+     * @param code 问题编码
+     * @param message 问题说明
+     * @param resourceId 业务资源主键
+     * @param path 配置字段路径
+     * @return 包含资源及字段位置的校验问题
+     */
     private GovernanceIssue error(String code, String message,
                                   Long resourceId, String path) {
         return GovernanceIssue.error(code, message, resourceType(),
                 resourceId, path);
     }
 
+    /**
+     * 将业务表状态转换为统一治理状态。
+     *
+     * @param status 业务表状态值
+     * @return -1 对应已删除，0 对应停用，其他值对应生效
+     */
     private String effectiveStatus(Integer status) {
         if (Integer.valueOf(-1).equals(status)) return "DELETED";
         return Integer.valueOf(0).equals(status)
                 ? "DISABLED" : "ACTIVE";
     }
 
+    /**
+     * 将非空引用的业务值按原字段名写入配置。
+     *
+     * @param target 待构建的校验快照
+     * @param key 配置字段名
+     * @param value 原始字段值
+     */
     private void put(Map<String, Object> target, String key, Object value) {
         if (value != null) target.put(key, value);
     }

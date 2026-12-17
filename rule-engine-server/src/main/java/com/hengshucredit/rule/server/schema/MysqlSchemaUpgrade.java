@@ -19,7 +19,9 @@ import org.slf4j.LoggerFactory;
 import static com.hengshucredit.rule.server.schema.MysqlTableDefinition.id;
 import static com.hengshucredit.rule.server.schema.MysqlTableDefinition.keyword;
 
-/** Converges only the objects declared by the packaged schema, on the lock-owning MySQL session. */
+/**
+ * 在持有升级锁的同一 MySQL 会话中，比对随包 schema.sql 声明的表、字段、索引及外键，应用可无损执行的变更后再次核验。
+ */
 public final class MysqlSchemaUpgrade {
     private static final Logger log = LoggerFactory.getLogger(MysqlSchemaUpgrade.class);
     private static final Pattern TABLE = Pattern.compile("(?is)^CREATE\\s+TABLE\\b.*");
@@ -39,33 +41,100 @@ public final class MysqlSchemaUpgrade {
     private String step = "读取更新包";
     private int applied;
 
+    /**
+     * 表字段在 MySQL 中的实际定义，结合建表语句和完整列信息判断变更是否无损。
+     *
+     * @param type 列类型及精度
+     * @param collation 字符列排序规则
+     * @param nullable 是否允许空值
+     * @param initial 列默认值
+     * @param extra 生成列、自增和自动更新时间等附加属性
+     * @param ddl 数据库规范化的列定义片段
+     */
     private record Column(String type, String collation, boolean nullable, String initial, String extra, String ddl) {
+        /**
+         * 根据 MySQL 列属性识别虚拟与存储生成列。
+         *
+         * @return 列由表达式生成时为 true
+         */
         boolean generated() { return extra.contains("VIRTUAL GENERATED") || extra.contains("STORED GENERATED"); }
+        /**
+         * 从规范列定义中提取生成表达式，供升级前核对。
+         *
+         * @return 生成表达式及其声明，普通列为空串
+         */
         String expression() {
             if (!generated()) return "";
             int start = keyword(ddl, "GENERATED");
             int end = keyword(ddl, extra.contains("STORED GENERATED") ? "STORED" : "VIRTUAL");
             return ddl.substring(start, end);
         }
+        /**
+         * 使用 MySQL 返回的建表定义及排序规则判断两列是否一致。
+         *
+         * @param other 待对照的列描述
+         * @return 列定义与排序规则均相同时为 true
+         */
         boolean equivalent(Column other) {
             // SHOW CREATE is canonical for both temporary and persistent tables. SHOW FULL COLUMNS
             // represents empty Extra and expression defaults differently for temporary tables.
             return ddl.equals(other.ddl) && Objects.equals(collation, other.collation);
         }
+        /**
+         * 提取自动升级不得改写的列属性，排除允许更新的默认值和自动时间戳。
+         *
+         * @return 需保持一致的列附加属性
+         */
         String fixedAttributes() {
             // Defaults and ON UPDATE timestamps are schema-managed. Do not silently change identity,
             // visibility, storage or generation semantics.
             return "NULL".equals(extra) ? "" : extra.replace("DEFAULT_GENERATED", "").replaceAll("(?i)on update CURRENT_TIMESTAMP(?:\\(\\d*\\))?", "").trim();
         }
     }
+    /**
+     * 用当前数据库解析目标建表语句后形成的比对依据，供首次规划和变更复核重复使用。
+     *
+     * @param ddl 目标建表结构
+     * @param storage 声明的存储与编码设置
+     * @param comment 经数据库解析的表注释
+     * @param columns 按名称索引的目标字段定义
+     * @param indexes 按索引名定位的目标索引定义
+     */
     private record Contract(MysqlTableDefinition ddl, MysqlTableDefinition.Storage storage, String comment,
                             Map<String, Column> columns, Map<String, String> indexes) { }
+    /**
+     * 当前库中同名对象的表级信息，用于识别视图冲突及存储设置变化。
+     *
+     * @param type 对象类别，如基本表或视图
+     * @param engine 存储引擎
+     * @param collation 表排序规则
+     * @param comment 实际表注释
+     * @param partitioned 是否启用分区
+     */
     private record TableInfo(String type, String engine, String collation, String comment, boolean partitioned) { }
+    /**
+     * 已通过兼容性检查、计划在当前库执行的一次结构操作。
+     *
+     * @param object 目标表、列或约束名称
+     * @param action 写入升级日志的变更说明
+     * @param sql 实际执行的结构语句
+     */
     private record Change(String object, String action, String sql) { }
 
+    /**
+     * 绑定已取得结构升级锁的数据库会话，每次升级创建独立实例。
+     *
+     * @param connection 本次升级及临时表比对共用的物理连接
+     */
     public MysqlSchemaUpgrade(Connection connection) { this.connection = connection; }
 
-    /** Call once per instance. The caller holds the schema lock through data initialization and commit. */
+    /**
+     * 每个实例执行一次。用临时表规范目标定义，先升级表和索引再补外键，复核通过后初始化常量与视图。调用方持锁至数据初始化及提交完成。
+     *
+     * @param schema 随服务打包的完整 schema.sql 文本
+     * @return 已实际应用的结构变更数
+     * @throws SQLException 读取或应用数据库结构时发生 SQL 错误
+     */
     public int run(String schema) throws SQLException {
         long start = System.nanoTime();
         String fingerprint;
@@ -144,6 +213,11 @@ public final class MysqlSchemaUpgrade {
         }
     }
 
+    /**
+     * 确认当前会话启用严格模式、外键及唯一性检查，并使用受支持的引号与转义规则。
+     *
+     * @throws SQLException 读取或应用数据库结构时发生 SQL 错误
+     */
     private void requireSafeSession() throws SQLException {
         try (var s = connection.createStatement(); var r = s.executeQuery("SELECT @@session.foreign_key_checks, @@session.unique_checks, @@session.sql_mode")) {
             r.next();
@@ -154,6 +228,12 @@ public final class MysqlSchemaUpgrade {
         }
     }
 
+    /**
+     * 按目标定义生成可无损应用的 DDL 计划，将外键延后处理，存在可能丢失数据的差异时中止。
+     *
+     * @param live 本轮从当前库读取的表级元数据
+     * @throws SQLException 读取或应用数据库结构时发生 SQL 错误
+     */
     private void plan(Map<String, TableInfo> live) throws SQLException {
         for (var contract : contracts.values()) {
             var target = contract.ddl;
@@ -246,8 +326,23 @@ public final class MysqlSchemaUpgrade {
         }
     }
 
+    /**
+     * 用于比较约束语义的外键定义，保持复合键两端列的相同顺序。
+     *
+     * @param columns 当前表的外键列
+     * @param parent 被引用的父表
+     * @param referencedColumns 父表中依次对应的列
+     * @param onDelete 删除父记录时的动作
+     * @param onUpdate 更新父键时的动作
+     */
     private record Foreign(List<String> columns, String parent, List<String> referencedColumns, String onDelete, String onUpdate) { }
 
+    /**
+     * 提取外键两端字段、引用表与删除和更新动作，把 NO ACTION 按 RESTRICT 比对。
+     *
+     * @param value 具名外键 DDL 片段
+     * @return 可用于语义比较的外键定义
+     */
     private static Foreign foreignForm(String value) {
         var fk = FK.matcher(value);
         if (!fk.matches()) throw blocked("外键", "不支持跨库或未命名的约束");
@@ -260,14 +355,39 @@ public final class MysqlSchemaUpgrade {
         }
         return new Foreign(keyColumns(fk.group(1)), MysqlTableDefinition.unquote(fk.group(2)), keyColumns(fk.group(3)), delete, update);
     }
+    /**
+     * 将组合外键的列清单拆成保序标识符。
+     *
+     * @param names 逗号分隔的列名
+     * @return 去除反引号后的字段名列表
+     */
     private static List<String> keyColumns(String names) {
         return java.util.Arrays.stream(names.split(",")).map(String::trim).map(MysqlTableDefinition::unquote).toList();
     }
+    /**
+     * 识别主键或唯一索引，防止自动替换时改变唯一性。
+     *
+     * @param ddl 规范化的索引定义
+     * @return 定义包含唯一性约束时为 true
+     */
     private static boolean isUnique(String ddl) { return ddl.startsWith("UNIQUE ") || ddl.startsWith("PRIMARY "); }
 
+    /**
+     * 将缺失外键加入第二阶段变更计划，等待被引用表和索引先就绪。
+     *
+     * @param table 所属表名
+     * @param key 外键约束名
+     * @param ddl 完整外键子句
+     */
     private void addForeign(String table, String key, String ddl) {
         constraints.add(new Change(table + "." + key, "新增外键", "ALTER TABLE " + id(table) + " ADD " + ddl));
     }
+    /**
+     * 执行单个计划项，记录变更对象和耗时，成功后才递增计数。
+     *
+     * @param change 已完成兼容性核对的 DDL 变更
+     * @throws SQLException 读取或应用数据库结构时发生 SQL 错误
+     */
     private void apply(Change change) throws SQLException {
         step = change.object + " " + change.action;
         long begin = System.nanoTime();
@@ -277,6 +397,13 @@ public final class MysqlSchemaUpgrade {
         log.info("[SchemaUpgrade] 成功 object={} elapsedMs={}", change.object, elapsed(begin));
     }
 
+    /**
+     * 仅允许类型不变或可无损扩展，精度和整数位容量均不得缩小。
+     *
+     * @param from 当前数据库类型
+     * @param to 目标类型
+     * @return 现有列可安全扩展到目标类型时为 true
+     */
     static boolean canWiden(String from, String to) {
         if (from.equals(to)) return true;
         var a = SIZED.matcher(from); var b = SIZED.matcher(to);
@@ -293,11 +420,26 @@ public final class MysqlSchemaUpgrade {
         return from.startsWith("varchar(") && (to.equals("mediumtext") || to.equals("longtext"));
     }
 
+    /**
+     * 读取当前会话可见的规范建表语句，用于比对正式表或临时参照表。
+     *
+     * @param name 待查看的表名
+     * @return 解析后的表结构
+     * @throws SQLException 读取或应用数据库结构时发生 SQL 错误
+     */
     private MysqlTableDefinition showDefinition(String name) throws SQLException {
         try (var s = connection.createStatement(); var r = s.executeQuery("SHOW CREATE TABLE " + id(name))) {
             r.next(); return MysqlTableDefinition.parse(r.getString(2), true);
         }
     }
+    /**
+     * 用完整列元数据补充建表定义，跳过未显式声明的函数索引内部虚拟列。
+     *
+     * @param table 待查询表名
+     * @param defs 当前表的规范建表定义
+     * @return 按列名索引的可比较字段信息
+     * @throws SQLException 读取或应用数据库结构时发生 SQL 错误
+     */
     private Map<String, Column> columns(String table, MysqlTableDefinition defs) throws SQLException {
         Map<String, Column> out = new LinkedHashMap<>();
         try (var s = connection.createStatement(); var r = s.executeQuery("SHOW FULL COLUMNS FROM " + id(table))) {
@@ -313,6 +455,12 @@ public final class MysqlSchemaUpgrade {
         }
         return out;
     }
+    /**
+     * 查询当前连接库中的表、视图、存储引擎及分区信息。
+     *
+     * @return 以表名为键的实际结构信息
+     * @throws SQLException 读取或应用数据库结构时发生 SQL 错误
+     */
     private Map<String, TableInfo> tableInfo() throws SQLException {
         Map<String, TableInfo> out = new LinkedHashMap<>();
         try (var s = connection.createStatement(); var r = s.executeQuery("SELECT table_name,table_type,engine,table_collation,table_comment,create_options FROM information_schema.tables WHERE table_schema=DATABASE()")) {
@@ -321,10 +469,28 @@ public final class MysqlSchemaUpgrade {
         }
         return out;
     }
+    /**
+     * 检查表中是否已有记录，或待改为非空的字段是否仍含空值。
+     *
+     * @param table 待检查表名
+     * @param nullColumn 要检查空值的列名，null 时仅检查表是否非空
+     * @return 存在符合条件的行时为 true
+     * @throws SQLException 读取或应用数据库结构时发生 SQL 错误
+     */
     private boolean hasRows(String table, String nullColumn) throws SQLException {
         try (var s = connection.createStatement(); var r = s.executeQuery("SELECT 1 FROM " + id(table)
                 + (nullColumn == null ? "" : " WHERE " + id(nullColumn) + " IS NULL") + " LIMIT 1")) { return r.next(); }
     }
+    /**
+     * 仅允许约定的历史 JSON 与文本转换，文本转 JSON 前逐项检查已有数据合法性。
+     *
+     * @param table 历史业务表名
+     * @param column 待转换字段名
+     * @param from 当前类型
+     * @param to 目标类型
+     * @return 命中兼容情形且允许转换时为 true
+     * @throws SQLException 读取或应用数据库结构时发生 SQL 错误
+     */
     private boolean compatibleLegacyPayload(String table, String column, String from, String to) throws SQLException {
         if (table.equals("rule_api_doc_scenario") && Set.of("request_json", "response_json").contains(column))
             return "json".equals(from) && "longtext".equals(to);
@@ -337,15 +503,48 @@ public final class MysqlSchemaUpgrade {
         }
         return true;
     }
+    /**
+     * 使用当前 MySQL 会话解释表注释字面量，按实际文本比较。
+     *
+     * @param literal 从目标表定义提取的字符串字面量
+     * @return 数据库解析后的注释
+     * @throws SQLException 读取或应用数据库结构时发生 SQL 错误
+     */
     private String stringValue(String literal) throws SQLException {
         try (var s = connection.createStatement(); var r = s.executeQuery("SELECT " + literal)) { r.next(); return r.getString(1); }
     }
+    /**
+     * 判断表排序规则是否属于声明的字符集。
+     *
+     * @param charset 声明的字符集
+     * @param collation 实际排序规则
+     * @return 排序规则以对应字符集前缀开始时为 true
+     */
     private static boolean matchesCharset(String charset, String collation) {
         return collation != null && collation.toLowerCase(Locale.ROOT).startsWith(charset.toLowerCase(Locale.ROOT) + "_");
     }
+    /**
+     * 为无法无损自动处理的差异生成启动阻断提示。
+     *
+     * @param object 发生冲突的表、列或约束
+     * @param reason 阻止自动处理的原因
+     * @return 含对象、原因和处理建议的异常
+     */
     static IllegalStateException blocked(String object, String reason) {
         return new IllegalStateException(object + ": " + reason + "；请在维护窗口备份并执行适用的显式迁移，再重启");
     }
+    /**
+     * 用当前升级连接执行已识别的初始化或结构语句。
+     *
+     * @param sql 已通过结构解析或由计划生成的 SQL
+     * @throws SQLException 读取或应用数据库结构时发生 SQL 错误
+     */
     private void execute(String sql) throws SQLException { try (var s = connection.createStatement()) { s.execute(sql); } }
+    /**
+     * 计算结构升级或单次 DDL 的耗时。
+     *
+     * @param start 由 System.nanoTime 取得的起始值
+     * @return 经过的毫秒数
+     */
     private static long elapsed(long start) { return (System.nanoTime() - start) / 1_000_000; }
 }

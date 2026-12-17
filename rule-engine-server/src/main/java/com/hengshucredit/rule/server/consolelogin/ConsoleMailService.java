@@ -20,6 +20,7 @@ import java.util.TreeSet;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
+/** 为控制台发送账户验证、找回、系统通知和账单邮件。按生效配置或测试草稿选择发件服务，品牌模板同时支持纯文本和 HTML。 */
 @Service
 public class ConsoleMailService {
     private static final String PLAIN_FOOTER = "\n\n如有任何问题，欢迎随时沟通。\n\n顺颂商祺！\nhscredit@hengshucredit.com\n上海衡枢真信科技有限公司\n\nHENGSHU CREDIT · 鉴真伪，斟信用，衡风险，枢定策\nhttps://www.hengshucredit.com";
@@ -28,6 +29,11 @@ public class ConsoleMailService {
     @Autowired(required = false) private SystemBrandAssetService assets;
     @Resource private RuleEngineConsoleLoginProperties properties;
 
+    /**
+     * 判断生效邮件配置或已有发送器是否具备必要发件参数。
+     *
+     * @return 所需配置已提供时为 true，不执行网络试发
+     */
     public boolean configured() {
         if (settings == null) return mailSender != null && properties.getMail() != null
                 && properties.getMail().getFrom() != null && !properties.getMail().getFrom().isBlank();
@@ -35,31 +41,102 @@ public class ConsoleMailService {
         return !String.valueOf(config.get("email")).isBlank() && !String.valueOf(config.get("host")).isBlank()
                 && config.get("password") instanceof String password && !password.isBlank();
     }
+    /**
+     * 向目标邮箱发送激活或验证链接，使用当前验证期限。
+     *
+     * @param email 单个接收邮箱
+     * @param username 收件人称呼
+     * @param link 可选的可信操作链接
+     */
     public void sendVerification(String email, String username, String link) {
         send(email, "账户邮箱验证", username, "请验证您的邮箱以完成账户激活，之后由管理员为您分配业务权限。",
                 link, "验证邮箱并激活", verificationTtlMinutes(), null);
     }
+    /**
+     * 向已确认的邮箱发送限时密码重置邮件。
+     *
+     * @param email 单个接收邮箱
+     * @param username 收件人称呼
+     * @param link 可选的可信操作链接
+     */
     public void sendPasswordReset(String email, String username, String link) {
         send(email, "密码重置通知", username, "我们收到了您的密码重置请求，请点击下方按钮设置新密码。",
                 link, "设置新密码", passwordResetTtlMinutes(), null);
     }
+    /**
+     * 使用待测试配置发送一封通知样式测试邮件，未另外指定基线快照。
+     *
+     * @param recipient 测试收件人地址
+     * @param config 邮件服务器与发件账号配置
+     */
     public void test(String recipient, Map<String, Object> config) {
         test(recipient, config, null);
     }
+    /**
+     * 从草稿和基准配置解析本次发件参数并实际试发，保留正式配置。
+     *
+     * @param recipient 测试收件人地址
+     * @param config 邮件服务器与发件账号配置
+     * @param base 恢复未修改凭据等设置所需的基准快照
+     */
     public void test(String recipient, Map<String, Object> config, com.hengshucredit.rule.server.governance.ResourceSnapshot base) {
         if (settings == null) throw new IllegalStateException("邮件配置服务未就绪");
         send(recipient, "通知邮箱测试", "管理员", "您已收到通知邮箱测试邮件，系统后续通知将使用同一邮箱及品牌版式。",
                 null, null, 0, settings.mailDraft(config, base));
     }
+    /**
+     * 以管理员称呼发送不带操作链接的系统通知。
+     *
+     * @param email 单个接收邮箱
+     * @param title 邮件主题
+     * @param text 正文提示文本
+     */
     public void sendSystemNotification(String email, String title, String text) {
         send(email, title, "管理员", text, null, null, 0, null);
     }
+    /**
+     * 为邮件生成操作链接取得可信站点地址。
+     *
+     * @return 优先取系统设置中的根地址，未接入时取部署配置
+     */
     public String baseUrl() { return settings == null ? properties.getMail().getBaseUrl() : (String) settings.access().get("baseUrl"); }
+    /**
+     * 查询系统是否开放邮件注册。
+     *
+     * @return 当前采用的注册开关
+     */
     public boolean registrationEnabled() { return settings == null ? properties.isRegistrationEnabled() : Boolean.TRUE.equals(settings.access().get("registrationEnabled")); }
+    /**
+     * 查询是否启用通过邮件找回密码。
+     *
+     * @return 当前密码恢复开关
+     */
     public boolean passwordRecoveryEnabled() { return settings == null ? properties.isPasswordRecoveryEnabled() : Boolean.TRUE.equals(settings.access().get("passwordRecoveryEnabled")); }
+    /**
+     * 读取邮件模板展示的邮箱验证有效期。
+     *
+     * @return 验证链接的有效分钟数
+     */
     public int verificationTtlMinutes() { return settings == null ? properties.getMail().getVerificationTtlMinutes() : ((Number) settings.access().get("verificationTtlMinutes")).intValue(); }
+    /**
+     * 获取重置邮件使用的期限提示。
+     *
+     * @return 找回链接的有效分钟数
+     */
     public int passwordResetTtlMinutes() { return settings == null ? properties.getMail().getPasswordResetTtlMinutes() : ((Number) settings.access().get("passwordResetTtlMinutes")).intValue(); }
 
+    /**
+     * 校验收件地址并按品牌模板生成普通通知，指定草稿时用其发件设置实际投递。
+     *
+     * @param email 单个接收邮箱
+     * @param title 邮件主题
+     * @param username 收件人称呼
+     * @param text 正文提示文本
+     * @param link 可选的可信操作链接
+     * @param action 操作按钮文字
+     * @param ttl 链接有效分钟数
+     * @param draft 仅测试时使用的候选配置，空值使用生效配置
+     */
     private void send(String email, String title, String username, String text, String link, String action, int ttl, Map<String, Object> draft) {
         if (email == null || !email.matches("[^\\s@]+@[^\\s@]+\\.[^\\s@]+")) throw new IllegalArgumentException("收件邮箱格式无效");
         if (draft == null && !configured()) throw new IllegalStateException("通知邮箱尚未配置");
@@ -88,6 +165,12 @@ public class ConsoleMailService {
         }
     }
 
+    /**
+     * 校验单个账单收件邮箱，拒绝多个地址混在同一字段中。
+     *
+     * @param email 单个接收邮箱
+     * @return 邮箱格式及长度均通过校验时为 true
+     */
     public static boolean validBillRecipient(String email) {
         if (email == null || email.length() > 254 || !email.matches("[^\\s@,;<>]+@[^\\s@,;<>]+\\.[^\\s@,;<>]+")) return false;
         try {
@@ -98,6 +181,19 @@ public class ConsoleMailService {
         }
     }
 
+    /**
+     * 检查单个收件人后按无抄送模式独立发送账单和附件。
+     *
+     * @param brand 账单使用的品牌、标志、字体和配色
+     * @param email 单个接收邮箱
+     * @param title 邮件主题
+     * @param recipientName 邮件正文中的收件称呼
+     * @param introduction 账单导读说明
+     * @param plain 纯文本版账单说明
+     * @param tables 服务端生成的账单表格 HTML
+     * @param filename 账单附件文件名
+     * @param attachment 账单附件的原始字节
+     */
     public void sendStatement(SystemBrandAssetService.StatementBrand brand, String email, String title,
                               String recipientName, String introduction, String plain, String tables,
                               String filename, byte[] attachment) {
@@ -105,7 +201,20 @@ public class ConsoleMailService {
         sendStatement(brand, List.of(email), List.of(), title, recipientName, introduction, plain, tables, filename, attachment);
     }
 
-    /** 有抄送时全组共用一封邮件，主送和抄送地址彼此可见。无抄送只接受单独投递。 */
+    /**
+     * 检查主送与抄送地址，忽略大小写后有重复项时拒绝发送。有抄送时全组共享邮件并互见地址，无抄送时只允许单独投递。
+     *
+     * @param brand 账单使用的品牌、标志、字体和配色
+     * @param recipients 主送地址清单
+     * @param cc 抄送地址清单
+     * @param title 邮件主题
+     * @param recipientName 邮件正文中的收件称呼
+     * @param introduction 账单导读说明
+     * @param plain 纯文本版账单说明
+     * @param tables 服务端生成的账单表格 HTML
+     * @param filename 账单附件文件名
+     * @param attachment 账单附件的原始字节
+     */
     public void sendStatement(SystemBrandAssetService.StatementBrand brand, List<String> recipients, List<String> cc,
                               String title, String recipientName, String introduction, String plain, String tables,
                               String filename, byte[] attachment) {
@@ -131,6 +240,22 @@ public class ConsoleMailService {
         }
     }
 
+    /**
+     * 组装 MIME 邮件及内嵌资源和可选附件并发送，投递异常转为可处理的发送错误。
+     *
+     * @param sender 按生效或测试配置选择的发件服务
+     * @param from 发件邮箱地址
+     * @param name 邮件展示的系统品牌名称
+     * @param recipients 主送地址清单
+     * @param cc 抄送地址清单
+     * @param title 邮件主题
+     * @param plain 纯文本版账单说明
+     * @param body 已渲染的 HTML 正文
+     * @param font 邮件文本与内嵌字体配置
+     * @param inlineLogo 作为内嵌资源发送的品牌标志
+     * @param filename 账单附件文件名
+     * @param attachment 账单附件的原始字节
+     */
     private void deliver(JavaMailSender sender, String from, String name, List<String> recipients, List<String> cc, String title,
                          String plain, String body, EngineMailFont font, byte[] inlineLogo, String filename, byte[] attachment) {
         try {
@@ -151,6 +276,12 @@ public class ConsoleMailService {
         }
     }
 
+    /**
+     * 用当前邮件服务器、传输和认证设置构造发送器。
+     *
+     * @param config 邮件服务器与发件账号配置
+     * @return 可执行本次 SMTP 投递的邮件发送器
+     */
     private JavaMailSender sender(Map<String, Object> config) {
         var sender = new JavaMailSenderImpl();
         sender.setHost((String) config.get("host")); sender.setPort(((Number) config.get("port")).intValue());
@@ -165,13 +296,59 @@ public class ConsoleMailService {
         return sender;
     }
 
+    /**
+     * 用内嵌品牌标志生成通知邮件。
+     *
+     * @param name 邮件展示的系统品牌名称
+     * @param subtitle 品牌副标题
+     * @param title 邮件主题
+     * @param username 收件人称呼
+     * @param text 正文提示文本
+     * @param link 可选的可信操作链接
+     * @param action 操作按钮文字
+     * @param ttl 链接有效分钟数
+     * @return 填好标题、称呼及可选动作按钮的 HTML 正文
+     * @throws java.io.IOException 渲染通知邮件失败
+     */
     static String html(String name, String subtitle, String title, String username, String text, String link, String action, int ttl) throws java.io.IOException {
         return html(name, subtitle, title, username, text, link, action, ttl, "cid:tianshu-logo");
     }
+    /**
+     * 指定标志来源生成通知，字体与配色沿用默认设置。
+     *
+     * @param name 邮件展示的系统品牌名称
+     * @param subtitle 品牌副标题
+     * @param title 邮件主题
+     * @param username 收件人称呼
+     * @param text 正文提示文本
+     * @param link 可选的可信操作链接
+     * @param action 操作按钮文字
+     * @param ttl 链接有效分钟数
+     * @param logoSource 内嵌标志标识或受支持的图片地址
+     * @return 用于发送的 HTML 正文
+     * @throws java.io.IOException 渲染通知邮件失败
+     */
     static String html(String name, String subtitle, String title, String username, String text, String link, String action, int ttl, String logoSource) throws java.io.IOException {
         return html(name, subtitle, title, username, text, link, action, ttl, logoSource, EngineMailFont.engineDefault(), MailTheme.DEFAULT);
     }
 
+    /**
+     * 校验图片与操作链接，按需添加有效期和按钮后渲染通知。
+     *
+     * @param name 邮件展示的系统品牌名称
+     * @param subtitle 品牌副标题
+     * @param title 邮件主题
+     * @param username 收件人称呼
+     * @param text 正文提示文本
+     * @param link 可选的可信操作链接
+     * @param action 操作按钮文字
+     * @param ttl 链接有效分钟数
+     * @param logoSource 内嵌标志标识或受支持的图片地址
+     * @param font 邮件文本与内嵌字体配置
+     * @param theme 邮件配色设置
+     * @return 按给定品牌样式生成的邮件 HTML
+     * @throws java.io.IOException 渲染通知邮件失败
+     */
     private static String html(String name, String subtitle, String title, String username, String text, String link,
                                String action, int ttl, String logoSource, EngineMailFont font, MailTheme theme) throws java.io.IOException {
         if (!"cid:tianshu-logo".equals(logoSource)) SystemSettingsService.validateImageUrl(logoSource);
@@ -185,6 +362,21 @@ public class ConsoleMailService {
         return renderNotification(name, subtitle, title, username, text, button, logoSource, font, theme);
     }
 
+    /**
+     * 读取通知模板并转义文本占位符，将已生成的受信 HTML 内容嵌入相应位置。
+     *
+     * @param name 邮件展示的系统品牌名称
+     * @param subtitle 品牌副标题
+     * @param title 邮件主题
+     * @param username 收件人称呼
+     * @param text 正文提示文本
+     * @param content 服务端构建的按钮或账单表格片段
+     * @param logoSource 内嵌标志标识或受支持的图片地址
+     * @param font 邮件文本与内嵌字体配置
+     * @param theme 邮件配色设置
+     * @return 可以直接交给投递器的 HTML 正文
+     * @throws java.io.IOException 渲染通知邮件失败
+     */
     private static String renderNotification(String name, String subtitle, String title, String username, String text,
                                              String content, String logoSource, EngineMailFont font, MailTheme theme) throws java.io.IOException {
         String template = new ClassPathResource("brand/notification.html").getContentAsString(StandardCharsets.UTF_8);
@@ -196,5 +388,11 @@ public class ConsoleMailService {
         while (matcher.find()) matcher.appendReplacement(result, Matcher.quoteReplacement(values.getOrDefault(matcher.group(1), "")));
         matcher.appendTail(result); return result.toString();
     }
+    /**
+     * 转义写入邮件模板的动态文本。
+     *
+     * @param value 待展示的文本值
+     * @return 适合嵌入 HTML 的文本，null 转为空串
+     */
     private static String escape(String value) { return HtmlUtils.htmlEscape(value == null ? "" : value, StandardCharsets.UTF_8.name()); }
 }

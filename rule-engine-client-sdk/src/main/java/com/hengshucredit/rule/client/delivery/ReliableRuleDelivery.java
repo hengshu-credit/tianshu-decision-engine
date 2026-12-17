@@ -27,8 +27,22 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 
-/** Encrypted local acceptance and bounded delivery to the server order endpoint. No Redis or upstream startup call. */
+/**
+ * 先在本机加密保存订单，再由后台线程在限定时间内向上游投递或查询。启动时无需连接 Redis 或调用上游。
+ */
 public final class ReliableRuleDelivery implements AutoCloseable {
+    /**
+     * 调用方据此区分本地受理、已完成和待人工核实的订单，查询时继续使用原订单号。
+     *
+     * @param orderKey 原始幂等键
+     * @param ruleCode 受理的规则编码
+     * @param status 本地处理状态
+     * @param traceId 上游执行追踪号，可为空
+     * @param deadlineEpochMs 自动处理截止时间，单位为纪元毫秒
+     * @param attempts 已开始的尝试次数
+     * @param detail 状态说明或失败原因
+     * @param result 核验通过的业务结果，其余状态为空
+     */
     public record Receipt(String orderKey, String ruleCode, String status, String traceId, long deadlineEpochMs,
                           int attempts, String detail, JsonNode result) { }
 
@@ -43,11 +57,35 @@ public final class ReliableRuleDelivery implements AutoCloseable {
     private final long windowMs;
     private final ScheduledExecutorService worker;
 
+    /**
+     * 打开加密本地库并启动单线程投递任务。受理时无需上游在线，使用结束后调用 close。
+     *
+     * @param serverUrl 规则服务根地址
+     * @param auth 上游身份凭据
+     * @param callerScope 与订单库绑定的稳定调用身份
+     * @param directory 订单文件目录
+     * @param storageKey 独立的 32 字节存储密钥
+     * @param maxAge 从受理起算的自动处理期限，最长七天
+     * @param httpTimeoutMs 单次请求超时，1 至 10000 毫秒
+     */
     public ReliableRuleDelivery(String serverUrl, ClientAuthConfig auth, String callerScope, Path directory,
                                 byte[] storageKey, Duration maxAge, int httpTimeoutMs) {
         this(serverUrl, auth, callerScope, directory, storageKey, maxAge, httpTimeoutMs, Clock.systemUTC(), true);
     }
 
+    /**
+     * 初始化投递器并允许注入时钟及手动调度，以复现超期和重启场景。
+     *
+     * @param serverUrl 规则服务根地址
+     * @param auth 上游身份凭据
+     * @param callerScope 与订单库绑定的稳定调用身份
+     * @param directory 订单文件目录
+     * @param storageKey 独立的 32 字节存储密钥
+     * @param maxAge 自动处理期限
+     * @param httpTimeoutMs 请求超时毫秒数
+     * @param clock 用于截止时间和重试计算的时钟
+     * @param start 是否立即启动后台轮询
+     */
     ReliableRuleDelivery(String serverUrl, ClientAuthConfig auth, String callerScope, Path directory, byte[] storageKey,
                          Duration maxAge, int httpTimeoutMs, Clock clock, boolean start) {
         if (callerScope == null || callerScope.isBlank()) throw new IllegalArgumentException("必须配置稳定的上游调用身份");
@@ -65,6 +103,16 @@ public final class ReliableRuleDelivery implements AutoCloseable {
         if (start) worker.scheduleWithFixedDelay(this::drain, 0, 250, TimeUnit.MILLISECONDS);
     }
 
+    /**
+     * 校验并按键排序序列化请求，先在本地持久受理，再由后台投递。重试时沿用同一订单号。
+     *
+     * @param orderKey 调用方生成的稳定幂等键
+     * @param ruleCode 原始规则编码
+     * @param body 符合规则执行契约的请求体
+     * @return 新订单或原订单当前的回执，受理后可能仍在排队
+     * @throws IllegalArgumentException 订单号、规则编码或请求内容无效
+     * @throws PlatformException 幂等键冲突或受理状态无法确认
+     */
     public Receipt submit(String orderKey, String ruleCode, Map<String, Object> body) {
         validateKey(orderKey);
         if (ruleCode == null || ruleCode.isBlank() || ruleCode.equals(".") || ruleCode.equals("..")
@@ -77,6 +125,13 @@ public final class ReliableRuleDelivery implements AutoCloseable {
         return receipt(store.accept(orderKey, ruleCode, canonical, now, now + windowMs));
     }
 
+    /**
+     * 按受理时的订单号读取本地回执，查询本身不发起上游执行。
+     *
+     * @param orderKey 原始幂等键
+     * @return 包含本地处理进度或已核实结果的回执
+     * @throws PlatformException 订单不存在或本地存储不可用
+     */
     public Receipt get(String orderKey) {
         validateKey(orderKey);
         DeliveryStore.Row row = store.get(orderKey, clock.millis());
@@ -84,6 +139,12 @@ public final class ReliableRuleDelivery implements AutoCloseable {
         return receipt(row);
     }
 
+    /**
+     * 确认订单号可直接用作公开查询接口的单段路径。
+     *
+     * @param key 长度不超过 128 且以字母或数字开头的订单号
+     * @throws IllegalArgumentException 订单号不符合允许的字符或长度限制
+     */
     private static void validateKey(String key) {
         // The public runtime also accepts this key as one URL path segment.
         if (key == null || !key.matches("[a-zA-Z0-9][a-zA-Z0-9._~-]{0,127}")) {
@@ -91,6 +152,12 @@ public final class ReliableRuleDelivery implements AutoCloseable {
         }
     }
 
+    /**
+     * 交付成功结果前核对摘要、追踪号、成功标志和结果字段，损坏记录转入待核实状态。
+     *
+     * @param row 从本地订单库读取的快照
+     * @return 仅在核对通过后含有结果的回执
+     */
     private Receipt receipt(DeliveryStore.Row row) {
         JsonNode result = null;
         if ("SUCCEEDED".equals(row.phase())) {
@@ -107,6 +174,9 @@ public final class ReliableRuleDelivery implements AutoCloseable {
         return new Receipt(row.orderKey(), row.ruleCode(), row.phase(), row.traceId(), row.deadline(), row.attempts(), row.detail(), result);
     }
 
+    /**
+     * 定时消费已经到期的任务，队列暂空或关闭时结束本轮，存储异常留待下轮重试。
+     */
     private void drain() {
         try {
             while (!worker.isShutdown() && processNext()) { /* process due orders in scheduled order */ }
@@ -115,6 +185,11 @@ public final class ReliableRuleDelivery implements AutoCloseable {
         }
     }
 
+    /**
+     * 处理一笔到期订单，按当前阶段提交、轮询状态或读取结果，并记录后续动作。
+     *
+     * @return 本轮已取出并尝试处理订单时为 true
+     */
     boolean processNext() {
         var row = store.next(clock.millis());
         if (row == null) return false;
@@ -150,6 +225,12 @@ public final class ReliableRuleDelivery implements AutoCloseable {
         return true;
     }
 
+    /**
+     * 按平台状态、追踪号和轮询指示决定重试或结束，回执矛盾时停止自动处理。
+     *
+     * @param row 发起请求前的订单状态
+     * @param error 上游非成功响应及重试提示
+     */
     private void handleHttpFailure(DeliveryStore.Row row, RuleHttpException error) {
         PlatformCode code = error.platformStatus();
         String trace = error.getTraceId();
@@ -179,15 +260,33 @@ public final class ReliableRuleDelivery implements AutoCloseable {
         }
     }
 
+    /**
+     * 为下一次调度提取上游等待建议。
+     *
+     * @param error 包含重试信息的上游异常
+     * @return 建议等待的毫秒数，未提供时为零
+     */
     private long delayHint(RuleHttpException error) {
         return error.getRetryAfterMs() == null ? 0 : error.getRetryAfterMs();
     }
 
+    /**
+     * 在拼接状态或结果查询路径前检查追踪号。
+     *
+     * @param trace 上游返回的追踪号
+     * @return 非空、非点目录且不含路径分隔符时为 true
+     */
     private static boolean validTrace(String trace) {
         return trace != null && !trace.isBlank() && !trace.equals(".") && !trace.equals("..")
                 && !trace.contains("/") && !trace.contains("\\");
     }
 
+    /**
+     * 核对追踪号和各项成功标志后保存完整结果。允许显式空结果，缺少字段或状态矛盾时转待核实。
+     *
+     * @param row 提交或取结果时的订单快照
+     * @param data 上游响应中的业务数据
+     */
     private void success(DeliveryStore.Row row, JSONObject data) {
         if (!(data.get("traceId") instanceof String trace) || !validTrace(trace)
                 || row.traceId() != null && !row.traceId().equals(trace)) {
@@ -209,20 +308,45 @@ public final class ReliableRuleDelivery implements AutoCloseable {
         }
     }
 
+    /**
+     * 检查可选状态字段与已声明的成功结果是否相容。
+     *
+     * @param status 执行状态或订单状态
+     * @return 未提供状态或值为 SUCCESS、SUCCEEDED 时为 true
+     */
     private static boolean consistentSuccess(Object status) {
         return status == null || "SUCCESS".equals(status) || "SUCCEEDED".equals(status);
     }
 
+    /**
+     * 保留已知追踪号并终止自动处理。
+     *
+     * @param row 待结束的订单
+     * @param phase 失败或待核实状态
+     * @param detail 停止原因
+     */
     private void stop(DeliveryStore.Row row, String phase, String detail) {
         store.finish(row, phase, row.traceId(), detail, null, Long.MAX_VALUE);
     }
 
+    /**
+     * 比较指数退避与上游建议，按较长的等待时间安排下次尝试，最晚到订单截止时刻。
+     *
+     * @param row 保留尝试次数和期限的订单
+     * @param phase 下次应处理的阶段
+     * @param trace 已确认的追踪号，可为空
+     * @param detail 本次尝试的状态说明
+     * @param hinted 上游建议等待毫秒数，缺省传零
+     */
     private void later(DeliveryStore.Row row, String phase, String trace, String detail, long hinted) {
         long backoff = Math.min(60_000, 1000L << Math.min(6, row.attempts()));
         long delay = Math.max(backoff, Math.min(windowMs, hinted));
         store.finish(row, phase, trace, detail, null, Math.min(row.deadline(), clock.millis() + delay));
     }
 
+    /**
+     * 中断后台任务并最多等待 21 秒，然后关闭本地订单库。
+     */
     @Override public void close() {
         worker.shutdownNow();
         try { worker.awaitTermination(21, TimeUnit.SECONDS); }

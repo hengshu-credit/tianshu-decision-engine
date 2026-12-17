@@ -17,6 +17,7 @@ from .server import Service, configured_supervisor
 
 
 def required(root):
+    """从共享目录 root 读取必须在线的模型标识。全新实例无清单时返回空列表，已有版本却没有清单或采集时间无效则报错。"""
     path = root / "residency" / "online.json"
     if not path.is_file():
         # 全新实例尚未收到第一次权威清单。旧实例有版本记录时先保留正在服务的副本。
@@ -30,6 +31,9 @@ def required(root):
 
 
 async def preflight():
+    """切换镜像前，在节点临时目录中复制冻结记录，逐个恢复共享清单里的模型，并检查它们能否同时就绪。
+    目录、凭据和资源预算取自部署环境。成功时直接返回，失败抛出异常，两种情况都关闭临时服务。
+    """
     root = Path(os.environ["PYTHON_STATE_DIR"])
     keys = required(root)
     if not keys:
@@ -55,6 +59,9 @@ async def preflight():
 
 
 async def wait_online(seconds):
+    """副本启动后按部署配置连接探测端点，用管理凭据轮询容量。清单已加载且缺失数为零时返回。
+    seconds 为轮询时间预算，单次 RPC 最多等待 3 秒。预算用尽仍未就绪时抛出 RuntimeError。
+    """
     port = os.getenv("PYTHON_LISTEN", "127.0.0.1:50051").rsplit(":", 1)[-1]
     endpoint = os.getenv("PYTHON_PROBE_ENDPOINT", "127.0.0.1:" + port)
     if os.getenv("PYTHON_TLS_DIR"):

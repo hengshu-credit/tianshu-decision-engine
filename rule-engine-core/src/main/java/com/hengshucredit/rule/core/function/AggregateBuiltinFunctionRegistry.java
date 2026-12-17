@@ -56,6 +56,9 @@ public final class AggregateBuiltinFunctionRegistry {
     private static final Method LEGACY_PDO_METHOD = badRatePdoMethod(DOUBLE_DOUBLE_DOUBLE_DOUBLE_STRING);
     private static final Class<?>[] OBJECT_VARARGS = {Object[].class};
 
+    /**
+     * 限制实例化，所有执行器与管理端共用函数实现和方法目录。
+     */
     private AggregateBuiltinFunctionRegistry() {
     }
 
@@ -68,6 +71,12 @@ public final class AggregateBuiltinFunctionRegistry {
         register(runner, true);
     }
 
+    /**
+     * 按运行环境安装内置方法、受管函数分发和固定版本访问入口。
+     *
+     * @param runner 目标运行器，null 时跳过
+     * @param includeNetworkFunctions 是否同时开放可读取网络图片的函数
+     */
     public static void register(Express4Runner runner, boolean includeNetworkFunctions) {
         if (runner == null) {
             return;
@@ -78,6 +87,12 @@ public final class AggregateBuiltinFunctionRegistry {
         ResourceVersionFunctions.register(runner);
     }
 
+    /**
+     * 登记脚本调用名与具体 Java 方法的对应关系，管理端单独建目录时无需运行器。
+     *
+     * @param runner 接收绑定的运行器，null 时只登记方法目录
+     * @param includeNetworkFunctions 是否登记联网读取图片的函数
+     */
     private static void registerConfiguredMethods(Express4Runner runner, boolean includeNetworkFunctions) {
         registerMethod(runner, "sum", DELEGATE, "sum", SINGLE_OBJECT);
         registerMethod(runner, "count", DELEGATE, "count", SINGLE_OBJECT);
@@ -264,6 +279,13 @@ public final class AggregateBuiltinFunctionRegistry {
         registerMethod(runner, "recordRuleSetSummary", RUNTIME_CONTEXT_DELEGATE, "recordRuleSetSummary", SINGLE_OBJECT);
     }
 
+    /**
+     * 按参数类型精确选取新旧坏账率 PDO 重载。
+     *
+     * @param types 方法参数类型序列
+     * @return 对应的评分方法
+     * @throws IllegalStateException 实现缺少约定的评分签名
+     */
     private static Method badRatePdoMethod(Class<?>... types) {
         try {
             return DecisionBuiltinFunctions.class.getMethod(BAD_RATE_PDO, types);
@@ -272,7 +294,13 @@ public final class AggregateBuiltinFunctionRegistry {
         }
     }
 
-    /** 旧制品继续精确绑定五参数方法，新版入口也接受已保存的五参数位置调用。 */
+    /**
+     * 旧制品继续精确绑定五参数方法，新版入口也接受已保存的五参数位置调用。
+     *
+     * @param instance 已获授权的原生方法实例，静态方法可为 null
+     * @param method 按定义签名解析的实际方法
+     * @return 供引擎或制品绑定的函数目标
+     */
     public static CustomFunction bindNativeMethod(Object instance, Method method) {
         var current = new QMethodFunction(instance, method);
         if (!CURRENT_PDO_METHOD.equals(method)) return current;
@@ -287,6 +315,19 @@ public final class AggregateBuiltinFunctionRegistry {
         };
     }
 
+    /**
+     * 逐项核验当前全局坏账率 PDO 实现，防止同名自定义函数误用旧签名兼容逻辑。
+     *
+     * @param code 函数编码
+     * @param scope 函数作用域
+     * @param projectId 所属项目 ID，全局定义为零
+     * @param implType 实现类型
+     * @param className 实现类全名
+     * @param method 实现方法名
+     * @param beanName 可选的 Bean 名
+     * @param paramsJson 函数参数声明 JSON
+     * @return 全局 Java 定义和当前 PDO 方法精确匹配时为 true
+     */
     public static boolean isCurrentBadRatePdo(String code, String scope, Long projectId, String implType,
                                               String className, String method, String beanName, String paramsJson) {
         if (!BAD_RATE_PDO.equals(code) || !"GLOBAL".equals(scope) || !Long.valueOf(0).equals(projectId)
@@ -301,10 +342,27 @@ public final class AggregateBuiltinFunctionRegistry {
         }
     }
 
+    /**
+     * 核对候选方法是否属于平台登记的签名，额外认可旧版五参数坏账率 PDO。
+     *
+     * @param code 管理端函数编码
+     * @param method 实际解析的 Java 方法
+     * @return 精确匹配现行或兼容签名时为 true
+     */
     public static boolean isManagementMethod(String code, Method method) {
         return method.equals(managementMethod(code)) || BAD_RATE_PDO.equals(code) && LEGACY_PDO_METHOD.equals(method);
     }
 
+    /**
+     * 按签名绑定运行时入口，同时保存管理端声明的方法。极值和随机函数的脚本入口允许不同参数形式。
+     *
+     * @param runner 接收脚本入口的运行器，为空时仅建立目录
+     * @param code 脚本调用名
+     * @param delegate 函数实现对象
+     * @param methodName 实际入口方法名
+     * @param types 入口参数类型
+     * @throws IllegalStateException 找不到约定的方法
+     */
     private static void registerMethod(Express4Runner runner, String code, Object delegate, String methodName, Class<?>[] types) {
         try {
             Method actual = delegate.getClass().getMethod(methodName, types);
@@ -320,16 +378,30 @@ public final class AggregateBuiltinFunctionRegistry {
         } catch (NoSuchMethodException error) { throw new IllegalStateException("平台函数方法不存在: " + code, error); }
     }
 
+    /**
+     * 供管理端枚举平台提供的内置函数。
+     *
+     * @return 完成初始化后的只读函数编码集合
+     */
     public static java.util.Set<String> managementCodes() {
         ensureManagementCatalog();
         return java.util.Set.copyOf(MANAGEMENT_METHODS.keySet());
     }
 
+    /**
+     * 按管理端编码查询平台登记的精确实现。
+     *
+     * @param code 函数编码
+     * @return 对应的反射方法，未登记时为 null
+     */
     public static Method managementMethod(String code) {
         ensureManagementCatalog();
         return code == null ? null : MANAGEMENT_METHODS.get(code);
     }
 
+    /**
+     * 在尚未创建完整执行器时按需建立管理方法目录，并发访问只初始化一次。
+     */
     private static void ensureManagementCatalog() {
         if (!managementCatalogReady) {
             synchronized (AggregateBuiltinFunctionRegistry.class) {
@@ -338,6 +410,15 @@ public final class AggregateBuiltinFunctionRegistry {
         }
     }
 
+    /**
+     * 按类名和参数声明解析候选实现，检查其是否与平台登记的方法一致。
+     *
+     * @param code 平台函数编码
+     * @param className 候选实现类全名
+     * @param methodName 候选方法名
+     * @param paramsJson 声明参数的 JSON
+     * @return 类与具体签名均匹配时为 true
+     */
     public static boolean matchesManagementMethod(String code, String className, String methodName, String paramsJson) {
         Method expected = managementMethod(code);
         if (expected == null || !expected.getDeclaringClass().getName().equals(className)) return false;

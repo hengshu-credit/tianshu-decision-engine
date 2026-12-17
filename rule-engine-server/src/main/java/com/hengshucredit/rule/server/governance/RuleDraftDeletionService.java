@@ -6,7 +6,9 @@ import com.hengshucredit.rule.server.mapper.*;
 import jakarta.annotation.Resource;
 import org.springframework.stereotype.Service;
 
-/** Only a rule that has never been approved or published may be discarded directly. */
+/**
+ * 仅在规则从未通过审批且从未发布时允许直接丢弃，锁定定义后核对历史证据并记录删除事件。
+ */
 @Service
 public class RuleDraftDeletionService {
     @Resource private RuleDefinitionMapper definitionMapper;
@@ -17,7 +19,13 @@ public class RuleDraftDeletionService {
     @Resource private GovernedResourceVersionMapper governedVersionMapper;
     @Resource private RuleLifecycleEventMapper eventMapper;
 
-    // Caller holds a transaction. Approval, submission and deletion use the same root lock.
+    // 调用方负责开启事务。审批、提交和删除共用同一份规则定义行锁。
+    /**
+     * 删除前锁读规则定义，防止与提交或审批并发修改。
+     *
+     * @param id 规则定义主键
+     * @return 未删除的规则定义
+     */
     public RuleDefinition lock(Long id) {
         RuleDefinition definition = definitionMapper.selectOne(new LambdaQueryWrapper<RuleDefinition>()
                 .eq(RuleDefinition::getId, id).last("FOR UPDATE"));
@@ -27,6 +35,12 @@ public class RuleDraftDeletionService {
         return definition;
     }
 
+    /**
+     * 综合审批、修订、制品及旧版发布证据识别从未批准的新增规则。
+     *
+     * @param definition 已锁定的规则定义
+     * @return 无历史批准或发布证据时为 true
+     */
     public boolean isUnapproved(RuleDefinition definition) {
         Long id = definition.getId();
         if (!Integer.valueOf(0).equals(definition.getStatus())
@@ -52,6 +66,12 @@ public class RuleDraftDeletionService {
                 .eq(RuleDefinitionVersion::getDefinitionId, id)) == 0;
     }
 
+    /**
+     * 将未获审批的草稿或评审中修订标记删除，写入生命周期事件并软删除定义。
+     *
+     * @param definition 已确认可直接丢弃的规则定义
+     * @param actor 当前操作人标识
+     */
     public void discard(RuleDefinition definition, String actor) {
         for (RuleRevision revision : revisionMapper.selectList(new LambdaQueryWrapper<RuleRevision>()
                 .eq(RuleRevision::getDefinitionId, definition.getId())

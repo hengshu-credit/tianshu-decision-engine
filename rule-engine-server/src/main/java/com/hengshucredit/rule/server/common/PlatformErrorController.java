@@ -8,9 +8,15 @@ import org.springframework.boot.web.servlet.error.ErrorController;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
-/** Servlet 容器错误也遵守平台协议，避免回落到另一套 timestamp/status/error 结构。 */
+/** 接管 Servlet 容器错误转发，确保框架外层错误同样使用平台 JSON 契约。 */
 @RestController
 public class PlatformErrorController implements ErrorController {
+    /**
+     * 从容器属性恢复错误状态，缺失或意外映射为成功时按系统异常处理。
+     *
+     * @param request 携带原始容器错误状态的转发请求
+     * @return 不包含内部错误页面内容的平台失败响应
+     */
     @RequestMapping("${server.error.path:/error}")
     public org.springframework.http.ResponseEntity<ApiResponse<Void>> error(HttpServletRequest request) {
         Object value = request.getAttribute(RequestDispatcher.ERROR_STATUS_CODE);

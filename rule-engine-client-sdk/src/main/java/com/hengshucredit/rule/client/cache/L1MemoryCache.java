@@ -95,6 +95,12 @@ public class L1MemoryCache {
         }
     }
 
+    /**
+     * 持有缓存锁时比较版本并维护索引。容量不足时优先淘汰固定版本，固定版本不能挤掉最新版。
+     *
+     * @param rule 已完成脚本和函数准备的规则
+     * @return 本次应执行的对象，即使固定版本未获缓存槽位也可返回
+     */
     private CachedRule admitPrepared(CachedRule rule) {
         String key = key(rule);
         CacheEntry old = cache.get(key);
@@ -145,6 +151,11 @@ public class L1MemoryCache {
         synchronized (cacheLock) { return revision; }
     }
 
+    /**
+     * 在锁内递增本地变更序号，超出容量时记下已丢弃记录的边界。
+     *
+     * @param key 最新版的规则编码或固定版本失效涉及的定义 ID
+     */
     private void recordChange(Object key) {
         changes.remove(key);
         changes.put(key, ++revision);
@@ -155,6 +166,14 @@ public class L1MemoryCache {
         }
     }
 
+    /**
+     * 核对在途请求是否错过发布或撤销，超出可追溯范围也视为已变更。
+     *
+     * @param start 请求发起时的本地序号
+     * @param code 规则调用编码
+     * @param fixedDefinitionId 固定版本对应的定义 ID，查最新版时为 null
+     * @return 需要重新确认结果时为 true
+     */
     private boolean changedSince(long start, String code, Long fixedDefinitionId) {
         return start < forgottenThrough || changes.getOrDefault(code, 0L) > start
                 || fixedDefinitionId != null && changes.getOrDefault(fixedDefinitionId, 0L) > start;
@@ -184,6 +203,17 @@ public class L1MemoryCache {
         return load(null, definitionId, bindingId, () -> fetch.apply(definitionId, bindingId));
     }
 
+    /**
+     * 锁外拉取并准备规则，锁内核对变更。并发更新时优先使用当前条目，缺失则再拉取一次。
+     *
+     * @param code 按编码加载时的规则编码
+     * @param definitionId 按 ID 加载时的规则定义主键
+     * @param bindingId 固定版本的绑定 ID，null 代表最新版
+     * @param fetch 已绑定查询条件的远程拉取函数
+     * @return 可供本次执行的规则，未找到时可能为 null
+     * @throws IllegalArgumentException 响应的定义或版本绑定与请求不符
+     * @throws IllegalStateException 两次拉取期间均发生无法消解的变更
+     */
     private CachedRule load(String code, Long definitionId, Long bindingId, Supplier<CachedRule> fetch) {
         for (int attempt = 0; attempt < 2; attempt++) {
             long start = revision();
@@ -230,6 +260,15 @@ public class L1MemoryCache {
         return refresh(code, definitionId, fetch, true);
     }
 
+    /**
+     * 以请求对象标记当前刷新，阻止迟到响应覆盖新推送。发布刷新还会作废固定版本，失败时移除旧条目。
+     *
+     * @param code 待刷新编码
+     * @param definitionId 发布事件的规则定义主键
+     * @param fetch 读取最新发布内容的函数
+     * @param published 是否由发布事件触发
+     * @return 本次或后续刷新留下的有效条目，可能为 null
+     */
     private CachedRule refresh(String code, Long definitionId, Supplier<CachedRule> fetch, boolean published) {
         Object request = new Object();
         synchronized (cacheLock) {
@@ -287,8 +326,28 @@ public class L1MemoryCache {
         }
     }
 
+    /**
+     * 为固定版本生成独立于调用编码的缓存键。
+     *
+     * @param id 规则定义主键
+     * @param binding 业务版本绑定主键
+     * @return 组合两个 ID 的固定版本键
+     */
     private static String versionKey(Long id, Long binding) { return "#version:" + id + ":" + binding; }
+    /**
+     * 在增量写入和全量替换时选用同一套缓存定位规则。
+     *
+     * @param rule 含版本类型和身份的规则
+     * @return 固定版本组合键或最新版调用编码
+     */
     private static String key(CachedRule rule) { return rule.isFixedVersion() ? versionKey(rule.getDefinitionId(), rule.getVersionBindingId()) : rule.getRuleCode(); }
+    /**
+     * 同一定义先比较业务版本，再比较同版本的绑定代次。
+     *
+     * @param incoming 新收到的规则
+     * @param current 当前缓存中的规则
+     * @return 能确认新规则更旧时为 true
+     */
     private static boolean older(CachedRule incoming, CachedRule current) {
         if (incoming.getDefinitionId() == null || !java.util.Objects.equals(incoming.getDefinitionId(), current.getDefinitionId())) return false;
         return incoming.getVersion() < current.getVersion() || (incoming.getVersion() == current.getVersion()
@@ -419,11 +478,20 @@ public class L1MemoryCache {
         return versions;
     }
 
+    /**
+     * 记录缓存条目的规则、准备时的身份快照和最近访问次序，供替换、复用及淘汰判断。
+     */
     private static final class CacheEntry {
         private final CachedRule rule;
         private CachedRule.PreparationKey preparedFor;
         private volatile long lastAccess;
 
+        /**
+         * 初始化条目并记录访问顺序，供容量不足时选择淘汰对象。
+         *
+         * @param rule 将由缓存持有的规则
+         * @param lastAccess 最近业务访问序号，新快照中的冷项可传零
+         */
         private CacheEntry(CachedRule rule, long lastAccess) {
             this.rule = rule;
             this.lastAccess = lastAccess;

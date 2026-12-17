@@ -16,16 +16,36 @@ import java.util.List;
  */
 public class RuleSetCompiler implements RuleCompiler {
 
+    /**
+     * 编译无需绑定项目资源的规则集。
+     *
+     * @param modelJson 规则集模型 JSON
+     * @return 返回命中列表的脚本或失败原因
+     */
     @Override
     public CompileResult compile(String modelJson) {
         return compile(modelJson, null);
     }
 
+    /**
+     * 解析规则集执行模式，按优先级组装各条判断、动作和可选的命中结果赋值。
+     *
+     * @param modelJson 规则集模型 JSON
+     * @param varContext 按引用类型和 ID 解析脚本名的编译上下文
+     * @return 生成的脚本或规则集诊断
+     */
     @Override
     public CompileResult compile(String modelJson, VarContext varContext) {
         return doCompile(modelJson, varContext);
     }
 
+    /**
+     * SERIAL 首次命中后停止判断，PARALLEL 按序评估全部启用项。两种模式均记录汇总并返回命中列表。
+     *
+     * @param modelJson 包含规则行和执行模式的模型 JSON
+     * @param varContext 按引用类型和 ID 解析脚本名的编译上下文
+     * @return 规则集执行脚本或失败原因
+     */
     private CompileResult doCompile(String modelJson, VarContext varContext) {
         try {
             if (modelJson == null || modelJson.trim().isEmpty()) {
@@ -79,6 +99,12 @@ public class RuleSetCompiler implements RuleCompiler {
         }
     }
 
+    /**
+     * 过滤禁用项，为脚本记录保留原行号，再按优先级和页面顺序排序。
+     *
+     * @param rules 设计器保存的原始规则数组
+     * @return 进入编译的有序规则项
+     */
     private List<RuleEntry> normalizeRules(JSONArray rules) {
         List<RuleEntry> entries = new ArrayList<>();
         for (int i = 0; i < rules.size(); i++) {
@@ -95,6 +121,13 @@ public class RuleSetCompiler implements RuleCompiler {
             entries.add(entry);
         }
         Collections.sort(entries, new Comparator<RuleEntry>() {
+            /**
+             * 高优先级排在前面，优先级相同时保留页面顺序。
+             *
+             * @param a 待排序的第一条规则
+             * @param b 待排序的第二条规则
+             * @return 负数表示第一条排在前面，零表示排序位置相同
+             */
             @Override
             public int compare(RuleEntry a, RuleEntry b) {
                 int priorityCompare = Integer.compare(b.priority, a.priority);
@@ -107,6 +140,14 @@ public class RuleSetCompiler implements RuleCompiler {
         return entries;
     }
 
+    /**
+     * 验证命中列表的输出字段，要求绑定可用的 LIST 变量或数据对象字段。
+     *
+     * @param resultVar 可选的规则集结果定义
+     * @param varContext 按引用类型和 ID 解析脚本名的编译上下文
+     * @return 列表目标的脚本名，未配置时为 null
+     * @throws IllegalArgumentException 输出字段类型或引用无效
+     */
     private String resolveResultTarget(JSONObject resultVar, VarContext varContext) {
         if (resultVar == null || resultVar.isEmpty()) {
             return null;
@@ -150,6 +191,15 @@ public class RuleSetCompiler implements RuleCompiler {
         return resultTarget;
     }
 
+    /**
+     * 为单项生成一次条件求值、追踪记录及命中动作，串行模式额外检查此前是否已命中。
+     *
+     * @param script 接收生成代码的脚本缓冲区
+     * @param entry 已排序的规则项
+     * @param serial 是否在首条命中后停止
+     * @param varContext 按引用类型和 ID 解析脚本名的编译上下文
+     * @param maxPreviousHits 此前最多可能命中的条数，也用于区分临时变量
+     */
     private void appendRule(StringBuilder script, RuleEntry entry, boolean serial, VarContext varContext, int maxPreviousHits) {
         JSONArray ruleConditions = entry.rule.getJSONArray("conditions");
         if (ruleConditions == null) {
@@ -185,6 +235,12 @@ public class RuleSetCompiler implements RuleCompiler {
         }
     }
 
+    /**
+     * 根据已有命中数生成保留原顺序并追加当前命中项的列表赋值。
+     *
+     * @param script 接收生成代码的脚本缓冲区
+     * @param maxPreviousHits 当前规则前的启用项数
+     */
     private void appendHitListAssignment(StringBuilder script, int maxPreviousHits) {
         script.append("    if (_ruleSetHitCount == 0) {\n");
         script.append("        _ruleSetHits = [_ruleSetHit];\n");
@@ -203,6 +259,13 @@ public class RuleSetCompiler implements RuleCompiler {
         script.append("    _ruleSetHitCount = _ruleSetHitCount + 1;\n");
     }
 
+    /**
+     * 将结构化动作编译为规则命中分支中的缩进脚本，跳过空行。
+     *
+     * @param script 接收生成代码的脚本缓冲区
+     * @param actionData 本项命中后执行的动作数组
+     * @param varContext 按引用类型和 ID 解析脚本名的编译上下文
+     */
     private void appendActionData(StringBuilder script, JSONArray actionData, VarContext varContext) {
         String actionScript = ActionDataCompiler.compile(actionData, varContext);
         if (actionScript == null || actionScript.trim().isEmpty()) {
@@ -217,6 +280,12 @@ public class RuleSetCompiler implements RuleCompiler {
         }
     }
 
+    /**
+     * 兼容布尔开关和旧版数值状态两种禁用标记。
+     *
+     * @param rule 原始规则项
+     * @return enabled 为 false 或显式 status 为零时为 true
+     */
     private boolean isDisabled(JSONObject rule) {
         if (rule.containsKey("enabled") && Boolean.FALSE.equals(rule.getBoolean("enabled"))) {
             return true;
@@ -224,6 +293,13 @@ public class RuleSetCompiler implements RuleCompiler {
         return rule.containsKey("status") && rule.getIntValue("status") == 0;
     }
 
+    /**
+     * 为规则记录选取显示名称或编码，缺失时使用后备值。
+     *
+     * @param first 首选文本
+     * @param second 备用文本
+     * @return 去除首尾空白的首选值或备用值
+     */
     private String firstNonBlank(String first, String second) {
         if (first != null && !first.trim().isEmpty()) {
             return first.trim();
@@ -231,6 +307,12 @@ public class RuleSetCompiler implements RuleCompiler {
         return second;
     }
 
+    /**
+     * 转义命中记录中的规则名称或编码。
+     *
+     * @param value 原始显示文本
+     * @return 可嵌入双引号的文本，null 按空串处理
+     */
     private String escape(String value) {
         if (value == null) {
             return "";
@@ -238,6 +320,9 @@ public class RuleSetCompiler implements RuleCompiler {
         return value.replace("\\", "\\\\").replace("\"", "\\\"");
     }
 
+    /**
+     * 进入规则集编译的启用项，保留展示名称、规则编码、优先级和原始行号，供排序及命中追踪使用。
+     */
     private static class RuleEntry {
         private JSONObject rule;
         private String ruleCode;

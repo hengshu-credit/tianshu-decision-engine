@@ -35,6 +35,15 @@ public class BillingEngine {
     private final BillingLedger ledger;
     private final BillingRejections rejections;
 
+    /**
+     * 初始化客户计费所需的协作组件。
+     *
+     * @param jdbc 在指定数据源上执行SQL的模板
+     * @param contracts 契约
+     * @param usage 用量
+     * @param ledger 台账
+     * @param rejections 拒绝记录
+     */
     public BillingEngine(JdbcTemplate jdbc, BillingContracts contracts, BillingUsage usage,
                          BillingLedger ledger, BillingRejections rejections) {
         this.jdbc = jdbc;
@@ -44,19 +53,50 @@ public class BillingEngine {
         this.rejections = rejections;
     }
 
+    /**
+     * 判断目标产品是否受客户计费控制。调用入口见 {@code identified}。
+     *
+     * @param projectId 业务所属项目的主键
+     * @param productType 产品类型
+     * @param productId 计费产品主键
+     * @return 目标产品是否受客户计费控制
+     */
     public boolean controlled(long projectId, String productType, long productId) {
         return contracts.controlled(projectId, productType, productId);
     }
 
+    /**
+     * 检查该账户与产品是否已有调用策略。调用入口见 {@code BillingExecution.key}。
+     *
+     * @param auth 调用身份或鉴权配置
+     * @param project 当前项目记录
+     * @param type 用于选择处理分支的类型
+     * @param product 产品
+     * @return 该账户与产品是否已有调用策略
+     */
     public boolean hasPolicy(Long auth, long project, String type, long product) {
         return auth != null && auth > 0 && !contracts.match(new Target(auth, project, type, product, null), false).rules().isEmpty();
     }
 
+    /**
+     * 检查配置在当前时间点是否生效。
+     *
+     * @return 配置在当前时间点是否生效
+     */
     public boolean active() {
         return !jdbc.queryForList("SELECT 1 FROM rule_billing_policy WHERE kind IN ('ACCOUNT','POLICY') LIMIT 1",
                 Integer.class).isEmpty();
     }
 
+    /**
+     * 在接单前核验调用权限。调用入口见 {@code BillingExecution.checkRule}。
+     *
+     * @param authId 鉴权账户主键
+     * @param projectId 业务所属项目的主键
+     * @param productType 产品类型
+     * @param productId 计费产品主键
+     * @param channel 通道
+     */
     public void checkAccess(Long authId, long projectId, String productType, long productId, String channel) {
         Target target = new Target(authId, projectId, productType, productId, channel);
         if (!identified(target)) return;
@@ -65,6 +105,13 @@ public class BillingEngine {
         if (!reasons.isEmpty()) throw denied(reasons);
     }
 
+    /**
+     * 确认请求是否具备用于计费的账户身份。供 {@code accept} 使用。
+     *
+     * @param target 目标
+     * @return 请求是否具备用于计费的账户身份
+     * @throws PlatformException 受控接口需要绑定长期项目凭据
+     */
     private boolean identified(Target target) {
         if (target.auth() != null && target.auth() > 0) return true;
         if (controlled(target.project(), target.type(), target.id()))
@@ -72,17 +119,46 @@ public class BillingEngine {
         return false;
     }
 
+    /**
+     * 在资金复核流程中登记入账。
+     *
+     * @param configId 配置主键
+     * @param fund 资金
+     */
     @Transactional
     public void credit(long configId, JSONObject fund) {
         ledger.credit(configId, fund, now());
     }
 
+    /**
+     * 首次受理根订单，确定合同、执行额度及资金预留。
+     *
+     * @param trace 当前追踪信息
+     * @param authId 鉴权账户主键
+     * @param projectId 业务所属项目的主键
+     * @param productType 产品类型
+     * @param productId 计费产品主键
+     * @param channel 通道
+     * @param params 本次调用的业务参数，键为字段原名
+     */
     @Transactional
     public void admit(String trace, Long authId, long projectId, String productType, long productId,
                       String channel, Map<String, Object> params) {
         admit(trace, authId, projectId, productType, productId, channel, params, null);
     }
 
+    /**
+     * 首次受理根订单，确定合同、执行额度及资金预留。
+     *
+     * @param trace 当前追踪信息
+     * @param authId 鉴权账户主键
+     * @param projectId 业务所属项目的主键
+     * @param productType 产品类型
+     * @param productId 计费产品主键
+     * @param channel 通道
+     * @param params 本次调用的业务参数，键为字段原名
+     * @param requestNo 请求流水号
+     */
     @Transactional
     public void admit(String trace, Long authId, long projectId, String productType, long productId,
                       String channel, Map<String, Object> params, String requestNo) {
@@ -90,7 +166,19 @@ public class BillingEngine {
                 (plan, rules) -> params == null ? Map.of() : params);
     }
 
-    /** 按已命中的生效配置决定是否加载发布快照，校验和输入取值必须来自同一份快照。 */
+    /**
+     * 按已命中的生效配置决定是否加载发布快照，校验和输入取值必须来自同一份快照。
+     *
+     * @param trace 当前追踪信息
+     * @param authId 鉴权账户主键
+     * @param projectId 业务所属项目的主键
+     * @param productType 产品类型
+     * @param productId 计费产品主键
+     * @param channel 通道
+     * @param fields 在需要时提供值的回调
+     * @param rawParams 原始参数
+     * @param requestNo 请求流水号
+     */
     @Transactional
     public void admitResolved(String trace, Long authId, long projectId, String productType, long productId,
                               String channel, Supplier<BillingProducts.Fields> fields, Object rawParams, String requestNo) {
@@ -101,11 +189,27 @@ public class BillingEngine {
         });
     }
 
+    /** 定义客户计费中请求参数的调用约定。 */
     @FunctionalInterface
     private interface Parameters {
+        /**
+         * 解析方案中生效的计价规则。
+         *
+         * @param plan 本次采用的处理方案
+         * @param rules 规则
+         * @return 方案中生效的计价规则
+         */
         Map<String, Object> resolve(JSONObject plan, List<JSONObject> rules);
     }
 
+    /**
+     * 校验并登记已接受的客户订单。供 {@code admit} 使用。
+     *
+     * @param trace 当前追踪信息
+     * @param target 目标
+     * @param requestNo 请求流水号
+     * @param parameters 参数
+     */
     private void accept(String trace, Target target, String requestNo, Parameters parameters) {
         String reference = requestNo == null || requestNo.isBlank() ? trace : requestNo;
         try {
@@ -122,6 +226,13 @@ public class BillingEngine {
         }
     }
 
+    /**
+     * 试算本次请求的计价和额度结果。
+     *
+     * @param input 供本次处理读取的输入字段，读取 {@code productType}、{@code channel}、{@code authId}等字段
+     * @return 本次调用预计发生的费用和额度变化
+     * @throws PlatformException 请选择鉴权账户
+     */
     @Transactional(readOnly = true)
     public Map<String, Object> preview(JSONObject input) {
         String type = input.getString("productType");
@@ -134,8 +245,26 @@ public class BillingEngine {
         return evaluate(target, contracts.match(target, false), input, null, day);
     }
 
+    /**
+     * 封装客户计费使用的请求参数。
+     *
+     * @param trace 当前追踪信息
+     * @param reference 当前字段或资源引用
+     * @param time 时间
+     * @param parameters 参数
+     */
     private record Request(String trace, String reference, LocalDateTime time, Parameters parameters) {}
 
+    /**
+     * 按合同和请求输入计算适用条款。供 {@code accept} 使用。
+     *
+     * @param target 目标
+     * @param match 匹配
+     * @param preview 预览
+     * @param request 请求
+     * @param day 日期
+     * @return 包含{@code blocked}、{@code status}、{@code reason}、{@code warnings}等字段的映射
+     */
     private Map<String, Object> evaluate(Target target, Match match, JSONObject preview,
                                          Request request, LocalDate day) {
         boolean lock = request != null;
@@ -281,6 +410,17 @@ public class BillingEngine {
     }
 
     // 唯一键先于任何计数或资金变更。并发同单等待原事务，原单回滚可重新受理，提交后不再占用名额。
+    /**
+     * 写入受理时冻结的订单计费依据。供 {@code evaluate} 使用。
+     *
+     * @param request 请求
+     * @param target 目标
+     * @param winner 匹配到的优先项
+     * @param plan 本次采用的处理方案
+     * @param prepaid 是否预付费
+     * @return 本次操作是否成功
+     * @throws PlatformException 根订单与原调用不一致
+     */
     private boolean createOrder(Request request, Target target, JSONObject winner, JSONObject plan, boolean prepaid) {
         try {
             jdbc.update("""
@@ -304,20 +444,50 @@ public class BillingEngine {
         }
     }
 
+    /**
+     * 封装客户计费使用的订单。
+     *
+     * @param auth 调用身份或鉴权配置
+     * @param project 当前项目记录
+     * @param plan 本次采用的处理方案
+     * @param status 状态值
+     * @param reserve 预留
+     * @param dedicated 专用
+     * @param snapshot 本次操作所依据的快照
+     */
     private record Order(long auth, long project, long plan, String status, BigDecimal reserve,
                          BigDecimal dedicated, JSONObject snapshot) {}
 
+    /**
+     * 根据根订单最终状态完成扣费和用量结算。
+     *
+     * @param trace 当前追踪信息
+     * @param success 本次处理是否成功
+     * @param outputs 输出值集合
+     */
     @Transactional
     public void settle(String trace, boolean success, Map<String, Object> outputs) {
         finish(trace, success, outputs, false);
     }
 
-    /** 仅适用于队列已确认从未执行的终止单。未知结果或仍可续跑的订单必须保留预占。 */
+    /**
+     * 仅适用于队列已确认从未执行的终止单。未知结果或仍可续跑的订单必须保留预占。
+     *
+     * @param trace 当前追踪信息
+     */
     @Transactional
     public void cancelBeforeStart(String trace) {
         finish(trace, false, Map.of(), true);
     }
 
+    /**
+     * 登记终态并处理此前预留的资金。供 {@code cancelBeforeStart} 使用。
+     *
+     * @param trace 当前追踪信息
+     * @param success 本次处理是否成功
+     * @param outputs 输出值集合
+     * @param cancelled 当前任务是否已取消
+     */
     private void finish(String trace, boolean success, Map<String, Object> outputs, boolean cancelled) {
         var rows = jdbc.query("""
                 SELECT auth_id,project_id,plan_id,status,reserved,dedicated_reserved,price_json
@@ -358,6 +528,17 @@ public class BillingEngine {
                 time, price.reason(), JSON.toJSONString(snapshot), trace);
     }
 
+    /**
+     * 记录需要在账单页提示的预警信息。供 {@code evaluate} 使用。
+     *
+     * @param auth 调用身份或鉴权配置
+     * @param project 当前项目记录
+     * @param plan 本次采用的处理方案
+     * @param trace 当前追踪信息
+     * @param kind 业务类别
+     * @param message 返回或记录的提示信息
+     * @param now 判断时效所使用的当前时间
+     */
     private void alert(long auth, long project, long plan, String trace, String kind, String message, LocalDateTime now) {
         jdbc.update("""
                 INSERT INTO rule_billing_alert(auth_id,project_id,plan_id,trace_id,kind,content,occur_time)
@@ -365,14 +546,31 @@ public class BillingEngine {
                 """, auth, project, plan, trace, kind, message, now);
     }
 
+    /**
+     * 选择当前订单应使用的资金池。供 {@code evaluate} 使用。
+     *
+     * @param rule 当前规则配置
+     * @return 当前订单应使用的资金池
+     */
     private static String pool(JSONObject rule) {
         return "P/" + rule.getLongValue("id");
     }
 
+    /**
+     * 构造计费策略拒绝调用的诊断。供 {@code evaluate} 使用。
+     *
+     * @param reasons 原因
+     * @return 包含失败原因的 {@code PlatformException} 实例
+     */
     private static PlatformException denied(List<String> reasons) {
         return new PlatformException(PlatformCode.PRODUCT_UNAUTHORIZED, String.join("、", reasons));
     }
 
+    /**
+     * 读取结算使用的业务时间。
+     *
+     * @return 结算使用的业务时间
+     */
     private LocalDateTime now() {
         return jdbc.queryForObject("SELECT DATE_ADD(UTC_TIMESTAMP(6),INTERVAL 8 HOUR)", LocalDateTime.class);
     }

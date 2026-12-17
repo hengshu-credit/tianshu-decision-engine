@@ -22,8 +22,10 @@ public class RuleExecutionStateService {
     static final String RESULT_EXPIRY = "COALESCE(GREATEST(expire_time,http_receipt_until),http_receipt_until,expire_time)";
 
     /**
-     * Old completed snapshots may omit nulls or contain serializer references. Only the matching
-     * successful physical audit revision can supply the original business output.
+     * 验证已保存结果的完整性，旧快照缺少空值或含序列化引用时仅允许从同一成功尝试的物理日志恢复业务输出。
+     *
+     * @param state 当前订单在数据库中的状态快照
+     * @return 核验后的公开结果，不能确认归属时拒绝返回
      */
     public com.alibaba.fastjson.JSONObject publicResult(State state) {
         com.alibaba.fastjson.JSONObject stored;
@@ -63,6 +65,12 @@ public class RuleExecutionStateService {
         return stored;
     }
 
+    /**
+     * 从已核实快照恢复领域对象，并单独还原业务结果和轨迹以保留空值。
+     *
+     * @param state 当前订单在数据库中的状态快照
+     * @return 可安全重放的成功执行结果
+     */
     public com.hengshucredit.rule.model.dto.RuleResult completedResult(State state) {
         var snapshot = publicResult(state);
         com.hengshucredit.rule.model.dto.RuleResult result;
@@ -75,6 +83,14 @@ public class RuleExecutionStateService {
         return result;
     }
 
+    /**
+     * 按执行项目、规则和请求键摘要定位当前订单。
+     *
+     * @param projectId 当前业务所属项目主键
+     * @param definitionId 规则定义主键
+     * @param keyHash 用于定位幂等记录的请求键摘要
+     * @return 匹配的规则执行状态，未找到时为空
+     */
     public State find(Long projectId, Long definitionId, String keyHash) {
         List<State> rows = jdbcTemplate.query(
                 "SELECT id, project_id, definition_id, rule_code, idempotency_key_hash, request_digest, "
@@ -87,6 +103,12 @@ public class RuleExecutionStateService {
         return rows.isEmpty() ? null : rows.get(0);
     }
 
+    /**
+     * 按根追踪号查找跨节点执行进度。
+     *
+     * @param rootTraceId 同一次逻辑执行共用的根追踪号
+     * @return 对应订单状态，未命中时为空
+     */
     public State findByRootTraceId(String rootTraceId) {
         if (rootTraceId == null || rootTraceId.isBlank()) return null;
         List<State> rows = jdbcTemplate.query(
@@ -98,6 +120,13 @@ public class RuleExecutionStateService {
         return rows.isEmpty() ? null : rows.get(0);
     }
 
+    /**
+     * 将当前鉴权主体与接单时保存的调用身份核对。
+     *
+     * @param auth 已验证的业务凭据及项目授权
+     * @param state 当前订单在数据库中的状态快照
+     * @return 确认同一调用方时为 true
+     */
     public boolean sameCaller(com.hengshucredit.rule.server.auth.ProjectAuthContext auth, State state) {
         if (auth.isGlobalAccess()) return true;
         try {
@@ -116,6 +145,11 @@ public class RuleExecutionStateService {
         }
     }
 
+    /**
+     * 统一解析按业务键与追踪号查询到的状态行。
+     *
+     * @return 可还原规则状态、租约与分派信息的行映射器
+     */
     private RowMapper<State> stateRowMapper() {
         return (rs, rowNum) -> new State(rs.getLong("id"), rs.getObject("project_id", Long.class),
                 rs.getLong("definition_id"), rs.getString("rule_code"),
@@ -128,6 +162,21 @@ public class RuleExecutionStateService {
                 rs.getString("error_message"), rs.getObject("expire_time", LocalDateTime.class), rs.getString("dispatch_json"));
     }
 
+    /**
+     * 使用默认保留时限尝试登记首个执行租约，兼容未携带分派信息的调用。
+     *
+     * @param projectId 当前业务所属项目主键
+     * @param definitionId 规则定义主键
+     * @param ruleCode 规则原始编码
+     * @param keyHash 用于定位幂等记录的请求键摘要
+     * @param requestDigest 本次原始请求内容的摘要
+     * @param rootTraceId 同一次逻辑执行共用的根追踪号
+     * @param revisionId 规则修订主键
+     * @param artifactDigest 执行制品的内容摘要
+     * @param owner 当前尝试的租约持有者标识
+     * @param leaseSeconds 本次领取的租约秒数
+     * @return 实际订单及是否由本次创建的标记
+     */
     public Creation create(Long projectId, Long definitionId, String ruleCode, String keyHash,
                         String requestDigest, String rootTraceId, Long revisionId, String artifactDigest,
                         String owner, int leaseSeconds) {
@@ -135,6 +184,22 @@ public class RuleExecutionStateService {
                 revisionId, artifactDigest, owner, leaseSeconds, 86400);
     }
 
+    /**
+     * 按显式保留期创建执行记录，沿用未持久化调用分派信息的入口。
+     *
+     * @param projectId 当前业务所属项目主键
+     * @param definitionId 规则定义主键
+     * @param ruleCode 规则原始编码
+     * @param keyHash 用于定位幂等记录的请求键摘要
+     * @param requestDigest 本次原始请求内容的摘要
+     * @param rootTraceId 同一次逻辑执行共用的根追踪号
+     * @param revisionId 规则修订主键
+     * @param artifactDigest 执行制品的内容摘要
+     * @param owner 当前尝试的租约持有者标识
+     * @param leaseSeconds 本次领取的租约秒数
+     * @param retentionSeconds 本次执行状态的保留秒数
+     * @return 新建或已存在的状态及插入标记
+     */
     public Creation create(Long projectId, Long definitionId, String ruleCode, String keyHash,
                         String requestDigest, String rootTraceId, Long revisionId, String artifactDigest,
                         String owner, int leaseSeconds, int retentionSeconds) {
@@ -142,6 +207,23 @@ public class RuleExecutionStateService {
                 owner, leaseSeconds, retentionSeconds, null);
     }
 
+    /**
+     * 创建绑定输入摘要、规则修订和执行身份的订单，遇到重复业务键时复查原记录。
+     *
+     * @param projectId 当前业务所属项目主键
+     * @param definitionId 规则定义主键
+     * @param ruleCode 规则原始编码
+     * @param keyHash 用于定位幂等记录的请求键摘要
+     * @param requestDigest 本次原始请求内容的摘要
+     * @param rootTraceId 同一次逻辑执行共用的根追踪号
+     * @param revisionId 规则修订主键
+     * @param artifactDigest 执行制品的内容摘要
+     * @param owner 当前尝试的租约持有者标识
+     * @param leaseSeconds 本次领取的租约秒数
+     * @param retentionSeconds 本次执行状态的保留秒数
+     * @param dispatch 冻结的调用身份与分派策略
+     * @return 可用于幂等分派的订单和首次插入标记
+     */
     Creation create(Long projectId, Long definitionId, String ruleCode, String keyHash, String requestDigest,
                     String rootTraceId, Long revisionId, String artifactDigest, String owner,
                     int leaseSeconds, int retentionSeconds, String dispatch) {
@@ -159,6 +241,21 @@ public class RuleExecutionStateService {
         return new Creation(state, inserted == 1);
     }
 
+    /**
+     * 将已受理的业务输入和执行配置登记为待处理订单，供后台按同一追踪号领取。
+     *
+     * @param projectId 当前业务所属项目主键
+     * @param definitionId 规则定义主键
+     * @param ruleCode 规则原始编码
+     * @param key 业务请求键的摘要
+     * @param digest 原始请求内容摘要
+     * @param trace 关联执行请求的根追踪号
+     * @param revision 当时的规则修订主键
+     * @param artifact 当时使用的制品摘要
+     * @param ttl 订单保留期限，单位为秒
+     * @param checkpoint 已完成步骤的初始检查点
+     * @param dispatch 冻结的调用身份与分派策略
+     */
     public void enqueue(Long projectId, Long definitionId, String ruleCode, String key, String digest,
                         String trace, Long revision, String artifact, int ttl, String checkpoint, ExecutionDispatch dispatch) {
         jdbcTemplate.update("INSERT INTO rule_execution_state (project_id,definition_id,rule_code,idempotency_key_hash,request_digest,"
@@ -167,11 +264,26 @@ public class RuleExecutionStateService {
                 projectId, definitionId, ruleCode, key, digest, trace, revision, revision, artifact, checkpoint, CanonicalJson.write(dispatch), ttl);
     }
 
+    /**
+     * 按规则业务键清理符合到期条件的原订单及关联信息。
+     *
+     * @param projectId 当前业务所属项目主键
+     * @param definitionId 规则定义主键
+     * @param keyHash 用于定位幂等记录的请求键摘要
+     */
     @org.springframework.transaction.annotation.Transactional(isolation = org.springframework.transaction.annotation.Isolation.READ_COMMITTED)
     public void deleteExpired(Long projectId, Long definitionId, String keyHash) {
         deleteExpiredBusinessKey(false, projectId, definitionId, keyHash);
     }
 
+    /**
+     * 在相同业务键下区分实验与规则订单，按可回收条件处理已到期的执行身份。
+     *
+     * @param experiment 是否处理实验订单
+     * @param projectId 当前业务所属项目主键
+     * @param resourceId 规则定义或实验主键
+     * @param keyHash 用于定位幂等记录的请求键摘要
+     */
     @org.springframework.transaction.annotation.Transactional(isolation = org.springframework.transaction.annotation.Isolation.READ_COMMITTED)
     public void deleteExpiredBusinessKey(boolean experiment, Long projectId, Long resourceId, String keyHash) {
         String table = experiment ? "rule_experiment_execution_state" : "rule_execution_state";
@@ -190,20 +302,62 @@ public class RuleExecutionStateService {
         deleteTraces(experiment, traces);
     }
 
+    /**
+     * 使用现有执行身份尝试获取订单租约，保留期沿用租约时长。
+     *
+     * @param id 规则执行状态主键
+     * @param owner 当前尝试的租约持有者标识
+     * @param leaseSeconds 本次领取的租约秒数
+     * @return 成功占有执行权时为 true
+     */
     public boolean claim(Long id, String owner, int leaseSeconds) {
         return claim(id, owner, leaseSeconds, null, null);
     }
 
+    /**
+     * 按给定修订与摘要尝试接管可恢复订单，同步更新执行目标。
+     *
+     * @param id 规则执行状态主键
+     * @param owner 当前尝试的租约持有者标识
+     * @param leaseSeconds 本次领取的租约秒数
+     * @param currentRevisionId 当前执行目标的修订主键
+     * @param currentArtifactDigest 当前发布制品的摘要
+     * @return 当前调用成功取得租约时为 true
+     */
     public boolean claim(Long id, String owner, int leaseSeconds,
                          Long currentRevisionId, String currentArtifactDigest) {
         return claim(id, owner, leaseSeconds, leaseSeconds, currentRevisionId, currentArtifactDigest);
     }
 
+    /**
+     * 按独立的租约和保留期限领取可重试状态，未额外限定尝试序号。
+     *
+     * @param id 规则执行状态主键
+     * @param owner 当前尝试的租约持有者标识
+     * @param leaseSeconds 本次领取的租约秒数
+     * @param retentionSeconds 本次执行状态的保留秒数
+     * @param currentRevisionId 当前执行目标的修订主键
+     * @param currentArtifactDigest 当前发布制品的摘要
+     * @return 已有订单成功转为本次运行时为 true
+     */
     public boolean claim(Long id, String owner, int leaseSeconds, int retentionSeconds,
                          Long currentRevisionId, String currentArtifactDigest) {
         return claimAttempt(id,owner,leaseSeconds,retentionSeconds,currentRevisionId,currentArtifactDigest,null,false);
     }
 
+    /**
+     * 原子校验执行窗口、父订单、租约与预期尝试，领取成功时递增次数、清空旧结果并更新版本。
+     *
+     * @param id 规则执行状态主键
+     * @param owner 当前尝试的租约持有者标识
+     * @param leaseSeconds 本次领取的租约秒数
+     * @param retentionSeconds 本次执行状态的保留秒数
+     * @param currentRevisionId 当前执行目标的修订主键
+     * @param currentArtifactDigest 当前发布制品的摘要
+     * @param expectedAttempt 调用方读取的原尝试序号，空值不额外比较
+     * @param queuedOnly 是否限定队列可领取的状态
+     * @return 仅条件更新命中一行时为 true
+     */
     boolean claimAttempt(Long id, String owner, int leaseSeconds, int retentionSeconds, Long currentRevisionId,
                          String currentArtifactDigest, Integer expectedAttempt, boolean queuedOnly) {
         return jdbcTemplate.update(
@@ -222,12 +376,35 @@ public class RuleExecutionStateService {
                 currentRevisionId, currentArtifactDigest, owner, expectedAttempt, expectedAttempt, queuedOnly) == 1;
     }
 
+    /**
+     * 按当前持有者写入阶段、来源进度及实际修订，使用默认租约策略。
+     *
+     * @param id 规则执行状态主键
+     * @param owner 当前尝试的租约持有者标识
+     * @param status 本次需要记录的订单阶段
+     * @param checkpointJson 供后续恢复使用的检查点 JSON
+     * @param currentRevisionId 当前执行目标的修订主键
+     * @param currentArtifactDigest 当前发布制品的摘要
+     * @param errorMessage 失败原因，成功时可为空
+     */
     public void checkpoint(Long id, String owner, String status, String checkpointJson,
                            Long currentRevisionId, String currentArtifactDigest, String errorMessage) {
         checkpoint(id, owner, status, checkpointJson, currentRevisionId, currentArtifactDigest,
                 errorMessage, 120);
     }
 
+    /**
+     * 在有效租约下更新恢复检查点及错误原因，并按指定时限处理租约。
+     *
+     * @param id 规则执行状态主键
+     * @param owner 当前尝试的租约持有者标识
+     * @param status 本次需要记录的订单阶段
+     * @param checkpointJson 供后续恢复使用的检查点 JSON
+     * @param currentRevisionId 当前执行目标的修订主键
+     * @param currentArtifactDigest 当前发布制品的摘要
+     * @param errorMessage 失败原因，成功时可为空
+     * @param leaseSeconds 本次领取的租约秒数
+     */
     @org.springframework.transaction.annotation.Transactional(isolation = org.springframework.transaction.annotation.Isolation.READ_COMMITTED)
     public void checkpoint(Long id, String owner, String status, String checkpointJson,
                            Long currentRevisionId, String currentArtifactDigest, String errorMessage,
@@ -244,6 +421,11 @@ public class RuleExecutionStateService {
         persistCheckpoint(id);
     }
 
+    /**
+     * 将状态表中的检查点同步到根步骤，重复写入按追踪号和根步骤更新。
+     *
+     * @param stateId 订单持久化状态主键
+     */
     private void persistCheckpoint(Long stateId) {
         jdbcTemplate.update(
                 "INSERT INTO rule_execution_checkpoint "
@@ -258,11 +440,30 @@ public class RuleExecutionStateService {
                 stateId);
     }
 
+    /**
+     * 按根追踪及来源步骤保存已解析结果、输入摘要和快照身份。
+     *
+     * @param rootTraceId 同一次逻辑执行共用的根追踪号
+     * @param step 已取得进度或结果的来源步骤
+     * @param revisionId 规则修订主键
+     * @param artifactDigest 执行制品的内容摘要
+     */
     public void persistSourceStep(String rootTraceId, SourceStep step,
                                   Long revisionId, String artifactDigest) {
         writeStep(null, null, rootTraceId, step, revisionId, artifactDigest, false);
     }
 
+    /**
+     * 按步骤主键首次写入或更新结果及尝试记录，指定执行者时要求有效租约，过期回写会失败。
+     *
+     * @param stateId 订单持久化状态主键
+     * @param owner 当前尝试的租约持有者标识
+     * @param rootTraceId 同一次逻辑执行共用的根追踪号
+     * @param step 已取得进度或结果的来源步骤
+     * @param revisionId 规则修订主键
+     * @param artifactDigest 执行制品的内容摘要
+     * @param experiment 是否处理实验订单
+     */
     private void writeStep(Long stateId, String owner, String rootTraceId, SourceStep step, Long revisionId, String artifactDigest, boolean experiment) {
         if (rootTraceId == null || step == null || step.getSourceKey() == null) return;
         var args = new java.util.ArrayList<>(java.util.Arrays.asList(rootTraceId, step.getSourceKey(), step.getSourceType(),
@@ -288,6 +489,12 @@ public class RuleExecutionStateService {
         if (stateId != null && changed == 0) throw new IllegalStateException("订单执行租约已失效，无法记录外数步骤");
     }
 
+    /**
+     * 按来源类型编码恢复信息，外数保留步骤元数据，其他来源附带配置摘要和状态。
+     *
+     * @param step 已取得进度或结果的来源步骤
+     * @return 检查点中用于还原尝试过程的 JSON 文本
+     */
     private static String stepDetails(SourceStep step) {
         if ("EXTERNAL_API".equals(step.getSourceType())) return CanonicalJson.write(step.getMetadata());
         var details = new java.util.LinkedHashMap<String,Object>();
@@ -298,20 +505,49 @@ public class RuleExecutionStateService {
         return CanonicalJson.write(details);
     }
 
+    /**
+     * 将来源响应编码到检查点，外数使用专用回执格式以保留原始取值。
+     *
+     * @param step 已取得进度或结果的来源步骤
+     * @return 可用于后续恢复的响应文本
+     */
     private static String encodeResponse(SourceStep step) {
         return "EXTERNAL_API".equals(step.getSourceType()) ? ExternalResponseReceipt.encode(step.getResponse())
                 : JSON.toJSONString(step.getResponse());
     }
 
+    /**
+     * 在规则订单有效租约下登记已完成的来源步骤及对应修订摘要。
+     *
+     * @param stateId 订单持久化状态主键
+     * @param owner 当前尝试的租约持有者标识
+     * @param trace 关联执行请求的根追踪号
+     * @param step 已取得进度或结果的来源步骤
+     * @param revision 当时的规则修订主键
+     * @param digest 执行内容的摘要
+     */
     void persistLeasedStep(Long stateId, String owner, String trace, SourceStep step, Long revision, String digest) {
         writeStep(stateId, owner, trace, step, revision, digest, false);
     }
 
+    /**
+     * 向实验订单保存路由阶段的来源步骤，写入时核实实验租约。
+     *
+     * @param stateId 订单持久化状态主键
+     * @param owner 当前尝试的租约持有者标识
+     * @param trace 关联执行请求的根追踪号
+     * @param step 已取得进度或结果的来源步骤
+     */
     void persistExperimentStep(Long stateId, String owner, String trace, SourceStep step) {
         writeStep(stateId, owner, trace, step, null, null, true);
     }
 
-    /** Reconcile receipts written by parallel suppliers after the most recent root snapshot. */
+    /**
+     * 合并各并行供应商在最近一次根检查点之后单独写入的外数回执。
+     *
+     * @param traceId 本次调用的追踪号
+     * @return 按步骤标识索引的可恢复结果
+     */
     public java.util.Map<String, Object> externalSteps(String traceId) {
         java.util.Map<String, Object> steps = new java.util.LinkedHashMap<>();
         jdbcTemplate.query("SELECT step_id,step_type,step_status,input_digest,dependency_digest,resolved_value,external_result,attempt_history "
@@ -339,12 +575,29 @@ public class RuleExecutionStateService {
         return steps;
     }
 
+    /**
+     * 以默认保留策略提交订单结果及检查点，结束本次执行。
+     *
+     * @param id 规则执行状态主键
+     * @param owner 当前尝试的租约持有者标识
+     * @param status 本次需要记录的订单阶段
+     * @param checkpointJson 供后续恢复使用的检查点 JSON
+     * @param resultJson 已序列化的执行结果快照
+     * @param errorMessage 失败原因，成功时可为空
+     */
     @org.springframework.transaction.annotation.Transactional(isolation = org.springframework.transaction.annotation.Isolation.READ_COMMITTED)
     public void finish(Long id, String owner, String status, String checkpointJson, String resultJson,
                        String errorMessage) {
         finish(id, owner, status, checkpointJson, resultJson, errorMessage, false, 86400);
     }
 
+    /**
+     * 检查父子追踪下是否有可继续轮询的外数任务，排除失败、未知和需人工重试的步骤。
+     *
+     * @param trace 关联执行请求的根追踪号
+     * @param child 待核对的子规则追踪号
+     * @return 存在可继续查询的原任务且没有阻断步骤时为 true
+     */
     boolean canPollOriginal(String trace, String child) {
         return Boolean.TRUE.equals(jdbcTemplate.queryForObject(
                 "SELECT EXISTS(SELECT 1 FROM rule_execution_checkpoint WHERE root_trace_id IN (?,?) AND step_type='EXTERNAL_API' "
@@ -356,6 +609,18 @@ public class RuleExecutionStateService {
                 Boolean.class, trace, child, trace, child));
     }
 
+    /**
+     * 在租约仍有效且父订单未停止时提交结果，更新保留期限和已绑定回执，释放执行者并同步根检查点。
+     *
+     * @param id 规则执行状态主键
+     * @param owner 当前尝试的租约持有者标识
+     * @param status 本次需要记录的订单阶段
+     * @param checkpointJson 供后续恢复使用的检查点 JSON
+     * @param resultJson 已序列化的执行结果快照
+     * @param errorMessage 失败原因，成功时可为空
+     * @param pollOriginal 是否为继续轮询原外数任务保留短暂等待期
+     * @param retentionSeconds 本次执行状态的保留秒数
+     */
     @org.springframework.transaction.annotation.Transactional(isolation = org.springframework.transaction.annotation.Isolation.READ_COMMITTED)
     public void finish(Long id, String owner, String status, String checkpointJson, String resultJson, String errorMessage,
                        boolean pollOriginal, int retentionSeconds) {
@@ -370,7 +635,11 @@ public class RuleExecutionStateService {
         persistCheckpoint(id);
     }
 
-    /** 先锁定已过保留期的成功订单，同事务删除回执。未完成实验的子策略仍可能用于恢复。 */
+    /**
+     * 先锁定已过保留期的成功订单，同事务删除回执。未完成实验的子策略仍可能用于恢复。
+     *
+     * @param experiment 是否处理实验订单
+     */
     @org.springframework.transaction.annotation.Transactional(isolation = org.springframework.transaction.annotation.Isolation.READ_COMMITTED)
     public void purgeCompleted(boolean experiment) {
         String table = experiment ? "rule_experiment_execution_state" : "rule_execution_state";
@@ -385,6 +654,12 @@ public class RuleExecutionStateService {
         deleteTraces(experiment, traces);
     }
 
+    /**
+     * 按已锁定的追踪号集合清理可回收订单及其关联记录。
+     *
+     * @param experiment 是否处理实验订单
+     * @param traces 本次确认可清理的根追踪号列表
+     */
     void deleteTraces(boolean experiment, List<String> traces) {
         if (traces.isEmpty()) return;
         String table = experiment ? "rule_experiment_execution_state" : "rule_execution_state";
@@ -394,11 +669,56 @@ public class RuleExecutionStateService {
         jdbcTemplate.update("DELETE FROM " + table + " WHERE " + traceColumn + " IN (" + placeholders + ")", traces.toArray());
     }
 
+    /**
+     * 跨节点规则执行的持久化状态，关联幂等请求、实际修订、来源检查点、回执与当前租约。
+     *
+     * @param id 规则执行状态主键
+     * @param projectId 当前业务所属项目主键
+     * @param definitionId 规则定义主键
+     * @param ruleCode 规则原始编码
+     * @param keyHash 用于定位幂等记录的请求键摘要
+     * @param requestDigest 本次原始请求内容的摘要
+     * @param rootTraceId 同一次逻辑执行共用的根追踪号
+     * @param status 本次需要记录的订单阶段
+     * @param attemptNo 本次执行尝试的序号
+     * @param initialRevisionId 首次受理执行时的规则修订主键
+     * @param currentRevisionId 当前执行目标的修订主键
+     * @param artifactDigest 执行制品的内容摘要
+     * @param checkpointJson 供后续恢复使用的检查点 JSON
+     * @param resultJson 已序列化的执行结果快照
+     * @param leaseOwner 本次执行持有的租约标识
+     * @param leaseUntil 本次执行租约的截止时刻
+     * @param errorMessage 失败原因，成功时可为空
+     * @param expireTime 执行状态过期时间
+     * @param dispatchJson 序列化保存的分派信息
+     */
     public record State(Long id, Long projectId, Long definitionId, String ruleCode,
                         String keyHash, String requestDigest, String rootTraceId, String status,
                         int attemptNo, Long initialRevisionId, Long currentRevisionId,
                         String artifactDigest, String checkpointJson, String resultJson, String leaseOwner,
                         LocalDateTime leaseUntil, String errorMessage, LocalDateTime expireTime, String dispatchJson) {
+        /**
+         * 兼容没有分派信息的历史规则状态，其余订单字段按已保存值恢复。
+         *
+         * @param id 规则执行状态主键
+         * @param projectId 当前业务所属项目主键
+         * @param definitionId 规则定义主键
+         * @param ruleCode 规则原始编码
+         * @param keyHash 用于定位幂等记录的请求键摘要
+         * @param requestDigest 本次原始请求内容的摘要
+         * @param rootTraceId 同一次逻辑执行共用的根追踪号
+         * @param status 本次需要记录的订单阶段
+         * @param attemptNo 本次执行尝试的序号
+         * @param initialRevisionId 首次受理执行时的规则修订主键
+         * @param currentRevisionId 当前执行目标的修订主键
+         * @param artifactDigest 执行制品的内容摘要
+         * @param checkpointJson 供后续恢复使用的检查点 JSON
+         * @param resultJson 已序列化的执行结果快照
+         * @param leaseOwner 本次执行持有的租约标识
+         * @param leaseUntil 本次执行租约的截止时刻
+         * @param errorMessage 失败原因，成功时可为空
+         * @param expireTime 执行状态过期时间
+         */
         public State(Long id, Long projectId, Long definitionId, String ruleCode, String keyHash, String requestDigest,
                      String rootTraceId, String status, int attemptNo, Long initialRevisionId, Long currentRevisionId,
                      String artifactDigest, String checkpointJson, String resultJson, String leaseOwner, LocalDateTime leaseUntil,
@@ -406,10 +726,20 @@ public class RuleExecutionStateService {
             this(id, projectId, definitionId, ruleCode, keyHash, requestDigest, rootTraceId, status, attemptNo, initialRevisionId,
                     currentRevisionId, artifactDigest, checkpointJson, resultJson, leaseOwner, leaseUntil, errorMessage, expireTime, null);
         }
+        /**
+         * 从子策略的分派记录回查实验订单。
+         *
+         * @return 所属实验的追踪号，非实验子策略时为空
+         */
         public String parentExperimentTrace() {
             return dispatchJson == null ? null : JSON.parseObject(dispatchJson).getString("parentExperimentTrace");
         }
 
+        /**
+         * 为恢复实验子策略重建分组、试算、外数和名单匹配时点等取值选项。
+         *
+         * @return 实验分组对应的解析配置，缺少实验上下文时为空
+         */
         public VariableResolveOptions groupOptions() {
             if (parentExperimentTrace() == null) return null;
             var saved = JSON.parseObject(dispatchJson);
@@ -424,8 +754,19 @@ public class RuleExecutionStateService {
             return options;
         }
 
+        /**
+         * 仅对顶层规则还原原始执行分派信息。
+         *
+         * @return 请求分派信息，旧记录或实验子策略返回 null
+         */
         public ExecutionDispatch dispatch() { return dispatchJson == null || JSON.parseObject(dispatchJson).containsKey("parentExperimentTrace") ? null : JSON.parseObject(dispatchJson, ExecutionDispatch.class); }
     }
 
+    /**
+     * 首次受理时的状态写入结果，供调用方区分首次执行与业务键重放。
+     *
+     * @param state 新建或已存在的订单状态
+     * @param inserted 是否由本事务成功插入
+     */
     public record Creation(State state, boolean inserted) { }
 }

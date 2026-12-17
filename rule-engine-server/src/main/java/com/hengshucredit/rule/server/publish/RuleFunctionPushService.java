@@ -10,6 +10,9 @@ import java.util.UUID;
 
 import jakarta.annotation.Resource;
 
+/**
+ * 为函数变更构建带去重标识和实际项目归属的推送消息，供审批写入完成后发布。
+ */
 @Service
 public class RuleFunctionPushService {
 
@@ -19,6 +22,13 @@ public class RuleFunctionPushService {
     @Resource
     private RulePushService pushService;
 
+    /**
+     * 准备包含完整实现与参数声明的函数变更消息，分配去重标识并检查项目归属。
+     *
+     * @param function 发生变更的函数定义
+     * @param action 函数更新或移除动作
+     * @return 可供发布的函数推送
+     */
     public RulePushMessage prepare(RuleFunction function, String action) {
         if (function == null) {
             throw new IllegalArgumentException("函数不能为空");
@@ -39,10 +49,21 @@ public class RuleFunctionPushService {
         return message;
     }
 
+    /**
+     * 将已核对项目范围的函数变更交给统一推送服务。
+     *
+     * @param message 待发送的函数通知
+     */
     public void push(RulePushMessage message) {
         pushService.push(message);
     }
 
+    /**
+     * 全局函数清除项目路由，项目函数从真实项目记录读取订阅编码。
+     *
+     * @param function 提供作用域和项目 ID 的函数定义
+     * @param message 接收作用域与项目编码的消息
+     */
     private void populateScope(RuleFunction function,
                                RulePushMessage message) {
         if (RuleFunctionService.SCOPE_GLOBAL.equals(function.getScope())) {

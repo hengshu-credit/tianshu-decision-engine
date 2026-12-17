@@ -32,8 +32,7 @@ import java.util.Map;
 import java.util.Set;
 
 /**
- * Parses legacy batch imports into lifecycle drafts. Effective projection
- * tables are only changed after the generated requests are approved.
+ * 将 Java、JSON 和 DDL 导入内容组装成统一审批草稿。批次先核对编码与上游对象，再为实际变化项创建申请。
  */
 @Service
 public class GovernanceBatchImportService {
@@ -54,6 +53,15 @@ public class GovernanceBatchImportService {
     private GovernanceApprovalService approvalService;
     @Resource private com.hengshucredit.rule.server.security.ConsoleProjectAccess projects;
 
+    /**
+     * 从 Java 常量声明解析编码和默认值，交给批量草稿流程。
+     *
+     * @param projectId 所属项目主键
+     * @param scope 资源作用范围
+     * @param javaSource 待解析的Java源码
+     * @param actor 当前操作人标识
+     * @return 申请编号列表与常量数量，解析失败时含错误说明
+     */
     @Transactional
     public Map<String, Object> importConstantsFromJava(
             Long projectId, String scope, String javaSource, String actor) {
@@ -70,17 +78,45 @@ public class GovernanceBatchImportService {
         return importConstants(projectId, scope, parsed, actor);
     }
 
+    /**
+     * 根据 JSON 顶层键值创建常量草稿。
+     *
+     * @param projectId 所属项目主键
+     * @param scope 资源作用范围
+     * @param jsonContent 原始JSON文本
+     * @param actor 当前操作人标识
+     * @return 草稿统计或解析、编码冲突信息
+     */
     @Transactional
     public Map<String, Object> importConstantsFromJson(
             Long projectId, String scope, String jsonContent, String actor) {
         return importJsonValues(projectId, scope, jsonContent, actor, false);
     }
 
+    /**
+     * 将 JSON 值作为固定样例创建输入变量草稿。
+     *
+     * @param projectId 所属项目主键
+     * @param scope 资源作用范围
+     * @param jsonContent 原始JSON文本
+     * @param actor 当前操作人标识
+     * @return 输入变量数量和申请主键，或失败说明
+     */
     @Transactional
     public Map<String, Object> importInputVariablesFromJson(Long projectId, String scope, String jsonContent, String actor) {
         return importJsonValues(projectId, scope, jsonContent, actor, true);
     }
 
+    /**
+     * 复用 JSON 常量解析器提取字段，按输入变量或常量分别建草稿。
+     *
+     * @param projectId 所属项目主键
+     * @param scope 资源作用范围
+     * @param jsonContent 原始JSON文本
+     * @param actor 当前操作人标识
+     * @param inputs 是否按输入变量处理，false表示常量
+     * @return 批量处理结果，空对象或解析失败时含错误信息
+     */
     private Map<String,Object> importJsonValues(Long projectId, String scope, String jsonContent, String actor, boolean inputs) {
         ParsedConstantGroup parsed;
         try {
@@ -95,6 +131,16 @@ public class GovernanceBatchImportService {
         return importVariableDrafts(projectId, scope, parsed, actor, inputs);
     }
 
+    /**
+     * 解析 Java 类及嵌套字段，生成待审批数据对象。
+     *
+     * @param projectId 所属项目主键
+     * @param scope 资源作用范围
+     * @param javaSource 待解析的Java源码
+     * @param objectType 待创建的数据对象类型
+     * @param actor 当前操作人标识
+     * @return 对象与字段统计、申请主键或失败原因
+     */
     @Transactional
     public Map<String, Object> importDataObjectsFromJava(
             Long projectId, String scope, String javaSource,
@@ -112,6 +158,17 @@ public class GovernanceBatchImportService {
                 "JAVA", javaSource, parsed, actor);
     }
 
+    /**
+     * 解析 JSON 对象并保留原文供新对象用作固定样例。
+     *
+     * @param projectId 所属项目主键
+     * @param scope 资源作用范围
+     * @param jsonContent 原始JSON文本
+     * @param objectCode 目标对象编码
+     * @param objectType 待创建的数据对象类型
+     * @param actor 当前操作人标识
+     * @return 对象导入结果，未解析出字段时返回失败说明
+     */
     @Transactional
     public Map<String, Object> importDataObjectsFromJson(
             Long projectId, String scope, String jsonContent,
@@ -130,6 +187,16 @@ public class GovernanceBatchImportService {
                 "JSON", jsonContent, List.of(parsed), actor);
     }
 
+    /**
+     * 解析建表语句中的表和列，按原始字段名生成对象草稿。
+     *
+     * @param projectId 所属项目主键
+     * @param scope 资源作用范围
+     * @param ddlSource 包含建表语句的文本
+     * @param objectType 待创建的数据对象类型
+     * @param actor 当前操作人标识
+     * @return 对象导入统计或 DDL 解析错误
+     */
     @Transactional
     public Map<String, Object> importDataObjectsFromDdl(
             Long projectId, String scope, String ddlSource,
@@ -147,12 +214,31 @@ public class GovernanceBatchImportService {
                 "DDL", ddlSource, parsed, actor);
     }
 
+    /**
+     * 使用已解析的常量组进入变量批量导入流程。
+     *
+     * @param projectId 所属项目主键
+     * @param scope 资源作用范围
+     * @param parsed 解析器提取的变量定义列表
+     * @param actor 当前操作人标识
+     * @return 申请主键与常量统计，或冲突提示
+     */
     Map<String, Object> importConstants(
             Long projectId, String scope, ParsedConstantGroup parsed,
             String actor) {
         return importVariableDrafts(projectId, scope, parsed, actor, false);
     }
 
+    /**
+     * 先校验整批编码、来源和取值，再为变化项创建申请，输入样例与常量默认值分开保存。
+     *
+     * @param projectId 所属项目主键
+     * @param scope 资源作用范围
+     * @param parsed 解析器提取的变量定义列表
+     * @param actor 当前操作人标识
+     * @param inputs 是否按输入变量处理，false表示常量
+     * @return 批次条数、申请主键和分组信息，或冲突提示
+     */
     private Map<String,Object> importVariableDrafts(Long projectId, String scope, ParsedConstantGroup parsed,
                                                      String actor, boolean inputs) {
         String source = inputs ? "INPUT" : "CONSTANT";
@@ -232,6 +318,18 @@ public class GovernanceBatchImportService {
         return result;
     }
 
+    /**
+     * 提前检查对象间引用，再合并原有字段并逐项建草稿，同批未生效的上游须先审批。
+     *
+     * @param projectId 所属项目主键
+     * @param scope 资源作用范围
+     * @param objectType 待创建的数据对象类型
+     * @param sourceType Java、JSON 或 DDL 来源标识
+     * @param sourceContent 导入时的原始文本
+     * @param parsedObjects 待导入的对象及其字段定义
+     * @param actor 当前操作人标识
+     * @return 生成的申请及对象、字段统计，或未解决的依赖
+     */
     Map<String, Object> importDataObjects(
             Long projectId, String scope, String objectType,
             String sourceType, String sourceContent,
@@ -327,6 +425,14 @@ public class GovernanceBatchImportService {
         return result;
     }
 
+    /**
+     * 按导入作用范围检查变量编码是否已占用。
+     *
+     * @param projectId 所属项目主键
+     * @param scope 资源作用范围
+     * @param code 待导入的变量编码
+     * @return 同范围已有变量，未找到时为 null
+     */
     protected RuleVariable findVariable(
             Long projectId, String scope, String code) {
         LambdaQueryWrapper<RuleVariable> wrapper =
@@ -343,6 +449,14 @@ public class GovernanceBatchImportService {
         return variableMapper.selectOne(wrapper.last("LIMIT 1"));
     }
 
+    /**
+     * 检查导入范围内是否存在同编码的数据对象。
+     *
+     * @param projectId 所属项目主键
+     * @param scope 资源作用范围
+     * @param code 待导入的对象编码
+     * @return 匹配的数据对象，未找到时为 null
+     */
     protected RuleDataObject findDataObject(
             Long projectId, String scope, String code) {
         LambdaQueryWrapper<RuleDataObject> wrapper =
@@ -359,6 +473,13 @@ public class GovernanceBatchImportService {
         return dataObjectMapper.selectOne(wrapper.last("LIMIT 1"));
     }
 
+    /**
+     * 获取当前生产配置副本供导入时合并。
+     *
+     * @param resourceType 治理资源类型
+     * @param resourceId 业务资源主键
+     * @return 可独立编辑的字段映射
+     */
     protected Map<String, Object> loadEffective(
             String resourceType, Long resourceId) {
         ResourceSnapshot snapshot = adapterRegistry.require(resourceType)
@@ -367,11 +488,26 @@ public class GovernanceBatchImportService {
                 CanonicalJson.readMap(snapshot.snapshotJson()));
     }
 
+    /**
+     * 提交一条导入草稿，配置一致的条目无需新建申请。
+     *
+     * @param draft 申请动作、资源身份与待保存配置
+     * @param actor 当前操作人标识
+     * @return 新增申请，跳过时为 null
+     */
     protected GovernanceApprovalRequest createDraft(
             GovernanceDraftRequest draft, String actor) {
         return approvalService.createImportDraft(draft, actor).orElse(null);
     }
 
+    /**
+     * 核验已有对象 ID，为可用的导入引用补入真实主键，区分缺失项与同批未生效项。
+     *
+     * @param projectId 所属项目主键
+     * @param scope 资源作用范围
+     * @param objects 待导入对象，成功解析的字段将回填引用 ID
+     * @return 两类未解决依赖的清单
+     */
     private ReferenceResolution resolveObjectReferences(
             Long projectId, String scope, List<ParsedObject> objects) {
         Set<String> batchObjectCodes = new LinkedHashSet<>();
@@ -422,6 +558,14 @@ public class GovernanceBatchImportService {
                 new ArrayList<>(batchPending));
     }
 
+    /**
+     * 优先检查当前范围，项目内找不到可用对象时再检查全局。
+     *
+     * @param projectId 所属项目主键
+     * @param scope 资源作用范围
+     * @param code 解析器提取的对象编码
+     * @return 已启用的候选对象，缺失时为 null
+     */
     private RuleDataObject findActiveReferencedObject(
             Long projectId, String scope, String code) {
         RuleDataObject target = findDataObject(projectId, scope, code);
@@ -434,6 +578,15 @@ public class GovernanceBatchImportService {
         return target != null && !inactive(target) ? target : null;
     }
 
+    /**
+     * 按父字段与原始字段名合并并保留已有主键，新字段用递减负数建立临时父子关系。
+     *
+     * @param rawExisting 当前快照里的字段数组
+     * @param parsedFields 父字段在前的导入字段序列
+     * @param projectId 所属项目主键
+     * @param scope 资源作用范围
+     * @return 合并后可供审批写入的字段列表
+     */
     private List<Map<String, Object>> mergeFields(
             Object rawExisting, List<ParsedField> parsedFields,
             Long projectId, String scope) {
@@ -497,6 +650,12 @@ public class GovernanceBatchImportService {
         return fields;
     }
 
+    /**
+     * 为合并步骤复制已有字段列表，避免改动原快照。
+     *
+     * @param value 待检查的字段值
+     * @return 可编辑的映射列表，非列表时为空
+     */
     private List<Map<String, Object>> maps(Object value) {
         if (!(value instanceof List<?> list)) {
             return new ArrayList<>();
@@ -509,6 +668,12 @@ public class GovernanceBatchImportService {
         return result;
     }
 
+    /**
+     * 过滤空对象并在建草稿前拒绝同批次重复对象编码。
+     *
+     * @param parsedObjects 待导入的对象及其字段定义
+     * @return 保持输入顺序的对象列表
+     */
     private List<ParsedObject> distinctObjects(
             List<ParsedObject> parsedObjects) {
         Map<String, ParsedObject> distinct = new LinkedHashMap<>();
@@ -524,6 +689,17 @@ public class GovernanceBatchImportService {
         return new ArrayList<>(distinct.values());
     }
 
+    /**
+     * 将业务配置封装为统一审批入口接收的草稿。
+     *
+     * @param resourceType 治理资源类型
+     * @param resourceId 业务资源主键
+     * @param projectId 所属项目主键
+     * @param action 本次申请的生命周期动作
+     * @param snapshot 本次操作的资源快照
+     * @param summary 变更说明
+     * @return 待创建的草稿请求
+     */
     private GovernanceDraftRequest draft(
             String resourceType, Long resourceId, Long projectId,
             String action, Map<String, Object> snapshot,
@@ -538,6 +714,13 @@ public class GovernanceBatchImportService {
         return draft;
     }
 
+    /**
+     * 根据原记录是否存在及删除状态选择导入动作。
+     *
+     * @param exists 同一范围内是否已有记录
+     * @param status 业务表状态值
+     * @return 新建、恢复或更新的动作名
+     */
     private String action(boolean exists, Integer status) {
         if (!exists) {
             return GovernanceAction.CREATE.name();
@@ -547,6 +730,13 @@ public class GovernanceBatchImportService {
                 : GovernanceAction.UPDATE.name();
     }
 
+    /**
+     * 校验导入范围，项目级导入要求指定所属项目。
+     *
+     * @param scope 资源作用范围
+     * @param projectId 所属项目主键
+     * @return GLOBAL 或 PROJECT，未指定时默认项目范围
+     */
     private String normalizeScope(String scope, Long projectId) {
         String normalized = scope == null
                 ? "PROJECT" : scope.trim().toUpperCase(Locale.ROOT);
@@ -560,19 +750,45 @@ public class GovernanceBatchImportService {
         return normalized;
     }
 
+    /**
+     * 统一批量导入写入的项目身份。
+     *
+     * @param scope 资源作用范围
+     * @param projectId 所属项目主键
+     * @return 全局返回零，项目级返回指定主键
+     */
     private Long effectiveProjectId(String scope, Long projectId) {
         return "GLOBAL".equals(scope)
                 ? 0L : projectId;
     }
 
+    /**
+     * 判断对象能否作为已生效上游。
+     *
+     * @param object 候选数据对象
+     * @return 状态已设置且不为启用值时为 true
+     */
     private boolean inactive(RuleDataObject object) {
         return object.getStatus() != null && object.getStatus() != 1;
     }
 
+    /**
+     * 按父节点区分同名导入字段。
+     *
+     * @param parentId 父字段实际或临时主键
+     * @param code 字段原始编码
+     * @return 父 ID 和字段编码组成的合并键
+     */
     private String fieldKey(Long parentId, String code) {
         return String.valueOf(parentId) + "\u0000" + code;
     }
 
+    /**
+     * 从快照字段读取数字或数字文本形式的主键。
+     *
+     * @param value 待检查的字段值
+     * @return 长整型 ID，空白时为 null
+     */
     private Long longValue(Object value) {
         if (value instanceof Number number) {
             return number.longValue();
@@ -583,14 +799,33 @@ public class GovernanceBatchImportService {
         return Long.valueOf(String.valueOf(value));
     }
 
+    /**
+     * 将已保存的字段名或脚本名按原文读取。
+     *
+     * @param value 待检查的字段值
+     * @return 文本表示，空引用仍为 null
+     */
     private String stringValue(Object value) {
         return value == null ? null : String.valueOf(value);
     }
 
+    /**
+     * 选择导入标签或脚本名，保留非空原值。
+     *
+     * @param value 待检查的字段值
+     * @param fallback 未提供值时使用的默认值
+     * @return 首选文本或缺省值
+     */
     private String firstNotBlank(String value, String fallback) {
         return value == null || value.isBlank() ? fallback : value;
     }
 
+    /**
+     * 汇总本批实际产生的申请。
+     *
+     * @param requestIds 已写入的草稿主键
+     * @return 含成功标识、数量和 ID 列表的映射
+     */
     private Map<String, Object> success(List<Long> requestIds) {
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("success", true);
@@ -599,6 +834,12 @@ public class GovernanceBatchImportService {
         return result;
     }
 
+    /**
+     * 将解析或批次冲突转换为导入失败响应。
+     *
+     * @param error 导入失败原因
+     * @return 含失败标记和原因的映射
+     */
     private Map<String, Object> failure(String error) {
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("success", false);
@@ -606,14 +847,32 @@ public class GovernanceBatchImportService {
         return result;
     }
 
+    /**
+     * 批量导入常量和输入变量时暂存的单项变更，整批检查后再创建草稿。
+     *
+     * @param existing 目标范围内已有的变量，新增时为空
+     * @param snapshot 合并来源、类型及样例或默认值后的配置
+     */
     private record ConstantDraft(
             RuleVariable existing, Map<String, Object> snapshot) {
     }
 
+    /**
+     * 批量检查完成后用于建立数据对象草稿的内容。
+     *
+     * @param existing 目标范围已有对象，首次创建时为空
+     * @param snapshot 包含合并字段及父子关系的对象配置
+     */
     private record ObjectDraft(
             RuleDataObject existing, Map<String, Object> snapshot) {
     }
 
+    /**
+     * 批量导入时未能确认的对象依赖，按是否来自本批次区分修复方式。
+     *
+     * @param missing 目标环境中不存在或不可用的上游
+     * @param batchPending 同批提供但尚未审批生效的上游
+     */
     private record ReferenceResolution(
             List<String> missing,
             List<String> batchPending) {

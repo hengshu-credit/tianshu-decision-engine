@@ -13,18 +13,51 @@ import java.util.Map;
 import java.util.TreeMap;
 import java.util.UUID;
 
+/**
+ * 供应商征信订单的持久化入口，协调令牌、任务租约、材料快照、计费回执和冻结评分结果。
+ */
 final class PbocStore {
     static final long POLL_DELAY = 1200;
     private static final SecureRandom RANDOM = new SecureRandom();
     private final SupplierContext context;
 
+    /**
+     * 将征信持久化操作绑定到供应商数据库和 JSON 配置。
+     *
+     * @param context 供应商服务运行上下文
+     */
     PbocStore(SupplierContext context) {
         this.context = context;
     }
 
+    /**
+     * 后台核验线程取得的一笔申请，提交结果时须携带同一次领取的租约。
+     *
+     * @param serial 申请流水号
+     * @param tenant 所属机构
+     * @param lease 本次领取标识
+     * @param attempt 从一开始的处理次数
+     * @param request 受理时保存的业务字段及材料位置
+     */
     record Claim(
             String serial, String tenant, String lease, int attempt, Map<String, String> request) {}
 
+    /**
+     * 在机构范围内联查出的申请处理状态、征信报告和原始模型参数，供轮询及评分使用。
+     *
+     * @param serial 申请流水号
+     * @param state 当前处理阶段
+     * @param error 终态错误码，未失败时为空
+     * @param reportReady 报告最早可交付的毫秒时间戳，尚未发起交付时为空
+     * @param report 已保存的报告字段
+     * @param found 是否命中报告
+     * @param billable 本次查询是否计费
+     * @param weights 受理时冻结的评分参数
+     * @param reportVersion 报告版本标识
+     * @param deliveryFailed 是否模拟报告交付失败
+     * @param scoreFailed 是否模拟评分失败
+     * @param score 已确认的评分结果，未评分时为空
+     */
     record Order(
             String serial,
             String state,
@@ -39,7 +72,12 @@ final class PbocStore {
             boolean scoreFailed,
             CreditModel.Result score) {}
 
-    // One supervised HTTP process owns this installation's asynchronous workers.
+    // 同一部署中的异步处理线程由唯一的 HTTP 服务进程管理。
+    /**
+     * 服务启动时为旧申请补齐原始 V1 权重快照，并重新排队上次中断的处理任务。
+     *
+     * @throws Exception 无法读取初始模型或恢复申请状态
+     */
     void recoverWorkers() throws Exception {
         try (var db = context.db()) {
             // Upgrade orders written by the initial V1 schema, which stored only the report.
@@ -63,6 +101,13 @@ WHERE m.serial IS NULL""",
         }
     }
 
+    /**
+     * 清理过期凭据并登记新令牌摘要及五分钟有效期。
+     *
+     * @param tenant 已验证的机构标识
+     * @return 仅本次签发时返回的令牌原文
+     * @throws SQLException 登记令牌失败
+     */
     String token(String tenant) throws SQLException {
         byte[] raw = new byte[32];
         RANDOM.nextBytes(raw);
@@ -80,6 +125,13 @@ WHERE m.serial IS NULL""",
         return token;
     }
 
+    /**
+     * 核对收到的征信令牌摘要和有效期。
+     *
+     * @param token 收到的令牌文本
+     * @return 经认证的机构标识，令牌无效时为 null
+     * @throws SQLException 查询认证记录失败
+     */
     String authenticate(String token) throws SQLException {
         if (token == null || !token.matches("[A-Za-z0-9_-]{43}")) return null;
         try (var db = context.db();
@@ -95,10 +147,24 @@ WHERE m.serial IS NULL""",
         }
     }
 
+    /**
+     * 将临时访问令牌转换为数据库查找使用的摘要。
+     *
+     * @param token 原始访问令牌
+     * @return ASCII 令牌的 SHA-256 十六进制值
+     */
     private static String tokenHash(String token) {
         return ApplicationMaterials.digest(token.getBytes(StandardCharsets.US_ASCII));
     }
 
+    /**
+     * 在同一事务中按机构与业务请求号受理申请，核对重复内容摘要并仅在首次保存冻结模型。
+     *
+     * @param tenant 已验证的机构标识
+     * @param request 已通过格式校验的申请字段
+     * @return 已受理的原始或新建流水号
+     * @throws Exception 同号请求内容冲突或申请持久化失败
+     */
     String submit(String tenant, Map<String, String> request) throws Exception {
         String json = context.json().writeValueAsString(new TreeMap<>(request));
         String hash = ApplicationMaterials.digest(json.getBytes(StandardCharsets.UTF_8));
@@ -156,6 +222,12 @@ WHERE m.serial IS NULL""",
         }
     }
 
+    /**
+     * 跳过其他事务已锁定的记录，领取最早到期的一笔材料检查并分配九十秒租期。
+     *
+     * @return 含租约及尝试次数的待办，无可领取记录时为 null
+     * @throws Exception 读取申请或登记租约失败
+     */
     Claim claim() throws Exception {
         long now = System.currentTimeMillis();
         try (var db = context.db()) {
@@ -197,6 +269,14 @@ WHERE m.serial IS NULL""",
         }
     }
 
+    /**
+     * 仅由当前租约持有者更新失败状态，可重试时安排下一次检查。
+     *
+     * @param item 本轮领取的任务
+     * @param reason 不可重试时记录的失败原因
+     * @param retry 是否返回待处理队列
+     * @throws SQLException 更新任务状态失败
+     */
     void fail(Claim item, String reason, boolean retry) throws SQLException {
         try (var db = context.db()) {
             update(
@@ -212,6 +292,14 @@ WHERE m.serial IS NULL""",
         }
     }
 
+    /**
+     * 在同一事务内确认当前租约并持久化材料快照与报告，成功更新申请后再登记计费回执。
+     *
+     * @param item 本次领取记录
+     * @param snapshot 核实的材料长度与摘要
+     * @param scenario 模拟报告、命中及收费情形
+     * @throws Exception 快照序列化或数据库操作失败
+     */
     void complete(Claim item, Map<String, Object> snapshot, CreditModel.Scenario scenario)
             throws Exception {
         try (var db = context.db()) {
@@ -242,6 +330,15 @@ WHERE m.serial IS NULL""",
         }
     }
 
+    /**
+     * 在机构范围内按指定唯一标识联查申请、原模型快照和确认回执。
+     *
+     * @param tenant 已验证的机构标识
+     * @param key 申请流水号或业务请求号
+     * @param bySerial 是否按申请流水号查询
+     * @return 可用于查询进度、报告和评分的订单
+     * @throws Exception 查无该申请或读取存储内容失败
+     */
     Order find(String tenant, String key, boolean bySerial) throws Exception {
         String column = bySerial ? "a.serial" : "a.request_id";
         String sql =
@@ -282,6 +379,13 @@ WHERE a.tenant=?
         }
     }
 
+    /**
+     * 已有确认结果直接复用，否则用该申请的冻结权重评分并仅写入空的评分栏。
+     *
+     * @param order 含冻结权重和报告的订单
+     * @return 原有或首次计算的分数和缺失项
+     * @throws Exception 计算、序列化或登记评分失败
+     */
     CreditModel.Result confirmedScore(Order order) throws Exception {
         if (order.score() != null) return order.score();
         var value = CreditModel.score(order.weights(), order.report());
@@ -297,6 +401,13 @@ WHERE a.tenant=?
         return value;
     }
 
+    /**
+     * 为已完成且尚未启动报告交付的申请设置首次就绪时间。
+     *
+     * @param tenant 已验证的机构标识
+     * @param serial 机构申请的受理流水号
+     * @throws SQLException 更新报告交付时间失败
+     */
     void startDelivery(String tenant, String serial) throws SQLException {
         try (var db = context.db()) {
             update(
@@ -309,6 +420,16 @@ WHERE a.tenant=?
         }
     }
 
+    /**
+     * 生成旧版 SFTP 消费端可读取的精简报告，未命中时保留空报告。
+     *
+     * @param serial 机构申请的受理流水号
+     * @param found 是否命中报告
+     * @param report 已确认的征信报告字段
+     * @param score 已确认分数
+     * @param version 评分模型版本
+     * @return 含流水号、命中标志、坏账信息和可选评分的映射
+     */
     static Map<String, Object> compatibleFile(
             String serial,
             boolean found,
@@ -326,6 +447,15 @@ WHERE a.tenant=?
         return file;
     }
 
+    /**
+     * 依次为查询绑定实参，绑定失败时释放语句。
+     *
+     * @param db 当前供应商状态库连接
+     * @param sql 待执行的参数化SQL
+     * @param args 按占位符顺序提供的绑定值
+     * @return 需由调用方关闭的预编译语句
+     * @throws SQLException 准备或绑定 SQL 失败
+     */
     private static PreparedStatement query(Connection db, String sql, Object... args)
             throws SQLException {
         var ps = db.prepareStatement(sql);
@@ -338,6 +468,15 @@ WHERE a.tenant=?
         }
     }
 
+    /**
+     * 执行参数化写入并在结束时关闭语句。
+     *
+     * @param db 当前供应商状态库连接
+     * @param sql 待执行的参数化SQL
+     * @param args 按占位符顺序提供的绑定值
+     * @return 实际受影响的行数
+     * @throws SQLException 写入数据库失败
+     */
     private static int update(Connection db, String sql, Object... args) throws SQLException {
         try (var ps = query(db, sql, args)) {
             return ps.executeUpdate();

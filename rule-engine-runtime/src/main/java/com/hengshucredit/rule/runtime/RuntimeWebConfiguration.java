@@ -10,10 +10,20 @@ import org.springframework.web.servlet.config.annotation.WebMvcConfigurer;
 public class RuntimeWebConfiguration implements WebMvcConfigurer {
     private final Environment environment;
 
+    /**
+     * 在注册跨域规则前保存部署环境，供读取允许的来源。
+     *
+     * @param environment 提供 RUNTIME_CORS_ALLOWED_ORIGINS 的环境
+     */
     public RuntimeWebConfiguration(Environment environment) {
         this.environment = environment;
     }
 
+    /**
+     * 为 /api 下的浏览器请求注册允许的来源、方法和请求头，并暴露追踪、重试和映射信息。
+     *
+     * @param registry Spring MVC 提供的跨域规则注册表
+     */
     @Override
     public void addCorsMappings(CorsRegistry registry) {
         String configured = environment.getProperty("RUNTIME_CORS_ALLOWED_ORIGINS",

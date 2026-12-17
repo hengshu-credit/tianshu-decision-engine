@@ -11,7 +11,7 @@ import lombok.Data;
 public class RuleDesignerCompileRequest {
     /** 当前画布的完整模型，允许包含未保存的修改。复用编译结果时须保持原文一致。 */
     private String modelJson;
-    /** 与 sourceId 同传或同省。省略时以当前工作区为基础。 */
+    /** 与 sourceId 同传或同省。省略时以当前工作区为基础，指定时按修订或发布快照解释来源。 */
     private RuleDraftSourceType sourceType;
     /** REVISION 传修订主键，VERSION 传发布快照主键。业务版本号不用于此处。 */
     private Long sourceId;

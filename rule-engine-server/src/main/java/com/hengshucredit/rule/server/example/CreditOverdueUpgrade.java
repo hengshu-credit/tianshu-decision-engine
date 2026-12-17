@@ -14,12 +14,30 @@ import org.springframework.jdbc.core.JdbcTemplate;
 
 import java.util.List;
 
-/** Upgrade the previously distributed V2 example using the same revision and approval gates as the designer. */
+/**
+ * 将先前发布的 V2 样例升级到 V3，沿用设计器的修订与审批流程，并检查是否已有用户修改。
+ */
 final class CreditOverdueUpgrade {
     private static final String IMPORTER = "TIANSHU_CREDIT_EXAMPLE";
     private static final String COMMENT = "样例升级：QN0001 使用项目数据库当前最大逾期天数，主流程重新冻结依赖";
+    /**
+     * 升级样例前锁读的发布信息，保留原设计与接口契约供重新发布。
+     *
+     * @param id 规则定义主键
+     * @param projectId 规则所属项目主键
+     * @param version 当前发布版本
+     * @param creator 制品创建者标识
+     * @param model 设计器模型 JSON
+     * @param api 原开放接口配置 JSON
+     */
     private record Published(long id, long projectId, int version, String creator, String model, String api) {}
 
+    /**
+     * 仅对原始 V2 样例将逾期天数改为项目数据库变量引用，依次重发子规则和主流程并核验 V3。
+     *
+     * @param context 提供审批和规则生命周期服务的应用容器
+     * @param db 当前导入事务的数据库访问入口
+     */
     static void apply(ApplicationContext context, JdbcTemplate db) {
         Published child = load(db, "NBQZ");
         Published flow = load(db, "CREDIT_ADMISSION");
@@ -49,6 +67,13 @@ final class CreditOverdueUpgrade {
             throw new IllegalStateException("样例 V3 发布未完成");
     }
 
+    /**
+     * 锁定样例项目中的当前发布和制品，供升级前核实版本及来源。
+     *
+     * @param db 当前导入事务的数据库访问入口
+     * @param code 指定样例规则编码
+     * @return 含设计内容、契约和创建者的发布信息
+     */
     private static Published load(JdbcTemplate db, String code) {
         return db.queryForObject("""
                 SELECT d.id,d.project_id,r.version,a.create_by,r.model_json,r.open_api_config_json
@@ -58,6 +83,13 @@ final class CreditOverdueUpgrade {
                 """, (rs,n)->new Published(rs.getLong(1),rs.getLong(2),rs.getInt(3),rs.getString(4),rs.getString(5),rs.getString(6)),code);
     }
 
+    /**
+     * 保存并编译目标设计，保留原开放接口配置，再走统一提交及审批流程。
+     *
+     * @param context 提供草稿、提交和审批服务的应用容器
+     * @param source 原发布记录
+     * @param modelJson 本次要发布的设计器 JSON
+     */
     private static void publish(ApplicationContext context, Published source, String modelJson) {
         var lifecycle = context.getBean(RuleLifecycleService.class);
         var draft = lifecycle.ensureDraft(source.id());

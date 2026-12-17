@@ -10,8 +10,15 @@ import java.util.Map;
 
 /** 普通模型组件和操作数固定模型版本都必须检查同一不可变执行身份。 */
 public final class PythonArtifactModels {
+    /** 仅提供模型身份解析和常驻引用索引的静态处理入口。 */
     private PythonArtifactModels() {}
 
+    /**
+     * 从普通模型组件或固定资源版本提取 Python 模型，供运行时执行签名校验。
+     *
+     * @param component 当前处理的制品组件
+     * @return 规范化格式后的 Python 模型，无匹配信息时为空
+     */
     static RuleModel component(DecisionArtifactPackage.Component component) {
         Object type = component.getMetadata().get("resourceType");
         if ("MODEL".equals(type)) {
@@ -25,6 +32,12 @@ public final class PythonArtifactModels {
         return "RESOURCE_VERSION".equals(type) ? fixed(JSON.parseObject(component.getContent())) : null;
     }
 
+    /**
+     * 解析模型或模型输出操作数绑定的执行快照，识别其冻结的 Python 配置。
+     *
+     * @param version 固定资源版本的JSON内容
+     * @return 符合格式的原始模型信息，非模型或缺少快照时为空
+     */
     static RuleModel fixed(JSONObject version) {
         if (!"MODEL".equals(version.getString("refType")) && !"MODEL_OUTPUT".equals(version.getString("refType"))) return null;
         JSONObject payload = version.getJSONObject("payload");
@@ -36,9 +49,21 @@ public final class PythonArtifactModels {
         return model;
     }
 
-    /** Persist only references to existing model versions. Never trust a supplied residency index on import. */
+    /**
+     * 标识需要继续查找的实际模型版本，导入时根据组件内容重建引用，不信任包中自带的索引。
+     *
+     * @param modelId 模型主键
+     * @param version 模型内部版本号
+     * @param businessAnchor 按业务版本引用时的治理版本主键，直接固定版本时为空
+     */
     public record Reference(long modelId, int version, Long businessAnchor) {}
 
+    /**
+     * 从普通 Python 模型和固定模型版本提取引用，非 Python 固定模型也可能间接依赖 Python。
+     *
+     * @param component 当前处理的制品组件
+     * @return 待遍历的模型版本列表，无相关引用时为空列表
+     */
     public static List<Reference> residencyReferences(DecisionArtifactPackage.Component component) {
         Object type = component.getMetadata().get("resourceType");
         if ("MODEL".equals(type)) {
@@ -56,6 +81,13 @@ public final class PythonArtifactModels {
         return List.of(new Reference(payload.getLongValue("modelId"), payload.getIntValue("version"), anchor));
     }
 
+    /**
+     * 写入组件元数据前删除外部提供的常驻索引，依据实际引用重新生成。
+     *
+     * @param component 当前处理的制品组件
+     * @param metadata 随组件保存的元数据
+     * @return 规范化的元数据文本，既无元数据也无引用时为空
+     */
     static String storedComponentMetadata(DecisionArtifactPackage.Component component, Map<String,Object> metadata) {
         var refs = residencyReferences(component);
         if (refs.isEmpty() && (metadata == null || !metadata.containsKey("pythonModelRefs")))

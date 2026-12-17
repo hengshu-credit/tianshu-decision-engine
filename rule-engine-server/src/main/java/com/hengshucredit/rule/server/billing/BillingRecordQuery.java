@@ -24,20 +24,55 @@ public class BillingRecordQuery {
     private final NamedParameterJdbcTemplate jdbc;
     private final BillingAccess access;
 
+    /**
+     * 初始化计费明细查询所需的协作组件。
+     *
+     * @param jdbc 数据库访问模板
+     * @param access 访问
+     */
     public BillingRecordQuery(NamedParameterJdbcTemplate jdbc, BillingAccess access) {
         this.jdbc = jdbc;
         this.access = access;
     }
 
+    /**
+     * 封装计费明细查询使用的筛选条件。
+     *
+     * @param authId 鉴权账户主键
+     * @param projectId 业务所属项目的主键
+     * @param productType 产品类型
+     * @param apiId 接口主键
+     * @param settlement 结算
+     * @param planId 方案主键
+     * @param policyId 策略主键
+     * @param standard 计费标准
+     * @param status 状态值
+     * @param beginTime 开始时间
+     * @param endTime 时间范围终点
+     * @param keyword 用于模糊筛选的关键字
+     * @param billNo 账单无
+     * @param requestNo 请求流水号
+     */
     public record Filter(Long authId, Long projectId, String productType, Long apiId, String settlement,
                          Long planId, Long policyId, String standard, String status, String beginTime, String endTime,
                          String keyword, String billNo, String requestNo) {}
 
+    /**
+     * 封装计费明细查询使用的分页结果。
+     *
+     * @param records 记录集合
+     * @param total 总计
+     * @param calls 调用
+     * @param paid 已计费调用的信息
+     * @param amount 金额
+     * @param netAmount 本次结算净额
+     */
     @JsonInclude(JsonInclude.Include.NON_NULL)
     public record Page(List<Map<String, Object>> records, long total, Long calls, Long paid,
                        @JsonFormat(shape = JsonFormat.Shape.STRING) BigDecimal amount,
                        @JsonFormat(shape = JsonFormat.Shape.STRING) BigDecimal netAmount) {}
 
+    /** 计费明细查询使用的展示数据枚举。 */
     enum View { ORDERS, ENTRIES, WALLETS, ALERTS }
 
     private static final String ACCOUNT = "x.auth_id AS authId,a.auth_code AS authCode,a.auth_name AS authName,";
@@ -80,6 +115,15 @@ public class BillingRecordQuery {
             FROM rule_billing_order WHERE request_no=:requestNo UNION ALL
             """ + REJECTIONS + " WHERE request_no=:requestNo";
 
+    /**
+     * 在同一事务快照中查询明细页和筛选合计。调用入口见 {@code BillingRecordController.alerts}。
+     *
+     * @param view 视图
+     * @param filter 筛选条件
+     * @param pageNum 查询页码
+     * @param pageSize 每页返回的记录数
+     * @return 分页结果
+     */
     public Page page(View view, Filter filter, int pageNum, int pageSize) {
         if (pageNum < 1 || pageSize < 1 || pageSize > 200) throw new IllegalArgumentException("每页应为 1 至 200 条");
         var where = visible(view, filter);
@@ -139,6 +183,14 @@ public class BillingRecordQuery {
                 decimal(total.get("amount")), decimal(total.get("netAmount")));
     }
 
+    /**
+     * 限制查询只能读取已授权项目和账户。供 {@code page} 使用。
+     *
+     * @param view 视图
+     * @param filter 筛选条件
+     * @return 条件
+     * @throws IllegalArgumentException 结束时间须晚于开始时间
+     */
     private Conditions visible(View view, Filter filter) {
         if (filter.projectId != null) access.requireRead(filter.projectId);
         var projects = access.readableProjects();
@@ -166,6 +218,12 @@ public class BillingRecordQuery {
         return where;
     }
 
+    /**
+     * 构造订单列表及汇总共用的筛选条件。供 {@code page} 使用。
+     *
+     * @param f 筛选条件
+     * @param where 查询条件
+     */
     private void orderFilters(Filter f, Conditions where) {
         where.eq("x.product_type", "productType", f.productType);
         where.eq("x.product_id", "apiId", f.apiId);
@@ -197,29 +255,63 @@ public class BillingRecordQuery {
                 """);
     }
 
+    /** 计费明细查询使用的条件。 */
     private static final class Conditions {
         final Map<String, Object> args = new HashMap<>();
         final StringBuilder sql = new StringBuilder(" WHERE 1=1");
 
+        /**
+         * 向已有查询追加过滤条件。
+         *
+         * @param condition 条件
+         */
         void and(String condition) { sql.append(" AND ").append(condition); }
 
+        /**
+         * 增加精确匹配条件。
+         *
+         * @param column 字段列名
+         * @param key 查找或写入时使用的键
+         * @param value 待处理的原值
+         */
         void eq(String column, String key, Object value) {
             if (value == null || value instanceof String str && !has(str)) return;
             and(column + "=:" + key);
             args.put(key, value);
         }
 
+        /**
+         * 设置时间范围下界。
+         *
+         * @param column 字段列名
+         * @param key 查找或写入时使用的键
+         * @param value 待处理的原值
+         */
         void after(String column, String key, String value) {
             and(column + ">=:" + key);
             args.put(key, time(value));
         }
 
+        /**
+         * 设置时间范围上界。
+         *
+         * @param column 字段列名
+         * @param key 查找或写入时使用的键
+         * @param value 待处理的原值
+         */
         void before(String column, String key, String value) {
             and(column + "<:" + key);
             args.put(key, time(value));
         }
     }
 
+    /**
+     * 将筛选时间转换成数据库查询所需的值。供 {@code after} 使用。
+     *
+     * @param value 待处理的原值
+     * @return 将筛选时间转换成数据库查询所需的值
+     * @throws IllegalArgumentException 请按 yyyy-MM-dd HH:mm:ss 填写时间
+     */
     private static LocalDateTime time(String value) {
         try {
             return LocalDateTime.parse(value, TIME);
@@ -228,10 +320,35 @@ public class BillingRecordQuery {
         }
     }
 
+    /**
+     * 判断筛选项是否已传入。供 {@code eq} 使用。
+     *
+     * @param value 待处理的原值
+     * @return 筛选项是否已传入
+     */
     private static boolean has(String value) { return value != null && !value.isBlank(); }
+    /**
+     * 读取数值筛选项。供 {@code page} 使用。
+     *
+     * @param value 转换前的原始值
+     * @return 数值筛选项
+     */
     private static Long number(Object value) { return value == null ? null : ((Number) value).longValue(); }
+    /**
+     * 将金额条件转换成精确小数。供 {@code page} 使用。
+     *
+     * @param value 转换前的原始值
+     * @return 小数
+     */
     private static BigDecimal decimal(Object value) { return value == null ? null : new BigDecimal(value.toString()); }
 
+    /**
+     * 整理可向调用方返回的报表字段。
+     *
+     * @param key 查找或写入时使用的键
+     * @param value 待处理的原值
+     * @return 可向调用方返回的报表字段
+     */
     private static Object external(String key, Object value) {
         if (value instanceof BigDecimal money) return money.toPlainString();
         if (value instanceof Timestamp time) return TIME.format(time.toLocalDateTime());

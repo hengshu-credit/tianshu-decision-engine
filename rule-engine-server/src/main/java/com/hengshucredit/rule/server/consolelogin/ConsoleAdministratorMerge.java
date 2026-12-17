@@ -10,18 +10,38 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
 
-/** 历史重复超管合并为一个身份，保留历史账户ID及业务归属名，不删除业务内容。 */
+/** 将历史重复超管合并为唯一身份，归档重复账户并保留原账户主键和业务归属名称，业务内容继续可追溯。 */
 public final class ConsoleAdministratorMerge {
+    /** 仅通过静态入口执行账户兼容处理，不保存跨连接状态。 */
     private ConsoleAdministratorMerge() { }
 
+    /**
+     * 在独立事务中合并重复超管，保留当前权限目录。
+     *
+     * @param connection 当前业务数据库的 JDBC 连接
+     * @throws SQLException 更新账户或授权记录失败
+     */
     public static void consolidate(Connection connection) throws SQLException {
         consolidate(connection, false);
     }
 
+    /**
+     * 将超管身份整理和旧授权升级放在同一安全锁与事务中完成。
+     *
+     * @param connection 当前业务数据库的 JDBC 连接
+     * @throws SQLException 更新账户或授权记录失败
+     */
     public static void upgradeAuthorization(Connection connection) throws SQLException {
         consolidate(connection, true);
     }
 
+    /**
+     * 取得安全锁并按需合并和升级，成功提交，异常回滚，最后恢复连接原有设置。
+     *
+     * @param connection 当前业务数据库的 JDBC 连接
+     * @param upgrade 是否同时执行历史授权目录升级
+     * @throws SQLException 更新账户或授权记录失败
+     */
     private static void consolidate(Connection connection, boolean upgrade) throws SQLException {
         boolean autoCommit = connection.getAutoCommit();
         connection.setAutoCommit(false);
@@ -39,7 +59,13 @@ public final class ConsoleAdministratorMerge {
         finally { connection.setAutoCommit(autoCommit); }
     }
 
-    /** 在账户安全锁内一次性切换权限目录；目录、成员关系、会话版本和升级标记同事务提交。 */
+    /**
+     * 在账户安全锁内一次性重建旧权限目录和授权，更新会话版本及迁移标记，仅为保留超管恢复完整范围。
+     *
+     * @param connection 当前业务数据库的 JDBC 连接
+     * @param owner 合并后的主账户，尚无初始化账户时可为空
+     * @throws SQLException 更新账户或授权记录失败
+     */
     private static void resetLegacyGrants(Connection connection, Owner owner) throws SQLException {
         try (var statement = connection.createStatement()) {
             try (var rows = statement.executeQuery("SELECT permission_catalog_version FROM console_security_lock WHERE id=1")) {
@@ -86,7 +112,14 @@ public final class ConsoleAdministratorMerge {
         }
     }
 
-    /** 调用方必须持有 console_security_lock，提交与回滚由调用方负责。 */
+    /**
+     * 调用方须持有账户安全锁并负责事务提交或回滚。确定主超管，归档其余身份并撤销旧令牌。
+     *
+     * @param connection 当前业务数据库的 JDBC 连接
+     * @param preferredId 控制行已登记的优先主账户主键
+     * @return 保留的主账户，尚无候选时为空
+     * @throws SQLException 更新账户或授权记录失败
+     */
     static Owner mergeLocked(Connection connection, Long preferredId) throws SQLException {
         List<Owner> candidates = new ArrayList<>();
         try (var statement = connection.prepareStatement("""
@@ -140,11 +173,26 @@ public final class ConsoleAdministratorMerge {
         return owner;
     }
 
+    /**
+     * 将被合并账户名下仍可使用的一次性令牌标为已消费。
+     *
+     * @param connection 当前业务数据库的 JDBC 连接
+     * @param userId 控制台账户主键
+     * @throws SQLException 更新账户或授权记录失败
+     */
     private static void revokeTokens(Connection connection, Long userId) throws SQLException {
         try (var statement = connection.prepareStatement("UPDATE console_account_token SET consumed_at=CURRENT_TIMESTAMP WHERE user_id=? AND consumed_at IS NULL")) {
             statement.setLong(1, userId); statement.executeUpdate();
         }
     }
 
+    /**
+     * 合并期间的候选账户身份，保存业务归属供迁移后核对。
+     *
+     * @param id 账户主键
+     * @param username 当前登录名
+     * @param operatorName 历史业务归属名称
+     * @param active 账户是否处于可用状态
+     */
     record Owner(Long id, String username, String operatorName, boolean active) { }
 }

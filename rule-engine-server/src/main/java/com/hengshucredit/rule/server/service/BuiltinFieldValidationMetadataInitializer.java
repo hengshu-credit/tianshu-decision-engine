@@ -17,6 +17,7 @@ import java.util.Objects;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 
+/** 启动时同步内置校验规则的元数据，供控制台选择和执行时校验。 */
 @Service
 @DependsOn("schemaSyncService")
 public class BuiltinFieldValidationMetadataInitializer {
@@ -27,6 +28,7 @@ public class BuiltinFieldValidationMetadataInitializer {
     @Resource
     private RuleFieldValidationMapper validationMapper;
 
+    /** 启动时核对并同步内置字段校验定义。由容器在依赖注入完成后调用。 */
     @PostConstruct
     public void initialize() {
         try {
@@ -69,6 +71,13 @@ public class BuiltinFieldValidationMetadataInitializer {
         }
     }
 
+    /**
+     * 比对平台维护的校验属性是否发生变化。供 {@code initialize} 使用。
+     *
+     * @param existing 现有
+     * @param definition 当前规则定义
+     * @return 比对平台维护的校验属性是否发生变化
+     */
     private boolean metadataChanged(RuleFieldValidation existing, RuleFieldValidation definition) {
         return !Objects.equals(existing.getValidationName(), definition.getValidationName())
                 || !Objects.equals(existing.getValidationType(), definition.getValidationType())
@@ -78,6 +87,12 @@ public class BuiltinFieldValidationMetadataInitializer {
                 || !Objects.equals(existing.getStatus(), definition.getStatus());
     }
 
+    /**
+     * 复制平台统一维护的字段，保留用户配置。供 {@code initialize} 使用。
+     *
+     * @param target 字段校验规则
+     * @param definition 当前规则定义
+     */
     private void copyManagedMetadata(RuleFieldValidation target, RuleFieldValidation definition) {
         target.setValidationName(definition.getValidationName());
         target.setValidationType(definition.getValidationType());

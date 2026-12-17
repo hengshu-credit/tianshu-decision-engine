@@ -27,6 +27,7 @@ import java.util.List;
 import java.util.Set;
 import java.util.stream.Collectors;
 
+/** 将规则发布与下线委托给生命周期流程，兼容未接入该服务时的脚本准备和版本同步。 */
 @Service
 public class RulePublishService {
     @Resource
@@ -73,7 +74,11 @@ public class RulePublishService {
     private RuleLifecycleService lifecycleService;
 
     /**
-     * 将 SCRIPT 函数定义拼接到编译脚本前面，使客户端同步后可直接执行
+     * 在编译脚本前加入当前项目可用的脚本函数定义，供客户端同步后直接执行。
+     *
+     * @param compiledScript 规则编译结果文本
+     * @param projectId 业务所属项目主键，空值表示全局
+     * @return 完整脚本，无需追加时返回原脚本
      */
     private String buildFullScript(String compiledScript, Long projectId) {
         List<RuleFunction> allFuncs = functionService.listByProject(projectId);
@@ -87,6 +92,13 @@ public class RulePublishService {
         return funcPrefix + compiledScript;
     }
 
+    /**
+     * 发布已批准的规则，兼容旧流程时核对开放接口、引用和调用环后再生成发布记录。
+     *
+     * @param definitionId 规则定义主键
+     * @param changeLog 发布说明
+     * @return 成功时为空，可报告的发布错误返回原因文本
+     */
     @Transactional
     public String publish(Long definitionId, String changeLog) {
         if (lifecycleService != null) {
@@ -220,6 +232,13 @@ public class RulePublishService {
         return null;
     }
 
+    /**
+     * 发布前检查开放接口字段与规则契约，确认请求映射覆盖幂等键引用。
+     *
+     * @param definitionId 规则定义主键
+     * @param configJson 待发布的开放接口配置
+     * @return 规范化配置文本，没有配置时为空
+     */
     private String validateOpenApiContract(Long definitionId, String configJson) {
         String normalized = OpenApiContractCodec.validateAndNormalize(configJson);
         if (normalized == null) return null;
@@ -273,6 +292,12 @@ public class RulePublishService {
         return normalized;
     }
 
+    /**
+     * 下线生效规则并同步客户端状态。
+     *
+     * @param definitionId 规则定义主键
+     * @return 成功时为空，无法完成时返回原因文本
+     */
     @Transactional
     public String unpublish(Long definitionId) {
         if (lifecycleService != null) {

@@ -36,7 +36,9 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
 
-/** Explicit local CLI. The import uses the same compilers, credential store and package signing as publication. */
+/**
+ * 本地命令行样例导入器，复用正式发布的规则编译、凭据加密、依赖校验和制品生成流程。
+ */
 public final class CreditExampleImport {
     public static final String COMMAND = "--load-credit-example";
     private static final String MAIN_A_FILE = "main_a_probability.pmml";
@@ -48,6 +50,13 @@ public final class CreditExampleImport {
     private final Map<String, Object> keys;
     private final List<Long> importedVersionIds = new ArrayList<>();
 
+    /**
+     * 从服务容器取得导入依赖，加载本次安装生成的样例凭据。
+     *
+     * @param context 应用上下文
+     * @param credentials 安装凭据文件路径
+     * @throws java.io.IOException 无法读取本机凭据
+     */
     public CreditExampleImport(ApplicationContext context, Path credentials) throws java.io.IOException {
         this.context = context;
         this.db = context.getBean(JdbcTemplate.class);
@@ -55,6 +64,12 @@ public final class CreditExampleImport {
         this.keys = CanonicalJson.readMap(Files.readAllBytes(credentials));
     }
 
+    /**
+     * 读取样例 SQL，在当前库命名锁内完成导入事务，提交后再释放锁。
+     *
+     * @param sql 样例数据脚本路径
+     * @throws Exception 脚本读取、命名锁或数据库操作失败
+     */
     public void load(Path sql) throws Exception {
         List<String> lines = Files.readAllLines(sql);
         // The named lock must outlive the transaction (including its commit).
@@ -76,6 +91,11 @@ public final class CreditExampleImport {
         }
     }
 
+    /**
+     * 检查同编码项目的来源和凭据，首次安装逐行执行样例指令，重复安装核实制品并补齐升级内容。
+     *
+     * @param lines 按原文件顺序排列的 SQL 和导入指令
+     */
     private void importRows(List<String> lines) {
         var owners = db.queryForList("SELECT create_by FROM rule_project WHERE project_code IN ('HENGSHUCREDIT','HENGSHU_SUPPLIER') FOR UPDATE", String.class);
         if (!owners.isEmpty()) {
@@ -123,6 +143,11 @@ public final class CreditExampleImport {
         System.out.println("衡枢真信与模拟供应商已导入");
     }
 
+    /**
+     * 仅执行测试用例标记后的允许语句，兼容未包含该区段的旧脚本。
+     *
+     * @param lines 完整样例脚本行
+     */
     private void installCases(List<String> lines) {
         int marker = lines.indexOf("-- @test-cases");
         if (marker < 0) return; // Older release fixture.
@@ -136,15 +161,27 @@ public final class CreditExampleImport {
         System.out.println("样例测试用例新增 " + added + " 条");
     }
 
+    /**
+     * 联查样例项目、有效发布及其制品摘要，匹配记录不足时中止导入。
+     */
     private void verifyPublication() {
         Integer count = db.queryForObject("SELECT COUNT(*) FROM rule_published r JOIN rule_definition d ON d.id=r.definition_id JOIN rule_project p ON p.id=d.project_id JOIN decision_artifact a ON a.id=r.artifact_id AND a.artifact_digest=r.artifact_digest WHERE p.project_code IN ('HENGSHUCREDIT','HENGSHU_SUPPLIER') AND r.status=1", Integer.class);
         if (count == null || count < 20) throw new IllegalStateException("样例依赖或发布制品不完整");
     }
 
+    /**
+     * 按用途获取导入所需的安装凭据，缺失时立即中止。
+     *
+     * @param name 凭据配置键
+     * @return 本机安装生成的凭据值
+     */
     private String key(String name) {
         return Objects.requireNonNull((String) keys.get(name), "缺少演示凭据 " + name);
     }
 
+    /**
+     * 将当前环境的数据库、SFTP 和模拟供应商连接信息写入导入会话变量，敏感字段加密后使用。
+     */
     private void credentials() {
         String host = System.getenv().getOrDefault("EXAMPLE_SUPPLIER_HOST", "example-supplier");
         String dbHost = System.getenv().getOrDefault("EXAMPLE_DB_HOST", "mysql");
@@ -159,6 +196,9 @@ public final class CreditExampleImport {
                 cipher.lookupKey("BASIC", "demo_supplier_gateway"), cipher.encrypt(key("engine")), cipher.encrypt("demo_supplier_gateway"));
     }
 
+    /**
+     * 用部署生成的凭据替换认证模板占位值，整段加密后交给后续 SQL。
+     */
     private void encryptTemplate() {
         String template = db.queryForObject("SELECT @credential_template", String.class);
         for (String name : List.of("court", "black", "late", "multi", "income", "fraud", "credit", "pboc"))
@@ -166,6 +206,9 @@ public final class CreditExampleImport {
         db.update("SET @credential_json=?", CanonicalJson.write(Map.of("_credentialCiphertext", cipher.encrypt(template))));
     }
 
+    /**
+     * 为样例生效配置登记治理版本与原审批身份，关联本库真实快照并记录待校验版本。
+     */
     private void approvedResource() {
         String type = db.queryForObject("SELECT @source_type", String.class);
         Long id = db.queryForObject("SELECT @source_id", Long.class);
@@ -189,6 +232,9 @@ public final class CreditExampleImport {
         importedVersionIds.add(resource.getEffectiveVersionId());
     }
 
+    /**
+     * 按已导入资源的实际身份重算并保存依赖证据，检查通过后初始化看板默认配置。
+     */
     private void finishDependencies() {
         var deps = context.getBean(GovernanceDependencyService.class);
         var registry = context.getBean(GovernedResourceAdapterRegistry.class);
@@ -210,6 +256,9 @@ public final class CreditExampleImport {
         context.getBean(DashboardDefaultsInitializer.class).initialize();
     }
 
+    /**
+     * 核实主 A 卡 V9 原件长度及 SHA-256 后存入模型文件库，用本机引用替换会话中的原始内容。
+     */
     private void storeMainA() {
         byte[] original = db.queryForObject("SELECT @main_a_original", byte[].class);
         if (original == null || original.length != MAIN_A_SIZE || !MAIN_A_SHA256.equals(Sha256Digests.bytes(original)))
@@ -219,8 +268,18 @@ public final class CreditExampleImport {
         db.update("SET @main_a_file=?, @main_a_original=NULL", file);
     }
 
+    /**
+     * 识别主 A 卡历史原件的本机版本信息，供升级时核验文件归属与内容。
+     *
+     * @param projectId 模型所属项目主键
+     * @param modelId 当前模型主键
+     * @param versionId 保存原件的模型版本记录主键
+     */
     private record MainAVersion(long projectId, long modelId, long versionId) {}
 
+    /**
+     * 锁定与发行包一致的历史主 A 卡文件版本，迁移存储后验证原件与执行快照。
+     */
     private void upgradeMainA() {
         var versions = db.query("""
                 SELECT m.project_id,m.id,v.id FROM rule_model_version v JOIN rule_model m ON m.id=v.model_id
@@ -240,6 +299,9 @@ public final class CreditExampleImport {
         context.getBean(ModelVersionTestService.class).executableModel(version);
     }
 
+    /**
+     * 为样例模型补齐输入输出定义，冻结执行依赖快照和摘要，再接入统一治理。
+     */
     private void freezeModel() {
         long id = db.queryForObject("SELECT @sample_model", Long.class);
         var models = context.getBean(RuleModelService.class);
@@ -261,6 +323,9 @@ public final class CreditExampleImport {
         context.getBean(GovernanceResourceBootstrapService.class).ensure("MODEL", id);
     }
 
+    /**
+     * 从本地修订执行发布预检并生成审批制品，将脚本与摘要同步至修订、版本及发布记录。
+     */
     private void buildArtifact() {
         long revision = db.queryForObject("SELECT @revision", Long.class);
         var analysis = context.getBean(RulePreflightValidationService.class).analyzeForPublication(revision);

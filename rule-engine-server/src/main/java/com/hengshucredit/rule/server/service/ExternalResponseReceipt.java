@@ -17,11 +17,18 @@ import java.util.Map;
 import java.util.zip.GZIPInputStream;
 import java.util.zip.GZIPOutputStream;
 
-/** Lossless checkpoint transport. Raw data, assembled outputs and trace fields can contain the same large report. */
+/** 将外数原始数据、已映射的结果和追踪信息保存在检查点中，用于中断后的调用恢复。 */
 final class ExternalResponseReceipt {
     private static final int LARGE_FIELDS = 128;
     private static final int LARGE_TEXT = 8192;
 
+    /**
+     * 编码外数调用的回执和追踪现场。调用入口见 {@code RuleExecutionStateService.encodeResponse}。
+     *
+     * @param value 待处理的原值
+     * @return 供持久化保存的回执内容
+     * @throws IllegalStateException 无法保存外数回执
+     */
     static String encode(Object value) {
         if (value == null) return null;
         var encoder = new ExternalResponseReceipt();
@@ -39,6 +46,12 @@ final class ExternalResponseReceipt {
     private final List<List<Object>> references = new ArrayList<>();
     private final List<Object> path = new ArrayList<>();
 
+    /**
+     * 将响应编码为可持久化的回执。供 {@code child} 使用。
+     *
+     * @param value 待处理的原值
+     * @return 保留取值类型的字段结构
+     */
     private Object pack(Object value) {
         if (value instanceof Map<?,?> map && map.size() >= LARGE_FIELDS || value instanceof List<?> list && list.size() >= LARGE_FIELDS
                 || value instanceof String text && text.length() >= LARGE_TEXT) {
@@ -62,11 +75,25 @@ final class ExternalResponseReceipt {
         return value;
     }
 
+    /**
+     * 读取回执内指定子项。供 {@code pack} 使用。
+     *
+     * @param key 查找或写入时使用的键
+     * @param value 待处理的原值
+     * @return 回执内指定子项
+     */
     private Object child(Object key, Object value) {
         path.add(key);
         try { return pack(value); } finally { path.remove(path.size() - 1); }
     }
 
+    /**
+     * 还原已保存的外部响应。调用入口见 {@code RuleExecutionStateService.externalSteps}。
+     *
+     * @param stored 已保存的值
+     * @return 已保存的外部响应
+     * @throws IllegalStateException 原外数回执损坏，已停止恢复
+     */
     static Object decode(String stored) {
         if (stored == null || !stored.startsWith("r1:") && !stored.startsWith("gz:")) return JSON.parse(stored);
         try (var in = new GZIPInputStream(new ByteArrayInputStream(Base64.getDecoder().decode(stored.substring(3))))) {

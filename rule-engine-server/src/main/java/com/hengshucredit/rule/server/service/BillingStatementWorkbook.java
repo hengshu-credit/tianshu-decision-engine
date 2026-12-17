@@ -32,6 +32,13 @@ final class BillingStatementWorkbook {
     private final XSSFCellStyle header, light, surface, subtotal, periodTotal, titleStyle;
     private final Map<Short, CellStyle> decimals = new java.util.HashMap<>();
 
+    /**
+     * 初始化计费账单工作簿的运行参数。
+     *
+     * @param book 工作簿
+     * @param bill 账单
+     * @param brand 品牌
+     */
     private BillingStatementWorkbook(XSSFWorkbook book, BillingStatement bill, StatementBrand brand) {
         this.book = book;
         this.fontName = brand.font().family();
@@ -46,6 +53,14 @@ final class BillingStatementWorkbook {
         titleStyle.setAlignment(HorizontalAlignment.LEFT);
     }
 
+    /**
+     * 将账单数据填入工作簿并输出文件。调用入口见 {@code BillingStatementService.send}。
+     *
+     * @param bill 账单
+     * @param brand 品牌
+     * @return 生成的账单工作簿字节
+     * @throws IllegalStateException 账单附件生成失败
+     */
     static byte[] render(BillingStatement bill, StatementBrand brand) {
         try (var book = new XSSFWorkbook(); var out = new ByteArrayOutputStream()) {
             // POI 新工作簿已有 xf 0，显式注册其 Excel 内置名称，供其他表格阅读器识别。
@@ -70,6 +85,12 @@ final class BillingStatementWorkbook {
         }
     }
 
+    /**
+     * 写入账单工作簿的目录。
+     *
+     * @param logo 标识图
+     * @throws IOException 系统 Logo 无法解码
+     */
     private void catalog(byte[] logo) throws IOException {
         Sheet sheet = sheet("计费产品清单", 3, "序号", "项目名称", "项目编码", "计费名称", "计费对象", "计费方式", "单价", "币种");
         Row title = sheet.createRow(1);
@@ -109,6 +130,7 @@ final class BillingStatementWorkbook {
         }
     }
 
+    /** 填充月度汇总工作表。 */
     private void monthly() {
         Sheet sheet = sheet("月度账单", 1, "币种", "统计日期", "项目名称", "计费名称", "请求次数", "调用次数", "计费次数", "计费单价", "账单费用", "备注");
         sheet.setRowSumsBelow(false);
@@ -136,6 +158,7 @@ final class BillingStatementWorkbook {
         });
     }
 
+    /** 填充按日拆分的账单明细。 */
     private void daily() {
         Sheet sheet = sheet("日账单明细", 1, "统计日期", "项目名称", "计费名称", "请求次数", "调用次数", "计费次数", "计费价格", "账单费用", "币种");
         int index = 0;
@@ -150,8 +173,22 @@ final class BillingStatementWorkbook {
         }
     }
 
+    /**
+     * 设置工作表分区样式。供 {@code daily} 使用。
+     *
+     * @param index 当前处理位置的下标
+     * @return 单元格样式
+     */
     private CellStyle band(int index) { return index % 2 == 0 ? light : surface; }
 
+    /**
+     * 定位账单模板中的工作表。供 {@code daily} 使用。
+     *
+     * @param name 配置名称
+     * @param headerIndex 请求头索引
+     * @param labels 标签
+     * @return 工作表
+     */
     private Sheet sheet(String name, int headerIndex, String... labels) {
         Sheet sheet = book.createSheet(name);
         sheet.setDisplayGridlines(false);
@@ -168,6 +205,14 @@ final class BillingStatementWorkbook {
         return sheet;
     }
 
+    /**
+     * 在目标工作表追加一行数据。供 {@code daily} 使用。
+     *
+     * @param sheet 工作表
+     * @param style 样式
+     * @param values 同一上下文中的值集合
+     * @throws IllegalArgumentException 账单模板字段缺少数据
+     */
     private void append(Sheet sheet, CellStyle style, Object... values) {
         Row row = sheet.createRow(sheet.getLastRowNum() + 1);
         for (int i = 0; i < values.length; i++) {
@@ -192,6 +237,14 @@ final class BillingStatementWorkbook {
         row.setHeightInPoints(20);
     }
 
+    /**
+     * 创建账单单元格需要的显示样式。
+     *
+     * @param background 后台
+     * @param foreground 前景
+     * @param bold 是否粗体
+     * @return {@code XSSFCellStyle} 实例
+     */
     private XSSFCellStyle style(String background, String foreground, boolean bold) {
         var style = book.createCellStyle();
         style.setFillForegroundColor(new XSSFColor(Color.decode(background), null));

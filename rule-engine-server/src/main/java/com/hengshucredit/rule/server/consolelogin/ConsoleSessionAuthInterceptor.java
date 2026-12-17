@@ -11,9 +11,7 @@ import jakarta.servlet.http.HttpServletResponse;
 import jakarta.servlet.http.HttpSession;
 import java.util.Objects;
 
-/**
- * 在启用控制台登录时，对配置的 include 路径校验 HttpSession 中是否已登录。
- */
+/** 控制台登录启用后，按受保护路径核查会话身份、账户状态和权限版本。个人资料、偏好和改密接口单独纳入保护。 */
 public class ConsoleSessionAuthInterceptor implements HandlerInterceptor {
 
     static final String SESSION_SEQUENCE = "RULE_CONSOLE_SESSION_SEQUENCE";
@@ -23,11 +21,22 @@ public class ConsoleSessionAuthInterceptor implements HandlerInterceptor {
     private final AntPathMatcher pathMatcher = new AntPathMatcher();
     private DatabaseConsoleAccountService databaseAccountService;
 
+    /**
+     * 使用登录配置创建会话拦截器，数据库复核服务可稍后装配。
+     *
+     * @param properties 登录启用状态、路径及会话属性配置
+     */
     public ConsoleSessionAuthInterceptor(
             RuleEngineConsoleLoginProperties properties) {
         this(properties, null);
     }
 
+    /**
+     * 将控制台登录设置和可用的实时账户服务注入拦截器。
+     *
+     * @param properties 登录启用状态、路径及会话属性配置
+     * @param databaseAccountService 复核账户状态和会话有效序号的数据库服务
+     */
     public ConsoleSessionAuthInterceptor(
             RuleEngineConsoleLoginProperties properties,
             DatabaseConsoleAccountService databaseAccountService) {
@@ -35,13 +44,24 @@ public class ConsoleSessionAuthInterceptor implements HandlerInterceptor {
         this.databaseAccountService = databaseAccountService;
     }
 
+    /**
+     * 向已经注册的会话拦截器补充数据库复核服务。
+     *
+     * @param databaseAccountService 复核账户状态和会话有效序号的数据库服务
+     */
     public void setDatabaseAccountService(
             DatabaseConsoleAccountService databaseAccountService) {
         this.databaseAccountService = databaseAccountService;
     }
 
     /**
-     * 判断当前请求是否允许访问：未命中需保护路径则放行；已登录则放行；否则返回 401 JSON。
+     * 对命中的控制台请求检查登录属性及有效会话序号，身份失效时清除登录信息并写入 401。
+     *
+     * @param request 用于解析当前账户和权限范围的请求
+     * @param response 用于写入响应头和响应体的 HTTP 响应
+     * @param handler 此次 MVC 匹配的处理器
+     * @return 无需认证或会话仍有效时放行，否则返回 false
+     * @throws Exception 执行请求拦截或返回响应失败
      */
     @Override
     public boolean preHandle(HttpServletRequest request, HttpServletResponse response, Object handler)
@@ -77,6 +97,14 @@ public class ConsoleSessionAuthInterceptor implements HandlerInterceptor {
         return writeUnauthorized(response, error);
     }
 
+    /**
+     * 核对会话的权限版本和登录序号下限，区分权限变化与会话被替换。
+     *
+     * @param session 当前请求已有的会话
+     * @param properties 登录启用状态、路径及会话属性配置
+     * @param current 数据库最新的账户身份和会话序号范围
+     * @return 失效提示，通过核验时返回 null
+     */
     static String sessionError(HttpSession session, RuleEngineConsoleLoginProperties properties,
                                DatabaseConsoleAccountService.ConsoleLoginResult current) {
         if (current == null || !current.authenticated() || !Objects.equals(current.permissionVersion(),
@@ -88,7 +116,12 @@ public class ConsoleSessionAuthInterceptor implements HandlerInterceptor {
         return sequence < current.sessionRange().minimumSequence() ? SESSION_REPLACED : null;
     }
 
-    /** 撤销身份但保留会话容器，避免 Redis 并发请求因物理会话已删除而无法提交响应。 */
+    /**
+     * 只撤销会话中的身份属性，保留会话容器，避免 Redis 并发请求无法提交响应。
+     *
+     * @param session 当前请求已有的会话
+     * @param properties 登录启用状态、路径及会话属性配置
+     */
     static void clearIdentity(HttpSession session, RuleEngineConsoleLoginProperties properties) {
         session.removeAttribute(SESSION_SEQUENCE);
         session.removeAttribute(properties.getSessionUsernameAttribute());
@@ -98,7 +131,11 @@ public class ConsoleSessionAuthInterceptor implements HandlerInterceptor {
     }
 
     /**
-     * 将 URI 与一组 Ant 模式做匹配，任一匹配即返回 true。
+     * 按 Ant 路径模式检查当前地址。
+     *
+     * @param uri 需要检查的请求 URI
+     * @param patterns 配置的包含或排除模式集合
+     * @return 匹配任何一个模式时为 true
      */
     private boolean matchesAny(String uri, Iterable<String> patterns) {
         for (String p : patterns) {
@@ -110,7 +147,12 @@ public class ConsoleSessionAuthInterceptor implements HandlerInterceptor {
     }
 
     /**
-     * 写入与前端 axios 拦截器一致的 JSON 结构（code/message）。
+     * 返回符合平台响应约定的 JSON 未登录错误及 HTTP 401。
+     *
+     * @param response 用于写入响应头和响应体的 HTTP 响应
+     * @param message 未登录、身份失效或被替换的提示
+     * @return 固定为 false，阻止继续进入业务处理
+     * @throws Exception 执行请求拦截或返回响应失败
      */
     private boolean writeUnauthorized(HttpServletResponse response, String message) throws Exception {
         response.setStatus(HttpServletResponse.SC_UNAUTHORIZED);

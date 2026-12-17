@@ -100,6 +100,12 @@ public class RuleCompileService {
         return result;
     }
 
+    /**
+     * 在编译前确认工作区中的引用可按当前环境资源主键解释。
+     *
+     * @param definition 目标规则定义及其项目归属
+     * @param content 待编译的工作区内容
+     */
     protected void requireLocalWorkspace(RuleDefinition definition, RuleDefinitionContent content) {
         referenceNamespaceGuard.requireLocalWorkspace(definition, content);
     }
@@ -135,6 +141,15 @@ public class RuleCompileService {
                 .orElse(result);
     }
 
+    /**
+     * 编译未保存的画布，可在预览前检查调用环路及引用依赖。
+     *
+     * @param definitionId 规则定义主键
+     * @param modelJson 待解析的规则模型 JSON 原文
+     * @param modelType 选择规则编译和字段分析方式的设计器类型
+     * @param validateCycle 是否在编译前一并检查循环调用
+     * @return 生成的脚本或编译失败诊断，不覆盖工作区
+     */
     private CompileResult compilePreview(Long definitionId, String modelJson, String modelType,
                                           boolean validateCycle) {
         RuleDefinition definition = definitionService.getById(definitionId);
@@ -211,8 +226,11 @@ public class RuleCompileService {
     }
 
     /**
-     * 逐层检查函数实参、运算项、访问器、转换和数组中的引用。
-     * 已固定版本的非函数引用由资源版本校验处理，固定函数的实参仍需逐项检查。
+     * 逐层检查函数实参、运算项、访问器、转换和数组中的引用。已固定版本的非函数引用由资源版本校验处理，固定函数的实参仍需逐项检查。
+     *
+     * @param operand 需要解析的结构化操作数
+     * @param refIdToScriptName 按引用主键解析脚本名称的索引
+     * @param constantIdToExpression 按常量主键解析表达式的索引
      */
     private void validateExpressionReferences(JSONObject operand,
                                               Map<String, String> refIdToScriptName,
@@ -262,6 +280,13 @@ public class RuleCompileService {
         }
     }
 
+    /**
+     * 对表达式数组的各子节点递归检查字段及常量引用。
+     *
+     * @param values 当前层的操作数数组
+     * @param refIdToScriptName 按引用主键解析脚本名称的索引
+     * @param constantIdToExpression 按常量主键解析表达式的索引
+     */
     private void validateExpressionArray(JSONArray values,
                                          Map<String, String> refIdToScriptName,
                                          Map<Long, String> constantIdToExpression) {
@@ -271,6 +296,12 @@ public class RuleCompileService {
         }
     }
 
+    /**
+     * 装载项目函数编译元信息并构造变量上下文。
+     *
+     * @param projectId 当前业务所属项目主键
+     * @return 解析引用主键、脚本名和常量表达式所需的编译上下文
+     */
     private VarContext buildVarContext(Long projectId) {
         return buildVarContext(projectId, functionService.buildCompileMetadata(projectId));
     }
@@ -315,7 +346,12 @@ public class RuleCompileService {
         }
     }
 
-    /** 区分语法错误和运行时错误（变量缺失等） */
+    /**
+     * 区分语法错误和运行时错误（变量缺失等）。
+     *
+     * @param msg 底层脚本执行异常的诊断文本
+     * @return 消息呈现解析或语法错误特征时为 true
+     */
     private boolean isSyntaxError(String msg) {
         String lower = msg.toLowerCase();
         return lower.contains("parse") || lower.contains("syntax")

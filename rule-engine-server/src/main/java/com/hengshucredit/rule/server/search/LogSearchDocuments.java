@@ -30,7 +30,9 @@ import java.util.zip.GZIPInputStream;
 import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
 
-/** Only stable IDs and explicitly selected dimensions enter the inverted index. */
+/**
+ * 将原始执行和调用记录转换为检索文档，仅将稳定标识和明确选定的查询维度写入倒排索引。
+ */
 @Component
 @ConditionalOnProperty(name = "rule-engine.search.enabled", havingValue = "true")
 public class LogSearchDocuments {
@@ -38,6 +40,13 @@ public class LogSearchDocuments {
     private final ProjectAuthProperties keys;
     private final ObjectMapper json;
 
+    /**
+     * 配置旧日志解密和当前历史字段匹配所需的密钥、序列化工具。
+     *
+     * @param cipher 历史正文解密服务
+     * @param keys 当前及历史主密钥配置
+     * @param json 序列化请求和解析响应的对象映射器
+     */
     public LogSearchDocuments(
             CredentialCipher cipher, ProjectAuthProperties keys, ObjectMapper json) {
         this.cipher = cipher;
@@ -45,6 +54,16 @@ public class LogSearchDocuments {
         this.json = json;
     }
 
+    /**
+     * 为执行和调用文档建立一致的项目、账户及修订标识。
+     *
+     * @param ref MySQL原始记录的主键、时间和修订号
+     * @param traceId 关联的执行追踪号
+     * @param project 归属项目主键
+     * @param code 项目编码
+     * @param actor 日志所属控制台账户 ID
+     * @return 可继续填充的基础文档映射
+     */
     private Map<String, Object> base(
             ElasticLogClient.Ref ref, String traceId, Long project, String code, Long actor) {
         Map<String, Object> meta = new LinkedHashMap<>();
@@ -58,6 +77,15 @@ public class LogSearchDocuments {
         return meta;
     }
 
+    /**
+     * 将同一次执行拆成正文、历史字段和规则集步骤文档，只有当前记录才参与相应统计。
+     *
+     * @param ref MySQL原始记录的主键、时间和修订号
+     * @param log 原始执行记录
+     * @param frames 规则集步骤统计 JSON
+     * @param current 是否仍是当前有效记录
+     * @return 按执行、历史、步骤顺序生成的三个文档
+     */
     public List<ElasticLogClient.Document> execution(
             ElasticLogClient.Ref ref, RuleExecutionLog log, String frames, boolean current) {
         var meta =
@@ -105,6 +133,13 @@ public class LogSearchDocuments {
                 new ElasticLogClient.Document(ElasticLogClient.STEPS, ref, steps));
     }
 
+    /**
+     * 为模块调用构建可筛选的元数据和完整日志正文。
+     *
+     * @param ref MySQL原始记录的主键、时间和修订号
+     * @param log 模块调用记录
+     * @return 带修订标记的调用文档
+     */
     public ElasticLogClient.Document call(ElasticLogClient.Ref ref, RuleRuntimeCallLog log) {
         var doc =
                 base(
@@ -134,6 +169,14 @@ public class LogSearchDocuments {
         return new ElasticLogClient.Document(ElasticLogClient.CALL, ref, doc);
     }
 
+    /**
+     * 将日志内容与类别及修订标记共同序列化，供读取时校验归属。
+     *
+     * @param kind 日志类别
+     * @param ref MySQL原始记录的主键、时间和修订号
+     * @param value 执行、调用或历史字段原文
+     * @return 带身份信息的 JSON 文本
+     */
     private String encodeBody(String kind, ElasticLogClient.Ref ref, Object value) {
         try {
             return json.writeValueAsString(
@@ -143,6 +186,16 @@ public class LogSearchDocuments {
         }
     }
 
+    /**
+     * 解码新旧正文，核对日志类型与修订后再转换为目标类型。
+     *
+     * @param <T> 正文目标类型
+     * @param kind 日志类别
+     * @param ref 预期记录及修订
+     * @param body 索引中的正文文本
+     * @param type 反序列化使用的 Class
+     * @return 正文对象，损坏或身份不一致时为 null
+     */
     public <T> T open(String kind, ElasticLogClient.Ref ref, String body, Class<T> type) {
         if (body == null) return null;
         try {
@@ -155,6 +208,13 @@ public class LogSearchDocuments {
         }
     }
 
+    /**
+     * 先解密历史正文，再根据压缩前缀决定是否进行 Base64 和 GZIP 解码。
+     *
+     * @param body 旧版密文
+     * @return 旧版 JSON 正文
+     * @throws IOException 解压历史数据失败
+     */
     private String decodeLegacyBody(String body) throws IOException {
         String plain = cipher.decrypt(body);
         if (!plain.startsWith("gz:")) return plain;
@@ -164,6 +224,12 @@ public class LogSearchDocuments {
         }
     }
 
+    /**
+     * 为历史字段生成带类型的精确匹配标记和数值维度，超限的字段不标记为完整。
+     *
+     * @param doc 接收检索字段的文档映射
+     * @param fields 待建立索引的历史字段集合
+     */
     private void indexFields(Map<String, Object> doc, JSONObject fields) {
         Set<String> tokens = new LinkedHashSet<>();
         List<String> complete = new ArrayList<>();
@@ -188,6 +254,15 @@ public class LogSearchDocuments {
         doc.put("numeric_fields", numbers);
     }
 
+    /**
+     * 按字段名和数值、文本或布尔类型生成匹配标记，集合逐项展开。
+     *
+     * @param target 累积去重后的标记集合
+     * @param mac 本轮匹配使用的 MAC 实例
+     * @param field 原始字段名
+     * @param value 待编码的字段值
+     * @return 所有可索引项均处理完时为 true
+     */
     private static boolean addTokens(Set<String> target, Mac mac, String field, Object value) {
         if (value == null || value instanceof String s && s.isBlank()) return true;
         if (value instanceof Collection<?> collection) {
@@ -211,15 +286,33 @@ public class LogSearchDocuments {
         return true;
     }
 
+    /**
+     * 为查询端提供当前匹配算法使用的密钥版本。
+     *
+     * @return 当前生效的密钥 ID
+     */
     public String matchKeyId() {
         return keys.getActiveKeyId();
     }
 
+    /**
+     * 对查询值复用写入时的类型区分和密钥派生规则。
+     *
+     * @param field 字段名
+     * @param value 查询值
+     * @return 可用于精确查询的标记集合，无法完整生成时为 null
+     */
     public Set<String> matchTokens(String field, Object value) {
         Set<String> tokens = new LinkedHashSet<>();
         return addTokens(tokens, matcher(matchKeyId()), field, value) ? tokens : null;
     }
 
+    /**
+     * 使用独立的历史相等比较用途标识派生本次匹配所需的 MAC。
+     *
+     * @param id 主密钥版本标识
+     * @return 已初始化的 HMAC-SHA256 实例
+     */
     private Mac matcher(String id) {
         try {
             Mac mac = Mac.getInstance("HmacSHA256");

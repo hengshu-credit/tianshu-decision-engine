@@ -8,18 +8,36 @@ import java.util.*;
 final class TransferPackageInventory {
     private final List<Map<String,Object>> entries = new ArrayList<>();
 
+    /**
+     * 去除上传文件名中的目录并清理展示文本。
+     *
+     * @param supplied 上传方提供的名称或路径
+     * @return 可用于回执的文件名
+     */
     static String fileName(String supplied) {
         if (supplied == null) return null;
         String leaf = supplied.replace('\\','/');
         return text(leaf.substring(leaf.lastIndexOf('/') + 1));
     }
 
+    /**
+     * 只允许字符串或数字进入清单，移除控制字符并按码点限制长度。
+     *
+     * @param value 待检查的字段值
+     * @return 至多 255 个码点的文本，空白或不支持的值为 null
+     */
     private static String text(Object value) {
         if (!(value instanceof String) && !(value instanceof Number)) return null;
         String result = value.toString().replaceAll("[\\p{Cntrl}\\p{Cf}]", "").strip();
         return result.isEmpty() ? null : result.substring(0,result.offsetByCodePoints(0,Math.min(255,result.codePointCount(0,result.length()))));
     }
 
+    /**
+     * 记录原包资源、归属项目和权限模块，避免把旧规则版本的运行时别名重复计入清单。
+     *
+     * @param member 所属项目合集成员标识
+     * @param bundle 迁移资源清单、起点与警告
+     */
     void capture(String member, TransferBundle bundle) {
         var index = TransferSelection.index(bundle.resources());
         var aliases = new HashMap<String,String>();
@@ -53,6 +71,14 @@ final class TransferPackageInventory {
         }
     }
 
+    /**
+     * 把原包条目与审批明细关联，补入是否选中、目标范围和内置来源标记。
+     *
+     * @param set 是否按合集成员隔离资源键
+     * @param options 目标范围、逐项策略和显式绑定等导入选项
+     * @param reviewed 预检确认的资源明细
+     * @return 用于后续按权限过滤的原始清单
+     */
     List<Map<String,Object>> bind(boolean set, TransferImportOptions options, List<?> reviewed) {
         var choices = new HashMap<String,List<Map<?,?>>>();
         for (Object raw : reviewed) {
@@ -86,6 +112,14 @@ final class TransferPackageInventory {
     }
 
     // 无目标的未选项目不能通过源环境的数字 ID 推断本地项目授权。
+    /**
+     * 综合项目去向、成员映射及显式绑定判断单项清单的目标。
+     *
+     * @param entry 原包清单中的资源条目
+     * @param options 目标范围、逐项策略和显式绑定等导入选项
+     * @param member 所属项目合集成员标识
+     * @return 目标项目主键，全局为零，新建为负一，跳过或未确定时可为空
+     */
     private static Long target(Map<String,Object> entry, TransferImportOptions options, String member) {
         boolean global = Boolean.TRUE.equals(entry.get("global"));
         if ("GLOBAL".equals(options.normalizedScope())) return 0L;
@@ -106,6 +140,13 @@ final class TransferPackageInventory {
         return Boolean.TRUE.equals(options.createProject()) || !member.isEmpty() ? -1L : null;
     }
 
+    /**
+     * 对所有目标范围重新核查可见性，受限条目仅保留选中和受限标记。
+     *
+     * @param entries 原包清单
+     * @param scope 当前账户的项目权限范围
+     * @return 按当前账号过滤后的清单
+     */
     static List<Map<String,Object>> visible(List<?> entries, ConsoleProjectAccess.Scope scope) {
         var result = new ArrayList<Map<String,Object>>();
         for (var raw : entries) {
@@ -124,6 +165,14 @@ final class TransferPackageInventory {
         return result;
     }
 
+    /**
+     * 按目标身份分别检查全局、已有项目或新建项目的模块查看权限。
+     *
+     * @param scope 当前项目权限范围
+     * @param module 资源所属模块
+     * @param target 目标项目身份或新建标记
+     * @return 当前账户可查看该目标时为 true
+     */
     private static boolean canView(ConsoleProjectAccess.Scope scope, String module, Object target) {
         String code = module + ":view";
         if (module.isEmpty()) return false;

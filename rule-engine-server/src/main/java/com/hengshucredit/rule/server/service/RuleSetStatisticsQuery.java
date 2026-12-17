@@ -17,19 +17,40 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
-/** 查询只读取已提取的计数素材；完整追踪不会进入控制台查询的Java堆。 */
+/** 控制台查询只读取已提取的规则集计数与耗时素材，避免把完整追踪载入 Java 堆。 */
 @Service
 public class RuleSetStatisticsQuery {
     @Autowired(required = false)
     private com.hengshucredit.rule.server.security.ConsoleDataPermissionHandler consoleDataScope;
 
+    /**
+     * 为统计 SQL 应用与日志查询一致的行级权限。
+     *
+     * @param sql 待应用控制台数据范围的参数化查询
+     * @return 已限制可见范围的 SQL
+     */
     private String secured(String sql) { return consoleDataScope == null ? sql : consoleDataScope.filterSql(sql); }
 
     private final JdbcTemplate jdbc;
     @Autowired(required = false)
     private ElasticLogClient search;
+    /**
+     * 注入查询日志覆盖度与规则集事件的数据库访问入口。
+     *
+     * @param jdbc 查询和写入业务库的JDBC模板
+     */
     public RuleSetStatisticsQuery(JdbcTemplate jdbc) { this.jdbc = jdbc; }
 
+    /**
+     * 先检查待补齐日志数，再按项目和时间聚合规则集及子项的调用量、命中率和耗时分位数。
+     *
+     * @param projectCode 项目编码模糊筛选
+     * @param projectCodes 可选项目编码范围，空集合表示无可见项目
+     * @param ruleCode 需要精确匹配的父规则编码
+     * @param start 创建时间下界
+     * @param end 创建时间上界
+     * @return 总体、规则集明细及统计覆盖度
+     */
     @Transactional(readOnly = true, propagation = Propagation.REQUIRES_NEW, isolation = Isolation.REPEATABLE_READ)
     public Map<String, Object> query(String projectCode, List<String> projectCodes, String ruleCode,
                                      LocalDateTime start, LocalDateTime end) {
@@ -79,6 +100,14 @@ public class RuleSetStatisticsQuery {
         return render(coverage,rows);
     }
 
+    /**
+     * 按已授权的日志修订分批读取搜索投影，缺少可靠字段时交回数据库聚合。
+     *
+     * @param where 已生成的筛选条件
+     * @param args 对应的绑定值
+     * @param ruleCode 规则编码，用于展示和兼容旧调用
+     * @return 可直接渲染的统计行，投影不可用时为空引用
+     */
     private List<Map<String,Object>> projectedRows(String where,List<Object> args,String ruleCode) {
         var refs = scopedQuery("SELECT l.id,l.create_time,l.es_revision FROM (SELECT id,create_time FROM rule_execution_statistics_current"
                         + where + " AND format_version=2) h JOIN rule_execution_log l ON l.id=h.id AND l.create_time=h.create_time"
@@ -100,6 +129,13 @@ public class RuleSetStatisticsQuery {
         return stats.rows();
     }
 
+    /**
+     * 将覆盖度、汇总和细分行归入各自层级，按编码排列规则集及其子项。
+     *
+     * @param coverage 待补充状态计数的覆盖度
+     * @param rows 按类别聚合的指标行
+     * @return 面向页面的分层统计结果
+     */
     private Map<String,Object> render(Map<String,Object> coverage,List<Map<String,Object>> rows) {
         Map<String, Object> overview = new LinkedHashMap<>(Map.of("evaluationCount",0L,"hitCount",0L,"failureCount",0L,
                 "hitRate",0D,"failureRate",0D,"avgCostTimeMs",0D,"p95CostTimeMs",0L,"p99CostTimeMs",0L));
@@ -136,6 +172,13 @@ public class RuleSetStatisticsQuery {
         return result;
     }
 
+    /**
+     * 将当前聚合行中的计数和耗时转换为响应属性。
+     *
+     * @param rs 定位在当前行的聚合结果集
+     * @return 对应层级的指标映射
+     * @throws SQLException 读取规则集统计记录失败
+     */
     private static Map<String, Object> metrics(ResultSet rs) throws SQLException {
         Map<String, Object> result = new LinkedHashMap<>();
         long count = rs.getLong("evaluationCount"), hit = rs.getLong("hitCount"), failed = rs.getLong("failureCount");
@@ -145,10 +188,26 @@ public class RuleSetStatisticsQuery {
         return result;
     }
 
+    /**
+     * 附加数据范围后按行转换查询结果。
+     *
+     * @param <T> 结果记录类型
+     * @param sql 待应用控制台数据范围的参数化查询
+     * @param mapper 逐行读取函数
+     * @param parameters 按占位符顺序提供的参数
+     * @return 按查询顺序排列的映射结果
+     */
     private <T> java.util.List<T> scopedQuery(String sql, org.springframework.jdbc.core.RowMapper<T> mapper, Object... parameters) {
         return jdbc.query(secured(sql), mapper, parameters);
     }
 
+    /**
+     * 以回调方式消费附带权限过滤的查询结果，适合直接累计计数。
+     *
+     * @param sql 待应用控制台数据范围的参数化查询
+     * @param handler 处理当前行的回调
+     * @param parameters 按占位符顺序提供的参数
+     */
     private void scopedQuery(String sql, org.springframework.jdbc.core.RowCallbackHandler handler, Object... parameters) {
         jdbc.query(secured(sql), handler, parameters);
     }

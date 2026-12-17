@@ -9,6 +9,9 @@ import java.util.LinkedHashSet;
  */
 public final class RuleScriptResultCollector {
 
+    /**
+     * 限制实例化，脚本输出准备与组装由静态方法完成。
+     */
     private RuleScriptResultCollector() {
     }
 
@@ -36,7 +39,13 @@ public final class RuleScriptResultCollector {
         script.insert(0, head);
     }
 
-    /** 决策表的输入可能同时是动作目标，只在结果 Map 中预留未命中的空值。 */
+    /**
+     * 决策表的输入可能同时是动作目标，只在结果 Map 中预留未命中的空值。
+     *
+     * @param script 接收生成代码的脚本缓冲区
+     * @param outputMap 暂存本表命中结果的映射变量名
+     * @param varCodes 需要在映射中预留的全部输出名
+     */
     static void appendDecisionTableOutputInit(StringBuilder script, String outputMap, Collection<String> varCodes) {
         appendMissingParents(script, varCodes);
         script.append("Map ").append(outputMap).append(" = {");
@@ -45,6 +54,12 @@ public final class RuleScriptResultCollector {
         script.append(entries).append("};\n");
     }
 
+    /**
+     * 按父路径层级补齐缺少的容器并同步运行时，避免覆盖已有输入中的同级字段。
+     *
+     * @param head 接收初始化代码的脚本头部
+     * @param codes 可能包含点分路径的输出名集合
+     */
     private static void appendMissingParents(StringBuilder head, Collection<String> codes) {
         // 收集需要初始化的父对象路径（去重、保持插入顺序）。父对象可能已经是输入对象，
         // 只能在为空时创建，不能直接赋值为空对象覆盖调用方数据。
@@ -89,10 +104,23 @@ public final class RuleScriptResultCollector {
         script.append("_result\n");
     }
 
+    /**
+     * 把当前字段值赋给 _result，调用方可继续追加显式返回或其他控制语句。
+     *
+     * @param script 接收生成代码的脚本缓冲区
+     * @param varCodes 待返回的字段名
+     */
     public static void appendResultMapAssignment(StringBuilder script, Collection<String> varCodes) {
         appendResultMapAssignment(script, varCodes, null);
     }
 
+    /**
+     * 按首次出现顺序生成结果映射，决策表从独立映射中读取实际命中值。
+     *
+     * @param script 接收生成代码的脚本缓冲区
+     * @param varCodes 待返回的字段名
+     * @param outputMap 临时输出映射名，传 null 时直接取字段当前值
+     */
     static void appendResultMapAssignment(StringBuilder script, Collection<String> varCodes, String outputMap) {
         LinkedHashSet<String> uniq = uniqueNonEmpty(varCodes);
         script.append("_result = {");
@@ -112,6 +140,9 @@ public final class RuleScriptResultCollector {
 
     /**
      * 将键名转义后嵌入 JSON 对象字面量的双引号键中，避免反斜杠或引号破坏 QLExpress 语法。
+     *
+     * @param key 待写入的字段路径
+     * @return 未加外围引号的转义文本，null 按空串处理
      */
     private static String escapeJsonKeyForMapLiteral(String key) {
         if (key == null) {
@@ -122,6 +153,9 @@ public final class RuleScriptResultCollector {
 
     /**
      * 从集合中提取非空、去重后的变量名，并保持首次出现顺序。
+     *
+     * @param varCodes 可能含空白和重复项的字段名集合
+     * @return 去除首尾空白后的有序唯一字段名
      */
     private static LinkedHashSet<String> uniqueNonEmpty(Collection<String> varCodes) {
         LinkedHashSet<String> uniq = new LinkedHashSet<>();

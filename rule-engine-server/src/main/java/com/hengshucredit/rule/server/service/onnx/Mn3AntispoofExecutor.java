@@ -7,18 +7,38 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
+/** 对每张人脸单独运行 MN3 活体检测，将首节点解释为概率并保留所有原始节点。 */
 public final class Mn3AntispoofExecutor {
 
     private final OnnxInferenceRunner runner;
 
+    /**
+     * 使用 CPU 创建默认的单脸活体检测执行器。
+     *
+     * @param sessionManager 按模型内容与设备配置复用会话的管理器
+     */
     public Mn3AntispoofExecutor(OnnxRuntimeSessionManager sessionManager) {
         this(sessionManager, OnnxRuntimeConfig.cpu());
     }
 
+    /**
+     * 按模型配置复用对应运行设备的推理会话。
+     *
+     * @param sessionManager 按模型内容与设备配置复用会话的管理器
+     * @param runtimeConfig 运行设备与CUDA参数
+     */
     public Mn3AntispoofExecutor(OnnxRuntimeSessionManager sessionManager, OnnxRuntimeConfig runtimeConfig) {
         this.runner = new OnnxInferenceRunner(sessionManager, runtimeConfig);
     }
 
+    /**
+     * 逐脸裁剪、标准化并推理，核对每个节点的批次大小为一，再按输入顺序聚合。
+     *
+     * @param modelBytes ONNX模型文件的完整字节
+     * @param imageBase64 原始图像的Base64编码
+     * @param faces 按检测顺序排列的人脸信息列表
+     * @return 每张人脸的概率、边界框及原始节点输出
+     */
     public Map<String, Object> execute(byte[] modelBytes, String imageBase64, List<Map<String, Object>> faces) {
         List<FaceRegion> regions = FacenoxAntispoofExecutor.regions(faces);
         Mat image = ImageTensorUtils.decodeBase64(imageBase64);

@@ -4,6 +4,9 @@ import lombok.Data;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.stereotype.Component;
 
+/**
+ * 上传安全检测的部署配置，提供 ClamD 连接地址、端口与超时设置，缺少扫描地址时文件保持待检。
+ */
 @Data
 @Component
 @ConfigurationProperties(prefix = "rule-engine.upload")

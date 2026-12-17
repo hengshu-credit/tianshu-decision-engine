@@ -41,7 +41,7 @@ import jakarta.servlet.http.HttpServletRequest;
 import java.util.Map;
 import java.util.LinkedHashMap;
 
-/** 面向业务 SDK/HTTP 的项目运行入口，不暴露控制台会话。 */
+/** 面向业务 SDK 和 HTTP 调用方的实验运行及订单查询入口。使用业务凭据确认执行归属，不依赖控制台会话。 */
 @RestController
 @RequestMapping("/api/rule/runtime")
 public class RuleRuntimeController {
@@ -74,6 +74,14 @@ public class RuleRuntimeController {
     @Resource private OpenApiContractService openContracts;
     @Resource private OpenResponseRenderer openRenderer;
 
+    /**
+     * 从业务请求提取凭据和分流信息，提交一次新的实验执行。
+     *
+     * @param experimentCode 本次调用的分流实验编码
+     * @param request 分流键、业务参数和可选实验版本
+     * @param httpRequest 携带业务鉴权与回执信息的 HTTP 请求
+     * @return 实验执行结果或可查询的中间状态
+     */
     @PostMapping("/experiment/execute/{experimentCode}")
     public ApiResponse<RuleExperimentExecuteResult> executeExperiment(
             @PathVariable String experimentCode,
@@ -82,6 +90,16 @@ public class RuleRuntimeController {
         return executeExperiment(experimentCode, request == null ? new RuleExperimentExecuteRequest() : request, httpRequest, null, ProjectAuthContext.from(httpRequest));
     }
 
+    /**
+     * 核验实验执行权限并登记或恢复订单，处理重放、容量限制、等待外数与最终结果。
+     *
+     * @param experimentCode 本次运行或恢复的实验编码
+     * @param request 分流键、业务参数和可选实验版本
+     * @param httpRequest 携带业务鉴权与回执信息的 HTTP 请求
+     * @param resumeTrace 恢复原实验时使用的追踪号，首次调用为空
+     * @param auth 已验证的项目、机构或全局调用身份
+     * @return 实验结果和追踪号，状态不明时提示继续核对
+     */
     private ApiResponse<RuleExperimentExecuteResult> executeExperiment(String experimentCode, RuleExperimentExecuteRequest request,
                                                                       HttpServletRequest httpRequest, String resumeTrace, ProjectAuthContext auth) {
         if (auth == null || (!auth.isGlobalAccess() && auth.getProjectId() == null)) {
@@ -197,6 +215,13 @@ public class RuleRuntimeController {
         }
     }
 
+    /**
+     * 异常时释放实验执行资格，检查是否还有不能确认的分派状态。
+     *
+     * @param decision 本次实验的幂等决定
+     * @param error 本次异常原因
+     * @return 能够确认没有待核实分派时为 true
+     */
     private boolean experimentReleasedWithoutUncertainty(RuleExperimentExecutionStateService.Decision decision, String error) {
         if (decision == null) return true;
         try {
@@ -206,14 +231,37 @@ public class RuleRuntimeController {
         catch (RuntimeException unavailable) { return false; }
     }
 
+    /**
+     * 返回暂时无法确认实验结果的响应，让调用方核实原订单。
+     *
+     * @param trace 原始执行订单的追踪号
+     * @return 附原追踪号的结果未知响应
+     */
     private ApiResponse<RuleExperimentExecuteResult> uncertainExperiment(String trace) {
         var response = ApiResponse.<RuleExperimentExecuteResult>fail(PlatformCode.EXECUTION_UNKNOWN, "暂时无法确认实验订单结果，请按追踪号核实");
         response.setTraceId(trace);
         return response;
     }
 
+    /**
+     * 实验通过访问校验后的分派信息。
+     *
+     * @param caller 包含实际执行项目的调用身份
+     * @param decision 实验订单受理或恢复的判定
+     */
     private record PreparedExperiment(ProjectAuthContext caller, RuleExperimentExecutionStateService.Decision decision) {}
 
+    /**
+     * 核验可调用的启用实验，按指定版本或当前配置生成指纹，再选择排队、执行或恢复。
+     *
+     * @param code 实验编码
+     * @param request 分流键、业务参数和可选实验版本
+     * @param auth 已验证的项目、机构或全局调用身份
+     * @param recoveryMode 外部来源恢复处理策略
+     * @param resumeTrace 恢复原实验时使用的追踪号，首次调用为空
+     * @param submit 是否先将实验登记入队
+     * @return 实际调用身份及对应的实验订单决策
+     */
     private PreparedExperiment prepareExperiment(String code, RuleExperimentExecuteRequest request, ProjectAuthContext auth,
                                                  String recoveryMode, String resumeTrace, boolean submit) {
         var experiment = experimentService.getOne(new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<com.hengshucredit.rule.model.entity.RuleExperiment>()
@@ -231,6 +279,13 @@ public class RuleRuntimeController {
         return new PreparedExperiment(caller, decision);
     }
 
+    /**
+     * 校验订单调用者与项目归属后查询规则或实验进度，对无法验证的结果标记人工核对。
+     *
+     * @param traceId 逻辑执行的根追踪号
+     * @param httpRequest 携带业务鉴权与回执信息的 HTTP 请求
+     * @return 当前状态、轮询建议及可展示的结果或中间步骤
+     */
     @GetMapping("/executions/{traceId}")
     public ApiResponse<RuleExecutionStatus> getExecutionStatus(@PathVariable String traceId,
                                                        HttpServletRequest httpRequest) {
@@ -295,6 +350,12 @@ public class RuleRuntimeController {
         return ApiResponse.ok(status);
     }
 
+    /**
+     * 从检查点中选取步骤状态和允许公开的元信息，排除敏感输入及原始报文。
+     *
+     * @param state 按根追踪号读取的规则订单状态
+     * @return 脱敏后的进度，解析异常时仅提示存在检查点
+     */
     @SuppressWarnings("unchecked")
     private Map<String, Object> intermediateState(RuleExecutionStateService.State state) {
         Map<String, Object> result = new LinkedHashMap<>();
@@ -334,12 +395,27 @@ public class RuleRuntimeController {
         return result;
     }
 
+    /**
+     * 当已保存结果无法核实，原地清空返回结果并将轮询建议改为 REVIEW。
+     *
+     * @param status 待交给调用方的执行状态对象
+     */
     private static void markUnverified(RuleExecutionStatus status) {
         status.setPollingDisposition("REVIEW");
         status.setResult(null);
         status.setErrorMessage("订单结果无法验证，请按追踪号核实");
     }
 
+    /**
+     * 为未取得最终结果的订单生成等待、失败或需核实的响应。
+     *
+     * @param trace 原始执行订单的追踪号
+     * @param state 订单当前阶段
+     * @param attempt 本次执行尝试序号
+     * @param disposition 建议调用方采用的轮询处理方式
+     * @param error 已知的失败或未决原因
+     * @return 携带追踪号、阶段和尝试序号的统一响应
+     */
     private ApiResponse<?> orderOutcome(String trace, String state, int attempt, String disposition, String error) {
         var meta = Map.of("traceId",trace,"status",state,"attemptNo",attempt,"pollingDisposition",disposition);
         var response = "PENDING".equals(disposition)
@@ -350,7 +426,13 @@ public class RuleRuntimeController {
         return response;
     }
 
-    /** 单独读取已完成订单结果，客户端超时后不必重复提交执行请求。 */
+    /**
+     * 单独读取已完成订单的结果，客户端超时后可凭原追踪号查询，无需再次提交。
+     *
+     * @param traceId 逻辑执行的根追踪号
+     * @param httpRequest 携带业务鉴权与回执信息的 HTTP 请求
+     * @return 已验证的规则或实验结果，尚未完成时返回状态和轮询提示
+     */
     @GetMapping("/executions/{traceId}/result")
     public ApiResponse<?> getExecutionResult(@PathVariable String traceId,
                                    HttpServletRequest httpRequest) {
@@ -392,7 +474,14 @@ public class RuleRuntimeController {
         }
     }
 
-    /** 使用原订单入参按 trace 恢复可重试执行；服务端校验摘要以防止跨订单恢复。 */
+    /**
+     * 使用原订单参数按追踪号恢复可重试执行，复核调用主体与输入摘要，避免跨订单恢复。
+     *
+     * @param traceId 逻辑执行的根追踪号
+     * @param params 与初次提交一致的业务参数，按已有订单状态决定是否必需
+     * @param httpRequest 携带业务鉴权与回执信息的 HTTP 请求
+     * @return 恢复执行或重放的业务结果及订单状态
+     */
     @PostMapping("/executions/{traceId}/resume")
     public ApiResponse<?> resumeExecution(@PathVariable String traceId,
                                 @RequestBody(required = false) Map<String, Object> params,
@@ -489,14 +578,25 @@ public class RuleRuntimeController {
         }
     }
 
-    /** 已登记为开放接口的订单，不能通过通用结果、状态或续跑取得内部执行快照。 */
+    /**
+     * 按接单时的接口类型选择查询结果。开放接口必须使用当时冻结的响应契约做投影。
+     *
+     * @param state 包含原始分派信息的订单状态
+     * @param raw 已保存的引擎执行结果
+     * @return 调用者可见的规则结果
+     */
     private RuleResult visibleResult(RuleExecutionStateService.State state, RuleResult raw) {
         var saved = state.dispatch();
         return saved != null && saved.openContract()
                 ? OpenOrderResponse.project(saved.openResponse(), raw, state.rootTraceId(), openRenderer) : raw;
     }
 
-    /** 只复制实验的公开业务输出。内部组及其轨迹仍保存在服务端，供恢复、审计与结算使用。 */
+    /**
+     * 对外返回实验执行状态和生产组的业务结果，避免暴露其他组的内部执行信息。
+     *
+     * @param internal 包含各分组详情的内部执行结果
+     * @return 只保留对外字段的实验结果副本
+     */
     private static RuleExperimentExecuteResult publicExperiment(RuleExperimentExecuteResult internal) {
         var result = new RuleExperimentExecuteResult();
         result.setExperimentTraceId(internal.getExperimentTraceId());
@@ -515,6 +615,13 @@ public class RuleRuntimeController {
     }
 
     @jakarta.annotation.Resource private com.hengshucredit.rule.server.billing.BillingExecution billingExecution;
+    /**
+     * 查找当前调用者、项目和计费权限均允许读取的实验订单。
+     *
+     * @param trace 原始执行订单的追踪号
+     * @param auth 已验证的项目、机构或全局调用身份
+     * @return 可访问的实验请求，未命中或不允许读取时为空
+     */
     private RuleExperimentExecutionStateService.TraceRequest experimentByTrace(String trace, ProjectAuthContext auth) {
         if (experimentStateService == null) return null;
         var found = experimentStateService.byTrace(trace);
@@ -524,11 +631,26 @@ public class RuleRuntimeController {
                 ? found : null;
     }
 
+    /**
+     * 按凭据类型校验执行项目，机构凭据还需确认项目当前可用。
+     *
+     * @param auth 已验证的项目、机构或全局调用身份
+     * @param projectId 订单实际所属项目主键
+     * @return 当前调用主体获准访问指定项目时为 true
+     */
     private boolean ownsProject(ProjectAuthContext auth, Long projectId) {
         if (auth.isInstitutionAccess()) return projectService.isInstitutionProjectAvailable(auth, projectId);
         return auth.isGlobalAccess() || java.util.Objects.equals(projectId, auth.getProjectId());
     }
 
+    /**
+     * 先核验同一调用人和计费许可，再校验项目归属。兼容查询可复核旧全局规则的项目关联。
+     *
+     * @param auth 已验证的项目、机构或全局调用身份
+     * @param state 按根追踪号读取的规则订单状态
+     * @param allowLegacyStatus 是否允许对历史全局规则按项目可用性兼容判断
+     * @return 该主体可以读取这份状态时为 true
+     */
     private boolean canReadState(ProjectAuthContext auth, RuleExecutionStateService.State state, boolean allowLegacyStatus) {
         if (state == null || state.parentExperimentTrace() != null || !stateService.sameCaller(auth, state)) return false;
         if (billingExecution != null && !billingExecution.permitted(state)) return false;
@@ -537,13 +659,22 @@ public class RuleRuntimeController {
                 && definitionService.isDefinitionAvailableInProject(state.definitionId(), auth.getProjectId());
     }
 
+    /**
+     * 检查规则订单是否已明确成功结束。
+     *
+     * @param state 按根追踪号读取的规则订单状态
+     * @return 状态存在且为 SUCCEEDED 时为 true
+     */
     private boolean isTerminalSuccess(RuleExecutionStateService.State state) {
         return state != null && "SUCCEEDED".equals(state.status());
     }
 
     /**
-     * 按规则执行返回中的 callId 取一次 API 外数调用的原始请求/响应。
-     * 只允许同一项目的业务令牌读取，避免把控制台日志查询接口暴露给业务侧。
+     * 按调用标识读取一次外数请求与响应。普通令牌限定在本项目，机构凭据和受计费范围限制的凭据禁止读取。
+     *
+     * @param callId 执行结果中关联的逻辑外数调用标识
+     * @param httpRequest 携带业务鉴权与回执信息的 HTTP 请求
+     * @return 受控报文详情，未找到或未授权时返回对应错误
      */
     @GetMapping("/external-calls/{callId}")
     public ApiResponse<Map<String, Object>> getExternalCallPayload(@PathVariable String callId,

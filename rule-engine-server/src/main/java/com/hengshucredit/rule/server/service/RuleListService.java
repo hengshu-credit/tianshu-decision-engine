@@ -55,6 +55,7 @@ import java.util.Set;
 import java.util.Comparator;
 import java.util.stream.Collectors;
 
+/** 维护名单库及其记录、审计历史和 Excel 交换格式。运行时匹配同时检查所属范围、启用状态及记录有效期。 */
 @Service
 public class RuleListService extends ServiceImpl<RuleListLibraryMapper, RuleListLibrary> {
 
@@ -98,6 +99,20 @@ public class RuleListService extends ServiceImpl<RuleListLibraryMapper, RuleList
     @Resource
     private ProjectFilterService projectFilterService;
 
+    /**
+     * 先按项目筛选解析可见库，再补充项目名称与当前有效记录数。
+     *
+     * @param pageNum 从1开始的页码
+     * @param pageSize 每页记录数，最大100条
+     * @param projectId 可选项目主键筛选
+     * @param projectCode 用于检索的项目编码
+     * @param projectName 用于检索的项目名称
+     * @param scope 全局或项目范围
+     * @param listType 名单库类别
+     * @param status 待筛选的启用状态
+     * @param keyword 可选的检索关键词
+     * @return 按创建时间倒序排列的名单库分页结果
+     */
     public IPage<RuleListLibrary> pageLibraries(int pageNum, int pageSize, Long projectId,
                                                 String projectCode, String projectName, String scope,
                                                 String listType, Integer status, String keyword) {
@@ -141,6 +156,18 @@ public class RuleListService extends ServiceImpl<RuleListLibraryMapper, RuleList
         return page;
     }
 
+    /**
+     * 在指定名单库内按内容、状态及有效性筛选。
+     *
+     * @param listId 名单库主键
+     * @param pageNum 从1开始的页码
+     * @param pageSize 每页记录数，最大100条
+     * @param itemType 名单内容类型
+     * @param status 待筛选的启用状态
+     * @param keyword 可选的检索关键词
+     * @param effectiveOnly 是否只取当前有效的记录
+     * @return 满足筛选条件的名单记录页
+     */
     public IPage<RuleListRecord> pageRecords(Long listId, int pageNum, int pageSize, String itemType,
                                              Integer status, String keyword, Boolean effectiveOnly) {
         LambdaQueryWrapper<RuleListRecord> wrapper = new LambdaQueryWrapper<>();
@@ -165,11 +192,37 @@ public class RuleListService extends ServiceImpl<RuleListLibraryMapper, RuleList
         return recordMapper.selectPage(new Page<>(pageNum, pageSize), wrapper);
     }
 
+    /**
+     * 按记录身份及内容查阅名单变更，不附加操作与时间限制。
+     *
+     * @param listId 名单库主键
+     * @param pageNum 从1开始的页码
+     * @param pageSize 每页记录数，最大100条
+     * @param recordId 名单记录主键
+     * @param itemType 名单内容类型
+     * @param itemContent 名单记录原始内容
+     * @return 名单日志的分页结果
+     */
     public IPage<RuleListRecordLog> pageLogs(Long listId, int pageNum, int pageSize, Long recordId,
                                              String itemType, String itemContent) {
         return pageLogs(listId, pageNum, pageSize, recordId, itemType, itemContent, null, null, null, null);
     }
 
+    /**
+     * 按操作、关键词及时间范围筛选变更日志，并结合前一条记录补充变化说明。
+     *
+     * @param listId 名单库主键
+     * @param pageNum 从1开始的页码
+     * @param pageSize 每页记录数，最大100条
+     * @param recordId 名单记录主键
+     * @param itemType 名单内容类型
+     * @param itemContent 名单记录原始内容
+     * @param operation 名单变更动作
+     * @param keyword 可选的检索关键词
+     * @param startTime 起始时间，含边界
+     * @param endTime 结束时间，含边界
+     * @return 带逐项变更说明的日志页
+     */
     public IPage<RuleListRecordLog> pageLogs(Long listId, int pageNum, int pageSize, Long recordId,
                                              String itemType, String itemContent, String operation,
                                              String keyword, LocalDateTime startTime, LocalDateTime endTime) {
@@ -203,6 +256,12 @@ public class RuleListService extends ServiceImpl<RuleListLibraryMapper, RuleList
         return page;
     }
 
+    /**
+     * 检查编码、作用范围及默认状态后新建名单库。
+     *
+     * @param library 目标名单库
+     * @return 持久化后的名单库
+     */
     @Transactional
     public RuleListLibrary saveLibrary(RuleListLibrary library) {
         normalizeLibrary(library);
@@ -210,18 +269,37 @@ public class RuleListService extends ServiceImpl<RuleListLibraryMapper, RuleList
         return library;
     }
 
+    /**
+     * 复用新建时的规范检查，按主键更新已有名单库。
+     *
+     * @param library 目标名单库
+     */
     @Transactional
     public void updateLibrary(RuleListLibrary library) {
         normalizeLibrary(library);
         updateById(library);
     }
 
+    /**
+     * 指定所属名单库，按记录携带的动作新增或更新同内容项。
+     *
+     * @param listId 名单库主键
+     * @param record 待处理的名单记录
+     * @return 最终写入的名单记录
+     */
     @Transactional
     public RuleListRecord saveRecord(Long listId, RuleListRecord record) {
         record.setListId(listId);
         return upsertRecord(record, normalizeOperation(record.getLastOperation()), null);
     }
 
+    /**
+     * 核验记录属于目标库，排除同类型同内容冲突后更新并写审计。
+     *
+     * @param listId 名单库主键
+     * @param record 待处理的名单记录
+     * @return 变更后的记录
+     */
     @Transactional
     public RuleListRecord updateRecord(Long listId, RuleListRecord record) {
         if (record == null || record.getId() == null) {
@@ -255,6 +333,12 @@ public class RuleListService extends ServiceImpl<RuleListLibraryMapper, RuleList
         return existing;
     }
 
+    /**
+     * 核对归属后停用名单记录，保留带删除动作的变更日志。
+     *
+     * @param listId 名单库主键
+     * @param recordId 名单记录主键
+     */
     @Transactional
     public void deleteRecord(Long listId, Long recordId) {
         RuleListRecord existing = recordMapper.selectById(recordId);
@@ -267,14 +351,41 @@ public class RuleListService extends ServiceImpl<RuleListLibraryMapper, RuleList
         writeLog(existing, "DELETE", null);
     }
 
+    /**
+     * 以当前时间按精确包含关系检查输入是否命中。
+     *
+     * @param listId 名单库主键
+     * @param content 参与名单匹配的实际字段值
+     * @param itemTypes 允许匹配的内容类型列表
+     * @return 是否存在有效的同值记录
+     */
     public boolean hit(Long listId, Object content, List<String> itemTypes) {
         return match(listId, content, itemTypes, MATCH_IN_LIST);
     }
 
+    /**
+     * 使用当前时刻和给定模式匹配名单。
+     *
+     * @param listId 名单库主键
+     * @param content 参与名单匹配的实际字段值
+     * @param itemTypes 允许匹配的内容类型列表
+     * @param matchMode 精确或包含匹配及其反向模式
+     * @return 应用正向或反向条件后的判断
+     */
     public boolean match(Long listId, Object content, List<String> itemTypes, String matchMode) {
         return matchAt(listId, content, itemTypes, matchMode, LocalDateTime.now());
     }
 
+    /**
+     * 在指定时刻检查有效记录，缺少输入或名单未启用时直接返回假，授权通过后才按模式计算。
+     *
+     * @param listId 名单库主键
+     * @param content 参与名单匹配的实际字段值
+     * @param itemTypes 允许匹配的内容类型列表
+     * @param matchMode 精确或包含匹配及其反向模式
+     * @param matchTime 判定名单有效性的业务时刻，空时取当前时间
+     * @return 精确或包含匹配并按要求取反的结果
+     */
     public boolean matchAt(Long listId, Object content, List<String> itemTypes, String matchMode, LocalDateTime matchTime) {
         String itemContent = content == null ? null : String.valueOf(content);
         if (MissingValueSemantics.isMissing(content) || listId == null) {
@@ -306,8 +417,14 @@ public class RuleListService extends ServiceImpl<RuleListLibraryMapper, RuleList
     }
 
     /**
-     * 一次执行内批量计算名单匹配单元，避免每个“字段×名单”单独查一次数据库。
-     * 返回键为 listId + NUL + 内容；调用方传入的匹配模式和有效时间对整批单元一致。
+     * 在同一有效时刻批量计算字段与名单组合，避免逐个查询，整批共用匹配模式。
+     *
+     * @param listIds 待核对的名单库主键集合
+     * @param values 参与本次匹配的字段值
+     * @param itemTypes 允许匹配的内容类型列表
+     * @param matchMode 精确或包含匹配及其反向模式
+     * @param matchTime 判定名单有效性的业务时刻，空时取当前时间
+     * @return 以名单库主键、空字符和内容拼接为键的判断结果
      */
     public Map<String, Boolean> matchCells(List<Long> listIds, List<Object> values,
                                            List<String> itemTypes, String matchMode,
@@ -383,19 +500,43 @@ public class RuleListService extends ServiceImpl<RuleListLibraryMapper, RuleList
         return result;
     }
 
+    /**
+     * 为批量匹配一次读取所有目标名单库的状态与归属。
+     *
+     * @param ids 去重后的名单库主键集合
+     * @return 找到的名单库记录
+     */
     private List<RuleListLibrary> listByIds(List<Long> ids) {
         return list(new LambdaQueryWrapper<RuleListLibrary>().in(RuleListLibrary::getId, ids));
     }
 
+    /**
+     * 为单个名单与输入值构造批量结果索引，使用空字符分隔两部分。
+     *
+     * @param listId 名单库主键
+     * @param value 当前输入值
+     * @return 同一批次可稳定查找的匹配键
+     */
     private String cellKey(Long listId, Object value) {
         return String.valueOf(listId) + '\u0000' + String.valueOf(value);
     }
 
+    /**
+     * 机构访问命中前检查名单库是否属于本次凭据允许的范围。
+     *
+     * @param library 目标名单库
+     * @param caller 当前请求的项目或机构鉴权上下文
+     */
     private static void requireMatchScope(RuleListLibrary library, com.hengshucredit.rule.server.auth.ProjectAuthContext caller) {
         if (caller != null && caller.isInstitutionAccess() && !caller.allowsDependency(library.getScope(), library.getProjectId()))
             throw new IllegalArgumentException("名单库超出本次执行范围");
     }
 
+    /**
+     * 生成含表头、示例行和内容类型下拉选项的导入模板。
+     *
+     * @return 由下载调用方负责关闭的工作簿
+     */
     public Workbook createTemplateWorkbook() {
         Workbook workbook = new XSSFWorkbook();
         Sheet sheet = workbook.createSheet("名单内容");
@@ -415,8 +556,11 @@ public class RuleListService extends ServiceImpl<RuleListLibraryMapper, RuleList
     }
 
     /**
-     * 以固定大小的数据库页和 SXSSF 临时行窗口导出，避免名单记录、工作簿和响应内容同时驻留堆内存。
-     * 该方法只读取已持久化记录，不改变名单审批状态。
+     * 分页读取持久化记录并以 SXSSF 有限行窗口写入，避免整份名单和响应同时驻留内存，导出不改变审批状态。
+     *
+     * @param listId 名单库主键
+     * @param output 接收Excel内容的响应输出流
+     * @throws IOException 读写名单表格失败
      */
     public void writeRecordsExport(Long listId, OutputStream output) throws IOException {
         if (listId == null) throw new IllegalArgumentException("名单ID不能为空");
@@ -461,6 +605,11 @@ public class RuleListService extends ServiceImpl<RuleListLibraryMapper, RuleList
         }
     }
 
+    /**
+     * 为流式导出的各列指定固定宽度，避免回读已刷出的工作簿行。
+     *
+     * @param sheet 名单工作表
+     */
     private void setExportWidths(Sheet sheet) {
         int[] widths = {28, 14, 22, 22, 24, 28, 12, 22};
         for (int index = 0; index < widths.length; index++) {
@@ -468,6 +617,14 @@ public class RuleListService extends ServiceImpl<RuleListLibraryMapper, RuleList
         }
     }
 
+    /**
+     * 按模板逐行解析并保存记录，收集不合规行的原始位置与原因。
+     *
+     * @param listId 名单库主键
+     * @param file 导入的Excel文件
+     * @return 成功数、错误数及逐行错误
+     * @throws Exception 读写名单表格失败
+     */
     @Transactional
     public Map<String, Object> importRecords(Long listId, MultipartFile file) throws Exception {
         if (file == null || file.isEmpty()) {
@@ -509,6 +666,14 @@ public class RuleListService extends ServiceImpl<RuleListLibraryMapper, RuleList
         return result;
     }
 
+    /**
+     * 按名单库、内容类型和内容定位目标，写入有效期及启停状态后记录操作。
+     *
+     * @param record 待处理的名单记录
+     * @param operation 名单变更动作
+     * @param operator 本次操作人标识
+     * @return 新增或更新后的名单记录
+     */
     private RuleListRecord upsertRecord(RuleListRecord record, String operation, String operator) {
         normalizeRecord(record);
         if (!"ADD".equals(operation) && !"UPDATE".equals(operation) && !"DELETE".equals(operation)) {
@@ -537,6 +702,13 @@ public class RuleListService extends ServiceImpl<RuleListLibraryMapper, RuleList
         return target;
     }
 
+    /**
+     * 为本次写入保存记录属性、操作类型和操作者快照。
+     *
+     * @param record 待处理的名单记录
+     * @param operation 名单变更动作
+     * @param operator 本次操作人标识
+     */
     private void writeLog(RuleListRecord record, String operation, String operator) {
         RuleListRecordLog log = new RuleListRecordLog();
         log.setListId(record.getListId());
@@ -552,6 +724,11 @@ public class RuleListService extends ServiceImpl<RuleListLibraryMapper, RuleList
         logMapper.insert(log);
     }
 
+    /**
+     * 按记录关联相邻日志，填充当前页的字段变动说明。
+     *
+     * @param logs 需要填入字段变更明细的日志行
+     */
     private void fillLogChangeContent(List<RuleListRecordLog> logs) {
         if (logs == null || logs.isEmpty()) {
             return;
@@ -600,6 +777,13 @@ public class RuleListService extends ServiceImpl<RuleListLibraryMapper, RuleList
         }
     }
 
+    /**
+     * 新增和删除保留记录快照，修改时与前一条日志按字段比较。
+     *
+     * @param current 待展示的日志
+     * @param previous 同一记录的较早日志，可为空
+     * @return 可展示的逐项变化文本
+     */
     private String buildLogChangeContent(RuleListRecordLog current, RuleListRecordLog previous) {
         if (current == null) {
             return "";
@@ -623,6 +807,12 @@ public class RuleListService extends ServiceImpl<RuleListLibraryMapper, RuleList
         return changes.isEmpty() ? "无字段变化" : "修改：" + String.join("；", changes);
     }
 
+    /**
+     * 为新增或删除操作串联内容类型、名单值、有效期、原因和备注。
+     *
+     * @param log 名单记录变更日志
+     * @return 单条记录快照文本
+     */
     private String snapshotText(RuleListRecordLog log) {
         return "内容类型=" + itemTypeLabel(log.getItemType())
                 + "；名单内容=" + nullToDisplay(log.getItemContent())
@@ -631,12 +821,26 @@ public class RuleListService extends ServiceImpl<RuleListLibraryMapper, RuleList
                 + "；备注=" + nullToDisplay(log.getRemark());
     }
 
+    /**
+     * 仅在值发生变化时追加该属性的修改说明。
+     *
+     * @param changes 累计变化的列表
+     * @param label 字段展示名称
+     * @param before 原值
+     * @param after 新值
+     */
     private void appendChange(List<String> changes, String label, Object before, Object after) {
         if (!Objects.equals(before, after)) {
             changes.add(label + "：" + nullToDisplay(before) + " -> " + nullToDisplay(after));
         }
     }
 
+    /**
+     * 将生效与失效时刻格式化为可直接展示的有效区间。
+     *
+     * @param log 名单记录变更日志
+     * @return 包含即时和长期语义的区间文本
+     */
     private String effectivePeriod(RuleListRecordLog log) {
         if (log == null) {
             return "立即 至 长期";
@@ -644,18 +848,41 @@ public class RuleListService extends ServiceImpl<RuleListLibraryMapper, RuleList
         return formatEffectiveStart(log.getEffectiveTime()) + " 至 " + formatEffectiveEnd(log.getExpireTime());
     }
 
+    /**
+     * 显示记录开始生效的本地时间。
+     *
+     * @param value 生效时间
+     * @return 格式化时间，缺失时显示立即
+     */
     private String formatEffectiveStart(LocalDateTime value) {
         return value == null ? "立即" : DATE_TIME_FORMAT.format(value);
     }
 
+    /**
+     * 显示记录停止生效的本地时间。
+     *
+     * @param value 失效时间
+     * @return 格式化时间，缺失时显示长期
+     */
     private String formatEffectiveEnd(LocalDateTime value) {
         return value == null ? "长期" : DATE_TIME_FORMAT.format(value);
     }
 
+    /**
+     * 避免审计比较时将缺失字段显示为程序中的空引用标记。
+     *
+     * @param value 变更前后的字段值
+     * @return 原字段文本或中文空值提示
+     */
     private String nullToDisplay(Object value) {
         return value == null || String.valueOf(value).trim().isEmpty() ? "空" : String.valueOf(value);
     }
 
+    /**
+     * 为列表批量回填项目名称和当前有效记录数量。
+     *
+     * @param libraries 当前页需要补充显示属性的名单库
+     */
     private void fillLibraryExtras(List<RuleListLibrary> libraries) {
         if (libraries == null || libraries.isEmpty()) {
             return;
@@ -698,11 +925,22 @@ public class RuleListService extends ServiceImpl<RuleListLibraryMapper, RuleList
         }
     }
 
+    /**
+     * 将起止时间开放或覆盖指定时刻的条件加入查询。
+     *
+     * @param wrapper 名单记录查询条件构造器
+     * @param now 需要验证有效性的时刻
+     */
     private void appendEffectiveCondition(LambdaQueryWrapper<RuleListRecord> wrapper, LocalDateTime now) {
         wrapper.and(w -> w.isNull(RuleListRecord::getEffectiveTime).or().le(RuleListRecord::getEffectiveTime, now));
         wrapper.and(w -> w.isNull(RuleListRecord::getExpireTime).or().ge(RuleListRecord::getExpireTime, now));
     }
 
+    /**
+     * 检查编码与名称，统一名单类别、项目归属和初始启用状态。
+     *
+     * @param library 目标名单库
+     */
     private void normalizeLibrary(RuleListLibrary library) {
         if (library == null) {
             throw new IllegalArgumentException("名单库不能为空");
@@ -724,6 +962,11 @@ public class RuleListService extends ServiceImpl<RuleListLibraryMapper, RuleList
         }
     }
 
+    /**
+     * 检查名单库主键和内容是否齐备，并校验实际内容类型。
+     *
+     * @param record 待处理的名单记录
+     */
     private void normalizeRecord(RuleListRecord record) {
         if (record == null) {
             throw new IllegalArgumentException("名单记录不能为空");
@@ -737,6 +980,12 @@ public class RuleListService extends ServiceImpl<RuleListLibraryMapper, RuleList
         record.setItemType(normalizeItemType(record.getItemType()));
     }
 
+    /**
+     * 去重有效内容类型并处理不限类型的选项。
+     *
+     * @param itemTypes 允许匹配的内容类型列表
+     * @return 用于数据库过滤的内容类型列表
+     */
     private List<String> normalizeItemTypes(List<String> itemTypes) {
         List<String> result = new ArrayList<>();
         if (itemTypes == null) {
@@ -751,11 +1000,23 @@ public class RuleListService extends ServiceImpl<RuleListLibraryMapper, RuleList
         return result;
     }
 
+    /**
+     * 规范名单库类别，空值时采用黑名单。
+     *
+     * @param type 表单提交的名单类别
+     * @return 大写的名单库类别标识
+     */
     private String normalizeListType(String type) {
         String value = trimToNull(type);
         return value == null ? "BLACK" : value.toUpperCase();
     }
 
+    /**
+     * 写入时要求具体的内容类型，禁止使用查询专用的任意类型。
+     *
+     * @param type 原始类型文本
+     * @return 合法的内容类型编码
+     */
     private String normalizeItemType(String type) {
         String normalized = normalizeItemTypeOrNull(type);
         if (normalized == null || "ANY".equals(normalized)) {
@@ -764,6 +1025,12 @@ public class RuleListService extends ServiceImpl<RuleListLibraryMapper, RuleList
         return normalized;
     }
 
+    /**
+     * 兼容类型标签和历史编码，允许匹配筛选使用任意选项。
+     *
+     * @param type 显示标签或类型码
+     * @return 识别出的类型编码，不支持时为空
+     */
     private String normalizeItemTypeOrNull(String type) {
         String value = trimToNull(type);
         if (value == null) {
@@ -778,6 +1045,12 @@ public class RuleListService extends ServiceImpl<RuleListLibraryMapper, RuleList
         return ITEM_TYPE_LABELS.containsKey(upper) ? upper : null;
     }
 
+    /**
+     * 将历史模式别名统一为精确或包含及其反向判断，未知值拒绝执行。
+     *
+     * @param matchMode 精确或包含匹配及其反向模式
+     * @return 运行时使用的标准模式
+     */
     private String normalizeMatchMode(String matchMode) {
         String value = trimToNull(matchMode);
         if (value == null) {
@@ -802,11 +1075,23 @@ public class RuleListService extends ServiceImpl<RuleListLibraryMapper, RuleList
         throw new IllegalArgumentException("不支持的名单匹配模式: " + matchMode);
     }
 
+    /**
+     * 在日志与 Excel 中展示内容类型说明。
+     *
+     * @param itemType 名单内容类型
+     * @return 类型标签，无有效类型时为空串
+     */
     private String itemTypeLabel(String itemType) {
         String normalized = normalizeItemTypeOrNull(itemType);
         return normalized == null ? "" : ITEM_TYPE_LABELS.getOrDefault(normalized, normalized);
     }
 
+    /**
+     * 处理表格中的操作别名，未填写时默认新增。
+     *
+     * @param operation 名单变更动作
+     * @return 统一的名单操作码
+     */
     private String normalizeOperation(String operation) {
         String value = trimToNull(operation);
         if (value == null) {
@@ -816,6 +1101,12 @@ public class RuleListService extends ServiceImpl<RuleListLibraryMapper, RuleList
         return alias != null ? alias : value.toUpperCase();
     }
 
+    /**
+     * 为导入模板和导出工作簿设置一致的标题列与加粗样式。
+     *
+     * @param workbook 待生成的名单工作簿
+     * @param sheet 名单工作表
+     */
     private void writeHeader(Workbook workbook, Sheet sheet) {
         Row row = sheet.createRow(0);
         CellStyle style = workbook.createCellStyle();
@@ -829,6 +1120,11 @@ public class RuleListService extends ServiceImpl<RuleListLibraryMapper, RuleList
         }
     }
 
+    /**
+     * 给内容类型列添加可选名称列表和输入错误提示。
+     *
+     * @param sheet 名单工作表
+     */
     private void addItemTypeValidation(Sheet sheet) {
         DataValidationHelper helper = sheet.getDataValidationHelper();
         String[] labels = ITEM_TYPE_LABELS.values().toArray(new String[0]);
@@ -840,6 +1136,12 @@ public class RuleListService extends ServiceImpl<RuleListLibraryMapper, RuleList
         sheet.addValidationData(validation);
     }
 
+    /**
+     * 为时间列创建可复用的日期格式，精确到秒。
+     *
+     * @param workbook 待生成的名单工作簿
+     * @return 归属当前工作簿的单元格样式
+     */
     private CellStyle dateCellStyle(Workbook workbook) {
         CellStyle style = workbook.createCellStyle();
         CreationHelper helper = workbook.getCreationHelper();
@@ -847,6 +1149,13 @@ public class RuleListService extends ServiceImpl<RuleListLibraryMapper, RuleList
         return style;
     }
 
+    /**
+     * 将本地时刻按系统时区写入表格，未设置时写空单元格。
+     *
+     * @param cell 待解析的Excel单元格
+     * @param value 生效或失效时间
+     * @param style 当前工作簿的日期样式
+     */
     private void writeDateCell(Cell cell, LocalDateTime value, CellStyle style) {
         if (value == null) {
             cell.setCellValue("");
@@ -856,6 +1165,13 @@ public class RuleListService extends ServiceImpl<RuleListLibraryMapper, RuleList
         cell.setCellStyle(style);
     }
 
+    /**
+     * 读取 Excel 原生日期或日期文本，只有日期时使用零点。
+     *
+     * @param cell 待解析的Excel单元格
+     * @param formatter 按表格显示格式提取文本的格式化器
+     * @return 对应的本地时间，未填写时为空
+     */
     private LocalDateTime cellDateTime(Cell cell, DataFormatter formatter) {
         if (cell == null) {
             return null;
@@ -874,10 +1190,25 @@ public class RuleListService extends ServiceImpl<RuleListLibraryMapper, RuleList
         }
     }
 
+    /**
+     * 按显示格式读取指定列并去除空白。
+     *
+     * @param row 当前Excel数据行
+     * @param index 从零开始的列下标
+     * @param formatter 按表格显示格式提取文本的格式化器
+     * @return 规范化的单元格文本
+     */
     private String cellText(Row row, int index, DataFormatter formatter) {
         return trimToNull(formatter.formatCellValue(row.getCell(index)));
     }
 
+    /**
+     * 校验记录 ID 单元格可解析为长整数。
+     *
+     * @param cell 待解析的Excel单元格
+     * @param formatter 按表格显示格式提取文本的格式化器
+     * @return 记录主键，空白时为空
+     */
     private Long cellLong(Cell cell, DataFormatter formatter) {
         String value = cell == null ? null : trimToNull(formatter.formatCellValue(cell));
         if (value == null) return null;
@@ -888,6 +1219,13 @@ public class RuleListService extends ServiceImpl<RuleListLibraryMapper, RuleList
         }
     }
 
+    /**
+     * 检查模板定义的所有列是否均未填写。
+     *
+     * @param row 当前Excel数据行
+     * @param formatter 按表格显示格式提取文本的格式化器
+     * @return 是否可在导入时跳过该行
+     */
     private boolean isBlankRow(Row row, DataFormatter formatter) {
         for (int i = 0; i < EXCEL_HEADERS.length; i++) {
             if (hasText(formatter.formatCellValue(row.getCell(i)))) {
@@ -897,6 +1235,11 @@ public class RuleListService extends ServiceImpl<RuleListLibraryMapper, RuleList
         return true;
     }
 
+    /**
+     * 模板生成后按实际内容调整列宽并限制最大宽度。
+     *
+     * @param sheet 名单工作表
+     */
     private void autosize(Sheet sheet) {
         for (int i = 0; i < EXCEL_HEADERS.length; i++) {
             sheet.autoSizeColumn(i);
@@ -904,6 +1247,13 @@ public class RuleListService extends ServiceImpl<RuleListLibraryMapper, RuleList
         }
     }
 
+    /**
+     * 规范必填名称或编码，缺失时使用指定提示。
+     *
+     * @param value 待校验内容
+     * @param message 面向调用方的问题说明
+     * @return 去除首尾空白后的有效文本
+     */
     private String required(String value, String message) {
         String trimmed = trimToNull(value);
         if (trimmed == null) {
@@ -912,14 +1262,32 @@ public class RuleListService extends ServiceImpl<RuleListLibraryMapper, RuleList
         return trimmed;
     }
 
+    /**
+     * 输出表格前将缺失属性转为空白单元格。
+     *
+     * @param value 导出字段原值
+     * @return 属性文本或空串
+     */
     private String nullToEmpty(Object value) {
         return value == null ? "" : String.valueOf(value);
     }
 
+    /**
+     * 追加筛选条件前判断文本是否有效。
+     *
+     * @param value 候选筛选文本
+     * @return 去除首尾空白后是否有内容
+     */
     private boolean hasText(String value) {
         return value != null && !value.trim().isEmpty();
     }
 
+    /**
+     * 为可选名单字段统一空白语义。
+     *
+     * @param value 原始文本
+     * @return 去除首尾空白后的文本或空值
+     */
     private String trimToNull(String value) {
         if (value == null) {
             return null;

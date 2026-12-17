@@ -9,8 +9,18 @@ import java.util.Map;
 
 /** 用已保存的步骤样例走实际响应组装逻辑。忽略未提供样例的前序步骤，不执行请求、鉴权和计费。 */
 public final class ExternalStepResponsePreview {
+    /** 仅提供静态操作，禁止外部实例化。 */
     private ExternalStepResponsePreview() { }
 
+    /**
+     * 预览当前步骤可用于后续引用的响应值。
+     *
+     * @param service 服务
+     * @param api 当前接口配置
+     * @param stepId 步骤标识
+     * @param sample 样例
+     * @return 当前结果
+     */
     public static Map<String, Object> preview(ExternalApiInvokeService service, RuleExternalApiConfig api,
                                                String stepId, Map<String, Object> sample) {
         var spec = ExternalApiRequestPlan.specification(api);

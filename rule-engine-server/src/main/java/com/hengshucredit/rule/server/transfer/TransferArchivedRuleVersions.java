@@ -4,10 +4,21 @@ import com.hengshucredit.rule.server.artifact.CanonicalJson;
 
 import java.util.*;
 
-/** Uses a fixed rule snapshot already present in an older ZIP only when its authored contract can be verified. */
+/**
+ * 兼容含独立规则版本条目的旧包，核对历史归属和设计契约后再展开可直接使用的固定版本。
+ */
 final class TransferArchivedRuleVersions {
+    /**
+     * 限制实例化，旧包中的历史规则关系由统一入口展开。
+     */
     private TransferArchivedRuleVersions() {}
 
+    /**
+     * 核对旧包规则归属与内容。仅在历史快照与所属规则设计一致时建立独立版本别名和引用。
+     *
+     * @param decoded 已校验的迁移包清单及附件
+     * @return 展开后的解码包，无可展开版本时返回原对象
+     */
     static TransferBundleCodec.Decoded expand(TransferBundleCodec.Decoded decoded) {
         var source = TransferSelection.index(decoded.bundle().resources());
         var versions = new LinkedHashMap<String, TransferBundle.Resource>();
@@ -111,10 +122,24 @@ final class TransferArchivedRuleVersions {
         return decoded.withBundle(new TransferBundle(decoded.bundle().roots(), result, decoded.bundle().warnings()));
     }
 
+    /**
+     * 比较不同数字表示的资源身份。
+     *
+     * @param first 源主键
+     * @param second 待核对主键
+     * @return 两侧均存在且文本一致时为 true
+     */
     private static boolean sameId(Object first, Object second) {
         return first != null && second != null && first.toString().equals(second.toString());
     }
 
+    /**
+     * 按 JSON 文档语义核对规则模型或 OpenAPI 配置。
+     *
+     * @param first 当前配置
+     * @param second 归档配置
+     * @return 内容等价或均未提供时为 true
+     */
     private static boolean sameDocument(Object first, Object second) {
         if (first == null || second == null) return first == second;
         return CanonicalJson.sameDocument(

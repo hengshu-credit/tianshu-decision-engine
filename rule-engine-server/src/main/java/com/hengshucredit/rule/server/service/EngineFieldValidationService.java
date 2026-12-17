@@ -15,17 +15,19 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
-/**
- * Shared field-validation bindings used by rule, experiment and external API
- * input boundaries. Binding identity is refType:refId when available and
- * PATH:path for path-only inputs.
- */
+/** 统一校验规则字段、分流实验和外数请求中的字段约束，配置检查与执行前检查共用同一套绑定。 */
 @Service
 public class EngineFieldValidationService {
 
     @Resource
     private RuleFieldValidationService validationService;
 
+    /**
+     * 核对外数接口各层的字段校验配置。调用入口见 {@code RuleExternalApiConfigService.prepareTrial}。
+     *
+     * @param projectId 业务所属项目的主键
+     * @param api 当前接口配置
+     */
     public void validateApiConfiguration(Long projectId,
                                          RuleExternalApiConfig api) {
         JSONObject specification = ExternalApiRequestPlan.specification(api);
@@ -38,6 +40,12 @@ public class EngineFieldValidationService {
                 "$.executionConfig.steps");
     }
 
+    /**
+     * 检查已选请求路径上的字段校验规则。调用入口见 {@code ExternalApiConsumerService.resolveCall}。
+     *
+     * @param projectId 业务所属项目的主键
+     * @param plan 本次采用的处理方案
+     */
     public void validateApiPlan(Long projectId,
                                 ExternalApiRequestPlan plan) {
         if (plan == null) return;
@@ -74,6 +82,13 @@ public class EngineFieldValidationService {
         validationService.validateInputFields(fields, values);
     }
 
+    /**
+     * 核对分流实验的校验规则绑定。
+     *
+     * @param projectId 业务所属项目的主键
+     * @param configuration 当前生效的配置
+     * @throws IllegalArgumentException 实验输入字段校验绑定键不能为空
+     */
     public void validateExperimentConfiguration(Long projectId,
                                                 String configuration) {
         Map<String, Object> bindings = parseBindings(configuration);
@@ -86,6 +101,14 @@ public class EngineFieldValidationService {
         }
     }
 
+    /**
+     * 在实验分组执行前检查业务输入。调用入口见 {@code RuleExperimentService.execute}。
+     *
+     * @param projectId 业务所属项目的主键
+     * @param configuration 当前生效的配置
+     * @param fields 规则输入字段集合
+     * @param params 本次调用的业务参数，键为字段原名
+     */
     public void validateExperimentInputs(Long projectId,
                                          String configuration,
                                          List<RuleDefinitionInputField> fields,
@@ -107,6 +130,14 @@ public class EngineFieldValidationService {
         validationService.validateInputFields(effective, params);
     }
 
+    /**
+     * 整理实验入参关联的校验配置。调用入口见 {@code RuleExperimentService.saveExperiment}。
+     *
+     * @param projectId 业务所属项目的主键
+     * @param configuration 当前生效的配置
+     * @return 实验入参关联的校验配置
+     * @throws IllegalArgumentException 实验输入字段校验绑定键不能为空
+     */
     public String normalizeExperimentConfiguration(Long projectId,
                                                     String configuration) {
         Map<String, Object> bindings = parseBindings(configuration);
@@ -123,6 +154,12 @@ public class EngineFieldValidationService {
         return JSON.toJSONString(normalized);
     }
 
+    /**
+     * 根据稳定引用或路径生成字段校验键。调用入口见 {@code validateExperimentInputs}。
+     *
+     * @param field 规则输入字段契约
+     * @return 字段标识
+     */
     public static String fieldKey(RuleDefinitionInputField field) {
         if (field != null && field.getVarId() != null
                 && field.getRefType() != null
@@ -135,6 +172,13 @@ public class EngineFieldValidationService {
         return path == null ? "PATH:" : "PATH:" + path;
     }
 
+    /**
+     * 检查外数请求分支中的校验关联。供 {@code validateApiConfiguration} 使用。
+     *
+     * @param projectId 业务所属项目的主键
+     * @param raw 尚未转换的原始值
+     * @param path 需要定位的路径
+     */
     private void validateBranchFields(Long projectId, Object raw,
                                       String path) {
         if (!(raw instanceof Iterable<?> branches)) return;
@@ -147,6 +191,13 @@ public class EngineFieldValidationService {
         }
     }
 
+    /**
+     * 检查顺序调用各步骤的输入字段。供 {@code validateApiConfiguration} 使用。
+     *
+     * @param projectId 业务所属项目的主键
+     * @param raw 尚未转换的原始值
+     * @param path 需要定位的路径
+     */
     private void validateStepFields(Long projectId, Object raw, String path) {
         if (!(raw instanceof Iterable<?> steps)) return;
         int index = 0;
@@ -158,6 +209,13 @@ public class EngineFieldValidationService {
         }
     }
 
+    /**
+     * 遍历字段清单并核对其绑定的校验规则。供 {@code validateStepFields} 使用。
+     *
+     * @param projectId 业务所属项目的主键
+     * @param raw 尚未转换的原始值
+     * @param path 需要定位的路径
+     */
     private void validateFieldList(Long projectId, Object raw, String path) {
         if (!(raw instanceof Iterable<?> fields)) return;
         int index = 0;
@@ -177,6 +235,13 @@ public class EngineFieldValidationService {
         }
     }
 
+    /**
+     * 解析已保存的字段与校验规则对应关系。供 {@code validateExperimentInputs} 使用。
+     *
+     * @param configuration 当前生效的配置
+     * @return 已保存的字段与校验规则对应关系
+     * @throws IllegalArgumentException 实验输入字段校验配置必须是 JSON 对象
+     */
     private Map<String, Object> parseBindings(String configuration) {
         if (configuration == null || configuration.isBlank()) {
             return Collections.emptyMap();
@@ -188,6 +253,13 @@ public class EngineFieldValidationService {
         return copyMap(map);
     }
 
+    /**
+     * 将输入解析为对象结构。供 {@code validateFieldList} 使用。
+     *
+     * @param value 转换前的原始值
+     * @return 引擎字段校验的对象映射
+     * @throws IllegalArgumentException 外数请求字段配置必须是 JSON 对象
+     */
     private JSONObject object(Object value) {
         if (!(value instanceof Map<?, ?>)) {
             throw new IllegalArgumentException("外数请求字段配置必须是 JSON 对象");
@@ -195,6 +267,13 @@ public class EngineFieldValidationService {
         return JSON.parseObject(JSON.toJSONString(value));
     }
 
+    /**
+     * 提取需要查询的校验规则主键。供 {@code validateApiPlan} 使用。
+     *
+     * @param raw 尚未转换的原始值
+     * @return 规则主键集合
+     * @throws IllegalArgumentException 字段校验规则 ID 必须是 JSON 数组
+     */
     private List<Long> ruleIds(Object raw) {
         if (raw == null) return List.of();
         try {
@@ -207,12 +286,24 @@ public class EngineFieldValidationService {
         }
     }
 
+    /**
+     * 复制键值数据，供本次调用独立修改。供 {@code parseBindings} 使用。
+     *
+     * @param source 供读取或转换的源数据
+     * @return 配置字段的独立副本
+     */
     private Map<String, Object> copyMap(Map<?, ?> source) {
         Map<String, Object> copy = new LinkedHashMap<>();
         source.forEach((key, value) -> copy.put(String.valueOf(key), value));
         return copy;
     }
 
+    /**
+     * 按调用方传入的顺序选择首个有效文本。
+     *
+     * @param values 同一上下文中的值集合
+     * @return 按顺序找到的首个有效文本
+     */
     private static String firstText(String... values) {
         for (String value : values) {
             if (value != null && !value.trim().isEmpty()) return value.trim();

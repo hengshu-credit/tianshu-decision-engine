@@ -19,12 +19,31 @@ import java.util.zip.ZipOutputStream;
 
 /** 显式文件入参转换。预览只有占位值；下载在完整调用的复用边界内、鉴权前执行。 */
 public final class ExternalApiFileInputs {
+    /** 仅提供静态操作，禁止外部实例化。 */
     private ExternalApiFileInputs() { }
+    /**
+     * 保存准备阶段确认的配置和输入，供后续执行使用。
+     *
+     * @param params 本次调用的业务参数，键为字段原名
+     * @param files 文件
+     */
     public record Prepared(Map<String, Object> params, List<Map<String, Object>> files) { }
+    /** 在外数接口文件输入过程中报告文件输入问题，供调用方识别失败原因。 */
     public static class FileInputException extends IllegalArgumentException {
+        /**
+         * 保留失败原因和相关上下文，供调用方识别异常并决定后续处理方式。
+         *
+         * @param message 返回或记录的提示信息
+         * @param cause 捕获的{@code Throwable}，用于保留原始失败原因
+         */
         FileInputException(String message, Throwable cause) { super(message, cause); }
     }
 
+    /**
+     * 校验接口声明的文件入参。调用入口见 {@code prepare}。
+     *
+     * @param field 当前字段的属性定义
+     */
     static void validate(JSONObject field) {
         JSONObject config = field.getJSONObject("file");
         if (config == null) return;
@@ -39,6 +58,15 @@ public final class ExternalApiFileInputs {
         if (name != null && (name.isBlank() || name.contains("/") || name.contains("\\") || name.equals(".."))) throw new IllegalArgumentException("ZIP 内文件名不能包含目录");
     }
 
+    /**
+     * 在真正发送请求前准备文件内容。调用入口见 {@code ExternalApiInvokeService.invokeSelected}。
+     *
+     * @param api 当前接口配置
+     * @param input 供本次处理读取的输入字段，读取 {@code __apiFields}等字段
+     * @param preview 是否预览
+     * @return 已完成检查的文件输入
+     * @throws FileInputException 请求文件
+     */
     public static Prepared prepare(RuleExternalApiConfig api, Map<String, Object> input, boolean preview) {
         List<JSONObject> fields = ExternalApiRequestPlan.fields(ExternalApiRequestPlan.specification(api));
         if (fields.stream().noneMatch(field -> field.get("file") != null)) return new Prepared(input, List.of());
@@ -83,6 +111,13 @@ public final class ExternalApiFileInputs {
         return new Prepared(params, files);
     }
 
+    /**
+     * 核对文件内容和当前接口允许的限制。调用入口见 {@code prepare}。
+     *
+     * @param bytes 原始字节序列
+     * @param config 当前业务配置的字段和值，读取 {@code kind}、{@code maxDimension}等字段
+     * @throws java.io.IOException 读取、检查或打包输入文件失败
+     */
     static void validateContent(byte[] bytes, JSONObject config) throws java.io.IOException {
         if (bytes.length == 0 || bytes.length > limit(config)) throw new IllegalArgumentException("文件不能为空且不能超过 " + limit(config) + " 字节");
         if ("PDF".equals(config.getString("kind")) && (bytes.length < 5 || !new String(bytes, 0, 5, java.nio.charset.StandardCharsets.US_ASCII).equals("%PDF-"))) throw new IllegalArgumentException("文件内容不是 PDF");
@@ -100,7 +135,21 @@ public final class ExternalApiFileInputs {
         }
     }
 
+    /**
+     * 取得文件处理的容量上限。供 {@code prepare} 使用。
+     *
+     * @param config 当前业务配置的字段和值，读取 {@code maxBytes}等字段
+     * @return 文件处理的容量上限
+     */
     private static int limit(JSONObject config) { return config.getInteger("maxBytes") == null ? ImageInputFunctions.MAX_IMAGE_BYTES : config.getIntValue("maxBytes"); }
+    /**
+     * 将需要合并传输的文件打包。供 {@code prepare} 使用。
+     *
+     * @param bytes 原始字节序列
+     * @param name 配置名称
+     * @return 合并传输的压缩包内容
+     * @throws java.io.IOException 读取、检查或打包输入文件失败
+     */
     private static byte[] zip(byte[] bytes, String name) throws java.io.IOException {
         ByteArrayOutputStream output = new ByteArrayOutputStream();
         try (ZipOutputStream zip = new ZipOutputStream(output)) { ZipEntry entry = new ZipEntry(name); entry.setTime(0); zip.putNextEntry(entry); zip.write(bytes); zip.closeEntry(); }

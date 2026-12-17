@@ -13,6 +13,7 @@ import jakarta.annotation.Resource;
 import java.util.List;
 import java.util.Map;
 
+/** 维护外部 SFTP 数据源、连接参数与测试，返回给控制台前隐藏凭据，配置变动后刷新连接池及文件缓存。 */
 @Service
 public class RuleSftpDatasourceService extends ServiceImpl<RuleSftpDatasourceMapper, RuleSftpDatasource> {
     @Resource private RuleProjectMapper projectMapper;
@@ -22,6 +23,20 @@ public class RuleSftpDatasourceService extends ServiceImpl<RuleSftpDatasourceMap
     @Resource private SftpFileCache sftpFileCache;
     @Resource private ProjectFilterService projectFilterService;
 
+    /**
+     * 按项目与数据源条件分页查询，为结果补充项目名称并移除凭据。
+     *
+     * @param pageNum 从1开始的页码
+     * @param pageSize 每页记录数，最大100条
+     * @param scope 全局或项目范围
+     * @param projectId 项目主键筛选
+     * @param projectCode 调用项目编码
+     * @param projectName 项目展示名称
+     * @param datasourceCode 数据源编码关键词
+     * @param datasourceName 数据源名称关键词
+     * @param status 待筛选的启用状态
+     * @return 仅包含凭据配置状态的可见数据源页
+     */
     public IPage<RuleSftpDatasource> pageList(int pageNum, int pageSize, String scope, Long projectId,
                                               String projectCode, String projectName,
                                               String datasourceCode, String datasourceName, Integer status) {
@@ -42,8 +57,19 @@ public class RuleSftpDatasourceService extends ServiceImpl<RuleSftpDatasourceMap
         return page;
     }
 
+    /**
+     * 校验数据源并补齐连接及读取限制后新增。
+     *
+     * @param datasource 待处理的SFTP数据源配置
+     */
     public void saveWithDefaults(RuleSftpDatasource datasource) { fillDefaults(datasource); save(datasource); }
 
+    /**
+     * 读取单个数据源配置，保留凭据是否已配置的信息。
+     *
+     * @param id SFTP数据源主键
+     * @return 隐藏密码和密钥等内容的详情
+     */
     public RuleSftpDatasource getDetail(Long id) {
         RuleSftpDatasource datasource = getById(id);
         if (datasource != null) {
@@ -53,6 +79,11 @@ public class RuleSftpDatasourceService extends ServiceImpl<RuleSftpDatasourceMap
         return datasource;
     }
 
+    /**
+     * 更新后刷新对应连接池并使该数据源的文件缓存失效。
+     *
+     * @param datasource 待处理的SFTP数据源配置
+     */
     public void updateWithDefaults(RuleSftpDatasource datasource) {
         fillDefaults(datasource);
         updateById(datasource);
@@ -60,14 +91,31 @@ public class RuleSftpDatasourceService extends ServiceImpl<RuleSftpDatasourceMap
         sftpFileCache.invalidateDatasource(datasource.getId());
     }
 
+    /**
+     * 删除配置后清理该数据源的连接和文件缓存。
+     *
+     * @param id SFTP数据源主键
+     */
     public void deleteDatasource(Long id) { removeById(id); sftpConnectPools.refresh(id); sftpFileCache.invalidateDatasource(id); }
 
+    /**
+     * 按已有主键读取并测试持久化连接，记录缺失时拒绝测试。
+     *
+     * @param id SFTP数据源主键
+     * @throws Exception 建立SFTP测试连接失败
+     */
     public void testConnection(Long id) throws Exception {
         RuleSftpDatasource datasource = getById(id);
         if (datasource == null) throw new IllegalArgumentException("SFTP数据源不存在");
         sftpConnectPools.testConnection(withDefaults(datasource));
     }
 
+    /**
+     * 试连草稿配置时区分保留、替换及清空凭据，连接目标或主机信任改变后要求重新提供凭据。
+     *
+     * @param datasource 待处理的SFTP数据源配置
+     * @throws Exception 建立SFTP测试连接失败
+     */
     public void testConnection(RuleSftpDatasource datasource) throws Exception {
         var cleared = com.hengshucredit.rule.server.governance.CredentialChanges.clearFields(
                 datasource.getClearCredentials(), com.hengshucredit.rule.server.governance.CredentialChanges.SFTP_FIELDS,
@@ -103,8 +151,19 @@ public class RuleSftpDatasourceService extends ServiceImpl<RuleSftpDatasourceMap
         sftpConnectPools.testConnection(withDefaults(trial));
     }
 
+    /**
+     * 为连接测试补齐缺少的运行参数。
+     *
+     * @param datasource 待处理的SFTP数据源配置
+     * @return 原地填入默认值的配置
+     */
     private RuleSftpDatasource withDefaults(RuleSftpDatasource datasource) { fillDefaults(datasource); return datasource; }
 
+    /**
+     * 校验范围和文件大小上限，并设置端口、连接超时、连接池容量与文件名编码等缺省值。
+     *
+     * @param datasource 待处理的SFTP数据源配置
+     */
     private void fillDefaults(RuleSftpDatasource datasource) {
         if (datasource == null) throw new IllegalArgumentException("SFTP数据源不能为空");
         Map<String, String> issues = SftpConfigurationValidator.issues(datasource);
@@ -131,12 +190,22 @@ public class RuleSftpDatasourceService extends ServiceImpl<RuleSftpDatasourceMap
         if (datasource.getStatus() == null) datasource.setStatus(1);
     }
 
+    /**
+     * 批量加载项目资料并回填数据源列表中的项目名称。
+     *
+     * @param list 本次返回的数据源列表
+     */
     private void fillProjectName(List<RuleSftpDatasource> list) {
         ProjectDisplaySupport.fill(list, RuleSftpDatasource::getProjectId, projectMapper, (row, project) -> {
             row.setProjectName(project == null ? null : project.getProjectName());
         });
     }
 
+    /**
+     * 返回控制台前仅保留敏感项配置状态，清除原密码、私钥、口令和主机信任内容。
+     *
+     * @param list 待就地隐藏敏感字段的数据源
+     */
     private void hideSecrets(List<RuleSftpDatasource> list) {
         if (list == null) return;
         list.forEach(item -> {
@@ -150,6 +219,14 @@ public class RuleSftpDatasourceService extends ServiceImpl<RuleSftpDatasourceMap
         });
     }
 
+    /**
+     * 判断测试连接能否沿用原凭据，主机、端口、账户或信任配置变化均阻止复用。
+     *
+     * @param trial 待测试的连接
+     * @param source 原授权配置
+     * @param cleared 显式要求清空的敏感字段名集合
+     * @return 目标与信任条件是否仍匹配
+     */
     private boolean sameConnection(RuleSftpDatasource trial, RuleSftpDatasource source, java.util.Set<String> cleared) {
         return java.util.Objects.equals(trial.getHost(), source.getHost()) && port(trial) == port(source)
                 && java.util.Objects.equals(trial.getUsername(), source.getUsername())
@@ -159,8 +236,26 @@ public class RuleSftpDatasourceService extends ServiceImpl<RuleSftpDatasourceMap
                 && (!hasText(trial.getKnownHosts()) || trial.getKnownHosts().equals(source.getKnownHosts()));
     }
 
+    /**
+     * 比较两个连接目标时统一处理缺省端口。
+     *
+     * @param value 待核对的连接配置
+     * @return 指定端口，缺失时使用 22
+     */
     private static int port(RuleSftpDatasource value) { return value.getPort() == null ? 22 : value.getPort(); }
+    /**
+     * 比较附加连接参数前去除首尾空白。
+     *
+     * @param value 附加配置原文
+     * @return 整理后的文本，缺失时返回空串
+     */
     private static String clean(String value) { return value == null ? "" : value.strip(); }
 
+    /**
+     * 检查可选连接参数或凭据是否已填写。
+     *
+     * @param value 待判断的配置值
+     * @return 是否包含非空白字符
+     */
     private boolean hasText(String value) { return value != null && !value.trim().isEmpty(); }
 }

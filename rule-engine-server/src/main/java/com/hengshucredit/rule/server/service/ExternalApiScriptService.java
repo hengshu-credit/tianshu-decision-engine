@@ -17,6 +17,7 @@ public class ExternalApiScriptService {
 
     private final Express4Runner runner;
 
+    /** 初始化外数接口脚本的运行参数。 */
     public ExternalApiScriptService() {
         runner = new Express4Runner(InitOptions.builder()
                 .traceExpression(false)
@@ -26,14 +27,36 @@ public class ExternalApiScriptService {
         registerApiFunctions(new ExternalApiScriptFunctions());
     }
 
+    /**
+     * 在发送前按配置处理请求参数。调用入口见 {@code ExternalApiInvokeService.executeRequestScript}。
+     *
+     * @param script 待处理的脚本文本
+     * @param context 本次调用的上下文
+     * @return 脚本执行后的业务值
+     */
     public Object executeRequest(String script, Map<String, Object> context) {
         return execute("请求", script, context);
     }
 
+    /**
+     * 对供应商响应执行配置的转换脚本。调用入口见 {@code ExternalApiInvokeService.executeResponseScript}。
+     *
+     * @param script 待处理的脚本文本
+     * @param context 本次调用的上下文
+     * @return 脚本执行后的业务值
+     */
     public Object executeResponse(String script, Map<String, Object> context) {
         return execute("响应", script, context);
     }
 
+    /**
+     * 在受限的外数脚本上下文中执行请求或响应处理。供 {@code executeRequest} 使用。
+     *
+     * @param phase 阶段
+     * @param script 待处理的脚本文本
+     * @param context 本次调用的上下文
+     * @return 脚本执行后的业务值
+     */
     private Object execute(String phase, String script, Map<String, Object> context) {
         if (script == null || script.trim().isEmpty()) {
             return context == null ? null : context.get("body");
@@ -51,6 +74,13 @@ public class ExternalApiScriptService {
         }
     }
 
+    /**
+     * 整理脚本可以读取的输入。供 {@code execute} 使用。
+     *
+     * @param message 返回或记录的提示信息
+     * @param context 本次调用的上下文
+     * @return 脚本可以读取的输入
+     */
     private String sanitize(String message, Map<String, Object> context) {
         String result = message == null || message.trim().isEmpty() ? "脚本语法或函数调用错误" : message;
         Object vars = context.get("vars");
@@ -68,6 +98,11 @@ public class ExternalApiScriptService {
         return result;
     }
 
+    /**
+     * 在外数脚本执行器上注册专用函数。
+     *
+     * @param functions 当前范围内的函数定义
+     */
     private void registerApiFunctions(ExternalApiScriptFunctions functions) {
         runner.addFunctionOfServiceMethod("apiUuid32", functions, "apiUuid32", new Class<?>[]{});
         runner.addFunctionOfServiceMethod("apiTimestampMillis", functions, "apiTimestampMillis", new Class<?>[]{});

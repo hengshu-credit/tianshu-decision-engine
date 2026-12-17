@@ -5,16 +5,30 @@ import com.alibaba.fastjson.JSONObject;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 
-/** 在缓存、异步任务及治理快照边界按真实资源归属校验，不使用客户端声称的 projectId。 */
+/** 在缓存、异步任务及审批边界按真实资源归属鉴权。通过数据库和父级资源核对项目，避免信任调用方自报的项目。 */
 @Service
 public class ConsoleResourceAccess {
     private final ConsoleProjectAccess access;
     private final ConsoleDataPermissionHandler policy;
     private final JdbcTemplate jdbc;
+    /**
+     * 绑定范围权限、SQL 行过滤与权威归属查询组件。
+     *
+     * @param access 当前项目权限上下文
+     * @param policy 业务表行级过滤策略
+     * @param jdbc 按主键读取实际归属的 JDBC 工具
+     */
     public ConsoleResourceAccess(ConsoleProjectAccess access, ConsoleDataPermissionHandler policy, JdbcTemplate jdbc) {
         this.access = access; this.policy = policy; this.jdbc = jdbc;
     }
 
+    /**
+     * 定位资源真实项目及模块后检查动作权限，变量写操作另查数据库中的系统常量标记。
+     *
+     * @param type 待操作的业务资源类型
+     * @param id 已保存业务资源的主键
+     * @param action 申请执行的业务动作
+     */
     public void require(String type, Long id, String action) {
         if (access.current() == null) return;
         Long projectId = projectForResource(type, id);
@@ -26,6 +40,13 @@ public class ConsoleResourceAccess {
         }
     }
 
+    /**
+     * 要求资源模块可见，并在同一目标范围检查对应操作或跨模块的额外权限。
+     *
+     * @param type 待操作的业务资源类型
+     * @param id 已保存业务资源的主键
+     * @param permission 目标操作的完整权限编码
+     */
     public void requirePermission(String type, Long id, String permission) {
         if (access.current() == null) return;
         Long projectId = projectForResource(type, id);
@@ -41,7 +62,12 @@ public class ConsoleResourceAccess {
         if (!resourceAction) access.requirePermission(permission, projectId);
     }
 
-    /** 导出和已生成包的下载使用同一组资源、模块和项目权限。 */
+    /**
+     * 资源导出及成包后的下载均需通过目标范围的迁移导出、模块查看与下载权限。
+     *
+     * @param type 待操作的业务资源类型
+     * @param id 已保存业务资源的主键
+     */
     public void requireExport(String type, Long id) {
         if (access.current() == null) return;
         Long projectId = projectForResource(type, id);
@@ -52,10 +78,24 @@ public class ConsoleResourceAccess {
         }
     }
 
+    /**
+     * 依据导入目标和候选配置解析涉及的普通或内置模块。
+     *
+     * @param type 待操作的业务资源类型
+     * @param targetId 目标环境资源主键，新建时可为空
+     * @param draft 导入前待应用的资源内容
+     * @return 迁移时需要逐项核验的模块集合
+     */
     public java.util.List<String> importModules(String type, Long targetId, JSONObject draft) {
         return BuiltinPermissionCatalog.rowModules(jdbc, type, targetId, draft);
     }
 
+    /**
+     * 先按可见范围查询审批单，再核对申请所属项目及实际资源的审批操作。
+     *
+     * @param id 待处理的治理申请主键
+     * @param permission 目标操作的完整权限编码
+     */
     public void requireGovernancePermission(Long id, String permission) {
         if (access.current() == null) return;
         var rows = jdbc.queryForList("SELECT project_id, resource_type, resource_id, draft_snapshot_json FROM governance_approval_request sec_request WHERE id = ? AND ("
@@ -68,6 +108,15 @@ public class ConsoleResourceAccess {
                 JSON.parseObject((String) row.get("draft_snapshot_json")), permission.substring(permission.indexOf(':') + 1), project);
     }
 
+    /**
+     * 结合真实来源和候选内容检查业务模块、特殊代码权限及迁移权限，记录已获准的写动作。
+     *
+     * @param type 待操作的业务资源类型
+     * @param id 已保存业务资源的主键
+     * @param snapshot 可能改变资源类别的草稿快照
+     * @param action 申请执行的业务动作
+     * @param projectId 已解析的实际目标项目
+     */
     public void checkModules(String type, Long id, JSONObject snapshot, String action, Long projectId) {
         if ("TRANSFER_PLAN".equals(type)) {
             if (access.current()!=null && !access.current().can("view".equals(action) ? "transfer:view" : "transfer:import"))
@@ -92,6 +141,13 @@ public class ConsoleResourceAccess {
         }
     }
 
+    /**
+     * 按资源类型查询可见的原始记录，接口、名单批次和版本记录继续沿父资源追溯。
+     *
+     * @param type 待操作的业务资源类型
+     * @param id 已保存业务资源的主键
+     * @return 实际项目主键，全局资源返回 0，不可见或不存在时拒绝
+     */
     public Long projectForResource(String type, Long id) {
         String table = ConsoleDataPermissionHandler.resourceTable(type);
         if (id == null || id <= 0) throw new IllegalArgumentException("资源ID不能为空");
@@ -117,10 +173,27 @@ public class ConsoleResourceAccess {
         return number(row.get("project_id"));
     }
 
+    /**
+     * 根据是否已有主键选择新增或编辑权限，解析草稿拟生效范围。
+     *
+     * @param type 待操作的业务资源类型
+     * @param resourceId 业务资源主键
+     * @param json 候选配置的快照 JSON
+     * @return 通过授权检查的目标项目主键
+     */
     public Long draftProject(String type, Long resourceId, String json) {
         return draftProject(type, resourceId, json, resourceId == null || resourceId <= 0 ? "create" : "edit");
     }
 
+    /**
+     * 同时复核原资源和草稿目标。外数接口与名单批次沿父资源取项目，新项目使用单独的创建检查。
+     *
+     * @param type 待操作的业务资源类型
+     * @param resourceId 业务资源主键
+     * @param json 候选配置的快照 JSON
+     * @param action 申请执行的业务动作
+     * @return 本次草稿归属项目，未分配主键的新项目可为空
+     */
     public Long draftProject(String type, Long resourceId, String json, String action) {
         JSONObject snapshot = JSON.parseObject(json);
         if (snapshot == null) throw new IllegalArgumentException("资源配置不能为空");
@@ -143,6 +216,7 @@ public class ConsoleResourceAccess {
         return projectId;
     }
 
+    /** 新建项目时要求全部项目范围的新增权限，避免用某一项目的局部授权扩展范围。 */
     public void authorizeProjectCreation() {
         var scope = access.current();
         if (scope == null) return;
@@ -151,5 +225,11 @@ public class ConsoleResourceAccess {
         ConsoleDataPermissionHandler.authorizeDraftAction("project", "create");
     }
 
+    /**
+     * 从数据库元信息中读取数字关联主键。
+     *
+     * @param value 待判断的列值
+     * @return 数字对应的长整数，非数字为空
+     */
     private Long number(Object value) { return value instanceof Number number ? number.longValue() : null; }
 }

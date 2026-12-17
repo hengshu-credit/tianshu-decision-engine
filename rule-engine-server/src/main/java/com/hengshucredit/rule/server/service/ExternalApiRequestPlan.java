@@ -15,30 +15,86 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
-/** 无网络、无鉴权副作用的请求绑定。调用身份只取决于配置和生效的请求字段。 */
+/**
+ * 无网络、无鉴权副作用的请求绑定。调用身份只取决于配置和生效的请求字段。
+ *
+ * @param config 外数接口的请求与响应配置
+ * @param values 按字段名或资源键组织的取值
+ * @param params 本次调用的业务参数，键为字段原名
+ * @param identity 身份
+ * @param legacyIdentity 旧版身份
+ * @param responseCacheIdentity 响应缓存身份
+ */
 public record ExternalApiRequestPlan(RuleExternalApiConfig config, Map<String, Object> values,
                                      Map<String, Object> params, String identity, String legacyIdentity,
                                      String responseCacheIdentity) {
+    /**
+     * 使用默认配置完成外数接口请求方案的初始化。
+     *
+     * @param config 外数接口的请求与响应配置
+     * @param values 按字段名或资源键组织的取值
+     * @param params 本次调用的业务参数，键为字段原名
+     * @param identity 身份
+     * @param legacyIdentity 旧版身份
+     */
     public ExternalApiRequestPlan(RuleExternalApiConfig config, Map<String, Object> values,
                                   Map<String, Object> params, String identity, String legacyIdentity) {
         this(config, values, params, identity, legacyIdentity, identity);
     }
 
+    /**
+     * 使用默认配置完成外数接口请求方案的初始化。
+     *
+     * @param config 外数接口的请求与响应配置
+     * @param values 按字段名或资源键组织的取值
+     * @param params 本次调用的业务参数，键为字段原名
+     * @param identity 身份
+     */
     public ExternalApiRequestPlan(RuleExternalApiConfig config, Map<String, Object> values,
                                   Map<String, Object> params, String identity) {
         this(config, values, params, identity, identity);
     }
 
+    /**
+     * 在发出真实请求前绑定来源和参数。调用入口见 {@code ExternalApiInvokeService.invokeTrial}。
+     *
+     * @param source 外数接口的请求与响应配置
+     * @param input 供本次处理读取的输入字段
+     * @param overrides 覆盖配置
+     * @param paths 待处理的路径集合
+     * @return 外数接口请求方案
+     */
     public static ExternalApiRequestPlan prepare(RuleExternalApiConfig source, Map<String, Object> input,
                                                  Map<String, Object> overrides, Map<String, String> paths) {
         return prepare(source, input, overrides, paths, null);
     }
 
+    /**
+     * 在发出真实请求前绑定来源和参数。调用入口见 {@code ExternalApiInvokeService.invokeTrial}。
+     *
+     * @param source 外数接口的请求与响应配置
+     * @param input 供本次处理读取的输入字段
+     * @param overrides 覆盖配置
+     * @param paths 待处理的路径集合
+     * @param inheritedAuth 继承的鉴权
+     * @return 外数接口请求方案
+     */
     public static ExternalApiRequestPlan prepare(RuleExternalApiConfig source, Map<String, Object> input,
                                                  Map<String, Object> overrides, Map<String, String> paths, String inheritedAuth) {
         return prepare(source, input, overrides, paths, inheritedAuth, Map.of());
     }
 
+    /**
+     * 在发出真实请求前绑定来源和参数。调用入口见 {@code ExternalApiInvokeService.invokeTrial}。
+     *
+     * @param source 外数接口的请求与响应配置
+     * @param input 供本次处理读取的输入字段
+     * @param overrides 覆盖配置
+     * @param paths 待处理的路径集合
+     * @param inheritedAuth 继承的鉴权
+     * @param linkedInputs 关联的输入
+     * @return 外数接口请求方案
+     */
     public static ExternalApiRequestPlan prepare(RuleExternalApiConfig source, Map<String, Object> input,
                                                  Map<String, Object> overrides, Map<String, String> paths, String inheritedAuth,
                                                  Map<String, Object> linkedInputs) {
@@ -141,13 +197,26 @@ public record ExternalApiRequestPlan(RuleExternalApiConfig config, Map<String, O
         throw new IllegalArgumentException("V2 executionConfig 缺少 requestFields");
     }
 
+    /**
+     * 校验选中资源与请求配置的绑定关系。调用入口见 {@code DataObjectSourceResolver.load}。
+     *
+     * @param binding 资源与目标的绑定关系
+     * @throws IllegalArgumentException 外数取值仅支持按请求字段 ID 配置 requestOverrides
+     */
     public static void validateBinding(Map<?, ?> binding) {
         if (binding.containsKey("inputOverrides") || binding.containsKey("paramMapping")) {
             throw new IllegalArgumentException("外数取值仅支持按请求字段 ID 配置 requestOverrides");
         }
     }
 
-    /** 同一笔请求的正式/模型取数只在路由、鉴权和受管映射都等价时共享。旧断点仍使用原键恢复。 */
+    /**
+     * 同一笔请求的正式/模型取数只在路由、鉴权和受管映射都等价时共享。旧断点仍使用原键恢复。
+     *
+     * @param source 供应商连接与鉴权配置
+     * @param paths 待处理的路径集合
+     * @param signer 签名器
+     * @return 外数接口请求方案
+     */
     ExternalApiRequestPlan withTransport(RuleExternalDatasource source, Map<String, String> paths,
                                          LocalModelBindingSignature signer) {
         if (source == null || signer == null) return this;
@@ -194,6 +263,14 @@ public record ExternalApiRequestPlan(RuleExternalApiConfig config, Map<String, O
         return new ExternalApiRequestPlan(config, values, signedParams, key, oldKey, cacheIdentity != null ? cacheIdentity : key);
     }
 
+    /**
+     * 收集传输阶段使用的引用。供 {@code withTransport} 使用。
+     *
+     * @param spec 规格
+     * @param source 供应商连接与鉴权配置
+     * @param paths 待处理的路径集合
+     * @return 传输阶段使用的引用
+     */
     private Map<String, Object> transportReferences(Map<String, Object> spec, RuleExternalDatasource source,
                                                     Map<String, String> paths) {
         Map<String, Object> references = new LinkedHashMap<>();
@@ -205,10 +282,25 @@ public record ExternalApiRequestPlan(RuleExternalApiConfig config, Map<String, O
         return references;
     }
 
+    /**
+     * 计算实际发出请求时的身份信息。供 {@code withTransport} 使用。
+     *
+     * @param transport 传输
+     * @param signer 签名器
+     * @return 实际发出请求时的身份信息
+     */
     private String transportIdentity(Map<String, Object> transport, LocalModelBindingSignature signer) {
         return "API_CHAIN:" + config.getId() + ":" + signer.sign("api-request-transport", CanonicalJson.write(transport));
     }
 
+    /**
+     * 收集已经绑定的字段引用。供 {@code withTransport} 使用。
+     *
+     * @param node 当前处理的节点
+     * @param paths 待处理的路径集合
+     * @param params 本次调用的业务参数，键为字段原名
+     * @param references 本次解析的引用集合
+     */
     private static void collectBoundReferences(Object node, Map<String, String> paths, Map<String, Object> params,
                                                 Map<String, Object> references) {
         if (node instanceof Map<?, ?> map) {
@@ -228,6 +320,15 @@ public record ExternalApiRequestPlan(RuleExternalApiConfig config, Map<String, O
         }
     }
 
+    /**
+     * 提取各步骤所依赖的上游输入。供 {@code prepare} 使用。
+     *
+     * @param node 当前处理的节点
+     * @param context 本次调用的上下文
+     * @param paths 待处理的路径集合
+     * @param values 本次处理的键值表，原地更新
+     * @param boundFields 绑定的字段
+     */
     private static void collectStepInputs(Object node, Map<String, Object> context, Map<String, String> paths,
                                          Map<String, Object> values, Map<String, Object> boundFields) {
         if (node instanceof Map<?, ?> map) {
@@ -249,11 +350,23 @@ public record ExternalApiRequestPlan(RuleExternalApiConfig config, Map<String, O
         } else if (node instanceof Iterable<?> list) list.forEach(child -> collectStepInputs(child, context, paths, values, boundFields));
     }
 
+    /**
+     * 构造本次请求的配置描述。调用入口见 {@code prepare}。
+     *
+     * @param api 当前接口配置
+     * @return 本次请求的配置描述
+     */
     public static JSONObject specification(RuleExternalApiConfig api) {
         return api.getExecutionConfig() == null || api.getExecutionConfig().isBlank()
                 ? null : JSON.parseObject(api.getExecutionConfig());
     }
 
+    /**
+     * 读取外数接口请求方案字段定义。调用入口见 {@code prepare}。
+     *
+     * @param specification 规范
+     * @return 字段列表
+     */
     public static List<JSONObject> fields(JSONObject specification) {
         List<JSONObject> result = new ArrayList<>();
         if (specification != null && specification.getJSONArray("requestFields") != null) {
@@ -262,7 +375,14 @@ public record ExternalApiRequestPlan(RuleExternalApiConfig config, Map<String, O
         return result;
     }
 
-    /** 管理资源必须按 ID 解析；协议内路径由已声明的步骤/响应上下文提供。 */
+    /**
+     * 管理资源必须按 ID 解析；协议内路径由已声明的步骤/响应上下文提供。
+     *
+     * @param expression 表达式
+     * @param context 本次调用的上下文
+     * @param paths 待处理的路径集合
+     * @return 操作数的实际取值
+     */
     public static Object evaluate(Object expression, Map<String, Object> context, Map<String, String> paths) {
         if (expression == null) return null;
         if (!(expression instanceof Map<?, ?>)) return expression;
@@ -280,6 +400,13 @@ public record ExternalApiRequestPlan(RuleExternalApiConfig config, Map<String, O
         return OperandValueResolver.resolve(operand, values, references);
     }
 
+    /**
+     * 将引用路径转换成实际参数。供 {@code evaluate} 使用。
+     *
+     * @param node 当前处理的节点
+     * @param context 本次调用的上下文
+     * @param values 本次处理的键值表，原地更新
+     */
     private static void materializePaths(Object node, Map<String, Object> context, Map<String, Object> values) {
         if (node instanceof Map<?, ?> map) {
             if ("PATH".equals(map.get("kind")) && map.get("refId") == null) {
@@ -290,6 +417,13 @@ public record ExternalApiRequestPlan(RuleExternalApiConfig config, Map<String, O
         } else if (node instanceof Iterable<?> list) list.forEach(child -> materializePaths(child, context, values));
     }
 
+    /**
+     * 检查请求涉及的资源引用。供 {@code evaluate} 使用。
+     *
+     * @param value 待处理的原值
+     * @param context 本次调用的上下文
+     * @param paths 待处理的路径集合
+     */
     private static void validateReferences(Object value, Map<String, Object> context, Map<String, String> paths) {
         if (value instanceof Map<?, ?> raw) {
             JSONObject node = JSON.parseObject(JSON.toJSONString(raw));
@@ -314,6 +448,13 @@ public record ExternalApiRequestPlan(RuleExternalApiConfig config, Map<String, O
         }
     }
 
+    /**
+     * 按路径读取输入字段。调用入口见 {@code evaluate}。
+     *
+     * @param root 遍历的根节点
+     * @param path 需要定位的路径
+     * @return 输入字段
+     */
     public static Object read(Object root, String path) {
         if (path == null || path.isBlank() || "$".equals(path)) return root;
         if (root instanceof Map<?, ?> map && map.containsKey(path)) return map.get(path);
@@ -322,6 +463,13 @@ public record ExternalApiRequestPlan(RuleExternalApiConfig config, Map<String, O
         return value != null ? value : JSONPath.eval(root, jsonPath.replaceAll("\\.(\\d+)(?=\\.|\\[|$)", "[$1]"));
     }
 
+    /**
+     * 检查是否提供了外数接口请求方案。调用入口见 {@code DataObjectSourceResolver.containsPath}。
+     *
+     * @param root 遍历的根节点
+     * @param path 需要定位的路径
+     * @return 是否提供了外数接口请求方案
+     */
     public static boolean present(Object root, String path) {
         if (path == null || path.isBlank()) return false;
         if (root instanceof Map<?, ?> map && map.containsKey(path)) return true;
@@ -329,6 +477,12 @@ public record ExternalApiRequestPlan(RuleExternalApiConfig config, Map<String, O
         return JSONPath.contains(root, jsonPath) || JSONPath.contains(root, jsonPath.replaceAll("\\.(\\d+)(?=\\.|\\[|$)", "[$1]"));
     }
 
+    /**
+     * 生成定位协议内字段的JSON路径。供 {@code read} 使用。
+     *
+     * @param path 需要定位的路径
+     * @return 定位协议内字段的JSON路径
+     */
     private static String protocolJsonPath(String path) {
         String normalized = path.startsWith("$") ? path : "$." + path;
         if (!normalized.startsWith("$.steps.")) return normalized;
@@ -341,12 +495,26 @@ public record ExternalApiRequestPlan(RuleExternalApiConfig config, Map<String, O
         return "$.steps['" + normalized.substring(start, end) + "']" + normalized.substring(end);
     }
 
+    /**
+     * 将已绑定的值写入请求路径。调用入口见 {@code prepare}。
+     *
+     * @param root 遍历的根节点
+     * @param path 需要定位的路径
+     * @param value 待处理的原值
+     * @throws IllegalArgumentException 字段路径无法写入
+     */
     @SuppressWarnings("unchecked")
     public static void write(Map<String, Object> root, String path, Object value) {
         String target = path.startsWith("$") ? path : path.startsWith("[") ? "$" + path : "$." + path;
         if (!JSONPath.set(root, target, value)) throw new IllegalArgumentException("字段路径无法写入: " + path);
     }
 
+    /**
+     * 提取影响调用身份的配置。供 {@code prepare} 使用。
+     *
+     * @param api 当前接口配置
+     * @return 影响调用身份的配置
+     */
     private static Map<String, Object> identityConfig(RuleExternalApiConfig api) {
         Map<String, Object> source = JSON.parseObject(JSON.toJSONString(api));
         source.remove("createTime"); source.remove("updateTime"); source.remove("testSampleParams");
@@ -354,17 +522,38 @@ public record ExternalApiRequestPlan(RuleExternalApiConfig config, Map<String, O
         return source;
     }
 
+    /**
+     * 生成请求复用的身份标识。供 {@code prepare} 使用。
+     *
+     * @param id 目标记录主键
+     * @param config 当前业务配置的字段和值
+     * @param fieldsDigest 字段摘要
+     * @return 请求复用的身份标识
+     */
     private static String identity(Long id, Map<String, Object> config, String fieldsDigest) {
         return checkpointIdentity("API_CHAIN:" + id + ":" + Sha256Digests.text(CanonicalJson.write(config)) + ":" + fieldsDigest);
     }
 
     // 兼容旧断点的双摘要键；库中 step_id 最多 128 字符。
+    /**
+     * 生成检查点匹配本次调用的标识。调用入口见 {@code identity}。
+     *
+     * @param key 查找或写入时使用的键
+     * @return 检查点身份
+     */
     static String checkpointIdentity(String key) {
         if (key == null || !key.startsWith("API_CHAIN:") || key.length() <= 128) return key;
         int idEnd = key.indexOf(':', "API_CHAIN:".length());
         return idEnd < 0 ? key : key.substring(0, idEnd + 1) + Sha256Digests.text(key.substring(idEnd + 1));
     }
 
+    /**
+     * 校验不可缺省的请求配置。供 {@code prepare} 使用。
+     *
+     * @param value 待处理的原值
+     * @param label 对外展示的标签
+     * @return 不可缺省的请求配置
+     */
     private static String required(String value, String label) {
         if (value == null || value.isBlank()) throw new IllegalArgumentException(label + "不能为空");
         return value;

@@ -8,6 +8,7 @@ import org.springframework.core.io.ClassPathResource;
 
 /** 只为启动目录中的内置字段补齐尚未配置的测试示例。调用方持有本库初始化锁。 */
 public final class InitialFieldExamples {
+    /** 仅在系统初始数据准备阶段调用静态补齐方法。 */
     private InitialFieldExamples() {}
 
     // 目录中的编码只用于识别系统预置项，持久化关联始终使用本库规则 ID。
@@ -62,6 +63,14 @@ public final class InitialFieldExamples {
             """ + MISSING + KEEP_NAMED_RULES.formatted(",CONCAT(o.script_name,'.',f.script_name)",
                     "OR (n.kind='OBJECT' AND n.alias_name COLLATE utf8mb4_unicode_ci IN ('*',o.object_code,o.script_name,o.object_label))");
 
+    /**
+     * 检测到全局内置变量或对象后，补齐缺失的生成规则及字段示例，保留已配置项。
+     *
+     * @param db 已持有本库初始化锁的数据库连接
+     * @return 实际更新的变量和对象字段总数
+     * @throws SQLException 读取或补齐默认字段样例失败
+     * @throws IOException 读取或补齐默认字段样例失败
+     */
     public static int fillMissing(Connection db) throws SQLException, IOException {
         try (var statement = db.createStatement(); var result = statement.executeQuery("""
                 SELECT EXISTS(SELECT 1 FROM rule_variable WHERE scope='GLOBAL' AND project_id=0 AND built_in=1)
@@ -98,6 +107,13 @@ public final class InitialFieldExamples {
         }
     }
 
+    /**
+     * 收集现有按名称自动匹配的配置，初始化时避免覆盖其匹配结果。
+     *
+     * @param db 已持有本库初始化锁的数据库连接
+     * @return 由类型和匹配别名组成的 JSON 数组文本
+     * @throws SQLException 读取或补齐默认字段样例失败
+     */
     private static String automaticRuleNames(Connection db) throws SQLException {
         var aliases = MockRule.JSON.createArrayNode();
         try (var statement = db.createStatement(); var rows = statement.executeQuery(

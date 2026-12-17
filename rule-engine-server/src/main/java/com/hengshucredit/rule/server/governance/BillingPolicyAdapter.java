@@ -33,6 +33,16 @@ public final class BillingPolicyAdapter implements GovernedResourceAdapter {
     private final BillingBindings bindings;
     @jakarta.annotation.Resource private com.hengshucredit.rule.server.publish.RulePushService push;
 
+    /**
+     * 装配客户计费审批所需的权限、产品、计价和资金服务。
+     *
+     * @param jdbc 账单配置数据库访问入口
+     * @param access 账户和凭据权限校验
+     * @param projects 控制台项目权限校验
+     * @param products 可计费产品查询
+     * @param engine 充值入账引擎
+     * @param bindings 计价方案绑定校验
+     */
     public BillingPolicyAdapter(JdbcTemplate jdbc, BillingAccess access, ConsoleProjectAccess projects,
                                 BillingProducts products, BillingEngine engine, BillingBindings bindings) {
         this.bindings = bindings;
@@ -43,8 +53,19 @@ public final class BillingPolicyAdapter implements GovernedResourceAdapter {
         this.engine = engine;
     }
 
+    /**
+     * 标识账户、方案、策略和充值单共用的审批类型。
+     *
+     * @return 客户计费类型码 BILLING_POLICY
+     */
     @Override public String resourceType() { return GovernanceResourceTypes.BILLING_POLICY; }
 
+    /**
+     * 查询计费策略前核对所属项目权限，账户配置额外检查收件人访问权限。
+     *
+     * @param id 计费策略表主键
+     * @return 供审批比对和应用的配置快照
+     */
     @Override public ResourceSnapshot loadEffective(Long id) {
         var row = jdbc.queryForMap("SELECT project_id,config_json FROM rule_billing_policy WHERE id=?", id);
         projects.requirePermission("billing:view", ((Number)row.get("project_id")).longValue());
@@ -54,10 +75,22 @@ public final class BillingPolicyAdapter implements GovernedResourceAdapter {
         return snapshot(json);
     }
 
+    /**
+     * 将客户计费业务数据序列化为生效快照。
+     *
+     * @param data 已确认权限范围的计费字段
+     * @return 供审批比对和应用的配置快照
+     */
     private static ResourceSnapshot snapshot(JSONObject data) {
         return new ResourceSnapshot(CanonicalJson.write(data),"ACTIVE",null,null);
     }
 
+    /**
+     * 根据配置种类核对项目和账户归属，移除版本及不适用的绑定字段。
+     *
+     * @param draft 待处理的资源草稿快照
+     * @return 供审批比对和应用的配置快照
+     */
     @Override public ResourceSnapshot normalizeDraft(ResourceSnapshot draft) {
         JSONObject data = new JSONObject(CanonicalJson.readMap(draft.snapshotJson()));
         String kind = data.getString("kind");
@@ -78,8 +111,21 @@ public final class BillingPolicyAdapter implements GovernedResourceAdapter {
         return snapshot(data);
     }
 
+    /**
+     * 默认按更新动作检查计费策略。
+     *
+     * @param draft 待处理的资源草稿快照
+     * @return 预检问题列表，通过时为空
+     */
     @Override public List<GovernanceIssue> validate(ResourceSnapshot draft) { return validate(draft,"UPDATE"); }
 
+    /**
+     * 执行账单配置预检，将参数、日期和 JSON 异常转为审批问题。
+     *
+     * @param draft 待处理的资源草稿快照
+     * @param action 本次申请的生命周期动作
+     * @return 预检问题列表，通过时为空
+     */
     @Override public List<GovernanceIssue> validate(ResourceSnapshot draft,String action) {
         try {
             verify(JSON.parseObject(draft.snapshotJson()),action);
@@ -89,36 +135,89 @@ public final class BillingPolicyAdapter implements GovernedResourceAdapter {
         }
     }
 
+    /**
+     * 在计费条件不成立时中止当前预检。
+     *
+     * @param pass 必须成立的业务条件
+     * @param error 失败时展示的业务提示
+     */
     private static void check(boolean pass,String error) {
         if(!pass) throw new IllegalArgumentException(error);
     }
+    /**
+     * 校验计费文本字段的必填和长度限制。
+     *
+     * @param value 计费配置对象
+     * @param key 配置字段名
+     * @param limit 允许的最大字符数
+     * @return 校验通过的原始文本
+     */
     private static String required(JSONObject value,String key,int limit) {
         String text=value.getString(key);
         check(text!=null && !text.isBlank() && text.length()<=limit,"字段 "+key+" 不能为空或超过 "+limit+" 字符");
         return text;
     }
+    /**
+     * 检查必填选项是否为支持的业务取值。
+     *
+     * @param value 计费配置对象
+     * @param key 配置字段名
+     * @param options 允许的配置值
+     */
     private static void option(JSONObject value,String key,String... options) {
         check(List.of(options).contains(required(value,key,32)),"不支持的字段值 "+key);
     }
+    /**
+     * 检查金额符号、整数位和小数位，最多十二位整数及六位小数。
+     *
+     * @param o 价格或资金配置
+     * @param key 配置字段名
+     * @param zero 是否允许零金额
+     * @return 通过检查的十进制金额
+     */
     private static BigDecimal price(JSONObject o,String key,boolean zero) {
         BigDecimal v=o.getBigDecimal(key);
         check(v!=null && v.signum()>=(zero?0:1) && v.scale()<=6 && v.precision()-v.scale()<=12,"金额无效或超过六位小数："+key);
         return v;
     }
+    /**
+     * 校验账期或折扣期必须含两个日期且结束不早于开始。
+     *
+     * @param a 两个 ISO 日期文本组成的数组
+     * @return 依次为开始和结束日期
+     */
     private static LocalDate[] dates(JSONArray a) {
         check(a!=null && a.size()==2,"请设置完整起止日期");
         LocalDate start=LocalDate.parse(a.getString(0)),end=LocalDate.parse(a.getString(1));
         check(!end.isBefore(start),"结束日期早于开始日期");
         return new LocalDate[]{start,end};
     }
+    /**
+     * 确认计费字段引用由类型及正数 ID 组成。
+     *
+     * @param key 冒号分隔的资源类型和字段 ID
+     */
     private static void reference(String key) {
         check(key!=null && key.matches("[A-Z_]+:[1-9][0-9]{0,18}"),"请按类型与字段 ID 选择计费字段");
     }
+    /**
+     * 检查次数或人数为不超过十二位的整数。
+     *
+     * @param o 包含数量限制的配置
+     * @param key 配置字段名
+     * @param zero 是否允许零值
+     */
     private static void positive(JSONObject o,String key,boolean zero) {
         String raw=o.getString(key);
         check(raw!=null && raw.matches("[0-9]{1,12}") && (zero || Long.parseLong(raw)>0),"无效的次数或人数："+key);
     }
 
+    /**
+     * 核对项目可用性并按方案、账户、策略或充值单分别校验，拒绝不支持的生命周期动作。
+     *
+     * @param d 待审批的账单配置
+     * @param action 本次申请的生命周期动作
+     */
     private void verify(JSONObject d,String action) {
         check(Set.of("CREATE","UPDATE","RESTORE").contains(action),"账单配置仅支持新增、修改和恢复新版本");
         required(d,"name",128);
@@ -163,6 +262,11 @@ public final class BillingPolicyAdapter implements GovernedResourceAdapter {
         }
     }
 
+    /**
+     * 检查收件和抄送地址的格式与总数，跨组忽略大小写去重校验。
+     *
+     * @param d 包含 recipients 和 cc 的账户配置
+     */
     static void validateRecipients(JSONObject d) {
         var recipients = d.getJSONArray("recipients");
         var copies = d.getJSONArray("cc");
@@ -181,6 +285,13 @@ public final class BillingPolicyAdapter implements GovernedResourceAdapter {
         }
     }
 
+    /**
+     * 限定充值单只能新增，核对资金权限、金额及专款绑定的预充值方案。
+     *
+     * @param d 充值单配置
+     * @param project 资金归属项目主键
+     * @param action 本次申请的生命周期动作
+     */
     private void validateFund(JSONObject d, long project, String action) {
         check("CREATE".equals(action),"已入账的充值单不能修改或恢复");
         long auth=d.getLongValue("authId");
@@ -195,6 +306,12 @@ public final class BillingPolicyAdapter implements GovernedResourceAdapter {
         }
     }
 
+    /**
+     * 核对规则或实验的查看权限、发布状态和项目归属。
+     *
+     * @param d 包含产品类型与接口 ID 的配置
+     * @param project 目标项目主键
+     */
     private void checkProduct(JSONObject d,long project) {
         option(d,"productType","RULE","EXPERIMENT");
         String type=d.getString("productType");
@@ -202,6 +319,11 @@ public final class BillingPolicyAdapter implements GovernedResourceAdapter {
         check(products.valid(project,type,d.getLongValue("apiId")),"产品未发布或不属于目标项目");
     }
 
+    /**
+     * 校验计价标准、优惠、阶梯和阶段价，限制档位上限与重叠日期。
+     *
+     * @param d 计价方案配置
+     */
     private static void validatePlan(JSONObject d) {
         option(d,"method","fixed","tiered","period");
         option(d,"standard","query","hit","api");
@@ -246,6 +368,12 @@ public final class BillingPolicyAdapter implements GovernedResourceAdapter {
         }
     }
 
+    /**
+     * 按策略范围校验账户、产品、结算方式、配额和价格，并复核方案绑定。
+     *
+     * @param d 客户计费策略
+     * @param project 策略作用项目主键
+     */
     private void validatePolicy(JSONObject d,long project){
         check(d.getInteger("scope")!=null,"请选择作用范围");
         int scope=d.getIntValue("scope");
@@ -286,6 +414,12 @@ public final class BillingPolicyAdapter implements GovernedResourceAdapter {
         }
     }
 
+    /**
+     * 提取客户策略和充值单中明确指定的计价方案依赖。
+     *
+     * @param draft 待处理的资源草稿快照
+     * @return 带引用路径和目标主键的依赖列表
+     */
     @Override public List<ResourceDependencyRef> collectDependencies(ResourceSnapshot draft) {
         var d=JSON.parseObject(draft.snapshotJson());
         Long plan=d.getLong("planId");
@@ -293,8 +427,21 @@ public final class BillingPolicyAdapter implements GovernedResourceAdapter {
         return List.of(new ResourceDependencyRef(resourceType(),plan,resourceType(),"$.planId","PRICED_BY",true));
     }
 
+    /**
+     * 比较审批前后的客户计费配置。
+     *
+     * @param left 变更前的快照
+     * @param right 变更后的快照
+     * @return 按配置路径列出的变化
+     */
     @Override public ResourceDiff diff(ResourceSnapshot left,ResourceSnapshot right){return JsonResourceDiff.compare(left,right);}
 
+    /**
+     * 复核身份后写入新版本。充值要求另一名操作人复核并入账，账户和策略变化在提交后通知客户端。
+     *
+     * @param context 审批动作、目标版本和待应用快照
+     * @return 实际写入的主键、版本及生效状态
+     */
     @Override public AppliedResource apply(ApprovalApplyContext context) {
         check(!context.isolatedPublication()&&!context.reuseVersion()&&!context.draftWrite(),"计价配置须审批发布为新版本");
         JSONObject d=JSON.parseObject(context.snapshot().snapshotJson());
@@ -357,6 +504,9 @@ public final class BillingPolicyAdapter implements GovernedResourceAdapter {
             if (project>0) message.setProjectCode(jdbc.queryForObject("SELECT project_code FROM rule_project WHERE id=?",String.class,project));
             org.springframework.transaction.support.TransactionSynchronizationManager.registerSynchronization(
                     new org.springframework.transaction.support.TransactionSynchronization(){
+                        /**
+                         * 事务提交后发送计费刷新通知，使客户端重新确认访问范围。
+                         */
                         @Override public void afterCommit(){push.push(message);}
                     });
         }

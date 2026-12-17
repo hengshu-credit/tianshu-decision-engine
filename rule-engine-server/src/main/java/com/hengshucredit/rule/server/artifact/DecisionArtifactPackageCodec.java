@@ -15,6 +15,7 @@ import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
 import java.util.zip.ZipOutputStream;
 
+/** 负责决策制品 ZIP 编解码。编码时固定组件顺序和条目时间，解码时核验清单、路径、长度与摘要，按用途决定保留哪些正文。 */
 public class DecisionArtifactPackageCodec {
     private static final int MAX_ENTRIES = 10_000;
     private static final long MAX_UNCOMPRESSED_BYTES = 512L * 1024L * 1024L;
@@ -22,18 +23,37 @@ public class DecisionArtifactPackageCodec {
     private final long maxUncompressedBytes;
     private final int compressionLevel;
 
+    /** 使用默认的 10000 个条目和 512 MiB 解压体积上限。 */
     public DecisionArtifactPackageCodec() {
         this(MAX_ENTRIES, MAX_UNCOMPRESSED_BYTES);
     }
 
+    /**
+     * 按指定解包预算创建高压缩率编解码器。
+     *
+     * @param maxEntries 含清单在内的最大归档条目数
+     * @param maxUncompressedBytes 整个归档解压后的最大总字节数
+     */
     DecisionArtifactPackageCodec(int maxEntries, long maxUncompressedBytes) {
         this(maxEntries, maxUncompressedBytes, java.util.zip.Deflater.BEST_COMPRESSION);
     }
 
+    /**
+     * 迁移批量导出时优先压缩速度，保持默认解包限制。
+     *
+     * @return 面向迁移归档的编解码器
+     */
     public static DecisionArtifactPackageCodec forTransfer() {
         return new DecisionArtifactPackageCodec(MAX_ENTRIES, MAX_UNCOMPRESSED_BYTES, java.util.zip.Deflater.BEST_SPEED);
     }
 
+    /**
+     * 统一检查解包预算为正数，并设置后续 ZIP 编码的压缩等级。
+     *
+     * @param maxEntries 含清单在内的最大归档条目数
+     * @param maxUncompressedBytes 整个归档解压后的最大总字节数
+     * @param compressionLevel 写入ZIP条目时使用的压缩级别
+     */
     private DecisionArtifactPackageCodec(int maxEntries, long maxUncompressedBytes, int compressionLevel) {
         if (maxEntries <= 0 || maxUncompressedBytes <= 0) {
             throw new IllegalArgumentException("决策制品解包限制必须为正数");
@@ -43,20 +63,56 @@ public class DecisionArtifactPackageCodec {
         this.compressionLevel = compressionLevel;
     }
 
+    /**
+     * 需要完整原件时将清单和组件编码到同一 ZIP。
+     *
+     * @param artifactPackage 已组装的决策制品包
+     * @return 可直接下载或保存的归档字节
+     */
     public byte[] encode(DecisionArtifactPackage artifactPackage) {
         return encodePackage(artifactPackage, false).bytes();
     }
 
+    /**
+     * 一并返回逻辑内容与实际归档的摘要，供持久化与重复导入核验。
+     *
+     * @param bytes 完整ZIP字节或存储层返回的引用
+     * @param artifactDigest 按规范清单计算的逻辑制品摘要
+     * @param packageDigest 完整ZIP原件的SHA-256摘要
+     * @param size ZIP原件的字节数
+     * @param stored 是否已交给共享制品存储保存
+     */
     record Encoded(byte[] bytes, String artifactDigest, String packageDigest, long size, boolean stored) {
+        /**
+         * 为完整的内存归档补算包摘要和大小。
+         *
+         * @param bytes 完整ZIP字节
+         * @param artifactDigest 按规范清单计算的逻辑制品摘要
+         */
         private Encoded(byte[] bytes, String artifactDigest) {
             this(bytes, artifactDigest, Sha256Digests.bytes(bytes), bytes.length, false);
         }
     }
 
+    /**
+     * 在无需共享存储的场景编码制品，可提前检查解包限制。
+     *
+     * @param artifactPackage 已组装的决策制品包
+     * @param enforceLimits 是否在编码前检查条目数量和解压体积
+     * @return 完整归档及两种摘要
+     */
     Encoded encodePackage(DecisionArtifactPackage artifactPackage, boolean enforceLimits) {
         return encodePackage(artifactPackage, enforceLimits, null);
     }
 
+    /**
+     * 先生成规范清单，大于 64 MiB 的未压缩内容经临时文件组包，符合存储条件时直接交给共享存储。
+     *
+     * @param artifactPackage 已组装的决策制品包
+     * @param enforceLimits 是否在编码前检查条目数量和解压体积
+     * @param storage 可选的模型文件和共享归档存储
+     * @return 归档字节或引用、大小及逻辑与原件摘要
+     */
     Encoded encodePackage(DecisionArtifactPackage artifactPackage, boolean enforceLimits,
                           com.hengshucredit.rule.server.service.ModelFileStore storage) {
         Map<String, Object> manifest = completeManifest(artifactPackage);
@@ -95,17 +151,37 @@ public class DecisionArtifactPackageCodec {
         }
     }
 
+    /**
+     * 对尚不含自身摘要的基础清单计算 SHA-256，再补入逻辑制品标识。
+     *
+     * @param artifact 已组装的逻辑制品包
+     * @return 带 artifactDigest 的完整清单
+     */
     private Map<String, Object> completeManifest(DecisionArtifactPackage artifact) {
         var manifest = baseManifest(artifact);
         manifest.put("artifactDigest", Sha256Digests.bytes(CanonicalJson.writeBytes(manifest)));
         return manifest;
     }
 
-    /** Writes the same archive format without assembling the complete ZIP in heap. */
+    /**
+     * 流式导出与内存编码相同格式的 ZIP，完成时关闭输出流，避免在堆中同时保留整包。
+     *
+     * @param artifact 已组装的逻辑制品包
+     * @param sink 接收编码结果的输出流
+     * @throws IOException 读写或校验制品归档失败
+     */
     public void encodeTo(DecisionArtifactPackage artifact, java.io.OutputStream sink) throws IOException {
         writePackage(artifact, CanonicalJson.writeBytes(completeManifest(artifact)), sink);
     }
 
+    /**
+     * 先写清单，再按路径排序输出其余组件，结束时完成中央目录并关闭目标流。
+     *
+     * @param artifactPackage 已组装的决策制品包
+     * @param manifestBytes 已包含逻辑摘要的规范清单字节
+     * @param sink 接收编码结果的输出流
+     * @throws IOException 读写或校验制品归档失败
+     */
     private void writePackage(DecisionArtifactPackage artifactPackage, byte[] manifestBytes, java.io.OutputStream sink) throws IOException {
         try (ZipOutputStream output = new ZipOutputStream(new java.io.BufferedOutputStream(sink, 65536))) {
             output.setLevel(compressionLevel);
@@ -121,24 +197,56 @@ public class DecisionArtifactPackageCodec {
         }
     }
 
+    /**
+     * 读取完整内存包并核对所有声明和实际条目。
+     *
+     * @param packageBytes 完整ZIP原件字节
+     * @return 可读取全部组件的制品及两个摘要
+     */
     public DecodedPackage decode(byte[] packageBytes) {
         return decode(packageBytes, null);
     }
 
-    /** Verify every ZIP entry, retaining payload bytes only for the requested projection. */
+    /**
+     * 逐条校验整个 ZIP，仅为指定路径保留正文，适合读取规则字段等小范围投影。
+     *
+     * @param packageBytes 完整ZIP原件字节
+     * @param retainedPaths 需要保留正文的路径集合，空引用表示不限路径
+     * @return 通过完整性校验的组件投影及原包摘要
+     */
     DecodedPackage decode(byte[] packageBytes, Set<String> retainedPaths) {
         return decode(packageBytes, retainedPaths, false, false);
     }
 
+    /**
+     * 构建引用目录时核验模型权重但只保留其描述。
+     *
+     * @param packageBytes 完整ZIP原件字节
+     * @return 可读取模型路径、大小及摘要的制品目录
+     */
     DecodedPackage decodeCatalog(byte[] packageBytes) {
         return decode(packageBytes, null, true, false);
     }
 
-    /** Materialize only when assembling the approved artifact, with a single exact-sized weight buffer. */
+    /**
+     * 组装审批制品时用已校验的组件描述定位模型，按精确长度分配一次权重缓冲区。
+     *
+     * @param archive 含冻结模型的原始ZIP字节
+     * @param verified 已校验路径和摘要的模型组件
+     * @return 再次核对摘要后的模型原件
+     */
     byte[] readVerifiedModel(byte[] archive, DecisionArtifactPackage.Component verified) {
         return readVerifiedModel(archive, verified.getPath(), verified.size(), verified.digest());
     }
 
+    /**
+     * 在写入目标归档时分块读取指定模型，输出过程中核对长度及摘要，失败时调用方应放弃本次输出。
+     *
+     * @param archive 含冻结模型的原始ZIP字节
+     * @param verified 已校验路径和摘要的模型组件
+     * @param sink 已经定位到目标模型条目的流
+     * @throws IOException 读写或校验制品归档失败
+     */
     void writeVerifiedModel(byte[] archive, DecisionArtifactPackage.Component verified, java.io.OutputStream sink) throws IOException {
         try (var zip = new org.apache.commons.compress.archivers.zip.ZipFile(
                 new org.apache.commons.compress.utils.SeekableInMemoryByteChannel(archive))) {
@@ -160,6 +268,15 @@ public class DecisionArtifactPackageCodec {
         }
     }
 
+    /**
+     * 按路径读取单个冻结模型，拒绝正文过短、过长或摘要不同的条目。
+     *
+     * @param archive 含冻结模型的原始ZIP字节
+     * @param path 组件在制品包内的相对路径
+     * @param size 组件未压缩的字节数
+     * @param digest 组件内容的SHA-256摘要
+     * @return 长度和内容与原清单相符的模型字节
+     */
     private byte[] readVerifiedModel(byte[] archive, String path, int size, String digest) {
         try (var zip = new org.apache.commons.compress.archivers.zip.ZipFile(
                 new org.apache.commons.compress.utils.SeekableInMemoryByteChannel(archive))) {
@@ -175,20 +292,49 @@ public class DecisionArtifactPackageCodec {
         } catch (IOException error) { throw new IllegalArgumentException("无法读取冻结模型组件", error); }
     }
 
-    /** Server-owned ZIP bytes stay with the snapshot. Large weights are verified now and inflated individually on use. */
+    /**
+     * 运行快照先验证全部内容，保留服务端持有的原包供大型权重按需逐项解压。
+     *
+     * @param packageBytes 完整ZIP原件字节
+     * @return 带延迟模型读取能力的已校验快照
+     */
     public DecodedPackage decodeRuntime(byte[] packageBytes) {
         return decode(packageBytes, null, false, true);
     }
 
+    /**
+     * 根据调用方指定的投影、目录和延迟加载策略解码内存制品。
+     *
+     * @param packageBytes 完整ZIP原件字节
+     * @param retainedPaths 需要保留正文的路径集合，空引用表示不限路径
+     * @param catalog 是否仅保留模型描述供目录查询
+     * @param lazyModels 是否延迟读取较大的模型原件
+     * @return 对应读取方式的制品与两个摘要
+     */
     private DecodedPackage decode(byte[] packageBytes, Set<String> retainedPaths, boolean catalog, boolean lazyModels) {
         return decode(packageBytes, null, retainedPaths, catalog, lazyModels);
     }
 
-    /** 文件由调用方保持到最后一个延迟组件消费完毕。逐项校验与内存包一致。 */
+    /**
+     * 文件由调用方保持到最后一个延迟组件消费完毕。逐项校验与内存包一致。
+     *
+     * @param file 迁移包所在的本地文件
+     * @return 保留文件延迟读取入口的迁移包
+     */
     public DecodedPackage decodeTransferFile(java.nio.file.Path file) {
         return decode(null, java.util.Objects.requireNonNull(file), null, false, true);
     }
 
+    /**
+     * 统一核对内存或文件归档的版本、清单摘要及逐项内容，拒绝缺失、重复或未声明的路径。
+     *
+     * @param packageBytes 内存来源的ZIP内容，使用文件时为空
+     * @param file 可选的文件来源
+     * @param retainedPaths 需要保留正文的路径集合，空引用表示不限路径
+     * @param catalog 是否仅保留模型描述供目录查询
+     * @param lazyModels 是否延迟读取较大的模型原件
+     * @return 核验后的制品、逻辑摘要与原包摘要
+     */
     private DecodedPackage decode(byte[] packageBytes, java.nio.file.Path file, Set<String> retainedPaths,
                                   boolean catalog, boolean lazyModels) {
         if (file == null && (packageBytes == null || packageBytes.length == 0)) {
@@ -274,6 +420,12 @@ public class DecisionArtifactPackageCodec {
                 file == null ? Sha256Digests.bytes(packageBytes) : java.util.HexFormat.of().formatHex(fileHash.digest()));
     }
 
+    /**
+     * 按路径排序汇总组件的类型、长度、摘要及元数据，供逻辑内容摘要计算。
+     *
+     * @param artifactPackage 已组装的决策制品包
+     * @return 未包含自身摘要的基础清单
+     */
     private Map<String, Object> baseManifest(DecisionArtifactPackage artifactPackage) {
         Map<String, Object> manifest = new LinkedHashMap<>();
         manifest.put("formatVersion", DecisionArtifactPackage.FORMAT_VERSION);
@@ -295,8 +447,24 @@ public class DecisionArtifactPackageCodec {
         return manifest;
     }
 
+    /**
+     * 保存流式读取条目的校验依据，未保留正文时改存读取过程中算出的摘要。
+     *
+     * @param content 保留的内容字节，可为空
+     * @param size 组件未压缩的字节数
+     * @param digest 未保留内容时计算的SHA-256
+     */
     private record VerifiedEntry(byte[] content, long size, String digest) { }
 
+    /**
+     * 从保留的迁移文件重新打开单个组件，核对实际长度与摘要，防止延迟使用期间文件被替换。
+     *
+     * @param file 迁移包所在的本地文件
+     * @param path 组件在制品包内的相对路径
+     * @param size 组件未压缩的字节数
+     * @param digest 组件内容的SHA-256摘要
+     * @return 通过二次核验的组件字节
+     */
     private static byte[] readTransferFileEntry(java.nio.file.Path file, String path, int size, String digest) {
         try (var archive = new java.util.zip.ZipFile(file.toFile())) {
             var entry = archive.getEntry(path);
@@ -310,6 +478,16 @@ public class DecisionArtifactPackageCodec {
         } catch (IOException invalid) { throw new IllegalArgumentException("无法读取已验证的迁移模型", invalid); }
     }
 
+    /**
+     * 读取期间累计字节并实施条目与体积上限，无需保留的正文仍计算摘要，文件模式继续读取末尾以覆盖中央目录。
+     *
+     * @param packageBytes 内存归档，文件模式下为空
+     * @param file 可选迁移文件
+     * @param retainedPaths 需要保留正文的路径集合，空引用表示不限路径
+     * @param catalog 是否仅保留模型描述供目录查询
+     * @param fileHash 文件模式下用于累计整包哈希的摘要器
+     * @return 按路径组织的实际条目内容或验证摘要
+     */
     private Map<String, VerifiedEntry> readEntries(byte[] packageBytes, java.nio.file.Path file, Set<String> retainedPaths,
                                                    boolean catalog, MessageDigest fileHash) {
         Map<String, VerifiedEntry> entries = new TreeMap<>();
@@ -371,17 +549,36 @@ public class DecisionArtifactPackageCodec {
         return entries;
     }
 
+    /**
+     * 为分块读取的模型或归档单独创建摘要器。
+     *
+     * @return 可增量更新的 SHA-256 实例
+     */
     private MessageDigest sha256() {
         try { return MessageDigest.getInstance("SHA-256"); }
         catch (java.security.NoSuchAlgorithmException error) { throw new IllegalStateException(error); }
     }
 
+    /**
+     * 为规范化的归档条目设置固定时间并开始写入。
+     *
+     * @param output 当前ZIP输出流
+     * @param path 待写入的清单或组件路径
+     * @throws IOException 读写或校验制品归档失败
+     */
     private void openEntry(ZipOutputStream output, String path) throws IOException {
         ZipEntry entry = new ZipEntry(path);
         entry.setTime(0L);
         output.putNextEntry(entry);
     }
 
+    /**
+     * 读取组件必填文本属性，非字符串或空白值直接拒绝。
+     *
+     * @param source 清单中的组件描述
+     * @param key 待校验的清单字段名
+     * @return 未经改写的原文本
+     */
     private String requiredText(Map<?, ?> source, String key) {
         Object value = source.get(key);
         if (!(value instanceof String text) || text.isBlank()) {
@@ -390,6 +587,13 @@ public class DecisionArtifactPackageCodec {
         return text;
     }
 
+    /**
+     * 读取清单中的长度字段，拒绝非数字及负数。
+     *
+     * @param source 清单中的组件描述
+     * @param key 待校验的清单字段名
+     * @return 按长整型取得的非负字段值
+     */
     private long requiredLong(Map<?, ?> source, String key) {
         Object value = source.get(key);
         if (!(value instanceof Number number) || number.longValue() < 0L) {
@@ -398,6 +602,12 @@ public class DecisionArtifactPackageCodec {
         return number.longValue();
     }
 
+    /**
+     * 解析可选的组件元数据，非对象内容会使解码失败。
+     *
+     * @param value 清单中的metadata字段值
+     * @return 原元数据映射，缺失时为空映射
+     */
     @SuppressWarnings("unchecked")
     private Map<String, Object> optionalMap(Object value) {
         if (value == null) return java.util.Collections.emptyMap();
@@ -407,16 +617,31 @@ public class DecisionArtifactPackageCodec {
         return (Map<String, Object>) value;
     }
 
+    /**
+     * 以 ASCII 字节比较清单与实际计算的摘要。
+     *
+     * @param expected 清单或描述中的预期摘要
+     * @param actual 根据原件计算的摘要
+     * @return 两份摘要是否一致
+     */
     private boolean sameDigest(String expected, String actual) {
         return MessageDigest.isEqual(expected.getBytes(java.nio.charset.StandardCharsets.US_ASCII),
                 actual.getBytes(java.nio.charset.StandardCharsets.US_ASCII));
     }
 
+    /** 绑定解码后的逻辑制品及两种摘要，避免将压缩方式引起的原件变化误判为逻辑内容变化。 */
     public static final class DecodedPackage {
         private final DecisionArtifactPackage artifactPackage;
         private final String artifactDigest;
         private final String packageDigest;
 
+        /**
+         * 仅在清单和所有条目校验完成后构造可交付结果。
+         *
+         * @param artifactPackage 已组装的决策制品包
+         * @param artifactDigest 按规范清单计算的逻辑制品摘要
+         * @param packageDigest 完整ZIP原件的SHA-256摘要
+         */
         private DecodedPackage(DecisionArtifactPackage artifactPackage,
                                String artifactDigest, String packageDigest) {
             this.artifactPackage = artifactPackage;
@@ -424,14 +649,29 @@ public class DecisionArtifactPackageCodec {
             this.packageDigest = packageDigest;
         }
 
+        /**
+         * 供部署、预检或运行时读取本次选择保留的组件。
+         *
+         * @return 已通过校验的制品视图
+         */
         public DecisionArtifactPackage getArtifactPackage() {
             return artifactPackage;
         }
 
+        /**
+         * 导入去重或冻结身份核对时使用逻辑清单摘要。
+         *
+         * @return 不依赖 ZIP 压缩字节的制品摘要
+         */
         public String getArtifactDigest() {
             return artifactDigest;
         }
 
+        /**
+         * 核对下载文件或数据库中的归档原件时使用。
+         *
+         * @return 包含全部 ZIP 字节的包摘要
+         */
         public String getPackageDigest() {
             return packageDigest;
         }

@@ -30,6 +30,15 @@ public class DatasourceAuthPreviewService {
     @Resource private GovernedResourceVersionMapper versions;
     @Resource private GovernanceSecretCodec secrets;
 
+    /**
+     * 在不调用供应商的情况下预览接口绑定的数据源鉴权。
+     *
+     * @param id 目标记录主键
+     * @param apiVersionId 接口版本主键
+     * @param requestId 请求标识
+     * @return 供控制台展示的鉴权预览，未配置时可能为空
+     * @throws IllegalArgumentException 只能选择一个接口版本或审批单
+     */
     public Map<String, Object> preview(Long id, Long apiVersionId, Long requestId) {
         access.require("EXTERNAL_DATASOURCE", id, "view");
         if (apiVersionId != null && requestId != null) throw new IllegalArgumentException("只能选择一个接口版本或审批单");
@@ -57,6 +66,14 @@ public class DatasourceAuthPreviewService {
                 snapshot.get("authType"), snapshot.get("tokenCacheSeconds"), snapshot.get("authConfig"));
     }
 
+    /**
+     * 查找接口直接依赖的数据源版本。供 {@code preview} 使用。
+     *
+     * @param id 目标记录主键
+     * @param versionId 版本记录主键
+     * @param requestId 请求标识
+     * @return 审批依赖快照
+     */
     private GovernanceDependencySnapshot dependency(Long id, Long versionId, Long requestId) {
         return dependencies.selectOne(new LambdaQueryWrapper<GovernanceDependencySnapshot>()
                 .eq(versionId != null, GovernanceDependencySnapshot::getVersionId, versionId)
@@ -68,6 +85,19 @@ public class DatasourceAuthPreviewService {
     }
 
     // 仅允许协议字段、参数名和取值类型进入预览。任意字面量、脚本、响应样例和密钥均不出服务端。
+    /**
+     * 整理控制台可展示的鉴权信息。供 {@code preview} 使用。
+     *
+     * @param id 目标记录主键
+     * @param version 当前操作的版本
+     * @param name 配置名称
+     * @param code 业务编码
+     * @param baseUrl 基础地址
+     * @param type 用于选择处理分支的类型
+     * @param seconds 时间长度，单位为秒
+     * @param raw 尚未转换的原始值
+     * @return 包含{@code datasourceId}、{@code source}、{@code versionNo}、{@code revisionNo}等字段的映射
+     */
     private static Map<String, Object> describe(Long id, GovernedResourceVersion version, Object name, Object code,
                                                  Object baseUrl, Object type, Object seconds, Object raw) {
         Map<String, Object> result = new LinkedHashMap<>();
@@ -130,6 +160,13 @@ public class DatasourceAuthPreviewService {
         return result;
     }
 
+    /**
+     * 构造鉴权预览的输入字段。供 {@code describe} 使用。
+     *
+     * @param rows 用于收集记录的集合，调用时原地追加
+     * @param path 需要定位的路径
+     * @param value 待处理的原值
+     */
     private static void input(List<Map<String, String>> rows, String path, Object value) {
         if (value instanceof Map<?, ?> map && !(map.get("kind") instanceof String)) {
             map.forEach((key, child) -> input(rows, path + "." + key, child));
@@ -148,8 +185,20 @@ public class DatasourceAuthPreviewService {
         rows.add(row);
     }
 
+    /**
+     * 取得输入的文本表示。供 {@code input} 使用。
+     *
+     * @param value 待检查或整理的文本
+     * @return 输入的文本表示
+     */
     private static String text(Object value) { return value instanceof String string ? string : ""; }
 
+    /**
+     * 整理可公开显示的请求地址。供 {@code describe} 使用。
+     *
+     * @param raw 尚未转换的原始值
+     * @return 可公开显示的请求地址
+     */
     private static String publicUrl(Object raw) {
         return text(raw).split("[?#]", 2)[0].replaceFirst("^(\\w+:)?//[^/]*@", "$1//");
     }

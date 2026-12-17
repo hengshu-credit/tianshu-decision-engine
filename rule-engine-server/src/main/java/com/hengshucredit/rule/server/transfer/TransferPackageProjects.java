@@ -2,13 +2,32 @@ package com.hengshucredit.rule.server.transfer;
 
 import java.util.*;
 
-/** A plain archive can contain several source projects in one ID namespace. Each target receives its own write map. */
+/**
+ * 将一个普通归档中的多项目配置按目标拆分，按每个项目的依赖范围分别构建写入映射。
+ */
 final class TransferPackageProjects {
+    /**
+     * 同一原包中一个来源项目及其实际需要的上游配置。
+     *
+     * @param code 来源项目编码，未拆分时为空串
+     * @param decoded 包含本成员清单的解码结果
+     * @param options 只对本成员生效的目标及操作选择
+     */
     record Member(
             String code, TransferBundleCodec.Decoded decoded, TransferImportOptions options) {}
 
+    /**
+     * 限制实例化，普通包的多项目拆分使用静态入口。
+     */
     private TransferPackageProjects() {}
 
+    /**
+     * 根据项目去向遍历各自依赖，共享上游分别保留，独立全局项归到首个成员处理。
+     *
+     * @param file 已解析的普通迁移包
+     * @param options 目标范围、逐项策略和显式绑定等导入选项
+     * @return 各项目对应的资源子包与隔离选项
+     */
     static List<Member> split(TransferBundleCodec.Decoded file, TransferImportOptions options) {
         var choices = options.decisions();
         var projects =

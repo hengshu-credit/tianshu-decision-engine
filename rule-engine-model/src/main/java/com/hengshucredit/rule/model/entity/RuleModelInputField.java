@@ -5,25 +5,30 @@ import lombok.Data;
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
 
+/** 模型输入特征到引擎取值表达式的映射。按模型原始字段名提供输入，源值为空时可使用默认表达式。 */
 @Data
 @TableName("rule_model_input_field")
 public class RuleModelInputField {
+    /** 模型输入字段配置主键。 */
     @TableId(type = IdType.AUTO)
     private Long id;
 
+    /** 所属模型 ID。 */
     private Long modelId;
 
-    /** 关联字段ID，需结合 refType 判断所属资源表 */
+    /** 引用资源的主键，必须与 refType 一起解析。 */
     @TableField(updateStrategy = FieldStrategy.ALWAYS)
     private Long varId;
 
-    /** 引用类型：VARIABLE/CONSTANT/DATA_OBJECT/MODEL */
+    /** 标识 varId 所属的资源类型，区分变量、常量、对象字段和模型。 */
     @TableField(updateStrategy = FieldStrategy.ALWAYS)
     private String refType;
 
     /** 字段名称（原始名称） */
     private String fieldName;
+    /** 字段中文名称。 */
     private String fieldLabel;
+    /** 脚本引用名称，原样保留用户配置，不自动转换大小写或命名格式。 */
     private String scriptName;
 
     /** 数据类型：STRING/NUMBER/INTEGER/DOUBLE/BOOLEAN/DATE */
@@ -32,6 +37,7 @@ public class RuleModelInputField {
     /** 数据用途类型：CONTINUOUS-连续/CATEGORICAL-类别/ORDINAL-有序 */
     private String dataType;
 
+    /** 该模型特征缺失时使用的固定默认值。 */
     @TableField(updateStrategy = FieldStrategy.ALWAYS)
     private String defaultValue;
 
@@ -51,12 +57,17 @@ public class RuleModelInputField {
 
     /** 预处理类型：NONE/NORMALIZE/DISCRETIZE/MAPVALUES/MINMAX */
     private String transformType;
+    /** 预处理参数。 */
     private String transformParams;
 
+    /** 特征重要性得分。 */
     private BigDecimal importanceScore;
+    /** 排序序号。 */
     private Integer sortOrder;
+    /** 模型输入字段配置状态，0 表示停用，1 表示启用。 */
     private Integer status;
 
+    /** 模型输入字段配置的创建时间。 */
     @TableField(fill = FieldFill.INSERT)
     private LocalDateTime createTime;
 }

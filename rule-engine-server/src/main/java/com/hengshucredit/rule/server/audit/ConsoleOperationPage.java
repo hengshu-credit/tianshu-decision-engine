@@ -8,7 +8,14 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Set;
 
-/** 页面定位只接受对象/版本身份参数，不接受测试输入、脚本或凭据。 */
+/**
+ * 根据控制台路径定位操作页面，只保留资源和版本等允许的身份参数，排除测试输入、脚本及凭据。
+ *
+ * @param module 页面所属的审计模块
+ * @param resourceType 从路由识别的资源类型
+ * @param resourceId 路径中对应的资源主键，列表页可为空
+ * @param label 资源名称不可用时的页面说明
+ */
 public record ConsoleOperationPage(String module, String resourceType, String resourceId, String label) {
     private static final Set<String> IDS = Set.of("projectId", "ruleId", "definitionId", "sourceId", "versionId", "revisionId");
     private static final Map<String, String> MODULE_NAMES = Map.ofEntries(
@@ -19,6 +26,12 @@ public record ConsoleOperationPage(String module, String resourceType, String re
             Map.entry("billing", "账单"), Map.entry("approval", "审批"), Map.entry("transfer", "迁移"),
             Map.entry("log", "执行日志"), Map.entry("lineage", "血缘"), Map.entry("account", "账户"), Map.entry("dashboard", "看板"));
 
+    /**
+     * 校验本地相对路径，重新编码允许的查询参数并限制最终长度。
+     *
+     * @param value 前端提供的原始页面地址
+     * @return 至多 512 个字符的安全页面路径，非法路径返回 null
+     */
     public static String sanitize(String value) {
         if (value == null || !value.startsWith("/") || value.startsWith("//") || value.length() > 4096) return null;
         try {
@@ -34,6 +47,12 @@ public record ConsoleOperationPage(String module, String resourceType, String re
         } catch (IllegalArgumentException invalid) { return null; }
     }
 
+    /**
+     * 解析查询串，只接受允许的标识、版本、来源类型和焦点参数。
+     *
+     * @param value 可能带查询串的页面路径
+     * @return 按原顺序收集的安全参数，解析失败时返回空映射
+     */
     public static Map<String, String> parameters(String value) {
         Map<String, String> selected = new LinkedHashMap<>();
         if (value == null) return selected;
@@ -54,6 +73,12 @@ public record ConsoleOperationPage(String module, String resourceType, String re
         return selected;
     }
 
+    /**
+     * 根据清理后的路由和允许的身份参数确定页面模块及对应对象。
+     *
+     * @param value 控制台页面路径，可含查询串
+     * @return 识别出的页面定位信息，不支持的页面返回 null
+     */
     public static ConsoleOperationPage resolve(String value) {
         String safe = sanitize(value);
         if (safe == null) return null;
@@ -117,5 +142,11 @@ public record ConsoleOperationPage(String module, String resourceType, String re
         return new ConsoleOperationPage(module, type, targetId, label);
     }
 
+    /**
+     * 筛选页面路径中的资源主键文本，拒绝零值和前导零。
+     *
+     * @param value 路径分段或查询参数中的标识
+     * @return 合法的正整数字符串，无效时为 null
+     */
     private static String id(String value) { return value != null && value.matches("[1-9][0-9]{0,18}") ? value : null; }
 }

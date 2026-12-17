@@ -39,10 +39,7 @@ import java.util.*;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
-/**
- * 规则模型字段解析器。
- * 在规则保存时从 modelJson 中分析输入/输出变量，持久化到 rule_definition_input_field / rule_definition_output_field 表。
- */
+/** 解析规则模型中的显式引用与上游依赖，区分业务输入、运行时来源和实际输出。预览只返回字段与诊断，写入时再按规则主键更新字段投影。 */
 @Service
 public class RuleFieldAnalyzer {
     @Resource @org.springframework.context.annotation.Lazy private ResourceVersionService resourceVersions;
@@ -118,6 +115,9 @@ public class RuleFieldAnalyzer {
 
     /**
      * 持久化已经解析完成的字段投影，不重新解析或按名称回绑引用。
+     *
+     * @param definitionId 规则定义主键
+     * @param resolvedFields 同一规则模型已完成的字段解析结果
      */
     @Transactional
     public void persistResolvedFields(Long definitionId, ResolvedFields resolvedFields) {
@@ -159,7 +159,15 @@ public class RuleFieldAnalyzer {
         }
     }
 
-    /** 使用与持久化完全相同的规则解析字段，但不写数据库。 */
+    /**
+     * 使用与持久化完全相同的规则解析字段，但不写数据库。
+     *
+     * @param definitionId 规则定义主键
+     * @param modelJson 待解析的规则模型 JSON 原文
+     * @param modelType 选择规则编译和字段分析方式的设计器类型
+     * @param projectId 当前业务所属项目主键
+     * @return 与保存流程一致的输入、输出、结构和问题列表
+     */
     public ResolvedFields resolveFields(Long definitionId, String modelJson, String modelType, Long projectId) {
         if ("SCRIPT".equalsIgnoreCase(modelType)) {
             return resolveScriptFields(definitionId, modelJson, projectId);
@@ -217,6 +225,13 @@ public class RuleFieldAnalyzer {
                 ruleCallFields.getOutputPropertySchemas());
     }
 
+    /**
+     * 按子规则主键和业务版本绑定读取冻结字段，合并输入输出与结构，快照不可读时保留诊断。
+     *
+     * @param definitionId 规则定义主键
+     * @param modelJson 待解析的规则模型 JSON 原文
+     * @return 由子规则调用带来的字段及可定位的问题
+     */
     private ResolvedFields resolveRuleCallFields(Long definitionId, String modelJson) {
         Map<String, OperandDependencyCollector.Reference> references = new LinkedHashMap<>();
         for (OperandDependencyCollector.Reference reference : OperandDependencyCollector.collectReferences(parseObject(modelJson))) {
@@ -264,6 +279,14 @@ public class RuleFieldAnalyzer {
                 inputSchemas, outputSchemas);
     }
 
+    /**
+     * 分析脚本读写、显式引用和子规则调用，区分局部结果与需要外部提供的字段。
+     *
+     * @param definitionId 规则定义主键
+     * @param modelJson 待解析的规则模型 JSON 原文
+     * @param projectId 当前业务所属项目主键
+     * @return 包含脚本公开输入、输出及结构约束的结果
+     */
     private ResolvedFields resolveScriptFields(Long definitionId, String modelJson, Long projectId) {
         ResolvedFields scriptFields = qlScriptFieldResolver.resolve(modelJson, projectId);
         ResolvedFields calledFields = resolveRuleCallFields(definitionId, modelJson);
@@ -315,6 +338,15 @@ public class RuleFieldAnalyzer {
                 inputPropertySchemas, outputPropertySchemas);
     }
 
+    /**
+     * 核实脚本使用的对象字段路径，补充输入结构并记录无法推断的路径。
+     *
+     * @param inputFields 当前规则的输入字段定义
+     * @param projectId 当前业务所属项目主键
+     * @param diagnostics 接收解析问题的诊断列表
+     * @param inputPropertySchemas 按属性路径索引的输入字段结构
+     * @return 已确认的输入路径与数据类型
+     */
     private Map<String, String> resolveScriptInputShapes(
             List<RuleDefinitionInputField> inputFields,
             Long projectId,
@@ -406,6 +438,14 @@ public class RuleFieldAnalyzer {
         return verifiedTypes;
     }
 
+    /**
+     * 为外数来源变量解析 API 的输出结构，检查资源范围及协议配置。
+     *
+     * @param variable 引擎变量的当前定义
+     * @param projectId 当前业务所属项目主键
+     * @param diagnostics 接收解析问题的诊断列表
+     * @return 变量引用结果的结构和路径类型索引
+     */
     private ObjectShapeIndex loadApiVariableShape(
             RuleVariable variable,
             Long projectId,
@@ -464,6 +504,13 @@ public class RuleFieldAnalyzer {
                 scriptRoot, diagnostics);
     }
 
+    /**
+     * 从接口执行配置和字段绑定中选择与变量对应的响应结构。
+     *
+     * @param execution 接口执行协议
+     * @param binding 变量的接口来源绑定
+     * @return 该绑定可公开的结构与字段类型
+     */
     @SuppressWarnings("unchecked")
     private ObjectShapeIndex loadApiExecutionShape(JSONObject execution, String binding) {
         Map<String, Object> sampleResult = new LinkedHashMap<>();
@@ -479,6 +526,12 @@ public class RuleFieldAnalyzer {
         return new ObjectShapeIndex(schema, indexed, types);
     }
 
+    /**
+     * 将接口示例值转换为可分析的响应属性结构。
+     *
+     * @param sample 接口配置中的响应示例
+     * @return 根据样本取得的 JSON Schema
+     */
     private Map<String, Object> apiSampleSchema(Object sample) {
         if (sample instanceof Map<?, ?> fields) {
             Map<String, Object> schema = propertySchema("OBJECT");
@@ -493,6 +546,15 @@ public class RuleFieldAnalyzer {
         return propertySchema(sample instanceof Number ? "NUMBER" : sample instanceof Boolean ? "BOOLEAN" : "STRING");
     }
 
+    /**
+     * 按对象主键获取当前项目可访问的字段层次，无法确定结构时记录诊断。
+     *
+     * @param objectId 所属数据对象主键
+     * @param projectId 当前业务所属项目主键
+     * @param diagnosticPath 用于定位问题的配置路径
+     * @param diagnostics 接收解析问题的诊断列表
+     * @return 对象整体结构及可验证的字段路径
+     */
     private ObjectShapeIndex loadObjectShape(
             Long objectId,
             Long projectId,
@@ -573,6 +635,14 @@ public class RuleFieldAnalyzer {
         return new ObjectShapeIndex(schema, schemasByPath, leafTypes);
     }
 
+    /**
+     * 递归登记对象属性和数组路径对应的结构及类型，供脚本表达式定位。
+     *
+     * @param path 字段在对象结构中的访问路径
+     * @param schema 当前节点的 JSON Schema
+     * @param schemasByPath 按完整字段路径索引的结构定义
+     * @param typesByPath 接收各路径的已核实类型
+     */
     @SuppressWarnings("unchecked")
     private void indexStableSchema(
             String path,
@@ -607,6 +677,14 @@ public class RuleFieldAnalyzer {
         }
     }
 
+    /**
+     * 为输入中具有稳定对象引用的字段补充精确属性结构，无法解析时追加校验问题。
+     *
+     * @param fields 本次处理的字段集合
+     * @param projectId 当前业务所属项目主键
+     * @param diagnostics 接收解析问题的诊断列表
+     * @param schemas 按属性名称保存的字段结构
+     */
     private void addStableInputFieldSchemas(
             List<RuleDefinitionInputField> fields,
             Long projectId,
@@ -636,15 +714,37 @@ public class RuleFieldAnalyzer {
         }
     }
 
+    /**
+     * 判断引用类别是否需要作为数据对象展开。
+     *
+     * @param type 要检查的引用类型
+     * @return 属于受支持对象引用时为 true
+     */
     private boolean isDataObjectReference(String type) {
         return "DATA_OBJECT".equals(type) || "DATA_OBJECT_ROOT".equals(type);
     }
 
+    /**
+     * 按对象或对象字段主键加载可见范围内的结构。
+     *
+     * @param type 对象引用的具体种类
+     * @param id 所选对象或子字段主键
+     * @param projectId 当前业务所属项目主键
+     * @return 结构解析结果及相应诊断
+     */
     private DataObjectSchemaResolver.ShapeResult dataObjectShape(String type, Long id, Long projectId) {
         return "DATA_OBJECT_ROOT".equalsIgnoreCase(type) ? dataObjectSchemaResolver.resolveRoot(id, projectId)
                 : dataObjectSchemaResolver.resolveField(id, projectId);
     }
 
+    /**
+     * 使用输入字段中的显式引用还原对象结构，收集问题用于预检。
+     *
+     * @param field 当前处理的字段定义
+     * @param projectId 当前业务所属项目主键
+     * @param diagnostics 接收解析问题的诊断列表
+     * @return 可用于输入契约的属性定义
+     */
     private Map<String, Object> resolveDataObjectInputSchema(
             RuleDefinitionInputField field,
             Long projectId,
@@ -677,6 +777,14 @@ public class RuleFieldAnalyzer {
         return descendantSchema;
     }
 
+    /**
+     * 将明确引用的数据对象结构加入输出契约，保留解析失败的位置。
+     *
+     * @param fields 本次处理的字段集合
+     * @param projectId 当前业务所属项目主键
+     * @param diagnostics 接收解析问题的诊断列表
+     * @param schemas 按属性名称保存的字段结构
+     */
     private void addStableOutputFieldSchemas(
             List<RuleDefinitionOutputField> fields,
             Long projectId,
@@ -704,6 +812,14 @@ public class RuleFieldAnalyzer {
         }
     }
 
+    /**
+     * 沿实际公开结果和局部赋值推导输出类型，对动态下标等无法确认的情况清理旧类型和结构。
+     *
+     * @param analysis 脚本读写分析及公开输出
+     * @param outputFields 规则输出字段配置
+     * @param verifiedInputTypes 已从稳定引用核实的输入类型索引
+     * @param outputSchemas 需要原地补齐或移除的输出属性定义
+     */
     private void applyScriptOutputTypes(
             QLScriptAnalysis analysis,
             List<RuleDefinitionOutputField> outputFields,
@@ -742,6 +858,15 @@ public class RuleFieldAnalyzer {
         }
     }
 
+    /**
+     * 追踪表达式引用与局部赋值，用已核实输入类型推断输出，访问集合防止自引用。
+     *
+     * @param expression 要解析或求值的表达式
+     * @param localAssignments 脚本中允许追踪的局部赋值表达式
+     * @param verifiedInputTypes 已从稳定引用核实的输入类型索引
+     * @param visiting 当前递归路径上的标识，用于检查循环
+     * @return 可确认的规则字段类型，无法判断时返回 null
+     */
     private String resolveExpressionType(
             String expression,
             Map<String, String> localAssignments,
@@ -785,6 +910,14 @@ public class RuleFieldAnalyzer {
         return null;
     }
 
+    /**
+     * 沿表达式和局部赋值判断是否存在运行时才可确定的下标。
+     *
+     * @param expression 要解析或求值的表达式
+     * @param localAssignments 脚本中允许追踪的局部赋值表达式
+     * @param visiting 当前递归路径上的标识，用于检查循环
+     * @return 出现动态索引时为 true
+     */
     private boolean usesDynamicIndex(
             String expression,
             Map<String, String> localAssignments,
@@ -813,6 +946,12 @@ public class RuleFieldAnalyzer {
         return false;
     }
 
+    /**
+     * 在识别引用或局部变量前移除表达式的外层圆括号。
+     *
+     * @param value 待检查的原始字段值
+     * @return 适合后续类型分析的表达式文本
+     */
     private String trimOuterParentheses(String value) {
         String current = value;
         while (current != null && current.length() >= 2
@@ -822,6 +961,12 @@ public class RuleFieldAnalyzer {
         return current;
     }
 
+    /**
+     * 当脚本读取的下级属性不存在时补充字段定位问题。
+     *
+     * @param diagnostics 接收解析问题的诊断列表
+     * @param inputPath 无法在输入结构中找到的属性路径
+     */
     private void addMissingDescendantDiagnostic(
             List<RuleValidationIssue> diagnostics, String inputPath) {
         RuleValidationIssue issue = RuleValidationIssue.error(
@@ -832,6 +977,13 @@ public class RuleFieldAnalyzer {
         addDiagnosticIfAbsent(diagnostics, issue);
     }
 
+    /**
+     * 为只知道整体对象而无法核实下级路径的输入追加说明。
+     *
+     * @param diagnostics 接收解析问题的诊断列表
+     * @param path 字段在对象结构中的访问路径
+     * @param message 展示给设计器的诊断说明
+     */
     private void addOpenShapeDiagnostic(
             List<RuleValidationIssue> diagnostics,
             String path,
@@ -841,6 +993,14 @@ public class RuleFieldAnalyzer {
                 "$.script." + (path == null ? "" : path), message));
     }
 
+    /**
+     * 在外数多步配置的指定位置记录字段解析问题。
+     *
+     * @param diagnostics 接收解析问题的诊断列表
+     * @param code 接口链路结构诊断编码
+     * @param path 字段在对象结构中的访问路径
+     * @param message 展示给设计器的诊断说明
+     */
     private void addApiChainDiagnostic(
             List<RuleValidationIssue> diagnostics,
             String code,
@@ -850,6 +1010,12 @@ public class RuleFieldAnalyzer {
                 diagnostics, RuleValidationIssue.error(code, path, message));
     }
 
+    /**
+     * 将其他解析阶段发现的问题合入当前结果，避免重复报错。
+     *
+     * @param diagnostics 接收解析问题的诊断列表
+     * @param additions 需要并入的新增问题
+     */
     private void mergeDiagnostics(
             List<RuleValidationIssue> diagnostics,
             List<RuleValidationIssue> additions) {
@@ -858,6 +1024,12 @@ public class RuleFieldAnalyzer {
         }
     }
 
+    /**
+     * 检查现有问题后只追加尚未收录的诊断。
+     *
+     * @param diagnostics 接收解析问题的诊断列表
+     * @param addition 待检查的单条问题
+     */
     private void addDiagnosticIfAbsent(
             List<RuleValidationIssue> diagnostics,
             RuleValidationIssue addition) {
@@ -871,6 +1043,13 @@ public class RuleFieldAnalyzer {
         diagnostics.add(addition);
     }
 
+    /**
+     * 从完整字段名中去除指定根路径，供对象内部属性查找。
+     *
+     * @param fullPath 完整的脚本字段路径
+     * @param root 所属对象的根引用名
+     * @return 对象内的相对访问路径
+     */
     private String relativePath(String fullPath, String root) {
         String path = trimToNull(fullPath);
         String scriptRoot = trimToNull(root);
@@ -884,11 +1063,23 @@ public class RuleFieldAnalyzer {
                 ? path.substring(scriptRoot.length() + 1) : null;
     }
 
+    /**
+     * 将带索引的脚本访问路径整理为结构索引可匹配的形式。
+     *
+     * @param path 字段在对象结构中的访问路径
+     * @return 用于对照数组元素结构的规范路径
+     */
     private String normalizeIndexedPath(String path) {
         String value = trimToNull(path);
         return value == null ? null : value.replaceAll("\\[[^\\]]*]", "[]");
     }
 
+    /**
+     * 判断字段是否需要按容器继续展开。
+     *
+     * @param type 字段类型标记
+     * @return 对象或列表类型时为 true
+     */
     private boolean isObjectOrList(String type) {
         String value = trimToNull(type);
         if (value == null) {
@@ -900,6 +1091,14 @@ public class RuleFieldAnalyzer {
                 || "SET".equals(normalized);
     }
 
+    /**
+     * 检查结构引用的项目范围，全局资源或未指定筛选项目时按兼容范围处理。
+     *
+     * @param scope 全局或项目作用域
+     * @param resourceProjectId 目标资源所在项目主键
+     * @param projectId 当前业务所属项目主键
+     * @return 可在本次解析范围内读取时为 true
+     */
     private boolean resourceAvailable(
             String scope, Long resourceProjectId, Long projectId) {
         return RuleVariableService.SCOPE_GLOBAL.equalsIgnoreCase(
@@ -908,11 +1107,23 @@ public class RuleFieldAnalyzer {
                 || Objects.equals(resourceProjectId, projectId);
     }
 
+    /**
+     * 从 JSON Schema 扩展属性取回引擎类型。
+     *
+     * @param schema 当前节点的 JSON Schema
+     * @return x-rule-type 的文本值，缺失或类型不符时为空
+     */
     private String shapeType(Map<String, Object> schema) {
         Object ruleType = schema == null ? null : schema.get("x-rule-type");
         return ruleType instanceof String ? (String) ruleType : null;
     }
 
+    /**
+     * 将引擎类型映射为 JSON 类型，日期附加格式并保留原规则类型扩展。
+     *
+     * @param type 字段类型标记
+     * @return 描述单个属性的结构映射
+     */
     private Map<String, Object> propertySchema(String type) {
         String ruleType = trimToNull(type);
         ruleType = ruleType == null ? "OBJECT" : ruleType.toUpperCase(Locale.ROOT);
@@ -935,6 +1146,13 @@ public class RuleFieldAnalyzer {
         return schema;
     }
 
+    /**
+     * 依据显式标识展开脚本输入中可确认的受管来源。
+     *
+     * @param inputFields 当前规则的输入字段定义
+     * @param varMetaMap 已加载的变量元数据索引
+     * @return 脚本运行需要调用方提供的字段清单
+     */
     private List<RuleDefinitionInputField> expandStableScriptInputFields(
             List<RuleDefinitionInputField> inputFields,
             Map<String, Map<String, Object>> varMetaMap) {
@@ -960,7 +1178,13 @@ public class RuleFieldAnalyzer {
         return result;
     }
 
-    /** 将模型或变量入口字段递归展开到 INPUT / DATA_OBJECT 叶子。 */
+    /**
+     * 将模型或变量引用递归展开到输入变量与数据对象叶子。
+     *
+     * @param fields 本次处理的字段集合
+     * @param projectId 当前业务所属项目主键
+     * @return 业务调用需要直接提供的输入定义
+     */
     public List<RuleDefinitionInputField> resolveInputFields(List<RuleDefinitionInputField> fields, Long projectId) {
         if (fields == null || fields.isEmpty()) {
             return Collections.emptyList();
@@ -974,12 +1198,24 @@ public class RuleFieldAnalyzer {
         return expandModelInputFields(prepared, varMetaMap);
     }
 
-    /** 用同一展开算法消费冻结目录；该局部解析器没有任何实时Mapper。 */
+    /**
+     * 仅按制品冻结目录展开模型输入依赖，不访问当前业务表。
+     *
+     * @param root 待分析的冻结根模型
+     * @param snapshot 当前执行目标的冻结运行时快照
+     * @return 该模型版本所需的外部输入
+     */
     public List<RuleDefinitionInputField> resolveFrozenModelInputFields(RuleModel root,
             com.hengshucredit.rule.server.artifact.ArtifactRuntimeSnapshotService.RuntimeSnapshot snapshot) {
         Map<Long, RuleModel> models = new LinkedHashMap<>();
         snapshot.getModels().forEach(model -> models.put(model.getId(), model));
         RuleFieldAnalyzer frozen = new RuleFieldAnalyzer() {
+            /**
+             * 在冻结解析器内从快照目录取得模型字段，避免实时查询。
+             *
+             * @param id 冻结模型主键
+             * @return 该模型在本制品中的输入配置
+             */
             @Override protected List<RuleModelInputField> loadModelInputFields(Long id) {
                 RuleModel model = models.get(id);
                 if (model == null || model.getInputFields() == null) throw new IllegalArgumentException("冻结模型输入不存在: " + id);
@@ -1053,11 +1289,18 @@ public class RuleFieldAnalyzer {
         return frozen.expandModelInputFields(inputs, metadata);
     }
 
+    /**
+     * 提取快照中的字段属性，用于统一分析冻结和实时引用。
+     *
+     * @param value 制品内的字段或资源对象
+     * @return 冻结实体的元数据映射
+     */
     private static Map<String, Object> frozenBeanMetadata(Object value) {
         return com.hengshucredit.rule.server.artifact.CanonicalJson.readMap(
                 com.hengshucredit.rule.server.artifact.CanonicalJson.write(value));
     }
 
+    /** 一次字段解析的只读结果，供预览、预检和制品构建复用。区分局部输出、受管引用及可公开的字段结构。 */
     public static class ResolvedFields {
         private final List<RuleDefinitionInputField> inputFields;
         private final List<RuleDefinitionOutputField> outputFields;
@@ -1067,12 +1310,28 @@ public class RuleFieldAnalyzer {
         private final Map<String, Object> outputPropertySchemas;
         private final String snapshotModelType;
 
+        /**
+         * 只指定输入与输出时构造基础结果，其他诊断和结构信息使用空集合。
+         *
+         * @param inputFields 当前规则的输入字段定义
+         * @param outputFields 规则输出字段配置
+         */
         public ResolvedFields(List<RuleDefinitionInputField> inputFields,
                               List<RuleDefinitionOutputField> outputFields) {
             this(inputFields, outputFields, Collections.emptyList(), Collections.emptySet(),
                     Collections.emptyMap(), Collections.emptyMap(), null);
         }
 
+        /**
+         * 为字段及其校验、局部输出和属性结构建立统一结果，未显式指定快照模型类型。
+         *
+         * @param inputFields 当前规则的输入字段定义
+         * @param outputFields 规则输出字段配置
+         * @param diagnostics 接收解析问题的诊断列表
+         * @param localOutputNames 记录脚本本地输出名称的集合
+         * @param inputPropertySchemas 按属性路径索引的输入字段结构
+         * @param outputPropertySchemas 按输出属性名索引的字段结构
+         */
         public ResolvedFields(List<RuleDefinitionInputField> inputFields,
                               List<RuleDefinitionOutputField> outputFields,
                               List<RuleValidationIssue> diagnostics,
@@ -1083,6 +1342,17 @@ public class RuleFieldAnalyzer {
                     inputPropertySchemas, outputPropertySchemas, null);
         }
 
+        /**
+         * 复制输入输出、诊断和嵌套结构，保留生成该结果的快照模型类别。
+         *
+         * @param inputFields 当前规则的输入字段定义
+         * @param outputFields 规则输出字段配置
+         * @param diagnostics 接收解析问题的诊断列表
+         * @param localOutputNames 记录脚本本地输出名称的集合
+         * @param inputPropertySchemas 按属性路径索引的输入字段结构
+         * @param outputPropertySchemas 按输出属性名索引的字段结构
+         * @param snapshotModelType 用于还原快照的原始决策模型类型
+         */
         public ResolvedFields(List<RuleDefinitionInputField> inputFields,
                               List<RuleDefinitionOutputField> outputFields,
                               List<RuleValidationIssue> diagnostics,
@@ -1101,34 +1371,75 @@ public class RuleFieldAnalyzer {
             this.snapshotModelType = snapshotModelType;
         }
 
+        /**
+         * 读取解析后需要提供的输入定义。
+         *
+         * @return 只读输入字段列表
+         */
         public List<RuleDefinitionInputField> getInputFields() {
             return inputFields;
         }
 
+        /**
+         * 获取本次分析确认的业务输出。
+         *
+         * @return 只读输出字段列表
+         */
         public List<RuleDefinitionOutputField> getOutputFields() {
             return outputFields;
         }
 
+        /**
+         * 查看解析过程中的定位信息。
+         *
+         * @return 引用缺失、结构冲突等诊断清单
+         */
         public List<RuleValidationIssue> getDiagnostics() {
             return diagnostics;
         }
 
+        /**
+         * 读取当前规则局部生成的输出名称。
+         *
+         * @return 用于识别非目录输出的只读名称集合
+         */
         public Set<String> getLocalOutputNames() {
             return localOutputNames;
         }
 
+        /**
+         * 获取建模输入的结构定义。
+         *
+         * @return 按输入属性名称索引的只读映射
+         */
         public Map<String, Object> getInputPropertySchemas() {
             return inputPropertySchemas;
         }
 
+        /**
+         * 读取输出契约所需的属性结构。
+         *
+         * @return 按输出名称索引的只读映射
+         */
         public Map<String, Object> getOutputPropertySchemas() {
             return outputPropertySchemas;
         }
 
+        /**
+         * 读取本次字段信息对应的制品模型类型。
+         *
+         * @return 快照记录的类型，没有相关信息时为空
+         */
         public String getSnapshotModelType() {
             return snapshotModelType;
         }
 
+        /**
+         * 排除已绑定主键或引用类型的输出后，再按实际脚本名核对本地输出。
+         *
+         * @param field 当前处理的字段定义
+         * @return 仅未绑定资源且名称已登记的局部输出返回 true
+         */
         public boolean isLocalOutput(RuleDefinitionOutputField field) {
             if (field == null) {
                 return false;
@@ -1141,12 +1452,25 @@ public class RuleFieldAnalyzer {
             return name != null && localOutputNames.contains(name);
         }
 
+        /**
+         * 复制字段或诊断清单并禁止在原集合上增删。
+         *
+         * @param <T> 集合内元素类型
+         * @param values 需要保护的原列表
+         * @return 保持元素次序的只读列表，缺省时返回空列表
+         */
         private static <T> List<T> immutableList(List<T> values) {
             return values == null || values.isEmpty()
                     ? Collections.emptyList()
                     : Collections.unmodifiableList(new ArrayList<>(values));
         }
 
+        /**
+         * 递归复制属性结构并将各级映射转为只读。
+         *
+         * @param values 本次分析收集的原始结构
+         * @return 保持属性顺序的结构快照
+         */
         private static Map<String, Object> immutableMap(Map<String, Object> values) {
             if (values == null || values.isEmpty()) {
                 return Collections.emptyMap();
@@ -1158,6 +1482,12 @@ public class RuleFieldAnalyzer {
             return Collections.unmodifiableMap(snapshot);
         }
 
+        /**
+         * 将嵌套映射或集合转换为独立只读结构，标量直接保留。
+         *
+         * @param value 待检查的原始字段值
+         * @return 安全共享的属性节点
+         */
         private static Object immutableValue(Object value) {
             if (value instanceof Map) {
                 Map<?, ?> source = (Map<?, ?>) value;
@@ -1188,9 +1518,10 @@ public class RuleFieldAnalyzer {
     }
 
     /**
-     * 从 rule_variable 和 rule_data_object_field 表中查询变量元信息，
-     * 构造 varCode（小写） -> {varLabel, varType, scriptName, id} 的映射。
-     * 优先使用 scriptName 匹配；若 scriptName 为空则用 varCode 匹配。
+     * 汇集项目与全局的变量、对象字段和模型输出元数据。索引用于解析，持久引用仍核对资源类型和主键。
+     *
+     * @param projectId 当前业务所属项目主键
+     * @return 包含主键、脚本路径、类型与来源的字段元数据表
      */
     private Map<String, Map<String, Object>> buildVarMetaMap(Long projectId) {
         Map<String, Map<String, Object>> map = new HashMap<>();
@@ -1306,6 +1637,12 @@ public class RuleFieldAnalyzer {
         return map;
     }
 
+    /**
+     * 将模型的输出字段及其所属模型主键补充到引用目录。
+     *
+     * @param map 目标元数据索引
+     * @param models 当前项目可引用的模型集合
+     */
     private void appendModelOutputMeta(Map<String, Map<String, Object>> map, List<RuleModel> models) {
         if (models == null || models.isEmpty() || modelOutputFieldMapper == null) {
             return;
@@ -1352,7 +1689,10 @@ public class RuleFieldAnalyzer {
     }
 
     /**
-     * 获取普通变量的匹配键：优先 scriptName（小写），否则 varCode（小写）
+     * 为变量建立内部查找键，优先使用脚本名，其次使用原编码，不回写名称。
+     *
+     * @param v 待登记的变量实体
+     * @return 内部小写查找键，没有可用名称时为空
      */
     private String getVarKey(RuleVariable v) {
         if (v.getScriptName() != null && !v.getScriptName().isEmpty()) {
@@ -1365,8 +1705,10 @@ public class RuleFieldAnalyzer {
     }
 
     /**
-     * 获取数据对象字段的匹配键：格式为 "对象scriptName.字段scriptName"
-     * 先尝试精确匹配 scriptName，若字段本身无 scriptName 则用 varCode
+     * 为对象字段建立内部查找键，优先采用脚本引用名，未配置时采用字段编码。
+     *
+     * @param f 待登记的对象字段
+     * @return 内部小写查找键，无法确定时为空
      */
     private String getFieldKey(RuleDataObjectField f) {
         if (f.getScriptName() != null && !f.getScriptName().isEmpty()) {
@@ -1379,8 +1721,10 @@ public class RuleFieldAnalyzer {
     }
 
     /**
-     * 用变量元信息丰富字段：fieldLabel / varType / scriptName / varId。
-     * 只按已有的 ID 和引用类型补齐显示信息。
+     * 按输入已有主键与类型补齐显示名、脚本名和字段类型，不用可变名称推断主键。
+     *
+     * @param field 当前处理的字段定义
+     * @param varMetaMap 已加载的变量元数据索引
      */
     private void enrichFieldFromMeta(RuleDefinitionInputField field,
             Map<String, Map<String, Object>> varMetaMap) {
@@ -1405,7 +1749,10 @@ public class RuleFieldAnalyzer {
     }
 
     /**
-     * 用变量元信息丰富输出字段。
+     * 根据输出的引用类型及资源主键查找对应元数据，再补全展示和类型属性。
+     *
+     * @param field 当前处理的字段定义
+     * @param varMetaMap 已加载的变量元数据索引
      */
     private void enrichFieldFromMeta(RuleDefinitionOutputField field,
             Map<String, Map<String, Object>> varMetaMap) {
@@ -1429,9 +1776,12 @@ public class RuleFieldAnalyzer {
     }
 
     /**
-     * 展开输入字段：把非最原始（依赖其他变量/模型的）字段穿透到最底层依赖字段。
-     * 规则输入仅应展示业务系统真正需要提供的原始字段，因此模型输出、DB/API/计算等
-     * 派生变量会被展开为其底层依赖，递归直到 INPUT/CONSTANT/DATA_OBJECT 等叶子字段。
+     * 在元数据中同时匹配规范引用类型与资源主键，避免变量和模型输出主键相同时取错记录。
+     *
+     * @param varId 已持久化的引用主键
+     * @param refType 必须与引用主键配对的资源类型
+     * @param varMetaMap 已加载的变量元数据索引
+     * @return 准确匹配的字段元数据，条件不足或未找到时为空
      */
     private Map<String, Object> findMetaById(Long varId, String refType, Map<String, Map<String, Object>> varMetaMap) {
         if (varId == null || normalizeRefType(refType) == null
@@ -1452,6 +1802,14 @@ public class RuleFieldAnalyzer {
         return null;
     }
 
+    /**
+     * 比较同一查找键下候选变量与现有目录项的项目归属。
+     *
+     * @param candidate 准备加入目录的变量
+     * @param existing 当前查找键已有的元数据
+     * @param projectId 本次字段分析所在项目
+     * @return 应优先采用当前候选变量时为 true
+     */
     private boolean preferVariableMetadata(RuleVariable candidate,
             Map<String, Object> existing, Long projectId) {
         if (candidate == null || existing == null) return false;
@@ -1464,6 +1822,13 @@ public class RuleFieldAnalyzer {
                 && ((Number) existingProject).longValue() != projectId;
     }
 
+    /**
+     * 顺着模型输入及变量来源递归展开调用方需要直接提供的依赖。
+     *
+     * @param inputFields 当前规则的输入字段定义
+     * @param varMetaMap 已加载的变量元数据索引
+     * @return 去重后的外部输入字段
+     */
     private List<RuleDefinitionInputField> expandModelInputFields(List<RuleDefinitionInputField> inputFields,
             Map<String, Map<String, Object>> varMetaMap) {
         List<RuleDefinitionInputField> result = new ArrayList<>();
@@ -1475,6 +1840,12 @@ public class RuleFieldAnalyzer {
         return result;
     }
 
+    /**
+     * 复制输入映射和约束，避免展开子规则时修改原快照。
+     *
+     * @param source 待复制的字段定义
+     * @return 独立的规则输入字段对象
+     */
     private RuleDefinitionInputField copyDefinitionInputField(RuleDefinitionInputField source) {
         RuleDefinitionInputField field = new RuleDefinitionInputField();
         field.setVarId(source.getVarId());
@@ -1495,6 +1866,12 @@ public class RuleFieldAnalyzer {
         return field;
     }
 
+    /**
+     * 将输出引用及字段元信息复制到当前分析使用的记录。
+     *
+     * @param source 待复制的字段定义
+     * @return 独立的输出字段对象
+     */
     private RuleDefinitionOutputField copyDefinitionOutputField(RuleDefinitionOutputField source) {
         RuleDefinitionOutputField field = new RuleDefinitionOutputField();
         field.setVarId(source.getVarId());
@@ -1510,6 +1887,12 @@ public class RuleFieldAnalyzer {
         return field;
     }
 
+    /**
+     * 将多处引用产生的重复输出合并并保持发现顺序。
+     *
+     * @param fields 本次处理的字段集合
+     * @return 保留实际返回字段的输出列表
+     */
     private List<RuleDefinitionOutputField> deduplicateOutputFields(List<RuleDefinitionOutputField> fields) {
         Map<String, RuleDefinitionOutputField> dedup = new LinkedHashMap<>();
         for (RuleDefinitionOutputField field : fields) {
@@ -1524,6 +1907,13 @@ public class RuleFieldAnalyzer {
         return new ArrayList<>(dedup.values());
     }
 
+    /**
+     * 只保留去重后仍存在的脚本局部输出。
+     *
+     * @param retainedOutputs 去重后保留的输出定义
+     * @param localCandidates 分析时标记为局部输出的候选实例
+     * @return 实际可公开的局部结果名称集合
+     */
     private Set<String> retainedLocalOutputNames(
             List<RuleDefinitionOutputField> retainedOutputs,
             Set<RuleDefinitionOutputField> localCandidates) {
@@ -1543,6 +1933,13 @@ public class RuleFieldAnalyzer {
         return names;
     }
 
+    /**
+     * 排除与已声明输出使用同一脚本名的输入候选，防止要求调用方重复填写计算结果。
+     *
+     * @param inputFields 当前规则的输入字段定义
+     * @param outputFields 规则输出字段配置
+     * @return 过滤后的输入字段列表
+     */
     private List<RuleDefinitionInputField> removeOutputFields(List<RuleDefinitionInputField> inputFields,
             List<RuleDefinitionOutputField> outputFields) {
         if (inputFields == null || inputFields.isEmpty() || outputFields == null || outputFields.isEmpty()) {
@@ -1568,6 +1965,15 @@ public class RuleFieldAnalyzer {
         return result;
     }
 
+    /**
+     * 识别字段来源并递归展开模型、计算或外部依赖，用访问集合阻止重复遍历。
+     *
+     * @param field 当前处理的字段定义
+     * @param varMetaMap 已加载的变量元数据索引
+     * @param seen 记录已处理标识的去重集合
+     * @param visited 已处理的节点集合，用于避免重复遍历
+     * @param result 接收本次递归展开的输入字段
+     */
     private void expandFieldRecursive(RuleDefinitionInputField field,
             Map<String, Map<String, Object>> varMetaMap,
             Set<String> seen, Set<String> visited,
@@ -1667,6 +2073,12 @@ public class RuleFieldAnalyzer {
         visited.remove(visitKey);
     }
 
+    /**
+     * 将已核实的资源元数据投影为规则输入，保留引用身份和样本信息。
+     *
+     * @param meta 引用资源的字段元数据
+     * @return 可参与后续展开的输入定义
+     */
     private RuleDefinitionInputField inputFieldFromMeta(Map<String, Object> meta) {
         RuleDefinitionInputField field = new RuleDefinitionInputField();
         field.setVarId((Long) meta.get("id"));
@@ -1684,6 +2096,16 @@ public class RuleFieldAnalyzer {
         return field;
     }
 
+    /**
+     * 由模型或模型输出主键定位所属模型，逐个展开其输入依赖并追加到目标列表。
+     *
+     * @param field 当前处理的字段定义
+     * @param meta 引用资源的字段元数据
+     * @param varMetaMap 已加载的变量元数据索引
+     * @param seen 记录已处理标识的去重集合
+     * @param visited 已处理的节点集合，用于避免重复遍历
+     * @param result 接收本次递归展开的输入字段
+     */
     private void expandModelOrOutputFields(RuleDefinitionInputField field, Map<String, Object> meta,
             Map<String, Map<String, Object>> varMetaMap, Set<String> seen, Set<String> visited,
             List<RuleDefinitionInputField> result) {
@@ -1723,7 +2145,10 @@ public class RuleFieldAnalyzer {
     }
 
     /**
-     * 加载模型输入字段。抽成独立方法便于测试覆盖（子类重写或注入 mapper）。
+     * 加载模型的输入字段，独立入口允许冻结快照解析器替换数据库读取。
+     *
+     * @param modelId 模型主键
+     * @return 当前模型的输入字段列表
      */
     protected List<RuleModelInputField> loadModelInputFields(Long modelId) {
         if (modelInputFieldMapper == null || modelId == null) {
@@ -1737,6 +2162,13 @@ public class RuleFieldAnalyzer {
                         .orderByAsc(RuleModelInputField::getId));
     }
 
+    /**
+     * MODEL 直接使用模型主键，MODEL_OUTPUT 由输出元数据或输出字段记录回查模型。
+     *
+     * @param field 当前处理的字段定义
+     * @param meta 引用资源的字段元数据
+     * @return 所属模型主键，不属于模型引用或未找到时为空
+     */
     private Long resolveModelId(RuleDefinitionInputField field, Map<String, Object> meta) {
         String refType = normalizeRefType(field.getRefType());
         if ("MODEL".equals(refType)) {
@@ -1756,6 +2188,16 @@ public class RuleFieldAnalyzer {
         return null;
     }
 
+    /**
+     * 根据变量来源配置补齐调用上游所需的字段，递归解析各层引用并去重。
+     *
+     * @param field 当前处理的字段定义
+     * @param meta 引用资源的字段元数据
+     * @param varMetaMap 已加载的变量元数据索引
+     * @param seen 记录已处理标识的去重集合
+     * @param visited 已处理的节点集合，用于避免重复遍历
+     * @param result 接收本次递归展开的输入字段
+     */
     private void expandSourceVariableFields(RuleDefinitionInputField field, Map<String, Object> meta,
             Map<String, Map<String, Object>> varMetaMap, Set<String> seen, Set<String> visited,
             List<RuleDefinitionInputField> result) {
@@ -1834,6 +2276,12 @@ public class RuleFieldAnalyzer {
         }
     }
 
+    /**
+     * 将变量默认值、示例和有效值等取值提示补充到输入定义。
+     *
+     * @param field 当前处理的字段定义
+     * @param meta 引用资源的字段元数据
+     */
     private void applySampleValuesFromMeta(RuleDefinitionInputField field, Map<String, Object> meta) {
         if (field == null || meta == null) {
             return;
@@ -1846,6 +2294,13 @@ public class RuleFieldAnalyzer {
         }
     }
 
+    /**
+     * 从名单查询配置中提取所有显式依赖，供准备测试参数和执行输入。
+     *
+     * @param field 当前处理的字段定义
+     * @param varMetaMap 已加载的变量元数据索引
+     * @return 该名单匹配需要的上游字段列表
+     */
     private List<RuleDefinitionInputField> buildListDependencyFields(
             RuleDefinitionInputField field,
             Map<String, Map<String, Object>> varMetaMap) {
@@ -1897,6 +2352,13 @@ public class RuleFieldAnalyzer {
                 : Collections.singletonList(legacy);
     }
 
+    /**
+     * 兼容单一名单取值字段的配置，按引用信息定位依赖。
+     *
+     * @param field 当前处理的字段定义
+     * @param varMetaMap 已加载的变量元数据索引
+     * @return 对应的输入字段，未配置可用引用时为空
+     */
     private RuleDefinitionInputField buildListDependencyField(RuleDefinitionInputField field,
             Map<String, Map<String, Object>> varMetaMap) {
         Map<String, Object> meta = findFieldMeta(field, varMetaMap);
@@ -1923,6 +2385,13 @@ public class RuleFieldAnalyzer {
         return dependency;
     }
 
+    /**
+     * 从现有字段的引用主键和类型查找原始元数据。
+     *
+     * @param field 当前处理的字段定义
+     * @param varMetaMap 已加载的变量元数据索引
+     * @return 对应资源的元数据，无法确认时为空
+     */
     private Map<String, Object> findFieldMeta(RuleDefinitionInputField field, Map<String, Map<String, Object>> varMetaMap) {
         String scriptName = trimToNull(field.getScriptName());
         if (scriptName != null) {
@@ -1935,6 +2404,12 @@ public class RuleFieldAnalyzer {
         return fieldName != null ? varMetaMap.get(fieldName.toLowerCase()) : null;
     }
 
+    /**
+     * 尝试解析可选的来源或模型配置。
+     *
+     * @param json 配置原文
+     * @return 可读取的 JSON 对象，内容为空或解析失败时按缺省处理
+     */
     private JSONObject parseObject(String json) {
         if (json == null || json.trim().isEmpty()) {
             return new JSONObject();
@@ -1946,6 +2421,12 @@ public class RuleFieldAnalyzer {
         }
     }
 
+    /**
+     * 把单个模型特征映射为规则侧输入字段，保留取值约束。
+     *
+     * @param modelField 模型输入特征配置
+     * @return 匹配该特征的规则输入定义
+     */
     private RuleDefinitionInputField copyModelInputField(RuleModelInputField modelField) {
         RuleDefinitionInputField field = new RuleDefinitionInputField();
         String scriptName = firstNonBlank(modelField.getScriptName(), modelField.getFieldName());
@@ -1965,6 +2446,12 @@ public class RuleFieldAnalyzer {
         return field;
     }
 
+    /**
+     * 提取模型特征来源和默认表达式涉及的多个上游输入。
+     *
+     * @param modelField 含来源和默认操作数的模型特征
+     * @return 实际需要解析的规则字段列表
+     */
     private List<RuleDefinitionInputField> copyModelInputFields(RuleModelInputField modelField) {
         List<JSONObject> operands = new ArrayList<>();
         collectReferenceOperands(parseObject(modelField.getSourceOperand()), operands);
@@ -1996,6 +2483,12 @@ public class RuleFieldAnalyzer {
         return fields;
     }
 
+    /**
+     * 递归检查操作数本身及其子项，把字段引用追加到收集结果。
+     *
+     * @param operand 需要解析的结构化操作数
+     * @param result 接收显式引用操作数的列表
+     */
     private void collectReferenceOperands(JSONObject operand, List<JSONObject> result) {
         if (operand == null) return;
         String kind = operand.getString("kind");
@@ -2012,6 +2505,12 @@ public class RuleFieldAnalyzer {
         } else if ("CAST".equals(kind)) collectReferenceOperands(operand.getJSONObject("operand"), result);
     }
 
+    /**
+     * 按顺序处理一组嵌套操作数，将引用汇入同一集合。
+     *
+     * @param operands 函数参数或运算子项
+     * @param result 接收显式引用操作数的列表
+     */
     private void collectReferenceOperands(JSONArray operands, List<JSONObject> result) {
         if (operands == null) return;
         for (int i = 0; i < operands.size(); i++) {
@@ -2019,6 +2518,12 @@ public class RuleFieldAnalyzer {
         }
     }
 
+    /**
+     * 展开运算项并收集其中使用的受管字段引用。
+     *
+     * @param terms 表达式的运算项数组
+     * @param result 接收引用操作数的列表
+     */
     private void collectOperationTerms(JSONArray terms, List<JSONObject> result) {
         if (terms == null) return;
         for (int i = 0; i < terms.size(); i++) {
@@ -2027,6 +2532,13 @@ public class RuleFieldAnalyzer {
         }
     }
 
+    /**
+     * 在目标集合尚未包含同一字段时追加，维护已收录标识集合。
+     *
+     * @param fields 本次处理的字段集合
+     * @param seen 记录已处理标识的去重集合
+     * @param field 当前处理的字段定义
+     */
     private void addInputFieldIfAbsent(List<RuleDefinitionInputField> fields, Set<String> seen, RuleDefinitionInputField field) {
         String normalized = inputFieldKey(field);
         if ("NAME:".equals(normalized)) return;
@@ -2042,7 +2554,14 @@ public class RuleFieldAnalyzer {
         }
     }
 
-    /** 显式动作和 API 结果引用复用 API 变量的上游入参展开，结果本身不属于外部入参。 */
+    /**
+     * 显式外数动作和结果引用复用接口变量的来源展开，外数结果本身不作为外部输入。
+     *
+     * @param modelJson 待解析的规则模型 JSON 原文
+     * @param projectId 当前业务所属项目主键
+     * @param metadata 本次已核实的字段元数据索引
+     * @return 调用接口前需要准备的上游字段
+     */
     List<RuleDefinitionInputField> resolveDirectApiInputFields(String modelJson, Long projectId,
                                                              Map<String, Map<String, Object>> metadata) {
         List<RuleDefinitionInputField> result = new ArrayList<>();
@@ -2058,6 +2577,12 @@ public class RuleFieldAnalyzer {
         return result;
     }
 
+    /**
+     * 继承子规则字段校验设置，当前规则显式覆盖时保留其选择，包括明确清空的配置。
+     *
+     * @param outer 当前规则的输入配置
+     * @param inherited 子规则提供的已有校验配置
+     */
     private void mergeInputValidation(RuleDefinitionInputField outer, RuleDefinitionInputField inherited) {
         if (outer == null || inherited == null || Integer.valueOf(1).equals(outer.getValidationOverride())) {
             return;
@@ -2071,6 +2596,12 @@ public class RuleFieldAnalyzer {
         outer.setValidationOverride(0);
     }
 
+    /**
+     * 读取已保存输入并建立定位索引，供字段刷新时沿用校验与取值设置。
+     *
+     * @param definitionId 规则定义主键
+     * @return 按字段身份排列的现有输入映射
+     */
     private Map<String, RuleDefinitionInputField> getExistingInputFieldMap(Long definitionId) {
         Map<String, RuleDefinitionInputField> result = new HashMap<>();
         List<RuleDefinitionInputField> fields = inputFieldMapper.selectList(
@@ -2083,6 +2614,12 @@ public class RuleFieldAnalyzer {
         return result;
     }
 
+    /**
+     * 按字段身份合入历史版本输入，同一引用出现路径或类型差异时拒绝合并。
+     *
+     * @param inputs 接收历史字段的输入集合
+     * @param historical 来自历史版本的输入记录
+     */
     private void mergeVersionInputs(List<RuleDefinitionInputField> inputs, List<RuleDefinitionInputField> historical) {
         if (historical.isEmpty()) return;
         Map<String, RuleDefinitionInputField> byId = new LinkedHashMap<>();
@@ -2097,6 +2634,12 @@ public class RuleFieldAnalyzer {
         }
     }
 
+    /**
+     * 为输入字段选择去重键，有引用身份时优先按类型和主键区分。
+     *
+     * @param field 当前处理的字段定义
+     * @return 稳定引用键或无绑定字段的名称键
+     */
     private String inputFieldKey(RuleDefinitionInputField field) {
         String refType = normalizeRefType(field.getRefType());
         if (refType != null && field.getVarId() != null) {
@@ -2106,6 +2649,12 @@ public class RuleFieldAnalyzer {
         return "NAME:" + (name == null ? "" : name.toLowerCase());
     }
 
+    /**
+     * 解析并按原顺序去重校验规则主键，兼容历史空值和损坏配置。
+     *
+     * @param json 字段的校验规则主键数组
+     * @return 可直接写入的 JSON 数组文本，无有效结果时为空数组
+     */
     private String normalizeValidationRuleIds(String json) {
         if (json == null || json.trim().isEmpty()) return "[]";
         try {
@@ -2116,6 +2665,12 @@ public class RuleFieldAnalyzer {
         }
     }
 
+    /**
+     * 从规则模型建立显式资源引用索引，供字段还原其绑定身份。
+     *
+     * @param modelJson 待解析的规则模型 JSON 原文
+     * @return 模型中已保存的主键及引用类型
+     */
     private Map<String, FieldRef> collectExplicitRefs(String modelJson) {
         Map<String, FieldRef> refs = new HashMap<>();
         try {
@@ -2127,6 +2682,12 @@ public class RuleFieldAnalyzer {
         return refs;
     }
 
+    /**
+     * 遍历对象和数组，收集设计器保存的显式引用与脚本变量映射。
+     *
+     * @param node 待检查的模型节点
+     * @param refs 记录模型显式引用的索引
+     */
     private void collectExplicitRefsRecursive(Object node, Map<String, FieldRef> refs) {
         if (node instanceof JSONObject) {
             JSONObject obj = (JSONObject) node;
@@ -2169,6 +2730,15 @@ public class RuleFieldAnalyzer {
         }
     }
 
+    /**
+     * 从指定属性组提取模型节点中的编码、主键和引用类型并登记。
+     *
+     * @param refs 记录模型显式引用的索引
+     * @param obj 正在遍历的模型对象
+     * @param codeField 保存字段名的属性
+     * @param idField 保存引用主键的属性
+     * @param refTypeField 保存引用类型的属性
+     */
     private void addExplicitFieldRef(Map<String, FieldRef> refs, JSONObject obj, String codeField,
                                      String idField, String refTypeField) {
         Long refId = obj.containsKey(idField) ? obj.getLong(idField) : null;
@@ -2176,6 +2746,14 @@ public class RuleFieldAnalyzer {
         addExplicitRef(refs, obj.getString(codeField), refId, normalizeRefType(obj.getString(refTypeField)));
     }
 
+    /**
+     * 将字段文本与模型明确提供的引用主键及类型一起登记，供当前模型解析使用。
+     *
+     * @param refs 记录模型显式引用的索引
+     * @param code 模型节点保存的字段标识文本
+     * @param refId 按引用类型解释的业务资源主键
+     * @param refType 必须与引用主键配对的资源类型
+     */
     private void addExplicitRef(Map<String, FieldRef> refs, String code, Long refId, String refType) {
         String key = trimToNull(code);
         if (key != null && refId != null) {
@@ -2184,6 +2762,12 @@ public class RuleFieldAnalyzer {
         }
     }
 
+    /**
+     * 把模型中已保存的显式引用还原到输入字段，保留实际资源类型。
+     *
+     * @param field 当前处理的字段定义
+     * @param explicitRefMap 模型中显式保存的字段引用索引
+     */
     private void applyExplicitRef(RuleDefinitionInputField field, Map<String, FieldRef> explicitRefMap) {
         FieldRef ref = findExplicitRef(field, explicitRefMap);
         if (ref == null) {
@@ -2195,6 +2779,13 @@ public class RuleFieldAnalyzer {
         }
     }
 
+    /**
+     * 对嵌套访问路径查找模型中显式登记的根变量身份。
+     *
+     * @param field 当前处理的字段定义
+     * @param explicitRefMap 模型中显式保存的字段引用索引
+     * @return 存在明确绑定时返回根引用，未定位时为空
+     */
     private FieldRef findRootVariableExplicitRef(RuleDefinitionInputField field,
                                                   Map<String, FieldRef> explicitRefMap) {
         String path = trimToNull(field.getScriptName());
@@ -2218,6 +2809,12 @@ public class RuleFieldAnalyzer {
         return null;
     }
 
+    /**
+     * 将结果字段在设计器中保存的引用类型和主键应用到输出。
+     *
+     * @param field 当前处理的字段定义
+     * @param explicitRefMap 模型中显式保存的字段引用索引
+     */
     private void applyExplicitRef(RuleDefinitionOutputField field, Map<String, FieldRef> explicitRefMap) {
         FieldRef ref = findExplicitRef(field, explicitRefMap);
         if (ref != null) {
@@ -2226,6 +2823,13 @@ public class RuleFieldAnalyzer {
         }
     }
 
+    /**
+     * 结合输入字段已有路径查找当前模型内的显式绑定。
+     *
+     * @param field 当前处理的字段定义
+     * @param explicitRefMap 模型中显式保存的字段引用索引
+     * @return 匹配的输入引用，缺失时为空
+     */
     private FieldRef findExplicitRef(RuleDefinitionInputField field, Map<String, FieldRef> explicitRefMap) {
         FieldRef ref = explicitRefMap.get(field.getScriptName());
         if (ref == null && field.getScriptName() != null) {
@@ -2238,6 +2842,13 @@ public class RuleFieldAnalyzer {
         return ref;
     }
 
+    /**
+     * 根据输出字段在模型中的出现位置查找显式绑定。
+     *
+     * @param field 当前处理的字段定义
+     * @param explicitRefMap 模型中显式保存的字段引用索引
+     * @return 匹配的输出引用，缺失时为空
+     */
     private FieldRef findExplicitRef(RuleDefinitionOutputField field, Map<String, FieldRef> explicitRefMap) {
         FieldRef ref = explicitRefMap.get(field.getScriptName());
         if (ref == null && field.getScriptName() != null) {
@@ -2251,7 +2862,11 @@ public class RuleFieldAnalyzer {
     }
 
     /**
-     * 提取输入字段
+     * 按决策模型类型选择对应的条件和动作读取方式，识别外部输入候选。
+     *
+     * @param modelJson 待解析的规则模型 JSON 原文
+     * @param modelType 选择规则编译和字段分析方式的设计器类型
+     * @return 当前模型直接分析出的输入字段
      */
     public List<RuleDefinitionInputField> extractInputFields(String modelJson, String modelType) {
         List<RuleDefinitionInputField> fields = new ArrayList<>();
@@ -2307,8 +2922,11 @@ public class RuleFieldAnalyzer {
     }
 
     /**
-     * 提取规则模型中带稳定引用的变量、模型或模型输出字段，供执行阶段触发来源解析。
-     * 普通脚本标识符没有显式引用身份，不能加入变量来源解析范围。
+     * 只收集规则模型中具有稳定引用的变量、模型或模型输出，普通脚本标识符不触发来源解析。
+     *
+     * @param modelJson 待解析的规则模型 JSON 原文
+     * @param modelType 选择规则编译和字段分析方式的设计器类型
+     * @return 可用于运行时直接取值的引用字段
      */
     public List<RuleDefinitionInputField> extractDirectModelInputFields(String modelJson, String modelType) {
         if ("SCRIPT".equalsIgnoreCase(modelType)) {
@@ -2340,7 +2958,14 @@ public class RuleFieldAnalyzer {
         return result;
     }
 
-    /** 与编译器使用同一 ID 元信息，展示路径过期时不能将值写入旧路径。 */
+    /**
+     * 与编译器共用按主键定位的元数据，纠正展示路径过期的字段。
+     *
+     * @param modelJson 待解析的规则模型 JSON 原文
+     * @param modelType 选择规则编译和字段分析方式的设计器类型
+     * @param projectId 当前业务所属项目主键
+     * @return 使用当前有效脚本路径的直接输入引用
+     */
     public List<RuleDefinitionInputField> resolveDirectModelInputFields(
             String modelJson, String modelType, Long projectId) {
         List<RuleDefinitionInputField> fields = extractDirectModelInputFields(modelJson, modelType);
@@ -2355,7 +2980,14 @@ public class RuleFieldAnalyzer {
         return fields;
     }
 
-    /** 只读取冻结模型及制品元信息，绝不调用会查询主表的脚本字段解析器。 */
+    /**
+     * 只读取冻结模型和制品元信息，避免调用访问当前业务主表的脚本解析器。
+     *
+     * @param modelJson 待解析的规则模型 JSON 原文
+     * @param modelType 选择规则编译和字段分析方式的设计器类型
+     * @param snapshot 当前执行目标的冻结运行时快照
+     * @return 当前制品自身确定的输入引用
+     */
     public List<RuleDefinitionInputField> extractFrozenModelInputFields(
             String modelJson, String modelType,
             com.hengshucredit.rule.server.artifact.ArtifactRuntimeSnapshotService.RuntimeSnapshot snapshot) {
@@ -2397,7 +3029,11 @@ public class RuleFieldAnalyzer {
     }
 
     /**
-     * 提取输出字段
+     * 按设计器模型类型分析动作结果、赋值目标及脚本返回字段。
+     *
+     * @param modelJson 待解析的规则模型 JSON 原文
+     * @param modelType 选择规则编译和字段分析方式的设计器类型
+     * @return 可供规则输出映射的字段列表
      */
     public List<RuleDefinitionOutputField> extractOutputFields(String modelJson, String modelType) {
         List<RuleDefinitionOutputField> fields = new ArrayList<>();
@@ -2460,10 +3096,22 @@ public class RuleFieldAnalyzer {
         return fields;
     }
 
+    /**
+     * 将规则集的结果变量配置补充到对应输出字段。
+     *
+     * @param model 解析后的设计器模型对象
+     * @param fields 本次处理的字段集合
+     */
     private void applyRuleSetResultVarMetadata(JSONObject model, List<RuleDefinitionOutputField> fields) {
         applyResultVarMetadata(model.getJSONObject("resultVar"), fields);
     }
 
+    /**
+     * 按明确选择的结果引用完善字段主键、类型和展示属性。
+     *
+     * @param resultVar 设计器保存的结果变量节点
+     * @param fields 本次处理的字段集合
+     */
     private void applyResultVarMetadata(JSONObject resultVar, List<RuleDefinitionOutputField> fields) {
         if (resultVar == null) return;
         JSONObject operand = resultVar.getJSONObject("operand");
@@ -2491,6 +3139,12 @@ public class RuleFieldAnalyzer {
 
     // ==================== 决策表 ====================
 
+    /**
+     * 从决策表条件列和决策表达式提取输入引用。
+     *
+     * @param model 解析后的设计器模型对象
+     * @param inputVars 接收本模型用作输入的字段名
+     */
     private void extractFromDecisionTable(JSONObject model, Set<String> inputVars) {
         // 从 conditions 提取输入变量
         JSONArray conditions = model.getJSONArray("conditions");
@@ -2524,6 +3178,12 @@ public class RuleFieldAnalyzer {
         }
     }
 
+    /**
+     * 递归检查条件组和叶子操作数，把使用的变量名加入输入集合。
+     *
+     * @param node 待检查的模型节点
+     * @param inputVars 接收本模型用作输入的字段名
+     */
     private void collectVarCodesFromConditionTree(JSONObject node, Set<String> inputVars) {
         if (node == null) return;
         OperandDependencyCollector.collect(node.getJSONObject("leftOperand"), inputVars);
@@ -2558,6 +3218,12 @@ public class RuleFieldAnalyzer {
         }
     }
 
+    /**
+     * 汇集决策表动作列和结果赋值中的输出字段。
+     *
+     * @param model 解析后的设计器模型对象
+     * @param outputVars 接收本模型实际写入的字段名
+     */
     private void extractOutputFromDecisionTable(JSONObject model, Set<String> outputVars) {
         // 从 actions 提取输出变量（动作列的 varCode）
         JSONArray actions = model.getJSONArray("actions");
@@ -2593,6 +3259,13 @@ public class RuleFieldAnalyzer {
 
     // ==================== 规则集 ====================
 
+    /**
+     * 逐层读取规则集中的条件与动作，按分析方向提取依赖或写入目标。
+     *
+     * @param model 解析后的设计器模型对象
+     * @param varCodes 收集原始变量编码的集合
+     * @param isInput 是否按输入字段处理
+     */
     private void extractFromRuleSet(JSONObject model, Set<String> varCodes, boolean isInput) {
         if (!isInput) {
             JSONObject resultVar = model.getJSONObject("resultVar");
@@ -2638,6 +3311,13 @@ public class RuleFieldAnalyzer {
 
     // ==================== 决策树 / 决策流 ====================
 
+    /**
+     * 遍历决策树或决策流的节点和连线，按输入或输出方向分析条件与动作。
+     *
+     * @param model 解析后的设计器模型对象
+     * @param varCodes 收集原始变量编码的集合
+     * @param isInput 是否按输入字段处理
+     */
     private void extractFromGraphModel(JSONObject model, Set<String> varCodes, boolean isInput) {
         JSONArray nodes = model.getJSONArray("nodes");
         if (nodes == null && model.containsKey("graph")) {
@@ -2677,6 +3357,12 @@ public class RuleFieldAnalyzer {
         }
     }
 
+    /**
+     * 递归收集动作中声明的局部变量，供后续从外部依赖中排除。
+     *
+     * @param value 待检查的原始字段值
+     * @param localVars 接收局部标识的集合
+     */
     private void collectActionLocalVars(Object value, Set<String> localVars) {
         if (value instanceof JSONObject) {
             JSONObject obj = (JSONObject) value;
@@ -2694,6 +3380,12 @@ public class RuleFieldAnalyzer {
         }
     }
 
+    /**
+     * 提取图模型节点或边的条件、取值表达式与动作输入。
+     *
+     * @param obj 正在遍历的模型对象
+     * @param varCodes 收集原始变量编码的集合
+     */
     private void extractGraphInputVars(JSONObject obj, Set<String> varCodes) {
         if (obj == null) return;
         collectConditionRefs(obj, varCodes);
@@ -2711,6 +3403,12 @@ public class RuleFieldAnalyzer {
         }
     }
 
+    /**
+     * 收集图中动作实际赋值的结果名称，用于构造规则输出契约。
+     *
+     * @param obj 正在遍历的模型对象
+     * @param varCodes 收集原始变量编码的集合
+     */
     private void extractGraphOutputVars(JSONObject obj, Set<String> varCodes) {
         if (obj == null) return;
         String type = normalizeType(getString(obj, "type"));
@@ -2737,6 +3435,13 @@ public class RuleFieldAnalyzer {
         }
     }
 
+    /**
+     * 按分析方向遍历动作数据块和嵌套分支，提取读写字段。
+     *
+     * @param actionData 可视化动作配置
+     * @param varCodes 收集原始变量编码的集合
+     * @param isInput 是否按输入字段处理
+     */
     private void collectActionDataVars(JSONArray actionData, Set<String> varCodes, boolean isInput) {
         if (actionData == null) return;
         for (int i = 0; i < actionData.size(); i++) {
@@ -2747,10 +3452,23 @@ public class RuleFieldAnalyzer {
         }
     }
 
+    /**
+     * 检查函数参数是否明确携带字段引用标识。
+     *
+     * @param ref 待核验的参数引用对象
+     * @return 已有可识别引用时为 true
+     */
     private boolean hasExplicitArgRef(JSONObject ref) {
         return ref != null && (ref.getLong("_varId") != null || ref.getLong("varId") != null);
     }
 
+    /**
+     * 区分赋值、调用和控制流动作的取值来源与写入目标，递归处理子块。
+     *
+     * @param block 单个结构化动作块
+     * @param varCodes 收集原始变量编码的集合
+     * @param isInput 是否按输入字段处理
+     */
     private void collectActionBlockVars(JSONObject block, Set<String> varCodes, boolean isInput) {
         if (block == null) return;
         String type = getString(block, "type");
@@ -2855,6 +3573,12 @@ public class RuleFieldAnalyzer {
         }
     }
 
+    /**
+     * 递归提取结构化条件树中用作比较项的字段引用。
+     *
+     * @param obj 正在遍历的模型对象
+     * @param varCodes 收集原始变量编码的集合
+     */
     private void collectConditionRefs(JSONObject obj, Set<String> varCodes) {
         if (obj == null) return;
         addVarName(varCodes, getString(obj, "varCode"));
@@ -2903,11 +3627,23 @@ public class RuleFieldAnalyzer {
         }
     }
 
+    /**
+     * 对文本条件执行表达式标识符分析，忽略空条件。
+     *
+     * @param condition 模型中保存的条件表达式
+     * @param varCodes 收集原始变量编码的集合
+     */
     private void extractVarCodesFromConditionString(String condition, Set<String> varCodes) {
         if (condition == null || condition.isEmpty()) return;
         extractIdentifiersFromExpression(condition, varCodes);
     }
 
+    /**
+     * 检查候选变量名的组成并排除布尔值、空值和逻辑关键字。
+     *
+     * @param name 待判断的标识符
+     * @return 文本具备变量或字段路径的基本形式时为 true
+     */
     private boolean isValidVarName(String name) {
         if (name == null || name.isEmpty()) return false;
         char c = name.charAt(0);
@@ -2926,6 +3662,12 @@ public class RuleFieldAnalyzer {
 
     // ==================== 交叉表 ====================
 
+    /**
+     * 从普通交叉表的行列条件收集参与匹配的输入名称。
+     *
+     * @param model 解析后的设计器模型对象
+     * @param inputVars 接收本模型用作输入的字段名
+     */
     private void extractFromCrossTable(JSONObject model, Set<String> inputVars) {
         extractConfiguredVar(model.getJSONObject("rowVar"), inputVars);
         extractConfiguredVar(model.getJSONObject("colVar"), inputVars);
@@ -2934,12 +3676,24 @@ public class RuleFieldAnalyzer {
         collectOperandValues(model.get("cellOperands"), inputVars);
     }
 
+    /**
+     * 收集普通交叉表结果配置声明的输出字段。
+     *
+     * @param model 解析后的设计器模型对象
+     * @param outputVars 接收本模型实际写入的字段名
+     */
     private void extractOutputFromCrossTable(JSONObject model, Set<String> outputVars) {
         extractConfiguredVar(model.getJSONObject("resultVar"), outputVars);
     }
 
     // ==================== 评分卡 ====================
 
+    /**
+     * 从评分卡的指标、条件和阈值中收集待求值的输入。
+     *
+     * @param model 解析后的设计器模型对象
+     * @param inputVars 接收本模型用作输入的字段名
+     */
     private void extractFromScorecard(JSONObject model, Set<String> inputVars) {
         JSONArray scoreItems = model.getJSONArray("scoreItems");
         if (scoreItems != null) {
@@ -2968,6 +3722,12 @@ public class RuleFieldAnalyzer {
         collectThresholdOperands(model, inputVars);
     }
 
+    /**
+     * 获取评分卡汇总得分及其他配置结果的输出名称。
+     *
+     * @param model 解析后的设计器模型对象
+     * @param outputVars 接收本模型实际写入的字段名
+     */
     private void extractOutputFromScorecard(JSONObject model, Set<String> outputVars) {
         extractConfiguredVar(model.getJSONObject("resultVar"), outputVars);
         if (ScorecardLevelCompiler.isEnabled(model)) {
@@ -2980,6 +3740,12 @@ public class RuleFieldAnalyzer {
 
     // ==================== 复杂交叉表 ====================
 
+    /**
+     * 读取复杂交叉表各维度的取值和阈值表达式，收集输入。
+     *
+     * @param model 解析后的设计器模型对象
+     * @param inputVars 接收本模型用作输入的字段名
+     */
     private void extractFromAdvancedCrossTable(JSONObject model, Set<String> inputVars) {
         JSONArray rowDimensions = model.getJSONArray("rowDimensions");
         if (rowDimensions != null) {
@@ -2995,6 +3761,12 @@ public class RuleFieldAnalyzer {
         }
     }
 
+    /**
+     * 将单个维度引用的变量和表达式字段加入结果集合。
+     *
+     * @param dim 行或列维度的定义
+     * @param varCodes 收集原始变量编码的集合
+     */
     private void extractDimensionVar(JSONObject dim, Set<String> varCodes) {
         extractConfiguredVar(dim, varCodes);
         // 兼容嵌套结构
@@ -3012,12 +3784,24 @@ public class RuleFieldAnalyzer {
         }
     }
 
+    /**
+     * 保存复杂交叉表为命中结果配置的目标字段名到输出集合。
+     *
+     * @param model 解析后的设计器模型对象
+     * @param outputVars 接收本模型实际写入的字段名
+     */
     private void extractOutputFromAdvancedCrossTable(JSONObject model, Set<String> outputVars) {
         extractConfiguredVar(model.getJSONObject("resultVar"), outputVars);
     }
 
     // ==================== 复杂评分卡 ====================
 
+    /**
+     * 展开复杂评分卡指标及维度条件，识别计算得分所需的字段。
+     *
+     * @param model 解析后的设计器模型对象
+     * @param inputVars 接收本模型用作输入的字段名
+     */
     private void extractFromAdvancedScorecard(JSONObject model, Set<String> inputVars) {
         JSONArray dimensionGroups = model.getJSONArray("dimensionGroups");
         if (dimensionGroups != null) {
@@ -3049,6 +3833,12 @@ public class RuleFieldAnalyzer {
         collectThresholdOperands(model, inputVars);
     }
 
+    /**
+     * 将复杂评分卡的结果变量加入输出候选。
+     *
+     * @param model 解析后的设计器模型对象
+     * @param outputVars 接收本模型实际写入的字段名
+     */
     private void extractOutputFromAdvancedScorecard(JSONObject model, Set<String> outputVars) {
         extractConfiguredVar(model.getJSONObject("resultVar"), outputVars);
         if (ScorecardLevelCompiler.isEnabled(model)) {
@@ -3059,6 +3849,12 @@ public class RuleFieldAnalyzer {
         }
     }
 
+    /**
+     * 从可选配置中读取显式设置的变量名称，补充到指定字段集合。
+     *
+     * @param config 包含字段引用的配置节点
+     * @param variables 接收识别出的变量名
+     */
     private void extractConfiguredVar(JSONObject config, Set<String> variables) {
         if (config == null) return;
         JSONObject operand = config.getJSONObject("operand");
@@ -3069,6 +3865,12 @@ public class RuleFieldAnalyzer {
         }
     }
 
+    /**
+     * 查找阈值定义中的动态操作数，补充计算阈值所需的输入字段。
+     *
+     * @param model 解析后的设计器模型对象
+     * @param inputVars 接收本模型用作输入的字段名
+     */
     private void collectThresholdOperands(JSONObject model, Set<String> inputVars) {
         if (!ScorecardLevelCompiler.isEnabled(model)) return;
         JSONArray thresholds = model.getJSONArray("thresholds");
@@ -3077,6 +3879,12 @@ public class RuleFieldAnalyzer {
         }
     }
 
+    /**
+     * 遍历嵌套操作数的取值部分，将引用字段汇集到目标集合。
+     *
+     * @param value 待检查的原始字段值
+     * @param vars 接收输入变量标识的集合
+     */
     private void collectOperandValues(Object value, Set<String> vars) {
         if (value instanceof JSONObject) {
             JSONObject object = (JSONObject) value;
@@ -3088,6 +3896,12 @@ public class RuleFieldAnalyzer {
         }
     }
 
+    /**
+     * 清理表达式字面量等非字段片段，筛掉函数名及关键字。
+     *
+     * @param expression 要解析或求值的表达式
+     * @return 按表达式提取的变量标识符集合
+     */
     private Set<String> collectExpressionIdentifiers(String expression) {
         Set<String> identifiers = new LinkedHashSet<>();
         String sanitized = sanitizeExpression(expression);
@@ -3102,22 +3916,47 @@ public class RuleFieldAnalyzer {
         return identifiers;
     }
 
+    /**
+     * 将一段表达式识别出的字段标识加入已有集合。
+     *
+     * @param expr 待分析的表达式文本
+     * @param varCodes 收集原始变量编码的集合
+     */
     private void extractIdentifiersFromExpression(String expr, Set<String> varCodes) {
         if (expr == null || expr.isEmpty()) return;
         varCodes.addAll(collectExpressionIdentifiers(expr));
     }
 
+    /**
+     * 从候选名称尾部跳过空白并检查后续左括号。
+     *
+     * @param source 待分析的脚本原文
+     * @param end 候选名称结束后的首个下标
+     * @return 该标识符在此位置为函数调用时返回 true
+     */
     private boolean isFunctionCall(String source, int end) {
         int i = end;
         while (i < source.length() && Character.isWhitespace(source.charAt(i))) i++;
         return i < source.length() && source.charAt(i) == '(';
     }
 
+    /**
+     * 判断扫描到的文本是否应从变量候选中排除。
+     *
+     * @param token 已扫描到的标识符
+     * @return 空值或已登记表达式关键字时返回 true
+     */
     private boolean isExpressionKeyword(String token) {
         if (token == null) return true;
         return EXPRESSION_KEYWORDS.contains(token.toLowerCase());
     }
 
+    /**
+     * 扫描引号和转义内容，清理可能被误识别为变量的文本片段。
+     *
+     * @param expression 要解析或求值的表达式
+     * @return 可继续提取字段名的表达式
+     */
     private String sanitizeExpression(String expression) {
         StringBuilder sb = new StringBuilder(expression.length());
         boolean inSingle = false;
@@ -3173,6 +4012,13 @@ public class RuleFieldAnalyzer {
         return sb.toString();
     }
 
+    /**
+     * 检查当前位置之前的转义序列，判断引号等字符是否有语法作用。
+     *
+     * @param text 原始表达式
+     * @param index 待检查的字符下标
+     * @return 指定位置的字符已被转义时为 true
+     */
     private boolean isEscaped(String text, int index) {
         int slashCount = 0;
         for (int i = index - 1; i >= 0 && text.charAt(i) == '\\'; i--) {
@@ -3181,6 +4027,12 @@ public class RuleFieldAnalyzer {
         return slashCount % 2 == 1;
     }
 
+    /**
+     * 先确认标识可用，再加入当前收集的变量名称集合。
+     *
+     * @param varCodes 收集原始变量编码的集合
+     * @param value 待检查的原始字段值
+     */
     private void addVarName(Set<String> varCodes, String value) {
         String name = trimToNull(value);
         if (name != null && isValidVarName(name) && !isExpressionKeyword(name)) {
@@ -3188,6 +4040,12 @@ public class RuleFieldAnalyzer {
         }
     }
 
+    /**
+     * 整理模型中可选的字段类型，供构建输入输出定义。
+     *
+     * @param type 字段类型标记
+     * @return 统一后的字段类型标记
+     */
     private String normalizeType(String type) {
         String t = trimToNull(type);
         return t == null ? null : t.toLowerCase();
@@ -3195,11 +4053,23 @@ public class RuleFieldAnalyzer {
 
     // ==================== 通用提取（兜底） ====================
 
+    /**
+     * 为缺少专用解析分支的模型收集全部可识别变量。
+     *
+     * @param model 解析后的设计器模型对象
+     * @param varCodes 收集原始变量编码的集合
+     */
     private void extractAllVarCodes(JSONObject model, Set<String> varCodes) {
         // 递归扫描所有 varCode 字段
         collectVarCodesRecursive(model, varCodes);
     }
 
+    /**
+     * 按模型节点的属性和嵌套集合递归收集字段编码。
+     *
+     * @param obj 正在遍历的模型对象
+     * @param varCodes 收集原始变量编码的集合
+     */
     private void collectVarCodesRecursive(JSONObject obj, Set<String> varCodes) {
         if (obj == null) return;
         for (String key : obj.keySet()) {
@@ -3225,12 +4095,25 @@ public class RuleFieldAnalyzer {
 
     // ==================== 工具方法 ====================
 
+    /**
+     * 读取模型节点中的可选文本属性。
+     *
+     * @param obj 正在遍历的模型对象
+     * @param key 要读取的模型属性名
+     * @return 该属性的文本表示，缺失时为空
+     */
     private String getString(JSONObject obj, String key) {
         if (obj == null) return null;
         Object val = obj.get(key);
         return val != null ? val.toString() : null;
     }
 
+    /**
+     * 仅为未提供明确类型的字段按常见名称片段推测展示类型。
+     *
+     * @param varCode 原始变量名称，不会改写
+     * @return 数值、整数、布尔或默认字符串类型
+     */
     private String inferFieldType(String varCode) {
         if (varCode == null) return "STRING";
         String lower = varCode.toLowerCase();
@@ -3246,6 +4129,12 @@ public class RuleFieldAnalyzer {
         return "STRING";
     }
 
+    /**
+     * 为后续对象字段路径解析加载项目可见对象。
+     *
+     * @param projectId 当前业务所属项目主键
+     * @return 按数据对象主键索引的对象目录
+     */
     private Map<Long, RuleDataObject> buildObjectMap(Long projectId) {
         LambdaQueryWrapper<RuleDataObject> wrapper = new LambdaQueryWrapper<>();
         if (projectId != null && projectId > 0) {
@@ -3266,6 +4155,14 @@ public class RuleFieldAnalyzer {
         return map;
     }
 
+    /**
+     * 从所属对象和父字段链还原对象子字段完整脚本路径。
+     *
+     * @param field 当前处理的字段定义
+     * @param objectMap 数据对象主键索引
+     * @param objectFieldMap 按字段主键查找父节点的索引
+     * @return 可用于脚本和展示的嵌套引用名
+     */
     public static String buildObjectFieldScriptName(RuleDataObjectField field,
                                               Map<Long, RuleDataObject> objectMap,
                                               Map<Long, RuleDataObjectField> objectFieldMap) {
@@ -3274,11 +4171,23 @@ public class RuleFieldAnalyzer {
                 id -> objectFieldMap == null ? null : objectFieldMap.get(id));
     }
 
+    /**
+     * 统一引用类型表达，以配合稳定主键匹配实际资源。
+     *
+     * @param refType 必须与引用主键配对的资源类型
+     * @return 规范引用类型，未指定时可为空
+     */
     private String normalizeRefType(String refType) {
         String type = trimToNull(refType);
         return type != null ? type.toUpperCase() : null;
     }
 
+    /**
+     * 清除可选属性首尾空白。
+     *
+     * @param value 待检查的原始字段值
+     * @return 处理后的文本，空白返回 null
+     */
     private static String trimToNull(String value) {
         if (value == null) {
             return null;
@@ -3287,6 +4196,12 @@ public class RuleFieldAnalyzer {
         return trimmed.isEmpty() ? null : trimmed;
     }
 
+    /**
+     * 依次选择可用的脚本名或原始字段名。
+     *
+     * @param values 本次分析收集的原始结构
+     * @return 第一个非空白名称，没有可用项时为空
+     */
     private String firstNonBlank(String... values) {
         if (values == null) {
             return null;
@@ -3300,6 +4215,12 @@ public class RuleFieldAnalyzer {
         return null;
     }
 
+    /**
+     * 从点分隔脚本路径中读取末级字段。
+     *
+     * @param path 字段在对象结构中的访问路径
+     * @return 用于匹配局部属性的名称
+     */
     private String leafName(String path) {
         String value = trimToNull(path);
         if (value == null) {
@@ -3309,12 +4230,20 @@ public class RuleFieldAnalyzer {
         return idx >= 0 ? value.substring(idx + 1) : value;
     }
 
+    /** 同一对象的整体结构、路径索引及叶子类型，供脚本访问路径校验和输出推断共用。 */
     private static final class ObjectShapeIndex {
 
         private final Map<String, Object> schema;
         private final Map<String, Map<String, Object>> schemasByPath;
         private final Map<String, String> leafTypes;
 
+        /**
+         * 将解析到的根结构和路径类型索引保存在一起。
+         *
+         * @param schema 当前节点的 JSON Schema
+         * @param schemasByPath 按完整字段路径索引的结构定义
+         * @param leafTypes 按叶子字段路径索引的已确认类型
+         */
         private ObjectShapeIndex(
                 Map<String, Object> schema,
                 Map<String, Map<String, Object>> schemasByPath,
@@ -3324,6 +4253,11 @@ public class RuleFieldAnalyzer {
             this.leafTypes = leafTypes;
         }
 
+        /**
+         * 构建允许额外属性的开放对象结构，避免捏造未识别的字段。
+         *
+         * @return 没有固定叶子约束的对象结构索引
+         */
         private static ObjectShapeIndex open() {
             Map<String, Object> schema = new LinkedHashMap<>();
             schema.put("type", "object");
@@ -3334,10 +4268,17 @@ public class RuleFieldAnalyzer {
         }
     }
 
+    /** 模型中的稳定字段身份，使用引用类型区分主键相同的不同资源。 */
     private static class FieldRef {
         private final Long refId;
         private final String refType;
 
+        /**
+         * 同时保存资源主键和类型，供字段投影恢复时核对。
+         *
+         * @param refId 按引用类型解释的业务资源主键
+         * @param refType 必须与引用主键配对的资源类型
+         */
         private FieldRef(Long refId, String refType) {
             this.refId = refId;
             this.refType = refType;

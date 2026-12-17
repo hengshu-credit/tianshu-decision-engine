@@ -8,8 +8,17 @@ import java.util.Set;
 
 /** 设计器编译与运行时共用的名单动作配置校验。 */
 public final class ListWriteConfig {
+    /**
+     * 限制实例化，编译器和运行时共用静态名单校验方法。
+     */
     private ListWriteConfig() { }
 
+    /**
+     * 提取名单操作配置，按条目原顺序记录内容类型并在编译前校验。
+     *
+     * @param action 设计器中的名单写入动作
+     * @return 不含动态值表达式的已校验配置
+     */
     public static JSONObject fromAction(JSONObject action) {
         JSONObject config = new JSONObject(true);
         for (String key : new String[]{"listIds", "operation", "expiryMode", "duration", "durationUnit", "expireTime", "writeInTestGroup", "writeOnFailure"}) {
@@ -23,6 +32,12 @@ public final class ListWriteConfig {
         return config;
     }
 
+    /**
+     * 校验名单 ID、内容类型、操作和执行开关。移除操作无需有效期。
+     *
+     * @param config 编译或执行时的名单动作配置
+     * @throws IllegalArgumentException 必需项缺失、类型错误或有效期无效
+     */
     public static void validate(JSONObject config) {
         for (String key : new String[]{"writeInTestGroup", "writeOnFailure"}) {
             if (config.containsKey(key) && !(config.get(key) instanceof Boolean)) {
@@ -51,6 +66,14 @@ public final class ListWriteConfig {
         } else throw new IllegalArgumentException("名单有效期配置无效");
     }
 
+    /**
+     * 精确读取名单 ID 或时长，拒绝截断小数或溢出。
+     *
+     * @param value 数字或可解析的数字文本
+     * @param label 错误提示使用的字段名
+     * @return 可由 long 表示的正整数
+     * @throws IllegalArgumentException 无法转换为正整数
+     */
     public static long positiveLong(Object value, String label) {
         try {
             long id = new BigDecimal(String.valueOf(value)).longValueExact();
@@ -59,6 +82,13 @@ public final class ListWriteConfig {
         throw new IllegalArgumentException(label + "必须是正整数");
     }
 
+    /**
+     * 名单写入时按绝对日期或相对时长计算失效时刻。
+     *
+     * @param config 已校验的名单动作配置
+     * @param now 相对有效期起点
+     * @return 本地失效时间，移除或永久有效时为 null
+     */
     public static LocalDateTime expiresAt(JSONObject config, LocalDateTime now) {
         if ("REMOVE".equals(config.getString("operation")) || "PERMANENT".equals(config.getString("expiryMode"))) return null;
         if ("UNTIL".equals(config.getString("expiryMode"))) return LocalDateTime.parse(config.getString("expireTime").replace(' ', 'T'));

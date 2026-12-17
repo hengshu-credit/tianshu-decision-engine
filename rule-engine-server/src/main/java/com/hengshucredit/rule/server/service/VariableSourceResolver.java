@@ -54,6 +54,7 @@ import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicBoolean;
 
+/** 按本次规则需要的字段解析变量来源，协调外数、数据库、名单、模型及衍生变量。运行制品时应传入冻结资源，避免使用同名的实时配置。 */
 @Service
 public class VariableSourceResolver {
     @Resource @Lazy private ResourceVersionService resourceVersions;
@@ -119,10 +120,25 @@ public class VariableSourceResolver {
     @Lazy
     private RuleIdempotencyService idempotencyService;
 
+    /**
+     * 将原始输入复制到新的参数表，再补齐本次规则需要的变量。调用入口见 {@code testVariable}。
+     *
+     * @param projectId 本次访问资源所属的项目主键
+     * @param inputParams 外部提交的业务输入，按规则字段原名传入
+     * @return 补齐取值后的参数表
+     */
     public Map<String, Object> resolve(Long projectId, Map<String, Object> inputParams) {
         return resolve(projectId, inputParams, VariableResolveOptions.defaults());
     }
 
+    /**
+     * 将原始输入复制到新的参数表，再补齐本次规则需要的变量。调用入口见 {@code testVariable}。
+     *
+     * @param projectId 本次访问资源所属的项目主键
+     * @param inputParams 外部提交的业务输入，按规则字段原名传入
+     * @param options 控制本次取值范围、来源和调用缓存的选项
+     * @return 补齐取值后的参数表
+     */
     public Map<String, Object> resolve(Long projectId, Map<String, Object> inputParams, VariableResolveOptions options) {
         Map<String, Object> resolvedParams = new LinkedHashMap<>();
         if (inputParams != null) {
@@ -131,12 +147,27 @@ public class VariableSourceResolver {
         return resolveInto(projectId, resolvedParams, options);
     }
 
+    /**
+     * 向调用方提供的可写参数表补充变量。按本次执行策略决定需要解析的来源。调用入口见 {@code resolve}。
+     *
+     * @param projectId 本次访问资源所属的项目主键
+     * @param target 可写执行参数表，解析后直接在此表补齐字段值
+     * @param options 控制本次取值范围、来源和调用缓存的选项
+     * @return 写入解析结果后的参数表
+     */
     public Map<String, Object> resolveInto(Long projectId, Map<String, Object> target,
                                            VariableResolveOptions options) {
         return resolveInto(projectId, target, options, null);
     }
 
-    /** 固定版本只替换选定的变量配置；输入值仍取本次请求，来源调用遵守原有离线/跳过策略。 */
+    /**
+     * 固定版本只替换选定的变量配置；输入值仍取本次请求，来源调用遵守原有离线/跳过策略。
+     *
+     * @param variable 变量定义和取值来源配置
+     * @param values 按字段名或资源键组织的取值
+     * @param options 控制本次取值范围、来源和调用缓存的选项
+     * @return 按指定版本解析的变量值
+     */
     public Object resolveVersion(RuleVariable variable, Map<String, Object> values, VariableResolveOptions options) {
         String path = resolveScriptName(variable);
         Map<String, Object> resolved = new LinkedHashMap<>(values);
@@ -154,6 +185,14 @@ public class VariableSourceResolver {
         return resolved.get(path);
     }
 
+    /**
+     * 通过变量主键从冻结快照或实时目录读取引用，按当前请求参数完成取值。调用入口见 {@code ResourceVersionService.resolve}。
+     *
+     * @param id 被引用的变量主键
+     * @param values 按字段名或资源键组织的取值
+     * @param options 控制本次取值范围、来源和调用缓存的选项
+     * @return 目标变量在当前执行中的值
+     */
     public Object resolveReferencedVariable(Long id, Map<String, Object> values, VariableResolveOptions options) {
         var snapshot = options.getRuntimeSnapshot();
         RuleVariable variable = snapshot == null ? variableService.getById(id) : snapshot.getVariables().stream()
@@ -166,16 +205,41 @@ public class VariableSourceResolver {
         return resolveVersion(variable, values, options);
     }
 
+    /**
+     * 收集所选变量版本涉及的上游依赖。调用入口见 {@code ResourceVersionService.inputs}。
+     *
+     * @param variable 变量定义和取值来源配置
+     * @param projectId 本次访问资源所属的项目主键
+     * @return 所选变量版本涉及的上游依赖集合
+     */
     Set<String> versionDependencies(RuleVariable variable, Long projectId) {
         VariableResolveOptions options = VariableResolveOptions.defaults();
         options.setDerivedReferencePaths(variableService.buildRefScriptNameMap(projectId));
         return collectVariableDependencies(variable, options);
     }
 
+    /**
+     * 按模型声明的输入字段组装参数并执行推理，供变量读取模型输出。调用入口见 {@code RuleModelService.execute}。
+     *
+     * @param model 模型配置与文件信息
+     * @param input 供本次处理读取的输入字段
+     * @param projectId 本次访问资源所属的项目主键
+     * @return 以输出字段名为键的执行结果
+     */
     public Map<String, Object> executeModel(RuleModel model, Map<String, Object> input, Long projectId) {
         return executeModel(model,input,projectId,false);
     }
 
+    /**
+     * 按模型声明的输入字段组装参数并执行推理，供变量读取模型输出。调用入口见 {@code RuleModelService.execute}。
+     *
+     * @param model 模型配置与文件信息
+     * @param input 供本次处理读取的输入字段
+     * @param projectId 本次访问资源所属的项目主键
+     * @param trial 是否试算
+     * @return 以输出字段名为键的执行结果
+     * @throws IllegalStateException 模型未进入执行计划
+     */
     Map<String, Object> executeModel(RuleModel model, Map<String, Object> input, Long projectId, boolean trial) {
         VariableResolveOptions options = VariableResolveOptions.defaults();
         options.setPythonPreview(trial);
@@ -188,6 +252,15 @@ public class VariableSourceResolver {
                 () -> { throw new IllegalStateException("模型未进入执行计划"); });
     }
 
+    /**
+     * 向调用方提供的可写参数表补充变量。按本次执行策略决定需要解析的来源。供 {@code resolve} 使用。
+     *
+     * @param projectId 本次访问资源所属的项目主键
+     * @param target 可写执行参数表，解析后直接在此表补齐字段值
+     * @param options 控制本次取值范围、来源和调用缓存的选项
+     * @param explicitModel 显式模型
+     * @return 写入解析结果后的参数表
+     */
     private Map<String, Object> resolveInto(Long projectId, Map<String, Object> target,
                                             VariableResolveOptions options, RuleModel explicitModel) {
         try (var versions = resourceVersions == null ? null : resourceVersions.bind(projectId, target, options)) {
@@ -195,6 +268,15 @@ public class VariableSourceResolver {
         }
     }
 
+    /**
+     * 使用实时项目配置补齐当前参数表。供 {@code resolveInto} 使用。
+     *
+     * @param projectId 本次访问资源所属的项目主键
+     * @param target 可写执行参数表，解析后直接在此表补齐字段值
+     * @param options 控制本次取值范围、来源和调用缓存的选项
+     * @param explicitModel 显式模型
+     * @return 已完成本次变量和模型取值的执行参数
+     */
     private Map<String, Object> resolveIntoCurrent(Long projectId, Map<String, Object> target,
                                                    VariableResolveOptions options, RuleModel explicitModel) {
         VariableResolveOptions effectiveOptions = options == null ? VariableResolveOptions.defaults() : options;
@@ -234,6 +316,16 @@ public class VariableSourceResolver {
         return resolvedParams;
     }
 
+    /**
+     * 使用制品内的变量、模型和函数解析取值，把结果写入本次运行的参数表。调用入口见 {@code resolveVersion}。
+     *
+     * @param variables 变量集合
+     * @param models 当前范围内的模型集合
+     * @param functions 当前范围内的函数定义
+     * @param target 可写执行参数表，解析后直接在此表补齐字段值
+     * @param options 控制本次取值范围、来源和调用缓存的选项
+     * @return 依据冻结资源补齐的参数表
+     */
     public Map<String, Object> resolveIntoSnapshot(List<RuleVariable> variables,
                                                    List<RuleModel> models,
                                                    List<RuleFunction> functions,
@@ -244,6 +336,16 @@ public class VariableSourceResolver {
         }
     }
 
+    /**
+     * 根据冻结资源还原取值所需的上下文。供 {@code resolveIntoSnapshot} 使用。
+     *
+     * @param variables 变量集合
+     * @param models 当前范围内的模型集合
+     * @param functions 当前范围内的函数定义
+     * @param target 可写执行参数表，解析后直接在此表补齐字段值
+     * @param options 控制本次取值范围、来源和调用缓存的选项
+     * @return 已完成本次变量和模型取值的执行参数
+     */
     private Map<String, Object> resolveSnapshot(List<RuleVariable> variables, List<RuleModel> models,
                                                List<RuleFunction> functions, Map<String, Object> target, VariableResolveOptions options) {
         VariableResolveOptions effectiveOptions = options == null
@@ -269,6 +371,14 @@ public class VariableSourceResolver {
         }
     }
 
+    /**
+     * 绑定模型输入依赖的执行范围。供 {@code resolveSnapshot} 使用。
+     *
+     * @param variables 变量集合
+     * @param models 当前范围内的模型集合
+     * @param options 控制本次取值范围、来源和调用缓存的选项
+     * @return 冻结外数接口作用域，无可用值时返回 null
+     */
     private FrozenExternalApiScope openModelInputs(List<RuleVariable> variables, List<RuleModel> models, VariableResolveOptions options) {
         var runtime = options.getRuntimeSnapshot();
         if (runtime == null || runtime.getFrozenModelApis().isEmpty() || models.isEmpty()) return null;
@@ -286,6 +396,16 @@ public class VariableSourceResolver {
         return bindings.isEmpty() ? null : modelExternalBindings.open(bindings, options.getExecutionProjectId());
     }
 
+    /**
+     * 在冻结资源集合内解析上游变量和模型。供 {@code resolveSnapshot} 使用。
+     *
+     * @param frozenVariables 冻结变量
+     * @param frozenModels 冻结模型
+     * @param functions 当前范围内的函数定义
+     * @param resolvedParams 完成绑定或取值后的参数
+     * @param effectiveOptions 生效选项
+     * @return 已完成本次变量和模型取值的执行参数
+     */
     private Map<String, Object> resolveSnapshotSources(List<RuleVariable> frozenVariables, List<RuleModel> frozenModels,
                                                        List<RuleFunction> functions, Map<String, Object> resolvedParams, VariableResolveOptions effectiveOptions) {
         Set<String> requiredScriptNames = expandRequiredScriptNames(
@@ -317,6 +437,11 @@ public class VariableSourceResolver {
         return resolvedParams;
     }
 
+    /**
+     * 登记衍生变量需要读取的历史字段。供 {@code resolveIntoCurrent} 使用。
+     *
+     * @param options 控制本次取值范围、来源和调用缓存的选项
+     */
     private void registerHistoryFields(VariableResolveOptions options) {
         options.getInvocationCache().registerHistoryFields(options.getHistoryFieldDefinitions());
         for (var field : options.getHistoryFieldDefinitions().values()) {
@@ -326,6 +451,13 @@ public class VariableSourceResolver {
         }
     }
 
+    /**
+     * 补齐对象字段关联的来源依赖。供 {@code resolveIntoCurrent} 使用。
+     *
+     * @param names 名称集合
+     * @param values 按字段名或资源键组织的取值
+     * @param options 控制本次取值范围、来源和调用缓存的选项
+     */
     private void resolveObjectDependencies(Set<String> names, Map<String, Object> values, VariableResolveOptions options) {
         if (dataObjectSourceResolver == null || names == null || names.isEmpty() || options.getDerivedReferencePaths() == null) return;
         Set<String> original = options.getRequiredScriptNames();
@@ -335,6 +467,15 @@ public class VariableSourceResolver {
         } finally { options.setRequiredScriptNames(original); }
     }
 
+    /**
+     * 恢复前重新核对检查点记录的来源配置。供 {@code resolveIntoCurrent} 使用。
+     *
+     * @param cache 缓存实例
+     * @param resolvedParams 完成绑定或取值后的参数
+     * @param variables 变量集合
+     * @param models 当前范围内的模型集合
+     * @param options 控制本次取值范围、来源和调用缓存的选项
+     */
     private void refreshCheckpointSources(VariableResolutionInvocationCache cache,
                                           Map<String, Object> resolvedParams,
                                           List<RuleVariable> variables,
@@ -391,7 +532,19 @@ public class VariableSourceResolver {
         else cache.replaceSourceFingerprints(current);
     }
 
-    /** Invalidate all cached source steps that depend on a changed source. */
+    /**
+     * 使依赖已变化的取值结果失效。
+     * Invalidate all cached source steps that depend on a changed source.
+     * <p>供 {@code refreshCheckpointSources} 使用。
+     *
+     * @param cache 缓存实例
+     * @param changed 已变更
+     * @param resolvedParams 完成绑定或取值后的参数
+     * @param variables 变量集合
+     * @param models 当前范围内的模型集合
+     * @param options 控制本次取值范围、来源和调用缓存的选项
+     * @return 依赖方来源集合
+     */
     private Set<String> invalidateDependentSources(VariableResolutionInvocationCache cache,
                                                     Set<String> changed,
                                                     Map<String, Object> resolvedParams,
@@ -441,6 +594,13 @@ public class VariableSourceResolver {
         return invalidated;
     }
 
+    /**
+     * 从当前字段路径反查参与取值的来源键。供 {@code invalidateDependentSources} 使用。
+     *
+     * @param paths 路径集合
+     * @param pathSources 路径来源
+     * @return 这些字段依赖的来源标识集合
+     */
     private Set<String> sourceKeysForPaths(Set<String> paths,
                                            Map<String, String> pathSources) {
         Set<String> keys = new LinkedHashSet<>();
@@ -467,6 +627,13 @@ public class VariableSourceResolver {
         return keys;
     }
 
+    /**
+     * 计算本次实际使用的来源配置指纹。供 {@code refreshCheckpointSources} 使用。
+     *
+     * @param variables 变量集合
+     * @param models 当前范围内的模型集合
+     * @return 本次实际使用的来源配置指纹
+     */
     private Map<String, String> sourceFingerprints(List<RuleVariable> variables, List<RuleModel> models) {
         Map<String, String> result = new LinkedHashMap<>();
         for (RuleVariable variable : variables == null ? Collections.<RuleVariable>emptyList() : variables) {
@@ -564,6 +731,13 @@ public class VariableSourceResolver {
         return result;
     }
 
+    /**
+     * 将影响取值的配置整理为摘要。供 {@code sourceStepDigests} 使用。
+     *
+     * @param value 待处理的原值
+     * @return 指纹
+     * @throws IllegalStateException 来源配置摘要计算失败
+     */
     private String digestFingerprint(Object value) {
         try {
             byte[] digest = MessageDigest.getInstance("SHA-256")
@@ -576,6 +750,16 @@ public class VariableSourceResolver {
         }
     }
 
+    /**
+     * 计算恢复时用于比较各个来源步骤的摘要。供 {@code resolveOneModel} 使用。
+     *
+     * @param sourceKey 来源标识键
+     * @param config 当前使用的配置
+     * @param dependencies 依赖集合
+     * @param values 按字段名或资源键组织的取值
+     * @param cache 缓存实例
+     * @return 来源步骤摘要
+     */
     private SourceStepDigests sourceStepDigests(String sourceKey, String config,
                                                 Set<String> dependencies,
                                                 Map<String, Object> values,
@@ -596,9 +780,28 @@ public class VariableSourceResolver {
                 digestFingerprint(upstream));
     }
 
+    /**
+     * 封装变量来源使用的来源步骤摘要。
+     *
+     * @param configDigest 配置摘要
+     * @param inputDigest 输入摘要
+     * @param dependencyDigest 依赖摘要
+     */
     private record SourceStepDigests(String configDigest, String inputDigest,
                                      String dependencyDigest) { }
 
+    /**
+     * 根据依赖就绪情况分批解析变量与模型。供 {@code resolveIntoCurrent} 使用。
+     *
+     * @param variables 变量集合
+     * @param models 当前范围内的模型集合
+     * @param requiredScriptNames 必填脚本名称
+     * @param resolvedParams 完成绑定或取值后的参数
+     * @param effectiveOptions 生效选项
+     * @param invocationCache 调用缓存
+     * @param functions 当前范围内的函数定义
+     * @throws IllegalStateException 变量/模型依赖存在循环或无法解析
+     */
     private void resolveVariablesAndModels(List<RuleVariable> variables, List<RuleModel> models,
                                            Set<String> requiredScriptNames, Map<String, Object> resolvedParams,
                                            VariableResolveOptions effectiveOptions,
@@ -664,6 +867,14 @@ public class VariableSourceResolver {
         }
     }
 
+    /**
+     * 处理当前依赖已就绪的一批变量。供 {@code resolveVariablesAndModels} 使用。
+     *
+     * @param variables 变量集合
+     * @param resolvedParams 完成绑定或取值后的参数
+     * @param options 控制本次取值范围、来源和调用缓存的选项
+     * @param invocationCache 调用缓存
+     */
     private void resolveVariableWave(List<RuleVariable> variables,
                                      Map<String, Object> resolvedParams,
                                      VariableResolveOptions options,
@@ -724,6 +935,12 @@ public class VariableSourceResolver {
         checkpoint(options, resolvedParams);
     }
 
+    /**
+     * 记录当前处理进度，供中断后恢复。供 {@code resolveOneModel} 使用。
+     *
+     * @param options 控制本次取值范围、来源和调用缓存的选项
+     * @param values 按字段名或资源键组织的取值
+     */
     private void checkpoint(VariableResolveOptions options, Map<String, Object> values) {
         if (idempotencyService != null && options != null) {
             idempotencyService.checkpointCurrent(options.getInvocationCache(), values,
@@ -731,6 +948,18 @@ public class VariableSourceResolver {
         }
     }
 
+    /**
+     * 调度单个变量并收集来源状态和追踪。供 {@code resolveVariableWave} 使用。
+     *
+     * @param order 本批次内的取值顺序
+     * @param variable 变量定义和取值来源配置
+     * @param scriptName 规则脚本中的字段名
+     * @param paramsSnapshot 参数快照
+     * @param options 控制本次取值范围、来源和调用缓存的选项
+     * @param invocationCache 调用缓存
+     * @param contextSnapshot 上下文快照
+     * @return 来源解析结果
+     */
     private SourceResolutionResult resolveVariableTask(
             int order, RuleVariable variable, String scriptName,
             Map<String, Object> paramsSnapshot, VariableResolveOptions options,
@@ -748,6 +977,12 @@ public class VariableSourceResolver {
                 localOptions.getSourceStates(), traceEvents);
     }
 
+    /**
+     * 为独立取值任务复制必要的解析选项。供 {@code resolveOneVariable} 使用。
+     *
+     * @param source 控制本次取值范围、来源和调用缓存的选项
+     * @return 本次取值使用的选项
+     */
     private VariableResolveOptions copyResolveOptions(VariableResolveOptions source) {
         VariableResolveOptions copy = VariableResolveOptions.defaults();
         copy.setSkipApiSources(source.isSkipApiSources());
@@ -776,6 +1011,13 @@ public class VariableSourceResolver {
         return copy;
     }
 
+    /**
+     * 等待分派的取值任务并合并结果。供 {@code resolveVariableWave} 使用。
+     *
+     * @param future 异步结果
+     * @return 来源解析结果
+     * @throws IllegalStateException 变量来源解析被中断
+     */
     private SourceResolutionResult joinResolution(
             CompletableFuture<SourceResolutionResult> future) {
         try {
@@ -795,6 +1037,15 @@ public class VariableSourceResolver {
         }
     }
 
+    /**
+     * 筛出仍需从上游取值的变量。供 {@code resolveVariablesAndModels} 使用。
+     *
+     * @param variables 变量集合
+     * @param requiredScriptNames 必填脚本名称
+     * @param resolvedParams 完成绑定或取值后的参数
+     * @param options 控制本次取值范围、来源和调用缓存的选项
+     * @return 变量列表
+     */
     private List<RuleVariable> collectPendingVariables(List<RuleVariable> variables, Set<String> requiredScriptNames,
                                                        Map<String, Object> resolvedParams, VariableResolveOptions options) {
         List<RuleVariable> pending = new ArrayList<>();
@@ -826,6 +1077,15 @@ public class VariableSourceResolver {
         return pending;
     }
 
+    /**
+     * 收集尚需执行推理的模型。供 {@code resolveVariablesAndModels} 使用。
+     *
+     * @param models 当前范围内的模型集合
+     * @param requiredScriptNames 必填脚本名称
+     * @param resolvedParams 完成绑定或取值后的参数
+     * @param options 控制本次取值范围、来源和调用缓存的选项
+     * @return 模型列表
+     */
     private List<RuleModel> collectPendingModels(List<RuleModel> models, Set<String> requiredScriptNames,
                                                  Map<String, Object> resolvedParams, VariableResolveOptions options) {
         List<RuleModel> pending = new ArrayList<>();
@@ -851,6 +1111,14 @@ public class VariableSourceResolver {
         return pending;
     }
 
+    /**
+     * 判断已完成的变量步骤能否用于本次恢复。供 {@code collectPendingVariables} 使用。
+     *
+     * @param variable 变量定义和取值来源配置
+     * @param values 按字段名或资源键组织的取值
+     * @param options 控制本次取值范围、来源和调用缓存的选项
+     * @return 满足条件时返回 true，否则返回 false
+     */
     private boolean isVariableStepReusable(RuleVariable variable, Map<String, Object> values,
                                            VariableResolveOptions options) {
         String key = variableCacheKey(variable);
@@ -862,6 +1130,15 @@ public class VariableSourceResolver {
                 digests.inputDigest(), digests.dependencyDigest());
     }
 
+    /**
+     * 判断已保存的模型结果能否安全复用。供 {@code collectPendingModels} 使用。
+     *
+     * @param model 模型配置与文件信息
+     * @param modelCode 模型调用编码
+     * @param values 按字段名或资源键组织的取值
+     * @param options 控制本次取值范围、来源和调用缓存的选项
+     * @return 满足条件时返回 true，否则返回 false
+     */
     private boolean isModelStepReusable(RuleModel model, String modelCode,
                                         Map<String, Object> values,
                                         VariableResolveOptions options) {
@@ -874,6 +1151,15 @@ public class VariableSourceResolver {
                 digests.inputDigest(), digests.dependencyDigest());
     }
 
+    /**
+     * 解析一个变量的来源并返回计算结果。供 {@code resolveVariableTask} 使用。
+     *
+     * @param variable 变量定义和取值来源配置
+     * @param scriptName 规则脚本中的字段名
+     * @param resolvedParams 完成绑定或取值后的参数
+     * @param effectiveOptions 生效选项
+     * @param invocationCache 调用缓存
+     */
     private void resolveOneVariable(RuleVariable variable, String scriptName, Map<String, Object> resolvedParams,
                                     VariableResolveOptions effectiveOptions,
                                     VariableResolutionInvocationCache invocationCache) {
@@ -930,6 +1216,12 @@ public class VariableSourceResolver {
         }
     }
 
+    /**
+     * 生成区分变量及其本次输入的缓存键。供 {@code fingerprintKey} 使用。
+     *
+     * @param variable 变量定义和取值来源配置
+     * @return 区分变量及其本次输入的缓存键
+     */
     private String variableCacheKey(RuleVariable variable) {
         String key = variableSourceIdentity(variable);
         if ("API".equals(variable.getVarSource()) && FrozenExternalApiScope.active()) {
@@ -939,10 +1231,22 @@ public class VariableSourceResolver {
         return key;
     }
 
+    /**
+     * 计算变量取值来源的稳定身份。供 {@code variableCacheKey} 使用。
+     *
+     * @param variable 变量定义和取值来源配置
+     * @return 变量取值来源的稳定身份
+     */
     private String variableSourceIdentity(RuleVariable variable) {
         return "VARIABLE:" + (variable.getId() == null ? "DRAFT:" + resolveScriptName(variable) : variable.getId());
     }
 
+    /**
+     * 定位尚在等待确认的外数调用。供 {@code resolveOneVariable} 使用。
+     *
+     * @param error 捕获的{@code Throwable}，用于保留原始失败原因
+     * @return 等待外部响应的调用记录
+     */
     private Map<String, Object> pendingExternalCall(Throwable error) {
         Throwable current = error;
         while (current != null) {
@@ -954,6 +1258,12 @@ public class VariableSourceResolver {
         return null;
     }
 
+    /**
+     * 构造标识当前来源的指纹键。供 {@code sourceFingerprints} 使用。
+     *
+     * @param variable 变量定义和取值来源配置
+     * @return 标识当前来源的指纹键
+     */
     private String fingerprintKey(RuleVariable variable) {
         if (variable != null && "CONSTANT".equalsIgnoreCase(variable.getVarSource())
                 && variable.getId() != null) {
@@ -962,6 +1272,15 @@ public class VariableSourceResolver {
         return variableCacheKey(variable);
     }
 
+    /**
+     * 将变量值和来源状态合并到当前参数表。供 {@code resolveOneVariable} 使用。
+     *
+     * @param variable 变量定义和取值来源配置
+     * @param scriptName 规则脚本中的字段名
+     * @param values 本次处理的键值表，原地更新
+     * @param options 控制本次取值范围、来源和调用缓存的选项
+     * @param result 来源解析返回的值和状态
+     */
     private void applyVariableResult(RuleVariable variable, String scriptName, Map<String, Object> values,
                                      VariableResolveOptions options, SourceResolutionResult result) {
         options.mergeSourceStates(result.getSourceStates());
@@ -980,6 +1299,16 @@ public class VariableSourceResolver {
         }
     }
 
+    /**
+     * 按变量声明的数据源执行实际取值。供 {@code resolveOneVariable} 使用。
+     *
+     * @param variable 变量定义和取值来源配置
+     * @param scriptName 规则脚本中的字段名
+     * @param config 当前业务配置的字段和值
+     * @param resolvedParams 完成绑定或取值后的参数
+     * @param effectiveOptions 生效选项
+     * @param invocationCache 调用缓存
+     */
     private void resolveOneSourceVariable(RuleVariable variable, String scriptName, Map<String, Object> config,
                                           Map<String, Object> resolvedParams, VariableResolveOptions effectiveOptions,
                                           VariableResolutionInvocationCache invocationCache) {
@@ -1032,6 +1361,14 @@ public class VariableSourceResolver {
         }
     }
 
+    /**
+     * 判断本轮是否需要解析当前变量。供 {@code collectPendingVariables} 使用。
+     *
+     * @param variable 变量定义和取值来源配置
+     * @param scriptName 规则脚本中的字段名
+     * @param requiredScriptNames 必填脚本名称
+     * @return 本轮是否需要解析当前变量
+     */
     private boolean shouldResolveVariable(RuleVariable variable, String scriptName, Set<String> requiredScriptNames) {
         if (variable == null || variable.getStatus() == null || variable.getStatus() != 1 || !hasText(scriptName)) {
             return false;
@@ -1052,6 +1389,14 @@ public class VariableSourceResolver {
         return false;
     }
 
+    /**
+     * 按变量类型整理供应商或数据库返回值。供 {@code resolveOneSourceVariable} 使用。
+     *
+     * @param variable 变量定义和取值来源配置
+     * @param value 待处理的原值
+     * @param options 控制本次取值范围、来源和调用缓存的选项
+     * @return 来源值
+     */
     private Object normalizeSourceValue(RuleVariable variable, Object value,
                                         VariableResolveOptions options) {
         if (variable != null && options != null
@@ -1061,6 +1406,15 @@ public class VariableSourceResolver {
         return MissingValueSemantics.normalize(value);
     }
 
+    /**
+     * 根据输入变化和取值策略决定是否重新计算变量。供 {@code collectPendingVariables} 使用。
+     *
+     * @param variable 变量定义和取值来源配置
+     * @param scriptName 规则脚本中的字段名
+     * @param resolvedParams 完成绑定或取值后的参数
+     * @param options 控制本次取值范围、来源和调用缓存的选项
+     * @return 根据输入变化和取值策略决定是否重新计算变量
+     */
     private boolean shouldRefreshVariable(RuleVariable variable, String scriptName, Map<String, Object> resolvedParams,
                                           VariableResolveOptions options) {
         if (variable == null || scriptName == null) {
@@ -1070,6 +1424,18 @@ public class VariableSourceResolver {
         return !"CONSTANT".equals(variable.getVarSource());
     }
 
+    /**
+     * 判断是否还存在尚未就绪但可继续解析的上游依赖。供 {@code resolveVariablesAndModels} 使用。
+     *
+     * @param ownName 自己的名称
+     * @param dependencies 依赖集合
+     * @param variableMap 变量映射
+     * @param modelMap 模型映射
+     * @param requiredScriptNames 必填脚本名称
+     * @param resolvedParams 完成绑定或取值后的参数
+     * @param options 控制本次取值范围、来源和调用缓存的选项
+     * @return 是否还存在尚未就绪但可继续解析的上游依赖
+     */
     private boolean hasUnresolvedResolvableDependency(String ownName, Set<String> dependencies,
                                                       Map<String, RuleVariable> variableMap,
                                                       Map<String, RuleModel> modelMap,
@@ -1100,6 +1466,12 @@ public class VariableSourceResolver {
         return false;
     }
 
+    /**
+     * 按变量身份建立本次解析需要的索引。供 {@code resolveVariablesAndModels} 使用。
+     *
+     * @param variables 变量集合
+     * @return 按脚本名组织的变量定义
+     */
     private Map<String, RuleVariable> buildVariableMap(List<RuleVariable> variables) {
         Map<String, RuleVariable> map = new LinkedHashMap<>();
         if (variables == null) {
@@ -1114,6 +1486,12 @@ public class VariableSourceResolver {
         return map;
     }
 
+    /**
+     * 按模型身份建立可用模型索引。供 {@code resolveVariablesAndModels} 使用。
+     *
+     * @param models 当前范围内的模型集合
+     * @return 供本次推理查找模型的索引
+     */
     private Map<String, RuleModel> buildModelMap(List<RuleModel> models) {
         Map<String, RuleModel> map = new LinkedHashMap<>();
         if (models == null) {
@@ -1128,12 +1506,33 @@ public class VariableSourceResolver {
         return map;
     }
 
+    /**
+     * 展开所需脚本字段的间接依赖。供 {@code openModelInputs} 使用。
+     *
+     * @param initial 初始
+     * @param variables 变量集合
+     * @param models 当前范围内的模型集合
+     * @param upstreamOnly 是否上游仅
+     * @param options 控制本次取值范围、来源和调用缓存的选项
+     * @return 包含上游依赖的脚本字段名集合
+     */
     private Set<String> expandRequiredScriptNames(Set<String> initial, List<RuleVariable> variables,
                                                    List<RuleModel> models, boolean upstreamOnly,
                                                    VariableResolveOptions options) {
         return expandRequiredScriptNames(initial, variables, models, upstreamOnly, options, Map.of());
     }
 
+    /**
+     * 展开所需脚本字段的间接依赖。供 {@code openModelInputs} 使用。
+     *
+     * @param initial 初始
+     * @param variables 变量集合
+     * @param models 当前范围内的模型集合
+     * @param upstreamOnly 是否上游仅
+     * @param options 控制本次取值范围、来源和调用缓存的选项
+     * @param planningBindings 计划绑定关系
+     * @return 包含上游依赖的脚本字段名集合
+     */
     private Set<String> expandRequiredScriptNames(Set<String> initial, List<RuleVariable> variables,
                                                   List<RuleModel> models, boolean upstreamOnly, VariableResolveOptions options,
                                                   Map<Long, JSONObject> planningBindings) {
@@ -1194,6 +1593,15 @@ public class VariableSourceResolver {
         return expanded;
     }
 
+    /**
+     * 将只查询来源状态的字段纳入本次解析范围。供 {@code expandRequiredScriptNames} 使用。
+     *
+     * @param requiredNames 必填名称
+     * @param variables 变量集合
+     * @param models 当前范围内的模型集合
+     * @param options 控制本次取值范围、来源和调用缓存的选项
+     * @return 本次操作是否成功
+     */
     private boolean addStatusReferenceRoots(Set<String> requiredNames, List<RuleVariable> variables,
                                             List<RuleModel> models, VariableResolveOptions options) {
         if (options == null || options.getStatusReferenceKeys() == null
@@ -1214,6 +1622,12 @@ public class VariableSourceResolver {
         return added;
     }
 
+    /**
+     * 将输入已满足要求的关联模型加入候选范围。供 {@code expandRequiredScriptNames} 使用。
+     *
+     * @param requiredNames 必填名称
+     * @param modelMap 模型映射
+     */
     private void addModelsSatisfiedByRequiredInputs(Set<String> requiredNames, Map<String, RuleModel> modelMap) {
         if (requiredNames == null || requiredNames.isEmpty() || modelMap == null || modelMap.isEmpty()) {
             return;
@@ -1234,6 +1648,14 @@ public class VariableSourceResolver {
         } while (changed);
     }
 
+    /**
+     * 检查所需字段集合是否覆盖全部模型输入。供 {@code addModelsSatisfiedByRequiredInputs} 使用。
+     *
+     * @param modelCode 模型调用编码
+     * @param inputNames 输入名称
+     * @param requiredNames 必填名称
+     * @return 所需字段集合是否覆盖全部模型输入
+     */
     private boolean requiredContainsAllModelInputs(String modelCode, Set<String> inputNames, Set<String> requiredNames) {
         for (String inputName : inputNames) {
             if (!requiredContainsModelInput(modelCode, inputName, requiredNames)) {
@@ -1243,6 +1665,14 @@ public class VariableSourceResolver {
         return true;
     }
 
+    /**
+     * 判断指定输入是否在本轮取值范围中。供 {@code requiredContainsAllModelInputs} 使用。
+     *
+     * @param modelCode 模型调用编码
+     * @param inputName 输入名称
+     * @param requiredNames 必填名称
+     * @return 指定输入是否在本轮取值范围中
+     */
     private boolean requiredContainsModelInput(String modelCode, String inputName, Set<String> requiredNames) {
         if (!hasText(inputName)) {
             return false;
@@ -1265,6 +1695,13 @@ public class VariableSourceResolver {
         return false;
     }
 
+    /**
+     * 查找生成目标输出所需的模型。供 {@code expandRequiredScriptNames} 使用。
+     *
+     * @param requiredName 必填名称
+     * @param modelMap 模型映射
+     * @return 模型配置与文件信息，无可用值时返回 null
+     */
     private RuleModel findRequiredModel(String requiredName, Map<String, RuleModel> modelMap) {
         if (!hasText(requiredName) || modelMap == null || modelMap.isEmpty()) {
             return null;
@@ -1280,10 +1717,23 @@ public class VariableSourceResolver {
         return null;
     }
 
+    /**
+     * 展开变量表达式与数据源映射的上游引用，确定取值所依赖的字段。调用入口见 {@code resolveOneVariable}。
+     *
+     * @param variable 变量定义和取值来源配置
+     * @return 变量依赖集合
+     */
     Set<String> collectVariableDependencies(RuleVariable variable) {
         return collectVariableDependencies(variable, null);
     }
 
+    /**
+     * 展开变量表达式与数据源映射的上游引用，确定取值所依赖的字段。供 {@code resolveOneVariable} 使用。
+     *
+     * @param variable 变量定义和取值来源配置
+     * @param options 控制本次取值范围、来源和调用缓存的选项
+     * @return 变量依赖集合
+     */
     private Set<String> collectVariableDependencies(RuleVariable variable, VariableResolveOptions options) {
         Set<String> dependencies = new LinkedHashSet<>();
         if (variable == null) {
@@ -1359,6 +1809,14 @@ public class VariableSourceResolver {
         return dependencies;
     }
 
+    /**
+     * 收集接口请求配置需要的上游字段。供 {@code collectVariableDependencies} 使用。
+     *
+     * @param apiConfig 外数接口配置
+     * @param paths 待处理的路径集合
+     * @param dependencies 依赖集合
+     * @param cache 缓存实例
+     */
     private void collectApiConfigDependencies(RuleExternalApiConfig apiConfig, Map<String, String> paths, Set<String> dependencies,
                                               VariableResolutionInvocationCache cache) {
         collectApiOperandDependencies(ExternalApiAuthConfig.inputs(apiConfig.getAuthApiConfig()), paths, dependencies);
@@ -1373,10 +1831,23 @@ public class VariableSourceResolver {
         }
     }
 
+    /**
+     * 列出本轮模型推理要准备的输入名称。供 {@code resolveOneModel} 使用。
+     *
+     * @param model 模型配置与文件信息
+     * @return 本轮模型推理要准备的输入名称
+     */
     private Set<String> collectModelInputNames(RuleModel model) {
         return collectModelInputNames(model, null);
     }
 
+    /**
+     * 列出本轮模型推理要准备的输入名称。供 {@code resolveOneModel} 使用。
+     *
+     * @param model 模型配置与文件信息
+     * @param options 控制本次取值范围、来源和调用缓存的选项
+     * @return 本轮模型推理要准备的输入名称
+     */
     private Set<String> collectModelInputNames(RuleModel model, VariableResolveOptions options) {
         Set<String> names = new LinkedHashSet<>();
         RuleModel detail = loadModelDetail(model);
@@ -1408,6 +1879,13 @@ public class VariableSourceResolver {
         return names;
     }
 
+    /**
+     * 收集模型输入表达式依赖的上游字段。供 {@code collectModelInputNames} 使用。
+     *
+     * @param operand 结构化表达式节点
+     * @param options 控制本次取值范围、来源和调用缓存的选项
+     * @return 模型输入表达式依赖的上游字段
+     */
     private Set<String> modelOperandDependencies(String operand, VariableResolveOptions options) {
         Set<String> names = new LinkedHashSet<>();
         for (JSONObject reference : OperandValueResolver.collectReferences(operand)) {
@@ -1420,6 +1898,16 @@ public class VariableSourceResolver {
         return names;
     }
 
+    /**
+     * 执行单个已就绪的模型。供 {@code resolveVariablesAndModels} 使用。
+     *
+     * @param model 模型配置与文件信息
+     * @param modelCode 模型调用编码
+     * @param resolvedParams 完成绑定或取值后的参数
+     * @param options 控制本次取值范围、来源和调用缓存的选项
+     * @param functions 当前范围内的函数定义
+     * @throws ExecutionCapacityException 模型[
+     */
     private void resolveOneModel(RuleModel model, String modelCode, Map<String, Object> resolvedParams,
                                  VariableResolveOptions options, Map<Long, RuleFunction> functions) {
         RuleModel detail = loadModelDetail(model);
@@ -1532,6 +2020,16 @@ public class VariableSourceResolver {
         checkpoint(options, resolvedParams);
     }
 
+    /**
+     * 将模型结果写入对应输出字段。供 {@code resolveOneModel} 使用。
+     *
+     * @param modelCode 模型调用编码
+     * @param modelValue 模型值
+     * @param detail 详情
+     * @param options 控制本次取值范围、来源和调用缓存的选项
+     * @param resolvedParams 完成绑定或取值后的参数
+     * @param python 是否为Python模型
+     */
     private void writeModelOutputs(String modelCode, Object modelValue, RuleModel detail, VariableResolveOptions options,
                                    Map<String, Object> resolvedParams, boolean python) {
         resolvedParams.put(modelCode, modelValue);
@@ -1555,6 +2053,14 @@ public class VariableSourceResolver {
         }
     }
 
+    /**
+     * 收集外数参数中操作数引用的依赖。供 {@code expandRequiredScriptNames} 使用。
+     *
+     * @param node 当前处理的节点
+     * @param paths 待处理的路径集合
+     * @param dependencies 用于收集依赖的集合，调用时原地追加
+     * @throws IllegalArgumentException 外数入参引用无法解析
+     */
     private void collectApiOperandDependencies(Object node, Map<String, String> paths, Set<String> dependencies) {
         if (node instanceof Map<?, ?> map) {
             if ("LITERAL".equals(map.get("kind"))) return;
@@ -1570,6 +2076,13 @@ public class VariableSourceResolver {
         }
     }
 
+    /**
+     * 确定实际参与本次外数请求的入参。供 {@code collectVariableDependencies} 使用。
+     *
+     * @param node 当前处理的节点
+     * @param rawOverrides 原始覆盖配置
+     * @return 实际参与本次外数请求的入参
+     */
     private Object effectiveApiInputs(Object node, Object rawOverrides) {
         Map<?, ?> overrides = rawOverrides instanceof Map<?, ?> map ? map : Map.of();
         if (node instanceof Map<?, ?> map) {
@@ -1586,6 +2099,12 @@ public class VariableSourceResolver {
         return node;
     }
 
+    /**
+     * 提取用于判断依赖是否变化的值。供 {@code collectVariableDependencies} 使用。
+     *
+     * @param value 待处理的原值
+     * @param dependencies 依赖集合
+     */
     private void collectDependencyValues(Object value, Set<String> dependencies) {
         if (value == null) {
             return;
@@ -1614,6 +2133,12 @@ public class VariableSourceResolver {
         }
     }
 
+    /**
+     * 扫描依赖表达式中的字段文本。供 {@code collectDependencyValues} 使用。
+     *
+     * @param text 输入文本
+     * @param dependencies 用于收集依赖的集合，调用时原地追加
+     */
     private void collectDependencyText(String text, Set<String> dependencies) {
         String value = trimToNull(text);
         if (value == null) {
@@ -1644,6 +2169,13 @@ public class VariableSourceResolver {
         }
     }
 
+    /**
+     * 生成仍在等待取值的资源名称清单。供 {@code resolveVariablesAndModels} 使用。
+     *
+     * @param variables 变量集合
+     * @param models 当前范围内的模型集合
+     * @return 仍在等待取值的资源名称清单
+     */
     private String pendingNames(List<RuleVariable> variables, List<RuleModel> models) {
         List<String> names = new ArrayList<>();
         if (variables != null) {
@@ -1665,6 +2197,13 @@ public class VariableSourceResolver {
         return names.toString();
     }
 
+    /**
+     * 判断当前模型是否参与本次计算。供 {@code openModelInputs} 使用。
+     *
+     * @param modelCode 模型调用编码
+     * @param requiredScriptNames 必填脚本名称
+     * @return 当前模型是否参与本次计算
+     */
     private boolean isModelRequired(String modelCode, Set<String> requiredScriptNames) {
         for (String required : requiredScriptNames) {
             if (modelCode.equals(required) || (required != null && required.startsWith(modelCode + "."))) {
@@ -1674,11 +2213,27 @@ public class VariableSourceResolver {
         return false;
     }
 
+    /**
+     * 检查模型依赖变化是否需要重新推理。供 {@code collectPendingModels} 使用。
+     *
+     * @param model 模型配置与文件信息
+     * @param modelCode 模型调用编码
+     * @param resolvedParams 完成绑定或取值后的参数
+     * @param options 控制本次取值范围、来源和调用缓存的选项
+     * @return 模型依赖变化是否需要重新推理
+     */
     private boolean shouldRefreshModel(RuleModel model, String modelCode, Map<String, Object> resolvedParams,
                                        VariableResolveOptions options) {
         return !options.getInvocationCache().hasResponse("MODEL:" + model.getId());
     }
 
+    /**
+     * 判断规则条件是否依赖模型输出状态。供 {@code resolveOneModel} 使用。
+     *
+     * @param model 模型配置与文件信息
+     * @param options 控制本次取值范围、来源和调用缓存的选项
+     * @return 规则条件是否依赖模型输出状态
+     */
     private boolean requiresModelOutputStatus(RuleModel model, VariableResolveOptions options) {
         if (model == null || options == null || model.getOutputFields() == null) return false;
         for (RuleModelOutputField field : model.getOutputFields()) {
@@ -1687,6 +2242,14 @@ public class VariableSourceResolver {
         return false;
     }
 
+    /**
+     * 记录模型本次执行结果和来源状态。供 {@code resolveOneModel} 使用。
+     *
+     * @param model 模型配置与文件信息
+     * @param options 控制本次取值范围、来源和调用缓存的选项
+     * @param outcome 处理结果，分支判断包括{@code SUCCESS}
+     * @param presence 是否存在
+     */
     private void recordModelOutcome(RuleModel model, VariableResolveOptions options,
                                     String outcome, String presence) {
         if (model == null || options == null || model.getOutputFields() == null) return;
@@ -1700,11 +2263,23 @@ public class VariableSourceResolver {
         }
     }
 
+    /**
+     * 判断模型调用是否成功。供 {@code resolveOneModel} 使用。
+     *
+     * @param result 用于保存计算结果的键值映射，读取 {@code success}等字段
+     * @return 模型调用是否成功
+     */
     private boolean modelSucceeded(Map<String, Object> result) {
         Object success = result == null ? null : result.get("success");
         return Boolean.TRUE.equals(success) || (success instanceof Number && ((Number) success).intValue() == 1);
     }
 
+    /**
+     * 取得本次推理失败的说明。供 {@code resolveOneModel} 使用。
+     *
+     * @param result 用于保存计算结果的键值映射，读取 {@code error}、{@code message}等字段
+     * @return 本次推理失败的说明
+     */
     private String modelError(Map<String, Object> result) {
         if (result == null) {
             return "返回为空";
@@ -1713,6 +2288,13 @@ public class VariableSourceResolver {
         return error == null ? "未知错误" : String.valueOf(error);
     }
 
+    /**
+     * 从当前已解析的参数中组装模型所需字段，保留模型声明的输入名称。调用入口见 {@code resolveOneModel}。
+     *
+     * @param model 模型配置与文件信息
+     * @param resolvedParams 完成绑定或取值后的参数
+     * @return 以模型输入名为键的参数表
+     */
     Map<String, Object> buildModelParams(RuleModel model, Map<String, Object> resolvedParams) {
         Map<String, Object> params = resolvedParams == null ? new LinkedHashMap<>() : new LinkedHashMap<>(resolvedParams);
         Map<String, Object> referenceValues = referenceValues(
@@ -1755,6 +2337,15 @@ public class VariableSourceResolver {
         return params;
     }
 
+    /**
+     * 从当前已解析的参数中组装模型所需字段，保留模型声明的输入名称。供 {@code resolveOneModel} 使用。
+     *
+     * @param model 模型配置与文件信息
+     * @param values 按字段名或资源键组织的取值
+     * @param options 控制本次取值范围、来源和调用缓存的选项
+     * @param inference 推理
+     * @return 以模型输入名为键的参数表
+     */
     private Map<String, Object> buildModelParams(RuleModel model, Map<String, Object> values,
                                                 VariableResolveOptions options, PythonInferenceTrace inference) {
         boolean python = com.hengshucredit.rule.server.model.ModelFileFormat.PYTHON.equals(model.getModelFormat());
@@ -1797,6 +2388,13 @@ public class VariableSourceResolver {
         return new BoundModelInputs(bound, references, paths, options.getDerivedFunctions() != null, options.isPythonPreview(), inference);
     }
 
+    /**
+     * 在嵌套输入中查找可唯一确定的字段值。供 {@code buildModelParams} 使用。
+     *
+     * @param params 本次调用的业务参数，键为字段原名
+     * @param fieldName 字段原名
+     * @return 唯一嵌套字段值，无可用值时返回 null
+     */
     private Object findUniqueNestedFieldValue(Map<String, Object> params, String fieldName) {
         if (params == null || !hasText(fieldName)) {
             return null;
@@ -1820,6 +2418,12 @@ public class VariableSourceResolver {
         return matched;
     }
 
+    /**
+     * 读取模型执行所需的完整定义。供 {@code resolveOneModel} 使用。
+     *
+     * @param model 模型配置与文件信息
+     * @return 模型配置与文件信息
+     */
     private RuleModel loadModelDetail(RuleModel model) {
         if (ruleModelService == null || model == null || model.getId() == null) {
             return model;
@@ -1831,6 +2435,12 @@ public class VariableSourceResolver {
         return detail == null ? model : detail;
     }
 
+    /**
+     * 加载当前项目可访问的模型及其字段。供 {@code resolveVersion} 使用。
+     *
+     * @param projectId 本次访问资源所属的项目主键
+     * @return 模型列表
+     */
     private List<RuleModel> loadProjectModels(Long projectId) {
         if (ruleModelService == null) {
             return Collections.emptyList();
@@ -1843,6 +2453,13 @@ public class VariableSourceResolver {
         }
     }
 
+    /**
+     * 按已保存的变量配置在线取值，可能发起真实外部调用。
+     *
+     * @param variableId 变量主键
+     * @param inputParams 外部提交的业务输入，按规则字段原名传入
+     * @return 包含{@code variableId}、{@code varCode}、{@code scriptName}、{@code varSource}等字段的映射
+     */
     public Map<String, Object> testVariable(Long variableId, Map<String, Object> inputParams) {
         if (variableId == null) {
             throw new IllegalArgumentException("变量ID不能为空");
@@ -1886,6 +2503,13 @@ public class VariableSourceResolver {
         return result;
     }
 
+    /**
+     * 使用页面传入的配置试算变量，结果供保存前核对。
+     *
+     * @param variable 变量定义和取值来源配置
+     * @param inputParams 外部提交的业务输入，按规则字段原名传入
+     * @return 当前取值的预览及诊断数据
+     */
     public Map<String, Object> previewVariable(
             RuleVariable variable, Map<String, Object> inputParams) {
         try (var versions = resourceVersions == null ? null : resourceVersions.bind(variable == null ? null : variable.getProjectId(),
@@ -1894,6 +2518,13 @@ public class VariableSourceResolver {
         }
     }
 
+    /**
+     * 在指定资源版本下预览变量取值。供 {@code previewVariable} 使用。
+     *
+     * @param variable 变量定义和取值来源配置
+     * @param inputParams 外部提交的业务输入，按规则字段原名传入
+     * @return 包含{@code variableId}、{@code varCode}、{@code scriptName}、{@code varSource}等字段的映射
+     */
     private Map<String, Object> previewVersionedVariable(RuleVariable variable, Map<String, Object> inputParams) {
         if (variable == null) {
             throw new IllegalArgumentException("字段草稿不能为空");
@@ -1937,6 +2568,18 @@ public class VariableSourceResolver {
         return result;
     }
 
+    /**
+     * 解析外数变量，按请求映射取出目标响应字段。供 {@code resolveOneSourceVariable} 使用。
+     *
+     * @param variable 变量定义和取值来源配置
+     * @param config 当前业务配置的字段和值，读取 {@code apiConfigId}、{@code exceptionStrategy}、{@code resultPath}等字段
+     * @param params 本次调用的业务参数，键为字段原名
+     * @param options 控制本次取值范围、来源和调用缓存的选项
+     * @param invocationCache 调用缓存
+     * @return 外数变量
+     * @throws IllegalArgumentException API变量缺少 apiConfigId
+     * @throws IllegalStateException 外数调用失败
+     */
     private Object resolveApiVariable(RuleVariable variable, Map<String, Object> config, Map<String, Object> params,
                                       VariableResolveOptions options,
                                       VariableResolutionInvocationCache invocationCache) {
@@ -1974,16 +2617,41 @@ public class VariableSourceResolver {
         return value;
     }
 
+    /**
+     * 在组装外数请求前解析其映射依赖的字段值。调用入口见 {@code DataObjectSourceResolver.resolve}。
+     *
+     * @param projectId 本次访问资源所属的项目主键
+     * @param binding 资源与目标的绑定关系
+     * @param values 按字段名或资源键组织的取值
+     * @param options 控制本次取值范围、来源和调用缓存的选项
+     */
     void resolveApiDependencies(Long projectId, Map<String, Object> binding, Map<String, Object> values,
                                 VariableResolveOptions options) {
         resolveSourceDependencies(projectId, "API", binding, values, options);
     }
 
+    /**
+     * 在绑定数据库查询参数前解析依赖字段。调用入口见 {@code DataObjectSourceResolver.resolve}。
+     *
+     * @param projectId 本次访问资源所属的项目主键
+     * @param binding 资源与目标的绑定关系
+     * @param values 按字段名或资源键组织的取值
+     * @param options 控制本次取值范围、来源和调用缓存的选项
+     */
     void resolveSqlDependencies(Long projectId, Map<String, Object> binding, Map<String, Object> values,
                                 VariableResolveOptions options) {
         resolveSourceDependencies(projectId, "DB", binding, values, options);
     }
 
+    /**
+     * 先准备当前变量取值依赖的上游字段。供 {@code resolveApiDependencies} 使用。
+     *
+     * @param projectId 本次访问资源所属的项目主键
+     * @param sourceType 来源类型
+     * @param binding 资源与目标的绑定关系
+     * @param values 按字段名或资源键组织的取值
+     * @param options 控制本次取值范围、来源和调用缓存的选项
+     */
     private void resolveSourceDependencies(Long projectId, String sourceType, Map<String, Object> binding,
                                            Map<String, Object> values, VariableResolveOptions options) {
         RuleVariable source = new RuleVariable();
@@ -2003,7 +2671,15 @@ public class VariableSourceResolver {
         }
     }
 
-    /** 在变量真正写入 resolvedParams 前记录 API 返回到变量/对象的赋值结果。 */
+    /**
+     * 在变量真正写入 resolvedParams 前记录 API 返回到变量/对象的赋值结果。
+     *
+     * @param variable 变量定义和取值来源配置
+     * @param apiConfigId 外数接口配置主键
+     * @param resultPath 结果路径
+     * @param value 待处理的原值
+     * @param response 本次响应的字段和值
+     */
     private void logApiAssignment(RuleVariable variable, Long apiConfigId, String resultPath,
                                   Object value, Map<String, Object> response) {
         if (variable == null) return;
@@ -2060,6 +2736,12 @@ public class VariableSourceResolver {
         runtimeCallLogService.safeSave(log);
     }
 
+    /**
+     * 根据来源选项和执行会话确定实际取值项目。供 {@code logApiAssignment} 使用。
+     *
+     * @param variable 变量定义和取值来源配置
+     * @return 运行时项目主键
+     */
     private Long resolveRuntimeProjectId(RuleVariable variable) {
         Object project = RuntimeContextBridge.currentContext().rootRule().get("projectId");
         if (project instanceof Number number && number.longValue() > 0) return number.longValue();
@@ -2074,6 +2756,16 @@ public class VariableSourceResolver {
         return variable == null ? null : variable.getProjectId();
     }
 
+    /**
+     * 绑定数据库查询参数并读取声明的结果字段。供 {@code resolveOneSourceVariable} 使用。
+     *
+     * @param variable 变量定义和取值来源配置
+     * @param config 当前业务配置的字段和值，读取 {@code dbDatasourceId}、{@code datasourceId}、{@code sql}等字段
+     * @param params 本次调用的业务参数，键为字段原名
+     * @param options 控制本次取值范围、来源和调用缓存的选项
+     * @return 数据库变量
+     * @throws Exception 读取本次取值所需的数据源失败
+     */
     private Object resolveDbVariable(RuleVariable variable, Map<String, Object> config, Map<String, Object> params,
                                      VariableResolveOptions options) throws Exception {
         Long datasourceId = longValue(config.get("dbDatasourceId"));
@@ -2131,6 +2823,16 @@ public class VariableSourceResolver {
         }
     }
 
+    /**
+     * 按数据源和远端路径获取SFTP文件内容。供 {@code resolveOneSourceVariable} 使用。
+     *
+     * @param variable 变量定义和取值来源配置
+     * @param config 当前业务配置的字段和值，读取 {@code sftpDatasourceId}、{@code engineSftp}、{@code remotePath}等字段
+     * @param params 本次调用的业务参数，键为字段原名
+     * @param options 控制本次取值范围、来源和调用缓存的选项
+     * @return SFTP变量
+     * @throws Exception 读取本次取值所需的数据源失败
+     */
     private Object resolveSftpVariable(RuleVariable variable, Map<String, Object> config,
                                        Map<String, Object> params, VariableResolveOptions options) throws Exception {
         Long datasourceId = longValue(config.get("sftpDatasourceId"));
@@ -2324,11 +3026,30 @@ public class VariableSourceResolver {
         }
     }
 
+    /**
+     * 将输入转换为字符串。供 {@code recordApiState} 使用。
+     *
+     * @param value 转换前的原始值
+     * @param fallback 未取得有效值时的备用值
+     * @return 字符串值
+     */
     private String stringValue(Object value, String fallback) {
         String text = stringValue(value);
         return hasText(text) ? text : fallback;
     }
 
+    /**
+     * 按远端路径读取文件并遵守本次缓存策略。供 {@code resolveSftpVariable} 使用。
+     *
+     * @param datasourceId 数据源主键
+     * @param path 需要定位的路径
+     * @param retryCount 重试数量
+     * @param backoffMs 退避，单位为毫秒
+     * @param backoffMultiplier 退避倍率
+     * @param actualRetryCount 实际重试数量
+     * @return SFTP文件的字节数组
+     * @throws Exception 读取本次取值所需的数据源失败
+     */
     private byte[] readSftpFile(Long datasourceId, String path, int retryCount, long backoffMs,
                                 double backoffMultiplier, AtomicInteger actualRetryCount) throws Exception {
         SftpConnectPools.ReadResult read = sftpConnectPools.readFileWithRetry(datasourceId, path,
@@ -2337,6 +3058,15 @@ public class VariableSourceResolver {
         return read.content();
     }
 
+    /**
+     * 读取整型来源配置。供 {@code resolveSftpVariable} 使用。
+     *
+     * @param value 待处理的原值
+     * @param fallback 未取得有效值时的备用值
+     * @param min 最小
+     * @param max 最大
+     * @return 整型来源配置
+     */
     private int intConfig(Object value, int fallback, int min, int max) {
         if (value == null) return fallback;
         try {
@@ -2347,6 +3077,15 @@ public class VariableSourceResolver {
         }
     }
 
+    /**
+     * 读取长整数配置。供 {@code resolveSftpVariable} 使用。
+     *
+     * @param value 待处理的原值
+     * @param fallback 未取得有效值时的备用值
+     * @param min 最小
+     * @param max 最大
+     * @return 长整数配置
+     */
     private long longConfig(Object value, long fallback, long min, long max) {
         if (value == null) return fallback;
         try {
@@ -2357,6 +3096,15 @@ public class VariableSourceResolver {
         }
     }
 
+    /**
+     * 读取浮点配置。供 {@code resolveSftpVariable} 使用。
+     *
+     * @param value 待处理的原值
+     * @param fallback 未取得有效值时的备用值
+     * @param min 最小
+     * @param max 最大
+     * @return 浮点配置
+     */
     private double doubleConfig(Object value, double fallback, double min, double max) {
         if (value == null) return fallback;
         try {
@@ -2367,6 +3115,12 @@ public class VariableSourceResolver {
         }
     }
 
+    /**
+     * 根据远端文件路径推断内容类型。供 {@code resolveSftpVariable} 使用。
+     *
+     * @param path 需要定位的路径
+     * @return 由远端文件类型推断的媒体类型
+     */
     private String contentTypeForPath(String path) {
         String value = path == null ? "" : path.toLowerCase(java.util.Locale.ROOT);
         if (value.endsWith(".pdf")) return "application/pdf";
@@ -2376,6 +3130,14 @@ public class VariableSourceResolver {
         return "application/octet-stream";
     }
 
+    /**
+     * 在执行查询前检查数据源是否属于当前调用可访问的项目范围。调用入口见 {@code resolveDbVariable}。
+     *
+     * @param datasourceId 数据源主键
+     * @param options 控制本次取值范围、来源和调用缓存的选项
+     * @return 数据库数据源
+     * @throws IllegalArgumentException 数据库数据源不可用
+     */
     RuleDbDatasource authorizedDatabase(Long datasourceId, VariableResolveOptions options) {
         RuleDbDatasource datasource = loadDbDatasource(datasourceId);
         var caller = options.getProjectAuthContext();
@@ -2385,6 +3147,12 @@ public class VariableSourceResolver {
         return datasource;
     }
 
+    /**
+     * 验证访问范围后获取外部数据库配置。供 {@code authorizedDatabase} 使用。
+     *
+     * @param datasourceId 数据源主键
+     * @return 数据库数据源，无可用值时返回 null
+     */
     private RuleDbDatasource loadDbDatasource(Long datasourceId) {
         if (dbDatasourceService == null || datasourceId == null) {
             return null;
@@ -2396,6 +3164,18 @@ public class VariableSourceResolver {
         }
     }
 
+    /**
+     * 整理数据库调用日志中的请求信息。供 {@code resolveDbVariable} 使用。
+     *
+     * @param datasource 数据库连接与查询配置
+     * @param variable 变量定义和取值来源配置
+     * @param config 当前业务配置的字段和值，读取 {@code dbDatasourceId}、{@code datasourceId}、{@code params}等字段
+     * @param sql 待执行或检查的SQL语句
+     * @param queryParams 查询参数
+     * @param maxRows 最大记录
+     * @param startTime 时间范围起点
+     * @return 包含{@code connectionMode}、{@code dbType}、{@code datasourceId}、{@code datasourceCode}等字段的映射
+     */
     private Map<String, Object> buildDbLogRequest(RuleDbDatasource datasource, RuleVariable variable,
             Map<String, Object> config, String sql, List<Object> queryParams, int maxRows, LocalDateTime startTime) {
         Map<String, Object> request = new LinkedHashMap<>();
@@ -2420,6 +3200,18 @@ public class VariableSourceResolver {
         return request;
     }
 
+    /**
+     * 将本次查询使用的SQL、绑定值、行数及提取结果写入数据库调用追踪。供 {@code resolveDbVariable} 使用。
+     *
+     * @param runtimeTrace 运行时追踪
+     * @param sql 待执行或检查的SQL语句
+     * @param queryParams 查询参数
+     * @param options 数据库查询选项
+     * @param resultPath 结果路径
+     * @param rowCount 行数
+     * @param extracted 从响应提取的值
+     * @param errorMessage 失败的具体说明
+     */
     private void updateDatabaseTrace(RuntimeTraceService.ModuleTrace runtimeTrace, String sql,
                                      List<Object> queryParams, DatabaseQueryOptions options,
                                      String resultPath, int rowCount, Object extracted,
@@ -2438,6 +3230,17 @@ public class VariableSourceResolver {
         runtimeTraceService.updateModuleDetails(runtimeTrace, Map.of("databaseQuery", query));
     }
 
+    /**
+     * 生成供数据库调用日志展示的响应内容。供 {@code resolveDbVariable} 使用。
+     *
+     * @param status 状态值
+     * @param rows 记录集合
+     * @param resultPath 结果路径
+     * @param extracted 从响应提取的值
+     * @param startTime 时间范围起点
+     * @param errorMessage 失败的具体说明
+     * @return 包含{@code queryStatus}、{@code startTime}、{@code endTime}、{@code rowCount}等字段的映射
+     */
     private Map<String, Object> buildDbLogResponse(String status, List<Map<String, Object>> rows, String resultPath,
             Object extracted, LocalDateTime startTime, String errorMessage) {
         Map<String, Object> response = new LinkedHashMap<>();
@@ -2454,6 +3257,13 @@ public class VariableSourceResolver {
         return response;
     }
 
+    /**
+     * 构造数据库查询参数对应的字段定义。供 {@code buildDbLogRequest} 使用。
+     *
+     * @param configParams 配置参数
+     * @param queryParams 查询参数
+     * @return 数据库查询参数对应的字段定义列表
+     */
     private List<Map<String, Object>> buildDbParamFields(Object configParams, List<Object> queryParams) {
         List<Map<String, Object>> result = new ArrayList<>();
         List<Object> rawParams = new ArrayList<>();
@@ -2481,6 +3291,12 @@ public class VariableSourceResolver {
         return result;
     }
 
+    /**
+     * 取得查询参数对应的字段名。供 {@code buildDbParamFields} 使用。
+     *
+     * @param raw 尚未转换的原始值
+     * @return 查询参数对应的字段名，无可用值时返回 null
+     */
     private String dbParamFieldName(Object raw) {
         if (raw == null) {
             return null;
@@ -2495,6 +3311,15 @@ public class VariableSourceResolver {
         return text;
     }
 
+    /**
+     * 将名单配置和输入组合为匹配请求。供 {@code resolveOneSourceVariable} 使用。
+     *
+     * @param variable 变量定义和取值来源配置
+     * @param config 当前业务配置的字段和值，读取 {@code listIds}、{@code queryOperands}、{@code combinationMode}等字段
+     * @param params 本次调用的业务参数，键为字段原名
+     * @param options 控制本次取值范围、来源和调用缓存的选项
+     * @return 列表变量
+     */
     private Object resolveListVariable(RuleVariable variable, Map<String, Object> config, Map<String, Object> params,
                                        VariableResolveOptions options) {
         rejectLegacyListConfig(config);
@@ -2566,6 +3391,19 @@ public class VariableSourceResolver {
         return hit ? 1 : 0;
     }
 
+    /**
+     * 记录当前变量对应的数据来源调用。供 {@code resolveDbVariable} 使用。
+     *
+     * @param moduleType 业务模块类型，分支判断包括{@code SFTP}
+     * @param actionType 动作类型
+     * @param variable 变量定义和取值来源配置
+     * @param targetId 目标记录主键
+     * @param requestBody 发送的请求正文
+     * @param responseBody 响应体
+     * @param errorMessage 失败的具体说明
+     * @param costTimeMs 本次调用耗时，单位为毫秒
+     * @param runtimeTrace 运行时追踪
+     */
     private void logVariableSource(String moduleType, String actionType, RuleVariable variable, Long targetId,
                                    Object requestBody, Object responseBody, String errorMessage, long costTimeMs,
                                    RuntimeTraceService.ModuleTrace runtimeTrace) {
@@ -2605,6 +3443,17 @@ public class VariableSourceResolver {
         runtimeCallLogService.safeSave(log);
     }
 
+    /**
+     * 记录本次模型执行使用的输入和返回结果。供 {@code resolveOneModel} 使用。
+     *
+     * @param model 模型配置与文件信息
+     * @param requestBody 发送的请求正文
+     * @param responseBody 响应体
+     * @param errorMessage 失败的具体说明
+     * @param costTimeMs 本次调用耗时，单位为毫秒
+     * @param runtimeTrace 运行时追踪
+     * @param failureStatus 失败状态
+     */
     private void logModelExecution(RuleModel model, Object requestBody, Object responseBody,
                                    String errorMessage, long costTimeMs,
                                    RuntimeTraceService.ModuleTrace runtimeTrace,
@@ -2651,17 +3500,40 @@ public class VariableSourceResolver {
         runtimeCallLogService.safeSave(log);
     }
 
+    /**
+     * 对影响模型执行的配置计算摘要。供 {@code logModelExecution} 使用。
+     *
+     * @param model 模型配置与文件信息
+     * @return 模型配置摘要
+     */
     private String modelConfigurationDigest(RuleModel model) {
         return model == null || model.getModelConfig() == null
                 ? null : com.hengshucredit.rule.server.artifact.Sha256Digests.text(model.getModelConfig());
     }
 
+    /**
+     * 在当前根追踪下登记一次来源调用。供 {@code resolveOneModel} 使用。
+     *
+     * @param moduleType 业务模块类型
+     * @param projectId 本次访问资源所属的项目主键
+     * @param resourceId 资源在所属类型下的主键
+     * @param resourceCode 资源编码
+     * @return 模块追踪
+     */
     private RuntimeTraceService.ModuleTrace startRuntimeTrace(String moduleType, Long projectId,
                                                                Long resourceId, String resourceCode) {
         return runtimeTraceService == null ? null
                 : runtimeTraceService.startModule(moduleType, projectId, resourceId, resourceCode);
     }
 
+    /**
+     * 补充来源调用的完成时间和结果。供 {@code resolveOneModel} 使用。
+     *
+     * @param runtimeTrace 运行时追踪
+     * @param success 本次处理是否成功
+     * @param errorMessage 失败的具体说明
+     * @param durationMs 耗时，单位为毫秒
+     */
     private void completeRuntimeTrace(RuntimeTraceService.ModuleTrace runtimeTrace, boolean success,
                                       String errorMessage, long durationMs) {
         if (runtimeTraceService != null) {
@@ -2669,6 +3541,13 @@ public class VariableSourceResolver {
         }
     }
 
+    /**
+     * 更新当前模块在运行轨迹中的信息。供 {@code resolveOneModel} 使用。
+     *
+     * @param runtimeTrace 运行时追踪
+     * @param model 模型配置与文件信息
+     * @param result 用于保存计算结果的键值映射，读取 {@code version}、{@code outputs}等字段
+     */
     private void updateRuntimeTrace(RuntimeTraceService.ModuleTrace runtimeTrace,
                                     RuleModel model, Map<String, Object> result) {
         if (runtimeTraceService == null || runtimeTrace == null) return;
@@ -2689,6 +3568,12 @@ public class VariableSourceResolver {
         runtimeTraceService.updateModuleDetails(runtimeTrace, details);
     }
 
+    /**
+     * 把取值追踪信息关联到本次日志。供 {@code logModelExecution} 使用。
+     *
+     * @param log 模块调用日志
+     * @param runtimeTrace 运行时追踪
+     */
     private void applyRuntimeTrace(RuleRuntimeCallLog log, RuntimeTraceService.ModuleTrace runtimeTrace) {
         if (log == null || runtimeTrace == null) {
             return;
@@ -2700,6 +3585,12 @@ public class VariableSourceResolver {
         if (rootTraceId != null) log.setRootTraceId(String.valueOf(rootTraceId));
     }
 
+    /**
+     * 选择资源调用日志中记录的执行方式。供 {@code logVariableSource} 使用。
+     *
+     * @param moduleType 业务模块类型，分支判断包括{@code DATABASE}、{@code LIST}、{@code SFTP}
+     * @return 资源调用日志中记录的执行方式
+     */
     private String resolveRuntimeLogMethod(String moduleType) {
         if ("DATABASE".equals(moduleType)) {
             return "SQL";
@@ -2713,6 +3604,15 @@ public class VariableSourceResolver {
         return "HTTP";
     }
 
+    /**
+     * 计算名单匹配所需的结构化操作数。供 {@code resolveListVariable} 使用。
+     *
+     * @param source 原始数据
+     * @param projectId 本次访问资源所属的项目主键
+     * @param params 本次调用的业务参数，键为字段原名
+     * @param options 控制本次取值范围、来源和调用缓存的选项
+     * @return 名单匹配所需的结构化操作数列表
+     */
     private List<Object> resolveListQueryOperands(Object source, Long projectId, Map<String, Object> params,
                                                  VariableResolveOptions options) {
         List<Object> result = new ArrayList<>();
@@ -2743,7 +3643,12 @@ public class VariableSourceResolver {
         return result;
     }
 
-    /** 与 queryValues 保持一一对应，只记录展示字段，不复制函数参数、常量默认值或来源配置。 */
+    /**
+     * 与 queryValues 保持一一对应，只记录展示字段，不复制函数参数、常量默认值或来源配置。
+     *
+     * @param source 原始数据
+     * @return 查询操作数元数据
+     */
     static List<Map<String, Object>> listQueryOperandMetadata(Object source) {
         List<Map<String, Object>> result = new ArrayList<>();
         if (!(source instanceof Iterable<?> operands)) return result;
@@ -2769,6 +3674,13 @@ public class VariableSourceResolver {
         return result;
     }
 
+    /**
+     * 取得本次请求中的引用值。供 {@code buildModelParams} 使用。
+     *
+     * @param projectId 本次访问资源所属的项目主键
+     * @param values 按字段名或资源键组织的取值
+     * @return 本次请求中的引用值
+     */
     private Map<String, Object> referenceValues(Long projectId, Map<String, Object> values) {
         if (variableService == null) return Collections.emptyMap();
         return OperandValueResolver.buildReferenceValues(
@@ -2776,12 +3688,27 @@ public class VariableSourceResolver {
                 variableService.buildRefConstantValueMap(projectId));
     }
 
+    /**
+     * 计算表达式中的受管函数调用。供 {@code buildModelParams} 使用。
+     *
+     * @param functionId 函数主键
+     * @param functionCode 函数编码
+     * @param args 调用参数，按目标方法声明的顺序传入
+     * @return 表达式中的受管函数调用
+     */
     private Object invokeOperandFunction(Long functionId, String functionCode, List<Object> args) {
         return ruleFunctionService == null
                 ? BuiltinFunctionInvoker.invoke(functionCode, args)
                 : ruleFunctionService.invoke(functionId, args);
     }
 
+    /**
+     * 将主键列表解析为长整数并保留顺序。供 {@code sourceFingerprints} 使用。
+     *
+     * @param source 原始数据
+     * @return 长整数列表
+     * @throws IllegalArgumentException 名单ID必须是整数
+     */
     private List<Long> buildLongList(Object source) {
         List<Long> result = new ArrayList<>();
         if (!(source instanceof Iterable)) return result;
@@ -2793,6 +3720,12 @@ public class VariableSourceResolver {
         return result;
     }
 
+    /**
+     * 拒绝当前版本不支持的旧名单配置项。供 {@code resolveListVariable} 使用。
+     *
+     * @param config 当前业务配置的字段和值
+     * @throws IllegalArgumentException 名单变量不再支持旧配置字段
+     */
     private void rejectLegacyListConfig(Map<String, Object> config) {
         String[] legacyKeys = {"listId", "listLibraryId", "queryField", "queryPath", "field",
                 "itemType", "operator", "hitValue", "missValue"};
@@ -2803,6 +3736,19 @@ public class VariableSourceResolver {
         }
     }
 
+    /**
+     * 根据变量配置决定取值失败后的处理方式。供 {@code resolveOneSourceVariable} 使用。
+     *
+     * @param variable 变量定义和取值来源配置
+     * @param config 当前业务配置的字段和值，读取 {@code exceptionStrategy}、{@code fallbackValue}等字段
+     * @param scriptName 规则脚本中的字段名
+     * @param resolvedParams 完成绑定或取值后的参数
+     * @param e 捕获的异常
+     * @param continueForStatus 是否为取得来源状态继续处理
+     * @return 本次操作是否成功
+     * @throws ExternalApiWaitingException 外数异常已按 WAIT 策略暂停订单，请使用 root trace 查询或恢复
+     * @throws IllegalStateException 变量[
+     */
     private boolean applyExceptionStrategy(RuleVariable variable, Map<String, Object> config, String scriptName,
                                            Map<String, Object> resolvedParams, Exception e,
                                            boolean continueForStatus) {
@@ -2834,6 +3780,12 @@ public class VariableSourceResolver {
         throw new IllegalStateException("变量[" + variable.getVarCode() + "]外部取数失败：" + e.getMessage(), e);
     }
 
+    /**
+     * 确定外数请求失败时的取值策略。供 {@code applyExceptionStrategy} 使用。
+     *
+     * @param error 捕获的{@code Throwable}，用于保留原始失败原因
+     * @return 外数请求失败时的取值策略，无可用值时返回 null
+     */
     private String apiExceptionStrategy(Throwable error) {
         Throwable current = error;
         while (current != null) {
@@ -2845,6 +3797,13 @@ public class VariableSourceResolver {
         return null;
     }
 
+    /**
+     * 记录外数响应在当前取值中的状态。供 {@code resolveApiVariable} 使用。
+     *
+     * @param variable 变量定义和取值来源配置
+     * @param response 本次响应的字段和值
+     * @param options 控制本次取值范围、来源和调用缓存的选项
+     */
     private void recordApiState(RuleVariable variable, Map<String, Object> response,
                                 VariableResolveOptions options) {
         if (variable == null || response == null || options == null) return;
@@ -2873,6 +3832,13 @@ public class VariableSourceResolver {
         }
     }
 
+    /**
+     * 保存外数失败对应的状态和错误信息。供 {@code resolveOneSourceVariable} 使用。
+     *
+     * @param variable 变量定义和取值来源配置
+     * @param error 捕获的{@code Throwable}，用于保留原始失败原因
+     * @param options 控制本次取值范围、来源和调用缓存的选项
+     */
     private void recordApiFailureState(RuleVariable variable, Throwable error,
                                        VariableResolveOptions options) {
         Throwable current = error;
@@ -2892,6 +3858,12 @@ public class VariableSourceResolver {
         }
     }
 
+    /**
+     * 判断来源调用是否因超时结束。供 {@code resolveOneModel} 使用。
+     *
+     * @param error 捕获的{@code Throwable}，用于保留原始失败原因
+     * @return 来源调用是否因超时结束
+     */
     private boolean isTimeout(Throwable error) {
         Throwable current = error;
         while (current != null) {
@@ -2908,6 +3880,13 @@ public class VariableSourceResolver {
         return false;
     }
 
+    /**
+     * 根据接口映射组织待发送的参数。
+     *
+     * @param configParams 配置参数
+     * @param params 本次调用的业务参数，键为字段原名
+     * @return 参数列表
+     */
     private List<Object> buildParamList(Object configParams, Map<String, Object> params) {
         List<Object> result = new ArrayList<>();
         if (configParams instanceof Iterable) {
@@ -2925,6 +3904,12 @@ public class VariableSourceResolver {
         return result;
     }
 
+    /**
+     * 收集当前变量使用的引用路径。供 {@code resolveSnapshot} 使用。
+     *
+     * @param variables 变量集合
+     * @return 当前变量使用的引用路径
+     */
     private Map<String, String> variableReferencePaths(List<RuleVariable> variables) {
         Map<String, String> paths = new LinkedHashMap<>();
         for (RuleVariable variable : variables) {
@@ -2936,16 +3921,40 @@ public class VariableSourceResolver {
         return Collections.unmodifiableMap(paths);
     }
 
+    /**
+     * 汇总各类来源读取的字段路径。供 {@code dbReferencePath} 使用。
+     *
+     * @param variable 变量定义和取值来源配置
+     * @param options 控制本次取值范围、来源和调用缓存的选项
+     * @return 各类来源读取的字段路径
+     */
     private Map<String, String> sourceReferencePaths(RuleVariable variable, VariableResolveOptions options) {
         Map<String, String> paths = options == null ? null : options.getDerivedReferencePaths();
         if (paths == null && options != null) paths = options.getVariableReferencePaths();
         return paths != null ? paths : variableService.buildRefScriptNameMap(variable.getProjectId());
     }
 
+    /**
+     * 取得数据库查询参数引用的字段路径。供 {@code collectVariableDependencies} 使用。
+     *
+     * @param variable 变量定义和取值来源配置
+     * @param operand 结构化表达式节点
+     * @param options 控制本次取值范围、来源和调用缓存的选项
+     * @return 数据库查询参数引用的字段路径
+     */
     private String dbReferencePath(RuleVariable variable, Map<?, ?> operand, VariableResolveOptions options) {
         return SqlParameterValues.referencePath(operand, sourceReferencePaths(variable, options));
     }
 
+    /**
+     * 按数据库查询配置生成绑定参数。供 {@code resolveDbVariable} 使用。
+     *
+     * @param variable 变量定义和取值来源配置
+     * @param configured 已配置
+     * @param values 按字段名或资源键组织的取值
+     * @param options 控制本次取值范围、来源和调用缓存的选项
+     * @return 数据库参数列表
+     */
     private List<Object> buildDbParamList(RuleVariable variable, Object configured, Map<String, Object> values,
                                          VariableResolveOptions options) {
         Map<String, String> paths = options.getDerivedReferencePaths();
@@ -2956,6 +3965,13 @@ public class VariableSourceResolver {
         return SqlParameterValues.resolve(configured, values, paths, constants);
     }
 
+    /**
+     * 按SQL中的占位符顺序准备查询参数。供 {@code resolveDbVariable} 使用。
+     *
+     * @param sql 待执行或检查的SQL语句
+     * @param queryParams 查询参数
+     * @return 与SQL占位符对齐的绑定值列表
+     */
     private List<Object> alignQueryParamsWithSql(String sql, List<Object> queryParams) {
         int placeholderCount = countJdbcPlaceholders(sql);
         if (placeholderCount < 0 || queryParams == null || queryParams.size() <= placeholderCount) {
@@ -2964,10 +3980,22 @@ public class VariableSourceResolver {
         return new ArrayList<>(queryParams.subList(0, placeholderCount));
     }
 
+    /**
+     * 按SQL词法计算真正参与绑定的占位符数量。供 {@code alignQueryParamsWithSql} 使用。
+     *
+     * @param sql 待执行或检查的SQL语句
+     * @return JDBC占位符数量
+     */
     private int countJdbcPlaceholders(String sql) {
         return hasText(sql) ? SqlQuerySupport.analyze(sql).placeholderCount() : -1;
     }
 
+    /**
+     * 将配置值整理为字符串列表。供 {@code resolveListVariable} 使用。
+     *
+     * @param configValue 配置值
+     * @return 字符串列表
+     */
     private List<String> buildStringList(Object configValue) {
         List<String> result = new ArrayList<>();
         if (configValue instanceof Iterable) {
@@ -2999,6 +4027,13 @@ public class VariableSourceResolver {
         return result;
     }
 
+    /**
+     * 读取数据库变量的默认值。供 {@code resolveDbVariable} 使用。
+     *
+     * @param rows 记录集合
+     * @param maxRows 最大记录
+     * @return 数据库变量的默认值，无可用值时返回 null
+     */
     private Object defaultDbValue(List<Map<String, Object>> rows, int maxRows) {
         if (rows == null || rows.isEmpty()) {
             return null;
@@ -3014,6 +4049,13 @@ public class VariableSourceResolver {
         return rows;
     }
 
+    /**
+     * 按声明类型读取已配置的值。供 {@code buildParamList} 使用。
+     *
+     * @param value 转换前的原始值
+     * @param params 本次调用的业务参数，键为字段原名
+     * @return 已配置值
+     */
     private Object parseConfiguredValue(Object value, Map<String, Object> params) {
         if (value instanceof String) {
             String text = (String) value;
@@ -3040,6 +4082,12 @@ public class VariableSourceResolver {
         return value;
     }
 
+    /**
+     * 生成取值失败时适用的默认值。供 {@code applyConstantValues} 使用。
+     *
+     * @param variable 变量定义和取值来源配置
+     * @return 取值失败时适用的默认值，无可用值时返回 null
+     */
     private Object parseDefaultValue(RuleVariable variable) {
         String defaultValue = variable.getDefaultValue();
         if ("CONSTANT".equals(variable.getVarSource())) {
@@ -3065,6 +4113,12 @@ public class VariableSourceResolver {
         }
     }
 
+    /**
+     * 在脚本运行前注册需要保护的常量字段。供 {@code resolveSnapshot} 使用。
+     *
+     * @param variables 变量集合
+     * @param resolvedParams 完成绑定或取值后的参数
+     */
     private void prepareProtectedFields(List<RuleVariable> variables, Map<String, Object> resolvedParams) {
         if (variables == null || resolvedParams == null) {
             return;
@@ -3083,6 +4137,12 @@ public class VariableSourceResolver {
         }
     }
 
+    /**
+     * 将常量写入当前执行上下文并登记保护信息。供 {@code resolveSnapshot} 使用。
+     *
+     * @param variables 变量集合
+     * @param resolvedParams 完成绑定或取值后的参数
+     */
     private void applyConstantValues(List<RuleVariable> variables, Map<String, Object> resolvedParams) {
         if (variables == null || resolvedParams == null) {
             return;
@@ -3101,11 +4161,23 @@ public class VariableSourceResolver {
         }
     }
 
+    /**
+     * 确定脚本读取该资源时使用的字段名。供 {@code pendingNames} 使用。
+     *
+     * @param variable 变量定义和取值来源配置
+     * @return 脚本读取该资源时使用的字段名
+     */
     private String resolveScriptName(RuleVariable variable) {
         String scriptName = trimToNull(variable.getScriptName());
         return scriptName != null ? scriptName : trimToNull(variable.getVarCode());
     }
 
+    /**
+     * 解析配置中的JSON键值对象。供 {@code variableCacheKey} 使用。
+     *
+     * @param text 输入文本
+     * @return 配置中的JSON键值对象
+     */
     private Map<String, Object> parseJsonMap(String text) {
         if (!hasText(text)) {
             return new LinkedHashMap<>();
@@ -3114,6 +4186,12 @@ public class VariableSourceResolver {
         return parseNestedMap(parsed);
     }
 
+    /**
+     * 从配置中读取嵌套的键值结构。供 {@code parseJsonMap} 使用。
+     *
+     * @param value 转换前的原始值
+     * @return 从嵌套配置读取的字段表
+     */
     private Map<String, Object> parseNestedMap(Object value) {
         Map<String, Object> result = new LinkedHashMap<>();
         if (value instanceof Map) {
@@ -3125,6 +4203,12 @@ public class VariableSourceResolver {
         return result;
     }
 
+    /**
+     * 优先解析JSON内容，否则保留原始值。供 {@code buildModelParams} 使用。
+     *
+     * @param text 输入文本
+     * @return 可解析的JSON或原始文本
+     */
     private Object parseJsonOrRaw(String text) {
         if (!hasText(text)) {
             return text;
@@ -3136,6 +4220,13 @@ public class VariableSourceResolver {
         }
     }
 
+    /**
+     * 用当前执行参数替换模板中的引用。供 {@code parseConfiguredValue} 使用。
+     *
+     * @param template 模板
+     * @param params 本次调用的业务参数，键为字段原名
+     * @return 替换输入引用后的文本
+     */
     private String resolveTemplate(String template, Map<String, Object> params) {
         String result = template;
         int start = result.indexOf("${");
@@ -3158,6 +4249,13 @@ public class VariableSourceResolver {
         return result;
     }
 
+    /**
+     * 按路径从对象、数组或字段映射中读取目标值。调用入口见 {@code resolveTemplate}。
+     *
+     * @param root 遍历的根节点
+     * @param path 需要定位的路径
+     * @return 指定字段路径上的值，缺失时返回null
+     */
     static Object readPath(Object root, String path) {
         if (root == null || path == null || path.isBlank()) {
             return root;
@@ -3189,6 +4287,13 @@ public class VariableSourceResolver {
         return current;
     }
 
+    /**
+     * 判断对象路径是否实际存在，区分缺失与显式空值。供 {@code resolveTemplate} 使用。
+     *
+     * @param root 遍历的根节点
+     * @param path 需要定位的路径
+     * @return 对象路径是否实际存在
+     */
     private boolean containsPath(Object root, String path) {
         if (root == null || !hasText(path)) {
             return false;
@@ -3228,10 +4333,22 @@ public class VariableSourceResolver {
         return true;
     }
 
+    /**
+     * 判断字符串是否表示字段引用路径。
+     *
+     * @param value 待处理的原值
+     * @return 字符串是否表示字段引用路径
+     */
     private boolean isReferencePathText(String value) {
         return value != null && value.matches("[A-Za-z_][A-Za-z0-9_]*(\\.[A-Za-z_][A-Za-z0-9_]*)*");
     }
 
+    /**
+     * 解析数组路径中的下标。供 {@code readPath} 使用。
+     *
+     * @param text 输入文本
+     * @return 数组路径中的下标，无可用值时返回 null
+     */
     private static Integer parseIndex(String text) {
         try {
             return Integer.valueOf(text);
@@ -3240,6 +4357,12 @@ public class VariableSourceResolver {
         }
     }
 
+    /**
+     * 将输入转换为长整数。供 {@code buildLongList} 使用。
+     *
+     * @param value 转换前的原始值
+     * @return 长整数，无可用值时返回 null
+     */
     private Long longValue(Object value) {
         if (value instanceof Number) {
             return ((Number) value).longValue();
@@ -3250,6 +4373,13 @@ public class VariableSourceResolver {
         return Long.valueOf(String.valueOf(value));
     }
 
+    /**
+     * 将输入转换为整数。
+     *
+     * @param value 转换前的原始值
+     * @param defaultValue 未指定时采用的默认值
+     * @return 整数值
+     */
     private int intValue(Object value, int defaultValue) {
         if (value instanceof Number) {
             return ((Number) value).intValue();
@@ -3260,6 +4390,12 @@ public class VariableSourceResolver {
         return Integer.parseInt(String.valueOf(value));
     }
 
+    /**
+     * 读取配置中的布尔选项。供 {@code recordApiState} 使用。
+     *
+     * @param value 待处理的原值
+     * @return 本次操作是否成功
+     */
     private boolean booleanValue(Object value) {
         if (value instanceof Boolean) {
             return (Boolean) value;
@@ -3267,10 +4403,22 @@ public class VariableSourceResolver {
         return value != null && "true".equalsIgnoreCase(String.valueOf(value));
     }
 
+    /**
+     * 将输入转换为字符串。供 {@code recordApiState} 使用。
+     *
+     * @param value 转换前的原始值
+     * @return 字符串值
+     */
     private String stringValue(Object value) {
         return value == null ? "" : String.valueOf(value);
     }
 
+    /**
+     * 选择第一个非空值。供 {@code modelError} 使用。
+     *
+     * @param values 同一上下文中的值集合
+     * @return 第一个非空值，无可用值时返回 null
+     */
     private Object firstNonNull(Object... values) {
         if (values == null) {
             return null;
@@ -3283,6 +4431,12 @@ public class VariableSourceResolver {
         return null;
     }
 
+    /**
+     * 按调用方传入的顺序选择首个有效文本。
+     *
+     * @param values 同一上下文中的值集合
+     * @return 按顺序找到的首个有效文本
+     */
     private String firstText(String... values) {
         if (values == null) {
             return null;
@@ -3296,10 +4450,22 @@ public class VariableSourceResolver {
         return null;
     }
 
+    /**
+     * 判断文本是否包含非空白字符。
+     *
+     * @param value 待检查的文本，可为 null
+     * @return 文本非空且含有非空白字符时返回true
+     */
     private boolean hasText(String value) {
         return value != null && !value.trim().isEmpty();
     }
 
+    /**
+     * 去掉首尾空白，空字符串按缺失值处理。
+     *
+     * @param value 待检查的文本，可为 null
+     * @return 去除首尾空白的文本，空白值返回null
+     */
     private String trimToNull(String value) {
         if (value == null) {
             return null;

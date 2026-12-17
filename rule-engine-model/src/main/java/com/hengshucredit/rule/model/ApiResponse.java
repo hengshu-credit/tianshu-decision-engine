@@ -1,11 +1,20 @@
 package com.hengshucredit.rule.model;
 
-/** 平台 JSON 响应；固定描述与本次请求的详细原因分开。 */
+/**
+ * 平台 JSON 响应。使用 {@code ok(data)} 提取领域状态，失败时通过 {@code fail} 分开传递固定提示和具体原因。
+ *
+ * @param <T> 接口约定的业务数据或诊断报告类型
+ */
 public class ApiResponse<T> {
+    /** 平台内部状态，决定成功标记和 HTTP 状态码。 */
     private PlatformCode status = PlatformCode.SUCCESS;
+    /** 这次请求的补充说明，与结果码的固定提示分开。 */
     private String detail;
+    /** 用于回查这次请求的执行日志。 */
     private String traceId;
+    /** 业务返回值或随错误返回的诊断报告。 */
     private T data;
+    /** 当前响应采用的对外码表，仅影响展示。 */
     private transient ExternalCodeMapping externalMapping = ExternalCodeMapping.DEFAULT;
 
     /** {@return 应用当前对外映射后的结果码} */
@@ -60,12 +69,24 @@ public class ApiResponse<T> {
      */
     public void setStatus(PlatformCode status) { this.status = java.util.Objects.requireNonNull(status); }
 
+    /**
+     * 显式设置响应状态、详情和数据，保留已设置的追踪号。
+     *
+     * @param status 发送响应时采用的非空平台状态
+     * @param detail 本次请求的具体原因
+     * @param data 随响应返回的业务数据，允许为空
+     */
     protected void initialize(PlatformCode status, String detail, T data) {
         setStatus(status);
         this.detail = detail;
         this.data = data;
     }
 
+    /**
+     * 包装业务数据。仅当数据实现 {@link PlatformOutcome} 时同步覆盖状态、详情和追踪号。
+     *
+     * @param data 原样返回的业务对象，普通对象中的同名属性不参与状态判断
+     */
     protected void initializeData(T data) {
         this.data = data;
         if (data instanceof PlatformOutcome outcome) {

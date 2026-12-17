@@ -19,6 +19,9 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Set;
 
+/**
+ * 管理审批依赖的解析、冻结和再次核查。按资源类型、所属主键、版本来源及摘要确认提交证据仍有效。
+ */
 @Service
 public class GovernanceDependencyService {
     @jakarta.annotation.Resource private com.hengshucredit.rule.server.security.ConsoleProjectAccess consoleProjects;
@@ -45,6 +48,15 @@ public class GovernanceDependencyService {
     @Autowired(required = false)
     private com.hengshucredit.rule.server.mapper.RuleModelOutputFieldMapper modelOutputFieldMapper;
 
+    /**
+     * 合并资源自身校验与依赖解析结果，按类型、主键、路径排序后计算稳定摘要。
+     *
+     * @param sourceResourceType 发起引用的资源类型
+     * @param sourceResourceId 发起引用的业务资源主键
+     * @param dependencies 上游依赖集合
+     * @param validationIssues 资源适配器已经收集的问题
+     * @return 含校验问题、依赖清单及摘要的预检报告
+     */
     public GovernancePreflightReport preflight(
             String sourceResourceType,
             Long sourceResourceId,
@@ -71,6 +83,12 @@ public class GovernanceDependencyService {
         return report(errors, warnings, resolved);
     }
 
+    /**
+     * 审批落库前重新解析冻结依赖，检查资源可用性、固定版本覆盖和摘要变化。
+     *
+     * @param submitted 提交时冻结的依赖清单
+     * @return 含校验问题、依赖清单及摘要的预检报告
+     */
     public GovernancePreflightReport revalidate(
             List<GovernancePreflightReport.ResolvedDependency> submitted) {
         List<GovernanceIssue> errors = new ArrayList<>();
@@ -161,6 +179,13 @@ public class GovernanceDependencyService {
         return report(errors, warnings, resolved);
     }
 
+    /**
+     * 在已锁定申请的事务内替换依赖快照。先插入新记录，再以首条新 ID 为界分批清理旧记录。
+     *
+     * @param request 当前审批申请
+     * @param report 包含依赖及校验结论的预检报告
+     * @param versionId 依赖所属版本主键，草稿阶段为空
+     */
     public void persist(GovernanceApprovalRequest request,
                         GovernancePreflightReport report,
                         Long versionId) {
@@ -212,6 +237,12 @@ public class GovernanceDependencyService {
         } while (preceding.size() == batchSize);
     }
 
+    /**
+     * 按保存顺序恢复依赖的目标版本、摘要和指定版本策略。
+     *
+     * @param requestId 审批申请主键
+     * @return 申请关联的依赖快照
+     */
     public List<GovernancePreflightReport.ResolvedDependency> load(
             Long requestId) {
         if (dependencySnapshotMapper == null) {
@@ -239,6 +270,12 @@ public class GovernanceDependencyService {
                 .toList();
     }
 
+    /**
+     * 将申请依赖记录绑定到本次实际生成的版本。
+     *
+     * @param requestId 审批申请主键
+     * @param versionId 版本记录主键
+     */
     public void bindVersion(Long requestId, Long versionId) {
         if (dependencySnapshotMapper == null) {
             return;
@@ -252,6 +289,13 @@ public class GovernanceDependencyService {
                         requestId));
     }
 
+    /**
+     * 查询上游治理状态，项目引用受限时只读必要元数据，未接入的业务资源尝试建立基准。
+     *
+     * @param resourceType 治理资源类型
+     * @param resourceId 业务资源主键
+     * @return 上游治理记录，未找到时为 null
+     */
     protected GovernedResource findTarget(String resourceType,
                                           Long resourceId) {
         if (resourceMapper == null) {
@@ -277,6 +321,12 @@ public class GovernanceDependencyService {
         return resource;
     }
 
+    /**
+     * 仅读取版本主键与快照摘要进行依赖复核。
+     *
+     * @param versionId 版本记录主键
+     * @return 版本摘要记录，不存在时为 null
+     */
     protected GovernedResourceVersion findVersion(Long versionId) {
         return versionMapper == null || versionId == null
                 ? null : versionMapper.selectOne(new LambdaQueryWrapper<GovernedResourceVersion>()
@@ -284,6 +334,16 @@ public class GovernanceDependencyService {
                         .eq(GovernedResourceVersion::getId, versionId));
     }
 
+    /**
+     * 将字段引用归到正确资源，检测类型冲突、自引用、缺失和未生效状态，固定版本走独立解析。
+     *
+     * @param sourceResourceType 发起引用的资源类型
+     * @param sourceResourceId 发起引用的业务资源主键
+     * @param dependency 待判断的资源引用
+     * @param errors 阻止审批的错误列表
+     * @param warnings 供审核参考的警告列表
+     * @return 包含解析状态、目标版本和诊断的依赖记录
+     */
     private GovernancePreflightReport.ResolvedDependency resolve(
             String sourceResourceType,
             Long sourceResourceId,
@@ -368,6 +428,12 @@ public class GovernanceDependencyService {
                 version, null, null);
     }
 
+    /**
+     * 核对治理生效指针，规则和模型还需检查业务启用状态及已发布版本。
+     *
+     * @param resource 受治理的资源记录
+     * @return 目标当前可用于依赖时为 true
+     */
     private boolean isEffective(GovernedResource resource) {
         if ("RULE".equals(resource.getResourceType()) && definitionMapper != null) {
             var rule = definitionMapper.selectById(resource.getResourceId());
@@ -389,11 +455,25 @@ public class GovernanceDependencyService {
                 resource.getEffectiveStatus().toUpperCase(Locale.ROOT));
     }
 
+    /**
+     * 判断项目依赖是否只能读取有限的引用元数据。
+     *
+     * @param type 治理资源类型
+     * @param id 业务资源主键
+     * @return 当前项目缺少查看权限且目标是项目时为 true
+     */
     private boolean projectReferenceOnly(String type, Long id) {
         var scope = consoleProjects == null ? null : consoleProjects.current();
         return "PROJECT".equals(normalizeType(type)) && scope != null && !scope.can("project:view", id);
     }
 
+    /**
+     * 按明确版本选择解析规则绑定或资源快照，核实所属资源，并将凭据摘要纳入内容证据。
+     *
+     * @param dependency 待判断的资源引用
+     * @param errors 阻止审批的错误列表
+     * @return 包含解析状态、目标版本和诊断的依赖记录
+     */
     private GovernancePreflightReport.ResolvedDependency resolveFixed(ResourceDependencyRef dependency, List<GovernanceIssue> errors) {
         DependencyVersionSelection selection = dependency.versionSelection();
         try {
@@ -434,6 +514,15 @@ public class GovernanceDependencyService {
         }
     }
 
+    /**
+     * 为已选择的版本追加冲突诊断，保留原版本身份及摘要。
+     *
+     * @param dependency 待判断的资源引用
+     * @param status 依赖解析状态
+     * @param code 问题编码
+     * @param message 问题说明
+     * @return 包含解析状态、目标版本和诊断的依赖记录
+     */
     private GovernancePreflightReport.ResolvedDependency selectedIssue(GovernancePreflightReport.ResolvedDependency dependency,
                                                                        String status, String code, String message) {
         return new GovernancePreflightReport.ResolvedDependency(dependency.targetResourceType(), dependency.targetResourceId(),
@@ -441,6 +530,14 @@ public class GovernanceDependencyService {
                 dependency.required(), status, dependency.targetDigest(), code, message, dependency.versionSelection());
     }
 
+    /**
+     * 将依赖目标、版本、摘要、版本选择和引用位置合并为审批校验摘要。
+     *
+     * @param errors 阻止审批的错误列表
+     * @param warnings 供审核参考的警告列表
+     * @param resolved 按稳定顺序排列的已解析依赖
+     * @return 含校验问题、依赖清单及摘要的预检报告
+     */
     private GovernancePreflightReport report(
             List<GovernanceIssue> errors,
             List<GovernanceIssue> warnings,
@@ -460,6 +557,14 @@ public class GovernanceDependencyService {
                 Sha256Digests.text(digestInput.toString()));
     }
 
+    /**
+     * 将未解析依赖与问题位置关联，版本与摘要留空。
+     *
+     * @param dependency 待判断的资源引用
+     * @param status 依赖解析状态
+     * @param issue 当前依赖的诊断
+     * @return 包含解析状态、目标版本和诊断的依赖记录
+     */
     private GovernancePreflightReport.ResolvedDependency unresolved(
             ResourceDependencyRef dependency,
             String status,
@@ -472,6 +577,17 @@ public class GovernanceDependencyService {
                 issue.code(), issue.message(), dependency.versionSelection());
     }
 
+    /**
+     * 从首次解析到的目标资源中提取生效指针和摘要。
+     *
+     * @param dependency 待判断的资源引用
+     * @param target 依赖目标资源
+     * @param status 依赖解析状态
+     * @param version 待检查的版本记录
+     * @param issueCode 依赖问题编码
+     * @param issueMessage 依赖问题详情
+     * @return 包含解析状态、目标版本和诊断的依赖记录
+     */
     private GovernancePreflightReport.ResolvedDependency current(
             ResourceDependencyRef dependency,
             GovernedResource target,
@@ -490,6 +606,17 @@ public class GovernanceDependencyService {
                 issueCode, issueMessage);
     }
 
+    /**
+     * 复核时保留原引用位置，并替换成当前上游的版本信息。
+     *
+     * @param previous 上次预检中冻结的依赖信息
+     * @param target 依赖目标资源
+     * @param status 依赖解析状态
+     * @param version 待检查的版本记录
+     * @param issueCode 依赖问题编码
+     * @param issueMessage 依赖问题详情
+     * @return 包含解析状态、目标版本和诊断的依赖记录
+     */
     private GovernancePreflightReport.ResolvedDependency current(
             GovernancePreflightReport.ResolvedDependency previous,
             GovernedResource target,
@@ -508,6 +635,15 @@ public class GovernanceDependencyService {
                 issueCode, issueMessage);
     }
 
+    /**
+     * 为目标已失效的历史依赖记录诊断并清除无效版本信息。
+     *
+     * @param previous 上次预检中冻结的依赖信息
+     * @param status 依赖解析状态
+     * @param issueCode 依赖问题编码
+     * @param issueMessage 依赖问题详情
+     * @return 包含解析状态、目标版本和诊断的依赖记录
+     */
     private GovernancePreflightReport.ResolvedDependency withIssue(
             GovernancePreflightReport.ResolvedDependency previous,
             String status,
@@ -521,6 +657,14 @@ public class GovernanceDependencyService {
                 issueCode, issueMessage);
     }
 
+    /**
+     * 把依赖错误定位到具体上游资源及配置中的引用位置。
+     *
+     * @param code 问题编码
+     * @param message 问题说明
+     * @param dependency 待判断的资源引用
+     * @return 包含资源及字段位置的校验问题
+     */
     private GovernanceIssue issue(
             String code,
             String message,
@@ -531,12 +675,26 @@ public class GovernanceDependencyService {
                 dependency.referencePath());
     }
 
+    /**
+     * 根据严重程度把单个诊断追加到错误或警告列表。
+     *
+     * @param issue 当前依赖的诊断
+     * @param errors 阻止审批的错误列表
+     * @param warnings 供审核参考的警告列表
+     */
     private void add(GovernanceIssue issue,
                      List<GovernanceIssue> errors,
                      List<GovernanceIssue> warnings) {
         (issue.isError() ? errors : warnings).add(issue);
     }
 
+    /**
+     * 分离资源自身的阻断错误与审核警告。
+     *
+     * @param issues 已有预检问题
+     * @param errors 阻止审批的错误列表
+     * @param warnings 供审核参考的警告列表
+     */
     private void splitIssues(List<GovernanceIssue> issues,
                              List<GovernanceIssue> errors,
                              List<GovernanceIssue> warnings) {
@@ -545,6 +703,12 @@ public class GovernanceDependencyService {
         }
     }
 
+    /**
+     * 校验依赖类型非空，统一为治理登记使用的大写标识。
+     *
+     * @param resourceType 治理资源类型
+     * @return 规范的资源类型码
+     */
     private String normalizeType(String resourceType) {
         if (resourceType == null || resourceType.isBlank()) {
             throw new IllegalArgumentException("资源类型不能为空");
@@ -552,20 +716,45 @@ public class GovernanceDependencyService {
         return resourceType.trim().toUpperCase(Locale.ROOT);
     }
 
+    /**
+     * 比较可空的依赖身份或摘要。
+     *
+     * @param left 提交时的值
+     * @param right 重新读取的值
+     * @return 值相同或均为空时为 true
+     */
     private boolean safeEquals(Object left, Object right) {
         return left == null ? right == null : left.equals(right);
     }
 
+    /**
+     * 为依赖遍历补齐缺省集合。
+     *
+     * @param dependencies 上游依赖集合
+     * @return 原依赖列表，null 时为空列表
+     */
     private List<ResourceDependencyRef> safe(
             List<ResourceDependencyRef> dependencies) {
         return dependencies == null ? List.of() : dependencies;
     }
 
+    /**
+     * 为诊断分类提供可直接遍历的列表。
+     *
+     * @param issues 可为空的校验问题列表
+     * @return 原问题列表，null 时为空列表
+     */
     private List<GovernanceIssue> safeIssues(
             List<GovernanceIssue> issues) {
         return issues == null ? List.of() : issues;
     }
 
+    /**
+     * 为审批复核补齐缺失的历史依赖集合。
+     *
+     * @param dependencies 上游依赖集合
+     * @return 原解析列表，null 时为空列表
+     */
     private List<GovernancePreflightReport.ResolvedDependency> safeResolved(
             List<GovernancePreflightReport.ResolvedDependency> dependencies) {
         return dependencies == null ? List.of() : dependencies;

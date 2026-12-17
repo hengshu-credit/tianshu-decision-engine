@@ -24,6 +24,15 @@ public final class OperationalEvent {
     private final String eventId;
     private final ElasticLogClient.Document document;
 
+    /**
+     * 将事件时间按 UTC 分月，用来源、节点和事件主键保证重试写入同一文档。
+     *
+     * @param source 引擎或 Python 运行时
+     * @param nodeId 产生事件的节点标识
+     * @param id 来源事件标识
+     * @param at 事件发生时刻
+     * @param fields 接收公共身份和时间字段的映射
+     */
     private OperationalEvent(String source, String nodeId, String id, Instant at, Map<String, Object> fields) {
         LocalDateTime utc = LocalDateTime.ofInstant(at, ZoneOffset.UTC);
         if (utc.getYear() < 1 || utc.getYear() > 9999) throw invalid();
@@ -36,11 +45,36 @@ public final class OperationalEvent {
                 new ElasticLogClient.Ref(0, utc, 1), Map.copyOf(fields), source + ":" + nodeId + ":" + id);
     }
 
+    /**
+     * 为没有关联请求的引擎日志创建运维事件。
+     *
+     * @param eventId 事件唯一标识
+     * @param occurredAt 事件发生时间
+     * @param nodeId 产生事件的节点标识
+     * @param level 日志级别
+     * @param logger 日志记录器名称
+     * @param messageTemplate 未展开业务参数的消息模板
+     * @param exceptionType 异常类别
+     * @return 已绑定引擎节点的运维事件
+     */
     public static OperationalEvent engine(UUID eventId, Instant occurredAt, String nodeId, String level,
             String logger, String messageTemplate, String exceptionType) {
         return engine(eventId, occurredAt, nodeId, level, logger, messageTemplate, exceptionType, null);
     }
 
+    /**
+     * 校验日志级别、节点和类标识，只保留符合约束的追踪号及有限长度的模板。
+     *
+     * @param eventId 事件唯一标识
+     * @param occurredAt 事件发生时间
+     * @param nodeId 产生事件的节点标识
+     * @param level 日志级别
+     * @param logger 日志记录器名称
+     * @param messageTemplate 未展开业务参数的消息模板
+     * @param exceptionType 异常类别
+     * @param traceId 关联的执行追踪号
+     * @return 可写入运维索引的引擎事件
+     */
     public static OperationalEvent engine(UUID eventId, Instant occurredAt, String nodeId, String level,
             String logger, String messageTemplate, String exceptionType, String traceId) {
         if (!IDENTIFIER.matcher(nodeId).matches() || !LEVELS.contains(level)
@@ -59,10 +93,23 @@ public final class OperationalEvent {
         return new OperationalEvent("ENGINE", nodeId, Objects.requireNonNull(eventId).toString(), occurredAt, fields);
     }
 
+    /**
+     * 检查 Python 运行时节点标识是否满足十六进制格式。
+     *
+     * @param nodeId 产生事件的节点标识
+     * @return 节点身份格式有效时为 true
+     */
     static boolean validNode(String nodeId) {
         return nodeId != null && HEX_ID.matcher(nodeId).matches();
     }
 
+    /**
+     * 核对上报节点与批次来源一致，仅抽取受允许的阶段、耗时、摘要和计数。
+     *
+     * @param nodeId 产生事件的节点标识
+     * @param item 外部运行时提供的事件内容
+     * @return 经过字段验证的 Python 生命周期事件
+     */
     static OperationalEvent python(String nodeId, JsonNode item) {
         if (!validNode(nodeId) || !nodeId.equals(item.path("nodeId").textValue())) throw invalid();
         String id = required(item, "eventId", HEX_ID);
@@ -95,27 +142,66 @@ public final class OperationalEvent {
                 Instant.ofEpochMilli(nonnegative(item, "occurredAtMs")), fields);
     }
 
+    /**
+     * 对可选文本先校验格式，再按索引字段名写入文档。
+     *
+     * @param fields 来源事件转换后的字段集合
+     * @param item 原始事件
+     * @param name 原始属性名
+     * @param target 目标字段名
+     * @param pattern 该属性允许的格式
+     */
     private static void optionalText(Map<String, Object> fields, JsonNode item, String name, String target, Pattern pattern) {
         if (item.hasNonNull(name) && !"".equals(item.get(name).textValue()))
             fields.put(target, required(item, name, pattern));
     }
 
+    /**
+     * 读取必填文本并按约定模式完整匹配。
+     *
+     * @param item 外部运行时提供的事件内容
+     * @param field 事件属性名
+     * @param pattern 允许的文本格式
+     * @return 通过检查的原始文本
+     */
     private static String required(JsonNode item, String field, Pattern pattern) {
         String value = item.path(field).textValue();
         if (value == null || !pattern.matcher(value).matches()) throw invalid();
         return value;
     }
 
+    /**
+     * 校验事件计数或毫秒时间戳为非负整数。
+     *
+     * @param item 外部运行时提供的事件内容
+     * @param field 事件属性名
+     * @return 可由 long 表示的数值
+     */
     private static long nonnegative(JsonNode item, String field) {
         JsonNode value = item.path(field);
         if (!value.isIntegralNumber() || !value.canConvertToLong() || value.longValue() < 0) throw invalid();
         return value.longValue();
     }
 
+    /**
+     * 为无效运维数据构造不含事件原文的错误。
+     *
+     * @return 统一的参数异常
+     */
     private static IllegalArgumentException invalid() {
         return new IllegalArgumentException("运维事件字段无效");
     }
 
+    /**
+     * 为来源端逐项确认取得原事件身份。
+     *
+     * @return 发送前登记的事件 ID
+     */
     String eventId() { return eventId; }
+    /**
+     * 取得创建事件时已确定身份的运维文档。
+     *
+     * @return 可重试发送的同一文档
+     */
     ElasticLogClient.Document document() { return document; }
 }

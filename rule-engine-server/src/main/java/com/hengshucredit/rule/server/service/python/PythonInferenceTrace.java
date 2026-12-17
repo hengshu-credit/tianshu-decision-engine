@@ -22,22 +22,57 @@ public final class PythonInferenceTrace {
     private static final Set<String> OUTCOMES = Set.of("SUCCESS", "TIMEOUT", "CANCELLED", "UNAVAILABLE",
             "NOT_ACCEPTED", "UNKNOWN_OUTCOME", "INVALID_INPUT", "MODEL_ERROR");
     private String traceId = "";
+    /** 标记引擎生成的阶段列表，日志投影时可与模型返回的普通列表区分。 */
     private static final class Steps extends ArrayList<Map<String, Object>> {
         private static final long serialVersionUID = 1L;
     }
     private Steps steps;
 
+    /**
+     * 记录追踪值之前判断对象是否来自本组件。
+     *
+     * @param value 待投影的追踪值
+     * @return 是否为引擎创建的阶段列表
+     */
     public static boolean isStageList(Object value) { return value instanceof Steps; }
 
+    /**
+     * 调用开始前绑定追踪标识，开启采集时新建有序阶段列表。
+     *
+     * @param traceId 本次模型调用的追踪标识
+     * @param enabled 是否采集阶段明细
+     */
     public void bind(String traceId, boolean enabled) {
         this.traceId = traceId;
         if (enabled) steps = new Steps();
     }
 
+    /**
+     * 进入阶段前判断是否需要记录诊断。
+     *
+     * @return 本次调用是否已分配阶段列表
+     */
     public boolean enabled() { return steps != null; }
+    /**
+     * 在模型调用日志中附加本次执行的阶段信息。
+     *
+     * @return 按开始顺序排列的阶段，未开启采集时为空引用
+     */
     public List<Map<String, Object>> steps() { return steps; }
+    /**
+     * 向运行时提交预测时沿用本次调用的追踪标识。
+     *
+     * @return 与任务及尝试标识共同用于关联的追踪号
+     */
     String traceId() { return traceId; }
 
+    /**
+     * 将新阶段追加到追踪列表，调用方用自动关闭记录耗时并显式标记成功。
+     *
+     * @param type 阶段类型标识
+     * @param label 阶段显示名称
+     * @return 待填充的阶段，未启用时返回空引用
+     */
     public Stage start(String type, String label) {
         if (!enabled()) return null;
         Stage stage = new Stage(type, label, steps.size() + 1, traceId);
@@ -45,6 +80,16 @@ public final class PythonInferenceTrace {
         return stage;
     }
 
+    /**
+     * 包装一次字段映射操作，只向可选追踪写入映射前后的字段数。
+     *
+     * @param trace 可为空的调用追踪
+     * @param type 阶段类型标识
+     * @param label 阶段显示名称
+     * @param input 用于统计输入字段数的映射
+     * @param operation 实际执行的字段转换
+     * @return 原映射操作产生的字段集合
+     */
     public static Map<String, Object> map(PythonInferenceTrace trace, String type, String label,
                                           Map<String, Object> input, Supplier<Map<String, Object>> operation) {
         if (trace == null || !trace.enabled()) return operation.get();
@@ -57,10 +102,19 @@ public final class PythonInferenceTrace {
         }
     }
 
+    /** 跟踪单次模型调用中的一个步骤。初始状态为失败，正常完成时调用 success，退出时由 close 记录耗时。 */
     public static final class Stage implements AutoCloseable {
         private final Map<String, Object> data = new LinkedHashMap<>();
         private final long started = System.nanoTime();
 
+        /**
+         * 初始化阶段名称、顺序和关联信息并开始计时。
+         *
+         * @param type 阶段类型标识
+         * @param label 阶段显示名称
+         * @param sequence 从1开始的阶段序号
+         * @param traceId 本次模型调用的追踪标识
+         */
         private Stage(String type, String label, int sequence, String traceId) {
             data.put("type", type);
             data.put("label", label);
@@ -69,22 +123,51 @@ public final class PythonInferenceTrace {
             data.put("status", "FAILED");
         }
 
+        /** 业务操作完整执行后将当前阶段标为成功，异常退出时保留初始失败状态。 */
         public void success() { data.put("status", "SUCCESS"); }
 
+        /**
+         * 在模型输出写回上下文后记录前后字段规模。
+         *
+         * @param outputFields 模型输出字段数
+         * @param contextFields 写回后上下文字段数
+         */
         public void writebackCounts(int outputFields, int contextFields) {
             data.put("input", Map.of("fieldCount", outputFields));
             data.put("output", Map.of("contextFieldCount", contextFields));
         }
+        /** 退出阶段时按单调时钟差计算耗时，以整毫秒存入追踪记录。 */
         @Override public void close() { data.put("durationMs", TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started)); }
+        /**
+         * 调用运行时前记录任务归属及受控的输入摘要。
+         *
+         * @param task 任务标识
+         * @param attempt 单次尝试标识
+         * @param input 按追踪配置投影的请求信息
+         */
         void request(String task, String attempt, Map<String, Object> input) {
             data.put("taskId", task);
             data.put("attemptId", attempt);
             data.put("input", input);
         }
+        /**
+         * 接收运行时结果码，未知值统一归为模型错误。
+         *
+         * @param code 协议返回的推理结果码
+         */
         void outcome(String code) { data.put("outcome", OUTCOMES.contains(code) ? code : "MODEL_ERROR"); }
+        /**
+         * 校验预测结果后补入输出摘要。
+         *
+         * @param output 按追踪配置投影的响应信息
+         */
         void response(Map<String, Object> output) { data.put("output", output); }
 
-        /** 可选遥测即使损坏也不影响已校验的预测；未知字段和阶段不进入引擎日志。 */
+        /**
+         * 核对追踪、任务和尝试标识后接入至多 16 个已知阶段。损坏或超限的摘要直接丢弃，已校验的预测结果不受影响。
+         *
+         * @param bytes 运行时返回的可选阶段摘要，最多8192字节
+         */
         void runtimeStages(ByteString bytes) {
             if (bytes.isEmpty() || bytes.size() > 8192) return;
             try {
@@ -119,6 +202,12 @@ public final class PythonInferenceTrace {
             }
         }
 
+        /**
+         * 记录远端耗时或字节数前排除负数、小数和溢出值。
+         *
+         * @param node 远端摘要中的数值节点
+         * @return 该值能否作为非负长整数记录
+         */
         private static boolean nonnegative(JsonNode node) {
             return node.isIntegralNumber() && node.canConvertToLong() && node.longValue() >= 0;
         }

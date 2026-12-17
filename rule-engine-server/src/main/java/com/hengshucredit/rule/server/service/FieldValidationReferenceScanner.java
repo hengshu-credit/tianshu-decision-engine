@@ -28,6 +28,12 @@ public class FieldValidationReferenceScanner {
     @Resource
     private RuleExperimentMapper experimentMapper;
 
+    /**
+     * 判断目标校验规则是否仍被配置引用。调用入口见 {@code RuleFieldValidationService.deleteRule}。
+     *
+     * @param validationId 校验主键
+     * @return 目标校验规则是否仍被配置引用
+     */
     public boolean referenced(Long validationId) {
         if (validationId == null) return false;
         if (referencedByRuleInputs(validationId)) return true;
@@ -35,6 +41,13 @@ public class FieldValidationReferenceScanner {
         return referencedByExperiments(validationId);
     }
 
+    /**
+     * 在已保存的绑定中匹配校验规则主键。调用入口见 {@code containsJsonReference}。
+     *
+     * @param value 待处理的原值
+     * @param validationId 校验主键
+     * @return 本次操作是否成功
+     */
     static boolean containsValidationRuleId(Object value, Long validationId) {
         if (value == null || validationId == null) return false;
         if (value instanceof Number number) {
@@ -69,6 +82,12 @@ public class FieldValidationReferenceScanner {
         return false;
     }
 
+    /**
+     * 检查规则入参是否引用该校验规则。供 {@code referenced} 使用。
+     *
+     * @param validationId 校验主键
+     * @return 规则入参是否引用该校验规则
+     */
     private boolean referencedByRuleInputs(Long validationId) {
         List<RuleDefinitionInputField> fields = inputFieldMapper.selectList(
                 new LambdaQueryWrapper<RuleDefinitionInputField>()
@@ -82,6 +101,12 @@ public class FieldValidationReferenceScanner {
         return false;
     }
 
+    /**
+     * 检查外数请求字段与步骤是否还在使用该规则。供 {@code referenced} 使用。
+     *
+     * @param validationId 校验主键
+     * @return 外数请求字段与步骤是否还在使用该规则
+     */
     private boolean referencedByExternalApis(Long validationId) {
         List<RuleExternalApiConfig> configs = apiConfigMapper.selectList(
                 new LambdaQueryWrapper<RuleExternalApiConfig>()
@@ -94,6 +119,12 @@ public class FieldValidationReferenceScanner {
         return false;
     }
 
+    /**
+     * 检查实验入参上的校验关联。供 {@code referenced} 使用。
+     *
+     * @param validationId 校验主键
+     * @return 满足条件时返回 true，否则返回 false
+     */
     private boolean referencedByExperiments(Long validationId) {
         List<RuleExperiment> experiments = experimentMapper.selectList(
                 new LambdaQueryWrapper<RuleExperiment>()
@@ -106,6 +137,13 @@ public class FieldValidationReferenceScanner {
         return false;
     }
 
+    /**
+     * 检查配置树中是否存在目标校验规则引用。供 {@code referencedByExperiments} 使用。
+     *
+     * @param text 输入文本
+     * @param validationId 校验主键
+     * @return 配置树中是否存在目标校验规则引用
+     */
     private boolean containsJsonReference(String text, Long validationId) {
         if (text == null || text.isBlank()) return false;
         try {
@@ -116,6 +154,13 @@ public class FieldValidationReferenceScanner {
         }
     }
 
+    /**
+     * 检查候选集合是否包含指定主键。供 {@code referencedByRuleInputs} 使用。
+     *
+     * @param value 待处理的原值
+     * @param validationId 校验主键
+     * @return 候选集合是否包含指定主键
+     */
     private static boolean containsId(Object value, Long validationId) {
         if (value instanceof Number number) return validationId.equals(number.longValue());
         if (value instanceof String text) {

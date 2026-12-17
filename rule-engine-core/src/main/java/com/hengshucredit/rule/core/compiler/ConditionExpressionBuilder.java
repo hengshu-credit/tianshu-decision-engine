@@ -4,9 +4,26 @@ import java.util.ArrayList;
 import java.util.List;
 import java.math.BigDecimal;
 
+/**
+ * 将比较、集合、区间和文本条件转换为脚本表达式，统一日期、常量及反向判断的缺失值处理。
+ */
 final class ConditionExpressionBuilder {
+    /**
+     * 限制实例化，各设计器共用条件表达式构造方法。
+     */
     private ConditionExpressionBuilder() {}
 
+    /**
+     * 将运算符和两侧表达式组合成脚本。日期比较先换算毫秒，反向包含和区间判断先排除空值。
+     *
+     * @param left 左侧脚本表达式
+     * @param varType 比较字段类型
+     * @param operator 条件运算符，空白时采用等值比较
+     * @param value 右侧常量文本或已编译的表达式
+     * @param valueIsVariable 是否直接使用右侧表达式
+     * @return 生成的条件脚本
+     * @throws IllegalArgumentException 区间字段或边界不合法
+     */
     static String build(String left, String varType, String operator, String value, boolean valueIsVariable) {
         if (isRangeOperator(operator)) {
             List<String> parts = rangeBounds(varType, value, valueIsVariable);
@@ -75,10 +92,25 @@ final class ConditionExpressionBuilder {
         return left + " " + op + " " + rhs;
     }
 
+    /**
+     * 识别需要完整上下界的区间运算。
+     *
+     * @param operator 条件运算符
+     * @return 为 between 或 not_between 时为 true
+     */
     static boolean isRangeOperator(String operator) {
         return "between".equals(operator) || "not_between".equals(operator);
     }
 
+    /**
+     * 要求两个常量边界，按数字或日期比较先后顺序，不接受变量替代。
+     *
+     * @param varType 左侧字段类型
+     * @param value 逗号分隔的下界和上界
+     * @param valueIsVariable 右侧是否为动态表达式
+     * @return 按下界、上界排列的去空白文本
+     * @throws IllegalArgumentException 边界数量、类型或顺序无效
+     */
     static List<String> rangeBounds(String varType, String value, boolean valueIsVariable) {
         if (valueIsVariable) throw new IllegalArgumentException("区间条件必须分别填写上下界常量");
         String[] parts = value == null ? new String[0] : value.split(",", -1);
@@ -97,6 +129,13 @@ final class ConditionExpressionBuilder {
         return List.of(lower, upper);
     }
 
+    /**
+     * 将区间边界转换成可比较数值，日期中的长整数沿用毫秒含义。
+     *
+     * @param value 单个端点文本
+     * @param date 是否按日期处理
+     * @return 数值或毫秒时间戳，解析失败为 null
+     */
     private static BigDecimal rangeValue(String value, boolean date) {
         // dateToMillis 对 10 位及以上整数文本按 Long 毫秒处理，保留这一既有含义。
         if (date && value.matches("^-?\\d{10,}$")) {
@@ -106,6 +145,12 @@ final class ConditionExpressionBuilder {
         return IntervalValidator.comparableValue(value, date);
     }
 
+    /**
+     * 将集合大小条件映射到脚本比较符。
+     *
+     * @param operator 设计器运算符
+     * @return 比较符，非大小比较时为 null
+     */
     private static String sizeOperator(String operator) {
         if ("size_eq".equals(operator)) return "==";
         if ("size_gt".equals(operator)) return ">";
@@ -115,6 +160,13 @@ final class ConditionExpressionBuilder {
         return null;
     }
 
+    /**
+     * 按比较字段类型生成常量，容器或未声明类型的值按内容识别。
+     *
+     * @param varType 比较字段类型
+     * @param value 右侧常量原文
+     * @return 适用于当前比较的脚本字面量
+     */
     static String formatConstant(String varType, String value) {
         if (value == null) return "\"\"";
         String type = normalizeType(varType);
@@ -124,6 +176,13 @@ final class ConditionExpressionBuilder {
         return quote(value);
     }
 
+    /**
+     * 将逗号分隔的旧版候选项转换为脚本数组。
+     *
+     * @param varType 比较字段类型
+     * @param value 候选项原文
+     * @return 带方括号的集合表达式
+     */
     private static String formatList(String varType, String value) {
         String type = normalizeType(varType);
         List<String> parts = splitValues(value);
@@ -136,6 +195,12 @@ final class ConditionExpressionBuilder {
         return sb.toString();
     }
 
+    /**
+     * 对缺省类型的常量识别数字、布尔和 null，普通文本保留原始空白并加引号。
+     *
+     * @param value 待识别的常量
+     * @return 脚本字面量
+     */
     private static String formatSmartConstant(String value) {
         String raw = value == null ? "" : value;
         String text = raw.trim();
@@ -148,6 +213,12 @@ final class ConditionExpressionBuilder {
         }
     }
 
+    /**
+     * 拆分旧版多值条件，去除各项首尾空白并跳过空项。
+     *
+     * @param value 逗号分隔的输入
+     * @return 按原顺序保留的候选值
+     */
     private static List<String> splitValues(String value) {
         List<String> result = new ArrayList<>();
         if (value == null) return result;
@@ -158,6 +229,12 @@ final class ConditionExpressionBuilder {
         return result;
     }
 
+    /**
+     * 将数值、布尔和集合别名归并为条件编译识别的类型。
+     *
+     * @param varType 模型声明的类型
+     * @return 统一类型标记，未设置时为空串
+     */
     private static String normalizeType(String varType) {
         if (varType == null) return "";
         String type = varType.trim().toUpperCase();
@@ -171,20 +248,44 @@ final class ConditionExpressionBuilder {
         return type;
     }
 
+    /**
+     * 判断比较两侧是否需要统一转换为时间戳。
+     *
+     * @param varType 字段类型
+     * @return 属于日期时间类型时为 true
+     */
     private static boolean isDateType(String varType) {
         String type = normalizeType(varType);
         return "DATE".equals(type) || "DATETIME".equals(type) || "TIMESTAMP".equals(type)
                 || "LOCALDATE".equals(type) || "LOCALDATETIME".equals(type);
     }
 
+    /**
+     * 将日期表达式包装为运行时毫秒转换调用。
+     *
+     * @param expression 日期字段或常量脚本
+     * @return dateToMillis 调用表达式
+     */
     private static String dateMillis(String expression) {
         return "dateToMillis(" + expression + ")";
     }
 
+    /**
+     * 转义反斜杠和双引号后构造字符串常量。
+     *
+     * @param value 原始文本
+     * @return 带双引号的脚本字面量
+     */
     private static String quote(String value) {
         return "\"" + value.replace("\\", "\\\\").replace("\"", "\\\"") + "\"";
     }
 
+    /**
+     * 判断条件文本或类型是否缺省。
+     *
+     * @param value 待检查的值
+     * @return 为 null 或仅含空白时为 true
+     */
     private static boolean empty(String value) {
         return value == null || value.trim().isEmpty();
     }

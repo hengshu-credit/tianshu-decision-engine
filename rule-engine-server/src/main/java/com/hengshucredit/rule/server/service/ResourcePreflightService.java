@@ -33,6 +33,12 @@ public class ResourcePreflightService {
     @Resource private RuleVariableMapper variableMapper;
     @Resource private RuleModelMapper modelMapper;
 
+    /**
+     * 预检外数接口的依赖和调用配置。
+     *
+     * @param id 目标记录主键
+     * @return 资源预检报告
+     */
     public ResourcePreflightReport externalApi(Long id) {
         ResourcePreflightReport report = report("EXTERNAL_API", id);
         RuleExternalApiConfig config = apiConfigMapper.selectById(id);
@@ -69,6 +75,12 @@ public class ResourcePreflightService {
         return report;
     }
 
+    /**
+     * 检查外部数据库配置是否满足使用条件。
+     *
+     * @param id 目标记录主键
+     * @return 资源预检报告
+     */
     public ResourcePreflightReport database(Long id) {
         ResourcePreflightReport report = report("DATABASE", id);
         RuleDbDatasource datasource = dbDatasourceMapper.selectById(id);
@@ -94,6 +106,12 @@ public class ResourcePreflightService {
         return report;
     }
 
+    /**
+     * 检查变量的取值来源和关联资源。
+     *
+     * @param id 目标记录主键
+     * @return 资源预检报告
+     */
     public ResourcePreflightReport variable(Long id) {
         ResourcePreflightReport report = report("VARIABLE", id);
         RuleVariable variable = variableMapper.selectById(id);
@@ -135,6 +153,12 @@ public class ResourcePreflightService {
         return report;
     }
 
+    /**
+     * 预检模型文件及字段契约。
+     *
+     * @param id 目标记录主键
+     * @return 资源预检报告
+     */
     public ResourcePreflightReport model(Long id) {
         ResourcePreflightReport report = report("MODEL", id);
         RuleModel model = modelMapper.selectById(id);
@@ -156,6 +180,13 @@ public class ResourcePreflightService {
 
     private static final Set<String> SUPPORTED_SOURCES = Set.of("INPUT", "API", "DB", "LIST", "DERIVED", "COMPUTED", "CONSTANT", "ENGINE");
 
+    /**
+     * 构造资源预检报告。供 {@code model} 使用。
+     *
+     * @param type 用于选择处理分支的类型
+     * @param id 目标记录主键
+     * @return 资源预检报告
+     */
     private ResourcePreflightReport report(String type, Long id) {
         ResourcePreflightReport report = new ResourcePreflightReport();
         report.setResourceType(type);
@@ -164,28 +195,92 @@ public class ResourcePreflightService {
         report.setCheckScope("SAVED_CONFIGURATION");
         return report;
     }
+    /**
+     * 根据问题列表汇总最终预检状态。供 {@code model} 使用。
+     *
+     * @param report 本次操作产生的报告
+     */
     private void finish(ResourcePreflightReport report) { report.setValid(report.getErrors().isEmpty()); }
+    /**
+     * 构造包含错误原因的响应或异常。供 {@code model} 使用。
+     *
+     * @param report 本次操作产生的报告
+     * @param code 业务编码
+     * @param path 需要定位的路径
+     * @param message 返回或记录的提示信息
+     * @param nextAction 下一个动作
+     * @return 可定位到配置项的业务诊断
+     */
     private RuleValidationIssue error(ResourcePreflightReport report, String code, String path, String message, String nextAction) {
         RuleValidationIssue issue = new RuleValidationIssue("ERROR", code, path, report.getResourceType(), report.getResourceId(), message)
                 .withTitle("资源配置校验").withNextAction(nextAction);
         report.getErrors().add(issue); return issue;
     }
+    /**
+     * 向预检报告追加提示项。供 {@code model} 使用。
+     *
+     * @param report 本次操作产生的报告
+     * @param code 业务编码
+     * @param path 需要定位的路径
+     * @param message 返回或记录的提示信息
+     * @param nextAction 下一个动作
+     */
     private void warn(ResourcePreflightReport report, String code, String path, String message, String nextAction) {
         report.getWarnings().add(new RuleValidationIssue("WARNING", code, path, report.getResourceType(), report.getResourceId(), message)
                 .withTitle("资源配置提示").withNextAction(nextAction));
     }
+    /**
+     * 读取待校验资源的配置文本。供 {@code variable} 使用。
+     *
+     * @param report 本次操作产生的报告
+     * @param value 转换前的原始值
+     * @return 待校验资源的配置文本，无可用值时返回 null
+     */
     private JSONObject parseConfig(ResourcePreflightReport report, String value) {
         if (blank(value)) return new JSONObject();
         try { return JSON.parseObject(value); }
         catch (RuntimeException error) { this.error(report, "SOURCE_CONFIG_INVALID", "sourceConfig", "来源配置不是合法 JSON", "修复来源配置 JSON"); return null; }
     }
+    /**
+     * 检查配置中的JSON内容是否合法。供 {@code model} 使用。
+     *
+     * @param report 本次操作产生的报告
+     * @param path 需要定位的路径
+     * @param value 待处理的原值
+     * @param message 返回或记录的提示信息
+     */
     private void validateJson(ResourcePreflightReport report, String path, String value, String message) {
         if (blank(value)) return;
         try { JSON.parse(value); }
         catch (RuntimeException error) { this.error(report, "JSON_INVALID", path, message, "修复 JSON 后重新检查"); }
     }
+    /**
+     * 判断资源预检是否生效。供 {@code model} 使用。
+     *
+     * @param status 状态值
+     * @return 资源预检是否生效
+     */
     private boolean active(Integer status) { return status == null || status == 1; }
+    /**
+     * 统一配置中的枚举标识。供 {@code database} 使用。
+     *
+     * @param value 待处理的原值
+     * @param fallback 未取得有效值时的备用值
+     * @return 上限
+     */
     private String upper(String value, String fallback) { return (value == null ? fallback : value).trim().toUpperCase(Locale.ROOT); }
+    /**
+     * 判断输入是否为空或只含空白字符。
+     *
+     * @param value 待检查的文本，可为 null
+     * @return 输入是否为空或只含空白字符
+     */
     private boolean blank(String value) { return value == null || value.isBlank(); }
+    /**
+     * 将输入转换为长整数。供 {@code variable} 使用。
+     *
+     * @param value 转换前的原始值
+     * @return 长整数，无可用值时返回 null
+     */
     private Long longValue(Object value) { try { return value == null ? null : Long.valueOf(String.valueOf(value)); } catch (RuntimeException e) { return null; } }
 }

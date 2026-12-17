@@ -19,28 +19,83 @@ public class ExternalApiConsumerService {
     @Resource private com.hengshucredit.rule.server.mapper.RuleExternalDatasourceMapper datasourceMapper;
     @Resource private EngineFieldValidationService fieldValidationService;
 
+    /**
+     * 按消费方所需的结果读取外数响应。调用入口见 {@code DataObjectSourceResolver.load}。
+     *
+     * @param projectId 业务所属项目的主键
+     * @param apiId 接口主键
+     * @param binding 资源与目标的绑定关系
+     * @param values 按字段名或资源键组织的取值
+     * @param options 控制本次取值范围、来源和调用缓存的选项
+     * @return 供消费方读取的接口响应字段
+     */
     public Map<String, Object> resolve(Long projectId, Long apiId, Map<String, Object> binding,
                                        Map<String, Object> values, VariableResolveOptions options) {
         return resolve(projectId, apiId, binding, values, options, null);
     }
 
+    /**
+     * 按消费方所需的结果读取外数响应。调用入口见 {@code DataObjectSourceResolver.load}。
+     *
+     * @param projectId 业务所属项目的主键
+     * @param apiId 接口主键
+     * @param binding 资源与目标的绑定关系
+     * @param values 按字段名或资源键组织的取值
+     * @param options 控制本次取值范围、来源和调用缓存的选项
+     * @param sourceKey 来源标识键
+     * @return 供消费方读取的接口响应字段
+     */
     public Map<String, Object> resolve(Long projectId, Long apiId, Map<String, Object> binding,
                                        Map<String, Object> values, VariableResolveOptions options,
                                        String sourceKey) {
         return resolve(projectId, apiId, binding, values, options, sourceKey, values);
     }
 
+    /**
+     * 按消费方所需的结果读取外数响应。调用入口见 {@code DataObjectSourceResolver.load}。
+     *
+     * @param projectId 业务所属项目的主键
+     * @param apiId 接口主键
+     * @param binding 资源与目标的绑定关系
+     * @param values 按字段名或资源键组织的取值
+     * @param options 控制本次取值范围、来源和调用缓存的选项
+     * @param sourceKey 来源标识键
+     * @param sourceValues 来源取值
+     * @return 供消费方读取的接口响应字段
+     */
     public Map<String, Object> resolve(Long projectId, Long apiId, Map<String, Object> binding,
                                        Map<String, Object> values, VariableResolveOptions options, String sourceKey,
                                        Map<String, Object> sourceValues) {
         return resolveSelected(projectId, apiId, null, binding, values, options, sourceKey);
     }
 
+    /**
+     * 按指定资源版本发起外数取值。调用入口见 {@code ResourceVersionService.resolve}。
+     *
+     * @param projectId 业务所属项目的主键
+     * @param snapshot 外数接口的请求与响应配置
+     * @param values 按字段名或资源键组织的取值
+     * @param options 控制本次取值范围、来源和调用缓存的选项
+     * @param sourceKey 来源标识键
+     * @return 供消费方读取的接口响应字段
+     */
     public Map<String, Object> resolveVersion(Long projectId, RuleExternalApiConfig snapshot,
                                               Map<String, Object> values, VariableResolveOptions options, String sourceKey) {
         return resolveSelected(projectId, snapshot.getId(), snapshot, Map.of(), values, options, sourceKey);
     }
 
+    /**
+     * 使用已选中的接口配置解析结果。供 {@code resolve} 使用。
+     *
+     * @param projectId 业务所属项目的主键
+     * @param apiId 接口主键
+     * @param snapshot 外数接口的请求与响应配置
+     * @param binding 资源与目标的绑定关系
+     * @param values 按字段名或资源键组织的取值
+     * @param options 控制本次取值范围、来源和调用缓存的选项
+     * @param sourceKey 来源标识键
+     * @return 供消费方读取的接口响应字段
+     */
     private Map<String, Object> resolveSelected(Long projectId, Long apiId, RuleExternalApiConfig snapshot,
                                                Map<String, Object> binding, Map<String, Object> values,
                                                VariableResolveOptions options, String sourceKey) {
@@ -49,6 +104,18 @@ public class ExternalApiConsumerService {
         }
     }
 
+    /**
+     * 组织一次外数调用及其复用信息。供 {@code resolveSelected} 使用。
+     *
+     * @param projectId 业务所属项目的主键
+     * @param apiId 接口主键
+     * @param snapshot 外数接口的请求与响应配置
+     * @param binding 资源与目标的绑定关系
+     * @param values 按字段名或资源键组织的取值
+     * @param options 控制本次取值范围、来源和调用缓存的选项
+     * @param sourceKey 来源标识键
+     * @return 供消费方读取的接口响应字段
+     */
     private Map<String, Object> resolveCall(Long projectId, Long apiId, RuleExternalApiConfig snapshot,
                                             Map<String, Object> binding, Map<String, Object> values,
                                             VariableResolveOptions options, String sourceKey) {
@@ -233,6 +300,16 @@ public class ExternalApiConsumerService {
         }
     }
 
+    /**
+     * 写入外数调用的诊断信息。供 {@code resolveCall} 使用。
+     *
+     * @param cache 缓存实例
+     * @param key 查找或写入时使用的键
+     * @param sourceKey 来源标识键
+     * @param status 状态值
+     * @param result 用于保存计算结果的键值映射
+     * @param metadata 关联元数据
+     */
     private static void saveCall(VariableResolutionInvocationCache cache, String key, String sourceKey, String status,
                                  Map<String, Object> result, Map<String, Object> metadata) {
         var details = new LinkedHashMap<>(metadata);
@@ -243,10 +320,25 @@ public class ExternalApiConsumerService {
                 status, null, result, Map.of(), details));
     }
 
+    /**
+     * 选取业务配置指定的返回值。调用入口见 {@code selectRuleValue}。
+     *
+     * @param response 本次响应的字段和值
+     * @param path 需要定位的路径
+     * @return 按配置路径提取的字段值
+     */
     public static Object select(Map<String, Object> response, String path) {
         return ExternalApiRequestPlan.read(response, path == null || path.isBlank() ? "body" : path);
     }
 
+    /**
+     * 按字段路径提取供规则读取的响应内容。调用入口见 {@code RuleActionRuntimeService.bindExternalValues}。
+     *
+     * @param response 本次响应的字段和值
+     * @param path 需要定位的路径
+     * @return 按配置路径提取的字段值
+     * @throws com.hengshucredit.rule.model.PlatformException 采用 FAIL_FAST 且没有降级结果时读取失败响应的业务字段
+     */
     static Object selectRuleValue(Map<String, Object> response, String path) {
         String field = path == null || path.isBlank() ? "body" : path;
         if (field.startsWith("$.")) field = field.substring(2);
@@ -260,6 +352,14 @@ public class ExternalApiConsumerService {
         return select(response, path);
     }
 
+    /**
+     * 将本次来源状态写入执行上下文。调用入口见 {@code DataObjectSourceResolver.resolve}。
+     *
+     * @param response 本次响应的字段和值
+     * @param options 控制本次取值范围、来源和调用缓存的选项
+     * @param refType 与引用主键配套的资源类型
+     * @param refId 被引用资源的主键
+     */
     public static void recordStatus(Map<String, Object> response, VariableResolveOptions options, String refType, Long refId) {
         options.recordSourceState(refType, refId, "OUTCOME", response.getOrDefault("sourceOutcome", Boolean.FALSE.equals(response.get("success")) ? "ERROR" : "SUCCESS"));
         if (response.get("status") instanceof Map<?, ?> status) {
@@ -272,7 +372,13 @@ public class ExternalApiConsumerService {
         }
     }
 
-    /** 显式传入的对象叶子（含 null/false/0/空串）优先。 */
+    /**
+     * 显式传入的对象叶子（含 null/false/0/空串）优先。
+     *
+     * @param existing 现有
+     * @param incoming 本次传入的新内容
+     * @return 合并后的请求参数与字段值
+     */
     public static Object merge(Object existing, Object incoming) {
         if (!(existing instanceof Map<?, ?> current) || !(incoming instanceof Map<?, ?> source)) return existing;
         Map<String, Object> result = new LinkedHashMap<>();

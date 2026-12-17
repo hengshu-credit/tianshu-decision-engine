@@ -15,16 +15,48 @@ import java.util.Map;
 import java.util.Set;
 import static com.hengshucredit.rule.server.ledger.LedgerAccess.number;
 
+/** 提供台账时间线、月历、关联事件和素材引用查询，并维护每个事件自己的状态选项。 */
 @Service
 public class LedgerQueryService {
     private final LedgerRepository repository;
     private final LedgerAccess access;
     private final LedgerArticleService articles;
     private final LedgerTypeService types;
+    /**
+     * 组装受权限约束的事件查询和文章展示服务。
+     *
+     * @param repository 台账数据访问组件
+     * @param access 账户与台账权限检查器
+     * @param articles 文章修订视图服务
+     * @param types 事件类型字典服务
+     */
     public LedgerQueryService(LedgerRepository repository, LedgerAccess access, LedgerArticleService articles, LedgerTypeService types) { this.repository = repository; this.access = access; this.articles = articles; this.types = types; }
+    /**
+     * 描述一次时间线查询。事件间按并集匹配，活动时间起止均含边界。
+     *
+     * @param scope 待筛选的可见范围
+     * @param projectId 限定的所属项目主键
+     * @param eventIds 最多20个去重后的事件主键
+     * @param category 类型主键或旧版类型码
+     * @param keyword 可选的检索词
+     * @param start 活动时间下限
+     * @param end 活动时间上限
+     */
     public record Filter(String scope, Long projectId, List<Long> eventIds, String category, String keyword, LocalDateTime start, LocalDateTime end) { }
+    /**
+     * 供分页和日历统计复用已附加权限条件的参数化查询。
+     *
+     * @param where 来源表与筛选条件
+     * @param args 按占位符顺序绑定的参数
+     */
     private record Query(String where, List<Object> args) { }
 
+    /**
+     * 组合修订可见性、事件、类型和活动时间条件，校验每个选中事件可见。
+     *
+     * @param filter 包含范围和关联条件的筛选参数
+     * @return 可用于查询或聚合的 SQL 片段及参数
+     */
     private Query query(Filter filter) {
         access.userId();
         String where = "FROM rule_ledger_revision item WHERE " + repository.visible("rule_ledger_revision", "item");
@@ -49,6 +81,14 @@ public class LedgerQueryService {
         }
         return new Query(where, args);
     }
+    /**
+     * 仅列出可见的发布修订。普通时间线按活动时间倒序，指定事件时按发生顺序展示。
+     *
+     * @param filter 包含范围和关联条件的筛选参数
+     * @param page 从1开始的页码
+     * @param size 每页记录数，最多100条
+     * @return 不含正文的时间线页
+     */
     public Page<Map<String, Object>> timeline(Filter filter, int page, int size) {
         Query query = query(filter);
         boolean eventView = filter.eventIds() != null && !filter.eventIds().isEmpty();
@@ -56,6 +96,13 @@ public class LedgerQueryService {
         result.setRecords(result.getRecords().stream().map(row -> articles.revisionView(row, false)).toList());
         return result;
     }
+    /**
+     * 按目标月首日至下一月首日之前统计发布活动，批量汇集事件或文章标题预览。
+     *
+     * @param month 采用YYYY-MM格式的月份
+     * @param filters 保留时间范围以外的筛选条件
+     * @return 各活动日的新增、修改数及最多八个标题
+     */
     public List<Map<String, Object>> calendar(String month, Filter filters) {
         YearMonth period;
         try { period = YearMonth.parse(month); } catch (RuntimeException error) { throw new IllegalArgumentException("月份格式应为 YYYY-MM"); }
@@ -89,6 +136,14 @@ public class LedgerQueryService {
         }
         return result;
     }
+    /**
+     * 为编辑器提供可见事件及状态选项。
+     *
+     * @param keyword 可选的检索词
+     * @param scope 待筛选的可见范围
+     * @param projectId 限定的所属项目主键
+     * @return 最近更新的至多 200 条事件
+     */
     public List<Map<String, Object>> events(String keyword, String scope, Long projectId) {
         access.userId(); String where = " WHERE " + repository.visible("rule_ledger_event", "item"); var args = new ArrayList<Object>();
         if (keyword != null && !keyword.isBlank()) { where += " AND item.title LIKE ?"; args.add("%" + keyword + "%"); }
@@ -96,6 +151,15 @@ public class LedgerQueryService {
         if (projectId != null) { where += " AND item.project_id=?"; args.add(projectId); }
         return repository.queryForList("SELECT item.*,link.type_id,category.type_name,state.options_json AS status_options_json FROM rule_ledger_event item LEFT JOIN rule_ledger_event_type link ON link.event_id=item.id LEFT JOIN rule_ledger_type category ON category.id=link.type_id LEFT JOIN rule_ledger_event_state state ON state.event_id=item.id" + where + " ORDER BY item.update_time DESC,item.id DESC LIMIT 200", args.toArray()).stream().map(this::eventView).toList();
     }
+    /**
+     * 按名称和类型筛选事件管理列表。
+     *
+     * @param keyword 可选的检索词
+     * @param typeId 可选的事件类型主键
+     * @param page 从1开始的页码
+     * @param size 每页记录数，最多100条
+     * @return 附有分类及状态信息的事件分页结果
+     */
     public Page<Map<String,Object>> manageEvents(String keyword, Long typeId, int page, int size) {
         access.requireRead();
         String where = "FROM rule_ledger_event item LEFT JOIN rule_ledger_event_type link ON link.event_id=item.id LEFT JOIN rule_ledger_type category ON category.id=link.type_id LEFT JOIN rule_ledger_event_state state ON state.event_id=item.id WHERE " + repository.visible("rule_ledger_event", "item");
@@ -105,6 +169,12 @@ public class LedgerQueryService {
         var result = repository.page("item.*,link.type_id,category.type_name,state.options_json AS status_options_json", where, "item.update_time DESC,item.id DESC", args, page, size);
         result.setRecords(result.getRecords().stream().map(this::eventView).toList()); return result;
     }
+    /**
+     * 查阅单个事件并加载其类型和专属状态枚举。
+     *
+     * @param id 台账事件主键
+     * @return 含管理权限与当前版本的事件详情
+     */
     public Map<String, Object> event(long id) {
         var row = repository.one("rule_ledger_event", id, false);
         var type = repository.queryForList("SELECT link.type_id,category.type_name FROM rule_ledger_event_type link JOIN rule_ledger_type category ON category.id=link.type_id WHERE link.event_id=?", id);
@@ -113,6 +183,13 @@ public class LedgerQueryService {
         if (!states.isEmpty()) row.putAll(states.get(0));
         return eventView(row);
     }
+    /**
+     * 校验事件编码唯一性、所属范围与当前状态，保存事件及其独立的类型和状态选项。
+     *
+     * @param id 事件主键，空值表示新建
+     * @param input 待保存的事件及其原版本
+     * @return 保存后的完整事件
+     */
     @Transactional
     public Map<String, Object> saveEvent(Long id, LedgerRequests.Event input) {
         access.userId(); access.requireWrite();
@@ -154,6 +231,12 @@ public class LedgerQueryService {
         repository.update("INSERT INTO rule_ledger_event_state(event_id,options_json) VALUES (?,?)", id, serialized.toJSONString());
         return event(id);
     }
+    /**
+     * 核对版本并阻止删除正在使用的事件，逻辑删除时同步清理类型与状态关联。
+     *
+     * @param id 台账事件主键
+     * @param version 操作前读取的乐观锁版本
+     */
     @Transactional
     public void deleteEvent(long id, Long version) {
         var row = repository.one("rule_ledger_event", id, true); access.requireEdit("rule_ledger_event", row); LedgerAccess.version(row, version);
@@ -162,11 +245,24 @@ public class LedgerQueryService {
         repository.update("DELETE FROM rule_ledger_event_type WHERE event_id=?", id);
         repository.update("DELETE FROM rule_ledger_event_state WHERE event_id=?", id);
     }
+    /**
+     * 兼容旧事件的默认三种状态，额外保留历史记录实际使用的状态。
+     *
+     * @param current 已有事件的当前状态值
+     * @return 旧数据可直接使用的状态选项
+     */
     private List<LedgerRequests.StatusOption> legacyStatuses(String current) {
         var result = new ArrayList<>(List.of(new LedgerRequests.StatusOption("FOLLOWING", "跟进中"), new LedgerRequests.StatusOption("ACCEPTANCE", "待验收"), new LedgerRequests.StatusOption("DONE", "已完成")));
         if (current != null && !current.isBlank() && result.stream().noneMatch(option -> option.value().equals(current))) result.add(new LedgerRequests.StatusOption(current, current));
         return result;
     }
+    /**
+     * 按事件读取状态定义，未单独保存时使用兼容选项。
+     *
+     * @param json 该事件已有的状态JSON
+     * @param current 已有事件的当前状态值
+     * @return 供选择和展示的状态列表
+     */
     private List<LedgerRequests.StatusOption> statuses(Object json, String current) {
         if (json == null) return legacyStatuses(current);
         var result = new ArrayList<LedgerRequests.StatusOption>();
@@ -174,6 +270,12 @@ public class LedgerQueryService {
         for (int i = 0; i < entries.size(); i++) { var item = entries.getJSONObject(i); result.add(new LedgerRequests.StatusOption(item.getString("value"), item.getString("label"))); }
         return result;
     }
+    /**
+     * 检查事件状态数量、取值唯一性及标签长度。
+     *
+     * @param options 拟保存的1至50个状态定义
+     * @return 校验后只读的状态选项列表
+     */
     private List<LedgerRequests.StatusOption> validateStatuses(List<LedgerRequests.StatusOption> options) {
         if (options == null || options.isEmpty() || options.size() > 50) throw new IllegalArgumentException("请配置 1 至 50 个事件状态枚举");
         var values = new java.util.HashSet<String>();
@@ -184,6 +286,12 @@ public class LedgerQueryService {
         }
         return List.copyOf(options);
     }
+    /**
+     * 将状态值匹配到本事件自己的标签并计算编辑资格。
+     *
+     * @param row 含类型与状态配置的事件行
+     * @return 事件详情和列表共用的展示对象
+     */
     private Map<String, Object> eventView(Map<String, Object> row) {
         var value = new LinkedHashMap<String, Object>();
         value.put("code",row.get("event_code"));
@@ -192,6 +300,12 @@ public class LedgerQueryService {
         value.put("statusLabel", options.stream().filter(option -> option.value().equals(row.get("status"))).map(option -> option.label() == null || option.label().isBlank() ? option.value() : option.label()).findFirst().orElse(String.valueOf(row.get("status"))));
         value.put("id",row.get("id")); value.put("title",row.get("title")); value.put("status",row.get("status")); value.put("scope",row.get("scope")); value.put("projectId",row.get("project_id")); value.put("version",row.get("lock_version")); value.put("canEdit",access.canEdit(row)); value.put("typeId",row.get("type_id")); value.put("typeName",row.get("type_name")); return value;
     }
+    /**
+     * 查阅素材被哪些可见历史文章和本人草稿引用。
+     *
+     * @param id 素材主键
+     * @return 最近一百条发布引用及可见的草稿引用
+     */
     public List<Map<String, Object>> assetReferences(long id) {
         repository.one("rule_ledger_asset", id, false);
         var result = new ArrayList<Map<String, Object>>();

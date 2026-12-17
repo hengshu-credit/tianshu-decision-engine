@@ -18,23 +18,74 @@ import static java.math.BigDecimal.ZERO;
 final class BillingLedger {
     private final JdbcTemplate jdbc;
 
+    /**
+     * 初始化账户资金流水所需的协作组件。
+     *
+     * @param jdbc 在指定数据源上执行SQL的模板
+     */
     BillingLedger(JdbcTemplate jdbc) {
         this.jdbc = jdbc;
     }
 
+    /**
+     * 封装账户资金流水使用的钱包。
+     *
+     * @param auth 调用身份或鉴权配置
+     * @param plan 本次采用的处理方案
+     * @param balance 当前余额
+     * @param frozen 冻结
+     */
     record Wallet(long auth, long plan, BigDecimal balance, BigDecimal frozen) {
+        /**
+         * 计算扣除冻结金额后的可用余额。
+         *
+         * @return 扣除冻结金额后的可用余额
+         */
         BigDecimal available() { return balance.subtract(frozen); }
     }
 
+    /**
+     * 封装账户资金流水使用的资金。
+     *
+     * @param general 账户通用钱包
+     * @param dedicated 专用
+     */
     record Funds(Wallet general, Wallet dedicated) {
+        /**
+         * 计算扣除冻结金额后的可用余额。
+         *
+         * @return 扣除冻结金额后的可用余额
+         */
         BigDecimal available() { return general.available().add(dedicated.available()); }
+        /**
+         * 查询指定方案的专用资金。
+         *
+         * @param reserve 预留
+         * @return 指定方案的专用资金
+         */
         BigDecimal specific(BigDecimal reserve) { return dedicated.available().max(ZERO).min(reserve); }
     }
 
+    /**
+     * 汇总订单可使用的通用与专用资金。调用入口见 {@code settle}。
+     *
+     * @param auth 调用身份或鉴权配置
+     * @param plan 本次采用的处理方案
+     * @param lock 是否控制并发访问的锁
+     * @return 资金
+     */
     Funds funds(long auth, long plan, boolean lock) {
         return new Funds(wallet(auth, 0, lock), wallet(auth, plan, lock));
     }
 
+    /**
+     * 取得指定账户的资金记录。供 {@code funds} 使用。
+     *
+     * @param auth 调用身份或鉴权配置
+     * @param plan 本次采用的处理方案
+     * @param lock 是否控制并发访问的锁
+     * @return 钱包
+     */
     private Wallet wallet(long auth, long plan, boolean lock) {
         if (lock) jdbc.update("""
                 INSERT INTO rule_billing_wallet(auth_id,plan_id) VALUES (?,?)
@@ -46,6 +97,14 @@ final class BillingLedger {
         return rows.isEmpty() ? new Wallet(auth, plan, ZERO, ZERO) : rows.get(0);
     }
 
+    /**
+     * 复核通过后按收款凭证入账。
+     *
+     * @param configId 配置主键
+     * @param fund 资金
+     * @param now 判断时效所使用的当前时间
+     * @throws PlatformException 充值账户、金额或凭证号无效
+     */
     void credit(long configId, JSONObject fund, LocalDateTime now) {
         long auth = fund.getLongValue("authId");
         long plan = fund.getLongValue("planId");
@@ -75,16 +134,42 @@ final class BillingLedger {
         }
     }
 
+    /**
+     * 检查同一笔凭证是否已经处理。
+     *
+     * @return 包含失败原因的 {@code PlatformException} 实例
+     */
     private static PlatformException duplicate() {
         return new PlatformException(PlatformCode.IDEMPOTENCY_CONFLICT, "充值单或收款凭证已经入账");
     }
 
+    /**
+     * 为已受理订单预留将要使用的资金。调用入口见 {@code BillingEngine.evaluate}。
+     *
+     * @param funds 资金
+     * @param project 当前项目记录
+     * @param trace 当前追踪信息
+     * @param reserve 预留
+     * @param now 判断时效所使用的当前时间
+     */
     void reserve(Funds funds, long project, String trace, BigDecimal reserve, LocalDateTime now) {
         BigDecimal specific = funds.specific(reserve);
         post(funds.dedicated, project, null, "FREEZE", trace, ZERO, specific, now);
         post(funds.general, project, null, "FREEZE", trace, ZERO, reserve.subtract(specific), now);
     }
 
+    /**
+     * 按最终金额扣款并释放剩余预留。调用入口见 {@code BillingEngine.finish}。
+     *
+     * @param auth 调用身份或鉴权配置
+     * @param plan 本次采用的处理方案
+     * @param project 当前项目记录
+     * @param trace 当前追踪信息
+     * @param reserve 预留
+     * @param dedicated 专用
+     * @param fee 费用
+     * @param now 判断时效所使用的当前时间
+     */
     void settle(long auth, long plan, long project, String trace, BigDecimal reserve,
                 BigDecimal dedicated, BigDecimal fee, LocalDateTime now) {
         if (fee.compareTo(reserve) > 0 || dedicated.compareTo(reserve) > 0) throw BillingPricing.invalid();
@@ -95,6 +180,18 @@ final class BillingLedger {
         post(funds.general, project, null, "SETTLE", trace, specific.subtract(fee), dedicated.subtract(reserve), now);
     }
 
+    /**
+     * 登记余额变化及其对应的资金流水。供 {@code credit} 使用。
+     *
+     * @param wallet 钱包
+     * @param project 当前项目记录
+     * @param fund 资金
+     * @param type 用于选择处理分支的类型
+     * @param ref 需要定位的资源引用
+     * @param delta 变化量
+     * @param frozenDelta 冻结变化量
+     * @param now 判断时效所使用的当前时间
+     */
     private void post(Wallet wallet, long project, Long fund, String type, String ref,
                       BigDecimal delta, BigDecimal frozenDelta, LocalDateTime now) {
         if (delta.signum() == 0 && frozenDelta.signum() == 0) return;

@@ -57,6 +57,12 @@ public class RuleExpressionTestService {
     @Resource
     private VariableSourceResolver variableSourceResolver;
 
+    /**
+     * 按 CURRENT 或 DEEP 模式分析依赖，补充名单查询节点并生成测试表单。
+     *
+     * @param request 指定规则上下文、解析模式及当前表达式节点的测试请求
+     * @return 需要填写的输入、运行节点、示例和诊断
+     */
     public RuleTestSchema buildSchema(RuleExpressionRequest request) {
         ExpressionContext context = context(request);
         ResolutionPlan plan = MODE_DEEP.equals(context.mode)
@@ -68,6 +74,12 @@ public class RuleExpressionTestService {
         return testSchemaService.build(plan);
     }
 
+    /**
+     * 只执行当前表达式，按解析模式准备参数并记录本次耗时与失败原因。
+     *
+     * @param request 指定规则上下文、解析模式及当前表达式节点的测试请求
+     * @return 表达式值和计算状态，不修改规则设计
+     */
     public RuleExecuteResult execute(RuleExpressionRequest request) {
         long started = System.currentTimeMillis();
         RuleExecuteResult result = new RuleExecuteResult();
@@ -104,6 +116,12 @@ public class RuleExpressionTestService {
         return result;
     }
 
+    /**
+     * 把表达式直接引用的字段作为手工输入，按字段身份去重。
+     *
+     * @param context 已解析项目资源及表达式引用的试算环境
+     * @return 仅涵盖当前层的输入计划
+     */
     private ResolutionPlan currentPlan(ExpressionContext context) {
         ResolutionPlan plan = new ResolutionPlan();
         Map<String, ResolvedField> inputs = new LinkedHashMap<>();
@@ -116,6 +134,12 @@ public class RuleExpressionTestService {
         return plan;
     }
 
+    /**
+     * 将名单查询所需的额外字段和匹配逻辑节点合并到原计划。
+     *
+     * @param plan 待补充的依赖解析结果
+     * @param context 已解析项目资源及表达式引用的试算环境
+     */
     private void appendListQueryPlan(ResolutionPlan plan, ExpressionContext context) {
         if (!"LIST_QUERY".equals(context.operand.getString("kind"))) return;
         ResolvedField input = new ResolvedField();
@@ -140,6 +164,13 @@ public class RuleExpressionTestService {
         plan.getDiagnostics().add("名单查询测试会真实匹配名单数据");
     }
 
+    /**
+     * 从操作数解析匹配值、名单主键和组合方式，再执行名单查询。
+     *
+     * @param operand 需要解析的结构化操作数
+     * @param values 当前输入或选项集合
+     * @return 当前输入对应的名单匹配结论
+     */
     private Object executeListQuery(JSONObject operand, Map<String, Object> values) {
         Object queryValue = values.get(LIST_QUERY_VALUE);
         if (queryValue == null || String.valueOf(queryValue).trim().isEmpty()) {
@@ -150,6 +181,12 @@ public class RuleExpressionTestService {
                 operand.getString("matchMode"), stringValues(operand.getJSONArray("itemTypes")), null);
     }
 
+    /**
+     * 递归展开表达式引用的真实上游并区分引擎计算节点。
+     *
+     * @param context 已解析项目资源及表达式引用的试算环境
+     * @return 外部输入和运行时节点分离的依赖计划
+     */
     private ResolutionPlan deepPlan(ExpressionContext context) {
         ResolutionPlan plan = new ResolutionPlan();
         Map<String, ResolvedField> directPaths = new LinkedHashMap<>();
@@ -177,6 +214,13 @@ public class RuleExpressionTestService {
         return plan;
     }
 
+    /**
+     * 按引用类型、主键和指定版本解析当前操作数所需字段，拒绝身份不完整的受管引用。
+     *
+     * @param reference 表达式中的受管字段引用
+     * @param context 已解析项目资源及表达式引用的试算环境
+     * @return 解析出的直接字段，无需作为独立输入时可为空
+     */
     private ResolvedField directField(JSONObject reference, ExpressionContext context) {
         if (reference == null) return null;
         if (com.hengshucredit.rule.core.compiler.OperandVersion.fixedVersionId(reference) != null) {
@@ -221,6 +265,12 @@ public class RuleExpressionTestService {
         return field;
     }
 
+    /**
+     * 将运行时解析的来源变量转成面向测试页的中间节点。
+     *
+     * @param field 当前处理的字段定义
+     * @return 中间节点信息，普通直接输入可为空
+     */
     private ResolvedField runtimeNode(ResolvedField field) {
         String sourceType = null;
         String label = field.getLabel();
@@ -248,6 +298,12 @@ public class RuleExpressionTestService {
         return node;
     }
 
+    /**
+     * 从已验证的表达式引用收集执行阶段需要解析的脚本名称。
+     *
+     * @param context 已解析项目资源及表达式引用的试算环境
+     * @return 去重后的目标脚本名集合
+     */
     private Set<String> requiredScriptNames(ExpressionContext context) {
         Set<String> names = new LinkedHashSet<>();
         for (JSONObject reference : context.references) {
@@ -262,6 +318,12 @@ public class RuleExpressionTestService {
         return names;
     }
 
+    /**
+     * 将直接引用转换为字段分析器可展开的规则输入。
+     *
+     * @param source 表达式已定位的直接字段
+     * @return 保留资源类型和主键的输入字段
+     */
     private RuleDefinitionInputField toInputField(ResolvedField source) {
         RuleDefinitionInputField field = new RuleDefinitionInputField();
         field.setVarId(source.getRefId());
@@ -274,6 +336,12 @@ public class RuleExpressionTestService {
         return field;
     }
 
+    /**
+     * 将规则输入中的默认值、示例与有效值转换为测试字段。
+     *
+     * @param source 依赖展开后的规则输入
+     * @return 可在测试表单中展示的字段
+     */
     private ResolvedField toResolved(RuleDefinitionInputField source) {
         ResolvedField field = new ResolvedField();
         field.setRefId(source.getVarId());
@@ -289,6 +357,12 @@ public class RuleExpressionTestService {
         return field;
     }
 
+    /**
+     * 校验规则、解析模式和操作数，装配项目可见的引用路径、常量值和函数上下文。
+     *
+     * @param request 指定规则上下文、解析模式及当前表达式节点的测试请求
+     * @return 只服务于本次表达式试算的环境
+     */
     private ExpressionContext context(RuleExpressionRequest request) {
         if (request == null || request.getRuleId() == null) {
             throw new IllegalArgumentException("规则 ID 不能为空");
@@ -318,6 +392,12 @@ public class RuleExpressionTestService {
         return context;
     }
 
+    /**
+     * 沿操作数结构递归核验受管函数、字段、名单和嵌套表达式的合法性。
+     *
+     * @param operand 需要解析的结构化操作数
+     * @param context 已解析项目资源及表达式引用的试算环境
+     */
     private void validateManagedNodes(JSONObject operand, ExpressionContext context) {
         if (operand == null) return;
         String kind = operand.getString("kind");
@@ -357,6 +437,12 @@ public class RuleExpressionTestService {
         }
     }
 
+    /**
+     * 对数组中的每一项递归检查受管节点，未配置时跳过。
+     *
+     * @param children 参数、运算项或子条件数组
+     * @param context 已解析项目资源及表达式引用的试算环境
+     */
     private void validateChildren(JSONArray children, ExpressionContext context) {
         if (children == null) return;
         for (int i = 0; i < children.size(); i++) {
@@ -364,6 +450,12 @@ public class RuleExpressionTestService {
         }
     }
 
+    /**
+     * 检查名单查询至少指定一个名单，核对状态、作用域和查询字段。
+     *
+     * @param operand 需要解析的结构化操作数
+     * @param projectId 当前业务所属项目主键
+     */
     private void validateListQuery(JSONObject operand, Long projectId) {
         JSONArray listIds = operand.getJSONArray("listIds");
         if (listIds == null || listIds.isEmpty()) {
@@ -385,6 +477,12 @@ public class RuleExpressionTestService {
         }
     }
 
+    /**
+     * 从 JSON 数组读取可用于名单引用的长整数标识。
+     *
+     * @param values 当前输入或选项集合
+     * @return 按输入次序取得的主键列表
+     */
     private List<Long> longValues(JSONArray values) {
         List<Long> result = new ArrayList<>();
         if (values == null) return result;
@@ -392,6 +490,12 @@ public class RuleExpressionTestService {
         return result;
     }
 
+    /**
+     * 从 JSON 数组按原顺序提取文本参数。
+     *
+     * @param values 当前输入或选项集合
+     * @return 用于名单查询的字符串列表
+     */
     private List<String> stringValues(JSONArray values) {
         List<String> result = new ArrayList<>();
         if (values == null) return result;
@@ -399,11 +503,23 @@ public class RuleExpressionTestService {
         return result;
     }
 
+    /**
+     * 优先用引用类型和主键定位字段，无主键时取脚本名或编码作为展示去重依据。
+     *
+     * @param field 当前处理的字段定义
+     * @return 当前测试计划使用的去重键
+     */
     private String fieldKey(ResolvedField field) {
         return firstText(field.getRefType(), "") + ":"
                 + (field.getRefId() == null ? firstText(field.getScriptName(), field.getCode()) : field.getRefId());
     }
 
+    /**
+     * 从实际引用类型判断测试表单中的来源分类。
+     *
+     * @param refType 引用所属资源类型，与主键共同定位目标
+     * @return 对应的数据对象、常量或其他来源类型
+     */
     private String sourceType(String refType) {
         if ("DATA_OBJECT".equals(refType)) return "DATA_OBJECT";
         if ("CONSTANT".equals(refType)) return "CONSTANT";
@@ -411,10 +527,22 @@ public class RuleExpressionTestService {
         return "INPUT";
     }
 
+    /**
+     * 清理并统一解析模式等枚举标记。
+     *
+     * @param value 待检查的原始字段值
+     * @return 大写的标记文本，null 保持为空
+     */
     private String upper(String value) {
         return value == null ? null : value.trim().toUpperCase();
     }
 
+    /**
+     * 为字段路径和标签选择优先的可用文本。
+     *
+     * @param values 当前输入或选项集合
+     * @return 去掉首尾空白的第一个非空值，均缺失时为空
+     */
     private String firstText(String... values) {
         for (String value : values) {
             if (value != null && !value.trim().isEmpty()) return value.trim();
@@ -422,6 +550,7 @@ public class RuleExpressionTestService {
         return null;
     }
 
+    /** 单次表达式试算的规则身份、解析模式、直接引用与函数目录，避免依赖完整规则运行现场。 */
     private static class ExpressionContext {
         private RuleDefinition definition;
         private String mode;

@@ -11,23 +11,40 @@ import org.opencv.imgproc.Imgproc;
 import com.hengshucredit.rule.core.function.ImageGeometryFunctions;
 import java.util.List;
 
+/** 负责人脸任务的图像解码、裁剪、缩放及张量排布。调用方负责释放返回的原生图像。 */
 public final class ImageTensorUtils {
 
     static {
         OpenCV.loadLocally();
     }
 
+    /** 仅提供静态图像转换入口，避免创建没有状态的工具实例。 */
     private ImageTensorUtils() {
     }
 
+    /** 创建 OpenCV 对象前调用，利用类初始化确保已加载原生库。 */
     static void ensureLoaded() {
         // 调用本方法会触发类初始化，确保任何 OpenCV 对象创建前原生库已加载。
     }
 
+    /**
+     * 解码普通 Base64 或带数据前缀的图片内容。
+     *
+     * @param encoded 图片编码字符串
+     * @return 调用方使用后须释放的 OpenCV 图像
+     */
     public static Mat decodeBase64(String encoded) {
         return ImageGeometryFunctions.decodeBase64(encoded);
     }
 
+    /**
+     * 按人脸框长边与扩展比例居中裁剪正方形，越出原图的区域用镜像像素补齐。
+     *
+     * @param image 已解码的原始图像
+     * @param face 原图坐标系下的人脸区域
+     * @param expansionFactor 相对于人脸框长边的放大倍数
+     * @return 独立的正方形图像，使用后须释放
+     */
     public static Mat expandedSquareCrop(Mat image, FaceRegion face, double expansionFactor) {
         if (image == null || image.empty()) throw new IllegalArgumentException("图片不能为空");
         if (face == null || face.getWidth() <= 0d || face.getHeight() <= 0d) {
@@ -62,6 +79,13 @@ public final class ImageTensorUtils {
         return result;
     }
 
+    /**
+     * 为 FaceNOX 逐脸扩展 1.5 倍并等比缩放，按 RGB 通道将像素缩放到单位区间。
+     *
+     * @param bgrImage 按BGR通道排列的原图
+     * @param faces 按检测顺序排列的人脸信息列表
+     * @return 形状为人脸数 × 3 × 128 × 128 的浮点批次
+     */
     public static float[][][][] facenoxBatch(Mat bgrImage, List<FaceRegion> faces) {
         if (faces == null || faces.isEmpty()) throw new IllegalArgumentException("人脸列表不能为空");
         Mat rgbImage = new Mat();
@@ -84,6 +108,13 @@ public final class ImageTensorUtils {
         }
     }
 
+    /**
+     * 为 MN3 直接裁取单张人脸并缩放到 128 像素，按训练时的 RGB 均值和标准差归一化。
+     *
+     * @param bgrImage 按BGR通道排列的原图
+     * @param face 原图坐标系下的人脸区域
+     * @return 形状为 1 × 3 × 128 × 128 的单脸输入
+     */
     public static float[][][][] mn3Batch(Mat bgrImage, FaceRegion face) {
         Mat crop = directCrop(bgrImage, face);
         Mat resized = new Mat();
@@ -103,6 +134,13 @@ public final class ImageTensorUtils {
         }
     }
 
+    /**
+     * 把人脸框截到图像有效范围并复制像素，完全不相交时拒绝裁剪。
+     *
+     * @param image 已解码的原始图像
+     * @param face 原图坐标系下的人脸区域
+     * @return 与原图内存独立的裁剪结果，使用后须释放
+     */
     public static Mat directCrop(Mat image, FaceRegion face) {
         int x1 = Math.max(0, (int) face.getX());
         int y1 = Math.max(0, (int) face.getY());
@@ -117,6 +155,13 @@ public final class ImageTensorUtils {
         }
     }
 
+    /**
+     * 保持宽高比缩放到目标长边，镜像填充短边直到居中铺满正方形。
+     *
+     * @param image 待缩放的裁剪图
+     * @param size 目标正方形边长，单位像素
+     * @return 目标尺寸的独立图像，使用后须释放
+     */
     private static Mat letterbox(Mat image, int size) {
         double ratio = (double) size / Math.max(image.rows(), image.cols());
         int height = (int) (image.rows() * ratio);
@@ -134,6 +179,15 @@ public final class ImageTensorUtils {
         return result;
     }
 
+    /**
+     * 先对像素统一缩放，再按可选均值与标准差归一化，写入通道优先的目标数组。
+     *
+     * @param rgb 三通道RGB图像
+     * @param output 按通道和行列预分配的浮点数组
+     * @param mean 每通道减去的均值，空时不减
+     * @param std 每通道除以的标准差，空时不除
+     * @param scale 读取像素时乘以的比例
+     */
     public static void copyRgbChw(Mat rgb, float[][][] output, double[] mean, double[] std, double scale) {
         Mat floatImage = new Mat();
         rgb.convertTo(floatImage, CvType.CV_32FC3, scale);

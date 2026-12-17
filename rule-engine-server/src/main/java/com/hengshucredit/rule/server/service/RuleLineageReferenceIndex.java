@@ -38,14 +38,32 @@ public class RuleLineageReferenceIndex {
     private volatile long nextPoll = System.nanoTime();
     private int idleSeconds = 1;
 
+    /**
+     * 创建读已提交的事务模板，用于按来源表分批处理血缘索引。
+     *
+     * @param jdbc 执行主键查询与索引回写的 JDBC 工具
+     * @param manager 为每张来源表划分事务的管理器
+     */
     public RuleLineageReferenceIndex(JdbcTemplate jdbc, PlatformTransactionManager manager) {
         this.jdbc = jdbc;
         transaction = new TransactionTemplate(manager);
         transaction.setIsolationLevel(TransactionDefinition.ISOLATION_READ_COMMITTED);
     }
 
+    /**
+     * 将引用主键映射到负数桶，避免与精确主键和解析失败标记混淆。
+     *
+     * @param id 原始正整数资源主键
+     * @return 用于超大引用集合预筛选的桶编号
+     */
     static long bucket(long id) { return -1L - id % MAX_KEYS; }
 
+    /**
+     * 从模型提取去重主键。超过索引容量后改存分桶值，查询端仍需解析原文判断精确引用。
+     *
+     * @param json 待建立索引的模型原文
+     * @return 主键或分桶集合，原文无法解析时保留零标记
+     */
     static Set<Long> keys(String json) {
         Set<Long> ids = new TreeSet<>();
         if (json == null || json.isBlank()) return ids;
@@ -63,6 +81,7 @@ public class RuleLineageReferenceIndex {
         return buckets;
     }
 
+    /** 定时提交后台回填作业，防止重复调度。单轮按时间预算处理，无待更新行时延长轮询间隔。 */
     @Scheduled(fixedDelay = 1000, initialDelay = 2000)
     public void schedule() {
         if (worker.isShutdown() || System.nanoTime() - nextPoll < 0 || !running.compareAndSet(false, true)) return;
@@ -88,6 +107,11 @@ public class RuleLineageReferenceIndex {
         }
     }
 
+    /**
+     * 在每张来源表中锁定至多 32 个待处理行并跳过已锁记录，原子更新派生引用数组及摘要。
+     *
+     * @return 本批跨来源表处理的记录数
+     */
     int processBatch() {
         int processed = 0;
         for (String table : SOURCES) {
@@ -112,7 +136,15 @@ public class RuleLineageReferenceIndex {
         return processed;
     }
 
+    /** 服务关闭时停止索引调度执行器并请求中断现有工作。 */
     @PreDestroy public void close() { worker.shutdownNow(); }
 
+    /**
+     * 血缘索引回填所需的最小读取内容，更新时同时核对行主键和所属规则。
+     *
+     * @param id 来源表的物理主键
+     * @param owner 所属规则定义主键
+     * @param json 需要提取引用的模型 JSON
+     */
     private record Body(long id, long owner, String json) {}
 }

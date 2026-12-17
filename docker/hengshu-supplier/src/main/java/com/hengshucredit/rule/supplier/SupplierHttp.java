@@ -11,11 +11,25 @@ import java.util.Base64;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
+/**
+ * 供应商接口共用的 HTTP 编解码与认证辅助方法，统一请求大小限制、JSON 检查和禁止缓存的响应头。
+ */
 public final class SupplierHttp {
     private static final int LIMIT = 256 * 1024;
 
+    /**
+     * 限制实例化，模拟供应商的 HTTP 接口复用静态编解码逻辑。
+     */
     private SupplierHttp() {}
 
+    /**
+     * 限量读取请求正文，按单一 JSON 对象解析并拒绝重复键和多余内容。
+     *
+     * @param exchange 当前HTTP请求与响应上下文
+     * @param context 供应商服务运行上下文
+     * @return 已解析的业务字段
+     * @throws IOException 无法读取请求体
+     */
     public static Map<String, Object> body(HttpExchange exchange, SupplierContext context)
             throws IOException {
         byte[] bytes = exchange.getRequestBody().readNBytes(LIMIT + 1);
@@ -38,6 +52,15 @@ public final class SupplierHttp {
         }
     }
 
+    /**
+     * 按 UTF-8 JSON 返回数据并设置禁止缓存，完成后关闭输出流。
+     *
+     * @param exchange 当前HTTP请求与响应上下文
+     * @param context 供应商服务运行上下文
+     * @param status 本次HTTP响应状态码
+     * @param data 准备返回的业务字段
+     * @throws IOException 响应编码或写入失败
+     */
     public static void send(
             HttpExchange exchange, SupplierContext context, int status, Map<String, ?> data)
             throws IOException {
@@ -50,6 +73,13 @@ public final class SupplierHttp {
         }
     }
 
+    /**
+     * 对两个非空文本的 UTF-8 字节进行等值检查。
+     *
+     * @param a 收到的值
+     * @param b 预期值
+     * @return 两侧都存在且内容一致时为 true
+     */
     public static boolean equal(String a, String b) {
         return a != null
                 && b != null
@@ -57,6 +87,14 @@ public final class SupplierHttp {
                         a.getBytes(StandardCharsets.UTF_8), b.getBytes(StandardCharsets.UTF_8));
     }
 
+    /**
+     * 将当前机构的预期 Basic 凭据与请求头比对。
+     *
+     * @param x 当前HTTP请求与响应上下文
+     * @param user 预期的接入账号
+     * @param secret 该账号的认证口令
+     * @return 校验通过的用户名，失败时为 null
+     */
     public static String basicUser(HttpExchange x, String user, String secret) {
         String expected =
                 "Basic "
@@ -66,6 +104,12 @@ public final class SupplierHttp {
         return equal(expected, x.getRequestHeaders().getFirst("Authorization")) ? user : null;
     }
 
+    /**
+     * 按 UTF-8 解析并解码查询参数，拒绝重复键和缺少等号的参数。
+     *
+     * @param x 当前HTTP请求与响应上下文
+     * @return 按请求顺序排列的查询字段，无查询串时为空
+     */
     public static Map<String, String> query(HttpExchange x) {
         Map<String, String> result = new LinkedHashMap<>();
         String raw = x.getRequestURI().getRawQuery();

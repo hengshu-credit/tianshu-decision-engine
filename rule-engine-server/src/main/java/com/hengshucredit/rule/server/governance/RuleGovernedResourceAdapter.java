@@ -29,6 +29,9 @@ import java.util.ArrayList;
 import java.util.Objects;
 import java.util.Set;
 
+/**
+ * 将规则审批与原生修订流程衔接，协调模型内容、输入输出契约、依赖摘要和发布制品的一致性。
+ */
 public class RuleGovernedResourceAdapter
         extends AggregateEntityGovernedResourceAdapter<RuleDefinition> {
 
@@ -40,6 +43,17 @@ public class RuleGovernedResourceAdapter
     private final RuleDataObjectFieldMapper dataObjectFieldMapper;
     @Resource private com.hengshucredit.rule.server.mapper.GovernedResourceVersionMapper governanceVersions;
 
+    /**
+     * 装配规则审批和生命周期服务，兼容未提供对象字段查询接口的调用方。
+     *
+     * @param store 业务实体读写接口
+     * @param secretCodec 快照凭据加解密组件
+     * @param lifecycleService 规则生命周期服务
+     * @param draftService 规则草稿管理服务
+     * @param contentMapper 规则设计内容读写接口
+     * @param inputMapper 输入字段读写接口
+     * @param outputMapper 输出字段读写接口
+     */
     public RuleGovernedResourceAdapter(
             SimpleEntityGovernedResourceAdapter.EntityStore<RuleDefinition>
                     store,
@@ -53,6 +67,18 @@ public class RuleGovernedResourceAdapter
                 contentMapper, inputMapper, outputMapper, null);
     }
 
+    /**
+     * 将定义、设计内容、输入输出契约和对象字段依赖接入同一规则审批流程。
+     *
+     * @param store 业务实体读写接口
+     * @param secretCodec 快照凭据加解密组件
+     * @param lifecycleService 规则生命周期服务
+     * @param draftService 规则草稿管理服务
+     * @param contentMapper 规则设计内容读写接口
+     * @param inputMapper 输入字段读写接口
+     * @param outputMapper 输出字段读写接口
+     * @param dataObjectFieldMapper 数据对象字段查询接口
+     */
     public RuleGovernedResourceAdapter(
             SimpleEntityGovernedResourceAdapter.EntityStore<RuleDefinition>
                     store,
@@ -82,6 +108,12 @@ public class RuleGovernedResourceAdapter
         this.dataObjectFieldMapper = dataObjectFieldMapper;
     }
 
+    /**
+     * 记录实际发布的业务版本，在生产指针保持原版本时仍能准确保存本次发布身份。
+     *
+     * @param applied 主记录的实际写入结果
+     * @return 供审批比对和应用的配置快照
+     */
     @Override
     public ResourceSnapshot loadApplied(AppliedResource applied) {
         ResourceSnapshot snapshot = loadEffective(applied.resourceId());
@@ -92,6 +124,12 @@ public class RuleGovernedResourceAdapter
         return new ResourceSnapshot(CanonicalJson.write(value), snapshot.effectiveStatus(), snapshot.secretPayloadCiphertext(), snapshot.secretDigest());
     }
 
+    /**
+     * 汇总规则配置依赖，并将普通对象字段引用定位到所属治理对象。
+     *
+     * @param draft 待处理的资源草稿快照
+     * @return 带引用路径和目标主键的依赖列表
+     */
     @Override
     public List<ResourceDependencyRef> collectDependencies(
             ResourceSnapshot draft) {
@@ -103,12 +141,27 @@ public class RuleGovernedResourceAdapter
         return resolved;
     }
 
+    /**
+     * 按审批动作检查规则快照，默认重新核验待审修订。
+     *
+     * @param draft 待处理的资源草稿快照
+     * @param action 本次申请的生命周期动作
+     * @return 预检问题列表，通过时为空
+     */
     @Override
     public List<GovernanceIssue> validate(ResourceSnapshot draft,
                                           String action) {
         return validateSubmitted(draft, action, null);
     }
 
+    /**
+     * 校验规则及评审摘要。锁内已检查的同一修订可复用，删除和停用跳过发布预检。
+     *
+     * @param draft 待处理的资源草稿快照
+     * @param action 本次申请的生命周期动作
+     * @param justReviewed 刚执行过预检的规则修订，可为空
+     * @return 预检问题列表，通过时为空
+     */
     List<GovernanceIssue> validateSubmitted(ResourceSnapshot draft, String action, RuleRevision justReviewed) {
         List<GovernanceIssue> issues = new ArrayList<>(super.validate(draft));
         if ("DELETE".equals(action) || "DISABLE".equals(action)) {
@@ -149,6 +202,12 @@ public class RuleGovernedResourceAdapter
         return issues;
     }
 
+    /**
+     * 读取规则定义或修订的快照主键。
+     *
+     * @param value 待检查的字段值
+     * @return 长整型主键，无法解析时为 null
+     */
     private Long longValue(Object value) {
         if (value instanceof Number number) {
             return number.longValue();
@@ -163,6 +222,12 @@ public class RuleGovernedResourceAdapter
         }
     }
 
+    /**
+     * 区分对象根、普通字段与固定版本依赖，避免主键重号造成错误归属。
+     *
+     * @param dependency 待判断的资源引用
+     * @return 已归到对象主键的依赖或原始引用
+     */
     private ResourceDependencyRef resolveGovernedRoot(
             ResourceDependencyRef dependency) {
         if (dependency.versionSelection() != null || "DATA_OBJECT_ROOT".equals(dependency.refType()) || dataObjectFieldMapper == null
@@ -183,6 +248,12 @@ public class RuleGovernedResourceAdapter
                 dependency.required());
     }
 
+    /**
+     * 补入规则设计内容和按排序号及主键排列的输入输出字段。
+     *
+     * @param resourceId 业务资源主键
+     * @param snapshot 本次操作的资源快照
+     */
     @Override
     protected void enrichSnapshot(Long resourceId,
                                   Map<String, Object> snapshot) {
@@ -208,6 +279,12 @@ public class RuleGovernedResourceAdapter
                         .orderByAsc(RuleDefinitionOutputField::getId)));
     }
 
+    /**
+     * 排除规则正文和输入输出字段对所属定义的内部关联。
+     *
+     * @param dependency 待判断的资源引用
+     * @return 路径指向本定义的归属主键时为 true
+     */
     @Override
     protected boolean isOwnershipReference(
             ResourceDependencyRef dependency) {
@@ -219,6 +296,12 @@ public class RuleGovernedResourceAdapter
                 dependency, "outputFieldsJson", "definitionId");
     }
 
+    /**
+     * 按当前定义主键保存设计内容，按快照顺序重建输入和输出字段。
+     *
+     * @param resourceId 业务资源主键
+     * @param snapshot 本次操作的资源快照
+     */
     @Override
     protected void applyAggregate(Long resourceId,
                                   Map<String, Object> snapshot) {
@@ -274,6 +357,12 @@ public class RuleGovernedResourceAdapter
         }
     }
 
+    /**
+     * 删除时先下线发布记录再软删除，避免下线状态覆盖删除标记。
+     *
+     * @param context 审批动作、目标版本和待应用快照
+     * @return 实际写入的主键、版本及生效状态
+     */
     @Override
     public AppliedResource apply(ApprovalApplyContext context) {
         if (!"DELETE".equals(context.action())) return super.apply(context);
@@ -285,6 +374,13 @@ public class RuleGovernedResourceAdapter
                 deleted.effectiveStatus(), retired == null ? null : retired.getArtifactId());
     }
 
+    /**
+     * 停用时下线已发布修订，其他可发布动作执行审核发布并记录制品身份。
+     *
+     * @param context 审批动作、目标版本和待应用快照
+     * @param applied 主记录的实际写入结果
+     * @return 实际写入的主键、版本及生效状态
+     */
     @Override
     protected AppliedResource afterAggregateApplied(
             ApprovalApplyContext context, AppliedResource applied) {
@@ -307,6 +403,15 @@ public class RuleGovernedResourceAdapter
                 published == null ? null : published.getArtifactId());
     }
 
+    /**
+     * 兼容没有统一申请主键的历史评审终止回调。
+     *
+     * @param resourceId 业务资源主键
+     * @param effectiveSnapshot 原有生效快照
+     * @param actor 当前操作人标识
+     * @param comment 本次操作说明
+     * @param terminalStatus 申请最终状态
+     */
     @Override
     public void onApprovalTerminated(Long resourceId,
                                      ResourceSnapshot effectiveSnapshot,
@@ -316,6 +421,16 @@ public class RuleGovernedResourceAdapter
         onApprovalTerminated(resourceId, effectiveSnapshot, actor, comment, terminalStatus, null);
     }
 
+    /**
+     * 终止对应申请的评审并基于其修订重建可编辑草稿，旧申请无对应评审时恢复生效投影。
+     *
+     * @param resourceId 业务资源主键
+     * @param effectiveSnapshot 原有生效快照
+     * @param actor 当前操作人标识
+     * @param comment 本次操作说明
+     * @param terminalStatus 申请最终状态
+     * @param requestId 审批申请主键
+     */
     @Override
     public void onApprovalTerminated(Long resourceId, ResourceSnapshot effectiveSnapshot,
                                      String actor, String comment, String terminalStatus, Long requestId) {
@@ -342,6 +457,16 @@ public class RuleGovernedResourceAdapter
         if (requestId == null) restoreProjection(resourceId, effectiveSnapshot);
     }
 
+    /**
+     * 根据申请定位修订，必要时从稳定版本新建草稿，并依次完成尚未进行的提交、审批和发布。
+     *
+     * @param definitionId 规则定义主键
+     * @param snapshot 本次操作的资源快照
+     * @param actor 当前操作人标识
+     * @param requestId 审批申请主键
+     * @param context 审批动作、目标版本和待应用快照
+     * @return 完成生命周期操作后的规则修订
+     */
     private RuleRevision approveAndPublish(
                                            Long definitionId,
                                            ResourceSnapshot snapshot,
@@ -388,6 +513,14 @@ public class RuleGovernedResourceAdapter
         return revision;
     }
 
+    /**
+     * 按修订乐观锁同步设计器模型与 OpenAPI 配置。
+     *
+     * @param definitionId 规则定义主键
+     * @param revision 本次审批定位到的草稿修订
+     * @param snapshot 本次操作的资源快照
+     * @return 保存后的修订，缺少可同步内容时返回原修订
+     */
     private RuleRevision synchronizeDraft(
             Long definitionId,
             RuleRevision revision,
@@ -417,12 +550,24 @@ public class RuleGovernedResourceAdapter
         return draftService.save(save).getRevision();
     }
 
+    /**
+     * 通知原生生命周期服务下线当前发布规则。
+     *
+     * @param definitionId 规则定义主键
+     * @return 被下线的制品 ID，未找到时为空
+     */
     private Long offlinePublished(Long definitionId) {
         RuleRevision offline = lifecycleService.offlinePublished(definitionId,
                 lifecycleAction("统一生命周期审批"));
         return offline == null ? null : offline.getArtifactId();
     }
 
+    /**
+     * 为历史申请查找唯一可推进的候选，优先保留已提交的修订，候选含糊时拒绝猜测。
+     *
+     * @param revisions 当前定义的修订列表
+     * @return 可推进的修订，没有时为空
+     */
     private RuleRevision latestTransient(
             List<RuleRevision> revisions) {
         List<RuleRevision> candidates = revisions.stream()
@@ -442,6 +587,12 @@ public class RuleGovernedResourceAdapter
         return candidates.isEmpty() ? null : candidates.get(0);
     }
 
+    /**
+     * 在既有次序中选取可作为新草稿基础的稳定记录。
+     *
+     * @param revisions 按新旧顺序提供的修订列表
+     * @return 首个已批准、已发布或已下线的修订，未找到时为空
+     */
     private RuleRevision latestStable(
             List<RuleRevision> revisions) {
         return revisions.stream()
@@ -456,6 +607,12 @@ public class RuleGovernedResourceAdapter
                 .orElse(null);
     }
 
+    /**
+     * 将统一审批结论和影响确认说明传给原生生命周期操作。
+     *
+     * @param actor 当前操作人标识
+     * @return 附审批人及发布说明的操作请求
+     */
     private RuleLifecycleActionRequest lifecycleAction(String actor) {
         RuleLifecycleActionRequest request =
                 new RuleLifecycleActionRequest();

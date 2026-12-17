@@ -13,8 +13,18 @@ import java.util.function.Function;
 
 /** 批量补充展示信息；查询范围和各资源的回填规则由调用方保留。 */
 final class ProjectDisplaySupport {
+    /** 仅提供静态操作，禁止外部实例化。 */
     private ProjectDisplaySupport() { }
 
+    /**
+     * 用项目主键补全列表中的展示信息。调用入口见 {@code RuleDbDatasourceService.fillProjectName}。
+     *
+     * @param <T> 调用方约定的返回值类型
+     * @param rows 记录集合
+     * @param projectId 将输入转换为目标值的函数
+     * @param mapper 数据访问或对象转换组件
+     * @param apply 应用
+     */
     static <T> void fill(List<T> rows, Function<T, Long> projectId,
                          RuleProjectMapper mapper, BiConsumer<T, RuleProject> apply) {
         if (rows == null || rows.isEmpty()) return;

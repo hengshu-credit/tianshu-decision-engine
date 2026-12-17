@@ -38,6 +38,12 @@ public class RuleExecutionReplayService {
     @Resource private RuleVariableService variableService;
     @Resource private RuleProjectService projectService;
 
+    /**
+     * 按原执行日志重建离线现场，用保存的输入及来源运行快照并与历史结果对照。
+     *
+     * @param logId 当前账户可读取的执行日志主键
+     * @return 回溯的执行结果、原始归属及不能还原的警告
+     */
     public Map<String, Object> replay(Long logId) {
         RuleExecutionLog log = logId == null ? null : executionLogService.getById(logId);
         if (log == null) throw new IllegalArgumentException("执行日志不存在，无法回溯");
@@ -108,6 +114,14 @@ public class RuleExecutionReplayService {
         return response;
     }
 
+    /**
+     * 将日志中按字段标识保存的历史值还原至回溯缓存，无法匹配时追加说明。
+     *
+     * @param cache 同一根请求内共享的取值缓存
+     * @param raw 历史日志中保存的原始 JSON 文本
+     * @param variables 本次解析可见的变量集合
+     * @param warnings 接收非阻断提示的列表
+     */
     private void restoreHistoryFields(VariableResolutionInvocationCache cache, String raw,
                                       Map<String, RuleVariable> variables, List<String> warnings) {
         Map<String, Object> fields = parseMap(raw);
@@ -125,6 +139,14 @@ public class RuleExecutionReplayService {
         }
     }
 
+    /**
+     * 按当次调用记录恢复可复用的外数和其他来源结果，离线回溯不重新访问供应商。
+     *
+     * @param cache 同一根请求内共享的取值缓存
+     * @param logs 与本次执行关联的历史模块调用记录
+     * @param variables 本次解析可见的变量集合
+     * @param warnings 接收非阻断提示的列表
+     */
     private void restoreSourceLogs(VariableResolutionInvocationCache cache, List<RuleRuntimeCallLog> logs,
                                    Map<String, RuleVariable> variables, List<String> warnings) {
         if (logs == null) return;
@@ -188,6 +210,16 @@ public class RuleExecutionReplayService {
         }
     }
 
+    /**
+     * 为仅有编码的旧日志恢复变量缓存，记录无法唯一还原的来源。
+     *
+     * @param cache 同一根请求内共享的取值缓存
+     * @param variables 本次解析可见的变量集合
+     * @param code 历史记录保存的字段标识
+     * @param value 日志中的既有取值
+     * @param source 当前恢复值的历史来源说明
+     * @param warnings 接收非阻断提示的列表
+     */
     private void restoreVariableByCode(VariableResolutionInvocationCache cache,
                                        Map<String, RuleVariable> variables, String code, Object value,
                                        String source, List<String> warnings) {
@@ -200,6 +232,13 @@ public class RuleExecutionReplayService {
         cache.restoreVariableResult("VARIABLE:" + variable.getId(), scriptName(variable), value);
     }
 
+    /**
+     * 在项目和规则范围内寻找兼容回溯的在用发布内容。
+     *
+     * @param ruleCode 规则原始编码
+     * @param projectCode 项目编码
+     * @return 可用的发布记录，未匹配时为空
+     */
     private RulePublished findPublished(String ruleCode, String projectCode) {
         LambdaQueryWrapper<RulePublished> wrapper = new LambdaQueryWrapper<RulePublished>()
                 .eq(RulePublished::getRuleCode, ruleCode).eq(RulePublished::getStatus, 1);
@@ -211,7 +250,14 @@ public class RuleExecutionReplayService {
                 .orderByDesc(RulePublished::getPublishTime).last("LIMIT 1"));
     }
 
-    /** 优先按日志记录的不可变制品回溯；旧日志或制品缺失时才回退当前发布版本。 */
+    /**
+     * 优先按日志记录的不可变制品回溯；旧日志或制品缺失时才回退当前发布版本。
+     *
+     * @param log 本次规则执行日志
+     * @param current 缺少可核验历史制品时的备用发布版本
+     * @param warnings 接收非阻断提示的列表
+     * @return 用于本次离线执行的发布配置
+     */
     private RulePublished resolveReplayPublished(RuleExecutionLog log, RulePublished current,
                                                  List<String> warnings) {
         if (log.getRevisionId() == null || revisionMapper == null || artifactMapper == null) return current;
@@ -250,6 +296,13 @@ public class RuleExecutionReplayService {
         return historical;
     }
 
+    /**
+     * 核对日志记录的修订和摘要与准备执行的内容是否一致。
+     *
+     * @param log 本次规则执行日志
+     * @param published 已发布规则及其执行内容
+     * @return 能够识别出执行依据变化时为 true
+     */
     private boolean changedAttribution(RuleExecutionLog log, RulePublished published) {
         return (log.getRevisionId() != null && published.getRevisionId() != null
                 && !Objects.equals(log.getRevisionId(), published.getRevisionId()))
@@ -259,18 +312,42 @@ public class RuleExecutionReplayService {
                 && !Objects.equals(log.getArtifactDigest(), published.getArtifactDigest()));
     }
 
+    /**
+     * 为历史值恢复读取可用的变量目录。
+     *
+     * @param projectId 当前业务所属项目主键
+     * @return 可见变量，未注入变量服务时为空列表
+     */
     private List<RuleVariable> safeVariables(Long projectId) {
         if (variableService == null) return Collections.emptyList();
         return variableService.listByProject(projectId, null);
     }
 
+    /**
+     * 为离线输入选择实际的脚本引用名。
+     *
+     * @param variable 引擎变量的当前定义
+     * @return 优先显式脚本名，否则保留原始变量编码
+     */
     private String scriptName(RuleVariable variable) {
         if (variable == null) return null;
         return hasText(variable.getScriptName()) ? variable.getScriptName() : variable.getVarCode();
     }
 
+    /**
+     * 为变量主键补上类型前缀，避免与其他资源同号。
+     *
+     * @param id 历史变量主键
+     * @return 回放缓存使用的变量键
+     */
     private String variableKey(Long id) { return "VARIABLE:" + id; }
 
+    /**
+     * 尝试将历史 JSON 文本还原为字段映射。
+     *
+     * @param raw 历史日志中保存的原始 JSON 文本
+     * @return 解析后的有序映射，空白或损坏时为空
+     */
     @SuppressWarnings("unchecked")
     private Map<String, Object> parseMap(String raw) {
         if (!hasText(raw)) return null;
@@ -278,6 +355,12 @@ public class RuleExecutionReplayService {
         catch (RuntimeException ignored) { return null; }
     }
 
+    /**
+     * 复制映射并把键转换为字符串，兼容缺少结构的旧值。
+     *
+     * @param value 待检查的原始字段值
+     * @return 可修改的有序映射，输入类型不匹配时返回空映射
+     */
     private Map<String, Object> castMap(Object value) {
         if (!(value instanceof Map<?, ?> map)) return new LinkedHashMap<>();
         Map<String, Object> result = new LinkedHashMap<>();
@@ -285,16 +368,46 @@ public class RuleExecutionReplayService {
         return result;
     }
 
+    /**
+     * 从历史记录读取数值或文本形式的主键。
+     *
+     * @param value 待检查的原始字段值
+     * @return 可解析的长整数，无效时返回 null
+     */
     private Long asLong(Object value) {
         if (value instanceof Number number) return number.longValue();
         try { return value == null ? null : Long.valueOf(String.valueOf(value)); }
         catch (NumberFormatException ignored) { return null; }
     }
 
+    /**
+     * 将历史输入或结果编码为 JSON 供对比。
+     *
+     * @param value 待检查的原始字段值
+     * @return 序列化文本，null 原样保留
+     */
     private String toJson(Object value) { return value == null ? null : JSON.toJSONString(value); }
+    /**
+     * 取得历史属性的文本表示。
+     *
+     * @param value 待检查的原始字段值
+     * @return 字符串值，缺失时为空
+     */
     private String text(Object value) { return value == null ? null : String.valueOf(value); }
+    /**
+     * 识别历史日志中的掩码占位符，避免作为真实输入复用。
+     *
+     * @param value 待检查的原始字段值
+     * @return 命中已知脱敏标记时为 true
+     */
     private boolean masked(Object value) {
         return value instanceof String && ("******".equals(value) || "[MASKED]".equals(value));
     }
+    /**
+     * 检查历史字段是否有可用文本。
+     *
+     * @param value 待检查的原始字段值
+     * @return 包含非空白字符时为 true
+     */
     private boolean hasText(String value) { return value != null && !value.trim().isEmpty(); }
 }

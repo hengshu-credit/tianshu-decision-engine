@@ -16,9 +16,18 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.regex.Pattern;
 
+/** 对单个输入执行配置的校验条件，供字段校验服务汇总结果。 */
 @Component
 public class FieldValidationEvaluator {
 
+    /**
+     * 使用绑定的校验规则检查输入值。调用入口见 {@code RuleFieldValidationService.validateInputFields}。
+     *
+     * @param fields 规则输入字段集合
+     * @param validations 校验
+     * @param params 本次调用的业务参数，键为字段原名
+     * @return 当前违规项
+     */
     public List<FieldValidationViolation> validate(List<RuleDefinitionInputField> fields,
                                                     List<RuleFieldValidation> validations,
                                                     Map<String, Object> params) {
@@ -48,6 +57,13 @@ public class FieldValidationEvaluator {
         return violations;
     }
 
+    /**
+     * 判断输入是否满足当前校验条件。供 {@code validate} 使用。
+     *
+     * @param validation 校验
+     * @param pathValue 路径值
+     * @return 输入是否满足当前校验条件
+     */
     private boolean passes(RuleFieldValidation validation, PathValue pathValue) {
         String type = text(validation.getValidationType()).toUpperCase(Locale.ROOT);
         boolean missing = !pathValue.present || isBlank(pathValue.value);
@@ -79,6 +95,12 @@ public class FieldValidationEvaluator {
         }
     }
 
+    /**
+     * 解析字段绑定的校验规则主键。供 {@code validate} 使用。
+     *
+     * @param json JSON原文
+     * @return 字段绑定的校验规则主键列表
+     */
     private List<Long> parseIds(String json) {
         if (json == null || json.trim().isEmpty()) return Collections.emptyList();
         try {
@@ -89,6 +111,12 @@ public class FieldValidationEvaluator {
         }
     }
 
+    /**
+     * 解析枚举验证允许的取值集合。供 {@code passes} 使用。
+     *
+     * @param value 待写入的字段值
+     * @return 允许的取值集合
+     */
     private List<String> setValues(String value) {
         if (value == null || value.trim().isEmpty()) return Collections.emptyList();
         String trimmed = value.trim();
@@ -103,11 +131,23 @@ public class FieldValidationEvaluator {
         return result;
     }
 
+    /**
+     * 将输入转换为十进制数。供 {@code passes} 使用。
+     *
+     * @param value 转换前的原始值
+     * @return 小数
+     */
     private BigDecimal decimal(Object value) {
         return value instanceof BigDecimal ? (BigDecimal) value
                 : new BigDecimal(String.valueOf(value).trim());
     }
 
+    /**
+     * 计算当前值参与长度校验的大小。供 {@code passes} 使用。
+     *
+     * @param value 待处理的原值
+     * @return 当前值参与长度校验的大小
+     */
     private int length(Object value) {
         if (value instanceof CharSequence) return ((CharSequence) value).length();
         if (value instanceof Collection) return ((Collection<?>) value).size();
@@ -116,6 +156,12 @@ public class FieldValidationEvaluator {
         return String.valueOf(value).length();
     }
 
+    /**
+     * 判断当前字段是否为未填写的值。
+     *
+     * @param value 待检查的文本，可为 null
+     * @return 输入是否为空或只包含空白字符
+     */
     private boolean isBlank(Object value) {
         if (value == null) return true;
         if (value instanceof CharSequence) return value.toString().trim().isEmpty();
@@ -124,6 +170,13 @@ public class FieldValidationEvaluator {
         return value.getClass().isArray() && Array.getLength(value) == 0;
     }
 
+    /**
+     * 按路径从对象、数组或字段映射中读取目标值。供 {@code validate} 使用。
+     *
+     * @param params 本次调用的业务参数，键为字段原名
+     * @param path 需要定位的路径
+     * @return 路径取值
+     */
     private PathValue readPath(Map<String, Object> params, String path) {
         Map<String, Object> source = params == null ? Collections.<String, Object>emptyMap() : params;
         if (source.containsKey(path)) return new PathValue(true, source.get(path));
@@ -137,6 +190,12 @@ public class FieldValidationEvaluator {
         return new PathValue(true, current);
     }
 
+    /**
+     * 按调用方传入的顺序选择首个有效文本。
+     *
+     * @param values 同一上下文中的值集合
+     * @return 按顺序找到的首个有效文本
+     */
     private String firstText(String... values) {
         for (String value : values) {
             if (value != null && !value.trim().isEmpty()) return value.trim();
@@ -144,14 +203,27 @@ public class FieldValidationEvaluator {
         return null;
     }
 
+    /**
+     * 取得输入的文本表示。供 {@code passes} 使用。
+     *
+     * @param value 待检查或整理的文本，可为空
+     * @return 输入的文本表示
+     */
     private String text(String value) {
         return value == null ? "" : value.trim();
     }
 
+    /** 同时表示字段是否存在及其值，区分路径缺失与显式空值。 */
     private static class PathValue {
         private final boolean present;
         private final Object value;
 
+        /**
+         * 构造路径值，供字段校验求值器使用。
+         *
+         * @param present 是否存在
+         * @param value 待处理的原值
+         */
         private PathValue(boolean present, Object value) {
             this.present = present;
             this.value = value;

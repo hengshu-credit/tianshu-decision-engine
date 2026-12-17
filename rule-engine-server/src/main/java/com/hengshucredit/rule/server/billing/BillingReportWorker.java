@@ -66,6 +66,14 @@ public class BillingReportWorker implements AutoCloseable {
         return thread;
     });
 
+    /**
+     * 初始化计费报表工作进程所需的协作组件。
+     *
+     * @param dataSource 数据源
+     * @param settings 计费报表配置项
+     * @param meters 指标注册表
+     * @throws SQLException 初始化增量汇总连接失败
+     */
     public BillingReportWorker(DataSource dataSource, BillingReportProperties settings, MeterRegistry meters) throws SQLException {
         this.settings = settings;
         primary = dataSource.unwrap(HikariDataSource.class);
@@ -101,6 +109,7 @@ public class BillingReportWorker implements AutoCloseable {
         meters.gauge(METRIC + "primary.busy", this, w -> w.busy ? 1 : 0);
     }
 
+    /** 安排下一轮汇总调度。由调度器按配置周期触发。 */
     @Scheduled(initialDelay = 3000, fixedDelayString = "${rule-engine.billing.report.poll-ms:2000}")
     public void schedule() {
         if (worker.isShutdown() || !running.compareAndSet(false, true)) return;
@@ -115,6 +124,11 @@ public class BillingReportWorker implements AutoCloseable {
         }
     }
 
+    /**
+     * 读取需要汇总的计费任务。调用入口见 {@code schedule}。
+     *
+     * @param now 判断时效所使用的当前时间
+     */
     void poll(long now) {
         if (now < retryAfter || worker.isShutdown() || underPressure()) return;
         try {
@@ -141,6 +155,7 @@ public class BillingReportWorker implements AutoCloseable {
         }
     }
 
+    /** 采集待处理记录的积压情况。供 {@code poll} 使用。 */
     private void sampleBacklog() {
         int cap = settings.backlogWarning();
         int count = jdbc.queryForObject(BACKLOG, Map.of("cap", cap, "settled", SETTLED), Integer.class);
@@ -149,6 +164,11 @@ public class BillingReportWorker implements AutoCloseable {
         backlog = count;
     }
 
+    /**
+     * 判断当前负载是否需要推迟汇总。供 {@code poll} 使用。
+     *
+     * @return 当前负载是否需要推迟汇总
+     */
     private boolean underPressure() {
         var bean = primary.getHikariPoolMXBean();
         boolean pressure = bean != null && (bean.getThreadsAwaitingConnection() > 0
@@ -161,11 +181,18 @@ public class BillingReportWorker implements AutoCloseable {
         return pressure;
     }
 
+    /** 关闭后台汇总占用的资源。 */
     @Override @PreDestroy public void close() {
         worker.shutdownNow();
         pool.close();
     }
 
+    /**
+     * 在独立连接中处理待汇总的计费记录。
+     *
+     * @return 受影响的记录数
+     * @throws IllegalStateException 客户订单汇总数量不一致
+     */
     int consume() {
         return transaction.execute(tx -> {
             // 固定前两列等值，避免多状态排序在积压时变成整索引扫描。轮转起始状态以免高流量挤占其他结算结果。

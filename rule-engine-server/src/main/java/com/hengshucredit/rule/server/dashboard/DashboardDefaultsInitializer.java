@@ -16,6 +16,7 @@ import java.util.Map;
 
 import static com.hengshucredit.rule.server.dashboard.DashboardMetricField.*;
 
+/** 初始化看板默认字段配置，供未设置个人映射的账户使用。 */
 @Component
 @DependsOn("initialDataInitializer")
 public class DashboardDefaultsInitializer {
@@ -29,13 +30,33 @@ public class DashboardDefaultsInitializer {
 
     private final JdbcTemplate jdbc;
 
+    /**
+     * 初始化看板默认配置所需的协作组件。
+     *
+     * @param jdbc 在指定数据源上执行SQL的模板
+     */
     public DashboardDefaultsInitializer(JdbcTemplate jdbc) {
         this.jdbc = jdbc;
     }
 
+    /**
+     * 关联看板指标所使用的变量定义与取值方式。
+     *
+     * @param id 变量主键
+     * @param type 用于选择处理分支的类型
+     * @param source 原始数据
+     */
     private record Variable(long id, String type, String source) { }
+    /**
+     * 封装看板默认配置使用的默认配置。
+     *
+     * @param json JSON原文
+     * @param version 需要定位的版本号
+     * @param operator 当前操作人标识
+     */
     private record Defaults(String json, long version, String operator) { }
 
+    /** 检查并补齐系统默认的看板映射。由容器在依赖注入完成后调用。 */
     @PostConstruct
     public void initialize() {
         var rows = jdbc.query("SELECT mappings_json, version, update_by FROM rule_dashboard_default WHERE id = 1",
@@ -63,6 +84,12 @@ public class DashboardDefaultsInitializer {
         }
     }
 
+    /**
+     * 判断字段是否仍采用初始化时的默认选择。供 {@code initialize} 使用。
+     *
+     * @param saved 已保存的记录
+     * @return 字段是否仍采用初始化时的默认选择
+     */
     private boolean isAutomatic(Defaults saved) {
         if (INITIALIZER.equals(saved.operator())) return true;
         // 旧版初始化只写过第 1 版。历史上允许注册名为 system 的账户，归属不明时保留人工配置。
@@ -72,6 +99,11 @@ public class DashboardDefaultsInitializer {
                 """, Boolean.class));
     }
 
+    /**
+     * 加载可构造默认映射的变量。供 {@code initialize} 使用。
+     *
+     * @return 可构造默认映射的变量
+     */
     private Map<String, Variable> loadVariables() {
         var codes = new HashSet<>(FIELD_CODES.values());
         codes.addAll(DECISION_CODES.keySet());
@@ -87,6 +119,13 @@ public class DashboardDefaultsInitializer {
         return variables;
     }
 
+    /**
+     * 仅填入尚未配置的字段。供 {@code initialize} 使用。
+     *
+     * @param mappings 映射关系
+     * @param variables 可用变量集合
+     * @return 本次操作是否成功
+     */
     private boolean fillMissing(JSONObject mappings, Map<String, Variable> variables) {
         int originalSize = mappings.size();
         FIELD_CODES.forEach((field, code) -> {

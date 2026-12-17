@@ -36,6 +36,12 @@ public class BillingSummaryTaskService {
         return thread;
     });
 
+    /**
+     * 按日期提交刷新任务，复用该日已有的活动任务。
+     *
+     * @param date 日期
+     * @return 计费汇总任务
+     */
     public RuleBillingSummaryTask submit(LocalDate date) {
         LocalDate selectedDate = date == null ? LocalDate.now() : date;
         RuleBillingSummaryTask active = tasks.active(selectedDate);
@@ -56,16 +62,29 @@ public class BillingSummaryTaskService {
         return task;
     }
 
+    /**
+     * 读取指定的计费汇总任务。
+     *
+     * @param id 目标记录的标识
+     * @return 计费汇总任务
+     */
     public RuleBillingSummaryTask get(String id) {
         RuleBillingSummaryTask task = tasks.selectById(id);
         if (task == null) throw new RuleGovernanceException(404, "BILLING_SUMMARY_TASK_NOT_FOUND", "汇总任务不存在，请重新查询", List.of());
         return task;
     }
 
+    /**
+     * 查找最近的计费汇总任务。
+     *
+     * @param date 日期
+     * @return 计费汇总任务
+     */
     public RuleBillingSummaryTask latest(LocalDate date) {
         return tasks.latest(date == null ? LocalDate.now() : date);
     }
 
+    /** 定期检查待执行的账单汇总任务。由调度器按配置周期触发。 */
     @Scheduled(fixedDelay = 2000, initialDelay = 2000)
     public void schedule() {
         if (worker.isShutdown() || !running.compareAndSet(false, true)) return;
@@ -81,6 +100,11 @@ public class BillingSummaryTaskService {
         }
     }
 
+    /**
+     * 领取下一项任务并执行对应日期的汇总。调用入口见 {@code schedule}。
+     *
+     * @return 本次操作是否成功
+     */
     boolean processNext() {
         RuleBillingSummaryTask task = transaction().execute(status -> {
             RuleBillingSummaryTask selected = tasks.nextUnlocked();
@@ -104,6 +128,11 @@ public class BillingSummaryTaskService {
         return true;
     }
 
+    /**
+     * 在事务内完成汇总任务的数据库操作。供 {@code processNext} 使用。
+     *
+     * @return 事务模板
+     */
     private TransactionTemplate transaction() {
         TransactionTemplate transaction = new TransactionTemplate(transactionManager);
         transaction.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
@@ -111,5 +140,6 @@ public class BillingSummaryTaskService {
         return transaction;
     }
 
+    /** 关闭计费汇总任务，释放运行期间持有的资源。 */
     @PreDestroy public void close() { worker.shutdownNow(); }
 }

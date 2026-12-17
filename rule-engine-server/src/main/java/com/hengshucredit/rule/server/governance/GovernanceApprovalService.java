@@ -40,6 +40,9 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 
+/**
+ * 统一审批流程入口，管理草稿归属、提交快照和预检依赖。审批时重新核对版本与授权，再委托具体资源适配器生效。
+ */
 @Service
 public class GovernanceApprovalService {
     @jakarta.annotation.Resource @org.springframework.context.annotation.Lazy private PythonModelRollouts pythonRollouts;
@@ -72,15 +75,36 @@ public class GovernanceApprovalService {
     @Autowired(required = false)
     private com.hengshucredit.rule.server.mapper.RuleRevisionMapper ruleRevisionMapper;
 
+    /**
+     * 查询操作人可用于识别历史申请归属的名称。
+     *
+     * @param actor 当前操作人标识
+     * @return 当前及可识别的历史名称，空身份返回空集合
+     */
     public Set<String> actorNames(String actor) {
         if (actor == null || actor.isBlank()) return Set.of();
         return operatorResolver == null ? Set.of(actor) : operatorResolver.namesFor(actor);
     }
 
+    /**
+     * 核对申请人是否属于当前操作人。
+     *
+     * @param actor 当前操作人标识
+     * @param applicant 申请人的身份标识
+     * @return 申请人匹配操作人身份时为 true
+     */
     public boolean ownsRequest(String actor, String applicant) {
         return applicant != null && actorNames(actor).contains(applicant);
     }
 
+    /**
+     * 按权限批量汇总生效版本、活动申请和规则草稿，区分待发布修订与当前生产版本。
+     *
+     * @param type 治理资源类型
+     * @param ids 不超过一百个正数资源 ID
+     * @param actor 当前操作人标识
+     * @return 按首次请求顺序去重的状态列表
+     */
     public List<GovernanceResourceState> resourceStates(String type, List<Long> ids, String actor) {
         String resourceType = normalizeType(type);
         requireResourcePermission(resourceType, "view");
@@ -124,6 +148,13 @@ public class GovernanceApprovalService {
         }).toList();
     }
 
+    /**
+     * 筛选已预留业务主键但从未生效的资源。
+     *
+     * @param type 治理资源类型
+     * @param ids 待查询的资源主键集合
+     * @return 处于 DRAFT 且无生效版本的资源 ID
+     */
     public List<Long> draftResourceIds(String type, List<Long> ids) {
         String resourceType = normalizeType(type);
         requireResourcePermission(resourceType, "view");
@@ -136,6 +167,14 @@ public class GovernanceApprovalService {
                 .in(GovernedResource::getResourceId, ids)).stream().map(GovernedResource::getResourceId).toList();
     }
 
+    /**
+     * 按资源查找本人仍有权继续编辑的工作区。
+     *
+     * @param type 治理资源类型
+     * @param id 业务资源主键
+     * @param actor 当前操作人标识
+     * @return 可编辑申请的公开视图，无匹配时为 null
+     */
     public GovernanceRequestView editableWorkspace(String type, Long id, String actor) {
         String resourceType = normalizeType(type);
         requireResourcePermission(resourceType, "view");
@@ -146,11 +185,26 @@ public class GovernanceApprovalService {
         return GovernanceRequestView.from(request);
     }
 
+    /**
+     * 为模型试用读取已校验的本人草稿。
+     *
+     * @param modelId 模型主键
+     * @param requestId 审批申请主键
+     * @param actor 当前操作人标识
+     * @return 不含受保护模型文件的申请视图
+     */
     public GovernanceRequestView editableModelDraft(Long modelId, Long requestId, String actor) {
         return GovernanceRequestView.from(requireModelTrialDraft(modelId, requestId, actor));
     }
 
-    /** 单次读取同一申请的公开配置及受保护文件；调用者不得将申请实体返回给控制台。 */
+    /**
+     * 单次读取同一申请的公开配置及受保护文件；调用者不得将申请实体返回给控制台。
+     *
+     * @param modelId 模型主键
+     * @param requestId 审批申请主键
+     * @param actor 当前操作人标识
+     * @return 仅供服务内部试用的模型申请实体
+     */
     public GovernanceApprovalRequest requireModelTrialDraft(Long modelId, Long requestId, String actor) {
         GovernanceApprovalRequest request = requireRequest(requestId);
         if (!"MODEL".equals(request.getResourceType()) || modelId == null || modelId <= 0
@@ -166,7 +220,14 @@ public class GovernanceApprovalService {
         return request;
     }
 
-    /** Internal trial use only; the encrypted payload must never be returned by a controller. */
+    /**
+     * 内部试用时再次核对申请、摘要、状态和归属，返回的受保护内容不得透传到控制器响应。
+     *
+     * @param type 治理资源类型
+     * @param id 业务资源主键
+     * @param actor 当前操作人标识
+     * @return 含密文的草稿快照，无可编辑工作区时为 null
+     */
     public ResourceSnapshot editableCredentialSnapshot(String type, Long id, String actor) {
         GovernanceRequestView view = editableWorkspace(type, id, actor);
         if (view == null) return null;
@@ -181,6 +242,14 @@ public class GovernanceApprovalService {
                 request.getSecretPayloadCiphertext(), request.getSecretDigest());
     }
 
+    /**
+     * 删除前检查权限和下游引用，未生效工作区直接清理，已有生效版本的资源发起删除审批。
+     *
+     * @param type 治理资源类型
+     * @param id 业务资源主键
+     * @param actor 当前操作人标识
+     * @return 是否已直接删除以及可能新建的申请主键
+     */
     @Transactional
     public GovernanceDeletionResult deleteResource(String type, Long id, String actor) {
         String resourceType = normalizeType(type);
@@ -209,6 +278,12 @@ public class GovernanceApprovalService {
         return new GovernanceDeletionResult(false, createDraft(draft, operator).getId());
     }
 
+    /**
+     * 删除本人未发布工作区时撤销可取消的关联申请，释放活动键并记审计事件。
+     *
+     * @param active 拟撤销的活动申请
+     * @param actor 当前操作人标识
+     */
     private void cancelForDeletion(GovernanceApprovalRequest active, String actor) {
         requireApplicant(active, actor);
         requireNotPendingNewContent(active);
@@ -222,6 +297,13 @@ public class GovernanceApprovalService {
         appendEvent(active, "CANCEL", from, actor, active.getReviewComment(), null);
     }
 
+    /**
+     * 锁定规则后区分未审批草稿与有历史发布记录的规则，前者检查下游后丢弃，后者走删除审批。
+     *
+     * @param definitionId 规则定义主键
+     * @param actor 当前操作人标识
+     * @return 直接删除结果或待处理申请标识
+     */
     @Transactional
     public GovernanceDeletionResult deleteRule(Long definitionId, String actor) {
         if (consoleResources != null) consoleResources.require("RULE", definitionId, "delete");
@@ -265,19 +347,39 @@ public class GovernanceApprovalService {
         return new GovernanceDeletionResult(true, null);
     }
 
+    /**
+     * 为控制台操作创建审批草稿，或继续保存本人同动作的编辑中申请。
+     *
+     * @param draft 申请动作、资源身份与待保存配置
+     * @param actor 当前操作人标识
+     * @return 本次操作后的审批申请记录
+     */
     @Transactional
     public GovernanceApprovalRequest createDraft(GovernanceDraftRequest draft,
                                                  String actor) {
         return createDraft(draft, actor, false);
     }
 
-    /** A mixed import keeps processing changed resources when an entry already matches production. */
+    /**
+     * 批量导入中仅为发生变化的配置建草稿，允许其余条目继续处理。
+     *
+     * @param draft 申请动作、资源身份与待保存配置
+     * @param actor 当前操作人标识
+     * @return 新建的申请，与目标生产配置一致时为空
+     */
     @Transactional
     public Optional<GovernanceApprovalRequest> createImportDraft(GovernanceDraftRequest draft, String actor) {
         return Optional.ofNullable(createDraft(draft, actor, true));
     }
 
-    /** 创建待发布实验工作区，允许同一迁移事务中新建的规则草稿作为暂未发布的上游。 */
+    /**
+     * 创建待发布实验工作区，允许同一迁移事务中新建的规则草稿作为暂未发布的上游。
+     *
+     * @param draft 申请动作、资源身份与待保存配置
+     * @param actor 当前操作人标识
+     * @param ruleDrafts 同一事务中可作为临时上游的规则草稿主键
+     * @return 迁移产生的实验草稿申请，相同配置可返回 null
+     */
     @Transactional
     public GovernanceApprovalRequest createImportedExperimentWorkspace(GovernanceDraftRequest draft, String actor, Set<Long> ruleDrafts) {
         if (!"EXPERIMENT".equals(draft.getResourceType()) || !(draft.getResourceId() == null ? "CREATE" : "UPDATE").equals(draft.getAction()))
@@ -285,15 +387,38 @@ public class GovernanceApprovalService {
         return createDraft(draft, actor, true, Set.copyOf(ruleDrafts));
     }
 
+    /**
+     * 选择交互或导入模式创建草稿，默认不接受未发布规则作为依赖。
+     *
+     * @param draft 申请动作、资源身份与待保存配置
+     * @param actor 当前操作人标识
+     * @param importing 是否由批量导入触发
+     * @return 对应的草稿申请，导入无变化时为 null
+     */
     private GovernanceApprovalRequest createDraft(GovernanceDraftRequest draft, String actor, boolean importing) {
         return createDraft(draft, actor, importing, Set.of());
     }
 
+    /**
+     * 使用给定的同批规则草稿集合校验依赖并创建普通编辑草稿。
+     *
+     * @param draft 申请动作、资源身份与待保存配置
+     * @param actor 当前操作人标识
+     * @param importing 是否由批量导入触发
+     * @param ruleDrafts 同一事务中可作为临时上游的规则草稿主键
+     * @return 对应的申请，导入无变化时为 null
+     */
     private GovernanceApprovalRequest createDraft(GovernanceDraftRequest draft, String actor, boolean importing, Set<Long> ruleDrafts) {
         return createDraft(draft, actor, importing, ruleDrafts, false);
     }
 
-    /** 以服务端的生效快照打开文件编辑会话。提交和发布仍须存在实际变更。 */
+    /**
+     * 以服务端的生效快照打开文件编辑会话。提交和发布仍须存在实际变更。
+     *
+     * @param modelId 模型主键
+     * @param actor 当前操作人标识
+     * @return 当前账户的 Python 模型编辑申请视图
+     */
     @Transactional
     public GovernanceRequestView openPythonFileWorkspace(Long modelId, String actor) {
         var existing = editableWorkspace("MODEL", modelId, actor);
@@ -310,6 +435,16 @@ public class GovernanceApprovalService {
         return GovernanceRequestView.from(createDraft(request, actor, false, Set.of(), true));
     }
 
+    /**
+     * 核对权限、资源归属和目标版本，合并保留凭据并按活动键锁定草稿。支持工作区的新增资源先预留实际 ID。
+     *
+     * @param draft 申请动作、资源身份与待保存配置
+     * @param actor 当前操作人标识
+     * @param importing 是否由批量导入触发
+     * @param ruleDrafts 同一事务中可作为临时上游的规则草稿主键
+     * @param openingFileEditor 是否只为打开文件编辑器而允许初始内容与生产一致
+     * @return 编辑中的申请，导入内容无变化时返回 null
+     */
     private GovernanceApprovalRequest createDraft(GovernanceDraftRequest draft, String actor, boolean importing,
                                                    Set<Long> ruleDrafts, boolean openingFileEditor) {
         if (draft == null) {
@@ -503,6 +638,14 @@ public class GovernanceApprovalService {
         return request;
     }
 
+    /**
+     * 按预期摘要保存本人草稿。变更后使旧预检失效并重新登记依赖，过期编辑不得覆盖新内容。
+     *
+     * @param requestId 审批申请主键
+     * @param draft 申请动作、资源身份与待保存配置
+     * @param actor 当前操作人标识
+     * @return 本次操作后的审批申请记录
+     */
     @Transactional
     public GovernanceApprovalRequest saveDraft(Long requestId,
                                                GovernanceDraftRequest draft,
@@ -544,6 +687,14 @@ public class GovernanceApprovalService {
         return request;
     }
 
+    /**
+     * 仅替换本人编辑中的快照并保留原变更说明，内容改变时更新摘要和依赖。
+     *
+     * @param requestId 审批申请主键
+     * @param snapshotJson 资源配置的快照文本
+     * @param actor 当前操作人标识
+     * @return 本次操作后的审批申请记录
+     */
     @Transactional
     public GovernanceApprovalRequest saveDraftSnapshot(Long requestId,
                                                        String snapshotJson,
@@ -570,6 +721,13 @@ public class GovernanceApprovalService {
         return request;
     }
 
+    /**
+     * 锁定本人编辑中的申请，保存本次预检报告、依赖清单及摘要。
+     *
+     * @param requestId 审批申请主键
+     * @param actor 当前操作人标识
+     * @return 含校验问题、依赖清单及摘要的预检报告
+     */
     @Transactional
     public GovernancePreflightReport preflight(Long requestId,
                                                String actor) {
@@ -586,6 +744,14 @@ public class GovernanceApprovalService {
         return report;
     }
 
+    /**
+     * 从编辑状态提交审批，按当前草稿重新执行预检。
+     *
+     * @param requestId 审批申请主键
+     * @param submit 提交备注与预期快照摘要
+     * @param actor 当前操作人标识
+     * @return 本次操作后的审批申请记录
+     */
     @Transactional
     public GovernanceApprovalRequest submit(Long requestId,
                                             GovernanceSubmitRequest submit,
@@ -593,13 +759,30 @@ public class GovernanceApprovalService {
         return submit(requestId, submit, actor, null);
     }
 
-    /** Used only by the native rule submission, immediately after its locked preflight. */
+    /**
+     * 供规则原生提交流程在锁内预检后直接提交同一份修订。
+     *
+     * @param requestId 审批申请主键
+     * @param submit 提交备注与预期快照摘要
+     * @param actor 当前操作人标识
+     * @param reviewed 已在锁内完成预检的规则修订
+     * @return 本次操作后的审批申请记录
+     */
     @Transactional(propagation = org.springframework.transaction.annotation.Propagation.MANDATORY)
     public GovernanceApprovalRequest submitReviewedRule(Long requestId, GovernanceSubmitRequest submit, String actor,
                                                          RuleRevision reviewed) {
         return submit(requestId, submit, actor, java.util.Objects.requireNonNull(reviewed));
     }
 
+    /**
+     * 复核提交人、预期摘要和生产差异，预检通过后冻结提交内容、凭据及依赖证据并进入待审批状态。
+     *
+     * @param requestId 审批申请主键
+     * @param submit 提交备注与预期快照摘要
+     * @param actor 当前操作人标识
+     * @param reviewed 规则入口已检查的修订，普通提交传 null
+     * @return 本次操作后的审批申请记录
+     */
     private GovernanceApprovalRequest submit(Long requestId, GovernanceSubmitRequest submit, String actor, RuleRevision reviewed) {
         GovernanceApprovalRequest request = requireMutableRequest(requestId);
         requireRequestAction(request, "submit");
@@ -645,6 +828,14 @@ public class GovernanceApprovalService {
         return request;
     }
 
+    /**
+     * 发起审批通过流程。Python 模型可能先进入预热，返回后需检查实际状态。
+     *
+     * @param requestId 审批申请主键
+     * @param review 审批意见
+     * @param actor 当前操作人标识
+     * @return 已审批、冲突或仍等待预热的申请
+     */
     @Transactional
     public GovernanceApprovalRequest approve(Long requestId,
                                              GovernanceReviewRequest review,
@@ -652,7 +843,15 @@ public class GovernanceApprovalService {
         return approveChecked(requestId, review, actor, null, false);
     }
 
-    /** 供同一事务中的迁移流程接收落库时的准确 ID 映射，不通过编码反查。 */
+    /**
+     * 供同一事务中的迁移流程接收落库时的准确 ID 映射，不通过编码反查。
+     *
+     * @param requestId 审批申请主键
+     * @param review 审批意见
+     * @param actor 当前操作人标识
+     * @param appliedConsumer 接收实际落库身份的事务内回调
+     * @return 完成审批检查后的申请，需核对审批状态
+     */
     @Transactional
     public GovernanceApprovalRequest approve(Long requestId,
                                              GovernanceReviewRequest review,
@@ -661,7 +860,12 @@ public class GovernanceApprovalService {
         return approveChecked(requestId, review, actor, appliedConsumer, false);
     }
 
-    /** 调度器只携带数据库领取代号，审批身份、摘要及评论全部取自原始审核决定。 */
+    /**
+     * 调度器只携带数据库领取代号，审批身份、摘要及评论全部取自原始审核决定。
+     *
+     * @param requestId 审批申请主键
+     * @param claimToken 本次预热任务在数据库中的领取标识
+     */
     @Transactional
     public void finishPythonRollout(long requestId, String claimToken) {
         GovernanceApprovalRequest request = requireMutableRequest(requestId);
@@ -672,6 +876,16 @@ public class GovernanceApprovalService {
         pythonRollouts.finished(requestId, "APPROVED".equals(result.getStatus()));
     }
 
+    /**
+     * 复核权限、基线及冻结依赖后执行资源写入。独立版本保留原生产投影，生效快照以实际落库身份为准。
+     *
+     * @param requestId 审批申请主键
+     * @param review 审批意见
+     * @param actor 当前操作人标识
+     * @param appliedConsumer 接收实际落库身份的事务内回调
+     * @param completingPython 是否正完成已预热的 Python 候选，防止重复入队
+     * @return 按检查和预热结果更新的审批申请
+     */
     private GovernanceApprovalRequest approveChecked(Long requestId, GovernanceReviewRequest review, String actor,
             java.util.function.Consumer<AppliedResource> appliedConsumer, boolean completingPython) {
         GovernanceApprovalRequest request = requireMutableRequest(requestId);
@@ -826,6 +1040,14 @@ public class GovernanceApprovalService {
         return request;
     }
 
+    /**
+     * 驳回待审批申请，关闭资源暂存流程并取消关联模型预热，保留生效版本。
+     *
+     * @param requestId 审批申请主键
+     * @param review 审批意见
+     * @param actor 当前操作人标识
+     * @return 本次操作后的审批申请记录
+     */
     @Transactional
     public GovernanceApprovalRequest reject(Long requestId,
                                             GovernanceReviewRequest review,
@@ -855,6 +1077,14 @@ public class GovernanceApprovalService {
         return request;
     }
 
+    /**
+     * 由申请人撤回申请并清理相应暂存状态，首次发布的待审内容须先驳回。
+     *
+     * @param requestId 审批申请主键
+     * @param reason 撤回原因与备注
+     * @param actor 当前操作人标识
+     * @return 本次操作后的审批申请记录
+     */
     @Transactional
     public GovernanceApprovalRequest cancel(Long requestId,
                                             GovernanceReviewRequest reason,
@@ -889,11 +1119,22 @@ public class GovernanceApprovalService {
         return request;
     }
 
+    /**
+     * 禁止通过撤回或直接删除跳过新增内容的待审流程。
+     *
+     * @param request 当前审批申请
+     */
     private void requireNotPendingNewContent(GovernanceApprovalRequest request) {
         if (GovernanceRequestStatus.PENDING.name().equals(request.getStatus())) throw new GovernanceStateException(
                 "NEW_CONTENT_REJECTION_REQUIRED", "新增内容正在待审批，请先由审批人驳回，再删除草稿");
     }
 
+    /**
+     * 核对业务主键、规则历史和工作区状态。
+     *
+     * @param request 当前审批申请
+     * @return 属于尚未批准的新内容时为 true
+     */
     private boolean isUnapprovedNewContent(GovernanceApprovalRequest request) {
         if (isCreateRequest(request)) return true;
         if ("RULE".equals(request.getResourceType()) && ruleDraftDeletionService != null)
@@ -901,6 +1142,15 @@ public class GovernanceApprovalService {
         return isWorkspace(findResource(request.getResourceType(), request.getResourceId()));
     }
 
+    /**
+     * 复制历史内容发起恢复草稿，默认新增业务版本。
+     *
+     * @param resourceType 治理资源类型
+     * @param resourceId 业务资源主键
+     * @param sourceVersionId 恢复来源的版本记录主键
+     * @param actor 当前操作人标识
+     * @return 本次操作后的审批申请记录
+     */
     @Transactional
     public GovernanceApprovalRequest createRestoreDraft(
             String resourceType,
@@ -910,6 +1160,16 @@ public class GovernanceApprovalService {
         return createRestoreDraft(resourceType, resourceId, sourceVersionId, "NEW", actor);
     }
 
+    /**
+     * 核对来源版本归属与删除状态，保留历史凭据并按恢复策略创建可编辑申请。
+     *
+     * @param resourceType 治理资源类型
+     * @param resourceId 业务资源主键
+     * @param sourceVersionId 恢复来源的版本记录主键
+     * @param restoreMode 新建或复用业务版本的恢复方式
+     * @param actor 当前操作人标识
+     * @return 本次操作后的审批申请记录
+     */
     @Transactional
     public GovernanceApprovalRequest createRestoreDraft(String resourceType, Long resourceId, Long sourceVersionId,
                                                          String restoreMode, String actor) {
@@ -943,13 +1203,31 @@ public class GovernanceApprovalService {
         return createDraft(draft, actor);
     }
 
+    /**
+     * 解析历史恢复模式并拒绝未知值。
+     *
+     * @param mode 历史版本恢复策略
+     * @return NEW 或 REUSE，未指定时为 NEW
+     */
     private String normalizeRestoreMode(String mode) {
         if (mode == null || mode.isBlank()) return "NEW";
         if (!"NEW".equals(mode) && !"REUSE".equals(mode)) throw new IllegalArgumentException("恢复方式必须为 NEW 或 REUSE");
         return mode;
     }
 
-    /** 接入旧模块历史时保留明确的表类型与快照 ID，业务版本号和不可变记录序号分开。 */
+    /**
+     * 接入旧模块历史时保留明确的表类型与快照 ID，业务版本号和不可变记录序号分开。
+     *
+     * @param type 治理资源类型
+     * @param resourceId 业务资源主键
+     * @param legacyType 旧模块版本记录的来源类型
+     * @param legacyId 旧表中的不可变记录主键
+     * @param businessVersion 原业务版本号
+     * @param snapshot 本次操作的资源快照
+     * @param mode 历史版本恢复策略
+     * @param actor 当前操作人标识
+     * @return 本次操作后的审批申请记录
+     */
     @Transactional
     public GovernanceApprovalRequest createLegacyRestoreDraft(String type, Long resourceId, String legacyType, Long legacyId,
                                                                Integer businessVersion, ResourceSnapshot snapshot, String mode, String actor) {
@@ -976,6 +1254,14 @@ public class GovernanceApprovalService {
         return createRestoreDraft(type, resourceId, source.getId(), mode, actor);
     }
 
+    /**
+     * 复用旧版本号前核实来源属于当前资源且仍已发布。
+     *
+     * @param type 治理资源类型
+     * @param resourceId 业务资源主键
+     * @param versionId 版本记录主键
+     * @return 允许复用的历史版本
+     */
     private GovernedResourceVersion requireRestoreVersion(String type, Long resourceId, Long versionId) {
         GovernedResourceVersion source = findVersion(versionId);
         if (source == null || !normalizeType(type).equals(source.getResourceType()) || !java.util.Objects.equals(resourceId, source.getResourceId()))
@@ -985,6 +1271,14 @@ public class GovernanceApprovalService {
         return source;
     }
 
+    /**
+     * 从生效号及历史记录最大序号中计算下一条不可变版本记录的序号。
+     *
+     * @param type 治理资源类型
+     * @param resourceId 业务资源主键
+     * @param resource 受治理的资源记录
+     * @return 递增后的记录序号
+     */
     protected int nextVersionNumber(String type, Long resourceId, GovernedResource resource) {
         int maximum = resource == null ? 0 : defaultVersionNo(resource);
         if (versionMapper != null && resourceId != null && resourceId > 0) {
@@ -996,11 +1290,26 @@ public class GovernanceApprovalService {
         return Math.addExact(maximum, 1);
     }
 
+    /**
+     * 新建业务版本时在最大业务版本号上递增，不按修订次数分配。
+     *
+     * @param type 治理资源类型
+     * @param resourceId 业务资源主键
+     * @param resource 受治理的资源记录
+     * @return 下一业务版本号
+     */
     protected int nextBusinessVersion(String type, Long resourceId, GovernedResource resource) {
         Integer maximum = versionMapper == null ? null : versionMapper.maxBusinessVersion(type, resourceId);
         return Math.addExact(maximum == null ? (resource == null ? 0 : defaultVersionNo(resource)) : maximum, 1);
     }
 
+    /**
+     * 仅检查待审状态与操作人是否存在，模块和项目授权由审批入口另行核对。
+     *
+     * @param request 当前审批申请
+     * @param actor 当前操作人标识
+     * @return 申请待审且已提供操作人时为 true
+     */
     public boolean canReview(GovernanceApprovalRequest request, String actor) {
         return request != null
                 && GovernanceRequestStatus.PENDING.name()
@@ -1009,6 +1318,13 @@ public class GovernanceApprovalService {
                 && !actor.isBlank();
     }
 
+    /**
+     * 校验查看权限后按修订序号倒序加载历史，查询时排除凭据密文。
+     *
+     * @param resourceType 治理资源类型
+     * @param resourceId 业务资源主键
+     * @return 当前资源可见的历史版本
+     */
     public List<GovernedResourceVersion> versions(String resourceType,
                                                   Long resourceId) {
         requireResourcePermission(resourceType, "view");
@@ -1026,11 +1342,24 @@ public class GovernanceApprovalService {
                                 GovernedResourceVersion::getVersionNo));
     }
 
+    /**
+     * 不指定操作人时按公共任务视角分页查询。
+     *
+     * @param query 审批任务视角、筛选及分页条件
+     * @return 审批申请公开视图分页
+     */
     public IPage<GovernanceRequestView> page(
             GovernanceApprovalQuery query) {
         return page(query, null);
     }
 
+    /**
+     * 按可见资源、任务视角、页签和业务条件筛选，个人视角使用服务端解析的申请人。
+     *
+     * @param query 审批任务视角、筛选及分页条件
+     * @param actor 当前操作人标识
+     * @return 按创建时间和主键倒序的申请列表，每页至多一百条
+     */
     public IPage<GovernanceRequestView> page(
             GovernanceApprovalQuery query, String actor) {
         GovernanceApprovalQuery safeQuery = query == null
@@ -1108,6 +1437,13 @@ public class GovernanceApprovalService {
         return result;
     }
 
+    /**
+     * 按当前操作人与可见项目汇总审批任务。
+     *
+     * @param projectId 所属项目主键
+     * @param actor 当前操作人标识
+     * @return 待审、本人草稿、本人申请和已结束申请的数量
+     */
     public GovernanceApprovalSummary summary(
             Long projectId, String actor) {
         String applicant = requireActor(actor);
@@ -1139,6 +1475,12 @@ public class GovernanceApprovalService {
                 safeCount(completed));
     }
 
+    /**
+     * 为各类任务计数叠加项目和资源可见性条件。
+     *
+     * @param projectId 可选项目主键，指定时须为正数
+     * @return 适用于申请表的筛选条件
+     */
     private LambdaQueryWrapper<GovernanceApprovalRequest> projectScoped(
             Long projectId) {
         LambdaQueryWrapper<GovernanceApprovalRequest> wrapper =
@@ -1153,12 +1495,24 @@ public class GovernanceApprovalService {
         return wrapper;
     }
 
+    /**
+     * 将生命周期动作换算为草稿操作所需权限。
+     *
+     * @param action 本次申请的生命周期动作
+     * @return 创建用 create，删除用 delete，其余用 edit
+     */
     private static String draftPermission(String action) {
         if ("CREATE".equals(action)) return "create";
         if ("DELETE".equals(action)) return "delete";
         return "edit";
     }
 
+    /**
+     * 根据申请资源、项目及草稿内容检查相关模块权限。
+     *
+     * @param request 当前审批申请
+     * @param action 要检查的权限动作
+     */
     private void requireRequestAction(GovernanceApprovalRequest request, String action) {
         if (consoleResources == null) {
             requireResourcePermission(request.getResourceType(), action);
@@ -1168,6 +1522,12 @@ public class GovernanceApprovalService {
                 com.alibaba.fastjson.JSON.parseObject(request.getDraftSnapshotJson()), action, request.getProjectId());
     }
 
+    /**
+     * 先核对资源查看权限，再检查具体业务动作授权。
+     *
+     * @param type 治理资源类型
+     * @param action 目标权限动作
+     */
     private void requireResourcePermission(String type, String action) {
         if (accessGuard != null) {
             accessGuard.requireResource(type, "view");
@@ -1175,6 +1535,11 @@ public class GovernanceApprovalService {
         }
     }
 
+    /**
+     * 在查询中限定当前身份可查看的资源类型，无权限时令查询无匹配项。
+     *
+     * @param query 原地追加可见性条件的申请查询
+     */
     private void restrictVisibleResources(LambdaQueryWrapper<GovernanceApprovalRequest> query) {
         if (accessGuard == null) return;
         List<String> types = List.of("VARIABLE", "DATA_OBJECT", "FIELD_VALIDATION", "MODEL", GovernanceResourceTypes.PYTHON_ENVIRONMENT, "EXTERNAL_DATASOURCE", "EXTERNAL_API", "DATABASE", "SFTP", "FUNCTION", "RULE", "RULE_PROJECT_BINDING", "LIST_LIBRARY", "LIST_RECORD_BATCH", "BILLING_CONFIG", "BILLING_POLICY", "EXPERIMENT", "PROJECT", "SYSTEM_SETTING", "TRANSFER_PLAN");
@@ -1183,6 +1548,12 @@ public class GovernanceApprovalService {
         else query.in(GovernanceApprovalRequest::getResourceType, visible);
     }
 
+    /**
+     * 在汇总页面按条件统计申请数量。
+     *
+     * @param wrapper 已限定可见范围及任务类型的查询条件
+     * @return 匹配记录数，空计数按零处理
+     */
     private long safeCount(
             LambdaQueryWrapper<GovernanceApprovalRequest> wrapper) {
         Long value = requestMapper.selectCount(wrapper);
@@ -1192,6 +1563,12 @@ public class GovernanceApprovalService {
     @jakarta.annotation.Resource @org.springframework.context.annotation.Lazy
     private com.hengshucredit.rule.server.transfer.TransferImportPlanService importPlans;
 
+    /**
+     * 组装可见的申请差异、依赖、版本与操作事件。迁移方案另行校验附件权限。
+     *
+     * @param requestId 审批申请主键
+     * @return 供审批详情页展示的公开信息
+     */
     public GovernanceRequestDetail detail(Long requestId) {
         GovernanceApprovalRequest request =
                 requireRequest(requestId);
@@ -1238,6 +1615,12 @@ public class GovernanceApprovalService {
                         request.getSecretDigest()));
     }
 
+    /**
+     * 按事件主键升序还原申请操作历程。
+     *
+     * @param requestId 审批申请主键
+     * @return 申请审计事件，尚无记录时为空
+     */
     public List<GovernanceApprovalEvent> events(Long requestId) {
         if (eventMapper == null) {
             return List.of();
@@ -1249,6 +1632,12 @@ public class GovernanceApprovalService {
                         .orderByAsc(GovernanceApprovalEvent::getId));
     }
 
+    /**
+     * 根据必填主键读取审批申请，未找到时中止后续操作。
+     *
+     * @param requestId 审批申请主键
+     * @return 对应申请实体
+     */
     protected GovernanceApprovalRequest requireRequest(Long requestId) {
         if (requestId == null) {
             throw new IllegalArgumentException("审批申请 ID 不能为空");
@@ -1261,12 +1650,24 @@ public class GovernanceApprovalService {
         return request;
     }
 
+    /**
+     * 修改规则申请前锁定对应定义，其他资源或无主键创建时跳过。
+     *
+     * @param type 治理资源类型
+     * @param id 已存在的规则定义主键
+     */
     private void lockRule(String type, Long id) {
         if (ruleDraftDeletionService != null && GovernanceResourceTypes.RULE.equals(type) && id != null && id > 0) {
             ruleDraftDeletionService.lock(id);
         }
     }
 
+    /**
+     * 依次锁定规则与治理资源后重新锁读申请，确保看到等待期间提交的新状态。
+     *
+     * @param requestId 审批申请主键
+     * @return 供事务内变更的当前申请
+     */
     private GovernanceApprovalRequest requireMutableRequest(Long requestId) {
         GovernanceApprovalRequest request = requireRequest(requestId);
         lockRule(request.getResourceType(), request.getResourceId());
@@ -1276,6 +1677,12 @@ public class GovernanceApprovalService {
                 .eq(GovernanceApprovalRequest::getId, requestId).last("FOR UPDATE"));
     }
 
+    /**
+     * 插入草稿并将活动键唯一约束冲突转为明确的重复申请提示。
+     *
+     * @param request 当前审批申请
+     * @return 已写入申请表的对象
+     */
     protected GovernanceApprovalRequest insertRequest(
             GovernanceApprovalRequest request) {
         try {
@@ -1293,6 +1700,11 @@ public class GovernanceApprovalService {
         return request;
     }
 
+    /**
+     * 按主键更新申请，受影响行数异常时报告并发变更。
+     *
+     * @param request 当前审批申请
+     */
     protected void persistRequest(GovernanceApprovalRequest request) {
         if (requestMapper == null || requestMapper.updateById(request) != 1) {
             throw new GovernanceStateException(
@@ -1301,6 +1713,16 @@ public class GovernanceApprovalService {
         }
     }
 
+    /**
+     * 记录申请流转前后状态、实际操作人和可选详情。
+     *
+     * @param request 当前审批申请
+     * @param action 本次申请的生命周期动作
+     * @param fromStatus 变更前的申请状态
+     * @param actor 当前操作人标识
+     * @param comment 本次操作说明
+     * @param detailsJson 预检或版本信息等事件详情
+     */
     protected void appendEvent(GovernanceApprovalRequest request,
                                String action,
                                String fromStatus,
@@ -1321,6 +1743,13 @@ public class GovernanceApprovalService {
         eventMapper.insert(event);
     }
 
+    /**
+     * 结合目标生效状态和申请已有凭据，委托资源适配器整理配置。
+     *
+     * @param request 当前审批申请
+     * @param snapshotJson 资源配置的快照文本
+     * @return 供审批比对和应用的配置快照
+     */
     protected ResourceSnapshot normalize(GovernanceApprovalRequest request,
                                          String snapshotJson) {
         return requireAdapter(request.getResourceType()).normalizeDraft(
@@ -1330,12 +1759,27 @@ public class GovernanceApprovalService {
                         request.getSecretDigest()));
     }
 
+    /**
+     * 不复用原生规则预检时，按当前快照完整检查申请。
+     *
+     * @param request 当前审批申请
+     * @param snapshot 本次操作的资源快照
+     * @return 含校验问题、依赖清单及摘要的预检报告
+     */
     protected GovernancePreflightReport evaluate(
             GovernanceApprovalRequest request,
             ResourceSnapshot snapshot) {
         return evaluate(request, snapshot, null);
     }
 
+    /**
+     * 合并资源校验、保留编码、下游影响及上游依赖检查，删除时跳过自身出站依赖。
+     *
+     * @param request 当前审批申请
+     * @param snapshot 本次操作的资源快照
+     * @param reviewed 已在锁内完成预检的规则修订
+     * @return 含校验问题、依赖清单及摘要的预检报告
+     */
     private GovernancePreflightReport evaluate(GovernanceApprovalRequest request, ResourceSnapshot snapshot,
                                                 RuleRevision reviewed) {
         GovernedResourceAdapter adapter = requireAdapter(request.getResourceType());
@@ -1359,11 +1803,24 @@ public class GovernanceApprovalService {
                 issues);
     }
 
+    /**
+     * 查询申请已持久化的依赖证据。
+     *
+     * @param requestId 审批申请主键
+     * @return 该次预检解析的上游版本和状态
+     */
     protected List<GovernancePreflightReport.ResolvedDependency>
     loadDependencies(Long requestId) {
         return requireDependencyService().load(requestId);
     }
 
+    /**
+     * 锁读治理资源，尚未接入时尝试从原业务记录建立初始版本。
+     *
+     * @param resourceType 治理资源类型
+     * @param resourceId 业务资源主键
+     * @return 当前治理记录，业务资源不存在时为 null
+     */
     protected GovernedResource findResource(String resourceType,
                                             Long resourceId) {
         if (resourceMapper == null || resourceId == null) {
@@ -1388,11 +1845,23 @@ public class GovernanceApprovalService {
         return resource;
     }
 
+    /**
+     * 按不可变记录主键读取版本快照。
+     *
+     * @param versionId 版本记录主键
+     * @return 版本实体，未指定或不存在时为 null
+     */
     protected GovernedResourceVersion findVersion(Long versionId) {
         return versionMapper == null || versionId == null
                 ? null : versionMapper.selectById(versionId);
     }
 
+    /**
+     * 按活动键锁定同一资源尚未释放的申请。
+     *
+     * @param activeResourceKey 资源或新建业务身份对应的唯一活动键
+     * @return 当前持有活动键的申请，无匹配时为空
+     */
     protected GovernanceApprovalRequest findActiveRequest(
             String activeResourceKey) {
         if (requestMapper == null || activeResourceKey == null) {
@@ -1405,6 +1874,12 @@ public class GovernanceApprovalService {
                 .last("LIMIT 1 FOR UPDATE"));
     }
 
+    /**
+     * 追加一条不可变的治理版本，写入失败时终止审批。
+     *
+     * @param version 待检查的版本记录
+     * @return 已取得版本主键的记录
+     */
     protected GovernedResourceVersion persistVersion(
             GovernedResourceVersion version) {
         if (versionMapper == null || versionMapper.insert(version) != 1) {
@@ -1415,6 +1890,11 @@ public class GovernanceApprovalService {
         return version;
     }
 
+    /**
+     * 为首次纳入治理的业务记录登记资源状态。
+     *
+     * @param resource 受治理的资源记录
+     */
     protected void insertResource(GovernedResource resource) {
         if (resourceMapper == null || resourceMapper.insert(resource) != 1) {
             throw new GovernanceStateException(
@@ -1423,6 +1903,11 @@ public class GovernanceApprovalService {
         }
     }
 
+    /**
+     * 更新生效版本指针和状态，未精确更新一行时报告并发冲突。
+     *
+     * @param resource 受治理的资源记录
+     */
     protected void persistResource(GovernedResource resource) {
         if (resourceMapper == null || resourceMapper.updateById(resource) != 1) {
             throw new GovernanceStateException(
@@ -1431,6 +1916,12 @@ public class GovernanceApprovalService {
         }
     }
 
+    /**
+     * 按类型取得处理当前资源生命周期的适配器。
+     *
+     * @param resourceType 治理资源类型
+     * @return 供统一审批按资源类型定位的适配器
+     */
     protected GovernedResourceAdapter requireAdapter(String resourceType) {
         if (adapterRegistry == null) {
             throw new IllegalStateException("治理资源适配器尚未初始化");
@@ -1438,21 +1929,45 @@ public class GovernanceApprovalService {
         return adapterRegistry.require(resourceType);
     }
 
+    /**
+     * 保存本次预检的依赖明细，可在正式发布后再补绑版本。
+     *
+     * @param request 当前审批申请
+     * @param report 包含依赖及校验结论的预检报告
+     * @param versionId 所属治理版本主键，草稿阶段可为空
+     */
     protected void persistDependencies(GovernanceApprovalRequest request,
                                        GovernancePreflightReport report,
                                        Long versionId) {
         requireDependencyService().persist(request, report, versionId);
     }
 
+    /**
+     * 对提交时冻结的上游身份、有效版本与摘要执行复核。
+     *
+     * @param submitted 提交时冻结的依赖清单
+     * @return 含校验问题、依赖清单及摘要的预检报告
+     */
     protected GovernancePreflightReport revalidateDependencies(
             List<GovernancePreflightReport.ResolvedDependency> submitted) {
         return requireDependencyService().revalidate(submitted);
     }
 
+    /**
+     * 将申请阶段保存的依赖关联到新落库的版本。
+     *
+     * @param requestId 审批申请主键
+     * @param versionId 版本记录主键
+     */
     protected void bindDependencyVersion(Long requestId, Long versionId) {
         requireDependencyService().bindVersion(requestId, versionId);
     }
 
+    /**
+     * 在执行依赖检查或写入之前确认依赖服务已就绪。
+     *
+     * @return 已配置的治理依赖服务
+     */
     private GovernanceDependencyService requireDependencyService() {
         if (dependencyService == null) {
             throw new IllegalStateException("治理依赖服务尚未初始化");
@@ -1460,6 +1975,16 @@ public class GovernanceApprovalService {
         return dependencyService;
     }
 
+    /**
+     * 审批证据变化时终止暂存流程并登记冲突，释放活动键，单独保存原审核意见。
+     *
+     * @param request 当前审批申请
+     * @param actor 当前操作人标识
+     * @param review 审批意见
+     * @param conflictCode 冲突分类
+     * @param conflictMessage 本次审批中断原因
+     * @return 本次操作后的审批申请记录
+     */
     private GovernanceApprovalRequest markConflict(
             GovernanceApprovalRequest request,
             String actor,
@@ -1484,6 +2009,14 @@ public class GovernanceApprovalService {
         return request;
     }
 
+    /**
+     * 驳回、撤回或冲突时通知资源适配器。新增申请按请求快照清理，已有资源优先恢复当前生效内容。
+     *
+     * @param request 当前审批申请
+     * @param actor 当前操作人标识
+     * @param comment 本次操作说明
+     * @param terminalStatus 申请最终状态
+     */
     private void terminateAdapterWorkflow(
             GovernanceApprovalRequest request,
             String actor,
@@ -1527,6 +2060,13 @@ public class GovernanceApprovalService {
                         requireActor(actor), comment, terminalStatus, request.getId());
     }
 
+    /**
+     * 核对提交基线。覆盖时比较目标版本的当前快照，新建独立版本允许其他版本同时变动。
+     *
+     * @param request 当前审批申请
+     * @param resource 受治理的资源记录
+     * @return 资源或目标基线已失效时为 true
+     */
     private boolean hasBaseConflict(GovernanceApprovalRequest request,
                                     GovernedResource resource) {
         if (request.getPublishMode() != null) {
@@ -1545,11 +2085,25 @@ public class GovernanceApprovalService {
                 resource.getEffectiveVersionId());
     }
 
+    /**
+     * 区分尚未预留主键的创建请求和已有工作区的创建申请。
+     *
+     * @param request 当前审批申请
+     * @return 动作为 CREATE 且资源主键为零时为 true
+     */
     private boolean isCreateRequest(GovernanceApprovalRequest request) {
         return GovernanceAction.CREATE.name().equals(request.getAction())
                 && Long.valueOf(0L).equals(request.getResourceId());
     }
 
+    /**
+     * 校验锚点版本归属后锁读资源历史，定位同一业务版本的当前记录。
+     *
+     * @param type 治理资源类型
+     * @param resourceId 业务资源主键
+     * @param anchorId 用于定位业务版本的历史记录主键
+     * @return 该业务版本的最新快照
+     */
     public GovernedResourceVersion versionHead(String type, Long resourceId, Long anchorId) {
         GovernedResourceVersion anchor = findVersion(anchorId);
         if (anchor == null || !normalizeType(type).equals(anchor.getResourceType()) || !Objects.equals(resourceId, anchor.getResourceId()))
@@ -1562,6 +2116,12 @@ public class GovernanceApprovalService {
         return ResourceVersionLines.head(history, anchor);
     }
 
+    /**
+     * 判断申请是否可释放活动资源键。
+     *
+     * @param request 当前审批申请
+     * @return 处于已知终态时为 true，无效状态返回 false
+     */
     private boolean isTerminalRequest(GovernanceApprovalRequest request) {
         try {
             return request != null
@@ -1572,6 +2132,12 @@ public class GovernanceApprovalService {
         }
     }
 
+    /**
+     * 推导申请应用后的资源状态，更新时优先读取冻结配置中的状态。
+     *
+     * @param request 当前审批申请
+     * @return 生效、停用或删除状态
+     */
     protected String requestedEffectiveStatus(
             GovernanceApprovalRequest request) {
         GovernanceAction action = normalizeAction(request.getAction());
@@ -1599,6 +2165,12 @@ public class GovernanceApprovalService {
         };
     }
 
+    /**
+     * 兼容业务快照中以数值或文本保存的启停标记。
+     *
+     * @param snapshotJson 资源配置的快照文本
+     * @return 统一治理状态，未识别时为 null
+     */
     private String effectiveStatusFromSnapshot(String snapshotJson) {
         if (snapshotJson == null || snapshotJson.isBlank()) {
             return null;
@@ -1620,6 +2192,12 @@ public class GovernanceApprovalService {
         };
     }
 
+    /**
+     * 待审时选择冻结的提交快照，其他阶段使用草稿，再统一整理。
+     *
+     * @param request 当前审批申请
+     * @return 供审批比对和应用的配置快照
+     */
     private ResourceSnapshot requestSnapshot(
             GovernanceApprovalRequest request) {
         String snapshotJson =
@@ -1630,20 +2208,48 @@ public class GovernanceApprovalService {
         return normalize(request, snapshotJson);
     }
 
+    /**
+     * 检查再次保存是否会改变草稿、凭据或变更说明。
+     *
+     * @param request 当前审批申请
+     * @param snapshot 本次操作的资源快照
+     * @param summary 本次提交的变更说明
+     * @return 三者均相同时为 true
+     */
     private boolean unchangedDraft(GovernanceApprovalRequest request, ResourceSnapshot snapshot, String summary) {
         return Objects.equals(request.getChangeSummary(), summary)
                 && Objects.equals(request.getSecretDigest(), snapshot.secretDigest())
                 && CanonicalJson.sameDocument(request.getDraftSnapshotJson(), snapshot.snapshotJson());
     }
 
+    /**
+     * 阻止向目标业务版本提交配置和状态均无变化的申请。
+     *
+     * @param request 当前审批申请
+     * @param candidate 待提交的候选快照
+     * @param resource 受治理的资源记录
+     */
     private void requireProductionChange(GovernanceApprovalRequest request, ResourceSnapshot candidate, GovernedResource resource) {
         if (matchesProduction(request, candidate, resource)) throw noProductionChange();
     }
 
+    /**
+     * 构造申请内容未变化时的统一提示。
+     *
+     * @return 携带 GOVERNANCE_NO_CHANGES 的状态异常
+     */
     private GovernanceStateException noProductionChange() {
         return new GovernanceStateException("GOVERNANCE_NO_CHANGES", "配置与目标生效版本一致，无需生成草稿或发布新版本");
     }
 
+    /**
+     * 依据发布策略选择当前生效、覆盖目标或复用版本的快照，再比较状态与实际配置。
+     *
+     * @param request 当前审批申请
+     * @param candidate 待提交的候选快照
+     * @param resource 受治理的资源记录
+     * @return 已有目标且配置和状态相同时为 true
+     */
     private boolean matchesProduction(GovernanceApprovalRequest request, ResourceSnapshot candidate, GovernedResource resource) {
         if (resource == null || resource.getEffectiveVersionId() == null || "CREATE".equals(request.getAction())) return false;
         Long baselineId = resource.getEffectiveVersionId();
@@ -1659,6 +2265,13 @@ public class GovernanceApprovalService {
                 && ResourceSnapshot.sameConfiguration(request.getResourceType(), ResourceVersionLines.snapshot(baseline), candidate);
     }
 
+    /**
+     * 校验创建动作只能面向新资源或未发布工作区，其他动作要求已有生效版本。
+     *
+     * @param action 本次申请的生命周期动作
+     * @param resourceId 业务资源主键
+     * @param resource 受治理的资源记录
+     */
     private void validateDraftTarget(GovernanceAction action,
                                      Long resourceId,
                                      GovernedResource resource) {
@@ -1675,10 +2288,23 @@ public class GovernanceApprovalService {
         }
     }
 
+    /**
+     * 判断业务记录是否仅用于保存未发布的草稿。
+     *
+     * @param resource 受治理的资源记录
+     * @return 状态为 DRAFT 且没有生效版本时为 true
+     */
     private boolean isWorkspace(GovernedResource resource) {
         return resource != null && resource.getEffectiveVersionId() == null && "DRAFT".equals(resource.getEffectiveStatus());
     }
 
+    /**
+     * 检查候选配置中的保留编码，删除时跳过，内置函数更新须核实既有身份。
+     *
+     * @param request 当前审批申请
+     * @param snapshot 本次操作的资源快照
+     * @return 包含具体配置路径的编码问题列表
+     */
     private List<ResourceCodeValidation.Issue> codeIssues(GovernanceApprovalRequest request, ResourceSnapshot snapshot) {
         // Deletion never introduces a new code. Other actions can apply a submitted snapshot.
         if ("DELETE".equals(request.getAction())) return List.of();
@@ -1698,6 +2324,12 @@ public class GovernanceApprovalService {
         return ResourceCodeValidation.inspect(request.getResourceType(), snapshot, ownBuiltin);
     }
 
+    /**
+     * 模型文件内容、版本引用或恢复摘要变化时额外核验替换权限。
+     *
+     * @param request 当前审批申请
+     * @param candidate 待提交的候选快照
+     */
     private void requireModelFileChange(GovernanceApprovalRequest request, ResourceSnapshot candidate) {
         Long id = request.getResourceId();
         if (consoleResources == null || !"MODEL".equals(request.getResourceType()) || id == null || id <= 0
@@ -1713,10 +2345,27 @@ public class GovernanceApprovalService {
         }
     }
 
+    /**
+     * 在常规编辑中保存未生效资源，依赖必须满足正常发布要求。
+     *
+     * @param request 当前审批申请
+     * @param snapshot 本次操作的资源快照
+     * @param actor 当前操作人标识
+     * @return 供审批比对和应用的配置快照
+     */
     private ResourceSnapshot saveWorkspace(GovernanceApprovalRequest request, ResourceSnapshot snapshot, String actor) {
         return saveWorkspace(request, snapshot, actor, Set.of());
     }
 
+    /**
+     * 新增工作区先以非生效状态写入主记录，再按真实主键回读字段和凭据，保留申请期望的状态。
+     *
+     * @param request 当前审批申请
+     * @param snapshot 本次操作的资源快照
+     * @param actor 当前操作人标识
+     * @param ruleDrafts 同一事务中可作为临时上游的规则草稿主键
+     * @return 供审批比对和应用的配置快照
+     */
     private ResourceSnapshot saveWorkspace(GovernanceApprovalRequest request, ResourceSnapshot snapshot, String actor, Set<Long> ruleDrafts) {
         requireModelFileChange(request, snapshot);
         ResourceCodeValidation.requireValid(codeIssues(request, snapshot));
@@ -1750,10 +2399,25 @@ public class GovernanceApprovalService {
                 stored.secretPayloadCiphertext(), stored.secretDigest());
     }
 
+    /**
+     * 按普通草稿规则检查上游是否已发布。
+     *
+     * @param request 当前审批申请
+     * @param snapshot 本次操作的资源快照
+     * @return 依赖报告，停用、删除或缺少依赖服务时为空
+     */
     private GovernancePreflightReport checkDraftDependencies(GovernanceApprovalRequest request, ResourceSnapshot snapshot) {
         return checkDraftDependencies(request, snapshot, Set.of());
     }
 
+    /**
+     * 校验草稿依赖，迁移中的实验只容许指定同批规则暂时缺少可用版本。
+     *
+     * @param request 当前审批申请
+     * @param snapshot 本次操作的资源快照
+     * @param ruleDrafts 同一事务中可作为临时上游的规则草稿主键
+     * @return 本轮依赖报告，无需检查时为 null
+     */
     private GovernancePreflightReport checkDraftDependencies(GovernanceApprovalRequest request, ResourceSnapshot snapshot, Set<Long> ruleDrafts) {
         if (dependencyService == null || Set.of("DELETE", "DISABLE").contains(request.getAction())) return null;
         GovernancePreflightReport report = dependencyService.preflight(request.getResourceType(), request.getResourceId(),
@@ -1765,25 +2429,55 @@ public class GovernanceApprovalService {
         return report;
     }
 
+    /**
+     * 清除草稿旧预检报告和依赖摘要，调用方随后持久化申请。
+     *
+     * @param request 当前审批申请
+     */
     private void invalidateDraftPreflight(GovernanceApprovalRequest request) {
         request.setValidationReportJson(null);
         request.setDependencyDigest(null);
     }
 
+    /**
+     * 按常规依赖校验结果刷新草稿的上游明细。
+     *
+     * @param request 当前审批申请
+     * @param snapshot 本次操作的资源快照
+     */
     private void saveDraftDependencies(GovernanceApprovalRequest request, ResourceSnapshot snapshot) {
         saveDraftDependencies(request, snapshot, Set.of());
     }
 
+    /**
+     * 先检查含同批规则的草稿依赖，再保存尚未绑定生效版本的明细。
+     *
+     * @param request 当前审批申请
+     * @param snapshot 本次操作的资源快照
+     * @param ruleDrafts 同一事务中可作为临时上游的规则草稿主键
+     */
     private void saveDraftDependencies(GovernanceApprovalRequest request, ResourceSnapshot snapshot, Set<Long> ruleDrafts) {
         GovernancePreflightReport report = checkDraftDependencies(request, snapshot, ruleDrafts);
         if (report != null) persistDependencies(request, report, null);
     }
 
+    /**
+     * 读取治理资源当前使用的业务版本号。
+     *
+     * @param resource 受治理的资源记录
+     * @return 生效版本号，未设置时为零
+     */
     private int defaultVersionNo(GovernedResource resource) {
         return resource.getEffectiveVersionNo() == null
                 ? 0 : resource.getEffectiveVersionNo();
     }
 
+    /**
+     * 校验资源适配器返回了可登记的真实业务主键。
+     *
+     * @param applied 主记录的实际写入结果
+     * @return 落库后的业务资源 ID
+     */
     private Long requireAppliedResourceId(AppliedResource applied) {
         if (applied == null || applied.resourceId() == null) {
             throw new GovernanceStateException(
@@ -1793,6 +2487,12 @@ public class GovernanceApprovalService {
         return applied.resourceId();
     }
 
+    /**
+     * 序列化预检结论及其证据，供申请和审批事件留存。
+     *
+     * @param report 包含依赖及校验结论的预检报告
+     * @return 含问题、已解析依赖和摘要的 JSON
+     */
     private String reportJson(GovernancePreflightReport report) {
         Map<String, Object> value = new LinkedHashMap<>();
         value.put("valid", report.valid());
@@ -1803,12 +2503,24 @@ public class GovernanceApprovalService {
         return JSON.toJSONString(value);
     }
 
+    /**
+     * 为提交失败或审批冲突选取最先出现的阻断原因。
+     *
+     * @param report 包含依赖及校验结论的预检报告
+     * @return 首条错误文本或依赖预检失败提示
+     */
     private String firstErrorMessage(GovernancePreflightReport report) {
         return report.errors().isEmpty()
                 ? "依赖预检未通过"
                 : report.errors().get(0).message();
     }
 
+    /**
+     * 在修改申请前确认其仍处于指定状态。
+     *
+     * @param request 当前审批申请
+     * @param expected 本操作要求的前置状态
+     */
     private void requireStatus(GovernanceApprovalRequest request,
                                GovernanceRequestStatus expected) {
         if (!expected.name().equals(request.getStatus())) {
@@ -1816,6 +2528,12 @@ public class GovernanceApprovalService {
         }
     }
 
+    /**
+     * 根据审批状态机校验当前状态能否进入指定目标。
+     *
+     * @param request 当前审批申请
+     * @param target 申请即将进入的状态
+     */
     private void requireTransition(GovernanceApprovalRequest request,
                                    GovernanceRequestStatus target) {
         GovernanceRequestStatus current;
@@ -1830,6 +2548,13 @@ public class GovernanceApprovalService {
         }
     }
 
+    /**
+     * 为不允许的状态操作生成含当前状态的错误。
+     *
+     * @param request 当前审批申请
+     * @param action 被阻止的动作说明
+     * @return 审批状态冲突异常
+     */
     private GovernanceStateException stateConflict(
             GovernanceApprovalRequest request, String action) {
         return new GovernanceStateException(
@@ -1838,6 +2563,12 @@ public class GovernanceApprovalService {
                         + "，不能" + action);
     }
 
+    /**
+     * 确认操作人标识存在后再写入申请或审计记录。
+     *
+     * @param actor 当前操作人标识
+     * @return 原始非空操作人标识
+     */
     private String requireActor(String actor) {
         if (actor == null || actor.isBlank()) {
             throw new GovernanceStateException(
@@ -1846,6 +2577,12 @@ public class GovernanceApprovalService {
         return actor;
     }
 
+    /**
+     * 限定本人修改、提交和撤回申请，兼容操作人历史名称。
+     *
+     * @param request 当前审批申请
+     * @param actor 当前操作人标识
+     */
     private void requireApplicant(GovernanceApprovalRequest request,
                                   String actor) {
         String operator = requireActor(actor);
@@ -1862,6 +2599,14 @@ public class GovernanceApprovalService {
         }
     }
 
+    /**
+     * 为尚无主键的新资源生成活动申请唯一键。项目规则绑定使用两个真实 ID，其他类型按指定业务字段计算摘要。
+     *
+     * @param resourceType 治理资源类型
+     * @param projectId 所属项目主键
+     * @param snapshot 本次操作的资源快照
+     * @return 创建申请去重键
+     */
     private String createActiveResourceKey(
             String resourceType,
             Long projectId,
@@ -1931,6 +2676,14 @@ public class GovernanceApprovalService {
                 + Sha256Digests.text(CanonicalJson.write(identity));
     }
 
+    /**
+     * 将作用范围、项目和编码加入创建草稿的去重输入。
+     *
+     * @param identity 收集新建申请去重字段的映射
+     * @param snapshot 本次操作的资源快照
+     * @param projectId 所属项目主键
+     * @param codeField 当前类型的编码字段名
+     */
     private void addScopedIdentity(Map<String, Object> identity,
                                    Map<String, Object> snapshot,
                                    Long projectId,
@@ -1944,6 +2697,13 @@ public class GovernanceApprovalService {
         addIdentity(identity, codeField, snapshot.get(codeField));
     }
 
+    /**
+     * 将单项值裁剪并转小写后仅用于活动申请去重。
+     *
+     * @param identity 收集新建申请去重字段的映射
+     * @param key 配置字段名
+     * @param value 业务身份字段的原始值
+     */
     private void addIdentity(Map<String, Object> identity,
                              String key,
                              Object value) {
@@ -1951,6 +2711,13 @@ public class GovernanceApprovalService {
                 .toLowerCase(Locale.ROOT));
     }
 
+    /**
+     * 从规则绑定申请中读取必要的正数主键。
+     *
+     * @param value 待检查的字段值
+     * @param label 错误提示中的字段名
+     * @return 校验后的长整型主键
+     */
     private Long requirePositiveId(Object value, String label) {
         try {
             Long id = value instanceof Number number
@@ -1965,10 +2732,22 @@ public class GovernanceApprovalService {
         throw new IllegalArgumentException(label + "必须是大于零的数值 ID");
     }
 
+    /**
+     * 提取创建申请的身份文本，统一缺失值。
+     *
+     * @param value 待检查的字段值
+     * @return 文本表示，null 转为空串
+     */
     private String stringValue(Object value) {
         return value == null ? "" : String.valueOf(value);
     }
 
+    /**
+     * 校验资源类型非空并统一成注册表使用的大写形式。
+     *
+     * @param resourceType 治理资源类型
+     * @return 规范化的资源类型码
+     */
     private String normalizeType(String resourceType) {
         if (resourceType == null || resourceType.isBlank()) {
             throw new IllegalArgumentException("资源类型不能为空");
@@ -1976,6 +2755,12 @@ public class GovernanceApprovalService {
         return resourceType.trim().toUpperCase(Locale.ROOT);
     }
 
+    /**
+     * 将输入动作解析为治理枚举，拒绝空白及不支持的动作。
+     *
+     * @param action 本次申请的生命周期动作
+     * @return 校验后的治理动作
+     */
     private GovernanceAction normalizeAction(String action) {
         if (action == null || action.isBlank()) {
             throw new IllegalArgumentException("生命周期动作不能为空");
@@ -1989,6 +2774,11 @@ public class GovernanceApprovalService {
         }
     }
 
+    /**
+     * 用当前时间与随机后缀生成审批单号。
+     *
+     * @return 带 GOV 前缀的申请编号
+     */
     private String newRequestNo() {
         return "GOV-"
                 + LocalDateTime.now().format(
@@ -1997,29 +2787,63 @@ public class GovernanceApprovalService {
                 .substring(0, 8).toUpperCase(Locale.ROOT);
     }
 
+    /**
+     * 比较可能缺失的版本 ID 或摘要。
+     *
+     * @param left 基准值
+     * @param right 待核对值
+     * @return 两者相等或均为空时为 true
+     */
     private boolean safeEquals(Object left, Object right) {
         return left == null ? right == null : left.equals(right);
     }
 
+    /**
+     * 为快照及凭据选择首个非空白内容。
+     *
+     * @param preferred 优先使用的内容
+     * @param fallback 未提供值时使用的默认值
+     * @return 首选原值或备用值
+     */
     private String firstNotBlank(String preferred,
                                  String fallback) {
         return preferred == null || preferred.isBlank()
                 ? fallback : preferred;
     }
 
+    /**
+     * 判断查询或审批属性是否提供了有效文本。
+     *
+     * @param value 待检查的字段值
+     * @return 非空且非空白时为 true
+     */
     private boolean hasText(String value) {
         return value != null && !value.isBlank();
     }
 
+    /**
+     * 统一审批中的业务状态冲突，携带稳定错误码，供控制台区分草稿过期、身份冲突和不允许的流转。
+     */
     public static class GovernanceStateException
             extends IllegalStateException {
         private final String code;
 
+        /**
+         * 保留审批状态冲突的稳定错误编码及可读提示。
+         *
+         * @param code 问题编码
+         * @param message 问题说明
+         */
         public GovernanceStateException(String code, String message) {
             super(message);
             this.code = code;
         }
 
+        /**
+         * 读取审批异常的稳定分类。
+         *
+         * @return 可供调用方识别的错误编码
+         */
         public String getCode() {
             return code;
         }

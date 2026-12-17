@@ -17,7 +17,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Objects;
 
-/** Resolves one test's script, fields and attribution together; never substitutes another revision. */
+/** 在一次解析中共同确定测试脚本、字段、执行身份和冻结依赖，指定来源失效时禁止改用其他修订代替。 */
 @Service
 public class RuleTestTargetResolver {
     @Resource private RuleDefinitionService definitionService;
@@ -31,20 +31,61 @@ public class RuleTestTargetResolver {
     @Resource private RuleVersionBindingService versionBindings;
     @Resource private com.hengshucredit.rule.server.mapper.RulePublishedMapper publishedMapper;
 
+    /**
+     * 汇集测试所需的全套版本材料，生成测试表单、实际试算与预期校验时共用同一目标。
+     *
+     * @param definition 规则定义及其项目归属
+     * @param projectId 实际执行项目主键
+     * @param modelJson 规则设计内容JSON
+     * @param modelType 对应来源的规则模型类型
+     * @param compiledScript 该来源对应的可执行脚本
+     * @param fields 同一来源解析的输入输出定义
+     * @param published 可选的冻结发布记录
+     * @param snapshot 可选的不可变执行依赖
+     * @param identity 本次执行对应的版本归属记录
+     */
     public record Target(RuleDefinition definition, Long projectId, String modelJson, String modelType,
                          String compiledScript, RuleFieldAnalyzer.ResolvedFields fields,
                          RulePublished published, ArtifactRuntimeSnapshotService.RuntimeSnapshot snapshot,
                          RuleTestExecutionIdentity identity) { }
 
+    /**
+     * 按调用者选择的工作区、草稿、修订或发布版本解析可执行目标。
+     *
+     * @param definitionId 规则定义主键
+     * @param source 用户选定的测试来源与版本信息
+     * @param modelJson 规则设计内容JSON
+     * @param modelType 对应来源的规则模型类型
+     * @param executionProjectId 用户指定的执行项目主键，缺省时沿用定义归属
+     * @return 含真实脚本和字段的测试目标
+     */
     public Target resolve(Long definitionId, RuleTestExecutionSource source, String modelJson,
                           String modelType, Long executionProjectId) {
         return resolve(definitionId, source, modelJson, modelType, executionProjectId, false);
     }
 
+    /**
+     * 为引用展示选择只需模型描述的制品读取方式。
+     *
+     * @param definitionId 规则定义主键
+     * @param source 用户选定的测试来源与版本信息
+     * @return 可用于生成字段引用目录的目标
+     */
     Target resolveReferenceCatalog(Long definitionId, RuleTestExecutionSource source) {
         return resolve(definitionId, source, null, null, null, true);
     }
 
+    /**
+     * 先确认项目与来源归属，再按来源复核草稿锁版本、发布快照及制品摘要。校验不一致时要求重新选择。
+     *
+     * @param definitionId 规则定义主键
+     * @param source 用户选定的测试来源与版本信息
+     * @param modelJson 规则设计内容JSON
+     * @param modelType 对应来源的规则模型类型
+     * @param executionProjectId 用户指定的执行项目主键，缺省时沿用定义归属
+     * @param catalog 是否仅请求引用目录
+     * @return 核验通过的唯一目标
+     */
     private Target resolve(Long definitionId, RuleTestExecutionSource source, String modelJson,
                            String modelType, Long executionProjectId, boolean catalog) {
         if (source == null) throw new IllegalArgumentException("请明确选择测试来源");
@@ -143,6 +184,17 @@ public class RuleTestTargetResolver {
         return target(definition, projectId, snapshot.getModelJson(), snapshot.getModelType(), snapshot.getCompiledScript(), fields, published, snapshot, identity);
     }
 
+    /**
+     * 对本地草稿进行预编译与字段分析，应用导入标签，遇到阻断诊断时停止试算。
+     *
+     * @param definition 规则定义及其项目归属
+     * @param projectId 业务所属项目主键，空值表示全局
+     * @param modelJson 规则设计内容JSON
+     * @param modelType 对应来源的规则模型类型
+     * @param identity 本次执行对应的版本归属记录
+     * @param importLabels 导入时保留的字段显示标签
+     * @return 携带草稿身份的测试目标
+     */
     private Target draftTarget(RuleDefinition definition, Long projectId, String modelJson, String modelType,
                                RuleTestExecutionIdentity identity, String importLabels) {
         modelType = modelType == null ? definition.getModelType() : modelType.trim().toUpperCase(java.util.Locale.ROOT);
@@ -155,6 +207,20 @@ public class RuleTestTargetResolver {
         return target(definition, projectId, modelJson, modelType, compiled.getCompiledScript(), fields, null, null, identity);
     }
 
+    /**
+     * 为已选内容补充模型类型和原文摘要，将脚本、字段与版本归属固定在一次解析结果中。
+     *
+     * @param definition 规则定义及其项目归属
+     * @param projectId 业务所属项目主键，空值表示全局
+     * @param modelJson 规则设计内容JSON
+     * @param modelType 对应来源的规则模型类型
+     * @param compiledScript 该来源对应的可执行脚本
+     * @param fields 同一来源解析的输入输出定义
+     * @param published 生效的规则发布记录
+     * @param snapshot 当前版本的冻结执行快照
+     * @param identity 本次执行对应的版本归属记录
+     * @return 可交给执行器或字段服务的目标
+     */
     private Target target(RuleDefinition definition, Long projectId, String modelJson, String modelType, String compiledScript,
                           RuleFieldAnalyzer.ResolvedFields fields, RulePublished published,
                           ArtifactRuntimeSnapshotService.RuntimeSnapshot snapshot, RuleTestExecutionIdentity identity) {

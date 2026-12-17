@@ -34,6 +34,13 @@ public class PythonEnvironmentRegistry implements GovernedResourceAdapter {
     @Resource @Lazy private GovernanceResourceBootstrapService bootstrap;
     @Resource private ConsoleOperatorResolver operators;
 
+    /**
+     * 读取部署预批准清单，启动时拒绝不完整的环境版本标识。
+     *
+     * @param jdbc 查询和写入业务库的JDBC模板
+     * @param projects 项目范围和操作权限校验器
+     * @param preapproved 以逗号分隔的完整环境版本标识
+     */
     public PythonEnvironmentRegistry(JdbcTemplate jdbc, ConsoleProjectAccess projects,
             @Value("${RULE_PYTHON_PREAPPROVED_ENVIRONMENTS:}") String preapproved) {
         this.jdbc = jdbc;
@@ -41,11 +48,30 @@ public class PythonEnvironmentRegistry implements GovernedResourceAdapter {
         this.preapproved = Arrays.stream(preapproved.split(",")).map(String::trim).filter(s -> !s.isEmpty()).collect(Collectors.toUnmodifiableSet());
         if (this.preapproved.stream().anyMatch(id -> !id.matches("[0-9a-f]{64}"))) throw new IllegalArgumentException("受管 Python 环境预批准配置须为完整版本标识");
     }
+    /**
+     * 保存运行时清单与治理状态的对应关系，用于判定模型能否绑定该版本。
+     *
+     * @param id 环境治理资源主键
+     * @param projectId 所属项目主键，全局资源为空
+     * @param key 环境版本的完整标识
+     * @param env 环境内容摘要
+     * @param base 运行基座摘要
+     * @param manifest 持久化的规范JSON清单
+     * @param state BUILT/ACTIVE/RETIRED治理状态
+     */
     private record Version(long id, Long projectId, String key, String env, String base, String manifest, String state) {}
     private static final String COLUMNS = "id,project_id,version_key,env_digest,base_digest,manifest_json,state";
     private static final org.springframework.jdbc.core.RowMapper<Version> ROW = (r,n) ->
             new Version(r.getLong(1), r.getObject(2,Long.class), r.getString(3), r.getString(4), r.getString(5), r.getString(6), r.getString(7));
 
+    /**
+     * 对照运行时目录登记首次发现的版本，核对项目和冻结摘要后筛选可见记录。
+     *
+     * @param owner 所属项目主键，全局环境为空
+     * @param catalog 运行时返回的原始环境目录
+     * @param candidates 是否保留非生效版本并附加审批信息
+     * @return 附有治理主键和状态的环境清单
+     */
     @Transactional
     public JSONArray observe(Long owner, JSONArray catalog, boolean candidates) {
         Map<String,Version> known = new LinkedHashMap<>();
@@ -73,6 +99,13 @@ public class PythonEnvironmentRegistry implements GovernedResourceAdapter {
         return output;
     }
 
+    /**
+     * 幂等登记运行时构建结果，仅全局且没有额外依赖的预批准版本可直接生效。
+     *
+     * @param manifest 运行时生成的环境清单
+     * @param owner 所属项目主键，全局环境为空
+     * @return 重新读取的环境登记记录
+     */
     private Version register(JSONObject manifest, Long owner) {
         String key = manifest.getString("id"), env = manifest.getString("envDigest"), base = manifest.getString("baseProfileDigest");
         for (String digest : new String[]{key,env,base})
@@ -92,6 +125,12 @@ public class PythonEnvironmentRegistry implements GovernedResourceAdapter {
         return version;
     }
 
+    /**
+     * 为调用者可见的环境补充审批单主键和待办状态，跨账户记录需单独授权。
+     *
+     * @param rows 需要原地补充审批信息的环境列表
+     * @param owner 所属项目主键，全局环境为空
+     */
     private void attachApprovals(JSONArray rows, Long owner) {
         var scope = projects.current();
         if (scope == null || scope.userId() == null) return;
@@ -110,26 +149,56 @@ public class PythonEnvironmentRegistry implements GovernedResourceAdapter {
         },TYPE,owner,scope.globalCan("account:cross-record-view"),scope.userId());
     }
 
+    /**
+     * 按运行时版本标识读取唯一登记行，记录缺失时拒绝后续操作。
+     *
+     * @param key 环境版本的完整标识
+     * @return 包含清单与发布状态的登记记录
+     */
     private Version get(String key) {
         var rows = jdbc.query("SELECT " + COLUMNS + " FROM rule_python_environment_version WHERE version_key=?",ROW,key);
         if (rows.size()!=1) throw new IllegalArgumentException("未登记的 Python 环境版本");
         return rows.get(0);
     }
+    /**
+     * 按治理资源主键查找环境，用于审批快照的加载和应用。
+     *
+     * @param id 环境治理资源主键
+     * @return 唯一的环境登记记录
+     */
     private Version get(long id) {
         var rows = jdbc.query("SELECT " + COLUMNS + " FROM rule_python_environment_version WHERE id=?",ROW,id);
         if (rows.size()!=1) throw new IllegalArgumentException("未登记的 Python 环境治理资源");
         return rows.get(0);
     }
 
+    /**
+     * 新模型绑定前确认所选版本已发布、项目匹配且当前账户可见。
+     *
+     * @param modelOwner 模型所属项目主键，全局模型为空
+     * @param key 环境版本的完整标识
+     */
     public void requireActive(Long modelOwner, String key) {
         requireActive(modelOwner,get(key));
     }
 
+    /**
+     * 导出资源列表时检查调用者对环境所属范围的模型查看权限。
+     *
+     * @param owner 所属项目主键，全局环境为空
+     * @return 是否可以向当前调用者展示该范围内的环境
+     */
     public boolean visibleForTransfer(Long owner) {
         var scope = projects.current();
         return scope != null && scope.can("model:view", owner);
     }
 
+    /**
+     * 导出已发布环境前校验项目范围、迁移导出及模型下载权限。
+     *
+     * @param key 环境版本的完整标识
+     * @return 补齐环境与基座摘要的环境清单
+     */
     public Map<String, Object> publishedTransferManifest(String key) {
         var version = get(key);
         projects.requireScope(version.projectId == null ? "GLOBAL" : "PROJECT", version.projectId);
@@ -142,7 +211,15 @@ public class PythonEnvironmentRegistry implements GovernedResourceAdapter {
         return result;
     }
 
-    /** 只供本机导出器选取可移植字段。模型可使用同项目或全局的冻结环境。 */
+    /**
+     * 只供本机导出器选取可移植字段。模型可使用同项目或全局的冻结环境。
+     *
+     * @param owner 所属项目主键，全局环境为空
+     * @param key 环境版本的完整标识
+     * @param envDigest 冻结的环境内容摘要
+     * @param baseDigest 冻结的运行基座摘要
+     * @return 按冻结摘要核对后的原始环境清单
+     */
     public Map<String, Object> transferManifest(Long owner, String key, String envDigest, String baseDigest) {
         var version = get(key);
         projects.requirePermission("model:view", version.projectId);
@@ -153,7 +230,15 @@ public class PythonEnvironmentRegistry implements GovernedResourceAdapter {
         return CanonicalJson.readMap(version.manifest);
     }
 
-    /** Rebind only to an approved target environment with the exact frozen dependency and base digests. */
+    /**
+     * 导入模型时只匹配已审批且环境和基座摘要均一致的版本，优先原标识，再选项目专属环境。
+     *
+     * @param modelOwner 模型所属项目主键，全局模型为空
+     * @param sourceKey 来源环境版本标识
+     * @param envDigest 冻结的环境内容摘要
+     * @param baseDigest 冻结的运行基座摘要
+     * @return 可在目标项目重新绑定的环境版本标识
+     */
     public String transferEnvironment(Long modelOwner, String sourceKey, String envDigest, String baseDigest) {
         var scope = projects.current();
         return jdbc.query("SELECT " + COLUMNS + """
@@ -167,25 +252,46 @@ public class PythonEnvironmentRegistry implements GovernedResourceAdapter {
                 .orElseThrow(() -> new IllegalArgumentException("目标项目缺少已发布且依赖、运行基座摘要匹配的 Python 环境"));
     }
 
+    /**
+     * 查询环境引用前检查该版本所属范围和模型查看权限。
+     *
+     * @param key 环境版本的完整标识
+     */
     public void requireVisible(String key) {
         var version = get(key);
         projects.requireScope(version.projectId == null ? "GLOBAL" : "PROJECT", version.projectId);
         projects.requirePermission("model:view",version.projectId);
     }
 
+    /**
+     * 保存迁移草稿时用共享锁复核目标环境，防止审批退役并发改变可用性。
+     *
+     * @param modelOwner 模型所属项目主键，全局模型为空
+     * @param key 环境版本的完整标识
+     */
     void requireActiveForDraft(Long modelOwner, String key) {
         var rows = jdbc.query("SELECT " + COLUMNS + " FROM rule_python_environment_version WHERE version_key=? FOR SHARE", ROW, key);
         if (rows.size() != 1) throw new IllegalArgumentException("未登记的 Python 环境版本");
         requireActive(modelOwner,rows.get(0));
     }
 
+    /**
+     * 校验登记记录已生效且属于模型项目或全局，并检查查看权限。
+     *
+     * @param modelOwner 模型所属项目主键，全局模型为空
+     * @param version 已登记的环境记录
+     */
     private void requireActive(Long modelOwner, Version version) {
         if (!"ACTIVE".equals(version.state) || version.projectId != null && !Objects.equals(version.projectId,modelOwner))
             throw new IllegalArgumentException("请选择已发布且属于当前项目或全局的 Python 环境版本");
         projects.requirePermission("model:view", version.projectId);
     }
 
-    /** 生效事务内与退役互斥。历史已发布执行身份可在退役后恢复和重放。 */
+    /**
+     * 生效事务内与退役互斥。历史已发布执行身份可在退役后恢复和重放。
+     *
+     * @param model 绑定冻结执行身份的模型
+     */
     public void requirePublication(com.hengshucredit.rule.model.entity.RuleModel model) {
         JSONObject config = JSON.parseObject(model.getModelConfig());
         var versions = jdbc.query("SELECT " + COLUMNS + " FROM rule_python_environment_version WHERE version_key=? FOR SHARE",
@@ -204,6 +310,14 @@ public class PythonEnvironmentRegistry implements GovernedResourceAdapter {
             throw new IllegalArgumentException("环境已退役，不能新发布依赖该环境的执行版本");
     }
 
+    /**
+     * 根据当前状态创建发布、重新启用或退役草稿，同一申请人相同动作可复用已有审批单。
+     *
+     * @param key 环境版本的完整标识
+     * @param owner 所属项目主键，全局环境为空
+     * @param retire 为真时申请退役，否则申请发布或重新启用
+     * @return 创建或找到的环境审批记录
+     */
     @Transactional
     public GovernanceRequestView request(String key, Long owner, boolean retire) {
         Version version = get(key);
@@ -235,6 +349,12 @@ public class PythonEnvironmentRegistry implements GovernedResourceAdapter {
         return GovernanceRequestView.from(approvals.createDraft(draft,actor));
     }
 
+    /**
+     * 将运行时清单补齐为治理快照，区分资源主键与环境版本标识。
+     *
+     * @param version 已登记的环境记录
+     * @return 带治理生效状态的规范快照
+     */
     private ResourceSnapshot snapshot(Version version) {
         JSONObject data=JSON.parseObject(version.manifest);
         data.put("environmentVersionId",version.key); data.put("id",version.id);
@@ -243,12 +363,29 @@ public class PythonEnvironmentRegistry implements GovernedResourceAdapter {
             case "ACTIVE" -> "ACTIVE"; case "RETIRED" -> "DISABLED"; default -> "DRAFT";
         },null,null);
     }
+    /**
+     * 供审批适配器注册表按资源类型选择本实现。
+     *
+     * @return Python 环境资源类型标识
+     */
     @Override public String resourceType() { return TYPE; }
+    /**
+     * 校验当前账户可见性后加载环境最新的持久化状态。
+     *
+     * @param id 环境治理资源主键
+     * @return 由登记清单生成的治理快照
+     */
     @Override public ResourceSnapshot loadEffective(Long id) {
         Version version = get(id.longValue());
         projects.requirePermission("model:view",version.projectId);
         return snapshot(version);
     }
+    /**
+     * 对比提交内容与受管构建清单，拒绝改写所属项目或环境内容。
+     *
+     * @param draft 治理流程提交的环境快照
+     * @return 沿用存储清单并保留申请目标状态的快照
+     */
     @Override public ResourceSnapshot normalizeDraft(ResourceSnapshot draft) {
         var submitted = JSON.parseObject(draft.snapshotJson());
         if (submitted.getLong("id") == null) throw new IllegalArgumentException("请选择受管构建生成的环境版本");
@@ -256,9 +393,34 @@ public class PythonEnvironmentRegistry implements GovernedResourceAdapter {
         if (!CanonicalJson.sameDocument(stored.snapshotJson(),draft.snapshotJson())) throw new IllegalArgumentException("不允许改写已构建环境的清单或所属项目");
         return new ResourceSnapshot(stored.snapshotJson(), draft.effectiveStatus(),null,null);
     }
+    /**
+     * 送审前复用草稿规范化检查，非法改写会直接抛出异常。
+     *
+     * @param draft 治理流程提交的环境快照
+     * @return 校验通过时的空问题列表
+     */
     @Override public List<GovernanceIssue> validate(ResourceSnapshot draft) { normalizeDraft(draft); return List.of(); }
+    /**
+     * 环境的依赖由运行时锁文件冻结，无需额外引用治理资源。
+     *
+     * @param draft 治理流程提交的环境快照
+     * @return 空的治理依赖列表
+     */
     @Override public List<ResourceDependencyRef> collectDependencies(ResourceSnapshot draft) { return List.of(); }
+    /**
+     * 审批展示时按 JSON 内容比较前后两个环境快照。
+     *
+     * @param left 变更前快照
+     * @param right 变更后快照
+     * @return 供审批查看的字段差异
+     */
     @Override public ResourceDiff diff(ResourceSnapshot left,ResourceSnapshot right) { return JsonResourceDiff.compare(left,right); }
+    /**
+     * 生效事务内复核资源身份、不可变清单及代码管理权限，按审批动作有条件地更新环境状态。
+     *
+     * @param context 含动作与目标资源快照的生效上下文
+     * @return 已应用的资源主键、治理版本号及生效状态
+     */
     @Override public AppliedResource apply(ApprovalApplyContext context) {
         if (context.resourceId() == null || !context.resourceId().equals(JSON.parseObject(context.snapshot().snapshotJson()).getLong("id")))
             throw new IllegalArgumentException("环境审批单与目标资源不一致");

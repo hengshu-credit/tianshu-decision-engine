@@ -7,10 +7,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 
-/**
- * 控制台（管理端）用户名密码登录相关配置，由 application.yml 中 rule-engine.console-login 绑定。
- * 账户和密码仅存于数据库，首次使用注册页面初始化；恢复码由服务器维护命令签发。
- */
+/** 绑定控制台登录开关、受保护路径和会话属性。账户密码存储在数据库，首次使用通过注册页初始化，超管恢复码由服务器命令签发。 */
 @Data
 @ConfigurationProperties(prefix = "rule-engine.console-login")
 public class RuleEngineConsoleLoginProperties {
@@ -62,6 +59,7 @@ public class RuleEngineConsoleLoginProperties {
      */
     private String sessionPermissionVersionAttribute = "RULE_CONSOLE_PERMISSION_VERSION";
 
+    /** 邮件验证和密码找回使用的发件信息、可信站点根地址和链接时限，系统设置可覆盖这些默认值。 */
     @Data
     public static class Mail {
         /** 发件人地址；为空时邮件功能视为未配置。 */

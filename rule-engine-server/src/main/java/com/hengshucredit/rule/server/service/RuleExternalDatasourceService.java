@@ -15,6 +15,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 
+/** 维护供应商的外数数据源和连接信息。具体请求与响应映射由数据源下的接口配置提供。 */
 @Service
 public class RuleExternalDatasourceService extends ServiceImpl<RuleExternalDatasourceMapper, RuleExternalDatasource> {
 
@@ -24,6 +25,21 @@ public class RuleExternalDatasourceService extends ServiceImpl<RuleExternalDatas
     @Resource
     private ProjectFilterService projectFilterService;
 
+    /**
+     * 按项目、协议授权与数据源属性过滤供应商目录，补齐项目名。
+     *
+     * @param pageNum 页码，从 1 开始
+     * @param pageSize 每页记录条数
+     * @param scope 全局或项目作用域
+     * @param projectId 当前业务所属项目主键
+     * @param projectCode 项目编码
+     * @param projectName 项目名称筛选值
+     * @param datasourceCode 数据源编码筛选值
+     * @param datasourceName 数据源名称筛选值
+     * @param authType 鉴权方式编码
+     * @param status 当前操作关注的状态
+     * @return 符合条件的外数数据源页
+     */
     public IPage<RuleExternalDatasource> pageList(int pageNum, int pageSize, String scope, Long projectId,
                                                   String projectCode, String projectName,
                                                   String datasourceCode, String datasourceName, String authType,
@@ -61,16 +77,31 @@ public class RuleExternalDatasourceService extends ServiceImpl<RuleExternalDatas
         return page;
     }
 
+    /**
+     * 核对作用范围和连接策略后新增外数数据源。
+     *
+     * @param datasource 本次操作所在的数据源配置
+     */
     public void saveWithDefaults(RuleExternalDatasource datasource) {
         fillDefaults(datasource);
         save(datasource);
     }
 
+    /**
+     * 规范化当前数据源的协议及鉴权设置后按主键更新。
+     *
+     * @param datasource 本次操作所在的数据源配置
+     */
     public void updateWithDefaults(RuleExternalDatasource datasource) {
         fillDefaults(datasource);
         updateById(datasource);
     }
 
+    /**
+     * 结合项目归属确定作用域，补齐协议、地址及认证默认项并检查配置合法性。
+     *
+     * @param datasource 本次操作所在的数据源配置
+     */
     private void fillDefaults(RuleExternalDatasource datasource) {
         if (!hasText(datasource.getScope())) {
             datasource.setScope(datasource.getProjectId() != null && datasource.getProjectId() > 0
@@ -110,16 +141,33 @@ public class RuleExternalDatasourceService extends ServiceImpl<RuleExternalDatas
         }
     }
 
+    /**
+     * 为数据源列表批量补充实际项目名称。
+     *
+     * @param list 待展示的数据源集合
+     */
     private void fillProjectName(List<RuleExternalDatasource> list) {
         ProjectDisplaySupport.fill(list, RuleExternalDatasource::getProjectId, projectMapper, (row, project) -> {
             row.setProjectName(project == null ? null : project.getProjectName());
         });
     }
 
+    /**
+     * 判断供应商属性是否已填写有效文本。
+     *
+     * @param value 待检查的原始字段值
+     * @return 含非空白字符时为 true
+     */
     private boolean hasText(String value) {
         return value != null && !value.trim().isEmpty();
     }
 
+    /**
+     * 将未填写的可选文本处理为缺省状态。
+     *
+     * @param value 待检查的原始字段值
+     * @return 原始有效文本，空白时为 null
+     */
     private String nullIfBlank(String value) {
         return hasText(value) ? value : null;
     }

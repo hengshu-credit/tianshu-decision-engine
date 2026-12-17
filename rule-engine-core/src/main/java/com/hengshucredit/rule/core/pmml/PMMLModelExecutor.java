@@ -41,11 +41,16 @@ public class PMMLModelExecutor {
     private final int maxCacheSize;
     private final Semaphore loadingPermits;
 
+    /**
+     * 按默认容量创建执行器，最多保留十个模型并限制不同模型的并发加载数。
+     */
     public PMMLModelExecutor() {
         this(10);
     }
 
     /**
+     * 根据可用资源为模型缓存和并发加载设置相同的容量上限。
+     *
      * @param maxCacheSize 已完成模型的缓存容量，同时限定不同模型的并发冷加载数量。
      *                     满载时拒绝新的冷加载，不影响热命中或相同模型的加载等待。
      */
@@ -68,10 +73,22 @@ public class PMMLModelExecutor {
         return evaluateBytes(decodeContent(pmmlContentBase64), params);
     }
 
+    /**
+     * 按文件内容摘要预加载并校验模型，后续按原始字节预测时可复用。
+     *
+     * @param contentBytes 解码后的 PMML 文件字节
+     */
     public void preload(byte[] contentBytes) {
         getOrLoadModelContext(contentDigest(contentBytes), contentBytes);
     }
 
+    /**
+     * 按内容摘要查找模型，未缓存时先加载再预测。
+     *
+     * @param contentBytes PMML 文件的原始字节
+     * @param params 按模型字段原名提供的输入映射
+     * @return 模型输出字段及对应的解码值
+     */
     public Map<String, Object> evaluateBytes(byte[] contentBytes, Map<String, Object> params) {
         ModelContext ctx = getOrLoadModelContext(contentDigest(contentBytes), contentBytes);
         return evaluateModel(ctx, params);
@@ -104,6 +121,14 @@ public class PMMLModelExecutor {
         }
     }
 
+    /**
+     * 合并相同缓存键的并发加载。构建在锁外完成，成功后仅由仍登记的任务写入缓存，容量满时淘汰最久未访问项。
+     *
+     * @param cacheKey 包含内容摘要的缓存身份
+     * @param contentBytes 待加载的 PMML 文件字节
+     * @return 已校验、可复用的模型上下文
+     * @throws ExecutionCapacityException 并发加载名额已用尽
+     */
     private ModelContext getOrLoadModelContext(String cacheKey, byte[] contentBytes) {
         FutureTask<ModelContext> loading;
         boolean startsLoading = false;
@@ -166,6 +191,13 @@ public class PMMLModelExecutor {
         }
     }
 
+    /**
+     * 从内存字节构建 JPMML 评估器并在复用前执行模型自检。
+     *
+     * @param contentBytes 解码后的模型文件内容
+     * @return 已通过验证的模型上下文
+     * @throws RuntimeException 模型构建或验证失败
+     */
     ModelContext loadModelContext(byte[] contentBytes) {
         try {
             Evaluator evaluator = new LoadingModelEvaluatorBuilder()
@@ -179,6 +211,14 @@ public class PMMLModelExecutor {
         }
     }
 
+    /**
+     * 严格核对输入字段集合，按模型声明准备参数并执行预测。无输出字段时改取已解码的目标字段。
+     *
+     * @param ctx 已验证的模型上下文
+     * @param params 使用 PMML 原始字段名的输入
+     * @return 按模型声明顺序整理的预测值
+     * @throws RuntimeException 字段不匹配、输入准备或预测失败
+     */
     private Map<String, Object> evaluateModel(ModelContext ctx, Map<String, Object> params) {
         Map<String, Object> result = new LinkedHashMap<>();
         Map<String, Object> inputParams = params == null ? Collections.emptyMap() : params;
@@ -237,6 +277,12 @@ public class PMMLModelExecutor {
         }
     }
 
+    /**
+     * 校验非空内容后解码 PMML 文件。
+     *
+     * @param contentBase64 模型文件的 Base64 文本
+     * @return 用于计算摘要和构建模型的原始字节
+     */
     private static byte[] decodeContent(String contentBase64) {
         if (contentBase64 == null || contentBase64.isEmpty()) {
             throw new IllegalArgumentException("PMML 模型内容为空");
@@ -248,6 +294,12 @@ public class PMMLModelExecutor {
         }
     }
 
+    /**
+     * 以文件内容生成缓存身份的一部分，防止模型替换后误用旧实例。
+     *
+     * @param contentBytes PMML 文件字节
+     * @return 十六进制 SHA-256 摘要
+     */
     private static String contentDigest(byte[] contentBytes) {
         try {
             byte[] digest = MessageDigest.getInstance("SHA-256").digest(contentBytes);
@@ -257,6 +309,12 @@ public class PMMLModelExecutor {
         }
     }
 
+    /**
+     * 展开单元素列表，多元素列表递归转为数组，并按整数或小数形式整理数字。
+     *
+     * @param value 评估器解码后的字段值
+     * @return 业务结果映射使用的值
+     */
     private Object convertValue(Object value) {
         if (value == null) {
             return null;
@@ -279,9 +337,17 @@ public class PMMLModelExecutor {
         return value;
     }
 
+    /**
+     * 已通过验证的 PMML 评估器封装，同一模型内容可在缓存内共享。
+     */
     static class ModelContext {
         private final Evaluator evaluator;
 
+        /**
+         * 保存已构建并通过自检的评估器以便缓存复用。
+         *
+         * @param evaluator 本模型对应的 JPMML 评估器
+         */
         private ModelContext(Evaluator evaluator) {
             this.evaluator = evaluator;
         }

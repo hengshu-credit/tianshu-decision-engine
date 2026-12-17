@@ -22,6 +22,7 @@ public class BuiltinFunctionMetadataInitializer {
     @Resource
     private RuleFunctionMapper functionMapper;
 
+    /** 启动时只补缺失的内置函数，保留已有的审批配置。由容器在依赖注入完成后调用。 */
     @PostConstruct
     public void initialize() {
         try {
@@ -41,6 +42,12 @@ public class BuiltinFunctionMetadataInitializer {
         }
     }
 
+    /**
+     * 查找平台已登记的同一内置函数。供 {@code initialize} 使用。
+     *
+     * @param funcCode 函数调用编码
+     * @return 函数
+     */
     private RuleFunction findExisting(String funcCode) {
         return functionMapper.selectOne(new LambdaQueryWrapper<RuleFunction>()
                 .eq(RuleFunction::getScope, RuleFunctionService.SCOPE_GLOBAL)

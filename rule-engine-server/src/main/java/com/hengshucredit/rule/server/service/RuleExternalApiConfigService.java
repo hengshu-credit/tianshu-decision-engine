@@ -19,6 +19,7 @@ import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.util.stream.Collectors;
 
+/** 管理外数接口配置，区分请求映射、调用流程和响应字段，供变量、动作与接口试算引用。 */
 @Service
 public class RuleExternalApiConfigService extends ServiceImpl<RuleExternalApiConfigMapper, RuleExternalApiConfig> {
 
@@ -46,6 +47,22 @@ public class RuleExternalApiConfigService extends ServiceImpl<RuleExternalApiCon
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private EngineFieldValidationService fieldValidationService;
 
+    /**
+     * 按数据源归属和接口属性查询配置并批量补充上级信息。
+     *
+     * @param pageNum 页码，从 1 开始
+     * @param pageSize 每页记录条数
+     * @param datasourceId 当前接口所属的数据源主键
+     * @param projectId 当前业务所属项目主键
+     * @param projectCode 项目编码
+     * @param projectName 项目名称筛选值
+     * @param datasourceCode 数据源编码筛选值
+     * @param apiCode 外数接口编码
+     * @param apiName 接口名称筛选值
+     * @param requestMode 同步或异步请求模式
+     * @param status 当前操作关注的状态
+     * @return 可见的接口列表页
+     */
     public IPage<RuleExternalApiConfig> pageList(int pageNum, int pageSize, Long datasourceId, Long projectId,
                                                  String projectCode, String projectName, String datasourceCode,
                                                  String apiCode, String apiName, String requestMode, Integer status) {
@@ -95,6 +112,12 @@ public class RuleExternalApiConfigService extends ServiceImpl<RuleExternalApiCon
         return page;
     }
 
+    /**
+     * 补齐默认值，核对引用和字段绑定后新增配置。
+     *
+     * @param config 外数接口的请求协议和执行配置
+     * @return 保存后重新读取的接口定义
+     */
     public RuleExternalApiConfig saveWithDefaults(RuleExternalApiConfig config) {
         fillDefaults(config);
         validateReferences(config);
@@ -103,6 +126,12 @@ public class RuleExternalApiConfigService extends ServiceImpl<RuleExternalApiCon
         return getById(config.getId());
     }
 
+    /**
+     * 复制编辑中的配置，清理本次运行专用标识并在目标项目内验证试运行条件。
+     *
+     * @param config 外数接口的请求协议和执行配置
+     * @return 可交由试运行服务执行的独立配置副本
+     */
     RuleExternalApiConfig prepareTrial(RuleExternalApiConfig config) {
         RuleExternalApiConfig copy = com.alibaba.fastjson.JSON.parseObject(
                 com.alibaba.fastjson.JSON.toJSONString(config), RuleExternalApiConfig.class);
@@ -119,6 +148,12 @@ public class RuleExternalApiConfigService extends ServiceImpl<RuleExternalApiCon
         return copy;
     }
 
+    /**
+     * 校验接口与字段绑定后更新，清除相应调用缓存并读取最新配置。
+     *
+     * @param config 外数接口的请求协议和执行配置
+     * @return 实际保存的接口定义
+     */
     public RuleExternalApiConfig updateWithDefaults(RuleExternalApiConfig config) {
         fillDefaults(config);
         validateReferences(config);
@@ -131,6 +166,11 @@ public class RuleExternalApiConfigService extends ServiceImpl<RuleExternalApiCon
         return getById(config.getId());
     }
 
+    /**
+     * 先从真实所属数据源确定项目范围，再校验接口字段映射。
+     *
+     * @param config 外数接口的请求协议和执行配置
+     */
     private void validateFieldBindings(RuleExternalApiConfig config) {
         if (fieldValidationService == null || config == null) return;
         RuleExternalDatasource datasource = datasourceMapper.selectById(config.getDatasourceId());
@@ -139,6 +179,12 @@ public class RuleExternalApiConfigService extends ServiceImpl<RuleExternalApiCon
         fieldValidationService.validateApiConfiguration(projectId, config);
     }
 
+    /**
+     * 按主键删除接口，成功后清理其运行缓存。
+     *
+     * @param id 外数接口配置主键
+     * @return 数据库是否移除了目标接口
+     */
     public boolean removeApiConfig(Long id) {
         boolean removed = removeById(id);
         apiHttpClientRegistry.invalidate("api:" + String.valueOf(id));
@@ -148,6 +194,11 @@ public class RuleExternalApiConfigService extends ServiceImpl<RuleExternalApiCon
         return removed;
     }
 
+    /**
+     * 删除数据源下全部接口并按已收集的接口标识逐个清理缓存。
+     *
+     * @param datasourceId 当前接口所属的数据源主键
+     */
     public void deleteByDatasourceId(Long datasourceId) {
         if (datasourceId == null) return;
         List<Long> apiIds = list(new LambdaQueryWrapper<RuleExternalApiConfig>()
@@ -167,6 +218,11 @@ public class RuleExternalApiConfigService extends ServiceImpl<RuleExternalApiCon
         }
     }
 
+    /**
+     * 校验请求协议、鉴权、超时、重试、熔断和缓存等取值，并向缺失项写入默认策略。
+     *
+     * @param config 外数接口的请求协议和执行配置
+     */
     private void fillDefaults(RuleExternalApiConfig config) {
         config.setRequestMode(normalizeEnum(config.getRequestMode(), "SYNC", "ASYNC", "请求模式"));
         if (!hasText(config.getRequestMethod())) {
@@ -290,6 +346,11 @@ public class RuleExternalApiConfigService extends ServiceImpl<RuleExternalApiCon
         ExternalApiConfigValidator.validateEditableConfig(config);
     }
 
+    /**
+     * 对请求及响应对象和其他外部引用执行归属核对，必要依赖缺失时拒绝保存。
+     *
+     * @param config 外数接口的请求协议和执行配置
+     */
     private void validateReferences(RuleExternalApiConfig config) {
         if (datasourceMapper == null || dataObjectMapper == null) {
             throw new IllegalStateException("外数引用校验依赖未初始化");
@@ -302,6 +363,15 @@ public class RuleExternalApiConfigService extends ServiceImpl<RuleExternalApiCon
         ExternalApiConfigValidator.validateReferences(config, datasource, requestObject, responseObject);
     }
 
+    /**
+     * 将二选一的策略标记统一为大写并检查取值。
+     *
+     * @param value 待检查的原始字段值
+     * @param first 默认且允许的第一个标记
+     * @param second 可选的另一种标记
+     * @param label 校验错误使用的配置项名称
+     * @return 合法标记，未提供时采用第一项
+     */
     private String normalizeEnum(String value, String first, String second, String label) {
         if (!hasText(value)) return first;
         String normalized = value.trim().toUpperCase(java.util.Locale.ROOT);
@@ -311,6 +381,11 @@ public class RuleExternalApiConfigService extends ServiceImpl<RuleExternalApiCon
         return normalized;
     }
 
+    /**
+     * 批量按上级主键补充接口使用的数据源编码、名称及项目归属。
+     *
+     * @param list 待补齐所属数据源信息的接口列表
+     */
     private void fillDatasourceInfo(List<RuleExternalApiConfig> list) {
         if (list == null || list.isEmpty()) return;
         List<Long> datasourceIds = list.stream()
@@ -332,14 +407,32 @@ public class RuleExternalApiConfigService extends ServiceImpl<RuleExternalApiCon
         });
     }
 
+    /**
+     * 判断接口文本配置是否实际填写。
+     *
+     * @param value 待检查的原始字段值
+     * @return 含非空白字符时为 true
+     */
     private boolean hasText(String value) {
         return value != null && !value.trim().isEmpty();
     }
 
+    /**
+     * 统一处理选填的文本配置。
+     *
+     * @param value 待检查的原始字段值
+     * @return 保留有效原文，空白转为 null
+     */
     private String nullIfBlank(String value) {
         return hasText(value) ? value : null;
     }
 
+    /**
+     * 要求非空配置可以解析成 JSON 对象，拒绝数组和标量。
+     *
+     * @param value 待检查的原始字段值
+     * @param label 校验错误使用的配置项名称
+     */
     private void validateJsonObject(String value, String label) {
         if (!hasText(value)) return;
         try {
@@ -354,6 +447,12 @@ public class RuleExternalApiConfigService extends ServiceImpl<RuleExternalApiCon
         }
     }
 
+    /**
+     * 检查提供的配置能否被解析为合法 JSON，缺省项跳过。
+     *
+     * @param value 待检查的原始字段值
+     * @param label 校验错误使用的配置项名称
+     */
     private void validateJsonText(String value, String label) {
         if (!hasText(value)) return;
         try {
@@ -363,6 +462,16 @@ public class RuleExternalApiConfigService extends ServiceImpl<RuleExternalApiCon
         }
     }
 
+    /**
+     * 数值缺失时写入默认值，已有数值按允许范围校验。
+     *
+     * @param value 待检查的原始字段值
+     * @param setter 将补齐的值写回接口配置的操作
+     * @param defaultValue 未显式指定时采用的默认值
+     * @param min 下界，包含该值
+     * @param max 上界，包含该值
+     * @param name 属性名称，用于提示越界
+     */
     private void defaultInteger(Integer value, java.util.function.Consumer<Integer> setter,
                                 int defaultValue, int min, int max, String name) {
         int resolved = value == null ? defaultValue : value;
@@ -372,6 +481,13 @@ public class RuleExternalApiConfigService extends ServiceImpl<RuleExternalApiCon
         setter.accept(resolved);
     }
 
+    /**
+     * 为缺省开关填入约定值，显式设置时只接受 0 或 1。
+     *
+     * @param value 待检查的原始字段值
+     * @param setter 将补齐的值写回接口配置的操作
+     * @param defaultValue 未显式指定时采用的默认值
+     */
     private void defaultSwitch(Integer value, java.util.function.Consumer<Integer> setter, int defaultValue) {
         int resolved = value == null ? defaultValue : value;
         if (resolved != 0 && resolved != 1) {
@@ -380,6 +496,11 @@ public class RuleExternalApiConfigService extends ServiceImpl<RuleExternalApiCon
         setter.accept(resolved);
     }
 
+    /**
+     * 检查以逗号分隔的重试 HTTP 状态码数量及取值，避免非法策略进入调用器。
+     *
+     * @param value 待检查的原始字段值
+     */
     private void validateRetryStatusCodes(String value) {
         String[] items = value.split(",", -1);
         if (items.length > 32) {

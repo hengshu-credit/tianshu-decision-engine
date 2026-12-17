@@ -14,9 +14,20 @@ public final class BuiltinFunctionInvoker {
     private static final Pattern IDENTIFIER = Pattern.compile("[A-Za-z_][A-Za-z0-9_]*");
     private static final QLExpressEngine ENGINE = new QLExpressEngine();
 
+    /**
+     * 限制实例化，Java 调用方通过共享引擎复用脚本内置函数。
+     */
     private BuiltinFunctionInvoker() {
     }
 
+    /**
+     * 校验函数名并把实参逐个绑定到上下文，再由引擎求值，避免把业务值拼入脚本。
+     *
+     * @param functionCode 符合标识符规则的内置函数名
+     * @param args 按签名顺序排列的实参，null 按无参处理
+     * @return 函数的实际返回值
+     * @throws IllegalArgumentException 函数编码无效或函数执行失败
+     */
     public static Object invoke(String functionCode, List<Object> args) {
         if (functionCode == null || !IDENTIFIER.matcher(functionCode).matches()) {
             throw new IllegalArgumentException("内置函数编码不合法: " + functionCode);

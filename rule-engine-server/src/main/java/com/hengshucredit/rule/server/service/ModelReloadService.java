@@ -50,9 +50,17 @@ public class ModelReloadService implements MessageListener {
     @Resource private StringRedisTemplate redis;
     @Value("${rule-engine.model.preload-on-publish:true}") private boolean preloadOnPublish;
 
+    /** 订阅模型变更通知。 */
     @PostConstruct public void subscribe() { listeners.addMessageListener(this, new ChannelTopic(CHANNEL)); }
+    /** 关闭模型重新加载，释放运行期间持有的资源。 */
     @PreDestroy public void close() { listeners.removeMessageListener(this); loader.shutdownNow(); }
 
+    /**
+     * 在模型发布后安排运行实例更新。调用入口见 {@code RuleModelService.publishWithBusinessVersion}。
+     *
+     * @param id 目标记录主键
+     * @param version 需要定位的版本号
+     */
     public void afterPublication(long id, int version) {
         Runnable committed = () -> {
             enqueue(id, version, false);
@@ -61,11 +69,18 @@ public class ModelReloadService implements MessageListener {
         };
         if (TransactionSynchronizationManager.isSynchronizationActive()) {
             TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                /** 事务提交后再执行后续操作。 */
                 @Override public void afterCommit() { committed.run(); }
             });
         } else committed.run();
     }
 
+    /**
+     * 接收消息并按内容分派处理。
+     *
+     * @param message 返回或记录的提示信息
+     * @param pattern 模式
+     */
     @Override public void onMessage(Message message, byte[] pattern) {
         String[] parts = new String(message.getBody(), StandardCharsets.UTF_8).split(":", -1);
         if (parts.length != 3 || node.equals(parts[0])) return;
@@ -73,6 +88,7 @@ public class ModelReloadService implements MessageListener {
         catch (NumberFormatException error) { log.warn("忽略无效模型热加载通知"); }
     }
 
+    /** 服务启动时预加载当前生效的PMML模型。应用收到相应事件后调用。 */
     @EventListener(ApplicationReadyEvent.class)
     public void preloadPmmlAtStartup() {
         for (RuleModel m : models.selectList(new QueryWrapper<RuleModel>().select("id","published_version")
@@ -81,6 +97,13 @@ public class ModelReloadService implements MessageListener {
         }
     }
 
+    /**
+     * 将模型加载工作提交给后台线程。供 {@code onMessage} 使用。
+     *
+     * @param id 目标记录主键
+     * @param version 需要定位的版本号
+     * @param startup 是否启动
+     */
     private void enqueue(long id, int version, boolean startup) {
         try { loader.execute(() -> {
             try { loadCurrent(id, version, startup); }
@@ -89,6 +112,13 @@ public class ModelReloadService implements MessageListener {
         catch (java.util.concurrent.RejectedExecutionException full) { log.warn("模型热加载队列不可用 modelId={} version={}",id,version); }
     }
 
+    /**
+     * 读取并加载当前生效的模型。调用入口见 {@code enqueue}。
+     *
+     * @param id 目标记录主键
+     * @param version 需要定位的版本号
+     * @param startup 是否启动
+     */
     void loadCurrent(long id, int version, boolean startup) {
         RuleModel live = models.selectOne(new QueryWrapper<RuleModel>()
                 .select("id","project_id","status","published_version").eq("id", id));

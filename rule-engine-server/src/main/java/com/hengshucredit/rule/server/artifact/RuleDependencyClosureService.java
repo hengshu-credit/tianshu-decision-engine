@@ -54,6 +54,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
 
+/** 递归收集规则或模型执行所需的全部依赖。区分随包冻结、显式资源绑定与目标运行环境要求，并为循环或版本冲突提供定位信息。 */
 @Service
 public class RuleDependencyClosureService {
     @Resource private ModelFileStore modelFiles;
@@ -102,10 +103,25 @@ public class RuleDependencyClosureService {
             "sourceStatus", "sourceStatusValue", "externalApiValue", "recordRuleSetItem", "recordRuleSetSummary",
             "isInLists", "isInListsNumber", "listMatch", "listMatchNumber");
 
+    /**
+     * 按定义和修订主键收集依赖，未指定修订时从发布记录解析。
+     *
+     * @param definitionId 规则定义主键
+     * @param revisionId 规则修订主键
+     * @return 依赖列表、诊断和稳定摘要
+     */
     public DependencyClosure resolve(Long definitionId, Long revisionId) {
         return resolve(definitionId, revisionId, null);
     }
 
+    /**
+     * 复核修订归属后递归解析，允许预检复用本次分析出的根字段，将快照冲突转为可展示的诊断。
+     *
+     * @param definitionId 规则定义主键
+     * @param revisionId 可选的来源修订主键
+     * @param rootFields 已解析的根字段，缺省时按来源加载
+     * @return 当前根规则的依赖闭包
+     */
     public DependencyClosure resolve(Long definitionId, Long revisionId,
                                      RuleFieldAnalyzer.ResolvedFields rootFields) {
         List<RuleValidationIssue> issues = new ArrayList<>();
@@ -128,7 +144,13 @@ public class RuleDependencyClosureService {
         return DependencyClosure.of(new ArrayList<>(dependencies.values()), issues);
     }
 
-    /** 当前请求的根配置仅存在于内存中，嵌套依赖仍读取已发布快照。 */
+    /**
+     * 当前请求的根配置仅存在于内存中，嵌套依赖仍读取已发布快照。
+     *
+     * @param revision 待分析的规则修订
+     * @param fields 对应当前画布的字段分析结果
+     * @return 不会持久化临时修订的预览依赖闭包
+     */
     public DependencyClosure resolvePreview(RuleRevision revision,
                                             RuleFieldAnalyzer.ResolvedFields fields) {
         List<RuleValidationIssue> issues = new ArrayList<>();
@@ -142,7 +164,12 @@ public class RuleDependencyClosureService {
         return DependencyClosure.of(new ArrayList<>(dependencies.values()), issues);
     }
 
-    /** 模型审批完成后的实际聚合是根，禁止再次按当前模型ID替换这个根。 */
+    /**
+     * 使用模型审批后实际落库的聚合作为根，核验并补齐文件摘要，沿输入来源、默认值、输出目标和转换操作数收集引用。
+     *
+     * @param model 带实际版本和完整输入输出字段的模型聚合
+     * @return 包含模型原件及其上游资源的冻结闭包
+     */
     public DependencyClosure resolveModelSnapshot(RuleModel model) {
         List<RuleValidationIssue> issues = new ArrayList<>();
         Map<String, ArtifactDependency> dependencies = new TreeMap<>();
@@ -187,6 +214,19 @@ public class RuleDependencyClosureService {
         return DependencyClosure.of(new ArrayList<>(dependencies.values()), issues);
     }
 
+    /**
+     * 以规则主键与版本绑定共同识别访问路径，检测递归环并去重。子规则须使用可用发布记录及其冻结字段。
+     *
+     * @param definitionId 规则定义主键
+     * @param revision 根节点的内存修订，子规则传空
+     * @param resolvedFields 本次修订或发布快照解析出的字段
+     * @param dependency 是否作为被调用的上游规则
+     * @param bindingId 固定规则版本绑定主键，空时使用当前发布
+     * @param dependencies 按组件标识去重的依赖集合
+     * @param issues 收集引用错误和警告的列表
+     * @param visitingRules 当前递归路径中的规则及版本绑定
+     * @param visitedRules 已完成收集的规则及版本绑定
+     */
     private void collectDefinition(Long definitionId, RuleRevision revision,
                                    RuleFieldAnalyzer.ResolvedFields resolvedFields,
                                    boolean dependency, Long bindingId,
@@ -278,6 +318,14 @@ public class RuleDependencyClosureService {
         visitedRules.add(referenceKey);
     }
 
+    /**
+     * 对照结构化引用绑定的函数主键检查编译脚本中的外部调用，缺少绑定的自定义函数记为错误。
+     *
+     * @param script 本次编译得到的QL脚本
+     * @param modelJson 包含结构化引用的设计JSON文本
+     * @param dependencies 按组件标识去重的依赖集合
+     * @param issues 收集引用错误和警告的列表
+     */
     private void validateScriptFunctionReferences(String script, String modelJson,
                                                  Map<String, ArtifactDependency> dependencies,
                                                  List<RuleValidationIssue> issues) {
@@ -316,10 +364,26 @@ public class RuleDependencyClosureService {
         }
     }
 
+    /**
+     * 判断函数能否由运行时或独立内置引擎直接提供，避免把其他业务执行注册的函数误当成内置函数。
+     *
+     * @param code 脚本中的函数调用名
+     * @return 该名称是否属于平台内置函数
+     */
     private static boolean builtinFunction(String code) {
         return RUNTIME_FUNCTIONS.contains(code) || BUILTIN_ENGINE.getRunner().getFunction(code) != null;
     }
 
+    /**
+     * 遍历操作数中的精确版本、函数、规则及字段引用。子规则内部诊断保留子路径，并把主路径定位到调用位置。
+     *
+     * @param modelJson 包含结构化引用的设计JSON文本
+     * @param projectId 发起引用的规则或模型所属项目
+     * @param dependencies 按组件标识去重的依赖集合
+     * @param issues 收集引用错误和警告的列表
+     * @param visitingRules 当前递归路径中的规则及版本绑定
+     * @param visitedRules 已完成收集的规则及版本绑定
+     */
     private void collectStructuredReferences(String modelJson, Long projectId,
                                              Map<String, ArtifactDependency> dependencies,
                                              List<RuleValidationIssue> issues,
@@ -402,6 +466,16 @@ public class RuleDependencyClosureService {
         }
     }
 
+    /**
+     * 同时依据引用类型和资源主键选择收集路径，缺少任一项时记录错误，避免用可变编码猜测身份。
+     *
+     * @param rawType 原始refType标识
+     * @param refId 对应资源表的主键
+     * @param projectId 发起引用的规则或模型所属项目
+     * @param path 问题在规则设计或字段配置中的位置
+     * @param dependencies 按组件标识去重的依赖集合
+     * @param issues 收集引用错误和警告的列表
+     */
     private void collectFieldReference(String rawType, Long refId, Long projectId, String path,
                                        Map<String, ArtifactDependency> dependencies,
                                        List<RuleValidationIssue> issues) {
@@ -424,6 +498,15 @@ public class RuleDependencyClosureService {
         }
     }
 
+    /**
+     * 直接引用外数接口时检查启用状态和数据源关系，登记显式绑定并递归检查接口执行配置。
+     *
+     * @param apiId 外数接口主键
+     * @param projectId 发起引用的规则或模型所属项目
+     * @param path 问题在规则设计或字段配置中的位置
+     * @param dependencies 按组件标识去重的依赖集合
+     * @param issues 收集引用错误和警告的列表
+     */
     private void addDirectExternalApi(Long apiId, Long projectId, String path,
                                       Map<String, ArtifactDependency> dependencies,
                                       List<RuleValidationIssue> issues) {
@@ -450,6 +533,15 @@ public class RuleDependencyClosureService {
                 dependencies, issues, new LinkedHashSet<>(), new LinkedHashSet<>());
     }
 
+    /**
+     * 校验名单库归属和可用状态，为部署生成按名单库主键定位的绑定要求。
+     *
+     * @param listId 名单库主键
+     * @param projectId 发起引用的规则或模型所属项目
+     * @param path 问题在规则设计或字段配置中的位置
+     * @param dependencies 按组件标识去重的依赖集合
+     * @param issues 收集引用错误和警告的列表
+     */
     private void addDirectList(Long listId, Long projectId, String path,
                               Map<String, ArtifactDependency> dependencies, List<RuleValidationIssue> issues) {
         var library = listLibraryMapper == null ? null : listLibraryMapper.selectById(listId);
@@ -466,6 +558,16 @@ public class RuleDependencyClosureService {
                 "bindings/resources/list_library/" + listId + ".json", "EXPLICIT_BINDING", binding, dependencies);
     }
 
+    /**
+     * 校验变量与常量的真实类型，首次加入闭包时继续收集衍生配置和外部数据来源。
+     *
+     * @param refType 设计器声明的变量或常量类型
+     * @param variableId 变量或常量主键
+     * @param projectId 发起引用的规则或模型所属项目
+     * @param path 问题在规则设计或字段配置中的位置
+     * @param dependencies 按组件标识去重的依赖集合
+     * @param issues 收集引用错误和警告的列表
+     */
     private void addVariable(String refType, Long variableId, Long projectId, String path,
                              Map<String, ArtifactDependency> dependencies,
                              List<RuleValidationIssue> issues) {
@@ -514,6 +616,15 @@ public class RuleDependencyClosureService {
         }
     }
 
+    /**
+     * 按变量来源收集外数、数据库、SFTP 或名单的实际资源主键，同时检查请求覆盖、查询参数和远程路径中的依赖。
+     *
+     * @param variable 含来源配置的变量或对象字段投影
+     * @param actualType 实际引用方的资源类型
+     * @param path 问题在规则设计或字段配置中的位置
+     * @param dependencies 按组件标识去重的依赖集合
+     * @param issues 收集引用错误和警告的列表
+     */
     private void addExternalSourceBindings(RuleVariable variable, String actualType, String path,
                                            Map<String, ArtifactDependency> dependencies,
                                            List<RuleValidationIssue> issues) {
@@ -574,6 +685,17 @@ public class RuleDependencyClosureService {
         }
     }
 
+    /**
+     * 按目标类型与实际来源主键登记一项绑定，无主键时把错误归因到引用该来源的变量。
+     *
+     * @param variable 含来源配置的变量或对象字段投影
+     * @param actualType 实际引用方的资源类型
+     * @param targetResourceType 部署时需选择的目标资源类型
+     * @param sourceResourceId 外部资源的真实主键
+     * @param path 问题在规则设计或字段配置中的位置
+     * @param dependencies 按组件标识去重的依赖集合
+     * @param issues 收集引用错误和警告的列表
+     */
     private void addExternalBinding(RuleVariable variable, String actualType,
                                     String targetResourceType, Long sourceResourceId, String path,
                                     Map<String, ArtifactDependency> dependencies,
@@ -596,6 +718,13 @@ public class RuleDependencyClosureService {
                 "EXPLICIT_BINDING", binding, dependencies);
     }
 
+    /**
+     * 通过主键查出资源展示信息并写入绑定说明，供目标环境提示候选，实际关联仍由主键决定。
+     *
+     * @param targetResourceType 部署时需选择的目标资源类型
+     * @param resourceId 被引用资源的稳定主键
+     * @param binding 待补充资源编码和名称的绑定映射
+     */
     private void addSourceIdentity(String targetResourceType, Long resourceId,
                                    Map<String, Object> binding) {
         if (resourceId == null) return;
@@ -618,6 +747,15 @@ public class RuleDependencyClosureService {
         if (name != null) binding.put("sourceResourceName", name);
     }
 
+    /**
+     * 从输出字段主键追溯所属模型，再按该模型的正式发布版本冻结依赖。
+     *
+     * @param outputFieldId 模型输出字段主键
+     * @param projectId 发起引用的规则或模型所属项目
+     * @param path 问题在规则设计或字段配置中的位置
+     * @param dependencies 按组件标识去重的依赖集合
+     * @param issues 收集引用错误和警告的列表
+     */
     private void addModelOutput(Long outputFieldId, Long projectId, String path,
                                 Map<String, ArtifactDependency> dependencies,
                                 List<RuleValidationIssue> issues) {
@@ -630,6 +768,15 @@ public class RuleDependencyClosureService {
         addModel(output.getModelId(), projectId, path, dependencies, issues);
     }
 
+    /**
+     * 校验模型范围、发布状态和版本唯一性。完整版本直接合并快照，旧格式沿字段补充依赖，Python 模型必须具备完整冻结版本。
+     *
+     * @param modelId 模型主键
+     * @param projectId 发起引用的规则或模型所属项目
+     * @param path 问题在规则设计或字段配置中的位置
+     * @param dependencies 按组件标识去重的依赖集合
+     * @param issues 收集引用错误和警告的列表
+     */
     private void addModel(Long modelId, Long projectId, String path,
                           Map<String, ArtifactDependency> dependencies,
                           List<RuleValidationIssue> issues) {
@@ -735,7 +882,14 @@ public class RuleDependencyClosureService {
         }
     }
 
-    /** 完整模型版本自身已经封装闭包；不能重新收集它的当前字段或当前上游配置。 */
+    /**
+     * 完整模型版本自身已封装依赖闭包。核对快照、双摘要和外数绑定后合并各组件，保留延迟读取权重的能力，不再读取当前字段。
+     *
+     * @param version 已发布的完整模型版本记录
+     * @param path 问题在规则设计或字段配置中的位置
+     * @param dependencies 按组件标识去重的依赖集合
+     * @param issues 收集引用错误和警告的列表
+     */
     private void addFrozenModelVersion(RuleModelVersion version, String path,
             Map<String, ArtifactDependency> dependencies, List<RuleValidationIssue> issues) {
         try {
@@ -782,24 +936,56 @@ public class RuleDependencyClosureService {
         }
     }
 
+    /**
+     * 对解析出的 Python 依赖核验运行时就绪状态，非 Python 组件传空即可跳过。
+     *
+     * @param model 已从组件或固定引用中解析出的Python模型
+     */
     private void requirePythonDependency(RuleModel model) {
         if (model == null) return;
         if (modelService == null) throw new IllegalArgumentException("Python Runtime 未配置");
         modelService.verifyPythonReady(model);
     }
 
+    /**
+     * 按结构化引用规则处理非空的模型来源、默认值、目标或转换操作数。
+     *
+     * @param json 单个操作数的JSON文本
+     * @param projectId 发起引用的规则或模型所属项目
+     * @param dependencies 按组件标识去重的依赖集合
+     * @param issues 收集引用错误和警告的列表
+     */
     private void collectModelOperand(String json, Long projectId, Map<String, ArtifactDependency> dependencies,
                                       List<RuleValidationIssue> issues) {
         if (json == null || json.isBlank()) return;
         collectStructuredReferences(json, projectId, dependencies, issues, new LinkedHashSet<>(), new LinkedHashSet<>());
     }
 
+    /**
+     * 从选中的稳定函数主键开始检查依赖，为本次递归建立独立的访问路径。
+     *
+     * @param functionId 函数主键
+     * @param projectId 发起引用的规则或模型所属项目
+     * @param path 问题在规则设计或字段配置中的位置
+     * @param dependencies 按组件标识去重的依赖集合
+     * @param issues 收集引用错误和警告的列表
+     */
     private void addFunction(Long functionId, Long projectId, String path,
                              Map<String, ArtifactDependency> dependencies,
                              List<RuleValidationIssue> issues) {
         addFunction(functionId, projectId, path, dependencies, issues, new LinkedHashSet<>());
     }
 
+    /**
+     * 冻结启用的脚本函数并递归解析内部调用，检测同名歧义与循环。Java 或 Bean 实现登记为目标运行时要求。
+     *
+     * @param functionId 函数主键
+     * @param projectId 发起引用的规则或模型所属项目
+     * @param path 问题在规则设计或字段配置中的位置
+     * @param dependencies 按组件标识去重的依赖集合
+     * @param issues 收集引用错误和警告的列表
+     * @param visitingFunctions 当前调用栈中的函数主键集合
+     */
     private void addFunction(Long functionId, Long projectId, String path,
                              Map<String, ArtifactDependency> dependencies,
                              List<RuleValidationIssue> issues,
@@ -873,6 +1059,13 @@ public class RuleDependencyClosureService {
         visitingFunctions.remove(functionId);
     }
 
+    /**
+     * 对函数脚本内部调用查找已启用候选，优先同项目，无同项目候选时再查全局，调用方须拒绝多义结果。
+     *
+     * @param code 函数实现脚本实际调用的名称
+     * @param projectId 发起引用的规则或模型所属项目
+     * @return 供唯一性核验和主键绑定的函数列表
+     */
     protected List<RuleFunction> loadFunctionsByCode(String code, Long projectId) {
         List<RuleFunction> candidates = functionMapper.selectList(new LambdaQueryWrapper<RuleFunction>()
                 .eq(RuleFunction::getFuncCode, code)
@@ -885,6 +1078,12 @@ public class RuleDependencyClosureService {
         return candidates.stream().filter(function -> RuleFunctionService.SCOPE_GLOBAL.equals(function.getScope())).toList();
     }
 
+    /**
+     * 为无需业务主键的内置函数登记运行要求，以名称摘要生成组件路径。
+     *
+     * @param functionCode 经确认的内置函数编码
+     * @param dependencies 按组件标识去重的依赖集合
+     */
     private void addBuiltinFunctionRequirement(String functionCode,
                                                Map<String, ArtifactDependency> dependencies) {
         Map<String, Object> snapshot = Map.of("functionCode", functionCode, "builtin", true);
@@ -893,6 +1092,15 @@ public class RuleDependencyClosureService {
                 "RUNTIME_REQUIREMENT", snapshot, dependencies);
     }
 
+    /**
+     * 加入完整数据对象、目标绑定和有效字段，接口来源还需收集外数执行依赖。
+     *
+     * @param objectId 数据对象主键
+     * @param projectId 发起引用的规则或模型所属项目
+     * @param path 问题在规则设计或字段配置中的位置
+     * @param dependencies 按组件标识去重的依赖集合
+     * @param issues 收集引用错误和警告的列表
+     */
     private void addDataObjectRoot(Long objectId, Long projectId, String path,
                                    Map<String, ArtifactDependency> dependencies, List<RuleValidationIssue> issues) {
         RuleDataObject object = loadDataObject(objectId);
@@ -917,17 +1125,42 @@ public class RuleDependencyClosureService {
         }
     }
 
+    /**
+     * 展开对象根节点时读取其有效字段。
+     *
+     * @param objectId 数据对象主键
+     * @return 当前对象中状态为启用的字段
+     */
     protected List<RuleDataObjectField> loadDataObjectFields(Long objectId) {
         return dataObjectFieldMapper.selectList(new LambdaQueryWrapper<RuleDataObjectField>()
                 .eq(RuleDataObjectField::getObjectId, objectId).eq(RuleDataObjectField::getStatus, 1));
     }
 
+    /**
+     * 从被引用的对象字段开始收集所属对象、父字段和关联变量，建立独立的父级访问集合。
+     *
+     * @param fieldId 数据对象字段主键
+     * @param projectId 发起引用的规则或模型所属项目
+     * @param path 问题在规则设计或字段配置中的位置
+     * @param dependencies 按组件标识去重的依赖集合
+     * @param issues 收集引用错误和警告的列表
+     */
     private void addDataObjectField(Long fieldId, Long projectId, String path,
                                     Map<String, ArtifactDependency> dependencies,
                                     List<RuleValidationIssue> issues) {
         addDataObjectField(fieldId, projectId, path, dependencies, issues, new LinkedHashSet<>());
     }
 
+    /**
+     * 保存字段原始路径及引用关系，沿父级递归检测循环，并冻结来源配置和引用的变量或常量。
+     *
+     * @param fieldId 数据对象字段主键
+     * @param projectId 发起引用的规则或模型所属项目
+     * @param path 问题在规则设计或字段配置中的位置
+     * @param dependencies 按组件标识去重的依赖集合
+     * @param issues 收集引用错误和警告的列表
+     * @param ancestors 本条父字段链中已访问的字段主键
+     */
     private void addDataObjectField(Long fieldId, Long projectId, String path,
                                     Map<String, ArtifactDependency> dependencies,
                                     List<RuleValidationIssue> issues, Set<Long> ancestors) {
@@ -1007,6 +1240,14 @@ public class RuleDependencyClosureService {
         }
     }
 
+    /**
+     * 在被调用规则的组件中固定版本绑定、修订摘要、脚本和字段，确保嵌套执行沿用选定发布内容。
+     *
+     * @param definition 规则定义及所属项目字段
+     * @param published 选定的规则发布记录
+     * @param resolvedFields 本次修订或发布快照解析出的字段
+     * @param dependencies 按组件标识去重的依赖集合
+     */
     private void addRuleSnapshot(RuleDefinition definition, RulePublished published,
                                  RuleFieldAnalyzer.ResolvedFields resolvedFields,
                                  Map<String, ArtifactDependency> dependencies) {
@@ -1032,6 +1273,19 @@ public class RuleDependencyClosureService {
                 "rules/" + definition.getId() + "/" + (version == null ? 0 : version) + ".json", "EMBEDDED", snapshot, dependencies);
     }
 
+    /**
+     * 将资源快照规范化为 JSON 并计算摘要，显式绑定另保留可移植的元数据。
+     *
+     * @param componentId 清单中唯一的组件标识
+     * @param type 资源类型
+     * @param id 来源资源主键，内置能力可为空
+     * @param version 资源版本号，可为空
+     * @param path 包内组件路径
+     * @param mode 嵌入或运行要求模式
+     * @param snapshot 需要冻结的业务属性
+     * @param dependencies 按组件标识去重的依赖集合
+     * @return 首次加入该组件时为真，已有等价记录时为假
+     */
     private boolean addJsonDependency(String componentId, String type, Long id, Integer version,
                                    String path, String mode, Map<String, Object> snapshot,
                                    Map<String, ArtifactDependency> dependencies) {
@@ -1044,6 +1298,13 @@ public class RuleDependencyClosureService {
         return mergeDependency(dependency, dependencies);
     }
 
+    /**
+     * 合并同一身份的依赖。共享资源绑定允许多处引用，其他组件的内容或语义元数据冲突时拒绝合并。
+     *
+     * @param incoming 待归并的冻结依赖
+     * @param dependencies 按组件标识去重的依赖集合
+     * @return 本次是否新登记了组件
+     */
     private boolean mergeDependency(ArtifactDependency incoming, Map<String, ArtifactDependency> dependencies) {
         if (Set.of("VARIABLE", "CONSTANT").contains(incoming.getResourceType())
                 && dependencies.values().stream().anyMatch(item -> Set.of("VARIABLE", "CONSTANT").contains(item.getResourceType())
@@ -1062,16 +1323,34 @@ public class RuleDependencyClosureService {
         return false;
     }
 
+    /**
+     * 剔除已单独核对的标识和版本等元数据，比较剩余冻结配置。
+     *
+     * @param dependency 需要比较的组件依赖
+     * @return 用于依赖冲突判断的规范 JSON
+     */
     private String semanticMetadata(ArtifactDependency dependency) {
         Map<String, Object> metadata = new LinkedHashMap<>(dependency.getMetadata());
         for (String key : List.of("resourceType", "resourceId", "componentId", "version", "embeddingMode", "configurationDigest")) metadata.remove(key);
         return CanonicalJson.write(metadata);
     }
 
+    /** 同一资源身份出现冲突的冻结内容，外层捕获后将其作为预检错误。 */
     private static final class DependencySnapshotConflict extends IllegalArgumentException {
+        /**
+         * 保存冲突所在的资源或组件标识，供诊断展示。
+         *
+         * @param message 具体冲突原因
+         */
         private DependencySnapshotConflict(String message) { super(message); }
     }
 
+    /**
+     * 将模型或规则字段对象转换为独立的普通映射，供制品描述序列化。
+     *
+     * @param values 可能为空的字段实体集合
+     * @return 保持字段顺序的映射列表
+     */
     @SuppressWarnings("unchecked")
     private List<Map<String, Object>> beanMaps(List<?> values) {
         List<Map<String, Object>> result = new ArrayList<>();
@@ -1081,6 +1360,12 @@ public class RuleDependencyClosureService {
         return result;
     }
 
+    /**
+     * 读取旧版内嵌模型内容，优先解码 Base64，无法解码时按 UTF-8 原文处理。
+     *
+     * @param content 历史版本中的模型内容文本
+     * @return 模型原件字节，未提供时为空数组
+     */
     private byte[] decodeModelContent(String content) {
         if (content == null) return new byte[0];
         try {
@@ -1090,6 +1375,12 @@ public class RuleDependencyClosureService {
         }
     }
 
+    /**
+     * 判定变量来源是否需要进入外数、数据库或名单绑定收集分支。
+     *
+     * @param source 变量来源类型码
+     * @return 是否为当前收集入口支持的外部来源
+     */
     private boolean externalSource(String source) {
         if (source == null) return false;
         String normalized = source.toUpperCase(Locale.ROOT);
@@ -1098,41 +1389,100 @@ public class RuleDependencyClosureService {
                 || "EXTERNAL".equals(normalized);
     }
 
+    /**
+     * 检查引用方与资源归属是否相符，全局或未标记范围的旧记录可用。
+     *
+     * @param scope 资源声明的作用范围
+     * @param ownerProjectId 引用目标所属项目主键
+     * @param projectId 发起引用的规则或模型所属项目
+     * @return 资源是否可用于当前项目
+     */
     private boolean available(String scope, Long ownerProjectId, Long projectId) {
         return scope == null || "GLOBAL".equalsIgnoreCase(scope)
                 || (ownerProjectId != null && ownerProjectId.equals(projectId));
     }
 
+    /**
+     * 核验依赖启用状态，兼容未写状态的历史记录。
+     *
+     * @param status 资源或字段状态
+     * @return 状态为空或为 1 时返回真
+     */
     private boolean active(Integer status) {
         return status == null || status == 1;
     }
 
+    /**
+     * 选取模型摘要之前检查形式，内容一致性由文件校验步骤确认。
+     *
+     * @param digest 候选SHA-256摘要
+     * @return 是否为 64 位小写十六进制文本
+     */
     private boolean validDigest(String digest) {
         return digest != null && digest.matches("[0-9a-f]{64}");
     }
 
+    /**
+     * 统一引用类型枚举的大小写以便分派，资源名称原文保持不变。
+     *
+     * @param value 原始引用类型
+     * @return 去除首尾空白的大写标识，空白时为空
+     */
     private String normalize(String value) {
         return value == null || value.isBlank() ? null : value.trim().toUpperCase(Locale.ROOT);
     }
 
+    /**
+     * 兼容旧模型版本缺少属性时，优先使用冻结值，再读现有记录的后备值。
+     *
+     * @param first 版本快照字段
+     * @param second 模型记录的后备字段
+     * @param fallback 双方均未提供时的取值
+     * @return 第一个非空白文本或默认值
+     */
     private String firstText(String first, String second, String fallback) {
         if (first != null && !first.isBlank()) return first;
         if (second != null && !second.isBlank()) return second;
         return fallback;
     }
 
+    /**
+     * 遍历字段前统一处理缺失的集合。
+     *
+     * @param <T> 元素类型
+     * @param values 待遍历的列表
+     * @return 原集合或空列表
+     */
     private <T> List<T> safe(List<T> values) {
         return values == null ? Collections.emptyList() : values;
     }
 
+    /**
+     * 按规则主键取得项目、类型与状态，供递归检查。
+     *
+     * @param definitionId 规则定义主键
+     * @return 对应规则定义
+     */
     protected RuleDefinition loadDefinition(Long definitionId) {
         return definitionService.getById(definitionId);
     }
 
+    /**
+     * 读取根修订并供调用方核对是否属于指定规则。
+     *
+     * @param revisionId 规则修订主键
+     * @return 持久化规则修订
+     */
     protected RuleRevision loadRevision(Long revisionId) {
         return revisionMapper.selectById(revisionId);
     }
 
+    /**
+     * 在处理嵌套调用时先取得有效发布，固定版本再按绑定解析。
+     *
+     * @param definitionId 规则定义主键
+     * @return 生效的发布记录，缺失时为空
+     */
     protected RulePublished loadPublishedRule(Long definitionId) {
         if (publishedMapper == null) return null;
         return publishedMapper.selectOne(new LambdaQueryWrapper<RulePublished>()
@@ -1141,6 +1491,12 @@ public class RuleDependencyClosureService {
                 .last("LIMIT 1"));
     }
 
+    /**
+     * 从已选发布记录的制品恢复字段，缺少解析器时返回明确的快照缺失诊断。
+     *
+     * @param published 选定的规则发布记录
+     * @return 该版本的冻结字段和解析问题
+     */
     protected RuleFieldAnalyzer.ResolvedFields resolvePublishedFields(RulePublished published) {
         if (publishedFieldSnapshotResolver == null) {
             RuleValidationIssue issue = RuleValidationIssue.error(
@@ -1156,36 +1512,85 @@ public class RuleDependencyClosureService {
         return publishedFieldSnapshotResolver.resolve(published);
     }
 
+    /**
+     * 按定义主键查询规则的设计内容记录。
+     *
+     * @param definitionId 规则定义主键
+     * @return 规则内容实体
+     */
     protected RuleDefinitionContent loadContent(Long definitionId) {
         return definitionService.getContent(definitionId);
     }
 
+    /**
+     * 未预先提供根字段时读取当前定义的输入。
+     *
+     * @param definitionId 规则定义主键
+     * @return 输入字段记录列表
+     */
     protected List<RuleDefinitionInputField> loadInputFields(Long definitionId) {
         return definitionService.listInputFields(definitionId);
     }
 
+    /**
+     * 未预先提供根字段时读取当前定义的输出。
+     *
+     * @param definitionId 规则定义主键
+     * @return 含引用类型及主键的输出字段列表
+     */
     protected List<RuleDefinitionOutputField> loadOutputFields(Long definitionId) {
         return definitionService.listOutputFields(definitionId);
     }
 
+    /**
+     * 按主键查找变量实体，供核对常量类型及来源。
+     *
+     * @param variableId 变量或常量主键
+     * @return 对应变量或常量记录
+     */
     protected RuleVariable loadVariable(Long variableId) {
         return variableMapper.selectById(variableId);
     }
 
+    /**
+     * 查找模型主记录以取得实际发布版本号。
+     *
+     * @param modelId 模型主键
+     * @return 模型基础信息及发布状态
+     */
     protected RuleModel loadModel(Long modelId) {
         return modelMapper.selectById(modelId);
     }
 
+    /**
+     * 在已发布内容的读取范围内精确查找模型版本，避免使用较新的草稿。
+     *
+     * @param modelId 模型主键
+     * @param version 模型内部版本号
+     * @return 该模型指定版本的快照
+     */
     protected RuleModelVersion loadModelVersion(Long modelId, Integer version) {
         return readPublished(() -> modelVersionMapper.selectOne(new LambdaQueryWrapper<RuleModelVersion>()
                 .eq(RuleModelVersion::getModelId, modelId)
                 .eq(RuleModelVersion::getVersion, version)));
     }
 
+    /**
+     * 从输出字段查找所属模型主键，供后续完整版本解析。
+     *
+     * @param outputFieldId 模型输出字段主键
+     * @return 对应模型输出字段
+     */
     protected RuleModelOutputField loadModelOutputField(Long outputFieldId) {
         return modelOutputFieldMapper.selectById(outputFieldId);
     }
 
+    /**
+     * 为旧版模型按配置顺序恢复输入及其操作数。
+     *
+     * @param modelId 模型主键
+     * @return 按排序字段排列的输入记录，未装配查询器时为空列表
+     */
     protected List<RuleModelInputField> loadModelInputFields(Long modelId) {
         if (modelInputFieldMapper == null) return Collections.emptyList();
         return modelInputFieldMapper.selectList(new LambdaQueryWrapper<RuleModelInputField>()
@@ -1193,6 +1598,12 @@ public class RuleDependencyClosureService {
                 .orderByAsc(RuleModelInputField::getSortOrder));
     }
 
+    /**
+     * 为旧版模型按配置顺序恢复输出和转换操作数。
+     *
+     * @param modelId 模型主键
+     * @return 按排序字段排列的输出记录，未装配查询器时为空列表
+     */
     protected List<RuleModelOutputField> loadModelOutputFields(Long modelId) {
         if (modelOutputFieldMapper == null) return Collections.emptyList();
         return modelOutputFieldMapper.selectList(new LambdaQueryWrapper<RuleModelOutputField>()
@@ -1200,23 +1611,49 @@ public class RuleDependencyClosureService {
                 .orderByAsc(RuleModelOutputField::getSortOrder));
     }
 
+    /**
+     * 根据已绑定的函数主键查找实现与签名。
+     *
+     * @param functionId 函数主键
+     * @return 函数实体，未找到时为空
+     */
     protected RuleFunction loadFunction(Long functionId) {
         return functionMapper.selectById(functionId);
     }
 
+    /**
+     * 追溯数据对象字段的父级和引用关系。
+     *
+     * @param fieldId 数据对象字段主键
+     * @return 主键对应的对象字段
+     */
     protected RuleDataObjectField loadDataObjectField(Long fieldId) {
         return dataObjectFieldMapper.selectById(fieldId);
     }
 
+    /**
+     * 检查对象归属及来源配置时加载对象根记录。
+     *
+     * @param objectId 数据对象主键
+     * @return 数据对象实体
+     */
     protected RuleDataObject loadDataObject(Long objectId) {
         return dataObjectMapper.selectById(objectId);
     }
 
+    /** 一次依赖解析的稳定结果，调用方先检查错误再使用依赖清单和摘要生成制品。 */
     public static final class DependencyClosure {
         private final List<ArtifactDependency> dependencies;
         private final List<RuleValidationIssue> issues;
         private final String dependencyDigest;
 
+        /**
+         * 保存已排序的只读依赖列表、诊断和摘要。
+         *
+         * @param dependencies 按组件标识排序的依赖
+         * @param issues 冻结的诊断列表
+         * @param dependencyDigest 依赖集合的规范摘要
+         */
         private DependencyClosure(List<ArtifactDependency> dependencies,
                                   List<RuleValidationIssue> issues, String dependencyDigest) {
             this.dependencies = dependencies;
@@ -1224,6 +1661,13 @@ public class RuleDependencyClosureService {
             this.dependencyDigest = dependencyDigest;
         }
 
+        /**
+         * 按组件标识排序，以标识、内容摘要和嵌入方式生成稳定哈希，并复制结果列表。
+         *
+         * @param dependencies 收集到的组件列表
+         * @param issues 解析期间记录的错误和警告
+         * @return 供预检与制品生成共用的依赖闭包
+         */
         public static DependencyClosure of(List<ArtifactDependency> dependencies,
                                            List<RuleValidationIssue> issues) {
             List<ArtifactDependency> sorted = new ArrayList<>(dependencies == null
@@ -1241,18 +1685,38 @@ public class RuleDependencyClosureService {
                     Sha256Digests.bytes(CanonicalJson.writeBytes(digestSource)));
         }
 
+        /**
+         * 组装制品时按确定顺序遍历已解析的所有依赖。
+         *
+         * @return 只读的依赖条目列表
+         */
         public List<ArtifactDependency> getDependencies() {
             return dependencies;
         }
 
+        /**
+         * 将引用校验结果并入规则预检报告。
+         *
+         * @return 错误与警告的只读列表
+         */
         public List<RuleValidationIssue> getIssues() {
             return issues;
         }
 
+        /**
+         * 核对发布证据时识别依赖集合是否变化。
+         *
+         * @return 根据排序后的依赖信息生成的 SHA-256 摘要
+         */
         public String getDependencyDigest() {
             return dependencyDigest;
         }
 
+        /**
+         * 组装审批制品前判断是否存在阻断项。
+         *
+         * @return 至少有一条错误级别诊断时返回真
+         */
         public boolean hasErrors() {
             return issues.stream().anyMatch(issue -> "ERROR".equals(issue.getSeverity()));
         }

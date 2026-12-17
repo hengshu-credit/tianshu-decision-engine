@@ -32,6 +32,12 @@ public class JsonSchemaParser {
             .enable(DeserializationFeature.FAIL_ON_READING_DUP_TREE_KEY, DeserializationFeature.FAIL_ON_TRAILING_TOKENS,
                     DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS);
 
+    /**
+     * 从JSON对象结构生成可导入的业务字段。供 {@code parseObject} 使用。
+     *
+     * @param content 资源内容
+     * @return 解析后的JSON对象节点
+     */
     private JsonNode readObject(String content) {
         try {
             JsonNode value = JSON.readTree(content);
@@ -52,6 +58,10 @@ public class JsonSchemaParser {
      *   → data 的子字段：request_id, model_id, task_id, status, data(OBJECT)
      *   → data.data 的子字段：status, score, model_id, task_info, inference_info
      * → 所有字段均在同一个数据对象中，通过 parentFieldId 形成嵌套层级</p>
+     *
+     * @param jsonContent JSON内容
+     * @param objectCode 对象编码
+     * @return 已解析的对象
      */
     public ParsedObject parseObject(String jsonContent, String objectCode) {
         JsonNode json = readObject(jsonContent);
@@ -119,19 +129,34 @@ public class JsonSchemaParser {
 
     private long tempIdCounter = 1;
 
+    /**
+     * 为尚未持久化的字段分配临时标识。
+     *
+     * @return 仅供本次导入使用的临时字段标识
+     */
     private synchronized long generateTempFieldId() {
         return tempIdCounter++;
     }
 
     /**
      * 将 JSON 顶层键值解析为常量；数组和对象分别保存为 LIST 和 MAP 常量。
+     *
+     * @param jsonContent JSON内容
+     * @return 已解析的常量分组
      */
     public ParsedConstantGroup parseConstants(String jsonContent) {
         return parseConstants(jsonContent, "IMPORT", "导入的常量");
     }
 
     /**
+     * 从JSON原文读取待导入的常量定义。
      * Parse JSON key-value pairs without dropping structured values.
+     * <p>调用入口见 {@code RuleVariableService.importConstantsFromJson}。
+     *
+     * @param jsonContent JSON内容
+     * @param groupCode 分组编码
+     * @param groupLabel 分组标签
+     * @return 已解析的常量分组
      */
     public ParsedConstantGroup parseConstants(String jsonContent, String groupCode, String groupLabel) {
         JsonNode json = readObject(jsonContent);
@@ -156,6 +181,12 @@ public class JsonSchemaParser {
         return group;
     }
 
+    /**
+     * 根据JSON值推断对应的基本字段类型。供 {@code parseConstants} 使用。
+     *
+     * @param value 待解析的键值数据
+     * @return 由样本值推断的基本字段类型
+     */
     private String inferPrimitiveType(JsonNode value) {
         if (value == null) return "STRING";
         if (value.isBoolean()) return "BOOLEAN";

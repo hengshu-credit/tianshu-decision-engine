@@ -6,6 +6,9 @@ import sys
 
 
 def candidates(root):
+    """检查进程按路径遍历 root 下的 Python 源文件，仅解析语法树。跳过超限或无法解析的脚本，
+    返回最多 256 个同步入口候选，含定位信息、参数名和推测的输入方式，实际签名由 Worker 加载时确认。
+    """
     rows = []
     budget = 4 << 20
     for file in sorted(root.rglob("*.py")):
@@ -26,6 +29,9 @@ def candidates(root):
         module = ".".join(parts)
 
         def add(fn, target, kind, *, method=None, bound=False):
+            """从函数节点 fn 提取形参，给 rows 追加由 target 和 kind 标识的入口。工厂入口另记实例方法 method，
+            bound 为真时去掉已绑定的首个位置参数。忽略私有函数及超出候选上限的条目。
+            """
             if fn.name.startswith("_") or len(rows) >= 256:
                 return
             args = fn.args

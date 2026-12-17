@@ -37,6 +37,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicBoolean;
 
+/** 向 QL 执行器提供嵌套规则调用、版本选择与提前终止。进入根规则后绑定线程上下文，调用结束须在 finally 中退出会话。 */
 @Service
 public class RuleRuntimeInvoker {
     @Resource private RuleActionRuntimeService ruleActions;
@@ -91,6 +92,11 @@ public class RuleRuntimeInvoker {
     private final AtomicBoolean registered = new AtomicBoolean(false);
     private final ThreadLocal<RuleExecutionSession> currentSession = new ThreadLocal<>();
 
+    /**
+     * 在首次使用时向指定运行器注册规则调用与受控终止函数。
+     *
+     * @param runner 接收规则内置方法的QL执行器
+     */
     public void register(Express4Runner runner) {
         if (runner == null || !registered.compareAndSet(false, true)) {
             return;
@@ -109,10 +115,27 @@ public class RuleRuntimeInvoker {
         }
     }
 
+    /**
+     * 兼容只有规则编码和上下文的入口，按正式模式绑定根执行会话。
+     *
+     * @param ruleCode 规则编码，用于展示和兼容旧调用
+     * @param projectId 业务所属项目主键，空值表示全局
+     * @param projectCode 调用项目编码
+     * @param context 当前脚本的可写运行上下文
+     */
     public void enter(String ruleCode, Long projectId, String projectCode, Map<String, Object> context) {
         enter(ruleCode, projectId, projectCode, context, false);
     }
 
+    /**
+     * 为旧式调用构建临时规则描述，再按试算标识进入统一执行入口。
+     *
+     * @param ruleCode 规则编码，用于展示和兼容旧调用
+     * @param projectId 业务所属项目主键，空值表示全局
+     * @param projectCode 调用项目编码
+     * @param context 当前脚本的可写运行上下文
+     * @param testMode 是否使用试算执行路径
+     */
     public void enter(String ruleCode, Long projectId, String projectCode,
                       Map<String, Object> context, boolean testMode) {
         RuleDefinition definition = new RuleDefinition();
@@ -124,6 +147,15 @@ public class RuleRuntimeInvoker {
         enter(definition, projectCode, context, context, testMode);
     }
 
+    /**
+     * 使用定义所属项目和当前设计内容创建会话，分别保留可写字段与原始请求。
+     *
+     * @param definition 规则定义及其项目归属
+     * @param projectCode 调用项目编码
+     * @param values 本次运行共享的字段值映射
+     * @param originalInput 进入规则前保存的原始输入
+     * @param testMode 是否使用试算执行路径
+     */
     public void enter(RuleDefinition definition, String projectCode,
                       Map<String, Object> values, Map<String, Object> originalInput,
                       boolean testMode) {
@@ -131,6 +163,16 @@ public class RuleRuntimeInvoker {
                 values, originalInput, testMode, resolveDefinitionModelJson(definition));
     }
 
+    /**
+     * 用调用方已经选定的设计内容建立根会话，项目身份沿用定义归属。
+     *
+     * @param definition 规则定义及其项目归属
+     * @param projectCode 调用项目编码
+     * @param values 本次运行共享的字段值映射
+     * @param originalInput 进入规则前保存的原始输入
+     * @param testMode 是否使用试算执行路径
+     * @param modelJson 规则设计内容JSON
+     */
     public void enter(RuleDefinition definition, String projectCode,
                       Map<String, Object> values, Map<String, Object> originalInput,
                       boolean testMode, String modelJson) {
@@ -138,6 +180,16 @@ public class RuleRuntimeInvoker {
                 values, originalInput, testMode, modelJson);
     }
 
+    /**
+     * 允许当前执行项目与定义归属不同，按实际请求项目建立会话。
+     *
+     * @param definition 规则定义及其项目归属
+     * @param executionProjectId 根请求的实际执行项目主键
+     * @param projectCode 调用项目编码
+     * @param values 本次运行共享的字段值映射
+     * @param originalInput 进入规则前保存的原始输入
+     * @param testMode 是否使用试算执行路径
+     */
     public void enter(RuleDefinition definition, Long executionProjectId, String projectCode,
                       Map<String, Object> values, Map<String, Object> originalInput,
                       boolean testMode) {
@@ -145,6 +197,17 @@ public class RuleRuntimeInvoker {
                 testMode, resolveDefinitionModelJson(definition));
     }
 
+    /**
+     * 以当前字段投影确定根输出列表，绑定传入的模型和运行上下文。
+     *
+     * @param definition 规则定义及其项目归属
+     * @param executionProjectId 根请求的实际执行项目主键
+     * @param projectCode 调用项目编码
+     * @param values 本次运行共享的字段值映射
+     * @param originalInput 进入规则前保存的原始输入
+     * @param testMode 是否使用试算执行路径
+     * @param modelJson 规则设计内容JSON
+     */
     public void enter(RuleDefinition definition, Long executionProjectId, String projectCode,
                       Map<String, Object> values, Map<String, Object> originalInput,
                       boolean testMode, String modelJson) {
@@ -153,6 +216,18 @@ public class RuleRuntimeInvoker {
                 null, null);
     }
 
+    /**
+     * 恢复请求时沿用已分配的根追踪号，其他配置与普通执行入口一致。
+     *
+     * @param definition 规则定义及其项目归属
+     * @param executionProjectId 根请求的实际执行项目主键
+     * @param projectCode 调用项目编码
+     * @param values 本次运行共享的字段值映射
+     * @param originalInput 进入规则前保存的原始输入
+     * @param testMode 是否使用试算执行路径
+     * @param modelJson 规则设计内容JSON
+     * @param rootTraceId 根执行追踪标识
+     */
     public void enter(RuleDefinition definition, Long executionProjectId, String projectCode,
                       Map<String, Object> values, Map<String, Object> originalInput,
                       boolean testMode, String modelJson, String rootTraceId) {
@@ -161,6 +236,18 @@ public class RuleRuntimeInvoker {
                 null, rootTraceId);
     }
 
+    /**
+     * 以制品冻结的输出字段及依赖建立会话，避免运行中重读工作区字段。
+     *
+     * @param definition 规则定义及其项目归属
+     * @param executionProjectId 根请求的实际执行项目主键
+     * @param projectCode 调用项目编码
+     * @param values 本次运行共享的字段值映射
+     * @param originalInput 进入规则前保存的原始输入
+     * @param testMode 是否使用试算执行路径
+     * @param modelJson 规则设计内容JSON
+     * @param runtimeSnapshot 本次规则绑定的冻结制品依赖
+     */
     public void enterArtifact(RuleDefinition definition, Long executionProjectId, String projectCode,
                               Map<String, Object> values, Map<String, Object> originalInput,
                               boolean testMode, String modelJson,
@@ -170,6 +257,17 @@ public class RuleRuntimeInvoker {
                         ? Collections.emptyList() : runtimeSnapshot.getOutputFields()), runtimeSnapshot, null);
     }
 
+    /**
+     * 为试算目标使用单独解析的输出定义，提前终止时也按此次试算结果收集输出。
+     *
+     * @param definition 规则定义及其项目归属
+     * @param executionProjectId 根请求的实际执行项目主键
+     * @param projectCode 调用项目编码
+     * @param values 本次运行共享的字段值映射
+     * @param originalInput 进入规则前保存的原始输入
+     * @param modelJson 规则设计内容JSON
+     * @param outputFields 已解析的输出字段
+     */
     public void enterTest(RuleDefinition definition, Long executionProjectId, String projectCode,
                           Map<String, Object> values, Map<String, Object> originalInput, String modelJson,
                           List<RuleDefinitionOutputField> outputFields) {
@@ -177,6 +275,19 @@ public class RuleRuntimeInvoker {
                 true, modelJson, resolveOutputScriptNames(outputFields), null, null);
     }
 
+    /**
+     * 在恢复制品执行时同时绑定冻结依赖和原始根追踪号，保证嵌套调用归属一致。
+     *
+     * @param definition 规则定义及其项目归属
+     * @param executionProjectId 根请求的实际执行项目主键
+     * @param projectCode 调用项目编码
+     * @param values 本次运行共享的字段值映射
+     * @param originalInput 进入规则前保存的原始输入
+     * @param testMode 是否使用试算执行路径
+     * @param modelJson 规则设计内容JSON
+     * @param runtimeSnapshot 本次规则绑定的冻结制品依赖
+     * @param rootTraceId 根执行追踪标识
+     */
     public void enterArtifact(RuleDefinition definition, Long executionProjectId, String projectCode,
                               Map<String, Object> values, Map<String, Object> originalInput,
                               boolean testMode, String modelJson,
@@ -187,6 +298,20 @@ public class RuleRuntimeInvoker {
                         ? Collections.emptyList() : runtimeSnapshot.getOutputFields()), runtimeSnapshot, rootTraceId);
     }
 
+    /**
+     * 创建根追踪帧并登记恢复身份，保存外层会话、绑定运行值与事件回调，退出时须由 exit 成对释放。
+     *
+     * @param definition 规则定义及其项目归属
+     * @param executionProjectId 根请求的实际执行项目主键
+     * @param projectCode 调用项目编码
+     * @param values 本次运行共享的字段值映射
+     * @param originalInput 进入规则前保存的原始输入
+     * @param testMode 是否使用试算执行路径
+     * @param modelJson 规则设计内容JSON
+     * @param rootOutputScriptNames 提前终止时需要收集的根输出脚本名
+     * @param runtimeSnapshot 本次规则绑定的冻结制品依赖
+     * @param forcedRootTraceId 恢复时指定的根追踪号，空时生成
+     */
     private void enterInternal(RuleDefinition definition, Long executionProjectId, String projectCode,
                                Map<String, Object> values, Map<String, Object> originalInput,
                                boolean testMode, String modelJson,
@@ -255,25 +380,50 @@ public class RuleRuntimeInvoker {
         RuntimeContextBridge.setRuleContext(ruleContext, Collections.<String>emptyList());
     }
 
+    /**
+     * 供变量解析和子规则调用复用当前线程上下文。
+     *
+     * @return 活动会话，未进入规则时为空
+     */
     public RuleExecutionSession currentSession() {
         return currentSession.get();
     }
 
+    /**
+     * 在已绑定会话上调整表达式追踪开关，不改变执行身份。
+     *
+     * @param traceEnabled 是否采集追踪明细
+     */
     public void setTraceEnabled(boolean traceEnabled) {
         RuleExecutionSession session = currentSession.get();
         if (session != null) session.setTraceEnabled(traceEnabled);
     }
 
+    /**
+     * 为回溯执行标记离线模式，供来源取值逻辑决定是否允许请求真实资源。
+     *
+     * @param offlineReplay 是否使用离线回放策略
+     */
     public void setOfflineReplay(boolean offlineReplay) {
         RuleExecutionSession session = currentSession.get();
         if (session != null) session.setOfflineReplay(offlineReplay);
     }
 
+    /**
+     * 将当前来源调用的策略与授权上下文保存到会话，供子规则沿用。
+     *
+     * @param options 本次变量取值及调用策略
+     */
     public void setSourceExecutionPolicy(VariableResolveOptions options) {
         RuleExecutionSession session = currentSession.get();
         if (session != null) session.setSourceExecutionPolicy(options);
     }
 
+    /**
+     * 结束根调用前汇总状态、耗时与表达式追踪，将根标识和可选的追踪树写回结果。
+     *
+     * @param result 本次规则运行的结果对象
+     */
     public void completeRoot(RuleResult result) {
         RuleExecutionSession session = currentSession.get();
         if (session == null || result == null) {
@@ -291,6 +441,7 @@ public class RuleRuntimeInvoker {
         result.setTraces(session.isTraceEnabled() ? Collections.<Object>singletonList(rootTrace) : null);
     }
 
+    /** 关闭当前请求的上下文，恢复前一层会话。最外层退出时移除线程绑定。 */
     public void exit() {
         RuleExecutionSession session = currentSession.get();
         if (session == null) return;
@@ -299,32 +450,78 @@ public class RuleRuntimeInvoker {
         else currentSession.set(session.getPreviousSession());
     }
 
+    /**
+     * 兼容按编码调用子规则的历史脚本，新的关联应使用定义主键。
+     *
+     * @param ruleCode 规则编码，用于展示和兼容旧调用
+     * @return 子规则的业务输出
+     */
     public Object executeRule(String ruleCode) {
         return doExecuteRule(ruleCode);
     }
 
+    /**
+     * 执行旧式编码引用的子规则并取指定结果。
+     *
+     * @param ruleCode 规则编码，用于展示和兼容旧调用
+     * @param outputField 需要读取的返回字段名
+     * @return 命中的输出字段值，结果缺失时为空
+     */
     public Object executeRuleField(String ruleCode, String outputField) {
         Object result = doExecuteRule(ruleCode);
         return extractOutput(result, outputField);
     }
 
+    /**
+     * 按稳定定义主键执行子规则，避免规则编码修改影响引用。
+     *
+     * @param ruleId 脚本传入的规则定义主键文本
+     * @return 子规则的执行结果
+     */
     public Object executeRuleById(String ruleId) {
         return doExecuteRule(parseRuleId(ruleId), null);
     }
 
+    /**
+     * 按定义主键执行目标规则并读取一个字段。
+     *
+     * @param ruleId 脚本传入的规则定义主键文本
+     * @param outputField 需要读取的返回字段名
+     * @return 所选输出的值，未取得时为空
+     */
     public Object executeRuleFieldById(String ruleId, String outputField) {
         Object result = doExecuteRule(parseRuleId(ruleId), null);
         return extractOutput(result, outputField);
     }
 
+    /**
+     * 按子规则主键与业务版本绑定定位确切的执行快照。
+     *
+     * @param ruleId 脚本传入的规则定义主键文本
+     * @param bindingId 目标规则的业务版本绑定主键
+     * @return 指定版本的业务输出
+     */
     public Object executeRuleVersionById(String ruleId, String bindingId) {
         return doExecuteRule(parseRuleId(ruleId), null, parseRuleId(bindingId));
     }
 
+    /**
+     * 运行指定绑定版本后提取子规则的单个字段。
+     *
+     * @param ruleId 脚本传入的规则定义主键文本
+     * @param bindingId 目标规则的业务版本绑定主键
+     * @param field 待提取的输出字段名
+     * @return 所选版本的对应输出值
+     */
     public Object executeRuleVersionFieldById(String ruleId, String bindingId, String field) {
         return extractOutput(executeRuleVersionById(ruleId, bindingId), field);
     }
 
+    /**
+     * 脚本要求结束所有规则时抛出受控终止信号，根执行层负责收集已有输出。
+     *
+     * @return 此入口通过终止信号离开，不会正常返回
+     */
     public Object terminateAllRules() {
         if (currentSession.get() == null) {
             throw new IllegalStateException("terminateAllRules 只能在规则执行过程中调用");
@@ -332,6 +529,11 @@ public class RuleRuntimeInvoker {
         throw new RuleTerminationSignal();
     }
 
+    /**
+     * 提前终止时按根规则的输出声明从现有上下文提取结果。
+     *
+     * @return 已写入的根输出，无活动会话时为空映射
+     */
     public Map<String, Object> collectTerminationResult() {
         RuleExecutionSession session = currentSession.get();
         if (session == null) {
@@ -341,6 +543,13 @@ public class RuleRuntimeInvoker {
                 session.getValues(), session.getRootOutputScriptNames());
     }
 
+    /**
+     * 从子规则的映射结果提取指定字段，未指定字段时沿用完整结果。
+     *
+     * @param result 子规则执行结果
+     * @param outputField 需要读取的返回字段名
+     * @return 匹配值或可直接返回的结果
+     */
     private Object extractOutput(Object result, String outputField) {
         if (!hasText(outputField) || result == null) {
             return result;
@@ -354,14 +563,35 @@ public class RuleRuntimeInvoker {
         return null;
     }
 
+    /**
+     * 将历史编码调用交由统一子规则执行路径处理。
+     *
+     * @param ruleCode 规则编码，用于展示和兼容旧调用
+     * @return 调用返回的业务结果
+     */
     private Object doExecuteRule(String ruleCode) {
         return doExecuteRule(null, ruleCode);
     }
 
+    /**
+     * 未指定固定版本时执行当前目标规则，保留主键与历史编码两种入口。
+     *
+     * @param definitionId 规则定义主键
+     * @param ruleCode 规则编码，用于展示和兼容旧调用
+     * @return 子规则结果
+     */
     private Object doExecuteRule(Long definitionId, String ruleCode) {
         return doExecuteRule(definitionId, ruleCode, null);
     }
 
+    /**
+     * 解析导入制品的显式映射或当前可用版本，核对授权及递归调用环后进入子规则。完成时恢复父规则现场。
+     *
+     * @param definitionId 规则定义主键
+     * @param ruleCode 规则编码，用于展示和兼容旧调用
+     * @param bindingId 目标规则的业务版本绑定主键
+     * @return 本次子规则的业务输出
+     */
     private Object doExecuteRule(Long definitionId, String ruleCode, Long bindingId) {
         if (definitionId == null && !hasText(ruleCode)) {
             throw new IllegalArgumentException("调用规则标识不能为空");
@@ -570,6 +800,14 @@ public class RuleRuntimeInvoker {
         }
     }
 
+    /**
+     * 为旧脚本按编码与当前项目范围选取发布记录。
+     *
+     * @param ruleCode 规则编码，用于展示和兼容旧调用
+     * @param projectId 业务所属项目主键，空值表示全局
+     * @param projectCode 调用项目编码
+     * @return 可用的正式规则记录
+     */
     private RulePublished findPublishedRule(String ruleCode, Long projectId, String projectCode) {
         LambdaQueryWrapper<RulePublished> wrapper = new LambdaQueryWrapper<RulePublished>()
                 .eq(RulePublished::getRuleCode, ruleCode)
@@ -578,6 +816,14 @@ public class RuleRuntimeInvoker {
         return publishedMapper.selectOne(wrapper);
     }
 
+    /**
+     * 按定义主键和执行作用域定位子规则正式版本。
+     *
+     * @param definitionId 规则定义主键
+     * @param projectId 业务所属项目主键，空值表示全局
+     * @param projectCode 调用项目编码
+     * @return 目标规则在授权范围内的发布记录
+     */
     private RulePublished findPublishedRule(Long definitionId, Long projectId, String projectCode) {
         LambdaQueryWrapper<RulePublished> wrapper = new LambdaQueryWrapper<RulePublished>()
                 .eq(RulePublished::getDefinitionId, definitionId)
@@ -586,6 +832,13 @@ public class RuleRuntimeInvoker {
         return publishedMapper.selectOne(wrapper);
     }
 
+    /**
+     * 将当前项目授权约束加入发布查询，机构调用沿用根执行项目。
+     *
+     * @param wrapper 待限定范围的发布记录查询
+     * @param projectId 业务所属项目主键，空值表示全局
+     * @param projectCode 调用项目编码
+     */
     private void applyProjectScope(LambdaQueryWrapper<RulePublished> wrapper,
                                    Long projectId, String projectCode) {
         var caller = VariableResolveOptions.currentProjectAuthContext();
@@ -596,6 +849,13 @@ public class RuleRuntimeInvoker {
         }
     }
 
+    /**
+     * 在试算路径中按规则编码查找可见定义。
+     *
+     * @param ruleCode 规则编码，用于展示和兼容旧调用
+     * @param projectId 业务所属项目主键，空值表示全局
+     * @return 找到的试算定义，未匹配时为空
+     */
     private RuleDefinition findDefinitionForTest(String ruleCode, Long projectId) {
         if (!hasText(ruleCode)) {
             return null;
@@ -610,6 +870,12 @@ public class RuleRuntimeInvoker {
         return definitionService.getOne(wrapper, false);
     }
 
+    /**
+     * 从直接输入字段提取取值阶段依赖的脚本名。
+     *
+     * @param fields 本次规则直接使用的输入定义
+     * @return 去重后的必要输入名称
+     */
     private Set<String> requiredInputNames(List<RuleDefinitionInputField> fields) {
         Set<String> names = new LinkedHashSet<>();
         if (fields == null) return names;
@@ -621,6 +887,14 @@ public class RuleRuntimeInvoker {
         return names;
     }
 
+    /**
+     * 在试算时按模型原文和项目范围分析当前规则直接读取的字段。
+     *
+     * @param modelJson 规则设计内容JSON
+     * @param modelType 设计器模型类型
+     * @param projectId 业务所属项目主键，空值表示全局
+     * @return 直接输入字段列表，无法解析来源时可为空列表
+     */
     private List<RuleDefinitionInputField> directInputFields(
             String modelJson, String modelType, Long projectId) {
         if (ruleFieldAnalyzer == null || modelJson == null || modelJson.trim().isEmpty()) {
@@ -629,6 +903,15 @@ public class RuleRuntimeInvoker {
         return ruleFieldAnalyzer.resolveDirectModelInputFields(modelJson, modelType, projectId);
     }
 
+    /**
+     * 依据制品与规则类型提取当前层直接输入，避免把嵌套规则字段重复算到父层。
+     *
+     * @param modelJson 规则设计内容JSON
+     * @param snapshot 当前版本的冻结执行快照
+     * @param fallback 缺少分析器时可用的输入列表
+     * @param definitionModelType 定义中的设计器类型
+     * @return 基于冻结定义选出的直接输入字段
+     */
     private List<RuleDefinitionInputField> frozenDirectInputFields(
             String modelJson, ArtifactRuntimeSnapshotService.RuntimeSnapshot snapshot,
             List<RuleDefinitionInputField> fallback, String definitionModelType) {
@@ -639,6 +922,13 @@ public class RuleRuntimeInvoker {
                                 ? definitionModelType : snapshot.getModelType(), snapshot);
     }
 
+    /**
+     * 区分实时与冻结来源，构造数据对象字段到变量的解析计划。
+     *
+     * @param runtimeSnapshot 本次规则绑定的冻结制品依赖
+     * @param directFields 当前层直接访问的字段
+     * @return 本层需要的对象引用计划
+     */
     private DataObjectFieldReferenceResolver.ReferencePlan referencePlan(
             ArtifactRuntimeSnapshotService.RuntimeSnapshot runtimeSnapshot,
             List<RuleDefinitionInputField> directFields) {
@@ -653,6 +943,12 @@ public class RuleRuntimeInvoker {
                 runtimeSnapshot.getVariables());
     }
 
+    /**
+     * 根据规则当前定义收集终止时需要返回的字段名。
+     *
+     * @param definitionId 规则定义主键
+     * @return 非空输出脚本名列表
+     */
     private List<String> resolveOutputScriptNames(Long definitionId) {
         if (definitionService == null || definitionId == null) {
             return Collections.emptyList();
@@ -670,6 +966,12 @@ public class RuleRuntimeInvoker {
         return names;
     }
 
+    /**
+     * 依据本次提供的输出投影收集名称，适用于试算与制品路径。
+     *
+     * @param fields 当前运行版本的输出字段
+     * @return 输出字段在上下文中的脚本名
+     */
     private List<String> resolveOutputScriptNames(List<RuleDefinitionOutputField> fields) {
         if (fields == null || fields.isEmpty()) return Collections.emptyList();
         List<String> names = new java.util.ArrayList<>();
@@ -681,6 +983,12 @@ public class RuleRuntimeInvoker {
         return names;
     }
 
+    /**
+     * 为嵌套执行补充项目展示信息。
+     *
+     * @param projectId 业务所属项目主键，空值表示全局
+     * @return 项目编码，缺少主键或记录时为空
+     */
     private String resolveProjectCode(Long projectId) {
         if (projectId == null) {
             return null;
@@ -689,11 +997,30 @@ public class RuleRuntimeInvoker {
         return project == null ? null : project.getProjectCode();
     }
 
+    /**
+     * 进入规则时按层级创建新追踪帧，根帧不需要父标识。
+     *
+     * @param definition 规则定义及其项目归属
+     * @param projectCode 调用项目编码
+     * @param parentTraceId 父规则追踪标识，根执行时为空
+     * @param modelJson 规则设计内容JSON
+     * @return 带执行范围的初始追踪记录
+     */
     private RuleTraceFrame createTraceFrame(RuleDefinition definition, String projectCode,
                                             String parentTraceId, String modelJson) {
         return createTraceFrame(definition, projectCode, parentTraceId, modelJson, null);
     }
 
+    /**
+     * 登记或沿用给定追踪身份，补充规则类型、归属和模型快照。
+     *
+     * @param definition 规则定义及其项目归属
+     * @param projectCode 调用项目编码
+     * @param parentTraceId 父规则追踪标识，根执行时为空
+     * @param modelJson 规则设计内容JSON
+     * @param forcedTraceId 需要复用的追踪号，空时生成
+     * @return 可挂到父级调用树的追踪帧
+     */
     private RuleTraceFrame createTraceFrame(RuleDefinition definition, String projectCode,
                                             String parentTraceId, String modelJson,
                                             String forcedTraceId) {
@@ -726,6 +1053,12 @@ public class RuleRuntimeInvoker {
         return trace;
     }
 
+    /**
+     * 未直接指定模型原文时查询规则的当前工作区。
+     *
+     * @param definition 规则定义及其项目归属
+     * @return 规则设计 JSON，未保存时为空
+     */
     private String resolveDefinitionModelJson(RuleDefinition definition) {
         if (definitionService == null || definition == null || definition.getId() == null) {
             return null;
@@ -734,6 +1067,12 @@ public class RuleRuntimeInvoker {
         return content == null ? null : content.getModelJson();
     }
 
+    /**
+     * 优先沿用项目已分配的追踪范围码，缺失时按项目主键生成。
+     *
+     * @param projectId 业务所属项目主键，空值表示全局
+     * @return 构造追踪标识所需的项目范围码
+     */
     private String resolveTraceScopeCode(Long projectId) {
         if (projectService != null) {
             RuleProject project = projectService.getById(projectId);
@@ -744,6 +1083,12 @@ public class RuleRuntimeInvoker {
         return TraceIdGenerator.projectScopeCode(projectId);
     }
 
+    /**
+     * 将运行时写回值沿点分路径写入当前上下文，缺少中间对象时创建映射。
+     *
+     * @param path 相对于根上下文的字段路径
+     * @param value 需要写入的实际值
+     */
     @SuppressWarnings("unchecked")
     private void writeRuntimeValue(String path, Object value) {
         RuleExecutionSession session = currentSession.get();
@@ -768,6 +1113,13 @@ public class RuleRuntimeInvoker {
         }
     }
 
+    /**
+     * 报告循环调用时串联当前栈与即将进入的规则。
+     *
+     * @param stack 当前规则调用栈
+     * @param next 下一个规则标识
+     * @return 便于定位循环的调用顺序文本
+     */
     private static String buildCyclePath(Deque<String> stack, String next) {
         StringBuilder sb = new StringBuilder();
         boolean started = false;
@@ -785,10 +1137,22 @@ public class RuleRuntimeInvoker {
         return sb.toString();
     }
 
+    /**
+     * 在解析规则编码与字段路径前检查非空内容。
+     *
+     * @param value 待检查文本
+     * @return 输入是否为有效非空白文本
+     */
     private static boolean hasText(String value) {
         return value != null && !value.trim().isEmpty();
     }
 
+    /**
+     * 把脚本参数转换为规则或绑定的主键，空白或格式错误时报告调用问题。
+     *
+     * @param value 脚本携带的主键文本
+     * @return 解析出的长整型标识
+     */
     private static Long parseRuleId(String value) {
         if (!hasText(value)) {
             throw new IllegalArgumentException("调用规则ID不能为空");

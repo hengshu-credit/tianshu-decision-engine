@@ -10,6 +10,7 @@ import java.math.BigDecimal;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
+/** 从用户提供的 Java 源码解析实体字段与常量，保持声明中的字段名。 */
 @Component
 public class JavaEntityParser {
 
@@ -75,6 +76,9 @@ public class JavaEntityParser {
      * <p>字段展示名（fieldLabel）优先取自：{@code @ApiModelProperty} 的 value/notes（或首个字符串参数） &gt;
      * 紧邻的 JavaDoc 首行 &gt; 独立行 {@code //} 注释 &gt; 行尾 {@code //} &gt; 字段名。
      * 局限：多行字段声明、注释中含未配对大括号、与解析顺序不一致的写法可能解析不准。</p>
+     *
+     * @param javaSource Java来源
+     * @return 已解析的对象列表
      */
     public List<ParsedObject> parseEntities(String javaSource) {
         List<ParsedObject> results = new ArrayList<>();
@@ -121,6 +125,11 @@ public class JavaEntityParser {
 
     /**
      * 与 cleaned 块下标对齐，取仍保留行注释的类体用于扫描文档/注解；类名不一致时退回 cleaned 体（无展示名线索）。
+     *
+     * @param cleanedBlock 已去除干扰内容的类声明区段
+     * @param strippedBlocks 去除后的块
+     * @param index 当前处理位置的下标
+     * @return 用于提取字段说明的类声明正文
      */
     private String resolveLabelScanBody(ClassBlock cleanedBlock, List<ClassBlock> strippedBlocks, int index) {
         if (strippedBlocks == null || index >= strippedBlocks.size()) {
@@ -136,6 +145,9 @@ public class JavaEntityParser {
     /**
      * 按源码顺序扫描类体，为每个实例字段解析展示名。
      * 优先级：ApiModelProperty &gt; JavaDoc 首行 &gt; 独立 // 行 &gt; 行尾 //。
+     *
+     * @param classBody 类请求体
+     * @return 按声明顺序排列的字段标签
      */
     private List<String> extractFieldLabelsInDeclarationOrder(String classBody) {
         List<String> labels = new ArrayList<>();
@@ -206,6 +218,9 @@ public class JavaEntityParser {
 
     /**
      * 从 @ApiModelProperty(...) 中取 value/notes 或首个字符串字面量作为展示名。
+     *
+     * @param line 当前处理的文本行
+     * @return 接口模型属性标签，无可用值时返回 null
      */
     private String extractApiModelPropertyLabel(String line) {
         Matcher start = API_MODEL_PROPERTY_ANNO.matcher(line);
@@ -243,6 +258,9 @@ public class JavaEntityParser {
 
     /**
      * 取 JavaDoc 块中第一行有效描述（跳过空行与仅含 * 的行）。
+     *
+     * @param javaDocBlock 解析到的Java字段说明文本
+     * @return 有效Java文档行，无可用值时返回 null
      */
     private String firstMeaningfulJavaDocLine(String javaDocBlock) {
         if (javaDocBlock == null) {
@@ -262,6 +280,15 @@ public class JavaEntityParser {
         return null;
     }
 
+    /**
+     * 选取首个非空名称。供 {@code extractFieldLabelsInDeclarationOrder} 使用。
+     *
+     * @param a 第一个比较或组合项
+     * @param b 第二个比较或组合项
+     * @param c 输入文本
+     * @param d 输入文本
+     * @return 非空，无可用值时返回 null
+     */
     private String firstNonEmpty(String a, String b, String c, String d) {
         if (a != null && !a.isEmpty()) {
             return a;
@@ -280,6 +307,9 @@ public class JavaEntityParser {
 
     /**
      * 仅移除块注释，保留行注释，便于大括号配对且仍能读取 // 说明。
+     *
+     * @param source 原始数据
+     * @return 只去除块注释后的Java源码
      */
     private String removeBlockCommentsOnly(String source) {
         return stripComments(source, false);
@@ -288,6 +318,9 @@ public class JavaEntityParser {
     /**
      * 解析 {@code static final} 常量：支持跨行的数组 / {@code new Type[]\{\}} / {@code List.of}、{@code Arrays.asList}、{@code Map.of} 等。
      * 不执行复杂表达式；无法识别为确定字面量时拒绝导入，避免错误常量值。
+     *
+     * @param javaSource Java来源
+     * @return 已解析的常量分组
      */
     public ParsedConstantGroup parseConstants(String javaSource) {
         String cleaned = removeComments(javaSource);
@@ -333,6 +366,10 @@ public class JavaEntityParser {
 
     /**
      * 从 {@code =} 后截取初始化表达式直到顶层分号（忽略字符串与括号嵌套内的分号）。
+     *
+     * @param s 输入文本
+     * @param from 起始位置
+     * @return 初始化表达式范围，无可用值时返回 null
      */
     private InitSpan extractConstantInitializer(String s, int from) {
         if (from > s.length()) {
@@ -384,6 +421,10 @@ public class JavaEntityParser {
 
     /**
      * 将常见集合/数组字面量转为 JSON 文本便于存储与消费；无法结构化时退回标量清洗或原文。
+     *
+     * @param rawType 原始类型
+     * @param rawInit 原始初始
+     * @return 常量初始化器
      */
     private String normalizeConstantInitializer(String rawType, String rawInit) {
         String init = rawInit == null ? "" : rawInit.trim();
@@ -460,6 +501,9 @@ public class JavaEntityParser {
 
     /**
      * {@code Map.of} 或与数组相同的 {@code k,v,k2,v2} 逗号分隔键值对。
+     *
+     * @param inner 内部
+     * @return 按初始化语句还原的键值映射
      */
     private String mapInitializerBodyToJsonObject(String inner) {
         List<String> parts = splitTopLevelComma(inner);
@@ -481,6 +525,12 @@ public class JavaEntityParser {
         return o.toJSONString();
     }
 
+    /**
+     * 将Java数组初始化表达式转换成JSON数组。供 {@code normalizeConstantInitializer} 使用。
+     *
+     * @param block Java数组初始化片段
+     * @return 解析后的JSON数组
+     */
     private JSONArray parseBraceArrayToJsonArray(String block) {
         block = block.trim();
         if (!block.startsWith("{") || !block.endsWith("}")) {
@@ -491,6 +541,9 @@ public class JavaEntityParser {
 
     /**
      * 仅当每一项均为字面量（或 null）时返回数组；否则返回 null。
+     *
+     * @param inner 内部
+     * @return 解析后的JSON数组
      */
     private JSONArray parseCommaSeparatedLiteralsToJsonArray(String inner) {
         List<String> parts = splitTopLevelComma(inner);
@@ -510,6 +563,9 @@ public class JavaEntityParser {
 
     /**
      * 在忽略字符串与嵌套括号的前提下，按顶层逗号拆分。
+     *
+     * @param s 输入文本
+     * @return 按最外层逗号切分的表达式列表
      */
     private List<String> splitTopLevelComma(String s) {
         List<String> out = new ArrayList<>();
@@ -563,6 +619,9 @@ public class JavaEntityParser {
 
     /**
      * 解析 Java 字面量；非常量表达式返回 null。
+     *
+     * @param part 部分
+     * @return Java字面量或表达式，无可用值时返回 null
      */
     private Object parseJavaLiteralOrExpression(String part) {
         String p = part.trim();
@@ -588,6 +647,12 @@ public class JavaEntityParser {
         return null;
     }
 
+    /**
+     * 解析Java双引号字符串中的转义内容。供 {@code parseJavaLiteralOrExpression} 使用。
+     *
+     * @param part 部分
+     * @return 解码后的字符串
+     */
     private String parseJavaDoubleQuotedStringValue(String part) {
         if (!part.startsWith("\"")) {
             return null;
@@ -642,6 +707,13 @@ public class JavaEntityParser {
         return null;
     }
 
+    /**
+     * 跳过字符串内容查找配对的右括号。供 {@code normalizeConstantInitializer} 使用。
+     *
+     * @param s 输入文本
+     * @param openIdx 打开下标
+     * @return 与起始符配对的结束符下标
+     */
     private int indexOfMatchingParen(String s, int openIdx) {
         int depth = 0;
         boolean inStr = false;
@@ -673,6 +745,13 @@ public class JavaEntityParser {
         return -1;
     }
 
+    /**
+     * 定位当前类或初始化区段的结束位置。供 {@code normalizeConstantInitializer} 使用。
+     *
+     * @param s 输入文本
+     * @param openIdx 打开下标
+     * @return 与起始符配对的结束符下标
+     */
     private int indexOfMatchingBrace(String s, int openIdx) {
         int depth = 0;
         boolean inStr = false;
@@ -706,6 +785,11 @@ public class JavaEntityParser {
 
     /**
      * 常量变量类型：JSON 数组 → LIST，JSON 对象 → MAP，否则按 Java 标量类型映射。
+     *
+     * @param rawType 原始类型
+     * @param stored 已保存的值
+     * @param rawInit 原始初始
+     * @return 常量对应的业务类型
      */
     private String mapConstantConstType(String rawType, String stored, String rawInit) {
         String st = stored == null ? "" : stored.trim();
@@ -729,16 +813,29 @@ public class JavaEntityParser {
         return mapSimpleType(t.contains("<") ? t.substring(0, t.indexOf('<')) : t);
     }
 
+    /** Java实体使用的初始化表达式范围。 */
     private static final class InitSpan {
         final String text;
         final int nextIndex;
 
+        /**
+         * 构造初始化表达式范围，供Java实体使用。
+         *
+         * @param text 输入文本
+         * @param nextIndex 下一个索引
+         */
         InitSpan(String text, int nextIndex) {
             this.text = text;
             this.nextIndex = nextIndex;
         }
     }
 
+    /**
+     * 根据声明确定导入字段的业务类型。供 {@code parseEntities} 使用。
+     *
+     * @param rawType 原始类型
+     * @param field 当前处理的字段
+     */
     private void resolveType(String rawType, ParsedField field) {
         rawType = rawType.replaceAll("\\s*\\[\\s*\\]", "[]").trim();
         if (rawType.endsWith("[]")) {
@@ -780,12 +877,23 @@ public class JavaEntityParser {
         }
     }
 
+    /**
+     * 映射常见Java基础类型。供 {@code resolveType} 使用。
+     *
+     * @param javaType Java类型
+     * @return 简单类型
+     */
     private String mapSimpleType(String javaType) {
         if (javaType == null) return "STRING";
         String simple = javaType.contains(".") ? javaType.substring(javaType.lastIndexOf('.') + 1) : javaType;
         return TYPE_MAP.getOrDefault(simple, "OBJECT");
     }
 
+    /**
+     * 按类型关联解析出的嵌套字段定义。供 {@code parseEntities} 使用。
+     *
+     * @param objects 对象
+     */
     private void linkNestedObjects(List<ParsedObject> objects) {
         Set<String> knownCodes = new HashSet<>();
         for (ParsedObject obj : objects) {
@@ -806,10 +914,23 @@ public class JavaEntityParser {
         }
     }
 
+    /**
+     * 忽略源文件中不参与声明的注释。供 {@code parseEntities} 使用。
+     *
+     * @param source 原始数据
+     * @return 排除注释后的Java源码
+     */
     private String removeComments(String source) {
         return stripComments(source, true);
     }
 
+    /**
+     * 清理解析范围内的注释文本。供 {@code removeComments} 使用。
+     *
+     * @param source 原始数据
+     * @param removeLineComments 是否移除行注释
+     * @return 排除注释后的Java源码
+     */
     private String stripComments(String source, boolean removeLineComments) {
         if (source == null) return "";
         StringBuilder result = new StringBuilder();
@@ -839,6 +960,12 @@ public class JavaEntityParser {
         return result.toString();
     }
 
+    /**
+     * 提取可独立解析的Java类声明区段。供 {@code parseEntities} 使用。
+     *
+     * @param source 原始数据
+     * @return 类声明区段列表
+     */
     private List<ClassBlock> extractClassBlocks(String source) {
         List<ClassBlock> blocks = new ArrayList<>();
         Matcher classMatcher = CLASS_PATTERN.matcher(source);
@@ -861,9 +988,16 @@ public class JavaEntityParser {
         return blocks;
     }
 
+    /** Java实体使用的类声明区段。 */
     private static class ClassBlock {
         final String className;
         final String body;
+        /**
+         * 构造类声明区段，供Java实体使用。
+         *
+         * @param className 类名
+         * @param body 请求内容
+         */
         ClassBlock(String className, String body) {
             this.className = className;
             this.body = body;

@@ -148,8 +148,11 @@ public class RuleDesignerService {
     }
 
     /**
-     * 区分任务异常与模型诊断。正常产出报告即为 SUCCEEDED，抛出异常才记为 FAILED。
-     * 先写结果再公布终态，最后唤醒等待方，断开的 HTTP 连接不影响后续查询。
+     * 区分任务异常与模型诊断。正常产出报告即为 SUCCEEDED，抛出异常才记为 FAILED。先写结果再公布终态，最后唤醒等待方，断开的 HTTP 连接不影响后续查询。
+     *
+     * @param task 当前后台编译任务及其状态快照
+     * @param revision 操作所针对的规则修订
+     * @param onComplete 编译任务结束后的通知回调
      */
     private void runCompileTask(CompileTask task, RuleRevision revision, Consumer<RuleDesignerCompileTaskResponse> onComplete) {
         task.startedAt = System.currentTimeMillis();
@@ -307,6 +310,11 @@ public class RuleDesignerService {
         return response;
     }
 
+    /**
+     * 校验设计器提交的模型载荷，缺失或不满足约束时拒绝后续编译。
+     *
+     * @param request 本次设计器的模型和编辑来源
+     */
     private void requirePayload(RuleDesignerCompileRequest request) {
         if (request == null || request.getModelJson() == null || request.getModelJson().isBlank()
                 || ((request.getSourceType() == null) != (request.getSourceId() == null))) {
@@ -341,8 +349,9 @@ public class RuleDesignerService {
     }
 
     /**
-     * 在提交、开始和结束时刷新共享快照及过期时间。Redis 不可用时仅本机可读，
-     * 跨实例调用方需处理任务查不到的情况。
+     * 在提交、开始和结束时刷新共享快照及过期时间。Redis 不可用时仅本机可读，跨实例调用方需处理任务查不到的情况。
+     *
+     * @param task 当前后台编译任务及其状态快照
      */
     private void persistCompileTask(CompileTask task) {
         if (task == null) return;
@@ -396,10 +405,22 @@ public class RuleDesignerService {
         }
     }
 
+    /**
+     * 为分布式编译状态查询定位 Redis 存储项。
+     *
+     * @param taskId 异步编译任务标识
+     * @return 含任务标识的共享缓存键
+     */
     private String compileTaskKey(String taskId) {
         return COMPILE_TASK_PREFIX + taskId;
     }
 
+    /**
+     * 将可复用的设计器编译响应还原为核心编译结果。
+     *
+     * @param compiled 与当前模型匹配的编译任务结果
+     * @return 供草稿保存使用的编译信息
+     */
     private CompileResult toCompileResult(RuleDesignerCompileResponse compiled) {
         CompileResult result = new CompileResult();
         result.setSuccess(compiled.isCompileSuccess());
@@ -409,40 +430,118 @@ public class RuleDesignerService {
         return result;
     }
 
+    /**
+     * 构造设计器保存或编译流程的结构化治理异常。
+     *
+     * @param status 目标 HTTP 状态码
+     * @param code 业务问题编码
+     * @param message 对本次失败的说明
+     * @return 待抛出的规则治理错误
+     */
     private RuleGovernanceException error(int status, String code, String message) {
         return new RuleGovernanceException(status, code, message,
                 List.of(RuleValidationIssue.error(code, "$", message)));
     }
 
+    /**
+     * 保存前在当前事务内锁定规则定义，串行检查请求幂等和修订状态。
+     *
+     * @param definitionId 规则定义主键
+     */
     protected void lockDefinition(Long definitionId) {
         if (lifecycleService.lockDefinition(definitionId) == null)
             throw error(400, "DEFINITION_NOT_FOUND", "规则定义不存在");
     }
-    /** 读取来源的配置和引用命名空间，再以本次画布为准替换模型。此处不分配修订号。 */
+    /**
+     * 读取来源的配置和引用命名空间，再以本次画布为准替换模型。此处不分配修订号。
+     *
+     * @param id 规则定义主键
+     * @param request 本次设计器的模型和编辑来源
+     * @return 仅用于本次编译或暂存的候选修订
+     */
     private RuleRevision prepare(Long id, RuleDesignerCompileRequest request) {
         // prepareDesignerDraft 已校验工作区或显式版本的完整引用来源链。
         RuleRevision revision = lifecycleService.prepareDesignerDraft(id, request.getSourceType(), request.getSourceId());
         revision.setModelJson(request.getModelJson());
         return revision;
     }
+    /**
+     * 验证修订属于当前规则且仍处于可编辑状态。
+     *
+     * @param id 规则定义主键
+     * @param revisionId 规则修订主键
+     * @return 通过检查的目标草稿
+     */
     protected RuleRevision editable(Long id, Long revisionId) { return lifecycleService.requireEditableDraft(id, revisionId); }
+    /**
+     * 确认草稿中使用的字段主键可以按本地资源目录解释。
+     *
+     * @param revision 操作所针对的规则修订
+     */
     protected void requireLocalNamespace(RuleRevision revision) {
         referenceNamespaceGuard.requireLocalNamespace(lifecycleService.loadDefinition(revision.getDefinitionId()), revision);
     }
+    /**
+     * 在未提交修订上执行预览校验。
+     *
+     * @param revision 操作所针对的规则修订
+     * @return 当前画布的预检结果和编译问题
+     */
     protected RulePreflightReport preview(RuleRevision revision) { return preflightService.validatePreview(revision); }
+    /**
+     * 通过生命周期服务登记设计器新建的草稿修订。
+     *
+     * @param revision 操作所针对的规则修订
+     */
     protected void insertDraft(RuleRevision revision) { lifecycleService.insertDesignerDraft(revision); }
+    /**
+     * 保存未指定编译任务的草稿，由草稿服务同步编译。
+     *
+     * @param request 本次设计器的模型和编辑来源
+     * @return 保存后的修订与编译诊断
+     */
     protected RuleDraftSaveResponse saveDraft(RuleDraftSaveRequest request) { return draftService.save(request); }
+    /**
+     * 复用已核对内容的编译结果保存草稿。
+     *
+     * @param request 本次设计器的模型和编辑来源
+     * @param precompiled 已核对模型内容的预编译结果
+     * @return 保存后的修订与对应诊断
+     */
     protected RuleDraftSaveResponse saveDraft(RuleDraftSaveRequest request,
                                                CompileResult precompiled) {
         return draftService.saveWithCompileResult(request, precompiled);
     }
+    /**
+     * 按新建或覆盖方式记录设计器保存事件。
+     *
+     * @param revision 操作所针对的规则修订
+     * @param mode 本次选择的保存方式
+     */
     protected void recordSave(RuleRevision revision, String mode) { lifecycleService.recordDesignerSave(revision, mode); }
+    /**
+     * 解析设计器操作的审计身份。
+     *
+     * @return 当前控制台操作人标识
+     */
     protected String actor() { return operatorResolver.resolve(); }
+    /**
+     * 按规则和请求标识定位已处理的保存操作。
+     *
+     * @param definitionId 规则定义主键
+     * @param key 本次保存的请求标识
+     * @return 上次保存的幂等记录，不存在时为空
+     */
     protected RuleDesignerSaveOperation findOperation(Long definitionId, String key) {
         return operationMapper.selectOne(new LambdaQueryWrapper<RuleDesignerSaveOperation>()
                 .eq(RuleDesignerSaveOperation::getDefinitionId, definitionId)
                 .eq(RuleDesignerSaveOperation::getRequestId, key));
     }
+    /**
+     * 写入请求摘要和首次保存响应，未成功插入时终止当前事务。
+     *
+     * @param operation 待持久化的设计器幂等记录
+     */
     protected void insertOperation(RuleDesignerSaveOperation operation) {
         if (operationMapper.insert(operation) != 1) throw new IllegalStateException("保存幂等记录失败");
     }
@@ -453,6 +552,7 @@ public class RuleDesignerService {
         compileExecutor.shutdownNow();
     }
 
+    /** 一次后台编译的内部任务，保存所属规则、模型摘要、进度及结束结果，供状态查询和保存复用。 */
     private static final class CompileTask {
         private final String taskId;
         private final Long definitionId;
@@ -466,12 +566,22 @@ public class RuleDesignerService {
         private volatile long startedAt;
         private volatile long resultChars;
 
+        /**
+         * 绑定编译任务与规则定义，后续按两个标识共同校验。
+         *
+         * @param taskId 异步编译任务标识
+         * @param definitionId 规则定义主键
+         */
         private CompileTask(String taskId, Long definitionId) {
             this.taskId = taskId;
             this.definitionId = definitionId;
         }
 
-        /** 本机与跨节点查询共用的响应字段。模型摘要只用于服务端确认保存内容，不随响应返回。 */
+        /**
+         * 本机与跨节点查询共用的响应字段。模型摘要只用于服务端确认保存内容，不随响应返回。
+         *
+         * @return 供设计器轮询的任务状态及结果
+         */
         private RuleDesignerCompileTaskResponse snapshot() {
             RuleDesignerCompileTaskResponse response = new RuleDesignerCompileTaskResponse();
             response.setTaskId(taskId);
@@ -485,9 +595,16 @@ public class RuleDesignerService {
         }
     }
 
+    /** 为设计器后台编译执行器创建独立工作线程。 */
     private static final class CompileThreadFactory implements ThreadFactory {
         private final AtomicInteger sequence = new AtomicInteger();
 
+        /**
+         * 创建按编译任务用途命名的工作线程。
+         *
+         * @param runnable 需要在线程中运行的编译作业
+         * @return 尚未启动的编译线程
+         */
         @Override
         public Thread newThread(Runnable runnable) {
             Thread thread = new Thread(runnable, "rule-designer-compile-" + sequence.incrementAndGet());

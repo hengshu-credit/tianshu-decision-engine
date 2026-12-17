@@ -7,7 +7,7 @@ import org.springframework.web.context.request.RequestContextHolder;
 import org.springframework.web.context.request.ServletRequestAttributes;
 import java.util.Locale;
 
-/** 在跨模块业务流程中按真实资源类型检查权限，不能仅依赖入口模块权限。 */
+/** 用于跨模块调用前的功能权限检查。按真实资源类型解析模块，具体项目和资源归属另由目标授权校验。 */
 @Service
 @RequiredArgsConstructor
 public class ConsoleAccessGuard {
@@ -17,6 +17,12 @@ public class ConsoleAccessGuard {
     private final RuleEngineConsoleLoginProperties properties;
     private final ConsolePermissionService permissions;
 
+    /**
+     * 从当前授权范围或会话读取操作资格，关闭控制台登录时不限制。
+     *
+     * @param permission 要检查的完整权限编码
+     * @return 当前身份具有指定功能权限时为 true
+     */
     public boolean can(String permission) {
         if (!properties.isEnabled()) return true;
         var scope = projectAccess == null ? null : projectAccess.current();
@@ -29,19 +35,42 @@ public class ConsoleAccessGuard {
         return id instanceof Number number && permissions.hasPermission(number.longValue(), permission);
     }
 
+    /**
+     * 要求同时具备传入的全部权限，遇到缺失项立即拒绝。
+     *
+     * @param codes 当前业务流程依赖的权限编码集合
+     */
     public void require(String... codes) {
         for (String code : codes) if (!can(code)) throw new ConsoleAccessDeniedException(code);
     }
 
+    /**
+     * 检查是否至少具有一个候选权限，全部缺失时拒绝。
+     *
+     * @param codes 允许该操作的候选权限编码
+     */
     public void requireAny(String... codes) {
         for (String code : codes) if (can(code)) return;
         throw new ConsoleAccessDeniedException(String.join(", ", codes));
     }
 
+    /**
+     * 按资源类型和动作核对业务模块权限，失败时报告具体操作。
+     *
+     * @param type 实际业务资源类型
+     * @param action 待检查的资源操作
+     */
     public void requireResource(String type, String action) {
         if (!canResource(type, action)) throw new ConsoleAccessDeniedException(resourceModule(type) + ":" + action);
     }
 
+    /**
+     * 区分普通模块、内置资源与迁移计划等特殊授权路径。
+     *
+     * @param type 实际业务资源类型
+     * @param action 待检查的资源操作
+     * @return 当前身份可执行所选资源动作时为 true
+     */
     public boolean canResource(String type, String action) {
         if ("TRANSFER_PLAN".equals(type)) return can("transfer:view") && ("view".equals(action) || can("transfer:import"));
         String module = resourceModule(type);
@@ -51,6 +80,12 @@ public class ConsoleAccessGuard {
                 && can("builtin-" + module + ":" + action);
     }
 
+    /**
+     * 从固定资源类型表中选择对应的权限前缀，未知类型报告参数错误。
+     *
+     * @param type 实际业务资源类型
+     * @return 业务权限模块编码
+     */
     public static String resourceModule(String type) {
         if (type == null) throw new IllegalArgumentException("资源类型不能为空");
         return switch (type.trim().toUpperCase(Locale.ROOT)) {

@@ -40,6 +40,7 @@ import java.util.concurrent.atomic.AtomicLong;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
+/** 复用外部数据库连接池并按配置变化清理旧连接，避免每次变量取值重复创建连接池。 */
 @Service
 public class DBConnectPools implements DisposableBean {
 
@@ -54,10 +55,17 @@ public class DBConnectPools implements DisposableBean {
     private final int queryConcurrencyLimit;
     private final AtomicLong queryRejected = new AtomicLong();
 
+    /** 使用默认配置完成数据库连接池的初始化。 */
     public DBConnectPools() {
         this(128);
     }
 
+    /**
+     * 初始化数据库连接池的运行参数。
+     *
+     * @param maxConcurrentQueries 最大并发查询
+     * @throws IllegalArgumentException 数据库查询并发上限必须大于 0
+     */
     @Autowired
     public DBConnectPools(@Value("${rule-engine.database.max-concurrent-queries:128}") int maxConcurrentQueries) {
         if (maxConcurrentQueries <= 0) {
@@ -73,6 +81,13 @@ public class DBConnectPools implements DisposableBean {
         deadlineExecutor.setRemoveOnCancelPolicy(true);
     }
 
+    /**
+     * 取得指定外部数据库可用的数据源。调用入口见 {@code queryInternal}。
+     *
+     * @param datasourceId 数据源主键
+     * @return 数据源
+     * @throws IllegalArgumentException 数据源ID不能为空
+     */
     public HikariDataSource getDataSource(Long datasourceId) {
         if (datasourceId == null) {
             throw new IllegalArgumentException("数据源ID不能为空");
@@ -102,6 +117,12 @@ public class DBConnectPools implements DisposableBean {
         }
     }
 
+    /**
+     * 根据数据库配置初始化连接池。供 {@code getDataSource} 使用。
+     *
+     * @param datasourceId 数据源主键
+     * @param slot 槽位
+     */
     private void initializePool(Long datasourceId, PoolSlot slot) {
         try {
             slot.ensureActive();
@@ -128,6 +149,11 @@ public class DBConnectPools implements DisposableBean {
         }
     }
 
+    /**
+     * 配置变化时重新建立数据源的连接池。调用入口见 {@code RuleDbDatasourceService.deleteDatasource}。
+     *
+     * @param datasourceId 数据源主键
+     */
     public void refresh(Long datasourceId) {
         PoolSlot previous;
         synchronized (poolLifecycle) {
@@ -138,10 +164,20 @@ public class DBConnectPools implements DisposableBean {
         }
     }
 
+    /**
+     * 确认当前连接池管理器尚未关闭。
+     *
+     * @throws IllegalStateException 数据库连接池已关闭
+     */
     private void ensureOpen() {
         if (closed) throw new IllegalStateException("数据库连接池已关闭");
     }
 
+    /**
+     * 汇总已创建连接池的使用状态。
+     *
+     * @return 已创建连接池的使用状态
+     */
     public Map<String, Object> snapshot() {
         Map<String, Object> result = new LinkedHashMap<>();
         Map<String, Map<String, Object>> poolDetails = new LinkedHashMap<>();
@@ -177,6 +213,12 @@ public class DBConnectPools implements DisposableBean {
         return result;
     }
 
+    /**
+     * 收集连接池存在的配置或运行问题。调用入口见 {@code testConnection}。
+     *
+     * @param datasource 数据库连接与查询配置
+     * @return 包含{@code maxPoolSize}、{@code minIdle}、{@code connectionTimeoutMs}字段的映射
+     */
     public static Map<String, String> poolIssues(RuleDbDatasource datasource) {
         Map<String, String> issues = new LinkedHashMap<>();
         int max = datasource.getMaxPoolSize() == null ? 5 : datasource.getMaxPoolSize();
@@ -188,6 +230,12 @@ public class DBConnectPools implements DisposableBean {
         return issues;
     }
 
+    /**
+     * 验证外部数据库当前配置能否建立连接。
+     *
+     * @param datasource 数据库连接与查询配置
+     * @throws Exception 建立连接、配置超时或执行查询失败
+     */
     public void testConnection(RuleDbDatasource datasource) throws Exception {
         ensureOpen();
         Map<String, String> issues = poolIssues(datasource);
@@ -206,15 +254,48 @@ public class DBConnectPools implements DisposableBean {
         }
     }
 
+    /**
+     * 按条件查询数据库连接池。调用入口见 {@code DataObjectSourceResolver.load}。
+     *
+     * @param datasourceId 数据源主键
+     * @param sql 待执行或检查的SQL语句
+     * @param params 参数集合
+     * @param maxRows 最大记录
+     * @return 查询得到的行列表，每行以结果列名为键
+     * @throws Exception 建立连接、配置超时或执行查询失败
+     */
     public List<Map<String, Object>> query(Long datasourceId, String sql, List<Object> params, int maxRows) throws Exception {
         return query(datasourceId, sql, params, maxRows, 0);
     }
 
+    /**
+     * 按条件查询数据库连接池。调用入口见 {@code DataObjectSourceResolver.load}。
+     *
+     * @param datasourceId 数据源主键
+     * @param sql 待执行或检查的SQL语句
+     * @param params 参数集合
+     * @param maxRows 最大记录
+     * @param queryTimeoutSeconds 查询超时，单位为秒
+     * @return 查询得到的行列表，每行以结果列名为键
+     * @throws Exception 建立连接、配置超时或执行查询失败
+     */
     public List<Map<String, Object>> query(Long datasourceId, String sql, List<Object> params,
                                            int maxRows, int queryTimeoutSeconds) throws Exception {
         return queryInternal(datasourceId, sql, params, maxRows, queryTimeoutSeconds, 0);
     }
 
+    /**
+     * 按条件查询数据库连接池。调用入口见 {@code DataObjectSourceResolver.load}。
+     *
+     * @param datasourceId 数据源主键
+     * @param sql 待执行或检查的SQL语句
+     * @param params 参数集合
+     * @param maxRows 最大记录
+     * @param queryTimeoutSeconds 查询超时，单位为秒
+     * @param maxContentBytes 内容最大字节数
+     * @return 查询得到的行列表，每行以结果列名为键
+     * @throws Exception 建立连接、配置超时或执行查询失败
+     */
     public List<Map<String, Object>> query(Long datasourceId, String sql, List<Object> params,
                                            int maxRows, int queryTimeoutSeconds,
                                            int maxContentBytes) throws Exception {
@@ -224,6 +305,19 @@ public class DBConnectPools implements DisposableBean {
         return queryInternal(datasourceId, sql, params, maxRows, queryTimeoutSeconds, maxContentBytes);
     }
 
+    /**
+     * 在指定连接预算内执行查询并收集返回行。供 {@code query} 使用。
+     *
+     * @param datasourceId 数据源主键
+     * @param sql 待执行或检查的SQL语句
+     * @param params 参数集合
+     * @param maxRows 最大记录
+     * @param queryTimeoutSeconds 查询超时，单位为秒
+     * @param maxContentBytes 内容最大字节数
+     * @return 查询得到的行列表，每行以结果列名为键
+     * @throws SQLDataException 查询结果超过内容大小限制
+     * @throws SQLTimeoutException 数据库查询超过项目请求剩余时间预算
+     */
     private List<Map<String, Object>> queryInternal(Long datasourceId, String sql, List<Object> params,
                                                     int maxRows, int queryTimeoutSeconds,
                                                     int maxContentBytes) throws Exception {
@@ -296,6 +390,12 @@ public class DBConnectPools implements DisposableBean {
         return rows;
     }
 
+    /**
+     * 申请一次查询的并发许可。供 {@code queryInternal} 使用。
+     *
+     * @throws SQLException 等待数据库查询并发许可时被中断
+     * @throws ExecutionCapacityException 数据库查询并发已达上限，请稍后重试
+     */
     private void acquireQueryPermit() throws SQLException {
         boolean acquired;
         try {
@@ -314,14 +414,32 @@ public class DBConnectPools implements DisposableBean {
         }
     }
 
+    /**
+     * 统计当前正在执行的外部查询。
+     *
+     * @return 在途查询数量
+     */
     private int queryActiveCount() {
         return queryConcurrencyLimit - queryPermits.availablePermits();
     }
 
+    /**
+     * 计算查询返回内容占用的字节数。供 {@code queryInternal} 使用。
+     *
+     * @param value 待处理的原值
+     * @return 查询返回内容占用的字节数
+     */
     private long contentBytes(Object value) {
         return value == null ? 4L : String.valueOf(value).getBytes(StandardCharsets.UTF_8).length;
     }
 
+    /**
+     * 检查查询是否超过行数、数据量或时间限制。供 {@code QueryDeadline} 使用。
+     *
+     * @return 当前查询剩余的执行预算
+     * @throws SQLTimeoutException 数据库查询超过项目请求剩余时间预算
+     * @throws SQLException 数据库查询被中断
+     */
     private static int checkQueryBudget() throws SQLException {
         int remaining = RequestDeadlineContext.remainingMillis();
         if (remaining == 0) throw new SQLTimeoutException("数据库查询超过项目请求剩余时间预算", "HYT00");
@@ -335,6 +453,11 @@ public class DBConnectPools implements DisposableBean {
         private final ScheduledFuture<?> timeoutTask;
         private boolean closed;
 
+        /**
+         * 构造查询截止时间，供数据库连接池使用。
+         *
+         * @throws SQLException 建立连接、配置超时或执行查询失败
+         */
         private QueryDeadline() throws SQLException {
             int remaining = checkQueryBudget();
             timeoutTask = RequestDeadlineContext.capture() == null ? null : deadlineExecutor.schedule(() -> {
@@ -344,6 +467,7 @@ public class DBConnectPools implements DisposableBean {
             }, remaining, TimeUnit.MILLISECONDS);
         }
 
+        /** 结束数据库连接池的使用，释放本次调用占用的资源。 */
         @Override
         public synchronized void close() {
             closed = true;
@@ -359,6 +483,12 @@ public class DBConnectPools implements DisposableBean {
         private boolean supported;
         private boolean changed;
 
+        /**
+         * 构造网络超时预算，供数据库连接池使用。
+         *
+         * @param connection 当前操作使用的连接
+         * @throws SQLException 建立连接、配置超时或执行查询失败
+         */
         private NetworkTimeoutBudget(Connection connection) throws SQLException {
             this.connection = connection;
             checkQueryBudget();
@@ -373,6 +503,11 @@ public class DBConnectPools implements DisposableBean {
             }
         }
 
+        /**
+         * 按剩余等待时间设置本次查询超时。
+         *
+         * @throws SQLException 建立连接、配置超时或执行查询失败
+         */
         private void applyRemaining() throws SQLException {
             int remaining = checkQueryBudget();
             if (!supported) return;
@@ -387,16 +522,34 @@ public class DBConnectPools implements DisposableBean {
             }
         }
 
+        /**
+         * 结束数据库连接池的使用，释放本次调用占用的资源。
+         *
+         * @throws SQLException 建立连接、配置超时或执行查询失败
+         */
         @Override
         public void close() throws SQLException {
             if (changed && !connection.isClosed()) connection.setNetworkTimeout(Runnable::run, originalTimeout);
         }
     }
 
+    /**
+     * 判断是否为只读查询SQL。
+     *
+     * @param sql 待执行或检查的SQL语句
+     * @return 是否为只读查询SQL
+     */
     static boolean isReadOnlySelectSql(String sql) {
         return SqlQuerySupport.isReadOnlySelect(sql);
     }
 
+    /**
+     * 为目标数据库选择连接验证语句。调用入口见 {@code buildPool}。
+     *
+     * @param sql 待执行或检查的SQL语句
+     * @return 校验SQL
+     * @throws IllegalArgumentException 校验 SQL 只允许单条只读 SELECT 查询，请检查配置
+     */
     static String validationSql(String sql) {
         if (!isReadOnlySelectSql(sql)) {
             throw new IllegalArgumentException("校验 SQL 只允许单条只读 SELECT 查询，请检查配置");
@@ -404,6 +557,13 @@ public class DBConnectPools implements DisposableBean {
         return SqlQuerySupport.executableSql(sql).trim();
     }
 
+    /**
+     * 建立指定数据源的连接池。供 {@code initializePool} 使用。
+     *
+     * @param datasource 数据库连接与查询配置
+     * @return 数据库连接池句柄
+     * @throws Exception 建立连接、配置超时或执行查询失败
+     */
     private DbPoolHolder buildPool(RuleDbDatasource datasource) throws Exception {
         String jdbcUrl = resolveJdbcUrl(datasource);
         Session sshSession = null;
@@ -436,6 +596,13 @@ public class DBConnectPools implements DisposableBean {
         }
     }
 
+    /**
+     * 在给定的连接地址和驱动配置之间选择实际JDBC地址。供 {@code buildPool} 使用。
+     *
+     * @param datasource 数据库连接与查询配置
+     * @return JDBC地址
+     * @throws IllegalArgumentException JDBC URL不能为空
+     */
     private String resolveJdbcUrl(RuleDbDatasource datasource) {
         if (hasText(datasource.getJdbcUrl())) {
             return datasource.getJdbcUrl().trim();
@@ -447,6 +614,14 @@ public class DBConnectPools implements DisposableBean {
         return jdbcUrl;
     }
 
+    /**
+     * 按数据库驱动和主机参数构造JDBC连接地址。调用入口见 {@code resolveJdbcUrl}。
+     *
+     * @param datasource 数据库连接与查询配置
+     * @param host 主机
+     * @param port 端口
+     * @return JDBC地址，无可用值时返回 null
+     */
     static String buildJdbcUrl(RuleDbDatasource datasource, String host, int port) {
         if (datasource == null || !hasText(host)) {
             return null;
@@ -484,10 +659,23 @@ public class DBConnectPools implements DisposableBean {
         return null;
     }
 
+    /**
+     * 按数据库驱动和主机参数构造JDBC连接地址。调用入口见 {@code resolveJdbcUrl}。
+     *
+     * @param datasource 数据库连接与查询配置
+     * @return JDBC地址
+     */
     static String buildJdbcUrl(RuleDbDatasource datasource) {
         return datasource == null ? null : buildJdbcUrl(datasource, datasource.getHost(), defaultPort(datasource));
     }
 
+    /**
+     * 将JDBC连接地址指向本地隧道端口。调用入口见 {@code buildPool}。
+     *
+     * @param datasource 数据库连接与查询配置
+     * @param localPort 本地端口
+     * @return 经过隧道访问数据库的JDBC地址
+     */
     static String buildTunnelJdbcUrl(RuleDbDatasource datasource, int localPort) {
         String generated = buildJdbcUrl(datasource, "127.0.0.1", localPort);
         if (hasText(generated)) {
@@ -500,6 +688,15 @@ public class DBConnectPools implements DisposableBean {
         throw new IllegalArgumentException("SSH隧道模式下需填写数据库主机、端口和库名，或使用可解析的MySQL/PostgreSQL/SQLServer JDBC URL");
     }
 
+    /**
+     * 保留数据库路径和连接参数，仅替换目标主机和端口。调用入口见 {@code buildTunnelJdbcUrl}。
+     *
+     * @param jdbcUrl JDBC地址
+     * @param dbType 数据库类型
+     * @param host 主机
+     * @param port 端口
+     * @return 替换目标地址后的JDBC连接串
+     */
     static String rewriteJdbcHostPort(String jdbcUrl, String dbType, String host, int port) {
         if (!hasText(jdbcUrl)) {
             return null;
@@ -518,6 +715,13 @@ public class DBConnectPools implements DisposableBean {
         return null;
     }
 
+    /**
+     * 建立数据库访问所需的SSH会话。供 {@code buildPool} 使用。
+     *
+     * @param datasource 数据库连接与查询配置
+     * @return 会话
+     * @throws Exception 建立连接、配置超时或执行查询失败
+     */
     private Session openSshSession(RuleDbDatasource datasource) throws Exception {
         JSch jsch = new JSch();
         if (hasText(datasource.getSshPrivateKey())) {
@@ -538,6 +742,11 @@ public class DBConnectPools implements DisposableBean {
         return session;
     }
 
+    /**
+     * 检查开启SSH隧道所需的参数。供 {@code buildPool} 使用。
+     *
+     * @param datasource 数据库连接与查询配置
+     */
     private void validateSshTunnel(RuleDbDatasource datasource) {
         if (!hasText(datasource.getHost())) {
             throw new IllegalArgumentException("SSH隧道模式下数据库主机不能为空");
@@ -553,14 +762,33 @@ public class DBConnectPools implements DisposableBean {
         }
     }
 
+    /**
+     * 判断该连接是否需要经过SSH转发。
+     *
+     * @param datasource 数据库连接与查询配置
+     * @return 该连接是否需要经过SSH转发
+     */
     private boolean isSshTunnel(RuleDbDatasource datasource) {
         return datasource != null && "SSH_TUNNEL".equalsIgnoreCase(trimToDefault(datasource.getConnectionMode(), "DIRECT"));
     }
 
+    /**
+     * 读取整型配置，未提供时沿用默认值。供 {@code buildPool} 使用。
+     *
+     * @param value 待处理的数值
+     * @param defaultValue 未指定时采用的默认值
+     * @return 整型配置
+     */
     private int defaultInt(Integer value, int defaultValue) {
         return value == null || value <= 0 ? defaultValue : value;
     }
 
+    /**
+     * 按数据库类型选择默认端口。调用入口见 {@code buildPool}。
+     *
+     * @param datasource 数据库连接与查询配置
+     * @return 默认端口
+     */
     static int defaultPort(RuleDbDatasource datasource) {
         if (datasource != null && datasource.getPort() != null && datasource.getPort() > 0) {
             return datasource.getPort();
@@ -572,6 +800,13 @@ public class DBConnectPools implements DisposableBean {
         return 3306;
     }
 
+    /**
+     * 向连接地址追加查询参数。供 {@code buildJdbcUrl} 使用。
+     *
+     * @param url 地址
+     * @param params 待处理的业务参数
+     * @return 附带查询参数的连接地址
+     */
     private static String appendQuestionParams(String url, String params) {
         if (!hasText(params)) {
             return url;
@@ -583,11 +818,24 @@ public class DBConnectPools implements DisposableBean {
         return url + (url.contains("?") ? "&" : "?") + normalized;
     }
 
+    /**
+     * 整理文本配置，空白时使用备用值。供 {@code defaultPort} 使用。
+     *
+     * @param value 待处理的原值
+     * @param defaultValue 未指定时采用的默认值
+     * @return 有效的配置文本或缺省值
+     */
     private static String trimToDefault(String value, String defaultValue) {
         String trimmed = trimToNull(value);
         return trimmed == null ? defaultValue : trimmed;
     }
 
+    /**
+     * 去掉首尾空白，空字符串按缺失值处理。
+     *
+     * @param value 待检查的文本，可为 null
+     * @return 去除首尾空白的文本，空白值返回null
+     */
     private static String trimToNull(String value) {
         if (value == null) {
             return null;
@@ -596,14 +844,32 @@ public class DBConnectPools implements DisposableBean {
         return trimmed.isEmpty() ? null : trimmed;
     }
 
+    /**
+     * 在配置值为空时取默认值。供 {@code buildPool} 使用。
+     *
+     * @param value 待处理的原值
+     * @param defaultValue 未指定时采用的默认值
+     * @return 有效的配置文本或缺省值
+     */
     private static String nullToDefault(Object value, String defaultValue) {
         return value == null ? defaultValue : String.valueOf(value);
     }
 
+    /**
+     * 判断文本是否包含非空白字符。
+     *
+     * @param value 待检查的文本，可为 null
+     * @return 文本非空且含有非空白字符时返回true
+     */
     private static boolean hasText(String value) {
         return value != null && !value.trim().isEmpty();
     }
 
+    /**
+     * 在清理流程中尝试关闭连接资源。供 {@code destroy} 使用。
+     *
+     * @param holder 保存当前状态的对象
+     */
     private void closeQuietly(DbPoolHolder holder) {
         if (holder == null) {
             return;
@@ -614,12 +880,18 @@ public class DBConnectPools implements DisposableBean {
         closeSessionQuietly(holder.sshSession);
     }
 
+    /**
+     * 尝试关闭隧道会话，避免清理异常覆盖原始失败。供 {@code buildPool} 使用。
+     *
+     * @param session 本次操作使用的会话
+     */
     private void closeSessionQuietly(Session session) {
         if (session != null && session.isConnected()) {
             session.disconnect();
         }
     }
 
+    /** 销毁外部数据库的连接池和隧道。 */
     @Override
     public void destroy() {
         List<PoolSlot> retired;
@@ -637,16 +909,28 @@ public class DBConnectPools implements DisposableBean {
         for (DbPoolHolder holder : holders) closeQuietly(holder);
     }
 
+    /** 记录目标数据源的池实例与初始化进度，供并发借用方等待。 */
     private final class PoolSlot {
         private final Long datasourceId;
         private final CompletableFuture<DbPoolHolder> ready = new CompletableFuture<>();
         private DbPoolHolder holder;
         private boolean retired;
 
+        /**
+         * 构造连接池占位记录，供数据库连接池使用。
+         *
+         * @param datasourceId 数据源主键
+         */
         private PoolSlot(Long datasourceId) {
             this.datasourceId = datasourceId;
         }
 
+        /**
+         * 发布数据库连接池。
+         *
+         * @param created 新建的记录
+         * @return 本次操作是否成功
+         */
         private synchronized boolean publish(DbPoolHolder created) {
             if (retired || closed || pools.get(datasourceId) != this) return false;
             holder = created;
@@ -654,6 +938,11 @@ public class DBConnectPools implements DisposableBean {
             return true;
         }
 
+        /**
+         * 等待新连接池完成初始化。
+         *
+         * @return 数据库连接池句柄
+         */
         private DbPoolHolder awaitActive() {
             try {
                 ready.get();
@@ -672,16 +961,32 @@ public class DBConnectPools implements DisposableBean {
             }
         }
 
+        /**
+         * 确认当前连接池可继续借用。
+         *
+         * @throws IllegalStateException 数据库连接池已刷新或关闭，请重试
+         */
         private synchronized void ensureActive() {
             if (retired || closed || pools.get(datasourceId) != this) {
                 throw new IllegalStateException("数据库连接池已刷新或关闭，请重试");
             }
         }
 
+        /**
+         * 取得当前仍可分配连接的池实例。
+         *
+         * @return 数据库连接池句柄
+         */
         private synchronized DbPoolHolder currentHolder() {
             return retired ? null : holder;
         }
 
+        /**
+         * 停止分配旧连接并安排回收。
+         *
+         * @param reason 本次处理的原因
+         * @return 数据库连接池句柄
+         */
         private synchronized DbPoolHolder retire(Throwable reason) {
             retired = true;
             ready.completeExceptionally(reason);
@@ -691,15 +996,27 @@ public class DBConnectPools implements DisposableBean {
         }
     }
 
+    /** 数据库连接池使用的数据库连接池句柄。 */
     private static class DbPoolHolder {
         private final HikariDataSource dataSource;
         private final Session sshSession;
 
+        /**
+         * 构造数据库连接池句柄，供数据库连接池使用。
+         *
+         * @param dataSource 数据源
+         * @param sshSession SSH会话
+         */
         private DbPoolHolder(HikariDataSource dataSource, Session sshSession) {
             this.dataSource = dataSource;
             this.sshSession = sshSession;
         }
 
+        /**
+         * 判断连接池是否已经关闭。
+         *
+         * @return 连接池是否已经关闭
+         */
         private boolean isClosed() {
             return dataSource == null || dataSource.isClosed() || (sshSession != null && !sshSession.isConnected());
         }

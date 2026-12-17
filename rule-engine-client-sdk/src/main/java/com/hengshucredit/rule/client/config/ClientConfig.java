@@ -2,6 +2,9 @@ package com.hengshucredit.rule.client.config;
 
 import lombok.Data;
 
+/**
+ * 旧式客户端配置对象，保存服务地址、缓存容量和日志批量发送选项。新客户端通过 RuleEngineClient 的构建器装配。
+ */
 @Data
 public class ClientConfig {
     private String serverUrl;

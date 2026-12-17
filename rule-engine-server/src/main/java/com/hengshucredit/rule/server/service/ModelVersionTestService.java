@@ -38,12 +38,31 @@ public class ModelVersionTestService {
     private final DecisionArtifactPackageCodec codec = new DecisionArtifactPackageCodec();
     private final RuleTestExpectationService exactJson = new RuleTestExpectationService();
 
+    /**
+     * 捕获版本测试所需的资源快照。
+     *
+     * @param model 模型配置与文件信息
+     * @return 当前版本的执行配置快照
+     */
     public String capture(RuleModel model) {
         return captureForStorage(model).snapshot();
     }
 
+    /**
+     * 封装模型版本测试使用的采集结果。
+     *
+     * @param snapshot 本次操作所依据的快照
+     * @param constraints 约束
+     */
     record Captured(String snapshot, String constraints) {}
 
+    /**
+     * 生成可持久化的模型执行快照。调用入口见 {@code capture}。
+     *
+     * @param model 模型配置与文件信息
+     * @return 当前版本的执行配置快照
+     * @throws IllegalArgumentException Python 模型不能冻结为可执行版本
+     */
     Captured captureForStorage(RuleModel model) {
         Prepared prepared = prepare(model);
         if (com.hengshucredit.rule.server.model.ModelFileFormat.PYTHON.equals(model.getModelFormat()) && !prepared.unavailable().isEmpty())
@@ -70,10 +89,27 @@ public class ModelVersionTestService {
         return new Captured(CanonicalJson.write(snapshot), constraints);
     }
 
+    /**
+     * 保存准备阶段确认的配置和输入，供后续执行使用。
+     *
+     * @param encoded 已编码的内容
+     * @param artifactDigest 校验制品内容的摘要
+     * @param packageDigest 包摘要
+     * @param schema 字段结构描述
+     * @param runtime 运行时
+     * @param unavailable 不可用
+     * @param pythonRefs Python引用
+     */
     private record Prepared(byte[] encoded, String artifactDigest, String packageDigest, RuleTestSchema schema,
                             ArtifactRuntimeSnapshotService.RuntimeSnapshot runtime, List<String> unavailable,
                             List<com.hengshucredit.rule.server.artifact.PythonArtifactModels.Reference> pythonRefs) {}
 
+    /**
+     * 准备选定版本所需的测试数据。供 {@code prepareDraft} 使用。
+     *
+     * @param model 模型配置与文件信息
+     * @return 供后续测试执行的模型和关联资源
+     */
     private Prepared prepare(RuleModel model) {
         var closure = dependencyClosure.resolveModelSnapshot(model);
         List<String> unavailable = new ArrayList<>();
@@ -141,6 +177,12 @@ public class ModelVersionTestService {
                 unavailable.stream().distinct().toList(), refs);
     }
 
+    /**
+     * 构造仅使用版本内资源的试算上下文。调用入口见 {@code ResourceVersionService.inputs}。
+     *
+     * @param version 当前操作的版本
+     * @return 包含{@code model}、{@code schema}字段的映射
+     */
     public Map<String, Object> context(RuleModelVersion version) {
         Loaded loaded = load(version);
         Map<String, Object> result = attribution(version, loaded.model());
@@ -149,6 +191,12 @@ public class ModelVersionTestService {
         return result;
     }
 
+    /**
+     * 提取允许展示的模型信息。供 {@code context} 使用。
+     *
+     * @param metadata 关联元数据
+     * @return 允许展示的模型信息
+     */
     private Map<String, Object> publicModel(RuleModel metadata) {
         Map<String, Object> model = exactJson.readJsonObject(CanonicalJson.write(metadata), "模型元信息");
         model.remove("modelContent");
@@ -167,6 +215,12 @@ public class ModelVersionTestService {
         return model;
     }
 
+    /**
+     * 为指定草稿建立独立试算环境。调用入口见 {@code RuleModelService.draftTestContext}。
+     *
+     * @param draft 草稿
+     * @return 包含{@code model}、{@code schema}字段的映射
+     */
     Map<String, Object> draftContext(ModelDraftTestService.Draft draft) {
         Prepared prepared = prepareDraft(draft);
         Map<String, Object> result = draftAttribution(draft, prepared);
@@ -177,6 +231,15 @@ public class ModelVersionTestService {
         return result;
     }
 
+    /**
+     * 执行模型草稿的测试请求。
+     *
+     * @param draft 草稿
+     * @param expectedDigest 预期摘要
+     * @param params 本次调用的业务参数，键为字段原名
+     * @return 以输出字段名为键的执行结果
+     * @throws IllegalArgumentException 模型草稿或其依赖已变化，请重新打开测试
+     */
     Map<String, Object> executeDraft(ModelDraftTestService.Draft draft, String expectedDigest, Map<String, Object> params) {
         Prepared prepared = prepareDraft(draft);
         Map<String, Object> identity = draftAttribution(draft, prepared);
@@ -190,6 +253,13 @@ public class ModelVersionTestService {
         return result;
     }
 
+    /**
+     * 准备草稿使用的模型文件及依赖。供 {@code draftContext} 使用。
+     *
+     * @param draft 草稿
+     * @return 供后续测试执行的模型和关联资源
+     * @throws IllegalArgumentException 模型草稿暂不能执行
+     */
     private Prepared prepareDraft(ModelDraftTestService.Draft draft) {
         Prepared prepared = prepare(draft.model());
         if (!prepared.unavailable().isEmpty())
@@ -197,6 +267,13 @@ public class ModelVersionTestService {
         return prepared;
     }
 
+    /**
+     * 记录本次草稿试算应归属的模型身份。供 {@code draftContext} 使用。
+     *
+     * @param draft 草稿
+     * @param prepared 本次准备阶段得到的配置或数据
+     * @return 包含{@code executionSource}、{@code draftId}、{@code modelId}、{@code modelCode}等字段的映射
+     */
     private Map<String, Object> draftAttribution(ModelDraftTestService.Draft draft, Prepared prepared) {
         RuleModel model = draft.model();
         Map<String, Object> result = new LinkedHashMap<>();
@@ -214,14 +291,36 @@ public class ModelVersionTestService {
         return result;
     }
 
+    /**
+     * 使用冻结的字段和依赖执行版本测试。调用入口见 {@code executeDraft}。
+     *
+     * @param version 当前操作的版本
+     * @param params 本次调用的业务参数，键为字段原名
+     * @return 以输出字段名为键的执行结果
+     */
     public Map<String, Object> execute(RuleModelVersion version, Map<String, Object> params) {
         return execute(version, params, VariableResolveOptions.consoleTest());
     }
 
+    /**
+     * 还原可用于推理的模型对象。调用入口见 {@code ResourceVersionService.field}。
+     *
+     * @param version 当前操作的版本
+     * @return 模型配置与文件信息
+     */
     public RuleModel executableModel(RuleModelVersion version) {
         return load(version).model();
     }
 
+    /**
+     * 使用冻结的字段和依赖执行版本测试。调用入口见 {@code executeDraft}。
+     *
+     * @param version 当前操作的版本
+     * @param params 本次调用的业务参数，键为字段原名
+     * @param options 控制本次取值范围、来源和调用缓存的选项
+     * @return 当前结果
+     * @throws IllegalArgumentException 指定模型版本超出本次执行范围
+     */
     public Map<String, Object> execute(RuleModelVersion version, Map<String, Object> params, VariableResolveOptions options) {
         Loaded loaded = load(version);
         var runtime = loaded.runtime();
@@ -237,6 +336,16 @@ public class ModelVersionTestService {
         return result;
     }
 
+    /**
+     * 使用冻结的字段和依赖执行版本测试。供 {@code executeDraft} 使用。
+     *
+     * @param runtime 运行时
+     * @param model 模型配置与文件信息
+     * @param params 本次调用的业务参数，键为字段原名
+     * @param options 控制本次取值范围、来源和调用缓存的选项
+     * @return 以输出字段名为键的执行结果
+     * @throws IllegalStateException 选定模型版本未进入执行计划
+     */
     private Map<String, Object> execute(ArtifactRuntimeSnapshotService.RuntimeSnapshot runtime, RuleModel model,
                                         Map<String, Object> params, VariableResolveOptions options) {
         options.setTestedModelId(model.getId());
@@ -252,6 +361,13 @@ public class ModelVersionTestService {
                 () -> { throw new IllegalStateException("选定模型版本未进入执行计划"); }));
     }
 
+    /**
+     * 确定试算记录中的版本归属。供 {@code context} 使用。
+     *
+     * @param version 当前操作的版本
+     * @param model 模型配置与文件信息
+     * @return 包含{@code modelId}、{@code modelCode}、{@code modelName}、{@code projectId}等字段的映射
+     */
     private Map<String, Object> attribution(RuleModelVersion version, RuleModel model) {
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("modelId", String.valueOf(version.getModelId()));
@@ -265,14 +381,33 @@ public class ModelVersionTestService {
         return result;
     }
 
+    /**
+     * 加载选定版本需要的冻结资源。供 {@code context} 使用。
+     *
+     * @param version 当前操作的版本
+     * @return 从快照加载的模型资源
+     */
     private Loaded load(RuleModelVersion version) {
         return load(version, true);
     }
 
+    /**
+     * 从快照还原模型配置和文件关联。调用入口见 {@code RuleModelService.buildRestoreSnapshot}。
+     *
+     * @param version 当前操作的版本
+     * @return 模型配置与文件信息
+     */
     public RuleModel restoreModel(RuleModelVersion version) {
         return restoreModel(version, false);
     }
 
+    /**
+     * 从快照还原模型配置和文件关联。调用入口见 {@code RuleModelService.buildRestoreSnapshot}。
+     *
+     * @param version 当前操作的版本
+     * @param preserveFieldIds 是否保留字段主键集合
+     * @return 模型配置与文件信息
+     */
     public RuleModel restoreModel(RuleModelVersion version, boolean preserveFieldIds) {
         Loaded loaded = load(version, false);
         RuleModel restored = loaded.metadata();
@@ -284,6 +419,13 @@ public class ModelVersionTestService {
         return restored;
     }
 
+    /**
+     * 加载选定版本需要的冻结资源。供 {@code context} 使用。
+     *
+     * @param version 当前操作的版本
+     * @param requireExecutable 是否校验可执行文件
+     * @return 从快照加载的模型资源
+     */
     private Loaded load(RuleModelVersion version, boolean requireExecutable) {
         if (version == null) throw new IllegalArgumentException("模型版本不存在");
         String json = version.getExecutionSnapshotJson();
@@ -321,5 +463,13 @@ public class ModelVersionTestService {
         return new Loaded(root, modelMetadata, schema, runtime);
     }
 
+    /**
+     * 封装模型版本测试使用的装载结果。
+     *
+     * @param model 模型配置与文件信息
+     * @param metadata 关联元数据
+     * @param schema 字段结构描述
+     * @param runtime 运行时
+     */
     private record Loaded(RuleModel model, RuleModel metadata, RuleTestSchema schema, ArtifactRuntimeSnapshotService.RuntimeSnapshot runtime) { }
 }

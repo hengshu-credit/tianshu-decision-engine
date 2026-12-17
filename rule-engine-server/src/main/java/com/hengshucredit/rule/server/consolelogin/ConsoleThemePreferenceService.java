@@ -17,6 +17,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.regex.Pattern;
 
+/** 按控制台账户持久化外观偏好，加载旧格式时升级为当前结构，损坏配置回退到默认主题。 */
 @Service
 public class ConsoleThemePreferenceService {
 
@@ -59,11 +60,21 @@ public class ConsoleThemePreferenceService {
 
     private final ConsoleUserPreferenceService preferenceService;
 
+    /**
+     * 绑定底层账户偏好存储。
+     *
+     * @param preferenceService 按账户主键和偏好键读写的服务
+     */
     public ConsoleThemePreferenceService(
             ConsoleUserPreferenceService preferenceService) {
         this.preferenceService = preferenceService;
     }
 
+    /**
+     * 为首次访问或旧配置失效的账户创建默认主题。
+     *
+     * @return 含配色、导航和布局偏好的新配置
+     */
     public ConsoleThemePreference defaults() {
         return new ConsoleThemePreference(
                 3, "LIGHT", "PRESET", "PEACH_PINK_GRADIENT", "#2639E9",
@@ -71,6 +82,12 @@ public class ConsoleThemePreferenceService {
                 "DARK", "FLUID", "FIXED", true, false);
     }
 
+    /**
+     * 读取账户的主题 JSON 并校验，损坏或不支持的内容记录警告后回退。
+     *
+     * @param userId 控制台账户主键
+     * @return 当前可用主题或新建的默认主题
+     */
     public ConsoleThemePreference load(Long userId) {
         String stored = preferenceService.find(userId, PREFERENCE_KEY);
         if (stored == null || stored.isBlank()) return defaults();
@@ -85,6 +102,14 @@ public class ConsoleThemePreferenceService {
         }
     }
 
+    /**
+     * 校验和规范化主题设置后按用户写入偏好。
+     *
+     * @param userId 控制台账户主键
+     * @param username 控制台登录名
+     * @param body 待处理的主题配置映射
+     * @return 实际保存的主题配置
+     */
     public ConsoleThemePreference save(Long userId, String username,
                                        Map<String, Object> body) {
         ConsoleThemePreference preference = validate(body);
@@ -93,6 +118,12 @@ public class ConsoleThemePreferenceService {
         return preference;
     }
 
+    /**
+     * 检查主题版本、允许字段、枚举和颜色约束，旧格式先执行兼容转换。
+     *
+     * @param body 待处理的主题配置映射
+     * @return 符合当前结构的完整偏好，非法值抛出参数错误
+     */
     private ConsoleThemePreference validate(Map<String, Object> body) {
         if (body == null) {
             throw new IllegalArgumentException("主题配置不能为空");
@@ -145,6 +176,12 @@ public class ConsoleThemePreferenceService {
                 sidebarTheme, contentWidth, tableScrollMode, fixedSidebar, colorWeak);
     }
 
+    /**
+     * 将旧版预设配色映射到新主题字段并补充新增的布局设置。
+     *
+     * @param body 待处理的主题配置映射
+     * @return 按当前结构重建的主题偏好
+     */
     private ConsoleThemePreference migrateLegacy(Map<String, Object> body) {
         if (!body.keySet().equals(LEGACY_FIELDS)) {
             throw new IllegalArgumentException("主题配置字段不完整或包含未知字段");
@@ -165,6 +202,15 @@ public class ConsoleThemePreferenceService {
                 fixedSidebar, colorWeak);
     }
 
+    /**
+     * 从主题配置中取得受枚举范围限定的字符串。
+     *
+     * @param body 待处理的主题配置映射
+     * @param key 要检查的主题字段名
+     * @param allowed 该字段允许使用的字符串集合
+     * @param message 不符合约束时给调用方的提示
+     * @return 通过检查的配置值
+     */
     private static String requireAllowed(Map<String, Object> body, String key,
                                          Set<String> allowed, String message) {
         Object value = body.get(key);
@@ -174,6 +220,13 @@ public class ConsoleThemePreferenceService {
         return (String) value;
     }
 
+    /**
+     * 要求主题开关为 JSON 布尔值，不将文本自动转换为开关。
+     *
+     * @param body 待处理的主题配置映射
+     * @param key 要检查的主题字段名
+     * @return 对应的布尔配置值
+     */
     private static Boolean requireBoolean(Map<String, Object> body,
                                           String key) {
         Object value = body.get(key);
@@ -183,6 +236,13 @@ public class ConsoleThemePreferenceService {
         return (Boolean) value;
     }
 
+    /**
+     * 校验并统一六位十六进制颜色表示。
+     *
+     * @param body 待处理的主题配置映射
+     * @param key 要检查的主题字段名
+     * @return 大写颜色值
+     */
     private static String requireColor(Map<String, Object> body, String key) {
         Object value = body.get(key);
         if (!(value instanceof String)
@@ -192,6 +252,12 @@ public class ConsoleThemePreferenceService {
         return ((String) value).toUpperCase(Locale.ROOT);
     }
 
+    /**
+     * 检查渐变色标数量及每个颜色值的格式。
+     *
+     * @param body 待处理的主题配置映射
+     * @return 按输入顺序保留的两种或三种大写颜色
+     */
     private static List<String> requireGradientColors(
             Map<String, Object> body) {
         Object value = body.get("customGradientColors");
@@ -213,6 +279,16 @@ public class ConsoleThemePreferenceService {
         return List.copyOf(colors);
     }
 
+    /**
+     * 校验数值是范围内的整数，防止把小数直接截断。
+     *
+     * @param body 待处理的主题配置映射
+     * @param key 要检查的主题字段名
+     * @param minimum 允许的最小值
+     * @param maximum 允许的最大值
+     * @param message 不符合约束时给调用方的提示
+     * @return 可用于配置的整型值
+     */
     private static Integer requireInteger(Map<String, Object> body, String key,
                                           int minimum, int maximum,
                                           String message) {

@@ -21,6 +21,7 @@ import static com.hengshucredit.rule.server.dashboard.DashboardMetricField.LONGI
 import static com.hengshucredit.rule.server.dashboard.DashboardMetricField.PERIOD;
 import static com.hengshucredit.rule.server.dashboard.DashboardMetricField.REQUEST_ID;
 
+/** 在传入的筛选范围内读取看板指标所需的业务与执行数据。 */
 @Repository
 public class DashboardQueryRepository {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
@@ -28,15 +29,33 @@ public class DashboardQueryRepository {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private LogSearchPages search;
 
+    /**
+     * 校验并应用当前看板的访问范围。供 {@code count} 使用。
+     *
+     * @param sql 待执行或检查的SQL语句
+     * @return 带可见范围限制的查询内容
+     */
     private String secured(String sql) { return consoleDataScope == null ? sql : consoleDataScope.filterSql(sql); }
 
 
     private final JdbcTemplate jdbcTemplate;
 
+    /**
+     * 初始化看板查询所需的协作组件。
+     *
+     * @param jdbcTemplate 在指定数据源上执行SQL的模板
+     */
     public DashboardQueryRepository(JdbcTemplate jdbcTemplate) {
         this.jdbcTemplate = jdbcTemplate;
     }
 
+    /**
+     * 查询满足筛选条件的进件数据。调用入口见 {@code DashboardApplicationService.analyze}。
+     *
+     * @param criteria 查询范围和过滤条件
+     * @param mappings 映射关系
+     * @return 用于进件统计的记录行
+     */
     public List<ApplicationRow> applicationRows(
             DashboardCriteria criteria,
             DashboardMapping.ResolvedMappings mappings) {
@@ -93,6 +112,12 @@ public class DashboardQueryRepository {
                 parameters.toArray());
     }
 
+    /**
+     * 提取规则执行耗时供分位统计。调用入口见 {@code DashboardOperationsService.analyze}。
+     *
+     * @param criteria 查询范围和过滤条件
+     * @return 各次执行耗时的列表
+     */
     public List<Long> executionDurations(DashboardCriteria criteria) {
         List<Object> parameters = new ArrayList<>();
         StringBuilder sql = new StringBuilder(
@@ -117,6 +142,13 @@ public class DashboardQueryRepository {
                 (rs, rowNumber) -> rs.getLong(1), parameters.toArray());
     }
 
+    /**
+     * 读取运行时资源调用记录。调用入口见 {@code DashboardOperationsService.analyze}。
+     *
+     * @param criteria 查询范围和过滤条件
+     * @param moduleType 业务模块类型，分支判断包括{@code DATASOURCE}
+     * @return 资源调用列表
+     */
     public List<RuntimeCall> runtimeCalls(DashboardCriteria criteria,
                                           String moduleType) {
         List<Object> parameters = new ArrayList<>();
@@ -152,6 +184,12 @@ public class DashboardQueryRepository {
                 parameters.toArray());
     }
 
+    /**
+     * 统计当前范围内各类资源数量。调用入口见 {@code DashboardOperationsService.analyze}。
+     *
+     * @param criteria 查询范围和过滤条件
+     * @return 资源计数
+     */
     public ResourceCounts resourceCounts(DashboardCriteria criteria) {
         List<Object> scopeParameters = scopeParameters(criteria);
         String scope = scopeSql(criteria, "resource");
@@ -180,10 +218,23 @@ public class DashboardQueryRepository {
                 listCategories);
     }
 
+    /**
+     * 读取指标开关。供 {@code runtimeCalls} 使用。
+     *
+     * @param doc 当前JSON节点
+     * @param field 当前处理的字段
+     * @return 本次操作是否成功
+     */
     private static Boolean flag(JsonNode doc,String field) {
         return doc.path(field).isNumber() ? doc.get(field).intValue()!=0 : null;
     }
 
+    /**
+     * 按币种分别汇总计费金额。调用入口见 {@code DashboardOperationsService.analyze}。
+     *
+     * @param criteria 查询范围和过滤条件
+     * @return 计费金额列表
+     */
     public List<BillingAmount> billingByCurrency(DashboardCriteria criteria) {
         List<Object> parameters = new ArrayList<>();
         StringBuilder sql = new StringBuilder(
@@ -204,6 +255,12 @@ public class DashboardQueryRepository {
                 parameters.toArray());
     }
 
+    /**
+     * 统计下游规则引用数量。调用入口见 {@code DashboardOperationsService.analyze}。
+     *
+     * @param criteria 查询范围和过滤条件
+     * @return 下游规则引用数量
+     */
     public long downstreamRuleCount(DashboardCriteria criteria) {
         List<Object> parameters = new ArrayList<>();
         StringBuilder sql = new StringBuilder();
@@ -231,6 +288,12 @@ public class DashboardQueryRepository {
         return count(sql.toString(), parameters);
     }
 
+    /**
+     * 计算符合条件的审批数量。调用入口见 {@code DashboardGovernanceService.analyze}。
+     *
+     * @param criteria 查询范围和过滤条件
+     * @return 分类数量列表
+     */
     public List<CategoryCount> approvalCounts(DashboardCriteria criteria) {
         List<Object> parameters = new ArrayList<>();
         StringBuilder sql = new StringBuilder(
@@ -254,6 +317,14 @@ public class DashboardQueryRepository {
                 parameters.toArray());
     }
 
+    /**
+     * 追加项目编码约束。供 {@code runtimeCalls} 使用。
+     *
+     * @param sql 接收追加内容的可变文本缓冲区
+     * @param parameters 参数
+     * @param criteria 查询范围和过滤条件
+     * @param column 字段列名
+     */
     private void appendProjectCode(StringBuilder sql,
                                    List<Object> parameters,
                                    DashboardCriteria criteria,
@@ -264,6 +335,14 @@ public class DashboardQueryRepository {
         }
     }
 
+    /**
+     * 限制执行日志所属的规则范围。供 {@code applicationRows} 使用。
+     *
+     * @param sql 接收追加内容的可变文本缓冲区
+     * @param parameters 参数
+     * @param criteria 查询范围和过滤条件
+     * @param ruleCodeColumn 规则编码列
+     */
     private void appendExecutionRuleFilter(StringBuilder sql,
                                            List<Object> parameters,
                                            DashboardCriteria criteria,
@@ -281,6 +360,13 @@ public class DashboardQueryRepository {
         }
     }
 
+    /**
+     * 限制资源调用关联的根规则。供 {@code runtimeCalls} 使用。
+     *
+     * @param sql 接收追加内容的可变文本缓冲区
+     * @param parameters 参数
+     * @param criteria 查询范围和过滤条件
+     */
     private void appendRuntimeRuleFilter(StringBuilder sql,
                                          List<Object> parameters,
                                          DashboardCriteria criteria) {
@@ -305,6 +391,14 @@ public class DashboardQueryRepository {
         sql.append(")");
     }
 
+    /**
+     * 追加规则定义筛选条件。供 {@code downstreamRuleCount} 使用。
+     *
+     * @param sql 接收追加内容的可变文本缓冲区
+     * @param parameters 参数
+     * @param criteria 查询范围和过滤条件
+     * @param alias 别名
+     */
     private void appendDefinitionFilters(StringBuilder sql,
                                          List<Object> parameters,
                                          DashboardCriteria criteria,
@@ -319,6 +413,13 @@ public class DashboardQueryRepository {
         }
     }
 
+    /**
+     * 限制审批单关联的规则范围。供 {@code approvalCounts} 使用。
+     *
+     * @param sql 接收追加内容的可变文本缓冲区
+     * @param parameters 参数
+     * @param criteria 查询范围和过滤条件
+     */
     private void appendApprovalRuleFilter(StringBuilder sql,
                                           List<Object> parameters,
                                           DashboardCriteria criteria) {
@@ -336,40 +437,89 @@ public class DashboardQueryRepository {
         sql.append(")))");
     }
 
+    /**
+     * 生成模糊查询参数。供 {@code appendDefinitionFilters} 使用。
+     *
+     * @param value 待处理的原值
+     * @return 模糊查询参数
+     */
     private String like(String value) {
         return "%" + value + "%";
     }
 
+    /**
+     * 构造可见范围对应的SQL条件。供 {@code resourceCounts} 使用。
+     *
+     * @param criteria 查询范围和过滤条件
+     * @param alias 别名
+     * @return 可见范围对应的SQL条件
+     */
     private String scopeSql(DashboardCriteria criteria, String alias) {
         return criteria.projectId() == null ? ""
                 : " AND (" + alias + ".scope = 'GLOBAL' OR "
                 + alias + ".project_id = ?)";
     }
 
+    /**
+     * 按查询顺序提供访问范围的绑定参数。供 {@code resourceCounts} 使用。
+     *
+     * @param criteria 查询范围和过滤条件
+     * @return 作用域参数列表
+     */
     private List<Object> scopeParameters(DashboardCriteria criteria) {
         return criteria.projectId() == null
                 ? new ArrayList<>()
                 : new ArrayList<>(List.of(criteria.projectId()));
     }
 
+    /**
+     * 读取符合条件的记录数量。供 {@code resourceCounts} 使用。
+     *
+     * @param sql 待执行或检查的SQL语句
+     * @param parameters 参数
+     * @return 符合条件的记录数量
+     */
     private long count(String sql, List<Object> parameters) {
         Long value = jdbcTemplate.queryForObject(secured(sql), Long.class,
                 parameters.toArray());
         return value == null ? 0L : value;
     }
 
+    /**
+     * 保留数据库空值读取布尔列。供 {@code runtimeCalls} 使用。
+     *
+     * @param resultSet 已定位到当前行的查询结果
+     * @param column 字段列名
+     * @return 本次操作是否成功
+     * @throws SQLException 读取查询结果列失败
+     */
     private Boolean nullableBoolean(ResultSet resultSet, String column)
             throws SQLException {
         boolean value = resultSet.getBoolean(column);
         return resultSet.wasNull() ? null : value;
     }
 
+    /**
+     * 保留数据库空值读取长整型列。供 {@code runtimeCalls} 使用。
+     *
+     * @param resultSet 已定位到当前行的查询结果
+     * @param column 字段列名
+     * @return 数据库长整数值，保留null
+     * @throws SQLException 读取查询结果列失败
+     */
     private Long nullableLong(ResultSet resultSet, String column)
             throws SQLException {
         long value = resultSet.getLong(column);
         return resultSet.wasNull() ? null : value;
     }
 
+    /**
+     * 读取JSON中的指标字段。供 {@code applicationRows} 使用。
+     *
+     * @param mapping 映射
+     * @param parameters 参数
+     * @return JSON中的指标字段
+     */
     private String jsonValue(DashboardMapping.ResolvedMapping mapping,
                              List<Object> parameters) {
         if (mapping == null || !mapping.valid() || mapping.jsonPath() == null) {
@@ -382,6 +532,14 @@ public class DashboardQueryRepository {
                 + "THEN JSON_UNQUOTE(JSON_EXTRACT(" + column + ", ?)) END";
     }
 
+    /**
+     * 将当前数据库记录转换成进件统计行。
+     *
+     * @param resultSet 已定位到当前行的查询结果
+     * @param rowNumber 行数值
+     * @return 进件记录
+     * @throws SQLException 读取查询结果列失败
+     */
     private ApplicationRow applicationRow(ResultSet resultSet, int rowNumber)
             throws SQLException {
         return new ApplicationRow(resultSet.getLong("id"),
@@ -397,6 +555,22 @@ public class DashboardQueryRepository {
                 resultSet.getTimestamp("create_time").toLocalDateTime(), resultSet.getString("decision_context"));
     }
 
+    /**
+     * 封装看板查询使用的进件记录。
+     *
+     * @param id 目标记录主键
+     * @param projectCode 项目编码
+     * @param traceId 执行追踪号
+     * @param requestId 请求标识
+     * @param decision 决策
+     * @param device 设备
+     * @param period 统计周期
+     * @param amount 金额
+     * @param longitude 经度
+     * @param latitude 纬度
+     * @param createTime 创建时间
+     * @param decisionContext 决策上下文
+     */
     public record ApplicationRow(Long id,
                                  String projectCode,
                                  String traceId,
@@ -408,6 +582,21 @@ public class DashboardQueryRepository {
                                  String longitude,
                                  String latitude,
                                  LocalDateTime createTime, String decisionContext) {
+        /**
+         * 构造进件记录，供看板查询使用。
+         *
+         * @param id 目标记录主键
+         * @param projectCode 项目编码
+         * @param traceId 执行追踪号
+         * @param requestId 请求标识
+         * @param decision 决策
+         * @param device 设备
+         * @param period 统计周期
+         * @param amount 金额
+         * @param longitude 经度
+         * @param latitude 纬度
+         * @param createTime 创建时间
+         */
         public ApplicationRow(Long id, String projectCode, String traceId, String requestId, String decision,
                               String device, String period, String amount, String longitude, String latitude,
                               LocalDateTime createTime) {
@@ -415,6 +604,15 @@ public class DashboardQueryRepository {
         }
     }
 
+    /**
+     * 封装看板查询使用的资源调用。
+     *
+     * @param success 本次处理是否成功
+     * @param requestSuccess 是否请求成功
+     * @param found 是否已找到匹配项
+     * @param providerRequest 是否提供方请求
+     * @param costTimeMs 本次调用耗时，单位为毫秒
+     */
     public record RuntimeCall(boolean success,
                               Boolean requestSuccess,
                               Boolean found,
@@ -422,18 +620,47 @@ public class DashboardQueryRepository {
                               Long costTimeMs) {
     }
 
+    /**
+     * 封装看板查询使用的分类数量。
+     *
+     * @param key 查找或写入时使用的键
+     * @param count 条目数
+     */
     public record CategoryCount(String key, long count) {
     }
 
+    /**
+     * 封装看板查询使用的资源计数。
+     *
+     * @param databaseCount 数据库数量
+     * @param listCount 列表数量
+     * @param apiCount 接口数量
+     * @param listCategories 列表分类
+     */
     public record ResourceCounts(long databaseCount,
                                  long listCount,
                                  long apiCount,
                                  List<CategoryCount> listCategories) {
     }
 
+    /**
+     * 封装看板查询使用的计费金额。
+     *
+     * @param currency 币种
+     * @param amount 金额
+     */
     public record BillingAmount(String currency, BigDecimal amount) {
     }
 
+    /**
+     * 在项目与账户限定范围内执行统计查询。供 {@code runtimeCalls} 使用。
+     *
+     * @param <T> 调用方约定的返回值类型
+     * @param sql 待执行或检查的SQL语句
+     * @param mapper 数据访问或对象转换组件
+     * @param parameters 参数
+     * @return 范围内的查询列表
+     */
     private <T> java.util.List<T> scopedQuery(String sql, org.springframework.jdbc.core.RowMapper<T> mapper, Object... parameters) {
         return jdbcTemplate.query(secured(sql), mapper, parameters);
     }

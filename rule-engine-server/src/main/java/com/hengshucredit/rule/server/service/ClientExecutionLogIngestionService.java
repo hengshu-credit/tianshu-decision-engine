@@ -34,6 +34,13 @@ public class ClientExecutionLogIngestionService {
     @Resource
     private RuleProjectService projectService;
 
+    /**
+     * 接收通过HTTP上报的执行日志，使用本次请求核验的项目身份。
+     *
+     * @param logs 日志
+     * @param authContext 本次操作的项目鉴权上下文
+     * @return 本次去重后新接收的日志条数
+     */
     @Transactional
     public int ingestHttp(List<RuleExecutionLog> logs, ProjectAuthContext authContext) {
         if (logs == null || logs.isEmpty()) return 0;
@@ -43,6 +50,13 @@ public class ClientExecutionLogIngestionService {
         return ingest(logs, authContext, false);
     }
 
+    /**
+     * 接收Kafka执行日志，使用消息主题绑定的项目范围。
+     *
+     * @param log 记录执行身份、输入输出及耗时的日志
+     * @param projectId 业务所属项目的主键
+     * @return 本次去重后新接收的日志条数
+     */
     @Transactional
     public int ingestKafka(RuleExecutionLog log, Long projectId) {
         RuleProject project = projectService.getById(projectId);
@@ -58,6 +72,14 @@ public class ClientExecutionLogIngestionService {
         return ingest(List.of(log), scope, true);
     }
 
+    /**
+     * 统一校验日志归属并在同一事务登记追踪、日志与计费。供 {@code ingestHttp} 使用。
+     *
+     * @param logs 日志
+     * @param auth 已核验的调用身份、项目范围和凭据归属
+     * @param kafka 是否来自Kafka上报
+     * @return 本次去重后新接收的日志条数
+     */
     private int ingest(List<RuleExecutionLog> logs, ProjectAuthContext auth, boolean kafka) {
         List<RuleExecutionLog> scoped = new ArrayList<>();
         Map<String, RuleTraceRegistry> traces = new LinkedHashMap<>();
@@ -119,6 +141,13 @@ public class ClientExecutionLogIngestionService {
         return fresh.size();
     }
 
+    /**
+     * 清理客户端不应自行指定的日志信息。供 {@code ingest} 使用。
+     *
+     * @param log 记录执行身份、输入输出及耗时的日志
+     * @param auth 已核验的调用身份、项目范围和凭据归属
+     * @param rule 规则的基本信息和项目归属
+     */
     private void sanitize(RuleExecutionLog log, ProjectAuthContext auth, RuleDefinition rule) {
         log.setActorUserId(null);
         log.setId(null);
@@ -139,6 +168,15 @@ public class ClientExecutionLogIngestionService {
         logService.applyPublishedAttribution(log, log.getProjectCode());
     }
 
+    /**
+     * 根据已授权的执行范围定位上报规则。供 {@code ingest} 使用。
+     *
+     * @param ruleCode 规则调用编码
+     * @param ruleId 规则主键
+     * @param projectId 业务所属项目的主键
+     * @param globalAccess 是否全局访问
+     * @return 规则定义及所属项目信息
+     */
     private RuleDefinition resolveRule(String ruleCode, Long ruleId, Long projectId, boolean globalAccess) {
         if (!hasText(ruleCode) || (!globalAccess && !billingService.isRuleAccessible(projectId, ruleCode))
                 || (globalAccess && !billingService.isRuleAccessibleGlobally(ruleCode))) {
@@ -153,6 +191,15 @@ public class ClientExecutionLogIngestionService {
         return rule;
     }
 
+    /**
+     * 从一批日志中提取需要登记的追踪信息。供 {@code ingest} 使用。
+     *
+     * @param log 记录执行身份、输入输出及耗时的日志
+     * @param rule 规则的基本信息和项目归属
+     * @param projectId 业务所属项目的主键
+     * @param globalAccess 是否全局访问
+     * @param traces 轨迹
+     */
     private void collectTraces(RuleExecutionLog log, RuleDefinition rule, Long projectId, boolean globalAccess,
                                Map<String, RuleTraceRegistry> traces) {
         if (!hasText(log.getTraceId())) return; // 兼容旧 HTTP；Kafka 必须提供幂等身份。
@@ -173,6 +220,16 @@ public class ClientExecutionLogIngestionService {
         collectRuleTrace(root, projectId, globalAccess, null, traces, 0);
     }
 
+    /**
+     * 遍历规则及子调用的追踪帧。供 {@code collectTraces} 使用。
+     *
+     * @param trace 当前追踪信息
+     * @param projectId 业务所属项目的主键
+     * @param globalAccess 是否全局访问
+     * @param parentId 上级主键
+     * @param traces 轨迹
+     * @param depth 当前递归层级
+     */
     private void collectRuleTrace(JSONObject trace, Long projectId, boolean globalAccess, String parentId,
                                   Map<String, RuleTraceRegistry> traces, int depth) {
         if (trace == null || depth > 128) throw invalid(400, "客户端追踪树结构无效或层级过深");
@@ -204,6 +261,13 @@ public class ClientExecutionLogIngestionService {
         }
     }
 
+    /**
+     * 检查规则追踪信息与当前上报记录是否一致。供 {@code collectTraces} 使用。
+     *
+     * @param traceId 执行追踪号
+     * @param projectId 业务所属项目的主键
+     * @param rule 规则的基本信息和项目归属
+     */
     private void validateRuleTrace(String traceId, Long projectId, RuleDefinition rule) {
         validateTraceScope(traceId, projectId);
         if (!traceId.startsWith(TraceIdGenerator.ruleTypeCode(rule.getModelType()))
@@ -212,6 +276,17 @@ public class ClientExecutionLogIngestionService {
         }
     }
 
+    /**
+     * 收集单条追踪记录及其归属。供 {@code collectTraces} 使用。
+     *
+     * @param traceId 执行追踪号
+     * @param projectId 业务所属项目的主键
+     * @param type 用于选择处理分支的类型
+     * @param resourceId 资源在所属类型下的主键
+     * @param code 业务编码
+     * @param parentId 上级主键
+     * @param traces 轨迹
+     */
     private void collectTrace(String traceId, Long projectId, String type, Long resourceId,
                               String code, String parentId, Map<String, RuleTraceRegistry> traces) {
         RuleTraceRegistry registry = new RuleTraceRegistry();
@@ -231,6 +306,12 @@ public class ClientExecutionLogIngestionService {
         }
     }
 
+    /**
+     * 核对每个追踪帧是否属于本次允许上报的项目。供 {@code collectRuleTrace} 使用。
+     *
+     * @param traceId 执行追踪号
+     * @param projectId 业务所属项目的主键
+     */
     private void validateTraceScope(String traceId, Long projectId) {
         if (!TraceIdGenerator.isValid(traceId)) throw invalid(400, "客户端 traceId 格式无效");
         String code = traceId.substring(3, 7);
@@ -241,10 +322,23 @@ public class ClientExecutionLogIngestionService {
         }
     }
 
+    /**
+     * 构造表示输入无效的结果。供 {@code ingest} 使用。
+     *
+     * @param status 状态值
+     * @param message 返回或记录的提示信息
+     * @return 包含失败原因的 {@code ClientLogValidationException} 实例
+     */
     private static ClientLogValidationException invalid(int status, String message) {
         return new ClientLogValidationException(status, message);
     }
 
+    /**
+     * 判断文本是否包含非空白字符。
+     *
+     * @param value 待检查的文本，可为 null
+     * @return 文本非空且含有非空白字符时返回true
+     */
     private static boolean hasText(String value) {
         return value != null && !value.trim().isEmpty();
     }

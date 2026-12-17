@@ -41,23 +41,46 @@ import java.util.HashMap;
 import java.util.Map;
 import java.util.List;
 
+/**
+ * 服务端执行日志的 Kafka 消费配置，绑定逐条确认、可重试故障处理与死信发送策略。
+ */
 @Configuration(proxyBeanMethods = false)
 @ConditionalOnProperty(prefix = "rule-engine.kafka", name = "enabled", havingValue = "true")
 @EnableConfigurationProperties(KafkaProperties.class)
 public class KafkaLogConfiguration {
     private static final Logger log = LoggerFactory.getLogger(KafkaLogConfiguration.class);
 
+    /**
+     * 为日志消费组件绑定 rule-engine.kafka 配置。
+     *
+     * @return 保存主题归属、消费组及重试设置的配置对象
+     */
     @Bean
     @org.springframework.boot.context.properties.ConfigurationProperties(prefix = "rule-engine.kafka")
     public RuleKafkaLogProperties kafkaLogProperties() {
         return new RuleKafkaLogProperties();
     }
 
+    /**
+     * 将 Kafka 日志消费结果接入应用监控。
+     *
+     * @param registry Micrometer 指标注册表
+     * @return 按处理结果分类的记录计数器
+     */
     @Bean
     public KafkaLogMetrics kafkaLogMetrics(MeterRegistry registry) {
         return new KafkaLogMetrics(registry);
     }
 
+    /**
+     * 校验日志主题配置后为死信发送启用幂等生产、全副本确认和有界超时。
+     *
+     * @param kafka Spring Kafka 连接配置
+     * @param properties 日志消费及主题绑定选项
+     * @param environment 读取显式集群地址的环境
+     * @param bundles 可选的 SSL 配置集合提供者
+     * @return 死信主题专用字符串生产者工厂
+     */
     @Bean(destroyMethod = "destroy")
     public DefaultKafkaProducerFactory<String, String> kafkaLogDltProducerFactory(
             KafkaProperties kafka, RuleKafkaLogProperties properties, Environment environment,
@@ -74,12 +97,25 @@ public class KafkaLogConfiguration {
         return new DefaultKafkaProducerFactory<>(config);
     }
 
+    /**
+     * 创建死信发送模板，失败日志只记录主题与分区。
+     *
+     * @param factory 死信消息生产者工厂
+     * @return 带受限错误日志的 Kafka 模板
+     */
     @Bean
     public KafkaTemplate<String, String> kafkaLogDltTemplate(
             @Qualifier("kafkaLogDltProducerFactory") DefaultKafkaProducerFactory<String, String> factory) {
         KafkaTemplate<String, String> template = new KafkaTemplate<>(factory);
         // 默认 ProducerListener 可能输出 value，执行日志仅记录位置。
         template.setProducerListener(new ProducerListener<>() {
+            /**
+             * 发送失败时仅记录死信位置，避免输出原始日志正文。
+             *
+             * @param record 发送失败的消息
+             * @param metadata 可选的代理回执元数据
+             * @param error 发送异常
+             */
             @Override
             public void onError(ProducerRecord<String, String> record, RecordMetadata metadata, Exception error) {
                 log.warn("Kafka DLT send failed: topic={}, partition={}", record.topic(), record.partition());
@@ -88,11 +124,24 @@ public class KafkaLogConfiguration {
         return template;
     }
 
+    /**
+     * 将无法消费的日志送到同名 .DLT 主题并等待确认，发送失败交给框架继续处理。
+     *
+     * @param template 死信发送模板
+     * @return 已配置确认超时的死信恢复器
+     */
     @Bean
     public DeadLetterPublishingRecoverer kafkaLogRecoverer(
             @Qualifier("kafkaLogDltTemplate") KafkaTemplate<String, String> template) {
         DeadLetterPublishingRecoverer recoverer = new DeadLetterPublishingRecoverer(template,
                 (record, error) -> new TopicPartition(record.topic() + ".DLT", -1)) {
+            /**
+             * 发送死信并核对结果，异常仅包含原记录所在位置。
+             *
+             * @param record 待发送的死信记录
+             * @param operations 实际发送操作入口
+             * @param original 原始消费记录
+             */
             @Override
             protected void publish(ProducerRecord<Object, Object> record, KafkaOperations<Object, Object> operations,
                                    ConsumerRecord<?, ?> original) {
@@ -112,6 +161,14 @@ public class KafkaLogConfiguration {
         return recoverer;
     }
 
+    /**
+     * 设置固定间隔重试，客户端日志校验错误直接进入恢复流程，各类结果独立计数。
+     *
+     * @param kafkaLogRecoverer 不可恢复消息的死信处理器
+     * @param properties 重试间隔及次数配置
+     * @param metrics 日志消费统计
+     * @return 监听容器的公共错误处理器
+     */
     @Bean
     public DefaultErrorHandler kafkaLogErrorHandler(
             @Qualifier("kafkaLogRecoverer") DeadLetterPublishingRecoverer kafkaLogRecoverer,
@@ -120,16 +177,36 @@ public class KafkaLogConfiguration {
                 new FixedBackOff(properties.getRetryIntervalMs(), properties.getMaxRetries()));
         handler.addNotRetryableExceptions(ClientLogValidationException.class);
         handler.setRetryListeners(new RetryListener() {
+            /**
+             * 记录失败消息的位置和尝试次数，首次之后才计为重试。
+             *
+             * @param record 失败的消费记录
+             * @param error 处理异常
+             * @param deliveryAttempt 从一开始的投递次数
+             */
             @Override
             public void failedDelivery(ConsumerRecord<?, ?> record, Exception error, int deliveryAttempt) {
                 if (deliveryAttempt > 1) metrics.increment("retry");
                 log.warn("Kafka log delivery failed: topic={}, partition={}, offset={}, attempt={}",
                         record.topic(), record.partition(), record.offset(), deliveryAttempt);
             }
+            /**
+             * 死信写入已确认后累计恢复记录数。
+             *
+             * @param record 已转入死信的消息
+             * @param error 原消费异常
+             */
             @Override
             public void recovered(ConsumerRecord<?, ?> record, Exception error) {
                 metrics.increment("dead_letter");
             }
+            /**
+             * 统计死信恢复失败并记录原消息所在位置。
+             *
+             * @param record 原消费记录
+             * @param original 初始处理异常
+             * @param failure 死信写入异常
+             */
             @Override
             public void recoveryFailed(ConsumerRecord<?, ?> record, Exception original, Exception failure) {
                 metrics.increment("dead_letter_failure");
@@ -140,6 +217,16 @@ public class KafkaLogConfiguration {
         return handler;
     }
 
+    /**
+     * 构造单条确认的日志监听容器，关闭自动提交和自动建主题，未记录偏移时从最早可用消息读取。
+     *
+     * @param kafka Kafka 连接选项
+     * @param properties 日志消费配置
+     * @param environment 显式集群地址的属性来源
+     * @param bundles 可选 SSL 配置集合
+     * @param kafkaLogErrorHandler 重试与死信统一处理器
+     * @return 使用独立错误策略的消费者容器工厂
+     */
     @Bean
     public ConcurrentKafkaListenerContainerFactory<String, String> kafkaLogListenerContainerFactory(
             KafkaProperties kafka, RuleKafkaLogProperties properties, Environment environment,
@@ -160,6 +247,12 @@ public class KafkaLogConfiguration {
         return factory;
     }
 
+    /**
+     * 校验显式配置的集群地址以及日志主题与项目绑定。
+     *
+     * @param properties 待验证的消费配置
+     * @param environment 读取集群地址列表的环境
+     */
     private void validate(RuleKafkaLogProperties properties, Environment environment) {
         List<String> servers = Binder.get(environment)
                 .bind("spring.kafka.bootstrap-servers", Bindable.listOf(String.class)).orElse(List.of());

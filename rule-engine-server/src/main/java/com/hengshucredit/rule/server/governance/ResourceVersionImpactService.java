@@ -11,7 +11,9 @@ import org.springframework.stereotype.Service;
 
 import java.util.*;
 
-/** Deleting one business line affects fixed references to that line, not latest-only consumers. */
+/**
+ * 删除某个业务版本前检查指向其历史修订、原生绑定或字段的固定引用，避免将只跟随最新版的消费者误判为阻断项。
+ */
 @Service
 public class ResourceVersionImpactService {
     @Resource private ResourceVersionConsumerMapper consumers;
@@ -21,6 +23,13 @@ public class ResourceVersionImpactService {
     @Resource private RuleFunctionVersionMapper functionVersions;
     @Resource private ResourceVersionService resourceVersions;
 
+    /**
+     * 以同一业务版本的所有修订、原生版本和字段为范围，检查删除时仍有效的固定引用。
+     *
+     * @param head 目标业务版本的当前记录
+     * @param history 同一资源的完整历史
+     * @return 预检问题列表，通过时为空
+     */
     public List<GovernanceIssue> analyze(GovernedResourceVersion head, List<GovernedResourceVersion> history) {
         List<GovernedResourceVersion> line = history.stream().filter(row -> head.getResourceType().equals(row.getResourceType())
                 && Objects.equals(head.getResourceId(), row.getResourceId()) && Objects.equals(head.getDisplayVersion(), row.getDisplayVersion())).toList();
@@ -40,6 +49,16 @@ public class ResourceVersionImpactService {
         return issues;
     }
 
+    /**
+     * 检查生效配置和历史消费者，按需还原加密鉴权配置，最多收集五个阻断引用。
+     *
+     * @param snapshots 待扫描的消费者快照
+     * @param head 待删除的业务版本
+     * @param revisions 该业务版本各修订的主键
+     * @param nativeIds 关联的原生版本主键集合
+     * @param fields 版本内允许匹配的字段主键
+     * @param issues 接收校验问题的列表
+     */
     private void inspect(List<Map<String, Object>> snapshots, GovernedResourceVersion head, Set<Long> revisions,
                          Set<Long> nativeIds, Set<Long> fields, List<GovernanceIssue> issues) {
         for (var source : snapshots) {
@@ -76,6 +95,16 @@ public class ResourceVersionImpactService {
         }
     }
 
+    /**
+     * 同时核对资源类型、归属或子字段身份及版本来源。
+     *
+     * @param selected 引用中的固定版本选择
+     * @param head 待删除版本
+     * @param revisions 治理修订主键集合
+     * @param nativeIds 原生版本主键集合
+     * @param fields 实际子字段主键集合
+     * @return 固定引用确实指向目标业务版本时为 true
+     */
     private boolean matches(DependencyVersionSelection selected, GovernedResourceVersion head,
                             Set<Long> revisions, Set<Long> nativeIds, Set<Long> fields) {
         String type = switch (selected.refType()) { case "CONSTANT" -> "VARIABLE"; case "MODEL_OUTPUT" -> "MODEL"; default -> selected.refType(); };
@@ -87,6 +116,13 @@ public class ResourceVersionImpactService {
         return (nativeVersion ? nativeIds : revisions).contains(selected.versionId());
     }
 
+    /**
+     * 收集规则绑定、模型文件历史和函数历史中与该业务版本对应的主键。
+     *
+     * @param head 目标业务版本的当前记录
+     * @param line 同一业务版本的全部修订
+     * @return 相关原生版本或绑定主键集合
+     */
     private Set<Long> nativeIds(GovernedResourceVersion head, List<GovernedResourceVersion> line) {
         Set<Long> ids = new HashSet<>();
         if ("RULE".equals(head.getResourceType())) {
@@ -119,5 +155,11 @@ public class ResourceVersionImpactService {
         return ids;
     }
 
+    /**
+     * 将消费者快照中的可选标识读取为长整数。
+     *
+     * @param value 待检查的字段值
+     * @return 主键数值，缺失时为 null
+     */
     private static Long number(Object value) { return value == null ? null : Long.valueOf(String.valueOf(value)); }
 }

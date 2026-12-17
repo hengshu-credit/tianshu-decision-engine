@@ -17,8 +17,15 @@ import java.util.Map;
 
 /** 只从已验证的运行端契约派生字段；字段绑定仍使用模型原有的稳定数据库 ID。 */
 final class PythonModelContract {
+    /** 仅提供静态操作，禁止外部实例化。 */
     private PythonModelContract() {}
 
+    /**
+     * 判断字段是否由Python模型契约控制。调用入口见 {@code RuleModelService.pendingPythonFile}。
+     *
+     * @param input 供本次处理读取的输入字段
+     * @return 控制项映射
+     */
     static JSONObject controls(JSONObject input) {
         if (input == null) throw new IllegalArgumentException("Python 模型缺少环境、入口及预热配置");
         JSONObject result = com.hengshucredit.rule.server.service.python.PythonRuntimeClient.controlConfiguration(input);
@@ -30,6 +37,12 @@ final class PythonModelContract {
         return result;
     }
 
+    /**
+     * 将冻结契约映射到模型配置。调用入口见 {@code RuleModelService.preparePythonReplacement}。
+     *
+     * @param model 模型配置与文件信息
+     * @param prepared 本次准备阶段得到的配置或数据
+     */
     static void apply(RuleModel model, JSONObject prepared) {
         applyRuntime(model,prepared);
         JSONObject input = prepared.getJSONObject("inputSchema");
@@ -65,7 +78,12 @@ final class PythonModelContract {
         model.setOutputFieldCount(outputs.size());
     }
 
-    /** 同一契约更换环境时只更新执行配置和检查报告，字段顺序、启用状态及现有绑定原样保留。 */
+    /**
+     * 同一契约更换环境时只更新执行配置和检查报告，字段顺序、启用状态及现有绑定原样保留。
+     *
+     * @param model 模型配置与文件信息
+     * @param prepared 本次准备阶段得到的配置或数据
+     */
     static void applyRuntime(RuleModel model, JSONObject prepared) {
         JSONObject input = prepared.getJSONObject("inputSchema");
         JSONObject output = prepared.getJSONObject("outputSchema");
@@ -97,11 +115,23 @@ final class PythonModelContract {
         model.setOutputSchemaJson(CanonicalJson.write(output));
     }
 
+    /**
+     * 读取契约中声明的字段属性。供 {@code apply} 使用。
+     *
+     * @param schema 字段结构描述
+     * @return 契约中声明的字段属性
+     */
     private static JSONObject properties(JSONObject schema) {
         JSONObject properties = schema.getJSONObject("properties");
         return properties == null ? new JSONObject(true) : properties;
     }
 
+    /**
+     * 检查模型契约与预期内容是否一致。调用入口见 {@code RuleModelService.verifyPythonBinding}。
+     *
+     * @param model 模型配置与文件信息
+     * @throws IllegalArgumentException Python 模型输入输出契约与已检查的执行版本不一致
+     */
     static void verify(RuleModel model) {
         JSONObject config = JSON.parseObject(model.getModelConfig());
         JSONObject inputs = config.getJSONObject("inputSchema");
@@ -120,6 +150,13 @@ final class PythonModelContract {
         }
     }
 
+    /**
+     * 逐项核对字段名称和类型。供 {@code verify} 使用。
+     *
+     * @param schema 字段结构描述
+     * @param names 名称集合
+     * @param types 类型
+     */
     private static void verifyFields(JSONObject schema, List<String> names, List<String> types) {
         JSONObject fields = properties(schema);
         if (names.size() != fields.size() || !new java.util.HashSet<>(names).equals(fields.keySet()))
@@ -130,6 +167,12 @@ final class PythonModelContract {
         }
     }
 
+    /**
+     * 将契约类型转换成引擎字段类型。供 {@code apply} 使用。
+     *
+     * @param schema 字段结构描述
+     * @return 类型
+     */
     private static String type(JSONObject schema) {
         Object type = schema.get("type");
         if (type instanceof String name) return name.toUpperCase(Locale.ROOT);

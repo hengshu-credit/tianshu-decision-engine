@@ -26,6 +26,13 @@ public class DataObjectFieldReferenceValidator {
     private final RuleDataObjectMapper objectMapper;
     private final RuleDataObjectFieldMapper fieldMapper;
 
+    /**
+     * 初始化数据对象字段引用所需的协作组件。
+     *
+     * @param variableMapper 变量数据访问接口
+     * @param objectMapper 数据对象数据访问接口
+     * @param fieldMapper 数据对象字段数据访问接口
+     */
     public DataObjectFieldReferenceValidator(RuleVariableMapper variableMapper,
                                             RuleDataObjectMapper objectMapper,
                                             RuleDataObjectFieldMapper fieldMapper) {
@@ -34,6 +41,13 @@ public class DataObjectFieldReferenceValidator {
         this.fieldMapper = fieldMapper;
     }
 
+    /**
+     * 在编辑阶段校验候选字段引用。
+     *
+     * @param objectId 数据对象主键
+     * @param field 数据对象的字段定义
+     * @return 规则校验问题列表
+     */
     public List<RuleValidationIssue> validateCandidate(Long objectId, RuleDataObjectField field) {
         RuleDataObject owner = objectMapper.selectById(objectId);
         if (owner == null) throw new IllegalArgumentException("所属数据对象不存在");
@@ -44,6 +58,14 @@ public class DataObjectFieldReferenceValidator {
         return validate(owner, field, fields);
     }
 
+    /**
+     * 核对字段引用的资源身份、作用域和类型。调用入口见 {@code validateCandidate}。
+     *
+     * @param owner 数据对象定义
+     * @param field 数据对象的字段定义
+     * @param fields 数据对象字段集合
+     * @return 规则校验问题列表
+     */
     public List<RuleValidationIssue> validate(RuleDataObject owner, RuleDataObjectField field,
                                             List<RuleDataObjectField> fields) {
         List<RuleValidationIssue> issues = new ArrayList<>();
@@ -64,6 +86,14 @@ public class DataObjectFieldReferenceValidator {
         return issues;
     }
 
+    /**
+     * 检查目标变量是否可见且可用于当前字段。供 {@code validate} 使用。
+     *
+     * @param owner 数据对象定义
+     * @param field 数据对象的字段定义
+     * @param fields 数据对象字段集合
+     * @param issues 规则校验问题集合
+     */
     private void validateVariable(RuleDataObject owner, RuleDataObjectField field,
                                   List<RuleDataObjectField> fields, List<RuleValidationIssue> issues) {
         RuleVariable variable = variableMapper == null ? null : variableMapper.selectById(field.getRefVariableId());
@@ -107,6 +137,14 @@ public class DataObjectFieldReferenceValidator {
         }
     }
 
+    /**
+     * 检查被引用对象及其嵌套关系。供 {@code validate} 使用。
+     *
+     * @param owner 数据对象定义
+     * @param field 数据对象的字段定义
+     * @param fields 数据对象字段集合
+     * @param issues 规则校验问题集合
+     */
     private void validateObject(RuleDataObject owner, RuleDataObjectField field,
                                 List<RuleDataObjectField> fields, List<RuleValidationIssue> issues) {
         String type = normalized(field.getVarType());
@@ -137,6 +175,14 @@ public class DataObjectFieldReferenceValidator {
         }
     }
 
+    /**
+     * 沿对象引用关系检查是否出现循环。供 {@code validateObject} 使用。
+     *
+     * @param objectId 数据对象主键
+     * @param ownerId 所属主体主键
+     * @param visiting 当前递归路径中的节点，用于识别循环
+     * @return 沿对象引用关系检查是否出现循环
+     */
     private boolean containsCycle(Long objectId, Long ownerId, Set<Long> visiting) {
         if (Objects.equals(objectId, ownerId) || !visiting.add(objectId)) return true;
         try {
@@ -149,18 +195,39 @@ public class DataObjectFieldReferenceValidator {
         }
     }
 
+    /**
+     * 取得对象包含的字段。供 {@code containsCycle} 使用。
+     *
+     * @param objectId 数据对象主键
+     * @return 数据对象字段列表
+     */
     private List<RuleDataObjectField> objectFields(Long objectId) {
         List<RuleDataObjectField> fields = fieldMapper.selectList(new LambdaQueryWrapper<RuleDataObjectField>()
                 .eq(RuleDataObjectField::getObjectId, objectId));
         return fields == null ? List.of() : fields;
     }
 
+    /**
+     * 判断数据对象字段引用是否可用。供 {@code validateObject} 使用。
+     *
+     * @param owner 数据对象定义
+     * @param scope 业务作用域
+     * @param projectId 业务所属项目的主键
+     * @return 数据对象字段引用是否可用
+     */
     private boolean available(RuleDataObject owner, String scope, Long projectId) {
         return "GLOBAL".equals(normalized(scope)) || ("PROJECT".equals(normalized(owner.getScope()))
                 && "PROJECT".equals(normalized(scope)) && owner.getProjectId() != null
                 && owner.getProjectId().equals(projectId));
     }
 
+    /**
+     * 判断来源值能否写入目标字段。供 {@code validateVariable} 使用。
+     *
+     * @param leftType 左侧类型
+     * @param rightType 右侧类型
+     * @return 满足条件时返回 true，否则返回 false
+     */
     private boolean typeCompatible(String leftType, String rightType) {
         String left = normalized(leftType);
         String right = normalized(rightType);
@@ -172,14 +239,34 @@ public class DataObjectFieldReferenceValidator {
         return numbers.contains(left) && numbers.contains(right);
     }
 
+    /**
+     * 判断声明的字段类型是否为集合。
+     *
+     * @param type 用于选择处理分支的类型
+     * @return 声明的字段类型是否为集合
+     */
     private boolean isList(String type) {
         return Set.of("LIST", "ARRAY", "SET").contains(normalized(type));
     }
 
+    /**
+     * 统一字段类型的比较形式。供 {@code isList} 使用。
+     *
+     * @param type 用于选择处理分支的类型
+     * @return 标准化后的字段类型
+     */
     private String normalized(String type) {
         return type == null ? "" : type.trim().toUpperCase(Locale.ROOT);
     }
 
+    /**
+     * 将数据对象字段引用加入当前集合。供 {@code validate} 使用。
+     *
+     * @param issues 用于收集规则校验问题的集合，调用时原地追加
+     * @param field 数据对象的字段定义
+     * @param code 业务编码
+     * @param message 返回或记录的提示信息
+     */
     private void add(List<RuleValidationIssue> issues, RuleDataObjectField field, String code, String message) {
         issues.add(RuleValidationIssue.error("DATA_OBJECT_FIELD_" + code, "$.fields[" + field.getId() + "].reference", message));
     }

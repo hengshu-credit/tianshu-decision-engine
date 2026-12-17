@@ -24,7 +24,19 @@ import java.util.Map;
 /** 按经签名的项目/模型身份选择少量原生标量；配置只在启动时读取。 */
 @Component
 public final class PythonTraceValueFields {
+    /**
+     * 封装Python模型追踪使用的身份信息。
+     *
+     * @param project 当前项目记录
+     * @param model 当前模型配置
+     */
     private record Identity(String project, String model) {}
+    /**
+     * 封装Python模型追踪使用的字段列表。
+     *
+     * @param inputs 输入集合
+     * @param outputs 输出集合
+     */
     private record Fields(List<String> inputs, List<String> outputs) {}
     private static final Object OMIT = new Object();
     private static final long MAX_SAFE_INTEGER = (1L << 53) - 1;
@@ -32,6 +44,11 @@ public final class PythonTraceValueFields {
     private final Map<Identity, Fields> models;
     private final List<List<Object>> masks = new ArrayList<>();
 
+    /**
+     * 初始化Python模型追踪的运行参数。
+     *
+     * @param env 环境
+     */
     public PythonTraceValueFields(Environment env) {
         String config = env.getProperty("RULE_PYTHON_TRACE_VALUE_FIELDS", "");
         Map<Identity, Fields> configured = Map.of();
@@ -45,6 +62,12 @@ public final class PythonTraceValueFields {
         models = configured;
     }
 
+    /**
+     * 收集可用于脱敏的模型字段路径。
+     *
+     * @param paths 待处理的路径集合
+     * @return 本次操作是否成功
+     */
     private boolean safeMasks(String paths) {
         if (paths.isBlank()) return true;
         // 旧路径可能遮盖经过改名、映射或转换的来源。无法证明字段可公开时只保留计数。
@@ -68,10 +91,23 @@ public final class PythonTraceValueFields {
         return true;
     }
 
+    /**
+     * 按标识建立追踪字段索引。供 {@code safeMasks} 使用。
+     *
+     * @param token 用于核验访问身份的令牌
+     * @return 本次操作是否成功
+     */
     private static boolean index(Object token) {
         return token instanceof Integer || TracePayloadSanitizer.WILDCARD.equals(token);
     }
 
+    /**
+     * 读取追踪需要的Python模型配置。
+     *
+     * @param config 当前使用的配置
+     * @return 追踪需要的Python模型配置
+     * @throws IOException 解析模型追踪字段配置失败
+     */
     private static Map<Identity, Fields> readConfig(String config) throws IOException {
         if (config.length() > 65536) throw new IllegalArgumentException();
         JsonNode root = JsonMapper.builder().enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS,
@@ -91,10 +127,23 @@ public final class PythonTraceValueFields {
         return Map.copyOf(result);
     }
 
+    /**
+     * 判断标识能否用于定位字段。供 {@code readConfig} 使用。
+     *
+     * @param id 目标记录的标识
+     * @param global 是否全局
+     * @return 满足条件时返回 true，否则返回 false
+     */
     private static boolean validId(String id, boolean global) {
         return (global && "0".equals(id)) || (id.matches("[1-9][0-9]{0,18}") && Long.parseLong(id) > 0);
     }
 
+    /**
+     * 收集允许处理的字段名。供 {@code readConfig} 使用。
+     *
+     * @param values 按字段名或资源键组织的取值
+     * @return 允许处理的字段名列表
+     */
     private static List<String> names(JsonNode values) {
         if (values.isMissingNode()) return List.of();
         if (!values.isArray() || values.size() > 16) throw new IllegalArgumentException();
@@ -108,7 +157,15 @@ public final class PythonTraceValueFields {
         return List.copyOf(names);
     }
 
-    /** 筛选时只读获准的顶层键；不序列化或迭代预测报文。 */
+    /**
+     * 筛选时只读获准的顶层键；不序列化或迭代预测报文。
+     *
+     * @param model 当前模型配置
+     * @param input 是否输入数据
+     * @param values 按字段名或资源键组织的取值
+     * @param bytes 原始字节序列
+     * @return 根据追踪配置筛选出的字段摘要
+     */
     public Map<String, Object> summary(ModelKey model, boolean input, Map<String, Object> values, int bytes) {
         Map<String, Object> counts = Map.of("fieldCount", values.size(), "bytes", bytes);
         if (models.isEmpty()) return counts;
@@ -124,6 +181,12 @@ public final class PythonTraceValueFields {
         return selected.isEmpty() ? counts : new Pending(counts, selected);
     }
 
+    /**
+     * 判断当前值是否为标量。供 {@code summary} 使用。
+     *
+     * @param value 待处理的原值
+     * @return 标量
+     */
     private static Object scalar(Object value) {
         if (value == null || value instanceof Boolean || value instanceof Byte || value instanceof Short
                 || value instanceof Integer) return value;
@@ -156,6 +219,13 @@ public final class PythonTraceValueFields {
     }
 
     // 浏览器 JSON.parse 会将数值转换为二进制 double；仅从已校验数值生成精确文本。
+    /**
+     * 按完整路径核对字段。供 {@code scalar} 使用。
+     *
+     * @param type 用于选择处理分支的类型
+     * @param number 数值
+     * @return 包含{@code type}、{@code exact}字段的映射
+     */
     private static Map<String, String> exact(String type, String number) {
         return Map.of("type", type, "exact", number);
     }
@@ -164,17 +234,40 @@ public final class PythonTraceValueFields {
     private static final class Pending extends LinkedHashMap<String, Object> {
         private static final long serialVersionUID = 1L;
         final Map<String, Object> selected;
+        /**
+         * 构造待处理，供Python模型追踪使用。
+         *
+         * @param counts 计数
+         * @param selected 当前选中项
+         */
         Pending(Map<String, Object> counts, Map<String, Object> selected) { super(counts); this.selected = selected; }
     }
 
-    /** 显式 null 必须区别于未出现的原生字段，包括持久化所用的 Fastjson。 */
+    /**
+     * 显式 null 必须区别于未出现的原生字段，包括持久化所用的 Fastjson。
+     *
+     * @param fieldCount 字段数量
+     * @param bytes 原始字节序列
+     * @param selectedValues 所选取值
+     */
     public record Summary(Object fieldCount, Object bytes,
             @JSONField(serializeFeatures = JSONWriter.Feature.WriteNulls) Object selectedValues) {}
 
+    /**
+     * 发布经处理的追踪字段数据。调用入口见 {@code RuleRuntimeInvoker.completeRoot}。
+     *
+     * @param root 遍历的根节点
+     */
     public void publish(RuleTraceFrame root) {
         if (!models.isEmpty()) publish(root, List.of("$", 0));
     }
 
+    /**
+     * 发布经处理的追踪字段数据。供 {@code RuleRuntimeInvoker.completeRoot} 使用。
+     *
+     * @param frame 调用帧
+     * @param path 路径片段集合
+     */
     private void publish(RuleTraceFrame frame, List<Object> path) {
         for (int i = 0; i < frame.getEvents().size(); i++) {
             if (!(frame.getEvents().get(i) instanceof Map<?, ?> event)
@@ -199,6 +292,13 @@ public final class PythonTraceValueFields {
         }
     }
 
+    /**
+     * 读取经过遮罩处理的目标值。供 {@code publish} 使用。
+     *
+     * @param values 本次处理的键值表，原地更新
+     * @param target 目标数据集合
+     * @return 经过遮罩处理的目标值
+     */
     private Object masked(Map<String, Object> values, List<Object> target) {
         for (List<Object> mask : masks) {
             if (mask.size() != target.size() && mask.size() != target.size() + 1) continue;

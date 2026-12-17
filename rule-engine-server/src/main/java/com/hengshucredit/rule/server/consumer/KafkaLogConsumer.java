@@ -22,6 +22,13 @@ public class KafkaLogConsumer {
     private final RuleKafkaLogProperties properties;
     private final KafkaLogMetrics metrics;
 
+    /**
+     * 接入客户端日志持久化、主题绑定及消费统计服务。
+     *
+     * @param ingestionService 统一日志接收服务
+     * @param properties 主题与项目绑定
+     * @param metrics 结果分类计数器
+     */
     public KafkaLogConsumer(ClientExecutionLogIngestionService ingestionService,
                             RuleKafkaLogProperties properties, KafkaLogMetrics metrics) {
         this.ingestionService = ingestionService;
@@ -29,6 +36,11 @@ public class KafkaLogConsumer {
         this.metrics = metrics;
     }
 
+    /**
+     * 核验主题身份后解析并持久化单条日志，分别累计接收、重复、拒绝和异常结果。
+     *
+     * @param record 带项目请求头的 Kafka 记录
+     */
     @KafkaListener(topics = "#{@kafkaLogProperties.topics()}",
             groupId = "#{@kafkaLogProperties.groupId}", containerFactory = "kafkaLogListenerContainerFactory")
     public void onMessage(ConsumerRecord<String, String> record) {
@@ -53,6 +65,12 @@ public class KafkaLogConsumer {
         }
     }
 
+    /**
+     * 以服务端主题配置为准并核对唯一的项目 ID 消息头。
+     *
+     * @param record 待检查的 Kafka 记录
+     * @return 该主题绑定的真实项目主键
+     */
     private Long projectId(ConsumerRecord<String, String> record) {
         Long boundId = properties.getTopicProjects().get(record.topic());
         Header project = null;

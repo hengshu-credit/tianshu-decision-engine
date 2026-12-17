@@ -43,6 +43,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 
+/** 管理控制台账户、角色和项目授权。涉及密码、角色分配等敏感操作时单独校验权限。 */
 @Service
 public class ConsoleAccountManagementService {
 
@@ -78,6 +79,11 @@ public class ConsoleAccountManagementService {
     @Resource
     private com.hengshucredit.rule.server.mapper.ConsoleUserProjectPermissionMapper projectPermissionMapper;
 
+    /**
+     * 查询控制台账户及其可见的角色信息。
+     *
+     * @return 控制台账户详情列表
+     */
     public List<ConsoleUserDetail> listUsers() {
         List<ConsoleUser> users = userMapper.selectList(
                 new LambdaQueryWrapper<ConsoleUser>()
@@ -95,10 +101,23 @@ public class ConsoleAccountManagementService {
         return result;
     }
 
+    /**
+     * 读取账户。
+     *
+     * @param userId 控制台账户主键
+     * @return 控制台账户详情
+     */
     public ConsoleUserDetail getUser(Long userId) {
         return toUserDetail(requireUser(userId));
     }
 
+    /**
+     * 按操作权限新增或修改账户，敏感授权另行核验。
+     *
+     * @param request 控制台账户保存请求
+     * @param operator 当前操作人标识
+     * @return 控制台账户详情
+     */
     @Transactional
     public ConsoleUserDetail saveUser(ConsoleUserSaveRequest request,
                                       String operator) {
@@ -237,6 +256,14 @@ public class ConsoleAccountManagementService {
         return toUserDetail(user);
     }
 
+    /**
+     * 保存账户级权限及项目范围覆盖。
+     *
+     * @param userId 控制台账户主键
+     * @param request 控制台账户权限请求
+     * @param operator 当前操作人标识
+     * @return 控制台账户详情
+     */
     @Transactional
     public ConsoleUserDetail saveUserPermissions(
             Long userId,
@@ -261,6 +288,13 @@ public class ConsoleAccountManagementService {
         return toUserDetail(user);
     }
 
+    /**
+     * 切换账户启用状态并更新会话授权依据。
+     *
+     * @param userId 控制台账户主键
+     * @param status 状态值
+     * @param operator 当前操作人标识
+     */
     @Transactional
     public void changeUserStatus(Long userId, Integer status, String operator) {
         lockAccounts();
@@ -279,11 +313,28 @@ public class ConsoleAccountManagementService {
                 status == 1 ? "ACCOUNT_ENABLE" : "ACCOUNT_DISABLE", null);
     }
 
+    /**
+     * 校验重置权限后更新目标账户密码。
+     *
+     * @param userId 控制台账户主键
+     * @param rawPassword 原始密码
+     * @param operator 当前操作人标识
+     */
     @Transactional
     public void resetPassword(Long userId, String rawPassword, String operator) {
         resetPassword(userId, rawPassword, null, null, operator);
     }
 
+    /**
+     * 校验重置权限后更新目标账户密码。
+     *
+     * @param userId 控制台账户主键
+     * @param rawPassword 原始密码
+     * @param sftpPasswordAction SFTP密码动作
+     * @param sftpPassword SFTP密码
+     * @param operator 当前操作人标识
+     * @throws IllegalArgumentException 密码不能少于8位
+     */
     @Transactional
     public void resetPassword(Long userId, String rawPassword, String sftpPasswordAction,
                               String sftpPassword, String operator) {
@@ -299,11 +350,23 @@ public class ConsoleAccountManagementService {
         appendAudit(userId, user.getUsername(), "ACCOUNT_PASSWORD_RESET", null);
     }
 
+    /**
+     * 更新账户用于SFTP登录的口令。供 {@code saveUser} 使用。
+     *
+     * @param user 控制台账户记录
+     * @param action 本次操作类型
+     * @param password 本次认证或配置使用的口令
+     */
     private void changeSftpPassword(ConsoleUser user, String action, String password) {
         if (action != null || password != null && !password.isEmpty()) requireSftpPermission(user.getId());
         sftpAccounts.changePassword(user.getId(), user.getPasswordHash(), action, password);
     }
 
+    /**
+     * 核实是否允许管理该账户的SFTP访问。供 {@code saveUser} 使用。
+     *
+     * @param allowOwnPasswordChange 允许自己的密码变更
+     */
     private void requireSftpPermission(Long allowOwnPasswordChange) {
         var actor = projectAccess.current();
         if (actor == null || actor.userId() == null ||
@@ -312,6 +375,20 @@ public class ConsoleAccountManagementService {
         }
     }
 
+    /**
+     * 设置账户的SFTP访问能力及登录配置。
+     *
+     * @param userId 控制台账户主键
+     * @param mode 处理模式
+     * @param publicKey 公开键
+     * @param revoke 是否撤销
+     * @param revision 参与本次操作的规则修订
+     * @param authMode 鉴权模式
+     * @param password 本次认证或配置使用的口令
+     * @param operator 当前操作人标识
+     * @throws IllegalStateException 账户已变更，请刷新后重试
+     * @throws IllegalArgumentException 关闭 SFTP 时不能同时设置读写权限
+     */
     @Transactional
     public void configureSftp(Long userId, EngineSftpAccounts.AccessMode mode, String publicKey, boolean revoke,
                               long revision, EngineSftpAccounts.AuthMode authMode, String password, String operator) {
@@ -328,7 +405,12 @@ public class ConsoleAccountManagementService {
                 revoke ? null : "{\"mode\":\"" + mode.name() + "\"}");
     }
 
-    /** 账户安全锁内按稳定 ID 保护系统超管，并核验变更前的权限范围。 */
+    /**
+     * 在修改账户凭据或权限前核对管理范围，保护唯一超管身份并禁止自行扩大授权。
+     *
+     * @param target 被管理账户主键
+     * @param granting 是否涉及角色或权限授予
+     */
     private void requireAccountTarget(Long target, boolean granting) {
         var actor = projectAccess == null ? null : projectAccess.current();
         if (actor == null) return;
@@ -343,7 +425,11 @@ public class ConsoleAccountManagementService {
             ConsoleDelegation.requireCovered(actor, permissionService.configuredScope(target));
     }
 
-    /** 整份授权生效后在同一事务内复核，覆盖角色继承、移除拒绝项和扩展项目范围。 */
+    /**
+     * 在授权变更后复核目标实际可使用的范围，避免项目覆盖使其超出管理人的权限。
+     *
+     * @param target 需要复核的账户主键
+     */
     private void requireGrantedScope(Long target) {
         var actor = projectAccess == null ? null : projectAccess.current();
         if (actor == null || actor.userId() != null && actor.userId().equals(systemAdministratorId())) return;
@@ -357,6 +443,12 @@ public class ConsoleAccountManagementService {
         ConsoleDelegation.requireCovered(actor, assigned);
     }
 
+    /**
+     * 修改角色前检查原权限、现有成员和将要赋予的新权限，禁止修改系统超管角色。
+     *
+     * @param roleId 已有角色主键，新增时为空
+     * @param requested 本次准备授予的权限码
+     */
     private void requireRoleTarget(Long roleId, List<String> requested) {
         var actor = projectAccess == null ? null : projectAccess.current();
         if (actor == null) return;
@@ -373,6 +465,11 @@ public class ConsoleAccountManagementService {
         if (requested != null) ConsoleDelegation.requireRole(actor, new LinkedHashSet<>(requested));
     }
 
+    /**
+     * 单独校验重置他人密码所需的权限。供 {@code saveUser} 使用。
+     *
+     * @param userId 控制台账户主键
+     */
     private void requirePasswordResetPermission(Long userId) {
         if (accessGuard == null) return;
         accessGuard.require("account:password-reset");
@@ -382,6 +479,11 @@ public class ConsoleAccountManagementService {
         }
     }
 
+    /**
+     * 列出可管理的控制台角色。
+     *
+     * @return 控制台角色详情列表
+     */
     public List<ConsoleRoleDetail> listRoles() {
         List<ConsoleRole> roles = roleMapper.selectList(
                 new LambdaQueryWrapper<ConsoleRole>()
@@ -393,6 +495,13 @@ public class ConsoleAccountManagementService {
         return result;
     }
 
+    /**
+     * 保存角色定义及其权限集合。
+     *
+     * @param request 控制台角色保存请求
+     * @param operator 当前操作人标识
+     * @return 控制台角色详情
+     */
     @Transactional
     public ConsoleRoleDetail saveRole(ConsoleRoleSaveRequest request,
                                       String operator) {
@@ -451,6 +560,13 @@ public class ConsoleAccountManagementService {
         return toRoleDetail(role);
     }
 
+    /**
+     * 切换角色状态并更新受影响账户的权限版本。
+     *
+     * @param roleId 角色主键
+     * @param status 状态值
+     * @param operator 当前操作人标识
+     */
     @Transactional
     public void changeRoleStatus(Long roleId, Integer status, String operator) {
         lockAccounts();
@@ -470,6 +586,11 @@ public class ConsoleAccountManagementService {
                 role.getRoleCode());
     }
 
+    /**
+     * 查询可分配权限目录。调用入口见 {@code permissionsByCode}。
+     *
+     * @return 控制台权限列表
+     */
     public List<ConsolePermission> listPermissions() {
         var catalog = permissionMapper.selectList(
                 new LambdaQueryWrapper<ConsolePermission>()
@@ -480,14 +601,32 @@ public class ConsoleAccountManagementService {
         return catalog;
     }
 
+    /**
+     * 按主键读取账户，记录不存在时拒绝继续操作。供 {@code saveUser} 使用。
+     *
+     * @param userId 控制台账户主键
+     * @return 控制台账户
+     * @throws IllegalArgumentException 账户不存在或已合并至系统超级管理员
+     */
     protected ConsoleUser requireUser(Long userId) {
         ConsoleUser user = userMapper.selectById(userId);
         if (user == null || user.getMergedIntoUserId() != null) throw new IllegalArgumentException("账户不存在或已合并至系统超级管理员");
         return user;
     }
 
+    /**
+     * 取得系统唯一超级管理员的账户主键。
+     *
+     * @return 系统唯一超级管理员的账户主键
+     */
     protected Long systemAdministratorId() { return userMapper.administratorUserId(); }
 
+    /**
+     * 判断目标账户是否仍是启用的管理员。供 {@code changeUserStatus} 使用。
+     *
+     * @param userId 控制台账户主键
+     * @return 目标账户是否仍是启用的管理员
+     */
     protected boolean isEnabledAdministrator(Long userId) {
         ConsoleUser user = userMapper.selectById(userId);
         if (user == null || !Integer.valueOf(1).equals(user.getStatus())) {
@@ -498,6 +637,12 @@ public class ConsoleAccountManagementService {
                 && permissions.contains(ROLE_MANAGE);
     }
 
+    /**
+     * 统计排除当前账户后的可用管理员人数。供 {@code changeUserStatus} 使用。
+     *
+     * @param userId 控制台账户主键
+     * @return 除目标账户外仍可用的管理员数量
+     */
     protected long countOtherEnabledAdministrators(Long userId) {
         long count = 0L;
         for (ConsoleUser user : userMapper.selectList(
@@ -511,6 +656,13 @@ public class ConsoleAccountManagementService {
         return count;
     }
 
+    /**
+     * 保存账户的启用或停用状态。供 {@code changeUserStatus} 使用。
+     *
+     * @param user 控制台账户记录
+     * @param status 状态值
+     * @param operator 当前操作人标识
+     */
     protected void persistUserStatus(ConsoleUser user, Integer status,
                                      String operator) {
         user.setStatus(status);
@@ -521,6 +673,13 @@ public class ConsoleAccountManagementService {
         revokeTokens(user.getId());
     }
 
+    /**
+     * 更新账户的密码摘要。供 {@code resetPassword} 使用。
+     *
+     * @param user 控制台账户记录
+     * @param passwordHash 密码哈希
+     * @param operator 当前操作人标识
+     */
     protected void persistPasswordHash(ConsoleUser user, String passwordHash,
                                        String operator) {
         user.setPasswordHash(passwordHash);
@@ -530,6 +689,14 @@ public class ConsoleAccountManagementService {
         revokeTokens(user.getId());
     }
 
+    /**
+     * 写入本次账户管理操作的审计记录。供 {@code saveRole} 使用。
+     *
+     * @param userId 控制台账户主键
+     * @param username 登录账户名
+     * @param action 本次操作类型
+     * @param details 明细
+     */
     protected void appendAudit(Long userId, String username, String action,
                                String details) {
         if (auditLogMapper == null) return;
@@ -542,6 +709,14 @@ public class ConsoleAccountManagementService {
         auditLogMapper.insert(log);
     }
 
+    /**
+     * 用选定授权替换账户级权限配置。供 {@code saveUser} 使用。
+     *
+     * @param userId 控制台账户主键
+     * @param roleIds 角色主键集合
+     * @param overrides 覆盖配置
+     * @param operator 当前操作人标识
+     */
     private void replaceUserPermissions(Long userId,
                                         List<Long> roleIds,
                                         Map<String, String> overrides,
@@ -596,6 +771,13 @@ public class ConsoleAccountManagementService {
         }
     }
 
+    /**
+     * 用所选权限集合替换角色原有授权。供 {@code saveRole} 使用。
+     *
+     * @param roleId 角色主键
+     * @param permissionCodes 权限编码
+     * @param operator 当前操作人标识
+     */
     private void replaceRolePermissions(Long roleId,
                                         List<String> permissionCodes,
                                         String operator) {
@@ -616,11 +798,24 @@ public class ConsoleAccountManagementService {
         }
     }
 
+    /**
+     * 将账户和关联授权整理为管理页详情。供 {@code saveUser} 使用。
+     *
+     * @param user 控制台账户记录
+     * @return 控制台账户详情
+     */
     private ConsoleUserDetail toUserDetail(ConsoleUser user) {
         var states = userMapper.accountStates(List.of(user.getId()));
         return toUserDetail(user, states.isEmpty() ? null : states.get(0));
     }
 
+    /**
+     * 将账户和关联授权整理为管理页详情。供 {@code saveUser} 使用。
+     *
+     * @param user 控制台账户记录
+     * @param state 账户状态
+     * @return 控制台账户详情
+     */
     private ConsoleUserDetail toUserDetail(ConsoleUser user, AccountState state) {
         List<ConsoleUserRole> memberships = userRoleMapper.selectList(
                 new LambdaQueryWrapper<ConsoleUserRole>()
@@ -664,6 +859,11 @@ public class ConsoleAccountManagementService {
         return detail;
     }
 
+    /**
+     * 查询可以分配给目标账户的项目选项。
+     *
+     * @return 项目选项列表
+     */
     public List<com.hengshucredit.rule.server.mapper.ConsoleUserProjectMapper.ProjectOption> projectOptions() {
         var actor = projectAccess == null ? null : projectAccess.current();
         var options = userProjectMapper.grantOptions();
@@ -671,6 +871,14 @@ public class ConsoleAccountManagementService {
         return options.stream().filter(option -> actor.allowsProject(option.id())).toList();
     }
 
+    /**
+     * 替换账户的项目关联。供 {@code saveUser} 使用。
+     *
+     * @param userId 控制台账户主键
+     * @param projectIds 允许涉及的项目主键集合
+     * @param operator 当前操作人标识
+     * @throws IllegalArgumentException 授权项目不存在或已删除
+     */
     private void replaceProjects(Long userId, List<Long> projectIds, String operator) {
         if (projectIds == null) return;
         Set<Long> unique = new LinkedHashSet<>(projectIds);
@@ -688,6 +896,15 @@ public class ConsoleAccountManagementService {
         }
     }
 
+    /**
+     * 将项目访问方式和全局权限设置应用到账户。供 {@code saveUser} 使用。
+     *
+     * @param user 控制台账户记录
+     * @param mode 处理模式
+     * @param globalAccessible 是否允许访问全局资源
+     * @param globalEditable 是否全局可编辑
+     * @throws IllegalArgumentException 项目范围必须为 ALL 或 SELECTED
+     */
     private void applyProjectPolicy(ConsoleUser user, String mode, Boolean globalAccessible, Boolean globalEditable) {
         if (mode != null && !Set.of("ALL", "SELECTED").contains(mode)) throw new IllegalArgumentException("项目范围必须为 ALL 或 SELECTED");
         if (mode != null) user.setProjectAccessMode(mode);
@@ -698,6 +915,12 @@ public class ConsoleAccountManagementService {
         else if (user.getGlobalEditable() == null) user.setGlobalEditable(true);
     }
 
+    /**
+     * 保存各项目单独指定的权限覆盖。供 {@code saveUser} 使用。
+     *
+     * @param userId 控制台账户主键
+     * @param overrides 覆盖配置
+     */
     private void replaceProjectPermissions(Long userId, Map<Long, Map<String, String>> overrides) {
         if (overrides == null) return;
         Map<String, ConsolePermission> catalogue = permissionsByCode();
@@ -720,6 +943,12 @@ public class ConsoleAccountManagementService {
         rows.forEach(projectPermissionMapper::insert);
     }
 
+    /**
+     * 提取当前启用的角色主键。供 {@code toUserDetail} 使用。
+     *
+     * @param roles 控制台角色集合
+     * @return 当前启用的角色主键
+     */
     protected List<Long> enabledRoleIds(List<ConsoleRole> roles) {
         if (roles == null || roles.isEmpty()) {
             return Collections.emptyList();
@@ -732,6 +961,12 @@ public class ConsoleAccountManagementService {
                 .toList();
     }
 
+    /**
+     * 组装角色详情及其授权信息。供 {@code saveRole} 使用。
+     *
+     * @param role 角色
+     * @return 控制台角色详情
+     */
     private ConsoleRoleDetail toRoleDetail(ConsoleRole role) {
         ConsoleRoleDetail detail = new ConsoleRoleDetail();
         detail.setId(role.getId());
@@ -749,6 +984,12 @@ public class ConsoleAccountManagementService {
         return detail;
     }
 
+    /**
+     * 根据角色集合汇总权限码。供 {@code toRoleDetail} 使用。
+     *
+     * @param roleIds 角色主键集合
+     * @return 各角色授予的权限码
+     */
     private Set<String> permissionCodesForRoles(List<Long> roleIds) {
         if (roleIds == null || roleIds.isEmpty()) return Collections.emptySet();
         List<ConsoleRolePermission> grants = rolePermissionMapper.selectList(
@@ -769,6 +1010,12 @@ public class ConsoleAccountManagementService {
         return codes;
     }
 
+    /**
+     * 从覆盖配置中提取指定类型的权限码。供 {@code toUserDetail} 使用。
+     *
+     * @param userId 控制台账户主键
+     * @return 按权限码索引的覆盖效果
+     */
     private Map<String, String> overrideCodes(Long userId) {
         List<ConsoleUserPermissionOverride> rows = overrideMapper.selectList(
                 new LambdaQueryWrapper<ConsoleUserPermissionOverride>()
@@ -789,6 +1036,11 @@ public class ConsoleAccountManagementService {
         return result;
     }
 
+    /**
+     * 以权限码为键整理权限定义。供 {@code replaceRolePermissions} 使用。
+     *
+     * @return 权限码到权限定义的映射
+     */
     private Map<String, ConsolePermission> permissionsByCode() {
         Map<String, ConsolePermission> result = new LinkedHashMap<>();
         for (ConsolePermission permission : listPermissions()) {
@@ -797,17 +1049,35 @@ public class ConsoleAccountManagementService {
         return result;
     }
 
+    /**
+     * 递增账户权限版本，使旧会话下次复核时失效。供 {@code saveUser} 使用。
+     *
+     * @param user 控制台账户记录
+     * @param operator 当前操作人标识
+     */
     private void bumpPermissionVersion(ConsoleUser user, String operator) {
         user.setPermissionVersion(nextPermissionVersion(user));
         user.setUpdateBy(operator);
         userMapper.updateById(user);
     }
 
+    /**
+     * 根据现有记录计算下一权限版本。供 {@code persistUserStatus} 使用。
+     *
+     * @param user 控制台账户记录
+     * @return 下一个权限版本
+     */
     private long nextPermissionVersion(ConsoleUser user) {
         return user.getPermissionVersion() == null
                 ? 1L : user.getPermissionVersion() + 1L;
     }
 
+    /**
+     * 在角色授权变化后更新全部受影响账户的权限版本。供 {@code saveRole} 使用。
+     *
+     * @param roleId 角色主键
+     * @param operator 当前操作人标识
+     */
     private void bumpRoleMemberPermissionVersions(Long roleId, String operator) {
         List<ConsoleUserRole> memberships = userRoleMapper.selectList(
                 new LambdaQueryWrapper<ConsoleUserRole>()
@@ -818,6 +1088,7 @@ public class ConsoleAccountManagementService {
         }
     }
 
+    /** 防止账户变更导致系统没有可用管理员。供 {@code saveRole} 使用。 */
     private void ensureAtLeastOneAdministrator() {
         for (ConsoleUser user : userMapper.selectList(
                 new LambdaQueryWrapper<ConsoleUser>()
@@ -827,12 +1098,24 @@ public class ConsoleAccountManagementService {
         throw new LastAdministratorException();
     }
 
+    /**
+     * 按主键查找角色并检查是否存在。供 {@code saveRole} 使用。
+     *
+     * @param roleId 角色主键
+     * @return 控制台角色
+     */
     private ConsoleRole requireRole(Long roleId) {
         ConsoleRole role = roleMapper.selectById(roleId);
         if (role == null) throw new IllegalArgumentException("角色不存在");
         return role;
     }
 
+    /**
+     * 规范化授权覆盖的允许或拒绝标记。供 {@code replaceUserPermissions} 使用。
+     *
+     * @param effect 影响
+     * @return 规范化的授权或拒绝标识
+     */
     private String normalizeEffect(String effect) {
         if (effect == null) throw new IllegalArgumentException("权限覆盖类型不能为空");
         String normalized = effect.toUpperCase(Locale.ROOT);
@@ -842,12 +1125,25 @@ public class ConsoleAccountManagementService {
         return normalized;
     }
 
+    /**
+     * 确定控制台展示的账户名称。供 {@code saveUser} 使用。
+     *
+     * @param request 控制台账户保存请求
+     * @return 控制台展示的账户名称
+     */
     private String displayName(ConsoleUserSaveRequest request) {
         return request.getDisplayName() == null
                 || request.getDisplayName().isBlank()
                 ? request.getUsername().trim() : request.getDisplayName().trim();
     }
 
+    /**
+     * 整理账户邮箱，供保存和唯一性检查使用。供 {@code saveUser} 使用。
+     *
+     * @param email 邮箱
+     * @return 账户邮箱，无可用值时返回 null
+     * @throws IllegalArgumentException 请输入有效邮箱
+     */
     private String normalizeEmail(String email) {
         if (email == null || email.isBlank()) return null;
         String value = email.trim().toLowerCase(Locale.ROOT);
@@ -855,20 +1151,37 @@ public class ConsoleAccountManagementService {
         return value;
     }
 
+    /**
+     * 校验账户或角色的状态值。供 {@code saveRole} 使用。
+     *
+     * @param status 状态值
+     * @throws IllegalArgumentException 状态必须为0或1
+     */
     private void validateStatus(Integer status) {
         if (status != null && status != 0 && status != 1) throw new IllegalArgumentException("状态必须为0或1");
     }
 
+    /**
+     * 锁定账户安全状态，串行处理可能影响管理员可用性的变更。
+     *
+     * @throws IllegalStateException 账户安全锁未初始化
+     */
     private void lockAccounts() {
         if (userMapper != null && userMapper.lockSecurity() == null) throw new IllegalStateException("账户安全锁未初始化");
     }
 
+    /**
+     * 撤销当前账户原有的访问令牌。供 {@code saveUser} 使用。
+     *
+     * @param userId 控制台账户主键
+     */
     private void revokeTokens(Long userId) {
         tokenMapper.update(null, new LambdaUpdateWrapper<ConsoleAccountToken>()
                 .eq(ConsoleAccountToken::getUserId, userId).isNull(ConsoleAccountToken::getConsumedAt)
                 .set(ConsoleAccountToken::getConsumedAt, java.time.LocalDateTime.now()));
     }
 
+    /** 控制台账户使用的控制台账户详情。 */
     @Data
     public static class ConsoleUserDetail {
         private String sftpAuthMode;
@@ -893,6 +1206,7 @@ public class ConsoleAccountManagementService {
         private Set<String> effectivePermissions;
     }
 
+    /** 控制台账户使用的控制台角色详情。 */
     @Data
     public static class ConsoleRoleDetail {
         private Long id;
@@ -905,7 +1219,9 @@ public class ConsoleAccountManagementService {
         private Long memberCount;
     }
 
+    /** 在控制台账户过程中报告上次管理员问题，供调用方识别失败原因。 */
     public static class LastAdministratorException extends IllegalStateException {
+        /** 保留失败原因和相关上下文，供调用方识别异常并决定后续处理方式。 */
         public LastAdministratorException() {
             super("LAST_ADMIN_PROTECTION");
         }

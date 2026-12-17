@@ -8,11 +8,16 @@ import org.springframework.stereotype.Component;
 import java.util.Map;
 import java.util.Set;
 
-/** 列表、总数、按 ID 读取及更新/删除使用相同范围；子资源从所属实体继承。 */
+/** 为列表、计数、按主键读取及更新删除统一生成 SQL 访问条件。子资源沿真实父记录继承范围，审计事实额外按账户隔离。 */
 @Component
 public class ConsoleDataPermissionHandler implements MultiDataPermissionHandler {
     private final ConsoleProjectAccess access;
     private final ThreadLocal<Boolean> mutation = new ThreadLocal<>();
+    /**
+     * 绑定控制台范围解析器，供 MyBatis 和 JDBC 复用行级授权条件。
+     *
+     * @param access 当前控制台项目授权上下文
+     */
     public ConsoleDataPermissionHandler(ConsoleProjectAccess access) { this.access = access; }
 
     private static final Map<String, String> ROOT_MODULES = Map.ofEntries(
@@ -43,6 +48,14 @@ public class ConsoleDataPermissionHandler implements MultiDataPermissionHandler 
             Map.entry("BILLING_POLICY", "rule_billing_policy"),
             Map.entry("EXPERIMENT", "rule_experiment"), Map.entry("PROJECT", "rule_project"));
 
+    /**
+     * 为受保护业务表生成访问条件，授权专用目录走受限例外。已发布依赖读取仍须满足模块和项目要求。
+     *
+     * @param table SQL 解析器识别的目标表及别名
+     * @param where 原语句已有的过滤表达式
+     * @param statementId 当前 Mapper 语句标识，用于限定例外读取
+     * @return 待并入 SQL 的表达式，本表无需附加限制时为空
+     */
     @Override public Expression getSqlSegment(Table table, Expression where, String statementId) {
         String name = table.getName().replace("`", "").toLowerCase(java.util.Locale.ROOT);
         if (isGrantDirectory(statementId) || (name.startsWith("console_") && !Set.of("console_operation_log", "console_security_audit_log").contains(name))
@@ -77,16 +90,34 @@ public class ConsoleDataPermissionHandler implements MultiDataPermissionHandler 
         catch (Exception error) { throw new IllegalStateException("无法应用控制台项目权限: " + name, error); }
     }
 
+    /**
+     * 识别只读取授权选项或确认项目存在性的固定语句。
+     *
+     * @param id Mapper 完整语句标识
+     * @return 属于受信授权目录的指定查询时为 true
+     */
     private boolean isGrantDirectory(String id) {
         return id != null && (id.equals("com.hengshucredit.rule.server.mapper.ConsoleUserProjectMapper.grantOptions")
                 || id.equals("com.hengshucredit.rule.server.mapper.ConsoleUserProjectMapper.grantTargetExists"));
     }
 
+    /**
+     * 为直接 JDBC 查询应用与 MyBatis 相同的访问过滤。
+     *
+     * @param sql 应用内部组装的单条查询
+     * @return 已追加权限条件的 SQL，无控制台上下文时保留原文
+     */
     public String filterSql(String sql) {
         if (access.current() == null) return sql;
         return new com.baomidou.mybatisplus.extension.plugins.inner.DataPermissionInterceptor(this).parserSingle(sql, "console-jdbc");
     }
 
+    /**
+     * 全局历史统计需全局和全部项目的日志查看权限，项目统计仅检查对应项目。
+     *
+     * @param historyScope 历史统计所选的全局或项目范围
+     * @param projectId 所属项目主键
+     */
     public void requireHistoryScope(String historyScope, Long projectId) {
         var scope = access.current();
         if (scope == null) return;
@@ -95,12 +126,25 @@ public class ConsoleDataPermissionHandler implements MultiDataPermissionHandler 
         } else access.requirePermission("log:view", projectId);
     }
 
+    /**
+     * 临时启用写入权限判定，操作结束后恢复上一层上下文。
+     *
+     * @param <T> 回调的返回类型
+     * @param operation 生成或执行写入条件的回调
+     * @return 受写入权限约束的处理结果
+     */
     public <T> T forMutation(java.util.function.Supplier<T> operation) {
         Boolean previous = mutation.get(); mutation.set(true);
         try { return operation.get(); }
         finally { if (previous == null) mutation.remove(); else mutation.set(previous); }
     }
 
+    /**
+     * 根据已验证的迁移动作、审批路径或当前请求授权确定实际写权限。
+     *
+     * @param module 业务模块权限前缀
+     * @return 用于限制目标记录的模块操作编码
+     */
     static String actionPermission(String module) {
         var actions = TRANSFER_ACTIONS.get();
         if (actions != null && actions.containsKey(module)) return module + ":" + actions.get(module);
@@ -118,7 +162,13 @@ public class ConsoleDataPermissionHandler implements MultiDataPermissionHandler 
     private static final String GOVERNANCE_ACTION = ConsoleDataPermissionHandler.class.getName() + ".action.";
     private static final ThreadLocal<Map<String, String>> TRANSFER_ACTIONS = new ThreadLocal<>();
 
-    /** 迁移可由后台任务执行，保存当前事务已校验的动作，避免依赖 HTTP 请求对象。 */
+    /**
+     * 在迁移事务中独立记录已授权的资源动作，支持没有 HTTP 请求的任务，完成后恢复外层状态。
+     *
+     * @param <T> 迁移结果类型
+     * @param operation 需要按资源切换授权动作的事务操作
+     * @return 迁移回调的结果
+     */
     public static <T> T withTransferActions(java.util.function.Supplier<T> operation) {
         var previous = TRANSFER_ACTIONS.get();
         TRANSFER_ACTIONS.set(new java.util.HashMap<>());
@@ -126,11 +176,18 @@ public class ConsoleDataPermissionHandler implements MultiDataPermissionHandler 
         finally { if (previous == null) TRANSFER_ACTIONS.remove(); else TRANSFER_ACTIONS.set(previous); }
     }
 
+    /** 进入下一条迁移资源前清除前一资源登记的权限动作，避免跨资源复用。 */
     public static void beginTransferResource() {
         var actions = TRANSFER_ACTIONS.get();
         if (actions != null) actions.clear();
     }
 
+    /**
+     * 将已通过检查的草稿动作保存在当前迁移上下文或 HTTP 请求上。
+     *
+     * @param module 业务模块权限前缀
+     * @param action 目标资源已授权的写入操作编码
+     */
     static void authorizeDraftAction(String module, String action) {
         if (TRANSFER_ACTIONS.get() != null) {
             TRANSFER_ACTIONS.get().put(module, action);
@@ -141,24 +198,53 @@ public class ConsoleDataPermissionHandler implements MultiDataPermissionHandler 
         }
     }
 
+    /**
+     * 把受支持的业务资源类型解析为固定表名，未登记的类型拒绝处理。
+     *
+     * @param type 治理资源类型
+     * @return 用于后续授权查询的资源表名
+     */
     public static String resourceTable(String type) {
         String table = RESOURCE_TABLES.get(type);
         if (table == null) throw new IllegalArgumentException("不支持的资源类型: " + type);
         return table;
     }
 
-    /** JDBC 统计与 MyBatis 使用同一表达式；表和别名只接受代码中固定值。 */
+    /**
+     * 为 JDBC 统计与资源定位生成与 MyBatis 一致的权限条件。表名和别名仅可由代码提供。
+     *
+     * @param table 受控业务表名
+     * @param alias 关联查询中的表别名
+     * @return 可放入 WHERE 的表达式，无控制台范围时返回恒真条件
+     */
     public String predicate(String table, String alias) {
         var scope = access.current();
         return scope == null ? "1 = 1" : java.util.Objects.requireNonNullElse(predicate(scope, table, alias, 0), "1 = 1");
     }
 
+    /**
+     * 合并目标资源权限与独立账户归属条件，跨账户权限不绕过模块或项目限制。
+     *
+     * @param scope 本次请求已解析的账户及项目授权
+     * @param table 受控业务表名
+     * @param a 当前表的 SQL 别名
+     * @param depth 递归关联深度，用于区分子查询别名
+     * @return 两者的交集，未要求附加约束时可为空
+     */
     public String predicate(ConsoleProjectAccess.Scope scope, String table, String a, int depth) {
         String resource = resourcePredicate(scope, table, a, depth);
         String owner = recordOwner(scope, table, a);
         return owner == null ? resource : resource == null ? owner : "(" + resource + ") AND (" + owner + ")";
     }
 
+    /**
+     * 对日志、申请、历史版本和间接依赖记录按账户主键隔离，必要时回查所属修订或申请。
+     *
+     * @param scope 本次请求已解析的账户及项目授权
+     * @param table 受控业务表名
+     * @param a 当前表的 SQL 别名
+     * @return 账户归属条件，已获跨记录权限或无需隔离时为空
+     */
     private String recordOwner(ConsoleProjectAccess.Scope scope, String table, String a) {
         if (scope.globalCan("account:cross-record-view")) return null;
         String user = scope.userId() == null ? "NULL" : String.valueOf(scope.userId());
@@ -179,6 +265,15 @@ public class ConsoleDataPermissionHandler implements MultiDataPermissionHandler 
         return null;
     }
 
+    /**
+     * 按真实表类型选择模块、项目、父资源或专门的日志和治理权限条件。
+     *
+     * @param scope 本次请求已解析的账户及项目授权
+     * @param table 受控业务表名
+     * @param a 当前表的 SQL 别名
+     * @param depth 递归关联深度，用于区分子查询别名
+     * @return 可见资源行的 SQL 范围表达式
+     */
     private String resourcePredicate(ConsoleProjectAccess.Scope scope, String table, String a, int depth) {
         if (table.startsWith("rule_ledger_")) return ledgerPredicate(scope, table, a, depth);
         if ("rule_system_setting".equals(table)) return scope.globalCan(Boolean.TRUE.equals(mutation.get()) ? actionPermission("system") : "system:view") ? "1 = 1" : "1 = 0";
@@ -280,6 +375,13 @@ public class ConsoleDataPermissionHandler implements MultiDataPermissionHandler 
         };
     }
 
+    /**
+     * 将台账页面访问日志限定在可查看的文章或项目内，无具体归属的入口事件另行限制。
+     *
+     * @param scope 本次请求已解析的账户及项目授权
+     * @param a 当前表的 SQL 别名
+     * @return 用于日志查询的台账访问条件，未获台账查看权限时为空串
+     */
     private String ledgerVisitPredicate(ConsoleProjectAccess.Scope scope, String a) {
         if (scope.userId() == null || !scope.can("ledger:view")) return "";
         // 首页及新建页没有文章归属。受限账号只查看自己无项目参数的入口事件。
@@ -297,12 +399,28 @@ public class ConsoleDataPermissionHandler implements MultiDataPermissionHandler 
                 + entry + ") OR (" + project + ") OR (" + article + "))) OR ";
     }
 
+    /**
+     * 按全部项目或指定项目清单生成归属测试，清单为空时排除项目记录。
+     *
+     * @param s 当前账户的有效授权范围
+     * @param column 指向项目主键的受信 SQL 列表达式
+     * @param global 是否同时考虑全局作用域
+     * @return 目标项目列的范围约束
+     */
     private String project(ConsoleProjectAccess.Scope s, String column, boolean global) {
         String assigned = s.allProjects() ? column + " > 0" : s.projectIds().isEmpty() ? "1 = 0" : column + " IN (" + s.projectSql() + ")";
         return global && s.globalAccessible() ? "(" + column + " IS NULL OR " + column + " = 0 OR " + assigned + ")" : "(" + assigned + ")";
     }
 
-    /** 台账属于团队内容；私有草稿和待检素材不借用审计日志跨账户权限。 */
+    /**
+     * 对台账文章、事件、素材和修订按团队范围授权，私有草稿和待检素材不借用审计跨账户权限。
+     *
+     * @param s 当前账户的有效授权范围
+     * @param table 受控业务表名
+     * @param a 当前表的 SQL 别名
+     * @param depth 递归关联深度，用于区分子查询别名
+     * @return 当前操作可访问的台账记录条件
+     */
     private String ledgerPredicate(ConsoleProjectAccess.Scope s, String table, String a, int depth) {
         if (s.userId() == null) return "1 = 0";
         String permission = Boolean.TRUE.equals(mutation.get()) ? "ledger:edit" : "ledger:view";
@@ -322,16 +440,38 @@ public class ConsoleDataPermissionHandler implements MultiDataPermissionHandler 
             default -> "1 = 0";
         };
     }
+    /**
+     * 按草稿的私有、全局或项目归属计算指定操作权限。
+     *
+     * @param s 当前账户的有效授权范围
+     * @param a 当前表的 SQL 别名
+     * @param permission 所需的完整权限编码
+     * @return 草稿目标范围可见性表达式
+     */
     private String ledgerDraftScope(ConsoleProjectAccess.Scope s, String a, String permission) {
         return "((" + a + ".draft_scope IS NULL OR " + a + ".draft_scope='PRIVATE') OR (" + a + ".draft_scope='GLOBAL' AND "
                 + (s.globalCan(permission) ? "1 = 1" : "1 = 0") + ") OR (" + a + ".draft_scope='PROJECT' AND " + projectPermission(s, a + ".draft_project_id", permission) + "))";
     }
+    /**
+     * 为台账工作区检查草稿归属与当前权限，缺少账户身份时拒绝。
+     *
+     * @param alias 关联查询中的表别名
+     * @return 仅允许查看本人合法草稿的 SQL 条件
+     */
     public String ledgerDraftPredicate(String alias) {
         var scope = access.current();
         if (scope == null || scope.userId() == null) return "1 = 0";
         return "(" + alias + ".draft_user_id=" + scope.userId() + " AND " + ledgerDraftScope(scope, alias, "ledger:view") + ")";
     }
 
+    /**
+     * 通过离线迁移资源索引回查导入导出涉及的资源，避免仅按主日志判权。
+     *
+     * @param scope 本次请求已解析的账户及项目授权
+     * @param alias 关联查询中的表别名
+     * @param depth 递归关联深度，用于区分子查询别名
+     * @return 符合资源归属限制的迁移记录条件
+     */
     private String transferLog(ConsoleProjectAccess.Scope scope, String alias, int depth) {
         if (scope.userId() == null) return "1 = 0";
         String r = "sec_transfer";
@@ -342,6 +482,13 @@ public class ConsoleDataPermissionHandler implements MultiDataPermissionHandler 
                 + " AND NOT EXISTS (SELECT 1 FROM offline_transfer_log_resource " + r + " WHERE " + r + ".log_id = " + alias + ".id AND NOT " + allowed + ")";
     }
 
+    /**
+     * 按执行时记录的项目主键及账户范围限制规则日志，不能使用可变项目编码替代。
+     *
+     * @param scope 本次请求已解析的账户及项目授权
+     * @param alias 关联查询中的表别名
+     * @return 适用于执行记录的完整访问条件
+     */
     private String executionLog(ConsoleProjectAccess.Scope scope, String alias) {
         String owner = recordOwner(scope, "rule_execution_log", alias);
         return (owner == null ? "" : "(" + owner + ") AND ") + "(" + projectPermission(scope, alias + ".execution_project_id", "log:view")
@@ -350,6 +497,13 @@ public class ConsoleDataPermissionHandler implements MultiDataPermissionHandler 
                 + ")";
     }
 
+    /**
+     * 通过文件调用动作和请求标记区分内置与普通 SFTP，分别应用对应日志权限。
+     *
+     * @param scope 本次请求已解析的账户及项目授权
+     * @param a 当前表的 SQL 别名
+     * @return 当前账户可查看的文件调用日志条件
+     */
     private String sftpLog(ConsoleProjectAccess.Scope scope, String a) {
         if (!scope.can("sftp:logs") && !scope.can("builtin-sftp:logs")) return "1=0";
         String internal = "(" + a + ".action_type='SFTP_VARIABLE_READ' AND CASE WHEN JSON_VALID(" + a
@@ -358,6 +512,14 @@ public class ConsoleDataPermissionHandler implements MultiDataPermissionHandler 
                 + ") OR (NOT " + internal + " AND " + logScope(scope,a,"sftp:logs") + "))";
     }
 
+    /**
+     * 组合项目日志访问权与满足全局权限的全局日志范围。
+     *
+     * @param scope 本次请求已解析的账户及项目授权
+     * @param alias 关联查询中的表别名
+     * @param permission 所需的完整权限编码
+     * @return 当前日志类别的归属过滤表达式
+     */
     private String logScope(ConsoleProjectAccess.Scope scope, String alias, String permission) {
         return "(" + projectPermission(scope, alias + ".project_id", permission)
                 + (scope.globalCan(permission) ? " OR ((" + alias + ".project_id IS NULL OR " + alias + ".project_id = 0) AND ("
@@ -365,13 +527,37 @@ public class ConsoleDataPermissionHandler implements MultiDataPermissionHandler 
                 + ")";
     }
 
+    /**
+     * 确定根业务表的权限模块，为项目表单独映射项目权限。
+     *
+     * @param table 受控业务表名
+     * @return 表对应的模块前缀，无直接映射时为空
+     */
     public static String moduleForTable(String table) { return "rule_project".equals(table) ? "project" : ROOT_MODULES.get(table); }
 
+    /**
+     * 沿外键关联父资源并递归核验，避免子表查询绕开父对象范围。
+     *
+     * @param s 当前账户的有效授权范围
+     * @param alias 关联查询中的表别名
+     * @param column 子表关联父资源的外键列
+     * @param parent 父资源表名
+     * @param depth 递归关联深度，用于区分子查询别名
+     * @return 父记录存在且在可见范围内的条件
+     */
     private String child(ConsoleProjectAccess.Scope s, String alias, String column, String parent, int depth) {
         String p = "sec_parent_" + depth;
         return "EXISTS (SELECT 1 FROM " + parent + " " + p + " WHERE " + p + ".id = " + alias + "." + column + " AND (" + predicate(s, parent, p, depth + 1) + "))";
     }
 
+    /**
+     * 根据计划主键或审批关联定位导入计划，要求迁移查看权限和目标范围一致。
+     *
+     * @param scope 本次请求已解析的账户及项目授权
+     * @param table 受控业务表名
+     * @param alias 关联查询中的表别名
+     * @return 可读取的导入计划或审批单条件
+     */
     private String importPlanScope(ConsoleProjectAccess.Scope scope,String table,String alias) {
         if (!scope.can("transfer:view")) return "1=0";
         String match="governance_approval_request".equals(table)
@@ -380,11 +566,23 @@ public class ConsoleDataPermissionHandler implements MultiDataPermissionHandler 
                 + importPlanTargets(scope, "ip.id") + ")";
     }
 
-    /** 迁移历史与审批队列都要求当前账户可查看方案的所有目标。 */
+    /**
+     * 申请人查看历史时与审批队列共用全部目标的可见性校验。
+     *
+     * @param scope 本次请求已解析的账户及项目授权
+     * @return 供别名为 p 的计划查询使用的范围条件
+     */
     public String applicantPlanTargets(ConsoleProjectAccess.Scope scope) {
         return importPlanTargets(scope, "p.id");
     }
 
+    /**
+     * 要求目标范围已登记且不存在任何不可访问目标，避免跨项目迁移仅因部分可见而泄露。
+     *
+     * @param scope 本次请求已解析的账户及项目授权
+     * @param planId 指向计划主键的内部 SQL 表达式
+     * @return 整个导入计划的访问条件
+     */
     private String importPlanTargets(ConsoleProjectAccess.Scope scope, String planId) {
         String project = "ips.target_project_id";
         String permitted = "((" + project + ">0 AND " + projectPermission(scope, project, "transfer:view") + ")"
@@ -395,12 +593,29 @@ public class ConsoleDataPermissionHandler implements MultiDataPermissionHandler 
                 + " AND NOT " + permitted + ")";
     }
 
+    /**
+     * 依据资源类型列选择对应模块，并按真实项目归属判断访问范围。
+     *
+     * @param s 当前账户的有效授权范围
+     * @param type 资源类型列的 SQL 表达式
+     * @param projectId 归属项目列的 SQL 表达式
+     * @return 类型与项目权限组合的表达式
+     */
     private String resourceModule(ConsoleProjectAccess.Scope s, String type, String projectId) {
         return "(" + RESOURCE_TABLES.keySet().stream().sorted().map(value -> "(" + type + " = '" + value + "' AND "
                 + scopedPermission(s, projectId, ConsoleAccessGuard.resourceModule(value) + ":view")
                 + mutationPermission(s, projectId, ConsoleAccessGuard.resourceModule(value), true) + ")").collect(java.util.stream.Collectors.joining(" OR ")) + ")";
     }
 
+    /**
+     * 为治理记录生成业务模块约束，区分内置来源、计费对象及其他资源的授权维度。
+     *
+     * @param scope 本次请求已解析的账户及项目授权
+     * @param table 受控业务表名
+     * @param a 当前表的 SQL 别名
+     * @param depth 递归关联深度，用于区分子查询别名
+     * @return 按治理资源类别分支的可见性条件
+     */
     private String governedModule(ConsoleProjectAccess.Scope scope, String table, String a, int depth) {
         // 现存业务资源以实际行来源授权。尚未落库的创建草稿只能创建业务资源。
         String type = a + ".resource_type";
@@ -435,7 +650,15 @@ public class ConsoleDataPermissionHandler implements MultiDataPermissionHandler 
         return "(" + String.join(" OR ",clauses) + ")";
     }
 
-    /** 版本经 governed_resource_id 继承此条件。正式配置仅按业务 resource_id 关联，不能用审批单或治理行主键。 */
+    /**
+     * 正式计费配置按业务主键核对，审批记录同时核对草稿和已提交快照，类型无法确认时拒绝。
+     *
+     * @param scope 本次请求已解析的账户及项目授权
+     * @param table 受控业务表名
+     * @param a 当前表的 SQL 别名
+     * @param depth 递归关联深度，用于区分子查询别名
+     * @return 适用于当前治理表的计费访问条件
+     */
     private String governedBilling(ConsoleProjectAccess.Scope scope, String table, String a, int depth) {
         String project = a + ".project_id";
         String id = a + ".resource_id";
@@ -466,6 +689,15 @@ public class ConsoleDataPermissionHandler implements MultiDataPermissionHandler 
         return "(" + consistent + " AND (EXISTS (" + existing + ") OR (" + id + "=0 AND " + a + ".action='CREATE' AND " + pending + ")))";
     }
 
+    /**
+     * 区分计划、策略和账户等计费目标，涉及凭据时同时核对归属。
+     *
+     * @param scope 本次请求已解析的账户及项目授权
+     * @param kind 计费类型表达式
+     * @param project 计费项目归属表达式
+     * @param auth 关联凭据主键表达式
+     * @return 计费对象类型及对应权限的联合条件
+     */
     private String billingKind(ConsoleProjectAccess.Scope scope, String kind, String project, String auth) {
         boolean all = scope.globalCan("billing:view") && scope.allProjectPermission("billing:view");
         String account = projectPermission(scope, project, "project-auth:view");
@@ -482,6 +714,14 @@ public class ConsoleDataPermissionHandler implements MultiDataPermissionHandler 
 
     private static final java.util.List<String> SPLIT_TYPES = java.util.List.of("VARIABLE","CONSTANT","DATA_OBJECT","FIELD_VALIDATION","FUNCTION");
 
+    /**
+     * 按模块区分全局与项目的可见内容，写入时叠加对应业务动作。
+     *
+     * @param scope 本次请求已解析的账户及项目授权
+     * @param a 当前表的 SQL 别名
+     * @param module 业务模块权限前缀
+     * @return 目标资源作用域约束
+     */
     private String moduleScope(ConsoleProjectAccess.Scope scope, String a, String module) {
         String view = module + ":view";
         boolean write = Boolean.TRUE.equals(mutation.get());
@@ -493,22 +733,53 @@ public class ConsoleDataPermissionHandler implements MultiDataPermissionHandler 
                 + mutationPermission(scope,a + ".project_id",module,false) + "))";
     }
 
+    /**
+     * 仅在写操作上下文追加实际动作所需的权限，读取时不改变原条件。
+     *
+     * @param scope 本次请求已解析的账户及项目授权
+     * @param column 指向项目主键的受信 SQL 列表达式
+     * @param module 业务模块权限前缀
+     * @param global 是否同时考虑全局作用域
+     * @return 写入条件片段，普通读取返回空串
+     */
     private String mutationPermission(ConsoleProjectAccess.Scope scope, String column, String module, boolean global) {
         if (!Boolean.TRUE.equals(mutation.get())) return "";
         String code = actionPermission(module);
         return " AND " + (global ? scopedPermission(scope, column, code) : projectPermission(scope, column, code));
     }
 
+    /**
+     * 核对全局机构凭据的查看或当前变更权限。
+     *
+     * @param scope 本次请求已解析的账户及项目授权
+     * @return 对应授权结果的 SQL 条件
+     */
     private String institutionPermission(ConsoleProjectAccess.Scope scope) {
         boolean allowed = scope.globalCan(Boolean.TRUE.equals(mutation.get()) ? actionPermission("institution-auth") : "institution-auth:view");
         return allowed ? "1 = 1" : "1 = 0";
     }
 
+    /**
+     * 根据归属列是否为零或空值，分别应用全局和项目权限。
+     *
+     * @param scope 本次请求已解析的账户及项目授权
+     * @param column 指向项目主键的受信 SQL 列表达式
+     * @param permission 所需的完整权限编码
+     * @return 同时覆盖两类归属的权限条件
+     */
     private String scopedPermission(ConsoleProjectAccess.Scope scope, String column, String permission) {
         return "(" + (scope.globalCan(permission) ? "(" + column + " IS NULL OR " + column + " = 0)" : "1 = 0")
                 + " OR " + projectPermission(scope, column, permission) + ")";
     }
 
+    /**
+     * 为指定项目生成权限表达式，迁移查看允许由导入或导出权限推导。
+     *
+     * @param scope 本次请求已解析的账户及项目授权
+     * @param column 指向项目主键的受信 SQL 列表达式
+     * @param permission 所需的完整权限编码
+     * @return 应用项目范围及相应例外后的条件
+     */
     private String projectPermission(ConsoleProjectAccess.Scope scope, String column, String permission) {
         if ("transfer:view".equals(permission)) {
             return "(" + directProjectPermission(scope, column, permission)
@@ -518,6 +789,14 @@ public class ConsoleDataPermissionHandler implements MultiDataPermissionHandler 
         return directProjectPermission(scope, column, permission);
     }
 
+    /**
+     * 基于默认权限和项目内 ALLOW、DENY 覆盖生成记录级检查。
+     *
+     * @param scope 本次请求已解析的账户及项目授权
+     * @param column 指向项目主键的受信 SQL 列表达式
+     * @param permission 所需的完整权限编码
+     * @return 项目范围与直接权限的交集
+     */
     private String directProjectPermission(ConsoleProjectAccess.Scope scope, String column, String permission) {
         boolean inherited = scope.permissions().contains(permission);
         String effect = inherited ? "DENY" : "ALLOW";
@@ -527,17 +806,38 @@ public class ConsoleDataPermissionHandler implements MultiDataPermissionHandler 
         return "(" + project(scope, column, false) + " AND (" + allowed + "))";
     }
 
+    /**
+     * 汇集可用于项目级授权的查看权限，限制关联数据中的项目标签。
+     *
+     * @param scope 本次请求已解析的账户及项目授权
+     * @param column 指向项目主键的受信 SQL 列表达式
+     * @return 允许读取项目名称等标签的条件
+     */
     private String projectLabels(ConsoleProjectAccess.Scope scope, String column) {
         return "(" + ConsolePermissionCodes.allCodes().stream().filter(code -> code.endsWith(":view") && ConsoleProjectAccess.isProjectPermission(code))
                 .sorted().map(code -> projectPermission(scope, column, code)).collect(java.util.stream.Collectors.joining(" OR ")) + ")";
     }
 
+    /**
+     * 区分项目内容管理请求与其他模块仅补齐项目标签的场景。
+     *
+     * @return 当前请求需要按项目内容权限检查时为 true
+     */
     private boolean projectContentRequest() {
         if (!(org.springframework.web.context.request.RequestContextHolder.getRequestAttributes() instanceof org.springframework.web.context.request.ServletRequestAttributes attrs)) return false;
         String uri = attrs.getRequest().getRequestURI();
         return (uri.equals("/api/rule/project") || uri.startsWith("/api/rule/project/")) && !uri.startsWith("/api/rule/project/options");
     }
 
+    /**
+     * 按固定资源类型映射逐表核对目标主键及父级权限，拒绝无法确认的引用。
+     *
+     * @param s 当前账户的有效授权范围
+     * @param type 资源类型列的内部表达式
+     * @param id 引用目标主键的内部表达式
+     * @param depth 递归关联深度，用于区分子查询别名
+     * @return 任一受支持资源匹配且可见的 SQL 表达式
+     */
     private String resource(ConsoleProjectAccess.Scope s, String type, String id, int depth) {
         String p = "sec_resource_" + depth;
         return "(" + RESOURCE_TABLES.entrySet().stream().sorted(Map.Entry.comparingByKey()).map(entry -> "(" + type + " = '" + entry.getKey()

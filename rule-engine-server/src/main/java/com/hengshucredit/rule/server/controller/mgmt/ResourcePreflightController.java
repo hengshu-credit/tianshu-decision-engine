@@ -8,12 +8,20 @@ import com.hengshucredit.rule.server.security.RequirePermission;
 import jakarta.annotation.Resource;
 import org.springframework.web.bind.annotation.*;
 
+/** 按资源类型选择已保存配置的预检逻辑，先按实际资源校验查看权限。 */
 @RestController
 @RequestMapping("/api/rule/preflight")
 public class ResourcePreflightController {
     @Resource private ResourcePreflightService service;
     @Resource private com.hengshucredit.rule.server.security.ConsoleAccessGuard accessGuard;
 
+    /**
+     * 对外数接口、数据库、变量或模型进行配置预检，不发起真实连通性测试。
+     *
+     * @param resourceType 目标资源类型
+     * @param id 已保存资源的业务主键
+     * @return 阻断项和风险提示，类型不受支持时返回参数错误
+     */
     @GetMapping("/{resourceType}/{id:\\d+}")
     @RequirePermission("")
     public ApiResponse<ResourcePreflightReport> check(@PathVariable String resourceType, @PathVariable Long id) {

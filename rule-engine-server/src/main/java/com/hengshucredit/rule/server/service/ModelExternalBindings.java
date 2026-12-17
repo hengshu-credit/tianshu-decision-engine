@@ -48,6 +48,19 @@ public class ModelExternalBindings {
     private final LocalModelBindingSignature signatures;
     private final RuleVariableService variables;
 
+    /**
+     * 初始化模型外部绑定关系所需的协作组件。
+     *
+     * @param apis 外数接口配置数据访问接口
+     * @param sources 外数数据源数据访问接口
+     * @param resources 受管资源数据访问接口
+     * @param versions 受管资源版本数据访问接口
+     * @param approvals 资源审批请求数据访问接口
+     * @param secrets 密钥
+     * @param cipher 加密器
+     * @param signatures 签名
+     * @param variables 可用变量集合
+     */
     public ModelExternalBindings(RuleExternalApiConfigMapper apis, RuleExternalDatasourceMapper sources,
             GovernedResourceMapper resources, GovernedResourceVersionMapper versions,
             GovernanceApprovalRequestMapper approvals, GovernanceSecretCodec secrets, CredentialCipher cipher,
@@ -63,11 +76,25 @@ public class ModelExternalBindings {
         this.variables = variables;
     }
 
+    /**
+     * 保存模型使用的接口及数据源配置。调用入口见 {@code ModelVersionTestService.prepare}。
+     *
+     * @param apiId 接口主键
+     * @param ownerProjectId 所属项目主键
+     * @return 模型使用的接口及数据源配置
+     */
     @Transactional(readOnly = true, noRollbackFor = IllegalArgumentException.class)
     public JSONObject capture(long apiId, Long ownerProjectId) {
         return load(apiId, ownerProjectId, null, new TreeMap<>()).descriptor();
     }
 
+    /**
+     * 为模型执行安装冻结的外数绑定。调用入口见 {@code VariableSourceResolver.openModelInputs}。
+     *
+     * @param descriptors 描述信息
+     * @param executionProjectId 实际发起执行的项目主键
+     * @return 冻结外数接口作用域
+     */
     @Transactional(readOnly = true)
     public FrozenExternalApiScope open(Map<Long, JSONObject> descriptors, Long executionProjectId) {
         Map<Long, RuleExternalApiConfig> frozenApis = new TreeMap<>();
@@ -94,9 +121,33 @@ public class ModelExternalBindings {
         return FrozenExternalApiScope.open(frozenApis, frozenSources, paths, Sha256Digests.text(CanonicalJson.write(identities)));
     }
 
+    /**
+     * 记录来源和目标之间的关联，执行时据此组织取值。
+     *
+     * @param descriptor 描述信息
+     * @param api 当前接口配置
+     * @param source 供应商连接与鉴权配置
+     * @param paths 待处理的路径集合
+     */
     private record Binding(JSONObject descriptor, RuleExternalApiConfig api, RuleExternalDatasource source, Map<String, String> paths) {}
+    /**
+     * 封装模型外部绑定关系使用的已审批配置。
+     *
+     * @param payload 载荷
+     * @param versionId 版本记录主键
+     * @param evidence 验证记录
+     */
     private record Approved(JSONObject payload, long versionId, String evidence) {}
 
+    /**
+     * 读取指定版本中的外数依赖。供 {@code open} 使用。
+     *
+     * @param apiId 接口主键
+     * @param executionProject 执行项目
+     * @param supplied 调用方显式提供的值
+     * @param availableByProject 可用按项目
+     * @return 关联关系
+     */
     private Binding load(long apiId, Long executionProject, JSONObject supplied, Map<Long, Map<String, String>> availableByProject) {
         var live = apis.selectById(apiId);
         require(live != null && Long.valueOf(apiId).equals(live.getId()) && enabled(live.getStatus()) && live.getDatasourceId() != null,
@@ -152,6 +203,16 @@ public class ModelExternalBindings {
         return new Binding(descriptor, api, source, paths);
     }
 
+    /**
+     * 查找已经通过审批的外数配置。供 {@code load} 使用。
+     *
+     * @param type 用于选择处理分支的类型
+     * @param id 目标记录主键
+     * @param project 当前项目记录
+     * @param pinnedId 指定的主键
+     * @return 已审批配置
+     * @throws IllegalArgumentException 外数接口审批配置与生效版本的业务内容不一致（字段
+     */
     private Approved approved(String type, long id, long project, Long pinnedId) {
         var resource = resources.selectOne(new LambdaQueryWrapper<GovernedResource>()
                 .eq(GovernedResource::getResourceType, type).eq(GovernedResource::getResourceId, id));
@@ -207,6 +268,13 @@ public class ModelExternalBindings {
         return new Approved((JSONObject) JSON.toJSON(effective), versionId, evidence);
     }
 
+    /**
+     * 提取可用于比对的接口配置。供 {@code approved} 使用。
+     *
+     * @param input 供本次处理读取的输入字段
+     * @param project 当前项目记录
+     * @return 可用于比对的接口配置
+     */
     private static Map<String, Object> comparableApi(Map<String, Object> input, long project) {
         Map<String, Object> normalized = new TreeMap<>(input);
         // Older imports copied the destination scope into the submitted snapshot only.
@@ -234,6 +302,13 @@ public class ModelExternalBindings {
         return normalized;
     }
 
+    /**
+     * 核对冻结时的凭据与当前可用凭据。供 {@code approved} 使用。
+     *
+     * @param ciphertext 密文
+     * @param digest 用于核对内容一致性的摘要
+     * @param payload 载荷，读取 {@code _secretConfigured}等字段
+     */
     private void verifySecrets(String ciphertext, String digest, JSONObject payload) {
         JSONObject markers = payload.getJSONObject("_secretConfigured");
         if (ciphertext == null || ciphertext.isBlank()) {
@@ -248,6 +323,13 @@ public class ModelExternalBindings {
                 "外数冻结凭据的配置状态不匹配"));
     }
 
+    /**
+     * 解析所选资源版本主键。供 {@code load} 使用。
+     *
+     * @param descriptor 描述信息
+     * @param field 当前处理的字段
+     * @return 所选资源版本主键，无可用值时返回 null
+     */
     private static Long versionId(JSONObject descriptor, String field) {
         if (descriptor == null) return null;
         Long id = descriptor.getLong(field);
@@ -255,21 +337,51 @@ public class ModelExternalBindings {
         return id;
     }
 
+    /**
+     * 确定引用可使用的作用域。供 {@code load} 使用。
+     *
+     * @param source 供应商连接与鉴权配置
+     * @return 引用可使用的作用域
+     */
     private static long scope(RuleExternalDatasource source) {
         long project = projectId(source.getProjectId());
         require(project == 0 ? "GLOBAL".equals(source.getScope()) : project > 0 && "PROJECT".equals(source.getScope()), "外数数据源归属不明确");
         return project;
     }
 
+    /**
+     * 读取引用所属项目的主键。供 {@code scope} 使用。
+     *
+     * @param id 目标记录主键
+     * @return 引用所属项目的主键
+     */
     private static long projectId(Long id) { return id == null ? 0L : id; }
+    /**
+     * 判断模型外部绑定关系是否启用。供 {@code load} 使用。
+     *
+     * @param status 状态值
+     * @return 模型外部绑定关系是否启用
+     */
     private static boolean enabled(Integer status) { return Integer.valueOf(1).equals(status); }
 
+    /**
+     * 检查配置声明的外数绑定。供 {@code load} 使用。
+     *
+     * @param json JSON原文
+     * @param requested 调用方指定的值
+     */
     private static void inspectConfig(String json, Set<String> requested) {
         if (json == null || json.isBlank()) return;
         String text = json.trim();
         if (text.startsWith("{") || text.startsWith("[")) inspect(JSON.parse(text), requested);
     }
 
+    /**
+     * 检查指定资源的版本引用。供 {@code inspectConfig} 使用。
+     *
+     * @param node 当前处理的节点
+     * @param requested 调用方指定的值
+     */
     private static void inspect(Object node, Set<String> requested) {
         if (node instanceof Collection<?> list) {
             list.forEach(value -> inspect(value, requested));
@@ -299,6 +411,12 @@ public class ModelExternalBindings {
         }
     }
 
+    /**
+     * 要求绑定的目标存在并满足使用条件。供 {@code load} 使用。
+     *
+     * @param allowed 允许
+     * @param message 返回或记录的提示信息
+     */
     private static void require(boolean allowed, String message) {
         if (!allowed) throw new IllegalArgumentException(message);
     }

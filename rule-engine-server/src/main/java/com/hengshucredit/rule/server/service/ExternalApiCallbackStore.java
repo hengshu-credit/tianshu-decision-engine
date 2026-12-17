@@ -27,13 +27,32 @@ public class ExternalApiCallbackStore {
     @jakarta.annotation.Resource @org.springframework.context.annotation.Lazy
     private ExternalApiInvokeService invokeService;
 
+    /**
+     * 初始化外数回调所需的协作组件。
+     *
+     * @param redis Redis读写模板
+     * @param cipher 加密器
+     */
     public ExternalApiCallbackStore(StringRedisTemplate redis, CredentialCipher cipher) {
         this.redis = redis;
         this.cipher = cipher;
     }
 
+    /**
+     * 为本次调用登记独立的回调标识。调用入口见 {@code ExternalApiWorkflow.execute}。
+     *
+     * @param config 当前业务配置的字段和值
+     * @return 本次调用对应的回调登记信息
+     */
     public String register(JSONObject config) { return register(config, false); }
 
+    /**
+     * 为本次调用登记独立的回调标识。调用入口见 {@code ExternalApiWorkflow.execute}。
+     *
+     * @param config 当前业务配置的字段和值
+     * @param durable 是否持久化
+     * @return 本次调用对应的回调登记信息
+     */
     String register(JSONObject config, boolean durable) {
         ExternalApiTrialContext.check();
         String id = UUID.randomUUID().toString();
@@ -49,6 +68,14 @@ public class ExternalApiCallbackStore {
         return id;
     }
 
+    /**
+     * 核验回调数据并关联到原来的调用。
+     *
+     * @param id 目标记录的标识
+     * @param headers 请求或响应的头字段
+     * @param body 请求内容
+     * @throws SecurityException 回调签名校验失败
+     */
     public void accept(String id, HttpHeaders headers, byte[] body) {
         if (body.length > 1048576) throw new IllegalArgumentException("回调内容不能超过 1MB");
         String saved = redis.opsForValue().get(PREFIX + id);
@@ -99,25 +126,56 @@ public class ExternalApiCallbackStore {
         }
     }
 
+    /**
+     * 读取已接收的回调结果。调用入口见 {@code ExternalApiWorkflow.execute}。
+     *
+     * @param id 目标记录的标识
+     * @return 已接收的回调结果
+     */
     public Map<String, Object> result(String id) {
         String value = redis.opsForValue().get(PREFIX + id + ":result");
         return value == null ? null : JSON.parseObject(cipher.decrypt(value));
     }
 
-    /** 最近一次未达终态的回调，仅供追踪/诊断，不会驱动后续规则继续执行。 */
+    /**
+     * 最近一次未达终态的回调，仅供追踪/诊断，不会驱动后续规则继续执行。
+     *
+     * @param id 目标记录的标识
+     * @return 当前回调保存的最近响应
+     */
     public Map<String, Object> latest(String id) {
         String value = redis.opsForValue().get(PREFIX + id + ":latest");
         return value == null ? null : JSON.parseObject(cipher.decrypt(value));
     }
 
+    /**
+     * 关闭外数回调，释放运行期间持有的资源。
+     *
+     * @param id 目标记录的标识
+     */
     public void close(String id) {
         redis.delete(List.of(PREFIX + id, PREFIX + id + ":result", PREFIX + id + ":latest"));
     }
 
+    /**
+     * 按配置路径从回调报文提取字段。调用入口见 {@code accept}。
+     *
+     * @param root 遍历的根节点
+     * @param path 需要定位的路径
+     * @return 指定路径的值
+     */
     static Object path(Object root, String path) {
         return path == null || path.isBlank() ? null : JSONPath.eval(root, path.startsWith("$") ? path : "$." + path);
     }
 
+    /**
+     * 核对回调签名与约定的签名规则。调用入口见 {@code accept}。
+     *
+     * @param secret 密钥
+     * @param body 请求内容
+     * @param supplied 调用方显式提供的值
+     * @return 满足条件时返回 true，否则返回 false
+     */
     static boolean validSignature(String secret, byte[] body, String supplied) {
         if (secret == null || secret.isBlank() || supplied == null) return false;
         try {

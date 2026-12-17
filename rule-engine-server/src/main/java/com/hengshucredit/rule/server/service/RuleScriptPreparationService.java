@@ -26,7 +26,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
 
-/** Prepares rules before activation and warms active/latest and fixed versions on startup. */
+/** 在规则激活前准备脚本，并在应用启动时预热有效发布及仍被引用的固定版本。 */
 @Service
 public class RuleScriptPreparationService implements ApplicationRunner {
     private static final Logger log = LoggerFactory.getLogger(RuleScriptPreparationService.class);
@@ -44,10 +44,26 @@ public class RuleScriptPreparationService implements ApplicationRunner {
     @Resource private RuleWarmupStatus warmupStatus = new RuleWarmupStatus();
     private String lastWarmupFailureMessage;
 
+    /**
+     * 读取已验证的制品描述并预编译冻结脚本，准备阶段不需要加载模型权重。
+     *
+     * @param artifactId 规则制品主键
+     * @param definitionId 规则定义主键
+     * @param projectId 业务所属项目主键，空值表示全局
+     * @return 可复用的已准备脚本
+     */
     public QLExpressEngine.PreparedScript prepareArtifact(Long artifactId, Long definitionId, Long projectId) {
         return prepareSnapshot(snapshots.loadVerifiedMetadata(artifactId, definitionId, projectId));
     }
 
+    /**
+     * 复用激活流程已取得的制品，完成脚本准备并交回同一冻结目录。
+     *
+     * @param artifact 待激活的制品记录
+     * @param definitionId 规则定义主键
+     * @param projectId 业务所属项目主键，空值表示全局
+     * @return 已经预编译的规则元数据快照
+     */
     ArtifactRuntimeSnapshotService.RuntimeSnapshot prepareForActivation(com.hengshucredit.rule.model.entity.DecisionArtifact artifact,
                                                                        Long definitionId, Long projectId) {
         var snapshot = snapshots.loadVerifiedMetadata(artifact, definitionId, projectId);
@@ -55,6 +71,12 @@ public class RuleScriptPreparationService implements ApplicationRunner {
         return snapshot;
     }
 
+    /**
+     * 按冻结函数和常量注册执行依赖，再准备运行脚本。
+     *
+     * @param snapshot 当前版本的冻结执行快照
+     * @return 对应制品的预编译结果
+     */
     private QLExpressEngine.PreparedScript prepareSnapshot(ArtifactRuntimeSnapshotService.RuntimeSnapshot snapshot) {
         runtimeInvoker.register(engine.getRunner());
         var bindings = functionRegistrar.prepareFunctions(snapshot.getFunctions(), engine.getRunner());
@@ -63,6 +85,13 @@ public class RuleScriptPreparationService implements ApplicationRunner {
         return prepared;
     }
 
+    /**
+     * 在未提供冻结制品时按项目可用函数与常量预编译。
+     *
+     * @param script 待预编译的规则脚本
+     * @param projectId 业务所属项目主键，空值表示全局
+     * @return 带项目运行依赖的脚本
+     */
     public QLExpressEngine.PreparedScript prepareProject(String script, Long projectId) {
         runtimeInvoker.register(engine.getRunner());
         var bindings = functionRegistrar.prepareFunctions(functionService.listByProject(projectId), engine.getRunner());
@@ -73,6 +102,12 @@ public class RuleScriptPreparationService implements ApplicationRunner {
         return prepared;
     }
 
+    /**
+     * 从常量定义提取执行时需要识别的脚本根名称。
+     *
+     * @param variables 当前运行范围内的变量与常量
+     * @return 用于准备阶段的常量名集合
+     */
     static Set<String> constantNames(List<RuleVariable> variables) {
         Set<String> names = new LinkedHashSet<>();
         for (RuleVariable variable : variables == null ? Collections.<RuleVariable>emptyList() : variables) {
@@ -84,6 +119,11 @@ public class RuleScriptPreparationService implements ApplicationRunner {
         return names;
     }
 
+    /**
+     * 为已发布规则选择制品或兼容项目路径，规则定义缺失时拒绝预热。
+     *
+     * @param published 生效的规则发布记录
+     */
     private void preparePublished(RulePublished published) {
         RuleDefinition definition = definitionService.getById(published.getDefinitionId());
         if (definition == null) throw new IllegalStateException("预热规则缺少定义: " + published.getDefinitionId());
@@ -94,14 +134,20 @@ public class RuleScriptPreparationService implements ApplicationRunner {
         }
     }
 
+    /**
+     * Spring 启动完成后触发生产版本预热。
+     *
+     * @param args 应用启动参数，本次预热无需单独参数
+     */
     @Override
     public void run(ApplicationArguments args) {
         warmupPublishedRules();
     }
 
     /**
-     * 只预热已上线的发布记录及仍处于生产绑定状态的固定版本；草稿、审核中版本和下线版本不进入目标集。
-     * 启动流程和管理端修复后重试共用，结果可直接用于 readiness/运维页面。
+     * 只预热线上发布与仍处生产绑定状态的固定版本，排除草稿、审核中及下线版本。启动和运维重试共用此入口。
+     *
+     * @return 供就绪检查和运维查看的逐项预热状态
      */
     public synchronized java.util.Map<String, Object> warmupPublishedRules() {
         List<RulePublished> publishedRules = publishedMapper.selectList(
@@ -136,6 +182,12 @@ public class RuleScriptPreparationService implements ApplicationRunner {
         return warmupStatus.details();
     }
 
+    /**
+     * 合并当前发布与可执行的固定版本，无法解析的版本保留失败原因供展示。
+     *
+     * @param publishedRules 当前在线发布记录
+     * @return 本轮需要检查的预热候选
+     */
     private List<WarmupCandidate> collectWarmupTargets(List<RulePublished> publishedRules) {
         List<WarmupCandidate> targets = new java.util.ArrayList<>();
         for (RulePublished published : publishedRules) {
@@ -180,6 +232,12 @@ public class RuleScriptPreparationService implements ApplicationRunner {
         return targets;
     }
 
+    /**
+     * 尝试准备单个发布版本，失败时保留错误供汇总并继续检查其他目标。
+     *
+     * @param published 生效的规则发布记录
+     * @return 该版本是否完成预热
+     */
     private boolean warm(RulePublished published) {
         lastWarmupFailureMessage = null;
         try {
@@ -193,6 +251,16 @@ public class RuleScriptPreparationService implements ApplicationRunner {
         }
     }
 
+    /**
+     * 记录预热目标的版本与制品身份，解析失败也保留诊断以便逐项追踪。
+     *
+     * @param published 生效的规则发布记录
+     * @param definitionId 规则定义主键
+     * @param version 指定的版本号
+     * @param revisionId 规则修订主键
+     * @param artifactDigest 冻结制品摘要
+     * @param failure 无法解析预热目标时的原因
+     */
     private record WarmupCandidate(RulePublished published, Long definitionId, Integer version,
                                    Long revisionId, String artifactDigest, Throwable failure) { }
 }

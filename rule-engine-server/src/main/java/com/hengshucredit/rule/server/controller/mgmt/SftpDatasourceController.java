@@ -29,6 +29,7 @@ import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
+/** 管理外部 SFTP 连接和文件读取。按日志预览时重新校验项目及数据源的下载权限，区分引擎内置和外部 SFTP。 */
 @RestController
 @RequestMapping("/api/rule/sftp")
 public class SftpDatasourceController {
@@ -41,6 +42,20 @@ public class SftpDatasourceController {
     @Resource private ConsoleResourceAccess resourceAccess;
     @Resource private RuntimeTraceService runtimeTraceService;
 
+    /**
+     * 按项目、范围和连接属性查找数据源。
+     *
+     * @param pageNum 页码，从 1 开始
+     * @param pageSize 每页记录数
+     * @param scope 资源作用域，GLOBAL 为全局，PROJECT 为项目级
+     * @param projectId 所属项目主键
+     * @param projectCode 项目编码筛选值
+     * @param projectName 项目名称筛选值
+     * @param datasourceCode 数据源编码筛选值
+     * @param datasourceName 数据源名称筛选值
+     * @param status 要筛选的状态
+     * @return 可见的 SFTP 配置页
+     */
     @GetMapping("/list")
     public ApiResponse<IPage<RuleSftpDatasource>> list(
             @RequestParam(value = "pageNum", defaultValue = "1") int pageNum,
@@ -56,21 +71,51 @@ public class SftpDatasourceController {
                 datasourceCode, datasourceName, status));
     }
 
+    /**
+     * 打开已保存的 SFTP 连接详情。
+     *
+     * @param id SFTP 数据源主键
+     * @return 连接配置及已设置凭据标记
+     */
     @GetMapping("/{id:\\d+}")
     public ApiResponse<RuleSftpDatasource> get(@PathVariable Long id) { return ApiResponse.ok(datasourceService.getDetail(id)); }
 
+    /**
+     * 旧入口用于补齐默认连接参数并新增远程文件数据源。直接 HTTP 写入由治理拦截器拒绝，须通过审批流程变更。
+     *
+     * @param datasource 目标服务器、连接方式及文件限制配置
+     * @return 通过 HTTP 访问时返回 409，方法本身返回新增结果
+     */
     @PostMapping
     @GovernedProjectionMutation
     public ApiResponse<Void> create(@RequestBody RuleSftpDatasource datasource) { datasourceService.saveWithDefaults(datasource); return ApiResponse.ok(); }
 
+    /**
+     * 旧入口用于调整连接和凭据配置。直接 HTTP 写入由治理拦截器拒绝，须通过审批流程变更。
+     *
+     * @param datasource 目标服务器、连接方式及文件限制配置
+     * @return 通过 HTTP 访问时返回 409，方法本身返回更新结果
+     */
     @PutMapping
     @GovernedProjectionMutation
     public ApiResponse<Void> update(@RequestBody RuleSftpDatasource datasource) { datasourceService.updateWithDefaults(datasource); return ApiResponse.ok(); }
 
+    /**
+     * 旧入口用于删除指定 SFTP 数据源。直接 HTTP 写入由治理拦截器拒绝，须通过审批流程变更。
+     *
+     * @param id SFTP 数据源主键
+     * @return 通过 HTTP 访问时返回 409，方法本身返回删除结果
+     */
     @DeleteMapping("/{id:\\d+}")
     @GovernedProjectionMutation
     public ApiResponse<Void> delete(@PathVariable Long id) { datasourceService.deleteDatasource(id); return ApiResponse.ok(); }
 
+    /**
+     * 对已保存连接检查资源级测试权限后试连。需 {@code sftp:test} 权限。
+     *
+     * @param id SFTP 数据源主键
+     * @return 连通性结论或错误说明
+     */
     @PostMapping("/{id:\\d+}/test")
     @RequirePermission("sftp:test")
     public ApiResponse<String> testSaved(@PathVariable Long id) {
@@ -79,6 +124,12 @@ public class SftpDatasourceController {
         return test(datasource, "TEST_CONNECTION");
     }
 
+    /**
+     * 使用未保存连接参数试连，编辑已有数据源时复核原资源权限。需 {@code sftp:test} 权限。
+     *
+     * @param datasource 目标服务器、连接方式及文件限制配置
+     * @return 本次草稿试连的结果
+     */
     @PostMapping("/test")
     @RequirePermission("sftp:test")
     public ApiResponse<String> testDraft(@RequestBody RuleSftpDatasource datasource) {
@@ -87,6 +138,13 @@ public class SftpDatasourceController {
         return test(datasource, "TEST_CONNECTION_DRAFT");
     }
 
+    /**
+     * 校验下载权限并读取远端文件，只返回路径、大小与媒体类型。需 {@code sftp:download} 权限。
+     *
+     * @param id SFTP 数据源主键
+     * @param body 包含 remotePath 的请求对象
+     * @return 文件元信息或读取错误
+     */
     @PostMapping("/{id:\\d+}/read")
     @RequirePermission("sftp:download")
     public ApiResponse<Map<String, Object>> read(@PathVariable Long id, @RequestBody Map<String, Object> body) {
@@ -96,7 +154,13 @@ public class SftpDatasourceController {
         return readFile(datasource, path, "QUERY");
     }
 
-    /** 按查询日志重新读取文件，页面预览使用；凭据不会进入响应。 */
+    /**
+     * 从调用日志恢复文件路径，按内置或外部来源复核权限后重新读取。凭据不进入响应。
+     *
+     * @param logId SFTP 查询日志的主键
+     * @param request 页面发起的预览请求，资源归属以日志为准
+     * @return 带安全响应头的内联文件内容，读取失败时抛出平台异常
+     */
     @GetMapping("/logs/{logId:\\d+}/content")
     @RequirePermission(value="sftp:download", anyOf="builtin-sftp:download")
     public ResponseEntity<byte[]> preview(@PathVariable Long logId, HttpServletRequest request) {
@@ -132,6 +196,11 @@ public class SftpDatasourceController {
         }
     }
 
+    /**
+     * 获取连接池指标，文件缓存明细另按全局及全部项目的查看权限控制。
+     *
+     * @return 可展示的连接池及可选缓存快照
+     */
     @GetMapping("/pool/snapshot")
     public ApiResponse<Map<String, Object>> poolSnapshot() {
         Map<String, Object> snapshot = new LinkedHashMap<>(sftpConnectPools.snapshot());
@@ -141,6 +210,13 @@ public class SftpDatasourceController {
         return ApiResponse.ok(snapshot);
     }
 
+    /**
+     * 试连并记录模块追踪及诊断日志，使用传入动作区分已存与草稿配置。
+     *
+     * @param datasource 目标服务器、连接方式及文件限制配置
+     * @param action 区分连接测试、草稿试连或文件读取的动作编码
+     * @return 连接成功提示或 SFTP 错误原因
+     */
     private ApiResponse<String> test(RuleSftpDatasource datasource, String action) {
         long start = System.currentTimeMillis();
         RuntimeTraceService.ModuleTrace trace = runtimeTraceService.startModule("SFTP",
@@ -161,6 +237,14 @@ public class SftpDatasourceController {
         }
     }
 
+    /**
+     * 从指定数据源读取文件，登记追踪及调用结果，不在日志中保存文件正文。
+     *
+     * @param datasource 目标服务器、连接方式及文件限制配置
+     * @param path 远端文件路径
+     * @param action 区分连接测试、草稿试连或文件读取的动作编码
+     * @return 文件路径、字节数和类型，失败时返回文件服务错误
+     */
     private ApiResponse<Map<String, Object>> readFile(RuleSftpDatasource datasource, String path, String action) {
         long start = System.currentTimeMillis();
         RuntimeTraceService.ModuleTrace trace = runtimeTraceService.startModule("SFTP",
@@ -185,6 +269,17 @@ public class SftpDatasourceController {
         }
     }
 
+    /**
+     * 将测试或取件过程记录为运行时调用，关联模块追踪与时间。
+     *
+     * @param datasource 目标服务器、连接方式及文件限制配置
+     * @param action 区分连接测试、草稿试连或文件读取的动作编码
+     * @param request 测试属性或文件路径
+     * @param response 处理状态及文件元信息
+     * @param error 失败说明，成功时为空
+     * @param start 请求开始的毫秒时间戳
+     * @param trace 本次模块调用追踪信息
+     */
     private void log(RuleSftpDatasource datasource, String action, Object request, Object response,
                      String error, long start, RuntimeTraceService.ModuleTrace trace) {
         RuleRuntimeCallLog log = new RuleRuntimeCallLog();
@@ -211,6 +306,12 @@ public class SftpDatasourceController {
         runtimeCallLogService.safeSave(log);
     }
 
+    /**
+     * 选择日志允许记录的连接属性，排除密码和私钥。
+     *
+     * @param datasource 目标服务器、连接方式及文件限制配置
+     * @return 主机、端口、用户名和数据源编码组成的摘要
+     */
     private Map<String, Object> safeConfig(RuleSftpDatasource datasource) {
         if (datasource == null) return Collections.emptyMap();
         Map<String, Object> result = new LinkedHashMap<>();
@@ -221,25 +322,56 @@ public class SftpDatasourceController {
         return result;
     }
 
+    /**
+     * 用主机、端口及远程路径为调用日志构造地址。
+     *
+     * @param datasource 目标服务器、连接方式及文件限制配置
+     * @param request 可能含 remotePath 的请求信息
+     * @return 不含凭据的 SFTP 地址
+     */
     private String sftpUrl(RuleSftpDatasource datasource, Object request) {
         Map<String, Object> map = request instanceof Map<?, ?> raw ? castMap(raw) : Collections.emptyMap();
         String path = map.get("remotePath") == null ? "" : String.valueOf(map.get("remotePath"));
         return "sftp://" + datasource.getHost() + ":" + datasource.getPort() + (path.startsWith("/") ? path : "/" + path);
     }
 
+    /**
+     * 尝试解析历史日志中的请求 JSON，无法读取时按缺少参数处理。
+     *
+     * @param value 日志保存的请求内容
+     * @return 字符串键的映射，空白或解析失败时为空映射
+     */
     private Map<String, Object> parseMap(String value) {
         if (value == null || value.isBlank()) return Collections.emptyMap();
         try { return castMap(JSON.parseObject(value)); } catch (RuntimeException ignored) { return Collections.emptyMap(); }
     }
 
+    /**
+     * 复制日志对象并将非空键统一表示为文本。
+     *
+     * @param raw 从 JSON 或调用上下文取得的原始映射
+     * @return 按原遍历顺序收集的字符串键映射
+     */
     private Map<String, Object> castMap(Map<?, ?> raw) {
         Map<String, Object> result = new LinkedHashMap<>();
         if (raw != null) raw.forEach((key, value) -> { if (key != null) result.put(String.valueOf(key), value); });
         return result;
     }
 
+    /**
+     * 识别正斜杠和反斜杠，提取供预览使用的文件名。
+     *
+     * @param path 远端文件路径
+     * @return 最后一层路径分量
+     */
     private String fileName(String path) { int slash = Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\')); return slash >= 0 ? path.substring(slash + 1) : path; }
 
+    /**
+     * 按扩展名选择内联预览媒体类型，文本类文件用纯文本返回。
+     *
+     * @param path 远端文件路径
+     * @return 匹配的媒体类型，未知格式采用通用二进制类型
+     */
     private String contentType(String path) {
         String value = path == null ? "" : path.toLowerCase();
         if (value.endsWith(".jpg") || value.endsWith(".jpeg")) return "image/jpeg";

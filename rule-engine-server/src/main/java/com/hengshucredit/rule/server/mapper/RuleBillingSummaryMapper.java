@@ -10,13 +10,26 @@ import org.apache.ibatis.annotations.Param;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 
+/** 按自然日更新计费汇总。刷新任务先锁定日期，再在同一事务内按账户、项目、计费项、凭据和币种汇总。 */
 @Mapper
 public interface RuleBillingSummaryMapper extends BaseMapper<RuleBillingSummary> {
+    /**
+     * 创建或锁定当天的汇总控制行，串行化相同日期的并发刷新。
+     *
+     * @param date 账单汇总所属的自然日
+     */
     @Insert("INSERT INTO rule_billing_summary_lock (summary_date) VALUES (#{date}) "
             + "ON DUPLICATE KEY UPDATE summary_date=rule_billing_summary_lock.summary_date")
     void lockDate(@Param("date") LocalDate date);
 
-    /** 单条SQL读取一致快照；汇总留在数据库中，避免将全天明细装入Java堆。 */
+    /**
+     * 用一条 SQL 将同一时间区间的明细按账户和计费维度分组写入，避免把全天数据加载到应用内存。
+     *
+     * @param date 账单汇总所属的自然日
+     * @param begin 计费发生时间下限，包含该时刻
+     * @param end 计费发生时间上限，不包含该时刻
+     * @return 生成的汇总记录数
+     */
     @Options(timeout = 120)
     @Insert("""
             INSERT INTO rule_billing_summary

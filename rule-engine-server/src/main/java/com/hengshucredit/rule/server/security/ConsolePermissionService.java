@@ -23,6 +23,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 
+/** 通过启用的角色与个人授权计算默认权限，再结合项目清单、全局范围和逐项目覆盖生成控制台权限上下文。 */
 @Service
 public class ConsolePermissionService {
 
@@ -40,6 +41,12 @@ public class ConsolePermissionService {
     @Resource private com.hengshucredit.rule.server.mapper.ConsoleUserProjectMapper userProjectMapper;
     @Resource private com.hengshucredit.rule.server.mapper.ConsoleUserProjectPermissionMapper projectPermissionMapper;
 
+    /**
+     * 合并启用角色和账户层覆盖，得到不含逐项目例外的授权基线。
+     *
+     * @param userId 目标控制台账户主键
+     * @return 当前账户的默认权限集合
+     */
     public Set<String> effectivePermissions(Long userId) {
         if (userId == null) return Collections.emptySet();
         Set<String> rolePermissions = rolePermissionCodes(userId);
@@ -48,20 +55,45 @@ public class ConsolePermissionService {
                 .collect(java.util.stream.Collectors.toUnmodifiableSet());
     }
 
+    /**
+     * 检查某权限是否至少在一个可访问范围内成立，业务操作仍须核对目标项目。
+     *
+     * @param userId 目标控制台账户主键
+     * @param permissionCode 要判断的功能权限编码
+     * @return 存在可用权限时为 true
+     */
     public boolean hasPermission(Long userId, String permissionCode) {
         return permissionCode != null
                 && scope(userId).can(permissionCode);
     }
 
+    /**
+     * 读取有效账户、默认权限及项目覆盖，停用或归档账户不获得正常业务范围。
+     *
+     * @param userId 目标控制台账户主键
+     * @return 供请求内授权判断使用的账户范围
+     */
     public ConsoleProjectAccess.Scope scope(Long userId) {
         return scope(userId, false);
     }
 
-    /** 管理授权时也要核对停用账户将来重新启用时能取得的权限。禁止用此方法验证登录。 */
+    /**
+     * 读取账户原有的授权配置。管理人检查委派范围时，即使目标暂时停用也需要核对其恢复后的权限。
+     *
+     * @param userId 目标账户主键
+     * @return 账户已配置的全局和项目权限
+     */
     public ConsoleProjectAccess.Scope configuredScope(Long userId) {
         return scope(userId, true);
     }
 
+    /**
+     * 合并角色、账户默认权限和项目例外，计算选中身份的访问范围。
+     *
+     * @param userId 目标账户主键
+     * @param includeDisabled 是否为委派检查读取已停用账户的配置
+     * @return 当前用途下可采用的权限范围
+     */
     private ConsoleProjectAccess.Scope scope(Long userId, boolean includeDisabled) {
         Set<String> defaults = effectivePermissions(userId);
         if (userMapper == null) return new ConsoleProjectAccess.Scope(userId, Set.of(), defaults, true, true, Map.of());
@@ -74,6 +106,12 @@ public class ConsolePermissionService {
                 !Boolean.FALSE.equals(user.getGlobalAccessible()), !Boolean.FALSE.equals(user.getGlobalEditable()), projectOverrides(userId));
     }
 
+    /**
+     * 将个人项目权限按项目和编码分组，忽略不可分配到项目的能力。
+     *
+     * @param userId 目标控制台账户主键
+     * @return 以项目主键和权限编码索引的覆盖决定
+     */
     public Map<Long, Map<String, String>> projectOverrides(Long userId) {
         Map<Long, Map<String, String>> result = new java.util.LinkedHashMap<>();
         if (projectPermissionMapper == null) return result;
@@ -83,6 +121,13 @@ public class ConsolePermissionService {
         return result;
     }
 
+    /**
+     * 将按编码组织的账户例外转换为覆盖记录，再应用统一合并规则。
+     *
+     * @param rolePermissions 当前启用角色授予的权限编码集合
+     * @param overrides 权限编码到允许或拒绝的映射
+     * @return 应用个人覆盖后生效的权限集合
+     */
     public Set<String> merge(Set<String> rolePermissions, Map<String, String> overrides) {
         List<PermissionOverride> items = new ArrayList<>();
         if (overrides != null) {
@@ -93,6 +138,13 @@ public class ConsolePermissionService {
         return merge(rolePermissions, items);
     }
 
+    /**
+     * 逐项应用账户允许和拒绝记录，同一编码出现冲突时拒绝优先。
+     *
+     * @param rolePermissions 当前启用角色授予的权限编码集合
+     * @param overrides 个人权限覆盖列表
+     * @return 合并后的只读权限集合
+     */
     public Set<String> merge(Set<String> rolePermissions,
                              List<PermissionOverride> overrides) {
         LinkedHashSet<String> effective = new LinkedHashSet<>();
@@ -120,6 +172,12 @@ public class ConsolePermissionService {
         return Collections.unmodifiableSet(effective);
     }
 
+    /**
+     * 汇集用户当前处于启用状态的角色。
+     *
+     * @param userId 目标控制台账户主键
+     * @return 可用于会话和页面的角色编码列表
+     */
     public List<String> roleCodes(Long userId) {
         List<ConsoleRole> roles = enabledRoles(userId);
         List<String> codes = new ArrayList<>(roles.size());
@@ -129,6 +187,12 @@ public class ConsolePermissionService {
         return Collections.unmodifiableList(codes);
     }
 
+    /**
+     * 通过启用角色及其授权关系读取有效的权限目录项。
+     *
+     * @param userId 目标控制台账户主键
+     * @return 按编码去重的角色默认授权集合
+     */
     private Set<String> rolePermissionCodes(Long userId) {
         List<ConsoleRole> roles = enabledRoles(userId);
         if (roles.isEmpty()) return Collections.emptySet();
@@ -151,6 +215,12 @@ public class ConsolePermissionService {
         return codes;
     }
 
+    /**
+     * 按账户角色关系定位角色并剔除停用项。
+     *
+     * @param userId 目标控制台账户主键
+     * @return 仍生效的角色记录，无分配时为空列表
+     */
     private List<ConsoleRole> enabledRoles(Long userId) {
         List<ConsoleUserRole> memberships = userRoleMapper.selectList(
                 new LambdaQueryWrapper<ConsoleUserRole>()
@@ -166,6 +236,12 @@ public class ConsolePermissionService {
                 .toList();
     }
 
+    /**
+     * 从账户覆盖表关联权限目录，把主键还原为业务权限编码。
+     *
+     * @param userId 目标控制台账户主键
+     * @return 可用于计算授权基线的覆盖记录
+     */
     private List<PermissionOverride> userOverrides(Long userId) {
         List<ConsoleUserPermissionOverride> rows = overrideMapper.selectList(
                 new LambdaQueryWrapper<ConsoleUserPermissionOverride>()
@@ -191,6 +267,12 @@ public class ConsolePermissionService {
         return result;
     }
 
+    /**
+     * 单个账户对一项功能权限的显式覆盖。
+     *
+     * @param permissionCode 目标权限编码
+     * @param effect ALLOW 表示授予，DENY 表示拒绝
+     */
     public record PermissionOverride(String permissionCode, String effect) {
     }
 }

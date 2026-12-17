@@ -11,10 +11,22 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 
+/**
+ * 模拟征信的异步 HTTP 接口，负责机构认证、受理、材料核验调度、报告查询和评分交付。
+ */
 public final class PbocApi implements AutoCloseable {
+    /**
+     * 征信接口的可预期业务拒绝，携带公开错误码和 HTTP 状态。
+     */
     static final class Problem extends RuntimeException {
         final int status;
 
+        /**
+         * 保存征信接口错误所使用的 HTTP 状态和公开错误码。
+         *
+         * @param status 本次HTTP响应状态码
+         * @param code 返回调用方的受控错误码
+         */
         Problem(int status, String code) {
             super(code);
             this.status = status;
@@ -33,12 +45,25 @@ public final class PbocApi implements AutoCloseable {
                         return thread;
                     });
 
+    /**
+     * 为征信 API 初始化申请存储和材料核验服务。
+     *
+     * @param context 供应商服务运行上下文
+     */
     private PbocApi(SupplierContext context) {
         this.context = context;
         this.store = new PbocStore(context);
         this.materials = new ApplicationMaterials(context);
     }
 
+    /**
+     * 恢复待处理任务，注册认证、申请、状态、报告及评分入口，并启动异步材料检查。
+     *
+     * @param server 接收接口路由的HTTP服务
+     * @param context 供应商服务运行上下文
+     * @return 已注册的征信服务实例
+     * @throws Exception 状态恢复或内置示例图片加载失败
+     */
     public static PbocApi register(HttpServer server, SupplierContext context) throws Exception {
         var api = new PbocApi(context);
         api.store.recoverWorkers();
@@ -81,10 +106,20 @@ public final class PbocApi implements AutoCloseable {
         return api;
     }
 
+    /**
+     * 中断待处理材料任务并停止后续轮询。
+     */
     public void close() {
         workers.shutdownNow();
     }
 
+    /**
+     * 根据路由校验 HTTP 方法和机构令牌，将业务错误转换为受控状态并统一关闭请求。
+     *
+     * @param path 注册时指定的精确接口路径
+     * @param x 当前HTTP请求与响应上下文
+     * @throws IOException 无法写出业务响应
+     */
     private void handle(String path, HttpExchange x) throws IOException {
         try {
             if (!path.equals(x.getRequestURI().getRawPath())) throw new Problem(404, "NOT_FOUND");
@@ -124,6 +159,13 @@ public final class PbocApi implements AutoCloseable {
         }
     }
 
+    /**
+     * 按机构检查 Basic 凭据并签发五分钟有效的征信令牌。
+     *
+     * @param x 当前HTTP请求与响应上下文
+     * @return 包含令牌、类型及有效秒数的响应
+     * @throws Exception 鉴权失败或令牌无法持久化
+     */
     private Map<String, Object> login(HttpExchange x) throws Exception {
         for (String tenant : context.tenantIds()) {
             String user = tenant.equals(context.tenant()) ? "pboc_client" : tenant + "_pboc_client";
@@ -141,6 +183,14 @@ public final class PbocApi implements AutoCloseable {
         throw new Problem(401, "INVALID_CREDENTIALS");
     }
 
+    /**
+     * 校验申请人字段、照片地址、两份不同的文件路径及可选摘要后持久受理。
+     *
+     * @param tenant 已验证的机构标识
+     * @param payload 提交的申请与材料信息
+     * @return 受理状态及可供轮询的流水号
+     * @throws Exception 字段无效或申请保存失败
+     */
     private Map<String, Object> apply(String tenant, Map<String, Object> payload) throws Exception {
         var app = new LinkedHashMap<String, String>();
         for (String field :
@@ -178,6 +228,14 @@ public final class PbocApi implements AutoCloseable {
         return Map.of("code", "ACCEPTED", "serial", store.submit(tenant, app));
     }
 
+    /**
+     * 校验指定字段为非空文本，限制长度并拒绝控制字符。
+     *
+     * @param data 请求字段映射
+     * @param name 必填属性名
+     * @param max 最大允许文本长度
+     * @return 校验通过的原文
+     */
     private static String required(Map<String, ?> data, String name, int max) {
         Object v = data.get(name);
         if (!(v instanceof String text)
@@ -188,6 +246,9 @@ public final class PbocApi implements AutoCloseable {
         return text;
     }
 
+    /**
+     * 每轮最多领取十六笔待处理申请，核实材料后保存报告和回执，暂时故障最多尝试三次。
+     */
     private void processPending() {
         try {
             for (int batch = 0; batch < 16; batch++) {
@@ -212,6 +273,17 @@ public final class PbocApi implements AutoCloseable {
         }
     }
 
+    /**
+     * 将兼容旧格式的报告序列化并按机构和流水号发布到 SFTP。
+     *
+     * @param tenant 已验证的机构标识
+     * @param serial 机构申请的受理流水号
+     * @param found 本次是否命中报告
+     * @param report 已确认的征信报告字段
+     * @param score 已确认的评分，缺失时为空
+     * @param version 对应的模型版本
+     * @throws Exception 报告编码或发布失败
+     */
     private void saveFile(
             String tenant,
             String serial,
@@ -230,6 +302,14 @@ public final class PbocApi implements AutoCloseable {
                                                 serial, found, report, score, version)));
     }
 
+    /**
+     * 要求查询请求只提供流水号或业务请求号之一，按已认证机构查找。
+     *
+     * @param tenant 已验证的机构标识
+     * @param x 当前HTTP请求与响应上下文
+     * @return 匹配的征信申请及冻结数据
+     * @throws Exception 查询标识无效或申请不可用
+     */
     private PbocStore.Order lookup(String tenant, HttpExchange x) throws Exception {
         var q = SupplierHttp.query(x);
         if (q.containsKey("serial") == q.containsKey("request_id"))
@@ -239,10 +319,22 @@ public final class PbocApi implements AutoCloseable {
                 tenant, required(q, serial ? "serial" : "request_id", serial ? 32 : 128), serial);
     }
 
+    /**
+     * 为状态查询及评分校验生成一致的报告标识。
+     *
+     * @param serial 机构申请的受理流水号
+     * @return 以 report 前缀和流水号组成的报告 ID
+     */
     private static String reportId(String serial) {
         return "report-" + serial;
     }
 
+    /**
+     * 根据材料核验阶段生成状态，完成后附计费回执及命中信息。
+     *
+     * @param order 当前机构的申请记录
+     * @return 适合轮询的申请状态响应
+     */
     private static Map<String, Object> status(PbocStore.Order order) {
         var result = new LinkedHashMap<String, Object>();
         result.put("code", order.state());
@@ -265,6 +357,14 @@ public final class PbocApi implements AutoCloseable {
         return result;
     }
 
+    /**
+     * 在有报告时首次触发异步交付，后续轮询根据就绪时间及模拟失败标志返回结果。
+     *
+     * @param tenant 已验证的机构标识
+     * @param order 已查询的申请状态及报告数据
+     * @return 等待、失败、未命中或可用报告
+     * @throws Exception 交付状态更新或查询失败
+     */
     private Map<String, Object> report(String tenant, PbocStore.Order order) throws Exception {
         if (!"READY".equals(order.state()) || !order.found()) return status(order);
         if (order.reportReady() == null) {
@@ -282,6 +382,14 @@ public final class PbocApi implements AutoCloseable {
         return result;
     }
 
+    /**
+     * 核对报告身份、版本、内容及模型版本后读取确认分数并发布兼容文件。
+     *
+     * @param tenant 已验证的机构标识
+     * @param payload 调用方提交的报告和版本信息
+     * @return 包含评分、缺失字段、报告路径及版本的响应
+     * @throws Exception 报告不可交付、契约不匹配或评分写入失败
+     */
     private Map<String, Object> score(String tenant, Map<String, Object> payload) throws Exception {
         var order = store.find(tenant, required(payload, "serial", 32), true);
         if (!"READY".equals(order.state())

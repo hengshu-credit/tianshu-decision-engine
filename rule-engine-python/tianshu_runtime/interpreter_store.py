@@ -1,4 +1,4 @@
-"""Snapshot the approved relocatable uv interpreter and restore it on an empty node."""
+"""将 uv 管理的可迁移 CPython 冻结为共享归档，在新节点离线还原并复核解释器和 ABI。"""
 
 import json
 import os
@@ -21,6 +21,9 @@ print(json.dumps(dict(version=platform.python_version(), implementation=sys.impl
 
 
 def _archive(prefix, path):
+    """首次冻结时将安装前缀 prefix 下的文件按稳定顺序写入 path 指定的 TAR。
+    跳过字节码缓存，仅保留指向安装目录内部的相对链接，遇到外部链接或特殊文件时终止归档。
+    """
     with tarfile.open(path, "w") as tar:
         for source in sorted(prefix.rglob("*")):
             relative = source.relative_to(prefix)
@@ -48,6 +51,10 @@ def _archive(prefix, path):
 
 
 def managed_interpreter(root, installs, version, uv, run, atomic_json, host):
+    """初始化环境管理器时，按 CPython 精确版本 version 与主机特征 host 在共享目录 root 查找或创建解释器快照。
+    首次通过 run 调用受管 uv 和探测脚本，用 atomic_json 发布记录。按 installs 的同级目录加锁恢复，
+    核对摘要、安装前缀和 ABI 后返回节点可执行文件路径与冻结记录。校验失败时拒绝使用该解释器。
+    """
     pool = root / "interpreters"
     pool.mkdir(parents=True, exist_ok=True)
     selector = hashed(encoded([version, host]))
@@ -108,6 +115,7 @@ def managed_interpreter(root, installs, version, uv, run, atomic_json, host):
 
 
 def base_host():
+    """构建与恢复共用当前主机的基座信息。返回部署配置、可选镜像摘要、系统与架构、运行库及 Java 启动器等指纹，供选择解释器快照。"""
     archive_digest = os.getenv("PYTHON_BASE_IMAGE_DIGEST", "").removeprefix("sha256:")
     if archive_digest:
         safe_digest(archive_digest)

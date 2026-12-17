@@ -1,4 +1,4 @@
-"""Worker-only entry point resolution, immutable contract compilation and invocation."""
+"""Worker 加载模型时解析入口并编译冻结契约，后续每次预测按同一份签名、字段映射和类型规则调用模型。"""
 
 import hashlib
 import importlib
@@ -16,14 +16,17 @@ from tianshu_runtime.wire import MAX_CONTROL, InputError, decode, encode
 
 
 class ModelError(Exception):
+    """封装模型代码抛出的异常。执行阶段只向主管暴露异常类型，避免将业务输入或凭据带入诊断信息。"""
     pass
 
 
 class OutputError(ModelError):
+    """模型返回值违反输出契约或无法在限制内编码时抛出。Worker 回报模型错误后退出，由主管替换进程。"""
     pass
 
 
 def _names(value):
+    """解析入口配置中的点分名称 value，返回逐段的 Python 标识符。名称过长、片段非法或以双下划线开头时拒绝解析。"""
     if not isinstance(value, str) or len(value) > 512:
         raise ValueError("invalid module or symbol name")
     parts = value.split(".")
@@ -33,6 +36,7 @@ def _names(value):
 
 
 def _module(root, name):
+    """在模型根目录 root 内定位并导入模块 name，核对实际加载的文件与包内路径一致才返回模块，防止误用同名已安装包。"""
     path = root.joinpath(*_names(name))
     file = next((f.resolve() for f in [path / "__init__.py", path.with_suffix(".py")] if f.is_file()), None)
     if file is None or not file.is_relative_to(root):
@@ -44,6 +48,7 @@ def _module(root, name):
 
 
 def _symbol(root, name):
+    """根据配置 name 中以冒号分隔的模块名和属性路径，在 root 的模型包内查找并返回入口或生命周期钩子对象。"""
     if not isinstance(name, str) or name.count(":") != 1:
         raise ValueError("expected module:symbol")
     module_name, symbol = name.split(":")
@@ -54,6 +59,7 @@ def _symbol(root, name):
 
 
 def _sync(target):
+    """检查 target 及解开装饰器后的实际调用函数。返回可用于检查签名的函数、类或绑定的 __call__，拒绝异步和生成器入口。"""
     if not callable(target):
         raise ValueError("entry point must be callable")
     actual = target if inspect.isroutine(target) or inspect.isclass(target) else target.__call__
@@ -64,6 +70,7 @@ def _sync(target):
 
 
 def _hook(target):
+    """校验生命周期钩子 target 可以无参同步调用，执行一次并忽略普通返回值。返回可等待对象或生成器时判定钩子无效。"""
     _sync(target)
     inspect.signature(target).bind()
     result = target()
@@ -72,6 +79,9 @@ def _hook(target):
 
 
 def _read_schema(root, spec):
+    """配置 spec 为字符串时，按模型目录 root 内的相对文件读取并解码 JSON，限制在控制消息大小内。
+    内联声明直接返回，绝对路径、目录外文件或超限内容均拒绝加载。
+    """
     if isinstance(spec, str):
         path = (root / spec).resolve()
         if Path(spec).is_absolute() or not path.is_relative_to(root) or path.stat().st_size > MAX_CONTROL:
@@ -81,6 +91,9 @@ def _read_schema(root, spec):
 
 
 def _overlay(native, explicit):
+    """将显式契约节点 explicit 按公开字段名递归合入注解节点 native，保留已有 Python 适配规则，返回最终节点。
+    编译过程中可原地更新节点和字段索引。类型、默认值或约束冲突，以及无默认值却放宽必填条件时会报错。
+    """
     if native.kind == "any":
         return explicit
     if native.kind != explicit.kind:
@@ -131,6 +144,9 @@ def _overlay(native, explicit):
 
 
 def _matches(actual, expected, absolute, relative):
+    """预热时递归比较实际结果 actual 与期望 expected，返回是否匹配。absolute 和 relative 分别为绝对及相对误差上限。
+    等值的整型与浮点数可匹配，两侧均为整数或含超出双精度安全范围的大整数时不做近似比较。
+    """
     if type(actual) in (int, float) and type(expected) in (int, float):
         # JSON uses one numeric domain. Python's mixed int/float equality compares the exact
         # values, whereas isclose first casts large integer identifiers to an inexact double.
@@ -149,7 +165,12 @@ def _matches(actual, expected, absolute, relative):
 
 
 class ModelExecutor:
+    """每代 Worker 建立一个执行器，加载模型、编译契约并预热一次。准备成功后可反复调用 execute，正常退出前调用 shutdown。"""
     def __init__(self, root, config):
+        """root 是已展开的模型目录，config 指定入口、资源模块、字段契约、钩子与预热用例。
+        将目录加入模块搜索路径，解析同步函数或工厂实例，核对 SDK 与冻结契约摘要，再按顺序预加载资源、执行钩子和用例。
+        任一步失败都会阻止该 Worker 进入就绪状态。
+        """
         self.root = root
         try:
             installed_sdk = metadata.version("tianshu-model")
@@ -232,6 +253,9 @@ class ModelExecutor:
         self.shutdown_hook = _symbol(root, config["shutdown"]) if config.get("shutdown") else None
 
     def _inputs(self, hints, declarations):
+        """把类型提示 hints 和装饰器中的字段声明 declarations 编译为输入节点，同时记录签名调用计划。
+        PAYLOAD 按一个位置参数处理，PARAMETERS 逐项处理原生默认值、可变位置参数和关键字参数。签名不兼容时拒绝加载。
+        """
         compiler = TypeCompiler(False)
         if self.mode == "PAYLOAD":
             self.signature.bind(object())
@@ -272,6 +296,9 @@ class ModelExecutor:
         return Node("object", fields=fields).index()
 
     def _contract(self, entry):
+        """以入口配置 entry 和已编译的输入输出节点生成公开与原生 Schema、字段目录、适配规则和调用计划。
+        返回带 contractDigest 的契约字典。摘要取自添加摘要字段之前的规范 JSON，供多进程与恢复时核对。
+        """
         catalog = []
         for direction, root in (("INPUT", self.input), ("OUTPUT", self.output)):
             for col in root.fields.values():
@@ -290,6 +317,9 @@ class ModelExecutor:
         return result
 
     def _bind(self, native):
+        """将已校验的原生值 native 整理成调用模型所需的位置参数序列与关键字参数字典。
+        展开可变参数前补齐必要的位置默认值，附加关键字与保留名冲突或绑定失败时抛出 InputError。
+        """
         if self.mode == "PAYLOAD":
             return (native,), {}
         args, kwargs = [], {}
@@ -315,6 +345,9 @@ class ModelExecutor:
         return args, kwargs
 
     def execute(self, payload):
+        """对解码后的单条 payload 应用输入映射，调用绑定入口，再按输出契约返回使用公开字段名的对象。
+        输入不合规、模型异常和无效输出分别报告 InputError、ModelError 和 OutputError。资源异常原样传播以触发进程替换。
+        """
         native = self.input.apply(payload, "", False)
         args, kwargs = self._bind(native)
         try:
@@ -331,6 +364,7 @@ class ModelExecutor:
             raise OutputError(str(exc) if isinstance(exc, InputError) else "invalid model output") from exc
 
     def shutdown(self):
+        """Worker 正常关闭时先执行配置指定的关闭钩子，再逆序执行 SDK 登记的钩子。钩子异常会中止后续调用并向上传播。"""
         if self.shutdown_hook:
             _hook(self.shutdown_hook)
         for hook in reversed(tianshu._registry.shutdowns):

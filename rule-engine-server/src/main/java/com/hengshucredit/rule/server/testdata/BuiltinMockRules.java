@@ -6,6 +6,16 @@ import java.util.List;
 
 /** 内置基础生成规则。旧目录标识原地升级，字段绑定继续使用原 ID。 */
 public final class BuiltinMockRules {
+    /**
+     * 保存平台随包提供的基础生成配置和旧名称匹配信息。
+     *
+     * @param key 稳定的初始化键
+     * @param name 生成规则名称
+     * @param type 输出值分类
+     * @param generator 生成方式标识
+     * @param configJson 对应的生成参数
+     * @param originalMatchNames 仅在仍与旧默认值一致时清除的匹配名称
+     */
     private record Seed(String key, String name, String type, String generator, String configJson,
                         String originalMatchNames) {}
 
@@ -28,8 +38,15 @@ public final class BuiltinMockRules {
             new Seed("datetime", "日期时间", "DATETIME", "DATETIME", "null", null),
             new Seed("timestamp", "毫秒时间戳", "TIMESTAMP", "TIMESTAMP", "null", null));
 
+    /** 仅通过安装入口初始化内置生成规则。 */
     private BuiltinMockRules() {}
 
+    /**
+     * 原地升级旧规则标识并补入缺失规则，保留已有主键、用户修改及字段绑定。
+     *
+     * @param connection 由初始化流程提供的数据库连接
+     * @throws SQLException 初始化内置模拟规则失败
+     */
     public static void install(Connection connection) throws SQLException {
         try (var migrate = connection.prepareStatement("""
                 UPDATE rule_mock_rule SET match_names=IF(BINARY match_names=BINARY ?, '', match_names),

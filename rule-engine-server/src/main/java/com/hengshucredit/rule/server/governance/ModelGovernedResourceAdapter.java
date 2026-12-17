@@ -20,10 +20,19 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
+/**
+ * 模型治理适配器，维护模型文件和输入输出契约的版本关系，发布前核验文件归属、Python 运行环境及字段身份。
+ */
 public class ModelGovernedResourceAdapter
         extends AggregateEntityGovernedResourceAdapter<RuleModel> {
     @Resource private ModelFileStore modelFiles;
 
+    /**
+     * 统一模型格式，验证项目内的文件引用或接收上传内容，再保护模型草稿。
+     *
+     * @param draft 待处理的资源草稿快照
+     * @return 供审批比对和应用的配置快照
+     */
     @Override public ResourceSnapshot normalizeDraft(ResourceSnapshot draft) {
         Map<String,Object> value = CanonicalJson.readModelSnapshot(draft.snapshotJson());
         if (value.get("modelFormat") instanceof String format && !format.equals(format.trim().toUpperCase(java.util.Locale.ROOT))) {
@@ -52,6 +61,12 @@ public class ModelGovernedResourceAdapter
     @Resource private com.hengshucredit.rule.server.mapper.RuleModelMapper modelMapper;
     @Resource private com.hengshucredit.rule.server.mapper.RuleModelVersionMapper modelVersions;
 
+    /**
+     * 仅读取模型元数据和字段契约，通过不可变文件版本 ID 恢复正文，避免在快照中复制大文件。
+     *
+     * @param resourceId 业务资源主键
+     * @return 供审批比对和应用的配置快照
+     */
     @Override public ResourceSnapshot loadEffective(Long resourceId) {
         if (modelMapper == null) return super.loadEffective(resourceId);
         RuleModel model = modelMapper.selectOne(new LambdaQueryWrapper<RuleModel>()
@@ -70,6 +85,12 @@ public class ModelGovernedResourceAdapter
                 Integer.valueOf(1).equals(model.getStatus()) ? "ACTIVE" : Integer.valueOf(-1).equals(model.getStatus()) ? "DELETED" : "DISABLED", null, null));
     }
 
+    /**
+     * 写入前验证 Python 绑定和文件版本归属，恢复内容时在数据库内部复制。
+     *
+     * @param context 审批动作、目标版本和待应用快照
+     * @return 实际写入的主键、版本及生效状态
+     */
     @Override public AppliedResource apply(ApprovalApplyContext context) {
         var snapshot = JSON.parseObject(context.snapshot().snapshotJson());
         if (ModelFileFormat.PYTHON.equals(snapshot.getString("modelFormat"))
@@ -91,9 +112,22 @@ public class ModelGovernedResourceAdapter
         return super.apply(context);
     }
 
+    /**
+     * 默认按更新方式检查模型配置和发布条件。
+     *
+     * @param draft 待处理的资源草稿快照
+     * @return 预检问题列表，通过时为空
+     */
     @Override
     public List<GovernanceIssue> validate(ResourceSnapshot draft) { return validate(draft, "UPDATE"); }
 
+    /**
+     * 在聚合校验后检查模型是否可发布，删除和停用跳过发布校验。
+     *
+     * @param draft 待处理的资源草稿快照
+     * @param action 本次申请的生命周期动作
+     * @return 预检问题列表，通过时为空
+     */
     @Override
     public List<GovernanceIssue> validate(ResourceSnapshot draft, String action) {
         var issues = new java.util.ArrayList<>(super.validate(draft));
@@ -107,6 +141,13 @@ public class ModelGovernedResourceAdapter
         return issues;
     }
 
+    /**
+     * 按恢复策略发布或复用模型版本，并以实际发布的业务版本号更新结果。
+     *
+     * @param context 审批动作、目标版本和待应用快照
+     * @param applied 主记录的实际写入结果
+     * @return 实际写入的主键、版本及生效状态
+     */
     @Override
     protected AppliedResource afterAggregateApplied(ApprovalApplyContext context, AppliedResource applied) {
         if (context.reuseVersion()) {
@@ -121,10 +162,24 @@ public class ModelGovernedResourceAdapter
         return new AppliedResource(applied.resourceId(), number == null ? applied.versionNo() : number, applied.effectiveStatus(), applied.artifactId());
     }
 
+    /**
+     * 提取模型依赖并将数据对象子字段指向所属治理对象。
+     *
+     * @param draft 待处理的资源草稿快照
+     * @return 带引用路径和目标主键的依赖列表
+     */
     @Override public List<ResourceDependencyRef> collectDependencies(ResourceSnapshot draft) {
         return DataObjectGovernanceReferences.owners(super.collectDependencies(draft), dataObjectFieldMapper);
     }
 
+    /**
+     * 为模型文件与输入输出字段绑定同一审批写入流程。
+     *
+     * @param store 业务实体读写接口
+     * @param inputMapper 输入字段读写接口
+     * @param outputMapper 输出字段读写接口
+     * @param secretCodec 快照凭据加解密组件
+     */
     public ModelGovernedResourceAdapter(
             SimpleEntityGovernedResourceAdapter.EntityStore<RuleModel>
                     store,
@@ -147,6 +202,12 @@ public class ModelGovernedResourceAdapter
         this.outputMapper = outputMapper;
     }
 
+    /**
+     * 按排序号和主键将模型的输入、输出字段补入快照。
+     *
+     * @param resourceId 业务资源主键
+     * @param snapshot 本次操作的资源快照
+     */
     @Override
     protected void enrichSnapshot(Long resourceId,
                                   Map<String, Object> snapshot) {
@@ -162,6 +223,12 @@ public class ModelGovernedResourceAdapter
                         .orderByAsc(RuleModelOutputField::getId)));
     }
 
+    /**
+     * 判断模型输入输出字段的归属关系。
+     *
+     * @param dependency 待判断的资源引用
+     * @return 仅回指本模型的 modelId 路径返回 true
+     */
     @Override
     protected boolean isOwnershipReference(
             ResourceDependencyRef dependency) {
@@ -171,12 +238,26 @@ public class ModelGovernedResourceAdapter
                 dependency, "outputFields", "modelId");
     }
 
+    /**
+     * 用普通写入策略同步快照中提供的模型字段。
+     *
+     * @param resourceId 业务资源主键
+     * @param snapshot 本次操作的资源快照
+     */
     @Override
     protected void applyAggregate(Long resourceId,
                                   Map<String, Object> snapshot) {
         applyFields(resourceId, snapshot, false);
     }
 
+    /**
+     * 新建 Python 工作区时先准备真实字段绑定，其余动作按版本策略写入契约。
+     *
+     * @param context 审批动作、目标版本和待应用快照
+     * @param applied 主记录的实际写入结果
+     * @param snapshot 本次操作的资源快照
+     * @return 实际写入的主键、版本及生效状态
+     */
     @Override
     protected AppliedResource applyAggregateWithResult(ApprovalApplyContext context, AppliedResource applied, Map<String, Object> snapshot) {
         if ("DRAFT_CREATE".equals(context.action()) && ModelFileFormat.PYTHON.equals(snapshot.get("modelFormat"))) {
@@ -190,6 +271,13 @@ public class ModelGovernedResourceAdapter
         return applied;
     }
 
+    /**
+     * 按模型归属与字段 ID 增改并删除已移除的字段，Python 字段还须匹配原契约路径。
+     *
+     * @param resourceId 业务资源主键
+     * @param snapshot 本次操作的资源快照
+     * @param reuse 是否保留历史版本中的主键
+     */
     private void applyFields(Long resourceId, Map<String, Object> snapshot, boolean reuse) {
         boolean python = ModelFileFormat.PYTHON.equals(snapshot.get("modelFormat"));
         List<RuleModelInputField> inputs = JSON.parseArray(

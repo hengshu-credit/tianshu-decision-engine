@@ -14,13 +14,36 @@ import java.util.Map;
 
 /** 试算、受理和结算共用的定点计价。只使用受理时冻结的合同、服务日期、查询序号及主体序号。 */
 final class BillingPricing {
+    /** 仅提供静态操作，禁止外部实例化。 */
     private BillingPricing() {}
 
+    /**
+     * 封装计价方案使用的处理结果。
+     *
+     * @param success 本次调用是否成功
+     * @param hit 是否命中约定的结果条件
+     * @param apiCharged 是否产生按接口收取的费用
+     */
     record Outcome(boolean success, boolean hit, boolean apiCharged) {
+        /**
+         * 执行失败时清除命中和接口计费标识。
+         *
+         * @param success 本次调用是否成功
+         * @param hit 是否命中约定的结果条件
+         * @param apiCharged 是否产生按接口收取的费用
+         */
         Outcome {
             hit &= success;
             apiCharged &= success;
         }
+        /**
+         * 从受理时的合同信息还原计价条件。
+         *
+         * @param plan 本次采用的处理方案
+         * @param success 本次处理是否成功
+         * @param outputs 输出值集合
+         * @return 处理结果
+         */
         static Outcome of(JSONObject plan, boolean success, Map<String, Object> outputs) {
             Map<String, Object> result = outputs == null ? Map.of() : outputs;
             String hitKey = plan.getString("hitKey");
@@ -29,11 +52,23 @@ final class BillingPricing {
             String apiKey = plan.getString("apiKey");
             return new Outcome(success, hit, apiKey != null && !apiKey.isBlank() && flag(result.get(apiKey)));
         }
+        /**
+         * 判断计价所需的参数是否已提供。
+         *
+         * @param value 待处理的原值
+         * @return 计价所需的参数是否已提供
+         */
         private static boolean present(Object value) {
             if (value instanceof Map<?, ?> map) return !map.isEmpty();
             if (value instanceof java.util.Collection<?> items) return !items.isEmpty();
             return value != null && !value.toString().isBlank();
         }
+        /**
+         * 读取计价配置中的开关。
+         *
+         * @param value 待处理的原值
+         * @return 本次操作是否成功
+         */
         private static boolean flag(Object value) {
             if (value instanceof Number number)
                 return Double.isFinite(number.doubleValue()) && BigDecimal.ONE.compareTo(new BigDecimal(number.toString())) == 0;
@@ -42,15 +77,41 @@ final class BillingPricing {
         }
     }
 
+    /**
+     * 封装计价方案使用的价格。
+     *
+     * @param unit 单位
+     * @param maximum 最大
+     * @param fee 费用
+     * @param reason 本次处理的原因
+     * @param status 状态值
+     * @param details 明细
+     */
     record Price(BigDecimal unit, BigDecimal maximum, BigDecimal fee, String reason, String status,
                  Map<String, Object> details) {}
 
+    /**
+     * 判断服务日期是否落在计价区间。调用入口见 {@code price}。
+     *
+     * @param period 统计周期
+     * @param date 日期
+     * @return 服务日期是否落在计价区间
+     */
     static boolean inWindow(JSONArray period, LocalDate date) {
         return period != null && period.size() == 2
                 && !date.isBefore(LocalDate.parse(period.getString(0)))
                 && !date.isAfter(LocalDate.parse(period.getString(1)));
     }
 
+    /**
+     * 按受理时固定的计费参数计算应收金额。调用入口见 {@code BillingEngine.finish}。
+     *
+     * @param snapshot 本次操作所依据的快照
+     * @param paid 已计费调用的信息
+     * @param hits 命中
+     * @param result 处理结果
+     * @return 价格
+     */
     static Price price(JSONObject snapshot, long paid, long hits, Outcome result) {
         JSONObject plan = snapshot.getJSONObject("plan");
         JSONObject policy = snapshot.getJSONObject("policy");
@@ -152,6 +213,11 @@ final class BillingPricing {
                         "priceMode", mode, "method", method, "rates", rates, "pricing", pricing));
     }
 
+    /**
+     * 构造无法计价时的异常。
+     *
+     * @return 包含失败原因的 {@code PlatformException} 实例
+     */
     static PlatformException invalid() {
         return new PlatformException(PlatformCode.SERVICE_UNAVAILABLE, "计价方案或策略无效，请检查已审批的配置");
     }

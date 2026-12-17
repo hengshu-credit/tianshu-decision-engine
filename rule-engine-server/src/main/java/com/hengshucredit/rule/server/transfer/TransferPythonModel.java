@@ -13,7 +13,9 @@ import org.springframework.stereotype.Component;
 import java.util.List;
 import java.util.Map;
 
-/** Transfer the execution recipe, never the deployment-specific signature or private sample ciphertext. */
+/**
+ * 将 Python 模型转为可迁移的执行配置与环境要求，目标端核实原件和契约后重新绑定本地环境，排除源部署签名与私有样例密文。
+ */
 @Component
 final class TransferPythonModel {
     private static final String KEY = "_transferPython";
@@ -21,16 +23,35 @@ final class TransferPythonModel {
     private final PythonRuntimeClient runtime;
     private final PythonEnvironmentRegistry environments;
 
+    /**
+     * 绑定模型管理权限、Python 运行时和环境目录以迁移模型控制配置。
+     *
+     * @param models 模型管理与原生权限校验服务
+     * @param runtime 目标Python运行时客户端
+     * @param environments 受管Python环境注册服务
+     */
     TransferPythonModel(RuleModelService models, PythonRuntimeClient runtime, PythonEnvironmentRegistry environments) {
         this.models = models;
         this.runtime = runtime;
         this.environments = environments;
     }
 
+    /**
+     * 根据持久化模型格式识别 Python 包。
+     *
+     * @param model 待迁移的模型配置
+     * @return 模型为 Python 格式时为 true
+     */
     static boolean applies(Map<String, Object> model) {
         return ModelFileFormat.PYTHON.equals(model.get("modelFormat"));
     }
 
+    /**
+     * 导出控制项、环境与契约摘要，移除源环境运行签名和派生校验结果。
+     *
+     * @param configuration 待迁移的业务配置
+     * @param modelId 模型主键
+     */
     void export(Map<String, Object> configuration, long modelId) {
         models.requirePythonManagement();
         RuleModel model = readModel(configuration);
@@ -46,6 +67,12 @@ final class TransferPythonModel {
     }
 
     // 不采集解释器路径、仓库地址、认证信息、环境变量或原始锁文件。
+    /**
+     * 仅保留可迁移的环境描述、受管包名及版本，拒绝地址、凭据和超限清单。
+     *
+     * @param manifest 待筛选的环境声明
+     * @return 经校验的环境定义副本
+     */
     static Map<String, Object> definition(Map<?, ?> manifest) {
         var result = new java.util.LinkedHashMap<String, Object>();
         for (String field : List.of("name", "pythonVersion", "profile")) {
@@ -69,6 +96,13 @@ final class TransferPythonModel {
         return result;
     }
 
+    /**
+     * 从模型迁移配置提取目标需要的 Python 环境和基础配置摘要。
+     *
+     * @param configuration 待迁移的业务配置
+     * @param owner 目标项目主键，全局资源使用零
+     * @return 环境要求及运行时状态，缺少定义时为空
+     */
     Map<String, Object> inspect(Map<String, Object> configuration, Long owner) {
         models.requirePythonManagement();
         var recipe = recipe(configuration);
@@ -81,6 +115,14 @@ final class TransferPythonModel {
         return result;
     }
 
+    /**
+     * 按项目复用可见的运行环境清单，对照基础镜像和依赖摘要补全兼容性诊断。
+     *
+     * @param definition 接收缺少依赖及可用版本信息的环境定义
+     * @param owner 目标项目主键，全局资源使用零
+     * @param catalogs 按目标范围缓存的可见环境版本
+     * @param activeKey 当前已启用的环境标识
+     */
     void detect(Map<String, Object> definition, Long owner,
                 Map<Long, List<JSONObject>> catalogs, String activeKey) {
         if (definition.isEmpty() || !runtime.enabled()) return;
@@ -117,6 +159,13 @@ final class TransferPythonModel {
         definition.put("active", activeKey != null && matched);
     }
 
+    /**
+     * 核对管理权限和运行时状态后，按原环境摘要匹配目标可用版本。
+     *
+     * @param configuration 待迁移的业务配置
+     * @param owner 目标项目主键，全局资源使用零
+     * @return 目标端环境版本标识
+     */
     String targetEnvironment(Map<String, Object> configuration, Long owner) {
         models.requirePythonManagement();
         if (!runtime.enabled()) throw new IllegalArgumentException("目标 Python Runtime 未启用");
@@ -125,6 +174,13 @@ final class TransferPythonModel {
                 digest(recipe, "envDigest"), digest(recipe, "baseProfileDigest"));
     }
 
+    /**
+     * 暂存原始模型并核对摘要，移除源端运行状态，将目标环境控制项和待验证契约写入草稿。
+     *
+     * @param configuration 待迁移的业务配置
+     * @param owner 目标项目主键，全局资源使用零
+     * @param original 包内模型原件字节
+     */
     void stage(Map<String, Object> configuration, Long owner, byte[] original) {
         JSONObject recipe = recipe(configuration);
         var controls = PythonRuntimeClient.controlConfiguration(recipe.getJSONObject("controls"));
@@ -142,6 +198,12 @@ final class TransferPythonModel {
                 "pendingTransferContract", contract)));
     }
 
+    /**
+     * 只复制识别 Python 模型和环境所需的字段，避免展开旧包中的大文件。
+     *
+     * @param configuration 待迁移的业务配置
+     * @return 供读取运行控制项的模型实体
+     */
     private static RuleModel readModel(Map<String, Object> configuration) {
         // A legacy package may inline a large file. The runtime recipe does not need to copy it.
         JSONObject identity = new JSONObject();
@@ -150,11 +212,22 @@ final class TransferPythonModel {
         return identity.toJavaObject(RuleModel.class);
     }
 
+    /**
+     * 清除源端模型执行配置、约束、验证报告及输入输出结构，供目标端重新生成。
+     *
+     * @param configuration 待迁移的业务配置
+     */
     private static void clearSourceRuntime(Map<String, Object> configuration) {
         for (String field : List.of("modelConfig", "runtimeConstraintsJson", "validationReportJson", "inputSchemaJson", "outputSchemaJson"))
             configuration.remove(field);
     }
 
+    /**
+     * 核对可迁移执行配置的格式版本、入口和预热用例。
+     *
+     * @param configuration 待迁移的业务配置
+     * @return 通过结构检查的 Python 运行配置
+     */
     private static JSONObject recipe(Map<String, Object> configuration) {
         if (!(configuration.get(KEY) instanceof Map<?, ?> value))
             throw new IllegalArgumentException("Python 迁移包缺少可移植执行配置，请从源环境重新导出");
@@ -166,6 +239,13 @@ final class TransferPythonModel {
         return recipe;
     }
 
+    /**
+     * 读取并验证 Python 迁移所需的摘要属性。
+     *
+     * @param configuration 待迁移的业务配置
+     * @param key 摘要属性名
+     * @return 64 位小写十六进制字符串
+     */
     static String digest(Map<?, ?> configuration, String key) {
         String value = configuration != null && configuration.get(key) instanceof String text ? text : null;
         if (value == null || !value.matches("[a-f0-9]{64}"))

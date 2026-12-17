@@ -24,6 +24,15 @@ public class OpenResponseRenderer {
     private static final List<String> FORBIDDEN_HEADERS = Arrays.asList(
             "content-length", "transfer-encoding", "connection", "set-cookie", "host", "content-type", "x-trace-id", "retry-after", "x-rule-standard-code", "x-rule-code-mapping-version");
 
+    /**
+     * 按成功或错误模板生成 data，再统一写入平台状态、追踪号和外部码映射头。
+     *
+     * @param contract 已发布响应契约
+     * @param status 本次标准平台状态
+     * @param traceId 本次请求追踪号
+     * @param values 供模板引用的业务字段
+     * @return 含正文、响应头及 HTTP 状态的渲染结果
+     */
     public RenderedResponse render(OpenApiContract contract, OpenApiStatus status, String traceId,
                                    Map<String, Object> values) {
         validate(contract);
@@ -57,11 +66,23 @@ public class OpenResponseRenderer {
         return new RenderedResponse(body, headers, status.getHttpStatus());
     }
 
+    /**
+     * 在保存或渲染前检查契约及响应头配置。
+     *
+     * @param contract 待检查的开放接口契约
+     */
     public void validate(OpenApiContract contract) {
         if (contract == null) throw new IllegalArgumentException("开放接口配置不能为空");
         validateHeaders(contract.getResponseHeaders());
     }
 
+    /**
+     * 递归渲染对象和数组。完整占位符保留原始值类型，嵌入文本的缺失值按空串处理。
+     *
+     * @param template 当前模板节点
+     * @param context 占位符名称到值的映射
+     * @return 渲染后的对象、数组或标量
+     */
     private Object renderValue(Object template, Map<String, Object> context) {
         if (template instanceof Map) {
             JSONObject result = new JSONObject(true);
@@ -89,6 +110,13 @@ public class OpenResponseRenderer {
         return result.toString();
     }
 
+    /**
+     * 根据模板生成自定义响应头，空值输出空串。
+     *
+     * @param templates 响应头模板
+     * @param context 含业务结果及平台字段的上下文
+     * @return 渲染完成的头字段映射
+     */
     private Map<String, String> renderHeaders(Map<String, String> templates, Map<String, Object> context) {
         if (templates == null || templates.isEmpty()) return new LinkedHashMap<>();
         Map<String, String> headers = new LinkedHashMap<>();
@@ -99,6 +127,11 @@ public class OpenResponseRenderer {
         return headers;
     }
 
+    /**
+     * 拒绝非法头名、平台保留头和跨域控制头。
+     *
+     * @param headers 声明的响应头名称与模板
+     */
     private void validateHeaders(Map<String, String> headers) {
         if (headers == null) return;
         for (String name : headers.keySet()) {
@@ -111,25 +144,50 @@ public class OpenResponseRenderer {
         }
     }
 
+    /**
+     * 契约模板渲染后的最终响应，封装 JSON 正文、只读响应头和 HTTP 状态。
+     */
     public static class RenderedResponse {
         private final Object body;
         private final Map<String, String> headers;
         private final int httpStatus;
 
+        /**
+         * 封装最终响应，并对响应头提供只读视图。
+         *
+         * @param body 已渲染的 JSON 正文
+         * @param headers 最终响应头
+         * @param httpStatus 实际 HTTP 状态码
+         */
         private RenderedResponse(Object body, Map<String, String> headers, int httpStatus) {
             this.body = body;
             this.headers = Collections.unmodifiableMap(headers);
             this.httpStatus = httpStatus;
         }
 
+        /**
+         * 为 HTTP 写出读取已生成的标准响应。
+         *
+         * @return 包含业务数据与状态的响应体
+         */
         public Object getBody() {
             return body;
         }
 
+        /**
+         * 取得平台头和通过校验的自定义响应头。
+         *
+         * @return 最终头字段的只读视图
+         */
         public Map<String, String> getHeaders() {
             return headers;
         }
 
+        /**
+         * 读取该响应对应的传输协议状态。
+         *
+         * @return 对外返回的 HTTP 状态码
+         */
         public int getHttpStatus() {
             return httpStatus;
         }

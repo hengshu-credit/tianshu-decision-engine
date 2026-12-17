@@ -7,19 +7,38 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
+/** 解析 ONNX 任务和设备配置，将通用张量模型或预设图像任务分派给对应执行器。 */
 @Service
 public class OnnxModelExecutionService {
 
     private final OnnxRuntimeSessionManager sessionManager;
 
+    /**
+     * 注入由预热和在线调用共同使用的会话管理器。
+     *
+     * @param sessionManager 按模型内容与设备配置复用会话的管理器
+     */
     public OnnxModelExecutionService(OnnxRuntimeSessionManager sessionManager) {
         this.sessionManager = sessionManager;
     }
 
+    /**
+     * 仅要求会话已加载时调用，加载失败会向上抛出异常。
+     *
+     * @param modelBytes ONNX模型文件的完整字节
+     * @param configJson 模型保存的任务和设备配置JSON
+     */
     public void preload(byte[] modelBytes, String configJson) {
         preloadWithOutcome(modelBytes, configJson);
     }
 
+    /**
+     * 按任务配置预建会话，同时检查指定设备是否已回退到 CPU。
+     *
+     * @param modelBytes ONNX模型文件的完整字节
+     * @param configJson 模型保存的任务和设备配置JSON
+     * @return 正常就绪或已切换到 CPU 的预热结果
+     */
     public PreloadOutcome preloadWithOutcome(byte[] modelBytes, String configJson) {
         OnnxTaskConfig config = OnnxTaskConfig.parse(configJson);
         sessionManager.session(modelBytes, config.getRuntimeConfig());
@@ -27,6 +46,14 @@ public class OnnxModelExecutionService {
                 ? PreloadOutcome.CPU_FALLBACK : PreloadOutcome.READY;
     }
 
+    /**
+     * 通用任务按原生节点名运行，图像任务根据预设解析图片和检测框后交由专用执行器。
+     *
+     * @param modelBytes ONNX模型文件的完整字节
+     * @param configJson 模型保存的任务和设备配置JSON
+     * @param params 按任务输入字段组织的请求参数
+     * @return 通用节点结果或对应任务定义的逻辑输出
+     */
     public Map<String, Object> execute(byte[] modelBytes, String configJson, Map<String, Object> params) {
         OnnxTaskConfig config = OnnxTaskConfig.parse(configJson);
         if (config.getTaskType() == OnnxTaskType.GENERIC) {
@@ -65,6 +92,12 @@ public class OnnxModelExecutionService {
         }
     }
 
+    /**
+     * 进入图像预处理前校验必填的 image 字段。
+     *
+     * @param params 按任务输入字段组织的请求参数
+     * @return 保留原内容的非空图片编码
+     */
     private static String image(Map<String, Object> params) {
         Object value = params == null ? null : params.get("image");
         if (!(value instanceof String) || ((String) value).trim().isEmpty()) {
@@ -73,6 +106,12 @@ public class OnnxModelExecutionService {
         return (String) value;
     }
 
+    /**
+     * 校验 faces 为非空对象列表，将各项字段名转换为字符串并复制。
+     *
+     * @param params 按任务输入字段组织的请求参数
+     * @return 可由人脸执行器逐项解析的区域信息
+     */
     private static List<Map<String, Object>> faces(Map<String, Object> params) {
         Object value = params == null ? null : params.get("faces");
         if (!(value instanceof List) || ((List<?>) value).isEmpty()) {
@@ -90,6 +129,7 @@ public class OnnxModelExecutionService {
         return result;
     }
 
+    /** 区分模型按配置预热成功与故障后使用 CPU 预热成功，供健康检查和预热报告使用。 */
     public enum PreloadOutcome {
         READY,
         CPU_FALLBACK

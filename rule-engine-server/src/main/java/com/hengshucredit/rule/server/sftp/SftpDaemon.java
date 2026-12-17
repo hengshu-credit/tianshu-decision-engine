@@ -15,11 +15,28 @@ import java.nio.file.Path;
 @ImportAutoConfiguration({DataSourceAutoConfiguration.class, JdbcTemplateAutoConfiguration.class, org.springframework.boot.autoconfigure.jdbc.DataSourceTransactionManagerAutoConfiguration.class})
 @Import({EngineSftpAccounts.class, EngineSftpProtection.class})
 public class SftpDaemon {
+    /**
+     * 以无 Web 容器模式启动 SFTP 节点，保持进程运行直到收到停服请求。
+     *
+     * @param args 传给Spring启动流程的命令行参数
+     */
     public static void run(String[] args) {
         new SpringApplicationBuilder(SftpDaemon.class).web(WebApplicationType.NONE)
                 .properties("spring.main.keep-alive=true").run(args);
     }
 
+    /**
+     * 根据节点配置装配监听器及其认证与保护策略。
+     *
+     * @param accounts SFTP账户与权限查询服务
+     * @param protection 认证与传输限流服务
+     * @param directory 包含主机密钥与文件内容的服务目录
+     * @param bind 监听地址
+     * @param port 服务监听端口
+     * @param username 独立服务账户的登录名
+     * @param password 本次认证所用密码
+     * @return 交由 Spring 管理生命周期的 SFTP 服务
+     */
     @Bean
     EngineSftpServer listener(EngineSftpAccounts accounts, EngineSftpProtection protection,
                               @Value("${engine.sftp.directory:./data/engine-sftp}") String directory,

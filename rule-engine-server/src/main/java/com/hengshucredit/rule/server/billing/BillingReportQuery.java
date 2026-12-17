@@ -31,17 +31,81 @@ public class BillingReportQuery {
     private final NamedParameterJdbcTemplate jdbc;
     private final BillingAccess access;
 
+    /**
+     * 初始化计费报表查询所需的协作组件。
+     *
+     * @param jdbc 数据库访问模板
+     * @param access 访问
+     */
     public BillingReportQuery(NamedParameterJdbcTemplate jdbc, BillingAccess access) {
         this.jdbc = jdbc;
         this.access = access;
     }
 
+    /**
+     * 封装计费报表查询使用的筛选条件。
+     *
+     * @param authId 鉴权账户主键
+     * @param projectId 业务所属项目的主键
+     * @param productType 产品类型
+     * @param apiId 接口主键
+     * @param settlement 结算
+     * @param planId 方案主键
+     * @param policyId 策略主键
+     * @param standard 计费标准
+     * @param status 状态值
+     * @param beginTime 开始时间
+     * @param endTime 时间范围终点
+     * @param freq 汇总频率
+     * @param keyword 用于模糊筛选的关键字
+     */
     public record Filter(Long authId, Long projectId, String productType, Long apiId, String settlement,
                          Long planId, Long policyId, String standard, String status, String beginTime,
                          String endTime, String freq, String keyword) {}
+    /**
+     * 封装计费报表查询使用的行。
+     *
+     * @param planId 方案主键
+     * @param planVersion 方案版本
+     * @param planCode 方案编码
+     * @param planName 方案名称
+     * @param standard 计费标准
+     * @param calls 调用
+     * @param hits 命中
+     * @param paid 已计费调用的信息
+     * @param total 总计
+     */
     public record Line(@JsonFormat(shape = JsonFormat.Shape.STRING) long planId, int planVersion, String planCode,
                        String planName, String standard, long calls, long hits, long paid,
                        @JsonFormat(shape = JsonFormat.Shape.STRING) BigDecimal total) {}
+    /**
+     * 封装计费报表查询使用的汇总结果。
+     *
+     * @param id 目标记录的标识
+     * @param billNo 账单无
+     * @param start 起始
+     * @param until 截止时间
+     * @param freq 汇总频率
+     * @param authId 鉴权账户主键
+     * @param authCode 鉴权账户编码
+     * @param authName 鉴权名称
+     * @param projectId 业务所属项目的主键
+     * @param projectCode 项目编码
+     * @param projectName 项目名称
+     * @param productType 产品类型
+     * @param apiId 接口主键
+     * @param apiCode 接口编码
+     * @param apiName 接口名称
+     * @param settlement 结算
+     * @param prepaid 是否预付费
+     * @param calls 调用
+     * @param hits 命中
+     * @param paid 已计费调用的信息
+     * @param people 涉及的主体数量
+     * @param peopleLabel 人数栏目的展示名称
+     * @param total 总计
+     * @param lines 行集合
+     */
     public record Summary(String id, String billNo, String start, String until, String freq,
                           @JsonFormat(shape = JsonFormat.Shape.STRING) long authId, String authCode, String authName,
                           @JsonFormat(shape = JsonFormat.Shape.STRING) long projectId, String projectCode,
@@ -49,30 +113,99 @@ public class BillingReportQuery {
                           String apiCode, String apiName,
                           String settlement, boolean prepaid, long calls, long hits, long paid, Long people, String peopleLabel,
                           @JsonFormat(shape = JsonFormat.Shape.STRING) BigDecimal total, List<Line> lines) {}
+    /**
+     * 封装计费报表查询使用的分页结果。
+     *
+     * @param records 汇总集合
+     * @param total 总计
+     * @param calls 调用
+     * @param hits 命中
+     * @param paid 已计费调用的信息
+     * @param amount 金额
+     * @param pending 是否待处理
+     */
     public record Page(List<Summary> records, int total, long calls, long hits, long paid,
                        @JsonFormat(shape = JsonFormat.Shape.STRING) BigDecimal amount, boolean pending) {}
+    /**
+     * 封装计费报表查询使用的账单。
+     *
+     * @param summary 汇总
+     * @param days 保留天数
+     * @param recipients 收件人
+     * @param cc 账单邮件的抄送地址
+     * @param partial 是否仅包含部分数据
+     * @param observedAt 观测到的时间
+     */
     record Statement(Summary summary, Map<LocalDate, Totals> days, List<String> recipients, List<String> cc, boolean partial,
                      LocalDateTime observedAt) {}
+    /**
+     * 封装计费报表查询使用的小时。
+     *
+     * @param id 目标记录主键
+     * @param time 时间
+     * @param bill 账单
+     * @param authCode 鉴权账户编码
+     * @param authName 鉴权名称
+     * @param projectCode 项目编码
+     * @param projectName 项目名称
+     * @param apiCode 接口编码
+     * @param apiName 接口名称
+     * @param line 当前处理的文本行
+     * @param policyId 策略主键
+     * @param status 状态值
+     * @param lowest 区间内最低值
+     * @param highest 区间内最高值
+     * @param identifiedCalls 已识别的调用
+     * @param subjectKeyId 主题密钥标识
+     */
     private record Hour(long id, LocalDateTime time, BillingReportPeriod.Bill bill, String authCode, String authName,
                         String projectCode, String projectName, String apiCode, String apiName, Line line,
                         long policyId, String status, BigDecimal lowest, BigDecimal highest,
                         long identifiedCalls, String subjectKeyId) {
+        /**
+         * 判断当前小时汇总行是否满足筛选条件。
+         *
+         * @param f 筛选条件
+         * @return 当前小时汇总行是否满足筛选条件
+         */
         boolean matches(Filter f) {
             return (f.planId == null || f.planId == line.planId) && (f.policyId == null || f.policyId == policyId)
                     && (blank(f.standard) || f.standard.equals(line.standard)) && (blank(f.status) || f.status.equals(status));
         }
     }
+    /**
+     * 汇集本次操作的输出，供调用方在同一业务流程中使用。
+     *
+     * @param groups 分组配置集合
+     * @param pending 是否待处理
+     */
     private record Result(List<List<Hour>> groups, boolean pending) {}
 
+    /** 计费报表查询使用的汇总数据。 */
     static final class Totals {
         long requests, calls, hits, paid;
         BigDecimal amount = BigDecimal.ZERO, lowest, highest;
 
+        /**
+         * 合并符合条件的统计值。
+         *
+         * @param other 另一方
+         */
         void add(Totals other) {
             requests += other.requests;
             add(other.calls, other.hits, other.paid, other.amount, other.lowest, other.highest);
         }
 
+        /**
+         * 合并符合条件的统计值。
+         *
+         * @param count 条目数
+         * @param found 已找到的匹配项
+         * @param charged 本次计费信息
+         * @param sum 合计
+         * @param min 最小
+         * @param max 最大
+         */
         void add(long count, long found, long charged, BigDecimal sum, BigDecimal min, BigDecimal max) {
             calls += count;
             hits += found;
@@ -83,6 +216,14 @@ public class BillingReportQuery {
         }
     }
 
+    /**
+     * 分页读取客户计费汇总。调用入口见 {@code BillingReportController.summary}。
+     *
+     * @param filter 筛选条件
+     * @param pageNum 查询页码
+     * @param pageSize 每页返回的记录数
+     * @return 分页结果
+     */
     public Page page(Filter filter, int pageNum, int pageSize) {
         if (pageNum < 1 || pageSize < 1 || pageSize > 200) throw new IllegalArgumentException("每页应为 1 至 200 条");
         Result result = load(filter);
@@ -96,6 +237,12 @@ public class BillingReportQuery {
         return new Page(records, result.groups.size(), total.calls, total.hits, total.paid, total.amount, result.pending);
     }
 
+    /**
+     * 按账单口径查询生成邮件所需的数据。调用入口见 {@code BillingReportController.send}。
+     *
+     * @param filter 筛选条件
+     * @return 账单
+     */
     public Statement statement(Filter filter) {
         if (filter.authId == null || filter.projectId == null || filter.apiId == null || blank(filter.productType)
                 || blank(filter.settlement) || blank(filter.beginTime) || blank(filter.endTime) || blank(filter.freq))
@@ -145,6 +292,13 @@ public class BillingReportQuery {
     }
 
     // 已经过项目和账户权限过滤的本页小时 ID 按所属账单分组。一次索引查询完成整页跨小时去重。
+    /**
+     * 汇总已筛选的小时记录。供 {@code page} 使用。
+     *
+     * @param groups 分组配置集合
+     * @param filter 筛选条件
+     * @return 汇总列表
+     */
     private List<Summary> summarize(List<List<Hour>> groups, Filter filter) {
         var selected = new ArrayList<long[]>();
         for (int i = 0; i < groups.size(); i++) {
@@ -169,6 +323,14 @@ public class BillingReportQuery {
         return summaries;
     }
 
+    /**
+     * 汇总已筛选的小时记录。供 {@code page} 使用。
+     *
+     * @param rows 小时集合
+     * @param filter 筛选条件
+     * @param count 条目数
+     * @return 汇总结果
+     */
     private Summary summarize(List<Hour> rows, Filter filter, long count) {
         Hour first = rows.get(0);
         BillingReportPeriod.Bill bill = first.bill;
@@ -199,8 +361,20 @@ public class BillingReportQuery {
                 total.calls, total.hits, total.paid, people, label, total.amount, List.copyOf(lines.values()));
     }
 
+    /**
+     * 取得参与筛选的业务对象主键。供 {@code statement} 使用。
+     *
+     * @param rows 小时集合
+     * @return 参与筛选的业务对象主键列表
+     */
     private static List<Long> ids(List<Hour> rows) { return rows.stream().map(Hour::id).toList(); }
 
+    /**
+     * 加载报表关联的基础信息。供 {@code page} 使用。
+     *
+     * @param f 筛选条件
+     * @return 处理结果
+     */
     private Result load(Filter f) {
         var period = BillingReportPeriod.parse(f.freq);
         if (f.projectId != null) access.requireRead(f.projectId);
@@ -279,8 +453,21 @@ public class BillingReportQuery {
         return new Result(List.copyOf(groups.values()), pending);
     }
 
+    /**
+     * 判断查询文本是否为空。
+     *
+     * @param text 输入文本
+     * @return 查询文本是否为空
+     */
     private static boolean blank(String text) { return text == null || text.isBlank(); }
 
+    /**
+     * 将业务时间转换为报表时间。供 {@code load} 使用。
+     *
+     * @param value 待处理的原值
+     * @return 将业务时间转换为报表时间
+     * @throws IllegalArgumentException 汇总起止时间须为整点，格式 yyyy-MM-dd HH:00:00
+     */
     private static LocalDateTime time(String value) {
         try {
             var time = LocalDateTime.parse(value, TIME);
@@ -291,6 +478,14 @@ public class BillingReportQuery {
         throw new IllegalArgumentException("汇总起止时间须为整点，格式 yyyy-MM-dd HH:00:00");
     }
 
+    /**
+     * 核对字段是否满足筛选条件。供 {@code load} 使用。
+     *
+     * @param sql 接收追加内容的可变文本缓冲区
+     * @param params 本次调用的业务参数，键为字段原名
+     * @param column 字段列名
+     * @param value 待处理的原值
+     */
     private static void match(StringBuilder sql, Map<String, Object> params, String column, Object value) {
         if (value == null || value instanceof String text && blank(text)) return;
         sql.append(" AND h.").append(column).append("=:").append(column);

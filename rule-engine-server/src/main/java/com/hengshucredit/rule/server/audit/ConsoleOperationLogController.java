@@ -13,6 +13,7 @@ import org.springframework.web.bind.annotation.*;
 import java.time.LocalDateTime;
 import java.util.Set;
 
+/** 提供控制台操作日志查询和页面活动上报。查看日志需要 account:audit，活动上报按页面模块和资源校验权限。 */
 @RestController
 @RequestMapping("/api/rule/console")
 @RequiredArgsConstructor
@@ -20,6 +21,20 @@ public class ConsoleOperationLogController {
     private final ConsoleOperationLogService logs;
     private final ConsoleAccessGuard access;
 
+    /**
+     * 按操作者、动作和进入时间筛选可见操作记录。
+     *
+     * @param pageNum 页码，从 1 开始
+     * @param pageSize 每页记录数
+     * @param username 操作账户名称片段
+     * @param module 控制台模块编码
+     * @param action 业务动作编码
+     * @param outcome 成功、失败或权限拒绝等结果
+     * @param keyword 在对象、请求路径、页面和摘要中搜索的文字
+     * @param startTime 首次进入时间下限，含该时刻
+     * @param endTime 首次进入时间上限，含该时刻
+     * @return 按进入时间倒序排列的日志摘要页
+     */
     @GetMapping("/operation-logs")
     @RequirePermission("account:audit")
     public ApiResponse<IPage<ConsoleOperationLog>> page(
@@ -32,10 +47,23 @@ public class ConsoleOperationLogController {
         return ApiResponse.ok(logs.page(pageNum, pageSize, username, module, action, outcome, keyword, startTime, endTime));
     }
 
+    /**
+     * 按日志主键查看一次操作或连续相同操作合并后的区间。
+     *
+     * @param id 操作日志主键
+     * @return 该记录的审计详情，日志不存在时报告错误
+     */
     @GetMapping("/operation-logs/{id}")
     @RequirePermission("account:audit")
     public ApiResponse<ConsoleOperationLog> detail(@PathVariable Long id) { return ApiResponse.ok(logs.detail(id)); }
 
+    /**
+     * 校验页面和资源访问权限，将页面访问或字段交互登记在当前审计状态，交给过滤器写入。
+     *
+     * @param activity 前端上报的页面或字段操作
+     * @param request 携带当前审计状态的请求
+     * @return 受理成功的空响应
+     */
     @PostMapping("/activity")
     @RequirePermission("")
     public ApiResponse<Void> activity(@RequestBody Activity activity, HttpServletRequest request) {
@@ -76,5 +104,15 @@ public class ConsoleOperationLogController {
         return ApiResponse.ok();
     }
 
+    /**
+     * 前端可上报的页面访问和字段操作。资源由页面路由或字段引用确定，不接收操作者身份。
+     *
+     * @param action PAGE_VIEW、FIELD_VIEW 或 FIELD_SELECT
+     * @param pagePath 控制台相对页面路径
+     * @param resourceType 字段操作对应的资源类型
+     * @param resourceId 字段操作目标主键
+     * @param name 字段展示名或页签说明
+     * @param version 可选的资源版本标识
+     */
     public record Activity(String action, String pagePath, String resourceType, String resourceId, String name, String version) { }
 }

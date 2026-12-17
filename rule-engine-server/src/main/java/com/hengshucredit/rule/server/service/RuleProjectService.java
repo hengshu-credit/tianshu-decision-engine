@@ -23,6 +23,7 @@ import org.springframework.util.StringUtils;
 import jakarta.annotation.Resource;
 import java.util.*;
 
+/** 管理项目、历史访问令牌与项目接口说明。对外规则契约按已发布制品的字段快照投影，保留同版本的依赖和诊断。 */
 @Slf4j
 @Service
 public class RuleProjectService extends ServiceImpl<RuleProjectMapper, RuleProject> {
@@ -31,6 +32,13 @@ public class RuleProjectService extends ServiceImpl<RuleProjectMapper, RuleProje
     @Resource
     private ProjectAuthService projectAuthService;
 
+    /**
+     * 在机构调用前检查凭据授予的项目范围，非全局目标还须处于启用状态。
+     *
+     * @param caller 本次请求的鉴权上下文
+     * @param projectId 目标项目主键，零或空表示全局
+     * @return 机构是否可以使用该目标项目
+     */
     public boolean isInstitutionProjectAvailable(ProjectAuthContext caller, Long projectId) {
         if (!caller.isInstitutionAccess() || !caller.canAccessResourceProject(projectId)) return false;
         if (projectId == null || projectId == 0) return true;
@@ -38,6 +46,19 @@ public class RuleProjectService extends ServiceImpl<RuleProjectMapper, RuleProje
         return project != null && Integer.valueOf(1).equals(project.getStatus());
     }
 
+    /**
+     * 排除已删除项目后按编码、名称、状态和创建时间组合过滤。
+     *
+     * @param pageNum 从1开始的页码
+     * @param pageSize 每页记录数，最大100条
+     * @param keyword 可选的检索关键词
+     * @param projectCode 项目编码筛选
+     * @param projectName 项目名称筛选
+     * @param status 待筛选的启用状态
+     * @param createBeginTime 创建时间下界
+     * @param createEndTime 创建时间上界
+     * @return 匹配条件的项目分页数据
+     */
     public IPage<RuleProject> pageList(int pageNum, int pageSize, String keyword, String projectCode, String projectName, Integer status, String createBeginTime, String createEndTime) {
         LambdaQueryWrapper<RuleProject> wrapper = new LambdaQueryWrapper<>();
         wrapper.ne(RuleProject::getStatus, -1);
@@ -72,7 +93,10 @@ public class RuleProjectService extends ServiceImpl<RuleProjectMapper, RuleProje
     }
     
     /**
-     * 创建项目并自动生成AccessToken
+     * 新建项目并为创建者补充项目访问权，生成追踪范围码并通过凭据服务保存访问令牌。
+     *
+     * @param project 已填写编码和名称的项目实体
+     * @return 新项目的原始访问令牌，调用方应按凭据保护
      */
     @Transactional
     public String createProjectWithToken(RuleProject project) {
@@ -95,7 +119,10 @@ public class RuleProjectService extends ServiceImpl<RuleProjectMapper, RuleProje
     }
     
     /**
-     * 根据Token验证并返回项目
+     * 通过项目鉴权服务验证历史令牌后按返回的项目主键加载配置。
+     *
+     * @param token 待核对的历史项目访问令牌
+     * @return 验证成功的项目，无效或空令牌返回空
      */
     public RuleProject validateToken(String token) {
         if (!StringUtils.hasText(token)) {
@@ -111,21 +138,30 @@ public class RuleProjectService extends ServiceImpl<RuleProjectMapper, RuleProje
     }
     
     /**
-     * 获取Token脱敏显示
+     * 在管理列表中只展示现有项目令牌的遮蔽形式。
+     *
+     * @param projectId 目标项目主键
+     * @return 已脱敏的访问令牌
      */
     public String getMaskedToken(Long projectId) {
         return maskToken(projectAuthService.getLegacyToken(projectId));
     }
 
     /**
-     * 获取完整Token（需登录后查看，不脱敏）
+     * 由完成登录及查看授权的调用方获取项目完整凭据，返回内容不得写入日志。
+     *
+     * @param projectId 目标项目主键
+     * @return 凭据服务恢复的完整历史令牌
      */
     public String getFullToken(Long projectId) {
         return projectAuthService.getLegacyToken(projectId);
     }
 
     /**
-     * 重新生成项目AccessToken（支持禁用旧Token后重新生成）
+     * 生成替换令牌，找到对应项目时交给凭据服务更新，支持原令牌停用后重新生成。
+     *
+     * @param projectId 目标项目主键
+     * @return 本次生成的新令牌
      */
     @Transactional
     public String regenerateToken(Long projectId) {
@@ -138,7 +174,10 @@ public class RuleProjectService extends ServiceImpl<RuleProjectMapper, RuleProje
     }
 
     /**
-     * 验证Token并返回项目（兼容 projectCode 的备用查询）
+     * 兼容历史调用入口，先尝试令牌校验，未命中时再按启用项目编码查询。
+     *
+     * @param tokenOrCode 历史访问令牌或项目编码
+     * @return 匹配的项目，找不到时为空
      */
     public RuleProject validateTokenOrCode(String tokenOrCode) {
         if (!StringUtils.hasText(tokenOrCode)) {
@@ -156,7 +195,10 @@ public class RuleProjectService extends ServiceImpl<RuleProjectMapper, RuleProje
     }
     
     /**
-     * Token脱敏显示
+     * 为控制台遮蔽令牌中段，空值或短令牌使用固定掩码。
+     *
+     * @param token 待核对的历史项目访问令牌
+     * @return 可展示的脱敏文本
      */
     private String maskToken(String token) {
         if (!StringUtils.hasText(token) || token.length() < 8) {
@@ -216,7 +258,10 @@ public class RuleProjectService extends ServiceImpl<RuleProjectMapper, RuleProje
     private RuleFieldAnalyzer ruleFieldAnalyzer;
 
     /**
-     * 导出项目API文档
+     * 汇集项目的鉴权方式、已发布规则契约和可见资源，生成对外接口说明。
+     *
+     * @param projectId 目标项目主键
+     * @return 当前项目可导出的接口资料
      */
     public ApiDocDTO exportApiDoc(Long projectId) {
         ApiDocDTO doc = new ApiDocDTO();
@@ -540,6 +585,14 @@ public class RuleProjectService extends ServiceImpl<RuleProjectMapper, RuleProje
         return doc;
     }
 
+    /**
+     * 补充实验路由和测试字段，按请求来源筛选可供调用方填写的参数。
+     *
+     * @param projectId 目标项目主键
+     * @param variables 按变量主键保存的展示信息
+     * @param objectFields 按对象字段主键保存的展示信息
+     * @return 项目下实验的接口条目列表
+     */
     private List<ApiDocDTO.ExperimentInfo> exportExperiments(Long projectId, Map<Long, ApiDocDTO.VariableInfo> variables,
                                                             Map<Long, RuleDataObjectField> objectFields) {
         List<RuleExperiment> experiments = experimentMapper.selectList(new LambdaQueryWrapper<RuleExperiment>()
@@ -568,6 +621,12 @@ public class RuleProjectService extends ServiceImpl<RuleProjectMapper, RuleProje
         return result;
     }
 
+    /**
+     * 为项目规则查询同时纳入直属规则和已关联规则，全局查询仅选全局定义。
+     *
+     * @param wrapper 待加入范围条件的规则查询
+     * @param projectId 项目主键，非正数或空表示全局
+     */
     private void appendProjectRuleScope(LambdaQueryWrapper<RuleDefinition> wrapper, Long projectId) {
         if (projectId != null && projectId > 0) {
             wrapper.and(w -> w.eq(RuleDefinition::getProjectId, projectId)
@@ -579,8 +638,14 @@ public class RuleProjectService extends ServiceImpl<RuleProjectMapper, RuleProje
     }
 
     /**
-     * 用已发布制品中的字段快照生成对外契约。这里禁止回读工作稿或按名称反查资源，
-     * 否则变量改名、字段下线后，已发布 API 文档会与实际执行制品不一致。
+     * 按已发布制品的字段和依赖快照投影对外契约，校验失败时返回诊断。禁止用工作稿或名称回查覆盖历史配置。
+     *
+     * @param ruleInfo 接收契约和可信度诊断的规则条目
+     * @param published 生效的规则发布记录
+     * @param projectId 目标项目主键
+     * @param variableById 按稳定主键索引的变量资料
+     * @param dataObjectById 按对象主键索引的数据对象资料
+     * @param dataObjectFieldById 按字段主键索引的数据对象成员
      */
     private void populatePublishedContract(ApiDocDTO.RuleInfo ruleInfo, RulePublished published,
                                            Long projectId,
@@ -708,6 +773,13 @@ public class RuleProjectService extends ServiceImpl<RuleProjectMapper, RuleProje
         ruleInfo.setOutputDataObjects(selectDataObjects(outputObjectIds, dataObjectById));
     }
 
+    /**
+     * 识别应由接口调用方填写的数据对象字段和输入来源变量。
+     *
+     * @param field 待投影的规则字段
+     * @param variableById 按稳定主键索引的变量资料
+     * @return 是否应在请求字段中展示
+     */
     private boolean isPublishedRequestField(RuleDefinitionInputField field,
                                              Map<Long, ApiDocDTO.VariableInfo> variableById) {
         if (field == null || field.getVarId() == null || field.getRefType() == null) return false;
@@ -717,6 +789,15 @@ public class RuleProjectService extends ServiceImpl<RuleProjectMapper, RuleProje
         return variable != null && "INPUT".equalsIgnoreCase(variable.getVarSource());
     }
 
+    /**
+     * 按类型和主键核对变量、常量或对象成员是否存在于冻结依赖中。
+     *
+     * @param refType 资源引用类型
+     * @param refId 引用主键
+     * @param variableById 按稳定主键索引的变量资料
+     * @param dataObjectFieldById 按字段主键索引的数据对象成员
+     * @return 指定引用是否缺少可核对的冻结对象
+     */
     private boolean missingFrozenReference(String refType, Long refId,
                                            Map<Long, ApiDocDTO.VariableInfo> variableById,
                                            Map<Long, RuleDataObjectField> dataObjectFieldById) {
@@ -730,18 +811,39 @@ public class RuleProjectService extends ServiceImpl<RuleProjectMapper, RuleProje
         return false;
     }
 
+    /**
+     * 从输入字段引用定位其所属数据对象。
+     *
+     * @param field 待投影的规则字段
+     * @param dataObjectFieldById 按字段主键索引的数据对象成员
+     * @return 对象主键，非对象字段或查找失败时为空
+     */
     private Long objectId(RuleDefinitionInputField field, Map<Long, RuleDataObjectField> dataObjectFieldById) {
         if (field == null || !"DATA_OBJECT".equalsIgnoreCase(field.getRefType())) return null;
         RuleDataObjectField dataField = dataObjectFieldById.get(field.getVarId());
         return dataField == null ? null : dataField.getObjectId();
     }
 
+    /**
+     * 从输出字段引用定位其所属数据对象。
+     *
+     * @param field 待投影的规则字段
+     * @param dataObjectFieldById 按字段主键索引的数据对象成员
+     * @return 对象主键，非对象字段或查找失败时为空
+     */
     private Long objectId(RuleDefinitionOutputField field, Map<Long, RuleDataObjectField> dataObjectFieldById) {
         if (field == null || !"DATA_OBJECT".equalsIgnoreCase(field.getRefType())) return null;
         RuleDataObjectField dataField = dataObjectFieldById.get(field.getVarId());
         return dataField == null ? null : dataField.getObjectId();
     }
 
+    /**
+     * 按已收集的对象主键选出接口实际使用的对象，跳过不存在的资料。
+     *
+     * @param objectIds 待导出的数据对象主键
+     * @param dataObjectById 按对象主键索引的数据对象资料
+     * @return 按请求顺序筛选的对象说明
+     */
     private List<ApiDocDTO.DataObjectInfo> selectDataObjects(Set<Long> objectIds,
                                                                Map<Long, ApiDocDTO.DataObjectInfo> dataObjectById) {
         List<ApiDocDTO.DataObjectInfo> result = new ArrayList<>();
@@ -752,6 +854,14 @@ public class RuleProjectService extends ServiceImpl<RuleProjectMapper, RuleProje
         return result;
     }
 
+    /**
+     * 以冻结输入元数据为基础补充字段原名、默认值和是否必填，避免改写共享资料。
+     *
+     * @param field 待投影的规则字段
+     * @param variableById 按稳定主键索引的变量资料
+     * @param dataObjectFieldById 按字段主键索引的数据对象成员
+     * @return 当前接口专属的输入字段说明
+     */
     private ApiDocDTO.VariableInfo toFrozenInputInfo(RuleDefinitionInputField field,
                                                        Map<Long, ApiDocDTO.VariableInfo> variableById,
                                                        Map<Long, RuleDataObjectField> dataObjectFieldById) {
@@ -779,6 +889,14 @@ public class RuleProjectService extends ServiceImpl<RuleProjectMapper, RuleProje
         return info;
     }
 
+    /**
+     * 根据冻结输出配置生成响应字段说明，保留原始脚本名和类型。
+     *
+     * @param field 待投影的规则字段
+     * @param variableById 按稳定主键索引的变量资料
+     * @param dataObjectFieldById 按字段主键索引的数据对象成员
+     * @return 当前接口专属的输出字段说明
+     */
     private ApiDocDTO.VariableInfo toFrozenOutputInfo(RuleDefinitionOutputField field,
                                                         Map<Long, ApiDocDTO.VariableInfo> variableById,
                                                         Map<Long, RuleDataObjectField> dataObjectFieldById) {
@@ -797,6 +915,12 @@ public class RuleProjectService extends ServiceImpl<RuleProjectMapper, RuleProje
         return info;
     }
 
+    /**
+     * 将已有展示信息复制到新对象，允许调用方独立覆盖字段属性。
+     *
+     * @param source 用于读取的来源记录
+     * @return 可单独修改的字段说明
+     */
     private ApiDocDTO.VariableInfo copyVariableInfo(ApiDocDTO.VariableInfo source) {
         ApiDocDTO.VariableInfo target = new ApiDocDTO.VariableInfo();
         if (source == null) return target;
@@ -816,6 +940,12 @@ public class RuleProjectService extends ServiceImpl<RuleProjectMapper, RuleProje
         return target;
     }
 
+    /**
+     * 将变量实体的展示、来源和约束信息投影为接口字段。
+     *
+     * @param variable 待处理的变量实体
+     * @return 变量对应的对外说明
+     */
     private ApiDocDTO.VariableInfo toVariableInfo(RuleVariable variable) {
         ApiDocDTO.VariableInfo info = new ApiDocDTO.VariableInfo();
         info.setId(variable.getId());
@@ -833,10 +963,23 @@ public class RuleProjectService extends ServiceImpl<RuleProjectMapper, RuleProje
         return info;
     }
 
+    /**
+     * 显示公开字段时优先使用首个非空白名称。
+     *
+     * @param first 优先展示的文本
+     * @param second 后备文本
+     * @return 选中的文本或第二个后备值
+     */
     private String firstNonBlank(String first, String second) {
         return first != null && !first.isBlank() ? first : second;
     }
 
+    /**
+     * 读取接口启用开关，未配置或无法解析时按关闭处理。
+     *
+     * @param configJson 规则开放接口配置JSON
+     * @return 当前配置是否明确启用开放接口
+     */
     private boolean openApiEnabled(String configJson) {
         if (configJson == null || configJson.isBlank()) return false;
         try {
@@ -846,6 +989,12 @@ public class RuleProjectService extends ServiceImpl<RuleProjectMapper, RuleProje
         }
     }
 
+    /**
+     * 输出可公开的请求映射与幂等要求，头部默认值仅展示是否存在，响应头只保留名称。
+     *
+     * @param configJson 规则开放接口配置JSON
+     * @return 剔除敏感头值后的接口约定，非法配置返回空映射
+     */
     private Map<String, Object> openApiContractProjection(String configJson) {
         if (configJson == null || configJson.isBlank()) return Collections.emptyMap();
         try {
@@ -877,6 +1026,13 @@ public class RuleProjectService extends ServiceImpl<RuleProjectMapper, RuleProje
         }
     }
 
+    /**
+     * 为旧版资料收集非空的脚本名和字段名候选。
+     *
+     * @param codes 累积名称的去重集合
+     * @param scriptName 字段在脚本中的访问名
+     * @param fieldName 对外字段原名
+     */
     private void addFieldCodes(Set<String> codes, String scriptName, String fieldName) {
         if (scriptName != null && !scriptName.trim().isEmpty()) {
             codes.add(scriptName);
@@ -886,12 +1042,26 @@ public class RuleProjectService extends ServiceImpl<RuleProjectMapper, RuleProje
         }
     }
 
+    /**
+     * 在展示索引中保留同名字段首次登记的说明，跳过空白键。
+     *
+     * @param map 字段说明索引
+     * @param key 显示名称或脚本名
+     * @param info 待登记的展示信息
+     */
     private void putFieldInfo(java.util.Map<String, ApiDocDTO.VariableInfo> map, String key, ApiDocDTO.VariableInfo info) {
         if (key != null && !key.trim().isEmpty() && info != null && !map.containsKey(key)) {
             map.put(key, info);
         }
     }
 
+    /**
+     * 兼容旧版输入资料的展示索引，未匹配时根据输入字段本身创建说明。
+     *
+     * @param field 待投影的规则字段
+     * @param varCodeMap 旧版展示元数据查找表
+     * @return 输入字段的展示信息
+     */
     private ApiDocDTO.VariableInfo toVariableInfo(RuleDefinitionInputField field,
             java.util.Map<String, ApiDocDTO.VariableInfo> varCodeMap) {
         ApiDocDTO.VariableInfo matched = firstMatchedVarInfo(varCodeMap, field.getScriptName(), field.getFieldName());
@@ -911,6 +1081,13 @@ public class RuleProjectService extends ServiceImpl<RuleProjectMapper, RuleProje
         return info;
     }
 
+    /**
+     * 兼容旧版输出资料的展示索引，未匹配时保留输出字段自身信息。
+     *
+     * @param field 待投影的规则字段
+     * @param varCodeMap 旧版展示元数据查找表
+     * @return 输出字段的展示信息
+     */
     private ApiDocDTO.VariableInfo toVariableInfo(RuleDefinitionOutputField field,
             java.util.Map<String, ApiDocDTO.VariableInfo> varCodeMap) {
         ApiDocDTO.VariableInfo matched = firstMatchedVarInfo(varCodeMap, field.getScriptName(), field.getFieldName());
@@ -929,6 +1106,14 @@ public class RuleProjectService extends ServiceImpl<RuleProjectMapper, RuleProje
         return info;
     }
 
+    /**
+     * 仅为旧版展示资料优先按脚本名取值，再尝试字段名。
+     *
+     * @param varCodeMap 旧版展示元数据查找表
+     * @param scriptName 字段在脚本中的访问名
+     * @param fieldName 对外字段原名
+     * @return 首个匹配的展示条目，未命中时为空
+     */
     private ApiDocDTO.VariableInfo firstMatchedVarInfo(java.util.Map<String, ApiDocDTO.VariableInfo> varCodeMap,
             String scriptName, String fieldName) {
         if (scriptName != null && varCodeMap.containsKey(scriptName)) {
@@ -940,6 +1125,12 @@ public class RuleProjectService extends ServiceImpl<RuleProjectMapper, RuleProje
         return null;
     }
 
+    /**
+     * 为项目接口资料转换规则设计器名称。
+     *
+     * @param modelType 模型类型编码
+     * @return 设计器中文名或原始类型码
+     */
     private String getModelTypeLabel(String modelType) {
         if (modelType == null) return "";
         switch (modelType) {
@@ -960,11 +1151,23 @@ public class RuleProjectService extends ServiceImpl<RuleProjectMapper, RuleProje
         }
     }
 
+    /**
+     * 将项目或资源状态转为可读标签。
+     *
+     * @param status 数据库状态
+     * @return 启停状态说明，缺失时为空串
+     */
     private String getStatusLabel(Integer status) {
         if (status == null) return "";
         return status == 1 ? "启用" : "禁用";
     }
 
+    /**
+     * 将字段类型转换为文档可读名称。
+     *
+     * @param varType 变量声明类型
+     * @return 变量类型说明或原始类型码
+     */
     private String getVarTypeLabel(String varType) {
         if (varType == null) return "";
         switch (varType) {
@@ -980,6 +1183,12 @@ public class RuleProjectService extends ServiceImpl<RuleProjectMapper, RuleProje
         }
     }
 
+    /**
+     * 在接口中说明变量是如何取得的。
+     *
+     * @param varSource 变量取值来源编码
+     * @return 变量来源说明或原始来源码
+     */
     private String getVarSourceLabel(String varSource) {
         if (varSource == null) return "";
         switch (varSource) {
@@ -994,6 +1203,12 @@ public class RuleProjectService extends ServiceImpl<RuleProjectMapper, RuleProje
         }
     }
 
+    /**
+     * 标注数据对象是单一对象还是数组。
+     *
+     * @param objectType 对象结构类型码
+     * @return 对象结构的显示名称
+     */
     private String getObjectTypeLabel(String objectType) {
         if (objectType == null) return "";
         switch (objectType) {
@@ -1003,6 +1218,12 @@ public class RuleProjectService extends ServiceImpl<RuleProjectMapper, RuleProje
         }
     }
 
+    /**
+     * 为对象导入来源补充展示文本。
+     *
+     * @param sourceType 对象来源类型
+     * @return Java 实体、JSON Schema 或原始来源码
+     */
     private String getSourceTypeLabel(String sourceType) {
         if (sourceType == null) return "";
         switch (sourceType) {
@@ -1012,6 +1233,12 @@ public class RuleProjectService extends ServiceImpl<RuleProjectMapper, RuleProje
         }
     }
 
+    /**
+     * 为函数说明标注实际实现方式。
+     *
+     * @param implType 函数实现类型码
+     * @return 脚本、Java 类、Spring Bean 等显示文本
+     */
     private String getImplTypeLabel(String implType) {
         if (implType == null) return "";
         switch (implType) {
@@ -1022,6 +1249,12 @@ public class RuleProjectService extends ServiceImpl<RuleProjectMapper, RuleProje
         }
     }
 
+    /**
+     * 根据父字段主键恢复层次展示需要的原始编码。
+     *
+     * @param parentFieldId 父字段的稳定主键
+     * @return 父字段编码，根字段或找不到父级时为空
+     */
     private String getParentVarCode(Long parentFieldId) {
         if (parentFieldId == null) return null;
         RuleDataObjectField parent = fieldMapper.selectById(parentFieldId);

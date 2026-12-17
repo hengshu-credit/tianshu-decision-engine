@@ -43,16 +43,32 @@ import java.util.Map;
 import java.util.Locale;
 import java.util.stream.Collectors;
 
+/** 为 SDK 提供规则及函数同步、直接执行和异步接单。同步前按调用项目和计费授权裁剪规则内容，受限规则由服务端执行。 */
 @RestController
 @RequestMapping("/api/rule/sync")
 public class RuleSyncController {
     @jakarta.annotation.Resource private com.hengshucredit.rule.server.billing.BillingExecution billingExecution;
 
+    /**
+     * 结合鉴权配置主键和项目范围取得本次同步的计费限制。
+     *
+     * @param scope 当前凭据可以访问的同步范围
+     * @param request 携带已核验业务身份的 HTTP 请求
+     * @return 计费同步范围，未接入计费服务时可为空
+     */
     private BillingSyncScope billingScope(ProjectScope scope, HttpServletRequest request) {
         var auth = ProjectAuthContext.from(request);
         return billingExecution == null ? null : billingExecution.syncScope(auth == null ? null : auth.getAuthId(), scope.projectId);
     }
 
+    /**
+     * 根据计费路由过滤规则。必须服务端执行时原地移除脚本、模型、开放接口配置和冻结函数。
+     *
+     * @param published 待下发的上线规则记录
+     * @param scope 当前凭据可以访问的同步范围
+     * @param billing 该凭据在本次同步中适用的计费范围
+     * @return 可下发规则或路由信息，禁止同步或无法确认目标时为空
+     */
     private RulePublished delivery(RulePublished published, ProjectScope scope, BillingSyncScope billing) {
         if (published == null) return null;
         if (billing != null && !billing.empty()) {
@@ -77,6 +93,14 @@ public class RuleSyncController {
     @Resource private com.hengshucredit.rule.server.service.RuleVersionBindingService versionBindingService;
     @Resource private com.hengshucredit.rule.server.artifact.ArtifactRuntimeSnapshotService artifactSnapshotService;
 
+    /**
+     * 按定义主键读取当前上线规则，可选择具体业务版本绑定，返回前执行下发检查。
+     *
+     * @param definitionId 规则定义主键
+     * @param versionBindingId 可选的业务版本绑定主键，省略时使用当前版本
+     * @param request 携带已核验业务身份的 HTTP 请求
+     * @return 允许同步的版本和执行限制，无法访问时返回错误
+     */
     @GetMapping("/by-id/{definitionId}")
     public ApiResponse<RulePublished> getById(@PathVariable Long definitionId,
                                   @RequestParam(required = false) Long versionBindingId, HttpServletRequest request) {
@@ -110,6 +134,13 @@ public class RuleSyncController {
     @Resource private ExecutionQueue executionQueue;
     @Resource private HttpExecutionReceipts receipts;
 
+    /**
+     * 按编码在可见范围内查找上线规则并应用下发策略。
+     *
+     * @param ruleCode 调用方使用的原始规则编码
+     * @param request 携带已核验业务身份的 HTTP 请求
+     * @return 客户端可以接收的规则，未匹配或受限时返回错误
+     */
     @GetMapping("/{ruleCode}")
     public ApiResponse<RulePublished> getByCode(@PathVariable String ruleCode, HttpServletRequest request) {
         ProjectScope scope = resolveProjectScope(request);
@@ -124,6 +155,12 @@ public class RuleSyncController {
         return visible==null?ApiResponse.fail(PlatformCode.RULE_NOT_FOUND,null):ApiResponse.ok(visible);
     }
 
+    /**
+     * 批量同步凭据范围内允许下发的规则，过滤未授权目标。
+     *
+     * @param request 携带已核验业务身份的 HTTP 请求
+     * @return 当前可用的规则清单及服务端执行提示
+     */
     @GetMapping("/all")
     public ApiResponse<List<RulePublished>> getAll(HttpServletRequest request) {
         ProjectScope scope = resolveProjectScope(request);
@@ -138,6 +175,12 @@ public class RuleSyncController {
                 .filter(java.util.Objects::nonNull).toList());
     }
 
+    /**
+     * 为客户端增量刷新提供当前可见的上线版本。
+     *
+     * @param request 携带已核验业务身份的 HTTP 请求
+     * @return 按规则编码索引的版本号
+     */
     @GetMapping("/versions")
     public ApiResponse<Map<String, Integer>> getVersions(HttpServletRequest request) {
         ProjectScope scope = resolveProjectScope(request);
@@ -158,6 +201,14 @@ public class RuleSyncController {
         return ApiResponse.ok(versions);
     }
 
+    /**
+     * 接收 SDK 或 HTTP 的 JSON 执行请求，进入共同执行流程。
+     *
+     * @param ruleCode 调用方使用的原始规则编码
+     * @param body 包含 params、调用应用名及可选追踪开关的请求对象
+     * @param request 携带已核验业务身份的 HTTP 请求
+     * @return 同步规则结果或幂等处理状态
+     */
     @PostMapping("/execute/{ruleCode}")
     public ApiResponse<RuleResult> execute(@PathVariable String ruleCode,
                                  @RequestBody Map<String, Object> body,
@@ -165,6 +216,14 @@ public class RuleSyncController {
         return executeBody(ruleCode, body, request, false);
     }
 
+    /**
+     * 要求 Idempotency-Key 请求头并登记异步执行订单，重试时复用原回执。
+     *
+     * @param ruleCode 调用方使用的原始规则编码
+     * @param body 包含 params、调用应用名及可选追踪开关的请求对象
+     * @param request 携带已核验业务身份的 HTTP 请求
+     * @return 含追踪号的接单状态或已存在的执行结果
+     */
     @PostMapping("/orders/{ruleCode}")
     public ApiResponse<RuleResult> submitOrder(@PathVariable String ruleCode, @RequestBody Map<String,Object> body,
                                                HttpServletRequest request) {
@@ -173,12 +232,28 @@ public class RuleSyncController {
         return executeBody(ruleCode, body, request, true);
     }
 
+    /**
+     * 将表单字段和文件按路径组装后交给通用规则执行入口。
+     *
+     * @param ruleCode 调用方使用的原始规则编码
+     * @param request 含普通字段及上传文件的多段表单请求
+     * @return 规则执行结果或请求错误
+     */
     @PostMapping(value = "/execute/{ruleCode}", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     public ApiResponse<RuleResult> executeMultipart(@PathVariable String ruleCode,
                                           MultipartHttpServletRequest request) {
         return executeBody(ruleCode, buildMultipartBody(request.getParameterMap(), request.getFileMap()), request, false);
     }
 
+    /**
+     * 解析业务参数和恢复策略，核对调用范围后处理回执、排队、重放和实际执行。
+     *
+     * @param ruleCode 调用方使用的原始规则编码
+     * @param body 包含 params、调用应用名及可选追踪开关的请求对象
+     * @param request 携带已核验业务身份的 HTTP 请求
+     * @param asyncReceipt 是否按异步接单方式返回回执
+     * @return 保留追踪号和平台状态的规则执行结果
+     */
     private ApiResponse<RuleResult> executeBody(String ruleCode, Map<String, Object> body, HttpServletRequest request, boolean asyncReceipt) {
         ProjectAuthContext auth = ProjectAuthContext.from(request);
         boolean institution = auth != null && auth.isInstitutionAccess();
@@ -266,8 +341,26 @@ public class RuleSyncController {
         }
     }
 
+    /**
+     * 规则执行所需的冻结配置与调用上下文。
+     *
+     * @param published 本次选定的上线规则
+     * @param projectId 实际运行项目主键
+     * @param caller 绑定执行项目的调用身份
+     * @param decision 当前订单的幂等决定
+     */
     private record Prepared(RulePublished published, Long projectId, ProjectAuthContext caller, RuleIdempotencyService.Decision decision) {}
 
+    /**
+     * 校验上线规则与调用人实际项目，确定追踪开关并提交幂等分派信息。
+     *
+     * @param ruleCode 调用方使用的原始规则编码
+     * @param auth 鉴权拦截器确认的身份
+     * @param scope 当前凭据可以访问的同步范围
+     * @param input 已解析的业务参数和执行选项
+     * @param mode 本次执行的恢复模式
+     * @return 已定位的规则、执行项目、身份与受理判定
+     */
     private Prepared prepare(String ruleCode, ProjectAuthContext auth, ProjectScope scope,
                              com.hengshucredit.rule.model.RuleExecutionRequest input, String mode) {
         boolean institution = auth != null && auth.isInstitutionAccess();
@@ -285,6 +378,12 @@ public class RuleSyncController {
         return new Prepared(published, project, caller, decision);
     }
 
+    /**
+     * 按回执追踪号重新读取订单，读取异常时保留原标识供继续核实。
+     *
+     * @param trace 同一逻辑执行的根追踪号
+     * @return 回放响应或结果未知提示
+     */
     private ApiResponse<RuleResult> replayTrace(String trace) {
         try { return replayDecision(idempotencyService.replay(trace)); }
         catch (RuntimeException unavailable) {
@@ -292,6 +391,12 @@ public class RuleSyncController {
         }
     }
 
+    /**
+     * 将重复请求归入完成、冲突、执行中或结果不可确认的分支，避免重复执行。
+     *
+     * @param decision 当前订单的幂等判定与状态
+     * @return 带原订单追踪号的执行或状态响应
+     */
     private ApiResponse<RuleResult> replayDecision(RuleIdempotencyService.Decision decision) {
         String trace = decision.getRootTraceId();
         if (decision.getStatus() == RuleIdempotencyService.Status.COMPLETED) return withTrace(ApiResponse.ok(decision.getResult()), trace);
@@ -304,11 +409,25 @@ public class RuleSyncController {
                 idempotencyStatus(decision, state == null ? "IN_PROGRESS" : state.status())), trace);
     }
 
+    /**
+     * 把原订单追踪号写入响应外层。
+     *
+     * @param response 待返回的规则响应
+     * @param trace 同一逻辑执行的根追踪号
+     * @return 写入追踪号后的同一响应
+     */
     private ApiResponse<RuleResult> withTrace(ApiResponse<RuleResult> response, String trace) {
         response.setTraceId(trace);
         return response;
     }
 
+    /**
+     * 先放入普通字段，再按相同路径合并上传文件。多个同名普通值保留为列表。
+     *
+     * @param fields 表单字段路径和各自的值数组
+     * @param files 文件字段路径和上传对象
+     * @return 可交给统一执行入口的嵌套请求对象
+     */
     static Map<String, Object> buildMultipartBody(Map<String, String[]> fields,
                                                    Map<String, MultipartFile> files) {
         Map<String, Object> body = new LinkedHashMap<>();
@@ -326,6 +445,13 @@ public class RuleSyncController {
         return body;
     }
 
+    /**
+     * 按点号拆分表单路径并写入嵌套映射，缺失或非映射的中间层会被新映射替代。
+     *
+     * @param target 接收字段的根映射
+     * @param path 表单项完整路径，空白时跳过
+     * @param value 字符串、值列表或上传文件
+     */
     @SuppressWarnings("unchecked")
     private static void putNestedValue(Map<String, Object> target, String path, Object value) {
         if (path == null || path.trim().isEmpty()) {
@@ -349,7 +475,11 @@ public class RuleSyncController {
     }
 
     /**
-     * 同步项目下所有已启用的函数定义（JAVA/BEAN/SCRIPT），供客户端 SDK 拉取并注册
+     * 为 SDK 加载项目可用的脚本和原生函数。普通凭据须与目标项目一致，受限计费范围下不下发函数。
+     *
+     * @param projectId 所属项目主键
+     * @param request 携带已核验业务身份的 HTTP 请求
+     * @return 客户端可注册的函数列表或访问错误
      */
     @GetMapping("/functions/{projectId}")
     public ApiResponse<List<RuleFunction>> syncFunctions(@PathVariable Long projectId, HttpServletRequest request) {
@@ -365,6 +495,12 @@ public class RuleSyncController {
         return ApiResponse.ok(functionService.listByProject(projectId));
     }
 
+    /**
+     * 仅全局凭据可跨项目同步函数，受计费限制时返回空清单。
+     *
+     * @param request 携带已核验业务身份的 HTTP 请求
+     * @return 按可见范围汇集的函数定义
+     */
     @GetMapping("/functions/all")
     public ApiResponse<List<RuleFunction>> syncAllFunctions(HttpServletRequest request) {
         ProjectScope scope = resolveProjectScope(request);
@@ -376,11 +512,24 @@ public class RuleSyncController {
         return ApiResponse.ok(functionService.listAllEnabled());
     }
 
+    /**
+     * 对普通项目追加自有及已关联全局规则的查询条件，全局凭据保留原查询。
+     *
+     * @param wrapper 已设置上线状态等基础条件的查询
+     * @param scope 当前凭据可以访问的同步范围
+     * @return 追加项目边界后的查询对象
+     */
     private LambdaQueryWrapper<RulePublished> appendProjectScope(LambdaQueryWrapper<RulePublished> wrapper,
                                                                  ProjectScope scope) {
         return scope.global ? wrapper : RulePublishedMapper.restrictToProject(wrapper, scope.projectId);
     }
 
+    /**
+     * 为同步结果补充输出脚本名和冻结函数，核对是否依赖服务端运行能力。
+     *
+     * @param published 待下发的上线规则记录
+     * @return 补充客户端执行信息后的发布对象
+     */
     private RulePublished withOutputScriptNames(RulePublished published) {
         if (published == null || published.getDefinitionId() == null) {
             return published;
@@ -414,6 +563,13 @@ public class RuleSyncController {
         return published;
     }
 
+    /**
+     * 用幂等判定构造尚未成功执行的规则结果，保留根追踪号。
+     *
+     * @param decision 当前订单的幂等判定与状态
+     * @param status 本次需要报告的运行阶段
+     * @return 可携带在冲突或进行中响应内的状态对象
+     */
     private RuleResult idempotencyStatus(RuleIdempotencyService.Decision decision, String status) {
         RuleResult result = new RuleResult();
         result.setSuccess(false);
@@ -423,6 +579,12 @@ public class RuleSyncController {
         return result;
     }
 
+    /**
+     * 检查外部来源、固定版本、模型及幂等恢复等依赖，原地设置仅服务端执行标志和原因。
+     *
+     * @param published 待下发的上线规则记录
+     * @param snapshot 制品冻结的依赖信息，旧协议缺失时按项目变量保守判断
+     */
     private void markServerExecutionRequirement(RulePublished published,
                                                 ArtifactRuntimeSnapshotService.RuntimeSnapshot snapshot) {
         published.setRequiresServerExecution(false);
@@ -480,6 +642,12 @@ public class RuleSyncController {
         }
     }
 
+    /**
+     * 为旧版同步逻辑尝试加载规则定义，避免读取异常中断兼容检查。
+     *
+     * @param definitionId 规则定义主键
+     * @return 规则定义，服务缺失、目标为空或读取异常时为 null
+     */
     private com.hengshucredit.rule.model.entity.RuleDefinition safeDefinition(Long definitionId) {
         if (definitionService == null || definitionId == null) return null;
         try {
@@ -490,6 +658,12 @@ public class RuleSyncController {
         }
     }
 
+    /**
+     * 将已验证身份转换为全局或指定项目范围，机构身份不能使用同步接口。
+     *
+     * @param request 携带已核验业务身份的 HTTP 请求
+     * @return 可用同步范围，缺少项目或使用机构凭据时为空
+     */
     private ProjectScope resolveProjectScope(HttpServletRequest request) {
         ProjectAuthContext auth = ProjectAuthContext.from(request);
         if (auth != null && auth.isInstitutionAccess()) return null;
@@ -503,6 +677,12 @@ public class RuleSyncController {
         return new ProjectScope(projectId, false);
     }
 
+    /**
+     * 通过发布记录中的定义主键查找规则实际归属，不按项目编码猜测。
+     *
+     * @param published 待下发的上线规则记录
+     * @return 定义所属项目主键，无法确定时为空
+     */
     private Long resolveDefinitionProjectId(RulePublished published) {
         if (published == null || published.getDefinitionId() == null || definitionService == null) return null;
         RuleDefinition definition = definitionService.getById(published.getDefinitionId());
@@ -510,10 +690,23 @@ public class RuleSyncController {
         return definition.getProjectId() == null && "GLOBAL".equals(definition.getScope()) ? Long.valueOf(0) : definition.getProjectId();
     }
 
+    /**
+     * 核对请求项目与普通项目凭据是否一致。
+     *
+     * @param requestedProjectId 请求路径中的项目主键
+     * @param tokenProjectId 凭据绑定项目主键
+     * @return 两个主键均非空且相等时为 true
+     */
     static boolean isAuthorizedProject(Long requestedProjectId, Long tokenProjectId) {
         return requestedProjectId != null && tokenProjectId != null && requestedProjectId.equals(tokenProjectId);
     }
 
+    /**
+     * 读取请求属性中以数字或字符串提供的项目主键。
+     *
+     * @param value 项目主键属性，非空文本须为十进制整数
+     * @return 转换后的长整数，不支持的类型或空字符串返回 null
+     */
     private static Long asLong(Object value) {
         if (value instanceof Number) {
             return ((Number) value).longValue();
@@ -524,10 +717,17 @@ public class RuleSyncController {
         return null;
     }
 
+    /** 当前同步请求的可见范围，区分全局身份与仅可访问指定项目的凭据。 */
     private static class ProjectScope {
         private final Long projectId;
         private final boolean global;
 
+        /**
+         * 从可信鉴权上下文创建同步范围。
+         *
+         * @param projectId 项目凭据绑定的主键，全局身份可为空
+         * @param global 是否为全局同步身份
+         */
         private ProjectScope(Long projectId, boolean global) {
             this.projectId = projectId;
             this.global = global;

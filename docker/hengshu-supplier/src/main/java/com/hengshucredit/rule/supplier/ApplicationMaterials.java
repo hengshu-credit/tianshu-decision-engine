@@ -22,6 +22,11 @@ final class ApplicationMaterials {
     private final SupplierContext context;
     private final Set<String> origins = new HashSet<>();
 
+    /**
+     * 读取并检查允许拉取照片的 HTTPS 来源，拒绝将具体资源路径或查询参数作为来源配置。
+     *
+     * @param context 供应商服务运行上下文
+     */
     ApplicationMaterials(SupplierContext context) {
         this.context = context;
         for (String raw : System.getenv().getOrDefault("SUPPLIER_PHOTO_ORIGINS", "").split(",")) {
@@ -36,6 +41,12 @@ final class ApplicationMaterials {
         }
     }
 
+    /**
+     * 为材料及申请内容计算稳定摘要。
+     *
+     * @param bytes 文件或规范化请求原始字节
+     * @return 小写十六进制 SHA-256
+     */
     static String digest(byte[] bytes) {
         try {
             return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes));
@@ -44,6 +55,12 @@ final class ApplicationMaterials {
         }
     }
 
+    /**
+     * 将照片地址转为可与允许列表精确匹配的来源。
+     *
+     * @param uri 已解析的照片 URI
+     * @return 按协议、主机和端口组成的来源标识
+     */
     private static String origin(URI uri) {
         if (uri.getHost() == null || uri.getUserInfo() != null || uri.getFragment() != null)
             throw new IllegalArgumentException("INVALID_PHOTO_URL");
@@ -54,6 +71,12 @@ final class ApplicationMaterials {
                 + (uri.getPort() < 0 ? 443 : uri.getPort());
     }
 
+    /**
+     * 校验可选的照片摘要片段，允许已声明的 HTTPS 来源，并将内置样例定位到本机服务。
+     *
+     * @param raw 请求中的照片地址
+     * @return 可实际下载且不含摘要片段的 URI
+     */
     URI photoUri(String raw) {
         URI uri = URI.create(raw);
         if (uri.getRawFragment() != null) {
@@ -74,19 +97,43 @@ final class ApplicationMaterials {
         return uri;
     }
 
+    /**
+     * 使用和 SFTP 读取器相同的路径规则检查材料位置。
+     *
+     * @param path 相对于机构收件目录的文件路径
+     */
     static void checkPath(String path) {
         FileService.relative(path);
     }
 
+    /**
+     * 材料核验失败的分类异常。记录失败材料和是否允许重试，避免将材料正文带入错误响应。
+     */
     static final class MaterialFailure extends Exception {
         final boolean retryable;
 
+        /**
+         * 封装材料处理失败并区分是否可以重试。
+         *
+         * @param role 材料类别
+         * @param code 失败原因编码
+         * @param retryable 是否属于暂时性故障
+         */
         MaterialFailure(String role, String code, boolean retryable) {
             super(role.toUpperCase(Locale.ROOT) + "_" + code);
             this.retryable = retryable;
         }
     }
 
+    /**
+     * 在异步任务中核验两张图片与两份 PDF，核对声明摘要并拒绝重复文档。结果仅记录文件长度和摘要。
+     *
+     * @param tenant 已验证的机构标识
+     * @param serial 机构申请的受理流水号
+     * @param request 申请中保存的文件地址、路径及可选摘要
+     * @return 按材料类别索引的已核查快照
+     * @throws MaterialFailure 材料不完整、无法读取或校验未通过
+     */
     Map<String, Object> inspect(String tenant, String serial, Map<String, String> request)
             throws MaterialFailure {
         Map<String, Object> snapshot = new LinkedHashMap<>();
@@ -138,6 +185,13 @@ final class ApplicationMaterials {
         return snapshot;
     }
 
+    /**
+     * 从已批准的地址直接读取图片，禁用重定向并同时检查声明大小和实际接收长度。
+     *
+     * @param uri 通过来源校验的下载地址
+     * @return 完整图片字节
+     * @throws IOException 下载超时、HTTP 状态异常或读取失败
+     */
     private static byte[] fetch(URI uri) throws IOException {
         HttpURLConnection http =
                 (HttpURLConnection) uri.toURL().openConnection(java.net.Proxy.NO_PROXY);
@@ -167,6 +221,12 @@ final class ApplicationMaterials {
         }
     }
 
+    /**
+     * 核对 JPEG 或 PNG 的尺寸和总像素数，并实际尝试降采样解码。
+     *
+     * @param bytes 照片原始字节
+     * @return 格式、尺寸合法且可以解码时为 true
+     */
     static boolean image(byte[] bytes) {
         try (var input = new MemoryCacheImageInputStream(new ByteArrayInputStream(bytes))) {
             var readers = ImageIO.getImageReaders(input);
@@ -190,6 +250,12 @@ final class ApplicationMaterials {
         }
     }
 
+    /**
+     * 对 PDF 执行首尾格式检查，确认文件头和结束标记。
+     *
+     * @param b 文档原始字节
+     * @return 首尾标记及最低长度符合要求时为 true
+     */
     private static boolean pdf(byte[] b) {
         if (b.length < 10
                 || b[0] != '%'

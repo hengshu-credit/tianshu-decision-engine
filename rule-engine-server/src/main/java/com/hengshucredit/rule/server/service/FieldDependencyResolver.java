@@ -45,6 +45,12 @@ public class FieldDependencyResolver {
     @Resource
     private RuleExperimentService experimentService;
 
+    /**
+     * 按资源类型选择字段解析入口。调用入口见 {@code RuleTestSchemaService.build}。
+     *
+     * @param request 测试输入结构请求
+     * @return 解析方案
+     */
     public ResolutionPlan resolve(RuleTestSchemaRequest request) {
         if (request == null || !hasText(request.getTargetType())) {
             throw new IllegalArgumentException("targetType不能为空");
@@ -65,6 +71,12 @@ public class FieldDependencyResolver {
         throw new IllegalArgumentException("不支持的targetType: " + request.getTargetType());
     }
 
+    /**
+     * 解析规则使用的输入输出及间接依赖。供 {@code resolve} 使用。
+     *
+     * @param request 测试输入结构请求
+     * @return 解析方案
+     */
     private ResolutionPlan resolveRule(RuleTestSchemaRequest request) {
         Long definitionId = request.getTargetId();
         List<RuleDefinitionInputField> inputs;
@@ -100,6 +112,12 @@ public class FieldDependencyResolver {
         return planFromRuleFields(inputs, outputs);
     }
 
+    /**
+     * 从模型配置提取需要的业务输入。供 {@code resolve} 使用。
+     *
+     * @param request 测试输入结构请求
+     * @return 解析方案
+     */
     private ResolutionPlan resolveModel(RuleTestSchemaRequest request) {
         Long modelId = request.getTargetId();
         requireTargetId(modelId);
@@ -122,6 +140,13 @@ public class FieldDependencyResolver {
         return plan;
     }
 
+    /**
+     * 从冻结模型提取字段，避免读取最新配置。调用入口见 {@code RuleTestSchemaService.buildModelSnapshot}。
+     *
+     * @param model 模型配置与文件信息
+     * @param snapshot 本次执行使用的冻结资源快照
+     * @return 解析方案
+     */
     public ResolutionPlan resolveModelSnapshot(RuleModel model,
             com.hengshucredit.rule.server.artifact.ArtifactRuntimeSnapshotService.RuntimeSnapshot snapshot) {
         ResolutionPlan plan = resolveRuleFields(ruleFieldAnalyzer.resolveFrozenModelInputFields(model, snapshot),
@@ -137,6 +162,12 @@ public class FieldDependencyResolver {
         return plan;
     }
 
+    /**
+     * 汇总变量来源依赖的字段。供 {@code resolve} 使用。
+     *
+     * @param request 测试输入结构请求
+     * @return 解析方案
+     */
     private ResolutionPlan resolveVariable(RuleTestSchemaRequest request) {
         Long variableId = request.getTargetId();
         requireTargetId(variableId);
@@ -166,6 +197,12 @@ public class FieldDependencyResolver {
         return plan;
     }
 
+    /**
+     * 合并实验所关联规则的入参。供 {@code resolve} 使用。
+     *
+     * @param request 测试输入结构请求
+     * @return 解析方案
+     */
     private ResolutionPlan resolveExperiment(RuleTestSchemaRequest request) {
         Long experimentId = request.getTargetId();
         requireTargetId(experimentId);
@@ -175,6 +212,12 @@ public class FieldDependencyResolver {
         return planFromRuleFields(fields.getInputFields(), fields.getOutputFields());
     }
 
+    /**
+     * 解析尚未保存的衍生变量依赖。调用入口见 {@code RuleTestSchemaService.buildDerivedDraft}。
+     *
+     * @param variable 变量定义和取值来源配置
+     * @return 解析方案
+     */
     public ResolutionPlan resolveDerivedDraft(RuleVariable variable) {
         if (variable == null || !"DERIVED".equals(variable.getVarSource())) {
             throw new IllegalArgumentException("仅支持生成衍生字段草稿的上游结构");
@@ -201,12 +244,28 @@ public class FieldDependencyResolver {
         return plan;
     }
 
+    /**
+     * 从规则字段建立输入依赖解析方案。供 {@code resolveRule} 使用。
+     *
+     * @param inputs 规则输入字段集合
+     * @param outputs 规则输出字段集合
+     * @return 解析方案
+     */
     private ResolutionPlan planFromRuleFields(List<RuleDefinitionInputField> inputs,
                                                List<RuleDefinitionOutputField> outputs) {
         return resolveRuleFields(inputs, outputs, null);
     }
 
-    /** A non-null frozen variable list is a closed namespace, including an empty list. */
+    /**
+     * 读取指定规则使用的字段信息。
+     * A non-null frozen variable list is a closed namespace, including an empty list.
+     * <p>调用入口见 {@code planFromRuleFields}。
+     *
+     * @param inputs 规则输入字段集合
+     * @param outputs 规则输出字段集合
+     * @param frozenVariables 冻结变量
+     * @return 解析方案
+     */
     public ResolutionPlan resolveRuleFields(List<RuleDefinitionInputField> inputs,
                                             List<RuleDefinitionOutputField> outputs,
                                             List<RuleVariable> frozenVariables) {
@@ -233,6 +292,13 @@ public class FieldDependencyResolver {
         return plan;
     }
 
+    /**
+     * 将来源变量转换为运行时字段表示。供 {@code resolveRuleFields} 使用。
+     *
+     * @param field 规则输入字段契约
+     * @param frozenVariables 冻结变量
+     * @return 变量定义及取值来源，无可用值时返回 null
+     */
     private RuleVariable runtimeSourceVariable(
             RuleDefinitionInputField field, List<RuleVariable> frozenVariables) {
         if (field == null || field.getVarId() == null
@@ -258,6 +324,12 @@ public class FieldDependencyResolver {
         return variable;
     }
 
+    /**
+     * 将解析结果转换成可绑定的输入清单。供 {@code resolveModel} 使用。
+     *
+     * @param inputs 规则输入字段集合
+     * @return 已解析字段列表
+     */
     private List<ResolvedField> toResolvedInputs(List<RuleDefinitionInputField> inputs) {
         Map<String, ResolvedField> dedup = new LinkedHashMap<>();
         for (RuleDefinitionInputField field : safe(inputs)) {
@@ -269,6 +341,12 @@ public class FieldDependencyResolver {
         return new ArrayList<>(dedup.values());
     }
 
+    /**
+     * 将字段转换为统一的依赖描述。供 {@code resolveModel} 使用。
+     *
+     * @param field 规则输入字段契约
+     * @return 已解析字段
+     */
     private ResolvedField toResolved(RuleDefinitionInputField field) {
         ResolvedField resolved = baseResolved(field.getVarId(), field.getRefType(), field.getFieldName(),
                 field.getFieldLabel(), field.getScriptName(), field.getFieldType());
@@ -279,6 +357,12 @@ public class FieldDependencyResolver {
         return resolved;
     }
 
+    /**
+     * 将字段转换为统一的依赖描述。供 {@code resolveModel} 使用。
+     *
+     * @param field 规则输出字段契约
+     * @return 已解析字段
+     */
     private ResolvedField toResolved(RuleDefinitionOutputField field) {
         ResolvedField resolved = baseResolved(field.getVarId(), field.getRefType(), field.getFieldName(),
                 field.getFieldLabel(), field.getScriptName(), field.getFieldType());
@@ -287,6 +371,12 @@ public class FieldDependencyResolver {
         return resolved;
     }
 
+    /**
+     * 将字段转换为统一的依赖描述。供 {@code resolveModel} 使用。
+     *
+     * @param field 模型输出字段描述
+     * @return 已解析字段
+     */
     private ResolvedField toResolved(RuleModelOutputField field) {
         ResolvedField resolved = baseResolved(field.getVarId(), field.getRefType(), field.getFieldName(),
                 field.getFieldLabel(), field.getScriptName(), field.getFieldType());
@@ -294,6 +384,17 @@ public class FieldDependencyResolver {
         return resolved;
     }
 
+    /**
+     * 填写规则与模型字段共用的元数据。供 {@code toResolved} 使用。
+     *
+     * @param refId 被引用资源的主键
+     * @param refType 与引用主键配套的资源类型
+     * @param code 业务编码
+     * @param label 对外展示的标签
+     * @param scriptName 规则脚本中的字段名
+     * @param valueType 值类型
+     * @return 已解析字段
+     */
     private ResolvedField baseResolved(Long refId, String refType, String code, String label,
                                        String scriptName, String valueType) {
         ResolvedField field = new ResolvedField();
@@ -306,6 +407,12 @@ public class FieldDependencyResolver {
         return field;
     }
 
+    /**
+     * 复制模型输入定义以供后续补充元数据。供 {@code copyModelInputDependencies} 使用。
+     *
+     * @param source 模型输入字段描述
+     * @return 规则输入字段
+     */
     private RuleDefinitionInputField copyModelInput(RuleModelInputField source) {
         RuleDefinitionInputField field = new RuleDefinitionInputField();
         field.setVarId(source.getVarId());
@@ -320,6 +427,12 @@ public class FieldDependencyResolver {
         return field;
     }
 
+    /**
+     * 复制模型输入所需的上游依赖。供 {@code resolveModel} 使用。
+     *
+     * @param source 模型输入字段描述
+     * @return 规则输入字段列表
+     */
     private List<RuleDefinitionInputField> copyModelInputDependencies(RuleModelInputField source) {
         if (!hasText(source.getSourceOperand())) {
             return Collections.singletonList(copyModelInput(source));
@@ -345,6 +458,12 @@ public class FieldDependencyResolver {
         return dependencies;
     }
 
+    /**
+     * 确定当前引用所属的来源类型。供 {@code toResolved} 使用。
+     *
+     * @param refType 与引用主键配套的资源类型，分支判断包括{@code DATA_OBJECT}、{@code CONSTANT}、{@code MODEL}、{@code MODEL_OUTPUT}
+     * @return 当前引用所属的来源类型
+     */
     private String sourceType(String refType) {
         if ("DATA_OBJECT".equals(refType)) return "DATA_OBJECT";
         if ("CONSTANT".equals(refType)) return "CONSTANT";
@@ -352,14 +471,32 @@ public class FieldDependencyResolver {
         return "INPUT";
     }
 
+    /**
+     * 检查调用目标已明确指定资源主键。供 {@code resolveRule} 使用。
+     *
+     * @param targetId 目标记录主键
+     * @throws IllegalArgumentException targetId不能为空
+     */
     private void requireTargetId(Long targetId) {
         if (targetId == null) throw new IllegalArgumentException("targetId不能为空");
     }
 
+    /**
+     * 判断文本是否包含非空白字符。
+     *
+     * @param value 待检查的文本，可为 null
+     * @return 文本非空且含有非空白字符时返回true
+     */
     private static boolean hasText(String value) {
         return value != null && !value.trim().isEmpty();
     }
 
+    /**
+     * 按调用方传入的顺序选择首个有效文本。
+     *
+     * @param values 同一上下文中的值集合
+     * @return 按顺序找到的首个有效文本
+     */
     private static String firstText(String... values) {
         for (String value : values) {
             if (hasText(value)) return value.trim();
@@ -367,6 +504,13 @@ public class FieldDependencyResolver {
         return null;
     }
 
+    /**
+     * 将缺省集合按空集合处理。供 {@code resolveModel} 使用。
+     *
+     * @param <T> 调用方约定的返回值类型
+     * @param values 输入值集合
+     * @return 可遍历的字段列表
+     */
     private static <T> List<T> safe(List<T> values) {
         return values == null ? Collections.emptyList() : values;
     }

@@ -5,6 +5,9 @@ package com.hengshucredit.rule.core.engine;
  */
 public final class RuleTerminationSignal extends RuntimeException {
 
+    /**
+     * 创建不采集堆栈的控制信号，交由根入口将提前终止转换为成功结果。
+     */
     public RuleTerminationSignal() {
         super(null, null, false, false);
     }

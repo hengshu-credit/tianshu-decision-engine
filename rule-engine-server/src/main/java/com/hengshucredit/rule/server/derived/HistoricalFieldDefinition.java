@@ -10,11 +10,35 @@ import java.util.List;
 import java.util.Map;
 import java.util.HashSet;
 
-/** 历史侧字段资格来自资源 ID 与执行快照；展示名称不构成历史关联身份。 */
+/**
+ * 记录历史字段的稳定身份、来源与读取路径，避免展示名称变化破坏跨进件关联。
+ *
+ * @param key 资源类型与主键组成的稳定键
+ * @param path 运行上下文中的读取路径
+ * @param source 字段取值来源
+ * @param recordResult 是否显式记录结果
+ * @param inputRootKey 输入端追溯到的根字段标识
+ * @param apiId 外数接口主键，可为空
+ * @param apiResultPath 响应中的字段路径，可为空
+ */
 public record HistoricalFieldDefinition(String key, String path, String source, boolean recordResult,
         String inputRootKey, Long apiId, String apiResultPath) {
+    /**
+     * 判断历史快照能否提供该字段，输入、外数和系统字段默认可读。
+     *
+     * @return 来源默认支持或已开启结果记录时为真
+     */
     public boolean queryable() { return "INPUT".equals(source) || "API".equals(source) || "ENGINE".equals(source) || recordResult; }
 
+    /**
+     * 从变量、对象父级与模型出参推导可读性和响应子路径。
+     *
+     * @param variables 当前可用的变量集合
+     * @param fields 执行快照中的数据对象字段
+     * @param models 包含输出元数据的模型集合
+     * @param paths 字段类型与主键到执行路径的映射
+     * @return 按字段稳定键索引的定义表
+     */
     public static Map<String, HistoricalFieldDefinition> build(List<RuleVariable> variables,
             List<RuleDataObjectField> fields, List<RuleModel> models, Map<String, String> paths) {
         Map<String, HistoricalFieldDefinition> result = new LinkedHashMap<>();

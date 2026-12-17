@@ -20,9 +20,18 @@ public final class OpenApiContractCodec {
             "", "OBJECT", "STRING", "DATE", "DATETIME", "NUMBER", "DECIMAL",
             "INTEGER", "INT", "LONG", "DOUBLE", "BOOLEAN", "BOOL", "LIST", "ARRAY", "MAP"));
 
+    /**
+     * 限制实例化，契约保存和发布共用静态解析与校验。
+     */
     private OpenApiContractCodec() {
     }
 
+    /**
+     * 解析开放接口配置，空白输入使用默认关闭的契约。
+     *
+     * @param json 已保存的契约 JSON
+     * @return 解析出的契约对象
+     */
     public static OpenApiContract parse(String json) {
         if (json == null || json.trim().isEmpty()) return new OpenApiContract();
         try {
@@ -38,6 +47,12 @@ public final class OpenApiContractCodec {
         }
     }
 
+    /**
+     * 校验配置长度、幂等计算规则及启用接口的映射与响应头，再统一序列化。
+     *
+     * @param json 设计器提交的配置文本
+     * @return 校验后的契约 JSON，空白输入返回 null
+     */
     public static String validateAndNormalize(String json) {
         if (json == null || json.trim().isEmpty()) return null;
         if (json.length() > 1024 * 1024) {
@@ -53,6 +68,11 @@ public final class OpenApiContractCodec {
         return JSON.toJSONString(contract);
     }
 
+    /**
+     * 校验启用的幂等配置保留期和表达式合法性，具体字段是否存在留到发布时核对。
+     *
+     * @param config 规则级幂等配置
+     */
     public static void validateIdempotency(OpenApiContract.IdempotencyConfig config) {
         if (config == null || !config.isEnabled()) return;
         if (config.getTtlSeconds() < 60 || config.getTtlSeconds() > 7 * 24 * 3600) {
@@ -68,6 +88,12 @@ public final class OpenApiContractCodec {
         IdempotencyKeyCalculator.validate((com.alibaba.fastjson.JSONObject) JSON.toJSON(config), null);
     }
 
+    /**
+     * 递归检查幂等键操作数，拒绝名单查询、未绑定路径和项目自定义函数。
+     *
+     * @param operand 当前表达式节点
+     * @param path 节点在幂等配置中的路径
+     */
     private static void validateIdempotencyOperand(com.alibaba.fastjson.JSONObject operand, String path) {
         if (operand == null) throw new IllegalArgumentException("幂等键表达式不能为空: " + path);
         String kind = trim(operand.getString("kind")).toUpperCase(Locale.ROOT);
@@ -111,6 +137,13 @@ public final class OpenApiContractCodec {
         }
     }
 
+    /**
+     * 将幂等子项转换为 JSON 对象并报告非法位置。
+     *
+     * @param value 子项原值
+     * @param path 诊断位置
+     * @return 可继续遍历的操作数对象
+     */
     private static com.alibaba.fastjson.JSONObject objectAt(Object value, String path) {
         Object converted = value instanceof com.alibaba.fastjson.JSONObject ? value : JSON.toJSON(value);
         if (!(converted instanceof com.alibaba.fastjson.JSONObject)) {
@@ -119,6 +152,12 @@ public final class OpenApiContractCodec {
         return (com.alibaba.fastjson.JSONObject) converted;
     }
 
+    /**
+     * 发布时检查幂等键使用的每个稳定引用是否存在于可用字段中。
+     *
+     * @param contract 待发布契约
+     * @param availableReferences 可用的类型与主键组合键
+     */
     public static void validateIdempotencyReferences(OpenApiContract contract, Set<String> availableReferences) {
         if (contract == null || contract.getIdempotency() == null || !contract.getIdempotency().isEnabled()) return;
         Set<String> refs = availableReferences == null ? java.util.Collections.emptySet() : availableReferences;
@@ -127,7 +166,12 @@ public final class OpenApiContractCodec {
         }
     }
 
-    /** 返回幂等表达式中所有稳定引用，供发布期校验请求映射覆盖范围。 */
+    /**
+     * 返回幂等表达式中所有稳定引用，供发布期校验请求映射覆盖范围。
+     *
+     * @param contract 待检查的开放接口契约
+     * @return 去重的引用键，未启用幂等时为空
+     */
     public static Set<String> idempotencyReferences(OpenApiContract contract) {
         Set<String> result = new HashSet<>();
         if (contract == null || contract.getIdempotency() == null || !contract.getIdempotency().isEnabled()) {
@@ -139,6 +183,12 @@ public final class OpenApiContractCodec {
         return result;
     }
 
+    /**
+     * 递归提取各类表达式中显式的受管字段引用。
+     *
+     * @param value 当前操作数或嵌套节点
+     * @param result 接收类型与主键组合键的集合
+     */
     private static void collectIdempotencyReferences(Object value, Set<String> result) {
         if (!(value instanceof com.alibaba.fastjson.JSONObject)) return;
         com.alibaba.fastjson.JSONObject operand = (com.alibaba.fastjson.JSONObject) value;
@@ -169,6 +219,12 @@ public final class OpenApiContractCodec {
         }
     }
 
+    /**
+     * 优先按组合配置提取操作数，兼容直接节点、包装对象和旧单字段配置。
+     *
+     * @param config 幂等配置
+     * @return 按计算次序排列的操作数列表
+     */
     private static List<com.alibaba.fastjson.JSONObject> idempotencyOperands(OpenApiContract.IdempotencyConfig config) {
         List<com.alibaba.fastjson.JSONObject> result = new java.util.ArrayList<>();
         if (config == null) return result;
@@ -195,6 +251,12 @@ public final class OpenApiContractCodec {
         return result;
     }
 
+    /**
+     * 在表达式的实参、运算项和嵌套访问节点中逐项检查引用有效性。
+     *
+     * @param value 当前表达式节点
+     * @param available 允许的引用键集合
+     */
     private static void validateIdempotencyReferences(Object value, Set<String> available) {
         if (!(value instanceof com.alibaba.fastjson.JSONObject)) return;
         com.alibaba.fastjson.JSONObject operand = (com.alibaba.fastjson.JSONObject) value;
@@ -224,6 +286,12 @@ public final class OpenApiContractCodec {
         }
     }
 
+    /**
+     * 校验开放接口请求绑定只写入已发布的可用字段。
+     *
+     * @param contract 待核验契约
+     * @param availableReferences 启用的输入字段引用键集合
+     */
     public static void validateRequestReferences(OpenApiContract contract, Set<String> availableReferences) {
         if (contract == null || !contract.isEnabled()) return;
         Set<String> available = availableReferences == null
@@ -237,6 +305,12 @@ public final class OpenApiContractCodec {
         }
     }
 
+    /**
+     * 校验响应映射仅引用有效的规则输出字段。
+     *
+     * @param contract 待核验契约
+     * @param availableReferences 启用的输出字段引用键集合
+     */
     public static void validateResponseReferences(OpenApiContract contract, Set<String> availableReferences) {
         if (contract == null || !contract.isEnabled()) return;
         Set<String> available = availableReferences == null
@@ -250,6 +324,11 @@ public final class OpenApiContractCodec {
         }
     }
 
+    /**
+     * 校验请求映射数量、稳定目标唯一性、来源路径、目标类型及默认值长度。
+     *
+     * @param mappings 设计器提交的请求映射
+     */
     private static void validateRequestMappings(List<OpenApiContract.RequestMapping> mappings) {
         if (mappings == null) return;
         if (mappings.size() > 512) throw new IllegalArgumentException("请求映射最多配置512项");
@@ -286,6 +365,11 @@ public final class OpenApiContractCodec {
         }
     }
 
+    /**
+     * 校验输出来源身份及对外字段名格式，拒绝重复的响应字段。
+     *
+     * @param mappings 设计器提交的响应映射
+     */
     private static void validateResponseMappings(List<OpenApiContract.ResponseMapping> mappings) {
         if (mappings == null) return;
         if (mappings.size() > 512) throw new IllegalArgumentException("响应映射最多配置512项");
@@ -308,6 +392,12 @@ public final class OpenApiContractCodec {
         }
     }
 
+    /**
+     * 在解析节点和映射标记前统一处理缺省文本。
+     *
+     * @param value 配置文本
+     * @return 去除首尾空白的值，null 按空串处理
+     */
     private static String trim(String value) {
         return value == null ? "" : value.trim();
     }

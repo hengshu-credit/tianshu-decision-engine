@@ -13,6 +13,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
 
+/** 根据看板字段映射汇总进件与决策结果，生成业务维度的统计信息。 */
 @Service
 public class DashboardApplicationService {
 
@@ -36,10 +37,23 @@ public class DashboardApplicationService {
 
     private final DashboardQueryRepository repository;
 
+    /**
+     * 初始化进件统计所需的协作组件。
+     *
+     * @param repository 看板查询数据仓库
+     */
     public DashboardApplicationService(DashboardQueryRepository repository) {
         this.repository = repository;
     }
 
+    /**
+     * 按有效字段映射分析进件量、决策分布和业务指标。
+     *
+     * @param criteria 查询范围和过滤条件
+     * @param access 访问
+     * @param mappings 映射关系
+     * @return 进件量、业务分布及字段映射诊断
+     */
     public DashboardResponses.Applications analyze(
             DashboardCriteria criteria,
             DashboardAccessContext access,
@@ -125,6 +139,12 @@ public class DashboardApplicationService {
                 issues);
     }
 
+    /**
+     * 按进件标识选取用于统计的最新记录。供 {@code analyze} 使用。
+     *
+     * @param source 进件记录集合
+     * @return 按进件标识去重后的最新记录
+     */
     private List<DashboardQueryRepository.ApplicationRow> latest(
             List<DashboardQueryRepository.ApplicationRow> source) {
         Map<String, DashboardQueryRepository.ApplicationRow> latest =
@@ -139,6 +159,12 @@ public class DashboardApplicationService {
         return new ArrayList<>(latest.values());
     }
 
+    /**
+     * 从当前进件行生成归并键。供 {@code latest} 使用。
+     *
+     * @param row 当前数据行
+     * @return 申请键
+     */
     private String applicationKey(DashboardQueryRepository.ApplicationRow row) {
         String project = row.projectCode() == null ? "" : row.projectCode();
         if (hasText(row.requestId())) {
@@ -150,6 +176,13 @@ public class DashboardApplicationService {
         return project + "|ID:" + row.id();
     }
 
+    /**
+     * 比较两条记录以选择时间较新的结果。供 {@code latest} 使用。
+     *
+     * @param candidate 待核对的候选项
+     * @param current 当前生效的值
+     * @return 满足条件时返回 true，否则返回 false
+     */
     private boolean newer(DashboardQueryRepository.ApplicationRow candidate,
                           DashboardQueryRepository.ApplicationRow current) {
         if (candidate.createTime() == null) return false;
@@ -158,6 +191,14 @@ public class DashboardApplicationService {
         return time > 0 || (time == 0 && candidate.id() > current.id());
     }
 
+    /**
+     * 按时间周期拆分进件数据。供 {@code analyze} 使用。
+     *
+     * @param counts 计数
+     * @param valid 有效
+     * @param excluded 不参加本次处理的项
+     * @return 分布
+     */
     private DashboardResponses.Distribution periods(Map<Long, Long> counts,
                                                      long valid,
                                                      long excluded) {
@@ -184,6 +225,14 @@ public class DashboardApplicationService {
         return new DashboardResponses.Distribution(items, valid, excluded);
     }
 
+    /**
+     * 汇总进件涉及的金额字段。供 {@code analyze} 使用。
+     *
+     * @param counts 计数
+     * @param valid 有效
+     * @param excluded 不参加本次处理的项
+     * @return 分布
+     */
     private DashboardResponses.Distribution amounts(long[] counts,
                                                      long valid,
                                                      long excluded) {
@@ -196,6 +245,14 @@ public class DashboardApplicationService {
         return new DashboardResponses.Distribution(items, valid, excluded);
     }
 
+    /**
+     * 根据有效经纬度计算地理分布。供 {@code analyze} 使用。
+     *
+     * @param grids 网格
+     * @param valid 有效
+     * @param excluded 不参加本次处理的项
+     * @return 地理分布
+     */
     private DashboardResponses.GeoDistribution geo(Map<GridKey, GridStats> grids,
                                                     long valid,
                                                     Map<String, Long> excluded) {
@@ -218,6 +275,12 @@ public class DashboardApplicationService {
                 excludedCount, excluded);
     }
 
+    /**
+     * 收集指标字段无法正确映射的原因。供 {@code analyze} 使用。
+     *
+     * @param mappings 映射关系
+     * @return 映射问题列表
+     */
     private List<DashboardResponses.MappingIssue> mappingIssues(
             DashboardMapping.ResolvedMappings mappings) {
         if (mappings == null) return List.of();
@@ -228,6 +291,14 @@ public class DashboardApplicationService {
                 .toList();
     }
 
+    /**
+     * 按已配置的结果值对决策分类。供 {@code analyze} 使用。
+     *
+     * @param row 当前数据行
+     * @param mapping 映射
+     * @return 判定结果
+     * @throws IllegalArgumentException 决策取值组间重叠
+     */
     private Decision classify(DashboardQueryRepository.ApplicationRow row, DashboardMapping.ResolvedMapping mapping) {
         var values = mapping.decisionValues();
         var expressions = mapping.decisionExpressions();
@@ -242,6 +313,13 @@ public class DashboardApplicationService {
         return classify(row.decision(), new DashboardMapping.DecisionValues(pass, review, reject));
     }
 
+    /**
+     * 按已配置的结果值对决策分类。供 {@code analyze} 使用。
+     *
+     * @param value 待处理的原值
+     * @param decisions 决策
+     * @return 判定结果
+     */
     private Decision classify(String value,
                               DashboardMapping.DecisionValues decisions) {
         if (!hasText(value) || decisions == null) return Decision.UNKNOWN;
@@ -252,6 +330,12 @@ public class DashboardApplicationService {
         return Decision.UNKNOWN;
     }
 
+    /**
+     * 读取非负整数形式的指标值。供 {@code analyze} 使用。
+     *
+     * @param value 待处理的原值
+     * @return 非负整数形式的指标值，无可用值时返回 null
+     */
     private Long nonNegativeInteger(String value) {
         BigDecimal decimal = decimal(value);
         if (decimal == null || decimal.signum() < 0) return null;
@@ -262,11 +346,23 @@ public class DashboardApplicationService {
         }
     }
 
+    /**
+     * 读取非负金额或比率。供 {@code analyze} 使用。
+     *
+     * @param value 待处理的原值
+     * @return 非负金额或比率
+     */
     private BigDecimal nonNegativeDecimal(String value) {
         BigDecimal decimal = decimal(value);
         return decimal == null || decimal.signum() < 0 ? null : decimal;
     }
 
+    /**
+     * 解析统计需要的精确小数。供 {@code coordinate} 使用。
+     *
+     * @param value 转换前的原始值
+     * @return 统计需要的精确小数，无可用值时返回 null
+     */
     private BigDecimal decimal(String value) {
         if (!hasText(value)) return null;
         try {
@@ -276,6 +372,12 @@ public class DashboardApplicationService {
         }
     }
 
+    /**
+     * 确定当前金额落入的统计区间。供 {@code analyze} 使用。
+     *
+     * @param value 精确小数
+     * @return 当前金额落入的统计区间
+     */
     private int amountBucket(BigDecimal value) {
         for (int index = 0; index < AMOUNT_BUCKETS.size(); index++) {
             AmountBucket bucket = AMOUNT_BUCKETS.get(index);
@@ -286,6 +388,13 @@ public class DashboardApplicationService {
         return AMOUNT_BUCKETS.size() - 1;
     }
 
+    /**
+     * 转换并检查地理坐标。供 {@code analyze} 使用。
+     *
+     * @param longitude 经度
+     * @param latitude 纬度
+     * @return 坐标
+     */
     private Coordinate coordinate(String longitude, String latitude) {
         if (!hasText(longitude) || !hasText(latitude)) {
             return Coordinate.excluded("EMPTY");
@@ -305,14 +414,28 @@ public class DashboardApplicationService {
                 lat.setScale(2, RoundingMode.HALF_UP), null);
     }
 
+    /**
+     * 按分子与分母计算比率。供 {@code amounts} 使用。
+     *
+     * @param numerator 分子
+     * @param denominator 分母
+     * @return 按统计口径计算的比率
+     */
     private double rate(long numerator, long denominator) {
         return denominator == 0L ? 0D : (double) numerator / denominator;
     }
 
+    /**
+     * 判断当前字段是否有非空文本。
+     *
+     * @param value 待检查的文本，可为 null
+     * @return 文本非空且含有非空白字符时返回true
+     */
     private boolean hasText(String value) {
         return value != null && !value.trim().isEmpty();
     }
 
+    /** 进件统计使用的判定结果枚举。 */
     private enum Decision {
         PASS,
         REVIEW,
@@ -320,23 +443,56 @@ public class DashboardApplicationService {
         UNKNOWN
     }
 
+    /**
+     * 封装进件统计使用的金额区间。
+     *
+     * @param key 查找或写入时使用的键
+     * @param label 对外展示的标签
+     * @param lower 区间下界
+     * @param upper 上限
+     */
     private record AmountBucket(String key,
                                 String label,
                                 BigDecimal lower,
                                 BigDecimal upper) {
     }
 
+    /**
+     * 封装进件统计使用的坐标。
+     *
+     * @param longitude 经度
+     * @param latitude 纬度
+     * @param reason 本次处理的原因
+     */
     private record Coordinate(BigDecimal longitude,
                               BigDecimal latitude,
                               String reason) {
+        /**
+         * 判断本条数据是否应从指标中排除。
+         *
+         * @param reason 本次处理的原因
+         * @return 坐标
+         */
         private static Coordinate excluded(String reason) {
             return new Coordinate(null, null, reason);
         }
     }
 
+    /**
+     * 封装进件统计使用的网格键。
+     *
+     * @param longitude 经度
+     * @param latitude 纬度
+     */
     private record GridKey(BigDecimal longitude,
                            BigDecimal latitude)
             implements Comparable<GridKey> {
+        /**
+         * 按分组键排序以便稳定展示。
+         *
+         * @param other 另一方
+         * @return 用于分组排序的比较值
+         */
         @Override
         public int compareTo(GridKey other) {
             int longitudeOrder = longitude.compareTo(other.longitude);
@@ -345,12 +501,18 @@ public class DashboardApplicationService {
         }
     }
 
+    /** 进件统计使用的网格统计。 */
     private static final class GridStats {
         private long count;
         private long passCount;
         private long reviewCount;
         private long rejectCount;
 
+        /**
+         * 将当前进件计入所属统计分组。
+         *
+         * @param decision 决策
+         */
         private void add(Decision decision) {
             count++;
             if (decision == Decision.PASS) passCount++;

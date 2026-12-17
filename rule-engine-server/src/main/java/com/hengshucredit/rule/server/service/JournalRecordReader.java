@@ -22,18 +22,54 @@ import java.util.HexFormat;
 final class JournalRecordReader {
     private static final int CHUNK_BYTES = 8192;
 
+    /** 持久化日志记录读取器使用的处理结果枚举。 */
     enum Outcome { END, LIMIT, CORRUPT, INCOMPLETE_TAIL, IO_ERROR }
 
+    /**
+     * 封装持久化日志记录读取器使用的记录。
+     *
+     * @param entry 当前条目
+     * @param endOffset 结束偏移
+     * @param checksumVerified 是否校验和已核验
+     */
     record Record(DurableExecutionPersistenceJournal.Entry entry, long endOffset, boolean checksumVerified) { }
 
+    /**
+     * 封装持久化日志记录读取器使用的批次。
+     *
+     * @param records 本轮读到的恢复记录
+     * @param startOffset 起始字节偏移
+     * @param safeEndOffset 已确认可安全推进到的末尾偏移
+     * @param scannedBytes 本批扫描的字节数
+     * @param outcome 读取状态
+     * @param failureOffset 失败位置的字节偏移，成功时可为空
+     * @param reason 停止读取或报告错误的原因
+     */
     record Batch(List<Record> records, long startOffset, long safeEndOffset, long scannedBytes,
                  Outcome outcome, Long failureOffset, String reason) {
+        /**
+         * 固定本批读取的记录，保存可安全推进重放进度的文件偏移。
+         *
+         * @param records 本轮读到的恢复记录
+         * @param startOffset 起始字节偏移
+         * @param safeEndOffset 已确认可安全推进到的末尾偏移
+         * @param scannedBytes 本批扫描的字节数
+         * @param outcome 读取状态
+         * @param failureOffset 失败位置的字节偏移，成功时可为空
+         * @param reason 停止读取或报告错误的原因
+         */
         Batch { records = List.copyOf(records); }
     }
 
+    /** 仅提供静态操作，禁止外部实例化。 */
     private JournalRecordReader() { }
 
-    /** 摘要覆盖原 Entry JSON 的 UTF-8 字节；字符串载荷避免对象重序列化造成摘要歧义。 */
+    /**
+     * 摘要覆盖原 Entry JSON 的 UTF-8 字节；字符串载荷避免对象重序列化造成摘要歧义。
+     *
+     * @param entry 当前条目
+     * @return 编码的字节数组
+     */
     static byte[] encode(DurableExecutionPersistenceJournal.Entry entry) {
         String invalid = validate(entry);
         if (invalid != null) throw new IllegalArgumentException(invalid);
@@ -48,6 +84,13 @@ final class JournalRecordReader {
     /**
      * startOffset 应为调用方保存的行边界。scannedBytes 含块预读，但始终不超过 byteBudget；
      * safeEndOffset 只越过已返回的完整有效记录及空白行。maxEntryBytes 包括行尾 LF/CRLF。
+     *
+     * @param file 待处理的本地文件
+     * @param startOffset 起始偏移
+     * @param entryLimit 条目限制
+     * @param byteBudget 字节预算
+     * @param maxEntryBytes 条目最大字节数
+     * @return 批次
      */
     static Batch read(Path file, long startOffset, int entryLimit, long byteBudget, long maxEntryBytes) {
         if (startOffset < 0 || entryLimit <= 0 || byteBudget <= 0 || maxEntryBytes <= 0) {
@@ -155,6 +198,13 @@ final class JournalRecordReader {
         }
     }
 
+    /**
+     * 计算单条恢复记录实际载荷的摘要。供 {@code read} 使用。
+     *
+     * @param payload 载荷
+     * @return 载荷摘要
+     * @throws IllegalStateException JRE不支持SHA-256
+     */
     private static String payloadDigest(String payload) {
         try {
             return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256")
@@ -164,6 +214,12 @@ final class JournalRecordReader {
         }
     }
 
+    /**
+     * 在重放前检查记录结构及内容完整性。调用入口见 {@code read}。
+     *
+     * @param entry 当前条目
+     * @return 第一项阻断恢复的错误说明，验证通过时返回null
+     */
     static String validate(DurableExecutionPersistenceJournal.Entry entry) {
         if (entry == null) return "journal 记录不能为 null";
         if (entry.eventId() == null || entry.eventId().isBlank()) return "journal 记录缺少事件身份";

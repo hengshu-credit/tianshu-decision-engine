@@ -18,6 +18,13 @@ public class SftpGovernedResourceAdapter extends SimpleEntityGovernedResourceAda
     private static final Logger log = LoggerFactory.getLogger(SftpGovernedResourceAdapter.class);
     private final SftpConnectPools pools;
 
+    /**
+     * 配置 SFTP 连接的必填属性、凭据保护及连接池管理。
+     *
+     * @param store 业务实体读写接口
+     * @param secretCodec 快照凭据加解密组件
+     * @param pools 本机连接池管理组件
+     */
     public SftpGovernedResourceAdapter(EntityStore<RuleSftpDatasource> store,
                                        GovernanceSecretCodec secretCodec,
                                        SftpConnectPools pools) {
@@ -29,6 +36,12 @@ public class SftpGovernedResourceAdapter extends SimpleEntityGovernedResourceAda
         this.pools = pools;
     }
 
+    /**
+     * 将 SFTP 参数检查结果逐项附到治理校验问题中。
+     *
+     * @param draft 待处理的资源草稿快照
+     * @return 预检问题列表，通过时为空
+     */
     @Override
     public List<GovernanceIssue> validate(ResourceSnapshot draft) {
         List<GovernanceIssue> issues = new ArrayList<>(super.validate(draft));
@@ -38,6 +51,12 @@ public class SftpGovernedResourceAdapter extends SimpleEntityGovernedResourceAda
         return issues;
     }
 
+    /**
+     * SFTP 配置正式生效后使本机连接池失效，有事务时等提交成功后再执行。
+     *
+     * @param context 审批动作、目标版本和待应用快照
+     * @return 实际写入的主键、版本及生效状态
+     */
     @Override
     public AppliedResource apply(ApprovalApplyContext context) {
         AppliedResource applied = super.apply(context);
@@ -45,12 +64,20 @@ public class SftpGovernedResourceAdapter extends SimpleEntityGovernedResourceAda
         Long resourceId = applied.resourceId();
         if (TransactionSynchronizationManager.isActualTransactionActive()) {
             TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                /**
+                 * 在 SFTP 配置事务提交后执行连接池刷新。
+                 */
                 @Override public void afterCommit() { refresh(resourceId); }
             });
         } else refresh(resourceId);
         return applied;
     }
 
+    /**
+     * 使指定 SFTP 来源的本地连接失效，刷新异常只记日志。
+     *
+     * @param resourceId 业务资源主键
+     */
     private void refresh(Long resourceId) {
         try { pools.refresh(resourceId); }
         catch (RuntimeException failure) { log.error("SFTP配置已提交，但本节点连接池失效失败，数据源 ID={}", resourceId, failure); }

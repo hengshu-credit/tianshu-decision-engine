@@ -39,6 +39,18 @@ public class RuleExecutionPersistenceOutboxService {
     @Value("${rule-engine.execution-persistence-outbox.max-retries:20}")
     private int maxRetries = 20;
 
+    /**
+     * 将日志和计费各自的待处理状态连同执行身份加入补偿队列。
+     *
+     * @param log 本次规则执行日志
+     * @param definition 目标规则定义及其项目归属
+     * @param success 本次调用是否成功
+     * @param costTimeMs 本次调用的耗时，单位为毫秒
+     * @param errorMessage 失败原因，成功时可为空
+     * @param authContext 已校验的调用方身份及令牌阶段，可为空
+     * @param logPending 是否仍需补写日志
+     * @param billingPending 是否仍需写入计费明细
+     */
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public void enqueue(RuleExecutionLog log, RuleDefinition definition, boolean success,
                         Long costTimeMs, String errorMessage, ProjectAuthContext authContext,
@@ -63,13 +75,25 @@ public class RuleExecutionPersistenceOutboxService {
                         costTimeMs, errorMessage, authContext) : null));
     }
 
+    /**
+     * 在独立事务内先保存逻辑日志，仍有计费义务时同时接收补偿事件。
+     *
+     * @param execution 需在本次事务中确认的执行日志
+     * @param entry 本地持久化日志中的待交付事件
+     * @return 已登记的计费事件，无待补计费时为空
+     */
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public RuleExecutionPersistenceOutbox acceptWithHistory(RuleExecutionLog execution, DurableExecutionPersistenceJournal.Entry entry) {
         logService.saveLogical(execution);
         return entry.billingPending() ? accept(entry) : null;
     }
 
-    /** 独立提交后才返回，调用方的外层事务回滚不能带走已接受的执行事件。 */
+    /**
+     * 独立事务提交后才确认受理，按事件标识去重，外层事务回滚不会撤销已接受的执行事件。
+     *
+     * @param entry 本地持久化日志中的待交付事件
+     * @return 首次写入或按同一事件标识找到的既有记录
+     */
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public RuleExecutionPersistenceOutbox accept(DurableExecutionPersistenceJournal.Entry entry) {
         RuleExecutionPersistenceOutbox event = new RuleExecutionPersistenceOutbox();
@@ -106,6 +130,7 @@ public class RuleExecutionPersistenceOutboxService {
         return event;
     }
 
+    /** 定时释放失效的领取状态并重放到期事件，恢复未完成的执行持久化。 */
     @Scheduled(fixedDelayString = "${rule-engine.execution-persistence-outbox.poll-delay-ms:5000}")
     public void replayPending() {
         mapper.releaseExpiredClaims(CLAIM_LEASE_SECONDS);
@@ -127,6 +152,12 @@ public class RuleExecutionPersistenceOutboxService {
         }
     }
 
+    /**
+     * 取得单条事件的处理租约后重新读取当前进度，再补写未完成的部分。
+     *
+     * @param eventId 队列表记录主键
+     * @return 处理后的事件，未领取或失去租约时为空
+     */
     public RuleExecutionPersistenceOutbox deliver(Long eventId) {
         String claimToken = UUID.randomUUID().toString();
         if (mapper.claimPending(eventId, claimToken, CLAIM_LEASE_SECONDS) != 1) return null;
@@ -138,6 +169,12 @@ public class RuleExecutionPersistenceOutboxService {
         return event;
     }
 
+    /**
+     * 对通知中的事件主键去重并分批投递，避免一次锁住过多记录。
+     *
+     * @param eventIds 待尝试的队列表主键集合
+     * @return 实际处理的补偿事件集合
+     */
     public List<RuleExecutionPersistenceOutbox> deliverBatch(List<Long> eventIds) {
         List<RuleExecutionPersistenceOutbox> delivered = new java.util.ArrayList<>();
         if (eventIds == null || eventIds.isEmpty()) return delivered;
@@ -165,6 +202,11 @@ public class RuleExecutionPersistenceOutboxService {
         return delivered;
     }
 
+    /**
+     * 单批领取已到重试时间的待补偿记录并完成写入。
+     *
+     * @return 本轮处理的事件，空列表表示没有可处理项
+     */
     public List<RuleExecutionPersistenceOutbox> replayBatch() {
         if (transactionManager == null) return java.util.Collections.emptyList();
         List<Long> selectedIds = new java.util.ArrayList<>();
@@ -192,10 +234,22 @@ public class RuleExecutionPersistenceOutboxService {
         return delivered;
     }
 
+    /**
+     * 按主键锁定仍符合补偿条件的事件再批量执行。
+     *
+     * @param ids 本批候选记录主键
+     * @return 成功处理的事件集合
+     */
     private List<RuleExecutionPersistenceOutbox> completeBatch(List<Long> ids) {
         return completeLockedEvents(mapper.lockPendingBatch(ids));
     }
 
+    /**
+     * 对已锁事件按根追踪号和主键排序，依次处理日志和计费再完成批次，保证与日志批量入口一致的锁顺序。
+     *
+     * @param events 当前事务持锁的可变事件列表
+     * @return 本批已经处理的事件
+     */
     private List<RuleExecutionPersistenceOutbox> completeLockedEvents(List<RuleExecutionPersistenceOutbox> events) {
         if (events.isEmpty()) return events;
         Map<Long, String> traces = new java.util.HashMap<>();
@@ -224,6 +278,11 @@ public class RuleExecutionPersistenceOutboxService {
         return events;
     }
 
+    /**
+     * 还原执行日志快照并按逻辑请求保存，成功后清除事件的日志待写标记。
+     *
+     * @param event 含执行快照与待处理标记的补偿事件
+     */
     private void writeLog(RuleExecutionPersistenceOutbox event) {
         RuleExecutionLog execution = JSON.parseObject(event.getLogJson(), RuleExecutionLog.class);
         if (execution == null) throw new IllegalStateException("恢复事件缺少执行日志");
@@ -231,6 +290,11 @@ public class RuleExecutionPersistenceOutboxService {
         event.setLogPending(0);
     }
 
+    /**
+     * 优先按受理时冻结的快照补记费用，旧记录缺少快照时使用兼容重放并保留归属。
+     *
+     * @param event 含执行快照与待处理标记的补偿事件
+     */
     private void writeBilling(RuleExecutionPersistenceOutbox event) {
         if (event.getBillingSnapshotJson() != null) {
             billingService.recordEngineExecutionSnapshot(event.getBillingSnapshotJson());
@@ -249,6 +313,11 @@ public class RuleExecutionPersistenceOutboxService {
         event.setBillingPending(0);
     }
 
+    /**
+     * 将事件标记为已完成，清除不再需要的待写入内容和重试信息。
+     *
+     * @param event 含执行快照与待处理标记的补偿事件
+     */
     private void markDelivered(RuleExecutionPersistenceOutbox event) {
         event.setDeliveryStatus("DELIVERED");
         event.setDeliveredTime(LocalDateTime.now());
@@ -259,6 +328,11 @@ public class RuleExecutionPersistenceOutboxService {
         event.setBillingSnapshotJson(null);
     }
 
+    /**
+     * 按剩余任务分别恢复日志和计费，失败时记录重试与下一次时间，按有效租约回写。
+     *
+     * @param event 含执行快照与待处理标记的补偿事件
+     */
     private void replay(RuleExecutionPersistenceOutbox event) {
         String failure = null;
         if (Integer.valueOf(1).equals(event.getLogPending())) {
@@ -302,6 +376,11 @@ public class RuleExecutionPersistenceOutboxService {
         }
     }
 
+    /**
+     * 汇集待投递、重试和完成状态供运行监控。
+     *
+     * @return 当前执行补偿队列的统计快照
+     */
     public Map<String, Object> snapshot() {
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("pending", mapper.selectCount(new LambdaQueryWrapper<RuleExecutionPersistenceOutbox>()
@@ -316,6 +395,12 @@ public class RuleExecutionPersistenceOutboxService {
         return result;
     }
 
+    /**
+     * 根据已冻结的凭据与令牌元数据恢复计费上下文。
+     *
+     * @param event 含执行快照与待处理标记的补偿事件
+     * @return 原调用主体，缺少必要归属时可为空
+     */
     private ProjectAuthContext authContext(RuleExecutionPersistenceOutbox event) {
         if (event.getAuthType() == null && event.getProjectId() == null && event.getTokenId() == null) return null;
         if (event.getTokenId() != null) {
@@ -326,6 +411,12 @@ public class RuleExecutionPersistenceOutboxService {
                 event.getAuthCode(), event.getAuthType());
     }
 
+    /**
+     * 选择可写入补偿记录的错误说明并控制长度。
+     *
+     * @param error 本次执行捕获的异常，保留原始原因链
+     * @return 异常消息或失败类型摘要
+     */
     private String message(Throwable error) {
         return error.getMessage() == null ? error.getClass().getSimpleName() : error.getMessage();
     }

@@ -31,14 +31,31 @@ public class ExternalApiScriptFunctions {
 
     private static final char[] HEX = "0123456789abcdef".toCharArray();
 
+    /**
+     * 生成不带连字符的UUID。
+     *
+     * @return 不带连字符的UUID
+     */
     public String apiUuid32() {
         return UUID.randomUUID().toString().replace("-", "");
     }
 
+    /**
+     * 取得当前毫秒时间戳。
+     *
+     * @return 当前毫秒时间戳
+     */
     public long apiTimestampMillis() {
         return System.currentTimeMillis();
     }
 
+    /**
+     * 生成随机字节并编码为Base64。
+     *
+     * @param byteLength 字节长度
+     * @return Base64编码的字符串
+     * @throws IllegalArgumentException 随机密钥长度必须是 1 到 64 的整数
+     */
     public String apiRandomBase64(double byteLength) {
         int length = (int) byteLength;
         if (length < 1 || length > 64 || byteLength != length) {
@@ -49,6 +66,13 @@ public class ExternalApiScriptFunctions {
         return Base64.getEncoder().encodeToString(value);
     }
 
+    /**
+     * 生成外数请求所需的时间戳。
+     *
+     * @param pattern 模式
+     * @return 外数请求所需的时间戳
+     * @throws IllegalArgumentException 时间格式不能为空
+     */
     public String apiTimestamp(String pattern) {
         if (pattern == null || pattern.trim().isEmpty()) {
             throw new IllegalArgumentException("时间格式不能为空");
@@ -56,6 +80,13 @@ public class ExternalApiScriptFunctions {
         return new SimpleDateFormat(pattern, Locale.ROOT).format(new Date());
     }
 
+    /**
+     * 对传输字段做URL编码。
+     *
+     * @param value 待处理的原值
+     * @return 适合放入URL的文本
+     * @throws IllegalArgumentException URL 编码失败
+     */
     public String apiUrlEncode(String value) {
         if (value == null) return null;
         try {
@@ -65,11 +96,24 @@ public class ExternalApiScriptFunctions {
         }
     }
 
+    /**
+     * 将输入编码为Base64。
+     *
+     * @param value 待处理的原值
+     * @return Base64编码的字符串
+     */
     public String apiBase64Encode(String value) {
         if (value == null) return null;
         return Base64.getEncoder().encodeToString(value.getBytes(StandardCharsets.UTF_8));
     }
 
+    /**
+     * 还原Base64内容。
+     *
+     * @param value 待处理的原值
+     * @return 解码得到的原始内容
+     * @throws IllegalArgumentException Base64 解码失败
+     */
     public String apiBase64Decode(String value) {
         if (value == null) return null;
         try {
@@ -79,22 +123,55 @@ public class ExternalApiScriptFunctions {
         }
     }
 
+    /**
+     * 计算供应商协议约定的MD5摘要。
+     *
+     * @param value 待处理的原值
+     * @return 供应商协议约定的MD5摘要
+     */
     public String apiMd5(String value) {
         return digest("MD5", value);
     }
 
+    /**
+     * 计算SHA-1摘要。
+     *
+     * @param value 待处理的原值
+     * @return SHA-1摘要
+     */
     public String apiSha1(String value) {
         return digest("SHA-1", value);
     }
 
+    /**
+     * 计算SHA-256摘要并返回外数协议使用的表示。
+     *
+     * @param value 待处理的原值
+     * @return 输入内容的SHA-256摘要
+     */
     public String apiSha256(String value) {
         return digest("SHA-256", value);
     }
 
+    /**
+     * 计算SM3摘要。
+     *
+     * @param value 待处理的原值
+     * @return SM3摘要
+     */
     public String apiSm3(String value) {
         return value == null ? null : toHex(sm3(value.getBytes(StandardCharsets.UTF_8)));
     }
 
+    /**
+     * 在脚本使用的参数表中写入字段。
+     *
+     * @param target 处理目标
+     * @param key 查找或写入时使用的键
+     * @param value 待处理的原值
+     * @return 修改后的目标对象
+     * @throws IllegalArgumentException apiPut 目标必须是 Map
+     */
     @SuppressWarnings("unchecked")
     public Object apiPut(Object target, String key, Object value) {
         if (!(target instanceof Map)) {
@@ -104,6 +181,14 @@ public class ExternalApiScriptFunctions {
         return target;
     }
 
+    /**
+     * 从脚本参数表移除指定字段。
+     *
+     * @param target 处理目标
+     * @param key 查找或写入时使用的键
+     * @return 修改后的目标对象
+     * @throws IllegalArgumentException apiRemove 目标必须是 Map
+     */
     @SuppressWarnings("unchecked")
     public Object apiRemove(Object target, String key) {
         if (!(target instanceof Map)) {
@@ -113,22 +198,59 @@ public class ExternalApiScriptFunctions {
         return target;
     }
 
+    /**
+     * 计算HMAC-SHA1并按Base64输出。
+     *
+     * @param value 待处理的原值
+     * @param key 查找或写入时使用的键
+     * @return 由Base64表示的消息认证码
+     */
     public String apiHmacSha1Base64(String value, String key) {
         return hmacBase64("HmacSHA1", value, key);
     }
 
+    /**
+     * 按指定密钥表示计算HMAC-SHA1。
+     *
+     * @param value 待处理的原值
+     * @param base64Key Base64编码的密钥内容
+     * @return 由Base64表示的消息认证码
+     */
     public String apiHmacSha1Base64Key(String value, String base64Key) {
         return hmacBase64Key("HmacSHA1", value, base64Key);
     }
 
+    /**
+     * 计算HMAC-SHA256并按Base64输出。
+     *
+     * @param value 待处理的原值
+     * @param key 查找或写入时使用的键
+     * @return 由Base64表示的消息认证码
+     */
     public String apiHmacSha256Base64(String value, String key) {
         return hmacBase64("HmacSHA256", value, key);
     }
 
+    /**
+     * 按指定密钥表示计算HMAC-SHA256。
+     *
+     * @param value 待处理的原值
+     * @param base64Key Base64编码的密钥内容
+     * @return 由Base64表示的消息认证码
+     */
     public String apiHmacSha256Base64Key(String value, String base64Key) {
         return hmacBase64Key("HmacSHA256", value, base64Key);
     }
 
+    /**
+     * 对签名字段排序并拼接键值对。
+     *
+     * @param source 原始数据
+     * @param separator 分隔符
+     * @param excludedKeys 已排除的键集合
+     * @return 按键顺序拼接的字符串
+     * @throws IllegalArgumentException 排序键值串来源必须是 Map
+     */
     public String apiSortedKeyValue(Object source, String separator, String excludedKeys) {
         if (!(source instanceof Map)) {
             throw new IllegalArgumentException("排序键值串来源必须是 Map");
@@ -154,6 +276,14 @@ public class ExternalApiScriptFunctions {
         return result.toString();
     }
 
+    /**
+     * 按外数协议加密后输出Base64文本。
+     *
+     * @param value 待处理的原值
+     * @param base64Key Base64编码的密钥内容
+     * @return 由Base64表示的密文
+     * @throws IllegalArgumentException 3DES 加密失败，请检查密钥格式
+     */
     public String apiTripleDesEncryptBase64(String value, String base64Key) {
         if (value == null) return null;
         try {
@@ -165,6 +295,14 @@ public class ExternalApiScriptFunctions {
         }
     }
 
+    /**
+     * 解码并还原外数协议返回的加密字段。
+     *
+     * @param value 待处理的原值
+     * @param base64Key Base64编码的密钥内容
+     * @return 解密得到的明文
+     * @throws IllegalArgumentException 3DES 解密失败，请检查密钥或密文格式
+     */
     public String apiTripleDesDecryptBase64(String value, String base64Key) {
         if (value == null) return null;
         try {
@@ -176,6 +314,14 @@ public class ExternalApiScriptFunctions {
         }
     }
 
+    /**
+     * 使用接口配置的RSA公钥处理请求内容。
+     *
+     * @param value 待处理的原值
+     * @param publicKeyText 公开键文本
+     * @return 由Base64表示的密文
+     * @throws IllegalArgumentException RSA 加密失败，请检查公钥格式
+     */
     public String apiRsaEncryptBase64(String value, String publicKeyText) {
         if (value == null) return null;
         try {
@@ -191,6 +337,15 @@ public class ExternalApiScriptFunctions {
         }
     }
 
+    /**
+     * 使用接口配置的RSA私钥生成请求签名。
+     *
+     * @param value 待处理的原值
+     * @param privateKeyText 私有键文本
+     * @param algorithm 算法
+     * @return 由Base64表示的签名
+     * @throws IllegalArgumentException RSA 签名失败，请检查私钥格式和签名算法
+     */
     public String apiRsaSignBase64(String value, String privateKeyText, String algorithm) {
         if (value == null) return null;
         String normalized = normalizeSignatureAlgorithm(algorithm);
@@ -206,6 +361,14 @@ public class ExternalApiScriptFunctions {
         }
     }
 
+    /**
+     * 计算外数接口脚本函数的内容摘要。供 {@code apiMd5} 使用。
+     *
+     * @param algorithm 算法
+     * @param value 待处理的原值
+     * @return 内容摘要
+     * @throws IllegalStateException 当前运行环境不支持摘要算法
+     */
     private String digest(String algorithm, String value) {
         if (value == null) return null;
         try {
@@ -215,6 +378,16 @@ public class ExternalApiScriptFunctions {
         }
     }
 
+    /**
+     * 以给定算法计算消息认证码并编码。供 {@code apiHmacSha1Base64} 使用。
+     *
+     * @param algorithm 算法
+     * @param value 待处理的原值
+     * @param key 查找或写入时使用的键
+     * @return 由Base64表示的消息认证码
+     * @throws IllegalArgumentException HMAC 原文和密钥不能为空
+     * @throws IllegalStateException 当前运行环境不支持
+     */
     private String hmacBase64(String algorithm, String value, String key) {
         if (value == null || key == null || key.isEmpty()) {
             throw new IllegalArgumentException("HMAC 原文和密钥不能为空");
@@ -228,6 +401,14 @@ public class ExternalApiScriptFunctions {
         }
     }
 
+    /**
+     * 按配置解释密钥后计算消息认证码。供 {@code apiHmacSha1Base64Key} 使用。
+     *
+     * @param algorithm 算法
+     * @param value 待处理的原值
+     * @param base64Key Base64编码的密钥内容
+     * @return 由Base64表示的消息认证码
+     */
     private String hmacBase64Key(String algorithm, String value, String base64Key) {
         if (value == null || base64Key == null || base64Key.isEmpty()) {
             throw new IllegalArgumentException("HMAC 原文和密钥不能为空");
@@ -243,6 +424,12 @@ public class ExternalApiScriptFunctions {
         }
     }
 
+    /**
+     * 解码传入的Triple-DES密钥。供 {@code apiTripleDesDecryptBase64} 使用。
+     *
+     * @param base64Key Base64编码的密钥内容
+     * @return 用于初始化密码组件的密钥字节
+     */
     private byte[] decodeTripleDesKey(String base64Key) {
         byte[] key = Base64.getDecoder().decode(base64Key == null ? "" : base64Key);
         if (key.length != 24) {
@@ -251,6 +438,12 @@ public class ExternalApiScriptFunctions {
         return key;
     }
 
+    /**
+     * 读取PEM中的密钥字节。供 {@code apiRsaSignBase64} 使用。
+     *
+     * @param text 输入文本
+     * @return PEM的字节数组
+     */
     private byte[] decodePem(String text) {
         if (text == null || text.trim().isEmpty()) {
             throw new IllegalArgumentException("empty PEM key");
@@ -261,6 +454,13 @@ public class ExternalApiScriptFunctions {
         return Base64.getDecoder().decode(normalized);
     }
 
+    /**
+     * 规范化签名算法名称。供 {@code apiRsaSignBase64} 使用。
+     *
+     * @param algorithm 算法
+     * @return 签名算法名称
+     * @throws IllegalArgumentException 不支持的 RSA 签名算法
+     */
     private String normalizeSignatureAlgorithm(String algorithm) {
         String normalized = algorithm == null ? "SHA256withRSA" : algorithm.trim();
         if (!"SHA256withRSA".equalsIgnoreCase(normalized)
@@ -271,6 +471,15 @@ public class ExternalApiScriptFunctions {
         return normalized;
     }
 
+    /**
+     * 按底层密码组件允许的块大小处理输入。供 {@code apiRsaEncryptBase64} 使用。
+     *
+     * @param cipher 加密器
+     * @param input 输入数据
+     * @param blockSize 每次交给底层密码组件的字节数
+     * @return 依次处理各分块后拼接的字节数组
+     * @throws GeneralSecurityException 执行分块数据转换失败
+     */
     private byte[] processBlocks(Cipher cipher, byte[] input, int blockSize) throws GeneralSecurityException {
         try {
             ByteArrayOutputStream output = new ByteArrayOutputStream();
@@ -284,6 +493,12 @@ public class ExternalApiScriptFunctions {
         }
     }
 
+    /**
+     * 对输入字节计算SM3摘要。供 {@code apiSm3} 使用。
+     *
+     * @param input 输入数据
+     * @return SM3的字节数组
+     */
     private byte[] sm3(byte[] input) {
         int paddedLength = ((input.length + 9 + 63) / 64) * 64;
         byte[] padded = new byte[paddedLength];
@@ -342,22 +557,58 @@ public class ExternalApiScriptFunctions {
         return result;
     }
 
+    /**
+     * 计算当前轮使用的FF逻辑函数。供 {@code sm3} 使用。
+     *
+     * @param x 第一个参与运算的值
+     * @param y 第二个参与运算的值
+     * @param z 参与本轮计算的第三个值
+     * @param round 舍入
+     * @return 当前轮使用的FF逻辑函数
+     */
     private int ff(int x, int y, int z, int round) {
         return round < 16 ? x ^ y ^ z : (x & y) | (x & z) | (y & z);
     }
 
+    /**
+     * 计算当前轮使用的GG逻辑函数。供 {@code sm3} 使用。
+     *
+     * @param x 第一个参与运算的值
+     * @param y 第二个参与运算的值
+     * @param z 参与本轮计算的第三个值
+     * @param round 舍入
+     * @return 当前轮使用的GG逻辑函数
+     */
     private int gg(int x, int y, int z, int round) {
         return round < 16 ? x ^ y ^ z : (x & y) | (~x & z);
     }
 
+    /**
+     * 执行SM3压缩所需的P0置换。供 {@code sm3} 使用。
+     *
+     * @param value 待处理的数值
+     * @return SM3压缩所需的P0置换
+     */
     private int p0(int value) {
         return value ^ Integer.rotateLeft(value, 9) ^ Integer.rotateLeft(value, 17);
     }
 
+    /**
+     * 执行SM3消息扩展所需的P1置换。供 {@code sm3} 使用。
+     *
+     * @param value 待处理的数值
+     * @return SM3消息扩展所需的P1置换
+     */
     private int p1(int value) {
         return value ^ Integer.rotateLeft(value, 15) ^ Integer.rotateLeft(value, 23);
     }
 
+    /**
+     * 将原始字节转换成十六进制字符串。供 {@code apiSm3} 使用。
+     *
+     * @param bytes 原始字节序列
+     * @return 十六进制
+     */
     private String toHex(byte[] bytes) {
         char[] chars = new char[bytes.length * 2];
         for (int i = 0; i < bytes.length; i++) {

@@ -5,18 +5,37 @@ import org.springframework.stereotype.Service;
 
 import java.time.LocalDateTime;
 
-/** 与原日志共用事务，采用原日志实际存储的范围、时间和attempt，不信任输入的派生字段。 */
+/** 与原执行日志共用事务，按实际持久化的归属、时间和尝试身份写入统计，避免信任外部派生字段。 */
 @Service
 public class RuleSetStatisticsStore {
     static final int FORMAT_VERSION = 2;
     private final JdbcTemplate jdbc;
+    /**
+     * 复用执行日志事务的数据库访问组件。
+     *
+     * @param jdbc 查询和写入业务库的JDBC模板
+     */
     public RuleSetStatisticsStore(JdbcTemplate jdbc) { this.jdbc = jdbc; }
 
+    /**
+     * 重试替换旧结果前删除对应统计头，使旧事件不再进入有效统计。
+     *
+     * @param id 规则执行日志主键
+     * @param time 定位原日志分区的创建时间
+     */
     void invalidate(long id, LocalDateTime time) {
         // Queries join events to this header. Backfill replaces the old events in one transaction.
         jdbc.update("DELETE FROM rule_execution_statistics WHERE id=? AND create_time=?",id,time);
     }
 
+    /**
+     * 从指定日志读取权威归属后保存统计投影，缺少原日志或写入失败时报告异常。
+     *
+     * @param id 规则执行日志主键
+     * @param time 定位原日志分区的创建时间
+     * @param json 已提取的规则集事件数组
+     * @param status 追踪提取的覆盖状态
+     */
     void persist(long id, LocalDateTime time, String json, String status) {
         if (time == null) throw new IllegalStateException("统计快照缺少日志物理位置");
         int written = jdbc.update("""

@@ -25,6 +25,9 @@ import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 
+/**
+ * 统一调度离线导出、预检和审批方案提交，负责分块文件组装、任务进度、审计与下载前权限复核。
+ */
 @Service
 public class TransferTaskService {
     private static final Logger log = LoggerFactory.getLogger(TransferTaskService.class);
@@ -42,20 +45,67 @@ public class TransferTaskService {
     private final ThreadPoolExecutor worker = new ThreadPoolExecutor(1, 1, 0, TimeUnit.SECONDS,
             new ArrayBlockingQueue<>(16), r -> new Thread(r, "offline-transfer"));
 
+    /**
+     * 审批提交后保留项目权限上下文并异步调度，队列满时保留已批方案供重试。
+     *
+     * @param operation 执行已批准方案的回调
+     */
     void scheduleApproved(Runnable operation) {
         try { worker.execute(projects.wrap(operation)); }
         catch(java.util.concurrent.RejectedExecutionException full) { log.warn("迁移执行队列已满，已批准方案可从审批详情继续"); }
     }
 
+    /**
+     * 迁移任务的操作类型，区分单包和合集的清单查看、预检与提交，并确定所需权限。
+     */
     public enum Operation { EXPORT, PREVIEW, IMPORT, IMPORT_AND_VERIFY, SET_PREVIEW, SET_IMPORT, PLAN_SUBMIT, SET_PLAN_SUBMIT, INSPECT, SET_INSPECT;
+        /**
+         * 识别需遵循单包选项规则的导入操作。
+         *
+         * @return 普通导入、导入核验及单包方案提交返回 true
+         */
         boolean singleImport() { return this == IMPORT || this == IMPORT_AND_VERIFY || this == PLAN_SUBMIT; }
+        /**
+         * 根据任务类型选择迁移授权码。
+         *
+         * @return 导出使用导出权限，其余操作使用导入权限
+         */
         public String permission() { return this == EXPORT ? "transfer:export" : "transfer:import"; }
     }
 
+    /**
+     * 异步迁移请求，重传时按任务标识和已确认的执行意图核对是否为同一操作。
+     *
+     * @param taskId 调用方提供的任务唯一标识
+     * @param operation 请求的操作类别
+     * @param uploadId 关联的临时上传任务标识，导出可为空
+     * @param digest 用户确认的预检摘要
+     * @param selection 导出起点、递归及文件选项
+     * @param options 导入范围、冲突策略与确认的绑定
+     */
     public record Request(UUID taskId, Operation operation, UUID uploadId, String digest,
                           TransferExportRequest selection, TransferImportOptions options) {}
+    /**
+     * 任务轮询响应，按事件游标增量获取最新操作，任务完成后可读取最终结果。
+     *
+     * @param status 当前任务状态
+     * @param actions 上次游标之后的新进度事件
+     * @param result 终态回执，未完成时可为空
+     */
     public record Status(String status, List<TransferTaskStore.Action> actions, Map<String, Object> result) {}
 
+    /**
+     * 初始化迁移任务执行、会话权限校验及审计所需服务。
+     *
+     * @param store 迁移任务及文件分块存储
+     * @param transfer 离线资源预检与导出服务
+     * @param projectSets 合集预检和导入服务
+     * @param audit 资源迁移审计服务
+     * @param projects 项目授权与线程身份传递服务
+     * @param access 当前操作人的访问控制服务
+     * @param operators 当前操作人解析器
+     * @param transaction 保存迁移结果的事务模板
+     */
     public TransferTaskService(TransferTaskStore store, OfflineResourceTransferService transfer,
                                TransferProjectSetService projectSets,
                                OfflineTransferLogService audit, ConsoleProjectAccess projects, ConsoleAccessGuard access,
@@ -70,6 +120,13 @@ public class TransferTaskService {
         this.transaction = transaction;
     }
 
+    /**
+     * 核验操作类型、上传文件及选项后异步排队，重传同一任务时核对会话和已确认请求摘要。
+     *
+     * @param request 已提交的迁移任务请求
+     * @param session 任务所属的控制台会话摘要
+     * @return 可用于轮询的任务 UUID
+     */
     public UUID submit(Request request, String session) {
         if (request == null || request.taskId() == null || request.operation() == null)
             throw new IllegalArgumentException("缺少迁移操作或任务标识");
@@ -116,6 +173,13 @@ public class TransferTaskService {
         return id;
     }
 
+    /**
+     * 在线程中重新授权，合并上传分块并在事务内保存处理结果。失败时记录审计，最后清理临时归档。
+     *
+     * @param request 已提交的迁移任务请求
+     * @param file 通过会话核验的上传任务
+     * @param actor 当前操作人标识
+     */
     private void execute(Request request, TransferTaskStore.Task file, String actor) {
         String id = request.taskId().toString();
         TransferBundleCodec.Decoded decoded = null;
@@ -160,6 +224,15 @@ public class TransferTaskService {
         }
     }
 
+    /**
+     * 流式生成离线包并分块保存，与导出审计和任务结果一同提交。
+     *
+     * @param request 已提交的迁移任务请求
+     * @param actor 当前操作人标识
+     * @param id 迁移任务标识
+     * @param progress 接收阶段进度和说明的回调
+     * @throws IOException 创建导出临时文件失败
+     */
     private void export(Request request, String actor, String id, TransferTaskProgress progress) throws IOException {
         var archive = Files.createTempFile("tianshu-export-", ".zip");
         try {
@@ -189,6 +262,17 @@ public class TransferTaskService {
         }
     }
 
+    /**
+     * 根据请求读取清单、预检资源或封存迁移审批。导入入口先提交方案，实际写入由审批后任务负责。
+     *
+     * @param request 已提交的迁移任务请求
+     * @param file 通过会话核验的上传任务
+     * @param archive 原始迁移文件
+     * @param decoded 已校验的迁移包清单及附件
+     * @param actor 当前操作人标识
+     * @param progress 接收阶段进度和说明的回调
+     * @return 对应操作的清单、预检结果或方案回执
+     */
     private Object process(Request request, TransferTaskStore.Task file, Path archive, TransferBundleCodec.Decoded decoded, String actor, TransferProgress progress) {
         int size = file.size();
         if (request.operation()==Operation.SET_INSPECT) return projectSets.inventory(archive);
@@ -219,6 +303,12 @@ public class TransferTaskService {
         return options.decisions()==null ? transfer.preview(decoded,options,progress) : importPlans.previewSingle(decoded,options,progress);
     }
 
+    /**
+     * 写入任务失败终态，保留可公开的业务提示和可定位到资源行的错误。
+     *
+     * @param id 迁移任务标识
+     * @param failure 本次执行失败的原因
+     */
     private void fail(UUID id, Exception failure) {
         log.warn("迁移任务 {} 执行失败", id, failure);
         String detail = failure instanceof IllegalArgumentException || failure instanceof IllegalStateException
@@ -230,6 +320,14 @@ public class TransferTaskService {
                 ? Map.of("message",message,"issues",List.of(located.issue())) : Map.of("message",message));
     }
 
+    /**
+     * 按操作类型补记失败审计，审计异常作为附加原因保留原始失败。
+     *
+     * @param request 已提交的迁移任务请求
+     * @param actor 当前操作人标识
+     * @param failure 本次执行失败的原因
+     * @param decoded 已校验的迁移包清单及附件
+     */
     private void recordFailure(Request request, String actor, RuntimeException failure, TransferBundleCodec.Decoded decoded) {
         try {
             if (request.operation().singleImport()) {
@@ -243,6 +341,13 @@ public class TransferTaskService {
         } catch (RuntimeException auditFailure) { failure.addSuppressed(auditFailure); }
     }
 
+    /**
+     * 下载前核对会话、导出状态和审计中所有资源的当前权限，文件包还需复核 SFTP 授权。
+     *
+     * @param id 迁移任务标识
+     * @param session 任务所属的控制台会话摘要
+     * @return 已生成且允许下载的导出任务
+     */
     public TransferTaskStore.Task downloadable(UUID id, String session) {
         var task = store.owned(id, session);
         if (!"EXPORT".equals(task.operation()) || !"SUCCESS".equals(task.status()))
@@ -255,6 +360,14 @@ public class TransferTaskService {
         return task;
     }
 
+    /**
+     * 按会话读取任务并核对当前操作权限，仅返回游标之后的操作。
+     *
+     * @param id 迁移任务标识
+     * @param session 任务所属的控制台会话摘要
+     * @param after 上次已读取的事件主键
+     * @return 任务状态、增量进度事件及已有结果
+     */
     public Status status(UUID id, String session, long after) {
         var task = store.owned(id, session);
         if ("UPLOAD".equals(task.operation())) throw new IllegalArgumentException("请选择迁移任务");
@@ -262,5 +375,8 @@ public class TransferTaskService {
         return new Status(task.status(), store.actions(task.id(), after), task.result());
     }
 
+    /**
+     * 服务退出时停止接收新任务，已提交到线程池的任务由执行器完成。
+     */
     @PreDestroy public void close() { worker.shutdown(); }
 }

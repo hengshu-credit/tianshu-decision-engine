@@ -14,6 +14,15 @@ public class GeoFunctions {
     public static final double EARTH_RADIUS_METERS = 6371008.8;
     private static final double ONE_KILOMETER_METERS = 1000.0;
 
+    /**
+     * 用半正矢公式计算两个经纬度坐标间的球面距离。
+     *
+     * @param longitude1 起点经度，单位度
+     * @param latitude1 起点纬度，单位度
+     * @param longitude2 终点经度，单位度
+     * @param latitude2 终点纬度，单位度
+     * @return 以米为单位的距离
+     */
     @com.hengshucredit.rule.core.function.ScriptCallable
     public double distanceMeters(double longitude1, double latitude1,
                                  double longitude2, double latitude2) {
@@ -31,6 +40,15 @@ public class GeoFunctions {
                 * Math.atan2(Math.sqrt(haversine), Math.sqrt(1.0 - haversine));
     }
 
+    /**
+     * 筛选指定日期、中心点一公里以内的进件记录，按身份证号去重。
+     *
+     * @param longitude 中心经度
+     * @param latitude 中心纬度
+     * @param records 含进件日期、身份证、经度和纬度的记录集合
+     * @param queryDate ISO 格式的统计日期
+     * @return 符合条件的独立申请人数
+     */
     @com.hengshucredit.rule.core.function.ScriptCallable
     public int dailyApplicantCount(double longitude, double latitude,
                                    Object records, String queryDate) {
@@ -61,6 +79,12 @@ public class GeoFunctions {
         return applicants.size();
     }
 
+    /**
+     * 校验经纬度有限且在合法角度范围内。
+     *
+     * @param longitude 经度，范围为正负 180 度以内
+     * @param latitude 纬度，范围为正负 90 度以内
+     */
     private void validateCoordinates(double longitude, double latitude) {
         if (!Double.isFinite(longitude) || !Double.isFinite(latitude)
                 || longitude < -180 || longitude > 180 || latitude < -90 || latitude > 90) {

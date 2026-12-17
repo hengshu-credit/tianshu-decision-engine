@@ -4,8 +4,11 @@ import java.util.Map;
 
 /** HTTP 与 SDK 运行入口共用的规则执行请求。业务字段原样保留在 params。 */
 public class RuleExecutionRequest {
+    /** 规则业务输入，键保留调用方原始字段名。 */
     private Map<String, Object> params;
+    /** 写入执行日志的调用方应用名。 */
     private String clientAppName;
+    /** 本次调用是否采集轨迹，null 继承入口默认值。 */
     private Boolean traceEnabled;
 
     /** {@return params 内的业务键值，不包含调用应用名和追踪选项} */

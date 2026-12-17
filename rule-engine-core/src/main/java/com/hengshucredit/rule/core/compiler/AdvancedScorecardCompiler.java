@@ -15,16 +15,36 @@ import java.util.LinkedHashSet;
  */
 public class AdvancedScorecardCompiler implements RuleCompiler {
 
+    /**
+     * 编译无需解析受管引用的复杂评分卡。
+     *
+     * @param modelJson 含初始分、维度组及输出的模型 JSON
+     * @return 评分脚本或编译诊断
+     */
     @Override
     public CompileResult compile(String modelJson) {
         return compile(modelJson, null);
     }
 
+    /**
+     * 按分组和维度权重编译评分卡，并按配置输出分数等级。
+     *
+     * @param modelJson 复杂评分卡 JSON
+     * @param varContext 按引用类型和 ID 解析脚本名的编译上下文
+     * @return 含得分及可选等级的脚本或失败原因
+     */
     @Override
     public CompileResult compile(String modelJson, VarContext varContext) {
         return doCompile(modelJson, varContext);
     }
 
+    /**
+     * 每个维度只采纳首条命中规则，将维度得分乘两级权重后累加到初始分。
+     *
+     * @param modelJson 复杂评分卡 JSON
+     * @param varContext 按引用类型和 ID 解析脚本名的编译上下文
+     * @return 带输出映射的脚本或失败原因
+     */
     private CompileResult doCompile(String modelJson, VarContext varContext) {
         try {
             JSONObject model = JSON.parseObject(modelJson);
@@ -104,7 +124,13 @@ public class AdvancedScorecardCompiler implements RuleCompiler {
 
 
 
-    /** 将结构化条件数组拼接为 QLExpress 表达式 */
+    /**
+     * 将结构化条件数组拼接为 QLExpress 表达式
+     *
+     * @param sb 接收生成代码的脚本缓冲区
+     * @param conditions 同一评分项的条件，以逻辑与连接，空列表表示直接命中
+     * @param varContext 按引用类型和 ID 解析脚本名的编译上下文
+     */
     private void appendConditions(StringBuilder sb, JSONArray conditions, VarContext varContext) {
         if (conditions == null || conditions.isEmpty()) {
             sb.append("true");
@@ -128,10 +154,26 @@ public class AdvancedScorecardCompiler implements RuleCompiler {
         }
     }
 
+    /**
+     * 解析未显式指定引用类型的评分字段。
+     *
+     * @param varId 变量主键
+     * @param varCode 字段原始编码
+     * @param varContext 按引用类型和 ID 解析脚本名的编译上下文
+     * @return 脚本字段名
+     */
     private String resolveVar(Long varId, String varCode, VarContext varContext) {
         return resolveVar(varId, null, varCode, varContext);
     }
 
+    /**
+     * 从维度组或维度读取非负有限权重。
+     *
+     * @param holder 含 weight 的配置对象
+     * @param label 出错时标识权重层级的名称
+     * @return 配置权重，未设置时为 1
+     * @throws IllegalArgumentException 权重为负或非有限数
+     */
     private static double readWeight(JSONObject holder, String label) {
         if (holder == null || !holder.containsKey("weight")) return 1.0d;
         double value = holder.getDoubleValue("weight");
@@ -141,11 +183,26 @@ public class AdvancedScorecardCompiler implements RuleCompiler {
         return value;
     }
 
+    /**
+     * 将合并权重写成数值字面量，整数去掉小数部分。
+     *
+     * @param value 组权重与维度权重的乘积
+     * @return 用于评分表达式的数值文本
+     */
     private static String formatNumber(double value) {
         if (value == Math.rint(value)) return String.format(java.util.Locale.ROOT, "%.0f", value);
         return Double.toString(value);
     }
 
+    /**
+     * 解析评分结果或条件字段，受管引用必须提供编译上下文。
+     *
+     * @param varId 字段或资源主键
+     * @param refType 引用类型
+     * @param varCode 原始编码或局部标识符
+     * @param varContext 本次编译的变量上下文
+     * @return 解析后的脚本名或局部标识符
+     */
     private String resolveVar(Long varId, String refType, String varCode, VarContext varContext) {
         boolean managedReference = varId != null || (refType != null && !refType.trim().isEmpty());
         if (managedReference && varContext == null) {

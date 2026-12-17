@@ -10,8 +10,9 @@ import java.util.LinkedHashSet;
 import java.util.Map;
 import java.util.Set;
 
-/** 图规则保留根字段按需解析；对象仅显式开启的引用型叶子延迟取值。 */
+/** 图规则保留根字段按需解析，只有引用计划显式开启的对象叶子才延迟取值。 */
 final class RuleVariableExecutionContext {
+    /** 从静态准备入口创建独立取值视图，禁止跨次请求共享状态。 */
     private RuleVariableExecutionContext() { }
 
     /**
@@ -32,6 +33,7 @@ final class RuleVariableExecutionContext {
         return new Scope(modelType, values, options, plan, explicitTargets, resolve);
     }
 
+    /** 包装单次规则执行的可写参数映射，区分显式输入、提前解析和首次访问时才取值的字段。 */
     static final class Scope extends AbstractMap<String, Object> implements AutoCloseable, RuntimeWriteTarget {
         private final Map<String, Object> values;
         private final VariableResolveOptions options;
@@ -46,6 +48,16 @@ final class RuleVariableExecutionContext {
         private final boolean graph;
         private boolean active = true;
 
+        /**
+         * 确定立即解析和延迟读取的字段，并为来源状态按需查询绑定当前请求回调。
+         *
+         * @param modelType 规则模型类型
+         * @param values 可写的本次参数
+         * @param options 请求独占的来源配置
+         * @param plan 对象字段到上游来源的解析计划
+         * @param explicitTargets 进入规则前已赋值的路径
+         * @param resolve 按当前选择读取来源的回调
+         */
         private Scope(String modelType, Map<String, Object> values, VariableResolveOptions options,
                 DataObjectFieldReferenceResolver.ReferencePlan plan, Set<String> explicitTargets, Runnable resolve) {
             this.values = values;
@@ -71,11 +83,18 @@ final class RuleVariableExecutionContext {
             });
         }
 
+        /**
+         * 从嵌套对象路径或数组访问中截取根字段名。
+         *
+         * @param path 相对于运行参数根节点的访问路径
+         * @return 首次点号或数组下标之前的字段名
+         */
         private static String root(String path) { return path.split("[.\\[]", 2)[0]; }
 
         /**
-         * 临时把解析范围收窄到本轮所需来源，取值后同步对象字段和状态。
-         * 无论成功与否，都要恢复原范围，避免影响下一次读取。
+         * 临时把解析范围收窄到本轮所需来源，同步对象字段和状态，无论成功与否都恢复原范围。
+         *
+         * @param selected 当前需要求值的脚本名称集合
          */
         private void resolveNames(Set<String> selected) {
             options.setRequiredScriptNames(selected);
@@ -88,7 +107,11 @@ final class RuleVariableExecutionContext {
             } finally { options.setRequiredScriptNames(required); options.setStatusReferenceKeys(statusKeys); }
         }
 
-        /** 首次访问图规则的某个根字段时收集对应的直接输入，同时补齐当前路径缺少的引用来源。 */
+        /**
+         * 首次读取图规则根字段时合并直接输入与当前路径缺失的引用来源，避免重复取值。
+         *
+         * @param path 相对于运行参数根节点的访问路径
+         */
         private void read(String path) {
             if (!active) return;
             Set<String> selected = new LinkedHashSet<>();
@@ -99,7 +122,12 @@ final class RuleVariableExecutionContext {
             if (!selected.isEmpty()) resolveNames(selected);
         }
 
-        /** 访问包含未取值子字段的对象时返回路径视图，读取具体叶子后才获取该叶子的来源。 */
+        /**
+         * 包含延迟子字段时提供路径视图，直到读取具体叶子才获取该字段的实际来源。
+         *
+         * @param path 相对于运行参数根节点的访问路径
+         * @return 已解析的值或支持按需加载的对象视图
+         */
         private Object value(String path) {
             read(path);
             Object value = HistoryFieldValues.read(values, path);
@@ -108,31 +136,96 @@ final class RuleVariableExecutionContext {
             return value;
         }
 
+        /**
+         * 为脚本读取入口解析字符串字段，其他键直接查询已绑定参数。
+         *
+         * @param key 脚本访问的字段键
+         * @return 字段值或嵌套对象视图
+         */
         @Override public Object get(Object key) { return key instanceof String name ? value(name) : values.get(key); }
-        /** 只读已落入参数表的值，供运行时检查写入前状态，避免触发额外外数调用。 */
+        /**
+         * 只读已写入参数表的值，供检查赋值前状态，避免触发额外外数调用。
+         *
+         * @param key 脚本访问的字段键
+         * @return 当前已有值，未绑定时为空
+         */
         @Override public Object runtimeValue(String key) { return values.get(key); }
+        /**
+         * 同时考虑已有参数和含延迟子字段的根键，不触发外部取数。
+         *
+         * @param key 脚本访问的字段键
+         * @return 参数视图中是否存在该键
+         */
         @Override public boolean containsKey(Object key) { return values.containsKey(key) || key instanceof String name && plan.lazyPaths().stream().anyMatch(path -> path.startsWith(name + ".")); }
+        /**
+         * 遍历已绑定参数，保持未访问来源的延迟状态。
+         *
+         * @return 当前参数表的键值对集合
+         */
         @Override public Set<Entry<String, Object>> entrySet() { return values.entrySet(); }
+        /**
+         * 显式赋值后移除该根字段的延迟标记，嵌套路径视图按实际对象写回。
+         *
+         * @param key 脚本访问的字段键
+         * @param value 脚本待写入的值
+         * @return 写入前保存的值
+         */
         @Override public Object put(String key, Object value) {
             pendingRoots.remove(key);
             return values.put(key, unwrap(value));
         }
 
+        /**
+         * 将参数视图转换为底层实际值，防止把内部视图写入业务对象。
+         *
+         * @param value 脚本待写入的值
+         * @return 底层对象或原普通值
+         */
         private Object unwrap(Object value) { return value instanceof ObjectView view ? HistoryFieldValues.read(values, view.path) : value; }
 
+        /** 表示带有延迟子字段的嵌套对象，将成员访问转发到根执行视图。 */
         private final class ObjectView extends AbstractMap<String, Object> {
             private final String path;
+            /**
+             * 绑定当前对象的位置，后续读取成员时在此路径追加字段名。
+             *
+             * @param path 相对于运行参数根节点的访问路径
+             */
             private ObjectView(String path) { this.path = path; }
+            /**
+             * 通过完整子路径读取一个成员，按需触发引用解析。
+             *
+             * @param key 脚本访问的字段键
+             * @return 对应成员值或下一层对象视图
+             */
             @Override public Object get(Object key) { return key instanceof String name ? value(path + "." + name) : null; }
+            /**
+             * 检查对象内已赋值路径与显式引用目标，无需预先加载来源。
+             *
+             * @param key 脚本访问的字段键
+             * @return 是否能在该对象上访问指定成员
+             */
             @Override public boolean containsKey(Object key) {
                 return key instanceof String name && (HistoryFieldValues.present(values, path + "." + name) || plan.targetPaths().contains(path + "." + name));
             }
+            /**
+             * 遍历当前对象已经存在的属性，未形成对象时按空集合处理。
+             *
+             * @return 已有对象条目集合
+             */
             @Override @SuppressWarnings("unchecked") public Set<Entry<String, Object>> entrySet() {
                 // Trace/log inspection is a snapshot of values already read, never a reason to call a provider.
                 Object current = HistoryFieldValues.read(values, path);
                 if (!(current instanceof Map<?, ?> map)) return Set.of();
                 return ((Map<String, Object>) map).entrySet();
             }
+            /**
+             * 沿对象路径建立缺少的中间映射并写入成员，父路径为非对象时报告冲突。
+             *
+             * @param key 脚本访问的字段键
+             * @param value 脚本待写入的值
+             * @return 被覆盖的旧成员值
+             */
             @Override @SuppressWarnings("unchecked") public Object put(String key, Object value) {
                 Map<String, Object> current = values;
                 for (String part : path.split("\\.")) {
@@ -145,6 +238,7 @@ final class RuleVariableExecutionContext {
             }
         }
 
+        /** 退出自动关闭块时停用延迟解析并解除本次来源状态回调。 */
         @Override public void close() { active = false; statusScope.close(); }
     }
 }

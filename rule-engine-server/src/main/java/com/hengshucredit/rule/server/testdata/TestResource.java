@@ -8,6 +8,16 @@ public enum TestResource {
     FUNCTION("rule_function","func_name","func_code",null,null,"FUNCTION"),
     API("rule_external_api_config","api_name","api_code","rule_api_test_case","api_id","EXTERNAL_API");
     final String table, label, code, cases, owner, accessType;
+    /**
+     * 声明业务资源与独立测试用例的表及授权关系。
+     *
+     * @param table 资源主表
+     * @param label 资源展示名列
+     * @param code 资源编码列
+     * @param cases 独立用例表，原配置保存时为空
+     * @param owner 用例表中的所属资源列
+     * @param accessType 检查资源权限时使用的类型码
+     */
     TestResource(String table, String label, String code, String cases, String owner, String accessType) {
         this.table = table; this.label = label; this.code = code; this.cases = cases;
         this.owner = owner; this.accessType = accessType;

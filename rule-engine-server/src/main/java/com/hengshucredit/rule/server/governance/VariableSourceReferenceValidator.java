@@ -26,6 +26,9 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
+/**
+ * 校验变量的外数、数据库、名单、SFTP 和派生来源，复用相同范围限制构建设计器的可选资源目录。
+ */
 @Service
 public class VariableSourceReferenceValidator {
     private static final Set<String> LIST_COMBINATION_MODES = Set.of(
@@ -59,6 +62,13 @@ public class VariableSourceReferenceValidator {
     private com.hengshucredit.rule.server.derived.DerivedVariableValidator derivedVariableValidator;
     @Resource private com.hengshucredit.rule.server.service.RuleVariableService variableService;
 
+    /**
+     * 按项目范围和查看权限筛选已启用的 API、数据库、名单及 SFTP 来源并排序。
+     *
+     * @param scope 资源作用范围
+     * @param projectId 所属项目主键
+     * @return 带生产版本的可选来源目录
+     */
     public VariableSourceCatalog catalog(String scope, Long projectId) {
         String normalizedScope = normalizeScope(scope, projectId);
         Map<Long, RuleExternalDatasource> compatibleApiSources = compatibleApiSources(normalizedScope, projectId);
@@ -128,12 +138,24 @@ public class VariableSourceReferenceValidator {
                 accessGuard == null || accessGuard.can("sftp:view") ? versionedOptions("SFTP", sftpOptions) : List.of());
     }
 
+    /**
+     * 按来源主键批量查询生产版本，保持候选项的原有顺序。
+     *
+     * @param type 治理资源类型
+     * @param options 同一类别的候选项列表
+     * @return 补齐版本号的来源列表
+     */
     private List<VariableSourceOption> versionedOptions(String type, List<VariableSourceOption> options) {
         var versions = governedResources.productionVersions(type, options.stream().map(VariableSourceOption::id).toList());
         return options.stream().map(option -> option.withVersion(versions.get(option.id()))).toList();
     }
 
-    /** 设计器与变量来源复用相同范围，仅返回选择内容所需的元数据，不返回鉴权或样例值。 */
+    /**
+     * 设计器与变量来源复用相同范围，仅返回选择内容所需的元数据，不返回鉴权或样例值。
+     *
+     * @param projectId 所属项目主键
+     * @return 含字符串 ID、生产版本和结果结构的接口列表，无查看权限时为空
+     */
     public List<Map<String, Object>> apiReferenceCatalog(Long projectId) {
         if (accessGuard != null && !accessGuard.can("datasource:view")) return List.of();
         var sources = compatibleApiSources(normalizeScope(null, projectId), projectId);
@@ -155,6 +177,13 @@ public class VariableSourceReferenceValidator {
         return result;
     }
 
+    /**
+     * 加载作用范围内启用的外数来源，仅查询筛选所需列。
+     *
+     * @param scope 资源作用范围
+     * @param projectId 所属项目主键
+     * @return 以数据源主键索引的可用来源
+     */
     private Map<Long, RuleExternalDatasource> compatibleApiSources(String scope, Long projectId) {
         Map<Long, RuleExternalDatasource> sources = new LinkedHashMap<>();
         for (var source : safeList(externalDatasourceMapper.selectList(catalogQuery(scope, projectId,
@@ -166,6 +195,13 @@ public class VariableSourceReferenceValidator {
         return sources;
     }
 
+    /**
+     * 从兼容来源中读取启用的接口，按需查询执行配置以提取结果结构。
+     *
+     * @param sources 已筛选的数据源索引
+     * @param includeSchema 是否需要读取接口结构
+     * @return 符合范围及状态限制的接口
+     */
     private List<RuleExternalApiConfig> availableApis(Map<Long, RuleExternalDatasource> sources, boolean includeSchema) {
         if (sources.isEmpty()) return List.of();
         QueryWrapper<RuleExternalApiConfig> query = new QueryWrapper<RuleExternalApiConfig>()
@@ -177,12 +213,27 @@ public class VariableSourceReferenceValidator {
                 .filter(api -> isEnabled(api.getStatus()) && sources.containsKey(api.getDatasourceId())).toList();
     }
 
+    /**
+     * 为来源选择器限制查询列、启用状态和项目范围。
+     *
+     * @param <T> 业务表实体类型
+     * @param scope 资源作用范围
+     * @param projectId 所属项目主键
+     * @param columns 目录展示所需的列名
+     * @return 仅查询全局或当前项目的条件
+     */
     private <T> QueryWrapper<T> catalogQuery(String scope, Long projectId, String... columns) {
         return new QueryWrapper<T>().select(columns).eq("status", 1)
                 .and(query -> query.eq("scope", "GLOBAL").or().isNull("project_id").or().le("project_id", 0)
                         .or("PROJECT".equals(scope), own -> own.eq("project_id", projectId)));
     }
 
+    /**
+     * 按变量来源类型解析配置并检查引用，非外部或派生来源跳过此项。
+     *
+     * @param variable 待检查的变量定义
+     * @return 预检问题列表，通过时为空
+     */
     public List<GovernanceIssue> validate(RuleVariable variable) {
         List<GovernanceIssue> issues = new ArrayList<>();
         if (variable == null || !isExternalSource(
@@ -222,6 +273,11 @@ public class VariableSourceReferenceValidator {
         return issues;
     }
 
+    /**
+     * 保存变量前执行来源检查，有问题时以首条原因抛出参数异常。
+     *
+     * @param variable 待检查的变量定义
+     */
     public void validateOrThrow(RuleVariable variable) {
         List<GovernanceIssue> issues = validate(variable);
         if (!issues.isEmpty()) {
@@ -229,6 +285,13 @@ public class VariableSourceReferenceValidator {
         }
     }
 
+    /**
+     * 核对接口状态、可覆盖参数、请求绑定和所属数据源范围。
+     *
+     * @param variable 待检查的变量定义
+     * @param config 外数 API 取值配置
+     * @param issues 接收校验问题的列表
+     */
     private void validateApi(RuleVariable variable, JSONObject config,
                              List<GovernanceIssue> issues) {
         Long apiId = longValue(config.get("apiConfigId"));
@@ -282,6 +345,13 @@ public class VariableSourceReferenceValidator {
                 "$.sourceConfig.apiConfigId", issues);
     }
 
+    /**
+     * 检查查询选项、数据库 ID、连接可用范围及 SQL 是否填写。
+     *
+     * @param variable 待检查的变量定义
+     * @param config 数据库取值配置
+     * @param issues 接收校验问题的列表
+     */
     private void validateDatabase(RuleVariable variable, JSONObject config,
                                   List<GovernanceIssue> issues) {
         try {
@@ -316,6 +386,13 @@ public class VariableSourceReferenceValidator {
         }
     }
 
+    /**
+     * 逐项检查名单库身份、组合方式、匹配与返回模式及待匹配内容。
+     *
+     * @param variable 待检查的变量定义
+     * @param config 名单匹配配置
+     * @param issues 接收校验问题的列表
+     */
     private void validateLists(RuleVariable variable, JSONObject config,
                                List<GovernanceIssue> issues) {
         JSONArray listIds = config.getJSONArray("listIds");
@@ -386,6 +463,14 @@ public class VariableSourceReferenceValidator {
         }
     }
 
+    /**
+     * 递归检查名单查询表达式的节点类型、引用身份、字段路径与嵌套操作数。
+     *
+     * @param variable 待检查的变量定义
+     * @param operand 待检查的单个操作数
+     * @param path 配置字段路径
+     * @param issues 接收校验问题的列表
+     */
     private void validateListOperand(RuleVariable variable, JSONObject operand,
                                      String path, List<GovernanceIssue> issues) {
         String kind = text(operand.get("kind"));
@@ -421,6 +506,14 @@ public class VariableSourceReferenceValidator {
         }
     }
 
+    /**
+     * 检查名单表达式的子项列表并为每个错误保留下标。
+     *
+     * @param variable 待检查的变量定义
+     * @param values 函数实参、运算项或数组元素
+     * @param path 配置字段路径
+     * @param issues 接收校验问题的列表
+     */
     private void validateListOperandArray(RuleVariable variable, JSONArray values,
                                           String path, List<GovernanceIssue> issues) {
         if (values == null || values.isEmpty()) {
@@ -436,6 +529,13 @@ public class VariableSourceReferenceValidator {
         }
     }
 
+    /**
+     * 区分内置收件目录与外部 SFTP，核验远端路径、上传配置、输出格式和重试范围。
+     *
+     * @param variable 待检查的变量定义
+     * @param config SFTP 文件取值配置
+     * @param issues 接收校验问题的列表
+     */
     private void validateSftp(RuleVariable variable, JSONObject config,
                               List<GovernanceIssue> issues) {
         Long datasourceId = longValue(config.get("sftpDatasourceId"));
@@ -507,6 +607,17 @@ public class VariableSourceReferenceValidator {
         }
     }
 
+    /**
+     * 按含端点的整数范围检查可选数值设置，未提供时跳过。
+     *
+     * @param variable 待检查的变量定义
+     * @param raw 待解析的配置值
+     * @param min 允许的最小值
+     * @param max 允许的最大值
+     * @param message 问题说明
+     * @param path 配置字段路径
+     * @param issues 接收校验问题的列表
+     */
     private void validateIntegerRange(RuleVariable variable, Object raw, int min, int max,
                                      String message, String path, List<GovernanceIssue> issues) {
         if (raw == null) return;
@@ -518,6 +629,18 @@ public class VariableSourceReferenceValidator {
         }
     }
 
+    /**
+     * 核实目标资源存在、已启用且在变量允许的作用范围内。
+     *
+     * @param variable 待检查的变量定义
+     * @param sourceScope 上游资源范围
+     * @param sourceProjectId 上游所属项目主键
+     * @param sourceStatus 上游启停状态
+     * @param missing 是否未找到上游
+     * @param label 提示中展示的来源类别
+     * @param path 配置字段路径
+     * @param issues 接收校验问题的列表
+     */
     private void validateResource(RuleVariable variable,
                                   String sourceScope,
                                   Long sourceProjectId,
@@ -556,6 +679,13 @@ public class VariableSourceReferenceValidator {
         }
     }
 
+    /**
+     * 解析作用范围，缺省时由项目 ID 判断，明确的项目范围须具有正数主键。
+     *
+     * @param scope 资源作用范围
+     * @param projectId 所属项目主键
+     * @return 全局或项目级范围标记
+     */
     private String normalizeScope(String scope, Long projectId) {
         String normalized = scope == null ? "" : scope.trim().toUpperCase();
         if (normalized.isEmpty()) {
@@ -573,6 +703,15 @@ public class VariableSourceReferenceValidator {
         return normalized;
     }
 
+    /**
+     * 限制全局变量仅引用全局来源，项目变量还可引用本项目来源。
+     *
+     * @param targetScope 变量作用范围
+     * @param targetProjectId 变量所属项目主键
+     * @param sourceScope 上游资源范围
+     * @param sourceProjectId 上游所属项目主键
+     * @return 来源可用于目标变量时为 true
+     */
     private boolean isCompatible(String targetScope, Long targetProjectId,
                                  String sourceScope, Long sourceProjectId) {
         boolean globalSource = "GLOBAL".equalsIgnoreCase(sourceScope)
@@ -583,15 +722,36 @@ public class VariableSourceReferenceValidator {
         return globalSource || targetProjectId.equals(sourceProjectId);
     }
 
+    /**
+     * 识别需要解析来源配置的变量类别。
+     *
+     * @param source 变量的来源标识
+     * @return 属于接口、数据库、名单、SFTP 或派生变量时为 true
+     */
     private boolean isExternalSource(String source) {
         return "API".equals(source) || "DB".equals(source)
                 || "LIST".equals(source) || "SFTP".equals(source) || "DERIVED".equals(source);
     }
 
+    /**
+     * 按业务表的启停标志过滤来源候选项。
+     *
+     * @param status 业务表状态值
+     * @return 状态值等于一时为 true
+     */
     private boolean isEnabled(Integer status) {
         return Integer.valueOf(1).equals(status);
     }
 
+    /**
+     * 生成可定位到变量及来源配置路径的校验错误。
+     *
+     * @param variable 待检查的变量定义
+     * @param code 问题编码
+     * @param message 问题说明
+     * @param path 配置字段路径
+     * @return 包含资源及字段位置的校验问题
+     */
     private GovernanceIssue issue(RuleVariable variable,
                                   String code, String message,
                                   String path) {
@@ -600,6 +760,12 @@ public class VariableSourceReferenceValidator {
                 variable == null ? null : variable.getId(), path);
     }
 
+    /**
+     * 读取外部来源的引用主键，兼容数字文本。
+     *
+     * @param value 待检查的字段值
+     * @return 长整型 ID，缺失或非法时为 null
+     */
     private Long longValue(Object value) {
         if (value instanceof Number number) {
             return number.longValue();
@@ -614,14 +780,33 @@ public class VariableSourceReferenceValidator {
         }
     }
 
+    /**
+     * 统一空查询结果，保证目录装配可以直接遍历。
+     *
+     * @param <T> 查询返回的来源实体类型
+     * @param values 查询得到的资源列表
+     * @return 原始查询结果或空列表
+     */
     private <T> List<T> safeList(List<T> values) {
         return values == null ? List.of() : values;
     }
 
+    /**
+     * 为候选项排序提供空值安全的名称或编码。
+     *
+     * @param value 待检查的字段值
+     * @return 原文本，null 时为空串
+     */
     private String text(String value) {
         return value == null ? "" : value;
     }
 
+    /**
+     * 读取来源配置中的类型或模式字段。
+     *
+     * @param value 待检查的字段值
+     * @return 文本表示，空引用返回空串
+     */
     private String text(Object value) {
         return value == null ? "" : String.valueOf(value);
     }

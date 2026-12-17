@@ -18,19 +18,38 @@ public class ModelFileMigration {
     private final ModelFileStore files;
     private final CredentialCipher cipher;
 
+    /**
+     * 初始化模型文件迁移所需的协作组件。
+     *
+     * @param db 在指定数据源上执行SQL的模板
+     * @param files 模型文件存储组件
+     * @param cipher 加密器
+     */
     public ModelFileMigration(JdbcTemplate db, ModelFileStore files, CredentialCipher cipher) {
         this.db = db;
         this.files = files;
         this.cipher = cipher;
     }
 
+    /**
+     * 迁移旧模型文件及相关快照，按记录核对原值后更新。
+     *
+     * @return 迁移
+     */
     public int migrate() {
         governedModelReferences(null);
         return models(false, 0, Long.MAX_VALUE) + models(true, 0, Long.MAX_VALUE)
                 + snapshots(0, Long.MAX_VALUE) + artifacts(null, null);
     }
 
-    /** The example importer may relocate only its own model and the selected frozen version. */
+    /**
+     * 转换单个模型历史版本引用的存储内容。
+     * The example importer may relocate only its own model and the selected frozen version.
+     *
+     * @param modelId 模型主键
+     * @param versionId 版本记录主键
+     * @param artifactCreator 制品创建人
+     */
     public void migrateVersion(long modelId, long versionId, String artifactCreator) {
         Long owner = db.queryForObject("SELECT model_id FROM rule_model_version WHERE id=? FOR UPDATE", Long.class, versionId);
         if (!Long.valueOf(modelId).equals(owner)) throw new IllegalArgumentException("模型版本归属不匹配");
@@ -43,6 +62,14 @@ public class ModelFileMigration {
         artifacts(modelId, artifactCreator);
     }
 
+    /**
+     * 迁移模型主记录中的文件。供 {@code migrate} 使用。
+     *
+     * @param version 是否当前操作的版本
+     * @param last 上次
+     * @param end 结束
+     * @return 受影响的记录数
+     */
     private int models(boolean version, long last, long end) {
         String source = version ? "rule_model_version r JOIN rule_model m ON m.id=r.model_id" : "rule_model r";
         String owner = version ? "m.project_id" : "r.project_id";
@@ -74,6 +101,13 @@ public class ModelFileMigration {
         }
     }
 
+    /**
+     * 处理历史快照关联的模型内容。供 {@code migrate} 使用。
+     *
+     * @param last 上次
+     * @param end 结束
+     * @return 受影响的记录数
+     */
     private int snapshots(long last, long end) {
         int changed = 0;
         var codec = new DecisionArtifactPackageCodec();
@@ -105,6 +139,13 @@ public class ModelFileMigration {
         }
     }
 
+    /**
+     * 迁移制品包含的模型文件。供 {@code migrate} 使用。
+     *
+     * @param modelId 模型主键
+     * @param creator 创建人
+     * @return 受影响的记录数
+     */
     private int artifacts(Long modelId, String creator) {
         long last = 0;
         int count = 0;
@@ -139,12 +180,27 @@ public class ModelFileMigration {
         }
     }
 
+    /**
+     * 确认制品包已经写入目标存储。供 {@code artifacts} 使用。
+     *
+     * @param ref 需要定位的资源引用
+     * @param digest 用于核对内容一致性的摘要
+     * @throws IllegalArgumentException 模型制品引用或摘要无效
+     */
     private void ensurePackage(String ref, String digest) {
         if (!ref.startsWith("ts-file-v1:packages/") || digest == null || digest.isBlank())
             throw new IllegalArgumentException("模型制品引用或摘要无效");
         files.ensureShared(ref, digest);
     }
 
+    /**
+     * 确认模型原件已经写入目标存储。供 {@code models} 使用。
+     *
+     * @param project 当前项目记录
+     * @param format 格式
+     * @param ref 需要定位的资源引用
+     * @param digest 用于核对内容一致性的摘要
+     */
     private void ensureModel(Long project, String format, String ref, String digest) {
         String prefix = "ts-file-v1:models/" + (project == null ? 0L : project) + "/";
         if (!ref.startsWith(prefix)) throw new IllegalArgumentException("模型原件不属于当前项目");
@@ -153,7 +209,13 @@ public class ModelFileMigration {
         files.ensureShared(ref, digest);
     }
 
-    /** Unpublished replacements can be referenced only by the encrypted governance payload. Keep audit bytes intact. */
+    /**
+     * 收集审批快照中的模型文件引用。
+     * Unpublished replacements can be referenced only by the encrypted governance payload. Keep audit bytes intact.
+     * <p>供 {@code migrate} 使用。
+     *
+     * @param modelId 模型主键
+     */
     private void governedModelReferences(Long modelId) {
         for (boolean draft : new boolean[]{true, false}) {
             String source = draft ? "governance_approval_request" : "governed_resource_version";

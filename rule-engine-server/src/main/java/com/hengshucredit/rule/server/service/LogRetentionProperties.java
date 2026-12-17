@@ -14,6 +14,7 @@ public class LogRetentionProperties {
     private int queryTimeoutSeconds = 5;
     private int authAccessLogDays;
 
+    /** 核对日志保留策略及清理参数。调用入口见 {@code LogRetentionService.cleanup}。 */
     public void validate() {
         if (intervalMs < 60_000L || intervalMs > 7L * 86_400_000L) {
             throw new IllegalStateException("log-retention.interval-ms must be between 60000 and 604800000");
@@ -30,6 +31,12 @@ public class LogRetentionProperties {
         validateDays(authAccessLogDays, "auth-access-log-days");
     }
 
+    /**
+     * 校验各类日志的保留天数。供 {@code validate} 使用。
+     *
+     * @param days 保留天数
+     * @param name 配置名称
+     */
     private void validateDays(int days, String name) {
         if (days < 0 || days > 36_500) {
             throw new IllegalStateException("log-retention." + name + " must be between 0 and 36500");

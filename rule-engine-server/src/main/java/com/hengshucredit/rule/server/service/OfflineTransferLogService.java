@@ -21,6 +21,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
+/** 记录离线导入导出结果以及涉及的资源，供迁移后追溯。 */
 @Service
 @org.springframework.context.annotation.DependsOn("schemaSyncService")
 public class OfflineTransferLogService extends ServiceImpl<OfflineTransferLogMapper, OfflineTransferLog> {
@@ -36,10 +37,27 @@ public class OfflineTransferLogService extends ServiceImpl<OfflineTransferLogMap
         for (var rows = visibilityIndex.unindexed(); !rows.isEmpty(); rows = visibilityIndex.unindexed()) rows.forEach(this::indexVisibility);
     }
 
+    /**
+     * 记录本次离线导出的资源清单。
+     *
+     * @param roots 根节点
+     * @param exported 导出的资源
+     * @param operator 当前操作人标识
+     * @return 保存后的迁移日志主键
+     */
     public Long recordExport(List<TransferRootRequest> roots, ExportedPackage exported, String operator) {
         return recordExport(roots, exported.bundle(), Sha256Digests.bytes(exported.bytes()), operator);
     }
 
+    /**
+     * 记录本次离线导出的资源清单。
+     *
+     * @param roots 根节点
+     * @param bundle 配置包
+     * @param packageDigest 包摘要
+     * @param operator 当前操作人标识
+     * @return 保存后的迁移日志主键
+     */
     public Long recordExport(List<TransferRootRequest> roots, TransferBundle bundle, String packageDigest, String operator) {
         Map<String, Object> content = new LinkedHashMap<>();
         content.put("roots", roots == null ? List.of() : roots);
@@ -48,12 +66,29 @@ public class OfflineTransferLogService extends ServiceImpl<OfflineTransferLogMap
                 bundle.roots(), bundle.resources().size(), content, null);
     }
 
+    /**
+     * 记录导入内容与执行结果。
+     *
+     * @param bytes 原始字节序列
+     * @param result 用于保存计算结果的键值映射
+     * @param operator 当前操作人标识
+     * @param errorMessage 失败的具体说明
+     */
     public void recordImport(byte[] bytes, Map<String, Object> result, String operator, String errorMessage) {
         TransferBundleCodec.Decoded decoded = null;
         try { decoded = codec.decodeDeferred(bytes); } catch (RuntimeException ignored) { }
         recordDecodedImport(decoded, Sha256Digests.bytes(bytes), result, operator, errorMessage);
     }
 
+    /**
+     * 从已解码的迁移包生成导入记录。调用入口见 {@code recordImport}。
+     *
+     * @param decoded 解码后
+     * @param digest 用于核对内容一致性的摘要
+     * @param result 用于保存计算结果的键值映射
+     * @param operator 当前操作人标识
+     * @param errorMessage 失败的具体说明
+     */
     public void recordDecodedImport(TransferBundleCodec.Decoded decoded, String digest, Map<String,Object> result, String operator, String errorMessage) {
         List<String> roots = decoded == null ? List.of() : decoded.bundle().roots();
         int count = decoded == null ? 0 : decoded.bundle().resources().size();
@@ -69,16 +104,43 @@ public class OfflineTransferLogService extends ServiceImpl<OfflineTransferLogMap
                 digest, roots, count, content, errorMessage);
     }
 
+    /**
+     * 记录本次操作失败的状态及原因。
+     *
+     * @param operationType 操作类型
+     * @param roots 根节点
+     * @param operator 当前操作人标识
+     * @param errorMessage 失败的具体说明
+     */
     public void recordFailure(String operationType, List<TransferRootRequest> roots, String operator, String errorMessage) {
         List<String> keys = roots == null ? List.of() : roots.stream()
                 .map(root -> root.resourceType() + ":" + root.resourceId()).toList();
         saveLog(operationType, "FAILED", operator, null, keys, keys.size(), Map.of("roots", keys), errorMessage);
     }
 
+    /**
+     * 按操作人和资源权限分页读取迁移日志。
+     *
+     * @param pageNum 查询页码
+     * @param pageSize 每页返回的记录数
+     * @param operationType 操作类型
+     * @return 离线迁移日志的当前页记录和分页信息
+     */
     public IPage<OfflineTransferLog> page(int pageNum, int pageSize, String operationType) {
         return page(pageNum, pageSize, operationType, null, null, false);
     }
 
+    /**
+     * 按操作人和资源权限分页读取迁移日志。
+     *
+     * @param pageNum 查询页码
+     * @param pageSize 每页返回的记录数
+     * @param operationType 操作类型
+     * @param status 状态值
+     * @param keyword 用于模糊筛选的关键字
+     * @param summaryOnly 是否汇总仅
+     * @return 离线迁移日志的当前页记录和分页信息
+     */
     public IPage<OfflineTransferLog> page(int pageNum, int pageSize, String operationType,
                                           String status, String keyword, boolean summaryOnly) {
         LambdaQueryWrapper<OfflineTransferLog> query = new LambdaQueryWrapper<>();
@@ -98,6 +160,11 @@ public class OfflineTransferLogService extends ServiceImpl<OfflineTransferLogMap
         return page(new Page<>(pageNum, pageSize), query);
     }
 
+    /**
+     * 核对用户能否导出所选资源。
+     *
+     * @param exportLogId 导出日志主键
+     */
     public void requireExportPermissions(long exportLogId) {
         var refs = visibilityIndex.exportedResources(exportLogId);
         if (refs.isEmpty()) throw new com.hengshucredit.rule.server.security.ConsoleAccessDeniedException("配置包缺少可核对的资源索引");
@@ -108,6 +175,12 @@ public class OfflineTransferLogService extends ServiceImpl<OfflineTransferLogMap
         }
     }
 
+    /**
+     * 查询与迁移记录关联的血缘信息。
+     *
+     * @param logId 日志主键
+     * @return 与迁移记录关联的血缘信息
+     */
     public Map<String, Object> lineage(Long logId) {
         OfflineTransferLog log = getById(logId);
         if (log == null || log.getContentJson() == null || log.getContentJson().isBlank()) return emptyLineage();
@@ -123,6 +196,12 @@ public class OfflineTransferLogService extends ServiceImpl<OfflineTransferLogMap
         }
     }
 
+    /**
+     * 收集导出请求中明确选定的资源键。供 {@code recordDecodedImport} 使用。
+     *
+     * @param result 用于保存计算结果的键值映射，读取 {@code options}等字段
+     * @return 导出请求中明确选定的资源键列表，无可用值时返回 null
+     */
     private List<String> selectedKeys(Map<String, Object> result) {
         if (result == null) return null;
         Object options = result.get("options");
@@ -136,6 +215,13 @@ public class OfflineTransferLogService extends ServiceImpl<OfflineTransferLogMap
         return list.stream().map(String::valueOf).toList();
     }
 
+    /**
+     * 保留导出当时的血缘关系快照。供 {@code recordExport} 使用。
+     *
+     * @param bundle 配置包
+     * @param selectedKeys 所选键集合
+     * @return 包含{@code nodes}、{@code edges}、{@code startNode}字段的映射
+     */
     private Map<String, Object> lineageSnapshot(TransferBundle bundle, List<String> selectedKeys) {
         java.util.Set<String> selected = selectedKeys == null || selectedKeys.isEmpty()
                 ? bundle.resources().stream().map(TransferBundle.Resource::key).collect(java.util.stream.Collectors.toCollection(java.util.LinkedHashSet::new))
@@ -167,6 +253,12 @@ public class OfflineTransferLogService extends ServiceImpl<OfflineTransferLogMap
         return graph;
     }
 
+    /**
+     * 统一迁移日志中血缘数据的结构。供 {@code lineage} 使用。
+     *
+     * @param source 供读取或转换的源数据，读取 {@code nodes}、{@code edges}等字段
+     * @return 包含{@code nodes}、{@code edges}、{@code startNode}字段的映射
+     */
     @SuppressWarnings("unchecked")
     private Map<String, Object> normalizeLineage(Map<String, Object> source) {
         List<Map<String, Object>> nodes = source.get("nodes") instanceof List<?> list
@@ -183,6 +275,12 @@ public class OfflineTransferLogService extends ServiceImpl<OfflineTransferLogMap
         return result;
     }
 
+    /**
+     * 将迁移资源类型转换为血缘节点类型。供 {@code lineageSnapshot} 使用。
+     *
+     * @param type 用于选择处理分支的类型
+     * @return 图类型
+     */
     private String graphType(String type) {
         return switch (type) {
             case "DATABASE" -> "DB";
@@ -194,12 +292,30 @@ public class OfflineTransferLogService extends ServiceImpl<OfflineTransferLogMap
         };
     }
 
+    /**
+     * 在缺少可用关系时构造空图。供 {@code lineage} 使用。
+     *
+     * @return 包含{@code nodes}、{@code edges}、{@code startNode}字段的映射
+     */
     private Map<String, Object> emptyLineage() {
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("nodes", List.of()); result.put("edges", List.of()); result.put("startNode", null);
         return result;
     }
 
+    /**
+     * 保存本次迁移的操作记录。供 {@code recordExport} 使用。
+     *
+     * @param operationType 操作类型
+     * @param status 状态值
+     * @param operator 当前操作人标识
+     * @param digest 用于核对内容一致性的摘要
+     * @param roots 根节点
+     * @param count 条目数
+     * @param content 资源内容
+     * @param error 导致本次处理失败的异常
+     * @return 保存后的迁移日志主键
+     */
     private Long saveLog(String operationType, String status, String operator, String digest,
                          List<String> roots, int count, Map<String, Object> content, String error) {
         OfflineTransferLog log = new OfflineTransferLog();
@@ -210,6 +326,11 @@ public class OfflineTransferLogService extends ServiceImpl<OfflineTransferLogMap
         return log.getId();
     }
 
+    /**
+     * 为后续权限过滤登记迁移涉及的资源。供 {@code saveLog} 使用。
+     *
+     * @param log 本次操作的日志记录
+     */
     private void indexVisibility(OfflineTransferLog log) {
         var refs = new java.util.LinkedHashSet<String>();
         try {

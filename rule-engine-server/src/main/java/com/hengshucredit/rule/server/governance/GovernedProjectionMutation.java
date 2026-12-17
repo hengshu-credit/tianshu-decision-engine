@@ -6,8 +6,7 @@ import java.lang.annotation.RetentionPolicy;
 import java.lang.annotation.Target;
 
 /**
- * Marks legacy management endpoints that write effective projection tables
- * directly. External callers must use the governance draft API instead.
+ * 标记会直接改写生产业务表的旧管理接口，供请求拦截器识别并引导调用方改用审批草稿入口。
  */
 @Target(ElementType.METHOD)
 @Retention(RetentionPolicy.RUNTIME)

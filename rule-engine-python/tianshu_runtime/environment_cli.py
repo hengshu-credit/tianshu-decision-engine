@@ -1,4 +1,4 @@
-"""Local operator entry point for approved wheels, locked builds, verification and recovery."""
+"""运维命令入口。使用与运行时相同的环境目录、依赖审批规则和离线安装流程。"""
 
 import argparse
 import json
@@ -10,6 +10,9 @@ from tianshu_runtime.wheelhouse import CPU_PROFILES
 
 
 def main():
+    """从命令行读取共享状态目录、节点安装目录和解释器版本，并按子命令登记 Wheel、构建、列出、恢复或验证环境。
+    profiles 直接列出模板。其余操作按项目执行，恢复和验证使用版本 ID，结果以 JSON 写到标准输出。
+    """
     parser = argparse.ArgumentParser(description="管理受管 Python 环境和离线制品")
     parser.add_argument("--state", type=Path, default=Path(os.getenv("PYTHON_STATE_DIR", "/state")) / "environments")
     parser.add_argument("--installs", type=Path, help="节点本地安装目录，离线恢复可使用全新目录")

@@ -6,9 +6,16 @@ import com.hengshucredit.rule.model.entity.RuleBillingRecord;
 import com.hengshucredit.rule.model.entity.RuleBillingSummary;
 import org.apache.ibatis.annotations.*;
 
-/** Version-filtered totals come from attributed facts; the daily materialized totals remain unchanged. */
+/** 版本筛选后的账单从有执行归属的明细即时汇总，保留已物化的全量日汇总。 */
 @Mapper
 public interface RuleBillingVersionSummaryMapper {
+    /**
+     * 在服务端筛选后的明细中按日期、项目、目标、凭据和币种统计金额及调用次数。
+     *
+     * @param page 分页请求，包含页码和每页条数
+     * @param filters 已应用授权、规则版本及日期条件的明细查询
+     * @return 按日期降序排列的版本筛选结果页
+     */
     @Options(timeout = 120)
     @Select("""
             SELECT grouped.summary_date, grouped.project_id, grouped.project_code, grouped.billing_code,

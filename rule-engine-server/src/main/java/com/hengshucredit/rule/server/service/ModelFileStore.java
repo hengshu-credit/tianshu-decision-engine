@@ -45,13 +45,31 @@ public final class ModelFileStore {
     @Value("${rule-engine.model.local-file-cache-bytes:1073741824}")
     private long localFileCacheBytes;
 
+    /** 关闭本节点使用的模型文件缓存。 */
     @jakarta.annotation.PreDestroy
     void closeLocalCache() { largeFiles.close(); }
 
+    /**
+     * 使用默认配置完成模型文件的初始化。
+     *
+     * @param directory 文件所在目录
+     * @param fileLimit 文件限制
+     * @param cacheLimit 缓存限制
+     * @param security 安全
+     */
     public ModelFileStore(String directory, long fileLimit, long cacheLimit, UploadSecurity security) {
         this(directory, fileLimit, cacheLimit, security, null);
     }
 
+    /**
+     * 初始化模型文件所需的协作组件。
+     *
+     * @param directory 文件所在目录
+     * @param fileLimit 文件限制
+     * @param cacheLimit 缓存限制
+     * @param security 安全
+     * @param shared SFTP对象存储组件
+     */
     @org.springframework.beans.factory.annotation.Autowired
     public ModelFileStore(@Value("${rule-engine.model.storage-directory:./data/model-files}") String directory,
                           @Value("${rule-engine.model.max-file-size-bytes:268435456}") long fileLimit,
@@ -64,8 +82,27 @@ public final class ModelFileStore {
         this.security = security;
     }
 
+    /**
+     * 判断是否为引用。
+     *
+     * @param value 待处理的原值
+     * @return 是否为引用
+     */
     public static boolean isReference(String value) { return value != null && value.startsWith(PREFIX); }
 
+    /**
+     * 读取模型原始字节。调用入口见 {@code ModelVersionTestService.load}。
+     *
+     * @param store 存储
+     * @param owner 资源归属方
+     * @param filename 文件名
+     * @param format 格式，分支判断包括{@code PMML}
+     * @param content 资源内容
+     * @param digest 用于核对内容一致性的摘要
+     * @return 原始内容的字节数组
+     * @throws IllegalStateException 未配置模型文件仓库
+     * @throws IllegalArgumentException 模型文件与版本格式不一致
+     */
     public static byte[] bytes(ModelFileStore store, Long owner, String filename, String format, String content, String digest) {
         if (store == null) {
             if (isReference(content)) throw new IllegalStateException("未配置模型文件仓库");
@@ -79,6 +116,13 @@ public final class ModelFileStore {
         return store.model(owner, name, content, digest);
     }
 
+    /**
+     * 计算模型内容摘要。调用入口见 {@code install}。
+     *
+     * @param content 资源内容
+     * @return 模型内容摘要
+     * @throws IllegalArgumentException 模型文件标识无效
+     */
     public static String contentDigest(String content) {
         if (!isReference(content)) return Sha256Digests.bytes(legacyBytes(content));
         if (!KEY.matcher(content.substring(PREFIX.length())).matches()) throw new IllegalArgumentException("模型文件标识无效");
@@ -86,6 +130,13 @@ public final class ModelFileStore {
         return content.substring(start, start + 64);
     }
 
+    /**
+     * 读取旧存储格式的文件内容。供 {@code bytes} 使用。
+     *
+     * @param content 资源内容
+     * @return 按所选存储位置读取的文件原始字节
+     * @throws IllegalArgumentException 模型内容为空
+     */
     private static byte[] legacyBytes(String content) {
         if (content == null) throw new IllegalArgumentException("模型内容为空");
         try { return Base64.getDecoder().decode(content); }
@@ -95,6 +146,14 @@ public final class ModelFileStore {
         }
     }
 
+    /**
+     * 读取当前快照绑定的字节内容。调用入口见 {@code checkedSnapshot}。
+     *
+     * @param store 存储
+     * @param snapshot 本次操作所依据的快照
+     * @return 按所选存储位置读取的文件原始字节
+     * @throws IllegalStateException 未配置版本制品仓库
+     */
     public static byte[] snapshotBytes(ModelFileStore store, Map<String, Object> snapshot) {
         if (snapshot.get("packageFile") instanceof String file) {
             if (store == null) throw new IllegalStateException("未配置版本制品仓库");
@@ -103,7 +162,14 @@ public final class ModelFileStore {
         return Base64.getDecoder().decode(String.valueOf(snapshot.get("packageContent")));
     }
 
-    /** 历史快照外移后仍按原序列化内容验证原配置摘要，保持已发布制品的归因。 */
+    /**
+     * 历史快照外移后仍按原序列化内容验证原配置摘要，保持已发布制品的归因。
+     *
+     * @param store 存储
+     * @param json JSON原文
+     * @param expected 预期值
+     * @return 通过文件引用核对的快照内容
+     */
     public static Map<String,Object> checkedSnapshot(ModelFileStore store, String json, String expected) {
         if (json == null || expected == null) throw new IllegalArgumentException("缺少模型版本快照");
         // 旧快照的 packageContent 可能超过普通 JSON 字符串读取上限。
@@ -119,12 +185,36 @@ public final class ModelFileStore {
         throw new IllegalArgumentException("模型版本执行快照摘要校验失败");
     }
 
+    /**
+     * 确定模型文件所属的存储范围。供 {@code model} 使用。
+     *
+     * @param projectId 本次访问资源所属的项目主键
+     * @return 模型文件所属的存储范围
+     */
     private static String scope(Long projectId) { return "models/" + (projectId == null ? 0L : projectId); }
 
+    /**
+     * 验收模型文件并取得不可变引用。调用入口见 {@code ingestConfiguration}。
+     *
+     * @param projectId 本次访问资源所属的项目主键
+     * @param filename 文件名
+     * @param bytes 原始字节序列
+     * @return 用于持久化的模型文件引用
+     */
     public String accept(Long projectId, String filename, byte[] bytes) {
         return saveOriginal(projectId, filename, bytes, false);
     }
 
+    /**
+     * 接收Python模型包并核验文件内容。调用入口见 {@code RuleModelService.buildUploadSnapshot}。
+     *
+     * @param owner 资源归属方
+     * @param filename 文件名
+     * @param staged 暂存的数据
+     * @return 用于持久化的模型文件引用
+     * @throws IllegalArgumentException Python 模型包格式或大小无效
+     * @throws IOException 读取历史模型原件失败
+     */
     public String acceptPython(Long owner, String filename, PythonUploadStore.Verified staged) throws IOException {
         UploadSecurity.filename(filename);
         if (!ModelFileFormat.PYTHON.equals(ModelFileFormat.detect(filename)) || staged.size() > fileLimit)
@@ -147,12 +237,28 @@ public final class ModelFileStore {
         return ref;
     }
 
-    /** 冻结版本或数据库历史记录可复用已扫描的同摘要文件；外部新上传始终重新扫描。 */
+    /**
+     * 冻结版本或数据库历史记录可复用已扫描的同摘要文件；外部新上传始终重新扫描。
+     *
+     * @param projectId 本次访问资源所属的项目主键
+     * @param filename 文件名
+     * @param bytes 原始字节序列
+     * @return 来源快照
+     */
     public String fromSnapshot(Long projectId, String filename, byte[] bytes) {
         return saveOriginal(projectId, filename, bytes, true);
     }
 
-    /** 制品解码已验证原件摘要。目标安装已有相同原件时只校验存储，不展开第二份模型权重。 */
+    /**
+     * 制品解码已验证原件摘要。目标安装已有相同原件时只校验存储，不展开第二份模型权重。
+     *
+     * @param projectId 本次访问资源所属的项目主键
+     * @param filename 文件名
+     * @param length 数据长度
+     * @param digest 用于核对内容一致性的摘要
+     * @param source 在需要时提供值的回调
+     * @return 来源已核验快照
+     */
     public String fromVerifiedSnapshot(Long projectId, String filename, int length, String digest,
                                        java.util.function.Supplier<byte[]> source) {
         UploadSecurity.filename(filename);
@@ -171,6 +277,16 @@ public final class ModelFileStore {
         return accept(projectId, filename, original);
     }
 
+    /**
+     * 检查并保存模型原件，返回持久化使用的存储标识。供 {@code accept} 使用。
+     *
+     * @param projectId 本次访问资源所属的项目主键
+     * @param filename 文件名
+     * @param bytes 原始字节序列
+     * @param trustedSnapshot 是否可信快照
+     * @return 用于持久化的模型文件引用
+     * @throws IllegalArgumentException 模型大小超过限制或为空
+     */
     private String saveOriginal(Long projectId, String filename, byte[] bytes, boolean trustedSnapshot) {
         UploadSecurity.filename(filename);
         if (bytes.length == 0 || bytes.length > fileLimit) throw new IllegalArgumentException("模型大小超过限制或为空");
@@ -186,13 +302,23 @@ public final class ModelFileStore {
         return reference;
     }
 
-    /** 用小样本确认当前节点的 ClamD 能处理 INSTREAM，导入时仍独立扫描每个原件。 */
+    /**
+     * 用小样本确认当前节点的 ClamD 能处理 INSTREAM，导入时仍独立扫描每个原件。
+     *
+     * @return 扫描问题，无可用值时返回 null
+     */
     public String importScanIssue() {
         var probe = security.scan("tianshu-upload-readiness".getBytes(StandardCharsets.US_ASCII));
         if ("CLEAN".equals(probe.status())) return null;
         return "模型扫描服务未就绪：" + probe.message() + "。请核对 ClamD、病毒库与服务端连接后重新预检。";
     }
 
+    /**
+     * 在文件落库前执行安全检查。供 {@code saveOriginal} 使用。
+     *
+     * @param filename 文件名
+     * @param bytes 原始字节序列
+     */
     private void screen(String filename, byte[] bytes) {
         if (bytes.length == 0 || bytes.length > fileLimit) throw new IllegalArgumentException("模型文件大小无效");
         var result = security.scan(bytes);
@@ -207,7 +333,12 @@ public final class ModelFileStore {
         }
     }
 
-    /** 外来迁移包只能携带原件，本机存储定位符不能从迁移包导入。 */
+    /**
+     * 外来迁移包只能携带原件，本机存储定位符不能从迁移包导入。
+     *
+     * @param cfg 配置
+     * @param owner 资源归属方
+     */
     public void ingestConfiguration(Map<String, Object> cfg, Long owner) {
         cfg.remove("_modelContentVersionId");
         if (!(cfg.get("modelContent") instanceof String data) || isReference(data)) {
@@ -217,6 +348,14 @@ public final class ModelFileStore {
         ingestConfiguration(cfg, owner, legacyBytes(data));
     }
 
+    /**
+     * 导入配置中携带的文件并建立存储引用。
+     *
+     * @param cfg 配置
+     * @param owner 资源归属方
+     * @param bytes 原始字节序列
+     * @throws IllegalArgumentException 模型迁移原件超过上传大小上限
+     */
     public void ingestConfiguration(Map<String,Object> cfg, Long owner, byte[] bytes) {
         if (bytes.length > fileLimit) throw new IllegalArgumentException("模型迁移原件超过上传大小上限");
         checkDigest(bytes, (String) cfg.get("modelDigest"));
@@ -226,6 +365,11 @@ public final class ModelFileStore {
         cfg.put("modelFileSize", (long) bytes.length);
     }
 
+    /**
+     * 检查嵌入配置的模型内容。调用入口见 {@code importLegacyFile}。
+     *
+     * @param pack 打包
+     */
     public void screenEmbeddedModels(DecisionArtifactPackage pack) {
         for (var c : pack.getComponents().values()) {
             if ("MODEL".equals(c.getMetadata().get("resourceType"))) {
@@ -241,6 +385,13 @@ public final class ModelFileStore {
         }
     }
 
+    /**
+     * 获取制品可传输的实际文件内容。调用入口见 {@code ModelFileMigration.artifacts}。
+     *
+     * @param pack 打包
+     * @param bytes 原始字节序列
+     * @return 制品内容的字节数组
+     */
     public byte[] artifactContent(DecisionArtifactPackage pack, byte[] bytes) {
         if (!hasStoredModels(pack)) return bytes;
         String digest = Sha256Digests.bytes(bytes);
@@ -250,20 +401,50 @@ public final class ModelFileStore {
         return ref.getBytes(StandardCharsets.UTF_8);
     }
 
+    /**
+     * 判断制品内容是否引用独立存储的模型文件。供 {@code artifactContent} 使用。
+     *
+     * @param pack 打包
+     * @return 制品内容是否引用独立存储的模型文件
+     */
     private boolean hasStoredModels(DecisionArtifactPackage pack) {
         return pack.getComponents().values().stream().anyMatch(c -> "MODEL".equals(c.getMetadata().get("resourceType"))
                 || c.getPath().startsWith("resources/versions/MODEL-")
                 || c.getPath().startsWith("resources/versions/MODEL_OUTPUT-"));
     }
 
+    /**
+     * 判断制品是否使用共享文件存储。
+     *
+     * @param pack 打包
+     * @return 制品是否使用共享文件存储
+     */
     public boolean storesSharedArchive(DecisionArtifactPackage pack) { return shared != null && hasStoredModels(pack); }
 
+    /**
+     * 将归档内容写入共享存储。
+     *
+     * @param pack 打包
+     * @param archive 归档
+     * @param digest 用于核对内容一致性的摘要
+     * @param length 数据长度
+     * @return 归档的字节数组
+     */
     public byte[] storeArchive(DecisionArtifactPackage pack, Path archive, String digest, int length) {
         String ref = key("packages", "snapshot.zip", digest);
         shared.putArchive(ref, digest, archive, length);
         return ref.getBytes(StandardCharsets.UTF_8);
     }
 
+    /**
+     * 读取模型原件。调用入口见 {@code bytes}。
+     *
+     * @param projectId 本次访问资源所属的项目主键
+     * @param fileName 文件名
+     * @param content 资源内容
+     * @param expectedDigest 预期摘要
+     * @return 模型的字节数组
+     */
     public byte[] model(Long projectId, String fileName, String content, String expectedDigest) {
         if (content == null || content.isBlank()) throw new IllegalArgumentException("模型文件内容为空");
         if (!isReference(content)) {
@@ -276,7 +457,13 @@ public final class ModelFileStore {
         return verifiedRead(content, expectedDigest);
     }
 
-    /** 治理快照只需验证原件归属及摘要，不展开归档也不在堆上构造完整副本。 */
+    /**
+     * 治理快照只需验证原件归属及摘要，不展开归档也不在堆上构造完整副本。
+     *
+     * @param projectId 本次访问资源所属的项目主键
+     * @param ref 需要定位的资源引用
+     * @param expected 预期值
+     */
     public void verifyPythonReference(Long projectId, String ref, String expected) {
         if (!isReference(ref) || !ref.startsWith(PREFIX + scope(projectId) + "/")
                 || !ModelFileFormat.PYTHON.equals(ModelFileFormat.detect(ref)) || !contentDigest(ref).equals(expected))
@@ -298,6 +485,15 @@ public final class ModelFileStore {
         }
     }
 
+    /**
+     * 将模型引用迁移到目标位置。调用入口见 {@code ModelFileMigration.models}。
+     *
+     * @param owner 资源归属方
+     * @param filename 文件名
+     * @param content 资源内容
+     * @param digest 用于核对内容一致性的摘要
+     * @return 迁移后的内容或文件引用
+     */
     public String relocate(Long owner, String filename, String content, String digest) {
         if (isReference(content)) {
             model(owner, filename, content, digest);
@@ -308,29 +504,65 @@ public final class ModelFileStore {
         return fromSnapshot(owner, filename, original);
     }
 
+    /**
+     * 将决策制品包写入文件存储。调用入口见 {@code ModelFileMigration.snapshots}。
+     *
+     * @param bytes 原始字节序列
+     * @return 制品包对应的存储标识
+     */
     public String savePackage(byte[] bytes) {
         String reference = key("packages", "snapshot.zip", Sha256Digests.bytes(bytes));
         install(reference, bytes);
         return reference;
     }
 
+    /**
+     * 按制品引用读取完整包内容。调用入口见 {@code snapshotBytes}。
+     *
+     * @param value 待处理的原值
+     * @param digest 用于核对内容一致性的摘要
+     * @return 按所选存储位置读取的文件原始字节
+     * @throws IllegalArgumentException 模型制品引用类型无效
+     */
     public byte[] packageBytes(String value, String digest) {
         if (!isReference(value)) return Base64.getDecoder().decode(value);
         if (!value.startsWith(PREFIX + "packages/")) throw new IllegalArgumentException("模型制品引用类型无效");
         return verifiedRead(value, digest);
     }
 
+    /**
+     * 查找制品实际使用的文件。调用入口见 {@code hydrated}。
+     *
+     * @param stored 已保存的值
+     * @param digest 用于核对内容一致性的摘要
+     * @return 制品的字节数组
+     */
     public byte[] resolveArtifact(byte[] stored, String digest) {
         if (stored == null || stored.length > 512 || stored.length < PREFIX.length() || stored[0] != 't') return stored;
         String ref = new String(stored, StandardCharsets.UTF_8);
         return isReference(ref) ? packageBytes(ref, digest) : stored;
     }
 
+    /**
+     * 将文件内容还原到需要真实字节的制品对象中。
+     *
+     * @param store 存储
+     * @param artifact 冻结的规则制品与摘要
+     * @return 决策制品
+     */
     public static DecisionArtifact hydrated(ModelFileStore store, DecisionArtifact artifact) {
         if (store != null && artifact != null) artifact.setPackageContent(store.resolveArtifact(artifact.getPackageContent(), artifact.getPackageDigest()));
         return artifact;
     }
 
+    /**
+     * 依据文件标识生成本地缓存键。供 {@code savePackage} 使用。
+     *
+     * @param directory 文件所在目录
+     * @param filename 文件名
+     * @param digest 用于核对内容一致性的摘要
+     * @return 用于区分模型文件的键
+     */
     private static String key(String directory, String filename, String digest) {
         int dot = filename.toLowerCase(Locale.ROOT).endsWith(".tar.gz") ? filename.length() - 7 : filename.lastIndexOf('.');
         String stem = filename.substring(0, dot).replaceAll("[^\\p{L}\\p{N}_.-]", "_");
@@ -339,6 +571,14 @@ public final class ModelFileStore {
         return PREFIX + directory + "/" + digest.substring(0, 2) + "/" + stem + "--" + digest + filename.substring(dot).toLowerCase(Locale.ROOT);
     }
 
+    /**
+     * 将存储标识解析为本地路径。供 {@code install} 使用。
+     *
+     * @param reference 当前字段或资源引用
+     * @return 解析得到的本地文件路径
+     * @throws IllegalArgumentException 模型文件标识无效
+     * @throws IllegalStateException 模型存储目录包含符号链接
+     */
     private Path path(String reference) {
         String key = reference.substring(PREFIX.length());
         if (!KEY.matcher(key).matches()) throw new IllegalArgumentException("模型文件标识无效");
@@ -349,6 +589,13 @@ public final class ModelFileStore {
         return target;
     }
 
+    /**
+     * 安装通过校验的文件副本。供 {@code savePackage} 使用。
+     *
+     * @param reference 当前字段或资源引用
+     * @param bytes 原始字节序列
+     * @throws IllegalStateException 写入失败或本地存储卷不支持同目录原子重命名
+     */
     private void install(String reference, byte[] bytes) {
         if (shared != null) {
             shared.put(reference, contentDigest(reference), bytes);
@@ -383,6 +630,14 @@ public final class ModelFileStore {
         } catch (IOException e) { throw new IllegalStateException("写入模型存储失败", e); }
     }
 
+    /**
+     * 读取文件并核对其内容摘要。供 {@code model} 使用。
+     *
+     * @param ref 需要定位的资源引用
+     * @param expected 预期值
+     * @return 已核验读取的字节数组
+     * @throws IllegalStateException 模型文件缺失或无法读取
+     */
     private byte[] verifiedRead(String ref, String expected) {
         String digest = contentDigest(ref);
         checkExpected(expected, digest);
@@ -418,13 +673,29 @@ public final class ModelFileStore {
         } catch (IOException e) { throw new IllegalStateException("模型文件缺失或无法读取：" + ref, e); }
     }
 
+    /**
+     * 读取模型文件的原始字节。供 {@code ensureShared} 使用。
+     *
+     * @param ref 需要定位的资源引用
+     * @param limit 本次读取的数量上限
+     * @return 文件的字节数组
+     * @throws IllegalArgumentException 文件超出读取上限
+     * @throws IOException 读取历史模型原件失败
+     */
     private byte[] readFile(String ref, long limit) throws IOException {
         Path source = path(ref);
         if (Files.size(source) > limit) throw new IllegalArgumentException("文件超出读取上限");
         return Files.readAllBytes(source);
     }
 
-    /** Explicit migration reads through to storage even if a JVM has already warmed its cache. */
+    /**
+     * 确认当前文件可以从共享存储读取。
+     * Explicit migration reads through to storage even if a JVM has already warmed its cache.
+     * <p>调用入口见 {@code ModelFileMigration.ensureModel}。
+     *
+     * @param ref 需要定位的资源引用
+     * @param expected 预期值
+     */
     public void ensureShared(String ref, String expected) {
         if (!isReference(ref)) throw new IllegalArgumentException("缺少不可变文件引用");
         String digest = contentDigest(ref);
@@ -440,11 +711,26 @@ public final class ModelFileStore {
         } catch (IOException e) { throw new IllegalStateException("迁移时无法读取旧模型卷：" + ref, e); }
     }
 
+    /**
+     * 核对文件与预期摘要是否相符。供 {@code ensureShared} 使用。
+     *
+     * @param expected 预期值
+     * @param digest 用于核对内容一致性的摘要
+     * @throws IllegalArgumentException 模型引用与保存摘要不一致
+     */
     private static void checkExpected(String expected, String digest) {
         if (expected != null && !expected.isBlank() && !digest.equalsIgnoreCase(expected))
             throw new IllegalArgumentException("模型引用与保存摘要不一致");
     }
 
+    /**
+     * 导入旧版本保存在本机的模型文件。供 {@code ensureShared} 使用。
+     *
+     * @param ref 需要定位的资源引用
+     * @param digest 用于核对内容一致性的摘要
+     * @param limit 本次读取的数量上限
+     * @throws IOException 读取历史模型原件失败
+     */
     private void importLegacyFile(String ref, String digest, long limit) throws IOException {
         if (shared.restoreFromDatabase(ref, digest, limit)) return;
         byte[] bytes = readFile(ref, limit);
@@ -459,12 +745,24 @@ public final class ModelFileStore {
         shared.put(ref, digest, bytes);
     }
 
+    /**
+     * 校验文件摘要格式和内容一致性。供 {@code model} 使用。
+     *
+     * @param bytes 原始字节序列
+     * @param digest 用于核对内容一致性的摘要
+     * @throws IllegalArgumentException 模型文件内容摘要校验失败
+     */
     private static void checkDigest(byte[] bytes, String digest) {
         if (digest != null && !digest.isBlank() && !digest.equalsIgnoreCase(Sha256Digests.bytes(bytes))) {
             throw new IllegalArgumentException("模型文件内容摘要校验失败");
         }
     }
 
+    /**
+     * 校验PMML可独立加载，避免依赖额外文件。供 {@code screen} 使用。
+     *
+     * @param bytes 原始字节序列
+     */
     private static void requireStandalonePmml(byte[] bytes) {
         XMLInputFactory factory = XMLInputFactory.newFactory();
         factory.setProperty(XMLInputFactory.SUPPORT_DTD, false);

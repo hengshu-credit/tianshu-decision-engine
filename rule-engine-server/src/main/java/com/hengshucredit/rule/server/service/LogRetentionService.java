@@ -39,11 +39,16 @@ public class LogRetentionService {
     private final AtomicBoolean running = new AtomicBoolean();
     private volatile Map<String, Object> lastRun = Map.of("lastRunStatus", "NOT_RUN");
 
+    /** 启动时检查日志清理条件。 */
     @PostConstruct
     public void validateConfiguration() {
         properties.validate();
     }
 
+    /**
+     * 分批清除超过保留期且允许清理的日志。由调度器按配置周期触发。
+     * 数据库操作或清理锁失败时记录任务诊断，释放锁失败的连接不会回到连接池。
+     */
     @Scheduled(fixedDelayString = "${rule-engine.log-retention.interval-ms:86400000}")
     public void cleanup() {
         if (!properties.isEnabled()) return;
@@ -80,6 +85,11 @@ public class LogRetentionService {
         }
     }
 
+    /**
+     * 查看清理策略和最近运行情况。
+     *
+     * @return 各类日志保留期限及清理状态
+     */
     public Map<String, Object> snapshot() {
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("enabled", properties.isEnabled());
@@ -92,6 +102,14 @@ public class LogRetentionService {
         return result;
     }
 
+    /**
+     * 获取当前清理任务的并发保护。供 {@code cleanup} 使用。
+     *
+     * @param connection 当前操作使用的连接
+     * @param operation 当前执行的操作
+     * @return 本次操作是否成功
+     * @throws SQLException 访问清理锁或索引元数据失败
+     */
     private boolean lockOperation(Connection connection, String operation) throws SQLException {
         try (PreparedStatement statement = connection.prepareStatement("SELECT " + operation)) {
             statement.setQueryTimeout(properties.getQueryTimeoutSeconds());
@@ -104,6 +122,16 @@ public class LogRetentionService {
         }
     }
 
+    /**
+     * 删除指定时间范围内符合条件的记录。供 {@code cleanup} 使用。
+     *
+     * @param connection 当前操作使用的连接
+     * @param run 运行
+     * @param key 查找或写入时使用的键
+     * @param table 目标表
+     * @param timeColumn 时间列
+     * @param days 保留天数
+     */
     private void delete(Connection connection, Run run, String key, String table, String timeColumn, int days) {
         if (days <= 0) return;
         try {
@@ -131,6 +159,15 @@ public class LogRetentionService {
         }
     }
 
+    /**
+     * 检查目标表是否具备按时间分批删除所需的索引。供 {@code delete} 使用。
+     *
+     * @param connection 当前操作使用的连接
+     * @param table 目标表
+     * @param column 字段列名
+     * @return 目标表是否具备按时间分批删除所需的索引
+     * @throws SQLException 访问清理锁或索引元数据失败
+     */
     private boolean hasTimeIndex(Connection connection, String table, String column) throws SQLException {
         try (PreparedStatement statement = connection.prepareStatement(
                 "SELECT COUNT(*) FROM information_schema.statistics WHERE table_schema = DATABASE()"
@@ -144,12 +181,20 @@ public class LogRetentionService {
         }
     }
 
+    /** 日志保留使用的运行。 */
     private static final class Run {
         private final LocalDateTime startedAt = LocalDateTime.now();
         private final Map<String, Long> deleted = new LinkedHashMap<>();
         private final Map<String, String> failures = new LinkedHashMap<>();
         private final List<String> limited = new ArrayList<>();
 
+        /**
+         * 查看清理策略和最近运行情况。
+         *
+         * @param status 状态值
+         * @param finishedAt 已结束的时间
+         * @return 各类日志保留期限及清理状态
+         */
         private Map<String, Object> snapshot(String status, LocalDateTime finishedAt) {
             Map<String, Object> result = new LinkedHashMap<>();
             result.put("lastRunAt", startedAt);
@@ -162,6 +207,11 @@ public class LogRetentionService {
         }
     }
 
+    /**
+     * 读取当前日志类别采用的保留天数。供 {@code cleanup} 使用。
+     *
+     * @return 包含{@code authAccessLog}字段的映射
+     */
     private Map<String, Integer> retentionDays() {
         Map<String, Integer> days = new LinkedHashMap<>();
         days.put("authAccessLog", properties.getAuthAccessLogDays());

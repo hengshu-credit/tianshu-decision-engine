@@ -15,6 +15,7 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 
+/** 在导入或部署前对照目标运行环境核验版本、内嵌模型、外部函数与设备要求，分别汇总错误和警告。 */
 @Service
 public class RuntimeCompatibilityService {
     @Resource private ModelFileStore modelFiles;
@@ -31,6 +32,12 @@ public class RuntimeCompatibilityService {
     @Resource
     private ModelArtifactValidator modelArtifactValidator;
 
+    /**
+     * 检查 Java 及各模型引擎要求，核验 Python 绑定与节点就绪、原生函数可见性及 CUDA 能力。
+     *
+     * @param artifactPackage 已组装的决策制品包
+     * @return 阻断错误和兼容提示组成的报告
+     */
     public CompatibilityReport validate(DecisionArtifactPackage artifactPackage) {
         if (modelFiles != null) modelFiles.screenEmbeddedModels(artifactPackage);
         List<String> errors = new ArrayList<>();
@@ -81,6 +88,12 @@ public class RuntimeCompatibilityService {
         return new CompatibilityReport(errors, warnings);
     }
 
+    /**
+     * 在目标运行时验证模型字节与实际字段。ONNX 使用节点元数据和设备配置，校验失败时记录组件路径。
+     *
+     * @param component 当前处理的制品组件
+     * @param errors 累计阻止制品启用的错误
+     */
     private void validateEmbeddedModel(DecisionArtifactPackage.Component component,
                                        List<String> errors) {
         if (modelArtifactValidator == null) {
@@ -112,6 +125,12 @@ public class RuntimeCompatibilityService {
         }
     }
 
+    /**
+     * 从模型字段声明提取调用名，拒绝空白字段名。
+     *
+     * @param value 模型输入或输出字段定义
+     * @return 按声明顺序保留的字段名称列表
+     */
     private List<String> fieldNames(Object value) {
         if (!(value instanceof List<?> fields)) return Collections.emptyList();
         List<String> names = new ArrayList<>();
@@ -125,6 +144,13 @@ public class RuntimeCompatibilityService {
         return names;
     }
 
+    /**
+     * 按输入或输出区段提取 ONNX 节点原名，缺失区段或非法节点名会中止校验。
+     *
+     * @param metadata 模型保存的节点元数据
+     * @param section inputs或outputs区段名
+     * @return 声明的原生节点名列表
+     */
     private List<String> nodeNames(Map<String, Object> metadata, String section) {
         Object nodesValue = metadata.get(section);
         if (!(nodesValue instanceof Map<?, ?> nodes)) {
@@ -140,16 +166,34 @@ public class RuntimeCompatibilityService {
         return names;
     }
 
+    /**
+     * 兼容运行配置已反序列化为对象或仍为 JSON 文本的情况。
+     *
+     * @param value 模型配置原值
+     * @return 解析后的运行参数，空值返回空映射
+     */
     private Map<String, Object> parseMap(Object value) {
         if (value instanceof Map<?, ?>) return asMap(value);
         return value == null ? Collections.emptyMap() : CanonicalJson.readMap(value.toString());
     }
 
+    /**
+     * 在读取嵌套配置前取得映射视图。
+     *
+     * @param value 组件中的嵌套属性
+     * @return 原始映射，非对象时返回空映射
+     */
     @SuppressWarnings("unchecked")
     private Map<String, Object> asMap(Object value) {
         return value instanceof Map<?, ?> map ? (Map<String, Object>) map : Collections.emptyMap();
     }
 
+    /**
+     * 核验目标部署能否找到指定 Java 类或 Spring Bean 及其公开方法，失败时追加兼容性问题。
+     *
+     * @param component 当前处理的制品组件
+     * @param errors 累计阻止制品启用的错误
+     */
     private void validateRuntimeFunction(DecisionArtifactPackage.Component component,
                                          List<String> errors) {
         Map<String, Object> function = CanonicalJson.readMap(component.getContent());
@@ -173,6 +217,13 @@ public class RuntimeCompatibilityService {
         }
     }
 
+    /**
+     * 在运行时能力检查中按名称探测公开方法，实际执行仍需单独进行绑定和授权。
+     *
+     * @param type 目标类或Bean运行时类
+     * @param name 所需方法名称
+     * @return 是否存在同名公开方法
+     */
     private boolean hasMethod(Class<?> type, String name) {
         if (type == null || name == null || name.isBlank()) return false;
         for (Method method : type.getMethods()) {
@@ -181,6 +232,15 @@ public class RuntimeCompatibilityService {
         return false;
     }
 
+    /**
+     * 如清单声明了组件版本则要求与目标一致，差异写入错误列表。
+     *
+     * @param metadata 制品级运行要求
+     * @param key 依赖版本字段名
+     * @param current 目标运行时版本
+     * @param label 诊断中显示的依赖名称
+     * @param errors 累计阻止制品启用的错误
+     */
     private void requireVersion(Map<String, Object> metadata, String key, String current,
                                 String label, List<String> errors) {
         Object required = metadata.get(key);
@@ -189,39 +249,85 @@ public class RuntimeCompatibilityService {
         }
     }
 
+    /**
+     * 读取清单中的版本数值，未提供数字时采用指定值。
+     *
+     * @param value 清单中的版本字段
+     * @param fallback 后备版本数
+     * @return 整型版本数或后备值
+     */
     private int number(Object value, int fallback) {
         return value instanceof Number number ? number.intValue() : fallback;
     }
 
+    /**
+     * 读取可选模型和函数属性，保留缺失语义。
+     *
+     * @param value 待解析的元数据字段
+     * @return 属性文本，原值为空时仍为空
+     */
     private String text(Object value) {
         return value == null ? null : value.toString();
     }
 
+    /** 表示一次目标运行环境兼容性检查，将阻断错误与非阻断警告分开提供。 */
     public static final class CompatibilityReport {
         private final List<String> errors;
         private final List<String> warnings;
 
+        /**
+         * 复制诊断列表以固定本次校验结论。
+         *
+         * @param errors 累计阻止制品启用的错误
+         * @param warnings 允许继续但需关注的提示
+         */
         public CompatibilityReport(List<String> errors, List<String> warnings) {
             this.errors = List.copyOf(errors);
             this.warnings = List.copyOf(warnings);
         }
 
+        /**
+         * 无需记录额外诊断时构造通过结果。
+         *
+         * @return 错误和警告均为空的兼容报告
+         */
         public static CompatibilityReport compatible() {
             return new CompatibilityReport(Collections.emptyList(), Collections.emptyList());
         }
 
+        /**
+         * 单个阻断原因已足以拒绝部署时构造失败报告。
+         *
+         * @param error 导致不兼容的具体原因
+         * @return 仅含该错误的报告
+         */
         public static CompatibilityReport incompatible(String error) {
             return new CompatibilityReport(Collections.singletonList(error), Collections.emptyList());
         }
 
+        /**
+         * 在持久化或激活前判断能否继续，警告本身不阻止操作。
+         *
+         * @return 没有阻断错误时返回真
+         */
         public boolean isCompatible() {
             return errors.isEmpty();
         }
 
+        /**
+         * 供调用方定位部署前必须处理的问题。
+         *
+         * @return 只读的兼容性错误列表
+         */
         public List<String> getErrors() {
             return errors;
         }
 
+        /**
+         * 展示可接受但需要关注的运行环境差异。
+         *
+         * @return 只读的兼容性警告列表
+         */
         public List<String> getWarnings() {
             return warnings;
         }

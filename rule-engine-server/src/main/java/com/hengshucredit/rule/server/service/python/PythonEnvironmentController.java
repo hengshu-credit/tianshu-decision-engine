@@ -9,6 +9,7 @@ import com.hengshucredit.rule.server.service.RuleModelService;
 import org.springframework.web.bind.annotation.*;
 import java.util.List;
 
+/** 控制台管理 Python 环境的入口。构建提交给运行时，发布、退役和模型迁移交给治理流程审批。 */
 @RestController
 @RequestMapping("/api/rule/python-environment")
 public class PythonEnvironmentController {
@@ -18,6 +19,14 @@ public class PythonEnvironmentController {
     private final PythonEnvironmentRegistry registry;
     @jakarta.annotation.Resource private PythonEnvironmentMigrations migrations;
 
+    /**
+     * 装配环境查询、构建和治理入口，项目权限在调用运行时前校验。
+     *
+     * @param runtime 调用受管Python运行时的客户端
+     * @param projects 项目范围和操作权限校验器
+     * @param models 模型配置和版本服务
+     * @param registry 环境登记与审批适配器
+     */
     public PythonEnvironmentController(PythonRuntimeClient runtime, ConsoleProjectAccess projects, RuleModelService models, PythonEnvironmentRegistry registry) {
         this.runtime = runtime;
         this.projects = projects;
@@ -25,6 +34,13 @@ public class PythonEnvironmentController {
         this.registry = registry;
     }
 
+    /**
+     * 从运行时目录同步环境版本，按项目权限和审批状态筛选。
+     *
+     * @param projectId 所属项目主键，全局资源为空
+     * @param includeCandidates 是否同时列出候选及已退役的版本
+     * @return 可见的环境清单及其当前治理状态
+     */
     @GetMapping("/list")
     @RequirePermission("model:view")
     public ApiResponse<JSONArray> list(@RequestParam(required = false) Long projectId,
@@ -32,6 +48,13 @@ public class PythonEnvironmentController {
         check("model:view", projectId);
         return ApiResponse.ok(registry.observe(projectId,runtime.catalog(projectId),includeCandidates));
     }
+    /**
+     * 在包含候选版本的可见目录中查找指定环境，未找到时拒绝访问。
+     *
+     * @param id 环境版本的完整标识
+     * @param projectId 所属项目主键，全局资源为空
+     * @return 所选环境的完整清单与治理状态
+     */
     @GetMapping("/{id}")
     @RequirePermission("model:view")
     public ApiResponse<JSONObject> detail(@PathVariable String id, @RequestParam(required = false) Long projectId) {
@@ -40,10 +63,24 @@ public class PythonEnvironmentController {
             return ApiResponse.ok(values.getJSONObject(i));
         throw new IllegalArgumentException("未找到可用的环境版本");
     }
+    /**
+     * 给环境构建表单提供运行基座允许使用的模板。
+     *
+     * @return 模板标识与展示名称列表
+     */
     @GetMapping("/profiles")
     @RequirePermission("model:view")
     public ApiResponse<JSONArray> profiles() { return ApiResponse.ok(runtime.profiles()); }
 
+    /**
+     * 分页查看绑定该环境的已发布模型，当前版本优先展示。
+     *
+     * @param id 环境版本的完整标识
+     * @param projectId 所属项目主键，全局资源为空
+     * @param pageNum 从1开始的页码
+     * @param pageSize 每页记录数，最大100条
+     * @return 包含历史引用的模型分页结果
+     */
     @GetMapping("/{id}/models")
     @RequirePermission("model:view")
     public ApiResponse<com.baomidou.mybatisplus.core.metadata.IPage<PythonEnvironmentMigrations.Reference>> models(
@@ -52,6 +89,13 @@ public class PythonEnvironmentController {
         return ApiResponse.ok(migrations.references(id,projectId,pageNum,pageSize));
     }
 
+    /**
+     * 对用户选中的当前版本逐一发起环境迁移，保持线上模型不变。
+     *
+     * @param id 原环境版本标识
+     * @param request 目标环境与选中的当前模型版本
+     * @return 每个模型对应的草稿编号或失败原因
+     */
     @PostMapping("/{id}/migration-drafts")
     @RequirePermission("model:python-code")
     public ApiResponse<PythonEnvironmentMigrations.Result> migrate(@PathVariable String id,
@@ -59,6 +103,13 @@ public class PythonEnvironmentController {
         return ApiResponse.ok(migrations.migrate(id,request));
     }
 
+    /**
+     * 校验代码管理与所属项目编辑权限后提交环境发布申请。
+     *
+     * @param id 环境版本的完整标识
+     * @param projectId 所属项目主键，全局资源为空
+     * @return 新建或复用的发布审批单
+     */
     @PostMapping("/{id}/publication")
     @RequirePermission("model:python-code")
     public ApiResponse<com.hengshucredit.rule.server.governance.GovernanceRequestView> publish(
@@ -68,6 +119,13 @@ public class PythonEnvironmentController {
         return ApiResponse.ok(registry.request(id,projectId,false));
     }
 
+    /**
+     * 申请退役已发布环境，审批生效后限制新版本绑定。
+     *
+     * @param id 环境版本的完整标识
+     * @param projectId 所属项目主键，全局资源为空
+     * @return 退役审批单
+     */
     @PostMapping("/{id}/retirement")
     @RequirePermission("model:python-code")
     public ApiResponse<com.hengshucredit.rule.server.governance.GovernanceRequestView> retire(
@@ -76,7 +134,21 @@ public class PythonEnvironmentController {
         check("model:edit", projectId);
         return ApiResponse.ok(registry.request(id,projectId,true));
     }
+    /**
+     * 描述一次受管环境构建，调用方可在预设模板上补充依赖。
+     *
+     * @param name 环境展示名称
+     * @param projectId 所属项目主键，全局资源为空
+     * @param requirements 受管软件源中的依赖声明列表
+     * @param profile CPU环境模板标识
+     */
     public record Build(String name, Long projectId, List<String> requirements, String profile) {}
+    /**
+     * 校验上传权限与构建参数后把作业提交给运行时。
+     *
+     * @param build 名称与依赖等构建参数
+     * @return 包含任务标识的初始作业状态
+     */
     @PostMapping("/build")
     @RequirePermission("model:python-code")
     public ApiResponse<JSONObject> build(@RequestBody Build build) {
@@ -85,6 +157,13 @@ public class PythonEnvironmentController {
         if (build.name() == null || build.requirements() == null) throw new IllegalArgumentException("请填写环境名称和依赖");
         return ApiResponse.ok(runtime.build(build.projectId(), build.name(), build.requirements(), build.profile()));
     }
+    /**
+     * 轮询构建作业，完成时把运行时返回的环境清单同步到治理库。
+     *
+     * @param id 构建作业标识
+     * @param projectId 提交作业的项目主键
+     * @return 当前作业状态及构建结果
+     */
     @GetMapping("/jobs/{id}")
     @RequirePermission("model:python-code")
     public ApiResponse<JSONObject> job(@PathVariable String id, @RequestParam(required = false) Long projectId) {
@@ -98,6 +177,12 @@ public class PythonEnvironmentController {
         }
         return ApiResponse.ok(result);
     }
+    /**
+     * 执行管理操作前检查目标范围与操作权限，拒绝非正数项目主键。
+     *
+     * @param permission 操作所需的权限码
+     * @param project 目标项目主键，空值表示全局
+     */
     private void check(String permission, Long project) {
         if (project != null && project <= 0) throw new IllegalArgumentException("项目 ID 无效");
         projects.requireScope(project == null ? "GLOBAL" : "PROJECT", project);

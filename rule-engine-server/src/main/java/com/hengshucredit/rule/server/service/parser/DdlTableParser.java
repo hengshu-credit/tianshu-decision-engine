@@ -31,6 +31,9 @@ public class DdlTableParser {
 
     /**
      * 解析脚本中出现的所有 {@code CREATE TABLE}，每个表对应一个 {@link ParsedObject}。
+     *
+     * @param ddlSource DDL来源
+     * @return 已解析的对象列表
      */
     public List<ParsedObject> parseCreateTables(String ddlSource) {
         List<ParsedObject> out = new ArrayList<>();
@@ -58,6 +61,10 @@ public class DdlTableParser {
 
     /**
      * 将表体（括号内文本）按列扫描，支持一行多列与跨行定义。
+     *
+     * @param rawTableName 原始表名
+     * @param innerBody 内部请求体
+     * @return 已解析的对象
      */
     private ParsedObject buildParsedObject(String rawTableName, String innerBody) {
         ParsedObject obj = new ParsedObject();
@@ -86,6 +93,12 @@ public class DdlTableParser {
         return obj;
     }
 
+    /**
+     * 按DDL层级拆分列定义，保留类型内部的逗号。供 {@code buildParsedObject} 使用。
+     *
+     * @param body 请求内容
+     * @return 按声明顺序拆出的字段定义
+     */
     private List<String> splitColumns(String body) {
         List<String> columns = new ArrayList<>();
         int start = 0;
@@ -113,6 +126,9 @@ public class DdlTableParser {
 
     /**
      * 直接使用原表名作为数据对象编码，不做任何转换（铁律三）。
+     *
+     * @param table 目标表
+     * @return 表名转为Pascal编码
      */
     private String tableNameToPascalCode(String table) {
         String t = table == null ? null : table.replace('`', ' ').trim();
@@ -124,6 +140,9 @@ public class DdlTableParser {
 
     /**
      * 判断是否为表级约束或索引定义行（非列定义）。
+     *
+     * @param line 当前处理的文本行
+     * @return 是否为约束或索引行
      */
     private boolean isConstraintOrIndexLine(String line) {
         String u = line.toUpperCase(Locale.ROOT);
@@ -145,6 +164,9 @@ public class DdlTableParser {
 
     /**
      * 尝试将一行解析为列定义；无法识别则返回 null。
+     *
+     * @param line 当前处理的文本行
+     * @return 已解析的字段，无可用值时返回 null
      */
     private ParsedField tryParseColumnLine(String line) {
         Matcher cm = COLUMN_START.matcher(line);
@@ -164,6 +186,10 @@ public class DdlTableParser {
 
     /**
      * 提取 {@code COMMENT '...'} 为展示名；MySQL 风格单引号内 {@code ''} 转义为单引号。
+     *
+     * @param line 当前处理的文本行
+     * @param fallbackColumnName 备用列名
+     * @return 列注释中的业务标签
      */
     private String extractCommentLabel(String line, String fallbackColumnName) {
         Matcher m = COMMENT_CLAUSE.matcher(line);
@@ -175,6 +201,9 @@ public class DdlTableParser {
 
     /**
      * 将 SQL 标量类型关键字映射为规则变量类型。
+     *
+     * @param base 基础
+     * @return SQL类型转为变量类型
      */
     private String mapSqlTypeToVarType(String base) {
         if (base.startsWith("bigint") || base.startsWith("int") || base.startsWith("tinyint")
@@ -195,6 +224,10 @@ public class DdlTableParser {
 
     /**
      * 从 {@code bodyStart} 起在字符串字面量外匹配与 CREATE TABLE 左括号配对的右括号下标。
+     *
+     * @param ddl DDL
+     * @param bodyStart 请求体起始
+     * @return 与左括号匹配的右括号位置
      */
     private int indexOfMatchingCloseParen(String ddl, int bodyStart) {
         int depth = 1;
@@ -227,6 +260,13 @@ public class DdlTableParser {
         return -1;
     }
 
+    /**
+     * 选取首个非空配置值。供 {@code parseCreateTables} 使用。
+     *
+     * @param a 第一个比较或组合项
+     * @param b 第二个比较或组合项
+     * @return 第一个非空值
+     */
     private String firstNonNull(String a, String b) {
         if (a != null && !a.isEmpty()) {
             return a;

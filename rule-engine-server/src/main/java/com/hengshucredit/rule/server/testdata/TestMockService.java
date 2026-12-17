@@ -18,6 +18,7 @@ import java.util.concurrent.ThreadLocalRandom;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 
+/** 根据规则的执行来源和字段契约生成测试输入，综合对象级示例、子字段覆盖、枚举和用例引用。 */
 @Service
 @RequiredArgsConstructor
 public class TestMockService {
@@ -31,8 +32,21 @@ public class TestMockService {
     private final RuleDataObjectFieldMapper fields;
     private final RuleVariableOptionMapper variableOptions;
     private final RuleDataObjectFieldOptionMapper fieldOptions;
+    /**
+     * 绑定示例与本次解析时选定的执行目标，便于页面检查版本。
+     *
+     * @param paramsJson 生成的测试输入JSON
+     * @param executionIdentity 匹配的执行来源与版本标识
+     */
     public record Sample(String paramsJson, RuleTestExecutionIdentity executionIdentity) { }
 
+    /**
+     * 核验规则查看权限并解析执行目标，从该目标的真实字段生成输入。
+     *
+     * @param id 规则定义主键
+     * @param request 包含执行来源和项目的测试请求
+     * @return 参数文本和本次执行身份
+     */
     @Transactional(readOnly = true)
     public Sample generate(long id, RuleTestSchemaRequest request) {
         access.require("RULE",id,"view");
@@ -40,6 +54,14 @@ public class TestMockService {
         return new Sample(examples(schemas.build(target).getInputs(), target.snapshot(), target.projectId()).toString(), target.identity());
     }
 
+    /**
+     * 按资源类型与主键组装示例。冻结版本提供字段结构，导入制品不使用本地同号字段的测试配置。
+     *
+     * @param inputs 选定执行来源解析出的输入字段
+     * @param snapshot 可选的冻结执行快照
+     * @param projectId 所属项目主键，全局资源为空
+     * @return 可直接提交的测试输入对象
+     */
     public ObjectNode examples(List<ResolvedField> inputs, com.hengshucredit.rule.server.artifact.ArtifactRuntimeSnapshotService.RuntimeSnapshot snapshot, Long projectId) {
         if (inputs.isEmpty()) return MockRule.JSON.createObjectNode();
         var varIds = ids(inputs,"VARIABLE");
@@ -128,11 +150,41 @@ public class TestMockService {
         }
         return result;
     }
+    /**
+     * 为一次输入生成分开缓存变量、对象与成员的示例设置，避免不同类别的同号主键互相覆盖。
+     *
+     * @param variables 变量示例设置
+     * @param roots 对象根示例设置
+     * @param fields 对象字段示例设置
+     * @param fieldEnums 字段主键到枚举选项JSON的映射
+     */
     record Bindings(Map<Long,ExampleSetting> variables, Map<Long,ExampleSetting> roots, Map<Long,ExampleSetting> fields, Map<Long,String> fieldEnums) { }
+    /**
+     * 将同一字段的多个枚举选项合并为可供生成的列表。
+     *
+     * @param <T> 用于提取属性的资源记录类型
+     * @param rows 枚举记录列表
+     * @param owner 读取所属字段主键的函数
+     * @param value 读取选项值的函数
+     * @return 所属字段主键到枚举值 JSON 数组的映射
+     */
     private static <T> Map<Long,String> optionsByOwner(List<T> rows,Function<T,Long> owner,Function<T,String> value) {
         return rows.stream().collect(Collectors.groupingBy(owner,Collectors.mapping(value,Collectors.collectingAndThen(
                 Collectors.toList(),list -> MockRule.JSON.valueToTree(list).toString()))));
     }
+    /**
+     * 将资源字段的示例模式与当前生成方法绑定合并，固定用例推迟到取值时读取。
+     *
+     * @param <T> 用于提取属性的资源记录类型
+     * @param target 绑定目标类别
+     * @param rows 当前可用的目标资源
+     * @param id 读取资源主键的函数
+     * @param mode 读取示例模式的函数
+     * @param fixed 取得配置固定值的函数
+     * @param method 读取显式方法主键的函数
+     * @param caseValue 实时提取用例字段值的函数
+     * @return 按资源主键索引的示例设置
+     */
     private <T> Map<Long,ExampleSetting> settings(MockFieldBindings.Target target,List<T> rows,Function<T,Long> id,
             Function<T,String> mode,Function<T,String> fixed,Function<T,Long> method,Function<T,JsonNode> caseValue) {
         var matches = methodBindings.matches(target,rows.stream().map(id).toList());
@@ -148,13 +200,38 @@ public class TestMockService {
         }
         return settings;
     }
+    /**
+     * 按引用类别收集待批量加载的主键，跳过没有引用身份的输入。
+     *
+     * @param inputs 选定执行来源解析出的输入字段
+     * @param type 目标引用类型
+     * @return 去重后的资源主键集合
+     */
     private static Set<Long> ids(List<ResolvedField> inputs,String type) {
         return inputs.stream().filter(f -> type.equals(f.getRefType())).map(ResolvedField::getRefId)
                 .filter(Objects::nonNull).collect(Collectors.toSet());
     }
+    /**
+     * 按稳定主键建立查找表，重复主键保留首个对象。
+     *
+     * @param <T> 用于提取属性的资源记录类型
+     * @param rows 待建立索引的记录
+     * @param key 主键提取函数
+     * @return 资源主键到原始记录的映射
+     */
     private static <T> Map<Long,T> byId(List<T> rows,Function<T,Long> key) {
         return rows.stream().collect(Collectors.toMap(key,Function.identity(),(a,b)->a));
     }
+    /**
+     * 从冻结或当前脚本路径剥离所属对象前缀，不匹配时报告配置错误。
+     *
+     * @param root 当前示例所属数据对象
+     * @param member 待生成的对象字段
+     * @param roots 按主键索引的数据对象
+     * @param fields 按主键索引的对象字段
+     * @param paths 制品中保存的字段读取路径
+     * @return 成员在对象内部的相对路径
+     */
     private static String relativePath(RuleDataObject root,RuleDataObjectField member,Map<Long,RuleDataObject> roots,
             Map<Long,RuleDataObjectField> fields,Map<String,String> paths) {
         String full = paths.get("DATA_OBJECT:"+member.getId());
@@ -164,6 +241,18 @@ public class TestMockService {
         if (full == null || !full.startsWith(prefix)) throw new IllegalArgumentException("对象字段路径与所属对象不匹配");
         return full.substring(prefix.length());
     }
+    /**
+     * 先生成完整对象，再按路径深度应用成员和引用变量的明确选择，保留其他已生成字段。
+     *
+     * @param root 当前示例所属数据对象
+     * @param members 所有候选成员字段
+     * @param roots 按主键索引的数据对象
+     * @param fields 按主键索引的对象字段
+     * @param paths 制品中保存的字段读取路径
+     * @param rules 当前范围内可用的生成规则
+     * @param bindings 本次生成汇集的示例绑定
+     * @return 组合后的对象示例或显式省略标记
+     */
     static JsonNode objectSample(RuleDataObject root,List<RuleDataObjectField> members,Map<Long,RuleDataObject> roots,
             Map<Long,RuleDataObjectField> fields,Map<String,String> paths,List<MockRule> rules,Bindings bindings) {
         var rootSetting = bindings.roots().getOrDefault(root.getId(),ExampleSetting.AUTO);
@@ -186,9 +275,32 @@ public class TestMockService {
         }
         return result;
     }
+    /**
+     * 无显式默认值时按字段类型、枚举及匹配规则生成单项。
+     *
+     * @param type 目标字段声明类型
+     * @param path 目标字段在测试输入中的路径
+     * @param label 字段显示名称
+     * @param binding 可选的生成规则主键
+     * @param options 可选枚举项的JSON文本
+     * @param rules 当前范围内可用的生成规则
+     * @return 适合写入当前字段的 JSON 值
+     */
     static JsonNode sample(String type,String path,String label,Long binding,String options,List<MockRule> rules) {
         return sample(type,path,label,binding,options,rules,null);
     }
+    /**
+     * 优先校验显式生成方法和枚举范围，再匹配字段路径或名称，最后尝试配置默认值与类型后备值。
+     *
+     * @param type 目标字段声明类型
+     * @param path 目标字段在测试输入中的路径
+     * @param label 字段显示名称
+     * @param binding 可选的生成规则主键
+     * @param options 可选枚举项的JSON文本
+     * @param rules 当前范围内可用的生成规则
+     * @param defaultValue 字段未命中规则时采用的默认值
+     * @return 通过字段类型要求的示例节点
+     */
     static JsonNode sample(String type,String path,String label,Long binding,String options,List<MockRule> rules,String defaultValue) {
         String group = MockRule.group(type);
         MockRule rule = null;
@@ -217,6 +329,14 @@ public class TestMockService {
             return MockRule.JSON.valueToTree(RuleTestSchemaService.parseConfiguredValue(defaultValue,type == null ? "STRING" : type));
         return MockRule.checked(type,rule == null ? MockRule.fallback(type) : rule.sample());
     }
+    /**
+     * 逐层写入对象路径，遇到数组时逐项处理。显式省略删除末级字段，其他写入使用深拷贝。
+     *
+     * @param parent 目标JSON对象或数组
+     * @param path 相对父级的字段路径
+     * @param value 待写入的示例或省略标志
+     * @param replace 是否覆盖原先生成的值
+     */
     static void writePath(JsonNode parent,String path,JsonNode value,boolean replace) {
         if (parent instanceof ArrayNode array) {
             if (array.isEmpty()) array.addObject();

@@ -40,26 +40,58 @@ final class SourceStatusOperators {
         EXPECTATIONS = Collections.unmodifiableMap(values);
     }
 
+    /**
+     * 限制实例化，来源状态运算符共用只读映射表。
+     */
     private SourceStatusOperators() {
     }
 
+    /**
+     * 判断条件是否由来源状态编译器处理。
+     *
+     * @param operator 设计器运算符
+     * @return 运算符已登记状态维度时为 true
+     */
     static boolean supports(String operator) {
         return EXPECTATIONS.containsKey(operator);
     }
 
+    /**
+     * 查询来源状态条件对应的比较维度与期望值。
+     *
+     * @param operator 设计器运算符
+     * @return 状态判断约定，未登记时为 null
+     */
     static Expectation expectation(String operator) {
         return EXPECTATIONS.get(operator);
     }
 
+    /**
+     * 初始化阶段登记一个状态谓词及运行时比较规则。
+     *
+     * @param values 正在构造的映射表
+     * @param operator 设计器运算符
+     * @param dimension 运行时状态维度
+     * @param expected 该维度的目标取值
+     */
     private static void put(Map<String, Expectation> values, String operator,
                             String dimension, String expected) {
         values.put(operator, new Expectation(dimension, expected));
     }
 
+    /**
+     * 将一个来源状态谓词对应到运行时查询的维度及目标值。
+     */
     static final class Expectation {
         final String dimension;
         final String expected;
 
+        /**
+         * 保存一次状态判断所需的两个参数。
+         *
+         * @param dimension 查询的状态维度
+         * @param expected 命中时该维度应有的值
+         */
         Expectation(String dimension, String expected) {
             this.dimension = dimension;
             this.expected = expected;

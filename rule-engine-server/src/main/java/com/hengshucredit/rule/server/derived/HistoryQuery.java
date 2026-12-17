@@ -19,13 +19,30 @@ import java.util.function.Function;
 
 import static com.hengshucredit.rule.server.derived.DerivedVariableConfig.*;
 
-/** 在已按时间和作用范围筛选的进件快照上执行有界关联；每层是半连接，不复制命中记录。 */
+/** 在已按时间和范围筛选的进件上执行逐层半连接，每层只保留匹配的历史行并避免重复扩增。 */
 public final class HistoryQuery {
+    /**
+     * 表示一次进入统计的进件，时间相同时可用记录主键确定先后。
+     *
+     * @param id 日志或进件主键
+     * @param occurredAt 进件实际时间
+     * @param fields 按稳定标识记录的字段值
+     */
     public record Row(long id, LocalDateTime occurredAt, Map<String, Object> fields) { }
     private static final MathContext PRECISION = MathContext.DECIMAL128;
 
+    /** 通过静态入口评估已加载的历史数据。 */
     private HistoryQuery() { }
 
+    /**
+     * 依次执行各层关联、过滤与地理判断，再按主体策略选择记录，计算指定聚合。
+     *
+     * @param config 衍生表达式或历史统计的配置对象
+     * @param history 历史候选记录
+     * @param input 求取当前请求操作数值的回调
+     * @param functions 用于调用自定义聚合函数的执行器
+     * @return 计数、统计值或自定义函数结果，样本不足时部分聚合返回空
+     */
     public static Object evaluate(JSONObject config, List<Row> history,
                                   Function<JSONObject, Object> input,
                                   OperandValueResolver.FunctionInvoker functions) {
@@ -114,6 +131,14 @@ public final class HistoryQuery {
         return aggregate.endsWith("STDDEV") ? variance.sqrt(PRECISION) : variance;
     }
 
+    /**
+     * 逐个应用筛选条件，区分字段缺失和显式空值。
+     *
+     * @param row 待匹配的历史进件
+     * @param config 衍生表达式或历史统计的配置对象
+     * @param input 求取当前请求操作数值的回调
+     * @return 当前行是否满足全部过滤条件
+     */
     private static boolean matchesFilters(Row row, JSONObject config, Function<JSONObject, Object> input) {
         for (JSONObject filter : objects(config, "filters")) {
             String field = fieldKey(filter.getJSONObject("field"));
@@ -139,6 +164,14 @@ public final class HistoryQuery {
         return true;
     }
 
+    /**
+     * 计算历史点与当前中心的球面距离，缺少坐标时不匹配。
+     *
+     * @param row 待匹配的历史进件
+     * @param geo 地理中心半径与历史经纬度引用
+     * @param input 求取当前请求操作数值的回调
+     * @return 未配置地理限制或点落在半径内时为真
+     */
     private static boolean matchesGeo(Row row, JSONObject geo, Function<JSONObject, Object> input) {
         if (geo == null) return true;
         double longitude = number(input.apply(geo.getJSONObject("longitude"))).doubleValue();
@@ -154,6 +187,12 @@ public final class HistoryQuery {
                 number(rowLongitude).doubleValue(), number(rowLatitude).doubleValue()) <= radius + 0.000001;
     }
 
+    /**
+     * 在遍历候选前校验经纬度与以米计的有限非负半径。
+     *
+     * @param geo 地理中心半径与历史经纬度引用
+     * @param input 求取当前请求操作数值的回调
+     */
     private static void validateGeo(JSONObject geo, Function<JSONObject, Object> input) {
         double longitude = number(input.apply(geo.getJSONObject("longitude"))).doubleValue();
         double latitude = number(input.apply(geo.getJSONObject("latitude"))).doubleValue();
@@ -162,14 +201,34 @@ public final class HistoryQuery {
         new GeoFunctions().distanceMeters(longitude, latitude, longitude, latitude);
     }
 
+    /**
+     * 用稳定字段键读取单条历史记录。
+     *
+     * @param row 待匹配的历史进件
+     * @param field 由资源类型和主键确定的字段引用
+     * @return 字段原值或空值
+     */
     private static Object value(Row row, JSONObject field) {
         return row.fields().get(fieldKey(field));
     }
 
+    /**
+     * 按配置顺序收集一组字段值构造关联键。
+     *
+     * @param row 待匹配的历史进件
+     * @param fields 组成主体或关联键的有序字段
+     * @return 该记录可用于关联的键集合
+     */
     private static Set<List<Object>> fieldKeys(Row row, List<JSONObject> fields) {
         return keys(fields.stream().map(field -> value(row, field)).toList());
     }
 
+    /**
+     * 展开单字段多值键，联合键只允许标量，空值或空白键不参加匹配。
+     *
+     * @param parts 组成一次匹配的原始分量
+     * @return 去重且数字表示统一的关联键集合
+     */
     private static Set<List<Object>> keys(List<Object> parts) {
         Set<List<Object>> result = new LinkedHashSet<>();
         if (parts.size() == 1 && parts.get(0) instanceof Collection<?> values) {
@@ -188,12 +247,25 @@ public final class HistoryQuery {
         return result;
     }
 
+    /**
+     * 对聚合操作要求有限数字，禁止隐式把字符串转为数值。
+     *
+     * @param value 待比较或计算的字段值
+     * @return 保留精度的十进制值
+     */
     static BigDecimal number(Object value) {
         require(value instanceof Number, "数值统计只支持数值字段，不会自动把字符串转成数值");
         try { return new BigDecimal(value.toString()); }
         catch (NumberFormatException exception) { throw new IllegalArgumentException("统计值必须是有限数值", exception); }
     }
 
+    /**
+     * 在相容数字、字符串或布尔值之间比较，拒绝跨类型排序。
+     *
+     * @param left 左侧实际值
+     * @param right 右侧比较值
+     * @return 负数表示左值小，零表示相等，正数表示左值大
+     */
     private static int compare(Object left, Object right) {
         if (left instanceof Number && right instanceof Number) return number(left).compareTo(number(right));
         if (left instanceof String a && right instanceof String b) return a.compareTo(b);

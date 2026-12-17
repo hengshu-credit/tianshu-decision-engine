@@ -11,7 +11,7 @@ import org.springframework.web.bind.annotation.*;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
-/** 业务筛选所需的项目标签目录，不包含项目配置或访问凭据。 */
+/** 为具备相关模块权限的选择器提供非敏感项目目录，仅读取标识、名称、编码和状态。 */
 @RestController
 @RequestMapping("/api/rule/project/options")
 @RequirePermission(value = "project:view", anyOf = {"rule:view", "variable:view","object:view","constant:view","validation:view","mock:view","sftp:view", "list:view", "datasource:view", "database:view", "model:view", "function:view", "experiment:view", "log:view", "billing:view", "approval:view", "transfer:view", "lineage:view"})
@@ -19,6 +19,17 @@ import java.util.Map;
 public class ProjectOptionsController {
     private final com.hengshucredit.rule.server.mapper.ConsoleUserProjectMapper projects;
 
+    /**
+     * 分页筛选未删除的项目选项。
+     *
+     * @param pageNum 页码，从 1 开始
+     * @param pageSize 每页记录数
+     * @param keyword 用于匹配资源编码或名称的关键词
+     * @param projectCode 项目编码筛选值
+     * @param projectName 项目名称筛选值
+     * @param status 要筛选的状态
+     * @return 按主键倒序的项目选项页
+     */
     @GetMapping
     public ApiResponse<IPage<com.hengshucredit.rule.server.mapper.ConsoleUserProjectMapper.ProjectOption>> list(@RequestParam(defaultValue = "1") int pageNum,
             @RequestParam(defaultValue = "20") int pageSize, @RequestParam(required = false) String keyword,
@@ -28,6 +39,12 @@ public class ProjectOptionsController {
                 keyword, projectCode, projectName, status));
     }
 
+    /**
+     * 按已选主键回显项目选项。
+     *
+     * @param id 待回显的项目主键
+     * @return 项目基本信息，已删除或缺失时返回资源错误
+     */
     @GetMapping("/{id}")
     public ApiResponse<com.hengshucredit.rule.server.mapper.ConsoleUserProjectMapper.ProjectOption> detail(@PathVariable Long id) {
         var project = projects.browseOption(id);

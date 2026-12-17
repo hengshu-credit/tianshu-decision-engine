@@ -24,22 +24,73 @@ final class TransferFunctionTargets {
     private final ConsoleProjectAccess projects;
     private final FunctionMethodCatalogService catalog;
 
+    /**
+     * 接入目标函数查询、项目授权与原生实现核验。
+     *
+     * @param functions 函数表读写接口
+     * @param projects 控制台项目访问服务
+     * @param catalog 已部署的原生方法目录
+     */
     TransferFunctionTargets(RuleFunctionMapper functions, ConsoleProjectAccess projects, FunctionMethodCatalogService catalog) {
         this.functions = functions;
         this.projects = projects;
         this.catalog = catalog;
     }
 
+    /**
+     * 根据内置方法目录识别平台保留函数编码。
+     *
+     * @param definition 源函数定义
+     * @return 匹配平台登记时为 true
+     */
     static boolean reserved(Map<String,Object> definition) {
         return AggregateBuiltinFunctionRegistry.managementMethod((String)definition.get("funcCode")) != null;
     }
 
+    /**
+     * 函数迁移的兼容性判断，区分原样复用、需要启用更新、审批覆盖及禁止迁移。
+     *
+     * @param id 匹配到的目标函数主键
+     * @param type 冲突或更新类别
+     * @param action 建议采用的处理动作
+     * @param message 判断依据和操作提示
+     * @param current 允许覆盖时记录的目标配置
+     */
     record Match(Long id, String type, String action, String message, Map<String,Object> current) {
+        /**
+         * 创建不附带目标配置的函数匹配结论。
+         *
+         * @param id 已匹配的目标函数主键
+         * @param type 冲突分类
+         * @param action 建议的迁移动作
+         * @param message 匹配原因
+         */
         Match(Long id, String type, String action, String message) { this(id, type, action, message, Map.of()); }
+        /**
+         * 判断现有目标函数能否直接绑定。
+         *
+         * @return 选择 REUSE 时为 true
+         */
         boolean reused() { return "REUSE".equals(action); }
+        /**
+         * 判断是否需要通过审批更新目标函数。
+         *
+         * @return 选择 OVERWRITE 时为 true
+         */
         boolean update() { return "OVERWRITE".equals(action); }
     }
 
+    /**
+     * 核对函数范围、启用状态、原生签名及权限，兼容旧版 PDO 调用并防止平台方法降级。
+     *
+     * @param original 保留源作用域的原始函数定义
+     * @param incoming 按目标身份改写后的导入配置
+     * @param projectId 所属项目主键
+     * @param updateFunctions 是否允许更新目标函数
+     * @param preserveSourceScope 是否保留来源项目和共享全局资源的范围
+     * @param lock 是否为后续写入锁定目标记录
+     * @return 复用、更新或阻断结论，不需特殊处理时为空
+     */
     Match resolve(Map<String,Object> original, Map<String,Object> incoming, Long projectId,
                   boolean updateFunctions, boolean preserveSourceScope, boolean lock) {
         boolean platform = reserved(original);
@@ -93,6 +144,13 @@ final class TransferFunctionTargets {
                 code + " 将通过审批更新既有函数，使用包内参数和样例，保留目标函数 ID", targetConfig);
     }
 
+    /**
+     * 按精确参数解析平台 Java 方法，并核对管理端登记。
+     *
+     * @param function 待检查的函数定义
+     * @param current 目录中当前登记的反射方法
+     * @return 匹配的实现方法，不支持时为 null
+     */
     private static Method platformMethod(RuleFunction function, Method current) {
         if (!"JAVA".equals(function.getImplType()) || function.getImplBeanName() != null
                 || !current.getDeclaringClass().getName().equals(function.getImplClass())) return null;
@@ -105,6 +163,13 @@ final class TransferFunctionTargets {
         }
     }
 
+    /**
+     * JVM 方法校验后再按顺序核对业务参数名与类型。
+     *
+     * @param source 源资源配置
+     * @param target 目标资源配置
+     * @return 参数个数、顺序、名称和业务类型一致时为 true
+     */
     private static boolean sameParameters(RuleFunction source, RuleFunction target) {
         // 已经核过 JVM 方法。旧包可省略 javaType，调用方仍依赖参数名、顺序和业务类型。
         var left = FunctionParameterContract.parse(source.getParamsJson());
@@ -117,9 +182,24 @@ final class TransferFunctionTargets {
         return true;
     }
 
+    /**
+     * 对不兼容的函数给出阻断结论。
+     *
+     * @param id 目标函数主键
+     * @param code 函数编码
+     * @param reason 无法迁移的原因
+     * @return 附原因的 BLOCK 结果
+     */
     private static Match incompatible(Long id, String code, String reason) {
         return new Match(id, "FUNCTION_INCOMPATIBLE", "BLOCK", code + "：" + reason);
     }
 
+    /**
+     * 标记目标函数可复用，保留目标 ID。
+     *
+     * @param id 目标函数主键
+     * @param reason 允许复用的原因
+     * @return 无需写入的匹配结果
+     */
     private static Match reused(Long id, String reason) { return new Match(id, null, "REUSE", reason); }
 }

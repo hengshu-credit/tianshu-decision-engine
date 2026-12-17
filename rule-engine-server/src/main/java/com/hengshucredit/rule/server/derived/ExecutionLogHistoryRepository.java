@@ -14,10 +14,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.LinkedHashSet;
 
-/**
- * 直接从正式规则执行日志读取进件历史。
- * 只消费对外/客户端成功的根规则日志，避免把管理端测试和子规则重复计入。
- */
+/** 从正式执行日志读取历史进件，只消费对外或客户端成功的根规则记录，避免管理端测试和子规则重复计数。 */
 @Repository
 @org.springframework.transaction.annotation.Transactional(readOnly = true, isolation = org.springframework.transaction.annotation.Isolation.REPEATABLE_READ)
 public class ExecutionLogHistoryRepository {
@@ -26,27 +23,71 @@ public class ExecutionLogHistoryRepository {
 
     @org.springframework.beans.factory.annotation.Autowired(required = false) private ElasticHistoryReader search;
 
+    /**
+     * 查询根日志和外数结果前附加当前账户的数据权限。
+     *
+     * @param sql 原始历史查询
+     * @return 可见范围内的查询语句
+     */
     private String secured(String sql) { return consoleDataScope == null ? sql : consoleDataScope.filterSql(sql); }
 
     private static final int MAX_QUERY_ROWS = 100000;
     private final JdbcTemplate jdbc;
 
+    /**
+     * 用共享数据库连接读取逻辑执行记录与调用结果。
+     *
+     * @param jdbc 查询和写入业务库的JDBC模板
+     */
     public ExecutionLogHistoryRepository(JdbcTemplate jdbc) {
         this.jdbc = jdbc;
     }
 
+    /**
+     * 兼容旧调用签名，仅按历史已记录的字段标识读取，避免用当前名称推测过去的值。
+     *
+     * @param scope 本次历史统计的根规则与项目范围
+     * @param projectId 根请求实际执行的项目主键
+     * @param rootRuleId 根规则定义主键
+     * @param from 窗口下界，包含该时刻，空表示不设下界
+     * @param before 统计窗口上界，不含该时刻
+     * @param referencePaths 兼容参数，当前查询无需按名称回溯
+     * @return 按时间排列的历史记录
+     */
     public List<HistoryQuery.Row> query(String scope, Long projectId, Long rootRuleId,
                                         LocalDateTime from, LocalDateTime before,
                                         Map<String, String> referencePaths) {
         return query(scope, projectId, rootRuleId, from, before, Set.of(), Map.of());
     }
 
+    /**
+     * 将当前根规则与项目条件转换为完整历史范围。
+     *
+     * @param scope 本次历史统计的根规则与项目范围
+     * @param projectId 根请求实际执行的项目主键
+     * @param rootRuleId 根规则定义主键
+     * @param from 窗口下界，包含该时刻，空表示不设下界
+     * @param before 统计窗口上界，不含该时刻
+     * @param requiredFields 本次统计所需的稳定字段键集合
+     * @param definitions 当前快照允许查询的历史字段定义
+     * @return 包含指定历史字段的进件列表
+     */
     public List<HistoryQuery.Row> query(String scope, Long projectId, Long rootRuleId,
             LocalDateTime from, LocalDateTime before, Set<String> requiredFields,
             Map<String, HistoricalFieldDefinition> definitions) {
         return query(HistoryScope.current(scope, projectId, rootRuleId), from, before, requiredFields, definitions);
     }
 
+    /**
+     * 在授权范围内获取成功根记录，补充引擎字段，并按需从同次进件的外数日志恢复缺失值。
+     *
+     * @param scope 本次历史统计的根规则与项目范围
+     * @param from 窗口下界，包含该时刻，空表示不设下界
+     * @param before 统计窗口上界，不含该时刻
+     * @param requiredFields 本次统计所需的稳定字段键集合
+     * @param definitions 当前快照允许查询的历史字段定义
+     * @return 完成快照校验和回溯的进件列表
+     */
     List<HistoryQuery.Row> query(HistoryScope scope, LocalDateTime from, LocalDateTime before, Set<String> requiredFields,
                                  Map<String, HistoricalFieldDefinition> definitions) {
         if (consoleDataScope != null) consoleDataScope.requireHistoryScope(scope.type(), scope.projectId());
@@ -98,6 +139,16 @@ public class ExecutionLogHistoryRepository {
         return rows;
     }
 
+    /**
+     * 用同一授权窗口尝试搜索侧总量或等值计数。
+     *
+     * @param scope 本次历史统计的根规则与项目范围
+     * @param before 统计窗口上界，不含该时刻
+     * @param windows 需要同时统计的窗口起点列表
+     * @param field 等值匹配字段键，空时统计总量
+     * @param value 待匹配的当前值
+     * @return 以窗口起点为键的统计，无可用索引时为空映射
+     */
     public Map<LocalDateTime,IndexedHistoryCount.Count> searchCounts(HistoryScope scope, LocalDateTime before,
                     List<LocalDateTime> windows,String field,Object value) {
         if (search == null) return Map.of();
@@ -107,6 +158,13 @@ public class ExecutionLogHistoryRepository {
         return search.count(sql,args,windows,field,value);
     }
 
+    /**
+     * 在数据库授权候选中尝试地理范围聚合。
+     *
+     * @param selection 包含范围与统一截止时间的筛选条件
+     * @param windows 需要同时统计的窗口起点列表
+     * @return 各窗口的半径内数量，搜索不可用时为空映射
+     */
     public Map<LocalDateTime,IndexedHistoryCount.Count> spatialCounts(IndexedHistoryCount.Selection selection,List<LocalDateTime> windows) {
         if (search == null) return Map.of();
         var scope=selection.scope();
@@ -116,6 +174,16 @@ public class ExecutionLogHistoryRepository {
         return search.spatial(sql,args,windows,selection.region());
     }
 
+    /**
+     * 为明细和快速计数统一生成成功根进件的左闭右开查询，并绑定项目、规则与原始凭据。
+     *
+     * @param scope 本次历史统计的根规则与项目范围
+     * @param from 窗口下界，包含该时刻，空表示不设下界
+     * @param before 统计窗口上界，不含该时刻
+     * @param columns 根据存储方式选择的投影列
+     * @param parameters 按顺序追加窗口与范围参数的列表
+     * @return 附加数据范围的参数化 SQL
+     */
     private String windowSql(HistoryScope scope, LocalDateTime from, LocalDateTime before, String columns, List<Object> parameters) {
         StringBuilder sql = new StringBuilder(
                 "SELECT " + columns + " "
@@ -138,7 +206,14 @@ public class ExecutionLogHistoryRepository {
         return secured(sql.toString());
     }
 
-    /** Only rows missing a usable coordinate pair need their recorded root/API fields materialized. */
+    /**
+     * 只为坐标索引不完整或越界的记录回读根快照，必要时继续补取同次外数调用字段。
+     *
+     * @param selection 包含范围与统一截止时间的筛选条件
+     * @param from 窗口下界，包含该时刻，空表示不设下界
+     * @param useBuckets 是否允许通过小时汇总缩小回查范围
+     * @return 需重新计算地理距离的候选行
+     */
     List<HistoryQuery.Row> spatialExceptions(IndexedHistoryCount.Selection selection, LocalDateTime from, boolean useBuckets) {
         var region = selection.region();
         StringBuilder sql = new StringBuilder("SELECT r.log_id,r.trace_id,r.started_at,l.history_fields FROM ");
@@ -201,6 +276,13 @@ public class ExecutionLogHistoryRepository {
         return rows;
     }
 
+    /**
+     * 解析快照前累计内存预算，缺失或超过 64 MiB 时拒绝返回不完整统计。
+     *
+     * @param json 原始快照文本
+     * @param bytesRead 查询过程中共享的估算字节计数
+     * @return 历史字段的 JSON 对象
+     */
     private JSONObject parseSnapshot(String json, long[] bytesRead) {
         if (json == null || json.isBlank()) throw new IllegalStateException("历史结果日志缺少字段快照，统计不完整");
         bytesRead[0] += json.length() * 2L;
@@ -210,8 +292,23 @@ public class ExecutionLogHistoryRepository {
         return JSON.parseObject(json);
     }
 
+    /**
+     * 标识一个根请求内的接口逻辑结果，区分工作流汇总与底层调用。
+     *
+     * @param trace 根请求追踪号
+     * @param fields 按稳定标识记录的字段值
+     * @param workflow 是否为工作流汇总记录
+     * @param callId 接口调用标识
+     */
     private record ApiResult(String trace, JSONObject fields, boolean workflow, String callId) {}
 
+    /**
+     * 核对汇总记录中的工作流步骤能否解释同一接口下的其他调用。
+     *
+     * @param summary 唯一的工作流汇总
+     * @param calls 同次请求内该接口的全部候选调用
+     * @return 其余调用是否全部归属该汇总记录
+     */
     private boolean ownsSteps(ApiResult summary, List<ApiResult> calls) {
         if (summary.callId() == null) return false;
         var traces = jdbc.queryForList(secured("SELECT trace_steps FROM rule_runtime_call_log WHERE "
@@ -231,6 +328,14 @@ public class ExecutionLogHistoryRepository {
         return calls.stream().allMatch(call -> call == summary || childIds.contains(call.callId()));
     }
 
+    /**
+     * 按根请求分批补齐所需外数字段，出现多个无法归并的逻辑结果或预期调用缺失时终止统计。
+     *
+     * @param rows 按追踪号索引且待补值的历史行
+     * @param expected 各进件声明的接口主键集合
+     * @param bytesRead 查询过程中共享的估算字节计数
+     * @param requiredFields 本次统计所需的稳定字段键集合
+     */
     private void loadApiFields(Map<String, HistoryQuery.Row> rows, Map<String, Set<Long>> expected,
                                 long[] bytesRead, Set<String> requiredFields) {
         List<String> traces = new ArrayList<>(rows.keySet());

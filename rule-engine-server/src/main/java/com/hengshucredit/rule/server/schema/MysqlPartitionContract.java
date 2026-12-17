@@ -7,15 +7,33 @@ import java.util.List;
 import java.util.Locale;
 import java.util.regex.Pattern;
 
-/** Partition changes can move or discard audit rows. Compare their effective bounds, never repartition at startup. */
+/**
+ * 比对 MySQL 实际分区方式、分区键和边界。启动时发现不一致就报告阻断原因，避免自动调整分区影响已有数据。
+ */
 final class MysqlPartitionContract {
     private static final Pattern HASH = Pattern.compile("(?is)^PARTITION\\s+BY\\s+HASH\\s*\\((.+?)\\)\\s+PARTITIONS\\s+(\\d+)$");
     private static final Pattern RANGE = Pattern.compile("(?is)^PARTITION\\s+BY\\s+RANGE\\s*\\((.+?)\\)\\s*\\((.*)\\)$");
     private static final Pattern BOUND = Pattern.compile("(?is)\\s*PARTITION\\s+`?(\\w+)`?\\s+VALUES\\s+LESS\\s+THAN\\s*"
             + "(?:\\(\\s*(TO_DAYS\\s*\\(\\s*'\\d{4}-\\d{2}-\\d{2}'\\s*\\)|-?\\d+|MAXVALUE)\\s*\\)|(MAXVALUE))"
             + "(?:\\s+COMMENT\\s+'(?:''|[^'])*')?\\s*(?:,|$)");
+    /**
+     * 从 information_schema 读取的单个分区信息，按数据库中的实际顺序参与校验。
+     *
+     * @param method 分区策略
+     * @param expression 分区键表达式
+     * @param name 分区名称
+     * @param bound 数据库计算出的分区边界
+     */
     private record Part(String method, String expression, String name, String bound) { }
 
+    /**
+     * 根据当前库元数据核对分区策略、数量和边界，无法确认兼容时阻止自动升级。
+     *
+     * @param conn 当前目标库连接
+     * @param target schema.sql 中的目标表定义
+     * @param partitioned 现有表是否已分区
+     * @throws SQLException 读取或应用数据库结构时发生 SQL 错误
+     */
     static void verify(Connection conn, MysqlTableDefinition target, boolean partitioned) throws SQLException {
         if (target.partition.isEmpty() && !partitioned) return;
         if (target.partition.isEmpty() || !partitioned) throw MysqlSchemaUpgrade.blocked(target.name, "分区方式不同");
@@ -61,10 +79,24 @@ final class MysqlPartitionContract {
         if (!ok) throw MysqlSchemaUpgrade.blocked(target.name, "分区键、数量或边界不一致，未修改现有分区");
     }
 
+    /**
+     * 比对实际分区方式与规范化后的分区表达式。
+     *
+     * @param parts 数据库返回的有序分区元数据
+     * @param method 预期 HASH 或 RANGE 方法
+     * @param expression 目标定义中的分区键表达式
+     * @return 分区存在且方法与分区键一致时为 true
+     */
     private static boolean strategy(List<Part> parts, String method, String expression) {
         return !parts.isEmpty() && method.equalsIgnoreCase(parts.get(0).method)
                 && normalize(expression).equals(normalize(parts.get(0).expression));
     }
+    /**
+     * 为比较移除非字面量的空白、标识符引号及大小写差异。
+     *
+     * @param expression 原始分区键表达式
+     * @return 保持字符串常量原文的分区表达式
+     */
     private static String normalize(String expression) {
         // MySQL normalizes keyword case and identifier quotes. Never fold case inside a string literal.
         var tokens = Pattern.compile("'(?:''|\\\\.|[^'\\\\])*'|`(?:``|[^`])*`|\\S").matcher(expression);

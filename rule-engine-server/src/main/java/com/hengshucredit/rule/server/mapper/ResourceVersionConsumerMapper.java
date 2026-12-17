@@ -5,9 +5,14 @@ import org.apache.ibatis.annotations.Select;
 import java.util.List;
 import java.util.Map;
 
-/** Configuration only: never load model binaries or execution logs for dependency checks. */
+/** 检查固定版本的引用方时只查询配置快照，避免加载模型二进制或执行日志。 */
 @Mapper
 public interface ResourceVersionConsumerMapper {
+    /**
+     * 汇集当前配置、工作区、线上规则和仍可生效的修订，供依赖检查遍历。
+     *
+     * @return 附资源类型、主键和来源说明的候选配置快照
+     */
     @Select("""
             SELECT 'VARIABLE' resourceType, id resourceId, CAST(JSON_OBJECT('sourceConfig',source_config) AS CHAR) snapshotJson, '当前配置' sourceLabel
               FROM rule_variable WHERE status != -1
@@ -39,6 +44,11 @@ public interface ResourceVersionConsumerMapper {
             """)
     List<Map<String, Object>> currentSnapshots();
 
+    /**
+     * 读取每个业务版本最新且有效的治理快照，以及仍需核查引用的审批内容。
+     *
+     * @return 版本和申请快照，待审申请优先使用已冻结内容
+     */
     @Select("""
             SELECT v.resource_type resourceType,v.resource_id resourceId,v.snapshot_json snapshotJson,
               CONCAT('业务 v',COALESCE(v.business_version,v.version_no)) sourceLabel,
@@ -55,6 +65,11 @@ public interface ResourceVersionConsumerMapper {
             """)
     List<Map<String, Object>> governedSnapshots();
 
+    /**
+     * 补查启用的规则版本绑定、函数历史以及具有冻结执行内容的模型版本。
+     *
+     * @return 带原生快照主键和来源类型的引用候选
+     */
     @Select("""
             SELECT 'RULE' resourceType,v.definition_id resourceId,CAST(JSON_OBJECT('modelJson',v.model_json) AS CHAR) snapshotJson,
               CONCAT('规则业务 v',b.version_no) sourceLabel,b.version_no businessVersion,v.id nativeId,'RULE_BINDING' nativeSource

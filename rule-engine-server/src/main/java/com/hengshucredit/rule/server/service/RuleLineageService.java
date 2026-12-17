@@ -56,6 +56,7 @@ import java.util.Map;
 import java.util.Queue;
 import java.util.Set;
 
+/** 生成资源选择列表和上下游血缘图。以资源类型和主键区分节点，按可见范围限制依赖查询。 */
 @Service
 public class RuleLineageService {
     private static final int MAX_DISPLAY_NODES = 1000;
@@ -88,10 +89,28 @@ public class RuleLineageService {
     @Resource private RuleExperimentMapper experimentMapper;
     @Resource private com.hengshucredit.rule.server.mapper.GovernedResourceMapper governedResourceMapper;
 
+    /**
+     * 为旧版资源选择器查询符合授权与关键词的首批候选。
+     *
+     * @param nodeType 血缘节点的资源类型
+     * @param keyword 按名称或编码筛选的关键词
+     * @param projectId 当前业务所属项目主键
+     * @return 第一页至多 80 个节点选项
+     */
     public List<Map<String, Object>> options(String nodeType, String keyword, Long projectId) {
         return pageOptions(nodeType, keyword, projectId, 1, 80).getRecords();
     }
 
+    /**
+     * 根据资源类型选择业务查询入口并按可见项目筛选，未知或不可用来源按约定处理。
+     *
+     * @param nodeType 血缘节点的资源类型
+     * @param keyword 按名称或编码筛选的关键词
+     * @param projectId 当前业务所属项目主键
+     * @param pageNum 页码，从 1 开始
+     * @param pageSize 每页记录条数
+     * @return 候选资源及分页统计
+     */
     public Page<Map<String, Object>> pageOptions(String nodeType, String keyword, Long projectId,
                                                  int pageNum, int pageSize) {
         if (pageNum < 1 || pageSize < 1 || pageSize > 100) {
@@ -125,6 +144,19 @@ public class RuleLineageService {
         return result;
     }
 
+    /**
+     * 只查询选择器需要的主键、编码、名称和归属字段，排除已删除记录。
+     *
+     * @param <T> 本次操作涉及的泛型数据类型
+     * @param mapper 目标资源表的查询映射器
+     * @param source 该资源的展示列及归属信息配置
+     * @param type 资源节点的类型编码
+     * @param keyword 按名称或编码筛选的关键词
+     * @param projectId 当前业务所属项目主键
+     * @param pageNum 页码，从 1 开始
+     * @param pageSize 每页记录条数
+     * @return 当前页的资源选项
+     */
     private <T> Page<Map<String, Object>> queryOptions(BaseMapper<T> mapper, OptionSource source, String type,
                                                       String keyword, Long projectId, int pageNum, int pageSize) {
         QueryWrapper<T> query = new QueryWrapper<>();
@@ -145,6 +177,12 @@ public class RuleLineageService {
         return mapper.selectMapsPage(new Page<>(pageNum, pageSize), query);
     }
 
+    /**
+     * 为候选项批量补齐项目名称和编码，外数接口沿所属数据源确定项目。
+     *
+     * @param type 资源节点的类型编码
+     * @param records 要原地补充的选项页数据
+     */
     private void enrichOptionProjects(String type, List<Map<String, Object>> records) {
         if (records.isEmpty()) return;
         if ("API".equals(type)) {
@@ -188,8 +226,26 @@ public class RuleLineageService {
         }
     }
 
+    /**
+     * 定义一个资源目录的可查询列，避免选择器读取完整业务配置。
+     *
+     * @param mapper 资源表的映射器
+     * @param codeColumn 用于搜索和显示的编码列
+     * @param labelColumn 名称或标签列
+     * @param scoped 资源表是否存储作用域
+     * @param ownerColumn 所属项目或上级数据源的关联列
+     */
     private record OptionSource(BaseMapper<?> mapper, String codeColumn, String labelColumn, boolean scoped, String ownerColumn) { }
 
+    /**
+     * 验证起点权限，按方向和深度加载相邻节点并组织可视化结果，超过展示上限时拒绝不完整图。
+     *
+     * @param nodeType 血缘节点的资源类型
+     * @param nodeId 当前血缘节点的业务主键
+     * @param direction 血缘遍历的方向
+     * @param maxDepth 最多向外遍历的关联层数
+     * @return 包含起点、可见节点与关系边的图数据
+     */
     public Map<String, Object> graph(String nodeType, Long nodeId, String direction, Integer maxDepth) {
         if (accessGuard != null) accessGuard.requireResource(normalizeType(nodeType), "view");
         Neighborhood request = new Neighborhood(false);
@@ -217,8 +273,24 @@ public class RuleLineageService {
         return graphResult(full, startKey, selectedNodes, selectedEdges);
     }
 
+    /**
+     * 描述单类节点可读取的字段及数据源，展示标签与业务主键分别处理。
+     *
+     * @param <T> 查询映射器返回的实体类型
+     * @param mapper 对应实体的数据库映射器
+     * @param code 编码属性名
+     * @param label 名称属性名
+     * @param valueType 可选的字段类型属性
+     * @param columns 允许查询的必要列
+     */
     private record NodeSource<T>(BaseMapper<T> mapper, String code, String label, String valueType, String columns) { }
 
+    /**
+     * 按规范节点类型选择固定的资源表与查询字段。
+     *
+     * @param type 资源节点的类型编码
+     * @return 当前节点类型的数据来源说明
+     */
     private NodeSource<?> nodeSource(String type) {
         return switch (type) {
             case "PROJECT" -> new NodeSource<>(projectMapper, "projectCode", "projectName", null, "id,project_code,project_name,status");
@@ -237,12 +309,43 @@ public class RuleLineageService {
         };
     }
 
+    /**
+     * 通过 MyBatis 元对象读取已存在的实体属性。
+     *
+     * @param value 需要读取的业务实体
+     * @param name 字段对应的实体属性名
+     * @return 当前属性值，缺少可读属性时为空
+     */
     private Object property(Object value, String name) {
         var meta = org.apache.ibatis.reflection.SystemMetaObject.forObject(value);
         return meta.hasGetter(name) ? meta.getValue(name) : null;
     }
+    /**
+     * 从实体属性获取数值形式的主键。
+     *
+     * @param value 需要读取的业务实体
+     * @param name 字段对应的实体属性名
+     * @return 主键的长整数值，非数字时为空
+     */
     private Long identity(Object value, String name) { return property(value, name) instanceof Number id ? id.longValue() : null; }
+    /**
+     * 将节点标签等属性转换为可展示文本。
+     *
+     * @param value 需要读取的业务实体
+     * @param name 字段对应的实体属性名
+     * @return 属性的字符串表示，空值保持为空
+     */
     private String textProperty(Object value, String name) { Object field = property(value, name); return field == null ? null : String.valueOf(field); }
+    /**
+     * 按固定列与目标主键查询未删除节点，展示时可额外读取一条用于判断超限。
+     *
+     * @param <T> 本次操作涉及的泛型数据类型
+     * @param source 目标节点表及其允许读取的列
+     * @param column 预先选定的关联列名
+     * @param id 目标资源的稳定主键
+     * @param bounded 是否按图形展示上限截取查询结果
+     * @return 当前授权范围下的资源行列表
+     */
     private <T> List<T> nodeRows(NodeSource<T> source, String column, Long id, boolean bounded) {
         if (source == null || source.mapper() == null) return List.of();
         return source.mapper().selectList(new QueryWrapper<T>().select(source.columns().split(",")).eq(column, id).and(q -> q.isNull("status").or().ne("status", -1)).last(bounded, "LIMIT " + (MAX_DISPLAY_NODES + 1)));
@@ -251,12 +354,23 @@ public class RuleLineageService {
     /** 每次请求独立缓存已授权节点，沿稳定 ID 扩展；不缓存其他账户的范围。 */
     private final class Neighborhood {
         private final boolean governance;
+        /**
+         * 创建一次遍历专属的已授权邻接索引，区分管理界面和治理引用检查。
+         *
+         * @param governance 是否按治理消费者关系解析
+         */
         private Neighborhood(boolean governance) { this.governance = governance; }
         private final FullGraph graph = new FullGraph();
         private final Map<String, Object> entities = new LinkedHashMap<>();
         private final Map<String, Object> prefetched = new LinkedHashMap<>();
         private final Set<String> checked = new LinkedHashSet<>(), expanded = new LinkedHashSet<>(), edgeKeys = new LinkedHashSet<>();
 
+        /**
+         * 以节点标识加载已授权资源并复用请求内缓存，限制单次展示节点数量。
+         *
+         * @param key 由节点类型和业务主键组合的标识
+         * @return 节点在当前图中可用时为 true
+         */
         private boolean load(String key) {
             if (key == null) return false;
             if (!checked.add(key)) return graph.nodes.containsKey(key);
@@ -298,6 +412,12 @@ public class RuleLineageService {
             return false;
         }
 
+        /**
+         * 为已找到的节点补上项目或其他上级资源的归属关系。
+         *
+         * @param candidate 待补充邻接关系的候选子图
+         * @param key 由节点类型和业务主键组合的标识
+         */
         private void ownership(FullGraph candidate, String key) {
             Object row = entities.get(key);
             if (row == null) return;
@@ -307,6 +427,16 @@ public class RuleLineageService {
             else if (!key.startsWith("PROJECT:")) addProjectEdge(candidate, identity(row, "projectId"), key);
         }
 
+        /**
+         * 查询直接子资源并建立父子关系，治理模式还要区分对象字段对所属对象的引用。
+         *
+         * @param candidate 待补充邻接关系的候选子图
+         * @param type 资源节点的类型编码
+         * @param column 预先选定的关联列名
+         * @param id 目标资源的稳定主键
+         * @param parentKey 发起展开的父节点标识
+         * @param probe 是否只探测相邻资源而暂不完整展开
+         */
         private void children(FullGraph candidate, String type, String column, Long id, String parentKey, boolean probe) {
             for (Object child : nodeRows(nodeSource(type), column, id, !governance)) {
                 String key = nodeKey(type, identity(child, "id"));
@@ -320,6 +450,12 @@ public class RuleLineageService {
             }
         }
 
+        /**
+         * 将血缘节点类型转换为操作数中可能出现的引用类型。
+         *
+         * @param type 资源节点的类型编码
+         * @return 用于识别变量、常量、对象字段等引用的类型集合
+         */
         private List<String> refTypes(String type) {
             return switch (type) {
                 case "VARIABLE" -> List.of("VARIABLE", "CONSTANT");
@@ -331,6 +467,12 @@ public class RuleLineageService {
             };
         }
 
+        /**
+         * 批量定位引用中各模型输出所属的实际模型。
+         *
+         * @param references 已提取的结构化引用集合
+         * @return 由输出字段主键索引的模型主键
+         */
         private Map<Long, Long> outputOwners(List<JSONObject> references) {
             Set<Long> ids = new LinkedHashSet<>();
             for (JSONObject ref : references) if ("MODEL_OUTPUT".equalsIgnoreCase(ref.getString("refType")) && ref.getLong("refId") != null) ids.add(ref.getLong("refId"));
@@ -342,6 +484,12 @@ public class RuleLineageService {
             return result;
         }
 
+        /**
+         * 解析变量来源配置中的受管引用并补齐外部资源及模型关联。
+         *
+         * @param candidate 待补充邻接关系的候选子图
+         * @param variable 引擎变量的当前定义
+         */
         private void variableEdges(FullGraph candidate, RuleVariable variable) {
             List<JSONObject> refs = new ArrayList<>();
             for (var ref : OperandDependencyCollector.collectReferences(parseObject(variable.getSourceConfig()))) {
@@ -350,6 +498,13 @@ public class RuleLineageService {
             addVariableSourceEdges(candidate, variable, outputOwners(refs));
         }
 
+        /**
+         * 沿指定方向查找当前节点的相邻资源，合并授权范围内有效的节点及依赖边。
+         *
+         * @param key 由节点类型和业务主键组合的标识
+         * @param direction 血缘遍历的方向
+         * @param probe 是否只探测相邻资源而暂不完整展开
+         */
         private void expand(String key, String direction, boolean probe) {
             if (!load(key) || !expanded.add(key + ":" + direction)) return;
             String type = (String) graph.nodes.get(key).get("type");
@@ -426,6 +581,15 @@ public class RuleLineageService {
             }
         }
 
+        /**
+         * 从起点按指定层数展开血缘，维护已选节点和边，避免重复遍历。
+         *
+         * @param start 血缘起点的节点标识
+         * @param direction 血缘遍历的方向
+         * @param depth 本次查询允许展开的最大层数
+         * @param selectedNodes 遍历选中的节点标识集合
+         * @param selectedEdges 遍历选中的关系标识集合
+         */
         private void traverse(String start, String direction, int depth, Set<String> selectedNodes, Set<String> selectedEdges) {
             Set<String> visited = new LinkedHashSet<>(); Queue<TraversalStep> queue = new ArrayDeque<>();
             visited.add(start); queue.add(new TraversalStep(start, 0));
@@ -443,12 +607,24 @@ public class RuleLineageService {
         }
     }
 
-    /** 治理按配置中持有的稳定ID判断消费者，与页面展示的数据流方向相互独立。 */
+    /**
+     * 治理操作按配置实际持有的稳定主键反查使用者，与页面显示的数据流方向独立。
+     *
+     * @param nodeType 血缘节点的资源类型
+     * @param nodeId 当前血缘节点的业务主键
+     * @return 直接引用该目标的可见消费者清单
+     */
     public List<Map<String, Object>> directReferenceConsumers(String nodeType, Long nodeId) {
         return directReferenceConsumers(nodeType, List.of(nodeId)).getOrDefault(nodeId, List.of());
     }
 
-    /** 一个对象的多个字段共享本次查询的邻接索引，不跨请求缓存权限或配置。 */
+    /**
+     * 在一次请求内共享相邻资源索引批量检查使用方，避免跨账户缓存配置或权限。
+     *
+     * @param nodeType 血缘节点的资源类型
+     * @param nodeIds 同一类型下需要反查的目标主键集合
+     * @return 按被引用资源主键索引的直接使用方列表
+     */
     public Map<Long, List<Map<String, Object>>> directReferenceConsumers(String nodeType, List<Long> nodeIds) {
         if (nodeIds.isEmpty()) return Map.of();
         String type = normalizeType(nodeType);
@@ -470,6 +646,15 @@ public class RuleLineageService {
     }
 
     // 从父规则按 ID 查配置；从目标按引用 ID 粗筛，再用共享语法解析确认类型与 ID。
+    /**
+     * 按所属规则查原配置，或通过待更新标记、精确主键、分桶和异常标记筛选候选，命中后仍需精确解析。
+     *
+     * @param <T> 本次操作涉及的泛型数据类型
+     * @param id 目标资源的稳定主键
+     * @param byOwner 是否按所属规则查询，为 false 时反查使用者
+     * @param columns 调用方指定的必要读取列
+     * @return 适用于相应规则来源表的查询条件
+     */
     private <T> QueryWrapper<T> ruleReferenceCandidates(long id, boolean byOwner, String... columns) {
         var query = new QueryWrapper<T>().select(columns);
         if (byOwner) return query.eq("definition_id", id);
@@ -479,6 +664,14 @@ public class RuleLineageService {
                         id, RuleLineageReferenceIndex.bucket(id)));
     }
 
+    /**
+     * 汇集设计、修订和已发布内容中的规则引用，按目标类型与主键核实候选。
+     *
+     * @param graph 当前请求内维护的血缘节点与边索引
+     * @param id 目标资源的稳定主键
+     * @param byOwner 是否按所属规则查询，为 false 时反查使用者
+     * @param type 资源节点的类型编码
+     */
     private void ruleReferences(FullGraph graph, long id, boolean byOwner, String type) {
         String target = byOwner ? null : nodeKey(type, id);
         for (var row : definitionContentMapper.selectList(ruleReferenceCandidates(id, byOwner, "definition_id", "model_json"))) {
@@ -518,10 +711,26 @@ public class RuleLineageService {
         }
     }
 
+    /**
+     * 为历史或生效配置补充版本说明。
+     *
+     * @param source 规则配置的来源说明
+     * @param version 要查看或恢复的历史版本号
+     * @return 带版本号的来源标签，版本未知时保留原文
+     */
     private String versionLabel(String source, Integer version) {
         return version == null ? source : source + " v" + version;
     }
 
+    /**
+     * 解析一份规则模型内的显式引用，按引用语义维护数据流边和使用者关系。
+     *
+     * @param graph 当前请求内维护的血缘节点与边索引
+     * @param ownerId 包含该配置的规则定义主键
+     * @param modelJson 待解析的规则模型 JSON 原文
+     * @param targetKey 目标资源的节点标识
+     * @param source 规则配置的来源说明
+     */
     private void addRuleReferences(FullGraph graph, Long ownerId, String modelJson, String targetKey, String source) {
         if (!hasText(modelJson)) return;
         List<OperandDependencyCollector.Reference> references;
@@ -542,6 +751,15 @@ public class RuleLineageService {
         }
     }
 
+    /**
+     * 根据遍历范围提取已授权的可展示节点和边，附带起点说明。
+     *
+     * @param full 当前请求已加载的节点和关系
+     * @param startKey 本次查询的起始节点标识
+     * @param selectedNodes 遍历选中的节点标识集合
+     * @param selectedEdges 遍历选中的关系标识集合
+     * @return 可直接供前端绘图的结构化结果
+     */
     private Map<String, Object> graphResult(FullGraph full, String startKey,
                                             Set<String> selectedNodes, Set<String> selectedEdges) {
         List<Map<String, Object>> nodes = new ArrayList<>();
@@ -562,6 +780,14 @@ public class RuleLineageService {
         return result;
     }
 
+    /**
+     * 复制节点展示属性并检查是否仍有可展开的上下游关系。
+     *
+     * @param full 当前请求已加载的节点和关系
+     * @param key 由节点类型和业务主键组合的标识
+     * @param source 当前节点的原始展示数据
+     * @return 带相邻关系提示的节点副本
+     */
     private Map<String, Object> nodeWithRelations(FullGraph full, String key, Map<String, Object> source) {
         Map<String, Object> node = new LinkedHashMap<>(source);
         node.put("hasUpstream", hasValidNeighbor(full, key, "UPSTREAM"));
@@ -586,6 +812,14 @@ public class RuleLineageService {
         return node;
     }
 
+    /**
+     * 在指定方向查找仍存在且可见的相邻节点。
+     *
+     * @param full 当前请求已加载的节点和关系
+     * @param key 由节点类型和业务主键组合的标识
+     * @param direction 血缘遍历的方向
+     * @return 至少有一条有效相邻关系时为 true
+     */
     private boolean hasValidNeighbor(FullGraph full, String key, String direction) {
         List<Map<String, Object>> related = "UPSTREAM".equals(direction)
                 ? full.incomingEdges.getOrDefault(key, Collections.emptyList())
@@ -599,10 +833,22 @@ public class RuleLineageService {
         return false;
     }
 
+    /**
+     * 用起点、终点和关系标签构成去重标识。
+     *
+     * @param edge 待比较的关系边
+     * @return 同一次血缘查询内的关系键
+     */
     private String edgeKey(Map<String, Object> edge) {
         return edge.get("from") + "->" + edge.get("to") + ":" + edge.get("label");
     }
 
+    /**
+     * 统一遍历方向并拒绝未定义的取值。
+     *
+     * @param direction 血缘遍历的方向
+     * @return ALL、UPSTREAM 或 DOWNSTREAM，缺省时为 ALL
+     */
     private String normalizeDirection(String direction) {
         String value = direction == null || direction.trim().isEmpty()
                 ? "ALL" : direction.trim().toUpperCase();
@@ -612,13 +858,23 @@ public class RuleLineageService {
         return value;
     }
 
+    /**
+     * 检查展开层数必须为正数，未指定时保留不限制深度的语义。
+     *
+     * @param maxDepth 最多向外遍历的关联层数
+     * @return 有效层数上限，缺省使用整数最大值
+     */
     private int normalizeMaxDepth(Integer maxDepth) {
         if (maxDepth == null) return Integer.MAX_VALUE;
         if (maxDepth <= 0) throw new IllegalArgumentException("血缘层级必须大于 0");
         return maxDepth;
     }
 
-    /** 血缘节点与当前生效治理版本保持一致，避免只显示资源名称而无法判断依赖快照。 */
+    /**
+     * 补充节点当前生效的治理版本信息，便于区分同一名称下不同的依赖快照。
+     *
+     * @param graph 当前请求内维护的血缘节点与边索引
+     */
     private void enrichNodeVersions(FullGraph graph) {
         if (governedResourceMapper == null || graph.nodes.isEmpty()) return;
         for (var resource : governedResourceMapper.selectList(new LambdaQueryWrapper<com.hengshucredit.rule.model.entity.GovernedResource>()
@@ -639,6 +895,12 @@ public class RuleLineageService {
         }
     }
 
+    /**
+     * 将治理资源类型映射到血缘图采用的节点类别。
+     *
+     * @param resourceType 治理目录中的资源类型
+     * @return 图中使用的规范类型编码
+     */
     private String graphNodeType(String resourceType) {
         return switch (normalizeType(resourceType)) {
             case "DATABASE" -> "DB";
@@ -649,6 +911,13 @@ public class RuleLineageService {
         };
     }
 
+    /**
+     * 结合变量的来源配置，为接口、数据库、名单、模型或其他取值依赖添加关联。
+     *
+     * @param graph 当前请求内维护的血缘节点与边索引
+     * @param variable 引擎变量的当前定义
+     * @param outputModelIds 模型输出字段主键到所属模型主键的索引
+     */
     private void addVariableSourceEdges(FullGraph graph, RuleVariable variable, Map<Long, Long> outputModelIds) {
         if (variable == null || variable.getId() == null) {
             return;
@@ -682,6 +951,12 @@ public class RuleLineageService {
         }
     }
 
+    /**
+     * 从操作数 JSON 中收集显式声明的资源主键与类型，空配置时跳过。
+     *
+     * @param operandJson 模型输入或其他取值操作数的 JSON 文本
+     * @param references 已提取的结构化引用集合
+     */
     private void collectOperandReferences(String operandJson, List<JSONObject> references) {
         if (!hasText(operandJson)) return;
         try {
@@ -691,6 +966,14 @@ public class RuleLineageService {
         }
     }
 
+    /**
+     * 把模型输出引用转到所属模型节点，其他输入沿通用类型映射定位。
+     *
+     * @param refType 引用所属资源类型，与主键共同定位目标
+     * @param refId 按引用类型解释的业务资源主键
+     * @param outputModelIds 模型输出字段主键到所属模型主键的索引
+     * @return 对应的血缘节点标识，无法确定时为空
+     */
     private String modelInputRefNodeKey(String refType, Long refId, Map<Long, Long> outputModelIds) {
         if (refId == null || !hasText(refType)) return null;
         String type = normalizeType(refType);
@@ -701,16 +984,36 @@ public class RuleLineageService {
         return refNodeKey(type, refId);
     }
 
+    /**
+     * 检查关键词、来源和标签是否实际含有文本。
+     *
+     * @param value 需要读取的业务实体
+     * @return 去除首尾空白后仍有内容时为 true
+     */
     private boolean hasText(String value) {
         return value != null && !value.trim().isEmpty();
     }
 
+    /**
+     * 对拥有实际项目主键的资源建立项目包含关系，全局内容跳过。
+     *
+     * @param graph 当前请求内维护的血缘节点与边索引
+     * @param projectId 当前业务所属项目主键
+     * @param targetKey 目标资源的节点标识
+     */
     private void addProjectEdge(FullGraph graph, Long projectId, String targetKey) {
         if (projectId != null && projectId > 0) {
             addEdge(graph, nodeKey("PROJECT", projectId), targetKey, "项目包含");
         }
     }
 
+    /**
+     * 结合引用类型和主键生成血缘目标标识，区分对象整体与对象字段。
+     *
+     * @param refType 引用所属资源类型，与主键共同定位目标
+     * @param refId 按引用类型解释的业务资源主键
+     * @return 规范节点键，缺少主键或不支持的引用返回 null
+     */
     private String refNodeKey(String refType, Long refId) {
         if (refId == null) return null;
         String type = normalizeType(refType);
@@ -724,6 +1027,15 @@ public class RuleLineageService {
         return null;
     }
 
+    /**
+     * 添加无需额外字段类型的基础资源节点，沿用统一去重流程。
+     *
+     * @param graph 当前请求内维护的血缘节点与边索引
+     * @param type 资源节点的类型编码
+     * @param id 目标资源的稳定主键
+     * @param code 展示用的资源编码
+     * @param label 节点或关系的展示名称
+     */
     private void addNode(FullGraph graph, String type, Long id, String code, String label) {
         String valueType = switch (type) {
             case "DATA_OBJECT" -> "OBJECT";
@@ -733,6 +1045,16 @@ public class RuleLineageService {
         addNode(graph, type, id, code, label, valueType);
     }
 
+    /**
+     * 以类型和主键为唯一身份追加节点，缺少展示标签时使用编码，已存在的节点保留原值。
+     *
+     * @param graph 当前请求内维护的血缘节点与边索引
+     * @param type 资源节点的类型编码
+     * @param id 目标资源的稳定主键
+     * @param code 展示用的资源编码
+     * @param label 节点或关系的展示名称
+     * @param valueType 字段声明的取值类型
+     */
     private void addNode(FullGraph graph, String type, Long id, String code, String label, String valueType) {
         if (id == null) return;
         String key = nodeKey(type, id);
@@ -747,10 +1069,27 @@ public class RuleLineageService {
         graph.nodes.put(key, node);
     }
 
+    /**
+     * 登记普通依赖的数据流关系，采用默认的引用方向。
+     *
+     * @param graph 当前请求内维护的血缘节点与边索引
+     * @param from 数据流起点的节点标识
+     * @param to 数据流终点的节点标识
+     * @param label 节点或关系的展示名称
+     */
     private void addEdge(FullGraph graph, String from, String to, String label) {
         addEdge(graph, from, to, label, false);
     }
 
+    /**
+     * 同步维护边列表、入边和出边索引。输出赋值的引用方向与展示数据流相反，空端点或自环跳过。
+     *
+     * @param graph 当前请求内维护的血缘节点与边索引
+     * @param from 数据流起点的节点标识
+     * @param to 数据流终点的节点标识
+     * @param label 节点或关系的展示名称
+     * @param outputReference 是否属于指向输出目标的配置引用
+     */
     private void addEdge(FullGraph graph, String from, String to, String label, boolean outputReference) {
         if (from == null || to == null || from.equals(to)) return;
         Map<String, Object> edge = new LinkedHashMap<>();
@@ -764,11 +1103,24 @@ public class RuleLineageService {
         addReference(graph, outputReference ? to : from, outputReference ? from : to);
     }
 
+    /**
+     * 按被引用节点登记直接使用者，供删除或治理影响分析反向查找。
+     *
+     * @param graph 当前请求内维护的血缘节点与边索引
+     * @param target 被引用目标的节点键
+     * @param consumer 配置中引用该目标的消费者节点键
+     */
     private void addReference(FullGraph graph, String target, String consumer) {
         if (target == null || consumer == null || target.equals(consumer)) return;
         graph.referenceConsumers.computeIfAbsent(target, key -> new LinkedHashSet<>()).add(consumer);
     }
 
+    /**
+     * 将可选的资源配置解析为对象，缺少配置时按空对象继续。
+     *
+     * @param json 来源配置原文
+     * @return 可用于扫描依赖的 JSON 对象
+     */
     private JSONObject parseObject(String json) {
         if (json == null || json.trim().isEmpty()) return new JSONObject();
         try {
@@ -778,10 +1130,23 @@ public class RuleLineageService {
         }
     }
 
+    /**
+     * 使用规范资源类型与稳定主键构造唯一节点名。
+     *
+     * @param type 资源节点的类型编码
+     * @param id 目标资源的稳定主键
+     * @return 用于节点索引及连接边的键
+     */
     private String nodeKey(String type, Long id) {
         return normalizeType(type) + ":" + id;
     }
 
+    /**
+     * 规范类型大小写并兼容 DEFINITION 和 DATABASE 等历史名称。
+     *
+     * @param type 资源节点的类型编码
+     * @return 血缘内部使用的类型，空值返回空字符串
+     */
     private String normalizeType(String type) {
         if (type == null || type.trim().isEmpty()) return "";
         String value = type.trim().toUpperCase();
@@ -790,6 +1155,7 @@ public class RuleLineageService {
         return value;
     }
 
+    /** 一次血缘请求内的图数据和邻接索引，数据流方向与配置引用关系统一收录、分别查询。 */
     private static class FullGraph {
         private final Map<String, Map<String, Object>> nodes = new LinkedHashMap<>();
         private final List<Map<String, Object>> edges = new ArrayList<>();
@@ -798,10 +1164,17 @@ public class RuleLineageService {
         private final Map<String, Set<String>> referenceConsumers = new LinkedHashMap<>();
     }
 
+    /** 队列中待展开的血缘节点及其当前层级，用于控制遍历深度。 */
     private static class TraversalStep {
         private final String nodeKey;
         private final int depth;
 
+        /**
+         * 保存下一次访问的目标及其离起点的层级。
+         *
+         * @param nodeKey 待访问节点的唯一标识
+         * @param depth 当前展开层数
+         */
         private TraversalStep(String nodeKey, int depth) {
             this.nodeKey = nodeKey;
             this.depth = depth;

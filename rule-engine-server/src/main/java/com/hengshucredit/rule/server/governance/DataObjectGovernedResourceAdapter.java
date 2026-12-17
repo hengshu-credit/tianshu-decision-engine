@@ -21,6 +21,9 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
+/**
+ * 数据对象治理适配器，将对象、字段与枚举选项作为整体保存，按实际字段身份重建父子关系并保护在用引用。
+ */
 public class DataObjectGovernedResourceAdapter
         extends AggregateEntityGovernedResourceAdapter<RuleDataObject> {
 
@@ -32,6 +35,12 @@ public class DataObjectGovernedResourceAdapter
     @jakarta.annotation.Resource private VariableSourceReferenceValidator sourceValidator;
     @jakarta.annotation.Resource private DataObjectUpdateReferenceGuard updateReferenceGuard;
 
+    /**
+     * 写入前重新检查数据对象字段的删除和变型影响，避免预检后新增的引用失效。
+     *
+     * @param context 审批动作、目标版本和待应用快照
+     * @return 实际写入的主键、版本及生效状态
+     */
     @Override
     public AppliedResource apply(ApprovalApplyContext context) {
         if ("UPDATE".equals(context.action()) && updateReferenceGuard != null) {
@@ -42,6 +51,12 @@ public class DataObjectGovernedResourceAdapter
         return super.apply(context);
     }
 
+    /**
+     * 为旧对象快照补全脚本名、延迟加载和引用方式的兼容默认值。
+     *
+     * @param draft 待处理的资源草稿快照
+     * @return 供审批比对和应用的配置快照
+     */
     @Override
     @SuppressWarnings("unchecked")
     public ResourceSnapshot normalizeDraft(ResourceSnapshot draft) {
@@ -59,6 +74,14 @@ public class DataObjectGovernedResourceAdapter
                 draft.secretPayloadCiphertext(), draft.secretDigest()));
     }
 
+    /**
+     * 装配数据对象主表、字段与选项写入能力。
+     *
+     * @param store 业务实体读写接口
+     * @param fieldMapper 数据对象字段读写接口
+     * @param optionMapper 字段选项读写接口
+     * @param secretCodec 快照凭据加解密组件
+     */
     public DataObjectGovernedResourceAdapter(
             SimpleEntityGovernedResourceAdapter.EntityStore<RuleDataObject>
                     store,
@@ -68,6 +91,15 @@ public class DataObjectGovernedResourceAdapter
         this(store, fieldMapper, optionMapper, secretCodec, null);
     }
 
+    /**
+     * 为字段引用校验增加变量查询入口。
+     *
+     * @param store 业务实体读写接口
+     * @param fieldMapper 数据对象字段读写接口
+     * @param optionMapper 字段选项读写接口
+     * @param secretCodec 快照凭据加解密组件
+     * @param variableMapper 变量定义查询接口
+     */
     public DataObjectGovernedResourceAdapter(
             SimpleEntityGovernedResourceAdapter.EntityStore<RuleDataObject>
                     store,
@@ -78,6 +110,16 @@ public class DataObjectGovernedResourceAdapter
         this(store, fieldMapper, optionMapper, secretCodec, variableMapper, null);
     }
 
+    /**
+     * 配置对象聚合治理，按字段、对象和变量的稳定身份校验引用。
+     *
+     * @param store 业务实体读写接口
+     * @param fieldMapper 数据对象字段读写接口
+     * @param optionMapper 字段选项读写接口
+     * @param secretCodec 快照凭据加解密组件
+     * @param variableMapper 变量定义查询接口
+     * @param objectMapper 数据对象查询接口
+     */
     public DataObjectGovernedResourceAdapter(
             SimpleEntityGovernedResourceAdapter.EntityStore<RuleDataObject> store,
             RuleDataObjectFieldMapper fieldMapper,
@@ -101,6 +143,12 @@ public class DataObjectGovernedResourceAdapter
         this.referenceValidator = new DataObjectFieldReferenceValidator(variableMapper, objectMapper, fieldMapper);
     }
 
+    /**
+     * 按排序号和主键读取对象字段及选项，原地补齐聚合快照。
+     *
+     * @param resourceId 业务资源主键
+     * @param snapshot 本次操作的资源快照
+     */
     @Override
     protected void enrichSnapshot(Long resourceId,
                                   Map<String, Object> snapshot) {
@@ -126,6 +174,12 @@ public class DataObjectGovernedResourceAdapter
         snapshot.put("fields", values);
     }
 
+    /**
+     * 判断依赖是否来自字段的所属对象标识。
+     *
+     * @param dependency 待判断的资源引用
+     * @return 仅字段集合中指向本对象的归属路径返回 true
+     */
     @Override
     protected boolean isOwnershipReference(
             ResourceDependencyRef dependency) {
@@ -133,12 +187,25 @@ public class DataObjectGovernedResourceAdapter
                 dependency, "fields", "objectId");
     }
 
+    /**
+     * 按常规创建策略将对象快照中的字段和选项应用到主记录。
+     *
+     * @param resourceId 业务资源主键
+     * @param snapshot 本次操作的资源快照
+     */
     @Override
     protected void applyAggregate(Long resourceId,
                                   Map<String, Object> snapshot) {
         applyFields(resourceId, snapshot);
     }
 
+    /**
+     * 保存对象字段并随落库结果返回新旧 ID 对应关系。
+     *
+     * @param applied 主记录的实际写入结果
+     * @param snapshot 本次操作的资源快照
+     * @return 实际写入的主键、版本及生效状态
+     */
     @Override
     protected AppliedResource applyAggregateWithResult(
             AppliedResource applied, Map<String, Object> snapshot) {
@@ -147,17 +214,41 @@ public class DataObjectGovernedResourceAdapter
                 applied.effectiveStatus(), applied.artifactId(), fields);
     }
 
+    /**
+     * 为普通新增或更新写入对象字段，新增项由目标库分配主键。
+     *
+     * @param resourceId 业务资源主键
+     * @param snapshot 本次操作的资源快照
+     * @return 快照字段主键到落库主键的映射
+     */
     private Map<Long, Long> applyFields(Long resourceId,
                                       Map<String, Object> snapshot) {
         return applyFields(resourceId, snapshot, false);
     }
 
+    /**
+     * 根据恢复方式选择是否沿用历史字段 ID，写入后返回真实映射。
+     *
+     * @param context 审批动作、目标版本和待应用快照
+     * @param applied 主记录的实际写入结果
+     * @param snapshot 本次操作的资源快照
+     * @return 实际写入的主键、版本及生效状态
+     */
     @Override
     protected AppliedResource applyAggregateWithResult(ApprovalApplyContext context, AppliedResource applied, Map<String, Object> snapshot) {
         Map<Long, Long> fields = applyFields(applied.resourceId(), snapshot, context.reuseVersion());
         return new AppliedResource(applied.resourceId(), applied.versionNo(), applied.effectiveStatus(), applied.artifactId(), fields);
     }
 
+    /**
+     * 校验源 ID 唯一性后清理移除项，按父子依赖逐批写入字段并重建选项。
+     *
+     * @param resourceId 业务资源主键
+     * @param snapshot 本次操作的资源快照
+     * @param reuse 是否保留历史版本中的主键
+     * @return 快照字段主键到实际主键的映射
+     * @throws IllegalArgumentException 主键重复或冲突、父引用缺失或成环
+     */
     private Map<Long, Long> applyFields(Long resourceId, Map<String, Object> snapshot, boolean reuse) {
         List<RuleDataObjectField> existing = fieldMapper.selectList(
                 new LambdaQueryWrapper<RuleDataObjectField>()
@@ -235,6 +326,12 @@ public class DataObjectGovernedResourceAdapter
         return remappedIds;
     }
 
+    /**
+     * 预检对象及字段样例、来源配置、引用类型和父字段完整性。
+     *
+     * @param snapshot 本次操作的资源快照
+     * @param issues 接收校验问题的列表
+     */
     @Override
     protected void validateAggregate(Map<String, Object> snapshot,
                                      List<GovernanceIssue> issues) {
@@ -293,6 +390,13 @@ public class DataObjectGovernedResourceAdapter
         }
     }
 
+    /**
+     * 检查 API、数据库来源的 JSON、上游主键及必要查询 SQL。
+     *
+     * @param snapshot 本次操作的资源快照
+     * @param owner 快照对应的数据对象
+     * @param issues 接收校验问题的列表
+     */
     private void validateObjectSource(Map<String, Object> snapshot,
                                       RuleDataObject owner,
                                       List<GovernanceIssue> issues) {
@@ -335,6 +439,12 @@ public class DataObjectGovernedResourceAdapter
         }
     }
 
+    /**
+     * 将聚合快照的 fields 拆成字段与选项组合。
+     *
+     * @param snapshot 本次操作的资源快照
+     * @return 按原顺序保留的字段草稿，缺少列表时为空
+     */
     private List<FieldDraft> parseDrafts(Map<String, Object> snapshot) {
         Object raw = snapshot.get("fields");
         if (!(raw instanceof List<?> values)) {
@@ -356,6 +466,13 @@ public class DataObjectGovernedResourceAdapter
         return drafts;
     }
 
+    /**
+     * 删除字段旧选项后按提交次序重建，复用历史版本时检查 ID 是否被占用。
+     *
+     * @param fieldId 业务字段主键
+     * @param options 目标字段的有序选项
+     * @param reuse 是否保留历史版本中的主键
+     */
     private void replaceOptions(
             Long fieldId, List<RuleDataObjectFieldOption> options, boolean reuse) {
         optionMapper.delete(new LambdaQueryWrapper<
@@ -372,15 +489,33 @@ public class DataObjectGovernedResourceAdapter
         }
     }
 
+    /**
+     * 从数值属性读取资源主键。
+     *
+     * @param value 待检查的字段值
+     * @return 长整数值，非数值输入返回 null
+     */
     private Long longValue(Object value) {
         return value instanceof Number number
                 ? number.longValue() : null;
     }
 
+    /**
+     * 读取对象作用域等可选文本。
+     *
+     * @param value 待检查的字段值
+     * @return 原值的文本表示，空引用仍为 null
+     */
     private String stringValue(Object value) {
         return value == null ? null : String.valueOf(value);
     }
 
+    /**
+     * 将一个字段和它的选项合并处理，便于字段落库取得主键后再保存选项。
+     *
+     * @param field 字段配置及其父字段标识
+     * @param options 与此字段关联的候选值列表
+     */
     private record FieldDraft(
             RuleDataObjectField field,
             List<RuleDataObjectFieldOption> options) {

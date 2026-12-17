@@ -23,6 +23,7 @@ import java.util.List;
 import java.util.Objects;
 import java.util.Map;
 
+/** 在服务就绪前预热需要的 ONNX 模型并汇报结果。 */
 @Component
 public class OnnxModelWarmupRunner implements ApplicationRunner {
     @Resource private ModelFileStore modelFiles;
@@ -35,6 +36,13 @@ public class OnnxModelWarmupRunner implements ApplicationRunner {
     @Resource private RuleModelVersionMapper versionMapper;
     private final java.util.concurrent.atomic.AtomicBoolean running = new java.util.concurrent.atomic.AtomicBoolean();
 
+    /**
+     * 初始化ONNX模型预热运行器所需的协作组件。
+     *
+     * @param modelMapper 模型数据访问接口
+     * @param executionService ONNX模型执行业务服务
+     * @param warmupStatus 预热状态
+     */
     public OnnxModelWarmupRunner(RuleModelMapper modelMapper,
                                  OnnxModelExecutionService executionService,
                                  OnnxWarmupStatus warmupStatus) {
@@ -43,15 +51,31 @@ public class OnnxModelWarmupRunner implements ApplicationRunner {
         this.warmupStatus = warmupStatus;
     }
 
+    /**
+     * 运行ONNX模型预热运行器。
+     *
+     * @param args 调用参数，按目标方法声明的顺序传入
+     */
     @Override
     public void run(ApplicationArguments args) {
         warmup(false);
     }
 
+    /**
+     * 对预热失败的模型重新发起准备。
+     *
+     * @return 本轮模型预热的状态和诊断
+     */
     public Map<String, Object> retryWarmup() {
         return warmup(true);
     }
 
+    /**
+     * 加载需要预热的模型并记录执行结果。供 {@code run} 使用。
+     *
+     * @param retry 是否重试
+     * @return 本轮模型预热的状态和诊断
+     */
     private Map<String, Object> warmup(boolean retry) {
         if (!running.compareAndSet(false, true)) return warmupStatus.details();
         try {
@@ -64,6 +88,7 @@ public class OnnxModelWarmupRunner implements ApplicationRunner {
         }
     }
 
+    /** 预先加载当前已发布且需要推理的模型。供 {@code warmup} 使用。 */
     private void preloadPublishedModels() {
         List<RuleModel> candidates;
         try {
@@ -122,12 +147,24 @@ public class OnnxModelWarmupRunner implements ApplicationRunner {
         warmupStatus.complete();
     }
 
+    /**
+     * 判断当前模型是否需要启动预热。供 {@code preloadPublishedModels} 使用。
+     *
+     * @param candidate 待核对的候选项
+     * @return 当前模型是否需要启动预热
+     */
     private boolean requiresWarmup(RuleModel candidate) {
         return candidate != null && Integer.valueOf(1).equals(candidate.getStatus())
                 && Integer.valueOf(1).equals(candidate.getPreloadOnStartup())
                 && candidate.getPublishedVersion() != null && candidate.getPublishedVersion() > 0;
     }
 
+    /**
+     * 在加载前核对版本是否仍然生效。供 {@code preloadPublishedModels} 使用。
+     *
+     * @param candidate 待核对的候选项
+     * @param version 当前操作的版本
+     */
     private void validatePublishedVersion(RuleModel candidate, RuleModelVersion version) {
         if (version == null || version.getId() == null
                 || !Objects.equals(candidate.getId(), version.getModelId())
@@ -138,6 +175,13 @@ public class OnnxModelWarmupRunner implements ApplicationRunner {
         }
     }
 
+    /**
+     * 确定实际加载的模型格式。供 {@code preloadPublishedModels} 使用。
+     *
+     * @param candidate 待核对的候选项
+     * @param version 当前操作的版本
+     * @return 实际加载的模型格式
+     */
     private String effectiveFormat(RuleModel candidate, RuleModelVersion version) {
         if (version.getModelFormat() != null && !version.getModelFormat().isBlank()) {
             return version.getModelFormat();
@@ -146,5 +190,12 @@ public class OnnxModelWarmupRunner implements ApplicationRunner {
         return candidate.getModelFormat();
     }
 
+    /**
+     * 封装ONNX模型预热运行器使用的预热目标。
+     *
+     * @param model 模型配置与文件信息
+     * @param versionId 版本记录主键
+     * @param failure 捕获的{@code Throwable}，用于保留原始失败原因
+     */
     private record WarmupTarget(RuleModel model, Long versionId, Throwable failure) { }
 }

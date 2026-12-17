@@ -17,6 +17,7 @@ import java.util.function.Function;
 import java.util.stream.Collectors;
 import java.util.Objects;
 
+/** 按选定的项目、计费周期及收件配置生成和发送账单。 */
 @Service
 public class BillingStatementService {
     private final RuleBillingSummaryMapper summaries;
@@ -27,6 +28,16 @@ public class BillingStatementService {
 
     private final SystemBrandAssetService assets;
 
+    /**
+     * 初始化计费账单所需的协作组件。
+     *
+     * @param summaries 计费汇总数据访问接口
+     * @param configs 计费配置数据访问接口
+     * @param projects 控制台账户项目数据访问接口
+     * @param access 访问
+     * @param mail 控制台邮件业务服务
+     * @param assets 系统品牌素材业务服务
+     */
     public BillingStatementService(RuleBillingSummaryMapper summaries, RuleBillingConfigMapper configs,
                                   ConsoleUserProjectMapper projects, ConsoleProjectAccess access, ConsoleMailService mail,
                                    SystemBrandAssetService assets) {
@@ -38,6 +49,13 @@ public class BillingStatementService {
         this.assets = assets;
     }
 
+    /**
+     * 按账单配置生成并发送对账邮件。
+     *
+     * @param id 目标记录主键
+     * @param begin 查询或统计的时间起点
+     * @param end 查询或统计的时间终点
+     */
     public void send(long id, LocalDate begin, LocalDate end) {
         // 两次汇总读取均经过控制台记录归属过滤。客户端只提交汇总 ID。
         var row = summaries.selectById(id);
@@ -87,6 +105,13 @@ public class BillingStatementService {
                 bill.tablesHtml(brand.theme()), begin + "至" + end + "-账单.xlsx", BillingStatementWorkbook.render(bill, brand));
     }
 
+    /**
+     * 读取账单展示的公司名称。供 {@code send} 使用。
+     *
+     * @param config 生效的计费项和价格配置
+     * @param defaultName 默认名称
+     * @return 账单展示的公司名称
+     */
     private static String companyName(RuleBillingConfig config, String defaultName) {
         String name = config.getBillCompanyName();
         return name == null || name.isBlank() ? defaultName : name.strip();

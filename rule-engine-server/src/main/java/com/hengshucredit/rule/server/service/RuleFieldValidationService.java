@@ -27,6 +27,7 @@ import java.util.function.Function;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
+/** 维护可复用的字段校验规则，在绑定输入值后检查字段约束并定位违反约束的字段。 */
 @Service
 public class RuleFieldValidationService extends ServiceImpl<RuleFieldValidationMapper, RuleFieldValidation> {
 
@@ -47,6 +48,17 @@ public class RuleFieldValidationService extends ServiceImpl<RuleFieldValidationM
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private FieldValidationReferenceScanner referenceScanner;
 
+    /**
+     * 按项目、类型、作用域和关键词筛选校验器，补充所属项目和内置身份。
+     *
+     * @param pageNum 页码，从 1 开始
+     * @param pageSize 每页记录条数
+     * @param projectId 当前业务所属项目主键
+     * @param scope 全局或项目作用域
+     * @param validationType 要筛选的校验器类型
+     * @param keyword 按名称或编码筛选的关键词
+     * @return 可见的字段约束配置页
+     */
     public IPage<RuleFieldValidation> pageList(int pageNum, int pageSize, Long projectId,
                                                String scope, String validationType, String keyword) {
         LambdaQueryWrapper<RuleFieldValidation> query =
@@ -69,6 +81,12 @@ public class RuleFieldValidationService extends ServiceImpl<RuleFieldValidationM
         return page;
     }
 
+    /**
+     * 列举项目可用的启用校验器，包含允许引用的全局规则。
+     *
+     * @param projectId 当前业务所属项目主键
+     * @return 供字段绑定的校验规则清单
+     */
     public List<RuleFieldValidation> listAvailable(Long projectId) {
         LambdaQueryWrapper<RuleFieldValidation> query = new LambdaQueryWrapper<RuleFieldValidation>()
                 .eq(RuleFieldValidation::getStatus, 1);
@@ -86,6 +104,12 @@ public class RuleFieldValidationService extends ServiceImpl<RuleFieldValidationM
         return result;
     }
 
+    /**
+     * 检查作用域、保留编码、约束值和同范围唯一性后保存规则。
+     *
+     * @param rule 字段校验配置、约束值和错误提示
+     * @return 持久化后的字段校验定义
+     */
     @Transactional
     public RuleFieldValidation createRule(RuleFieldValidation rule) {
         normalizeAndValidate(rule);
@@ -96,6 +120,11 @@ public class RuleFieldValidationService extends ServiceImpl<RuleFieldValidationM
         return rule;
     }
 
+    /**
+     * 核对原校验项及其内置来源，限制保留编码并检查更新后的唯一性。
+     *
+     * @param rule 字段校验配置、约束值和错误提示
+     */
     @Transactional
     public void updateRule(RuleFieldValidation rule) {
         RuleFieldValidation existing =
@@ -112,6 +141,11 @@ public class RuleFieldValidationService extends ServiceImpl<RuleFieldValidationM
         updateById(rule);
     }
 
+    /**
+     * 确认目标可删除并检查规则和实验等已有绑定，仍被使用时拒绝移除。
+     *
+     * @param id 待删除的字段校验主键
+     */
     @Transactional
     public void deleteRule(Long id) {
         RuleFieldValidation existing = id == null ? null : getById(id);
@@ -134,6 +168,13 @@ public class RuleFieldValidationService extends ServiceImpl<RuleFieldValidationM
         removeById(id);
     }
 
+    /**
+     * 校验绑定主键的数量、启用状态和项目可见性，单字段最多关联 64 项。
+     *
+     * @param projectId 当前业务所属项目主键
+     * @param json 字段关联的校验规则主键 JSON 数组
+     * @return 已确认可用的主键数组文本，未选择时为空数组
+     */
     public String validateRuleIds(Long projectId, String json) {
         List<Long> ids = parseIds(json);
         if (ids.size() > 64) throw new IllegalArgumentException("单个字段最多关联64条校验规则");
@@ -150,6 +191,12 @@ public class RuleFieldValidationService extends ServiceImpl<RuleFieldValidationM
         return JSON.toJSONString(ids);
     }
 
+    /**
+     * 加载当前规则的有效输入字段，在运行前统一检查业务入参。
+     *
+     * @param definitionId 规则定义主键
+     * @param params 按原始字段名提供的执行参数
+     */
     public void validateDefinitionInput(Long definitionId, Map<String, Object> params) {
         List<RuleDefinitionInputField> fields = inputFieldMapper.selectList(
                 new LambdaQueryWrapper<RuleDefinitionInputField>()
@@ -161,6 +208,12 @@ public class RuleFieldValidationService extends ServiceImpl<RuleFieldValidationM
         validateInputFields(fields, params);
     }
 
+    /**
+     * 汇集所有输入字段绑定的规则并逐项执行，存在违规时一次抛出明细列表。
+     *
+     * @param fields 待处理的字段定义集合
+     * @param params 按原始字段名提供的执行参数
+     */
     public void validateInputFields(List<RuleDefinitionInputField> fields, Map<String, Object> params) {
         LinkedHashSet<Long> ids = new LinkedHashSet<>();
         for (RuleDefinitionInputField field : fields == null
@@ -173,6 +226,11 @@ public class RuleFieldValidationService extends ServiceImpl<RuleFieldValidationM
         if (!violations.isEmpty()) throw new FieldValidationException(violations);
     }
 
+    /**
+     * 校验作用范围和项目归属，规范化校验器类型、配置值和失败提示。
+     *
+     * @param rule 字段校验配置、约束值和错误提示
+     */
     private void normalizeAndValidate(RuleFieldValidation rule) {
         if (rule == null) throw new IllegalArgumentException("字段校验规则不能为空");
         rule.setValidationCode(required(rule.getValidationCode(), "校验编码不能为空"));
@@ -196,6 +254,12 @@ public class RuleFieldValidationService extends ServiceImpl<RuleFieldValidationM
         validateValue(type, rule.getValidationValue());
     }
 
+    /**
+     * 根据校验器类型检查正则、数值、长度或集合参数，不合法时阻止保存。
+     *
+     * @param type 校验器类型编码
+     * @param value 对应的匹配表达式、边界或候选值
+     */
     private void validateValue(String type, String value) {
         if ("REQUIRED".equals(type)) return;
         String expected = required(value, "当前校验类型必须填写校验值");
@@ -216,6 +280,11 @@ public class RuleFieldValidationService extends ServiceImpl<RuleFieldValidationM
         }
     }
 
+    /**
+     * 在相同作用域和项目内检查校验编码，更新时排除当前记录。
+     *
+     * @param rule 字段校验配置、约束值和错误提示
+     */
     private void ensureUnique(RuleFieldValidation rule) {
         LambdaQueryWrapper<RuleFieldValidation> query = new LambdaQueryWrapper<RuleFieldValidation>()
                 .eq(RuleFieldValidation::getScope, rule.getScope())
@@ -227,11 +296,24 @@ public class RuleFieldValidationService extends ServiceImpl<RuleFieldValidationM
         if (count(query) > 0) throw new IllegalArgumentException("同一作用范围内校验编码已存在");
     }
 
+    /**
+     * 检查目标项目能否引用该校验项。
+     *
+     * @param rule 字段校验配置、约束值和错误提示
+     * @param projectId 当前业务所属项目主键
+     * @return 全局规则或项目归属与当前项目相同的规则返回 true
+     */
     private boolean visibleToProject(RuleFieldValidation rule, Long projectId) {
         if (SCOPE_GLOBAL.equals(rule.getScope())) return true;
         return projectId != null && projectId > 0 && projectId.equals(rule.getProjectId());
     }
 
+    /**
+     * 解析输入绑定的主键数组，格式不是有效 JSON 数组时报告配置错误。
+     *
+     * @param json 字段关联的校验规则主键 JSON 数组
+     * @return 校验规则主键列表，缺省时为空列表
+     */
     private List<Long> parseIds(String json) {
         if (!hasText(json)) return Collections.emptyList();
         try {
@@ -243,6 +325,11 @@ public class RuleFieldValidationService extends ServiceImpl<RuleFieldValidationM
         }
     }
 
+    /**
+     * 批量补齐项目展示名及内置标志，供列表和选择器使用。
+     *
+     * @param rules 当前查询到的可见校验配置
+     */
     private void decorateRules(List<RuleFieldValidation> rules) {
         if (rules == null || rules.isEmpty()) return;
         for (RuleFieldValidation rule : rules) {
@@ -256,17 +343,35 @@ public class RuleFieldValidationService extends ServiceImpl<RuleFieldValidationM
         for (RuleFieldValidation rule : rules) rule.setProjectName(names.get(rule.getProjectId()));
     }
 
+    /**
+     * 拒绝在业务校验规则中占用平台内置编码。
+     *
+     * @param code 本次提交的校验规则编码
+     */
     private void rejectReservedCode(String code) {
         if (BuiltinFieldValidationCatalog.isReservedCode(code)) {
             throw new IllegalArgumentException("校验编码为系统内置规则保留");
         }
     }
 
+    /**
+     * 检查必填属性并使用对应字段的错误提示。
+     *
+     * @param value 待校验的字段值
+     * @param message 缺失时返回的说明
+     * @return 未经改写的有效文本
+     */
     private String required(String value, String message) {
         if (!hasText(value)) throw new IllegalArgumentException(message);
         return value;
     }
 
+    /**
+     * 检查字段校验配置是否含有效文本。
+     *
+     * @param value 待检查的原始字段值
+     * @return 包含非空白字符时为 true
+     */
     private boolean hasText(String value) {
         return value != null && !value.trim().isEmpty();
     }

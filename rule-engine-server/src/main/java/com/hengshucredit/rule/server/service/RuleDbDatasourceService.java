@@ -13,6 +13,7 @@ import jakarta.annotation.Resource;
 import java.util.List;
 import java.util.Map;
 
+/** 维护外部数据库数据源设置和连接池。管理端只展示凭据是否已配置，试连时区分保留、替换与显式清除。 */
 @Service
 public class RuleDbDatasourceService extends ServiceImpl<RuleDbDatasourceMapper, RuleDbDatasource> {
 
@@ -28,6 +29,21 @@ public class RuleDbDatasourceService extends ServiceImpl<RuleDbDatasourceMapper,
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.hengshucredit.rule.server.governance.DatasourceDraftCredentials draftCredentials;
 
+    /**
+     * 分页检索数据库连接配置，补充项目名称并移除敏感原值。
+     *
+     * @param pageNum 页码，从 1 开始
+     * @param pageSize 每页记录条数
+     * @param scope 全局或项目作用域
+     * @param projectId 当前业务所属项目主键
+     * @param projectCode 项目编码
+     * @param projectName 项目名称筛选值
+     * @param datasourceCode 数据源编码筛选值
+     * @param datasourceName 数据源名称筛选值
+     * @param dbType 数据库类型
+     * @param status 当前操作关注的状态
+     * @return 带凭据状态标记的可见数据源页
+     */
     public IPage<RuleDbDatasource> pageList(int pageNum, int pageSize, String scope, Long projectId,
                                             String projectCode, String projectName,
                                             String datasourceCode, String datasourceName, String dbType,
@@ -66,11 +82,22 @@ public class RuleDbDatasourceService extends ServiceImpl<RuleDbDatasourceMapper,
         return page;
     }
 
+    /**
+     * 在保存前校验连接配置并补齐默认驱动和连接池参数。
+     *
+     * @param datasource 本次操作所在的数据源配置
+     */
     public void saveWithDefaults(RuleDbDatasource datasource) {
         fillDefaults(datasource);
         save(datasource);
     }
 
+    /**
+     * 读取单条数据源，补充项目名称并隐藏凭据。
+     *
+     * @param id 数据库数据源主键
+     * @return 可供编辑的脱敏配置，未找到时为空
+     */
     public RuleDbDatasource getDetail(Long id) {
         RuleDbDatasource datasource = getById(id);
         if (datasource != null) {
@@ -80,17 +107,33 @@ public class RuleDbDatasourceService extends ServiceImpl<RuleDbDatasourceMapper,
         return datasource;
     }
 
+    /**
+     * 更新持久化配置后刷新对应的连接池，后续请求采用新参数。
+     *
+     * @param datasource 本次操作所在的数据源配置
+     */
     public void updateWithDefaults(RuleDbDatasource datasource) {
         fillDefaults(datasource);
         updateById(datasource);
         dbConnectPools.refresh(datasource.getId());
     }
 
+    /**
+     * 删除数据源并刷新连接池，停止复用旧配置。
+     *
+     * @param id 数据库数据源主键
+     */
     public void deleteDatasource(Long id) {
         removeById(id);
         dbConnectPools.refresh(id);
     }
 
+    /**
+     * 使用已保存的真实凭据测试连接，数据源不存在或连接失败时抛出异常。
+     *
+     * @param id 数据库数据源主键
+     * @throws Exception 建立数据库测试连接失败
+     */
     public void testConnection(Long id) throws Exception {
         RuleDbDatasource datasource = getById(id);
         if (datasource == null) {
@@ -99,6 +142,12 @@ public class RuleDbDatasourceService extends ServiceImpl<RuleDbDatasourceMapper,
         dbConnectPools.testConnection(datasource);
     }
 
+    /**
+     * 在配置副本上结合草稿和已存凭据执行试连，显式清除的项不再从旧配置补回。
+     *
+     * @param datasource 本次操作所在的数据源配置
+     * @throws Exception 建立数据库测试连接失败
+     */
     public void testConnection(RuleDbDatasource datasource) throws Exception {
         var cleared = com.hengshucredit.rule.server.governance.CredentialChanges.clearFields(
                 datasource.getClearCredentials(), com.hengshucredit.rule.server.governance.CredentialChanges.DATABASE_FIELDS,
@@ -120,6 +169,11 @@ public class RuleDbDatasourceService extends ServiceImpl<RuleDbDatasourceMapper,
         dbConnectPools.testConnection(trial);
     }
 
+    /**
+     * 记录各凭据字段的配置状态并在返回前清除敏感原文。
+     *
+     * @param list 当前待展示的数据源记录
+     */
     private void hideSecrets(List<RuleDbDatasource> list) {
         list.forEach(item -> {
             item.setConfiguredSecrets(Map.of("password", hasText(item.getPassword()),
@@ -132,6 +186,11 @@ public class RuleDbDatasourceService extends ServiceImpl<RuleDbDatasourceMapper,
         });
     }
 
+    /**
+     * 检查数据库类型和连接模式，补齐 JDBC 参数、驱动及连接池默认设置。
+     *
+     * @param datasource 本次操作所在的数据源配置
+     */
     private void fillDefaults(RuleDbDatasource datasource) {
         if (!hasText(datasource.getScope())) {
             datasource.setScope(RuleVariableService.SCOPE_PROJECT);
@@ -186,6 +245,12 @@ public class RuleDbDatasourceService extends ServiceImpl<RuleDbDatasourceMapper,
         }
     }
 
+    /**
+     * 根据数据库类型选择默认 JDBC 驱动。
+     *
+     * @param dbType 数据库类型
+     * @return 相应的驱动类全限定名，未知类型按缺省配置处理
+     */
     private String defaultDriver(String dbType) {
         if ("POSTGRESQL".equalsIgnoreCase(dbType)) {
             return "org.postgresql.Driver";
@@ -199,12 +264,23 @@ public class RuleDbDatasourceService extends ServiceImpl<RuleDbDatasourceMapper,
         return "com.mysql.cj.jdbc.Driver";
     }
 
+    /**
+     * 根据项目主键补充返回记录的所属项目名称。
+     *
+     * @param list 当前待展示的数据源记录
+     */
     private void fillProjectName(List<RuleDbDatasource> list) {
         ProjectDisplaySupport.fill(list, RuleDbDatasource::getProjectId, projectMapper, (row, project) -> {
             row.setProjectName(project == null ? null : project.getProjectName());
         });
     }
 
+    /**
+     * 判断连接属性是否实际填写。
+     *
+     * @param value 连接参数或凭据文本
+     * @return 文本包含非空白字符时为 true
+     */
     private boolean hasText(String value) {
         return value != null && !value.trim().isEmpty();
     }

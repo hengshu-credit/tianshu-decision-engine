@@ -46,6 +46,12 @@ public class TaxFunctions {
                 .doubleValue();
     }
 
+    /**
+     * 将金额按分组数字格式展示，固定显示两位小数。
+     *
+     * @param amount 待展示的金额
+     * @return 带分组分隔符的金额文本
+     */
     @com.hengshucredit.rule.core.function.ScriptCallable
     public String formatAmount(double amount) {
         return new DecimalFormat("#,##0.00").format(amount);

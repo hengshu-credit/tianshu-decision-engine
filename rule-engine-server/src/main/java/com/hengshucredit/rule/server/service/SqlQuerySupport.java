@@ -11,10 +11,25 @@ public final class SqlQuerySupport {
             "\\b(?:insert|update|delete|merge|drop|alter|truncate|create)\\b"
                     + "|\\binto\\b|\\bfor\\s+(?:update|share)\\b|\\block\\s+in\\s+share\\s+mode\\b", Pattern.CASE_INSENSITIVE);
 
+    /** 仅提供静态操作，禁止外部实例化。 */
     private SqlQuerySupport() { }
 
+    /**
+     * 封装SQL查询使用的分析。
+     *
+     * @param code 业务编码
+     * @param placeholderCount SQL占位符数量
+     * @param invalid 是否无效
+     * @param terminator 当前区段的结束字符
+     */
     public record Analysis(String code, int placeholderCount, boolean invalid, int terminator) { }
 
+    /**
+     * 扫描SQL文本，识别有效查询与参数占位位置。调用入口见 {@code executableSql}。
+     *
+     * @param sql 待执行或检查的SQL语句
+     * @return SQL词法检查与参数信息
+     */
     public static Analysis analyze(String sql) {
         String text = sql == null ? "" : sql;
         StringBuilder code = new StringBuilder();
@@ -70,6 +85,12 @@ public final class SqlQuerySupport {
         return new Analysis(code.toString().trim(), count, invalid, terminator);
     }
 
+    /**
+     * 判断SQL是否属于允许的只读查询。调用入口见 {@code executableSql}。
+     *
+     * @param sql 待执行或检查的SQL语句
+     * @return SQL是否属于允许的只读查询
+     */
     public static boolean isReadOnlySelect(String sql) {
         Analysis analysis = analyze(sql);
         return !analysis.invalid() && READ_ONLY_START.matcher(analysis.code()).find()
@@ -77,6 +98,13 @@ public final class SqlQuerySupport {
                 && !WRITE_OR_LOCK.matcher(analysis.code()).find();
     }
 
+    /**
+     * 取得可交给查询执行器的SQL文本。调用入口见 {@code DBConnectPools.queryInternal}。
+     *
+     * @param sql 待执行或检查的SQL语句
+     * @return 可交给查询执行器的SQL文本
+     * @throws IllegalArgumentException 只允许单条只读 SELECT 查询，请检查引号、注释和锁定语句
+     */
     public static String executableSql(String sql) {
         if (!isReadOnlySelect(sql)) throw new IllegalArgumentException("只允许单条只读 SELECT 查询，请检查引号、注释和锁定语句");
         int terminator = analyze(sql).terminator();

@@ -17,16 +17,36 @@ import java.util.List;
  */
 public class AdvancedCrossTableCompiler implements RuleCompiler {
 
+    /**
+     * 编译不依赖受管字段解析的复杂交叉表。
+     *
+     * @param modelJson 行列维度、结果变量及单元格 JSON
+     * @return 生成的脚本或失败原因
+     */
     @Override
     public CompileResult compile(String modelJson) {
         return compile(modelJson, null);
     }
 
+    /**
+     * 将行列各维度的分段组合编译为首次命中即赋值的条件链。
+     *
+     * @param modelJson 复杂交叉表 JSON
+     * @param varContext 按引用类型和 ID 解析脚本名的编译上下文
+     * @return 含结果映射的脚本或失败原因
+     */
     @Override
     public CompileResult compile(String modelJson, VarContext varContext) {
         return doCompile(modelJson, varContext);
     }
 
+    /**
+     * 校验行列区间，展开维度组合并跳过未配置单元格。生成的脚本在未命中时返回空值字段。
+     *
+     * @param modelJson 复杂交叉表 JSON
+     * @param varContext 按引用类型和 ID 解析脚本名的编译上下文
+     * @return 包含 QLExpress 脚本或编译诊断的结果
+     */
     private CompileResult doCompile(String modelJson, VarContext varContext) {
         try {
             JSONObject model = JSON.parseObject(modelJson);
@@ -113,7 +133,13 @@ public class AdvancedCrossTableCompiler implements RuleCompiler {
         }
     }
 
-    /** 计算所有维度分段的笛卡尔积 */
+    /**
+     * 计算所有维度分段的笛卡尔积
+     *
+     * @param dimensions 同一轴上按设计顺序排列的维度及分段
+     * @return 每项从各维度各取一个分段的有序组合
+     * @throws IllegalArgumentException 分段的区间或集合条件无效
+     */
     private List<List<SegmentInfo>> cartesianProduct(JSONArray dimensions) {
         List<List<SegmentInfo>> result = new ArrayList<>();
         result.add(new ArrayList<>());
@@ -165,6 +191,12 @@ public class AdvancedCrossTableCompiler implements RuleCompiler {
         return result;
     }
 
+    /**
+     * 判断生成分支时能否跳过空单元格，保留显式的零和布尔值。
+     *
+     * @param cell 旧版原值或结构化结果操作数
+     * @return 单元格尚未配置时为 true
+     */
     private boolean isUnconfiguredCell(Object cell) {
         if (cell instanceof JSONObject operand && "LITERAL".equals(operand.getString("kind"))) {
             Object value = operand.get("value");
@@ -173,7 +205,13 @@ public class AdvancedCrossTableCompiler implements RuleCompiler {
         return cell == null || cell instanceof String text && text.isBlank();
     }
 
-    /** 从多层嵌套的 cells 数组中取值 */
+    /**
+     * 从多层嵌套的 cells 数组中取值
+     *
+     * @param rowCells 当前行的单元格数组
+     * @param colIndex 从零开始的列下标
+     * @return 单元格值或内层数组首项，读取失败时为 null
+     */
     private Object getCellValue(JSONArray rowCells, int colIndex) {
         try {
             Object val = rowCells.get(colIndex);
@@ -186,7 +224,13 @@ public class AdvancedCrossTableCompiler implements RuleCompiler {
         }
     }
 
-    /** 将单个分段条件追加到脚本 */
+    /**
+     * 将单个分段条件追加到脚本
+     *
+     * @param sb 接收生成代码的脚本缓冲区
+     * @param seg 维度与分段信息，日期区间按毫秒比较
+     * @param varContext 按引用类型和 ID 解析脚本名的编译上下文
+     */
     private void appendCondition(StringBuilder sb, SegmentInfo seg, VarContext varContext) {
         String scriptName = seg.dimensionOperand != null
                 ? OperandCompiler.compile(seg.dimensionOperand, varContext)
@@ -215,6 +259,12 @@ public class AdvancedCrossTableCompiler implements RuleCompiler {
         }
     }
 
+    /**
+     * 复用维度操作数，旧定义则按是否携带资源身份构造引用或路径。
+     *
+     * @param seg 当前分段的维度信息
+     * @return 供条件编译器使用的左操作数
+     */
     private JSONObject dimensionOperand(SegmentInfo seg) {
         if (seg.dimensionOperand != null) return seg.dimensionOperand;
         JSONObject operand = new JSONObject();
@@ -228,6 +278,14 @@ public class AdvancedCrossTableCompiler implements RuleCompiler {
         return operand;
     }
 
+    /**
+     * 将旧版分段值适配为带类型的常量，优先使用已有操作数。
+     *
+     * @param operand 结构化右操作数
+     * @param value 旧版比较值
+     * @param valueType 维度字段类型
+     * @return 右操作数，无值时为 null
+     */
     private JSONObject segmentOperand(JSONObject operand, String value, String valueType) {
         if (operand != null) return operand;
         if (value == null) return null;
@@ -238,6 +296,16 @@ public class AdvancedCrossTableCompiler implements RuleCompiler {
         return literal;
     }
 
+    /**
+     * 追加区间端点，日期比较时将端点换算为毫秒。
+     *
+     * @param sb 接收生成代码的脚本缓冲区
+     * @param operand 端点操作数
+     * @param legacyValue 旧版端点文本
+     * @param legacyType 维度字段类型
+     * @param varContext 按引用类型和 ID 解析脚本名的编译上下文
+     * @param dateType 是否使用日期比较
+     */
     private void appendRangeValue(StringBuilder sb, JSONObject operand, String legacyValue,
                                   String legacyType, VarContext varContext, boolean dateType) {
         if (dateType) sb.append("dateToMillis(");
@@ -245,6 +313,15 @@ public class AdvancedCrossTableCompiler implements RuleCompiler {
         if (dateType) sb.append(")");
     }
 
+    /**
+     * 输出分段值，兼容旧版文本和结构化操作数。
+     *
+     * @param sb 接收生成代码的脚本缓冲区
+     * @param operand 优先使用的结构化值
+     * @param legacyValue 旧版值文本
+     * @param legacyType 维度字段类型
+     * @param varContext 按引用类型和 ID 解析脚本名的编译上下文
+     */
     private void appendSegmentValue(StringBuilder sb, JSONObject operand, String legacyValue,
                                     String legacyType, VarContext varContext) {
         if (operand != null) {
@@ -254,6 +331,14 @@ public class AdvancedCrossTableCompiler implements RuleCompiler {
         }
     }
 
+    /**
+     * 常量按目标类型编译，其他操作数使用自身的解析逻辑。
+     *
+     * @param sb 接收生成代码的脚本缓冲区
+     * @param operand 分段值或结果单元格
+     * @param expectedType 维度或输出字段要求的类型
+     * @param varContext 按引用类型和 ID 解析脚本名的编译上下文
+     */
     private void appendTypedOperand(StringBuilder sb, JSONObject operand, String expectedType,
                                     VarContext varContext) {
         if ("LITERAL".equals(operand.getString("kind"))) {
@@ -263,10 +348,27 @@ public class AdvancedCrossTableCompiler implements RuleCompiler {
         }
     }
 
+    /**
+     * 解析未单独声明引用类型的交叉表字段。
+     *
+     * @param varId 变量主键
+     * @param varCode 原始编码
+     * @param varContext 按引用类型和 ID 解析脚本名的编译上下文
+     * @return 脚本中的字段名
+     */
     private String resolveVar(Long varId, String varCode, VarContext varContext) {
         return resolveVar(varId, null, varCode, varContext);
     }
 
+    /**
+     * 解析行列维度或结果字段，缺少上下文时拒绝受管引用。
+     *
+     * @param varId 字段或资源主键
+     * @param refType 引用类型
+     * @param varCode 原始编码或局部标识符
+     * @param varContext 本次编译的变量上下文
+     * @return 解析后的脚本名或局部标识符
+     */
     private String resolveVar(Long varId, String refType, String varCode, VarContext varContext) {
         boolean managedReference = varId != null || (refType != null && !refType.trim().isEmpty());
         if (managedReference && varContext == null) {
@@ -276,6 +378,13 @@ public class AdvancedCrossTableCompiler implements RuleCompiler {
         return varCode != null ? varCode : "";
     }
 
+    /**
+     * 编译旧版单元格文本，字符串与枚举值使用双引号。
+     *
+     * @param sb 接收生成代码的脚本缓冲区
+     * @param value 原始单元格值
+     * @param type 目标字段类型
+     */
     private static void appendValue(StringBuilder sb, String value, String type) {
         if ("STRING".equals(type) || "ENUM".equals(type)) {
             sb.append("\"").append(value.replace("\"", "\\\"")).append("\"");
@@ -284,6 +393,12 @@ public class AdvancedCrossTableCompiler implements RuleCompiler {
         }
     }
 
+    /**
+     * 校正区间开闭标记，兼容未指定边界的旧模型。
+     *
+     * @param rangeBoundary 设计器保存的边界符号
+     * @return 合法的边界组合，缺失或无效时默认左闭右开
+     */
     private static String normalizeRangeBoundary(String rangeBoundary) {
         if ("[)".equals(rangeBoundary) || "()".equals(rangeBoundary)
                 || "[]".equals(rangeBoundary) || "(]".equals(rangeBoundary)) {
@@ -292,6 +407,12 @@ public class AdvancedCrossTableCompiler implements RuleCompiler {
         return "[)";
     }
 
+    /**
+     * 识别区间比较前需要转换到毫秒的时间字段。
+     *
+     * @param varType 维度类型
+     * @return 属于支持的日期或时间类型时为 true
+     */
     private static boolean isDateType(String varType) {
         if (varType == null) return false;
         String type = varType.trim().toUpperCase();
@@ -315,6 +436,23 @@ public class AdvancedCrossTableCompiler implements RuleCompiler {
         final JSONObject minOperand;
         final JSONObject maxOperand;
 
+        /**
+         * 在展开维度组合时保存分段条件，供随后按单元格生成判断。
+         *
+         * @param varCode 维度编码
+         * @param varType 维度值类型
+         * @param varId 维度字段主键
+         * @param refType 维度引用类型
+         * @param dimensionOperand 结构化维度操作数
+         * @param operator 分段比较运算符
+         * @param value 旧版比较常量
+         * @param min 旧版下界
+         * @param max 旧版上界
+         * @param rangeBoundary 区间端点开闭约定
+         * @param valueOperand 结构化比较值
+         * @param minOperand 结构化下界
+         * @param maxOperand 结构化上界
+         */
         SegmentInfo(String varCode, String varType, Long varId, String refType, JSONObject dimensionOperand,
                     String operator, String value, String min, String max, String rangeBoundary,
                     JSONObject valueOperand, JSONObject minOperand, JSONObject maxOperand) {

@@ -12,6 +12,7 @@ import org.springframework.stereotype.Service;
 import jakarta.annotation.Resource;
 import java.util.*;
 
+/** 对项目内或全部可访问规则做批量校验，供控制台定位配置问题。 */
 @Service
 public class BatchTestService {
 
@@ -28,8 +29,12 @@ public class BatchTestService {
     private RuleVariableMapper variableMapper;
 
     /**
+     * 校验选定项目下的规则并汇总结果。
      * Compile and optionally test-execute all rules in a project.
      * Returns a validation result per rule.
+     *
+     * @param projectId 业务所属项目的主键
+     * @return 规则校验结果列表
      */
     public List<RuleValidationResult> validateProjectRules(Long projectId) {
         List<RuleDefinition> definitions = definitionService.list(
@@ -39,6 +44,12 @@ public class BatchTestService {
         return doValidate(definitions, defaultParams);
     }
 
+    /**
+     * 为校验执行准备默认业务输入。供 {@code validateAllRules} 使用。
+     *
+     * @param projectId 业务所属项目的主键
+     * @return 根据字段生成的校验入参
+     */
     private Map<String, Object> buildDefaultParams(Long projectId) {
         List<RuleVariable> vars = variableMapper.selectList(
                 new LambdaQueryWrapper<RuleVariable>()
@@ -69,6 +80,8 @@ public class BatchTestService {
     /**
      * Compile and test-execute ALL rules (no project filter).
      * Used when user clicks "验证规则" without selecting a project.
+     *
+     * @return 规则校验结果列表
      */
     public List<RuleValidationResult> validateAllRules() {
         List<RuleDefinition> definitions = definitionService.list();
@@ -76,6 +89,13 @@ public class BatchTestService {
         return doValidate(definitions, defaultParams);
     }
 
+    /**
+     * 执行单条规则校验并整理失败诊断。供 {@code validateAllRules} 使用。
+     *
+     * @param definitions 规则定义集合
+     * @param defaultParams 默认参数
+     * @return 规则校验结果列表
+     */
     private List<RuleValidationResult> doValidate(List<RuleDefinition> definitions, Map<String, Object> defaultParams) {
         List<RuleValidationResult> results = new ArrayList<>();
         for (RuleDefinition def : definitions) {

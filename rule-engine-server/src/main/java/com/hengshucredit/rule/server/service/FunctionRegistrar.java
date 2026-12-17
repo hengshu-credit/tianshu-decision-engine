@@ -77,7 +77,15 @@ public class FunctionRegistrar {
         return sb.toString();
     }
 
-    /** Prepare without executing user code or installing request state. Safe for startup and publication. */
+    /**
+     * 准备一次执行可调用的函数集合。
+     * Prepare without executing user code or installing request state. Safe for startup and publication.
+     * <p>调用入口见 {@code RuleRuntimeInvoker.doExecuteRule}。
+     *
+     * @param functions 当前范围内的函数定义
+     * @param runner 运行器
+     * @return 函数调用名到可执行实现的映射
+     */
     public Map<String, CustomFunction> prepareFunctions(List<RuleFunction> functions, Express4Runner runner) {
         registerServerFunctions(runner);
         Map<String, CustomFunction> bindings = new LinkedHashMap<>();
@@ -121,6 +129,13 @@ public class FunctionRegistrar {
         return Map.copyOf(bindings);
     }
 
+    /**
+     * 解析脚本将要调用的实际方法。供 {@code prepareFunctions} 使用。
+     *
+     * @param function 函数
+     * @return 自定义函数
+     * @throws IllegalArgumentException 无法确认 Bean 方法的脚本授权
+     */
     private CustomFunction prepareTarget(RuleFunction function) {
         FunctionKey key = new FunctionKey(function.getId(), function.getImplType(), function.getImplClass(),
                 function.getImplBeanName(), resolveMethodName(function), function.getParamsJson(), RuleFunctionService.supportsLegacyPdo(function));
@@ -159,12 +174,28 @@ public class FunctionRegistrar {
         }
     }
 
-    /** Static dependency check for publication/warmup, never for each execution. */
+    /**
+     * 检查部署方法及参数与函数绑定是否一致。
+     * Static dependency check for publication/warmup, never for each execution.
+     * <p>调用入口见 {@code RuleRuntimeInvoker.doExecuteRule}。
+     *
+     * @param script 待处理的脚本文本
+     * @param bindings 本次使用的绑定关系
+     * @param runner 运行器
+     */
     public void validateFunctionBindings(String script, Map<String, CustomFunction> bindings, Express4Runner runner) {
         validateFunctionBindings(runner.getOutFunctions(script), bindings, runner);
     }
 
-    /** Validate the function set captured by QLExpress preparation; execution must not reparse source. */
+    /**
+     * 检查部署方法及参数与函数绑定是否一致。
+     * Validate the function set captured by QLExpress preparation; execution must not reparse source.
+     * <p>调用入口见 {@code RuleRuntimeInvoker.doExecuteRule}。
+     *
+     * @param functionNames 函数名称
+     * @param bindings 本次使用的绑定关系
+     * @param runner 运行器
+     */
     public void validateFunctionBindings(Iterable<String> functionNames,
                                          Map<String, CustomFunction> bindings,
                                          Express4Runner runner) {
@@ -176,11 +207,36 @@ public class FunctionRegistrar {
         }
     }
 
+    /**
+     * 封装函数注册器使用的函数键。
+     *
+     * @param id 目标记录主键
+     * @param type 用于选择处理分支的类型
+     * @param className 类名
+     * @param beanName Bean名称
+     * @param method 调用方法
+     * @param params 待处理的业务参数
+     * @param legacyPdo 是否旧版PDO
+     */
     private record FunctionKey(Long id, String type, String className, String beanName, String method, String params, boolean legacyPdo) { }
 
+    /** 函数注册器使用的请求函数。 */
     private static final class RequestFunction implements CustomFunction {
         private final String code;
+        /**
+         * 构造请求函数，供函数注册器使用。
+         *
+         * @param code 业务编码
+         */
         private RequestFunction(String code) { this.code = code; }
+        /**
+         * 按已验证的签名执行函数。
+         *
+         * @param context q上下文
+         * @param parameters 参数
+         * @return 目标函数的返回值
+         * @throws IllegalStateException 当前规则未绑定函数
+         */
         @Override
         public Object call(com.alibaba.qlexpress4.runtime.QContext context,
                            com.alibaba.qlexpress4.runtime.Parameters parameters) throws Throwable {
@@ -190,12 +246,23 @@ public class FunctionRegistrar {
         }
     }
 
+    /**
+     * 取得平台提供的内置函数声明。
+     *
+     * @return 内置函数的定义索引
+     */
     private static Map<String, RuleFunction> builtinDefinitions() {
         Map<String, RuleFunction> definitions = new LinkedHashMap<>();
         for (RuleFunction function : BuiltinFunctionCatalog.definitions()) definitions.put(function.getFuncCode(), function);
         return definitions;
     }
 
+    /**
+     * 判断函数是否由平台提供。供 {@code prepareFunctions} 使用。
+     *
+     * @param function 函数
+     * @return 函数是否由平台提供
+     */
     private boolean isBuiltin(RuleFunction function) {
         RuleFunction builtin = BUILTINS.get(function.getFuncCode());
         if (builtin != null && "JAVA".equals(builtin.getImplType()) && "JAVA".equals(function.getImplType())
@@ -211,6 +278,13 @@ public class FunctionRegistrar {
                         FunctionParameterContract.resolveTypes(function.getParamsJson(), getClass().getClassLoader()));
     }
 
+    /**
+     * 加载已配置的原生函数类。调用入口见 {@code prepareTarget}。
+     *
+     * @param className 类名
+     * @return 已配置的原生函数类
+     * @throws ClassNotFoundException 加载指定的函数实现类失败
+     */
     static Class<?> loadFunctionClass(String className) throws ClassNotFoundException {
         try {
             return Class.forName(className, false, FunctionRegistrar.class.getClassLoader());
@@ -229,7 +303,11 @@ public class FunctionRegistrar {
         }
     }
 
-    /** 注册依赖服务端数据源的函数；客户端引擎不会注册这些方法。 */
+    /**
+     * 注册依赖服务端数据源的函数；客户端引擎不会注册这些方法。
+     *
+     * @param runner 运行器
+     */
     public void registerServerFunctions(Express4Runner runner) {
         if (runner == null || ruleListFunctions == null) return;
         Class<?>[] twoObjects = {Object.class, Object.class};
@@ -242,6 +320,9 @@ public class FunctionRegistrar {
 
     /**
      * 获取方法名：优先使用 implMethod，若未配置则使用 funcCode
+     *
+     * @param func 函数
+     * @return 方法名称
      */
     private String resolveMethodName(RuleFunction func) {
         String method = func.getImplMethod();

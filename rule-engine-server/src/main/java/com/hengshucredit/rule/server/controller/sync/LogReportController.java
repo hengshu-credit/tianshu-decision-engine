@@ -15,12 +15,20 @@ import jakarta.servlet.http.HttpServletRequest;
 import java.util.ArrayList;
 import java.util.List;
 
+/** 接收业务 SDK 上报的执行日志。按请求头区分整批提交和逐条回执，账户归属来自可信上下文。 */
 @RestController
 @RequestMapping("/api/rule/log")
 public class LogReportController {
     @Resource
     private ClientExecutionLogIngestionService ingestionService;
 
+    /**
+     * 选择逐条回执时要求每条日志都有追踪号，按原始下标报告拒收项。
+     *
+     * @param logs 按原提交顺序排列的客户端执行日志
+     * @param request 带项目鉴权上下文的上报请求
+     * @return 批次总条数和拒收明细，身份或追踪号缺失时拒绝受理
+     */
     @PostMapping(value = "/report", headers = ClientLogReceipt.HEADER + "=1")
     public ApiResponse<ClientLogReceipt> reportWithReceipt(@RequestBody List<RuleExecutionLog> logs, HttpServletRequest request) {
         ProjectAuthContext auth = ProjectAuthContext.from(request);
@@ -38,6 +46,14 @@ public class LogReportController {
         }
     }
 
+    /**
+     * 批次回滚后仅对 400、403 或 409 校验错误递归拆批，单条失败追加到拒收列表，其他错误继续抛出。
+     *
+     * @param logs 按原提交顺序排列的客户端执行日志
+     * @param offset 子批次在原请求中的零起始偏移
+     * @param auth 已验证的项目调用身份
+     * @param rejected 累积拒收下标和标准码的列表
+     */
     private void ingestPart(List<RuleExecutionLog> logs, int offset, ProjectAuthContext auth,
                             List<ClientLogReceipt.Rejection> rejected) {
         try {
@@ -56,6 +72,13 @@ public class LogReportController {
         }
     }
 
+    /**
+     * 兼容未请求逐条回执的客户端，在整批事务完成后统一转换响应。
+     *
+     * @param logs 按原提交顺序排列的客户端执行日志
+     * @param request 带项目鉴权上下文的上报请求
+     * @return 接收成功的空响应或批次校验错误
+     */
     @PostMapping("/report")
     public ApiResponse<Void> report(@RequestBody List<RuleExecutionLog> logs, HttpServletRequest request) {
         try {

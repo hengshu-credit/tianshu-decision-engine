@@ -15,14 +15,34 @@ import org.springframework.stereotype.Service;
 
 import java.util.*;
 
-/** Resolve a fixed import against approved business heads on this target, after remapping its dependencies. */
+/**
+ * 上游引用映射完成后，在目标资源已发布的业务版本中查找可复用的相同配置或经用户确认可覆盖的同号版本。
+ */
 @Service
 final class TransferFixedVersionPlan {
     @Resource private GovernedResourceVersionMapper versions;
 
+    /**
+     * 固定版本导入的内容比较结果，同号版本与同内容版本可能不同。
+     *
+     * @param same 可以直接复用的已发布快照
+     * @param numbered 与来源业务版本号一致的目标快照
+     * @param overwrite 是否已明确要求覆盖同号目标
+     */
     record Choice(
             GovernedResourceVersion same, GovernedResourceVersion numbered, boolean overwrite) {}
 
+    /**
+     * 在已发布版本中分别查找同内容和同号目标。覆盖时只能选择同号业务版本。
+     *
+     * @param source 带来源版本号的迁移资源
+     * @param target 目标业务资源主键
+     * @param incoming 按目标身份改写后的导入配置
+     * @param overwrite 是否允许覆盖已有内容
+     * @param file 模型文件原件，供比较二进制差异
+     * @param lock 是否为后续写入锁定目标记录
+     * @return 可复用版本、同号版本及最终覆盖方式
+     */
     Choice compare(
             TransferBundle.Resource source,
             long target,
@@ -73,6 +93,13 @@ final class TransferFixedVersionPlan {
         return new Choice(same, numbered, overwrite);
     }
 
+    /**
+     * 检查来源明确保留的规则字段标签是否与目标一致。
+     *
+     * @param source 源资源配置
+     * @param target 目标资源配置
+     * @return 来源无需指定标签或标签相同时为 true
+     */
     private static boolean sameFieldLabels(Map<String, Object> source, Map<String, Object> target) {
         String requested =
                 com.hengshucredit.rule.server.service.ImportedRuleFieldLabels.capture(source);
@@ -82,6 +109,13 @@ final class TransferFixedVersionPlan {
                                 target));
     }
 
+    /**
+     * 按文档内容比较模型 JSON 和 OpenAPI 配置，忽略序列化格式差异。
+     *
+     * @param incoming 按目标身份改写后的导入配置
+     * @param target 目标资源配置
+     * @return 两项配置均匹配时为 true
+     */
     private static boolean sameRuleContent(Object incoming, Object target) {
         if (!(incoming instanceof Map<?, ?> left) || !(target instanceof Map<?, ?> right))
             return false;
@@ -96,6 +130,12 @@ final class TransferFixedVersionPlan {
         return true;
     }
 
+    /**
+     * 按审批申请查找本次实际发布的版本，避免使用未变化的生产指针。
+     *
+     * @param requestId 审批申请主键
+     * @return 已发布的目标版本
+     */
     GovernedResourceVersion applied(long requestId) {
         var result =
                 versions.selectOne(

@@ -15,16 +15,36 @@ import java.util.LinkedHashSet;
  */
 public class ScorecardCompiler implements RuleCompiler {
 
+    /**
+     * 编译无需受管引用解析的简单评分卡。
+     *
+     * @param modelJson 评分卡模型 JSON
+     * @return 评分脚本或编译诊断
+     */
     @Override
     public CompileResult compile(String modelJson) {
         return compile(modelJson, null);
     }
 
+    /**
+     * 解析评分字段、每项加权条件和可选等级配置。
+     *
+     * @param modelJson 评分卡模型 JSON
+     * @param varContext 按引用类型和 ID 解析脚本名的编译上下文
+     * @return 返回总分和可选等级的脚本或错误
+     */
     @Override
     public CompileResult compile(String modelJson, VarContext varContext) {
         return doCompile(modelJson, varContext);
     }
 
+    /**
+     * 从初始分开始，逐项累加命中分值与权重的乘积，并生成等级判定和输出映射。
+     *
+     * @param modelJson 含初始分、评分项和结果字段的模型 JSON
+     * @param varContext 按引用类型和 ID 解析脚本名的编译上下文
+     * @return 可执行评分脚本或失败原因
+     */
     private CompileResult doCompile(String modelJson, VarContext varContext) {
         try {
             JSONObject model = JSON.parseObject(modelJson);
@@ -76,10 +96,27 @@ public class ScorecardCompiler implements RuleCompiler {
         }
     }
 
+    /**
+     * 解析未指定引用类型的旧版评分字段。
+     *
+     * @param varId 变量主键
+     * @param varCode 原始编码
+     * @param varContext 按引用类型和 ID 解析脚本名的编译上下文
+     * @return 脚本字段名
+     */
     private String resolveVar(Long varId, String varCode, VarContext varContext) {
         return resolveVar(varId, null, varCode, varContext);
     }
 
+    /**
+     * 解析评分条件或输出字段，缺少上下文时拒绝受管引用。
+     *
+     * @param varId 字段或资源主键
+     * @param refType 引用类型
+     * @param varCode 原始编码或局部标识符
+     * @param varContext 本次编译的变量上下文
+     * @return 解析后的脚本名或局部标识符
+     */
     private String resolveVar(Long varId, String refType, String varCode, VarContext varContext) {
         boolean managedReference = varId != null || (refType != null && !refType.trim().isEmpty());
         if (managedReference && varContext == null) {
@@ -89,6 +126,13 @@ public class ScorecardCompiler implements RuleCompiler {
         return varCode != null ? varCode : "";
     }
 
+    /**
+     * 优先编译统一操作数，其次解析旧版条件字段，最后保留原始条件脚本。
+     *
+     * @param item 单个评分项
+     * @param varContext 按引用类型和 ID 解析脚本名的编译上下文
+     * @return 加分条件，未配置时为空串
+     */
     private String buildCondition(JSONObject item, VarContext varContext) {
         if (item.getJSONObject("leftOperand") != null) {
             JSONObject condition = new JSONObject();
@@ -111,6 +155,13 @@ public class ScorecardCompiler implements RuleCompiler {
         return rawCondition != null ? rawCondition : "";
     }
 
+    /**
+     * 按评分条件字段类型格式化右侧常量。
+     *
+     * @param varType 比较字段类型
+     * @param value 常量原文
+     * @return 可用于比较的脚本字面量
+     */
     private static String formatRhs(String varType, String value) {
         return ConditionExpressionBuilder.formatConstant(varType, value);
     }

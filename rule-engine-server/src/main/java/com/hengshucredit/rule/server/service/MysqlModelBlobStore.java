@@ -28,7 +28,7 @@ import java.util.zip.DeflaterOutputStream;
 import java.util.zip.Inflater;
 import java.util.zip.InflaterInputStream;
 
-/** Shared immutable files. Normal-size model originals occupy one compressed BLOB, independently of network read size. */
+/** 存储不可变的模型原件与归档内容。普通文件压缩后作为整体保存，大文件按存储要求分段读写。 */
 @Component
 public final class MysqlModelBlobStore {
     private static final int PACKET_OVERHEAD = 256;
@@ -39,6 +39,12 @@ public final class MysqlModelBlobStore {
     private final TransactionTemplate write;
     private final TransactionTemplate read;
 
+    /**
+     * 初始化模型原件存储所需的协作组件。
+     *
+     * @param db 在指定数据源上执行SQL的模板
+     * @param transactions 事务
+     */
     public MysqlModelBlobStore(JdbcTemplate db, PlatformTransactionManager transactions) {
         this.db = db;
         this.write = new TransactionTemplate(transactions);
@@ -49,15 +55,39 @@ public final class MysqlModelBlobStore {
         read.setReadOnly(true);
     }
 
+    /**
+     * 按内容标识检查共享文件是否存在。
+     *
+     * @param ref 需要定位的资源引用
+     * @return 按内容标识检查共享文件是否存在
+     */
     public boolean contains(String ref) {
         return Boolean.TRUE.equals(read.execute(tx -> db.queryForObject(
                 "SELECT EXISTS(SELECT 1 FROM rule_file_reference WHERE file_ref=?)", Boolean.class, ref)));
     }
 
+    /**
+     * 将文件按内容摘要保存到共享存储。调用入口见 {@code putArchive}。
+     *
+     * @param ref 需要定位的资源引用
+     * @param digest 用于核对内容一致性的摘要
+     * @param data 业务数据
+     * @param archive 是否归档
+     */
     public void put(String ref, String digest, byte[] data, boolean archive) {
         put(ref, digest, data, archive, java.util.Map.of());
     }
 
+    /**
+     * 将文件按内容摘要保存到共享存储。调用入口见 {@code putArchive}。
+     *
+     * @param ref 需要定位的资源引用
+     * @param digest 用于核对内容一致性的摘要
+     * @param data 业务数据
+     * @param archive 是否归档
+     * @param modelDigests 模型摘要
+     * @throws IllegalArgumentException 共享文件为空或摘要不匹配
+     */
     void put(String ref, String digest, byte[] data, boolean archive, java.util.Map<String, String> modelDigests) {
         if (data.length == 0 || !Sha256Digests.bytes(data).equals(digest)) throw new IllegalArgumentException("共享文件为空或摘要不匹配");
         put(ref, digest, data.length, archive, sink -> {
@@ -66,6 +96,15 @@ public final class MysqlModelBlobStore {
         });
     }
 
+    /**
+     * 写入压缩归档并维护分段信息。
+     *
+     * @param ref 需要定位的资源引用
+     * @param digest 用于核对内容一致性的摘要
+     * @param archive 归档
+     * @param length 数据长度
+     * @param modelDigests 模型摘要
+     */
     void putArchive(String ref, String digest, java.nio.file.Path archive, int length, java.util.Map<String, String> modelDigests) {
         put(ref, digest, length, true, sink -> {
             try (var zip = new ZipFile(archive.toFile()); var file = new java.io.RandomAccessFile(archive.toFile(), "r")) {
@@ -84,8 +123,26 @@ public final class MysqlModelBlobStore {
         });
     }
 
-    @FunctionalInterface private interface WriteParts { void write(PayloadWriter writer) throws IOException; }
+    /** 定义模型原件存储中写入片段的调用约定。 */
+    @FunctionalInterface private interface WriteParts {
+        /**
+         * 把原件或归档的内容依次交给当前写入器。
+         *
+         * @param writer 保存文件分段并维护写入顺序的接收方
+         * @throws IOException 读取内容或保存分段失败
+         */
+        void write(PayloadWriter writer) throws IOException;
+    }
 
+    /**
+     * 将文件按内容摘要保存到共享存储。供 {@code putArchive} 使用。
+     *
+     * @param ref 需要定位的资源引用
+     * @param digest 用于核对内容一致性的摘要
+     * @param length 数据长度
+     * @param archive 是否归档
+     * @param parts 片段
+     */
     private void put(String ref, String digest, int length, boolean archive, WriteParts parts) {
         write.executeWithoutResult(tx -> {
             db.update("INSERT INTO rule_file_object(digest,byte_size,encoding) VALUES(?,?,?) ON DUPLICATE KEY UPDATE digest=rule_file_object.digest",
@@ -108,6 +165,13 @@ public final class MysqlModelBlobStore {
         });
     }
 
+    /**
+     * 压缩待写入的内容。供 {@code put} 使用。
+     *
+     * @param data 业务数据
+     * @param sink 写入目标
+     * @throws IOException 读写文件内容或压缩分段失败
+     */
     private void deflate(byte[] data, PayloadWriter sink) throws IOException {
         // ZIP's raw DEFLATE level matches DecisionArtifactPackageCodec. Model payload blocks can be shared with frozen ZIPs.
         if (data.length >= 8 * 1024 * 1024) {
@@ -130,6 +194,14 @@ public final class MysqlModelBlobStore {
         sink.append(payload, 0, payload.length);
     }
 
+    /**
+     * 写入归档的各个数据段。供 {@code put} 使用。
+     *
+     * @param bytes 原始字节序列
+     * @param sink 写入目标
+     * @param modelDigests 模型摘要
+     * @throws IOException 读写文件内容或压缩分段失败
+     */
     private void writeArchive(byte[] bytes, PayloadWriter sink, java.util.Map<String, String> modelDigests) throws IOException {
         try (var zip = new ZipFile(new SeekableInMemoryByteChannel(bytes))) {
             archiveSegments(zip, bytes.length, modelDigests, (start, end, original) -> {
@@ -139,8 +211,28 @@ public final class MysqlModelBlobStore {
         }
     }
 
-    @FunctionalInterface private interface SegmentWriter { void write(int start, int end, String original) throws IOException; }
+    /** 定义模型原件存储中分段写入器的调用约定。 */
+    @FunctionalInterface private interface SegmentWriter {
+        /**
+         * 处理归档的一个连续字节区间，保留分段以外的ZIP元数据。
+         *
+         * @param start 起始字节偏移，含该位置
+         * @param end 结束字节偏移，不含该位置
+         * @param original 当前分段可复用的原件标识，没有关联时为空
+         * @throws IOException 无法读取或写出指定区间
+         */
+        void write(int start, int end, String original) throws IOException;
+    }
 
+    /**
+     * 计算归档使用的数据段列表。供 {@code putArchive} 使用。
+     *
+     * @param zip ZIP
+     * @param length 数据长度
+     * @param modelDigests 模型摘要
+     * @param writer 写入器
+     * @throws IOException 制品中的模型数据范围无效
+     */
     private void archiveSegments(ZipFile zip, int length, java.util.Map<String,String> modelDigests, SegmentWriter writer) throws IOException {
         // Keep every original ZIP byte, including metadata and signatures. Split at embedded model boundaries
         // so an identical compressed payload reuses the same chunks even if other components change.
@@ -165,18 +257,33 @@ public final class MysqlModelBlobStore {
         }
     }
 
+    /** 模型原件存储使用的载荷写入器。 */
     private final class PayloadWriter {
         private final String object;
         private final int maxPayload;
         private int count;
         private long total;
 
+        /**
+         * 构造载荷写入器，供模型原件存储使用。
+         *
+         * @param object 对象
+         * @param maxPayload 最大载荷
+         * @throws IllegalStateException MySQL 包大小不足以保存文件元数据
+         */
         PayloadWriter(String object, int maxPayload) {
             this.object = object;
             this.maxPayload = maxPayload;
             if (maxPayload <= 0) throw new IllegalStateException("MySQL 包大小不足以保存文件元数据");
         }
 
+        /**
+         * 追加当前文件分段。
+         *
+         * @param bytes 原始字节序列
+         * @param offset 起始偏移量
+         * @param length 数据长度
+         */
         void append(byte[] bytes, int offset, int length) {
             // One whole compressed model per payload unless the server's actual packet limit requires splitting.
             while (length > 0) {
@@ -189,6 +296,15 @@ public final class MysqlModelBlobStore {
 
         // An earlier node may have used a smaller packet budget. Reuse its actual chunks
         // only after matching the exact compressed bytes now present in this ZIP entry.
+        /**
+         * 判断是否可以复用已经保存的模型原件。
+         *
+         * @param digest 用于核对内容一致性的摘要
+         * @param bytes 原始字节序列
+         * @param start 起始
+         * @param end 结束
+         * @return 是否可以复用已经保存的模型原件
+         */
         private boolean reuseOriginal(String digest, byte[] bytes, int start, int end) {
             var chunks = db.query("""
                     SELECT c.digest,OCTET_LENGTH(c.content) FROM rule_file_object_part p
@@ -208,6 +324,12 @@ public final class MysqlModelBlobStore {
             return true;
         }
 
+        /**
+         * 追加当前文件分段。
+         *
+         * @param file 待处理的本地文件
+         * @throws IOException 压缩模型文件不完整
+         */
         void append(java.nio.file.Path file) throws IOException {
             long length = java.nio.file.Files.size(file);
             byte[] buffer = new byte[65536];
@@ -230,14 +352,37 @@ public final class MysqlModelBlobStore {
             }
         }
 
-        @FunctionalInterface private interface ChunkStream { InputStream open() throws IOException; }
+        /** 定义模型原件存储中数据块流的调用约定。 */
+        @FunctionalInterface private interface ChunkStream {
+            /**
+             * 为当前内容分段打开新的读取流。
+             *
+             * @return 由读取方在使用结束后关闭的输入流
+             * @throws IOException 无法打开文件分段
+             */
+            InputStream open() throws IOException;
+        }
 
+        /**
+         * 保存一段文件内容。
+         *
+         * @param bytes 原始字节序列
+         * @param offset 起始偏移量
+         * @param size 处理数量或容量上限
+         */
         private void save(byte[] bytes, int offset, int size) {
             var md = sha256();
             md.update(bytes, offset, size);
             save(HexFormat.of().formatHex(md.digest()), size, () -> new ByteArrayInputStream(bytes, offset, size));
         }
 
+        /**
+         * 保存一段文件内容。
+         *
+         * @param hash 用于识别已存在分片的内容摘要
+         * @param size 处理数量或容量上限
+         * @param source 数据块流
+         */
         private void save(String hash, int size, ChunkStream source) {
             // Server-side binary parameters stream through the driver without building a giant escaped SQL string.
             if (!Boolean.TRUE.equals(db.queryForObject("SELECT EXISTS(SELECT 1 FROM rule_file_chunk WHERE digest=?)", Boolean.class, hash))) {
@@ -254,6 +399,12 @@ public final class MysqlModelBlobStore {
             link(hash, size);
         }
 
+        /**
+         * 在文件引用与原有内容之间建立关联。
+         *
+         * @param hash 用于识别已存在分片的内容摘要
+         * @param size 处理数量或容量上限
+         */
         private void link(String hash, int size) {
             db.update("INSERT INTO rule_file_object_part(object_digest,part_no,chunk_digest) VALUES(?,?,?)",object,count,hash);
             count++;
@@ -261,19 +412,56 @@ public final class MysqlModelBlobStore {
         }
     }
 
+    /**
+     * 计算输入内容的SHA-256摘要。
+     *
+     * @return 计算所得的SHA-256摘要
+     */
     private static MessageDigest sha256() {
         try { return MessageDigest.getInstance("SHA-256"); }
         catch (NoSuchAlgorithmException e) { throw new IllegalStateException(e); }
     }
 
+    /**
+     * 封装模型原件存储使用的请求头。
+     *
+     * @param digest 用于核对内容一致性的摘要
+     * @param encoding 字符编码
+     * @param size 处理数量或容量上限
+     * @param parts 片段
+     * @param stored 已保存的值
+     */
     private record Header(String digest,String encoding,long size,int parts,long stored) {}
+    /**
+     * 封装模型原件存储使用的载荷。
+     *
+     * @param digest 用于核对内容一致性的摘要
+     * @param size 处理数量或容量上限
+     */
     private record Payload(String digest, long size) {}
 
+    /**
+     * 读取模型原件存储。
+     *
+     * @param ref 需要定位的资源引用
+     * @param expected 预期值
+     * @param limit 本次读取的数量上限
+     * @return 读取的字节数组
+     */
     public byte[] read(String ref,String expected,long limit) {
         // The caller can hold a REPEATABLE READ snapshot older than the object just installed by put().
         return read.execute(tx -> readCommittedObject(ref, expected, limit));
     }
 
+    /**
+     * 只读取已经完成提交的文件对象。供 {@code read} 使用。
+     *
+     * @param ref 需要定位的资源引用
+     * @param expected 预期值
+     * @param limit 本次读取的数量上限
+     * @return 已提交的对象的字节数组
+     * @throws IllegalStateException 文件缺失、编码不受支持或读出的内容与保存的长度、摘要不一致
+     */
     private byte[] readCommittedObject(String ref,String expected,long limit) {
         var rows=db.query("SELECT o.digest,o.encoding,o.byte_size,o.part_count,o.stored_size FROM rule_file_reference r JOIN rule_file_object o ON o.digest=r.object_digest WHERE r.file_ref=?",
                 (rs,n)->new Header(rs.getString(1),rs.getString(2),rs.getLong(3),rs.getInt(4),rs.getLong(5)),ref);
@@ -302,7 +490,10 @@ public final class MysqlModelBlobStore {
         }
     }
 
-    /** Small SUBSTRING transfers also let a node with a smaller JDBC packet budget read an existing large BLOB. */
+    /**
+     * 按存储顺序将分段载荷作为输入流读取。
+     * Small SUBSTRING transfers also let a node with a smaller JDBC packet budget read an existing large BLOB.
+     */
     private final class StoredPayloadInputStream extends InputStream {
         private final Header header;
         private final int window;
@@ -313,6 +504,12 @@ public final class MysqlModelBlobStore {
         private MessageDigest md;
         private ByteArrayInputStream buffer = new ByteArrayInputStream(new byte[0]);
 
+        /**
+         * 构造持久化内容读取流，供模型原件存储使用。
+         *
+         * @param header 请求头
+         * @throws IllegalStateException MySQL 读取包预算不足
+         */
         StoredPayloadInputStream(Header header) {
             this.header = header;
             int driverLimit = db.execute((ConnectionCallback<Integer>) connection ->
@@ -322,6 +519,12 @@ public final class MysqlModelBlobStore {
             if (window <= 0) throw new IllegalStateException("MySQL 读取包预算不足");
         }
 
+        /**
+         * 查询当前还可读取的字节数。
+         *
+         * @return 本次操作是否成功
+         * @throws IOException 读写文件内容或压缩分段失败
+         */
         private boolean availableBytes() throws IOException {
             if (buffer.available() > 0) return true;
             if (payload == null || position == payload.size) {
@@ -350,7 +553,22 @@ public final class MysqlModelBlobStore {
             return true;
         }
 
+        /**
+         * 读取模型原件存储。
+         *
+         * @return 模型原件存储
+         * @throws IOException 读写文件内容或压缩分段失败
+         */
         @Override public int read() throws IOException {return availableBytes()?buffer.read():-1;}
+        /**
+         * 读取模型原件存储。
+         *
+         * @param b 第二个比较或组合项
+         * @param off 关闭
+         * @param len 长度
+         * @return 模型原件存储
+         * @throws IOException 读写文件内容或压缩分段失败
+         */
         @Override public int read(byte[] b,int off,int len) throws IOException {
             if (len==0) return 0;
             return availableBytes()?buffer.read(b,off,len):-1;

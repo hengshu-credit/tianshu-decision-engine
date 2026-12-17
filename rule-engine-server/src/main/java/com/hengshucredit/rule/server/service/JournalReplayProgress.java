@@ -23,13 +23,28 @@ class JournalReplayProgress {
     private long observedSize;
     private MessageDigest prefix = sha256();
 
+    /**
+     * 初始化持久化日志回放进度的运行参数。
+     *
+     * @param dataFile 数据文件
+     */
     JournalReplayProgress(Path dataFile) {
         this.dataFile = dataFile;
         checkpointFile = dataFile.resolveSibling(dataFile.getFileName() + ".cursor");
     }
 
+    /**
+     * 查询上次确认写入的日志偏移。
+     *
+     * @return 上一条已确认记录之后的字节位置
+     */
     long offset() { return offset; }
 
+    /**
+     * 读取持久化进度后核对文件摘要。调用入口见 {@code DurableExecutionPersistenceJournal.initialize}。
+     *
+     * @throws IOException 读取或保存日志恢复位置失败
+     */
     void restore() throws IOException {
         if (!Files.exists(checkpointFile)) return;
         Checkpoint saved;
@@ -71,6 +86,12 @@ class JournalReplayProgress {
         if (offset > 0 && offset == size) finishCompletedFile();
     }
 
+    /**
+     * 确认一段记录已完成重放。调用入口见 {@code DurableExecutionPersistenceJournal.replacePrefix}。
+     *
+     * @param nextOffset 下一个偏移
+     * @throws IOException journal 文件长度与确认位置不一致
+     */
     void acknowledge(long nextOffset) throws IOException {
         if (nextOffset <= offset) return;
         long size = Files.size(dataFile);
@@ -85,7 +106,11 @@ class JournalReplayProgress {
         if (offset == size) finishCompletedFile();
     }
 
-    /** 兼容失败侧重写：新文件从0开始，旧进度残留会由启动摘要检查识别。 */
+    /**
+     * 兼容失败侧重写：新文件从0开始，旧进度残留会由启动摘要检查识别。
+     *
+     * @throws IOException 读取或保存日志恢复位置失败
+     */
     void resetAfterReplacement() throws IOException {
         offset = 0;
         observedSize = 0;
@@ -93,12 +118,23 @@ class JournalReplayProgress {
         persist(checkpoint(0, 0, emptyDigest()));
     }
 
+    /**
+     * 完成已全部确认文件的收尾操作。供 {@code restore} 使用。
+     *
+     * @throws IOException 读取或保存日志恢复位置失败
+     */
     private void finishCompletedFile() throws IOException {
         // acknowledge已持久化整份文件的长度与摘要；崩溃后可区分正常回收与未确认数据丢失。
         Files.deleteIfExists(dataFile);
         resetAfterReplacement();
     }
 
+    /**
+     * 将恢复进度与核对信息持久化。调用入口见 {@code acknowledge}。
+     *
+     * @param checkpoint 检查点
+     * @throws IOException 读取或保存日志恢复位置失败
+     */
     void persist(Checkpoint checkpoint) throws IOException {
         Path temporary = checkpointFile.resolveSibling(checkpointFile.getFileName() + ".tmp");
         byte[] bytes = JSON.toJSONString(checkpoint).getBytes(StandardCharsets.UTF_8);
@@ -112,6 +148,14 @@ class JournalReplayProgress {
         Files.move(temporary, checkpointFile, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
     }
 
+    /**
+     * 复制当前摘要状态，避免提前结束累积计算。供 {@code digestHex} 使用。
+     *
+     * @param digest 用于核对内容一致性的摘要
+     * @param throughOffset 经由偏移
+     * @return 消息摘要
+     * @throws IOException 读取或保存日志恢复位置失败
+     */
     private MessageDigest copyDigest(MessageDigest digest, long throughOffset) throws IOException {
         try { return (MessageDigest) digest.clone(); }
         catch (CloneNotSupportedException unsupported) {
@@ -122,10 +166,26 @@ class JournalReplayProgress {
         }
     }
 
+    /**
+     * 输出用于检查点比对的十六进制摘要。供 {@code restore} 使用。
+     *
+     * @param digest 用于核对内容一致性的摘要
+     * @param throughOffset 经由偏移
+     * @return 以十六进制表示的摘要
+     * @throws IOException 读取或保存日志恢复位置失败
+     */
     private String digestHex(MessageDigest digest, long throughOffset) throws IOException {
         return HexFormat.of().formatHex(copyDigest(digest, throughOffset).digest());
     }
 
+    /**
+     * 对日志文件的指定字节区间更新摘要。供 {@code restore} 使用。
+     *
+     * @param from 起始位置
+     * @param to 结束位置
+     * @param digest 用于核对内容一致性的摘要
+     * @throws IOException journal 确认前缀无法完整读取
+     */
     private void hashRange(long from, long to, MessageDigest digest) throws IOException {
         if (from == to) return;
         try (FileChannel channel = FileChannel.open(dataFile, StandardOpenOption.READ)) {
@@ -144,21 +204,58 @@ class JournalReplayProgress {
         }
     }
 
+    /**
+     * 计算输入内容的SHA-256摘要。
+     *
+     * @return 用于累积计算SHA-256的摘要对象
+     * @throws IllegalStateException JRE不支持SHA-256
+     */
     private static MessageDigest sha256() {
         try { return MessageDigest.getInstance("SHA-256"); }
         catch (NoSuchAlgorithmException error) { throw new IllegalStateException("JRE不支持SHA-256", error); }
     }
 
+    /**
+     * 创建空输入对应的初始摘要。
+     *
+     * @return 空输入对应的初始摘要
+     */
     private static String emptyDigest() { return HexFormat.of().formatHex(sha256().digest()); }
 
+    /**
+     * 记录当前处理进度，供中断后恢复。供 {@code acknowledge} 使用。
+     *
+     * @param offset 起始偏移量
+     * @param size 处理数量或容量上限
+     * @param prefixHash 前缀哈希
+     * @return 检查点
+     */
     private static Checkpoint checkpoint(long offset, long size, String prefixHash) {
         return new Checkpoint(1, offset, size, prefixHash, metadataChecksum(1, offset, size, prefixHash));
     }
 
+    /**
+     * 校验持久化的恢复进度信息。供 {@code restore} 使用。
+     *
+     * @param version 需要定位的版本号
+     * @param offset 起始偏移量
+     * @param size 处理数量或容量上限
+     * @param prefixHash 前缀哈希
+     * @return 元数据校验和
+     */
     private static String metadataChecksum(int version, long offset, long size, String prefixHash) {
         String state = version + "|" + offset + "|" + size + "|" + prefixHash;
         return HexFormat.of().formatHex(sha256().digest(state.getBytes(StandardCharsets.UTF_8)));
     }
 
+    /**
+     * 封装持久化日志回放进度使用的检查点。
+     *
+     * @param version 需要定位的版本号
+     * @param offset 起始偏移量
+     * @param observedSize 观测到的大小
+     * @param prefixSha256 前缀SHA-256
+     * @param checksum 校验和
+     */
     record Checkpoint(Integer version, Long offset, Long observedSize, String prefixSha256, String checksum) { }
 }

@@ -13,6 +13,7 @@ import org.springframework.web.method.HandlerMethod;
 import org.springframework.web.servlet.HandlerInterceptor;
 import java.util.Map;
 
+/** 在控制台请求通过鉴权后采集对象身份，响应返回时补充结果，最后由过滤器统一写入审计日志。 */
 @Slf4j
 @Component
 @RequiredArgsConstructor
@@ -21,6 +22,7 @@ public class ConsoleOperationAudit implements HandlerInterceptor {
     private static final int SUMMARY_LIMIT = 160;
     private final OperationLogMetadataResolver metadata;
 
+    /** 单次请求共享的审计信息，记录开始时刻、授权结果、目标页面和审批进展。 */
     static class State {
         final ConsoleOperationLog log = new ConsoleOperationLog();
         final long started = System.nanoTime();
@@ -33,6 +35,14 @@ public class ConsoleOperationAudit implements HandlerInterceptor {
         boolean deletionApproval;
     }
 
+    /**
+     * 标记已进入控制器的请求并读取可用元信息。删除前提前补齐对象名称及版本。
+     *
+     * @param request 携带本次审计状态的控制台请求
+     * @param response 交给控制器处理的响应
+     * @param handler 当前匹配的处理器，仅方法处理器参与采集
+     * @return 始终放行，访问权限由前置鉴权链负责
+     */
     @Override
     public boolean preHandle(HttpServletRequest request, HttpServletResponse response, Object handler) {
         State state = state(request);
@@ -43,6 +53,12 @@ public class ConsoleOperationAudit implements HandlerInterceptor {
         return true;
     }
 
+    /**
+     * 根据已授权请求的路径和固定属性区分新增、覆盖及治理动作，只提取元信息，不保存正文。
+     *
+     * @param request 携带本次审计状态的控制台请求
+     * @param body 反序列化后的业务对象，尚未读取时传 null
+     */
     public void capture(HttpServletRequest request, Object body) {
         State state = state(request);
         if (state == null || !state.authorized) return;
@@ -63,6 +79,12 @@ public class ConsoleOperationAudit implements HandlerInterceptor {
         metadata.request(state.log, request, body);
     }
 
+    /**
+     * 从统一响应读取 HTTP 状态并补充已授权对象的信息，同时识别调试失败与待审批删除。
+     *
+     * @param request 携带本次审计状态的控制台请求
+     * @param response 即将返回的响应对象，允许为空
+     */
     public void result(HttpServletRequest request, Object response) {
         State state = state(request);
         if (state == null) return;
@@ -87,6 +109,11 @@ public class ConsoleOperationAudit implements HandlerInterceptor {
         metadata.describe(state.log, data);
     }
 
+    /**
+     * 请求结束后补齐目标和页面信息，生成限长摘要。被拒绝的操作跳过额外的对象查询。
+     *
+     * @param request 携带本次审计状态的控制台请求
+     */
     public void finish(HttpServletRequest request) {
         State state = state(request);
         if (state == null) return;
@@ -97,6 +124,13 @@ public class ConsoleOperationAudit implements HandlerInterceptor {
         state.log.setChangeSummary(limit(setting != null ? setting : summary(state), SUMMARY_LIMIT));
     }
 
+    /**
+     * 按系统配置的操作路径和审批结果生成摘要，成功时可补充变更内容。
+     *
+     * @param request 携带本次审计状态的控制台请求
+     * @param state 请求期间累积的审计上下文
+     * @return 配置变更摘要，未识别的操作返回 null 以便使用通用摘要
+     */
     private String settingSummary(HttpServletRequest request, State state) {
         var record = state.log;
         boolean success = "SUCCESS".equals(record.getOutcome());
@@ -120,16 +154,33 @@ public class ConsoleOperationAudit implements HandlerInterceptor {
         return success ? SystemSettingChanges.summary(request, record.getTargetId(), action, SUMMARY_LIMIT) : action;
     }
 
+    /**
+     * 尝试补全目标名称和版本，读取失败时只记录警告，保留已采集内容。
+     *
+     * @param record 正在构建的操作日志，原地补齐缺失字段
+     */
     private void completeMetadata(ConsoleOperationLog record) {
         try { metadata.complete(record); }
         catch (RuntimeException error) { log.warn("操作日志读取对象元信息失败: {}", record.getRequestPath(), error); }
     }
 
+    /**
+     * 读取治理申请中允许记录的业务动作。
+     *
+     * @param body 请求或响应中带 action 属性的对象
+     * @return 白名单中的操作编码，缺失或不支持时为空
+     */
     private String governanceAction(Object body) {
         String value = java.util.Objects.toString(OperationLogMetadataResolver.property(body, "action"), "");
         return java.util.Set.of("CREATE", "UPDATE", "DELETE", "ENABLE", "DISABLE", "RESTORE").contains(value) ? value : null;
     }
 
+    /**
+     * 将模块、操作、目标、版本与审批结果组织为控制台可读的变更说明。
+     *
+     * @param state 请求期间累积的审计上下文
+     * @return 供写入日志前截取的操作摘要
+     */
     private String summary(State state) {
         ConsoleOperationLog record = state.log;
         String path = record.getRequestPath();
@@ -216,6 +267,19 @@ public class ConsoleOperationAudit implements HandlerInterceptor {
         return summary;
     }
 
+    /**
+     * 从请求属性取出过滤器建立的审计状态。
+     *
+     * @param request 携带本次审计状态的控制台请求
+     * @return 本次请求的共享状态，未纳入审计时为空
+     */
     static State state(HttpServletRequest request) { return (State) request.getAttribute(STATE); }
+    /**
+     * 按字段容量截取文本，避免长标题或路径超出存储范围。
+     *
+     * @param value 原始文本
+     * @param length 允许保留的非负字符数
+     * @return 最长为给定长度的前缀，null 原样保留
+     */
     static String limit(String value, int length) { return value == null ? null : value.substring(0, Math.min(value.length(), length)); }
 }

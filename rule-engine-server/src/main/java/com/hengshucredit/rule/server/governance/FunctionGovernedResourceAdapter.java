@@ -12,6 +12,9 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
 
+/**
+ * 函数治理适配器，提交前核实脚本声明或精确原生签名，正式写入后按作用范围更新客户端并登记版本。
+ */
 public class FunctionGovernedResourceAdapter
         implements GovernedResourceAdapter {
 
@@ -21,6 +24,14 @@ public class FunctionGovernedResourceAdapter
     @jakarta.annotation.Resource @org.springframework.context.annotation.Lazy
     private com.hengshucredit.rule.server.service.RuleFunctionService functionService;
 
+    /**
+     * 为函数治理绑定推送服务与本机原生方法目录。
+     *
+     * @param store 业务实体读写接口
+     * @param secretCodec 快照凭据加解密组件
+     * @param functionPushService 函数变更推送服务
+     * @param methodCatalogService 原生方法授权及签名核验服务
+     */
     public FunctionGovernedResourceAdapter(
             SimpleEntityGovernedResourceAdapter.EntityStore<RuleFunction>
                     store,
@@ -41,16 +52,33 @@ public class FunctionGovernedResourceAdapter
         this.methodCatalogService = methodCatalogService;
     }
 
+    /**
+     * 查询函数适配器在统一审批注册表中的类型。
+     *
+     * @return 函数资源类型码
+     */
     @Override
     public String resourceType() {
         return delegate.resourceType();
     }
 
+    /**
+     * 按函数主键加载当前业务配置，复用单实体快照规则。
+     *
+     * @param resourceId 业务资源主键
+     * @return 供审批比对和应用的配置快照
+     */
     @Override
     public ResourceSnapshot loadEffective(Long resourceId) {
         return delegate.loadEffective(resourceId);
     }
 
+    /**
+     * 检查原生权限并预先构造推送内容，再整理函数草稿。
+     *
+     * @param draft 待处理的资源草稿快照
+     * @return 供审批比对和应用的配置快照
+     */
     @Override
     public ResourceSnapshot normalizeDraft(ResourceSnapshot draft) {
         RuleFunction function = function(draft);
@@ -59,6 +87,12 @@ public class FunctionGovernedResourceAdapter
         return delegate.normalizeDraft(snapshot(draft, function));
     }
 
+    /**
+     * 汇总函数通用字段与具体实现绑定的校验结果。
+     *
+     * @param draft 待处理的资源草稿快照
+     * @return 预检问题列表，通过时为空
+     */
     @Override
     public List<GovernanceIssue> validate(ResourceSnapshot draft) {
         List<GovernanceIssue> issues = new ArrayList<>(delegate.validate(draft));
@@ -66,6 +100,12 @@ public class FunctionGovernedResourceAdapter
         return issues;
     }
 
+    /**
+     * 校验脚本声明或精确原生签名及返回类型，区分目标不可用、旧签名警告与阻断错误。
+     *
+     * @param function 待检查的函数定义
+     * @return 预检问题列表，通过时为空
+     */
     private List<GovernanceIssue> bindingIssues(RuleFunction function) {
         try {
             FunctionParameterContract.parse(function.getParamsJson());
@@ -109,18 +149,37 @@ public class FunctionGovernedResourceAdapter
         }
     }
 
+    /**
+     * 从函数参数等配置中提取受管资源引用。
+     *
+     * @param draft 待处理的资源草稿快照
+     * @return 带引用路径和目标主键的依赖列表
+     */
     @Override
     public List<ResourceDependencyRef> collectDependencies(
             ResourceSnapshot draft) {
         return delegate.collectDependencies(draft);
     }
 
+    /**
+     * 比较函数签名、实现等治理字段。
+     *
+     * @param left 变更前的快照
+     * @param right 变更后的快照
+     * @return 按配置路径列出的变化
+     */
     @Override
     public ResourceDiff diff(ResourceSnapshot left,
                              ResourceSnapshot right) {
         return delegate.diff(left, right);
     }
 
+    /**
+     * 写入前复核可用函数的绑定，成功后记录版本，独立发布跳过对当前客户端的推送。
+     *
+     * @param context 审批动作、目标版本和待应用快照
+     * @return 实际写入的主键、版本及生效状态
+     */
     @Override
     public AppliedResource apply(ApprovalApplyContext context) {
         if (context.draftWrite() || context.projectionOnly()) return delegate.apply(context);
@@ -151,9 +210,20 @@ public class FunctionGovernedResourceAdapter
         return applied;
     }
 
+    /**
+     * 判断函数能否先写入未生效工作区。
+     *
+     * @return 支持草稿工作区
+     */
     @Override
     public boolean supportsDraftWorkspace() { return true; }
 
+    /**
+     * 将审批快照中的业务配置还原为函数实体。
+     *
+     * @param snapshot 本次操作的资源快照
+     * @return 可供绑定和发布检查的函数定义
+     */
     private RuleFunction function(ResourceSnapshot snapshot) {
         RuleFunction function = JSON.parseObject(snapshot.snapshotJson(),
                 RuleFunction.class);
@@ -163,6 +233,13 @@ public class FunctionGovernedResourceAdapter
         return function;
     }
 
+    /**
+     * 替换函数正文并保留原快照状态和凭据保护信息。
+     *
+     * @param original 原始资源快照
+     * @param function 待检查的函数定义
+     * @return 供审批比对和应用的配置快照
+     */
     private ResourceSnapshot snapshot(ResourceSnapshot original,
                                       RuleFunction function) {
         return new ResourceSnapshot(JSON.toJSONString(function),

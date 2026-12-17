@@ -16,6 +16,12 @@ import java.util.List;
  */
 public class DecisionTableCompiler implements RuleCompiler {
 
+    /**
+     * 编译无需受管字段解析的决策表，默认按首条命中处理。
+     *
+     * @param modelJson 含规则行的决策表 JSON
+     * @return 生成的脚本或编译诊断
+     */
     @Override
     public CompileResult compile(String modelJson) {
         return compile(modelJson, null);
@@ -37,6 +43,10 @@ public class DecisionTableCompiler implements RuleCompiler {
      * 先汇总所有可能的输出名，再生成执行分支。FIRST 使用互斥分支，
      * ALL 逐行判断，前一行的写入可影响下一行。UNIQUE 先统计匹配行，再执行唯一命中行的动作，
      * 避免冲突时已经执行部分动作。
+     *
+     * @param modelJson 包含命中策略、列定义和规则行的 JSON
+     * @param varContext 按引用类型和 ID 解析脚本名的编译上下文
+     * @return 按指定命中策略生成的脚本或失败原因
      */
     private CompileResult doCompile(String modelJson, VarContext varContext) {
         try {
@@ -139,6 +149,11 @@ public class DecisionTableCompiler implements RuleCompiler {
      * 汇总所有规则中会出现的输出变量（用于结果 Map 与初始化）。
      * 输出变量名通过 {@link VarContext} 解析为 scriptName（与条件解析一致），
      * 保证结果 Map 的键名与 QLExpress 上下文中实际使用的变量名一致。
+     *
+     * @param rules 决策表的规则行
+     * @param globalActionDefs 按下标对齐的旧版动作列定义
+     * @param varContext 按引用类型和 ID 解析脚本名的编译上下文
+     * @return 按首次赋值目标出现顺序去重的脚本名
      */
     static LinkedHashSet<String> collectOutputVarCodes(JSONArray rules, JSONArray globalActionDefs, VarContext varContext) {
         LinkedHashSet<String> set = new LinkedHashSet<>();
@@ -180,7 +195,13 @@ public class DecisionTableCompiler implements RuleCompiler {
         return set;
     }
 
-    /** 兼容历史局部路径和通过稳定 ID 解析得到的实际脚本名。 */
+    /**
+     * 兼容历史局部路径和通过稳定 ID 解析得到的实际脚本名。
+     *
+     * @param prefix 临时变量的候选前缀
+     * @param businessNames 模型原文与已解析的保留表达式
+     * @return 追加下划线直至不再与业务名称冲突的前缀
+     */
     private static String unusedPrefix(String prefix, StringBuilder businessNames) {
         while (businessNames.indexOf(prefix) >= 0) prefix += "_";
         return prefix;
@@ -250,6 +271,13 @@ public class DecisionTableCompiler implements RuleCompiler {
         }
     }
 
+    /**
+     * 生成链式赋值的左侧，同一次求值同时更新业务字段和本表实际命中输出。
+     *
+     * @param script 接收生成代码的脚本缓冲区
+     * @param target 已解析的目标路径
+     * @param outputMap 本表内部结果映射名
+     */
     private static void appendActionTarget(StringBuilder script, String target, String outputMap) {
         // 右侧仅求值一次。后续行读取已更新字段，返回 Map 仅记录真正执行的动作。
         script.append("    ").append(outputMap).append("[").append(ActionOperandCompiler.quoteString(target))
@@ -258,6 +286,12 @@ public class DecisionTableCompiler implements RuleCompiler {
 
     /**
      * 生成单条规则的条件布尔表达式：优先 {@code conditionRoot}，否则旧版列对齐的 AND。
+     *
+     * @param rule 当前规则行
+     * @param legacyRuleConditions 旧版条件单元格数组
+     * @param legacyColumnDefs 与单元格对齐的列定义
+     * @param varContext 按引用类型和 ID 解析脚本名的编译上下文
+     * @return 决定该行是否执行的判断脚本
      */
     static String buildRulePredicate(JSONObject rule, JSONArray legacyRuleConditions, JSONArray legacyColumnDefs, VarContext varContext) {
         JSONObject root = rule.getJSONObject("conditionRoot");
@@ -271,6 +305,10 @@ public class DecisionTableCompiler implements RuleCompiler {
     /**
      * 递归组合 group 和 leaf 条件。组按括号保留优先级，缺省连接方式为 AND。
      * 空节点、空组和未知类型会生成 true，新增节点类型时应同时完善校验与编译分支。
+     *
+     * @param node 当前条件组或叶子
+     * @param varContext 按引用类型和 ID 解析脚本名的编译上下文
+     * @return 保留组内优先级的布尔表达式
      */
     static String compileConditionNode(JSONObject node, VarContext varContext) {
         if (node == null || node.isEmpty()) {
@@ -304,6 +342,10 @@ public class DecisionTableCompiler implements RuleCompiler {
 
     /**
      * 编译叶条件：比较左侧变量与常量或其它变量。
+     *
+     * @param leaf 包含结构化操作数或旧版字段的叶子
+     * @param varContext 按引用类型和 ID 解析脚本名的编译上下文
+     * @return 解析左右引用后的比较表达式
      */
     static String compileLeaf(JSONObject leaf, VarContext varContext) {
         if (ConditionOperandCompiler.supports(leaf)) {
@@ -367,6 +409,11 @@ public class DecisionTableCompiler implements RuleCompiler {
     /**
      * 按列对齐历史条件并用 AND 连接。受管资源从列定义或单元格读取 _varId 和 _refType，
      * 只有未绑定资源的局部路径才可直接使用原编码。
+     *
+     * @param ruleConditions 规则行中的旧版条件单元格
+     * @param conditions 按下标对齐的条件列定义
+     * @param varContext 按引用类型和 ID 解析脚本名的编译上下文
+     * @return 相与后的判断，无条件时为 true
      */
     static String compileLegacyFlatAnd(JSONArray ruleConditions, JSONArray conditions, VarContext varContext) {
         if (ruleConditions == null || ruleConditions.isEmpty()) {

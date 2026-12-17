@@ -19,6 +19,14 @@ public class OpenApiErrorResponder {
     @Resource
     private OpenResponseRenderer responseRenderer;
 
+    /**
+     * 优先按当前已授权契约渲染错误，无法解析时使用默认契约。限流响应附重试与限制信息。
+     *
+     * @param request 包含已认证上下文和规则路径的请求
+     * @param response 写入状态、响应头与 JSON 正文的对象
+     * @param status 本次失败对应的标准状态
+     * @throws IOException 无法写入响应正文
+     */
     public void write(HttpServletRequest request, HttpServletResponse response,
                       OpenApiStatus status) throws IOException {
         OpenApiContract contract = contractService.defaultContract();
@@ -50,6 +58,12 @@ public class OpenApiErrorResponder {
         response.getWriter().write(com.alibaba.fastjson.JSON.toJSONString(rendered.getBody()));
     }
 
+    /**
+     * 从开放接口路径提取规则调用编码。
+     *
+     * @param uri 请求 URI
+     * @return 规则编码，前缀不匹配时为空串
+     */
     private String ruleCode(String uri) {
         String[] prefixes = {"/api/rule/openapi/"};
         if (uri != null) {

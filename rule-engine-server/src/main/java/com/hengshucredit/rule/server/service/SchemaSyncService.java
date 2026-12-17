@@ -22,10 +22,7 @@ import java.util.List;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
-/**
- * Schema inspection and business backfills. The historical DDL adapter is only
- * used with an operator-supplied init script, never after the packaged schema upgrade.
- */
+/** 检查数据库结构并补齐历史业务数据。使用包内SQL定义作为目标结构，兼容逻辑按当前数据库状态执行。 */
 @Service
 @DependsOnDatabaseInitialization
 public class SchemaSyncService {
@@ -72,7 +69,13 @@ public class SchemaSyncService {
             "governance_dependency_snapshot"
     );
 
-    /** Use the lock owner's physical connection for compatibility DML and external script upgrades. */
+    /**
+     * 结构升级完成后执行服务端业务数据初始化。
+     * Use the lock owner's physical connection for compatibility DML and external script upgrades.
+     *
+     * @param connection 当前操作使用的连接
+     * @param packaged 是否使用随包发布的配置
+     */
     public static void finishInitialization(Connection connection, boolean packaged) {
         var service = new SchemaSyncService();
         service.jdbcTemplate = new JdbcTemplate(new SingleConnectionDataSource(connection, true));
@@ -84,6 +87,7 @@ public class SchemaSyncService {
         service.initializeBusinessRows();
     }
 
+    /** 在表结构可用后补齐业务基础记录。供 {@code consolidateAdministrators} 使用。 */
     private void initializeBusinessRows() {
         log.info("[SchemaUpgrade] 核对系统配置及历史业务归属");
         seedSystemRows();
@@ -96,11 +100,13 @@ public class SchemaSyncService {
         ensureModelScopeConsistency();
     }
 
+    /** 写入系统运行必需的初始行。供 {@code ensureRuntimeSchema} 使用。 */
     private void seedSystemRows() {
         jdbcTemplate.update("INSERT IGNORE INTO rule_system_setting (id, config_json) VALUES (1, '{}'), (2, '{}'), (3, '{}'), (4, '{}')");
         jdbcTemplate.update("INSERT IGNORE INTO console_security_lock (id) VALUES (1)");
     }
 
+    /** 补齐用于串行化账户安全操作的锁记录。供 {@code ensureRuntimeSchema} 使用。 */
     private void backfillSecurityLock() {
         jdbcTemplate.update("""
                 UPDATE console_security_lock SET initialized_at=CURRENT_TIMESTAMP,
@@ -111,21 +117,29 @@ public class SchemaSyncService {
                 """);
     }
 
+    /** 为历史台账记录补齐编码。供 {@code initializeBusinessRows} 使用。 */
     private void backfillLedgerCodes() {
         jdbcTemplate.update("UPDATE rule_ledger_type SET type_code=COALESCE(legacy_code,CONCAT('TYPE_',id)) WHERE type_code IS NULL");
         jdbcTemplate.update("UPDATE rule_ledger_event SET event_code=CONCAT('EVENT_',id) WHERE event_code IS NULL");
     }
 
+    /** 为历史项目补齐追踪标识。供 {@code ensureTraceSchema} 使用。 */
     private void backfillProjectTraceCodes() {
         jdbcTemplate.execute("UPDATE `rule_project` SET `trace_scope_code` = LPAD(UPPER(CONV(`id`, 10, 36)), 4, '0') "
                 + "WHERE `trace_scope_code` IS NULL AND `id` BETWEEN 1 AND 1679615");
     }
 
+    /** 补齐旧环境的注册初始化标记。供 {@code initializeBusinessRows} 使用。 */
     private void backfillRegistration() {
         jdbcTemplate.update("UPDATE `console_user` SET `registration_status` = 'ACTIVE' WHERE `registration_status` IS NULL OR `registration_status` = ''");
         jdbcTemplate.update("UPDATE `console_user` SET `registration_source` = 'ADMIN' WHERE `registration_source` IS NULL OR `registration_source` = ''");
     }
 
+    /**
+     * 核对运行期所需的历史表结构和兼容列。
+     *
+     * @throws IllegalStateException 旧版兼容数据库结构同步失败
+     */
     public void ensureRuntimeSchema() {
         if (jdbcTemplate == null) return;
         try {
@@ -217,6 +231,7 @@ public class SchemaSyncService {
         ensureTablesFromSchema(List.of("rule_billing_summary_lock", "rule_billing_summary_task", "offline_transfer_log", "offline_transfer_log_resource"));
     }
 
+    /** 将重复的超级管理员身份合并到保留账户。由容器在依赖注入完成后调用。 */
     @PostConstruct
     void consolidateAdministrators() {
         // 账户安全约束独立于是否启用结构自动升级；使用已有账户安全行锁。
@@ -231,6 +246,7 @@ public class SchemaSyncService {
         });
     }
 
+    /** 检查规则集命中统计所需的存储结构。供 {@code ensureRuntimeSchema} 使用。 */
     private void ensureRuleSetStatisticsSchema() {
         addColumnIfMissing("rule_execution_log", "rule_set_stats_status", "`rule_set_stats_status` VARCHAR(16) DEFAULT NULL COMMENT '规则集统计处理状态'");
         addColumnIfMissing("rule_execution_log", "rule_set_stats_version", "`rule_set_stats_version` INT DEFAULT NULL COMMENT '统计提取格式版本，NULL待补齐'");
@@ -248,6 +264,7 @@ public class SchemaSyncService {
         }
     }
 
+    /** 检查控制台操作日志及其检索字段。供 {@code ensureRuntimeSchema} 使用。 */
     private void ensureConsoleOperationLogSchema() {
         ensureTablesFromSchema(List.of("console_operation_log", "console_operation_log_lock"));
         addColumnIfMissing("console_operation_log", "target_version", "`target_version` VARCHAR(64) DEFAULT NULL COMMENT '本次操作关联的业务版本标识'");
@@ -256,6 +273,7 @@ public class SchemaSyncService {
         addIndexIfMissing("console_operation_log", "idx_console_operation_user_last", "`user_id`, `id`");
     }
 
+    /** 核对台账事件和类型的编码结构。供 {@code ensureRuntimeSchema} 使用。 */
     private void ensureLedgerCodesSchema() {
         ensureTablesFromSchema(List.of("rule_ledger_type", "rule_ledger_event"));
         addColumnIfMissing("rule_ledger_type", "type_code", "`type_code` VARCHAR(128) DEFAULT NULL COMMENT '台账类型的业务编码'");
@@ -265,6 +283,7 @@ public class SchemaSyncService {
         if (!indexExists("rule_ledger_event", "uk_ledger_event_code")) jdbcTemplate.execute("ALTER TABLE rule_ledger_event ADD UNIQUE KEY uk_ledger_event_code (event_code)");
     }
 
+    /** 核对历史模型版本保存执行配置所需的字段。供 {@code ensureRuntimeSchema} 使用。 */
     private void ensureModelVersionExecutionSchema() {
         ensureTablesFromSchema(List.of("rule_model_version"));
         addColumnIfMissing("rule_model", "business_version", "`business_version` INT DEFAULT NULL COMMENT '业务版本号'");
@@ -275,11 +294,13 @@ public class SchemaSyncService {
                 "`execution_snapshot_digest` CHAR(64) DEFAULT NULL COMMENT '完整执行快照SHA256'");
     }
 
+    /** 检查外数试算任务的持久化结构。 */
     private void ensureExternalApiTrialSchema() {
         // 独立持久状态缺失时不得继续接受可能产生外部副作用的试运行。
         ensureTablesFromSchema(List.of("rule_external_api_trial"));
     }
 
+    /** 核对接口测试用例用于保存预期值的字段。供 {@code ensureRuntimeSchema} 使用。 */
     private void ensureApiScenarioExpectationSchema() {
         // 场景实体读取包含该列；不能在迁移失败后继续宣称测试配置可用。
         ensureTablesFromSchema(List.of("rule_api_doc_scenario"));
@@ -287,6 +308,7 @@ public class SchemaSyncService {
                 "`expectation_json` LONGTEXT DEFAULT NULL COMMENT '版本化测试预期；NULL保留历史JSON快照模式'");
     }
 
+    /** 检查执行事件的计费快照字段。供 {@code ensureRuntimeSchema} 使用。 */
     private void ensureExecutionBillingSnapshotSchema() {
         ensureTablesFromSchema(List.of("rule_execution_persistence_outbox", "rule_billing_record"));
         addColumnIfMissing("rule_execution_persistence_outbox", "billing_snapshot_json",
@@ -297,6 +319,7 @@ public class SchemaSyncService {
                 "`billing_basis` VARCHAR(32) DEFAULT NULL COMMENT '执行快照或当前配置及历史重放依据'");
     }
 
+    /** 核对规则发布待投递表的结构。供 {@code ensureRuntimeSchema} 使用。 */
     private void ensurePublishOutboxSchema() {
         if (!tableExists("rule_publish_outbox")) return;
         addColumnIfMissing("rule_publish_outbox", "dead_letter_time",
@@ -309,6 +332,7 @@ public class SchemaSyncService {
                 "`delivery_status`, `create_time`");
     }
 
+    /** 检查执行结果恢复队列需要的表结构。供 {@code ensureRuntimeSchema} 使用。 */
     private void ensureExecutionPersistenceOutboxSchema() {
         if (!tableExists("rule_execution_persistence_outbox")) return;
         addColumnIfMissing("rule_execution_persistence_outbox", "claim_token",
@@ -319,6 +343,11 @@ public class SchemaSyncService {
                 "`delivery_status`, `lease_until`");
     }
 
+    /**
+     * 检查执行日志逻辑身份和物理记录的关联。供 {@code ensureRuntimeSchema} 使用。
+     *
+     * @throws IllegalStateException 缺少执行日志审计表，无法建立逻辑日志读取视图
+     */
     private void ensureLogicalExecutionLogSchema() {
         if (!tableExists("rule_execution_log")) throw new IllegalStateException("缺少执行日志审计表，无法建立逻辑日志读取视图");
         addTraceColumns("rule_execution_log", false);
@@ -328,6 +357,12 @@ public class SchemaSyncService {
         createExecutionView("rule_execution_log_current");
     }
 
+    /**
+     * 建立逻辑执行日志的读取视图。供 {@code ensureRuntimeSchema} 使用。
+     *
+     * @param view 视图
+     * @throws IllegalStateException 无法读取逻辑执行视图
+     */
     private void createExecutionView(String view) {
         try {
             jdbcTemplate.execute(executionViewDdl(readSchema(), view));
@@ -338,6 +373,14 @@ public class SchemaSyncService {
 
     // The manual bootstrap guards each view with IF(..., 'CREATE ...', 'SELECT 1').
     // Compatibility initialization already repaired the columns and must execute the DDL or fail.
+    /**
+     * 取得用于读取逻辑执行日志的视图定义。调用入口见 {@code createExecutionView}。
+     *
+     * @param schema 字段结构描述
+     * @param view 视图
+     * @return 执行视图DDL
+     * @throws IllegalStateException schema.sql 缺少视图定义
+     */
     static String executionViewDdl(String schema, String view) {
         var definition = Pattern.compile("(?im)^\\h*'(CREATE OR REPLACE SQL SECURITY INVOKER VIEW `"
                 + Pattern.quote(view) + "`\\s+AS\\s+(?:[^']++|'')++)'\\h*,").matcher(schema);
@@ -346,13 +389,19 @@ public class SchemaSyncService {
     }
 
     /**
+     * 读取当前部署包的数据库结构定义。
      * Read the current schema.sql and return its content.
+     * <p>调用入口见 {@code syncAndGetStatus}。
+     *
+     * @return 当前部署的数据库结构定义文本
+     * @throws IOException 读取数据库结构定义或执行同步失败
      */
     public String readSchema() throws IOException {
         ClassPathResource resource = new ClassPathResource("sql/schema.sql");
         return StreamUtils.copyToString(resource.getInputStream(), StandardCharsets.UTF_8);
     }
 
+    /** 核对对象引用字段的加载策略配置。供 {@code ensureRuntimeSchema} 使用。 */
     private void ensureDataObjectReferenceLoading() {
         if (tableExists("rule_data_object")) addColumnIfMissing("rule_data_object", "lazy_load_references",
                 "`lazy_load_references` TINYINT NOT NULL DEFAULT 0 COMMENT '引用型叶子字段按需取值，默认关闭'");
@@ -360,6 +409,7 @@ public class SchemaSyncService {
                 "`reference_mode` VARCHAR(16) NOT NULL DEFAULT 'VALUE' COMMENT 'VALUE缺失时引用取值，STRUCTURE仅复用定义'");
     }
 
+    /** 检查历史取值快照所需的字段。供 {@code ensureRuntimeSchema} 使用。 */
     private void ensureHistoricalFieldSnapshots() {
         for (String table : List.of("rule_variable", "rule_data_object_field", "rule_model_output_field")) {
             if (tableExists(table)) addColumnIfMissing(table, "record_result",
@@ -382,9 +432,13 @@ public class SchemaSyncService {
     }
 
     /**
+     * 发起结构同步并返回检查结果。
      * Trigger a full schema sync — re-read and update all managed table blocks.
      * Currently this just verifies the file is readable; the actual DDL is maintained
      * by the schema.sql file directly, which was updated at migration time.
+     *
+     * @return 本次结构同步的状态说明
+     * @throws IOException 读取数据库结构定义或执行同步失败
      */
     public String syncAndGetStatus() throws IOException {
         String content = readSchema();
@@ -397,6 +451,7 @@ public class SchemaSyncService {
         return sb.toString();
     }
 
+    /** 检查规则修订到统一审批单的关联。供 {@code ensureRuntimeSchema} 使用。 */
     private void ensureRuleGovernanceLink() {
         if (!tableExists("rule_revision")) return;
         addColumnIfMissing("rule_revision",
@@ -413,6 +468,7 @@ public class SchemaSyncService {
         }
     }
 
+    /** 补齐区分字段资源类型的引用列。供 {@code ensureRuntimeSchema} 使用。 */
     private void ensureRefTypeColumns() {
         for (String table : REF_TYPE_TABLES) {
             if (!tableExists(table)) continue;
@@ -456,6 +512,7 @@ public class SchemaSyncService {
                 "编译后脚本");
     }
 
+    /** 检查字段校验规则及关联配置。供 {@code ensureRuntimeSchema} 使用。 */
     private void ensureFieldValidationSchema() {
         if (!tableExists("rule_field_validation")) {
             jdbcTemplate.execute("CREATE TABLE `rule_field_validation` ("
@@ -484,6 +541,7 @@ public class SchemaSyncService {
                 "`validation_override` TINYINT NOT NULL DEFAULT 0 COMMENT '是否由当前规则覆盖子规则校验' AFTER `validation_rule_ids`");
     }
 
+    /** 检查变量取值来源的配置列。供 {@code ensureRuntimeSchema} 使用。 */
     private void ensureVariableSourceConfigColumn() {
         String table = "rule_variable";
         if (!tableExists(table)) return;
@@ -492,6 +550,7 @@ public class SchemaSyncService {
         }
     }
 
+    /** 检查名单库与名单记录存储结构。供 {@code ensureRuntimeSchema} 使用。 */
     private void ensureListTables() {
         if (!tableExists("rule_list_library")) {
             jdbcTemplate.execute("CREATE TABLE `rule_list_library` ("
@@ -586,6 +645,7 @@ public class SchemaSyncService {
         addColumnIfMissing("rule_list_record_log", "artifact_digest", "`artifact_digest` CHAR(64) DEFAULT NULL COMMENT '规则制品摘要'");
     }
 
+    /** 核对匹配名单时使用的索引。供 {@code ensureRuntimeSchema} 使用。 */
     private void ensureListIndexes() {
         addIndexIfMissing("rule_list_record", "idx_list_record_content_status",
                 "`list_id`,`item_content`,`status`");
@@ -595,6 +655,7 @@ public class SchemaSyncService {
                 "`task_id`,`root_trace_id`,`create_time`");
     }
 
+    /** 检查名单批量变更及其明细表。供 {@code ensureRuntimeSchema} 使用。 */
     private void ensureListChangeBatchSchema() {
         if (!tableExists("rule_list_change_batch")) {
             jdbcTemplate.execute("CREATE TABLE `rule_list_change_batch` ("
@@ -657,6 +718,7 @@ public class SchemaSyncService {
         ensureUtf8mb4Table("rule_list_change_item");
     }
 
+    /** 复核分流实验和分组存储结构。供 {@code ensureRuntimeSchema} 使用。 */
     private void ensureExperimentTables() {
         if (!tableExists("rule_experiment")) {
             jdbcTemplate.execute("CREATE TABLE `rule_experiment` ("
@@ -746,6 +808,7 @@ public class SchemaSyncService {
         ensureUtf8mb4Table("rule_experiment_execution_log");
     }
 
+    /** 检查模块调用日志表。供 {@code ensureRuntimeSchema} 使用。 */
     private void ensureRuntimeCallLogTable() {
         if (!tableExists("rule_runtime_call_log")) {
             jdbcTemplate.execute("CREATE TABLE `rule_runtime_call_log` ("
@@ -840,6 +903,7 @@ public class SchemaSyncService {
         ensureUtf8mb4Table("rule_runtime_call_log");
     }
 
+    /** 检查分流实验引用规则的字段结构。供 {@code ensureRuntimeSchema} 使用。 */
     private void ensureExperimentRuleReferenceSchema() {
         if (!tableExists("rule_experiment_group")) return;
         addColumnIfMissing("rule_experiment_group", "rule_id",
@@ -849,6 +913,7 @@ public class SchemaSyncService {
         }
     }
 
+    /** 核对执行追踪的存储结构。供 {@code ensureRuntimeSchema} 使用。 */
     private void ensureTraceSchema() {
         if (!tableExists("rule_trace_registry")) {
             jdbcTemplate.execute("CREATE TABLE `rule_trace_registry` ("
@@ -893,6 +958,12 @@ public class SchemaSyncService {
         }
     }
 
+    /**
+     * 添加执行追踪所需的字段。供 {@code ensureTraceSchema} 使用。
+     *
+     * @param table 目标表
+     * @param runtimeCall 是否资源调用
+     */
     private void addTraceColumns(String table, boolean runtimeCall) {
         if (!tableExists(table)) return;
         addColumnIfMissing(table, "trace_id",
@@ -908,6 +979,7 @@ public class SchemaSyncService {
         }
     }
 
+    /** 检查项目访问凭据及其授权关系。供 {@code ensureRuntimeSchema} 使用。 */
     private void ensureProjectAuthSchema() {
         if (!tableExists("rule_project_auth")) {
             jdbcTemplate.execute("CREATE TABLE `rule_project_auth` ("
@@ -1012,6 +1084,7 @@ public class SchemaSyncService {
         }
     }
 
+    /** 检查控制台账户、角色与权限的关联表。供 {@code ensureRuntimeSchema} 使用。 */
     private void ensureConsoleRbacSchema() {
         ensureTablesFromSchema(CONSOLE_RBAC_TABLES);
         if (tableExists("console_user")) {
@@ -1027,6 +1100,7 @@ public class SchemaSyncService {
         }
     }
 
+    /** 检查审批申请、事件和版本记录的表结构。供 {@code ensureRuntimeSchema} 使用。 */
     private void ensureGovernanceSchema() {
         ensureTablesFromSchema(GOVERNANCE_TABLES);
         addColumnIfMissing("governance_dependency_snapshot", "version_selection_json",
@@ -1050,6 +1124,11 @@ public class SchemaSyncService {
         }
     }
 
+    /**
+     * 根据统一结构文件补齐指定表。供 {@code ensureRuntimeSchema} 使用。
+     *
+     * @param tableNames 表名称
+     */
     private void ensureTablesFromSchema(List<String> tableNames) {
         String schema;
         try {
@@ -1072,6 +1151,7 @@ public class SchemaSyncService {
         }
     }
 
+    /** 检查规则对外接口契约列。供 {@code ensureRuntimeSchema} 使用。 */
     private void ensureOpenApiContractColumns() {
         if (tableExists("rule_definition_content")) {
             addColumnIfMissing("rule_definition_content", "open_api_config_json",
@@ -1087,6 +1167,7 @@ public class SchemaSyncService {
         }
     }
 
+    /** 核对接口测试用例存储结构。供 {@code ensureRuntimeSchema} 使用。 */
     private void ensureApiDocScenarioSchema() {
         if (!tableExists("rule_api_doc_scenario")) {
             jdbcTemplate.execute("CREATE TABLE `rule_api_doc_scenario` ("
@@ -1126,6 +1207,13 @@ public class SchemaSyncService {
         }
     }
 
+    /**
+     * 为记录补充调用身份归属字段。供 {@code ensureProjectAuthSchema} 使用。
+     *
+     * @param table 目标表
+     * @param timeColumn 时间列
+     * @param includeToken 是否包含令牌
+     */
     private void addAuthAttributionColumns(String table, String timeColumn, boolean includeToken) {
         if (!tableExists(table)) return;
         addColumnIfMissing(table, "auth_id", "`auth_id` BIGINT DEFAULT NULL COMMENT '鉴权配置ID'");
@@ -1145,6 +1233,7 @@ public class SchemaSyncService {
         }
     }
 
+    /** 核对计费汇总唯一索引是否包含鉴权账户维度。供 {@code ensureProjectAuthSchema} 使用。 */
     private void ensureBillingSummaryAuthUniqueKey() {
         String table = "rule_billing_summary";
         String index = "uk_billing_summary_key";
@@ -1160,6 +1249,7 @@ public class SchemaSyncService {
         }
     }
 
+    /** 核对外部数据库连接配置。供 {@code ensureRuntimeSchema} 使用。 */
     private void ensureDbDatasourceConnectionColumns() {
         String table = "rule_db_datasource";
         if (!tableExists(table)) return;
@@ -1189,6 +1279,7 @@ public class SchemaSyncService {
                 "`ssh_timeout_ms` INT NOT NULL DEFAULT 10000 COMMENT 'SSH连接超时时间毫秒' AFTER `ssh_passphrase`");
     }
 
+    /** 检查外数接口的缓存配置列。供 {@code ensureRuntimeSchema} 使用。 */
     private void ensureExternalApiCacheColumns() {
         String table = "rule_external_api_config";
         if (!tableExists(table)) return;
@@ -1305,11 +1396,13 @@ public class SchemaSyncService {
         }
     }
 
+    /** 检查模型字段表中需要移除的历史外键。供 {@code ensureRuntimeSchema} 使用。 */
     private void ensureModelFieldForeignKeysRemoved() {
         dropForeignKeyIfExists("rule_model_input_field", "fk_input_var");
         dropForeignKeyIfExists("rule_model_output_field", "fk_output_var");
     }
 
+    /** 核对模型执行设备与运行配置字段。供 {@code ensureRuntimeSchema} 使用。 */
     private void ensureModelRuntimeColumns() {
         String table = "rule_model";
         if (!tableExists(table)) return;
@@ -1319,6 +1412,7 @@ public class SchemaSyncService {
                 "`execution_timeout_ms` INT NOT NULL DEFAULT 120000 COMMENT '单次模型执行超时时间（毫秒）' AFTER `preload_on_startup`");
     }
 
+    /** 检查模型作用域与项目归属是否一致。供 {@code ensureRuntimeSchema} 使用。 */
     private void ensureModelScopeConsistency() {
         if (!tableExists("rule_model")) return;
         jdbcTemplate.execute("UPDATE `rule_model` SET `project_id` = NULL, `project_code` = NULL, `project_name` = NULL "
@@ -1326,6 +1420,7 @@ public class SchemaSyncService {
                 + "OR `project_name` IS NOT NULL)");
     }
 
+    /** 核对模型编码在作用域内的唯一性约束。供 {@code ensureRuntimeSchema} 使用。 */
     private void ensureModelCodeScopeKey() {
         String table = "rule_model";
         if (!tableExists(table)) return;
@@ -1343,6 +1438,7 @@ public class SchemaSyncService {
         }
     }
 
+    /** 检查数据对象字段的唯一索引。供 {@code ensureRuntimeSchema} 使用。 */
     private void ensureDataObjectFieldUniqueKey() {
         String table = "rule_data_object_field";
         if (!tableExists(table)) return;
@@ -1358,6 +1454,7 @@ public class SchemaSyncService {
         }
     }
 
+    /** 检查数据对象字段对其他资源的绑定结构。供 {@code ensureRuntimeSchema} 使用。 */
     private void ensureDataObjectFieldReferenceSchema() {
         String table = "rule_data_object_field";
         if (!tableExists(table)) return;
@@ -1368,6 +1465,7 @@ public class SchemaSyncService {
         addIndexIfMissing(table, "idx_ref_variable_id", "`ref_variable_id`");
     }
 
+    /** 核对看板查询使用的索引。供 {@code ensureRuntimeSchema} 使用。 */
     private void ensureDashboardIndexes() {
         addIndexIfMissing("rule_execution_log",
                 "idx_dashboard_execution_time_project",
@@ -1387,6 +1485,13 @@ public class SchemaSyncService {
                 "`rule_code`, `occur_time`, `project_code`");
     }
 
+    /**
+     * 缺少索引时再执行创建。供 {@code ensureListIndexes} 使用。
+     *
+     * @param tableName 数据库表名
+     * @param indexName 索引名称
+     * @param columns 业务列定义
+     */
     private void addIndexIfMissing(String tableName,
                                    String indexName,
                                    String columns) {
@@ -1396,6 +1501,12 @@ public class SchemaSyncService {
         }
     }
 
+    /**
+     * 判断当前库是否存在指定表。供 {@code addTraceColumns} 使用。
+     *
+     * @param tableName 数据库表名
+     * @return 当前库是否存在指定表
+     */
     private boolean tableExists(String tableName) {
         Integer count = jdbcTemplate.queryForObject(
                 "SELECT COUNT(*) FROM INFORMATION_SCHEMA.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ?",
@@ -1403,6 +1514,13 @@ public class SchemaSyncService {
         return count != null && count > 0;
     }
 
+    /**
+     * 检查表内是否已有指定列。供 {@code ensureJsonColumn} 使用。
+     *
+     * @param tableName 数据库表名
+     * @param columnName 数据库列名
+     * @return 表内是否已有指定列
+     */
     private boolean columnExists(String tableName, String columnName) {
         Integer count = jdbcTemplate.queryForObject(
                 "SELECT COUNT(*) FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND COLUMN_NAME = ?",
@@ -1410,6 +1528,14 @@ public class SchemaSyncService {
         return count != null && count > 0;
     }
 
+    /**
+     * 检查列的数据类型是否符合要求。供 {@code ensureJsonColumn} 使用。
+     *
+     * @param tableName 数据库表名
+     * @param columnName 数据库列名
+     * @param dataType 数据类型
+     * @return 列的数据类型是否符合要求
+     */
     private boolean columnHasDataType(String tableName, String columnName, String dataType) {
         Integer count = jdbcTemplate.queryForObject(
                 "SELECT COUNT(*) FROM INFORMATION_SCHEMA.COLUMNS "
@@ -1418,10 +1544,25 @@ public class SchemaSyncService {
         return count != null && count > 0;
     }
 
+    /**
+     * 将历史文本列适配到长文本存储。供 {@code ensureExperimentTables} 使用。
+     *
+     * @param tableName 数据库表名
+     * @param columnName 数据库列名
+     * @param comment 操作说明
+     */
     private void ensureLongTextColumn(String tableName, String columnName, String comment) {
         ensureLongTextColumn(tableName, columnName, false, comment);
     }
 
+    /**
+     * 将历史文本列适配到长文本存储。供 {@code ensureExperimentTables} 使用。
+     *
+     * @param tableName 数据库表名
+     * @param columnName 数据库列名
+     * @param nullable 是否可空
+     * @param comment 操作说明
+     */
     private void ensureLongTextColumn(String tableName, String columnName,
                                       boolean nullable, String comment) {
         if (columnExists(tableName, columnName)
@@ -1432,6 +1573,13 @@ public class SchemaSyncService {
         }
     }
 
+    /**
+     * 检查并补齐JSON列。供 {@code ensureExternalApiJsonColumns} 使用。
+     *
+     * @param tableName 数据库表名
+     * @param columnName 数据库列名
+     * @param comment 操作说明
+     */
     private void ensureJsonColumn(String tableName, String columnName, String comment) {
         if (!columnExists(tableName, columnName) || columnHasDataType(tableName, columnName, "json")) return;
         Integer invalid = jdbcTemplate.queryForObject(
@@ -1447,12 +1595,24 @@ public class SchemaSyncService {
                 + "` JSON DEFAULT NULL COMMENT '" + comment + "'");
     }
 
+    /**
+     * 缺少字段时再执行添加。供 {@code addTraceColumns} 使用。
+     *
+     * @param tableName 数据库表名
+     * @param columnName 数据库列名
+     * @param definition 当前规则定义
+     */
     private void addColumnIfMissing(String tableName, String columnName, String definition) {
         if (!columnExists(tableName, columnName)) {
             jdbcTemplate.execute("ALTER TABLE `" + tableName + "` ADD COLUMN " + definition);
         }
     }
 
+    /**
+     * 检查表的字符集是否为utf8mb4。供 {@code ensureListTables} 使用。
+     *
+     * @param tableName 数据库表名
+     */
     private void ensureUtf8mb4Table(String tableName) {
         Integer needsConversion = jdbcTemplate.queryForObject("""
                 SELECT COUNT(*) FROM information_schema.tables t
@@ -1464,6 +1624,13 @@ public class SchemaSyncService {
             jdbcTemplate.execute("ALTER TABLE `" + tableName + "` CONVERT TO CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci");
     }
 
+    /**
+     * 判断目标索引是否存在。供 {@code indexColumns} 使用。
+     *
+     * @param tableName 数据库表名
+     * @param indexName 索引名称
+     * @return 目标索引是否存在
+     */
     private boolean indexExists(String tableName, String indexName) {
         Integer count = jdbcTemplate.queryForObject(
                 "SELECT COUNT(*) FROM INFORMATION_SCHEMA.STATISTICS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND INDEX_NAME = ?",
@@ -1471,6 +1638,13 @@ public class SchemaSyncService {
         return count != null && count > 0;
     }
 
+    /**
+     * 按索引内顺序读取各列。供 {@code ensureRuleSetStatisticsSchema} 使用。
+     *
+     * @param tableName 数据库表名
+     * @param indexName 索引名称
+     * @return 索引列列表
+     */
     private List<String> indexColumns(String tableName, String indexName) {
         if (!indexExists(tableName, indexName)) return Collections.emptyList();
         return jdbcTemplate.queryForList(
@@ -1478,6 +1652,13 @@ public class SchemaSyncService {
                 String.class, tableName, indexName);
     }
 
+    /**
+     * 比较索引列名及排列顺序。供 {@code ensureRuleSetStatisticsSchema} 使用。
+     *
+     * @param actual 实际值
+     * @param expected 预期值
+     * @return 满足条件时返回 true，否则返回 false
+     */
     private boolean sameColumns(List<String> actual, List<String> expected) {
         if (actual == null || actual.size() != expected.size()) return false;
         for (int i = 0; i < expected.size(); i++) {
@@ -1486,6 +1667,12 @@ public class SchemaSyncService {
         return true;
     }
 
+    /**
+     * 仅在历史外键存在时解除约束。供 {@code ensureModelFieldForeignKeysRemoved} 使用。
+     *
+     * @param tableName 数据库表名
+     * @param constraintName 约束名称
+     */
     private void dropForeignKeyIfExists(String tableName, String constraintName) {
         if (!tableExists(tableName)) return;
         Integer count = jdbcTemplate.queryForObject(

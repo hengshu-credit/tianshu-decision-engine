@@ -10,7 +10,9 @@ import org.springframework.stereotype.Service;
 
 import java.util.*;
 
-/** Executes a single approved delivery step against the exact imported draft. */
+/**
+ * 对已批准方案中的单个交付步骤复核原始草稿或修订，再依据用户选择执行回归、提交或发布。
+ */
 @Service
 @RequiredArgsConstructor
 class TransferPlanPublication {
@@ -22,6 +24,13 @@ class TransferPlanPublication {
     private final RuleVersionBindingService versions;
     private final TransferFixedVersionPlan resources;
 
+    /**
+     * 按审批后的交付选择保留草稿、提交或发布。规则提交前复核修订、锁版本及启用的固定用例。
+     *
+     * @param step 本次审批授权的后续操作
+     * @param actor 当前操作人标识
+     * @return 实际交付状态、审批申请或发布版本身份
+     */
     Map<String, Object> apply(Map<String, Object> step, String actor) {
         String after = Objects.toString(step.get("delivery"), "PUBLISH");
         if ("DRAFT".equals(after)) return Map.of("status", "DRAFT");
@@ -91,6 +100,13 @@ class TransferPlanPublication {
         return Map.of("status", "PENDING", "approvalRequestId", revision.getGovernanceRequestId());
     }
 
+    /**
+     * 按实际修订定位发布绑定，避免把其他业务版本当作本次结果。
+     *
+     * @param owner 目标资源主键
+     * @param revision 已完成发布的规则修订主键
+     * @return 发布状态、业务版本号、绑定 ID 和快照 ID
+     */
     private Map<String, Object> publishedBinding(long owner, long revision) {
         var selected =
                 versions.publishedVersions(owner, false).stream()
@@ -112,6 +128,13 @@ class TransferPlanPublication {
                 selected.get("id"));
     }
 
+    /**
+     * 提交已授权的审核意见并确认申请确实生效，冲突时停止后续交付。
+     *
+     * @param request 审批申请主键
+     * @param actor 当前操作人标识
+     * @param comment 本次操作说明
+     */
     private void approve(long request, String actor, String comment) {
         var review = new GovernanceReviewRequest();
         review.setComment(comment);

@@ -16,16 +16,36 @@ import java.util.*;
  */
 public class DecisionFlowCompiler implements RuleCompiler {
 
+    /**
+     * 编译无需解析受管引用的决策流。
+     *
+     * @param modelJson 节点和连线构成的模型 JSON
+     * @return 决策流脚本或失败原因
+     */
     @Override
     public CompileResult compile(String modelJson) {
         return compile(modelJson, null);
     }
 
+    /**
+     * 按允许分支汇合的流程规则校验模型并生成脚本。
+     *
+     * @param modelJson 决策流模型 JSON
+     * @param varContext 按引用类型和 ID 解析脚本名的编译上下文
+     * @return 带任务输出的编译结果
+     */
     @Override
     public CompileResult compile(String modelJson, VarContext varContext) {
         return doCompile(modelJson, varContext);
     }
 
+    /**
+     * 先校验流程图，再收集任务赋值目标，从唯一入口生成脚本并补充输出初始化和返回映射。
+     *
+     * @param modelJson 决策流模型 JSON
+     * @param varContext 按引用类型和 ID 解析脚本名的编译上下文
+     * @return 可执行脚本或决策流编译诊断
+     */
     private CompileResult doCompile(String modelJson, VarContext varContext) {
         try {
             JSONObject model = JSON.parseObject(modelJson);

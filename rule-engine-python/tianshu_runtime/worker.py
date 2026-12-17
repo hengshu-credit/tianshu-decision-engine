@@ -1,4 +1,4 @@
-"""Executed by the model environment's CPython. Only these processes import the model."""
+"""由冻结环境中的 CPython 执行。仅子进程导入模型，在专用套接字上依次处理准备、预测与关闭消息。"""
 
 import os
 import socket
@@ -8,6 +8,9 @@ from pathlib import Path
 
 
 def main():
+    """主管启动进程时通过命令行传入套接字描述符，Windows 则传入用于交换真实进程号的文件路径。
+    按首帧选项设置资源限制并加载模型，回传契约后逐条执行预测。收到关闭请求、代次不符或需退役的错误时退出。
+    """
     # stdout/stderr have always been log handles, including during Python's site initialization.
     if os.name == "nt":
         pidfile = Path(sys.argv[1])
@@ -28,6 +31,9 @@ def main():
     from tianshu_runtime import wire
 
     def receive(limit):
+        """从私有通道读取一帧，先检查头部长度和正文上限 limit（字节），再返回解析后的控制头与原始正文。
+        通道关闭或正文提前结束时抛出 EOFError，避免将不完整结果交给模型。
+        """
         prefix = incoming.read(wire.PREFIX.size)
         if not prefix:
             raise EOFError
@@ -39,6 +45,9 @@ def main():
         return head, body
 
     def send(header, kind, data=b"", detail="", retire=False):
+        """复用请求 header 中的进程代次、操作和任务身份，将结果码 kind、正文 data、诊断 detail 和退役标志 retire 写入响应。
+        诊断最多保留 400 个字符，每次写完立即刷新，供主管决定交付结果或替换进程。
+        """
         control = {k: header[k] for k in ("generation", "op", "task", "attempt")}
         control.update(kind=kind, detail=detail[:400], retire=retire)
         outgoing.write(wire.frame_header(control, len(data)))

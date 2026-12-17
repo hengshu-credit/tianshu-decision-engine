@@ -20,6 +20,9 @@ public class ScriptNameUtil {
      *   <li>totalAmount → totalAmount（已是驼峰不变）</li>
      *   <li>ID、THEME、TYPE（无下划线且字母全大写，常见于 DDL 列名）→ id、theme、type</li>
      * </ul>
+     *
+     * @param input 显式请求转换的文本，业务字段保存和资源关联应保留用户原名
+     * @return 转换结果，null 或空串原样返回
      */
     public static String toCamelCase(String input) {
         if (input == null || input.isEmpty()) return input;
@@ -37,6 +40,9 @@ public class ScriptNameUtil {
 
     /**
      * 是否为「无下划线的全大写单词」：含至少一个字母且所有字母均为大写（可含数字，如 UUID、T2）。
+     *
+     * @param input 已排除下划线的候选文本
+     * @return 至少包含一个字母且没有小写字母时为 true
      */
     private static boolean isAllUpperLettersWord(String input) {
         boolean hasLetter = false;
@@ -52,6 +58,12 @@ public class ScriptNameUtil {
         return hasLetter;
     }
 
+    /**
+     * 将下划线分隔的文本先转小写，再去除分隔符并大写其后一位。
+     *
+     * @param input 含下划线的名称
+     * @return 按分隔位置调整大小写后的文本
+     */
     private static String underscoreToCamel(String input) {
         StringBuilder sb = new StringBuilder();
         boolean capitalizeNext = false;

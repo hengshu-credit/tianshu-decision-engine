@@ -8,10 +8,22 @@ import java.nio.charset.CharacterCodingException;
 import java.nio.charset.StandardCharsets;
 import java.util.Locale;
 
+/**
+ * 根据模型文件名识别格式，检查 Python 源文件编码或归档头，再交由相应模型处理流程继续验证。
+ */
 public final class ModelFileFormat {
     public static final String PYTHON = "PYTHON_PACKAGE";
+    /**
+     * 限制实例化，统一判断模型上传格式和 Python 文件容器。
+     */
     private ModelFileFormat() {}
 
+    /**
+     * 按后缀识别 ONNX、PMML、Python 源文件与模型归档，不支持时拒绝上传。
+     *
+     * @param name 上传文件的原始名称
+     * @return 平台使用的模型格式标识
+     */
     public static String detect(String name) {
         String lower = name == null ? "" : name.toLowerCase(Locale.ROOT);
         if (lower.endsWith(".onnx")) return "ONNX";
@@ -21,7 +33,12 @@ public final class ModelFileFormat {
         throw new IllegalArgumentException("不支持的模型文件格式，请选择 ONNX、PMML、Python 源文件或 Python 模型归档");
     }
 
-    /** 外层格式先与文件名核对；目录树、入口和逐文件边界由隔离的模型构建流程校验。 */
+    /**
+     * 外层格式先与文件名核对；目录树、入口和逐文件边界由隔离的模型构建流程校验。
+     *
+     * @param filename 上传文件名称
+     * @param bytes 待核对的模型文件字节
+     */
     public static void checkPythonContainer(String filename, byte[] bytes) {
         String lower = filename.toLowerCase(Locale.ROOT);
         boolean valid;

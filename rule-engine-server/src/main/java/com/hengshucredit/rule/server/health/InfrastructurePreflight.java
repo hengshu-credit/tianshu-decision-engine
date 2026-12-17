@@ -9,8 +9,17 @@ import java.util.Map;
 
 /** 发布包的短生命周期检查入口。避开 Spring 初始化、DDL、订阅和业务任务。 */
 public final class InfrastructurePreflight {
+    /**
+     * 限制实例化，部署前检查统一从静态入口执行。
+     */
     private InfrastructurePreflight() {}
 
+    /**
+     * 按部署角色检查依赖，SDK 只检查 Redis，服务端追加 MySQL 和 SFTP，首次空库可延后内置 SFTP 检查。
+     *
+     * @param env 服务启动环境
+     * @return 通过返回零，失败输出组件名并返回一
+     */
     public static int run(Map<String, String> env) {
         boolean sdk = "sdk".equals(env.get("TIANSHU_PROBE_ROLE"));
         String component = sdk ? "redis" : "mysql";
@@ -37,6 +46,13 @@ public final class InfrastructurePreflight {
         }
     }
 
+    /**
+     * 按部署参数验证 MySQL 连接和查询能力，首次安装时同时探测是否为空库。
+     *
+     * @param env 服务启动环境
+     * @return 仅首次部署且目标库没有表时为 true
+     * @throws Exception 连接、查询或必要配置校验失败
+     */
     private static boolean mysql(Map<String, String> env) throws Exception {
         var source = new MysqlDataSource();
         source.setServerName(required(env, "MYSQL_HOST"));
@@ -57,6 +73,12 @@ public final class InfrastructurePreflight {
         }
     }
 
+    /**
+     * 按配置的密码和数据库编号建立 Redis 连接，核对 PING 回应后关闭客户端。
+     *
+     * @param env 服务启动环境
+     * @throws IllegalStateException 未收到 PONG
+     */
     private static void redis(Map<String, String> env) {
         var uri = RedisURI.Builder.redis(required(env, "REDIS_HOST"), port(env, "REDIS_PORT"))
                 .withPassword(required(env, "REDIS_PASSWORD").toCharArray())
@@ -70,12 +92,26 @@ public final class InfrastructurePreflight {
         }
     }
 
+    /**
+     * 从指定环境配置读取端口并限定在 1 至 65535。
+     *
+     * @param env 服务启动环境
+     * @param key 端口环境变量名
+     * @return 通过范围检查的端口号
+     */
     private static int port(Map<String, String> env, String key) {
         int value = Integer.parseInt(required(env, key));
         if (value < 1 || value > 65535) throw new IllegalArgumentException();
         return value;
     }
 
+    /**
+     * 读取部署检查所需的非空配置，缺失时仅报告键名。
+     *
+     * @param env 服务启动环境
+     * @param key 必填的环境变量名
+     * @return 未经改写的配置值
+     */
     private static String required(Map<String, String> env, String key) {
         String value = env.get(key);
         if (value == null || value.isBlank()) throw new IllegalArgumentException(key);

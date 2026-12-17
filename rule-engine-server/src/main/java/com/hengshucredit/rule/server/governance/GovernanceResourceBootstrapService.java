@@ -15,6 +15,9 @@ import org.springframework.transaction.annotation.Transactional;
 import java.util.Locale;
 import java.util.Map;
 
+/**
+ * 为已有业务记录建立首个治理版本并关联生效指针，遇到并发接入时复用已登记的同一资源。
+ */
 @Service
 public class GovernanceResourceBootstrapService {
 
@@ -25,6 +28,13 @@ public class GovernanceResourceBootstrapService {
     @Resource
     private GovernedResourceAdapterRegistry adapterRegistry;
 
+    /**
+     * 对尚未纳入审批的资源建立基准版本并绑定生效指针，遇到并发接入时复用已创建的记录。
+     *
+     * @param resourceType 治理资源类型
+     * @param resourceId 业务资源主键
+     * @return 已有或刚完成接入的治理资源
+     */
     @Transactional
     public GovernedResource ensure(String resourceType,
                                    Long resourceId) {
@@ -81,6 +91,13 @@ public class GovernanceResourceBootstrapService {
         return resource;
     }
 
+    /**
+     * 按类型和业务主键检查是否已经完成治理接入。
+     *
+     * @param resourceType 治理资源类型
+     * @param resourceId 业务资源主键
+     * @return 匹配的治理记录，未接入时为 null
+     */
     private GovernedResource find(String resourceType,
                                   Long resourceId) {
         return resourceMapper.selectOne(new LambdaQueryWrapper<
@@ -91,6 +108,14 @@ public class GovernanceResourceBootstrapService {
                         .last("LIMIT 1"));
     }
 
+    /**
+     * 识别治理资源归属，项目自身直接使用业务主键。
+     *
+     * @param resourceType 治理资源类型
+     * @param resourceId 业务资源主键
+     * @param snapshotJson 资源配置的快照文本
+     * @return 归属项目 ID，无可用数值时为 null
+     */
     private Long projectId(String resourceType,
                            Long resourceId,
                            String snapshotJson) {
@@ -106,6 +131,12 @@ public class GovernanceResourceBootstrapService {
         return null;
     }
 
+    /**
+     * 为基准版本登记校验并统一资源类型。
+     *
+     * @param resourceType 治理资源类型
+     * @return 去除两端空白的大写资源类型
+     */
     private String normalizeType(String resourceType) {
         if (resourceType == null || resourceType.isBlank()) {
             throw new IllegalArgumentException("资源类型不能为空");

@@ -17,6 +17,13 @@ final class TransferObjectFieldIndex {
     private final Map<String, Long> idsByPath;
     private final List<Map<String, Object>> sortedFields;
 
+    /**
+     * 保存字段主键与结构摘要间的双向只读索引。
+     *
+     * @param paths 字段主键到结构摘要的映射
+     * @param idsByPath 结构摘要到字段主键的映射
+     * @param sortedFields 按结构摘要排序的字段
+     */
     private TransferObjectFieldIndex(Map<Long, String> paths, Map<String, Long> idsByPath,
                                      List<Map<String, Object>> sortedFields) {
         this.paths = Map.copyOf(paths);
@@ -24,6 +31,12 @@ final class TransferObjectFieldIndex {
         this.sortedFields = List.copyOf(sortedFields);
     }
 
+    /**
+     * 沿父链迭代计算字段编码、类型、泛型与父结构的组合摘要，拒绝重复身份、缺失父项和环路。
+     *
+     * @param configuration 待迁移的业务配置
+     * @return 不依赖原始数组顺序的对象字段索引
+     */
     static TransferObjectFieldIndex of(Map<String, Object> configuration) {
         Object raw = configuration.get("fields");
         if (raw == null) return new TransferObjectFieldIndex(Map.of(), Map.of(), List.of());
@@ -77,6 +90,12 @@ final class TransferObjectFieldIndex {
                 idsByPath.values().stream().map(fields::get).toList());
     }
 
+    /**
+     * 将源字段映射到所有祖先结构和本字段声明均相同的目标字段。
+     *
+     * @param target 目标对象字段索引
+     * @return 仅包含完整匹配项的主键映射
+     */
     Map<Long, Long> matchingIds(TransferObjectFieldIndex target) {
         Map<Long, Long> result = new LinkedHashMap<>();
         paths.forEach((sourceId, path) -> {
@@ -86,14 +105,31 @@ final class TransferObjectFieldIndex {
         return Map.copyOf(result);
     }
 
+    /**
+     * 按主键取得对象字段的完整结构标识。
+     *
+     * @param id 对象字段主键
+     * @return 包含父级信息的结构摘要
+     */
     String path(Long id) {
         String path = paths.get(id);
         if (path == null) throw new IllegalArgumentException("数据对象字段不存在: " + id);
         return path;
     }
 
+    /**
+     * 提供顺序稳定的字段序列供跨环境配置比较。
+     *
+     * @return 按结构摘要排序的只读字段列表
+     */
     List<Map<String, Object>> sortedFields() { return sortedFields; }
 
+    /**
+     * 读取对象字段或父字段主键，格式错误时明确拒绝建立索引。
+     *
+     * @param value 待检查的字段值
+     * @return 长整型主键，未指定时为空
+     */
     private static Long id(Object value) {
         if (value == null) return null;
         try { return Long.valueOf(String.valueOf(value)); }

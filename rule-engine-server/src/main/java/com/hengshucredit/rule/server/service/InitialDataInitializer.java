@@ -19,10 +19,7 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.util.List;
 
-/**
- * Runs optional, idempotent startup data scripts after the schema has been
- * initialized, then fills missing example settings on existing built-in fields.
- */
+/** 业务表结构就绪后按部署配置补充初始数据，支持重复启动。 */
 @Service
 @DependsOn("schemaSyncService")
 public class InitialDataInitializer {
@@ -38,6 +35,7 @@ public class InitialDataInitializer {
     @Autowired
     private DataSource dataSource;
 
+    /** 启动时按配置补充缺少的初始资源。由容器在依赖注入完成后调用。 */
     @PostConstruct
     public void initialize() {
         List<String> locations = properties.isEnabled() ? properties.getLocations() : List.of();
@@ -80,6 +78,12 @@ public class InitialDataInitializer {
         }
     }
 
+    /**
+     * 构造同一数据库共用的初始化锁名。调用入口见 {@code initialize}。
+     *
+     * @param database 数据库
+     * @return 同一数据库共用的初始化锁名
+     */
     public static String lockName(String database) {
         String name = "tianshu:initial-data:" + database;
         // 保留既有部署的锁名；MySQL 对命名锁有 64 字符上限。
@@ -87,6 +91,14 @@ public class InitialDataInitializer {
                 database.getBytes(StandardCharsets.UTF_8));
     }
 
+    /**
+     * 申请初始化所需的数据库命名锁。供 {@code initialize} 使用。
+     *
+     * @param connection 当前操作使用的连接
+     * @param lockName 锁名称
+     * @return 本次操作是否成功
+     * @throws SQLException 取得数据库初始化锁失败
+     */
     private boolean acquireLock(Connection connection, String lockName) throws SQLException {
         try (PreparedStatement statement = connection.prepareStatement("SELECT GET_LOCK(?, 60)")) {
             statement.setString(1, lockName);
@@ -96,6 +108,12 @@ public class InitialDataInitializer {
         }
     }
 
+    /**
+     * 释放当前连接持有的初始化锁。供 {@code initialize} 使用。
+     *
+     * @param connection 当前操作使用的连接
+     * @param lockName 锁名称
+     */
     private void releaseLock(Connection connection, String lockName) {
         try (PreparedStatement statement = connection.prepareStatement("SELECT RELEASE_LOCK(?)")) {
             statement.setString(1, lockName);

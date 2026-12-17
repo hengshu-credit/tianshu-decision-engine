@@ -25,6 +25,7 @@ import java.util.HexFormat;
 import java.util.List;
 import java.util.UUID;
 
+/** 管理引擎访问内置 SFTP 的服务连接。按已配置指纹验证主机，通过独立文件通道读写受管目录。 */
 @Component
 @org.springframework.context.annotation.DependsOn("dataSourceScriptDatabaseInitializer")
 public final class DefaultSftpClient {
@@ -34,10 +35,29 @@ public final class DefaultSftpClient {
     private ClientSession session;
     private final EngineSftpProtection protection;
 
+    /**
+     * 在不注入封禁回执服务时配置主机及认证信息。
+     *
+     * @param host 内置SFTP服务主机
+     * @param port 服务监听端口
+     * @param user 文件存储服务账号
+     * @param password 本次认证所用密码
+     * @param fingerprint 部署时确认的SHA256主机指纹
+     */
     public DefaultSftpClient(String host, int port, String user, String password, String fingerprint) {
         this(host, port, user, password, fingerprint, null);
     }
 
+    /**
+     * 保存连接配置和可选的封禁核验组件，首次启动时校验配置。
+     *
+     * @param host 内置SFTP服务主机
+     * @param port 服务监听端口
+     * @param user 文件存储服务账号
+     * @param password 本次认证所用密码
+     * @param fingerprint 部署时确认的SHA256主机指纹
+     * @param protection 认证与传输限流服务
+     */
     @org.springframework.beans.factory.annotation.Autowired
     public DefaultSftpClient(@Value("${engine.sftp.host:127.0.0.1}") String host,
                              @Value("${engine.sftp.port:2222}") int port,
@@ -49,6 +69,7 @@ public final class DefaultSftpClient {
         this.password = password; this.fingerprint = fingerprint.trim();
     }
 
+    /** 检查必需参数，为 SSH 客户端启用固定主机指纹和密码认证后启动。 */
     private void startClient() {
         if (host.isBlank() || user.isBlank() || password.isBlank() || !fingerprint.startsWith("SHA256:"))
             throw new IllegalStateException("请配置默认 SFTP 地址、服务账号、密码和 SHA256 主机指纹");
@@ -58,7 +79,11 @@ public final class DefaultSftpClient {
         ssh.start();
     }
 
-    /** 发布预检复用同一主机指纹和密码认证，禁止创建或改写目录。 */
+    /**
+     * 发布预检复用同一主机指纹和密码认证，禁止创建或改写目录。
+     *
+     * @throws IOException 连接默认文件仓或读写目标文件失败
+     */
     public void preflight() throws IOException {
         try {
             startClient();
@@ -70,6 +95,11 @@ public final class DefaultSftpClient {
         }
     }
 
+    /**
+     * 启动并确保托管目录可用。服务账户确已被策略封禁时允许控制台启动以便解封，其余连接失败关闭客户端。
+     *
+     * @throws IOException 连接默认文件仓或读写目标文件失败
+     */
     @PostConstruct
     public void start() throws IOException {
         startClient();
@@ -85,10 +115,22 @@ public final class DefaultSftpClient {
         }
     }
 
+    /** 标记由受信主机和当前会话回执共同证实的服务账户封禁。 */
     private static final class VerifiedServiceBan extends IOException {
+        /**
+         * 将已确认的策略拒绝与普通认证故障区分开。
+         *
+         * @param cause SSH认证失败的原始异常
+         */
         VerifiedServiceBan(IOException cause) { super("默认 SFTP 服务账户认证已被拒绝", cause); }
     }
 
+    /**
+     * 优先复用已认证连接，新建连接时核验主机与密码，确认服务端策略拒绝时抛出专用异常。
+     *
+     * @return 本次操作独占的 SFTP 通道，操作结束后须关闭
+     * @throws IOException 连接默认文件仓或读写目标文件失败
+     */
     private synchronized SftpClient channel() throws IOException {
         if (session != null && session.isOpen() && session.isAuthenticated()) {
             try { return SftpClientFactory.instance().createSftpClient(session); }
@@ -116,11 +158,18 @@ public final class DefaultSftpClient {
         }
     }
 
+    /** 应用停止或启动失败时释放共享 SSH 会话并停止客户端。 */
     @PreDestroy public synchronized void close() {
         if (session != null) session.close(true);
         ssh.stop();
     }
 
+    /**
+     * 逐段检查外部文件路径，拒绝非法文件名、过长路径及跨平台歧义字符。
+     *
+     * @param value 收件目录内的用户路径
+     * @return 移除开头斜线并通过检查的相对路径
+     */
     static String relative(String value) {
         if (value == null || value.isBlank() || value.length() > 1024) throw new IllegalArgumentException("无效的 SFTP 文件路径");
         String path = value.startsWith("/") ? value.substring(1) : value;
@@ -131,6 +180,14 @@ public final class DefaultSftpClient {
         return path;
     }
 
+    /**
+     * 查询路径本身的远端属性，仅在目标缺失时按无记录处理。
+     *
+     * @param sftp 当前已认证文件通道
+     * @param path 经过校验的远端文件路径
+     * @return 文件属性或空值
+     * @throws IOException 连接默认文件仓或读写目标文件失败
+     */
     private static SftpClient.Attributes stat(SftpClient sftp, String path) throws IOException {
         try { return sftp.lstat(path); }
         catch (SftpException e) {
@@ -139,6 +196,13 @@ public final class DefaultSftpClient {
         }
     }
 
+    /**
+     * 逐级创建缺失目录，并发创建时复查目标确为目录。
+     *
+     * @param sftp 当前已认证文件通道
+     * @param directory 需要建立的远端绝对目录
+     * @throws IOException 连接默认文件仓或读写目标文件失败
+     */
     private static void directories(SftpClient sftp, String directory) throws IOException {
         String path = "";
         for (String name : directory.substring(1).split("/")) {
@@ -154,6 +218,14 @@ public final class DefaultSftpClient {
         }
     }
 
+    /**
+     * 逐级核实父目录和目标类型，拒绝普通文件以外的对象。
+     *
+     * @param sftp 当前已认证文件通道
+     * @param path 经过校验的远端文件路径
+     * @return 文件属性，文件或父目录不存在时为空
+     * @throws IOException 连接默认文件仓或读写目标文件失败
+     */
     private static SftpClient.Attributes file(SftpClient sftp, String path) throws IOException {
         for (int end = path.indexOf('/', 1); end > 0; end = path.indexOf('/', end + 1)) {
             var dir = stat(sftp, path.substring(0, end));
@@ -165,12 +237,18 @@ public final class DefaultSftpClient {
         return attrs;
     }
 
+    /**
+     * 清理暂存原件时先核对普通文件身份，目标不存在则结束。
+     *
+     * @param path 经过校验的远端文件路径
+     */
     void remove(String path) {
         try (var sftp = channel()) {
             if (file(sftp, path) != null) sftp.remove(path);
         } catch (IOException e) { throw new IllegalStateException("无法清理 SFTP 暂存文件", e); }
     }
 
+    /** 以只读方式测试连接、认证及托管目录，失败时报告统一的 SFTP 错误。 */
     public void testConnection() {
         try (var sftp = channel()) {
             if (!sftp.lstat("/managed").isDirectory()) throw new IOException("托管目录无效");
@@ -180,11 +258,23 @@ public final class DefaultSftpClient {
         }
     }
 
+    /**
+     * 判断目标普通文件是否存在，连接故障会单独抛出。
+     *
+     * @param path 经过校验的远端文件路径
+     * @return 文件存在时为真
+     */
     public boolean contains(String path) {
         try (var sftp = channel()) { return file(sftp, path) != null; }
         catch (IOException e) { throw new IllegalStateException("无法查询默认 SFTP", e); }
     }
 
+    /**
+     * 读取上传限制校验所需的远端大小，目标缺失时报错。
+     *
+     * @param path 经过校验的远端文件路径
+     * @return 文件长度，单位字节
+     */
     long size(String path) {
         try (var sftp = channel()) {
             var attrs = file(sftp, path);
@@ -193,11 +283,23 @@ public final class DefaultSftpClient {
         } catch (IOException e) { throw new IllegalStateException("默认 SFTP 文件查询失败", e); }
     }
 
+    /**
+     * 打开经路径检查的文件，并将专属通道的关闭责任交给返回流。
+     *
+     * @param path 经过校验的远端文件路径
+     * @return 使用后须关闭的远端输入流
+     * @throws IOException 连接默认文件仓或读写目标文件失败
+     */
     InputStream open(String path) throws IOException {
         var sftp = channel();
         try {
             if (file(sftp, path) == null) throw new IOException("指定的 SFTP 文件不存在");
             return new java.io.FilterInputStream(sftp.read(path)) {
+                /**
+                 * 释放文件输入流，读取端关闭失败时仍要关闭本次 SFTP 通道。
+                 *
+                 * @throws IOException 连接默认文件仓或读写目标文件失败
+                 */
                 @Override public void close() throws IOException {
                     try { super.close(); } finally { sftp.close(); }
                 }
@@ -208,6 +310,13 @@ public final class DefaultSftpClient {
         }
     }
 
+    /**
+     * 限长读取非空文件并复核实际长度，读取期间大小变化时拒绝返回。
+     *
+     * @param path 经过校验的远端文件路径
+     * @param limit 本次读取允许的最大字节数
+     * @return 与读取前长度一致的完整内容
+     */
     public byte[] read(String path, long limit) {
         try (var sftp = channel()) {
             var attrs = file(sftp, path);
@@ -222,6 +331,14 @@ public final class DefaultSftpClient {
         } catch (IOException e) { throw new IllegalStateException("默认 SFTP 文件读取失败", e); }
     }
 
+    /**
+     * 将内容写入独占临时文件并校验长度和摘要后改名，目标已存在或并发发布时复核原件。
+     *
+     * @param path 经过校验的远端文件路径
+     * @param expected 预期文件内容的SHA-256摘要
+     * @param source 由调用方关闭的内容输入流
+     * @param length 完整内容的预期字节数
+     */
     public void publish(String path, String expected, InputStream source, long length) {
         try (var sftp = channel()) {
             String parent = path.substring(0, path.lastIndexOf('/'));
@@ -249,6 +366,15 @@ public final class DefaultSftpClient {
         } catch (IOException e) { throw new IllegalStateException("默认 SFTP 文件写入失败", e); }
     }
 
+    /**
+     * 对现有文件重新读取并核对实际字节数与摘要，不一致时中止复用。
+     *
+     * @param sftp 当前已认证文件通道
+     * @param path 经过校验的远端文件路径
+     * @param expected 预期文件内容的SHA-256摘要
+     * @param length 完整内容的预期字节数
+     * @throws IOException 连接默认文件仓或读写目标文件失败
+     */
     private static void verify(SftpClient sftp, String path, String expected, long length) throws IOException {
         if (sftp.stat(path).getSize() != length) throw new IOException("目标文件长度不匹配");
         var digest = sha256();
@@ -258,6 +384,11 @@ public final class DefaultSftpClient {
         }
     }
 
+    /**
+     * 为单次读写分配独立摘要器。
+     *
+     * @return 可逐块更新的 SHA-256 实例
+     */
     private static MessageDigest sha256() {
         try { return MessageDigest.getInstance("SHA-256"); }
         catch (java.security.NoSuchAlgorithmException impossible) { throw new IllegalStateException(impossible); }

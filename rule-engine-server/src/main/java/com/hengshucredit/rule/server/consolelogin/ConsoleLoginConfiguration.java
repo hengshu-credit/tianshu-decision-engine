@@ -9,9 +9,7 @@ import org.springframework.context.annotation.Configuration;
 import org.springframework.web.servlet.config.annotation.InterceptorRegistry;
 import org.springframework.web.servlet.config.annotation.WebMvcConfigurer;
 
-/**
- * 启用 rule-engine.console-login.enabled=true 时注册持久化账户的会话拦截器。
- */
+/** 注册控制台会话、功能权限和目标授权拦截器，与项目业务接口认证共存。 */
 @Configuration
 @ConditionalOnProperty(prefix = "rule-engine.console-login", name = "enabled", havingValue = "true")
 public class ConsoleLoginConfiguration implements WebMvcConfigurer {
@@ -24,6 +22,11 @@ public class ConsoleLoginConfiguration implements WebMvcConfigurer {
     @Autowired(required = false)
     private com.hengshucredit.rule.server.security.ConsoleTargetAuthorization consoleTargetAuthorization;
 
+    /**
+     * 为已创建的会话拦截器补入可用的数据库账户校验服务。
+     *
+     * @param databaseAccountService 实时复核用户和会话版本的账户服务
+     */
     @Autowired(required = false)
     void setDatabaseAccountService(
             DatabaseConsoleAccountService databaseAccountService) {
@@ -31,13 +34,20 @@ public class ConsoleLoginConfiguration implements WebMvcConfigurer {
                 databaseAccountService);
     }
 
+    /**
+     * 按控制台登录配置建立可复用的会话校验拦截器。
+     *
+     * @param ruleEngineConsoleLoginProperties 登录开关、会话属性和保护路径配置
+     */
     public ConsoleLoginConfiguration(RuleEngineConsoleLoginProperties ruleEngineConsoleLoginProperties) {
         this.ruleEngineConsoleLoginProperties = ruleEngineConsoleLoginProperties;
         this.consoleSessionAuthInterceptor = new ConsoleSessionAuthInterceptor(ruleEngineConsoleLoginProperties);
     }
 
     /**
-     * 会话校验拦截器 Bean。
+     * 将同一会话校验器交给 Spring 容器使用。
+     *
+     * @return 已绑定账户配置的拦截器
      */
     @Bean
     public ConsoleSessionAuthInterceptor consoleSessionAuthInterceptor() {
@@ -45,7 +55,9 @@ public class ConsoleLoginConfiguration implements WebMvcConfigurer {
     }
 
     /**
-     * 将控制台登录拦截器挂到 MVC；与 {@link com.hengshucredit.rule.server.config.WebMvcConfig} 中全局拦截器共存。
+     * 按配置注册受保护路径，额外覆盖个人资料、改密与偏好等入口，排除外部回调并接入权限检查。
+     *
+     * @param registry 当前 MVC 应用的拦截器注册表
      */
     @Override
     public void addInterceptors(InterceptorRegistry registry) {

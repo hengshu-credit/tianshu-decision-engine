@@ -23,6 +23,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 
+/** 维护规则接口试算用例及其请求、预期和执行结果，为回归验证提供依据。 */
 @Service
 public class RuleApiDocScenarioService {
 
@@ -43,6 +44,12 @@ public class RuleApiDocScenarioService {
     @Resource
     private RuleTestExpectationService expectationService;
 
+    /**
+     * 确认规则可访问后按排序值与主键查询场景。
+     *
+     * @param definitionId 规则定义主键
+     * @return 指定规则下的测试场景列表
+     */
     public List<RuleApiDocScenario> listByDefinition(Long definitionId) {
         requireDefinition(definitionId);
         return scenarioMapper.selectList(new LambdaQueryWrapper<RuleApiDocScenario>()
@@ -51,8 +58,19 @@ public class RuleApiDocScenarioService {
                 .orderByAsc(RuleApiDocScenario::getId));
     }
 
+    /**
+     * 供报告和试跑入口核对规则访问范围，不可见或已删除时报告错误。
+     *
+     * @param definitionId 规则定义主键
+     */
     public void requireDefinitionAccess(Long definitionId) { requireDefinition(definitionId); }
 
+    /**
+     * 在场景变更事务内锁定所属规则，防止同一规则下的命名与排序检查交错。
+     *
+     * @param definitionId 规则定义主键
+     * @return 已锁定且未删除的规则定义
+     */
     private RuleDefinition lockDefinition(Long definitionId) {
         requireDefinition(definitionId);
         RuleDefinition locked = definitionMapper.selectOne(new com.baomidou.mybatisplus.core.conditions.query.QueryWrapper<RuleDefinition>()
@@ -61,11 +79,25 @@ public class RuleApiDocScenarioService {
         return locked;
     }
 
+    /**
+     * 执行前同时验证规则与场景归属。
+     *
+     * @param definitionId 规则定义主键
+     * @param scenarioId 固定测试场景主键
+     * @return 可用于试跑的完整场景
+     */
     public RuleApiDocScenario getForExecution(Long definitionId, Long scenarioId) {
         requireDefinition(definitionId);
         return requireScenario(definitionId, scenarioId);
     }
 
+    /**
+     * 在所属规则锁内校验场景和名称唯一性，补充版本信息并新增。
+     *
+     * @param definitionId 规则定义主键
+     * @param request 测试场景的请求响应报文、预期规则及收录设置
+     * @return 带新主键的场景
+     */
     @Transactional
     public RuleApiDocScenario create(Long definitionId, ApiDocScenarioSaveRequest request) {
         RuleDefinition definition = lockDefinition(definitionId);
@@ -77,6 +109,14 @@ public class RuleApiDocScenarioService {
         return scenario;
     }
 
+    /**
+     * 核对场景归属并更新报文和校验规则，未提供预期配置时保留既有值。
+     *
+     * @param definitionId 规则定义主键
+     * @param scenarioId 固定测试场景主键
+     * @param request 测试场景的请求响应报文、预期规则及收录设置
+     * @return 更新后的场景
+     */
     @Transactional
     public RuleApiDocScenario update(Long definitionId, Long scenarioId, ApiDocScenarioSaveRequest request) {
         RuleDefinition definition = lockDefinition(definitionId);
@@ -87,6 +127,14 @@ public class RuleApiDocScenarioService {
         return scenario;
     }
 
+    /**
+     * 在原规则下复制输入和预期，使用新名称并重新绑定当前修订。
+     *
+     * @param definitionId 规则定义主键
+     * @param scenarioId 固定测试场景主键
+     * @param scenarioName 同一规则下的场景名称
+     * @return 排在末尾且默认不收录到文档的副本
+     */
     @Transactional
     public RuleApiDocScenario copy(Long definitionId, Long scenarioId, String scenarioName) {
         RuleDefinition definition = lockDefinition(definitionId);
@@ -113,6 +161,12 @@ public class RuleApiDocScenarioService {
         return copied;
     }
 
+    /**
+     * 锁定规则并验证主键无重复、无跨规则引用，按传入顺序从零重写排序值。
+     *
+     * @param definitionId 规则定义主键
+     * @param scenarioIds 按目标顺序排列的同一规则场景主键
+     */
     @Transactional
     public void sort(Long definitionId, List<Long> scenarioIds) {
         lockDefinition(definitionId);
@@ -130,6 +184,12 @@ public class RuleApiDocScenarioService {
         }
     }
 
+    /**
+     * 在规则锁内检查归属后删除指定场景。
+     *
+     * @param definitionId 规则定义主键
+     * @param scenarioId 固定测试场景主键
+     */
     @Transactional
     public void delete(Long definitionId, Long scenarioId) {
         lockDefinition(definitionId);
@@ -137,10 +197,26 @@ public class RuleApiDocScenarioService {
         scenarioMapper.deleteById(scenarioId);
     }
 
+    /**
+     * 兼容只有发布版本号的文档导出，按版本和场景开关筛选。
+     *
+     * @param definitionId 规则定义主键
+     * @param publishedVersion 当前发布的业务版本号
+     * @return 已启用并选择纳入文档的匹配场景
+     */
     public List<RuleApiDocScenario> listExportable(Long definitionId, Integer publishedVersion) {
         return listExportable(definitionId, publishedVersion, null, null);
     }
 
+    /**
+     * 同时给出修订和制品摘要时进一步限定场景身份，避免同号覆盖后导出旧用例。
+     *
+     * @param definitionId 规则定义主键
+     * @param publishedVersion 当前发布的业务版本号
+     * @param publishedRevisionId 发布修订主键
+     * @param publishedArtifactDigest 实际发布制品摘要
+     * @return 按展示顺序排列的匹配场景
+     */
     public List<RuleApiDocScenario> listExportable(Long definitionId, Integer publishedVersion,
                                                    Long publishedRevisionId, String publishedArtifactDigest) {
         if (definitionId == null || publishedVersion == null) {
@@ -162,6 +238,11 @@ public class RuleApiDocScenarioService {
                 .toList();
     }
 
+    /**
+     * 清理规则时一次删除其下所有测试场景。
+     *
+     * @param definitionId 规则定义主键
+     */
     @Transactional
     public void deleteByDefinition(Long definitionId) {
         if (definitionId == null) return;
@@ -169,6 +250,13 @@ public class RuleApiDocScenarioService {
                 .eq(RuleApiDocScenario::getDefinitionId, definitionId));
     }
 
+    /**
+     * 校验请求和响应均为对象，提取业务码与平台码并写入场景，重新绑定版本。
+     *
+     * @param scenario 当前规则的测试场景
+     * @param request 测试场景的请求响应报文、预期规则及收录设置
+     * @param definition 目标规则定义及其项目归属
+     */
     private void applyRequest(RuleApiDocScenario scenario, ApiDocScenarioSaveRequest request,
                               RuleDefinition definition) {
         if (request == null) {
@@ -202,6 +290,12 @@ public class RuleApiDocScenarioService {
         // 保留用户输入的原始 JSON；以上解析仅用于校验和派生展示码。
     }
 
+    /**
+     * 检查规则主键有效且资源可见。
+     *
+     * @param definitionId 规则定义主键
+     * @return 当前可用的规则定义，不存在或已删除时报告错误
+     */
     private RuleDefinition requireDefinition(Long definitionId) {
         if (definitionId == null) {
             throw new IllegalArgumentException("规则 ID 不能为空");
@@ -213,6 +307,13 @@ public class RuleApiDocScenarioService {
         return definition;
     }
 
+    /**
+     * 按主键加载场景并核对所属规则。
+     *
+     * @param definitionId 规则定义主键
+     * @param scenarioId 固定测试场景主键
+     * @return 通过归属检查的场景，跨规则时拒绝
+     */
     private RuleApiDocScenario requireScenario(Long definitionId, Long scenarioId) {
         RuleApiDocScenario scenario = scenarioId == null ? null : scenarioMapper.selectById(scenarioId);
         if (scenario == null || !definitionId.equals(scenario.getDefinitionId())) {
@@ -221,6 +322,13 @@ public class RuleApiDocScenarioService {
         return scenario;
     }
 
+    /**
+     * 校验非空报文并按保留数字精度的对象格式解析。
+     *
+     * @param json 场景中的请求或响应 JSON 文本
+     * @param label 参数校验时显示的字段名称
+     * @return 可读取原始字段的映射
+     */
     private Map<String, Object> requireObject(String json, String label) {
         if (!StringUtils.hasText(json)) {
             throw new IllegalArgumentException(label + "不能为空");
@@ -228,6 +336,13 @@ public class RuleApiDocScenarioService {
         return expectationService.readJsonObject(json, label);
     }
 
+    /**
+     * 根据业务码路径读取响应内层值，支持省略根标识。
+     *
+     * @param response 已解析的场景响应对象
+     * @param path 场景指定的业务码 JSONPath
+     * @return 路径对应的值，未配置路径时为空
+     */
     private Object readPath(Map<String, Object> response, String path) {
         if (!StringUtils.hasText(path)) return null;
         String normalized = path.trim().startsWith("$") ? path.trim() : "$." + path.trim();
@@ -238,6 +353,12 @@ public class RuleApiDocScenarioService {
         }
     }
 
+    /**
+     * 尝试将响应外层 code 读为整数，保留无法识别场景的其他内容。
+     *
+     * @param response 已解析的场景响应对象
+     * @return 可解析的平台码数值，缺失或无法转换时为空
+     */
     private Integer readOuterCode(Map<String, Object> response) {
         Object value = response.get("code");
         if (value == null) return null;
@@ -249,6 +370,13 @@ public class RuleApiDocScenarioService {
         }
     }
 
+    /**
+     * 在当前规则内检查场景名称是否重复，编辑时排除本场景。
+     *
+     * @param definitionId 规则定义主键
+     * @param scenarioName 同一规则下的场景名称
+     * @param excludeId 无需参与查重的原场景主键
+     */
     private void ensureUniqueName(Long definitionId, String scenarioName, Long excludeId) {
         LambdaQueryWrapper<RuleApiDocScenario> wrapper = new LambdaQueryWrapper<RuleApiDocScenario>()
                 .eq(RuleApiDocScenario::getDefinitionId, definitionId)
@@ -260,6 +388,12 @@ public class RuleApiDocScenarioService {
         }
     }
 
+    /**
+     * 计算新增场景在已有场景之后的位置。
+     *
+     * @param definitionId 规则定义主键
+     * @return 当前最大排序值加一，暂无记录时从 0 开始
+     */
     private int nextSortOrder(Long definitionId) {
         List<RuleApiDocScenario> scenarios = scenarioMapper.selectList(
                 new LambdaQueryWrapper<RuleApiDocScenario>()
@@ -270,10 +404,22 @@ public class RuleApiDocScenarioService {
         return scenarios.get(0).getSortOrder() + 1;
     }
 
+    /**
+     * 读取场景保存时采用的规则设计版本。
+     *
+     * @param definition 目标规则定义及其项目归属
+     * @return 当前版本号，未记录时使用 0
+     */
     private int currentVersion(RuleDefinition definition) {
         return definition.getCurrentVersion() == null ? 0 : definition.getCurrentVersion();
     }
 
+    /**
+     * 更新场景的设计版本，清空旧绑定后尝试按当前修订序号补齐修订和制品摘要。
+     *
+     * @param scenario 当前规则的测试场景
+     * @param definition 目标规则定义及其项目归属
+     */
     private void bindCurrentRevision(RuleApiDocScenario scenario, RuleDefinition definition) {
         int version = currentVersion(definition);
         scenario.setRuleVersion(version);
@@ -294,6 +440,12 @@ public class RuleApiDocScenarioService {
         }
     }
 
+    /**
+     * 规范场景名称并拒绝空白或超过 128 个字符的名称。
+     *
+     * @param value 用户提交的场景名称
+     * @return 去除首尾空白后的名称
+     */
     private String requireName(String value) {
         String normalized = trimToLength(value, 128, "场景名称");
         if (!StringUtils.hasText(normalized)) {
@@ -302,6 +454,12 @@ public class RuleApiDocScenarioService {
         return normalized;
     }
 
+    /**
+     * 统一响应来源标记，拒绝手工和实际执行以外的来源。
+     *
+     * @param value 前端提交的来源标记
+     * @return MANUAL 或 EXECUTED
+     */
     private String normalizeResponseSource(String value) {
         String normalized = StringUtils.hasText(value)
                 ? value.trim().toUpperCase(Locale.ROOT) : SOURCE_MANUAL;
@@ -311,6 +469,14 @@ public class RuleApiDocScenarioService {
         return normalized;
     }
 
+    /**
+     * 使用默认值补齐可选标志，拒绝非二值设置。
+     *
+     * @param value 提交的启用或文档收录标志
+     * @param defaultValue 未显式指定时采用的默认值
+     * @param label 参数校验时显示的字段名称
+     * @return 通过校验的 0 或 1
+     */
     private int binaryFlag(Integer value, int defaultValue, String label) {
         int normalized = value == null ? defaultValue : value;
         if (normalized != 0 && normalized != 1) {
@@ -319,6 +485,14 @@ public class RuleApiDocScenarioService {
         return normalized;
     }
 
+    /**
+     * 裁掉文本首尾空白并校验长度，超长时报告字段错误。
+     *
+     * @param value 待校验文本
+     * @param maxLength 允许的最大字符数
+     * @param label 参数校验时显示的字段名称
+     * @return 规范化后的可选文本
+     */
     private String trimToLength(String value, int maxLength, String label) {
         if (value == null) return null;
         String normalized = value.trim();

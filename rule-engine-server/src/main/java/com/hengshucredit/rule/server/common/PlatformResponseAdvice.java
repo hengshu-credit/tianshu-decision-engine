@@ -11,15 +11,33 @@ import org.springframework.http.server.ServerHttpResponse;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.servlet.mvc.method.annotation.ResponseBodyAdvice;
 
-/** 控制器响应的 HTTP 状态只从公共结果码读取，文件和第三方原始报文不做包装。 */
+/** 在响应写出前根据内部平台状态设置 HTTP 状态和追踪头。文件与第三方原始报文保持原样。 */
 @RestControllerAdvice
 public class PlatformResponseAdvice implements ResponseBodyAdvice<Object> {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.hengshucredit.rule.server.system.SystemResponseMapping mapping;
+    /**
+     * 允许转换前检查各类控制器返回值，实际只处理统一响应。
+     *
+     * @param method 方法返回值元信息
+     * @param converter Spring 选中的响应转换器
+     * @return 始终为 true
+     */
     @Override public boolean supports(MethodParameter method, Class<? extends HttpMessageConverter<?>> converter) {
         return true;
     }
 
+    /**
+     * 外部路径应用展示码表。统一响应按内部分类写入状态与追踪头，限流时增加按秒取整的重试提示。
+     *
+     * @param body 待写出的响应体
+     * @param method 控制器返回值信息
+     * @param mediaType 协商后的响应媒体类型
+     * @param converter 消息转换器类型
+     * @param request 用于识别原始请求路径的对象
+     * @param response 待更新状态和头部的 HTTP 响应
+     * @return 原响应对象，统一响应的展示映射可原地更新
+     */
     @Override public Object beforeBodyWrite(Object body, MethodParameter method, MediaType mediaType,
             Class<? extends HttpMessageConverter<?>> converter, ServerHttpRequest request, ServerHttpResponse response) {
         if (body instanceof ApiResponse<?> envelope) {

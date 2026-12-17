@@ -6,6 +6,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 
+/** 汇总规则执行、资源调用及耗时等运行指标。 */
 @Service
 public class DashboardOperationsService {
 
@@ -19,10 +20,22 @@ public class DashboardOperationsService {
 
     private final DashboardQueryRepository repository;
 
+    /**
+     * 初始化运行统计所需的协作组件。
+     *
+     * @param repository 看板查询数据仓库
+     */
     public DashboardOperationsService(DashboardQueryRepository repository) {
         this.repository = repository;
     }
 
+    /**
+     * 统计执行量、调用情况和耗时分布。
+     *
+     * @param criteria 查询范围和过滤条件
+     * @param access 访问
+     * @return 运行耗时、成功率和资源调用统计
+     */
     public DashboardResponses.Operations analyze(
             DashboardCriteria criteria,
             DashboardAccessContext access) {
@@ -80,6 +93,13 @@ public class DashboardOperationsService {
                 database, lists, datasource, rules, billing);
     }
 
+    /**
+     * 汇总各来源的调用次数与结果。供 {@code analyze} 使用。
+     *
+     * @param source 资源调用集合
+     * @param providerOnly 是否提供方仅
+     * @return 调用汇总
+     */
     private DashboardResponses.CallSummary calls(
             List<DashboardQueryRepository.RuntimeCall> source,
             boolean providerOnly) {
@@ -109,6 +129,12 @@ public class DashboardOperationsService {
                 timing(durations));
     }
 
+    /**
+     * 按耗时记录构造时间分布。供 {@code calls} 使用。
+     *
+     * @param source 源数据集合
+     * @return 计时
+     */
     private DashboardResponses.Timing timing(List<Long> source) {
         List<Long> values = source == null ? new ArrayList<>() : source.stream()
                 .filter(value -> value != null && value >= 0L)
@@ -131,6 +157,13 @@ public class DashboardOperationsService {
                 new DashboardResponses.Distribution(items, values.size(), 0L));
     }
 
+    /**
+     * 按资源类别汇总调用数据。供 {@code analyze} 使用。
+     *
+     * @param source 分类数量集合
+     * @param total 总计
+     * @return 分布
+     */
     private DashboardResponses.Distribution categories(
             List<DashboardQueryRepository.CategoryCount> source,
             long total) {
@@ -142,6 +175,12 @@ public class DashboardOperationsService {
         return new DashboardResponses.Distribution(items, total, 0L);
     }
 
+    /**
+     * 将耗时归入指定区间。供 {@code timing} 使用。
+     *
+     * @param value 待处理的数值
+     * @return 耗时分桶
+     */
     private int durationBucket(long value) {
         for (int index = 0; index < DURATION_BUCKETS.size(); index++) {
             Long upper = DURATION_BUCKETS.get(index).upperExclusive();
@@ -150,16 +189,37 @@ public class DashboardOperationsService {
         return DURATION_BUCKETS.size() - 1;
     }
 
+    /**
+     * 计算给定分位点的耗时。供 {@code timing} 使用。
+     *
+     * @param sorted 有序
+     * @param percentile 分位数
+     * @return 给定分位点的耗时
+     */
     private long percentile(List<Long> sorted, double percentile) {
         int index = Math.max(0,
                 (int) Math.ceil(percentile * sorted.size()) - 1);
         return sorted.get(index);
     }
 
+    /**
+     * 按成功数与总量计算比率。供 {@code calls} 使用。
+     *
+     * @param numerator 分子
+     * @param denominator 分母
+     * @return 成功次数占总次数的比率
+     */
     private double rate(long numerator, long denominator) {
         return denominator == 0L ? 0D : (double) numerator / denominator;
     }
 
+    /**
+     * 封装运行统计使用的耗时分桶。
+     *
+     * @param key 查找或写入时使用的键
+     * @param label 对外展示的标签
+     * @param upperExclusive 分段上界，不含该值
+     */
     private record DurationBucket(String key,
                                   String label,
                                   Long upperExclusive) {

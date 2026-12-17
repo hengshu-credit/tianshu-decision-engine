@@ -6,8 +6,18 @@ import org.springframework.core.env.Environment;
 
 import java.util.Arrays;
 
+/**
+ * 独立运行时共用的上游身份、允许规则清单及必填环境配置解析逻辑。
+ */
 @Configuration
 public class RuntimeConfiguration {
+    /**
+     * 按上游鉴权方式组装 SDK 凭据。Basic、API Key 和 HMAC 默认先交换短期令牌。
+     *
+     * @param env 提供 RULE_AUTH_TYPE 及对应凭据的环境
+     * @return 用于访问规则服务端的认证配置
+     * @throws IllegalArgumentException 鉴权方式、密钥位置或配置值无效
+     */
     static ClientAuthConfig projectAuth(Environment env) {
         // SDK 运行时复用 Java SDK 的签名和 Token 交换协议。
         String type = env.getProperty("RULE_AUTH_TYPE", ClientAuthConfig.LEGACY_TOKEN)
@@ -37,6 +47,13 @@ public class RuntimeConfiguration {
         return auth;
     }
 
+    /**
+     * 读取逗号分隔的允许执行规则，去除空项与重复项并保留大小写。
+     *
+     * @param env 提供鉴权方式及 RULE_ALLOWED_CODES 的环境
+     * @return 按配置顺序排列的编码列表，全局密钥方式未配置时为空
+     * @throws IllegalArgumentException 项目方式配置了空列表
+     */
     static java.util.List<String> allowedCodes(Environment env) {
         String authType = env.getProperty("RULE_AUTH_TYPE", ClientAuthConfig.LEGACY_TOKEN);
         if (ClientAuthConfig.GLOBAL_KEY.equalsIgnoreCase(authType)
@@ -49,6 +66,15 @@ public class RuntimeConfiguration {
         return codes;
     }
 
+    /**
+     * 读取启动必需的配置，并拒绝空白或仍使用示例占位符的值。
+     *
+     * @param env 运行时属性来源
+     * @param key 必填配置名
+     * @return 未经改写的实际配置值
+     * @throws IllegalStateException 属性缺失
+     * @throws IllegalArgumentException 属性为空白或以 replace-with- 开头
+     */
     static String required(Environment env, String key) {
         String value = env.getRequiredProperty(key);
         if (value.isBlank() || value.startsWith("replace-with-")) {

@@ -20,13 +20,25 @@ public class OperationalLogWriter {
     private boolean reconciled;
     private long retryAfter;
 
+    /**
+     * 使用独立的运维日志契约初始化写入器。
+     *
+     * @param client Elasticsearch日志客户端
+     * @param json 序列化请求和解析响应的对象映射器
+     * @param prefix 索引名称前缀
+     */
     public OperationalLogWriter(ElasticLogClient client, ObjectMapper json,
             @Value("${rule-engine.search.index-prefix:tianshu}") String prefix) {
         this.client = client;
         schema = new ElasticLogSchema(client, prefix, json, "/elasticsearch/operations-mappings.json");
     }
 
-    /** A true entry confirms the exact document's index, ID, immutable revision and shard result. */
+    /**
+     * 核验目标月索引后批量写入，逐项核实索引、身份、不可变修订和分片结果。
+     *
+     * @param events 单批最多一百个运维事件
+     * @return 与事件顺序一致的逐项确认标记
+     */
     public List<Boolean> write(List<OperationalEvent> events) {
         if (events.isEmpty()) return List.of();
         if (events.size() > 100) throw new IllegalArgumentException("运维事件批次超限");
@@ -37,6 +49,11 @@ public class OperationalLogWriter {
         return client.sendVerifiedBulk(bulk.toString(), docs);
     }
 
+    /**
+     * 检查运维模板和首次写入的月份，异常时清理核验记录并等待十秒再试。
+     *
+     * @param docs 按请求次序排列的待写文档
+     */
     private synchronized void verify(List<ElasticLogClient.Document> docs) {
         if (retryAfter != 0 && System.nanoTime() - retryAfter < 0)
             throw new IllegalStateException("运维索引结构等待重试");

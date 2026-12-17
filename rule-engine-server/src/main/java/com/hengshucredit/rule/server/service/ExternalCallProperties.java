@@ -5,6 +5,7 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
 
 import jakarta.annotation.PostConstruct;
 
+/** 绑定外数调用的运行参数，为连接、缓存和限流组件提供统一配置。 */
 @Data
 @ConfigurationProperties(prefix = "rule-engine.external-call")
 public class ExternalCallProperties {
@@ -30,6 +31,7 @@ public class ExternalCallProperties {
     private int sftpCacheMaxBytes = 64 * 1024 * 1024;
     private boolean sftpCacheRedisEnabled = true;
 
+    /** 核对外数请求的连接、调用与资源限制。由容器在依赖注入完成后调用。 */
     @PostConstruct
     public void validate() {
         if (httpClientRegistryMaxEntries < 1 || httpClientRegistryMaxEntries > 4096) {

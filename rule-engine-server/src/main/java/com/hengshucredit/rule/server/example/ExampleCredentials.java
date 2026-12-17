@@ -12,15 +12,30 @@ import java.security.SecureRandom;
 import java.sql.DriverManager;
 import java.util.*;
 
+/**
+ * 为每次演示安装生成独立凭据和只读数据库账户，再按供应商所需范围写入配套的私有文件。
+ */
 final class ExampleCredentials {
     private static final SecureRandom RANDOM = new SecureRandom();
 
+    /**
+     * 为本机模拟服务生成随机凭据。
+     *
+     * @return 32 个随机字节的无填充 URL 安全 Base64 文本
+     */
     static String token() {
         byte[] bytes = new byte[32];
         RANDOM.nextBytes(bytes);
         return Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
     }
 
+    /**
+     * 使用仅属主可读写的临时文件，写入完成后原子替换目标凭据文件。
+     *
+     * @param path 目标文件路径
+     * @param bytes 待保存的凭据字节
+     * @throws Exception 无法创建、写入或原子替换文件
+     */
     static void privateFile(Path path, byte[] bytes) throws Exception {
         Path tmp = Files.createTempFile(path.getParent(), ".credit-", ".tmp",
                 PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rw-------")));
@@ -30,6 +45,11 @@ final class ExampleCredentials {
         } finally { Files.deleteIfExists(tmp); }
     }
 
+    /**
+     * 在文件锁内初始化或复用安装身份，核实供应商挂载卷并配置演示只读账户。
+     *
+     * @throws Exception 凭据卷不匹配、文件访问或账户准备失败
+     */
     static void provision() throws Exception {
         Path state = Path.of("/state"), supplier = Path.of("/supplier-state/supplier.json");
         Files.createDirectories(state);
@@ -52,6 +72,12 @@ final class ExampleCredentials {
         }
     }
 
+    /**
+     * 为本次安装生成独立的供应商认证材料、数据库账号及 SFTP 主机密钥。
+     *
+     * @return 仅由安装流程持有的凭据映射
+     * @throws Exception 生成或编码密钥材料失败
+     */
     private static Map<String,Object> generate() throws Exception {
         Map<String,Object> keys = new LinkedHashMap<>();
         for (String name : List.of("court","black","late","multi","income","credit","pboc","sftp","engine","db_password","credit_api")) keys.put(name,token());
@@ -69,6 +95,12 @@ final class ExampleCredentials {
         return keys;
     }
 
+    /**
+     * 检查本机生成的凭据格式，创建并验证样例数据库只读账户。
+     *
+     * @param keys 当前安装生成的数据库身份信息
+     * @throws Exception 账户创建、授权或连接校验失败
+     */
     private static void createReader(Map<String,Object> keys) throws Exception {
         String user = (String)keys.get("db_user"), pass = (String)keys.get("db_password");
         if (!user.matches("hs_example_[0-9a-f]{16}") || !pass.matches("[A-Za-z0-9_-]{30,64}"))

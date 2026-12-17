@@ -31,6 +31,16 @@ public class GraphScriptGenerator {
         return generate(nodeMap, outEdgeMap, startId, varContext, Collections.emptyList());
     }
 
+    /**
+     * 从已校验的图入口展开任务和条件，结束节点按终止范围返回输出或终止整条调用链。
+     *
+     * @param nodeMap 节点 ID 到节点定义的索引
+     * @param outEdgeMap 按源节点 ID 分组的出边
+     * @param startId 唯一开始节点 ID
+     * @param varContext 按引用类型和 ID 解析脚本名的编译上下文
+     * @param outputVars 当前规则可返回的脚本字段名
+     * @return 已展开的脚本主体
+     */
     public static String generate(Map<String, JSONObject> nodeMap,
                                   Map<String, List<JSONObject>> outEdgeMap,
                                   String startId, VarContext varContext,
@@ -44,7 +54,12 @@ public class GraphScriptGenerator {
     }
 
     /**
-     * 同上，兼容无 VarContext 的旧调用。
+     * 从入口生成决策图脚本，兼容无需解析受管引用的旧模型。
+     *
+     * @param nodeMap 节点 ID 到节点定义的索引
+     * @param outEdgeMap 按源节点 ID 分组的出边
+     * @param startId 唯一开始节点 ID
+     * @return 不带指定输出字段的图脚本
      */
     public static String generate(Map<String, JSONObject> nodeMap,
                                   Map<String, List<JSONObject>> outEdgeMap,
@@ -52,6 +67,21 @@ public class GraphScriptGenerator {
         return generate(nodeMap, outEdgeMap, startId, null);
     }
 
+    /**
+     * 逐节点展开当前路径。各分支独立遍历，到达公共节点时设置标记，由上层统一生成汇合后的代码。
+     *
+     * @param nodeId 当前节点 ID
+     * @param stopAt 本层遇到即停的汇合节点 ID
+     * @param nodeMap 节点索引
+     * @param outEdgeMap 出边索引
+     * @param script 接收生成代码的脚本缓冲区
+     * @param visited 当前路径已处理的节点集合
+     * @param indent 当前缩进层级
+     * @param varContext 按引用类型和 ID 解析脚本名的编译上下文
+     * @param outputVars 结束节点应返回的字段
+     * @param generationContext 本次图编译共享的临时名称分配器
+     * @param reachedFlag 记录分支实际到达汇合点的脚本变量，无汇合时为空
+     */
     private static void generateScript(String nodeId, String stopAt,
                                        Map<String, JSONObject> nodeMap,
                                        Map<String, List<JSONObject>> outEdgeMap,
@@ -176,17 +206,35 @@ public class GraphScriptGenerator {
         }
     }
 
+    /**
+     * 生成标记赋值，仅在分支实际到达汇合点时允许执行公共后续逻辑。
+     *
+     * @param script 接收生成代码的脚本缓冲区
+     * @param indent 当前缩进层级
+     * @param reachedFlag 汇合标记变量名，null 时跳过
+     */
     private static void markReached(StringBuilder script, int indent, String reachedFlag) {
         if (reachedFlag == null) return;
         appendIndent(script, indent);
         script.append(reachedFlag).append(" = true\n");
     }
 
+    /**
+     * 单次图脚本生成所用的名称分配状态，防止分支汇合标记与业务字段或已分配名称冲突。
+     */
     private static final class GenerationContext {
         private final String reservedText;
         private final Set<String> allocatedNames = new HashSet<>();
         private int nextDecisionIndex;
 
+        /**
+         * 汇总节点、连线和业务字段中的保留文本，供临时变量避让。
+         *
+         * @param nodeMap 节点索引
+         * @param outEdgeMap 出边索引
+         * @param outputVars 输出字段名
+         * @param varContext 含保留脚本表达式的编译上下文
+         */
         private GenerationContext(Map<String, JSONObject> nodeMap,
                                   Map<String, List<JSONObject>> outEdgeMap,
                                   Collection<String> outputVars,
@@ -199,6 +247,11 @@ public class GraphScriptGenerator {
             this.reservedText = reserved.toString();
         }
 
+        /**
+         * 为当前决策节点分配独立的分支到达标记。
+         *
+         * @return 未与业务表达式或已分配名称冲突的脚本名
+         */
         private String nextDecisionMatchedFlag() {
             String candidate;
             do {
@@ -209,6 +262,12 @@ public class GraphScriptGenerator {
         }
     }
 
+    /**
+     * 确定结束节点能否生成输出映射。
+     *
+     * @param outputVars 声明的输出字段名
+     * @return 至少有一个非空字段时为 true
+     */
     private static boolean hasOutputVars(Collection<String> outputVars) {
         if (outputVars == null) return false;
         for (String outputVar : outputVars) {
@@ -219,6 +278,11 @@ public class GraphScriptGenerator {
 
     /**
      * 找到决策节点的汇合点（后续所有分支的第一个公共节点，优先选择 join 类型）
+     *
+     * @param decisionNodeId 待分析的决策节点 ID
+     * @param outEdgeMap 按源节点分组的出边
+     * @param nodeMap 节点 ID 到定义的映射
+     * @return 公共节点 ID，分支不足或无共同后续节点时为 null
      */
     static String findMergeNode(String decisionNodeId,
                                 Map<String, List<JSONObject>> outEdgeMap,
@@ -259,10 +323,23 @@ public class GraphScriptGenerator {
         return common.iterator().next();
     }
 
+    /**
+     * 在生成下一行任务或判断脚本前写入缩进。
+     *
+     * @param sb 接收生成代码的脚本缓冲区
+     * @param indent 缩进层级，每级四个空格
+     */
     private static void appendIndent(StringBuilder sb, int indent) {
         for (int i = 0; i < indent; i++) sb.append("    ");
     }
 
+    /**
+     * 优先编译连线条件树，旧版文本可识别为简单比较时按左右引用身份更新字段。
+     *
+     * @param edge 判断节点的一条出边
+     * @param varContext 按引用类型和 ID 解析脚本名的编译上下文
+     * @return 生成的判断脚本或保留的旧表达式
+     */
     private static String resolveConditionExpression(JSONObject edge, VarContext varContext) {
         JSONObject conditionConfig = getConditionConfig(edge);
         if (hasUsableCondition(conditionConfig)) {
@@ -288,6 +365,12 @@ public class GraphScriptGenerator {
         return left + " " + matcher.group(2) + " " + right;
     }
 
+    /**
+     * 在校验默认分支数量和生成分支顺序时区分条件边与默认边。
+     *
+     * @param edge 决策节点出边
+     * @return 存在可用的条件树或非空条件文本时为 true
+     */
     static boolean isConditionalEdge(JSONObject edge) {
         JSONObject conditionConfig = getConditionConfig(edge);
         if (hasUsableCondition(conditionConfig)) return true;
@@ -295,6 +378,12 @@ public class GraphScriptGenerator {
         return condExpr != null && !condExpr.trim().isEmpty();
     }
 
+    /**
+     * 按优先级升序排列分支，缺省时按原次序间隔十取值，相同优先级保持原顺序。
+     *
+     * @param edges 同一节点的出边
+     * @return 供生成判断链使用的有序连线
+     */
     private static List<JSONObject> orderedEdges(List<JSONObject> edges) {
         if (edges == null || edges.size() < 2) return edges;
         List<JSONObject> ordered = new ArrayList<>(edges);
@@ -309,6 +398,12 @@ public class GraphScriptGenerator {
         return ordered;
     }
 
+    /**
+     * 同时读取对象和 JSON 文本两种格式的连线条件配置。
+     *
+     * @param edge 图连线定义
+     * @return 解析后的条件对象，未提供可识别配置时为 null
+     */
     private static JSONObject getConditionConfig(JSONObject edge) {
         if (edge == null) return null;
         Object raw = edge.get("conditionConfig");
@@ -324,6 +419,13 @@ public class GraphScriptGenerator {
         return null;
     }
 
+    /**
+     * 区分有效条件与回退或通配分支，条件组中任一子项可用即可。
+     *
+     * @param node 连线条件树节点
+     * @return 是否含有实际判断条件
+     * @throws IllegalArgumentException 必要的比较字段、区间或集合配置不完整
+     */
     private static boolean hasUsableCondition(JSONObject node) {
         if (node == null) return false;
         if (Boolean.TRUE.equals(node.getBoolean("fallback"))) return false;
@@ -358,6 +460,13 @@ public class GraphScriptGenerator {
         return false;
     }
 
+    /**
+     * 递归展开连线条件组，以括号保留分组，未指定 OR 时按逻辑与连接。
+     *
+     * @param node 条件树节点
+     * @param varContext 按引用类型和 ID 解析脚本名的编译上下文
+     * @return 判断表达式，空组为 true
+     */
     private static String compileConditionNode(JSONObject node, VarContext varContext) {
         if (node == null) return "true";
         String type = node.getString("type");
@@ -382,6 +491,13 @@ public class GraphScriptGenerator {
         return "true";
     }
 
+    /**
+     * 编译单条连线条件，兼容结构化操作数、旧版左右引用和常量比较。
+     *
+     * @param leaf 条件叶节点
+     * @param varContext 按引用类型和 ID 解析脚本名的编译上下文
+     * @return 条件判断脚本，通配条件为 true
+     */
     private static String compileConditionLeaf(JSONObject leaf, VarContext varContext) {
         if (leaf.getJSONObject("leftOperand") == null
                 && (leaf.getString("varCode") == null || leaf.getString("varCode").isBlank())
@@ -418,6 +534,13 @@ public class GraphScriptGenerator {
         return left + " " + op + " " + right;
     }
 
+    /**
+     * 按兼容顺序读取不同历史格式中保存的资源主键。
+     *
+     * @param obj 条件叶节点
+     * @param keys 按优先级排列的 ID 属性名
+     * @return 首个非空主键，缺失时为 null
+     */
     private static Long getLongAny(JSONObject obj, String... keys) {
         for (String key : keys) {
             if (obj.containsKey(key) && obj.get(key) != null) {
@@ -427,6 +550,15 @@ public class GraphScriptGenerator {
         return null;
     }
 
+    /**
+     * 解析图条件字段，携带资源身份时要求提供编译上下文。
+     *
+     * @param refId 字段或资源主键
+     * @param refType 引用类型
+     * @param code 原始编码或局部标识符
+     * @param varContext 本次编译的变量上下文
+     * @return 解析后的脚本名或局部标识符
+     */
     private static String resolveVar(Long refId, String refType, String code, VarContext varContext) {
         boolean managedReference = refId != null || (refType != null && !refType.trim().isEmpty());
         if (managedReference && varContext == null) {
@@ -435,6 +567,12 @@ public class GraphScriptGenerator {
         return varContext == null ? code : varContext.resolveVar(refId, refType, code);
     }
 
+    /**
+     * 按优先级选择新旧属性中首个已填写的引用类型。
+     *
+     * @param values 候选属性值
+     * @return 首个非空白原值，没有时为 null
+     */
     private static String firstNotEmpty(String... values) {
         if (values == null) return null;
         for (String value : values) {
@@ -443,6 +581,13 @@ public class GraphScriptGenerator {
         return null;
     }
 
+    /**
+     * 按旧版连线条件的字段类型构造比较常量。
+     *
+     * @param varType 左侧字段类型
+     * @param value 右侧常量
+     * @return 字符串、枚举及日期带引号的脚本文本
+     */
     private static String formatConditionConstant(String varType, Object value) {
         String text = String.valueOf(value);
         if ("STRING".equals(varType) || "ENUM".equals(varType) || "DATE".equals(varType)) {

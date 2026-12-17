@@ -18,18 +18,32 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 
+/** 从数据对象字段和嵌套引用生成输入输出结构，供字段分析和契约校验使用。 */
 @Service
 public class DataObjectSchemaResolver {
 
     private final RuleDataObjectMapper objectMapper;
     private final RuleDataObjectFieldMapper fieldMapper;
 
+    /**
+     * 初始化数据对象结构所需的协作组件。
+     *
+     * @param objectMapper 数据对象数据访问接口
+     * @param fieldMapper 数据对象字段数据访问接口
+     */
     public DataObjectSchemaResolver(RuleDataObjectMapper objectMapper,
                                     RuleDataObjectFieldMapper fieldMapper) {
         this.objectMapper = objectMapper;
         this.fieldMapper = fieldMapper;
     }
 
+    /**
+     * 解析整个数据对象的根结构。调用入口见 {@code RuleFieldAnalyzer.dataObjectShape}。
+     *
+     * @param objectId 数据对象主键
+     * @param projectId 业务所属项目的主键
+     * @return 字段结构、叶子类型和诊断信息
+     */
     public ShapeResult resolveRoot(Long objectId, Long projectId) {
         List<RuleValidationIssue> diagnostics = new ArrayList<>();
         ResolutionContext context = new ResolutionContext(projectId, diagnostics);
@@ -39,6 +53,13 @@ public class DataObjectSchemaResolver {
         return new ShapeResult(shape.schema, diagnostics, shape.leafTypes);
     }
 
+    /**
+     * 解析指定字段及其下级属性。调用入口见 {@code objectFromFields}。
+     *
+     * @param fieldId 字段记录主键
+     * @param projectId 业务所属项目的主键
+     * @return 字段结构、叶子类型和诊断信息
+     */
     public ShapeResult resolveField(Long fieldId, Long projectId) {
         List<RuleValidationIssue> diagnostics = new ArrayList<>();
         if (fieldId == null) {
@@ -70,6 +91,14 @@ public class DataObjectSchemaResolver {
         return new ShapeResult(shape.schema, diagnostics, shape.leafTypes);
     }
 
+    /**
+     * 解析指定字段及其下级属性。供 {@code objectFromFields} 使用。
+     *
+     * @param field 数据对象的字段定义
+     * @param context 解析上下文
+     * @param visiting 当前递归展开的对象标识，用于识别循环引用
+     * @return 字段结构、叶子类型和诊断信息
+     */
     private NodeShape resolveField(RuleDataObjectField field,
                                    ResolutionContext context,
                                    Set<String> visiting) {
@@ -94,6 +123,14 @@ public class DataObjectSchemaResolver {
         }
     }
 
+    /**
+     * 递归展开子对象并跟踪当前访问路径。供 {@code resolveField} 使用。
+     *
+     * @param field 数据对象的字段定义
+     * @param context 解析上下文
+     * @param visiting 当前递归展开的对象标识，用于识别循环引用
+     * @return 节点结构
+     */
     private NodeShape resolveObject(RuleDataObjectField field,
                                     ResolutionContext context,
                                     Set<String> visiting) {
@@ -111,6 +148,14 @@ public class DataObjectSchemaResolver {
         return objectFromFields(fields, context, visiting);
     }
 
+    /**
+     * 推导集合元素及嵌套字段的结构。供 {@code resolveField} 使用。
+     *
+     * @param field 数据对象的字段定义
+     * @param context 解析上下文
+     * @param visiting 当前递归展开的对象标识，用于识别循环引用
+     * @return 节点结构
+     */
     private NodeShape resolveList(RuleDataObjectField field,
                                   ResolutionContext context,
                                   Set<String> visiting) {
@@ -142,6 +187,14 @@ public class DataObjectSchemaResolver {
         return new NodeShape(schema, Collections.emptyMap());
     }
 
+    /**
+     * 按字段元数据构造对象属性表。供 {@code resolveList} 使用。
+     *
+     * @param fields 数据对象字段集合
+     * @param context 解析上下文
+     * @param visiting 当前递归展开的对象标识，用于识别循环引用
+     * @return 节点结构
+     */
     private NodeShape objectFromFields(List<RuleDataObjectField> fields,
                                        ResolutionContext context,
                                        Set<String> visiting) {
@@ -173,6 +226,13 @@ public class DataObjectSchemaResolver {
         return new NodeShape(schema, leafTypes);
     }
 
+    /**
+     * 按字段主键合并来自不同路径的结构定义。供 {@code resolveList} 使用。
+     *
+     * @param inlineFields 内联字段
+     * @param referencedFields 被引用的字段
+     * @return 数据对象字段列表
+     */
     private List<RuleDataObjectField> mergeByStableId(
             List<RuleDataObjectField> inlineFields,
             List<RuleDataObjectField> referencedFields) {
@@ -190,6 +250,13 @@ public class DataObjectSchemaResolver {
         return new ArrayList<>(fieldsById.values());
     }
 
+    /**
+     * 递归追加可访问的叶子字段。供 {@code objectFromFields} 使用。
+     *
+     * @param target 接收写入结果的目标对象
+     * @param propertyName 属性名称
+     * @param childLeaves 子级叶子节点
+     */
     private void appendLeaves(Map<String, String> target,
                               String propertyName,
                               Map<String, String> childLeaves) {
@@ -207,10 +274,22 @@ public class DataObjectSchemaResolver {
         }
     }
 
+    /**
+     * 给集合元素的叶子字段增加上层路径。供 {@code resolveList} 使用。
+     *
+     * @param path 需要定位的路径
+     * @return 带集合元素前缀的路径
+     */
     private String prefixListItem(String path) {
         return path == null || path.isEmpty() ? "[]" : "[]." + path;
     }
 
+    /**
+     * 为没有明细的复合类型生成开放结构。供 {@code resolveRoot} 使用。
+     *
+     * @param fieldType 字段类型
+     * @return 节点结构
+     */
     private NodeShape openFor(String fieldType) {
         String type = normalizedType(fieldType);
         if ("LIST".equals(type) || "ARRAY".equals(type) || "SET".equals(type)) {
@@ -223,6 +302,12 @@ public class DataObjectSchemaResolver {
         return new NodeShape(schema, Collections.emptyMap());
     }
 
+    /**
+     * 将字段定义转换为单个属性的描述。供 {@code openFor} 使用。
+     *
+     * @param rawType 原始类型
+     * @return 包含{@code type}、{@code format}字段的映射
+     */
     private Map<String, Object> property(String rawType) {
         String ruleType = normalizedType(rawType);
         if (ruleType == null) {
@@ -246,6 +331,12 @@ public class DataObjectSchemaResolver {
         return schema;
     }
 
+    /**
+     * 取得结构中使用的原始字段名。供 {@code objectFromFields} 使用。
+     *
+     * @param field 数据对象的字段定义
+     * @return 结构中使用的原始字段名，无可用值时返回 null
+     */
     private String fieldName(RuleDataObjectField field) {
         if (field == null) {
             return null;
@@ -257,11 +348,23 @@ public class DataObjectSchemaResolver {
         return name.substring(name.lastIndexOf('.') + 1);
     }
 
+    /**
+     * 对齐字段类型的表示方式。供 {@code openFor} 使用。
+     *
+     * @param type 用于选择处理分支的类型
+     * @return 规范化后的类型
+     */
     private String normalizedType(String type) {
         String value = trimToNull(type);
         return value == null ? null : value.toUpperCase(Locale.ROOT);
     }
 
+    /**
+     * 去掉首尾空白，空字符串按缺失值处理。
+     *
+     * @param value 待检查的文本，可为 null
+     * @return 去除首尾空白的文本，空白值返回null
+     */
     private String trimToNull(String value) {
         if (value == null) {
             return null;
@@ -270,10 +373,24 @@ public class DataObjectSchemaResolver {
         return trimmed.isEmpty() ? null : trimmed;
     }
 
+    /**
+     * 判断数据对象结构是否生效。供 {@code object} 使用。
+     *
+     * @param status 状态值
+     * @return 数据对象结构是否生效
+     */
     private boolean active(Integer status) {
         return Integer.valueOf(1).equals(status);
     }
 
+    /**
+     * 判断数据对象结构是否可用。供 {@code object} 使用。
+     *
+     * @param scope 业务作用域
+     * @param resourceProjectId 资源项目主键
+     * @param projectId 业务所属项目的主键
+     * @return 数据对象结构是否可用
+     */
     private boolean available(String scope, Long resourceProjectId, Long projectId) {
         return RuleVariableService.SCOPE_GLOBAL.equalsIgnoreCase(
                 scope == null ? "" : scope.trim())
@@ -281,6 +398,7 @@ public class DataObjectSchemaResolver {
                 || Objects.equals(resourceProjectId, projectId);
     }
 
+    /** 数据对象结构使用的解析上下文。 */
     private final class ResolutionContext {
 
         private final Long projectId;
@@ -293,12 +411,24 @@ public class DataObjectSchemaResolver {
                 new LinkedHashMap<>();
         private final Set<String> diagnosticKeys = new LinkedHashSet<>();
 
+        /**
+         * 构造解析上下文，供数据对象结构使用。
+         *
+         * @param projectId 业务所属项目的主键
+         * @param diagnostics 规则校验问题集合
+         */
         private ResolutionContext(Long projectId,
                                   List<RuleValidationIssue> diagnostics) {
             this.projectId = projectId;
             this.diagnostics = diagnostics;
         }
 
+        /**
+         * 收集当前字段下内联定义的子字段。
+         *
+         * @param fieldId 字段记录主键
+         * @return 数据对象字段列表
+         */
         private List<RuleDataObjectField> inlineChildren(Long fieldId) {
             if (fieldId == null) {
                 return Collections.emptyList();
@@ -323,6 +453,13 @@ public class DataObjectSchemaResolver {
             });
         }
 
+        /**
+         * 读取被引用对象的根字段。
+         *
+         * @param objectId 数据对象主键
+         * @param visiting 当前递归展开的对象标识，用于识别循环引用
+         * @return 数据对象字段列表
+         */
         private List<RuleDataObjectField> referencedRootFields(
                 Long objectId, Set<String> visiting) {
             if (objectId == null) {
@@ -369,6 +506,12 @@ public class DataObjectSchemaResolver {
             }
         }
 
+        /**
+         * 将输入解析为对象结构。
+         *
+         * @param objectId 数据对象主键
+         * @return 数据对象，无可用值时返回 null
+         */
         private RuleDataObject object(Long objectId) {
             if (objects.containsKey(objectId)) {
                 return objects.get(objectId);
@@ -398,6 +541,12 @@ public class DataObjectSchemaResolver {
             return object;
         }
 
+        /**
+         * 生成结构信息不足的诊断。
+         *
+         * @param field 数据对象的字段定义
+         * @param message 返回或记录的提示信息
+         */
         private void incomplete(RuleDataObjectField field, String message) {
             Long fieldId = field == null ? null : field.getId();
             addDiagnostic("OBJECT_SHAPE_INCOMPLETE|FIELD:" + fieldId,
@@ -406,6 +555,13 @@ public class DataObjectSchemaResolver {
                             "$.field." + fieldId, message));
         }
 
+        /**
+         * 收集相同字段路径存在冲突的结构诊断。
+         *
+         * @param field 数据对象的字段定义
+         * @param propertyName 属性名称
+         * @param existingId 现有主键
+         */
         private void conflict(RuleDataObjectField field,
                               String propertyName,
                               Long existingId) {
@@ -417,6 +573,11 @@ public class DataObjectSchemaResolver {
                             "同名对象属性对应不同稳定字段 ID: " + propertyName));
         }
 
+        /**
+         * 记录递归引用导致的结构循环。
+         *
+         * @param key 查找或写入时使用的键
+         */
         private void cycle(String key) {
             addDiagnostic("DEPENDENCY_CYCLE|" + key,
                     RuleValidationIssue.error(
@@ -424,6 +585,12 @@ public class DataObjectSchemaResolver {
                             "数据对象字段依赖形成循环"));
         }
 
+        /**
+         * 将问题及其字段位置加入解析结果。
+         *
+         * @param key 查找或写入时使用的键
+         * @param issue 问题
+         */
         private void addDiagnostic(String key, RuleValidationIssue issue) {
             if (diagnosticKeys.add(key)) {
                 diagnostics.add(issue);
@@ -431,11 +598,18 @@ public class DataObjectSchemaResolver {
         }
     }
 
+    /** 数据对象结构使用的节点结构。 */
     private static final class NodeShape {
 
         private final Map<String, Object> schema;
         private final Map<String, String> leafTypes;
 
+        /**
+         * 构造节点结构，供数据对象结构使用。
+         *
+         * @param schema 字段结构描述
+         * @param leafTypes 叶子类型
+         */
         private NodeShape(Map<String, Object> schema,
                           Map<String, String> leafTypes) {
             this.schema = schema;
@@ -443,12 +617,20 @@ public class DataObjectSchemaResolver {
         }
     }
 
+    /** 数据对象结构使用的结构解析结果。 */
     public static final class ShapeResult {
 
         private final Map<String, Object> schema;
         private final List<RuleValidationIssue> diagnostics;
         private final Map<String, String> leafTypesByPath;
 
+        /**
+         * 构造结构解析结果，供数据对象结构使用。
+         *
+         * @param schema 字段结构描述
+         * @param diagnostics 规则校验问题集合
+         * @param leafTypesByPath 叶子类型按路径
+         */
         public ShapeResult(Map<String, Object> schema,
                            List<RuleValidationIssue> diagnostics,
                            Map<String, String> leafTypesByPath) {
@@ -458,19 +640,41 @@ public class DataObjectSchemaResolver {
                     new LinkedHashMap<>(leafTypesByPath));
         }
 
+        /**
+         * 读取结构。
+         *
+         * @return 字段结构描述
+         */
         public Map<String, Object> getSchema() {
             return deepCopySchema(schema);
         }
 
+        /**
+         * 读取诊断信息。
+         *
+         * @return 字段或配置诊断信息
+         */
         public List<RuleValidationIssue> getDiagnostics() {
             return diagnostics;
         }
 
+        /**
+         * 读取叶子类型按路径。
+         *
+         * @return 字段路径到叶子类型的映射
+         */
         public Map<String, String> getLeafTypesByPath() {
             return leafTypesByPath;
         }
     }
 
+    /**
+     * 复制嵌套属性的值。供 {@code deepCopySchema} 使用。
+     *
+     * @param <T> 调用方约定的返回值类型
+     * @param value 待处理的原值
+     * @return 回调或转换方法产生的值
+     */
     @SuppressWarnings("unchecked")
     private static <T> T deepCopyValue(T value) {
         if (value instanceof Map) {
@@ -490,6 +694,12 @@ public class DataObjectSchemaResolver {
         return value;
     }
 
+    /**
+     * 复制结构描述以便单独调整子属性。供 {@code ShapeResult} 使用。
+     *
+     * @param schema 字段结构描述
+     * @return 互不共享嵌套属性的结构副本
+     */
     private static Map<String, Object> deepCopySchema(Map<String, Object> schema) {
         if (schema == null || schema.isEmpty()) {
             return new LinkedHashMap<>();

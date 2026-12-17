@@ -15,29 +15,83 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
-/** Exact COUNT over stable, recorded fields. Bounds only prune candidates; the final test uses spherical distance. */
+/** 基于稳定字段索引计算历史进件数量，完整小时复用汇总，边界时段按明细统计。地理范围仅用坐标界限缩小候选，最终按球面距离确认。 */
 @Repository
 public class IndexedHistoryCount {
+    /**
+     * 绑定历史坐标字段与查询中心，半径以米计算。
+     *
+     * @param longitudeKey 历史经度字段键
+     * @param latitudeKey 历史纬度字段键
+     * @param longitude 中心经度，单位度
+     * @param latitude 中心纬度，单位度
+     * @param radius 有限的非负半径，单位米
+     */
     public record Region(String longitudeKey, String latitudeKey, double longitude, double latitude, double radius) {
+        /**
+         * 检查半径为有限非负米数并校验地理坐标。
+         *
+         * @param longitudeKey 历史经度字段键
+         * @param latitudeKey 历史纬度字段键
+         * @param longitude 中心经度，单位度
+         * @param latitude 中心纬度，单位度
+         * @param radius 有限的非负半径，单位米
+         */
         public Region {
             if (!Double.isFinite(radius) || radius < 0) throw new IllegalArgumentException("地理半径必须是有限的非负米数");
             new GeoFunctions().distanceMeters(longitude, latitude, longitude, latitude);
         }
     }
+    /**
+     * 将多个窗口共用的历史范围、截止时刻和地理条件组合为一次查询。
+     *
+     * @param scope 本次历史统计的根规则与项目范围
+     * @param before 统计窗口上界，不含该时刻
+     * @param region 可选的地理范围参数
+     */
     public record Selection(HistoryScope scope, LocalDateTime before, Region region) {
+        /**
+         * 按当前单条根规则构造查询范围，供无需显式规则集合的调用方使用。
+         *
+         * @param type 统计范围类型
+         * @param projectId 根请求实际执行的项目主键
+         * @param ruleId 根规则主键
+         * @param before 统计窗口上界，不含该时刻
+         * @param region 可选的地理范围参数
+         */
         Selection(String type, Long projectId, Long ruleId, LocalDateTime before, Region region) {
             this(HistoryScope.current(type, projectId, ruleId), before, region);
         }
     }
+    /**
+     * 分开记录筛选前与筛选后数量，供衍生值和追踪信息分别使用。
+     *
+     * @param candidates 统计范围内的候选进件数
+     * @param matched 最终命中的进件数
+     */
     public record Count(long candidates, long matched) {}
+    /**
+     * 将已结束小时的区域计数与汇总修订号绑定，迟到或重试记录更新后旧值自然失效。
+     *
+     * @param scope 本次历史统计的根规则与项目范围
+     * @param region 可选的地理范围参数
+     * @param hour 该小时起始时刻
+     * @param revision 参与聚合的小时数据修订值
+     */
     private record SpatialWindow(HistoryScope scope, Region region, LocalDateTime hour, long revision) {}
     private final com.github.benmanes.caffeine.cache.Cache<SpatialWindow, Long> closedWindows =
             com.github.benmanes.caffeine.cache.Caffeine.newBuilder().maximumSize(32768).build();
     private final JdbcTemplate jdbc;
     @Autowired private ExecutionLogHistoryRepository history;
     @Autowired(required = false) private ConsoleDataPermissionHandler permissions;
+    /**
+     * 注入历史数值索引与汇总表的访问入口。
+     *
+     * @param jdbc 查询和写入业务库的JDBC模板
+     */
     public IndexedHistoryCount(JdbcTemplate jdbc) { this.jdbc = jdbc; }
 
+    /** 应用就绪后仅为空历史库初始化索引版本，已有历史的部署需等事务回填写入完成标志。 */
     @org.springframework.context.event.EventListener(org.springframework.boot.context.event.ApplicationReadyEvent.class)
     public void initializeEmptyIndex() {
         if (!jdbc.queryForList("SELECT format_version FROM rule_history_index_state WHERE format_version=1", Integer.class).isEmpty()) return;
@@ -48,7 +102,13 @@ public class IndexedHistoryCount {
                 + "ON DUPLICATE KEY UPDATE format_version=1");
     }
 
-    /** All statements see a single snapshot. Empty results mean a required field needs legacy/API resolution. */
+    /**
+     * 在同一只读快照中合并各窗口统计，按权限决定是否可用汇总桶，坐标不全时按原始数据复核。
+     *
+     * @param selection 包含范围与统一截止时间的筛选条件
+     * @param windows 需要同时统计的窗口起点列表
+     * @return 各窗口的候选和命中数，不能精确回答时为空映射并由上层回溯
+     */
     @Transactional(readOnly = true, isolation = org.springframework.transaction.annotation.Isolation.REPEATABLE_READ)
     public Map<LocalDateTime, Count> count(Selection selection, List<LocalDateTime> windows) {
         if (windows.isEmpty()) throw new IllegalArgumentException("缺少历史统计窗口");
@@ -137,11 +197,27 @@ public class IndexedHistoryCount {
         return Map.copyOf(result);
     }
 
+    /**
+     * 按日志主键和创建时间连接同一进件的经纬度行。
+     *
+     * @param index 由内部策略选取的经度索引名
+     * @return 空间计数查询使用的表与索引提示
+     */
     private static String spatialTable(String index) {
         return "rule_history_numeric_field f FORCE INDEX (" + index + ") STRAIGHT_JOIN rule_history_numeric_field lat "
                 + "FORCE INDEX (PRIMARY) ON lat.log_id=f.log_id AND lat.log_create_time=f.log_create_time";
     }
 
+    /**
+     * 按小时修订复用区域命中缓存，合并相邻缺失时段读取，再精确补算窗口首尾不足一小时的部分。
+     *
+     * @param table 预先选定的索引表及连接表达式
+     * @param selection 包含范围与统一截止时间的筛选条件
+     * @param windows 需要同时统计的窗口起点列表
+     * @param filter 地理候选范围与球面距离条件
+     * @param args 按占位符顺序绑定的参数
+     * @return 与起点顺序一致的地理命中数
+     */
     private long[] spatialTotals(String table, Selection selection, List<LocalDateTime> windows, String filter, List<Object> args) {
         var end = selection.before().truncatedTo(java.time.temporal.ChronoUnit.HOURS);
         var earliest = windows.stream().min(LocalDateTime::compareTo).orElseThrow().truncatedTo(java.time.temporal.ChronoUnit.HOURS);
@@ -197,6 +273,17 @@ public class IndexedHistoryCount {
         return result;
     }
 
+    /**
+     * 对缺失的连续完整小时按项目、根规则和地理条件分组计数。
+     *
+     * @param table 预先选定的索引表及连接表达式
+     * @param selection 包含范围与统一截止时间的筛选条件
+     * @param from 首个小时的起点
+     * @param until 结束整点，不含该时刻
+     * @param filter 地理候选范围与球面距离条件
+     * @param arguments 地理条件对应的SQL参数
+     * @return 按整点索引的命中数
+     */
     private Map<LocalDateTime, Long> spatialHours(String table, Selection selection, LocalDateTime from, LocalDateTime until,
                                                   String filter, List<Object> arguments) {
         StringBuilder sql = new StringBuilder("SELECT DATE_FORMAT(f.started_at,'%Y-%m-%d %H:00:00') AS h,COUNT(*) FROM ").append(table);
@@ -216,6 +303,15 @@ public class IndexedHistoryCount {
         return rows;
     }
 
+    /**
+     * 汇总完整小时的进件数量或有效坐标字段数量，按明细计算两侧不完整小时。
+     *
+     * @param selection 包含范围与统一截止时间的筛选条件
+     * @param earliest 所有窗口中最早的起点
+     * @param windows 需要同时统计的窗口起点列表
+     * @param region 可选的地理范围参数
+     * @return 按窗口顺序排列的统计值
+     */
     private long[] bucketTotals(Selection selection, LocalDateTime earliest, List<LocalDateTime> windows, Region region) {
         var endHour = selection.before().truncatedTo(java.time.temporal.ChronoUnit.HOURS);
         String contribution = region == null ? "sample_count" : "(null_count + CASE WHEN min_value >= "
@@ -270,6 +366,18 @@ public class IndexedHistoryCount {
         return result;
     }
 
+    /**
+     * 一次条件聚合计算多个窗口，追加项目、规则和行级权限过滤。
+     *
+     * @param table 预先选定的索引表及连接表达式
+     * @param alias 统计时间列对应的表别名
+     * @param selection 包含范围与统一截止时间的筛选条件
+     * @param earliest 所有窗口中最早的起点
+     * @param windows 需要同时统计的窗口起点列表
+     * @param extra 附加的字段或坐标条件
+     * @param args 按占位符顺序绑定的参数
+     * @return 各窗口内满足全部条件的明细数量
+     */
     private long[] totals(String table, String alias, Selection selection, LocalDateTime earliest,
                           List<LocalDateTime> windows, String extra, List<Object> args) {
         StringBuilder sql = new StringBuilder("SELECT ");
@@ -294,6 +402,14 @@ public class IndexedHistoryCount {
         return counts(sql.toString(), params, windows.size());
     }
 
+    /**
+     * 在十秒查询预算内读取单行多列计数，未产生结果行时中止统计。
+     *
+     * @param sql 聚合SQL
+     * @param params 与SQL占位符一致的参数
+     * @param columns 要读取的统计列数
+     * @return 按投影列顺序排列的长整型计数
+     */
     private long[] counts(String sql, List<Object> params, int columns) {
         return jdbc.query(connection -> {
             var ps = connection.prepareStatement(sql);

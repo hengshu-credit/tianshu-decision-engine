@@ -10,11 +10,24 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 
+/**
+ * 比较两个快照中的公开业务配置，逐层展开对象和列表。凭据变化只展示配置状态及摘要是否改变。
+ */
 public final class JsonResourceDiff {
 
+    /**
+     * 限制实例化，资源快照使用统一差异算法。
+     */
     private JsonResourceDiff() {
     }
 
+    /**
+     * 递归比较公开字段，另按凭据配置状态和稳定摘要标记敏感变化，避免泄露内容。
+     *
+     * @param left 变更前的快照
+     * @param right 变更后的快照
+     * @return 按配置路径列出的变化
+     */
     public static ResourceDiff compare(ResourceSnapshot left,
                                        ResourceSnapshot right) {
         Map<String, Object> leftValue = snapshotMap(left);
@@ -46,6 +59,15 @@ public final class JsonResourceDiff {
                         "right", rightValue)));
     }
 
+    /**
+     * 逐键比较对象、按位置比较列表，并为叶子记录变化类型。
+     *
+     * @param path 配置字段路径
+     * @param label 字段展示名
+     * @param left 原字段值
+     * @param right 候选字段值
+     * @param fields 接收逐项差异的列表
+     */
     private static void compareValue(
             String path,
             String label,
@@ -91,6 +113,13 @@ public final class JsonResourceDiff {
                 false, changed));
     }
 
+    /**
+     * 按凭据路径的并集比较配置状态，只展示已配置或未配置。
+     *
+     * @param left 原凭据状态表
+     * @param right 新凭据状态表
+     * @param fields 接收敏感字段差异的列表
+     */
     private static void addSecretStateDiffs(
             Map<String, Boolean> left,
             Map<String, Boolean> right,
@@ -111,6 +140,12 @@ public final class JsonResourceDiff {
         }
     }
 
+    /**
+     * 在摘要变化时为凭据整体生成脱敏标签。
+     *
+     * @param snapshot 本次操作的资源快照
+     * @return 未配置或内容受保护的提示
+     */
     private static String credentialLabel(ResourceSnapshot snapshot) {
         Map<String, Boolean> configured = secretStates(snapshotMap(snapshot).get(GovernanceSecretCodec.SECRET_STATE_KEY));
         if (!configured.isEmpty() && configured.values().stream().noneMatch(Boolean.TRUE::equals)) return "未配置";
@@ -118,14 +153,34 @@ public final class JsonResourceDiff {
                 ? "未配置" : "已配置（内容受保护）";
     }
 
+    /**
+     * 提取凭据稳定摘要用于比较，避免受随机加密结果影响。
+     *
+     * @param snapshot 本次操作的资源快照
+     * @return 凭据摘要，快照缺失时为 null
+     */
     private static String secretDigest(ResourceSnapshot snapshot) {
         return snapshot == null ? null : snapshot.secretDigest();
     }
 
+    /**
+     * 将布尔状态转换为公开的凭据配置提示。
+     *
+     * @param value 是否存在实际凭据
+     * @return 已配置或未配置
+     */
     private static String configuredLabel(Boolean value) {
         return Boolean.TRUE.equals(value) ? "已配置" : "未配置";
     }
 
+    /**
+     * 根据变更标志及两侧缺失情况区分新增、删除和修改。
+     *
+     * @param left 原值
+     * @param right 新值
+     * @param changed 是否发现变化
+     * @return 字段变更类型
+     */
     private static String changeType(Object left,
                                      Object right,
                                      boolean changed) {
@@ -141,6 +196,12 @@ public final class JsonResourceDiff {
         return "MODIFIED";
     }
 
+    /**
+     * 从快照复制公开内容，以便单独移除敏感状态标记。
+     *
+     * @param snapshot 本次操作的资源快照
+     * @return 可独立编辑的字段映射
+     */
     private static Map<String, Object> snapshotMap(
             ResourceSnapshot snapshot) {
         return snapshot == null
@@ -149,6 +210,12 @@ public final class JsonResourceDiff {
                 snapshot.snapshotJson()));
     }
 
+    /**
+     * 还原各凭据路径是否配置的布尔标记。
+     *
+     * @param value 快照中的凭据状态字段
+     * @return 路径到配置状态的映射，格式不符时为空
+     */
     private static Map<String, Boolean> secretStates(Object value) {
         if (!(value instanceof Map<?, ?> map)) {
             return Map.of();
@@ -159,6 +226,12 @@ public final class JsonResourceDiff {
         return result;
     }
 
+    /**
+     * 将嵌套配置的键统一表示为字符串，保留遍历顺序。
+     *
+     * @param value 待比较的配置对象
+     * @return 有序字段映射
+     */
     private static Map<String, Object> stringMap(Map<?, ?> value) {
         if (value == null) {
             return Map.of();

@@ -29,6 +29,7 @@ import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 
+/** 从持久化发布队列领取规则变更，维护投递租约、成功状态、延迟重试和死信，供多副本协同推送。 */
 @Service
 public class RulePublishOutboxService {
     private static final int MAX_RETRY_DELAY_SECONDS = 300;
@@ -50,6 +51,7 @@ public class RulePublishOutboxService {
         return thread;
     });
 
+    /** 定时扫描前释放过期领取记录，再处理本轮最多一百条到期消息。 */
     @Scheduled(fixedDelayString = "${rule-engine.publish-outbox.poll-delay-ms:3000}")
     public void deliverPending() {
         releaseExpiredClaims();
@@ -58,6 +60,11 @@ public class RulePublishOutboxService {
         }
     }
 
+    /**
+     * 以唯一领取标识保护一次推送，续租期间发送带操作身份的消息，按结果登记终态或安排重试。
+     *
+     * @param outbox 本次待投递的发布消息记录
+     */
     public void deliver(RulePublishOutbox outbox) {
         if (outbox == null) return;
         if ("PENDING".equals(outbox.getDeliveryStatus())) {
@@ -100,6 +107,13 @@ public class RulePublishOutboxService {
         }
     }
 
+    /**
+     * 按规则查询最近的原始投递记录，最多取两百条。
+     *
+     * @param definitionId 规则定义主键
+     * @param limit 本次请求的最大记录数
+     * @return 按记录主键倒序的发布消息
+     */
     public List<RulePublishOutbox> listRecent(Long definitionId, int limit) {
         if (definitionId == null) throw new IllegalArgumentException("definitionId 不能为空");
         if (outboxMapper == null) return Collections.emptyList();
@@ -109,6 +123,13 @@ public class RulePublishOutboxService {
                 .last("LIMIT " + Math.max(1, Math.min(limit, 200))));
     }
 
+    /**
+     * 查询近期投递状态并以消息摘要代替原始正文，供控制台追踪。
+     *
+     * @param definitionId 规则定义主键
+     * @param limit 本次请求的最大记录数
+     * @return 带重试次数、错误与投递时间的摘要列表
+     */
     public List<RulePublishOutboxSummary> listRecentSummary(Long definitionId, int limit) {
         List<RulePublishOutbox> records = listRecent(definitionId, limit);
         List<RulePublishOutboxSummary> summaries = new ArrayList<>(records.size());
@@ -132,6 +153,11 @@ public class RulePublishOutboxService {
         return summaries;
     }
 
+    /**
+     * 汇总各状态数量、等待重试数和最早未完成消息的积压时间。
+     *
+     * @return 发布消息队列的监控快照
+     */
     public Map<String, Object> snapshot() {
         Map<String, Object> result = new LinkedHashMap<>();
         if (outboxMapper == null) return result;
@@ -148,6 +174,12 @@ public class RulePublishOutboxService {
         return result;
     }
 
+    /**
+     * 累加失败次数并按受限指数间隔设置下次投递时间，达到阈值时转为死信。
+     *
+     * @param outbox 本次待投递的发布消息记录
+     * @param error 最近一次投递失败的原因
+     */
     private void scheduleRetry(RulePublishOutbox outbox, String error) {
         int retry = (outbox.getRetryCount() == null ? 0 : outbox.getRetryCount()) + 1;
         outbox.setRetryCount(retry);
@@ -164,6 +196,12 @@ public class RulePublishOutboxService {
         outbox.setDeadLetterTime(null);
     }
 
+    /**
+     * 选取处于待发状态且已到重试时刻的消息。
+     *
+     * @param limit 本次请求的最大记录数
+     * @return 本轮可尝试领取的消息列表
+     */
     protected List<RulePublishOutbox> loadPending(int limit) {
         if (outboxMapper == null) return Collections.emptyList();
         return outboxMapper.selectList(new LambdaQueryWrapper<RulePublishOutbox>()
@@ -174,6 +212,13 @@ public class RulePublishOutboxService {
                 .last("LIMIT " + Math.max(1, Math.min(limit, 1000))));
     }
 
+    /**
+     * 以条件更新设置领取令牌和租约，避免多个副本同时取得同一条消息。
+     *
+     * @param outbox 本次待投递的发布消息记录
+     * @param claimToken 本次投递独有的领取令牌
+     * @return 当前调用是否取得投递权
+     */
     private boolean claim(RulePublishOutbox outbox, String claimToken) {
         // Unit tests and lightweight callers may not provide a mapper; retain their
         // previous in-memory behavior while production always uses the atomic claim.
@@ -181,20 +226,37 @@ public class RulePublishOutboxService {
         return outboxMapper.claimPending(outbox.getId(), claimToken, DELIVERY_LEASE_SECONDS) == 1;
     }
 
+    /** 扫描过期的投递租约，使中断任务可被其他实例重新领取。 */
     private void releaseExpiredClaims() {
         if (outboxMapper != null) {
             outboxMapper.releaseExpiredClaims(DELIVERY_LEASE_SECONDS);
         }
     }
 
+    /**
+     * 通过可靠推送入口发送已解析的规则变更。
+     *
+     * @param message 已补齐操作标识的推送消息
+     * @return 推送服务是否报告成功
+     */
     protected boolean send(RulePushMessage message) {
         return pushService.pushReliable(message);
     }
 
+    /**
+     * 为当前投递线程保存故障详情，供失败重试时关联。
+     *
+     * @param error 最近一次投递失败的原因
+     */
     protected void setLastDeliveryError(String error) {
         lastDeliveryError.set(error);
     }
 
+    /**
+     * 按领取令牌有条件写回投递结果，完成后清除内存中的租约信息。
+     *
+     * @param outbox 本次待投递的发布消息记录
+     */
     protected void updateOutbox(RulePublishOutbox outbox) {
         try {
             if (outboxMapper != null) outboxMapper.updateClaimed(outbox);
@@ -204,6 +266,12 @@ public class RulePublishOutboxService {
         }
     }
 
+    /**
+     * 在发送期间定期延长当前领取租约，失去所有权时通知结束阶段。
+     *
+     * @param outbox 本次待投递的发布消息记录
+     * @return 可关闭的续租任务，无需续租时为空
+     */
     private LeaseHeartbeat beginLeaseHeartbeat(RulePublishOutbox outbox) {
         if (outboxMapper == null || outbox.getId() == null
                 || outbox.getClaimToken() == null || outbox.getClaimToken().isBlank()) return null;
@@ -225,12 +293,20 @@ public class RulePublishOutboxService {
         return new LeaseHeartbeat(future, leaseLost);
     }
 
+    /** 服务销毁时停止后台续租调度器。 */
     @PreDestroy
     public void shutdownLeaseExecutor() {
         leaseExecutor.shutdownNow();
     }
 
+    /**
+     * 保存一次投递的续租任务和失效信号，供发送结束后统一清理。
+     *
+     * @param future 当前周期调度任务
+     * @param leaseLost 指示领取权是否已丢失的共享标志
+     */
     private record LeaseHeartbeat(ScheduledFuture<?> future, AtomicBoolean leaseLost) implements AutoCloseable {
+        /** 停止下一次续租，已丢失领取权时提示最终状态以数据库令牌校验为准。 */
         @Override
         public void close() {
             future.cancel(false);
@@ -241,6 +317,12 @@ public class RulePublishOutboxService {
         }
     }
 
+    /**
+     * 为投递审计生成不含消息正文的可比对标识。
+     *
+     * @param message 待审计的发布消息原文
+     * @return 消息的 SHA-256 十六进制摘要，空消息可为空
+     */
     private String sha256(String message) {
         if (message == null) return null;
         try {

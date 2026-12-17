@@ -34,6 +34,7 @@ import java.util.function.Supplier;
 import java.util.function.LongConsumer;
 import java.util.stream.Collectors;
 
+/** 汇总项目工作台需要的资源与运行信息。 */
 @Slf4j
 @Service
 public class ProjectWorkbenchService {
@@ -66,6 +67,12 @@ public class ProjectWorkbenchService {
     @Resource
     private RuleWarmupStatus ruleWarmupStatus;
 
+    /**
+     * 汇总指定项目的资源、运行情况和待检查事项。
+     *
+     * @param projectId 业务所属项目的主键
+     * @return 当前项目工作台的各项统计与检查结果
+     */
     public ProjectWorkbenchDTO getWorkbench(Long projectId) {
         RuleProject project = projectId == null ? null : projectMapper.selectById(projectId);
         if (project == null || Integer.valueOf(-1).equals(project.getStatus())) {
@@ -159,12 +166,26 @@ public class ProjectWorkbenchService {
         return result;
     }
 
+    /**
+     * 判断当前账户能否查看该工作台区块。供 {@code read} 使用。
+     *
+     * @param projectId 业务所属项目的主键
+     * @param permission 需要核对的权限码
+     * @return 满足条件时返回 true，否则返回 false
+     */
     private boolean canView(Long projectId, String permission) {
         var scope = consoleProjects == null ? null : consoleProjects.current();
         if (scope != null && scope.userId() != null) return scope.can(permission, projectId);
         return accessGuard == null || accessGuard.can(permission);
     }
 
+    /**
+     * 判断当前用户能否检查对应业务模块。供 {@code getWorkbench} 使用。
+     *
+     * @param projectId 业务所属项目的主键
+     * @param checkCode 检查编码
+     * @return 满足条件时返回 true，否则返回 false
+     */
     private boolean canInspect(Long projectId, String checkCode) {
         return switch (checkCode) {
             case "FIELD" -> canView(projectId, "rule:view") && canView(projectId, "variable:view");
@@ -177,6 +198,12 @@ public class ProjectWorkbenchService {
         };
     }
 
+    /**
+     * 整理执行器预热情况。供 {@code getWorkbench} 使用。
+     *
+     * @param details 明细
+     * @return 检查条目
+     */
     private ProjectWorkbenchDTO.CheckItem warmupCheck(Map<String, Object> details) {
         String state = String.valueOf(details.getOrDefault("state", "NOT_STARTED"));
         Number failures = details.get("failureCount") instanceof Number
@@ -198,6 +225,12 @@ public class ProjectWorkbenchService {
                 "尚未获取规则预热结果。", "REFRESH_WORKBENCH", "刷新状态");
     }
 
+    /**
+     * 检查规则字段是否存在无效引用。调用入口见 {@code getWorkbench}。
+     *
+     * @param rules 规则
+     * @return 检查条目
+     */
     ProjectWorkbenchDTO.CheckItem checkRuleFieldReferences(List<RuleDefinition> rules) {
         if (rules == null) return unavailable("FIELD", "检查规则字段引用");
         if (rules.isEmpty()) {
@@ -226,12 +259,29 @@ public class ProjectWorkbenchService {
                 "CONFIGURE_RULES", "查看规则");
     }
 
+    /**
+     * 按项目可见范围构造检查项。调用入口见 {@code getWorkbench}。
+     *
+     * @param project 业务项目配置
+     * @param metrics 指标
+     * @param latest 最新
+     * @return 检查条目列表
+     */
     List<ProjectWorkbenchDTO.CheckItem> buildChecks(
             RuleProject project, ProjectWorkbenchDTO.Metrics metrics,
             RuleExecutionLog latest) {
         return buildChecks(project, metrics, latest, List.of(sourceCheck(metrics)));
     }
 
+    /**
+     * 按项目可见范围构造检查项。供 {@code getWorkbench} 使用。
+     *
+     * @param project 业务项目配置
+     * @param metrics 指标
+     * @param latest 最新
+     * @param sources 来源
+     * @return 检查条目列表
+     */
     private List<ProjectWorkbenchDTO.CheckItem> buildChecks(RuleProject project, ProjectWorkbenchDTO.Metrics metrics,
             RuleExecutionLog latest, List<ProjectWorkbenchDTO.CheckItem> sources) {
         List<ProjectWorkbenchDTO.CheckItem> checks = new ArrayList<>();
@@ -301,6 +351,13 @@ public class ProjectWorkbenchService {
         return checks;
     }
 
+    /**
+     * 运行单项检查并保留失败信息。供 {@code buildChecks} 使用。
+     *
+     * @param metrics 指标
+     * @param latest 最新
+     * @return 检查条目
+     */
     private ProjectWorkbenchDTO.CheckItem runCheck(
             ProjectWorkbenchDTO.Metrics metrics, RuleExecutionLog latest) {
         String title = "检查执行结果";
@@ -338,6 +395,12 @@ public class ProjectWorkbenchService {
                 "VIEW_LOGS", "查看最近执行");
     }
 
+    /**
+     * 生成数据来源的检查结果。供 {@code buildChecks} 使用。
+     *
+     * @param metrics 指标
+     * @return 检查条目
+     */
     private ProjectWorkbenchDTO.CheckItem sourceCheck(
             ProjectWorkbenchDTO.Metrics metrics) {
         Long total = metrics.getDataSourceCount();
@@ -360,6 +423,12 @@ public class ProjectWorkbenchService {
                 sourceAction(metrics), "检查数据源");
     }
 
+    /**
+     * 汇总项目内的各类数据来源检查。供 {@code getWorkbench} 使用。
+     *
+     * @param result 项目工作台数据对象
+     * @return 检查条目列表
+     */
     private List<ProjectWorkbenchDTO.CheckItem> sourceChecks(ProjectWorkbenchDTO result) {
         var metrics = result.getMetrics();
         if (metrics.getDataSourceCount() != null && metrics.getEnabledDataSourceCount() != null) {
@@ -374,6 +443,16 @@ public class ProjectWorkbenchService {
                         metrics.getEnabledSftpDataSourceCount(), "CONFIGURE_SFTP_SOURCES"));
     }
 
+    /**
+     * 识别取值来源所属类别。供 {@code sourceChecks} 使用。
+     *
+     * @param result 项目工作台数据对象
+     * @param category 分类
+     * @param total 总计
+     * @param enabled 是否启用
+     * @param action 本次操作类型
+     * @return 检查条目
+     */
     private ProjectWorkbenchDTO.CheckItem sourceCategory(ProjectWorkbenchDTO result, Section category, Long total,
                                                           Long enabled, String action) {
         String code = category.name();
@@ -386,6 +465,12 @@ public class ProjectWorkbenchService {
                 "已启用 " + enabled + " / " + total + " 个项目自有来源。", action, "查看来源");
     }
 
+    /**
+     * 确定定位到相应来源的操作入口。供 {@code sourceCheck} 使用。
+     *
+     * @param metrics 指标
+     * @return 定位到相应来源的操作入口
+     */
     private String sourceAction(ProjectWorkbenchDTO.Metrics metrics) {
         Long external = metrics.getExternalDataSourceCount();
         Long enabledExternal = metrics.getEnabledExternalDataSourceCount();
@@ -412,6 +497,12 @@ public class ProjectWorkbenchService {
         return "CONFIGURE_EXTERNAL_SOURCES";
     }
 
+    /**
+     * 构造当前项目的规则查询。供 {@code getWorkbench} 使用。
+     *
+     * @param projectId 业务所属项目的主键
+     * @return {@code LambdaQueryWrapper<RuleDefinition>} 实例
+     */
     private LambdaQueryWrapper<RuleDefinition> projectRuleQuery(Long projectId) {
         return new QueryWrapper<RuleDefinition>().select("id", "project_id", "rule_name", "status").lambda()
                 .ne(RuleDefinition::getStatus, -1)
@@ -423,6 +514,12 @@ public class ProjectWorkbenchService {
                                 + "AND rdr.project_id = " + projectId));
     }
 
+    /**
+     * 读取规则测试用例覆盖情况。供 {@code getWorkbench} 使用。
+     *
+     * @param result 项目工作台数据对象
+     * @param rules 规则
+     */
     private void loadScenarioCoverage(ProjectWorkbenchDTO result, List<RuleDefinition> rules) {
         List<Long> ids = rules.stream()
                 .map(RuleDefinition::getId)
@@ -438,6 +535,12 @@ public class ProjectWorkbenchService {
         metrics.setFirstUncoveredRuleId(ids.stream().filter(id -> !coveredIds.contains(id)).min(Long::compareTo).orElse(null));
     }
 
+    /**
+     * 检查项目规则测试用例的配置情况。供 {@code buildChecks} 使用。
+     *
+     * @param metrics 指标
+     * @return 检查条目
+     */
     private ProjectWorkbenchDTO.CheckItem testCaseCheck(ProjectWorkbenchDTO.Metrics metrics) {
         String title = "准备测试场景";
         Long total = metrics.getRuleCount();
@@ -454,6 +557,12 @@ public class ProjectWorkbenchService {
         return check("TEST", title, "READY", summary + "请在规则测试中验证预期结果。", "TEST_RULES", "执行测试");
     }
 
+    /**
+     * 组装项目概况。供 {@code getWorkbench} 使用。
+     *
+     * @param project 业务项目配置
+     * @return 项目汇总
+     */
     private ProjectWorkbenchDTO.ProjectSummary toSummary(RuleProject project) {
         ProjectWorkbenchDTO.ProjectSummary summary =
                 new ProjectWorkbenchDTO.ProjectSummary();
@@ -465,6 +574,12 @@ public class ProjectWorkbenchService {
         return summary;
     }
 
+    /**
+     * 将执行日志转换成近期执行记录。供 {@code getWorkbench} 使用。
+     *
+     * @param latest 最新
+     * @return 最近执行，无可用值时返回 null
+     */
     private ProjectWorkbenchDTO.RecentExecution toRecentExecution(
             RuleExecutionLog latest) {
         if (latest == null) return null;
@@ -480,6 +595,7 @@ public class ProjectWorkbenchService {
         return value;
     }
 
+    /** 项目工作台使用的分段枚举。 */
     private enum Section {
         FIELD("业务字段", "variable:view"),
         EXTERNAL("外数数据源", "datasource:view"),
@@ -495,12 +611,27 @@ public class ProjectWorkbenchService {
 
         final String label;
         final String permission;
+        /**
+         * 构造分段，供项目工作台使用。
+         *
+         * @param label 对外展示的标签
+         * @param permission 需要核对的权限码
+         */
         Section(String label, String permission) {
             this.label = label;
             this.permission = permission;
         }
     }
 
+    /**
+     * 按权限读取指定工作台数据。供 {@code readSources} 使用。
+     *
+     * @param <T> 调用方约定的返回值类型
+     * @param result 项目工作台数据对象
+     * @param section 分段
+     * @param query 在需要时提供值的回调
+     * @return 回调或转换方法产生的值，无可用值时返回 null
+     */
     private <T> T read(ProjectWorkbenchDTO result, Section section, Supplier<T> query) {
         var states = result.getSectionStates();
         if (!canView(result.getProject().getId(), section.permission)) {
@@ -519,6 +650,16 @@ public class ProjectWorkbenchService {
         }
     }
 
+    /**
+     * 汇总当前允许展示的数据来源。供 {@code getWorkbench} 使用。
+     *
+     * @param <T> 调用方约定的返回值类型
+     * @param result 项目工作台数据对象
+     * @param section 分段
+     * @param mapper 数据访问或对象转换组件
+     * @param total 总计
+     * @param enabled 是否启用
+     */
     private <T> void readSources(ProjectWorkbenchDTO result, Section section, BaseMapper<T> mapper,
                                  LongConsumer total, LongConsumer enabled) {
         read(result, section, () -> {
@@ -533,16 +674,37 @@ public class ProjectWorkbenchService {
         });
     }
 
+    /**
+     * 汇总同类统计项。供 {@code getWorkbench} 使用。
+     *
+     * @param left 左侧待比较值
+     * @param right 右侧待比较值
+     * @return 同类统计项，无可用值时返回 null
+     */
     private Long sum(Long left, Long right) {
         if (left == null || right == null) return null;
         return left + right;
     }
 
+    /**
+     * 按执行次数和成功次数计算成功率。供 {@code getWorkbench} 使用。
+     *
+     * @param total 总计
+     * @param success 本次处理是否成功
+     * @return 成功次数占本次统计总量的比例
+     */
     private Double successRate(Long total, Long success) {
         if (total == null || success == null || total == 0) return null;
         return Math.round(success * 1000.0 / total) / 10.0;
     }
 
+    /**
+     * 构造当前数据不可用时的展示信息。供 {@code runCheck} 使用。
+     *
+     * @param code 业务编码
+     * @param title 展示标题
+     * @return 检查条目
+     */
     private ProjectWorkbenchDTO.CheckItem unavailable(
             String code, String title) {
         return check(code, title, "UNAVAILABLE",
@@ -550,6 +712,17 @@ public class ProjectWorkbenchService {
                 "REFRESH_WORKBENCH", "重新加载");
     }
 
+    /**
+     * 创建带状态及操作建议的检查项。供 {@code runCheck} 使用。
+     *
+     * @param code 业务编码
+     * @param title 展示标题
+     * @param status 状态值
+     * @param reason 本次处理的原因
+     * @param actionCode 动作编码
+     * @param actionLabel 动作标签
+     * @return 检查条目
+     */
     private ProjectWorkbenchDTO.CheckItem check(
             String code, String title, String status, String reason,
             String actionCode, String actionLabel) {

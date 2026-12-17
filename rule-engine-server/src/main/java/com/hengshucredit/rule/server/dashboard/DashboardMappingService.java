@@ -27,6 +27,7 @@ import static com.hengshucredit.rule.server.dashboard.DashboardMapping.MappingSo
 import static com.hengshucredit.rule.server.dashboard.DashboardMapping.RefType.DATA_OBJECT_FIELD;
 import static com.hengshucredit.rule.server.dashboard.DashboardMapping.RefType.VARIABLE;
 
+/** 解析看板字段配置的生效范围并保存个人或系统设置。 */
 @Service
 public class DashboardMappingService {
 
@@ -43,6 +44,12 @@ public class DashboardMappingService {
     private final ConsoleUserPreferenceService preferenceService;
     private final DashboardMappingRepository referenceRepository;
 
+    /**
+     * 初始化看板字段映射所需的协作组件。
+     *
+     * @param preferenceService 控制台账户偏好业务服务
+     * @param referenceRepository 看板映射数据仓库
+     */
     public DashboardMappingService(
             ConsoleUserPreferenceService preferenceService,
             DashboardMappingRepository referenceRepository) {
@@ -50,6 +57,13 @@ public class DashboardMappingService {
         this.referenceRepository = referenceRepository;
     }
 
+    /**
+     * 根据项目、账户及系统配置确定本次生效的映射。调用入口见 {@code saveScope}。
+     *
+     * @param userId 控制台账户主键
+     * @param projectId 业务所属项目的主键
+     * @return 已解析映射关系
+     */
     public DashboardMapping.ResolvedMappings resolve(Long userId,
                                                       Long projectId) {
         StoredPreference preference = load(userId);
@@ -80,6 +94,15 @@ public class DashboardMappingService {
         return new DashboardMapping.ResolvedMappings(result);
     }
 
+    /**
+     * 保存指定作用域的指标配置。
+     *
+     * @param userId 控制台账户主键
+     * @param username 登录账户名
+     * @param projectId 业务所属项目的主键
+     * @param mappings 映射关系
+     * @return 已解析映射关系
+     */
     public DashboardMapping.ResolvedMappings saveScope(
             Long userId,
             String username,
@@ -117,6 +140,14 @@ public class DashboardMappingService {
         return resolve(userId, projectId);
     }
 
+    /**
+     * 加载个人看板设置。调用入口见 {@code systemSettings}。
+     *
+     * @param userId 控制台账户主键
+     * @param projectId 业务所属项目的主键
+     * @param editable 是否可编辑
+     * @return 配置项
+     */
     public DashboardResponses.Settings settings(Long userId,
                                                  Long projectId,
                                                  boolean editable) {
@@ -127,6 +158,11 @@ public class DashboardMappingService {
         return settings(resolved, projectId, editable, projectOverride, null);
     }
 
+    /**
+     * 加载系统级看板设置。调用入口见 {@code saveSystemDefaults}。
+     *
+     * @return 配置项
+     */
     public DashboardResponses.Settings systemSettings() {
         var stored = referenceRepository.findSystemDefaults();
         var defaults = parseScope(JSON.parseObject(stored.mappingsJson()));
@@ -137,6 +173,14 @@ public class DashboardMappingService {
         return settings(new DashboardMapping.ResolvedMappings(resolved), null, true, false, stored.version());
     }
 
+    /**
+     * 更新系统默认字段映射。
+     *
+     * @param username 登录账户名
+     * @param version 需要定位的版本号
+     * @param mappings 映射关系
+     * @return 配置项
+     */
     @org.springframework.transaction.annotation.Transactional
     public DashboardResponses.Settings saveSystemDefaults(String username, Long version,
             Map<DashboardMetricField, DashboardMapping.StoredMapping> mappings) {
@@ -152,6 +196,16 @@ public class DashboardMappingService {
         return systemSettings();
     }
 
+    /**
+     * 加载个人看板设置。供 {@code systemSettings} 使用。
+     *
+     * @param resolved 解析后得到的数据
+     * @param projectId 业务所属项目的主键
+     * @param editable 是否可编辑
+     * @param projectOverride 是否项目覆盖
+     * @param defaultVersion 默认版本
+     * @return 配置项
+     */
     private DashboardResponses.Settings settings(DashboardMapping.ResolvedMappings resolved,
             Long projectId, boolean editable, boolean projectOverride, Long defaultVersion) {
         List<DashboardResponses.SettingField> fields = new ArrayList<>();
@@ -188,6 +242,16 @@ public class DashboardMappingService {
                 projectOverride, fields, options, defaultVersion);
     }
 
+    /**
+     * 清除单个指标的覆盖项以使用上级配置。
+     *
+     * @param userId 控制台账户主键
+     * @param username 登录账户名
+     * @param projectId 业务所属项目的主键
+     * @param field 当前处理的字段
+     * @return 已解析映射关系
+     * @throws IllegalArgumentException 指标字段不能为空
+     */
     public DashboardMapping.ResolvedMappings deleteField(
             Long userId,
             String username,
@@ -212,6 +276,16 @@ public class DashboardMappingService {
         return resolve(userId, projectId);
     }
 
+    /**
+     * 解析一项指标实际关联的资源及位置。供 {@code resolve} 使用。
+     *
+     * @param field 当前处理的字段
+     * @param mapping 映射
+     * @param source 映射来源
+     * @param projectId 业务所属项目的主键
+     * @param personalDefault 是否个人默认
+     * @return 已解析映射
+     */
     private DashboardMapping.ResolvedMapping resolveOne(
             DashboardMetricField field,
             DashboardMapping.StoredMapping mapping,
@@ -286,6 +360,14 @@ public class DashboardMappingService {
         return invalid(field, mapping, source, "不支持的字段引用类型");
     }
 
+    /**
+     * 计算对象字段在进件数据中的路径。供 {@code resolveOne} 使用。
+     *
+     * @param object 对象
+     * @param dataField 数据字段
+     * @return 对象字段在进件数据中的路径列表
+     * @throws IllegalArgumentException 数据对象字段层级存在循环
+     */
     private List<String> objectFieldPath(RuleDataObject object,
                                          RuleDataObjectField dataField) {
         List<String> reversed = new ArrayList<>();
@@ -308,6 +390,15 @@ public class DashboardMappingService {
         return path;
     }
 
+    /**
+     * 解释字段超出当前授权范围的原因。供 {@code resolveOne} 使用。
+     *
+     * @param scope 业务作用域，分支判断包括{@code GLOBAL}
+     * @param referenceProjectId 引用项目主键
+     * @param projectId 业务所属项目的主键
+     * @param personalDefault 是否个人默认
+     * @return 作用域错误，无可用值时返回 null
+     */
     private String scopeError(String scope, Long referenceProjectId,
                               Long projectId, boolean personalDefault) {
         boolean global = "GLOBAL".equalsIgnoreCase(scope)
@@ -320,6 +411,13 @@ public class DashboardMappingService {
         return null;
     }
 
+    /**
+     * 生成决策值配置冲突或缺失的诊断。供 {@code resolveOne} 使用。
+     *
+     * @param field 当前处理的字段
+     * @param values 同一上下文中的值集合
+     * @return 决策值配置冲突或缺失的诊断，无可用值时返回 null
+     */
     private String decisionError(DashboardMetricField field,
                                  DashboardMapping.DecisionValues values) {
         if (field != DashboardMetricField.DECISION_RESULT || values == null) {
@@ -340,6 +438,18 @@ public class DashboardMappingService {
         return all.size() == total ? null : "通过、人审和拒绝取值不能重叠";
     }
 
+    /**
+     * 标记字段映射可用。供 {@code resolveOne} 使用。
+     *
+     * @param field 当前处理的字段
+     * @param mapping 映射
+     * @param source 映射来源
+     * @param path 需要定位的路径
+     * @param label 对外展示的标签
+     * @param decisions 决策
+     * @param expressions 表达式
+     * @return 已解析映射
+     */
     private DashboardMapping.ResolvedMapping valid(
             DashboardMetricField field,
             DashboardMapping.StoredMapping mapping,
@@ -351,6 +461,15 @@ public class DashboardMappingService {
                 true, null, decisions, expressions);
     }
 
+    /**
+     * 标记当前映射无法读取及具体原因。供 {@code resolveOne} 使用。
+     *
+     * @param field 当前处理的字段
+     * @param mapping 映射
+     * @param source 映射来源
+     * @param message 返回或记录的提示信息
+     * @return 已解析映射
+     */
     private DashboardMapping.ResolvedMapping invalid(
             DashboardMetricField field,
             DashboardMapping.StoredMapping mapping,
@@ -365,6 +484,13 @@ public class DashboardMappingService {
                         mapping == null ? null : mapping.decisionValues()));
     }
 
+    /**
+     * 整理历史保存的映射内容。供 {@code saveScope} 使用。
+     *
+     * @param field 当前处理的字段
+     * @param mapping 映射
+     * @return 已保存的映射
+     */
     private DashboardMapping.StoredMapping normalizedStored(
             DashboardMetricField field,
             DashboardMapping.StoredMapping mapping) {
@@ -373,6 +499,13 @@ public class DashboardMappingService {
                 decisionValues(field, mapping.decisionValues()));
     }
 
+    /**
+     * 取得本次分类使用的决策值。供 {@code invalid} 使用。
+     *
+     * @param field 当前处理的字段
+     * @param values 同一上下文中的值集合
+     * @return 决策取值，无可用值时返回 null
+     */
     private DashboardMapping.DecisionValues decisionValues(
             DashboardMetricField field,
             DashboardMapping.DecisionValues values) {
@@ -380,6 +513,12 @@ public class DashboardMappingService {
         return normalize(values == null ? DEFAULT_DECISIONS : values);
     }
 
+    /**
+     * 规范化指标配置。供 {@code decisionError} 使用。
+     *
+     * @param values 同一上下文中的值集合
+     * @return 决策取值
+     */
     private DashboardMapping.DecisionValues normalize(
             DashboardMapping.DecisionValues values) {
         return new DashboardMapping.DecisionValues(
@@ -388,6 +527,15 @@ public class DashboardMappingService {
                 values.passOperands(), values.reviewOperands(), values.rejectOperands());
     }
 
+    /**
+     * 解析各类决策对应的取值。供 {@code resolveOne} 使用。
+     *
+     * @param field 当前处理的字段
+     * @param values 同一上下文中的值集合
+     * @param projectId 业务所属项目的主键
+     * @param personalDefault 是否个人默认
+     * @return 决策取值，无可用值时返回 null
+     */
     private DashboardMapping.DecisionValues resolveDecisions(DashboardMetricField field,
             DashboardMapping.DecisionValues values, Long projectId, boolean personalDefault) {
         var normalized = decisionValues(field, values);
@@ -400,6 +548,12 @@ public class DashboardMappingService {
                 normalized.passOperands(), normalized.reviewOperands(), normalized.rejectOperands());
     }
 
+    /**
+     * 为设置页面建立字段映射视图。供 {@code settings} 使用。
+     *
+     * @param mapping 映射
+     * @return 已解析映射
+     */
     private DashboardMapping.ResolvedMapping settingsMapping(DashboardMapping.ResolvedMapping mapping) {
         if (mapping == null || mapping.decisionExpressions() == null) return mapping;
         var values = mapping.decisionValues();
@@ -414,6 +568,13 @@ public class DashboardMappingService {
                 mapping.valid(), mapping.errorMessage(), configured);
     }
 
+    /**
+     * 补充表达式计算所得的决策值。供 {@code resolveOne} 使用。
+     *
+     * @param values 同一上下文中的值集合
+     * @param evaluated 已计算的取值
+     * @return 决策取值
+     */
     private DashboardMapping.DecisionValues withExpressionValues(DashboardMapping.DecisionValues values, List<Set<String>> evaluated) {
         return new DashboardMapping.DecisionValues(
                 values.passOperands().isEmpty() ? values.pass() : evaluated.get(0),
@@ -423,6 +584,14 @@ public class DashboardMappingService {
                 values.passOperands(), values.reviewOperands(), values.rejectOperands());
     }
 
+    /**
+     * 生成一项决策分类与字段的绑定关系。供 {@code resolveOne} 使用。
+     *
+     * @param node 当前遍历的结构化节点
+     * @param projectId 业务所属项目的主键
+     * @param personalDefault 是否个人默认
+     * @return 关联关系
+     */
     private DashboardDecisionExpressions.Binding decisionBinding(JSONObject node, Long projectId, boolean personalDefault) {
         String type = node.getString("refType");
         Long id = node.getLong("refId");
@@ -453,6 +622,15 @@ public class DashboardMappingService {
         throw new IllegalArgumentException("看板只支持变量、常量和数据对象字段引用");
     }
 
+    /**
+     * 按主键读取决策配置中的常量。供 {@code resolveDecisions} 使用。
+     *
+     * @param ids 资源主键集合
+     * @param legacy 旧版
+     * @param projectId 业务所属项目的主键
+     * @param personalDefault 是否个人默认
+     * @return 常量集合
+     */
     private Set<String> resolveConstants(Set<Long> ids, Set<String> legacy, Long projectId, boolean personalDefault) {
         if (ids.isEmpty()) return legacy;
         Set<String> values = new LinkedHashSet<>();
@@ -472,6 +650,12 @@ public class DashboardMappingService {
         return values;
     }
 
+    /**
+     * 对多个候选值去重。供 {@code normalize} 使用。
+     *
+     * @param source 源数据集合
+     * @return 看板字段映射集合
+     */
     private Set<String> normalizeSet(Set<String> source) {
         LinkedHashSet<String> normalized = new LinkedHashSet<>();
         if (source != null) {
@@ -484,6 +668,12 @@ public class DashboardMappingService {
         return normalized;
     }
 
+    /**
+     * 按作用域读取保存的看板配置。供 {@code resolve} 使用。
+     *
+     * @param userId 控制台账户主键
+     * @return 已保存的偏好
+     */
     private StoredPreference load(Long userId) {
         if (userId == null) return new StoredPreference();
         String stored = preferenceService.find(userId, PREFERENCE_KEY);
@@ -510,6 +700,12 @@ public class DashboardMappingService {
         }
     }
 
+    /**
+     * 解析指标配置的生效范围。供 {@code load} 使用。
+     *
+     * @param object 当前处理的对象结构
+     * @return 指标配置的生效范围
+     */
     private Map<DashboardMetricField, DashboardMapping.StoredMapping> parseScope(
             JSONObject object) {
         EnumMap<DashboardMetricField, DashboardMapping.StoredMapping> result =
@@ -535,6 +731,12 @@ public class DashboardMappingService {
         return result;
     }
 
+    /**
+     * 读取各决策类型的值集合。供 {@code parseScope} 使用。
+     *
+     * @param value 待解析的键值数据
+     * @return 决策取值，无可用值时返回 null
+     */
     private DashboardMapping.DecisionValues parseDecisions(JSONObject value) {
         if (value == null) return null;
         return new DashboardMapping.DecisionValues(
@@ -543,14 +745,35 @@ public class DashboardMappingService {
                 jsonOperands(value, "passOperands"), jsonOperands(value, "reviewOperands"), jsonOperands(value, "rejectOperands"));
     }
 
+    /**
+     * 从配置JSON还原操作数。供 {@code parseDecisions} 使用。
+     *
+     * @param value 待解析的键值数据
+     * @param key 查找或写入时使用的键
+     * @return JSON操作数列表
+     */
     private List<JSONObject> jsonOperands(JSONObject value, String key) {
         return value.getJSONArray(key) == null ? List.of() : value.getJSONArray(key).toJavaList(JSONObject.class);
     }
 
+    /**
+     * 读取配置中的资源主键列表。供 {@code parseDecisions} 使用。
+     *
+     * @param value 待解析的键值数据
+     * @param key 查找或写入时使用的键
+     * @return 配置中的资源主键列表
+     */
     private Set<Long> jsonIds(JSONObject value, String key) {
         return value.getJSONArray(key) == null ? Set.of() : new LinkedHashSet<>(value.getJSONArray(key).toJavaList(Long.class));
     }
 
+    /**
+     * 把配置值还原为集合。供 {@code parseDecisions} 使用。
+     *
+     * @param value 待解析的键值数据
+     * @param key 查找或写入时使用的键
+     * @return JSON集合
+     */
     private Set<String> jsonSet(JSONObject value, String key) {
         List<String> strings = value.getJSONArray(key) == null
                 ? Collections.emptyList()
@@ -558,6 +781,12 @@ public class DashboardMappingService {
         return new LinkedHashSet<>(strings);
     }
 
+    /**
+     * 将指标映射转换为存储文本。供 {@code saveScope} 使用。
+     *
+     * @param preference 偏好
+     * @return 序列化
+     */
     private String serialize(StoredPreference preference) {
         Map<String, Object> root = new LinkedHashMap<>();
         root.put("schemaVersion", 1);
@@ -572,6 +801,12 @@ public class DashboardMappingService {
         return JSON.toJSONString(root);
     }
 
+    /**
+     * 序列化作用范围。供 {@code serialize} 使用。
+     *
+     * @param scope 业务作用域
+     * @return 作用域和对应的字段映射
+     */
     private Map<String, Object> serializeScope(
             Map<DashboardMetricField, DashboardMapping.StoredMapping> scope) {
         Map<String, Object> result = new LinkedHashMap<>();
@@ -601,6 +836,13 @@ public class DashboardMappingService {
         return result;
     }
 
+    /**
+     * 生成从输入或输出读取指标的路径。供 {@code resolveOne} 使用。
+     *
+     * @param components 组件
+     * @return 从输入或输出读取指标的路径
+     * @throws IllegalArgumentException 字段编码不能为空
+     */
     private String jsonPath(List<String> components) {
         StringBuilder path = new StringBuilder("$");
         for (String component : components) {
@@ -615,11 +857,19 @@ public class DashboardMappingService {
         return path.toString();
     }
 
+    /**
+     * 生成指标选择器展示的字段说明。供 {@code settings} 使用。
+     *
+     * @param label 对外展示的标签
+     * @param code 业务编码
+     * @return 指标选择器展示的字段说明
+     */
     private String displayLabel(String label, String code) {
         if (label == null || label.isBlank()) return code;
         return label;
     }
 
+    /** 看板字段映射使用的已保存的偏好。 */
     private static final class StoredPreference {
         private final Map<DashboardMetricField, DashboardMapping.StoredMapping>
                 defaults = new EnumMap<>(DashboardMetricField.class);

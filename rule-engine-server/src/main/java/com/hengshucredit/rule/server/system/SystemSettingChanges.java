@@ -13,7 +13,12 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.function.Supplier;
 
-/** 只把表单位置和固定选项交给操作日志。自由文本、地址、凭据和快照都不进入审计上下文。 */
+/**
+ * 仅把变动字段位置和可公开的固定选项交给操作日志，自由文本、凭据和配置快照均不写入审计上下文。
+ *
+ * @param groupId 配置分组的稳定主键文本
+ * @param fields 已脱敏的变更项描述列表
+ */
 public record SystemSettingChanges(String groupId, List<String> fields) {
     private static final String ATTRIBUTE = SystemSettingChanges.class.getName();
     private static final Map<String, String> OPTIONS = Map.of(
@@ -21,6 +26,13 @@ public record SystemSettingChanges(String groupId, List<String> fields) {
             "SPARSE", "稀疏", "NORMAL", "标准", "DENSE", "密集",
             "STARTTLS", "STARTTLS", "TLS", "SSL / TLS");
 
+    /**
+     * 仅对品牌保存和治理请求比较有效与待应用配置。密码只比较摘要，结果暂存于当前请求。
+     *
+     * @param id 配置分组主键
+     * @param effective 按需读取原生效快照的回调
+     * @param proposed 待应用的配置快照
+     */
     static void capture(long id, Supplier<ResourceSnapshot> effective, ResourceSnapshot proposed) {
         if (!(RequestContextHolder.getRequestAttributes() instanceof ServletRequestAttributes attrs)) return;
         var request = attrs.getRequest();
@@ -81,24 +93,62 @@ public record SystemSettingChanges(String groupId, List<String> fields) {
         request.setAttribute(ATTRIBUTE, new SystemSettingChanges(Long.toString(id), List.copyOf(fields)));
     }
 
+    /**
+     * 取出可能缺失的嵌套配置用于逐项比较。
+     *
+     * @param raw 原始嵌套值
+     * @return 配置映射，非对象时为空映射
+     */
     private static Map<?, ?> map(Object raw) {
         return raw instanceof Map<?, ?> value ? value : Map.of();
     }
 
+    /**
+     * 比较外部结果码和说明文本，将未设置与空串视为相同。
+     *
+     * @param old 变更前的配置内容
+     * @param next 待应用的配置内容
+     * @param key 待比较的配置字段名
+     * @return 两个文本值是否有实际差异
+     */
     private static boolean changedText(Map<?, ?> old, Map<?, ?> next, String key) {
         return !Objects.toString(old.get(key), "").equals(Objects.toString(next.get(key), ""));
     }
 
+    /**
+     * 比较同名字段的原始取值，决定是否需要记录变更。
+     *
+     * @param old 变更前的配置内容
+     * @param next 待应用的配置内容
+     * @param key 待比较的配置字段名
+     * @return 该字段的值是否发生变化
+     */
     private static boolean changed(Map<?, ?> old, Map<?, ?> next, String key) {
         return !Objects.equals(old.get(key), next.get(key));
     }
 
+    /**
+     * 仅在值变化时追加字段名称，前后值都可安全展示时才记录选项变化。
+     *
+     * @param fields 待追加的变更描述列表
+     * @param old 变更前的配置内容
+     * @param next 待应用的配置内容
+     * @param key 待比较的配置字段名
+     * @param label 对应表单中的显示名称
+     */
     private static void field(List<String> fields, Map<?, ?> old, Map<?, ?> next, String key, String label) {
         if (!changed(old, next, key)) return;
         String from = display(key, old.get(key)), to = display(key, next.get(key));
         fields.add(from == null || to == null ? label : label + "（" + from + " → " + to + "）");
     }
 
+    /**
+     * 只格式化允许写入日志的开关、时长、百分比和枚举值。
+     *
+     * @param key 待比较的配置字段名
+     * @param value 该字段当前取值
+     * @return 安全展示的选项名，其他内容返回空
+     */
     private static String display(String key, Object value) {
         return switch (key) {
             case "singleSessionEnabled", "registrationEnabled", "passwordRecoveryEnabled", "watermarkEnabled", "enabled" ->
@@ -110,7 +160,15 @@ public record SystemSettingChanges(String groupId, List<String> fields) {
         };
     }
 
-    /** 按完整字段收尾，避免长列表被数据库摘要长度限制截断到半个字段。 */
+    /**
+     * 按完整字段收尾，长列表用总项数概括，避免数据库摘要截断到半个字段。
+     *
+     * @param request 携带控制台会话的HTTP请求
+     * @param targetId 本次操作目标分组主键文本
+     * @param action 审计动作说明
+     * @param limit 摘要最大字符数
+     * @return 符合目标分组的操作摘要，无匹配时返回原动作
+     */
     public static String summary(HttpServletRequest request, String targetId, String action, int limit) {
         if (!(request.getAttribute(ATTRIBUTE) instanceof SystemSettingChanges changes)
                 || !changes.groupId.equals(targetId)) return action;

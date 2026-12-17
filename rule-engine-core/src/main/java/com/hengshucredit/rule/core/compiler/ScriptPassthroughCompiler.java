@@ -24,6 +24,12 @@ public class ScriptPassthroughCompiler implements RuleCompiler {
 
     private final QLScriptAnalyzer scriptAnalyzer = new QLScriptAnalyzer();
 
+    /**
+     * 直接编译原始 QL 文本或脚本模型，未传项目上下文时跳过常量内联。
+     *
+     * @param modelJson 脚本原文或设计器 JSON
+     * @return 生成脚本或失败诊断
+     */
     @Override
     public CompileResult compile(String modelJson) {
         return compile(modelJson, null);
@@ -65,6 +71,11 @@ public class ScriptPassthroughCompiler implements RuleCompiler {
     /**
      * 通过 scriptVarRefs 中的 varId 解析常量，再用 refCode 定位语法树中的读取位置。
      * 只替换对应标识符，避免误改字符串、同名成员和函数名。对同名赋值或声明直接报错。
+     *
+     * @param script 待处理的原始脚本
+     * @param refs 设计器保存的字段引用列表
+     * @param varContext 按常量 ID 提供表达式的上下文
+     * @return 内联后的脚本，无常量引用或上下文时保留原文
      */
     private String inlineConstants(String script, JSONArray refs, VarContext varContext) {
         if (script == null || refs == null || refs.isEmpty() || varContext == null) return script;
@@ -86,6 +97,12 @@ public class ScriptPassthroughCompiler implements RuleCompiler {
         }
         var reads = new ArrayList<QLParser.VarIdContext>();
         tree.accept(new QLParserBaseVisitor<Void>() {
+            /**
+             * 记录常量标识符的读取位置，函数调用只继续访问实参，避免替换函数名。
+             *
+             * @param expression 当前变量或调用表达式
+             * @return 访问结果为 null，命中的位置写入外部列表
+             */
             @Override
             public Void visitVarIdExpr(QLParser.VarIdExprContext expression) {
                 if (expression.LPAREN() == null && expressions.containsKey(expression.varId().getText())) {
@@ -96,6 +113,13 @@ public class ScriptPassthroughCompiler implements RuleCompiler {
                 return null;
             }
 
+            /**
+             * 检查声明和写入位置，阻止脚本重新绑定与常量同名的标识符。
+             *
+             * @param binding 当前绑定位置
+             * @return 通过检查后返回 null
+             * @throws IllegalArgumentException 尝试覆盖已引用常量
+             */
             @Override
             public Void visitVarId(QLParser.VarIdContext binding) {
                 // 读取已由 visitVarIdExpr 处理，其余绑定位置不能写入或声明同名常量。
@@ -114,7 +138,13 @@ public class ScriptPassthroughCompiler implements RuleCompiler {
         return out.append(script, cursor, script.length()).toString();
     }
 
-    /** 显式指定结果时沿用脚本。否则按首次出现顺序收集不重复的公开输出名并追加结果映射。 */
+    /**
+     * 显式指定结果时沿用脚本。否则按首次出现顺序收集不重复的公开输出名并追加结果映射。
+     *
+     * @param script 已处理常量引用的脚本
+     * @return 保留显式结果或补入输出映射的脚本
+     * @throws IllegalArgumentException 脚本分析发现错误
+     */
     private String wrapResultIfNeeded(String script) {
         QLScriptAnalysis analysis = scriptAnalyzer.analyze(script);
         if (analysis.hasErrors()) {
@@ -134,6 +164,12 @@ public class ScriptPassthroughCompiler implements RuleCompiler {
         return wrapped.toString();
     }
 
+    /**
+     * 为编译失败提取第一条错误级诊断。
+     *
+     * @param analysis 脚本静态分析结果
+     * @return 错误码及说明，找不到时使用解析失败提示
+     */
     private String firstError(QLScriptAnalysis analysis) {
         return analysis.getDiagnostics().stream()
                 .filter(item -> "ERROR".equals(item.getSeverity()))

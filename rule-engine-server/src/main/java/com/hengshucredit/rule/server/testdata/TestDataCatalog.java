@@ -10,6 +10,7 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.dao.DataIntegrityViolationException;
 import java.util.*;
 
+/** 管理可见的生成规则、固定测试用例和示例字段绑定。查询与保存均按原始资源主键核对项目和权限。 */
 @Service
 @RequiredArgsConstructor
 public class TestDataCatalog {
@@ -18,6 +19,14 @@ public class TestDataCatalog {
     private final ConsoleResourceAccess access;
     private final ConsoleProjectAccess projects;
 
+    /**
+     * 显式选择生成规则时核实查看权限、项目与值类型。
+     *
+     * @param ruleId 可选的生成规则主键
+     * @param type 目标字段声明类型
+     * @param projectId 所属项目主键，全局资源为空
+     * @return 未指定规则或规则适用于目标字段时为真
+     */
     public boolean compatible(Long ruleId,String type,Long projectId) {
         if (ruleId == null) return true;
         requireRule(ruleId,"view");
@@ -25,6 +34,13 @@ public class TestDataCatalog {
                 .contains(MockRule.group(type));
     }
 
+    /**
+     * 为可绑定的固定用例构造统一投影，规则场景额外要求启用。
+     *
+     * @param kind 固定目录声明的资源类型
+     * @param includeInput 是否读取实际测试参数
+     * @return 带资源可见条件的用例查询
+     */
     private String exampleSource(TestResource kind, boolean includeInput) {
         if (kind.cases == null) throw new IllegalArgumentException("该资源没有固定测试用例");
         String owner = kind == TestResource.API ? "ds" : "r";
@@ -40,6 +56,14 @@ public class TestDataCatalog {
 
     private static final String EXAMPLE_SCOPE = "(scope='GLOBAL' OR (scope='PROJECT' AND projectId=? AND projectId>0))";
 
+    /**
+     * 在目标项目和全局范围内跨模块查询可用固定用例。
+     *
+     * @param projectId 所属项目主键，全局资源为空
+     * @param keyword 资源或用例检索词
+     * @param page 从1开始的页码
+     * @return 每页20条的候选用例与总数
+     */
     Map<String,Object> exampleCases(Long projectId, String keyword, int page) {
         var sources = Arrays.stream(TestResource.values()).filter(kind -> kind.cases != null)
                 .map(kind -> exampleSource(kind,false)).toList();
@@ -52,6 +76,14 @@ public class TestDataCatalog {
                         projectId,search,search,offset));
     }
 
+    /**
+     * 从原资源读取可用用例，停用、删除或越权时拒绝读取。
+     *
+     * @param kind 固定目录声明的资源类型
+     * @param id 固定测试用例主键
+     * @param projectId 所属项目主键，全局资源为空
+     * @return 资源名、用例名及输入参数
+     */
     Map<String,Object> exampleCase(TestResource kind, long id, Long projectId) {
         var rows = jdbc.queryForList("SELECT name,resourceName,paramsJson FROM ("+exampleSource(kind,true)
                 +") cases_ WHERE id=? AND "+EXAMPLE_SCOPE,Long.toString(id),projectId);
@@ -59,6 +91,14 @@ public class TestDataCatalog {
         return rows.get(0);
     }
 
+    /**
+     * 按保存的用例引用和 JSON 指针定位字段，核验当前可见性与目标类型。
+     *
+     * @param binding 包含用例类型与主键及字段指针的JSON
+     * @param type 目标字段声明类型
+     * @param projectId 所属项目主键，全局资源为空
+     * @return 适合填入示例的实际字段值
+     */
     com.fasterxml.jackson.databind.JsonNode caseValue(String binding, String type, Long projectId) {
         var ref = MockRule.parse(binding);
         if (!ref.path("pointer").isTextual() || !ref.path("id").asText().matches("[1-9][0-9]*"))
@@ -69,6 +109,16 @@ public class TestDataCatalog {
         return MockRule.checked(type,value);
     }
 
+    /**
+     * 检查示例模式与生成规则、用例绑定是否互斥且类型相容。
+     *
+     * @param mode 字段选择的示例来源模式
+     * @param ruleId 可选的生成规则主键
+     * @param type 目标字段声明类型
+     * @param projectId 所属项目主键，全局资源为空
+     * @param caseBinding 可选的固定用例字段引用
+     * @return 能否保留当前示例配置
+     */
     public boolean validExample(String mode, Long ruleId, String type, Long projectId, String caseBinding) {
         if ("CASE".equals(mode)) {
             if (ruleId != null || caseBinding == null) return false;
@@ -83,6 +133,11 @@ public class TestDataCatalog {
         };
     }
 
+    /**
+     * 按账户对内置和自定义规则分别授予的查看权限查询列表。
+     *
+     * @return 当前用户有权使用的生成规则
+     */
     List<MockRule> rules() {
         var scope = projects.current();
         return jdbc.query("SELECT m.*,p.project_name FROM rule_mock_rule m LEFT JOIN rule_project p ON p.id=m.project_id "
@@ -92,6 +147,12 @@ public class TestDataCatalog {
                         rs.getObject("project_id",Long.class),rs.getString("project_name"))).stream()
                 .filter(rule -> scope == null || scope.can((rule.builtin() ? "builtin-mock" : "mock") + ":view",rule.projectId())).toList();
     }
+    /**
+     * 按真实项目和内置标记决定所需权限，防止混用规则管理能力。
+     *
+     * @param id 生成规则主键
+     * @param action 需要校验的资源操作
+     */
     void requireRule(long id, String action) {
         if (projects.current() == null) return;
         var rules = jdbc.queryForList("SELECT project_id,seed_key FROM rule_mock_rule WHERE id=?",id);
@@ -101,9 +162,21 @@ public class TestDataCatalog {
         projects.requirePermission((rule.get("seed_key") == null ? "mock:" : "builtin-mock:") + action,project);
     }
 
+    /**
+     * 从已授权的规则中选出项目专属与全局条目。
+     *
+     * @param projectId 所属项目主键，全局资源为空
+     * @return 适用于当前项目的生成规则
+     */
     List<MockRule> rulesForProject(Long projectId) {
         return rules().stream().filter(rule -> rule.projectId() == null || rule.projectId().equals(projectId)).toList();
     }
+    /**
+     * 保存前验证项目和参数，带参数的 Faker 配置实际试生成，已有规则不得改变字段类型。
+     *
+     * @param id 生成规则主键，新建时为空
+     * @param rule 待校验或保存的生成规则
+     */
     @Transactional
     public void saveRule(Long id, MockRule rule) {
         Long projectId = rule.projectId();
@@ -125,6 +198,11 @@ public class TestDataCatalog {
                     rule.name(),rule.matchNames(),rule.generator(),rule.configJson(),id);
         }
     }
+    /**
+     * 按所属项目核验删除权限，保留内置或仍被字段引用的生成规则。
+     *
+     * @param id 待删除的自定义生成规则主键
+     */
     @Transactional
     public void removeRule(long id) {
         var owners = jdbc.queryForList("SELECT project_id FROM rule_mock_rule WHERE id=? FOR UPDATE",Long.class,id);
@@ -135,9 +213,24 @@ public class TestDataCatalog {
                 throw new IllegalArgumentException("内置规则需保留，或该规则已删除");
         } catch (DataIntegrityViolationException used) { throw new IllegalArgumentException("请先解除该规则的字段绑定"); }
     }
+    /**
+     * 为固定的资源表别名附加行级权限限制。
+     *
+     * @param kind 固定目录声明的资源类型
+     * @return 目录查询使用的可见性谓词
+     */
     private String visible(TestResource kind) {
         return "(" + policy.predicate(kind.table,"r") + ")";
     }
+    /**
+     * 分页查找某类资源或其固定用例，接口归属沿用真实数据源。
+     *
+     * @param kind 固定目录声明的资源类型
+     * @param cases 是否展开资源下的固定用例
+     * @param keyword 资源或用例检索词
+     * @param page 从1开始的页码
+     * @return 含总数和每页最多20项的查询结果
+     */
     Map<String,Object> page(TestResource kind, boolean cases, String keyword, int page) {
         if (cases && kind.cases == null) throw new IllegalArgumentException("该资源使用原配置保存样例");
         String owner = kind == TestResource.API ? "ds" : "r";
@@ -159,11 +252,35 @@ public class TestDataCatalog {
         return Map.of("total",Objects.requireNonNullElse(total,0L),"records",jdbc.queryForList("SELECT "+columns+from+where
                 +" ORDER BY "+(cases ? "c.id" : "r.id")+" DESC LIMIT 20 OFFSET ?",args.toArray()));
     }
+    /**
+     * 表示变量、模型或接口下的独立测试用例，按业务编码与所属资源保存。
+     *
+     * @param name 用例名称
+     * @param code 用例编码
+     * @param paramsJson 输入参数JSON对象
+     * @param expectedJson 预期断言JSON数组
+     * @param contextDefinitionId 变量用例可选的上下文规则主键
+     */
     public record ResourceCase(String name,String code,String paramsJson,String expectedJson,Long contextDefinitionId) { }
+    /**
+     * 拒绝走专用流程的规则用例和无用例表的资源，再按所属资源检查操作权限。
+     *
+     * @param kind 固定目录声明的资源类型
+     * @param owner 测试用例所属资源主键
+     * @param action 需要校验的资源操作
+     */
     private void caseAccess(TestResource kind,long owner,String action) {
         if (kind == TestResource.RULE || kind.cases == null) throw new IllegalArgumentException("请选择变量、模型或外数接口");
         access.require(kind.accessType,owner,action);
     }
+    /**
+     * 按资源和用例双重主键读取详情，避免取到其他资源的同号记录。
+     *
+     * @param kind 固定目录声明的资源类型
+     * @param owner 测试用例所属资源主键
+     * @param id 固定测试用例主键
+     * @return 用例的保存内容
+     */
     ResourceCase detail(TestResource kind,long owner,long id) {
         caseAccess(kind,owner,"view");
         var rows = jdbc.query("SELECT case_name,case_code,params_json,expected_json,"+(kind == TestResource.VARIABLE ? "context_definition_id" : "NULL")
@@ -172,6 +289,14 @@ public class TestDataCatalog {
         if (rows.isEmpty()) throw new IllegalArgumentException("用例已删除或不属于该资源");
         return rows.get(0);
     }
+    /**
+     * 校验编码、输入对象和断言路径及预期范围，写入变量用例前同步检查上下文规则可见性。
+     *
+     * @param kind 固定目录声明的资源类型
+     * @param owner 测试用例所属资源主键
+     * @param id 用例主键，新建时为空
+     * @param row 包含输入和断言的用例配置
+     */
     @Transactional
     public void saveCase(TestResource kind,long owner,Long id,ResourceCase row) {
         caseAccess(kind,owner,"edit");
@@ -206,6 +331,15 @@ public class TestDataCatalog {
                 throw new IllegalArgumentException("用例已删除");
         }
     }
+    /**
+     * 仅当原输入仍匹配时替换测试参数，保留已有断言和其他字段。
+     *
+     * @param kind 固定目录声明的资源类型
+     * @param owner 测试用例所属资源主键
+     * @param id 固定测试用例主键
+     * @param params 新的输入JSON对象
+     * @param original 编辑前读取的原始输入JSON
+     */
     @Transactional
     public void saveCaseInput(TestResource kind,long owner,long id,String params,String original) {
         caseAccess(kind,owner,"edit");
@@ -213,6 +347,13 @@ public class TestDataCatalog {
         if (jdbc.update("UPDATE "+kind.cases+" SET params_json=? WHERE "+kind.owner+"=? AND id=? AND params_json=CAST(? AS JSON)",
                 params,owner,id,original)==0) throw new IllegalArgumentException("用例已修改或删除，请刷新后再保存");
     }
+    /**
+     * 按资源主键与用例主键同时限定删除目标，要求所属资源编辑权限。
+     *
+     * @param kind 固定目录声明的资源类型
+     * @param owner 测试用例所属资源主键
+     * @param id 固定测试用例主键
+     */
     void removeCase(TestResource kind,long owner,long id) {
         caseAccess(kind,owner,"edit");
         jdbc.update("DELETE FROM "+kind.cases+" WHERE "+kind.owner+"=? AND id=?",owner,id);

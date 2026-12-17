@@ -54,12 +54,26 @@ public class TransferProjectSetService {
     @Resource private GovernanceApprovalService approvals;
     @Resource private ConsoleResourceAccess access;
 
+    /**
+     * 项目子包主动声明的名单演示记录，只允许写入本次新建且未跳过的项目名单。
+     *
+     * @param libraryKey 包内名单库的资源键
+     * @param itemType 名单内容类型
+     * @param itemContent 待添加的样例值
+     * @param reason 样例说明或加入原因
+     */
     public record ExampleRecord(String libraryKey, String itemType, String itemContent, String reason) { }
     @Resource private RuleRevisionMapper revisions;
 
     @Resource private ConsoleProjectAccess projectAccess;
     @Resource private RuleProjectMapper projectMapper;
 
+    /**
+     * 仅解析合集头部清单，供导入前选择项目成员。
+     *
+     * @param file 上传的项目合集归档
+     * @return 包含成员编码的清单
+     */
     Map<String,Object> inventory(java.nio.file.Path file) {
         try(var zip=new ZipInputStream(new java.io.BufferedInputStream(Files.newInputStream(file)))) {
             var manifest=JSON.readValue(read(zip,"project-set.json",64*1024),Manifest.class);
@@ -69,14 +83,63 @@ public class TransferProjectSetService {
         } catch(IOException e) { throw new IllegalArgumentException("读取项目合集清单失败",e); }
     }
 
+    /**
+     * 合集清单中的项目成员声明，读取子包时核对实际项目和文件摘要。
+     *
+     * @param code 项目编码
+     * @param sha256 原始子包的内容摘要
+     * @param records 明确附带的名单样例
+     * @param restorePublished 是否根据来源发布状态恢复发布步骤
+     */
     public record Member(String code, String sha256, List<ExampleRecord> records, boolean restorePublished) {
+        /**
+         * 固化子包身份与随包名单样例，未携带样例时使用空列表。
+         *
+         * @param code 项目成员编码
+         * @param sha256 子包完整内容摘要
+         * @param records 明确提供的名单样例
+         * @param restorePublished 是否保留来源发布意图
+         */
         public Member { records = records == null ? List.of() : List.copyOf(records); }
     }
+    /**
+     * 按顺序声明合集包含的全部子包，实际归档条目须与清单逐项匹配。
+     *
+     * @param format 受支持的合集格式标识
+     * @param projects 按归档排列的项目成员
+     */
     public record Manifest(String format, List<Member> projects) { }
+    /**
+     * 迁移血缘图中的包内关联，用于从依赖方追溯上游位置。
+     *
+     * @param targetKey 上游资源的包内键
+     * @param path 发生引用的字段路径或用例上下文
+     */
     public record LineageReference(String targetKey, String path) { }
+    /**
+     * 一个项目子包中参与血缘展示的资源节点。
+     *
+     * @param key 包内唯一资源键
+     * @param resourceCode 来源业务编码
+     * @param resourceType 资源类别
+     * @param sourceResourceId 源主键的字符串表示
+     * @param references 可定位到上游的包内引用列表
+     */
     public record LineageResource(String key, String resourceCode, String resourceType, String sourceResourceId,
                                   List<LineageReference> references) { }
+    /**
+     * 子包原始资源的依赖关系，用于展示导出起点和解释资源跳过原因。
+     *
+     * @param roots 本子包的导出起点
+     * @param resources 带引用路径的资源节点
+     */
     public record Lineage(List<String> roots, List<LineageResource> resources) {
+        /**
+         * 从包内引用、固定版本所属资源与用例上下文提取成员血缘。
+         *
+         * @param bundle 迁移资源清单、起点与警告
+         * @return 含根资源及各项依赖路径的成员血缘
+         */
         static Lineage from(TransferBundle bundle) {
             var index = TransferSelection.index(bundle.resources());
             return new Lineage(bundle.roots(), bundle.resources().stream().map(resource -> {
@@ -98,75 +161,262 @@ public class TransferProjectSetService {
             }).toList());
         }
     }
+    /**
+     * 预检或实际执行时未写入的资源，保留主动选择和依赖传播造成的跳过信息。
+     *
+     * @param sourceKey 源资源键
+     * @param resourceCode 原有业务编码
+     * @param reason 未执行的具体原因
+     * @param selected 该项是否原本在已选覆盖清单中
+     */
     public record SkippedResource(String sourceKey, String resourceCode, String reason, boolean selected) { }
+    /**
+     * 单个项目的预检或应用结果，汇总可执行范围、授权缺口、环境绑定和具体差异。
+     *
+     * @param code 成员项目编码
+     * @param resources 本次清单资源数
+     * @param settings 纳入处理的附属配置数
+     * @param exampleRecords 符合导入条件的名单样例数
+     * @param installationBound 是否提供了本机安装绑定
+     * @param issues 仍会阻止本项目写入的问题
+     * @param lineage 子包原始依赖关系
+     * @param functionUpdates 需更新的函数编码
+     * @param resourceUpdates 需更新的业务资源说明
+     * @param overwriteCandidates 可供确认的覆盖项
+     * @param skippedResources 因选择或依赖被跳过的资源
+     * @param overwriteWarnings 其他来源也指向同一目标时的提示
+     * @param reviewRows 带项目标识和环境复核状态的逐项明细
+     */
     public record Project(String code, int resources, int settings, int exampleRecords, boolean installationBound,
                           List<String> issues, Lineage lineage, List<String> functionUpdates, List<String> resourceUpdates,
                           List<TransferOverwriteCandidate> overwriteCandidates, List<SkippedResource> skippedResources, List<String> overwriteWarnings,
                           List<Map<String,Object>> reviewRows) {
+        /**
+         * 保留成员身份和配置数量，替换本次复核的处理结论。
+         *
+         * @param issues 阻断问题
+         * @param functionUpdates 待更新函数
+         * @param resourceUpdates 待更新资源
+         * @param candidates 可选择的覆盖项
+         * @param skipped 跳过的资源
+         * @param warnings 共享目标预警
+         * @return 含最新问题、覆盖和跳过明细的成员结果
+         */
         Project withOutcome(List<String> issues, List<String> functionUpdates, List<String> resourceUpdates,
                             List<TransferOverwriteCandidate> candidates, List<SkippedResource> skipped, List<String> warnings) {
             return new Project(code, resources, settings, exampleRecords, installationBound, issues, lineage,
                     functionUpdates, resourceUpdates, candidates, skipped, warnings, reviewRows);
         }
     }
+    /**
+     * 迁移后的可恢复交付步骤，使用资源与动作主键锁定实际导入的申请或修订。
+     *
+     * @param type 规则或实验类型
+     * @param code 展示用业务编码
+     * @param targetId 目标定义或实验主键
+     * @param actionId 规则修订 ID 或实验申请 ID
+     * @param digest 规则内容摘要或实验快照摘要
+     * @param lockVersion 供规则草稿并发核验的版本号
+     */
     public record Step(String type, String code, String targetId, String actionId, String digest, Integer lockVersion) { }
+    /**
+     * 整个项目合集的处理结果，区分预检就绪、已写入和仍需执行的发布步骤。
+     *
+     * @param digest 本次选择与目标状态的确认摘要
+     * @param projects 逐成员处理明细
+     * @param ready 本轮预检是否允许写入
+     * @param applied 本次或已恢复的导入是否完成资源写入
+     * @param publicationCount 计划继续发布的资源数量
+     * @param steps 可恢复的发布步骤
+     * @param deliveries 按用户逐项选择生成的后续交付明细
+     * @param resources 各成员实际写入或复用的资源结果
+     */
     public record Result(String digest, List<Project> projects, boolean ready, boolean applied, int publicationCount, List<Step> steps,
                          List<Map<String,Object>> deliveries, List<Map<String,Object>> resources) {
+        /**
+         * 构造尚未单独记录逐项交付与实际写入明细的合集结果。
+         *
+         * @param digest 本轮预检确认摘要
+         * @param projects 各成员处理结论
+         * @param ready 是否可执行导入
+         * @param applied 是否已有导入结果
+         * @param publicationCount 需发布的资源数量
+         * @param steps 后续发布步骤
+         */
         public Result(String digest,List<Project> projects,boolean ready,boolean applied,int publicationCount,List<Step> steps) {
             this(digest,projects,ready,applied,publicationCount,steps,List.of(),List.of());
         }
     }
+    /**
+     * 从同一账户的成功导入记录恢复的成员处理结果，供中断后继续发布。
+     *
+     * @param confirmation 原确认摘要
+     * @param selectionDigest 原覆盖选择摘要
+     * @param steps 先前登记的发布步骤
+     * @param functionUpdates 当时更新的函数
+     * @param resourceUpdates 当时更新的业务资源
+     * @param skippedResources 原导入跳过的资源明细
+     */
     record Prior(String confirmation, String selectionDigest, List<Step> steps, List<String> functionUpdates, List<String> resourceUpdates,
                  List<SkippedResource> skippedResources) { }
+    /**
+     * 已完成预检、等待同一事务写入的成员，保留独立的选择和附件位置。
+     *
+     * @param member 成员的原始清单声明
+     * @param archive 通过摘要核对的临时子包路径
+     * @param options 本成员实际应用的导入选项
+     * @param profile 按子包装入的本机凭据绑定
+     * @param published 本成员需要继续发布的资源键与编码
+     * @param overwrites 本次确认的源键与覆盖目标键
+     * @param skipped 当前决定跳过的资源键集合
+     */
     private record Pending(Member member, java.nio.file.Path archive, TransferImportOptions options,
                            TransferInstallationBindings.Profile profile, Map<String,String> published,
                            Map<String,String> overwrites, java.util.Set<String> skipped) { }
+    /**
+     * 发现多个成员拟更新同一目标时用于核对内容一致性的记录。
+     *
+     * @param member 项目成员标识
+     * @param resourceCode 提出变更的来源编码
+     * @param signature 改写为目标身份后的配置签名
+     * @param active 该更新是否实际入选
+     */
     private record SharedChange(String member, String resourceCode, String signature, boolean active) { }
 
+    /**
+     * 按保留既有函数的缺省策略预检项目合集。
+     *
+     * @param file 上传的项目合集归档
+     * @return 本轮确认摘要、各成员结论及可用的后续发布步骤
+     */
     @Transactional(readOnly = true)
     public Result preview(MultipartFile file) { return preview(file, false); }
 
+    /**
+     * 在预检中选择是否更新函数，默认不绑定已有项目。
+     *
+     * @param file 上传的项目合集归档
+     * @param updateFunctions 是否允许更新目标函数
+     * @return 本轮确认摘要、各成员结论及可用的后续发布步骤
+     */
     @Transactional(readOnly = true)
     public Result preview(MultipartFile file, boolean updateFunctions) { return preview(file, updateFunctions, Map.of()); }
 
+    /**
+     * 根据成员到真实项目 ID 的绑定预检新增或更新。
+     *
+     * @param file 上传的项目合集归档
+     * @param updateFunctions 是否允许更新目标函数
+     * @param setTargets 项目合集中各成员对应的目标项目
+     * @return 本轮确认摘要、各成员结论及可用的后续发布步骤
+     */
     @Transactional(readOnly = true)
     public Result preview(MultipartFile file, boolean updateFunctions, Map<String,Long> setTargets) {
         return preview(file, updateFunctions, setTargets, null);
     }
 
+    /**
+     * 预览按成员确认的覆盖项，默认随包核对固定用例。
+     *
+     * @param file 上传的项目合集归档
+     * @param updateFunctions 是否允许更新目标函数
+     * @param setTargets 项目合集中各成员对应的目标项目
+     * @param selections 按成员编码隔离的覆盖选择
+     * @return 本轮确认摘要、各成员结论及可用的后续发布步骤
+     */
     @Transactional(readOnly = true)
     public Result preview(MultipartFile file, boolean updateFunctions, Map<String,Long> setTargets,
                           Map<String,Map<String,String>> selections) {
         return preview(file, updateFunctions, setTargets, selections, false);
     }
 
+    /**
+     * 以只读方式核实合集完整性、项目权限、覆盖计划和测试用例选择。
+     *
+     * @param file 上传的项目合集归档
+     * @param updateFunctions 是否允许更新目标函数
+     * @param setTargets 项目合集中各成员对应的目标项目
+     * @param selections 按成员编码隔离的覆盖选择
+     * @param skipTestCases 是否跳过随包携带的固定用例
+     * @return 本轮确认摘要、各成员结论及可用的后续发布步骤
+     */
     @Transactional(readOnly = true)
     public Result preview(MultipartFile file, boolean updateFunctions, Map<String,Long> setTargets,
                           Map<String,Map<String,String>> selections, boolean skipTestCases) {
         return process(file, null, null, updateFunctions, setTargets, selections, skipTestCases);
     }
 
+    /**
+     * 按确认摘要应用项目合集，默认沿用目标函数。
+     *
+     * @param file 上传的项目合集归档
+     * @param digest 合集内容与已选操作的确认摘要
+     * @param actor 当前操作人标识
+     * @return 本轮确认摘要、各成员结论及可用的后续发布步骤
+     */
     @Transactional
     public Result apply(MultipartFile file, String digest, String actor) {
         return apply(file, digest, actor, false);
     }
 
+    /**
+     * 按已确认的函数更新选项执行合集导入。
+     *
+     * @param file 上传的项目合集归档
+     * @param digest 合集内容与已选操作的确认摘要
+     * @param actor 当前操作人标识
+     * @param updateFunctions 是否允许更新目标函数
+     * @return 本轮确认摘要、各成员结论及可用的后续发布步骤
+     */
     @Transactional
     public Result apply(MultipartFile file, String digest, String actor, boolean updateFunctions) {
         return apply(file, digest, actor, updateFunctions, Map.of());
     }
 
+    /**
+     * 依据确认的项目绑定执行导入，未绑定成员按新项目处理。
+     *
+     * @param file 上传的项目合集归档
+     * @param digest 合集内容与已选操作的确认摘要
+     * @param actor 当前操作人标识
+     * @param updateFunctions 是否允许更新目标函数
+     * @param setTargets 项目合集中各成员对应的目标项目
+     * @return 本轮确认摘要、各成员结论及可用的后续发布步骤
+     */
     @Transactional
     public Result apply(MultipartFile file, String digest, String actor, boolean updateFunctions, Map<String,Long> setTargets) {
         return apply(file, digest, actor, updateFunctions, setTargets, null);
     }
 
+    /**
+     * 仅应用本次按成员确认的覆盖项及其可执行依赖。
+     *
+     * @param file 上传的项目合集归档
+     * @param digest 合集内容与已选操作的确认摘要
+     * @param actor 当前操作人标识
+     * @param updateFunctions 是否允许更新目标函数
+     * @param setTargets 项目合集中各成员对应的目标项目
+     * @param selections 按成员编码隔离的覆盖选择
+     * @return 本轮确认摘要、各成员结论及可用的后续发布步骤
+     */
     @Transactional
     public Result apply(MultipartFile file, String digest, String actor, boolean updateFunctions, Map<String,Long> setTargets,
                         Map<String,Map<String,String>> selections) {
         return apply(file, digest, actor, updateFunctions, setTargets, selections, false);
     }
 
+    /**
+     * 强制提供预检摘要后按同一组目标、覆盖和用例策略执行导入。
+     *
+     * @param file 上传的项目合集归档
+     * @param digest 合集内容与已选操作的确认摘要
+     * @param actor 当前操作人标识
+     * @param updateFunctions 是否允许更新目标函数
+     * @param setTargets 项目合集中各成员对应的目标项目
+     * @param selections 按成员编码隔离的覆盖选择
+     * @param skipTestCases 是否跳过随包携带的固定用例
+     * @return 本轮确认摘要、各成员结论及可用的后续发布步骤
+     */
     @Transactional
     public Result apply(MultipartFile file, String digest, String actor, boolean updateFunctions, Map<String,Long> setTargets,
                         Map<String,Map<String,String>> selections, boolean skipTestCases) {
@@ -174,6 +424,18 @@ public class TransferProjectSetService {
         return process(file, digest, actor, updateFunctions, setTargets, selections, skipTestCases);
     }
 
+    /**
+     * 将上传文件与大小传入合集处理流程，读取失败时转为明确的参数错误。
+     *
+     * @param file 上传的项目合集归档
+     * @param expected 已确认的预检摘要，预览时传空
+     * @param actor 当前操作人标识
+     * @param updateFunctions 是否允许更新目标函数
+     * @param setTargets 项目合集中各成员对应的目标项目
+     * @param selections 按成员编码隔离的覆盖选择
+     * @param skipTestCases 是否跳过随包携带的固定用例
+     * @return 本轮确认摘要、各成员结论及可用的后续发布步骤
+     */
     private Result process(MultipartFile file, String expected, String actor, boolean updateFunctions, Map<String,Long> setTargets,
                            Map<String,Map<String,String>> selections, boolean skipTestCases) {
         try {
@@ -183,16 +445,61 @@ public class TransferProjectSetService {
         }
     }
 
+    /**
+     * 从输入流预检或应用合集，兼容仅使用按成员覆盖选项的请求。
+     *
+     * @param input 原始合集ZIP输入流
+     * @param size 原始文件字节数
+     * @param expected 已确认的预检摘要，预览时传空
+     * @param actor 当前操作人标识
+     * @param updateFunctions 是否允许更新目标函数
+     * @param setTargets 项目合集中各成员对应的目标项目
+     * @param selections 按成员编码隔离的覆盖选择
+     * @param skipTestCases 是否跳过随包携带的固定用例
+     * @param progress 接收阶段进度和说明的回调
+     * @return 本轮确认摘要、各成员结论及可用的后续发布步骤
+     */
     Result process(java.io.InputStream input, long size, String expected, String actor, boolean updateFunctions,
                    Map<String,Long> setTargets, Map<String,Map<String,String>> selections, boolean skipTestCases, TransferProgress progress) {
         return process(input,size,expected,actor,updateFunctions,setTargets,selections,skipTestCases,progress,null);
     }
 
+    /**
+     * 在合集处理过程中应用逐资源确认决定，无需单独收集原包清单。
+     *
+     * @param input 原始合集ZIP输入流
+     * @param size 原始文件字节数
+     * @param expected 已确认的预检摘要，预览时传空
+     * @param actor 当前操作人标识
+     * @param updateFunctions 是否允许更新目标函数
+     * @param setTargets 项目合集中各成员对应的目标项目
+     * @param selections 按成员编码隔离的覆盖选择
+     * @param skipTestCases 是否跳过随包携带的固定用例
+     * @param progress 接收阶段进度和说明的回调
+     * @param decisions 逐项确认的导入动作与交付方式
+     * @return 本轮确认摘要、各成员结论及可用的后续发布步骤
+     */
     Result process(java.io.InputStream input, long size, String expected, String actor, boolean updateFunctions,
                    Map<String,Long> setTargets, Map<String,Map<String,String>> selections, boolean skipTestCases, TransferProgress progress, TransferImportDecisions decisions) {
         return process(input,size,expected,actor,updateFunctions,setTargets,selections,skipTestCases,progress,decisions,null);
     }
 
+    /**
+     * 逐个验证成员身份、长度和摘要，在首次写入前冻结所有成员的目标及差异。未提供确认摘要时仅返回预检结果。
+     *
+     * @param input 原始合集ZIP输入流
+     * @param size 原始文件字节数
+     * @param expected 已确认的预检摘要，预览时传空
+     * @param actor 当前操作人标识
+     * @param updateFunctions 是否允许更新目标函数
+     * @param setTargets 项目合集中各成员对应的目标项目
+     * @param selections 按成员编码隔离的覆盖选择
+     * @param skipTestCases 是否跳过随包携带的固定用例
+     * @param progress 接收阶段进度和说明的回调
+     * @param decisions 逐项确认的导入动作与交付方式
+     * @param inventory 按成员收集原包条目的清单
+     * @return 本轮确认摘要、各成员结论及可用的后续发布步骤
+     */
     Result process(java.io.InputStream input, long size, String expected, String actor, boolean updateFunctions,
                    Map<String,Long> setTargets, Map<String,Map<String,String>> selections, boolean skipTestCases,
                    TransferProgress progress, TransferImportDecisions decisions, TransferPackageInventory inventory) {
@@ -372,6 +679,13 @@ public class TransferProjectSetService {
         }
     }
 
+    /**
+     * 对不同成员写向同一目标的配置进行交叉核对，确认后仍有内容差异时加入阻断原因。
+     *
+     * @param changes 按目标归组的候选变化
+     * @param projects 原地更新警告和问题的成员列表
+     * @param confirmed 是否已收到明确的覆盖选择
+     */
     private static void checkSharedTargets(Map<String,List<SharedChange>> changes, List<Project> projects, boolean confirmed) {
         var warnings = new LinkedHashMap<String,List<String>>();
         var blockers = new LinkedHashMap<String,List<String>>();
@@ -398,11 +712,28 @@ public class TransferProjectSetService {
         }
     }
 
+    /**
+     * 对共享目标比较各成员的期望配置签名。
+     *
+     * @param changes 指向同一目标的更新集合
+     * @return 不足两项或签名明确且相同时为 true
+     */
     private static boolean equivalent(List<SharedChange> changes) {
         return changes.size() < 2 || changes.get(0).signature() != null
                 && changes.stream().allMatch(change -> changes.get(0).signature().equals(change.signature()));
     }
 
+    /**
+     * 从相同确认记录恢复整套成员的发布步骤，拒绝部分匹配导致重复写入。
+     *
+     * @param pending 已通过归档校验的成员
+     * @param projects 当前预检的项目结果
+     * @param digest 合集内容与已选操作的确认摘要
+     * @param selectionDigest 成员覆盖选择的摘要
+     * @param expected 已确认的预检摘要，预览时传空
+     * @param discover 是否允许发现旧的成功导入记录
+     * @return 恢复出的已导入结果，无匹配记录时为 null
+     */
     private Result recover(List<Pending> pending, List<Project> projects, String digest, String selectionDigest,
                            String expected, boolean discover) {
         var restored = new ArrayList<Project>();
@@ -426,10 +757,23 @@ public class TransferProjectSetService {
         return new Result(first.confirmation(), restored, false, true, steps.size(), steps);
     }
 
+    /**
+     * 对比提交与当前确认摘要，阻止使用过期选项写入。
+     *
+     * @param expected 已确认的预检摘要，预览时传空
+     * @param actual 根据本轮目标与差异计算的实际确认摘要
+     */
     private static void verifyConfirmation(String expected, String actual) {
         if (expected != null && !expected.equals(actual)) throw new IllegalArgumentException("合集选项或目标更新清单已变化，请重新预检");
     }
 
+    /**
+     * 检查实际覆盖的目标是否与成员方案一致，防止跨成员将不同内容写到同一目标。
+     *
+     * @param applied 本成员的实际导入回执
+     * @param selected 已确认的源键与目标键
+     * @param updatedTargets 已被其他成员写入的目标集合
+     */
     private static void checkAppliedUpdates(Map<String,Object> applied, Map<String,String> selected, java.util.Set<String> updatedTargets) {
         for (Object raw : (List<?>)applied.get("resources")) {
             var row = (Map<?,?>)raw;
@@ -444,18 +788,38 @@ public class TransferProjectSetService {
         }
     }
 
+    /**
+     * 集中管理一轮项目合集处理中的临时子包文件，退出读取或导入作用域时统一清理。
+     */
     private static final class MemberFiles implements AutoCloseable {
         private final List<java.nio.file.Path> paths = new ArrayList<>();
+        /**
+         * 创建用于校验和重复读取子包的临时 ZIP 并登记待清理路径。
+         *
+         * @return 新建的临时文件路径
+         * @throws IOException 文件创建失败
+         */
         java.nio.file.Path create() throws IOException {
             var file = Files.createTempFile("tianshu-project-set-", ".zip");
             paths.add(file);
             return file;
         }
+        /**
+         * 处理结束后清理本次登记的所有子包临时文件。
+         *
+         * @throws IOException 临时文件删除失败
+         */
         @Override public void close() throws IOException {
             for (var path : paths) Files.deleteIfExists(path);
         }
     }
 
+    /**
+     * 核对目标项目的导入权限和存续状态，执行阶段可锁定目标行。
+     *
+     * @param id 绑定的目标项目 ID
+     * @param lock 是否为后续写入锁定目标记录
+     */
     void requireTarget(long id, boolean lock) {
         access.requirePermission("PROJECT", id, "transfer:import");
         var query = new QueryWrapper<RuleProject>().select("id", "status").eq("id", id);
@@ -465,6 +829,15 @@ public class TransferProjectSetService {
             throw new IllegalArgumentException("目标项目不存在或已删除，ID=" + id);
     }
 
+    /**
+     * 根据是否指定既有目标，为当前子包创建独立的项目和资源绑定选项。
+     *
+     * @param member 当前成员的来源编码、摘要和样例配置
+     * @param bundle 迁移资源清单、起点与警告
+     * @param target 已选择的目标项目主键，未指定时创建项目
+     * @param updateFunctions 是否允许更新目标函数
+     * @return 面向当前成员的新建或更新配置
+     */
     private static TransferImportOptions memberOptions(Member member, TransferBundle bundle, Long target, boolean updateFunctions) {
         if (target == null)
             return new TransferImportOptions(null, "PROJECT", "REUSE", "REUSE", "", true, member.code(), null, Map.of())
@@ -483,6 +856,19 @@ public class TransferProjectSetService {
                 Map.of(member.code(), target));
     }
 
+    /**
+     * 汇总成员权限、环境、冲突和附属项，核实归属并收集后续可确认的覆盖目标。
+     *
+     * @param member 当前成员的来源编码、摘要和样例配置
+     * @param preview 本成员的资源预检结果
+     * @param profile 本机安装覆盖配置
+     * @param bundle 迁移资源清单、起点与警告
+     * @param updateFunctions 是否允许更新目标函数
+     * @param updateProject 是否更新已存在项目
+     * @param skipped 跳过的资源键集合
+     * @param selection 用户确认的覆盖项目及对应令牌
+     * @return 单个项目的预检结论
+     */
     private static Project summarize(Member member, Map<String,Object> preview, TransferInstallationBindings.Profile profile,
                                      TransferBundle bundle, boolean updateFunctions, boolean updateProject, java.util.Set<String> skipped,
                                      Map<String,String> selection) {
@@ -559,6 +945,15 @@ public class TransferProjectSetService {
                 }).toList());
     }
 
+    /**
+     * 从预览或实际导入明细中提取跳过原因，并关联原始业务编码。
+     *
+     * @param rows 预检或写入结果行
+     * @param lineage 本成员原始依赖关系
+     * @param selection 用户确认的覆盖项目及对应令牌
+     * @param applied 是否按实际导入回执读取
+     * @return 被跳过的资源及原始选择情况
+     */
     private static List<SkippedResource> skippedResources(List<?> rows, Lineage lineage, Map<String,String> selection, boolean applied) {
         var codes = new LinkedHashMap<String,String>();
         for (var item : lineage.resources()) codes.put(item.key(), item.resourceCode());
@@ -573,7 +968,17 @@ public class TransferProjectSetService {
         return skipped;
     }
 
-    /** 只从当前账号的真实成功导入记录恢复，不按可变项目编码猜测目标。 */
+    /**
+     * 只从当前账号的真实成功导入记录恢复，不按可变项目编码猜测目标。
+     *
+     * @param setDigest 合集与选项摘要
+     * @param memberDigest 成员归档摘要
+     * @param target 已绑定的目标项目主键
+     * @param selectionDigest 成员覆盖选择的摘要
+     * @param expected 已确认的预检摘要，预览时传空
+     * @param discover 是否允许发现旧的成功导入记录
+     * @return 对应成员先前保存的步骤和更新信息，找不到时为空
+     */
     Prior previousSteps(String setDigest, String memberDigest, Long target, String selectionDigest, String expected, boolean discover) {
         var scope = projectAccess.current();
         if (scope == null || scope.userId() == null) return null;
@@ -606,10 +1011,23 @@ public class TransferProjectSetService {
                         ? skipped.stream().map(value -> JSON.convertValue(value, SkippedResource.class)).toList() : List.of());
     }
 
+    /**
+     * 将预检结果中的提示或编码数组转换为文本列表。
+     *
+     * @param value 待检查的字段值
+     * @return 按原序排列的文本，非列表时为空
+     */
     private static List<String> labels(Object value) {
         return value instanceof List<?> list ? list.stream().map(String::valueOf).toList() : List.of();
     }
 
+    /**
+     * 根据实际目标、修订和审批主键对齐已审决定，补入交付方式和覆盖授权标记。
+     *
+     * @param applied 当前成员实际写入结果
+     * @param options 目标范围、逐项策略和显式绑定等导入选项
+     * @return 可逐步执行的已确认交付明细
+     */
     List<Map<String,Object>> reviewedSteps(Map<String,Object> applied,TransferImportOptions options) {
         var requested=new LinkedHashMap<String,String>();
         for(Object value:(List<?>)applied.getOrDefault("resources",List.of())) {
@@ -634,6 +1052,13 @@ public class TransferProjectSetService {
         return result;
     }
 
+    /**
+     * 仅为需要继续发布的实验草稿和本次写入的规则修订建立步骤，冻结摘要与乐观锁版本。
+     *
+     * @param applied 当前成员的导入回执
+     * @param requested 需要继续发布的源资源键与编码
+     * @return 已确认身份的待发布步骤
+     */
     List<Step> publicationSteps(Map<String,Object> applied, Map<String,String> requested) {
         List<Step> steps = new ArrayList<>();
         for (Object value : (List<?>)applied.get("resources")) {
@@ -662,6 +1087,14 @@ public class TransferProjectSetService {
         return steps;
     }
 
+    /**
+     * 只向本次新建的项目名单写入明确提供的样例，逐项核对权限并通过名单批次审批。
+     *
+     * @param member 当前成员的来源编码、摘要和样例配置
+     * @param result 包含源键与真实名单主键的导入回执
+     * @param actor 当前操作人标识
+     * @param skipped 本轮跳过的名单资源键
+     */
     private void addExamples(Member member, Map<String,Object> result, String actor, java.util.Set<String> skipped) {
         if (member.records().isEmpty()) return;
         var created = new LinkedHashMap<String,Long>();
@@ -694,12 +1127,23 @@ public class TransferProjectSetService {
         }
     }
 
+    /**
+     * 为成员归档流式核验创建独立的 SHA-256 摘要计算器。
+     *
+     * @return 尚未输入数据的新摘要实例
+     */
     private static MessageDigest sha256() {
         try { return MessageDigest.getInstance("SHA-256"); }
         catch (java.security.NoSuchAlgorithmException impossible) { throw new IllegalStateException(impossible); }
     }
 
-    /** 已提交的旧方案复用受限 ZIP 读取器，仅恢复原始包清单，不再对当前生产数据执行预检。 */
+    /**
+     * 已提交的旧方案复用受限 ZIP 读取器，仅恢复原始包清单，不再对当前生产数据执行预检。
+     *
+     * @param archive 原始迁移文件
+     * @param inventory 按成员收集原包条目的清单
+     * @throws IOException 历史合集或成员文件读取失败
+     */
     static void restoreInventory(java.nio.file.Path archive, TransferPackageInventory inventory) throws IOException {
         try (var files = new MemberFiles(); var zip = new ZipInputStream(new java.io.BufferedInputStream(Files.newInputStream(archive)))) {
             byte[] header = read(zip,"project-set.json",64 * 1024);
@@ -720,6 +1164,15 @@ public class TransferProjectSetService {
         }
     }
 
+    /**
+     * 按清单顺序读取下一个条目并验证路径、压缩方式及声明长度。
+     *
+     * @param zip 处于当前读取位置的ZIP输入流
+     * @param path 预期的相对归档路径
+     * @param limit 当前条目允许的最大字节数
+     * @return 通过检查的归档条目
+     * @throws IOException 无法读取 ZIP 条目
+     */
     private static ZipEntry checkedEntry(ZipInputStream zip, String path, int limit) throws IOException {
         ZipEntry entry = zip.getNextEntry();
         if (entry == null || !Objects.equals(entry.getName(), path) || entry.getMethod() != ZipEntry.STORED
@@ -728,6 +1181,15 @@ public class TransferProjectSetService {
         return entry;
     }
 
+    /**
+     * 按已核准的声明长度读取整个条目并拒绝截断或多余字节。
+     *
+     * @param zip 处于当前读取位置的ZIP输入流
+     * @param path 预期的相对归档路径
+     * @param limit 当前条目允许的最大字节数
+     * @return 条目的原始字节
+     * @throws IOException 无法读取归档内容
+     */
     private static byte[] read(ZipInputStream zip, String path, int limit) throws IOException {
         ZipEntry entry = checkedEntry(zip, path, limit);
         byte[] bytes = new byte[(int) entry.getSize()];

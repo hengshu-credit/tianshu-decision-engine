@@ -9,17 +9,49 @@ import java.util.function.BiPredicate;
 
 /** 顺序 N 步协议；已完成步骤不会因后续失败被重新执行。所有等待共享调用截止时间。 */
 public final class ExternalApiWorkflow {
+    /** 定义外数接口工作流中传输的调用约定。 */
     @FunctionalInterface public interface Transport {
+        /**
+         * 构造当前步骤实际发送的请求。
+         *
+         * @param step 当前执行步骤
+         * @param context 本次调用的上下文
+         * @return 当前步骤实际发送的请求
+         */
         Map<String, Object> request(JSONObject step, Map<String, Object> context);
     }
+    /** 仅提供静态操作，禁止外部实例化。 */
     private ExternalApiWorkflow() { }
 
+    /**
+     * 按协议顺序执行步骤，恢复时复用已确认的调用结果。调用入口见 {@code ExternalApiInvokeService.doInvoke}。
+     *
+     * @param specification 规范
+     * @param input 供本次处理读取的输入字段
+     * @param transport 传输
+     * @param callbacks 回调
+     * @param condition 条件
+     * @return 以输出字段名为键的执行结果
+     * @throws java.util.concurrent.TimeoutException 本次请求已超过等待时限
+     */
     public static Map<String, Object> execute(JSONObject specification, Map<String, Object> input,
             Transport transport, ExternalApiCallbackStore callbacks,
             BiPredicate<Object, Map<String, Object>> condition) throws java.util.concurrent.TimeoutException {
         return execute(specification, input, transport, callbacks, condition, (step, response) -> { });
     }
 
+    /**
+     * 按协议顺序执行步骤，恢复时复用已确认的调用结果。调用入口见 {@code ExternalApiInvokeService.doInvoke}。
+     *
+     * @param specification 规范
+     * @param input 供本次处理读取的输入字段
+     * @param transport 传输
+     * @param callbacks 回调
+     * @param condition 条件
+     * @param observer 观察器
+     * @return 以输出字段名为键的执行结果
+     * @throws java.util.concurrent.TimeoutException 本次请求已超过等待时限
+     */
     public static Map<String, Object> execute(JSONObject specification, Map<String, Object> input,
             Transport transport, ExternalApiCallbackStore callbacks,
             BiPredicate<Object, Map<String, Object>> condition,
@@ -27,7 +59,19 @@ public final class ExternalApiWorkflow {
         return execute(specification, input, transport, callbacks, condition, observer, null);
     }
 
-    /** 从已完成步骤检查点恢复；恢复时跳过提交过的步骤，只继续当前等待步骤。 */
+    /**
+     * 从已完成步骤检查点恢复；恢复时跳过提交过的步骤，只继续当前等待步骤。
+     *
+     * @param specification 规范
+     * @param input 供本次处理读取的输入字段
+     * @param transport 传输
+     * @param callbacks 回调
+     * @param condition 条件
+     * @param observer 观察器
+     * @param resume 恢复
+     * @return 以输出字段名为键的执行结果
+     * @throws java.util.concurrent.TimeoutException 本次请求已超过等待时限
+     */
     @SuppressWarnings("unchecked")
     public static Map<String, Object> execute(JSONObject specification, Map<String, Object> input,
             Transport transport, ExternalApiCallbackStore callbacks,
@@ -37,6 +81,20 @@ public final class ExternalApiWorkflow {
         return execute(specification, input, transport, callbacks, condition, observer, resume, null);
     }
 
+    /**
+     * 按协议顺序执行步骤，恢复时复用已确认的调用结果。调用入口见 {@code ExternalApiInvokeService.doInvoke}。
+     *
+     * @param specification 规范
+     * @param input 供本次处理读取的输入字段
+     * @param transport 传输
+     * @param callbacks 回调
+     * @param condition 条件
+     * @param observer 观察器
+     * @param resume 恢复
+     * @param persist 接收处理结果的回调
+     * @return 当前结果
+     * @throws java.util.concurrent.TimeoutException 本次请求已超过等待时限
+     */
     static Map<String, Object> execute(JSONObject specification, Map<String, Object> input,
             Transport transport, ExternalApiCallbackStore callbacks, BiPredicate<Object, Map<String, Object>> condition,
             java.util.function.BiConsumer<JSONObject, Map<String, Object>> observer, Map<String, Object> resume,
@@ -200,6 +258,15 @@ public final class ExternalApiWorkflow {
         }
     }
 
+    /**
+     * 记录已成功完成的步骤和可以安全恢复的取值。供 {@code execute} 使用。
+     *
+     * @param step 当前执行步骤
+     * @param results 结果
+     * @param registrations 注册信息
+     * @param callbacks 回调
+     * @return 包含{@code kind}、{@code stepId}、{@code results}、{@code registrations}等字段的映射
+     */
     private static Map<String,Object> checkpoint(String step, Map<String,Object> results, Map<String,String> registrations,
                                                  Map<String,Object> callbacks) {
         var point = new LinkedHashMap<String,Object>();
@@ -211,10 +278,17 @@ public final class ExternalApiWorkflow {
         return point;
     }
 
+    /** 表示当前回调不能作为本次试算的有效结果。 */
     static final class CallbackRejected extends IllegalStateException {
+        /**
+         * 构造回调拒绝异常，供外数接口工作流使用。
+         *
+         * @param stepId 步骤标识
+         */
         CallbackRejected(String stepId) { super("回调步骤返回失败状态: " + stepId); }
     }
 
+    /** 标记仍需等待外部结果的调用。 */
     public static final class PendingException extends RuntimeException {
         private final String stepId;
         private final Map<String, Object> results;
@@ -222,6 +296,16 @@ public final class ExternalApiWorkflow {
         private final Map<String, Object> callbacks;
         private final boolean resumableRead;
 
+        /**
+         * 保留失败原因和相关上下文，供调用方识别异常并决定后续处理方式。
+         *
+         * @param stepId 步骤标识
+         * @param results 结果
+         * @param registrations 注册信息
+         * @param callbacks 回调
+         * @param resumableRead 是否可恢复的读取
+         * @param cause 捕获的{@code Throwable}，用于保留原始失败原因
+         */
         private PendingException(String stepId, Map<String, Object> results,
                                  Map<String, String> registrations, Map<String, Object> callbacks,
                                  boolean resumableRead, Throwable cause) {
@@ -233,6 +317,11 @@ public final class ExternalApiWorkflow {
             this.resumableRead = resumableRead;
         }
 
+        /**
+         * 将步骤执行现场转换为检查点可保存的字段。
+         *
+         * @return 当前结果
+         */
         public Map<String, Object> toMap() {
             Map<String, Object> result = new LinkedHashMap<>();
             result.put("kind", "WORKFLOW");
@@ -245,6 +334,13 @@ public final class ExternalApiWorkflow {
         }
     }
 
+    /**
+     * 在总截止时间内等待下一次检查。供 {@code execute} 使用。
+     *
+     * @param milliseconds 毫秒
+     * @throws IllegalStateException 外数链路等待已中断
+     * @throws java.util.concurrent.TimeoutException 本次请求已超过等待时限
+     */
     private static void pause(long milliseconds) throws java.util.concurrent.TimeoutException {
         RequestDeadlineContext.check();
         try {

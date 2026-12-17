@@ -14,6 +14,11 @@ import java.util.Set;
 import java.util.function.BiConsumer;
 import java.util.function.Function;
 
+/**
+ * 单表资源的治理实现，使用可配置的身份、状态和字段约束统一处理快照、凭据及生命周期写入。
+ *
+ * @param <T> 当前适配器管理的业务实体类型
+ */
 public class SimpleEntityGovernedResourceAdapter<T>
         implements GovernedResourceAdapter {
 
@@ -33,6 +38,20 @@ public class SimpleEntityGovernedResourceAdapter<T>
     private final Set<String> sensitiveKeys;
     private final GovernanceSecretCodec secretCodec;
 
+    /**
+     * 以实体类型、字段约束和主键及状态访问函数配置通用单表适配器。
+     *
+     * @param resourceType 治理资源类型
+     * @param entityType 实体反序列化所需的类型
+     * @param store 业务实体读写接口
+     * @param idGetter 读取资源主键的函数
+     * @param idSetter 写入资源主键的回调
+     * @param statusGetter 读取业务状态的函数
+     * @param statusSetter 设置业务状态的回调
+     * @param requiredKeys 必须填写的业务字段名
+     * @param sensitiveKeys 需保护的敏感字段名
+     * @param secretCodec 快照凭据加解密组件
+     */
     public SimpleEntityGovernedResourceAdapter(
             String resourceType,
             Class<T> entityType,
@@ -58,14 +77,30 @@ public class SimpleEntityGovernedResourceAdapter<T>
         this.secretCodec = secretCodec;
     }
 
+    /**
+     * 查询构造时注册的治理类型。
+     *
+     * @return 当前适配器处理的资源类型码
+     */
     @Override
     public String resourceType() {
         return resourceType;
     }
 
+    /**
+     * 判断单表资源能否提前保存未生效的主记录。
+     *
+     * @return 支持未生效草稿工作区
+     */
     @Override
     public boolean supportsDraftWorkspace() { return true; }
 
+    /**
+     * 从业务表读取实体，将启用、停用或删除状态和公开内容转换为治理快照。
+     *
+     * @param resourceId 业务资源主键
+     * @return 供审批比对和应用的配置快照
+     */
     @Override
     public ResourceSnapshot loadEffective(Long resourceId) {
         T entity = store.load(resourceId);
@@ -82,6 +117,12 @@ public class SimpleEntityGovernedResourceAdapter<T>
                 null, null));
     }
 
+    /**
+     * 去掉客户端不可修改的只读字段，按敏感字段清单拆分公开内容和密文。
+     *
+     * @param draft 待处理的资源草稿快照
+     * @return 供审批比对和应用的配置快照
+     */
     @Override
     public ResourceSnapshot normalizeDraft(ResourceSnapshot draft) {
         Map<String, Object> value = new LinkedHashMap<>(
@@ -95,6 +136,12 @@ public class SimpleEntityGovernedResourceAdapter<T>
                 sensitiveKeys);
     }
 
+    /**
+     * 逐项检查资源注册时声明的必填字段。
+     *
+     * @param draft 待处理的资源草稿快照
+     * @return 预检问题列表，通过时为空
+     */
     @Override
     public List<GovernanceIssue> validate(ResourceSnapshot draft) {
         Map<String, Object> value =
@@ -113,12 +160,24 @@ public class SimpleEntityGovernedResourceAdapter<T>
         return issues;
     }
 
+    /**
+     * 从公开草稿中收集可静态定位的资源主键及引用路径。
+     *
+     * @param draft 待处理的资源草稿快照
+     * @return 带引用路径和目标主键的依赖列表
+     */
     @Override
     public List<ResourceDependencyRef> collectDependencies(
             ResourceSnapshot draft) {
         return dependenciesIn(draft.snapshotJson());
     }
 
+    /**
+     * 解析完整快照中的资源引用并对等价依赖去重。
+     *
+     * @param snapshotJson 资源配置的快照文本
+     * @return 带引用路径和目标主键的依赖列表
+     */
     static List<ResourceDependencyRef> dependenciesIn(String snapshotJson) {
         List<ResourceDependencyRef> dependencies = new ArrayList<>();
         collect(CanonicalJson.readMap(snapshotJson),
@@ -126,12 +185,25 @@ public class SimpleEntityGovernedResourceAdapter<T>
         return dependencies.stream().distinct().toList();
     }
 
+    /**
+     * 统一比较资源的公开业务字段和受保护凭据状态。
+     *
+     * @param left 变更前的快照
+     * @param right 变更后的快照
+     * @return 按配置路径列出的变化
+     */
     @Override
     public ResourceDiff diff(ResourceSnapshot left,
                              ResourceSnapshot right) {
         return JsonResourceDiff.compare(left, right);
     }
 
+    /**
+     * 恢复受保护内容后由审批动作确定业务状态，按主键新增、更新或完整恢复生产记录。
+     *
+     * @param context 审批动作、目标版本和待应用快照
+     * @return 实际写入的主键、版本及生效状态
+     */
     @Override
     public AppliedResource apply(ApprovalApplyContext context) {
         Map<String, Object> restored = secretCodec.restore(
@@ -174,6 +246,13 @@ public class SimpleEntityGovernedResourceAdapter<T>
                 context.nextVersionNo(), effectiveStatus, null);
     }
 
+    /**
+     * 递归提取配置、脚本和序列化数组中的显式引用，保留固定版本身份，跳过业务字面量和样例。
+     *
+     * @param value 当前遍历的配置节点
+     * @param path 配置字段路径
+     * @param dependencies 接收识别结果的依赖列表
+     */
     private static void collect(Object value,
                          String path,
                          List<ResourceDependencyRef> dependencies) {
@@ -256,6 +335,13 @@ public class SimpleEntityGovernedResourceAdapter<T>
         }
     }
 
+    /**
+     * 根据属性角色和相邻类型标记识别主键指向的资源。
+     *
+     * @param key 配置字段名
+     * @param owner 当前属性所属的配置对象
+     * @return 关联资源类别，普通字段返回 null
+     */
     private static String dependencyType(String key,
                                   Map<String, Object> owner) {
         return switch (key) {
@@ -289,6 +375,12 @@ public class SimpleEntityGovernedResourceAdapter<T>
         };
     }
 
+    /**
+     * 统一引用类型别名，兼容没有明确类型的旧变量引用。
+     *
+     * @param value 原始引用类型
+     * @return 用于依赖查询的资源类别
+     */
     private static String refType(Object value) {
         if (value == null) {
             return "VARIABLE";
@@ -305,6 +397,12 @@ public class SimpleEntityGovernedResourceAdapter<T>
         };
     }
 
+    /**
+     * 解析依赖扫描中可能为数字文本的资源身份。
+     *
+     * @param value 待检查的字段值
+     * @return 长整数，空白或格式异常时为 null
+     */
     private static Long longValue(Object value) {
         if (value instanceof Number number) {
             return number.longValue();
@@ -319,12 +417,38 @@ public class SimpleEntityGovernedResourceAdapter<T>
         }
     }
 
+    /**
+     * 屏蔽不同业务表的查询及写入差异，供单表适配器新增、修改和恢复生产配置。
+     *
+     * @param <T> 持久化的业务实体类型
+     */
     public interface EntityStore<T> {
+        /**
+         * 读取指定主键的当前业务记录。
+         *
+         * @param id 业务资源主键
+         * @return 业务实体，未命中时可为空
+         */
         T load(Long id);
 
+        /**
+         * 插入新业务记录，由实现回填生成的主键。
+         *
+         * @param entity 待写入的业务实体
+         */
         void insert(T entity);
 
+        /**
+         * 以实体携带的既有主键更新业务记录。
+         *
+         * @param entity 待写入的业务实体
+         */
         void update(T entity);
+        /**
+         * 按快照恢复生产配置，默认委托更新方法，需要显式清空字段的存储可覆盖。
+         *
+         * @param entity 待写入的业务实体
+         */
         default void restore(T entity) { update(entity); }
     }
 }

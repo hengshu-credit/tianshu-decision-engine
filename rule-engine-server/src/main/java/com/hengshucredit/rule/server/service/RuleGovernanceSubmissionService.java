@@ -179,6 +179,13 @@ public class RuleGovernanceSubmissionService {
         return revision;
     }
 
+    /**
+     * 选择本次修订操作说明，用户未填写时使用默认摘要。
+     *
+     * @param action 包含提交意见的生命周期请求
+     * @param fallback 缺省变更摘要
+     * @return 去除首尾空白的说明或备用文本
+     */
     private String comment(RuleLifecycleActionRequest action,
                            String fallback) {
         return action == null || action.getComment() == null
@@ -186,6 +193,12 @@ public class RuleGovernanceSubmissionService {
                 ? fallback : action.getComment().trim();
     }
 
+    /**
+     * 从审批快照中读取兼容数值和字符串形式的标识。
+     *
+     * @param value 待检查的原始字段值
+     * @return 转换后的长整数，无法取得有效主键时可为空
+     */
     private Long longValue(Object value) {
         if (value instanceof Number number) {
             return number.longValue();

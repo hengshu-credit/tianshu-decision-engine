@@ -18,7 +18,7 @@ public class RuleDesignerDraftRequest extends RuleDesignerCompileRequest {
     private Long revisionId;
     /** 仅覆盖时传读取到的非负锁版本。保存后改用响应 revision.lockVersion。 */
     private Integer lockVersion;
-    /** 每次保存意图一个非空标识，最长 128 个字符。原样重试时复用。 */
+    /** 每次保存使用一个非空标识，最长 128 个字符。原样重试时复用，变更内容后应更换标识。 */
     private String requestId;
     /** 可选，指向同一规则、相同模型原文的已完成任务。省略时随保存同步编译。 */
     private String compileTaskId;

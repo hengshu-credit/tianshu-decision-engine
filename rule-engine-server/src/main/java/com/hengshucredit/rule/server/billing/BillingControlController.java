@@ -17,6 +17,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
+/** 处理账户定价与计费策略相关的HTTP请求，接口统一以 {@code /api/rule/billing/control} 为前缀。 */
 @RestController
 @RequestMapping("/api/rule/billing/control")
 @RequirePermission("billing:view")
@@ -26,6 +27,14 @@ public class BillingControlController {
     private final BillingEngine engine;
     private final BillingAccess access;
 
+    /**
+     * 初始化计费策略所需的协作组件。
+     *
+     * @param jdbc 在指定数据源上执行SQL的模板
+     * @param products 产品
+     * @param engine 引擎
+     * @param access 访问
+     */
     public BillingControlController(JdbcTemplate jdbc, BillingProducts products, BillingEngine engine, BillingAccess access) {
         this.jdbc=jdbc;
         this.products=products;
@@ -33,6 +42,12 @@ public class BillingControlController {
         this.access=access;
     }
 
+    /**
+     * 返回当前账户可管理的计费产品、账户及方案目录。通过 {@code GET /api/rule/billing/control/catalog} 调用。
+     *
+     * @return 包含{@code projects}、{@code accounts}、{@code products}、{@code plans}等字段的响应
+     * @throws IllegalStateException 未知的账单配置类别
+     */
     @GetMapping("/catalog")
     public ApiResponse<Map<String,Object>> catalog() {
         var projects = jdbc.queryForList("SELECT id,project_code AS code,project_name AS name FROM rule_project WHERE status=1 ORDER BY id")
@@ -90,6 +105,13 @@ public class BillingControlController {
                 "plans",plans,"policies",policies,"funds",funds));
     }
 
+    /**
+     * 在受理前试算请求命中的策略和预计费用。通过 {@code POST /api/rule/billing/control/preview} 调用。
+     *
+     * @param input 请求体，供本次处理读取的输入字段
+     * @return 封装业务结果和状态的接口响应
+     * @throws ConsoleAccessDeniedException 该账户或产品不可用
+     */
     @PostMapping("/preview")
     public ApiResponse<Map<String,Object>> preview(@RequestBody JSONObject input) {
         long project=input.getLongValue("projectId");

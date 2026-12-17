@@ -15,13 +15,32 @@ public final class ConditionCompiler {
             "array_element_contains", "array_element_not_contains", "array_element_starts_with", "array_element_ends_with",
             "size_eq", "size_gt", "size_gte", "size_lt", "size_lte");
 
+    /**
+     * 限制实例化，必填条件统一通过静态入口校验和编译。
+     */
     private ConditionCompiler() { }
 
+    /**
+     * 编译不允许默认命中的必填条件树，先验证各组和叶子再生成表达式。
+     *
+     * @param root 条件根节点
+     * @param context 按引用类型和 ID 解析脚本名的编译上下文
+     * @return 可嵌入脚本的布尔表达式
+     * @throws IllegalArgumentException 条件不完整或运算符无效
+     */
     public static String compileRequired(JSONObject root, VarContext context) {
         validate(root, "条件", context);
         return DecisionTableCompiler.compileConditionNode(root, context);
     }
 
+    /**
+     * 递归检查条件组关系、子项数量和叶子输入，错误位置沿子节点逐层编号。
+     *
+     * @param node 当前条件节点
+     * @param position 从根到当前节点的位置说明
+     * @param context 按引用类型和 ID 解析脚本名的编译上下文
+     * @throws IllegalArgumentException 结构或操作数不符合必填规则
+     */
     private static void validate(JSONObject node, String position, VarContext context) {
         if (node == null) throw new IllegalArgumentException(position + "不能为空");
         if ("group".equals(node.getString("type"))) {

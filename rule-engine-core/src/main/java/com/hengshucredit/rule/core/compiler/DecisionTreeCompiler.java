@@ -16,16 +16,36 @@ import java.util.*;
  */
 public class DecisionTreeCompiler implements RuleCompiler {
 
+    /**
+     * 编译无需解析受管引用的决策树。
+     *
+     * @param modelJson 包含树节点和连线的 JSON
+     * @return 决策树脚本或编译诊断
+     */
     @Override
     public CompileResult compile(String modelJson) {
         return compile(modelJson, null);
     }
 
+    /**
+     * 按严格树结构校验模型并解析动作和分支中的字段引用。
+     *
+     * @param modelJson 决策树模型 JSON
+     * @param varContext 按引用类型和 ID 解析脚本名的编译上下文
+     * @return 含任务输出的编译结果
+     */
     @Override
     public CompileResult compile(String modelJson, VarContext varContext) {
         return doCompile(modelJson, varContext);
     }
 
+    /**
+     * 拒绝聚合节点和多入边汇合，从唯一入口展开树并为任务输出补齐结果映射。
+     *
+     * @param modelJson 决策树模型 JSON
+     * @param varContext 按引用类型和 ID 解析脚本名的编译上下文
+     * @return 可执行脚本或决策树编译诊断
+     */
     private CompileResult doCompile(String modelJson, VarContext varContext) {
         try {
             JSONObject model = JSON.parseObject(modelJson);

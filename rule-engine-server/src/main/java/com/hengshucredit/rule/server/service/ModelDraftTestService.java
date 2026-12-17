@@ -17,6 +17,7 @@ import org.springframework.context.annotation.Lazy;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+/** 用尚未发布的模型配置试算，避免直接替换线上模型。 */
 @Service
 public class ModelDraftTestService {
     @Resource @Lazy private GovernanceApprovalService approvals;
@@ -24,9 +25,23 @@ public class ModelDraftTestService {
     @Resource private RuleModelMapper models;
     @Resource private RuleModelVersionMapper versions;
 
+    /**
+     * 封装模型草稿测试使用的草稿。
+     *
+     * @param requestId 请求标识
+     * @param snapshotDigest 快照摘要
+     * @param model 模型配置与文件信息
+     */
     public record Draft(Long requestId, String snapshotDigest, RuleModel model) {}
 
-    /** 同一读事务中绑定申请和文件；长时间推理在事务外进行。 */
+    /**
+     * 同一读事务中绑定申请和文件；长时间推理在事务外进行。
+     *
+     * @param modelId 模型主键
+     * @param requestId 请求标识
+     * @param actor 操作人标识
+     * @return 草稿
+     */
     @Transactional(readOnly = true)
     public Draft load(Long modelId, Long requestId, String actor) {
         var request = approvals.requireModelTrialDraft(modelId, requestId, actor);
@@ -56,6 +71,13 @@ public class ModelDraftTestService {
         return new Draft(requestId, request.getSnapshotDigest(), model);
     }
 
+    /**
+     * 定位待测试草稿关联的工作区文件。供 {@code load} 使用。
+     *
+     * @param model 模型配置与文件信息
+     * @return 待测试草稿关联的工作区文件
+     * @throws IllegalArgumentException 新增模型草稿的工作区文件已变化
+     */
     private String workspaceFile(RuleModel model) {
         // 首次上传只有未发布工作区持有文件，字段和配置仍全部来自所选申请。
         RuleModel row = models.selectOne(new LambdaQueryWrapper<RuleModel>()
@@ -70,6 +92,13 @@ public class ModelDraftTestService {
         return row.getModelContent();
     }
 
+    /**
+     * 获取历史模型版本所绑定的文件。供 {@code load} 使用。
+     *
+     * @param model 模型配置与文件信息
+     * @param fileVersionId 文件版本主键
+     * @return 历史模型版本所绑定的文件
+     */
     private String versionFile(RuleModel model, Object fileVersionId) {
         if (fileVersionId == null && model.getCurrentVersion() == null)
             throw new IllegalArgumentException("模型草稿缺少文件版本");
@@ -84,6 +113,12 @@ public class ModelDraftTestService {
         return version.getModelContent();
     }
 
+    /**
+     * 确定测试草稿的归属。供 {@code load} 使用。
+     *
+     * @param projectId 业务所属项目的主键
+     * @return 测试草稿的归属
+     */
     private static long owner(Long projectId) {
         return projectId == null ? 0L : projectId;
     }

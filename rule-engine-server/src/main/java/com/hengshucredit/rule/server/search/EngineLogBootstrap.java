@@ -17,14 +17,26 @@ import org.springframework.context.event.ContextClosedEvent;
 import org.springframework.core.Ordered;
 import org.springframework.core.env.Environment;
 
-/** Attach after Boot has applied the site's logging levels, before schema upgrades and model warmup. */
+/**
+ * 在 Spring 应用日志级别生效后、数据库升级和模型预热前接入引擎运维日志，跟随应用生命周期清理。
+ */
 public final class EngineLogBootstrap implements ApplicationListener<ApplicationEvent>, Ordered {
     private EngineDiagnosticLogs logs;
     private ConfigurableApplicationContext context;
     private SpringApplication application;
 
+    /**
+     * 确定引擎日志接入在 Spring 启动事件中的处理顺序。
+     *
+     * @return 紧随默认日志监听器的顺序值
+     */
     @Override public int getOrder() { return LoggingApplicationListener.DEFAULT_ORDER + 1; }
 
+    /**
+     * 随应用生命周期创建采集器、安装写入器并在退出时清理，诊断故障不影响应用启动。
+     *
+     * @param event 环境准备、上下文就绪、启动失败或关闭事件
+     */
     @Override public void onApplicationEvent(ApplicationEvent event) {
         try {
             if (event instanceof ApplicationEnvironmentPreparedEvent prepared) {
@@ -59,6 +71,12 @@ public final class EngineLogBootstrap implements ApplicationListener<Application
         }
     }
 
+    /**
+     * 优先使用显式目录，旧版容器布局下从执行日志目录定位共享挂载路径。
+     *
+     * @param env 服务启动环境
+     * @return 引擎运维事件的本地持久化目录
+     */
     static Path journalDirectory(Environment env) {
         String configured = env.getProperty("rule-engine.search.engine-log-directory");
         if (configured != null && !configured.isBlank()) return Path.of(configured);

@@ -260,9 +260,18 @@ public class RuleExecuteService {
     }
 
     /**
-     * 执行尚未冻结的设计。绑定当前项目函数和输入，在写入引擎内部字段前保存审计快照。
-     * <p>脚本、模型和输入输出字段必须来自同一目标。identity 为空时沿用旧工作区归属，
-     * 否则日志使用所选修订和版本。离开会话前须完成输出检查和名单写入收尾。
+     * 执行尚未冻结的设计。绑定当前项目函数和输入，在写入引擎内部字段前保存审计快照。<p>脚本、模型和输入输出字段必须来自同一目标。identity 为空时沿用旧工作区归属，否则日志使用所选修订和版本。离开会话前须完成输出检查和名单写入收尾。
+     *
+     * @param definition 目标规则定义及其项目归属
+     * @param compiledScript 与当前规则模型匹配的已编译脚本
+     * @param modelJson 待解析的规则模型 JSON 原文
+     * @param modelType 选择规则编译和字段分析方式的设计器类型
+     * @param inputFields 当前规则的输入字段定义
+     * @param outputFields 规则输出字段配置
+     * @param params 按原始字段名提供的执行参数
+     * @param executionProjectId 实际发起本次执行的项目主键
+     * @param identity 本次测试解析出的身份信息，可关联修订和制品
+     * @return 使用当前项目配置执行的测试结果及可用诊断
      */
     private RuleResult executeTest(RuleDefinition definition, String compiledScript, String modelJson,
                                    String modelType,
@@ -399,6 +408,12 @@ public class RuleExecuteService {
         }
     }
 
+    /**
+     * 生成没有成功业务输出的执行结果，供试算入口返回失败原因。
+     *
+     * @param message 本次试算失败的具体原因
+     * @return 带失败标记和说明的运行结果
+     */
     private RuleResult failedResult(String message) {
         RuleResult result = new RuleResult();
         result.setSuccess(false);
@@ -406,6 +421,13 @@ public class RuleExecuteService {
         return result;
     }
 
+    /**
+     * 检查显式指定的执行项目能否使用目标规则。
+     *
+     * @param definition 目标规则定义及其项目归属
+     * @param executionProjectId 实际发起本次执行的项目主键
+     * @return 未指定测试项目或该项目已可访问规则时为 true
+     */
     private boolean isValidTestProject(RuleDefinition definition,
                                        Long executionProjectId) {
         return executionProjectId == null
@@ -413,6 +435,13 @@ public class RuleExecuteService {
                 definition.getId(), executionProjectId);
     }
 
+    /**
+     * 为项目自有和关联全局规则选择试算归属。
+     *
+     * @param definition 目标规则定义及其项目归属
+     * @param executionProjectId 实际发起本次执行的项目主键
+     * @return 优先取本次执行项目，未指定时使用规则归属
+     */
     private Long effectiveProjectId(RuleDefinition definition,
                                     Long executionProjectId) {
         return executionProjectId == null
@@ -420,8 +449,10 @@ public class RuleExecuteService {
     }
 
     /**
-     * 以声明的输出字段收集可视化模型结果。SCRIPT 有显式结果时保留原值。
-     * 决策表显式返回的 null 代表未命中，不能按缺少字段处理。
+     * 以声明的输出字段收集可视化模型结果。SCRIPT 有显式结果时保留原值。决策表显式返回的 null 代表未命中，不能按缺少字段处理。
+     *
+     * @param result 当前执行结果及状态
+     * @param modelType 选择规则编译和字段分析方式的设计器类型
      */
     private void collectDeclaredOutputsIfNeeded(RuleResult result, String modelType) {
         boolean visualModel = modelType != null && !"SCRIPT".equalsIgnoreCase(modelType.trim());
@@ -581,10 +612,20 @@ public class RuleExecuteService {
     }
 
     /**
-     * 制品执行主流程。verifiedSnapshot 只接收本次测试目标已验证的快照，
-     * 其他调用按发布记录的 artifactId 加载，无制品的历史记录才使用实时字段和函数。
-     * <p>在变量取值前恢复检查点，在退出根会话前保存本次进度。受控终止按成功收集输出，
-     * 容量不足、外部等待和未知结果分别保留状态，供调用层判断如何继续。
+     * 制品执行主流程。verifiedSnapshot 只接收本次测试目标已验证的快照，其他调用按发布记录的 artifactId 加载，无制品的历史记录才使用实时字段和函数。<p>在变量取值前恢复检查点，在退出根会话前保存本次进度。受控终止按成功收集输出，容量不足、外部等待和未知结果分别保留状态，供调用层判断如何继续。
+     *
+     * @param published 已发布规则及其执行内容
+     * @param params 按原始字段名提供的执行参数
+     * @param projectId 当前业务所属项目主键
+     * @param clientAppName 记录调用来源的应用名
+     * @param resolveOptions 本次变量解析所用的取值选项
+     * @param source 本次执行的调用来源
+     * @param authContext 已校验的调用方身份及令牌阶段，可为空
+     * @param collectTrace 是否为当前调用采集执行轨迹
+     * @param recordTrace 是否将执行轨迹写入日志
+     * @param persistExecution 是否持久化本次执行日志与计费信息
+     * @param verifiedSnapshot 仅可传入针对本次目标核验过的制品快照，其他情况传空
+     * @return 包含领域执行结果和执行后参数的内部结果
      */
     private ExecutionOutcome executePublishedWithSnapshot(RulePublished published, Map<String, Object> params,
                                                         Long projectId, String clientAppName,
@@ -799,8 +840,12 @@ public class RuleExecuteService {
     }
 
     /**
-     * 提交日志和引擎计费。部分实验分支由实验模块另记日志，log 可为空，
-     * 此时仍须保留执行定义及鉴权信息以归属计费。
+     * 提交日志和引擎计费。部分实验分支由实验模块另记日志，log 可为空，此时仍须保留执行定义及鉴权信息以归属计费。
+     *
+     * @param log 本次规则执行日志
+     * @param definition 目标规则定义及其项目归属
+     * @param result 当前执行结果及状态
+     * @param authContext 已校验的调用方身份及令牌阶段，可为空
      */
     private void persistExecution(RuleExecutionLog log, RuleDefinition definition,
                                   RuleResult result, ProjectAuthContext authContext) {
@@ -814,6 +859,12 @@ public class RuleExecuteService {
                 result.getExecuteTimeMs(), result.getErrorMessage(), authContext);
     }
 
+    /**
+     * 沿原始异常链识别无法确认供应商处理结果的情况。
+     *
+     * @param error 本次执行捕获的异常，保留原始原因链
+     * @return 存在结果未知的外数异常时为 true
+     */
     private boolean isUnknownExternalFailure(Throwable error) {
         Throwable current = error;
         while (current != null) {
@@ -824,6 +875,12 @@ public class RuleExecuteService {
         return false;
     }
 
+    /**
+     * 查找触发执行暂停的外部来源等待信号。
+     *
+     * @param error 本次执行捕获的异常，保留原始原因链
+     * @return 异常链表明外部结果尚未就绪时为 true
+     */
     private boolean isWaitingExternalFailure(Throwable error) {
         Throwable current = error;
         while (current != null) {
@@ -834,8 +891,10 @@ public class RuleExecuteService {
     }
 
     /**
-     * 沿异常链识别类型并回填平台码。容量拒绝、等待外部响应与结果未知具有不同恢复策略，
-     * 新增来源异常时保留原始 cause，避免依赖错误文案。
+     * 沿异常链识别类型并回填平台码。容量拒绝、等待外部响应与结果未知具有不同恢复策略，新增来源异常时保留原始 cause，避免依赖错误文案。
+     *
+     * @param result 当前执行结果及状态
+     * @param error 本次执行捕获的异常，保留原始原因链
      */
     private void setFailureStatus(RuleResult result, RuntimeException error) {
         com.hengshucredit.rule.model.PlatformCode code = com.hengshucredit.rule.model.PlatformErrors.classify(error);
@@ -860,6 +919,12 @@ public class RuleExecuteService {
         result.setPlatformCode(code.code());
     }
 
+    /**
+     * 区分外数容量拒绝与已经向供应商提交后的失败。
+     *
+     * @param error 本次执行捕获的异常，保留原始原因链
+     * @return 命中执行容量限制的来源异常时为 true
+     */
     private boolean isCapacityRejectedExternalFailure(Throwable error) {
         Throwable current = error;
         while (current != null) {
@@ -873,6 +938,13 @@ public class RuleExecuteService {
         return false;
     }
 
+    /**
+     * 用冻结发布信息和本次执行项目组装规则身份，供执行日志与计费使用。
+     *
+     * @param published 已发布规则及其执行内容
+     * @param executionProjectId 实际发起本次执行的项目主键
+     * @return 包含真实定义主键及项目归属的运行定义
+     */
     private RuleDefinition publishedDefinition(RulePublished published, Long executionProjectId) {
         RuleDefinition definition = new RuleDefinition();
         definition.setId(published.getDefinitionId());
@@ -884,10 +956,22 @@ public class RuleExecuteService {
         return definition;
     }
 
+    /**
+     * 识别由实验模块发起的组内规则调用。
+     *
+     * @param source 本次执行的调用来源
+     * @return 来源编码以 EXPERIMENT_ 开头时为 true
+     */
     private boolean isExperimentSource(String source) {
         return source != null && source.startsWith("EXPERIMENT_");
     }
 
+    /**
+     * 从可信调用上下文复制鉴权配置、令牌和阶段元数据到日志。
+     *
+     * @param log 本次规则执行日志
+     * @param authContext 已校验的调用方身份及令牌阶段，可为空
+     */
     private void applyAuthAttribution(RuleExecutionLog log, ProjectAuthContext authContext) {
         if (authContext == null) return;
         log.setAuthId(authContext.getAuthId());
@@ -899,8 +983,13 @@ public class RuleExecuteService {
     }
 
     /**
-     * 初始化本次解析需要的脚本名。公开输入、直接引用和内部衍生变量都可能触发取值。
-     * 复用传入选项时会清空来源状态，已指定所需名称集合时保留该集合。
+     * 初始化本次解析需要的脚本名。公开输入、直接引用和内部衍生变量都可能触发取值。复用传入选项时会清空来源状态，已指定所需名称集合时保留该集合。
+     *
+     * @param options 本次执行的变量来源解析选项
+     * @param inputFields 当前规则的输入字段定义
+     * @param modelJson 待解析的规则模型 JSON 原文
+     * @param directFields 本层模型直接引用的字段
+     * @return 已初始化所需脚本名和来源状态的解析选项
      */
     private VariableResolveOptions withInputFields(VariableResolveOptions options,
                                                    List<RuleDefinitionInputField> inputFields,
@@ -936,7 +1025,11 @@ public class RuleExecuteService {
         return effective;
     }
 
-    /** 优先使用执行会话的调用缓存，使同一请求的多次取值共享结果和检查点。 */
+    /**
+     * 优先使用执行会话的调用缓存，使同一请求的多次取值共享结果和检查点。
+     *
+     * @param options 本次执行的变量来源解析选项
+     */
     private void bindInvocationCache(VariableResolveOptions options) {
         RuleExecutionSession session = runtimeRuleInvoker.currentSession();
         if (session != null) {
@@ -946,6 +1039,15 @@ public class RuleExecuteService {
         }
     }
 
+    /**
+     * 绑定运行时外数读取能力，导入制品通过显式映射选择接口。
+     *
+     * @param executionProjectId 实际发起本次执行的项目主键
+     * @param values 当前规则上下文中已有的字段值
+     * @param options 本次执行的变量来源解析选项
+     * @param runtimeSnapshot 当前制品冻结的运行依赖
+     * @return 执行结束时应关闭的外数取值作用域
+     */
     private com.hengshucredit.rule.core.engine.RequestContext.ExternalValueScope bindExternalApiValues(
             Long executionProjectId, Map<String, Object> values, VariableResolveOptions options,
             ArtifactRuntimeSnapshotService.RuntimeSnapshot runtimeSnapshot) {
@@ -963,6 +1065,12 @@ public class RuleExecuteService {
         });
     }
 
+    /**
+     * 用根请求原始输入和对象字段路径登记本次历史衍生取值的默认上下文。
+     *
+     * @param projectId 当前业务所属项目主键
+     * @param options 本次执行的变量来源解析选项
+     */
     private void bindHistoryDefaults(Long projectId, VariableResolveOptions options) {
         if (derivedVariableService == null) return;
         var defaults = derivedVariableService.historyDefaults(projectId);
@@ -977,12 +1085,26 @@ public class RuleExecuteService {
         }
     }
 
+    /**
+     * 从字段元信息提取非空脚本名称并加入当前取值范围。
+     *
+     * @param names 用于累积待解析脚本名的集合
+     * @param field 当前处理的字段定义
+     */
     private void addRequiredScriptName(Set<String> names, RuleDefinitionInputField field) {
         if (field != null && field.getScriptName() != null && !field.getScriptName().trim().isEmpty()) {
             names.add(field.getScriptName().trim());
         }
     }
 
+    /**
+     * 解析当前模型直接使用的字段，以便和外层公开输入区分。
+     *
+     * @param modelJson 待解析的规则模型 JSON 原文
+     * @param modelType 选择规则编译和字段分析方式的设计器类型
+     * @param projectId 当前业务所属项目主键
+     * @return 本层需准备的输入定义，缺少可分析配置时为空列表
+     */
     private List<RuleDefinitionInputField> directInputFields(
             String modelJson, String modelType, Long projectId) {
         if (ruleFieldAnalyzer == null || modelJson == null || modelJson.trim().isEmpty()) {
@@ -991,7 +1113,13 @@ public class RuleExecuteService {
         return ruleFieldAnalyzer.resolveDirectModelInputFields(modelJson, modelType, projectId);
     }
 
-    /** 建立对象字段到来源变量的映射。制品必须使用冻结字段及变量，避免项目后续修改影响旧规则。 */
+    /**
+     * 建立对象字段到来源变量的映射。制品必须使用冻结字段及变量，避免项目后续修改影响旧规则。
+     *
+     * @param runtimeSnapshot 当前制品冻结的运行依赖
+     * @param directFields 本层模型直接引用的字段
+     * @return 对象字段与实际取值变量之间的关系及所需来源
+     */
     private DataObjectFieldReferenceResolver.ReferencePlan referencePlan(
             ArtifactRuntimeSnapshotService.RuntimeSnapshot runtimeSnapshot,
             List<RuleDefinitionInputField> directFields) {
@@ -1006,6 +1134,12 @@ public class RuleExecuteService {
                 runtimeSnapshot.getVariables());
     }
 
+    /**
+     * 将引用型对象字段依赖的来源变量加入所需取值范围。
+     *
+     * @param options 本次执行的变量来源解析选项
+     * @param referencePlan 依据对象引用生成的来源计划
+     */
     private void includeReferenceSources(
             VariableResolveOptions options,
             DataObjectFieldReferenceResolver.ReferencePlan referencePlan) {
@@ -1034,12 +1168,24 @@ public class RuleExecuteService {
         return values;
     }
 
+    /**
+     * 注册规则调用能力并为本次求值准备自定义函数。
+     *
+     * @param functions 解析规则时可用的函数元数据
+     * @return 按调用名索引的可执行函数
+     */
     private Map<String, CustomFunction> prepareFunctions(List<RuleFunction> functions) {
         runtimeRuleInvoker.register(qlExpressEngine.getRunner());
         return functionRegistrar.prepareFunctions(functions, qlExpressEngine.getRunner());
     }
 
-    /** 生成日志输入。正常标量使用绑定后的值，递归保留调用方明确提交的 null、空串和空集合。 */
+    /**
+     * 生成日志输入。正常标量使用绑定后的值，递归保留调用方明确提交的 null、空串和空集合。
+     *
+     * @param submitted 本次请求提交的原始值
+     * @param bound 绑定与类型转换后的值
+     * @return 保留显式空值语义的日志输入
+     */
     private Object auditValue(Object submitted, Object bound) {
         if (bound == null
                 || submitted == null
@@ -1061,6 +1207,12 @@ public class RuleExecuteService {
         return bound;
     }
 
+    /**
+     * 保存执行前的映射副本，避免引擎后续赋值改变审计输入。
+     *
+     * @param source 要保留的原始参数
+     * @return 复制了嵌套容器的字段映射
+     */
     private Map<String, Object> snapshotMap(Map<String, Object> source) {
         Map<String, Object> snapshot = new LinkedHashMap<>();
         if (source == null) {
@@ -1072,6 +1224,12 @@ public class RuleExecuteService {
         return snapshot;
     }
 
+    /**
+     * 递归复制映射、集合和数组中的值，为审计保存独立的数据结构。
+     *
+     * @param value 待检查的原始字段值
+     * @return 复制后的容器或原始标量
+     */
     private Object snapshotValue(Object value) {
         if (value instanceof Map) {
             Map<String, Object> snapshot = new LinkedHashMap<>();

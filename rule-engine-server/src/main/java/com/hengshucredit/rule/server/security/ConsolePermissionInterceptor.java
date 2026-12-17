@@ -12,6 +12,7 @@ import org.springframework.core.annotation.AnnotatedElementUtils;
 import org.springframework.web.method.HandlerMethod;
 import org.springframework.web.servlet.HandlerInterceptor;
 
+/** 在进入控制台处理器前核对方法或类声明的权限，无显式声明时按请求路径和方法识别，受保护路径缺少映射时拒绝。 */
 @RequiredArgsConstructor
 public class ConsolePermissionInterceptor implements HandlerInterceptor {
     public static final String AUTHORIZED_PERMISSION = ConsolePermissionInterceptor.class.getName() + ".permission";
@@ -19,6 +20,15 @@ public class ConsolePermissionInterceptor implements HandlerInterceptor {
     private final RuleEngineConsoleLoginProperties properties;
     private final ConsolePermissionService permissionService;
 
+    /**
+     * 优先检查方法及控制器显式授权，也可接受 anyOf 中的替代权限。通过后记录命中的权限供目标级检查。
+     *
+     * @param request 当前控制台 HTTP 请求
+     * @param response 无权限时写回的 HTTP 响应
+     * @param handler Spring 匹配的控制器或其他处理器
+     * @return 请求可进入下一步时为 true，拒绝后返回 false
+     * @throws Exception 执行请求拦截或返回响应失败
+     */
     @Override
     public boolean preHandle(HttpServletRequest request,
                              HttpServletResponse response,
@@ -67,6 +77,15 @@ public class ConsolePermissionInterceptor implements HandlerInterceptor {
         return deny(response, "PERMISSION_DENIED");
     }
 
+    /**
+     * 从会话解析账户并验证隐式权限，成功时把命中编码附到请求。
+     *
+     * @param request 当前控制台 HTTP 请求
+     * @param response 无权限时写回的 HTTP 响应
+     * @param permissionCode 从路由推断的权限编码
+     * @return 允许访问时为 true，不允许时写回错误并返回 false
+     * @throws Exception 执行请求拦截或返回响应失败
+     */
     private boolean authorize(HttpServletRequest request,
                               HttpServletResponse response,
                               String permissionCode) throws Exception {
@@ -80,6 +99,14 @@ public class ConsolePermissionInterceptor implements HandlerInterceptor {
         return deny(response, "PERMISSION_DENIED");
     }
 
+    /**
+     * 写入 HTTP 403 和平台权限拒绝 JSON，终止请求。
+     *
+     * @param response 无权限时写回的 HTTP 响应
+     * @param message 拒绝访问的具体原因
+     * @return 固定为 false，供前置拦截阶段直接返回
+     * @throws Exception 执行请求拦截或返回响应失败
+     */
     private boolean deny(HttpServletResponse response,
                          String message) throws Exception {
         response.setStatus(HttpServletResponse.SC_FORBIDDEN);
@@ -90,17 +117,35 @@ public class ConsolePermissionInterceptor implements HandlerInterceptor {
         return false;
     }
 
+    /**
+     * 检查请求是否属于必须存在权限映射的管理路径。
+     *
+     * @param request 当前控制台 HTTP 请求
+     * @return 位于受保护管理前缀下时为 true
+     */
     private boolean isProtectedManagementPath(HttpServletRequest request) {
         String path = request.getRequestURI();
         return path != null && path.startsWith("/api/rule/");
     }
 
+    /**
+     * 区分由看板自身按数据范围鉴权的请求。
+     *
+     * @param request 当前控制台 HTTP 请求
+     * @return 匹配看板根路径或子路径时为 true
+     */
     private boolean isDashboardPath(HttpServletRequest request) {
         String path = request.getRequestURI();
         return path != null && (path.equals("/api/rule/dashboard")
                 || path.startsWith("/api/rule/dashboard/"));
     }
 
+    /**
+     * 按路径、请求方法及日志模块推断查看、创建、审批、提交等权限。
+     *
+     * @param request 当前控制台 HTTP 请求
+     * @return 应校验的权限编码，无隐式映射时为空
+     */
     private String resolveImplicitPermission(
             HttpServletRequest request) {
         String path = request.getRequestURI();
@@ -138,6 +183,12 @@ public class ConsolePermissionInterceptor implements HandlerInterceptor {
         return module + ":edit";
     }
 
+    /**
+     * 将规则管理路径的首段映射到业务权限模块。
+     *
+     * @param path 已匹配管理前缀的请求路径
+     * @return 匹配的模块前缀，不支持的命名空间返回 null
+     */
     private String modulePermission(String path) {
         String namespace = path.substring("/api/rule/".length()).split("/", 2)[0];
         return switch (namespace) {
@@ -153,6 +204,12 @@ public class ConsolePermissionInterceptor implements HandlerInterceptor {
         };
     }
 
+    /**
+     * 从已建立会话的账户属性中提取身份，不新建会话。
+     *
+     * @param session 请求当前的会话，允许为空
+     * @return 账户主键，无法确认时为空
+     */
     private Long resolveUserId(HttpSession session) {
         if (session == null) return null;
         Object value = session.getAttribute(properties.getSessionUserIdAttribute());

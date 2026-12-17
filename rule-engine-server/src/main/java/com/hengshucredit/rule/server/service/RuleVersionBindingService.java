@@ -14,10 +14,7 @@ import org.springframework.transaction.annotation.Transactional;
 import java.time.LocalDateTime;
 import java.util.*;
 
-/**
- * 业务版本号、绑定主键与发布快照之间的转换。一次覆盖仍叫同一个业务版本，
- * 但会新建快照并增加绑定代次。审计时要记录实际执行的修订和制品，不能按版本号倒推。
- */
+/** 在业务版本号、稳定绑定主键和历史快照之间转换。覆盖发布保留业务版本号并递增绑定代次，审计以实际执行的修订和制品为准。 */
 @Service
 public class RuleVersionBindingService {
     @Resource private RuleVersionBindingMapper bindingMapper;
@@ -195,6 +192,12 @@ public class RuleVersionBindingService {
         return resolveSnapshot(binding);
     }
 
+    /**
+     * 根据已选定的绑定读取它指向的精确快照，并核对规则归属，无法确认时拒绝执行。
+     *
+     * @param binding 已核验的版本绑定
+     * @return 当前代次对应的发布记录
+     */
     private RuleDefinitionVersion resolveSnapshot(RuleVersionBinding binding) {
         RuleDefinitionVersion snapshot = readPublished(() -> versionMapper.selectById(binding.getSnapshotId()));
         if (snapshot == null || !binding.getDefinitionId().equals(snapshot.getDefinitionId()))
@@ -295,15 +298,38 @@ public class RuleVersionBindingService {
         return result;
     }
 
+    /**
+     * 查询规则的全部业务版本绑定，供分配版本和定位具体代次。
+     *
+     * @param definitionId 规则定义主键
+     * @return 包含未启用或已下线记录的绑定列表
+     */
     protected List<RuleVersionBinding> bindings(Long definitionId) {
         return bindingMapper.selectList(new LambdaQueryWrapper<RuleVersionBinding>().eq(RuleVersionBinding::getDefinitionId, definitionId));
     }
+    /**
+     * 按定义主键读取保留的发布历史，供兼容旧绑定及核对实际代次。
+     *
+     * @param definitionId 规则定义主键
+     * @return 该规则的不可变快照列表
+     */
     protected List<RuleDefinitionVersion> history(Long definitionId) {
         return versionMapper.selectList(new LambdaQueryWrapper<RuleDefinitionVersion>().eq(RuleDefinitionVersion::getDefinitionId, definitionId));
     }
+    /**
+     * 新增预留或生效的业务版本绑定，未写入单条记录时中止事务。
+     *
+     * @param binding 待登记的规则版本绑定
+     */
     protected void insertBinding(RuleVersionBinding binding) {
         if (bindingMapper.insert(binding) != 1) throw new IllegalStateException("写入规则版本绑定失败");
     }
+    /**
+     * 仅在旧代次仍匹配时切换快照，防止并发覆盖其他发布结果。
+     *
+     * @param binding 指向新快照的绑定
+     * @param previousGeneration 发起变更前的绑定代次
+     */
     protected void updateBinding(RuleVersionBinding binding, long previousGeneration) {
         if (bindingMapper.update(null, new LambdaUpdateWrapper<RuleVersionBinding>()
                 .eq(RuleVersionBinding::getId, binding.getId()).eq(RuleVersionBinding::getGeneration, previousGeneration)
@@ -311,6 +337,11 @@ public class RuleVersionBindingService {
                 .set(RuleVersionBinding::getStatus, binding.getStatus()).set(RuleVersionBinding::getUpdateTime, binding.getUpdateTime())) != 1)
             throw new IllegalStateException("规则版本已被其他发布修改");
     }
+    /**
+     * 将新发布内容写为独立的历史快照，供绑定记录保存其主键。
+     *
+     * @param snapshot 已填入规则身份与版本信息的发布历史
+     */
     protected void insertSnapshot(RuleDefinitionVersion snapshot) {
         if (versionMapper.insert(snapshot) != 1) throw new IllegalStateException("写入发布快照失败");
     }

@@ -24,6 +24,15 @@ public class TransferPythonController {
     private final ConsoleProjectAccess access;
     private final TransferPythonModel transfer;
 
+    /**
+     * 装配 Python 环境清单导出、目标授权与可用性检测。
+     *
+     * @param environments 受管Python环境注册服务
+     * @param runtime 目标Python运行时客户端
+     * @param models 模型管理与原生权限校验服务
+     * @param access 当前操作人的访问控制服务
+     * @param transfer 负责核对环境和依赖的模型迁移服务
+     */
     TransferPythonController(PythonEnvironmentRegistry environments, PythonRuntimeClient runtime, RuleModelService models,
                              ConsoleProjectAccess access, TransferPythonModel transfer) {
         this.environments = environments;
@@ -33,6 +42,12 @@ public class TransferPythonController {
         this.transfer = transfer;
     }
 
+    /**
+     * 核验 Python 管理权限后导出已发布环境的可迁移定义。
+     *
+     * @param id 已发布的环境版本标识
+     * @return 通过字段筛选并计算校验值的环境清单
+     */
     @GetMapping("/{id}")
     @RequirePermission("transfer:export")
     public ApiResponse<Map<String, Object>> export(@PathVariable String id) {
@@ -40,6 +55,12 @@ public class TransferPythonController {
         return ApiResponse.ok(portable(environments.publishedTransferManifest(id)));
     }
 
+    /**
+     * 按允许字段重建环境定义，附版本和摘要后计算清单校验值。
+     *
+     * @param manifest 受管环境的原始清单
+     * @return 带格式标识与校验值的公开配置
+     */
     static Map<String, Object> portable(Map<?, ?> manifest) {
         var output = TransferPythonModel.definition(manifest);
         output.put("format", FORMAT);
@@ -49,6 +70,13 @@ public class TransferPythonController {
         return output;
     }
 
+    /**
+     * 检查目标范围、清单完整性和已部署的兼容版本，不创建环境。
+     *
+     * @param projectId 所属项目主键
+     * @param input 由导出端计算校验值的环境清单
+     * @return 可用版本、运行时状态与依赖缺口
+     */
     @PostMapping("/check")
     @RequirePermission("transfer:import")
     public ApiResponse<Map<String, Object>> check(@RequestParam(required = false) Long projectId,

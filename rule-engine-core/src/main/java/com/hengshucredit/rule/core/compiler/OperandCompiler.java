@@ -6,6 +6,9 @@ import com.alibaba.fastjson.JSONObject;
 /** 将统一 Operand JSON 编译成 QLExpress 表达式。 */
 public final class OperandCompiler {
 
+    /**
+     * 限制实例化，统一操作数由静态编译入口递归处理。
+     */
     private OperandCompiler() {
     }
 
@@ -156,16 +159,39 @@ public final class OperandCompiler {
         throw new IllegalArgumentException("不支持的表达式节点类型: " + kind);
     }
 
+    /**
+     * 编译数组中的指定项，要求每项均提供操作数。
+     *
+     * @param values 操作数数组
+     * @param index 从零开始的下标
+     * @param varContext 按引用类型和 ID 解析脚本名的编译上下文
+     * @return 该项的脚本表达式
+     */
     private static String compileRequired(JSONArray values, int index, VarContext varContext) {
         JSONObject operand = values == null ? null : values.getJSONObject(index);
         return compileRequired(operand, varContext);
     }
 
+    /**
+     * 编译运算项、访问器或类型转换的必填子表达式。
+     *
+     * @param operand 必须提供的子操作数
+     * @param varContext 按引用类型和 ID 解析脚本名的编译上下文
+     * @return 子表达式脚本
+     * @throws IllegalArgumentException 缺少操作数或结构不合法
+     */
     private static String compileRequired(JSONObject operand, VarContext varContext) {
         if (operand == null) throw new IllegalArgumentException("表达式参数不能为空");
         return compile(operand, varContext);
     }
 
+    /**
+     * 将名单 ID 或内容类型按统一类型展开为脚本数组。
+     *
+     * @param values 按调用顺序排列的值
+     * @param valueType 数组元素的声明类型
+     * @return 带方括号的数组表达式
+     */
     private static String compileArrayValues(JSONArray values, String valueType) {
         StringBuilder result = new StringBuilder("[");
         if (values != null) {
@@ -177,6 +203,12 @@ public final class OperandCompiler {
         return result.append(']').toString();
     }
 
+    /**
+     * 为强制转换选择对应的内置函数，未列明的目标按字符串处理。
+     *
+     * @param targetType 转换目标类型
+     * @return 脚本中的转换函数名
+     */
     private static String castFunction(String targetType) {
         String type = targetType.trim().toUpperCase();
         if (isNumberType(type)) return "toNumberValue";
@@ -231,6 +263,12 @@ public final class OperandCompiler {
         return ActionOperandCompiler.quoteString(text);
     }
 
+    /**
+     * 判断操作数是否按数值字面量处理，包含概率和高精度小数。
+     *
+     * @param type 已大写的类型名
+     * @return 支持数值处理时为 true
+     */
     static boolean isNumberType(String type) {
         return "BYTE".equals(type) || "SHORT".equals(type) || "INT".equals(type)
                 || "INTEGER".equals(type) || "LONG".equals(type) || "FLOAT".equals(type)
@@ -238,6 +276,12 @@ public final class OperandCompiler {
                 || "NUMBER".equals(type) || "PROBABILITY".equals(type);
     }
 
+    /**
+     * 检查普通运算表达式的中缀符号，限制为算术、比较和逻辑运算。
+     *
+     * @param operator 运算项携带的符号
+     * @return 符号受支持时为 true
+     */
     private static boolean supportedOperator(String operator) {
         return "+".equals(operator) || "-".equals(operator) || "*".equals(operator)
                 || "/".equals(operator) || "%".equals(operator)
@@ -247,11 +291,24 @@ public final class OperandCompiler {
                 || "&&".equals(operator) || "||".equals(operator);
     }
 
+    /**
+     * 为字段路径选择文本，优先取 code 再取兼容的 value。
+     *
+     * @param first 首选字段编码
+     * @param second 备用路径文本
+     * @return 首个可用值，均缺失时为空串
+     */
     private static String firstText(String first, String second) {
         if (!empty(first)) return first;
         return second == null ? "" : second;
     }
 
+    /**
+     * 在编译前判断操作数属性是否为空。
+     *
+     * @param value 待检查的文本
+     * @return 为 null 或仅含空白时为 true
+     */
     private static boolean empty(String value) {
         return value == null || value.trim().isEmpty();
     }

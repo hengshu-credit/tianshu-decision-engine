@@ -17,12 +17,25 @@ public class BillingBindings {
     private final BillingProducts products;
     private final BillingContracts contracts;
 
+    /**
+     * 初始化计费方案绑定所需的协作组件。
+     *
+     * @param jdbc 在指定数据源上执行SQL的模板
+     * @param products 产品
+     * @param contracts 契约
+     */
     public BillingBindings(JdbcTemplate jdbc, BillingProducts products, BillingContracts contracts) {
         this.jdbc = jdbc;
         this.products = products;
         this.contracts = contracts;
     }
 
+    /**
+     * 检查计价方案关联的字段与付款约定。
+     *
+     * @param planId 方案主键
+     * @param plan 本次采用的处理方案
+     */
     public void validatePlan(long planId, JSONObject plan) {
         if (!dependsOnFields(plan)) return;
         var bindings = jdbc.query("""
@@ -33,10 +46,22 @@ public class BillingBindings {
         for (var binding : bindings) validate(binding, plan, cache);
     }
 
+    /**
+     * 校验调用策略及其引用。
+     *
+     * @param rule 当前规则配置
+     * @param plan 本次采用的处理方案
+     */
     public void validatePolicy(JSONObject rule, JSONObject plan) {
         if (rule.get("people") != null || dependsOnFields(plan)) validate(rule, plan, new HashMap<>());
     }
 
+    /**
+     * 判断方案是否依赖产品字段。供 {@code validatePlan} 使用。
+     *
+     * @param plan 本次采用的处理方案
+     * @return 方案是否依赖产品字段
+     */
     private boolean dependsOnFields(JSONObject plan) {
         if (plan == null) return false;
         String hit = plan.getString("hitKey");
@@ -44,6 +69,13 @@ public class BillingBindings {
                 || hit != null && !hit.isBlank();
     }
 
+    /**
+     * 在送审时检查业务规则与产品字段是否兼容。供 {@code validatePlan} 使用。
+     *
+     * @param rule 当前规则配置
+     * @param plan 本次采用的处理方案
+     * @param cache 缓存实例
+     */
     private void validate(JSONObject rule, JSONObject plan, Map<BillingProducts.Target,BillingProducts.Fields> cache) {
         long project = rule.getLongValue("projectId");
         var targets = rule.get("apiId") == null
@@ -60,6 +92,14 @@ public class BillingBindings {
         }
     }
 
+    /**
+     * 判断所选计价约定能否使用预付资金。
+     *
+     * @param auth 调用身份或鉴权配置
+     * @param project 当前项目记录
+     * @param plan 本次采用的处理方案
+     * @return 满足条件时返回 true，否则返回 false
+     */
     public boolean supportsPrepayment(long auth, long project, long plan) {
         var caller = ProductAccess.credential(jdbc,auth);
         for (var item : products.targets(project, auth, true)) {

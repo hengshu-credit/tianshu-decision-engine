@@ -9,7 +9,7 @@ import org.springframework.stereotype.Service;
 import java.util.List;
 import java.util.Locale;
 
-/** 多节点共用计数；Redis 不可用时不放行凭证尝试或发信。 */
+/** 对注册、重置及验证等敏感操作按来源与身份分别限频，Redis 无法确认计数时终止本次操作。 */
 @Service
 public class ConsoleAuthRateLimiter {
     private static final DefaultRedisScript<Long> ATTEMPT = new DefaultRedisScript<>(
@@ -18,6 +18,13 @@ public class ConsoleAuthRateLimiter {
     @org.springframework.beans.factory.annotation.Value("${spring.session.redis.namespace:spring:session}")
     private String namespace = "spring:session";
 
+    /**
+     * 记录本次尝试并检查窗口上限，超过上限抛出请求过频错误，存储异常报告服务不可用。
+     *
+     * @param action 安全操作类别
+     * @param identifier 可选的用户名、邮箱或账户标识
+     * @param ip 本次请求的来源地址
+     */
     public void check(String action, String identifier, String ip) {
         boolean mail = action.contains("mail") || action.equals("register");
         int window = mail ? 900 : 300;
@@ -32,12 +39,27 @@ public class ConsoleAuthRateLimiter {
         catch (RuntimeException e) { throw new PlatformException(PlatformCode.SERVICE_UNAVAILABLE, "账户安全校验暂不可用，请稍后重试", e); }
     }
 
+    /**
+     * 通过共享脚本增加一次尝试并设置计数窗口。
+     *
+     * @param key 独立维度的计数键
+     * @param seconds 计数窗口秒数
+     * @return 当前窗口内的累计尝试次数，脚本结果缺失时报错
+     */
     protected long attempt(String key, int seconds) {
         Long count = redis.execute(ATTEMPT, List.of(key), String.valueOf(seconds));
         if (count == null) throw new IllegalStateException("安全计数未返回结果");
         return count;
     }
 
+    /**
+     * 将动作、限制维度和目标摘要组合为 Redis 计数键。
+     *
+     * @param action 安全操作编码
+     * @param dimension 地址或身份维度
+     * @param value 待摘要的原始地址或身份信息
+     * @return 带会话命名空间且不暴露原始身份的键
+     */
     private String key(String action, String dimension, String value) {
         return namespace + ":console:attempt:" + action + ":" + dimension + ":"
                 + com.hengshucredit.rule.server.artifact.Sha256Digests.text(value == null ? "" : value);

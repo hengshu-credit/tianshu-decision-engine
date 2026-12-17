@@ -16,6 +16,9 @@ import java.util.function.Supplier;
 public final class RuntimeContextBridge {
     private static final ThreadLocal<RequestContext> CURRENT = new ThreadLocal<>();
 
+    /**
+     * 限制实例化，脚本内置函数通过静态入口访问线程绑定的请求。
+     */
     private RuntimeContextBridge() { }
 
     /**
@@ -46,6 +49,11 @@ public final class RuntimeContextBridge {
         return trace instanceof String value ? value : null;
     }
 
+    /**
+     * 为一次执行选择请求上下文，缺少外层绑定时仅创建新对象，绑定由执行作用域负责。
+     *
+     * @return 当前线程绑定的上下文或新的独立实例
+     */
     static RequestContext executionContext() {
         RequestContext context = CURRENT.get();
         return context == null ? new RequestContext() : context;
@@ -88,6 +96,11 @@ public final class RuntimeContextBridge {
     /** 工作线程初始化所需的上下文。只在同一次请求中传递。 */
     public static final class ContextSnapshot {
         private final RequestContext context;
+        /**
+         * 封装提交任务时派生的请求信息，供同一次执行中的工作线程安装。
+         *
+         * @param context 已隔离写入和追踪监听的请求快照
+         */
         private ContextSnapshot(RequestContext context) { this.context = context; }
     }
 
@@ -95,7 +108,15 @@ public final class RuntimeContextBridge {
     public static final class ContextScope implements AutoCloseable {
         private final RequestContext previous;
         private boolean closed;
+        /**
+         * 在切换线程绑定前记住需要恢复的请求。
+         *
+         * @param previous 此前绑定的上下文，未绑定时为 null
+         */
         private ContextScope(RequestContext previous) { this.previous = previous; }
+        /**
+         * 在安装上下文的线程上恢复原请求，无原绑定时清空线程状态，重复关闭无效。
+         */
         @Override
         public void close() {
             if (closed) return;

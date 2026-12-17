@@ -64,6 +64,7 @@ import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 
+/** 管理实验配置和分组路由，按调用者可访问的项目执行组内规则并记录分流结果。 */
 @Service
 public class RuleExperimentService extends ServiceImpl<RuleExperimentMapper, RuleExperiment> {
     private static final Logger log = LoggerFactory.getLogger(RuleExperimentService.class);
@@ -88,7 +89,13 @@ public class RuleExperimentService extends ServiceImpl<RuleExperimentMapper, Rul
     @Resource private com.hengshucredit.rule.server.artifact.PublishedRuleFieldSnapshotResolver publishedFields;
     @Resource private ResourceVersionService resourceVersions;
 
+    /** 路由条件失败且无法采用备用分组时，通知实验入口暂停当前订单。 */
     private static final class RoutingFailure extends IllegalStateException {
+        /**
+         * 保存需要修正分流配置的失败说明。
+         *
+         * @param message 本次路由或测试失败的说明
+         */
         RoutingFailure(String message) { super(message); }
     }
 
@@ -99,6 +106,7 @@ public class RuleExperimentService extends ServiceImpl<RuleExperimentMapper, Rul
     private static final String GROUP_TEST = "TEST";
     private static final BigDecimal ONE_HUNDRED = new BigDecimal("100");
 
+    /** 服务停止时关闭测试组并发执行器，释放后台工作线程。 */
     @PreDestroy
     public void shutdownTestExecutor() {
         testExecutor.shutdown();
@@ -154,6 +162,18 @@ public class RuleExperimentService extends ServiceImpl<RuleExperimentMapper, Rul
     @Resource
     private ProjectFilterService projectFilterService;
 
+    /**
+     * 组合项目、状态和关键字查找实验，补齐当前页分组信息。
+     *
+     * @param pageNum 页码，从 1 开始
+     * @param pageSize 每页记录条数
+     * @param projectId 当前业务所属项目主键
+     * @param projectCode 项目编码
+     * @param projectName 项目名称筛选值
+     * @param status 当前操作关注的状态
+     * @param keyword 按名称或编码筛选的关键词
+     * @return 可见的实验及其组配置页
+     */
     public IPage<RuleExperiment> pageExperiments(int pageNum, int pageSize, Long projectId,
                                                  String projectCode, String projectName,
                                                  Integer status, String keyword) {
@@ -183,6 +203,12 @@ public class RuleExperimentService extends ServiceImpl<RuleExperimentMapper, Rul
         return page;
     }
 
+    /**
+     * 按主键加载实验和对应分组。
+     *
+     * @param id 实验主键
+     * @return 带分组列表的实验，不存在时为空
+     */
     public RuleExperiment getDetail(Long id) {
         RuleExperiment experiment = getById(id);
         if (experiment != null) {
@@ -191,11 +217,23 @@ public class RuleExperimentService extends ServiceImpl<RuleExperimentMapper, Rul
         return experiment;
     }
 
+    /**
+     * 查询指定实验参与路由和组内执行的规则。
+     *
+     * @param experimentId 分流实验主键
+     * @return 去重后的规则定义主键清单
+     */
     public List<Long> listReferencedDefinitionIds(Long experimentId) {
         RuleExperiment experiment = getDetail(experimentId);
         return listReferencedDefinitionIds(experiment);
     }
 
+    /**
+     * 从给定实验的路由及分组配置提取真实规则引用。
+     *
+     * @param experiment 分流实验配置
+     * @return 可供依赖分析的规则定义主键
+     */
     private List<Long> listReferencedDefinitionIds(RuleExperiment experiment) {
         if (experiment == null) return Collections.emptyList();
         Set<String> ruleCodes = new LinkedHashSet<>();
@@ -224,6 +262,12 @@ public class RuleExperimentService extends ServiceImpl<RuleExperimentMapper, Rul
         return new ArrayList<>(definitionIds);
     }
 
+    /**
+     * 为实验试算读取当前定义并分析相关规则字段。
+     *
+     * @param experimentId 分流实验主键
+     * @return 合并后的输入输出字段及引用诊断
+     */
     public RuleFieldAnalyzer.ResolvedFields resolveTestFields(Long experimentId) {
         RuleExperiment experiment = getDetail(experimentId);
         if (experiment == null) {
@@ -232,10 +276,23 @@ public class RuleExperimentService extends ServiceImpl<RuleExperimentMapper, Rul
         return resolveTestFields(experiment, listReferencedDefinitionIds(experimentId));
     }
 
+    /**
+     * 按实验已选分组解析测试所需的规则字段。
+     *
+     * @param experiment 分流实验配置
+     * @return 当前配置的测试字段结构
+     */
     private RuleFieldAnalyzer.ResolvedFields resolveTestFields(RuleExperiment experiment) {
         return resolveTestFields(experiment, listReferencedDefinitionIds(experiment));
     }
 
+    /**
+     * 汇集引用规则的输入输出并结合分流所需字段去重。
+     *
+     * @param experiment 分流实验配置
+     * @param definitionIds 需要纳入分析的规则定义主键
+     * @return 可生成试算输入的字段集合和校验信息
+     */
     private RuleFieldAnalyzer.ResolvedFields resolveTestFields(RuleExperiment experiment, List<Long> definitionIds) {
         List<RuleDefinitionInputField> inputs = new ArrayList<>();
         List<RuleDefinitionOutputField> outputs = new ArrayList<>();
@@ -302,12 +359,34 @@ public class RuleExperimentService extends ServiceImpl<RuleExperimentMapper, Rul
                 deduplicateInputs(inputs), deduplicateOutputs(outputs));
     }
 
+    /**
+     * 读取固定实验版本的快照，再以其中的实验配置分析字段。
+     *
+     * @param id 实验主键
+     * @param versionId 指定版本的记录主键
+     * @return 该历史版本的测试字段结构
+     */
     public RuleFieldAnalyzer.ResolvedFields resolveVersionTestFields(Long id, Long versionId) {
         if (versionId == null) throw new IllegalArgumentException("请选择实验版本");
         var version = resourceVersions.configurationVersion("EXPERIMENT", id, versionId);
         return resolveTestFields(JSON.parseObject(version.getSnapshotJson(), RuleExperiment.class));
     }
 
+    /**
+     * 按项目、实验、追踪号和执行阶段查找分组日志。
+     *
+     * @param pageNum 页码，从 1 开始
+     * @param pageSize 每页记录条数
+     * @param experimentId 分流实验主键
+     * @param experimentCode 分流实验编码
+     * @param requestKey 分流或幂等使用的请求键
+     * @param traceId 本次调用的追踪号
+     * @param stage 本次分组所属的生产或测试阶段
+     * @param groupCode 要筛选的实验组编码
+     * @param success 本次调用是否成功
+     * @param projectId 当前业务所属项目主键
+     * @return 符合范围的分组执行记录页
+     */
     public IPage<RuleExperimentExecutionLog> pageExecutionLogs(int pageNum, int pageSize, Long experimentId,
                                                                String experimentCode, String requestKey,
                                                                String traceId, String stage, String groupCode,
@@ -343,6 +422,12 @@ public class RuleExperimentService extends ServiceImpl<RuleExperimentMapper, Rul
         return executionLogMapper.selectPage(new Page<>(pageNum, pageSize), wrapper);
     }
 
+    /**
+     * 规范化并校验实验及分组，在同一保存流程中同步组内规则引用。
+     *
+     * @param experiment 分流实验配置
+     * @return 持久化后的实验详情
+     */
     @Transactional
     public RuleExperiment saveExperiment(RuleExperiment experiment) {
         normalizeExperiment(experiment);
@@ -375,6 +460,11 @@ public class RuleExperimentService extends ServiceImpl<RuleExperimentMapper, Rul
         return getDetail(experiment.getId());
     }
 
+    /**
+     * 删除指定实验并处理所属的分组配置。
+     *
+     * @param id 实验主键
+     */
     @Transactional
     public void deleteExperiment(Long id) {
         groupMapper.delete(new LambdaQueryWrapper<RuleExperimentGroup>()
@@ -382,20 +472,54 @@ public class RuleExperimentService extends ServiceImpl<RuleExperimentMapper, Rul
         removeById(id);
     }
 
+    /**
+     * 从管理端按实验编码发起试跑，未指定已有追踪号。
+     *
+     * @param experimentCode 分流实验编码
+     * @param request 本次分流参数、请求键和可选版本
+     * @return 生产组与测试组的执行结果
+     */
     public RuleExperimentExecuteResult execute(String experimentCode, RuleExperimentExecuteRequest request) {
         return execute(experimentCode, request, null);
     }
 
+    /**
+     * 为管理执行传递指定实验追踪号，后续按非业务运行路径处理。
+     *
+     * @param experimentCode 分流实验编码
+     * @param request 本次分流参数、请求键和可选版本
+     * @param forcedExperimentTraceId 恢复或重放时复用的实验追踪号
+     * @return 各组路由和试算结果
+     */
     public RuleExperimentExecuteResult execute(String experimentCode, RuleExperimentExecuteRequest request,
                                                 String forcedExperimentTraceId) {
         return execute(experimentCode, request, forcedExperimentTraceId, false);
     }
 
+    /**
+     * 查找已启用实验后进入统一路由逻辑。
+     *
+     * @param experimentCode 分流实验编码
+     * @param request 本次分流参数、请求键和可选版本
+     * @param forcedExperimentTraceId 恢复或重放时复用的实验追踪号
+     * @param runtimeRequest 是否来自业务运行入口
+     * @return 本次实验订单或试算的结果
+     */
     private RuleExperimentExecuteResult execute(String experimentCode, RuleExperimentExecuteRequest request,
                                                 String forcedExperimentTraceId, boolean runtimeRequest) {
         return execute(findEnabledExperiment(experimentCode), experimentCode, request, forcedExperimentTraceId, runtimeRequest);
     }
 
+    /**
+     * 选择当前或指定版本，核对配置并解析路由依赖，先执行生产组再处理测试组，暂停时保留追踪信息。
+     *
+     * @param experiment 分流实验配置
+     * @param experimentCode 分流实验编码
+     * @param request 本次分流参数、请求键和可选版本
+     * @param forcedExperimentTraceId 恢复或重放时复用的实验追踪号
+     * @param runtimeRequest 是否来自业务运行入口
+     * @return 含生产结果、测试组明细、标签及等待信息的实验结果
+     */
     private RuleExperimentExecuteResult execute(RuleExperiment experiment, String experimentCode, RuleExperimentExecuteRequest request,
                                                 String forcedExperimentTraceId, boolean runtimeRequest) {
         long start = System.currentTimeMillis();
@@ -498,6 +622,21 @@ public class RuleExperimentService extends ServiceImpl<RuleExperimentMapper, Rul
         }
     }
 
+    /**
+     * 按测试路由、互斥和已有执行记录选择并运行对照组，将结果及跳过原因汇入原实验对象。
+     *
+     * @param experiment 分流实验配置
+     * @param groups 本次实验涉及的分组配置
+     * @param params 按原始字段名提供的执行参数
+     * @param requestKey 分流或幂等使用的请求键
+     * @param requestTime 本次分流使用的请求时间
+     * @param clientAppName 记录调用来源的应用名
+     * @param experimentTraceId 分流实验的根追踪号
+     * @param configDigest 当前实验配置的指纹
+     * @param runtimeRequest 是否来自业务运行入口
+     * @param routeCache 实验各阶段共享的请求内来源缓存
+     * @param result 当前执行结果及状态
+     */
     private void runTestGroups(RuleExperiment experiment, List<RuleExperimentGroup> groups, Map<String,Object> params,
                                String requestKey, LocalDateTime requestTime, String clientAppName, String experimentTraceId,
                                String configDigest, boolean runtimeRequest, VariableResolutionInvocationCache routeCache,
@@ -571,7 +710,13 @@ public class RuleExperimentService extends ServiceImpl<RuleExperimentMapper, Rul
         }
     }
 
-    /** 项目运行入口使用项目鉴权上下文限定实验范围，不能复用控制台管理执行入口。 */
+    /**
+     * 项目运行入口按业务身份检查实验的真实归属，机构凭据还需匹配已绑定的执行项目。
+     *
+     * @param experiment 分流实验配置
+     * @param auth 已验证的业务凭据及项目授权
+     * @return 全局身份或有权访问该实验的项目及机构调用返回 true
+     */
     public boolean availableToCaller(RuleExperiment experiment, ProjectAuthContext auth) {
         if (experiment == null || auth == null) return false;
         if (auth.isGlobalAccess()) return true;
@@ -581,6 +726,15 @@ public class RuleExperimentService extends ServiceImpl<RuleExperimentMapper, Rul
         return auth.getProjectId() != null && auth.getProjectId().equals(experiment.getProjectId());
     }
 
+    /**
+     * 在独立运行上下文中核验实验归属并绑定业务调用身份，避免继承管理端权限。
+     *
+     * @param code 需要调用的实验编码
+     * @param auth 已验证的业务凭据及项目授权
+     * @param request 本次分流参数、请求键和可选版本
+     * @param traceId 本次调用的追踪号
+     * @return 按项目或机构凭据执行的分组结果
+     */
     public RuleExperimentExecuteResult executeForCaller(String code, ProjectAuthContext auth,
                                                         RuleExperimentExecuteRequest request, String traceId) {
         var experiment = findEnabledExperiment(code);
@@ -595,11 +749,28 @@ public class RuleExperimentService extends ServiceImpl<RuleExperimentMapper, Rul
         }
     }
 
+    /**
+     * 从指定项目发起新的业务实验执行。
+     *
+     * @param experimentCode 分流实验编码
+     * @param projectId 当前业务所属项目主键
+     * @param request 本次分流参数、请求键和可选版本
+     * @return 在项目范围验证后的执行结果
+     */
     public RuleExperimentExecuteResult executeForProject(String experimentCode, Long projectId,
                                                          RuleExperimentExecuteRequest request) {
         return executeForProject(experimentCode, projectId, request, null);
     }
 
+    /**
+     * 限定项目和启用状态后执行或恢复实验，传入原追踪号可保持订单身份。
+     *
+     * @param experimentCode 分流实验编码
+     * @param projectId 当前业务所属项目主键
+     * @param request 本次分流参数、请求键和可选版本
+     * @param forcedExperimentTraceId 恢复或重放时复用的实验追踪号
+     * @return 指定项目的实验执行结果
+     */
     public RuleExperimentExecuteResult executeForProject(String experimentCode, Long projectId,
                                                          RuleExperimentExecuteRequest request,
                                                          String forcedExperimentTraceId) {
@@ -611,6 +782,13 @@ public class RuleExperimentService extends ServiceImpl<RuleExperimentMapper, Rul
         return execute(experiment, experimentCode, request, forcedExperimentTraceId, true);
     }
 
+    /**
+     * 按编码和项目定位业务实验，提取当前配置指纹。
+     *
+     * @param experimentCode 分流实验编码
+     * @param projectId 当前业务所属项目主键
+     * @return 供受理订单时冻结的配置摘要
+     */
     public String executionFingerprint(String experimentCode, Long projectId) {
         RuleExperiment experiment = findEnabledExperiment(experimentCode);
         if (experiment == null || experiment.getProjectId() == null || !experiment.getProjectId().equals(projectId)) {
@@ -619,10 +797,23 @@ public class RuleExperimentService extends ServiceImpl<RuleExperimentMapper, Rul
         return executionFingerprint(experiment);
     }
 
+    /**
+     * 加载实验的分组后计算整体指纹。
+     *
+     * @param experiment 分流实验配置
+     * @return 当前实验配置摘要
+     */
     public String executionFingerprint(RuleExperiment experiment) {
         return configDigest(experiment, listGroups(experiment.getId()));
     }
 
+    /**
+     * 以所选历史治理版本计算分流配置指纹。
+     *
+     * @param experiment 分流实验配置
+     * @param versionId 指定版本的记录主键
+     * @return 固定版本对应的执行摘要
+     */
     public String fixedFingerprint(RuleExperiment experiment, Long versionId) {
         if (versionId == null) throw new IllegalArgumentException("请选择实验版本");
         var snapshot = resourceVersions.configurationVersion("EXPERIMENT", experiment.getId(), versionId);
@@ -632,6 +823,13 @@ public class RuleExperimentService extends ServiceImpl<RuleExperimentMapper, Rul
         return configDigest(version, version.getGroups());
     }
 
+    /**
+     * 合并实验级设置与分组快照，形成可复核的执行身份。
+     *
+     * @param experiment 分流实验配置
+     * @param groups 本次实验涉及的分组配置
+     * @return 实验与分组内容的摘要
+     */
     private String configDigest(RuleExperiment experiment, List<RuleExperimentGroup> groups) {
         // Jackson sorts object keys, so two replicas and both hydrated and unhydrated entities agree.
         var fields = (JSONObject) JSON.toJSON(experiment);
@@ -642,6 +840,12 @@ public class RuleExperimentService extends ServiceImpl<RuleExperimentMapper, Rul
                 "groups", groups == null ? Collections.emptyList() : groups)));
     }
 
+    /**
+     * 为分流配置生成稳定的内容指纹。
+     *
+     * @param value 规范化后的配置文本
+     * @return 十六进制 SHA-256 摘要
+     */
     private String sha256(String value) {
         try {
             byte[] digest = MessageDigest.getInstance("SHA-256").digest(value.getBytes(StandardCharsets.UTF_8));
@@ -653,6 +857,12 @@ public class RuleExperimentService extends ServiceImpl<RuleExperimentMapper, Rul
         }
     }
 
+    /**
+     * 根据实验作用域申请独立的实验追踪号。
+     *
+     * @param experiment 分流实验配置
+     * @return 用于关联生产和对照组日志的实验标识
+     */
     private String allocateExperimentTrace(RuleExperiment experiment) {
         Long projectId = experiment.getProjectId();
         boolean global = projectId == null || projectId <= 0;
@@ -665,6 +875,12 @@ public class RuleExperimentService extends ServiceImpl<RuleExperimentMapper, Rul
                         "EXPERIMENT", experiment.getId(), experiment.getExperimentCode(), null);
     }
 
+    /**
+     * 按项目主键选取追踪号中的作用域编码。
+     *
+     * @param projectId 当前业务所属项目主键
+     * @return 该项目对应的追踪范围短码
+     */
     private String projectScopeCode(Long projectId) {
         if (projectService != null) {
             RuleProject project = projectService.getById(projectId);
@@ -675,6 +891,13 @@ public class RuleExperimentService extends ServiceImpl<RuleExperimentMapper, Rul
         return TraceIdGenerator.projectScopeCode(projectId);
     }
 
+    /**
+     * 按实验的字段校验配置绑定请求值，供后续分组条件和规则使用。
+     *
+     * @param experiment 分流实验配置
+     * @param params 按原始字段名提供的执行参数
+     * @return 完成字段绑定的业务参数
+     */
     private Map<String, Object> bindExperimentParams(RuleExperiment experiment,
                                                       Map<String, Object> params) {
         List<RuleDefinitionInputField> fields = resolveTestFields(experiment.getId()).getInputFields();
@@ -689,9 +912,12 @@ public class RuleExperimentService extends ServiceImpl<RuleExperimentMapper, Rul
     }
 
     /**
-     * 分流判定前只解析路由条件和请求键实际依赖的字段。
-     * 不能用实验组规则的完整入参列表预热，否则会提前调用与路由无关的 API/模型；
-     * 衍生变量则由统一变量解析器按稳定 ID 展开其上游依赖，并覆盖调用方伪造的同名值。
+     * 分流判定前只解析路由条件和请求键实际依赖的字段。不能用实验组规则的完整入参列表预热，否则会提前调用与路由无关的 API/模型；衍生变量则由统一变量解析器按稳定 ID 展开其上游依赖，并覆盖调用方伪造的同名值。
+     *
+     * @param experiment 分流实验配置
+     * @param groups 本次实验涉及的分组配置
+     * @param params 按原始字段名提供的执行参数
+     * @return 仅补齐路由及请求键所需依赖的参数
      */
     private Map<String, Object> resolveRoutingParams(RuleExperiment experiment,
                                                       List<RuleExperimentGroup> groups,
@@ -699,11 +925,31 @@ public class RuleExperimentService extends ServiceImpl<RuleExperimentMapper, Rul
         return resolveRoutingParams(experiment, groups, params, null);
     }
 
+    /**
+     * 使用共享来源缓存解析路由字段，避免同次分流重复获取外部结果。
+     *
+     * @param experiment 分流实验配置
+     * @param groups 本次实验涉及的分组配置
+     * @param params 按原始字段名提供的执行参数
+     * @param routeCache 实验各阶段共享的请求内来源缓存
+     * @return 可用于计算分流条件和请求键的参数
+     */
     private Map<String, Object> resolveRoutingParams(RuleExperiment experiment, List<RuleExperimentGroup> groups,
                                                       Map<String, Object> params, VariableResolutionInvocationCache routeCache) {
         return resolveRoutingParams(experiment, groups, params, routeCache, true, false);
     }
 
+    /**
+     * 按当前路由条件提取必需字段，按开关选择请求键依赖并限制外数调用。
+     *
+     * @param experiment 分流实验配置
+     * @param groups 本次实验涉及的分组配置
+     * @param params 按原始字段名提供的执行参数
+     * @param routeCache 实验各阶段共享的请求内来源缓存
+     * @param includeRequestKey 是否解析生成请求键的字段
+     * @param skipApi 是否跳过真实外数接口来源
+     * @return 包含本次路由所需取值的输入映射
+     */
     private Map<String,Object> resolveRoutingParams(RuleExperiment experiment, List<RuleExperimentGroup> groups,
             Map<String,Object> params, VariableResolutionInvocationCache routeCache, boolean includeRequestKey, boolean skipApi) {
         if (variableSourceResolver == null || experiment == null) {
@@ -765,6 +1011,13 @@ public class RuleExperimentService extends ServiceImpl<RuleExperimentMapper, Rul
         return variableSourceResolver.resolve(experiment.getProjectId(), params, options);
     }
 
+    /**
+     * 把当前分流表达式所需的字段按引用路径并入取值集合。
+     *
+     * @param required 累积的字段需求
+     * @param referencePaths 按引用主键索引的字段路径
+     * @param fields 待处理的字段定义集合
+     */
     private void addRequiredFields(Set<String> required, Map<String, String> referencePaths,
                                    List<RuleDefinitionInputField> fields) {
         if (fields == null) return;
@@ -777,6 +1030,12 @@ public class RuleExperimentService extends ServiceImpl<RuleExperimentMapper, Rul
         }
     }
 
+    /**
+     * 将多个被调用规则的重复输入合并为测试字段清单。
+     *
+     * @param inputs 汇集的规则输入定义
+     * @return 去重后的输入字段列表
+     */
     private List<RuleDefinitionInputField> deduplicateInputs(List<RuleDefinitionInputField> inputs) {
         Map<String, RuleDefinitionInputField> dedup = new LinkedHashMap<>();
         for (RuleDefinitionInputField field : inputs) {
@@ -786,6 +1045,12 @@ public class RuleExperimentService extends ServiceImpl<RuleExperimentMapper, Rul
         return new ArrayList<>(dedup.values());
     }
 
+    /**
+     * 按实际引用合并组规则中的同一输出，供生成测试结构。
+     *
+     * @param outputs 待合并的规则输出定义
+     * @return 去重后的输出列表
+     */
     private List<RuleDefinitionOutputField> deduplicateOutputs(List<RuleDefinitionOutputField> outputs) {
         Map<String, RuleDefinitionOutputField> dedup = new LinkedHashMap<>();
         for (RuleDefinitionOutputField field : outputs) {
@@ -795,12 +1060,33 @@ public class RuleExperimentService extends ServiceImpl<RuleExperimentMapper, Rul
         return new ArrayList<>(dedup.values());
     }
 
+    /**
+     * 为普通实验执行选择生产组，按配置准备条件或权重路由。
+     *
+     * @param experiment 分流实验配置
+     * @param groups 本次实验涉及的分组配置
+     * @param params 按原始字段名提供的执行参数
+     * @param requestKey 分流或幂等使用的请求键
+     * @param clientAppName 记录调用来源的应用名
+     * @return 命中的生产组及选择原因
+     */
     private RouteChoice chooseProductionGroup(RuleExperiment experiment, List<RuleExperimentGroup> groups,
                                               Map<String, Object> params, String requestKey,
                                               String clientAppName) {
         return chooseProductionGroup(experiment, groups, params, requestKey, clientAppName, prepareRouteConditions(experiment, groups));
     }
 
+    /**
+     * 使用已经准备的路由表达式选择主执行组。
+     *
+     * @param experiment 分流实验配置
+     * @param groups 本次实验涉及的分组配置
+     * @param params 按原始字段名提供的执行参数
+     * @param requestKey 分流或幂等使用的请求键
+     * @param clientAppName 记录调用来源的应用名
+     * @param conditions 预先准备的路由表达式及依赖函数
+     * @return 生产组与命中信息
+     */
     private RouteChoice chooseProductionGroup(RuleExperiment experiment, List<RuleExperimentGroup> groups,
                                               Map<String, Object> params, String requestKey, String clientAppName,
                                               RouteConditions conditions) {
@@ -808,6 +1094,19 @@ public class RuleExperimentService extends ServiceImpl<RuleExperimentMapper, Rul
                 routingStart("PRODUCTION", experiment.getRoutingMode()));
     }
 
+    /**
+     * 结合比例、可视化条件或条件规则选择生产组，保留路由过程并利用共享来源取值。
+     *
+     * @param experiment 分流实验配置
+     * @param groups 本次实验涉及的分组配置
+     * @param params 按原始字段名提供的执行参数
+     * @param requestKey 分流或幂等使用的请求键
+     * @param clientAppName 记录调用来源的应用名
+     * @param conditions 预先准备的路由表达式及依赖函数
+     * @param routeCache 实验各阶段共享的请求内来源缓存
+     * @param routeTrace 用于追加本阶段路由过程的轨迹列表
+     * @return 本次承担业务决策的组及路由轨迹
+     */
     private RouteChoice chooseProductionGroup(RuleExperiment experiment, List<RuleExperimentGroup> groups,
             Map<String, Object> params, String requestKey, String clientAppName, RouteConditions conditions,
             VariableResolutionInvocationCache routeCache, List<Map<String,Object>> routeTrace) {
@@ -875,6 +1174,15 @@ public class RuleExperimentService extends ServiceImpl<RuleExperimentMapper, Rul
         return routeChoice(champion, "比例分流未命中有效区间，回退冠军组", routeTrace);
     }
 
+    /**
+     * 仅按条件路由异常策略选择兜底或暂停。来源等待、授权、配置变化与容量异常向上传播。
+     *
+     * @param experiment 分流实验配置
+     * @param groups 本次实验涉及的分组配置
+     * @param trace 记录路由失败原因的可变轨迹
+     * @param error 本次执行捕获的异常，保留原始原因链
+     * @return 按策略选中的兜底组，不允许回退时抛出异常
+     */
     private RouteChoice routeOnError(RuleExperiment experiment, List<RuleExperimentGroup> groups,
                                      List<Map<String,Object>> trace, RuntimeException error) {
         // Supplier acceptance/transport waits keep their original ticket independent of business routing policy.
@@ -891,11 +1199,31 @@ public class RuleExperimentService extends ServiceImpl<RuleExperimentMapper, Rul
         return routeChoice(fallback, "分流条件异常，按配置执行兜底组", trace);
     }
 
+    /**
+     * 按测试组路由规则查找需要对照执行的分组。
+     *
+     * @param experiment 分流实验配置
+     * @param groups 本次实验涉及的分组配置
+     * @param params 按原始字段名提供的执行参数
+     * @param requestKey 分流或幂等使用的请求键
+     * @return 匹配的测试组及选择原因
+     */
     private List<RouteChoice> chooseTestGroups(RuleExperiment experiment, List<RuleExperimentGroup> groups,
                                                Map<String, Object> params, String requestKey) {
         return chooseTestGroups(experiment, groups, params, requestKey, null, new ArrayList<>());
     }
 
+    /**
+     * 复用来源结果计算测试组条件，按互斥策略选组并单独收集失败项。
+     *
+     * @param experiment 分流实验配置
+     * @param groups 本次实验涉及的分组配置
+     * @param params 按原始字段名提供的执行参数
+     * @param requestKey 分流或幂等使用的请求键
+     * @param routeCache 实验各阶段共享的请求内来源缓存
+     * @param failures 接收未能成功路由的测试组结果
+     * @return 本次需要运行的测试组
+     */
     private List<RouteChoice> chooseTestGroups(RuleExperiment experiment, List<RuleExperimentGroup> groups,
                                               Map<String, Object> params, String requestKey, VariableResolutionInvocationCache routeCache,
                                               List<RuleExperimentGroupResult> failures) {
@@ -951,6 +1279,13 @@ public class RuleExperimentService extends ServiceImpl<RuleExperimentMapper, Rul
         return choices;
     }
 
+    /**
+     * 依次累加组权重，选取第一个累计值严格大于分桶位置的组。
+     *
+     * @param groups 本次实验涉及的分组配置
+     * @param bucket 本次请求落在百分比区间的位置
+     * @return 命中组，未落入配置区间时为空
+     */
     private RuleExperimentGroup chooseRatioGroup(List<RuleExperimentGroup> groups, BigDecimal bucket) {
         BigDecimal cursor = BigDecimal.ZERO;
         for (RuleExperimentGroup group : groups) {
@@ -962,6 +1297,27 @@ public class RuleExperimentService extends ServiceImpl<RuleExperimentMapper, Rul
         return null;
     }
 
+    /**
+     * 解析或复用分组绑定的规则，明确上下文与外数策略后执行，持久化生产执行还需固定策略身份。
+     *
+     * @param experiment 分流实验配置
+     * @param group 当前实验分组的配置
+     * @param params 按原始字段名提供的执行参数
+     * @param requestKey 分流或幂等使用的请求键
+     * @param requestTime 本次分流使用的请求时间
+     * @param clientAppName 记录调用来源的应用名
+     * @param stage 本次分组所属的生产或测试阶段
+     * @param routeReason 本组被选中或跳过的原因
+     * @param invokeExternalSource 是否在当前分组实际调用外部来源
+     * @param experimentTraceId 分流实验的根追踪号
+     * @param configDigest 当前实验配置的指纹
+     * @param routeTrace 用于追加本阶段路由过程的轨迹列表
+     * @param durableExecution 是否按可恢复订单记录本次执行
+     * @param routingCalls 路由阶段已经完成的来源调用缓存
+     * @param recoveryMode 外部来源或执行订单的恢复策略
+     * @param bound 已固定的规则发布快照，未指定时按组解析
+     * @return 该组的实际版本、业务输出、运行状态及轨迹
+     */
     private RuleExperimentGroupResult runGroup(RuleExperiment experiment, RuleExperimentGroup group,
                                                Map<String, Object> params, String requestKey,
                                                LocalDateTime requestTime, String clientAppName,
@@ -1039,6 +1395,26 @@ public class RuleExperimentService extends ServiceImpl<RuleExperimentMapper, Rul
         return groupResult;
     }
 
+    /**
+     * 在独立参数环境中试跑对照组，捕获组级失败并保留分流归属。
+     *
+     * @param experiment 分流实验配置
+     * @param group 当前实验分组的配置
+     * @param params 按原始字段名提供的执行参数
+     * @param requestKey 分流或幂等使用的请求键
+     * @param requestTime 本次分流使用的请求时间
+     * @param clientAppName 记录调用来源的应用名
+     * @param routeReason 本组被选中或跳过的原因
+     * @param invokeExternalSource 是否在当前分组实际调用外部来源
+     * @param experimentTraceId 分流实验的根追踪号
+     * @param configDigest 当前实验配置的指纹
+     * @param routeTrace 用于追加本阶段路由过程的轨迹列表
+     * @param durable 是否使用持久化的实验订单协调
+     * @param routingCalls 路由阶段已经完成的来源调用缓存
+     * @param recoveryMode 外部来源或执行订单的恢复策略
+     * @param bound 已固定的规则发布快照，未指定时按组解析
+     * @return 测试组结果，包含失败时的诊断
+     */
     private RuleExperimentGroupResult runTestGroup(RuleExperiment experiment, RuleExperimentGroup group,
                                                    Map<String, Object> params, String requestKey,
                                                    LocalDateTime requestTime, String clientAppName,
@@ -1064,6 +1440,13 @@ public class RuleExperimentService extends ServiceImpl<RuleExperimentMapper, Rul
         }
     }
 
+    /**
+     * 将对照组的异常转为可与其他组一起展示的结果。
+     *
+     * @param group 当前实验分组的配置
+     * @param message 本次路由或测试失败的说明
+     * @return 未成功执行的测试组记录
+     */
     private RuleExperimentGroupResult failedTestResult(RuleExperimentGroup group, String message) {
         RuleExperimentGroupResult result = new RuleExperimentGroupResult();
         result.setStage("TEST");
@@ -1078,12 +1461,27 @@ public class RuleExperimentService extends ServiceImpl<RuleExperimentMapper, Rul
         return result;
     }
 
+    /**
+     * 为组内执行准备独立参数映射，避免顶层赋值影响其他分组。
+     *
+     * @param params 按原始字段名提供的执行参数
+     * @return 供本组写入的业务参数副本
+     */
     @SuppressWarnings("unchecked")
     private Map<String, Object> copyParams(Map<String, Object> params) {
         if (params == null || params.isEmpty()) return new LinkedHashMap<>();
         return CanonicalJson.readSnapshot(CanonicalJson.write(params), LinkedHashMap.class);
     }
 
+    /**
+     * 把规则执行结果与所选组及路由原因合并。
+     *
+     * @param group 当前实验分组的配置
+     * @param outcome 实际执行该组规则取得的内部结果
+     * @param stage 本次分组所属的生产或测试阶段
+     * @param routeReason 本组被选中或跳过的原因
+     * @return 包含真实规则修订、返回值与追踪号的分组结果
+     */
     private RuleExperimentGroupResult toGroupResult(RuleExperimentGroup group,
                                                     RuleExecuteService.ExecutionOutcome outcome,
                                                     String stage, String routeReason) {
@@ -1107,6 +1505,20 @@ public class RuleExperimentService extends ServiceImpl<RuleExperimentMapper, Rul
         return result;
     }
 
+    /**
+     * 保存单组执行事实，关联实验追踪、实际规则追踪和路由信息。
+     *
+     * @param experiment 分流实验配置
+     * @param group 当前实验分组的配置
+     * @param result 要归档的分组运行结果
+     * @param inputParams 本次组内执行的已解析参数
+     * @param requestKey 分流或幂等使用的请求键
+     * @param stage 本次分组所属的生产或测试阶段
+     * @param routeReason 本组被选中或跳过的原因
+     * @param experimentTraceId 分流实验的根追踪号
+     * @param configDigest 当前实验配置的指纹
+     * @param routeTrace 用于追加本阶段路由过程的轨迹列表
+     */
     private void saveExecutionLog(RuleExperiment experiment, RuleExperimentGroup group,
                                   RuleExperimentGroupResult result, Map<String, Object> inputParams,
                                   String requestKey, String stage, String routeReason,
@@ -1141,6 +1553,16 @@ public class RuleExperimentService extends ServiceImpl<RuleExperimentMapper, Rul
         executionLogMapper.insert(log);
     }
 
+    /**
+     * 将路由事件与实际规则追踪组成一份实验轨迹。
+     *
+     * @param experimentTraceId 分流实验的根追踪号
+     * @param childTraceId 组内实际规则追踪号
+     * @param stage 本次分组所属的生产或测试阶段
+     * @param routeTrace 用于追加本阶段路由过程的轨迹列表
+     * @param childTrace 子规则的执行轨迹
+     * @return 可写入分组执行日志的结构化轨迹
+     */
     private Map<String, Object> buildExperimentTrace(String experimentTraceId, String childTraceId,
                                                      String stage, List<Map<String, Object>> routeTrace,
                                                      List<Object> childTrace) {
@@ -1161,6 +1583,13 @@ public class RuleExperimentService extends ServiceImpl<RuleExperimentMapper, Rul
 
 
 
+    /**
+     * 为因互斥或已执行等原因跳过的测试组记录状态。
+     *
+     * @param group 当前实验分组的配置
+     * @param reason 本组被选中或跳过的原因
+     * @return 保留分组和跳过原因的结果
+     */
     private RuleExperimentGroupResult skippedTestResult(RuleExperimentGroup group, String reason) {
         RuleExperimentGroupResult result = new RuleExperimentGroupResult();
         result.setStage("TEST");
@@ -1175,6 +1604,13 @@ public class RuleExperimentService extends ServiceImpl<RuleExperimentMapper, Rul
         return result;
     }
 
+    /**
+     * 初始化分流追踪并注明当前阶段和路由方式。
+     *
+     * @param stage 本次分组所属的生产或测试阶段
+     * @param routingMode 当前使用的权重或条件分流方式
+     * @return 供本次路由继续追加事件的有序列表
+     */
     private List<Map<String, Object>> routingStart(String stage, String routingMode) {
         List<Map<String, Object>> trace = new ArrayList<>();
         Map<String, Object> start = routeEvent("ROUTING_START", "stage", stage);
@@ -1183,6 +1619,14 @@ public class RuleExperimentService extends ServiceImpl<RuleExperimentMapper, Rul
         return trace;
     }
 
+    /**
+     * 把命中分组、说明和路由过程合并为选择结果。
+     *
+     * @param group 当前实验分组的配置
+     * @param reason 本组被选中或跳过的原因
+     * @param routeTrace 用于追加本阶段路由过程的轨迹列表
+     * @return 可继续传给组执行逻辑的选择对象
+     */
     private RouteChoice routeChoice(RuleExperimentGroup group, String reason,
                                     List<Map<String, Object>> routeTrace) {
         List<Map<String, Object>> trace = new ArrayList<>(routeTrace);
@@ -1193,6 +1637,14 @@ public class RuleExperimentService extends ServiceImpl<RuleExperimentMapper, Rul
         return new RouteChoice(group, reason, trace);
     }
 
+    /**
+     * 为分流过程建立单条结构化追踪事件。
+     *
+     * @param type 分流事件类型
+     * @param key 本次记录的属性名
+     * @param value 该属性的实际取值
+     * @return 带事件类别及对应属性的映射
+     */
     private Map<String, Object> routeEvent(String type, String key, Object value) {
         Map<String, Object> event = new LinkedHashMap<>();
         event.put("type", type);
@@ -1200,8 +1652,20 @@ public class RuleExperimentService extends ServiceImpl<RuleExperimentMapper, Rul
         return event;
     }
 
+    /**
+     * 已准备的路由条件，分组对应编译表达式，计算时绑定相同来源的函数。
+     *
+     * @param expressions 按组索引的条件表达式
+     * @param functions 解析规则时可用的函数元数据
+     */
     private record RouteConditions(Map<RuleExperimentGroup, String> expressions, List<RuleFunction> functions) { }
 
+    /**
+     * 从实验组配置中解析可视化条件。
+     *
+     * @param group 当前实验分组的配置
+     * @return 可用于分析的条件对象，无可用配置时为空
+     */
     private JSONObject visualCondition(RuleExperimentGroup group) {
         try {
             JSONObject tree = JSON.parseObject(group.getConditionConfig());
@@ -1212,11 +1676,24 @@ public class RuleExperimentService extends ServiceImpl<RuleExperimentMapper, Rul
         }
     }
 
+    /**
+     * 选择用于分流求值的结构化条件节点。
+     *
+     * @param group 当前实验分组的配置
+     * @return 当前分组的路由条件树
+     */
     private Map<String, Object> routeConditionNode(RuleExperimentGroup group) {
         if (hasText(group.getConditionConfig())) return Map.of("conditionConfig", visualCondition(group));
         return hasText(group.getConditionExpression()) ? Map.of("conditionExpression", group.getConditionExpression()) : Map.of();
     }
 
+    /**
+     * 为一批分组准备条件表达式及执行依赖，避免判定时重复解析。
+     *
+     * @param experiment 分流实验配置
+     * @param groups 本次实验涉及的分组配置
+     * @return 条件表达式与运行所需函数
+     */
     private RouteConditions prepareRouteConditions(RuleExperiment experiment, List<RuleExperimentGroup> groups) {
         Map<RuleExperimentGroup, JSONObject> trees = new LinkedHashMap<>();
         Set<Long> functionIds = new LinkedHashSet<>();
@@ -1262,6 +1739,15 @@ public class RuleExperimentService extends ServiceImpl<RuleExperimentMapper, Rul
         return new RouteConditions(expressions, functions);
     }
 
+    /**
+     * 用已绑定参数计算分流条件并记录判定过程。
+     *
+     * @param group 当前实验分组的配置
+     * @param params 按原始字段名提供的执行参数
+     * @param routeTrace 用于追加本阶段路由过程的轨迹列表
+     * @param conditions 预先准备的路由表达式及依赖函数
+     * @return 当前组的路由条件成立时为 true
+     */
     private boolean matchesConditionGroup(RuleExperimentGroup group, Map<String, Object> params,
                                           List<Map<String, Object>> routeTrace, RouteConditions conditions) {
         String expression = conditions.expressions().getOrDefault(group, group.getConditionExpression());
@@ -1290,6 +1776,15 @@ public class RuleExperimentService extends ServiceImpl<RuleExperimentMapper, Rul
         return matched;
     }
 
+    /**
+     * 按实验、分组、请求键和配置摘要核对既有测试执行。
+     *
+     * @param experimentId 分流实验主键
+     * @param groupId 实验组主键
+     * @param requestKey 分流或幂等使用的请求键
+     * @param configDigest 当前实验配置的指纹
+     * @return 同一配置和请求下已执行该测试组时为 true
+     */
     private boolean hasExecutedTestGroup(Long experimentId, Long groupId, String requestKey,
                                          String configDigest) {
         if (!hasText(requestKey)) {
@@ -1303,6 +1798,13 @@ public class RuleExperimentService extends ServiceImpl<RuleExperimentMapper, Rul
                 .eq(RuleExperimentExecutionLog::getStage, "TEST")) > 0;
     }
 
+    /**
+     * 在实验所属范围内按规则编码查找可执行发布记录。
+     *
+     * @param experiment 分流实验配置
+     * @param ruleCode 规则原始编码
+     * @return 符合实验访问范围的已发布规则
+     */
     private RulePublished findPublishedRule(RuleExperiment experiment, String ruleCode) {
         if (!hasText(ruleCode)) {
             throw new IllegalArgumentException("实验组缺少规则编码");
@@ -1318,6 +1820,13 @@ public class RuleExperimentService extends ServiceImpl<RuleExperimentMapper, Rul
         return published;
     }
 
+    /**
+     * 根据实验组的规则主键和版本模式读取实际发布快照。
+     *
+     * @param experiment 分流实验配置
+     * @param group 当前实验分组的配置
+     * @return 组绑定的业务版本或当前线上版本
+     */
     private RulePublished findPublishedRule(RuleExperiment experiment, RuleExperimentGroup group) {
         if (group == null) {
             throw new IllegalArgumentException("实验组不能为空");
@@ -1337,6 +1846,12 @@ public class RuleExperimentService extends ServiceImpl<RuleExperimentMapper, Rul
         return "FIXED".equals(group.getVersionMode()) ? versionBindings.resolvePublished(published, group.getVersionBindingId()) : published;
     }
 
+    /**
+     * 检查实验归属与发布规则可用范围，未发布或不可访问时拒绝执行。
+     *
+     * @param experiment 分流实验配置
+     * @param published 已发布规则及其执行内容
+     */
     private void ensurePublishedRuleAvailable(RuleExperiment experiment, RulePublished published) {
         if (definitionService == null || definitionService.isDefinitionAvailableInProject(
                 published.getDefinitionId(), experiment.getProjectId() == null ? Long.valueOf(0) : experiment.getProjectId())) {
@@ -1345,6 +1860,12 @@ public class RuleExperimentService extends ServiceImpl<RuleExperimentMapper, Rul
         throw new IllegalArgumentException("规则不属于当前项目或未关联到当前项目: " + published.getDefinitionId());
     }
 
+    /**
+     * 同步分组的规则主键及当前展示编码，并核对规则在实验范围内可用。
+     *
+     * @param experiment 分流实验配置
+     * @param group 当前实验分组的配置
+     */
     private void syncGroupRuleReference(RuleExperiment experiment, RuleExperimentGroup group) {
         RuleDefinition definition;
         if (group.getRuleId() != null) {
@@ -1368,6 +1889,11 @@ public class RuleExperimentService extends ServiceImpl<RuleExperimentMapper, Rul
         validateGroupVersion(group);
     }
 
+    /**
+     * 规范规则版本模式，固定版本必须提供匹配的业务版本绑定。
+     *
+     * @param group 当前实验分组的配置
+     */
     public void validateGroupVersion(RuleExperimentGroup group) {
         if (group.getVersionMode() == null) group.setVersionMode("LATEST");
         if ("LATEST".equals(group.getVersionMode())) {
@@ -1379,7 +1905,11 @@ public class RuleExperimentService extends ServiceImpl<RuleExperimentMapper, Rul
         } else throw new IllegalArgumentException("未知实验组规则版本策略");
     }
 
-    /** 审批预检与执行共用相同分流约束。 */
+    /**
+     * 审批预检与执行共用相同分流约束。
+     *
+     * @param experiment 分流实验配置
+     */
     public void validateExperiment(RuleExperiment experiment) {
         validatedRequestKey(experiment);
         List<RuleExperimentGroup> groups = experiment.getGroups() == null
@@ -1390,6 +1920,12 @@ public class RuleExperimentService extends ServiceImpl<RuleExperimentMapper, Rul
         prepareRouteConditions(experiment, groups);
     }
 
+    /**
+     * 核验实际参与生产和对照的分组配置，检查路由模式、权重及兜底约束。
+     *
+     * @param experiment 分流实验配置
+     * @param groups 本次实验涉及的分组配置
+     */
     private void validateRuntimeGroups(RuleExperiment experiment, List<RuleExperimentGroup> groups) {
         if (experiment.getRoutingErrorPolicy() != null && !Set.of("FALLBACK", "PAUSE").contains(experiment.getRoutingErrorPolicy()))
             throw new IllegalArgumentException("分流异常策略必须选择执行兜底组或等待修复");
@@ -1438,6 +1974,12 @@ public class RuleExperimentService extends ServiceImpl<RuleExperimentMapper, Rul
         }
     }
 
+    /**
+     * 对全局实验检查组内引用的规则是否同样适用于全局。
+     *
+     * @param experiment 分流实验配置
+     * @param groups 本次实验涉及的分组配置
+     */
     private void validateGlobalRules(RuleExperiment experiment, List<RuleExperimentGroup> groups) {
         if (experiment.getProjectId() != null && experiment.getProjectId() != 0) return;
         Set<Long> requiredIds = new LinkedHashSet<>();
@@ -1465,6 +2007,12 @@ public class RuleExperimentService extends ServiceImpl<RuleExperimentMapper, Rul
             throw new IllegalArgumentException("全局实验的分组规则和条件规则必须是已发布的全局规则");
     }
 
+    /**
+     * 选出参加主决策路由的生产组。
+     *
+     * @param groups 本次实验涉及的分组配置
+     * @return 可参加分流的冠军和挑战组
+     */
     private List<RuleExperimentGroup> productionGroups(List<RuleExperimentGroup> groups) {
         List<RuleExperimentGroup> result = new ArrayList<>();
         for (RuleExperimentGroup group : groups) {
@@ -1476,6 +2024,12 @@ public class RuleExperimentService extends ServiceImpl<RuleExperimentMapper, Rul
         return result;
     }
 
+    /**
+     * 检查分组是否声明内联条件表达式。
+     *
+     * @param groups 本次实验涉及的分组配置
+     * @return 存在需直接求值的条件组时为 true
+     */
     private boolean hasInlineConditionGroups(List<RuleExperimentGroup> groups) {
         for (RuleExperimentGroup group : groups) {
             if (hasText(group.getConditionConfig()) || hasText(group.getConditionExpression())) {
@@ -1485,6 +2039,12 @@ public class RuleExperimentService extends ServiceImpl<RuleExperimentMapper, Rul
         return false;
     }
 
+    /**
+     * 检查分组中是否有可视化条件配置。
+     *
+     * @param groups 本次实验涉及的分组配置
+     * @return 存在结构化条件组时为 true
+     */
     private boolean hasVisualConditionGroups(List<RuleExperimentGroup> groups) {
         for (RuleExperimentGroup group : groups) {
             if (hasText(group.getConditionConfig())) {
@@ -1494,6 +2054,12 @@ public class RuleExperimentService extends ServiceImpl<RuleExperimentMapper, Rul
         return false;
     }
 
+    /**
+     * 检查是否显式设置了异常或未命中的备用组。
+     *
+     * @param groups 本次实验涉及的分组配置
+     * @return 存在兜底组时为 true
+     */
     private boolean hasFallbackGroup(List<RuleExperimentGroup> groups) {
         for (RuleExperimentGroup group : groups) {
             if (isFallbackGroup(group)) {
@@ -1503,6 +2069,13 @@ public class RuleExperimentService extends ServiceImpl<RuleExperimentMapper, Rul
         return false;
     }
 
+    /**
+     * 按分组类型筛选启用项，并使用配置顺序排列。
+     *
+     * @param groups 本次实验涉及的分组配置
+     * @param groupType 冠军、挑战或测试组类型
+     * @return 可参加对应阶段的实验组列表
+     */
     private List<RuleExperimentGroup> activeGroups(List<RuleExperimentGroup> groups, String groupType) {
         List<RuleExperimentGroup> result = new ArrayList<>();
         for (RuleExperimentGroup group : groups) {
@@ -1514,19 +2087,43 @@ public class RuleExperimentService extends ServiceImpl<RuleExperimentMapper, Rul
         return result;
     }
 
+    /**
+     * 在启用的冠军组中选择配置顺序最早的一项。
+     *
+     * @param groups 本次实验涉及的分组配置
+     * @return 首个冠军组，未配置时为空
+     */
     private RuleExperimentGroup championGroup(List<RuleExperimentGroup> groups) {
         List<RuleExperimentGroup> champions = activeGroups(groups, GROUP_CHAMPION);
         return champions.isEmpty() ? null : champions.get(0);
     }
 
+    /**
+     * 定义分组选择时使用的顺序，未设置顺序的组按零处理。
+     *
+     * @return 按 sortOrder 升序的比较器
+     */
     private Comparator<RuleExperimentGroup> groupComparator() {
         return Comparator.comparing(g -> g.getSortOrder() == null ? 0 : g.getSortOrder());
     }
 
+    /**
+     * 判断分组能否参与执行，兼容没有状态值的历史配置。
+     *
+     * @param group 当前实验分组的配置
+     * @return 组存在且状态为空或为 1 时为 true
+     */
     private boolean isActive(RuleExperimentGroup group) {
         return group != null && (group.getStatus() == null || group.getStatus() == 1);
     }
 
+    /**
+     * 使用条件规则的分流值定位匹配的生产组。
+     *
+     * @param groups 本次实验涉及的分组配置
+     * @param routeValue 条件规则返回的分组标识
+     * @return 命中的分组，无有效值或未匹配时为空
+     */
     private RuleExperimentGroup findGroupByRouteValue(List<RuleExperimentGroup> groups, String routeValue) {
         if (!hasText(routeValue)) {
             return null;
@@ -1539,6 +2136,12 @@ public class RuleExperimentService extends ServiceImpl<RuleExperimentMapper, Rul
         return null;
     }
 
+    /**
+     * 从条件规则的业务结果中提取路由目标。
+     *
+     * @param routeResult 作为路由条件的规则输出
+     * @return 可用于选择实验组的编码
+     */
     private String extractRouteGroupCode(Object routeResult) {
         if (routeResult instanceof Map) {
             Map<?, ?> map = (Map<?, ?>) routeResult;
@@ -1548,6 +2151,13 @@ public class RuleExperimentService extends ServiceImpl<RuleExperimentMapper, Rul
         return routeResult == null ? null : String.valueOf(routeResult);
     }
 
+    /**
+     * 用实验编码和请求键生成稳定百分比分桶，缺少请求键时尝试当前订单追踪号，仍无标识则随机选择。
+     *
+     * @param experimentCode 分流实验编码
+     * @param requestKey 分流或幂等使用的请求键
+     * @return 从 0 到 99.99 的分流位置
+     */
     private BigDecimal routeBucket(String experimentCode, String requestKey) {
         if (!hasText(requestKey) && experimentStates != null) requestKey = experimentStates.activeTrace();
         if (!hasText(requestKey)) {
@@ -1566,6 +2176,12 @@ public class RuleExperimentService extends ServiceImpl<RuleExperimentMapper, Rul
         }
     }
 
+    /**
+     * 保留旧整数百分比桶，并在每个桶内进一步划分百分位。
+     *
+     * @param hash 实验和请求键组合得到的哈希值
+     * @return 与原整数路由兼容的两位小数位置
+     */
     private BigDecimal preciseBucket(int hash) {
         // 保留旧整数桶，仅细分桶内位置；整数百分比的既有命中不变。
         int whole = Math.floorMod(hash, 100);
@@ -1573,6 +2189,12 @@ public class RuleExperimentService extends ServiceImpl<RuleExperimentMapper, Rul
         return BigDecimal.valueOf(whole * 100L + fraction, 2);
     }
 
+    /**
+     * 按实验编码筛选当前处于启用状态的实验。
+     *
+     * @param experimentCode 分流实验编码
+     * @return 可执行实验，未命中时为空
+     */
     private RuleExperiment findEnabledExperiment(String experimentCode) {
         if (!hasText(experimentCode)) {
             return null;
@@ -1582,6 +2204,12 @@ public class RuleExperimentService extends ServiceImpl<RuleExperimentMapper, Rul
                 .eq(RuleExperiment::getStatus, 1));
     }
 
+    /**
+     * 按实验主键读取分组并保留配置顺序。
+     *
+     * @param experimentId 分流实验主键
+     * @return 该实验下的分组定义
+     */
     private List<RuleExperimentGroup> listGroups(Long experimentId) {
         if (experimentId == null) {
             return Collections.emptyList();
@@ -1592,6 +2220,11 @@ public class RuleExperimentService extends ServiceImpl<RuleExperimentMapper, Rul
                 .orderByAsc(RuleExperimentGroup::getId));
     }
 
+    /**
+     * 为批量查询的实验补齐对应的分组内容。
+     *
+     * @param experiments 当前页待补齐的实验实体
+     */
     private void fillGroups(List<RuleExperiment> experiments) {
         if (experiments == null) {
             return;
@@ -1601,6 +2234,11 @@ public class RuleExperimentService extends ServiceImpl<RuleExperimentMapper, Rul
         }
     }
 
+    /**
+     * 在校验前为实验补齐默认路由方式、启停和测试互斥配置。
+     *
+     * @param experiment 分流实验配置
+     */
     private void normalizeExperiment(RuleExperiment experiment) {
         if (!hasText(experiment.getRoutingMode())) {
             experiment.setRoutingMode(ROUTING_RATIO);
@@ -1616,6 +2254,11 @@ public class RuleExperimentService extends ServiceImpl<RuleExperimentMapper, Rul
         }
     }
 
+    /**
+     * 在校验前统一分组的缺省状态、排序及相关路由属性。
+     *
+     * @param group 当前实验分组的配置
+     */
     private void normalizeGroup(RuleExperimentGroup group) {
         if (group.getStatus() == null) {
             group.setStatus(1);
@@ -1631,6 +2274,12 @@ public class RuleExperimentService extends ServiceImpl<RuleExperimentMapper, Rul
         }
     }
 
+    /**
+     * 校验已配置的分流键为带 kind 的操作数，解析失败时避免在错误信息中回显业务数据。
+     *
+     * @param experiment 分流实验配置
+     * @return 通过检查的操作数原文，未配置时保留空值
+     */
     private static String validatedRequestKey(RuleExperiment experiment) {
         String value = experiment.getRequestKeyPath();
         if (value == null || value.isBlank()) return value;
@@ -1643,6 +2292,14 @@ public class RuleExperimentService extends ServiceImpl<RuleExperimentMapper, Rul
         throw new IllegalArgumentException("实验请求键必须为有效操作数，请在内容选择器中重新选择字段或表达式");
     }
 
+    /**
+     * 先取显式请求键，再计算配置的操作数，最后尝试请求号或订单号等常用字段。
+     *
+     * @param experiment 分流实验配置
+     * @param request 本次分流参数、请求键和可选版本
+     * @param params 按原始字段名提供的执行参数
+     * @return 有效的分流键，没有可用标识时为空
+     */
     private String resolveRequestKey(RuleExperiment experiment, RuleExperimentExecuteRequest request,
                                      Map<String, Object> params) {
         if (request != null && hasText(request.getRequestKey())) {
@@ -1665,6 +2322,13 @@ public class RuleExperimentService extends ServiceImpl<RuleExperimentMapper, Rul
         return null;
     }
 
+    /**
+     * 根据项目内的字段引用关系整理请求键表达式所需取值。
+     *
+     * @param projectId 当前业务所属项目主键
+     * @param values 当前请求中已准备的字段
+     * @return 按资源引用组织的可用字段值
+     */
     private Map<String, Object> referenceValues(Long projectId, Map<String, Object> values) {
         if (variableService == null) return Collections.emptyMap();
         return OperandValueResolver.buildReferenceValues(
@@ -1672,12 +2336,27 @@ public class RuleExperimentService extends ServiceImpl<RuleExperimentMapper, Rul
                 variableService.buildRefConstantValueMap(projectId));
     }
 
+    /**
+     * 按函数标识与参数执行请求键表达式中的函数调用。
+     *
+     * @param functionId 函数定义主键
+     * @param functionCode 函数原始编码
+     * @param args 按函数签名排列的实参
+     * @return 函数返回的操作数值
+     */
     private Object invokeOperandFunction(Long functionId, String functionCode, List<Object> args) {
         return ruleFunctionService == null
                 ? BuiltinFunctionInvoker.invoke(functionCode, args)
                 : ruleFunctionService.invoke(functionId, args);
     }
 
+    /**
+     * 解析本次实验统一使用的请求时间，优先保留显式提交的时刻。
+     *
+     * @param request 本次分流参数、请求键和可选版本
+     * @param params 按原始字段名提供的执行参数
+     * @return 传入分组及名单匹配流程的时间
+     */
     private LocalDateTime resolveRequestTime(RuleExperimentExecuteRequest request, Map<String, Object> params) {
         if (request != null && request.getRequestTime() != null) {
             return request.getRequestTime();
@@ -1697,6 +2376,13 @@ public class RuleExperimentService extends ServiceImpl<RuleExperimentMapper, Rul
         return LocalDateTime.now();
     }
 
+    /**
+     * 逐段读取用于生成分流键或请求时间的字段路径。
+     *
+     * @param root 输入数据根节点
+     * @param path 点分隔的目标路径
+     * @return 路径对应的业务值，无匹配时为空
+     */
     private Object readPath(Object root, String path) {
         if (root == null || !hasText(path)) {
             return null;
@@ -1712,6 +2398,12 @@ public class RuleExperimentService extends ServiceImpl<RuleExperimentMapper, Rul
         return current;
     }
 
+    /**
+     * 按给定优先级检查候选业务值。
+     *
+     * @param values 按优先级排列的候选值
+     * @return 首个非 null 值，全部缺失时为空
+     */
     private Object firstNonNull(Object... values) {
         if (values == null) {
             return null;
@@ -1724,16 +2416,34 @@ public class RuleExperimentService extends ServiceImpl<RuleExperimentMapper, Rul
         return null;
     }
 
+    /**
+     * 按原顺序选择首个有效文本并保留原值。
+     *
+     * @param values 按优先级排列的候选值
+     * @return 首个非空白字符串，无可用文本时为空
+     */
     private String firstNonBlank(String... values) {
         if (values == null) return null;
         for (String value : values) if (hasText(value)) return value;
         return null;
     }
 
+    /**
+     * 检查实验配置项或请求标识是否已实际填写。
+     *
+     * @param value 待检查的原始字段值
+     * @return 存在非空白字符时为 true
+     */
     private boolean hasText(String value) {
         return value != null && !value.trim().isEmpty();
     }
 
+    /**
+     * 按优先级选择第一个有效文本并清理首尾空白。
+     *
+     * @param values 按优先级排列的候选值
+     * @return 清理后的首个可用文本，全部为空时返回 null
+     */
     private String firstText(String... values) {
         for (String value : values) {
             if (hasText(value)) return value.trim();
@@ -1741,6 +2451,12 @@ public class RuleExperimentService extends ServiceImpl<RuleExperimentMapper, Rul
         return null;
     }
 
+    /**
+     * 从结构化条件读取兜底标记，无法解析的配置不视为兜底组。
+     *
+     * @param group 当前实验分组的配置
+     * @return 已明确设置 fallback 为 true 时返回 true
+     */
     private boolean isFallbackGroup(RuleExperimentGroup group) {
         if (group == null || !hasText(group.getConditionConfig())) {
             return false;
@@ -1753,18 +2469,39 @@ public class RuleExperimentService extends ServiceImpl<RuleExperimentMapper, Rul
         }
     }
 
+    /**
+     * 查看实验历史以供对照配置或发起恢复。
+     *
+     * @param experimentId 分流实验主键
+     * @return 实验版本快照清单
+     */
     public List<RuleExperimentVersion> listVersions(Long experimentId) {
         return experimentVersionMapper.selectList(new LambdaQueryWrapper<RuleExperimentVersion>()
                 .eq(RuleExperimentVersion::getExperimentId, experimentId)
                 .orderByDesc(RuleExperimentVersion::getVersion));
     }
 
+    /**
+     * 定位指定实验的历史配置。
+     *
+     * @param experimentId 分流实验主键
+     * @param version 要查看或恢复的历史版本号
+     * @return 对应历史版本，未命中时为空
+     */
     public RuleExperimentVersion getVersion(Long experimentId, Integer version) {
         return experimentVersionMapper.selectOne(new LambdaQueryWrapper<RuleExperimentVersion>()
                 .eq(RuleExperimentVersion::getExperimentId, experimentId)
                 .eq(RuleExperimentVersion::getVersion, version));
     }
 
+    /**
+     * 同时比较实验定义与分组快照。
+     *
+     * @param experimentId 分流实验主键
+     * @param leftVersion 比较基准版本号
+     * @param rightVersion 待比较的版本号
+     * @return 两个历史版本的配置差异
+     */
     public Map<String, Object> compareVersions(Long experimentId, Integer leftVersion, Integer rightVersion) {
         RuleExperimentVersion left = getVersion(experimentId, leftVersion);
         RuleExperimentVersion right = getVersion(experimentId, rightVersion);
@@ -1779,6 +2516,12 @@ public class RuleExperimentService extends ServiceImpl<RuleExperimentMapper, Rul
         return result;
     }
 
+    /**
+     * 从指定历史版本还原实验及其分组，保留版本变更历史。
+     *
+     * @param experimentId 分流实验主键
+     * @param version 要查看或恢复的历史版本号
+     */
     @Transactional
     public void rollbackToVersion(Long experimentId, Integer version) {
         RuleExperimentVersion snapshot = getVersion(experimentId, version);
@@ -1803,10 +2546,25 @@ public class RuleExperimentService extends ServiceImpl<RuleExperimentMapper, Rul
         saveVersionSnapshot(experimentId, "rollback to v" + version);
     }
 
+    /**
+     * 为当前实验和分组创建带变更说明的版本快照。
+     *
+     * @param experimentId 分流实验主键
+     * @param changeLog 操作人提供的版本变更说明
+     */
     private void saveVersionSnapshot(Long experimentId, String changeLog) {
         recordAppliedVersion(experimentId, null, changeLog, null);
     }
 
+    /**
+     * 审批生效时冻结配置和分组，允许复用指定业务号，仍为快照分配新序号。
+     *
+     * @param experimentId 分流实验主键
+     * @param reusedVersion 需要复用的业务版本号
+     * @param changeLog 操作人提供的版本变更说明
+     * @param actor 已确认的控制台操作人标识
+     * @return 本次写入使用的版本号
+     */
     public int recordAppliedVersion(Long experimentId, Integer reusedVersion, String changeLog, String actor) {
         if (experimentId == null) throw new IllegalArgumentException("实验 ID 不能为空");
         RuleExperiment experiment = getById(experimentId);
@@ -1827,6 +2585,12 @@ public class RuleExperimentService extends ServiceImpl<RuleExperimentMapper, Rul
         return businessVersion;
     }
 
+    /**
+     * 根据该实验已有快照序号计算下一个不可变序号。
+     *
+     * @param experimentId 分流实验主键
+     * @return 可分配的新版本序号
+     */
     private int nextVersion(Long experimentId) {
         List<RuleExperimentVersion> versions = listVersions(experimentId);
         if (versions == null || versions.isEmpty()) return 1;
@@ -1834,17 +2598,32 @@ public class RuleExperimentService extends ServiceImpl<RuleExperimentMapper, Rul
         return (current == null ? 0 : current) + 1;
     }
 
+    /**
+     * 比较两版实验配置文本，允许两侧为空。
+     *
+     * @param left 基准版本配置
+     * @param right 待比较版本配置
+     * @return 文本一致时为 true
+     */
     private boolean sameText(String left, String right) {
         if (left == null) return right == null;
         return left.equals(right);
     }
 
+    /** 一次分流选择的目标组、命中理由及形成结论的轨迹。 */
     private static class RouteChoice {
         private final RuleExperimentGroup group;
         private Map<String,Object> values;
         private final String reason;
         private final List<Map<String, Object>> routeTrace;
 
+        /**
+         * 保留本次路由结论，供实际执行和分组日志共同使用。
+         *
+         * @param group 当前实验分组的配置
+         * @param reason 本组被选中或跳过的原因
+         * @param routeTrace 用于追加本阶段路由过程的轨迹列表
+         */
         private RouteChoice(RuleExperimentGroup group, String reason,
                             List<Map<String, Object>> routeTrace) {
             this.group = group;

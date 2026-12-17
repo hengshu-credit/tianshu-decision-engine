@@ -9,8 +9,9 @@ import java.util.Map;
 import java.util.Set;
 import java.util.stream.Collectors;
 
-/** 以持久化来源区分系统与业务资源，所有子字段沿用真实父对象的身份。 */
+/** 根据数据库持久化来源区分内置与普通业务资源权限，对象子字段继承真实父对象的授权范围。 */
 public final class BuiltinPermissionCatalog {
+    /** 仅通过静态方法构造目录并判断资源所属模块。 */
     private BuiltinPermissionCatalog() {}
 
     private static final Map<String,String> LABELS = Map.ofEntries(
@@ -20,6 +21,11 @@ public final class BuiltinPermissionCatalog {
             Map.entry("logs","查看查询日志"));
     private static final String GOVERNED = "view create edit delete download upload submit approve";
     private static final String SEEDED = "view edit delete download upload submit approve";
+    /**
+     * 将内置资源的查看及各业务动作权限加入控制台目录。
+     *
+     * @param list 接收新增权限定义的可变目录
+     */
     static void addTo(List<ConsolePermissionCodes.PermissionDefinition> list) {
         group(list, "variable", "业务变量", "/variable", 110, GOVERNED);
         group(list, "builtin-variable", "内置变量", "/variable", 120, SEEDED);
@@ -41,6 +47,16 @@ public final class BuiltinPermissionCatalog {
         list.add(new ConsolePermissionCodes.PermissionDefinition("function:native", "配置原生函数（需全局管理员）", "业务函数", "ACTION", null, 519));
         list.add(new ConsolePermissionCodes.PermissionDefinition("model:python-code", "管理可信 Python 代码与环境（需全局管理员）", "模型管理", "ACTION", null, 520));
     }
+    /**
+     * 为同一模块逐项注册权限，查看动作关联菜单，其余动作按操作登记。
+     *
+     * @param list 目标目录
+     * @param module 模块权限前缀
+     * @param name 权限组名称
+     * @param path 菜单路径
+     * @param order 组内排序起点
+     * @param actions 以空格分隔的动作编码
+     */
     private static void group(List<ConsolePermissionCodes.PermissionDefinition> list, String module, String name,
                               String path, int order, String actions) {
         for (String action : actions.split(" ")) {
@@ -50,6 +66,12 @@ public final class BuiltinPermissionCatalog {
         }
     }
 
+    /**
+     * 查找需要区分内置和业务来源的基础模块。
+     *
+     * @param table 由代码指定的资源表名
+     * @return 可能适用的模块清单，无来源区分时为空
+     */
     static List<String> baseModules(String table) {
         return switch (table) {
             case "rule_variable" -> List.of("variable","constant");
@@ -60,6 +82,13 @@ public final class BuiltinPermissionCatalog {
         };
     }
 
+    /**
+     * 为共用数据表的不同资源类别生成类型筛选。
+     *
+     * @param module 对应资源的普通业务模块
+     * @param alias 当前表在查询中的固定别名
+     * @return 区分普通变量与常量等类别的 SQL 条件
+     */
     static String typeCondition(String module, String alias) {
         return switch (module) {
             case "variable" -> alias + ".var_source <> 'CONSTANT'";
@@ -68,7 +97,13 @@ public final class BuiltinPermissionCatalog {
         };
     }
 
-    /** 1 = 内置，0 = 业务，NULL = 历史全局数据来源未知，需要两组权限。 */
+    /**
+     * 按资源表和持久化标记生成来源判定表达式。
+     *
+     * @param table 由代码指定的资源表名
+     * @param a 经过确认的 SQL 别名
+     * @return SQL 表达式，1 表示内置，0 表示业务，历史全局来源不明时为 NULL 且需两组权限
+     */
     static String originSql(String table, String a) {
         if ("rule_field_validation".equals(table)) {
             String codes = BuiltinFieldValidationCatalog.reservedCodes().stream().sorted()
@@ -81,6 +116,15 @@ public final class BuiltinPermissionCatalog {
                 + a + ".scope='PROJECT' THEN 0 ELSE NULL END";
     }
 
+    /**
+     * 按实际资源及草稿变更确定须检查的模块，子字段追溯到父对象，变量与常量转换需覆盖变更前后类型。
+     *
+     * @param jdbc 查询真实来源和父对象的 JDBC 工具
+     * @param type 资源类型
+     * @param id 已存目标主键，新建时可为空
+     * @param draft 用于核对类型和目标范围的候选配置
+     * @return 需逐项授权的模块列表，目标归属无效时拒绝
+     */
     public static List<String> rowModules(JdbcTemplate jdbc, String type, Long id, JSONObject draft) {
         String ordinary = ConsoleAccessGuard.resourceModule(type);
         if (!Set.of("variable","constant","object","function","validation").contains(ordinary)) return List.of(ordinary);
@@ -115,12 +159,25 @@ public final class BuiltinPermissionCatalog {
         return List.copyOf(required);
     }
 
+    /**
+     * 将必须检查的普通或内置模块加入集合，来源未知时两种均须满足。
+     *
+     * @param required 待累积的模块集合
+     * @param module 基础模块名称
+     * @param origin 持久化来源标记，旧数据可为空
+     * @param builtin 是否已确认内置
+     */
     private static void addOrigin(Set<String> required, String module, Object origin, boolean builtin) {
         if (!builtin) required.add(module);
         if (builtin || origin == null) required.add("builtin-" + module);
     }
 
-    /** 迁移比较已锁定的真实目标函数，和治理授权使用相同的历史来源判定。 */
+    /**
+     * 对迁移中已锁定的目标函数使用与治理授权一致的来源规则。
+     *
+     * @param target 已从目标库读取并锁定的函数
+     * @return 应核验的函数模块，历史全局来源未知时包含两种模块
+     */
     public static Set<String> functionModules(com.hengshucredit.rule.model.entity.RuleFunction target) {
         var modules = new java.util.LinkedHashSet<String>();
         Boolean origin = target.getBuiltIn();

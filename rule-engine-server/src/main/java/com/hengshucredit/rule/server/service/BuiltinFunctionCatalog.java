@@ -12,6 +12,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
+/** 描述平台内置函数的名称、参数和调用契约。 */
 public final class BuiltinFunctionCatalog {
 
     private static final String AGGREGATE_CLASS = "com.hengshucredit.rule.core.function.AggregateBuiltinFunctions";
@@ -23,23 +24,42 @@ public final class BuiltinFunctionCatalog {
     private static final String GEOMETRY_CLASS = "com.hengshucredit.rule.core.function.ImageGeometryFunctions";
     private static final String IMAGE_CLASS = "com.hengshucredit.rule.core.function.ImageInputFunctions";
 
+    /** 仅提供静态操作，禁止外部实例化。 */
     private BuiltinFunctionCatalog() {
     }
 
+    /** 内置函数目录使用的编码。 */
     private static final class Codes {
         static final Map<String, List<String>> PARAMETERS = definitions().stream().collect(
                 java.util.stream.Collectors.toUnmodifiableMap(RuleFunction::getFuncCode,
                         function -> com.hengshucredit.rule.core.function.FunctionParameterContract.names(function.getParamsJson())));
     }
 
+    /**
+     * 判断函数编码是否已由平台内置。
+     *
+     * @param code 业务编码
+     * @return 函数编码是否已由平台内置
+     */
     public static boolean contains(String code) {
         return Codes.PARAMETERS.containsKey(code);
     }
 
+    /**
+     * 读取内置函数形参并保留声明顺序。
+     *
+     * @param code 业务编码
+     * @return 参数名称列表
+     */
     public static List<String> parameterNames(String code) {
         return Codes.PARAMETERS.getOrDefault(code, List.of());
     }
 
+    /**
+     * 提供平台内置函数及其参数清单。调用入口见 {@code BuiltinFunctionMetadataInitializer.initialize}。
+     *
+     * @return 函数列表
+     */
     static List<RuleFunction> definitions() {
         List<RuleFunction> list = new ArrayList<>();
         list.add(fn("sourceStatusValue", "外数字段调用状态", "按字段引用类型和 ID 读取 HTTP_STATUS、RETRY_COUNT、BILLED、CIRCUIT_OPEN、OUTCOME 等状态；不发起额外调用", params(
@@ -235,6 +255,11 @@ public final class BuiltinFunctionCatalog {
         return list;
     }
 
+    /**
+     * 将扩展函数加入内置目录。供 {@code definitions} 使用。
+     *
+     * @param list 用于收集函数的集合，调用时原地追加
+     */
     private static void addExtendedDefinitions(List<RuleFunction> list) {
         add(list, "numMax", "两数最大值", "NUMBER", DECISION_CLASS, p("left", "NUMBER", "左值", 9), p("right", "NUMBER", "右值", 2));
         add(list, "numMin", "两数最小值", "NUMBER", DECISION_CLASS, p("left", "NUMBER", "左值", 9), p("right", "NUMBER", "右值", 2));
@@ -340,28 +365,83 @@ public final class BuiltinFunctionCatalog {
         list.add(beanFn("listMatchNumber", "多字段多名单匹配（数字）", "按字段与名单组合模式返回0或1", matrixParams, "NUMBER"));
     }
 
+    /**
+     * 登记日期偏移函数。供 {@code addExtendedDefinitions} 使用。
+     *
+     * @param list 函数集合
+     * @param code 业务编码
+     * @param name 配置名称
+     */
     private static void addDateShift(List<RuleFunction> list, String code, String name) {
         add(list, code, name, "STRING", DECISION_CLASS, p("date", "OBJECT", "日期", "2026-07-14 10:20:30"), p("amount", "NUMBER", "数量", 1));
     }
 
+    /**
+     * 登记日期分量读取函数。供 {@code addExtendedDefinitions} 使用。
+     *
+     * @param list 函数集合
+     * @param code 业务编码
+     * @param name 配置名称
+     */
     private static void addDatePart(List<RuleFunction> list, String code, String name) {
         add(list, code, name, "NUMBER", DECISION_CLASS, p("date", "OBJECT", "日期", "2026-07-14 15:16:17"));
     }
 
+    /**
+     * 登记日期间隔计算函数。供 {@code addExtendedDefinitions} 使用。
+     *
+     * @param list 函数集合
+     * @param code 业务编码
+     * @param name 配置名称
+     */
     private static void addDateDiff(List<RuleFunction> list, String code, String name) {
         add(list, code, name, "NUMBER", DECISION_CLASS, p("start", "OBJECT", "开始日期", "2026-07-01 00:00:00"), p("end", "OBJECT", "结束日期", "2026-07-03 00:00:00"));
     }
 
+    /**
+     * 将内置函数目录加入当前集合。供 {@code addDateDiff} 使用。
+     *
+     * @param list 用于收集函数的集合，调用时原地追加
+     * @param code 业务编码
+     * @param name 配置名称
+     * @param returnType 返回类型
+     * @param implClass 实现类
+     * @param arguments 参数
+     */
     private static void add(List<RuleFunction> list, String code, String name, String returnType,
                             String implClass, JSONObject... arguments) {
         list.add(fn(code, name, name, params(arguments), returnType, implClass, code));
     }
 
+    /**
+     * 构造单个内置函数的注册信息。供 {@code add} 使用。
+     *
+     * @param code 业务编码
+     * @param name 配置名称
+     * @param description 业务说明
+     * @param param 参数
+     * @param returnType 返回类型
+     * @param implClass 实现类
+     * @param implMethod 实现方法
+     * @return 函数
+     */
     private static RuleFunction fn(String code, String name, String description, JSONObject param, String returnType,
                                    String implClass, String implMethod) {
         return fn(code, name, description, params(param), returnType, implClass, implMethod);
     }
 
+    /**
+     * 构造单个内置函数的注册信息。供 {@code add} 使用。
+     *
+     * @param code 业务编码
+     * @param name 配置名称
+     * @param description 业务说明
+     * @param paramsJson 参数的JSON文本
+     * @param returnType 返回类型
+     * @param implClass 实现类
+     * @param implMethod 实现方法
+     * @return 函数
+     */
     private static RuleFunction fn(String code, String name, String description, String paramsJson, String returnType,
                                    String implClass, String implMethod) {
         RuleFunction function = new RuleFunction();
@@ -380,6 +460,16 @@ public final class BuiltinFunctionCatalog {
         return function;
     }
 
+    /**
+     * 生成绑定Spring组件方法的函数定义。供 {@code addExtendedDefinitions} 使用。
+     *
+     * @param code 业务编码
+     * @param name 配置名称
+     * @param description 业务说明
+     * @param paramsJson 参数的JSON文本
+     * @param returnType 返回类型
+     * @return 函数
+     */
     private static RuleFunction beanFn(String code, String name, String description, String paramsJson, String returnType) {
         RuleFunction function = new RuleFunction();
         function.setProjectId(0L);
@@ -397,12 +487,29 @@ public final class BuiltinFunctionCatalog {
         return function;
     }
 
+    /**
+     * 组装函数参数定义。供 {@code fn} 使用。
+     *
+     * @param params 本次调用的业务参数，键为字段原名
+     * @return 函数参数定义
+     */
     private static String params(JSONObject... params) {
         JSONArray array = new JSONArray();
         array.addAll(Arrays.asList(params));
         return JSON.toJSONString(array, SerializerFeature.WriteMapNullValue);
     }
 
+    /**
+     * 保留原生方法参数的Java类型信息。供 {@code definitions} 使用。
+     *
+     * @param name 配置名称
+     * @param type 用于选择处理分支的类型
+     * @param label 对外展示的标签
+     * @param example 示例
+     * @param javaType Java类型
+     * @param help 帮助
+     * @return 包含{@code javaType}、{@code help}字段的映射
+     */
     private static JSONObject nativeParam(String name, String type, String label, Object example, String javaType, String help) {
         JSONObject param = p(name, type, label, example);
         param.put("javaType", javaType);
@@ -410,6 +517,15 @@ public final class BuiltinFunctionCatalog {
         return param;
     }
 
+    /**
+     * 构造单个形参的描述信息。供 {@code addDateDiff} 使用。
+     *
+     * @param name 配置名称
+     * @param type 用于选择处理分支的类型
+     * @param label 对外展示的标签
+     * @param example 示例
+     * @return 包含{@code name}、{@code type}、{@code label}、{@code example}字段的映射
+     */
     private static JSONObject p(String name, String type, String label, Object example) {
         JSONObject object = new JSONObject();
         object.put("name", name);
@@ -419,6 +535,11 @@ public final class BuiltinFunctionCatalog {
         return object;
     }
 
+    /**
+     * 生成函数调试可用的JSON样例。供 {@code definitions} 使用。
+     *
+     * @return 包含{@code customer}、{@code orders}字段的映射
+     */
     private static Map<String, Object> sampleJson() {
         Map<String, Object> root = new LinkedHashMap<>();
         Map<String, Object> customer = new LinkedHashMap<>();
@@ -433,16 +554,34 @@ public final class BuiltinFunctionCatalog {
         return root;
     }
 
+    /**
+     * 为活体检测相关函数准备示例结果。供 {@code definitions} 使用。
+     *
+     * @return 样例FaceNOX结果列表
+     */
     private static List<Map<String, Object>> sampleFacenoxResults() {
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("logits", Arrays.asList(1.2, 0.2));
         return Arrays.asList(result);
     }
 
+    /**
+     * 准备表格类函数的输入行。
+     *
+     * @return 表格类函数的输入行列表
+     */
     private static List<Map<String, Object>> sampleRows() {
         return Arrays.asList(mapOf("score", 20), mapOf("score", 10));
     }
 
+    /**
+     * 确定函数在目录中的显示顺序。供 {@code sampleJson} 使用。
+     *
+     * @param status 状态值
+     * @param amount 金额
+     * @param type 用于选择处理分支的类型
+     * @return 包含{@code status}、{@code amount}、{@code type}字段的映射
+     */
     private static Map<String, Object> order(String status, double amount, String type) {
         Map<String, Object> order = new LinkedHashMap<>();
         order.put("status", status);
@@ -451,6 +590,13 @@ public final class BuiltinFunctionCatalog {
         return order;
     }
 
+    /**
+     * 按传入键值对构建有序映射。供 {@code sampleRows} 使用。
+     *
+     * @param key 查找或写入时使用的键
+     * @param value 待处理的原值
+     * @return 按给定键值对生成的有序映射
+     */
     private static Map<String, Object> mapOf(String key, Object value) {
         Map<String, Object> map = new LinkedHashMap<>();
         map.put(key, value);

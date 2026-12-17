@@ -11,6 +11,9 @@ import java.util.LinkedHashSet;
  */
 public final class ActionDataOutputVarCollector {
 
+    /**
+     * 限制实例化，输出变量按调用方传入的集合累计。
+     */
     private ActionDataOutputVarCollector() {
     }
 
@@ -24,6 +27,13 @@ public final class ActionDataOutputVarCollector {
         collectFromGraphTaskNodes(nodes, out, null);
     }
 
+    /**
+     * 遍历决策图的 task 节点，收集结构化动作实际写入的字段。
+     *
+     * @param nodes 图节点数组
+     * @param out 按出现顺序去重的输出名集合
+     * @param varContext 按引用类型和 ID 解析脚本名的编译上下文
+     */
     public static void collectFromGraphTaskNodes(JSONArray nodes, LinkedHashSet<String> out, VarContext varContext) {
         if (nodes == null) {
             return;
@@ -39,11 +49,21 @@ public final class ActionDataOutputVarCollector {
 
     /**
      * 递归遍历 actionData 数组，收集 assign/ternary/func-call 等块的目标变量。
+     *
+     * @param actionData 需遍历的动作数组
+     * @param out 按出现顺序去重的输出名集合
      */
     public static void collectFromActionData(JSONArray actionData, LinkedHashSet<String> out) {
         collectFromActionData(actionData, out, null);
     }
 
+    /**
+     * 按执行顺序遍历动作块，把嵌套赋值目标合并到同一结果集合。
+     *
+     * @param actionData 动作定义数组
+     * @param out 按出现顺序去重的输出名集合
+     * @param varContext 按引用类型和 ID 解析脚本名的编译上下文
+     */
     public static void collectFromActionData(JSONArray actionData, LinkedHashSet<String> out, VarContext varContext) {
         if (actionData == null) {
             return;
@@ -55,6 +75,10 @@ public final class ActionDataOutputVarCollector {
 
     /**
      * 根据块类型递归收集子动作中的输出变量。
+     *
+     * @param block 当前动作块
+     * @param out 按出现顺序去重的输出名集合
+     * @param varContext 按引用类型和 ID 解析脚本名的编译上下文
      */
     private static void collectBlock(JSONObject block, LinkedHashSet<String> out, VarContext varContext) {
         if (block == null) {
@@ -115,6 +139,9 @@ public final class ActionDataOutputVarCollector {
 
     /**
      * 将非空的赋值目标加入集合。
+     *
+     * @param out 按出现顺序去重的输出名集合
+     * @param target 待加入的目标字段路径
      */
     private static void addTarget(LinkedHashSet<String> out, String target) {
         if (target != null && !target.trim().isEmpty()) {
@@ -122,6 +149,14 @@ public final class ActionDataOutputVarCollector {
         }
     }
 
+    /**
+     * 优先编译目标操作数，再兼容旧版目标字段及引用身份。
+     *
+     * @param out 按出现顺序去重的输出名集合
+     * @param block 提供赋值目标的动作块
+     * @param key 旧版目标字段名
+     * @param varContext 按引用类型和 ID 解析脚本名的编译上下文
+     */
     private static void addTarget(LinkedHashSet<String> out, JSONObject block, String key, VarContext varContext) {
         JSONObject targetOperand = block.getJSONObject("targetOperand");
         if (targetOperand != null) {

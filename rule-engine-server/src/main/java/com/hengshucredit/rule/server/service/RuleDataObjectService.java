@@ -27,6 +27,7 @@ import java.time.LocalDateTime;
 import java.util.*;
 import java.util.stream.Collectors;
 
+/** 维护数据对象及字段层级，处理字段引用、枚举和结构导入，保留原始业务字段名。 */
 @Service
 public class RuleDataObjectService extends ServiceImpl<RuleDataObjectMapper, RuleDataObject> {
 
@@ -59,6 +60,9 @@ public class RuleDataObjectService extends ServiceImpl<RuleDataObjectMapper, Rul
 
     /**
      * 将对象字段转为与前端「变量行」一致的结构，并标记 {@code objectField=true}。
+     *
+     * @param f 对象下的字段实体
+     * @return 供选择器使用且明确标记为对象字段的数据行
      */
     public static Map<String, Object> toVariableRow(RuleDataObjectField f) {
         Map<String, Object> m = new LinkedHashMap<>();
@@ -91,6 +95,15 @@ public class RuleDataObjectService extends ServiceImpl<RuleDataObjectMapper, Rul
         return m;
     }
 
+    /**
+     * 从 DDL 解析表与列，再按原始名称建立数据对象和字段记录。
+     *
+     * @param projectId 当前业务所属项目主键
+     * @param scope 全局或项目作用域
+     * @param ddlSource 待解析的建表语句文本
+     * @param objectType 数据对象的输入输出用途
+     * @return 操作状态、对象与字段计数或解析错误
+     */
     @Transactional
     public Map<String, Object> importFromDdl(Long projectId, String scope, String ddlSource, String objectType) {
         Map<String, Object> result = new HashMap<>();
@@ -120,6 +133,15 @@ public class RuleDataObjectService extends ServiceImpl<RuleDataObjectMapper, Rul
         return result;
     }
 
+    /**
+     * 解析 Java 实体并保存对象和字段，随后补齐嵌套对象引用。
+     *
+     * @param projectId 当前业务所属项目主键
+     * @param scope 全局或项目作用域
+     * @param javaSource Java 实体的源代码文本
+     * @param objectType 数据对象的输入输出用途
+     * @return 导入结果及生成的对象、字段统计
+     */
     @Transactional
     public Map<String, Object> importFromJava(Long projectId, String scope, String javaSource, String objectType) {
         Map<String, Object> result = new HashMap<>();
@@ -154,6 +176,16 @@ public class RuleDataObjectService extends ServiceImpl<RuleDataObjectMapper, Rul
         return result;
     }
 
+    /**
+     * 根据 JSON 层级重建对象字段和父子主键关系。
+     *
+     * @param projectId 当前业务所属项目主键
+     * @param scope 全局或项目作用域
+     * @param jsonContent 保留原始键名的 JSON 文本
+     * @param objectCode 保留原始命名的数据对象编码
+     * @param objectType 数据对象的输入输出用途
+     * @return 目标对象及字段导入情况
+     */
     @Transactional
     public Map<String, Object> importFromJson(Long projectId, String scope, String jsonContent, String objectCode, String objectType) {
         Map<String, Object> result = new HashMap<>();
@@ -179,6 +211,12 @@ public class RuleDataObjectService extends ServiceImpl<RuleDataObjectMapper, Rul
         return result;
     }
 
+    /**
+     * 查询指定项目可用的对象，同时考虑可见全局对象。
+     *
+     * @param projectId 当前业务所属项目主键
+     * @return 项目与全局数据对象集合
+     */
     public List<RuleDataObject> listByProject(Long projectId) {
         LambdaQueryWrapper<RuleDataObject> wrapper = new LambdaQueryWrapper<>();
         wrapper.ne(RuleDataObject::getStatus, -1);
@@ -200,7 +238,10 @@ public class RuleDataObjectService extends ServiceImpl<RuleDataObjectMapper, Rul
     }
 
     /**
-     * 仅查询指定项目的数据对象（不包含全局）
+     * 仅读取指定项目自己维护的数据对象。
+     *
+     * @param projectId 当前业务所属项目主键
+     * @return 该项目的非全局对象
      */
     public List<RuleDataObject> listByProjectOnly(Long projectId) {
         LambdaQueryWrapper<RuleDataObject> wrapper = new LambdaQueryWrapper<>();
@@ -213,7 +254,9 @@ public class RuleDataObjectService extends ServiceImpl<RuleDataObjectMapper, Rul
     }
 
     /**
-     * 仅查询全局数据对象
+     * 按全局作用域查询可用对象。
+     *
+     * @return 当前可见的全局对象集合
      */
     public List<RuleDataObject> listGlobalOnly() {
         LambdaQueryWrapper<RuleDataObject> wrapper = new LambdaQueryWrapper<>();
@@ -224,6 +267,19 @@ public class RuleDataObjectService extends ServiceImpl<RuleDataObjectMapper, Rul
         return list(wrapper);
     }
 
+    /**
+     * 按项目、来源和对象编码筛选数据对象。
+     *
+     * @param pageNum 页码，从 1 开始
+     * @param pageSize 每页记录条数
+     * @param scope 全局或项目作用域
+     * @param projectId 当前业务所属项目主键
+     * @param projectCode 项目编码
+     * @param projectName 项目名称筛选值
+     * @param sourceType 当前对象的来源类型
+     * @param objectCode 保留原始命名的数据对象编码
+     * @return 匹配的对象页及总数
+     */
     public IPage<RuleDataObject> pageList(int pageNum, int pageSize, String scope, Long projectId,
                                           String projectCode, String projectName, String sourceType,
                                           String objectCode) {
@@ -233,6 +289,12 @@ public class RuleDataObjectService extends ServiceImpl<RuleDataObjectMapper, Rul
         return page(new Page<>(pageNum, pageSize), wrapper);
     }
 
+    /**
+     * 为详情页读取单个对象并组装其字段信息。
+     *
+     * @param objectId 所属数据对象主键
+     * @return 对象元数据及字段行，不存在时为空
+     */
     public Map<String, Object> getObjectWithVariables(Long objectId) {
         RuleDataObject obj = getById(objectId);
         if (obj == null) return null;
@@ -252,6 +314,12 @@ public class RuleDataObjectService extends ServiceImpl<RuleDataObjectMapper, Rul
         return result;
     }
 
+    /**
+     * 新增对象前检查项目归属、编码冲突及来源配置。
+     *
+     * @param entity 待持久化的数据对象定义
+     * @return 数据对象是否保存成功
+     */
     @Override
     public boolean save(RuleDataObject entity) {
         entity.setBuiltIn(false);
@@ -283,6 +351,12 @@ public class RuleDataObjectService extends ServiceImpl<RuleDataObjectMapper, Rul
         return super.save(entity);
     }
 
+    /**
+     * 按主键更新对象并检查其业务作用域与现有记录。
+     *
+     * @param entity 待持久化的数据对象定义
+     * @return 数据对象是否更新成功
+     */
     @Override
     public boolean updateById(RuleDataObject entity) {
         if (entity != null && entity.getId() != null && entity.getScope() != null) {
@@ -299,6 +373,8 @@ public class RuleDataObjectService extends ServiceImpl<RuleDataObjectMapper, Rul
 
     /**
      * 将项目级数据对象及其所属字段转为全局，保留对象和字段的原始编码。
+     *
+     * @param objectId 所属数据对象主键
      */
     @Transactional
     public void toGlobal(Long objectId) {
@@ -339,6 +415,12 @@ public class RuleDataObjectService extends ServiceImpl<RuleDataObjectMapper, Rul
                 .set(RuleDataObjectField::getUpdateTime, now));
     }
 
+    /**
+     * 转为全局对象前核对引用对象和字段依赖，存在项目专属引用时拒绝转换。
+     *
+     * @param object 即将转换的数据对象
+     * @param fields 对象下的待处理字段
+     */
     private void validateGlobalDependencies(RuleDataObject object, List<RuleDataObjectField> fields) {
         Set<String> errors = new LinkedHashSet<>();
         validateReferencedObject(errors, "父对象", object.getParentObjectId(), object.getId());
@@ -356,6 +438,14 @@ public class RuleDataObjectService extends ServiceImpl<RuleDataObjectMapper, Rul
         }
     }
 
+    /**
+     * 检查单个对象引用是否适用于全局范围，当前转换目标按自身处理。
+     *
+     * @param errors 保存不兼容引用的说明
+     * @param section 提示中定位引用所在的配置位置
+     * @param referencedId 被引用对象主键
+     * @param convertingId 正在转为全局的对象主键
+     */
     private void validateReferencedObject(Set<String> errors, String section, Long referencedId, Long convertingId) {
         if (referencedId == null || referencedId.equals(convertingId)) return;
         RuleDataObject referenced = getById(referencedId);
@@ -364,6 +454,11 @@ public class RuleDataObjectService extends ServiceImpl<RuleDataObjectMapper, Rul
         }
     }
 
+    /**
+     * 删除对象并清理直属字段与枚举选项，避免遗留无所属记录。
+     *
+     * @param objectId 所属数据对象主键
+     */
     @Transactional
     public void deleteWithVariables(Long objectId) {
         List<RuleDataObjectField> fields = objectFieldMapper.selectList(
@@ -382,6 +477,12 @@ public class RuleDataObjectService extends ServiceImpl<RuleDataObjectMapper, Rul
         removeById(objectId);
     }
 
+    /**
+     * 按对象主键修改其输入输出用途。
+     *
+     * @param id 数据对象主键
+     * @param objectType 数据对象的输入输出用途
+     */
     public void updateObjectType(Long id, String objectType) {
         RuleDataObject obj = getById(id);
         if (obj != null) {
@@ -390,7 +491,12 @@ public class RuleDataObjectService extends ServiceImpl<RuleDataObjectMapper, Rul
         }
     }
 
-    /** 更新数据对象的脚本引用名 */
+    /**
+     * 修改数据对象的脚本引用名，保留原对象编码。
+     *
+     * @param id 数据对象主键
+     * @param scriptName 脚本中使用的引用名称
+     */
     public void updateScriptName(Long id, String scriptName) {
         RuleDataObject obj = getById(id);
         if (obj != null) {
@@ -400,8 +506,10 @@ public class RuleDataObjectService extends ServiceImpl<RuleDataObjectMapper, Rul
     }
 
     /**
-     * 获取指定项目的变量树（包含全局和项目级）。返回结构包含变量树和对象 ID→编码映射。
-     * 铁律四：objectIdMap 供前端通过 refObjectId 展示引用对象名。
+     * 组装项目与全局对象的字段树及对象主键索引，供选择器解析引用。
+     *
+     * @param projectId 当前业务所属项目主键
+     * @return 树形字段以及按对象主键查找编码的映射
      */
     @Transactional
     public Map<String, Object> getVariableTree(Long projectId) {
@@ -415,13 +523,26 @@ public class RuleDataObjectService extends ServiceImpl<RuleDataObjectMapper, Rul
     }
 
     /**
-     * 获取所有项目的数据对象树（未选项目时使用，显示所有项目的数据对象）
+     * 在未选定项目时加载全部可见对象的字段树。
+     *
+     * @return 跨项目的对象树和标识索引
      */
     @Transactional
     public Map<String, Object> getVariableTreeAll() {
         return getVariableTreeAll(null, null, null, null, null, null);
     }
 
+    /**
+     * 根据项目与来源筛选对象，按需补齐旧 JSON 字段后构建目录。
+     *
+     * @param scope 全局或项目作用域
+     * @param projectId 当前业务所属项目主键
+     * @param projectCode 项目编码
+     * @param projectName 项目名称筛选值
+     * @param sourceType 当前对象的来源类型
+     * @param objectCode 保留原始命名的数据对象编码
+     * @return 符合筛选条件的对象树和主键索引
+     */
     @Transactional
     public Map<String, Object> getVariableTreeAll(String scope, Long projectId, String projectCode,
                                                   String projectName, String sourceType, String objectCode) {
@@ -447,6 +568,17 @@ public class RuleDataObjectService extends ServiceImpl<RuleDataObjectMapper, Rul
         return result;
     }
 
+    /**
+     * 组合对象查询使用的作用域、项目、来源和编码条件。
+     *
+     * @param scope 全局或项目作用域
+     * @param projectId 当前业务所属项目主键
+     * @param projectCode 项目编码
+     * @param projectName 项目名称筛选值
+     * @param sourceType 当前对象的来源类型
+     * @param objectCode 保留原始命名的数据对象编码
+     * @return 可供分页与整树查询共用的查询条件
+     */
     private LambdaQueryWrapper<RuleDataObject> buildObjectQuery(String scope, Long projectId,
                                                                String projectCode, String projectName,
                                                                String sourceType, String objectCode) {
@@ -488,9 +620,9 @@ public class RuleDataObjectService extends ServiceImpl<RuleDataObjectMapper, Rul
     }
 
     /**
-     * Older seed data may contain a JSON data object with sourceContent but no
-     * rows in rule_data_object_field. Lazily materialize those fields so picker
-     * APIs expose selectable object properties and callers can persist varId.
+     * 对有 JSON 来源但没有字段行的存量对象按需补建字段，使选择器能够返回可持久化的字段主键。
+     *
+     * @param objects 当前可见的数据对象集合
      */
     private void materializeJsonFieldsIfMissing(List<RuleDataObject> objects) {
         if (objects == null || objects.isEmpty()) return;
@@ -517,14 +649,20 @@ public class RuleDataObjectService extends ServiceImpl<RuleDataObjectMapper, Rul
     }
 
     /**
-     * 铁律四：构建 id → objectCode 映射，供前端展示 refObjectId 对应的对象名。
+     * 以对象主键建立只读展示索引，供界面按 refObjectId 显示关联对象。
+     *
+     * @param objects 当前可见的数据对象集合
+     * @return 对象主键到原始对象编码的映射
      */
     private Map<Long, String> buildObjectIdMap(List<RuleDataObject> objects) {
         return objects.stream().collect(Collectors.toMap(RuleDataObject::getId, RuleDataObject::getObjectCode));
     }
 
     /**
-     * 收集指定项目的字段（含全局和项目级）。
+     * 读取指定项目和全局范围内的对象字段。
+     *
+     * @param projectId 当前业务所属项目主键
+     * @return 供构造字段树使用的可见字段列表
      */
     private List<RuleDataObjectField> collectFieldsByProject(Long projectId) {
         List<RuleDataObjectField> allFields = new ArrayList<>();
@@ -550,9 +688,11 @@ public class RuleDataObjectService extends ServiceImpl<RuleDataObjectMapper, Rul
     }
 
     /**
-     * 将对象列表和字段列表构建为变量树。
-     * 每个对象节点包含 object 元信息、可逐级展开的 variables，以及供选择器兼容使用的 flatVariables。
-     * 字段的 varCode/varLabel 保留叶子名称，scriptName 规范为完整脚本路径（如 "User.age"）。
+     * 按对象主键归集字段，同时提供可逐层展开的 variables 与兼容选择器的 flatVariables。保留叶子字段名，用完整脚本路径表示嵌套访问。
+     *
+     * @param objects 当前可见的数据对象集合
+     * @param allFields 待按归属对象分组的全部字段
+     * @return 包含对象信息、嵌套字段和扁平字段的节点列表
      */
     private List<Map<String, Object>> buildVariableTree(List<RuleDataObject> objects, List<RuleDataObjectField> allFields) {
         Map<Long, List<RuleDataObjectField>> byObject = allFields.stream()
@@ -574,7 +714,11 @@ public class RuleDataObjectService extends ServiceImpl<RuleDataObjectMapper, Rul
     }
 
     /**
-     * 按 parentFieldId 组装对象字段树。
+     * 按父字段主键组织字段树，无可对应父行时保留在顶层。
+     *
+     * @param fields 对象下的待处理字段
+     * @param objScriptName 所属对象在脚本中的引用名
+     * @return 展开子字段所需的根节点列表
      */
     private static List<Map<String, Object>> buildNestedVariableRows(List<RuleDataObjectField> fields, String objScriptName) {
         if (fields == null || fields.isEmpty()) {
@@ -614,6 +758,12 @@ public class RuleDataObjectService extends ServiceImpl<RuleDataObjectMapper, Rul
         return roots;
     }
 
+    /**
+     * 仅在旧字段编码与完整脚本路径一致时简化显示名称，保留原始持久化内容。
+     *
+     * @param row 供界面展示的可变字段行
+     * @param objScriptName 所属对象在脚本中的引用名
+     */
     private static void normalizeObjectFieldDisplay(Map<String, Object> row, String objScriptName) {
         String oldCode = (String) row.get("varCode");
         if (oldCode == null || !oldCode.contains(".") || !oldCode.equals(row.get("originalScriptName"))
@@ -628,6 +778,12 @@ public class RuleDataObjectService extends ServiceImpl<RuleDataObjectMapper, Rul
         }
     }
 
+    /**
+     * 取出点分隔对象路径的末级名称。
+     *
+     * @param value 待显示的字段路径
+     * @return 最后一段名称，null 原样保留
+     */
     private static String leafName(String value) {
         if (value == null) return null;
         String text = value.trim();
@@ -636,12 +792,24 @@ public class RuleDataObjectService extends ServiceImpl<RuleDataObjectMapper, Rul
         return idx >= 0 ? text.substring(idx + 1) : text;
     }
 
+    /**
+     * 以父行在前的顺序展开字段树。
+     *
+     * @param rows 按嵌套关系组织的字段行
+     * @return 包含各级字段的线性列表
+     */
     private static List<Map<String, Object>> flattenRows(List<Map<String, Object>> rows) {
         List<Map<String, Object>> flat = new ArrayList<>();
         flattenRows(rows, flat);
         return flat;
     }
 
+    /**
+     * 递归访问下级字段并追加到同一输出列表。
+     *
+     * @param rows 按嵌套关系组织的字段行
+     * @param flat 接收当前字段及其后代的列表
+     */
     @SuppressWarnings("unchecked")
     private static void flattenRows(List<Map<String, Object>> rows, List<Map<String, Object>> flat) {
         if (rows == null) return;
@@ -654,6 +822,13 @@ public class RuleDataObjectService extends ServiceImpl<RuleDataObjectMapper, Rul
         }
     }
 
+    /**
+     * 为对象新增直属字段，继承归属信息并核对父字段与变量引用。
+     *
+     * @param objectId 所属数据对象主键
+     * @param field 当前处理的字段定义
+     * @return 保存后的对象字段
+     */
     @Transactional
     public RuleDataObjectField createObjectField(Long objectId, RuleDataObjectField field) {
         RuleDataObject obj = getById(objectId);
@@ -679,11 +854,21 @@ public class RuleDataObjectService extends ServiceImpl<RuleDataObjectMapper, Rul
         return field;
     }
 
+    /**
+     * 按已有字段主键更新配置和引用关系。
+     *
+     * @param field 当前处理的字段定义
+     */
     @Transactional
     public void updateObjectField(RuleDataObjectField field) {
         objectFieldMapper.updateById(field);
     }
 
+    /**
+     * 清除字段枚举项后删除目标字段。
+     *
+     * @param fieldId 数据对象字段主键
+     */
     @Transactional
     public void deleteObjectField(Long fieldId) {
         List<RuleDataObjectField> children = objectFieldMapper.selectList(
@@ -697,8 +882,9 @@ public class RuleDataObjectService extends ServiceImpl<RuleDataObjectMapper, Rul
     }
 
     /**
-     * 删除指定对象下的所有字段（不含子对象字段，仅删除 objectId 对应的字段）。
-     * JSON 导入时用于先清空旧字段再重建，避免同名字段 + parentFieldId 组合冲突。
+     * JSON 重建前删除指定对象直属字段与选项，保留其他子对象独立维护的字段。
+     *
+     * @param objectId 所属数据对象主键
      */
     private void deleteAllFieldsByObjectId(Long objectId) {
         // 先删枚举选项
@@ -712,6 +898,12 @@ public class RuleDataObjectService extends ServiceImpl<RuleDataObjectMapper, Rul
                 .eq(RuleDataObjectField::getObjectId, objectId));
     }
 
+    /**
+     * 按字段主键和显示顺序加载合法枚举值。
+     *
+     * @param fieldId 数据对象字段主键
+     * @return 对象字段的候选值与标签
+     */
     public List<RuleDataObjectFieldOption> getFieldOptions(Long fieldId) {
         return objectFieldOptionMapper.selectList(
                 new LambdaQueryWrapper<RuleDataObjectFieldOption>()
@@ -719,6 +911,12 @@ public class RuleDataObjectService extends ServiceImpl<RuleDataObjectMapper, Rul
                         .orderByAsc(RuleDataObjectFieldOption::getSortOrder));
     }
 
+    /**
+     * 按字段替换枚举选项并绑定目标主键。
+     *
+     * @param fieldId 数据对象字段主键
+     * @param options 按目标展示顺序提交的新选项
+     */
     @Transactional
     public void saveFieldOptions(Long fieldId, List<RuleDataObjectFieldOption> options) {
         objectFieldOptionMapper.delete(new LambdaQueryWrapper<RuleDataObjectFieldOption>()
@@ -734,6 +932,18 @@ public class RuleDataObjectService extends ServiceImpl<RuleDataObjectMapper, Rul
         }
     }
 
+    /**
+     * 导入时在指定作用域查找目标对象，复用现有定义或新建记录，按需更新来源。
+     *
+     * @param projectId 当前业务所属项目主键
+     * @param scope 全局或项目作用域
+     * @param objectCode 保留原始命名的数据对象编码
+     * @param scriptName 脚本中使用的引用名称
+     * @param objectType 数据对象的输入输出用途
+     * @param sourceType 当前对象的来源类型
+     * @param sourceContent 保留供后续重建的来源文本
+     * @return 可继续绑定字段的持久化对象
+     */
     private RuleDataObject findOrCreateObject(Long projectId, String scope, String objectCode, String scriptName, String objectType, String sourceType, String sourceContent) {
         // GLOBAL 场景下 projectId 可能传 null，但数据库中存的是 0，需要兼容处理
         LambdaQueryWrapper<RuleDataObject> wrapper = new LambdaQueryWrapper<>();
@@ -771,7 +981,15 @@ public class RuleDataObjectService extends ServiceImpl<RuleDataObjectMapper, Rul
     }
 
         /**
-     * 按 ParsedObject.fields 批量创建/更新字段（用于 Java/DDL 导入，parentFieldId 均为 null）。
+     * 按解析出的字段清单批量创建或更新对象字段，Java 和 DDL 顶层字段没有父字段。
+     *
+     * @param projectId 当前业务所属项目主键
+     * @param scope 全局或项目作用域
+     * @param objectId 所属数据对象主键
+     * @param parsed 包含原始字段名称的解析对象
+     * @param parentFieldId 可选的已落库父字段主键
+     * @param objectCodeToId 导入解析阶段使用的对象编码与主键对照
+     * @return 本次处理的字段数
      */
     private int batchCreateFields(Long projectId, String scope, Long objectId, ParsedObject parsed, Long parentFieldId, Map<String, Long> objectCodeToId) {
         int count = 0;
@@ -842,6 +1060,17 @@ public class RuleDataObjectService extends ServiceImpl<RuleDataObjectMapper, Rul
         return batchCreateFieldsRecursive(projectId, scope, objectId, fields, parentTempId, null);
     }
 
+    /**
+     * 逐层将临时父字段关系映射为已插入记录的实际主键，重建 JSON 嵌套结构。
+     *
+     * @param projectId 当前业务所属项目主键
+     * @param scope 全局或项目作用域
+     * @param objectId 所属数据对象主键
+     * @param fields 对象下的待处理字段
+     * @param parentTempId 导入预览中的父字段临时主键
+     * @param parentDbId 当前层父字段已取得的数据库主键
+     * @return 包括下级字段在内的处理数量
+     */
     private int batchCreateFieldsRecursive(Long projectId, String scope, Long objectId,
                                            List<ParsedField> fields, Long parentTempId, Long parentDbId) {
         Long normProjectId = (projectId == null || projectId == 0L) ? 0L : projectId;
@@ -920,8 +1149,11 @@ public class RuleDataObjectService extends ServiceImpl<RuleDataObjectMapper, Rul
     }
 
     /**
-     * 铁律四：批量将字段的 refObjectCode 解析为 refObjectId。
-     * 对于引用了不存在的对象编码，先创建目标数据对象，再更新字段的 refObjectId。
+     * 在导入阶段为已有的对象编码引用补齐稳定主键，缺失的引用对象按作用域创建后再回填。
+     *
+     * @param objectId 所属数据对象主键
+     * @param scope 全局或项目作用域
+     * @param projectId 当前业务所属项目主键
      */
     private void resolveRefObjectIds(Long objectId, String scope, Long projectId) {
         Long normProjectId = (projectId == null || projectId == 0L) ? 0L : projectId;

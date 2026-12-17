@@ -2,24 +2,49 @@ package com.hengshucredit.rule.server.transfer;
 
 import java.util.*;
 
-/** A member has its own ID map. Shared upstream business content belongs to each selected consumer project. */
+/**
+ * 按每个成员的显式选择确定导入范围，区分受保护全局项、项目实际依赖的共享内容和可单独选择去向的全局项。
+ */
 final class TransferImportScope {
+    /**
+     * 限制实例化，迁移项目去向按调用线程临时传递。
+     */
     private TransferImportScope() {}
 
-    // Only the approved execution transaction may translate a planned new project to its actual ID.
+    // 仅由审批通过后的执行事务登记新建项目的实际主键。
     private static final ThreadLocal<Long> CREATED_GLOBAL_TARGET = new ThreadLocal<>();
 
+    /**
+     * 在本线程记录为全局内容新建的项目，操作结束后交给 leaveGlobalTarget 恢复。
+     *
+     * @param id 新建项目主键
+     * @return 进入前已绑定的目标项目主键
+     */
     static Long enterGlobalTarget(long id) {
         var previous = CREATED_GLOBAL_TARGET.get();
         CREATED_GLOBAL_TARGET.set(id);
         return previous;
     }
 
+    /**
+     * 退出当前导入范围，恢复上层项目绑定或移除线程状态。
+     *
+     * @param previous 进入时返回的原项目主键
+     */
     static void leaveGlobalTarget(Long previous) {
         if (previous == null) CREATED_GLOBAL_TARGET.remove();
         else CREATED_GLOBAL_TARGET.set(previous);
     }
 
+    /**
+     * 沿实际依赖区分项目使用的共享项与独立全局内容，应用去向选择并保护内置定义。
+     *
+     * @param selected 本次选择的资源列表
+     * @param bundle 迁移资源清单、起点与警告
+     * @param options 目标范围、逐项策略和显式绑定等导入选项
+     * @param lookup 核对目标端内置身份的查询服务
+     * @return 已按目标范围标记的资源列表
+     */
     static List<TransferBundle.Resource> resolve(
             List<TransferBundle.Resource> selected,
             TransferBundle bundle,

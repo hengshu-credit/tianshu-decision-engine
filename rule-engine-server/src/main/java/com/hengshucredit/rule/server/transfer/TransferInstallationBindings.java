@@ -28,12 +28,24 @@ public class TransferInstallationBindings {
             "EXTERNAL_DATASOURCE", Set.of("baseUrl", "authConfig"),
             "EXTERNAL_API", Set.of("authApiConfig"));
 
+    /**
+     * 指定目标环境挂载的安装凭据目录及操作权限校验入口。
+     *
+     * @param directory 按子包摘要存放绑定文件的目录
+     * @param access 当前操作人的访问控制服务
+     */
     public TransferInstallationBindings(@Value("${rule-engine.transfer.bindings-directory:/run/secrets/tianshu-transfer}") String directory,
                                         ConsoleProjectAccess access) {
         this.directory = Path.of(directory);
         this.access = access;
     }
 
+    /**
+     * 按子包摘要加载本机配置，核对系统编辑权限并拒绝链接、过大或损坏的文件。
+     *
+     * @param digest 迁移包内容摘要
+     * @return 本次安装绑定，文件缺失时为空配置
+     */
     Profile load(String digest) {
         if (!digest.matches("[a-f0-9]{64}")) throw new IllegalArgumentException("子包摘要无效");
         Path file = directory.resolve(digest + ".json");
@@ -49,12 +61,32 @@ public class TransferInstallationBindings {
         }
     }
 
+    /**
+     * 与单个子包摘要绑定的本机配置，按资源和允许的字段补齐所需凭据，对外仅提供核验结论。
+     */
     static final class Profile {
         static final Profile EMPTY = new Profile(Map.of());
         private final Map<String,Map<String,Object>> rows;
+        /**
+         * 保存按包内资源键索引的本机绑定配置。
+         *
+         * @param rows 资源到本地凭据字段的映射
+         */
         Profile(Map<String,Map<String,Object>> rows) { this.rows = rows; }
+        /**
+         * 判断本次安装是否提供任何资源绑定。
+         *
+         * @return 存在配置行时为 true
+         */
         boolean configured() { return !rows.isEmpty(); }
 
+        /**
+         * 用安装配置更新凭据核对结果，仅展示配置状态与提示。
+         *
+         * @param key 包含资源类型与源主键的迁移键
+         * @param checks 根据目标已有配置得到的核验结果
+         * @return 本机绑定修正后的环境检查明细
+         */
         List<Map<String,String>> review(String key, List<?> checks) {
             var bindings = rows.getOrDefault(key, Map.of());
             var result = new java.util.ArrayList<Map<String,String>>();
@@ -71,9 +103,20 @@ public class TransferInstallationBindings {
             }
             return result;
         }
+        /**
+         * 校验所有安装级配置都指向当前子包中的资源。
+         *
+         * @param keys 子包实际包含的资源键集合
+         */
         void validateKeys(Set<String> keys) {
             if (!keys.containsAll(rows.keySet())) throw new IllegalArgumentException("安装级绑定包含不属于本子包的资源");
         }
+        /**
+         * 按资源允许字段原地补入本机凭据，嵌套回调须与包内声明及步骤对应。
+         *
+         * @param resource 当前迁移资源及引用描述
+         * @param configuration 待迁移的业务配置
+         */
         void bind(TransferBundle.Resource resource, Map<String,Object> configuration) {
             var values = rows.get(resource.key());
             if (values == null) return;
@@ -101,6 +144,12 @@ public class TransferInstallationBindings {
             }
         }
 
+        /**
+         * 新建项目鉴权时按认证编码补入本机标识与秘密，拒绝其他配置字段。
+         *
+         * @param projectKey 绑定信息使用的项目迁移键
+         * @param request 待完善的项目鉴权请求
+         */
         void bindAuth(String projectKey, ProjectAuthSaveRequest request) {
             var rowsForProject = rows.getOrDefault(projectKey, Map.of());
             Object config = rowsForProject.get(request.getAuthCode());

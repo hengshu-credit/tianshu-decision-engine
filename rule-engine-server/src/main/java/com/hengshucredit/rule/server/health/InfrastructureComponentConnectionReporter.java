@@ -38,6 +38,17 @@ public final class InfrastructureComponentConnectionReporter {
     private final Optional<KibanaDiscoverSetup> kibana;
     private final PythonRuntimeClient python;
 
+    /**
+     * 注入应用实际使用的客户端，从当前服务副本核验组件可达性。
+     *
+     * @param database 主业务数据库连接池
+     * @param redis Redis 连接工厂
+     * @param sftp 内置 SFTP 客户端
+     * @param scanner 上传安全扫描器
+     * @param search 可选的日志检索客户端
+     * @param kibana 可选的 Discover 配置服务
+     * @param python Python 运行时客户端
+     */
     public InfrastructureComponentConnectionReporter(DataSource database, RedisConnectionFactory redis, DefaultSftpClient sftp,
             UploadSecurity scanner, Optional<ElasticLogClient> search, Optional<KibanaDiscoverSetup> kibana,
             PythonRuntimeClient python) {
@@ -50,6 +61,9 @@ public final class InfrastructureComponentConnectionReporter {
         this.python = python;
     }
 
+    /**
+     * 应用就绪后启动各依赖的独立探测，为未配置组件记录禁用状态。
+     */
     @EventListener(ApplicationReadyEvent.class)
     public void start() {
         monitor("mysql", "spring.datasource", () -> {
@@ -77,15 +91,35 @@ public final class InfrastructureComponentConnectionReporter {
         }
     }
 
+    /**
+     * 将未启用的可选组件登记为 DISABLED 并记录日志。
+     *
+     * @param component 组件标识
+     */
     private void disabled(String component) {
         snapshot.record(component, "DISABLED");
         LOG.info("基础组件未启用 component={}", component);
     }
 
+    /**
+     * 为单实例组件以组件名称作为状态键注册定时检查。
+     *
+     * @param component 组件名称
+     * @param target 用于排查的配置项或地址
+     * @param probe 连接验证回调
+     */
     private void monitor(String component, String target, Probe probe) {
         monitor(component, component, target, probe);
     }
 
+    /**
+     * 为每个节点单独调度连接检查，每次结束后间隔三十秒并记录可用状态。
+     *
+     * @param key 状态快照中区分节点的键
+     * @param component 组件类别
+     * @param target 可展示的目标配置项或地址
+     * @param probe 实际客户端探测回调
+     */
     private void monitor(String key, String component, String target, Probe probe) {
         var check = new ConnectionCheck(component, target, probe);
         worker.scheduleWithFixedDelay(() -> {
@@ -94,9 +128,22 @@ public final class InfrastructureComponentConnectionReporter {
         }, 0, 30, TimeUnit.SECONDS);
     }
 
+    /**
+     * 单个依赖的连接验证动作，由各组件使用自己的业务客户端实现。
+     */
     @FunctionalInterface
-    interface Probe { void verify() throws Exception; }
+    interface Probe {
+        /**
+         * 执行一次连接验证，正常返回即表示本轮探测通过。
+         *
+         * @throws Exception 目标不可达、协议响应不符或等待被中断
+         */
+        void verify() throws Exception;
+    }
 
+    /**
+     * 按组件记录连续失败次数和首次失败时间，识别恢复事件并限制重复告警频率。
+     */
     static final class ConnectionCheck implements Runnable {
         private final String component;
         private final String target;
@@ -106,12 +153,22 @@ public final class InfrastructureComponentConnectionReporter {
         private long lastWarning;
         private int failures;
 
+        /**
+         * 建立独立的组件探测状态，按目标累积连续失败次数。
+         *
+         * @param component 组件类别
+         * @param target 诊断日志中的目标标识
+         * @param probe 实际连接探测器
+         */
         ConnectionCheck(String component, String target, Probe probe) {
             this.component = component;
             this.target = target;
             this.probe = probe;
         }
 
+        /**
+         * 执行单次连接校验，记录首次成功、故障恢复和失败持续时间，相同故障最多每五分钟告警一次。
+         */
         @Override public void run() {
             try {
                 probe.verify();
@@ -139,6 +196,12 @@ public final class InfrastructureComponentConnectionReporter {
         }
 
         // 驱动异常、代理响应和 RPC description 可能含凭据，日志仅使用异常类型及协议状态码。
+        /**
+         * 从异常链提取可公开的协议状态码或异常类型，避免记录潜在凭据。
+         *
+         * @param failure 本轮连接异常
+         * @return 适合写入运维日志的原因分类
+         */
         private static String reason(Exception failure) {
             Throwable cause = failure;
             for (int i = 0; i < 16; i++) {
@@ -154,6 +217,9 @@ public final class InfrastructureComponentConnectionReporter {
         }
     }
 
+    /**
+     * 服务关闭时中断组件探测并停止后续调度。
+     */
     @PreDestroy public void close() {
         worker.shutdownNow();
     }

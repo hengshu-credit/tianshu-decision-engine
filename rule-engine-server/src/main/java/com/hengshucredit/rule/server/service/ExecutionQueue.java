@@ -29,7 +29,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicBoolean;
 
-/** A persisted order is the unit of admission. HTTP callers and recovery workers use the same lease. */
+/** 按已持久化的订单调度规则和实验任务。HTTP调用方与恢复线程共用同一个执行租约。 */
 @Service
 public class ExecutionQueue {
     private static final Logger log = LoggerFactory.getLogger(ExecutionQueue.class);
@@ -62,13 +62,25 @@ public class ExecutionQueue {
     });
     private final java.util.Set<String> assigned = java.util.concurrent.ConcurrentHashMap.newKeySet();
 
+    /**
+     * 登记本次执行占用的队列容量。
+     *
+     * @return 本次操作是否成功
+     */
     public boolean enter() {
         int remaining = RequestDeadlineContext.remainingMillis();
         return remaining > 0 && admission.enter(RequestDeadlineContext.currentNanoTime(), remaining);
     }
 
+    /** 释放本次执行占用的容量。 */
     public void leave() { admission.leave(); }
 
+    /**
+     * 登记本次执行占用的队列容量。
+     *
+     * @param auth 已核验的调用身份、项目范围和凭据归属
+     * @return 本次操作是否成功
+     */
     public boolean enter(ProjectAuthContext auth) {
         if (admission == null
                 || auth == null
@@ -80,6 +92,11 @@ public class ExecutionQueue {
                         .enter(RequestDeadlineContext.currentNanoTime(), remaining);
     }
 
+    /**
+     * 释放本次执行占用的容量。
+     *
+     * @param auth 已核验的调用身份、项目范围和凭据归属
+     */
     public void leave(ProjectAuthContext auth) {
         if (admission == null
                 || auth == null
@@ -87,7 +104,14 @@ public class ExecutionQueue {
         else admission.forProject(auth.getExecutionProjectId()).leave();
     }
 
-    /** 超级身份代为续跑机构订单时，文件目录和执行权限继续使用接单凭据。 */
+    /**
+     * 超级身份代为续跑机构订单时，文件目录和执行权限继续使用接单凭据。
+     *
+     * @param caller 调用方身份
+     * @param projectId 业务所属项目的主键
+     * @param dispatchJson 分发的JSON文本
+     * @return 当前请求的访问身份及授权项目
+     */
     public ProjectAuthContext resumeIdentity(ProjectAuthContext caller, Long projectId, String dispatchJson) {
         if (caller.isInstitutionAccess()) return caller.withExecutionProject(projectId);
         if (!caller.isGlobalAccess() || dispatchJson == null) return caller;
@@ -97,10 +121,24 @@ public class ExecutionQueue {
         return original != null && original.isInstitutionAccess() ? original.withExecutionProject(projectId) : original;
     }
 
+    /**
+     * 申请调度需要的并发许可。调用入口见 {@code dispatch}。
+     *
+     * @param auth 已核验的调用身份、项目范围和凭据归属
+     * @return 访问许可
+     */
     public ProjectExecutionGuard.Permit permit(ProjectAuthContext auth) {
         return projectGuard.acquire(auth.getAuthId(), auth.getAccessPolicy());
     }
 
+    /**
+     * 将当前无法执行的订单推迟到后续调度。
+     *
+     * @param <T> 调用方约定的返回值类型
+     * @param experiment 是否当前分流实验
+     * @param traceId 执行追踪号
+     * @return 封装业务结果和状态的接口响应
+     */
     public <T> ApiResponse<T> defer(boolean experiment, String traceId) {
         String table = experiment ? "rule_experiment_execution_state" : "rule_execution_state";
         String trace = experiment ? "experiment_trace_id" : "root_trace_id";
@@ -118,12 +156,28 @@ public class ExecutionQueue {
         return pending(traceId);
     }
 
+    /**
+     * 汇总尚待处理的订单。调用入口见 {@code defer}。
+     *
+     * @param <T> 调用方约定的返回值类型
+     * @param traceId 执行追踪号
+     * @return 封装业务结果和状态的接口响应
+     */
     public static <T> ApiResponse<T> pending(String traceId) {
         var response = ApiResponse.<T>fail(PlatformCode.RESULT_PENDING, "订单已接收，可按追踪号查询执行结果");
         response.setTraceId(traceId);
         return response;
     }
 
+    /**
+     * 调度持久化的分流实验请求。调用入口见 {@code recoverExperiment}。
+     *
+     * @param claim 领取
+     * @param auth 已核验的调用身份、项目范围和凭据归属
+     * @param code 业务编码
+     * @param request 分流实验的业务输入和调用选项
+     * @return 分组结果及组内规则的执行信息，无可用值时返回 null
+     */
     public RuleExperimentExecuteResult executeExperiment(RuleExperimentExecutionStateService.Decision claim,
                                                  ProjectAuthContext auth, String code, com.hengshucredit.rule.model.dto.RuleExperimentExecuteRequest request) {
         try {
@@ -140,6 +194,7 @@ public class ExecutionQueue {
         }
     }
 
+    /** 领取尚未完成且允许恢复的订单。由调度器按配置周期触发。 */
     @Scheduled(fixedDelay = 1000, initialDelay = 2000)
     public void recover() {
         if (recovery.isShutdown() || !scanning.compareAndSet(false,true)) return;
@@ -160,7 +215,19 @@ public class ExecutionQueue {
         } catch (RejectedExecutionException shutdown) { scanning.set(false); }
     }
 
+    /**
+     * 封装订单调度使用的待执行任务。
+     *
+     * @param id 目标记录主键
+     * @param project 当前项目记录
+     * @param trace 当前追踪信息
+     * @param status 状态值
+     * @param attempt 尝试
+     * @param dispatchJson 分发的JSON文本
+     * @param missingLease 是否缺失租约
+     */
     private record Work(long id, long project, String trace, String status, int attempt, String dispatchJson, boolean missingLease) {}
+    /** 记录读取文件时已经处理到的偏移位置。 */
     private static final class ScanPosition {
         long after;
         long through;
@@ -168,6 +235,11 @@ public class ExecutionQueue {
     private final ScanPosition ruleScan = new ScanPosition();
     private final ScanPosition experimentScan = new ScanPosition();
 
+    /**
+     * 按订单类型恢复单次执行。调用入口见 {@code recover}。
+     *
+     * @param experiment 是否当前分流实验
+     */
     void recoverOne(boolean experiment) {
         String table = experiment ? "rule_experiment_execution_state" : "rule_execution_state";
         String traceField = experiment ? "experiment_trace_id" : "root_trace_id";
@@ -218,6 +290,14 @@ public class ExecutionQueue {
         }
     }
 
+    /**
+     * 停止继续处理当前批次。供 {@code recoverOne} 使用。
+     *
+     * @param table 目标表
+     * @param predicate 判断条件
+     * @param notStarted 尚未开始的任务
+     * @param uncertain 结果还未确认的调用
+     */
     private void stopBatch(String table, String predicate, String notStarted, String uncertain) {
         // 只读筛选候选行，再按主键复核并更新；空扫描不会持有在途订单的 InnoDB 写锁。
         var ids = jdbc.queryForList("SELECT id FROM " + table + " WHERE " + predicate + " ORDER BY id LIMIT 128", Long.class);
@@ -233,6 +313,13 @@ public class ExecutionQueue {
                         + "WHERE id IN (" + placeholders + ") AND " + predicate, args.toArray());
     }
 
+    /**
+     * 分派已取得执行权的任务。供 {@code recoverOne} 使用。
+     *
+     * @param experiment 是否当前分流实验
+     * @param table 目标表
+     * @param work 任务
+     */
     private void dispatch(boolean experiment, String table, Work work) {
         if ("RUNNING".equals(work.status()) && work.missingLease()) {
             failBeforeStart(table, work, "运行中的原订单缺少租约，请核实原处理结果");
@@ -266,12 +353,26 @@ public class ExecutionQueue {
         }
     }
 
+    /**
+     * 执行线程尚未启动时登记派发失败。供 {@code dispatch} 使用。
+     *
+     * @param table 目标表
+     * @param work 任务
+     * @param detail 详情
+     */
     private void failBeforeStart(String table, Work work, String detail) {
         jdbc.update("UPDATE " + table + " SET status=IF(status='QUEUED' AND attempt_no=0,'FAILED_FINAL','OUTCOME_UNKNOWN'),"
                 + "error_message=?,lease_owner=NULL,lease_until=NULL,result_json=NULL,finish_time=NOW(6) "
                 + "WHERE id=? AND attempt_no=? AND status=? AND (lease_until IS NULL OR lease_until<NOW(6))",detail,work.id(),work.attempt(),work.status());
     }
 
+    /**
+     * 恢复实验分组及关联执行。供 {@code dispatch} 使用。
+     *
+     * @param work 任务
+     * @param saved 已保存的记录
+     * @param auth 已核验的调用身份、项目范围和凭据归属
+     */
     private void recoverExperiment(Work work, ExecutionDispatch saved, ProjectAuthContext auth) {
         var state = experiments.byTrace(work.trace());
         if (billingExecution!=null && !billingExecution.permittedExperiment(work.trace())) {
@@ -301,6 +402,13 @@ public class ExecutionQueue {
         executeExperiment(claim,auth,state.experimentCode(),state.request());
     }
 
+    /**
+     * 恢复规则订单并衔接已有检查点。供 {@code dispatch} 使用。
+     *
+     * @param work 任务
+     * @param saved 已保存的记录
+     * @param auth 已核验的调用身份、项目范围和凭据归属
+     */
     private void recoverRule(Work work, ExecutionDispatch saved, ProjectAuthContext auth) {
         var state = states.findByRootTraceId(work.trace());
         if (state == null || state.attemptNo()!=work.attempt() || !work.status().equals(state.status())) return;
@@ -361,11 +469,13 @@ public class ExecutionQueue {
         }
     }
 
+    /** 清理已结束且超过保留范围的订单。 */
     @Scheduled(fixedDelay = 5000, initialDelay = 30000)
     public void purgeCompleted() {
         states.purgeCompleted(false);
         states.purgeCompleted(true);
     }
 
+    /** 关闭订单调度，释放运行期间持有的资源。 */
     @PreDestroy public void close() { recovery.shutdownNow(); workers.shutdownNow(); }
 }

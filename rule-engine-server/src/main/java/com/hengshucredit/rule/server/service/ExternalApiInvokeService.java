@@ -49,6 +49,7 @@ import java.util.concurrent.ThreadLocalRandom;
 import java.util.regex.Pattern;
 import java.util.regex.PatternSyntaxException;
 
+/** 根据请求分支和鉴权配置发起供应商调用，协调令牌、缓存、重试、响应映射与调用记录。在线执行和配置试算共用此入口。 */
 @Service
 public class ExternalApiInvokeService {
     @Resource @org.springframework.context.annotation.Lazy private ResourceVersionService resourceVersions;
@@ -110,9 +111,25 @@ public class ExternalApiInvokeService {
 
     @Resource private LocalModelBindingSignature bindingSignature;
 
+    /**
+     * 生成供后续发送的接口请求方案。调用入口见 {@code invokeConfigured}。
+     *
+     * @param plan 已选定分支并绑定输入的外数请求方案
+     * @param owner 供应商连接与鉴权配置
+     * @param paths 待处理的路径集合
+     * @return 外数接口请求方案
+     */
     ExternalApiRequestPlan transportPlan(ExternalApiRequestPlan plan, RuleExternalDatasource owner, Map<String, String> paths) {
         return plan.withTransport(owner, paths, bindingSignature);
     }
+    /**
+     * 使用试算上下文执行本次配置，保留请求分支和响应步骤供控制台排查。调用入口见 {@code ExternalApiTrialService.execute}。
+     *
+     * @param config 当前使用的接口或鉴权配置
+     * @param params 本次调用的业务参数，键为字段原名
+     * @param pending 原调用留下的任务标识和已完成步骤
+     * @return 外数接口的响应字段和值
+     */
     Map<String, Object> invokeTrial(RuleExternalApiConfig config, Map<String, Object> params,
                                     Map<String, Object> pending) {
         ExternalApiTrialContext.check();
@@ -126,6 +143,12 @@ public class ExternalApiInvokeService {
                 : invokePending(plan, pending);
     }
 
+    /**
+     * 取得当前接口实际绑定的数据源。供 {@code invokeTrial} 使用。
+     *
+     * @param id 数据源主键
+     * @return 外数数据源
+     */
     private RuleExternalDatasource invocationDatasource(Long id) {
         ExternalApiTrialContext trial = ExternalApiTrialContext.current();
         var model = FrozenExternalApiScope.invocation();
@@ -135,6 +158,12 @@ public class ExternalApiInvokeService {
         return trial == null ? datasourceMapper.selectById(id) : frozen;
     }
 
+    /**
+     * 定位本次调用实际使用的接口配置。供 {@code invokeById} 使用。
+     *
+     * @param id 目标记录主键
+     * @return 外数接口配置
+     */
     private RuleExternalApiConfig invocationApi(Long id) {
         ExternalApiTrialContext trial = ExternalApiTrialContext.current();
         var model = FrozenExternalApiScope.invocation();
@@ -144,6 +173,12 @@ public class ExternalApiInvokeService {
         return trial == null ? apiConfigMapper.selectById(id) : frozen;
     }
 
+    /**
+     * 取得请求引用的可用字段路径。供 {@code applyAuth} 使用。
+     *
+     * @param projectId 业务所属项目的主键
+     * @return 请求引用的可用字段路径
+     */
     private Map<String, String> invocationPaths(Long projectId) {
         ExternalApiTrialContext trial = ExternalApiTrialContext.current();
         var model = FrozenExternalApiScope.invocation();
@@ -155,12 +190,25 @@ public class ExternalApiInvokeService {
         return paths;
     }
 
+    /**
+     * 列出接口请求直接关联的入参。调用入口见 {@code invokeTrial}。
+     *
+     * @param api 当前接口配置
+     * @return 接口请求直接关联的入参
+     */
     Map<String, Object> linkedRequestInputs(RuleExternalApiConfig api) {
         Map<String, Object> inputs = new LinkedHashMap<>();
         collectLinkedRequestInputs(api, inputs, new java.util.HashSet<>());
         return inputs;
     }
 
+    /**
+     * 汇总请求分支和步骤使用的输入。供 {@code linkedRequestInputs} 使用。
+     *
+     * @param api 当前接口配置
+     * @param inputs 输入值集合
+     * @param visited 已访问节点集合，避免重复遍历
+     */
     private void collectLinkedRequestInputs(RuleExternalApiConfig api, Map<String, Object> inputs, Set<String> visited) {
         JSONObject spec = ExternalApiRequestPlan.specification(api);
         if (spec == null || spec.getJSONArray("steps") == null) return;
@@ -189,6 +237,17 @@ public class ExternalApiInvokeService {
         }
     }
 
+    /**
+     * 创建计费记录未能持久化的异常。供 {@code invokeSelected} 使用。
+     *
+     * @param config 当前使用的接口或鉴权配置
+     * @param source 供应商连接与鉴权配置
+     * @param trace 当前追踪信息
+     * @param observed 当前观测到的状态
+     * @param cause 捕获的{@code RuntimeException}，用于保留原始失败原因
+     * @param cost 成本
+     * @return 包含失败原因的 {@code BillingPersistenceException} 实例
+     */
     private BillingPersistenceException billingFailure(RuleExternalApiConfig config, RuleExternalDatasource source,
                                                         InvokeTrace trace, Map<String, Object> observed,
                                                         RuntimeException cause, long cost) {
@@ -206,6 +265,16 @@ public class ExternalApiInvokeService {
         return new BillingPersistenceException(String.valueOf(response.get("errorMessage")), cause, response);
     }
 
+    /**
+     * 按本次调用结果和计费口径记录费用。供 {@code invokeSelected} 使用。
+     *
+     * @param config 当前使用的接口或鉴权配置
+     * @param source 供应商连接与鉴权配置
+     * @param success 本次处理是否成功
+     * @param cost 成本
+     * @param message 返回或记录的提示信息
+     * @return 本次操作是否成功
+     */
     private boolean recordInvocationBilling(RuleExternalApiConfig config, RuleExternalDatasource source,
                                              boolean success, long cost, String message) {
         ExternalApiTrialContext trial = ExternalApiTrialContext.current();
@@ -213,6 +282,13 @@ public class ExternalApiInvokeService {
                 : billingService.recordApiTrialExecution(trial.trialId, config, source, success, cost, message);
     }
 
+    /**
+     * 释放试算专用的限流、熔断及缓存状态。调用入口见 {@code ExternalApiTrialService.view}。
+     *
+     * @param rowId 行主键
+     * @param snapshot 本次操作所依据的快照
+     * @param saved 已保存的记录
+     */
     void cleanTrialResources(long rowId, JSONObject snapshot, Map<String, Object> saved) {
         if (snapshot == null) return;
         final long root;
@@ -242,12 +318,26 @@ public class ExternalApiInvokeService {
         }
     }
 
+    /**
+     * 依据外数接口配置发起调用。执行期间使用当前绑定的资源版本，可能访问真实供应商。调用入口见 {@code DataObjectSourceResolver.load}。
+     *
+     * @param apiConfigId 外数接口配置主键
+     * @param params 本次调用的业务参数，键为字段原名
+     * @return 外数接口的响应字段和值
+     */
     public Map<String, Object> invoke(Long apiConfigId, Map<String, Object> params) {
         try (var ignored = FrozenExternalApiScope.bindApi(apiConfigId)) {
             return invokeById(apiConfigId, params);
         }
     }
 
+    /**
+     * 以接口主键定位配置并执行。供 {@code invoke} 使用。
+     *
+     * @param apiConfigId 外数接口配置主键
+     * @param params 本次调用的业务参数，键为字段原名
+     * @return 供本次规则使用的接口响应
+     */
     private Map<String, Object> invokeById(Long apiConfigId, Map<String, Object> params) {
         RuleExternalApiConfig apiConfig = invocationApi(apiConfigId);
         if (apiConfig == null) {
@@ -259,11 +349,26 @@ public class ExternalApiInvokeService {
         return invokeConfigured(apiConfig, params, true);
     }
 
-    /** 使用页面当前配置执行测试，不要求先覆盖数据库中的已保存配置。 */
+    /**
+     * 使用页面当前配置执行测试，不要求先覆盖数据库中的已保存配置。
+     *
+     * @param apiConfig 外数接口配置
+     * @param params 本次调用的业务参数，键为字段原名
+     * @return 外数接口的响应字段和值
+     */
     public Map<String, Object> invoke(RuleExternalApiConfig apiConfig, Map<String, Object> params) {
         return invokeConfigured(apiConfig, params, false);
     }
 
+    /**
+     * 根据接口配置选择执行流程和缓存策略。供 {@code invoke} 使用。
+     *
+     * @param apiConfig 外数接口配置
+     * @param params 本次调用的业务参数，键为字段原名
+     * @param useResponseCache 是否使用响应缓存
+     * @return 供本次规则使用的接口响应
+     * @throws IllegalArgumentException 外数 API 必须配置 executionConfig
+     */
     private Map<String, Object> invokeConfigured(RuleExternalApiConfig apiConfig, Map<String, Object> params, boolean useResponseCache) {
         try (var versions = bindResourceVersions(apiConfig, params)) {
         if (apiConfig.getExecutionConfig() != null && !apiConfig.getExecutionConfig().isBlank()) {
@@ -278,6 +383,13 @@ public class ExternalApiInvokeService {
         }
     }
 
+    /**
+     * 绑定请求表达式引用的资源版本。供 {@code invokePlan} 使用。
+     *
+     * @param api 当前接口配置
+     * @param params 本次调用的业务参数，键为字段原名
+     * @return 资源版本作用域，无可用值时返回 null
+     */
     private com.hengshucredit.rule.core.engine.RequestContext.ResourceVersionScope bindResourceVersions(RuleExternalApiConfig api, Map<String, Object> params) {
         if (resourceVersions == null || api == null) return null;
         RuleExternalDatasource owner = invocationDatasource(api.getDatasourceId());
@@ -289,12 +401,22 @@ public class ExternalApiInvokeService {
         return resourceVersions.bind(projectId, params == null ? Map.of() : params, options);
     }
 
+    /**
+     * 执行已选定的外数请求方案，避免取值时重新选择业务分支。调用入口见 {@code invokeWorkflowStep}。
+     *
+     * @param plan 已选定分支并绑定输入的外数请求方案
+     * @return 按配置解析得到的外数响应字段
+     */
     Map<String, Object> invokePlanned(ExternalApiRequestPlan plan) {
         return invokePlan(plan, true, null, null);
     }
 
     /**
      * 恢复已经提交过的异步外数。pending 中只保存任务关联信息，恢复时禁止重新发起提交请求。
+     *
+     * @param plan 已选定分支并绑定输入的外数请求方案
+     * @param pending 原调用留下的任务标识和已完成步骤
+     * @return 按配置解析得到的外数响应字段
      */
     Map<String, Object> invokePending(ExternalApiRequestPlan plan, Map<String, Object> pending) {
         if (plan == null || pending == null || pending.isEmpty()) {
@@ -312,6 +434,11 @@ public class ExternalApiInvokeService {
         return invokePlan(plan, false, pending, null);
     }
 
+    /**
+     * 检查待发请求的参数方案。供 {@code invokeTrial} 使用。
+     *
+     * @param plan 已选定分支并绑定输入的外数请求方案
+     */
     private void validateRequestPlan(ExternalApiRequestPlan plan) {
         if (fieldValidationService == null || plan == null) return;
         RuleExternalDatasource datasource = invocationDatasource(
@@ -322,6 +449,13 @@ public class ExternalApiInvokeService {
         fieldValidationService.validateApiPlan(projectId, plan);
     }
 
+    /**
+     * 按配置顺序评估请求分支条件，选择本次提交给供应商的请求映射。调用入口见 {@code invokeTrial}。
+     *
+     * @param source 外数接口的请求与响应配置
+     * @param values 按字段名或资源键组织的取值
+     * @return 外数接口配置
+     */
     RuleExternalApiConfig selectRequestBranch(RuleExternalApiConfig source, Map<String, Object> values) {
         JSONObject spec = ExternalApiRequestPlan.specification(source);
         if (spec == null || spec.getJSONArray("requestBranches") == null) return source;
@@ -341,11 +475,28 @@ public class ExternalApiInvokeService {
         return source;
     }
 
+    /**
+     * 按执行检查点处理外数调用，恢复时先核对已完成步骤的结果。调用入口见 {@code invokeWorkflowStep}。
+     *
+     * @param plan 已选定分支并绑定输入的外数请求方案
+     * @param pending 原调用留下的任务标识和已完成步骤
+     * @param persist 接收处理结果的回调
+     * @return 外数接口的响应字段和值
+     */
     Map<String, Object> invokeCheckpointed(ExternalApiRequestPlan plan, Map<String, Object> pending,
                                            java.util.function.Consumer<Map<String, Object>> persist) {
         return invokePlan(plan, pending == null, pending, persist);
     }
 
+    /**
+     * 发送已完成参数绑定的请求方案。供 {@code invokeTrial} 使用。
+     *
+     * @param plan 已选定分支并绑定输入的外数请求方案
+     * @param useResponseCache 是否使用响应缓存
+     * @param pending 原调用留下的任务标识和已完成步骤
+     * @param persist 接收处理结果的回调
+     * @return 供本次规则使用的接口响应
+     */
     private Map<String, Object> invokePlan(ExternalApiRequestPlan plan, boolean useResponseCache,
                                            Map<String, Object> pending, java.util.function.Consumer<Map<String, Object>> persist) {
         try (var versions = bindResourceVersions(plan.config(), plan.params())) {
@@ -355,6 +506,12 @@ public class ExternalApiInvokeService {
 
     private java.util.Set<String> replayableEndpoints = java.util.Set.of();
 
+    /**
+     * 设置部署环境允许按原身份重放的接口范围。
+     *
+     * @param configured 已配置
+     * @throws IllegalArgumentException 供应商幂等能力需指定 HTTP 方法及精确地址，不含查询串或片段
+     */
     @org.springframework.beans.factory.annotation.Value(
             "${rule-engine.external-call.provider-idempotent-endpoints:}")
     void setReplayableEndpoints(String configured) {
@@ -371,6 +528,12 @@ public class ExternalApiInvokeService {
         replayableEndpoints = java.util.Set.copyOf(result);
     }
 
+    /**
+     * 规范化供应商接单地址，供幂等能力核对。供 {@code exchangeHttp} 使用。
+     *
+     * @param url 地址
+     * @return 供应商接单地址，无可用值时返回 null
+     */
     private static String receiptEndpoint(String url) {
         try {
             var uri = java.net.URI.create(url);
@@ -388,6 +551,13 @@ public class ExternalApiInvokeService {
         }
     }
 
+    /**
+     * 判断当前部署是否支持向供应商传递幂等键。调用入口见 {@code ExternalApiConsumerService.resolveCall}。
+     *
+     * @param api 当前接口配置
+     * @param source 供应商连接与鉴权配置
+     * @return 当前部署是否支持向供应商传递幂等键
+     */
     boolean deploymentSupportsProviderKey(
             RuleExternalApiConfig api, RuleExternalDatasource source) {
         if (replayableEndpoints.isEmpty() || source == null || api.getEndpointUrl() == null)
@@ -397,6 +567,13 @@ public class ExternalApiInvokeService {
                 && replayableEndpoints.contains(api.getRequestMethod() + " " + endpoint);
     }
 
+    /**
+     * 使用已确定的供应商幂等键执行请求。调用入口见 {@code ExternalApiConsumerService.resolveCall}。
+     *
+     * @param plan 已选定分支并绑定输入的外数请求方案
+     * @param providerKey 提供方键
+     * @return 外数接口的响应字段和值
+     */
     Map<String, Object> invokeWithProviderKey(ExternalApiRequestPlan plan, String providerKey) {
         try (var versions = bindResourceVersions(plan.config(), plan.params())) {
             return invokeSelected(
@@ -409,12 +586,33 @@ public class ExternalApiInvokeService {
         }
     }
 
+    /**
+     * 执行选中的请求分支。供 {@code invokePlan} 使用。
+     *
+     * @param apiConfig 外数接口配置
+     * @param plan 已选定分支并绑定输入的外数请求方案
+     * @param useResponseCache 是否使用响应缓存
+     * @param pendingAsync 待处理异步
+     * @param persist 接收处理结果的回调
+     * @return 供本次规则使用的接口响应
+     */
     private Map<String, Object> invokeSelected(RuleExternalApiConfig apiConfig, ExternalApiRequestPlan plan,
                                                boolean useResponseCache, Map<String, Object> pendingAsync,
                                                java.util.function.Consumer<Map<String, Object>> persist) {
         return invokeSelected(apiConfig, plan, useResponseCache, pendingAsync, persist, null);
     }
 
+    /**
+     * 执行选中的请求分支。供 {@code invokePlan} 使用。
+     *
+     * @param apiConfig 外数接口配置
+     * @param plan 已选定分支并绑定输入的外数请求方案
+     * @param useResponseCache 是否使用响应缓存
+     * @param pendingAsync 待处理异步
+     * @param persist 接收处理结果的回调
+     * @param providerKey 提供方键
+     * @return 供本次规则使用的接口响应
+     */
     private Map<String, Object> invokeSelected(
             RuleExternalApiConfig apiConfig,
             ExternalApiRequestPlan plan,
@@ -685,7 +883,12 @@ public class ExternalApiInvokeService {
         }
     }
 
-    /** 保持业务字符串原样，同时收敛空容器和 Java 非有限浮点值。 */
+    /**
+     * 保持业务字符串原样，同时收敛空容器和 Java 非有限浮点值。
+     *
+     * @param params 本次调用的业务参数，键为字段原名
+     * @return 整理后供请求映射使用的参数
+     */
     @SuppressWarnings("unchecked")
     private Map<String, Object> normalizeRequestParams(Map<String, Object> params) {
         Object normalized = MissingValueSemantics.normalize(params == null ? new HashMap<>() : params);
@@ -695,6 +898,13 @@ public class ExternalApiInvokeService {
         return new LinkedHashMap<>();
     }
 
+    /**
+     * 用待验证配置测试供应商鉴权，可能向令牌服务发出请求。
+     *
+     * @param datasourceId 数据源主键
+     * @param params 本次调用的业务参数，键为字段原名
+     * @return 包含{@code authType}、{@code datasourceCode}、{@code success}、{@code message}等字段的映射
+     */
     public Map<String, Object> testDatasourceAuth(Long datasourceId, Map<String, Object> params) {
         RuleExternalDatasource datasource = datasourceMapper.selectById(datasourceId);
         if (datasource == null) {
@@ -736,7 +946,14 @@ public class ExternalApiInvokeService {
         }
     }
 
-    /** 只构造最终请求并脱敏返回，不访问令牌接口、外部 HTTP 地址或内部规则。 */
+    /**
+     * 只构造最终请求并脱敏返回，不访问令牌接口、外部 HTTP 地址或内部规则。
+     *
+     * @param apiConfig 外数接口配置
+     * @param params 本次调用的业务参数，键为字段原名
+     * @param previewToken 预览令牌
+     * @return 包含{@code fileInputs}、{@code steps}、{@code networkCalled}、{@code method}等字段的映射
+     */
     public Map<String, Object> previewRequest(RuleExternalApiConfig apiConfig, Map<String, Object> params,
                                               String previewToken) {
         if (apiConfig == null) {
@@ -823,6 +1040,14 @@ public class ExternalApiInvokeService {
         return result;
     }
 
+    /**
+     * 根据接口身份与本次请求参数计算响应缓存键。调用入口见 {@code invokeSelected}。
+     *
+     * @param apiConfigId 外数接口配置主键
+     * @param cacheKeyConfig 缓存键配置
+     * @param params 本次调用的业务参数，键为字段原名，读取 {@code __apiAuthIdentity}等字段
+     * @return 响应缓存键，无可用值时返回 null
+     */
     String buildResponseCacheKey(Long apiConfigId, String cacheKeyConfig, Map<String, Object> params) {
         if (apiConfigId == null) {
             return null;
@@ -861,7 +1086,13 @@ public class ExternalApiInvokeService {
         return prefix + sha256(JSON.toJSONString(values));
     }
 
-    /** 规则根执行内的 API 幂等键：优先使用配置的缓存键，否则对完整请求参数做摘要。 */
+    /**
+     * 规则根执行内的 API 幂等键：优先使用配置的缓存键，否则对完整请求参数做摘要。
+     *
+     * @param apiConfigId 外数接口配置主键
+     * @param params 本次调用的业务参数，键为字段原名
+     * @return 调用缓存键
+     */
     String invocationCacheKey(Long apiConfigId, Map<String, Object> params) {
         if (apiConfigId == null) {
             throw new IllegalArgumentException("API接口配置ID不能为空");
@@ -875,10 +1106,22 @@ public class ExternalApiInvokeService {
         return frozen == null ? key : key + ":" + sha256(frozen.identity());
     }
 
+    /**
+     * 生成顺序稳定的请求参数表示。供 {@code invocationCacheKey} 使用。
+     *
+     * @param params 本次调用的业务参数，键为字段原名
+     * @return 顺序稳定的请求参数表示
+     */
     private String canonicalParams(Map<String, Object> params) {
         return JSON.toJSONString(canonicalize(params == null ? new LinkedHashMap<>() : params));
     }
 
+    /**
+     * 统一请求内容的比较表示。供 {@code canonicalParams} 使用。
+     *
+     * @param value 待处理的原值
+     * @return 规范化
+     */
     private Object canonicalize(Object value) {
         if (value instanceof Map<?, ?> map) {
             Map<String, Object> sorted = new java.util.TreeMap<>();
@@ -903,6 +1146,13 @@ public class ExternalApiInvokeService {
         return value;
     }
 
+    /**
+     * 计算输入内容的SHA-256摘要。
+     *
+     * @param value 待处理的原值
+     * @return 计算所得的SHA-256摘要
+     * @throws IllegalStateException 当前运行环境不支持 SHA-256
+     */
     private String sha256(String value) {
         try {
             MessageDigest digest = MessageDigest.getInstance("SHA-256");
@@ -917,6 +1167,15 @@ public class ExternalApiInvokeService {
         }
     }
 
+    /**
+     * 复制缓存中的供应商响应，避免后续映射改写共享数据。调用入口见 {@code invokeSelected}。
+     *
+     * @param cached 先前命中的缓存记录
+     * @param hit 是否命中
+     * @param stale 是否过期
+     * @param costTimeMs 本次调用耗时，单位为毫秒
+     * @return 包含{@code cached}、{@code cacheStale}、{@code costTimeMs}、{@code cacheConfigured}等字段的映射
+     */
     Map<String, Object> copyCachedResponse(Map<String, Object> cached, boolean hit, boolean stale, long costTimeMs) {
         Map<String, Object> response = copyResponse(cached);
         response.put("cached", hit);
@@ -928,6 +1187,12 @@ public class ExternalApiInvokeService {
         return response;
     }
 
+    /**
+     * 将缓存调用的追踪字段还原到本次执行中。供 {@code invokeSelected} 使用。
+     *
+     * @param cached 先前命中的缓存记录
+     * @param trace 当前追踪信息
+     */
     private void restoreCachedTrace(Map<String, Object> cached, InvokeTrace trace) {
         if (cached == null || trace == null) return;
         restoreTraceMetadata(cached, trace);
@@ -937,6 +1202,12 @@ public class ExternalApiInvokeService {
                 cacheStepInput, maskSensitiveForLog(trace.responseBody), null);
     }
 
+    /**
+     * 将已保存的调用信息还原到追踪中。供 {@code invokeSelected} 使用。
+     *
+     * @param cached 先前命中的缓存记录
+     * @param trace 当前追踪信息
+     */
     private void restoreTraceMetadata(Map<String, Object> cached, InvokeTrace trace) {
         if (cached == null || trace == null) return;
         trace.responseBody = cached.get("body");
@@ -977,6 +1248,12 @@ public class ExternalApiInvokeService {
         }
     }
 
+    /**
+     * 复制以字符串为键的响应对象。供 {@code restoreTraceMetadata} 使用。
+     *
+     * @param value 待处理的原值
+     * @return 键已转换为字符串的响应副本
+     */
     private Map<String, Object> copyStringKeyedMap(Object value) {
         Map<String, Object> result = new LinkedHashMap<>();
         if (!(value instanceof Map<?, ?> raw)) return result;
@@ -986,6 +1263,12 @@ public class ExternalApiInvokeService {
         return result;
     }
 
+    /**
+     * 根据失败原因确定本次请求的处理结论。供 {@code invokeSelected} 使用。
+     *
+     * @param error 捕获的{@code Throwable}，用于保留原始失败原因
+     * @return 失败处理结果
+     */
     private String failureOutcome(Throwable error) {
         Throwable current = error;
         while (current != null) {
@@ -1000,6 +1283,13 @@ public class ExternalApiInvokeService {
         return "ERROR";
     }
 
+    /**
+     * 根据调用结果及重试配置决定是否再次发送。供 {@code invokeSelected} 使用。
+     *
+     * @param apiConfig 外数接口配置
+     * @param error 捕获的{@code Throwable}，用于保留原始失败原因
+     * @return 根据调用结果及重试配置决定是否再次发送
+     */
     private boolean shouldRetry(RuleExternalApiConfig apiConfig, Throwable error) {
         BusinessResponseException businessError = findCause(error, BusinessResponseException.class);
         if (businessError != null) {
@@ -1017,6 +1307,12 @@ public class ExternalApiInvokeService {
                 || findCause(error, IOException.class) != null);
     }
 
+    /**
+     * 检查当前HTTP方法是否允许自动重试。供 {@code invokeHttp} 使用。
+     *
+     * @param apiConfig 外数接口配置
+     * @return 当前HTTP方法是否允许自动重试
+     */
     private boolean retryAllowedForMethod(RuleExternalApiConfig apiConfig) {
         String method = firstText(apiConfig == null ? null : apiConfig.getRequestMethod(), "POST")
                 .toUpperCase(Locale.ROOT);
@@ -1026,6 +1322,12 @@ public class ExternalApiInvokeService {
         return Integer.valueOf(1).equals(apiConfig.getRetryNonIdempotent());
     }
 
+    /**
+     * 读取允许重试的HTTP状态码。供 {@code shouldRetry} 使用。
+     *
+     * @param configured 已配置
+     * @return 允许重试的HTTP状态码集合
+     */
     private Set<Integer> retryStatusCodes(String configured) {
         String value = hasText(configured) ? configured : "502,503,504";
         Set<Integer> result = new HashSet<>();
@@ -1040,6 +1342,14 @@ public class ExternalApiInvokeService {
         return result;
     }
 
+    /**
+     * 计算下一次尝试前的等待毫秒数。供 {@code invokeSelected} 使用。
+     *
+     * @param apiConfig 外数接口配置
+     * @param baseIntervalMs 基础间隔，单位为毫秒
+     * @param attemptIndex 尝试索引
+     * @return 下一次尝试前的等待毫秒数
+     */
     private int retryDelayMs(RuleExternalApiConfig apiConfig, int baseIntervalMs, int attemptIndex) {
         double multiplier = apiConfig.getRetryBackoffMultiplier() == null
                 ? 2D : Math.max(1D, apiConfig.getRetryBackoffMultiplier().doubleValue());
@@ -1052,6 +1362,12 @@ public class ExternalApiInvokeService {
         return (int) Math.min(maxInterval, withJitter);
     }
 
+    /**
+     * 判断异常链中是否有超时信号。供 {@code shouldRetry} 使用。
+     *
+     * @param error 捕获的{@code Throwable}，用于保留原始失败原因
+     * @return 异常链中是否有超时信号
+     */
     private boolean isTimeoutError(Throwable error) {
         Throwable current = error;
         while (current != null) {
@@ -1065,6 +1381,14 @@ public class ExternalApiInvokeService {
         return false;
     }
 
+    /**
+     * 沿异常链查找指定类型的失败。供 {@code shouldRetry} 使用。
+     *
+     * @param <T> 调用方约定的返回值类型
+     * @param error 捕获的{@code Throwable}，用于保留原始失败原因
+     * @param type 用于选择处理分支的类型
+     * @return 命中的原始异常，未找到时返回null
+     */
     private <T extends Throwable> T findCause(Throwable error, Class<T> type) {
         Throwable current = error;
         while (current != null) {
@@ -1074,6 +1398,12 @@ public class ExternalApiInvokeService {
         return null;
     }
 
+    /**
+     * 复制响应避免后续处理污染缓存。供 {@code billingFailure} 使用。
+     *
+     * @param response 本次响应的字段和值
+     * @return 供本次规则使用的接口响应
+     */
     @SuppressWarnings("unchecked")
     private Map<String, Object> copyResponse(Map<String, Object> response) {
         if (response == null) {
@@ -1082,7 +1412,18 @@ public class ExternalApiInvokeService {
         return JSON.parseObject(com.hengshucredit.rule.server.artifact.CanonicalJson.write(response), LinkedHashMap.class);
     }
 
-    /** 完成组装、计费和缓存后才唤醒同一请求的等待方。 */
+    /**
+     * 完成组装、计费和缓存后才唤醒同一请求的等待方。
+     *
+     * @param apiConfig 外数接口配置
+     * @param datasource 供应商连接与鉴权配置
+     * @param invokeParams 调用参数
+     * @param trace 当前追踪信息
+     * @param start 起始
+     * @param cacheConfigured 是否缓存已配置
+     * @return 包含{@code costTimeMs}、{@code cached}、{@code cacheConfigured}、{@code cacheStatus}等字段的映射
+     * @throws Exception 发送外数请求或处理供应商响应失败
+     */
     private Map<String, Object> invokeAndRecord(RuleExternalApiConfig apiConfig, RuleExternalDatasource datasource,
                                                 Map<String, Object> invokeParams, InvokeTrace trace, long start,
                                                 boolean cacheConfigured) throws Exception {
@@ -1117,6 +1458,16 @@ public class ExternalApiInvokeService {
         return result;
     }
 
+    /**
+     * 完成外数请求的实际调用。供 {@code invokeAndRecord} 使用。
+     *
+     * @param apiConfig 外数接口配置
+     * @param datasource 供应商连接与鉴权配置
+     * @param params 本次调用的业务参数，键为字段原名
+     * @param trace 当前追踪信息
+     * @return 包含{@code authentication}、{@code exceptionConditionMatched}、{@code success}字段的映射
+     * @throws Exception 发送外数请求或处理供应商响应失败
+     */
     private Map<String, Object> doInvoke(RuleExternalApiConfig apiConfig, RuleExternalDatasource datasource,
                                          Map<String, Object> params, InvokeTrace trace) throws Exception {
         ExternalApiTrialContext.check();
@@ -1198,6 +1549,16 @@ public class ExternalApiInvokeService {
         }
     }
 
+    /**
+     * 调用多步外数流程中的一个步骤。供 {@code doInvoke} 使用。
+     *
+     * @param root 遍历的根节点
+     * @param step 当前执行步骤
+     * @param context 本次调用的上下文
+     * @param trace 当前追踪信息
+     * @return 供本次规则使用的接口响应
+     * @throws ApiInvokeException 外数步骤
+     */
     private Map<String, Object> invokeWorkflowStep(RuleExternalApiConfig root, JSONObject step,
                                                     Map<String, Object> context, InvokeTrace trace) {
         ExternalApiRequestPlan plan = prepareWorkflowStep(root, step, context);
@@ -1233,6 +1594,15 @@ public class ExternalApiInvokeService {
         return result;
     }
 
+    /**
+     * 对已经受理的步骤记录对应费用。供 {@code doInvoke} 使用。
+     *
+     * @param api 当前接口配置
+     * @param source 供应商连接与鉴权配置
+     * @param trace 当前追踪信息
+     * @param stepId 步骤标识
+     * @param response 本次响应的字段和值
+     */
     private void billAcceptedStep(RuleExternalApiConfig api, RuleExternalDatasource source, InvokeTrace trace,
                                   String stepId, Map<String,Object> response) {
         if (trace.stepBilling == null || !trace.stepBilling.stepId().equals(stepId) || trace.stepBillingProcessed) return;
@@ -1248,6 +1618,14 @@ public class ExternalApiInvokeService {
         if (trace.progress != null && trace.workflowPending != null) trace.progress.accept(trace.pendingAsyncSnapshot());
     }
 
+    /**
+     * 从上一步结果和当前输入准备步骤请求。供 {@code previewRequest} 使用。
+     *
+     * @param root 遍历的根节点
+     * @param step 当前执行步骤
+     * @param context 本次调用的上下文
+     * @return 外数接口请求方案
+     */
     private ExternalApiRequestPlan prepareWorkflowStep(RuleExternalApiConfig root, JSONObject step, Map<String, Object> context) {
         Long linkedId = step.getLong("apiConfigId");
         RuleExternalApiConfig template = linkedId == null ? root : invocationApi(linkedId);
@@ -1314,10 +1692,26 @@ public class ExternalApiInvokeService {
         return plan;
     }
 
+    /**
+     * 将供应商返回值和本次输入按接口的响应配置组织成规则可读的字段。调用入口见 {@code invokeSelected}。
+     *
+     * @param api 当前接口配置
+     * @param response 本次响应的字段和值
+     * @return 外数接口的响应字段和值
+     */
     Map<String, Object> assembleResponse(RuleExternalApiConfig api, Map<String, Object> response) {
         return assembleResponse(api, response, Map.of());
     }
 
+    /**
+     * 将供应商返回值和本次输入按接口的响应配置组织成规则可读的字段。供 {@code invokeSelected} 使用。
+     *
+     * @param api 当前接口配置
+     * @param response 本次响应的字段和值
+     * @param input 供本次处理读取的输入字段，读取 {@code steps}、{@code callbacks}等字段
+     * @return 包含{@code body}、{@code responseBranchId}字段的映射
+     * @throws IllegalArgumentException 外数 API 必须配置 executionConfig
+     */
     private Map<String, Object> assembleResponse(RuleExternalApiConfig api, Map<String, Object> response, Map<String, Object> input) {
         JSONObject spec = ExternalApiRequestPlan.specification(api);
         if (spec == null) throw new IllegalArgumentException("外数 API 必须配置 executionConfig");
@@ -1352,6 +1746,12 @@ public class ExternalApiInvokeService {
         return response;
     }
 
+    /**
+     * 读取接口允许的最大重试次数。供 {@code invokeSelected} 使用。
+     *
+     * @param api 当前接口配置
+     * @return 接口允许的最大重试次数
+     */
     private int configuredRetryLimit(RuleExternalApiConfig api) {
         int limit = api.getRetryCount() == null ? 0 : api.getRetryCount();
         JSONObject spec = ExternalApiRequestPlan.specification(api);
@@ -1364,6 +1764,14 @@ public class ExternalApiInvokeService {
         return Math.min(10, limit);
     }
 
+    /**
+     * 读取当前步骤适用的重试策略。供 {@code invokeSelected} 使用。
+     *
+     * @param api 当前接口配置
+     * @param trace 当前追踪信息
+     * @param error 捕获的{@code Exception}，用于保留原始失败原因
+     * @return 外数接口配置
+     */
     private RuleExternalApiConfig retryPolicy(RuleExternalApiConfig api, InvokeTrace trace, Exception error) {
         JSONObject spec = ExternalApiRequestPlan.specification(api);
         if (spec == null || spec.getJSONArray("retryBranches") == null) return api;
@@ -1384,6 +1792,12 @@ public class ExternalApiInvokeService {
         return api;
     }
 
+    /**
+     * 根据失败分支配置生成替代结果或继续抛出异常。供 {@code invokeSelected} 使用。
+     *
+     * @param api 当前接口配置
+     * @param response 本次响应的字段和值
+     */
     private void applyExceptionBranch(RuleExternalApiConfig api, Map<String, Object> response) {
         JSONObject spec = ExternalApiRequestPlan.specification(api);
         if (spec == null || spec.getJSONArray("exceptionBranches") == null) return;
@@ -1397,6 +1811,13 @@ public class ExternalApiInvokeService {
         }
     }
 
+    /**
+     * 使用响应样本验证字段映射，供配置页面预览提取结果。
+     *
+     * @param api 当前接口配置
+     * @param sample 样例
+     * @return 包含{@code response}、{@code networkCalled}字段的映射
+     */
     public Map<String, Object> previewResponse(RuleExternalApiConfig api, Map<String, Object> sample) {
         ExternalApiConfigValidator.validate(api);
         Map<String, Object> result = JSON.parseObject(JSON.toJSONString(sample));
@@ -1409,6 +1830,12 @@ public class ExternalApiInvokeService {
         return result;
     }
 
+    /**
+     * 组装运行时请求数据。供 {@code invokeHttp} 使用。
+     *
+     * @param request 准备结果HTTP请求
+     * @return 包含{@code url}、{@code method}、{@code headers}、{@code query}等字段的映射
+     */
     private Map<String, Object> runtimeRequest(PreparedHttpRequest request) {
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("url", request.finalUrl);
@@ -1425,6 +1852,12 @@ public class ExternalApiInvokeService {
         return result;
     }
 
+    /**
+     * 将本次请求的Cookie整理给脚本使用。供 {@code runtimeRequest} 使用。
+     *
+     * @param headers 请求或响应的头字段
+     * @return 供受控脚本读取的请求字段
+     */
     private Map<String, Object> cookiesForScript(HttpHeaders headers) {
         Map<String, Object> result = new LinkedHashMap<>();
         if (headers == null) return result;
@@ -1438,15 +1871,28 @@ public class ExternalApiInvokeService {
         return result;
     }
 
+    /** 外数接口使用的鉴权记录。 */
     private final class AuthCapture implements AutoCloseable {
         private final List<Map<String, Object>> previous = authenticationCalls.get();
+        /** 构造鉴权记录，供外数接口使用。 */
         private AuthCapture() { authenticationCalls.set(new ArrayList<>()); }
+        /** 结束外数接口的使用，释放本次调用占用的资源。 */
         @Override public void close() {
             if (previous == null) authenticationCalls.remove();
             else authenticationCalls.set(previous);
         }
     }
 
+    /**
+     * 在限流和熔断许可范围内完成调用。供 {@code doInvoke} 使用。
+     *
+     * @param apiConfig 外数接口配置
+     * @param datasource 供应商连接与鉴权配置
+     * @param params 本次调用的业务参数，键为字段原名
+     * @param trace 当前追踪信息
+     * @return 包含{@code exceptionConditionMatched}、{@code success}字段的映射
+     * @throws IllegalArgumentException 内部规则数据源不支持异步外数协议
+     */
     private Map<String, Object> doInvokeGuarded(RuleExternalApiConfig apiConfig,
                                                 RuleExternalDatasource datasource,
                                                 Map<String, Object> params, InvokeTrace trace) throws Exception {
@@ -1502,6 +1948,13 @@ public class ExternalApiInvokeService {
         return attachExternalCall(result, trace);
     }
 
+    /**
+     * 组装失败响应。供 {@code doInvokeGuarded} 使用。
+     *
+     * @param error 捕获的{@code HttpStatusCodeException}，用于保留原始失败原因
+     * @param trace 当前追踪信息
+     * @return 包含{@code success}、{@code httpStatus}、{@code body}、{@code response}等字段的映射
+     */
     private Map<String, Object> errorResponse(HttpStatusCodeException error, InvokeTrace trace) {
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("success", false);
@@ -1514,6 +1967,16 @@ public class ExternalApiInvokeService {
         return result;
     }
 
+    /**
+     * 执行外部HTTP交互。供 {@code doInvokeGuarded} 使用。
+     *
+     * @param config 当前使用的接口或鉴权配置
+     * @param datasource 供应商连接与鉴权配置
+     * @param params 本次调用的业务参数，键为字段原名
+     * @param trace 当前追踪信息
+     * @return 包含{@code httpStatus}、{@code headers}、{@code body}、{@code response}等字段的映射
+     * @throws Exception 发送外数请求或处理供应商响应失败
+     */
     private Map<String, Object> invokeHttp(RuleExternalApiConfig config, RuleExternalDatasource datasource,
                                           Map<String, Object> params, InvokeTrace trace) throws Exception {
         boolean refresh = false;
@@ -1594,6 +2057,12 @@ public class ExternalApiInvokeService {
         }
     }
 
+    /**
+     * 在当前调用剩余时间内等待下一次尝试。
+     *
+     * @param millis 毫秒
+     * @throws Exception 发送外数请求或处理供应商响应失败
+     */
     private void waitWithinDeadline(int millis) throws Exception {
         ExternalApiTrialContext.check();
         RequestDeadlineContext.check();
@@ -1606,6 +2075,12 @@ public class ExternalApiInvokeService {
         RequestDeadlineContext.check();
     }
 
+    /**
+     * 提取供应商返回的业务错误说明。供 {@code doInvoke} 使用。
+     *
+     * @param response 本次响应的字段和值
+     * @return 供应商返回的业务错误说明
+     */
     private String businessResponseMessage(Map<String, Object> response) {
         Object body = response == null ? null : response.get("body");
         if (!(body instanceof Map)) {
@@ -1626,6 +2101,17 @@ public class ExternalApiInvokeService {
         return result.toString();
     }
 
+    /**
+     * 按请求方案发出HTTP请求，将本次调用关联到接口追踪。供 {@code invokeHttp} 使用。
+     *
+     * @param apiConfig 外数接口配置
+     * @param datasource 供应商连接与鉴权配置
+     * @param prepared 本次准备阶段得到的配置或数据
+     * @param timeout 超时
+     * @param trace 当前追踪信息
+     * @return 带HTTP状态和响应内容的结果
+     * @throws IllegalArgumentException 实际供应商请求地址与部署确认的幂等端点不一致
+     */
     private ResponseEntity<String> exchangeHttp(RuleExternalApiConfig apiConfig,
                                                 RuleExternalDatasource datasource,
                                                 PreparedHttpRequest prepared, int timeout,
@@ -1689,6 +2175,13 @@ public class ExternalApiInvokeService {
         }
     }
 
+    /**
+     * 在追踪中记录实际发送的请求信息。供 {@code invokeHttp} 使用。
+     *
+     * @param config 当前使用的接口或鉴权配置
+     * @param trace 当前追踪信息
+     * @param prepared 本次准备阶段得到的配置或数据
+     */
     private void updateRequestTrace(RuleExternalApiConfig config, InvokeTrace trace, PreparedHttpRequest prepared) {
         trace.requestMethod = prepared.method.name();
         trace.requestUrl = requestUrlForLog(prepared);
@@ -1711,6 +2204,12 @@ public class ExternalApiInvokeService {
                 authenticationStepInput(prepared), authenticationStepOutput(prepared), config.getId());
     }
 
+    /**
+     * 记录HTTP请求失败的状态和原因。供 {@code invokeHttp} 使用。
+     *
+     * @param trace 当前追踪信息
+     * @param error 捕获的{@code HttpStatusCodeException}，用于保留原始失败原因
+     */
     private void recordHttpError(InvokeTrace trace, HttpStatusCodeException error) {
         trace.responseStatus = error.getStatusCode().value();
         trace.responseBody = parseJsonOrRaw(error.getResponseBodyAsString());
@@ -1718,6 +2217,17 @@ public class ExternalApiInvokeService {
         trace.originalResponseBody = error.getResponseBodyAsString();
     }
 
+    /**
+     * 记录本次调用步骤的执行结论。供 {@code doInvoke} 使用。
+     *
+     * @param trace 当前追踪信息
+     * @param type 用于选择处理分支的类型，分支判断包括{@code WORKFLOW_STEP}
+     * @param label 对外展示的标签
+     * @param status 状态值
+     * @param input 输入数据
+     * @param output 输出数据
+     * @param resourceId 资源在所属类型下的主键
+     */
     private void recordTraceStep(InvokeTrace trace, String type, String label, String status,
                                  Object input, Object output, Long resourceId) {
         if (trace == null) return;
@@ -1749,6 +2259,11 @@ public class ExternalApiInvokeService {
         syncTraceSteps(trace);
     }
 
+    /**
+     * 将各步骤的追踪信息更新到本次调用。供 {@code recordTraceStep} 使用。
+     *
+     * @param trace 当前追踪信息
+     */
     private void syncTraceSteps(InvokeTrace trace) {
         if (trace == null || runtimeTraceService == null || trace.runtimeTrace == null) return;
         Map<String, Object> details = new LinkedHashMap<>();
@@ -1757,6 +2272,12 @@ public class ExternalApiInvokeService {
         runtimeTraceService.updateModuleDetails(trace.runtimeTrace, details);
     }
 
+    /**
+     * 取得当前追踪的独立快照。供 {@code recordTraceStep} 使用。
+     *
+     * @param value 待处理的原值
+     * @return 当前追踪的独立快照，无可用值时返回 null
+     */
     private Object traceSnapshot(Object value) {
         if (value == null) return null;
         String serialized;
@@ -1774,6 +2295,12 @@ public class ExternalApiInvokeService {
         return omitted;
     }
 
+    /**
+     * 为请求处理步骤构造输入信息。供 {@code updateRequestTrace} 使用。
+     *
+     * @param trace 当前追踪信息
+     * @return 包含{@code rootRequestBody}、{@code params}、{@code cacheStatus}字段的映射
+     */
     private Map<String, Object> requestStepInput(InvokeTrace trace) {
         Map<String, Object> input = new LinkedHashMap<>();
         input.put("rootRequestBody", trace == null ? null : trace.rootInput);
@@ -1782,6 +2309,12 @@ public class ExternalApiInvokeService {
         return input;
     }
 
+    /**
+     * 生成外部请求步骤的记录。供 {@code exchangeHttp} 使用。
+     *
+     * @param prepared 本次准备阶段得到的配置或数据
+     * @return 包含{@code method}、{@code url}、{@code headers}、{@code body}等字段的映射
+     */
     private Map<String, Object> externalRequestStep(PreparedHttpRequest prepared) {
         Map<String, Object> request = new LinkedHashMap<>();
         if (prepared == null) return request;
@@ -1793,12 +2326,24 @@ public class ExternalApiInvokeService {
         return request;
     }
 
+    /**
+     * 组装响应处理步骤的输入字段。供 {@code exchangeHttp} 使用。
+     *
+     * @param status 状态值
+     * @return 包含{@code httpStatus}字段的映射
+     */
     private Map<String, Object> responseStepInput(Integer status) {
         Map<String, Object> input = new LinkedHashMap<>();
         input.put("httpStatus", status);
         return input;
     }
 
+    /**
+     * 准备鉴权步骤需要的输入。供 {@code updateRequestTrace} 使用。
+     *
+     * @param prepared 本次准备阶段得到的配置或数据
+     * @return 包含{@code authMode}、{@code tokenCacheKey}、{@code tokenCacheStatus}字段的映射
+     */
     private Map<String, Object> authenticationStepInput(PreparedHttpRequest prepared) {
         Map<String, Object> input = new LinkedHashMap<>();
         if (prepared == null) return input;
@@ -1808,6 +2353,12 @@ public class ExternalApiInvokeService {
         return input;
     }
 
+    /**
+     * 提取鉴权过程供后续步骤使用的结果。供 {@code updateRequestTrace} 使用。
+     *
+     * @param prepared 本次准备阶段得到的配置或数据
+     * @return 包含{@code headers}、{@code query}、{@code tokenApplied}字段的映射
+     */
     private Map<String, Object> authenticationStepOutput(PreparedHttpRequest prepared) {
         Map<String, Object> output = new LinkedHashMap<>();
         if (prepared == null) return output;
@@ -1820,6 +2371,13 @@ public class ExternalApiInvokeService {
         return output;
     }
 
+    /**
+     * 判断本次响应是否要求刷新令牌。供 {@code invokeHttp} 使用。
+     *
+     * @param apiConfig 外数接口配置
+     * @param response 本次响应的字段和值
+     * @return 本次响应是否要求刷新令牌
+     */
     private boolean shouldRefreshToken(RuleExternalApiConfig apiConfig, Map<String, Object> response) {
         if (Integer.valueOf(0).equals(apiConfig.getTokenRefreshOnUnauthorized())) return false;
         if (hasText(apiConfig.getTokenFailureCondition())) {
@@ -1829,6 +2387,12 @@ public class ExternalApiInvokeService {
                 || Integer.valueOf(403).equals(response.get("httpStatus"));
     }
 
+    /**
+     * 判断接口是否连接另一套规则引擎，供调用流程选择适配逻辑。调用入口见 {@code invokeSelected}。
+     *
+     * @param datasource 供应商连接与鉴权配置
+     * @return 接口是否连接另一套规则引擎
+     */
     boolean isRuleEngineDatasource(RuleExternalDatasource datasource) {
         if (datasource == null) {
             return false;
@@ -1839,6 +2403,16 @@ public class ExternalApiInvokeService {
         return "tianshu_rule_engine".equalsIgnoreCase(datasource.getDatasourceCode());
     }
 
+    /**
+     * 调用作为外数来源的另一条规则。供 {@code doInvokeGuarded} 使用。
+     *
+     * @param apiConfig 外数接口配置
+     * @param datasource 供应商连接与鉴权配置
+     * @param params 本次调用的业务参数，键为字段原名
+     * @param trace 当前追踪信息
+     * @return 包含{@code success}、{@code body}、{@code errorMessage}、{@code executeTimeMs}等字段的映射
+     * @throws IllegalArgumentException 内部规则不存在或未发布
+     */
     private Map<String, Object> doInvokeRuleEngine(RuleExternalApiConfig apiConfig, RuleExternalDatasource datasource,
                                                   Map<String, Object> params, InvokeTrace trace) {
         Map<String, Object> config = parseJsonMap(apiConfig.getRequestMapping());
@@ -1916,6 +2490,16 @@ public class ExternalApiInvokeService {
             return response;
     }
 
+    /**
+     * 根据请求方案准备HTTP正文、请求头和地址。供 {@code invokeHttp} 使用。
+     *
+     * @param apiConfig 外数接口配置
+     * @param datasource 供应商连接与鉴权配置
+     * @param params 本次调用的业务参数，键为字段原名
+     * @param preview 是否预览
+     * @param previewToken 预览令牌
+     * @return 准备结果HTTP请求
+     */
     private PreparedHttpRequest prepareHttpRequest(RuleExternalApiConfig apiConfig,
                                                    RuleExternalDatasource datasource,
                                                    Map<String, Object> params,
@@ -1924,6 +2508,17 @@ public class ExternalApiInvokeService {
         return prepareHttpRequest(apiConfig, datasource, params, preview, previewToken, false);
     }
 
+    /**
+     * 根据请求方案准备HTTP正文、请求头和地址。供 {@code invokeHttp} 使用。
+     *
+     * @param apiConfig 外数接口配置
+     * @param datasource 供应商连接与鉴权配置
+     * @param params 本次调用的业务参数，键为字段原名
+     * @param preview 是否预览
+     * @param previewToken 预览令牌
+     * @param forceTokenRefresh 是否强制令牌刷新
+     * @return 准备结果HTTP请求
+     */
     private PreparedHttpRequest prepareHttpRequest(RuleExternalApiConfig apiConfig,
                                                    RuleExternalDatasource datasource,
                                                    Map<String, Object> params,
@@ -1971,6 +2566,13 @@ public class ExternalApiInvokeService {
         return prepared;
     }
 
+    /**
+     * 确定接口应使用的鉴权方式。供 {@code prepareHttpRequest} 使用。
+     *
+     * @param apiConfig 外数接口配置
+     * @param datasource 供应商连接与鉴权配置
+     * @return 接口应使用的鉴权方式
+     */
     private String resolveAuthMode(RuleExternalApiConfig apiConfig, RuleExternalDatasource datasource) {
         String mode = firstText(apiConfig == null ? null : apiConfig.getAuthMode(), "INHERIT")
                 .toUpperCase(Locale.ROOT);
@@ -1981,6 +2583,12 @@ public class ExternalApiInvokeService {
         return mode;
     }
 
+    /**
+     * 确定外数调用实际采用的HTTP方法。供 {@code prepareHttpRequest} 使用。
+     *
+     * @param methodText 方法文本
+     * @return HTTP请求方法，无可用值时返回 null
+     */
     private HttpMethod resolveHttpMethod(String methodText) {
         if (methodText == null) {
             return null;
@@ -1993,6 +2601,12 @@ public class ExternalApiInvokeService {
         return null;
     }
 
+    /**
+     * 创建请求地址构造器。供 {@code requestUrlForLog} 使用。
+     *
+     * @param url 地址
+     * @return URI组件构造器
+     */
     private UriComponentsBuilder httpUrlBuilder(String url) {
         UriComponentsBuilder builder = UriComponentsBuilder.fromUriString(url);
         UriComponents components = builder.build();
@@ -2004,6 +2618,20 @@ public class ExternalApiInvokeService {
         return builder;
     }
 
+    /**
+     * 在发送前执行请求处理脚本。供 {@code previewRequest} 使用。
+     *
+     * @param apiConfig 外数接口配置
+     * @param input 供本次处理读取的输入字段
+     * @param body 请求内容
+     * @param headers 请求或响应的头字段
+     * @param query 查询条件
+     * @param state 当前处理状态
+     * @param token 用于核验访问身份的令牌
+     * @param endpoint 端点
+     * @param method 调用方法
+     * @return 请求脚本处理后的数据
+     */
     private Object executeRequestScript(RuleExternalApiConfig apiConfig, Map<String, Object> input,
                                         Object body, Map<String, Object> headers,
                                         Map<String, Object> query, Map<String, Object> state, String token,
@@ -2023,6 +2651,18 @@ public class ExternalApiInvokeService {
         return externalApiScriptService.executeRequest(apiConfig.getRequestScript(), context);
     }
 
+    /**
+     * 收到供应商响应后运行结果处理脚本。供 {@code invokeHttp} 使用。
+     *
+     * @param apiConfig 外数接口配置
+     * @param input 供本次处理读取的输入字段
+     * @param body 请求内容
+     * @param rawBody 原始报文内容
+     * @param httpStatus HTTP状态
+     * @param responseHeaders 响应请求头
+     * @param state 当前处理状态
+     * @return 响应脚本计算得到的值
+     */
     private Object executeResponseScript(RuleExternalApiConfig apiConfig, Map<String, Object> input,
                                          Object body, String rawBody, int httpStatus,
                                          HttpHeaders responseHeaders, Map<String, Object> state) {
@@ -2037,12 +2677,25 @@ public class ExternalApiInvokeService {
         return externalApiScriptService.executeResponse(apiConfig.getResponseScript(), context);
     }
 
+    /**
+     * 确定用于关联本次请求的标识。供 {@code executeRequestScript} 使用。
+     *
+     * @param input 供本次处理读取的输入字段，读取 {@code request_id}、{@code requestId}等字段
+     * @return 请求标识
+     */
     private String resolveRequestId(Map<String, Object> input) {
         String value = firstText(input == null ? null : input.get("request_id"),
                 input == null ? null : input.get("requestId"));
         return hasText(value) ? value : UUID.randomUUID().toString().replace("-", "");
     }
 
+    /**
+     * 检查请求脚本返回的正文可以按字段访问。供 {@code previewRequest} 使用。
+     *
+     * @param body 请求内容
+     * @return 请求脚本返回的正文可以按字段访问
+     * @throws IllegalArgumentException 内部规则请求脚本必须返回对象
+     */
     @SuppressWarnings("unchecked")
     private Map<String, Object> requireScriptBodyMap(Object body) {
         if (!(body instanceof Map)) {
@@ -2051,6 +2704,12 @@ public class ExternalApiInvokeService {
         return (Map<String, Object>) body;
     }
 
+    /**
+     * 将请求头转换为脚本可读的字段表。供 {@code invokeHttp} 使用。
+     *
+     * @param headers 请求或响应的头字段
+     * @return 供受控脚本读取的请求字段
+     */
     private Map<String, Object> headersForScript(HttpHeaders headers) {
         Map<String, Object> result = new LinkedHashMap<>();
         if (headers == null) return result;
@@ -2062,6 +2721,12 @@ public class ExternalApiInvokeService {
         return result;
     }
 
+    /**
+     * 按脚本处理结果更新请求头。供 {@code prepareHttpRequest} 使用。
+     *
+     * @param headers 请求或响应的头字段
+     * @param values 按字段名或资源键组织的取值
+     */
     private void replaceHeaders(HttpHeaders headers, Map<String, Object> values) {
         headers.clear();
         for (Map.Entry<String, Object> entry : values.entrySet()) {
@@ -2077,6 +2742,12 @@ public class ExternalApiInvokeService {
         }
     }
 
+    /**
+     * 将查询参数整理为脚本输入。供 {@code prepareHttpRequest} 使用。
+     *
+     * @param builder 构造器
+     * @return 供受控脚本读取的请求字段
+     */
     private Map<String, Object> queryForScript(UriComponentsBuilder builder) {
         Map<String, Object> result = new LinkedHashMap<>();
         for (Map.Entry<String, List<String>> entry : builder.build(false).getQueryParams().entrySet()) {
@@ -2086,6 +2757,12 @@ public class ExternalApiInvokeService {
         return result;
     }
 
+    /**
+     * 将已绑定查询值写入请求地址。供 {@code prepareHttpRequest} 使用。
+     *
+     * @param builder 构造器
+     * @param query 查询条件
+     */
     private void applyPreparedQuery(UriComponentsBuilder builder, Map<String, Object> query) {
         for (Map.Entry<String, Object> entry : query.entrySet()) {
             if (entry.getValue() instanceof Iterable) {
@@ -2100,6 +2777,12 @@ public class ExternalApiInvokeService {
         }
     }
 
+    /**
+     * 生成日志使用的请求地址。供 {@code logApiAttempt} 使用。
+     *
+     * @param prepared 本次准备阶段得到的配置或数据
+     * @return 可以写入日志的请求地址
+     */
     private String requestUrlForLog(PreparedHttpRequest prepared) {
         UriComponentsBuilder builder = httpUrlBuilder(prepared.baseUrl);
         Map<String, Object> query = prepared.query == null ? new LinkedHashMap<>() : prepared.query;
@@ -2114,12 +2797,24 @@ public class ExternalApiInvokeService {
         return builder.build(false).encode(StandardCharsets.UTF_8).toUriString();
     }
 
+    /**
+     * 构造用于判断全局规则是否关联当前项目的SQL条件。供 {@code doInvokeRuleEngine} 使用。
+     *
+     * @param projectId 业务所属项目的主键
+     * @return 关联的全局规则存在SQL
+     */
     private String buildLinkedGlobalRuleExistsSql(Long projectId) {
         return "SELECT 1 FROM rule_definition_ref rdr " +
                 "WHERE rdr.definition_id = rule_published.definition_id " +
                 "AND rdr.project_id = " + projectId;
     }
 
+    /**
+     * 确定本次外数调用所属的项目编码。供 {@code doInvokeRuleEngine} 使用。
+     *
+     * @param projectId 业务所属项目的主键
+     * @return 本次外数调用所属的项目编码，无可用值时返回 null
+     */
     private String resolveProjectCode(Long projectId) {
         if (projectId == null) {
             return null;
@@ -2128,11 +2823,28 @@ public class ExternalApiInvokeService {
         return project == null ? null : project.getProjectCode();
     }
 
+    /**
+     * 将JSON头字段写入HTTP请求。供 {@code prepareHttpRequest} 使用。
+     *
+     * @param headers 请求或响应的头字段
+     * @param headerConfig 请求头配置
+     * @param params 本次调用的业务参数，键为字段原名
+     * @param policy 本次生效的策略
+     */
     private void applyJsonHeaders(HttpHeaders headers, String headerConfig, Map<String, Object> params,
                                   RequestNullPolicy policy) {
         applyJsonHeaders(headers, headerConfig, params, policy, NonJsonNullPolicy.DEFAULT);
     }
 
+    /**
+     * 将JSON头字段写入HTTP请求。供 {@code prepareHttpRequest} 使用。
+     *
+     * @param headers 请求或响应的头字段
+     * @param headerConfig 请求头配置
+     * @param params 本次调用的业务参数，键为字段原名
+     * @param policy 本次生效的策略
+     * @param nonJsonPolicy 非JSON策略
+     */
     private void applyJsonHeaders(HttpHeaders headers, String headerConfig, Map<String, Object> params,
                                   RequestNullPolicy policy, NonJsonNullPolicy nonJsonPolicy) {
         Map<String, Object> map = parseJsonMap(headerConfig);
@@ -2148,6 +2860,14 @@ public class ExternalApiInvokeService {
         }
     }
 
+    /**
+     * 将Cookie应用到待发送请求。供 {@code prepareHttpRequest} 使用。
+     *
+     * @param headers 请求或响应的头字段
+     * @param requestMapping 请求映射
+     * @param params 本次调用的业务参数，键为字段原名
+     * @throws IllegalArgumentException Cookie 名称不能为空
+     */
     private void applyCookies(HttpHeaders headers, String requestMapping, Map<String, Object> params) {
         Map<String, Object> mapping = parseJsonMap(requestMapping);
         Map<String, Object> cookies = parseNestedMap(mapping.get("_cookies"));
@@ -2165,11 +2885,28 @@ public class ExternalApiInvokeService {
         headers.set(HttpHeaders.COOKIE, hasText(existing) ? existing + "; " + String.join("; ", parts) : String.join("; ", parts));
     }
 
+    /**
+     * 把查询参数加入请求地址。供 {@code prepareHttpRequest} 使用。
+     *
+     * @param builder 构造器
+     * @param queryConfig 查询配置
+     * @param params 本次调用的业务参数，键为字段原名
+     * @param policy 本次生效的策略
+     */
     private void applyQueryParams(UriComponentsBuilder builder, String queryConfig, Map<String, Object> params,
                                   RequestNullPolicy policy) {
         applyQueryParams(builder, queryConfig, params, policy, NonJsonNullPolicy.DEFAULT);
     }
 
+    /**
+     * 把查询参数加入请求地址。供 {@code prepareHttpRequest} 使用。
+     *
+     * @param builder 构造器
+     * @param queryConfig 查询配置
+     * @param params 本次调用的业务参数，键为字段原名
+     * @param policy 本次生效的策略
+     * @param nonJsonPolicy 非JSON策略
+     */
     private void applyQueryParams(UriComponentsBuilder builder, String queryConfig, Map<String, Object> params,
                                   RequestNullPolicy policy, NonJsonNullPolicy nonJsonPolicy) {
         Map<String, Object> map = parseJsonMap(queryConfig);
@@ -2190,6 +2927,20 @@ public class ExternalApiInvokeService {
         }
     }
 
+    /**
+     * 将鉴权结果写入当前请求。供 {@code prepareHttpRequest} 使用。
+     *
+     * @param builder 构造器
+     * @param headers 请求或响应的头字段
+     * @param datasource 供应商连接与鉴权配置
+     * @param apiConfig 外数接口配置
+     * @param params 本次调用的业务参数，键为字段原名
+     * @param preview 是否预览
+     * @param previewToken 预览令牌
+     * @param forceTokenRefresh 是否强制令牌刷新
+     * @param nonJsonPolicy 非JSON策略
+     * @return 已生效鉴权
+     */
     private AppliedAuth applyAuth(UriComponentsBuilder builder, HttpHeaders headers,
                                   RuleExternalDatasource datasource, RuleExternalApiConfig apiConfig,
                                   Map<String, Object> params,
@@ -2249,6 +3000,13 @@ public class ExternalApiInvokeService {
         return new AppliedAuth("", null, null);
     }
 
+    /**
+     * 判断令牌是否应放入请求头。供 {@code applyAuth} 使用。
+     *
+     * @param config 当前使用的接口或鉴权配置
+     * @return 令牌是否应放入请求头
+     * @throws IllegalArgumentException Token 放置方式仅支持 HEADER 或 SCRIPT_ONLY
+     */
     private boolean shouldWriteTokenHeader(Map<String, Object> config) {
         String placement = firstText(config.get("tokenPlacement"), "HEADER").trim().toUpperCase();
         if ("HEADER".equals(placement)) {
@@ -2260,6 +3018,14 @@ public class ExternalApiInvokeService {
         throw new IllegalArgumentException("Token 放置方式仅支持 HEADER 或 SCRIPT_ONLY");
     }
 
+    /**
+     * 按鉴权配置将令牌加入请求头。供 {@code applyAuth} 使用。
+     *
+     * @param headers 请求或响应的头字段
+     * @param config 当前使用的接口或鉴权配置
+     * @param token 用于核验访问身份的令牌
+     * @throws IllegalArgumentException Token Header名称不能为空
+     */
     private void applyTokenHeader(HttpHeaders headers, Map<String, Object> config, String token) {
         String headerName = config.containsKey("tokenHeaderName")
                 ? stringValue(config.get("tokenHeaderName")).trim()
@@ -2271,6 +3037,22 @@ public class ExternalApiInvokeService {
         headers.set(headerName, prefix + token);
     }
 
+    /**
+     * 按令牌策略复用已有凭据或获取新令牌。供 {@code applyAuth} 使用。
+     *
+     * @param datasource 供应商连接与鉴权配置
+     * @param config 当前使用的接口或鉴权配置
+     * @param params 本次调用的业务参数，键为字段原名
+     * @param tokenUrl 令牌地址
+     * @param cacheKey 缓存读写使用的键
+     * @param cacheSeconds 缓存，单位为秒
+     * @param timeoutMs 超时时间，单位为毫秒
+     * @param forceRefresh 是否强制刷新
+     * @param apiConfig 外数接口配置
+     * @param paths 待处理的路径集合
+     * @return 令牌结果
+     * @throws IllegalArgumentException Token接口地址不能为空
+     */
     private ExternalTokenCache.TokenResult requestToken(RuleExternalDatasource datasource,
                                                         Map<String, Object> config,
                                                         Map<String, Object> params, String tokenUrl,
@@ -2297,6 +3079,18 @@ public class ExternalApiInvokeService {
         return result;
     }
 
+    /**
+     * 按鉴权配置生成令牌缓存键。供 {@code applyAuth} 使用。
+     *
+     * @param datasource 供应商连接与鉴权配置
+     * @param apiConfig 外数接口配置
+     * @param authMode 鉴权模式
+     * @param tokenUrl 令牌地址
+     * @param config 当前使用的接口或鉴权配置
+     * @param params 本次调用的业务参数，键为字段原名
+     * @param paths 待处理的路径集合
+     * @return 令牌缓存键
+     */
     private String buildTokenCacheKey(RuleExternalDatasource datasource, RuleExternalApiConfig apiConfig,
                                       String authMode, String tokenUrl, Map<String, Object> config,
                                       Map<String, Object> params, Map<String, String> paths) {
@@ -2320,6 +3114,22 @@ public class ExternalApiInvokeService {
         return bindingSignature == null ? sha256(material) : bindingSignature.sign("external-api-token-cache", material);
     }
 
+    /**
+     * 从供应商的鉴权端点获取令牌。供 {@code requestToken} 使用。
+     *
+     * @param datasource 供应商连接与鉴权配置
+     * @param config 当前使用的接口或鉴权配置
+     * @param params 本次调用的业务参数，键为字段原名
+     * @param tokenUrl 令牌地址
+     * @param cacheKey 缓存读写使用的键
+     * @param cacheSeconds 缓存，单位为秒
+     * @param timeoutMs 超时时间，单位为毫秒
+     * @param forceRefresh 是否强制刷新
+     * @param apiConfig 外数接口配置
+     * @param paths 待处理的路径集合
+     * @return 已缓存的令牌
+     * @throws IllegalStateException Token接口返回了空Token
+     */
     private ExternalTokenCache.CachedToken requestTokenFromProvider(
             RuleExternalDatasource datasource, Map<String, Object> config, Map<String, Object> params,
             String tokenUrl, String cacheKey, int cacheSeconds, int timeoutMs,
@@ -2392,6 +3202,16 @@ public class ExternalApiInvokeService {
         }
     }
 
+    /**
+     * 在鉴权试算中验证令牌请求和响应映射。供 {@code testDatasourceAuth} 使用。
+     *
+     * @param datasource 供应商连接与鉴权配置
+     * @param config 当前使用的接口或鉴权配置
+     * @param params 本次调用的业务参数，键为字段原名
+     * @param trace 当前追踪信息
+     * @return 包含{@code authType}、{@code tokenUrl}、{@code method}、{@code contentType}等字段的映射
+     * @throws IllegalArgumentException Token接口地址 tokenUrl 不能为空
+     */
     private Map<String, Object> requestTokenForTest(RuleExternalDatasource datasource, Map<String, Object> config,
                                                     Map<String, Object> params, InvokeTrace trace) {
         Map<String, String> paths = invocationPaths(datasource.getProjectId());
@@ -2455,6 +3275,16 @@ public class ExternalApiInvokeService {
         return result;
     }
 
+    /**
+     * 对获取令牌的响应执行配置脚本。供 {@code requestTokenForTest} 使用。
+     *
+     * @param config 当前使用的接口或鉴权配置
+     * @param params 本次调用的业务参数，键为字段原名
+     * @param response 本次调用的响应
+     * @param parsed 从原始配置解析出的数据
+     * @param paths 待处理的路径集合
+     * @return 令牌响应脚本
+     */
     private Object executeTokenResponseScript(Map<String, Object> config, Map<String, Object> params,
                                               ResponseEntity<String> response, Object parsed, Map<String, String> paths) {
         String script = stringValue(config.get("tokenResponseScript"));
@@ -2469,6 +3299,12 @@ public class ExternalApiInvokeService {
         return externalApiScriptService.executeResponse(script, context);
     }
 
+    /**
+     * 结合剩余时间计算实际可用超时。供 {@code applyAuth} 使用。
+     *
+     * @param configuredTimeoutMs 已配置超时，单位为毫秒
+     * @return 生效超时
+     */
     private int effectiveTimeout(Integer configuredTimeoutMs) {
         int configured = configuredTimeoutMs == null ? 3000 : Math.max(1, configuredTimeoutMs);
         int remaining = RequestDeadlineContext.remainingMillis();
@@ -2478,6 +3314,13 @@ public class ExternalApiInvokeService {
         return Math.min(configured, remaining);
     }
 
+    /**
+     * 根据数据源和鉴权配置构造令牌地址。供 {@code applyAuth} 使用。
+     *
+     * @param datasource 供应商连接与鉴权配置
+     * @param tokenUrl 令牌地址
+     * @return 令牌地址
+     */
     private String buildTokenUrl(RuleExternalDatasource datasource, String tokenUrl) {
         if (!hasText(tokenUrl)) {
             return "";
@@ -2488,15 +3331,38 @@ public class ExternalApiInvokeService {
         return buildUrl(datasource.getBaseUrl(), tokenUrl);
     }
 
+    /**
+     * 选择获取令牌时使用的正文类型。调用入口见 {@code buildTokenCacheKey}。
+     *
+     * @param config 当前使用的接口或鉴权配置
+     * @return 媒体类型
+     */
     MediaType resolveTokenContentType(Map<String, Object> config) {
         String contentType = firstText(config.get("contentType"), config.get("content_type"), "application/json");
         return MediaType.parseMediaType(contentType);
     }
 
+    /**
+     * 按鉴权配置的内容类型构造获取令牌时提交的请求体。调用入口见 {@code buildTokenCacheKey}。
+     *
+     * @param bodyConfig 请求体配置
+     * @param params 本次调用的业务参数，键为字段原名
+     * @param contentType 媒体类型
+     * @return 令牌请求体
+     */
     Object buildTokenRequestBody(Object bodyConfig, Map<String, Object> params, MediaType contentType) {
         return buildTokenRequestBody(bodyConfig, params, contentType, Map.of());
     }
 
+    /**
+     * 按鉴权配置的内容类型构造获取令牌时提交的请求体。调用入口见 {@code buildTokenCacheKey}。
+     *
+     * @param bodyConfig 请求体配置
+     * @param params 本次调用的业务参数，键为字段原名
+     * @param contentType 媒体类型
+     * @param paths 待处理的路径集合
+     * @return 令牌请求体
+     */
     Object buildTokenRequestBody(Object bodyConfig, Map<String, Object> params, MediaType contentType,
                                  Map<String, String> paths) {
         Object body = resolveValue(bodyConfig, params, paths);
@@ -2513,6 +3379,13 @@ public class ExternalApiInvokeService {
         return body;
     }
 
+    /**
+     * 依据请求映射和媒体类型生成实际发送的正文。调用入口见 {@code prepareHttpRequest}。
+     *
+     * @param body 请求内容
+     * @param contentType 媒体类型
+     * @return HTTP请求体
+     */
     Object buildHttpRequestBody(Object body, MediaType contentType) {
         if (body instanceof Map<?, ?> map && contentType != null && MediaType.MULTIPART_FORM_DATA.includes(contentType)) {
             MultiValueMap<String, Object> form = new LinkedMultiValueMap<>();
@@ -2531,6 +3404,14 @@ public class ExternalApiInvokeService {
         return form;
     }
 
+    /**
+     * 从鉴权结果中提取实际访问令牌。供 {@code requestTokenForTest} 使用。
+     *
+     * @param response 本次调用的响应
+     * @param parsed 从原始配置解析出的数据
+     * @param tokenPath 令牌路径
+     * @return 令牌
+     */
     private Object readToken(ResponseEntity<String> response, Object parsed, String tokenPath) {
         if (hasText(tokenPath)) {
             return readResponsePath(response, parsed, tokenPath);
@@ -2547,6 +3428,15 @@ public class ExternalApiInvokeService {
         return token != null ? token : readResponsePath(response, parsed, "headers.Authorization");
     }
 
+    /**
+     * 计算本次令牌可供缓存的有效秒数。供 {@code requestTokenForTest} 使用。
+     *
+     * @param config 当前使用的接口或鉴权配置
+     * @param response 本次调用的响应
+     * @param tokenResponse 令牌响应
+     * @param defaultCacheSeconds 默认缓存，单位为秒
+     * @return 本次令牌可供缓存的有效秒数
+     */
     private int resolveTokenTtlSeconds(Map<String, Object> config, ResponseEntity<String> response,
                                        Object tokenResponse, int defaultCacheSeconds) {
         Object expiresIn = readResponsePath(response, tokenResponse, stringValue(config.get("expiresInPath")));
@@ -2563,6 +3453,14 @@ public class ExternalApiInvokeService {
         return defaultCacheSeconds;
     }
 
+    /**
+     * 按映射路径读取响应头或响应体。供 {@code readToken} 使用。
+     *
+     * @param response 本次调用的响应
+     * @param body 请求内容
+     * @param path 需要定位的路径
+     * @return 响应路径
+     */
     private Object readResponsePath(ResponseEntity<String> response, Object body, String path) {
         if (!hasText(path)) {
             return body;
@@ -2578,6 +3476,12 @@ public class ExternalApiInvokeService {
         return readPath(body, normalized);
     }
 
+    /**
+     * 解析配置路径所对应的HTTP头名称。供 {@code readResponsePath} 使用。
+     *
+     * @param normalized 经规范化处理的值
+     * @return 配置路径所对应的HTTP头名称，无可用值时返回 null
+     */
     private String headerNameFromPath(String normalized) {
         String[] prefixes = {"headers.", "header.", "responseHeaders."};
         for (String prefix : prefixes) {
@@ -2589,6 +3493,13 @@ public class ExternalApiInvokeService {
         return null;
     }
 
+    /**
+     * 按传输格式构造请求内容。供 {@code prepareHttpRequest} 使用。
+     *
+     * @param apiConfig 外数接口配置
+     * @param params 本次调用的业务参数，键为字段原名
+     * @return 请求体，无可用值时返回 null
+     */
     private Object buildBody(RuleExternalApiConfig apiConfig, Map<String, Object> params) {
         if ("GET".equals(apiConfig.getRequestMethod()) || "DELETE".equals(apiConfig.getRequestMethod())) {
             return null;
@@ -2610,7 +3521,13 @@ public class ExternalApiInvokeService {
         return params;
     }
 
-    /** 先解析 JSON 结构，再按字段替换；同时兼容历史模板中未加引号的 ${path}。 */
+    /**
+     * 先解析 JSON 结构，再按字段替换；同时兼容历史模板中未加引号的 ${path}。
+     *
+     * @param template 模板
+     * @param contentType 媒体类型
+     * @return 请求模板
+     */
     private Object parseRequestTemplate(String template, String contentType) {
         StringBuilder json = new StringBuilder();
         char quote = 0;
@@ -2644,6 +3561,14 @@ public class ExternalApiInvokeService {
         }
     }
 
+    /**
+     * 递归替换结构化模板中的参数。供 {@code buildBody} 使用。
+     *
+     * @param value 待处理的原值
+     * @param params 本次调用的业务参数，键为字段原名
+     * @param policy 本次生效的策略
+     * @return 替换字段引用后的请求结构
+     */
     private Object resolveTemplateObject(Object value, Map<String, Object> params,
                                          RequestNullPolicy policy) {
         if (value instanceof Map) {
@@ -2668,6 +3593,15 @@ public class ExternalApiInvokeService {
         return resolved.present ? resolved.value : null;
     }
 
+    /**
+     * 解析单个模板值。供 {@code resolveTemplateObject} 使用。
+     *
+     * @param value 待处理的原值
+     * @param params 本次调用的业务参数，键为字段原名
+     * @param policy 本次生效的策略
+     * @return 计算后的实际字段值
+     * @throws IllegalArgumentException 请求模板占位符未闭合
+     */
     private ResolvedRequestValue resolveTemplateValue(Object value, Map<String, Object> params,
                                                        RequestNullPolicy policy) {
         if (value instanceof Map || value instanceof List) {
@@ -2693,10 +3627,25 @@ public class ExternalApiInvokeService {
         return ResolvedRequestValue.present(resolveTemplate(text, params));
     }
 
+    /**
+     * 对请求映射中的对象逐项取值。供 {@code buildBody} 使用。
+     *
+     * @param value 待处理的原值
+     * @param params 本次调用的业务参数，键为字段原名
+     * @return 请求映射对象
+     */
     private Object resolveRequestMappingObject(Object value, Map<String, Object> params) {
         return resolveRequestMappingObject(value, params, RequestNullPolicy.DEFAULT);
     }
 
+    /**
+     * 对请求映射中的对象逐项取值。供 {@code buildBody} 使用。
+     *
+     * @param value 待处理的原值
+     * @param params 本次调用的业务参数，键为字段原名
+     * @param policy 本次生效的策略
+     * @return 请求映射对象
+     */
     private Object resolveRequestMappingObject(Object value, Map<String, Object> params,
                                                RequestNullPolicy policy) {
         if (value instanceof Map) {
@@ -2724,6 +3673,12 @@ public class ExternalApiInvokeService {
         return resolved.present ? resolved.value : null;
     }
 
+    /**
+     * 读取请求空值的传输规则。供 {@code buildBody} 使用。
+     *
+     * @param mapping 映射
+     * @return 请求空值策略
+     */
     private RequestNullPolicy requestNullPolicy(Map<String, Object> mapping) {
         Object configured = mapping == null ? null : mapping.get("_nullPolicy");
         if (configured == null && mapping != null) configured = mapping.get("nullValuePolicy");
@@ -2735,6 +3690,12 @@ public class ExternalApiInvokeService {
         };
     }
 
+    /**
+     * 读取非JSON正文中空值的处理方式。供 {@code prepareHttpRequest} 使用。
+     *
+     * @param mapping 映射
+     * @return 非JSON响应空值策略
+     */
     private NonJsonNullPolicy nonJsonNullPolicy(Map<String, Object> mapping) {
         Object configured = mapping == null ? null : mapping.get("_nonJsonNullPolicy");
         if (!(configured instanceof Map<?, ?> values)) return NonJsonNullPolicy.DEFAULT;
@@ -2744,6 +3705,15 @@ public class ExternalApiInvokeService {
                 NonJsonAction.parse(values.get("auth"), NonJsonAction.EMPTY));
     }
 
+    /**
+     * 根据传输规则构造非JSON参数值。供 {@code applyJsonHeaders} 使用。
+     *
+     * @param resolved 解析后得到的数据
+     * @param name 配置名称
+     * @param location 位置
+     * @param action 本次操作类型
+     * @return 非JSON值，无可用值时返回 null
+     */
     private String nonJsonValue(ResolvedRequestValue resolved, String name, String location,
                                 NonJsonAction action) {
         if (action == NonJsonAction.OMIT) return null;
@@ -2752,6 +3722,14 @@ public class ExternalApiInvokeService {
         throw new IllegalArgumentException(location + "[" + name + "]为缺失值；请在请求配置中选择省略、空字符串或报错策略");
     }
 
+    /**
+     * 读取鉴权配置需要的字段值。供 {@code applyAuth} 使用。
+     *
+     * @param value 待处理的原值
+     * @param label 对外展示的标签
+     * @param action 本次操作类型
+     * @return 鉴权配置需要的字段值，无可用值时返回 null
+     */
     private String authValue(Object value, String label, NonJsonAction action) {
         if (value != null) return String.valueOf(value);
         if (action == NonJsonAction.OMIT) return null;
@@ -2760,10 +3738,25 @@ public class ExternalApiInvokeService {
         throw new IllegalArgumentException(label + " 为空；请在请求配置中选择省略、空字符串或报错策略");
     }
 
+    /**
+     * 解析一个待发送的请求字段。供 {@code applyCookies} 使用。
+     *
+     * @param value 待处理的原值
+     * @param params 本次调用的业务参数，键为字段原名
+     * @return 计算后的实际字段值
+     */
     private ResolvedRequestValue resolveRequestValue(Object value, Map<String, Object> params) {
         return resolveRequestValue(value, params, RequestNullPolicy.DEFAULT);
     }
 
+    /**
+     * 解析一个待发送的请求字段。供 {@code applyCookies} 使用。
+     *
+     * @param value 待处理的原值
+     * @param params 本次调用的业务参数，键为字段原名
+     * @param policy 本次生效的策略
+     * @return 计算后的实际字段值
+     */
     private ResolvedRequestValue resolveRequestValue(Object value, Map<String, Object> params,
                                                      RequestNullPolicy policy) {
         if (value instanceof String text && text.startsWith("$.")) {
@@ -2783,6 +3776,13 @@ public class ExternalApiInvokeService {
         return ResolvedRequestValue.present(MissingValueSemantics.normalize(resolveValue(value, params)));
     }
 
+    /**
+     * 判断报文是否提供了指定路径。供 {@code resolveTemplate} 使用。
+     *
+     * @param root 遍历的根节点
+     * @param path 需要定位的路径
+     * @return 报文是否提供了指定路径
+     */
     private boolean containsPath(Object root, String path) {
         if (root == null || path == null || path.trim().isEmpty()) return false;
         Object current = root;
@@ -2804,20 +3804,35 @@ public class ExternalApiInvokeService {
         return true;
     }
 
+    /** 外数接口使用的请求空值策略。 */
     private static final class RequestNullPolicy {
         private static final RequestNullPolicy DEFAULT = new RequestNullPolicy(true, false);
         private final boolean omitMissing;
         private final boolean omitExplicitNull;
 
+        /**
+         * 构造请求空值策略，供外数接口使用。
+         *
+         * @param omitMissing 是否省略缺失
+         * @param omitExplicitNull 是否省略显式空值
+         */
         private RequestNullPolicy(boolean omitMissing, boolean omitExplicitNull) {
             this.omitMissing = omitMissing;
             this.omitExplicitNull = omitExplicitNull;
         }
     }
 
+    /** 外数接口使用的非JSON响应处理动作枚举。 */
     private enum NonJsonAction {
         OMIT, EMPTY, PRESERVE_NULL, FAIL;
 
+        /**
+         * 按当前协议解析配置或响应内容。
+         *
+         * @param value 转换前的原始值
+         * @param fallback 未取得有效值时的备用值
+         * @return 非JSON响应处理动作
+         */
         private static NonJsonAction parse(Object value, NonJsonAction fallback) {
             if (value == null) return fallback;
             try {
@@ -2828,6 +3843,7 @@ public class ExternalApiInvokeService {
         }
     }
 
+    /** 外数接口使用的非JSON响应空值策略。 */
     private static final class NonJsonNullPolicy {
         private static final NonJsonNullPolicy DEFAULT =
                 new NonJsonNullPolicy(NonJsonAction.OMIT, NonJsonAction.PRESERVE_NULL, NonJsonAction.EMPTY);
@@ -2835,6 +3851,13 @@ public class ExternalApiInvokeService {
         private final NonJsonAction query;
         private final NonJsonAction auth;
 
+        /**
+         * 构造非JSON响应空值策略，供外数接口使用。
+         *
+         * @param header 请求头
+         * @param query 查询条件
+         * @param auth 调用身份或鉴权配置
+         */
         private NonJsonNullPolicy(NonJsonAction header, NonJsonAction query, NonJsonAction auth) {
             this.header = header;
             this.query = query;
@@ -2842,56 +3865,111 @@ public class ExternalApiInvokeService {
         }
     }
 
+    /** 外数接口使用的已解析请求值。 */
     private static final class ResolvedRequestValue {
         private final boolean present;
         private final Object value;
 
+        /**
+         * 构造已解析请求值，供外数接口使用。
+         *
+         * @param present 是否存在
+         * @param value 待处理的原值
+         */
         private ResolvedRequestValue(boolean present, Object value) {
             this.present = present;
             this.value = value;
         }
 
+        /**
+         * 判断取值是否缺失。
+         *
+         * @return 已解析请求值
+         */
         private static ResolvedRequestValue missing() {
             return new ResolvedRequestValue(false, null);
         }
 
+        /**
+         * 检查是否提供了外数接口。
+         *
+         * @param value 待处理的原值
+         * @return 已解析请求值
+         */
         private static ResolvedRequestValue present(Object value) {
             return new ResolvedRequestValue(true, value);
         }
     }
 
+    /** 外数接口使用的响应映射后的值。 */
     private static final class ResponseMappedValue {
         private final boolean present;
         private final Object value;
 
+        /**
+         * 构造响应映射后的值，供外数接口使用。
+         *
+         * @param present 是否存在
+         * @param value 待处理的原值
+         */
         private ResponseMappedValue(boolean present, Object value) {
             this.present = present;
             this.value = value;
         }
 
+        /**
+         * 判断取值是否缺失。
+         *
+         * @return 响应映射后的值
+         */
         private static ResponseMappedValue missing() {
             return new ResponseMappedValue(false, null);
         }
 
+        /**
+         * 检查是否提供了外数接口。
+         *
+         * @param value 待处理的原值
+         * @return 响应映射后的值
+         */
         private static ResponseMappedValue present(Object value) {
             return new ResponseMappedValue(true, value);
         }
 
+        /**
+         * 创建外数接口实例。
+         *
+         * @param value 路径读取
+         * @return 响应映射后的值
+         */
         private static ResponseMappedValue of(PathRead value) {
             return new ResponseMappedValue(value.present, value.value);
         }
     }
 
+    /** 保存取值路径解析后的值及其可用状态。 */
     private static final class PathRead {
         private final boolean present;
         private final Object value;
 
+        /**
+         * 构造路径读取，供外数接口使用。
+         *
+         * @param present 是否存在
+         * @param value 待处理的原值
+         */
         private PathRead(boolean present, Object value) {
             this.present = present;
             this.value = value;
         }
     }
 
+    /**
+     * 整理映射输出字段的写入名称。供 {@code resolveRequestMappingObject} 使用。
+     *
+     * @param name 配置名称
+     * @return 输出字段名称
+     */
     private String normalizeOutputFieldName(String name) {
         if (name == null) {
             return "";
@@ -2900,6 +3978,13 @@ public class ExternalApiInvokeService {
         return text.startsWith("$.") ? text.substring(2) : text;
     }
 
+    /**
+     * 按请求空值策略写入当前字段。供 {@code resolveRequestMappingObject} 使用。
+     *
+     * @param result 用于保存计算结果的键值映射
+     * @param outputPath 输出路径
+     * @param value 待处理的原值
+     */
     private void putMappedRequestValue(Map<String, Object> result, String outputPath, Object value) {
         if (!hasText(outputPath)) {
             return;
@@ -2924,11 +4009,24 @@ public class ExternalApiInvokeService {
         }
     }
 
+    /**
+     * 将输入转换为可按字符串键读取的映射。供 {@code putMappedRequestValue} 使用。
+     *
+     * @param value 待处理的原值
+     * @return 以字符串为键的字段表
+     */
     @SuppressWarnings("unchecked")
     private Map<String, Object> castStringObjectMap(Object value) {
         return (Map<String, Object>) value;
     }
 
+    /**
+     * 构造实际调用地址。供 {@code buildTokenUrl} 使用。
+     *
+     * @param baseUrl 基础地址
+     * @param endpointUrl 端点地址
+     * @return 实际调用地址
+     */
     private String buildUrl(String baseUrl, String endpointUrl) {
         if (endpointUrl != null && (endpointUrl.startsWith("http://") || endpointUrl.startsWith("https://"))) {
             return endpointUrl;
@@ -2944,6 +4042,14 @@ public class ExternalApiInvokeService {
         return base + endpoint;
     }
 
+    /**
+     * 组合数据源地址和接口路径。供 {@code prepareHttpRequest} 使用。
+     *
+     * @param datasource 供应商连接与鉴权配置
+     * @param apiConfig 外数接口配置
+     * @param params 本次调用的业务参数，键为字段原名
+     * @return 请求地址
+     */
     private String resolveRequestUrl(RuleExternalDatasource datasource, RuleExternalApiConfig apiConfig,
                                      Map<String, Object> params) {
         Map<String, Object> context = new LinkedHashMap<>();
@@ -2959,6 +4065,14 @@ public class ExternalApiInvokeService {
         return buildUrl(baseUrl, endpointUrl);
     }
 
+    /**
+     * 解析必填模板并拒绝未能替换的引用。供 {@code resolveRequestUrl} 使用。
+     *
+     * @param template 模板
+     * @param context 本次调用的上下文
+     * @param label 对外展示的标签
+     * @return 必填模板
+     */
     private String resolveRequiredTemplate(String template, Map<String, Object> context, String label) {
         if (!hasText(template) || !template.contains("${")) {
             return template;
@@ -2981,6 +4095,12 @@ public class ExternalApiInvokeService {
         return result;
     }
 
+    /**
+     * 解析JSON对象，供配置或响应映射读取。供 {@code applyAuth} 使用。
+     *
+     * @param text 输入文本
+     * @return JSON对象
+     */
     private Map<String, Object> parseJsonMap(String text) {
         if (text == null || text.trim().isEmpty()) {
             return new LinkedHashMap<>();
@@ -2989,6 +4109,12 @@ public class ExternalApiInvokeService {
         return parseNestedMap(parsed);
     }
 
+    /**
+     * 读取嵌套对象配置。供 {@code applyCookies} 使用。
+     *
+     * @param value 转换前的原始值
+     * @return 嵌套对象配置
+     */
     private Map<String, Object> parseNestedMap(Object value) {
         Map<String, Object> result = new LinkedHashMap<>();
         if (value instanceof Map) {
@@ -3000,6 +4126,12 @@ public class ExternalApiInvokeService {
         return result;
     }
 
+    /**
+     * 优先读取JSON内容，无法解析时保留原值。供 {@code invokeHttp} 使用。
+     *
+     * @param text 输入文本
+     * @return JSON或原始，无可用值时返回 null
+     */
     private Object parseJsonOrRaw(String text) {
         if (text == null || text.trim().isEmpty()) {
             return null;
@@ -3011,10 +4143,26 @@ public class ExternalApiInvokeService {
         }
     }
 
+    /**
+     * 读取响应映射配置对应的字段。
+     *
+     * @param response 本次响应的字段和值
+     * @param body 请求内容
+     * @param path 需要定位的路径
+     * @return 响应映射配置对应的字段
+     */
     private Object readMappedPath(Map<String, Object> response, Object body, String path) {
         return readMappedPathValue(response, body, path).value;
     }
 
+    /**
+     * 读取路径值并保留该路径是否存在的信息。供 {@code readMappedPath} 使用。
+     *
+     * @param response 本次响应的字段和值
+     * @param body 请求内容
+     * @param path 需要定位的路径
+     * @return 响应映射后的值
+     */
     private ResponseMappedValue readMappedPathValue(Map<String, Object> response, Object body, String path) {
         PathRead responseValue = readPathValue(response, path);
         if (responseValue.present) return ResponseMappedValue.of(responseValue);
@@ -3025,15 +4173,37 @@ public class ExternalApiInvokeService {
         return ResponseMappedValue.missing();
     }
 
+    /**
+     * 根据供应商返回内容判断是否命中响应分支。供 {@code selectRequestBranch} 使用。
+     *
+     * @param conditionObject 条件对象
+     * @param response 本次响应的字段和值
+     * @param body 请求内容
+     * @return 根据供应商返回内容判断是否命中响应分支
+     */
     private boolean responseConditionMatches(Object conditionObject, Map<String, Object> response, Object body) {
         return responseConditionMatches(conditionObject, response, body, frozenExpressionPaths());
     }
 
+    /**
+     * 读取冻结配置中表达式可引用的路径。
+     *
+     * @return 冻结配置中表达式可引用的路径
+     */
     private Map<String, String> frozenExpressionPaths() {
         var frozen = FrozenExternalApiScope.invocation();
         return frozen == null ? Map.of() : frozen.paths();
     }
 
+    /**
+     * 根据供应商返回内容判断是否命中响应分支。供 {@code selectRequestBranch} 使用。
+     *
+     * @param conditionObject 条件对象
+     * @param response 本次响应的字段和值
+     * @param body 请求内容
+     * @param paths 待处理的路径集合
+     * @return 根据供应商返回内容判断是否命中响应分支
+     */
     private boolean responseConditionMatches(Object conditionObject, Map<String, Object> response, Object body, Map<String, String> paths) {
         if (conditionObject == null) {
             return true;
@@ -3089,6 +4259,15 @@ public class ExternalApiInvokeService {
         return compareConditionValue(actual, expected, operator, actualPresent, expectedPresent);
     }
 
+    /**
+     * 检查条件需要的操作数是否存在。供 {@code responseConditionMatches} 使用。
+     *
+     * @param operand 结构化表达式节点
+     * @param response 本次响应的字段和值
+     * @param body 请求内容
+     * @param paths 待处理的路径集合
+     * @return 条件需要的操作数是否存在
+     */
     private boolean conditionOperandPresent(Object operand, Map<String, Object> response,
                                             Object body, Map<String, String> paths) {
         Map<String, Object> value = parseNestedMap(operand);
@@ -3105,10 +4284,28 @@ public class ExternalApiInvokeService {
         return true;
     }
 
+    /**
+     * 按配置的比较方式核对条件值。供 {@code responseConditionMatches} 使用。
+     *
+     * @param actual 实际值
+     * @param expected 预期值
+     * @param operator 比较或计算使用的运算符
+     * @return 本次操作是否成功
+     */
     private boolean compareConditionValue(Object actual, Object expected, String operator) {
         return compareConditionValue(actual, expected, operator, true, true);
     }
 
+    /**
+     * 按配置的比较方式核对条件值。供 {@code responseConditionMatches} 使用。
+     *
+     * @param actual 实际值
+     * @param expected 预期值
+     * @param operator 比较或计算使用的运算符
+     * @param actualPresent 是否实际存在
+     * @param expectedPresent 是否预期存在
+     * @return 本次操作是否成功
+     */
     private boolean compareConditionValue(Object actual, Object expected, String operator,
                                            boolean actualPresent, boolean expectedPresent) {
         String op = operator == null ? "==" : operator.toLowerCase();
@@ -3201,6 +4398,12 @@ public class ExternalApiInvokeService {
         return equal;
     }
 
+    /**
+     * 判断字段值是否应按空值处理。供 {@code compareConditionValue} 使用。
+     *
+     * @param value 待处理的原值
+     * @return 字段值是否应按空值处理
+     */
     private boolean isEmptyValue(Object value) {
         if (value == null) return true;
         if (value instanceof CharSequence) return String.valueOf(value).trim().isEmpty();
@@ -3210,6 +4413,13 @@ public class ExternalApiInvokeService {
         return false;
     }
 
+    /**
+     * 判断参与条件比较的值类型。供 {@code compareConditionValue} 使用。
+     *
+     * @param present 是否存在
+     * @param value 待处理的原值
+     * @return 值类型
+     */
     private String valueType(boolean present, Object value) {
         if (!present) return "MISSING";
         if (value == null) return "NULL";
@@ -3221,6 +4431,12 @@ public class ExternalApiInvokeService {
         return "OBJECT";
     }
 
+    /**
+     * 统一条件比较使用的类型编码。供 {@code compareConditionValue} 使用。
+     *
+     * @param value 待处理的原值
+     * @return 值类型
+     */
     private String normalizeValueType(Object value) {
         String type = value == null ? "" : String.valueOf(value).trim().toUpperCase(Locale.ROOT);
         return switch (type) {
@@ -3234,6 +4450,13 @@ public class ExternalApiInvokeService {
         };
     }
 
+    /**
+     * 判断目标集合是否包含当前值。供 {@code compareConditionValue} 使用。
+     *
+     * @param actual 实际值
+     * @param expected 预期值
+     * @return 目标集合是否包含当前值
+     */
     private boolean containsValue(Object actual, Object expected) {
         if (actual == null) return false;
         if (actual instanceof Map) return ((Map<?, ?>) actual).containsKey(String.valueOf(expected));
@@ -3253,6 +4476,12 @@ public class ExternalApiInvokeService {
         return String.valueOf(actual).contains(String.valueOf(expected));
     }
 
+    /**
+     * 拆分多值匹配条件。供 {@code compareConditionValue} 使用。
+     *
+     * @param value 待处理的原值
+     * @return 条件取值列表
+     */
     private List<String> splitConditionValues(Object value) {
         if (value instanceof Iterable) {
             List<String> result = new ArrayList<>();
@@ -3270,6 +4499,13 @@ public class ExternalApiInvokeService {
         return result;
     }
 
+    /**
+     * 根据响应判断本次供应商调用是否满足计费条件。调用入口见 {@code logDatasourceCall}。
+     *
+     * @param billingCondition 计费条件
+     * @param response 本次响应的字段和值
+     * @return 根据响应判断本次供应商调用是否满足计费条件
+     */
     boolean matchesBillingCondition(String billingCondition, Map<String, Object> response) {
         if (!hasText(billingCondition)) {
             return true;
@@ -3283,6 +4519,13 @@ public class ExternalApiInvokeService {
         return responseConditionMatches(tree, response, response == null ? null : response.get("body"));
     }
 
+    /**
+     * 校验返回内容是否满足配置的响应条件。调用入口见 {@code doInvoke}。
+     *
+     * @param conditionConfig 条件配置
+     * @param response 本次响应的字段和值
+     * @return 返回内容是否满足配置的响应条件
+     */
     boolean matchesResponseCondition(String conditionConfig, Map<String, Object> response) {
         if (!hasText(conditionConfig)) {
             return true;
@@ -3292,6 +4535,13 @@ public class ExternalApiInvokeService {
         return responseConditionMatches(tree, response, response == null ? null : response.get("body"));
     }
 
+    /**
+     * 判断成功请求是否应当计费。供 {@code invokeAndRecord} 使用。
+     *
+     * @param apiConfig 外数接口配置
+     * @param result 用于保存计算结果的键值映射
+     * @return 成功请求是否应当计费
+     */
     private boolean shouldRecordSuccessBilling(RuleExternalApiConfig apiConfig, Map<String, Object> result) {
         JSONObject spec = ExternalApiRequestPlan.specification(apiConfig);
         JSONArray branches = spec == null ? null : spec.getJSONArray("billingBranches");
@@ -3305,6 +4555,13 @@ public class ExternalApiInvokeService {
         return matchesBillingCondition(apiConfig.getBillingCondition(), result);
     }
 
+    /**
+     * 判断调用失败时是否仍需生成费用记录。供 {@code invokeSelected} 使用。
+     *
+     * @param apiConfig 外数接口配置
+     * @param trace 当前追踪信息
+     * @return 调用失败时是否仍需生成费用记录
+     */
     private boolean shouldRecordFailedBilling(RuleExternalApiConfig apiConfig, InvokeTrace trace) {
         if (trace == null || !trace.requestIssued) {
             return false;
@@ -3328,6 +4585,13 @@ public class ExternalApiInvokeService {
         return !("HIT".equalsIgnoreCase(mode));
     }
 
+    /**
+     * 比较转换后的两个业务值。供 {@code containsValue} 使用。
+     *
+     * @param actual 实际值
+     * @param expected 预期值
+     * @return 满足条件时返回 true，否则返回 false
+     */
     private boolean valuesEqual(Object actual, Object expected) {
         if (actual == null || expected == null) {
             return actual == expected;
@@ -3340,6 +4604,12 @@ public class ExternalApiInvokeService {
         return String.valueOf(actual).equals(String.valueOf(expected));
     }
 
+    /**
+     * 按十进制数值比较要求转换字段。供 {@code valuesEqual} 使用。
+     *
+     * @param value 转换前的原始值
+     * @return 精确小数，无可用值时返回 null
+     */
     private java.math.BigDecimal toBigDecimal(Object value) {
         if (value instanceof Number || value instanceof String) {
             try {
@@ -3351,6 +4621,12 @@ public class ExternalApiInvokeService {
         return null;
     }
 
+    /**
+     * 将条件值转换为布尔值。供 {@code invokeAndRecord} 使用。
+     *
+     * @param value 待处理的原值
+     * @return 本次操作是否成功
+     */
     private boolean booleanValue(Object value) {
         if (value instanceof Boolean) {
             return (Boolean) value;
@@ -3358,10 +4634,25 @@ public class ExternalApiInvokeService {
         return value != null && "true".equalsIgnoreCase(String.valueOf(value));
     }
 
+    /**
+     * 解析请求映射所需的实际值。供 {@code applyAuth} 使用。
+     *
+     * @param value 待处理的原值
+     * @param params 本次调用的业务参数，键为字段原名
+     * @return 请求映射所需的实际值
+     */
     private Object resolveValue(Object value, Map<String, Object> params) {
         return resolveValue(value, params, frozenExpressionPaths());
     }
 
+    /**
+     * 解析请求映射所需的实际值。供 {@code applyAuth} 使用。
+     *
+     * @param value 待处理的原值
+     * @param params 本次调用的业务参数，键为字段原名
+     * @param paths 待处理的路径集合
+     * @return 请求映射所需的实际值
+     */
     private Object resolveValue(Object value, Map<String, Object> params, Map<String, String> paths) {
         if (value instanceof String) {
             String text = (String) value;
@@ -3386,6 +4677,13 @@ public class ExternalApiInvokeService {
         return value;
     }
 
+    /**
+     * 将输入字段替换到模板中。供 {@code buildBody} 使用。
+     *
+     * @param template 模板
+     * @param params 本次调用的业务参数，键为字段原名
+     * @return 模板
+     */
     private String resolveTemplate(String template, Map<String, Object> params) {
         String result = template;
         int start = result.indexOf("${");
@@ -3408,6 +4706,13 @@ public class ExternalApiInvokeService {
         return result;
     }
 
+    /**
+     * 按路径从对象、数组或字段映射中读取目标值。供 {@code resolveValue} 使用。
+     *
+     * @param root 遍历的根节点
+     * @param path 需要定位的路径
+     * @return 路径，无可用值时返回 null
+     */
     private Object readPath(Object root, String path) {
         if (root == null || path == null || path.trim().isEmpty()) {
             return root;
@@ -3438,6 +4743,13 @@ public class ExternalApiInvokeService {
         return current;
     }
 
+    /**
+     * 读取路径值，避免把显式空值当作字段缺失。供 {@code readMappedPathValue} 使用。
+     *
+     * @param root 遍历的根节点
+     * @param path 需要定位的路径
+     * @return 路径读取
+     */
     private PathRead readPathValue(Object root, String path) {
         if (root == null) return new PathRead(false, null);
         if (path == null || path.trim().isEmpty()) return new PathRead(true, root);
@@ -3447,6 +4759,12 @@ public class ExternalApiInvokeService {
                 ? readPathParts(root, normalized.substring("body.".length())) : value;
     }
 
+    /**
+     * 解析数组访问位置。供 {@code readPath} 使用。
+     *
+     * @param text 输入文本
+     * @return 数组访问位置，无可用值时返回 null
+     */
     private Integer parseIndex(String text) {
         try {
             return Integer.valueOf(text);
@@ -3455,6 +4773,13 @@ public class ExternalApiInvokeService {
         }
     }
 
+    /**
+     * 按路径片段逐层读取返回数据。供 {@code readPathValue} 使用。
+     *
+     * @param root 遍历的根节点
+     * @param path 需要定位的路径
+     * @return 路径读取
+     */
     private PathRead readPathParts(Object root, String path) {
         if (path == null || path.isEmpty()) return new PathRead(true, root);
         Object current = root;
@@ -3477,6 +4802,12 @@ public class ExternalApiInvokeService {
         return new PathRead(true, current);
     }
 
+    /**
+     * 整理字段路径的表示。供 {@code readPath} 使用。
+     *
+     * @param path 需要定位的路径
+     * @return 字段路径的表示
+     */
     private String normalizePath(String path) {
         String value = path == null ? "" : path.trim();
         if (value.startsWith("$.")) return value.substring(2);
@@ -3484,6 +4815,12 @@ public class ExternalApiInvokeService {
         return value;
     }
 
+    /**
+     * 将字段路径拆成属性和数组下标。供 {@code readPath} 使用。
+     *
+     * @param path 需要定位的路径
+     * @return 路径片段列表
+     */
     private List<String> pathSegments(String path) {
         List<String> result = new ArrayList<>();
         StringBuilder token = new StringBuilder();
@@ -3512,10 +4849,22 @@ public class ExternalApiInvokeService {
         return result;
     }
 
+    /**
+     * 判断文本是否包含非空白字符。
+     *
+     * @param value 待检查的文本，可为 null
+     * @return 文本非空且含有非空白字符时返回true
+     */
     private boolean hasText(String value) {
         return value != null && !value.trim().isEmpty();
     }
 
+    /**
+     * 复制键值数据，供本次调用独立修改。供 {@code doInvoke} 使用。
+     *
+     * @param source 供读取或转换的源数据
+     * @return 以字符串为键的字段表
+     */
     @SuppressWarnings("unchecked")
     private Map<String, Object> copyMap(Map<?, ?> source) {
         if (source == null) return new LinkedHashMap<>();
@@ -3528,15 +4877,33 @@ public class ExternalApiInvokeService {
         return new LinkedHashMap<>();
     }
 
+    /**
+     * 将输入转换为字符串。供 {@code applyAuth} 使用。
+     *
+     * @param value 转换前的原始值
+     * @return 字符串值
+     */
     private String stringValue(Object value) {
         return value == null ? "" : String.valueOf(value);
     }
 
+    /**
+     * 取得值的文本表示。
+     *
+     * @param value 待处理的原值
+     * @return 值的文本表示
+     */
     private String textValue(Object value) {
         String text = stringValue(value).trim();
         return text.isEmpty() ? null : text;
     }
 
+    /**
+     * 按调用方传入的顺序选择首个有效文本。
+     *
+     * @param values 同一上下文中的值集合
+     * @return 按顺序找到的首个有效文本
+     */
     private String firstText(Object... values) {
         if (values == null) {
             return "";
@@ -3549,6 +4916,16 @@ public class ExternalApiInvokeService {
         return "";
     }
 
+    /**
+     * 记录令牌缓存的命中或刷新情况。供 {@code requestToken} 使用。
+     *
+     * @param datasource 供应商连接与鉴权配置
+     * @param apiConfig 外数接口配置
+     * @param actionType 动作类型
+     * @param cacheKey 缓存读写使用的键
+     * @param cacheStatus 缓存状态
+     * @param success 本次处理是否成功
+     */
     private void logTokenCacheEvent(RuleExternalDatasource datasource, RuleExternalApiConfig apiConfig,
                                     String actionType, String cacheKey, String cacheStatus,
                                     boolean success) {
@@ -3572,6 +4949,25 @@ public class ExternalApiInvokeService {
         runtimeCallLogService.safeSave(log);
     }
 
+    /**
+     * 记录令牌服务的调用结果。供 {@code requestTokenFromProvider} 使用。
+     *
+     * @param datasource 供应商连接与鉴权配置
+     * @param apiConfig 外数接口配置
+     * @param params 本次调用的业务参数，键为字段原名
+     * @param refresh 是否刷新
+     * @param cacheKey 缓存读写使用的键
+     * @param method 调用方法
+     * @param tokenUrl 令牌地址
+     * @param headers 请求或响应的头字段
+     * @param body 请求内容
+     * @param responseStatus 响应状态
+     * @param success 本次处理是否成功
+     * @param ttlSeconds 有效期，单位为秒
+     * @param errorMessage 失败的具体说明
+     * @param originalResponseBody 原始响应体
+     * @param costTimeMs 本次调用耗时，单位为毫秒
+     */
     private void logTokenCall(RuleExternalDatasource datasource, RuleExternalApiConfig apiConfig, Map<String, Object> params,
                               boolean refresh, String cacheKey, HttpMethod method, String tokenUrl,
                               HttpHeaders headers, Object body, Integer responseStatus,
@@ -3625,6 +5021,20 @@ public class ExternalApiInvokeService {
         runtimeCallLogService.safeSave(log);
     }
 
+    /**
+     * 记录一次供应商请求尝试及耗时。供 {@code exchangeHttp} 使用。
+     *
+     * @param apiConfig 外数接口配置
+     * @param datasource 供应商连接与鉴权配置
+     * @param prepared 本次准备阶段得到的配置或数据
+     * @param trace 当前追踪信息
+     * @param attemptNo 同一订单的执行尝试序号
+     * @param responseStatus 响应状态
+     * @param responseBody 响应体
+     * @param rawResponseBody 原始响应体
+     * @param error 捕获的{@code RuntimeException}，用于保留原始失败原因
+     * @param costTimeMs 本次调用耗时，单位为毫秒
+     */
     private void logApiAttempt(RuleExternalApiConfig apiConfig, RuleExternalDatasource datasource,
                                PreparedHttpRequest prepared, InvokeTrace trace, int attemptNo,
                                Integer responseStatus, Object responseBody, String rawResponseBody,
@@ -3687,6 +5097,12 @@ public class ExternalApiInvokeService {
         runtimeCallLogService.safeSave(log);
     }
 
+    /**
+     * 按异常类型标识失败原因。供 {@code logApiAttempt} 使用。
+     *
+     * @param error 捕获的{@code Throwable}，用于保留原始失败原因
+     * @return 错误类型，无可用值时返回 null
+     */
     private String errorType(Throwable error) {
         if (error == null) return null;
         Throwable current = error;
@@ -3700,6 +5116,12 @@ public class ExternalApiInvokeService {
         return current.getClass().getSimpleName();
     }
 
+    /**
+     * 提取未经展示处理的原始报文。供 {@code doInvoke} 使用。
+     *
+     * @param value 待处理的原值
+     * @return 实际接收到的原始报文
+     */
     private String rawPayload(Object value) {
         if (value == null) return null;
         if (value instanceof String) return (String) value;
@@ -3710,10 +5132,23 @@ public class ExternalApiInvokeService {
         }
     }
 
+    /**
+     * 将可用值转换为字符串，缺失时返回空引用。供 {@code restoreTraceMetadata} 使用。
+     *
+     * @param value 待处理的原值
+     * @return 字符串或空值
+     */
     private String stringOrNull(Object value) {
         return value == null ? null : String.valueOf(value);
     }
 
+    /**
+     * 取得用于诊断的原始请求内容。供 {@code logApiAttempt} 使用。
+     *
+     * @param value 待处理的原值
+     * @param contentType 媒体类型
+     * @return 原始请求载荷
+     */
     private String rawRequestPayload(Object value, MediaType contentType) {
         if (value instanceof MultiValueMap && contentType != null
                 && MediaType.APPLICATION_FORM_URLENCODED.includes(contentType)) {
@@ -3732,11 +5167,24 @@ public class ExternalApiInvokeService {
         return rawPayload(value);
     }
 
+    /**
+     * 生成精简报文供日志使用。供 {@code logApiAttempt} 使用。
+     *
+     * @param api 当前接口配置
+     * @param side 需要比较的一侧
+     * @return 本次操作是否成功
+     */
     private boolean compactPayload(RuleExternalApiConfig api, String side) {
         return api.getPayloadCaptureConfig() != null && ExternalApiPayloadCapturePolicy.storageMode(api.getPayloadCaptureConfig(), side)
                 != ExternalApiPayloadCapturePolicy.StorageMode.LEGACY;
     }
 
+    /**
+     * 按报文策略处理需要单独留存的内容。供 {@code logTokenCall} 使用。
+     *
+     * @param api 当前接口配置
+     * @param log 模块调用日志
+     */
     private void applyPayloadStorage(RuleExternalApiConfig api, RuleRuntimeCallLog log) {
         if (api == null || !hasText(api.getPayloadCaptureConfig())) return;
         for (String side : List.of("request", "response")) {
@@ -3763,6 +5211,14 @@ public class ExternalApiInvokeService {
         }
     }
 
+    /**
+     * 生成日志可记录的请求或响应副本。供 {@code logApiAttempt} 使用。
+     *
+     * @param original 修改前的原始数据
+     * @param capturedBody 采集结果请求体
+     * @param metadata 关联元数据
+     * @return 日志可记录的请求或响应副本
+     */
     private Object payloadForLog(Object original, String capturedBody, Map<String, Object> metadata) {
         if (metadata != null && "FAILED".equals(String.valueOf(metadata.get("status")))) {
             return java.util.Collections.singletonMap("omitted", true);
@@ -3781,6 +5237,13 @@ public class ExternalApiInvokeService {
         return original;
     }
 
+    /**
+     * 准备接口脚本可访问的变量。供 {@code capturePayload} 使用。
+     *
+     * @param config 当前使用的接口或鉴权配置
+     * @param params 本次调用的业务参数，键为字段原名
+     * @return 接口脚本可访问的变量
+     */
     private Map<String, Object> scriptVariables(RuleExternalApiConfig config, Map<String, Object> params) {
         if (ExternalApiAuthConfig.inputs(config.getAuthApiConfig()).get("scriptVariables") == null) return Map.of();
         RuleExternalDatasource owner = invocationDatasource(config.getDatasourceId());
@@ -3788,6 +5251,16 @@ public class ExternalApiInvokeService {
                 invocationPaths(owner == null ? null : owner.getProjectId()));
     }
 
+    /**
+     * 按阶段采集供应商请求及响应副本。供 {@code doInvoke} 使用。
+     *
+     * @param config 当前使用的接口或鉴权配置
+     * @param phase 阶段
+     * @param originalBody 原始请求体
+     * @param processedBody 已处理的请求体
+     * @param params 本次调用的业务参数，键为字段原名
+     * @return 采集结果
+     */
     private ExternalApiPayloadCapturePolicy.Capture capturePayload(RuleExternalApiConfig config,
                                                                     String phase,
                                                                     String originalBody,
@@ -3799,6 +5272,12 @@ public class ExternalApiInvokeService {
         return ExternalApiPayloadCapturePolicy.capture(captureConfig, phase, originalBody, processedBody, variables);
     }
 
+    /**
+     * 对地址参数进行URL编码。供 {@code rawRequestPayload} 使用。
+     *
+     * @param value 待处理的原值
+     * @return 编码后的地址参数
+     */
     private String urlEncode(String value) {
         try {
             return URLEncoder.encode(value == null ? "" : value, StandardCharsets.UTF_8);
@@ -3807,6 +5286,12 @@ public class ExternalApiInvokeService {
         }
     }
 
+    /**
+     * 隐去日志地址中可能含凭据的字段。供 {@code logTokenCall} 使用。
+     *
+     * @param url 地址
+     * @return 可以写入日志的请求地址
+     */
     private String maskUrlForLog(String url) {
         if (!hasText(url) || url.indexOf('?') < 0) return url;
         try {
@@ -3826,6 +5311,17 @@ public class ExternalApiInvokeService {
         }
     }
 
+    /**
+     * 记录数据源调用的状态及耗时。供 {@code billingFailure} 使用。
+     *
+     * @param apiConfig 外数接口配置
+     * @param datasource 供应商连接与鉴权配置
+     * @param trace 当前追踪信息
+     * @param success 本次处理是否成功
+     * @param response 本次响应的字段和值
+     * @param errorMessage 失败的具体说明
+     * @param costTimeMs 本次调用耗时，单位为毫秒
+     */
     private void logDatasourceCall(RuleExternalApiConfig apiConfig, RuleExternalDatasource datasource, InvokeTrace trace,
                                    boolean success, Map<String, Object> response, String errorMessage, long costTimeMs) {
         if (runtimeTraceService != null && trace != null) {
@@ -3904,7 +5400,12 @@ public class ExternalApiInvokeService {
         runtimeCallLogService.safeSave(log);
     }
 
-    /** 全局数据源被项目规则调用时，日志必须归属实际执行项目，便于业务令牌按项目取回。 */
+    /**
+     * 全局数据源被项目规则调用时，日志必须归属实际执行项目，便于业务令牌按项目取回。
+     *
+     * @param datasource 供应商连接与鉴权配置
+     * @return 运行时项目主键
+     */
     private Long resolveRuntimeProjectId(RuleExternalDatasource datasource) {
         Object rootProject = com.hengshucredit.rule.core.engine.RuntimeContextBridge.currentContext()
                 .rootRule().get("projectId");
@@ -3920,6 +5421,13 @@ public class ExternalApiInvokeService {
         return datasource == null ? null : datasource.getProjectId();
     }
 
+    /**
+     * 整理用于判断响应条件的字段。供 {@code logDatasourceCall} 使用。
+     *
+     * @param response 本次响应的字段和值
+     * @param trace 当前追踪信息
+     * @return 包含{@code body}字段的映射
+     */
     private Map<String, Object> conditionResponse(Map<String, Object> response, InvokeTrace trace) {
         Map<String, Object> result = response == null ? new LinkedHashMap<>() : new LinkedHashMap<>(response);
         if (trace != null && trace.responseStatus != null) {
@@ -3932,13 +5440,24 @@ public class ExternalApiInvokeService {
         return result;
     }
 
+    /**
+     * 读取本次调用所属的根追踪号。供 {@code logTokenCall} 使用。
+     *
+     * @return 所属请求的根追踪号
+     */
     private Object invocationRootTraceId() {
         ExternalApiTrialContext trial = ExternalApiTrialContext.current();
         return trial == null ? com.hengshucredit.rule.core.engine.RuntimeContextBridge.currentContext()
                 .rootRule().get("traceId") : trial.trialId;
     }
 
-    /** 将一次逻辑外数调用的原始报文和关联键放入统一返回槽位，避免下游判断映射配置。 */
+    /**
+     * 将一次逻辑外数调用的原始报文和关联键放入统一返回槽位，避免下游判断映射配置。
+     *
+     * @param result 收集结果的映射，会在原对象中写入，读取 {@code success}、{@code httpStatus}等字段
+     * @param trace 当前追踪信息
+     * @return 包含{@code status}、{@code externalCall}、{@code callId}、{@code rootTraceId}等字段的映射
+     */
     private Map<String, Object> attachExternalCall(Map<String, Object> result, InvokeTrace trace) {
         if (result == null) result = new LinkedHashMap<>();
         if (trace == null) return result;
@@ -4000,10 +5519,24 @@ public class ExternalApiInvokeService {
         return result;
     }
 
+    /**
+     * 判断本次调用是否已收到供应商响应。供 {@code logDatasourceCall} 使用。
+     *
+     * @param response 本次响应的字段和值
+     * @param trace 当前追踪信息
+     * @return 本次调用是否已收到供应商响应
+     */
     private boolean hasProviderResponse(Map<String, Object> response, InvokeTrace trace) {
         return response != null || (trace != null && trace.responseStatus != null);
     }
 
+    /**
+     * 按默认规则判断请求是否成功。供 {@code logDatasourceCall} 使用。
+     *
+     * @param success 本次处理是否成功
+     * @param response 本次响应的字段和值
+     * @return 按默认规则判断请求是否成功
+     */
     private boolean defaultRequestSuccess(boolean success, Map<String, Object> response) {
         Object status = response == null ? null : response.get("httpStatus");
         if (status == null && response != null) {
@@ -4014,6 +5547,16 @@ public class ExternalApiInvokeService {
         return httpStatus == null ? success : httpStatus >= 200 && httpStatus < 300;
     }
 
+    /**
+     * 记录本次数据源鉴权测试。供 {@code testDatasourceAuth} 使用。
+     *
+     * @param datasource 供应商连接与鉴权配置
+     * @param trace 当前追踪信息
+     * @param success 本次处理是否成功
+     * @param response 本次响应的字段和值
+     * @param errorMessage 失败的具体说明
+     * @param costTimeMs 本次调用耗时，单位为毫秒
+     */
     private void logDatasourceAuthTest(RuleExternalDatasource datasource, InvokeTrace trace,
                                        boolean success, Map<String, Object> response,
                                        String errorMessage, long costTimeMs) {
@@ -4044,6 +5587,15 @@ public class ExternalApiInvokeService {
         runtimeCallLogService.safeSave(log);
     }
 
+    /**
+     * 预览静态鉴权配置的可展示内容。供 {@code testDatasourceAuth} 使用。
+     *
+     * @param authType 调用方使用的鉴权方式，分支判断包括{@code BASIC}、{@code BEARER}、{@code API_KEY}
+     * @param config 当前使用的接口或鉴权配置
+     * @param params 本次调用的业务参数，键为字段原名
+     * @param paths 待处理的路径集合
+     * @return 包含{@code header}、{@code value}、{@code location}、{@code name}等字段的映射
+     */
     private Map<String, Object> previewStaticAuthConfig(String authType, Map<String, Object> config, Map<String, Object> params, Map<String, String> paths) {
         authType = firstText(authType, "NONE").toUpperCase(Locale.ROOT);
         Map<String, Object> preview = new LinkedHashMap<>();
@@ -4066,6 +5618,12 @@ public class ExternalApiInvokeService {
         return preview;
     }
 
+    /**
+     * 提取请求详情供控制台诊断。供 {@code requestTokenForTest} 使用。
+     *
+     * @param trace 当前追踪信息
+     * @return 包含{@code method}、{@code url}、{@code headers}、{@code params}等字段的映射
+     */
     private Map<String, Object> requestDetail(InvokeTrace trace) {
         Map<String, Object> request = new LinkedHashMap<>();
         if (trace == null) {
@@ -4079,6 +5637,12 @@ public class ExternalApiInvokeService {
         return request;
     }
 
+    /**
+     * 对写入调用日志的敏感字段做脱敏处理。调用入口见 {@code logTokenCall}。
+     *
+     * @param value 待处理的原值
+     * @return 遮蔽敏感内容后的展示数据
+     */
     Object maskSensitiveForLog(Object value) {
         if (value instanceof Map) {
             Map<?, ?> source = (Map<?, ?>) value;
@@ -4101,6 +5665,12 @@ public class ExternalApiInvokeService {
         return value;
     }
 
+    /**
+     * 隐去预览数据中的敏感值。供 {@code previewRequest} 使用。
+     *
+     * @param value 待处理的原值
+     * @return 遮蔽敏感内容后的展示数据
+     */
     private Object maskSensitiveForPreview(Object value) {
         if (value instanceof Map) {
             Map<String, Object> masked = new LinkedHashMap<>();
@@ -4118,6 +5688,12 @@ public class ExternalApiInvokeService {
         return value;
     }
 
+    /**
+     * 判断字段名是否需要脱敏。供 {@code maskUrlForLog} 使用。
+     *
+     * @param name 配置名称
+     * @return 字段名是否需要脱敏
+     */
     private boolean isSensitiveKey(String name) {
         String lower = name == null ? "" : name.toLowerCase();
         return lower.contains("password") || lower.contains("token")
@@ -4126,6 +5702,12 @@ public class ExternalApiInvokeService {
                 || lower.equals("sign") || lower.contains("private");
     }
 
+    /**
+     * 复制可用于日志的请求头字段。供 {@code logTokenCall} 使用。
+     *
+     * @param headers 请求或响应的头字段
+     * @return 脱敏后可写入日志的头字段
+     */
     private Map<String, Object> headersToLog(HttpHeaders headers) {
         Map<String, Object> result = new LinkedHashMap<>();
         if (headers == null) {
@@ -4138,6 +5720,13 @@ public class ExternalApiInvokeService {
         return result;
     }
 
+    /**
+     * 屏蔽请求头中的敏感部分。供 {@code headersToLog} 使用。
+     *
+     * @param name 配置名称
+     * @param value 待处理的原值
+     * @return 脱敏请求头值，无可用值时返回 null
+     */
     private String maskHeaderValue(String name, String value) {
         if (value == null) {
             return null;
@@ -4149,6 +5738,12 @@ public class ExternalApiInvokeService {
         return value;
     }
 
+    /**
+     * 只保留令牌允许显示的片段。供 {@code maskHeaderValue} 使用。
+     *
+     * @param value 待处理的原值
+     * @return 脱敏令牌
+     */
     private String maskToken(String value) {
         if (!hasText(value)) {
             return "";
@@ -4165,6 +5760,12 @@ public class ExternalApiInvokeService {
         return prefix + text.substring(0, 4) + "******" + text.substring(text.length() - 4);
     }
 
+    /**
+     * 移除令牌前的Bearer认证前缀。供 {@code requestTokenFromProvider} 使用。
+     *
+     * @param value 待处理的原值
+     * @return 去除认证方案前缀后的令牌
+     */
     private String stripBearerPrefix(String value) {
         if (value == null) {
             return "";
@@ -4173,6 +5774,7 @@ public class ExternalApiInvokeService {
         return text.toLowerCase().startsWith("bearer ") ? text.substring(7).trim() : text;
     }
 
+    /** 外数接口使用的调用追踪。 */
     private static class InvokeTrace {
         private String providerKey;
         private boolean checkProviderEndpoint;
@@ -4218,6 +5820,11 @@ public class ExternalApiInvokeService {
         private boolean resumed;
         private final List<Map<String, Object>> traceSteps = new ArrayList<>();
 
+        /**
+         * 保存在途异步请求的恢复信息。
+         *
+         * @return 包含{@code callId}、{@code apiConfigId}、{@code stepBilled}、{@code completedStepIds}字段的映射，无可用值时返回 null
+         */
         private Map<String, Object> pendingAsyncSnapshot() {
             if (workflowPending != null && !workflowPending.isEmpty()) {
                 Map<String, Object> result = new LinkedHashMap<>(workflowPending);
@@ -4233,15 +5840,29 @@ public class ExternalApiInvokeService {
         }
     }
 
+    /** 在外数接口过程中报告计费持久化问题，供调用方识别失败原因。 */
     public static final class BillingPersistenceException extends ApiInvokeException {
         private final Map<String, Object> observedResponse;
+        /**
+         * 保留失败原因和相关上下文，供调用方识别异常并决定后续处理方式。
+         *
+         * @param message 返回或记录的提示信息
+         * @param cause 捕获的{@code Throwable}，用于保留原始失败原因
+         * @param observedResponse 观测到的响应
+         */
         public BillingPersistenceException(String message, Throwable cause, Map<String, Object> observedResponse) {
             super(message, cause, false, "UNAVAILABLE", true, null, "FAIL_FAST");
             this.observedResponse = new LinkedHashMap<>(observedResponse);
         }
+        /**
+         * 读取观测到的响应。
+         *
+         * @return 观测到的响应
+         */
         public Map<String, Object> getObservedResponse() { return new LinkedHashMap<>(observedResponse); }
     }
 
+    /** 在外数接口过程中报告接口调用问题，供调用方识别失败原因。 */
     static class ApiInvokeException extends IllegalStateException {
         private final boolean cacheConfigured;
         private final String cacheStatus;
@@ -4250,11 +5871,34 @@ public class ExternalApiInvokeService {
         private final Map<String, Object> pendingAsync;
         private final String exceptionStrategy;
 
+        /**
+         * 保留失败原因和相关上下文，供调用方识别异常并决定后续处理方式。
+         *
+         * @param message 返回或记录的提示信息
+         * @param cause 捕获的{@code Throwable}，用于保留原始失败原因
+         * @param cacheConfigured 是否缓存已配置
+         * @param cacheStatus 缓存状态
+         * @param unknown 是否未知
+         * @param pendingAsync 待处理异步
+         * @param exceptionStrategy 异常策略
+         */
         ApiInvokeException(String message, Throwable cause, boolean cacheConfigured, String cacheStatus,
                            boolean unknown, Map<String, Object> pendingAsync, String exceptionStrategy) {
             this(message, cause, cacheConfigured, cacheStatus, unknown, pendingAsync, exceptionStrategy, null);
         }
 
+        /**
+         * 保留失败原因和相关上下文，供调用方识别异常并决定后续处理方式。
+         *
+         * @param message 返回或记录的提示信息
+         * @param cause 捕获的{@code Throwable}，用于保留原始失败原因
+         * @param cacheConfigured 是否缓存已配置
+         * @param cacheStatus 缓存状态
+         * @param unknown 是否未知
+         * @param pendingAsync 待处理异步
+         * @param exceptionStrategy 异常策略
+         * @param requestIssued 请求是否已经发出
+         */
         ApiInvokeException(String message, Throwable cause, boolean cacheConfigured, String cacheStatus,
                            boolean unknown, Map<String, Object> pendingAsync, String exceptionStrategy, Boolean requestIssued) {
             super(message, cause);
@@ -4279,42 +5923,85 @@ public class ExternalApiInvokeService {
             this.exceptionStrategy = exceptionStrategy;
         }
 
+        /**
+         * 检查缓存是否已配置。
+         *
+         * @return 缓存是否已配置
+         */
         boolean isCacheConfigured() {
             return cacheConfigured;
         }
 
+        /**
+         * 读取缓存状态。
+         *
+         * @return 缓存状态
+         */
         String getCacheStatus() {
             return cacheStatus;
         }
 
+        /**
+         * 判断是否为未知。
+         *
+         * @return 是否为未知
+         */
         boolean isUnknown() {
             return unknown;
         }
 
+        /**
+         * 检查本次请求是否已发送给供应商。
+         *
+         * @return 是否已经向外部发送请求
+         */
         Boolean getRequestIssued() { return requestIssued; }
 
+        /**
+         * 读取仍待确认的异步调用。
+         *
+         * @return 尚待核实的异步请求信息
+         */
         Map<String, Object> getPendingAsync() {
             return pendingAsync == null ? null : new LinkedHashMap<>(pendingAsync);
         }
 
+        /**
+         * 读取异常策略。
+         *
+         * @return 异常策略
+         */
         String getExceptionStrategy() {
             return exceptionStrategy;
         }
     }
 
+    /** 在外数接口过程中报告业务响应问题，供调用方识别失败原因。 */
     private static class BusinessResponseException extends IllegalStateException {
         private final boolean retryable;
 
+        /**
+         * 保留失败原因和相关上下文，供调用方识别异常并决定后续处理方式。
+         *
+         * @param message 返回或记录的提示信息
+         * @param retryable 当前失败是否允许重试
+         */
         private BusinessResponseException(String message, boolean retryable) {
             super(message);
             this.retryable = retryable;
         }
 
+        /**
+         * 判断当前失败是否允许重试。
+         *
+         * @return 是否允许按当前策略再次尝试
+         */
         private boolean isRetryable() {
             return retryable;
         }
     }
 
+    /** 保存完成字段绑定的HTTP请求，供发送和重试使用。 */
     private static class PreparedHttpRequest {
         private Map<String, Object> sourceParams;
         private String baseUrl;
@@ -4331,11 +6018,19 @@ public class ExternalApiInvokeService {
         private int attemptNo;
     }
 
+    /** 外数接口使用的已生效鉴权。 */
     private static class AppliedAuth {
         private final String token;
         private final String tokenCacheKey;
         private final String tokenCacheStatus;
 
+        /**
+         * 构造已生效鉴权，供外数接口使用。
+         *
+         * @param token 用于核验访问身份的令牌
+         * @param tokenCacheKey 令牌缓存键
+         * @param tokenCacheStatus 令牌缓存状态
+         */
         private AppliedAuth(String token, String tokenCacheKey, String tokenCacheStatus) {
             this.token = token;
             this.tokenCacheKey = tokenCacheKey;
@@ -4343,7 +6038,13 @@ public class ExternalApiInvokeService {
         }
     }
 
+    /** 表示本次令牌刷新未获准继续。 */
     private static class TokenRefreshRejectedException extends IllegalStateException {
+        /**
+         * 保留失败原因和相关上下文，供调用方识别异常并决定后续处理方式。
+         *
+         * @param cause 捕获的{@code HttpStatusCodeException}，用于保留原始失败原因
+         */
         private TokenRefreshRejectedException(HttpStatusCodeException cause) {
             super("Provider rejected the refreshed token", cause);
         }

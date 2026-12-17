@@ -20,8 +20,15 @@ public final class ExternalApiConfigValidator {
             "missing", "not_exists", "absent", "exists", "present",
             "is_null", "not_null", "is_empty", "blank", "not_empty", "not_blank",
             "type_is", "type_not", "type_changed", "is_true", "is_false");
+    /** 仅提供静态操作，禁止外部实例化。 */
     private ExternalApiConfigValidator() { }
 
+    /**
+     * 检查编辑器提交的外数配置。调用入口见 {@code RuleExternalApiConfigService.fillDefaults}。
+     *
+     * @param config 外数接口的请求与响应配置
+     * @throws IllegalArgumentException 请求、响应和异步步骤必须在 executionConfig 中配置
+     */
     public static void validateEditableConfig(RuleExternalApiConfig config) {
         if (java.util.stream.Stream.of(config.getHeaderConfig(), config.getQueryConfig(), config.getRequestMapping(),
                 config.getResponseMapping(), config.getBodyTemplate(), config.getAsyncPollConfig(), config.getAsyncCallbackConfig(),
@@ -31,6 +38,11 @@ public final class ExternalApiConfigValidator {
         validate(config);
     }
 
+    /**
+     * 校验接口调用配置及其业务约束。调用入口见 {@code validateEditableConfig}。
+     *
+     * @param config 外数接口的请求与响应配置
+     */
     public static void validate(RuleExternalApiConfig config) {
         if (ExternalApiRequestPlan.specification(config) == null) {
             throw new IllegalArgumentException("外数 API 必须使用 V2 executionConfig");
@@ -98,7 +110,14 @@ public final class ExternalApiConfigValidator {
         throw new IllegalArgumentException("异步接口必须配置执行链路");
     }
 
-    /** 校验外数接口引用的数据源和请求/响应对象属于同一可见作用域。 */
+    /**
+     * 校验外数接口引用的数据源和请求/响应对象属于同一可见作用域。
+     *
+     * @param config 外数接口的请求与响应配置
+     * @param datasource 供应商连接与鉴权配置
+     * @param requestObject 请求对象
+     * @param responseObject 响应对象
+     */
     public static void validateReferences(RuleExternalApiConfig config,
                                            RuleExternalDatasource datasource,
                                            RuleDataObject requestObject,
@@ -113,6 +132,13 @@ public final class ExternalApiConfigValidator {
         validateObject(responseObject, datasource, "响应数据对象");
     }
 
+    /**
+     * 逐项核对外数接口配置对象。供 {@code validateReferences} 使用。
+     *
+     * @param object 对象
+     * @param datasource 供应商连接与鉴权配置
+     * @param label 对外展示的标签
+     */
     private static void validateObject(RuleDataObject object, RuleExternalDatasource datasource,
                                        String label) {
         if (object == null) return;
@@ -127,10 +153,25 @@ public final class ExternalApiConfigValidator {
         }
     }
 
+    /**
+     * 判断外数接口配置是否生效。供 {@code validateObject} 使用。
+     *
+     * @param status 状态值
+     * @return 外数接口配置是否生效
+     */
     private static boolean active(Integer status) {
         return status == null || status == 1;
     }
 
+    /**
+     * 检查数值是否大于零。调用入口见 {@code ExternalApiWorkflow.execute}。
+     *
+     * @param config 当前业务配置的字段和值
+     * @param field 当前处理的字段
+     * @param fallback 未取得有效值时的备用值
+     * @return 正数
+     * @throws IllegalArgumentException 异步
+     */
     static int positive(JSONObject config, String field, int fallback) {
         Object raw = config.get(field);
         if (raw == null) return fallback;
@@ -143,6 +184,15 @@ public final class ExternalApiConfigValidator {
         throw new IllegalArgumentException("异步 " + field + " 必须是正整数");
     }
 
+    /**
+     * 检查数值配置是否为非负数。调用入口见 {@code ExternalApiWorkflow.execute}。
+     *
+     * @param config 当前业务配置的字段和值
+     * @param field 当前处理的字段
+     * @param fallback 未取得有效值时的备用值
+     * @return 非负数
+     * @throws IllegalArgumentException 异步
+     */
     static int nonNegative(JSONObject config, String field, int fallback) {
         Object raw = config.get(field);
         if (raw == null) return fallback;
@@ -155,6 +205,13 @@ public final class ExternalApiConfigValidator {
         throw new IllegalArgumentException("异步 " + field + " 必须是大于或等于 0 的整数");
     }
 
+    /**
+     * 解析接口响应或计费判断条件。供 {@code validate} 使用。
+     *
+     * @param text 输入文本
+     * @param label 对外展示的标签
+     * @return 条件映射
+     */
     private static JSONObject parseCondition(String text, String label) {
         try {
             return JSON.parseObject(text);
@@ -163,6 +220,12 @@ public final class ExternalApiConfigValidator {
         }
     }
 
+    /**
+     * 校验判断条件包含的字段和运算符。调用入口见 {@code validate}。
+     *
+     * @param raw 尚未转换的原始值
+     * @param label 对外展示的标签
+     */
     static void validateCondition(Object raw, String label) {
         if (raw == null) return;
         JSONObject condition;
@@ -178,6 +241,12 @@ public final class ExternalApiConfigValidator {
         validateCondition(condition, label);
     }
 
+    /**
+     * 校验判断条件包含的字段和运算符。供 {@code validate} 使用。
+     *
+     * @param condition 条件
+     * @param label 对外展示的标签
+     */
     private static void validateCondition(JSONObject condition, String label) {
         if (condition == null || condition.isEmpty()) throw new IllegalArgumentException(label + "不能为空");
         if (condition.containsKey("condition")) {
@@ -210,12 +279,30 @@ public final class ExternalApiConfigValidator {
         }
     }
 
+    /**
+     * 检查配置中不可省略的字段。供 {@code validateCondition} 使用。
+     *
+     * @param value 待处理的原值
+     * @param label 对外展示的标签
+     */
     private static void required(String value, String label) {
         if (!hasText(value)) throw new IllegalArgumentException(label + "不能为空");
     }
 
+    /**
+     * 判断文本是否包含非空白字符。
+     *
+     * @param value 待检查的文本，可为 null
+     * @return 文本非空且含有非空白字符时返回true
+     */
     private static boolean hasText(String value) { return value != null && !value.isBlank(); }
 
+    /**
+     * 判断是否配置了后续重试。供 {@code validate} 使用。
+     *
+     * @param config 外数接口的请求与响应配置
+     * @return 是否配置了后续重试
+     */
     private static boolean hasRetryAttempt(RuleExternalApiConfig config) {
         if (config.getRetryCount() != null && config.getRetryCount() > 0) return true;
         JSONObject execution = ExternalApiRequestPlan.specification(config);

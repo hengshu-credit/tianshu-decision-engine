@@ -11,7 +11,7 @@ import jakarta.annotation.Resource;
 import org.springframework.stereotype.Service;
 import java.util.*;
 
-/** Checks the effective version graph, not unrelated unpublished drafts. */
+/** 在候选版本替换或新增后的有效引用图上检查循环与调用方契约，未发布的其他草稿不参与。 */
 @Service
 public class RulePublicationValidator {
     @Resource private RuleVersionBindingMapper bindings;
@@ -19,6 +19,13 @@ public class RulePublicationValidator {
     @Resource private RuleRevisionMapper revisions;
     @Resource private RuleRegressionEvidenceService regressionEvidence;
 
+    /**
+     * 设计器预览时模拟新增发布版本并检查可达引用链，不写入版本记录。
+     *
+     * @param definitionId 规则定义主键
+     * @param modelJson 规则设计内容JSON
+     * @return 可展示的阻断原因，无环且引用有效时为空
+     */
     public String previewCycle(Long definitionId, String modelJson) {
         try {
             if (OperandDependencyCollector.collectReferences(JSON.parse(modelJson)).stream()
@@ -34,11 +41,21 @@ public class RulePublicationValidator {
         catch (IllegalStateException invalid) { return invalid.getMessage(); }
     }
 
+    /**
+     * 正式发布前同时核验固定用例证据与候选版本的有效调用图。
+     *
+     * @param candidate 待发布的候选修订
+     */
     public void validate(RuleRevision candidate) {
         regressionEvidence.requirePublication(candidate);
         validateVersionGraph(candidate);
     }
 
+    /**
+     * 核对新增或覆盖后的版本引用与受影响调用方，旧契约缺失或接口不兼容时阻止发布。
+     *
+     * @param candidate 待发布的候选修订
+     */
     void validateVersionGraph(RuleRevision candidate) {
         // Current reads serialize activation checks, so simultaneous publications cannot introduce a cycle.
         List<RuleVersionBinding> active = bindings.selectList(new LambdaQueryWrapper<RuleVersionBinding>()
@@ -59,6 +76,13 @@ public class RulePublicationValidator {
         }
     }
 
+    /**
+     * 按生效绑定批量加载精确版本并验证规则归属，正式发布时可锁定。
+     *
+     * @param active 当前生效的规则版本绑定
+     * @param lock 是否在事务内锁定版本记录
+     * @return 按快照主键索引的历史版本
+     */
     private Map<Long, RuleDefinitionVersion> loadSnapshots(List<RuleVersionBinding> active, boolean lock) {
         List<Long> ids = active.stream().map(RuleVersionBinding::getSnapshotId).filter(Objects::nonNull).distinct().sorted().toList();
         Map<Long, RuleDefinitionVersion> history = new HashMap<>();
@@ -80,6 +104,14 @@ public class RulePublicationValidator {
         return history;
     }
 
+    /**
+     * 模拟发布后分别解析固定与最新版本调用，检测缺失和递归依赖，收集受影响的直接调用方。
+     *
+     * @param candidate 待发布的候选修订
+     * @param active 当前生效的规则版本绑定
+     * @param history 按主键索引的已发布版本快照
+     * @return 直接引用候选版本的规则主键集合
+     */
     Set<Long> validateGraph(RuleRevision candidate, List<RuleVersionBinding> active, Map<Long, RuleDefinitionVersion> history) {
         Map<Long, RuleVersionBinding> byId = new HashMap<>(), latest = new HashMap<>();
         Map<String, String> models = new LinkedHashMap<>();
@@ -121,6 +153,14 @@ public class RulePublicationValidator {
         visit(candidateKey, graph, new HashSet<>(), new HashSet<>());
         return affected;
     }
+    /**
+     * 从候选节点深度遍历可达版本，遇到未解析节点或当前路径中的重复节点则拒绝发布。
+     *
+     * @param node 当前版本节点标识
+     * @param graph 版本节点及其目标集合
+     * @param visiting 递归路径中的节点
+     * @param visited 已完成检查的节点
+     */
     private void visit(String node, Map<String, Set<String>> graph, Set<String> visiting, Set<String> visited) {
         if (!graph.containsKey(node)) throw new IllegalStateException("被引用规则版本不存在或缺少有效配置");
         if (visiting.contains(node)) throw new IllegalStateException("发布后的版本引用形成循环");

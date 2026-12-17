@@ -16,6 +16,7 @@ public class ExecutionLeaseHeartbeat {
     private static final Logger log = LoggerFactory.getLogger(ExecutionLeaseHeartbeat.class);
     @Resource private JdbcTemplate jdbc;
     @Resource private ExecutionOrderLifetime lifetime = ExecutionOrderLifetime.DEFAULT;
+    /** 记录本次操作对资源的临时占用。 */
     private static final class Lease {
         final boolean experiment;
         final long id;
@@ -25,6 +26,14 @@ public class ExecutionLeaseHeartbeat {
         long nextRenewal;
         boolean closed;
 
+        /**
+         * 构造租约，供执行租约心跳使用。
+         *
+         * @param experiment 是否当前分流实验
+         * @param id 目标记录主键
+         * @param owner 资源归属方
+         * @param seconds 时间长度，单位为秒
+         */
         Lease(boolean experiment, long id, String owner, int seconds) {
             this.experiment = experiment;
             this.id = id;
@@ -33,8 +42,10 @@ public class ExecutionLeaseHeartbeat {
             nextRenewal = System.nanoTime();
         }
 
+        /** 结束执行租约心跳的租约的使用，释放本次调用占用的资源。 */
         synchronized void close() { closed = true; }
 
+        /** 续租失败时中断仍由本实例执行的任务。 */
         synchronized void interruptIfRunning() {
             // 同步关闭和中断，避免中断已被线程池分配给下一笔订单的线程。
             if (!closed) worker.interrupt();
@@ -42,16 +53,28 @@ public class ExecutionLeaseHeartbeat {
     }
     private final Set<Lease> executing = ConcurrentHashMap.newKeySet();
 
+    /** 保存进入当前操作前的上下文，结束时用于恢复。 */
     interface Scope extends AutoCloseable {
+        /** 结束执行租约心跳的作用范围的使用，释放本次调用占用的资源。 */
         @Override void close();
     }
 
+    /**
+     * 将当前尝试登记到续租集合。调用入口见 {@code RuleExperimentExecutionStateService.withLease}。
+     *
+     * @param experiment 是否当前分流实验
+     * @param id 目标记录主键
+     * @param owner 资源归属方
+     * @param seconds 时间长度，单位为秒
+     * @return 作用范围
+     */
     Scope track(boolean experiment, long id, String owner, int seconds) {
         Lease lease = new Lease(experiment, id, owner, seconds);
         executing.add(lease);
         return () -> { lease.close(); executing.remove(lease); };
     }
 
+    /** 只为正在执行且仍持有租约的尝试续期。由调度器按配置周期触发。 */
     @Scheduled(fixedDelay = 10000)
     public void renew() {
         for (Lease lease : executing) {

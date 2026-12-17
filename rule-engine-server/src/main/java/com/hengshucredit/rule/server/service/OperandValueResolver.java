@@ -24,38 +24,96 @@ import com.hengshucredit.rule.model.entity.RuleModelInputField;
 /** 在模型调用等 Java 运行时场景中解析统一 Operand。 */
 public final class OperandValueResolver {
 
+    /** 根据操作数提供的函数和实参执行计算。 */
     @FunctionalInterface
     public interface FunctionInvoker {
+        /**
+         * 执行操作数引用的受管函数。
+         *
+         * @param functionId 函数主键
+         * @param functionCode 函数编码
+         * @param args 调用参数，按目标方法声明的顺序传入
+         * @return 受管函数的返回值
+         */
         Object invoke(Long functionId, String functionCode, List<Object> args);
     }
 
+    /** 仅提供静态操作，禁止外部实例化。 */
     private OperandValueResolver() {
     }
 
+    /**
+     * 递归计算结构化操作数。调用入口见 {@code call}。
+     *
+     * @param operandJson 表达式节点的JSON文本
+     * @param values 按字段名或资源键组织的取值
+     * @return 表达式求值结果
+     */
     public static Object resolve(String operandJson, Map<String, Object> values) {
         return resolve(operandJson, values, java.util.Collections.emptyMap());
     }
 
+    /**
+     * 递归计算结构化操作数。调用入口见 {@code call}。
+     *
+     * @param operandJson 表达式节点的JSON文本
+     * @param values 按字段名或资源键组织的取值
+     * @param referenceValues 引用取值
+     * @return 表达式求值结果
+     */
     public static Object resolve(String operandJson, Map<String, Object> values,
                                  Map<String, Object> referenceValues) {
         return resolve(operandJson, values, referenceValues, null);
     }
 
+    /**
+     * 递归计算结构化操作数。调用入口见 {@code call}。
+     *
+     * @param operandJson 表达式节点的JSON文本
+     * @param values 按字段名或资源键组织的取值
+     * @param referenceValues 引用取值
+     * @param functionInvoker 函数调用器
+     * @return 表达式求值结果
+     */
     public static Object resolve(String operandJson, Map<String, Object> values,
                                  Map<String, Object> referenceValues, FunctionInvoker functionInvoker) {
         if (operandJson == null || operandJson.trim().isEmpty()) return null;
         return resolve(JSON.parseObject(operandJson), values, referenceValues, functionInvoker);
     }
 
+    /**
+     * 递归计算结构化操作数。调用入口见 {@code call}。
+     *
+     * @param operand 结构化表达式节点
+     * @param values 按字段名或资源键组织的取值
+     * @return 表达式求值结果
+     */
     public static Object resolve(JSONObject operand, Map<String, Object> values) {
         return resolve(operand, values, java.util.Collections.emptyMap());
     }
 
+    /**
+     * 递归计算结构化操作数。调用入口见 {@code call}。
+     *
+     * @param operand 结构化表达式节点
+     * @param values 按字段名或资源键组织的取值
+     * @param referenceValues 引用取值
+     * @return 表达式求值结果
+     */
     public static Object resolve(JSONObject operand, Map<String, Object> values,
                                  Map<String, Object> referenceValues) {
         return resolve(operand, values, referenceValues, null);
     }
 
+    /**
+     * 递归计算结构化操作数。调用入口见 {@code call}。
+     *
+     * @param operand 结构化表达式节点
+     * @param values 按字段名或资源键组织的取值
+     * @param referenceValues 引用取值
+     * @param functionInvoker 函数调用器
+     * @return 表达式求值结果
+     */
     public static Object resolve(JSONObject operand, Map<String, Object> values,
                                  Map<String, Object> referenceValues, FunctionInvoker functionInvoker) {
         if (operand == null) throw new IllegalArgumentException("表达式参数不能为空");
@@ -108,6 +166,14 @@ public final class OperandValueResolver {
         throw new IllegalArgumentException("不支持的表达式节点类型: " + kind);
     }
 
+    /**
+     * 读取相对根对象的字段值。供 {@code resolve} 使用。
+     *
+     * @param value 待处理的原值
+     * @param path 需要定位的路径
+     * @return 相对根对象的字段值
+     * @throws IllegalArgumentException 相对字段路径必须以 . 或 [ 开头
+     */
     private static Object relativeValue(Object value, String path) {
         if (empty(path)) return value;
         if (!path.startsWith(".") && !path.startsWith("[")) {
@@ -116,6 +182,12 @@ public final class OperandValueResolver {
         return value == null ? null : com.alibaba.fastjson.JSONPath.eval(value, "$" + path);
     }
 
+    /**
+     * 提取表达式涉及的字段路径。
+     *
+     * @param operandJson 表达式节点的JSON文本
+     * @return 表达式涉及的字段路径集合
+     */
     public static Set<String> collectPaths(String operandJson) {
         Set<String> paths = new LinkedHashSet<>();
         if (operandJson == null || operandJson.trim().isEmpty()) return paths;
@@ -125,6 +197,11 @@ public final class OperandValueResolver {
 
     /**
      * 按受管引用的稳定 ID 构建 Java 运行时值，避免字段改名后继续读取 Operand 中的旧 code。
+     *
+     * @param referencePaths 引用路径
+     * @param values 按字段名或资源键组织的取值
+     * @param trustedValues 可信取值
+     * @return 资源身份到输入值的映射
      */
     public static Map<String, Object> buildReferenceValues(Map<String, String> referencePaths,
                                                             Map<String, Object> values,
@@ -140,6 +217,12 @@ public final class OperandValueResolver {
         return result;
     }
 
+    /**
+     * 收集需要按主键解析的引用。调用入口见 {@code RuleExpressionTestService.context}。
+     *
+     * @param operandJson 表达式节点的JSON文本
+     * @return 引用列表
+     */
     static List<JSONObject> collectReferences(String operandJson) {
         List<JSONObject> references = new ArrayList<>();
         if (operandJson == null || operandJson.trim().isEmpty()) return references;
@@ -147,15 +230,39 @@ public final class OperandValueResolver {
         return references;
     }
 
+    /**
+     * 在模型推理前计算绑定到各输入字段的表达式。调用入口见 {@code VariableSourceResolver.buildModelParams}。
+     *
+     * @param fields 模型输入字段集合
+     * @param values 按字段名或资源键组织的取值
+     * @return 按模型声明绑定后的输入
+     */
     public static Map<String, Object> bindModelInputs(List<RuleModelInputField> fields, Map<String, Object> values) {
         return bindModelInputs(fields, values, java.util.Collections.emptyMap());
     }
 
+    /**
+     * 在模型推理前计算绑定到各输入字段的表达式。调用入口见 {@code VariableSourceResolver.buildModelParams}。
+     *
+     * @param fields 模型输入字段集合
+     * @param values 按字段名或资源键组织的取值
+     * @param referenceValues 引用取值
+     * @return 按模型声明绑定后的输入
+     */
     public static Map<String, Object> bindModelInputs(List<RuleModelInputField> fields, Map<String, Object> values,
                                                        Map<String, Object> referenceValues) {
         return bindModelInputs(fields, values, referenceValues, null);
     }
 
+    /**
+     * 在模型推理前计算绑定到各输入字段的表达式。调用入口见 {@code VariableSourceResolver.buildModelParams}。
+     *
+     * @param fields 模型输入字段集合
+     * @param values 按字段名或资源键组织的取值
+     * @param referenceValues 引用取值
+     * @param functionInvoker 函数调用器
+     * @return 按模型声明绑定后的输入
+     */
     public static Map<String, Object> bindModelInputs(List<RuleModelInputField> fields, Map<String, Object> values,
                                                        Map<String, Object> referenceValues, FunctionInvoker functionInvoker) {
         Map<String, Object> result = new java.util.LinkedHashMap<>();
@@ -190,15 +297,36 @@ public final class OperandValueResolver {
         return result;
     }
 
+    /**
+     * 根据资源类型与主键构造取值键。供 {@code bindModelInputs} 使用。
+     *
+     * @param field 模型输入字段描述
+     * @return 受管引用键，无可用值时返回 null
+     */
     private static String managedRefKey(RuleModelInputField field) {
         if (field == null || field.getVarId() == null || empty(field.getRefType())) return null;
         return field.getRefType().trim().toUpperCase() + ":" + field.getVarId();
     }
 
+    /**
+     * 将计算结果写入目标字段。调用入口见 {@code VariableSourceResolver.writeModelOutputs}。
+     *
+     * @param operandJson 表达式节点的JSON文本
+     * @param values 按字段名或资源键组织的取值
+     * @param value 待处理的原值
+     */
     public static void write(String operandJson, Map<String, Object> values, Object value) {
         write(operandJson, values, value, null);
     }
 
+    /**
+     * 将计算结果写入目标字段。调用入口见 {@code VariableSourceResolver.writeModelOutputs}。
+     *
+     * @param operandJson 表达式节点的JSON文本
+     * @param values 按字段名或资源键组织的取值
+     * @param value 待处理的原值
+     * @param referencePaths 引用路径
+     */
     public static void write(String operandJson, Map<String, Object> values, Object value,
                               Map<String, String> referencePaths) {
         if (operandJson == null || operandJson.trim().isEmpty() || values == null) return;
@@ -224,6 +352,12 @@ public final class OperandValueResolver {
         current.put(parts[parts.length - 1], value);
     }
 
+    /**
+     * 提取表达式涉及的字段路径。
+     *
+     * @param operand 结构化表达式节点
+     * @param paths 用于收集路径的集合，调用时原地追加
+     */
     private static void collectPaths(JSONObject operand, Set<String> paths) {
         if (operand == null) return;
         String kind = operand.getString("kind");
@@ -235,6 +369,12 @@ public final class OperandValueResolver {
         for (JSONObject child : children(operand)) collectPaths(child, paths);
     }
 
+    /**
+     * 收集需要按主键解析的引用。供 {@code RuleExpressionTestService.context} 使用。
+     *
+     * @param operand 结构化表达式节点
+     * @param references 本次解析的引用集合
+     */
     private static void collectReferences(JSONObject operand, List<JSONObject> references) {
         if (operand == null) return;
         String kind = operand.getString("kind");
@@ -245,6 +385,15 @@ public final class OperandValueResolver {
         for (JSONObject child : children(operand)) collectReferences(child, references);
     }
 
+    /**
+     * 按函数参数顺序执行调用。供 {@code resolve} 使用。
+     *
+     * @param operand 结构化表达式节点
+     * @param values 按字段名或资源键组织的取值
+     * @param referenceValues 引用取值
+     * @param functionInvoker 函数调用器
+     * @return 受管函数的返回值
+     */
     private static Object call(JSONObject operand, Map<String, Object> values,
                                Map<String, Object> referenceValues, FunctionInvoker functionInvoker) {
         String code = operand.getString("functionCode");
@@ -262,6 +411,15 @@ public final class OperandValueResolver {
         return BuiltinFunctionInvoker.invoke(code, resolved);
     }
 
+    /**
+     * 求解复合表达式的运算结果。供 {@code resolve} 使用。
+     *
+     * @param operand 结构化表达式节点
+     * @param values 按字段名或资源键组织的取值
+     * @param referenceValues 引用取值
+     * @param functionInvoker 函数调用器
+     * @return 计算后的业务值
+     */
     private static Object operation(JSONObject operand, Map<String, Object> values,
                                     Map<String, Object> referenceValues, FunctionInvoker functionInvoker) {
         JSONArray terms = operand.getJSONArray("terms");
@@ -294,6 +452,12 @@ public final class OperandValueResolver {
         return valueStack.get(0);
     }
 
+    /**
+     * 确定运算符在表达式中的优先级。供 {@code operation} 使用。
+     *
+     * @param operator 比较或计算使用的运算符
+     * @return 运算符在表达式中的优先级
+     */
     private static int precedence(String operator) {
         if (com.hengshucredit.rule.core.compiler.ContentOperation.predicate(operator)) return com.hengshucredit.rule.core.compiler.ContentOperation.precedence(operator);
         if ("*".equals(operator) || "/".equals(operator) || "%".equals(operator)) return 6;
@@ -305,6 +469,12 @@ public final class OperandValueResolver {
         return -1;
     }
 
+    /**
+     * 计算运算栈顶部的操作。供 {@code operation} 使用。
+     *
+     * @param values 用于收集输入值的集合，调用时原地追加
+     * @param operators 运算符
+     */
     private static void applyTop(List<Object> values, List<String> operators) {
         String operator = operators.remove(operators.size() - 1);
         Object right = values.remove(values.size() - 1);
@@ -316,6 +486,14 @@ public final class OperandValueResolver {
         else values.add(arithmetic(left, right, operator));
     }
 
+    /**
+     * 将数值运算符应用于左右操作数。供 {@code applyTop} 使用。
+     *
+     * @param left 左侧待比较值
+     * @param right 右侧待比较值
+     * @param operator 比较或计算使用的运算符
+     * @return 计算后的业务值
+     */
     private static Object arithmetic(Object left, Object right, String operator) {
         if ("+".equals(operator) && (!(left instanceof Number) || !(right instanceof Number))) {
             return String.valueOf(left == null ? "" : left) + String.valueOf(right == null ? "" : right);
@@ -336,11 +514,25 @@ public final class OperandValueResolver {
         throw new IllegalArgumentException("不支持的运算符: " + operator);
     }
 
+    /**
+     * 判断操作符是否用于比较。供 {@code applyTop} 使用。
+     *
+     * @param operator 比较或计算使用的运算符
+     * @return 操作符是否用于比较
+     */
     private static boolean isComparison(String operator) {
         return "==".equals(operator) || "!=".equals(operator) || ">".equals(operator)
                 || ">=".equals(operator) || "<".equals(operator) || "<=".equals(operator);
     }
 
+    /**
+     * 对两个操作数执行指定比较。供 {@code applyTop} 使用。
+     *
+     * @param left 左侧待比较值
+     * @param right 右侧待比较值
+     * @param operator 比较或计算使用的运算符
+     * @return 本次操作是否成功
+     */
     private static boolean compare(Object left, Object right, String operator) {
         int compared;
         if (left instanceof Number && right instanceof Number) compared = number(left).compareTo(number(right));
@@ -354,6 +546,15 @@ public final class OperandValueResolver {
         return compared <= 0;
     }
 
+    /**
+     * 读取指定的对象属性或数组元素。供 {@code resolve} 使用。
+     *
+     * @param operand 结构化表达式节点
+     * @param values 按字段名或资源键组织的取值
+     * @param referenceValues 引用取值
+     * @param functionInvoker 函数调用器
+     * @return 指定的对象属性或数组元素
+     */
     private static Object access(JSONObject operand, Map<String, Object> values,
                                  Map<String, Object> referenceValues, FunctionInvoker functionInvoker) {
         Object target = resolveRequired(operand.getJSONObject("target"), values, referenceValues, functionInvoker);
@@ -362,6 +563,13 @@ public final class OperandValueResolver {
         return BuiltinFunctionInvoker.invoke(functionCode, Arrays.asList(target, accessor));
     }
 
+    /**
+     * 按目标类型转换值。供 {@code resolve} 使用。
+     *
+     * @param targetType 目标类型
+     * @param value 待处理的原值
+     * @return 转换后的目标值
+     */
     private static Object cast(String targetType, Object value) {
         if (empty(targetType)) throw new IllegalArgumentException("转换目标类型不能为空");
         String type = targetType.trim().toUpperCase();
@@ -373,6 +581,15 @@ public final class OperandValueResolver {
         throw new IllegalArgumentException("不支持的转换目标类型: " + targetType);
     }
 
+    /**
+     * 逐项计算数组表达式。供 {@code resolve} 使用。
+     *
+     * @param items 条目集合
+     * @param values 按字段名或资源键组织的取值
+     * @param referenceValues 引用取值
+     * @param functionInvoker 函数调用器
+     * @return 数组列表
+     */
     private static List<Object> resolveArray(JSONArray items, Map<String, Object> values,
                                              Map<String, Object> referenceValues, FunctionInvoker functionInvoker) {
         List<Object> result = new ArrayList<>();
@@ -383,12 +600,29 @@ public final class OperandValueResolver {
         return result;
     }
 
+    /**
+     * 解析必填操作数并检查缺失值。供 {@code access} 使用。
+     *
+     * @param operand 结构化表达式节点
+     * @param values 按字段名或资源键组织的取值
+     * @param referenceValues 引用取值
+     * @param functionInvoker 函数调用器
+     * @return 表达式求值结果
+     * @throws IllegalArgumentException 表达式参数不能为空
+     */
     private static Object resolveRequired(JSONObject operand, Map<String, Object> values,
                                           Map<String, Object> referenceValues, FunctionInvoker functionInvoker) {
         if (operand == null) throw new IllegalArgumentException("表达式参数不能为空");
         return resolve(operand, values, referenceValues, functionInvoker);
     }
 
+    /**
+     * 读取带类型声明的固定值。供 {@code resolve} 使用。
+     *
+     * @param value 待处理的原值
+     * @param valueType 值类型
+     * @return 带类型声明的固定值，无可用值时返回 null
+     */
     private static Object literal(Object value, String valueType) {
         String type = valueType == null ? "STRING" : valueType.trim().toUpperCase();
         if ("NULL".equals(type)) return null;
@@ -400,11 +634,23 @@ public final class OperandValueResolver {
         return text;
     }
 
+    /**
+     * 检查数值是否需要按小数计算。供 {@code cast} 使用。
+     *
+     * @param type 用于选择处理分支的类型，分支判断包括{@code NUMBER}、{@code DOUBLE}、{@code FLOAT}、{@code DECIMAL}、{@code BIGDECIMAL}、{@code PROBABILITY}
+     * @return 数值是否需要按小数计算
+     */
     private static boolean isDecimal(String type) {
         return "NUMBER".equals(type) || "DOUBLE".equals(type) || "FLOAT".equals(type)
                 || "DECIMAL".equals(type) || "BIGDECIMAL".equals(type) || "PROBABILITY".equals(type);
     }
 
+    /**
+     * 将输入解析为数值。供 {@code cast} 使用。
+     *
+     * @param value 转换前的原始值
+     * @return 本次操作数值的数值
+     */
     private static BigDecimal number(Object value) {
         if (value == null || String.valueOf(value).trim().isEmpty()) {
             throw new IllegalArgumentException("数值不能为空");
@@ -416,6 +662,13 @@ public final class OperandValueResolver {
         }
     }
 
+    /**
+     * 转换布尔值。供 {@code cast} 使用。
+     *
+     * @param value 待处理的原值
+     * @return 本次操作是否成功
+     * @throws IllegalArgumentException 无法转换为布尔值
+     */
     private static boolean booleanValue(Object value) {
         if (value instanceof Boolean) return (Boolean) value;
         if (value instanceof Number) return BigDecimal.ZERO.compareTo(number(value)) != 0;
@@ -425,6 +678,12 @@ public final class OperandValueResolver {
         throw new IllegalArgumentException("无法转换为布尔值: " + value);
     }
 
+    /**
+     * 转换集合类型的输入值。供 {@code cast} 使用。
+     *
+     * @param value 待处理的原值
+     * @return 值列表
+     */
     private static List<Object> listValue(Object value) {
         if (value == null) return new ArrayList<>();
         if (value instanceof Collection) return new ArrayList<>((Collection<?>) value);
@@ -437,6 +696,13 @@ public final class OperandValueResolver {
         return new ArrayList<>(Collections.singletonList(value));
     }
 
+    /**
+     * 转换对象类型的输入值。供 {@code cast} 使用。
+     *
+     * @param value 待处理的原值
+     * @return 字段名到业务值的映射
+     * @throws IllegalArgumentException 无法转换为 Map
+     */
     private static Map<String, Object> mapValue(Object value) {
         if (value == null) return new LinkedHashMap<>();
         if (value instanceof Map<?, ?> raw) return stringKeyedMap(raw);
@@ -444,6 +710,12 @@ public final class OperandValueResolver {
         throw new IllegalArgumentException("无法转换为 Map: " + value);
     }
 
+    /**
+     * 把对象整理为以字符串为键的映射。供 {@code write} 使用。
+     *
+     * @param raw 尚未转换的原始值
+     * @return 字段名到业务值的映射
+     */
     private static Map<String, Object> stringKeyedMap(Map<?, ?> raw) {
         Map<String, Object> result = new LinkedHashMap<>();
         raw.forEach((key, value) -> {
@@ -452,6 +724,12 @@ public final class OperandValueResolver {
         return result;
     }
 
+    /**
+     * 列出当前操作数下需要继续遍历的子节点。供 {@code collectPaths} 使用。
+     *
+     * @param operand 结构化表达式节点
+     * @return 子节点列表
+     */
     private static List<JSONObject> children(JSONObject operand) {
         if (operand == null) return Collections.emptyList();
         List<JSONObject> children = new ArrayList<>();
@@ -476,11 +754,24 @@ public final class OperandValueResolver {
         return children;
     }
 
+    /**
+     * 收集当前节点下一级的操作数。供 {@code children} 使用。
+     *
+     * @param target 用于收集JSON对象的集合，调用时原地追加
+     * @param values 输入值集合
+     */
     private static void addChildren(List<JSONObject> target, JSONArray values) {
         if (values == null) return;
         for (int i = 0; i < values.size(); i++) target.add(values.getJSONObject(i));
     }
 
+    /**
+     * 按路径从对象、数组或字段映射中读取目标值。供 {@code resolve} 使用。
+     *
+     * @param values 按字段名或资源键组织的取值
+     * @param path 需要定位的路径
+     * @return 路径指向的业务值
+     */
     private static Object readPath(Map<String, Object> values, String path) {
         if (values == null || path == null || path.trim().isEmpty()) return null;
         if (values.containsKey(path)) return values.get(path);
@@ -492,6 +783,12 @@ public final class OperandValueResolver {
         return current;
     }
 
+    /**
+     * 解析JSON值，无法解析时沿用原始内容。供 {@code bindModelInputs} 使用。
+     *
+     * @param value 转换前的原始值
+     * @return JSON值
+     */
     private static Object parseJsonOrRaw(String value) {
         try {
             return JSON.parse(value);
@@ -500,6 +797,12 @@ public final class OperandValueResolver {
         }
     }
 
+    /**
+     * 判断操作数是否指向系统或业务常量。供 {@code bindModelInputs} 使用。
+     *
+     * @param operandJson 表达式节点的JSON文本
+     * @return 操作数是否指向系统或业务常量
+     */
     private static boolean isConstantReference(String operandJson) {
         if (operandJson == null || operandJson.trim().isEmpty()) return false;
         try {
@@ -511,11 +814,24 @@ public final class OperandValueResolver {
         }
     }
 
+    /**
+     * 按调用方传入的顺序选择首个有效文本。
+     *
+     * @param first 优先使用的值
+     * @param second 第二个值
+     * @return 按顺序找到的首个有效文本
+     */
     private static String firstText(String first, String second) {
         if (first != null && !first.trim().isEmpty()) return first;
         return second;
     }
 
+    /**
+     * 构造操作数值的空结果。供 {@code cast} 使用。
+     *
+     * @param value 待检查的文本，可为 null
+     * @return 本次操作是否成功
+     */
     private static boolean empty(String value) {
         return value == null || value.trim().isEmpty();
     }

@@ -58,6 +58,14 @@ public class RuleEngineClient {
     /** {@return 本地最近生效的对外结果码映射，首次同步前使用平台默认值} */
     public com.hengshucredit.rule.model.ExternalCodeMapping getCodeMapping() { return codeMapping; }
 
+    /**
+     * 由构建器组装本机引擎、缓存、同步器与日志通道。调用 start 后才启动规则同步和订阅。
+     *
+     * @param config 本客户端的执行与认证选项
+     * @param connectionFactory 订阅推送的 Redis 连接工厂，远程执行时可为空
+     * @param externalReporter 由调用方管理生命周期的可选日志上报器
+     * @param applicationContext 供本机 Bean 函数解析实现的容器
+     */
     private RuleEngineClient(RuleEngineClientConfig config, RedisConnectionFactory connectionFactory,
                              ExecutionLogReporter externalReporter, ApplicationContext applicationContext) {
         this.config = config;
@@ -239,7 +247,12 @@ public class RuleEngineClient {
         return externalResult(() -> doExecute(ruleCode, paramObj == null ? Collections.emptyMap() : paramObj));
     }
 
-    /** 在本地执行结束后应用最近同步的对外结果码映射。远程响应已由服务端处理，避免再次映射。 */
+    /**
+     * 在本地执行结束后应用最近同步的对外结果码映射。远程响应已由服务端处理，避免再次映射。
+     *
+     * @param action 执行规则并产生标准结果的回调
+     * @return 应用相应结果码映射后的业务结果
+     */
     private RuleResult externalResult(java.util.function.Supplier<RuleResult> action) {
         try {
             RuleResult result = action.get();
@@ -262,7 +275,13 @@ public class RuleEngineClient {
                 input.getClientAppName() == null ? config.getAppName() : input.getClientAppName()));
     }
 
-    /** 未提供单次请求选项时，Map 与普通对象都沿用客户端的追踪和应用名配置。 */
+    /**
+     * 未提供单次请求选项时，Map 与普通对象都沿用客户端的追踪和应用名配置。
+     *
+     * @param ruleCode 本次调用的规则编码
+     * @param params 业务字段映射或参数对象
+     * @return 本次规则执行结果
+     */
     private RuleResult doExecute(String ruleCode, Object params) {
         return doExecute(ruleCode, params, config.isTraceEnabled(), config.getAppName());
     }
@@ -316,6 +335,13 @@ public class RuleEngineClient {
     /**
      * 只上报本地执行。以本次实际使用的缓存条目记录版本和制品，避免并发刷新后归到新版本。
      * 上报异常单独记录，不改变已经交给业务方的决策结果。
+     *
+     * @param ruleCode 实际调用的规则编码
+     * @param cached 本次使用的规则和制品快照
+     * @param originalInputJson 执行前序列化的输入
+     * @param result 含追踪号、状态和输出的执行结果
+     * @param costMs 从开始调用到收尾的耗时毫秒数
+     * @param appName 当前请求的应用名
      */
     private void reportLog(String ruleCode, CachedRule cached, String originalInputJson,
                            RuleResult result, long costMs, String appName) {
@@ -381,6 +407,12 @@ public class RuleEngineClient {
         }
     }
 
+    /**
+     * 等待同一编码的并发加载完成，将原始失败原因传回调用方。
+     *
+     * @param future 共享的回源任务
+     * @return 该次加载取得的规则，使用前仍须重新核对缓存
+     */
     private CachedRule awaitRuleLoad(CompletableFuture<CachedRule> future) {
         try {
             return future.join();
@@ -389,12 +421,24 @@ public class RuleEngineClient {
         }
     }
 
+    /**
+     * 统一加载线程和等待线程看到的异常，保留运行时异常或直接抛出严重错误。
+     *
+     * @param error 拉取规则时捕获的原因
+     * @return 原运行时异常或包装后的非法状态异常
+     */
     private RuntimeException rethrowRuleLoad(Throwable error) {
         if (error instanceof RuntimeException runtime) return runtime;
         if (error instanceof Error fatal) throw fatal;
         return new IllegalStateException("规则回源加载失败", error);
     }
 
+    /**
+     * 为日志序列化输入、输出或追踪。遇到循环引用导致的栈溢出等故障时改记错误标识。
+     *
+     * @param value 待记录的对象
+     * @return 序列化文本或错误标识，空对象引用返回 null
+     */
     private String toJsonSafely(Object value) {
         if (value == null) {
             return null;
@@ -408,6 +452,12 @@ public class RuleEngineClient {
         }
     }
 
+    /**
+     * 将异常信息嵌入日志序列化失败提示前转义反斜杠和双引号。
+     *
+     * @param value 异常消息
+     * @return 转义后的文本，null 按空串处理
+     */
     private String escapeJson(String value) {
         if (value == null) {
             return "";
@@ -435,6 +485,12 @@ public class RuleEngineClient {
         fullSync();
     }
 
+    /**
+     * 本机执行前检查规则是否依赖服务端能力，避免跳过来源解析或状态恢复。
+     *
+     * @param cached 待执行的规则快照
+     * @throws com.hengshucredit.rule.model.PlatformException 本机模式无法执行该规则
+     */
     private void ensureLocalPureRule(CachedRule cached) {
         if (config.isServerSideExecution() || cached == null || !cached.isRequiresServerExecution()) return;
         String reason = cached.getServerExecutionReason();
@@ -480,6 +536,11 @@ public class RuleEngineClient {
         return functionRegistrar;
     }
 
+    /**
+     * 按客户端身份同步函数，成功取得完整列表后才替换快照。仅有项目编码但没有正数项目 ID 时跳过。
+     *
+     * @throws ProjectClientAuthenticationException 上游拒绝本次同步身份
+     */
     private void syncFunctions() {
         if (config.getProjectId() <= 0 && (config.getProjectCode() == null || config.getProjectCode().isBlank())) {
             try {
@@ -510,6 +571,9 @@ public class RuleEngineClient {
         }
     }
 
+    /**
+     * 在心跳线程执行全量校准，认证失败时保留下一周期重试机会。
+     */
     private void syncOnHeartbeat() {
         try {
             fullSync();
@@ -542,6 +606,12 @@ public class RuleEngineClient {
         }
     }
 
+    /**
+     * 从真实项目编码生成 Redis 订阅标识，应用名不参与路由。
+     *
+     * @param config 当前客户端配置
+     * @return 去除首尾空白的项目编码，未配置时为 null
+     */
     private static String resolvePushSubscriptionKey(RuleEngineClientConfig config) {
         if (config.getProjectCode() != null && !config.getProjectCode().trim().isEmpty()) {
             return config.getProjectCode().trim();
@@ -549,12 +619,21 @@ public class RuleEngineClient {
         return null;
     }
 
+    /**
+     * 选择上游身份，显式配置优先于旧版项目令牌。
+     *
+     * @param config 当前客户端配置
+     * @return 请求认证配置，未设置凭据时为 null
+     */
     private static ClientAuthConfig resolveAuthConfig(RuleEngineClientConfig config) {
         if (config.getAuthConfig() != null) return config.getAuthConfig();
         return config.getToken() == null || config.getToken().isEmpty()
                 ? null : ClientAuthConfig.legacyToken(config.getToken());
     }
 
+    /**
+     * 启动中途失败时停止已创建的心跳、订阅和自有上报器，恢复可重新启动状态。
+     */
     private void rollbackStart() {
         if (scheduler != null) {
             scheduler.shutdownNow();
@@ -565,6 +644,9 @@ public class RuleEngineClient {
         lifecycleState = LifecycleState.STOPPED;
     }
 
+    /**
+     * 仅关闭客户端自建的上报器，记录关闭异常以便继续清理其他资源。
+     */
     private void closeOwnedLogReporter() {
         if (!ownsLogReporter) return;
         try {
@@ -574,12 +656,18 @@ public class RuleEngineClient {
         }
     }
 
+    /**
+     * 随客户端启动自建上报器，外部注入的实例交由其创建方管理。
+     */
     private void startOwnedLogReporter() {
         if (ownsLogReporter) {
             logReporter.start();
         }
     }
 
+    /**
+     * SDK 客户端的生命周期阶段，供并发启动、关闭及启动失败回滚时协调后台资源。
+     */
     private enum LifecycleState {
         STOPPED, STARTING, STARTED, CLOSING
     }

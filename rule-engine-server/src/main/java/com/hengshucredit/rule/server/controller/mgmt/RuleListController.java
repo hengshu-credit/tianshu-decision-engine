@@ -34,6 +34,7 @@ import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.time.LocalDateTime;
 
+/** 查询名单库、记录和变更历史。单条编辑与文件导入均先暂存批次，审批生效前不覆盖当前名单。 */
 @RestController
 @RequestMapping("/api/rule/list")
 public class RuleListController {
@@ -47,6 +48,20 @@ public class RuleListController {
     @Resource
     private ConsoleOperatorResolver operatorResolver;
 
+    /**
+     * 按范围、名单分类和项目筛选名单库。
+     *
+     * @param pageNum 页码，从 1 开始
+     * @param pageSize 每页记录数
+     * @param projectId 所属项目主键
+     * @param projectCode 项目编码筛选值
+     * @param projectName 项目名称筛选值
+     * @param scope 资源作用域，GLOBAL 为全局，PROJECT 为项目级
+     * @param listType 黑、灰、白或其他业务分类
+     * @param status 要筛选的状态
+     * @param keyword 名单名称、编码或记录内容的检索词
+     * @return 可见的名单库及记录统计页
+     */
     @GetMapping("/library")
     public ApiResponse<IPage<RuleListLibrary>> listLibraries(
             @RequestParam(value = "pageNum", defaultValue = "1") int pageNum,
@@ -62,11 +77,29 @@ public class RuleListController {
                 scope, listType, status, keyword));
     }
 
+    /**
+     * 查看一个名单库的基本属性。
+     *
+     * @param id 名单库主键
+     * @return 名单库详情
+     */
     @GetMapping("/library/{id:\\d+}")
     public ApiResponse<RuleListLibrary> getLibrary(@PathVariable Long id) {
         return ApiResponse.ok(listService.getById(id));
     }
 
+    /**
+     * 分页查看某库中的名单记录，可限定当前生效项。
+     *
+     * @param listId 目标名单库主键
+     * @param pageNum 页码，从 1 开始
+     * @param pageSize 每页记录数
+     * @param itemType 名单内容的匹配维度
+     * @param status 要筛选的状态
+     * @param keyword 名单名称、编码或记录内容的检索词
+     * @param effectiveOnly 是否只查询在有效期内的可用记录
+     * @return 匹配的名单记录页
+     */
     @GetMapping("/{listId:\\d+}/record")
     public ApiResponse<IPage<RuleListRecord>> listRecords(
             @PathVariable Long listId,
@@ -79,6 +112,13 @@ public class RuleListController {
         return ApiResponse.ok(listService.pageRecords(listId, pageNum, pageSize, itemType, status, keyword, effectiveOnly));
     }
 
+    /**
+     * 将单次新增、修改或删除意图暂存为可审核批次。需 {@code approval:submit} 权限。
+     *
+     * @param listId 目标名单库主键
+     * @param request 操作类型和目标名单记录
+     * @return 校验计数、批次主键及是否允许送审
+     */
     @PostMapping("/{listId:\\d+}/change-batch")
     @RequirePermission("approval:submit")
     public ApiResponse<RuleListChangeBatchResult> stageRecordChange(
@@ -91,6 +131,21 @@ public class RuleListController {
         }
     }
 
+    /**
+     * 查询名单变更历史，按操作与原始记录定位。
+     *
+     * @param listId 目标名单库主键
+     * @param pageNum 页码，从 1 开始
+     * @param pageSize 每页记录数
+     * @param recordId 原始名单记录主键
+     * @param itemType 名单内容的匹配维度
+     * @param itemContent 待查的名单内容
+     * @param operation 新增、修改或删除等动作
+     * @param keyword 名单名称、编码或记录内容的检索词
+     * @param startTime 查询起始时刻
+     * @param endTime 查询结束时刻
+     * @return 带操作人与变更摘要的记录页
+     */
     @GetMapping("/{listId:\\d+}/log")
     public ApiResponse<IPage<RuleListRecordLog>> listLogs(
             @PathVariable Long listId,
@@ -107,11 +162,23 @@ public class RuleListController {
                 operation, keyword, startTime, endTime));
     }
 
+    /**
+     * 下载填写名单记录所需的工作簿模板。
+     *
+     * @return Excel 导入模板附件
+     * @throws Exception 生成名单工作簿失败
+     */
     @GetMapping("/template")
     public ResponseEntity<byte[]> template() throws Exception {
         return workbookResponse(listService.createTemplateWorkbook(), "名单导入模板.xlsx");
     }
 
+    /**
+     * 以流式响应导出指定名单库的记录。需 {@code list:export} 权限。
+     *
+     * @param listId 目标名单库主键
+     * @return 由服务在写响应时填充的名单工作簿
+     */
     @GetMapping("/{listId:\\d+}/export")
     @RequirePermission("list:export")
     public ResponseEntity<StreamingResponseBody> export(@PathVariable Long listId) {
@@ -125,6 +192,13 @@ public class RuleListController {
                 .body(body);
     }
 
+    /**
+     * 解析上传表格并暂存变更，供逐行核对后送审。需 {@code list:upload} 权限。
+     *
+     * @param listId 目标名单库主键
+     * @param file 待解析的名单工作簿
+     * @return 批次摘要、有效性统计和错误信息
+     */
     @PostMapping("/{listId:\\d+}/import")
     @com.hengshucredit.rule.server.security.RequirePermission("list:upload")
     public ApiResponse<RuleListChangeBatchResult> importRecords(
@@ -137,6 +211,14 @@ public class RuleListController {
         }
     }
 
+    /**
+     * 将工作簿写入内存并关闭资源，为浏览器设置下载文件名。
+     *
+     * @param workbook 待输出并关闭的工作簿
+     * @param fileName 下载时显示的文件名
+     * @return 包含工作簿字节的附件响应
+     * @throws Exception 生成名单工作簿失败
+     */
     private ResponseEntity<byte[]> workbookResponse(Workbook workbook, String fileName) throws Exception {
         try (Workbook wb = workbook; ByteArrayOutputStream out = new ByteArrayOutputStream()) {
             wb.write(out);

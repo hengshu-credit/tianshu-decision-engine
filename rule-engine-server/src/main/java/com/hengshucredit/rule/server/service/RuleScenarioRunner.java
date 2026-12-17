@@ -11,7 +11,7 @@ import com.hengshucredit.rule.model.entity.RuleApiDocScenario;
 import java.util.List;
 import java.util.Map;
 
-/** Runs the same saved scenario and records the same regression evidence from the console or a reviewed import. */
+/** 为控制台运行和已审核导入共用同一套固定用例执行、断言校验和回归证据记录流程。 */
 @org.springframework.stereotype.Service
 @lombok.RequiredArgsConstructor
 public class RuleScenarioRunner {
@@ -21,6 +21,13 @@ public class RuleScenarioRunner {
     private final RuleTestSchemaService testSchemaService;
     private final RuleRegressionEvidenceService regressionEvidence;
 
+    /**
+     * 按用例请求解析执行目标，执行后校验预期并完成服务端证据，异常时登记失败。
+     *
+     * @param definitionId 规则定义主键
+     * @param request 本次操作的请求内容
+     * @return 执行结果、响应快照、预期校验和报告标识
+     */
     public ApiScenarioExecutionResponse run(
             Long definitionId, ApiScenarioExecutionRequest request) {
         if (request == null) throw new IllegalArgumentException("测试请求不能为空");

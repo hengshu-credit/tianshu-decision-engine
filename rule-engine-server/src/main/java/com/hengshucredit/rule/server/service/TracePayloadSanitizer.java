@@ -9,10 +9,18 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
 
-/** Masks configured trace paths only in the persisted trace copy. */
+/** 按配置路径处理准备持久化的追踪副本，避免修改调用者获得的原始结果。 */
 final class TracePayloadSanitizer {
+    /** 仅提供静态操作，禁止外部实例化。 */
     private TracePayloadSanitizer() { }
 
+    /**
+     * 对追踪副本中命中的路径做脱敏。调用入口见 {@code TracePayloadBudget.compact}。
+     *
+     * @param json JSON原文
+     * @param paths 待处理的路径集合
+     * @return 脱敏后的追踪文本
+     */
     static String mask(String json, String paths) {
         if (json == null || paths == null || paths.isBlank()) return json;
         Object root;
@@ -38,6 +46,13 @@ final class TracePayloadSanitizer {
                 : JSON.toJSONString(root);
     }
 
+    /**
+     * 沿对象或数组路径替换目标值。供 {@code mask} 使用。
+     *
+     * @param current 当前生效的值
+     * @param tokens 令牌
+     * @param index 当前处理位置的下标
+     */
     private static void maskAtPath(Object current, List<Object> tokens, int index) {
         if (current == null || index >= tokens.size() - 1) return;
         Object token = tokens.get(index + 1);
@@ -67,6 +82,12 @@ final class TracePayloadSanitizer {
         if (next != null) maskAtPath(next, tokens, index + 1);
     }
 
+    /**
+     * 把遮罩路径拆成可遍历的片段。调用入口见 {@code mask}。
+     *
+     * @param value 转换前的原始值
+     * @return 路径列表
+     */
     static List<Object> parsePath(String value) {
         if (value == null || value.isBlank() || !value.startsWith("$")) return List.of();
         List<Object> tokens = new ArrayList<>();

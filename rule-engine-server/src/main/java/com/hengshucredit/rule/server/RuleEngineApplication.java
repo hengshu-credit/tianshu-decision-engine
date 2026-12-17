@@ -5,10 +5,16 @@ import org.springframework.boot.autoconfigure.SpringBootApplication;
 import org.springframework.scheduling.annotation.EnableScheduling;
 import org.mybatis.spring.annotation.MapperScan;
 
+/** 管理服务的启动入口。先按命令行参数分派 SFTP、初始化或维护任务，常规启动再创建 Web 服务。 */
 @SpringBootApplication(scanBasePackages = "com.hengshucredit.rule")
 @EnableScheduling
 @MapperScan("com.hengshucredit.rule.server.mapper")
 public class RuleEngineApplication {
+    /**
+     * 解析命令行参数，选择管理服务、独立SFTP服务或维护命令。
+     *
+     * @param args 命令行参数，可用 --engine-sftp-server 启动文件服务
+     */
     public static void main(String[] args) {
         if (args.length == 1 && "--check-infrastructure".equals(args[0])) {
             System.exit(com.hengshucredit.rule.server.health.InfrastructurePreflight.run(System.getenv()));

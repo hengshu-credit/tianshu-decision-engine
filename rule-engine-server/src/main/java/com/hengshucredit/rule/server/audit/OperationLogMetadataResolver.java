@@ -10,12 +10,19 @@ import org.springframework.stereotype.Component;
 import org.springframework.web.servlet.HandlerMapping;
 import java.util.*;
 
-/** 只取对象身份和版本白名单列，绝不读取配置正文、快照或模型文件。 */
+/** 仅从允许的请求属性、响应属性及数据库列提取目标名称和版本，排除配置正文、历史快照及模型文件。 */
 @Component
 @RequiredArgsConstructor
 public class OperationLogMetadataResolver {
     private final Map<String, BaseMapper<?>> mappers;
 
+    /**
+     * 根据接口路径和固定请求属性识别模块、目标类型、主键和版本，迁移任务另提取根资源身份。
+     *
+     * @param log 当前请求累积的操作日志，原地更新其目标信息
+     * @param request 用于定位资源的 HTTP 请求
+     * @param body 已转换的请求对象，尚未读取时可为空
+     */
     public void request(ConsoleOperationLog log, HttpServletRequest request, Object body) {
         String path = request.getRequestURI().replaceFirst("^/api/rule/", "");
         if (path.equals("test-schema") && body instanceof com.hengshucredit.rule.model.dto.RuleTestSchemaRequest schema) {
@@ -124,6 +131,12 @@ public class OperationLogMetadataResolver {
         if (selectedVersion != null) log.setTargetVersion(selectedVersion);
     }
 
+    /**
+     * 按已校验的页面路由回填目标，优先识别编辑来源，再读取通用版本号。
+     *
+     * @param log 当前请求累积的操作日志，原地更新其目标信息
+     * @param page 已解析的控制台页面位置
+     */
     public void page(ConsoleOperationLog log, ConsoleOperationPage page) {
         log.setTargetType(page.resourceType());
         log.setTargetId(page.resourceId());
@@ -132,6 +145,12 @@ public class OperationLogMetadataResolver {
         if (log.getTargetVersion() == null) log.setTargetVersion(version(ConsoleOperationPage.parameters(log.getPagePath())));
     }
 
+    /**
+     * 在响应成功后从单条对象、修订或审批视图提取可展示的目标名称和版本。
+     *
+     * @param log 当前请求累积的操作日志，原地更新其目标信息
+     * @param data 统一响应携带的数据，不展开集合和大型内容
+     */
     public void describe(ConsoleOperationLog log, Object data) {
         if (data instanceof com.hengshucredit.rule.server.governance.GovernanceRequestDetail detail) data = detail.request();
         if ("SYSTEM_SETTING".equals(property(data, "resourceType"))) {
@@ -168,6 +187,11 @@ public class OperationLogMetadataResolver {
         if (version != null) log.setTargetVersion(version);
     }
 
+    /**
+     * 对已确认类型和数字主键的目标补查缺少的名称或版本，必要时查询当前生效治理版本。
+     *
+     * @param log 当前请求累积的操作日志，原地更新其目标信息
+     */
     public void complete(ConsoleOperationLog log) {
         Source source = source(log.getTargetType());
         if (source == null || log.getTargetId() == null || !log.getTargetId().matches("[1-9][0-9]{0,18}")) return;
@@ -189,6 +213,13 @@ public class OperationLogMetadataResolver {
         }
     }
 
+    /**
+     * 使用已登记的 Mapper 查询单条元信息，给查询追加单行限制。
+     *
+     * @param name 受信任的 Mapper Bean 名称
+     * @param query 已限定主键及可读列的查询对象
+     * @return 第一行的选定列，映射器或记录缺失时返回空映射
+     */
     @SuppressWarnings("unchecked")
     private Map<String, Object> select(String name, QueryWrapper<Object> query) {
         BaseMapper<Object> mapper = (BaseMapper<Object>) mappers.get(name);
@@ -197,6 +228,13 @@ public class OperationLogMetadataResolver {
         return rows.isEmpty() ? Map.of() : rows.get(0);
     }
 
+    /**
+     * 从映射或 Bean 读取一个已知属性，跳过标量、数组和集合。
+     *
+     * @param bean 请求或响应对象
+     * @param name 准备读取的白名单属性名
+     * @return 属性原值，不支持的对象或不可读属性返回 null
+     */
     static Object property(Object bean, String name) {
         if (bean == null || bean instanceof CharSequence || bean instanceof Number || bean instanceof Collection<?> || bean.getClass().isArray()) return null;
         if (bean instanceof Map<?, ?> map) return map.get(name);
@@ -204,17 +242,36 @@ public class OperationLogMetadataResolver {
         return wrapper.isReadableProperty(name) ? wrapper.getPropertyValue(name) : null;
     }
 
+    /**
+     * 将数字或字符内容转换为适合日志列的短文本。
+     *
+     * @param value 待提取的属性值
+     * @param limit 允许的最大字符数
+     * @return 去除首尾空白后的限长文本，空白和其他类型返回 null
+     */
     static String text(Object value, int limit) {
         if (!(value instanceof CharSequence) && !(value instanceof Number)) return null;
         String text = value.toString().strip();
         return text.isEmpty() ? null : text.substring(0, Math.min(limit, text.length()));
     }
 
+    /**
+     * 将目标标识限制在字母、数字、下划线和短横线范围内。
+     *
+     * @param value 原始主键或业务标识
+     * @return 通过格式检查的限长标识，无效时为空
+     */
     private static String identifier(Object value) {
         String text = text(value, 128);
         return text != null && text.matches("[A-Za-z0-9_-]{1,128}") ? text : null;
     }
 
+    /**
+     * 按优先顺序识别业务版本、修订序号或主键并附加对应标记。
+     *
+     * @param value 可能携带版本的响应或查询结果
+     * @return 用于日志展示的版本说明，未匹配时为空
+     */
     private static String version(Object value) {
         for (String key : List.of("versionNo", "businessVersion", "currentVersion", "revisionNo", "version", "modelVersion", "versionId", "revisionId")) {
             Object raw = property(value, key);
@@ -226,6 +283,12 @@ public class OperationLogMetadataResolver {
         return null;
     }
 
+    /**
+     * 根据编辑来源标识区分修订、发布快照和工作区。
+     *
+     * @param value 含 sourceType 和 sourceId 的对象或映射
+     * @return 包含来源类型与数字主键的说明，信息不足时为空
+     */
     private static String sourceVersion(Object value) {
         String id = identifier(property(value, "sourceId"));
         if (id == null || !id.matches("[0-9]{1,19}")) return null;
@@ -237,6 +300,12 @@ public class OperationLogMetadataResolver {
         };
     }
 
+    /**
+     * 按受支持资源类型选择允许查询的映射器和列。
+     *
+     * @param type 审计目标的资源类型
+     * @return 可用于查询元信息的固定配置，未知类型返回 null
+     */
     private Source source(String type) {
         if (type == null) return null;
         return switch (type) {
@@ -266,5 +335,12 @@ public class OperationLogMetadataResolver {
         };
     }
 
+    /**
+     * 审计查询白名单中的一项，所有列名均由服务端预先指定。
+     *
+     * @param mapper Mapper 在容器中的名称
+     * @param name 名称列，缺少时可为空
+     * @param version 版本列，缺少时可为空
+     */
     private record Source(String mapper, String name, String version) { }
 }

@@ -13,10 +13,7 @@ import java.util.HashSet;
 import java.util.Set;
 import java.util.regex.Pattern;
 
-/**
- * 规则模型变量解析器
- * 参考 rule-engine-web/src/views/test/RuleTest.vue 中 collectVarCodes 系列方法
- */
+/** 按设计器结构扫描输入与输出变量编码，供测试页与旧格式内容提取展示候选。脚本中的标识符只是静态线索，不代替稳定主键绑定。 */
 @Component
 public class RuleModelVarParser {
 
@@ -30,9 +27,7 @@ public class RuleModelVarParser {
             "if", "else", "for", "while", "return", "function"
     )));
 
-    /**
-     * 解析结果：输入变量代码集合、输出变量代码集合
-     */
+    /** 分别汇集规则读取与写入的变量编码，重复出现的编码只保留一次。 */
     @Data
     public static class ParseResult {
         /** 输入变量代码集合 */
@@ -42,10 +37,11 @@ public class RuleModelVarParser {
     }
 
     /**
-     * 解析规则模型的输入/输出变量代码
-     * @param modelJson 模型 JSON 字符串
-     * @param modelType 模型类型：TABLE/TREE/FLOW/RULE_SET/CROSS/CROSS_ADV/SCORE/SCORE_ADV/SCRIPT
-     * @return 解析结果
+     * 按规则类型选择解析策略，未知类型采用递归扫描。空模型返回空集合，解析异常时保留已收集的候选。
+     *
+     * @param modelJson 规则设计内容JSON
+     * @param modelType 规则设计器类型码
+     * @return 输入与输出变量编码集合
      */
     public ParseResult parse(String modelJson, String modelType) {
         ParseResult result = new ParseResult();
@@ -97,6 +93,12 @@ public class RuleModelVarParser {
 
     // ==================== 决策表 ====================
 
+    /**
+     * 从决策表各行的条件引用和动作赋值中区分读取字段与写入目标。
+     *
+     * @param model 当前设计器保存的模型对象
+     * @param result 累积输入与输出编码的解析结果
+     */
     private void parseTableModel(JSONObject model, ParseResult result) {
         // 从 rules 中提取
         JSONArray rules = model.getJSONArray("rules");
@@ -140,6 +142,12 @@ public class RuleModelVarParser {
 
     // ==================== 决策树 ====================
 
+    /**
+     * 遍历树节点与连线条件，汇集决策路径中使用的字段。
+     *
+     * @param model 当前设计器保存的模型对象
+     * @param result 累积输入与输出编码的解析结果
+     */
     private void parseTreeModel(JSONObject model, ParseResult result) {
         // 从 nodes 提取
         JSONArray nodes = model.getJSONArray("nodes");
@@ -159,6 +167,12 @@ public class RuleModelVarParser {
         extractFromConditionRoot(model.getJSONObject("conditionRoot"), result.getInputCodes());
     }
 
+    /**
+     * 递归分析子节点的判定表达式、结构化条件和动作目标。
+     *
+     * @param node 待遍历的节点及其嵌套配置
+     * @param result 累积输入与输出编码的解析结果
+     */
     private void extractFromTreeNode(JSONObject node, ParseResult result) {
         // varCode
         if (node.containsKey("varCode") && !node.getString("varCode").isEmpty()) {
@@ -181,6 +195,12 @@ public class RuleModelVarParser {
 
     // ==================== 决策流 ====================
 
+    /**
+     * 扫描决策流节点及路由连线，合并路径条件中的输入引用。
+     *
+     * @param model 当前设计器保存的模型对象
+     * @param result 累积输入与输出编码的解析结果
+     */
     private void parseFlowModel(JSONObject model, ParseResult result) {
         // 从 nodes 提取
         JSONArray nodes = model.getJSONArray("nodes");
@@ -200,6 +220,12 @@ public class RuleModelVarParser {
         extractFromConditionRoot(model.getJSONObject("conditionRoot"), result.getInputCodes());
     }
 
+    /**
+     * 从单个流程节点的变量配置、条件与嵌套动作收集引用。
+     *
+     * @param node 待遍历的节点及其嵌套配置
+     * @param result 累积输入与输出编码的解析结果
+     */
     private void extractFromFlowNode(JSONObject node, ParseResult result) {
         if (node.containsKey("varCode") && !node.getString("varCode").isEmpty()) {
             result.getInputCodes().add(node.getString("varCode"));
@@ -237,6 +263,12 @@ public class RuleModelVarParser {
 
     // ==================== 规则集 ====================
 
+    /**
+     * 分析规则集中各条规则的前置条件和执行动作。
+     *
+     * @param model 当前设计器保存的模型对象
+     * @param result 累积输入与输出编码的解析结果
+     */
     private void parseRuleSetModel(JSONObject model, ParseResult result) {
         JSONArray rules = model.getJSONArray("rules");
         if (rules == null) {
@@ -255,6 +287,12 @@ public class RuleModelVarParser {
 
     // ==================== 交叉表 ====================
 
+    /**
+     * 从交叉表行列维度与单元格操作数收集输入，并登记结果变量。
+     *
+     * @param model 当前设计器保存的模型对象
+     * @param result 累积输入与输出编码的解析结果
+     */
     private void parseCrossModel(JSONObject model, ParseResult result) {
         JSONObject rowVar = model.getJSONObject("rowVar");
         OperandDependencyCollector.collect(rowVar == null ? null : rowVar.getJSONObject("operand"), result.getInputCodes());
@@ -278,6 +316,12 @@ public class RuleModelVarParser {
 
     // ==================== 复杂交叉表 ====================
 
+    /**
+     * 解析复杂交叉表的分段条件、维度表达式与结果引用。
+     *
+     * @param model 当前设计器保存的模型对象
+     * @param result 累积输入与输出编码的解析结果
+     */
     private void parseCrossAdvModel(JSONObject model, ParseResult result) {
         // rowDimensions
         JSONArray rowDims = model.getJSONArray("rowDimensions");
@@ -314,6 +358,12 @@ public class RuleModelVarParser {
 
     // ==================== 评分卡 ====================
 
+    /**
+     * 收集评分项条件、积分表达式、总分及可选等级结果字段。
+     *
+     * @param model 当前设计器保存的模型对象
+     * @param result 累积输入与输出编码的解析结果
+     */
     private void parseScoreModel(JSONObject model, ParseResult result) {
         JSONArray items = model.getJSONArray("scoreItems");
         if (items != null) {
@@ -342,6 +392,12 @@ public class RuleModelVarParser {
 
     // ==================== 复杂评分卡 ====================
 
+    /**
+     * 从复杂评分卡各维度与评分规则分别收集输入和结果目标。
+     *
+     * @param model 当前设计器保存的模型对象
+     * @param result 累积输入与输出编码的解析结果
+     */
     private void parseScoreAdvModel(JSONObject model, ParseResult result) {
         JSONArray groups = model.getJSONArray("dimensionGroups");
         if (groups != null) {
@@ -385,6 +441,12 @@ public class RuleModelVarParser {
         collectScorecardLevel(model, result);
     }
 
+    /**
+     * 收集主维度及各分段取值、上下界操作数依赖。
+     *
+     * @param dim 复杂交叉表维度配置
+     * @param inputs 累计读取侧字段编码的集合
+     */
     private void collectAdvancedCrossDimensionOperands(JSONObject dim, Set<String> inputs) {
         OperandDependencyCollector.collect(dim.getJSONObject("operand"), inputs);
         JSONArray segments = dim.getJSONArray("segments");
@@ -397,6 +459,12 @@ public class RuleModelVarParser {
         }
     }
 
+    /**
+     * 仅在分级开启时将等级目标归入输出，将阈值结果操作数归入输入。
+     *
+     * @param model 当前设计器保存的模型对象
+     * @param result 累积输入与输出编码的解析结果
+     */
     private void collectScorecardLevel(JSONObject model, ParseResult result) {
         if (!ScorecardLevelCompiler.isEnabled(model)) return;
         JSONObject target = ScorecardLevelCompiler.getTarget(model);
@@ -409,6 +477,12 @@ public class RuleModelVarParser {
         }
     }
 
+    /**
+     * 递归访问容器中的操作数，补充单元格实际读取的字段。
+     *
+     * @param value 当前单元格配置或嵌套值
+     * @param inputs 累计读取侧字段编码的集合
+     */
     private void collectOperandValues(Object value, Set<String> inputs) {
         if (value instanceof JSONObject) {
             JSONObject object = (JSONObject) value;
@@ -422,6 +496,12 @@ public class RuleModelVarParser {
 
     // ==================== QL脚本 ====================
 
+    /**
+     * 合并脚本声明的输入字段和正文中的候选标识符，结果用于静态提示。
+     *
+     * @param model 当前设计器保存的模型对象
+     * @param result 累积输入与输出编码的解析结果
+     */
     private void parseScriptModel(JSONObject model, ParseResult result) {
         // inputVars
         JSONArray inputVars = model.getJSONArray("inputVars");
@@ -440,10 +520,22 @@ public class RuleModelVarParser {
 
     // ==================== 兜底解析 ====================
 
+    /**
+     * 未识别的模型类型从根对象递归查找通用条件和动作。
+     *
+     * @param model 当前设计器保存的模型对象
+     * @param result 累积输入与输出编码的解析结果
+     */
     private void parseFallback(JSONObject model, ParseResult result) {
         recursiveExtract(model, result);
     }
 
+    /**
+     * 沿嵌套对象和数组兼容提取旧版表达式与动作字段。
+     *
+     * @param obj 当前递归位置的JSON值
+     * @param result 累积输入与输出编码的解析结果
+     */
     private void recursiveExtract(JSONObject obj, ParseResult result) {
         if (obj == null) return;
         for (String key : obj.keySet()) {
@@ -491,7 +583,10 @@ public class RuleModelVarParser {
     // ==================== 辅助方法 ====================
 
     /**
-     * 从 conditions 数组提取变量代码
+     * 识别旧版条件数组中的变量字段，并兼容从比较表达式左侧读取标识符。
+     *
+     * @param conditions 按顺序保存的条件条目
+     * @param codes 接收去重变量编码的集合
      */
     private void extractFromConditions(JSONArray conditions, Set<String> codes) {
         if (conditions == null) return;
@@ -513,7 +608,10 @@ public class RuleModelVarParser {
     }
 
     /**
-     * 从 conditionRoot 递归提取变量代码
+     * 从条件树递归收集叶子变量及表达式中出现的字段。
+     *
+     * @param root 当前条件组或叶子
+     * @param codes 接收去重变量编码的集合
      */
     private void extractFromConditionRoot(JSONObject root, Set<String> codes) {
         if (root == null) return;
@@ -541,7 +639,10 @@ public class RuleModelVarParser {
     }
 
     /**
-     * 从 actionData 数组提取变量代码
+     * 区分动作的赋值目标与值来源，递归检查分支和循环，旧式函数参数须有明确变量引用。
+     *
+     * @param actionData 动作配置数组
+     * @param result 累积输入与输出编码的解析结果
      */
     private void extractFromActionData(JSONArray actionData, ParseResult result) {
         if (actionData == null) return;
@@ -640,18 +741,33 @@ public class RuleModelVarParser {
         }
     }
 
+    /**
+     * 将非空编码加入结果集合，重复编码由集合去重。
+     *
+     * @param code 识别出的变量编码
+     * @param codes 接收去重变量编码的集合
+     */
     private void addCode(String code, Set<String> codes) {
         if (code != null && !code.isEmpty()) {
             codes.add(code);
         }
     }
 
+    /**
+     * 在兼容函数实参数组时区分显式变量引用与普通文本。
+     *
+     * @param ref 同一实参位置的引用描述
+     * @return 是否保存了变量主键
+     */
     private boolean hasExplicitArgRef(JSONObject ref) {
         return ref != null && (ref.getLong("_varId") != null || ref.getLong("varId") != null);
     }
 
     /**
-     * 从条件表达式字符串中提取变量名
+     * 从条件表达式中提取非关键字标识符，追加到候选集合。
+     *
+     * @param expr 待扫描的条件表达式
+     * @param codes 接收去重变量编码的集合
      */
     private void extractFromExpr(String expr, Set<String> codes) {
         if (expr == null || expr.isEmpty()) return;
@@ -668,7 +784,10 @@ public class RuleModelVarParser {
     }
 
     /**
-     * 提取 condition 对象中的变量（可能是字符串或对象）
+     * 对字符串条件和结构化条件树分别执行相应的变量扫描。
+     *
+     * @param cond 待检查的条件文本或条件对象
+     * @param codes 接收去重变量编码的集合
      */
     private void extractConditionObj(Object cond, Set<String> codes) {
         if (cond == null) return;
@@ -680,7 +799,10 @@ public class RuleModelVarParser {
     }
 
     /**
-     * 从脚本内容中提取所有标识符（过滤关键字）
+     * 扫描脚本中的标识符并过滤语言关键字，作为后续字段分析的候选。
+     *
+     * @param script 待扫描的脚本正文
+     * @param codes 接收去重变量编码的集合
      */
     private void extractIdentifiers(String script, Set<String> codes) {
         if (script == null || script.isEmpty()) return;
@@ -694,7 +816,10 @@ public class RuleModelVarParser {
     }
 
     /**
-     * 判断字符串是否是字符串字面量
+     * 在分析赋值右侧前识别首尾为同类引号的文本，避免把字面量当作变量。
+     *
+     * @param s 候选表达式文本
+     * @return 是否符合单引号或双引号字面量的外形
      */
     private boolean isStringLiteral(String s) {
         if (s == null || s.length() < 2) return false;
@@ -704,7 +829,10 @@ public class RuleModelVarParser {
     }
 
     /**
-     * 判断字符串是否是合法标识符
+     * 校验旧条件左侧是否为简单标识符，排除数字开头和复合表达式。
+     *
+     * @param s 待检查的候选编码
+     * @return 是否符合简单变量名格式
      */
     private boolean isIdentifier(String s) {
         if (s == null || s.isEmpty()) return false;
@@ -712,7 +840,10 @@ public class RuleModelVarParser {
     }
 
     /**
-     * 从表达式中找到操作符的位置（用于兼容旧格式 "var > 5"）
+     * 兼容旧版比较表达式，查找可用于截取左值的运算符。
+     *
+     * @param expr 待扫描的条件表达式
+     * @return 运算符起始下标，未找到时为负一
      */
     private int findOperatorIndex(String expr) {
         if (expr == null) return -1;

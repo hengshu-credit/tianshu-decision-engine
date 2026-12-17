@@ -15,9 +15,17 @@ import java.util.List;
  */
 final class IntervalValidator {
 
+    /**
+     * 限制实例化，交叉表和评分卡复用静态区间校验。
+     */
     private IntervalValidator() {
     }
 
+    /**
+     * 分维度校验交叉表区间，避免将不同维度的分段互相比较。
+     *
+     * @param dimensions 一组行维度或列维度
+     */
     static void validateDimensionRanges(JSONArray dimensions) {
         if (dimensions == null) return;
         for (int i = 0; i < dimensions.size(); i++) {
@@ -28,6 +36,13 @@ final class IntervalValidator {
         }
     }
 
+    /**
+     * 收集可在编译期确定的数字或日期端点，跳过动态边界后检查顺序和重叠。
+     *
+     * @param segments 单个维度的分段列表
+     * @param scope 诊断用的维度位置
+     * @param dimensionType 维度声明类型
+     */
     static void validateRangeSegments(JSONArray segments, String scope, String dimensionType) {
         if (segments == null) return;
         List<Interval> intervals = new ArrayList<>();
@@ -50,6 +65,12 @@ final class IntervalValidator {
         validate(intervals, scope);
     }
 
+    /**
+     * 校验评分卡等级阈值，所有端点须为数字，区间按左闭右开处理。
+     *
+     * @param thresholds 按设计顺序排列的阈值定义
+     * @throws IllegalArgumentException 端点非法、区间为空或存在重叠
+     */
     static void validateThresholds(JSONArray thresholds) {
         if (thresholds == null) return;
         List<Interval> intervals = new ArrayList<>();
@@ -66,6 +87,13 @@ final class IntervalValidator {
         validate(intervals, "阈值");
     }
 
+    /**
+     * 先排除逆序和空区间，再两两检查交叠。相同端点仅允许双闭区间。
+     *
+     * @param intervals 同一维度或阈值组内可比较的区间
+     * @param scope 诊断使用的位置说明
+     * @throws IllegalArgumentException 区间无效或重叠
+     */
     private static void validate(List<Interval> intervals, String scope) {
         for (Interval interval : intervals) {
             int comparison = interval.lower.compareTo(interval.upper);
@@ -83,6 +111,13 @@ final class IntervalValidator {
         }
     }
 
+    /**
+     * 判断两个区间是否相交，共用端点时要求两侧都包含该点。
+     *
+     * @param left 第一个区间
+     * @param right 第二个区间
+     * @return 存在共同取值时为 true
+     */
     private static boolean overlaps(Interval left, Interval right) {
         if (left.upper.compareTo(right.lower) < 0 || right.upper.compareTo(left.lower) < 0) return false;
         if (left.upper.compareTo(right.lower) == 0) return left.rightClosed && right.leftClosed;
@@ -90,11 +125,24 @@ final class IntervalValidator {
         return true;
     }
 
+    /**
+     * 在编译期提取可直接比较的常量边界。
+     *
+     * @param operand 结构化边界操作数
+     * @param legacyValue 缺少操作数时采用的旧版值
+     * @return 常量文本，动态表达式返回 null
+     */
     private static String staticValue(JSONObject operand, String legacyValue) {
         if (operand == null) return legacyValue;
         return "LITERAL".equals(operand.getString("kind")) ? operand.getString("value") : null;
     }
 
+    /**
+     * 将阈值或端点按十进制精确解析。
+     *
+     * @param value 待解析文本
+     * @return 十进制数，空白或格式错误时为 null
+     */
     private static BigDecimal numberValue(String value) {
         if (value == null || value.trim().isEmpty()) return null;
         try {
@@ -104,10 +152,23 @@ final class IntervalValidator {
         }
     }
 
+    /**
+     * 为区间顺序和重叠检查统一端点的比较尺度。
+     *
+     * @param value 端点文本
+     * @param dateInterval 是否按日期时间解析
+     * @return 数值或毫秒时间戳，无法解析时为 null
+     */
     static BigDecimal comparableValue(String value, boolean dateInterval) {
         return dateInterval ? dateValue(value) : numberValue(value);
     }
 
+    /**
+     * 优先识别至少十位的整数时间戳，其余输入按完整日期格式严格解析。
+     *
+     * @param value 日期或时间戳文本
+     * @return 毫秒数，解析失败时为 null
+     */
     private static BigDecimal dateValue(String value) {
         if (value == null || value.trim().isEmpty()) return null;
         String trimmed = value.trim();
@@ -130,6 +191,12 @@ final class IntervalValidator {
         return null;
     }
 
+    /**
+     * 判断是否需要按时间顺序比较分段。
+     *
+     * @param valueType 维度或端点声明类型
+     * @return 属于支持的日期时间类型时为 true
+     */
     private static boolean isDateType(String valueType) {
         if (valueType == null) return false;
         String normalized = valueType.trim().toUpperCase();
@@ -138,6 +205,12 @@ final class IntervalValidator {
                 || "LOCALDATETIME".equals(normalized);
     }
 
+    /**
+     * 统一开闭区间标记，与脚本生成采用相同的缺省边界。
+     *
+     * @param rangeBoundary 原始边界标记
+     * @return 合法标记，缺失或非法时为左闭右开
+     */
     private static String normalizeBoundary(String rangeBoundary) {
         if ("[)".equals(rangeBoundary) || "()".equals(rangeBoundary)
                 || "[]".equals(rangeBoundary) || "(]".equals(rangeBoundary)) {
@@ -146,6 +219,9 @@ final class IntervalValidator {
         return "[)";
     }
 
+    /**
+     * 可在编译期比较的区间，保留端点的开闭属性及原始序号，便于报告越界和重叠位置。
+     */
     private static final class Interval {
         private final BigDecimal lower;
         private final BigDecimal upper;
@@ -153,6 +229,14 @@ final class IntervalValidator {
         private final boolean rightClosed;
         private final int index;
 
+        /**
+         * 保存可比较端点及开闭信息，保留原下标供诊断定位。
+         *
+         * @param lower 下界
+         * @param upper 上界
+         * @param boundary 两端开闭标记
+         * @param index 从一开始的原始区间序号
+         */
         private Interval(BigDecimal lower, BigDecimal upper, String boundary, int index) {
             this.lower = lower;
             this.upper = upper;

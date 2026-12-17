@@ -9,8 +9,19 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
-/** 已受理订单使用当时的输出绑定和模板。调度快照不保存请求头值和请求参数。 */
+/**
+ * 冻结开放接口返回给调用方的字段及追踪设置，供异步查单和恢复时还原。
+ *
+ * @param config 接单时序列化的响应配置
+ * @param outputs 输出引用身份到原始结果路径的映射
+ */
 public record OpenOrderResponse(String config, Map<String,String> outputs) {
+    /**
+     * 仅保留重建对外响应所需的配置和输出路径，避免后续发布改变已接订单的响应。
+     *
+     * @param resolved 当前请求已经解析的开放接口契约
+     * @return 可随执行订单持久化的响应快照文本
+     */
     public static String freeze(OpenApiContractService.ResolvedContract resolved) {
         var contract = resolved.getContract();
         var response = new OpenApiContract();
@@ -23,6 +34,12 @@ public record OpenOrderResponse(String config, Map<String,String> outputs) {
         return CanonicalJson.write(new OpenOrderResponse(CanonicalJson.write(response), resolved.getOutputReferences()));
     }
 
+    /**
+     * 从原接单记录重建响应契约。缺失或损坏时提示核实原回执，不使用当前版本替代。
+     *
+     * @param frozen 由 freeze 写入的快照文本
+     * @return 仅供渲染响应使用的契约和输出字段映射
+     */
     public static OpenApiContractService.ResolvedContract restore(String frozen) {
         try {
             var snapshot = CanonicalJson.readSnapshot(frozen, OpenOrderResponse.class);
@@ -34,7 +51,15 @@ public record OpenOrderResponse(String config, Map<String,String> outputs) {
         }
     }
 
-    /** 通用查单保留轮询协议，业务结果严格采用开放接口的 data 投影。 */
+    /**
+     * 保留通用轮询接口的状态和追踪号，成功时只把原开放接口允许展示的 data 内容放入结果。
+     *
+     * @param frozen 原订单冻结的开放接口响应快照
+     * @param result 内部保存的完整执行结果
+     * @param trace 原接单的根追踪号
+     * @param renderer 按开放接口约定渲染结果的组件
+     * @return 调用方可见的执行状态和业务结果
+     */
     public static RuleResult project(String frozen, RuleResult result, String trace, OpenResponseRenderer renderer) {
         var resolved = restore(frozen);
         var visible = new RuleResult();

@@ -26,6 +26,17 @@ import java.util.function.BiFunction;
 @Configuration
 @Profile("sdk")
 public class SdkRuntimeConfiguration {
+    /**
+     * 在 sdk 模式启动同步、订阅和心跳。项目凭据还须校验白名单规则可在本机执行且归属匹配，失败时关闭客户端。
+     *
+     * @param env 提供服务地址、项目身份和 SDK 选项的环境
+     * @param redis 订阅项目和全局变更的连接工厂
+     * @param context 供本机函数查找 Spring Bean 的容器
+     * @param reporterProvider 开启日志时按需提供的上报器
+     * @return 已启动且关闭时由容器释放的客户端
+     * @throws IllegalArgumentException 项目身份无效或与规则归属冲突
+     * @throws IllegalStateException 允许列表包含不可本机执行的规则
+     */
     @Bean(destroyMethod = "close")
     public RuleEngineClient sdkClient(Environment env, RedisConnectionFactory redis, ApplicationContext context,
                                       ObjectProvider<ExecutionLogReporter> reporterProvider) {
@@ -76,12 +87,28 @@ public class SdkRuntimeConfiguration {
         }
     }
 
+    /**
+     * 根据已配置的构建器实例化客户端，启动和规则校验由调用方完成。
+     *
+     * @param builder 已设置认证、订阅和执行选项的构建器
+     * @return 尚未启动的客户端
+     */
     RuleEngineClient createClient(RuleEngineClient.Builder builder) { return builder.build(); }
 
+    /**
+     * 本机 SDK 运行模式下的 Kafka 日志配置，按项目身份和主题装配上报器及可选 HTTP 补报。
+     */
     @Configuration(proxyBeanMethods = false)
     @Profile("sdk")
     @ConditionalOnProperty(name = "SDK_LOG_REPORT_TRANSPORT", havingValue = "KAFKA")
     static class KafkaLogConfiguration {
+        /**
+         * 仅在开启 Kafka 上报且未提供自定义上报器时创建，按配置启用 HTTP 补报。
+         *
+         * @param env 提供项目 ID、主题和补报凭据的环境
+         * @param template 发送执行日志消息的 Kafka 模板
+         * @return 由容器管理关闭的日志上报器
+         */
         @Bean(destroyMethod = "close")
         @ConditionalOnMissingBean(ExecutionLogReporter.class)
         @ConditionalOnProperty(name = "SDK_LOG_REPORT_ENABLED", havingValue = "true")
@@ -97,11 +124,24 @@ public class SdkRuntimeConfiguration {
         }
     }
 
+    /**
+     * 将 SDK 的逐请求执行方法绑定到运行时控制器。
+     *
+     * @param client 已同步规则和函数的本机客户端
+     * @return 接受规则编码和执行请求、返回规则结果的函数
+     */
     @Bean
     public BiFunction<String, com.hengshucredit.rule.model.RuleExecutionRequest, RuleResult> sdkExecutor(RuleEngineClient client) {
         return client::executeRequest; // 在本进程执行已拉取脚本，绝不转发到服务端 execute。
     }
 
+    /**
+     * 创建就绪检查。项目模式逐项核对白名单中的本地规则，全局密钥模式跳过此项检查。
+     *
+     * @param client 用于检查缓存规则的 SDK
+     * @param env 提供鉴权方式和允许列表的环境
+     * @return 在规则缺失或依赖服务端执行时报 DOWN 的项目健康指标
+     */
     @Bean
     public HealthIndicator sdkRulesHealthIndicator(RuleEngineClient client, Environment env) {
         boolean globalAccess = ClientAuthConfig.GLOBAL_KEY.equalsIgnoreCase(
@@ -111,6 +151,13 @@ public class SdkRuntimeConfiguration {
                 ? Health.up().build() : Health.down().build();
     }
 
+    /**
+     * 在启动校验和健康检查时确认规则已缓存且无需服务端执行。
+     *
+     * @param client 提供规则元数据的本机客户端
+     * @param code 待检查的规则编码
+     * @return 缓存中存在可本机执行的规则时为 true
+     */
     private static boolean executable(RuleEngineClient client, String code) {
         var rule = client.getRuleInfo(code);
         return rule != null && !rule.isRequiresServerExecution();

@@ -6,17 +6,29 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
 
+/** 声明控制台菜单和动作权限目录，供账户初始化、登录目录同步及授权页面按同一编码识别权限。 */
 public final class ConsolePermissionCodes {
 
     private static final List<PermissionDefinition> CATALOG = buildCatalog();
 
+    /** 通过静态目录查询权限，无需为每次请求重新创建实例。 */
     private ConsolePermissionCodes() {
     }
 
+    /**
+     * 读取已构建的菜单和操作定义。
+     *
+     * @return 按目录顺序保存的权限定义集合
+     */
     public static List<PermissionDefinition> catalog() {
         return CATALOG;
     }
 
+    /**
+     * 从目录提取所有有效编码并去重。
+     *
+     * @return 保持声明顺序的只读权限编码集合
+     */
     public static Set<String> allCodes() {
         LinkedHashSet<String> codes = new LinkedHashSet<>();
         for (PermissionDefinition definition : CATALOG) {
@@ -25,6 +37,11 @@ public final class ConsolePermissionCodes {
         return Collections.unmodifiableSet(codes);
     }
 
+    /**
+     * 汇总通用业务模块、系统管理和内置资源权限。
+     *
+     * @return 用于同步数据库权限表的完整目录
+     */
     private static List<PermissionDefinition> buildCatalog() {
         List<PermissionDefinition> definitions = new ArrayList<>();
         definitions.add(new PermissionDefinition("ledger:view", "查看台账记录", "台账记录", "MENU", "/ledger", 80));
@@ -92,6 +109,15 @@ public final class ConsolePermissionCodes {
         return Collections.unmodifiableList(definitions);
     }
 
+    /**
+     * 为治理资源添加查看、编辑、送审等动作，上传和下载能力按模块区分。
+     *
+     * @param definitions 接收权限元数据的有序目录
+     * @param code 业务模块前缀
+     * @param name 资源展示名称
+     * @param menuPath 查看权限对应的控制台路径
+     * @param order 该组权限的排序起点
+     */
     private static void addGovernedResource(List<PermissionDefinition> definitions,
                                             String code,
                                             String name,
@@ -121,6 +147,14 @@ public final class ConsolePermissionCodes {
         definitions.add(new PermissionDefinition(code + ":approve", "审批管理", name, "ACTION", null, order + 7));
     }
 
+    /**
+     * 分开登记查看脱敏凭据、查看原文、轮换及其他操作，项目凭据额外登记令牌和机构授权能力。
+     *
+     * @param definitions 接收权限元数据的有序目录
+     * @param module 项目或机构鉴权模块前缀
+     * @param group 权限分组名称
+     * @param order 该组权限的排序起点
+     */
     private static void addAuth(List<PermissionDefinition> definitions, String module, String group, int order) {
         String[][] actions = {{"view", "查看脱敏配置"}, {"create", "新增鉴权"}, {"edit", "修改鉴权"},
                 {"delete", "删除鉴权"}, {"reveal", "查看完整凭据"}, {"rotate", "更换密钥"}, {"status", "启用或停用鉴权"}};
@@ -136,6 +170,16 @@ public final class ConsolePermissionCodes {
         }
     }
 
+    /**
+     * 一项可同步至控制台权限表的目录定义。
+     *
+     * @param code 唯一权限编码
+     * @param name 面向授权人的权限名称
+     * @param group 展示分组
+     * @param type MENU 为菜单，ACTION 为动作
+     * @param menuPath 菜单路由，操作权限可为空
+     * @param sortOrder 目录内的展示次序
+     */
     public record PermissionDefinition(String code,
                                        String name,
                                        String group,

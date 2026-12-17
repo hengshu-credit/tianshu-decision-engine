@@ -30,11 +30,8 @@ public class QLExpressEngine {
 
     private static final int MAX_PREPARED_SCRIPTS = 1024;
     /*
-     * Keep QLExpress' null-pointer protection disabled deliberately.  With
-     * avoidNullPointer=true, an unknown function or a null field access can be
-     * converted to a silent null result, which hides a bad rule/function
-     * configuration.  Missing values are handled only by the registered
-     * comparison operators and by the function implementation itself.
+     * 保持 avoidNullPointer 关闭，避免未知函数或空对象字段访问被静默转换成 null，
+     * 从而掩盖配置错误。缺失值交给已注册的比较运算符和函数实现处理。
      */
     private static final QLOptions NORMAL_OPTIONS = QLOptions.builder()
             .traceExpression(false)
@@ -50,7 +47,7 @@ public class QLExpressEngine {
             .polluteUserContext(true).traceExpression(true).avoidNullPointer(false).build();
     private final Express4Runner runner;
     private final Map<String, PreparedEntry> preparedScripts = new ConcurrentHashMap<>();
-    // Guarded by preparedScripts; cache hits only set the entry's second-chance bit.
+    // 队列变更由 preparedScripts 锁保护，缓存命中只更新条目的近期访问标记。
     private final Deque<PreparedEntry> preparationOrder = new ArrayDeque<>();
 
     /** 创建启用标准函数白名单的执行器，同时注册内置函数、缺失值运算和决策表冲突处理。 */
@@ -76,6 +73,9 @@ public class QLExpressEngine {
         registerDecisionTableFunctions();
     }
 
+    /**
+     * 注册决策表 UNIQUE 冲突入口，将脚本传入的行号转为可定位的异常，兼容无参数的旧脚本。
+     */
     private void registerDecisionTableFunctions() {
         runner.addFunction("UNIQUE_HIT_POLICY_MATCHED_MULTIPLE_RULES", (context, parameters) -> {
             // 无参数调用兼容已发布的历史脚本。
@@ -206,8 +206,20 @@ public class QLExpressEngine {
         return executeInternal(script, null, context, trace, request);
     }
 
+    /** 执行规则并按参数类型选择可回写的映射上下文或对象字段访问。退出时自动恢复外层请求作用域。
+     *
+     * @param prepared 本引擎所属的预解析句柄，缺省时准备源码
+     * @param source 未传入句柄时使用的 QL 源码
+     * @param context 本次执行的参数映射或 Java 对象
+     * @param trace 是否采集表达式追踪
+     * @param request 本次请求的保护字段及运行时作用域
+     * @return 包含业务值、耗时或执行诊断的结果
+     * @throws ExecutionCapacityException 底层资源容量不足
+     * @throws RuleTerminationSignal 脚本要求结束整个规则调用链
+     * @throws RuleSuspensionSignal 请求需要挂起等待外部处理
+     */
     @SuppressWarnings("unchecked")
-    /**
+    /*
      * 源码和预解析句柄共用的执行路径。绑定参数后复查常量与引擎字段的写入限制，
      * 执行完成再核对常量值。异常分支须区分控制信号、容量拒绝与业务诊断。
      */
@@ -287,6 +299,15 @@ public class QLExpressEngine {
         private final Set<String> functionNames;
         private final RuntimeException preparationFailure;
 
+        /**
+         * 缓存同一份源码的解析产物及静态分析结果，失败时保留原异常。
+         *
+         * @param owner 唯一可执行该句柄的引擎
+         * @param loaded 可执行的解析缓存，准备失败时为空
+         * @param assignmentRoots 静态识别到的赋值根字段
+         * @param functionNames 脚本可能调用的外部函数名
+         * @param preparationFailure 准备异常，成功时为 null
+         */
         private PreparedScript(QLExpressEngine owner, LoadedParseCache loaded, Set<String> assignmentRoots,
                                Set<String> functionNames, RuntimeException preparationFailure) {
             this.owner = owner;
@@ -305,22 +326,41 @@ public class QLExpressEngine {
             return functionNames;
         }
 
+        /**
+         * 返回句柄前检查准备阶段是否成功，失败时重新抛出已缓存的异常。
+         *
+         * @return 可执行的当前句柄
+         */
         private PreparedScript requireValid() {
             if (preparationFailure != null) throw preparationFailure;
             return this;
         }
     }
 
+    /**
+     * 脚本预解析缓存条目，保存源码和准备结果，以近期访问标记参与淘汰。
+     */
     private static final class PreparedEntry {
         private final String source;
         private final PreparedScript script;
         private volatile boolean recentlyUsed;
 
+        /**
+         * 将源码键与准备结果放在同一条目中，供索引和淘汰队列共用。
+         *
+         * @param source 缓存键使用的脚本原文
+         * @param script 已准备的句柄或准备失败记录
+         */
         private PreparedEntry(String source, PreparedScript script) {
             this.source = source;
             this.script = script;
         }
 
+        /**
+         * 命中缓存时标为近期使用，为下一轮淘汰保留一次机会。
+         *
+         * @return 校验通过的脚本句柄
+         */
         private PreparedScript access() {
             recentlyUsed = true;
             return script.requireValid();
@@ -332,6 +372,13 @@ public class QLExpressEngine {
         return runner;
     }
 
+    /**
+     * 从引擎包装异常中还原受控终止或挂起信号，普通异常留给执行结果处理。
+     *
+     * @param error 脚本执行时捕获的异常
+     * @throws RuleTerminationSignal 调用链应提前结束
+     * @throws RuleSuspensionSignal 执行需要挂起
+     */
     private static void rethrowControlledTermination(Throwable error) {
         Throwable current = error;
         while (current != null) {

@@ -19,14 +19,28 @@ final class TransferResourceComparison {
             "authApiConfig", "asyncPollConfig", "asyncCallbackConfig", "conditionConfig", "executionConfig",
             "payloadCaptureConfig", "openApiConfigJson", "inputSchemaJson", "outputSchemaJson");
 
+    /**
+     * 限制实例化，资源预检与执行共用配置差异判断。
+     */
     private TransferResourceComparison() { }
 
+    /**
+     * 按实际目标接口重建专属计费编码和自动生成的说明。
+     *
+     * @param config 资源业务配置
+     * @param targetApi 重新绑定后的 API 主键
+     */
     static void rebindApiBilling(Map<String,Object> config, long targetApi) {
         config.put("billingCode", "API_" + targetApi);
         if (config.get("description") instanceof String text)
             config.put("description", com.hengshucredit.rule.server.service.RuleBillingService.rebindApiBillingDescription(text, targetApi));
     }
 
+    /**
+     * 根据函数当前实现方式移除不参与比较的其他实现残留字段。
+     *
+     * @param config 资源业务配置
+     */
     static void removeInactiveFunctionFields(Map<String, Object> config) {
         if ("SCRIPT".equals(config.get("implType"))) {
             config.remove("implClass"); config.remove("implMethod"); config.remove("implBeanName");
@@ -37,12 +51,28 @@ final class TransferResourceComparison {
         }
     }
 
+    /**
+     * 同时检查变量声明类型与常量身份，禁止常量和普通输入相互复用。
+     *
+     * @param source 源资源配置
+     * @param target 目标资源配置
+     * @return 类型非空、类型值相同且来源类别兼容时为 true
+     */
     static boolean sameVariableType(Map<String, Object> source, Map<String, Object> target) {
         Object type = source.get("varType");
         return type instanceof String text && !text.isBlank() && type.equals(target.get("varType"))
                 && Objects.equals("CONSTANT".equals(source.get("varSource")), "CONSTANT".equals(target.get("varSource")));
     }
 
+    /**
+     * 区分停用、类型不兼容、凭据待复核和配置差异，仅公开信息足够时判为相同。
+     *
+     * @param type 迁移资源类型
+     * @param source 源资源配置
+     * @param target 目标资源配置
+     * @param effectiveStatus 资源生效状态
+     * @return 冲突类别或 IDENTICAL
+     */
     static String conflict(TransferResourceType type, Map<String, Object> source, Map<String, Object> target,
                            String effectiveStatus) {
         if (!"ACTIVE".equals(effectiveStatus)) return "INACTIVE";
@@ -54,6 +84,16 @@ final class TransferResourceComparison {
                 ? "IDENTICAL" : "CONFIG_CONFLICT";
     }
 
+    /**
+     * 确认模型原文件相同后排除存储位置差异，再按普通资源规则判断。
+     *
+     * @param type 迁移资源类型
+     * @param source 源资源配置
+     * @param target 目标资源配置
+     * @param status 业务表状态值
+     * @param file 包中独立校验的模型二进制组件
+     * @return 按目标生效状态和业务配置确定的冲突类别
+     */
     static String conflict(TransferResourceType type, Map<String,Object> source, Map<String,Object> target, String status,
                            com.hengshucredit.rule.server.artifact.DecisionArtifactPackage.Component file) {
         if (type != TransferResourceType.MODEL || !TransferProjectUpdate.sameModelFile(target, file))
@@ -67,7 +107,17 @@ final class TransferResourceComparison {
         return conflict(type, left, right, status);
     }
 
-    /** 现场连接切换会显式提供密码或鉴权内容；以治理写入使用的归一化和密文摘要核对。 */
+    /**
+     * 现场连接切换会显式提供密码或鉴权内容；以治理写入使用的归一化和密文摘要核对。
+     *
+     * @param type 迁移资源类型
+     * @param incoming 按目标身份改写后的导入配置
+     * @param current 当前目标配置
+     * @param effective 目标环境带有受保护内容的生效快照
+     * @param adapters 治理适配器注册表
+     * @param file 包中独立校验的模型二进制组件
+     * @return 本机凭据与业务配置的最终冲突结论
+     */
     static String importConflict(TransferResourceType type, Map<String,Object> incoming, Map<String,Object> current,
                                  com.hengshucredit.rule.server.governance.ResourceSnapshot effective,
                                  com.hengshucredit.rule.server.governance.GovernedResourceAdapterRegistry adapters,
@@ -95,12 +145,27 @@ final class TransferResourceComparison {
         return conflict(type, desired, target, effective.effectiveStatus());
     }
 
+    /**
+     * 判断是否可复用启用的目标，变量按类型和常量身份检查，其他类型要求配置一致。
+     *
+     * @param type 迁移资源类型
+     * @param source 源资源配置
+     * @param target 目标资源配置
+     * @param effectiveStatus 资源生效状态
+     * @return 本次可以复用目标资源时为 true
+     */
     static boolean reusable(TransferResourceType type, Map<String, Object> source, Map<String, Object> target,
                             String effectiveStatus) {
         return "ACTIVE".equals(effectiveStatus) && (type == TransferResourceType.VARIABLE
                 ? sameVariableType(source, target) : "IDENTICAL".equals(conflict(type, source, target, effectiveStatus)));
     }
 
+    /**
+     * 从公开状态标记判断是否存在需要复核的受保护配置。
+     *
+     * @param config 资源业务配置
+     * @return 至少一个敏感字段已配置时为 true
+     */
     private static boolean configuredSecrets(Map<String, Object> config) {
         return config.get("_secretConfigured") instanceof Map<?, ?> secrets && secrets.values().stream().anyMatch(Boolean.TRUE::equals);
     }
@@ -109,6 +174,14 @@ final class TransferResourceComparison {
             "objectLabel","funcCode","funcName","varCode","varLabel","apiCode","apiName","datasourceCode","datasourceName","fieldName","fieldType",
             "varType","varSource","scope","modelType","modelFormat","modelDigest","returnType","dbType","status","implType","environment");
 
+    /**
+     * 比较整理后的字段，忽略内部迁移标记，按字段名顺序生成安全的差异展示。
+     *
+     * @param type 迁移资源类型
+     * @param source 源资源配置
+     * @param target 目标资源配置
+     * @return 含来源与目标脱敏值的差异列表
+     */
     static List<Map<String,Object>> reviewValues(TransferResourceType type,Map<String,Object> source,Map<String,Object> target) {
         var proposed=normalize(type,source);
         var current=normalize(type,target);
@@ -122,6 +195,13 @@ final class TransferResourceComparison {
         return rows;
     }
 
+    /**
+     * 对允许的普通字段展示文本，复杂配置和连接信息仅返回摘要前缀。
+     *
+     * @param key 配置属性名
+     * @param value 待检查的字段值
+     * @return 适合预检页面的文本值
+     */
     private static String reviewValue(String key,Object value) {
         if(value==null) return "未配置";
         if(REVIEW_TEXT.contains(key) || value instanceof Boolean || value instanceof Number)
@@ -130,6 +210,14 @@ final class TransferResourceComparison {
         return "已配置 · " + com.hengshucredit.rule.server.artifact.Sha256Digests.text(CanonicalJson.write(value)).substring(0,12);
     }
 
+    /**
+     * 比对整理后的字段并区分缺失属性与显式空值。
+     *
+     * @param type 迁移资源类型
+     * @param from 原配置
+     * @param to 新配置
+     * @return 按名称排序的差异字段列表
+     */
     static List<String> differences(TransferResourceType type, Map<String,Object> from, Map<String,Object> to) {
         var left = normalize(type, from);
         var right = normalize(type, to);
@@ -139,6 +227,13 @@ final class TransferResourceComparison {
                 || !CanonicalJson.write(left.get(key)).equals(CanonicalJson.write(right.get(key)))).toList();
     }
 
+    /**
+     * 在副本中去除环境身份和审计元数据，按资源类型整理子字段结构、嵌套 JSON、模型文件与价格。
+     *
+     * @param type 迁移资源类型
+     * @param input 原始业务快照
+     * @return 保留业务语义的可比配置
+     */
     static Map<String, Object> normalize(TransferResourceType type, Map<String, Object> input) {
         Map<String, Object> config = TransferBundle.copyConfiguration(input);
         if (type == TransferResourceType.MODEL && config.get("modelContent") instanceof String content) {
@@ -193,11 +288,22 @@ final class TransferResourceComparison {
         return config;
     }
 
+    /**
+     * 从待比较的实体移除元数据，并解析已声明的 JSON 属性。
+     *
+     * @param value 原地整理的字段映射
+     */
     private static void entity(Map<String, Object> value) {
         METADATA.forEach(value::remove);
         for (String key : JSON_FIELDS) normalizeJsonField(value, key);
     }
 
+    /**
+     * 仅将能解析成对象或数组的文本还原为结构化内容，保留普通模板原文。
+     *
+     * @param value 待整理的配置映射
+     * @param key JSON 属性名
+     */
     private static void normalizeJsonField(Map<String, Object> value, String key) {
         if (value.get(key) instanceof String text) {
             try {
@@ -207,6 +313,13 @@ final class TransferResourceComparison {
         }
     }
 
+    /**
+     * 清除子记录的本地归属和元数据，进一步解析指定的嵌套表达式。
+     *
+     * @param value 待处理子项列表
+     * @param ownerKey 指向所属实体的属性名
+     * @param jsonFields 需额外解析的 JSON 属性名
+     */
     private static void children(Object value, String ownerKey, String... jsonFields) {
         if (!(value instanceof List<?> items)) return;
         for (Object child : items) {
@@ -217,6 +330,12 @@ final class TransferResourceComparison {
         }
     }
 
+    /**
+     * 为可选嵌套实体提供可写的映射视图。
+     *
+     * @param value 待检查的字段值
+     * @return 原映射或新建空映射
+     */
     @SuppressWarnings("unchecked")
     private static Map<String, Object> object(Object value) {
         return value instanceof Map<?, ?> ? (Map<String, Object>) value : new HashMap<>();

@@ -28,6 +28,14 @@ public class BillingProducts {
     private final RuleRevisionMapper revisions;
     private final DecisionArtifactMapper artifacts;
 
+    /**
+     * 初始化计费产品所需的协作组件。
+     *
+     * @param jdbc 在指定数据源上执行SQL的模板
+     * @param resolver 发布记录规则字段快照解析器
+     * @param revisions 规则修订数据访问接口
+     * @param artifacts 决策制品数据访问接口
+     */
     public BillingProducts(JdbcTemplate jdbc, @org.springframework.context.annotation.Lazy PublishedRuleFieldSnapshotResolver resolver,
                            RuleRevisionMapper revisions, DecisionArtifactMapper artifacts) {
         this.jdbc = jdbc;
@@ -36,10 +44,42 @@ public class BillingProducts {
         this.artifacts = artifacts;
     }
 
+    /**
+     * 封装计费产品使用的字段定义。
+     *
+     * @param id 目标记录主键
+     * @param refType 与引用主键配套的资源类型
+     * @param name 配置名称
+     * @param scriptName 规则脚本中的字段名
+     */
     public record Field(Long id, String refType, String name, String scriptName) {
+        /**
+         * 生成区分项目、产品类型和资源的键。
+         *
+         * @return 区分项目、产品类型和资源的键
+         */
         public String key() { return OpenRequestMapper.referenceKey(refType, id); }
     }
+    /**
+     * 封装计费产品使用的字段列表。
+     *
+     * @param fields 字段集合
+     * @param outputs 字段集合
+     */
     public record Fields(List<Field> fields, List<Field> outputs) { }
+    /**
+     * 计费产品目录中的一项可用资源。字段和输出均来自所选发布内容，供调用授权与计价配置选择。
+     *
+     * @param id 产品对应的规则或实验主键
+     * @param productType 区分规则与实验的产品类型
+     * @param projectId 本次使用该产品的项目主键
+     * @param code 业务编码
+     * @param name 产品展示名称
+     * @param fields 可用于计费条件的输入字段
+     * @param outputs 可用于判断计费结果的输出字段
+     * @param linked 是否通过全局规则的项目关联取得该产品
+     * @param openEnabled 该发布版本是否启用开放接口
+     */
     public record Product(long id, String productType, long projectId, String code, String name,
                           List<Field> fields, List<Field> outputs, boolean linked, boolean openEnabled) { }
 
@@ -58,14 +98,36 @@ public class BillingProducts {
                  CONVERT(experiment_name USING utf8mb4) COLLATE utf8mb4_bin,0,NULL FROM rule_experiment WHERE status=1
         """;
 
+    /**
+     * 检查目标产品是否可用于计费。调用入口见 {@code BillingControlController.preview}。
+     *
+     * @param project 当前项目记录
+     * @param type 用于选择处理分支的类型
+     * @param id 目标记录主键
+     * @return 目标产品是否可用于计费
+     */
     public boolean valid(long project, String type, long id) {
         return !jdbc.queryForList("SELECT 1 FROM (" + PRODUCTS
                 + ") x WHERE project_id=? AND product_type=? AND id=? LIMIT 1", Integer.class, project, type, id).isEmpty();
     }
 
+    /**
+     * 封装计费产品使用的目标。
+     *
+     * @param project 当前项目记录
+     * @param type 用于选择处理分支的类型
+     * @param id 目标记录主键
+     */
     record Target(long project, String type, long id) {}
 
-    /** 审批时使用实际执行项目和长期凭据范围，不能依赖浏览器中可见的局部目录。 */
+    /**
+     * 审批时使用实际执行项目和长期凭据范围，不能依赖浏览器中可见的局部目录。
+     *
+     * @param project 当前项目记录
+     * @param auth 调用身份或鉴权配置
+     * @param accountDefault 是否账户默认
+     * @return 目标列表
+     */
     List<Target> targets(long project, Long auth, boolean accountDefault) {
         var caller = auth == null ? null : ProductAccess.credential(jdbc,auth);
         if (auth != null && caller == null) return List.of();
@@ -79,6 +141,12 @@ public class BillingProducts {
         return result;
     }
 
+    /**
+     * 建立本次可引用的计费产品目录。
+     *
+     * @param access 访问
+     * @return 产品列表
+     */
     public List<Product> catalog(BillingAccess access) {
         var index = jdbc.query(PRODUCTS, (r,n) -> new Product(r.getLong(1), r.getString(2), r.getLong(3),
                 r.getString(4), r.getString(5), List.of(), List.of(),r.getBoolean(6),ProductAccess.openEnabled(r.getString(7))));
@@ -94,6 +162,13 @@ public class BillingProducts {
         return products;
     }
 
+    /**
+     * 按发布内容解析计费产品及可用字段。调用入口见 {@code catalog}。
+     *
+     * @param type 用于选择处理分支的类型，分支判断包括{@code RULE}
+     * @param id 目标记录主键
+     * @return 字段列表
+     */
     public Fields resolve(String type, long id) {
         if ("RULE".equals(type)) return ruleFields(id, null);
         var groups = jdbc.query("""
@@ -103,6 +178,13 @@ public class BillingProducts {
         return groupFields(groups);
     }
 
+    /**
+     * 读取实验固定版本使用的产品信息。调用入口见 {@code BillingExecution.admitExperiment}。
+     *
+     * @param id 分流实验主键
+     * @param versionId 版本记录主键
+     * @return 字段列表
+     */
     public Fields fixedExperiment(long id, Long versionId) {
         var version = versions.configurationVersion("EXPERIMENT", id, versionId);
         var snapshot = com.alibaba.fastjson.JSON.parseObject(version.getSnapshotJson(),
@@ -114,6 +196,12 @@ public class BillingProducts {
                 .toList());
     }
 
+    /**
+     * 收集实验组关联的规则字段。供 {@code resolve} 使用。
+     *
+     * @param groups 分组配置集合
+     * @return 字段列表
+     */
     private Fields groupFields(List<Long[]> groups) {
         List<Field> inputs = null, outputs = null;
         for (Long[] group : groups) {
@@ -124,12 +212,27 @@ public class BillingProducts {
         return inputs == null ? new Fields(List.of(),List.of()) : new Fields(inputs, outputs);
     }
 
+    /**
+     * 提取实验组之间共用的字段。供 {@code groupFields} 使用。
+     *
+     * @param first 优先使用的值
+     * @param next 下一个
+     * @return 字段列表
+     */
     private List<Field> common(List<Field> first, List<Field> next) {
         if (first == null) return next;
         return first.stream().filter(f -> next.stream().anyMatch(n -> n.key().equals(f.key())
                 && Objects.equals(n.scriptName(),f.scriptName()))).toList();
     }
 
+    /**
+     * 读取生产规则的输入字段。调用入口见 {@code resolve}。
+     *
+     * @param id 目标记录主键
+     * @param revisionId 规则修订主键
+     * @return 字段列表
+     * @throws IllegalStateException 计费字段缺少对应的发布修订
+     */
     public Fields ruleFields(long id, Long revisionId) {
         if (revisionId != null) {
             var revision = revisions.selectById(revisionId);
@@ -149,18 +252,37 @@ public class BillingProducts {
         return rows.isEmpty() ? new Fields(List.of(),List.of()) : published(rows.get(0));
     }
 
+    /**
+     * 定位当前用于执行的发布快照。调用入口见 {@code ruleFields}。
+     *
+     * @param published 选中的规则发布记录
+     * @return 字段列表
+     */
     public Fields published(RulePublished published) {
         if (published.getRevisionId()!=null || published.getArtifactId()!=null) return fields(resolver.resolve(published));
         return new Fields(legacy("rule_definition_input_field",published.getDefinitionId()),
                 legacy("rule_definition_output_field",published.getDefinitionId()));
     }
 
+    /**
+     * 读取历史配置保留的字段信息。供 {@code published} 使用。
+     *
+     * @param table 目标表
+     * @param id 目标记录主键
+     * @return 字段列表
+     */
     private List<Field> legacy(String table, long id) {
         return jdbc.query("SELECT var_id,ref_type,COALESCE(field_label,field_name),script_name FROM "+table
                         +" WHERE definition_id=? AND status=1 AND var_id IS NOT NULL AND ref_type IS NOT NULL AND script_name IS NOT NULL",
                 (r,n) -> new Field(r.getLong(1),r.getString(2),r.getString(3),r.getString(4)), id);
     }
 
+    /**
+     * 生成计价条件可使用的字段列表。供 {@code published} 使用。
+     *
+     * @param fields 本次操作涉及的字段集合
+     * @return 字段列表
+     */
     private Fields fields(RuleFieldAnalyzer.ResolvedFields fields) {
         return new Fields(fields.getInputFields().stream().map(f->new Field(f.getVarId(),f.getRefType(),f.getFieldLabel(),f.getScriptName()))
                 .filter(BillingProducts::validField).toList(),
@@ -168,10 +290,23 @@ public class BillingProducts {
                 .filter(BillingProducts::validField).toList());
     }
 
+    /**
+     * 检查字段是否满足计价要求。供 {@code values} 使用。
+     *
+     * @param f 字段
+     * @return 字段是否满足计价要求
+     */
     private static boolean validField(Field f) {
         return f.id()!=null && f.refType()!=null && f.key()!=null && f.scriptName()!=null && !f.scriptName().isBlank();
     }
 
+    /**
+     * 校验各版本字段约定的兼容性。调用入口见 {@code BillingBindings.validate}。
+     *
+     * @param fields 本次操作涉及的字段集合
+     * @param plan 本次采用的处理方案
+     * @param rules 规则
+     */
     public static void requireCompatible(Fields fields, JSONObject plan, List<JSONObject> rules) {
         for (var rule : rules) {
             if (rule.get("people") != null) requireField(fields.fields(), rule.getString("personKey"), "限额人数");
@@ -183,12 +318,28 @@ public class BillingProducts {
         if ("api".equals(plan.getString("standard"))) requireField(fields.outputs(), plan.getString("apiKey"), "接口计费条件");
     }
 
+    /**
+     * 按字段的稳定标识查找对应配置。供 {@code requireCompatible} 使用。
+     *
+     * @param fields 字段集合
+     * @param key 查找或写入时使用的键
+     * @param purpose 用途
+     * @throws PlatformException 发布版本缺少
+     */
     private static void requireField(List<Field> fields, String key, String purpose) {
         if (key == null || fields.stream().noneMatch(f -> key.equals(f.key())))
             throw new PlatformException(PlatformCode.PRODUCT_UNAUTHORIZED,
                     "发布版本缺少" + purpose + "字段，请核对计价方案和策略的适用范围");
     }
 
+    /**
+     * 依据已核实的字段定义读取本次输入。调用入口见 {@code BillingEngine.admitResolved}。
+     *
+     * @param fields 字段集合
+     * @param object 对象
+     * @param result 是否读取返回结果中的字段
+     * @return 包含{@code RESULT}字段的映射
+     */
     public static Map<String,Object> values(List<Field> fields, Object object, boolean result) {
         Map<String,Object> values = new LinkedHashMap<>();
         if (object instanceof Map<?,?> source) {

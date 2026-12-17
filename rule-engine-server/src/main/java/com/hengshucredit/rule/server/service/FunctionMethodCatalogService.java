@@ -16,11 +16,18 @@ import java.util.Map;
 import java.util.TreeMap;
 import java.util.stream.Collectors;
 
+/** 提供可用的原生函数方法及其签名，供控制台按部署环境选择。 */
 @Service
 public class FunctionMethodCatalogService {
     @Resource private com.hengshucredit.rule.server.security.ConsoleProjectAccess consoleProjects;
     @Resource private ApplicationContext applicationContext;
 
+    /**
+     * 检查可供原生函数绑定的候选方法。
+     *
+     * @param function 函数
+     * @return 函数方法目录
+     */
     public FunctionMethodCatalog inspect(RuleFunction function) {
         if (function == null || !"JAVA".equals(function.getImplType()) && !"BEAN".equals(function.getImplType()))
             return unavailable("INVALID", "请选择 Java 类或 Spring Bean 实现", null);
@@ -80,10 +87,23 @@ public class FunctionMethodCatalogService {
         }
     }
 
+    /**
+     * 为无法访问的候选方法记录原因。供 {@code inspect} 使用。
+     *
+     * @param status 状态值
+     * @param message 返回或记录的提示信息
+     * @param implementation 实现
+     * @return 函数方法目录
+     */
     private FunctionMethodCatalog unavailable(String status, String message, String implementation) {
         return new FunctionMethodCatalog(status, message, implementation, null, false, false, List.of());
     }
 
+    /**
+     * 校验调用方具有管理原生实现所需的全局权限。调用入口见 {@code inspect}。
+     *
+     * @param function 函数
+     */
     public void requireNativePermission(RuleFunction function) {
         if (function == null || !("JAVA".equalsIgnoreCase(function.getImplType()) || "BEAN".equalsIgnoreCase(function.getImplType()))) return;
         var scope = consoleProjects == null ? null : consoleProjects.current();
@@ -92,6 +112,12 @@ public class FunctionMethodCatalogService {
                 "Java/Spring Bean 实现需要原生函数、账户管理和角色管理权限，且不能受项目范围或全局只读限制");
     }
 
+    /**
+     * 核对是否使用平台预置的方法绑定。调用入口见 {@code requireNativePermission}。
+     *
+     * @param function 函数
+     * @return 是否使用平台预置的方法绑定
+     */
     public static boolean isPlatformBinding(RuleFunction function) {
         Method platform = com.hengshucredit.rule.core.function.AggregateBuiltinFunctionRegistry.managementMethod(function.getFuncCode());
         if (platform == null || !"JAVA".equals(function.getImplType()) || !platform.getDeclaringClass().getName().equals(function.getImplClass())) return false;
@@ -99,6 +125,15 @@ public class FunctionMethodCatalogService {
         catch (IllegalArgumentException error) { return false; }
     }
 
+    /**
+     * 核对目标方法能否供脚本安全调用。供 {@code inspect} 使用。
+     *
+     * @param implementation 实现
+     * @param method 调用方法
+     * @param javaClass 是否使用Java类实现
+     * @param functionCode 函数编码
+     * @return 目标方法能否供脚本安全调用，无可用值时返回 null
+     */
     private String availability(Class<?> implementation, Method method, boolean javaClass, String functionCode) {
         if (!com.hengshucredit.rule.core.function.NativeFunctionSecurity.isAllowed(method, functionCode))
             return "该方法未授权脚本调用，部署代码需使用 @ScriptCallable 显式声明";
@@ -112,14 +147,32 @@ public class FunctionMethodCatalogService {
         return null;
     }
 
+    /**
+     * 计算用于精确匹配的原生方法签名。供 {@code inspect} 使用。
+     *
+     * @param method 调用方法
+     * @return 签名
+     */
     private String signature(Method method) {
         return method.getName() + "(" + Arrays.stream(method.getParameterTypes()).map(Class::getName).collect(Collectors.joining(",")) + ")";
     }
 
+    /**
+     * 生成控制台可读的方法及形参列表。供 {@code inspect} 使用。
+     *
+     * @param method 调用方法
+     * @return 控制台可读的方法及形参列表
+     */
     private String displaySignature(Method method) {
         return method.getName() + "(" + Arrays.stream(method.getParameterTypes()).map(Class::getTypeName).collect(Collectors.joining(", ")) + ") → " + method.getReturnType().getTypeName();
     }
 
+    /**
+     * 根据Java参数类型推断适合的字段类型。供 {@code inspect} 使用。
+     *
+     * @param type 用于选择处理分支的类型
+     * @return 建议的类型
+     */
     private String suggestedType(Class<?> type) {
         if (type == boolean.class || type == Boolean.class) return "BOOLEAN";
         if (type == String.class || type == char.class || type == Character.class) return "STRING";
@@ -130,6 +183,12 @@ public class FunctionMethodCatalogService {
         return "OBJECT";
     }
 
+    /**
+     * 选择适合当前Java类型的业务字段类型。
+     *
+     * @param javaType Java类型
+     * @return 与该Java声明匹配的业务字段类型
+     */
     public String suggestedBusinessType(String javaType) {
         if (javaType == null || javaType.isBlank()) return "OBJECT";
         try {

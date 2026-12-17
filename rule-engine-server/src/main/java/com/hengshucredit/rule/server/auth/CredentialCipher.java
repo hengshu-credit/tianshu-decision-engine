@@ -12,6 +12,7 @@ import java.security.MessageDigest;
 import java.security.SecureRandom;
 import java.util.Base64;
 
+/** 为项目凭据和受控配置提供加密存储。密文记录格式版本与密钥标识，轮换后仍按原密钥标识读取。 */
 @Component
 public class CredentialCipher {
 
@@ -21,10 +22,21 @@ public class CredentialCipher {
     private final ProjectAuthProperties properties;
     private final SecureRandom secureRandom = new SecureRandom();
 
+    /**
+     * 绑定部署提供的主密钥配置，供加密和历史数据读取使用。
+     *
+     * @param properties 项目鉴权配置
+     */
     public CredentialCipher(ProjectAuthProperties properties) {
         this.properties = properties;
     }
 
+    /**
+     * 使用当前密钥和独立随机初始向量加密 UTF-8 文本，保存认证标签。
+     *
+     * @param value 需要持久化的原始凭据
+     * @return 含版本、密钥标识及 Base64 载荷的密文，null 保持为空
+     */
     public String encrypt(String value) {
         if (value == null) {
             return null;
@@ -46,6 +58,12 @@ public class CredentialCipher {
         }
     }
 
+    /**
+     * 校验密文格式，按其中的密钥标识解密并验证完整性。未知格式或校验失败时拒绝使用。
+     *
+     * @param value 读取到的完整凭据密文
+     * @return 还原的 UTF-8 文本，null 保持为空
+     */
     public String decrypt(String value) {
         if (value == null) {
             return null;
@@ -71,6 +89,13 @@ public class CredentialCipher {
         }
     }
 
+    /**
+     * 为凭据检索生成定位摘要，鉴权类型参与区分同名标识。
+     *
+     * @param authType 鉴权方式编码
+     * @param identifier 需要精确匹配的凭据标识
+     * @return 类型及标识的 SHA-256 摘要，缺少任一项时为空
+     */
     public String lookupKey(String authType, String identifier) {
         if (authType == null || identifier == null) {
             return null;
@@ -78,6 +103,12 @@ public class CredentialCipher {
         return sha256Hex(authType + ":" + identifier);
     }
 
+    /**
+     * 根据密文或当前配置中的标识读取主密钥材料，缺失时停止本次转换。
+     *
+     * @param keyId 已登记的主密钥标识
+     * @return 供凭据读写使用的 AES 密钥
+     */
     private SecretKeySpec keyForId(String keyId) {
         String material = properties.getMasterKeys().get(keyId);
         if (material == null || material.isEmpty()) {
@@ -92,6 +123,12 @@ public class CredentialCipher {
         }
     }
 
+    /**
+     * 对凭据定位文本按 UTF-8 编码计算摘要。
+     *
+     * @param value 组合后的凭据定位文本
+     * @return 小写十六进制 SHA-256 摘要
+     */
     private String sha256Hex(String value) {
         try {
             byte[] digest = MessageDigest.getInstance("SHA-256")

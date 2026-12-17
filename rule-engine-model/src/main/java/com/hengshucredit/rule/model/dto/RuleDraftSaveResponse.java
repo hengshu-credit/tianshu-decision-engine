@@ -12,10 +12,14 @@ import java.util.List;
  */
 @Data
 public class RuleDraftSaveResponse {
+    /** 保存后的草稿快照，后续编辑使用其中的主键和锁版本。 */
     private RuleRevision revision;
     /** 规则定义的设计版本，不能代替某一份草稿的乐观锁。 */
     private Integer designVersion;
+    /** 当前模型内容是否编译成功，与保存或任务完成状态分别判断。 */
     private boolean compileSuccess;
+    /** 编译器返回的结果说明或失败原因。 */
     private String compileMessage;
+    /** 编译和校验发现的问题，含严重程度及定位路径。 */
     private List<RuleValidationIssue> issues = new ArrayList<>();
 }

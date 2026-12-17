@@ -35,6 +35,13 @@ import java.util.Set;
 public class ResourceVersionService {
     @Resource private com.hengshucredit.rule.server.mapper.RuleExternalDatasourceMapper versionDatasourceMapper;
 
+    /**
+     * 检查引用版本及关联数据源是否允许在目标项目使用。
+     *
+     * @param call 调用
+     * @param projectId 业务所属项目的主键
+     * @throws IllegalArgumentException 目标 API 版本不属于导入项目或全局范围
+     */
     public void validateScope(ResourceVersionCall call, Long projectId) {
         JSONObject version = snapshot(call, projectId);
         if ("EXTERNAL_API".equals(call.refType())) {
@@ -56,6 +63,15 @@ public class ResourceVersionService {
     @Resource @Lazy private DataObjectSourceResolver objectResolver;
     @Resource @Lazy private ExternalApiConsumerService apiConsumer;
 
+    /**
+     * 为当前执行安装指定版本的资源取值回调。调用入口见 {@code RuleExperimentService.execute}。
+     *
+     * @param projectId 业务所属项目的主键
+     * @param values 按字段名或资源键组织的取值
+     * @param options 控制本次取值范围、来源和调用缓存的选项
+     * @return 资源版本作用域
+     * @throws IllegalArgumentException 固定版本引用存在循环
+     */
     public RequestContext.ResourceVersionScope bind(Long projectId, Map<String, Object> values, VariableResolveOptions options) {
         VariableResolveOptions executionOptions = options == null ? VariableResolveOptions.defaults() : options;
         return RuntimeContextBridge.currentContext().bindResourceVersions(call -> {
@@ -66,6 +82,12 @@ public class ResourceVersionService {
         });
     }
 
+    /**
+     * 校验模型树中显式指定的历史资源版本。调用入口见 {@code RuleExpressionTestService.directField}。
+     *
+     * @param tree 当前要解析的结构树
+     * @param projectId 业务所属项目的主键
+     */
     public void validate(Object tree, Long projectId) {
         for (var reference : OperandDependencyCollector.collectReferences(tree)) {
             if (reference.getVersionId() != null) snapshot(new ResourceVersionCall(reference.getRefType(), reference.getRefId(),
@@ -73,16 +95,36 @@ public class ResourceVersionService {
         }
     }
 
+    /** 描述无法解析的版本引用，供上层转换为可定位的诊断。 */
     public static final class InvalidReference extends IllegalArgumentException {
         private final com.hengshucredit.rule.model.dto.RuleValidationIssue issue;
+        /**
+         * 保留失败原因和相关上下文，供调用方识别异常并决定后续处理方式。
+         *
+         * @param path 需要定位的路径
+         * @param call 调用
+         * @param cause 捕获的{@code RuntimeException}，用于保留原始失败原因
+         */
         InvalidReference(String path, ResourceVersionCall call, RuntimeException cause) {
             super(cause.getMessage(), cause);
             this.issue = com.hengshucredit.rule.model.dto.RuleValidationIssue.error("RESOURCE_VERSION_INVALID", path,
                     call.refType(), call.refId(), cause.getMessage()).withSafeDetail("versionId", call.versionId());
         }
+        /**
+         * 根据问题构造规则校验问题。
+         *
+         * @return 规则校验问题
+         */
         public com.hengshucredit.rule.model.dto.RuleValidationIssue issue() { return issue; }
     }
 
+    /**
+     * 读取所选版本声明的输入字段。调用入口见 {@code RuleExpressionTestService.buildSchema}。
+     *
+     * @param tree 当前要解析的结构树
+     * @param projectId 业务所属项目的主键
+     * @return 规则输入字段列表
+     */
     public List<RuleDefinitionInputField> inputs(Object tree, Long projectId) {
         Map<String, RuleDefinitionInputField> inputs = new LinkedHashMap<>();
         for (var reference : OperandDependencyCollector.collectReferences(tree)) {
@@ -116,10 +158,29 @@ public class ResourceVersionService {
         return new ArrayList<>(inputs.values());
     }
 
+    /**
+     * 将当前依赖的输入字段加入清单。供 {@code inputs} 使用。
+     *
+     * @param inputs 输入值集合
+     * @param path 需要定位的路径
+     * @param label 对外展示的标签
+     * @param type 用于选择处理分支的类型
+     */
     private static void addInput(Map<String, RuleDefinitionInputField> inputs, String path, String label, String type) {
         addInput(inputs, path, label, type, "PATH", null);
     }
 
+    /**
+     * 将当前依赖的输入字段加入清单。供 {@code inputs} 使用。
+     *
+     * @param inputs 输入值集合
+     * @param path 需要定位的路径
+     * @param label 对外展示的标签
+     * @param type 用于选择处理分支的类型
+     * @param refType 与引用主键配套的资源类型
+     * @param refId 被引用资源的主键
+     * @throws IllegalArgumentException 指定版本对同一路径声明了不兼容的引用或类型
+     */
     private static void addInput(Map<String, RuleDefinitionInputField> inputs, String path, String label, String type,
                                  String refType, Long refId) {
         if (path == null || path.isBlank()) return;
@@ -135,6 +196,16 @@ public class ResourceVersionService {
         }
     }
 
+    /**
+     * 按资源类型与版本标识执行固定版本取值。调用入口见 {@code bind}。
+     *
+     * @param call 调用
+     * @param projectId 业务所属项目的主键
+     * @param values 按字段名或资源键组织的取值
+     * @param options 控制本次取值范围、来源和调用缓存的选项
+     * @return 目标版本的字段取值或调用结果
+     * @throws IllegalStateException 指定模型版本执行失败
+     */
     public Object resolve(ResourceVersionCall call, Long projectId, Map<String, Object> values, VariableResolveOptions options) {
         JSONObject stored = stored(call, projectId, options);
         JSONObject payload = stored.getJSONObject("payload");
@@ -220,15 +291,38 @@ public class ResourceVersionService {
         return "EXTERNAL_API".equals(call.refType()) ? value : read(value, call.relativePath());
     }
 
-    /** 发布制品携带无密钥的历史配置；本环境敏感配置仍从不可变版本记录恢复。 */
+    /**
+     * 发布制品携带无密钥的历史配置；本环境敏感配置仍从不可变版本记录恢复。
+     *
+     * @param call 调用
+     * @param projectId 业务所属项目的主键
+     * @return 快照
+     */
     public JSONObject snapshot(ResourceVersionCall call, Long projectId) {
         return snapshot(call, projectId, null);
     }
 
+    /**
+     * 按选定资源版本载入不可变快照。供 {@code field} 使用。
+     *
+     * @param call 调用
+     * @param projectId 业务所属项目的主键
+     * @param capturedHeads 采集结果当前版本
+     * @return 快照
+     */
     private JSONObject snapshot(ResourceVersionCall call, Long projectId, Map<String, GovernedResourceVersion> capturedHeads) {
         return snapshot(call, projectId, capturedHeads, null);
     }
 
+    /**
+     * 按选定资源版本载入不可变快照。供 {@code field} 使用。
+     *
+     * @param call 调用
+     * @param projectId 业务所属项目的主键
+     * @param capturedHeads 采集结果当前版本
+     * @param selectedGovernedVersion 所选受管版本
+     * @return 包含{@code key}、{@code versionSource}、{@code versionId}、{@code resolvedVersionId}等字段的映射
+     */
     private JSONObject snapshot(ResourceVersionCall call, Long projectId, Map<String, GovernedResourceVersion> capturedHeads,
                                 GovernedResourceVersion selectedGovernedVersion) {
         if ("BUSINESS_VERSION".equals(call.versionSource())) {
@@ -305,6 +399,14 @@ public class ResourceVersionService {
         return result;
     }
 
+    /**
+     * 取得已保存资源版本的内容。供 {@code resolve} 使用。
+     *
+     * @param call 调用
+     * @param projectId 业务所属项目的主键
+     * @param options 控制本次取值范围、来源和调用缓存的选项
+     * @return 包含{@code payload}字段的映射
+     */
     private JSONObject stored(ResourceVersionCall call, Long projectId, VariableResolveOptions options) {
         var runtime = options == null ? null : options.getRuntimeSnapshot();
         JSONObject stored = runtime == null || "BUSINESS_VERSION".equals(call.versionSource()) && !runtime.isImported()
@@ -329,6 +431,13 @@ public class ResourceVersionService {
         return stored;
     }
 
+    /**
+     * 列出目标资源可供引用的版本。
+     *
+     * @param refType 与引用主键配套的资源类型
+     * @param ownerId 所属主体主键
+     * @return 目标资源可供引用的版本列表
+     */
     public List<Map<String, Object>> catalog(String refType, Long ownerId) {
         List<Map<String, Object>> result = new ArrayList<>();
         String governedType = refType.startsWith("MODEL") ? "MODEL" : governanceType(refType);
@@ -379,7 +488,14 @@ public class ResourceVersionService {
         return result;
     }
 
-    /** 返回白名单字段元信息，不返回脚本、文件、请求配置或敏感配置。 */
+    /**
+     * 返回白名单字段元信息，不返回脚本、文件、请求配置或敏感配置。
+     *
+     * @param type 用于选择处理分支的类型，分支判断包括{@code MODEL}、{@code DATA_OBJECT}
+     * @param ownerId 所属主体主键
+     * @param versionId 版本记录主键
+     * @return 包含{@code displayVersion}、{@code ownerCode}、{@code ownerLabel}、{@code fields}字段的映射
+     */
     public Map<String, Object> fields(String type, Long ownerId, Long versionId) {
         List<Map<String, Object>> fields = new ArrayList<>();
         Map<String, Object> result;
@@ -422,6 +538,15 @@ public class ResourceVersionService {
         return result;
     }
 
+    /**
+     * 读取当前版本的可选字段。
+     *
+     * @param type 用于选择处理分支的类型，分支判断包括{@code MODEL}
+     * @param ownerId 所属主体主键
+     * @param versionId 版本记录主键
+     * @param source 原始数据，分支判断包括{@code BUSINESS_VERSION}
+     * @return 包含{@code versionId}、{@code versionSource}、{@code displayVersion}、{@code version}字段的映射
+     */
     public Map<String, Object> fields(String type, Long ownerId, Long versionId, String source) {
         if (source == null || source.isBlank()) return fields(type, ownerId, versionId);
         if (!"BUSINESS_VERSION".equals(source)) throw new IllegalArgumentException("资源版本来源不匹配");
@@ -444,10 +569,27 @@ public class ResourceVersionService {
         return result;
     }
 
+    /**
+     * 解析版本内的字段定义。
+     *
+     * @param type 用于选择处理分支的类型
+     * @param refId 被引用资源的主键
+     * @param versionId 版本记录主键
+     * @return 版本内的字段定义
+     */
     public Map<String, Object> field(String type, Long refId, Long versionId) {
         return field(type, refId, versionId, null);
     }
 
+    /**
+     * 解析版本内的字段定义。
+     *
+     * @param type 用于选择处理分支的类型，分支判断包括{@code MODEL_OUTPUT}、{@code FUNCTION}、{@code DATA_OBJECT_ROOT}、{@code DATA_OBJECT}、{@code EXTERNAL_API}、{@code CONSTANT}
+     * @param refId 被引用资源的主键
+     * @param versionId 版本记录主键
+     * @param versionSource 版本来源
+     * @return 包含{@code displayVersion}、{@code versionSource}、{@code refId}、{@code refType}等字段的映射
+     */
     public Map<String, Object> field(String type, Long refId, Long versionId, String versionSource) {
         ResourceVersionCall call = new ResourceVersionCall(type, refId, versionId, "", List.of(), null, null, versionSource);
         JSONObject snapshot = snapshot(call, null);
@@ -491,16 +633,37 @@ public class ResourceVersionService {
         return field;
     }
 
+    /**
+     * 将历史快照整理为选择器候选项。供 {@code field} 使用。
+     *
+     * @param id 目标记录主键
+     * @param version 需要定位的版本号
+     * @param ownerId 所属主体主键
+     * @return 包含{@code versionId}、{@code version}、{@code versionOwnerId}字段的映射
+     */
     private static Map<String, Object> versionOption(Long id, Integer version, Long ownerId) {
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("versionId", String.valueOf(id)); result.put("version", version); result.put("versionOwnerId", String.valueOf(ownerId));
         return result;
     }
 
+    /**
+     * 判断指定版本是否已发布。供 {@code fields} 使用。
+     *
+     * @param version 当前操作的版本
+     * @return 指定版本是否已发布
+     */
     private static boolean published(GovernedResourceVersion version) {
         return ResourceVersionLines.published(version);
     }
 
+    /**
+     * 查询可供选择的资源版本历史。供 {@code fields} 使用。
+     *
+     * @param type 用于选择处理分支的类型
+     * @param id 目标记录主键
+     * @return 受管资源版本列表
+     */
     private List<GovernedResourceVersion> versionHistory(String type, Long id) {
         return readPublished(() -> versionMapper.selectList(new LambdaQueryWrapper<GovernedResourceVersion>()
                 .select(GovernedResourceVersion.class, field -> !"secretPayloadCiphertext".equals(field.getProperty()))
@@ -508,6 +671,15 @@ public class ResourceVersionService {
                 .orderByDesc(GovernedResourceVersion::getVersionNo)));
     }
 
+    /**
+     * 读取与当前选择相符的配置版本。调用入口见 {@code RuleExperimentService.execute}。
+     *
+     * @param type 用于选择处理分支的类型
+     * @param id 版本主键
+     * @param versionId 版本记录主键
+     * @return 受管资源版本
+     * @throws IllegalArgumentException 资源版本归属不匹配
+     */
     public GovernedResourceVersion configurationVersion(String type, Long id, Long versionId) {
         GovernedResourceVersion anchor = readPublished(() -> versionMapper.selectById(versionId));
         if (anchor == null || !type.equals(anchor.getResourceType()) || !id.equals(anchor.getResourceId()))
@@ -517,6 +689,11 @@ public class ResourceVersionService {
         return head;
     }
 
+    /**
+     * 验证所选业务版本的当前快照。供 {@code fields} 使用。
+     *
+     * @param head 当前版本
+     */
     private void validateBusinessHead(GovernedResourceVersion head) {
         if (!ResourceVersionLines.published(head)) throw new IllegalArgumentException("指定版本尚未发布或已停用");
         if (!Objects.equals(Sha256Digests.text(head.getSnapshotJson()), head.getSnapshotDigest()))
@@ -525,6 +702,13 @@ public class ResourceVersionService {
             throw new IllegalArgumentException("版本快照资源归属不匹配");
     }
 
+    /**
+     * 读取固定引用对应的模型发布记录。供 {@code fields} 使用。
+     *
+     * @param version 当前操作的版本
+     * @return 模型配置与文件信息
+     * @throws IllegalArgumentException 模型版本只有配置快照、尚未发布，不能作为上游引用
+     */
     private RuleModel publishedModel(RuleModelVersion version) {
         if (version != null) assertNativeVersionAvailable("MODEL", version.getModelId(), version.getBusinessVersion(), version.getId());
         RuleModel model = modelVersions.executableModel(version);
@@ -539,11 +723,30 @@ public class ResourceVersionService {
         return model;
     }
 
+    /**
+     * 确认历史版本引用的原生实现仍然可用。调用入口见 {@code snapshot}。
+     *
+     * @param type 用于选择处理分支的类型
+     * @param ownerId 所属主体主键
+     * @param businessVersion 业务版本
+     * @param nativeId 原生主键
+     * @throws IllegalArgumentException 所属业务版本已删除，不能再执行、引用或恢复
+     */
     public void assertNativeVersionAvailable(String type, Long ownerId, Integer businessVersion, Long nativeId) {
         if (nativeVersionDeleted(versionHistory(type, ownerId), type, ownerId, businessVersion, nativeId))
             throw new IllegalArgumentException("所属业务版本已删除，不能再执行、引用或恢复");
     }
 
+    /**
+     * 判断对应的原生版本是否已移除。供 {@code catalog} 使用。
+     *
+     * @param history 历史
+     * @param type 用于选择处理分支的类型，分支判断包括{@code MODEL}
+     * @param ownerId 所属主体主键
+     * @param businessVersion 业务版本
+     * @param nativeId 原生主键
+     * @return 对应的原生版本是否已移除
+     */
     private boolean nativeVersionDeleted(List<GovernedResourceVersion> history, String type, Long ownerId, Integer businessVersion, Long nativeId) {
         List<GovernedResourceVersion> owned = history.stream().filter(row -> type.equals(row.getResourceType()) && Objects.equals(ownerId, row.getResourceId())).toList();
         for (var head : ResourceVersionLines.heads(owned)) {
@@ -554,6 +757,13 @@ public class ResourceVersionService {
         }
         return false;
     }
+    /**
+     * 将引用类型转换为审批资源类型。供 {@code catalog} 使用。
+     *
+     * @param type 用于选择处理分支的类型
+     * @return 审批类型
+     * @throws IllegalArgumentException 该分类不支持固定版本
+     */
     private static String governanceType(String type) {
         return switch (type) {
             case "VARIABLE", "CONSTANT" -> "VARIABLE";
@@ -562,6 +772,13 @@ public class ResourceVersionService {
             default -> throw new IllegalArgumentException("该分类不支持固定版本");
         };
     }
+    /**
+     * 验证资源与调用项目的作用域关系。供 {@code snapshot} 使用。
+     *
+     * @param scope 业务作用域，分支判断包括{@code GLOBAL}
+     * @param ownerProject 所属项目
+     * @param projectId 业务所属项目的主键
+     */
     private static void checkScope(String scope, Long ownerProject, Long projectId) {
         var caller = VariableResolveOptions.currentProjectAuthContext();
         if (caller != null && caller.isInstitutionAccess() && !caller.allowsDependency(scope, ownerProject))
@@ -569,6 +786,13 @@ public class ResourceVersionService {
         if (projectId != null && !"GLOBAL".equals(scope) && !Objects.equals(projectId, ownerProject))
             throw new IllegalArgumentException("指定资源版本不属于当前项目可用范围");
     }
+    /**
+     * 为版本取值派生独立的调用选项。调用入口见 {@code resolve}。
+     *
+     * @param source 控制本次取值范围、来源和调用缓存的选项
+     * @param projectId 业务所属项目的主键
+     * @return 本次取值使用的选项
+     */
     static VariableResolveOptions fork(VariableResolveOptions source, Long projectId) {
         VariableResolveOptions target = new VariableResolveOptions();
         if (source != null) org.springframework.beans.BeanUtils.copyProperties(source, target);
@@ -578,16 +802,37 @@ public class ResourceVersionService {
         target.setSourceStates(new LinkedHashMap<>()); target.setHistoryFieldDefinitions(null);
         return target;
     }
+    /**
+     * 组装所选对象字段的完整路径。调用入口见 {@code field}。
+     *
+     * @param owner 资源归属方
+     * @param field 数据对象的字段定义
+     * @return 所选对象字段的完整路径
+     */
     static String objectPath(JSONObject owner, RuleDataObjectField field) {
         String root = first(owner.getString("scriptName"), owner.getString("objectCode"));
         var fields = DataObjectScriptPath.index(owner.getJSONArray("fields").toJavaList(RuleDataObjectField.class));
         return DataObjectScriptPath.resolve(root, field, fields::get);
     }
+    /**
+     * 读取固定资源版本。供 {@code resolve} 使用。
+     *
+     * @param value 待处理的原值
+     * @param path 需要定位的路径
+     * @return 选定资源版本中目标路径的值
+     */
     private static Object read(Object value, String path) {
         if (path == null || path.isBlank()) return value;
         if (value instanceof Map<?, ?> map && map.containsKey(path)) return map.get(path);
         return value == null ? null : com.alibaba.fastjson.JSONPath.eval(value, path.startsWith("$") ? path : path.startsWith(".") || path.startsWith("[") ? "$" + path : "$." + path);
     }
+    /**
+     * 按顺序选择第一个可用值。供 {@code field} 使用。
+     *
+     * @param values 同一上下文中的值集合
+     * @return 第一个可用值
+     * @throws IllegalArgumentException 历史资源缺少字段编码
+     */
     private static String first(String... values) {
         for (String value : values) if (value != null && !value.isBlank()) return value;
         throw new IllegalArgumentException("历史资源缺少字段编码");

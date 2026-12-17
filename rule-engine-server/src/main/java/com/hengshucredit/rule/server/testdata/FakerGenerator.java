@@ -12,13 +12,20 @@ import org.graalvm.polyglot.Value;
 import org.graalvm.polyglot.io.IOAccess;
 import org.graalvm.polyglot.proxy.ProxyExecutable;
 
-/** 在首次使用时加载本地发行包。GraalJS 的同一 Context 一次只允许一个线程进入。 */
+/** 首次使用时载入本地 Faker 发行包，串行访问共享 GraalJS 上下文，限制单次生成的资源用量。 */
 final class FakerGenerator {
+    /** 只通过静态入口使用受控的脚本上下文。 */
     private FakerGenerator() {}
     private static Value generate;
 
     private static Context runtime;
 
+    /**
+     * 兼容纯方法名与带参数的配置，参数个数不能超过目录中的签名。
+     *
+     * @param method 目录中定义的方法与参数顺序
+     * @param config 待保存的Faker配置节点
+     */
     static void validateArguments(FakerMethods.Entry method, JsonNode config) {
         if (config.isTextual()) return;
         JsonNode args = config.path("args");
@@ -28,10 +35,23 @@ final class FakerGenerator {
             throw new IllegalArgumentException(method.key() + " 的参数顺序：" + method.parameters());
     }
 
+    /**
+     * 使用目录指定的方法及默认实参生成一次预览。
+     *
+     * @param method 目录中的完整Faker方法标识
+     * @return 按方法结果类型解析的 JSON 节点
+     */
     static JsonNode sample(String method) {
         return sample(method, MockRule.JSON.createArrayNode());
     }
 
+    /**
+     * 在方法白名单内调用本地生成器，超出执行预算时关闭上下文，下次调用重新初始化。
+     *
+     * @param method 目录中的完整Faker方法标识
+     * @param args 按方法签名排列的实参数组
+     * @return 生成结果解析得到的 JSON 值
+     */
     static synchronized JsonNode sample(String method, JsonNode args) {
         if (!FakerMethods.METHODS.containsKey(method)) throw new IllegalArgumentException("未知 Faker 方法：" + method);
         if (generate == null) generate = initialize();
@@ -49,6 +69,11 @@ final class FakerGenerator {
         }
     }
 
+    /**
+     * 初始化受限的本地 JavaScript 环境，注册编码能力和方法签名，失败时释放上下文。
+     *
+     * @return 可按方法标识和参数生成数据的脚本函数
+     */
     private static Value initialize() {
         Context context = Context.newBuilder("js")
                 .allowIO(IOAccess.newBuilder().fileSystem(new FakerModuleFiles()).build())

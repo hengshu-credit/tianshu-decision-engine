@@ -25,12 +25,26 @@ public class BillingExecution {
     private final BillingProducts products;
     private final JdbcTemplate jdbc;
 
+    /**
+     * 初始化计费执行记录所需的协作组件。
+     *
+     * @param engine 引擎
+     * @param products 产品
+     * @param jdbc 在指定数据源上执行SQL的模板
+     */
     public BillingExecution(BillingEngine engine, BillingProducts products, JdbcTemplate jdbc) {
         this.engine=engine;
         this.products=products;
         this.jdbc=jdbc;
     }
 
+    /**
+     * 取得对账使用的请求流水号。供 {@code key} 使用。
+     *
+     * @param fallback 未取得有效值时的备用值
+     * @return 对账使用的请求流水号
+     * @throws IllegalArgumentException 业务请求编号长度不能超过128且不允许控制字符
+     */
     private static String requestNo(String fallback) {
         if (RequestContextHolder.getRequestAttributes() instanceof ServletRequestAttributes a) {
             String value=a.getRequest().getHeader("X-Billing-Request-No");
@@ -43,7 +57,16 @@ public class BillingExecution {
         return fallback!=null && fallback.length()<=256 ? fallback : null;
     }
 
-    /** 保留现有传输幂等。显式重查使用同一业务编号与新传输键生成独立执行实例。 */
+    /**
+     * 保留现有传输幂等。显式重查使用同一业务编号与新传输键生成独立执行实例。
+     *
+     * @param key 查找或写入时使用的键
+     * @param dispatch 分发
+     * @param project 当前项目记录
+     * @param type 用于选择处理分支的类型
+     * @param product 产品
+     * @return 用于区分计费执行记录的键
+     */
     public String key(String key, ExecutionDispatch dispatch, long project, String type, long product) {
         if(dispatch==null || !(RequestContextHolder.getRequestAttributes() instanceof ServletRequestAttributes a))return key;
         String header=a.getRequest().getHeader(HttpExecutionReceipts.HEADER);
@@ -51,6 +74,15 @@ public class BillingExecution {
         return HttpExecutionReceipts.digest(List.of("BILLING_ATTEMPT",key,requestNo(null),header));
     }
 
+    /**
+     * 在登记根规则请求时准备客户计费信息。调用入口见 {@code RuleIdempotencyService.enqueue}。
+     *
+     * @param trace 当前追踪信息
+     * @param d 执行分发
+     * @param project 当前项目记录
+     * @param rule 已发布的规则脚本和版本信息
+     * @param params 本次调用的业务参数，键为字段原名
+     */
     public void admitRule(String trace, ExecutionDispatch d,long project,RulePublished rule,Map<String,Object> params) {
         if (d==null) return;
         Long id=rule.getDefinitionId();
@@ -59,6 +91,15 @@ public class BillingExecution {
                 () -> products.published(rule), params, requestNo(null));
     }
 
+    /**
+     * 登记实验根订单对应的额度和价格。调用入口见 {@code RuleExperimentExecutionStateService.enqueue}。
+     *
+     * @param trace 当前追踪信息
+     * @param d 执行分发
+     * @param project 当前项目记录
+     * @param id 分流实验主键
+     * @param request 分流实验的业务输入和调用选项
+     */
     public void admitExperiment(String trace, ExecutionDispatch d, long project, long id, RuleExperimentExecuteRequest request) {
         if (d == null) return;
         requireActive(d,project,"EXPERIMENT",id,"EXPERIMENT");
@@ -68,7 +109,15 @@ public class BillingExecution {
                 request.getParams(), requestNo(request.getRequestKey()));
     }
 
-    /** 在订单事务中确认凭据与产品仍有效。部署签名交由计费引擎按受控范围处理。 */
+    /**
+     * 接单前锁定长期凭据并复核产品归属与调用入口。没有长期凭据的内部请求不走此检查。
+     *
+     * @param dispatch 接单时保留的身份与执行配置
+     * @param project 实际执行的项目主键
+     * @param type 产品类型，规则或分流实验
+     * @param id 对应产品的资源主键
+     * @param channel 请求使用的调用渠道
+     */
     private void requireActive(ExecutionDispatch dispatch, long project, String type, long id, String channel) {
         if (dispatch.authId() == null || dispatch.authId() <= 0) return;
         ProductAccess.lock(jdbc,dispatch.authId());
@@ -79,10 +128,23 @@ public class BillingExecution {
                     reason == null ? "调用方机构已变更" : reason);
     }
 
+    /**
+     * 检查所选调用渠道能否使用该产品。调用入口见 {@code RuleIdempotencyService.enqueue}。
+     *
+     * @param d 执行分发
+     * @param project 当前项目记录
+     * @param type 用于选择处理分支的类型
+     * @param id 目标记录主键
+     */
     public void checkChannel(ExecutionDispatch d, long project,String type,long id) {
         engine.checkAccess(d.authId(), project, type, id, d.openContract()?"OPEN":"SYNC");
     }
 
+    /**
+     * 校验账户对规则产品的调用权限。调用入口见 {@code permitted}。
+     *
+     * @param state 状态
+     */
     public void checkRule(RuleExecutionStateService.State state) {
         if(state==null)return;
         if(state.parentExperimentTrace()!=null){
@@ -94,6 +156,11 @@ public class BillingExecution {
                 dispatch.openContract()?"OPEN":"SYNC");
     }
 
+    /**
+     * 检查实验产品调用权限。调用入口见 {@code checkRule}。
+     *
+     * @param trace 当前追踪信息
+     */
     public void checkExperiment(String trace) {
         jdbc.query("SELECT project_id,experiment_id,dispatch_json FROM rule_experiment_execution_state WHERE experiment_trace_id=?",
                 rs->{
@@ -102,22 +169,53 @@ public class BillingExecution {
                 },trace);
     }
 
+    /**
+     * 判断指定规则是否在允许调用的范围内。调用入口见 {@code ExecutionQueue.recoverRule}。
+     *
+     * @param state 状态
+     * @return 指定规则是否在允许调用的范围内
+     */
     public boolean permitted(RuleExecutionStateService.State state) {
         try { checkRule(state); return true; }
         catch(PlatformException denied){return false;}
     }
+    /**
+     * 判断当前账户能否执行该分流实验。调用入口见 {@code ExecutionQueue.recoverExperiment}。
+     *
+     * @param trace 当前追踪信息
+     * @return 满足条件时返回 true，否则返回 false
+     */
     public boolean permittedExperiment(String trace) {
         try {checkExperiment(trace);return true;}
         catch(PlatformException denied){return false;}
     }
+    /**
+     * 计算客户端同步规则的可见范围。调用入口见 {@code ClientExecutionLogIngestionService.ingest}。
+     *
+     * @param authId 鉴权账户主键
+     * @param projectId 业务所属项目的主键
+     * @return 计费同步作用域
+     */
     public BillingSyncScope syncScope(Long authId, Long projectId) {
         return BillingSyncScope.load(jdbc, authId, projectId);
     }
 
+    /**
+     * 判断当前调用是否纳入客户计费。调用入口见 {@code replacesLegacy}。
+     *
+     * @param trace 当前追踪信息
+     * @return 当前调用是否纳入客户计费
+     */
     public boolean managed(String trace){
         return trace!=null&&!jdbc.queryForList("SELECT 1 FROM rule_billing_order WHERE trace_id=?", Integer.class,trace).isEmpty();
     }
 
+    /**
+     * 判断本次结算是否取代历史计费路径。调用入口见 {@code RuleBillingService.buildEngineExecutionRecords}。
+     *
+     * @param trace 当前追踪信息
+     * @return 本次结算是否取代历史计费路径
+     */
     public boolean replacesLegacy(String trace){
         if(trace==null||trace.isBlank())return false;
         if(managed(trace))return true;
@@ -128,12 +226,24 @@ public class BillingExecution {
                 """,Integer.class,trace).isEmpty();
     }
 
+    /**
+     * 按规则根订单的执行结局完成结算。调用入口见 {@code RuleIdempotencyService.completeStored}。
+     *
+     * @param state 状态
+     * @param result 引擎执行结果及诊断
+     */
     public void settleRule(RuleExecutionStateService.State state,RuleResult result) {
         var output=result.isSuccess()? BillingProducts.values(
                 products.ruleFields(state.definitionId(),state.currentRevisionId()).outputs(),result.getResult(),true):Map.<String,Object>of();
         engine.settle(state.rootTraceId(),result.isSuccess(),output);
     }
 
+    /**
+     * 按实验根订单的执行结局完成结算。调用入口见 {@code RuleExperimentExecutionStateService.complete}。
+     *
+     * @param trace 当前追踪信息
+     * @param result 分流实验执行结果
+     */
     public void settleExperiment(String trace, RuleExperimentExecuteResult result) {
         var group=result.getProductionGroup();
         var output=group!=null && group.getRuleId()!=null && group.isSuccess()

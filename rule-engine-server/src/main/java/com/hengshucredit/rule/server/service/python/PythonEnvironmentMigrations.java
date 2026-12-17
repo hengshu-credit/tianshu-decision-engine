@@ -30,7 +30,7 @@ import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 
-/** 当前版本与历史引用一起展示；批量迁移只能为被选中的当前版本新建普通审批草稿。 */
+/** 展示当前发布版本及历史版本的环境引用。批量迁移只为选中的当前版本另建审批草稿，预热与落库之间会再次核对来源。 */
 @Service
 public class PythonEnvironmentMigrations {
     private final JdbcTemplate jdbc;
@@ -44,6 +44,12 @@ public class PythonEnvironmentMigrations {
     @Resource private ConsoleOperatorResolver operators;
     @Resource private GovernanceApprovalService approvals;
 
+    /**
+     * 建立可重复读的引用查询事务和读已提交的草稿写入事务，避免预热期间持续持有行锁。
+     *
+     * @param jdbc 查询和写入业务库的JDBC模板
+     * @param transactions 管理读写事务的事务管理器
+     */
     public PythonEnvironmentMigrations(JdbcTemplate jdbc, PlatformTransactionManager transactions) {
         this.jdbc = jdbc;
         read = new TransactionTemplate(transactions);
@@ -53,14 +59,71 @@ public class PythonEnvironmentMigrations {
         write.setIsolationLevel(TransactionDefinition.ISOLATION_READ_COMMITTED);
     }
 
+    /**
+     * 记录一个模型版本对源环境的引用，供列表展示和判断是否允许迁移。
+     *
+     * @param modelId 模型主键
+     * @param modelCode 冻结的模型编码
+     * @param modelName 冻结的模型名称
+     * @param projectId 所属项目主键，全局资源为空
+     * @param scope 全局或项目范围
+     * @param version 模型内部版本号
+     * @param businessVersion 控制台展示的业务版本号
+     * @param executionDigest 模型冻结执行摘要
+     * @param current 是否为当前生效的已发布版本
+     */
     public record Reference(Long modelId, String modelCode, String modelName, Long projectId, String scope,
                             Integer version, Integer businessVersion, String executionDigest, boolean current) {}
+    /**
+     * 固定用户选择时的执行摘要，可附带版本号防止提交过期选择。
+     *
+     * @param modelId 模型主键
+     * @param executionDigest 模型冻结执行摘要
+     * @param version 模型内部版本号
+     */
     public record Choice(Long modelId, String executionDigest, Integer version) {}
+    /**
+     * 描述一次批量迁移，源环境由请求路径指定。
+     *
+     * @param targetEnvironmentVersionId 目标环境版本标识，必须与来源不同
+     * @param models 互不重复的当前模型集合，最多50个
+     */
     public record Migration(String targetEnvironmentVersionId, List<Choice> models) {}
+    /**
+     * 记录单个模型的迁移结果，调用方可据此继续处理其他模型。
+     *
+     * @param modelId 模型主键
+     * @param executionDigest 模型冻结执行摘要
+     * @param status 创建成功或被拒绝等处理状态
+     * @param draftId 创建成功时的草稿主键
+     * @param message 面向申请人的结果说明
+     */
     public record Outcome(Long modelId,String executionDigest,String status,Long draftId,String message) {}
+    /**
+     * 汇总一次批量申请的逐项结果。
+     *
+     * @param items 与请求选择顺序一致的迁移结果
+     */
     public record Result(List<Outcome> items) {}
+    /**
+     * 保存预热开始前的版本依据，写入草稿时用来检测并发修改。
+     *
+     * @param head 生效治理版本主键
+     * @param digest 完整生效快照的SHA-256摘要
+     * @param fileVersion 保存模型文件内容的版本主键
+     * @param model 待切换环境并预热的模型副本
+     */
     private record Source(long head, String digest, long fileVersion, RuleModel model) {}
 
+    /**
+     * 在同一只读事务内统计并分页查询引用，历史版本还须通过记录归属和冻结项目范围检查。
+     *
+     * @param source 原环境版本标识
+     * @param projectId 可选的所属项目筛选条件
+     * @param pageNum 从1开始的页码
+     * @param pageSize 每页记录数，最大100条
+     * @return 按当前版本优先排列的引用页
+     */
     public IPage<Reference> references(String source, Long projectId, int pageNum, int pageSize) {
         if (pageNum < 1 || pageSize < 1 || pageSize > 100) throw new IllegalArgumentException("关联模型分页参数无效");
         environments.requireVisible(source);
@@ -103,6 +166,13 @@ public class PythonEnvironmentMigrations {
         });
     }
 
+    /**
+     * 校验整批选择的数量、身份和唯一性，再按选择顺序独立迁移各模型。
+     *
+     * @param source 原环境版本标识
+     * @param request 目标环境和模型选择列表
+     * @return 逐项迁移结果，单个模型失败不回滚其他已创建草稿
+     */
     public Result migrate(String source, Migration request) {
         models.requirePythonManagement();
         environments.requireVisible(source);
@@ -121,6 +191,15 @@ public class PythonEnvironmentMigrations {
         return new Result(List.copyOf(outcomes));
     }
 
+    /**
+     * 先取得来源快照，在事务外预热目标环境，再独立提交本模型的审批草稿。
+     *
+     * @param source 原环境版本标识
+     * @param target 拟迁入的环境版本标识
+     * @param item 待迁移模型的选择记录
+     * @param actor 当前操作人
+     * @return 草稿创建结果或权限、并发冲突与预热失败信息
+     */
     private Outcome migrateOne(String source, String target, Choice item, String actor) {
         String failure = "无法读取所选模型或目标环境";
         try {
@@ -141,6 +220,14 @@ public class PythonEnvironmentMigrations {
         }
     }
 
+    /**
+     * 预热前检查当前发布版本、执行摘要和目标环境，已有活动草稿时拒绝迁移。
+     *
+     * @param source 原环境版本标识
+     * @param target 拟迁入的环境版本标识
+     * @param item 待迁移模型的选择记录
+     * @return 供写入阶段比对的来源快照及版本主键
+     */
     private Source capture(String source,String target,Choice item) {
         authorize(item.modelId());
         long head = head(item.modelId(),false);
@@ -160,6 +247,16 @@ public class PythonEnvironmentMigrations {
         return new Source(head,Sha256Digests.text(base.snapshotJson()),fileVersion,model);
     }
 
+    /**
+     * 持有治理行锁时复核原始版本、快照、权限与活动申请，复用原文件内容创建更新草稿。
+     *
+     * @param source 原环境版本标识
+     * @param target 拟迁入的环境版本标识
+     * @param item 待迁移模型的选择记录
+     * @param captured 预热前采集的版本依据及已预热模型
+     * @param actor 当前操作人
+     * @return 新建的审批草稿主键
+     */
     private Long save(String source,String target,Choice item,Source captured,String actor) {
         authorize(item.modelId());
         // 所有治理写入均锁同一 governed_resource 行。先等待行锁，再复核所有项目可见性、
@@ -180,20 +277,43 @@ public class PythonEnvironmentMigrations {
         return approvals.createDraft(draft,actor).getId();
     }
 
+    /**
+     * 读取来源及保存草稿时均检查目标模型的编辑与替换权限。
+     *
+     * @param modelId 模型主键
+     */
     private void authorize(long modelId) {
         resources.require("MODEL",modelId,"edit");
         resources.require("MODEL",modelId,"replace");
     }
+    /**
+     * 读取当前生效的治理版本，没有唯一生效记录时报告迁移冲突。
+     *
+     * @param id 治理资源关联的模型主键
+     * @param lock 保存前设为真以锁定治理行
+     * @return 生效治理版本主键
+     */
     private long head(long id,boolean lock) {
         var rows = jdbc.queryForList("SELECT effective_version_id FROM governed_resource WHERE resource_type='MODEL' "
                 + "AND resource_id=? AND effective_status='ACTIVE' AND effective_version_id IS NOT NULL" + (lock ? " FOR UPDATE" : ""), Long.class,id);
         if (rows.size()!=1) throw conflict("模型没有当前生效的治理版本");
         return rows.get(0);
     }
+    /**
+     * 防止环境迁移合并或覆盖该模型已有的编辑中、待审批草稿。
+     *
+     * @param id 治理资源关联的模型主键
+     */
     private void requireNoDraft(long id) {
         if (!jdbc.queryForList("SELECT id FROM governance_approval_request WHERE resource_type='MODEL' AND resource_id=? "
                 + "AND status IN ('EDITING','PENDING') LIMIT 1",Long.class,id).isEmpty()) throw conflict("模型已有编辑或待审批申请");
     }
+    /**
+     * 为来源过期或已有草稿等情况构造统一的治理异常。
+     *
+     * @param message 可向申请人展示的冲突原因
+     * @return 带模型环境迁移冲突码的异常
+     */
     private static GovernanceApprovalService.GovernanceStateException conflict(String message) {
         return new GovernanceApprovalService.GovernanceStateException("PYTHON_MIGRATION_CONFLICT",message);
     }

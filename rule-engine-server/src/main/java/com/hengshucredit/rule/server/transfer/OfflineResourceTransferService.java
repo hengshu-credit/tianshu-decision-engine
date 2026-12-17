@@ -82,18 +82,43 @@ public class OfflineResourceTransferService {
     @Resource private TransferFixedVersionPlan fixedVersions;
     @Resource private com.hengshucredit.rule.server.security.ConsoleProjectAccess transferAccess;
 
+    /**
+     * 从指定起点导出配置，默认同时打包上游依赖。
+     *
+     * @param requests 导出起点及其版本选择
+     * @return 离线迁移包 ZIP 字节
+     */
     @Transactional(readOnly = true)
     public byte[] export(List<TransferRootRequest> requests) {
         return export(requests, true);
     }
 
+    /**
+     * 按依赖包含选项导出配置，仅返回归档内容。
+     *
+     * @param requests 导出起点及其版本选择
+     * @param includeDependencies 是否递归包含上游配置
+     * @return 可下载的迁移包字节
+     */
     @Transactional(readOnly = true)
     public byte[] export(List<TransferRootRequest> requests, boolean includeDependencies) {
         return exportPackage(requests, includeDependencies).bytes();
     }
 
+    /**
+     * 同步导出时同时提供可供审计的逻辑清单和实际下载内容。
+     *
+     * @param bundle 导出的资源清单
+     * @param bytes 完整 ZIP 字节
+     */
     public record ExportedPackage(TransferBundle bundle, byte[] bytes) {}
 
+    /**
+     * 按导出选项选择普通归档或附带 SFTP 文件的打包流程。
+     *
+     * @param request 导出起点、依赖和文件选项
+     * @return 资源清单与归档字节
+     */
     @Transactional(readOnly = true)
     public ExportedPackage exportPackage(TransferExportRequest request) {
         if (!request.includeSftpFiles()) return exportPackage(request.roots(), request.recursive());
@@ -106,6 +131,15 @@ public class OfflineResourceTransferService {
         }
     }
 
+    /**
+     * 装配受管 SFTP 文件及增量清单，连同函数扩展写到指定输出流。
+     *
+     * @param request 含 SFTP 基准选项的导出请求
+     * @param progress 接收阶段进度和说明的回调
+     * @param sink 接收归档内容的输出流
+     * @return 实际归档清单、文件描述和写入的文件内容
+     * @throws java.io.IOException 归档写入失败
+     */
     TransferSftpFiles.Packed exportFiles(TransferExportRequest request, TransferProgress progress,
                                          java.io.OutputStream sink) throws java.io.IOException {
         var prepared = prepareExport(request.roots(), request.recursive(), progress);
@@ -115,16 +149,41 @@ public class OfflineResourceTransferService {
         return packed;
     }
 
+    /**
+     * 导出普通资源清单和 ZIP，默认忽略阶段性进度。
+     *
+     * @param requests 导出起点及其版本选择
+     * @param includeDependencies 是否递归包含上游配置
+     * @return 逻辑清单及编码后的归档内容
+     */
     @Transactional(readOnly = true)
     public ExportedPackage exportPackage(List<TransferRootRequest> requests, boolean includeDependencies) {
         return exportPackage(requests, includeDependencies, TransferProgress.NONE);
     }
 
+    /**
+     * 生成资源清单并将依赖的函数扩展一并编码。
+     *
+     * @param requests 导出起点及其版本选择
+     * @param includeDependencies 是否递归包含上游配置
+     * @param progress 接收阶段进度和说明的回调
+     * @return 完整清单及离线包字节
+     */
     ExportedPackage exportPackage(List<TransferRootRequest> requests, boolean includeDependencies, TransferProgress progress) {
         var prepared = prepareExport(requests, includeDependencies, progress);
         return new ExportedPackage(prepared.bundle(), codec.encode(prepared.bundle(), prepared.libraries()));
     }
 
+    /**
+     * 将普通迁移包直接写入输出流，便于任务存储逐段接收。
+     *
+     * @param requests 导出起点及其版本选择
+     * @param includeDependencies 是否递归包含上游配置
+     * @param progress 接收阶段进度和说明的回调
+     * @param sink 接收归档内容的输出流
+     * @return 实际写出的资源清单
+     * @throws java.io.IOException 归档写入失败
+     */
     @Transactional(readOnly = true)
     TransferBundle exportTo(List<TransferRootRequest> requests, boolean includeDependencies,
                             TransferProgress progress, java.io.OutputStream sink) throws java.io.IOException {
@@ -133,8 +192,22 @@ public class OfflineResourceTransferService {
         return prepared.bundle();
     }
 
+    /**
+     * 编码归档前已校验的配置及扩展依赖，供流式和内存导出复用。
+     *
+     * @param bundle 待写入的资源清单
+     * @param libraries 按源函数键关联的已部署扩展库
+     */
     private record PreparedExport(TransferBundle bundle, Map<String,TransferFunctionLibraries.Library> libraries) { }
 
+    /**
+     * 从起点选择已发布或指定版本，收集引用、环境复核项、附属设置及所需的函数库。
+     *
+     * @param requests 导出起点及其版本选择
+     * @param includeDependencies 是否递归包含上游配置
+     * @param progress 接收阶段进度和说明的回调
+     * @return 待编码的清单与函数扩展
+     */
     private PreparedExport prepareExport(List<TransferRootRequest> requests, boolean includeDependencies, TransferProgress progress) {
         progress.report(1, "检查导出起点和版本");
         List<TransferKey> roots = normalizeRoots(requests);
@@ -279,11 +352,25 @@ public class OfflineResourceTransferService {
         return new PreparedExport(bundle, libraries);
     }
 
+    /**
+     * 使用项目范围、变量复用和其他资源追加后缀的默认策略预检。
+     *
+     * @param bytes 迁移包原始字节
+     * @return 待确认的目标、依赖及冲突信息
+     */
     @Transactional(readOnly = true)
     public Map<String, Object> preview(byte[] bytes) {
         return preview(bytes, new TransferImportOptions(null, "PROJECT", "REUSE", "SUFFIX", "_imported", false, null, null, Map.of()));
     }
 
+    /**
+     * 仅在模型归属和快照摘要均匹配时记录导出来源。
+     *
+     * @param key 包含资源类型与源主键的迁移键
+     * @param selected 指定版本或生产版的导出选择
+     * @param snapshot 本次操作的资源快照
+     * @return 核验通过的治理快照主键，否则为 null
+     */
     private Long selectedModelSnapshot(TransferKey key, TransferRootRequest selected, ResourceSnapshot snapshot) {
         if (governedResourceMapper == null || governedResourceVersionMapper == null) return null;
         Long id = selected != null && "FIXED".equals(selected.versionMode()) ? selected.versionId() : null;
@@ -297,6 +384,14 @@ public class OfflineResourceTransferService {
                 && com.hengshucredit.rule.server.artifact.Sha256Digests.text(snapshot.snapshotJson()).equals(row.getSnapshotDigest()) ? id : null;
     }
 
+    /**
+     * 导出时优先读取生产指针，指定版本则核实类型、归属、删除状态和摘要。
+     *
+     * @param key 包含资源类型与源主键的迁移键
+     * @param selection 生产或固定版本的选择
+     * @param adapter 没有版本指针时读取当前记录的适配器
+     * @return 供打包的真实版本快照
+     */
     private ResourceSnapshot exportSnapshot(TransferKey key, TransferRootRequest selection, GovernedResourceAdapter adapter) {
         if ((selection == null || !"FIXED".equals(selection.versionMode())) && governedResourceMapper != null) {
             var resource = governedResourceMapper.selectOne(new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<GovernedResource>()
@@ -319,24 +414,65 @@ public class OfflineResourceTransferService {
         return adapter.loadEffective(key.id());
     }
 
+    /**
+     * 校验原始包并按本次选项预览导入，不展开尚未用到的大模型。
+     *
+     * @param bytes 迁移包原始字节
+     * @param options 目标范围、逐项策略和显式绑定等导入选项
+     * @return 包含资源清单、依赖和冲突的预检结果
+     */
     @Transactional(readOnly = true)
     public Map<String, Object> preview(byte[] bytes, TransferImportOptions options) {
         return preview(TransferArchivedRuleVersions.expand(codec.decodeDeferred(bytes)), options);
     }
 
+    /**
+     * 对已解码的单个迁移包执行无进度回调的预检。
+     *
+     * @param decoded 已校验的迁移包清单及附件
+     * @param options 目标范围、逐项策略和显式绑定等导入选项
+     * @return 可供选择绑定与覆盖目标的预览
+     */
     Map<String,Object> preview(TransferBundleCodec.Decoded decoded, TransferImportOptions options) {
         return preview(decoded, options, TransferProgress.NONE);
     }
 
+    /**
+     * 使用目标作用范围预检单包并向任务报告进度。
+     *
+     * @param decoded 已校验的迁移包清单及附件
+     * @param options 目标范围、逐项策略和显式绑定等导入选项
+     * @param progress 接收阶段进度和说明的回调
+     * @return 资源、引用和目标冲突的预检明细
+     */
     Map<String,Object> preview(TransferBundleCodec.Decoded decoded, TransferImportOptions options, TransferProgress progress) {
         return preview(decoded, options, progress, false);
     }
 
+    /**
+     * 按是否保留源作用范围生成无锁预览。
+     *
+     * @param decoded 已校验的迁移包清单及附件
+     * @param options 目标范围、逐项策略和显式绑定等导入选项
+     * @param progress 接收阶段进度和说明的回调
+     * @param preserveSourceScope 是否保留来源项目和共享全局资源的范围
+     * @return 供确认迁移方案的预检结果
+     */
     Map<String,Object> preview(TransferBundleCodec.Decoded decoded, TransferImportOptions options, TransferProgress progress,
                                boolean preserveSourceScope) {
         return preview(decoded, options, progress, preserveSourceScope, false);
     }
 
+    /**
+     * 确认资源选择与读取权限后，解析目标、冲突、固定版本、覆盖证据及环境缺口。锁定模式用于写入前复核。
+     *
+     * @param decoded 已校验的迁移包清单及附件
+     * @param submitted 待复核的导入选项
+     * @param progress 接收阶段进度和说明的回调
+     * @param preserveSourceScope 是否保留来源项目和共享全局资源的范围
+     * @param lock 是否为后续写入锁定目标记录
+     * @return 预检清单、问题和候选令牌，权限不足时仅提供受限清单
+     */
     Map<String,Object> preview(TransferBundleCodec.Decoded decoded, TransferImportOptions submitted, TransferProgress progress,
                                boolean preserveSourceScope, boolean lock) {
         var scoped = TransferImportScope.resolve(TransferSelection.select(decoded.bundle(), submitted),decoded.bundle(),submitted,projectUpdates);
@@ -663,6 +799,14 @@ public class OfflineResourceTransferService {
         return result;
     }
 
+    /**
+     * 在接触目标详情前检查包资源和外部依赖所需的读取权限。
+     *
+     * @param selected 本次选择的资源列表
+     * @param options 目标范围、逐项策略和显式绑定等导入选项
+     * @param preserveScope 是否沿用原有全局与项目划分
+     * @return 缺失权限的提示列表
+     */
     private List<String> packagePermissionIssues(List<TransferBundle.Resource> selected, TransferImportOptions options, boolean preserveScope) {
         var scope = transferAccess == null ? null : transferAccess.current();
         if (scope == null) return List.of();
@@ -696,6 +840,16 @@ public class OfflineResourceTransferService {
         return List.copyOf(issues);
     }
 
+    /**
+     * 根据复用结论和固定版本选择判断是否需要覆盖权限。
+     *
+     * @param item 预检资源
+     * @param target 实际匹配到的目标
+     * @param candidate 是否存在待确认的覆盖差异
+     * @param options 目标范围、逐项策略和显式绑定等导入选项
+     * @param projectSet 是否处理项目合集
+     * @return 将更改已有目标时为 true
+     */
     private static boolean needsOverwrite(TransferBundle.Resource item, PreviewTarget target, boolean candidate,
                                           TransferImportOptions options, boolean projectSet) {
         if (target == null || target.id() == null || target.id() <= 0) return false;
@@ -705,6 +859,15 @@ public class OfflineResourceTransferService {
         return !target.reused() || candidate;
     }
 
+    /**
+     * 综合全局资源、合集成员及项目绑定选择预检目标。
+     *
+     * @param item 包内资源
+     * @param options 目标范围、逐项策略和显式绑定等导入选项
+     * @param preserveScope 是否沿用原有全局与项目划分
+     * @param included 本次包含的资源索引
+     * @return 实际项目 ID、全局零值或尚未确定时的空值
+     */
     private Long destinationProject(TransferBundle.Resource item, TransferImportOptions options, boolean preserveScope,
                                     Map<String,TransferBundle.Resource> included) {
         var data = item.configuration();
@@ -717,6 +880,17 @@ public class OfflineResourceTransferService {
         return options.projectBindings() == null ? options.targetProjectId() : options.projectBindings().getOrDefault(source, options.targetProjectId());
     }
 
+    /**
+     * 对预期实际写入的资源分别核对新增、修改及审批所需权限。
+     *
+     * @param active 排除跳过项后的资源
+     * @param options 目标范围、逐项策略和显式绑定等导入选项
+     * @param preserveScope 是否沿用原有全局与项目划分
+     * @param included 本次包含的资源索引
+     * @param targets 已经解析的导入目标
+     * @param candidates 本次覆盖候选集合
+     * @return 不可执行的操作及缺少的权限说明
+     */
     private List<String> plannedWriteIssues(List<TransferBundle.Resource> active, TransferImportOptions options, boolean preserveScope,
                                           Map<String,TransferBundle.Resource> included, Map<String,PreviewTarget> targets,
                                           List<TransferOverwriteCandidate> candidates) {
@@ -761,6 +935,16 @@ public class OfflineResourceTransferService {
         return List.copyOf(issues);
     }
 
+    /**
+     * 无法读取目标详情时生成受限清单，避免返回关联或冲突数据。
+     *
+     * @param decoded 已校验的迁移包清单及附件
+     * @param items 允许展示的包内条目
+     * @param issues 本次发现的权限问题
+     * @param options 目标范围、逐项策略和显式绑定等导入选项
+     * @param preserveScope 是否沿用原有全局与项目划分
+     * @return 包内资源标识与权限问题
+     */
     private Map<String,Object> packageInventory(TransferBundleCodec.Decoded decoded, List<TransferBundle.Resource> items, List<String> issues,
                                                 TransferImportOptions options, boolean preserveScope) {
         List<Map<String,Object>> rows = new ArrayList<>();
@@ -797,6 +981,14 @@ public class OfflineResourceTransferService {
         return result;
     }
 
+    /**
+     * 根据逐项决策补齐可确定的外部资源和字段映射。
+     *
+     * @param decoded 已校验的迁移包清单及附件
+     * @param options 目标范围、逐项策略和显式绑定等导入选项
+     * @param selected 本次选择的资源列表
+     * @return 保留原选择并补充绑定的导入选项
+     */
     TransferImportOptions bindAvailable(TransferBundleCodec.Decoded decoded,TransferImportOptions options,List<TransferBundle.Resource> selected) {
         if(options.decisions()==null || options.decisions().rows()==null) return options;
         var source=TransferSelection.index(decoded.bundle().resources());
@@ -846,6 +1038,14 @@ public class OfflineResourceTransferService {
         return options.withBindings(ids,fields);
     }
 
+    /**
+     * 汇总外部依赖的源身份、位置、显式绑定和推荐候选。
+     *
+     * @param resource 当前迁移资源及引用描述
+     * @param reference 指向外部资源的引用
+     * @param options 目标范围、逐项策略和显式绑定等导入选项
+     * @return 单条待处理关联的展示信息
+     */
     private Map<String, Object> buildAssociation(TransferBundle.Resource resource,
                                                   TransferBundle.Reference reference,
                                                   TransferImportOptions options) {
@@ -882,6 +1082,12 @@ public class OfflineResourceTransferService {
         return result;
     }
 
+    /**
+     * 尝试读取预检资源的主键。
+     *
+     * @param value 待检查的字段值
+     * @return 长整型值，解析失败时为 null
+     */
     private Long longValue(Object value) {
         if (value instanceof Number number) return number.longValue();
         if (value == null) return null;
@@ -889,6 +1095,12 @@ public class OfflineResourceTransferService {
         catch (RuntimeException ignored) { return null; }
     }
 
+    /**
+     * 校验导出起点，按资源键去重并保留顺序。
+     *
+     * @param requests 导出起点及其版本选择
+     * @return 非空的起点资源键列表
+     */
     private List<TransferKey> normalizeRoots(List<TransferRootRequest> requests) {
         if (requests == null || requests.isEmpty()) throw new IllegalArgumentException("请选择至少一个导出资源");
         LinkedHashMap<String, TransferKey> unique = new LinkedHashMap<>();
@@ -899,6 +1111,15 @@ public class OfflineResourceTransferService {
         return new ArrayList<>(unique.values());
     }
 
+    /**
+     * 读取固定规则绑定和原生快照，按需将所属规则加入待导出队列。
+     *
+     * @param key 包含资源类型与源主键的迁移键
+     * @param queue 尚待遍历的上游资源
+     * @param warnings 接收导出提示的列表
+     * @param includeDependencies 是否递归包含上游配置
+     * @return 附带版本重绑要求的迁移资源
+     */
     private TransferBundle.Resource exportRuleVersion(TransferKey key, Deque<TransferKey> queue,
                                                        List<String> warnings, boolean includeDependencies) {
         if (ruleVersionBindingMapper == null || ruleDefinitionVersionMapper == null)
@@ -919,7 +1140,14 @@ public class OfflineResourceTransferService {
                 List.of("目标环境需要在规则发布后重新建立该业务版本绑定"));
     }
 
-    /** 给未随包携带的引用补充安全的同码推荐信息；凭据仍不会进入包。 */
+    /**
+     * 给未随包携带的引用补充安全的同码推荐信息；凭据仍不会进入包。
+     *
+     * @param resourceType 治理资源类型
+     * @param code 原始资源编码
+     * @param projectId 所属项目主键
+     * @return 可向当前操作人展示的目标候选及必要字段信息
+     */
     public List<Map<String, Object>> targetCandidates(String resourceType, String code, Long projectId) {
         TransferResourceType type;
         try {
@@ -956,6 +1184,13 @@ public class OfflineResourceTransferService {
         return result;
     }
 
+    /**
+     * 根据可见资源的真实主键补充源端标识。
+     *
+     * @param resourceType 治理资源类型
+     * @param resourceId 业务资源主键
+     * @return 名称和编码，无法读取时为空映射
+     */
     public Map<String, String> sourceIdentity(String resourceType, Long resourceId) {
         if (accessGuard != null) accessGuard.requireResource(resourceType, "view");
         if (resourceId == null) return Map.of();
@@ -966,6 +1201,13 @@ public class OfflineResourceTransferService {
         }
     }
 
+    /**
+     * 提供对象字段或模型输出的最小选择信息。
+     *
+     * @param resourceType 治理资源类型
+     * @param resourceId 业务资源主键
+     * @return 可供绑定的字段列表，不可用时为空
+     */
     public List<Map<String, Object>> resourceFields(String resourceType, Long resourceId) {
         if (accessGuard != null) accessGuard.requireResource(resourceType, "view");
         boolean model = "MODEL".equalsIgnoreCase(resourceType);
@@ -993,6 +1235,13 @@ public class OfflineResourceTransferService {
         }
     }
 
+    /**
+     * 从受治理的资源读出展示用身份，不用名称反查主键。
+     *
+     * @param type 迁移资源类型
+     * @param resourceId 业务资源主键
+     * @return 仅包含编码与名称的映射
+     */
     private Map<String, String> resourceIdentity(TransferResourceType type, Long resourceId) {
         if (governedResourceMapper == null || governedResourceVersionMapper == null) return Map.of();
         if (consoleResources != null) consoleResources.require(type.name(), resourceId, "view");
@@ -1008,11 +1257,23 @@ public class OfflineResourceTransferService {
         return result;
     }
 
+    /**
+     * 读取嵌套配置时忽略非对象值。
+     *
+     * @param value 待检查的字段值
+     * @return 键值映射，类型不符合时为空
+     */
     @SuppressWarnings("unchecked")
     private Map<String, Object> object(Object value) {
         return value instanceof Map<?, ?> ? (Map<String, Object>) value : Map.of();
     }
 
+    /**
+     * 将依赖路径转换为迁移可读写的指针，并为内嵌 JSON 标注解析边界。
+     *
+     * @param path 配置字段路径
+     * @return 斜杠分隔且已转义的路径
+     */
     private String toPointer(String path) {
         if (path == null || !path.startsWith("$")) throw new IllegalArgumentException("上游引用路径无效: " + path);
         String value = path.substring(1);
@@ -1037,17 +1298,36 @@ public class OfflineResourceTransferService {
         return pointer.toString();
     }
 
+    /**
+     * 对单段属性名转义后追加到迁移指针。
+     *
+     * @param pointer 正在构建的路径
+     * @param token 原始属性名或数组下标
+     */
     private void appendPointer(StringBuilder pointer, String token) {
         if (token == null || token.isBlank()) return;
         pointer.append('/').append(token.replace("~", "~0").replace("/", "~1"));
     }
 
+    /**
+     * 从迁移指针取出末级属性并还原转义。
+     *
+     * @param pointer 指向配置属性或数组元素的转义路径
+     * @return 末级路径片段
+     */
     private String lastToken(StringBuilder pointer) {
         int slash = pointer.lastIndexOf("/");
         String token = slash < 0 ? pointer.toString() : pointer.substring(slash + 1);
         return token.replace("~1", "/").replace("~0", "~");
     }
 
+    /**
+     * 根据凭据配置状态及资源类型识别导入后需要目标环境复核的项目。
+     *
+     * @param type 迁移资源类型
+     * @param configuration 待迁移的业务配置
+     * @return 去重后的环境核验提示
+     */
     private List<String> requiredEnvironmentFields(TransferResourceType type, Map<String, Object> configuration) {
         List<String> fields = new ArrayList<>();
         Object configured = configuration.get("_secretConfigured");
@@ -1064,11 +1344,28 @@ public class OfflineResourceTransferService {
         return fields.stream().distinct().toList();
     }
 
+    /**
+     * 为当前资源提取对应业务编码，供冲突检查展示。
+     *
+     * @param configuration 待迁移的业务配置
+     * @param type 迁移资源类型
+     * @return 资源编码文本，未配置时为空
+     */
     private String identity(Map<String, Object> configuration, TransferResourceType type) {
         Object value = configuration.get(type.codeField);
         return value == null ? null : String.valueOf(value);
     }
 
+    /**
+     * 将数据对象字段引用定位到包内实际子项，避免按目标端同号字段推断。
+     *
+     * @param targetType 上游资源类型
+     * @param targetId 目标资源主键
+     * @param referencedValue 引用位置保存的字段主键
+     * @param referencePath 引用在源配置中的字段路径
+     * @param fieldPaths 按对象主键缓存的字段路径索引
+     * @return 子字段在目标配置中的指针，普通资源引用返回 null
+     */
     private String childPath(TransferResourceType targetType, long targetId, Object referencedValue,
                              String referencePath, Map<Long, Map<Long, String>> fieldPaths) {
         if (targetType != TransferResourceType.DATA_OBJECT
@@ -1092,6 +1389,19 @@ public class OfflineResourceTransferService {
                 + " 字段 " + referencedValue + "，引用路径 " + referencePath);
     }
 
+    /**
+     * 结合目标范围、配置差异和版本策略判定同码资源能否复用、覆盖或需改名。
+     *
+     * @param resource 当前迁移资源及引用描述
+     * @param key 包含资源类型与源主键的迁移键
+     * @param options 目标范围、逐项策略和显式绑定等导入选项
+     * @param targets 已经解析的导入目标
+     * @param preserveSourceScope 是否保留来源项目和共享全局资源的范围
+     * @param sharedResource 是否属于共享上游
+     * @param modelFile 供内容核对的模型原件
+     * @param review 收集本轮候选和差异证据的上下文
+     * @return 冲突详情，无冲突时为空
+     */
     private TransferConflict findConflict(TransferBundle.Resource resource, TransferKey key,
                                          TransferImportOptions options, Map<String, PreviewTarget> targets, boolean preserveSourceScope,
                                          boolean sharedResource, com.hengshucredit.rule.server.artifact.DecisionArtifactPackage.Component modelFile, Review review) {
@@ -1357,11 +1667,27 @@ public class OfflineResourceTransferService {
         return occupiedRule == null ? null : ruleCodeConflict(resource, code, occupiedRule.getId());
     }
 
+    /**
+     * 为跨项目或未发布规则的全库编码冲突提示新建并追加后缀。
+     *
+     * @param resource 当前迁移资源及引用描述
+     * @param code 被占用的规则编码
+     * @param existingId 已匹配的目标主键，新建时为空
+     * @return 禁止跨项目复用或覆盖的冲突提示
+     */
     private TransferConflict ruleCodeConflict(TransferBundle.Resource resource, String code, Long existingId) {
         return new TransferConflict(resource.key(), "RULE", code, "RULE_CODE_CONFLICT", "RULE:" + existingId, "SUFFIX",
                 "规则编码在全库唯一；其他项目或未发布规则已使用该编码，请选择新建并追加后缀，不能跨项目复用或覆盖");
     }
 
+    /**
+     * 在副本中先替换已知上游身份和自动计费编码，供预检按目标内容比较。
+     *
+     * @param resource 当前迁移资源及引用描述
+     * @param targets 已经解析的导入目标
+     * @param options 目标范围、逐项策略和显式绑定等导入选项
+     * @return 重写后的候选配置
+     */
     private Map<String, Object> previewConfiguration(TransferBundle.Resource resource, Map<String, PreviewTarget> targets,
                                                      TransferImportOptions options) {
         Map<String, Object> value = TransferBundle.copyConfiguration(resource.configuration());
@@ -1401,6 +1727,13 @@ public class OfflineResourceTransferService {
         return value;
     }
 
+    /**
+     * 通过对象完整结构匹配字段，按包内字段顺序建立预览索引。
+     *
+     * @param source 源资源配置
+     * @param target 目标资源配置
+     * @return 源字段 JSON 路径到真实目标主键的映射
+     */
     private Map<String, Long> previewFieldIds(Map<String, Object> source, Map<String, Object> target) {
         Map<Long, Long> ids = TransferObjectFieldIndex.of(source).matchingIds(TransferObjectFieldIndex.of(target));
         Map<String, Long> result = new LinkedHashMap<>();
@@ -1414,6 +1747,17 @@ public class OfflineResourceTransferService {
         return result;
     }
 
+    /**
+     * 补齐附属配置涉及的规则 ID 后比较目标设置。
+     *
+     * @param resource 当前迁移资源及引用描述
+     * @param targetId 目标资源主键
+     * @param options 目标范围、逐项策略和显式绑定等导入选项
+     * @param included 本次包含的资源索引
+     * @param mapped 已确定的源键到目标主键映射
+     * @param lock 是否为后续写入锁定目标记录
+     * @return 附属配置差异字段及核验标记
+     */
     TransferPageSettings.Review reviewSettings(TransferBundle.Resource resource, long targetId, TransferImportOptions options,
                                              Map<String,TransferBundle.Resource> included, Map<String,Long> mapped, boolean lock) {
         if (resource.pageSettings().isEmpty()) return new TransferPageSettings.Review(List.of(), "");
@@ -1435,12 +1779,29 @@ public class OfflineResourceTransferService {
         return pageSettings.review(resource, targetId, ids, lock);
     }
 
+    /**
+     * 一轮迁移预检的复核上下文。缓存各目标范围的同码候选，记录配置差异、覆盖令牌和期望内容摘要。
+     */
     private final class Review {
+        /**
+         * 将候选查询缓存限制在同一资源类别与项目内，避免跨项目误用同名配置。
+         *
+         * @param type 目标资源类别
+         * @param projectId 目标项目主键，全局范围使用零
+         */
         private record Scope(TransferResourceType type, long projectId) {}
         private final Map<Scope, Map<String, List<GovernedResource>>> byCode = new LinkedHashMap<>();
         private final Set<TransferResourceType> repeated = java.util.EnumSet.noneOf(TransferResourceType.class);
 
         // 只索引本轮预检中有权查看的候选行。按编码筛选后仍按真实 ID 加载并比较，保留同码 API 的数据源校验。
+        /**
+         * 在一次预览中按资源类型和项目缓存同编码候选，避免反复全量查询。
+         *
+         * @param type 迁移资源类型
+         * @param project 目标项目主键
+         * @param code 待匹配的资源编码
+         * @return 当前范围内的同码治理记录
+         */
         List<GovernedResource> candidates(TransferResourceType type, long project, String code) {
             var scope = new Scope(type, project);
             var index = byCode.get(scope);
@@ -1472,6 +1833,14 @@ public class OfflineResourceTransferService {
         final Map<String,String> desiredSignatures = new LinkedHashMap<>();
         final Map<String,Long> fixedHeads = new LinkedHashMap<>();
 
+        /**
+         * 初始化当前预检的覆盖复核状态并识别重复出现的资源类别。
+         *
+         * @param digest 迁移包内容摘要
+         * @param options 目标范围、逐项策略和显式绑定等导入选项
+         * @param lock 是否为后续写入锁定目标记录
+         * @param included 本次包含的资源索引
+         */
         Review(String digest, TransferImportOptions options, boolean lock, Map<String,TransferBundle.Resource> included) {
             this.digest = digest;
             this.options = options;
@@ -1484,17 +1853,39 @@ public class OfflineResourceTransferService {
             }
         }
 
+        /**
+         * 合并预检成功的目标与显式外部绑定，供引用重写。
+         *
+         * @param targets 已经解析的导入目标
+         * @return 源键到目标主键的完整映射
+         */
         Map<String,Long> mappedIds(Map<String, PreviewTarget> targets) {
             var ids = new LinkedHashMap<>(options.normalizedResourceBindings());
             targets.forEach((key, target) -> ids.put(key, target.id()));
             return ids;
         }
 
+        /**
+         * 比较单项资源附带的页面设置，无附属项时跳过读取。
+         *
+         * @param resource 当前迁移资源及引用描述
+         * @param targetId 目标资源主键
+         * @param targets 已经解析的导入目标
+         * @return 设置差异及其核验标记
+         */
         TransferPageSettings.Review settings(TransferBundle.Resource resource, long targetId, Map<String, PreviewTarget> targets) {
             if (resource.pageSettings().isEmpty()) return new TransferPageSettings.Review(List.of(), "");
             return reviewSettings(resource, targetId, options, included, mappedIds(targets), lock);
         }
 
+        /**
+         * 在已匹配的目标身份上预演普通及版本引用重写，无法确定版本时显式标记。
+         *
+         * @param resource 当前迁移资源及引用描述
+         * @param targets 已经解析的导入目标
+         * @param owner 目标项目主键
+         * @return 本次比较所用的候选配置
+         */
         Map<String,Object> configuration(TransferBundle.Resource resource, Map<String,PreviewTarget> targets, long owner) {
             var resolved = previewConfiguration(resource, targets, options);
             if (!TransferVersionReferences.scan(resource.configuration()).isEmpty()) {
@@ -1520,6 +1911,15 @@ public class OfflineResourceTransferService {
             return resolved;
         }
 
+        /**
+         * 比较规则设计和输入输出契约，涉及待变更的上游时避免过早判定为相同。
+         *
+         * @param resource 当前迁移资源及引用描述
+         * @param incoming 按目标身份改写后的导入配置
+         * @param targetId 目标资源主键
+         * @param targets 已经解析的导入目标
+         * @return 差异字段与当前目标的核验标记
+         */
         TransferPageSettings.Review rule(TransferBundle.Resource resource, Map<String,Object> incoming, long targetId,
                                           Map<String,PreviewTarget> targets) {
             // 待写入的上游可能在同一事务中生成新的版本或字段 ID，不能以当前生产依赖提前判定规则相同。
@@ -1535,11 +1935,34 @@ public class OfflineResourceTransferService {
             return new TransferPageSettings.Review(comparison.differences(), comparison.stamp());
         }
 
+        /**
+         * 为普通生产版本登记待复核的覆盖项。
+         *
+         * @param resource 当前迁移资源及引用描述
+         * @param id 目标业务主键
+         * @param owner 目标项目主键
+         * @param incoming 按目标身份改写后的导入配置
+         * @param current 当前目标配置
+         * @param changed 已确认变化的配置项
+         * @param stamp 目标当前状态的核验标记
+         */
         void add(TransferBundle.Resource resource, long id, long owner, Map<String,Object> incoming, Map<String,Object> current,
                  List<String> changed, String stamp) {
             add(resource,id,owner,incoming,current,changed,stamp,null);
         }
 
+        /**
+         * 绑定包摘要、源键、目标身份和差异信息生成覆盖令牌，记录可选业务版本号。
+         *
+         * @param resource 当前迁移资源及引用描述
+         * @param id 目标业务主键
+         * @param owner 目标项目主键
+         * @param incoming 按目标身份改写后的导入配置
+         * @param current 当前目标配置
+         * @param changed 本次差异字段列表
+         * @param stamp 当前配置核验标记
+         * @param optionalFixedVersion 要覆盖的固定版本号，普通版本传 null
+         */
         void add(TransferBundle.Resource resource, long id, long owner, Map<String,Object> incoming, Map<String,Object> current,
                  List<String> changed, String stamp, Integer optionalFixedVersion) {
             TransferResourceType type = TransferKey.parse(resource.key()).type();
@@ -1561,6 +1984,13 @@ public class OfflineResourceTransferService {
         }
     }
 
+    /**
+     * 描述预检中已匹配的目标，供后续资源在比较前重写上游引用。
+     *
+     * @param id 目标业务主键
+     * @param childIds 源配置内子字段路径到实际目标 ID 的映射
+     * @param reused 是否可以直接使用已有配置
+     */
     private record PreviewTarget(Long id, Map<String, Long> childIds, boolean reused) { }
 
 }

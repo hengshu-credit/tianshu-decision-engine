@@ -46,6 +46,11 @@ public class RuleEngineClientProperties {
     private boolean traceEnabled = true;
     private boolean serverSideExecution = false;
 
+    /**
+     * 将 Spring 属性转换为上游身份，对非旧版令牌方式应用令牌交换开关。
+     *
+     * @return 包含提前刷新时间的认证配置，未选择有效身份时可为 null
+     */
     public ClientAuthConfig toAuthConfig() {
         ClientAuthConfig auth;
         if (ClientAuthConfig.BASIC.equalsIgnoreCase(authType)) {

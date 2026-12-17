@@ -15,16 +15,36 @@ import java.util.LinkedHashSet;
  */
 public class CrossTableCompiler implements RuleCompiler {
 
+    /**
+     * 编译无需解析受管引用的交叉表。
+     *
+     * @param modelJson 交叉表模型 JSON
+     * @return 生成的脚本或失败原因
+     */
     @Override
     public CompileResult compile(String modelJson) {
         return compile(modelJson, null);
     }
 
+    /**
+     * 根据模型结构选择二维矩阵或行列定义编译流程。
+     *
+     * @param modelJson 交叉表模型 JSON
+     * @param varContext 按引用类型和 ID 解析脚本名的编译上下文
+     * @return 带输出映射的脚本或失败原因
+     */
     @Override
     public CompileResult compile(String modelJson, VarContext varContext) {
         return doCompile(modelJson, varContext);
     }
 
+    /**
+     * 识别简单双轴矩阵，否则逐项合并行列条件、生成赋值，并在没有单元格命中时执行默认动作。
+     *
+     * @param modelJson 含单元格或默认动作的模型 JSON
+     * @param varContext 按引用类型和 ID 解析脚本名的编译上下文
+     * @return 编译结果，异常转换为交叉表诊断
+     */
     private CompileResult doCompile(String modelJson, VarContext varContext) {
         try {
             JSONObject model = JSON.parseObject(modelJson);
@@ -183,6 +203,13 @@ public class CrossTableCompiler implements RuleCompiler {
         }
     }
 
+    /**
+     * 用行列标题同时相等的判断生成互斥分支，跳过没有操作数和值的空单元格。
+     *
+     * @param model 含行列变量、标题和结果字段的矩阵
+     * @param varContext 按引用类型和 ID 解析脚本名的编译上下文
+     * @return 返回结果字段映射的脚本或缺项提示
+     */
     private CompileResult compileSimpleMatrix(JSONObject model, VarContext varContext) {
         JSONObject rowVar = model.getJSONObject("rowVar");
         JSONObject colVar = model.getJSONObject("colVar");
@@ -257,6 +284,15 @@ public class CrossTableCompiler implements RuleCompiler {
         return CompileResult.ok(script.toString(), "QLEXPRESS");
     }
 
+    /**
+     * 生成矩阵标题或单元格表达式，优先使用结构化操作数。
+     *
+     * @param script 接收生成代码的脚本缓冲区
+     * @param operand 标题或单元格操作数
+     * @param value 旧版文本
+     * @param valueType 旧版值的声明类型
+     * @param varContext 按引用类型和 ID 解析脚本名的编译上下文
+     */
     private void appendOperandOrValue(StringBuilder script, JSONObject operand, String value,
                                       String valueType, VarContext varContext) {
         if (operand != null) script.append(OperandCompiler.compile(operand, varContext));
@@ -264,8 +300,15 @@ public class CrossTableCompiler implements RuleCompiler {
     }
 
     /**
-     * 编译行条件（条件段）：varCode op value AND ...。
-     * 例如 age >= 18 && age < 60
+     * 将行或列的条件段按逻辑与串成说明，方便检查生成脚本。
+     *
+     * @param varId 维度字段主键
+     * @param refType 字段引用类型
+     * @param varCode 维度编码
+     * @param varType 维度值类型
+     * @param conditions 按顺序相与的比较项
+     * @param varContext 按引用类型和 ID 解析脚本名的编译上下文
+     * @return 写入生成脚本的说明性注释，实际判断由单元格谓词生成
      */
     private static String compileRowCondition(Long varId, String refType, String varCode, String varType, JSONArray conditions, VarContext varContext) {
         if (conditions == null || conditions.isEmpty()) {
@@ -292,6 +335,11 @@ public class CrossTableCompiler implements RuleCompiler {
 
     /**
      * 编译单元格内的变量条件（从 row/col 定义中提取单条件，或从 conditionRoot 中解析）。
+     *
+     * @param def 行或列定义
+     * @param isRow 是否来自行定义，当前两者共用编译逻辑
+     * @param varContext 按引用类型和 ID 解析脚本名的编译上下文
+     * @return 该维度的判断表达式，未配置时为 true
      */
     private static String compileCellVarPredicate(JSONObject def, boolean isRow, VarContext varContext) {
         if (def == null) return "true";
@@ -336,6 +384,13 @@ public class CrossTableCompiler implements RuleCompiler {
         return sb.toString();
     }
 
+    /**
+     * 递归拼接嵌套条件组并保留括号，缺少组关系时按逻辑与处理。
+     *
+     * @param node 条件组或叶节点
+     * @param varContext 按引用类型和 ID 解析脚本名的编译上下文
+     * @return 布尔表达式，空节点为 true
+     */
     private static String compileConditionNode(JSONObject node, VarContext varContext) {
         if (node == null || node.isEmpty()) return "true";
         String type = node.getString("type");
@@ -358,6 +413,13 @@ public class CrossTableCompiler implements RuleCompiler {
         return "true";
     }
 
+    /**
+     * 优先使用统一条件操作数，兼容旧字段、范围校验及通配分支。
+     *
+     * @param leaf 交叉表条件叶节点
+     * @param varContext 按引用类型和 ID 解析脚本名的编译上下文
+     * @return 判断脚本，通配时为 true
+     */
     private static String compileLeaf(JSONObject leaf, VarContext varContext) {
         if (ConditionOperandCompiler.supports(leaf)) return ConditionOperandCompiler.compile(leaf, varContext);
         Long varId = leaf.containsKey("_varId") ? leaf.getLong("_varId") : null;
@@ -387,11 +449,25 @@ public class CrossTableCompiler implements RuleCompiler {
 
     /**
      * 通过 VarContext 解析脚本变量名。
+     *
+     * @param varId 变量主键
+     * @param varCode 原始变量编码
+     * @param varContext 按引用类型和 ID 解析脚本名的编译上下文
+     * @return 对应脚本名
      */
     private static String resolveVar(Long varId, String varCode, VarContext varContext) {
         return resolveVar(varId, null, varCode, varContext);
     }
 
+    /**
+     * 按引用身份解析矩阵字段，受管引用缺少上下文时拒绝编译。
+     *
+     * @param varId 字段或资源主键
+     * @param refType 引用类型
+     * @param varCode 原始编码或局部标识符
+     * @param varContext 本次编译的变量上下文
+     * @return 解析后的脚本名或局部标识符
+     */
     private static String resolveVar(Long varId, String refType, String varCode, VarContext varContext) {
         boolean managedReference = varId != null || (refType != null && !refType.trim().isEmpty());
         if (managedReference && varContext == null) {
@@ -401,6 +477,13 @@ public class CrossTableCompiler implements RuleCompiler {
         return varCode != null ? varCode : "";
     }
 
+    /**
+     * 按字段声明输出旧版矩阵值，文本与日期加引号，布尔值按真假转换。
+     *
+     * @param sb 接收生成代码的脚本缓冲区
+     * @param value 原始值
+     * @param type 字段声明类型
+     */
     private static void appendValue(StringBuilder sb, String value, String type) {
         if ("STRING".equals(type) || "ENUM".equals(type) || "DATE".equals(type) || type == null || type.trim().isEmpty()) {
             sb.append("\"").append((value == null ? "" : value).replace("\\", "\\\\").replace("\"", "\\\"")).append("\"");

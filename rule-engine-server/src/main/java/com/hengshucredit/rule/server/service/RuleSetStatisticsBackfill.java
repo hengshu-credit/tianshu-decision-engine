@@ -17,7 +17,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicBoolean;
 
-/** NULL处理状态就是持久待办；索引跳过已处理行，多节点按行锁领取。 */
+/** 为尚无统计或格式较旧的执行日志补齐规则集投影，使用持久状态与行锁协调多个节点。 */
 @Service
 @DependsOn("schemaSyncService")
 public class RuleSetStatisticsBackfill {
@@ -31,6 +31,12 @@ public class RuleSetStatisticsBackfill {
         thread.setDaemon(true); return thread;
     });
 
+    /**
+     * 为分批领取和写入统计准备独立事务。
+     *
+     * @param jdbc 查询和写入业务库的JDBC模板
+     * @param transactions 管理读写事务的事务管理器
+     */
     public RuleSetStatisticsBackfill(JdbcTemplate jdbc, PlatformTransactionManager transactions) {
         this.jdbc = jdbc;
         statistics = new RuleSetStatisticsStore(jdbc);
@@ -39,6 +45,7 @@ public class RuleSetStatisticsBackfill {
         transaction.setIsolationLevel(TransactionDefinition.ISOLATION_READ_COMMITTED);
     }
 
+    /** 在后台限制单轮处理时间，避免重入，失败后保留未提交记录供下一轮重试。 */
     @Scheduled(fixedDelay = 2000, initialDelay = 2000)
     public void schedule() {
         if (worker.isShutdown() || !running.compareAndSet(false, true)) return;
@@ -59,6 +66,11 @@ public class RuleSetStatisticsBackfill {
         }
     }
 
+    /**
+     * 跳过其他任务已加锁的行，每批最多处理十条，保存统计摘要并推进搜索同步修订。
+     *
+     * @return 本批实际读取并处理的日志数
+     */
     int processBatch() {
         Integer changed = transaction.execute(status -> {
             var rows = jdbc.query("SELECT id,create_time," + RuleExecutionLogMapper.RESTORED_TRACE + " AS trace_info FROM rule_execution_log "
@@ -76,7 +88,15 @@ public class RuleSetStatisticsBackfill {
         return changed == null ? 0 : changed;
     }
 
+    /** 应用关闭时停止历史补齐工作线程。 */
     @PreDestroy public void close() { worker.shutdownNow(); }
 
+    /**
+     * 仅保存提取统计所需的日志身份与追踪内容。
+     *
+     * @param id 日志主键
+     * @param time 用于定位分区的创建时刻
+     * @param trace 还原后的执行追踪
+     */
     private record Source(long id, LocalDateTime time, String trace) { }
 }

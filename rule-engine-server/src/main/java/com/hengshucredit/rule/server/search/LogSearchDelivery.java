@@ -35,6 +35,9 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.LongAdder;
 
+/**
+ * 后台领取数据库中待同步的执行和调用日志，分批写入并按修订与尝试次数确认，失败记录延后重试。
+ */
 @Service
 @DependsOn("schemaSyncService")
 @ConditionalOnProperty(name = "rule-engine.search.enabled", havingValue = "true")
@@ -47,16 +50,30 @@ public class LogSearchDelivery {
     private static final int BULK_BYTES = 5 * 1024 * 1024;
     private static final String SCHEMA_LOCK = "SHA2(CONCAT('tianshu.es.schema:', DATABASE()),256)";
 
+    /**
+     * 日志索引投递来源，限定待办查询和结果回写可操作的原始业务表。
+     */
     private enum Source {
         EXECUTIONS("rule_execution_log"),
         CALLS("rule_runtime_call_log");
         final String table;
 
+        /**
+         * 为待投递的日志类别指定持久化队列表。
+         *
+         * @param table 存放对应日志及投递状态的业务表
+         */
         Source(String table) {
             this.table = table;
         }
     }
 
+    /**
+     * 当前工作线程领取的一次投递，用于防止迟到确认覆盖新一轮尝试。
+     *
+     * @param ref 具体日志记录和修订
+     * @param attempt 本次投递的尝试序号
+     */
     private record Claim(ElasticLogClient.Ref ref, int attempt) {}
 
     private final JdbcTemplate jdbc;
@@ -82,11 +99,23 @@ public class LogSearchDelivery {
 
     private final LongAdder delivered = new LongAdder();
     private final LongAdder failures = new LongAdder();
+    /**
+     * 日志映射的核验阶段，控制索引投递是否可以开始及何时重试。
+     */
     private enum SchemaStatus { PENDING, CHECKING, WAITING_FOR_LOCK, RETRYING, READY }
     private volatile SchemaStatus schemaStatus = SchemaStatus.PENDING;
     private volatile String lastError;
     private long nextSchemaAttempt;
 
+    /**
+     * 以读已提交事务领取日志，接入索引、订单关联及 Kibana 状态采集。
+     *
+     * @param jdbc 查询日志原始记录的数据库入口
+     * @param manager 投递批次事务管理器
+     * @param client Elasticsearch日志客户端
+     * @param documents 日志索引文档与正文转换器
+     * @param kibana Discover 配置状态来源
+     */
     public LogSearchDelivery(
             JdbcTemplate jdbc,
             PlatformTransactionManager manager,
@@ -102,6 +131,9 @@ public class LogSearchDelivery {
         this.kibana = kibana;
     }
 
+    /**
+     * 定时检查索引就绪状态、补齐订单信息并逐类投递日志，上一轮未结束时跳过。
+     */
     @EventListener(ApplicationReadyEvent.class)
     @Scheduled(fixedDelayString = "${rule-engine.search.poll-ms:500}", initialDelay = 1000)
     public void schedule() {
@@ -124,6 +156,11 @@ public class LogSearchDelivery {
                 });
     }
 
+    /**
+     * 在同一 MySQL 会话持有命名锁时核对 ES 结构，释放失败则终止该连接。
+     *
+     * @return 结构已确认可以写入时为 true
+     */
     private boolean ensureSchema() {
         if (System.currentTimeMillis() < nextSchemaAttempt) return false;
         schemaStatus = SchemaStatus.CHECKING;
@@ -162,6 +199,14 @@ public class LogSearchDelivery {
         }
     }
 
+    /**
+     * 在指定物理连接上执行命名锁取得或释放语句。
+     *
+     * @param connection 持有或申请命名锁的连接
+     * @param sql 锁操作查询语句
+     * @return 数据库明确返回成功时为 true
+     * @throws SQLException 查询失败或锁结果缺失
+     */
     private static boolean schemaLock(Connection connection, String sql) throws SQLException {
         try (var statement = connection.prepareStatement(sql);
                 var result = statement.executeQuery()) {
@@ -170,6 +215,11 @@ public class LogSearchDelivery {
         }
     }
 
+    /**
+     * 事务内跳过已锁记录领取至多一百项，事务外按字节预算组批，单条失败单独重排。
+     *
+     * @param source 模拟接口来源标识
+     */
     private void deliver(Source source) {
         List<Claim> claims =
                 transaction.execute(
@@ -235,9 +285,23 @@ public class LogSearchDelivery {
         if (!docs.isEmpty()) flush(source, pending, docs, bulk);
     }
 
+    /**
+     * 按原始身份和修订重新读取已领取记录，同时补入订单和实验信息。
+     *
+     * @param source 模拟接口来源标识
+     * @param ref MySQL原始记录的主键、时间和修订号
+     * @return 本次应发送的文档组，记录已变化时为空
+     */
     private List<ElasticLogClient.Document> load(Source source, ElasticLogClient.Ref ref) {
         var time = ref.time();
         if (source == Source.CALLS) {
+            /**
+             * 从模块调用记录读取的索引文档和根订单定位信息。
+             *
+             * @param doc 已生成的调用文档
+             * @param root 关联根执行追踪号
+             * @param project 调用所属项目主键
+             */
             record Call(ElasticLogClient.Document doc, String root, Long project) {}
             var rows = jdbc.query(
                     "SELECT * FROM rule_runtime_call_log WHERE id=? AND create_time=? AND"
@@ -254,6 +318,15 @@ public class LogSearchDelivery {
             orders.call(call.doc().source(), call.root(), call.project());
             return List.of(call.doc());
         }
+        /**
+         * 从一次执行生成的文档组及订单关联信息，整组确认后才将原记录标为完成。
+         *
+         * @param docs 执行正文、历史字段及步骤文档
+         * @param trace 执行追踪号
+         * @param project 实际执行项目主键
+         * @param source 执行请求来源
+         * @param order 已解析的业务单号
+         */
         record Execution(List<ElasticLogClient.Document> docs, String trace, Long project, String source, String order) {}
         var rows =
                 jdbc.query(
@@ -287,6 +360,14 @@ public class LogSearchDelivery {
         return execution.docs();
     }
 
+    /**
+     * 按原始记录汇总各索引项的确认结果，只有整组成功才完成投递，最后清空批次缓冲。
+     *
+     * @param source 模拟接口来源标识
+     * @param claims 与文档对应的领取记录
+     * @param docs 按请求次序排列的待写文档
+     * @param bulk 批量发送的行格式正文
+     */
     private void flush(
             Source source,
             List<Claim> claims,
@@ -312,6 +393,13 @@ public class LogSearchDelivery {
         }
     }
 
+    /**
+     * 按修订及尝试次数条件更新投递状态，失败时延后重试，成功后按开关压缩重复内容。
+     *
+     * @param source 模拟接口来源标识
+     * @param claim 包含记录身份及尝试次数的领取信息
+     * @param success 该条日志的全部索引项是否已确认
+     */
     private void finish(Source source, Claim claim, boolean success) {
         String due =
                 success
@@ -353,6 +441,11 @@ public class LogSearchDelivery {
         if (success && changed == 1) delivered.increment();
     }
 
+    /**
+     * 累计投递失败并过滤异常内容，映射冲突时安排重新核验。
+     *
+     * @param error 本轮处理异常
+     */
     private void failed(RuntimeException error) {
         failures.increment();
         if (error instanceof ElasticLogSchema.SchemaException && schemaStatus == SchemaStatus.READY) {
@@ -369,6 +462,11 @@ public class LogSearchDelivery {
         lastError = reason;
     }
 
+    /**
+     * 汇总读取回退、投递结果、结构状态及各类积压记录数量。
+     *
+     * @return 供运行监控使用的当前指标
+     */
     public Map<String, Object> metrics() {
         Map<String, Object> result = new LinkedHashMap<>(client.readMetrics());
         kibana.addMetrics(result);
@@ -391,6 +489,9 @@ public class LogSearchDelivery {
         return result;
     }
 
+    /**
+     * 停止接收新的投递批次并中断当前后台任务。
+     */
     @PreDestroy
     public void close() {
         worker.shutdownNow();

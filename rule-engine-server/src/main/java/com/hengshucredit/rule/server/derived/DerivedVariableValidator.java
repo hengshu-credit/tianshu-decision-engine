@@ -18,6 +18,7 @@ import java.util.Set;
 
 import static com.hengshucredit.rule.server.derived.DerivedVariableConfig.*;
 
+/** 保存衍生变量前按项目可见资源核验字段、函数、历史记录资格和依赖循环。 */
 @Service
 public class DerivedVariableValidator {
     @Resource @org.springframework.context.annotation.Lazy
@@ -33,6 +34,12 @@ public class DerivedVariableValidator {
     @Resource
     private RuleFunctionMapper functions;
 
+    /**
+     * 校验引用归属及启用状态，检查历史时间、聚合值、经纬度和自定义函数的类型约束。
+     *
+     * @param variable 待计算的衍生变量
+     * @param config 衍生表达式或历史统计的配置对象
+     */
     public void validate(RuleVariable variable, JSONObject config) {
         DerivedVariableConfig.validate(config);
         if (resourceVersions != null) resourceVersions.validate(config, variable.getProjectId());
@@ -94,10 +101,24 @@ public class DerivedVariableValidator {
         }
     }
 
+    /**
+     * 对照聚合输出和变量声明类型，允许不同数值类型互用。
+     *
+     * @param first 变量声明类型
+     * @param second 目标结果类型
+     * @return 两项类型是否相同或都属于数值类型
+     */
     private boolean compatible(String first, String second) {
         return first != null && second != null && (first.equals(second) || NUMERIC.contains(first) && NUMERIC.contains(second));
     }
 
+    /**
+     * 沿对象父级和变量引用判断字段能否从历史取值，模型输出必须明确记录结果。
+     *
+     * @param field 由资源类型和主键确定的字段引用
+     * @param visitingObjects 已访问的对象字段主键，防止循环
+     * @return 是否具备历史查询资格
+     */
     private boolean canReadHistory(JSONObject field, Set<Long> visitingObjects) {
         Long id = field.getLong("refId");
         if ("VARIABLE".equals(field.getString("refType")) || "CONSTANT".equals(field.getString("refType"))) {
@@ -121,6 +142,12 @@ public class DerivedVariableValidator {
         return true; // 未绑定来源的对象字段仅能读取历史请求中的值；运行后结果需显式记录。
     }
 
+    /**
+     * 按引用类型在对应资源表查询实际字段类型。
+     *
+     * @param reference 带资源类型和主键的引用节点
+     * @return 所引用字段的类型编码
+     */
     private String type(JSONObject reference) {
         Long id = reference.getLong("refId");
         return switch (reference.getString("refType")) {
@@ -131,6 +158,13 @@ public class DerivedVariableValidator {
         };
     }
 
+    /**
+     * 沿本次请求需要的上游递归检查环，遇到自身时使用待保存内容。
+     *
+     * @param variable 当前检查的上游变量
+     * @param draft 最初提交的衍生变量
+     * @param visiting 当前递归路径中的变量主键
+     */
     private void checkCycle(RuleVariable variable, RuleVariable draft, Set<Long> visiting) {
         if (!"DERIVED".equals(variable.getVarSource())) return;
         Long id = variable.getId();

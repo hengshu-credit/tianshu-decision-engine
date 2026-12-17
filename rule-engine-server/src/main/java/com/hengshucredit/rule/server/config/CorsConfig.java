@@ -7,11 +7,17 @@ import org.springframework.web.servlet.config.annotation.WebMvcConfigurer;
 
 import java.util.Arrays;
 
+/** 配置控制台和业务 API 的跨域访问规则，只注册来自部署配置的有效源模式。 */
 @Configuration
 public class CorsConfig implements WebMvcConfigurer {
 
     private final String[] allowedOriginPatterns;
 
+    /**
+     * 清理允许来源列表中的空项和首尾空白。
+     *
+     * @param allowedOriginPatterns 部署指定的跨域来源模式数组
+     */
     public CorsConfig(@Value("${rule-engine.cors.allowed-origin-patterns:*}") String[] allowedOriginPatterns) {
         this.allowedOriginPatterns = Arrays.stream(allowedOriginPatterns)
                 .map(String::trim)
@@ -19,6 +25,11 @@ public class CorsConfig implements WebMvcConfigurer {
                 .toArray(String[]::new);
     }
 
+    /**
+     * 为 API 路径注册带凭据的跨域访问及可读取的响应头，预检结果可缓存一小时。
+     *
+     * @param registry Spring MVC 的跨域规则注册表
+     */
     @Override
     public void addCorsMappings(CorsRegistry registry) {
         registry.addMapping("/api/**")

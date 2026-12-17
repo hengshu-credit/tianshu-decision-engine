@@ -67,7 +67,12 @@ public class AggregateBuiltinFunctions {
         return best;
     }
 
-    /** QLExpress 可变参数入口：兼容 max(sequence) 与 max(a, b, ...)。 */
+    /**
+     * QLExpress 可变参数入口：兼容 max(sequence) 与 max(a, b, ...)。
+     *
+     * @param values 一个序列或多个独立实参
+     * @return 最大有效数字，没有数字时为 null
+     */
     public BigDecimal maxValues(Object... values) {
         if (values == null || values.length == 0) return null;
         return values.length == 1 ? max(values[0]) : max((Object) values);
@@ -93,7 +98,12 @@ public class AggregateBuiltinFunctions {
         return best;
     }
 
-    /** QLExpress 可变参数入口：兼容 min(sequence) 与 min(a, b, ...)。 */
+    /**
+     * QLExpress 可变参数入口：兼容 min(sequence) 与 min(a, b, ...)。
+     *
+     * @param values 一个序列或多个独立实参
+     * @return 最小有效数字，没有数字时为 null
+     */
     public BigDecimal minValues(Object... values) {
         if (values == null || values.length == 0) return null;
         return values.length == 1 ? min(values[0]) : min((Object) values);
@@ -123,6 +133,9 @@ public class AggregateBuiltinFunctions {
 
     /**
      * 判断值是否为 null。
+     *
+     * @param value 待检查对象
+     * @return 仅空引用返回 true
      */
     public boolean isNull(Object value) {
         return value == null;
@@ -130,6 +143,9 @@ public class AggregateBuiltinFunctions {
 
     /**
      * 判断值是否非 null。
+     *
+     * @param value 待检查对象
+     * @return 存在对象引用时为 true，空容器也算存在
      */
     public boolean isNotNull(Object value) {
         return value != null;
@@ -137,6 +153,9 @@ public class AggregateBuiltinFunctions {
 
     /**
      * 判断值是否为空：null、空字符串、仅空白字符串、空集合、空数组均视为空。
+     *
+     * @param value 待检查的文本、容器或标量
+     * @return 空引用、空白文本或空容器（包括映射）返回 true
      */
     public boolean isBlank(Object value) {
         if (value == null) {
@@ -159,11 +178,21 @@ public class AggregateBuiltinFunctions {
 
     /**
      * 判断值是否非空。
+     *
+     * @param value 待检查对象
+     * @return 不满足 isBlank 的空值条件时为 true
      */
     public boolean isNotBlank(Object value) {
         return !isBlank(value);
     }
 
+    /**
+     * 对文本查找子串，对映射查找键，对序列逐项比较。
+     *
+     * @param target 被检查的文本、映射或序列
+     * @param value 候选值
+     * @return 存在匹配且两个入参均非 null 时为 true
+     */
     public boolean containsValue(Object target, Object value) {
         if (target == null || value == null) {
             return false;
@@ -182,6 +211,13 @@ public class AggregateBuiltinFunctions {
         return false;
     }
 
+    /**
+     * 逐项检查候选值，首次命中即结束。
+     *
+     * @param target 待检查的文本、映射或序列
+     * @param values 候选值集合或数组
+     * @return 至少包含一项时为 true
+     */
     public boolean containsAnyValue(Object target, Object values) {
         for (Object value : normalizeToElements(values)) {
             if (containsValue(target, value)) {
@@ -191,6 +227,13 @@ public class AggregateBuiltinFunctions {
         return false;
     }
 
+    /**
+     * 验证全部候选值都被包含，空候选集按未命中处理。
+     *
+     * @param target 待检查的文本、映射或序列
+     * @param values 候选值集合或数组
+     * @return 候选非空且全部命中时为 true
+     */
     public boolean containsAllValues(Object target, Object values) {
         List<Object> valueList = normalizeToElements(values);
         if (valueList.isEmpty()) {
@@ -204,18 +247,46 @@ public class AggregateBuiltinFunctions {
         return true;
     }
 
+    /**
+     * 对非空对象的文本表示检查前缀。
+     *
+     * @param target 被检查的值
+     * @param prefix 预期前缀
+     * @return 前缀匹配时为 true，任一值为 null 时为 false
+     */
     public boolean startsWithValue(Object target, Object prefix) {
         return target != null && prefix != null && String.valueOf(target).startsWith(String.valueOf(prefix));
     }
 
+    /**
+     * 对非空对象的文本表示检查后缀。
+     *
+     * @param target 被检查的值
+     * @param suffix 预期后缀
+     * @return 后缀匹配时为 true，任一值为 null 时为 false
+     */
     public boolean endsWithValue(Object target, Object suffix) {
         return target != null && suffix != null && String.valueOf(target).endsWith(String.valueOf(suffix));
     }
 
+    /**
+     * 检查映射中是否定义指定键，允许对应值为空。
+     *
+     * @param target 待检查的映射
+     * @param key 原始键对象
+     * @return 目标是映射且包含该键时为 true
+     */
     public boolean hasKey(Object target, Object key) {
         return target instanceof Map && ((Map<?, ?>) target).containsKey(key);
     }
 
+    /**
+     * 遍历映射的值并按内置相等规则判断。
+     *
+     * @param target 待检查的映射
+     * @param value 候选值
+     * @return 任一映射值匹配时为 true
+     */
     public boolean hasMapValue(Object target, Object value) {
         if (!(target instanceof Map)) return false;
         for (Object candidate : ((Map<?, ?>) target).values()) {
@@ -224,6 +295,13 @@ public class AggregateBuiltinFunctions {
         return false;
     }
 
+    /**
+     * 在目标文本中搜索任意匹配片段，正则语法错误时按未命中处理。
+     *
+     * @param target 待匹配的值
+     * @param regex 正则表达式
+     * @return 找到匹配片段时为 true
+     */
     public boolean regexMatchValue(Object target, Object regex) {
         if (target == null || regex == null) return false;
         try {
@@ -233,6 +311,13 @@ public class AggregateBuiltinFunctions {
         }
     }
 
+    /**
+     * 对序列中的非空元素逐一进行子串搜索。
+     *
+     * @param target 待检查的序列
+     * @param value 关键字
+     * @return 任一元素文本包含关键字时为 true
+     */
     public boolean containsElementValue(Object target, Object value) {
         if (value == null) return false;
         String keyword = String.valueOf(value);
@@ -242,6 +327,13 @@ public class AggregateBuiltinFunctions {
         return false;
     }
 
+    /**
+     * 检查序列中元素的文本前缀，跳过空引用。
+     *
+     * @param target 待检查的序列
+     * @param value 目标前缀
+     * @return 至少一个元素前缀匹配时为 true
+     */
     public boolean elementStartsWithValue(Object target, Object value) {
         if (value == null) return false;
         String prefix = String.valueOf(value);
@@ -251,6 +343,13 @@ public class AggregateBuiltinFunctions {
         return false;
     }
 
+    /**
+     * 检查序列中元素的文本后缀，跳过空引用。
+     *
+     * @param target 待检查的序列
+     * @param value 目标后缀
+     * @return 至少一个元素后缀匹配时为 true
+     */
     public boolean elementEndsWithValue(Object target, Object value) {
         if (value == null) return false;
         String suffix = String.valueOf(value);
@@ -260,6 +359,12 @@ public class AggregateBuiltinFunctions {
         return false;
     }
 
+    /**
+     * 为大小比较提供文本长度或容器元素数。
+     *
+     * @param value 文本、映射、集合或数组
+     * @return 长度或条目数，空引用和不支持的类型返回零
+     */
     public long sizeOfValue(Object value) {
         if (value == null) return 0L;
         if (value instanceof CharSequence) return ((CharSequence) value).length();
@@ -271,6 +376,10 @@ public class AggregateBuiltinFunctions {
 
     /**
      * 空值兜底：value 为 null 时返回 fallback。
+     *
+     * @param value 优先使用的原值
+     * @param fallback 原值为 null 时的备用值
+     * @return 原值或备用值，空串和空容器保留
      */
     public Object nvl(Object value, Object fallback) {
         return value == null ? fallback : value;
@@ -278,6 +387,11 @@ public class AggregateBuiltinFunctions {
 
     /**
      * 按指定小数位和进位规则做数值舍入。
+     *
+     * @param value 待舍入的数字
+     * @param decimalPlaces 保留位数，负数或非数字按零处理
+     * @param roundingMode 舍入模式名，未识别时使用 HALF_UP
+     * @return 舍入后的十进制数，原值非数字时为 null
      */
     public BigDecimal roundScale(Object value, Object decimalPlaces, Object roundingMode) {
         BigDecimal number = toBigDecimal(value);
@@ -295,6 +409,9 @@ public class AggregateBuiltinFunctions {
 
     /**
      * 将入参规范为元素列表：null 为空；{@link Map} 不按值展开（视为无法识别，返回空）。
+     *
+     * @param data 单层可迭代对象、数组或数字
+     * @return 按遍历顺序复制的列表，数字按单元素处理
      */
     private static List<Object> normalizeToElements(Object data) {
         if (data == null) {
@@ -334,6 +451,9 @@ public class AggregateBuiltinFunctions {
 
     /**
      * 将元素转为 {@link BigDecimal}；非数字返回 null。
+     *
+     * @param o 待聚合的元素
+     * @return 按数字类型转换的十进制值，数字文本不参与转换
      */
     private static BigDecimal toBigDecimal(Object o) {
         if (o == null) {
@@ -355,6 +475,13 @@ public class AggregateBuiltinFunctions {
         return null;
     }
 
+    /**
+     * 数字按数值比较，其他非空对象还允许按文本表示匹配。
+     *
+     * @param left 序列或映射中的值
+     * @param right 待匹配值
+     * @return 符合内置包含判断的相等规则时为 true
+     */
     private static boolean valueEquals(Object left, Object right) {
         if (left == right) {
             return true;
@@ -370,6 +497,12 @@ public class AggregateBuiltinFunctions {
         return left.equals(right) || String.valueOf(left).equals(String.valueOf(right));
     }
 
+    /**
+     * 将脚本指定的舍入模式映射为 Java 枚举。
+     *
+     * @param roundingMode 区分大小写的模式名
+     * @return 对应模式，缺失或无效时为 HALF_UP
+     */
     private static RoundingMode parseRoundingMode(Object roundingMode) {
         if (roundingMode == null) {
             return RoundingMode.HALF_UP;

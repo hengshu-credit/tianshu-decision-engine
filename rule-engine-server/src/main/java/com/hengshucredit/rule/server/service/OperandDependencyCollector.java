@@ -12,9 +12,16 @@ import java.util.Set;
 /** 从统一 Operand JSON 递归收集字段路径。 */
 public final class OperandDependencyCollector {
 
+    /** 仅提供静态操作，禁止外部实例化。 */
     private OperandDependencyCollector() {
     }
 
+    /**
+     * 收集操作数中的依赖字段。调用入口见 {@code collectArray}。
+     *
+     * @param operand 结构化表达式节点
+     * @param paths 用于收集路径的集合，调用时原地追加
+     */
     static void collect(JSONObject operand, Set<String> paths) {
         if (operand == null || paths == null) return;
         String kind = operand.getString("kind");
@@ -35,6 +42,12 @@ public final class OperandDependencyCollector {
         } else if ("CAST".equals(kind)) collect(operand.getJSONObject("operand"), paths);
     }
 
+    /**
+     * 提取操作数直接或间接使用的资源身份。调用入口见 {@code collectReferenceDisplayCodes}。
+     *
+     * @param root 遍历的根节点
+     * @return 引用列表
+     */
     public static List<Reference> collectReferences(Object root) {
         List<Reference> references = new ArrayList<>();
         collectReferencesFromTree(root, "$", references);
@@ -44,6 +57,10 @@ public final class OperandDependencyCollector {
     /**
      * 返回模型中按稳定引用类型持久化的字段编码。运行时需要用它补齐
      * 由表达式直接引用、但不会出现在对外输入字段投影中的衍生变量。
+     *
+     * @param root 遍历的根节点
+     * @param refType 与引用主键配套的资源类型
+     * @return 引用展示编码集合
      */
     public static Set<String> collectReferenceDisplayCodes(Object root, String refType) {
         Set<String> codes = new LinkedHashSet<>();
@@ -58,11 +75,24 @@ public final class OperandDependencyCollector {
         return codes;
     }
 
+    /**
+     * 提取操作数直接或间接使用的资源身份。调用入口见 {@code collectReferenceDisplayCodes}。
+     *
+     * @param operand 结构化表达式节点
+     * @param result 引用集合
+     */
     public static void collectReferences(JSONObject operand, List<Reference> result) {
         if (operand == null || result == null) return;
         collectReferencesFromTree(operand, "$", result);
     }
 
+    /**
+     * 递归遍历模型树中的引用节点。供 {@code collectReferences} 使用。
+     *
+     * @param node 当前处理的节点
+     * @param path 需要定位的路径
+     * @param result 用于收集引用的集合，调用时原地追加
+     */
     private static void collectReferencesFromTree(Object node, String path, List<Reference> result) {
         if (node instanceof JSONObject object) {
             String kind = object.getString("kind");
@@ -111,6 +141,13 @@ public final class OperandDependencyCollector {
         }
     }
 
+    /**
+     * 只提取已保存资源主键的引用。供 {@code collectReferencesFromTree} 使用。
+     *
+     * @param object 当前处理的对象结构
+     * @param path 需要定位的路径
+     * @param result 引用集合
+     */
     private static void collectPersistedIdReferences(JSONObject object, String path,
                                                      List<Reference> result) {
         if ("api-call".equals(object.getString("type"))) addFixedType(object, path, result, "apiId", "EXTERNAL_API", null);
@@ -145,10 +182,23 @@ public final class OperandDependencyCollector {
                 firstText(object.getString("modelCode"), object.getString("code")));
     }
 
+    /**
+     * 提取QL脚本中可静态识别的函数调用。供 {@code collectReferencesFromTree} 使用。
+     *
+     * @param script 待处理的脚本文本
+     * @param path 需要定位的路径
+     * @param result 用于收集引用的集合，调用时原地追加
+     */
     private static void collectScriptCalls(String script, String path, List<Reference> result) {
         try {
             var tree = com.hengshucredit.rule.core.engine.QLExpressEngineFactory.getInstance().parseToSyntaxTree(script);
             tree.accept(new com.alibaba.qlexpress4.aparser.QLParserBaseVisitor<Void>() {
+                /**
+                 * 访问脚本语法树中的变量和调用表达式。
+                 *
+                 * @param call 调用
+                 * @return {@code Void} 实例
+                 */
                 @Override public Void visitVarIdExpr(com.alibaba.qlexpress4.aparser.QLParser.VarIdExprContext call) {
                     String name = call.varId().getText();
                     boolean fixed = "executeRuleVersionById".equals(name) || "executeRuleVersionFieldById".equals(name);
@@ -181,17 +231,39 @@ public final class OperandDependencyCollector {
             // Syntax diagnostics are produced by the compile phase; do not invent references on malformed text.
         }
     }
+    /**
+     * 读取常量操作数中的资源主键。供 {@code visitVarIdExpr} 使用。
+     *
+     * @param value 待处理的原值
+     * @return 常量操作数中的资源主键，无可用值时返回 null
+     */
     private static Long literalId(String value) {
         if (value == null || !value.matches("(?:[1-9][0-9]*|'[1-9][0-9]*'|\"[1-9][0-9]*\")")) return null;
         try { return Long.valueOf(value.replace("'", "").replace("\"", "")); }
         catch (NumberFormatException invalid) { return null; }
     }
+    /**
+     * 提取字面量文本。供 {@code visitVarIdExpr} 使用。
+     *
+     * @param value 待处理的原值
+     * @return 字面量文本，无可用值时返回 null
+     */
     private static String literalString(String value) {
         if (value == null || value.length() < 2) return null;
         return value.startsWith("\"") && value.endsWith("\"") || value.startsWith("'") && value.endsWith("'")
                 ? value.substring(1, value.length() - 1) : null;
     }
 
+    /**
+     * 成对收集资源类型和主键。供 {@code collectPersistedIdReferences} 使用。
+     *
+     * @param object 当前处理的对象结构
+     * @param path 需要定位的路径
+     * @param result 引用集合
+     * @param idField 主键字段
+     * @param refType 与引用主键配套的资源类型
+     * @param displayCode 展示编码
+     */
     private static void addPair(JSONObject object, String path, List<Reference> result,
                                 String idField, String refType, String displayCode) {
         Long refId = object.getLong(idField);
@@ -199,6 +271,16 @@ public final class OperandDependencyCollector {
         addUnique(result, new Reference(refType, refId, displayCode, path + "." + idField));
     }
 
+    /**
+     * 收集指定类型的资源引用。供 {@code collectPersistedIdReferences} 使用。
+     *
+     * @param object 当前处理的对象结构
+     * @param path 需要定位的路径
+     * @param result 引用集合
+     * @param idField 主键字段
+     * @param refType 与引用主键配套的资源类型
+     * @param displayCode 展示编码
+     */
     private static void addFixedType(JSONObject object, String path, List<Reference> result,
                                      String idField, String refType, String displayCode) {
         Long refId = object.getLong(idField);
@@ -206,6 +288,12 @@ public final class OperandDependencyCollector {
         addUnique(result, new Reference(refType, refId, displayCode, path + "." + idField));
     }
 
+    /**
+     * 按资源身份追加尚未收集的引用。供 {@code addPair} 使用。
+     *
+     * @param result 用于收集引用的集合，调用时原地追加
+     * @param candidate 待核对的候选项
+     */
     private static void addUnique(List<Reference> result, Reference candidate) {
         for (Reference existing : result) {
             if (same(existing.refType, candidate.refType)
@@ -217,20 +305,45 @@ public final class OperandDependencyCollector {
         result.add(candidate);
     }
 
+    /**
+     * 比较两侧的值是否相同。供 {@code addUnique} 使用。
+     *
+     * @param left 左侧待比较值
+     * @param right 右侧待比较值
+     * @return 比较两侧的值是否相同
+     */
     private static boolean same(String left, String right) {
         return left == null ? right == null : left.equalsIgnoreCase(right);
     }
 
+    /**
+     * 判断该节点是否发起规则调用。供 {@code collectReferencesFromTree} 使用。
+     *
+     * @param object 当前处理的对象结构
+     * @return 该节点是否发起规则调用
+     */
     private static boolean isRuleNode(JSONObject object) {
         String type = firstText(object.getString("type"), object.getString("actionType"));
         return type != null && type.toUpperCase(java.util.Locale.ROOT).contains("RULE");
     }
 
+    /**
+     * 遍历数组操作数中的引用。供 {@code collect} 使用。
+     *
+     * @param values 输入值集合
+     * @param paths 路径集合
+     */
     private static void collectArray(JSONArray values, Set<String> paths) {
         if (values == null) return;
         for (int i = 0; i < values.size(); i++) collect(values.getJSONObject(i), paths);
     }
 
+    /**
+     * 收集复合表达式各运算项的依赖。供 {@code collect} 使用。
+     *
+     * @param terms 运算项
+     * @param paths 路径集合
+     */
     private static void collectTerms(JSONArray terms, Set<String> paths) {
         if (terms == null) return;
         for (int i = 0; i < terms.size(); i++) {
@@ -239,6 +352,12 @@ public final class OperandDependencyCollector {
         }
     }
 
+    /**
+     * 按调用方传入的顺序选择首个有效文本。
+     *
+     * @param values 同一上下文中的值集合
+     * @return 按顺序找到的首个有效文本
+     */
     private static String firstText(String... values) {
         if (values == null) return null;
         for (String value : values) {
@@ -247,6 +366,7 @@ public final class OperandDependencyCollector {
         return null;
     }
 
+    /** 操作数依赖收集器使用的资源引用。 */
     public static final class Reference {
         private final String refType;
         private final Long refId;
@@ -256,14 +376,48 @@ public final class OperandDependencyCollector {
         private final Long versionBindingId;
         private final Long versionId;
         private String versionSource;
+        /**
+         * 读取版本来源。
+         *
+         * @return 版本来源
+         */
         public String getVersionSource() { return versionSource; }
 
+        /**
+         * 构造引用，供操作数依赖收集器使用。
+         *
+         * @param refType 与引用主键配套的资源类型
+         * @param refId 被引用资源的主键
+         * @param displayCode 展示编码
+         * @param path 需要定位的路径
+         */
         private Reference(String refType, Long refId, String displayCode, String path) {
             this(refType, refId, displayCode, path, null, null);
         }
+        /**
+         * 构造引用，供操作数依赖收集器使用。
+         *
+         * @param refType 与引用主键配套的资源类型
+         * @param refId 被引用资源的主键
+         * @param displayCode 展示编码
+         * @param path 需要定位的路径
+         * @param mode 处理模式
+         * @param bindingId 版本绑定主键
+         */
         private Reference(String refType, Long refId, String displayCode, String path, String mode, Long bindingId) {
             this(refType, refId, displayCode, path, mode, bindingId, null);
         }
+        /**
+         * 构造引用，供操作数依赖收集器使用。
+         *
+         * @param refType 与引用主键配套的资源类型
+         * @param refId 被引用资源的主键
+         * @param displayCode 展示编码
+         * @param path 需要定位的路径
+         * @param mode 处理模式
+         * @param bindingId 版本绑定主键
+         * @param versionId 版本记录主键
+         */
         private Reference(String refType, Long refId, String displayCode, String path, String mode, Long bindingId, Long versionId) {
             this.refType = refType;
             this.refId = refId;
@@ -273,22 +427,57 @@ public final class OperandDependencyCollector {
             this.versionBindingId = bindingId;
             this.versionId = versionId;
         }
+        /**
+         * 读取版本主键。
+         *
+         * @return 版本记录主键
+         */
         public Long getVersionId() { return versionId; }
+        /**
+         * 读取版本模式。
+         *
+         * @return 版本模式
+         */
         public String getVersionMode() { return versionMode; }
+        /**
+         * 读取业务版本绑定主键。
+         *
+         * @return 规则业务版本的绑定主键
+         */
         public Long getVersionBindingId() { return versionBindingId; }
 
+        /**
+         * 读取引用类型。
+         *
+         * @return 与引用主键配套的资源类型
+         */
         public String getRefType() {
             return refType;
         }
 
+        /**
+         * 读取引用主键。
+         *
+         * @return 被引用资源的主键
+         */
         public Long getRefId() {
             return refId;
         }
 
+        /**
+         * 读取展示编码。
+         *
+         * @return 展示编码
+         */
         public String getDisplayCode() {
             return displayCode;
         }
 
+        /**
+         * 读取路径。
+         *
+         * @return 需要定位的路径
+         */
         public String getPath() {
             return path;
         }

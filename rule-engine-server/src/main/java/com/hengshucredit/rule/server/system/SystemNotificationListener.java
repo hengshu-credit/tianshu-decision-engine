@@ -12,6 +12,7 @@ import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 
+/** 提交成功后异步通知已验证邮箱的有效超管，并记录邮件是否成功提交。 */
 @Component
 public class SystemNotificationListener {
     private final JdbcTemplate jdbc;
@@ -19,12 +20,29 @@ public class SystemNotificationListener {
     private final ConsoleOperationLogService logs;
     private final ThreadPoolExecutor executor = new ThreadPoolExecutor(1, 1, 60, TimeUnit.SECONDS,
             new ArrayBlockingQueue<>(32), task -> { Thread thread = new Thread(task, "system-notification-mail"); thread.setDaemon(true); return thread; });
+    /**
+     * 接入收件人目录、邮件发送器和投递审计记录。
+     *
+     * @param jdbc 查询和写入业务库的JDBC模板
+     * @param mail 通知邮件服务
+     * @param logs 控制台操作日志服务
+     */
     public SystemNotificationListener(JdbcTemplate jdbc, ConsoleMailService mail, ConsoleOperationLogService logs) { this.jdbc = jdbc; this.mail = mail; this.logs = logs; }
+    /**
+     * 在事务提交后将通知交给后台线程，队列拒绝时记录发送失败。
+     *
+     * @param event 提交后的系统配置变更通知
+     */
     @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
     public void changed(SystemNotification event) {
         try { executor.execute(() -> send(event)); }
         catch (java.util.concurrent.RejectedExecutionException error) { record(event.title(), false); }
     }
+    /**
+     * 仅在邮箱已配置时向有效超管发送脱敏通知，发送异常记为失败。
+     *
+     * @param event 提交后的系统配置变更通知
+     */
     private void send(SystemNotification event) {
         try {
             if (!mail.configured()) return;
@@ -33,6 +51,12 @@ public class SystemNotificationListener {
             if (!recipients.isEmpty()) record(event.title(), true);
         } catch (RuntimeException error) { record(event.title(), false); }
     }
+    /**
+     * 写入内部通知操作日志，记录 SMTP 提交结果，日志写入异常仅打印告警。
+     *
+     * @param title 已脱敏的通知标题
+     * @param success 是否成功提交至邮件服务
+     */
     private void record(String title, boolean success) {
         var log = new ConsoleOperationLog(); log.setUsername("SYSTEM"); log.setModule("system"); log.setAction("NOTIFY");
         log.setTargetType("SYSTEM_SETTING"); log.setTargetId("1"); log.setTargetName("系统邮件通知");
@@ -41,5 +65,6 @@ public class SystemNotificationListener {
         log.setOutcome(success ? "SUCCESS" : "FAILED"); log.setResultCode(success ? 200 : 502); log.setDurationMs(0L);
         try { logs.append(log); } catch (RuntimeException error) { org.slf4j.LoggerFactory.getLogger(getClass()).warn("系统通知结果记录失败"); }
     }
+    /** 服务关闭时停止通知线程，避免继续接收发送任务。 */
     @PreDestroy public void close() { executor.shutdownNow(); }
 }

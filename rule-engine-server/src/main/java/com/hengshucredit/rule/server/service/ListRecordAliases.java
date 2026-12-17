@@ -15,12 +15,25 @@ final class ListRecordAliases {
             "新增", "ADD", "添加", "ADD", "修改", "UPDATE",
             "更新", "UPDATE", "删除", "DELETE", "停用", "DELETE");
 
+    /** 仅提供静态操作，禁止外部实例化。 */
     private ListRecordAliases() { }
 
+    /**
+     * 统一历史名单条目类型的表示。调用入口见 {@code RuleListChangeBatchService.normalizeItemType}。
+     *
+     * @param value 待处理的原值
+     * @return 条目类型
+     */
     static String itemType(String value) {
         return ITEM_TYPES.get(value);
     }
 
+    /**
+     * 解析历史记录中的名单操作名称。调用入口见 {@code RuleListChangeBatchService.normalizeOperation}。
+     *
+     * @param value 待处理的原值
+     * @return 历史记录中的名单操作名称
+     */
     static String operation(String value) {
         return OPERATIONS.get(value);
     }

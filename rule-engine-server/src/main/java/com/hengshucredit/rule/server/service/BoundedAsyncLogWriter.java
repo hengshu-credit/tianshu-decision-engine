@@ -10,9 +10,25 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Function;
 
+/**
+ * 使用有界队列批量写入日志，负责提交、积压处理和关闭时的收尾。
+ *
+ * @param <T> 调用方约定的返回值类型
+ */
 class BoundedAsyncLogWriter<T> implements AutoCloseable {
 
+    /**
+     * 接收已归集的一批日志，实际存储方式由具体实现提供。
+     *
+     * @param <T> 调用方约定的返回值类型
+     */
     interface BatchSink<T> {
+        /**
+         * 写入有界异步日志写入器。
+         *
+         * @param batch 批次
+         * @throws Exception 批量写入日志失败
+         */
         void write(List<T> batch) throws Exception;
     }
 
@@ -28,6 +44,17 @@ class BoundedAsyncLogWriter<T> implements AutoCloseable {
     private final AtomicLong droppedLogs = new AtomicLong();
     private volatile boolean running;
 
+    /**
+     * 初始化有界异步日志写入器的运行参数。
+     *
+     * @param capacity 容量
+     * @param batchSize 批次大小
+     * @param flushMillis 刷新毫秒
+     * @param shutdownWaitMillis 关闭等待毫秒数
+     * @param threadName 线程名称
+     * @param metadataOnly 将输入转换为目标值的函数
+     * @param sink 写入目标
+     */
     BoundedAsyncLogWriter(int capacity, int batchSize, long flushMillis, long shutdownWaitMillis,
                           String threadName, Function<T, T> metadataOnly, BatchSink<T> sink) {
         int boundedCapacity = Math.max(2, capacity);
@@ -48,12 +75,19 @@ class BoundedAsyncLogWriter<T> implements AutoCloseable {
         this.executor = Executors.newSingleThreadExecutor(threadFactory);
     }
 
+    /** 启动有界异步日志写入器。 */
     void start() {
         if (running) return;
         running = true;
         executor.submit(this::runLoop);
     }
 
+    /**
+     * 向有界队列提交事件，避免业务线程无限等待。
+     *
+     * @param event 当前处理的事件
+     * @return 本次操作是否成功
+     */
     boolean offer(T event) {
         if (event == null) return false;
         if (detailQueue.offer(event)) return true;
@@ -67,11 +101,32 @@ class BoundedAsyncLogWriter<T> implements AutoCloseable {
         return false;
     }
 
+    /**
+     * 读取丢弃的报文。
+     *
+     * @return 因容量限制舍弃的正文数
+     */
     long getDroppedBodies() { return droppedBodies.get(); }
+    /**
+     * 读取丢弃的日志。
+     *
+     * @return 未能入队的日志条数
+     */
     long getDroppedLogs() { return droppedLogs.get(); }
+    /**
+     * 估算明细正文占用的容量。
+     *
+     * @return 明细正文占用的容量
+     */
     int detailSize() { return detailQueue.size(); }
+    /**
+     * 估算日志元数据占用的容量。
+     *
+     * @return 日志元数据占用的容量
+     */
     int metadataSize() { return metadataQueue.size(); }
 
+    /** 循环取出待写日志并按批次提交。 */
     private void runLoop() {
         boolean metadataFirst = false;
         while (running || !detailQueue.isEmpty() || !metadataQueue.isEmpty()) {
@@ -108,6 +163,11 @@ class BoundedAsyncLogWriter<T> implements AutoCloseable {
         }
     }
 
+    /**
+     * 将暂时未能写入的日志重新放回队列。供 {@code runLoop} 使用。
+     *
+     * @param batch 批次
+     */
     private void requeue(List<T> batch) {
         for (T event : batch) {
             if (detailQueue.offer(event)) continue;
@@ -121,6 +181,7 @@ class BoundedAsyncLogWriter<T> implements AutoCloseable {
         }
     }
 
+    /** 停止接收日志并结束后台写入。 */
     @Override
     public void close() {
         running = false;

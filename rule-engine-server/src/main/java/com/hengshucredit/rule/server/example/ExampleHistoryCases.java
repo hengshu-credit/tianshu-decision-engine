@@ -8,8 +8,15 @@ import java.nio.file.Path;
 import java.time.*;
 import java.util.*;
 
-/** Explicitly prepares real application history for two manual test cases, using the public contract. */
+/**
+ * 按公开接口契约准备两组实际的历史进件，供手工验证依赖历史记录的规则用例。
+ */
 final class ExampleHistoryCases {
+    /**
+     * 按当前安装身份提交两组历史进件并核对预期结果，供 QN0005 和 QN0006 后续测试。
+     *
+     * @throws Exception 凭据读取、引擎调用或预期结果验证失败
+     */
     static void prepare() throws Exception {
         var keys = CanonicalJson.readMap(Files.readAllBytes(Path.of("/state/installation.json")));
         var uri = URI.create(System.getenv().getOrDefault("EXAMPLE_ENGINE_URL", "http://server:8080")

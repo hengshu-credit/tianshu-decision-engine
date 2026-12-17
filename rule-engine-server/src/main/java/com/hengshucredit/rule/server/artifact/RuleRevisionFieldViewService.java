@@ -18,6 +18,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.Locale;
 
+/** 为规则修订详情生成字段视图。草稿按当前配置分析，其他修订只展示通过归属与摘要校验的冻结快照。 */
 @Service
 public class RuleRevisionFieldViewService {
     @Resource private RuleDefinitionMapper definitionMapper;
@@ -27,6 +28,13 @@ public class RuleRevisionFieldViewService {
     @Resource private PublishedRuleFieldSnapshotResolver snapshotResolver;
     @Resource private com.hengshucredit.rule.server.service.RuleReferenceNamespaceGuard namespaceGuard;
 
+    /**
+     * 先确认修订属于当前定义，再根据状态选择字段来源。引用空间未迁移或快照无效时返回可展示的诊断。
+     *
+     * @param definitionId 规则定义主键
+     * @param revisionId 规则修订主键
+     * @return 带来源、字段、属性约束和可用性的修订视图
+     */
     public RuleRevisionFieldView getFields(Long definitionId, Long revisionId) {
         if (definitionId == null || revisionId == null || definitionId <= 0 || revisionId <= 0) {
             throw new IllegalArgumentException("规则 ID 和修订 ID 必须为正整数");
@@ -95,12 +103,25 @@ public class RuleRevisionFieldViewService {
         return view;
     }
 
+    /**
+     * 将字段或诊断对象转换为展示映射，并保留大整数主键的精确值。
+     *
+     * @param fields 待展示的字段或诊断集合
+     * @return 按原顺序排列的展示记录
+     */
     private List<Map<String, Object>> rows(List<?> fields) {
         List<Map<String, Object>> rows = new ArrayList<>();
         for (Object field : fields) rows.add(exactIdentity(CanonicalJson.readMap(CanonicalJson.write(field))));
         return rows;
     }
 
+    /**
+     * 为诊断补充缺失的修订主键并递归处理明细中的标识。
+     *
+     * @param issues 字段分析产生的问题列表
+     * @param revisionId 规则修订主键
+     * @return 可安全传给前端的诊断列表
+     */
     private List<Map<String, Object>> diagnostics(List<RuleValidationIssue> issues, Long revisionId) {
         List<Map<String, Object>> result = rows(issues);
         for (Map<String, Object> issue : result) {
@@ -110,6 +131,11 @@ public class RuleRevisionFieldViewService {
         return result;
     }
 
+    /**
+     * 递归将明细中以 ID 或 IDs 结尾的数值标识转为字符串，避免浏览器丢失精度。
+     *
+     * @param value 待就地处理的对象或数组
+     */
     @SuppressWarnings("unchecked")
     private void stringifyDetailIds(Object value) {
         if (value instanceof Map<?, ?> raw) {
@@ -128,6 +154,12 @@ public class RuleRevisionFieldViewService {
         }
     }
 
+    /**
+     * 将视图顶层的业务主键统一写成字符串，保留其他字段原值。
+     *
+     * @param values 字段或诊断的属性映射
+     * @return 原地更新后的展示记录
+     */
     private Map<String, Object> exactIdentity(Map<String, Object> values) {
         for (String key : Set.of("id", "definitionId", "varId", "resourceId", "revisionId")) {
             if (values.get(key) != null) values.put(key, String.valueOf(values.get(key)));
@@ -135,6 +167,15 @@ public class RuleRevisionFieldViewService {
         return values;
     }
 
+    /**
+     * 无法可靠展示字段时标注状态与来源，并附加修订级错误。
+     *
+     * @param view 已填写修订身份的视图
+     * @param status 不可用或无效的状态码
+     * @param code 诊断编码
+     * @param message 供使用者查看的原因
+     * @return 补充诊断后的原视图
+     */
     private RuleRevisionFieldView unavailable(RuleRevisionFieldView view, String status, String code, String message) {
         view.setStatus(status);
         if ("UNAVAILABLE".equals(status)) view.setSource("UNAVAILABLE");
@@ -143,9 +184,34 @@ public class RuleRevisionFieldViewService {
         return view;
     }
 
+    /**
+     * 查询修订所属规则，用于验证归属和获取草稿设计器类型。
+     *
+     * @param id 规则定义主键
+     * @return 规则定义记录
+     */
     protected RuleDefinition loadDefinition(Long id) { return definitionMapper.selectById(id); }
+    /**
+     * 取得指定修订的状态和制品引用。
+     *
+     * @param id 修订主键
+     * @return 规则修订记录
+     */
     protected RuleRevision loadRevision(Long id) { return revisionMapper.selectById(id); }
+    /**
+     * 查询历史字段来源，供冻结快照解析器校验。
+     *
+     * @param id 修订记录中的制品主键
+     * @return 对应制品实体
+     */
     protected DecisionArtifact loadArtifact(Long id) { return artifactMapper.selectById(id); }
+    /**
+     * 按当前项目与设计器类型分析草稿，再补充导入时保留的字段标签。
+     *
+     * @param definition 规则定义及所属项目字段
+     * @param revision 待分析的规则修订
+     * @return 草稿自身配置对应的字段分析结果
+     */
     protected RuleFieldAnalyzer.ResolvedFields analyzeDraft(RuleDefinition definition, RuleRevision revision) {
         return com.hengshucredit.rule.server.service.ImportedRuleFieldLabels.apply(revision.getImportFieldLabelsJson(),
                 fieldAnalyzer.resolveFields(definition.getId(),revision.getModelJson(),definition.getModelType(),definition.getProjectId()));

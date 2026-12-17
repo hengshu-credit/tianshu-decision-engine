@@ -51,6 +51,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 
+/** 将单条编辑和 Excel 导入统一暂存为审批批次。提交前检查重复项与基线，审批生效时重新核验并写入正式名单。 */
 @Service
 public class RuleListChangeBatchService {
 
@@ -88,6 +89,14 @@ public class RuleListChangeBatchService {
     @Lazy
     private GovernanceApprovalService approvalService;
 
+    /**
+     * 把单条新增、修改或删除转成候选行，沿用批量校验与审批流程。
+     *
+     * @param listId 名单库主键
+     * @param request 本次操作的请求内容
+     * @param actor 记录本次变更的操作者
+     * @return 暂存状态、可提交标志及审批单信息
+     */
     @Transactional
     public RuleListChangeBatchResult stageSingle(
             Long listId, RuleListRecordChangeRequest request,
@@ -103,6 +112,15 @@ public class RuleListChangeBatchService {
                 actor);
     }
 
+    /**
+     * 解析上传的名单表格并保留原始行号，交给统一暂存流程。
+     *
+     * @param listId 名单库主键
+     * @param file 导入的Excel文件
+     * @param actor 记录本次变更的操作者
+     * @return 批次统计及逐行问题
+     * @throws Exception 读取待导入的名单工作簿失败
+     */
     @Transactional
     public RuleListChangeBatchResult stageImport(
             Long listId, MultipartFile file, String actor) throws Exception {
@@ -112,6 +130,12 @@ public class RuleListChangeBatchService {
         return stage(listId, "IMPORT", parseWorkbook(file), actor);
     }
 
+    /**
+     * 从持久化批次、所属库与明细还原审批内容，名单库缺失时拒绝继续。
+     *
+     * @param batchId 暂存变更批次主键
+     * @return 包含批次摘要与脱敏样本的治理快照
+     */
     public ResourceSnapshot loadBatchSnapshot(Long batchId) {
         RuleListChangeBatch batch = requireBatch(loadBatch(batchId), batchId);
         RuleListLibrary library = loadLibrary(batch.getListId());
@@ -125,6 +149,13 @@ public class RuleListChangeBatchService {
                 "ACTIVE", null, null);
     }
 
+    /**
+     * 送审前检查当前批次的状态、摘要与目标记录是否仍符合要求。
+     *
+     * @param batchId 暂存变更批次主键
+     * @param expectedDigest 审批快照记录的预期批次摘要
+     * @return 批次及记录级审批问题列表
+     */
     public List<GovernanceIssue> validateBatch(
             Long batchId, String expectedDigest) {
         RuleListChangeBatch batch = loadBatch(batchId);
@@ -136,6 +167,14 @@ public class RuleListChangeBatchService {
                 expectedDigest, false);
     }
 
+    /**
+     * 加锁复查批次和目标记录，逐条应用有效变更并标记已生效，发生并发冲突时整批回滚。
+     *
+     * @param batchId 暂存变更批次主键
+     * @param expectedDigest 审批快照记录的预期批次摘要
+     * @param actor 记录本次变更的操作者
+     * @return 已完成应用的批次主键
+     */
     @Transactional
     public Long applyBatch(Long batchId, String expectedDigest,
                            String actor) {
@@ -169,6 +208,13 @@ public class RuleListChangeBatchService {
         return batch.getId();
     }
 
+    /**
+     * 审批流程结束时锁定批次并记录终态及原因。
+     *
+     * @param batchId 暂存变更批次主键
+     * @param terminalStatus 要写入的终态编码
+     * @param message 面向调用方的问题说明
+     */
     @Transactional
     public void terminateBatch(Long batchId, String terminalStatus,
                                String message) {
@@ -183,6 +229,15 @@ public class RuleListChangeBatchService {
         updateBatch(batch);
     }
 
+    /**
+     * 复算摘要和分类计数，核对新增冲突、目标归属及修改前的内容摘要。
+     *
+     * @param batch 名单变更批次主记录
+     * @param items 按原始行号排列的批次明细
+     * @param expectedDigest 审批快照记录的预期批次摘要
+     * @param lockRecords 是否锁定受影响名单行
+     * @return 所有阻止本批次继续生效的问题
+     */
     private List<GovernanceIssue> validateBatchState(
             RuleListChangeBatch batch,
             List<RuleListChangeItem> items,
@@ -255,6 +310,13 @@ public class RuleListChangeBatchService {
         return issues;
     }
 
+    /**
+     * 将一项已通过复核的明细写入名单，删除时停用原记录并保留操作日志。
+     *
+     * @param listId 名单库主键
+     * @param item 当前处理的变更明细
+     * @param actor 记录本次变更的操作者
+     */
     private void applyItem(Long listId, RuleListChangeItem item,
                            String actor) {
         RuleListRecord record;
@@ -295,6 +357,15 @@ public class RuleListChangeBatchService {
         persistLog(log);
     }
 
+    /**
+     * 校验每种操作所需权限，持久化全部校验结果，仅无非法行且存在有效变更时创建审批草稿。
+     *
+     * @param listId 名单库主键
+     * @param sourceType 单条或批量导入的来源标识
+     * @param candidates 从单条请求或工作簿提取的候选行
+     * @param actor 记录本次变更的操作者
+     * @return 批次号、统计数、错误和可选审批单主键
+     */
     private RuleListChangeBatchResult stage(
             Long listId, String sourceType,
             List<Candidate> candidates, String actor) {
@@ -353,6 +424,13 @@ public class RuleListChangeBatchService {
         return result(batch, items, submittable, approvalRequestId);
     }
 
+    /**
+     * 按输入行检查字段和目标存在性，记录基线摘要，识别批内重复键及重复操作目标。
+     *
+     * @param listId 名单库主键
+     * @param candidates 从单条请求或工作簿提取的候选行
+     * @return 保留行号、校验状态与问题原因的明细
+     */
     private List<RuleListChangeItem> validateCandidates(
             Long listId, List<Candidate> candidates) {
         List<RuleListChangeItem> result = new ArrayList<>();
@@ -407,6 +485,12 @@ public class RuleListChangeBatchService {
         return result;
     }
 
+    /**
+     * 将单条候选复制为待校验的批次明细，保留原始行号。
+     *
+     * @param candidate 解析得到的原始记录及操作
+     * @return 待进一步规范和查重的明细
+     */
     private RuleListChangeItem toItem(Candidate candidate) {
         RuleListRecord record = candidate.record == null
                 ? new RuleListRecord() : candidate.record;
@@ -425,6 +509,11 @@ public class RuleListChangeBatchService {
         return item;
     }
 
+    /**
+     * 规范操作和内容类型，校验必填内容、生效区间与目标状态，原地更新明细。
+     *
+     * @param item 当前处理的变更明细
+     */
     private void normalize(RuleListChangeItem item) {
         String operation = normalizeOperation(item.getOperation());
         if (!OPERATIONS.contains(operation)) {
@@ -452,6 +541,13 @@ public class RuleListChangeBatchService {
         }
     }
 
+    /**
+     * 优先按记录主键核对所属库，缺少主键时按库内类型和内容定位。
+     *
+     * @param listId 名单库主键
+     * @param item 当前处理的变更明细
+     * @return 匹配的当前记录，未找到时为空
+     */
     private RuleListRecord resolveTarget(
             Long listId, RuleListChangeItem item) {
         if (item.getTargetRecordId() != null) {
@@ -463,6 +559,12 @@ public class RuleListChangeBatchService {
                 item.getItemContent());
     }
 
+    /**
+     * 为删除等操作回填实际目标内容，避免使用请求中未经核对的记录信息。
+     *
+     * @param item 当前处理的变更明细
+     * @param target 已验证归属的原记录
+     */
     private void copyTargetContent(RuleListChangeItem item,
                                    RuleListRecord target) {
         item.setItemType(target.getItemType());
@@ -474,6 +576,14 @@ public class RuleListChangeBatchService {
         item.setTargetStatus(0);
     }
 
+    /**
+     * 将批次快照和各类变更数量写入治理草稿，供审批人检查。
+     *
+     * @param batch 名单变更批次主记录
+     * @param library 目标名单库
+     * @param items 按原始行号排列的批次明细
+     * @return 关联实际名单库范围的草稿请求
+     */
     private GovernanceDraftRequest approvalDraft(
             RuleListChangeBatch batch, RuleListLibrary library,
             List<RuleListChangeItem> items) {
@@ -492,6 +602,12 @@ public class RuleListChangeBatchService {
         return draft;
     }
 
+    /**
+     * 为审批页选取最多五个样本并遮蔽原始名单内容。
+     *
+     * @param items 按原始行号排列的批次明细
+     * @return 可展示的变更样本
+     */
     private List<Map<String, Object>> samples(
             List<RuleListChangeItem> items) {
         List<Map<String, Object>> result = new ArrayList<>();
@@ -507,6 +623,14 @@ public class RuleListChangeBatchService {
         return result;
     }
 
+    /**
+     * 汇总批次身份、名单库、校验数量及样本，供审批详情和快照复核使用。
+     *
+     * @param batch 名单变更批次主记录
+     * @param library 目标名单库
+     * @param items 按原始行号排列的批次明细
+     * @return 可规范序列化的审批摘要
+     */
     private Map<String, Object> batchSnapshot(
             RuleListChangeBatch batch, RuleListLibrary library,
             List<RuleListChangeItem> items) {
@@ -527,6 +651,15 @@ public class RuleListChangeBatchService {
         return snapshot;
     }
 
+    /**
+     * 整理批次状态和逐行问题，保留原工作簿行号便于修正。
+     *
+     * @param batch 名单变更批次主记录
+     * @param items 按原始行号排列的批次明细
+     * @param submittable 是否具备创建审批单的条件
+     * @param approvalRequestId 已创建的审批单主键，无法提交时为空
+     * @return 提交名单变更后页面需要的结果
+     */
     private RuleListChangeBatchResult result(
             RuleListChangeBatch batch, List<RuleListChangeItem> items,
             boolean submittable, Long approvalRequestId) {
@@ -552,6 +685,12 @@ public class RuleListChangeBatchService {
         return result;
     }
 
+    /**
+     * 按校验状态区分无效行与重复行，再统计有效的新增、修改和删除。
+     *
+     * @param items 按原始行号排列的批次明细
+     * @return 批次各类数量
+     */
     private BatchCounts counts(List<RuleListChangeItem> items) {
         BatchCounts result = new BatchCounts();
         result.totalCount = items.size();
@@ -571,6 +710,12 @@ public class RuleListChangeBatchService {
         return result;
     }
 
+    /**
+     * 按明细顺序对操作与校验依据计算摘要，用于审批前后复核。
+     *
+     * @param items 按原始行号排列的批次明细
+     * @return 批次内容的 SHA-256 摘要
+     */
     private String digest(List<RuleListChangeItem> items) {
         List<Map<String, Object>> value = new ArrayList<>();
         for (RuleListChangeItem item : items) {
@@ -593,6 +738,12 @@ public class RuleListChangeBatchService {
         return Sha256Digests.text(CanonicalJson.write(value));
     }
 
+    /**
+     * 暂存时固定原记录的关键字段，生效前重算以识别并发修改。
+     *
+     * @param record 待处理的名单记录
+     * @return 记录内容摘要，记录不存在时为空
+     */
     public String recordDigest(RuleListRecord record) {
         if (record == null) return null;
         Map<String, Object> value = new LinkedHashMap<>();
@@ -608,6 +759,13 @@ public class RuleListChangeBatchService {
         return Sha256Digests.text(CanonicalJson.write(value));
     }
 
+    /**
+     * 按模板列解析最多十万行名单数据，跳过空行并保留单行解析失败原因。
+     *
+     * @param file 导入的Excel文件
+     * @return 可继续校验的候选行列表
+     * @throws Exception 读取待导入的名单工作簿失败
+     */
     private List<Candidate> parseWorkbook(MultipartFile file)
             throws Exception {
         List<Candidate> result = new ArrayList<>();
@@ -646,10 +804,22 @@ public class RuleListChangeBatchService {
         return result;
     }
 
+    /**
+     * 按主键读取现有暂存批次。
+     *
+     * @param batchId 暂存变更批次主键
+     * @return 批次主记录，无主键时为空
+     */
     protected RuleListChangeBatch loadBatch(Long batchId) {
         return batchId == null ? null : batchMapper.selectById(batchId);
     }
 
+    /**
+     * 在生效或关闭审批批次前按主键取得排他行锁。
+     *
+     * @param batchId 暂存变更批次主键
+     * @return 本事务锁定的批次记录
+     */
     protected RuleListChangeBatch loadBatchForUpdate(Long batchId) {
         return batchId == null ? null : batchMapper.selectOne(
                 new LambdaQueryWrapper<RuleListChangeBatch>()
@@ -657,6 +827,12 @@ public class RuleListChangeBatchService {
                         .last("FOR UPDATE"));
     }
 
+    /**
+     * 按行号和明细主键稳定读取，保证复算摘要的次序与暂存一致。
+     *
+     * @param batchId 暂存变更批次主键
+     * @return 批次全部变更明细
+     */
     protected List<RuleListChangeItem> loadBatchItems(Long batchId) {
         return itemMapper.selectList(
                 new LambdaQueryWrapper<RuleListChangeItem>()
@@ -665,14 +841,32 @@ public class RuleListChangeBatchService {
                         .orderByAsc(RuleListChangeItem::getId));
     }
 
+    /**
+     * 查询变更所属名单库，供权限和状态检查。
+     *
+     * @param listId 名单库主键
+     * @return 名单库记录
+     */
     protected RuleListLibrary loadLibrary(Long listId) {
         return libraryMapper.selectById(listId);
     }
 
+    /**
+     * 预检时按主键读取原记录作为变更基线。
+     *
+     * @param recordId 名单记录主键
+     * @return 当前名单记录，未找到时为空
+     */
     protected RuleListRecord loadRecord(Long recordId) {
         return recordMapper.selectById(recordId);
     }
 
+    /**
+     * 在生效事务中锁定待修改或删除的记录。
+     *
+     * @param recordId 名单记录主键
+     * @return 已锁定的当前记录
+     */
     protected RuleListRecord loadRecordForUpdate(Long recordId) {
         return recordMapper.selectOne(
                 new LambdaQueryWrapper<RuleListRecord>()
@@ -680,6 +874,14 @@ public class RuleListChangeBatchService {
                         .last("FOR UPDATE"));
     }
 
+    /**
+     * 校验候选是否已经在同一名单库存在。
+     *
+     * @param listId 名单库主键
+     * @param itemType 名单内容类型
+     * @param itemContent 名单记录原始内容
+     * @return 匹配指定类型及内容的记录
+     */
     protected RuleListRecord findRecord(
             Long listId, String itemType, String itemContent) {
         return recordMapper.selectOne(
@@ -690,6 +892,14 @@ public class RuleListChangeBatchService {
                         .last("LIMIT 1"));
     }
 
+    /**
+     * 应用变更前对同库同类型同内容的目标加锁复核。
+     *
+     * @param listId 名单库主键
+     * @param itemType 名单内容类型
+     * @param itemContent 名单记录原始内容
+     * @return 锁定的匹配记录，缺失时为空
+     */
     protected RuleListRecord findRecordForUpdate(
             Long listId, String itemType, String itemContent) {
         return recordMapper.selectOne(
@@ -700,6 +910,11 @@ public class RuleListChangeBatchService {
                         .last("LIMIT 1 FOR UPDATE"));
     }
 
+    /**
+     * 依据主键是否存在新增或更新正式记录，影响行数异常时中止批次。
+     *
+     * @param record 待处理的名单记录
+     */
     protected void persistRecord(RuleListRecord record) {
         int affected = record.getId() == null
                 ? recordMapper.insert(record)
@@ -710,6 +925,11 @@ public class RuleListChangeBatchService {
         }
     }
 
+    /**
+     * 写入本次生效记录的变更日志，失败时让事务回滚。
+     *
+     * @param log 带原始操作和操作者的名单日志
+     */
     protected void persistLog(RuleListRecordLog log) {
         if (logMapper.insert(log) != 1) {
             throw new IllegalStateException(
@@ -717,6 +937,12 @@ public class RuleListChangeBatchService {
         }
     }
 
+    /**
+     * 暂存批次总数和内容摘要，确认数据库已分配主键。
+     *
+     * @param batch 名单变更批次主记录
+     * @return 带批次主键的原记录
+     */
     protected RuleListChangeBatch insertBatch(
             RuleListChangeBatch batch) {
         if (batchMapper.insert(batch) != 1 || batch.getId() == null) {
@@ -725,6 +951,12 @@ public class RuleListChangeBatchService {
         return batch;
     }
 
+    /**
+     * 保存带行号和校验状态的批次明细，要求写入成功并生成主键。
+     *
+     * @param item 当前处理的变更明细
+     * @return 带明细主键的记录
+     */
     protected RuleListChangeItem insertItem(RuleListChangeItem item) {
         if (itemMapper.insert(item) != 1 || item.getId() == null) {
             throw new IllegalStateException("名单变更明细暂存失败");
@@ -732,23 +964,51 @@ public class RuleListChangeBatchService {
         return item;
     }
 
+    /**
+     * 持久化审批单关联或批次终态，要求恰好更新一条记录。
+     *
+     * @param batch 名单变更批次主记录
+     */
     protected void updateBatch(RuleListChangeBatch batch) {
         if (batchMapper.updateById(batch) != 1) {
             throw new IllegalStateException("名单变更批次更新失败");
         }
     }
 
+    /**
+     * 把已校验批次交给治理服务建立审批草稿。
+     *
+     * @param request 已绑定名单和批次快照的申请
+     * @param actor 记录本次变更的操作者
+     * @return 新建的审批主记录
+     */
     protected GovernanceApprovalRequest createApproval(
             GovernanceDraftRequest request, String actor) {
         return approvalService.createDraft(request, actor);
     }
 
+    /**
+     * 按审批阶段决定是否加锁读取指定记录。
+     *
+     * @param recordId 名单记录主键
+     * @param forUpdate 是否在生效事务内锁定目标记录
+     * @return 匹配主键的名单记录
+     */
     private RuleListRecord loadRecord(Long recordId,
                                       boolean forUpdate) {
         return forUpdate ? loadRecordForUpdate(recordId)
                 : loadRecord(recordId);
     }
 
+    /**
+     * 以相同的内容键查找目标，生效时将查询切换为加锁读取。
+     *
+     * @param listId 名单库主键
+     * @param itemType 名单内容类型
+     * @param itemContent 名单记录原始内容
+     * @param forUpdate 是否在生效事务内锁定目标记录
+     * @return 匹配的名单记录
+     */
     private RuleListRecord findRecord(
             Long listId, String itemType, String itemContent,
             boolean forUpdate) {
@@ -757,6 +1017,13 @@ public class RuleListChangeBatchService {
                 : findRecord(listId, itemType, itemContent);
     }
 
+    /**
+     * 检查所请求的暂存批次存在，缺失时在异常中给出批次主键。
+     *
+     * @param batch 名单变更批次主记录
+     * @param batchId 暂存变更批次主键
+     * @return 原始批次记录
+     */
     private RuleListChangeBatch requireBatch(
             RuleListChangeBatch batch, Long batchId) {
         if (batch == null) {
@@ -766,6 +1033,13 @@ public class RuleListChangeBatchService {
         return batch;
     }
 
+    /**
+     * 对照主表统计和当前明细重新计算的结果。
+     *
+     * @param batch 名单变更批次主记录
+     * @param counts 重新计算得到的分类数量
+     * @return 总行数与各类变更数量是否一致
+     */
     private boolean sameCounts(RuleListChangeBatch batch,
                                BatchCounts counts) {
         return Objects.equals(batch.getTotalCount(), counts.totalCount)
@@ -780,6 +1054,15 @@ public class RuleListChangeBatchService {
                 counts.invalidCount);
     }
 
+    /**
+     * 为审批流程构造指向批次或具体明细的阻断问题。
+     *
+     * @param code 校验问题编码
+     * @param message 面向调用方的问题说明
+     * @param batchId 暂存变更批次主键
+     * @param path 出错字段或明细的位置
+     * @return 携带名单批次身份的审批错误
+     */
     private GovernanceIssue issue(String code, String message,
                                   Long batchId, String path) {
         return GovernanceIssue.error(code, message,
@@ -787,6 +1070,12 @@ public class RuleListChangeBatchService {
                 batchId, path);
     }
 
+    /**
+     * 确认操作目标名单库存在且未被删除。
+     *
+     * @param listId 名单库主键
+     * @return 可用于本次变更的名单库
+     */
     private RuleListLibrary requireLibrary(Long listId) {
         RuleListLibrary library = listId == null
                 ? null : loadLibrary(listId);
@@ -797,27 +1086,57 @@ public class RuleListChangeBatchService {
         return library;
     }
 
+    /**
+     * 记录暂存和生效审计前检查操作人不为空。
+     *
+     * @param actor 记录本次变更的操作者
+     * @return 原始操作人标识
+     */
     private String requireActor(String actor) {
         if (!hasText(actor)) throw new IllegalArgumentException("操作人不能为空");
         return actor;
     }
 
+    /**
+     * 将内容格式或目标校验失败的明细标为无效，并保存对应原因。
+     *
+     * @param item 当前处理的变更明细
+     * @param message 面向调用方的问题说明
+     */
     private void invalidate(RuleListChangeItem item, String message) {
         item.setValidationStatus(INVALID);
         item.setValidationMessage(message);
     }
 
+    /**
+     * 标记重复项并记录重复原因，后续统计与无效记录分开处理。
+     *
+     * @param item 当前处理的变更明细
+     * @param message 面向调用方的问题说明
+     */
     private void duplicate(RuleListChangeItem item, String message) {
         item.setValidationStatus(DUPLICATE);
         item.setValidationMessage(message);
     }
 
+    /**
+     * 将导入模板的操作别名转换为内部操作码，空值时拒绝处理。
+     *
+     * @param operation 名单变更动作
+     * @return 规范化的操作标识
+     */
     private String normalizeOperation(String operation) {
         String value = required(operation, "执行操作不能为空");
         String alias = ListRecordAliases.operation(value);
         return alias != null ? alias : value.toUpperCase(Locale.ROOT);
     }
 
+    /**
+     * 解析名单内容类型及其别名，拒绝未支持的类型。
+     *
+     * @param itemType 名单内容类型
+     * @return 可写入记录的标准类型
+     */
     private String normalizeItemType(String itemType) {
         String value = required(itemType, "内容类型不能为空");
         String alias = ListRecordAliases.itemType(value);
@@ -828,6 +1147,12 @@ public class RuleListChangeBatchService {
         return normalized;
     }
 
+    /**
+     * 为审批预览遮蔽内容中段，短文本采用更严格的遮蔽。
+     *
+     * @param content 名单原始内容
+     * @return 不暴露完整名单内容的显示文本
+     */
     private String mask(String content) {
         if (content == null || content.isEmpty()) return "***";
         if (content.length() > 7) {
@@ -839,6 +1164,12 @@ public class RuleListChangeBatchService {
                 + content.substring(content.length() - 1);
     }
 
+    /**
+     * 复制请求的名单记录再规范化，避免修改调用方对象。
+     *
+     * @param source 用于读取的来源记录
+     * @return 可单独修改的记录副本
+     */
     private RuleListRecord copyRecord(RuleListRecord source) {
         RuleListRecord target = new RuleListRecord();
         target.setId(source.getId());
@@ -854,6 +1185,14 @@ public class RuleListChangeBatchService {
         return target;
     }
 
+    /**
+     * 识别 Excel 日期值和文本日期，只有日期时取当天零点。
+     *
+     * @param cell 待解析的Excel单元格
+     * @param formatter 按表格显示格式提取文本的格式化器
+     * @param column 报错时标明的列名称
+     * @return 解析后的生效或失效时间，空白单元格返回空值
+     */
     private LocalDateTime cellDateTime(
             Cell cell, DataFormatter formatter, String column) {
         if (cell == null) return null;
@@ -878,11 +1217,26 @@ public class RuleListChangeBatchService {
         }
     }
 
+    /**
+     * 依照表格显示格式读取指定列并去除首尾空白。
+     *
+     * @param row 当前Excel数据行
+     * @param index 从零开始的列下标
+     * @param formatter 按表格显示格式提取文本的格式化器
+     * @return 单元格文本，空白时为空
+     */
     private String cellText(Row row, int index,
                             DataFormatter formatter) {
         return trimToNull(formatter.formatCellValue(row.getCell(index)));
     }
 
+    /**
+     * 从导入记录 ID 列读取整数，格式错误时报告具体问题。
+     *
+     * @param cell 待解析的Excel单元格
+     * @param formatter 按表格显示格式提取文本的格式化器
+     * @return 目标记录主键，未填写时为空
+     */
     private Long cellLong(Cell cell, DataFormatter formatter) {
         String value = cell == null ? null : trimToNull(formatter.formatCellValue(cell));
         if (value == null) return null;
@@ -893,6 +1247,13 @@ public class RuleListChangeBatchService {
         }
     }
 
+    /**
+     * 判断前七个业务列是否都没有内容，供解析工作簿时跳过空行。
+     *
+     * @param row 当前Excel数据行
+     * @param formatter 按表格显示格式提取文本的格式化器
+     * @return 该行是否可跳过
+     */
     private boolean isBlankRow(Row row, DataFormatter formatter) {
         for (int index = 0; index < 7; index++) {
             if (hasText(formatter.formatCellValue(row.getCell(index)))) {
@@ -902,26 +1263,54 @@ public class RuleListChangeBatchService {
         return true;
     }
 
+    /**
+     * 检查必填列去除空白后仍有内容，否则使用指定业务提示拒绝。
+     *
+     * @param value 原始字段内容
+     * @param message 面向调用方的问题说明
+     * @return 去除首尾空白的值
+     */
     private String required(String value, String message) {
         String normalized = trimToNull(value);
         if (normalized == null) throw new IllegalArgumentException(message);
         return normalized;
     }
 
+    /**
+     * 统一可选列的空白输入，便于判断是否采用原记录字段。
+     *
+     * @param value 原始单元格文本
+     * @return 裁去首尾空白的文本或空值
+     */
     private String trimToNull(String value) {
         if (value == null) return null;
         String trimmed = value.trim();
         return trimmed.isEmpty() ? null : trimmed;
     }
 
+    /**
+     * 选择操作和字段后备值前判断文本是否可用。
+     *
+     * @param value 待判断文本
+     * @return 是否包含非空白内容
+     */
     private boolean hasText(String value) {
         return value != null && !value.trim().isEmpty();
     }
 
+    /**
+     * 携带输入行及其解析状态，保证失败明细仍能定位原始位置。
+     *
+     * @param rowNumber 输入来源的原始行号
+     * @param operation 名单变更动作
+     * @param record 待处理的名单记录
+     * @param error 解析失败原因，成功时为空
+     */
     private record Candidate(Integer rowNumber, String operation,
                              RuleListRecord record, String error) {
     }
 
+    /** 区分有效操作、重复和无效明细，供判断是否允许提交该批次。 */
     private static class BatchCounts {
         private int totalCount;
         private int addCount;
@@ -930,6 +1319,11 @@ public class RuleListChangeBatchService {
         private int duplicateCount;
         private int invalidCount;
 
+        /**
+         * 汇总实际可生效的操作数量。
+         *
+         * @return 新增、修改、删除三项之和
+         */
         private int validCount() {
             return addCount + updateCount + deleteCount;
         }

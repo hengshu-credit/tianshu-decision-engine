@@ -7,18 +7,38 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
+/** 对每个人脸区域独立预测性别类别和年龄，同时保留模型的三维原始预测。 */
 public final class GenderAgeExecutor {
 
     private final OnnxInferenceRunner runner;
 
+    /**
+     * 未指定设备时用 CPU 完成人脸属性推理。
+     *
+     * @param sessionManager 按模型内容与设备配置复用会话的管理器
+     */
     public GenderAgeExecutor(OnnxRuntimeSessionManager sessionManager) {
         this(sessionManager, OnnxRuntimeConfig.cpu());
     }
 
+    /**
+     * 按指定设备配置接入共用的单脸推理器。
+     *
+     * @param sessionManager 按模型内容与设备配置复用会话的管理器
+     * @param runtimeConfig 运行设备与CUDA参数
+     */
     public GenderAgeExecutor(OnnxRuntimeSessionManager sessionManager, OnnxRuntimeConfig runtimeConfig) {
         this.runner = new OnnxInferenceRunner(sessionManager, runtimeConfig);
     }
 
+    /**
+     * 居中裁剪到 96 像素，比较前两项选择类别，将第三项乘以 100 并四舍五入得到年龄。
+     *
+     * @param modelBytes ONNX模型文件的完整字节
+     * @param imageBase64 原始图像的Base64编码
+     * @param faces 按检测顺序排列的人脸信息列表
+     * @return 按输入顺序组织的性别类别、年龄、预测值与原始节点
+     */
     public Map<String, Object> execute(byte[] modelBytes, String imageBase64,
                                        List<Map<String, Object>> faces) {
         List<FaceRegion> regions = FacenoxAntispoofExecutor.regions(faces);
@@ -49,6 +69,12 @@ public final class GenderAgeExecutor {
         }
     }
 
+    /**
+     * 读取性别得分或年龄分量，拒绝非数字输出。
+     *
+     * @param value 三维预测中的一个分量
+     * @return 用于比较或换算的双精度数值
+     */
     private static double number(Object value) {
         if (!(value instanceof Number)) throw new IllegalArgumentException("性别年龄输出必须为数值");
         return ((Number) value).doubleValue();

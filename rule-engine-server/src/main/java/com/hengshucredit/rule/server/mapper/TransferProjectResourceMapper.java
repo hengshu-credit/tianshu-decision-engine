@@ -8,8 +8,14 @@ import org.apache.ibatis.annotations.Select;
 
 import java.util.List;
 
-/** 项目迁移从业务表读取成员 ID，包含未发布配置，不依赖治理版本是否已初始化。 */
+/** 项目迁移从业务表读取成员主键，包含未发布配置，不依赖治理版本是否已初始化。 */
 public interface TransferProjectResourceMapper {
+    /**
+     * 汇集项目自有的未删除资源、关联规则及所属外数接口，作为项目迁移的根资源集合。
+     *
+     * @param projectId 所属项目主键
+     * @return 按资源类型和主键排序的迁移入口清单
+     */
     @Select("""
             SELECT 'RULE' AS resource_type, r.id AS resource_id FROM rule_definition r
             WHERE r.status != -1 AND (r.project_id = #{projectId} OR EXISTS (

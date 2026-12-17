@@ -9,16 +9,40 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
-/** Bounded OpenType reader. Collections are repacked as standalone SFNT faces for browsers. */
+/** 限制 OpenType 文件和子表读取范围。上传时逐个验证字体，浏览器取用时可从字体集合提取独立 SFNT 文件。 */
 final class EngineFontFile {
     static final int MAX_BYTES = 32 * 1024 * 1024;
+    /**
+     * 描述一个可选字体样式，默认实例使用空轴坐标。
+     *
+     * @param name 样式名称
+     * @param coordinates 四字符轴标签到设计坐标的映射
+     */
     record Instance(String name, Map<String, Double> coordinates) {}
+    /**
+     * 表示字体文件中的一个子字体，供设置页选择。
+     *
+     * @param name 完整字体名称
+     * @param instances 默认及命名样式列表
+     */
     record Face(String name, List<Instance> instances) {}
+    /**
+     * 记录字体目录中的一个子表，用于检查边界和重新打包。
+     *
+     * @param tag 四字节表标签
+     * @param offset 相对文件起点的字节偏移
+     * @param length 读取区段的字节数
+     */
     private record Table(String tag, int offset, int length) {}
     private final byte[] bytes;
     private final ByteBuffer data;
     private final List<Integer> offsets = new ArrayList<>();
 
+    /**
+     * 识别单字体或字体集合，逐个核对目录范围，集合最多允许 64 个子字体。
+     *
+     * @param bytes 完整的原始字体文件字节
+     */
     EngineFontFile(byte[] bytes) {
         if (bytes.length < 12 || bytes.length > MAX_BYTES) throw invalid();
         this.bytes = bytes; data = ByteBuffer.wrap(bytes);
@@ -31,6 +55,11 @@ final class EngineFontFile {
         for (int offset : offsets) tables(offset);
     }
 
+    /**
+     * 解析名称表与可变字体轴，保留固定点数表示的样式坐标。
+     *
+     * @return 按文件顺序排列的子字体及实例
+     */
     List<Face> faces() {
         List<Face> result = new ArrayList<>();
         for (int offset : offsets) {
@@ -63,6 +92,7 @@ final class EngineFontFile {
         return result;
     }
 
+    /** 上传前同时检查元数据和各个子字体的 Java 字体加载结果，任一损坏均拒绝保存。 */
     void validate() {
         faces();
         for (int i = 0; i < offsets.size(); i++) {
@@ -71,6 +101,12 @@ final class EngineFontFile {
         }
     }
 
+    /**
+     * 提取独立子字体，必要时重排子表、丢弃失效的签名与损坏的可选 STAT 表并重算校验和。
+     *
+     * @param index 目标子字体的零基序号
+     * @return 可交给浏览器加载的单字体字节
+     */
     byte[] face(int index) {
         if (index < 0 || index >= offsets.size()) throw invalid();
         int offset = offsets.get(index);
@@ -100,6 +136,12 @@ final class EngineFontFile {
         return output;
     }
 
+    /**
+     * 核对可选样式表的轴索引与数据区间，判断是否需要在重打包时移除。
+     *
+     * @param table 待检查的STAT子表
+     * @return 存在不合法的样式表时为真，缺少该表时为假
+     */
     private boolean invalidStat(Table table) {
         if (table == null) return false;
         try {
@@ -122,11 +164,25 @@ final class EngineFontFile {
         } catch (IllegalArgumentException error) { return true; }
     }
 
+    /**
+     * 以四字节为一组累计 SFNT 校验值。
+     *
+     * @param bytes 待校验的文件字节
+     * @param offset 相对文件起点的字节偏移
+     * @param length 包含对齐填充的字节数
+     * @return 按32位整数累加的校验和
+     */
     private static int checksum(byte[] bytes, int offset, int length) {
         ByteBuffer buffer = ByteBuffer.wrap(bytes); int sum = 0;
         for (int i = offset; i < offset + length; i += 4) sum += buffer.getInt(i);
         return sum;
     }
+    /**
+     * 核对字体格式标识、表数量和各表的有效范围，拒绝重复表或缺少必要表的字体。
+     *
+     * @param offset 相对文件起点的字节偏移
+     * @return 按标签索引的字体表目录
+     */
     private Map<String, Table> tables(int offset) {
         range(offset, 12);
         int magic = data.getInt(offset);
@@ -143,6 +199,12 @@ final class EngineFontFile {
         if (!result.containsKey("name") || !result.containsKey("head") || !result.containsKey("cmap")) throw invalid();
         return result;
     }
+    /**
+     * 读取支持平台的 UTF-16BE 字体名称，同一标识优先采用简体中文版本。
+     *
+     * @param table 字体的name子表
+     * @return 按名称编号组织的显示文本
+     */
     private Map<Integer, String> names(Table table) {
         rangeIn(table, 0, 6);
         int p = table.offset, count = ushort(p + 2), strings = ushort(p + 4);
@@ -158,10 +220,46 @@ final class EngineFontFile {
         }
         return result;
     }
+    /**
+     * 读取可变数据前检查偏移和长度是否完整落在当前子表内。
+     *
+     * @param table 待检查的子表
+     * @param offset 相对子表起点的字节偏移
+     * @param length 读取区段的字节数
+     */
     private void rangeIn(Table table, int offset, int length) { if (table == null || offset < 0 || length < 0 || offset > table.length - length) throw invalid(); }
+    /**
+     * 检查读取范围完全位于原始字节数组内，采用减法比较避免偏移相加溢出。
+     *
+     * @param offset 相对文件起点的字节偏移
+     * @param length 读取区段的字节数
+     */
     private void range(int offset, int length) { if (offset < 0 || length < 0 || offset > bytes.length - length) throw invalid(); }
+    /**
+     * 读取目录偏移或计数前检查范围，拒绝负数。
+     *
+     * @param offset 相对文件起点的字节偏移
+     * @return 四字节非负整数
+     */
     private int integer(int offset) { range(offset, 4); int value = data.getInt(offset); if (value < 0) throw invalid(); return value; }
+    /**
+     * 读取字体表中的无符号短整数字段。
+     *
+     * @param offset 相对文件起点的字节偏移
+     * @return 扩展为整型的两字节无符号值
+     */
     private int ushort(int offset) { range(offset, 2); return Short.toUnsignedInt(data.getShort(offset)); }
+    /**
+     * 读取表目录或可变轴标识。
+     *
+     * @param offset 相对文件起点的字节偏移
+     * @return 四字符 ASCII 标签
+     */
     private String tag(int offset) { range(offset, 4); return new String(bytes, offset, 4, StandardCharsets.US_ASCII); }
+    /**
+     * 为格式错误、越界和超限等情况统一提供上传提示。
+     *
+     * @return 包含支持格式和体积限制的异常
+     */
     private static IllegalArgumentException invalid() { return new IllegalArgumentException("字体无效或过大，请上传 32 MB 以内的 TTF、OTF、TTC 或 OTC 字体"); }
 }

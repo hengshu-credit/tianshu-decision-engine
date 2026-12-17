@@ -75,6 +75,13 @@ public class DataObjectUpdateReferenceGuard {
             "responseMapping", "authApiConfig", "authConfig", "cacheKeyConfig", "asyncPollConfig", "asyncCallbackConfig");
     private static final Set<String> OBJECT_REFERENCES = Set.of("refObjectId", "requestObjectId", "responseObjectId", "parentObjectId");
 
+    /**
+     * 检查删除或变型的字段及其父节点是否仍被引用，保留原结构时跳过引用扫描。
+     *
+     * @param objectId 数据对象主键
+     * @param incoming 待写入的数据对象配置
+     * @return 预检问题列表，通过时为空
+     */
     public List<GovernanceIssue> validate(Long objectId, Map<String, Object> incoming) {
         if (objectId == null || objectId <= 0) return List.of();
         Map<Long, Map<?, ?>> next = new HashMap<>();
@@ -114,6 +121,12 @@ public class DataObjectUpdateReferenceGuard {
         return issues;
     }
 
+    /**
+     * 只读取用于判断结构变化的原字段列。
+     *
+     * @param objectId 数据对象主键
+     * @return 原有字段 ID、父 ID 及类型信息
+     */
     protected List<RuleDataObjectField> fields(Long objectId) {
         return fieldMapper.selectList(new LambdaQueryWrapper<RuleDataObjectField>()
                 .select(RuleDataObjectField::getId, RuleDataObjectField::getParentFieldId,
@@ -121,7 +134,13 @@ public class DataObjectUpdateReferenceGuard {
                 .eq(RuleDataObjectField::getObjectId, objectId));
     }
 
-    /** 仅在破坏性字段更新时读取配置引用列；不读取模型二进制、历史制品或执行日志。 */
+    /**
+     * 仅在破坏性字段更新时读取配置引用列；不读取模型二进制、历史制品或执行日志。
+     *
+     * @param objectId 数据对象主键
+     * @param incoming 待写入的数据对象配置
+     * @return 可能引用变更字段的配置及其归属信息
+     */
     protected List<Consumer> consumers(Long objectId, Map<String, Object> incoming) {
         List<Consumer> result = new ArrayList<>();
         ruleInputMapper.selectList(new LambdaQueryWrapper<RuleDefinitionInputField>().select(
@@ -173,7 +192,11 @@ public class DataObjectUpdateReferenceGuard {
         return result;
     }
 
-    /** 固定业务版本仍可执行时，读取其当前绑定快照，避免最新规则已不再引用而漏掉旧版本。 */
+    /**
+     * 固定业务版本仍可执行时，读取其当前绑定快照，避免最新规则已不再引用而漏掉旧版本。
+     *
+     * @return 仍由有效绑定指向的规则快照引用信息
+     */
     protected List<Consumer> activeVersionConsumers() {
         Set<Long> snapshots = new LinkedHashSet<>();
         for (RuleVersionBinding binding : bindingMapper.selectList(new LambdaQueryWrapper<RuleVersionBinding>()
@@ -188,6 +211,13 @@ public class DataObjectUpdateReferenceGuard {
                 .map(row -> new Consumer("规则固定版本快照", row.getId(), row)).toList();
     }
 
+    /**
+     * 展开可嵌套的 JSON 配置和默认操作数，排除字面量、样例及业务默认值。
+     *
+     * @param value 原始配置节点
+     * @param path 配置字段路径
+     * @return 供依赖扫描的结构化内容
+     */
     private Object expand(Object value, String path) {
         if (value instanceof JSONObject object) {
             // 字面量可以合法包含业务 varId/refType/objectId，不是引擎关联。
@@ -221,6 +251,13 @@ public class DataObjectUpdateReferenceGuard {
         return value;
     }
 
+    /**
+     * 在资源根配置和对象字段声明中检查整体对象引用。
+     *
+     * @param value 已展开的配置
+     * @param objectId 数据对象主键
+     * @return 存在指向该对象的显式引用时为 true
+     */
     private boolean referencesObject(Object value, Long objectId) {
         if (value instanceof JSONObject object) {
             for (String key : OBJECT_REFERENCES) if (Objects.equals(objectId, id(object.get(key)))) return true;
@@ -233,11 +270,24 @@ public class DataObjectUpdateReferenceGuard {
         return false;
     }
 
+    /**
+     * 从旧版配置提取引用主键。
+     *
+     * @param value 待检查的字段值
+     * @return 长整型主键，无法解析时返回 null
+     */
     private Long id(Object value) {
         if (value == null) return null;
         try { return Long.valueOf(String.valueOf(value)); }
         catch (NumberFormatException invalid) { return null; }
     }
 
+    /**
+     * 字段删除或类型变化时需要检查的下游配置，扫描时只加载判定引用所需的信息。
+     *
+     * @param type 引用方模块或配置类别
+     * @param id 下游业务资源主键
+     * @param configuration 待扫描的声明、操作数或配置快照
+     */
     protected record Consumer(String type, Long id, Object configuration) { }
 }

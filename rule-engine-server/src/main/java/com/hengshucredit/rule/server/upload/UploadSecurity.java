@@ -24,15 +24,35 @@ public class UploadSecurity {
         return thread;
     });
     private final UploadScanProperties properties;
+    /**
+     * 装配上传扫描选项并及时清理已取消的超时任务。
+     *
+     * @param properties ClamD 连接及等待配置
+     */
     public UploadSecurity(UploadScanProperties properties) {
         this.properties = properties;
         deadlines.setRemoveOnCancelPolicy(true);
     }
 
+    /**
+     * 关闭安全扫描的截止时间调度器。
+     */
     @jakarta.annotation.PreDestroy public void close() { deadlines.shutdownNow(); }
 
+    /**
+     * 一次上传内容安全检查的结论，只有明确通过时才允许后续访问。
+     *
+     * @param status 通过、隔离或待检查状态
+     * @param message 供操作人查看的检测结果和处理说明
+     */
     public record Result(String status, String message) { }
 
+    /**
+     * 检查单个文件名，拒绝目录、控制字符、空白及超长名称。
+     *
+     * @param name 上传方声明的文件名
+     * @return 通过校验的原名称
+     */
     public static String filename(String name) {
         if (name == null || name.isBlank() || name.length() > 255 || name.equals(".") || name.equals("..")
                 || name.chars().anyMatch(c -> c < 32 || c == 127 || c == '/' || c == '\\')) {
@@ -41,6 +61,14 @@ public class UploadSecurity {
         return name;
     }
 
+    /**
+     * 先核对元数据和名称，再多读一个字节检查实际长度，拒绝空文件及超限文件。
+     *
+     * @param file 待上传文件
+     * @param limit 允许的最大字节数
+     * @return 原始文件字节
+     * @throws IOException 打开或读取上传流失败
+     */
     public static byte[] read(MultipartFile file, long limit) throws IOException {
         if (file == null || file.isEmpty() || file.getSize() > limit) throw new IllegalArgumentException("文件为空或超过上传大小上限");
         filename(file.getOriginalFilename());
@@ -52,15 +80,30 @@ public class UploadSecurity {
         }
     }
 
+    /**
+     * 将内存文件交给统一的并发受限扫描入口。
+     *
+     * @param content 待扫描的文件内容
+     * @return 安全、隔离或待处理结果
+     */
     public Result scan(byte[] content) {
         return scan(new ByteArrayInputStream(content));
     }
 
+    /**
+     * 判断运行环境是否启用病毒扫描服务。
+     *
+     * @return 已配置非空 ClamD 主机时为 true
+     */
     public boolean configured() {
         return properties.getAntivirusHost() != null && !properties.getAntivirusHost().isBlank();
     }
 
-    /** PING 独立于扫描队列，上传繁忙时仍可验证守护进程。 */
+    /**
+     * PING 独立于扫描队列，上传繁忙时仍可验证守护进程。
+     *
+     * @throws IOException 连接失败、超时或 PING 回应无效
+     */
     public void testConnection() throws IOException {
         try (var socket = new Socket()) {
             socket.connect(new InetSocketAddress(properties.getAntivirusHost(), properties.getAntivirusPort()), 2000);
@@ -72,7 +115,12 @@ public class UploadSecurity {
         }
     }
 
-    /** 调用方持有流，ClamD 使用与普通上传相同的限流、截止时间和放行规则。 */
+    /**
+     * 调用方持有流，ClamD 使用与普通上传相同的限流、截止时间和放行规则。
+     *
+     * @param content 由调用方管理关闭的文件流
+     * @return 检测结论，队列已满时返回待处理
+     */
     public Result scan(InputStream content) {
         if (!scans.tryAcquire()) return new Result("PENDING", "安全检测队列已满，请稍后重试");
         try {
@@ -82,6 +130,12 @@ public class UploadSecurity {
         }
     }
 
+    /**
+     * 在统一截止时间内通过 ClamD 流协议分块发送内容，只有明确收到通过响应才允许放行。
+     *
+     * @param content 待检查的原始输入流
+     * @return 通过、隔离或待检测状态及说明
+     */
     private Result scanWithClamd(InputStream content) {
         if (!configured()) {
             return new Result("PENDING", "安全检测服务未配置，请在 server 的生效配置中设置 UPLOAD_ANTIVIRUS_HOST，并重建 server 容器使配置生效");

@@ -24,7 +24,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 
-/** Records server execution, never accepts client-provided pass/fail evidence. */
+/** 只记录服务端实际执行的固定用例证据。以修订内容、字段、依赖和用例摘要判断结论能否用于发布。 */
 @Service
 public class RuleRegressionEvidenceService {
     @Resource private RuleRegressionEvidenceMapper evidenceMapper;
@@ -36,10 +36,38 @@ public class RuleRegressionEvidenceService {
     @Resource private ConsoleOperatorResolver operatorResolver;
     @Resource @Lazy private RulePreflightValidationService preflight;
 
+    /**
+     * 固定一次校验所依赖的身份信息，在运行前后比较以识别中途变更。
+     *
+     * @param contentDigest 修订的内容摘要
+     * @param dependencyDigest 当前依赖闭包摘要
+     * @param fieldDigest 字段契约摘要，已冻结制品可省略
+     * @param modelDigest 模型原文摘要
+     * @param compiledScript 实际编译脚本
+     * @param valid 当前修订是否通过基础预检
+     */
     public record Stamp(String contentDigest, String dependencyDigest, String fieldDigest,
                         String modelDigest, String compiledScript, boolean valid) { }
+    /**
+     * 关联执行开始记录和当时的依据，结束或失败时原样传回。
+     *
+     * @param row 正在执行的证据行
+     * @param stamp 开始时的修订指纹
+     */
     public record Run(RuleRegressionEvidence row, Stamp stamp) { }
 
+    /**
+     * 锁定规则后复查已保存用例和执行目标，使用临时参数或不匹配的目标时仅保留诊断。
+     *
+     * @param definitionId 规则定义主键
+     * @param scenario 规则的固定测试用例
+     * @param target 实际解析后的测试目标
+     * @param input 实际提交的用例请求文本
+     * @param expectation 预期校验配置JSON
+     * @param expected 预期响应JSON
+     * @param projectId 业务所属项目主键，空值表示全局
+     * @return 本次执行凭据，未提供固定用例时为空
+     */
     @org.springframework.transaction.annotation.Transactional
     public Run begin(Long definitionId, RuleApiDocScenario scenario, RuleTestTargetResolver.Target target,
                      String input, String expectation, String expected, Long projectId) {
@@ -71,6 +99,14 @@ public class RuleRegressionEvidenceService {
         return new Run(row, stamp);
     }
 
+    /**
+     * 记录服务端执行及断言结论，并复核内容和用例是否在执行期间变更，变更后标记证据过期。
+     *
+     * @param run 开始阶段保存的证据记录及内容指纹
+     * @param execution 规则实际执行结果
+     * @param validation 预期断言的校验结果
+     * @return 报告主键文本，无可记录的执行时为空
+     */
     @org.springframework.transaction.annotation.Transactional
     public String complete(Run run, RuleResult execution, TestExpectationResult validation) {
         if (run == null) return null;
@@ -98,6 +134,12 @@ public class RuleRegressionEvidenceService {
         return String.valueOf(row.getId());
     }
 
+    /**
+     * 测试异常退出时将尚在运行的证据更新为失败，避免沿用历史通过结论。
+     *
+     * @param run 开始阶段保存的证据记录及内容指纹
+     * @param failure 导致执行中断的异常
+     */
     @org.springframework.transaction.annotation.Transactional
     public void fail(Run run, RuntimeException failure) {
         if (run == null) return;
@@ -108,6 +150,15 @@ public class RuleRegressionEvidenceService {
         row.setCompletedAt(LocalDateTime.now()); completeUpdate(row);
     }
 
+    /**
+     * 以启用用例为基准逐项核对最新证据，只有全部通过且摘要一致时才允许发布。
+     *
+     * @param definitionId 规则定义主键
+     * @param revisionId 规则修订主键
+     * @param contentDigest 修订的内容摘要
+     * @param dependencyDigest 当前依赖闭包摘要
+     * @return 含缺失、过期、失败与通过计数的回归结论
+     */
     public RuleRegressionGate check(Long definitionId, Long revisionId, String contentDigest, String dependencyDigest) {
         List<RuleApiDocScenario> scenarios = enabledCases(definitionId);
         RuleRegressionGate gate = new RuleRegressionGate(); gate.setRequiredCount(scenarios.size());
@@ -139,6 +190,12 @@ public class RuleRegressionEvidenceService {
         return gate;
     }
 
+    /**
+     * 正式预检时将回归结论加入发布门禁，未通过时更新报告有效性。
+     *
+     * @param definitionId 规则定义主键
+     * @param report 待填充回归信息的预检报告
+     */
     public void appendGate(Long definitionId, RulePreflightReport report) {
         RuleRegressionGate gate = report.getRegression() == null
                 ? check(definitionId, report.getRevisionId(), report.getContentDigest(), report.getDependencyDigest()) : report.getRegression();
@@ -148,11 +205,22 @@ public class RuleRegressionEvidenceService {
         report.setValid(report.getErrors().isEmpty());
     }
 
+    /**
+     * 为设计器预览补充回归状态摘要，保留原有配置检查结论。
+     *
+     * @param definitionId 规则定义主键
+     * @param report 待填充回归信息的预检报告
+     */
     public void appendSummary(Long definitionId, RulePreflightReport report) {
         RuleRegressionGate gate = check(definitionId, report.getRevisionId(), report.getContentDigest(), report.getDependencyDigest());
         report.setRegression(gate);
     }
 
+    /**
+     * 发布事务内重算修订证据指纹，基础检查或固定用例回归不通过时终止发布。
+     *
+     * @param revision 待正式发布的持久化修订
+     */
     public void requirePublication(RuleRevision revision) {
         Stamp stamp = currentStamp(revision.getDefinitionId(), revision.getId());
         if (stamp == null || !stamp.valid()) throw new IllegalArgumentException("当前修订未通过配置检查，请先修复编译、字段和依赖问题");
@@ -160,6 +228,14 @@ public class RuleRegressionEvidenceService {
         if (!gate.isAllowed()) throw new IllegalArgumentException(gate.getMessage());
     }
 
+    /**
+     * 在规则历史页面分页查看服务端保存的测试记录。
+     *
+     * @param definitionId 规则定义主键
+     * @param pageNum 从1开始的页码
+     * @param pageSize 每页记录数，最大100条
+     * @return 当前规则可见的回归报告摘要页
+     */
     public IPage<RuleRegressionEvidence> history(Long definitionId, int pageNum, int pageSize) {
         if (pageNum < 1 || pageSize < 1 || pageSize > 100) throw new IllegalArgumentException("报告分页参数无效");
         return evidenceMapper.selectPage(new Page<>(pageNum, pageSize), new LambdaQueryWrapper<RuleRegressionEvidence>()
@@ -167,6 +243,13 @@ public class RuleRegressionEvidenceService {
                 .eq(RuleRegressionEvidence::getDefinitionId, definitionId).orderByDesc(RuleRegressionEvidence::getId));
     }
 
+    /**
+     * 同时限定规则和报告主键，防止读取其他规则的证据。
+     *
+     * @param definitionId 规则定义主键
+     * @param reportId 回归证据主键
+     * @return 指定报告的完整执行记录
+     */
     public RuleRegressionEvidence detail(Long definitionId, Long reportId) {
         RuleRegressionEvidence row = evidenceMapper.selectOne(new LambdaQueryWrapper<RuleRegressionEvidence>()
                 .eq(RuleRegressionEvidence::getDefinitionId, definitionId).eq(RuleRegressionEvidence::getId, reportId));
@@ -174,12 +257,26 @@ public class RuleRegressionEvidenceService {
         return row;
     }
 
+    /**
+     * 对已有修订重新核对最新有效证据，配置无效时先要求修复。
+     *
+     * @param definitionId 规则定义主键
+     * @param revisionId 规则修订主键
+     * @return 当前修订的固定用例门禁结论
+     */
     public RuleRegressionGate checkRevision(Long definitionId, Long revisionId) {
         Stamp stamp = currentStamp(definitionId, revisionId);
         if (stamp == null || !stamp.valid()) throw new IllegalArgumentException("当前修订未通过配置检查，请先修复编译、字段和依赖问题");
         return check(definitionId, revisionId, stamp.contentDigest(), stamp.dependencyDigest());
     }
 
+    /**
+     * 已批准、发布或下线的修订从制品清单核对摘要，其他修订重新预检且避免递归读取回归摘要。
+     *
+     * @param definitionId 规则定义主键
+     * @param revisionId 规则修订主键
+     * @return 内容与依赖指纹，归属或冻结信息无法验证时为空
+     */
     protected Stamp currentStamp(Long definitionId, Long revisionId) {
         RuleRevision revision = revisionMapper.selectById(revisionId);
         if (revision == null || !definitionId.equals(revision.getDefinitionId()) || "DELETED".equals(revision.getState())) return null;
@@ -199,10 +296,24 @@ public class RuleRegressionEvidenceService {
                 Sha256Digests.text(revision.getModelJson()), report.getCompiledScript(), report.isValid());
     }
 
+    /**
+     * 从已保存用例的请求、预期配置和响应计算可复现指纹。
+     *
+     * @param scenario 规则的固定测试用例
+     * @return 固定用例的规范内容摘要
+     */
     public String scenarioDigest(RuleApiDocScenario scenario) {
         return scenarioDigest(scenario.getRequestJson(), scenario.getExpectationJson(), scenario.getResponseJson());
     }
 
+    /**
+     * 对三份报文解析并规范化后计算摘要，保留数值精度以识别实际差异。
+     *
+     * @param input 实际提交的用例请求文本
+     * @param expectation 预期校验配置JSON
+     * @param expected 预期响应JSON
+     * @return 本次执行用例的 SHA-256 摘要
+     */
     public String scenarioDigest(String input, String expectation, String expected) {
         return Sha256Digests.text(CanonicalJson.write(Map.of(
                 "input", expectationService.readJsonObject(input, "请求报文"),
@@ -211,22 +322,61 @@ public class RuleRegressionEvidenceService {
                 "expected", expectationService.readJsonObject(expected, "预期结果"))));
     }
 
+    /**
+     * 查询发布前需要逐一核验的固定用例。
+     *
+     * @param definitionId 规则定义主键
+     * @return 当前规则全部启用的测试场景
+     */
     protected List<RuleApiDocScenario> enabledCases(Long definitionId) {
         return scenarioMapper.selectList(new LambdaQueryWrapper<RuleApiDocScenario>().eq(RuleApiDocScenario::getDefinitionId, definitionId)
                 .eq(RuleApiDocScenario::getStatus, 1).orderByAsc(RuleApiDocScenario::getSortOrder).orderByAsc(RuleApiDocScenario::getId).last("FOR UPDATE"));
     }
+    /**
+     * 运行前后按主键重读固定用例以识别删除和修改。
+     *
+     * @param id 固定用例主键
+     * @return 数据库中当前用例
+     */
     protected RuleApiDocScenario loadCase(Long id) { return scenarioMapper.selectById(id); }
+    /**
+     * 按修订读取每个固定用例最近一次有资格的服务端证据。
+     *
+     * @param definitionId 规则定义主键
+     * @param revisionId 规则修订主键
+     * @return 供逐个校验的最新证据列表
+     */
     protected List<RuleRegressionEvidence> latestEvidence(Long definitionId, Long revisionId) { return evidenceMapper.latestByCase(definitionId, revisionId); }
+    /**
+     * 保存报告时解析本次测试的操作身份。
+     *
+     * @return 当前操作人显示名
+     */
     protected String actor() { return operatorResolver.resolve(); }
+    /**
+     * 创建或完成证据时与规则变更串行，无法锁定规则时拒绝记录。
+     *
+     * @param id 规则定义主键
+     */
     protected void lockDefinition(Long id) {
         var definition = definitionMapper.selectOne(new com.baomidou.mybatisplus.core.conditions.query.QueryWrapper<com.hengshucredit.rule.model.entity.RuleDefinition>()
                 .select("id").eq("id", id).ne("status", -1).last("FOR UPDATE"));
         if (definition == null) throw new IllegalArgumentException("规则不存在或不可访问");
     }
+    /**
+     * 保存运行中的证据，只有具备发布资格的记录才更新用例最新指针。
+     *
+     * @param row 已核对用例和执行身份的运行记录
+     */
     protected void insert(RuleRegressionEvidence row) {
         evidenceMapper.insert(row);
         if (Integer.valueOf(1).equals(row.getEligible())) evidenceMapper.pinLatest(row.getDefinitionId(), row.getRevisionId(), row.getScenarioId(), row.getId());
     }
+    /**
+     * 按预期状态完成证据更新，其他操作已改变报告时拒绝覆盖。
+     *
+     * @param row 填写好执行结论的报告记录
+     */
     protected void completeUpdate(RuleRegressionEvidence row) {
         int updated = evidenceMapper.update(row, new LambdaUpdateWrapper<RuleRegressionEvidence>()
                 .eq(RuleRegressionEvidence::getId, row.getId()).eq(RuleRegressionEvidence::getState, "RUNNING"));

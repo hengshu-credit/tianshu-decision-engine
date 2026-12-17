@@ -18,18 +18,47 @@ import java.util.HexFormat;
 /** 同一份限长临时文件用于流式摘要、扫描和原子发布。 */
 @Component
 public class PythonUploadStore {
+    /**
+     * 标识可供运行时按摘要读取的已扫描文件。
+     *
+     * @param path 交换目录中的最终文件路径
+     * @param digest 文件内容的SHA-256摘要
+     * @param size 实际写入的字节数
+     */
     public record Verified(Path path, String digest, long size) {}
     private final Path inbox;
     private final UploadSecurity scanner;
+    /**
+     * 在运行时共享交换目录下确定收件区，并绑定上传扫描服务。
+     *
+     * @param exchange Java与Python共享的文件交换目录
+     * @param scanner 上传内容安全扫描器
+     */
     public PythonUploadStore(@Value("${PYTHON_EXCHANGE_DIR:./data/python-exchange}") Path exchange, UploadSecurity scanner) {
         this.inbox = exchange.toAbsolutePath().normalize().resolve("incoming");
         this.scanner = scanner;
     }
+    /**
+     * 接收表单上传，检查文件名和声明大小后打开并关闭内容流。
+     *
+     * @param source 待检查的上传文件
+     * @param limit 本次上传允许的最大字节数
+     * @return 通过限长与安全扫描的文件引用
+     * @throws IOException 保存上传的Python模型包失败
+     */
     public Verified accept(MultipartFile source, long limit) throws IOException {
         if (source == null || source.isEmpty() || source.getSize() > limit) throw new IllegalArgumentException("文件为空或超过上传上限");
         UploadSecurity.filename(source.getOriginalFilename());
         try (InputStream input = source.getInputStream()) { return accept(input, limit); }
     }
+    /**
+     * 边写临时文件边统计大小和摘要，完整扫描通过后按摘要原子发布，失败时清理临时文件。
+     *
+     * @param input 由调用方负责关闭的输入流
+     * @param limit 本次上传允许的最大字节数
+     * @return 已发布文件的路径、摘要和实际大小
+     * @throws IOException 保存上传的Python模型包失败
+     */
     public Verified accept(InputStream input, long limit) throws IOException {
         Files.createDirectories(inbox);
         Path staged = Files.createTempFile(inbox, ".scanning-", ".tmp");

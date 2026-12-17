@@ -225,6 +225,8 @@ public class VarContext {
 
     /**
      * 返回编译后脚本可能直接引用的名称或表达式，供代码生成器避让内部变量名。
+     *
+     * @return 去重后的字段名、常量表达式、函数编码和内部调用名
      */
     Collection<String> getReservedScriptExpressions() {
         LinkedHashSet<String> reserved = new LinkedHashSet<>();
@@ -280,6 +282,13 @@ public class VarContext {
         return name;
     }
 
+    /**
+     * 为字段引用建立跨资源类型的唯一查找键。
+     *
+     * @param refType 资源类型
+     * @param refId 该类型中的主键
+     * @return 大写类型与主键用冒号连接的文本
+     */
     private String refKey(String refType, Long refId) {
         return refType.trim().toUpperCase() + ":" + refId;
     }

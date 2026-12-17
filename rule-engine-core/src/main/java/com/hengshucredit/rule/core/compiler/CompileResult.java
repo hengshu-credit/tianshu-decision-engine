@@ -35,9 +35,19 @@ public class CompileResult implements PlatformOutcome {
     public String getMessage() { return platformStatus().message(); }
     /** {@return 本次编译失败的原因，成功时为 null} */
     public String getDetail() { return platformDetail(); }
+    /**
+     * 将内部编译状态映射为管理接口可识别的状态。
+     *
+     * @return 成功时为 SUCCESS，失败时为 RULE_COMPILE_ERROR
+     */
     @Override public PlatformCode platformStatus() {
         return success ? PlatformCode.SUCCESS : PlatformCode.RULE_COMPILE_ERROR;
     }
+    /**
+     * 供平台响应读取本次失败的具体原因。
+     *
+     * @return 编译错误详情，成功时为 null
+     */
     @Override public String platformDetail() { return success ? null : errorMessage; }
 
     /**

@@ -27,6 +27,7 @@ import jakarta.annotation.Resource;
 import java.util.List;
 import java.util.Map;
 
+/** 管理分流实验及版本，按实验编码试跑生产组和测试组，按执行阶段查询路由结论。 */
 @RestController
 @RequestMapping("/api/rule/experiment")
 public class RuleExperimentController {
@@ -40,6 +41,18 @@ public class RuleExperimentController {
     @Resource
     private ConsoleOperatorResolver operatorResolver;
 
+    /**
+     * 按项目、启用状态和关键字筛选实验。
+     *
+     * @param pageNum 页码，从 1 开始
+     * @param pageSize 每页记录数
+     * @param projectId 所属项目主键
+     * @param projectCode 项目编码筛选值
+     * @param projectName 项目名称筛选值
+     * @param status 要筛选的状态
+     * @param keyword 用于匹配资源编码或名称的关键词
+     * @return 分流实验配置页
+     */
     @GetMapping("/list")
     public ApiResponse<IPage<RuleExperiment>> list(@RequestParam(value = "pageNum", defaultValue = "1") int pageNum,
                                          @RequestParam(value = "pageSize", defaultValue = "10") int pageSize,
@@ -52,12 +65,33 @@ public class RuleExperimentController {
                 status, keyword));
     }
 
+    /**
+     * 打开实验配置及所属分组。
+     *
+     * @param id 分流实验主键
+     * @return 实验详情，未找到时返回资源错误
+     */
     @GetMapping("/{id}")
     public ApiResponse<RuleExperiment> get(@PathVariable Long id) {
         RuleExperiment experiment = experimentService.getDetail(id);
         return experiment == null ? ApiResponse.fail(com.hengshucredit.rule.model.PlatformCode.RESOURCE_NOT_FOUND, "分流实验不存在") : ApiResponse.ok(experiment);
     }
 
+    /**
+     * 按请求与分组筛选实验执行日志。
+     *
+     * @param pageNum 页码，从 1 开始
+     * @param pageSize 每页记录数
+     * @param experimentId 实验主键
+     * @param experimentCode 用于选择实验的原始编码
+     * @param requestKey 分流请求键
+     * @param traceId 执行追踪号
+     * @param stage 生产或测试阶段
+     * @param groupCode 实验组编码
+     * @param success 分组执行是否成功
+     * @param projectId 所属项目主键
+     * @return 可见的分组路由和执行结果页
+     */
     @GetMapping("/logs")
     public ApiResponse<IPage<RuleExperimentExecutionLog>> logs(@RequestParam(value = "pageNum", defaultValue = "1") int pageNum,
                                                      @RequestParam(value = "pageSize", defaultValue = "10") int pageSize,
@@ -73,6 +107,12 @@ public class RuleExperimentController {
                 requestKey, traceId, stage, groupCode, success, projectId));
     }
 
+    /**
+     * 旧入口用于保存实验定义、路由方式和分组。直接 HTTP 写入由治理拦截器拒绝，须通过审批流程变更。
+     *
+     * @param experiment 实验基本信息和各组策略
+     * @return 通过 HTTP 访问时返回 409，方法本身返回保存后的实验配置
+     */
     @PostMapping
     @GovernedProjectionMutation
     public ApiResponse<RuleExperiment> save(@RequestBody RuleExperiment experiment) {
@@ -83,6 +123,12 @@ public class RuleExperimentController {
         }
     }
 
+    /**
+     * 旧入口用于移除指定实验及关联分组。直接 HTTP 写入由治理拦截器拒绝，须通过审批流程变更。
+     *
+     * @param id 分流实验主键
+     * @return 通过 HTTP 访问时返回 409，方法本身返回删除结果
+     */
     @DeleteMapping("/{id}")
     @GovernedProjectionMutation
     public ApiResponse<Void> delete(@PathVariable Long id) {
@@ -90,17 +136,38 @@ public class RuleExperimentController {
         return ApiResponse.ok();
     }
 
+    /**
+     * 为历史对比列出所有实验快照。
+     *
+     * @param experimentId 实验主键
+     * @return 实验版本列表
+     */
     @GetMapping("/versions/{experimentId}")
     public ApiResponse<List<RuleExperimentVersion>> listVersions(@PathVariable Long experimentId) {
         return ApiResponse.ok(experimentService.listVersions(experimentId));
     }
 
+    /**
+     * 按实验和版本读取冻结的分组及路由。
+     *
+     * @param experimentId 实验主键
+     * @param version 要读取的历史版本号
+     * @return 历史快照或未找到提示
+     */
     @GetMapping("/version/{experimentId}/{version}")
     public ApiResponse<RuleExperimentVersion> getVersion(@PathVariable Long experimentId, @PathVariable Integer version) {
         RuleExperimentVersion snapshot = experimentService.getVersion(experimentId, version);
         return snapshot == null ? ApiResponse.fail(com.hengshucredit.rule.model.PlatformCode.RESOURCE_NOT_FOUND, "Version not found") : ApiResponse.ok(snapshot);
     }
 
+    /**
+     * 比较同一实验的两次配置。
+     *
+     * @param experimentId 实验主键
+     * @param leftVersion 对比基准版本号
+     * @param rightVersion 待比较的版本号
+     * @return 实验及分组的差异
+     */
     @GetMapping("/versionCompare/{experimentId}")
     public ApiResponse<Map<String, Object>> compareVersions(@PathVariable Long experimentId,
                                                   @RequestParam Integer leftVersion,
@@ -112,6 +179,14 @@ public class RuleExperimentController {
         }
     }
 
+    /**
+     * 以选定的实验历史发起配置恢复审批。需 {@code experiment:edit} 权限。
+     *
+     * @param experimentId 实验主键
+     * @param version 要读取的历史版本号
+     * @param restoreMode NEW 新建业务版本，REUSE 复用来源业务版本号
+     * @return 恢复申请及其状态
+     */
     @PostMapping("/rollback/{experimentId}/{version}")
     @RequirePermission("experiment:edit")
     public ApiResponse<GovernanceRequestView> rollback(
@@ -128,6 +203,13 @@ public class RuleExperimentController {
         }
     }
 
+    /**
+     * 按编码执行实验，依配置路由到生产组并运行可用测试组。
+     *
+     * @param experimentCode 用于选择实验的原始编码
+     * @param request 分流键、业务输入和可选实验版本
+     * @return 实验追踪号、主执行结论和分组结果
+     */
     @PostMapping("/execute/{experimentCode}")
     public ApiResponse<RuleExperimentExecuteResult> execute(@PathVariable String experimentCode,
                                                   @RequestBody(required = false) RuleExperimentExecuteRequest request) {
