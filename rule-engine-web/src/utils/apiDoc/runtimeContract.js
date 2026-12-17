@@ -4,7 +4,7 @@ import { fieldsSchema } from './fieldSchema'
 const runtimePath = '/api/rule/runtime'
 export const tokenEndpoint = { id: 'issueProjectToken', title: '认证鉴权', method: 'POST', path: '/api/rule/auth/token' }
 export const healthEndpoint = { id: 'checkReadiness', title: '健康检查', method: 'GET', path: '/actuator/health/readiness' }
-export const projectEndpoints = [tokenEndpoint, healthEndpoint]
+export const projectEndpoints = [healthEndpoint, tokenEndpoint]
 export const recoveryParameter = {
   name: 'externalRecoveryMode', in: 'query', required: false,
   schema: { type: 'string', enum: ['ORIGINAL_ONLY', 'CACHE_THEN_CALL'] },

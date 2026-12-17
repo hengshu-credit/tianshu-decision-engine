@@ -50,7 +50,8 @@ describe('导出 API 文档真实脚本交互', () => {
     expect(page.querySelector('#overview').hidden).toBe(false)
     expect(page.querySelector('#overview [data-export-openapi]')).not.toBeNull()
     expect(page.querySelector('[data-guide-back]').hidden).toBe(true)
-    expect([...page.querySelectorAll('[data-endpoint-nav]')].map(item => item.dataset.endpointNav)).toEqual(['issueProjectToken', 'checkReadiness'])
+    expect([...page.querySelectorAll('[data-endpoint-nav]')].map(item => item.dataset.endpointNav)).toEqual(['checkReadiness', 'issueProjectToken'])
+    expect(page.getElementById('runner-endpoint').value).toBe('checkReadiness')
     page.querySelector('.guide-tabs a[href="#authentication"]').click()
     expect(page.querySelector('#authentication').hidden).toBe(false)
     expect(errors).toEqual([])
@@ -74,8 +75,9 @@ describe('导出 API 文档真实脚本交互', () => {
     const page = dom.window.document
     const nav = page.querySelector('.nav-link')
     expect(nav.textContent.trim()).toBe('接入说明')
-    expect([...nav.parentElement.querySelectorAll('[data-endpoint-nav]')].map(item => item.dataset.endpointNav))
-      .toEqual(['issueProjectToken', 'checkReadiness', '8', '9', 'experiment:EXP'])
+    const order = ['checkReadiness', 'issueProjectToken', '8', '9', 'experiment:EXP']
+    expect([...nav.parentElement.querySelectorAll('[data-endpoint-nav]')].map(item => item.dataset.endpointNav)).toEqual(order)
+    expect([...page.getElementById('runner-endpoint').options].map(item => item.value)).toEqual(order)
     const guide = page.getElementById('guide')
     expect(guide.hidden).toBe(true)
     expect(page.querySelector('.endpoint-panel.active').id).toBe('endpoint-RISK')
