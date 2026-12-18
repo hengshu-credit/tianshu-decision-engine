@@ -49,16 +49,24 @@ test('未配置邮件时，已启用的管理员应急恢复仍有登录页入�
   wrapper.unmount()
 })
 
-test('配置暂不可用时可在登录页重试并恢复对应入口', async () => {
+test('登录配置不可用时静默显示默认表单，刷新后按已恢复的配置展示入口', async () => {
   getConsoleAuthConfig.mockRejectedValueOnce(new Error('offline'))
     .mockResolvedValueOnce({ data: { loginEnabled: true, passwordRecoveryEnabled: true } })
-  const wrapper = shallowMount(Login, { global: { stubs: {
+  const mountLogin = () => shallowMount(Login, { global: { stubs: {
     'el-alert': { template: '<div role="alert"><slot /></div>' },
+    'el-form': { template: '<form><slot /></form>' },
+    'el-form-item': { template: '<div><slot /></div>' },
     'el-button': { template: '<button><slot /></button>' },
     RouterLink: { props: ['to'], template: '<a :href="to"><slot /></a>' },
   } } })
+  const first = mountLogin()
   await flushPromises()
-  await wrapper.get('[role="alert"] button').trigger('click')
+  expect(first.find('[role="alert"]').exists()).toBe(false)
+  expect(first.get('form button').text()).toBe('登录')
+  expect(first.find('.login-links').exists()).toBe(false)
+  first.unmount()
+
+  const wrapper = mountLogin()
   await flushPromises()
   expect(wrapper.find('[role="alert"]').exists()).toBe(false)
   expect(wrapper.find('a[href="/forgot-password"]').exists()).toBe(true)

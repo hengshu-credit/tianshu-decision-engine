@@ -61,9 +61,6 @@
           </el-form-item>
         </el-form>
         <el-alert v-if="loginError" :title="loginError" type="error" :closable="false" />
-        <el-alert v-if="configFailed" type="warning" :closable="false" title="登录配置暂时无法加载">
-          <el-button link @click="loadConfig">重新加载配置</el-button>
-        </el-alert>
         <div v-if="!workspaceError && (registrationEnabled || passwordRecoveryEnabled || breakGlassRecoveryEnabled)" class="login-links">
           <router-link v-if="registrationEnabled" to="/register">注册账号</router-link>
           <span v-if="registrationEnabled && (passwordRecoveryEnabled || breakGlassRecoveryEnabled)" aria-hidden="true">·</span>
@@ -93,7 +90,6 @@ export default {
       enteringWorkspace: false,
       workspaceError: false,
       loginError: '',
-      configFailed: false,
       registrationEnabled: false,
       passwordRecoveryEnabled: false,
       breakGlassRecoveryEnabled: false,
@@ -106,24 +102,18 @@ export default {
       },
     }
   },
-  created() {
-    if (!this.preview) this.loadConfig()
+  async created() {
+    if (this.preview) return
+    const config = await getConsoleAuthConfig().catch(() => null)
+    if (!config || this.$.isUnmounted) return
+    const { data } = config
+    if (data.initializationRequired) return this.$router.replace('/register')
+    if (data.loginEnabled === false) return this.$router.replace(this.$route.query.redirect || '/dashboard')
+    this.registrationEnabled = data.registrationEnabled === true
+    this.passwordRecoveryEnabled = data.passwordRecoveryEnabled === true
+    this.breakGlassRecoveryEnabled = data.breakGlassRecoveryEnabled === true
   },
   methods: {
-    async loadConfig() {
-      this.configFailed = false
-      try {
-        const { data } = await getConsoleAuthConfig()
-        if (this.$.isUnmounted) return
-        if (data.initializationRequired) return this.$router.replace('/register')
-        if (data.loginEnabled === false) return this.$router.replace(this.$route.query.redirect || '/dashboard')
-        this.registrationEnabled = data.registrationEnabled === true
-        this.passwordRecoveryEnabled = data.passwordRecoveryEnabled === true
-        this.breakGlassRecoveryEnabled = data.breakGlassRecoveryEnabled === true
-      } catch {
-        this.configFailed = true
-      }
-    },
     /**
      * 校验表单并调用登录接口，成功后跳回 redirect 或首页。
      */
