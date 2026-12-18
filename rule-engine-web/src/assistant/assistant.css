@@ -182,18 +182,37 @@
   margin-inline: auto;
 }
 .ts-outline-tooltip {
+  display: grid;
+  gap: 8px;
   max-width: min(420px, calc(100vw - 32px));
-  max-height: min(320px, 45vh);
-  overflow: auto;
   overflow-wrap: anywhere;
-  white-space: pre-wrap;
   line-height: 1.55;
 }
+.ts-outline-tooltip-text {
+  max-height: min(320px, 45vh);
+  overflow: auto;
+  white-space: pre-wrap;
+}
+.ts-outline-copy {
+  display: inline-flex;
+  align-items: center;
+  justify-self: end;
+  gap: 4px;
+  padding: 4px 8px;
+  border: 1px solid var(--tianshu-border-subtle);
+  border-radius: 6px;
+  color: var(--tianshu-primary-text);
+  background: var(--tianshu-primary-soft-bg);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+.ts-outline-copy:hover { background: var(--tianshu-primary-soft-hover-bg); }
 .ts-ai-chat .ts-thread-nav {
   position: absolute;
   z-index: 3;
   top: 10px;
-  left: 50%;
+  right: 16px;
   display: flex;
   align-items: center;
   gap: 4px;
@@ -203,7 +222,6 @@
   background: color-mix(in srgb, var(--tianshu-bg-surface) 92%, transparent);
   box-shadow: var(--tianshu-shadow-small);
   opacity: 0.08;
-  transform: translateX(-50%);
   transition: opacity 160ms ease;
   pointer-events: auto;
 }

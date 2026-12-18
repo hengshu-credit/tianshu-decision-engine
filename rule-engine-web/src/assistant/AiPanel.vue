@@ -69,14 +69,21 @@
               placement="right-start"
               :show-after="240"
               :hide-after="0"
+              :enterable="true"
               effect="light"
             >
-              <template #content><div class="ts-outline-tooltip">{{ anchor.text }}</div></template>
+              <template #content>
+                <div class="ts-outline-tooltip">
+                  <div class="ts-outline-tooltip-text">{{ anchor.text }}</div>
+                  <button type="button" class="ts-outline-copy" @click.stop="copyAnchor(anchor.text)">
+                    <app-icon name="CopyDocument" aria-hidden="true" />复制问题
+                  </button>
+                </div>
+              </template>
               <button
                 type="button"
                 class="ts-conversation-anchor"
                 :class="{ active: activeConversationIndex === anchor.index }"
-                :title="anchor.text"
                 @click="jumpToMessage(anchor.index)"
               >
                 <span>{{ anchor.preview }}</span>
@@ -879,6 +886,25 @@ function jumpToMessage(index) {
   if (!article) return
   activeConversationIndex.value = index
   article.scrollIntoView({ behavior: 'smooth', block: 'start' })
+}
+async function copyAnchor(text) {
+  try {
+    if (navigator.clipboard?.writeText) await navigator.clipboard.writeText(text)
+    else {
+      const input = document.createElement('textarea')
+      input.value = text
+      input.setAttribute('readonly', '')
+      input.style.position = 'fixed'
+      input.style.opacity = '0'
+      document.body.appendChild(input)
+      input.select()
+      document.execCommand('copy')
+      input.remove()
+    }
+    ElMessage.success('问题已复制')
+  } catch {
+    ElMessage.warning('复制失败，请手动选择问题文本')
+  }
 }
 function jumpThread() {
   const panel = thread.value
