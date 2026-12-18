@@ -14,7 +14,6 @@
 <script setup>
 import { ref } from 'vue'
 import { assistant } from './session'
-import { restoreEngineChange } from './engineActions'
 import { saveTurnChange } from '@/api/assistant'
 const props = defineProps({ changes: { type: Array, required: true }, turnId: String, disabled: Boolean })
 const emit = defineEmits(['update'])
@@ -24,6 +23,7 @@ async function restoreOne(change) {
   if (props.disabled || change.restored) return
   error.value = ''
   try {
+    const { restoreEngineChange } = await import('./engineActions')
     await restoreEngineChange(change)
     const restored = { ...change, restored: '已复原' }
     emit('update', props.changes.map((item) => item.id === change.id ? restored : item))
