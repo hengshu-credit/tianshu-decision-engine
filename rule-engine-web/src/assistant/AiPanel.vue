@@ -67,13 +67,17 @@
               v-for="anchor in conversationAnchors"
               :key="anchor.index"
               placement="right-start"
-              :show-after="240"
-              :hide-after="0"
-              :enterable="true"
+              :visible="hoveredAnchorIndex === anchor.index"
+              :manual="true"
+              :persistent="true"
               effect="light"
             >
               <template #content>
-                <div class="ts-outline-tooltip">
+                <div
+                  class="ts-outline-tooltip"
+                  @mouseenter="keepAnchorTooltip"
+                  @mouseleave="scheduleHideAnchorTooltip"
+                >
                   <div class="ts-outline-tooltip-text">{{ anchor.text }}</div>
                   <button type="button" class="ts-outline-copy" @click.stop="copyAnchor(anchor.text)">
                     <app-icon name="CopyDocument" aria-hidden="true" />复制问题
@@ -84,6 +88,10 @@
                 type="button"
                 class="ts-conversation-anchor"
                 :class="{ active: activeConversationIndex === anchor.index }"
+                @mouseenter="showAnchorTooltip(anchor.index)"
+                @mouseleave="scheduleHideAnchorTooltip"
+                @focus="showAnchorTooltip(anchor.index)"
+                @blur="scheduleHideAnchorTooltip"
                 @click="jumpToMessage(anchor.index)"
               >
                 <span>{{ anchor.preview }}</span>
@@ -712,6 +720,8 @@ const input = ref(),
   filePicker = ref()
 const threadAtBottom = ref(true)
 const activeConversationIndex = ref(null)
+const hoveredAnchorIndex = ref(null)
+let anchorTooltipTimer
 const sftpMode = ref(''),
   mode = ref(''),
   cursor = ref(0)
@@ -887,6 +897,19 @@ function jumpToMessage(index) {
   activeConversationIndex.value = index
   article.scrollIntoView({ behavior: 'smooth', block: 'start' })
 }
+function showAnchorTooltip(index) {
+  clearTimeout(anchorTooltipTimer)
+  hoveredAnchorIndex.value = index
+}
+function keepAnchorTooltip() {
+  clearTimeout(anchorTooltipTimer)
+}
+function scheduleHideAnchorTooltip() {
+  clearTimeout(anchorTooltipTimer)
+  anchorTooltipTimer = setTimeout(() => {
+    hoveredAnchorIndex.value = null
+  }, 180)
+}
 async function copyAnchor(text) {
   try {
     if (navigator.clipboard?.writeText) await navigator.clipboard.writeText(text)
@@ -959,6 +982,7 @@ watch(
 const lifetime = new AbortController()
 onBeforeUnmount(() => {
   document.removeEventListener('pointerdown', closeCommands, true)
+  clearTimeout(anchorTooltipTimer)
   lifetime.abort()
 })
 function localAction(packet) {
@@ -1048,6 +1072,7 @@ watch(
     scope.value = ''
     threadAtBottom.value = true
     activeConversationIndex.value = null
+    hoveredAnchorIndex.value = null
     await nextTick()
     if (thread.value) thread.value.scrollTop = thread.value.scrollHeight
     syncThreadPosition()
