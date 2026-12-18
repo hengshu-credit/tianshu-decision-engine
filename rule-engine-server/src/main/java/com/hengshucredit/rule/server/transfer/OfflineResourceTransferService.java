@@ -237,19 +237,38 @@ public class OfflineResourceTransferService {
         }
         Map<String, Map<String, String>> identities = new LinkedHashMap<>();
         Map<Long, Map<Long, String>> fieldPaths = new LinkedHashMap<>();
+        var snapshots = new TransferSnapshots(governedResourceMapper, governedResourceVersionMapper);
+        Map<TransferKey, GovernedResourceVersion> batch = new LinkedHashMap<>();
         while (!queue.isEmpty()) {
             TransferKey key = queue.removeFirst();
             if (resources.containsKey(key.value())) continue;
-            if (accessGuard != null) accessGuard.requireResource(key.type().name(), "view");
-            if (consoleResources != null) consoleResources.requireExport(key.type().name(), key.id());
+            if (batch.isEmpty() && !queue.isEmpty() && governedResourceMapper != null && governedResourceVersionMapper != null) {
+                var window = new LinkedHashSet<TransferKey>();
+                window.add(key);
+                for (var next : queue) {
+                    if (!resources.containsKey(next.value())) window.add(next);
+                    if (window.size() >= TransferSnapshots.BATCH_SIZE) break;
+                }
+                for (var next : window) requireExport(next);
+                batch = snapshots.exportBatch(window, selectedVersions);
+                // 特殊类型也已完成授权，但原件仍在处理到该项时才读取。
+                for (var next : window) batch.putIfAbsent(next, null);
+            } else if (!batch.containsKey(key)) {
+                requireExport(key);
+            }
             int done = resources.size();
             progress.report(5 + 75 * done / (done + queue.size() + 1), "读取配置和依赖 · " + key.value());
             if (key.type() == TransferResourceType.RULE_VERSION) {
+                batch.remove(key);
                 resources.put(key.value(), exportRuleVersion(key, queue, warnings, includeDependencies));
                 continue;
             }
             GovernedResourceAdapter adapter = adapterRegistry.require(key.type().name());
-            ResourceSnapshot snapshot = exportSnapshot(key, selectedVersions.get(key.value()), adapter);
+            var selection = selectedVersions.get(key.value());
+            boolean prefetched = batch.containsKey(key) && key.type() != TransferResourceType.MODEL;
+            var version = batch.remove(key);
+            ResourceSnapshot snapshot = prefetched ? checkedSnapshot(key, selection, adapter, version)
+                    : exportSnapshot(key, selection, adapter);
             Map<String, Object> configuration = CanonicalJson.readMap(snapshot.snapshotJson());
             if (key.type() == TransferResourceType.FUNCTION) TransferResourceComparison.removeInactiveFunctionFields(configuration);
             // 模型文件不是凭据：还原后打入迁移包，目标治理适配器会再次加密保存。
@@ -384,6 +403,11 @@ public class OfflineResourceTransferService {
                 && com.hengshucredit.rule.server.artifact.Sha256Digests.text(snapshot.snapshotJson()).equals(row.getSnapshotDigest()) ? id : null;
     }
 
+    private void requireExport(TransferKey key) {
+        if (accessGuard != null) accessGuard.requireResource(key.type().name(), "view");
+        if (consoleResources != null) consoleResources.requireExport(key.type().name(), key.id());
+    }
+
     /**
      * 导出时优先读取生产指针，指定版本则核实类型、归属、删除状态和摘要。
      *
@@ -393,24 +417,31 @@ public class OfflineResourceTransferService {
      * @return 供打包的真实版本快照
      */
     private ResourceSnapshot exportSnapshot(TransferKey key, TransferRootRequest selection, GovernedResourceAdapter adapter) {
-        if ((selection == null || !"FIXED".equals(selection.versionMode())) && governedResourceMapper != null) {
+        GovernedResourceVersion version = null;
+        if (selection != null && "FIXED".equals(selection.versionMode())) {
+            version = governedResourceVersionMapper.selectById(selection.versionId());
+        } else if (governedResourceMapper != null) {
             var resource = governedResourceMapper.selectOne(new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<GovernedResource>()
                     .eq(GovernedResource::getResourceType, key.type().name()).eq(GovernedResource::getResourceId, key.id()));
-            if (resource != null && resource.getEffectiveVersionId() != null) {
-                var production = governedResourceVersionMapper.selectById(resource.getEffectiveVersionId());
-                if (com.hengshucredit.rule.server.governance.ResourceVersionLines.published(production))
-                    return exportSnapshot(key, new TransferRootRequest(key.type().name(), key.id(), "FIXED", production.getId()), adapter);
-            }
-            if (selection != null && "LATEST".equals(selection.versionMode())) throw new IllegalArgumentException("资源尚无已发布的生产版本");
+            if (resource != null && resource.getEffectiveVersionId() != null)
+                version = governedResourceVersionMapper.selectById(resource.getEffectiveVersionId());
+        } else {
+            return adapter.loadEffective(key.id());
         }
-        if (selection != null && "FIXED".equals(selection.versionMode())) {
-            GovernedResourceVersion version = governedResourceVersionMapper.selectById(selection.versionId());
+        return checkedSnapshot(key, selection, adapter, version);
+    }
+
+    private ResourceSnapshot checkedSnapshot(TransferKey key, TransferRootRequest selection,
+                                             GovernedResourceAdapter adapter, GovernedResourceVersion version) {
+        if ((selection != null && "FIXED".equals(selection.versionMode()))
+                || com.hengshucredit.rule.server.governance.ResourceVersionLines.published(version)) {
             if (version == null || !key.type().name().equals(version.getResourceType()) || !java.util.Objects.equals(key.id(), version.getResourceId())
                     || Boolean.TRUE.equals(version.getDeleted())) throw new IllegalArgumentException("迁移版本不存在、已删除或不属于指定资源");
             if (!java.util.Objects.equals(com.hengshucredit.rule.server.artifact.Sha256Digests.text(version.getSnapshotJson()), version.getSnapshotDigest()))
                 throw new IllegalArgumentException("迁移版本摘要不匹配");
             return com.hengshucredit.rule.server.governance.ResourceVersionLines.snapshot(version);
         }
+        if (selection != null && "LATEST".equals(selection.versionMode())) throw new IllegalArgumentException("资源尚无已发布的生产版本");
         return adapter.loadEffective(key.id());
     }
 
@@ -1585,8 +1616,7 @@ public class OfflineResourceTransferService {
         var incoming = review.configuration(resource, targets, targetProject);
         String targetCode = identity(incoming, key.type());
         for (GovernedResource candidate : review.candidates(key.type(), targetProject, targetCode)) {
-            GovernedResourceVersion version = candidate.getEffectiveVersionId() == null ? null
-                    : governedResourceVersionMapper.selectById(candidate.getEffectiveVersionId());
+            GovernedResourceVersion version = review.version(candidate);
             if (version == null) continue;
             Map<String, Object> current = CanonicalJson.readMap(version.getSnapshotJson());
             if (key.type() == TransferResourceType.DATA_OBJECT) {
@@ -1791,7 +1821,15 @@ public class OfflineResourceTransferService {
          */
         private record Scope(TransferResourceType type, long projectId) {}
         private final Map<Scope, Map<String, List<GovernedResource>>> byCode = new LinkedHashMap<>();
+        private final Map<Long, GovernedResourceVersion> variableHeads = new LinkedHashMap<>();
         private final Set<TransferResourceType> repeated = java.util.EnumSet.noneOf(TransferResourceType.class);
+
+        private GovernedResourceVersion version(GovernedResource row) {
+            Long id = row.getEffectiveVersionId();
+            if (id == null) return null;
+            var loaded = variableHeads.get(id);
+            return loaded != null ? loaded : governedResourceVersionMapper.selectById(id);
+        }
 
         // 只索引本轮预检中有权查看的候选行。按编码筛选后仍按真实 ID 加载并比较，保留同码 API 的数据源校验。
         /**
@@ -1810,9 +1848,14 @@ public class OfflineResourceTransferService {
                         .eq(GovernedResource::getResourceType, type.name()).eq(GovernedResource::getProjectId, project).last(lock, "FOR UPDATE"));
                 if (!repeated.contains(type)) return rows;
                 index = new LinkedHashMap<>();
+                if (type == TransferResourceType.VARIABLE) {
+                    variableHeads.putAll(new TransferSnapshots(governedResourceMapper, governedResourceVersionMapper)
+                            .load(rows.stream().map(GovernedResource::getEffectiveVersionId).toList()));
+                }
                 for (var row : rows) {
                     if (row.getEffectiveVersionId() == null) continue;
-                    var version = governedResourceVersionMapper.selectById(row.getEffectiveVersionId());
+                    var version = type == TransferResourceType.VARIABLE ? variableHeads.get(row.getEffectiveVersionId())
+                            : governedResourceVersionMapper.selectById(row.getEffectiveVersionId());
                     if (version == null) continue;
                     String snapshot = type == TransferResourceType.DATA_OBJECT
                             ? adapterRegistry.require(type.name()).loadEffective(row.getResourceId()).snapshotJson()

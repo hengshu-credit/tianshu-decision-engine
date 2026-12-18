@@ -20,9 +20,16 @@ public class TransferWorkloadTest {
         OfflineProjectBindingTest.metadata();
         var fixture = new OfflineProjectBindingTest.Fixture();
         var reads = new AtomicInteger();
+        var queries = new AtomicInteger();
         var mapper = GovernedResourceVersionMapper.class;
         ReflectionTestUtils.setField(fixture.previewService, "governedResourceVersionMapper",
                 Proxy.newProxyInstance(mapper.getClassLoader(), new Class<?>[]{mapper}, (proxy, method, args) -> {
+                    queries.incrementAndGet();
+                    if ("selectByIds".equals(method.getName())) {
+                        var ids = (java.util.Collection<?>) args[0];
+                        reads.addAndGet(ids.size());
+                        return ids.stream().map(fixture.versions::get).toList();
+                    }
                     reads.incrementAndGet();
                     return fixture.versions.get(args[0]);
                 }));
@@ -37,6 +44,7 @@ public class TransferWorkloadTest {
         var options = new TransferImportOptions(42L, "PROJECT", "REUSE", "SUFFIX", "_copy", false, null, null, Map.of());
         assertEquals(0, fixture.previewService.preview(bytes, options).get("conflictCount"));
         assertEquals("编码大小写不同的候选只需检查一次", count, reads.get());
+        assertEquals("同一批候选应一次读取", 1, queries.get());
         fixture.seed("VARIABLE", 2000L, 42L, Map.of("varCode", "Var3", "varType", "STRING"));
         var conflicts = (List<?>) fixture.previewService.preview(bytes, options).get("conflicts");
         assertEquals(1, conflicts.size());

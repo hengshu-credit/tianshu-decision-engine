@@ -1,6 +1,9 @@
 package com.hengshucredit.rule.server.security;
 
 import com.baomidou.mybatisplus.extension.plugins.handler.MultiDataPermissionHandler;
+import com.baomidou.mybatisplus.core.toolkit.SerializationUtils;
+import com.github.benmanes.caffeine.cache.Cache;
+import com.github.benmanes.caffeine.cache.Caffeine;
 import net.sf.jsqlparser.expression.Expression;
 import net.sf.jsqlparser.parser.CCJSqlParserUtil;
 import net.sf.jsqlparser.schema.Table;
@@ -13,6 +16,13 @@ import java.util.Set;
 public class ConsoleDataPermissionHandler implements MultiDataPermissionHandler {
     private final ConsoleProjectAccess access;
     private final ThreadLocal<Boolean> mutation = new ThreadLocal<>();
+    // 治理查询包含多层 EXISTS。每次先按当前身份、读写操作和别名生成完整条件，
+    // 只复用完全相同的语法解析结果。缓存内只放本进程解析器产生的字节，避免跨查询共享可变语法树。
+    private final Cache<String, byte[]> governanceExpressions = Caffeine.newBuilder()
+            .maximumWeight(8L * 1024 * 1024)
+            .weigher((String sql, byte[] bytes) -> sql.length() * 2 + bytes.length)
+            .expireAfterAccess(java.time.Duration.ofMinutes(5))
+            .build();
     /**
      * 绑定控制台范围解析器，供 MyBatis 和 JDBC 复用行级授权条件。
      *
@@ -86,7 +96,18 @@ public class ConsoleDataPermissionHandler implements MultiDataPermissionHandler 
             predicate = projectLabels(scope, alias + ".id");
         }
         if (predicate == null) return null;
-        try { return CCJSqlParserUtil.parseCondExpression("(" + predicate + ")"); }
+        try {
+            String condition = "(" + predicate + ")";
+            if (!name.startsWith("govern") || condition.length() < 1024 || condition.length() > 65536)
+                return CCJSqlParserUtil.parseCondExpression(condition);
+            var cached = governanceExpressions.getIfPresent(condition);
+            if (cached == null) {
+                var parsed = CCJSqlParserUtil.parseCondExpression(condition);
+                governanceExpressions.put(condition, SerializationUtils.serialize(parsed));
+                return parsed;
+            }
+            return java.util.Objects.requireNonNull((Expression) SerializationUtils.deserialize(cached));
+        }
         catch (Exception error) { throw new IllegalStateException("无法应用控制台项目权限: " + name, error); }
     }
 

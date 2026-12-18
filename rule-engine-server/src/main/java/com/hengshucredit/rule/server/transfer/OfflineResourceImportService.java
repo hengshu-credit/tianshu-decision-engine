@@ -273,6 +273,7 @@ public class OfflineResourceImportService {
             if (template != null) idMap.put(template.key(), effectiveTargetProjectId);
             createdProject = true;
         }
+        var snapshots = new TransferSnapshots(governedResourceMapper, governedResourceVersionMapper);
         for (TransferBundle.Resource resource : ordered) {
             try {
             com.hengshucredit.rule.server.security.ConsoleDataPermissionHandler.beginTransferResource();
@@ -402,7 +403,7 @@ public class OfflineResourceImportService {
                     existing = new ExistingResource(match.id(),match.configuration(),match.status(),null);
                     TransferProjectUpdate.preserveConnection(sourceKey.type(), configuration, match.configuration());
                 }
-            } else if (functionMatch == null) existing = findExisting(sourceKey.type(), configuration, resourceTargetProjectId, resource.references());
+            } else if (functionMatch == null) existing = findExisting(sourceKey.type(), configuration, resourceTargetProjectId, resource.references(), snapshots);
             Long existingId = existing != null ? existing.id() : functionMatch == null ? null : functionMatch.id();
             boolean generatedHere = generatedBillingId != null && generatedBillingId.equals(existingId);
             if (existingId != null && consoleResources != null) consoleResources.require(sourceKey.type().name(), existingId, "view");
@@ -596,6 +597,9 @@ public class OfflineResourceImportService {
             } else {
                 Map<Long, Long> appliedFields = new HashMap<>();
                 targetId = approveResource(sourceKey.type(), existingId, options, resourceTargetProjectId, snapshot, actor, appliedFields, fixed, resource.key(), importedHeads, resourceApprovals);
+                if (sourceKey.type() == TransferResourceType.VARIABLE && targetId != null) {
+                    snapshots.variableWritten(resourceTargetProjectId, String.valueOf(configuration.get(sourceKey.type().codeField)), existingId);
+                }
                 if (targetId == null) {
                     idMap.put(resource.key(), existingId);
                     if (sourceKey.type() == TransferResourceType.DATA_OBJECT) childMap.put(resource.key(), importedFieldIds);
@@ -1154,10 +1158,20 @@ public class OfflineResourceImportService {
      * @param references 源配置中的引用关系
      * @return 已有业务记录及可比配置，未匹配时为空
      */
-    private ExistingResource findExisting(TransferResourceType type, Map<String, Object> config, Long projectId, List<TransferBundle.Reference> references) {
+    private ExistingResource findExisting(TransferResourceType type, Map<String, Object> config, Long projectId,
+                                          List<TransferBundle.Reference> references, TransferSnapshots snapshots) {
         String code = String.valueOf(config.get(type.codeField));
         if (code == null || "null".equals(code) || governedResourceMapper == null) return null;
         if (projectId == null || projectId < 0) return null;
+        if (type == TransferResourceType.VARIABLE && projectId > 0) {
+            var candidate = snapshots.variable(projectId, code);
+            if (candidate == null) return null;
+            var version = candidate.version();
+            var row = candidate.resource();
+            return new ExistingResource(row.getResourceId(), CanonicalJson.readMap(version.getSnapshotJson()),
+                    row.getEffectiveStatus(), new ResourceSnapshot(version.getSnapshotJson(), row.getEffectiveStatus(),
+                    version.getSecretPayloadCiphertext(), version.getSecretDigest()));
+        }
         for (GovernedResource row : governedResourceMapper.selectList(new LambdaQueryWrapper<GovernedResource>()
                 .eq(GovernedResource::getResourceType, type.name()).eq(GovernedResource::getProjectId, projectId))) {
             if (row.getEffectiveVersionId() == null) continue;
