@@ -44,6 +44,7 @@ public final class ConsolePermissionCodes {
      */
     private static List<PermissionDefinition> buildCatalog() {
         List<PermissionDefinition> definitions = new ArrayList<>();
+        definitions.add(new PermissionDefinition("account:ai-use", "使用 AI 助手", "AI 助手", "MENU", "/ai", 85));
         definitions.add(new PermissionDefinition("ledger:view", "查看台账记录", "台账记录", "MENU", "/ledger", 80));
         definitions.add(new PermissionDefinition("ledger:edit", "编写文章及上传素材", "台账记录", "ACTION", null, 81));
         definitions.add(new PermissionDefinition("ledger:manage", "管理团队已发布台账及素材", "台账记录", "ACTION", null, 82));

@@ -1,0 +1,1271 @@
+<template>
+  <section v-if="allowed()" class="ts-ai-chat" :class="{ 'is-full': full }">
+    <header class="ts-chat-head">
+      <div class="title">
+        <TianshuAiLogo class="ts-chat-icon" />天枢助手
+        <span v-if="full && (!s.messages.length || showBrowser)" class="ts-chat-subtitle">场景清单</span>
+      </div>
+      <div class="actions">
+        <button
+          v-if="s.messages.length"
+          class="ts-head-link"
+          type="button"
+          :title="browserLabel"
+          @click="showBrowser = !showBrowser"
+        >
+          <app-icon :name="showBrowser ? 'ChatLineSquare' : 'Grid'" />
+          <span>{{ browserLabel }}</span>
+        </button>
+        <button class="ts-new" type="button" title="新建会话" :disabled="busy" @click="clear">
+          <app-icon name="Plus" /><span>新建会话</span>
+        </button>
+        <button type="button" title="搜索历史会话" aria-label="搜索历史会话" @click="s.dialog = 'search'">
+          <app-icon name="Search" />
+        </button>
+        <button type="button" title="助手设置" aria-label="助手设置" @click="s.dialog = 'settings'">
+          <app-icon name="Setting" />
+        </button>
+        <button
+          v-if="!full"
+          type="button"
+          title="在工作台打开"
+          aria-label="在工作台打开"
+          @click="router.push('/ai')"
+        >
+          <app-icon name="FullScreen" />
+        </button>
+        <button v-if="!full" type="button" title="关闭助手" aria-label="关闭助手" @click="emit('close')">
+          <app-icon name="Close" />
+        </button>
+        <button v-else-if="s.source" type="button" title="返回业务页侧栏" aria-label="返回业务页侧栏" @click="returnToSide">
+          <app-icon name="Switch" />
+        </button>
+      </div>
+    </header>
+    <div class="ts-chat-body">
+      <slot name="history" :clear="clear" :resume="resume" :locked="busy || s.officePending" />
+      <div ref="chatContent" class="ts-chat-content">
+        <div v-if="!full && s.messages.length && !showBrowser" class="ts-location">
+          <app-icon name="Location" />{{ s.source?.title }}
+        </div>
+        <ScenarioBrowser
+          v-if="!s.messages.length || showBrowser"
+          :key="s.conversation"
+          :compact="!full"
+          :title="s.source?.title?.split(' · ')[0]"
+          :detail="s.source?.pageTitle"
+          :position="s.source?.position"
+          :name="s.source?.name"
+          :path="s.source?.path"
+          :selected="s.refs.at(-1)"
+          @choose="askQuestion"
+        />
+        <div v-else class="ts-conversation-stage">
+          <nav v-if="conversationAnchors.length" class="ts-conversation-outline" aria-label="本次对话目录">
+            <div class="ts-outline-title">本次对话</div>
+            <el-tooltip
+              v-for="anchor in conversationAnchors"
+              :key="anchor.index"
+              placement="right-start"
+              :show-after="240"
+              :hide-after="0"
+              effect="light"
+            >
+              <template #content><div class="ts-outline-tooltip">{{ anchor.text }}</div></template>
+              <button
+                type="button"
+                class="ts-conversation-anchor"
+                :class="{ active: activeConversationIndex === anchor.index }"
+                :title="anchor.text"
+                @click="jumpToMessage(anchor.index)"
+              >
+                <span>{{ anchor.preview }}</span>
+              </button>
+            </el-tooltip>
+          </nav>
+          <div class="ts-thread-shell">
+            <div v-if="threadNavigationVisible" class="ts-thread-nav" role="status">
+              <div v-if="busy" class="ts-thread-loader" aria-label="正在执行" title="正在执行">
+                <span aria-hidden="true"></span>
+              </div>
+              <button type="button" class="ts-thread-jump" @click="jumpThread">
+                <app-icon :name="threadAtBottom ? 'ArrowUp' : 'ArrowDown'" aria-hidden="true" />
+                <span>{{ threadAtBottom ? '跳到最前面' : '跳到最底部' }}</span>
+              </button>
+            </div>
+            <div class="thread" ref="thread" aria-live="polite" @scroll.passive="syncThreadPosition">
+              <article
+                v-for="(m, i) in s.messages"
+                :key="i"
+                :data-message-index="i"
+              >
+            <div v-if="!m.local" class="user-msg">
+              {{ m.text
+              }}<small v-if="m.names.length || m.labels.length">{{
+                [...m.names, ...m.labels].join(' · ')
+              }}</small>
+            </div>
+            <strong class="ts-answer-title"><TianshuAiLogo :animated="m.pending" />{{ m.model }}</strong>
+            <template v-if="m.answer && !m.local">
+              <details v-if="s.settings.summary && !m.historical" class="meta" :open="s.settings.expanded">
+                <summary>分析依据</summary>
+                <div>
+                  {{
+                    [
+                      m.context && (m.context.type === 'RULE' ? '规则 ' : '模型 ') + m.context.id,
+                      ...m.labels,
+                      ...m.names,
+                    ]
+                      .filter(Boolean)
+                      .join(' · ') || '本次输入及当前会话'
+                  }}
+                </div>
+              </details>
+              <details v-if="s.settings.steps && !m.historical" class="meta" :open="s.settings.expanded">
+                <summary>
+                  {{ m.unchanged ? '未压缩 · 已保留原对话' : '执行完成 · ' + m.steps.length + ' 步' }}
+                </summary>
+                <div v-for="step in m.steps" :key="step">{{ step }}</div>
+                <small>{{ m.status }}</small>
+              </details>
+            </template>
+            <div v-else-if="!m.local" :class="{ failure: m.failed }" class="meta" role="status">
+              {{ m.status }}<template v-if="m.pending"> · {{ elapsed }} 秒</template>
+              <el-button v-if="m.failed && !s.archived" link :disabled="busy" @click="choose(m.text)"
+                >重新编辑</el-button
+              >
+            </div>
+            <div v-if="m.partial" class="answer ts-stream-text">{{ m.partial }}</div>
+            <RichReply v-else-if="m.answer" class="answer" :text="m.answer" />
+            <WorkspaceAction
+              v-if="m.workspaceAction && !m.historical"
+              :action="m.workspaceAction"
+              :enabled="canExecute(s, m.workspaceAction.task.kind)"
+              :busy="busy || s.officePending"
+              :archived="s.archived"
+              @run="executeWorkspace(s, m)"
+              @cancel="Object.assign(m.workspaceAction, { started: true, error: '已取消' })"
+              @quote="follow(m, $event)"
+            />
+            <div v-if="m.engineAction && !canRunAction(m.engineAction)" class="notice">
+              当前模式或工具权限不允许此操作。
+            </div>
+            <EngineAction
+              v-else-if="m.engineAction && !m.historical && !s.archived"
+              :key="s.conversation + ':' + i"
+              :action="m.engineAction"
+              @append="updateAction(m, $event)"
+              @follow="follow(m, $event)"
+            />
+            <ChangeJournal
+              v-if="m.historical && m.changes?.length"
+              :changes="m.changes"
+              :turn-id="m.turnId"
+              @update="m.changes = $event"
+            />
+            <div v-for="(file, index) in m.files" :key="index" class="actions ts-delivery">
+              <button type="button" class="ts-office-file" :disabled="busy" @click="workspace.open(file)">
+                <app-icon name="Document" />
+                <span>{{ file.name }}
+                  <small>{{ fileStatus(file) || (file.generated ? 'AI 生成' : file.sftp ? 'SFTP 引用' : '上传文件') }}</small>
+                </span>
+              </button>
+              <template v-if="file.generated && file.file">
+                <el-button link type="primary" @click="downloadFile(file.name, file.file)">下载到本地</el-button>
+                <el-button v-if="canWrite && !s.archived" link :disabled="busy" @click="workspace.saveCopy(file)">另存到 SFTP</el-button>
+              </template>
+              <el-button link :disabled="busy" @click="workspace.folder(file)">打开文件位置</el-button>
+            </div>
+            <template v-if="m.answer">
+              <el-button
+                v-for="target in m.targets"
+                :key="target.key"
+                size="small"
+                link
+                type="primary"
+                @click="locate(target)"
+                >定位{{ target.label }}</el-button
+              >
+            </template>
+            <el-button
+              v-if="m.answer && m.context"
+              size="small"
+              link
+              type="primary"
+              @click="openSource(m.context)"
+              >查看引用来源</el-button
+            >
+          </article>
+            </div>
+          </div>
+        </div>
+        <div v-if="s.archived" class="compose actions">
+          <span>此会话已归档，恢复后可继续提问。</span>
+          <el-button type="primary" :disabled="busy" @click="restoreCurrent">恢复会话</el-button>
+          <el-button @click="s.dialog = 'archive'">查看归档聊天</el-button>
+        </div>
+        <div v-else ref="compose" class="compose">
+          <div v-if="matches.length" class="commands" role="listbox" aria-label="快捷命令">
+            <button
+              v-for="([cmd, desc], i) in matches"
+              :key="cmd"
+              type="button"
+              :class="{ active: i === cursor }"
+              role="option"
+              :aria-selected="i === cursor"
+              @mousedown.prevent
+              @click="selectCommand(cmd)"
+            >
+              <b>{{ cmd }}</b
+              >{{ desc }}
+            </button>
+          </div>
+          <div v-if="s.loaded && !s.models.length" class="notice">
+            暂无可用模型，请在右上角助手设置中添加模型供应商。
+          </div>
+          <div
+            v-if="composerHeight"
+            class="ts-compose-resizer"
+            role="separator"
+            tabindex="0"
+            aria-orientation="horizontal"
+            aria-label="调整输入框高度"
+            :aria-valuemin="composerMinHeight"
+            :aria-valuemax="composerMaxHeight"
+            :aria-valuenow="composerHeight"
+            title="拖动调整输入框高度，双击恢复最低高度"
+            @pointerdown="startComposerResize"
+            @pointermove="resizeComposer"
+            @lostpointercapture="finishComposerResize"
+            @keydown.up.prevent="setComposerHeight(composerHeight + 32)"
+            @keydown.down.prevent="setComposerHeight(composerHeight - 32)"
+            @keydown.home.prevent="setComposerHeight(composerMinHeight)"
+            @keydown.end.prevent="setComposerHeight(composerMaxHeight)"
+            @dblclick="setComposerHeight(composerMinHeight)"
+          ><span aria-hidden="true"></span></div>
+          <div class="ts-composer-box">
+            <div v-if="s.workspaceTool" class="tool-form">
+              <div class="actions">
+                <strong>{{ workspaceLabels[s.workspaceTool] }}</strong>
+                <el-button link :disabled="busy" @click="s.workspaceTool = ''">移除</el-button>
+              </div>
+              <small v-if="s.workspaceTool === 'browser'">仅访问 {{ s.workspace.browserOrigins.join('、') }} 的公开页面。</small>
+              <small v-else>一次性离线终端 · Python 3 与 sh · 文件从 out/ 导出。</small>
+              <small>{{ automatic(s) ? '本轮提案将自动执行一次。' : '发送要求后，先核对操作提案再执行。' }}</small>
+            </div>
+            <div v-if="s.tool" class="tool-form">
+              <div class="actions">
+                <strong>调用 {{ selectedTool?.label || s.tool }}</strong>
+                <el-button v-if="selectedTool?.engine" link :disabled="busy" @click="inspectOnly"
+                  >在本页查看</el-button
+                >
+                <el-button link @click="s.tool = ''">移除</el-button>
+              </div>
+              <small v-if="selectedTool?.url">{{ selectedTool.url }}</small>
+              <el-input v-model="s.args" type="textarea" :rows="2" placeholder="工具参数 JSON" />
+              <el-input
+                v-if="selectedTool?.auth === 'bearer'"
+                type="password"
+                v-model="bearer"
+                autocomplete="off"
+                placeholder="本次调用的 Bearer Token"
+              />
+              <template v-if="selectedTool?.oauth">
+                <el-input v-model="clientId" placeholder="OAuth 公共客户端 ID" />
+                <el-input v-model="scope" placeholder="Scope（空格分隔）" />
+                <small>回调地址 {{ redirect }}</small>
+                <el-button @click="discover" size="small">发现授权服务</el-button>
+                <small v-if="metadata">签发方 {{ metadata.issuer }}，发送时将打开授权窗口</small>
+              </template>
+            </div>
+            <div class="actions tags">
+              <el-tag v-if="s.receipt" closable @close="s.receipt = null"
+                >{{ s.receipt.workspace ? '工具' : '引擎' }}回执 · {{ s.receipt.title }}</el-tag
+              >
+              <el-tag
+                v-for="id in links"
+                :key="id"
+                :closable="!busy"
+                @close="s.text = s.text.replaceAll(conversationLink(id), '')"
+              >
+                引用会话 · {{ sessionTitle(id) }}
+              </el-tag>
+              <el-tag
+                v-for="(file, i) in s.files"
+                :key="file.name"
+                :closable="!s.controller"
+                @close="remove(i)"
+                :title="file.location || file.name"
+              >
+                <button
+                  type="button"
+                  class="ts-file-view"
+                  :aria-label="'预览 ' + file.name"
+                  @click="workspace.open(file)"
+                >
+                  <app-icon name="View" /> {{ file.sftp ? 'SFTP · ' : '' }}{{ file.name }}
+                </button>
+              </el-tag>
+              <button
+                v-if="s.refs.length > 1"
+                class="ts-ref-count"
+                type="button"
+                :disabled="busy"
+                @click="s.refs = []"
+                title="清空全部引用"
+              >
+                {{ s.refs.length }} 个元素 · 清空
+              </button>
+              <button
+                v-for="(ref, i) in s.refs"
+                :key="ref.key"
+                class="ts-selected"
+                type="button"
+                :disabled="busy"
+                :title="ref.label + (ref.tag ? ' · ' + ref.tag : '')"
+                :aria-label="'移除引用 ' + ref.label"
+                @click="s.refs.splice(i, 1)"
+              >
+                <app-icon name="Aim" /><span
+                  >{{ ref.label }}{{ ref.tag ? ' · ' + ref.tag + ' ' + (i + 1) : '' }}</span
+                ><app-icon name="Close" />
+              </button>
+              <el-tag v-if="skillLabel" closable @close="removeSkill"
+                >{{ s.skill ? 'Skill' : '自动匹配' }} · {{ skillLabel }}</el-tag
+              >
+            </div>
+            <div class="actions quick">
+              <input
+                ref="filePicker"
+                type="file"
+                multiple
+                hidden
+                @change="upload"
+                aria-label="选择本地附件"
+                :accept="attachmentFormats"
+              />
+              <el-button link :disabled="!!s.controller" :title="canWrite ? '附件上传后自动保存到个人 SFTP 的 /ai 目录' : '个人 SFTP 不可写，附件仅用于本次会话'" @click="filePicker.click()"
+                ><app-icon name="Paperclip" />上传附件</el-button
+              >
+              <el-button v-if="canRead" link :disabled="busy || s.officePending" @click="files"
+                ><app-icon name="FolderOpened" />从 SFTP 选择</el-button
+              >
+              <el-button link :disabled="busy || s.officePending" @click="workspace.folder()">
+                <app-icon name="FolderOpened" />会话文件
+              </el-button>
+              <el-button link :disabled="busy || s.officePending" @click="office.show()">
+                <app-icon name="Files" />Office{{ s.documents.length ? ' · ' + s.documents.length : '' }}
+              </el-button>
+              <button
+                v-for="kind in availableWorkspace" :key="kind" type="button"
+                :disabled="busy || readOnly" :aria-pressed="s.workspaceTool === kind"
+                :title="readOnly ? '只读和计划模式下不可用' : workspaceLabels[kind]"
+                @click="selectWorkspace(kind)"
+              >{{ kind === 'browser' ? '浏览器' : '终端' }}</button>
+              <div class="ts-picker-actions">
+                <button
+                  type="button"
+                  aria-label="点选元素"
+                  :title="s.source ? '在' + s.source.title + '中点选' : '选择业务页并点选'"
+                  :disabled="busy"
+                  @click="pick"
+                >
+                  <svg
+                    viewBox="0 0 20 20"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="1.6"
+                    stroke-linejoin="round"
+                    aria-hidden="true"
+                  >
+                    <path stroke-dasharray="2 2" d="M3 17V3h14v11" />
+                    <path d="M8 8l2 9 2.25-4.75L17 10zM12.5 12.5 18 18" /></svg
+                  >点选元素
+                </button>
+                <button
+                  v-if="s.source"
+                  type="button"
+                  title="更换点选页面"
+                  aria-label="更换点选页面"
+                  :disabled="busy"
+                  @click="mode = '选择天枢页面'"
+                >
+                  <app-icon name="ArrowDown" />
+                </button>
+              </div>
+              <button
+                type="button"
+                class="ts-page-toggle"
+                aria-label="引用页面"
+                :disabled="busy"
+                :aria-pressed="s.page"
+                :title="referenceHint"
+                @click="mode = '引用页面'"
+              >
+                <app-icon :name="s.page ? 'CircleCheckFilled' : 'Connection'" />
+                <span>{{ s.page ? '已引用 · ' + s.referencedPage?.title : '引用页面' }}</span>
+                <app-icon name="ArrowDown" />
+              </button>
+            </div>
+            <div class="editor">
+              <textarea
+                v-model="s.text"
+                ref="input"
+                aria-label="输入 AI 消息"
+                maxlength="16000"
+                rows="2"
+                :placeholder="
+                  s.settings.enter
+                    ? '输入问题或 / 命令，Shift + Enter 换行'
+                    : '输入问题或 / 命令，Ctrl + Enter 发送'
+                "
+                @keydown="keydown"
+              />
+              <div class="actions ts-editor-actions">
+                <PermissionMenu ref="permissions" v-model="s.permissionMode" :disabled="busy || s.officePending" />
+                <div class="actions ts-command-group">
+                  <el-button link title="快捷命令" @click="showCommands">/ 命令</el-button>
+                  <el-button
+                    v-if="s.settings.skills || librarySkills.length"
+                    link
+                    :disabled="busy"
+                    @click="skills"
+                    >Skills</el-button
+                  >
+                  <el-button link v-if="enabledTools.length" :disabled="busy" @click="mode = 'MCP 工具'"
+                    >MCP</el-button
+                  >
+                </div>
+                <div class="ts-send-group">
+                  <ModelControls
+                    ref="modelControls"
+                    :models="s.models"
+                    :model-key="s.model"
+                    :effort="s.effort"
+                    :disabled="busy || s.loading"
+                    @model="changeModel(s, $event)"
+                    @effort="s.effort = $event"
+                  />
+                  <el-button v-if="s.controller" class="send" type="danger"
+                    :disabled="s.controller.signal.aborted" @click="stop(s)"
+                    ><app-icon name="VideoPause" aria-hidden="true" /><span>停止</span></el-button
+                  >
+                  <el-button
+                    v-else
+                    class="send"
+                    type="primary"
+                    aria-label="发送"
+                    :loading="authorizing"
+                    :disabled="s.loading || !s.text.trim()"
+                    @click="submit"
+                    ><app-icon v-if="!authorizing" name="Promotion" aria-hidden="true" /><span>发送</span></el-button
+                  >
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <AiPreferences :busy="busy || s.officePending" @new="clear" @resume="resume" @refresh="reload" />
+    <ConversationFiles ref="workspace" :busy="busy" :can-write="canWrite && !s.archived" @office="office.attached($event)" />
+    <OfficeWorkspace
+      ref="office"
+      :can-read="canRead"
+      :can-write="canWrite"
+      @compose="input?.focus()"
+      @sftp="sftpMode = 'office'"
+    />
+    <AiSftpPicker
+      v-if="canRead && sftpMode"
+      :office="sftpMode === 'office'"
+      :existing="s.files"
+      :builtin="canReadBuiltin"
+      :external="canReadExternal"
+      @cancel="sftpMode = ''"
+      @select="addSelected"
+    />
+    <el-dialog
+      v-model="dialog"
+      :title="mode"
+      width="580px"
+      class="resizable-config-dialog ts-ai-dialog"
+      append-to-body
+    >
+      <template v-if="mode === '选择天枢页面' || mode === '引用页面'">
+        <p v-if="mode === '引用页面'">点击标签引用页面，无需跳转。普通页面只引用名称，规则和模型详情会附上已授权的对象信息。</p>
+        <template v-else>
+          <p>选择页面后点击要引用的元素，按 Esc 取消。要引用节点或连线，请先在天枢打开对应设计器。</p>
+          <p v-if="s.refs.length">切换业务页会移除上一页点选的元素。</p>
+        </template>
+        <template v-for="section in pickPages" :key="section.title">
+          <h4 v-if="section.items.length">{{ section.title }}</h4>
+          <div class="ts-page-options ts-page-tabs" role="group" :aria-label="section.title">
+            <button
+              v-for="item in section.items"
+              :key="item.fullPath"
+              type="button"
+              :title="item.title"
+              :aria-pressed="mode === '引用页面' ? s.referencedPage?.fullPath === item.fullPath : undefined"
+              @click="mode === '引用页面' ? referencePage(item) : selectPage(item.fullPath)"
+            >
+              <app-icon :name="item.icon || 'Document'" /><span>{{ item.title }}</span>
+            </button>
+          </div>
+        </template>
+      </template>
+      <template v-else-if="mode === '技能库'">
+        <input class="ts-kit-search" type="search" v-model="toolQuery" placeholder="搜索技能和业务场景" />
+        <div class="ts-page-options">
+          <button
+            v-for="skill in matchingSkills"
+            :key="skill.key"
+            :title="skill.description"
+            @click="selectSkill(skill)"
+          >
+            <app-icon name="MagicStick" />{{ skill.name }}
+          </button>
+        </div>
+        <template v-if="s.settings.skills">
+          <p>可在助手设置安装技能，也可从本地或 SFTP 添加 SKILL.md 后选择。</p>
+          <el-button v-for="file in skillFiles" :key="file.name" @click="selectSkill(file)">{{
+            file.name
+          }}</el-button>
+        </template>
+      </template>
+      <template v-else-if="mode === 'MCP 工具'">
+        <p>天枢工具按当前账户和会话授权模式执行，外部工具限只读。</p>
+        <input class="ts-kit-search" type="search" v-model="toolQuery" placeholder="搜索工具、资源或操作" />
+        <div class="ts-page-options ts-tool-filter">
+          <button
+            v-for="name in ['全部', '查询', '配置', '测试与审批', '迁移', '外部']"
+            :key="name"
+            :aria-pressed="group === name"
+            @click="group = name"
+          >
+            {{ name }}
+          </button>
+        </div>
+        <div class="ts-page-options">
+          <button v-for="tool in matchingTools" :key="tool.id" :title="tool.tool" @click="setTool(tool)">
+            {{ tool.engine ? '天枢 · ' : '' }}{{ tool.label || tool.id + ' · ' + tool.tool }}
+            {{ tool.oauth ? '· OAuth' : '' }}
+          </button>
+        </div>
+      </template>
+      <template v-else>
+        <p>服务器浏览器和隔离终端需单独授权。可选择工具后输入任务，也可在命令后直接填写网址或脚本。</p>
+        <p v-for="[cmd, desc] in commands" :key="cmd">
+          <b>{{ cmd }}</b> · {{ desc }}
+        </p>
+      </template>
+      <template #footer>
+        <el-button v-if="mode === '引用页面' && s.page" @click="referencePage(null)">移除引用</el-button>
+        <el-button @click="mode = ''">关闭</el-button>
+      </template>
+    </el-dialog>
+  </section>
+</template>
+<script setup>
+import { computed, defineAsyncComponent, ref, nextTick, onMounted, watch, onBeforeUnmount } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
+import { ElMessage, ElMessageBox } from 'element-plus'
+import { attachmentFormats, attachmentError } from './attachments'
+import AiSftpPicker from './AiSftpPicker.vue'
+import { useStore } from 'vuex'
+import TianshuAiLogo from '@/components/common/TianshuAiLogo.vue'
+import ModelControls from './ModelControls.vue'
+import PermissionMenu from './PermissionMenu.vue'
+import AiPreferences from './AiPreferences.vue'
+import OfficeWorkspace from './OfficeWorkspace.vue'
+import ConversationFiles from './ConversationFiles.vue'
+import ChangeJournal from './ChangeJournal.vue'
+import { conversationLink, downloadFile, exportConversation, fileStatus, linkedIds } from './conversationFiles'
+import ScenarioBrowser from './ScenarioBrowser.vue'
+import { SIDEBAR_MENUS } from '@/layout/layoutState'
+import { filterMenus, hasPermission } from '@/security/permissionState'
+import {
+  allowed,
+  assistant,
+  captureApproval,
+  skillChoices,
+  suggestedSkill,
+  changeModel,
+  modelLabel,
+  commands,
+  contextFor,
+  executeWorkspace,
+  prepareWorkspace,
+  locateReference,
+  send,
+  stop,
+  loadOptions,
+  closeConversation,
+  archiveConversation,
+  switchConversation,
+} from './session'
+import { discoverOAuth, oauthToken } from './oauth.js'
+import { listSessions, markSessionRun } from './sessions'
+import { engineService, mcpRequest } from './mcp.js'
+import { argumentTemplate, automatic, canUseTool } from './engineGuide'
+import { canExecute, workspaceLabels } from './workspaceTools'
+import WorkspaceAction from './WorkspaceAction.vue'
+const EngineAction = defineAsyncComponent(() => import('./EngineAction.vue'))
+import './assistant.css'
+const RichReply = defineAsyncComponent(() => import('./RichReply.vue'))
+const props = defineProps({ full: Boolean })
+const emit = defineEmits(['close'])
+const store = useStore()
+const showBrowser = ref(false)
+const browserLabel = computed(() => (showBrowser.value ? '返回对话' : props.full ? '场景清单' : '推荐问题'))
+const modelControls = ref()
+const permissions = ref()
+const office = ref()
+const workspace = ref()
+const s = assistant()
+const links = computed(() => linkedIds(s.text))
+const sessionTitle = (id) => listSessions(s, '', null).find((r) => r.id === id)?.title || '待验证'
+const elapsed = ref(0)
+watch(
+  () => s.controller,
+  (controller, _, cleanup) => {
+    if (!controller) return
+    const update = () => {
+      elapsed.value = Math.max(
+        0,
+        Math.floor((Date.now() - (s.messages.at(-1)?.startedAt || Date.now())) / 1000),
+      )
+    }
+    update()
+    const timer = setInterval(update, 1000)
+    cleanup(() => clearInterval(timer))
+  },
+  { immediate: true },
+)
+const route = useRoute(),
+  router = useRouter()
+const context = computed(() => s.referencedPage ? s.referencedPage.context : props.full ? s.source?.context : contextFor(route))
+const referenceHint = computed(() => {
+  if (context.value?.revisionId) return '将引用已保存的规则修订。'
+  if (context.value) return '将引用当前' + (context.value.type === 'RULE' ? '规则' : '模型') + '的基本信息。'
+  return '仅引用页面名称和点选的标签。'
+})
+const pickPages = computed(() => {
+  const open = (store.getters['workspaceTabs/tabs'] || []).flatMap((tab) => {
+    if (tab.name === 'AiWorkbench') return []
+    const target = router.resolve(tab.fullPath)
+    if (target.name === 'AiWorkbench' || target.matched.length < 2 || !hasPermission(target.meta.permission)) return []
+    const id = target.params.id || target.params.experimentId
+    return [{ fullPath: tab.fullPath, title: tab.detailTitle || tab.title + (id ? ' #' + id : '') }]
+  })
+  const menus = filterMenus(SIDEBAR_MENUS).filter(
+    (item) => item.index !== '/ai' && !open.some((tab) => tab.fullPath === item.index),
+  )
+  return [
+    { title: '已打开的页签', items: open },
+    { title: '常用页面', items: menus.map((m) => ({ fullPath: m.index, title: m.label, icon: m.icon })) },
+  ]
+})
+const canReadBuiltin = computed(() => s.sftpRead && hasPermission('builtin-sftp:download'))
+const canReadExternal = computed(
+  () => s.sftpExternalRead && hasPermission('sftp:view') && hasPermission('sftp:download'),
+)
+const canRead = computed(() => canReadBuiltin.value || canReadExternal.value)
+const readOnly = computed(() => s.permissionMode === 'read-only' || s.planning)
+const availableWorkspace = computed(() => [
+  ...(s.workspace?.browserOrigins?.length ? ['browser'] : []),
+  ...(s.workspace?.terminal ? ['terminal'] : []),
+])
+watch(readOnly, (locked) => { if (locked) s.workspaceTool = '' })
+function selectWorkspace(kind) {
+  if (!canExecute(s, kind)) return ElMessage.warning('请检查工具授权和当前模式')
+  if (s.tool || s.skill) return ElMessage.warning('请先移除当前工具或技能')
+  s.workspaceTool = s.workspaceTool === kind ? '' : kind
+  input.value?.focus()
+}
+const canWrite = computed(() => !readOnly.value && s.sftpWrite && hasPermission('builtin-sftp:upload', { scope: 'GLOBAL' }))
+const chatContent = ref()
+const compose = ref()
+const composerHeight = ref(0)
+const composerMinHeight = ref(0)
+const composerResize = ref(null)
+const input = ref(),
+  thread = ref(),
+  filePicker = ref()
+const threadAtBottom = ref(true)
+const activeConversationIndex = ref(null)
+const sftpMode = ref(''),
+  mode = ref(''),
+  cursor = ref(0)
+const dialog = computed({
+  get: () => Boolean(mode.value),
+  set: (v) => {
+    if (!v) mode.value = ''
+  },
+})
+const authorizing = computed(() => s.authorizing)
+const metadata = ref(),
+  scope = ref(''),
+  clientId = ref('')
+const redirect = new URL('ai-oauth-callback.html', window.location.href).href
+const enabledTools = computed(() => s.tools.filter((t) => canUseTool(s, t)))
+const canRunAction = (action) => enabledTools.value.some((t) => t.engine && t.tool === action.tool)
+const selectedTool = computed(() => enabledTools.value.find((t) => t.id === s.tool))
+const bearer = ref('')
+const librarySkills = computed(() => skillChoices(s))
+const skillLabel = computed(
+  () => librarySkills.value.find((skill) => skill.key === (s.skill || suggestedSkill(s)))?.name || s.skill,
+)
+const skillFiles = computed(() => s.files.filter((f) => f.name.toLowerCase().endsWith('.md')))
+const busy = computed(() => Boolean(s.engineBusy || s.controller || authorizing.value || s.historyPending))
+const conversationAnchors = computed(() =>
+  s.messages
+    .map((message, index) => {
+      if (message.local) return null
+      const text = String(message.text || '本轮对话').trim() || '本轮对话'
+      const preview = text.replace(/\s+/g, ' ').slice(0, 28) + (text.replace(/\s+/g, ' ').length > 28 ? '…' : '')
+      return { index, text, preview }
+    })
+    .filter(Boolean),
+)
+const threadNavigationVisible = computed(() => s.messages.length > 0)
+const composerMaxHeight = computed(() => {
+  const available = chatContent.value?.clientHeight || (typeof window === 'undefined' ? 720 : window.innerHeight)
+  return Math.max(composerMinHeight.value, Math.min(720, Math.round(available * 0.8)))
+})
+const toolQuery = ref(''),
+  group = ref('全部')
+watch(mode, () => {
+  toolQuery.value = ''
+  group.value = '全部'
+})
+const matchesText = (...parts) => parts.join(' ').toLowerCase().includes(toolQuery.value.trim().toLowerCase())
+const matchingSkills = computed(() =>
+  librarySkills.value.filter((t) => matchesText(t.name, t.description, ...(t.keywords || []))),
+)
+const matchingTools = computed(() =>
+  enabledTools.value.filter((t) => {
+    const category = !t.engine
+      ? '外部'
+      : {
+          read: '查询',
+          inspect: '查询',
+          import: '迁移',
+          export: '迁移',
+          test: '测试与审批',
+          submit: '测试与审批',
+          review: '测试与审批',
+        }[t.mode] || '配置'
+    return (group.value === '全部' || category === group.value) && matchesText(t.label, t.id, t.tool)
+  }),
+)
+async function returnToSide() {
+  if (s.source && !(await router.push(s.source.fullPath)) && s === assistant() && allowed()) s.drawer = true
+}
+function selectPage(path) {
+  mode.value = ''
+  s.pickTarget = path
+}
+function referencePage(item) {
+  if (item && !pickPages.value.some((section) => section.items.some((p) => p.fullPath === item.fullPath))) return
+  s.referencedPage = item ? { ...item, context: contextFor(router.resolve(item.fullPath)) } : null
+  s.page = Boolean(item)
+  mode.value = ''
+}
+function pick() {
+  if (s.source) selectPage(s.source.fullPath)
+  else mode.value = '选择天枢页面'
+}
+function askQuestion(question) {
+  if (busy.value) return
+  showBrowser.value = false
+  const draft = s.text.trimEnd()
+  if (draft === question || draft.endsWith('\n' + question)) return input.value?.focus()
+  const previous =
+    lastQuestion && draft.endsWith(lastQuestion) ? draft.slice(0, -lastQuestion.length).trimEnd() : draft
+  choose(previous ? previous + '\n' + question : question)
+  lastQuestion = question
+}
+let lastQuestion = ''
+const selecting = ref(false)
+let savedDraft = ''
+const matches = computed(() => {
+  if (!selecting.value && !s.text.startsWith('/')) return []
+  return commands.filter(
+    ([cmd]) =>
+      (selecting.value || (cmd.startsWith(s.text) && cmd !== s.text)) &&
+      (cmd !== '/skill' || s.settings.skills || librarySkills.value.length) &&
+      (cmd !== '/mcp' || enabledTools.value.length) &&
+      (!['/browser', '/terminal'].includes(cmd) || canExecute(s, cmd.slice(1))) &&
+      (cmd !== '/sftp' || canRead.value),
+  )
+})
+function showCommands() {
+  if (selecting.value) {
+    selecting.value = false
+    return
+  }
+  savedDraft = s.text
+  selecting.value = true
+  cursor.value = 0
+  input.value?.focus()
+}
+function selectCommand(cmd) {
+  const draft = selecting.value ? savedDraft : ''
+  selecting.value = false
+  choose(cmd)
+  if (
+    ['/model', '/effort', '/skill', '/sftp', '/attach', '/mcp', '/help', '/office', '/permission', '/browser', '/terminal'].includes(cmd)
+  ) {
+    submit()
+    s.text = draft
+  }
+}
+function closeCommands(e) {
+  if (!compose.value?.contains(e.target)) {
+    selecting.value = false
+    if (s.text === '/' && e.type === 'pointerdown') s.text = ''
+  }
+}
+function setComposerHeight(height) {
+  if (!composerMinHeight.value) return
+  composerHeight.value = Math.min(
+    composerMaxHeight.value,
+    Math.max(composerMinHeight.value, Math.round(height)),
+  )
+}
+function startComposerResize(event) {
+  if (event.button !== 0 || !event.isPrimary || !composerHeight.value) return
+  event.currentTarget.setPointerCapture(event.pointerId)
+  composerResize.value = { id: event.pointerId, top: event.clientY, height: composerHeight.value }
+}
+function resizeComposer(event) {
+  if (composerResize.value?.id !== event.pointerId) return
+  setComposerHeight(composerResize.value.height + composerResize.value.top - event.clientY)
+}
+function finishComposerResize() {
+  composerResize.value = null
+}
+function syncThreadPosition() {
+  const panel = thread.value
+  if (!panel) return
+  threadAtBottom.value = panel.scrollHeight - panel.scrollTop - panel.clientHeight <= 32
+  if (!conversationAnchors.value.length) {
+    activeConversationIndex.value = null
+    return
+  }
+  const panelTop = panel.getBoundingClientRect().top
+  let active = conversationAnchors.value[0].index
+  for (const anchor of conversationAnchors.value) {
+    const article = panel.querySelector(`[data-message-index="${anchor.index}"]`)
+    if (!article || article.getBoundingClientRect().top - panelTop > 56) break
+    active = anchor.index
+  }
+  activeConversationIndex.value = active
+}
+function jumpToMessage(index) {
+  const article = thread.value?.querySelector(`[data-message-index="${index}"]`)
+  if (!article) return
+  activeConversationIndex.value = index
+  article.scrollIntoView({ behavior: 'smooth', block: 'start' })
+}
+function jumpThread() {
+  const panel = thread.value
+  if (!panel) return
+  panel.scrollTo({ top: threadAtBottom.value ? 0 : panel.scrollHeight, behavior: 'smooth' })
+}
+function measureComposer() {
+  if (!compose.value || composerMinHeight.value) return
+  const height = Math.ceil(compose.value.getBoundingClientRect().height)
+  composerMinHeight.value = height
+  composerHeight.value = height
+}
+function reload() {
+  return loadOptions(s).catch(() => {})
+}
+onMounted(() => {
+  document.addEventListener('pointerdown', closeCommands, true)
+  if (!s.loaded) reload()
+  if (thread.value) thread.value.scrollTop = thread.value.scrollHeight
+  nextTick(() => {
+    measureComposer()
+    syncThreadPosition()
+  })
+})
+watch(
+  () => s.text,
+  () => {
+    cursor.value = 0
+    selecting.value = false
+  },
+)
+watch(
+  () => [s.messages.length, s.messages.at(-1)?.status, s.messages.at(-1)?.partial],
+  async () => {
+    const panel = thread.value
+    const follow = !panel || panel.scrollHeight - panel.scrollTop - panel.clientHeight < 64
+    await nextTick()
+    if (follow && thread.value) thread.value.scrollTop = thread.value.scrollHeight
+    syncThreadPosition()
+  },
+)
+watch(
+  () => s.tool,
+  () => {
+    metadata.value = null
+    bearer.value = ''
+    clientId.value = selectedTool.value?.clientId || ''
+    scope.value = selectedTool.value?.scope || ''
+  },
+  { immediate: true },
+)
+const lifetime = new AbortController()
+onBeforeUnmount(() => {
+  document.removeEventListener('pointerdown', closeCommands, true)
+  lifetime.abort()
+})
+function localAction(packet) {
+  const tool = s.tools.find((t) => t.engine && t.tool === packet.tool)
+  if (!tool) return
+  showBrowser.value = false
+  s.messages.push({
+    text: tool.label,
+    local: true,
+    model: '天枢 · 操作助手',
+    names: [],
+    labels: [],
+    targets: [],
+    status: '待核对',
+    engineAction: packet,
+  })
+}
+function updateAction(message, { next, ...patch }) {
+  Object.assign(message.engineAction, patch)
+  if (next) localAction(next)
+}
+function follow(message, receipt) {
+  if (s.tool || s.receipt) return ElMessage.warning('请先移除当前工具或回执')
+  s.receipt = receipt
+  if (!s.text.trim())
+    s.text =
+      '根据这份' + (receipt.workspace ? '工具' : '天枢') + '回执分析实际结果、异常和下一步。' +
+      (message.local ? message.text : '原问题：' + message.text)
+  input.value?.focus()
+}
+function inspectOnly() {
+  try {
+    localAction({ tool: selectedTool.value.tool, args: JSON.parse(s.args) })
+    s.tool = ''
+  } catch {
+    ElMessage.warning('请填写有效的 JSON 参数')
+  }
+}
+function setTool(tool) {
+  if (s.workspaceTool) return ElMessage.warning('请先移除当前工作区工具')
+  const args = argumentTemplate(tool, context.value)
+  mode.value = ''
+  if (tool.engine && (!s.model || (tool.mode && tool.mode !== 'read'))) {
+    localAction({ tool: tool.tool, args })
+    return
+  }
+  s.tool = tool.id
+  s.args = JSON.stringify(args)
+}
+async function discover() {
+  try {
+    const tool = selectedTool.value
+    const info = await discoverOAuth(tool.url, AbortSignal.any([lifetime.signal, AbortSignal.timeout(15000)]))
+    if (tool === selectedTool.value) metadata.value = info
+  } catch (e) {
+    ElMessage.error(e.message)
+  }
+}
+function clear() {
+  if (busy.value || s.officePending) return
+  closeConversation(s)
+  if (s.settings.model && s.models.some((m) => m.key === s.settings.model)) {
+    s.model = s.settings.model
+    s.effort = s.settings.effort
+  }
+}
+function resume(id) {
+  if (!busy.value && !s.officePending) switchConversation(s, id)
+}
+async function restoreCurrent() {
+  try {
+    await archiveConversation(s, s.conversation, false)
+  } catch {
+    ElMessage.error('恢复失败，请刷新后重试')
+  }
+}
+watch(
+  () => s.conversation,
+  async () => {
+    sftpMode.value = ''
+    showBrowser.value = false
+    selecting.value = false
+    lastQuestion = ''
+    cursor.value = 0
+    metadata.value = null
+    clientId.value = ''
+    scope.value = ''
+    threadAtBottom.value = true
+    activeConversationIndex.value = null
+    await nextTick()
+    if (thread.value) thread.value.scrollTop = thread.value.scrollHeight
+    syncThreadPosition()
+    input.value?.focus({ preventScroll: true })
+  },
+)
+async function locate(target) {
+  try {
+    await locateReference(router, target)
+    s.drawer = false
+  } catch (error) {
+    ElMessage.warning(error.message)
+  }
+}
+async function openSource(source) {
+  const model = source.type === 'MODEL'
+  if (!hasPermission(model ? 'model:view' : 'rule:view')) return ElMessage.warning('当前账户无权查看该资源')
+  const result = await router.push({
+    name: model ? 'ModelDetail' : 'RuleDetail',
+    params: { id: source.id },
+    query: model ? {} : { focus: 'lifecycle' },
+  })
+  if (!result) s.drawer = false
+}
+function openModelMenu(kind) {
+  if (!s.models.length) return ElMessage.info('暂无可用模型')
+  if (kind === 'effort' && !(s.models.find((m) => m.key === s.model)?.efforts?.length > 1))
+    return ElMessage.info('当前模型使用固定思考配置')
+  modelControls.value?.show(kind)
+}
+function remove(i) {
+  if (s.skill === s.files[i].name) s.skill = ''
+  s.files.splice(i, 1)
+}
+function add(items) {
+  const all = [...s.files, ...items]
+  const error = attachmentError(all)
+  if (error) return ElMessage.warning(error)
+  const pdfs = items.filter((item) => /\.pdf$/i.test(item.name))
+  s.files = all.filter((item) => !/\.pdf$/i.test(item.name))
+  mode.value = ''
+  if (pdfs.length) office.value.attached(pdfs[0])
+}
+function upload(event) {
+  add(Array.from(event.target.files, (file) => ({ name: file.name, size: file.size, file })))
+  event.target.value = ''
+}
+function files() {
+  if (canRead.value && !busy.value && !s.officePending) sftpMode.value = 'chat'
+}
+function addSelected(items) {
+  const forOffice = sftpMode.value === 'office'
+  sftpMode.value = ''
+  if (busy.value || !allowed() || assistant() !== s || !canRead.value) return
+  if (forOffice) return office.value.attached(items[0])
+  add(items)
+}
+function selectSkill(file) {
+  if (s.workspaceTool) return ElMessage.warning('请先移除当前工作区工具')
+  s.skill = file.key || file.name
+  mode.value = ''
+}
+function removeSkill() {
+  s.skill = ''
+  s.skipSkill = true
+}
+function skills() {
+  mode.value = '技能库'
+}
+function choose(cmd) {
+  s.text = cmd
+  input.value?.focus()
+}
+function keydown(e) {
+  if (e.isComposing) return
+  if (matches.value.length && ['ArrowDown', 'ArrowUp'].includes(e.key)) {
+    e.preventDefault()
+    cursor.value =
+      (cursor.value + (e.key === 'ArrowDown' ? 1 : -1) + matches.value.length) % matches.value.length
+    const options = document.querySelectorAll('.ts-ai-chat .commands button')
+    options[cursor.value]?.scrollIntoView({ block: 'nearest' })
+    return
+  }
+  if (e.key === 'Escape' && matches.value.length) {
+    if (selecting.value) selecting.value = false
+    else s.text = ''
+    e.preventDefault()
+    e.stopPropagation()
+    return
+  }
+  if (
+    (e.key === 'Enter' &&
+      !e.shiftKey &&
+      (s.settings.enter || e.ctrlKey || e.metaKey || matches.value.length)) ||
+    (e.key === 'Tab' && matches.value.length)
+  ) {
+    e.preventDefault()
+    if (matches.value.length && (selecting.value || !commands.some(([cmd]) => cmd === s.text)))
+      selectCommand(matches.value[cursor.value]?.[0] || matches.value[0][0])
+    else if (e.key === 'Enter') submit()
+  }
+}
+async function submit() {
+  const cmd = s.text.trim()
+  if (cmd === '/status') {
+    s.text = ''
+    const last = s.messages.at(-1)
+    return ElMessage.info(
+      [modelLabel(s), last?.status || '尚未运行', last?.pending && elapsed.value + ' 秒']
+        .filter(Boolean)
+        .join(' · '),
+    )
+  }
+  if (cmd === '/stop') {
+    s.text = ''
+    return stop(s)
+  }
+  if (!cmd || authorizing.value || s.loading || s.officePending) return
+  if (s.controller || s.engineBusy || s.historyPending || s.archived) return
+  const direct = cmd.match(/^\/(browser|terminal)\s+([\s\S]+)$/)
+  if (direct) {
+    if (s.files.length || s.refs.length || s.page || s.skill || s.tool || s.receipt)
+      return ElMessage.warning('直接执行命令不携带附件、引用、技能或其他工具')
+    try {
+      prepareWorkspace(s, direct[1], direct[2])
+      showBrowser.value = false
+    } catch (e) {
+      ElMessage.warning(e.message || '请核对目标和工具授权')
+    }
+    return
+  }
+  const local = {
+    '/browser': () => selectWorkspace('browser'),
+    '/terminal': () => selectWorkspace('terminal'),
+    '/help': () => {
+      mode.value = '快捷命令'
+    },
+    '/new': clear,
+    '/clear': clear,
+    '/model': () => openModelMenu('model'),
+    '/effort': () => openModelMenu('effort'),
+    '/office': () => office.value.show(),
+    '/files': () => workspace.value.folder(),
+    '/history': () => {
+      s.dialog = 'search'
+    },
+    '/archive': () => {
+      s.dialog = 'archive'
+    },
+    '/export': () => {
+      if (!s.messages.length) return ElMessage.info('当前会话还没有消息')
+      exportConversation(listSessions(s).find((row) => row.id === s.conversation))
+    },
+    '/link': async () => {
+      if (!s.persisted) return ElMessage.info('当前会话尚无已保存的历史记录')
+      try {
+        await navigator.clipboard.writeText(conversationLink(s.conversation))
+        ElMessage.success('会话链接已复制')
+      } catch {
+        s.actionId = s.conversation
+        s.dialog = 'actions'
+      }
+    },
+    '/sftp': files,
+    '/attach': () => filePicker.value.click(),
+    '/skill': skills,
+    '/mcp': () => {
+      mode.value = 'MCP 工具'
+    },
+    '/permission': () => permissions.value?.open(),
+  }
+  if (Object.hasOwn(local, cmd)) {
+    if (cmd === '/skill' && !s.settings.skills && !librarySkills.value.length)
+      return ElMessage.info('请先在助手设置中开启技能')
+    if (cmd === '/sftp' && !canRead.value) return ElMessage.warning('当前账户没有 SFTP 读取权限')
+    if (cmd === '/mcp' && !enabledTools.value.length) return ElMessage.info('没有可用的授权工具')
+    s.text = ''
+    await local[cmd]()
+    return
+  }
+  if (/^\/(permission|权限)\s/.test(cmd)) return ElMessage.warning('请在左下角选择授权模式')
+  if (cmd.startsWith('/') && (s.files.length || s.skill || s.tool || s.refs.length || s.page))
+    return ElMessage.warning('DSH 命令请单独发送')
+  const authorization = new AbortController()
+  try {
+    if (s.receipt && (s.tool || cmd.startsWith('/'))) return ElMessage.warning('请先移除回执或单独分析回执')
+    if (!s.model) return ElMessage.warning('请先选择对话模型')
+    let token = '',
+      clientTool,
+      evidence
+    s.authorization = authorization
+    if (links.value.length && !automatic(s)) {
+      if (links.value.includes(s.conversation)) throw Error('不能引用当前会话自身')
+      if (links.value.length > 6) throw Error('每次最多引用 6 个会话')
+      const verify = captureApproval(s, context.value)
+      await ElMessageBox.confirm(
+        '将向 ' + modelLabel(s) + ' 发送以下会话的全部已保存问答：' + links.value.map(sessionTitle).join('、'),
+        '确认引用会话',
+        { confirmButtonText: '引用并发送', cancelButtonText: '取消' },
+      )
+      if (authorization.signal.aborted) return
+      verify(context.value)
+    }
+    if (s.tool || s.skill) {
+      if (s.tool && !selectedTool.value) throw Error('工具授权已失效')
+      const verify = captureApproval(s, context.value)
+      if (!automatic(s)) await ElMessageBox.confirm(
+        '执行 ' +
+          [skillLabel.value, selectedTool.value?.label || s.tool].filter(Boolean).join(' 和 ') +
+          (selectedTool.value?.url ? '（' + selectedTool.value.url + '）' : '') +
+          '，并将结果发送给 ' +
+          (s.models.find((model) => model.key === s.model)?.provider || '') +
+          ' ' +
+          modelLabel(s) +
+          '。',
+        '确认调用',
+        { confirmButtonText: '执行一次', cancelButtonText: '取消' },
+      )
+      if (authorization.signal.aborted) return
+      verify(context.value)
+      if (selectedTool.value?.oauth) {
+        token = await oauthToken(
+          metadata.value,
+          { url: selectedTool.value.url, clientId: clientId.value, scope: scope.value },
+          redirect,
+          AbortSignal.any([authorization.signal, AbortSignal.timeout(180000)]),
+        )
+        if (authorization.signal.aborted) return
+        verify(context.value)
+      }
+      const tool = selectedTool.value
+      if (tool?.client || tool?.engine) {
+        const args = JSON.parse(s.args)
+        if (!args || Array.isArray(args) || typeof args !== 'object') throw Error('工具参数应为 JSON 对象')
+        const result = await mcpRequest(
+          tool.engine ? engineService : tool,
+          token || bearer.value,
+          AbortSignal.any([authorization.signal, AbortSignal.timeout(30000)]),
+          { name: tool.tool, args, onStart: () => markSessionRun(s) },
+        )
+        token = ''
+        bearer.value = ''
+        if (authorization.signal.aborted) return
+        verify(context.value)
+        clientTool = tool.label
+        evidence = JSON.stringify({ tool: tool.tool, result })
+      }
+    }
+    showBrowser.value = false
+    s.authorization = null
+    await send(s, context.value, token, clientTool, evidence)
+  } catch (e) {
+    if (!['cancel', 'close'].includes(e)) ElMessage.error(e.message || '请求失败')
+  } finally {
+    if (s.authorization === authorization) s.authorization = null
+  }
+}
+</script>

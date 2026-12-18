@@ -25,6 +25,31 @@ public class OperationLogMetadataResolver {
      */
     public void request(ConsoleOperationLog log, HttpServletRequest request, Object body) {
         String path = request.getRequestURI().replaceFirst("^/api/rule/", "");
+        if (path.startsWith("sftp/files/")) {
+            String[] parts = path.split("/");
+            if (parts.length != 4 || !parts[2].matches("ENGINE|[1-9][0-9]{0,18}")) return;
+            log.setTargetType("SFTP_FILE");
+            log.setTargetId(parts[2]);
+            String project = request.getParameter("projectId");
+            String location = "ENGINE".equals(parts[2])
+                    ? (project != null && project.matches("[1-9][0-9]{0,18}") ? "项目 " + project : "个人目录")
+                    : "数据源 " + parts[2];
+            String relative = Objects.toString(request.getParameter("path"), "");
+            if ("upload".equals(parts[3]) && request instanceof org.springframework.web.multipart.MultipartHttpServletRequest multipart) {
+                var file = multipart.getFile("file");
+                if (file != null) relative += (relative.isEmpty() ? "" : "/") + file.getOriginalFilename();
+            }
+            if ("move".equals(parts[3])) relative += " → " + Objects.toString(request.getParameter("destination"), "");
+            log.setTargetName(text((location + " /" + relative).replaceAll("\\p{Cntrl}", ""), 255));
+            log.setAction(switch (parts[3]) {
+                case "delete" -> "DELETE";
+                case "mkdir", "upload" -> "CREATE";
+                case "move" -> "UPDATE";
+                case "content" -> "true".equals(request.getParameter("preview")) ? "READ" : "EXPORT";
+                default -> "READ";
+            });
+            return;
+        }
         if (path.equals("test-schema") && body instanceof com.hengshucredit.rule.model.dto.RuleTestSchemaRequest schema) {
             String type = Objects.toString(schema.getTargetType(), "").trim().toUpperCase(Locale.ROOT);
             String module = switch (type) {

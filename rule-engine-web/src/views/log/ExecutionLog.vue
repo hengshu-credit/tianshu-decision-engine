@@ -445,6 +445,12 @@
                     ratePercent(itemScope.row.hitRate)
                   }}</template>
                 </el-table-column>
+                <el-table-column label="操作" align="center" fixed="right" class-name="table-operation-column"
+                  :show-overflow-tooltip="false" :width="operationColumnWidth(['执行追踪树'])">
+                  <template #default="itemScope">
+                    <el-button link type="primary" size="small" @click.stop="openRuleSetTrace(row, itemScope.row)">执行追踪树</el-button>
+                  </template>
+                </el-table-column>
               </el-table>
               <el-empty
                 v-else
@@ -488,8 +494,15 @@
             >
           </el-table-column>
           </template>
+          <el-table-column label="操作" align="center" fixed="right" class-name="table-operation-column"
+            :show-overflow-tooltip="false" :width="operationColumnWidth(['执行追踪树'])">
+            <template #default="{ row }">
+              <el-button link type="primary" size="small" @click.stop="openRuleSetTrace(row)">执行追踪树</el-button>
+            </template>
+          </el-table-column>
         </el-table>
       </async-state>
+      <rule-set-trace-drawer v-if="ruleSetTrace" :selection="ruleSetTrace" @detail="handleViewDetail" @close="ruleSetTrace = null" />
     </div>
     <section v-else-if="activeView === 'runtime' && canViewRuntime" class="execution-runtime-view">
       <dismissible-guidance tag="p" guide-id="log.runtime" label="运行状态说明" data-testid="execution-runtime-scope">
@@ -498,7 +511,7 @@
       </dismissible-guidance>
       <execution-metrics-panel />
     </section>
-    <el-drawer title="日志详情" v-model="detailVis" size="84%" resizable>
+    <el-drawer title="日志详情" v-model="detailVis" size="84%" resizable append-to-body>
       <div style="padding: 16px" v-if="detail">
         <el-tabs v-model="detailTab">
           <el-tab-pane label="基本信息" name="basic">
@@ -632,6 +645,7 @@ import { listAllFunctionsByProject } from '@/api/function'
 import { listAllModelsByProject } from '@/api/model'
 import { getExecutionLogDetail, getRuleSetStats, replayExecutionLog } from '@/api/runtimeLog'
 import TraceTree from '@/components/common/TraceTree.vue'
+import RuleSetTraceDrawer from './RuleSetTraceDrawer.vue'
 import JsonVersionDiff from '@/components/common/JsonVersionDiff.vue'
 import AsyncState from '@/components/common/AsyncState.vue'
 import ProjectFilterSelect from '@/components/ProjectFilterSelect.vue'
@@ -656,6 +670,7 @@ export default {
     TableColumnSettings,
     ExecutionMetricsPanel,
     TraceTree,
+    RuleSetTraceDrawer,
     JsonVersionDiff,
 AsyncState,
 ProjectFilterSelect,
@@ -782,6 +797,8 @@ contextProjectCode: '',
 contextError: '',
 ruleSetStatsLoading: false,
 ruleSetStatsRequestId: 0,
+ruleSetStatsScope: null,
+ruleSetTrace: null,
 ruleSetStatsError: '',
 ruleSetStats: {
 overview: {},
@@ -893,6 +910,7 @@ this.detailRequestId++
 this.loadRequestId++
 this.ruleSetStatsRequestId++
 },
+deactivated() { this.ruleSetTrace = null },
 methods: {
 hasExecutionTrace(row) { return row.traceAvailable ?? Boolean(row.traceInfo) },
 operationColumnWidth(labels) { return getOperationColumnWidth(labels) },
@@ -914,8 +932,14 @@ if (this.activeView === 'runtime' && !this.canViewRuntime) {
 }
 if (this.activeView === 'ruleSetStats') await this.loadRuleSetStats()
 },
+openRuleSetTrace(ruleSet, item) {
+  if (this.ruleSetStatsLoading || !this.ruleSetStatsScope) return
+  this.ruleSetTrace = { ruleSet, item, scope: this.ruleSetStatsScope }
+},
 async loadRuleSetStats() {
 var requestId = ++this.ruleSetStatsRequestId
+this.ruleSetTrace = null
+this.ruleSetStatsScope = null
 this.ruleSetStatsLoading = true
 this.ruleSetStatsError = ''
 this.ruleSetStats = { overview: {}, ruleSets: [] }
@@ -931,6 +955,8 @@ try {
   var result = await getRuleSetStats(params)
   if (requestId !== this.ruleSetStatsRequestId) return
   var data = result && result.data ? result.data : {}
+  // 下钻跟随最后一次成功查询，不读取用户尚未提交的筛选输入。
+  this.ruleSetStatsScope = params
   this.ruleSetStats = {
     overview: data.overview || {},
     ruleSets: data.ruleSets || [],

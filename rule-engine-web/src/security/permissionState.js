@@ -112,7 +112,8 @@ export function hasPermission(permissionCode, resource) {
   if (!permissionCode) return true
   if (Array.isArray(permissionCode)) return permissionCode.some(code => hasPermission(code, resource))
   const user = currentUser.value
-  if (!user) return !permissionEnforcementEnabled.value && !permissionCode.startsWith('institution-auth:') && !permissionCode.startsWith('system:')
+  if (!user) return permissionCode !== 'account:ai-use' && !permissionEnforcementEnabled.value && !permissionCode.startsWith('institution-auth:') && !permissionCode.startsWith('system:')
+  if (permissionCode === 'account:ai-use' && !user.userId) return false
   if (resource || !isProjectPermission(permissionCode)) {
     return allowsScope(user, permissionCode, resource || { scope: 'GLOBAL' })
   }

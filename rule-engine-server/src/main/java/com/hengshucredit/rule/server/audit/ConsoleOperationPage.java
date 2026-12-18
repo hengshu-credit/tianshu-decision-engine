@@ -102,6 +102,9 @@ public record ConsoleOperationPage(String module, String resourceType, String re
             return label == null ? null : new ConsoleOperationPage("rule", "RULE", id(parts[2]), label);
         }
         if ("test".equals(section)) return new ConsoleOperationPage("rule", "RULE", id(query.getOrDefault("definitionId", query.get("ruleId"))), "规则调试页");
+        if ("ai".equals(section)) {
+            return parts.length == 1 ? new ConsoleOperationPage("ai", null, null, "AI 工作台") : null;
+        }
         if ("ledger".equals(section)) {
             String projectId = id(query.get("projectId"));
             String entryType = projectId == null ? "LEDGER_PAGE" : "LEDGER_PROJECT";

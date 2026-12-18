@@ -182,7 +182,8 @@ class TestRunService {
                 try { batch(work); }
                 finally { heartbeat.cancel(false); }
             },discarded);
-            return Map.of("id",work.id(),"status","RUNNING","rowCount",request.rows().size());
+            return Map.of("id",work.id(),"status","RUNNING","rowCount",request.rows().size(),
+                    "batch",true,"mode",request.mode(),"targetType",request.targetType());
         } catch (RejectedExecutionException busy) {
             discarded.run();
             throw new IllegalArgumentException("测试队列暂不可用，请在测试记录中查看状态");
@@ -284,7 +285,10 @@ class TestRunService {
                     var order = orders.get(index);
                     if (!order.pending() && order.number()!=work.resumeRow()) {
                         // 另一行即便已有成功断点，也需要按其追踪号完成结果交接，不能默认为已写回。
-                        if ("RUNNING".equals(order.state())) return order.result();
+                        if (order.unfinished() || "UNKNOWN".equals(order.state())) {
+                            order.result().setExecutionStatus(order.state());
+                            return order.result();
+                        }
                         var previous = recovery.completed(work.id(),order.number(),order.traceId());
                         return previous==null ? order.result() : previous;
                     }
@@ -294,8 +298,11 @@ class TestRunService {
                     store.finish(work.id(),work.lease(),"CANCELLED",null,summary.snapshot());
                     return;
                 }
-                if (!request.offline() && (retryable(result) || "RUNNING".equals(result.getExecutionStatus()))) {
-                    interrupted = true;
+                if (!request.offline() && !result.isSuccess() && (retryable(result) ||
+                        "RUNNING".equals(result.getExecutionStatus()) || "UNKNOWN".equals(result.getExecutionStatus()))) {
+                    // 未交接的行只进入明细，恢复后依据最终回执重建整批汇总。
+                    if (!"UNKNOWN".equals(result.getExecutionStatus())) interrupted = true;
+                    continue;
                 }
                 String type = request.experiment() ? "EXPERIMENT" : schema.getExecutionIdentity().getModelType();
                 summary.accept(result,type,schema.getModelJson(),request.rows().get(i));
@@ -376,6 +383,18 @@ class TestRunService {
                 "remaining",total-results.size());
     }
 
+    /** 与 results 按位置一一对应。业务输入仍取原始行号，未派发行的登记时间不能当作执行时间。 */
+    record RowMeta(int rowNo, String startedAt, String status) {}
+
+    private static RowMeta metadata(TestRunStore.Row row, String status, boolean offline) {
+        boolean started = offline || row.attempt() > 0 || "FINAL".equals(row.state());
+        if (offline || "FINAL".equals(status)) {
+            status = row.result().isSuccess() ? "SUCCEEDED" :
+                    "NO_ROUTE".equals(row.result().getExecutionStatus()) ? "NO_ROUTE" : "FAILED_FINAL";
+        }
+        return new RowMeta(row.number(),started && row.time()!=null ? row.time().toString() : null,status);
+    }
+
     Map<String,Object> detail(String id) {
         var task = store.load(id);
         var request = task.snapshot().request();
@@ -386,19 +405,31 @@ class TestRunService {
         header.put("schema",task.snapshot().schema());
         if (task.owner()==access.actor()) {
             var rows = store.results(id);
+            List<RecoveryInfo> info = List.of();
             if (!request.offline() && !rows.isEmpty()) {
-                var info = rows.stream().map(row -> recoveryInfo(task,row)).toList();
+                info = rows.stream().map(row -> recoveryInfo(task,row)).toList();
                 header.put("recoveries",info);
                 header.put("canResume",info.stream().anyMatch(RecoveryInfo::canResume));
                 for (int i=0; i<rows.size(); i++) {
-                    if (rows.get(i).unfinished()) rows.get(i).result().setExecutionStatus(info.get(i).status());
+                    var row = rows.get(i);
+                    if (row.unfinished()) row.result().setExecutionStatus(info.get(i).status());
+                    if (request.batch() && (row.unfinished() || "UNKNOWN".equals(row.state()))) {
+                        row.result().setResult(null);
+                    }
                 }
             }
             header.put("results",rows.stream().map(TestRunStore.Row::result).toList());
             var done = rows.stream().filter(row -> !row.unfinished() && !"UNKNOWN".equals(row.state()))
                     .map(TestRunStore.Row::result).toList();
             header.put("summary",summary(request.rows().size(),done));
-            if (request.batch()) header.put("traceSummary",store.summary(id,task.owner()));
+            if (request.batch()) {
+                List<RowMeta> meta = new ArrayList<>();
+                for (int i=0; i<rows.size(); i++) {
+                    meta.add(metadata(rows.get(i),request.offline() ? null : info.get(i).status(),request.offline()));
+                }
+                header.put("rowMeta",meta);
+                header.put("traceSummary",store.summary(id,task.owner()));
+            }
         }
         return header;
     }
@@ -415,15 +446,25 @@ class TestRunService {
         for (var row: request.rows()) {
             rows.add(new LinkedHashMap<>(row));
             RuleResult skipped = new RuleResult();
-            skipped.setErrorMessage("未执行");
+            boolean cancelled = "CANCELLED".equals(task.status());
+            skipped.setExecutionStatus(cancelled ? "CANCELLED" : "QUEUED");
+            skipped.setErrorMessage(cancelled ? "已取消，未执行" : "尚未执行");
             results.add(skipped);
         }
         for (var saved:store.results(id)) {
             int index = saved.number()-1;
-            results.set(index,saved.result());
+            var recoveryState = request.offline() ? null : recoveryInfo(task,saved);
+            var meta = metadata(saved,recoveryState == null ? null : recoveryState.status(),request.offline());
+            var result = saved.result();
+            result.setExecutionStatus(meta.status());
+            if (recoveryState != null && (saved.unfinished() || "UNKNOWN".equals(saved.state()))) {
+                result.setResult(null);
+                if (saved.unfinished() || result.getErrorMessage()==null) result.setErrorMessage(recoveryState.reason());
+            }
+            results.set(index,result);
             if (!request.offline()) {
-                rows.get(index).put("trace_id",saved.result().getTraceId());
-                rows.get(index).put("create_time",saved.time().toString());
+                rows.get(index).put("trace_id",result.getTraceId());
+                rows.get(index).put("create_time",meta.startedAt());
             }
         }
         return data.workbook(new TestRunRequest(request.targetType(),request.targetId(),request.projectId(),

@@ -14,7 +14,7 @@ import java.util.Map;
 /** 为具备相关模块权限的选择器提供非敏感项目目录，仅读取标识、名称、编码和状态。 */
 @RestController
 @RequestMapping("/api/rule/project/options")
-@RequirePermission(value = "project:view", anyOf = {"rule:view", "variable:view","object:view","constant:view","validation:view","mock:view","sftp:view", "list:view", "datasource:view", "database:view", "model:view", "function:view", "experiment:view", "log:view", "billing:view", "approval:view", "transfer:view", "lineage:view"})
+@RequirePermission(value = "project:view", anyOf = {"rule:view", "variable:view","object:view","constant:view","validation:view","mock:view","sftp:view", "builtin-sftp:download", "list:view", "datasource:view", "database:view", "model:view", "function:view", "experiment:view", "log:view", "billing:view", "approval:view", "transfer:view", "lineage:view"})
 @RequiredArgsConstructor
 public class ProjectOptionsController {
     private final com.hengshucredit.rule.server.mapper.ConsoleUserProjectMapper projects;

@@ -176,9 +176,10 @@ public class TestDataCatalog {
      *
      * @param id 生成规则主键，新建时为空
      * @param rule 待校验或保存的生成规则
+     * @return 实际写入的规则主键
      */
     @Transactional
-    public void saveRule(Long id, MockRule rule) {
+    public long saveRule(Long id, MockRule rule) {
         Long projectId = rule.projectId();
         if (projectId != null && (projectId <= 0 || jdbc.queryForList("SELECT id FROM rule_project WHERE id=? AND status>=0",Long.class,projectId).isEmpty()))
             throw new IllegalArgumentException("请选择有效的所属项目");
@@ -188,14 +189,26 @@ public class TestDataCatalog {
         // 带参数的配置在落库前走同一条执行路径，避免把无效区间或不匹配的返回格式绑定到字段。
         if ("FAKER".equals(rule.generator()) && MockRule.parse(rule.configJson()).path("args").size() > 0) rule.sample();
         if (id == null) {
-            jdbc.update("INSERT INTO rule_mock_rule (name,value_type,match_names,generator,config_json,project_id) VALUES (?,?,?,?,?,?)",
-                    rule.name(),rule.valueType(),rule.matchNames(),rule.generator(),rule.configJson(),projectId);
+            var key = new org.springframework.jdbc.support.GeneratedKeyHolder();
+            jdbc.update(connection -> {
+                var insert = connection.prepareStatement("INSERT INTO rule_mock_rule (name,value_type,match_names,generator,config_json,project_id) VALUES (?,?,?,?,?,?)", new String[]{"id"});
+                insert.setString(1, rule.name());
+                insert.setString(2, rule.valueType());
+                insert.setString(3, rule.matchNames());
+                insert.setString(4, rule.generator());
+                insert.setString(5, rule.configJson());
+                insert.setObject(6, projectId);
+                return insert;
+            }, key);
+            if (key.getKey() == null) throw new IllegalStateException("未取得生成规则主键");
+            return key.getKey().longValue();
         } else {
             var types = jdbc.queryForList("SELECT value_type FROM rule_mock_rule WHERE id=? AND project_id <=> ? FOR UPDATE",String.class,id,projectId);
             if (types.isEmpty()) throw new IllegalArgumentException("生成规则已删除");
             if (!types.get(0).equals(rule.valueType())) throw new IllegalArgumentException("已有规则的字段类型不可变，请新增规则");
             jdbc.update("UPDATE rule_mock_rule SET name=?,match_names=?,generator=?,config_json=? WHERE id=?",
                     rule.name(),rule.matchNames(),rule.generator(),rule.configJson(),id);
+            return id;
         }
     }
     /**

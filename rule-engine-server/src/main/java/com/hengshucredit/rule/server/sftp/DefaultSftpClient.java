@@ -131,7 +131,7 @@ public final class DefaultSftpClient {
      * @return 本次操作独占的 SFTP 通道，操作结束后须关闭
      * @throws IOException 连接默认文件仓或读写目标文件失败
      */
-    private synchronized SftpClient channel() throws IOException {
+    synchronized SftpClient channel() throws IOException {
         if (session != null && session.isOpen() && session.isAuthenticated()) {
             try { return SftpClientFactory.instance().createSftpClient(session); }
             catch (IOException disconnected) { session.close(true); }
@@ -188,7 +188,7 @@ public final class DefaultSftpClient {
      * @return 文件属性或空值
      * @throws IOException 连接默认文件仓或读写目标文件失败
      */
-    private static SftpClient.Attributes stat(SftpClient sftp, String path) throws IOException {
+    static SftpClient.Attributes stat(SftpClient sftp, String path) throws IOException {
         try { return sftp.lstat(path); }
         catch (SftpException e) {
             if (e.getStatus() == SftpConstants.SSH_FX_NO_SUCH_FILE || e.getStatus() == SftpConstants.SSH_FX_NO_SUCH_PATH) return null;
@@ -203,7 +203,7 @@ public final class DefaultSftpClient {
      * @param directory 需要建立的远端绝对目录
      * @throws IOException 连接默认文件仓或读写目标文件失败
      */
-    private static void directories(SftpClient sftp, String directory) throws IOException {
+    static void directories(SftpClient sftp, String directory) throws IOException {
         String path = "";
         for (String name : directory.substring(1).split("/")) {
             path += "/" + name;
@@ -267,6 +267,76 @@ public final class DefaultSftpClient {
     public boolean contains(String path) {
         try (var sftp = channel()) { return file(sftp, path) != null; }
         catch (IOException e) { throw new IllegalStateException("无法查询默认 SFTP", e); }
+    }
+
+    /** 只枚举当前账户 AI 目录中的普通文件。目录和子项均不跟随链接。 */
+    public List<AiFile> listAiFiles(long userId) {
+        String directory = aiDirectory(userId);
+        try (var sftp = channel()) {
+            directories(sftp, directory);
+            var files = new java.util.ArrayList<AiFile>();
+            for (var entry : sftp.readDir(directory)) {
+                String name = entry.getFilename();
+                if (!entry.getAttributes().isRegularFile() || name.startsWith(".")) continue;
+                try { aiFilename(name); }
+                catch (IllegalArgumentException invalid) { continue; }
+                var attrs = stat(sftp, directory + "/" + name);
+                if (attrs == null || !attrs.isRegularFile()) continue;
+                if (files.size() >= 1000) throw new IllegalArgumentException("AI 目录超过 1000 个文件，请先归档");
+                files.add(new AiFile(name, attrs.getSize(), attrs.getModifyTime().toMillis()));
+            }
+            files.sort(java.util.Comparator.comparingLong(AiFile::modified).reversed());
+            return List.copyOf(files);
+        } catch (IOException e) { throw new IllegalStateException("无法打开个人 AI 文件夹", e); }
+    }
+
+    public record AiFile(String name, long size, long modified) {}
+
+    static String aiDirectory(long userId) {
+        if (userId <= 0) throw new IllegalArgumentException("无效的控制台账户");
+        return "/private/u" + userId + "/ai";
+    }
+
+    public static String aiFilename(String name) {
+        UploadSecurity.filename(name);
+        if (name.startsWith(".") || name.contains("%") || name.contains(":") || name.endsWith(".")
+                || !name.equals(name.strip()) || name.matches("(?i)(con|prn|aux|nul|com[0-9]|lpt[0-9])(\\..*)?"))
+            throw new IllegalArgumentException("仅允许个人 AI 目录内的文件名");
+        return name;
+    }
+
+    public byte[] readAiFile(long userId, String name, long limit) {
+        return read(aiDirectory(userId) + "/" + aiFilename(name), limit);
+    }
+
+    public void writeAiFile(long userId, String name, byte[] bytes) {
+        String path = aiDirectory(userId) + "/" + aiFilename(name);
+        if (contains(path)) throw new IllegalArgumentException("AI 文件已存在，请更换名称");
+        publish(path, com.hengshucredit.rule.server.artifact.Sha256Digests.bytes(bytes),
+                new java.io.ByteArrayInputStream(bytes), bytes.length);
+    }
+
+    /** 会话原件按账户和文件名留存。复用发布时的长度、摘要复核，并发写入也不会替换原件。 */
+    public String retainAiFile(long userId, String name, byte[] bytes) {
+        String directory = aiDirectory(userId) + "/";
+        String candidate = aiFilename(name);
+        int dot = name.lastIndexOf('.');
+        if (dot < 0) dot = name.length();
+        String digest = com.hengshucredit.rule.server.artifact.Sha256Digests.bytes(bytes);
+        for (int attempt = 0; attempt < 3; attempt++) {
+            try {
+                publish(directory + candidate, digest, new java.io.ByteArrayInputStream(bytes), bytes.length);
+                return candidate;
+            } catch (IllegalStateException failure) {
+                if (!(failure.getCause() instanceof java.nio.file.FileAlreadyExistsException)) throw failure;
+                String suffix = "-" + digest.substring(0, 10 + attempt * 6) + name.substring(dot);
+                String base = name.substring(0, dot);
+                while (!base.isEmpty() && (base + suffix).getBytes(java.nio.charset.StandardCharsets.UTF_8).length > 255)
+                    base = base.substring(0, base.offsetByCodePoints(base.length(), -1));
+                candidate = aiFilename(base + suffix);
+            }
+        }
+        throw new IllegalArgumentException("同名文件冲突，请更换文件名");
     }
 
     /**
@@ -376,11 +446,11 @@ public final class DefaultSftpClient {
      * @throws IOException 连接默认文件仓或读写目标文件失败
      */
     private static void verify(SftpClient sftp, String path, String expected, long length) throws IOException {
-        if (sftp.stat(path).getSize() != length) throw new IOException("目标文件长度不匹配");
+        if (sftp.stat(path).getSize() != length) throw new java.nio.file.FileAlreadyExistsException("目标文件长度不匹配");
         var digest = sha256();
         try (var in = new DigestInputStream(sftp.read(path), digest)) {
             if (in.transferTo(java.io.OutputStream.nullOutputStream()) != length || !HexFormat.of().formatHex(digest.digest()).equals(expected))
-                throw new IOException("目标文件摘要不匹配");
+                throw new java.nio.file.FileAlreadyExistsException("目标文件摘要不匹配");
         }
     }
 

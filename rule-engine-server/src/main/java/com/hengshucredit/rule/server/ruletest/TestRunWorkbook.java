@@ -134,20 +134,48 @@ final class TestRunWorkbook {
         rules.addConditionalFormatting(new CellRangeAddress[]{new CellRangeAddress(3, 502, 1, 1)}, rule);
     }
 
-    private static void report(XSSFWorkbook book, List<Map<String, Object>> rows, List<RuleResult> results,
+    private static String status(RuleResult result) {
+        if (result.isSuccess()) return "成功";
+        return switch (java.util.Objects.toString(result.getExecutionStatus(),"")) {
+            case "QUEUED" -> "未执行";
+            case "RUNNING","IN_PROGRESS" -> "执行中";
+            case "INTERRUPTED" -> "已中断";
+            case "WAITING_EXTERNAL" -> "等待外部结果";
+            case "FAILED_RETRYABLE" -> "失败待重试";
+            case "UNKNOWN" -> "状态待核实";
+            case "CANCELLED" -> "已取消";
+            case "NO_ROUTE" -> "未匹配分组";
+            default -> "失败";
+        };
+    }
+
+    private static boolean finished(RuleResult result) {
+        return result.isSuccess() || switch (java.util.Objects.toString(result.getExecutionStatus(),"")) {
+            case "QUEUED","RUNNING","IN_PROGRESS","INTERRUPTED","WAITING_EXTERNAL",
+                 "FAILED_RETRYABLE","UNKNOWN","CANCELLED" -> false;
+            default -> true;
+        };
+    }
+
+    private void report(XSSFWorkbook book, List<Map<String, Object>> rows, List<RuleResult> results,
                                CellStyle header, CellStyle normal) {
         Sheet summary = book.createSheet("统计摘要");
         long success = results.stream().filter(RuleResult::isSuccess).count();
-        var totals = List.of("总笔数", "成功", "失败");
+        long completed = results.stream().filter(TestRunWorkbook::finished).count();
+        var totals = List.of("总笔数", "成功", "失败", "未完成", "已完成", "执行模式");
+        var values = List.of(results.size(), success, completed - success, results.size() - completed,
+                completed, request.offline() ? "离线回溯" : "生产调用");
+        summary.setColumnWidth(0,20*256);
+        summary.setColumnWidth(1,24*256);
         for (int i = 0; i < totals.size(); i++) {
             Row row = summary.createRow(i);
             cell(row, 0, totals.get(i), header);
-            cell(row, 1, List.of(results.size(), success, results.size() - success).get(i), normal);
+            cell(row, 1, values.get(i), normal);
         }
         Sheet detail = book.createSheet("结果明细");
         detail.createFreezePane(0, 1);
         Row title = detail.createRow(0);
-        var names = List.of("原始行号", "create_time", "trace_id", "执行状态", "耗时（毫秒）", "结果说明");
+        var names = List.of("原始行号", request.offline() ? "create_time" : "首次执行时间", "trace_id", "执行状态", "耗时（毫秒）", "结果说明");
         for (int j = 0; j < names.size(); j++) {
             cell(title, j, names.get(j), header);
             detail.setColumnWidth(j, (j == 5 ? 64 : j == 2 ? 42 : 26) * 256);
@@ -159,8 +187,8 @@ final class TestRunWorkbook {
             cell(row, 0, i + 4, normal);
             cell(row, 1, source.get("create_time"), normal);
             cell(row, 2, source.getOrDefault("trace_id", result.getTraceId()), normal);
-            cell(row, 3, result.isSuccess() ? "成功" : "失败", normal);
-            cell(row, 4, result.getExecuteTimeMs(), normal);
+            cell(row, 3, status(result), normal);
+            cell(row, 4, finished(result) && !"NO_ROUTE".equals(result.getExecutionStatus()) ? result.getExecuteTimeMs() : null, normal);
             cell(row, 5, result.getErrorMessage(), normal);
         }
     }

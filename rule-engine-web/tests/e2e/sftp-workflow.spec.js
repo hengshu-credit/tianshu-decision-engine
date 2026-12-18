@@ -1,5 +1,153 @@
 const { test, expect } = require('@playwright/test')
 const { installDistRoutes } = require('./support/distRoutes.cjs')
+const { DEFAULT_THEME_CONFIG } = require('../../src/theme/themeConfig.js')
+
+test('文件目录平铺本人、授权项目和启用的外部连接，窄屏能从目录直接切换', async ({ page }) => {
+  const origin = process.env.E2E_DEV_BASE_URL || 'http://tianshu.local'
+  const permissions = ['builtin-sftp:view', 'builtin-sftp:download', 'sftp:view', 'sftp:download']
+  const user = {
+    userId: 21, username: 'reader', permissions, defaultPermissions: permissions,
+    projectAccessMode: 'SELECTED', projectIds: [12, 13],
+    projectPermissionOverrides: { 13: { 'builtin-sftp:download': 'DENY', 'sftp:download': 'DENY' } },
+  }
+  const listing = names => ({ writable: false, deletable: false, prefix: '', entries: names.map(name => ({ name, directory: true })) })
+  const harness = await installDistRoutes(page, { origin, liveStatic: Boolean(process.env.E2E_DEV_BASE_URL), apiData: new Map([
+    ['/api/auth/console/config', { loginEnabled: true }],
+    ['/api/auth/console/me', user],
+    ['/api/auth/console/preferences/theme', { ...DEFAULT_THEME_CONFIG, colorScheme: 'DARK' }],
+    ['POST /api/rule/console/activity', true],
+    ['/api/rule/project/options', { records: [
+      { id: 12, projectName: '授信项目' }, { id: 13, projectName: '已拒绝项目' }, { id: 14, projectName: '未分配项目' },
+    ], total: 3 }],
+    ['/api/rule/sftp/list', { records: [
+      { id: 12, status: 1, scope: 'GLOBAL', datasourceName: '对账服务器' },
+      { id: 15, status: 1, scope: 'PROJECT', projectId: 13, datasourceName: '未授权连接' },
+      { id: 16, status: 0, scope: 'GLOBAL', datasourceName: '停用连接' },
+    ], total: 3 }],
+    ['/api/rule/sftp/files/ENGINE/list', ({ url }) => {
+      if (!url.searchParams.has('projectId')) return listing(['私有资料'])
+      expect(url.searchParams.get('projectId')).toBe('12')
+      return url.searchParams.get('path') ? listing(['归档']) : listing(['进件'])
+    }],
+    ['/api/rule/sftp/files/12/list', ({ url }) => {
+      expect(url.searchParams.has('projectId')).toBe(false)
+      return listing(['外部对账单'])
+    }],
+  ]) })
+  await page.goto(origin + '/#/sftp?tab=files')
+  const directory = page.getByLabel('文件目录', { exact: true })
+  const client = page.locator('.file-client')
+  const entry = name => directory.getByRole('button', { name, exact: true })
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark')
+  await expect(page.getByLabel('文件空间')).toHaveCount(0)
+  await expect(directory.getByRole('combobox')).toHaveCount(0)
+  await expect(directory.locator('.root .directory-link small')).toHaveText(['项目', '外部'])
+  await expect(directory).not.toContainText(/已拒绝项目|未分配项目|未授权连接|停用连接/)
+  await expect(client).toContainText('私有资料')
+  await entry('授信项目').click()
+  await expect(directory).not.toContainText('私有资料')
+  await entry('进入目录 进件').click()
+  await expect(client).toContainText('归档')
+  await entry('折叠进件').click()
+  await expect(entry('进入目录 归档')).toHaveCount(0)
+  await entry('展开进件').click()
+  await expect(entry('进入目录 归档')).toBeVisible()
+  await entry('对账服务器').click()
+  await expect(client).toContainText('外部对账单')
+  await expect(directory).not.toContainText('进件')
+  await page.setViewportSize({ width: 420, height: 800 })
+  await client.getByRole('button', { name: '目录', exact: true }).click()
+  await entry('我的文件').click()
+  await expect(directory).toBeHidden()
+  await expect(client).toContainText('私有资料')
+  expect(await page.locator('.sftp-workspace').evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1)
+  harness.assertClean()
+})
+
+test('SFTP 三个页签始终可达，日志往返和历史导航保留连接、目录和筛选', async ({ page }) => {
+  const origin = process.env.E2E_DEV_BASE_URL || 'http://tianshu.local'
+  const source = { id: 42, datasourceName: '征信文件库', datasourceCode: 'PBOC_TEST', projectId: 1, projectName: '示例项目', scope: 'PROJECT', status: 1 }
+  const harness = await installDistRoutes(page, { origin, liveStatic: Boolean(process.env.E2E_DEV_BASE_URL), apiData: new Map([
+    ['/api/rule/sftp/list', { records: [source], total: 1 }],
+    ['/api/rule/runtime-log/list', { records: [], total: 0 }],
+    ['/api/rule/sftp/files/42/list', ({ url }) => ({
+      writable: false, deletable: false, prefix: '', entries: url.searchParams.get('path')
+        ? [{ name: '样本.json', size: 35, modified: 1000, directory: false }]
+        : [{ name: 'reports', directory: true }],
+    })],
+  ]) })
+  const tab = name => page.getByRole('tab', { name, exact: true })
+  const client = page.locator('.file-client:visible')
+  const files = client.locator('.entries')
+  await page.goto(origin + '/#/sftp?projectId=1')
+  await page.getByPlaceholder('编码', { exact: true }).fill('PBOC')
+  await page.getByRole('row').filter({ hasText: source.datasourceName }).getByText('浏览文件').click()
+  await files.getByRole('button', { name: 'reports', exact: true }).click()
+  await client.getByPlaceholder('搜索当前目录').fill('样本')
+  await tab('查询日志').click()
+  await expect(tab('查询日志')).toHaveAttribute('aria-selected', 'true')
+  await expect(tab('文件管理')).toBeVisible()
+  await page.getByPlaceholder('规则或模块 trace_id').fill('TR-01')
+  await tab('文件管理').click()
+  await expect(tab('文件管理')).toHaveAttribute('aria-selected', 'true')
+  await expect(page).toHaveURL(/tab=files/)
+  expect(new URLSearchParams(page.url().split('?')[1]).get('projectId')).toBe('1')
+  await expect(client.getByPlaceholder('搜索当前目录')).toHaveValue('样本')
+  await expect(files.getByText('样本.json')).toBeVisible()
+  await page.goBack()
+  await expect(page.getByPlaceholder('规则或模块 trace_id')).toHaveValue('TR-01')
+  await page.goForward()
+  await expect(files.getByText('样本.json')).toBeVisible()
+  await tab('数据源配置').click()
+  await expect(page.getByPlaceholder('编码', { exact: true })).toHaveValue('PBOC')
+  await tab('文件管理').click()
+  await expect(files.getByText('样本.json')).toBeVisible()
+  harness.assertClean()
+})
+
+test('从外部数据源进入只读文件管理，查看子目录、预览并返回配置', async ({ page }) => {
+  const origin = process.env.E2E_DEV_BASE_URL || 'http://tianshu.local'
+  const source = { id: 42, datasourceName: '财务收件箱', datasourceCode: 'files42', status: 1, scope: 'GLOBAL' }
+  const paths = []
+  const harness = await installDistRoutes(page, { origin, liveStatic: Boolean(process.env.E2E_DEV_BASE_URL), apiData: new Map([
+    ['/api/rule/sftp/list', { records: [source], total: 1 }],
+    ['/api/rule/sftp/files/42/list', ({ url }) => {
+      const path = url.searchParams.get('path') || ''
+      paths.push(path)
+      expect(url.searchParams.has('projectId')).toBe(false)
+      return { writable: false, deletable: false, prefix: '', entries: path
+        ? [{ name: '清单.json', size: 12, modified: 1000, directory: false }]
+        : [{ name: '交件', directory: true }] }
+    }],
+  ]) })
+  await page.route('**/api/rule/sftp/files/42/content?*', route => {
+    const query = new URL(route.request().url()).searchParams
+    expect(query.get('path')).toBe('交件/清单.json')
+    expect(query.get('preview')).toBe('true')
+    return route.fulfill({ contentType: 'application/octet-stream', body: '{"score":88}' })
+  })
+  await page.goto(origin + '/#/sftp')
+  await page.getByRole('row').filter({ hasText: source.datasourceName }).getByText('浏览文件').click()
+  await expect(page.getByRole('tab', { name: '文件管理' })).toHaveAttribute('aria-selected', 'true')
+  const client = page.locator('.file-client')
+  await expect(client.getByText('只读')).toBeVisible()
+  await expect(client.getByText('新建目录')).toHaveCount(0)
+  await expect(client.getByText('上传文件')).toHaveCount(0)
+  await client.getByRole('button', { name: '交件', exact: true }).click()
+  await client.getByRole('button', { name: '网格视图' }).click()
+  await client.getByRole('button', { name: '清单.json', exact: true }).click()
+  const dialog = page.getByRole('dialog', { name: 'SFTP 文件预览' })
+  await expect(dialog).toContainText('{"score":88}')
+  await dialog.getByText('关闭', { exact: true }).click()
+  await page.setViewportSize({ width: 560, height: 800 })
+  await client.getByRole('button', { name: '返回上级' }).click()
+  await expect(client.getByText('交件', { exact: true })).toBeVisible()
+  expect(paths).toEqual(['', '交件', ''])
+  expect(await client.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1)
+  await page.getByRole('tab', { name: '数据源配置' }).click()
+  await expect(page.getByText(source.datasourceName)).toBeVisible()
+  harness.assertClean()
+})
 
 test('SFTP 日志仅对可定位的成功文件读取显示预览', async ({ page }) => {
   const origin = process.env.E2E_DEV_BASE_URL || 'http://tianshu.local'

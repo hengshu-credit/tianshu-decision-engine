@@ -61,6 +61,7 @@
           @preload="preloadPage"
           @operate="handleTabOperation"
         />
+        <ai-entry v-if="canUseAi" :key="transferIdentity" />
       </header>
       <div class="layout-account">
           <el-dropdown
@@ -193,6 +194,7 @@ import WorkspaceTabs from '@/layout/components/WorkspaceTabs.vue'
 import ProjectContextBar from '@/components/ProjectContextBar.vue'
 import ThemeSettingsDrawer from '@/components/theme/ThemeSettingsDrawer.vue'
 import DesignerInputTooltip from '@/components/common/DesignerInputTooltip.vue'
+import AiEntry from '@/assistant/AiEntry.vue'
 import {
   SIDEBAR_COMPACT_THRESHOLD,
   SIDEBAR_MENUS,
@@ -225,6 +227,7 @@ import {
   clearCurrentUser,
   filterMenus,
   getCurrentUser,
+  hasPermission,
   isPermissionEnforced,
 } from '@/security/permissionState'
 import {
@@ -256,6 +259,7 @@ function browserLocalStorage() {
 export default {
   name: 'Layout',
   components: {
+    AiEntry,
     LayoutSidebar,
     WorkspaceTabs,
     ProjectContextBar,
@@ -283,6 +287,7 @@ export default {
     }
   },
   computed: {
+    canUseAi() { return hasPermission('account:ai-use') },
     pendingRoute() {
       const route = this.navigation.pendingRoute
       return route && isWorkspaceRoute(route) ? route : null
@@ -656,6 +661,8 @@ export default {
 
 <style lang="scss" scoped>
 .layout-shell {
+  --layout-tabs-height: 52px;
+  --layout-header-height: var(--layout-tabs-height);
   display: flex;
   width: 100%;
   height: 100vh;
@@ -669,7 +676,7 @@ export default {
   .layout-sidebar {
     position: absolute;
     z-index: 20;
-    inset: 52px auto 0 0;
+    inset: var(--layout-tabs-height) auto 0 0;
     height: auto;
     max-width: calc(100% - 48px);
     box-shadow: var(--tianshu-shadow-small);
@@ -702,7 +709,7 @@ export default {
   position: relative;
   z-index: 11;
   display: flex;
-  height: 60px;
+  height: var(--layout-header-height);
   min-width: 0;
   padding-right: var(--layout-account-width);
   overflow: hidden;
@@ -801,7 +808,7 @@ export default {
   z-index: 10;
   display: flex;
   flex: none;
-  height: 52px;
+  height: var(--layout-tabs-height);
   min-width: 0;
   padding-right: var(--layout-account-width);
   align-items: stretch;
@@ -814,7 +821,7 @@ export default {
   right: 0;
   display: flex;
   width: var(--layout-account-width);
-  height: calc(52px - 1px);
+  height: calc(var(--layout-header-height) - 1px);
   flex: none;
   padding: 0 8px;
   align-items: center;
@@ -834,12 +841,13 @@ export default {
   }
 }
 .layout-shell.is-top-navigation {
+  --layout-header-height: 60px;
+
   .layout-topbar {
     padding-right: 0;
   }
 
   .layout-account {
-    height: calc(60px - 1px);
     color: var(--tianshu-sidebar-text-active);
     background: var(--tianshu-sidebar-bg);
     &::before {

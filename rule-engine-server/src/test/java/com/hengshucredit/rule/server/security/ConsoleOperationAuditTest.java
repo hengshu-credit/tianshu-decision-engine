@@ -42,6 +42,26 @@ public class ConsoleOperationAuditTest {
         Assert.assertEquals("rule", logs.saved.getModule());
         Assert.assertEquals("12", logs.saved.getTargetId());
     }
+    @Test public void aiWorkbenchActivityUsesAssistantPermissionAndOmitsInput() throws Exception {
+        var logs = new Logs();
+        var checked = new java.util.ArrayList<String>();
+        var permission = new ConsolePermissionService() {
+            @Override public boolean hasPermission(Long userId, String code) {
+                checked.add(code);
+                return "account:ai-use".equals(code);
+            }
+        };
+        mvc(new Metadata(), logs, permission).perform(post("/api/rule/console/activity").session(session())
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(JSON.toJSONString(Map.of("action", "PAGE_VIEW", "pagePath", "/ai?prompt=private"))))
+                .andExpect(status().isOk());
+        Assert.assertEquals(List.of("account:ai-use"), checked);
+        Assert.assertEquals("ai", logs.saved.getModule());
+        Assert.assertEquals("/ai", logs.saved.getPagePath());
+        Assert.assertEquals("查看AI 工作台", logs.saved.getChangeSummary());
+        Assert.assertNull(ConsoleOperationPage.resolve("/ai/unknown"));
+    }
+
     @Test public void ledgerVisitsUseTheLedgerModuleAndIdentifyArticlesByRoute() throws Exception {
         var logs = new Logs();
         var checked = new java.util.ArrayList<String>();

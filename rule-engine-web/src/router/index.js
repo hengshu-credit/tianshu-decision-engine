@@ -76,6 +76,12 @@ const routes = [
         meta: { title: '数据看板' }
       },
       {
+        path: 'ai',
+        name: 'AiWorkbench',
+        component: menuView('AiWorkbench'),
+        meta: { title: 'AI 工作台', permission: 'account:ai-use' }
+      },
+      {
         path: 'dashboard/settings',
         name: 'DashboardSettings',
         component: () => import('@/views/dashboard/DashboardSettings.vue'),

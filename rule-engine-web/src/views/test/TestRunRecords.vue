@@ -30,7 +30,7 @@
     </el-table>
     <el-pagination v-if="total" v-model:current-page="page" :page-size="pageSize" :total="total"
       layout="total, prev, pager, next" @current-change="load" />
-    <el-dialog v-if="detail" v-model="visible" append-to-body width="min(1160px, 94vw)"
+    <el-dialog v-if="detail" v-model="visible" append-to-body :width="detail.batch && !review ? 'min(1640px, 96vw)' : 'min(1160px, 94vw)'"
       :title="review ? '生产测试审批详情' : '测试记录详情'" @close="close">
       <div class="record-info">
         <strong>{{ detail.targetName }} · {{ detail.batch ? '批量' : '单笔' }} · {{ detail.rowCount }} 笔</strong>
@@ -69,8 +69,12 @@
         <el-pagination v-if="recoveryRows.length > 10" v-model:current-page="recoveryPage" size="small"
           :total="recoveryRows.length" :page-size="10" layout="total, prev, pager, next" />
       </section>
-      <p v-else-if="detail.mode === 'OFFLINE'">离线测试每次重新执行，可载入原输入后再次测试。</p>
-      <test-run-summary v-if="detail.results?.length || detail.batch && ['FAILED','CANCELLED','RUNNING','INTERRUPTED'].includes(detail.status)" :key="detail.id" :record="detail" />
+      <p v-else-if="detail.mode === 'OFFLINE'">离线测试每次重新执行，可载入原输入后再次测试。查看和下载只读取本批已保存的结果。</p>
+      <template v-if="!review && detail.batch && !showRecoveries && (detail.status === 'RUNNING' || detail.status === 'CANCELLED' && detail.startedAt || recoveryError)">
+        <el-button size="small" :loading="refreshing" @click="refreshRecovery">刷新状态</el-button>
+        <el-alert v-if="recoveryError" :title="recoveryError" type="error" :closable="false" />
+      </template>
+      <test-run-summary v-if="!review && showResult" :key="detail.id" :record="detail" />
       <details v-if="detail.request" :open="review || detail.status === 'PENDING'">
         <summary>查看目标与申请输入</summary>
         <h4>目标与版本</h4>
@@ -126,8 +130,17 @@ export default {
     traceId: '', appliedTraceId: '', recoveryPage: 1, recoveryError: '', refreshing: false, recoveryTimer: null,
   }),
   computed: {
+    showResult() {
+      const run = this.detail
+      if (!run) return false
+      if (run.results?.length || run.traceSummary) return true
+      if (!run.batch) return false
+      return ['FAILED','COMPLETED','RUNNING','INTERRUPTED'].includes(run.status)
+        || run.status === 'CANCELLED' && !!run.startedAt
+    },
     visibleColumns() { return this.order.map(key => columns.find(column => column.key === key)).filter(Boolean) },
     showRecoveries() {
+      if (this.detail?.batch && this.detail.status === 'COMPLETED' && !this.appliedTraceId && !this.detail.summary?.remaining) return false
       return !this.review && this.detail?.mode === 'PRODUCTION' && (this.detail.recoveries?.length > 0 ||
         ['RUNNING', 'INTERRUPTED', 'UNKNOWN'].includes(this.detail.status))
     },
@@ -199,6 +212,8 @@ export default {
         this.recoveryError = ''
         this.detail = data
         this.visible = true
+        clearTimeout(this.recoveryTimer)
+        if (!this.review && data.status === 'RUNNING') this.recoveryTimer = setTimeout(() => this.refreshRecovery(), 2500)
         const first = this.recoveryRows.findIndex(row => this.canResume(row))
         this.recoveryPage = first < 0 ? 1 : Math.floor(first / 10) + 1
         if (this.appliedTraceId && this.recoveryRows.length) this.inputPage = this.recoveryRows[0].rowNo
@@ -223,7 +238,7 @@ export default {
         QUEUED: '尚未执行' }[row.status] || '当前订单不可恢复'
     },
     async refreshRecovery() {
-      if (!this.visible || !this.showRecoveries || this.refreshing) return
+      if (!this.visible || this.review || !(this.showRecoveries || this.detail?.batch) || this.refreshing) return
       clearTimeout(this.recoveryTimer)
       const sequence = this.detailSequence
       const id = this.detail.id
@@ -231,7 +246,7 @@ export default {
       try {
         const { data } = await getTestRun(id)
         if (sequence !== this.detailSequence) return
-        if (data?.id !== id || data.mode !== 'PRODUCTION') throw new Error('返回的生产测试记录与当前记录不符')
+        if (data?.id !== id || data.mode !== this.detail.mode || data.batch !== this.detail.batch) throw new Error('返回的测试记录与当前记录不符')
         this.detail = data
         this.recoveryError = ''
         const record = this.records.find(item => item.id === id)

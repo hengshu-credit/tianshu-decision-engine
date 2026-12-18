@@ -93,7 +93,10 @@ public class ConsoleDataPermissionHandler implements MultiDataPermissionHandler 
                 && "governed_resource_version".equals(name)) predicate = alias + ".resource_type = 'PROJECT' AND EXISTS (SELECT 1 FROM governed_resource sec_project_ref WHERE sec_project_ref.id = "
                 + alias + ".governed_resource_id AND " + projectLabels(scope, "sec_project_ref.project_id") + ")";
         if ("rule_project".equals(name) && statementId != null && statementId.startsWith("com.hengshucredit.rule.server.mapper.ConsoleUserProjectMapper.browseOption")) {
-            predicate = projectLabels(scope, alias + ".id");
+            // 本人项目目录允许回显项目名称。只对四列选项查询生效，不能据此读取完整项目。
+            String projectId = alias + ".id";
+            predicate = "(" + projectLabels(scope, projectId) + " OR "
+                    + projectPermission(scope, projectId, "builtin-sftp:download") + ")";
         }
         if (predicate == null) return null;
         try {

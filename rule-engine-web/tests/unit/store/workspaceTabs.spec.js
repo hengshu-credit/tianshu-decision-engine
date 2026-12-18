@@ -22,6 +22,20 @@ beforeEach(() => {
 })
 
 describe('workspaceTabs store', () => {
+  test('SFTP 配置和文件目录共用缓存，查询日志及其他项目独立', async () => {
+    const store = createTestStore()
+    const key = store.getters['workspaceTabs/viewKey']
+    const config = '/sftp?projectId=3'
+    const files = '/sftp?tab=files&projectId=3'
+    await store.dispatch('workspaceTabs/open', tab(config))
+    await store.dispatch('workspaceTabs/open', tab(files))
+    expect(store.getters['workspaceTabs/tabs'].map(item => item.fullPath)).toEqual([files])
+    expect(key(files)).toBe(key(config))
+    expect(key(files)).not.toBe(key('/sftp/logs?projectId=3'))
+    expect(key(files)).not.toBe(key('/sftp?tab=files&projectId=4'))
+    expect(key('/sftp?tab=files')).toBe(key('/sftp'))
+  })
+
   test('台账内部切换复用工作区和刷新版本，同时隔离其他项目及事件筛选', async () => {
     const store = createTestStore()
     const first = '/ledger?projectId=3'

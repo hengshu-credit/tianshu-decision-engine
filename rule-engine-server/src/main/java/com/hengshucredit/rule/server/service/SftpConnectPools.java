@@ -351,6 +351,29 @@ public class SftpConnectPools implements DisposableBean {
         return pool(id).datasource;
     }
 
+    @FunctionalInterface
+    public interface ChannelOperation<T> {
+        T run(ChannelSftp channel) throws Exception;
+    }
+
+    /** 管理端每次重新读取生效配置。禁止将新授权带到旧主机、旧账号或旧根目录。 */
+    public <T> T withChannel(RuleSftpDatasource current, ChannelOperation<T> operation) throws Exception {
+        SftpPoolHolder holder = pool(current.getId());
+        if (!current.equals(holder.datasource)) {
+            refresh(current.getId());
+            throw new IllegalArgumentException("SFTP 配置已更改，请刷新后重试");
+        }
+        PooledChannel pooled = holder.borrow();
+        boolean reusable = false;
+        try {
+            T result = operation.run(pooled.channel);
+            reusable = true;
+            return result;
+        } finally {
+            holder.release(pooled, reusable);
+        }
+    }
+
     /**
      * 仅查看本节点已缓存的配置，日志写入失败时不触发新的建池或数据库访问。
      *

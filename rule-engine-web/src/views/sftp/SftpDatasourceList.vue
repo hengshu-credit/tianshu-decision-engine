@@ -1,16 +1,14 @@
 <template>
   <div class="uiue-list-page management-list-page sftp-page">
-    <dismissible-guidance guide-id="sftp.intro" label="SFTP 数据源提示" heading="SFTP 数据源配置">
+    <dismissible-guidance v-if="!showFiles" guide-id="sftp.intro" label="SFTP 数据源提示" heading="SFTP 数据源配置">
       内置 SFTP 用于项目进件文件、素材和模型上传。外部数据源使用可复用的连接池。规则执行时的 SFTP 文件读取会沿用当前规则 trace_id，并在查询日志中保留远端文件地址。
     </dismissible-guidance>
 
-    <el-tabs model-value="datasource" class="sftp-tabs" :before-leave="navigateTab">
-      <el-tab-pane label="数据源配置" name="datasource" />
-      <el-tab-pane v-if="canViewLogs" label="查询日志" name="logs">
-        <template #label><route-tab-label :to="logsLocation()">查询日志</route-tab-label></template>
-      </el-tab-pane>
-    </el-tabs>
-
+    <sftp-tabs :active="showFiles ? 'files' : 'datasource'" />
+    <keep-alive>
+      <sftp-workspace v-if="showFiles" :initial="fileSource" :project-id="query.projectId" />
+    </keep-alive>
+    <template v-if="!showFiles">
     <div v-if="canViewSources" class="uiue-search-container uiue-filter-toolbar">
       <el-form :inline="true" size="small" @keyup.enter="handleQuery">
         <el-form-item label="项目编码"><project-filter-select v-model:value="query.projectCode" field="projectCode" placeholder="项目编码" style="width: 150px" /></el-form-item>
@@ -37,8 +35,9 @@
           <template v-else>{{ row[column.key] || '—' }}</template>
         </template>
       </el-table-column>
-      <el-table-column class-name="table-operation-column" :show-overflow-tooltip="false" label="操作" :width="operationColumnWidth(['编辑', '测试', '版本', '发布', '删除'])" fixed="right" align="center">
+      <el-table-column class-name="table-operation-column" :show-overflow-tooltip="false" label="操作" :width="operationColumnWidth(['浏览文件', '编辑', '测试', '版本', '发布', '删除'])" fixed="right" align="center">
         <template #default="{ row }">
+          <el-button v-if="canOpen(row)" link type="primary" size="small" @click="browse(row)">浏览文件</el-button>
           <template v-if="row === engineRow">
             <engine-sftp-settings />
             <el-button v-permission="{ code: 'builtin-sftp:test', scope: 'GLOBAL' }" link type="success" size="small" :loading="testingEngine" @click="testEngine">测试</el-button>
@@ -55,6 +54,7 @@
     <el-pagination v-if="canViewSources" style="margin-top: 12px; text-align: right" :current-page="query.pageNum" :page-size="query.pageSize" :total="total" layout="slot,sizes,prev,pager,next" :page-sizes="[10, 20, 30, 50]" @current-change="page => { query.pageNum = page; load() }" @size-change="size => { query.pageSize = size; query.pageNum = 1; load() }">
       <span class="el-pagination__total">共 {{ total }} 个外部数据源</span>
     </el-pagination>
+    </template>
 
     <el-dialog v-model="dialogVisible" :title="form.id ? '编辑 SFTP 数据源' : '新建 SFTP 数据源'" width="820px" class="resizable-config-dialog" :close-on-click-modal="false" :before-close="closeDialog" :show-close="!saving" :close-on-press-escape="!saving">
       <el-alert v-if="connectionTestStatus !== 'idle'" :type="connectionTestOutdated ? 'warning' : connectionTestStatus" :title="connectionTestOutdated ? '连接配置已变更，请重新测试' : connectionTestMessage" :closable="false" show-icon />
@@ -78,7 +78,10 @@
 import { DEFAULT_TABLE_PAGE_SIZE } from '@/constants/pagination'
 import { reservedCodeRule, reservedCodeError } from '@/utils/reservedContentCode'
 import EngineSftpSettings from './EngineSftpSettings.vue'
-import RouteTabLabel from '@/components/common/RouteTabLabel.vue'
+import SftpWorkspace from './SftpWorkspace.vue'
+import SftpTabs from './SftpTabs.vue'
+import { canBrowseFiles, sftpLocation } from './sftpNavigation'
+import { canOpenSource } from './fileLocations'
 import DismissibleGuidance from '@/components/common/DismissibleGuidance.vue'
 import { createSftpDatasource, deleteSftpDatasource, getSftpDatasource, listSftpDatasources, testEngineSftp, testSftpDatasource, testSftpDatasourceDraft, updateSftpDatasource } from '@/api/sftp'
 import { editableResource } from '@/api/governance'
@@ -89,7 +92,7 @@ import GovernanceResourceStatus from '@/components/GovernanceResourceStatus.vue'
 import GovernancePublishAction from '@/components/GovernancePublishAction.vue'
 import ScopeProjectFields from '@/components/common/ScopeProjectFields.vue'
 import TableColumnSettings from '@/components/common/TableColumnSettings.vue'
-import { routeProjectId, withProjectContext } from '@/utils/projectContext'
+import { routeProjectId } from '@/utils/projectContext'
 import { operationColumnWidth } from '@/utils/operationColumnWidth'
 import { hasPermission } from '@/security/permissionState'
 import credentialEditMixin from '@/mixins/credentialEditMixin'
@@ -104,10 +107,13 @@ function emptyForm() {
 export default {
   name: 'SftpDatasourceList',
   mixins: [credentialEditMixin, draftProtection],
-  components: { RouteTabLabel, EngineSftpSettings, DismissibleGuidance, ProjectFilterSelect, GovernanceWorkspaceToolbar, GovernanceResourceStatus, GovernancePublishAction, ScopeProjectFields, TableColumnSettings },
+  components: { SftpWorkspace, SftpTabs, EngineSftpSettings, DismissibleGuidance, ProjectFilterSelect, GovernanceWorkspaceToolbar, GovernanceResourceStatus, GovernancePublishAction, ScopeProjectFields, TableColumnSettings },
   data() {
     return {
       repairDatasourceCode: false,
+      filesRequested: this.$route?.query?.tab === 'files',
+      fileSource: null,
+      refreshOnReturn: false,
       engineRow: Object.freeze({ id: 'ENGINE', datasourceCode: 'ENGINE', datasourceName: '引擎内置 SFTP', status: '系统只读' }),
       testingEngine: false,
       datasourceColumns: [
@@ -118,12 +124,17 @@ export default {
     ], datasourceColumnOrder: ['scope', 'projectName', 'datasourceCode', 'datasourceName', 'address', 'username', 'pool', 'status'], query: { pageNum: 1, pageSize: DEFAULT_TABLE_PAGE_SIZE, projectCode: '', projectName: '', datasourceCode: '', status: null }, rows: [], total: 0, loading: false, loadError: '', listRequestId: 0, editRequestId: 0, dialogVisible: false, form: emptyForm(), saving: false, testing: false, connectionTestStatus: 'idle', connectionTestSignature: '', connectionTestMessage: '', testRequestId: 0, rules: { projectId: [{ validator: (_rule, value, callback) => callback(this.form.scope === 'PROJECT' && !(Number(value) > 0) ? new Error('请选择所属项目') : undefined), trigger: 'change' }], minIdle: [{ validator: (_rule, value, callback) => callback(Number(value) > Number(this.form.maxPoolSize) ? new Error('最小空闲连接数不能超过最大连接数') : undefined), trigger: 'change' }], datasourceCode: [reservedCodeRule, { required: true, message: '请输入数据源编码', trigger: 'blur' }], datasourceName: [{ required: true, message: '请输入数据源名称', trigger: 'blur' }], host: [{ required: true, message: '请输入 SFTP 主机', trigger: 'blur' }], username: [{ required: true, message: '请输入用户名', trigger: 'blur' }] } }
   },
   beforeUnmount() { this.listRequestId++; this.testRequestId++; this.editRequestId++ },
-  watch: { dialogVisible: { flush: 'sync', handler(visible) { if (!visible) this.resetConnectionTest() } } },
+  watch: {
+    dialogVisible: { flush: 'sync', handler(visible) { if (!visible) this.resetConnectionTest() } },
+    '$route.query.tab'(value) {
+      if (!this.refreshOnReturn && this.$route.path === '/sftp') this.filesRequested = value === 'files'
+    },
+  },
   computed: {
     canViewSources() { return hasPermission('sftp:view') },
-    canViewLogs() { return hasPermission(['sftp:logs', 'builtin-sftp:logs']) },
+    showFiles() { return this.filesRequested && canBrowseFiles() },
     tableRows() {
-      const showEngine = hasPermission(['builtin-sftp:view', 'builtin-sftp:test', 'system:sftp-accounts', 'system:sftp-policy', 'system:sftp-unblock'])
+      const showEngine = hasPermission(['builtin-sftp:view', 'builtin-sftp:download', 'builtin-sftp:test', 'system:sftp-accounts', 'system:sftp-policy', 'system:sftp-unblock'])
       return showEngine ? [this.engineRow, ...this.rows] : this.rows
     },
     visibleDatasourceColumns() { return this.datasourceColumnOrder.map(key => this.datasourceColumns.find(column => column.key === key)).filter(Boolean) },
@@ -131,6 +142,12 @@ export default {
   },
   created() { this.query.projectId = routeProjectId(this.$route, this.$store?.state?.currentProject) },
   mounted() { this.load() },
+  deactivated() { this.refreshOnReturn = true },
+  activated() {
+    this.filesRequested = this.$route?.query?.tab === 'files'
+    if (this.refreshOnReturn && !this.dialogVisible) this.load()
+    this.refreshOnReturn = false
+  },
   methods: {
     operationColumnWidth,
     async load() {
@@ -153,11 +170,12 @@ export default {
       }
     },
     handleQuery() { this.query.pageNum = 1; return this.load() },
-    logsLocation() { return withProjectContext('/sftp/logs', this.query.projectId) },
-    async navigateTab(name) {
-      if (name === 'logs') await this.$router.push(this.logsLocation())
-      // 标签用于路由导航，不切换本页空面板，避免缓存离开时的错误选中项。
-      return false
+    canOpen(row) {
+      return row === this.engineRow ? hasPermission('builtin-sftp:download') : row.status === 1 && canOpenSource(row)
+    },
+    browse(row) {
+      this.fileSource = { ...row }
+      return this.$router.push(sftpLocation('files', this.$route.query.projectId))
     },
     resetQuery() { this.query = { ...this.query, pageNum: 1, projectCode: '', projectName: '', datasourceCode: '', status: null }; this.load() },
     openCreate() { if (this.saving) return; this.editRequestId++; this.resetConnectionTest(); this.form = { ...emptyForm(), projectId: this.query.projectId }; this.dialogVisible = true; this.markConfigurationSaved(); this.$nextTick(() => this.$refs.formRef?.clearValidate()) },
@@ -248,7 +266,6 @@ export default {
 </script>
 
 <style scoped>
-.sftp-tabs { margin-bottom: 12px; }
 .form-section { padding: 12px; margin: 4px 0 14px; border: 1px solid var(--tianshu-border-subtle); border-radius: 8px; }
 .section-title { margin-bottom: 10px; color: var(--tianshu-text-primary); font-size: 13px; font-weight: 700; }
 .field-help { margin-left: 8px; color: var(--tianshu-text-tertiary); font-size: 12px; }

@@ -9,6 +9,7 @@ import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.baomidou.mybatisplus.extension.spring.MybatisSqlSessionFactoryBean;
 import com.hengshucredit.rule.model.entity.RuleVariable;
 import com.hengshucredit.rule.server.mapper.RuleVariableMapper;
+import com.hengshucredit.rule.server.mapper.ConsoleUserProjectMapper;
 import com.hengshucredit.rule.server.mapper.RuleVariableOptionMapper;
 import org.apache.ibatis.logging.nologging.NoLoggingImpl;
 import org.mybatis.spring.SqlSessionTemplate;
@@ -49,9 +50,26 @@ public class ConsoleProjectIsolationTest {
         config.addMapper(com.hengshucredit.rule.server.mapper.GovernedResourceMapper.class);
         config.addMapper(com.hengshucredit.rule.server.mapper.GovernedResourceVersionMapper.class);
         config.addMapper(com.hengshucredit.rule.server.mapper.RuleRegressionEvidenceMapper.class);
+        config.addMapper(ConsoleUserProjectMapper.class);
         sessions = new SqlSessionTemplate(sf); variables = sessions.getMapper(RuleVariableMapper.class); options = sessions.getMapper(RuleVariableOptionMapper.class);
     }
     @After public void cleanup() { if (jdbc != null) jdbc.execute("SHUTDOWN"); }
+
+    @Test public void sftpDirectoryLabelsRespectProjectOverridesAndDoNotGrantBusinessAccess() {
+        var projects = sessions.getMapper(ConsoleUserProjectMapper.class);
+        String read = "builtin-sftp:download";
+        permissions(false, Set.of(1L), false, Set.of(), Map.of(1L, Map.of(read, "ALLOW"), 2L, Map.of(read, "ALLOW")));
+        var page = projects.browseOptions(new Page<>(1, 50), null, null, null, 1);
+        assertEquals(1, page.getTotal());
+        assertEquals(List.of(1L), page.getRecords().stream().map(ConsoleUserProjectMapper.ProjectOption::id).toList());
+        assertEquals("Project A", projects.browseOption(1L).projectName());
+        assertNull(projects.browseOption(2L));
+        assertFalse(scope.can("project:view", 1L));
+        assertTrue(visibleIds().isEmpty());
+        permissions(true, Set.of(), false, Set.of(read), Map.of(1L, Map.of(read, "DENY")));
+        assertNull(projects.browseOption(1L));
+        assertEquals("Project B", projects.browseOption(2L).projectName());
+    }
 
     @Test public void storedOriginSeparatesSeededFieldsConstantsAndUnclassifiedLegacyGlobalRows() {
         jdbc.update("UPDATE rule_variable SET built_in=1 WHERE id=10");

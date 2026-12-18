@@ -54,16 +54,17 @@ import {
   writeSidebarState
 } from '@/layout/layoutState'
 describe('Layout — 菜单与路由归属', () => {
-  test('包含 20 个路由唯一、图标唯一的平铺一级菜单项', () => {
-    expect(SIDEBAR_MENUS).toHaveLength(20)
-    expect(new Set(SIDEBAR_MENUS.map(item => item.index)).size).toBe(20)
-    expect(new Set(SIDEBAR_MENUS.map(item => item.icon)).size).toBe(20)
+  test('包含 21 个路由唯一、图标唯一的平铺一级菜单项', () => {
+    expect(SIDEBAR_MENUS).toHaveLength(21)
+    expect(new Set(SIDEBAR_MENUS.map(item => item.index)).size).toBe(21)
+    expect(new Set(SIDEBAR_MENUS.map(item => item.icon)).size).toBe(21)
     expect(SIDEBAR_MENUS[0].permission).toBe('')
   })
 
   test('菜单使用确认后的语义图标映射', () => {
     expect(SIDEBAR_MENUS).toEqual([
       { index: '/dashboard', label: '数据看板', icon: 'DataAnalysis', permission: '' },
+      { index: '/ai', label: 'AI 工作台', icon: 'TianshuAi', permission: 'account:ai-use' },
       { index: '/project', label: '项目管理', icon: 'FolderOpened', permission: ['project:view', 'institution-auth:view'] },
       { index: '/rule', label: '规则管理', icon: 'Operation', permission: 'rule:view' },
       { index: '/variable', label: '变量管理', icon: 'Collection', permission: ['variable:view', 'builtin-variable:view', 'object:view', 'builtin-object:view', 'constant:view', 'builtin-constant:view', 'validation:view', 'builtin-validation:view', 'mock:view', 'builtin-mock:view'] },
@@ -612,7 +613,7 @@ describe('Layout — 全局布局集成', () => {
 
   test('顶部菜单保持全部一级入口平铺且账户区仍位于右上角', async() => {
     setPermissionEnforcement(true)
-    setCurrentUser({ username: 'admin', permissions: SIDEBAR_MENUS.flatMap(menu => menu.permission).filter(Boolean) })
+    setCurrentUser({ userId: 1, username: 'admin', permissions: SIDEBAR_MENUS.flatMap(menu => menu.permission).filter(Boolean) })
     writeLocalTheme(window.localStorage, {
       ...DEFAULT_THEME_CONFIG,
       navigationLayout: 'TOP'
@@ -622,7 +623,8 @@ describe('Layout — 全局布局集成', () => {
 
     expect(wrapper.findComponent(LayoutSidebar).exists()).toBe(false)
     expect(wrapper.find('.layout-primary-topbar').exists()).toBe(true)
-    expect(wrapper.findAll('.top-navigation__item')).toHaveLength(20)
+    expect(wrapper.findAll('.top-navigation__item')).toHaveLength(21)
+    expect(wrapper.get('a[data-menu-path="/ai"]').attributes('href')).toBe('#/ai')
     expect(wrapper.get('a[data-menu-path="/project"]').attributes('href')).toBe('#/project')
     expect(wrapper.find('.top-navigation__more').exists()).toBe(false)
     expect(wrapper.find('.layout-account').exists()).toBe(true)

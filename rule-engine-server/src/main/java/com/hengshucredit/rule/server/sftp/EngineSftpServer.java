@@ -107,7 +107,15 @@ public final class EngineSftpServer {
                 if (Boolean.TRUE.equals(session.getAttribute(SERVICE))) return Files.createDirectories(storage);
                 var id = session.getAttribute(IDENTITY);
                 if (id == null) throw new IOException("需要身份验证");
-                return Files.createDirectories(id.home(storage));
+                Path home = Files.createDirectories(id.home(storage));
+                if (id instanceof EngineSftpAccounts.ConsoleIdentity account && account.project() == null) {
+                    Path ai = home.resolve("ai");
+                    if (!Files.exists(ai, java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
+                        try { Files.createDirectory(ai); }
+                        catch (java.nio.file.FileAlreadyExistsException ignored) { /* 同账户并发登录 */ }
+                    }
+                }
+                return home;
             }
         });
         var sftp = new SftpSubsystemFactory.Builder().build();

@@ -105,7 +105,7 @@ public class ConsoleSessionAuthInterceptor implements HandlerInterceptor {
      * @param current 数据库最新的账户身份和会话序号范围
      * @return 失效提示，通过核验时返回 null
      */
-    static String sessionError(HttpSession session, RuleEngineConsoleLoginProperties properties,
+    public static String sessionError(HttpSession session, RuleEngineConsoleLoginProperties properties,
                                DatabaseConsoleAccountService.ConsoleLoginResult current) {
         if (current == null || !current.authenticated() || !Objects.equals(current.permissionVersion(),
                 session.getAttribute(properties.getSessionPermissionVersionAttribute()))) {

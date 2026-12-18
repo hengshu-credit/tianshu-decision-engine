@@ -843,6 +843,18 @@ public class GovernanceApprovalService {
         return approveChecked(requestId, review, actor, null, false);
     }
 
+    /** 在原有规则及申请锁内复核助手预览所绑定的提交快照。后续校验、应用、预热及事件与手动审批一致。 */
+    @Transactional
+    public GovernanceApprovalRequest reviewBound(Long requestId, GovernanceReviewRequest review,
+            String actor, boolean approve, java.util.function.Consumer<GovernanceApprovalRequest> verify) {
+        GovernanceApprovalRequest locked = requireMutableRequest(requestId);
+        requireStatus(locked, GovernanceRequestStatus.PENDING);
+        requireRequestAction(locked, "approve");
+        if (accessGuard != null) accessGuard.require("approval:approve");
+        verify.accept(locked);
+        return approve ? approveChecked(requestId, review, actor, null, false) : reject(requestId, review, actor);
+    }
+
     /**
      * 供同一事务中的迁移流程接收落库时的准确 ID 映射，不通过编码反查。
      *
@@ -1140,6 +1152,43 @@ public class GovernanceApprovalService {
         if ("RULE".equals(request.getResourceType()) && ruleDraftDeletionService != null)
             return ruleDraftDeletionService.isUnapproved(ruleDraftDeletionService.lock(request.getResourceId()));
         return isWorkspace(findResource(request.getResourceType(), request.getResourceId()));
+    }
+
+    /** 在原申请和业务资源锁内核对回执。复原生效配置仅建立反向草稿，仍走原审批流程。 */
+    @Transactional
+    public Map<String,String> reverseChange(Long requestId, String status, String digest, String actor) {
+        var request = requireMutableRequest(requestId);
+        String type = request.getResourceType();
+        Long id = request.getResourceId();
+        if (!Objects.equals(status, request.getStatus()) || digest == null || digest.isBlank()
+                || !digest.equals(request.getSnapshotDigest())) {
+            throw new IllegalArgumentException("审批状态或内容已变化，未覆盖后续修改");
+        }
+        if ("APPROVED".equals(status)) {
+            if (!ownsRequest(actor, request.getReviewer())) throw new IllegalArgumentException("仅原审批人可发起复原");
+            if (consoleResources != null) consoleResources.requireGovernancePermission(requestId,"approval:view");
+            var resource = findResource(type,id);
+            var version = resource == null || resource.getEffectiveVersionId() == null ? null : findVersion(resource.getEffectiveVersionId());
+            if (version == null || !requestId.equals(version.getApprovalRequestId()) || "OVERWRITE".equals(request.getPublishMode()))
+                throw new IllegalArgumentException("版本已变化或涉及覆盖发布，请在版本页核对");
+            if (findActiveRequest(type + ":" + id) != null) throw new IllegalArgumentException("已有其他草稿或审批，不能覆盖");
+            Long reverse;
+            if (request.getBaseVersionId() != null) {
+                if (consoleResources != null) consoleResources.require(type, id, "edit");
+                reverse = createRestoreDraft(type,id,request.getBaseVersionId(),actor).getId();
+            } else {
+                if (!"CREATE".equals(request.getAction())) throw new IllegalArgumentException("缺少可恢复的基线版本");
+                reverse = deleteResource(type,id,actor).approvalRequestId();
+            }
+            if (reverse == null) throw new IllegalStateException("未建立复原草稿");
+            return Map.of("requestId",reverse.toString(),"message","已建立复原草稿，需送审后生效");
+        }
+        requireApplicant(request,actor);
+        if (!"EDITING".equals(status) && !"PENDING".equals(status)) throw new IllegalArgumentException("该申请已结束");
+        var reason = new GovernanceReviewRequest();
+        reason.setComment("复原助手变更，撤回本次操作");
+        cancel(requestId,reason,actor);
+        return Map.of("message","EDITING".equals(status) ? "已撤销草稿" : "已撤回送审");
     }
 
     /**

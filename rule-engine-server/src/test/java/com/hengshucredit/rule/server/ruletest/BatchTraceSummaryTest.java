@@ -135,9 +135,16 @@ public class BatchTraceSummaryTest {
                            {"kind":"LITERAL","value":0}]]}
                 """;
         var root = compiled(new AdvancedCrossTableCompiler(),"CROSS_ADV",model,3);
+        assertEquals(List.of("amount"),root.get("rowFields"));
+        assertEquals(List.of("amount"),root.get("colFields"));
         assertEquals(1,children(root).size());
         assertEquals("第 3 列",child(root,0).get("columnLabel"));
         assertEquals(1,count(child(root,0),"hit"));
+        assertEquals(1,count(root,"located"));
+        assertEquals(0,count(child(root,0),"configured"));
+        assertEquals(2,count(child(root,0),"columnIndex"));
+        var level = (List<?>)((List<?>)root.get("colLevels")).get(0);
+        assertEquals("3",((Map<?,?>)level.get(2)).get("value"));
     }
 
     @Test public void bothCompiledScorecardsReportThresholdsWithoutCountingThemAsContributions() {
@@ -161,6 +168,37 @@ public class BatchTraceSummaryTest {
             assertEquals(1,count(child(levels,1),"skip"));
             assertEquals(0,count(child(levels,1),"scoreCount"));
         }
+    }
+
+    @Test public void scoreProjectionOnlyIncludesConfiguredFieldsAndDoesNotMultiplyTwice() {
+        String design = """
+            {"initialScore":300,"resultVar":{"varCode":"score"},"dimensionGroups":[
+             {"groupLabel":"偿付","weight":0.5,"dimensions":[{"varLabel":"额度","weight":2,"rules":[
+              {"conditions":[{"varCode":"amount","varLabel":"申请额","varType":"NUMBER","operator":">=","value":"10",
+                "script":"sensitive"}],"score":40},
+              {"conditions":[],"score":0}]}]}]}
+            """;
+        var root = compiled(new AdvancedScorecardCompiler(),"SCORE_ADV",design,0,11);
+        var group = child(root,0);
+        var dim = child(group,0);
+        var band = child(dim,0);
+        assertEquals(300,count(root,"initialScore"));
+        assertEquals(0.5d,group.get("weight"));
+        assertEquals(2,count(dim,"weight"));
+        assertEquals(40,count(band,"points"));
+        assertEquals(20,count(dim,"avgScore"));
+        assertEquals(320,count(root,"avgScore"));
+        assertEquals(1,count(child(dim,1),"skip"));
+        var condition = (Map<?,?>)((List<?>)band.get("conditions")).get(0);
+        assertEquals("10",condition.get("threshold"));
+        assertEquals("申请额",((Map<?,?>)condition.get("field")).get("varLabel"));
+        assertFalse(root.toString().contains("sensitive"));
+        var simple = compiled(new ScorecardCompiler(),"SCORE","""
+                {"initialScore":0,"scoreItems":[{"condVar":"amount","condOperator":">","condValue":"0","score":-5,"weight":0}]}
+                """,1);
+        assertEquals(-5,count(child(simple,0),"points"));
+        assertEquals(0,count(child(simple,0),"weight"));
+        assertEquals(0,count(simple,"avgScore"));
     }
 
     @Test public void experimentConditionHasItsOwnStageOutsideGroupDistribution() {
@@ -311,14 +349,86 @@ public class BatchTraceSummaryTest {
         var frame = traced("RULE_SET",script,11);
         frame.getEvents().add(Map.of("type","RULE_SET_ITEM","hit",true,"ruleName","第一条"));
         frame.getEvents().add(Map.of("type","RULE_SET_SUMMARY","hit",true));
-        batch.accept(result(frame),"RULE_SET","{}",Map.of());
+        batch.accept(result(frame),"RULE_SET","{\"rules\":[],\"executionMode\":\"SERIAL\"}",Map.of());
         var root = first(batch.snapshot());
+        assertEquals("SERIAL", root.get("hitPolicy"));
         assertEquals("conditionGroup",child(child(root,0),0).get("kind"));
         assertEquals(1,count(child(root,0),"hit"));
         var skipped = children(root).stream().map(item -> (Map<?,?>) item)
                 .filter(node -> "item-2".equals(node.get("site"))).findFirst().orElseThrow();
         assertEquals(0,count(skipped,"evaluated"));
         assertEquals(1,count(skipped,"skip"));
+    }
+
+    @Test public void compilationOrderBindsNestedPredicatesEvenWhenLaterItemsAreSkipped() {
+        String config = """
+                {"rules":[
+                  {"ruleName":"次级","priority":3,"conditions":[{"varCode":"amount","operator":">=","value":3}]},
+                  {"ruleName":"停用","enabled":false,"priority":99},
+                  {"ruleName":"优先","priority":9,"conditionRoot":{"type":"group","op":"OR","children":[
+                   {"type":"leaf","leftOperand":{"kind":"REFERENCE","refId":14,"refType":"VARIABLE","code":"amount","label":"金额"},
+                     "operator":">","rightOperand":{"kind":"LITERAL","value":10}},
+                   {"type":"leaf","varCode":"amount","operator":"<","value":0}]}}]}
+                """;
+        var frame = traced("RULE_SET","_ruleSetEval0=amount>10||amount<0;if(!_ruleSetEval0){_ruleSetEval1=amount>=3;}",12);
+        frame.getEvents().add(Map.of("type","RULE_SET_ITEM","evaluated",true,"hit",true));
+        var batch = new BatchTraceSummary();
+        batch.accept(result(frame),"RULE_SET",config,Map.of());
+        var root = first(batch.snapshot());
+        assertEquals(2,children(root).size());
+        var item = child(root,0);
+        assertEquals("优先",item.get("name"));
+        assertEquals(9,count(item,"priority"));
+        var tree = (Map<?,?>)item.get("predicate");
+        assertEquals("OR",tree.get("op"));
+        assertEquals(10,count(child(tree,0),"threshold"));
+        assertEquals("次级",child(root,1).get("name"));
+        assertEquals(1,count(child(root,1),"skip"));
+    }
+
+    @Test public void matrixRatesExcludeFailuresAndKeepMissingEvidenceSeparate() {
+        var batch = new BatchTraceSummary();
+        String config = """
+             {"rowHeaders":["A"],"colHeaders":[6,12],"cells":[[0,2]]}
+             """;
+        for (int value : List.of(3,8,0,12)) {
+            var frame = traced("CROSS","if(amount>5){out=0;}else if(amount>1){out=2;}",value);
+            if (value==12) frame.setStatus("FAILED");
+            batch.accept(result(frame),"CROSS",config,Map.of());
+        }
+        var root = first(batch.snapshot());
+        assertEquals(3,count(root,"success"));
+        assertEquals(2,count(root,"located"));
+        assertEquals(1,count(root,"unmatched"));
+        assertEquals(2,count(child(root,0),"hit"));
+        assertEquals(1,count(child(root,0),"landed"));
+        assertEquals(0,count(child(root,0),"configured"));
+    }
+
+    @Test public void scriptOnlyRetainsConfirmedPositionAndOperationNotRuntimeOrLiteral() {
+        var batch = new BatchTraceSummary();
+        batch.accept(result(traced("SCRIPT","if(amount>995){limit=123456;}",998)),"SCRIPT",null,Map.of());
+        var root = first(batch.snapshot());
+        var gate = child(root,0);
+        assertEquals("判断",gate.get("operation"));
+        assertEquals("amount",gate.get("identifier"));
+        assertEquals(">",gate.get("operator"));
+        assertFalse(root.toString().contains("123456"));
+        assertFalse(root.toString().contains("998"));
+        assertFalse(root.toString().contains("995"));
+    }
+
+    @Test public void routeStageReportsFailureEvenWhenTheFirstConditionSucceeded() {
+        var batch = new BatchTraceSummary();
+        var result = new RuleResult();
+        result.setTraces(List.of(
+                Map.of("traceKind","EXPERIMENT","stage","ROUTE","status","SUCCESS","experimentId",1),
+                Map.of("traceKind","EXPERIMENT","stage","ROUTE","status","FAILED","experimentId",1)));
+        batch.accept(result,"EXPERIMENT",null,Map.of());
+        var route = child(first(batch.snapshot()),0);
+        assertEquals(1,count(route,"calls"));
+        assertEquals(1,count(route,"failed"));
+        assertEquals(0,count(route,"success"));
     }
 
     @Test public void tableCountsMatchedCallsIndependentlyFromTheNumberOfMatchedRows() {

@@ -1,0 +1,89 @@
+.file-client {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  color: var(--el-text-color-primary);
+  background: var(--el-bg-color);
+  container: files / inline-size;
+  font-size: 13px;
+}
+.file-tools { flex-shrink: 0; margin: 0; padding: 8px 0 12px; }
+.file-tools :deep(.el-form) { min-width: 0; }
+.file-tools :deep(.el-input) { max-width: 100%; }
+.file-tools :deep(.el-form-item) { max-width: 100%; }
+.file-tools :deep(.el-button .el-icon) { margin-right: 4px; }
+.location, nav, .transfer, footer, .actions, .file-name, nav button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.location { flex-wrap: wrap; padding: 12px 0; }
+nav { flex: 1 1 160px; flex-wrap: wrap; color: var(--el-text-color-placeholder); }
+nav button, .file-name {
+  border: 0;
+  padding: 4px;
+  background: transparent;
+  color: var(--el-text-color-regular);
+  cursor: pointer;
+  font: inherit;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+nav button:last-child, .file-name { font-weight: 500; color: var(--el-text-color-primary); }
+nav button:hover, .file-name:hover { color: var(--tianshu-primary-text); }
+.file-order { width: 112px; }
+.entries, .file-state {
+  flex: 1 1 auto;
+  overflow: auto;
+  min-height: 144px;
+  border: 1px solid var(--el-border-color-lighter);
+  border-radius: 8px;
+}
+.file-state { display: grid; align-content: center; justify-items: center; gap: 12px; color: var(--el-text-color-secondary); }
+.file-state .el-icon { color: var(--tianshu-primary-text); font-size: 32px; }
+.file-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 88px 142px 120px;
+  gap: 12px;
+  align-items: center;
+  padding: 8px 16px;
+  border-bottom: 1px solid var(--el-border-color-extra-light);
+}
+.file-row:not(.headings):hover, .file-row:focus-within { background: var(--el-fill-color-light); }
+.headings { position: sticky; top: 0; z-index: 1; background: var(--el-fill-color-light); font-weight: 600; }
+.bytes, .date, footer { color: var(--el-text-color-regular); font-size: 12px; font-variant-numeric: tabular-nums; }
+.file-name span, .transfer span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.file-name .el-icon { flex: none; font-size: 20px; color: var(--el-text-color-secondary); }
+.folder .el-icon { color: var(--tianshu-primary-text); }
+.actions { justify-content: flex-end; }
+.actions :deep(.el-button + .el-button) { margin-left: 0; }
+.headings span:last-child { text-align: right; padding-right: 8px; }
+footer { justify-content: space-between; }
+footer { flex-wrap: wrap; padding: 12px 0; }
+.tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(150px, 100%), 1fr)); gap: 12px; padding: 12px; align-content: start; }
+.tiles .file-row { display: flex; flex-direction: column; gap: 8px; padding: 12px; border: 1px solid var(--el-border-color-lighter); border-radius: 8px; }
+.tiles .file-name { flex-direction: column; width: 100%; }
+.tiles .file-name span { max-width: 100%; }
+.tiles .file-name .el-icon { font-size: 36px; }
+.tiles .actions { width: 100%; }
+.tiles .date { display: none; }
+.transfer { padding: 8px 12px; background: var(--el-fill-color-light); flex-wrap: wrap; }
+.transfer .el-progress { flex: 1 1 160px; }
+.drop-layer { position: absolute; inset: 0; z-index: 2; pointer-events: none; display: grid; place-items: center; background: var(--tianshu-primary-soft-bg); border: 2px dashed var(--tianshu-primary-text); border-radius: 8px; }
+.preview { display: grid; gap: 16px; overflow-wrap: anywhere; min-width: 0; }
+.preview pre { white-space: pre-wrap; word-break: break-all; margin: 0; max-height: 58vh; overflow: auto; padding: 16px; background: var(--el-fill-color-light); }
+.preview img { max-width: 100%; max-height: 58vh; margin: auto; }
+.preview iframe { width: 100%; height: 58vh; border: none; }
+@container files (max-width: 660px) {
+  .file-row { grid-template-columns: minmax(0,1fr) 76px 76px; gap: 8px; padding: 8px; }
+  .date, .actions .quick-preview { display: none; }
+  .location nav { flex-basis: calc(100% - 56px); }
+}
+@container files (max-width: 420px) {
+  .file-row { grid-template-columns: minmax(0,1fr) 72px; }
+  .bytes { display: none; }
+}

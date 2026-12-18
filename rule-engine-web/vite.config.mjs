@@ -85,6 +85,10 @@ export default defineConfig(({ mode, command }) => {
       },
       viteStaticCopy({
         targets: [
+          ...['cmaps', 'standard_fonts', 'wasm'].map(dir => ({
+            src: normalizePath(path.resolve(projectRoot, 'node_modules/pdfjs-dist', dir)),
+            dest: 'vendor/pdfjs'
+          })),
           {
             src: normalizePath(path.resolve(projectRoot, 'node_modules/vditor/dist')),
             dest: 'vendor/vditor'
@@ -106,6 +110,12 @@ export default defineConfig(({ mode, command }) => {
       port: Number(env.VITE_PORT || 9090),
       strictPort: true,
       proxy: {
+        // MCP 同源校验和 Office WebSocket 都需要保留浏览器的 Host。
+        '/api/rule/ai/': {
+          target: env.VITE_DEV_PROXY || `http://localhost:${env.SERVER_PORT || 8080}`,
+          ws: true,
+          changeOrigin: false
+        },
         '/api': {
           target: env.VITE_DEV_PROXY || `http://localhost:${env.SERVER_PORT || 8080}`,
           changeOrigin: true

@@ -238,6 +238,122 @@ test('复杂评分卡 · 16 项明细只有一项命中时只将该项代入公�
   harness.assertClean()
 })
 
+test('规则集命中统计 · 规则集与内部规则复用批量追踪树，按原查询范围定位不同调用', async ({ page }, info) => {
+  const data = createOperationsApiData()
+  const stats = data.get('/api/rule/log/rule-set-stats')
+  const original = stats.ruleSets[0]
+  const key = 'ID:9007199254740993'
+  Object.assign(original, { traceKey: key, items: [
+    { ruleName: '年龄判断', ruleCode: 'AGE', itemKey: 'a'.repeat(64), evaluationCount: 10, hitCount: 8, hitRate: 0.8 },
+  ] })
+  stats.ruleSets.push({ ...original, traceKey: 'ID:11', ruleName: '二次审核', ruleCode: 'review', items: [] })
+  const queries = []
+  data.set('/api/rule/log/71', data.get('/api/rule/log/list').records[0])
+  data.set('/api/rule/log/rule-set-stats', ({ url }) => {
+    queries.push(Object.fromEntries(url.searchParams))
+    return stats
+  })
+  const requests = []
+  data.set('/api/rule/log/rule-set-trace', ({ url }) => {
+    const params = Object.fromEntries(url.searchParams)
+    requests.push(params)
+    const item = Boolean(params.itemKey)
+    const empty = params.traceKey === 'ID:11'
+    const children = ['自动审批', '人工复核'].map((site, i) => ({
+      pathId: 'node' + i, name: '风险规则集', ruleId: key.slice(3), ruleVersion: 3, revisionId: 12 + i,
+      site, modelType: 'RULE_SET', kind: 'rule', calls: 5, rootCount: 4, success: 5, failed: 0, focused: !item,
+      matchedCalls: 4, noHitCalls: 1, durationSamples: 5, avgMs: 3.2, p95Ms: 6, p99Ms: 6,
+      children: [{ pathId: 'child' + i, name: '年龄判断', kind: 'item', calls: 5, rootCount: 4,
+        evaluated: 5, hit: 4, miss: 1, skip: 0, unknown: 0, hitRoots: 3, focused: item, children: [] }],
+    }))
+    const score = { pathId: 'score', kind: 'rule', modelType: 'SCORE_ADV', name: '综合行为评分', site: '额度核定',
+      ruleVersion: 3, revisionId: 2, success: 4, failed: 0, calls: 4, rootCount: 4, durationSamples: 4, avgMs: 7.5, p95Ms: 13, p99Ms: 13,
+      initialScore: 300, scoreCount: 4, avgScore: 350, scoreMedian: 345, scoreP95: 380,
+      scoreBins: [2,0,0,1,0,1].map((count,k) => ({ label: '[' + (330 + k*10) + ', ' + (340 + k*10) + ')', count })),
+      children: ['偿付能力','履约记录'].map((name,i) => ({
+        pathId: 'g' + i, name, kind: 'group', calls: 4, rootCount: 4, weight: i ? 1 : 0.5,
+        children: [{ pathId: 'd' + i, name: i ? '逾期次数' : '月收入', kind: 'dimension', calls: 4, rootCount: 4,
+          scoreCount: 4, avgScore: i ? 10 : 40, weight: i ? 1 : 2, children: (i ? [0] : [10000,5000,3000]).map((threshold,j) => ({
+            pathId: 'b' + i + j, name: '档位 ' + (j+1), kind: 'band', calls: 4-j, rootCount: 4-j, evaluated: 4-j, skip: j, hit: i || j === 2 ? 2 : 1,
+            points: i ? 20 : [60,40,30][j], conditions: [{ field: { kind: 'REFERENCE', refType: 'VARIABLE', refId: i+1,
+              valueType: 'NUMBER', code: i ? 'overdue' : 'income', label: i ? '逾期次数' : '月收入', resolvedVersion: 2 },
+            operator: i ? '==' : '>=', threshold }], children: [],
+          })) }],
+      })) }
+    const timeline = { recent: [{ id: '71', createTime: '2026-07-23 12:30:00', success: true, calls: 2, durationMs: 6 }],
+      trend: { '2026-07-23': { calls: 2, roots: 1, failedRoots: 0 }, '2026-07-24': { calls: 3, roots: 3, failedRoots: 0 } } }
+    return {
+      root: { executions: empty ? 0 : 8, childCalls: 14, success: 8, failed: 0, avgMs: 20, p95Ms: 27 },
+      coverage: { ready: empty ? 0 : 8, noTrace: 0, invalid: 0, truncated: 0, pending: 0 },
+      activity: empty ? {} : { node0: timeline, node1: timeline, score: { ...timeline, trend: { '2026-07-23': { calls: 4, roots: 4, failedRoots: 0 } } } },
+      rootPaths: empty ? [] : [{ pathId: 'root', kind: 'rule', name: '授信流程', modelType: 'FLOW', calls: 8, rootCount: 8, children: [...children, score] }],
+    }
+  })
+  const harness = await install(page, data)
+  await page.setViewportSize({ width: 1600, height: 1040 })
+  await page.goto(origin + '/#/log')
+  await page.getByRole('tab', { name: '规则集命中统计' }).click()
+  const panel = page.locator('.rule-set-stats')
+  const row = name => panel.getByRole('row').filter({ hasText: name }).last()
+  const open = name => row(name).getByRole('button', { name: '执行追踪树', exact: true }).click()
+  const drawer = page.getByRole('dialog', { name: '执行追踪树', exact: true })
+  await expect(panel.getByRole('button', { name: '执行追踪树', exact: true })).toHaveCount(2)
+  expect(requests).toHaveLength(0)
+  await panel.screenshot({ path: info.outputPath('rule-set-list.png'), animations: 'disabled' })
+  const applied = queries.at(-1)
+  const filter = panel.getByPlaceholder('全部规则集')
+  await filter.fill('未提交的新筛选')
+  await filter.press('Tab')
+  await expect(filter).toHaveValue('未提交的新筛选')
+  await open('风险规则集')
+  await expect(drawer.locator('.batch-trace .node-select[aria-current=true]')).toHaveAttribute('data-path', 'node0')
+  await expect(drawer.locator('.trace-detail')).toContainText('自动审批')
+  expect(requests[0]).toEqual({ ...applied, traceKey: key })
+  await drawer.getByRole('button', { name: /下一处匹配/ }).click()
+  await expect(drawer.locator('.trace-detail')).toContainText('人工复核')
+  await expect(drawer.locator('.breadcrumb')).toHaveCSS('border-radius', '0px')
+  await drawer.screenshot({ path: info.outputPath('rule-set-trace.png'), animations: 'disabled' })
+  await expect(drawer.locator('.trace-rate')).toHaveText('80%')
+  await drawer.getByRole('button', { name: '时段趋势' }).click()
+  await expect(drawer.locator('.trend-bars')).toHaveText(['2', '3'])
+  await drawer.getByRole('button', { name: '执行明细' }).click()
+  await drawer.getByRole('button', { name: '查看日志' }).click()
+  const detail = page.getByRole('dialog', { name: '日志详情' })
+  await expect(detail).toContainText('trace_rule_001')
+  await page.keyboard.press('Escape')
+  await expect(detail).toBeHidden()
+  await drawer.locator('[data-path="score"]').click()
+  await expect(drawer.locator('.score-bins > div')).toHaveCount(6)
+  await expect(drawer.locator('.score-table .content-ref').first()).toContainText('月收入')
+  await expect(drawer.locator('.score-condition').last()).toContainText('= 0')
+  await expect(drawer.locator('.score-formula')).toContainText('≈ 350')
+  await drawer.screenshot({ path: info.outputPath('trace-score.png'), animations: 'disabled' })
+  const download = page.waitForEvent('download')
+  await drawer.getByRole('button', { name: '导出统计' }).click()
+  expect((await download).suggestedFilename()).toBe('执行追踪统计.csv')
+  await page.setViewportSize({ width: 390, height: 844 })
+  await expect.poll(() => drawer.locator('.rule-trace-content').evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1)
+  await drawer.screenshot({ path: info.outputPath('trace-mobile.png'), animations: 'disabled' })
+  await drawer.locator('.trace-detail').scrollIntoViewIfNeeded()
+  await drawer.locator('.trace-detail').screenshot({ path: info.outputPath('trace-mobile-score.png'), animations: 'disabled' })
+  await page.setViewportSize({ width: 1600, height: 910 })
+  await page.keyboard.press('Escape')
+  await expect(drawer).toBeHidden()
+  await row('风险规则集').locator('.el-table__expand-icon').click()
+  await open('年龄判断')
+  await expect(drawer.locator('.node-select[aria-current=true]')).toHaveAttribute('data-path', 'child0')
+  await expect(drawer.locator('.trace-detail')).toContainText('命中率 80%')
+  expect(requests[1]).toEqual({ ...applied, traceKey: key, itemKey: 'a'.repeat(64) })
+  await page.keyboard.press('Escape')
+  await expect(drawer).toBeHidden()
+  await open('二次审核')
+  await expect(drawer).toContainText('没有执行记录')
+  await expect(drawer.locator('.node-select')).toHaveCount(0)
+  await expect(drawer).not.toContainText('年龄判断')
+  expect(requests[2].traceKey).toBe('ID:11')
+  harness.assertClean()
+})
+
 test('业务预览 · 从规则版本抽屉切换两版脚本', async ({ page }) => {
   const data = createDocsApiData()
   const rule = data.get('/api/rule/definition/list').records[0]

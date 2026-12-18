@@ -443,6 +443,14 @@ public class RuleExecutionLogService extends ServiceImpl<RuleExecutionLogMapper,
                 ruleCode, startTime, endTime);
     }
 
+    /** 与命中列表使用相同的项目筛选及授权范围，只查所选统计行对应的执行。 */
+    public Map<String,Object> ruleSetTrace(String projectCode, String projectName, String ruleCode,
+            LocalDateTime startTime, LocalDateTime endTime, String traceKey, String itemKey) {
+        ProjectFilterService.ProjectMatches projects = projectFilterService.resolve(null, projectName);
+        return statistics.trace(projectCode, projects.isActive() ? projects.getProjectCodes() : null,
+                ruleCode, startTime, endTime, traceKey, itemKey);
+    }
+
     /**
      * 检查查询参数是否包含有效文字。
      *

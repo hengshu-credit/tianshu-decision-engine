@@ -169,6 +169,15 @@ public final class EngineSftpAccounts {
     public enum AuthMode { CONSOLE_PASSWORD, INDEPENDENT_PASSWORD, PUBLIC_KEY }
     /** 限定 SFTP 账户读写权限上限，实际文件操作还需核对控制台授权。 */
     public enum AccessMode { READ_WRITE, READ_ONLY, SUSPENDED }
+
+    /** 控制台通过服务通道访问个人 AI 文件时也必须遵守 SFTP 的开通、停用及只读设置。 */
+    public boolean permitsPersonalFiles(long accountId, boolean write) {
+        return Boolean.TRUE.equals(db.queryForObject("""
+                SELECT EXISTS(SELECT 1 FROM engine_sftp_account s JOIN console_user u ON u.id=s.account_id
+                  WHERE u.id=? AND u.status=1 AND u.registration_status='ACTIVE' AND u.merged_into_user_id IS NULL
+                    AND (s.access_mode='READ_WRITE' OR (?=0 AND s.access_mode='READ_ONLY')))
+                """, Boolean.class, accountId, write ? 1 : 0));
+    }
     /**
      * 提供管理页所需的账户状态，避免返回凭据内容。
      *

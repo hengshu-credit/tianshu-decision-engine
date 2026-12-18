@@ -1,0 +1,41 @@
+html.ts-choosing,
+html.ts-choosing * {
+  cursor: crosshair !important;
+  user-select: none !important;
+}
+.ts-pick-box,
+.ts-pick-tip {
+  position: fixed;
+  pointer-events: none;
+  z-index: 2147483646;
+}
+.ts-pick-box {
+  outline: 2px solid var(--el-color-primary);
+  background: color-mix(in srgb, var(--el-color-primary) 18%, transparent);
+  border-radius: 4px;
+  box-sizing: border-box;
+}
+.ts-pick-tip {
+  z-index: 2147483647;
+  background: var(--tianshu-brand-background);
+  color: var(--tianshu-brand-foreground);
+  font-size: 12px;
+  line-height: 18px;
+  padding: 5px 9px;
+  border-radius: 5px;
+  max-width: 300px;
+  box-shadow: var(--tianshu-shadow-medium);
+  overflow-wrap: anywhere;
+}
+.ts-pick-tip:empty,
+.ts-pick-box:not([style]) {
+  display: none;
+}
+html.ts-choosing [data-ai-picker-toolbar] button,
+html.ts-choosing [data-ai-picker-toolbar] button * {
+  cursor: pointer !important;
+}
+html.ts-choosing, html.ts-choosing * { touch-action:none; }
+.ts-pick-box.is-range { outline:1px dashed var(--el-color-primary); border-radius:0; background:color-mix(in srgb,var(--el-color-primary) 7%,transparent); }
+.ts-pick-marks, .ts-pick-marks i { position:fixed; pointer-events:none; z-index:2147483645; }
+.ts-pick-marks i { outline:1px solid var(--el-color-primary); background:color-mix(in srgb,var(--el-color-primary) 9%,transparent); }

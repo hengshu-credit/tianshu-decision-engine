@@ -14,19 +14,20 @@ function sessionStorageRef() {
   }
 }
 
-// 台账子页签由同一个页面承载；项目、事件筛选和其他查询参数仍区分工作区。
-function ledgerTabKey(fullPath) {
-  if (typeof fullPath !== 'string' || !fullPath.startsWith('/ledger?')) return fullPath
-  const params = new URLSearchParams(fullPath.slice('/ledger?'.length))
+// 同一页面的内部页签复用工作区和缓存，独立路由、项目和其他筛选仍隔离。
+function sectionKey(fullPath) {
+  if (typeof fullPath !== 'string' || !/^\/(ledger|sftp)\?/.test(fullPath)) return fullPath
+  const path = fullPath.split('?')[0]
+  const params = new URLSearchParams(fullPath.slice(path.length + 1))
   params.delete('tab')
   const search = params.toString()
-  return search ? '/ledger?' + search : '/ledger'
+  return search ? path + '?' + search : path
 }
 
 function workspaceTabKey(tab) {
   const path = tab && typeof tab.path === 'string' ? tab.path : ''
   if (/^\/designer\/(?!expression\/)[^/]+\/[^/]+$/.test(path)) return path
-  return ledgerTabKey(tab && tab.fullPath)
+  return sectionKey(tab && tab.fullPath)
 }
 
 function workspaceViewKey(fullPath) {
@@ -34,7 +35,7 @@ function workspaceViewKey(fullPath) {
   const path = value.split('?')[0]
   return /^\/designer\/(?!expression\/)[^/]+\/[^/]+$/.test(path)
     ? path
-    : ledgerTabKey(value)
+    : sectionKey(value)
 }
 
 function uniqueTabs(tabs) {
@@ -90,7 +91,7 @@ const getters = {
   tabs: state => state.tabs,
   activePath: state => state.activePath,
   viewKey: state => fullPath =>
-    `${workspaceViewKey(fullPath)}::${state.refreshVersions[ledgerTabKey(fullPath)] || 0}`
+    `${workspaceViewKey(fullPath)}::${state.refreshVersions[sectionKey(fullPath)] || 0}`
 }
 
 const mutations = {
@@ -126,7 +127,7 @@ const mutations = {
     state.activePath = payload.nextPath
     const retained = {}
     payload.tabs.forEach(tab => {
-      const key = ledgerTabKey(tab.fullPath)
+      const key = sectionKey(tab.fullPath)
       if (state.refreshVersions[key]) {
         retained[key] = state.refreshVersions[key]
       }
@@ -137,7 +138,7 @@ const mutations = {
     if (!state.tabs.some(tab => tab.fullPath === fullPath)) return
     state.refreshVersions = {
       ...state.refreshVersions,
-      [ledgerTabKey(fullPath)]: (state.refreshVersions[ledgerTabKey(fullPath)] || 0) + 1
+      [sectionKey(fullPath)]: (state.refreshVersions[sectionKey(fullPath)] || 0) + 1
     }
   }
 }

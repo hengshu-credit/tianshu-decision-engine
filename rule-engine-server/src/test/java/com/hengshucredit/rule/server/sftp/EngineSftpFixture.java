@@ -26,6 +26,10 @@ public final class EngineSftpFixture implements AutoCloseable {
 
     public JdbcTemplate database() { return db; }
 
+    public SftpBrowser personalBrowser(com.hengshucredit.rule.server.security.ConsoleProjectAccess access) {
+        return new SftpBrowser(access, null, null, accounts, protection, nodeA, null, null, null);
+    }
+
     public EngineSftpFixture(Path root) throws Exception {
         TestSchemaTables.create(db, List.of("engine_sftp_account","engine_sftp_policy","engine_sftp_auth_state","rule_project_auth","console_user_project_permission","console_user_role","console_role_permission","console_user_permission_override"));
         db.update("INSERT INTO console_user(id,username,display_name,password_hash,project_access_mode) VALUES(7,'sender','上传方','unused','SELECTED')");

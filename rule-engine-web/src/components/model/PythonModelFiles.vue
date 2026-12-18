@@ -61,7 +61,12 @@
           <el-radio value="LOCAL">本地上传</el-radio><el-radio v-if="sftp" value="SFTP">内置 SFTP</el-radio>
         </el-radio-group></el-form-item>
         <el-form-item v-if="source === 'LOCAL'" label="文件"><input type="file" aria-label="选取文件内容" @change="uploadFile = $event.target.files?.[0]" /></el-form-item>
-        <el-form-item v-else label="SFTP 路径"><el-input v-model.trim="sftpPath" aria-label="SFTP 路径" placeholder="个人上传目录中的相对路径" /></el-form-item>
+        <el-form-item v-else label="SFTP 路径">
+          <el-input v-model.trim="sftpPath" aria-label="SFTP 路径" placeholder="个人上传目录中的相对路径">
+            <template #append><el-button @click="$refs.sftpDialog.open()">浏览文件</el-button></template>
+          </el-input>
+          <sftp-dialog ref="sftpDialog" @select="sftpPath = $event" />
+        </el-form-item>
         <el-progress v-if="uploading" :percentage="progress" />
         <el-alert v-if="uploadError" type="error" :closable="false" :title="uploadError" />
       </el-form>
@@ -88,6 +93,7 @@
 </template>
 
 <script>
+import SftpDialog from '@/components/sftp/SftpDialog.vue'
 import MonacoEditor from '@/components/MonacoEditor.vue'
 import MonacoDiffEditor from '@/components/rule/versionDiff/MonacoDiffEditor.vue'
 import PythonSnippetLibrary from './PythonSnippetLibrary.vue'
@@ -102,7 +108,7 @@ const validPath = value => typeof value === 'string' && value.length > 0 && valu
 const operationId = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), n => n.toString(16).padStart(2, '0')).join('')
 export default {
   name: 'PythonModelFiles',
-  components: { MonacoEditor, MonacoDiffEditor, PythonSnippetLibrary },
+  components: { SftpDialog, MonacoEditor, MonacoDiffEditor, PythonSnippetLibrary },
   props: {
     modelId: { type: [Number, String], required: true }, config: { type: Object, required: true }, draft: { type: Object, default: null },
     version: { type: [Number, String], default: null }, projectId: { type: [Number, String], default: null }, editable: Boolean, sftp: Boolean,

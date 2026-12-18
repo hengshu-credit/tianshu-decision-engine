@@ -101,6 +101,21 @@ public class ExecutionLogController {
         return ApiResponse.ok(logService.ruleSetStats(projectCode, projectName, ruleCode, startTime, endTime));
     }
 
+    /** 使用列表返回的统计键和原查询条件还原已授权的执行路径，包含实际子规则、修订和调用次数。 */
+    @GetMapping("/rule-set-trace")
+    @RequirePermission("log:view")
+    public ApiResponse<Map<String, Object>> ruleSetTrace(
+            @RequestParam String traceKey,
+            @RequestParam(required = false) String itemKey,
+            @RequestParam(required = false) String projectCode,
+            @RequestParam(required = false) String projectName,
+            @RequestParam(required = false) String ruleCode,
+            @RequestParam(required = false) @DateTimeFormat(pattern = "yyyy-MM-dd HH:mm:ss") LocalDateTime startTime,
+            @RequestParam(required = false) @DateTimeFormat(pattern = "yyyy-MM-dd HH:mm:ss") LocalDateTime endTime) {
+        return ApiResponse.ok(logService.ruleSetTrace(projectCode, projectName, ruleCode,
+                startTime, endTime, traceKey, itemKey));
+    }
+
     /**
      * 仅基于历史日志离线回溯，不写入新的执行日志、来源日志或计费记录。需 {@code log:view} 权限。
      *

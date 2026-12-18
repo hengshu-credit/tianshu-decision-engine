@@ -140,6 +140,11 @@ public class RuleSetCompiler implements RuleCompiler {
         return entries;
     }
 
+    /** 追踪中的 _ruleSetEval 下标对应的配置行下标。与编译共用启用判断、优先级和同优先级顺序。 */
+    public List<Integer> executionOrder(JSONArray rules) {
+        return normalizeRules(rules).stream().map(entry -> entry.order - 1).toList();
+    }
+
     /**
      * 验证命中列表的输出字段，要求绑定可用的 LIST 变量或数据对象字段。
      *

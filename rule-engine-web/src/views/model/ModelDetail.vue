@@ -977,6 +977,7 @@
         </div>
       </template>
     </el-dialog>
+    <sftp-dialog ref="sftpDialog" title="从内置 SFTP 替换模型" @select="handleReplaceFile(null, $event)" @cancel="replaceImpactToken = ''" />
     <model-impact-dialog
       v-if="model.id"
       v-model="impactVisible"
@@ -989,6 +990,7 @@
 </template>
 
 <script>
+import SftpDialog from '@/components/sftp/SftpDialog.vue'
 import { DEFAULT_TABLE_PAGE_SIZE } from '@/constants/pagination'
 import ResourceWorkspaceDrawer from '@/components/common/ResourceWorkspaceDrawer.vue'
 import { pageTabState } from '@/mixins/pageTabState'
@@ -1159,7 +1161,7 @@ export default {
       ElIconDelete: markRaw(ElIconDelete),
     }
   },
-  components: { ResourceWorkspaceDrawer, ResourceTestCases, DismissibleGuidance, VersionSnapshotPanel,
+  components: { SftpDialog, ResourceWorkspaceDrawer, ResourceTestCases, DismissibleGuidance, VersionSnapshotPanel,
     ResourceVersionManager,
     ResourcePicker,
     OperandPicker,
@@ -1481,9 +1483,7 @@ export default {
       this.replaceImpactToken = impactToken
       this.impactVisible = false
       if (this.replaceFromSftp) {
-        const result = await this.$prompt('填写个人上传目录中的文件路径', '从内置 SFTP 替换模型', { inputPattern: /\S/, inputErrorMessage: '请填写路径' }).catch(() => null)
-        if (result) await this.handleReplaceFile(null, result.value.trim())
-        else this.replaceImpactToken = ''
+        this.$refs.sftpDialog.open()
       } else this.$refs.replaceFile.click()
     },
     async handleReplaceFile(event, sftpPath) {

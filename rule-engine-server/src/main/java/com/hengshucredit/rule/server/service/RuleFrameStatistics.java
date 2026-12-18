@@ -104,6 +104,7 @@ final class RuleFrameStatistics {
             Map<String, Object> row = new LinkedHashMap<>();
             row.put("kind", key.kind());
             row.put("key", key.rule());
+            if ("ITEM".equals(key.kind())) row.put("itemKey", key.item());
             row.put("ruleId", id);
             row.put("ruleCode", code);
             row.put("ruleName", name);

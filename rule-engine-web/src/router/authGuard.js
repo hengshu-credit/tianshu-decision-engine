@@ -79,6 +79,7 @@ export function createConsoleAuthGuard(loadConfig, loadCurrentUser, isCurrentNav
     if (configLoaded && !loginEnabled) {
       setPermissionEnforcement(false)
       clearCurrentUser()
+      if (to.path === '/ai') return next({ path: '/no-permission', replace: true })
       return next()
     }
     setPermissionEnforcement(true)

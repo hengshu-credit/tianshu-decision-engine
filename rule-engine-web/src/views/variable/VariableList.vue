@@ -1255,7 +1255,13 @@
               :vars="listReferenceOptions" :allowed-kinds="['REFERENCE']" expected-type="STRING"
               placeholder="选择提供文件路径的字段" @input="form.sftpPathOperand = $event" />
             <template v-else>
-              <el-input v-model="form.sftpRemotePath" placeholder="/contracts/${customerId}/contract.pdf" />
+              <el-input v-model="form.sftpRemotePath" placeholder="/contracts/${customerId}/contract.pdf">
+                <template v-if="canPickSftp" #append><el-button @click="$refs.sftpDialog.open()">浏览文件</el-button></template>
+              </el-input>
+              <sftp-dialog v-if="canPickSftp" ref="sftpDialog" title="选择 SFTP 变量文件" :source="form.sftpDatasourceId"
+                :require-project="form.sftpDatasourceId === 'ENGINE'"
+                :project-id="form.sftpDatasourceId === 'ENGINE' && form.scope === 'PROJECT' ? form.projectId : null"
+                @select="form.sftpRemotePath = $event" />
               <div class="field-help">支持 $.field 或 ${field} 引用请求参数；上游外数返回完整文件路径时请选择“引用字段”。</div>
             </template>
           </el-form-item>
@@ -2235,6 +2241,7 @@ import { DEFAULT_TABLE_PAGE_SIZE } from '@/constants/pagination'
 import { pageTabState } from '@/mixins/pageTabState'
 import { reservedCodeRule, reservedCodeError } from '@/utils/reservedContentCode'
 import ExampleValueEditor from '@/components/test/ExampleValueEditor.vue'
+import SftpDialog from '@/components/sftp/SftpDialog.vue'
 import MockRulesPanel from '@/components/test/MockRulesPanel.vue'
 import ResourceTestCases from '@/components/common/ResourceTestCases.vue'
 import DismissibleGuidance from '@/components/common/DismissibleGuidance.vue'
@@ -2695,7 +2702,7 @@ export default {
       fieldTabs,
     }
   },
-  components: { ExampleValueEditor, MockRulesPanel, ResourceTestCases, DismissibleGuidance,
+  components: { SftpDialog, ExampleValueEditor, MockRulesPanel, ResourceTestCases, DismissibleGuidance,
     SourceSummaryCard, ProjectResourceSelect, GovernancePublishAction,
     GovernanceResourceStatus,
     ApiSourceBinding,
@@ -2770,6 +2777,14 @@ export default {
     },
   },
   computed: {
+    canPickSftp() {
+      const id = this.form.sftpDatasourceId
+      if (!id) return false
+      if (id !== 'ENGINE') return hasPermission('sftp:download')
+      return this.form.scope === 'PROJECT'
+        ? Boolean(this.form.projectId && hasPermission('builtin-sftp:download', this.form))
+        : hasPermission('builtin-sftp:download')
+    },
     engineSftpOptions() {
       return [...(hasPermission('builtin-sftp:view', { scope: 'GLOBAL' }) ? [{ id: 'ENGINE', name: '引擎内置 SFTP' }] : []), ...this.sourceCatalog.sftpOptions]
     },

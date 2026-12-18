@@ -22,6 +22,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.function.BiPredicate;
+import java.util.function.BiConsumer;
 
 /** 一个批次一个实例，按行消费引擎刚产生的帧。仅保留结构身份、计数和数值分布。 */
 public final class BatchTraceSummary {
@@ -37,18 +38,27 @@ public final class BatchTraceSummary {
     private int observations, distinctSamples;
 
     private final BiPredicate<Map<?, ?>, Map<?, ?>> focus;
+    private final BiConsumer<String,Boolean> onReach;
 
     public BatchTraceSummary() { this(null); }
 
     /** 复用同一棵树定位统计行。第二个参数为空表示当前规则帧，否则表示该帧的规则项事件。 */
-    public BatchTraceSummary(BiPredicate<Map<?, ?>, Map<?, ?>> focus) { this.focus = focus; }
+    public BatchTraceSummary(BiPredicate<Map<?, ?>, Map<?, ?>> focus) { this(focus, null); }
+
+    /** 日志查询可按同一条路径收集时段与明细索引。批量测试不保留单笔轨迹。 */
+    public BatchTraceSummary(BiPredicate<Map<?, ?>, Map<?, ?>> focus, BiConsumer<String,Boolean> onReach) {
+        this.focus = focus;
+        this.onReach = onReach;
+    }
 
     /** 每次调用代表一笔独立订单，业务流水、输入、表达式值、报文和脚本文本不进入汇总。 */
     public void accept(RuleResult result, String modelType, String modelJson, Map<String, Object> input) {
         executions++;
         observations = 0;
         if (result == null || !result.isSuccess()) failed++;
-        if (result != null && result.getExecuteTimeMs() >= 0) elapsed.add(result.getExecuteTimeMs());
+        if (result != null && result.getExecuteTimeMs() >= 0 && !"NO_ROUTE".equals(result.getExecutionStatus())) {
+            elapsed.add(result.getExecuteTimeMs());
+        }
         List<Object> traces = result == null ? null : result.getTraces();
         if (traces == null || traces.isEmpty()) {
             noTrace++;
@@ -176,6 +186,8 @@ public final class BatchTraceSummary {
             var bins = new TreeMap<Double,Integer>();
             double width = Math.max(1, Math.ceil((frequencies.lastKey() - frequencies.firstKey()) / 10));
             frequencies.forEach((v,n) -> bins.merge(Math.floor(v / width) * width, n, Integer::sum));
+            double first = bins.firstKey(), last = bins.lastKey();
+            for (int i = 1; i <= 10 && first + i * width < last; i++) bins.putIfAbsent(first + i * width, 0);
             data.put("scoreBins", bins.entrySet().stream().map(e -> Map.of("label",
                     "[" + e.getKey() + ", " + (e.getKey() + width) + ")", "count", e.getValue())).toList());
         }
@@ -187,6 +199,7 @@ public final class BatchTraceSummary {
         final String name;
         final Map<Key,Node> children = new LinkedHashMap<>();
         final Map<String,Object> extra = new LinkedHashMap<>();
+        List<Map<String,Object>> ruleItems = List.of();
         final Distribution duration = new Distribution();
         final Distribution scores = new Distribution();
         int calls, rootCount, hitRoots, hit, miss, skip, unknown, success, errors;
@@ -199,6 +212,11 @@ public final class BatchTraceSummary {
         }
 
         void reach() {
+            reach(null);
+        }
+
+        void reach(Boolean decision) {
+            if (onReach != null) onReach.accept(pathId, decision);
             calls++;
             if (lastRoot != executions) {
                 rootCount++;
@@ -216,7 +234,7 @@ public final class BatchTraceSummary {
 
         void decision(Object evaluated, Object value) {
             if (Boolean.FALSE.equals(evaluated)) { skip++; return; }
-            if (value instanceof Boolean || Boolean.TRUE.equals(evaluated)) reach();
+            if (value instanceof Boolean || Boolean.TRUE.equals(evaluated)) reach(value instanceof Boolean b ? b : null);
             if (Boolean.TRUE.equals(value)) {
                 hit++;
                 if (lastHit != executions) { hitRoots++; lastHit = executions; }
@@ -269,7 +287,7 @@ public final class BatchTraceSummary {
         boolean wrapper = "EXPERIMENT".equals(frame.get("traceKind")) || "EXPERIMENT_GROUP".equals(frame.get("traceKind"));
         var key = new Key("rule", "root", text(frame.get("experimentId")), null, text(frame.get("configDigest")),
                 null, "EXPERIMENT", null);
-        var root = node(null, key, "分流实验");
+        var root = node(null, key, first(frame.get("experimentName"),"分流实验"));
         root.status(result.isSuccess() ? "SUCCESS" : "FAILED", result.getExecuteTimeMs());
         ready++;
         var seen = new Instances();
@@ -277,6 +295,11 @@ public final class BatchTraceSummary {
             experimentGroup(root,frame,traces,seen);
             return;
         }
+        boolean routeFailure = traces.stream().map(BatchTraceSummary::frame).anyMatch(t ->
+                "ROUTE".equals(t.get("stage")) && "FAILED".equals(t.get("status"))
+                && java.util.Objects.equals(key.ruleId(),text(t.get("experimentId")))
+                && java.util.Objects.equals(key.digest(),text(t.get("configDigest"))));
+        if (routeFailure) part(root,"stage","ROUTE","分流条件").status("FAILED", null);
         for (Object entry : traces) {
             var group = frame(entry);
             if (!java.util.Objects.equals(key.ruleId(),text(group.get("experimentId")))
@@ -309,7 +332,7 @@ public final class BatchTraceSummary {
         if (stage.lastRoot != executions) stage.reach();
         String group = text(frame.get("groupId"));
         var variant = part(stage,"variant",group,group == null ? "分组未记录" : first(frame.get("groupName"),"实验组 " + group));
-        variant.status(frame.get("status"),null);
+        variant.status(frame.get("status"),frame.get("durationMs"));
         if (frame.get("ratio") instanceof Number ratio) variant.extra.put("ratio",ratio);
         for (var child : children) rule(variant,child,null,null,null,1,seen);
     }
@@ -343,6 +366,18 @@ public final class BatchTraceSummary {
                 digest == null && model != null ? Sha256Digests.text(model) : null);
         var current = node(parent, key, first(f.get("ruleName"),f.get("ruleCode"), parent == null ? "根规则" : "子规则"));
         current.status(f.get("status"),f.get("durationMs"));
+        if ("RULE_SET".equals(type) && current.calls == 1 && model != null) {
+            var config = modelSnapshot(model);
+            if (config.containsKey("rules")) {
+                current.extra.put("hitPolicy", "PARALLEL".equalsIgnoreCase(text(config.get("executionMode"))) ? "PARALLEL" : "SERIAL");
+                try {
+                    current.ruleItems = TraceNodeFields.ruleItems(config);
+                } catch (RuntimeException invalidConfig) {
+                    // 旧快照无法还原编译顺序时，保留事件本身，不用名称猜测条件。
+                    incomplete = true;
+                }
+            }
+        }
         if (focus != null && focus.test(f, null)) current.extra.put("focused", true);
         if (parent == null) ready++; else childCalls++;
         var items = new ArrayList<Node>();
@@ -353,8 +388,7 @@ public final class BatchTraceSummary {
             String kind = text(e.get("type"));
             if ("RULE_SET_ITEM".equals(kind)) {
                 int item = items.size() + 1;
-                var entry = part(current,"item",first(e.get("itemId"),e.get("ruleItemId"),"item-" + item),
-                        first(e.get("ruleName"),"规则项 " + item));
+                var entry = ruleItem(current,item - 1,e);
                 entry.decision(e.get("evaluated"),e.get("hit"));
                 items.add(entry);
                 if (Boolean.TRUE.equals(e.get("hit")) && !Boolean.FALSE.equals(e.get("evaluated"))) matched++;
@@ -372,7 +406,8 @@ public final class BatchTraceSummary {
         if ("RULE_SET".equals(type)) {
             current.matches(Boolean.TRUE.equals(anyHit) ? Math.max(1,matched) : matched,anyHit != null);
             ruleSet(current,expressions,items,0);
-        } else if (!expressions.isEmpty()) expressions(current,expressions,model,result == null ? null : result.getResult());
+        } else if (!expressions.isEmpty()) expressions(current,expressions,model,result == null ? null : result.getResult(),
+                "SUCCESS".equals(f.get("status")));
         else if (events.isEmpty() && list(f.get("children")).isEmpty()) current.extra.put("evidence","未记录节点");
         for (Object child : list(f.get("children"))) rule(current, child,null,null,null,depth + 1,seen);
     }
@@ -454,16 +489,20 @@ public final class BatchTraceSummary {
         return otherwise;
     }
 
-    private void expressions(Node root, List<Expr> statements, String modelJson, Object output) {
-        Map<?,?> model = Map.of();
+    private Map<?,?> modelSnapshot(String modelJson) {
         if (modelJson != null) {
             try {
-                if (JSON.readValue(modelJson,Object.class) instanceof Map<?,?> m) model = m;
+                if (JSON.readValue(modelJson,Object.class) instanceof Map<?,?> m) return m;
             } catch (IOException e) { incomplete = true; }
         }
+        return Map.of();
+    }
+
+    private void expressions(Node root, List<Expr> statements, String modelJson, Object output, boolean successful) {
+        Map<?,?> model = modelSnapshot(modelJson);
         switch (root.key.type()) {
             case "SCORE","SCORE_ADV" -> score(root,statements,model,output);
-            case "TABLE","CROSS","CROSS_ADV" -> rows(root,statements,model);
+            case "TABLE","CROSS","CROSS_ADV" -> rows(root,statements,model,successful);
             case "TREE","FLOW" -> graph(root,statements,model);
             default -> flow(root,statements,0);
         }
@@ -543,6 +582,13 @@ public final class BatchTraceSummary {
                 branch.extra.put("targetId",target);
                 branch.extra.put("targetName",targetName);
                 branch.extra.put("fallback",edge == fallback);
+                if (branch.calls + branch.skip + branch.unknown == 0 && edge != fallback) {
+                    Object config = edge.get("conditionConfig");
+                    if (config instanceof String stored && stored.trim().startsWith("{")) config = modelSnapshot(stored);
+                    if (config instanceof Map<?,?> tree && !tree.isEmpty()) {
+                        TraceNodeFields.describe(branch.extra,Map.of("conditionRoot", tree),List.of());
+                    }
+                }
                 Expr body;
                 boolean chosen;
                 if (edge == fallback) {
@@ -594,6 +640,7 @@ public final class BatchTraceSummary {
             if (e.is("IF")) {
                 String name = "判断 " + index;
                 var gate = part(parent,"gate",site, "SCRIPT".equals(parent.key.type()) ? e.where(name) + " · 判断" : name);
+                if ("SCRIPT".equals(parent.key.type())) statementSite(gate,e,"判断");
                 Expr condition = e.child(0);
                 gate.decision(condition.get("evaluated"),condition.get("value"));
                 condition(gate,condition,0,0);
@@ -609,9 +656,26 @@ public final class BatchTraceSummary {
                 String name = e.assigned() ? "赋值" : e.is("RETURN") ? "返回" : "函数调用";
                 var action = part(parent, "SCRIPT".equals(parent.key.type()) ? "line" : "action", site,
                         "SCRIPT".equals(parent.key.type()) ? e.where("语句 " + index) + " · " + name : name + " " + index);
+                if ("SCRIPT".equals(parent.key.type())) statementSite(action,e,name);
                 if (e.evaluated()) action.reach();
                 else if (e.skipped()) action.skip++;
                 else action.unknown++;
+            }
+        }
+    }
+
+    private static void statementSite(Node node, Expr expr, String operation) {
+        node.extra.put("operation",operation);
+        if (expr.get("line") instanceof Number line && line.intValue() > 0) node.extra.put("line",line.intValue());
+        if (expr.get("col") instanceof Number col && col.intValue() > 0) node.extra.put("column",col.intValue());
+        // 仅保留追踪结构里的变量标识符和运算类型，绝不读取表达式实际值、字符串常量或脚本行。
+        Expr operand = expr.is("IF") ? expr.child(0) : expr;
+        String token = operand.token();
+        if (operand.is("OPERATOR") && token != null && Set.of("=","==","!=",">",">=","<","<=","&&","||").contains(token)) {
+            node.extra.put("operator",token);
+            Expr left = operand.child(0);
+            if (left.is("VARIABLE") && left.token() != null && left.token().matches("[\\p{L}_][\\p{L}0-9_]{0,95}")) {
+                node.extra.put("identifier",left.token());
             }
         }
     }
@@ -629,6 +693,17 @@ public final class BatchTraceSummary {
         }
     }
 
+    private Node ruleItem(Node root, int index, Map<?,?> event) {
+        var meta = at(root.ruleItems,index);
+        var item = part(root,"item",first(event.get("itemId"),event.get("ruleItemId"),"item-" + (index+1)),
+                first(event.get("ruleName"),meta.get("snapshotName"),"规则项 " + (index+1)));
+        if (index < root.ruleItems.size() && item.extra.isEmpty()) {
+            item.extra.putAll(root.ruleItems.get(index));
+            item.extra.remove("snapshotName");
+        }
+        return item;
+    }
+
     private void ruleSet(Node root, List<Expr> statements, List<Node> items, int depth) {
         if (depth > MAX_DEPTH) { incomplete = true; return; }
         for (var e : statements) {
@@ -640,7 +715,7 @@ public final class BatchTraceSummary {
                 Node item;
                 if (index < items.size()) item = items.get(index);
                 else {
-                    item = part(root,"item","item-" + (index + 1),"规则项 " + (index + 1));
+                    item = ruleItem(root,index,Map.of());
                     item.decision(e.get("evaluated"),e.get("value"));
                 }
                 condition(item,e.child(1),0,0);
@@ -648,32 +723,51 @@ public final class BatchTraceSummary {
         }
     }
 
-    private record Cell(int row, int column) {}
+    private record Cell(int row, int column, Object config) {}
     private List<Cell> coordinates(Map<?,?> model, boolean advanced) {
         List<Cell> coordinates = new ArrayList<>();
         int r = 0;
         for (Object value : list(model.get("cells"))) {
             r++;
-            int c = 0;
-            for (var raw : list(value)) {
-                c++;
+            List<?> cells = list(value);
+            List<?> operands = list(model.get("cellOperands"));
+            List<?> rowOperands = !advanced && value instanceof List<?> && r <= operands.size() ? list(operands.get(r-1)) : List.of();
+            for (int c = 1; c <= Math.max(cells.size(),rowOperands.size()); c++) {
+                var raw = c <= cells.size() ? cells.get(c-1) : null;
                 Object cell = raw instanceof List<?> values ? values.isEmpty() ? null : values.get(0) : raw;
-                if (advanced ? !AdvancedCrossTableCompiler.isUnconfiguredCell(cell) : text(cell) != null) {
-                    coordinates.add(new Cell(r,c));
+                if (advanced ? !AdvancedCrossTableCompiler.isUnconfiguredCell(cell)
+                        : text(cell) != null || c <= rowOperands.size() && rowOperands.get(c-1) instanceof Map<?,?>) {
+                    coordinates.add(new Cell(r,c,c <= rowOperands.size() && rowOperands.get(c-1) != null ? rowOperands.get(c-1) : cell));
                 }
             }
         }
         return coordinates;
     }
 
-    private void rows(Node root, List<Expr> statements, Map<?,?> model) {
+    private void rows(Node root, List<Expr> statements, Map<?,?> model, boolean successful) {
         boolean table = "TABLE".equals(root.key.type());
         List<?> rules = list(model.get("rules"));
-        List<Cell> cells = coordinates(model,"CROSS_ADV".equals(root.key.type()));
+        List<Cell> cells = table ? List.of() : coordinates(model,"CROSS_ADV".equals(root.key.type()));
+        if (!table && root.calls == 1) {
+            TraceNodeFields.matrixAxes(root.extra,model);
+            for (String axis : List.of("row","col")) {
+                List<?> dims = list(model.get(axis + "Dimensions"));
+                if (model.get(axis + "Var") instanceof Map<?,?> field) dims = List.of(field);
+                List<String> fields = new ArrayList<>();
+                for (Object raw : dims) {
+                    if (!(raw instanceof Map<?,?> dim)) continue;
+                    Map<?,?> op = dim.get("operand") instanceof Map<?,?> operand ? operand : Map.of();
+                    String label = first(op.get("label"),dim.get("varLabel"),op.get("code"),dim.get("varCode"));
+                    fields.add(label == null ? "维度 " + (fields.size() + 1) : label);
+                }
+                if (!fields.isEmpty()) root.extra.put(axis + "Fields",fields);
+            }
+        }
         int index = 0;
         int hits = 0;
+        Node landing = null;
         boolean known = true;
-        if (table && model.get("hitPolicy") instanceof String policy) root.extra.put("hitPolicy",policy);
+        if (table && !model.isEmpty()) root.extra.put("hitPolicy",first(model.get("hitPolicy"),"FIRST").trim().toUpperCase(java.util.Locale.ROOT));
         predicates: for (var statement : statements) {
             for (Expr branch = statement; branch.is("IF"); branch = next(branch)) {
                 if (index >= MAX_PATHS) { incomplete = true; return; }
@@ -686,34 +780,57 @@ public final class BatchTraceSummary {
                 Cell coord = !table && index < cells.size() ? cells.get(index) : null;
                 if (coord != null) name = "第 " + coord.row + " 行 · 第 " + coord.column + " 列";
                 var item = part(root,table ? "item" : "cell","row-" + index,name);
+                if (table && root.calls == 1 && index < rules.size()) {
+                    TraceNodeFields.describe(item.extra,at(rules,index),list(model.get("conditions")));
+                    item.extra.put("order",index+1);
+                }
                 if (coord != null) {
+                    item.extra.putIfAbsent("landed",0);
+                    item.extra.put("rowIndex",coord.row - 1);
+                    item.extra.put("columnIndex",coord.column - 1);
+                    if (root.calls == 1) TraceNodeFields.cell(item.extra,coord.config);
                     item.extra.put("rowLabel","第 " + coord.row + " 行");
                     item.extra.put("columnLabel","第 " + coord.column + " 列");
                 }
                 var predicate = branch.child(0);
-                if (predicate.hit()) hits++;
+                if (predicate.hit()) {
+                    hits++;
+                    if (coord != null) landing = item;
+                }
                 else if (!(predicate.get("value") instanceof Boolean)) known = false;
                 item.decision(predicate.get("evaluated"),predicate.get("value"));
                 condition(item,predicate,0,0);
-                if (table && !"UNIQUE".equals(model.get("hitPolicy"))) {
+                if (table && !"UNIQUE".equals(root.extra.get("hitPolicy"))) {
                     flow(item,statements(branch.child(1).children()),0);
                 }
                 index++;
             }
         }
         root.matches(hits,known && index > 0 && (rules.isEmpty() || rules.size() == index));
-        if ("UNIQUE".equals(model.get("hitPolicy")) && hits > 1) root.increment("uniqueConflicts");
+        if ("UNIQUE".equals(root.extra.get("hitPolicy")) && hits > 1) root.increment("uniqueConflicts");
+        if (!table && successful) {
+            root.extra.putIfAbsent("located",0);
+            root.extra.putIfAbsent("unmatched",0);
+            if (hits == 1 && landing != null) {
+                landing.increment("landed");
+                root.increment("located");
+            } else if (hits == 0 && known && index > 0 && index == cells.size()) {
+                root.increment("unmatched");
+            }
+        }
     }
 
     /** 从执行时累计分的差额取实际贡献，权重已由编译器计入，不再二次相乘。 */
     private void score(Node root, List<Expr> statements, Map<?,?> model, Object output) {
         boolean advanced = "SCORE_ADV".equals(root.key.type());
+        if (!model.isEmpty()) ScoreTraceFields.number(root.extra, "initialScore", model, "initialScore", 0);
         String target = null;
         double total = 0;
         int item = 0;
         Map<Node,Double> parts = new LinkedHashMap<>();
         Map<String,Node> groups = new LinkedHashMap<>();
         Node dimension = null;
+        List<?> bands = List.of();
         Node band = null;
         boolean complete = true;
         List<?> thresholds = list(model.get("thresholds"));
@@ -732,12 +849,15 @@ public final class BatchTraceSummary {
                     int d = Integer.parseInt(coords[1]);
                     var groupSpec = at(list(model.get("dimensionGroups")),g);
                     var dimSpec = at(list(groupSpec.get("dimensions")),d);
+                    bands = list(dimSpec.get("rules"));
                     var group = groups.computeIfAbsent(coords[0], key -> {
                         var node = part(root,"group",key,first(groupSpec.get("groupLabel"),"维度组 " + (g+1)));
+                        ScoreTraceFields.number(node.extra, "weight", groupSpec, "weight", 1);
                         node.reach();
                         return node;
                     });
                     dimension = part(group,"dimension",variable, first(dimSpec.get("varLabel"),"评分维度 " + (d+1)));
+                    ScoreTraceFields.number(dimension.extra, "weight", dimSpec, "weight", 1);
                     band = null;
                 } else if (advanced && target.equals(variable) && dimension != null) {
                     double delta = n.doubleValue() - total;
@@ -758,6 +878,9 @@ public final class BatchTraceSummary {
                 for (Expr b = s; b.is("IF"); b = next(b)) {
                     if (position > MAX_PATHS) { incomplete = true; return; }
                     var choice = part(dimension,"band","band-" + position,"档位 " + (++position));
+                    if (choice.calls + choice.skip + choice.unknown == 0) {
+                        ScoreTraceFields.describe(choice.extra, at(bands, position - 1), true);
+                    }
                     var predicate = b.child(0);
                     choice.decision(predicate.get("evaluated"),predicate.get("value"));
                     condition(choice,predicate,0,0);
@@ -770,7 +893,9 @@ public final class BatchTraceSummary {
                 var assignment = s.child(1).child(0);
                 if (!assignment.assigned() || !target.equals(assignment.child(0).token())) continue;
                 Map<?,?> spec = at(list(model.get("scoreItems")),item);
-                var measure = part(root,"dimension","item-" + item,first(spec.get("varLabel"),spec.get("name"),"评分项 " + (item+1)));
+                var measure = part(root,"dimension","item-" + item,first(spec.get("varLabel"),spec.get("conditionLabel"),
+                        spec.get("name"),spec.get("condVar"),"评分项 " + (item+1)));
+                if (measure.calls + measure.skip + measure.unknown == 0) ScoreTraceFields.describe(measure.extra, spec, false);
                 item++;
                 var predicate = s.child(0);
                 measure.decision(predicate.get("evaluated"),predicate.get("value"));

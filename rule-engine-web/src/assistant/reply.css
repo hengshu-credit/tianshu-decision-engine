@@ -1,0 +1,106 @@
+.ts-rich {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  min-width: 0;
+  font-size: 14px;
+  line-height: 1.75;
+  color: var(--tianshu-text-primary);
+}
+.ts-rich .ts-markdown > * { margin: 0 0 10px; }
+.ts-rich .ts-markdown > :last-child { margin-bottom: 0; }
+.ts-rich .ts-markdown :is(h1,h2,h3,h4,h5,h6) { font-size: 1.07em; font-weight: 600; line-height: 1.6; }
+.ts-rich .ts-markdown h1 { font-size: 1.3em; }
+.ts-rich .ts-markdown h2 { font-size: 1.16em; }
+.ts-rich .ts-markdown :is(ul,ol) { padding-inline-start: 22px; }
+.ts-rich .ts-markdown li { margin: 3px 0; }
+.ts-rich .ts-markdown li:has(> input) { list-style: none; }
+.ts-rich .ts-markdown input[type=checkbox] { margin: 0 7px 0 -18px; padding: 0; accent-color: var(--el-color-primary); }
+.ts-rich .ts-markdown a { color: var(--tianshu-primary-text); text-decoration: underline; text-underline-offset: 3px; }
+.ts-rich .ts-markdown blockquote {
+  margin-inline: 0;
+  border-left: 3px solid var(--el-color-primary);
+  padding: 6px 12px;
+  color: var(--tianshu-text-secondary);
+  background: var(--tianshu-bg-soft);
+}
+.ts-rich .ts-markdown blockquote p { margin-block: 0; }
+.ts-rich .ts-markdown hr { border: none; border-top: 1px solid var(--tianshu-border-subtle); }
+.ts-rich .ts-markdown .ts-table { overflow: auto; border-radius: 8px; border: 1px solid var(--tianshu-border-subtle); }
+.ts-rich .ts-markdown table { border-collapse: collapse; width: 100%; font-size: 13px; }
+.ts-rich .ts-markdown :is(td,th) {
+  padding: 7px 12px;
+  text-align: left;
+  min-width: 5em;
+  color: inherit;
+  border: none;
+  border-bottom: 1px solid var(--tianshu-border-subtle);
+}
+.ts-rich .ts-markdown tr:last-child td { border: none; }
+.ts-rich .ts-markdown th { background: var(--tianshu-table-header-bg); }
+.ts-rich .ts-markdown tbody tr:nth-child(even) { background: var(--tianshu-bg-soft); }
+.ts-rich .ts-markdown code { font: 13px/1.65 Consolas, monospace; }
+.ts-rich .ts-markdown :not(pre) > code {
+  padding: 2px 5px;
+  border-radius: 4px;
+  background: var(--tianshu-primary-soft-bg);
+  color: var(--tianshu-primary-text);
+}
+.ts-rich .ts-markdown .ts-code, .ts-rich .ts-reply-preview {
+  margin: 10px 0;
+  background: var(--tianshu-bg-soft);
+  border: 1px solid var(--tianshu-border-subtle);
+  border-radius: 10px;
+  overflow: hidden;
+}
+.ts-rich .ts-code > div, .ts-preview-tools {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  padding: 6px 12px;
+  font-size: 12px;
+  color: var(--tianshu-text-secondary);
+  background: var(--tianshu-bg-muted);
+}
+.ts-rich .ts-code b, .ts-preview-tools strong { margin-right: auto; }
+.ts-rich button {
+  font: inherit;
+  color: var(--tianshu-primary-text);
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+  padding: 3px 5px;
+}
+.ts-rich button:hover { background: var(--tianshu-primary-soft-bg); border-radius: 6px; }
+.ts-rich pre { white-space: pre; max-height: 420px; overflow: auto; padding: 10px 14px; font: 13px/1.65 Consolas, monospace; margin: 0; }
+.ts-rich .hljs-keyword, .ts-rich .hljs-built_in, .ts-rich .hljs-tag { color: var(--tianshu-primary-text); }
+.ts-rich .hljs-string, .ts-rich .hljs-attr { color: var(--tianshu-success-text); }
+.ts-rich .hljs-title, .ts-rich .hljs-number, .ts-rich .hljs-literal { color: var(--tianshu-warning-text); }
+.ts-rich .hljs-comment { color: var(--tianshu-text-tertiary); font-style: italic; }
+.ts-rich .ts-formula { display: inline-block; vertical-align: middle; max-width: 100%; overflow: auto; }
+.ts-rich .ts-formula[data-display=true] { display: block; }
+.ts-rich .katex-display { margin: .8em 0; }
+.ts-rich .katex { font-size: 1.13em; }
+.ts-rich img { display: block; max-width: 100%; max-height: 380px; margin: 8px 0; border-radius: 8px; cursor: zoom-in; }
+.ts-rich iframe {
+  display: block;
+  width: 100%;
+  height: 260px;
+  border: 0;
+  background: var(--tianshu-bg-surface);
+  color-scheme: inherit;
+}
+.ts-rich dialog {
+  margin: auto;
+  padding: 0;
+  width: min(1100px, 94vw);
+  border: 1px solid var(--tianshu-border-subtle);
+  background: var(--tianshu-bg-surface);
+  border-radius: 14px;
+  color: var(--tianshu-text-primary);
+  box-shadow: var(--tianshu-shadow-large);
+}
+.ts-rich dialog::backdrop { background: var(--tianshu-mask); }
+.ts-rich dialog iframe { height: 78vh; }
+.ts-rich dialog img { margin: 0 auto 12px; max-height: 78vh; cursor: default; }
+.ts-rich .ts-image-zoom { text-align: right; }
+.ts-rich .ts-image-zoom button { margin: 8px 12px; }

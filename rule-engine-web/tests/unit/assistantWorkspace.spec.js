@@ -1,0 +1,83 @@
+import { setCurrentUser, clearCurrentUser, setPermissionEnforcement } from '@/security/permissionState'
+import { generatedFiles, historyFiles, safeFilename, canAttach } from '@/assistant/conversationFiles'
+import { workspaceProposal, workspaceTask } from '@/assistant/workspaceTools'
+import { assistant, disposeAssistant, executeWorkspace, prepareWorkspace, send } from '@/assistant/session'
+import { askAssistant, runWorkspace } from '@/api/assistant'
+
+vi.mock('@/api/assistant', () => ({ askAssistant: vi.fn(), runWorkspace: vi.fn() }))
+
+function configure() {
+  setPermissionEnforcement(true)
+  setCurrentUser({ userId: 7, username: 'test', permissionVersion: 1, permissions: ['account:ai-use'] })
+  const s = assistant()
+  s.workspace = { terminal: true, browserOrigins: ['https://example.org'] }
+  s.model = 'sample'
+  return s
+}
+afterEach(() => {
+  disposeAssistant()
+  clearCurrentUser()
+  setPermissionEnforcement(false)
+  vi.clearAllMocks()
+})
+
+test('自定义后缀、无扩展名和二进制原件可下载，上传解析范围独立，历史不保存二进制', async () => {
+  const delivery = { kind: 'BINARY', name: '结果.zzz', data: 'AAH/', size: 3, status: 'SAVED', savedName: '结果.zzz' }
+  const files = generatedFiles('```file:工具.py\nprint(1)\n```\n```file:Makefile\nall:\n```', [delivery])
+  expect(files.map((f) => f.name)).toEqual(['工具.py', 'Makefile', '结果.zzz'])
+  expect(await files[0].file.text()).toBe('print(1)')
+  expect(canAttach(files[0].name)).toBe(false)
+  expect([...new Uint8Array(await files[2].file.arrayBuffer())]).toEqual([0, 1, 255])
+  expect(files[2].binary).toBe(true)
+  const restored = historyFiles({ answer: '文件', deliveries: [{ ...delivery, data: undefined }] })
+  expect(restored[0].sftp.path).toBe('ai/结果.zzz')
+  expect(restored[0].file).toBeUndefined()
+  expect(generatedFiles('', [{ ...delivery, data: 'invalid' }])).toEqual([])
+  for (const name of ['../file', 'nul.txt', 'foo.', 'c:bad', 'dir\\cmd', 'bad\u202ex']) expect(safeFilename(name)).toBe(false)
+})
+
+test('不同来源、重复提案、只读、计划及缺少部署授权时不执行', () => {
+  const s = configure()
+  const proposal = '```tianshu-browser\n{"url":"https://example.org/"}\n```'
+  expect(workspaceProposal(s, 'browser', proposal).task.steps).toEqual([])
+  expect(workspaceProposal(s, 'terminal', proposal)).toBeNull()
+  expect(workspaceProposal(s, 'browser', proposal + '\n' + proposal)).toBeNull()
+  expect(() => workspaceTask(s, 'browser', { url: 'https://example.org.evil' })).toThrow()
+  s.planning = true
+  expect(workspaceProposal(s, 'browser', proposal)).toBeNull()
+  s.planning = false
+  s.permissionMode = 'read-only'
+  expect(() => prepareWorkspace(s, 'terminal', 'pwd')).toThrow()
+  s.permissionMode = 'danger-full-access'
+  s.workspace.terminal = false
+  expect(() => prepareWorkspace(s, 'terminal', 'pwd')).toThrow()
+  expect(runWorkspace).not.toHaveBeenCalled()
+})
+
+test('工作区写入须确认，完全访问只执行明确选中的完整提案一次', async () => {
+  const s = configure()
+  askAssistant.mockResolvedValue({ data: { answer: '```tianshu-terminal\n{"command":"pwd"}\n```', finish: 'completed' } })
+  runWorkspace.mockResolvedValue({ data: { exitCode: 0, stdout: '/tmp' } })
+  s.text = '测试'
+  s.workspaceTool = 'terminal'
+  await send(s)
+  const item = s.messages[0]
+  expect(askAssistant.mock.calls[0][9]).toBe('terminal')
+  expect(runWorkspace).not.toHaveBeenCalled()
+  expect(s.workspaceTool).toBe('')
+  await executeWorkspace(s, item)
+  await executeWorkspace(s, item)
+  expect(runWorkspace).toHaveBeenCalledTimes(1)
+  expect(item.workspaceAction.result.stdout).toBe('/tmp')
+  s.permissionMode = 'danger-full-access'
+  for (const [tool, finish] of [['', 'completed'], ['terminal', 'cancelled'], ['terminal', 'completed']]) {
+    s.text = '重试'
+    s.workspaceTool = tool
+    askAssistant.mockResolvedValueOnce({ data: { answer: '```tianshu-terminal\n{"command":"echo ok"}\n```', finish } })
+    await send(s)
+  }
+  expect(runWorkspace).toHaveBeenCalledTimes(2)
+  expect(runWorkspace.mock.calls[1][0]).toEqual({
+    conversation: s.conversation, permissionMode: 'danger-full-access', command: 'echo ok', kind: 'terminal',
+  })
+})

@@ -9,6 +9,7 @@ export const SFTP_MENU_PERMISSIONS = ['sftp:view', 'builtin-sftp:view', 'sftp:lo
 
 export const SIDEBAR_MENUS = [
   { index: '/dashboard', label: '数据看板', icon: 'DataAnalysis', permission: '' },
+  { index: '/ai', label: 'AI 工作台', icon: 'TianshuAi', permission: 'account:ai-use' },
   { index: '/project', label: '项目管理', icon: 'FolderOpened', permission: ['project:view', 'institution-auth:view'] },
   { index: '/rule', label: '规则管理', icon: 'Operation', permission: 'rule:view' },
   { index: '/variable', label: '变量管理', icon: 'Collection', permission: fieldViews },
@@ -127,7 +128,7 @@ export function routeToTab(route) {
     fullPath: (route && route.fullPath) || path,
     path,
     name: route && route.name,
-    title: meta.title || (route && route.name) || path
+    title: path === '/sftp' && route.query?.tab === 'files' ? 'SFTP文件管理' : meta.title || (route && route.name) || path
   }
 }
 

@@ -106,3 +106,94 @@ test('有执行但无可分析路径时保留概览和缺口', () => {
     expect(panel.text()).toContain('截断 1')
   } finally { panel.unmount() }
 })
+
+test('复杂评分卡按组与维度合并档位，平均贡献只计一次，样本不一致时不拼公式', async () => {
+  const field = { kind: 'REFERENCE', refType: 'VARIABLE', refId: 14, label: '收入', code: 'income', valueType: 'INTEGER' }
+  const bands = [5000, 3000].map((threshold, i) => node('band' + i, 'band', '档位 ' + i, {
+    conditions: [{ field, operator: '>=', threshold }], points: i ? 0 : 40, evaluated: i ? 2 : 4, hit: 2, skip: i ? 2 : 0,
+  }))
+  const dim = node('dimension', 'dimension', '月收入', { weight: 2, avgScore: 20, scoreCount: 4, children: bands })
+  const group = node('group', 'group', '偿付', { weight: 0.5, children: [dim] })
+  const score = node('rule', 'rule', '评分', { modelType: 'SCORE_ADV', initialScore: 300, scoreCount: 4, avgScore: 320, children: [group] })
+  const panel = render([score])
+  try {
+    expect(panel.findAll('.score-table tbody tr')).toHaveLength(2)
+    expect(panel.get('.score-table td[rowspan]').attributes('rowspan')).toBe('2')
+    expect(panel.get('.score-table').text()).toContain('组权重 0.5')
+    expect(panel.get('.score-condition').text()).toContain('≥ 5000')
+    expect(panel.findAll('.score-condition')).toHaveLength(2)
+    expect(panel.get('.score-formula').text()).toContain('≈ 320')
+    await panel.get('.score-condition button').trigger('click')
+    expect(panel.get('[aria-current=true]').attributes('data-path')).toBe('band0')
+    expect(panel.get('.score-predicate').text()).toContain('≥ 5000')
+    expect(panel.get('.score-predicate').text()).toContain('原始分 40')
+    const other = { ...group, children: [{ ...dim, scoreCount: 3 }] }
+    await panel.setProps({ summary: makeSummary([{ ...score, children: [other] }]) })
+    expect(panel.get('.score-table').text()).toContain('组权重')
+    expect(panel.find('.score-formula').exists()).toBe(false)
+  } finally { panel.unmount() }
+})
+
+test('分支去向使用同一判断的已确认到达次数作为分母，跳转后展示该路径', async () => {
+  const panel = render([node('root', 'rule', '准入', { modelType: 'TREE', children: [
+    node('check', 'gate', '额度判断', { unresolvedCalls: 2, children: [
+      node('ok', 'branch', '通过', { calls: 3 }), node('no', 'branch', '复核', { calls: 1 }),
+    ] }),
+  ] })])
+  try {
+    expect(panel.get('.trace-detail').text()).toContain('去向不明 2 次')
+    expect(panel.findAll('.trace-rate').map(r => r.text())).toEqual(['75%', '25%'])
+    await panel.get('.trace-table button').trigger('click')
+    expect(panel.get('.breadcrumb').text()).toContain('额度判断')
+    expect(panel.get('[aria-current=true]').attributes('data-path')).toBe('ok')
+  } finally { panel.unmount() }
+})
+
+test('测试组允许一笔进入多个组，只有入组记录时不推算入组率', async () => {
+  const panel = render([node('experiment','rule','分流',{ modelType: 'EXPERIMENT', children: [
+    node('test','stage','测试组',{ site:'TEST', calls:4, children:[
+      node('v1','variant','空跑 A',{ calls:3, rootCount:3, site:'A', ratio:0, failed:1 }),
+      node('v2','variant','空跑 B',{ calls:4, rootCount:4, site:'B', ratio:0, failed:0 }),
+    ] }),
+  ] })])
+  try {
+    expect(panel.get('.experiment-overview').text()).toContain('测试入组 4 笔')
+    expect(panel.get('.experiment-overview').text()).toContain('测试组调用 7 次')
+    expect(panel.get('.experiment-table').text()).not.toContain('%')
+    await panel.get('.experiment-table tbody button').trigger('click')
+    expect(panel.get('.breadcrumb').text()).toContain('空跑 A')
+    expect(panel.get('.node-metrics').text()).toContain('失败 1')
+  } finally { panel.unmount() }
+})
+
+test('复杂交叉表同名表头使用坐标区分，零分和未落格不合并，分母取成功查询', async () => {
+  const panel = render([node('matrix','rule','授信',{ modelType:'CROSS_ADV',success:5,located:3,unmatched:1,
+    colFields:['期数'],rowFields:['评级'],colLevels:[[{ value:6 },{ value:6 }]],rowLevels:[[{ value:'A' }]],
+    children: [1,0].map(i => node('cell'+i,'cell','重复名称',{
+      rowIndex:0,columnIndex:i,landed:i+1,hit:4,configured:i*20,
+    })),
+  })])
+  try {
+    expect(panel.get('.outcomes').text()).toContain('落格率 60%')
+    expect(panel.get('.outcomes').text()).toContain('证据不足 1')
+    expect(panel.findAll('.matrix button')).toHaveLength(2)
+    expect(panel.get('.matrix button').text()).toContain('配置 0')
+    await panel.findAll('.matrix-mode button')[1].trigger('click')
+    expect(panel.get('.matrix button').text()).toContain('20%')
+    expect(panel.get('.matrix tbody tr:last-child th:last-child').text()).toBe('60%')
+  } finally { panel.unmount() }
+})
+
+test('QL 脚本赋值不计布尔命中，行号未知不推测源码位置', () => {
+  const panel = render([node('s','rule','额度脚本',{modelType:'SCRIPT',children:[
+    node('if','gate','判断',{ operation:'判断',line:7,column:3,evaluated:4,hit:3,miss:1 }),
+    node('stmt','line','赋值',{operation:'赋值',skip:1}),
+  ]})])
+  try {
+    const rows = panel.findAll('.script-trace tbody tr')
+    expect(rows[0].text()).toContain('第 7 行 · 3 列')
+    expect(rows[0].text()).toContain('75%')
+    expect(rows[1].text()).not.toContain('%')
+    expect(rows[1].get('td').text()).toBe('—')
+  } finally { panel.unmount() }
+})

@@ -80,12 +80,12 @@ public class TestDataController {
      * 按提交的配置创建自定义生成规则。
      *
      * @param rule 待校验或保存的生成规则
-     * @return 创建成功的空响应
+     * @return 新建生成规则的实际主键
      */
     @PostMapping("/rules")
     @RequirePermission("mock:create")
-    public ApiResponse<Void> createRule(@RequestBody MockRule rule) {
-        catalog.saveRule(null,rule); return ApiResponse.ok();
+    public ApiResponse<Map<String,String>> createRule(@RequestBody MockRule rule) {
+        return ApiResponse.ok(Map.of("id",Long.toString(catalog.saveRule(null,rule))));
     }
     /**
      * 更新指定生成规则的配置和匹配名称。

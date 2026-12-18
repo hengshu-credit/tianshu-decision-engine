@@ -42,7 +42,11 @@ export function getRuntimeExternalCallPayload(callId) {
 }
 
 export function getRuleSetStats(params) {
-  return request({ url: '/rule/log/rule-set-stats', method: 'get', params })
+  return request({ ...metadataResponse, url: '/rule/log/rule-set-stats', method: 'get', params })
+}
+
+export function getRuleSetTrace(params, signal) {
+  return request({ ...metadataResponse, url: '/rule/log/rule-set-trace', method: 'get', params, signal })
 }
 
 export function replayExecutionLog(id) {

@@ -408,7 +408,10 @@
                 placeholder="例如 models/score.pmml"
                 :prefix-icon="FolderOpened"
                 clearable
-              />
+              >
+                <template #append><el-button @click="$refs.sftpDialog.open()">浏览文件</el-button></template>
+              </el-input>
+              <sftp-dialog ref="sftpDialog" :accept="supportedModelAccept" @select="sftpPath = $event" />
               <p class="model-file-hint">填写个人上传目录中的相对路径。支持 {{ supportedModelAccept }}。</p>
             </template>
             <template v-else>
@@ -842,6 +845,7 @@ import { reservedCodeRule } from '@/utils/reservedContentCode'
 import DismissibleGuidance from '@/components/common/DismissibleGuidance.vue'
 import ProjectResourceSelect from '@/components/ProjectResourceSelect.vue'
 import ModelFieldCount from './ModelFieldCount.vue'
+import SftpDialog from '@/components/sftp/SftpDialog.vue'
 import PythonUploadFields from '@/components/model/PythonUploadFields.vue'
 import PythonEnvironmentList from './PythonEnvironmentList.vue'
 import { createPythonConfigForm, isPythonPackageFile, modelFormatLabel, pythonConfigJson, pythonFileAccept } from '@/utils/pythonModel'
@@ -1093,7 +1097,7 @@ export default {
       FolderOpened: markRaw(FolderOpened),
     }
   },
-  components: { ModelFieldCount, DismissibleGuidance, ProjectResourceSelect, GovernancePublishAction, GovernanceWorkspaceToolbar,
+  components: { SftpDialog, ModelFieldCount, DismissibleGuidance, ProjectResourceSelect, GovernancePublishAction, GovernanceWorkspaceToolbar,
     PythonUploadFields, PythonEnvironmentList,
     GovernanceResourceStatus,
     TableColumnSettings,

@@ -75,6 +75,8 @@ public class ConsoleOperationLogController {
         String module = location.module();
         if ("account".equals(module)) {
             if (!access.can("account:view") && !access.can("role:view") && !access.can("role:manage") && !access.can("account:audit")) access.require("account:view");
+        } else if ("ai".equals(module)) {
+            access.require("account:ai-use");
         } else if ("field".equals(module)) {
             access.requireAny("variable:view","builtin-variable:view","constant:view","builtin-constant:view",
                     "object:view","builtin-object:view","validation:view","builtin-validation:view","mock:view","builtin-mock:view");

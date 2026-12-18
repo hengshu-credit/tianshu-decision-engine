@@ -30,6 +30,7 @@ public class TestRunApprovalTest {
     private final List<String> attempts = new CopyOnWriteArrayList<>();
     private final Map<String,RuleResult> completed = new ConcurrentHashMap<>();
     private final AtomicInteger interruptRow = new AtomicInteger();
+    private final Map<Integer,String> unresolved = new ConcurrentHashMap<>();
     private volatile String checkpointStatus;
     private final AtomicInteger dispatched = new AtomicInteger();
     private final RuleTestSchema schema = new RuleTestSchema();
@@ -114,6 +115,13 @@ public class TestRunApprovalTest {
                 var response = operation.get();
                 response.execution().setTraceId(trace);
                 response.execution().setAttemptNo(attempt);
+                String pending = unresolved.remove(row);
+                if (pending != null) {
+                    response.execution().setSuccess(false);
+                    response.execution().setExecutionStatus(pending);
+                    response.execution().setResult(Map.of("provisional",true));
+                    return response;
+                }
                 completed.put(trace,response.execution());
                 return response;
             }
@@ -319,6 +327,18 @@ public class TestRunApprovalTest {
         assertEquals(3,rows.size());
         assertEquals("SUCCEEDED",rows.get(0).state());
         assertEquals("QUEUED",rows.get(2).state());
+        var meta = (List<?>)service.detail(id).get("rowMeta");
+        assertEquals("INTERRUPTED",((TestRunService.RowMeta)meta.get(1)).status());
+        assertNull(((TestRunService.RowMeta)meta.get(2)).startedAt());
+        try (var book = new org.apache.poi.xssf.usermodel.XSSFWorkbook(new java.io.ByteArrayInputStream(service.download(id)))) {
+            var detail = book.getSheet("结果明细");
+            assertEquals("已中断",detail.getRow(2).getCell(3).toString());
+            assertEquals("未执行",detail.getRow(3).getCell(3).toString());
+            assertEquals("",detail.getRow(3).getCell(1).toString());
+            assertEquals("",detail.getRow(3).getCell(4).toString());
+            assertEquals("0",book.getSheet("统计摘要").getRow(2).getCell(1).toString());
+            assertEquals("2",book.getSheet("统计摘要").getRow(3).getCell(1).toString());
+        }
         assertThrows(IllegalArgumentException.class,()->service.resume(id,confirm(rows.get(0))));
         service.resume(id,confirm(rows.get(1)));
         await(id,"COMPLETED");
@@ -328,6 +348,68 @@ public class TestRunApprovalTest {
         assertEquals(3,dispatched.get());
         assertEquals(3,((Map<?,?>)service.detail(id).get("summary")).get("success"));
         assertEquals(3,((Number)((Map<?,?>)((Map<?,?>)service.detail(id).get("traceSummary")).get("root")).get("executions")).intValue());
+    }
+
+    @Test public void waitingAndUnknownAreNotFinalFailuresInSummaryTraceOrWorkbook() throws Exception {
+        var request = new TestRunRequest("RULE",1L,3L,source,null,"PRODUCTION",true,
+                List.of(Map.of("amount",1),Map.of("amount",2),Map.of("amount",3)),null);
+        var id = service.submit(request,true).get("id").toString();
+        approve(id);
+        unresolved.put(2,"WAITING_EXTERNAL");
+        unresolved.put(3,"UNKNOWN");
+        service.execute(new TestRunController.Execute(request,id,true,null,null,null));
+        await(id,"INTERRUPTED");
+        var detail = service.detail(id);
+        assertEquals(Map.of("success",1,"failed",0,"completed",1,"remaining",2,"total",3),detail.get("summary"));
+        assertNull(((RuleResult)((List<?>)detail.get("results")).get(1)).getResult());
+        assertNull(((RuleResult)((List<?>)detail.get("results")).get(2)).getResult());
+        var trace = (Map<?,?>)((Map<?,?>)detail.get("traceSummary")).get("root");
+        assertEquals(1,((Number)trace.get("executions")).intValue());
+        assertEquals(0,((Number)trace.get("failed")).intValue());
+        try (var book = new org.apache.poi.xssf.usermodel.XSSFWorkbook(new java.io.ByteArrayInputStream(service.download(id)))) {
+            assertEquals("等待外部结果",book.getSheet("结果明细").getRow(2).getCell(3).toString());
+            assertEquals("状态待核实",book.getSheet("结果明细").getRow(3).getCell(3).toString());
+            assertEquals("",book.getSheet("批量回溯").getRow(4).getCell(1).toString());
+        }
+        assertEquals(3,dispatched.get());
+        service.resume(id,confirm(store.results(id).get(1)));
+        await(id,"COMPLETED");
+        var resumed = service.detail(id);
+        assertEquals(2,((Map<?,?>)resumed.get("summary")).get("completed"));
+        assertEquals(2,((Number)((Map<?,?>)((Map<?,?>)resumed.get("traceSummary")).get("root")).get("executions")).intValue());
+        assertEquals(4,dispatched.get());
+    }
+
+    @Test public void offlineNoRouteDoesNotAddZeroDurationAndRetainsBusinessTimeOnDownload() throws Exception {
+        user = new ConsoleProjectAccess.Scope(5L,Set.of(3L),Set.of("experiment:view","rule:view"));
+        schema.getInputs().add(0,TestRunDataService.field("trace_id","追踪号","STRING","SYSTEM"));
+        schema.getInputs().add(0,TestRunDataService.field("create_time","时间","STRING","SYSTEM"));
+        String time = "2026-12-01T12:00:00";
+        var offline = new TestRunRequest("EXPERIMENT",1L,3L,source,null,"OFFLINE",true,
+                List.of(Map.of("amount",1,"trace_id","0001","create_time",time),
+                        Map.of("amount",2,"trace_id","0002","create_time",time)),null);
+        String id = store.create(offline,schema,"分流",5,"owner","offline-lease");
+        var missing = new RuleResult();
+        missing.setTraceId("0001");
+        missing.setExecutionStatus("NO_ROUTE");
+        store.saveOffline(id,1,java.time.LocalDateTime.now(),missing);
+        var summary = new BatchTraceSummary();
+        summary.accept(missing,"EXPERIMENT",null,Map.of());
+        store.finish(id,"offline-lease","CANCELLED",null,summary.snapshot());
+        var detail = service.detail(id);
+        assertEquals(1,((Map<?,?>)detail.get("summary")).get("failed"));
+        assertEquals(1,((Map<?,?>)detail.get("summary")).get("remaining"));
+        var root = (Map<?,?>)((Map<?,?>)detail.get("traceSummary")).get("root");
+        assertEquals(0,((Number)root.get("durationSamples")).intValue());
+        try (var book = new org.apache.poi.xssf.usermodel.XSSFWorkbook(new java.io.ByteArrayInputStream(service.download(id)))) {
+            var sheet = book.getSheet("结果明细");
+            assertEquals(time,sheet.getRow(1).getCell(1).toString());
+            assertEquals("0001",sheet.getRow(1).getCell(2).toString());
+            assertEquals("未匹配分组",sheet.getRow(1).getCell(3).toString());
+            assertEquals("已取消",sheet.getRow(2).getCell(3).toString());
+            assertEquals("1",book.getSheet("统计摘要").getRow(3).getCell(1).toString());
+        }
+        assertEquals(0,dispatched.get());
     }
 
     @Test public void offlineAlwaysRerunsAndHasNoRecoveryState() throws Exception {
@@ -340,6 +422,13 @@ public class TestRunApprovalTest {
             String id = (String)service.execute(command).get("id");
             await(id,"COMPLETED");
             assertFalse(service.detail(id).containsKey("recoveries"));
+            var view = service.detail(id);
+            assertEquals(1,((Map<?,?>)view.get("summary")).get("completed"));
+            assertEquals("SUCCEEDED",((TestRunService.RowMeta)((List<?>)view.get("rowMeta")).get(0)).status());
+            var line = (RuleResult)((List<?>)view.get("results")).get(0);
+            assertEquals("repeat",line.getTraceId());
+            assertNull(line.getTraces());
+            assertEquals(1,((Number)((Map<?,?>)((Map<?,?>)view.get("traceSummary")).get("coverage")).get("noTrace")).intValue());
             assertThrows(IllegalArgumentException.class,()->service.resume(id,new TestRunController.Resume("repeat",0,true)));
         }
         assertTrue(attempts.isEmpty());

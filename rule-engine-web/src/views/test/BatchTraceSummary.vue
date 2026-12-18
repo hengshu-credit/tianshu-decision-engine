@@ -1,132 +1,99 @@
 <template>
   <section class="batch-trace" :aria-label="logView ? '日志调用路径汇总' : '本批调用路径汇总'">
-    <div class="trace-overview">
-      <div v-for="card in cards" :key="card.label">
-        <span>{{ card.label }}</span>
-        <strong>{{ card.value }}</strong>
-        <small>{{ card.note }}</small>
+    <div class="trace-toolbar">
+      <div class="trace-scope"><slot name="scope"><b>批量执行追踪树</b></slot></div>
+      <div class="trace-actions">
+        <button type="button" :aria-expanded="showHelp" @click="showHelp = !showHelp"><QuestionFilled />统计口径</button>
+        <button v-if="roots.length" type="button" @click="downloadSummary(index)"><Download />导出统计</button>
       </div>
     </div>
-    <p v-if="summary.incomplete" class="trace-note">部分调用路径未能完整解析。下方只展示有记录的节点，不能据此判定其他路径未命中。</p>
-    <details class="trace-note">
-      <summary>统计口径 · 无追踪 {{ fmt(coverage.noTrace) }} · 截断 {{ fmt(coverage.truncated) }} · 解析失败 {{ fmt(coverage.invalid) }} · 待提取 {{ fmt(coverage.pending) }}</summary>
-      根执行按订单去重，同一笔多次调用逐次计数。命中率只统计判定为真或假的次数，跳过和未记录均不计入分母。
-      失败表示执行异常。节点统计只使用已记录的路径，不重跑订单。
-    </details>
-    <div v-if="logView && roots.length" class="trace-focus">
-      <span>概览按涉及的根执行去重，所选规则的调用次数按路径和版本分别统计。</span>
-      <button v-if="matches.length" type="button" @click="nextMatch">
-        {{ matches.length > 1 ? '下一处匹配（共 ' + matches.length + ' 处）' : '定位所选规则' }}
-      </button>
-      <span v-else>原始追踪缺少对应节点，保留可还原的调用路径。</span>
+    <div class="trace-overview">
+      <div v-for="card in cards" :key="card.label">
+        <span><i class="trace-icon" :class="card.tone"><component :is="card.icon" /></i>{{ card.label + ' ' }}</span>
+        <strong>{{ card.value }} <small v-if="card.unit">{{ card.unit }}</small></strong>
+        <small :class="{ failed: card.alert }">{{ card.note }}</small>
+      </div>
+    </div>
+    <div v-if="showHelp || gaps || summary.incomplete" class="trace-guidance">
+      <span>无追踪 {{ fmt(coverage.noTrace) }} · 截断 {{ fmt(coverage.truncated) }} · 解析失败 {{ fmt(coverage.invalid) }} · 待提取 {{ fmt(coverage.pending) }}</span>
+      <span v-if="summary.incomplete" class="failed">部分路径未能完整解析，请以已记录的节点为准。</span>
+      <p v-if="showHelp">根执行按笔去重，子规则的重复调用逐次计数。不同路径涉及的笔数可能重叠。命中率只计算已明确判定的记录，跳过和未记录均不计入分母。横线表示数据缺失或没有可用分母。导出包含所有路径，不受树中搜索和折叠影响。</p>
     </div>
     <div v-if="current" class="trace-split">
-      <aside>
+      <aside class="trace-nav">
         <div class="trace-heading">
           <strong>调用路径</strong>
           <button type="button" :disabled="!!search" @click="toggleAll">{{ allExpanded ? '全部收起' : '全部展开' }}</button>
         </div>
-        <el-input v-model="search" clearable size="small" placeholder="搜索规则、节点或条件" aria-label="搜索调用路径" />
+        <el-input v-model="search" :prefix-icon="Search" clearable placeholder="搜索子规则、节点或条件" aria-label="搜索调用路径" />
+        <div class="tree-caption"><span>执行节点</span><span>调用 / 命中次数</span></div>
         <nav ref="pathList" class="path-list" aria-label="调用路径">
-          <div v-for="entry in visible" :key="entry.node.pathId" class="tree-row"
-            :class="{ selected: entry.node.pathId === current.pathId }" :style="{ paddingInlineStart: Math.min(entry.depth, 10) * 12 + 'px' }">
-            <button v-if="entry.node.children?.length" type="button" :disabled="!!search"
-              :aria-expanded="!!search || expanded.has(entry.node.pathId)" :aria-label="'切换展开 ' + entry.node.name"
-              @click="toggle(entry.node.pathId)">{{ search || expanded.has(entry.node.pathId) ? '▾' : '▸' }}</button>
+          <div v-for="{node, depth} in visible" :key="node.pathId" class="tree-row"
+            :class="{ selected: node.pathId === current.pathId }" :style="{ '--depth': Math.min(depth, 10) }">
+            <button v-if="node.children?.length" type="button" :disabled="!!search" class="twisty"
+              :aria-expanded="!!search || expanded.has(node.pathId)" :aria-label="'切换展开 ' + label(node)"
+              @click="toggle(node.pathId)"><ArrowRight /></button>
             <span v-else class="indent" />
-            <button type="button" class="node-select" :title="entry.node.name" :data-path="entry.node.pathId"
-              :aria-current="entry.node.pathId === current.pathId" @click="choose(entry.node)">
-              <span>{{ entry.node.name || typeName(entry.node) }} <small v-if="entry.node.revisionId">修订 {{ entry.node.revisionId }}</small><small v-if="entry.node.focused" class="match">所选</small></span>
-              <b :class="{ failed: entry.node.failed > 0 }">{{ treeCount(entry.node) }}</b>
+            <button type="button" class="node-select" :title="description(node)" :data-path="node.pathId"
+              :aria-current="node.pathId === current.pathId" @click="choose(node)">
+              <i class="trace-icon" :class="tone(node)"><component :is="icons[node.modelType] || icons[node.kind] || CircleCheck" /></i>
+              <span class="node-name">{{ label(node) }}</span>
+              <small v-if="revision(node)">{{ revision(node).replace('修订 ', 'r') }}</small>
+              <small v-if="node.focused" class="match">所选</small>
+              <i v-if="node.failed > 0" class="failure-dot" :aria-label="'失败 ' + node.failed + ' 次'" />
+              <b :class="{ muted: treeCount(node) === 0 }">{{ fmt(treeCount(node)) }}</b>
             </button>
           </div>
-          <p v-if="!visible.length" class="trace-note">没有匹配的调用路径</p>
+          <p v-if="!visible.length" class="trace-note">没有匹配的调用路径 <button type="button" @click="search = ''">清空搜索</button></p>
         </nav>
+        <div class="trace-key">
+          <span><i />规则调用</span><span><i />条件命中</span><span><i class="failure-dot" />含失败</span>
+        </div>
+        <p class="trace-note">同一子规则按调用路径与修订分别统计。</p>
       </aside>
       <section class="trace-detail">
-        <nav class="breadcrumb" aria-label="当前调用层级">
-          <template v-for="entry in ancestors" :key="entry.pathId">
-            <button type="button" @click="choose(entry)">{{ entry.name || typeName(entry) }}</button><span>›</span>
-          </template>
-          <strong>{{ current.name || typeName(current) }}</strong>
-        </nav>
-        <div class="metrics">
-          <el-tag size="small">{{ typeName(current) }}</el-tag>
-          <span v-if="current.ruleId">规则 #{{ current.ruleId }}</span>
-          <span v-if="current.ruleVersion != null">v{{ current.ruleVersion }}</span>
-          <span v-if="current.revisionId">修订 {{ current.revisionId }}</span>
-          <span v-if="current.artifactDigest" :title="current.artifactDigest">制品 {{ current.artifactDigest.slice(0, 10) }}</span>
-          <span v-if="current.site">位置 {{ current.site }}</span>
-          <span v-if="current.kind === 'branch' && current.targetName">去向 {{ current.targetName }}<template v-if="current.targetId != null"> · #{{ current.targetId }}</template></span>
-        </div>
-        <div class="metrics">
-          <b>调用 {{ fmt(current.calls) }} 次</b><b>涉及 {{ fmt(current.rootCount) }} 笔</b>
-          <template v-if="isCall(current)">
-            <span>成功 {{ fmt(current.success) }}</span><span :class="{ failed: current.failed > 0 }">失败 {{ fmt(current.failed) }}</span>
-          </template>
-        </div>
-        <div v-if="current.durationSamples" class="metrics">
-          <span>耗时样本 {{ fmt(current.durationSamples) }}</span><span>平均 {{ ms(current.avgMs) }}</span>
-          <span>P95 {{ ms(current.p95Ms) }}</span><span>P99 {{ ms(current.p99Ms) }}</span>
-        </div>
-        <div v-if="current.evaluated > 0 || current.unknown || current.skip" class="metrics">
-          <span>判定 {{ fmt(current.evaluated) }}</span><span>命中 {{ current.evaluated ? fmt(current.hit) : '—' }}</span>
-          <span>未命中 {{ current.evaluated ? fmt(current.miss) : '—' }}</span><span>跳过 {{ fmt(current.skip) }}</span>
-          <span>未记录 {{ fmt(current.unknown) }}</span><span>命中率 {{ rate(current.hit, current.evaluated) }}</span>
-          <span>命中涉及 {{ fmt(current.hitRoots) }} 笔</span>
-        </div>
-        <p v-if="current.kind === 'unknown'" class="trace-note">来源节点未记录，以下调用不归入已知分支。</p>
-        <p v-if="current.calls > current.rootCount && current.rootCount != null" class="trace-note">同一笔订单在该路径有重复调用。</p>
-
-        <div class="trace-heading"><strong>{{ heading }}</strong><small>点击名称查看下一级</small></div>
-        <div v-if="score" class="score-summary">
-          <div class="metrics">
-            <span>计分样本 <b>{{ fmt(current.scoreCount) }}</b></span>
-            <span>平均得分<b>{{ fmt(current.avgScore) }}</b></span>
-            <span>中位数 <b>{{ fmt(current.scoreMedian) }}</b></span>
-            <span>P95 分值 <b>{{ fmt(current.scoreP95) }}</b></span>
-          </div>
-          <div v-for="bin in current.scoreBins" :key="bin.label" class="bin">
-            <span>{{ bin.label }}</span><meter min="0" :max="current.scoreCount || 1" :value="bin.count" /><b>{{ fmt(bin.count) }} 次</b>
-          </div>
-        </div>
-        <div v-if="matrix && grid.rows.length" class="table-scroll">
-          <table class="matrix">
-            <thead><tr><th>行 / 列</th><th v-for="label in grid.columns" :key="label">{{ label }}</th></tr></thead>
-            <tbody>
-              <tr v-for="[row, cells] in grid.rows" :key="row">
-                <th>{{ row }}</th>
-                <td v-for="col in grid.columns" :key="col">
-                  <button v-if="cells.has(col)" type="button" @click="choose(cells.get(col))">{{ fmt(cells.get(col).hit ?? cells.get(col).calls) }} 次</button>
-                  <template v-else>—</template>
-                </td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-        <p v-else-if="matrix" class="trace-note">未记录可定位的行列坐标，不按结果值推算落格。</p>
-        <div v-if="flow && children.length" class="flow-steps">
-          <button v-for="item in children" :key="item.pathId" type="button" @click="choose(item)">
-            {{ item.name }}<br /><b>{{ treeCount(item) }}</b>
+        <div class="trace-heading">
+          <nav class="breadcrumb" aria-label="当前调用层级">
+            <template v-for="entry in ancestors" :key="entry.pathId">
+              <button type="button" @click="choose(entry)">{{ label(entry) }}</button><ArrowRight />
+            </template>
+            <span>{{ label(current) }}</span>
+          </nav>
+          <button v-if="logView && matches.length" class="match" type="button" @click="nextMatch">
+            {{ matches.length > 1 ? '下一处匹配（共 ' + matches.length + ' 处）' : '定位所选规则' }}<ArrowRight />
           </button>
+          <small v-else-if="logView">原始追踪缺少对应节点</small>
         </div>
-        <div v-if="children.length" class="table-scroll">
-          <table class="trace-table">
-            <thead><tr><th>节点</th><th v-for="col in columns" :key="col.label">{{ col.label }}</th></tr></thead>
-            <tbody>
-              <tr v-for="item in children" :key="item.pathId">
-                <td><button type="button" @click="choose(item)">{{ item.name || typeName(item) }}</button>
-                  <small>{{ typeName(item) }}{{ item.revisionId ? ' · 修订 ' + item.revisionId : '' }}</small>
-                </td>
-                <td v-for="col in columns" :key="col.label" :class="{ failed: col.key === 'failed' && item.failed > 0 }">
-                  {{ col.format ? col.format(item) : fmt(item[col.key]) }}
-                </td>
-              </tr>
-            </tbody>
-          </table>
+        <div class="node-title">
+          <strong>{{ label(current) }}</strong><span class="node-kind">{{ typeName(current) }}</span>
+          <span v-if="revision(owner)">{{ revision(owner) }}</span>
+          <span v-if="owner.site && owner.site !== 'root'">位置 {{ owner.site }}</span>
+          <span v-if="current.kind === 'branch' && current.targetName">去向 {{ current.targetName }}</span>
+          <details v-if="owner.ruleId || owner.artifactDigest || owner.modelDigest" class="identity">
+            <summary>版本信息</summary>
+            <span v-if="owner.ruleId">{{ owner.modelType === 'EXPERIMENT' ? '实验' : '规则' }} #{{ owner.ruleId }} </span>
+            <span v-if="owner.artifactDigest">制品 {{ owner.artifactDigest }}</span>
+            <span v-else-if="owner.modelDigest">模型摘要 {{ owner.modelDigest }}</span>
+          </details>
         </div>
-        <p v-else class="trace-note">未记录下级节点。</p>
-        <p class="trace-note">“—”表示未记录或没有可用分母。各路径的订单可能重叠，涉及笔数不可相加。</p>
+        <div class="node-metrics">
+          <span>调用 <b>{{ fmt(current.calls) }}</b> 次</span><span>涉及 <b>{{ fmt(current.rootCount) }}</b> 笔根执行</span>
+          <template v-if="isCall(current)">
+            <span>成功 <b>{{ fmt(current.success) }}</b></span><span :class="{ failed: current.failed > 0 }">失败 <b>{{ fmt(current.failed) }}</b></span>
+          </template>
+          <template v-if="current.durationSamples">
+            <span>平均耗时 <b>{{ ms(current.avgMs) }}</b></span><span>P95 <b>{{ ms(current.p95Ms) }}</b></span>
+            <span>P99 <b>{{ ms(current.p99Ms) }}</b></span><span>耗时样本 {{ fmt(current.durationSamples) }}</span>
+          </template>
+        </div>
+        <div v-if="current.calls > current.rootCount && current.rootCount != null" class="trace-note">同一笔根执行在此路径可多次调用，已按笔去重。</div>
+        <template v-if="logView && activity">
+          <div class="trace-tabs" role="group" aria-label="节点分析">
+            <button v-for="tab in ['节点汇总','时段趋势','执行明细']" :key="tab" type="button" :aria-pressed="section === tab" @click="section = tab">{{ tab }}</button>
+          </div>
+          <trace-activity v-if="section !== '节点汇总'" :activity="activity" :node="current" :section="section" @detail="emit('detail', $event)" />
+        </template>
+        <trace-report v-if="!activity || section === '节点汇总'" :key="current.pathId" :node="current" :model="owner.modelType" :mode="mode" @choose="choose" />
       </section>
     </div>
     <p v-else class="trace-note">{{ root.executions === 0 ? '没有执行记录' : '有执行记录，但无可分析追踪。' }}</p>
@@ -134,37 +101,36 @@
 </template>
 <script setup>
 import { computed, nextTick, ref, watch } from 'vue'
+import { Aim, ArrowRight, CircleCheck, Cpu, DataAnalysis, Document, Download, FolderOpened, Grid, Guide, Histogram,
+  Operation, QuestionFilled, Search, SetUp, Share, Tickets, Timer, View, Warning } from '@element-plus/icons-vue'
+import { description, downloadSummary, fmt, isCall, label, ms, rate, revision, treeCount, typeName } from './trace/format'
+import TraceReport from './trace/TraceReport.vue'
+import TraceActivity from './trace/TraceActivity.vue'
+import { cellContext } from './trace/matrix'
 
-const props = defineProps({ summary: { type: Object, required: true }, logView: Boolean })
+const props = defineProps({ summary: { type: Object, required: true }, logView: Boolean, mode: String })
+const emit = defineEmits(['detail'])
 const root = computed(() => props.summary.root || {})
 const coverage = computed(() => props.summary.coverage || {})
+const gaps = computed(() => ['noTrace','truncated','invalid','pending'].some(key => coverage.value[key] > 0))
 const roots = computed(() => props.summary.rootPaths || [])
-const names = {
-  FLOW: '决策流', TREE: '决策树', RULE_SET: '规则集', TABLE: '决策表', CROSS: '交叉表', CROSS_ADV: '复杂交叉表',
-  SCORE: '评分卡', SCORE_ADV: '复杂评分卡', SCRIPT: 'QL 脚本', EXPERIMENT: '分流实验',
-  rule: '规则', result: '汇总判定', module: '模块', gate: '判断', branch: '分支', item: '规则项', condition: '条件',
-  conditionGroup: '条件组', action: '动作', line: '表达式', dimension: '维度', group: '维度组', band: '档位',
-  cell: '单元格', stage: '阶段', variant: '分流组', unknown: '来源节点未记录',
-}
-const reports = {
-  TREE: '叶子与分支', FLOW: '路径分布', RULE_SET: '规则项统计', TABLE: '决策行统计', CROSS: '落格分布',
-  CROSS_ADV: '多级落格分布', SCORE: '评分分布', SCORE_ADV: '评分分布与各档贡献', SCRIPT: '脚本执行分布', EXPERIMENT: '分组分布',
-}
-const typeName = node => (node.kind === 'rule' && names[node.modelType]) || names[node.kind] || '未记录类型'
-const isRouteStage = node => node?.kind === 'stage' && node.site === 'ROUTE'
-const isCall = node => ['rule', 'module', 'variant'].includes(node.kind) || isRouteStage(node)
-const fmt = value => value == null ? '—' : Number(value).toLocaleString('zh-CN', { maximumFractionDigits: 4 })
-const ms = value => value == null ? '—' : fmt(value) + ' ms'
-const rate = (value, base) => value == null || !(base > 0) ? '—' : Number((100 * value / base).toFixed(2)) + '%'
-const treeCount = node => node.evaluated > 0 && node.hit != null && node.kind !== 'rule' ? '命中 ' + fmt(node.hit) : fmt(node.calls) + ' 次'
+const icons = { FLOW: Share, TREE: Share, RULE_SET: Tickets, TABLE: Grid, CROSS: Grid, CROSS_ADV: Grid,
+  SCORE: Histogram, SCORE_ADV: DataAnalysis, SCRIPT: Document, EXPERIMENT: Guide, gate: Operation, module: Cpu,
+  group: FolderOpened, conditionGroup: FolderOpened, unknown: Warning, action: SetUp, branch: Guide,
+  dimension: Aim, stage: FolderOpened, variant: Share }
+const tone = n => n.kind === 'rule' || n.kind === 'module' ? 'purple'
+  : ['gate', 'unknown'].includes(n.kind) ? 'orange' : n.evaluated != null || n.kind === 'group' ? 'green' : 'blue'
+const section = ref('节点汇总')
+const showHelp = ref(false)
 const cards = computed(() => {
   const r = root.value, c = coverage.value
   const known = r.success == null || r.failed == null ? null : r.success + r.failed
   return [
-    { label: '根执行', value: fmt(r.executions) + ' 笔', note: '子规则调用 ' + fmt(r.childCalls) + ' 次' },
-    { label: '执行成功率', value: rate(r.success, known), note: '失败 ' + fmt(r.failed) + ' 笔' },
-    { label: '追踪覆盖率', value: rate(c.ready, r.executions), note: '可分析 ' + fmt(c.ready) + ' 笔' },
-    { label: '根耗时 P95', value: ms(r.p95Ms), note: '平均 ' + ms(r.avgMs) },
+    { label: '根执行', icon: Histogram, value: fmt(r.executions), unit: '笔', note: props.logView ? '所选范围内去重' : '本批已完成' },
+    { label: '执行成功率', icon: CircleCheck, tone: 'green', value: rate(r.success, known), note: '失败 ' + fmt(r.failed) + ' 笔', alert: r.failed > 0 },
+    { label: '追踪覆盖率', icon: View, value: rate(c.ready, r.executions), note: '可分析 ' + fmt(c.ready) + ' 笔' },
+    { label: '子规则调用', icon: FolderOpened, value: fmt(r.childCalls), unit: '次', note: '含各层重复调用' },
+    { label: 'P95 耗时', icon: Timer, tone: 'orange', value: fmt(r.p95Ms), unit: 'ms', note: '平均 ' + ms(r.avgMs) },
   ]
 })
 
@@ -174,6 +140,7 @@ const index = computed(() => {
   const pending = roots.value.map(node => ({ node, depth: 0, parent: null })).reverse()
   while (pending.length) {
     const entry = pending.pop()
+    if (entry.node.kind === 'cell' && entry.parent) entry.node = cellContext(entry.node, entry.parent.node)
     const { node, depth } = entry
     if (map.has(node.pathId)) continue
     map.set(node.pathId, entry)
@@ -194,6 +161,9 @@ const ancestors = computed(() => {
 watch(roots, list => {
   search.value = ''
   expanded.value = new Set(list.map(node => node.pathId))
+  for (const { node, depth } of index.value.values()) {
+    if (depth <= 2 && ['gate','branch','stage','variant'].includes(node.kind)) expanded.value.add(node.pathId)
+  }
   const first = matches.value[0]?.node || list[0]
   if (first) choose(first)
   else selected.value = null
@@ -203,13 +173,22 @@ function nextMatch() {
   search.value = ''
   choose(matches.value[(i + 1) % matches.value.length].node)
 }
+function predicateWords(clause) {
+  if (!clause) return []
+  if (clause.children) return clause.children.flatMap(predicateWords)
+  const fields = [clause.field,clause.rightField].filter(Boolean)
+  return [clause.threshold, ...fields.flatMap(field => [field.label,field.code,field.varLabel,field.varCode])]
+}
 const visible = computed(() => {
   const entries = Array.from(index.value.values())
   const query = search.value.trim().toLowerCase()
   const shown = new Set()
   if (query) {
     for (const entry of entries) {
-      if (![entry.node.name, typeName(entry.node), entry.node.site].join(' ').toLowerCase().includes(query)) continue
+      const n = entry.node
+      const words = [n.name, typeName(n), n.site, revision(n), n.coordinate, n.identifier, ...(n.axes || []),
+        ...predicateWords(n.predicate), ...(n.conditions || []).flatMap(predicateWords)]
+      if (!words.join(' ').toLowerCase().includes(query)) continue
       for (let item = entry; item; item = item.parent) shown.add(item.node.pathId)
     }
   } else {
@@ -227,6 +206,7 @@ function toggle(id) {
 const allExpanded = computed(() => Array.from(index.value.values()).every(({ node }) => !node.children?.length || expanded.value.has(node.pathId)))
 function toggleAll() { expanded.value = allExpanded.value ? new Set() : new Set(index.value.keys()) }
 function choose(node) {
+  search.value = ''
   selected.value = node.pathId
   for (const parent of ancestors.value) expanded.value.add(parent.pathId)
   expanded.value.add(node.pathId)
@@ -238,86 +218,9 @@ function choose(node) {
     if (box.top < bounds.top || box.bottom > bounds.bottom) list.scrollTop += box.top - bounds.top - 32
   })
 }
-const children = computed(() => current.value?.children || [])
-const model = computed(() => current.value?.modelType || [...ancestors.value].reverse().find(node => node.modelType)?.modelType)
-const heading = computed(() => current.value?.kind === 'rule' ? reports[model.value] || '下级执行' : ({
-  stage: isRouteStage(current.value) ? '分流条件执行' : '分组分布', group: '维度贡献', dimension: '各档命中', item: '条件与动作', gate: '分支去向',
-})[current.value?.kind] || '下级执行')
-const score = computed(() => ['SCORE', 'SCORE_ADV'].includes(model.value)
-  && ['rule', 'group', 'dimension', 'band'].includes(current.value?.kind))
-const matrix = computed(() => current.value?.kind === 'rule' && ['CROSS', 'CROSS_ADV'].includes(model.value))
-const flow = computed(() => ['rule', 'gate'].includes(current.value?.kind) && ['TREE', 'FLOW'].includes(model.value))
-const grid = computed(() => {
-  const rows = new Map(), columns = new Set()
-  for (const item of children.value) {
-    if (item.kind !== 'cell' || item.rowLabel == null || item.columnLabel == null) continue
-    if (!rows.has(item.rowLabel)) rows.set(item.rowLabel, new Map())
-    rows.get(item.rowLabel).set(item.columnLabel, item)
-    columns.add(item.columnLabel)
-  }
-  return { rows: Array.from(rows.entries()), columns: [...columns] }
-})
-const columns = computed(() => {
-  const script = model.value === 'SCRIPT'
-  const groups = current.value?.kind === 'stage' && !isRouteStage(current.value)
-  const result = [{ key: 'calls', label: '次数' }, { key: 'rootCount', label: '涉及笔数' }]
-  if (groups) result.push({ label: '配置比例', format: row => row.ratio == null ? '—' : fmt(row.ratio) + '%' },
-    { label: '实际入组率', format: row => row.site == null ? '—' : rate(row.calls, current.value.calls) })
-  if (['RULE_SET', 'TABLE', 'SCRIPT'].includes(model.value) || score.value ||
-      children.value.some(item => item.evaluated > 0 || item.skip || item.unknown)) {
-    result.push({ key: 'evaluated', label: '判定' }, { label: script ? '真' : '命中', format: row => row.evaluated ? fmt(row.hit) : '—' },
-      { label: script ? '假' : '未命中', format: row => row.evaluated ? fmt(row.miss) : '—' }, { key: 'skip', label: '跳过' }, { key: 'unknown', label: '未记录' },
-      { label: '命中率', format: row => rate(row.hit, row.evaluated) }, { key: 'hitRoots', label: '命中笔数' })
-  }
-  if (score.value) result.push({ key: 'scoreCount', label: '计分样本' }, { key: 'scoreSum', label: '累计分' }, { key: 'avgScore', label: '平均贡献' })
-  if (children.value.some(isCall)) {
-    result.push({ key: 'failed', label: '失败', format: row => isCall(row) ? fmt(row.failed) : '—' },
-      { label: '平均耗时', format: row => ms(row.avgMs) }, { label: 'P95', format: row => ms(row.p95Ms) })
-  }
-  return result
-})
+
+const owner = computed(() => [current.value, ...ancestors.value.slice().reverse()].find(n => n?.kind === 'rule') || current.value)
+const activity = computed(() => props.logView && props.summary.activity?.[current.value?.pathId])
+watch(current, () => { section.value = '节点汇总' })
 </script>
-<style scoped>
-.batch-trace { font-size: 13px; color: var(--tianshu-text-primary); font-variant-numeric: tabular-nums; }
-.trace-overview { display: grid; grid-template-columns: repeat(auto-fit, minmax(136px, 1fr)); gap: 8px; }
-.trace-overview > div { background: var(--tianshu-bg-soft); padding: 12px; border-radius: 6px; display: grid; gap: 4px; }
-.trace-overview strong { font-size: 20px; }
-.trace-note, small { font-size: 12px; color: var(--tianshu-text-secondary); line-height: 1.6; }
-.trace-note { margin: 12px 0; }
-.trace-note summary { cursor: pointer; }
-.trace-focus { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 12px; margin-bottom: 12px; color: var(--tianshu-text-secondary); font-size: 12px; }
-.match { margin-left: 6px; color: var(--tianshu-primary-text); }
-.breadcrumb { padding: 10px 12px; border-left: 3px solid var(--el-color-primary); border-radius: 0; background: var(--tianshu-bg-soft); }
-.trace-split { display: grid; grid-template-columns: minmax(210px, 28%) minmax(0, 1fr); gap: 16px; }
-.trace-split aside { min-width: 0; padding-right: 12px; border-right: 1px solid var(--tianshu-border-subtle); }
-.trace-heading, .breadcrumb, .metrics, .bin, .flow-steps { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; margin-bottom: 12px; overflow-wrap: anywhere; }
-.trace-heading { justify-content: space-between; }
-.metrics { color: var(--tianshu-text-secondary); font-size: 12px; }
-.metrics b { color: var(--tianshu-text-primary); }
-.failed { color: var(--tianshu-danger-text); }
-button { font: inherit; border: 0; background: transparent; cursor: pointer; color: var(--tianshu-primary-text); padding: 4px; text-align: left; }
-button:hover { text-decoration: underline; }
-.path-list { margin-top: 8px; max-height: 420px; overflow: auto; }
-.tree-row, .node-select { display: flex; align-items: center; }
-.tree-row { min-width: 190px; border-radius: 4px; }
-.tree-row.selected, .tree-row:hover { background: var(--tianshu-info-bg); }
-.tree-row:not(.selected) button { color: var(--tianshu-text-secondary); }
-.indent { width: 16px; }
-.node-select { flex: 1; gap: 8px; justify-content: space-between; min-height: 32px; overflow-wrap: anywhere; }
-.node-select b { white-space: nowrap; font-size: 12px; }
-.flow-steps { border-inline-start: 2px solid var(--tianshu-border-subtle); padding-left: 8px; }
-.flow-steps button { border: 1px solid var(--tianshu-border-subtle); padding: 8px; border-radius: 6px; }
-.bin meter { flex: 1; }
-.table-scroll { overflow: auto; max-height: 340px; margin-bottom: 12px; }
-table { min-width: 100%; border-collapse: separate; border-spacing: 0; font-size: 12px; white-space: nowrap; }
-td, th { padding: 8px; border-bottom: 1px solid var(--tianshu-border-subtle); text-align: right; background: var(--tianshu-bg-surface); }
-th { position: sticky; top: 0; background: var(--tianshu-bg-soft); z-index: 1; }
-td:first-child, th:first-child { position: sticky; left: 0; text-align: left; white-space: normal; overflow-wrap: anywhere; min-width: 120px; max-width: 200px; }
-th:first-child { z-index: 2; }
-td small { display: block; }
-@container (max-width: 800px) {
-  .trace-split { grid-template-columns: minmax(0, 1fr); }
-  .trace-split aside { border: 0; padding-right: 0; }
-  .path-list { max-height: 200px; }
-}
-</style>
+<style lang="scss" src="./trace/summary.scss"></style>

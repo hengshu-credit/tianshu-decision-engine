@@ -1,8 +1,10 @@
 package com.hengshucredit.rule.server.service;
 
 import com.hengshucredit.rule.server.search.ElasticLogClient;
+import com.hengshucredit.rule.server.mapper.RuleExecutionLogMapper;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.core.ArgumentPreparedStatementSetter;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Propagation;
@@ -11,6 +13,7 @@ import org.springframework.transaction.annotation.Transactional;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.time.LocalDateTime;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
@@ -41,6 +44,56 @@ public class RuleSetStatisticsQuery {
      */
     public RuleSetStatisticsQuery(JdbcTemplate jdbc) { this.jdbc = jdbc; }
 
+    private static String scope(String projectCode, List<String> projectCodes, LocalDateTime start,
+                                LocalDateTime end, List<Object> parameters) {
+        StringBuilder where = new StringBuilder(" WHERE 1=1");
+        if (projectCode != null && !projectCode.isBlank()) { where.append(" AND project_code LIKE ?"); parameters.add('%' + projectCode + '%'); }
+        if (projectCodes != null) {
+            if (projectCodes.isEmpty()) where.append(" AND 1=0");
+            else { where.append(" AND project_code IN (").append(String.join(",", java.util.Collections.nCopies(projectCodes.size(), "?"))).append(')'); parameters.addAll(projectCodes); }
+        }
+        if (start != null) { where.append(" AND create_time>=?"); parameters.add(start); }
+        if (end != null) { where.append(" AND create_time<=?"); parameters.add(end); }
+        return where.toString();
+    }
+
+    /** 仅在打开树时按统计事件筛选有效日志。同一日志多次调用所选规则，也只读取一次正文。 */
+    @Transactional(readOnly = true, propagation = Propagation.REQUIRES_NEW, isolation = Isolation.REPEATABLE_READ)
+    public Map<String,Object> trace(String projectCode, List<String> projectCodes, String ruleCode,
+            LocalDateTime start, LocalDateTime end, String traceKey, String itemKey) {
+        List<Object> args = new ArrayList<>();
+        String where = scope(projectCode, projectCodes, start, end, args);
+        args.add(traceKey);
+        args.add(itemKey == null ? "RULE" : "ITEM");
+        args.add(itemKey == null ? "" : itemKey);
+        String codeFilter = "";
+        if (ruleCode != null && !ruleCode.isBlank()) {
+            codeFilter = " AND CAST(e.parent_code AS BINARY)=CAST(? AS BINARY)";
+            args.add(ruleCode);
+        }
+        String sql = secured("SELECT l.id,l.create_time,l.success,l.execute_time_ms,l.model_type," + RuleExecutionLogMapper.RESTORED_TRACE
+                + " AS stored_trace FROM (SELECT id,create_time FROM rule_execution_statistics_current" + where
+                + " AND format_version=2) h JOIN rule_execution_log l ON l.id=h.id AND l.create_time=h.create_time"
+                + " WHERE EXISTS (SELECT 1 FROM rule_set_statistics_event e WHERE e.log_id=h.id AND e.create_time=h.create_time"
+                + " AND e.rule_key=? AND e.kind=? AND e.item_key=?" + codeFilter + ") ORDER BY h.create_time,h.id");
+        RuleSetLogTrace trace = new RuleSetLogTrace(traceKey, itemKey, ruleCode);
+        long days = start == null || end == null ? Long.MAX_VALUE : ChronoUnit.DAYS.between(start,end);
+        ChronoUnit unit = days < 2 ? ChronoUnit.HOURS : days < 120 ? ChronoUnit.DAYS : ChronoUnit.MONTHS;
+        jdbc.query(connection -> {
+            var statement = connection.prepareStatement(sql, ResultSet.TYPE_FORWARD_ONLY, ResultSet.CONCUR_READ_ONLY);
+            // MySQL Connector/J 流式读取，避免将整个时间范围的追踪树留在堆中。
+            statement.setFetchSize(Integer.MIN_VALUE);
+            new ArgumentPreparedStatementSetter(args.toArray()).setValues(statement);
+            return statement;
+        }, (org.springframework.jdbc.core.RowCallbackHandler) rs -> {
+            boolean success = rs.getBoolean("success");
+            Long duration = rs.getObject("execute_time_ms", Long.class);
+            trace.activity.start(rs.getString("id"), rs.getTimestamp("create_time").toLocalDateTime(), success, duration, unit);
+            trace.add(rs.getString("stored_trace"), rs.getString("model_type"), success, duration);
+        });
+        return trace.snapshot();
+    }
+
     /**
      * 先检查待补齐日志数，再按项目和时间聚合规则集及子项的调用量、命中率和耗时分位数。
      *
@@ -55,14 +108,7 @@ public class RuleSetStatisticsQuery {
     public Map<String, Object> query(String projectCode, List<String> projectCodes, String ruleCode,
                                      LocalDateTime start, LocalDateTime end) {
         List<Object> parameters = new ArrayList<>();
-        StringBuilder where = new StringBuilder(" WHERE 1=1");
-        if (projectCode != null && !projectCode.isBlank()) { where.append(" AND project_code LIKE ?"); parameters.add('%' + projectCode + '%'); }
-        if (projectCodes != null) {
-            if (projectCodes.isEmpty()) where.append(" AND 1=0");
-            else { where.append(" AND project_code IN (").append(String.join(",", java.util.Collections.nCopies(projectCodes.size(), "?"))).append(')'); parameters.addAll(projectCodes); }
-        }
-        if (start != null) { where.append(" AND create_time>=?"); parameters.add(start); }
-        if (end != null) { where.append(" AND create_time<=?"); parameters.add(end); }
+        String where = scope(projectCode, projectCodes, start, end, parameters);
         Map<String, Object> coverage = new LinkedHashMap<>();
         coverage.put("queriedAt", LocalDateTime.now());
         for (String field : List.of("totalCount", "pendingCount", "readyCount", "noTraceCount", "invalidCount", "truncatedCount")) coverage.put(field, 0L);
@@ -70,7 +116,7 @@ public class RuleSetStatisticsQuery {
             long pending = rs.getLong("amount"); coverage.put("pendingCount",pending); coverage.put("totalCount",pending);
         }, parameters.toArray());
         if (search != null) {
-            var projected = projectedRows(where.toString(),parameters,ruleCode);
+            var projected = projectedRows(where,parameters,ruleCode);
             if (projected != null) return render(coverage,projected);
         }
         String eventWhere = " WHERE 1=1";
@@ -94,6 +140,7 @@ public class RuleSetStatisticsQuery {
                 + "UNION ALL SELECT 'COVERAGE',NULL,NULL,NULL,NULL,NULL,COUNT(*),0,0,0,0,0,rule_set_stats_status,NULL FROM eligible GROUP BY rule_set_stats_status";
         List<Map<String, Object>> rows = scopedQuery(query, (rs, row) -> {
             Map<String, Object> result = metrics(rs);
+            if ("ITEM".equals(rs.getString("kind"))) result.put("itemKey",rs.getString("item_key"));
             result.put("kind",rs.getString("kind")); result.put("key",rs.getString("rule_key")); result.put("ruleId",rs.getObject("ruleId"));
             result.put("ruleCode",rs.getString("ruleCode")); result.put("ruleName",rs.getString("ruleName")); return result;
         }, eventParameters.toArray());
@@ -150,6 +197,7 @@ public class RuleSetStatisticsQuery {
                 row.remove("kind"); row.remove("key"); row.remove("ruleId"); row.remove("ruleCode"); row.remove("ruleName"); overview = row;
             } else if ("RULE".equals(row.get("kind"))) {
                 row.remove("kind"); String key = String.valueOf(row.remove("key")); row.put("items",new ArrayList<Map<String,Object>>());
+                row.put("traceKey", key);
                 sets.add(row); byKey.put(key,row);
             }
         }
@@ -157,7 +205,7 @@ public class RuleSetStatisticsQuery {
             if (!"ITEM".equals(row.get("kind"))) continue;
             Map<String,Object> set = byKey.get(String.valueOf(row.get("key")));
             if (set == null) continue;
-            row.keySet().retainAll(List.of("ruleCode","ruleName","evaluationCount","hitCount","hitRate"));
+            row.keySet().retainAll(List.of("ruleCode","ruleName","evaluationCount","hitCount","hitRate","itemKey"));
             @SuppressWarnings("unchecked") List<Map<String, Object>> itemRows = (List<Map<String, Object>>)set.get("items");
             itemRows.add(row);
         }

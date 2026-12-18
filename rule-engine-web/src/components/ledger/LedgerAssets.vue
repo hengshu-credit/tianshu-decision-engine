@@ -27,10 +27,12 @@
     <el-pagination :current-page="page" :page-size="size" :total="total" layout="total, prev, pager, next" @current-change="changePage" />
     <el-dialog v-model="editVisible" title="编辑素材" width="530px" append-to-body class="ledger-dialog" :close-on-click-modal="false"><el-form label-width="90px" size="small"><el-form-item label="素材名称" required><el-input v-model="form.name" maxlength="255" /></el-form-item><el-form-item label="作用范围"><el-select v-model="form.scope" :disabled="!form.canChangeScope"><el-option label="仅自己" value="PRIVATE" :disabled="String(form.ownerUserId) !== String(userId)" /><el-option label="全局" value="GLOBAL" :disabled="!globalEditable" /><el-option label="项目级" value="PROJECT" /></el-select></el-form-item><el-form-item v-if="form.scope === 'PROJECT'" label="所属项目"><project-resource-select v-model="form.projectId" :disabled="!form.canChangeScope" /></el-form-item></el-form><template #footer><el-button @click="editVisible = false">取消</el-button><el-button type="primary" :loading="saving" @click="save">保存</el-button></template></el-dialog>
     <el-dialog v-model="referencesVisible" title="素材引用" width="760px" append-to-body class="ledger-dialog"><el-table :data="referenceRows" size="small"><el-table-column prop="title" label="文章" min-width="250" /><el-table-column label="版本" width="110"><template #default="{ row }">{{ row.type === 'DRAFT' ? '我的草稿' : `v${row.versionNo}` }}</template></el-table-column><el-table-column label="操作" width="90"><template #default="{ row }"><route-button link type="primary" :to="referenceLocation(row)" :navigate="() => openReference(row)">查看</route-button></template></el-table-column></el-table><p class="ledger-help">仅列出有权查看的引用。存在其他受限引用时，删除仍会被拒绝。</p></el-dialog>
+    <sftp-dialog ref="sftpDialog" title="从内置 SFTP 导入素材" accept=".png,.jpg,.jpeg,.webp" @select="uploadSftp" />
   </section>
 </template>
 <script>
 import { DEFAULT_TABLE_PAGE_SIZE } from '@/constants/pagination'
+import SftpDialog from '@/components/sftp/SftpDialog.vue'
 import DismissibleGuidance from '@/components/common/DismissibleGuidance.vue'
 import ProjectResourceSelect from '@/components/ProjectResourceSelect.vue'
 import TableColumnSettings from '@/components/common/TableColumnSettings.vue'
@@ -39,7 +41,7 @@ import { hasPermission, getCurrentUser } from '@/security/permissionState'
 import { LEDGER_ASSET_STATUSES, ledgerSize, ledgerTime } from '@/utils/ledger'
 import { operationColumnWidth } from '@/utils/operationColumnWidth'
 export default {
-  name: 'LedgerAssets', components: { DismissibleGuidance, ProjectResourceSelect, TableColumnSettings },
+  name: 'LedgerAssets', components: { SftpDialog, DismissibleGuidance, ProjectResourceSelect, TableColumnSettings },
   props: { projectId: { type: [String, Number], default: null }, picker: Boolean }, emits: ['select', 'uploaded'],
   data() { return { filters: { scope: this.projectId ? 'PROJECT' : '', projectId: this.projectId, status: '', keyword: '' }, records: [], selection: [], loading: false, generation: 0, page: 1, size: DEFAULT_TABLE_PAGE_SIZE, total: 0, uploading: false, scanning: null, saving: false, editVisible: false, form: {}, referencesVisible: false, referenceRows: [], statuses: LEDGER_ASSET_STATUSES, columns: ['name', 'scope', 'status', 'owner', 'time'], columnOptions: [{ key: 'name', label: '素材' }, { key: 'scope', label: '归属' }, { key: 'status', label: '安全状态' }, { key: 'owner', label: '上传者' }, { key: 'time', label: '更新时间' }] } },
   computed: { canWrite() { return hasPermission('ledger:edit') }, userId() { return getCurrentUser()?.userId }, globalEditable() { return hasPermission('ledger:edit', { scope: 'GLOBAL' }) } },
@@ -54,12 +56,11 @@ export default {
     search() { this.page = 1; this.load() }, changePage(page) { this.page = page; this.load() },
     scopeChanged() { if (this.filters.scope !== 'PROJECT') this.filters.projectId = null; this.search() },
     reset() { this.filters = { scope: this.projectId ? 'PROJECT' : '', projectId: this.projectId, status: '', keyword: '' }; this.search() },
-    async importSftp() {
-      const result = await this.$prompt('填写个人上传目录中的图片路径', '从内置 SFTP 导入素材', { inputPattern: /\S/, inputErrorMessage: '请填写路径' }).catch(() => null)
-      if (!result) return
+    importSftp() { this.$refs.sftpDialog.open() },
+    async uploadSftp(path) {
       this.uploading = true
       try {
-        const response = await uploadLedgerAsset(null, result.value.trim())
+        const response = await uploadLedgerAsset(null, path)
         this.$emit('uploaded', response.data)
         if (response.data.scanStatus !== 'CLEAN') this.$message.warning(response.data.scanMessage)
         this.filters.scope = 'PRIVATE'

@@ -1,13 +1,18 @@
 <template>
-  <el-icon><component :is="iconComponent" /></el-icon>
+  <el-icon>
+    <TianshuAiLogo v-if="name === 'TianshuAi'" mono />
+    <component v-else :is="iconComponent" />
+  </el-icon>
 </template>
 
 <script>
 import * as ElementPlusIcons from '@element-plus/icons-vue'
 import AppLoadingIcon from './AppLoadingIcon.vue'
+import TianshuAiLogo from './TianshuAiLogo.vue'
 
 export default {
   name: 'AppIcon',
+  components: { TianshuAiLogo },
   props: {
     name: {
       type: [String, Object, Function],

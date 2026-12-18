@@ -1,0 +1,402 @@
+// 只在天枢业务页提取标签、定位标识和可见数值阈值，不传递原始 DOM 或整张表单。
+const blocked =
+  '.ts-ai-chat,.ts-ai-side,.ts-ai-options,.ts-model-menu,.ts-ai-launch,.ts-pick-box,.ts-pick-tip,.ts-pick-range,.ts-pick-marks,.ts-office-window,script,style,noscript,template,link,meta,input[type=hidden],input[type=file],.layout-account,.ts-ai-dialog,[data-ai-picker-toolbar],input[type=password],[autocomplete*=password],[data-sensitive],.monaco-editor,.el-input--password,[contenteditable=true]'
+const controls =
+  'button,a,[role=button],[role=tab],[role=switch],.el-select,.el-input,.el-checkbox,.el-radio-button,.el-textarea,input,select,textarea'
+const containers =
+  '.el-form-item,td,th,.el-tag,.section-title,.el-alert,.prop-title,.toolbar-title,.el-descriptions__label,.el-descriptions__content,dt,dd,h1,h2,h3,summary,label'
+function clean(value) {
+  const label = String(value || '')
+    .replace(/\s+/g, ' ')
+    .trim()
+  if (!label || /密码|口令|令牌|密钥|token|secret|api[_ -]?key|bearer|验证码/i.test(label)) return ''
+  return label
+    .replace(/\d{7,}/g, '•••')
+    .replace(/[\w.+-]+@[\w.-]+/g, '•••')
+    .slice(0, 46)
+}
+function graphInfo(element, designer) {
+  const graph = designer?.lf?.getGraphData()
+  if (!graph) return
+  if (element.matches('.lf-node')) {
+    const rect = element.getBBox()
+    const nodes = graph.nodes.filter(
+      (node) =>
+        Math.abs(node.x - rect.x - rect.width / 2) < 3 && Math.abs(node.y - rect.y - rect.height / 2) < 3,
+    )
+    if (nodes.length === 1) return { id: nodes[0].id, label: clean(nodes[0].properties?.nodeName) }
+  } else {
+    const points = element.querySelector('polyline')?.points
+    if (!points?.length) return
+    const same = (a, b) => a && Math.hypot(a.x - b.x, a.y - b.y) < 1
+    const edges = graph.edges.filter(
+      (e) => same(e.startPoint, points[0]) && same(e.endPoint, points[points.length - 1]),
+    )
+    if (edges.length === 1)
+      return { id: edges[0].id, label: clean(edges[0].properties?.conditionName) || '连接线' }
+  }
+}
+// DOM 路径只用作同一页面内的去重依据，不读取 id、class、表单值或 HTML。
+function elementPath(target) {
+  const path = []
+  for (let e = target; e && e !== document.body; e = e.parentElement) {
+    let i = 0
+    for (let prev = e.previousElementSibling; prev; prev = prev.previousElementSibling) i++
+    path.push(e.localName + ':' + i)
+    if (e.matches('.layout-main')) break
+  }
+  return path.reverse().join('/')
+}
+
+function genericLabel(target) {
+  const tag = target.localName
+  const direct = Array.from(target.childNodes)
+    .filter((n) => n.nodeType === 3)
+    .map((n) => n.textContent)
+    .join(' ')
+  const text = clean(
+    target.getAttribute('aria-label') ||
+      target.getAttribute('alt') ||
+      target.getAttribute('title') ||
+      target.dataset?.aiLabel ||
+      direct,
+  )
+  return '元素 · ' + tag + (text ? ' · ' + text : '')
+}
+
+function targetInfo(target, route) {
+  if (!(target instanceof Element) || target.closest(blocked)) return
+  const view = route.matched.at(-1)?.instances?.default
+  const graph = target.closest('.lf-node,.lf-edge')
+  const nearest = target.closest(controls)
+  const control = nearest?.matches('input,textarea')
+    ? nearest.closest('.el-input,.el-textarea,.el-select') || nearest
+    : nearest
+  const element =
+    graph ||
+    control ||
+    target.closest(containers) ||
+    target.closest(
+      '.dashboard-metric,.dashboard-chart-card,.hint-title,[role=heading],.el-card__header,.el-statistic__head,.el-tabs__item,.el-button,.el-link,h4,h5,h6,[data-ai-label]',
+    )
+  const selected = element || target
+  if (selected.matches('input[type=password],input[type=hidden]')) return
+  const form = element?.closest('.el-form-item')
+  const label = clean(form?.querySelector('.el-form-item__label')?.textContent)
+  const property = element?.closest('.flow-property')
+  const owner = property ? view?.activeElement?.id : ''
+  const ref = {
+    page: route.name,
+    objectId: String(route.params.id || ''),
+    revision: String(view?.viewRevision?.id || ''),
+    lockVersion: view?.viewRevision?.lockVersion,
+    elementId: owner || '',
+  }
+  let title
+  if (!element || element.querySelector(blocked)) {
+    title = genericLabel(target)
+  } else if (graph) {
+    const info = graphInfo(graph, view)
+    ref.elementId = info?.id || ''
+    const kind = graph.matches('.lf-node') ? '节点' : '连线'
+    title = kind + ' · ' + (info?.label || clean(graph.querySelector('title,text')?.textContent) || kind)
+  } else if (element.matches('.dashboard-metric,.dashboard-chart-card')) {
+    const metric = element.matches('.dashboard-metric')
+    const heading = clean(element.querySelector(metric ? 'span' : 'header h3')?.textContent)
+    if (!heading) title = genericLabel(target)
+    // 指标只取卡片标题，图表不截取底层样本和鼠标提示中的业务内容。
+    title ||= (metric ? '指标 · ' : '图表 · ') + heading
+  } else if (element.matches('td,th,.el-descriptions__content')) {
+    const row = element.closest('tr')
+    const index = element.cellIndex
+    const head = element.closest('.el-table')?.querySelectorAll('.el-table__header th')?.[index]
+    const column = clean(
+      head?.innerText ||
+        (element.previousElementSibling?.matches('dt,th,.el-descriptions__label') &&
+          element.previousElementSibling.innerText),
+    )
+    title = '表格 · ' + (column || (Number.isInteger(index) ? '第 ' + (index + 1) + ' 列' : '字段'))
+    ref.row = row?.sectionRowIndex
+    if (element.matches('td') && ref.row >= 0) title += ' · 第 ' + (ref.row + 1) + ' 行'
+  } else if (element.matches('button,a,[role=button],[role=tab],.el-radio-button')) {
+    const text = clean(element.innerText || element.getAttribute('aria-label') || element.title)
+    if (!text) title = genericLabel(target)
+    title ||= (element.matches('[role=tab]') ? '页签' : '操作') + ' · ' + text
+  } else if (control || form) {
+    const input = element.matches('input,textarea') ? element : element.querySelector('input,textarea')
+    const operand = input?.placeholder?.includes('右操作数')
+      ? '条件右操作数'
+      : input?.placeholder?.includes('左操作数')
+        ? '条件左操作数'
+        : ''
+    const tag =
+      label ||
+      operand ||
+      clean(element.getAttribute('aria-label') || input?.placeholder || input?.getAttribute('aria-label'))
+    if (!tag) title = genericLabel(target)
+    const threshold =
+      operand === '条件右操作数' &&
+      /^-?\d{1,6}(\.\d{1,4})?$/.test(input.value) &&
+      element.closest('.cond-builder')
+    const name = property && ['节点名称', '分支标签'].includes(tag) && clean(input?.value)
+    title ||= threshold ? '阈值 · ' + input.value : '字段 · ' + tag + (name ? ' · ' + name : '')
+  } else {
+    const text = clean(
+      element.dataset.aiLabel || element.querySelector('.el-alert__title')?.textContent || element.innerText,
+    )
+    if (!text) title = genericLabel(target)
+    title ||= '页面 · ' + text
+  }
+  ref.label = title
+  ref.key = JSON.stringify(ref) + '|' + elementPath(target)
+  return { element: target, ref }
+}
+
+function rectangle(a, b) {
+  return {
+    left: Math.min(a.x, b.x),
+    top: Math.min(a.y, b.y),
+    right: Math.max(a.x, b.x),
+    bottom: Math.max(a.y, b.y),
+  }
+}
+function inside(r, bounds) {
+  return (
+    r.width > 0 &&
+    r.height > 0 &&
+    r.left >= bounds.left &&
+    r.right <= bounds.right &&
+    r.top >= bounds.top &&
+    r.bottom <= bounds.bottom
+  )
+}
+function paint(box, r) {
+  Object.assign(box.style, {
+    left: r.left + 'px',
+    top: r.top + 'px',
+    width: r.right - r.left + 'px',
+    height: r.bottom - r.top + 'px',
+  })
+}
+function candidates() {
+  const result = []
+  const viewport = { left: 0, top: 0, right: innerWidth, bottom: innerHeight }
+  // 敏感节点、助手自身及已隐藏子树不参加框选。
+  const walk = document.createTreeWalker(document.body, NodeFilter.SHOW_ELEMENT, {
+    acceptNode(el) {
+      if (el.matches(blocked) || el.hidden || el.hasAttribute('inert')) return NodeFilter.FILTER_REJECT
+      return NodeFilter.FILTER_ACCEPT
+    },
+  })
+  for (let el = walk.nextNode(); el; el = walk.nextNode()) {
+    const r = el.getBoundingClientRect()
+    if (!inside(r, viewport)) continue
+    if (el.checkVisibility && !el.checkVisibility({ opacityProperty: true, visibilityProperty: true })) continue
+    const style = getComputedStyle(el)
+    if (style.visibility !== 'visible' || style.opacity === '0') continue
+    result.push({ el, r })
+  }
+  return result
+}
+function covered(list, area) {
+  return list.filter(({ el, r }) => {
+    if (!el.isConnected || !inside(r, area)) return false
+    // 排除滚动容器外不可见的项及弹窗后面的业务控件。
+    const at = document.elementFromPoint?.((r.left + r.right) / 2, (r.top + r.bottom) / 2)
+    return !at || el.contains(at) || at.contains(el)
+  })
+}
+
+export function installPicker(router, send) {
+  const listener = new AbortController()
+  const capture = { capture: true, signal: listener.signal }
+  let token,
+    box,
+    tip,
+    marks,
+    start,
+    frame,
+    swallow = false
+  const stop = (e) => {
+    e.preventDefault()
+    e.stopImmediatePropagation()
+  }
+  function finish(type, payload) {
+    const id = token
+    token = null
+    start = null
+    cancelAnimationFrame(frame)
+    frame = 0
+    box.remove()
+    tip.remove()
+    marks.remove()
+    document.documentElement.classList.remove('ts-choosing')
+    send(type, { id, ...payload })
+  }
+  function cancel(navigation = false) {
+    // 按住鼠标时 Esc 取消，浏览器仍可能在松开后派发一次业务点击。
+    if (start) swallow = true
+    if (token) finish('pick-cancel', { navigation })
+  }
+  function begin(id) {
+    cancel()
+    swallow = false
+    token = id
+    box = document.createElement('div')
+    box.className = 'ts-pick-box'
+    tip = document.createElement('div')
+    tip.className = 'ts-pick-tip'
+    marks = document.createElement('div')
+    marks.className = 'ts-pick-marks'
+    document.body.append(box, tip, marks)
+    document.documentElement.classList.add('ts-choosing')
+  }
+  function hint(text, x, y) {
+    tip.hidden = false
+    tip.textContent = text
+    tip.style.left = Math.max(4, Math.min(x + 13, innerWidth - tip.offsetWidth - 6)) + 'px'
+    tip.style.top = Math.max(4, y + 54 < innerHeight ? y + 17 : y - tip.offsetHeight - 14) + 'px'
+  }
+  function drawArea() {
+    frame = 0
+    if (!start?.area || !token) return
+    const group = covered(start.items, start.area)
+    const fragment = document.createDocumentFragment()
+    for (const { r } of group) {
+      const mark = document.createElement('i')
+      paint(mark, r)
+      fragment.append(mark)
+    }
+    marks.replaceChildren(fragment)
+    hint('已框选 ' + group.length + ' 个元素 · 松开鼠标引用', start.end.x, start.end.y)
+  }
+  function show(e) {
+    if (!token) return
+    const x = e.clientX,
+      y = e.clientY
+    if (start && e.pointerId === start.pointer) {
+      stop(e)
+      if (!start.area && Math.hypot(x - start.x, y - start.y) < 4) return
+      start.items ||= candidates()
+      start.end = { x, y }
+      start.area = rectangle(start, start.end)
+      box.hidden = false
+      box.classList.add('is-range')
+      paint(box, start.area)
+      if (!frame) frame = requestAnimationFrame(drawArea)
+      return
+    }
+    if (e.target.closest?.('[data-ai-picker-toolbar]')) return hide()
+    const found = targetInfo(e.target, router.currentRoute.value)
+    box.hidden = !found
+    if (found) paint(box, found.element.getBoundingClientRect())
+    hint(found?.ref.label || '此处不支持引用', x, y)
+  }
+  function hide() {
+    if (!token) return
+    box.hidden = true
+    tip.hidden = true
+    if (start) {
+      swallow = true
+      start = null
+      box.classList.remove('is-range')
+      marks.replaceChildren()
+    }
+  }
+  function intercept(e) {
+    if (e.type === 'pointerdown') swallow = false
+    if (swallow && e.type === 'click') {
+      swallow = false
+      stop(e)
+      return
+    }
+    if (!token) return
+    if (!start && e.target.closest?.('[data-ai-picker-toolbar]')) return
+    stop(e)
+    if (e.type === 'pointerdown' && e.button === 0 && e.isPrimary !== false) {
+      start = { x: e.clientX, y: e.clientY, pointer: e.pointerId }
+      return
+    }
+    if (e.type === 'pointerup' && start && e.pointerId === start.pointer) {
+      const drag = start
+      start = null
+      if (!drag.area && Math.hypot(e.clientX - drag.x, e.clientY - drag.y) < 4) return
+      swallow = true
+      const area = rectangle(drag, { x: e.clientX, y: e.clientY })
+      const list = covered(drag.items || candidates(), area)
+      const route = router.currentRoute.value
+      const refs = list
+        .map(({ el }) => {
+          const ref = targetInfo(el, route)?.ref
+          if (ref) ref.tag = el.localName
+          return ref
+        })
+        .filter(Boolean)
+      if (refs.length) finish('picked', { refs, ref: refs[0] })
+      else {
+        box.hidden = true
+        box.classList.remove('is-range')
+        marks.replaceChildren()
+        hint('没有完整框住的元素，请重新选择', e.clientX, e.clientY)
+      }
+      return
+    }
+    if (e.type !== 'click') return
+    const found = targetInfo(e.target, router.currentRoute.value)
+    if (!found) return show(e)
+    finish('picked', { ref: found.ref, refs: [found.ref] })
+  }
+  window.addEventListener('pointermove', show, capture)
+  window.addEventListener('pointercancel', hide, capture)
+  window.addEventListener('scroll', hide, capture)
+  window.addEventListener('resize', hide, capture)
+  // mouseleave 在捕获阶段也会经过 document，跨子元素拖动时不得终止选区。
+  document.addEventListener(
+    'mouseleave',
+    (event) => {
+      if (event.target === document && !event.relatedTarget) hide()
+    },
+    capture,
+  )
+  // 助手切换为 inert 时，原按钮可能在第一帧拖动中才失焦。仅在窗口失焦时取消框选。
+  window.addEventListener('blur', hide, { signal: listener.signal })
+  for (const name of [
+    'pointerdown',
+    'pointerup',
+    'mousedown',
+    'mouseup',
+    'click',
+    'dblclick',
+    'auxclick',
+    'contextmenu',
+    'dragstart',
+  ])
+    window.addEventListener(name, intercept, capture)
+  window.addEventListener(
+    'keydown',
+    (e) => {
+      if (!token) return
+      if (e.key === 'Escape') {
+        stop(e)
+        cancel()
+      } else if (
+        !e.target.closest?.('[data-ai-picker-toolbar]') &&
+        !['Tab', 'Shift', 'PageDown', 'PageUp', 'ArrowDown', 'ArrowUp'].includes(e.key)
+      )
+        stop(e)
+    },
+    capture,
+  )
+  const unregister = router.beforeEach(() => {
+    cancel(true)
+  })
+  return {
+    begin,
+    cancel,
+    dispose() {
+      cancel()
+      listener.abort()
+      unregister()
+    },
+  }
+}

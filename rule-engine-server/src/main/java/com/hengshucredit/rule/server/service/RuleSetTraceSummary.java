@@ -71,7 +71,7 @@ record RuleSetTraceSummary(String status, String json) {
                 anyHit |= hit;
                 String code = event.getString("ruleCode"), name = event.getString("ruleName");
                 JSONObject item = new JSONObject(true);
-                item.put("key", Sha256Digests.text(code != null && !code.isBlank() ? "CODE:" + code : "NAME:" + name));
+                item.put("key", itemKey(code, name));
                 item.put("ruleCode", code); item.put("ruleName", name); item.put("hit", hit ? 1 : 0);
                 items.add(item);
             }
@@ -80,13 +80,22 @@ record RuleSetTraceSummary(String status, String json) {
         Long id = frame.getLong("ruleId");
         String code = frame.getString("ruleCode");
         JSONObject summary = new JSONObject(true);
-        summary.put("key", id == null ? "CODE:" + Sha256Digests.text(String.valueOf(code)) : "ID:" + id);
+        summary.put("key", frameKey(id, code));
         summary.put("ruleId", id); summary.put("ruleCode", code); summary.put("ruleName", frame.getString("ruleName"));
         summary.put("hit", (summaryHit == null ? anyHit : summaryHit) ? 1 : 0);
         summary.put("failed", "FAILED".equalsIgnoreCase(frame.getString("status")) ? 1 : 0);
         summary.put("cost", Math.max(frame.getLongValue("durationMs"), 0L));
         summary.put("items", items);
         frames.add(summary);
+    }
+
+    /** 只用于匹配已落库的统计分组，旧记录无 ID 时不能据此反查当前规则。 */
+    static String frameKey(Object id, Object code) {
+        return id == null ? "CODE:" + Sha256Digests.text(String.valueOf(code)) : "ID:" + id;
+    }
+
+    static String itemKey(String code, String name) {
+        return Sha256Digests.text(code != null && !code.isBlank() ? "CODE:" + code : "NAME:" + name);
     }
 
     /**
