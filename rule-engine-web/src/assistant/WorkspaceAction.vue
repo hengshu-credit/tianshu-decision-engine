@@ -18,7 +18,7 @@
     <pre v-else>{{ task.command }}</pre>
     <template v-if="!action.started && !archived">
       <small v-if="!enabled">当前模式或账户未授权此操作。</small>
-      <small v-else-if="browser">使用临时浏览器，仅允许同源 GET，不使用你的登录信息。请核对网址和操作。</small>
+      <small v-else-if="browser">使用配置来源的临时浏览器，可按当前授权读取、登录、修改和传输文件。请核对网址和操作。</small>
       <small v-else>每次使用新的离线容器，限时 20 秒。out/ 下的文件会经过扫描，有写权限时自动保存到个人 SFTP。</small>
       <div class="actions">
         <el-button type="primary" :disabled="!enabled || busy" @click="$emit('run')">确认执行一次</el-button>

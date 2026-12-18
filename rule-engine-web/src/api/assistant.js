@@ -89,10 +89,11 @@ function chatStream(onText) {
     },
   }
 }
-export function askAssistant(payload, files, signal, oauthToken, evidence, engineTools, links = [], onText, mode, workspaceTool, turnId) {
+export function askAssistant(payload, files, signal, oauthToken, evidence, engineTools, links = [], onText, mode, workspaceTool, turnId, networkAccess) {
   const body = new FormData()
   if (workspaceTool) body.append('workspaceTool', workspaceTool)
   if (turnId) body.append('turnId', turnId)
+  if (networkAccess != null) body.append('networkAccess', String(networkAccess))
   if (onText) body.append('stream', 'true')
   if (mode) body.append('permissionMode', mode)
   for (const id of links) body.append('conversationRef', id)

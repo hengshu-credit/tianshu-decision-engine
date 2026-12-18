@@ -242,17 +242,24 @@ public class AiController {
         if (!collected.uploads().isEmpty()) checkWrite.run();
         var turn = new java.util.LinkedHashMap<String,Object>();
         String workspaceTool = request.getParameter("workspaceTool");
+        String networkParameter = request.getParameter("networkAccess");
+        Boolean networkAccess = networkParameter == null ? null : switch (networkParameter) {
+            case "true" -> Boolean.TRUE;
+            case "false" -> Boolean.FALSE;
+            default -> throw new IllegalArgumentException("外网访问开关参数无效");
+        };
         if (workspaceTool != null) {
             var capabilities = catalog.capabilities(access.current());
-            capabilities.require(workspaceTool, mode);
+            capabilities.require(workspaceTool, mode, networkAccess);
             if (chat.text().startsWith("/") || tool != null || chat.skill() != null)
                 throw new IllegalArgumentException("浏览器和终端请单独选择");
             turn.put("workspaceTool", workspaceTool);
-            if ("browser".equals(workspaceTool)) turn.put("browserOrigins", capabilities.browserOrigins());
+            if ("browser".equals(workspaceTool)) turn.put("browserOrigins", capabilities.browserOrigins(networkAccess));
             if ("auto".equals(workspaceTool)) {
-                turn.put("browserOrigins", capabilities.browserOrigins());
+                turn.put("browserOrigins", capabilities.browserOrigins(networkAccess));
                 turn.put("terminalAvailable", capabilities.terminal());
             }
+            turn.put("networkAccess", networkAccess == null || networkAccess);
         }
         turn.put("permissionMode",mode);
         turn.put("model",model);
@@ -299,7 +306,7 @@ public class AiController {
         }
         requireCurrent(request,key);
         reply=new AiRuntime.Reply(answer,reply.finish(),reply.model(),reply.skill(),reply.tool(),
-                reply.elapsedMs(),deliveries);
+                reply.elapsedMs(),deliveries,reply.trace());
         if (!Boolean.FALSE.equals(chat.saveHistory())) history.append(scope,chat,model,reply,request.getParameter("turnId"));
         return ApiResponse.ok(reply);
     }

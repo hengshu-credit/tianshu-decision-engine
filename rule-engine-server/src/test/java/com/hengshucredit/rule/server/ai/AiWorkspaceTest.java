@@ -20,7 +20,7 @@ public class AiWorkspaceTest {
         var config = root.newFile().toPath();
         Files.writeString(config, """
                 {"tools":[],"models":[],"workspace":{"browserUsers":[1],"terminalUsers":[2],
-                "browserOrigins":["https://example.org"]}}
+                "browserOrigins":["https://example.org","http://localhost:8080"]}}
                 """);
         var catalog = new AiCatalog(new MockEnvironment(), config.toString());
         var browser = catalog.capabilities(new ConsoleProjectAccess.Scope(1L,Set.of(),Set.of(AiController.USE)));
@@ -35,6 +35,17 @@ public class AiWorkspaceTest {
         assertThrows(ConsoleAccessDeniedException.class, () -> terminal.require("browser","danger-full-access"));
         new AiWorkspace.Task("conversation","workspace-write","browser",null,"https://example.org/page",
                 List.of(new AiWorkspace.Step("click","#id",null))).validate(browser);
+        assertThrows(IllegalArgumentException.class, () -> new AiWorkspace.Task("conversation","workspace-write",
+                "browser",null,"https://example.org/page",List.of(),false).validate(browser));
+        new AiWorkspace.Task("conversation","read-only","browser",null,"http://localhost:8080/page",
+                List.of(),false).validate(browser);
+        new AiWorkspace.Task("conversation","read-only","browser",null,"https://example.org/page",
+                List.of(),true).validate(browser);
+        new AiWorkspace.Task("conversation","workspace-write","browser",null,"https://example.org/page",
+                List.of(new AiWorkspace.Step("upload","input[type=file]",null,"note.txt","SGVsbG8=","text/plain"))).validate(browser);
+        assertThrows(IllegalArgumentException.class, () -> new AiWorkspace.Task("conversation","workspace-write",
+                "browser",null,"https://example.org",List.of(new AiWorkspace.Step("upload","input[type=file]",
+                        null,"../secret.txt","SGVsbG8=","text/plain"))).validate(browser));
         for (var url : List.of("https://example.org.evil/page","file:///etc/passwd","https://user@example.org",
                 "http://example.org","https://example.org:8443")) {
             assertThrows(IllegalArgumentException.class, () -> new AiWorkspace.Task("conversation","workspace-write",

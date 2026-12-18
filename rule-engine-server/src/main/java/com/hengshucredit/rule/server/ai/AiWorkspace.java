@@ -31,10 +31,18 @@ final class AiWorkspace {
         this.files = files;
     }
 
-    record Step(String action, String selector, String value) {}
-    record Task(String conversation, String permissionMode, String kind, String command, String url, List<Step> steps) {
+    record Step(String action, String selector, String value, String filename, String data, String mimeType) {
+        Step(String action, String selector, String value) {
+            this(action, selector, value, null, null, null);
+        }
+    }
+    record Task(String conversation, String permissionMode, String kind, String command, String url, List<Step> steps,
+                Boolean networkAccess) {
+        Task(String conversation, String permissionMode, String kind, String command, String url, List<Step> steps) {
+            this(conversation, permissionMode, kind, command, url, steps, null);
+        }
         void validate(AiCatalog.Capabilities policy) {
-            policy.require(kind, permissionMode);
+            policy.require(kind, permissionMode, networkAccess);
             if ("terminal".equals(kind)) {
                 if (command == null || command.isBlank() || command.length() > 32000 || command.indexOf(0) >= 0
                         || url != null || steps != null) throw new IllegalArgumentException("请只提交一段有效的终端命令");
@@ -44,17 +52,26 @@ final class AiWorkspace {
                 throw new IllegalArgumentException("请指定网页地址和最多 12 个步骤");
             URI uri = URI.create(url);
             if (uri.getHost() == null || uri.getRawUserInfo() != null ||
-                    !policy.browserOrigins().contains(uri.getScheme() + "://" + uri.getRawAuthority()))
+                    !policy.browserOrigins(networkAccess).contains(uri.getScheme() + "://" + uri.getRawAuthority()))
                 throw new IllegalArgumentException("网页来源未获授权");
             for (Step step : steps) {
-                if (step == null || step.action == null || !Set.of("click","fill","enter","scroll","wait").contains(step.action)
+                if (step == null || step.action == null || !Set.of("click","fill","enter","scroll","wait","upload").contains(step.action)
                         || step.selector == null || step.selector.isBlank() || step.selector.length() > 512
-                        || ("fill".equals(step.action) ? step.value == null || step.value.length() > 2000 : step.value != null))
+                        || ("fill".equals(step.action) ? step.value == null || step.value.length() > 2000 : step.value != null)
+                        || ("upload".equals(step.action) ? step.filename == null || step.filename.length() > 255
+                        || step.filename.startsWith(".") || step.filename.contains("/") || step.filename.contains("\\")
+                        || step.filename.chars().anyMatch(c -> c < 32 || c == 127)
+                        || step.data == null || step.data.length() > 14000000
+                        || step.mimeType != null && step.mimeType.length() > 128
+                        : step.filename != null || step.data != null || step.mimeType != null))
                     throw new IllegalArgumentException("浏览器操作或目标无效");
             }
         }
     }
-    record BrowserResult(String title, String url, String text, int requests, int blocked, String screenshot) {}
+    record BrowserResult(String title, String url, String text, int requests, int blocked, String screenshot,
+                         List<AiFiles.Delivery> deliveries) {}
+    record BrowserOutput(String title, String url, String text, int requests, int blocked, String screenshot,
+                         List<FileData> files) {}
     record FileData(String name, byte[] data) {}
     record ProcessOutput(int exitCode, String stdout, String stderr, List<FileData> files) {}
     record TerminalResult(int exitCode, String stdout, String stderr, List<AiFiles.Delivery> deliveries) {}
@@ -105,7 +122,7 @@ final class AiWorkspace {
                 process.onExit().orTimeout(35, TimeUnit.SECONDS).exceptionally(error -> { job.cancel(); return null; });
                 try (var input = process.getOutputStream()) {
                     JSON.writeValue(input, terminal ? Map.of("command", task.command())
-                            : Map.of("task", task, "origins", policy.browserOrigins()));
+                            : Map.of("task", task, "origins", policy.browserOrigins(task.networkAccess())));
                 }
                 byte[] output;
                 try (var stream = process.getInputStream()) { output = stream.readNBytes(LIMIT + 1); }
@@ -116,7 +133,21 @@ final class AiWorkspace {
                     check.run();
                 };
                 guard.run();
-                if (!terminal) return JSON.readValue(output, BrowserResult.class);
+                if (!terminal) {
+                    var browser = JSON.readValue(output, BrowserOutput.class);
+                    if (browser.files() == null || browser.files().size() > 6)
+                        throw new IOException("invalid browser files");
+                    var deliveries = new ArrayList<AiFiles.Delivery>();
+                    int remaining = AiFiles.MAX_BYTES;
+                    for (var file : browser.files()) {
+                        if (file == null || file.data() == null || (remaining -= file.data().length) < 0)
+                            throw new IOException("invalid browser file");
+                        deliveries.add(files.deliverBytes(file.name(), file.data(), true, task.permissionMode(), guard));
+                    }
+                    guard.run();
+                    return new BrowserResult(browser.title(), browser.url(), browser.text(), browser.requests(),
+                            browser.blocked(), browser.screenshot(), deliveries);
+                }
                 var result = JSON.readValue(output, ProcessOutput.class);
                 if (result.files() == null || result.files().size() > 6 || result.stdout() == null || result.stderr() == null
                         || result.stdout().length() > 17000 || result.stderr().length() > 17000)

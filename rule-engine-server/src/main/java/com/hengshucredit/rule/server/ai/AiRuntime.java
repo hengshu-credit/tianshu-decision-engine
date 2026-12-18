@@ -28,9 +28,18 @@ import java.util.concurrent.atomic.AtomicBoolean;
 public final class AiRuntime {
     public record Key(long user, String session, String conversation) {}
     public record Reply(String answer, String finish, String model, String skill, String tool, long elapsedMs,
-                        java.util.List<AiFiles.Delivery> deliveries) {
+                        java.util.List<AiFiles.Delivery> deliveries,
+                        java.util.List<java.util.Map<String, Object>> trace) {
+        public Reply {
+            deliveries = deliveries == null ? java.util.List.of() : java.util.List.copyOf(deliveries);
+            trace = trace == null ? java.util.List.of() : java.util.List.copyOf(trace);
+        }
+        public Reply(String answer, String finish, String model, String skill, String tool, long elapsedMs,
+                     java.util.List<AiFiles.Delivery> deliveries) {
+            this(answer, finish, model, skill, tool, elapsedMs, deliveries, java.util.List.of());
+        }
         public Reply(String answer,String finish,String model,String skill,String tool,long elapsedMs) {
-            this(answer,finish,model,skill,tool,elapsedMs,java.util.List.of());
+            this(answer,finish,model,skill,tool,elapsedMs,java.util.List.of(),java.util.List.of());
         }
     }
     @FunctionalInterface

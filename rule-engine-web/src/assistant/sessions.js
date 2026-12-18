@@ -148,6 +148,7 @@ export function archive(s) {
     page: s.page,
     referencedPage: s.referencedPage,
     permissionMode: s.permissionMode,
+    networkAccess: s.networkAccess,
     planning: s.planning,
     sourcePath: s.source?.fullPath,
     documents: s.documents,
@@ -174,6 +175,7 @@ export function restore(s, id, fresh) {
   s.receipt = target.receipt || null
   s.documents = target.documents || []
   if (target.permissionMode) s.permissionMode = target.permissionMode
+  s.networkAccess = Boolean(target.networkAccess)
   s.planning = Boolean(target.planning)
   s.archived = Boolean(target.archived)
   s.persisted = Boolean(target.persisted)

@@ -1,13 +1,14 @@
 import { chromium } from 'playwright-core'
+import { readFile } from 'node:fs/promises'
 import { pathToFileURL } from 'node:url'
 
-// 浏览器没有直连通道。仅转发当前任务指定来源的公开 GET，不转发浏览器 Cookie、认证头或表单。
-export async function browse({ url, steps = [] }, origins) {
-  const target = new URL(url)
+// 浏览器仅访问部署方登记的来源。当前临时上下文可携带 Cookie、认证头并进行页面文件传输。
+export async function browse({ url, steps = [], permissionMode }, origins) {
+  const readOnly = permissionMode === 'read-only'
+  const configured = new Set((origins || []).map((origin) => new URL(origin).origin))
   const allowed = (value) => {
     const u = new URL(value)
-    return !u.username && !u.password && /^https?:$/.test(u.protocol) && u.origin === target.origin &&
-      origins.some((origin) => new URL(origin).origin === u.origin)
+    return !u.username && !u.password && /^https?:$/.test(u.protocol) && configured.has(u.origin)
   }
   if (!allowed(url) || !Array.isArray(steps) || steps.length > 12) throw Error('来源或步骤未获授权')
   const browser = await chromium.launch({
@@ -18,11 +19,17 @@ export async function browse({ url, steps = [] }, origins) {
   const stop = new AbortController()
   try {
     const context = await browser.newContext({
-      acceptDownloads: false, serviceWorkers: 'block', viewport: { width: 1280, height: 800 },
+      acceptDownloads: true, serviceWorkers: 'block', viewport: { width: 1280, height: 800 },
     })
     const page = await context.newPage()
-    context.on('page', (popup) => { if (popup !== page) void popup.close().catch(() => {}) })
-    await context.routeWebSocket(/.*/, (socket) => socket.close())
+    context.on('page', (popup) => { popup.setDefaultTimeout(4000) })
+    const downloadPromises = []
+    page.on('download', (download) => {
+      downloadPromises.push((async () => {
+        const data = await readFile(await download.path())
+        return { name: download.suggestedFilename(), data: data.toString('base64') }
+      })())
+    })
     let requests = 0, blocked = 0, remaining = 12 << 20
     await context.route('**/*', async (route) => {
       const request = route.request()
@@ -30,16 +37,14 @@ export async function browse({ url, steps = [] }, origins) {
         const method = request.method()
         if (++requests > 120 || !allowed(request.url()) ||
             !['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'].includes(method) ||
-            request.frame() !== page.mainFrame() || remaining <= 0) throw Error('禁止访问')
+            readOnly && !['GET', 'HEAD', 'OPTIONS'].includes(method) ||
+            remaining <= 0) throw Error('禁止访问')
         const requestHeaders = Object.fromEntries(
           Object.entries(request.headers()).filter(([name]) =>
-            !['cookie', 'authorization', 'proxy-authorization', 'host', 'content-length'].includes(name)),
+            !['proxy-authorization', 'host', 'content-length'].includes(name)),
         )
-        const contentType = requestHeaders['content-type']?.toLowerCase() || ''
-        if (contentType.includes('multipart/form-data') || contentType.includes('application/octet-stream'))
-          throw Error('禁止文件传输')
         const body = request.postDataBuffer()
-        if (body && body.length > 1 << 20) throw Error('请求内容过大')
+        if (body && body.length > 10 << 20) throw Error('请求内容过大')
         const signal = AbortSignal.any([stop.signal, AbortSignal.timeout(8000)])
         const response = await fetch(request.url(), {
           method, headers: requestHeaders, body: body || undefined, redirect: 'manual', signal,
@@ -56,8 +61,15 @@ export async function browse({ url, steps = [] }, origins) {
           chunks.push(chunk)
         }
         const headers = {}
-        for (const name of ['content-type', 'content-security-policy', 'x-content-type-options']) {
+        for (const name of ['content-type', 'content-disposition', 'content-length',
+          'content-security-policy', 'x-content-type-options']) {
           if (response.headers.has(name)) headers[name] = response.headers.get(name)
+        }
+        if (typeof response.headers.getSetCookie === 'function') {
+          const cookies = response.headers.getSetCookie()
+          if (cookies.length) headers['set-cookie'] = cookies.join('\n')
+        } else if (response.headers.has('set-cookie')) {
+          headers['set-cookie'] = response.headers.get('set-cookie')
         }
         await route.fulfill({ status: response.status, headers, body: Buffer.concat(chunks) })
       } catch {
@@ -68,22 +80,33 @@ export async function browse({ url, steps = [] }, origins) {
     page.setDefaultTimeout(4000)
     const response = await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 12000 })
     if (!response || !allowed(page.url())) throw Error('页面不可访问')
-    for (const { action, selector, value } of steps) {
+    for (const step of steps) {
+      const { action, selector, value } = step
       if (!allowed(page.url()) || !selector || selector.length > 512) throw Error('目标无效')
       const element = page.locator('css=' + selector)
       if (action === 'click') await element.click()
       else if (action === 'wait') await element.waitFor({ state: 'visible' })
       else if (action === 'scroll') await element.scrollIntoViewIfNeeded()
       else if (action === 'fill' || action === 'enter') {
-        if (!await element.evaluate((el) =>
-          el instanceof HTMLTextAreaElement || (el instanceof HTMLInputElement && ['search', 'text'].includes(el.type))))
-          throw Error('只允许普通文本框')
+        if (!await element.evaluate((el) => el instanceof HTMLTextAreaElement ||
+          el instanceof HTMLInputElement && ['search', 'text', 'password', 'email', 'tel', 'number'].includes(el.type)))
+          throw Error('只允许文本输入框')
         if (action === 'enter') await element.press('Enter')
         else await element.fill(value)
+      } else if (action === 'upload') {
+        const data = Buffer.from(step.data || '', 'base64')
+        if (!await element.evaluate((el) => el instanceof HTMLInputElement && el.type === 'file') ||
+            !step.filename || data.length === 0 || data.length > 10 << 20 ||
+            data.toString('base64') !== step.data)
+          throw Error('上传文件或目标无效')
+        await element.setInputFiles({ name: step.filename, mimeType: step.mimeType || 'application/octet-stream', buffer: data })
       } else throw Error('未知操作')
     }
     await page.waitForLoadState('domcontentloaded')
     if (!allowed(page.url())) throw Error('页面来源已变化')
+    const files = await Promise.all(downloadPromises)
+    if (files.length > 6 || files.reduce((total, file) => total + Buffer.byteLength(file.data, 'base64'), 0) > 10 << 20)
+      throw Error('下载文件过多或过大')
     const screenshot = await page.screenshot({
       type: 'jpeg', quality: 75, mask: [page.locator('input[type=password],input[autocomplete=one-time-code]')],
     })
@@ -91,7 +114,7 @@ export async function browse({ url, steps = [] }, origins) {
       title: (await page.title()).slice(0, 256),
       url: page.url().split(/[?#]/, 1)[0].slice(0, 2048),
       text: (await page.locator('body').innerText()).slice(0, 16000),
-      requests, blocked, screenshot: screenshot.toString('base64'),
+      requests, blocked, screenshot: screenshot.toString('base64'), files,
     }
   } finally {
     stop.abort()

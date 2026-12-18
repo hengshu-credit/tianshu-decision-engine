@@ -148,6 +148,14 @@
                 <div v-for="step in m.steps" :key="step">{{ step }}</div>
                 <small>{{ m.status }}</small>
               </details>
+              <button
+                v-if="m.trace?.length && !m.historical"
+                type="button"
+                class="ts-trace-link"
+                @click="tracePanel.open(m)"
+              >
+                <app-icon name="Operation" aria-hidden="true" />查看 Harness 执行轨迹 · {{ m.trace.length }} 个事件
+              </button>
             </template>
             <div v-else-if="!m.local" :class="{ failure: m.failed }" class="meta" role="status">
               {{ m.status }}<template v-if="m.pending"> · {{ elapsed }} 秒</template>
@@ -274,7 +282,7 @@
                 <strong>{{ workspaceLabels[s.workspaceTool] }}</strong>
                 <el-button link :disabled="busy" @click="s.workspaceTool = ''">移除</el-button>
               </div>
-              <small v-if="s.workspaceTool === 'browser'">仅访问 {{ s.workspace.browserOrigins.join('、') }} 的公开页面。</small>
+              <small v-if="s.workspaceTool === 'browser'">仅访问 {{ browserOrigins(s).join('、') }} 的公开页面。{{ s.networkAccess ? '已允许外部来源。' : '当前仅允许本机或受限来源。' }}</small>
               <small v-else>一次性离线终端 · Python 3 与 sh · 文件从 out/ 导出。</small>
               <small>{{ automatic(s) ? '本轮提案将自动执行一次。' : '发送要求后，先核对操作提案再执行。' }}</small>
             </div>
@@ -383,9 +391,19 @@
                 </template>
               </el-dropdown>
               <button
+                type="button"
+                class="ts-network-toggle"
+                role="switch"
+                aria-label="允许访问外网查内容"
+                :aria-checked="s.networkAccess"
+                :disabled="busy || !networkAvailable"
+                :title="networkTitle"
+                @click="setNetworkAccess(!s.networkAccess)"
+              ><app-icon :name="s.networkAccess ? 'Connection' : 'Lock'" />{{ s.networkAccess ? '外网已开' : '仅本地' }}</button>
+              <button
                 v-for="kind in availableWorkspace" :key="kind" type="button"
-                :disabled="busy || readOnly" :aria-pressed="s.workspaceTool === kind"
-                :title="readOnly ? '只读和计划模式下不可用' : workspaceLabels[kind]"
+                :disabled="busy || (kind === 'terminal' && readOnly)" :aria-pressed="s.workspaceTool === kind"
+                :title="kind === 'terminal' && readOnly ? '只读和计划模式下不可用' : workspaceLabels[kind]"
                 @click="selectWorkspace(kind)"
               >{{ kind === 'browser' ? '浏览器' : '终端' }}</button>
               <div class="ts-picker-actions">
@@ -494,6 +512,7 @@
       </div>
     </div>
     <AiPreferences :busy="busy || s.officePending" @new="clear" @resume="resume" @refresh="reload" />
+    <ExecutionTrace ref="tracePanel" />
     <ConversationFiles ref="workspace" :busy="busy" :can-write="canWrite && !s.archived" @office="office.attached($event)" />
     <OfficeWorkspace
       ref="office"
@@ -605,6 +624,7 @@ import PermissionMenu from './PermissionMenu.vue'
 import AiPreferences from './AiPreferences.vue'
 import OfficeWorkspace from './OfficeWorkspace.vue'
 import ConversationFiles from './ConversationFiles.vue'
+import ExecutionTrace from './ExecutionTrace.vue'
 import ChangeJournal from './ChangeJournal.vue'
 import { conversationLink, downloadFile, exportConversation, fileStatus, linkedIds } from './conversationFiles'
 import ScenarioBrowser from './ScenarioBrowser.vue'
@@ -635,7 +655,7 @@ import { discoverOAuth, oauthToken } from './oauth.js'
 import { listSessions, markSessionRun } from './sessions'
 import { engineService, mcpRequest } from './mcp.js'
 import { argumentTemplate, automatic, canUseTool } from './engineGuide'
-import { canExecute, workspaceLabels } from './workspaceTools'
+import { browserOrigins, canExecute, externalNetworkAvailable, workspaceLabels } from './workspaceTools'
 import WorkspaceAction from './WorkspaceAction.vue'
 const EngineAction = defineAsyncComponent(() => import('./EngineAction.vue'))
 import './assistant.css'
@@ -649,6 +669,7 @@ const modelControls = ref()
 const permissions = ref()
 const office = ref()
 const workspace = ref()
+const tracePanel = ref()
 const s = assistant()
 const links = computed(() => linkedIds(s.text))
 const sessionTitle = (id) => listSessions(s, '', null).find((r) => r.id === id)?.title || '待验证'
@@ -700,10 +721,20 @@ const canReadExternal = computed(
 const canRead = computed(() => canReadBuiltin.value || canReadExternal.value)
 const readOnly = computed(() => s.permissionMode === 'read-only' || s.planning)
 const availableWorkspace = computed(() => [
-  ...(s.workspace?.browserOrigins?.length ? ['browser'] : []),
+  ...(browserOrigins(s).length ? ['browser'] : []),
   ...(s.workspace?.terminal ? ['terminal'] : []),
 ])
-watch(readOnly, (locked) => { if (locked) s.workspaceTool = '' })
+const networkAvailable = computed(() => externalNetworkAvailable(s))
+const networkTitle = computed(() => networkAvailable.value
+  ? (s.networkAccess ? '允许访问已配置的外部网页来源' : '关闭外网，仅访问本机或受限来源')
+  : '管理员未配置可访问的外部网页来源')
+watch(() => s.planning, (locked) => { if (locked) s.workspaceTool = '' })
+function setNetworkAccess(value) {
+  if (busy.value) return
+  if (value && !networkAvailable.value) return ElMessage.info('当前账户没有可访问的外部网页来源')
+  s.networkAccess = Boolean(value)
+  if (!s.networkAccess && s.workspaceTool === 'browser' && !browserOrigins(s).length) s.workspaceTool = ''
+}
 function selectWorkspace(kind) {
   if (!canExecute(s, kind)) return ElMessage.warning('请检查工具授权和当前模式')
   if (s.tool || s.skill) return ElMessage.warning('请先移除当前工具或技能')

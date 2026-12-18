@@ -64,6 +64,7 @@ const fresh = () => ({
   receipt: null,
   tool: '',
   workspaceTool: '',
+  networkAccess: false,
   args: '{}',
   page: false,
   referencedPage: null,
@@ -141,6 +142,7 @@ export async function loadOptions(s) {
     s.systemTools = data.tools
     s.workspace = data.workspace
     if (!canExecute(s, s.workspaceTool)) s.workspaceTool = ''
+    if (!s.workspace?.externalNetwork && !s.workspace?.externalBrowserOrigins?.length) s.networkAccess = false
     s.extensionsEnabled = data.extensionsEnabled === true
     if (s.extensionsEnabled) {
       await Promise.all([
@@ -359,6 +361,7 @@ export function captureApproval(s, context) {
       s.page,
       s.referencedPage,
       s.permissionMode,
+      s.networkAccess,
       page,
     ])
   const approved = fingerprint(context)
@@ -400,7 +403,12 @@ export async function executeWorkspace(s, item, currentController) {
   markSessionRun(s)
   try {
     const { data } = await runWorkspace(
-      { ...action.task, conversation, permissionMode: s.permissionMode }, controller.signal,
+      {
+        ...action.task,
+        conversation,
+        permissionMode: s.permissionMode,
+        networkAccess: action.task.kind === 'browser' ? s.networkAccess : false,
+      }, controller.signal,
     )
     if (controller.signal.aborted || s !== store || !allowed() || s.conversation !== conversation ||
         s.controller !== controller || !canExecute(s, action.task.kind)) return
@@ -456,7 +464,7 @@ async function continueWorkspace(s, item, controller) {
       tool: null,
       arguments: {},
     },
-    [], signal, '', evidence, false, [], undefined, 'danger-full-access', automaticWorkspaceTool(s), randomId(),
+      [], signal, '', evidence, false, [], undefined, 'danger-full-access', automaticWorkspaceTool(s), randomId(), s.networkAccess,
   )
   if (!current()) return
   const next = data.finish === 'completed' && workspaceProposal(s, 'auto', data.answer)
@@ -543,6 +551,7 @@ export async function send(s, context, token, clientTool, evidence) {
     model: modelLabel(s),
     modelId: s.model,
     partial: '',
+    trace: [],
     status: '正在等待 DeepSeek Harness',
     pending: true,
     startedAt: Date.now(),
@@ -581,11 +590,13 @@ export async function send(s, context, token, clientTool, evidence) {
       mode,
       workspaceTool,
       item.turnId,
+      s.networkAccess,
     )
     if (store !== s || !allowed() || s.conversation !== original || controller.signal.aborted) return
     const result = response.data
     item.answer = result.answer
     item.partial = ''
+    item.trace = Array.isArray(result.trace) ? result.trace : []
     for (const delivery of result.deliveries || []) {
       if (delivery.kind !== 'UPLOAD') continue
       const file = item.files.find((f) => f.file && f.name === delivery.name)

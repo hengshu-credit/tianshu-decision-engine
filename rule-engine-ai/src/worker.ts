@@ -6,6 +6,7 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { SdkPromptContentBlock } from '@deepseek-ai/dsh-sdk-client'
+import { summarizeHarnessTrace } from './trace.ts'
 
 type Turn = {
   text: string
@@ -20,6 +21,7 @@ type Turn = {
   workspaceTool?: 'browser' | 'terminal' | 'auto'
   browserOrigins?: string[]
   terminalAvailable?: boolean
+  networkAccess?: boolean
 }
 const root = await mkdtemp(join(process.env.TIANSHU_AI_TEMP || tmpdir(), 'tianshu-ai-'))
 const sessionId = 'session-' + randomUUID().replaceAll('-', '')
@@ -78,7 +80,8 @@ async function execute(request: Turn) {
   const evidence = tool ? await callApprovedTool(tool, request.arguments ?? {}) : undefined
   progress(native ? '执行 DSH 命令' : '模型推理')
   const resources = JSON.stringify({ context, files, skill: extension, mcpResult: evidence })
-  const selected = mode !== 'read-only' && !native && request.workspaceTool
+  const selected = !native && request.workspaceTool && (mode !== 'read-only' || request.workspaceTool === 'browser')
+    ? request.workspaceTool : undefined
   const browserEnabled = selected === 'browser' || selected === 'auto' && Boolean(request.browserOrigins?.length)
   const terminalEnabled = selected === 'terminal' || selected === 'auto' && request.terminalAvailable === true
   const workspaceTitle = selected === 'auto'
@@ -88,9 +91,11 @@ async function execute(request: Turn) {
     '本轮可使用的工作区工具是' + workspaceTitle + '。' +
     (browserEnabled
       ? '服务器浏览器仅可访问 ' + JSON.stringify(request.browserOrigins) +
-        ' 中的来源，使用同源 HTTP 请求读取或修改页面，不携带登录 Cookie，不上传下载文件，不登录或输入密码。' +
+        ' 中的来源。当前网络范围为' + (request.networkAccess ? '已开启外部网络来源' : '仅本机或受限来源') + '。' +
+        (request.permissionMode === 'read-only' ? '只允许读取页面，不提交页面变更。' : '可按授权使用同源 HTTP 请求读取或修改页面。') +
+        '当前临时浏览器上下文允许使用 Cookie 和认证状态，按步骤登录、上传或下载文件。跨站请求仅限上面列出的来源。' +
         '提案格式 ```tianshu-browser 后接 JSON {"url":"完整网址","steps":[{"action":"click","selector":"CSS"}]}。' +
-        'steps最多12项，可用click、fill（另带value字符串）、enter、wait、scroll。'
+        'steps最多12项，可用click、fill（另带value字符串）、enter、wait、scroll、upload（另带selector、filename、data和可选mimeType）。'
       : '') +
     (terminalEnabled
       ? '隔离终端提案格式 ```tianshu-terminal 后接 JSON {"command":"完整脚本"}。Alpine /bin/sh，Python3标准库，无网、无挂载，每次新环境，20秒。' +
@@ -135,6 +140,7 @@ async function execute(request: Turn) {
       skill: null,
       tool: null,
       elapsedMs: Date.now() - time,
+      trace: [],
     }
   }
   if (['error', 'cancelled', 'failed'].includes(response.finishReason || '')) throw Error('model')
@@ -146,6 +152,7 @@ async function execute(request: Turn) {
     skill: extension?.name ?? null,
     tool: tool?.id ?? null,
     elapsedMs: Date.now() - time,
+    trace: summarizeHarnessTrace(response.events, response.notifications, sessionId),
   }
 }
 const stream = createInterface({ input: process.stdin, crlfDelay: Infinity })

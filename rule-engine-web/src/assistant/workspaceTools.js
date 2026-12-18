@@ -1,9 +1,34 @@
 export const workspaceLabels = { browser: '服务器浏览器', terminal: '隔离终端' }
 
+function isLocalOrigin(value) {
+  try {
+    return ['localhost', '127.0.0.1', '::1'].includes(new URL(value).hostname.toLowerCase())
+  } catch {
+    return false
+  }
+}
+
+export function browserOrigins(s) {
+  const all = Array.isArray(s.workspace?.browserOrigins) ? s.workspace.browserOrigins : []
+  if (s.networkAccess) return all
+  const local = Array.isArray(s.workspace?.localBrowserOrigins)
+    ? s.workspace.localBrowserOrigins
+    : all.filter(isLocalOrigin)
+  // 老版服务端没有返回本机来源字段时，保留原有配置行为，直到服务端完成升级。
+  return Array.isArray(s.workspace?.localBrowserOrigins) || local.length ? local : all
+}
+
+export function externalNetworkAvailable(s) {
+  return Boolean(s.workspace?.externalNetwork || s.workspace?.externalBrowserOrigins?.length)
+}
+
 export function canExecute(s, kind) {
-  if (s.planning || s.archived || !['workspace-write', 'danger-full-access'].includes(s.permissionMode)) return false
-  if (kind === 'auto') return Boolean(s.workspace?.browserOrigins?.length || s.workspace?.terminal)
-  return kind === 'terminal' ? s.workspace?.terminal === true : kind === 'browser' && Boolean(s.workspace?.browserOrigins?.length)
+  if (s.planning || s.archived) return false
+  if (kind === 'auto') return s.permissionMode === 'danger-full-access' &&
+    Boolean(browserOrigins(s).length || s.workspace?.terminal)
+  if (kind === 'terminal') return ['workspace-write', 'danger-full-access'].includes(s.permissionMode) && s.workspace?.terminal === true
+  return kind === 'browser' && Boolean(browserOrigins(s).length) &&
+    ['read-only', 'workspace-write', 'danger-full-access'].includes(s.permissionMode)
 }
 
 export function automaticWorkspaceTool(s) {
@@ -20,14 +45,23 @@ export function workspaceTask(s, kind, args) {
   }
   const { url, steps = [] } = args
   const target = new URL(url)
-  if (target.username || target.password || !s.workspace.browserOrigins.some((v) => new URL(v).origin === target.origin))
+  if (target.username || target.password || !browserOrigins(s).some((v) => new URL(v).origin === target.origin))
     throw Error('站点不在授权范围内')
   if (!Array.isArray(steps) || steps.length > 12 || steps.some((step) =>
-    !['click', 'fill', 'enter', 'wait', 'scroll'].includes(step?.action) ||
+    !['click', 'fill', 'enter', 'wait', 'scroll', 'upload'].includes(step?.action) ||
     typeof step.selector !== 'string' || !step.selector.trim() ||
-    (step.action === 'fill' ? typeof step.value !== 'string' : step.value != null)))
+    (step.action === 'fill' ? typeof step.value !== 'string' :
+      step.action === 'upload'
+        ? typeof step.filename !== 'string' || typeof step.data !== 'string' || step.data.length > 14000000
+        : step.value != null)))
     throw Error('浏览器步骤无效')
-  return { kind, url, steps: steps.map(({ action, selector, value }) => ({ action, selector, value })) }
+  return {
+    kind,
+    url,
+    steps: steps.map(({ action, selector, value, filename, data, mimeType }) => ({
+      action, selector, value, filename, data, mimeType,
+    })),
+  }
 }
 
 // 只解析本轮明确选用的一项工具。普通 Markdown、流式片段和历史记录不会触发执行。

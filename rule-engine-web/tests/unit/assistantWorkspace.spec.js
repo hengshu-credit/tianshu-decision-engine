@@ -1,6 +1,6 @@
 import { setCurrentUser, clearCurrentUser, setPermissionEnforcement } from '@/security/permissionState'
 import { generatedFiles, historyFiles, safeFilename, canAttach } from '@/assistant/conversationFiles'
-import { workspaceProposal, workspaceTask } from '@/assistant/workspaceTools'
+import { browserOrigins, workspaceProposal, workspaceTask } from '@/assistant/workspaceTools'
 import { assistant, disposeAssistant, executeWorkspace, prepareWorkspace, send } from '@/assistant/session'
 import { askAssistant, runWorkspace } from '@/api/assistant'
 
@@ -79,7 +79,7 @@ test('工作区写入须确认，完全访问只执行明确选中的完整提�
   }
   expect(runWorkspace).toHaveBeenCalledTimes(2)
   expect(runWorkspace.mock.calls[1][0]).toEqual({
-    conversation: s.conversation, permissionMode: 'danger-full-access', command: 'echo ok', kind: 'terminal',
+    conversation: s.conversation, permissionMode: 'danger-full-access', command: 'echo ok', kind: 'terminal', networkAccess: false,
   })
 })
 
@@ -109,4 +109,21 @@ test('完全访问模式自动选择服务器浏览器并把回执交回模型�
   expect(askAssistant.mock.calls[1][4]).toContain('已更新')
   expect(s.messages).toHaveLength(2)
   expect(s.messages.at(-1).answer).toContain('页面已修改')
+})
+
+test('外网开关只扩大到服务端登记的外部来源，关闭时仍可读取本机来源', () => {
+  const s = configure()
+  s.workspace = {
+    terminal: false,
+    browserOrigins: ['http://localhost:8080', 'https://example.org'],
+    localBrowserOrigins: ['http://localhost:8080'],
+    externalBrowserOrigins: ['https://example.org'],
+    externalNetwork: true,
+  }
+  expect(browserOrigins(s)).toEqual(['http://localhost:8080'])
+  expect(workspaceProposal(s, 'browser', '```tianshu-browser\n{"url":"http://localhost:8080"}\n```')).not.toBeNull()
+  expect(workspaceProposal(s, 'browser', '```tianshu-browser\n{"url":"https://example.org"}\n```')).toBeNull()
+  s.networkAccess = true
+  expect(browserOrigins(s)).toEqual(s.workspace.browserOrigins)
+  expect(workspaceProposal(s, 'browser', '```tianshu-browser\n{"url":"https://example.org"}\n```')).not.toBeNull()
 })

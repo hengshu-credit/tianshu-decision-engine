@@ -304,6 +304,21 @@
 }
 .ts-ai-chat details.meta { margin: 4px 0 8px; overflow-wrap: anywhere; }
 .ts-ai-chat details.meta summary { color: var(--tianshu-primary-text); cursor: pointer; }
+.ts-ai-chat .ts-trace-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin: 0 0 10px;
+  padding: 4px 8px;
+  border: 0;
+  border-radius: 7px;
+  color: var(--tianshu-primary-text);
+  background: var(--tianshu-primary-soft-bg);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+.ts-ai-chat .ts-trace-link:hover { background: var(--tianshu-primary-soft-hover-bg); }
 .ts-ai-chat article { margin-bottom: 22px; }
 .ts-ai-chat .answer, .ts-ai-chat .user-msg {
   overflow-wrap: anywhere;
@@ -455,6 +470,15 @@
 }
 .ts-ai-chat .quick .ts-picker-actions button { color: var(--tianshu-primary-text); padding: 5px 8px; }
 .ts-ai-chat .quick .ts-picker-actions button + button { padding-inline: 4px; }
+.ts-ai-chat .quick .ts-network-toggle {
+  color: var(--tianshu-text-secondary);
+  background: var(--tianshu-bg-muted);
+}
+.ts-ai-chat .quick .ts-network-toggle[aria-checked='true'] {
+  color: var(--tianshu-primary-text);
+  background: var(--tianshu-primary-soft-bg);
+}
+.ts-ai-chat .quick .ts-network-toggle:disabled { opacity: .55; }
 .ts-picker-actions svg { width: 16px; height: 16px; }
 .ts-ai-chat .commands {
   position:absolute;

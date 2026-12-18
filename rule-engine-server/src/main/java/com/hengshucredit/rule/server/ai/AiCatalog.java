@@ -57,12 +57,35 @@ public final class AiCatalog {
     public record Workspace(Set<Long> browserUsers, Set<String> browserOrigins, Set<Long> terminalUsers) {}
     public record Config(List<Model> models, List<Tool> tools, Workspace workspace) {}
     public record Capabilities(Set<String> browserOrigins, boolean terminal) {
+        Set<String> browserOrigins(Boolean externalNetwork) {
+            if (externalNetwork == null || externalNetwork) return browserOrigins == null ? Set.of() : browserOrigins;
+            return localOrigins(browserOrigins);
+        }
+
+        @com.fasterxml.jackson.annotation.JsonProperty
+        public Set<String> localBrowserOrigins() { return localOrigins(browserOrigins); }
+
+        @com.fasterxml.jackson.annotation.JsonProperty
+        public Set<String> externalBrowserOrigins() {
+            if (browserOrigins == null) return Set.of();
+            return browserOrigins.stream().filter(origin -> !isLocalOrigin(origin)).collect(java.util.stream.Collectors.toUnmodifiableSet());
+        }
+
+        @com.fasterxml.jackson.annotation.JsonProperty
+        public boolean externalNetwork() { return !externalBrowserOrigins().isEmpty(); }
+
         void require(String kind, String mode) {
+            require(kind, mode, null);
+        }
+
+        void require(String kind, String mode, Boolean externalNetwork) {
+            Set<String> origins = browserOrigins(externalNetwork);
             boolean allowed = "terminal".equals(kind) && terminal
-                    || "browser".equals(kind) && !browserOrigins.isEmpty()
+                    || "browser".equals(kind) && !origins.isEmpty()
                     || "auto".equals(kind) && "danger-full-access".equals(mode)
-                    && (terminal || !browserOrigins.isEmpty());
-            if (!("workspace-write".equals(mode) || "danger-full-access".equals(mode)) || !allowed)
+                    && (terminal || !origins.isEmpty());
+            boolean browserRead = "browser".equals(kind) && "read-only".equals(mode) && !origins.isEmpty();
+            if (!("workspace-write".equals(mode) || "danger-full-access".equals(mode) || browserRead) || !allowed)
                 throw new ConsoleAccessDeniedException("当前账户或授权模式不允许使用此工具");
         }
     }
@@ -140,6 +163,20 @@ public final class AiCatalog {
                 || uri.getHost()==null || uri.getUserInfo()!=null || uri.getQuery()!=null || uri.getFragment()!=null
                 || !("https".equals(uri.getScheme()) || ("http".equals(uri.getScheme()) && Set.of("127.0.0.1","localhost").contains(uri.getHost()))))
             throw new IllegalArgumentException("AI 连接名称或服务地址无效");
+    }
+
+    private static boolean isLocalOrigin(String origin) {
+        try {
+            var host = java.net.URI.create(origin).getHost();
+            return host != null && Set.of("localhost", "127.0.0.1", "::1").contains(host.toLowerCase(java.util.Locale.ROOT));
+        } catch (RuntimeException ignored) {
+            return false;
+        }
+    }
+
+    private static Set<String> localOrigins(Set<String> origins) {
+        if (origins == null) return Set.of();
+        return origins.stream().filter(AiCatalog::isLocalOrigin).collect(java.util.stream.Collectors.toUnmodifiableSet());
     }
 
     private boolean allowed(Tool tool, ConsoleProjectAccess.Scope scope) {
