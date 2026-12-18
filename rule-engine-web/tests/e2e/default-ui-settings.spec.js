@@ -246,7 +246,7 @@ for (const width of [1920, 560]) {
 }
 
 for (const sidebarTheme of ['DARK', 'LIGHT']) {
-  test(`${sidebarTheme} 侧栏折叠按钮悬停与菜单一致，空间充足贴底、溢出跟随菜单滚动`, async ({ page }, testInfo) => {
+  test(`${sidebarTheme} 侧栏折叠按钮保持透明，菜单滚动时始终固定在侧栏底部`, async ({ page }, testInfo) => {
     const origin = process.env.E2E_DEV_BASE_URL || 'http://tianshu.local'
     const { assertClean } = await installDistRoutes(page, {
       origin, liveStatic: Boolean(process.env.E2E_DEV_BASE_URL),
@@ -259,10 +259,10 @@ for (const sidebarTheme of ['DARK', 'LIGHT']) {
     await page.locator('[data-action="save"]').click()
     const menu = page.locator('.sidebar-menu')
     const lastItem = menu.locator('.sidebar-menu__item').last()
-    const collapse = menu.locator('.sidebar-collapse')
+    const collapse = page.locator('.layout-sidebar .sidebar-collapse')
     const appearance = locator => locator.evaluate(element => {
       const style = getComputedStyle(element)
-      return [style.color, style.backgroundColor, style.borderTopWidth, style.borderRadius, style.height]
+      return [style.color, style.borderTopWidth, style.borderRadius, style.height]
     })
     for (const compact of [false, true]) {
       if (compact) await collapse.click()
@@ -275,16 +275,26 @@ for (const sidebarTheme of ['DARK', 'LIGHT']) {
       await lastItem.hover()
       await expect(lastItem).toHaveCSS('background-color', sidebarTheme === 'DARK' ? 'rgb(38, 45, 79)' : 'rgb(241, 245, 249)')
       const expectedAppearance = await appearance(lastItem)
+      await expect(collapse).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)')
       await collapse.hover()
       await expect.poll(() => appearance(collapse)).toEqual(expectedAppearance)
+      await expect(collapse).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)')
+      await expect(collapse).toHaveCSS('background-image', 'none')
       await page.setViewportSize({ width: 1440, height: 600 })
       await expect.poll(() => menu.evaluate(element => element.scrollHeight - element.clientHeight)).toBeGreaterThan(0)
       await menu.hover()
       await page.mouse.wheel(0, -2000)
       await expect.poll(() => menu.evaluate(element => element.scrollTop)).toBe(0)
-      expect((await collapse.boundingBox()).y).toBeGreaterThan(600)
+      await expect(collapse).toBeInViewport({ ratio: 1 })
+      const fixedBox = await collapse.boundingBox()
+      expect(fixedBox.y + fixedBox.height).toBe(590)
+      await page.mouse.wheel(0, 120)
+      await expect.poll(() => menu.evaluate(element => element.scrollTop)).toBeGreaterThan(0)
+      expect(await collapse.boundingBox()).toEqual(fixedBox)
       await page.mouse.wheel(0, 2000)
-      await expect(collapse).toBeInViewport()
+      await expect.poll(() => menu.evaluate(element => element.scrollHeight - element.clientHeight - element.scrollTop)).toBe(0)
+      await expect(lastItem).toBeInViewport({ ratio: 1 })
+      expect(await collapse.boundingBox()).toEqual(fixedBox)
       const lastBox = await lastItem.boundingBox()
       expect((await collapse.boundingBox()).y - lastBox.y - lastBox.height).toBe(4)
       await collapse.hover()

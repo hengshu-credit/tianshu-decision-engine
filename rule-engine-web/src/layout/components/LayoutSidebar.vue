@@ -24,19 +24,20 @@
         <app-icon :name="menu.icon" class="menu-icon" />
         <span v-if="!compact" class="menu-label">{{ menu.label }}</span>
       </route-button>
-      <button
-        type="button"
-        class="sidebar-collapse"
-        :aria-label="compact ? '展开侧边栏' : '收起侧边栏'"
-        :title="compact ? '展开侧边栏' : '收起侧边栏'"
-        @click="$emit('toggle-collapse')"
-      >
-        <app-icon
-          :name="compact ? 'DArrowRight' : 'DArrowLeft'"
-          aria-hidden="true"
-        />
-      </button>
     </nav>
+
+    <button
+      type="button"
+      class="sidebar-collapse"
+      :aria-label="compact ? '展开侧边栏' : '收起侧边栏'"
+      :title="compact ? '展开侧边栏' : '收起侧边栏'"
+      @click="$emit('toggle-collapse')"
+    >
+      <app-icon
+        :name="compact ? 'DArrowRight' : 'DArrowLeft'"
+        aria-hidden="true"
+      />
+    </button>
 
     <button
       type="button"
@@ -114,7 +115,7 @@ export default {
   display: flex;
   flex: none;
   flex-direction: column;
-  height: 100vh;
+  height: 100%;
   box-sizing: border-box;
   color: var(--tianshu-sidebar-text, #{$menuText});
   background: var(--tianshu-sidebar-bg, #{$menuBg});
@@ -128,9 +129,8 @@ export default {
 .sidebar-collapse {
   flex: none;
   display: flex;
-  width: 100%;
   height: 44px;
-  margin-top: auto;
+  margin: 0 8px 10px;
   padding: 0;
   align-items: center;
   justify-content: center;
@@ -139,12 +139,14 @@ export default {
   border: 0;
   border-radius: 6px;
   cursor: pointer;
-  transition: color 160ms ease, background-color 160ms ease;
+  transition: color 160ms ease;
   &:hover,
   &:focus-visible {
     color: var(--tianshu-sidebar-text-active, #ffffff);
-    background: var(--tianshu-sidebar-bg-hover, #{$menuHover});
-    outline: none;
+  }
+  &:focus-visible {
+    outline: 2px solid currentColor;
+    outline-offset: -2px;
   }
 
   .app-icon {
@@ -154,7 +156,7 @@ export default {
 .sidebar-menu {
   display: flex;
   min-height: 0;
-  padding: 10px 8px 10px;
+  padding: 10px 8px 4px;
   overflow-x: hidden;
   overflow-y: auto;
   flex: 1;
@@ -253,6 +255,10 @@ export default {
 
 }
 .layout-sidebar.is-compact {
+  .sidebar-collapse {
+    margin-inline: 10px;
+  }
+
   .sidebar-menu {
     padding-right: 10px;
     padding-left: 10px;

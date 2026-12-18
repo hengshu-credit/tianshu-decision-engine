@@ -70,12 +70,13 @@ describe('LayoutSidebar', () => {
     wrapper.unmount()
   })
 
-  test('折叠按钮位于菜单项之后并发送 toggle-collapse', async() => {
+  test('折叠按钮独立于菜单滚动区并发送 toggle-collapse', async() => {
     const wrapper = mountSidebar()
     const collapseButton = wrapper.find('.sidebar-collapse')
 
     expect(collapseButton.exists()).toBe(true)
-    expect(collapseButton.element.parentElement.classList.contains('sidebar-menu')).toBe(true)
+    expect(collapseButton.element.parentElement).toBe(wrapper.element)
+    expect(collapseButton.element.previousElementSibling).toBe(wrapper.find('.sidebar-menu').element)
     expect(collapseButton.attributes('aria-label')).toBe('收起侧边栏')
     expect(collapseButton.attributes('title')).toBe('收起侧边栏')
     expect(collapseButton.findComponent({ name: 'AppIcon' }).props('name')).toBe('DArrowLeft')
