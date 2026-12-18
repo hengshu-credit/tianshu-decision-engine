@@ -115,6 +115,7 @@
   min-width: 0;
 }
 .ts-ai-chat .ts-conversation-stage {
+  position: relative;
   display: flex;
   flex: 1;
   min-width: 0;
