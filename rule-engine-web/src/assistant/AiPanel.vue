@@ -1143,7 +1143,7 @@ function prepareAtFileReferences() {
     .map((match) => match[1].replace(/[，。,；;）)\]}]+$/g, '').replace(/^\/+/, ''))
     .filter(Boolean)
   if (!paths.length) return
-  if (!canRead.value) throw Error('引用 SFTP 文件需要先开通文件读取权限')
+  if (!canReadBuiltin.value) throw Error('引用个人 SFTP 文件需要先开通内置 SFTP 读取权限')
   for (const path of new Set(paths)) {
     const parts = path.split('/')
     if (parts[0] !== 'ai' || parts.length < 2 || parts.some((part) => !part || part === '.' || part === '..'))
