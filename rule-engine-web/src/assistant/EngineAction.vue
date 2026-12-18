@@ -169,7 +169,9 @@
       <section v-if="action.changes?.length" class="ea-changes" aria-label="引擎变更记录">
         <div class="ea-row"><strong>本轮修改的引擎内容</strong><button type="button" :disabled="locked || action.changes.every((item) => item.restored)" @click="restoreAll">整体复原</button></div>
         <div v-for="change in action.changes" :key="change.id" class="ea-change">
-          <div><strong>{{ change.label }}</strong><small>{{ change.resourceType || change.tool }}<template v-if="change.resourceId"> · #{{ change.resourceId }}</template></small></div>
+          <div><strong>{{ change.label }}</strong><small>{{ change.resourceType || change.tool }}<template v-if="change.resourceId"> · #{{ change.resourceId }}</template></small><details v-if="change.before || change.after"><summary>查看前后摘要</summary><pre>{{ format(change.before) }}
+→
+{{ format(change.after) }}</pre></details></div>
           <button type="button" :disabled="locked || change.restored" @click="restoreOne(change)">{{ change.restored ? '已复原' : '复原此项' }}</button>
         </div>
       </section>
