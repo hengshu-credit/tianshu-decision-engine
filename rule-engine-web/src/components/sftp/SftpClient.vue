@@ -1,5 +1,5 @@
 <template>
-  <section class="file-client" aria-label="SFTP 网页客户端" :aria-busy="loading || busy"
+  <section class="file-client" aria-label="SFTP 网页客户端" :aria-busy="loading || columnLoading || busy"
     @dragover.prevent="dragging = writable && !busy" @dragleave.self="dragging = false" @drop.prevent="drop">
     <slot name="heading" :writable="writable" :loaded="!!listing" />
     <div v-if="source" class="uiue-search-container uiue-filter-toolbar file-tools">
@@ -32,9 +32,17 @@
       <el-select v-model="sort" aria-label="排序方式" size="small" class="file-order">
         <el-option label="名称排序" value="name" /><el-option label="最近修改" value="modified" /><el-option label="大小优先" value="size" />
       </el-select>
-      <el-button text size="small" :aria-label="tiles ? '列表视图' : '网格视图'" @click="tiles = !tiles">
-        <app-icon :name="tiles ? 'List' : 'Grid'" />
-      </el-button>
+      <div class="view-modes" role="group" aria-label="文件视图">
+        <el-button size="small" :type="viewMode === 'list' ? 'primary' : 'default'" aria-label="列表视图" title="列表视图" @click="setViewMode('list')">
+          <app-icon name="List" />
+        </el-button>
+        <el-button size="small" :type="viewMode === 'tiles' ? 'primary' : 'default'" aria-label="网格视图" title="网格视图" @click="setViewMode('tiles')">
+          <app-icon name="Grid" />
+        </el-button>
+        <el-button size="small" :type="viewMode === 'columns' ? 'primary' : 'default'" aria-label="层级视图" title="层级列视图" @click="setViewMode('columns')">
+          <app-icon name="Menu" />
+        </el-button>
+      </div>
     </div>
     <div v-if="transfer" class="transfer" role="status">
       <span>{{ transfer }}</span><el-progress :percentage="progress" /><el-button link @click="controller?.abort()">取消上传</el-button>
@@ -44,14 +52,57 @@
     <div v-else-if="error" class="file-state" role="alert">
       {{ error }}<el-button size="small" @click="load(path)">重试</el-button>
     </div>
+    <div v-else-if="viewMode === 'columns' && columnError" class="file-state" role="alert">
+      {{ columnError }}<el-button size="small" @click="syncColumns(path)">重试</el-button>
+    </div>
+    <div v-else-if="viewMode === 'columns' && columnLoading" class="file-state" role="status">正在读取层级目录…</div>
+    <div v-else-if="viewMode === 'columns'" class="column-view" aria-label="层级列视图">
+      <div v-for="column in columnEntries" :key="column.path || 'root'" class="column-pane" :class="{ active: column.path === path }">
+        <div class="column-title">{{ column.path ? column.path.split('/').at(-1) : '根目录' }}</div>
+        <div class="column-list">
+          <div v-if="!column.entries.length" class="column-state">当前目录为空</div>
+          <template v-else>
+            <div v-for="entry in columnRows(column)" :key="entry.name" class="column-entry-wrap">
+              <button type="button" class="column-entry" :class="{ selected: entry.directory && columnPath(column.path, entry.name) === path }"
+                :disabled="busy || (referencePicker && !entry.directory && !acceptFile(entry.name, accept))"
+                :title="entry.name" @click="open(entry, column.path)">
+                <app-icon :name="fileIcon(entry)" />
+                <span>{{ entry.name }}</span>
+                <small v-if="!entry.directory">{{ fileSize(entry.size) }}</small>
+                <app-icon v-if="entry.directory" class="column-chevron" name="ArrowRight" />
+              </button>
+              <div v-if="!entry.directory && column.path === path" class="column-entry-actions">
+                <el-button v-if="picker || referencePicker" link size="small" :disabled="busy || !acceptFile(entry.name, accept)" @click="select(entry, column.path)">选择</el-button>
+                <template v-else>
+                  <el-button v-if="previewType(entry.name)" link size="small" :disabled="busy" @click="open(entry, column.path)">预览</el-button>
+                  <el-button link size="small" :disabled="busy" @click="download(entry, column.path)">下载</el-button>
+                </template>
+                <el-dropdown v-if="!referencePicker" trigger="click" :disabled="busy" @command="command => handle(command, entry, column.path)">
+                  <el-button link size="small" :aria-label="'更多操作 ' + entry.name" :disabled="busy"><app-icon name="MoreFilled" /></el-button>
+                  <template #dropdown>
+                    <el-dropdown-menu>
+                      <el-dropdown-item command="preview">预览</el-dropdown-item>
+                      <el-dropdown-item v-if="picker" command="download">下载</el-dropdown-item>
+                      <el-dropdown-item command="copy">复制路径</el-dropdown-item>
+                      <el-dropdown-item v-if="writable" command="move">重命名或移动</el-dropdown-item>
+                      <el-dropdown-item v-if="listing.deletable" command="delete" divided>删除</el-dropdown-item>
+                    </el-dropdown-menu>
+                  </template>
+                </el-dropdown>
+              </div>
+            </div>
+          </template>
+        </div>
+      </div>
+    </div>
     <template v-else-if="listing">
       <div v-if="!rows.length" class="file-state">
         <app-icon name="FolderOpened" />
         <span>{{ search ? '没有匹配的文件或目录' : '当前目录为空' }}</span>
         <small v-if="writable && !search">将文件拖到这里，或点击「上传文件」</small>
       </div>
-      <div v-else class="entries" :class="{ tiles }">
-        <div v-if="!tiles" class="file-row headings"><span>名称</span><span class="bytes">大小</span><span class="date">修改时间</span><span>操作</span></div>
+      <div v-else class="entries" :class="{ tiles: viewMode === 'tiles' }">
+        <div v-if="viewMode !== 'tiles'" class="file-row headings"><span>名称</span><span class="bytes">大小</span><span class="date">修改时间</span><span>操作</span></div>
         <div v-for="entry in pageRows" :key="entry.name" class="file-row" :class="{ folder: entry.directory }">
           <button type="button" class="file-name" :title="entry.name"
             :disabled="busy || (referencePicker && !entry.directory && !acceptFile(entry.name, accept))" @click="open(entry)">
@@ -128,7 +179,7 @@ const parts = computed(() => path.value ? path.value.split('/') : [])
 const writable = computed(() => !props.referencePicker && Boolean(listing.value?.writable))
 const search = ref('')
 const sort = ref('name')
-const tiles = ref(false)
+const viewMode = ref('list')
 const page = ref(1)
 const pageSize = 60
 const rows = computed(() => fileRows(listing.value?.entries || [], search.value, sort.value))
@@ -141,6 +192,10 @@ const progress = ref(0)
 const dragging = ref(false)
 const error = ref('')
 const loading = ref(false)
+const columnEntries = ref([])
+const columnLoading = ref(false)
+const columnError = ref('')
+let columnRequestId = 0
 const busy = ref(false)
 watch(busy, value => emit('busy', value), { flush: 'sync' })
 const controller = shallowRef(null)
@@ -150,7 +205,56 @@ const previewUrl = ref('')
 const previewText = ref(null)
 const previewMessage = ref('')
 const relative = name => path.value ? path.value + '/' + name : name
-const reference = entry => listing.value.prefix + relative(entry.name)
+const columnPath = (parent, name) => parent ? parent + '/' + name : name
+const reference = (entry, parent = path.value) => (listing.value?.prefix || columnEntries.value[0]?.prefix || '') + columnPath(parent, entry.name)
+const columnRows = column => fileRows(column.entries || [], column.path === path.value ? search.value : '', sort.value)
+
+function setViewMode(mode) {
+  viewMode.value = mode
+  if (mode === 'columns' && props.source) syncColumns(path.value)
+}
+
+function updateColumn(directory, data) {
+  const next = { ...data, path: directory, entries: data.entries || [] }
+  const index = columnEntries.value.findIndex(column => column.path === directory)
+  if (index >= 0) {
+    columnEntries.value = [...columnEntries.value.slice(0, index), next]
+    return
+  }
+  const parent = directory.includes('/') ? directory.slice(0, directory.lastIndexOf('/')) : ''
+  const parentIndex = columnEntries.value.findIndex(column => column.path === parent)
+  if (parentIndex >= 0) {
+    columnEntries.value = [...columnEntries.value.slice(0, parentIndex + 1), next]
+    return
+  }
+  syncColumns(directory)
+}
+
+async function syncColumns(target) {
+  if (!props.source) return
+  const requestId = ++columnRequestId
+  const signal = begin()
+  columnLoading.value = true
+  columnError.value = ''
+  const segments = target ? target.split('/') : []
+  const paths = ['']
+  for (let index = 1; index <= segments.length; index++) paths.push(segments.slice(0, index).join('/'))
+  const next = []
+  try {
+    for (const directory of paths) {
+      if (signal.aborted) return
+      const data = directory === target && listing.value && path.value === target
+        ? listing.value
+        : (await listFiles(props, directory, signal)).data
+      next.push({ ...data, path: directory, entries: data.entries || [] })
+    }
+    if (!signal.aborted && requestId === columnRequestId) columnEntries.value = next
+  } catch (failure) {
+    if (!signal.aborted && requestId === columnRequestId) columnError.value = failure.message || '层级目录读取失败'
+  } finally {
+    if (!signal.aborted && requestId === columnRequestId) columnLoading.value = false
+  }
+}
 
 function begin() {
   controller.value?.abort()
@@ -159,6 +263,11 @@ function begin() {
 }
 
 async function load(directory) {
+  if (viewMode.value === 'columns') {
+    columnRequestId++
+    columnLoading.value = false
+    columnError.value = ''
+  }
   const signal = begin()
   if (path.value !== directory) search.value = ''
   path.value = directory
@@ -171,6 +280,7 @@ async function load(directory) {
     if (!signal.aborted) {
       listing.value = response.data
       emit('listed', directory, response.data.entries.filter(item => item.directory).map(item => item.name))
+      if (viewMode.value === 'columns') updateColumn(directory, response.data)
     }
   } catch (failure) {
     if (!signal.aborted) error.value = failure.message || '目录读取失败'
@@ -186,22 +296,23 @@ function releasePreview() {
   preview.value = null
 }
 
-function select(entry) {
+function select(entry, parent = path.value) {
   previewVisible.value = false
   if (props.referencePicker) {
     const sftp = {
       source: String(props.source),
       projectId: props.projectId == null ? null : String(props.projectId),
-      path: relative(entry.name),
+      path: columnPath(parent, entry.name),
     }
     return emit('pick', { name: entry.name, size: entry.size, sftp })
   }
-  emit('select', reference(entry))
+  emit('select', reference(entry, parent))
 }
 
-async function open(entry) {
-  if (entry.directory) return load(relative(entry.name))
-  if (props.referencePicker) return select(entry)
+async function open(entry, parent = path.value) {
+  const fullPath = columnPath(parent, entry.name)
+  if (entry.directory) return load(fullPath)
+  if (props.referencePicker) return select(entry, parent)
   releasePreview()
   preview.value = entry
   previewVisible.value = true
@@ -213,7 +324,7 @@ async function open(entry) {
   const signal = begin()
   previewMessage.value = '正在读取文件…'
   try {
-    const { data } = await getFile(props, relative(entry.name), true, signal)
+    const { data } = await getFile(props, fullPath, true, signal)
     if (signal.aborted || !previewVisible.value || !preview.value) return
     if (type === 'text/plain') {
       const text = await data.slice(0, 512 * 1024).text()
@@ -228,11 +339,11 @@ async function open(entry) {
   }
 }
 
-async function download(entry) {
+async function download(entry, parent = path.value) {
   const signal = begin()
   busy.value = true
   try {
-    const { data } = await getFile(props, relative(entry.name), false, signal)
+    const { data } = await getFile(props, columnPath(parent, entry.name), false, signal)
     if (signal.aborted) return
     const a = document.createElement('a')
     a.href = URL.createObjectURL(data)
@@ -243,11 +354,11 @@ async function download(entry) {
   finally { busy.value = false }
 }
 
-async function handle(command, entry) {
-  if (command === 'preview') return open(entry)
-  if (command === 'download') return download(entry)
+async function handle(command, entry, parent = path.value) {
+  if (command === 'preview') return open(entry, parent)
+  if (command === 'download') return download(entry, parent)
   if (command === 'copy') {
-    const value = reference(entry)
+    const value = reference(entry, parent)
     try {
       await navigator.clipboard.writeText(value)
       ElMessage.success('已复制路径')
@@ -256,13 +367,13 @@ async function handle(command, entry) {
     }
     return
   }
-  return change(command, entry)
+  return change(command, entry, parent)
 }
 
-async function change(action, entry) {
+async function change(action, entry, parent = path.value) {
   if (!writable.value) return
   const signal = begin()
-  const current = entry ? relative(entry.name) : ''
+  const current = entry ? columnPath(parent, entry.name) : ''
   busy.value = true
   try {
     let destination
@@ -320,6 +431,7 @@ async function upload(files) {
 }
 
 function dispose() {
+  columnRequestId++
   controller.value?.abort()
   controller.value = null
   previewVisible.value = false
@@ -329,12 +441,16 @@ watch(() => [props.source, props.projectId, props.initialPath], () => {
   dispose()
   search.value = ''
   listing.value = null
+  columnEntries.value = []
+  columnError.value = ''
+  columnLoading.value = false
   loading.value = false
   if (props.source) load(props.initialPath)
 }, { immediate: true })
 onBeforeUnmount(dispose)
 onDeactivated(() => { previewVisible.value = false })
 defineExpose({ openDirectory: load })
+watch(viewMode, mode => { if (mode === 'columns' && props.source) syncColumns(path.value) })
 </script>
 
 <style scoped src="./sftpClient.css"></style>

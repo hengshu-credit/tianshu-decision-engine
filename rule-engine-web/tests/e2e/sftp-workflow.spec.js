@@ -64,6 +64,39 @@ test('文件目录平铺本人、授权项目和启用的外部连接，窄屏�
   harness.assertClean()
 })
 
+test('文件管理支持列表、网格和 mac 风格层级列视图', async ({ page }) => {
+  const origin = process.env.E2E_DEV_BASE_URL || 'http://tianshu.local'
+  const source = { id: 42, datasourceName: '层级文件库', datasourceCode: 'COLUMN_SFTP', scope: 'GLOBAL', status: 1 }
+  const entry = (name, directory = false) => ({ name, directory, size: directory ? 0 : 24, modified: 1000 })
+  const harness = await installDistRoutes(page, { origin, liveStatic: Boolean(process.env.E2E_DEV_BASE_URL), apiData: new Map([
+    ['/api/rule/sftp/list', { records: [source], total: 1 }],
+    ['/api/rule/sftp/files/ENGINE/list', ({ url }) => {
+      const path = url.searchParams.get('path') || ''
+      return { writable: false, deletable: false, prefix: '', entries: path === '客户资料'
+        ? [entry('身份证.json')]
+        : [entry('客户资料', true), entry('说明.txt')] }
+    }],
+    ['/api/rule/sftp/files/42/list', ({ url }) => {
+      const path = url.searchParams.get('path') || ''
+      if (path === '客户资料') return { writable: false, deletable: false, prefix: '', entries: [entry('身份证.json')] }
+      return { writable: false, deletable: false, prefix: '', entries: [entry('客户资料', true), entry('说明.txt')] }
+    }],
+  ]) })
+  await page.goto(origin + '/#/sftp?tab=files')
+  const client = page.locator('.file-client')
+  await client.getByRole('button', { name: '层级视图' }).click()
+  await expect(client.locator('.column-view')).toBeVisible()
+  await expect(client.locator('.column-pane')).toHaveCount(1)
+  await client.getByRole('button', { name: '客户资料', exact: true }).click()
+  await expect(client.locator('.column-pane')).toHaveCount(2)
+  await expect(client.getByText('身份证.json', { exact: true })).toBeVisible()
+  await client.getByRole('button', { name: '网格视图' }).click()
+  await expect(client.locator('.entries.tiles')).toBeVisible()
+  await client.getByRole('button', { name: '列表视图' }).click()
+  await expect(client.locator('.entries:not(.tiles)')).toBeVisible()
+  harness.assertClean()
+})
+
 test('SFTP 三个页签始终可达，日志往返和历史导航保留连接、目录和筛选', async ({ page }) => {
   const origin = process.env.E2E_DEV_BASE_URL || 'http://tianshu.local'
   const source = { id: 42, datasourceName: '征信文件库', datasourceCode: 'PBOC_TEST', projectId: 1, projectName: '示例项目', scope: 'PROJECT', status: 1 }

@@ -58,6 +58,22 @@ describe('SFTP 网页客户端', () => {
     panel.unmount()
   })
 
+  it('层级列视图按根目录到当前目录展开，并沿用文件相对路径', async () => {
+    listFiles.mockResolvedValueOnce(listing([folder]))
+      .mockResolvedValueOnce(listing([file], 'u7/'))
+    const panel = mount(SftpClient, { props: { source: 'ENGINE', projectId: 12 }, shallow: true })
+    await flushPromises()
+    await panel.get('[aria-label="层级视图"]').trigger('click')
+    await flushPromises()
+    expect(panel.find('.column-view').exists()).toBe(true)
+    expect(panel.findAll('.column-pane')).toHaveLength(1)
+    await panel.get('.column-entry').trigger('click')
+    await flushPromises()
+    expect(listFiles.mock.calls.at(-1)[1]).toBe('档案')
+    expect(panel.findAll('.column-pane')).toHaveLength(2)
+    panel.unmount()
+  })
+
   it('文件夹优先，按名称搜索，不会把脚本或矢量图片作为活动网页打开', () => {
     expect(fileRows([file, folder], '', 'modified')).toEqual([folder, file])
     expect(fileRows([file, folder], '.JSON', 'name')).toEqual([file])
