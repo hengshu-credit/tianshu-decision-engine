@@ -1183,6 +1183,17 @@ public class GovernanceApprovalService {
             if (reverse == null) throw new IllegalStateException("未建立复原草稿");
             return Map.of("requestId",reverse.toString(),"message","已建立复原草稿，需送审后生效");
         }
+        if ("PENDING".equals(status)) {
+            try {
+                if (consoleResources != null) consoleResources.requireGovernancePermission(requestId, "approval:approve");
+                var review = new GovernanceReviewRequest();
+                review.setComment("复原助手变更，驳回本次待审内容");
+                reject(requestId, review, actor);
+                return Map.of("message", "已驳回待审变更");
+            } catch (RuntimeException ignored) {
+                // 没有审批权时继续按申请人撤回规则处理，新增待审内容仍由审批流程保护。
+            }
+        }
         requireApplicant(request,actor);
         if (!"EDITING".equals(status) && !"PENDING".equals(status)) throw new IllegalArgumentException("该申请已结束");
         var reason = new GovernanceReviewRequest();

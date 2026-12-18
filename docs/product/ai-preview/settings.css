@@ -1,0 +1,463 @@
+.config-dialog {
+  width: min(740px, 94vw);
+  height: min(660px, 90dvh);
+  max-height: 90dvh;
+  min-height: min(420px, 88dvh);
+  container-type: inline-size;
+}
+.config-dialog > section {
+  padding: 18px 24px 20px;
+  scrollbar-gutter: stable;
+}
+.config-dialog header h2 {
+  font-size: 19px;
+}
+.cfg-wrap,
+.cfg-form,
+.form-fields,
+.cfg-list,
+.model-picker,
+.choice-list {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+}
+.cfg-wrap .cfg-tabs {
+  justify-content: stretch;
+  gap: 4px;
+  padding: 4px;
+}
+.cfg-tabs button {
+  flex: 1;
+  padding: 8px 6px;
+  font-size: 14px;
+}
+.cfg-bar,
+.cfg-line,
+.cfg-actions,
+.cfg-buttons,
+.cfg-back,
+.cfg-default,
+.cfg-remove {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.cfg-bar {
+  padding: 5px 0 2px;
+}
+.cfg-bar h3 {
+  margin: 0 0 3px;
+  font-size: 17px;
+}
+.cfg-help,
+.cfg-wrap small {
+  font-size: 12px;
+  color: var(--muted);
+  line-height: 1.65;
+  overflow-wrap: anywhere;
+}
+.cfg-wrap .cfg-list {
+  gap: 10px;
+}
+.cfg-wrap .cfg-provider {
+  padding: 10px 14px;
+}
+.cfg-wrap .cfg-provider .cfg-tags {
+  margin-top: 5px;
+}
+.cfg-wrap .cfg-provider .cfg-copy p {
+  margin-top: 2px;
+}
+@container (min-width: 640px) {
+  .cfg-provider {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 30%) auto;
+    align-items: center;
+    gap: 12px;
+  }
+  .cfg-provider .cfg-line {
+    display: contents;
+  }
+  .cfg-provider .cfg-buttons {
+    grid-row: 1;
+    grid-column: 3;
+  }
+  .cfg-wrap .cfg-provider .cfg-tags {
+    margin: 0;
+  }
+}
+.cfg-item {
+  background: white;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 13px 15px;
+  min-width: 0;
+}
+.cfg-copy {
+  flex: 1;
+  min-width: 0;
+}
+.cfg-copy > strong {
+  font-size: 15px;
+  overflow-wrap: anywhere;
+}
+.cfg-copy > small,
+.cfg-copy > .pill {
+  margin-left: 10px;
+}
+.cfg-wrap p,
+.cfg-wrap p:first-child {
+  margin: 4px 0 0;
+  line-height: 1.65;
+  color: var(--sub);
+  font-size: 13px;
+}
+.cfg-wrap .warn {
+  color: #9e5200;
+}
+.cfg-copy p {
+  overflow-wrap: anywhere;
+}
+.cfg-buttons {
+  justify-content: flex-end;
+  gap: 14px;
+}
+.cfg-switch,
+.cfg-switch:checked,
+.cfg-switch[aria-checked='true'] {
+  cursor: pointer;
+  appearance: none;
+  position: relative;
+  padding: 0;
+  border: 0;
+  margin: 0;
+  flex: none;
+  display: block;
+  width: 36px;
+  height: 20px;
+  border-radius: 20px;
+  background: #b5bed0;
+  transition: background 0.15s;
+}
+.cfg-switch:checked,
+.cfg-switch[aria-checked='true'] {
+  background: var(--accent);
+}
+.cfg-switch:after {
+  content: '';
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 14px;
+  height: 14px;
+  border-radius: 100%;
+  background: white;
+  transition: transform 0.15s;
+  box-shadow: 0 1px 3px #16234330;
+}
+.cfg-switch:checked:after,
+.cfg-switch[aria-checked='true']:after {
+  transform: translateX(16px);
+}
+.cfg-tags {
+  display: flex;
+  flex-wrap: wrap;
+  margin: 9px 0 0;
+  gap: 6px;
+  max-height: 124px;
+  overflow: auto;
+}
+.cfg-tags span {
+  font-size: 12px;
+  color: #475577;
+  background: #f1f4fa;
+  border-radius: 5px;
+  padding: 4px 8px;
+  overflow-wrap: anywhere;
+  max-width: 100%;
+}
+.cfg-wrap details {
+  margin-top: 10px;
+}
+.cfg-wrap summary {
+  color: var(--accent);
+  font-size: 13px;
+  cursor: pointer;
+}
+.cfg-wrap pre {
+  max-height: 165px;
+  overflow: auto;
+  white-space: pre-wrap;
+  background: var(--bg);
+  padding: 12px;
+  line-height: 1.7;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.cfg-wrap code {
+  padding: 0;
+  display: inline;
+}
+.cfg-wrap .oauth-uri {
+  display: block;
+  color: var(--ink);
+  margin: 6px 0;
+  font-size: 13px;
+}
+.cfg-note,
+.cfg-msg,
+.cfg-error,
+.pkg-summary {
+  border-radius: 9px;
+  padding: 12px 14px;
+  background: #f4f6fb;
+  line-height: 1.7;
+  color: var(--sub);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.cfg-wrap .cfg-msg {
+  color: #076d55;
+  background: #edfaf6;
+}
+.cfg-wrap .cfg-error {
+  color: #ac304a;
+  background: #fff1f3;
+}
+.cfg-default {
+  border-radius: 9px;
+  padding: 10px 12px;
+  background: #f6f6ff;
+}
+.cfg-default select {
+  max-width: 68%;
+}
+.cfg-form {
+  gap: 16px;
+}
+.cfg-back {
+  justify-content: flex-start;
+  border-bottom: 1px solid var(--border);
+  padding-bottom: 12px;
+}
+.cfg-back strong {
+  border-left: 1px solid var(--border);
+  padding-left: 12px;
+}
+.form-fields {
+  border: 0;
+  padding: 0;
+  margin: 0;
+}
+.field-pair {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 14px;
+}
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 13px;
+  color: #36405c;
+  font-weight: 550;
+}
+.field input,
+.field select,
+.field textarea,
+.add-model input {
+  width: 100%;
+  font-size: 14px;
+  font-weight: 400;
+  padding: 9px 10px;
+  margin: 0;
+  color: var(--ink);
+  min-width: 0;
+}
+.cfg-form small.cfg-help {
+  margin-top: -10px;
+}
+.cfg-advanced .field-pair,
+.cfg-advanced .cfg-check {
+  margin: 12px 0;
+}
+.cfg-help .link {
+  font-size: 12px;
+}
+.probe-box {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.model-picker {
+  gap: 10px;
+  border-top: 1px solid var(--border);
+  padding-top: 14px;
+}
+.choice-list {
+  max-height: 185px;
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 10px 12px;
+  gap: 8px;
+}
+.cfg-check {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+  font-size: 13px;
+}
+.cfg-check input {
+  margin: 0;
+  width: 15px;
+  height: 15px;
+  flex: none;
+}
+.add-model input {
+  flex: 1;
+}
+.cfg-actions,
+.cfg-remove {
+  justify-content: flex-end;
+  border-top: 1px solid var(--border);
+  padding: 13px 0 4px;
+  position: sticky;
+  bottom: -20px;
+  background: white;
+  box-shadow: 0 5px 0 12px white;
+  z-index: 1;
+}
+.cfg-remove {
+  justify-content: space-between;
+}
+.cfg-remove .danger {
+  color: #b52b45;
+  border-color: #edbcc6;
+}
+.file-zone {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  align-items: center;
+  border: 1px dashed #a7a6e8;
+  background: #f8f8ff;
+  border-radius: 12px;
+  padding: 24px 14px;
+  text-align: center;
+  cursor: pointer;
+}
+.file-zone > .el-icon {
+  font-size: 30px;
+  color: var(--accent);
+}
+.file-zone input {
+  width: min(100%, 360px);
+  font-size: 12px;
+}
+.file-zone ::file-selector-button {
+  background: var(--soft);
+  color: var(--accent);
+  border: 0;
+  padding: 6px 10px;
+  border-radius: 5px;
+  cursor: pointer;
+  margin-right: 8px;
+}
+.source-tabs {
+  align-self: flex-start;
+}
+.pkg-summary {
+  background: white;
+  border: 1px solid var(--border);
+}
+.pkg-summary .cfg-check {
+  margin-top: 14px;
+  color: var(--ink);
+}
+.skill-picker {
+  max-width: 48%;
+  padding: 3px 6px;
+  color: var(--accent);
+  font-size: 12px;
+  background: var(--soft);
+  border-color: transparent;
+}
+.skill-ref {
+  display: block;
+  color: var(--accent);
+  margin-bottom: 4px;
+}
+.inputBox .context {
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.botName small {
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+.botName strong {
+  flex: none;
+}
+@container (max-width:530px) {
+  .cfg-wrap .cfg-tabs {
+    gap: 2px;
+  }
+  .cfg-tabs button,
+  .cfg-form .segments button {
+    font-size: 12px;
+    padding: 7px 4px;
+  }
+  .cfg-bar .btn {
+    margin-left: auto;
+  }
+  .cfg-buttons {
+    gap: 10px;
+  }
+  .cfg-line:has(.cfg-buttons) > .cfg-copy {
+    flex-basis: 100%;
+  }
+  .cfg-line:has(.cfg-buttons) .cfg-buttons {
+    margin-left: auto;
+  }
+  .field-pair {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .cfg-default select {
+    width: 100%;
+    max-width: 100%;
+  }
+  .cfg-item {
+    padding: 11px;
+  }
+  .cfg-copy > small {
+    display: block;
+    margin: 4px 0 0;
+  }
+  .cfg-wrap,
+  .cfg-form,
+  .form-fields {
+    gap: 12px;
+  }
+}
+@media (max-width: 540px) {
+  .config-dialog > section {
+    padding: 13px 12px 18px;
+  }
+  .config-dialog header,
+  .config-dialog footer {
+    padding: 12px 15px;
+  }
+  .config-dialog .cfg-actions {
+    bottom: -18px;
+  }
+  .config-dialog {
+    width: 96vw;
+  }
+}

@@ -84,7 +84,12 @@
             </el-tooltip>
           </nav>
           <div class="ts-thread-shell">
-            <div v-if="threadNavigationVisible" class="ts-thread-nav" role="status">
+            <div
+              v-if="threadNavigationVisible"
+              class="ts-thread-nav"
+              :class="{ 'is-attention': busy || !threadAtBottom }"
+              role="status"
+            >
               <div v-if="busy" class="ts-thread-loader" aria-label="正在执行" title="正在执行">
                 <span aria-hidden="true"></span>
               </div>
@@ -204,7 +209,12 @@
           <el-button type="primary" :disabled="busy" @click="restoreCurrent">恢复会话</el-button>
           <el-button @click="s.dialog = 'archive'">查看归档聊天</el-button>
         </div>
-        <div v-else ref="compose" class="compose">
+        <div
+          v-else
+          ref="compose"
+          class="compose"
+          :style="composerHeight ? { '--ts-compose-height': composerHeight + 'px' } : undefined"
+        >
           <div v-if="matches.length" class="commands" role="listbox" aria-label="快捷命令">
             <button
               v-for="([cmd, desc], i) in matches"
@@ -595,6 +605,7 @@ import {
   commands,
   contextFor,
   executeWorkspace,
+  randomId,
   prepareWorkspace,
   locateReference,
   send,
@@ -936,7 +947,7 @@ function localAction(packet) {
     labels: [],
     targets: [],
     status: '待核对',
-    engineAction: packet,
+      engineAction: { ...packet, turnId: packet.turnId || randomId() },
   })
 }
 function updateAction(message, { next, ...patch }) {

@@ -1,0 +1,322 @@
+.top .catalog-logo {
+  gap: 10px;
+  margin-right: 18px;
+  color: var(--ink);
+  font-size: 17px;
+}
+.top .catalog-logo .mark {
+  color: white;
+}
+.top .tabs {
+  gap: 24px;
+}
+.top .tabs button {
+  white-space: nowrap;
+}
+.top .tabs button.on {
+  color: var(--accent);
+}
+.catalog {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  scrollbar-gutter: stable;
+  background: linear-gradient(#eeeffc, transparent 270px), #f6f7fb;
+}
+.catalog-inner {
+  width: min(1320px, 94%);
+  margin: 0 auto;
+  padding: 36px 0 30px;
+}
+.catalog-heading,
+.catalog-filters,
+.catalog-tabs,
+.scenario-group h2,
+.catalog-filters label {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.catalog-heading,
+.catalog-filters {
+  justify-content: space-between;
+  flex-wrap: wrap;
+}
+.catalog-heading h1 {
+  font-weight: 650;
+  font-size: 27px;
+  line-height: 1.4;
+  color: #1b2442;
+}
+.catalog-heading p,
+.catalog-empty p {
+  color: var(--sub);
+  margin-top: 8px;
+}
+.catalog-heading .btn {
+  padding: 8px 15px;
+  background: #ffffffb8;
+  border-color: #d2d6e9;
+}
+.catalog-filters {
+  margin-top: 24px;
+  padding: 0 0 14px;
+}
+.catalog-search {
+  width: min(475px, 100%);
+  padding: 10px 14px;
+}
+.catalog-filters .filters {
+  color: #485571;
+  font-size: 13px;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+.catalog-filters label {
+  cursor: pointer;
+  gap: 7px;
+}
+.catalog-filters input[type='checkbox'] {
+  margin: 0;
+  width: 16px;
+  height: 16px;
+}
+.catalog-tabs {
+  margin-bottom: 19px;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.catalog-tabs button {
+  font-size: 13px;
+  padding: 6px 12px;
+  border: 1px solid transparent;
+  color: var(--sub);
+  border-radius: 7px;
+}
+.catalog-tabs button:hover {
+  background: white;
+}
+.catalog-tabs button[aria-pressed='true'] {
+  color: white;
+  background: var(--accent);
+  font-weight: 600;
+}
+.catalog-tabs button span {
+  opacity: 0.8;
+  font-size: 12px;
+}
+.group-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 16px;
+  align-items: start;
+}
+.scenario-group {
+  background: white;
+  border-radius: 14px;
+  padding: 14px 12px 10px;
+  box-shadow: 0 2px 7px #131b5804;
+  border: 1px solid #e1e5f1;
+  --tile: #eeeaff;
+  --glyph: #6046cf;
+}
+.scenario-group[data-theme='解释与追溯'] {
+  --tile: #e9f3ff;
+  --glyph: #2562c4;
+}
+.scenario-group[data-theme='测试与评估'] {
+  --tile: #e1f6f2;
+  --glyph: #087563;
+}
+.scenario-group[data-theme='运行与成本'] {
+  --tile: #fff1df;
+  --glyph: #a7560b;
+}
+.scenario-group[data-theme='教学与代办'] {
+  --tile: #fce9f1;
+  --glyph: #aa3e78;
+}
+.scenario-group h2 {
+  font-size: 16px;
+  margin: 0 5px 5px;
+  padding: 0 0 11px;
+  border-bottom: 1px solid #edf0f6;
+  letter-spacing: 0.15px;
+}
+.scenario-group h2 > i {
+  height: 32px;
+  width: 32px;
+  display: grid;
+  place-items: center;
+  background: var(--tile);
+  color: var(--glyph);
+  border-radius: 9px;
+}
+.scenario-group h2 .el-icon {
+  font-size: 19px;
+}
+.task {
+  width: 100%;
+  min-height: 39px;
+  padding: 8px 6px;
+  justify-content: flex-start;
+  text-align: left;
+  border-radius: 7px;
+  color: #33405c;
+  font-size: 14px;
+}
+.task:hover,
+.task:focus-visible {
+  background: #f6f6ff;
+}
+.task > span {
+  flex: 1;
+}
+.task .el-icon {
+  color: #9aa6bd;
+  font-size: 13px;
+}
+.task:hover .el-icon {
+  color: var(--accent);
+}
+.task small {
+  font-size: 11px;
+  color: #5840c0;
+  border-radius: 5px;
+  padding: 1px 5px;
+  background: var(--soft);
+  white-space: nowrap;
+}
+.catalog-empty,
+.footnote {
+  text-align: center;
+  color: var(--muted);
+  padding: 26px 0;
+  font-size: 13px;
+}
+.catalog-empty > .el-icon {
+  font-size: 30px;
+}
+.scenario-dialog h3 {
+  font-weight: 600;
+  font-size: 14px;
+  color: #445371;
+  margin: 18px 0 6px;
+}
+.scenario-dialog header strong {
+  color: var(--accent);
+}
+.scenario-dialog p {
+  color: var(--ink);
+  margin: 0;
+  line-height: 1.75;
+}
+.scenario-dialog blockquote {
+  background: #f3f2ff;
+  padding: 12px 14px;
+  border-radius: 9px;
+  margin: 0;
+  font-size: 15px;
+  line-height: 1.75;
+}
+.scenario-dialog .info {
+  font-size: 13px;
+  margin-top: 18px;
+}
+@media (max-width: 1190px) {
+  .group-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+@media (max-width: 930px) {
+  .group-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .catalog-inner {
+    padding-top: 24px;
+  }
+  .top .tabs {
+    gap: 14px;
+  }
+  .top .catalog-logo {
+    margin-right: 0;
+  }
+}
+@media (max-width: 780px) {
+  .catalog {
+    scrollbar-gutter: auto;
+  }
+  .top .catalog-logo strong {
+    display: none;
+  }
+  .top .tabs {
+    gap: 13px;
+  }
+  .catalog-heading h1 {
+    font-size: 22px;
+  }
+  .catalog-heading p {
+    font-size: 13px;
+  }
+  .catalog-filters {
+    margin-top: 16px;
+  }
+  .catalog-tabs {
+    margin-bottom: 14px;
+    gap: 3px;
+  }
+  .catalog-tabs button {
+    padding: 5px 8px;
+  }
+  .catalog-heading > div {
+    flex: 1;
+    min-width: 255px;
+  }
+  .catalog-search {
+    width: 100%;
+  }
+}
+@media (max-width: 610px) {
+  .group-grid {
+    grid-template-columns: 1fr;
+    gap: 12px;
+  }
+  .catalog-inner {
+    width: 92%;
+  }
+  .top .tabs {
+    gap: 10px;
+    font-size: 13px;
+  }
+  .top .ai-toggle {
+    padding: 0 7px;
+    font-size: 12px;
+  }
+  .scenario-group {
+    padding-top: 12px;
+  }
+  .catalog-heading .btn {
+    min-height: 31px;
+    padding: 5px 9px;
+  }
+  .top .catalog-logo .mark {
+    height: 25px;
+    width: 25px;
+    font-size: 17px;
+  }
+}
+@media (max-width: 440px) {
+  .top:has(.ai-toggle) .catalog-logo {
+    display: none;
+  }
+  .top:has(.ai-toggle) .tabs {
+    font-size: 12px;
+    gap: 8px;
+  }
+  .top:has(.ai-toggle) .ai-toggle .spark {
+    display: none;
+  }
+  .top .tabs button {
+    letter-spacing: 0;
+  }
+}

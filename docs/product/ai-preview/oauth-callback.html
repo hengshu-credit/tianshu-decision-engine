@@ -1,0 +1,17 @@
+<!doctype html><html lang="zh-CN"><head>
+<meta charset="UTF-8">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>天枢助手 · OAuth 回调</title>
+</head><body><p>正在核对授权响应，请返回天枢助手查看结果。</p>
+<script>
+const params=new URLSearchParams(location.search)
+history.replaceState(null,'',location.pathname)
+const state=params.get('state')
+if(state&&/^[\w-]{43}$/.test(state)){
+ const channel=new BroadcastChannel('tianshu-oauth-'+state)
+ channel.postMessage({state,iss:params.get('iss'),code:params.get('code'),error:params.get('error'),
+ invalid:['state','code','iss','error'].some(key=>params.getAll(key).length>1)})
+ channel.close()
+}else document.querySelector('p').textContent='授权状态无效，请在助手中重新发起。'
+</script></body></html>
