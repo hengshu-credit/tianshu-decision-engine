@@ -130,11 +130,14 @@ public class RuleFunctionService {
      * @return 按作用域及项目整理的启用函数定义
      */
     public List<RuleFunction> listAllEnabled() {
-        return functionMapper.selectList(new LambdaQueryWrapper<RuleFunction>()
+        var functions = functionMapper.selectList(new LambdaQueryWrapper<RuleFunction>()
                 .eq(RuleFunction::getStatus, 1)
                 .orderByAsc(RuleFunction::getScope)
                 .orderByAsc(RuleFunction::getProjectId)
                 .orderByAsc(RuleFunction::getFuncCode));
+        // 全局客户端没有单个项目上下文，须按项目 ID 批量补齐当前路由编码。
+        fillProjectName(functions);
+        return functions;
     }
 
     /**

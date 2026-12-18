@@ -5,7 +5,9 @@ import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
 import com.hengshucredit.rule.core.engine.QLExpressEngine;
 import com.hengshucredit.rule.core.engine.RuntimeContextBridge;
 import com.hengshucredit.rule.model.entity.RuleFunction;
+import com.hengshucredit.rule.model.entity.RuleProject;
 import com.hengshucredit.rule.server.mapper.RuleFunctionMapper;
+import com.hengshucredit.rule.server.mapper.RuleProjectMapper;
 import org.apache.ibatis.builder.MapperBuilderAssistant;
 import org.apache.ibatis.session.Configuration;
 import org.junit.After;
@@ -23,6 +25,35 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertTrue;
 
 public class RuleFunctionServiceTest {
+    @Test
+    public void globalClientRoutesSameNamedFunctionsByCurrentProjectId() {
+        var first = scriptFunction("sameName", "[]", "return 1;");
+        var second = scriptFunction("sameName", "[]", "return 2;");
+        var shared = scriptFunction("shared", "[]", "return 3;");
+        first.setScope("PROJECT"); first.setProjectId(42L);
+        second.setScope("PROJECT"); second.setProjectId(77L);
+        shared.setScope("GLOBAL"); shared.setProjectId(0L);
+        var a = new RuleProject();
+        a.setId(42L); a.setProjectCode("New_Code");
+        var b = new RuleProject();
+        b.setId(77L); b.setProjectCode("new_code");
+        var service = new RuleFunctionService();
+        ReflectionTestUtils.setField(service, "functionMapper", Proxy.newProxyInstance(
+                getClass().getClassLoader(), new Class<?>[]{RuleFunctionMapper.class},
+                (proxy, method, args) -> List.of(shared, first, second)));
+        var batches = new ArrayList<Object>();
+        ReflectionTestUtils.setField(service, "projectMapper", Proxy.newProxyInstance(
+                getClass().getClassLoader(), new Class<?>[]{RuleProjectMapper.class}, (proxy, method, args) -> {
+                    batches.add(args[0]);
+                    return List.of(b, a);
+                }));
+        var synced = service.listAllEnabled();
+        assertEquals("New_Code", synced.get(1).getProjectCode());
+        assertEquals("new_code", synced.get(2).getProjectCode());
+        org.junit.Assert.assertNull(synced.get(0).getProjectCode());
+        assertEquals(List.of(java.util.Set.of(42L, 77L)), batches);
+    }
+
     @Test
     public void signatureImpactPreservesExactTypesAndUsesStableConsumerIds() {
         RuleFunction current = javaFunction("My_Calc", "[{\"name\":\"amount\",\"type\":\"NUMBER\",\"javaType\":\"double\"}]", "sample.Calculator", "calculate");
