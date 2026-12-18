@@ -959,11 +959,18 @@ export async function prepareNative(name, args, file, sheet) {
         check(!blocked, '预检失败')
         same(revision, await load())
         guard()
-        return submitRuleRevision(id, rid, {
+        const response = await submitRuleRevision(id, rid, {
           comment: args.comment,
           expectedLockVersion: revision.lockVersion,
           expectedContentDigest: revision.contentDigest,
         })
+        const requestId = response?.data?.governanceRequestId
+        if (requestId) {
+          const detail = await unwrap(getGovernanceRequest(requestId))
+          response.data.snapshotDigest = detail.request.snapshotDigest
+          response.data.status = detail.request.status
+        }
+        return response
       },
     }
   }
