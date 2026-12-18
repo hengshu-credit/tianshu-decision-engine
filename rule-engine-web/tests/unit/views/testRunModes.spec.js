@@ -140,6 +140,45 @@ test('旧提交、旧审批刷新、旧确认弹窗都不能在输入、目标�
   expect(api.executeTestRun).not.toHaveBeenCalled()
 })
 
+test.each([false, true])('生产请求断开后保留申请编号，核实中断后引导在记录中按追踪号恢复，batch=%s', async batch => {
+  if (batch) { vm.activeTestTab = 'batch'; await flushPromises() }
+  await vm.changeRunMode('PRODUCTION')
+  if (batch) vm.setRunRows({ rows: production.rows })
+  await vm.submitRun()
+  await vm.refreshRun()
+  api.executeTestRun.mockRejectedValueOnce(new Error('连接已中断'))
+  await vm.handleExecute()
+  expect(vm.runRecord).toMatchObject({ id: 'R001', status: 'UNKNOWN' })
+  expect(vm.result).toBeNull()
+  expect(vm.runError).toContain('连接已中断')
+  expect(vm.canSubmitRun).toBe(false)
+  expect(vm.canExecuteRun).toBe(false)
+  api.getTestRun.mockResolvedValueOnce(view('INTERRUPTED', { ...production, batch }))
+  await vm.refreshRun()
+  expect(vm.canSubmitRun).toBe(false)
+  expect(vm.canExecuteRun).toBe(false)
+  expect(page.get('.run-status').text()).toContain('trace_id')
+  await vm.handleExecute()
+  expect(api.executeTestRun).toHaveBeenCalledTimes(1)
+})
+
+test('只同步同一申请的恢复结果，追踪与预期始终绑定原审批输入', async () => {
+  await vm.changeRunMode('PRODUCTION')
+  const request = { ...production, rows: [parseExactJson('{"customer":{"age":9007199254740993}}')],
+    expectationJson: '{"mode":"SNAPSHOT"}', expectedResponseJson: '{"success":true}' }
+  vm.runRecord = view('INTERRUPTED', request).data
+  const resumed = view('COMPLETED', request).data
+  vm.onRunResumed({ ...resumed, id: 'other' }, request)
+  expect(vm.runRecord.status).toBe('INTERRUPTED')
+  vm.onRunResumed(resumed, request)
+  expect(vm.runRecord.status).toBe('COMPLETED')
+  expect(vm.executedInputParamsJson).toBe('{"customer":{"age":9007199254740993}}')
+  expect(vm.executedExpectationJson).toBe(request.expectationJson)
+  expect(vm.executedExpectedSnapshotJson).toBe(request.expectedResponseJson)
+  expect(vm.validationStale).toBe(true)
+  expect(api.executeTestRun).not.toHaveBeenCalled()
+})
+
 test('修改已批文件行时清空审批及文件摘要，生产拒绝带入离线系统字段', async () => {
   vm.activeTestTab = 'batch'
   await flushPromises()

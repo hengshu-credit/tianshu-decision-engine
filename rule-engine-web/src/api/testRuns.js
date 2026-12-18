@@ -15,7 +15,11 @@ const base = '/rule/test-runs'
 // 先剥离用户输入，避免把业务字段中的 id 当成元数据 ID 转成字符串或丢失数字精度。
 function parseRunResponse(text) {
   if (typeof text !== 'string') return text
-  const root = parseTree(text)
+  const errors = []
+  const root = parseTree(text, errors)
+  if (root?.type !== 'object' || errors.length) {
+    throw new Error('未收到完整的测试响应，请刷新测试记录核对订单状态，避免重复提交')
+  }
   const paths = [['data', 'request', 'rows'], ['data', 'rows'], ['data', 'sampleParams'], ['data', 'schema', 'sampleParams'], ['data', 'experimentResult']]
   const results = findNodeAtLocation(root, ['data', 'results'])
   results?.children?.forEach((_, index) => paths.push(['data', 'results', index, 'result']))
@@ -53,6 +57,8 @@ export const getTestRunSchema = data => post('/schema', data)
 export const submitTestRun = data => post('/submit', data, { params: { confirmed: true } })
 /** @param {{request:TestRunRequest, approvalId?:string, confirmed?:boolean, scenarioId?:string|number, expectationJson?:string, expectedResponseJson?:string}} data */
 export const executeTestRun = (data, timeout = 180000) => post('/execute', data, { timeout })
+// 恢复沿用服务端原审批快照，不能带入当前工作区的参数、版本或行号。
+export const resumeTestRun = (id, traceId, attemptNo) => post('/' + id + '/resume', { traceId, confirmed: true, attemptNo }, { inlineError: true })
 export const getTestRun = id => request({ ...runResponse, method: 'get', url: base + '/' + id })
 export const listTestRuns = params => request({ ...metadataResponse, method: 'get', url: base + '/list', params })
 export const reviewTestRun = (id, action, comment) => request({

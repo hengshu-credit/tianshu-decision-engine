@@ -1,7 +1,7 @@
 <template>
   <section class="uiue-card batch-input">
     <input hidden ref="file" type="file" accept=".xlsx" aria-label="上传批量测试文件" @change="upload" />
-    <test-run-summary v-if="record && ['RUNNING', 'COMPLETED', 'FAILED', 'CANCELLED'].includes(record.status)"
+    <test-run-summary v-if="record && ['RUNNING', 'INTERRUPTED', 'COMPLETED', 'FAILED', 'CANCELLED'].includes(record.status)"
       :key="record.id" :record="record" />
     <div class="input-title">
       <strong>输入预览</strong>

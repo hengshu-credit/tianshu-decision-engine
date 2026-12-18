@@ -291,8 +291,15 @@ public class RuleRuntimeInvoker {
     public void enterTest(RuleDefinition definition, Long executionProjectId, String projectCode,
                           Map<String, Object> values, Map<String, Object> originalInput, String modelJson,
                           List<RuleDefinitionOutputField> outputFields) {
+        enterTest(definition, executionProjectId, projectCode, values, originalInput, modelJson, outputFields, null);
+    }
+
+    /** 工作区和草稿也必须沿用审批行的追踪号，仍按试算定义收集输出。 */
+    void enterTest(RuleDefinition definition, Long executionProjectId, String projectCode,
+                   Map<String,Object> values, Map<String,Object> originalInput, String modelJson,
+                   List<RuleDefinitionOutputField> outputFields, String traceId) {
         enterInternal(definition, executionProjectId, projectCode, values, originalInput,
-                true, modelJson, resolveOutputScriptNames(outputFields), null, null);
+                true, modelJson, resolveOutputScriptNames(outputFields), null, traceId);
     }
 
     /**
@@ -385,12 +392,15 @@ public class RuleRuntimeInvoker {
         rootTrace.setRuleVersion(definition.getExecutionVersion());
         rootTrace.setRevisionId(definition.getExecutionRevisionId());
         rootTrace.setArtifactDigest(definition.getExecutionArtifactDigest());
+        var testAttempt = forcedRootTraceId == null || offlineRow != null ? null
+                : com.hengshucredit.rule.server.ruletest.ProductionTestRecovery.current();
         if (offlineRow == null && forcedRootTraceId != null && !forcedRootTraceId.isBlank()) {
             if (forcedRootTraceId.length() < 7) {
                 throw new IllegalArgumentException("恢复执行的 trace_id 格式无效");
             }
             rootTrace.setTraceId(forcedRootTraceId);
-            if (traceRegistryService != null) {
+            // 生产测试的根与实验组在首次执行前已登记，不能再次插入或覆盖父追踪号。
+            if (traceRegistryService != null && testAttempt == null) {
                 com.hengshucredit.rule.model.entity.RuleTraceRegistry registry =
                         new com.hengshucredit.rule.model.entity.RuleTraceRegistry();
                 registry.setTraceId(forcedRootTraceId);
@@ -415,6 +425,7 @@ public class RuleRuntimeInvoker {
                 definition.getRuleCode(), rootTrace, rootOutputScriptNames, runtimeSnapshot, currentSession.get());
         if (runtimeSnapshot != null) session.getInvocationCache().setRootVariables(runtimeSnapshot.getVariables());
         if (offlineRow != null) session.bindOfflineRow(offlineRow);
+        else if (testAttempt != null) session.getRequestContext().restoreStartedAt(testAttempt.time());
         currentSession.set(session);
         session.bindContext();
         session.getRequestContext().setRootInput(session.getOriginalInput());

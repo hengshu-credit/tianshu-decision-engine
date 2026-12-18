@@ -29,6 +29,8 @@ public class TestRunController {
     public record Execute(TestRunRequest request, String approvalId, boolean confirmed,
                           String expectationJson, String expectedResponseJson, Long scenarioId) {}
     public record Review(String action, String comment) {}
+    public record Resume(@com.fasterxml.jackson.annotation.JsonAlias("trace_id") String traceId,
+                         Integer attemptNo, boolean confirmed) {}
     public record History(TestRunRequest request, int limit, String startTime, String endTime) {}
 
     @PostMapping("/schema")
@@ -81,8 +83,14 @@ public class TestRunController {
     @GetMapping("/list")
     public ApiResponse<Map<String,Object>> list(@RequestParam(defaultValue="false") boolean review,
             @RequestParam(defaultValue="1") int pageNum, @RequestParam(defaultValue="20") int pageSize,
-            @RequestParam(required=false) Long projectId) {
-        return ApiResponse.ok(runs.list(review,pageNum,pageSize,projectId));
+            @RequestParam(required=false) Long projectId, @RequestParam(required=false) String traceId) {
+        return ApiResponse.ok(runs.list(review,pageNum,pageSize,projectId,traceId));
+    }
+
+    /** 恢复只接受原单身份与本次确认，不接受新的执行参数或文件。 */
+    @PostMapping("/{id}/resume")
+    public ApiResponse<Map<String,Object>> resume(@PathVariable String id, @RequestBody Resume command) {
+        return ApiResponse.ok(runs.resume(id,command));
     }
 
     @GetMapping("/{id}")

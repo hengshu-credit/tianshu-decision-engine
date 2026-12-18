@@ -20,7 +20,7 @@
         <el-radio-button value="OFFLINE">离线测试</el-radio-button>
         <el-radio-button value="PRODUCTION">生产调用</el-radio-button>
       </el-radio-group>
-      <span v-if="isProduction" class="production-note">真实调用、写入、留痕并按配置计费。{{ isBatchRun ? '整批' : '单笔' }}审批仅可执行一次，修改输入须重新申请。</span>
+      <span v-if="isProduction" class="production-note">真实调用、写入、留痕并按配置计费。{{ isBatchRun ? '整批' : '单笔' }}审批仅可执行一次，修改输入须重新申请。中断后可在测试记录中按追踪号恢复。</span>
       <span v-else>使用本次输入和进件时间，缺失来源按空值处理，不调用生产服务，不计费。</span>
       <el-button size="small" @click="recordsVisible = true">测试记录</el-button>
     </div>
@@ -310,9 +310,10 @@
         <div v-if="runRecord?.id" class="run-status" role="status">
           <el-tag size="small" :type="runStatusType(runRecord.status)">{{ runStatusLabel(runRecord.status) }}</el-tag>
           <span>{{ runRecord.id }}</span>
-          <el-button v-if="['PENDING', 'APPROVED', 'RUNNING', 'UNKNOWN'].includes(runRecord.status)" size="small" link type="primary"
+          <el-button v-if="['PENDING', 'APPROVED', 'RUNNING', 'UNKNOWN', 'INTERRUPTED'].includes(runRecord.status)" size="small" link type="primary"
             :loading="runBusy === 'refresh'" @click="refreshRun">刷新状态</el-button>
           <el-button v-if="isBatchRun && runRecord.status === 'RUNNING'" size="small" link type="danger" @click="stopRun">停止后续</el-button>
+          <span v-if="isProduction && ['INTERRUPTED', 'UNKNOWN'].includes(runRecord.status)">请在测试记录中核对原订单状态，按 trace_id 恢复可继续的订单。</span>
           <span v-if="runRecord.comment">审批意见 · {{ runRecord.comment }}</span>
           <span v-if="runRecord.error">{{ runRecord.error }}</span>
         </div>
@@ -595,7 +596,7 @@
     </el-tabs>
     <test-history-picker v-if="sampleDialog" :target="runTarget" :fields="runFields" @apply="applyHistory" @close="sampleDialog = false" />
     <el-dialog v-model="recordsVisible" title="测试记录" width="min(1080px, 96vw)" append-to-body destroy-on-close>
-      <test-run-records v-if="recordsVisible" :project-id="contextProjectId" @restore="restoreRun" />
+      <test-run-records v-if="recordsVisible" :project-id="contextProjectId" @restore="restoreRun" @resumed="onRunResumed" />
     </el-dialog>
     <el-dialog v-if="acceptanceExamples" v-model="examplesVisible" title="业务验收样例" width="min(640px, 94vw)" append-to-body>
       <p>这些样例适用于下列规则配置。请先核对当前修订的输入、输出与业务条件。</p>

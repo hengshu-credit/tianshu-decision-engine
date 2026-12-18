@@ -115,7 +115,15 @@ class TestRunEngine {
                     schema.getExecutionIdentity().getModelDigest());
             if (view != null) view.put("experimentResult",execution);
             var group = execution.getProductionGroup();
-            result.setTraceId(group == null ? execution.getExperimentTraceId() : group.getTraceId());
+            result.setTraceId(execution.getExperimentTraceId());
+            if (!execution.isSuccess()) {
+                result.setPlatformCode(execution.getPlatformCode());
+                if (execution.platformStatus()==com.hengshucredit.rule.model.PlatformCode.EXECUTION_UNKNOWN) {
+                    result.setExecutionStatus("UNKNOWN");
+                } else if (group!=null && group.waitsForSource()) {
+                    result.setExecutionStatus("WAITING_EXTERNAL");
+                }
+            }
             result.setSuccess(execution.isSuccess());
             result.setErrorMessage(execution.getErrorMessage());
             result.setExecuteTimeMs(execution.getExecuteTimeMs());

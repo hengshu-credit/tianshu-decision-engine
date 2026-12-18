@@ -283,6 +283,20 @@ public class RuleIdempotencyService {
      */
     public Decision current() { return current.get(); }
 
+    /** 测试订单由测试任务持有租约。引擎只通过此接口读写对应行的加密断点，不领取普通订单。 */
+    public record TestCheckpoint(String traceId, int attempt, String snapshot, Map<String,Object> steps,
+                                 java.util.function.Consumer<String> save,
+                                 VariableResolutionInvocationCache.SourceStepListener listener) {}
+
+    public <T> T withTestCheckpoint(TestCheckpoint checkpoint, Long revision, String digest,
+                                    VariableResolutionInvocationCache routing, Callable<T> work) {
+        var decision = new Decision(true, null, null, null, Status.CLAIMED, 0, 0, revision, digest);
+        decision.test = Objects.requireNonNull(checkpoint);
+        decision.setRoutingCalls(routing);
+        decision.setExternalRecoveryMode("ORIGINAL_ONLY");
+        return withDecision(decision,work);
+    }
+
     /**
      * 在已领取订单中首次记录原始参数与文件信息，支持仅凭追踪号恢复，保留原幂等摘要。
      *
@@ -290,7 +304,7 @@ public class RuleIdempotencyService {
      * @param params 按原始字段名提供的执行参数
      */
     public void recordRequestParams(Decision decision, Map<String, Object> params) {
-        if (decision == null || !decision.claimed || decision.requestParams != null) return;
+        if (decision == null || !decision.claimed || decision.test != null || decision.requestParams != null) return;
         var captured = ExecutionRequestSnapshot.capture(params);
         decision.requestParams = new ExecutionRequestSnapshot.Snapshot(CanonicalJson.readOrderParams(CanonicalJson.write(captured.params())), captured.files());
     }
@@ -392,7 +406,7 @@ public class RuleIdempotencyService {
         if (task == null) throw new IllegalArgumentException("执行任务不能为空");
         Decision previous = current.get();
         current.set(decision);
-        try (var lease = heartbeat != null && decision != null && decision.isClaimed()
+        try (var lease = heartbeat != null && decision != null && decision.isClaimed() && decision.test == null
                 ? heartbeat.track(false, decision.state.id(), decision.owner, decision.leaseSeconds) : null) {
             return task.call();
         } catch (RuntimeException | Error e) {
@@ -423,6 +437,10 @@ public class RuleIdempotencyService {
      */
     public void checkpoint(Decision decision, String checkpointJson, Long revisionId, String artifactDigest) {
         if (decision == null || !decision.claimed) return;
+        if (decision.test != null) {
+            decision.test.save().accept(checkpointJson);
+            return;
+        }
         stateService.checkpoint(decision.state.id(), decision.owner, "RUNNING", checkpointJson,
                 revisionId, artifactDigest, null, decision.leaseSeconds);
         decision.checkpointJson = checkpointJson;
@@ -505,7 +523,8 @@ public class RuleIdempotencyService {
         cache.restoreSourceResponseKeys(sourceResponseKeys);
         Map<String, Object> snapshot = checkpoint.getObject("steps", Map.class);
         Map<String, Object> steps = snapshot == null ? new LinkedHashMap<>() : new LinkedHashMap<>(snapshot);
-        if (stateService != null && decision.getAttemptNo() > 1) steps.putAll(stateService.externalSteps(decision.getRootTraceId()));
+        if (decision.test != null) steps.putAll(decision.test.steps());
+        else if (stateService != null && decision.getAttemptNo() > 1) steps.putAll(stateService.externalSteps(decision.getRootTraceId()));
         cache.restoreCompletedSteps(steps);
         if (options != null) {
             Map<String, Map<String, Object>> sourceStates = checkpoint.getObject("sourceStates", Map.class);
@@ -662,6 +681,10 @@ public class RuleIdempotencyService {
      */
     public void persistStep(Decision decision, VariableResolutionInvocationCache.SourceStep step) {
         if (decision == null || !decision.claimed || step == null) return;
+        if (decision.test != null) {
+            decision.test.listener().onCompleted(step);
+            return;
+        }
         stateService.persistLeasedStep(decision.state.id(), decision.owner, decision.state.rootTraceId(), step,
                 decision.currentRevisionId, decision.currentArtifactDigest);
     }
@@ -788,6 +811,7 @@ public class RuleIdempotencyService {
 
     /** 当前请求的订单判定及本次尝试的恢复现场，记录持有者、已存回执及实际执行目标。 */
     public static final class Decision {
+        private TestCheckpoint test;
         private final boolean claimed;
         private final RuleExecutionStateService.State state;
         private final String owner;
@@ -982,7 +1006,7 @@ public class RuleIdempotencyService {
          *
          * @return 原订单的根追踪号，未绑定时可为空
          */
-        public String getRootTraceId() { return state == null ? null : state.rootTraceId(); }
+        public String getRootTraceId() { return test != null ? test.traceId() : state == null ? null : state.rootTraceId(); }
         /**
          * 获取持久层保存的规则运行阶段。
          *
@@ -994,13 +1018,13 @@ public class RuleIdempotencyService {
          *
          * @return 本次执行决定关联的检查点文本
          */
-        public String getCheckpointJson() { return state == null ? null : state.checkpointJson(); }
+        public String getCheckpointJson() { return test != null ? test.snapshot() : state == null ? null : state.checkpointJson(); }
         /**
          * 读取当前逻辑执行尝试序号。
          *
          * @return 本次运行所对应的尝试次数
          */
-        public int getAttemptNo() { return state == null ? 1 : state.attemptNo(); }
+        public int getAttemptNo() { return test != null ? test.attempt() : state == null ? 1 : state.attemptNo(); }
         /**
          * 确认该执行决定使用的实际规则修订。
          *

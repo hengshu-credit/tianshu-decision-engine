@@ -1,5 +1,6 @@
 package com.hengshucredit.rule.server.service;
 
+import com.hengshucredit.rule.server.ruletest.TestRunQueues;
 import jakarta.annotation.PreDestroy;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
@@ -60,7 +61,8 @@ public class SourceResolutionExecutor implements AutoCloseable {
      * @return 并行度
      */
     public int getParallelism() {
-        return parallelism;
+        // VariableSourceResolver 在并行度为 1 时按原有串行路径逐项取值和保存检查点。
+        return TestRunQueues.isolated() ? 1 : parallelism;
     }
 
     /**
@@ -74,6 +76,7 @@ public class SourceResolutionExecutor implements AutoCloseable {
         if (task == null) {
             throw new IllegalArgumentException("Source resolution task must not be null");
         }
+        if (!closed && TestRunQueues.isolated()) return callInline(task);
         Callable<T> frozenTask = FrozenExternalApiScope.wrap(task);
         Callable<T> scopedTask = consoleProjects == null ? frozenTask : consoleProjects.wrap(frozenTask);
         submitted.incrementAndGet();

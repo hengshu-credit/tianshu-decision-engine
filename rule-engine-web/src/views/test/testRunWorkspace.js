@@ -37,7 +37,7 @@ export default {
     runContext() { return stringifyExactJson(this.runTarget) },
     canSubmitRun() {
       return this.isProduction && this.runReady && allowsRunAction(this.runTarget, 'submit')
-        && !['PENDING', 'APPROVED', 'UNKNOWN'].includes(this.runRecord?.status)
+        && !['PENDING', 'APPROVED', 'UNKNOWN', 'INTERRUPTED'].includes(this.runRecord?.status)
     },
     runReady() {
       return this.workspaceActive && this.activeTestTab !== 'cases' && !this.runBusy && !this.executing &&
@@ -57,6 +57,9 @@ export default {
     },
   },
   watch: {
+    recordsVisible(open) {
+      if (!open && this.workspaceActive && this.runRecord?.status === 'RUNNING') this.refreshRun()
+    },
     '$route.fullPath'() {
       if (this.workspaceActive && this.$route?.path === '/test' && this.$route.query?.targetType === 'EXPERIMENT') {
         this.openExperimentLink(this.$route.query)
@@ -90,7 +93,7 @@ export default {
   },
   activated() {
     this.workspaceActive = true
-    if (['PENDING', 'APPROVED', 'RUNNING'].includes(this.runRecord?.status)) this.refreshRun()
+    if (['PENDING', 'APPROVED', 'RUNNING', 'INTERRUPTED'].includes(this.runRecord?.status)) this.refreshRun()
   },
   deactivated() { this.suspendRun() },
   beforeUnmount() { this.suspendRun() },
@@ -282,6 +285,7 @@ export default {
       if (editorCheck && !editorCheck.valid) { this.notifyWarning(editorCheck.errors[0]); return }
       const epoch = ++this.runEpoch
       const batch = this.isBatchRun
+      const approvedRun = this.isProduction ? this.runRecord : null
       const configuredExpectation = this.expectationJson
       const expectedResponseJson = this.expectedSnapshotJson
       this.runError = ''
@@ -312,18 +316,16 @@ export default {
         if (epoch !== this.runEpoch) return
         this.runRecord = data
         if (batch) { this.pollRun(); return }
-        const payload = this.unwrapValidatedResponse(data)
-        requireExecutionIdentity(payload.execution.executionIdentity, request.targetId, request.executionSource)
-        this.lastRawResponse = { data: payload.execution }
-        this.lastRawResponseJson = payload.responseJson
-        this.result = normalizeTestResult(payload.execution)
-        this.testValidation = payload.validation
-        this.executedExpectationJson = configuredExpectation
-        this.executedExpectedSnapshotJson = expectedResponseJson
-        this.traceTab = 'tree'
+        if (data.status === 'INTERRUPTED') { this.runError = data.error || '执行中断，请核对测试记录'; return }
+        this.showSingleResult(data, request, configuredExpectation, expectedResponseJson)
       } catch (error) {
         if (epoch !== this.runEpoch || !error?.message) return
         if (!this.executing) { this.notifyWarning(error.message); return }
+        if (approvedRun && !this.runRecord) {
+          this.runRecord = { ...approvedRun, status: 'UNKNOWN' }
+          this.runError = error.message
+          return
+        }
         if (batch) this.runError = error.message
         else {
           this.testValidation = { status: 'NOT_EVALUATED', message: '执行请求未完成，未进行预期校验', checks: [], diffs: [] }
@@ -332,6 +334,30 @@ export default {
       } finally {
         if (epoch === this.runEpoch) { this.executing = false; this.runBusy = '' }
       }
+    },
+    showSingleResult(data, request, expectationJson, expectedResponseJson) {
+      const payload = this.unwrapValidatedResponse(data)
+      requireExecutionIdentity(payload.execution.executionIdentity, request.targetId, request.executionSource)
+      this.lastRawResponse = { data: payload.execution }
+      this.lastRawResponseJson = payload.responseJson
+      this.result = normalizeTestResult(payload.execution)
+      this.testValidation = payload.validation
+      this.executedExpectationJson = expectationJson
+      this.executedExpectedSnapshotJson = expectedResponseJson
+      this.traceTab = 'tree'
+    },
+    onRunResumed(data, request) {
+      // 从记录恢复其他测试时，不替换用户当前正在编辑的目标和输入。
+      if (!this.isProduction || !data?.id || this.runRecord?.id !== data.id || this.executing) return
+      this.invalidateRun()
+      this.resetExecutionState()
+      this.runRecord = data
+      // 详情打开时由详情刷新批次进度，关闭后工作区接管，避免两处同时轮询。
+      if (this.isBatchRun || data.status !== 'COMPLETED') return
+      try {
+        this.executedInputParamsJson = stringifyExactJson(request.rows[0])
+        this.showSingleResult(data, request, request.expectationJson, request.expectedResponseJson)
+      } catch (error) { this.runError = error.message }
     },
     async openExperimentLink(query) {
       const targetId = normalizeProjectId(query.targetId)

@@ -2,6 +2,7 @@ package com.hengshucredit.rule.server.service;
 
 import com.hengshucredit.rule.core.engine.ExecutionCapacityException;
 import com.hengshucredit.rule.core.engine.RuntimeContextBridge;
+import com.hengshucredit.rule.server.ruletest.TestRunQueues;
 import org.springframework.stereotype.Service;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
@@ -59,6 +60,7 @@ public class ModelExecutionTimeoutExecutor {
      * @throws IllegalArgumentException 模型执行超时（
      */
     public <T> T execute(Callable<T> task, int timeoutMs) {
+        var pool = TestRunQueues.modelPoolOr(executor);
         final Future<T> future;
         try {
             var context = RuntimeContextBridge.captureContext();
@@ -67,7 +69,7 @@ public class ModelExecutionTimeoutExecutor {
                     return task.call();
                 }
             };
-            future = executor.submit(consoleProjects == null ? modelTask : consoleProjects.wrap(modelTask));
+            future = pool.submit(consoleProjects == null ? modelTask : consoleProjects.wrap(modelTask));
         } catch (java.util.concurrent.RejectedExecutionException e) {
             throw new ExecutionCapacityException(ExecutionCapacityException.Resource.MODEL_EXECUTION,
                     "模型执行队列已满，请稍后重试");
@@ -75,10 +77,10 @@ public class ModelExecutionTimeoutExecutor {
         try {
             return future.get(timeoutMs, TimeUnit.MILLISECONDS);
         } catch (TimeoutException e) {
-            cancelAndRemove(future);
+            cancelAndRemove(pool,future);
             throw new IllegalArgumentException("模型执行超时（" + timeoutMs + " ms）", e);
         } catch (InterruptedException e) {
-            cancelAndRemove(future);
+            cancelAndRemove(pool,future);
             Thread.currentThread().interrupt();
             throw new IllegalStateException("模型执行被中断", e);
         } catch (ExecutionException e) {
@@ -106,11 +108,12 @@ public class ModelExecutionTimeoutExecutor {
     /**
      * 超时后取消任务并尝试移出等待队列。供 {@code execute} 使用。
      *
+     * @param pool 本次提交任务实际使用的线程池
      * @param future 异步结果
      */
-    private void cancelAndRemove(Future<?> future) {
+    private static void cancelAndRemove(ThreadPoolExecutor pool, Future<?> future) {
         future.cancel(true);
-        executor.remove((Runnable) future);
+        pool.remove((Runnable) future);
     }
 
     /** 关闭模型推理，释放运行期间持有的资源。 */

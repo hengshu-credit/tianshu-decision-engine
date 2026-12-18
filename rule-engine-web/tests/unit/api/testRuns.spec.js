@@ -1,6 +1,6 @@
 import request from '@/api/request'
 import {
-  getTestRunSchema, submitTestRun, executeTestRun, listTestRuns, getTestRun,
+  getTestRunSchema, submitTestRun, executeTestRun, resumeTestRun, listTestRuns, getTestRun,
   reviewTestRun, cancelTestRun, testRunTemplate, parseTestRunFile, testRunHistory, downloadTestRun,
 } from '@/api/testRuns'
 import { parseExactJson, stringifyExactJson } from '@/utils/exactJson'
@@ -11,6 +11,13 @@ const order = '{"accountId":9007199254740993,"amount":1.23000000000001,"paid":fa
 const job = { targetType: 'RULE', targetId: '9007199254740999', projectId: 8, mode: 'PRODUCTION',
   executionSource: { sourceType: 'LATEST' }, batch: true, fileDigest: 'f1', rows: [parseExactJson(order)] }
 const last = () => request.mock.lastCall[0]
+
+test('服务中断或代理返回非 JSON 时提示核对原订单，不能误报业务执行失败', () => {
+  executeTestRun({ request: job, approvalId: '10001', confirmed: true })
+  for (const text of ['', 'Bad Gateway', '{"code":"000000","data":{']) {
+    expect(() => last().transformResponse[0](text)).toThrow('刷新测试记录核对订单状态')
+  }
+})
 
 test('生产申请与执行独立确认，单笔、批量和模板保留请求中的数字原文', () => {
   getTestRunSchema({ ...job, rows: [] })
@@ -68,4 +75,15 @@ test('审批列表、审批操作和取消运行分开提交', () => {
   expect(last()).toMatchObject({ url: '/rule/test-runs/10001/review', method: 'post', data: { action: 'REJECT', comment: '核对来源' } })
   cancelTestRun('10001')
   expect(last()).toMatchObject({ url: '/rule/test-runs/10001/cancel', method: 'post' })
+})
+
+test('按 trace_id 查本人记录，恢复只提交原追踪号和确认，不携带输入或新审批', () => {
+  const traceId = '001-SAVED'
+  listTestRuns({ review: false, projectId: '8', traceId })
+  expect(last()).toMatchObject({ url: '/rule/test-runs/list', params: { review: false, projectId: '8', traceId } })
+  resumeTestRun('10001', traceId, 0)
+  expect(last()).toMatchObject({ url: '/rule/test-runs/10001/resume', method: 'post' })
+  expect(JSON.parse(last().data)).toEqual({ traceId, confirmed: true, attemptNo: 0 })
+  const raw = '{"data":{"results":[{"result":' + order + '}]}}'
+  expect(stringifyExactJson(last().transformResponse[0](raw).data.results[0].result)).toBe(order)
 })

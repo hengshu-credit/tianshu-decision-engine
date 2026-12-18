@@ -1316,6 +1316,8 @@ CREATE TABLE IF NOT EXISTS `rule_test_run` (
   `created_at` DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6) COMMENT '提交审批或创建离线批次的时间',
   `reviewed_at` DATETIME(6) DEFAULT NULL COMMENT '批准或驳回生产测试的时间',
   `started_at` DATETIME(6) DEFAULT NULL COMMENT '测试任务被领取并开始执行的时间',
+  `lease_owner` CHAR(36) DEFAULT NULL COMMENT '本次测试派发的唯一领取标识，用于拒绝过期实例写回',
+  `lease_until` DATETIME(6) DEFAULT NULL COMMENT '排队或执行的占用截止时间，超时后生产测试可按原订单核实恢复',
   `updated_at` DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6) ON UPDATE CURRENT_TIMESTAMP(6) COMMENT '任务状态或处理进度最后变动时间',
   PRIMARY KEY (`id`),
   KEY `idx_test_owner_time` (`actor_user_id`,`created_at`),
@@ -1329,8 +1331,12 @@ CREATE TABLE IF NOT EXISTS `rule_test_result` (
   `started_at` DATETIME(6) NOT NULL COMMENT '引擎接收本笔测试的实际时间',
   `success` TINYINT NOT NULL COMMENT '引擎是否成功执行，与业务通过或拒绝无关',
   `result_cipher` LONGTEXT NOT NULL COMMENT '加密的逐单业务结果及必要错误说明，不含过程追踪和调用报文',
+  `recovery_status` VARCHAR(24) NOT NULL DEFAULT 'FINAL' COMMENT '生产测试订单的派发和恢复状态，离线与旧记录为不可恢复终态',
+  `attempt_no` INT NOT NULL DEFAULT 0 COMMENT '本笔生产测试已领取的执行次数，未开始或离线时为零',
+  `checkpoint_cipher` LONGTEXT DEFAULT NULL COMMENT '生产调用的加密恢复断点，含本单已执行步骤、原分流选择和引擎结果',
   PRIMARY KEY (`run_id`,`row_no`),
   UNIQUE KEY `uk_test_run_trace` (`run_id`,`trace_id`),
+  KEY `idx_test_trace_lookup` (`trace_id`,`run_id`),
   CONSTRAINT `fk_test_result_task` FOREIGN KEY (`run_id`) REFERENCES `rule_test_run` (`id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='测试任务可下载的逐单结果';
 

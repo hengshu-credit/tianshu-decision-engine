@@ -23,6 +23,8 @@ import com.hengshucredit.rule.model.dto.RuleExperimentGroupResult;
 import com.hengshucredit.rule.model.dto.RuleResult;
 import com.hengshucredit.rule.model.dto.RuleTestSchema;
 import com.hengshucredit.rule.server.ruletest.OfflineTestExecutor;
+import com.hengshucredit.rule.server.ruletest.ProductionTestRecovery;
+import com.hengshucredit.rule.server.ruletest.TestRunQueues;
 import com.hengshucredit.rule.model.entity.RuleExperiment;
 import com.hengshucredit.rule.model.entity.RuleExperimentExecutionLog;
 import com.hengshucredit.rule.model.entity.RuleExperimentGroup;
@@ -573,9 +575,11 @@ public class RuleExperimentService extends ServiceImpl<RuleExperimentMapper, Rul
         request.setParams(params);
         request.setVersionMode(versionId == null ? "LATEST" : "FIXED");
         request.setVersionId(versionId);
-        request.setRequestTime(LocalDateTime.now());
+        var recovery = ProductionTestRecovery.current();
+        request.setRequestTime(recovery==null ? LocalDateTime.now() : recovery.time());
         request.setClientAppName("CONSOLE_TEST");
-        return execute(experiment,experiment.getExperimentCode(),request,null,false,expected);
+        return execute(experiment,experiment.getExperimentCode(),request,
+                recovery==null ? null : recovery.traceId(),false,expected);
     }
 
     /** 离线仅复用分组定义和判断顺序，绝不进入正式分流取值、实验日志或测试组派发。 */
@@ -667,7 +671,8 @@ public class RuleExperimentService extends ServiceImpl<RuleExperimentMapper, Rul
                     experiment.getProjectId(), experiment.getInputValidationConfig(),
                     experimentInputs, params);
         }
-        VariableResolutionInvocationCache routeCache = null;
+        var recovery = bindings == null ? null : ProductionTestRecovery.current();
+        VariableResolutionInvocationCache routeCache = recovery==null ? null : recovery.routingCache();
         if (runtimeRequest && hasText(forcedExperimentTraceId) && experimentStates != null) {
             routeCache = experimentStates.routingCache(experimentTraceId);
         }
@@ -681,15 +686,25 @@ public class RuleExperimentService extends ServiceImpl<RuleExperimentMapper, Rul
         List<Map<String,Object>> routeTrace = routingStart("PRODUCTION", experiment.getRoutingMode());
         RouteChoice productionChoice = null;
         RouteConditions conditions = null;
+        var savedRoute = recovery==null ? null : recovery.selection("PRODUCTION",ProductionRoute.class);
         try {
-            try {
-                conditions = prepareRouteConditions(experiment, productionGroups(groups));
-                params = resolveRoutingParams(experiment, productionGroups(groups), new LinkedHashMap<>(params), routeCache);
-            } catch (RuntimeException error) {
-                productionChoice = routeOnError(experiment, groups, routeTrace, error);
+            if (savedRoute != null) {
+                productionChoice = savedRoute.choice().restore(groups);
+                params = savedRoute.choice().values();
+                result.setRequestKey(savedRoute.requestKey());
+                recovery.routeFrames().addAll(savedRoute.frames());
+            } else {
+                try {
+                    conditions = prepareRouteConditions(experiment, productionGroups(groups));
+                    params = resolveRoutingParams(experiment, productionGroups(groups), new LinkedHashMap<>(params), routeCache);
+                } catch (RuntimeException error) {
+                    productionChoice = routeOnError(experiment, groups, routeTrace, error);
+                }
             }
-            try (var versions = resourceVersions == null ? null : resourceVersions.bind(experiment.getProjectId(), params, VariableResolveOptions.defaults())) {
-                String requestKey = request == null ? null : request.getRequestKey();
+            var routingOptions = VariableResolveOptions.defaults();
+            if (recovery!=null) routingOptions.setInvocationCache(routeCache);
+            try (var versions = resourceVersions == null ? null : resourceVersions.bind(experiment.getProjectId(), params, routingOptions)) {
+                String requestKey = result.getRequestKey();
                 if (productionChoice == null) {
                     try {
                         requestKey = resolveRequestKey(experiment, request, params);
@@ -699,6 +714,10 @@ public class RuleExperimentService extends ServiceImpl<RuleExperimentMapper, Rul
                     } catch (RuntimeException error) {
                         productionChoice = routeOnError(experiment, groups, routeTrace, error);
                     }
+                }
+                if (recovery!=null && savedRoute==null) {
+                    recovery.select("PRODUCTION",new ProductionRoute(
+                            SavedChoice.of(productionChoice,params),requestKey,recovery.routeFrames()));
                 }
                 LocalDateTime requestTime = resolveRequestTime(request, params);
                 RuleExperimentGroupResult productionResult = runGroup(experiment, productionChoice.group, copyParams(params),
@@ -751,14 +770,25 @@ public class RuleExperimentService extends ServiceImpl<RuleExperimentMapper, Rul
                                String requestKey, LocalDateTime requestTime, String clientAppName, String experimentTraceId,
                                String configDigest, boolean runtimeRequest, VariableResolutionInvocationCache routeCache,
                                RuleExperimentExecuteResult result, TestBindings bindings) {
-        List<RouteChoice> testChoices = chooseTestGroups(experiment, groups, params, requestKey, routeCache, result.getTestGroups());
+        var recovery = bindings == null ? null : ProductionTestRecovery.current();
+        var saved = recovery==null ? null : recovery.selection("TEST",TestRoutes.class);
+        List<RouteChoice> testChoices;
+        if (saved==null) {
+            testChoices = chooseTestGroups(experiment, groups, params, requestKey, routeCache, result.getTestGroups());
+            if (recovery!=null) recovery.select("TEST",new TestRoutes(testChoices.stream()
+                    .map(choice -> SavedChoice.of(choice,choice.values)).toList(),result.getTestGroups()));
+        } else {
+            testChoices = saved.choices().stream().map(choice -> choice.restore(groups)).toList();
+            result.getTestGroups().addAll(saved.failures());
+        }
         List<RouteChoice> choices = new ArrayList<>();
         List<Future<RuleExperimentGroupResult>> queuedResults = new ArrayList<>();
         boolean durable = runtimeRequest && experimentStates != null && experimentStates.hasLease();
         String recoveryMode = experimentStates == null ? null : experimentStates.externalRecoveryMode();
         for (RouteChoice testChoice : testChoices) {
             RuleExperimentGroup testGroup = testChoice.group;
-            if (!durable && hasExecutedTestGroup(experiment.getId(), testGroup.getId(), requestKey, configDigest)) {
+            if (!durable && (recovery == null || !recovery.started("TEST:" + testGroup.getId()))
+                    && hasExecutedTestGroup(experiment.getId(), testGroup.getId(), requestKey, configDigest)) {
                 RuleExperimentGroupResult skipped = skippedTestResult(testGroup, "同一请求已执行过测试组，跳过重复空跑");
                 result.getTestGroups().add(skipped);
                 continue;
@@ -780,7 +810,9 @@ public class RuleExperimentService extends ServiceImpl<RuleExperimentMapper, Rul
                 var scopedTask = com.hengshucredit.rule.server.ruletest.TestRunBindings.wrap(task);
                 var groupTask = new java.util.concurrent.FutureTask<>(consoleProjects == null ? scopedTask : consoleProjects.wrap(scopedTask));
                 try {
-                    testExecutor.execute(groupTask);
+                    // 同一审批行的所有断点必须先于行结算落库，避免任务中断后仍有在途空跑。
+                    if (recovery != null || TestRunQueues.isolated()) groupTask.run();
+                    else testExecutor.execute(groupTask);
                 } catch (RejectedExecutionException full) {
                     if (!durable || testExecutor.isShutdown()) throw full;
                     // 已接收的订单在当前执行槽继续，队满不能漏掉已选中的组。
@@ -807,10 +839,11 @@ public class RuleExperimentService extends ServiceImpl<RuleExperimentMapper, Rul
                 testResult = queuedResults.get(index).get();
             } catch (InterruptedException interrupted) {
                 Thread.currentThread().interrupt();
-                if (durable) throw new RuleExperimentExecutionStateService.StrategyInProgress();
+                if (durable || recovery!=null) throw new RuleExperimentExecutionStateService.StrategyInProgress();
                 testResult = failedTestResult(choice.group, "实验测试线程被中断");
             } catch (ExecutionException failed) {
                 if (failed.getCause() instanceof RuleExperimentExecutionStateService.StrategyInProgress pending) throw pending;
+                if (recovery!=null) throw new IllegalStateException("测试组执行中断",failed.getCause());
                 testResult = failedTestResult(choice.group, failed.getCause() == null
                         ? "实验测试执行失败" : failed.getCause().getMessage());
             }
@@ -1261,11 +1294,14 @@ public class RuleExperimentService extends ServiceImpl<RuleExperimentMapper, Rul
             // 条件路由没有独立子订单。受控实验由根订单结算，路由执行不再生成旧引擎应收。
             boolean managed = billingExecution != null && experimentStates != null
                     && billingExecution.managed(experimentStates.activeTrace());
-            RuleExecuteService.ExecutionOutcome outcome = managed
+            java.util.function.Supplier<RuleExecuteService.ExecutionOutcome> evaluate = () -> managed
                     ? executeService.executePublishedWithOptions(routingRule, params, experiment.getProjectId(),
                             clientAppName, options, "EXPERIMENT_ROUTE", null, true, true, false)
                     : executeService.executePublishedWithOptions(routingRule, params, experiment.getProjectId(),
                             clientAppName, options, "EXPERIMENT_ROUTE");
+            var recovery = boundCondition==null ? null : ProductionTestRecovery.current();
+            var outcome = recovery==null ? evaluate.get()
+                    : recoverGroup(recovery,"ROUTE",experiment,routingRule,null,evaluate);
             Map<String, Object> conditionRuleTrace = new LinkedHashMap<>();
             com.hengshucredit.rule.server.ruletest.TestRunBindings.routeRule(outcome.getResult());
             conditionRuleTrace.put("type", "CONDITION_RULE");
@@ -1454,6 +1490,7 @@ public class RuleExperimentService extends ServiceImpl<RuleExperimentMapper, Rul
                                                VariableResolutionInvocationCache routingCalls, String recoveryMode, RulePublished bound,
                                                boolean approvedTest) {
         RulePublished published = bound != null ? bound : findPublishedRule(experiment, group);
+        var recovery = bound==null || durableExecution ? null : ProductionTestRecovery.current();
         boolean runtimeProduction = durableExecution && !"TEST".equals(stage);
         if (runtimeProduction && experimentStates != null) experimentStates.pinStrategy(group.getId(), published);
         VariableResolveOptions options = VariableResolveOptions.defaults();
@@ -1495,11 +1532,17 @@ public class RuleExperimentService extends ServiceImpl<RuleExperimentMapper, Rul
                         throw error;
                     }
                 }
-            } else if (approvedTest) {
+            } else if (approvedTest || recovery!=null) {
                 ProjectAuthContext billing = experiment.getProjectId() == null ? null
                         : ProjectAuthContext.direct(experiment.getProjectId(),experiment.getProjectCode(),null,null,null);
-                outcome = executeService.executePublishedWithOptions(published,params,experiment.getProjectId(),clientAppName,
-                        options,"SERVER",billing,true,true,true);
+                java.util.function.Supplier<RuleExecuteService.ExecutionOutcome> evaluate = () -> approvedTest
+                        ? executeService.executePublishedWithOptions(published,params,experiment.getProjectId(),clientAppName,
+                                options,"SERVER",billing,true,true,true)
+                        : executeService.executePublishedWithOptions(published,params,experiment.getProjectId(),clientAppName,
+                                options,"EXPERIMENT_TEST");
+                String key = stage + ":" + group.getId();
+                reusedSuccess = recovery != null && recovery.succeeded(key);
+                outcome = recovery==null ? evaluate.get() : recoverGroup(recovery,key,experiment,published,routingCalls,evaluate);
             } else {
                 outcome = executeService.executePublishedWithOptions(published, params, experiment.getProjectId(), clientAppName,
                         options, runtimeProduction ? "EXPERIMENT_LIVE" : "EXPERIMENT_" + stage);
@@ -1519,11 +1562,25 @@ public class RuleExperimentService extends ServiceImpl<RuleExperimentMapper, Rul
             saveExecutionLog(experiment, group, groupResult, params, requestKey, stage, routeReason,
                     experimentTraceId, configDigest, routeTrace);
         } catch (RuntimeException error) {
-            if (durableExecution) throw new IllegalStateException("实验组结果已保存，追踪记录写入失败，可恢复补写", error);
+            if (durableExecution || recovery!=null) throw new IllegalStateException("实验组结果已保存，追踪记录写入失败，可恢复补写", error);
             log.warn("实验执行日志写入失败，不影响规则结果: experiment={}, group={}",
                     experiment.getExperimentCode(), group.getGroupCode(), error);
         }
         return groupResult;
+    }
+
+    private RuleExecuteService.ExecutionOutcome recoverGroup(ProductionTestRecovery.Attempt recovery,String key,
+            RuleExperiment experiment,RulePublished rule,VariableResolutionInvocationCache routing,
+            java.util.function.Supplier<RuleExecuteService.ExecutionOutcome> evaluate) {
+        return recovery.rule(key,rule.getDefinitionId(),rule.getRevisionId(),rule.getArtifactDigest(),() -> {
+            Long project = experiment.getProjectId();
+            boolean global = project==null || project<=0;
+            String type = TraceIdGenerator.ruleTypeCode(rule.getModelType());
+            String scope = global ? TraceIdGenerator.GLOBAL_SCOPE_CODE : projectScopeCode(project);
+            return traceRegistryService==null ? TraceIdGenerator.generate(type,global ? "G" : "P",scope)
+                    : traceRegistryService.allocate(type,global ? "G" : "P",scope,project,
+                            "RULE",rule.getDefinitionId(),rule.getRuleCode(),recovery.traceId());
+        },routing,evaluate);
     }
 
     /**
@@ -1558,6 +1615,8 @@ public class RuleExperimentService extends ServiceImpl<RuleExperimentMapper, Rul
                     "TEST", routeReason, invokeExternalSource, experimentTraceId, configDigest, routeTrace, durable, routingCalls, recoveryMode, bound, false);
         } catch (RuntimeException error) {
             if (error instanceof RuleExperimentExecutionStateService.StrategyInProgress pending) throw pending;
+            if (ProductionTestRecovery.current()!=null && (Thread.currentThread().isInterrupted()
+                    || error instanceof IllegalStateException || error instanceof org.springframework.dao.DataAccessException)) throw error;
             RuleExperimentGroupResult failed = failedTestResult(group,
                     error.getMessage() == null ? "实验测试执行失败" : error.getMessage());
             try {
@@ -2297,6 +2356,7 @@ public class RuleExperimentService extends ServiceImpl<RuleExperimentMapper, Rul
      */
     private BigDecimal routeBucket(String experimentCode, String requestKey) {
         if (!hasText(requestKey) && experimentStates != null) requestKey = experimentStates.activeTrace();
+        if (!hasText(requestKey) && ProductionTestRecovery.current()!=null) requestKey = ProductionTestRecovery.current().traceId();
         if (!hasText(requestKey)) {
             return BigDecimal.valueOf(java.util.concurrent.ThreadLocalRandom.current().nextInt(10000), 2);
         }
@@ -2745,6 +2805,24 @@ public class RuleExperimentService extends ServiceImpl<RuleExperimentMapper, Rul
     private boolean sameText(String left, String right) {
         if (left == null) return right == null;
         return left.equals(right);
+    }
+
+    /** 路由结果包含执行所用取值和条件证据，确认后不依赖后续变更。 */
+    private record ProductionRoute(SavedChoice choice,String requestKey,List<Map<String,Object>> frames) {}
+    private record TestRoutes(List<SavedChoice> choices,List<RuleExperimentGroupResult> failures) {}
+
+    /** 恢复只允许取已核验的同一个组，不按可变编码回查，不重新抽签、判断条件。 */
+    private record SavedChoice(Long groupId,String reason,List<Map<String,Object>> trace,Map<String,Object> values) {
+        static SavedChoice of(RouteChoice choice,Map<String,Object> values) {
+            return new SavedChoice(choice.group.getId(),choice.reason,choice.routeTrace,values);
+        }
+        RouteChoice restore(List<RuleExperimentGroup> groups) {
+            var group = groups.stream().filter(item -> groupId!=null && groupId.equals(item.getId())).findFirst()
+                    .orElseThrow(() -> new IllegalStateException("已选实验组不在审批范围，禁止重新分流"));
+            var choice = new RouteChoice(group,reason,trace);
+            choice.values = values;
+            return choice;
+        }
     }
 
     /** 一次分流选择的目标组、命中理由及形成结论的轨迹。 */

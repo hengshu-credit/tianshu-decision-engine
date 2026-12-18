@@ -14,12 +14,14 @@ export function offlineDefaults() {
 export const runStatusLabel = status => ({
   UNKNOWN: '状态待核实', PENDING: '待审批', APPROVED: '已通过', REJECTED: '已驳回', CANCELLED: '已取消',
   RUNNING: '执行中', COMPLETED: '已完成', FAILED: '执行失败', EXPIRED: '已过期',
+  INTERRUPTED: '已中断', QUEUED: '未执行', WAITING_EXTERNAL: '等待外部结果', FAILED_RETRYABLE: '失败待重试',
+  IN_PROGRESS: '执行中', SUCCEEDED: '成功', FAILED_FINAL: '失败', FINAL: '历史记录',
 })[status] || status
 
 export function runStatusType(status) {
-  if (['APPROVED', 'COMPLETED'].includes(status)) return 'success'
-  if (['FAILED', 'REJECTED'].includes(status)) return 'danger'
-  return ['PENDING', 'RUNNING'].includes(status) ? 'warning' : 'info'
+  if (['APPROVED', 'COMPLETED', 'SUCCEEDED'].includes(status)) return 'success'
+  if (['FAILED', 'REJECTED', 'FAILED_FINAL'].includes(status)) return 'danger'
+  return ['PENDING', 'RUNNING', 'IN_PROGRESS', 'INTERRUPTED', 'FAILED_RETRYABLE', 'WAITING_EXTERNAL'].includes(status) ? 'warning' : 'info'
 }
 
 export function allowsRunAction(scope, action) {

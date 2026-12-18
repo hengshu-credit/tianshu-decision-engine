@@ -24,6 +24,13 @@ import static org.junit.Assert.*;
 public class TestRunApprovalTest {
     private JdbcTemplate jdbc;
     private TestRunService service;
+    private TestRunStore store;
+    private TestRunQueues queues;
+    private TestRunLeases leases;
+    private final List<String> attempts = new CopyOnWriteArrayList<>();
+    private final Map<String,RuleResult> completed = new ConcurrentHashMap<>();
+    private final AtomicInteger interruptRow = new AtomicInteger();
+    private volatile String checkpointStatus;
     private final AtomicInteger dispatched = new AtomicInteger();
     private final RuleTestSchema schema = new RuleTestSchema();
     private final RuleTestExecutionSource source = new RuleTestExecutionSource();
@@ -45,8 +52,12 @@ public class TestRunApprovalTest {
         keys.validateMasterKeys();
         var projects = new ConsoleProjectAccess() {
             @Override public Scope current() { return user; }
+            @Override public <T> T withRecordedReviewer(long id,java.util.function.Supplier<T> action) {
+                assertEquals(user.userId().longValue(),id);
+                return action.get();
+            }
         };
-        var store = new TestRunStore(jdbc,new ConsoleDataPermissionHandler(projects),new CredentialCipher(keys));
+        store = new TestRunStore(jdbc,new ConsoleDataPermissionHandler(projects),new CredentialCipher(keys));
         var access = new TestRunAccess(projects,null,null,null) {
             @Override TestRunRequest resolve(TestRunRequest input) { return input; }
             @Override void require(TestRunRequest request,String action) { projects.requirePermission("rule:view",request.projectId()); }
@@ -62,6 +73,16 @@ public class TestRunApprovalTest {
             @Override public RuleTestSchema schema(TestRunRequest request) { return schema; }
         };
         var engine = new TestRunEngine(null,null,null,null,null,null,null,null) {
+            @Override ApiScenarioExecutionResponse execute(TestRunRequest request,RuleTestSchema fields,
+                    Map<String,Object> row, TestRunController.Execute command) {
+                assertTrue(TestRunQueues.isolated());
+                var result = new RuleResult();
+                dispatched.incrementAndGet();
+                result.setSuccess(true);
+                result.setResult(row);
+                result.setTraceId((String)row.get("trace_id"));
+                return new ApiScenarioExecutionResponse(result,null,null);
+            }
             @Override ApiScenarioExecutionResponse single(TestRunRequest request, RuleTestSchema fields,
                     TestRunController.Execute command,Map<String,Object> view) {
                 dispatched.incrementAndGet();
@@ -73,11 +94,37 @@ public class TestRunApprovalTest {
                 return new ApiScenarioExecutionResponse(result,"{}",null);
             }
         };
-        service = new TestRunService(store,access,data,engine,projects,new ConsoleOperatorResolver());
+        queues = new TestRunQueues(projects,1,0,1,0,1,0);
+        leases = new TestRunLeases(store);
+        var traces = new TestRunTraces(null,null,null,null) {
+            @Override java.util.function.Supplier<String> allocator(TestRunRequest req, RuleTestSchema fields) {
+                return () -> com.hengshucredit.rule.core.trace.TraceIdGenerator.generate("QL","P","0003");
+            }
+        };
+        var recovery = new TestOrderRecovery() {
+            @Override public String status(String run,int row,String trace) {
+                return completed.containsKey(trace) ? "SUCCEEDED" : checkpointStatus;
+            }
+            @Override public RuleResult completed(String run,int row,String trace) { return completed.get(trace); }
+            @Override public ApiScenarioExecutionResponse execute(String trace,TestRunRequest req,int row,
+                    String run,String lease,int attempt,java.util.function.Supplier<ApiScenarioExecutionResponse> operation) {
+                if (completed.containsKey(trace)) return new ApiScenarioExecutionResponse(completed.get(trace),"{}",null);
+                attempts.add(trace);
+                if (interruptRow.compareAndSet(row,0)) throw new IllegalStateException("模拟测试进程异常退出");
+                var response = operation.get();
+                response.execution().setTraceId(trace);
+                response.execution().setAttemptNo(attempt);
+                completed.put(trace,response.execution());
+                return response;
+            }
+        };
+        service = new TestRunService(store,access,data,engine,projects,new ConsoleOperatorResolver(),
+                queues,leases,traces,recovery);
     }
 
     @After public void stop() {
-        if (service!=null) service.close();
+        if (queues!=null) queues.close();
+        if (leases!=null) leases.close();
         if (jdbc!=null) jdbc.execute("DROP ALL OBJECTS");
     }
 
@@ -167,6 +214,136 @@ public class TestRunApprovalTest {
                 new TestRunController.Execute(b,approval,true,null,null,null)));
         assertEquals("EXPIRED",service.detail(approval).get("status"));
         assertTrue(((List<?>)service.detail(approval).get("results")).isEmpty());
+    }
+
+    private TestRunController.Resume confirm(TestRunStore.Row order) {
+        return new TestRunController.Resume(order.traceId(),order.attempt(),true);
+    }
+
+    private void await(String id, String status) throws InterruptedException {
+        long end = System.nanoTime()+TimeUnit.SECONDS.toNanos(8);
+        while (!status.equals(store.load(id).status()) && System.nanoTime()<end) Thread.sleep(20);
+        assertEquals(status,store.load(id).status());
+    }
+
+    @Test public void recoversOriginalSingleTraceAfterInterruptExactlyOnce() {
+        var id = submit();
+        approve(id);
+        interruptRow.set(1);
+        assertThrows(IllegalStateException.class,()->execute(id,100,true));
+        var order = store.results(id).get(0);
+        assertEquals("INTERRUPTED",store.load(id).status());
+        assertEquals(List.of(order.traceId()),attempts);
+        assertEquals(1L,((Number)service.list(false,1,20,null,order.traceId()).get("total")).longValue());
+        assertThrows(IllegalArgumentException.class,()->service.resume(id,new TestRunController.Resume("other",1,true)));
+        assertThrows(IllegalArgumentException.class,()->service.resume(id,new TestRunController.Resume(order.traceId(),1,false)));
+        assertThrows(IllegalArgumentException.class,()->service.resume(id,new TestRunController.Resume(order.traceId(),0,true)));
+        assertEquals("COMPLETED",service.resume(id,confirm(order)).get("status"));
+        assertEquals(List.of(order.traceId(),order.traceId()),attempts);
+        assertEquals(2,store.results(id).get(0).attempt());
+        assertEquals(1,dispatched.get());
+        assertThrows(IllegalArgumentException.class,()->service.resume(id,confirm(order)));
+        assertEquals(1,store.results(id).size());
+    }
+
+    @Test public void expiredLeaseCanBeReclaimedButLateWriterCannotOverwrite() {
+        var id = submit();
+        approve(id);
+        store.claim(store.load(id),5,"old",()->"old-trace");
+        var order = store.results(id).get(0);
+        store.startRow(id,"old",order);
+        assertThrows(IllegalArgumentException.class,()->service.resume(id,confirm(store.results(id).get(0))));
+        jdbc.update("UPDATE rule_test_run SET lease_until=TIMESTAMPADD(SECOND,-1,NOW(6)) WHERE id=?",id);
+        assertFalse(store.heartbeat(id,"old"));
+        var stale = store.load(id);
+        assertEquals("INTERRUPTED",stale.status());
+        var started = store.results(id).get(0);
+        assertTrue((Boolean)service.detail(id).get("canResume"));
+        assertEquals("COMPLETED",service.resume(id,confirm(started)).get("status"));
+        assertThrows(IllegalArgumentException.class,()->store.reclaim(stale,5,"another"));
+        assertThrows(IllegalArgumentException.class,()->store.saveProduction(id,"old",order,new RuleResult(),"FAILED_FINAL"));
+        assertTrue(store.results(id).get(0).result().isSuccess());
+    }
+
+    @Test public void unknownOutcomeChangedIdentityAndForeignApplicantAreBlocked() {
+        var id = submit();
+        approve(id);
+        interruptRow.set(1);
+        assertThrows(IllegalStateException.class,()->execute(id,100,true));
+        var resume = confirm(store.results(id).get(0));
+        checkpointStatus = "UNKNOWN";
+        assertFalse((Boolean)service.detail(id).get("canResume"));
+        assertThrows(IllegalArgumentException.class,()->service.resume(id,resume));
+        checkpointStatus = null;
+        user = new ConsoleProjectAccess.Scope(7L,Set.of(3L),rights);
+        assertEquals(0L,((Number)service.list(false,1,20,null,resume.traceId()).get("total")).longValue());
+        assertThrows(IllegalArgumentException.class,()->service.resume(id,resume));
+        user = new ConsoleProjectAccess.Scope(5L,Set.of(3L),rights);
+        schema.getExecutionIdentity().setModelDigest("changed");
+        assertThrows(IllegalArgumentException.class,()->service.resume(id,resume));
+        assertEquals(0,dispatched.get());
+    }
+
+    @Test public void crashAfterLastRowCommitDoesNotMakeCompletedOrderRecoverable() {
+        String id = submit();
+        approve(id);
+        store.claim(store.load(id),5,"worker",()->"saved-trace");
+        var original = store.results(id).get(0);
+        store.startRow(id,"worker",original);
+        var result = new RuleResult();
+        result.setTraceId(original.traceId());
+        result.setSuccess(true);
+        store.saveProduction(id,"worker",original,result,"SUCCEEDED");
+        jdbc.update("UPDATE rule_test_run SET lease_until=TIMESTAMPADD(SECOND,-1,NOW(6)) WHERE id=?",id);
+        store.finish(id,"worker","CANCELLED",null,null);
+        assertEquals("COMPLETED",store.load(id).status());
+        assertFalse((Boolean)service.detail(id).get("canResume"));
+        assertThrows(IllegalArgumentException.class,()->service.resume(id,confirm(store.results(id).get(0))));
+    }
+
+    @Test public void batchRestoresOnlyUnfinishedRowsAndRetainsOrder() throws Exception {
+        var batch = new TestRunRequest("RULE",1L,3L,source,null,"PRODUCTION",true,
+                List.of(Map.of("amount",1),Map.of("amount",2),Map.of("amount",3)),null);
+        var id = service.submit(batch,true).get("id").toString();
+        approve(id);
+        var command = new TestRunController.Execute(batch,id,true,null,null,null);
+        try (var held = queues.reserve(batch)) {
+            assertThrows(IllegalArgumentException.class,()->service.execute(command));
+            assertEquals("APPROVED",store.load(id).status());
+            assertTrue(store.results(id).isEmpty());
+        }
+        interruptRow.set(2);
+        service.execute(command);
+        await(id,"INTERRUPTED");
+        var rows = store.results(id);
+        assertEquals(3,rows.size());
+        assertEquals("SUCCEEDED",rows.get(0).state());
+        assertEquals("QUEUED",rows.get(2).state());
+        assertThrows(IllegalArgumentException.class,()->service.resume(id,confirm(rows.get(0))));
+        service.resume(id,confirm(rows.get(1)));
+        await(id,"COMPLETED");
+        var saved = store.results(id);
+        assertEquals(List.of(1,2,1),saved.stream().map(TestRunStore.Row::attempt).toList());
+        assertEquals(List.of(rows.get(0).traceId(),rows.get(1).traceId(),rows.get(1).traceId(),rows.get(2).traceId()),attempts);
+        assertEquals(3,dispatched.get());
+        assertEquals(3,((Map<?,?>)service.detail(id).get("summary")).get("success"));
+        assertEquals(3,((Number)((Map<?,?>)((Map<?,?>)service.detail(id).get("traceSummary")).get("root")).get("executions")).intValue());
+    }
+
+    @Test public void offlineAlwaysRerunsAndHasNoRecoveryState() throws Exception {
+        schema.getInputs().add(TestRunDataService.field("trace_id","追踪号","STRING","SYSTEM"));
+        schema.getInputs().add(TestRunDataService.field("create_time","时间","STRING","SYSTEM"));
+        var offline = new TestRunRequest("RULE",1L,3L,source,null,"OFFLINE",true,
+                List.of(Map.of("amount",1,"trace_id","repeat","create_time","2026-12-01T12:00:00")),null);
+        var command = new TestRunController.Execute(offline,null,false,null,null,null);
+        for (int i=0;i<2;i++) {
+            String id = (String)service.execute(command).get("id");
+            await(id,"COMPLETED");
+            assertFalse(service.detail(id).containsKey("recoveries"));
+            assertThrows(IllegalArgumentException.class,()->service.resume(id,new TestRunController.Resume("repeat",0,true)));
+        }
+        assertTrue(attempts.isEmpty());
+        assertEquals(2,dispatched.get());
     }
 
     @Test public void nestedBindingsMatchIdVersionAndOriginalExecutionScope() {

@@ -46,10 +46,14 @@ public class RuleExecuteService {
     @org.springframework.beans.factory.annotation.Autowired
     @org.springframework.context.annotation.Lazy
     private com.hengshucredit.rule.server.ruletest.TestRunDataService consoleTestData;
+    @Resource @org.springframework.context.annotation.Lazy
+    private com.hengshucredit.rule.server.ruletest.TestRunQueues testRunQueues;
 
     /** 旧控制台试算入口未持有执行授权，只能使用离线取值，禁止进入真实执行和计费链。 */
     public RuleResult consoleOffline(Long id, Map<String,Object> params, Long projectId, RuleTestTargetResolver.Target target) {
-        return ModelFileStore.localOnly(() -> runConsoleOffline(id, params, projectId, target));
+        java.util.function.Supplier<RuleResult> task = () ->
+                ModelFileStore.localOnly(() -> runConsoleOffline(id, params, projectId, target));
+        return testRunQueues == null ? task.get() : testRunQueues.callOffline(task);
     }
 
     private RuleResult runConsoleOffline(Long id, Map<String,Object> params, Long projectId, RuleTestTargetResolver.Target target) {
@@ -173,6 +177,16 @@ public class RuleExecuteService {
      * @return 带 executionIdentity 的执行结果，前端应与发起测试时的选择核对
      */
     public RuleResult testExecuteTarget(RuleTestTargetResolver.Target target, Map<String, Object> params) {
+        var attempt = com.hengshucredit.rule.server.ruletest.ProductionTestRecovery.current();
+        if (attempt == null) return executeTarget(target,params);
+        var identity = target.identity();
+        Long revision = identity.getRevisionId() == null ? null : Long.valueOf(identity.getRevisionId());
+        String digest = identity.getArtifactDigest() == null ? identity.getModelDigest() : identity.getArtifactDigest();
+        return attempt.rule("RULE",target.definition().getId(),revision,digest,
+                attempt::traceId,null,() -> new ExecutionOutcome(executeTarget(target,params),Map.of())).getResult();
+    }
+
+    private RuleResult executeTarget(RuleTestTargetResolver.Target target, Map<String,Object> params) {
         RuleResult result;
         if (target.published() != null) {
             String projectCode = target.published().getProjectCode();
@@ -383,10 +397,21 @@ public class RuleExecuteService {
                 projectCode = project.getProjectCode();
             }
         }
-        runtimeRuleInvoker.enterTest(definition, executionProjectId, projectCode,
+        var recovery = idempotencyService == null ? null : idempotencyService.current();
+        if (recovery == null) runtimeRuleInvoker.enterTest(definition, executionProjectId, projectCode,
                 executeParams, originalInput, modelJson, outputFields);
+        else {
+            if (identity != null) {
+                definition.setExecutionRevisionId(recovery.getCurrentRevisionId());
+                definition.setExecutionVersion(identity.getVersionNo());
+                definition.setExecutionArtifactDigest(identity.getArtifactDigest());
+            }
+            runtimeRuleInvoker.enterTest(definition, executionProjectId, projectCode,
+                    executeParams, originalInput, modelJson, outputFields, recovery.getRootTraceId());
+        }
         runtimeRuleInvoker.setSourceExecutionPolicy(resolveOptions);
         bindInvocationCache(resolveOptions);
+        bindRecovery(resolveOptions, params, executeParams, null);
         long executionStart = System.currentTimeMillis();
         executeParams.putAll(RuntimeContextBridge.currentContext().engineFields());
         java.time.LocalDateTime historyStartedAt = RuntimeContextBridge.currentContext().startedAt();
@@ -416,8 +441,14 @@ public class RuleExecuteService {
             result.setErrorMessage(e.getMessage());
             setFailureStatus(result, e);
         } finally {
-            completeRootExecution(result, modelType, resolveOptions, executionStart);
-            runtimeRuleInvoker.exit();
+            try {
+                completeRootExecution(result, modelType, resolveOptions, executionStart);
+                if (recovery != null) idempotencyService.checkpoint(recovery,
+                        idempotencyService.snapshotCheckpoint(resolveOptions.getInvocationCache(), executeParams,
+                                resolveOptions.getSourceStates()), recovery.getCurrentRevisionId(), recovery.getCurrentArtifactDigest());
+            } finally {
+                runtimeRuleInvoker.exit();
+            }
         }
 
         RuleExecutionLog log = new RuleExecutionLog();
@@ -445,6 +476,12 @@ public class RuleExecuteService {
                 ? null : ProjectAuthContext.direct(
                 executionProjectId, projectCode, null, null, null);
         definition.setExecutionTraceId(result.getTraceId());
+        if (recovery != null) {
+            result.setAttemptNo(recovery.getAttemptNo());
+            result.setResumed(recovery.getAttemptNo() > 1);
+            log.setAttemptNo(recovery.getAttemptNo());
+            definition.setExecutionAttemptNo(recovery.getAttemptNo());
+        }
         persistExecution(log, definition, result, billingContext);
 
         return result;
@@ -808,23 +845,7 @@ public class RuleExecuteService {
         bindInvocationCache(effectiveOptions);
         effectiveOptions.getInvocationCache().listActions().experiment = effectiveOptions.getExperimentGroup();
         runtimeRuleInvoker.setSourceExecutionPolicy(effectiveOptions);
-        if (idempotencyService != null && idempotencyService.current() != null) {
-            var checkpointDecision = idempotencyService.current();
-            effectiveOptions.getInvocationCache().setOrderTrace(checkpointDecision.getRootTraceId());
-            effectiveOptions.getInvocationCache().inheritPaidCalls(checkpointDecision.routingCalls());
-            idempotencyService.recordRequestParams(checkpointDecision, params);
-            effectiveOptions.getInvocationCache().setSourceStepListener(step ->
-                    idempotencyService.persistStep(checkpointDecision, step));
-            var recoveryMode = com.hengshucredit.rule.server.openapi.OpenApiContractCodec.parse(published.getOpenApiConfigJson())
-                    .getIdempotency().getExternalRecoveryMode();
-            if (checkpointDecision.getExternalRecoveryMode() != null) recoveryMode = checkpointDecision.getExternalRecoveryMode();
-            checkpointDecision.setExternalRecoveryMode(recoveryMode);
-            effectiveOptions.getInvocationCache().setFreshExternalCalls(checkpointDecision.getAttemptNo() > 1 && "CACHE_THEN_CALL".equals(recoveryMode));
-            idempotencyService.restoreCheckpoint(idempotencyService.current(),
-                    effectiveOptions.getInvocationCache(), executeParams, effectiveOptions);
-            RuntimeContextBridge.bindCheckpointListener(() -> idempotencyService.checkpointCurrent(
-                    effectiveOptions.getInvocationCache(), executeParams, RuntimeContextBridge.currentSourceStates()));
-        }
+        bindRecovery(effectiveOptions, params, executeParams, published);
         runtimeRuleInvoker.setTraceEnabled(collectTrace);
         long executionStart = System.currentTimeMillis();
         executeParams.putAll(RuntimeContextBridge.currentContext().engineFields());
@@ -1102,6 +1123,31 @@ public class RuleExecuteService {
         }
         effective.setRequiredScriptNames(names);
         return effective;
+    }
+
+    /** 审批测试和发布执行共用原始回执、来源指纹、随机值与名单写入的恢复约束。 */
+    private void bindRecovery(VariableResolveOptions options, Map<String,Object> params,
+                              Map<String,Object> values, RulePublished published) {
+        var decision = idempotencyService == null ? null : idempotencyService.current();
+        if (decision == null) return;
+        try {
+            var cache = options.getInvocationCache();
+            cache.setOrderTrace(decision.getRootTraceId());
+            cache.inheritPaidCalls(decision.routingCalls());
+            idempotencyService.recordRequestParams(decision, params);
+            cache.setSourceStepListener(step -> idempotencyService.persistStep(decision, step));
+            if (decision.getExternalRecoveryMode() == null && published != null) {
+                decision.setExternalRecoveryMode(com.hengshucredit.rule.server.openapi.OpenApiContractCodec
+                        .parse(published.getOpenApiConfigJson()).getIdempotency().getExternalRecoveryMode());
+            }
+            cache.setFreshExternalCalls(decision.getAttemptNo() > 1 && "CACHE_THEN_CALL".equals(decision.getExternalRecoveryMode()));
+            idempotencyService.restoreCheckpoint(decision, cache, values, options);
+            RuntimeContextBridge.bindCheckpointListener(() -> idempotencyService.checkpointCurrent(
+                    cache, values, RuntimeContextBridge.currentSourceStates()));
+        } catch (RuntimeException | Error failure) {
+            runtimeRuleInvoker.exit();
+            throw failure;
+        }
     }
 
     /**
