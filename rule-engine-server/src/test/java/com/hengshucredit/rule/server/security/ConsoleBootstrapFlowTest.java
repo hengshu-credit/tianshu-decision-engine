@@ -3,9 +3,11 @@ package com.hengshucredit.rule.server.security;
 import com.hengshucredit.rule.server.common.PlatformResponseAdvice;
 import org.junit.Test;
 import com.hengshucredit.rule.server.common.GlobalExceptionHandler;
+import com.hengshucredit.rule.server.consolelogin.ConsoleAdministratorMerge;
 import com.hengshucredit.rule.server.consolelogin.ConsoleAdministratorRecovery;
 import com.hengshucredit.rule.server.consolelogin.DatabaseConsoleAccountService;
 import com.hengshucredit.rule.server.mapper.ConsoleUserMapper;
+import com.hengshucredit.rule.server.sftp.EngineSftpAccounts;
 import org.springframework.test.util.ReflectionTestUtils;
 import java.util.List;
 import java.util.concurrent.*;
@@ -103,12 +105,109 @@ public class ConsoleBootstrapFlowTest {
                     .content("{\"username\":\"owner\",\"displayName\":\"系统管理员\",\"password\":\"InitialOwner123!\"}"))
                     .andReturn().getResponse();
             assertEquals(response.getContentAsString(), 200, response.getStatus());
+            Long id = f.sessions.getMapper(ConsoleUserMapper.class).administratorUserId();
+            assertDefaultSftp(f, id);
             var login = f.login.authenticate("owner", "InitialOwner123!");
             assertTrue(login.authenticated());
             assertTrue(login.roleCodes().contains("SUPER_ADMIN"));
             assertTrue(login.permissions().contains("account:manage"));
+            assertTrue(login.permissions().containsAll(List.of("builtin-sftp:download", "builtin-sftp:upload")));
             assertFalse(f.login.initializationRequired());
             assertFalse(f.login.authenticate("admin", "AdminPass123!").authenticated());
+        }
+    }
+
+    private static void assertDefaultSftp(ConsoleAccountSecurityTest.Fixture f, long id) {
+        var sftp = new EngineSftpAccounts(f.jdbc);
+        assertEquals(EngineSftpAccounts.AuthMode.CONSOLE_PASSWORD, sftp.authMode(id));
+        var account = f.jdbc.queryForMap("SELECT * FROM engine_sftp_account WHERE account_id=?", id);
+        assertEquals("READ_WRITE", account.get("access_mode"));
+        assertFalse(((String) account.get("auth_revision")).isBlank());
+        assertNull(account.get("password_hash"));
+        assertNull(account.get("key_fingerprint"));
+    }
+
+    @Test public void sftpFailureRollsBackAdministratorAndAllowsRetry() throws Exception {
+        try (var f = new ConsoleAccountSecurityTest.Fixture()) {
+            f.jdbc.execute("ALTER TABLE engine_sftp_account ADD CONSTRAINT reject_default CHECK(auth_mode<>'CONSOLE_PASSWORD')");
+            assertThrows(org.springframework.dao.DataIntegrityViolationException.class,
+                    () -> f.login.initializeAdministrator("owner", "管理员", "InitialOwner123!"));
+            assertTrue(f.login.initializationRequired());
+            assertEquals(Integer.valueOf(0), f.jdbc.queryForObject("SELECT COUNT(*) FROM console_user_role", Integer.class));
+            f.jdbc.execute("ALTER TABLE engine_sftp_account DROP CONSTRAINT reject_default");
+            assertDefaultSftp(f, f.initialize().userId());
+        }
+    }
+
+    @Test public void upgradeProvisionsOnlyTheMissingBootstrapAccountOnce() throws Exception {
+        try (var f = new ConsoleAccountSecurityTest.Fixture(); var connection = f.jdbc.getDataSource().getConnection()) {
+            f.login.initializeAdministrator("owner", "管理员", "InitialOwner123!");
+            var owner = f.sessions.getMapper(ConsoleUserMapper.class).administratorUserId();
+            var ordinary = f.user("admin");
+            // 模拟旧版已完成授权升级、首次注册却未开通 SFTP 的数据库。
+            f.jdbc.update("UPDATE console_security_lock SET permission_catalog_version=1 WHERE id=1");
+            f.jdbc.update("DELETE FROM engine_sftp_account WHERE account_id=?", owner);
+            f.jdbc.execute("ALTER TABLE console_security_lock ADD CONSTRAINT reject_upgrade CHECK(permission_catalog_version=1)");
+            assertThrows(java.sql.SQLException.class, () -> ConsoleAdministratorMerge.upgradeAuthorization(connection));
+            var sftp = new EngineSftpAccounts(f.jdbc);
+            assertNull(sftp.authMode(owner));
+            f.jdbc.execute("ALTER TABLE console_security_lock DROP CONSTRAINT reject_upgrade");
+            ConsoleAdministratorMerge.upgradeAuthorization(connection);
+            assertDefaultSftp(f, owner);
+            assertNull(sftp.authMode(ordinary.getId()));
+            var before = f.jdbc.queryForMap("SELECT * FROM engine_sftp_account WHERE account_id=?", owner);
+            ConsoleAdministratorMerge.upgradeAuthorization(connection);
+            assertEquals(before, f.jdbc.queryForMap("SELECT * FROM engine_sftp_account WHERE account_id=?", owner));
+            sftp.configure(owner, null, true);
+            ConsoleAdministratorMerge.upgradeAuthorization(connection);
+            assertTrue(f.login.authenticate("owner", "InitialOwner123!").authenticated());
+            assertNull(sftp.authMode(owner));
+        }
+    }
+
+    @Test public void upgradeSkipsAnAccountWithoutEvidenceOfFirstRegistration() throws Exception {
+        try (var f = new ConsoleAccountSecurityTest.Fixture(); var connection = f.jdbc.getDataSource().getConnection()) {
+            long id = f.initialize().userId();
+            f.jdbc.update("DELETE FROM engine_sftp_account WHERE account_id=?", id);
+            f.jdbc.update("DELETE FROM console_security_audit_log WHERE action='INITIALIZE_SUPER_ADMIN'");
+            ConsoleAdministratorMerge.upgradeAuthorization(connection);
+            assertNull(new EngineSftpAccounts(f.jdbc).authMode(id));
+        }
+    }
+
+    @Test public void upgradePreservesSuspensionAndIndependentCredentials() throws Exception {
+        try (var f = new ConsoleAccountSecurityTest.Fixture(); var connection = f.jdbc.getDataSource().getConnection()) {
+            long id = f.initialize().userId();
+            var sftp = new EngineSftpAccounts(f.jdbc);
+            sftp.configure(id, null, false, EngineSftpAccounts.AuthMode.INDEPENDENT_PASSWORD, "Independent123!");
+            sftp.setMode(id, EngineSftpAccounts.AccessMode.SUSPENDED);
+            var before = f.jdbc.queryForMap("SELECT * FROM engine_sftp_account WHERE account_id=?", id);
+            ConsoleAdministratorMerge.upgradeAuthorization(connection);
+            assertEquals(before, f.jdbc.queryForMap("SELECT * FROM engine_sftp_account WHERE account_id=?", id));
+        }
+    }
+
+    @Test public void upgradeRespectsBothLegacySftpRevocationPaths() throws Exception {
+        for (boolean viaAccount : List.of(false, true)) {
+            try (var f = new ConsoleAccountSecurityTest.Fixture(); var connection = f.jdbc.getDataSource().getConnection()) {
+                var owner = f.initialize();
+                f.jdbc.update("UPDATE console_security_lock SET permission_catalog_version=1 WHERE id=1");
+                var scope = f.permissions.scope(owner.userId());
+                ReflectionTestUtils.setField(f.accounts, "projectAccess", new ConsoleProjectAccess() {
+                    @Override public Scope current() { return scope; }
+                });
+                if (viaAccount) {
+                    var request = new com.hengshucredit.rule.model.dto.ConsoleUserSaveRequest();
+                    request.setId(owner.userId());
+                    request.setUsername(owner.username());
+                    request.setDisableSftp(true);
+                    f.accounts.saveUser(request, owner.username());
+                } else {
+                    f.accounts.configureSftp(owner.userId(), null, null, true, owner.permissionVersion(), null, null, owner.username());
+                }
+                ConsoleAdministratorMerge.upgradeAuthorization(connection);
+                assertNull(new EngineSftpAccounts(f.jdbc).authMode(owner.userId()));
+            }
         }
     }
 
@@ -147,6 +246,7 @@ public class ConsoleBootstrapFlowTest {
                 assertEquals(1, successes);
                 assertEquals(Integer.valueOf(1), f.jdbc.queryForObject("SELECT COUNT(*) FROM console_user", Integer.class));
                 assertEquals(Integer.valueOf(1), f.jdbc.queryForObject("SELECT COUNT(*) FROM console_user_role", Integer.class));
+                assertDefaultSftp(f, f.sessions.getMapper(ConsoleUserMapper.class).administratorUserId());
             } finally { pool.shutdownNow(); }
         }
     }

@@ -18,6 +18,7 @@ import com.hengshucredit.rule.server.security.ConsolePermissionCodes;
 import com.hengshucredit.rule.server.security.ConsolePermissionService;
 import com.hengshucredit.rule.server.artifact.CanonicalJson;
 import com.hengshucredit.rule.server.mapper.ConsoleUserMapper.SessionRange;
+import com.hengshucredit.rule.server.sftp.EngineSftpAccounts;
 import com.hengshucredit.rule.server.system.SystemSettingsService;
 import jakarta.annotation.Resource;
 import org.springframework.stereotype.Service;
@@ -49,6 +50,8 @@ public class DatabaseConsoleAccountService {
     private ConsoleSecurityAuditLogMapper auditLogMapper;
     @Resource
     private ConsolePermissionService permissionService;
+    @Resource
+    private EngineSftpAccounts sftpAccounts;
 
     /**
      * 判断是否需要引导用户进行首次注册。
@@ -170,7 +173,7 @@ public class DatabaseConsoleAccountService {
     }
 
     /**
-     * 同步权限目录，保存首个账户、超管角色关联和初始权限授权。
+     * 同步权限目录，保存首个账户和超管角色关联，并在同一事务内开通跟随控制台密码的内置 SFTP。
      *
      * @param user 当前操作关联的控制台账户
      */
@@ -186,6 +189,7 @@ public class DatabaseConsoleAccountService {
         membership.setRoleId(role.getId());
         membership.setCreateBy(user.getUsername());
         userRoleMapper.insert(membership);
+        sftpAccounts.configure(user.getId(), null, false);
     }
 
     /**

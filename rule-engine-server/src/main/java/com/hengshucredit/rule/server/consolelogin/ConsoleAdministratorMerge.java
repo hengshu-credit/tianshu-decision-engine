@@ -2,6 +2,10 @@ package com.hengshucredit.rule.server.consolelogin;
 
 import com.alibaba.fastjson.JSON;
 import com.hengshucredit.rule.server.security.ConsolePermissionCodes;
+import com.hengshucredit.rule.server.sftp.EngineSftpAccounts;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.datasource.SingleConnectionDataSource;
+
 import java.sql.Connection;
 import java.sql.SQLException;
 import java.util.ArrayList;
@@ -12,6 +16,8 @@ import java.util.UUID;
 
 /** 将历史重复超管合并为唯一身份，归档重复账户并保留原账户主键和业务归属名称，业务内容继续可追溯。 */
 public final class ConsoleAdministratorMerge {
+    private static final int ADMIN_SFTP_VERSION = 2;
+
     /** 仅通过静态入口执行账户兼容处理，不保存跨连接状态。 */
     private ConsoleAdministratorMerge() { }
 
@@ -47,20 +53,45 @@ public final class ConsoleAdministratorMerge {
         connection.setAutoCommit(false);
         try {
             Long preferredId;
-            try (var statement = connection.prepareStatement("SELECT administrator_user_id FROM console_security_lock WHERE id=1 FOR UPDATE");
+            int version;
+            try (var statement = connection.prepareStatement("SELECT administrator_user_id,permission_catalog_version FROM console_security_lock WHERE id=1 FOR UPDATE");
                  var row = statement.executeQuery()) {
                 if (!row.next()) throw new IllegalStateException("账户安全锁未初始化");
                 long id = row.getLong(1); preferredId = row.wasNull() ? null : id;
+                version = row.getInt(2);
             }
             Owner owner = mergeLocked(connection, preferredId);
-            if (upgrade) resetLegacyGrants(connection, owner);
+            if (upgrade && version < ADMIN_SFTP_VERSION) {
+                if (version < 1) resetLegacyGrants(connection, owner);
+                provisionMissingAdministratorSftp(connection, owner);
+                try (var mark = connection.prepareStatement("UPDATE console_security_lock SET permission_catalog_version=? WHERE id=1")) {
+                    mark.setInt(1, ADMIN_SFTP_VERSION);
+                    mark.executeUpdate();
+                }
+            }
             connection.commit();
         } catch (SQLException | RuntimeException error) { connection.rollback(); throw error; }
         finally { connection.setAutoCommit(autoCommit); }
     }
 
     /**
-     * 在账户安全锁内一次性重建旧权限目录和授权，更新会话版本及迁移标记，仅为保留超管恢复完整范围。
+     * 仅补开旧版首次注册遗漏的账户。旧账户编辑也能关闭 SFTP，但只记录 ACCOUNT_UPDATE，
+     * 无法确认是否主动关闭时保留原状。升级标记与开通同事务提交，之后撤销不会被重启覆盖。
+     */
+    private static void provisionMissingAdministratorSftp(Connection connection, Owner owner) {
+        if (owner == null || !owner.active()) return;
+        var db = new JdbcTemplate(new SingleConnectionDataSource(connection, true));
+        boolean missing = Boolean.TRUE.equals(db.queryForObject("""
+                SELECT EXISTS(SELECT 1 FROM console_security_audit_log WHERE user_id=? AND action='INITIALIZE_SUPER_ADMIN')
+                   AND NOT EXISTS(SELECT 1 FROM engine_sftp_account WHERE account_id=?)
+                   AND NOT EXISTS(SELECT 1 FROM console_security_audit_log WHERE user_id=?
+                                  AND action IN ('SFTP_ACCESS_REVOKE','ACCOUNT_UPDATE'))
+                """, Boolean.class, owner.id(), owner.id(), owner.id()));
+        if (missing) new EngineSftpAccounts(db).configure(owner.id(), null, false);
+    }
+
+    /**
+     * 在账户安全锁内一次性重建旧权限目录和授权，更新会话版本，仅为保留超管恢复完整范围。
      *
      * @param connection 当前业务数据库的 JDBC 连接
      * @param owner 合并后的主账户，尚无初始化账户时可为空
@@ -68,10 +99,6 @@ public final class ConsoleAdministratorMerge {
      */
     private static void resetLegacyGrants(Connection connection, Owner owner) throws SQLException {
         try (var statement = connection.createStatement()) {
-            try (var rows = statement.executeQuery("SELECT permission_catalog_version FROM console_security_lock WHERE id=1")) {
-                if (!rows.next()) throw new IllegalStateException("账户安全锁未初始化");
-                if (rows.getInt(1) >= 1) return;
-            }
             statement.executeUpdate("DELETE FROM console_user_project_permission");
             statement.executeUpdate("DELETE FROM console_user_project");
             statement.executeUpdate("DELETE FROM console_user_permission_override");
@@ -106,9 +133,6 @@ public final class ConsoleAdministratorMerge {
                         SELECT r.id,p.id,'SYSTEM' FROM console_role r CROSS JOIN console_permission p WHERE r.role_code='SUPER_ADMIN'
                         """);
             }
-        }
-        try (var mark = connection.createStatement()) {
-            mark.executeUpdate("UPDATE console_security_lock SET permission_catalog_version=1 WHERE id=1");
         }
     }
 

@@ -80,6 +80,7 @@ public class ConsoleAccountSecurityTest {
             var sftp = new EngineSftpAccounts(jdbc);
             ReflectionTestUtils.setField(credential, "sftpAccounts", sftp);
             ReflectionTestUtils.setField(accounts, "sftpAccounts", sftp);
+            ReflectionTestUtils.setField(login, "sftpAccounts", sftp);
             ReflectionTestUtils.setField(login, "permissionService", permissions);
             credential = transactional(credential, ConsoleAccountCredentialService.class, ds);
             accounts = transactional(accounts, ConsoleAccountManagementService.class, ds);

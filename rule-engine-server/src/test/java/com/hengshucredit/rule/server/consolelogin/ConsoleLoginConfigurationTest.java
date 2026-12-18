@@ -8,8 +8,10 @@ import com.hengshucredit.rule.server.mapper.ConsoleUserPermissionOverrideMapper;
 import com.hengshucredit.rule.server.mapper.ConsoleUserMapper;
 import com.hengshucredit.rule.server.mapper.ConsoleUserRoleMapper;
 import com.hengshucredit.rule.server.security.ConsolePermissionService;
+import com.hengshucredit.rule.server.sftp.EngineSftpAccounts;
 import org.junit.Test;
 import org.springframework.context.annotation.AnnotationConfigApplicationContext;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.support.TestPropertySourceUtils;
 
 import java.lang.reflect.Proxy;
@@ -38,6 +40,8 @@ public class ConsoleLoginConfigurationTest {
 
     private static void registerAccountDependencies(
             AnnotationConfigApplicationContext context) {
+        context.registerBean(JdbcTemplate.class, () -> new JdbcTemplate(noOpProxy(javax.sql.DataSource.class)));
+        context.registerBean(EngineSftpAccounts.class);
         context.registerBean(com.hengshucredit.rule.server.mapper.ConsoleUserProjectMapper.class,
                 () -> noOpProxy(com.hengshucredit.rule.server.mapper.ConsoleUserProjectMapper.class));
         context.registerBean(com.hengshucredit.rule.server.mapper.ConsoleUserProjectPermissionMapper.class,
