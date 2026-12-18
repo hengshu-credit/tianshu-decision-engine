@@ -33,6 +33,31 @@ public class PythonUploadStoreTest {
                 () -> org.springframework.test.util.ReflectionTestUtils.invokeMethod(controller, "file", model, "asset.bin", true));
         assertEquals(java.util.List.of("model:view", "model:download"), checked);
     }
+    @Test public void contractEditRescansAndReusesOpenArtifactOnlyWhenIdentical() throws Exception {
+        var scans = new AtomicInteger();
+        byte[] bytes = {1, 2, 3};
+        var scanner = new UploadSecurity(new UploadScanProperties()) {
+            @Override public Result scan(InputStream content) {
+                scans.incrementAndGet();
+                return new Result("CLEAN", "通过");
+            }
+        };
+        try {
+            var store = new PythonUploadStore(temp.getRoot().toPath(), scanner);
+            var original = store.accept(new ByteArrayInputStream(bytes), bytes.length);
+            Files.setLastModifiedTime(original.path(), java.nio.file.attribute.FileTime.fromMillis(1000000000000L));
+            var timestamp = Files.getLastModifiedTime(original.path());
+            try (var source = Files.newInputStream(original.path())) {
+                assertEquals(original, store.accept(source, bytes.length));
+                assertEquals(timestamp, Files.getLastModifiedTime(original.path()));
+            }
+            assertEquals(2, scans.get());
+            Files.write(original.path(), new byte[]{3, 2, 1});
+            var repaired = store.accept(new ByteArrayInputStream(bytes), bytes.length);
+            assertArrayEquals(bytes, Files.readAllBytes(repaired.path()));
+        } finally { scanner.close(); }
+    }
+
     @Test public void onlyCompleteScannedStreamsReceiveAnImmutableReference() throws Exception {
         var calls = new AtomicInteger();
         byte[] original = new byte[131073];

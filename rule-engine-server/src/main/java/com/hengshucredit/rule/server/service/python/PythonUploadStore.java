@@ -85,7 +85,11 @@ public class PythonUploadStore {
             Path target = inbox.resolve(digest);
             if (Files.getFileStore(staged).supportsFileAttributeView("posix"))
                 Files.setPosixFilePermissions(staged, PosixFilePermissions.fromString("rw-r--r--"));
-            Files.move(staged, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+            // 仅修改契约时，调用方仍在读取同一原件。Windows 不能覆盖打开的文件。
+            // 扫描通过后逐字节核对，避免仅凭摘要文件名复用损坏或被替换的内容。
+            if (!Files.isRegularFile(target, LinkOption.NOFOLLOW_LINKS) || Files.mismatch(staged, target) != -1) {
+                Files.move(staged, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+            }
             return new Verified(target, digest, length);
         } catch (NoSuchAlgorithmException error) { throw new IllegalStateException(error); }
         finally { Files.deleteIfExists(staged); }

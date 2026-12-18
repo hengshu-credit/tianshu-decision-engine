@@ -31,7 +31,8 @@ public class PythonModelLifecycleTest {
         var value = new java.math.BigDecimal("0.123456789012345678901234567");
         original.put("warmupCases", List.of(Map.of("input", Map.of(), "expected", Map.of("numericResult", value))));
         Object pending = ReflectionTestUtils.invokeMethod(new RuleModelService(), "pendingPythonFile",
-                CanonicalJson.write(original), "a".repeat(64), "ML", null);
+                CanonicalJson.write(original), "a".repeat(64), null);
+        assertEquals("PYTHON", ReflectionTestUtils.getField(pending, "modelType"));
         Object metadata = ReflectionTestUtils.getField(pending, "modelConfig");
         var projection = com.alibaba.fastjson.JSON.parseObject(CanonicalJson.write(metadata));
         assertTrue(projection.get("pendingControlsJson") instanceof String);
@@ -112,6 +113,7 @@ public class PythonModelLifecycleTest {
             byte[] packageBytes = "def score(data): return {'score': 7}".getBytes(StandardCharsets.UTF_8);
             var controls = PythonRuntimeFixture.controls(); controls.put("signature", "untrusted"); controls.put("projectId", "8");
             service.preparePythonReplacement(model, "myscore.py", packageBytes, controls);
+            assertEquals("PYTHON", model.getModelType());
             assertEquals("42", remote.prepared.getModelId()); assertEquals("7", remote.prepared.getProjectId());
             assertFalse(remote.prepared.getConfigJson().toStringUtf8().contains("untrusted"));
             assertEquals(Long.valueOf(123),model.getOutputFields().get(0).getId());

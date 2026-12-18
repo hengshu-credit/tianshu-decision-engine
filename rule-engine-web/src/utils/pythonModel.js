@@ -34,6 +34,35 @@ export function pythonField(config, direction, name = '') {
   const path = '/' + name.replaceAll('~','~0').replaceAll('/','~1')
   const entry = config.fieldCatalog?.find(item => item.direction === direction && item.publicPath === path)
   const schema = (direction === 'INPUT' ? config.inputSchema : config.outputSchema) || {}
-  return { ...entry, required: Boolean(schema.required?.includes(name)), types: schemaTypes(schema.properties?.[name]),
-    schema: schema.properties?.[name] || {} }
+  const property = schema.properties?.[name] ?? entry?.schema
+  return { ...entry, required: schema.required?.includes(name) ?? entry?.required ?? false,
+    types: schemaTypes(property), schema: property || {}, nullable: schemaAllowsNull(property, schema) }
+}
+
+// 必填约束判断字段是否出现，null 则由该字段的类型和取值范围决定。
+export function schemaAllowsNull(property, root, depth = 0) {
+  if (!property || depth > 32) return undefined
+  if (property.$ref) {
+    if (!property.$ref.startsWith('#/$defs/')) return undefined
+    const target = property.$ref.slice(2).split('/').reduce((node, key) =>
+      node?.[key.replaceAll('~1', '/').replaceAll('~0', '~')], root)
+    return schemaAllowsNull(target, root, depth + 1)
+  }
+  if (Object.hasOwn(property, 'const') && property.const !== null) return false
+  if (Array.isArray(property.enum) && !property.enum.includes(null)) return false
+  const branches = property.anyOf || property.oneOf
+  if (Array.isArray(branches)) {
+    const values = branches.map(branch => schemaAllowsNull(branch, root, depth + 1))
+    if (values.includes(true)) return true
+    return values.includes(undefined) ? undefined : false
+  }
+  if (property.properties) return false
+  const types = schemaTypes(property)
+  return types.includes('null') || types.includes('any')
+}
+
+export function pythonValidationLabel(config, direction, name) {
+  const { required, nullable } = pythonField(config, direction, name)
+  if (nullable == null) return '查看契约'
+  return (required ? '必填' : '可省略') + (nullable ? ' · 可传 null' : ' · 不可传 null')
 }

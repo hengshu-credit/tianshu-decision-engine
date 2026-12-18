@@ -8,6 +8,7 @@
         <el-button size="small" :disabled="!textEditable || language !== 'python'" @click="openSnippets">代码片段</el-button>
       </template>
       <el-button v-else-if="editable && !draft" size="small" type="primary" @click="$emit('create-draft')">创建编辑草稿</el-button>
+      <slot name="history" />
       <span class="file-status" role="status">{{ draft ? '草稿 #' + draft.id : '版本 ' + version + ' · 只读' }}</span>
       <el-tag v-if="dirty" size="small" type="warning">{{ changes.length }} 项待保存</el-tag>
       <el-button v-if="canWrite" type="primary" size="small" :disabled="!dirty || uploading" :loading="saving" @click="save">保存至草稿</el-button>

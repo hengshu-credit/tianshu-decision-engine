@@ -16,7 +16,8 @@
       <div class="uiue-detail-header__actions model-detail-actions">
         <resource-version-manager
           v-if="model.id"
-          :show-trigger="isPythonModel"
+          ref="modelVersions"
+          :show-trigger="false"
           resource-type="MODEL"
           :resource-id="model.id"
           has-legacy
@@ -88,7 +89,7 @@
         model.modelName
       }}</el-descriptions-item>
       <el-descriptions-item label="模型大类">{{
-        modelTypeLabel(model.modelType)
+        modelTypeLabel(model.modelType, model.modelFormat)
       }}</el-descriptions-item>
       <el-descriptions-item label="模型格式">{{
         modelFormatLabel(model.modelFormat)
@@ -117,7 +118,10 @@
         </el-descriptions-item>
         <el-descriptions-item label="输入模式">{{ parsedModelConfig.entrypoint?.inputMode }}</el-descriptions-item>
         <el-descriptions-item label="执行校验值"><model-digest execution :value="parsedModelConfig.executionDigest" /></el-descriptions-item>
-        <el-descriptions-item label="生产运行状态"><el-button link type="primary" @click="openPythonRuntime">查看就绪节点</el-button></el-descriptions-item>
+        <el-descriptions-item label="生产运行状态">
+          <el-tag size="small" :type="productionRuntime.type">{{ productionRuntime.label }}</el-tag>
+          <el-button v-if="productionActive" link type="primary" @click="openPythonRuntime">查看就绪节点</el-button>
+        </el-descriptions-item>
       </template>
       <el-descriptions-item
         v-if="model.modelFormat === 'ONNX'"
@@ -187,14 +191,7 @@
             ><el-icon><el-icon-arrow-down /></el-icon> 输入字段</span
           >
         </template>
-        <div
-          style="
-            margin-bottom: 10px;
-            display: flex;
-            align-items: center;
-            justify-content: space-between;
-          "
-        >
+        <div class="model-field-toolbar">
           <span style="color: var(--tianshu-text-tertiary); font-size: 12px">
             共
             {{ model.inputFields ? model.inputFields.length : 0 }}
@@ -225,14 +222,10 @@
           <el-table-column prop="fieldName" label="字段名称" min-width="130">
             <template v-slot="{ row }">
               <span style="font-weight: 500">{{ row.fieldName }}</span>
-              <template v-if="isPythonModel">
-                <div class="python-field-metadata">{{ pythonFieldInfo('INPUT', row).types.join(' | ') }} · {{ pythonFieldInfo('INPUT', row).required ? '必填' : '可省略' }}</div>
-                <el-button link size="small" @click="openPythonConfig('input', row.fieldName)">字段详情</el-button>
-              </template>
             </template>
           </el-table-column>
           <!-- 对应变量 -->
-          <el-table-column label="对应变量" min-width="280">
+          <el-table-column label="对应变量" min-width="260">
             <template v-slot="{ row }">
               <div v-if="row._editing" class="var-picker-cell">
                 <operand-picker
@@ -261,7 +254,7 @@
             <template v-slot:header>
               <span>默认值</span>
               <el-tooltip
-                content="来源为空或未取到值时使用默认值；未配置则按空值传入模型。"
+                :content="isPythonModel ? '仅当来源缺失时使用默认值。显式传入的 null 会按字段契约校验。' : '来源为空或未取到值时使用默认值；未配置则按空值传入模型。'"
                 placement="top"
               >
                 <el-icon class="default-value-info"><el-icon-info /></el-icon>
@@ -308,10 +301,18 @@
               }}</el-tag>
             </template>
           </el-table-column>
+          <el-table-column v-if="isPythonModel" label="字段校验" width="164" align="center">
+            <template #default="{ row }">
+              <el-button link type="primary" size="small" :disabled="row._editing"
+                @click="openPythonConfig('input', row.fieldName)">
+                {{ pythonValidationLabel(parsedModelConfig, 'INPUT', row.fieldName) }}
+              </el-button>
+            </template>
+          </el-table-column>
           <!-- 操作 -->
           <el-table-column class-name="table-operation-column" :show-overflow-tooltip="false"
             label="操作"
-            :width="operationColumnWidth(['保存', '取消', '编辑'])"
+            :width="operationColumnWidth(['保存', '取消'])"
             align="center"
             fixed="right"
           >
@@ -322,7 +323,7 @@
                   size="small"
                   type="success"
                   :loading="row._saving"
-                  @click="saveInputField(row, $index)"
+                  @click="saveInputField(row, inputFieldOffset + $index)"
                   >保存</el-button
                 >
                 <el-button
@@ -369,14 +370,7 @@
             ><el-icon><el-icon-arrow-up /></el-icon> 输出字段</span
           >
         </template>
-        <div
-          style="
-            margin-bottom: 10px;
-            display: flex;
-            align-items: center;
-            justify-content: space-between;
-          "
-        >
+        <div class="model-field-toolbar">
           <span style="color: var(--tianshu-text-tertiary); font-size: 12px">
             共
             {{ model.outputFields ? model.outputFields.length : 0 }}
@@ -407,14 +401,10 @@
           <el-table-column prop="fieldName" label="字段名称" min-width="130">
             <template v-slot="{ row }">
               <span style="font-weight: 500">{{ row.fieldName }}</span>
-              <template v-if="isPythonModel">
-                <div class="python-field-metadata">{{ pythonFieldInfo('OUTPUT', row).types.join(' | ') }}</div>
-                <el-button link size="small" @click="openPythonConfig('output', row.fieldName)">字段详情</el-button>
-              </template>
             </template>
           </el-table-column>
           <!-- 对应变量 -->
-          <el-table-column label="对应变量" min-width="280">
+          <el-table-column label="对应变量" min-width="260">
             <template v-slot="{ row }">
               <div v-if="row._editing" class="var-picker-cell">
                 <operand-picker
@@ -449,6 +439,14 @@
               <el-tag size="small" type="info">{{
                 row.fieldType || '-'
               }}</el-tag>
+            </template>
+          </el-table-column>
+          <el-table-column v-if="isPythonModel" label="字段校验" width="164" align="center">
+            <template #default="{ row }">
+              <el-button link type="primary" size="small" :disabled="row._editing"
+                @click="openPythonConfig('output', row.fieldName)">
+                {{ pythonValidationLabel(parsedModelConfig, 'OUTPUT', row.fieldName) }}
+              </el-button>
             </template>
           </el-table-column>
           <!-- 转换方法（可编辑） -->
@@ -510,7 +508,7 @@
           <!-- 操作 -->
           <el-table-column class-name="table-operation-column" :show-overflow-tooltip="false"
             label="操作"
-            :width="operationColumnWidth(['保存', '取消', '编辑'])"
+            :width="operationColumnWidth(['保存', '取消'])"
             align="center"
             fixed="right"
           >
@@ -521,7 +519,7 @@
                   size="small"
                   type="success"
                   :loading="row._saving"
-                  @click="saveOutputField(row, $index)"
+                  @click="saveOutputField(row, outputFieldOffset + $index)"
                   >保存</el-button
                 >
                 <el-button
@@ -563,7 +561,11 @@
       <el-tab-pane v-if="isPythonModel" label="文件与代码" name="files" lazy>
         <python-model-files v-if="canReadPythonCode" ref="pythonFiles" :model-id="model.id" :draft="workspaceDraft" :version="model.currentVersion"
           :config="parsedModelConfig" :editable="canEditPython" :sftp="canReadSftpInbox" :project-id="model.scope === 'GLOBAL' ? null : model.projectId"
-          @saved="pythonDraftSaved" @dirty="pythonFilesDirty = $event" @busy="pythonFilesBusy = $event" @create-draft="createPythonDraft" />
+          @saved="pythonDraftSaved" @dirty="pythonFilesDirty = $event" @busy="pythonFilesBusy = $event" @create-draft="createPythonDraft">
+          <template #history>
+            <el-button v-if="model.publishedVersion" size="small" @click="$refs.modelVersions.open()">历史文件</el-button>
+          </template>
+        </python-model-files>
         <el-empty v-else description="查看源码需要 Python 代码权限" :image-size="64" />
       </el-tab-pane>
     </el-tabs>
@@ -1035,7 +1037,7 @@ import PythonConfigDialog from '@/components/model/PythonConfigDialog.vue'
 import PythonTestInput from '@/components/model/PythonTestInput.vue'
 import PythonVersionFilesDiff from '@/components/model/PythonVersionFilesDiff.vue'
 import { beginPythonModelDraft, getPythonEnvironment, getPythonRuntimeStatus } from '@/api/pythonModel'
-import { modelFormatLabel, PYTHON_PACKAGE, pythonField, pythonFileAccept, supportsModelExecution } from '@/utils/pythonModel'
+import { modelFormatLabel, PYTHON_PACKAGE, pythonValidationLabel, pythonFileAccept, supportsModelExecution } from '@/utils/pythonModel'
 import { operationColumnWidth as getOperationColumnWidth } from '@/utils/operationColumnWidth'
 import {
   createFunctionOperand,
@@ -1060,23 +1062,8 @@ import {
   readParamPath,
 } from '@/utils/testSchema'
 
-const MODEL_TYPE_LABELS = {
-  LR: 'LR（逻辑回归）',
-  XGBOOST: 'XGBoost',
-  LIGHTGBM: 'LightGBM',
-  CATBOOST: 'CatBoost',
-  RANDOM_FOREST: 'RandomForest',
-  NEURAL_NET: 'NeuralNet（神经网络）',
-  SVM: 'SVM',
-  CLASSIFICATION: '分类',
-  REGRESSION: '回归',
-  CLUSTERING: '聚类',
-  TREE: '决策树',
-  MINING: '集成模型',
-  GLM: '广义线性模型',
-  NAIVE_BAYES: '朴素贝叶斯',
-  ML: '通用模型',
-}
+import { modelTypeLabel } from './modelType'
+import { pythonRuntimeLabel } from './pythonRuntime'
 
 const testableDraft = draft => draft?.status === 'EDITING' && ['CREATE', 'UPDATE', 'RESTORE', 'ENABLE'].includes(draft.action)
 const positiveId = value => /^[1-9]\d*$/.test(String(value ?? ''))
@@ -1129,6 +1116,7 @@ export default {
       pythonConfigBusy: false,
       pythonInputError: '',
       runtimeVisible: false,
+      productionModel: null,
       pythonRuntime: null,
       runtimeError: '',
       runtimeSequence: 0,
@@ -1191,6 +1179,8 @@ export default {
     pythonFilesDirty: vm.pythonFilesDirty, pythonConfigDirty: vm.pythonConfigDirty }), vm => vm.pythonFilesBusy || vm.pythonConfigBusy), workspaceTabTitleMixin(vm => vm.model.modelName)],
   computed: {
     isPythonModel() { return this.model.modelFormat === PYTHON_PACKAGE },
+    productionActive() { return !!this.productionModel?.publishedVersion && this.productionModel.status !== 0 },
+    productionRuntime() { return pythonRuntimeLabel(this.productionModel, this.pythonRuntime, this.runtimeError) },
     pythonEnvironmentKey() { return this.isPythonModel && this.parsedModelConfig.environmentVersionId
       ? [this.model.projectId || '', this.parsedModelConfig.environmentVersionId].join('/') : '' },
     canReadPythonCode() { return hasPermission('model:python-code') },
@@ -1415,7 +1405,7 @@ export default {
   },
   methods: {
     modelFormatLabel,
-    pythonFieldInfo(direction, row) { return pythonField(this.parsedModelConfig, direction, row.fieldName) },
+    pythonValidationLabel,
     async generateDeclaration(direction) {
       if (!this.workspaceDraft) await this.createPythonDraft()
       if (!this.workspaceDraft) return
@@ -1430,14 +1420,23 @@ export default {
       this.configMode = mode; this.configField = field
     },
     closePythonConfig() { this.configMode = ''; this.configField = ''; this.pythonConfigDirty = false; this.pythonConfigBusy = false },
-    async openPythonRuntime() {
+    openPythonRuntime() {
+      if (!this.productionActive) return
+      this.runtimeVisible = true
+      return this.loadPythonRuntime()
+    },
+    async loadPythonRuntime() {
       const request = ++this.runtimeSequence
-      const id = this.model.id
-      this.runtimeVisible = true; this.pythonRuntime = null; this.runtimeError = ''
+      this.pythonRuntime = null
+      this.runtimeError = ''
+      if (!this.productionActive) return
       try {
-        const result = await getPythonRuntimeStatus(id)
-        if (request === this.runtimeSequence && id === this.model.id) this.pythonRuntime = result.data
-      } catch (error) { if (request === this.runtimeSequence && id === this.model.id) this.runtimeError = error.message || '运行状态读取失败' }
+        const { data } = await getPythonRuntimeStatus(this.productionModel.id)
+        if (!data) throw new Error('暂无运行状态')
+        if (request === this.runtimeSequence) this.pythonRuntime = data
+      } catch (error) {
+        if (request === this.runtimeSequence) this.runtimeError = error.message || '运行状态读取失败'
+      }
     },
     async pythonDraftSaved(draft) {
       this.pythonFilesDirty = false; this.pythonConfigDirty = false
@@ -1743,6 +1742,9 @@ export default {
         this.workspaceDraft = testableDraft(draft) ? { id: draft.id, action: draft.action, snapshotDigest: draft.snapshotDigest } : null
         this.effectiveTestVersion = draft?.action === 'CREATE' ? null : res.data?.currentVersion
         this.model = draft?.draftSnapshotJson ? parseMetadataResponse(draft.draftSnapshotJson) : res.data || {}
+        // 文件和契约可以来自编辑草稿，节点状态只属于当前生产模型。
+        this.productionModel = res.data?.modelFormat === PYTHON_PACKAGE && draft?.action !== 'CREATE' ? res.data : null
+        this.loadPythonRuntime()
         this.normalizeModelFields()
         // 模型加载后加载变量库
         await this.loadVars()
@@ -1979,9 +1981,7 @@ export default {
       }
       return list
     },
-    modelTypeLabel(t) {
-      return MODEL_TYPE_LABELS[t] || t || '—'
-    },
+    modelTypeLabel,
     formatFileSize(size) {
       if (!size) return '-'
       if (size < 1024) return size + ' B'
@@ -2601,7 +2601,15 @@ export default {
 </script>
 
 <style scoped>
-.python-field-metadata { color: var(--tianshu-text-secondary); font-size: 12px; }
+.model-field-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+.model-field-toolbar .uiue-action-group { flex-wrap: wrap; }
 .script-name-text {
   font-family: 'Courier New', monospace;
   font-size: 13px;

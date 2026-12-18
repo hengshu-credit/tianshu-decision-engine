@@ -200,7 +200,7 @@ test('逐一点击全部菜单与子页签，往返切换后仍可交互并记�
     await page.locator(`[data-menu-path="${menu.index}"]`).click()
     await expect(page).toHaveURL(`${origin}/#${menu.index}`)
     if (menu.index === '/ai') {
-      await expect(page.locator('.layout-main > section.ts-ai-chat.is-full')).toBeVisible()
+      await expect(page.locator('.layout-main > .ts-workbench > section.ts-ai-chat.is-full')).toBeVisible()
     } else {
       await expect(page.locator('.layout-main > div').first()).toBeVisible()
     }

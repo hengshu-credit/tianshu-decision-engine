@@ -397,7 +397,7 @@ public class RuleModelService {
                 requirePythonManagement();
                 requiredPythonRuntime();
                 var staged = pythonUploads.accept(file, limit);
-                parsed = pendingPythonFile(pythonConfig, staged.digest(), modelType, testParams);
+                parsed = pendingPythonFile(pythonConfig, staged.digest(), testParams);
                 modelContent = modelFiles.acceptPython(owner, file.getOriginalFilename(), staged);
                 fileSize = staged.size();
             } else {
@@ -464,11 +464,10 @@ public class RuleModelService {
      *
      * @param controls 原始控件JSON
      * @param digest 已扫描模型包的文件摘要
-     * @param type 模型业务分类
      * @param sample 可选的测试输入JSON
      * @return 尚未生成运行时字段契约的 Python 上传结果
      */
-    private ValidatedModelFile pendingPythonFile(String controls, String digest, String type, String sample) {
+    private ValidatedModelFile pendingPythonFile(String controls, String digest, String sample) {
         JSONObject source = PythonModelContract.controls(controls == null ? null : JSON.parseObject(controls));
         // MySQL JSON 对浮点数可重新舍入。首次写入工作区尚无模型 ID，按字符串暂存精确配置，
         // 拿到 ID 后立即预热、加密并替换，在同一治理事务中完成。
@@ -483,7 +482,7 @@ public class RuleModelService {
         report.setModelFormat(ModelFileFormat.PYTHON);
         report.setModelDigest(digest);
         report.setSampleStatus("PENDING");
-        return new ValidatedModelFile(ModelFileFormat.PYTHON, type, config, List.of(), List.of(), report);
+        return new ValidatedModelFile(ModelFileFormat.PYTHON, PythonModelContract.MODEL_TYPE, config, List.of(), List.of(), report);
     }
 
     /** 对 Python 代码管理操作同时要求真实控制台账户和全局代码管理权限。 */
@@ -781,7 +780,8 @@ public class RuleModelService {
                                                   String onnxTaskType, String onnxConfig) {
         String modelFormat = detectFormat(fileName);
         if (ModelFileFormat.PYTHON.equals(modelFormat)) throw new IllegalArgumentException("Python 模型应由隔离运行环境完成检查");
-        String modelType = requestedModelType == null || requestedModelType.isBlank() ? null : requestedModelType;
+        String modelType = requestedModelType == null || requestedModelType.isBlank()
+                || PythonModelContract.MODEL_TYPE.equals(requestedModelType) ? null : requestedModelType;
         Map<String, Object> modelConfig = new LinkedHashMap<>();
         List<RuleModelInputField> inputFields;
         List<RuleModelOutputField> outputFields;
@@ -1943,8 +1943,12 @@ public class RuleModelService {
             }
         }
 
-        if (modelType != null && !modelType.isEmpty()) {
-            wrapper.eq(RuleModel::getModelType, modelType);
+        // 历史 Python 包曾沿用 ML 或用户选择的算法分类。分页和计数都按文件格式归入独立大类。
+        if (PythonModelContract.MODEL_TYPE.equals(modelType)) {
+            wrapper.eq(RuleModel::getModelFormat, ModelFileFormat.PYTHON);
+        } else if (modelType != null && !modelType.isEmpty()) {
+            wrapper.eq(RuleModel::getModelType, modelType)
+                    .ne(RuleModel::getModelFormat, ModelFileFormat.PYTHON);
         }
 
         if (modelFormat != null && !modelFormat.isEmpty()) {
@@ -1994,7 +1998,7 @@ public class RuleModelService {
 
         model.setInputFieldCount(model.getInputFields().size());
         model.setOutputFieldCount(model.getOutputFields().size());
-        model.setModelContent(null);
+        clearModelContent(model);
         return model;
     }
 
@@ -2068,9 +2072,14 @@ public class RuleModelService {
      */
     private void clearModelContent(List<RuleModel> models) {
         if (models == null) return;
-        for (RuleModel model : models) {
-            if (model != null) model.setModelContent(null);
-        }
+        models.forEach(this::clearModelContent);
+    }
+
+    /** 仅规范返回的模型元数据，不回写历史制品或冻结快照。 */
+    private void clearModelContent(RuleModel model) {
+        if (model == null) return;
+        model.setModelContent(null);
+        if (ModelFileFormat.PYTHON.equals(model.getModelFormat())) model.setModelType(PythonModelContract.MODEL_TYPE);
     }
 
     /**

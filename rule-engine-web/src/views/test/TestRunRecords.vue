@@ -15,7 +15,7 @@
     </div>
     <el-alert v-if="error" :title="error" type="error" :closable="false" />
     <el-table v-else :data="records" :aria-busy="loading" size="small" border show-overflow-tooltip :max-height="review ? undefined : 440"
-      :class="{ 'management-table': review }" :empty-text="review ? '没有待审批的生产测试' : appliedTraceId ? '未找到该追踪号对应的生产测试' : '暂无测试记录'">
+      :class="{ 'management-table': review }" :empty-text="loading ? '正在查询…' : review ? '没有待审批的生产测试' : appliedTraceId ? '未找到该追踪号对应的生产测试' : '暂无测试记录'">
       <el-table-column v-for="column in visibleColumns" :key="column.key" :label="column.label" :min-width="column.width">
         <template #default="{ row }">
           <el-tag v-if="column.key === 'status'" :type="runStatusType(row.status)" size="small">{{ runStatusLabel(row.status) }}</el-tag>

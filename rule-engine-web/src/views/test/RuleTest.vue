@@ -1,10 +1,9 @@
 <template>
   <div class="uiue-list-page rule-test-page" :class="{ 'management-list-page': activeTestTab === 'cases' }">
     <el-tabs v-model="activeTestTab" class="test-page-tabs" :class="{ 'management-table-region': activeTestTab === 'cases' }" aria-label="规则测试工作区" @tab-change="onWorkspaceTabChange">
-      <el-tab-pane label="单笔测试" name="test" aria-hidden="true" />
-      <el-tab-pane label="批量测试" name="batch" aria-hidden="true" />
-      <section v-show="activeTestTab !== 'cases'" class="test-workspace" :inert="restoringRun"
-        role="tabpanel" :aria-labelledby="'tab-' + activeTestTab">
+      <el-tab-pane label="单笔测试" name="test" :aria-owns="activeTestTab === 'test' ? 'rule-test-workspace' : undefined" />
+      <el-tab-pane label="批量测试" name="batch" :aria-owns="activeTestTab === 'batch' ? 'rule-test-workspace' : undefined" />
+      <section v-show="activeTestTab !== 'cases'" id="rule-test-workspace" class="test-workspace" :inert="restoringRun">
     <config-layer-guide v-if="!isBatchRun"
       guide-id="rule-test.steps"
       title="规则测试步骤"

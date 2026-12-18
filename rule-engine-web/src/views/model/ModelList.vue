@@ -45,7 +45,7 @@
                 clearable
                 filterable
                 placeholder="全部"
-                style="width: 120px"
+                style="width: 150px"
                 @change="handleQuery"
               >
                 <el-option label="LR（逻辑回归）" value="LR" />
@@ -61,6 +61,7 @@
                 <el-option label="广义线性模型" value="GLM" />
                 <el-option label="朴素贝叶斯" value="NAIVE_BAYES" />
                 <el-option label="通用模型" value="ML" />
+                <el-option label="Python 模型" value="PYTHON" />
               </el-select>
             </el-form-item>
             <el-form-item label="模型格式">
@@ -69,7 +70,7 @@
                 clearable
                 filterable
                 placeholder="全部"
-                style="width: 110px"
+                style="width: 150px"
                 @change="handleQuery"
               >
                 <el-option label="PMML" value="PMML" />
@@ -167,19 +168,16 @@
           <el-table-column v-if="columnKey === 'modelType'" label="模型大类" min-width="170" align="center">
             <template v-slot="{ row }"
               ><el-tag size="small">{{
-                modelTypeLabel(row.modelType)
+                modelTypeLabel(row.modelType, row.modelFormat)
               }}</el-tag></template
             >
           </el-table-column>
-          <el-table-column v-if="columnKey === 'modelFormat'" label="模型格式" min-width="90" align="center">
+          <el-table-column v-if="columnKey === 'modelFormat'" label="模型格式" min-width="120" align="center">
             <template v-slot="{ row }">
               <el-tag size="small" type="info">{{ modelFormatLabel(row.modelFormat) }}</el-tag>
-              <div v-if="row.modelFormat === 'PYTHON_PACKAGE' && pythonConfig(row).environmentVersionId">
-                <el-button link type="primary" size="small" @click="viewEnvironment(row)">查看环境</el-button>
-              </div>
             </template>
           </el-table-column>
-          <el-table-column v-if="columnKey === 'provider'" label="配置设备" min-width="90" align="center">
+          <el-table-column v-if="columnKey === 'provider'" label="配置设备" min-width="148" align="center">
             <template v-slot="{ row }">
               <el-tag
                 v-if="row.modelFormat === 'ONNX'"
@@ -190,12 +188,16 @@
               >
                 {{ modelExecutionProvider(row) }}
               </el-tag>
+              <el-tooltip v-else-if="pythonRows[row.id]" :content="pythonRows[row.id].environment.title"
+                :disabled="!pythonRows[row.id].environment.title" placement="top">
+                <span class="python-environment">{{ pythonRows[row.id].environment.label }}</span>
+              </el-tooltip>
               <span v-else>—</span>
             </template>
           </el-table-column>
           <el-table-column v-if="columnKey === 'runtime'"
             label="实际运行状态"
-            min-width="120"
+            min-width="140"
             align="center"
           >
             <template v-slot="{ row }">
@@ -208,8 +210,9 @@
                   {{ modelRuntimeStateLabel(row) }}
                 </el-tag>
               </el-tooltip>
-              <route-button v-else-if="row.modelFormat === 'PYTHON_PACKAGE'" size="small" link type="primary"
-                :to="{ path: '/model/' + row.id, query: { runtime: '1' } }">查看运行状态</route-button>
+              <el-tag v-else-if="pythonRows[row.id]" :type="pythonRows[row.id].status.type" size="small">
+                {{ pythonRows[row.id].status.label }}
+              </el-tag>
               <span v-else>—</span>
             </template>
           </el-table-column>
@@ -379,7 +382,8 @@
             placeholder="中文名称，如 信用评分模型"
           />
         </el-form-item>
-        <el-form-item label="模型大类（可选）" prop="modelType">
+        <el-form-item v-if="isPythonFile" label="模型大类">{{ modelTypeLabel('PYTHON') }}</el-form-item>
+        <el-form-item v-else label="模型大类（可选）" prop="modelType">
           <el-select v-model="uploadForm.modelType" clearable placeholder="自动识别，可留空" style="width: 100%">
             <el-option label="LR（逻辑回归）" value="LR" />
             <el-option label="XGBoost" value="XGBOOST" />
@@ -703,7 +707,7 @@
           <el-input v-model="editForm.modelName" placeholder="模型中文名称" />
         </el-form-item>
         <el-form-item label="模型大类">{{
-          modelTypeLabel(editForm.modelType)
+          modelTypeLabel(editForm.modelType, editForm.modelFormat)
         }}</el-form-item>
         <el-form-item label="模型格式">{{ modelFormatLabel(editForm.modelFormat) }}</el-form-item>
         <el-form-item label="作用范围">{{
@@ -877,21 +881,8 @@ import {
   parseOnnxModelConfig,
 } from '@/constants/onnxTasks'
 
-const MODEL_TYPE_LABELS = {
-  LR: 'LR（逻辑回归）',
-  XGBOOST: 'XGBoost',
-  LIGHTGBM: 'LightGBM',
-  CATBOOST: 'CatBoost',
-  RANDOM_FOREST: 'RandomForest',
-  NEURAL_NET: 'NeuralNet（神经网络）',
-  SVM: 'SVM',
-  REGRESSION: '回归',
-  TREE: '决策树',
-  MINING: '集成模型',
-  GLM: '广义线性模型',
-  NAIVE_BAYES: '朴素贝叶斯',
-  ML: '通用模型',
-}
+import { modelTypeLabel } from './modelType'
+import { loadPythonRows } from './pythonRuntime'
 
 const createUploadForm = () => ({
   projectId: '',
@@ -958,6 +949,8 @@ export default {
       impactVisible: false,
       activeTab: 'list',
       models: [],
+      pythonRows: {},
+      listRequestId: 0,
       total: 0,
       projects: [],
       projectList: [],
@@ -1185,14 +1178,9 @@ export default {
   mounted() {
     this.load()
   },
+  beforeUnmount() { this.listRequestId++ },
   methods: {
     modelFormatLabel,
-    pythonConfig(row) { return parseOnnxModelConfig(row.modelConfig) },
-    async viewEnvironment(row) {
-      this.activeTab = 'python-environments'
-      await this.$nextTick()
-      await this.$refs.pythonEnvironments?.showEnvironment(this.pythonConfig(row).environmentVersionId, row.projectId)
-    },
     operationColumnWidth(labels) {
       return getOperationColumnWidth(labels)
     },
@@ -1269,6 +1257,8 @@ export default {
         : this.allModelNames.slice(0, 20)
     },
     async load() {
+      const requestId = ++this.listRequestId
+      const isCurrent = () => requestId === this.listRequestId
       const capabilities = this.loadRuntimeCapabilities()
       this.loading = true
       try {
@@ -1278,8 +1268,10 @@ export default {
           if (!params[k]) delete params[k]
         })
         const res = await api.listModels(params)
+        if (!isCurrent()) return
         const data = res.data || {}
         this.models = data.records || []
+        this.pythonRows = loadPythonRows(this.models, isCurrent)
         this.total = data.total || 0
         const codeSet = new Set(),
           nameSet = new Set()
@@ -1292,9 +1284,9 @@ export default {
         this.filteredModelCodes = this.allModelCodes.slice(0, 20)
         this.filteredModelNames = this.allModelNames.slice(0, 20)
       } catch (err) {
-        this.$message.error('加载模型列表失败')
+        if (isCurrent()) this.$message.error('加载模型列表失败')
       } finally {
-        this.loading = false
+        if (isCurrent()) this.loading = false
       }
       await capabilities
     },
@@ -1318,9 +1310,7 @@ export default {
       clearPageState(projectPageStateKey('ModelList', this.contextProjectId))
       this.load()
     },
-    modelTypeLabel(t) {
-      return MODEL_TYPE_LABELS[t] || t || '—'
-    },
+    modelTypeLabel,
     modelProjectName(row) {
       return row && row.scope === 'GLOBAL'
         ? '—'
@@ -1499,7 +1489,8 @@ export default {
           formData.append('scope', this.uploadForm.scope)
           formData.append('modelCode', this.uploadForm.modelCode)
           formData.append('modelName', this.uploadForm.modelName)
-          if (this.uploadForm.modelType) formData.append('modelType', this.uploadForm.modelType)
+          if (this.isPythonFile) formData.append('modelType', 'PYTHON')
+          else if (this.uploadForm.modelType) formData.append('modelType', this.uploadForm.modelType)
           formData.append('description', this.uploadForm.description || '')
           formData.append('changeLog', this.uploadForm.changeLog || '')
           formData.append('preloadOnStartup', this.uploadForm.preloadOnStartup)
@@ -1645,6 +1636,12 @@ export default {
 </script>
 
 <style scoped>
+.python-environment {
+  display: block;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 .model-file-field {
   display: grid;
   grid-template-columns: minmax(0, 1fr);

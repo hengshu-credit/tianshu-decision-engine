@@ -25,7 +25,14 @@
           <el-form-item label="可接受类型"><el-select :model-value="types" multiple :disabled="!writable" @update:model-value="setTypes">
             <el-option v-for="value in jsonTypes" :key="value" :label="value" :value="value" />
           </el-select></el-form-item>
-          <el-form-item label="必填"><el-switch :model-value="required" :disabled="!writable" @update:model-value="setRequired" /></el-form-item>
+          <el-form-item label="字段校验">
+            <div class="validation-options">
+              <el-switch :model-value="required" :disabled="!writable || invalidProperty !== null" aria-label="必填" active-text="必填" @update:model-value="setRequired" />
+              <el-switch :model-value="nullable" :disabled="!writable || invalidProperty !== null || !canToggleNull"
+                aria-label="允许传 null" active-text="允许传 null" @update:model-value="setNullable" />
+            </div>
+            <span class="hint">必填要求提供该字段。null 和空字符串分别校验，修改须符合 Python 类型注解并通过验分。</span>
+          </el-form-item>
           <el-form-item label="字段 Schema"><el-input :model-value="propertyText" type="textarea" :rows="7" :readonly="!writable"
             aria-label="字段 Schema" @update:model-value="editProperty" />
             <span class="hint">{{ mode === 'input' ? '默认值、约束、数组元素及对象子字段可在此编辑。' : '可编辑字段约束、数组元素及对象子字段。' }}</span>
@@ -46,7 +53,7 @@
 import MonacoDiffEditor from '@/components/rule/versionDiff/MonacoDiffEditor.vue'
 import PythonUploadFields from './PythonUploadFields.vue'
 import { readPythonModelControls, savePythonModelFiles } from '@/api/pythonModel'
-import { createPythonConfigForm, pythonConfigJson, schemaTypes } from '@/utils/pythonModel'
+import { createPythonConfigForm, pythonConfigJson, schemaAllowsNull, schemaTypes } from '@/utils/pythonModel'
 import { parseExactJson, stringifyExactJson } from '@/utils/exactJson'
 
 export default {
@@ -72,6 +79,17 @@ export default {
     propertyText() { return this.invalidProperty ?? stringifyExactJson(this.property, 2) },
     types() { return schemaTypes(this.property).filter(type => type !== 'any') },
     required() { return (this.schema.required || []).includes(this.selected) },
+    nullable() { return schemaAllowsNull(this.property, this.schema) },
+    canToggleNull() {
+      if (this.nullable == null || this.property.oneOf || this.property.$ref) return false
+      if (!this.nullable) return true
+      if (this.property.anyOf) {
+        return this.property.anyOf.some(branch => branch.type === 'null') &&
+          this.property.anyOf.some(branch => branch.type !== 'null') &&
+          this.property.anyOf.every(branch => branch.type === 'null' || schemaAllowsNull(branch, this.schema) === false)
+      }
+      return Array.isArray(this.property.type) && this.property.type.some(type => type !== 'null')
+    },
     dirty() { return this.mode === 'runtime' ? this.controlsLoaded && JSON.stringify(this.runtime) !== this.baseline : this.schemaText !== this.initial || this.invalidProperty !== null },
   },
   watch: { visible: { immediate: true, handler(open) {
@@ -114,6 +132,32 @@ export default {
       else delete next.type
       this.editProperty(stringifyExactJson(next, 2))
     },
+    setNullable(allow) {
+      if (!this.canToggleNull || this.nullable === allow) return
+      if (!allow && this.property.default === null) { this.error = '请先移除 null 默认值'; return }
+      const next = { ...this.property }
+      if (next.anyOf) {
+        next.anyOf = allow ? [...next.anyOf, { type: 'null' }] : next.anyOf.filter(branch => branch.type !== 'null')
+        if (next.anyOf.length === 1) {
+          const [only] = next.anyOf
+          delete next.anyOf
+          Object.assign(next, only)
+        }
+      } else if (!allow) {
+        const types = next.type.filter(type => type !== 'null')
+        next.type = types.length === 1 ? types[0] : types
+      } else {
+        // 对象、数组及带约束的字段须保留完整分支，默认值和说明仍属于外层字段。
+        const branch = {}
+        for (const key of Object.keys(next)) {
+          if (['title', 'description', 'default', 'examples', '$defs', '$schema'].includes(key)) continue
+          branch[key] = next[key]
+          delete next[key]
+        }
+        next.anyOf = [branch, { type: 'null' }]
+      }
+      this.editProperty(stringifyExactJson(next, 2))
+    },
     setRequired(value) {
       if (value && Object.hasOwn(this.property, 'default')) { this.error = '请先移除默认值，再设为必填'; return }
       const schema = this.schema
@@ -152,5 +196,6 @@ export default {
 </script>
 <style scoped>
 .config-bar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 12px; }
-.hint { color: var(--tianshu-text-secondary); }
+.validation-options { display: flex; flex-wrap: wrap; gap: 8px 24px; }
+.hint { width: 100%; color: var(--tianshu-text-secondary); }
 </style>

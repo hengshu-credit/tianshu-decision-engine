@@ -17,6 +17,8 @@ import java.util.Map;
 
 /** 只从已验证的运行端契约派生字段；字段绑定仍使用模型原有的稳定数据库 ID。 */
 final class PythonModelContract {
+    static final String MODEL_TYPE = "PYTHON";
+
     /** 仅提供静态操作，禁止外部实例化。 */
     private PythonModelContract() {}
 
@@ -107,6 +109,7 @@ final class PythonModelContract {
         report.setRuntimeConstraints(constraints);
         report.setInputSchema(input);
         report.setOutputSchema(output);
+        model.setModelType(MODEL_TYPE);
         model.setModelFormat(ModelFileFormat.PYTHON);
         model.setModelConfig(CanonicalJson.write(prepared));
         model.setValidationReportJson(JSON.toJSONString(report));
