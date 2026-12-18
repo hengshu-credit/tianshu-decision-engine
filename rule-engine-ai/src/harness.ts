@@ -83,6 +83,7 @@ export async function startHarness(config: Model, root: string, mode: Permission
           name: '@deepseek-ai/dsh-user-approval',
           config: { policy: mode === 'danger-full-access' ? 'never' : 'ask' },
         },
+        { id: 'attachment-local', name: '@deepseek-ai/dsh-attachment-local' },
         { id: 'tianshu-answer', name: new URL('./answerStream.mjs', import.meta.url).href },
         {
           id: 'llm-pi-ai',

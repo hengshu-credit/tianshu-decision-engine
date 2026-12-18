@@ -7,6 +7,37 @@ export function canAttach(name) {
 export function textFile(name) {
   return !/\.(pdf|docx|xlsx|pptx|png|jpe?g|exe|zip)$/i.test(name)
 }
+function splitTsvLine(line) {
+  const cells = []
+  let cell = ''
+  let quoted = false
+  for (let i = 0; i < line.length; i += 1) {
+    const char = line[i]
+    if (char === '"') {
+      if (quoted && line[i + 1] === '"') {
+        cell += '"'
+        i += 1
+      } else quoted = !quoted
+    } else if (char === '\t' && !quoted) {
+      cells.push(cell)
+      cell = ''
+    } else cell += char
+  }
+  cells.push(cell)
+  return cells
+}
+export function parseTsv(text) {
+  const lines = String(text || '').replace(/\r\n?/g, '\n').split('\n')
+  if (lines.at(-1) === '') lines.pop()
+  if (!lines.length) return { headers: [], rows: [] }
+  const headers = splitTsvLine(lines.shift())
+  const rawRows = lines.filter((line) => line.length).map(splitTsvLine)
+  const columnCount = Math.max(1, headers.length, ...rawRows.map((row) => row.length))
+  return {
+    headers: Array.from({ length: columnCount }, (_, index) => headers[index] || `列 ${index + 1}`),
+    rows: rawRows.map((row) => Array.from({ length: columnCount }, (_, index) => row[index] || '')),
+  }
+}
 export function safeFilename(name) {
   return Boolean(name && name === name.trim() && name.length <= 104 && new TextEncoder().encode(name).length <= 255 &&
     !/^[.]|[.]$|[%/\\:*?"<>|\p{Cc}\p{Cf}]|^(con|prn|aux|nul|com\d|lpt\d)(\.|$)/iu.test(name))

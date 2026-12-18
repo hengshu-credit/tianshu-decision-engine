@@ -369,18 +369,19 @@
                 aria-label="选择本地附件"
                 :accept="attachmentFormats"
               />
-              <el-button link :disabled="!!s.controller" :title="canWrite ? '附件上传后自动保存到个人 SFTP 的 /ai 目录' : '个人 SFTP 不可写，附件仅用于本次会话'" @click="filePicker.click()"
-                ><app-icon name="Paperclip" />上传附件</el-button
-              >
-              <el-button v-if="canRead" link :disabled="busy || s.officePending" @click="files"
-                ><app-icon name="FolderOpened" />从 SFTP 选择</el-button
-              >
-              <el-button link :disabled="busy || s.officePending" @click="workspace.folder()">
-                <app-icon name="FolderOpened" />会话文件
-              </el-button>
-              <el-button link :disabled="busy || s.officePending" @click="office.show()">
-                <app-icon name="Files" />Office{{ s.documents.length ? ' · ' + s.documents.length : '' }}
-              </el-button>
+              <el-dropdown trigger="click" :disabled="busy || s.officePending" @command="selectFileSource">
+                <el-button link :title="canWrite ? '支持本地、SFTP、会话文件和 Office/PDF' : '本地文件仅用于本次会话'">
+                  <app-icon name="Paperclip" />上传文件<app-icon name="ArrowDown" />
+                </el-button>
+                <template #dropdown>
+                  <el-dropdown-menu>
+                    <el-dropdown-item command="local">本地文件</el-dropdown-item>
+                    <el-dropdown-item v-if="canRead" command="sftp">SFTP 文件</el-dropdown-item>
+                    <el-dropdown-item command="conversation">会话文件</el-dropdown-item>
+                    <el-dropdown-item command="office">Office / PDF</el-dropdown-item>
+                  </el-dropdown-menu>
+                </template>
+              </el-dropdown>
               <button
                 v-for="kind in availableWorkspace" :key="kind" type="button"
                 :disabled="busy || readOnly" :aria-pressed="s.workspaceTool === kind"
@@ -1120,6 +1121,13 @@ function upload(event) {
   add(Array.from(event.target.files, (file) => ({ name: file.name, size: file.size, file })))
   event.target.value = ''
 }
+function selectFileSource(source) {
+  if (busy.value || s.officePending) return
+  if (source === 'local') return filePicker.value?.click()
+  if (source === 'sftp') return files()
+  if (source === 'conversation') return workspace.value?.folder()
+  if (source === 'office') return office.value?.show()
+}
 function files() {
   if (canRead.value && !busy.value && !s.officePending) sftpMode.value = 'chat'
 }
@@ -1129,6 +1137,27 @@ function addSelected(items) {
   if (busy.value || !allowed() || assistant() !== s || !canRead.value) return
   if (forOffice) return office.value.attached(items[0])
   add(items)
+}
+function prepareAtFileReferences() {
+  const paths = [...s.text.matchAll(/(?:^|\s)@((?:\/)?ai\/[^\s"'<>]+)/g)]
+    .map((match) => match[1].replace(/[，。,；;）)\]}]+$/g, '').replace(/^\/+/, ''))
+    .filter(Boolean)
+  if (!paths.length) return
+  if (!canRead.value) throw Error('引用 SFTP 文件需要先开通文件读取权限')
+  for (const path of new Set(paths)) {
+    const parts = path.split('/')
+    if (parts[0] !== 'ai' || parts.length < 2 || parts.some((part) => !part || part === '.' || part === '..'))
+      throw Error('文件引用仅支持个人 SFTP 的 /ai/ 文件路径')
+    if (s.files.some((file) => file.sftp?.source === 'ENGINE' && file.sftp.path === path)) continue
+    const name = parts.at(-1)
+    if (s.files.some((file) => !file.sftp && file.name === name)) continue
+    s.files.push({
+      name,
+      size: 1,
+      location: '个人目录 /' + path,
+      sftp: { source: 'ENGINE', projectId: null, path },
+    })
+  }
 }
 function selectSkill(file) {
   if (s.workspaceTool) return ElMessage.warning('请先移除当前工作区工具')
@@ -1256,6 +1285,11 @@ async function submit() {
   if (/^\/(permission|权限)\s/.test(cmd)) return ElMessage.warning('请在左下角选择授权模式')
   if (cmd.startsWith('/') && (s.files.length || s.skill || s.tool || s.refs.length || s.page))
     return ElMessage.warning('DSH 命令请单独发送')
+  try {
+    prepareAtFileReferences()
+  } catch (error) {
+    return ElMessage.warning(error.message)
+  }
   const authorization = new AbortController()
   try {
     if (s.receipt && (s.tool || cmd.startsWith('/'))) return ElMessage.warning('请先移除回执或单独分析回执')

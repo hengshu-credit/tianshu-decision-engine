@@ -31,6 +31,25 @@
         </div>
         <textarea v-if="editing" aria-label="编辑文件内容" :value="content" @input="modify($event.target.value)" />
         <RichReply v-else-if="/\.(md|html?)$/i.test(active.name)" :text="content" :html-page="/\.html?$/i.test(active.name)" />
+        <div v-else-if="tsvTable" class="ts-tsv-preview" role="region" :aria-label="active.name + ' 表格预览'">
+          <div class="ts-tsv-scroll">
+            <table>
+              <thead>
+                <tr>
+                  <th v-for="(header, index) in tsvTable.headers" :key="index" scope="col">{{ header }}</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr v-for="(row, rowIndex) in tsvTable.rows" :key="rowIndex">
+                  <td v-for="(cell, cellIndex) in row" :key="cellIndex">{{ cell }}</td>
+                </tr>
+                <tr v-if="!tsvTable.rows.length">
+                  <td :colspan="tsvTable.headers.length">暂无数据行</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
         <pre v-else>{{ content }}</pre>
       </template>
     </template>
@@ -56,7 +75,7 @@ import { aiWrite, aiWriteBinary } from '@/api/assistant'
 import { allowed, assistant } from './session'
 import { attachmentError } from './attachments'
 import { isOffice } from './office'
-import { canAttach, downloadFile, fileStatus, safeFilename, textFile } from './conversationFiles'
+import { canAttach, downloadFile, fileStatus, parseTsv, safeFilename, textFile } from './conversationFiles'
 
 const props = defineProps({ busy: Boolean, canWrite: Boolean })
 const saving = ref(false)
@@ -72,6 +91,7 @@ const image = ref('')
 const error = ref('')
 const blob = shallowRef()
 const content = ref('')
+const tsvTable = computed(() => (/\.tsv$/i.test(active.value?.name || '') ? parseTsv(content.value) : null))
 const groups = computed(() => {
   const files = [...new Set([...s.messages.flatMap((m) => m.files || []), ...s.files])]
   return [
@@ -190,6 +210,48 @@ defineExpose({ open, folder, saveCopy })
 .file-toolbar .el-button { margin: 0; }
 .ts-office-file.is-current { border-color: var(--tianshu-primary-text); background: var(--tianshu-primary-soft-bg); }
 .ts-file-picture { max-width: 100%; max-height: 50dvh; object-fit: contain; }
+.ts-tsv-preview {
+  max-width: 100%;
+  border: 1px solid var(--tianshu-border);
+  border-radius: 8px;
+  background: var(--tianshu-bg-muted);
+  overflow: hidden;
+}
+.ts-tsv-scroll {
+  max-width: 100%;
+  max-height: 52dvh;
+  overflow: auto;
+}
+.ts-tsv-preview table {
+  width: 100%;
+  min-width: max-content;
+  border-collapse: separate;
+  border-spacing: 0;
+  color: var(--tianshu-text-primary);
+  line-height: 1.5;
+}
+.ts-tsv-preview th,
+.ts-tsv-preview td {
+  min-width: 120px;
+  padding: 9px 12px;
+  border-right: 1px solid var(--tianshu-border-subtle);
+  border-bottom: 1px solid var(--tianshu-border-subtle);
+  text-align: left;
+  vertical-align: top;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.ts-tsv-preview th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--tianshu-bg-elevated);
+  color: var(--tianshu-text-primary);
+  font-weight: 600;
+  white-space: nowrap;
+}
+.ts-tsv-preview tr > :last-child { border-right: 0; }
+.ts-tsv-preview tbody tr:last-child td { border-bottom: 0; }
 textarea, pre {
   display: block; box-sizing: border-box; width: 100%; max-height: 48dvh; padding: 12px;
   white-space: pre-wrap; overflow: auto; overflow-wrap: anywhere; line-height: 1.6;
