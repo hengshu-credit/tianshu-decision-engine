@@ -84,13 +84,43 @@ public class PythonEnvironmentController {
     @GetMapping("/package-versions")
     @RequirePermission("model:python-code")
     public ApiResponse<JSONArray> packageVersions(@RequestParam(required = false) Long projectId,
-            @RequestParam String name, @RequestParam(defaultValue = "") String newerThan) {
+            @RequestParam String name, @RequestParam(defaultValue = "") String newerThan,
+            @RequestParam(defaultValue = "") String sourceId) {
         models.requirePythonManagement();
         check("model:view", projectId);
         check("model:upload", projectId);
         if (name.isBlank() || name.length() > 200 || newerThan.length() > 128)
             throw new IllegalArgumentException("请核对依赖包名和版本");
-        return ApiResponse.ok(runtime.packageVersions(projectId, name.strip(), newerThan.strip()));
+        return ApiResponse.ok(runtime.packageVersions(projectId, name.strip(), newerThan.strip(), sourceId));
+    }
+
+    /** 可选择的自定义索引，地址不得包含凭据。 */
+    public record CustomSource(String name, String url) {}
+    /** 环境版本的下载设置。空地址表示沿用部署默认源。 */
+    public record DownloadSources(String url, String trustedHost, List<CustomSource> custom) {}
+
+    /** 读取指定环境的可用源，按环境实际归属校验权限。 */
+    @GetMapping("/{id}/sources")
+    @RequirePermission("model:python-code")
+    public ApiResponse<JSONObject> sources(@PathVariable String id, @RequestParam(required = false) Long projectId) {
+        return sourceSettings(id, projectId, null);
+    }
+
+    /** 保存后续查询和构建使用的下载设置，不修改任何已安装版本。 */
+    @PostMapping("/{id}/sources")
+    @RequirePermission("model:python-code")
+    public ApiResponse<JSONObject> saveSources(@PathVariable String id, @RequestParam(required = false) Long projectId,
+                                               @RequestBody DownloadSources settings) {
+        if (settings.custom() != null && settings.custom().size() > 20)
+            throw new IllegalArgumentException("每个环境最多保存 20 个自定义源");
+        return sourceSettings(id, projectId, settings);
+    }
+
+    private ApiResponse<JSONObject> sourceSettings(String id, Long projectId, DownloadSources settings) {
+        models.requirePythonManagement();
+        check("model:view", projectId);
+        check("model:upload", projectId);
+        return ApiResponse.ok(runtime.environmentSources(projectId, id, settings));
     }
 
     /**

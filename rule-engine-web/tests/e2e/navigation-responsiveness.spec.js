@@ -131,6 +131,11 @@ test('逐一点击全部菜单与子页签，往返切换后仍可交互并记�
   apiData.set('GET /api/rule/test-data/RULE/catalog', { records: [], total: 0 })
   apiData.set('GET /api/rule/test-data/rules', [])
   apiData.set('GET /api/rule/test-data/cases', { records: [], total: 0 })
+  apiData.set('GET /api/rule/ai/options', { models: ['fixture'], tools: [], sftpRead: false })
+  apiData.set('GET /api/rule/test-runs/list', ({ url }) => {
+    expect(url.searchParams.get('review')).toBe('true')
+    return { records: [], total: 0 }
+  })
   const projectCode = apiData.get('/api/rule/project/list').records[0].projectCode
   // 巡检要实际打开客户报表，除了账单菜单权限还需要独立的跨账户查看权限。
   const menuPermissions = new Set(SIDEBAR_MENUS.flatMap(menu => menu.permission).filter(Boolean))
@@ -194,7 +199,11 @@ test('逐一点击全部菜单与子页签，往返切换后仍可交互并记�
     const requestStart = harness.requests.length
     await page.locator(`[data-menu-path="${menu.index}"]`).click()
     await expect(page).toHaveURL(`${origin}/#${menu.index}`)
-    await expect(page.locator('.layout-main > div').first()).toBeVisible()
+    if (menu.index === '/ai') {
+      await expect(page.locator('.layout-main > section.ts-ai-chat.is-full')).toBeVisible()
+    } else {
+      await expect(page.locator('.layout-main > div').first()).toBeVisible()
+    }
     await record('menu', menu.label)
     if (menu.index === '/test' || menu.index === '/lineage') {
       const label = menu.index === '/test' ? '筛选范围' : '方向'
@@ -228,6 +237,9 @@ test('逐一点击全部菜单与子页签，往返切换后仍可交互并记�
         await expect(pane).toContainText(evidence[name.trim()])
       }
       await record('tab', `${menu.label}/${name.trim()}`)
+      if (menu.index === '/approval' && name.trim() === '生产测试审批') {
+        await expect(page.getByText('没有待审批的生产测试', { exact: true })).toBeVisible()
+      }
       if (menu.index === '/billing' && billingReports[name]) {
         await expect.poll(() => harness.requests.some(request => new URL(request.url).pathname === billingReports[name])).toBe(true)
       }

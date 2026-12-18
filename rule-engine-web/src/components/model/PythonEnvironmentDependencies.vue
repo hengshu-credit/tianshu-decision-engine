@@ -10,7 +10,7 @@
         <el-form v-if="selected" class="change" size="small" :disabled="locked" @submit.prevent="submit">
           <strong>{{ labels[operation] }}依赖</strong>
           <span><code>{{ selected.name }}</code> {{ selected.version }}</span>
-          <python-package-version v-if="operation === 'UPGRADE'" :key="selected.name" v-model="version"
+          <python-package-version v-if="operation === 'UPGRADE'" :key="selected.name + sourceRevision" v-model="version" :source-id="environment.id"
             :name="selected.name" :project-id="environment.projectId" :newer-than="selected.version" :disabled="locked" />
           <div class="buttons">
             <el-button @click="start('')">取消</el-button>
@@ -66,21 +66,29 @@
           <el-input v-else v-model="requirements" aria-label="新增依赖清单" type="textarea" :rows="7" :disabled="locked" @input="clearError" />
         </template>
         <template v-else>
-          <p>填写包名后点击版本框，选择或输入版本。留空时安装最新兼容版。</p>
-          <div v-for="(item, index) in entries" :key="item.id" class="package-row">
-            <el-input v-model="item.name" size="small" :disabled="locked" :aria-label="'包名 ' + (index + 1)"
-              placeholder="包名，如 pandas" maxlength="200" @input="item.version = ''; clearError()" />
-            <python-package-version v-model="item.version" :name="item.name" :project-id="environment.projectId"
-              :label="'版本 ' + (index + 1)" :disabled="locked" @update:model-value="clearError" />
-            <el-button link type="danger" :disabled="locked" @click="removeEntry(index)">删除</el-button>
+          <p>点击版本框可选版本，也可以输入版本号或区间。留空时安装最新兼容版。</p>
+          <div v-for="(item, index) in formRows" :key="item.id" class="package-row">
+            <el-input v-if="item.kind === 'literal'" v-model="item.raw" class="full-line" size="small"
+              :disabled="locked" :aria-label="'依赖声明 ' + (index + 1)" @input="clearError" />
+            <template v-else>
+              <el-input v-model="item.name" size="small" :disabled="locked" :aria-label="'包名 ' + (index + 1)"
+                placeholder="包名，如 pandas" maxlength="200" @input="clearError" />
+              <python-package-version :key="sourceRevision" :source-id="environment.id" v-model="item.version" :name="item.name.split('[')[0]" :project-id="environment.projectId"
+                :label="'版本 ' + (index + 1)" :disabled="locked" @update:model-value="clearError" />
+              <small v-if="item.suffix?.trim()" class="suffix">{{ item.suffix }}</small>
+            </template>
+            <el-button link type="danger" :disabled="locked" @click="removeEntry(item)">删除</el-button>
           </div>
-          <el-button size="small" :disabled="locked || entries.length >= 200" @click="entries.push(newEntry())">添加一行</el-button>
+          <el-button size="small" :disabled="locked || formRows.length >= 200" @click="entries.push(newEntry())">添加一行</el-button>
         </template>
         <el-alert v-if="inputError || error" type="error" :closable="false" :title="inputError || error" />
         <div class="submit-row">
-          <span>仅提交当前方式填写的依赖，整批构建为一个新版本。</span>
+          <span>表单和代码编辑器同步更新，整批依赖构建为一个新版本。</span>
           <el-button size="small" type="primary" :loading="submitting" :disabled="locked" @click="submitAdd">确认新增</el-button>
         </div>
+      </el-tab-pane>
+      <el-tab-pane v-if="editable" label="下载源" name="sources" lazy>
+        <python-download-sources :environment="environment" @saved="sourceRevision++" />
       </el-tab-pane>
       <slot name="more" />
     </el-tabs>
@@ -91,21 +99,35 @@
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import MonacoEditor from '@/components/MonacoEditor.vue'
 import { operationColumnWidth } from '@/utils/operationColumnWidth'
+import { formatRequirementLine, parseRequirementLine } from '@/utils/pythonRequirements'
 import PythonPackageVersion from './PythonPackageVersion.vue'
+import PythonDownloadSources from './PythonDownloadSources.vue'
 
 const props = defineProps({
   environment: { type: Object, required: true },
   editable: Boolean, disabled: Boolean, submitting: Boolean, error: { type: String, default: '' },
 })
 const tab = ref('manage')
+const sourceRevision = ref(0)
 const mode = ref('code')
 const editorFailed = ref(false)
 let entryId = 0
-const newEntry = () => ({ id: ++entryId, name: '', version: '' })
+const newEntry = () => ({ id: ++entryId, name: '', version: '', placeholder: true })
 const entries = ref([newEntry()])
-function removeEntry(index) {
-  entries.value.splice(index, 1)
-  if (!entries.value.length) entries.value.push(newEntry())
+const formRows = computed(() => entries.value.filter(item => item.kind !== 'note'))
+const lines = computed(() => entries.value
+  .filter(item => !item.placeholder || item.name.trim() || item.version.trim())
+  .map(formatRequirementLine))
+const requirements = computed({
+  get: () => lines.value.join('\n'),
+  set: text => {
+    entries.value = text ? text.split(/\r\n?|\n/).map(raw => ({ id: ++entryId, ...parseRequirementLine(raw) })) : []
+    if (!formRows.value.length) entries.value.push(newEntry())
+  },
+})
+function removeEntry(item) {
+  entries.value = entries.value.filter(entry => entry !== item)
+  if (!formRows.value.length) entries.value.push(newEntry())
   clearError()
 }
 const emit = defineEmits(['submit', 'clear-error'])
@@ -122,7 +144,6 @@ const locked = computed(() => !props.editable || props.disabled || props.submitt
 const query = ref('')
 const operation = ref('')
 const selected = ref(null)
-const requirements = ref('')
 const version = ref('')
 const inputError = ref('')
 const labels = { REINSTALL: '重装', UPGRADE: '升级', REMOVE: '移除' }
@@ -172,24 +193,11 @@ function start(action, row = null) {
 function submitAdd() {
   if (locked.value) return
   clearError()
-  const lines = mode.value === 'code' ? requirements.value.split(/\r\n?|\n/) : []
-  if (mode.value === 'form') {
-    for (const [index, item] of entries.value.entries()) {
-      const name = item.name.trim()
-      const target = item.version.trim()
-      if (!name && !target) continue
-      if (!/^[a-z0-9](?:[a-z0-9._-]*[a-z0-9])?$/i.test(name) || (target && !/^[a-z0-9._+!-]+$/i.test(target))) {
-        inputError.value = '请检查第 ' + (index + 1) + ' 行的包名和版本号'
-        return
-      }
-      lines.push(name + (target ? '==' + target : ''))
-    }
-  }
-  if (!lines.some(line => line.trim() && !line.trim().startsWith('#'))) {
+  if (!lines.value.some(line => line.trim() && !line.trim().startsWith('#'))) {
     inputError.value = '请至少填写一项新增依赖'
     return
   }
-  emit('submit', { operation: 'ADD', requirements: lines })
+  emit('submit', { operation: 'ADD', requirements: lines.value })
 }
 function submit() {
   if (!selected.value || locked.value) return
@@ -211,12 +219,15 @@ p, .submit-row span { color: var(--el-text-color-secondary); font-size: var(--el
 .compact-package { overflow-wrap: anywhere; white-space: normal; }
 .compact-package small { display: block; color: var(--el-text-color-secondary); }
 .package-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr) auto; align-items: start; gap: 12px; margin-bottom: 12px; }
-.package-row .el-button { align-self: center; }
+.package-row .el-button { grid-column: 3; grid-row: 1; align-self: center; }
+.full-line, .suffix { grid-column: 1 / 3; }
+.suffix { color: var(--el-text-color-secondary); overflow-wrap: anywhere; }
 .submit-row { justify-content: flex-end; margin-top: 12px; }
 .dependency-panel :deep(.el-alert) { margin-block: 8px; }
 @container (max-width: 520px) {
   .package-row { grid-template-columns: minmax(0, 1fr) auto; gap: 8px; }
   .package-row .package-version { grid-row: 2; }
+  .full-line, .suffix { grid-column: 1; }
   .package-row .el-button { grid-area: 1 / 2 / 3; }
 }
 </style>

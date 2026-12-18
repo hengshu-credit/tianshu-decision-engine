@@ -14,7 +14,7 @@ import zipfile
 from pathlib import Path, PurePosixPath
 from urllib.error import URLError
 from urllib.parse import unquote, urlsplit
-from urllib.request import HTTPRedirectHandler, Request, build_opener
+from urllib.request import HTTPRedirectHandler, HTTPSHandler, Request, build_opener
 
 from filelock import FileLock
 from packaging.requirements import Requirement
@@ -115,6 +115,7 @@ class Wheelhouse:
         """
         self.root = root
         self.write_json = atomic_json
+        self.trusted_host = ''
         config = {}
         config_path = os.getenv("TIANSHU_PYTHON_SOURCES")
         if config_path:
@@ -169,9 +170,28 @@ class Wheelhouse:
                 assert url.hostname == "files.pythonhosted.org"
         """
         url = urlsplit(link)
-        if url.scheme != "https" or url.netloc.lower() not in self.hosts or url.username or url.password:
+        trusted_http = (url.scheme == "http" and self.default_index.startswith("http://")
+                        and url.netloc.lower() == self.trusted_host)
+        if (url.scheme != "https" and not trusted_http) or url.netloc.lower() not in self.hosts or url.username or url.password:
             raise ValueError("Wheel 下载目标不在受管 HTTPS 地址清单内")
         return url
+
+    def tls_handlers(self):
+        """仅对当前索引明确指定的主机放宽证书校验，跳转至其他主机仍执行完整 TLS 验证。"""
+        trusted = self.trusted_host
+        if not trusted:
+            return []
+
+        class SelectedHostTLS(HTTPSHandler):
+            def https_open(self, req):
+                if urlsplit(req.full_url).netloc.lower() != trusted:
+                    return super().https_open(req)
+                context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+                context.check_hostname = False
+                context.verify_mode = ssl.CERT_NONE
+                return HTTPSHandler(context=context).https_open(req)
+
+        return [SelectedHostTLS()]
 
     def authorize(self, request):
         """先验证目标地址，再为明确获准的主机选择对应索引。仅在用户名与密码同时存在时设置不随重定向转发的认证头。
@@ -361,7 +381,7 @@ class Wheelhouse:
                     if remaining <= 0:
                         raise TimeoutError("Wheel 下载连接超时")
                     try:
-                        response = build_opener(SafeRedirect()).open(authorize(request), timeout=remaining)
+                        response = build_opener(SafeRedirect(), *self.tls_handlers()).open(authorize(request), timeout=remaining)
                         break
                     except URLError as error:
                         if attempt == 2 or not isinstance(error.reason, (ssl.SSLEOFError, ConnectionResetError, ConnectionAbortedError)):

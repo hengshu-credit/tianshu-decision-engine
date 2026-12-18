@@ -51,7 +51,7 @@ def _files(store, name):
         if remaining <= 0:
             break
         try:
-            with build_opener(_NoRedirect()).open(store.authorize(request), timeout=min(3, remaining)) as response:
+            with build_opener(_NoRedirect(), *store.tls_handlers()).open(store.authorize(request), timeout=min(3, remaining)) as response:
                 limit = 8 << 20
                 data = response.read(limit + 1)
                 if len(data) > limit:

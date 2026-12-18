@@ -191,6 +191,8 @@ public final class PythonRuntimeClient {
     private <T> T control(Node node, Function<PythonRuntimeGrpc.PythonRuntimeBlockingStub,T> call) {
         try { return call.apply(node.admin.withDeadlineAfter(prepareSeconds, TimeUnit.SECONDS)); }
         catch (StatusRuntimeException failure) {
+            if (failure.getStatus().getCode() == io.grpc.Status.Code.UNIMPLEMENTED)
+                throw new IllegalArgumentException("当前 Python Runtime 缺少所需接口，请将运行时更新到与服务端匹配的版本后重试", failure);
             throw new IllegalArgumentException("Python Runtime 操作失败 " + failure.getStatus().getCode() + " "
                     + Objects.toString(failure.getStatus().getDescription(), ""), failure);
         }
@@ -278,13 +280,21 @@ public final class PythonRuntimeClient {
      * @param owner 所属项目，全局为空
      * @param name 包名
      * @param newerThan 原版本，仅升级时指定
+     * @param sourceId 查询所用的环境版本，空值沿用默认源
      * @return 按版本从高到低排序的候选项
      */
-    public JSONArray packageVersions(Long owner, String name, String newerThan) {
+    public JSONArray packageVersions(Long owner, String name, String newerThan, String sourceId) {
         var request = PackageVersionRequest.newBuilder().setProjectId(project(owner)).setPackageName(name)
-                .setNewerThan(newerThan).build();
+                .setNewerThan(newerThan).setSourceId(sourceId).build();
         Document result = control(first(), s -> s.withDeadlineAfter(10, TimeUnit.SECONDS).packageVersions(request));
         return JSON.parseArray(result.getJson().toStringUtf8());
+    }
+
+    /** 使用管理通道读取或保存指定版本的下载源。空设置表示只读。 */
+    public JSONObject environmentSources(Long owner, String sourceId, PythonEnvironmentController.DownloadSources settings) {
+        var request = EnvironmentSourcesRequest.newBuilder().setProjectId(project(owner)).setSourceId(sourceId);
+        if (settings != null) request.setSettingsJson(ByteString.copyFrom(CanonicalJson.writeBytes(settings)));
+        return json(control(first(), s -> s.environmentSources(request.build())));
     }
     /**
      * 用项目与任务标识查询已提交的环境构建。

@@ -18,6 +18,7 @@ from packaging.specifiers import SpecifierSet
 from packaging.utils import canonicalize_name
 from packaging.version import InvalidVersion, Version
 
+from . import download_sources
 from .artifacts import encoded, hash_file, hashed, safe_digest
 from .interpreter_store import base_host, managed_interpreter
 from .wheelhouse import CPU_PROFILES, SCATTER, Wheelhouse, scope, wheel_name
@@ -363,13 +364,14 @@ class Environments:
             raise ValueError("升级目标必须高于当前版本 " + installed[package])
         return {"sourceId": source, "operation": operation, "packageName": package, "version": version}
 
-    def apply_dependency_change(self, project, change, job_id):
+    def apply_dependency_change(self, project, change, job_id, source_settings=None):
         """从原版本生成隔离的候选环境。重装只使用原锁及已验摘要的 Wheel，其他操作沿用原锁作为解析起点。
 
         输入参数
             project (str) 作业所属项目。
             change (dict) dependency_change 校验后的单包操作。
             job_id (str) 作业号，确保重装使用新安装目录，同一作业恢复时可复用。
+            source_settings (dict | None) 入队时保存的下载源设置，未指定时从原环境读取。
 
         返回值
             dict 已完整安装和核验的环境版本清单。
@@ -382,6 +384,8 @@ class Environments:
         if int(project) != (source["projectId"] or 0):
             raise ValueError("环境与作业所属项目不一致")
         operation, target, version = change["operation"], change.get("packageName"), change.get("version")
+        if source_settings is None:
+            source_settings = download_sources.settings(self, project, source["id"])
         folder = self.root / "locks" / source["envDigest"]
         lock = (folder / "uv.lock").read_bytes()
         if hashed(lock) != source["lockDigest"]:
@@ -392,7 +396,7 @@ class Environments:
                 raise ValueError("源环境项目文件摘要不匹配")
             env = {k: v for k, v in source.items() if k not in {"envDigest", "id", "projectId", "name"}}
             env["dependencyChange"] = {**change, "installationId": job_id}
-            return self._save(project, source["name"], env, lock, config)
+            return self._save(project, source["name"], env, lock, config, source_settings)
 
         # 清单已经展开了模板的所有声明，修改模板包后切到自定义，防止模板把旧版本加回来。
         requirements = []
@@ -413,8 +417,10 @@ class Environments:
         profile = source["profile"]
         if not set(CPU_PROFILES[profile]).issubset(requirements):
             profile = "custom"
-        return self.build(project, source["name"], requirements, profile=profile,
-                          previous=(source, lock, change))
+        builder = download_sources.scoped(self, source_settings)
+        if source_settings["url"]:
+            change = {**change, "downloadSource": {k: source_settings[k] for k in ("url", "trustedHost")}}
+        return builder.build(project, source["name"], requirements, profile=profile, previous=(source, lock, change))
 
     def build(self, project, name, requirements, *, profile="custom", previous=None):
         """合并模板与用户依赖，按受管软件源和目标平台选择二进制包，使用 uv 生成并复核锁文件。
@@ -505,11 +511,13 @@ class Environments:
                          + "".join(f'[[tool.uv.index]]\nname = {json.dumps(k)}\nurl = {json.dumps(indexes[k])}\nexplicit = true\n'
                                    for k in sorted(indexes)))
             (work / "pyproject.toml").write_text(pyproject, encoding="utf-8")
-            if previous:
+            if previous and all(pkg["source"]["registry"].rstrip("/") in self.store.urls
+                                for pkg in tomllib.loads(old_lock.decode())["package"] if "registry" in pkg["source"]):
                 (work / "uv.lock").write_bytes(old_lock)
             registry = self.store.default_index
+            trust = ["--allow-insecure-host", self.store.trusted_host] if self.store.trusted_host else []
             run([self.uv, "--no-config", "lock", "--no-build", "--default-index", registry, "--python", self.python,
-                 *lock_options], cwd=work)
+                 *trust, *lock_options], cwd=work)
             lock = (work / "uv.lock").read_text(encoding="utf-8")
             resolved = tomllib.loads(lock)
             for package in resolved["package"]:
@@ -519,7 +527,7 @@ class Environments:
                     raise ValueError("锁文件包含未批准的依赖来源")
             plan = json.loads(run([self.uv, "--no-config", "sync", "--locked", "--dry-run", "--output-format", "json",
                                    "--default-index", registry, "--no-dev", "--no-install-project", "--no-editable",
-                                   "--no-build", "--python", self.python], cwd=work))
+                                   "--no-build", "--python", self.python, *trust], cwd=work))
             inventory = {canonicalize_name(row["name"]): row["version"] for row in plan["sync"]["changes"]
                          if row["action"] == "installed"}
             if inventory.get("tianshu-model") != self.sdk["version"]:
@@ -536,9 +544,9 @@ class Environments:
                "lockDigest": hashed(lock.encode()), "pyprojectDigest": hashed(pyproject.encode())}
         if previous:
             env["dependencyChange"] = change
-        return self._save(project, name, env, lock.encode(), pyproject.encode())
+        return self._save(project, name, env, lock.encode(), pyproject.encode(), getattr(self, "source_settings", None))
 
-    def _save(self, project, name, env, lock, config):
+    def _save(self, project, name, env, lock, config, source_settings=None):
         """写入环境锁文件并离线安装，校验通过后原子登记版本。
 
         输入参数
@@ -547,6 +555,7 @@ class Environments:
             env (dict) 待冻结清单。
             lock (bytes) uv.lock 内容。
             config (bytes) pyproject.toml 内容。
+            source_settings (dict | None) 候选环境首次登记时继承的下载偏好。
 
         返回值
             dict 含版本 ID 和环境摘要的完整清单。
@@ -564,6 +573,8 @@ class Environments:
         owner = None if project == "0" else int(project)
         version_id = hashed(encoded([owner, name, digest]))
         desc = {**env, "id": version_id, "name": name, "projectId": owner, "envDigest": digest}
+        if source_settings:
+            download_sources.save(self, version_id, source_settings, inherit=True)
         atomic_json(self.catalog_dir / (version_id + ".json"), desc)
         return desc
 

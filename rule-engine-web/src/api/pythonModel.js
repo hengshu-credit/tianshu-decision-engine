@@ -9,7 +9,7 @@ export function listPythonEnvironments(projectId, includeCandidates = false) {
 }
 
 export function getPythonEnvironment(id, projectId) {
-  return request.get(environments + '/' + encodeURIComponent(id), { ...metadataResponse, params: { projectId: projectId || undefined } })
+  return request.get(environments + '/' + encodeURIComponent(id), { ...metadataResponse, inlineError: true, params: { projectId: projectId || undefined } })
 }
 
 export function listPythonEnvironmentModels(sourceId, params) {
@@ -30,9 +30,19 @@ export function changePythonDependency(id, data) {
     { ...metadataResponse, inlineError: true })
 }
 
-export function getPythonPackageVersions(projectId, name, newerThan = '') {
+export function getPythonDownloadSources(id, projectId) {
+  return request.get(environments + '/' + encodeURIComponent(id) + '/sources',
+    { ...metadataResponse, inlineError: true, params: { projectId: projectId || undefined } })
+}
+
+export function savePythonDownloadSources(id, projectId, data) {
+  return request.post(environments + '/' + encodeURIComponent(id) + '/sources', data,
+    { ...metadataResponse, inlineError: true, params: { projectId: projectId || undefined } })
+}
+
+export function getPythonPackageVersions(projectId, name, newerThan = '', sourceId) {
   return request.get(environments + '/package-versions', {
-    ...metadataResponse, inlineError: true, params: { projectId: projectId || undefined, name, newerThan: newerThan || undefined },
+    ...metadataResponse, inlineError: true, params: { projectId: projectId || undefined, name, newerThan: newerThan || undefined, sourceId: sourceId || undefined },
   })
 }
 

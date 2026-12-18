@@ -20,6 +20,7 @@ import zipfile
 from filelock import FileLock, Timeout as LockTimeout
 import grpc
 
+from . import download_sources
 from .artifacts import ArtifactStore, encoded, hashed, safe_digest
 from .environments import Environments, atomic_json
 from .package_versions import package_versions
@@ -604,13 +605,27 @@ class Service(rpc.PythonRuntimeServicer):
                                                 requirements=requirements, profile=profile))
 
     @secure()
+    async def EnvironmentSources(self, request, context):
+        """通过管理凭据读取环境下载源。携带设置时，按环境和项目核验后保存。"""
+        checked_scope(request.project_id)
+        if len(request.settings_json) > 64 * 1024:
+            raise ValueError("下载源配置过大")
+        update = json.loads(request.settings_json) if request.settings_json else None
+        value = await asyncio.to_thread(download_sources.settings, self.envs, request.project_id, request.source_id, update)
+        return document({**value, "presets": download_sources.PRESETS, "defaultUrl": self.envs.store.default_index})
+
+    @secure()
     async def PackageVersions(self, request, context):
         """按所属项目列出可匹配当前解释器的受管包版本。查询与模型准备使用独立并发额度。"""
         checked_scope(request.project_id)
         if self.version_queries.locked():
             raise ControlBusy("版本查询繁忙，请稍后重试或手动填写版本")
         async with self.version_queries:
-            return document(await asyncio.to_thread(package_versions, self.envs, request.project_id,
+            envs = self.envs
+            if request.source_id:
+                value = await asyncio.to_thread(download_sources.settings, envs, request.project_id, request.source_id)
+                envs = await asyncio.to_thread(download_sources.scoped, envs, value)
+            return document(await asyncio.to_thread(package_versions, envs, request.project_id,
                                                      request.package_name, request.newer_than))
 
     @secure()
@@ -631,7 +646,9 @@ class Service(rpc.PythonRuntimeServicer):
         checked_scope(request.project_id)
         change = await asyncio.to_thread(self.envs.dependency_change, request.project_id, request.source_id,
                                          request.operation, request.package_name, request.version, list(request.requirements))
-        return document(await asyncio.to_thread(self._enqueue_build, request.project_id, dependencyChange=change))
+        sources = await asyncio.to_thread(download_sources.settings, self.envs, request.project_id, request.source_id)
+        return document(await asyncio.to_thread(self._enqueue_build, request.project_id, dependencyChange=change,
+                                                 sourceSettings=sources))
 
     def _enqueue_build(self, project, **settings):
         """在副本共享的状态锁内校验队列容量并原子登记任务。
@@ -722,7 +739,7 @@ class Service(rpc.PythonRuntimeServicer):
                 try:
                     if "dependencyChange" in job:
                         job["environment"] = self.envs.apply_dependency_change(
-                            job["project"], job["dependencyChange"], job["jobId"])
+                            job["project"], job["dependencyChange"], job["jobId"], job.get("sourceSettings"))
                         job["requirements"] = job["environment"]["requirements"]
                     else:
                         job["environment"] = self.envs.build(job["project"], job["name"], job["requirements"],

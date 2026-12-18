@@ -17,6 +17,7 @@ const props = defineProps({
   name: { type: String, required: true },
   modelValue: { type: String, default: '' },
   newerThan: { type: String, default: '' },
+  sourceId: { type: String, default: '' },
   label: { type: String, default: '目标版本' },
   disabled: Boolean,
 })
@@ -30,7 +31,7 @@ let timer
 function versions() {
   if (!request) {
     const current = generation
-    request = getPythonPackageVersions(props.projectId, props.name.trim(), props.newerThan)
+    request = getPythonPackageVersions(props.projectId, props.name.trim(), props.newerThan, props.sourceId)
       .then(result => result.data || [])
       .catch(() => {
         if (current === generation) {
@@ -67,7 +68,7 @@ function reset() {
   notice.value = ''
   clearTimeout(timer)
 }
-watch(() => [props.name, props.projectId, props.newerThan], () => {
+watch(() => [props.name, props.projectId, props.newerThan, props.sourceId], () => {
   reset()
   if (validName() && !props.disabled) timer = setTimeout(versions, 550)
 })
