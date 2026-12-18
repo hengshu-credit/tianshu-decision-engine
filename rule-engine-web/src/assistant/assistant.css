@@ -121,11 +121,20 @@
   min-height: 0;
 }
 .ts-ai-chat .ts-conversation-outline {
-  flex: 0 0 176px;
+  position: absolute;
+  z-index: 4;
+  top: 16px;
+  left: 16px;
+  width: 176px;
+  max-height: calc(100% - 28px);
   min-width: 0;
   padding: 18px 8px 12px 16px;
   overflow: auto;
-  border-right: 1px solid var(--tianshu-border-subtle);
+  border: 1px solid var(--tianshu-border-subtle);
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--tianshu-bg-surface) 94%, transparent);
+  box-shadow: var(--tianshu-shadow-small);
+  backdrop-filter: blur(8px);
 }
 .ts-ai-chat .ts-outline-title {
   padding: 0 8px 8px;
@@ -169,7 +178,7 @@
 }
 .ts-ai-chat .ts-thread-shell > .thread {
   flex: 1;
-  margin-inline: 0;
+  margin-inline: auto;
 }
 .ts-outline-tooltip {
   max-width: min(420px, calc(100vw - 32px));
@@ -347,6 +356,8 @@
 }
 .ts-ai-chat .ts-composer-box {
   overflow:auto;
+  display: flex;
+  flex-direction: column;
   flex: 1 1 auto;
   min-height:0;
 }
@@ -363,17 +374,27 @@
 }
 .ts-ai-chat .editor textarea {
   display: block;
+  flex: 1 1 auto;
   width: 100%;
   min-height: 50px;
-  max-height: 150px;
+  max-height: none;
   background: transparent;
   outline: none;
   border: 0;
-  resize: vertical;
+  resize: none;
   padding: 5px 0;
   margin: 5px 0;
   font: inherit;
   color: inherit;
+}
+.ts-ai-chat .editor {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-height: 0;
+}
+.ts-ai-chat .editor .ts-editor-actions {
+  flex: none;
 }
 .ts-ai-chat .editor textarea::placeholder { color: var(--tianshu-input-hint); }
 .ts-ai-chat .ts-editor-actions { gap: 12px; }

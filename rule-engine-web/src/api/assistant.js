@@ -9,6 +9,10 @@ export const restoreEngineRequest = (id, data) =>
   request.post(root + '/restore/request/' + encodeURIComponent(id), data, { timeout: 180000, inlineError: true })
 export const restoreEngineRuleDraft = (definitionId, revisionId, data) =>
   request.post(root + '/restore/rule-draft/' + encodeURIComponent(definitionId) + '/' + encodeURIComponent(revisionId), data, { inlineError: true })
+export const restoreEnginePermissions = (id, data) =>
+  request.post(root + '/restore/permissions/' + encodeURIComponent(id), data, { inlineError: true })
+export const restoreEngineRuleCreate = (id, data) =>
+  request.post(root + '/restore/rule/' + encodeURIComponent(id), data, { inlineError: true })
 export const saveTurnChange = (conversation, data) =>
   request.post(root + '/history/' + encodeURIComponent(conversation) + '/changes', data, { inlineError: true })
 export function readFieldSheet(file) {

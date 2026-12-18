@@ -7,7 +7,7 @@ import { parseMetadataResponse } from '@/utils/metadataResponse'
 import { discardLedgerDraft } from '@/api/ledger'
 import { deleteMockRule } from '@/api/testData'
 import { cancelTestRun } from '@/api/testRuns'
-import { restoreEngineRequest, restoreEngineRuleDraft } from '@/api/assistant'
+import { restoreEnginePermissions, restoreEngineRequest, restoreEngineRuleCreate, restoreEngineRuleDraft } from '@/api/assistant'
 import { newLedgerContent } from '@/utils/ledger'
 import { loadBillingCatalog, previewCharge } from '@/api/billingControl'
 import { byId, newPlan, prepareSnapshot } from '@/views/billing/billingControl'
@@ -734,7 +734,7 @@ export function permissionChange(account, args) {
   }
   if (p) next.projectPermissionOverrides = { ...next.projectPermissionOverrides, [p]: changed }
   else next.permissionOverrides = changed
-  return { next, preview: { accountId: target, projectId: p, changes: viewDiff(before, args.overrides) } }
+  return { next, preview: { accountId: target, projectId: p, changes: viewDiff(before, args.overrides), undoSnapshot: next } }
 }
 async function prepareAccess(args) {
   requireAction('account:role-assign')
@@ -1191,7 +1191,11 @@ function engineChange(tool, preview, result, prepared, turnId) {
   const revision = raw.revision || raw.data?.revision
   const undo = revision?.id
     ? { kind: 'rule-draft', definitionId: preview.ruleId, revisionId: revision.id, lockVersion: revision.lockVersion, contentDigest: revision.contentDigest }
-    : tool.tool === 'prepare_mock'
+    : tool.tool === 'prepare_permissions'
+      ? { kind: 'permissions', accountId: preview.accountId, snapshot: preview.undoSnapshot }
+      : tool.tool === 'prepare_rule'
+        ? { kind: 'rule-create', id: raw.id, expected: { ...preview } }
+        : tool.tool === 'prepare_mock'
       ? { kind: 'mock', id: raw.id || raw.resourceId }
       : tool.tool === 'prepare_ledger'
         ? { kind: 'ledger', id: raw.id, version: raw.articleVersion || raw.version }
@@ -1217,6 +1221,8 @@ export async function restoreEngineChange(change) {
   let response
   if (undo.kind === 'governance') response = await restoreEngineRequest(undo.requestId, { status: undo.status, snapshotDigest: undo.snapshotDigest })
   else if (undo.kind === 'rule-draft') response = await restoreEngineRuleDraft(undo.definitionId, undo.revisionId, { lockVersion: undo.lockVersion, contentDigest: undo.contentDigest })
+  else if (undo.kind === 'permissions') response = await restoreEnginePermissions(undo.accountId, undo.snapshot)
+  else if (undo.kind === 'rule-create') response = await restoreEngineRuleCreate(undo.id, undo.expected)
   else if (undo.kind === 'mock') response = await deleteMockRule(undo.id)
   else if (undo.kind === 'ledger') response = await discardLedgerDraft(undo.id, undo.version)
   else if (undo.kind === 'test-run') response = await cancelTestRun(undo.id)
