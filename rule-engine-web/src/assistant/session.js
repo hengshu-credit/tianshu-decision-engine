@@ -12,7 +12,7 @@ import { effortFor, effortLabel } from './modelOptions.mjs'
 import { releaseDocuments } from './office'
 import { getCurrentUser, hasPermission } from '@/security/permissionState'
 import { aiOptions, aiLibrary, aiStatus, askAssistant, runWorkspace, stopChat, saveTurnChange } from '@/api/assistant'
-import { canExecute, workspaceLabels, workspaceProposal, workspaceTask } from './workspaceTools'
+import { automaticWorkspaceTool, canExecute, workspaceLabels, workspaceProposal, workspaceTask } from './workspaceTools'
 import { engineService, mcpRequest } from './mcp'
 import { automatic, matchGuide, parseProposal, proposalTools } from './engineGuide'
 
@@ -406,7 +406,15 @@ export async function executeWorkspace(s, item, currentController) {
         s.controller !== controller || !canExecute(s, action.task.kind)) return
     const { deliveries, ...result } = data
     item.files.push(...generatedFiles('', deliveries))
-    action.result = result
+    action.result = {
+      ...result,
+      deliveries: (deliveries || []).map((delivery) => {
+        const metadata = { ...delivery }
+        delete metadata.data
+        return metadata
+      }),
+    }
+    if (automatic(s) && action.autonomous) await continueWorkspace(s, item, controller)
   } catch (e) {
     action.error = controller.signal.aborted ? '已停止' : e.message || '执行失败，请核对工具配置'
   } finally {
@@ -415,11 +423,68 @@ export async function executeWorkspace(s, item, currentController) {
   }
 }
 
+async function continueWorkspace(s, item, controller) {
+  const action = item.workspaceAction
+  const signal = controller.signal
+  const conversation = s.conversation
+  const rounds = Number(action.rounds || 0)
+  const current = () => store === s && s.controller === controller && !signal.aborted && allowed() &&
+    automatic(s) && !s.archived && s.conversation === conversation
+  if (rounds >= 8 || !current()) return
+  const result = action.result || {}
+  const evidence = JSON.stringify({
+    workspace: true,
+    kind: action.task.kind,
+    result: action.task.kind === 'browser'
+      ? { title: result.title, url: result.url, text: String(result.text || '').slice(0, 16000),
+          requests: result.requests, blocked: result.blocked }
+      : { exitCode: result.exitCode, stdout: result.stdout, stderr: result.stderr, deliveries: result.deliveries },
+  })
+  if (evidence.length > 64000) throw Error('工具回执过长，已停止自动执行')
+  const question = '根据本次服务器工具回执继续原任务。仅执行原问题明确要求的剩余步骤，完成后直接总结。'
+  const { data } = await askAssistant(
+    {
+      conversation: s.conversation,
+      model: s.model,
+      reasoningEffort: s.effort || undefined,
+      question,
+      text: question,
+      saveHistory: s.settings.history,
+      resumeHistory: false,
+      sftp: [],
+      skill: null,
+      tool: null,
+      arguments: {},
+    },
+    [], signal, '', evidence, false, [], undefined, 'danger-full-access', automaticWorkspaceTool(s), randomId(),
+  )
+  if (!current()) return
+  const next = data.finish === 'completed' && workspaceProposal(s, 'auto', data.answer)
+  const nextItem = reactive({
+    local: true,
+    text: question,
+    model: modelLabel(s),
+    modelId: s.model,
+    answer: next ? next.answer : data.answer,
+    files: generatedFiles(data.answer, data.deliveries),
+    names: [],
+    labels: [],
+    targets: [],
+    steps: ['分析服务器工具回执', '获取下一步回答'],
+    startedAt: Date.now(),
+    turnId: randomId(),
+    workspaceAction: next ? { task: next.task, rounds: rounds + 1, autonomous: true } : null,
+  })
+  s.messages.push(nextItem)
+  markSessionRun(s)
+  if (next) await executeWorkspace(s, nextItem, controller)
+}
+
 export async function send(s, context, token, clientTool, evidence) {
   const text = s.text.trim()
   if (!text || s.controller || s.archived || s.historyPending || s !== store || !allowed()) return
   const mode = s.planning ? 'read-only' : s.permissionMode
-  const workspaceTool = s.workspaceTool
+  const workspaceTool = s.workspaceTool || automaticWorkspaceTool(s)
   if (workspaceTool && (!canExecute(s, workspaceTool) || s.tool || s.skill || text.startsWith('/')))
     throw Error('请核对授权模式，服务器浏览器或隔离终端须单独选择')
   const links = linkedIds(text)
@@ -565,7 +630,7 @@ export async function send(s, context, token, clientTool, evidence) {
       const proposal = workspaceProposal(s, workspaceTool, result.answer)
       if (proposal) {
         item.answer = proposal.answer
-        item.workspaceAction = { task: proposal.task }
+        item.workspaceAction = { task: proposal.task, rounds: 0, autonomous: workspaceTool === 'auto' }
         if (mode === 'danger-full-access' && automatic(s)) await executeWorkspace(s, item, controller)
       }
     }

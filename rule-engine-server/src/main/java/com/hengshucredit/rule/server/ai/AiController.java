@@ -249,6 +249,10 @@ public class AiController {
                 throw new IllegalArgumentException("浏览器和终端请单独选择");
             turn.put("workspaceTool", workspaceTool);
             if ("browser".equals(workspaceTool)) turn.put("browserOrigins", capabilities.browserOrigins());
+            if ("auto".equals(workspaceTool)) {
+                turn.put("browserOrigins", capabilities.browserOrigins());
+                turn.put("terminalAvailable", capabilities.terminal());
+            }
         }
         turn.put("permissionMode",mode);
         turn.put("model",model);

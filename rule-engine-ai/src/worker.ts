@@ -17,8 +17,9 @@ type Turn = {
   skill?: string
   stream?: boolean
   permissionMode?: PermissionMode
-  workspaceTool?: 'browser' | 'terminal'
+  workspaceTool?: 'browser' | 'terminal' | 'auto'
   browserOrigins?: string[]
+  terminalAvailable?: boolean
 }
 const root = await mkdtemp(join(process.env.TIANSHU_AI_TEMP || tmpdir(), 'tianshu-ai-'))
 const sessionId = 'session-' + randomUUID().replaceAll('-', '')
@@ -78,14 +79,24 @@ async function execute(request: Turn) {
   progress(native ? '执行 DSH 命令' : '模型推理')
   const resources = JSON.stringify({ context, files, skill: extension, mcpResult: evidence })
   const selected = mode !== 'read-only' && !native && request.workspaceTool
+  const browserEnabled = selected === 'browser' || selected === 'auto' && Boolean(request.browserOrigins?.length)
+  const terminalEnabled = selected === 'terminal' || selected === 'auto' && request.terminalAvailable === true
+  const workspaceTitle = selected === 'auto'
+    ? [browserEnabled && '服务器浏览器', terminalEnabled && '隔离终端'].filter(Boolean).join('和')
+    : selected
   const instruction = !selected ? '' :
-    '本轮用户选用了' + (selected === 'browser'
-      ? '独立服务器浏览器。仅可访问 ' + JSON.stringify(request.browserOrigins) +
-        ' 中的一个来源，只能同源公开GET。提案格式 {"url":"完整网址","steps":[{"action":"click","selector":"CSS"}]}。' +
-        'steps最多12项，可空。支持click、fill（另带value字符串）、enter（文本框回车）、wait（可见）、scroll。不要输入凭据。'
-      : '隔离终端。提案格式 {"command":"完整脚本"}。Alpine /bin/sh，Python3标准库，无网、无挂载，每次新环境，20秒。' +
-        '将最多6个非空普通文件写入已存在的 out/，总计10 MiB。不要假设附件已挂载。') +
-    '若需要执行，只返回一个以 ```tianshu-' + selected + ' 开始的独立JSON代码块，前面简要说明目的。禁止自行执行或伪造回执。\n'
+    '本轮可使用的工作区工具是' + workspaceTitle + '。' +
+    (browserEnabled
+      ? '服务器浏览器仅可访问 ' + JSON.stringify(request.browserOrigins) +
+        ' 中的来源，使用同源 HTTP 请求读取或修改页面，不携带登录 Cookie，不上传下载文件，不登录或输入密码。' +
+        '提案格式 ```tianshu-browser 后接 JSON {"url":"完整网址","steps":[{"action":"click","selector":"CSS"}]}。' +
+        'steps最多12项，可用click、fill（另带value字符串）、enter、wait、scroll。'
+      : '') +
+    (terminalEnabled
+      ? '隔离终端提案格式 ```tianshu-terminal 后接 JSON {"command":"完整脚本"}。Alpine /bin/sh，Python3标准库，无网、无挂载，每次新环境，20秒。' +
+        '将最多6个非空普通文件写入已存在的 out/，总计10 MiB。不要假设附件已挂载。'
+      : '') +
+    '若需要执行，只返回一个独立JSON代码块，前面简要说明目的。禁止自行执行或伪造回执。\n'
   const content: SdkPromptContentBlock[] = [
     {
       type: 'text',

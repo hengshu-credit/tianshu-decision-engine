@@ -27,10 +27,23 @@ export async function browse({ url, steps = [] }, origins) {
     await context.route('**/*', async (route) => {
       const request = route.request()
       try {
-        if (++requests > 120 || !allowed(request.url()) || request.method() !== 'GET' ||
+        const method = request.method()
+        if (++requests > 120 || !allowed(request.url()) ||
+            !['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'].includes(method) ||
             request.frame() !== page.mainFrame() || remaining <= 0) throw Error('禁止访问')
+        const requestHeaders = Object.fromEntries(
+          Object.entries(request.headers()).filter(([name]) =>
+            !['cookie', 'authorization', 'proxy-authorization', 'host', 'content-length'].includes(name)),
+        )
+        const contentType = requestHeaders['content-type']?.toLowerCase() || ''
+        if (contentType.includes('multipart/form-data') || contentType.includes('application/octet-stream'))
+          throw Error('禁止文件传输')
+        const body = request.postDataBuffer()
+        if (body && body.length > 1 << 20) throw Error('请求内容过大')
         const signal = AbortSignal.any([stop.signal, AbortSignal.timeout(8000)])
-        const response = await fetch(request.url(), { redirect: 'manual', signal })
+        const response = await fetch(request.url(), {
+          method, headers: requestHeaders, body: body || undefined, redirect: 'manual', signal,
+        })
         if (response.status >= 300 && response.status < 400) {
           const next = new URL(response.headers.get('location'), request.url())
           if (!allowed(next.href)) throw Error('禁止跨站跳转')

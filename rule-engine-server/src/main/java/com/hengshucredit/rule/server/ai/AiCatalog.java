@@ -58,8 +58,11 @@ public final class AiCatalog {
     public record Config(List<Model> models, List<Tool> tools, Workspace workspace) {}
     public record Capabilities(Set<String> browserOrigins, boolean terminal) {
         void require(String kind, String mode) {
-            if (!("workspace-write".equals(mode) || "danger-full-access".equals(mode))
-                    || !("terminal".equals(kind) && terminal || "browser".equals(kind) && !browserOrigins.isEmpty()))
+            boolean allowed = "terminal".equals(kind) && terminal
+                    || "browser".equals(kind) && !browserOrigins.isEmpty()
+                    || "auto".equals(kind) && "danger-full-access".equals(mode)
+                    && (terminal || !browserOrigins.isEmpty());
+            if (!("workspace-write".equals(mode) || "danger-full-access".equals(mode)) || !allowed)
                 throw new ConsoleAccessDeniedException("当前账户或授权模式不允许使用此工具");
         }
     }

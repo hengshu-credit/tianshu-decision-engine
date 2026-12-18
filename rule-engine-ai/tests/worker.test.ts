@@ -215,6 +215,15 @@ test('真实 DSH 子进程执行多轮、计划命令与外部技能，MCP 调�
     assert.match(prompts.at(-1)!, /site\.example/)
     await run('生成压缩包', { permissionMode: 'workspace-write', workspaceTool: 'terminal' })
     assert.match(prompts.at(-1)!, /tianshu-terminal/)
+    await run('自行检查并修正', {
+      permissionMode: 'danger-full-access',
+      workspaceTool: 'auto',
+      browserOrigins: ['https://site.example'],
+      terminalAvailable: true,
+    })
+    assert.match(prompts.at(-1)!, /服务器浏览器和隔离终端/)
+    assert.match(prompts.at(-1)!, /tianshu-browser/)
+    assert.match(prompts.at(-1)!, /tianshu-terminal/)
     const read = await run('back to read only', { permissionMode: 'read-only' })
     assert.equal(read.answer, 'reviewed', JSON.stringify(read))
     await checkMode('read-only', 'ask')

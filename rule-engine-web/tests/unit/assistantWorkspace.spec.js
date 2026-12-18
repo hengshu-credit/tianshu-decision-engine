@@ -69,6 +69,7 @@ test('工作区写入须确认，完全访问只执行明确选中的完整提�
   await executeWorkspace(s, item)
   expect(runWorkspace).toHaveBeenCalledTimes(1)
   expect(item.workspaceAction.result.stdout).toBe('/tmp')
+  s.workspace.auto = false
   s.permissionMode = 'danger-full-access'
   for (const [tool, finish] of [['', 'completed'], ['terminal', 'cancelled'], ['terminal', 'completed']]) {
     s.text = '重试'
@@ -80,4 +81,32 @@ test('工作区写入须确认，完全访问只执行明确选中的完整提�
   expect(runWorkspace.mock.calls[1][0]).toEqual({
     conversation: s.conversation, permissionMode: 'danger-full-access', command: 'echo ok', kind: 'terminal',
   })
+})
+
+test('完全访问模式自动选择服务器浏览器并把回执交回模型继续理解', async () => {
+  const s = configure()
+  s.permissionMode = 'danger-full-access'
+  s.workspaceTool = ''
+  const fence = String.fromCharCode(96).repeat(3)
+  askAssistant
+    .mockResolvedValueOnce({
+      data: {
+        answer: '正在修改页面\n' + fence + 'tianshu-browser\n' +
+          '{"url":"https://example.org/","steps":[{"action":"fill","selector":"#title","value":"已更新"},{"action":"click","selector":"button.save"}]}\n' +
+          fence,
+        finish: 'completed',
+      },
+    })
+    .mockResolvedValueOnce({ data: { answer: '页面已修改并完成核对。', finish: 'completed' } })
+  runWorkspace.mockResolvedValueOnce({
+    data: { title: '示例', url: 'https://example.org/', text: '已更新', requests: 3, blocked: 0, screenshot: '' },
+  })
+  s.text = '打开页面并更新标题'
+  await send(s)
+  expect(askAssistant.mock.calls[0][9]).toBe('auto')
+  expect(runWorkspace).toHaveBeenCalledTimes(1)
+  expect(askAssistant).toHaveBeenCalledTimes(2)
+  expect(askAssistant.mock.calls[1][4]).toContain('已更新')
+  expect(s.messages).toHaveLength(2)
+  expect(s.messages.at(-1).answer).toContain('页面已修改')
 })

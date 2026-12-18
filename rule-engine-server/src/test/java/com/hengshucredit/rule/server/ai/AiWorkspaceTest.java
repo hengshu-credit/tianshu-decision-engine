@@ -28,6 +28,7 @@ public class AiWorkspaceTest {
         var denied = catalog.capabilities(new ConsoleProjectAccess.Scope(2L,Set.of(),Set.of()));
         var task = new AiWorkspace.Task("conversation", "workspace-write", "terminal", "echo hello", null, null);
         task.validate(terminal);
+        terminal.require("auto", "danger-full-access");
         assertThrows(ConsoleAccessDeniedException.class, () -> task.validate(denied));
         assertThrows(ConsoleAccessDeniedException.class, () -> task.validate(browser));
         assertThrows(ConsoleAccessDeniedException.class, () -> terminal.require("terminal","read-only"));
