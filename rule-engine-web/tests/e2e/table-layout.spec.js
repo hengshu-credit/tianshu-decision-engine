@@ -3,7 +3,7 @@ const { installDistRoutes } = require('./support/distRoutes.cjs')
 const { createOperationsApiData } = require('./support/operationsFixtures.cjs')
 const { DEFAULT_THEME_CONFIG } = require('../../src/theme/themeConfig.js')
 
-const listPages = ['project', 'rule', 'variable', 'list', 'datasource', 'datasource?tab=api', 'database', 'model', 'function', 'experiment', 'log', 'billing', 'account', 'approval']
+const listPages = ['project', 'rule', 'variable', 'list', 'datasource', 'datasource?tab=api', 'database', 'sftp/logs', 'model', 'function', 'experiment', 'log', 'billing', 'account', 'approval']
 
 function listData(route) {
   const apiData = createOperationsApiData()
@@ -17,6 +17,13 @@ function listData(route) {
   apiData.set('/api/rule/governance/requests/summary', { pendingCount: 1 })
   apiData.set('/api/rule/governance/requests', { records: [{ id: 1, requestNo: 'APPROVAL_001', resourceType: 'RULE', resourceName: '授信规则', action: 'UPDATE', status: 'PENDING', applicant: 'reviewer', createTime: '2026-09-07 10:00:00' }], total: 1 })
   apiData.set('/api/rule/sftp/list', { records: [], total: 0 })
+  if (route === 'sftp/logs') apiData.set('/api/rule/runtime-log/list', {
+    records: [{
+      id: 23, traceId: 'sftp-read-23', success: 1, actionType: 'SFTP_VARIABLE_READ',
+      targetRefId: 18, requestBody: JSON.stringify({ remotePath: '/reports/kyc/example.json' }),
+    }],
+    total: 1,
+  })
   return apiData
 }
 

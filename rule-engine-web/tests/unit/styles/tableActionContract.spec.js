@@ -14,6 +14,7 @@ const targetViews = [
   'src/views/model/ModelList.vue',
   'src/views/database/DatabaseList.vue',
   'src/views/datasource/DatasourceList.vue',
+  'src/views/sftp/SftpQueryLog.vue',
   'src/views/ruleList/ListLibrary.vue',
   'src/views/variable/VariableList.vue',
   'src/views/rule/RuleList.vue',
@@ -30,6 +31,8 @@ const expectedActionByLabel = {
   对比: 'compare',
   查询: 'inspect',
   查看: 'inspect',
+  预览: 'inspect',
+  目录: 'detail',
   权限调整: 'configure',
   测试: 'execute',
   版本: 'version',
@@ -63,6 +66,12 @@ const supportedActions = new Set([
 ])
 
 describe('管理列表操作按钮语义契约', () => {
+  test('SFTP 查询日志的行操作只使用两个字', () => {
+    const [buttons] = operationColumns('src/views/sftp/SftpQueryLog.vue')
+    expect(buttons.map(button => button.label)).toContain('预览')
+    for (const { label } of buttons) expect(label).toHaveLength(2)
+  })
+
   test.each(targetViews)('%s 的每个操作列按钮都声明统一操作语义', relativePath => {
     const columns = operationColumns(relativePath)
 

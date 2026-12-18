@@ -23,9 +23,11 @@
           <template v-else>{{ row[column.key] || '—' }}</template>
         </template>
       </el-table-column>
-      <el-table-column label="操作" width="90" fixed="right" align="center">
+      <el-table-column class-name="table-operation-column" :show-overflow-tooltip="false" label="操作"
+        :width="operationColumnWidth(['预览', '目录'])" fixed="right" align="left">
         <template #default="{ row }">
-          <el-button v-if="canPreview(row)" v-permission="{ code: downloadPermission(row), projectId: row.projectId }" link type="primary" size="small" @click="preview(row)">预览</el-button>
+          <el-button v-if="canPreview(row)" v-permission="{ code: downloadPermission(row), projectId: row.projectId }"
+            data-action="inspect" link type="primary" size="small" @click="preview(row)">预览</el-button>
           <span v-else>—</span>
         </template>
       </el-table-column>
@@ -37,6 +39,7 @@
 
 <script>
 import { DEFAULT_TABLE_PAGE_SIZE } from '@/constants/pagination'
+import { operationColumnWidth } from '@/utils/operationColumnWidth'
 import DismissibleGuidance from '@/components/common/DismissibleGuidance.vue'
 import ContentReference from '@/components/common/ContentReference.vue'
 import RouteTabLabel from '@/components/common/RouteTabLabel.vue'
@@ -63,6 +66,7 @@ export default {
   watch: { previewVisible: { flush: 'sync', handler(visible) { if (!visible) this.releasePreview() } } },
   beforeUnmount() { this.listRequestId++; this.releasePreview() },
   methods: {
+    operationColumnWidth,
     async load() {
       const requestId = ++this.listRequestId
       this.loading = true
