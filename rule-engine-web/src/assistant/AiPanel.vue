@@ -1244,7 +1244,7 @@ function startEdit(message) {
 function changeMessageVersion(message, delta) {
   if (busy.value || editingMessage.value) return
   const next = messageVersionIndex(message) + delta
-  if (switchMessageVersion(message, next)) nextTick(syncThreadPosition)
+  if (switchMessageVersion(s, message, next)) nextTick(syncThreadPosition)
 }
 async function copyAnchor(text) {
   try {

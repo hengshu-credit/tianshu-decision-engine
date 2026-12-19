@@ -16,7 +16,8 @@
   flex-direction: column;
   min-height: 0;
   height: 100%;
-  max-width: 1280px;
+  /* 全屏工作台由父级统一控制内容宽度，避免场景区与会话框错位。 */
+  max-width: none;
   margin: auto;
 }
 :is(.ts-scenarios, .ts-suggestions) button {
@@ -36,10 +37,10 @@
   padding: 16px 24px 12px;
 }
 .ts-scenarios .ts-scenes-tools.uiue-filter-toolbar {
-  display: flex;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
-  flex-wrap: wrap;
-  gap: 10px;
+  gap: 12px 16px;
   width: 100%;
   min-height: 0;
   padding: 0 0 12px;
@@ -47,37 +48,58 @@
   border: 0;
   box-shadow: none;
   background: transparent;
+  /* 下拉层在本地挂载，不能被通用搜索栏的 overflow:hidden 触发侧向翻转。 */
+  overflow: visible;
 }
 .ts-scenes-filter {
   display: flex;
   align-items: center;
-  margin-left: auto;
   gap: 8px;
+  justify-self: end;
 }
 .ts-scenes-tools input[type=search],
 .ts-scenes-tools .ts-scene-priority {
   display: block;
   min-width: 0;
-  height: 34px;
+  height: 36px;
   font: inherit;
   font-size: 13px;
 }
-.ts-scenes-tools .ts-scene-priority { width: 140px; }
+.ts-scenes-tools .ts-scene-priority {
+  width: 168px;
+  flex: 0 0 168px;
+}
 .ts-scenes-tools .ts-scene-priority .el-select__wrapper {
-  min-height: 34px;
+  min-height: 36px;
+  height: 36px;
+  padding-inline: 12px;
   border-radius: 8px;
   background: var(--tianshu-bg-surface);
   box-shadow: 0 0 0 1px var(--tianshu-border) inset;
   color: var(--question-ink);
 }
 .ts-scenes-tools input[type=search] {
-  width: min(420px, 100%);
-  flex: 0 1 420px;
+  width: min(100%, 560px);
+  padding: 0 12px;
+  border: 1px solid var(--tianshu-border);
+  border-radius: 8px;
+  outline: none;
+  background: var(--tianshu-bg-surface);
+  color: var(--question-ink);
+  box-shadow: 0 1px 2px color-mix(in srgb, var(--tianshu-shadow-color) 18%, transparent);
+  appearance: none;
 }
 .ts-scenes-tools input::placeholder { color: var(--tianshu-input-hint); }
+.ts-scenes-tools input:hover { border-color: var(--el-color-primary-light-3); }
 .ts-scenes-tools input:focus-visible {
-  outline: 2px solid var(--el-color-primary);
-  outline-offset: -1px;
+  border-color: var(--el-color-primary);
+  box-shadow: 0 0 0 2px var(--tianshu-focus-ring);
+}
+.ts-scenes-tools .ts-scene-priority .el-select__wrapper:hover {
+  box-shadow: 0 0 0 1px var(--el-color-primary-light-3) inset;
+}
+.ts-scenes-tools .ts-scene-priority .el-select__wrapper.is-focused {
+  box-shadow: 0 0 0 1px var(--el-color-primary) inset, 0 0 0 2px var(--tianshu-focus-ring);
 }
 .ts-scenes-top nav {
   display: flex;
@@ -220,6 +242,19 @@
     padding-block: 2px;
   }
 }
+@container (max-width: 560px) {
+  .ts-scenarios .ts-scenes-tools.uiue-filter-toolbar {
+    grid-template-columns: 1fr;
+  }
+  .ts-scenes-filter {
+    width: 100%;
+    justify-self: stretch;
+  }
+  .ts-scenes-filter .ts-scene-priority {
+    width: auto;
+    flex: 1 1 auto;
+  }
+}
 @container (max-width: 975px) {
   .ts-scenes-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .ts-scenes-top nav button { padding: 5px 8px; }
@@ -228,7 +263,7 @@
   .ts-scenes-top { padding: 12px; }
   .ts-scenes-list { padding: 2px 12px 12px; }
   .ts-scenes-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
-  .ts-scenes-tools input[type=search] { flex: 1 1 135px; }
+  .ts-scenes-tools input[type=search] { width: 100%; max-width: none; }
   .ts-scenes-top nav button { padding: 5px 6px; font-size: 12px; }
   .ts-scenes-top nav { gap: 2px; }
 }

@@ -507,7 +507,19 @@ function cloneMessageValue(value, seen = new WeakMap()) {
 }
 
 function messageSnapshot(message) {
-  return cloneMessageValue(message)
+  const snapshot = cloneMessageValue(message)
+  if (Array.isArray(message?._versions)) {
+    snapshot._versions = message._versions.map((record) => {
+      if (!record) return null
+      const value = record.message || record
+      return {
+        message: messageSnapshot(value),
+        tail: Array.isArray(record.tail) ? record.tail.map((item) => messageSnapshot(item)) : [],
+      }
+    })
+    snapshot._versionIndex = messageVersionIndex(message)
+  }
+  return snapshot
 }
 
 function replaceMessageState(target, state) {
@@ -515,10 +527,16 @@ function replaceMessageState(target, state) {
   Object.assign(target, cloneMessageValue(state))
 }
 
-function saveMessageVersion(message) {
+function messageTail(s, message) {
+  const index = s.messages.indexOf(message)
+  if (index < 0) return []
+  return s.messages.slice(index + 1).map((item) => messageSnapshot(item))
+}
+
+function saveMessageVersion(s, message) {
   if (!Array.isArray(message?._versions)) return
   const index = Number.isInteger(message._versionIndex) ? message._versionIndex : 0
-  message._versions[index] = messageSnapshot(message)
+  message._versions[index] = { message: messageSnapshot(message), tail: messageTail(s, message) }
 }
 
 export function messageVersionCount(message) {
@@ -530,16 +548,23 @@ export function messageVersionIndex(message) {
   return Math.min(Math.max(Number.isInteger(message._versionIndex) ? message._versionIndex : 0, 0), message._versions.length - 1)
 }
 
-export function switchMessageVersion(message, index) {
+export function switchMessageVersion(s, message, index) {
   if (messageVersionCount(message) < 2 || !Number.isInteger(index) || index < 0 || index >= message._versions.length)
     return false
   const current = messageVersionIndex(message)
   if (current === index) return true
-  saveMessageVersion(message)
-  const target = message._versions[index]
-  if (!target) return false
+  saveMessageVersion(s, message)
+  const record = message._versions[index]
+  if (!record) return false
+  const target = record.message || record
   replaceMessageState(message, target)
   message._versionIndex = index
+  const position = s.messages.indexOf(message)
+  if (position >= 0) {
+    s.messages.splice(position + 1)
+    const tail = Array.isArray(record.tail) ? record.tail.map((item) => reactive(cloneMessageValue(item))) : []
+    s.messages.push(...tail)
+  }
   return true
 }
 
@@ -548,7 +573,7 @@ function replaceEditedMessage(s, target, next) {
   if (index < 0) throw Error('原问题已不在当前会话中，请重新打开会话')
   const versions = Array.isArray(target._versions) ? target._versions : [messageSnapshot(target)]
   const current = messageVersionIndex({ _versions: versions, _versionIndex: target._versionIndex })
-  versions[current] = messageSnapshot(target)
+  versions[current] = { message: messageSnapshot(target), tail: messageTail(s, target) }
   versions.push(null)
   const nextIndex = versions.length - 1
   s.messages.splice(index + 1)
@@ -742,7 +767,7 @@ export async function send(s, context, token, clientTool, evidence, editTarget =
   } finally {
     clearTimeout(timer)
     item.pending = false
-    saveMessageVersion(item)
+    saveMessageVersion(s, item)
     if (s.controller === controller && !controller.signal.aborted) s.controller = null
   }
 }

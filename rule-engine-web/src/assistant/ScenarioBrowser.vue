@@ -10,8 +10,16 @@
           @keydown.esc.stop="query = ''"
         />
         <div class="ts-scenes-filter">
-          <el-select v-model="priority" aria-label="场景优先级" :teleported="false" size="small" class="ts-scene-priority">
-            <el-option label="全部优先级" value="" />
+          <el-select
+            v-model="priority"
+            aria-label="场景优先级"
+            placeholder="全部优先级"
+            :teleported="false"
+            placement="bottom-end"
+            size="small"
+            class="ts-scene-priority"
+          >
+            <el-option label="全部优先级" value="ALL" />
             <el-option v-for="p in ['P0', 'P1', 'P2']" :key="p" :label="p" :value="p" />
           </el-select>
           <button v-if="compact" type="button" @click="browsing = false">返回推荐</button>
@@ -90,12 +98,12 @@ const props = defineProps({
 })
 const emit = defineEmits(['choose'])
 const query = ref('')
-const priority = ref('')
+const priority = ref('ALL')
 const theme = ref('全部')
 const list = ref()
 const browsing = ref(false)
 const offset = ref(0)
-const matching = computed(() => filterScenarios(query.value, priority.value))
+const matching = computed(() => filterScenarios(query.value, priority.value === 'ALL' ? '' : priority.value))
 const counts = computed(() => {
   const result = Object.fromEntries(['全部', ...Object.keys(themes)].map((label) => [label, 0]))
   for (const group of matching.value) {
@@ -123,7 +131,7 @@ watch(
 )
 function reset() {
   query.value = ''
-  priority.value = ''
+  priority.value = 'ALL'
   theme.value = '全部'
 }
 function select(question) {
