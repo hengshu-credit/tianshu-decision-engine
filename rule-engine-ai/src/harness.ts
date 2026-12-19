@@ -55,7 +55,9 @@ export async function startHarness(config: Model, root: string, mode: Permission
       '任意UTF-8文本用 file:文件名，正文是完整原文。Excel、Word、PPT 用 file-office:文件名.xlsx（或.docx、.pptx），' +
       '正文为JSON数组，例如[{"type":"heading","text":"概览"},{"type":"paragraph","text":"说明"},{"type":"table","rows":[["列名"],["值"]]}]。' +
       '任意其他格式可用 file-base64:文件名，正文仅标准Base64原始字节。不要伪造二进制或把源码改后缀。复杂二进制建议用户选用隔离终端。' +
-      '不声称已保存到磁盘。只有本轮明确选用服务器浏览器或隔离终端才可提出操作，操作提案不等于执行结果。',
+      '不声称已保存到磁盘。插件管理使用原生 plugin_manager，先列出精确条目再操作。安装包可能执行宿主构建脚本，' +
+      '只有用户明确批准对应脚本后才可传 approvedBuilds。只有用户明确接受指定插件与 DSH 版本的崩溃和数据丢失风险后，' +
+      '才可设置版本豁免。只有本轮明确选用服务器浏览器或隔离终端才可提出操作，操作提案不等于执行结果。',
     TIANSHU_MODEL_KEY: config.token,
   }
   for (const key of [
@@ -84,6 +86,18 @@ export async function startHarness(config: Model, root: string, mode: Permission
         },
         { id: 'attachment-local', name: '@deepseek-ai/dsh-attachment-local' },
         { id: 'file-reference-local', name: '@deepseek-ai/dsh-file-reference-local' },
+        {
+          id: 'plugin-manager',
+          name: '@deepseek-ai/dsh-plugin-manager',
+          config: {
+            pnpmCommand: 'pnpm',
+            outputBytes: 16_384,
+            lockWaitMs: 120_000,
+            inspectTimeoutMs: 20_000,
+            idleTimeoutMs: 600_000,
+          },
+        },
+        { id: 'tool-plugin-manager', name: '@deepseek-ai/dsh-plugin-manager/tools' },
         {
           id: 'web',
           name: '@deepseek-ai/dsh-web',
