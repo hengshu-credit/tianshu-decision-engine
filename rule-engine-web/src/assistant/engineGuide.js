@@ -20,9 +20,12 @@ export function canUseTool(s, tool) {
     (isQuery(tool) || (!s.planning && ['workspace-write', 'danger-full-access'].includes(s.permissionMode)))
 }
 export function proposalTools(s, skill) {
-  if (!skill?.startsWith('builtin/') || s.settings.disabledSkills.includes(skill)) return []
+  if (!s.settings.builtinMcp) return []
+  if (!skill) return s.tools.filter((t) => t.engine && canUseTool(s, t))
+  if (!skill.startsWith('builtin/') || s.settings.disabledSkills.includes(skill)) return []
   const spec = s.builtins.find((b) => 'builtin/' + b.id === skill)
   if (!spec) return []
+  if (spec.id === 'engine-guide') return s.tools.filter((t) => t.engine && canUseTool(s, t))
   // 与 EngineGuide.prompt 一致，仅接受本次技能下发的工具。
   const names = new Set([...(spec.tools || []), 'resource_find', 'prepare_ledger'])
   return s.tools.filter((t) => t.engine && names.has(t.tool) && canUseTool(s, t))

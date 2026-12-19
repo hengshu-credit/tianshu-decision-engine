@@ -239,7 +239,7 @@ const props = defineProps({ action: { type: Object, required: true } })
 const emit = defineEmits(['follow', 'append'])
 const s = assistant()
 const tool = computed(
-  () => s.tools.find((t) => t.engine && t.tool === props.action.tool && canUseTool(s, t)),
+  () => s.tools.find((t) => t.engine && t.tool === props.action.tool && (canUseTool(s, t) || props.action.automatic)),
 )
 const ledger = computed(() => s.tools.some((t) => t.engine && t.tool === 'prepare_ledger'))
 const title = computed(() => tool.value?.label || props.action.tool)

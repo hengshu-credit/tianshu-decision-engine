@@ -444,6 +444,21 @@
 .ts-ai-chat .editor textarea::placeholder { color: var(--tianshu-input-hint); }
 .ts-ai-chat .ts-editor-actions { gap: 12px; }
 .ts-ai-chat .ts-command-group { gap: 12px; }
+.ts-ai-chat .ts-mcp-auto-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 30px;
+  padding: 5px 9px;
+  border: 1px solid var(--tianshu-border-subtle);
+  border-radius: 8px;
+  color: var(--tianshu-text-secondary);
+  background: var(--tianshu-bg-muted);
+  font-size: 13px;
+  line-height: 1.2;
+  white-space: nowrap;
+}
+.ts-ai-chat .ts-mcp-auto-status .el-icon { margin: 0; color: var(--tianshu-primary-text); }
 .ts-ai-chat .ts-send-group {
   display: flex;
   align-items: center;
@@ -474,6 +489,21 @@
 .ts-ai-chat .el-button .el-icon { margin-right: 4px; }
 .ts-ai-chat .el-button.send .el-icon { font-size: 16px; }
 .ts-ai-chat .quick { gap: 5px 10px; }
+.ts-ai-chat .quick > button:not(.el-button),
+.ts-ai-chat .quick .ts-picker-actions,
+.ts-ai-chat .quick .ts-page-toggle {
+  min-height: 32px;
+}
+.ts-ai-chat .quick .ts-picker-actions {
+  align-items: stretch;
+  min-height: 32px;
+  border: 1px solid transparent;
+}
+.ts-ai-chat .quick .ts-picker-actions > button { min-height: 30px; }
+.ts-ai-chat .quick .ts-page-toggle {
+  height: 32px;
+  padding-block: 5px;
+}
 .ts-ai-chat .ts-picker-actions {
   gap: 0;
   background: var(--tianshu-primary-soft-bg);
@@ -565,7 +595,24 @@
   color: var(--tianshu-primary-text);
   background: var(--tianshu-primary-soft-bg);
 }
-.ts-ai-chat .tags:not(:empty) { padding-bottom: 8px; }
+.ts-ai-chat .ts-compose-selection {
+  align-items: center;
+  row-gap: 6px;
+}
+.ts-ai-chat .ts-compose-selection.has-selection {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--tianshu-border-subtle);
+}
+.ts-ai-chat .ts-compose-selection > .el-tag,
+.ts-ai-chat .ts-compose-selection > .ts-selected,
+.ts-ai-chat .ts-compose-selection > .ts-ref-count {
+  min-height: 30px;
+}
+.ts-ai-chat .ts-compose-selection > .el-tag {
+  display: inline-flex;
+  align-items: center;
+}
 .ts-ai-chat .tags > * { max-width: 100%; }
 .ts-file-view { background: transparent; color: inherit; border: 0; font: inherit; padding: 0; cursor: pointer; }
 .ts-file-picture { display: block; margin: auto; max-width: 100%; max-height: 58vh; }

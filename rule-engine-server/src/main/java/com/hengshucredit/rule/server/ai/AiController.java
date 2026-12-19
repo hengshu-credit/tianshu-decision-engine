@@ -335,6 +335,9 @@ public class AiController {
             attachments.add(definition);
             skill=definition.name();
         }
+        if ((chat.skill()==null || "builtin/engine-guide".equals(chat.skill()))
+                && "true".equals(request.getParameter("engineTools")))
+            turn.put("engineGuide", EngineGuide.prompt(access.current(), mode));
         turn.put("skill",skill);
         turn.put("tool",tool);
         turn.put("arguments",tool == null ? Map.of() : tool.arguments(chat.arguments()));

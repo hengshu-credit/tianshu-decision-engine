@@ -113,12 +113,32 @@ final class EngineGuide {
             case "danger-full-access" -> "完全访问模式，控制台会自动执行本轮操作，无需询问。仅完成用户明确要求的任务，禁止扩大范围。收到回执后仅在任务仍有必要步骤时继续，否则总结结果。";
             default -> throw new IllegalArgumentException("不支持的助手权限模式");
         }).append('\n');
-        var tools=new LinkedHashSet<>(skill.tools());
+        // 未指定具体技能时由助手按问题自动选择能力。引擎配置向导作为默认入口也需要看到完整的只读目录，
+        // 否则模型只能在少数示例工具中猜测，容易生成无法满足参数约束的 MCP 调用。
+        var tools="engine-guide".equals(skill.id())
+                ? new LinkedHashSet<>(visible(scope).stream().map(Tool::name).toList())
+                : new LinkedHashSet<>(skill.tools());
         tools.add("resource_find");
         tools.add("prepare_ledger");
         for(var tool:visible(scope)) if(tools.contains(tool.name())
                 && (!"read-only".equals(mode) || Set.of("read","inspect").contains(tool.mode())))
             text.append(tool.name()).append(" (").append(tool.description()).append(") ").append(tool.example()).append('\n');
+        return text.toString();
+    }
+
+    /** 没有显式 Skill 时给助手使用的自动能力目录。 */
+    static String prompt(ConsoleProjectAccess.Scope scope,String mode) {
+        var text=new StringBuilder(PROCEDURE);
+        text.append(switch(mode) {
+            case "read-only" -> "只读模式，仅可查询和分析，禁止提出写操作。";
+            case "workspace-write" -> "工作区写入模式，变更需用户预览并确认。";
+            case "danger-full-access" -> "完全访问模式，控制台会自动执行本轮操作，无需询问。仅完成用户明确要求的任务，禁止扩大范围。收到回执后仅在任务仍有必要步骤时继续，否则总结结果。";
+            default -> throw new IllegalArgumentException("不支持的助手权限模式");
+        }).append('\n');
+        text.append("本轮没有指定 Skill。根据用户问题从下列天枢 MCP 能力中选择最少的一项，只有在已有真实 ID、时间或其他必要参数时才提出调用；缺少参数就先询问，不得填入 0、aaa 或其他占位值。\n");
+        for(var tool:visible(scope))
+            if (!"read-only".equals(mode) || Set.of("read","inspect").contains(tool.mode()))
+                text.append(tool.name()).append(" (").append(tool.description()).append(") ").append(tool.example()).append('\n');
         return text.toString();
     }
     private static Handbook load() {

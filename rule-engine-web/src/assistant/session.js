@@ -14,7 +14,7 @@ import { getCurrentUser, hasPermission } from '@/security/permissionState'
 import { aiOptions, aiLibrary, aiStatus, askAssistant, runWorkspace, stopChat, saveTurnChange } from '@/api/assistant'
 import { automaticWorkspaceTool, canExecute, workspaceLabels, workspaceProposal, workspaceTask } from './workspaceTools'
 import { engineService, mcpRequest } from './mcp'
-import { automatic, matchGuide, parseProposal, proposalTools } from './engineGuide'
+import { automatic, isQuery, matchGuide, parseProposal, proposalTools } from './engineGuide'
 
 export const AI_PERMISSION = 'account:ai-use'
 export const allowed = () => Boolean(getCurrentUser()?.userId && hasPermission(AI_PERMISSION))
@@ -47,7 +47,6 @@ export const commands = [
   ['/attach', '上传本地附件'],
   ['/sftp', '引用有权读取的 SFTP 文件'],
   ['/skill', '选择技能库或附件中的技能'],
-  ['/mcp', '选择已授权工具'],
   ['/stop', '停止当前会话'],
 ]
 const fresh = () => ({
@@ -535,7 +534,7 @@ export async function send(s, context, token, clientTool, evidence) {
     tool: clientTool ? null : s.tool || null,
     arguments: args,
   }
-  const tools = proposalTools(s, payload.skill)
+  const tools = text.startsWith('/') ? [] : proposalTools(s, payload.skill)
   const controller = new AbortController()
   const item = reactive({
     turnId: randomId(),
@@ -658,7 +657,7 @@ export async function send(s, context, token, clientTool, evidence) {
       if (proposal) {
         item.answer = proposal.answer
         item.engineAction = { tool: proposal.tool, args: proposal.args, turnId: item.turnId }
-        if (mode === 'danger-full-access' && automatic(s))
+        if (isQuery(proposalTools(s, payload.skill).find((t) => t.tool === proposal.tool)) || (mode === 'danger-full-access' && automatic(s)))
           await runAutomatic(s, item, payload, controller)
       }
     }
@@ -679,11 +678,13 @@ async function runAutomatic(s, first, payload, controller) {
   const seen = new Set()
   let item = first
   const current = () => store === s && s.controller === controller && !signal.aborted && allowed() &&
-    automatic(s) && !s.archived && s.conversation === payload.conversation && s.model === payload.model
+    !s.archived && s.conversation === payload.conversation && s.model === payload.model &&
+    (automatic(s) || isQuery(s.tools.find((tool) => tool.tool === item.engineAction?.tool)))
   while (current()) {
     const action = item.engineAction
     const tools = proposalTools(s, payload.skill)
     const tool = tools.find((t) => t.tool === action.tool)
+    action.automatic = true
     const guard = () => {
       if (!current() || !tool || !proposalTools(s, payload.skill).includes(tool) || item.engineAction !== action)
         throw Error('身份、会话或授权已变化，已停止执行')

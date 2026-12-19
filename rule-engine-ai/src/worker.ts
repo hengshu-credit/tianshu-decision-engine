@@ -17,6 +17,7 @@ type Turn = {
   tool?: Tool
   arguments?: Record<string, unknown>
   skill?: string
+  engineGuide?: string
   stream?: boolean
   permissionMode?: PermissionMode
   workspaceTool?: 'browser' | 'terminal' | 'auto'
@@ -56,6 +57,7 @@ async function execute(request: Turn) {
   const pluginRequest = request.pluginManager
   const native = /^\/(compact|压缩|plan|计划|goal|目标)(?:\s|$)/.test(text)
   const inputAttachments = attachments ?? []
+  const engineGuide = request.engineGuide?.trim() || ''
   if (!pluginRequest) {
     if (text.startsWith('/') && !native) throw Error('command')
     if (native && (skill || tool || inputAttachments.length)) throw Error('command')
@@ -108,7 +110,7 @@ async function execute(request: Turn) {
   const workspaceTitle = selected === 'auto'
     ? [browserEnabled && '服务器浏览器', terminalEnabled && '隔离终端'].filter(Boolean).join('和')
     : selected
-  const instruction = !selected ? '' :
+  const instruction = engineGuide + (!selected ? '' :
     '本轮可使用的工作区工具是' + workspaceTitle + '。' +
     (browserEnabled
       ? '服务器浏览器仅可访问 ' + JSON.stringify(request.browserOrigins) +
@@ -122,7 +124,7 @@ async function execute(request: Turn) {
       ? '隔离终端提案格式 ```tianshu-terminal 后接 JSON {"command":"完整脚本"}。Alpine /bin/sh，Python3标准库，无网、无挂载，每次新环境，20秒。' +
         '将最多6个非空普通文件写入已存在的 out/，总计10 MiB。不要假设附件已挂载。'
       : '') +
-    '若需要执行，只返回一个独立JSON代码块，前面简要说明目的。禁止自行执行或伪造回执。\n'
+    '若需要执行，只返回一个独立JSON代码块，前面简要说明目的。禁止自行执行或伪造回执。\n')
   const content: SdkPromptContentBlock[] = [
     {
       type: 'text',

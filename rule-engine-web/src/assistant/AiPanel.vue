@@ -243,7 +243,7 @@
           v-else
           ref="compose"
           class="compose"
-          :style="composerHeight ? { '--ts-compose-height': composerHeight + 'px' } : undefined"
+          :style="composerResized && composerHeight ? { '--ts-compose-height': composerHeight + 'px' } : undefined"
         >
           <div v-if="atCandidates.length" class="commands ts-file-references" role="listbox" aria-label="文件引用">
             <button
@@ -324,7 +324,7 @@
                 <small v-if="metadata">签发方 {{ metadata.issuer }}，发送时将打开授权窗口</small>
               </template>
             </div>
-            <div class="actions tags">
+            <div class="actions tags ts-compose-selection" :class="{ 'has-selection': hasComposerSelection }">
               <el-tag v-if="s.receipt" closable @close="s.receipt = null"
                 >{{ s.receipt.workspace ? '工具' : '引擎' }}回执 · {{ s.receipt.title }}</el-tag
               >
@@ -480,9 +480,13 @@
                     @click="skills"
                     >Skills</el-button
                   >
-                  <el-button link v-if="enabledTools.length" :disabled="busy" @click="mode = 'MCP 工具'"
-                    >MCP</el-button
+                  <span
+                    v-if="enabledTools.length"
+                    class="ts-mcp-auto-status"
+                    title="发送后由助手根据问题自动选择可用的天枢 MCP 能力"
                   >
+                    <app-icon name="Connection" aria-hidden="true" />MCP 自动
+                  </span>
                 </div>
                 <div class="ts-send-group">
                   <button
@@ -598,26 +602,6 @@
           }}</el-button>
         </template>
       </template>
-      <template v-else-if="mode === 'MCP 工具'">
-        <p>天枢工具按当前账户和会话授权模式执行，外部工具限只读。</p>
-        <input class="ts-kit-search" type="search" v-model="toolQuery" placeholder="搜索工具、资源或操作" />
-        <div class="ts-page-options ts-tool-filter">
-          <button
-            v-for="name in ['全部', '查询', '配置', '测试与审批', '迁移', '外部']"
-            :key="name"
-            :aria-pressed="group === name"
-            @click="group = name"
-          >
-            {{ name }}
-          </button>
-        </div>
-        <div class="ts-page-options">
-          <button v-for="tool in matchingTools" :key="tool.id" :title="tool.tool" @click="setTool(tool)">
-            {{ tool.engine ? '天枢 · ' : '' }}{{ tool.label || tool.id + ' · ' + tool.tool }}
-            {{ tool.oauth ? '· OAuth' : '' }}
-          </button>
-        </div>
-      </template>
       <template v-else>
         <p>服务器浏览器和隔离终端需单独授权。可选择工具后输入任务，也可在命令后直接填写网址或脚本。</p>
         <p v-for="[cmd, desc] in commands" :key="cmd">
@@ -675,7 +659,7 @@ import {
 import { discoverOAuth, oauthToken } from './oauth.js'
 import { listSessions, markSessionRun } from './sessions'
 import { engineService, mcpRequest } from './mcp.js'
-import { argumentTemplate, automatic, canUseTool } from './engineGuide'
+import { automatic, canUseTool } from './engineGuide'
 import { browserOrigins, canExecute, externalNetworkAvailable, workspaceLabels } from './workspaceTools'
 import WorkspaceAction from './WorkspaceAction.vue'
 const EngineAction = defineAsyncComponent(() => import('./EngineAction.vue'))
@@ -769,6 +753,7 @@ const chatContent = ref()
 const compose = ref()
 const composerHeight = ref(0)
 const composerMinHeight = ref(0)
+const composerResized = ref(false)
 const composerResize = ref(null)
 const input = ref(),
   thread = ref(),
@@ -798,6 +783,9 @@ const bearer = ref('')
 const librarySkills = computed(() => skillChoices(s))
 const skillLabel = computed(
   () => librarySkills.value.find((skill) => skill.key === (s.skill || suggestedSkill(s)))?.name || s.skill,
+)
+const hasComposerSelection = computed(() =>
+  Boolean(s.receipt || links.value.length || s.files.length || s.refs.length || skillLabel.value),
 )
 const skillFiles = computed(() => s.files.filter((f) => f.name.toLowerCase().endsWith('.md')))
 const busy = computed(() => Boolean(s.engineBusy || s.controller || authorizing.value || s.historyPending))
@@ -839,31 +827,13 @@ const composerMaxHeight = computed(() => {
   const available = chatContent.value?.clientHeight || (typeof window === 'undefined' ? 720 : window.innerHeight)
   return Math.max(composerMinHeight.value, Math.min(720, Math.round(available * 0.8)))
 })
-const toolQuery = ref(''),
-  group = ref('全部')
+const toolQuery = ref('')
 watch(mode, () => {
   toolQuery.value = ''
-  group.value = '全部'
 })
 const matchesText = (...parts) => parts.join(' ').toLowerCase().includes(toolQuery.value.trim().toLowerCase())
 const matchingSkills = computed(() =>
   librarySkills.value.filter((t) => matchesText(t.name, t.description, ...(t.keywords || []))),
-)
-const matchingTools = computed(() =>
-  enabledTools.value.filter((t) => {
-    const category = !t.engine
-      ? '外部'
-      : {
-          read: '查询',
-          inspect: '查询',
-          import: '迁移',
-          export: '迁移',
-          test: '测试与审批',
-          submit: '测试与审批',
-          review: '测试与审批',
-        }[t.mode] || '配置'
-    return (group.value === '全部' || category === group.value) && matchesText(t.label, t.id, t.tool)
-  }),
 )
 async function returnToSide() {
   if (s.source && !(await router.push(s.source.fullPath)) && s === assistant() && allowed()) s.drawer = true
@@ -901,7 +871,6 @@ const matches = computed(() => {
     ([cmd]) =>
       (selecting.value || (cmd.startsWith(s.text) && cmd !== s.text)) &&
       (cmd !== '/skill' || s.settings.skills || librarySkills.value.length) &&
-      (cmd !== '/mcp' || enabledTools.value.length) &&
       (!['/browser', '/terminal'].includes(cmd) || canExecute(s, cmd.slice(1))) &&
       (cmd !== '/sftp' || canRead.value),
   )
@@ -965,15 +934,26 @@ function selectAtCandidate(candidate) {
 }
 function setComposerHeight(height) {
   if (!composerMinHeight.value) return
+  const box = compose.value?.querySelector('.ts-composer-box')
+  const style = compose.value ? getComputedStyle(compose.value) : null
+  const padding = style
+    ? Number.parseFloat(style.paddingTop || '0') + Number.parseFloat(style.paddingBottom || '0')
+    : 0
+  const contentHeight = box ? Math.ceil(box.scrollHeight + padding) : composerMinHeight.value
+  const minimum = Math.max(composerMinHeight.value, contentHeight)
+  composerResized.value = true
   composerHeight.value = Math.min(
     composerMaxHeight.value,
-    Math.max(composerMinHeight.value, Math.round(height)),
+    Math.max(minimum, Math.round(height)),
   )
 }
 function startComposerResize(event) {
   if (event.button !== 0 || !event.isPrimary || !composerHeight.value) return
+  const currentHeight = Math.ceil(compose.value?.getBoundingClientRect().height || composerHeight.value)
+  composerResized.value = true
+  composerHeight.value = currentHeight
   event.currentTarget.setPointerCapture(event.pointerId)
-  composerResize.value = { id: event.pointerId, top: event.clientY, height: composerHeight.value }
+  composerResize.value = { id: event.pointerId, top: event.clientY, height: currentHeight }
 }
 function resizeComposer(event) {
   if (composerResize.value?.id !== event.pointerId) return
@@ -1130,17 +1110,6 @@ function inspectOnly() {
     ElMessage.warning('请填写有效的 JSON 参数')
   }
 }
-function setTool(tool) {
-  if (s.workspaceTool) return ElMessage.warning('请先移除当前工作区工具')
-  const args = argumentTemplate(tool, context.value)
-  mode.value = ''
-  if (tool.engine && (!s.model || (tool.mode && tool.mode !== 'read'))) {
-    localAction({ tool: tool.tool, args })
-    return
-  }
-  s.tool = tool.id
-  s.args = JSON.stringify(args)
-}
 async function discover() {
   try {
     const tool = selectedTool.value
@@ -1179,6 +1148,7 @@ watch(
     metadata.value = null
     clientId.value = ''
     scope.value = ''
+    composerResized.value = false
     threadAtBottom.value = true
     activeConversationIndex.value = null
     hoveredAnchorIndex.value = null
@@ -1436,16 +1406,12 @@ async function submit() {
     '/sftp': files,
     '/attach': () => filePicker.value.click(),
     '/skill': skills,
-    '/mcp': () => {
-      mode.value = 'MCP 工具'
-    },
     '/permission': () => permissions.value?.open(),
   }
   if (Object.hasOwn(local, cmd)) {
     if (cmd === '/skill' && !s.settings.skills && !librarySkills.value.length)
       return ElMessage.info('请先在助手设置中开启技能')
     if (cmd === '/sftp' && !canRead.value) return ElMessage.warning('当前账户没有 SFTP 读取权限')
-    if (cmd === '/mcp' && !enabledTools.value.length) return ElMessage.info('没有可用的授权工具')
     s.text = ''
     await local[cmd]()
     return
