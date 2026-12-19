@@ -981,12 +981,20 @@ function finishComposerResize() {
 function syncThreadPosition() {
   const panel = chatContent.value
   if (!panel) return
-  if (panel.scrollTop > threadScrollTop.value + 1) threadScrollDirection.value = 'down'
+  const atTop = panel.scrollTop <= 32
+  const atBottom = panel.scrollHeight - panel.scrollTop - panel.clientHeight <= 32
+  if (atTop) threadScrollDirection.value = 'down'
+  else if (atBottom) threadScrollDirection.value = 'up'
+  else if (panel.scrollTop > threadScrollTop.value + 1) threadScrollDirection.value = 'down'
   else if (panel.scrollTop < threadScrollTop.value - 1) threadScrollDirection.value = 'up'
   threadScrollTop.value = panel.scrollTop
-  threadAtBottom.value = panel.scrollHeight - panel.scrollTop - panel.clientHeight <= 32
+  threadAtBottom.value = atBottom
   if (!conversationAnchors.value.length) {
     activeConversationIndex.value = null
+    return
+  }
+  if (atBottom) {
+    activeConversationIndex.value = conversationAnchors.value.at(-1).index
     return
   }
   const panelTop = panel.getBoundingClientRect().top
@@ -1002,6 +1010,7 @@ function jumpToMessage(index) {
   const panel = chatContent.value
   const article = panel?.querySelector(`[data-message-index="${index}"]`)
   if (!panel || !article) return
+  hideAnchorTooltip()
   activeConversationIndex.value = index
   const panelRect = panel.getBoundingClientRect()
   const articleRect = article.getBoundingClientRect()
@@ -1020,7 +1029,11 @@ function scheduleHideAnchorTooltip() {
   clearTimeout(anchorTooltipTimer)
   anchorTooltipTimer = setTimeout(() => {
     hoveredAnchorIndex.value = null
-  }, 180)
+  }, 120)
+}
+function hideAnchorTooltip() {
+  clearTimeout(anchorTooltipTimer)
+  hoveredAnchorIndex.value = null
 }
 async function copyAnchor(text) {
   try {
@@ -1044,7 +1057,7 @@ async function copyAnchor(text) {
 function jumpThread(position) {
   const panel = chatContent.value
   if (!panel) return
-  threadScrollDirection.value = position === 'top' ? 'up' : 'down'
+  threadScrollDirection.value = position === 'top' ? 'down' : 'up'
   panel.scrollTo({ top: position === 'top' ? 0 : panel.scrollHeight, behavior: 'auto' })
   syncThreadPosition()
 }

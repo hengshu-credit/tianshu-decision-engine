@@ -199,11 +199,19 @@
   border-radius: 50%;
   background: var(--tianshu-border-strong);
   box-shadow: 0 0 0 3px var(--tianshu-bg-surface);
-  transition: width 160ms ease, height 160ms ease, background 160ms ease, transform 160ms ease;
+  transition: width 120ms ease, height 120ms ease, background-color 120ms ease, box-shadow 120ms ease, transform 120ms ease;
 }
-.ts-ai-chat .ts-conversation-anchor:is(:hover, :focus-visible, .active)::before {
-  width: 16px;
-  height: 12px;
+.ts-ai-chat .ts-conversation-anchor:is(:hover, :focus-visible):not(.active)::before {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--el-color-primary);
+  box-shadow: 0 0 0 3px var(--tianshu-bg-surface), 0 0 0 5px color-mix(in srgb, var(--el-color-primary) 22%, transparent);
+  transform: none;
+}
+.ts-ai-chat .ts-conversation-anchor.active::before {
+  width: 14px;
+  height: 11px;
   border-radius: 2px;
   background: var(--el-color-primary);
   clip-path: polygon(0 100%, 24% 38%, 44% 68%, 68% 0, 100% 100%);
