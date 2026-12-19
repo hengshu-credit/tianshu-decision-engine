@@ -1,6 +1,5 @@
 const { expect, test } = require('@playwright/test')
 const { installDistRoutes } = require('./support/distRoutes.cjs')
-const { platformResponse } = require('./support/platformResponse.cjs')
 const { DEFAULT_THEME_CONFIG } = require('../../src/theme/themeConfig.js')
 
 const origin = process.env.E2E_DEV_BASE_URL || 'http://tianshu.local'

@@ -12,7 +12,7 @@ export async function browse({ url, steps = [], permissionMode }, origins) {
   }
   if (!allowed(url) || !Array.isArray(steps) || steps.length > 12) throw Error('来源或步骤未获授权')
   const browser = await chromium.launch({
-    chromiumSandbox: true,
+    chromiumSandbox: typeof process.getuid !== 'function' || process.getuid() !== 0,
     proxy: { server: 'http://127.0.0.1:1', bypass: '<-loopback>' },
     args: ['--force-webrtc-ip-handling-policy=disable_non_proxied_udp', '--disable-background-networking'],
   })
