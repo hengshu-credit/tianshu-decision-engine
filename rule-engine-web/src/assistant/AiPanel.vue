@@ -238,7 +238,22 @@
           class="compose"
           :style="composerHeight ? { '--ts-compose-height': composerHeight + 'px' } : undefined"
         >
-          <div v-if="matches.length" class="commands" role="listbox" aria-label="快捷命令">
+          <div v-if="atCandidates.length" class="commands ts-file-references" role="listbox" aria-label="文件引用">
+            <button
+              v-for="(candidate, index) in atCandidates"
+              :key="candidate.path"
+              type="button"
+              :class="{ active: index === atCursor }"
+              role="option"
+              :aria-selected="index === atCursor"
+              @mousedown.prevent
+              @click="selectAtCandidate(candidate)"
+            >
+              <b><app-icon :name="candidate.kind === 'directory' ? 'Folder' : 'Document'" />@{{ candidate.path }}</b>
+              <span>{{ candidate.label }}</span>
+            </button>
+          </div>
+          <div v-else-if="matches.length" class="commands" role="listbox" aria-label="快捷命令">
             <button
               v-for="([cmd, desc], i) in matches"
               :key="cmd"
@@ -463,6 +478,7 @@
                     ? '输入问题或 / 命令，Shift + Enter 换行'
                     : '输入问题或 / 命令，Ctrl + Enter 发送'
                 "
+                @input="syncAtToken"
                 @keydown="keydown"
               />
               <div class="actions ts-editor-actions">
@@ -789,6 +805,29 @@ const conversationAnchors = computed(() =>
     .filter(Boolean),
 )
 const threadNavigationVisible = computed(() => s.messages.length > 0)
+const atToken = ref(null)
+const atCursor = ref(0)
+function mentionPath(file) {
+  const ref = file.sftp
+  if (!ref?.path) return null
+  if (ref.source === 'ENGINE')
+    return ref.projectId == null ? '/' + ref.path : '/project/' + ref.projectId + '/' + ref.path
+  return '/sftp/' + ref.source + '/' + ref.path
+}
+const atCandidates = computed(() => {
+  if (!atToken.value) return []
+  const query = atToken.value.query.toLowerCase()
+  const candidates = []
+  if (canReadBuiltin.value) candidates.push({ path: '/ai/', label: '个人 SFTP', kind: 'directory' })
+  const seen = new Set(candidates.map((item) => item.path))
+  for (const file of [...s.files, ...s.messages.flatMap((message) => message.files || [])]) {
+    const path = mentionPath(file)
+    if (!path || seen.has(path)) continue
+    seen.add(path)
+    candidates.push({ path, label: file.location || file.name, kind: 'file' })
+  }
+  return candidates.filter((candidate) => !query || candidate.path.toLowerCase().includes(query)).slice(0, 8)
+})
 const composerMaxHeight = computed(() => {
   const available = chatContent.value?.clientHeight || (typeof window === 'undefined' ? 720 : window.innerHeight)
   return Math.max(composerMinHeight.value, Math.min(720, Math.round(available * 0.8)))
@@ -884,8 +923,38 @@ function selectCommand(cmd) {
 function closeCommands(e) {
   if (!compose.value?.contains(e.target)) {
     selecting.value = false
+    atToken.value = null
     if (s.text === '/' && e.type === 'pointerdown') s.text = ''
   }
+}
+function syncAtToken() {
+  const position = input.value?.selectionStart ?? s.text.length
+  const before = s.text.slice(0, position)
+  const match = /(?:^|\s)@(?:"([^"]*)|([^\s]*))$/.exec(before)
+  if (!match) {
+    atToken.value = null
+    atCursor.value = 0
+    return
+  }
+  const prefix = match[0].startsWith('@') ? 0 : 1
+  atToken.value = {
+    start: position - match[0].length + prefix,
+    end: position,
+    query: match[1] ?? match[2],
+  }
+  atCursor.value = Math.min(atCursor.value, Math.max(0, atCandidates.value.length - 1))
+}
+function selectAtCandidate(candidate) {
+  const token = atToken.value
+  if (!token) return
+  const text = '@' + candidate.path
+  s.text = s.text.slice(0, token.start) + text + s.text.slice(token.end)
+  nextTick(() => {
+    input.value?.focus()
+    const position = token.start + text.length
+    input.value?.setSelectionRange(position, position)
+    syncAtToken()
+  })
 }
 function setComposerHeight(height) {
   if (!composerMinHeight.value) return
@@ -989,6 +1058,7 @@ watch(
   () => {
     cursor.value = 0
     selecting.value = false
+    nextTick(syncAtToken)
   },
 )
 watch(
@@ -1169,24 +1239,65 @@ function addSelected(items) {
   if (forOffice) return office.value.attached(items[0])
   add(items)
 }
+function parseAtSftpPath(raw) {
+  const value = raw.replace(/^\/+/, '')
+  let source = 'ENGINE'
+  let projectId = null
+  let path = ''
+  const uri = /^sftp:\/\/(ENGINE|[1-9][0-9]*)\/(.+)$/.exec(value)
+  if (uri) {
+    source = uri[1]
+    path = uri[2]
+    if (source === 'ENGINE') {
+      const project = /^project\/([1-9][0-9]*)\/(.+)$/.exec(path)
+      if (project) {
+        projectId = Number(project[1])
+        path = project[2]
+      }
+    }
+  } else {
+    const personal = /^ai\/(.+)$/.exec(value)
+    const project = /^project\/([1-9][0-9]*)\/(.+)$/.exec(value)
+    const external = /^sftp\/([1-9][0-9]*)\/(.+)$/.exec(value)
+    if (personal) path = 'ai/' + personal[1]
+    else if (project) {
+      projectId = Number(project[1])
+      path = project[2]
+    } else if (external) {
+      source = external[1]
+      path = external[2]
+    } else return null
+  }
+  const parts = path.split('/')
+  if (!path || parts.some((part) => !part || part === '.' || part === '..'))
+    throw Error('文件引用路径不能包含空目录、. 或 ..')
+  if (source === 'ENGINE' && projectId == null && !path.startsWith('ai/'))
+    throw Error('个人 SFTP 路径必须以 /ai/ 开头')
+  if (source === 'ENGINE' && projectId != null && (!s.sftpRead || !hasPermission('builtin-sftp:download', { scope: 'PROJECT', projectId })))
+    throw Error('当前账户没有该项目 SFTP 的读取权限')
+  if (source === 'ENGINE' && projectId == null && !canReadBuiltin.value)
+    throw Error('引用个人 SFTP 文件需要先开通内置 SFTP 读取权限')
+  if (source !== 'ENGINE' && !canReadExternal.value)
+    throw Error('引用外部 SFTP 文件需要先开通外部 SFTP 读取权限')
+  const location = source === 'ENGINE'
+    ? projectId == null ? '个人目录 /' + path : '项目 #' + projectId + ' /' + path
+    : '数据源 #' + source + ' /' + path
+  return { source, projectId, path, location, name: parts.at(-1) }
+}
 function prepareAtFileReferences() {
-  const paths = [...s.text.matchAll(/(?:^|\s)@((?:\/)?ai\/[^\s"'<>]+)/g)]
-    .map((match) => match[1].replace(/[，。,；;）)\]}]+$/g, '').replace(/^\/+/, ''))
+  const paths = [...s.text.matchAll(/(?:^|\s)@(?:"([^"]+)"|((?:\/)?(?:ai|project\/[1-9][0-9]*|sftp\/[1-9][0-9]*)\/[^\s"'<>]+|sftp:\/\/(?:ENGINE|[1-9][0-9]*)\/[^\s"'<>]+))/g)]
+    .map((match) => (match[1] ?? match[2]).replace(/[，。,；;）)\]}]+$/g, ''))
     .filter(Boolean)
-  if (!paths.length) return
-  if (!canReadBuiltin.value) throw Error('引用个人 SFTP 文件需要先开通内置 SFTP 读取权限')
-  for (const path of new Set(paths)) {
-    const parts = path.split('/')
-    if (parts[0] !== 'ai' || parts.length < 2 || parts.some((part) => !part || part === '.' || part === '..'))
-      throw Error('文件引用仅支持个人 SFTP 的 /ai/ 文件路径')
-    if (s.files.some((file) => file.sftp?.source === 'ENGINE' && file.sftp.path === path)) continue
-    const name = parts.at(-1)
-    if (s.files.some((file) => !file.sftp && file.name === name)) continue
+  for (const raw of new Set(paths)) {
+    const reference = parseAtSftpPath(raw)
+    if (!reference) continue
+    if (s.files.some((file) => file.sftp?.source === reference.source && file.sftp?.projectId === reference.projectId && file.sftp.path === reference.path)) continue
+    if (s.files.some((file) => !file.sftp && file.name === reference.name)) continue
     s.files.push({
-      name,
+      name: reference.name,
       size: 1,
-      location: '个人目录 /' + path,
-      sftp: { source: 'ENGINE', projectId: null, path },
+      location: reference.location,
+      sftp: { source: reference.source, projectId: reference.projectId, path: reference.path },
     })
   }
 }
@@ -1208,6 +1319,24 @@ function choose(cmd) {
 }
 function keydown(e) {
   if (e.isComposing) return
+  if (atCandidates.value.length && ['ArrowDown', 'ArrowUp'].includes(e.key)) {
+    e.preventDefault()
+    atCursor.value =
+      (atCursor.value + (e.key === 'ArrowDown' ? 1 : -1) + atCandidates.value.length) % atCandidates.value.length
+    document.querySelectorAll('.ts-ai-chat .ts-file-references button')[atCursor.value]?.scrollIntoView({ block: 'nearest' })
+    return
+  }
+  if (atCandidates.value.length && e.key === 'Tab') {
+    e.preventDefault()
+    selectAtCandidate(atCandidates.value[atCursor.value])
+    return
+  }
+  if (atCandidates.value.length && e.key === 'Escape') {
+    atToken.value = null
+    e.preventDefault()
+    e.stopPropagation()
+    return
+  }
   if (matches.value.length && ['ArrowDown', 'ArrowUp'].includes(e.key)) {
     e.preventDefault()
     cursor.value =
