@@ -132,10 +132,12 @@ public class AiOfficeController {
 
     @GetMapping("/{id}/bridge.js")
     public void bridge(@PathVariable String id, HttpServletRequest request, HttpServletResponse response) throws IOException {
-        office.get(request, id);
+        var draft = office.get(request, id);
         response.setContentType("text/javascript;charset=UTF-8");
         try (var input = new ClassPathResource("ai/office-viewer.js").getInputStream()) {
-            input.transferTo(response.getOutputStream());
+            String script = new String(input.readAllBytes(), StandardCharsets.UTF_8)
+                    .replace("__TS_OFFICE_FILE_KEY__", draft.fileKey());
+            response.getWriter().write(script);
         }
     }
 

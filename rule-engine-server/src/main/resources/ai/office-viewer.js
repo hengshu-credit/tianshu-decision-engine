@@ -1,7 +1,7 @@
 // 仅在 Univer Viewer 自己的 frame 中适配原生 HTTP 和 WS 路径。
 ;(() => {
   const root = location.pathname.slice(0, location.pathname.lastIndexOf('/'))
-  const file = new URLSearchParams(location.search).get('file')
+  const file = '__TS_OFFICE_FILE_KEY__'
   const prefix = '/uf/' + file
   function map(raw) {
     const url = new URL(raw, location.href)

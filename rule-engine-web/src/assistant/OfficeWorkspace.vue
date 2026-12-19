@@ -108,9 +108,7 @@ const viewer = computed(
   () =>
     '/api/rule/ai/office/' +
     doc.value.id +
-    '/viewer?file=' +
-    btoa('TianShu.univer').replaceAll('=', '') +
-    '&lang=zh-CN',
+    '/viewer?lang=zh-CN',
 )
 let disposed = false
 function current() {

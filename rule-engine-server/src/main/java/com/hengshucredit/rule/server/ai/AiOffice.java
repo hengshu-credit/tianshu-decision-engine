@@ -81,6 +81,7 @@ final class AiOffice {
 
         String origin() { return "http://127.0.0.1:" + port; }
         String prefix() { return "/uf/" + fileKey; }
+        String fileKey() { return fileKey; }
 
         JsonNode response() throws IOException {
             String line = reader.readLine();
