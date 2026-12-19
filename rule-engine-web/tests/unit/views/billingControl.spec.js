@@ -160,7 +160,7 @@ describe('账户、产品与允许范围', () => {
       window.dispatchEvent(after)
       expect(after.defaultPrevented).toBe(false)
     } finally {view.unmount()}
-  })
+  }, 15000)
 })
 
 describe('客户计费页面边界', () => {

@@ -85,18 +85,13 @@
         background: var(--univer-gray-0, #fff) !important;
       }
       [data-u-comp*='toolbar'] { background: var(--univer-gray-50, #f8fafc) !important; }
-      [data-u-comp='ribbon-toolbar'], [data-u-comp*='toolbar'] { opacity: 1 !important; }
       [data-u-comp*='sidebar'] *, [data-u-comp*='panel'] *, [data-u-comp*='toolbar'] *,
       [role='dialog'] *, [role='menu'] *, [role='listbox'] * {
         color: inherit;
       }
-      button:disabled, input:disabled, select:disabled, [aria-disabled='true'], [data-disabled], [data-disabled='true'] {
-        opacity: 1 !important;
-        color: var(--univer-gray-500, #475569) !important;
-      }
+      button:disabled, [aria-disabled='true'] { color: var(--univer-gray-400, #94a3b8) !important; }
       .settings-row { display: none !important; }
       [data-u-comp='toaster'] > li {
-        opacity: 1 !important;
         color: var(--univer-gray-700, #172033) !important;
         background: var(--univer-gray-0, #fff) !important;
         border: 1px solid var(--univer-gray-200, #e2e8f0) !important;
