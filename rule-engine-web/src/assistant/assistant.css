@@ -523,7 +523,7 @@
 @keyframes ts-network-globe-rock {
   0% { transform: rotate(calc(var(--network-rest-angle) - 14deg)); }
   50% { transform: rotate(calc(var(--network-rest-angle) + 14deg)); }
-  100% { transform: rotate(var(--network-rest-angle)); }
+  100% { transform: rotate(calc(var(--network-rest-angle) - 14deg)); }
 }
 @media (prefers-reduced-motion: reduce) {
   .ts-ai-chat .ts-network-globe { animation: none !important; }
