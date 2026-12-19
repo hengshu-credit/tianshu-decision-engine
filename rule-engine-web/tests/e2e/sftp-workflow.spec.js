@@ -97,6 +97,36 @@ test('文件管理支持列表、网格和 mac 风格层级列视图', async ({ 
   harness.assertClean()
 })
 
+test('列表视图展开文件操作并支持表头按名称、类型、大小和修改日期排序', async ({ page }) => {
+  const origin = process.env.E2E_DEV_BASE_URL || 'http://tianshu.local'
+  const permissions = ['builtin-sftp:view', 'builtin-sftp:download', 'builtin-sftp:upload']
+  const user = { userId: 7, username: 'reader', permissions, defaultPermissions: permissions }
+  const entry = (name, size, modified, directory = false) => ({ name, size, modified, directory })
+  const harness = await installDistRoutes(page, { origin, liveStatic: Boolean(process.env.E2E_DEV_BASE_URL), apiData: new Map([
+    ['/api/auth/console/me', user],
+    ['/api/rule/sftp/list', { records: [], total: 0 }],
+    ['/api/rule/sftp/files/ENGINE/list', { writable: true, deletable: true, prefix: '', entries: [
+      entry('资料', 0, 3, true), entry('b.txt', 20, 1), entry('a.json', 10, 2),
+    ] }],
+  ]) })
+  await page.goto(origin + '/#/sftp?tab=files')
+  const client = page.locator('.file-client')
+  await expect(client.getByRole('button', { name: '列表视图' })).toBeVisible()
+  const jsonRow = client.locator('.file-row').filter({ hasText: 'a.json' })
+  await expect(jsonRow.getByRole('button', { name: '预览' })).toBeVisible()
+  await expect(jsonRow.getByRole('button', { name: '下载' })).toBeVisible()
+  await expect(jsonRow.getByRole('button', { name: '复制路径' })).toBeVisible()
+  await expect(jsonRow.getByRole('button', { name: '重命名' })).toBeVisible()
+  await expect(jsonRow.getByRole('button', { name: '删除' })).toBeVisible()
+  await client.getByRole('button', { name: '类型' }).click()
+  expect(await client.locator('.file-row:not(.headings) .file-name span').allTextContents()).toEqual(['资料', 'a.json', 'b.txt'])
+  await client.getByRole('button', { name: '类型' }).click()
+  expect(await client.locator('.file-row:not(.headings) .file-name span').allTextContents()).toEqual(['资料', 'b.txt', 'a.json'])
+  await client.getByRole('button', { name: '修改日期' }).click()
+  expect(await client.locator('.file-row:not(.headings) .file-name span').allTextContents()).toEqual(['资料', 'a.json', 'b.txt'])
+  harness.assertClean()
+})
+
 test('SFTP 三个页签始终可达，日志往返和历史导航保留连接、目录和筛选', async ({ page }) => {
   const origin = process.env.E2E_DEV_BASE_URL || 'http://tianshu.local'
   const source = { id: 42, datasourceName: '征信文件库', datasourceCode: 'PBOC_TEST', projectId: 1, projectName: '示例项目', scope: 'PROJECT', status: 1 }

@@ -21,16 +21,15 @@
       </div></div>
     </div>
     <div v-if="source" class="location">
-      <el-button text size="small" aria-label="返回上级" :disabled="!path || busy" @click="load(parts.slice(0,-1).join('/'))"><app-icon name="Top" /></el-button>
-      <nav aria-label="当前路径">
-        <button type="button" :disabled="busy" @click="load('')"><app-icon name="Folder" /> 根目录</button>
+      <nav class="breadcrumbs" aria-label="当前路径">
+        <button type="button" :disabled="busy" @click="load('')"><app-icon name="Folder" />根目录</button>
         <template v-for="(part, i) in parts" :key="i">
-          <span>/</span><button type="button" :disabled="busy" @click="load(parts.slice(0,i+1).join('/'))">{{ part }}</button>
+          <span class="breadcrumb-separator">›</span><button type="button" :disabled="busy" @click="load(parts.slice(0,i+1).join('/'))">{{ part }}</button>
         </template>
       </nav>
       <el-tag v-if="listing && !$slots.heading" disable-transitions size="small" :type="writable ? 'success' : 'info'">{{ writable ? '可读写' : '只读' }}</el-tag>
-      <el-select v-model="sort" aria-label="排序方式" size="small" class="file-order">
-        <el-option label="名称排序" value="name" /><el-option label="最近修改" value="modified" /><el-option label="大小优先" value="size" />
+      <el-select v-model="sort" aria-label="排序字段" size="small" class="file-order" @change="resetSortDirection">
+        <el-option label="名称" value="name" /><el-option label="类型" value="type" /><el-option label="修改日期" value="modified" /><el-option label="大小" value="size" />
       </el-select>
       <div class="view-modes" role="group" aria-label="文件视图">
         <el-button size="small" :type="viewMode === 'list' ? 'primary' : 'default'" aria-label="列表视图" title="列表视图" @click="setViewMode('list')">
@@ -102,23 +101,37 @@
         <small v-if="writable && !search">将文件拖到这里，或点击「上传文件」</small>
       </div>
       <div v-else class="entries" :class="{ tiles: viewMode === 'tiles' }">
-        <div v-if="viewMode !== 'tiles'" class="file-row headings"><span>名称</span><span class="bytes">大小</span><span class="date">修改时间</span><span>操作</span></div>
+        <div v-if="viewMode !== 'tiles'" class="file-row headings">
+          <button type="button" class="file-header" @click="toggleSort('name')">名称<span v-if="sort === 'name'" class="sort-indicator">{{ sortDirection === 'asc' ? '↑' : '↓' }}</span></button>
+          <button type="button" class="file-header type-header" @click="toggleSort('type')">类型<span v-if="sort === 'type'" class="sort-indicator">{{ sortDirection === 'asc' ? '↑' : '↓' }}</span></button>
+          <button type="button" class="file-header bytes" @click="toggleSort('size')">大小<span v-if="sort === 'size'" class="sort-indicator">{{ sortDirection === 'asc' ? '↑' : '↓' }}</span></button>
+          <button type="button" class="file-header date" @click="toggleSort('modified')">修改日期<span v-if="sort === 'modified'" class="sort-indicator">{{ sortDirection === 'asc' ? '↑' : '↓' }}</span></button>
+          <span class="operation-header">操作</span>
+        </div>
         <div v-for="entry in pageRows" :key="entry.name" class="file-row" :class="{ folder: entry.directory }">
           <button type="button" class="file-name" :title="entry.name"
             :disabled="busy || (referencePicker && !entry.directory && !acceptFile(entry.name, accept))" @click="open(entry)">
             <app-icon :name="fileIcon(entry)" /><span>{{ entry.name }}</span>
           </button>
+          <span class="file-type">{{ fileType(entry) }}</span>
           <span class="bytes">{{ entry.directory ? '—' : fileSize(entry.size) }}</span>
           <time class="date">{{ entry.modified ? dayjs(entry.modified).format('YYYY-MM-DD HH:mm') : '—' }}</time>
           <div class="actions">
             <el-button v-if="entry.directory" link type="primary" :disabled="busy" @click="open(entry)">打开</el-button>
-            <el-button v-else-if="picker || referencePicker" link type="primary" :disabled="busy || !acceptFile(entry.name, accept)"
-              @click="select(entry)">选择</el-button>
+            <template v-else-if="picker || referencePicker">
+              <el-button link type="primary" :disabled="busy || !acceptFile(entry.name, accept)" @click="select(entry)">选择</el-button>
+              <el-button v-if="picker" link type="primary" :disabled="busy" @click="download(entry)">下载</el-button>
+            </template>
             <template v-else>
-              <el-button v-if="previewType(entry.name)" class="quick-preview" link type="primary" :disabled="busy" @click="open(entry)">预览</el-button>
+              <el-button v-if="previewType(entry.name)" link type="primary" :disabled="busy" @click="open(entry)">预览</el-button>
               <el-button link type="primary" :disabled="busy" @click="download(entry)">下载</el-button>
             </template>
-            <el-dropdown v-if="!referencePicker" trigger="click" :disabled="busy" @command="command => handle(command, entry)">
+            <template v-if="viewMode === 'list' && !referencePicker">
+              <el-button link :disabled="busy" @click="handle('copy', entry)">复制路径</el-button>
+              <el-button v-if="writable" link :disabled="busy" @click="handle('move', entry)">重命名</el-button>
+              <el-button v-if="listing.deletable" link type="danger" :disabled="busy" @click="handle('delete', entry)">删除</el-button>
+            </template>
+            <el-dropdown v-if="viewMode !== 'list' && !referencePicker" trigger="click" :disabled="busy" @command="command => handle(command, entry)">
               <el-button link :aria-label="'更多操作 ' + entry.name" :disabled="busy"><app-icon name="MoreFilled" /></el-button>
               <template #dropdown>
                 <el-dropdown-menu>
@@ -161,7 +174,7 @@ import { computed, onBeforeUnmount, onDeactivated, ref, shallowRef, watch } from
 import { ElMessage, ElMessageBox } from 'element-plus'
 import dayjs from 'dayjs'
 import { changeFile, getFile, listFiles, uploadFile } from '@/api/sftpFiles'
-import { acceptFile, fileIcon, fileRows, fileSize, previewType, validPath } from './fileDisplay'
+import { acceptFile, fileIcon, fileRows, fileSize, fileType, previewType, validPath } from './fileDisplay'
 import AppIcon from '@/components/common/AppIcon.vue'
 
 const props = defineProps({
@@ -180,9 +193,10 @@ const writable = computed(() => !props.referencePicker && Boolean(listing.value?
 const search = ref('')
 const sort = ref('name')
 const viewMode = ref('list')
+const sortDirection = ref('asc')
 const page = ref(1)
 const pageSize = 60
-const rows = computed(() => fileRows(listing.value?.entries || [], search.value, sort.value))
+const rows = computed(() => fileRows(listing.value?.entries || [], search.value, sort.value, sortDirection.value))
 const pageRows = computed(() => rows.value.slice((page.value - 1) * pageSize, page.value * pageSize))
 watch([search, sort], () => { page.value = 1 })
 
@@ -207,7 +221,19 @@ const previewMessage = ref('')
 const relative = name => path.value ? path.value + '/' + name : name
 const columnPath = (parent, name) => parent ? parent + '/' + name : name
 const reference = (entry, parent = path.value) => (listing.value?.prefix || columnEntries.value[0]?.prefix || '') + columnPath(parent, entry.name)
-const columnRows = column => fileRows(column.entries || [], column.path === path.value ? search.value : '', sort.value)
+const columnRows = column => fileRows(column.entries || [], column.path === path.value ? search.value : '', sort.value, sortDirection.value)
+
+function resetSortDirection() {
+  sortDirection.value = sort.value === 'name' || sort.value === 'type' ? 'asc' : 'desc'
+}
+
+function toggleSort(field) {
+  if (sort.value === field) sortDirection.value = sortDirection.value === 'asc' ? 'desc' : 'asc'
+  else {
+    sort.value = field
+    resetSortDirection()
+  }
+}
 
 function setViewMode(mode) {
   viewMode.value = mode

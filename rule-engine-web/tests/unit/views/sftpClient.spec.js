@@ -1,6 +1,6 @@
 import { mount, flushPromises } from '@vue/test-utils'
 import { listFiles } from '@/api/sftpFiles'
-import { fileRows, acceptFile, previewType, validPath } from '@/components/sftp/fileDisplay'
+import { fileRows, acceptFile, previewType, validPath, fileType } from '@/components/sftp/fileDisplay'
 import SftpClient from '@/components/sftp/SftpClient.vue'
 
 vi.mock('@/api/sftpFiles', () => ({ listFiles: vi.fn(), getFile: vi.fn(), uploadFile: vi.fn(), changeFile: vi.fn() }))
@@ -84,5 +84,16 @@ describe('SFTP 网页客户端', () => {
     expect(acceptFile('模型.pmml.exe', '.pmml')).toBe(false)
     for (const path of ['../其他账户', '/managed', '目录//文件', 'a\\b', '*.json']) expect(validPath(path)).toBe(false)
     expect(validPath('资料/Report_2026.json')).toBe(true)
+  })
+
+  it('支持按类型和方向排序，类型名称来自文件扩展名', () => {
+    const rows = [
+      { name: '报告.json', size: 8, modified: 2, directory: false },
+      { name: '照片.png', size: 12, modified: 1, directory: false },
+      { name: '资料', size: 0, modified: 3, directory: true },
+    ]
+    expect(fileType(rows[0])).toBe('JSON 文件')
+    expect(fileRows(rows, '', 'type', 'asc').map(item => item.name)).toEqual(['资料', '报告.json', '照片.png'])
+    expect(fileRows(rows, '', 'size', 'desc').map(item => item.name)).toEqual(['资料', '照片.png', '报告.json'])
   })
 })

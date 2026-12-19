@@ -23,12 +23,24 @@ export function fileSize(bytes) {
   return (bytes / 1024 ** 3).toFixed(1) + ' GB'
 }
 
-export function fileRows(entries, query, sort) {
+export function fileType(entry) {
+  if (entry.directory) return '文件夹'
+  const name = String(entry.name || '')
+  const dot = name.lastIndexOf('.')
+  return dot > 0 && dot < name.length - 1 ? name.slice(dot + 1).toUpperCase() + ' 文件' : '文件'
+}
+
+export function fileRows(entries, query, sort = 'name', direction) {
   const term = query.trim().toLowerCase()
+  const order = direction || (sort === 'name' || sort === 'type' ? 'asc' : 'desc')
+  const factor = order === 'desc' ? -1 : 1
   return entries.filter(entry => entry.name.toLowerCase().includes(term)).sort((a, b) => {
     if (a.directory !== b.directory) return a.directory ? -1 : 1
-    const diff = sort === 'name' ? 0 : b[sort] - a[sort]
-    return diff || a.name.localeCompare(b.name, 'zh-CN', { numeric: true })
+    let diff = 0
+    if (sort === 'name') diff = a.name.localeCompare(b.name, 'zh-CN', { numeric: true })
+    else if (sort === 'type') diff = fileType(a).localeCompare(fileType(b), 'zh-CN')
+    else diff = Number(a[sort] || 0) - Number(b[sort] || 0)
+    return (diff * factor) || a.name.localeCompare(b.name, 'zh-CN', { numeric: true })
   })
 }
 
