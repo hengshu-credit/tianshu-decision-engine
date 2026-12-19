@@ -44,7 +44,7 @@
     </header>
     <div class="ts-chat-body">
       <slot name="history" :clear="clear" :resume="resume" :locked="busy || s.officePending" />
-      <div ref="chatContent" class="ts-chat-content">
+      <div ref="chatContent" class="ts-chat-content" @scroll.passive="syncThreadPosition">
         <div v-if="!full && s.messages.length && !showBrowser" class="ts-location">
           <app-icon name="Location" />{{ s.source?.title }}
         </div>
@@ -113,7 +113,7 @@
                 <span>{{ threadAtBottom ? '跳到最前面' : '跳到最底部' }}</span>
               </button>
             </div>
-            <div class="thread" ref="thread" aria-live="polite" @scroll.passive="syncThreadPosition">
+            <div class="thread" aria-live="polite">
               <div class="ts-thread-content">
                 <article
                   v-for="(m, i) in s.messages"
@@ -756,7 +756,6 @@ const composerMinHeight = ref(0)
 const composerResized = ref(false)
 const composerResize = ref(null)
 const input = ref(),
-  thread = ref(),
   filePicker = ref()
 const threadAtBottom = ref(true)
 const activeConversationIndex = ref(null)
@@ -963,7 +962,7 @@ function finishComposerResize() {
   composerResize.value = null
 }
 function syncThreadPosition() {
-  const panel = thread.value
+  const panel = chatContent.value
   if (!panel) return
   threadAtBottom.value = panel.scrollHeight - panel.scrollTop - panel.clientHeight <= 32
   if (!conversationAnchors.value.length) {
@@ -980,7 +979,7 @@ function syncThreadPosition() {
   activeConversationIndex.value = active
 }
 function jumpToMessage(index) {
-  const article = thread.value?.querySelector(`[data-message-index="${index}"]`)
+  const article = chatContent.value?.querySelector(`[data-message-index="${index}"]`)
   if (!article) return
   activeConversationIndex.value = index
   article.scrollIntoView({ behavior: 'smooth', block: 'start' })
@@ -1018,7 +1017,7 @@ async function copyAnchor(text) {
   }
 }
 function jumpThread() {
-  const panel = thread.value
+  const panel = chatContent.value
   if (!panel) return
   panel.scrollTo({ top: threadAtBottom.value ? 0 : panel.scrollHeight, behavior: 'smooth' })
 }
@@ -1034,7 +1033,7 @@ function reload() {
 onMounted(() => {
   document.addEventListener('pointerdown', closeCommands, true)
   if (!s.loaded) reload()
-  if (thread.value) thread.value.scrollTop = thread.value.scrollHeight
+  if (chatContent.value) chatContent.value.scrollTop = chatContent.value.scrollHeight
   nextTick(() => {
     measureComposer()
     syncThreadPosition()
@@ -1051,10 +1050,10 @@ watch(
 watch(
   () => [s.messages.length, s.messages.at(-1)?.status, s.messages.at(-1)?.partial],
   async () => {
-    const panel = thread.value
+    const panel = chatContent.value
     const follow = !panel || panel.scrollHeight - panel.scrollTop - panel.clientHeight < 64
     await nextTick()
-    if (follow && thread.value) thread.value.scrollTop = thread.value.scrollHeight
+    if (follow && chatContent.value) chatContent.value.scrollTop = chatContent.value.scrollHeight
     syncThreadPosition()
   },
 )
@@ -1153,7 +1152,7 @@ watch(
     activeConversationIndex.value = null
     hoveredAnchorIndex.value = null
     await nextTick()
-    if (thread.value) thread.value.scrollTop = thread.value.scrollHeight
+    if (chatContent.value) chatContent.value.scrollTop = chatContent.value.scrollHeight
     syncThreadPosition()
     input.value?.focus({ preventScroll: true })
   },

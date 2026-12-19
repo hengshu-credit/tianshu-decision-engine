@@ -22,6 +22,10 @@
 }
 .ts-chat-content {
   flex-direction: column;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
   container: chat / inline-size;
 }
 .ts-ai-chat, .ts-ai-chat *, .ts-ai-dialog * {
@@ -116,9 +120,9 @@
 .ts-ai-chat .ts-conversation-stage {
   position: relative;
   display: flex;
-  flex: 1;
+  flex: 0 0 auto;
   min-width: 0;
-  min-height: 0;
+  min-height: 100%;
 }
 .ts-ai-chat .ts-conversation-outline {
   position: absolute;
@@ -172,17 +176,18 @@
 .ts-ai-chat .ts-thread-shell {
   position: relative;
   display: flex;
-  flex: 1;
+  flex: 0 0 auto;
   min-width: 0;
   min-height: 0;
 }
 .ts-ai-chat .ts-thread-shell > .thread {
-  flex: 1;
+  flex: 0 0 auto;
   width: 100%;
   max-width: none;
   margin: 0;
   padding: 18px;
   scrollbar-gutter: stable;
+  overflow: visible;
 }
 .ts-ai-chat .ts-thread-content {
   width: 100%;
@@ -372,6 +377,11 @@
   display:flex;
   flex-direction:column;
   overflow:visible;
+  position: sticky;
+  bottom: 0;
+  z-index: 5;
+  background: color-mix(in srgb, var(--tianshu-bg-soft) 92%, transparent);
+  backdrop-filter: blur(10px);
 }
 .ts-ai-chat .ts-compose-resizer {
   position: absolute;
