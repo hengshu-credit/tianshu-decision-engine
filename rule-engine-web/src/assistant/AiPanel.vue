@@ -157,8 +157,17 @@
                 >重新编辑</el-button
               >
             </div>
+            <button
+              v-if="!m.local && !m.historical && (m.pending || m.trace?.length)"
+              type="button"
+              class="ts-trace-link"
+              :aria-expanded="traceVisible(m)"
+              @click="toggleTrace(m)"
+            >
+              <app-icon name="Operation" aria-hidden="true" />查看 Harness 执行轨迹 · {{ m.trace?.length || 0 }} 个事件
+            </button>
             <HarnessTraceLive
-              v-if="!m.local && (m.pending || m.trace?.length)"
+              v-if="!m.local && !m.historical && (m.pending || m.trace?.length) && traceVisible(m)"
               :trace="m.trace"
               :pending="m.pending"
             />
@@ -1090,6 +1099,12 @@ function follow(message, receipt) {
       '根据这份' + (receipt.workspace ? '工具' : '天枢') + '回执分析实际结果、异常和下一步。' +
       (message.local ? message.text : '原问题：' + message.text)
   input.value?.focus()
+}
+function traceVisible(message) {
+  return message.traceOpen !== false
+}
+function toggleTrace(message) {
+  message.traceOpen = traceVisible(message) ? false : true
 }
 function inspectOnly() {
   try {
