@@ -19,6 +19,9 @@
     <template v-else-if="doc">
       <div class="ts-office-document-toolbar">
         <div class="ts-office-document-identity">
+          <el-button class="ts-office-close-panel" link :disabled="!!writing" title="关闭 Office 面板" @click="minimize">
+            <app-icon name="Back" />关闭面板
+          </el-button>
           <span class="ts-office-format" :class="doc.format">{{ formats[doc.format] }}</span>
           <div class="ts-office-document-name">
             <strong :aria-label="'Office 文件名：' + doc.title">{{ doc.title }}<span>.{{ doc.format }}</span></strong>
@@ -29,10 +32,6 @@
           </el-button>
         </div>
         <div class="ts-office-document-actions">
-          <el-button :disabled="!!writing" @click="minimize">返回对话</el-button>
-          <el-button class="ts-office-close-panel" :disabled="!!writing" @click="minimize">
-            <app-icon name="Close" />关闭面板
-          </el-button>
           <el-button v-if="!s.archived" :disabled="!!writing || expired || !!s.controller"
             :loading="writing === 'attach'" @click="deliver('attach')">引用编辑副本</el-button>
           <el-button :disabled="!!writing || expired" :loading="writing === 'local'" @click="deliver('local')">
@@ -431,12 +430,14 @@ defineExpose({ show, open, openFile: attached, attached })
   flex: 0 1 auto;
 }
 .ts-office-close-panel {
-  color: var(--tianshu-danger-text);
+  flex: none;
+  margin-left: 0;
+  color: var(--tianshu-primary-text);
+  font-weight: 600;
 }
 .ts-office-close-panel:hover:not(:disabled) {
-  color: var(--tianshu-danger-text);
-  border-color: var(--tianshu-danger-text);
-  background: var(--tianshu-danger-bg);
+  color: var(--tianshu-primary-text);
+  background: var(--tianshu-primary-soft-bg);
 }
 .ts-office-format {
   display: inline-grid;

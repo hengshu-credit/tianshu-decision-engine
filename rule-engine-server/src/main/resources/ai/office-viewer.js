@@ -5,7 +5,6 @@
   const prefix = '/uf/' + file
   const themeStyleId = 'tianshu-office-theme'
   const toastStyleId = 'tianshu-office-toast'
-  const closeButtonId = 'tianshu-office-close'
   const themePropertyMap = {
     '--univer-primary-50': '--el-color-primary-light-9',
     '--univer-primary-100': '--el-color-primary-light-8',
@@ -98,50 +97,8 @@
         border: 1px solid var(--univer-gray-200, #e2e8f0) !important;
         box-shadow: 0 8px 24px rgb(15 23 42 / 14%) !important;
       }
-      #${closeButtonId} {
-        position: fixed;
-        z-index: 2147483000;
-        top: 12px;
-        right: 12px;
-        min-width: 64px;
-        height: 32px;
-        padding: 0 10px;
-        border: 1px solid var(--univer-gray-300, #cbd5e1);
-        border-radius: 8px;
-        color: var(--univer-gray-700, #172033);
-        background: var(--univer-gray-0, #fff);
-        box-shadow: 0 2px 8px rgb(15 23 42 / 16%);
-        cursor: pointer;
-        font: 500 13px/1 inherit;
-      }
-      #${closeButtonId}:hover, #${closeButtonId}:focus-visible {
-        color: var(--univer-primary-700, #4338ca);
-        border-color: var(--univer-primary-500, #6366f1);
-        background: var(--univer-primary-50, #eef2ff);
-        outline: none;
-      }
-      .univer-dark #${closeButtonId}, .gateway-dark #${closeButtonId} {
-        color: var(--univer-gray-700, #edf2ff);
-        background: var(--univer-gray-100, #151d31);
-        border-color: var(--univer-gray-300, #34415d);
-      }
     `
     document.head.appendChild(style)
-  }
-  function installCloseButton() {
-    if (document.getElementById(closeButtonId) || !document.body) return
-    const button = document.createElement('button')
-    button.id = closeButtonId
-    button.type = 'button'
-    button.textContent = '关闭面板'
-    button.title = '关闭 Office 面板'
-    button.setAttribute('aria-label', '关闭 Office 面板')
-    button.addEventListener('click', () => {
-      try {
-        window.parent.postMessage({ source: 'tianshu-office-viewer', type: 'close' }, location.origin)
-      } catch {}
-    })
-    document.body.appendChild(button)
   }
   function forwardToast(item) {
     if (!(item instanceof Element) || item.dataset.tianshuForwarded === 'true') return
@@ -185,7 +142,6 @@
   function syncProductChrome() {
     syncProductTheme()
     installProductChromeStyle()
-    installCloseButton()
     hideProductToast()
     bridgeProductToasts()
   }
