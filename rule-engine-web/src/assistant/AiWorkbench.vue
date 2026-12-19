@@ -15,13 +15,11 @@
                 :title="row.title"
                 :aria-current="row.id === s.conversation ? 'true' : undefined"
                 @click="resume(row.id)"
+                @contextmenu.prevent="openContextMenu($event, row)"
+                @keydown="keyboardContextMenu($event, row)"
               >
                 <app-icon name="ChatDotSquare" /><span>{{ row.title }}</span>
               </button>
-              <button
-                class="ts-more" type="button" :aria-label="'会话操作 ' + row.title" :disabled="locked"
-                @click="showActions(row.id)"
-              >•••</button>
             </div>
             <p v-if="s.historyError">暂时无法读取历史记录</p>
           </nav>
@@ -31,14 +29,48 @@
         </aside>
       </template>
     </AiPanel>
+    <Teleport to="body">
+      <div
+        v-if="contextMenu"
+        ref="contextMenuElement"
+        class="ts-session-context-menu"
+        role="menu"
+        aria-label="会话操作"
+        :style="contextMenuStyle"
+        @contextmenu.prevent
+        @pointerdown.stop
+      >
+        <strong :title="contextMenu.row.title">{{ contextMenu.row.title }}</strong>
+        <button type="button" role="menuitem" @click="resumeFromContext">打开会话</button>
+        <button v-if="contextMenu.row.messages.length" type="button" role="menuitem" @click="exportFromContext">
+          导出为 Markdown
+        </button>
+        <button v-if="contextMenu.row.persisted" type="button" role="menuitem" @click="copyFromContext">
+          复制会话链接
+        </button>
+        <button
+          v-if="contextMenu.row.persisted && contextMenu.row.id !== s.conversation && !s.archived"
+          type="button"
+          role="menuitem"
+          @click="referenceFromContext"
+        >
+          引用到当前会话
+        </button>
+        <button v-if="contextMenu.row.messages.length" type="button" role="menuitem" @click="archiveFromContext">
+          {{ contextMenu.row.archived ? '恢复会话' : '归档会话' }}
+        </button>
+        <button type="button" role="menuitem" class="danger" @click="deleteFromContext">删除会话</button>
+      </div>
+    </Teleport>
   </div>
   <el-empty v-else description="当前账户未获 AI 助手使用权限" />
 </template>
 <script setup>
-import { computed, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { ElMessage } from 'element-plus'
-import { allowed, assistant, switchConversation } from './session'
+import { ElMessage, ElMessageBox } from 'element-plus'
+import { allowed, archiveConversation, assistant, deleteConversation, switchConversation } from './session'
+import { conversationLink, exportConversation } from './conversationFiles'
 import { listSessions, sessionById } from './sessions'
 import { getCurrentUser } from '@/security/permissionState'
 import AiPanel from './AiPanel.vue'
@@ -47,12 +79,98 @@ const s = computed(() => {
   return identity.value && assistant()
 })
 const recent = computed(() => listSessions(s.value))
-function showActions(id) {
-  s.value.actionId = id
-  s.value.dialog = 'actions'
+const contextMenu = ref(null)
+const contextMenuElement = ref()
+const contextMenuStyle = computed(() => ({
+  left: (contextMenu.value?.x || 0) + 'px',
+  top: (contextMenu.value?.y || 0) + 'px',
+}))
+const busy = computed(() => Boolean(s.value?.controller || s.value?.engineBusy || s.value?.authorizing || s.value?.officePending))
+function closeContextMenu() {
+  contextMenu.value = null
+}
+async function openContextMenu(event, row) {
+  if (busy.value) return
+  const rect = event.currentTarget?.getBoundingClientRect?.()
+  contextMenu.value = {
+    row,
+    x: event.clientX || rect?.left || 0,
+    y: event.clientY || rect?.bottom || 0,
+  }
+  await nextTick()
+  const menu = contextMenuElement.value
+  if (!menu) return
+  const margin = 8
+  const x = Math.min(contextMenu.value.x, window.innerWidth - menu.offsetWidth - margin)
+  const y = Math.min(contextMenu.value.y, window.innerHeight - menu.offsetHeight - margin)
+  contextMenu.value = { ...contextMenu.value, x: Math.max(margin, x), y: Math.max(margin, y) }
+}
+function keyboardContextMenu(event, row) {
+  if (event.key !== 'ContextMenu' && !(event.shiftKey && event.key === 'F10')) return
+  event.preventDefault()
+  openContextMenu({ currentTarget: event.currentTarget, clientX: 0, clientY: 0 }, row)
+}
+function resumeFromContext() {
+  const id = contextMenu.value?.row.id
+  closeContextMenu()
+  if (id) switchConversation(s.value, id)
+}
+function exportFromContext() {
+  const row = contextMenu.value?.row
+  closeContextMenu()
+  if (row) exportConversation(row)
+}
+async function copyFromContext() {
+  const row = contextMenu.value?.row
+  closeContextMenu()
+  if (!row) return
+  try {
+    await navigator.clipboard.writeText(conversationLink(row.id))
+    ElMessage.success('会话链接已复制')
+  } catch {
+    ElMessage.warning('复制失败，请在会话搜索中手动复制链接')
+  }
+}
+function referenceFromContext() {
+  const row = contextMenu.value?.row
+  closeContextMenu()
+  if (!row) return
+  const link = conversationLink(row.id)
+  if (s.value.text.length + link.length + 2 > 16000) return ElMessage.warning('输入内容过长，请先缩短当前草稿')
+  if (!s.value.text.includes(link)) s.value.text += (s.value.text ? '\n' : '') + link + '\n'
+}
+async function archiveFromContext() {
+  const row = contextMenu.value?.row
+  closeContextMenu()
+  if (!row) return
+  try {
+    await archiveConversation(s.value, row.id, !row.archived)
+  } catch {
+    ElMessage.error(row.archived ? '恢复失败，请刷新后重试' : '归档失败，请刷新后重试')
+  }
+}
+async function deleteFromContext() {
+  const row = contextMenu.value?.row
+  closeContextMenu()
+  if (!row || busy.value) return
+  try {
+    await ElMessageBox.confirm('将永久删除「' + row.title + '」及其临时文件，删除后无法恢复。', '确认删除会话', {
+      confirmButtonText: '确认删除',
+      cancelButtonText: '取消',
+      type: 'warning',
+    })
+    await deleteConversation(s.value, row.id)
+  } catch (error) {
+    if (!['cancel', 'close'].includes(error)) ElMessage.error('删除失败，请重试')
+  }
+}
+function handleDocumentPointerDown(event) {
+  if (!event.target?.closest?.('.ts-session-context-menu')) closeContextMenu()
 }
 const route = useRoute()
 const router = useRouter()
+document.addEventListener('pointerdown', handleDocumentPointerDown, true)
+onBeforeUnmount(() => document.removeEventListener('pointerdown', handleDocumentPointerDown, true))
 watch(
   () => [route.name, route.query.conversation, s.value.loaded, s.value.loading],
   ([name, id, loaded, loading]) => {
@@ -132,7 +250,6 @@ watch(
 }
 .ts-history-row { display: flex; align-items: center; gap: 2px; }
 .ts-history-row button:first-child { min-width: 0; flex: 1; padding-right: 4px; }
-.ts-history button.ts-more { width: 30px; padding: 8px 4px; justify-content: center; color: var(--tianshu-text-tertiary); }
 .ts-history > button:last-child { margin-top: 8px; }
 .ts-history nav button {
   margin-bottom: 4px;
@@ -152,6 +269,46 @@ watch(
 .ts-history .ts-start:hover {
   filter: brightness(1.06);
 }
+.ts-session-context-menu {
+  position: fixed;
+  z-index: 2147483000;
+  display: flex;
+  width: 224px;
+  max-width: calc(100vw - 16px);
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px;
+  border: 1px solid var(--tianshu-border-subtle);
+  border-radius: 10px;
+  background: var(--tianshu-bg-elevated);
+  box-shadow: var(--tianshu-shadow-large, var(--tianshu-shadow-medium));
+}
+.ts-session-context-menu strong {
+  padding: 6px 9px 8px;
+  overflow: hidden;
+  color: var(--tianshu-text-primary);
+  font-size: 13px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ts-session-context-menu button {
+  width: 100%;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: 7px;
+  color: var(--tianshu-text-primary);
+  background: transparent;
+  cursor: pointer;
+  font: inherit;
+  text-align: left;
+}
+.ts-session-context-menu button:hover,
+.ts-session-context-menu button:focus-visible {
+  color: var(--tianshu-primary-text);
+  background: var(--tianshu-primary-soft-bg);
+  outline: none;
+}
+.ts-session-context-menu button.danger { color: var(--tianshu-danger-text); }
 @container workbench (max-width: 1000px) {
   .ts-history {
     display: none;
