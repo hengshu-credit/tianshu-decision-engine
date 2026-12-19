@@ -66,15 +66,19 @@ final class AiOffice {
         final Process process;
         final BufferedReader reader;
         final BufferedWriter writer;
+        final int maxBytes;
+        final int cleanupMinutes;
         volatile long used = System.nanoTime();
         volatile int port;
         String fileKey;
 
-        Draft(Identity owner, Info info, Path root, Process process) {
+        Draft(Identity owner, Info info, Path root, Process process, int maxBytes, int cleanupMinutes) {
             this.owner = owner;
             this.info = info;
             this.root = root;
             this.process = process;
+            this.maxBytes = maxBytes;
+            this.cleanupMinutes = cleanupMinutes;
             this.reader = process.inputReader(StandardCharsets.UTF_8);
             this.writer = process.outputWriter(StandardCharsets.UTF_8);
         }
@@ -106,14 +110,15 @@ final class AiOffice {
         }
     }
 
-    private synchronized Draft allocate(Identity owner, String format, String title, byte[] input) throws IOException {
+    private synchronized Draft allocate(Identity owner, String format, String title, byte[] input,
+                                        int maxBytes, int cleanupMinutes) throws IOException {
         if (drafts.size() >= 12 || drafts.values().stream().filter(d -> d.owner.user == owner.user).count() >= 6)
             throw new IllegalArgumentException("已达文档数量上限，请先下载或保存并关闭不再使用的文档");
         var info = new Info(UUID.randomUUID().toString(), format, title);
         Path root = Files.createTempDirectory("tianshu-office-");
         try {
             Files.write(root.resolve("source." + format), input);
-            var draft = new Draft(owner, info, root, runtime.officeProcess(root, format).start());
+            var draft = new Draft(owner, info, root, runtime.officeProcess(root, format).start(), maxBytes, cleanupMinutes);
             drafts.put(info.id, draft);
             return draft;
         } catch (RuntimeException | IOException error) {
@@ -123,11 +128,19 @@ final class AiOffice {
     }
 
     Info open(HttpServletRequest request, String format, String title, byte[] input) {
+        return open(request, format, title, input, OfficePolicy.DEFAULT_MAX_BYTES,
+                OfficePolicy.DEFAULT_CLEANUP_MINUTES);
+    }
+
+    Info open(HttpServletRequest request, String format, String title, byte[] input,
+              int maxBytes, int cleanupMinutes) {
         var owner = identity(request);
-        OfficeDocument.validate(format, input);
+        int limit = OfficePolicy.maxBytes(maxBytes);
+        int ttl = OfficePolicy.cleanupMinutes(cleanupMinutes);
+        OfficeDocument.validate(format, input, limit);
         Draft draft;
         try {
-            draft = allocate(owner, format, title, input);
+            draft = allocate(owner, format, title, input, limit, ttl);
         } catch (IOException e) {
             throw new IllegalArgumentException("无法启动文档服务，请检查 Node 和 Univer Office 运行时");
         }
@@ -177,10 +190,10 @@ final class AiOffice {
                 var result = draft.response();
                 Path output = draft.root.resolve("export." + draft.info.format);
                 long size = Files.size(output);
-                if (size != result.path("size").asLong() || size > AiFiles.MAX_BYTES)
-                    throw new IllegalArgumentException("导出失败或文件超过 10 MiB");
+                if (size != result.path("size").asLong() || size > draft.maxBytes)
+                    throw new IllegalArgumentException("导出失败或文件超过 " + draft.maxBytes / (1 << 20) + " MiB");
                 var data = Files.readAllBytes(output);
-                OfficeDocument.validate(draft.info.format, data);
+                OfficeDocument.validate(draft.info.format, data, draft.maxBytes);
                 return data;
             } catch (IOException e) {
                 throw new IllegalArgumentException("Univer 导出失败，请等待编辑同步后重试");
@@ -199,7 +212,7 @@ final class AiOffice {
             try {
                 var user = accounts.currentUser(d.owner.user);
                 var repository = sessions.getIfAvailable();
-                if (System.nanoTime() - d.used > TimeUnit.MINUTES.toNanos(30) || !d.process.isAlive()
+                if (System.nanoTime() - d.used > TimeUnit.MINUTES.toNanos(d.cleanupMinutes) || !d.process.isAlive()
                         || (repository != null && repository.findById(d.owner.session) == null)
                         || user == null || !user.authenticated() || !Objects.equals(d.owner.version, user.permissionVersion())
                         || !user.permissions().contains(AiController.USE)) release(d);

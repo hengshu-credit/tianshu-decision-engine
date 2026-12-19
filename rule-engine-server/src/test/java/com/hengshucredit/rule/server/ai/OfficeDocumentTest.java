@@ -97,6 +97,14 @@ public class OfficeDocumentTest {
                     .anyMatch(shape -> shape instanceof XSLFTextShape text && text.getText().equals("继续复核")));
         }
     }
+    @Test public void validatesConfiguredOfficeBounds() throws Exception {
+        var data = example("xlsx");
+        OfficeDocument.validate("xlsx", data, 50 << 20);
+        assertEquals(10 << 20, OfficePolicy.maxBytes(null));
+        assertEquals(30, OfficePolicy.cleanupMinutes(null));
+        assertThrows(IllegalArgumentException.class, () -> OfficePolicy.maxBytes(51 << 20));
+        assertThrows(IllegalArgumentException.class, () -> OfficePolicy.cleanupMinutes(4));
+    }
     @Test public void rejectsWrongTypesAndActiveContentAndUnscopedGatewayRoutes() throws Exception {
         var doc = example("docx");
         assertThrows(IllegalArgumentException.class, () -> OfficeDocument.validate("xlsx", doc));

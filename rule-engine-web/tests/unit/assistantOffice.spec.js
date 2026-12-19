@@ -18,7 +18,7 @@ test('Office 只导入已有文件，回答和生成要求不会创建新文档'
   const item = { name: '汇总.docx', file: new File(['existing'], '汇总.docx') }
   officeImport.mockResolvedValueOnce({ data: { id: 'imported' } })
   expect(await addOffice(s, item, () => true)).toBe('imported')
-  expect(officeImport).toHaveBeenCalledWith(item)
+  expect(officeImport).toHaveBeenCalledWith(item, { maxBytes: 10 * 1024 * 1024, cleanupMinutes: 30 })
 })
 
 test('会话导出保留全部轮次、Markdown 表格和代码，文件仅按显式文件名生成', async () => {

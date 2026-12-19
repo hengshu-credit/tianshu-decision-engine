@@ -1,6 +1,12 @@
 import { aiHistory, archiveAiHistory, deleteAiHistory, stopChat } from '@/api/assistant'
-import { historyFiles } from './conversationFiles'
-import { releaseDocuments } from './office'
+import { historyFiles, messageInputFiles } from './conversationFiles'
+import {
+  releaseDocuments,
+  officeCleanupMinutes,
+  officeMaxMiB,
+  OFFICE_DEFAULT_CLEANUP_MINUTES,
+  OFFICE_DEFAULT_MAX_MIB,
+} from './office'
 import { effortFor, effortLabel } from './modelOptions.mjs'
 
 export function preferences(key) {
@@ -19,6 +25,8 @@ export function preferences(key) {
     builtinMcp: true,
     matchSkills: true,
     panelWidth: 460,
+    officeMaxMiB: OFFICE_DEFAULT_MAX_MIB,
+    officeCleanupMinutes: OFFICE_DEFAULT_CLEANUP_MINUTES,
   }
   try {
     const saved = JSON.parse(localStorage.getItem('tianshu:ai:preferences:' + key) || '{}')
@@ -29,6 +37,8 @@ export function preferences(key) {
   } catch {
     /* 当前页面仍可使用 */
   }
+  defaults.officeMaxMiB = officeMaxMiB(defaults)
+  defaults.officeCleanupMinutes = officeCleanupMinutes(defaults)
   return defaults
 }
 
@@ -65,13 +75,15 @@ export async function loadHistory(s, current) {
       entry.model = e.modelId
       entry.effort = e.effort
       entry.updated = e.time
+      const files = historyFiles(e)
       entry.messages.push({
         text: e.text,
         turnId: e.turnId,
         changes: e.changes || [],
         modelId: e.modelId,
         answer: e.answer,
-        files: historyFiles(e),
+        files,
+        inputFiles: messageInputFiles(files),
         model: e.model + (e.effort ? ' · 思考强度 ' + effortLabel(e.effort) : ''),
         names: [],
         labels: [],

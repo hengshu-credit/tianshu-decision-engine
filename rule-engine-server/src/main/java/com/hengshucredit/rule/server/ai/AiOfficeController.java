@@ -42,12 +42,16 @@ public class AiOfficeController {
                                           @RequestParam(defaultValue="read-only") String permissionMode,
                                           @RequestParam(required=false) String sftp,
                                           @RequestPart(required=false) AiFiles.Reference reference,
+                                          @RequestParam(required=false) Integer maxBytes,
+                                          @RequestParam(required=false) Integer cleanupMinutes,
                                           HttpServletRequest request) throws IOException {
         var selected = selection(sftp, reference);
-        var input = files.officeSource(file, selected);
+        int limit = OfficePolicy.maxBytes(maxBytes);
+        int ttl = OfficePolicy.cleanupMinutes(cleanupMinutes);
+        var input = files.officeSource(file, selected, limit);
         var name = file == null ? selected.filename() : file.getOriginalFilename();
         String format = OfficeDocument.format(name);
-        var info = office.open(request, format, name.substring(0, name.lastIndexOf('.')), input);
+        var info = office.open(request, format, name.substring(0, name.lastIndexOf('.')), input, limit, ttl);
         var delivery = file == null ? null : files.retainUpload(name, input, permissionMode,
                 () -> office.requireCurrent(request, info.id()));
         return ApiResponse.ok(new Opened(info.id(), info.format(), info.title(), office.fileKey(request, info.id()), delivery));
@@ -72,10 +76,10 @@ public class AiOfficeController {
         return new AiFiles.Reference(name);
     }
 
-    public record Pdf(String name, AiFiles.Reference reference) {}
+    public record Pdf(String name, AiFiles.Reference reference, Integer maxBytes) {}
     @PostMapping("/pdf")
     public void pdf(@RequestBody Pdf target, HttpServletResponse response) throws IOException {
-        byte[] data = files.pdf(selection(target.name(), target.reference()));
+        byte[] data = files.pdf(selection(target.name(), target.reference()), OfficePolicy.maxBytes(target.maxBytes()));
         response.setContentType("application/pdf");
         response.setHeader("Cache-Control", "no-store");
         response.setHeader("Content-Disposition", "attachment; filename=document.pdf");
@@ -89,7 +93,7 @@ public class AiOfficeController {
     public ApiResponse<Void> save(@PathVariable String id, @RequestBody Save target, HttpServletRequest request) {
         var d = office.get(request, id);
         if (!files.canAccess(true)) throw new com.hengshucredit.rule.server.security.ConsoleAccessDeniedException("无权写入个人 SFTP");
-        files.saveOffice(target.name(), d.info.format(), office.export(d));
+        files.saveOffice(target.name(), d.info.format(), office.export(d), d.maxBytes);
         return ApiResponse.ok(null);
     }
 

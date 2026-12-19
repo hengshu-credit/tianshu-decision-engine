@@ -84,6 +84,26 @@
               ><span>{{ name }}</span>
               <input type="checkbox" role="switch" v-model="draft[id]" />
             </label>
+            <label class="ts-pref-field">
+              <span>
+                <strong>Office / PDF 预览大小上限</strong>
+                <small>仅影响新打开的文件，范围 1 至 50 MiB。</small>
+              </span>
+              <span class="ts-pref-number">
+                <input v-model.number="draft.officeMaxMiB" type="number" min="1" max="50" step="1" aria-label="Office 预览大小上限" />
+                <em>MiB</em>
+              </span>
+            </label>
+            <label class="ts-pref-field">
+              <span>
+                <strong>Office 临时副本清理时间</strong>
+                <small>从最近一次访问开始计时，范围 5 至 1440 分钟。</small>
+              </span>
+              <span class="ts-pref-number">
+                <input v-model.number="draft.officeCleanupMinutes" type="number" min="5" max="1440" step="5" aria-label="Office 临时副本清理时间" />
+                <em>分钟</em>
+              </span>
+            </label>
             <p>会话按当前账户及权限版本隔离，最多保留 30 天内最近 120 轮问答。关闭记录仅影响后续问答。</p>
           </template>
           <AiPluginManager
@@ -157,6 +177,7 @@ import AiPluginManager from './AiPluginManager.vue'
 import { archiveConversation, assistant, deleteConversation, refreshEngine, rebuildCatalog } from './session'
 import { conversationLink, exportConversation } from './conversationFiles'
 import { listSessions, savePreferences } from './sessions'
+import { officeCleanupMinutes, officeMaxMiB } from './office'
 import { effortFor, effortLabel, groupModels, orderedEfforts } from './modelOptions.mjs'
 const s = assistant()
 defineProps({ busy: Boolean })
@@ -274,6 +295,8 @@ async function remove() {
   }
 }
 function save() {
+  draft.value.officeMaxMiB = officeMaxMiB(draft.value)
+  draft.value.officeCleanupMinutes = officeCleanupMinutes(draft.value)
   const reloadEngine = s.settings.builtinMcp !== draft.value.builtinMcp
   if (!model.value) setDefault(available.value[0]?.key || '')
   s.settings = JSON.parse(JSON.stringify(draft.value))
@@ -460,6 +483,29 @@ dialog.ts-ai-options[open] {
   flex: none;
   accent-color: var(--el-color-primary);
 }
+.ts-pref-page .ts-pref-field {
+  align-items: flex-start;
+  gap: 16px;
+}
+.ts-pref-page .ts-pref-field > span:first-child {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+.ts-pref-page .ts-pref-field strong { font-weight: 500; }
+.ts-pref-page .ts-pref-field small { display: block; }
+.ts-pref-number {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+}
+.ts-pref-number input {
+  width: 92px;
+  min-height: 36px;
+  text-align: right;
+}
+.ts-pref-number em { color: var(--tianshu-text-tertiary); font-style: normal; white-space: nowrap; }
 .ts-ai-options .ts-pref-page p,
 .ts-ai-options small,
 .ts-ai-options time,

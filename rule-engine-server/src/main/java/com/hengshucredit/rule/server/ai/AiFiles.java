@@ -111,29 +111,42 @@ public final class AiFiles {
     }
 
     byte[] officeSource(MultipartFile local, Reference selected) throws IOException {
+        return officeSource(local, selected, AiFiles.MAX_BYTES);
+    }
+
+    byte[] officeSource(MultipartFile local, Reference selected, int maxBytes) throws IOException {
         owner();
         if ((local == null) == (selected == null)) throw new IllegalArgumentException("请选择一个 Office 文件");
+        int limit = OfficePolicy.maxBytes(maxBytes);
         String format = OfficeDocument.format(local == null ? selected.filename() : local.getOriginalFilename());
-        byte[] data = local == null ? read(selected, MAX_BYTES)
-                : UploadSecurity.read(local, MAX_BYTES);
+        byte[] data = local == null ? read(selected, limit)
+                : UploadSecurity.read(local, limit);
         scan(data);
-        OfficeDocument.validate(format, data);
+        OfficeDocument.validate(format, data, limit);
         return data;
     }
 
     void saveOffice(String name, String format, byte[] data) {
+        saveOffice(name, format, data, AiFiles.MAX_BYTES);
+    }
+
+    void saveOffice(String name, String format, byte[] data, int maxBytes) {
         long id = fileOwner(true);
         if (!format.equals(OfficeDocument.format(name))) throw new IllegalArgumentException("保存格式与文档类型不符");
         DefaultSftpClient.aiFilename(name);
-        OfficeDocument.validate(format, data);
+        OfficeDocument.validate(format, data, maxBytes);
         scan(data);
         client.writeAiFile(id, name, data);
     }
 
     byte[] pdf(Reference selected) {
+        return pdf(selected, AiFiles.MAX_BYTES);
+    }
+
+    byte[] pdf(Reference selected, int maxBytes) {
         if (selected == null || !selected.filename().toLowerCase(Locale.ROOT).endsWith(".pdf"))
             throw new IllegalArgumentException("请选择 PDF 文件");
-        byte[] bytes = read(selected, MAX_BYTES);
+        byte[] bytes = read(selected, OfficePolicy.maxBytes(maxBytes));
         scan(bytes);
         checkPdf(bytes);
         return bytes;
@@ -146,7 +159,12 @@ public final class AiFiles {
 
     /** PDF 只预览，不进入模型附件。留存时也要求校验格式和扫描原件。 */
     Delivery retainPdf(MultipartFile file, String mode, Runnable recheck) throws IOException {
-        byte[] bytes = UploadSecurity.read(file, MAX_BYTES);
+        return retainPdf(file, mode, recheck, AiFiles.MAX_BYTES);
+    }
+
+    Delivery retainPdf(MultipartFile file, String mode, Runnable recheck, int maxBytes) throws IOException {
+        int limit = OfficePolicy.maxBytes(maxBytes);
+        byte[] bytes = UploadSecurity.read(file, limit);
         String name = UploadSecurity.filename(file.getOriginalFilename());
         if (!name.toLowerCase(Locale.ROOT).endsWith(".pdf")) throw new IllegalArgumentException("请选择 PDF 文件");
         checkPdf(bytes);

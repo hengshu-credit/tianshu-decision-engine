@@ -199,13 +199,15 @@ public class AiController {
 
     @PostMapping(value="/files/pdf", consumes="multipart/form-data")
     public ApiResponse<AiFiles.Delivery> uploadPdf(@RequestParam MultipartFile file,
-            @RequestParam String conversation, @RequestParam String permissionMode, HttpServletRequest request) throws IOException {
+            @RequestParam String conversation, @RequestParam String permissionMode,
+            @RequestParam(required = false) Integer maxBytes, HttpServletRequest request) throws IOException {
         var key = key(request, conversation);
         var scope = historyKey(request);
+        int limit = OfficePolicy.maxBytes(maxBytes);
         return ApiResponse.ok(files.retainPdf(file, permissionMode, () -> {
             requireCurrent(request, key);
             history.requireActive(scope, conversation);
-        }));
+        }, limit));
     }
 
     private AiRuntime.Key key(HttpServletRequest request, String conversation) {

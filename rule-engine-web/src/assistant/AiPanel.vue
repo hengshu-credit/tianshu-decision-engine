@@ -75,11 +75,94 @@
                   :key="i"
                   :data-message-index="i"
                 >
-            <div v-if="!m.local" class="user-msg">
-              {{ m.text
-              }}<small v-if="m.names.length || m.labels.length">{{
-                [...m.names, ...m.labels].join(' · ')
-              }}</small>
+            <div v-if="!m.local" class="ts-user-turn">
+              <div class="user-msg">
+                {{ m.text
+                }}<small v-if="m.names.length || m.labels.length">{{
+                  [...m.names, ...m.labels].join(' · ')
+                }}</small>
+              </div>
+              <div class="ts-user-actions" aria-label="问题操作">
+                <button
+                  type="button"
+                  class="ts-user-action"
+                  :aria-label="'复制问题 ' + m.text"
+                  title="复制问题"
+                  @click="copyAnchor(m.text)"
+                >
+                  <app-icon name="CopyDocument" aria-hidden="true" />
+                </button>
+                <button
+                  type="button"
+                  class="ts-user-action"
+                  :aria-label="'编辑问题 ' + m.text"
+                  title="编辑问题"
+                  :disabled="busy || s.archived || m.pending"
+                  @click="startEdit(m)"
+                >
+                  <app-icon name="Edit" aria-hidden="true" />
+                </button>
+              </div>
+            </div>
+            <div v-if="editingMessage === m" class="ts-inline-editor" role="group" aria-label="编辑已提交的问题">
+              <div class="ts-inline-editor-head">
+                <span><app-icon name="Edit" aria-hidden="true" />正在编辑已提交的问题</span>
+                <el-button link @click="cancelEdit">取消编辑</el-button>
+              </div>
+              <div v-if="s.files.length" class="ts-inline-files" aria-label="编辑中的附件">
+                <el-tag
+                  v-for="(file, index) in s.files"
+                  :key="file.name"
+                  closable
+                  :title="file.location || file.name"
+                  @close="remove(index)"
+                >
+                  <app-icon name="Document" />{{ file.sftp ? 'SFTP · ' : '' }}{{ file.name }}
+                </el-tag>
+              </div>
+              <div class="ts-inline-editor-body">
+                <textarea
+                  ref="editInput"
+                  v-model="s.text"
+                  aria-label="编辑 AI 消息"
+                  maxlength="16000"
+                  rows="3"
+                  placeholder="修改问题后重新发送"
+                  @input="syncAtToken"
+                  @keydown="keydown"
+                />
+              </div>
+              <div class="ts-inline-editor-actions">
+                <input
+                  ref="editFilePicker"
+                  type="file"
+                  multiple
+                  hidden
+                  aria-label="选择编辑附件"
+                  :accept="attachmentFormats"
+                  @change="uploadEdit"
+                />
+                <el-dropdown trigger="click" :disabled="busy || s.officePending" @command="selectEditFileSource">
+                  <el-button link title="为修改后的问题添加附件">
+                    <app-icon name="Paperclip" />上传文件<app-icon name="ArrowDown" />
+                  </el-button>
+                  <template #dropdown>
+                    <el-dropdown-menu>
+                      <el-dropdown-item command="local">本地文件</el-dropdown-item>
+                      <el-dropdown-item v-if="canRead" command="sftp">SFTP 文件</el-dropdown-item>
+                      <el-dropdown-item command="conversation">会话文件</el-dropdown-item>
+                      <el-dropdown-item command="office">Office / PDF</el-dropdown-item>
+                    </el-dropdown-menu>
+                  </template>
+                </el-dropdown>
+                <span class="ts-inline-editor-hint">修改后将重新请求回答</span>
+                <div class="ts-inline-editor-buttons">
+                  <el-button @click="cancelEdit">取消</el-button>
+                  <el-button type="primary" :loading="authorizing" :disabled="busy || !s.text.trim()" @click="submit">
+                    <app-icon v-if="!authorizing" name="Promotion" aria-hidden="true" />发送
+                  </el-button>
+                </div>
+              </div>
             </div>
             <strong class="ts-answer-title"><TianshuAiLogo :animated="m.pending" />{{ m.model }}</strong>
             <template v-if="m.answer && !m.local">
@@ -107,7 +190,7 @@
             </template>
             <div v-else-if="!m.local" :class="{ failure: m.failed }" class="meta" role="status">
               {{ m.status }}<template v-if="m.pending"> · {{ elapsed }} 秒</template>
-              <el-button v-if="m.failed && !s.archived" link :disabled="busy" @click="choose(m.text)"
+              <el-button v-if="m.failed && !s.archived" link :disabled="busy" @click="startEdit(m)"
                 >重新编辑</el-button
               >
             </div>
@@ -196,7 +279,7 @@
           <el-button @click="s.dialog = 'archive'">查看归档聊天</el-button>
         </div>
         <div
-          v-else
+          v-else-if="!editingMessage"
           ref="compose"
           class="compose"
           :style="composerResized && composerHeight ? { '--ts-compose-height': composerHeight + 'px' } : undefined"
@@ -275,6 +358,10 @@
             @dblclick="setComposerHeight(composerMinHeight)"
           ><span aria-hidden="true"></span></div>
           <div class="ts-composer-box">
+            <div v-if="editingMessage" class="ts-editing-banner" role="status">
+              <span><app-icon name="Edit" aria-hidden="true" />正在编辑已提交的问题</span>
+              <el-button link @click="cancelEdit">取消编辑</el-button>
+            </div>
             <div v-if="s.tool" class="tool-form">
               <div class="actions">
                 <strong>调用 {{ selectedTool?.label || s.tool }}</strong>
@@ -494,16 +581,18 @@
                     :disabled="s.controller.signal.aborted" @click="stop(s)"
                     ><app-icon name="VideoPause" aria-hidden="true" /><span>停止</span></el-button
                   >
-                  <el-button
-                    v-else
-                    class="send"
-                    type="primary"
-                    aria-label="发送"
-                    :loading="authorizing"
-                    :disabled="s.loading || !s.text.trim()"
-                    @click="submit"
-                    ><app-icon v-if="!authorizing" name="Promotion" aria-hidden="true" /><span>发送</span></el-button
-                  >
+                  <template v-else>
+                    <el-button v-if="editingMessage" class="ts-edit-cancel" @click="cancelEdit">取消</el-button>
+                    <el-button
+                      class="send"
+                      type="primary"
+                      aria-label="发送"
+                      :loading="authorizing"
+                      :disabled="s.loading || !s.text.trim()"
+                      @click="submit"
+                      ><app-icon v-if="!authorizing" name="Promotion" aria-hidden="true" /><span>发送</span></el-button
+                    >
+                  </template>
                 </div>
               </div>
             </div>
@@ -556,7 +645,7 @@
       </div>
     </div>
     <AiPreferences :busy="busy || s.officePending" @new="clear" @resume="resume" @refresh="reload" />
-    <ConversationFiles ref="workspace" :busy="busy" :can-write="canWrite && !s.archived" @office="office.attached($event)" />
+    <ConversationFiles ref="workspace" :busy="busy" :can-write="canWrite && !s.archived" @office="office.openFile($event)" />
     <OfficeWorkspace
       ref="office"
       :can-read="canRead"
@@ -649,7 +738,14 @@ import OfficeWorkspace from './OfficeWorkspace.vue'
 import ConversationFiles from './ConversationFiles.vue'
 import HarnessTraceLive from './HarnessTraceLive.vue'
 import ChangeJournal from './ChangeJournal.vue'
-import { conversationLink, downloadFile, exportConversation, fileStatus, linkedIds } from './conversationFiles'
+import {
+  conversationLink,
+  downloadFile,
+  exportConversation,
+  fileStatus,
+  linkedIds,
+  messageInputFiles,
+} from './conversationFiles'
 import ScenarioBrowser from './ScenarioBrowser.vue'
 import { SIDEBAR_MENUS } from '@/layout/layoutState'
 import { filterMenus, hasPermission } from '@/security/permissionState'
@@ -773,7 +869,11 @@ const composerMinHeight = ref(0)
 const composerResized = ref(false)
 const composerResize = ref(null)
 const input = ref(),
-  filePicker = ref()
+  filePicker = ref(),
+  editInput = ref(),
+  editFilePicker = ref()
+const editingMessage = ref(null)
+const editBackup = ref(null)
 const threadAtBottom = ref(true)
 const threadScrollTop = ref(0)
 const threadScrollDirection = ref('down')
@@ -1049,6 +1149,77 @@ function hideAnchorTooltip() {
   clearTimeout(anchorTooltipTimer)
   hoveredAnchorIndex.value = null
 }
+function cloneFiles(files) {
+  return (Array.isArray(files) ? files : []).map((file) => ({
+    ...file,
+    sftp: file.sftp ? { ...file.sftp } : file.sftp,
+  }))
+}
+function composerSnapshot() {
+  return {
+    text: s.text,
+    files: cloneFiles(s.files),
+    refs: s.refs.map((ref) => ({ ...ref })),
+    skill: s.skill,
+    skipSkill: s.skipSkill,
+    receipt: s.receipt,
+    tool: s.tool,
+    workspaceTool: s.workspaceTool,
+    args: s.args,
+    page: s.page,
+    referencedPage: s.referencedPage,
+  }
+}
+function restoreComposer(snapshot) {
+  if (!snapshot) return
+  Object.assign(s, {
+    text: snapshot.text,
+    files: cloneFiles(snapshot.files),
+    refs: snapshot.refs.map((ref) => ({ ...ref })),
+    skill: snapshot.skill,
+    skipSkill: snapshot.skipSkill,
+    receipt: snapshot.receipt,
+    tool: snapshot.tool,
+    workspaceTool: snapshot.workspaceTool,
+    args: snapshot.args,
+    page: snapshot.page,
+    referencedPage: snapshot.referencedPage,
+  })
+}
+function firstElement(value) {
+  return Array.isArray(value) ? value[0] : value
+}
+function cancelEdit(restore = true) {
+  if (restore) restoreComposer(editBackup.value)
+  editingMessage.value = null
+  editBackup.value = null
+  nextTick(() => input.value?.focus({ preventScroll: true }))
+}
+function startEdit(message) {
+  if (!message || message.local || message.pending || busy.value || s.archived) return
+  if (editingMessage.value) cancelEdit()
+  editBackup.value = composerSnapshot()
+  editingMessage.value = message
+  s.text = message.text || ''
+  s.files = cloneFiles(message.inputFiles || messageInputFiles(message.files))
+  s.refs = []
+  s.skill = ''
+  s.skipSkill = false
+  s.receipt = null
+  s.tool = ''
+  s.workspaceTool = ''
+  s.args = '{}'
+  s.page = false
+  s.referencedPage = null
+  nextTick(() => {
+    const index = s.messages.indexOf(message)
+    const article = chatContent.value?.querySelector(`[data-message-index="${index}"]`)
+    article?.scrollIntoView?.({ block: 'center', behavior: 'auto' })
+    const editor = firstElement(editInput.value)
+    editor?.focus?.({ preventScroll: true })
+    editor?.setSelectionRange?.(s.text.length, s.text.length)
+  })
+}
 async function copyAnchor(text) {
   try {
     if (navigator.clipboard?.writeText) await navigator.clipboard.writeText(text)
@@ -1181,6 +1352,7 @@ async function discover() {
 }
 function clear() {
   if (busy.value || s.officePending) return
+  cancelEdit()
   closeConversation(s)
   if (s.settings.model && s.models.some((m) => m.key === s.settings.model)) {
     s.model = s.settings.model
@@ -1200,6 +1372,8 @@ async function restoreCurrent() {
 watch(
   () => s.conversation,
   async () => {
+    editingMessage.value = null
+    editBackup.value = null
     sftpMode.value = ''
     showBrowser.value = false
     selecting.value = false
@@ -1261,12 +1435,21 @@ function upload(event) {
   add(Array.from(event.target.files, (file) => ({ name: file.name, size: file.size, file })))
   event.target.value = ''
 }
+function uploadEdit(event) {
+  add(Array.from(event.target.files, (file) => ({ name: file.name, size: file.size, file })))
+  event.target.value = ''
+}
 function selectFileSource(source) {
   if (busy.value || s.officePending) return
   if (source === 'local') return filePicker.value?.click()
   if (source === 'sftp') return files()
   if (source === 'conversation') return workspace.value?.folder()
   if (source === 'office') return office.value?.show()
+}
+function selectEditFileSource(source) {
+  if (busy.value || s.officePending) return
+  if (source === 'local') return firstElement(editFilePicker.value)?.click()
+  return selectFileSource(source)
 }
 function files() {
   if (canRead.value && !busy.value && !s.officePending) sftpMode.value = 'chat'
@@ -1541,7 +1724,9 @@ async function submit() {
     }
     showBrowser.value = false
     s.authorization = null
+    const edited = editingMessage.value
     await send(s, context.value, token, clientTool, evidence)
+    if (edited && !s.text.trim()) cancelEdit(false)
   } catch (e) {
     if (!['cancel', 'close'].includes(e)) ElMessage.error(e.message || '请求失败')
   } finally {

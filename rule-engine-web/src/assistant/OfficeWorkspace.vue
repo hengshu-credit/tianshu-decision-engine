@@ -1,8 +1,13 @@
 <template>
   <el-dialog
     :model-value="!!s.officeId"
-    :title="pdf ? 'PDF 预览' : doc ? 'Univer Office' : 'Office 文件'"
-    :class="['ts-office-window', 'resizable-config-dialog', { 'is-document': doc || pdf }]"
+    :title="pdf ? 'PDF 预览' : doc ? undefined : 'Office 文件'"
+    :show-close="!doc"
+    :class="[
+      'ts-office-window',
+      'resizable-config-dialog',
+      { 'is-document': doc || pdf, 'is-office-editor': doc },
+    ]"
     append-to-body
     :width="doc || pdf ? '96vw' : '620px'"
     :close-on-click-modal="false"
@@ -12,27 +17,33 @@
   >
     <PdfPreview v-if="pdf" :file="pdf.file" :name="pdf.name" allow-quote @quote="quote" />
     <template v-else-if="doc">
-      <div class="ts-office-bar">
-        <strong>{{ formats[doc.format] }}</strong>
-        <label
-          ><input v-model="doc.title" maxlength="100" aria-label="Office 文件名" /><span
-            >.{{ doc.format }}</span
-          ></label
-        >
-        <el-button :disabled="!!writing" @click="minimize">返回对话</el-button>
-        <el-button v-if="!s.archived" :disabled="!!writing || expired || !!s.controller"
-          :loading="writing === 'attach'" @click="deliver('attach')">引用编辑副本</el-button>
-        <el-button :disabled="!!writing || expired" :loading="writing === 'local'" @click="deliver('local')">
-          <app-icon name="Download" />下载到本地
-        </el-button>
-        <el-button
-          v-if="canWrite"
-          type="primary"
-          :disabled="!!writing || expired"
-          :loading="writing === 'sftp'"
-          @click="deliver('sftp')"
-          ><app-icon name="FolderOpened" />保存到个人 SFTP</el-button
-        >
+      <div class="ts-office-document-toolbar">
+        <div class="ts-office-document-identity">
+          <span class="ts-office-format" :class="doc.format">{{ formats[doc.format] }}</span>
+          <div class="ts-office-document-name">
+            <strong :aria-label="'Office 文件名：' + doc.title">{{ doc.title }}<span>.{{ doc.format }}</span></strong>
+            <small>编辑副本 · 不会覆盖原件</small>
+          </div>
+          <el-button class="ts-office-rename" :disabled="!!writing || expired" @click="renameDocument">
+            <app-icon name="Edit" />重命名
+          </el-button>
+        </div>
+        <div class="ts-office-document-actions">
+          <el-button :disabled="!!writing" @click="minimize">返回对话</el-button>
+          <el-button v-if="!s.archived" :disabled="!!writing || expired || !!s.controller"
+            :loading="writing === 'attach'" @click="deliver('attach')">引用编辑副本</el-button>
+          <el-button :disabled="!!writing || expired" :loading="writing === 'local'" @click="deliver('local')">
+            <app-icon name="Download" />下载到本地
+          </el-button>
+          <el-button
+            v-if="canWrite"
+            type="primary"
+            :disabled="!!writing || expired"
+            :loading="writing === 'sftp'"
+            @click="deliver('sftp')"
+            ><app-icon name="FolderOpened" />保存到个人 SFTP</el-button
+          >
+        </div>
       </div>
       <div class="ts-office-note" :class="{ warn: !!error }" role="status">
         {{
@@ -67,7 +78,7 @@
           @change="importLocal"
         />
       </div>
-      <p class="ts-office-note">支持 XLSX、DOCX、PPTX 编辑及 PDF 只读预览，每个文件不超过 10 MiB。</p>
+      <p class="ts-office-note">支持 XLSX、DOCX、PPTX 编辑及 PDF 只读预览，每个文件不超过 {{ officeMaxMiB(s.settings) }} MiB。</p>
       <h4 v-if="s.documents.length">本次会话的文档</h4>
       <div v-for="item in s.documents" :key="item.id" class="ts-office-row">
         <button class="ts-office-file" type="button" @click="open(item.id)">
@@ -77,7 +88,7 @@
       </div>
       <p class="ts-office-note">
         <template v-if="canWrite">本地原件上传后自动保存到个人 SFTP 的 /ai 目录。</template>
-        编辑副本在删除会话或闲置约 30 分钟后清理，请及时下载或另存。
+        临时副本闲置 {{ officeCleanupMinutes(s.settings) }} 分钟后清理，请及时下载或另存。
       </p>
     </template>
   </el-dialog>
@@ -88,7 +99,7 @@ import { computed, ref, watch, onBeforeUnmount, nextTick, defineAsyncComponent }
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { retainPdf, sftpPdf, officeActive, officeClose, officeDownload, officeSave } from '@/api/aiOffice'
 import { allowed, assistant } from './session'
-import { addOffice, formats, canName, isOffice } from './office'
+import { addOffice, formats, canName, isOffice, officeMaxBytes, officeMaxMiB, officeCleanupMinutes } from './office'
 import { attachmentError } from './attachments'
 import { downloadFile, fileStatus } from './conversationFiles'
 
@@ -139,20 +150,25 @@ function open(id) {
 async function importDocument(input) {
   if (!current() || s.officePending) return
   const id = await addOffice(s, input, current)
-  if (id && current() && s.officeId === 'files') open(id)
+  if (id && current()) open(id)
+  return id
 }
 async function attached(item) {
-  show()
+  error.value = ''
+  expired.value = false
   if (/\.pdf$/i.test(item.name)) {
     s.officePending = true
+    s.officeError = ''
     try {
-      const file = item.file || (await sftpPdf(item)).data
-      if (!current() || s.officeId !== 'files') return
+      const limit = officeMaxBytes(s.settings)
+      const file = item.file || (await sftpPdf(item, limit)).data
+      if (!current()) return
+      if (file.size > limit) throw Error('文件超过 ' + officeMaxMiB(s.settings) + ' MiB，无法预览')
       pdf.value = { name: item.name, file }
       if (item.file && props.canWrite && !s.archived && item.delivery?.status !== 'SAVED') {
         const conversation = s.conversation
         try {
-          const { data } = await retainPdf(file, conversation, s.permissionMode)
+          const { data } = await retainPdf(file, conversation, s.permissionMode, limit)
           if (!current() || conversation !== s.conversation) return
           item.delivery = data
           if (data.status === 'SAVED') ElMessage.success(fileStatus(item))
@@ -161,8 +177,10 @@ async function attached(item) {
           if (current() && conversation === s.conversation) ElMessage.warning('PDF 自动保存失败，仍可在本地预览')
         }
       }
+      if (current()) s.officeId = 'pdf'
     } catch (e) {
       s.officeError = e.message || '无法读取当前账户的 PDF'
+      if (current()) ElMessage.error(s.officeError)
     } finally {
       s.officePending = false
     }
@@ -170,14 +188,16 @@ async function attached(item) {
   }
   const previous = s.documents.find((doc) => doc.source === item)
   if (previous) return open(previous.id)
-  await importDocument(item)
+  const id = await importDocument(item)
+  if (!id && current() && s.officeError) ElMessage.error(s.officeError)
 }
 async function importLocal(event) {
   const file = event.target.files[0]
   event.target.value = ''
   if (!file) return
-  if ((!isOffice(file.name) && !/\.pdf$/i.test(file.name)) || file.size > 10485760) {
-    s.officeError = '请选择 10 MiB 以内的 XLSX、DOCX、PPTX 或 PDF 文件'
+  const limit = officeMaxBytes(s.settings)
+  if ((!isOffice(file.name) && !/\.pdf$/i.test(file.name)) || file.size > limit) {
+    s.officeError = '请选择 ' + officeMaxMiB(s.settings) + ' MiB 以内的 XLSX、DOCX、PPTX 或 PDF 文件'
     return
   }
   await attached({ name: file.name, file })
@@ -195,6 +215,33 @@ async function discard(item) {
     s.documents = s.documents.filter((d) => d.id !== item.id)
   } catch (e) {
     if (e instanceof Error) s.officeError = e.message
+  }
+}
+async function renameDocument() {
+  const item = doc.value
+  if (!item || writing.value || expired.value) return
+  try {
+    const { value } = await ElMessageBox.prompt(
+      '文件名不含扩展名，最多 100 个字符，不能包含路径或特殊字符。',
+      '重命名文档',
+      {
+        inputValue: item.title,
+        inputPlaceholder: '请输入文件名',
+        confirmButtonText: '保存名称',
+        cancelButtonText: '取消',
+        inputValidator: (next) => canName(String(next || '').trim()) || '请输入有效文件名',
+      },
+    )
+    const title = String(value || '').trim()
+    if (title && title !== item.title) {
+      item.title = title
+      error.value = ''
+      receipt.value = '文件名已更新，导出时将使用新名称'
+    }
+  } catch (reason) {
+    if (reason !== 'cancel' && reason !== 'close') {
+      error.value = reason instanceof Error ? reason.message : String(reason)
+    }
   }
 }
 async function deliver(destination) {
@@ -269,7 +316,7 @@ watch(
 onBeforeUnmount(() => {
   disposed = true
 })
-defineExpose({ show, open, attached })
+defineExpose({ show, open, openFile: attached, attached })
 </script>
 
 <style>
@@ -284,11 +331,15 @@ defineExpose({ show, open, attached })
   height: 94dvh;
   margin: 3dvh auto !important;
 }
+.ts-office-window.is-office-editor > .el-dialog__header {
+  display: none;
+}
 .ts-office-window.is-document .el-dialog__body {
   display: flex;
   flex-direction: column;
   flex: 1;
   min-height: 0;
+  padding: 14px 16px 16px;
 }
 .ts-office-window iframe {
   width: 100%;
@@ -331,7 +382,6 @@ defineExpose({ show, open, attached })
   overflow-wrap: anywhere;
 }
 .ts-office-import,
-.ts-office-bar,
 .ts-office-row {
   display: flex;
   align-items: center;
@@ -339,25 +389,72 @@ defineExpose({ show, open, attached })
   flex-wrap: wrap;
   margin: 14px 0;
 }
-.ts-office-bar {
-  margin: 10px 0 0;
-}
-.ts-office-bar label {
-  flex: 1;
-  min-width: 170px;
+.ts-office-document-toolbar {
   display: flex;
   align-items: center;
-  gap: 6px;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 0 0 12px;
+  border-bottom: 1px solid var(--tianshu-border-subtle);
 }
-.ts-office-bar input {
-  font: inherit;
+.ts-office-document-identity,
+.ts-office-document-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
   min-width: 0;
-  width: 100%;
-  border: 1px solid var(--tianshu-border);
+  flex-wrap: wrap;
+}
+.ts-office-document-identity {
+  flex: 1 1 320px;
+}
+.ts-office-document-actions {
+  justify-content: flex-end;
+  flex: 0 1 auto;
+}
+.ts-office-format {
+  display: inline-grid;
+  place-items: center;
+  min-width: 52px;
+  height: 30px;
+  padding: 0 9px;
   border-radius: 7px;
-  padding: 7px 9px;
+  color: var(--tianshu-primary-text);
+  background: var(--tianshu-primary-soft-bg);
+  font-size: 12px;
+  font-weight: 700;
+}
+.ts-office-format.xlsx {
+  color: var(--tianshu-success-text);
+  background: var(--tianshu-success-bg);
+}
+.ts-office-format.pptx {
+  color: var(--tianshu-warning-text);
+  background: var(--tianshu-warning-bg);
+}
+.ts-office-document-name {
+  display: grid;
+  min-width: 0;
+  gap: 2px;
+}
+.ts-office-document-name strong {
+  min-width: 0;
+  overflow: hidden;
   color: var(--tianshu-text-primary);
-  background: var(--tianshu-bg-surface);
+  font-size: 15px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ts-office-document-name strong span {
+  color: var(--tianshu-text-tertiary);
+  font-weight: 500;
+}
+.ts-office-document-name small {
+  color: var(--tianshu-text-tertiary);
+  font-size: 12px;
+}
+.ts-office-rename {
+  flex: none;
 }
 .ts-office-file {
   display: flex;
@@ -377,5 +474,29 @@ defineExpose({ show, open, attached })
 }
 .ts-office-file:hover {
   border-color: var(--el-color-primary);
+}
+@media (max-width: 920px) {
+  .ts-office-document-toolbar {
+    align-items: stretch;
+    flex-direction: column;
+  }
+  .ts-office-document-actions {
+    justify-content: flex-start;
+  }
+}
+@media (max-width: 560px) {
+  .ts-office-window.is-document .el-dialog__body {
+    padding: 10px;
+  }
+  .ts-office-document-actions,
+  .ts-office-document-actions .el-button {
+    width: 100%;
+  }
+  .ts-office-document-actions .el-button {
+    margin-left: 0;
+  }
+  .ts-office-document-identity {
+    align-items: flex-start;
+  }
 }
 </style>

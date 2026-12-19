@@ -536,10 +536,12 @@ export async function send(s, context, token, clientTool, evidence) {
   }
   const tools = text.startsWith('/') ? [] : proposalTools(s, payload.skill)
   const controller = new AbortController()
+  const inputFiles = s.files.slice()
   const item = reactive({
     turnId: randomId(),
     text,
-    files: s.files.slice(),
+    files: inputFiles,
+    inputFiles,
     labels: [...new Set([s.page && pageLabel, labels.length && s.source?.title, ...labels].filter(Boolean))],
     names,
     targets: s.refs.filter(
@@ -574,7 +576,7 @@ export async function send(s, context, token, clientTool, evidence) {
   try {
     const response = await askAssistant(
       payload,
-      s.files.filter((f) => f.file).map((f) => f.file),
+      inputFiles.filter((f) => f.file).map((f) => f.file),
       controller.signal,
       token,
       evidence,

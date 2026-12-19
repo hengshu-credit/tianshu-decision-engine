@@ -43,8 +43,13 @@ final class OfficeDocument {
 
     /** 在 Office 解析器接收前按解压实际字节限流。拒绝可执行内容和外链。 */
     static void validate(String format, byte[] bytes) {
-        if (bytes.length == 0 || bytes.length > AiFiles.MAX_BYTES || !PARTS.containsKey(format))
-            throw new IllegalArgumentException("Office 文件为空、格式不支持或超过 10 MiB");
+        validate(format, bytes, AiFiles.MAX_BYTES);
+    }
+
+    static void validate(String format, byte[] bytes, int maxBytes) {
+        int limit = OfficePolicy.maxBytes(maxBytes);
+        if (bytes.length == 0 || bytes.length > limit || !PARTS.containsKey(format))
+            throw new IllegalArgumentException("Office 文件为空、格式不支持或超过 " + limit / (1 << 20) + " MiB");
         var names = new HashSet<String>();
         try (var zip = new ZipInputStream(new ByteArrayInputStream(bytes))) {
             int remaining = 48 << 20;
@@ -54,9 +59,9 @@ final class OfficeDocument {
                         || name.startsWith("/") || name.contains("vbaproject") || name.contains("/embeddings/")
                         || name.contains("/activex/") || name.contains("/externallinks/"))
                     throw new IllegalArgumentException("文档含宏、嵌入对象、外链或异常包结构");
-                int limit = Math.min(remaining, 16 << 20);
-                byte[] data = zip.readNBytes(limit + 1);
-                if (data.length > limit) throw new IllegalArgumentException("解压后的 Office 内容过大");
+                int entryLimit = Math.min(remaining, 16 << 20);
+                byte[] data = zip.readNBytes(entryLimit + 1);
+                if (data.length > entryLimit) throw new IllegalArgumentException("解压后的 Office 内容过大");
                 remaining -= data.length;
                 if (name.endsWith(".rels") || name.endsWith(".xml")) {
                     String xml = new String(data, StandardCharsets.UTF_8);

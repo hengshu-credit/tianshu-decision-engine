@@ -91,6 +91,13 @@ export function historyFiles({ answer, deliveries }) {
   return [...files, ...generatedFiles(answer, deliveries)]
 }
 
+// 只恢复本轮用户提交的附件。回答中生成的文件不能跟着问题再次提交。
+export function messageInputFiles(files) {
+  return (Array.isArray(files) ? files : []).filter((file) =>
+    file?.delivery?.kind === 'UPLOAD' || (!file?.generated && !['GENERATED', 'BINARY'].includes(file?.delivery?.kind)),
+  )
+}
+
 export function fileStatus(item) {
   if (item.unsaved) return '修改仅保留在当前页面'
   const d = item.delivery
