@@ -22,13 +22,12 @@
           <span class="ts-office-format" :class="doc.format">{{ formats[doc.format] }}</span>
           <div class="ts-office-document-name">
             <strong :aria-label="'Office 文件名：' + doc.title">{{ doc.title }}<span>.{{ doc.format }}</span></strong>
-            <small>编辑副本 · 不会覆盖原件</small>
           </div>
+        </div>
+        <div class="ts-office-document-actions">
           <el-button class="ts-office-rename" :disabled="!!writing || expired" @click="renameDocument">
             <app-icon name="Edit" />重命名
           </el-button>
-        </div>
-        <div class="ts-office-document-actions">
           <el-button v-if="!s.archived" :disabled="!!writing || expired || !!s.controller"
             :loading="writing === 'attach'" @click="deliver('attach')">引用编辑副本</el-button>
           <el-button :disabled="!!writing || expired" :loading="writing === 'local'" @click="deliver('local')">
@@ -484,10 +483,6 @@ defineExpose({ show, open, openFile: attached, attached })
 .ts-office-document-name strong span {
   color: var(--tianshu-text-tertiary);
   font-weight: 500;
-}
-.ts-office-document-name small {
-  color: var(--tianshu-text-tertiary);
-  font-size: 12px;
 }
 .ts-office-rename {
   flex: none;
