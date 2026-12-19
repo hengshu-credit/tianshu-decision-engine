@@ -44,7 +44,8 @@
     </header>
     <div class="ts-chat-body">
       <slot name="history" :clear="clear" :resume="resume" :locked="busy || s.officePending" />
-      <div ref="chatContent" class="ts-chat-content" @scroll.passive="syncThreadPosition">
+      <div class="ts-chat-content-shell">
+        <div ref="chatContent" class="ts-chat-content" @scroll.passive="syncThreadPosition">
         <div v-if="!full && s.messages.length && !showBrowser" class="ts-location">
           <app-icon name="Location" />{{ s.source?.title }}
         </div>
@@ -61,50 +62,6 @@
           @choose="askQuestion"
         />
         <div v-else class="ts-conversation-stage">
-          <nav
-            v-if="conversationAnchors.length"
-            ref="conversationOutline"
-            class="ts-conversation-outline"
-            aria-label="本次对话目录"
-            :style="conversationOutlineStyle"
-          >
-            <div class="ts-outline-title">本次对话</div>
-            <el-tooltip
-              v-for="anchor in conversationAnchors"
-              :key="anchor.index"
-              placement="right-start"
-              :visible="hoveredAnchorIndex === anchor.index"
-              :manual="true"
-              :persistent="true"
-              effect="light"
-            >
-              <template #content>
-                <div
-                  class="ts-outline-tooltip"
-                  @mouseenter="keepAnchorTooltip"
-                  @mouseleave="scheduleHideAnchorTooltip"
-                >
-                  <div class="ts-outline-tooltip-text">{{ anchor.text }}</div>
-                  <button type="button" class="ts-outline-copy" @click.stop="copyAnchor(anchor.text)">
-                    <app-icon name="CopyDocument" aria-hidden="true" />复制问题
-                  </button>
-                </div>
-              </template>
-              <button
-                type="button"
-                class="ts-conversation-anchor"
-                :class="{ active: activeConversationIndex === anchor.index }"
-                :aria-label="anchor.preview"
-                @mouseenter="showAnchorTooltip(anchor.index)"
-                @mouseleave="scheduleHideAnchorTooltip"
-                @focus="showAnchorTooltip(anchor.index)"
-                @blur="scheduleHideAnchorTooltip"
-                @click="jumpToMessage(anchor.index)"
-              >
-                <span class="ts-outline-anchor-label">{{ anchor.preview }}</span>
-              </button>
-            </el-tooltip>
-          </nav>
           <div class="ts-thread-shell">
             <div class="thread" aria-live="polite">
               <div class="ts-thread-content">
@@ -227,7 +184,7 @@
               </div>
             </div>
           </div>
-        </div>
+      </div>
         <div v-if="s.archived" class="compose actions">
           <span>此会话已归档，恢复后可继续提问。</span>
           <el-button type="primary" :disabled="busy" @click="restoreCurrent">恢复会话</el-button>
@@ -242,20 +199,21 @@
           <div
             v-if="threadNavigationVisible"
             class="ts-thread-nav"
-            :class="{ 'is-attention': busy || !threadAtBottom }"
-            role="group"
+            :class="{ 'is-attention': threadLoadingVisible || !threadAtBottom }"
+            role="status"
             aria-label="会话滚动位置"
           >
-            <div v-if="busy" class="ts-thread-loader" aria-label="正在执行" title="正在执行">
-              <span aria-hidden="true"></span>
-            </div>
-            <button type="button" class="ts-thread-jump" :disabled="threadAtTop" @click="jumpThread('top')">
-              <app-icon name="ArrowUp" aria-hidden="true" />
-              <span>跳到最顶部</span>
-            </button>
-            <button type="button" class="ts-thread-jump" :disabled="threadAtBottom" @click="jumpThread('bottom')">
-              <app-icon name="ArrowDown" aria-hidden="true" />
-              <span>跳到最底部</span>
+            <button
+              type="button"
+              class="ts-thread-jump"
+              :class="{ 'is-loading': threadLoadingVisible }"
+              :aria-label="threadJumpLabel"
+              :title="threadJumpLabel"
+              @click="jumpThread(threadJumpTarget)"
+            >
+              <span v-if="threadLoadingVisible" class="ts-thread-loader" aria-hidden="true"><span></span></span>
+              <app-icon v-else :name="threadJumpTarget === 'bottom' ? 'ArrowDown' : 'ArrowUp'" aria-hidden="true" />
+              <span class="ts-thread-jump-label">{{ threadJumpLabel }}</span>
             </button>
           </div>
           <div v-if="atCandidates.length" class="commands ts-file-references" role="listbox" aria-label="文件引用">
@@ -546,6 +504,50 @@
             </div>
           </div>
         </div>
+        </div>
+        <nav
+          v-if="conversationAnchors.length && !showBrowser"
+          ref="conversationOutline"
+          class="ts-conversation-outline"
+          aria-label="本次对话目录"
+        >
+          <div class="ts-outline-title">本次对话</div>
+          <el-tooltip
+            v-for="anchor in conversationAnchors"
+            :key="anchor.index"
+            placement="right-start"
+            :visible="hoveredAnchorIndex === anchor.index"
+            :manual="true"
+            :persistent="true"
+            effect="light"
+          >
+            <template #content>
+              <div
+                class="ts-outline-tooltip"
+                @mouseenter="keepAnchorTooltip"
+                @mouseleave="scheduleHideAnchorTooltip"
+              >
+                <div class="ts-outline-tooltip-text">{{ anchor.text }}</div>
+                <button type="button" class="ts-outline-copy" @click.stop="copyAnchor(anchor.text)">
+                  <app-icon name="CopyDocument" aria-hidden="true" />复制问题
+                </button>
+              </div>
+            </template>
+            <button
+              type="button"
+              class="ts-conversation-anchor"
+              :class="{ active: activeConversationIndex === anchor.index }"
+              :aria-label="anchor.preview"
+              @mouseenter="showAnchorTooltip(anchor.index)"
+              @mouseleave="scheduleHideAnchorTooltip"
+              @focus="showAnchorTooltip(anchor.index)"
+              @blur="scheduleHideAnchorTooltip"
+              @click="jumpToMessage(anchor.index)"
+            >
+              <span class="ts-outline-anchor-label">{{ anchor.preview }}</span>
+            </button>
+          </el-tooltip>
+        </nav>
       </div>
     </div>
     <AiPreferences :busy="busy || s.officePending" @new="clear" @resume="resume" @refresh="reload" />
@@ -761,8 +763,6 @@ function selectWorkspace(kind) {
 const canWrite = computed(() => !readOnly.value && s.sftpWrite && hasPermission('builtin-sftp:upload', { scope: 'GLOBAL' }))
 const chatContent = ref()
 const compose = ref()
-const conversationOutline = ref()
-const conversationOutlineTop = ref(null)
 const composerHeight = ref(0)
 const composerMinHeight = ref(0)
 const composerResized = ref(false)
@@ -770,7 +770,8 @@ const composerResize = ref(null)
 const input = ref(),
   filePicker = ref()
 const threadAtBottom = ref(true)
-const threadAtTop = ref(true)
+const threadScrollTop = ref(0)
+const threadScrollDirection = ref('down')
 const activeConversationIndex = ref(null)
 const hoveredAnchorIndex = ref(null)
 let anchorTooltipTimer
@@ -812,9 +813,9 @@ const conversationAnchors = computed(() =>
     .filter(Boolean),
 )
 const threadNavigationVisible = computed(() => s.messages.length > 0 && !showBrowser.value)
-const conversationOutlineStyle = computed(() =>
-  conversationOutlineTop.value == null ? undefined : { top: conversationOutlineTop.value + 'px' },
-)
+const threadJumpTarget = computed(() => (threadScrollDirection.value === 'up' ? 'top' : 'bottom'))
+const threadJumpLabel = computed(() => (threadJumpTarget.value === 'top' ? '跳到最顶部' : '跳到最底部'))
+const threadLoadingVisible = computed(() => busy.value && !threadAtBottom.value)
 const atToken = ref(null)
 const atCursor = ref(0)
 function mentionPath(file) {
@@ -980,18 +981,10 @@ function finishComposerResize() {
 function syncThreadPosition() {
   const panel = chatContent.value
   if (!panel) return
-  threadAtTop.value = panel.scrollTop <= 32
+  if (panel.scrollTop > threadScrollTop.value + 1) threadScrollDirection.value = 'down'
+  else if (panel.scrollTop < threadScrollTop.value - 1) threadScrollDirection.value = 'up'
+  threadScrollTop.value = panel.scrollTop
   threadAtBottom.value = panel.scrollHeight - panel.scrollTop - panel.clientHeight <= 32
-  const outline = conversationOutline.value
-  const stage = outline?.closest('.ts-conversation-stage')
-  if (outline && stage) {
-    const panelRect = panel.getBoundingClientRect()
-    const stageRect = stage.getBoundingClientRect()
-    const stageTop = stageRect.top - panelRect.top + panel.scrollTop
-    const availableHeight = Math.max(0, stage.offsetHeight - outline.offsetHeight - 16)
-    const centeredTop = panel.scrollTop + (panel.clientHeight - outline.offsetHeight) / 2 - stageTop
-    conversationOutlineTop.value = Math.round(Math.max(16, Math.min(availableHeight, centeredTop)))
-  }
   if (!conversationAnchors.value.length) {
     activeConversationIndex.value = null
     return
@@ -1006,10 +999,15 @@ function syncThreadPosition() {
   activeConversationIndex.value = active
 }
 function jumpToMessage(index) {
-  const article = chatContent.value?.querySelector(`[data-message-index="${index}"]`)
-  if (!article) return
+  const panel = chatContent.value
+  const article = panel?.querySelector(`[data-message-index="${index}"]`)
+  if (!panel || !article) return
   activeConversationIndex.value = index
-  article.scrollIntoView({ behavior: 'smooth', block: 'start' })
+  const panelRect = panel.getBoundingClientRect()
+  const articleRect = article.getBoundingClientRect()
+  const targetTop = panel.scrollTop + articleRect.top - panelRect.top - 18
+  panel.scrollTo({ top: Math.max(0, targetTop), behavior: 'auto' })
+  syncThreadPosition()
 }
 function showAnchorTooltip(index) {
   clearTimeout(anchorTooltipTimer)
@@ -1046,6 +1044,7 @@ async function copyAnchor(text) {
 function jumpThread(position) {
   const panel = chatContent.value
   if (!panel) return
+  threadScrollDirection.value = position === 'top' ? 'up' : 'down'
   panel.scrollTo({ top: position === 'top' ? 0 : panel.scrollHeight, behavior: 'auto' })
   syncThreadPosition()
 }
@@ -1183,6 +1182,7 @@ watch(
     scope.value = ''
     composerResized.value = false
     threadAtBottom.value = true
+    threadScrollDirection.value = 'down'
     activeConversationIndex.value = null
     hoveredAnchorIndex.value = null
     await nextTick()

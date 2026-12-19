@@ -15,11 +15,15 @@
   border-radius: 0;
 }
 .ts-chat-body,
+.ts-chat-content-shell,
 .ts-chat-content {
   display: flex;
   flex: 1;
   min-height: 0;
   min-width: 0;
+}
+.ts-chat-content-shell {
+  position: relative;
 }
 .ts-chat-content {
   flex-direction: column;
@@ -130,7 +134,7 @@
   position: absolute;
   z-index: 4;
   top: 50%;
-  left: max(16px, calc(50% - (var(--ts-conversation-width) / 2) - 56px));
+  left: 16px;
   width: 34px;
   max-height: calc(100% - 28px);
   min-width: 0;
@@ -141,6 +145,7 @@
   align-items: center;
   gap: 6px;
   overflow-y: auto;
+  transform: translateY(-50%);
 }
 .ts-ai-chat .ts-conversation-outline::before {
   position: absolute;
@@ -333,6 +338,7 @@
   display: inline-flex;
   align-items: center;
   gap: 4px;
+  min-width: 32px;
   min-height: 26px;
   padding: 3px 8px;
   border: 0;
@@ -342,6 +348,12 @@
   font: inherit;
   font-size: 12px;
   cursor: pointer;
+}
+.ts-ai-chat .ts-thread-jump.is-loading .ts-thread-jump-label {
+  display: none;
+}
+.ts-ai-chat .ts-thread-jump.is-loading:is(:hover, :focus-visible) .ts-thread-jump-label {
+  display: inline;
 }
 .ts-ai-chat .ts-thread-jump:disabled {
   cursor: default;
