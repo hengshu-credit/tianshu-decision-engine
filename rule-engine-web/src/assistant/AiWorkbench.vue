@@ -18,7 +18,7 @@
                 @contextmenu.prevent="openContextMenu($event, row)"
                 @keydown="keyboardContextMenu($event, row)"
               >
-                <app-icon name="ChatDotSquare" /><app-icon v-if="row.pinned" name="StarFilled" class="ts-pinned-icon" /><span>{{ row.title }}</span>
+                <app-icon name="ChatDotSquare" /><span>{{ row.title }}</span><app-icon v-if="row.pinned" name="StarFilled" class="ts-pinned-icon" />
               </button>
             </div>
             <p v-if="s.historyError">暂时无法读取历史记录</p>
