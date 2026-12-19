@@ -1760,8 +1760,9 @@ async function submit() {
     showBrowser.value = false
     s.authorization = null
     const edited = editingMessage.value
-    await send(s, context.value, token, clientTool, evidence, edited)
-    if (edited && !s.text.trim()) cancelEdit(false)
+    const request = send(s, context.value, token, clientTool, evidence, edited)
+    if (edited?.pending) cancelEdit(false)
+    await request
   } catch (e) {
     if (!['cancel', 'close'].includes(e)) ElMessage.error(e.message || '请求失败')
   } finally {
