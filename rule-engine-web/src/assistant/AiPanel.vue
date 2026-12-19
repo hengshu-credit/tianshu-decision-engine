@@ -150,14 +150,6 @@
                 <div v-for="step in m.steps" :key="step">{{ step }}</div>
                 <small>{{ m.status }}</small>
               </details>
-              <button
-                v-if="m.trace?.length && !m.historical"
-                type="button"
-                class="ts-trace-link"
-                @click="tracePanel.open(m)"
-              >
-                <app-icon name="Operation" aria-hidden="true" />查看 Harness 执行轨迹 · {{ m.trace.length }} 个事件
-              </button>
             </template>
             <div v-else-if="!m.local" :class="{ failure: m.failed }" class="meta" role="status">
               {{ m.status }}<template v-if="m.pending"> · {{ elapsed }} 秒</template>
@@ -537,7 +529,6 @@
       </div>
     </div>
     <AiPreferences :busy="busy || s.officePending" @new="clear" @resume="resume" @refresh="reload" />
-    <ExecutionTrace ref="tracePanel" />
     <ConversationFiles ref="workspace" :busy="busy" :can-write="canWrite && !s.archived" @office="office.attached($event)" />
     <OfficeWorkspace
       ref="office"
@@ -629,7 +620,6 @@ import PermissionMenu from './PermissionMenu.vue'
 import AiPreferences from './AiPreferences.vue'
 import OfficeWorkspace from './OfficeWorkspace.vue'
 import ConversationFiles from './ConversationFiles.vue'
-import ExecutionTrace from './ExecutionTrace.vue'
 import HarnessTraceLive from './HarnessTraceLive.vue'
 import ChangeJournal from './ChangeJournal.vue'
 import { conversationLink, downloadFile, exportConversation, fileStatus, linkedIds } from './conversationFiles'
@@ -675,7 +665,6 @@ const modelControls = ref()
 const permissions = ref()
 const office = ref()
 const workspace = ref()
-const tracePanel = ref()
 const s = assistant()
 const links = computed(() => linkedIds(s.text))
 const sessionTitle = (id) => listSessions(s, '', null).find((r) => r.id === id)?.title || '待验证'
@@ -1447,18 +1436,6 @@ async function submit() {
     if (s.tool || s.skill) {
       if (s.tool && !selectedTool.value) throw Error('工具授权已失效')
       const verify = captureApproval(s, context.value)
-      if (!automatic(s)) await ElMessageBox.confirm(
-        '执行 ' +
-          [skillLabel.value, selectedTool.value?.label || s.tool].filter(Boolean).join(' 和 ') +
-          (selectedTool.value?.url ? '（' + selectedTool.value.url + '）' : '') +
-          '，并将结果发送给 ' +
-          (s.models.find((model) => model.key === s.model)?.provider || '') +
-          ' ' +
-          modelLabel(s) +
-          '。',
-        '确认调用',
-        { confirmButtonText: '执行一次', cancelButtonText: '取消' },
-      )
       if (authorization.signal.aborted) return
       verify(context.value)
       if (selectedTool.value?.oauth) {
