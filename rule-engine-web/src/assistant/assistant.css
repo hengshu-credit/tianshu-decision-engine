@@ -506,6 +506,31 @@
 }
 .ts-ai-chat .ts-network-toggle:disabled { opacity: .55; cursor: not-allowed; }
 .ts-ai-chat .ts-network-toggle .el-icon { margin: 0; }
+.ts-ai-chat .ts-network-globe {
+  width: 16px;
+  height: 16px;
+  flex: none;
+  transform: rotate(0deg);
+  transition: transform 260ms ease;
+}
+.ts-ai-chat .ts-network-toggle[aria-checked='true'] .ts-network-globe { transform: rotate(45deg); }
+.ts-ai-chat .ts-network-toggle:hover .ts-network-globe {
+  animation: ts-network-globe-hover 720ms ease-in-out;
+}
+@keyframes ts-network-globe-hover {
+  0% { transform: rotate(0deg); }
+  100% { transform: rotate(360deg); }
+}
+.ts-ai-chat .ts-network-toggle[aria-checked='true']:hover .ts-network-globe {
+  animation-name: ts-network-globe-selected-hover;
+}
+@keyframes ts-network-globe-selected-hover {
+  0% { transform: rotate(45deg); }
+  100% { transform: rotate(405deg); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ts-ai-chat .ts-network-globe { animation: none !important; }
+}
 /* The network switch sits beside the model selector in the send group. */
 .ts-ai-chat .ts-send-group .ts-network-toggle {
   flex: none;

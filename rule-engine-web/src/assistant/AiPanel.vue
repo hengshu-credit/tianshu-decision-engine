@@ -299,15 +299,6 @@
             @dblclick="setComposerHeight(composerMinHeight)"
           ><span aria-hidden="true"></span></div>
           <div class="ts-composer-box">
-            <div v-if="s.workspaceTool" class="tool-form">
-              <div class="actions">
-                <strong>{{ workspaceLabels[s.workspaceTool] }}</strong>
-                <el-button link :disabled="busy" @click="s.workspaceTool = ''">移除</el-button>
-              </div>
-              <small v-if="s.workspaceTool === 'browser'">仅访问 {{ browserOrigins(s).join('、') }} 的公开页面。{{ s.networkAccess ? '已允许外部来源。' : '当前仅允许本机或受限来源。' }}</small>
-              <small v-else>一次性离线终端 · Python 3 与 sh · 文件从 out/ 导出。</small>
-              <small>{{ automatic(s) ? '本轮提案将自动执行一次。' : '发送要求后，先核对操作提案再执行。' }}</small>
-            </div>
             <div v-if="s.tool" class="tool-form">
               <div class="actions">
                 <strong>调用 {{ selectedTool?.label || s.tool }}</strong>
@@ -503,7 +494,13 @@
                     :disabled="busy || !networkAvailable"
                     :title="networkTitle"
                     @click="setNetworkAccess(!s.networkAccess)"
-                  ><app-icon name="Search" />智能搜索</button>
+                  >
+                    <svg class="ts-network-globe" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
+                      <circle cx="10" cy="10" r="8" />
+                      <path d="M2.5 10h15M10 2c2.2 2.2 3.2 4.9 3.2 8s-1 5.8-3.2 8c-2.2-2.2-3.2-4.9-3.2-8S7.8 4.2 10 2Z" />
+                    </svg>
+                    智能搜索
+                  </button>
                   <ModelControls
                     ref="modelControls"
                     :models="s.models"
@@ -758,11 +755,13 @@ function setNetworkAccess(value) {
   if (value && !networkAvailable.value) return ElMessage.info('当前账户没有可访问的外部网页来源')
   s.networkAccess = Boolean(value)
   if (!s.networkAccess && s.workspaceTool === 'browser' && !browserOrigins(s).length) s.workspaceTool = ''
+  ElMessage.success(s.networkAccess ? '智能搜索已开启，本轮允许联网查询。' : '智能搜索已关闭，本轮不访问外部网络。')
 }
 function selectWorkspace(kind) {
   if (!canExecute(s, kind)) return ElMessage.warning('请检查工具授权和当前模式')
   if (s.tool || s.skill) return ElMessage.warning('请先移除当前工具或技能')
   s.workspaceTool = s.workspaceTool === kind ? '' : kind
+  ElMessage.success(s.workspaceTool ? workspaceLabels[kind] + '已开启，可在页面提示中查看范围。' : workspaceLabels[kind] + '已关闭。')
   input.value?.focus()
 }
 const canWrite = computed(() => !readOnly.value && s.sftpWrite && hasPermission('builtin-sftp:upload', { scope: 'GLOBAL' }))
@@ -1396,6 +1395,7 @@ async function submit() {
     try {
       prepareWorkspace(s, direct[1], direct[2])
       showBrowser.value = false
+      ElMessage.success(workspaceLabels[direct[1]] + '已开启，可在页面提示中查看授权范围。')
     } catch (e) {
       ElMessage.warning(e.message || '请核对目标和工具授权')
     }
