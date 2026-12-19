@@ -778,8 +778,8 @@
 }
 .ts-ai-chat .ts-compose-selection.has-selection {
   margin-top: 8px;
+  margin-bottom: 10px;
   padding-top: 8px;
-  border-top: 1px solid var(--tianshu-border-subtle);
 }
 .ts-ai-chat .ts-compose-selection > .el-tag,
 .ts-ai-chat .ts-compose-selection > .ts-selected,
