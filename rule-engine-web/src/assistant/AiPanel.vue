@@ -45,7 +45,12 @@
     <div class="ts-chat-body">
       <slot name="history" :clear="clear" :resume="resume" :locked="busy || s.officePending" />
       <div class="ts-chat-content-shell">
-        <div ref="chatContent" class="ts-chat-content" @scroll.passive="syncThreadPosition">
+        <div
+          ref="chatContent"
+          class="ts-chat-content"
+          @pointerdown="clearAnchorNavigation"
+          @scroll.passive="syncThreadPosition"
+        >
         <div v-if="!full && s.messages.length && !showBrowser" class="ts-location">
           <app-icon name="Location" />{{ s.source?.title }}
         </div>
@@ -772,6 +777,7 @@ const input = ref(),
 const threadAtBottom = ref(true)
 const threadScrollTop = ref(0)
 const threadScrollDirection = ref('down')
+const anchorNavigationTarget = ref(null)
 const activeConversationIndex = ref(null)
 const hoveredAnchorIndex = ref(null)
 let anchorTooltipTimer
@@ -993,6 +999,10 @@ function syncThreadPosition() {
     activeConversationIndex.value = null
     return
   }
+  if (anchorNavigationTarget.value != null) {
+    activeConversationIndex.value = anchorNavigationTarget.value
+    return
+  }
   if (atBottom) {
     activeConversationIndex.value = conversationAnchors.value.at(-1).index
     return
@@ -1011,12 +1021,16 @@ function jumpToMessage(index) {
   const article = panel?.querySelector(`[data-message-index="${index}"]`)
   if (!panel || !article) return
   hideAnchorTooltip()
+  anchorNavigationTarget.value = index
   activeConversationIndex.value = index
   const panelRect = panel.getBoundingClientRect()
   const articleRect = article.getBoundingClientRect()
-  const targetTop = panel.scrollTop + articleRect.top - panelRect.top - 18
+  const targetTop = panel.scrollTop + articleRect.top - panelRect.top - panel.clientHeight * 0.28
   panel.scrollTo({ top: Math.max(0, targetTop), behavior: 'auto' })
   syncThreadPosition()
+}
+function clearAnchorNavigation() {
+  anchorNavigationTarget.value = null
 }
 function showAnchorTooltip(index) {
   clearTimeout(anchorTooltipTimer)
@@ -1057,6 +1071,7 @@ async function copyAnchor(text) {
 function jumpThread(position) {
   const panel = chatContent.value
   if (!panel) return
+  clearAnchorNavigation()
   threadScrollDirection.value = position === 'top' ? 'down' : 'up'
   panel.scrollTo({ top: position === 'top' ? 0 : panel.scrollHeight, behavior: 'auto' })
   syncThreadPosition()
@@ -1196,6 +1211,7 @@ watch(
     composerResized.value = false
     threadAtBottom.value = true
     threadScrollDirection.value = 'down'
+    clearAnchorNavigation()
     activeConversationIndex.value = null
     hoveredAnchorIndex.value = null
     await nextTick()
