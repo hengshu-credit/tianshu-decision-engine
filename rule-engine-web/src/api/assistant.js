@@ -25,6 +25,8 @@ export function readFieldSheet(file) {
 export const aiOptions = () => request.get(root + '/options')
 export const aiPlugins = (model, reasoningEffort) =>
   request.get(root + '/plugins', { params: { model, reasoningEffort }, inlineError: true, timeout: 120000 })
+export const aiPluginMarket = (params = {}) =>
+  request.get(root + '/plugins/market', { params, inlineError: true, timeout: 30000 })
 export const aiPluginAction = (data) =>
   request.post(root + '/plugins', data, { inlineError: true, timeout: 180000 })
 const extensions = root + '/extensions'

@@ -34,6 +34,7 @@ public class AiController {
     private final AiRuntime runtime;
     private final AiWorkspace workspace;
     private final AiCatalog catalog;
+    private final AiPluginMarket pluginMarket;
     private final AiLibrary library;
     private final AiHistory history;
     private final ConsoleProjectAccess access;
@@ -74,6 +75,14 @@ public class AiController {
                                                      HttpServletRequest request) {
         return ApiResponse.ok(pluginCommand(new PluginCommand(model, reasoningEffort, action, null, null,
                 null, null, 0, 100, null, null, null, false), request));
+    }
+
+    @GetMapping("/plugins/market")
+    public ApiResponse<AiPluginMarket.Page> pluginMarket(@RequestParam(required = false) String query,
+                                                          @RequestParam(required = false) String category,
+                                                          @RequestParam(defaultValue = "24") int limit,
+                                                          @RequestParam(defaultValue = "false") boolean refresh) {
+        return ApiResponse.ok(pluginMarket.search(query, category, limit, refresh));
     }
 
     @PostMapping("/plugins")
