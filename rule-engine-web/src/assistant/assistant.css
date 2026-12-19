@@ -129,49 +129,85 @@
   z-index: 4;
   top: 16px;
   left: 16px;
-  width: 176px;
+  width: 34px;
   max-height: calc(100% - 28px);
   min-width: 0;
-  padding: 18px 8px 12px 16px;
-  overflow: auto;
-  border: 1px solid var(--tianshu-border-subtle);
-  border-radius: 12px;
-  background: color-mix(in srgb, var(--tianshu-bg-surface) 94%, transparent);
-  box-shadow: var(--tianshu-shadow-small);
-  backdrop-filter: blur(8px);
+  padding: 10px 0;
+  overflow: visible;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+}
+.ts-ai-chat .ts-conversation-outline::before {
+  position: absolute;
+  z-index: 0;
+  top: 18px;
+  bottom: 18px;
+  left: 50%;
+  width: 2px;
+  content: '';
+  background: repeating-linear-gradient(
+    to bottom,
+    var(--tianshu-border-strong) 0 5px,
+    transparent 5px 10px
+  );
+  transform: translateX(-50%);
 }
 .ts-ai-chat .ts-outline-title {
-  padding: 0 8px 8px;
-  color: var(--tianshu-text-tertiary);
-  font-size: 12px;
-  font-weight: 600;
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
 }
 .ts-ai-chat .ts-conversation-outline .el-tooltip {
+  position: relative;
+  z-index: 1;
   display: block;
-  width: 100%;
+  width: 28px;
 }
 .ts-ai-chat .ts-conversation-anchor {
-  display: block;
-  width: 100%;
-  margin: 2px 0;
-  padding: 7px 8px;
-  overflow: hidden;
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 20px;
+  margin: 0;
+  padding: 0;
+  overflow: visible;
   border: 0;
   border-radius: 8px;
-  color: var(--tianshu-text-secondary);
   background: transparent;
   font: inherit;
-  font-size: 12px;
-  line-height: 1.45;
-  text-align: left;
-  text-overflow: ellipsis;
-  white-space: nowrap;
   cursor: pointer;
 }
-.ts-ai-chat .ts-conversation-anchor:hover,
-.ts-ai-chat .ts-conversation-anchor.active {
-  color: var(--tianshu-primary-text);
-  background: var(--tianshu-primary-soft-bg);
+.ts-ai-chat .ts-conversation-anchor::before {
+  width: 8px;
+  height: 8px;
+  content: '';
+  border-radius: 50%;
+  background: var(--tianshu-border-strong);
+  box-shadow: 0 0 0 3px var(--tianshu-bg-surface);
+  transition: width 160ms ease, height 160ms ease, background 160ms ease, transform 160ms ease;
+}
+.ts-ai-chat .ts-conversation-anchor:is(:hover, :focus-visible, .active)::before {
+  width: 16px;
+  height: 12px;
+  border-radius: 2px;
+  background: var(--el-color-primary);
+  clip-path: polygon(0 100%, 24% 38%, 44% 68%, 68% 0, 100% 100%);
+  transform: translateY(-1px);
+}
+.ts-ai-chat .ts-outline-anchor-label {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
 }
 .ts-ai-chat .ts-thread-shell {
   position: relative;

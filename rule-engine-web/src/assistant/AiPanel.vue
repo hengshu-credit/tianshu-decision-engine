@@ -88,13 +88,14 @@
                 type="button"
                 class="ts-conversation-anchor"
                 :class="{ active: activeConversationIndex === anchor.index }"
+                :aria-label="anchor.preview"
                 @mouseenter="showAnchorTooltip(anchor.index)"
                 @mouseleave="scheduleHideAnchorTooltip"
                 @focus="showAnchorTooltip(anchor.index)"
                 @blur="scheduleHideAnchorTooltip"
                 @click="jumpToMessage(anchor.index)"
               >
-                <span>{{ anchor.preview }}</span>
+                <span class="ts-outline-anchor-label">{{ anchor.preview }}</span>
               </button>
             </el-tooltip>
           </nav>
