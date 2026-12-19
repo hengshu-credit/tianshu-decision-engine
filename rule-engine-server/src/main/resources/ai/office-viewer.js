@@ -85,13 +85,40 @@
         background: var(--univer-gray-0, #fff) !important;
       }
       [data-u-comp*='toolbar'] { background: var(--univer-gray-50, #f8fafc) !important; }
+      [data-u-comp='ribbon-toolbar'], [data-u-comp*='toolbar'] { opacity: 1 !important; }
+      button[role='status'][aria-label*='重新连接'],
+      button[role='status'][aria-label*='重连'],
+      button[role='status'][aria-label*='reconnect'],
+      button[role='status'][aria-label*='Reconnect'],
+      button[role='status'][aria-label*='RECONNECT'],
+      button[role='status'][aria-label*='连接'] {
+        width: 2rem !important;
+        height: 2rem !important;
+        min-width: 2rem !important;
+        min-height: 2rem !important;
+        padding: 0 !important;
+        border-radius: 9999px !important;
+      }
+      button[role='status'][aria-label*='重新连接'] > span,
+      button[role='status'][aria-label*='重连'] > span,
+      button[role='status'][aria-label*='reconnect'] > span,
+      button[role='status'][aria-label*='Reconnect'] > span,
+      button[role='status'][aria-label*='RECONNECT'] > span,
+      button[role='status'][aria-label*='连接'] > span {
+        border-radius: 9999px !important;
+      }
       [data-u-comp*='sidebar'] *, [data-u-comp*='panel'] *, [data-u-comp*='toolbar'] *,
       [role='dialog'] *, [role='menu'] *, [role='listbox'] * {
         color: inherit;
       }
-      button:disabled, [aria-disabled='true'] { color: var(--univer-gray-400, #94a3b8) !important; }
+      button:disabled, input:disabled, select:disabled, [aria-disabled='true'], [data-disabled], [data-disabled='true'] {
+        opacity: 1 !important;
+        color: var(--univer-gray-500, #475569) !important;
+      }
       .settings-row { display: none !important; }
+      .topbar { display: none !important; }
       [data-u-comp='toaster'] > li {
+        opacity: 1 !important;
         color: var(--univer-gray-700, #172033) !important;
         background: var(--univer-gray-0, #fff) !important;
         border: 1px solid var(--univer-gray-200, #e2e8f0) !important;
