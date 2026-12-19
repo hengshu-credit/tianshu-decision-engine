@@ -26,6 +26,15 @@
           <app-icon name="Setting" />
         </button>
         <button
+          type="button"
+          title="右侧工作区"
+          aria-label="右侧工作区"
+          :aria-pressed="rightSidebarVisible"
+          @click="toggleRightSidebar()"
+        >
+          <app-icon name="FolderOpened" />
+        </button>
+        <button
           v-if="!full"
           type="button"
           title="在工作台打开"
@@ -660,6 +669,20 @@
           </el-tooltip>
         </nav>
       </div>
+      <AiRightSidebar
+        v-if="rightSidebarVisible"
+        :active-tab="rightSidebarTab"
+        :messages="s.messages"
+        :files="s.files"
+        :project-id="rightSidebarProjectId"
+        :can-read-builtin="canReadBuiltin"
+        :can-read-external="canReadExternal"
+        :busy="busy || s.officePending"
+        @close="rightSidebarTab = ''"
+        @tab="rightSidebarTab = $event"
+        @open-file="openRightSidebarFile"
+        @attach-file="addFileToChat"
+      />
     </div>
     <AiPreferences :busy="busy || s.officePending" @new="clear" @resume="resume" @refresh="reload" />
     <AiContextMenu
@@ -779,6 +802,7 @@ import OfficeWorkspace from './OfficeWorkspace.vue'
 import ConversationFiles from './ConversationFiles.vue'
 import HarnessTraceLive from './HarnessTraceLive.vue'
 import ChangeJournal from './ChangeJournal.vue'
+import AiRightSidebar from './AiRightSidebar.vue'
 import {
   conversationLink,
   canAttach,
@@ -829,6 +853,8 @@ const props = defineProps({ full: Boolean })
 const emit = defineEmits(['close'])
 const store = useStore()
 const showBrowser = ref(false)
+const rightSidebarTab = ref('')
+const rightSidebarVisible = computed(() => Boolean(rightSidebarTab.value))
 const browserLabel = computed(() => (showBrowser.value ? '返回对话' : props.full ? '场景清单' : '推荐问题'))
 const modelControls = ref()
 const permissions = ref()
@@ -856,6 +882,13 @@ watch(
 )
 const route = useRoute(),
   router = useRouter()
+const rightSidebarProjectId = computed(() => {
+  const value = route.query?.projectId || route.params?.projectId || route.query?.project
+  return /^[1-9]\d*$/.test(String(value || '')) ? String(value) : null
+})
+function toggleRightSidebar(tab = 'files') {
+  rightSidebarTab.value = rightSidebarVisible.value ? '' : tab
+}
 const context = computed(() => s.referencedPage ? s.referencedPage.context : props.full ? s.source?.context : contextFor(route))
 const referenceHint = computed(() => {
   if (context.value?.revisionId) return '将引用已保存的规则修订。'
@@ -1037,6 +1070,9 @@ function addFileToChat(file) {
   if (problem) return ElMessage.warning(problem)
   if (!s.files.includes(file)) s.files.push(file)
   ElMessage.success('文件已添加到聊天')
+}
+function openRightSidebarFile(file) {
+  workspace.value?.open(file)
 }
 function openFileInNewTab(file) {
   if (!file?.file) return

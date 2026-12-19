@@ -397,6 +397,13 @@ export default {
   },
   methods: {
     reservedCodeError,
+    async loadVersionInDesigner(version) {
+      if (!version?.id || version.version == null) return false
+      await this.$router.replace({
+        query: { sourceType: 'VERSION', sourceId: String(version.id) },
+      })
+      return true
+    },
     async loadContent() {
       try {
         if (this.draftGuardPromise) await this.draftGuardPromise
