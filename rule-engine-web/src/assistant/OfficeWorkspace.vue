@@ -30,6 +30,9 @@
         </div>
         <div class="ts-office-document-actions">
           <el-button :disabled="!!writing" @click="minimize">返回对话</el-button>
+          <el-button class="ts-office-close-panel" :disabled="!!writing" @click="minimize">
+            <app-icon name="Close" />关闭面板
+          </el-button>
           <el-button v-if="!s.archived" :disabled="!!writing || expired || !!s.controller"
             :loading="writing === 'attach'" @click="deliver('attach')">引用编辑副本</el-button>
           <el-button :disabled="!!writing || expired" :loading="writing === 'local'" @click="deliver('local')">
@@ -95,7 +98,7 @@
 </template>
 
 <script setup>
-import { computed, ref, watch, onBeforeUnmount, nextTick, defineAsyncComponent } from 'vue'
+import { computed, ref, watch, onMounted, onBeforeUnmount, nextTick, defineAsyncComponent } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { retainPdf, sftpPdf, officeActive, officeClose, officeDownload, officeSave } from '@/api/aiOffice'
 import { allowed, assistant } from './session'
@@ -122,6 +125,19 @@ const viewer = computed(() => {
 let disposed = false
 function current() {
   return !disposed && allowed() && s === assistant()
+}
+function handleViewerMessage(event) {
+  if (event.origin !== window.location.origin || event.source !== frame.value?.contentWindow) return
+  const data = event.data
+  if (!data || data.source !== 'tianshu-office-viewer') return
+  if (data.type === 'close') {
+    minimize()
+    return
+  }
+  if (data.type !== 'message') return
+  const level = ['success', 'warning', 'error', 'info'].includes(data.level) ? data.level : 'info'
+  const message = String(data.message || '').trim()
+  if (message) ElMessage({ message, type: level, grouping: true, showClose: true })
 }
 function show() {
   pdf.value = null
@@ -313,8 +329,10 @@ watch(
   },
   { immediate: true },
 )
+onMounted(() => window.addEventListener('message', handleViewerMessage))
 onBeforeUnmount(() => {
   disposed = true
+  window.removeEventListener('message', handleViewerMessage)
 })
 defineExpose({ show, open, openFile: attached, attached })
 </script>
@@ -411,6 +429,14 @@ defineExpose({ show, open, openFile: attached, attached })
 .ts-office-document-actions {
   justify-content: flex-end;
   flex: 0 1 auto;
+}
+.ts-office-close-panel {
+  color: var(--tianshu-danger-text);
+}
+.ts-office-close-panel:hover:not(:disabled) {
+  color: var(--tianshu-danger-text);
+  border-color: var(--tianshu-danger-text);
+  background: var(--tianshu-danger-bg);
 }
 .ts-office-format {
   display: inline-grid;
