@@ -591,6 +591,14 @@ export async function send(s, context, token, clientTool, evidence) {
       workspaceTool,
       item.turnId,
       s.networkAccess,
+      (entry) => {
+        if (store !== s || s.controller !== controller || controller.signal.aborted || !item.pending || !entry) return
+        const key = entry.id || [entry.type, entry.time, entry.label].join('|')
+        if (!item.trace.some((current) => (current.id || [current.type, current.time, current.label].join('|')) === key)) {
+          item.trace.push(entry)
+        }
+        item.status = '正在执行 · ' + (entry.label || 'Harness 事件')
+      },
     )
     if (store !== s || !allowed() || s.conversation !== original || controller.signal.aborted) return
     const result = response.data

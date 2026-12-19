@@ -158,6 +158,7 @@ test('真实 DSH 子进程执行多轮、计划命令与外部技能，MCP 调�
     )
     const stages: string[] = []
     const deltas: {delta: string, reset: boolean}[] = []
+    const traces: Record<string, unknown>[] = []
     for (;;) {
       const line = await replies.next()
       if (line.done) throw Error('DSH worker 在响应前退出')
@@ -167,7 +168,12 @@ test('真实 DSH 子进程执行多轮、计划命令与外部技能，MCP 调�
         deltas.push(packet)
         continue
       }
-      if (!packet.stage) return { ...packet, stages, deltas }
+      if (packet.trace && !packet.answer) {
+        release()
+        traces.push(packet.trace)
+        continue
+      }
+      if (!packet.stage) return { ...packet, stages, deltas, traces }
       stages.push(packet.stage)
     }
   }
@@ -185,6 +191,7 @@ test('真实 DSH 子进程执行多轮、计划命令与外部技能，MCP 调�
     })
     assert.equal(response.answer, 'reviewed', JSON.stringify(response))
     assert.deepEqual(response.deltas, [{ delta: 'review', reset: true }, { delta: 'ed', reset: false }])
+    assert.ok(response.traces.some((event: Record<string, unknown>) => event.type === 'agent/inbox/spliced'))
     assert.deepEqual(response.stages, ['初始化 DSH', '执行 Skill', '调用 MCP', '模型推理'])
     await checkMode('workspace-write', 'ask')
     assert.equal(response.skill, 'check-count')

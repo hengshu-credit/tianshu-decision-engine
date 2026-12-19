@@ -45,6 +45,7 @@ public final class AiRuntime {
     @FunctionalInterface
     interface Output {
         void delta(String text, boolean reset) throws IOException;
+        default void trace(Map<String, Object> event) throws IOException {}
     }
     private static final ObjectMapper JSON = new ObjectMapper();
     private final Map<Key, Worker> workers = new ConcurrentHashMap<>();
@@ -236,6 +237,12 @@ public final class AiRuntime {
                         characters += text.length();
                         if (characters > 1048576) throw new IOException("reply too large");
                         if (output != null && !text.isEmpty()) output.delta(text, response.path("reset").asBoolean());
+                    } else if (response.has("trace") && !response.has("answer")) {
+                        if (output != null) {
+                            var event = JSON.convertValue(response.path("trace"),
+                                    new com.fasterxml.jackson.core.type.TypeReference<Map<String, Object>>() {});
+                            output.trace(event);
+                        }
                     } else {
                         if (response.has("error")) throw new IllegalArgumentException(response.path("error").asText());
                         if (!response.path("answer").isTextual()) throw new IOException("missing final answer");

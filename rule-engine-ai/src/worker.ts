@@ -6,7 +6,7 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { SdkPromptContentBlock } from '@deepseek-ai/dsh-sdk-client'
-import { summarizeHarnessTrace } from './trace.ts'
+import { summarizeHarnessEvent, summarizeHarnessTrace } from './trace.ts'
 
 type Turn = {
   text: string
@@ -119,9 +119,24 @@ async function execute(request: Turn) {
       name: image.name,
     })
   let attempt: unknown
+  let traceIndex = 0
+  let traceFirstTime: number | undefined
+  const emitTrace = (event: unknown, scope: 'root' | 'subagent') => {
+    if (!request.stream || !event || typeof event !== 'object') return
+    const entry = summarizeHarnessEvent(event, traceIndex++, traceFirstTime, scope)
+    if (!entry) return
+    traceFirstTime ??= entry.time
+    process.stdout.write(JSON.stringify({ trace: entry }) + '\n')
+  }
   const response = await session.run(native ? text : content, {
     onNotification({ method, params }) {
-      if (!request.stream || native || method !== 'tianshu.answer' || params.sessionId !== sessionId) return
+      if (!request.stream) return
+      if (method === 'session.event') {
+        const session = typeof params?.sessionId === 'string' ? params.sessionId : ''
+        emitTrace(params?.event, session === sessionId ? 'root' : 'subagent')
+        return
+      }
+      if (native || method !== 'tianshu.answer' || params.sessionId !== sessionId) return
       if (typeof params.text !== 'string' || !params.text) return
       process.stdout.write(JSON.stringify({ delta: params.text, reset: attempt !== params.attempt }) + '\n')
       attempt = params.attempt

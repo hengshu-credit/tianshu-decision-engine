@@ -284,13 +284,20 @@ public class AiController {
                 (chat.skill()==null || chat.skill().startsWith("builtin/"));
         AiRuntime.Output output = stream == null ? null : new AiRuntime.Output() {
             private long checked;
-            public void delta(String text, boolean reset) throws IOException {
+            private void check() {
                 long now = System.nanoTime();
                 if (checked == 0 || now - checked >= 500_000_000L) {
                     requireCurrent(request, key);
                     checked = now;
                 }
+            }
+            public void delta(String text, boolean reset) throws IOException {
+                check();
                 frame(stream, Map.of("delta", text, "reset", reset));
+            }
+            public void trace(Map<String, Object> event) throws IOException {
+                check();
+                frame(stream, Map.of("trace", event));
             }
         };
         var reply=runtime.run(key,model,turn, resume

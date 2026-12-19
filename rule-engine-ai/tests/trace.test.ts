@@ -1,6 +1,18 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { summarizeHarnessTrace } from '../src/trace.ts'
+import { summarizeHarnessEvent, summarizeHarnessTrace } from '../src/trace.ts'
+
+test('单个 Harness 事件可生成实时安全摘要并保留相对时间', () => {
+  const entry = summarizeHarnessEvent({
+    type: 'tool/call', seq: 8, time: 2020, data: {
+      name: 'browser', arguments: '{"url":"https://example.org","token":"private"}',
+    },
+  }, 0, 2000)
+  assert.equal(entry?.label, '调用工具 · browser')
+  assert.equal(entry?.offsetMs, 20)
+  assert.equal(entry?.detail, '参数字段 · url、token')
+  assert.equal(entry?.status, 'running')
+})
 
 test('Harness 轨迹保留生命周期与工具元数据并隐藏敏感值', () => {
   const trace = summarizeHarnessTrace([

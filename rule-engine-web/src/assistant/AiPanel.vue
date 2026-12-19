@@ -164,6 +164,11 @@
                 >重新编辑</el-button
               >
             </div>
+            <HarnessTraceLive
+              v-if="!m.local && (m.pending || m.trace?.length)"
+              :trace="m.trace"
+              :pending="m.pending"
+            />
             <div v-if="m.partial" class="answer ts-stream-text">{{ m.partial }}</div>
             <RichReply v-else-if="m.answer" class="answer" :text="m.answer" />
             <WorkspaceAction
@@ -643,6 +648,7 @@ import AiPreferences from './AiPreferences.vue'
 import OfficeWorkspace from './OfficeWorkspace.vue'
 import ConversationFiles from './ConversationFiles.vue'
 import ExecutionTrace from './ExecutionTrace.vue'
+import HarnessTraceLive from './HarnessTraceLive.vue'
 import ChangeJournal from './ChangeJournal.vue'
 import { conversationLink, downloadFile, exportConversation, fileStatus, linkedIds } from './conversationFiles'
 import ScenarioBrowser from './ScenarioBrowser.vue'

@@ -128,6 +128,10 @@ test('流式正文跟随同一个会话，重试覆盖旧片段，只有最终�
   askAssistant.mockReturnValueOnce(promise)
   const pending = send(s, null)
   const delta = askAssistant.mock.calls[0][7]
+  const trace = askAssistant.mock.calls[0][12]
+  trace({ id: 'root-1', type: 'turn/start', label: '开始 Harness 轮次', status: 'running', offsetMs: 0 })
+  expect(s.messages[0].trace).toHaveLength(1)
+  expect(s.messages[0].status).toBe('正在执行 · 开始 Harness 轮次')
   delta('首段', true)
   delta('正文', false)
   expect(assistant().messages[0]).toMatchObject({ partial: '首段正文', pending: true })

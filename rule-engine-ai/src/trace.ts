@@ -161,6 +161,18 @@ function eventEntry(value: unknown, index: number, firstTime: number, scope: Har
   }
 }
 
+/** 将单个 Harness 事件压缩为可实时发送的安全摘要。 */
+export function summarizeHarnessEvent(
+  value: unknown,
+  index = 0,
+  firstTime?: number,
+  scope: 'root' | 'subagent' = 'root',
+): HarnessTraceEntry | null {
+  const event = object(value)
+  const eventTime = number(event?.time)
+  return eventEntry(value, index, firstTime ?? eventTime ?? Date.now(), scope)
+}
+
 /**
  * 将 DeepSeek Harness 的事件压缩为可展示的执行轨迹。
  * 只保留事件类型、轮次、步骤、工具名和参数字段名，避免把提示词、参数值、凭据或模型思考正文发给浏览器。

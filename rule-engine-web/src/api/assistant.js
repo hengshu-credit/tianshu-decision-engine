@@ -52,7 +52,7 @@ export const runWorkspace = (task, signal) =>
 export const stopChat = (conversation) =>
   request.post(root + '/stop/' + encodeURIComponent(conversation), null, { inlineError: true })
 // XHR 的 responseText 是累计文本。只消费完整行，结束时必须收到平台回执。
-function chatStream(onText) {
+function chatStream(onText, onTrace) {
   let offset = 0
   let result, error
   function read(text) {
@@ -66,7 +66,8 @@ function chatStream(onText) {
         const packet = JSON.parse(row)
         if (packet.error) error = packet.error
         else if (packet.result) result = packet.result
-        else if (typeof packet.delta === 'string') onText(packet.delta, packet.reset)
+        else if (typeof packet.delta === 'string' && onText) onText(packet.delta, packet.reset)
+        else if (packet.trace && onTrace) onTrace(packet.trace)
       } catch {
         error = '回答数据格式异常'
       }
@@ -89,12 +90,13 @@ function chatStream(onText) {
     },
   }
 }
-export function askAssistant(payload, files, signal, oauthToken, evidence, engineTools, links = [], onText, mode, workspaceTool, turnId, networkAccess) {
+export function askAssistant(payload, files, signal, oauthToken, evidence, engineTools, links = [], onText, mode, workspaceTool, turnId, networkAccess, onTrace) {
   const body = new FormData()
   if (workspaceTool) body.append('workspaceTool', workspaceTool)
   if (turnId) body.append('turnId', turnId)
   if (networkAccess != null) body.append('networkAccess', String(networkAccess))
-  if (onText) body.append('stream', 'true')
+  const streaming = Boolean(onText || onTrace)
+  if (streaming) body.append('stream', 'true')
   if (mode) body.append('permissionMode', mode)
   for (const id of links) body.append('conversationRef', id)
   if (engineTools) body.append('engineTools', 'true')
@@ -102,7 +104,7 @@ export function askAssistant(payload, files, signal, oauthToken, evidence, engin
   body.append('payload', JSON.stringify(payload))
   for (const file of files) body.append('files', file, file.name)
   return request.post(root + '/chat', body, {
-    ...(onText ? chatStream(onText) : {}),
+    ...(streaming ? chatStream(onText, onTrace) : {}),
     timeout: 165000,
     signal,
     inlineError: true,
