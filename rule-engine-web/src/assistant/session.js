@@ -487,7 +487,78 @@ async function continueWorkspace(s, item, controller) {
   if (next) await executeWorkspace(s, nextItem, controller)
 }
 
-export async function send(s, context, token, clientTool, evidence) {
+function cloneMessageValue(value, seen = new WeakMap()) {
+  if (value == null || typeof value !== 'object') return value
+  if (typeof File !== 'undefined' && value instanceof File) return value
+  if (typeof Blob !== 'undefined' && value instanceof Blob) return value
+  if (seen.has(value)) return seen.get(value)
+  if (Array.isArray(value)) {
+    const copy = []
+    seen.set(value, copy)
+    for (const item of value) copy.push(cloneMessageValue(item, seen))
+    return copy
+  }
+  const copy = {}
+  seen.set(value, copy)
+  for (const [key, item] of Object.entries(value)) {
+    if (!key.startsWith('_')) copy[key] = cloneMessageValue(item, seen)
+  }
+  return copy
+}
+
+function messageSnapshot(message) {
+  return cloneMessageValue(message)
+}
+
+function replaceMessageState(target, state) {
+  for (const key of Object.keys(target)) if (!key.startsWith('_')) delete target[key]
+  Object.assign(target, cloneMessageValue(state))
+}
+
+function saveMessageVersion(message) {
+  if (!Array.isArray(message?._versions)) return
+  const index = Number.isInteger(message._versionIndex) ? message._versionIndex : 0
+  message._versions[index] = messageSnapshot(message)
+}
+
+export function messageVersionCount(message) {
+  return Array.isArray(message?._versions) && message._versions.length > 1 ? message._versions.length : 1
+}
+
+export function messageVersionIndex(message) {
+  if (!Array.isArray(message?._versions) || !message._versions.length) return 0
+  return Math.min(Math.max(Number.isInteger(message._versionIndex) ? message._versionIndex : 0, 0), message._versions.length - 1)
+}
+
+export function switchMessageVersion(message, index) {
+  if (messageVersionCount(message) < 2 || !Number.isInteger(index) || index < 0 || index >= message._versions.length)
+    return false
+  const current = messageVersionIndex(message)
+  if (current === index) return true
+  saveMessageVersion(message)
+  const target = message._versions[index]
+  if (!target) return false
+  replaceMessageState(message, target)
+  message._versionIndex = index
+  return true
+}
+
+function replaceEditedMessage(s, target, next) {
+  const index = s.messages.indexOf(target)
+  if (index < 0) throw Error('原问题已不在当前会话中，请重新打开会话')
+  const versions = Array.isArray(target._versions) ? target._versions : [messageSnapshot(target)]
+  const current = messageVersionIndex({ _versions: versions, _versionIndex: target._versionIndex })
+  versions[current] = messageSnapshot(target)
+  versions.push(null)
+  const nextIndex = versions.length - 1
+  s.messages.splice(index + 1)
+  replaceMessageState(target, next)
+  target._versions = versions
+  target._versionIndex = nextIndex
+  return target
+}
+
+export async function send(s, context, token, clientTool, evidence, editTarget = null) {
   const text = s.text.trim()
   if (!text || s.controller || s.archived || s.historyPending || s !== store || !allowed()) return
   const mode = s.planning ? 'read-only' : s.permissionMode
@@ -537,7 +608,7 @@ export async function send(s, context, token, clientTool, evidence) {
   const tools = text.startsWith('/') ? [] : proposalTools(s, payload.skill)
   const controller = new AbortController()
   const inputFiles = s.files.slice()
-  const item = reactive({
+  let item = reactive({
     turnId: randomId(),
     text,
     files: inputFiles,
@@ -558,7 +629,8 @@ export async function send(s, context, token, clientTool, evidence) {
     startedAt: Date.now(),
   })
   s.controller = controller
-  s.messages.push(item)
+  if (editTarget) item = replaceEditedMessage(s, editTarget, item)
+  else s.messages.push(item)
   markSessionRun(s)
   s.text = ''
   const original = s.conversation
@@ -670,6 +742,7 @@ export async function send(s, context, token, clientTool, evidence) {
   } finally {
     clearTimeout(timer)
     item.pending = false
+    saveMessageVersion(item)
     if (s.controller === controller && !controller.signal.aborted) s.controller = null
   }
 }

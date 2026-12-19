@@ -75,7 +75,7 @@
                   :key="i"
                   :data-message-index="i"
                 >
-            <div v-if="!m.local" class="ts-user-turn">
+            <div v-if="!m.local && editingMessage !== m" class="ts-user-turn">
               <div class="user-msg">
                 {{ m.text
                 }}<small v-if="m.names.length || m.labels.length">{{
@@ -102,13 +102,30 @@
                 >
                   <app-icon name="Edit" aria-hidden="true" />
                 </button>
+                <div v-if="messageVersionCount(m) > 1" class="ts-version-switch" aria-label="问题版本">
+                  <button
+                    type="button"
+                    class="ts-version-arrow"
+                    :aria-label="'上一版本，第 ' + messageVersionIndex(m) + ' 个版本'"
+                    :disabled="busy || messageVersionIndex(m) === 0"
+                    @click="changeMessageVersion(m, -1)"
+                  >
+                    <app-icon name="ArrowLeft" aria-hidden="true" />
+                  </button>
+                  <span>{{ messageVersionIndex(m) + 1 }} / {{ messageVersionCount(m) }}</span>
+                  <button
+                    type="button"
+                    class="ts-version-arrow"
+                    :aria-label="'下一版本，第 ' + (messageVersionIndex(m) + 2) + ' 个版本'"
+                    :disabled="busy || messageVersionIndex(m) >= messageVersionCount(m) - 1"
+                    @click="changeMessageVersion(m, 1)"
+                  >
+                    <app-icon name="ArrowRight" aria-hidden="true" />
+                  </button>
+                </div>
               </div>
             </div>
             <div v-if="editingMessage === m" class="ts-inline-editor" role="group" aria-label="编辑已提交的问题">
-              <div class="ts-inline-editor-head">
-                <span><app-icon name="Edit" aria-hidden="true" />正在编辑已提交的问题</span>
-                <el-button link @click="cancelEdit">取消编辑</el-button>
-              </div>
               <div v-if="s.files.length" class="ts-inline-files" aria-label="编辑中的附件">
                 <el-tag
                   v-for="(file, index) in s.files"
@@ -279,7 +296,7 @@
           <el-button @click="s.dialog = 'archive'">查看归档聊天</el-button>
         </div>
         <div
-          v-else-if="!editingMessage"
+          v-else
           ref="compose"
           class="compose"
           :style="composerResized && composerHeight ? { '--ts-compose-height': composerHeight + 'px' } : undefined"
@@ -358,10 +375,6 @@
             @dblclick="setComposerHeight(composerMinHeight)"
           ><span aria-hidden="true"></span></div>
           <div class="ts-composer-box">
-            <div v-if="editingMessage" class="ts-editing-banner" role="status">
-              <span><app-icon name="Edit" aria-hidden="true" />正在编辑已提交的问题</span>
-              <el-button link @click="cancelEdit">取消编辑</el-button>
-            </div>
             <div v-if="s.tool" class="tool-form">
               <div class="actions">
                 <strong>调用 {{ selectedTool?.label || s.tool }}</strong>
@@ -387,7 +400,7 @@
                 <small v-if="metadata">签发方 {{ metadata.issuer }}，发送时将打开授权窗口</small>
               </template>
             </div>
-            <div class="actions tags ts-compose-selection" :class="{ 'has-selection': hasComposerSelection }">
+            <div v-if="!editingMessage" class="actions tags ts-compose-selection" :class="{ 'has-selection': hasComposerSelection }">
               <el-tag v-if="s.receipt" closable @close="s.receipt = null"
                 >{{ s.receipt.workspace ? '工具' : '引擎' }}回执 · {{ s.receipt.title }}</el-tag
               >
@@ -453,7 +466,7 @@
                 aria-label="选择本地附件"
                 :accept="attachmentFormats"
               />
-              <el-dropdown trigger="click" :disabled="busy || s.officePending" @command="selectFileSource">
+              <el-dropdown trigger="click" :disabled="busy || Boolean(editingMessage) || s.officePending" @command="selectFileSource">
                 <el-button link :title="canWrite ? '支持本地、SFTP、会话文件和 Office/PDF' : '本地文件仅用于本次会话'">
                   <app-icon name="Paperclip" />上传文件<app-icon name="ArrowDown" />
                 </el-button>
@@ -468,7 +481,7 @@
               </el-dropdown>
               <button
                 v-for="kind in availableWorkspace" :key="kind" type="button"
-                :disabled="busy || (kind === 'terminal' && readOnly)" :aria-pressed="s.workspaceTool === kind"
+                  :disabled="busy || Boolean(editingMessage) || (kind === 'terminal' && readOnly)" :aria-pressed="s.workspaceTool === kind"
                 :title="kind === 'terminal' && readOnly ? '只读和计划模式下不可用' : workspaceLabels[kind]"
                 @click="selectWorkspace(kind)"
               >{{ kind === 'browser' ? '浏览器' : '终端' }}</button>
@@ -477,7 +490,7 @@
                   type="button"
                   aria-label="点选元素"
                   :title="s.source ? '在' + s.source.title + '中点选' : '选择业务页并点选'"
-                  :disabled="busy"
+                  :disabled="busy || Boolean(editingMessage)"
                   @click="pick"
                 >
                   <svg
@@ -497,7 +510,7 @@
                   type="button"
                   title="更换点选页面"
                   aria-label="更换点选页面"
-                  :disabled="busy"
+                  :disabled="busy || Boolean(editingMessage)"
                   @click="mode = '选择天枢页面'"
                 >
                   <app-icon name="ArrowDown" />
@@ -507,7 +520,7 @@
                 type="button"
                 class="ts-page-toggle"
                 aria-label="引用页面"
-                :disabled="busy"
+                :disabled="busy || Boolean(editingMessage)"
                 :aria-pressed="s.page"
                 :title="referenceHint"
                 @click="mode = '引用页面'"
@@ -519,9 +532,10 @@
             </div>
             <div class="editor">
               <textarea
-                v-model="s.text"
+                :value="editingMessage ? '' : s.text"
                 ref="input"
                 aria-label="输入 AI 消息"
+                :disabled="Boolean(editingMessage)"
                 maxlength="16000"
                 rows="2"
                 :placeholder="
@@ -529,17 +543,17 @@
                     ? '输入问题或 / 命令，Shift + Enter 换行'
                     : '输入问题或 / 命令，Ctrl + Enter 发送'
                 "
-                @input="syncAtToken"
+                @input="updateComposerText"
                 @keydown="keydown"
               />
               <div class="actions ts-editor-actions">
-                <PermissionMenu ref="permissions" v-model="s.permissionMode" :disabled="busy || s.officePending" />
+                <PermissionMenu ref="permissions" v-model="s.permissionMode" :disabled="busy || Boolean(editingMessage) || s.officePending" />
                 <div class="actions ts-command-group">
-                  <el-button link title="快捷命令" @click="showCommands">/ 命令</el-button>
+                  <el-button link title="快捷命令" :disabled="Boolean(editingMessage)" @click="showCommands">/ 命令</el-button>
                   <el-button
                     v-if="s.settings.skills || librarySkills.length"
                     link
-                    :disabled="busy"
+                    :disabled="busy || Boolean(editingMessage)"
                     @click="skills"
                     >Skills</el-button
                   >
@@ -558,7 +572,7 @@
                     role="switch"
                     aria-label="智能搜索"
                     :aria-checked="s.networkAccess"
-                    :disabled="busy || !networkAvailable"
+                    :disabled="busy || Boolean(editingMessage) || !networkAvailable"
                     :title="networkTitle"
                     @click="setNetworkAccess(!s.networkAccess)"
                   >
@@ -573,7 +587,7 @@
                     :models="s.models"
                     :model-key="s.model"
                     :effort="s.effort"
-                    :disabled="busy || s.loading"
+                    :disabled="busy || Boolean(editingMessage) || s.loading"
                     @model="changeModel(s, $event)"
                     @effort="s.effort = $event"
                   />
@@ -582,15 +596,14 @@
                     ><app-icon name="VideoPause" aria-hidden="true" /><span>停止</span></el-button
                   >
                   <template v-else>
-                    <el-button v-if="editingMessage" class="ts-edit-cancel" @click="cancelEdit">取消</el-button>
                     <el-button
                       class="send"
                       type="primary"
-                      aria-label="发送"
+                      :aria-label="editingMessage ? '发送新问题' : '发送'"
                       :loading="authorizing"
-                      :disabled="s.loading || !s.text.trim()"
+                      :disabled="Boolean(editingMessage) || s.loading || !s.text.trim()"
                       @click="submit"
-                      ><app-icon v-if="!authorizing" name="Promotion" aria-hidden="true" /><span>发送</span></el-button
+                      ><app-icon v-if="!authorizing" name="Promotion" aria-hidden="true" /><span v-if="!editingMessage">发送</span></el-button
                     >
                   </template>
                 </div>
@@ -769,6 +782,9 @@ import {
   closeConversation,
   archiveConversation,
   switchConversation,
+  messageVersionCount,
+  messageVersionIndex,
+  switchMessageVersion,
 } from './session'
 import { discoverOAuth, oauthToken } from './oauth.js'
 import { listSessions, markSessionRun } from './sessions'
@@ -1042,6 +1058,11 @@ function syncAtToken() {
   }
   atCursor.value = Math.min(atCursor.value, Math.max(0, atCandidates.value.length - 1))
 }
+function updateComposerText(event) {
+  if (editingMessage.value) return
+  s.text = event.target.value
+  syncAtToken()
+}
 function selectAtCandidate(candidate) {
   const token = atToken.value
   if (!token) return
@@ -1219,6 +1240,11 @@ function startEdit(message) {
     editor?.focus?.({ preventScroll: true })
     editor?.setSelectionRange?.(s.text.length, s.text.length)
   })
+}
+function changeMessageVersion(message, delta) {
+  if (busy.value || editingMessage.value) return
+  const next = messageVersionIndex(message) + delta
+  if (switchMessageVersion(message, next)) nextTick(syncThreadPosition)
 }
 async function copyAnchor(text) {
   try {
@@ -1725,7 +1751,7 @@ async function submit() {
     showBrowser.value = false
     s.authorization = null
     const edited = editingMessage.value
-    await send(s, context.value, token, clientTool, evidence)
+    await send(s, context.value, token, clientTool, evidence, edited)
     if (edited && !s.text.trim()) cancelEdit(false)
   } catch (e) {
     if (!['cancel', 'close'].includes(e)) ElMessage.error(e.message || '请求失败')

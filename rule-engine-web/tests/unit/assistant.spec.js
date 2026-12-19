@@ -9,6 +9,7 @@ import { SIDEBAR_MENUS } from '@/layout/layoutState'
 import {
   allowed, assistant, captureApproval, closeConversation, commands, contextFor, disposeAssistant,
   changeModel, locateReference, send, switchConversation,
+  messageVersionCount, switchMessageVersion,
 } from '@/assistant/session'
 import { listSessions, loadHistory } from '@/assistant/sessions'
 import { mcpRequest } from '@/assistant/mcp'
@@ -151,6 +152,35 @@ test('流式正文跟随同一个会话，重试覆盖旧片段，只有最终�
   expect(s.text).toBe('草稿')
   expect(s.effort).toBe('high')
   expect(stopChat).not.toHaveBeenCalled()
+})
+test('编辑问题从原位置建立版本分支，并保留每个版本之后的全部问答', async () => {
+  login(2, [ai])
+  const s = assistant()
+  s.model = 'example'
+  askAssistant
+    .mockResolvedValueOnce({ data: { answer: '回答一', elapsedMs: 1 } })
+    .mockResolvedValueOnce({ data: { answer: '回答二', elapsedMs: 1 } })
+    .mockResolvedValueOnce({ data: { answer: '修改回答', elapsedMs: 1 } })
+    .mockResolvedValueOnce({ data: { answer: '后续回答', elapsedMs: 1 } })
+  s.text = '原问题'
+  await send(s, null)
+  const original = s.messages[0]
+  s.text = '后续问题'
+  await send(s, null)
+  expect(s.messages.map((message) => message.text)).toEqual(['原问题', '后续问题'])
+
+  s.text = '修改问题'
+  await send(s, null, undefined, undefined, undefined, original)
+  expect(s.messages.map((message) => message.text)).toEqual(['修改问题'])
+  expect(messageVersionCount(original)).toBe(2)
+
+  s.text = '修改后的后续问题'
+  await send(s, null)
+  expect(s.messages.map((message) => message.text)).toEqual(['修改问题', '修改后的后续问题'])
+  expect(switchMessageVersion(s, original, 0)).toBe(true)
+  expect(s.messages.map((message) => message.text)).toEqual(['原问题', '后续问题'])
+  expect(switchMessageVersion(s, original, 1)).toBe(true)
+  expect(s.messages.map((message) => message.text)).toEqual(['修改问题', '修改后的后续问题'])
 })
 test('恢复多模型历史时选中最后一轮模型，各轮标记保持原样', async () => {
   login(3, [ai])

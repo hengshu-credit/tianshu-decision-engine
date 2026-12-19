@@ -449,6 +449,29 @@
 }
 .ts-ai-chat .ts-user-action:hover { color: var(--tianshu-primary-text); background: var(--tianshu-primary-soft-bg); }
 .ts-ai-chat .ts-user-action:disabled { cursor: not-allowed; opacity: .45; }
+.ts-ai-chat .ts-version-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  min-height: 26px;
+  margin-left: 4px;
+  color: var(--tianshu-text-secondary);
+  font-size: 12px;
+}
+.ts-ai-chat .ts-version-arrow {
+  display: inline-grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  color: var(--tianshu-text-secondary);
+  background: transparent;
+  cursor: pointer;
+}
+.ts-ai-chat .ts-version-arrow:hover:not(:disabled) { color: var(--tianshu-primary-text); background: var(--tianshu-primary-soft-bg); }
+.ts-ai-chat .ts-version-arrow:disabled { cursor: not-allowed; opacity: .35; }
 .ts-ai-chat .ts-inline-editor {
   width: 100%;
   margin: -2px 0 18px;
@@ -458,24 +481,10 @@
   background: var(--tianshu-bg-surface);
   box-shadow: 0 0 0 3px var(--tianshu-primary-soft-bg);
 }
-.ts-ai-chat .ts-inline-editor-head,
 .ts-ai-chat .ts-inline-editor-actions,
 .ts-ai-chat .ts-inline-editor-buttons {
   display: flex;
   align-items: center;
-}
-.ts-ai-chat .ts-inline-editor-head {
-  justify-content: space-between;
-  gap: 12px;
-  padding-bottom: 8px;
-  border-bottom: 1px solid var(--tianshu-border-subtle);
-  color: var(--tianshu-primary-text);
-  font-size: 13px;
-}
-.ts-ai-chat .ts-inline-editor-head span {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
 }
 .ts-ai-chat .ts-inline-files {
   display: flex;
@@ -584,25 +593,6 @@
   border-color: var(--el-color-primary);
   box-shadow: 0 0 0 3px var(--tianshu-primary-soft-bg);
 }
-.ts-ai-chat .ts-editing-banner {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  min-height: 30px;
-  padding: 0 2px 8px;
-  border-bottom: 1px solid var(--tianshu-border-subtle);
-  color: var(--tianshu-primary-text);
-  font-size: 13px;
-}
-.ts-ai-chat .ts-editing-banner span {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-}
-.ts-ai-chat .ts-editing-banner .el-icon { flex: none; }
-.ts-ai-chat .ts-edit-cancel { flex: none; }
 .ts-ai-chat .editor textarea {
   display: block;
   flex: 1 1 auto;

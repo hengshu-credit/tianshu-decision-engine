@@ -538,6 +538,41 @@ test('工作台首屏和新会话展示清单，筛选只填写草稿，发送�
   harness.assertClean()
 })
 
+test('已提交问题可编辑重发，编辑状态仍可添加本地附件', async ({ page }) => {
+  const harness = await open(page, '/ai', [useAi])
+  const input = page.getByLabel('输入 AI 消息')
+  await input.fill('原始问题')
+  await page.getByRole('button', button('发送')).click()
+  await expect(page.locator('.user-msg').first()).toContainText('原始问题')
+
+  await page.getByRole('button', { name: '编辑问题 原始问题' }).click()
+  await expect(page.locator('.ts-inline-editor')).toBeVisible()
+  const editInput = page.getByLabel('编辑 AI 消息')
+  await expect(editInput).toHaveValue('原始问题')
+  await editInput.fill('修改后的问题')
+  await page.getByLabel('选择编辑附件').setInputFiles({
+    name: '编辑附件.txt',
+    mimeType: 'text/plain',
+    buffer: Buffer.from('edit attachment'),
+  })
+  await expect(page.locator('.ts-inline-files')).toContainText('编辑附件.txt')
+
+  const submitted = page.waitForRequest((r) => r.url().endsWith('/ai/chat'))
+  await page.getByRole('button', button('发送')).click()
+  const body = (await submitted).postDataBuffer().toString()
+  expect(body).toContain('修改后的问题')
+  expect(body).toContain('编辑附件.txt')
+  await expect(page.locator('.ts-user-turn')).toHaveCount(1)
+  await expect(page.locator('.ts-version-switch')).toContainText('2 / 2')
+  await page.getByRole('button', { name: '上一版本，第 1 个版本' }).click()
+  await expect(page.locator('.user-msg')).toContainText('原始问题')
+  await expect(page.locator('.ts-version-switch')).toContainText('1 / 2')
+  await page.getByRole('button', { name: '下一版本，第 2 个版本' }).click()
+  await expect(page.locator('.user-msg')).toContainText('修改后的问题')
+  await expect(page.locator('.ts-inline-editor')).toHaveCount(0)
+  harness.assertClean()
+})
+
 test('工作台发起跨页点选，取消及重复点选不改变草稿，只发送已确认引用', async ({ page }) => {
   const harness = await open(page, '/ai', [useAi, 'rule:view'])
   const pick = page.getByRole('button', button('点选元素'))
