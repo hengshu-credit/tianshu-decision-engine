@@ -8,6 +8,7 @@
   background: linear-gradient(150deg, var(--tianshu-primary-soft-bg), transparent 32%), var(--tianshu-bg-soft);
   font-size: 14px;
   line-height: 1.65;
+  --ts-conversation-width: min(960px, calc(100% - 48px));
   container: chat / inline-size;
 }
 .ts-ai-chat.is-full {
@@ -111,8 +112,8 @@
 .ts-ai-chat button:disabled { cursor: not-allowed; }
 .ts-ai-chat .el-button + .el-button { margin-left: 0; }
 .ts-ai-chat .compose {
-  width: 100%;
-  max-width: 1280px;
+  width: min(100%, var(--ts-conversation-width));
+  max-width: none;
   margin: 0 auto;
   padding: 18px;
   min-width: 0;
@@ -121,14 +122,15 @@
   position: relative;
   display: flex;
   flex: 0 0 auto;
+  width: 100%;
   min-width: 0;
   min-height: 100%;
 }
 .ts-ai-chat .ts-conversation-outline {
   position: absolute;
   z-index: 4;
-  top: 16px;
-  left: 16px;
+  top: 50%;
+  left: max(16px, calc(50% - (var(--ts-conversation-width) / 2) - 56px));
   width: 34px;
   max-height: calc(100% - 28px);
   min-width: 0;
@@ -138,6 +140,7 @@
   flex-direction: column;
   align-items: center;
   gap: 6px;
+  overflow-y: auto;
 }
 .ts-ai-chat .ts-conversation-outline::before {
   position: absolute;
@@ -213,6 +216,8 @@
   position: relative;
   display: flex;
   flex: 0 0 auto;
+  width: min(100%, var(--ts-conversation-width));
+  margin-inline: auto;
   min-width: 0;
   min-height: 0;
 }
@@ -221,13 +226,13 @@
   width: 100%;
   max-width: none;
   margin: 0;
-  padding: 18px;
+  padding: 18px 0;
   scrollbar-gutter: stable;
   overflow: visible;
 }
 .ts-ai-chat .ts-thread-content {
   width: 100%;
-  max-width: 1280px;
+  max-width: none;
   min-width: 0;
   margin-inline: auto;
 }
@@ -261,18 +266,19 @@
 .ts-ai-chat .ts-thread-nav {
   position: absolute;
   z-index: 3;
-  top: 10px;
+  top: auto;
   right: auto;
+  bottom: calc(100% + 8px);
   left: 50%;
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: 6px;
   padding: 3px;
   border: 1px solid var(--tianshu-border-subtle);
   border-radius: 16px;
   background: color-mix(in srgb, var(--tianshu-bg-surface) 92%, transparent);
   box-shadow: var(--tianshu-shadow-small);
-  opacity: 0.08;
+  opacity: 0.96;
   transform: translateX(-50%);
   transition: opacity 160ms ease;
   pointer-events: auto;
@@ -336,6 +342,10 @@
   font: inherit;
   font-size: 12px;
   cursor: pointer;
+}
+.ts-ai-chat .ts-thread-jump:disabled {
+  cursor: default;
+  opacity: 0.48;
 }
 .ts-ai-chat .ts-thread-jump:hover { background: var(--tianshu-primary-soft-hover-bg); }
 .ts-ai-chat .ts-thread-jump .el-icon { margin: 0; }
@@ -735,6 +745,11 @@
 @container chat (max-width: 740px) {
   .ts-ai-chat .compose { --chat-space:12px; }
   .ts-ai-chat .ts-conversation-outline { display: none; }
+}
+.ts-ai-chat.is-full :is(.ts-scenarios, .ts-suggestions) {
+  width: 100%;
+  max-width: var(--ts-conversation-width);
+  margin-inline: auto;
 }
 .ts-ai-chat .ts-location {
   padding:10px 16px;

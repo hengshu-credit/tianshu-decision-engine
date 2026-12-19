@@ -61,7 +61,13 @@
           @choose="askQuestion"
         />
         <div v-else class="ts-conversation-stage">
-          <nav v-if="conversationAnchors.length" class="ts-conversation-outline" aria-label="本次对话目录">
+          <nav
+            v-if="conversationAnchors.length"
+            ref="conversationOutline"
+            class="ts-conversation-outline"
+            aria-label="本次对话目录"
+            :style="conversationOutlineStyle"
+          >
             <div class="ts-outline-title">本次对话</div>
             <el-tooltip
               v-for="anchor in conversationAnchors"
@@ -100,20 +106,6 @@
             </el-tooltip>
           </nav>
           <div class="ts-thread-shell">
-            <div
-              v-if="threadNavigationVisible"
-              class="ts-thread-nav"
-              :class="{ 'is-attention': busy || !threadAtBottom }"
-              role="status"
-            >
-              <div v-if="busy" class="ts-thread-loader" aria-label="正在执行" title="正在执行">
-                <span aria-hidden="true"></span>
-              </div>
-              <button type="button" class="ts-thread-jump" @click="jumpThread">
-                <app-icon :name="threadAtBottom ? 'ArrowUp' : 'ArrowDown'" aria-hidden="true" />
-                <span>{{ threadAtBottom ? '跳到最前面' : '跳到最底部' }}</span>
-              </button>
-            </div>
             <div class="thread" aria-live="polite">
               <div class="ts-thread-content">
                 <article
@@ -247,6 +239,25 @@
           class="compose"
           :style="composerResized && composerHeight ? { '--ts-compose-height': composerHeight + 'px' } : undefined"
         >
+          <div
+            v-if="threadNavigationVisible"
+            class="ts-thread-nav"
+            :class="{ 'is-attention': busy || !threadAtBottom }"
+            role="group"
+            aria-label="会话滚动位置"
+          >
+            <div v-if="busy" class="ts-thread-loader" aria-label="正在执行" title="正在执行">
+              <span aria-hidden="true"></span>
+            </div>
+            <button type="button" class="ts-thread-jump" :disabled="threadAtTop" @click="jumpThread('top')">
+              <app-icon name="ArrowUp" aria-hidden="true" />
+              <span>跳到最顶部</span>
+            </button>
+            <button type="button" class="ts-thread-jump" :disabled="threadAtBottom" @click="jumpThread('bottom')">
+              <app-icon name="ArrowDown" aria-hidden="true" />
+              <span>跳到最底部</span>
+            </button>
+          </div>
           <div v-if="atCandidates.length" class="commands ts-file-references" role="listbox" aria-label="文件引用">
             <button
               v-for="(candidate, index) in atCandidates"
@@ -750,6 +761,8 @@ function selectWorkspace(kind) {
 const canWrite = computed(() => !readOnly.value && s.sftpWrite && hasPermission('builtin-sftp:upload', { scope: 'GLOBAL' }))
 const chatContent = ref()
 const compose = ref()
+const conversationOutline = ref()
+const conversationOutlineTop = ref(null)
 const composerHeight = ref(0)
 const composerMinHeight = ref(0)
 const composerResized = ref(false)
@@ -757,6 +770,7 @@ const composerResize = ref(null)
 const input = ref(),
   filePicker = ref()
 const threadAtBottom = ref(true)
+const threadAtTop = ref(true)
 const activeConversationIndex = ref(null)
 const hoveredAnchorIndex = ref(null)
 let anchorTooltipTimer
@@ -797,7 +811,10 @@ const conversationAnchors = computed(() =>
     })
     .filter(Boolean),
 )
-const threadNavigationVisible = computed(() => s.messages.length > 0)
+const threadNavigationVisible = computed(() => s.messages.length > 0 && !showBrowser.value)
+const conversationOutlineStyle = computed(() =>
+  conversationOutlineTop.value == null ? undefined : { top: conversationOutlineTop.value + 'px' },
+)
 const atToken = ref(null)
 const atCursor = ref(0)
 function mentionPath(file) {
@@ -963,7 +980,18 @@ function finishComposerResize() {
 function syncThreadPosition() {
   const panel = chatContent.value
   if (!panel) return
+  threadAtTop.value = panel.scrollTop <= 32
   threadAtBottom.value = panel.scrollHeight - panel.scrollTop - panel.clientHeight <= 32
+  const outline = conversationOutline.value
+  const stage = outline?.closest('.ts-conversation-stage')
+  if (outline && stage) {
+    const panelRect = panel.getBoundingClientRect()
+    const stageRect = stage.getBoundingClientRect()
+    const stageTop = stageRect.top - panelRect.top + panel.scrollTop
+    const availableHeight = Math.max(0, stage.offsetHeight - outline.offsetHeight - 16)
+    const centeredTop = panel.scrollTop + (panel.clientHeight - outline.offsetHeight) / 2 - stageTop
+    conversationOutlineTop.value = Math.round(Math.max(16, Math.min(availableHeight, centeredTop)))
+  }
   if (!conversationAnchors.value.length) {
     activeConversationIndex.value = null
     return
@@ -1015,10 +1043,11 @@ async function copyAnchor(text) {
     ElMessage.warning('复制失败，请手动选择问题文本')
   }
 }
-function jumpThread() {
+function jumpThread(position) {
   const panel = chatContent.value
   if (!panel) return
-  panel.scrollTo({ top: threadAtBottom.value ? 0 : panel.scrollHeight, behavior: 'smooth' })
+  panel.scrollTo({ top: position === 'top' ? 0 : panel.scrollHeight, behavior: 'auto' })
+  syncThreadPosition()
 }
 function measureComposer() {
   if (!compose.value || composerMinHeight.value) return
