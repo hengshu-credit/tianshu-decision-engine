@@ -10,6 +10,12 @@
   container: files / inline-size;
   font-size: 13px;
 }
+.file-client.is-context-menu .file-tools .uiue-btn-bar,
+.file-client.is-context-menu .operation-header,
+.file-client.is-context-menu .actions,
+.file-client.is-context-menu .column-entry-actions {
+  display: none !important;
+}
 .file-tools { flex-shrink: 0; margin: 0; padding: 8px 0 12px; }
 .file-tools :deep(.el-form) { min-width: 0; }
 .file-tools :deep(.el-input) { max-width: 100%; }

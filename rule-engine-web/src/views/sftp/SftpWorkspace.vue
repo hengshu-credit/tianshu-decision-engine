@@ -50,7 +50,8 @@
         </div>
       </aside>
       <sftp-client ref="client" :source="active?.source || ''" :project-id="active?.projectId"
-        :reference-picker="referencePicker" :accept="accept" @pick="$emit('pick', $event)" @busy="busy = $event" @listed="listed">
+        :reference-picker="referencePicker" :context-menu="contextMenuEnabled" :accept="accept"
+        @pick="$emit('pick', $event)" @busy="busy = $event" @listed="listed" @contextmenu="openContextMenu">
         <template #heading="{ loaded, writable }">
           <header v-if="active" class="location-heading">
             <button type="button" class="directory-toggle" :disabled="busy" :aria-expanded="directoryOpen" @click="directoryOpen = !directoryOpen">
@@ -66,6 +67,7 @@
         </template>
       </sftp-client>
     </div>
+    <AiContextMenu :model-value="contextMenuState" @close="contextMenuState = null" @select="selectContextMenu" />
   </section>
 </template>
 
@@ -73,6 +75,7 @@
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import SftpClient from '@/components/sftp/SftpClient.vue'
 import AppIcon from '@/components/common/AppIcon.vue'
+import AiContextMenu from '@/assistant/AiContextMenu.vue'
 import { useFileLocations } from './fileLocations'
 
 const props = defineProps({
@@ -82,6 +85,7 @@ const props = defineProps({
   accept: { type: String, default: '' },
   builtinEnabled: { type: Boolean, default: true },
   externalEnabled: { type: Boolean, default: true },
+  contextMenu: Boolean,
 })
 defineEmits(['pick'])
 const { initial, locations, pages } = useFileLocations(props)
@@ -94,6 +98,8 @@ const client = ref(null)
 const path = ref('')
 const children = reactive(new Map())
 const expanded = reactive(new Set())
+const contextMenuState = ref(null)
+const contextMenuEnabled = computed(() => Boolean(props.contextMenu))
 
 function refreshLocations() {
   for (const group of pages) group.load(true)
@@ -161,6 +167,39 @@ function toggle(directory) {
   if (expanded.has(directory)) expanded.delete(directory)
   else if (children.has(directory)) expanded.add(directory)
   else client.value.openDirectory(directory)
+}
+
+function openContextMenu(payload) {
+  if (!contextMenuEnabled.value || !payload?.entry) return
+  const entry = payload.entry
+  const items = entry.directory
+    ? [{ key: 'open', label: '打开目录', icon: 'FolderOpened' }]
+    : [
+        { key: 'preview', label: '预览文件', icon: 'View' },
+        { key: 'download', label: '下载文件', icon: 'Download' },
+        { key: 'copy', label: '复制文件路径', icon: 'CopyDocument' },
+      ]
+  if (!entry.directory && payload.writable)
+    items.push({ separator: true, key: 'separator' }, { key: 'move', label: '重命名或移动', icon: 'Edit' })
+  if (payload.deletable)
+    items.push({ separator: true, key: 'delete-separator' }, { key: 'delete', label: '删除', icon: 'Delete', danger: true })
+  contextMenuState.value = {
+    title: entry.name,
+    x: payload.clientX,
+    y: payload.clientY,
+    file: { ...entry, sftp: { source: payload.source, projectId: payload.projectId, path: payload.parent ? payload.parent + '/' + entry.name : entry.name } },
+    items,
+    context: payload,
+  }
+}
+
+async function selectContextMenu(key) {
+  const current = contextMenuState.value
+  contextMenuState.value = null
+  if (!current?.context) return
+  const { entry, parent } = current.context
+  if (key === 'open') return client.value?.openDirectory(parent ? parent + '/' + entry.name : entry.name)
+  return client.value?.handle(key, entry, parent)
 }
 </script>
 

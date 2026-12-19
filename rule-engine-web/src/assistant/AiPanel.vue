@@ -675,13 +675,15 @@
         :messages="s.messages"
         :files="s.files"
         :project-id="rightSidebarProjectId"
+        :width="rightSidebarWidth"
         :can-read-builtin="canReadBuiltin"
         :can-read-external="canReadExternal"
         :busy="busy || s.officePending"
         @close="rightSidebarTab = ''"
         @tab="rightSidebarTab = $event"
+        @resize="setRightSidebarWidth"
         @open-file="openRightSidebarFile"
-        @attach-file="addFileToChat"
+        @context-file="openRightSidebarFileContext"
       />
     </div>
     <AiPreferences :busy="busy || s.officePending" @new="clear" @resume="resume" @refresh="reload" />
@@ -841,7 +843,7 @@ import {
   persistVersionState,
 } from './session'
 import { discoverOAuth, oauthToken } from './oauth.js'
-import { listSessions, markSessionRun } from './sessions'
+import { listSessions, markSessionRun, savePreferences } from './sessions'
 import { engineService, mcpRequest } from './mcp.js'
 import { automatic, canUseTool } from './engineGuide'
 import { browserOrigins, canExecute, externalNetworkAvailable, workspaceLabels } from './workspaceTools'
@@ -855,6 +857,7 @@ const store = useStore()
 const showBrowser = ref(false)
 const rightSidebarTab = ref('')
 const rightSidebarVisible = computed(() => Boolean(rightSidebarTab.value))
+const rightSidebarWidth = computed(() => Math.min(720, Math.max(300, Number(s.settings.rightSidebarWidth) || 360)))
 const browserLabel = computed(() => (showBrowser.value ? '返回对话' : props.full ? '场景清单' : '推荐问题'))
 const modelControls = ref()
 const permissions = ref()
@@ -888,6 +891,10 @@ const rightSidebarProjectId = computed(() => {
 })
 function toggleRightSidebar(tab = 'files') {
   rightSidebarTab.value = rightSidebarVisible.value ? '' : tab
+}
+function setRightSidebarWidth(width) {
+  s.settings.rightSidebarWidth = Math.min(720, Math.max(300, Math.round(width)))
+  savePreferences(s)
 }
 const context = computed(() => s.referencedPage ? s.referencedPage.context : props.full ? s.source?.context : contextFor(route))
 const referenceHint = computed(() => {
@@ -1073,6 +1080,10 @@ function addFileToChat(file) {
 }
 function openRightSidebarFile(file) {
   workspace.value?.open(file)
+}
+function openRightSidebarFileContext(payload) {
+  if (!payload?.file) return
+  openFileContextMenu(payload.event, payload.file)
 }
 function openFileInNewTab(file) {
   if (!file?.file) return

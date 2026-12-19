@@ -8,6 +8,7 @@
       :project-id="projectId"
       :builtin-enabled="canReadBuiltin"
       :external-enabled="canReadExternal"
+      context-menu
     />
   </section>
 </template>

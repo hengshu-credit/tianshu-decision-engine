@@ -1,5 +1,5 @@
 <template>
-  <section class="file-client" aria-label="SFTP 网页客户端" :aria-busy="loading || columnLoading || busy"
+  <section class="file-client" :class="{ 'is-context-menu': contextMenu }" aria-label="SFTP 网页客户端" :aria-busy="loading || columnLoading || busy"
     @dragover.prevent="dragging = writable && !busy" @dragleave.self="dragging = false" @drop.prevent="drop">
     <slot name="heading" :writable="writable" :loaded="!!listing" />
     <div v-if="source" class="uiue-search-container uiue-filter-toolbar file-tools">
@@ -22,6 +22,7 @@
     </div>
     <div v-if="source" class="location">
       <nav class="breadcrumbs" aria-label="当前路径">
+        <button v-if="path" type="button" class="parent-link" :disabled="busy" aria-label="返回上级" @click="load(path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : '')">返回上级</button>
         <button type="button" :disabled="busy" @click="load('')"><app-icon name="Folder" />根目录</button>
         <template v-for="(part, i) in parts" :key="i">
           <span class="breadcrumb-separator">›</span><button type="button" :disabled="busy" @click="load(parts.slice(0,i+1).join('/'))">{{ part }}</button>
@@ -61,7 +62,7 @@
         <div class="column-list">
           <div v-if="!column.entries.length" class="column-state">当前目录为空</div>
           <template v-else>
-            <div v-for="entry in columnRows(column)" :key="entry.name" class="column-entry-wrap">
+            <div v-for="entry in columnRows(column)" :key="entry.name" class="column-entry-wrap" @contextmenu.prevent="emitContext(entry, column.path, $event)">
               <button type="button" class="column-entry" :class="{ selected: entry.directory && columnPath(column.path, entry.name) === path }"
                 :disabled="busy || (referencePicker && !entry.directory && !acceptFile(entry.name, accept))"
                 :title="entry.name" @click="open(entry, column.path)">
@@ -108,7 +109,7 @@
           <button type="button" class="file-header date" @click="toggleSort('modified')">修改日期<span v-if="sort === 'modified'" class="sort-indicator">{{ sortDirection === 'asc' ? '↑' : '↓' }}</span></button>
           <span class="operation-header">操作</span>
         </div>
-        <div v-for="entry in pageRows" :key="entry.name" class="file-row" :class="{ folder: entry.directory }">
+        <div v-for="entry in pageRows" :key="entry.name" class="file-row" :class="{ folder: entry.directory }" @contextmenu.prevent="emitContext(entry, path, $event)">
           <button type="button" class="file-name" :title="entry.name"
             :disabled="busy || (referencePicker && !entry.directory && !acceptFile(entry.name, accept))" @click="open(entry)">
             <app-icon :name="fileIcon(entry)" /><span>{{ entry.name }}</span>
@@ -183,9 +184,10 @@ const props = defineProps({
   initialPath: { type: String, default: '' },
   picker: Boolean,
   referencePicker: Boolean,
+  contextMenu: Boolean,
   accept: { type: String, default: '' },
 })
-const emit = defineEmits(['select', 'busy', 'pick', 'listed'])
+const emit = defineEmits(['select', 'busy', 'pick', 'listed', 'contextmenu'])
 const listing = shallowRef(null)
 const path = ref('')
 const parts = computed(() => path.value ? path.value.split('/') : [])
@@ -222,6 +224,19 @@ const relative = name => path.value ? path.value + '/' + name : name
 const columnPath = (parent, name) => parent ? parent + '/' + name : name
 const reference = (entry, parent = path.value) => (listing.value?.prefix || columnEntries.value[0]?.prefix || '') + columnPath(parent, entry.name)
 const columnRows = column => fileRows(column.entries || [], column.path === path.value ? search.value : '', sort.value, sortDirection.value)
+function emitContext(entry, parent, event) {
+  if (!props.contextMenu) return
+  emit('contextmenu', {
+    entry,
+    parent,
+    clientX: event.clientX,
+    clientY: event.clientY,
+    source: String(props.source),
+    projectId: props.projectId == null ? null : String(props.projectId),
+    writable: writable.value,
+    deletable: Boolean(listing.value?.deletable),
+  })
+}
 
 function resetSortDirection() {
   sortDirection.value = sort.value === 'name' || sort.value === 'type' ? 'asc' : 'desc'
@@ -475,7 +490,7 @@ watch(() => [props.source, props.projectId, props.initialPath], () => {
 }, { immediate: true })
 onBeforeUnmount(dispose)
 onDeactivated(() => { previewVisible.value = false })
-defineExpose({ openDirectory: load })
+defineExpose({ openDirectory: load, open, download, handle, change })
 watch(viewMode, mode => { if (mode === 'columns' && props.source) syncColumns(path.value) })
 </script>
 

@@ -1,5 +1,17 @@
 <template>
-  <aside class="ts-ai-right-sidebar" aria-label="AI 工作区侧栏">
+  <aside class="ts-ai-right-sidebar" :style="sidebarStyle" aria-label="AI 工作区侧栏">
+    <div
+      class="ts-ai-right-sidebar-resizer"
+      role="separator"
+      tabindex="0"
+      aria-label="调整右侧工作区宽度"
+      :aria-valuenow="width"
+      aria-valuemin="300"
+      aria-valuemax="720"
+      @pointerdown.prevent="startResize"
+      @keydown.left.prevent="resizeBy(-24)"
+      @keydown.right.prevent="resizeBy(24)"
+    ></div>
     <header class="ts-ai-right-sidebar-head">
       <strong>工作区</strong>
       <button type="button" aria-label="关闭右侧工作区" title="关闭右侧工作区" @click="emit('close')">
@@ -25,12 +37,13 @@
       v-bind="tabContext"
       @open-file="emit('open-file', $event)"
       @attach-file="emit('attach-file', $event)"
+      @context-file="emit('context-file', $event)"
     />
   </aside>
 </template>
 
 <script setup>
-import { computed } from 'vue'
+import { computed, onBeforeUnmount } from 'vue'
 import AppIcon from '@/components/common/AppIcon.vue'
 import AiSidebarFiles from './AiSidebarFiles.vue'
 import AiSidebarProject from './AiSidebarProject.vue'
@@ -45,8 +58,9 @@ const props = defineProps({
   canReadBuiltin: Boolean,
   canReadExternal: Boolean,
   busy: Boolean,
+  width: { type: Number, default: 360 },
 })
-const emit = defineEmits(['close', 'tab', 'open-file', 'attach-file'])
+const emit = defineEmits(['close', 'tab', 'open-file', 'attach-file', 'context-file', 'resize'])
 
 registerAiSidebarTab({ id: 'files', label: '会话文件', icon: 'Document', order: 10, component: AiSidebarFiles })
 registerAiSidebarTab({ id: 'project', label: '项目内容', icon: 'FolderOpened', order: 20, component: AiSidebarProject })
@@ -55,6 +69,7 @@ registerAiSidebarTab({ id: 'changes', label: '变更对比', icon: 'Operation', 
 const tabs = aiSidebarTabs()
 const activeId = computed(() => tabs.some(item => item.id === props.activeTab) ? props.activeTab : tabs[0]?.id)
 const selectedTab = computed(() => tabs.find(item => item.id === activeId.value) || tabs[0])
+const sidebarStyle = computed(() => ({ width: props.width + 'px', flexBasis: props.width + 'px' }))
 const tabContext = computed(() => ({
   messages: props.messages,
   files: props.files,
@@ -63,6 +78,41 @@ const tabContext = computed(() => ({
   canReadExternal: props.canReadExternal,
   busy: props.busy,
 }))
+let resizeState
+
+function clampWidth(value) {
+  return Math.min(720, Math.max(300, Math.round(value)))
+}
+
+function startResize(event) {
+  if (event.button !== 0 || resizeState) return
+  event.currentTarget.setPointerCapture?.(event.pointerId)
+  resizeState = { id: event.pointerId, start: event.clientX, width: props.width, target: event.currentTarget }
+  window.addEventListener('pointermove', resize)
+  window.addEventListener('pointerup', finishResize)
+  window.addEventListener('pointercancel', finishResize)
+}
+
+function resize(event) {
+  if (!resizeState || resizeState.id !== event.pointerId) return
+  emit('resize', clampWidth(resizeState.width + resizeState.start - event.clientX))
+}
+
+function finishResize(event) {
+  if (!resizeState || (event?.pointerId != null && resizeState.id !== event.pointerId)) return
+  const active = resizeState
+  resizeState = null
+  window.removeEventListener('pointermove', resize)
+  window.removeEventListener('pointerup', finishResize)
+  window.removeEventListener('pointercancel', finishResize)
+  if (active.target?.hasPointerCapture?.(active.id)) active.target.releasePointerCapture?.(active.id)
+}
+
+function resizeBy(delta) {
+  emit('resize', clampWidth(props.width + delta))
+}
+
+onBeforeUnmount(() => finishResize())
 
 function select(id) {
   emit('tab', id)
@@ -71,14 +121,40 @@ function select(id) {
 
 <style scoped>
 .ts-ai-right-sidebar {
+  position: relative;
   display: flex;
-  flex: 0 1 clamp(300px, 27vw, 420px);
+  flex: 0 0 auto;
   flex-direction: column;
   min-width: 300px;
   min-height: 0;
   border-left: 1px solid var(--tianshu-border-subtle);
   background: var(--tianshu-bg-surface);
   color: var(--tianshu-text-primary);
+}
+.ts-ai-right-sidebar-resizer {
+  position: absolute;
+  z-index: 5;
+  top: 0;
+  bottom: 0;
+  left: -5px;
+  width: 10px;
+  cursor: col-resize;
+  touch-action: none;
+}
+.ts-ai-right-sidebar-resizer::before {
+  position: absolute;
+  top: 50%;
+  left: 3px;
+  width: 3px;
+  height: 42px;
+  border-radius: 3px;
+  background: var(--tianshu-border-strong);
+  content: '';
+  transform: translateY(-50%);
+}
+.ts-ai-right-sidebar-resizer:hover::before,
+.ts-ai-right-sidebar-resizer:focus-visible::before {
+  background: var(--el-color-primary);
 }
 .ts-ai-right-sidebar-head,
 .ts-ai-right-sidebar-tabs,

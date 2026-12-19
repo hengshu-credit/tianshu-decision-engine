@@ -59,6 +59,7 @@ export function preferences(key) {
     builtinMcp: true,
     matchSkills: true,
     panelWidth: 460,
+    rightSidebarWidth: 360,
     officeMaxMiB: OFFICE_DEFAULT_MAX_MIB,
     officeCleanupMinutes: OFFICE_DEFAULT_CLEANUP_MINUTES,
   }
