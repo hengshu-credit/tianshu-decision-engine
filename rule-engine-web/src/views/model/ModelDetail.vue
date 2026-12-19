@@ -16,12 +16,8 @@
       <div class="uiue-detail-header__actions model-detail-actions">
         <resource-version-manager
           v-if="model.id"
-          ref="modelVersions"
-          :show-trigger="false"
           resource-type="MODEL"
           :resource-id="model.id"
-          has-legacy
-          @legacy="openVersionDialog"
           @changed="load"
         />
         <template v-if="isPythonModel && canEditPython && hasReplacePermission">
@@ -562,9 +558,6 @@
         <python-model-files v-if="canReadPythonCode" ref="pythonFiles" :model-id="model.id" :draft="workspaceDraft" :version="model.currentVersion"
           :config="parsedModelConfig" :editable="canEditPython" :sftp="canReadSftpInbox" :project-id="model.scope === 'GLOBAL' ? null : model.projectId"
           @saved="pythonDraftSaved" @dirty="pythonFilesDirty = $event" @busy="pythonFilesBusy = $event" @create-draft="createPythonDraft">
-          <template #history>
-            <el-button v-if="model.publishedVersion" size="small" @click="$refs.modelVersions.open()">历史文件</el-button>
-          </template>
         </python-model-files>
         <el-empty v-else description="查看源码需要 Python 代码权限" :image-size="64" />
       </el-tab-pane>
@@ -574,91 +567,7 @@
       :can-start="canEditPython && !workspaceDraft" @create-draft="createPythonDraft"
       @saved="pythonDraftSaved" @dirty="pythonConfigDirty = $event" @busy="pythonConfigBusy = $event" />
 
-    <resource-workspace-drawer
-      title="版本历史"
-      v-model="versionVisible"
-      :close-on-click-modal="false"
-    >
-      <div class="version-compare-toolbar">
-        <el-select v-model="versionCompareLeft" @change="viewVersion(null)" size="small" placeholder="选择左侧版本">
-          <el-option
-            v-for="item in versionList"
-            :key="`left-${item.version}`"
-            :label="versionDisplayLabel(item)"
-            :value="item.version"
-          />
-        </el-select>
-        <span>对比</span>
-        <el-select v-model="versionCompareRight" @change="viewVersion(null)" size="small" placeholder="选择右侧版本">
-          <el-option
-            v-for="item in versionList"
-            :key="`right-${item.version}`"
-            :label="versionDisplayLabel(item)"
-            :value="item.version"
-          />
-        </el-select>
-        <el-button
-          size="small"
-          type="primary"
-          :disabled="!versionCompareLeft || !versionCompareRight || versionCompareLeft === versionCompareRight"
-          @click="compareSelectedVersions"
-          >查看具体差异</el-button
-        >
-      </div>
-      <el-table class="workspace-history-table" show-overflow-tooltip
-        :data="versionList"
-        border
-        size="small"
-        :aria-busy="versionLoading"
-        style="width: 100%"
-      >
-        <el-table-column prop="version" label="版本" width="80" align="center">
-          <template v-slot="{ row }">{{ versionDisplayLabel(row) }}</template>
-        </el-table-column>
-        <el-table-column
-          prop="changeLog"
-          label="变更说明"
-          min-width="180"
-          show-overflow-tooltip
-        />
-        <el-table-column prop="publishBy" label="发布人" width="110" />
-        <el-table-column prop="publishTime" label="发布时间" width="170">
-          <template v-slot="{ row }">{{
-            row.publishTime ? String(row.publishTime).replace('T', ' ') : '-'
-          }}</template>
-        </el-table-column>
-        <el-table-column fixed="right" class-name="table-operation-column" :show-overflow-tooltip="false" label="操作" :width="operationColumnWidth(['预览', '对比上一版', '回滚'])" align="center">
-          <template v-slot="{ row, $index }">
-            <el-button link type="primary" size="small" @click="viewVersion(row)">预览</el-button>
-            <el-button
-              link
-              size="small"
-              type="info"
-              :disabled="$index >= versionList.length - 1"
-              @click="compareWithNext(row, $index)"
-              >对比上一版</el-button
-            >
-            <el-button v-permission="{ allOf: ['model:edit', 'approval:submit'], projectId: model.projectId, scope: model.scope }"
-              link
-              size="small"
-              type="warning"
-              @click="rollbackVersion(row)"
-              >回滚</el-button
-            >
-          </template>
-        </el-table-column>
-      </el-table>
-      <version-snapshot-panel v-if="versionCompare?.left && versionCompare?.right" historical comparing
-        resource-type="MODEL" :original="versionCompare.left" :snapshot="versionCompare.right"
-        :original-label="versionDisplayLabel(versionCompare.left)" :modified-label="versionDisplayLabel(versionCompare.right)" />
-      <version-snapshot-panel v-else-if="versionPreview" historical resource-type="MODEL"
-        :snapshot="versionPreview" :modified-label="versionDisplayLabel(versionPreview)" />
-      <python-model-files v-if="versionPreview && !versionCompare && isPythonModel && canReadPythonCode"
-        :model-id="model.id" :version="versionPreview.version" :config="parseModelConfig(versionPreview.modelConfig)"
-        :project-id="model.scope === 'GLOBAL' ? null : model.projectId" />
-      <python-version-files-diff v-if="isPythonModel && canReadPythonCode && versionCompare?.left && versionCompare?.right"
-        :model-id="model.id" :left="versionCompare.left" :right="versionCompare.right" />
-    </resource-workspace-drawer>
+
 
     <el-dialog v-model="runtimeVisible" title="Python 生产运行状态" width="min(760px, 94vw)">
       <el-alert v-if="runtimeError" type="error" :title="runtimeError" :closable="false" />
@@ -992,12 +901,9 @@
 <script>
 import SftpDialog from '@/components/sftp/SftpDialog.vue'
 import { DEFAULT_TABLE_PAGE_SIZE } from '@/constants/pagination'
-import ResourceWorkspaceDrawer from '@/components/common/ResourceWorkspaceDrawer.vue'
 import { pageTabState } from '@/mixins/pageTabState'
 import ResourceTestCases from '@/components/common/ResourceTestCases.vue'
 import DismissibleGuidance from '@/components/common/DismissibleGuidance.vue'
-import { historicalVersionMethods } from '@/mixins/historicalVersionMixin'
-import VersionSnapshotPanel from '@/components/common/VersionSnapshotPanel.vue'
 import { loadPagedCatalog } from '@/utils/pagedCatalog'
 import { hasPermission } from '@/security/permissionState'
 import { getWorkspaceDraft, submitGovernanceRequest } from '@/api/governance'
@@ -1005,7 +911,7 @@ import { parseMetadataResponse } from '@/utils/metadataResponse'
 import { completeResourceChange } from '@/utils/governanceWorkspace'
 import { getResourceVersions } from '@/api/resourceVersions'
 import ResourceVersionManager from '@/components/common/ResourceVersionManager.vue'
-import { chooseVersionRestore, versionDisplayLabel } from '@/utils/versionRestore'
+import { versionDisplayLabel } from '@/utils/versionRestore'
 import ResourcePicker from '@/components/common/ResourcePicker.vue'
 import workspaceTabTitleMixin from '@/mixins/workspaceTabTitleMixin'
 import configurationDraftMixin from '@/mixins/configurationDraftMixin'
@@ -1037,7 +943,6 @@ import ModelDigest from '@/components/model/ModelDigest.vue'
 import PythonModelFiles from '@/components/model/PythonModelFiles.vue'
 import PythonConfigDialog from '@/components/model/PythonConfigDialog.vue'
 import PythonTestInput from '@/components/model/PythonTestInput.vue'
-import PythonVersionFilesDiff from '@/components/model/PythonVersionFilesDiff.vue'
 import { beginPythonModelDraft, getPythonEnvironment, getPythonRuntimeStatus } from '@/api/pythonModel'
 import { modelFormatLabel, PYTHON_PACKAGE, pythonValidationLabel, pythonFileAccept, supportsModelExecution } from '@/utils/pythonModel'
 import { operationColumnWidth as getOperationColumnWidth } from '@/utils/operationColumnWidth'
@@ -1146,14 +1051,6 @@ export default {
       fieldPageSize: DEFAULT_TABLE_PAGE_SIZE,
       inputFieldPage: 1,
       outputFieldPage: 1,
-      versionVisible: false,
-      versionLoading: false,
-      versionList: [],
-      versionCompareLeft: null,
-      versionCompareRight: null,
-      versionCompare: null,
-      versionReadId: 0,
-      versionPreview: null,
       ElIconVideoPlay: markRaw(ElIconVideoPlay),
       ElIconBack: markRaw(ElIconBack),
       ElIconRefresh: markRaw(ElIconRefresh),
@@ -1161,7 +1058,7 @@ export default {
       ElIconDelete: markRaw(ElIconDelete),
     }
   },
-  components: { SftpDialog, ResourceWorkspaceDrawer, ResourceTestCases, DismissibleGuidance, VersionSnapshotPanel,
+  components: { SftpDialog, ResourceTestCases, DismissibleGuidance,
     ResourceVersionManager,
     ResourcePicker,
     OperandPicker,
@@ -1169,7 +1066,7 @@ export default {
     ContentExpression,
     ModelImpactDialog,
     ModelDigest,
-    PythonModelFiles, PythonConfigDialog, PythonTestInput, PythonVersionFilesDiff,
+    PythonModelFiles, PythonConfigDialog, PythonTestInput,
     ElIconArrowDown,
     ElIconInfo,
     ElIconEdit,
@@ -1471,9 +1368,7 @@ export default {
       catch { return false }
       return Boolean(await this.$refs.pythonFiles?.save())
     },
-    ...historicalVersionMethods,
     operationColumnWidth(labels) { return getOperationColumnWidth(labels) },
-    versionDisplayLabel,
     openImpact(action, fromSftp = false) {
       this.replaceFromSftp = fromSftp
       this.impactAction = action
@@ -2124,58 +2019,6 @@ export default {
       return row._editing ? 'editing-row' : ''
     },
 
-    // ========== 版本管理 ==========
-    async openVersionDialog() {
-      this.versionVisible = true
-      this.viewVersion(null)
-      this.versionList = []
-      await this.loadVersions()
-    },
-    async loadVersions() {
-      if (!this.model.id) return
-      this.versionLoading = true
-      try {
-        const requestId = this.versionReadId
-        const res = await api.listVersions(this.model.id)
-        if (requestId !== this.versionReadId) return
-        this.versionList = res.data || res || []
-        this.versionCompareLeft = this.versionList[1]?.version || null
-        this.versionCompareRight = this.versionList[0]?.version || null
-      } catch (e) {
-        this.$message.error(e.message || '加载版本历史失败')
-      } finally {
-        this.versionLoading = false
-      }
-    },
-    async compareWithNext(row, index) {
-      const right = this.versionList[index + 1]
-      if (!row || !right) return
-      this.versionCompareLeft = right.version
-      this.versionCompareRight = row.version
-      await this.compareSelectedVersions()
-    },
-    async compareSelectedVersions() {
-      const id = this.model.id
-      const left = this.versionCompareLeft
-      const right = this.versionCompareRight
-      if (id && left && right && left !== right) await this.compareHistoricalVersions(() => api.compareVersions(id, left, right))
-    },
-    async rollbackVersion(row) {
-      if (!row) return
-      try {
-        const mode = await chooseVersionRestore(row.displayVersion || row.businessVersion || row.version)
-        if (!mode) return
-        const response = await api.rollbackVersion(
-          this.model.id,
-          row.version, mode
-        )
-        this.versionVisible = false
-        await completeResourceChange(this, response, () => this.load())
-      } catch (e) {
-        if (e !== 'cancel') this.$message.error(e.message || '回滚失败')
-      }
-    },
-
     // ========== 模型测试 ==========
     async loadTestDraftCatalog(requestId, modelId) {
       try {
@@ -2209,8 +2052,8 @@ export default {
       this.testLoadWarnings = []
       this.testDraftCatalogError = ''
       this.testDraftIds = [...new Set([this.workspaceDraft?.id, draftId].filter(positiveId).map(String))]
-      this.testVersionOptions = this.workspaceDraft?.action === 'CREATE' ? [] : this.versionList.length
-        ? [...this.versionList] : [this.effectiveTestVersion].filter(positiveId).map(value => ({ version: value }))
+      this.testVersionOptions = this.workspaceDraft?.action === 'CREATE' ? []
+        : [this.effectiveTestVersion].filter(positiveId).map(value => ({ version: value }))
       this.testParamSource = 'DEFAULTS'
       this.testFields = []
       this.testParams = {}

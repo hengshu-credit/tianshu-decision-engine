@@ -26,27 +26,14 @@ for (const [type, route, api, makeVersion] of [
       drafts: [],
     })
     data.set(`/api/rule/resource-versions/${type}/${row.id}/events`, [])
-    if (type === 'FUNCTION') {
-      const legacyHistory = [2, 1].map(version => ({ version, ...makeVersion(version), changeLog: '修订说明 ' + version }))
-      data.set(`/api/rule/${api}/versions/${row.id}`, legacyHistory)
-      data.set(`/api/rule/${api}/versionCompare/${row.id}`, { left: legacyHistory[1], right: legacyHistory[0] })
-    }
     const harness = await installDistRoutes(page, { origin, liveStatic: Boolean(process.env.E2E_DEV_BASE_URL), apiData: data })
     await page.goto(`${origin}/#/${route}`)
     await page.getByRole('button', { name: '版本', exact: true }).first().click()
     let dialog = page.getByRole('dialog', { name: '版本管理', exact: true })
-    if (type === 'FUNCTION') {
-      await dialog.getByRole('button', { name: '早期历史快照' }).click()
-      dialog = page.getByRole('dialog', { name: '函数版本管理' })
-      await dialog.getByRole('button', { name: '查看', exact: true }).first().click()
-      await expect(dialog.locator('.version-preview-summary')).toContainText('授信计算 2')
-      await dialog.getByRole('button', { name: '对比', exact: true }).first().click()
-    } else {
-      await expect(dialog.getByRole('tab', { name: '早期历史快照' })).toHaveCount(0)
-      await expect(dialog.locator('.version-preview-summary')).toContainText('修订说明 2')
-      await dialog.locator('.version-comparison-toolbar .el-select').click()
-      await page.getByRole('option', { name: 'v1 · 修订 1', exact: true }).click()
-    }
+    await expect(dialog.getByRole('tab', { name: '早期历史快照' })).toHaveCount(0)
+    await expect(dialog.locator('.version-preview-summary')).toContainText('修订说明 2')
+    await dialog.locator('.version-comparison-toolbar .el-select').click()
+    await page.getByRole('option', { name: 'v1 · 修订 1', exact: true }).click()
     const preview = dialog.locator('.version-preview-summary:visible')
     await expect(preview.locator('.business-preview-head > div').first()).toContainText('修订说明 1')
     await expect(preview.locator('.business-preview-head > div').last()).toContainText('修订说明 2')

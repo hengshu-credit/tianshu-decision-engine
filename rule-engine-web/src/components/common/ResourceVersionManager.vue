@@ -17,7 +17,6 @@
           </el-select>
           <div class="version-actions uiue-action-group">
             <el-button :disabled="busy || editing" @click="refreshVersions">刷新</el-button>
-            <el-button v-if="hasLegacy" :disabled="busy || editing" @click="visible = false; $emit('legacy')">早期历史快照</el-button>
             <el-button v-if="canExport" :disabled="!snapshot || !!currentDraft || editing || busy || selectedVersionDeleted" @click="exportVersion">迁移此版本</el-button>
             <el-button v-if="billing && canEdit && currentVersion && !selectedVersionDeleted && String(currentVersion.id) !== String(workspace.latestVersionId)" type="primary" :disabled="loading || busy" @click="restoreBilling">恢复为新版本</el-button>
             <el-button v-if="canEdit && !billing" type="primary" :disabled="loading || !snapshot || busy || editing || selectedVersionDeleted || !!currentDraft && !editableDraft" @click="edit">{{ editableDraft ? '编辑草稿' : '基于此版本编辑' }}</el-button>
@@ -117,8 +116,8 @@ const fields = [
 export default {
   name: 'ResourceVersionManager',
   components: { ResourceWorkspaceDrawer, VersionSnapshotPanel, MonacoEditor },
-  props: { modelType: { type: String, default: '' }, resourceType: { type: String, required: true }, resourceId: { type: [String, Number], required: true }, showTrigger: { type: Boolean, default: true }, hasLegacy: Boolean, provider: { type: Object, default: null } },
-  emits: ['changed', 'legacy'],
+  props: { modelType: { type: String, default: '' }, resourceType: { type: String, required: true }, resourceId: { type: [String, Number], required: true }, showTrigger: { type: Boolean, default: true }, provider: { type: Object, default: null } },
+  emits: ['changed'],
   data: () => ({ drawerMounted: false, visible: false, loading: false, busy: false, sequence: 0, contextGeneration: 0, workspace: {}, events: [], error: '', selected: 'LATEST', tab: 'preview', comparison: '', editing: false, editJson: '', changeSummary: '', publishMode: 'NEW', targetVersionId: '' }),
   computed: {
     contextKey() { return `${this.resourceType}:${this.resourceId}` },

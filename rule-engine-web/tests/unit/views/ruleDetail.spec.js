@@ -267,7 +267,7 @@ describe('RuleDetail 生命周期治理', () => {
   test('详情页不在基础信息区展示版本字段，但保留生命周期内容', async () => {
     const wrapper = await mountAndWait()
 
-    expect(wrapper.findComponent({ name: 'ResourceVersionManager' }).props('showTrigger')).toBe(false)
+    expect(wrapper.findComponent({ name: 'ResourceVersionManager' }).props('showTrigger')).toBe(true)
     expect(wrapper.text()).not.toContain('内容保存版本')
     const panel = wrapper.findComponent({ name: 'RuleLifecyclePanel' })
     expect(panel.exists()).toBe(true)
@@ -391,19 +391,6 @@ describe('RuleDetail 生命周期治理', () => {
     wrapper.unmount()
   })
 
-  test('opens a version designer using the stable version record ID', async () => {
-    const wrapper = await mountAndWait()
-    const version = { id: 92, version: 7 }
-
-    await wrapper.vm.openVersionDesigner(version)
-
-    expect(wrapper.vm.$router.push).toHaveBeenCalledWith(expect.objectContaining({
-      name: 'DecisionTable',
-      query: { sourceType: 'VERSION', sourceId: '92' },
-    }))
-    wrapper.unmount()
-  })
-
   test('does not navigate when the model type has no designer route', async () => {
     const wrapper = await mountAndWait()
     wrapper.vm.rule.modelType = 'UNKNOWN'
@@ -415,60 +402,18 @@ describe('RuleDetail 生命周期治理', () => {
     wrapper.unmount()
   })
 
-  test('从版本记录进入设计时不创建草稿，直接打开指定版本', async () => {
-    const wrapper = await mountAndWait()
-    wrapper.vm.versionVisible = true
-    await wrapper.vm.forkDesignerSource('VERSION', 92)
-    expect(wrapper.vm.versionVisible).toBe(false)
-    expect(definitionApi.createDraftFromSource).not.toHaveBeenCalled()
-    expect(definitionApi.createDraftRevision).not.toHaveBeenCalled()
-    expect(wrapper.vm.$router.push).toHaveBeenCalledWith(expect.objectContaining({ query: { sourceType: 'VERSION', sourceId: '92' } }))
-    wrapper.unmount()
-  })
-
-  test('打开版本不改变已有对比选择，也不接触草稿', async () => {
-    const wrapper = await mountAndWait()
-    wrapper.vm.versionVisible = true
-    wrapper.vm.leftVersionNumber = 3
-    wrapper.vm.rightVersionNumber = 7
-    await wrapper.vm.forkDesignerSource('VERSION', 92)
-    expect(wrapper.vm.leftVersionNumber).toBe(3)
-    expect(wrapper.vm.rightVersionNumber).toBe(7)
-    expect(definitionApi.createDraftFromSource).not.toHaveBeenCalled()
-    expect(wrapper.vm.$message.error).not.toHaveBeenCalled()
-    wrapper.unmount()
-  })
-
   test('blocks duplicate source fork requests while the first request is pending', async () => {
     let resolveRequest
     const request = new Promise((resolve) => { resolveRequest = resolve })
     const wrapper = await mountAndWait()
     wrapper.vm.$router.push.mockReturnValueOnce(request)
 
-    const first = wrapper.vm.forkDesignerSource('VERSION', 92)
-    const second = wrapper.vm.forkDesignerSource('VERSION', 92)
+    const first = wrapper.vm.forkDesignerSource('REVISION', 92)
+    const second = wrapper.vm.forkDesignerSource('REVISION', 92)
     expect(wrapper.vm.$router.push).toHaveBeenCalledTimes(1)
     expect(definitionApi.createDraftFromSource).not.toHaveBeenCalled()
     resolveRequest({ data: { revision: { id: 101, state: 'DRAFT' }, issues: [] } })
     await Promise.all([first, second])
-    wrapper.unmount()
-  })
-
-  test('does not let a late fork response override a later version view', async () => {
-    let resolveRequest
-    const request = new Promise((resolve) => { resolveRequest = resolve })
-    const wrapper = await mountAndWait()
-    wrapper.vm.$router.push.mockReturnValueOnce(request)
-
-    const forkRequest = wrapper.vm.forkDesignerSource('VERSION', 92)
-    await wrapper.vm.openVersionDesigner({ id: 93, version: 8 })
-    resolveRequest({ data: { revision: { id: 101, state: 'DRAFT' }, issues: [] } })
-    await forkRequest
-
-    expect(wrapper.vm.$router.push).toHaveBeenCalledTimes(2)
-    expect(wrapper.vm.$router.push).toHaveBeenLastCalledWith(expect.objectContaining({
-      query: { sourceType: 'VERSION', sourceId: '93' },
-    }))
     wrapper.unmount()
   })
 
@@ -480,7 +425,7 @@ describe('RuleDetail 生命周期治理', () => {
     const message = wrapper.vm.$message.error
     wrapper.vm.$router.push.mockReturnValueOnce(request)
 
-    const forkRequest = wrapper.vm.forkDesignerSource('VERSION', 92)
+    const forkRequest = wrapper.vm.forkDesignerSource('REVISION', 92)
     wrapper.unmount()
     resolveRequest({ data: { revision: { id: 101, state: 'DRAFT' }, issues: [] } })
     await forkRequest
@@ -1518,124 +1463,6 @@ describe('RuleDetail 测试始终绑定精确修订', () => {
       expect(wrapper.vm.releaseChecklist.find(item => item.key === 'test').done).toBe(false)
     } finally { wrapper.unmount() }
   })
-})
-
-describe('RuleDetail version history', () => {
-  let wrapper
-
-  function deferred() {
-    let resolve
-    let reject
-    const promise = new Promise((res, rej) => { resolve = res; reject = rej })
-    return { promise, resolve, reject }
-  }
-
-  beforeEach(async () => { wrapper = await mountAndWait() })
-  afterEach(() => { if (wrapper) wrapper.unmount() })
-
-  test('打开版本历史后默认比较上一发布版与最新发布版', async () => {
-    definitionApi.listVersions.mockResolvedValueOnce({
-      data: [
-        { version: 3, modelJson: '{"a":3}', compiledScript: 'a = 3' },
-        { version: 2, modelJson: '{"a":2}', compiledScript: 'a = 2' },
-        { version: 1, modelJson: '{"a":1}', compiledScript: 'a = 1' }
-      ]
-    })
-    definitionApi.compareVersions.mockResolvedValueOnce({
-      data: {
-        left: { version: 2, modelJson: '{"a":2}' },
-        right: { version: 3, modelJson: '{"a":3}' },
-        modelJsonChanged: true,
-        compiledScriptChanged: true
-      }
-    })
-
-    await wrapper.vm.openVersionDialog()
-
-    expect(wrapper.vm.versionVisible).toBe(true)
-    expect(definitionApi.listVersions).toHaveBeenCalledWith(1)
-    expect(wrapper.vm.versions.length).toBe(3)
-    expect(wrapper.vm.leftVersionNumber).toBe(2)
-    expect(wrapper.vm.rightVersionNumber).toBe(3)
-    expect(definitionApi.compareVersions).toHaveBeenCalledWith(1, 2, 3)
-  })
-
-  test('对比上一版快捷入口保持旧版在左新版在右', async () => {
-    definitionApi.compareVersions.mockResolvedValueOnce({
-      data: {
-        left: { version: 1, modelJson: '{"a":1}', compiledScript: 'a = 1' },
-        right: { version: 2, modelJson: '{"a":2}', compiledScript: 'a = 2' },
-        modelJsonChanged: true,
-        compiledScriptChanged: true
-      }
-    })
-
-    await wrapper.vm.compareVersion({ version: 2 }, { version: 1 })
-
-    expect(wrapper.vm.leftVersionNumber).toBe(1)
-    expect(wrapper.vm.rightVersionNumber).toBe(2)
-    expect(definitionApi.compareVersions).toHaveBeenCalledWith(1, 1, 2)
-    expect(wrapper.vm.versionCompare.modelJsonChanged).toBe(true)
-  })
-
-  test('可以选择任意两个已发布版本进行对比', async () => {
-    definitionApi.compareVersions.mockResolvedValueOnce({
-      data: { left: { version: 1 }, right: { version: 3 }, modelJsonChanged: true }
-    })
-
-    await wrapper.vm.selectVersionPair(1, 3)
-
-    expect(definitionApi.compareVersions).toHaveBeenCalledWith(1, 1, 3)
-    expect(wrapper.vm.versionCompare.right.version).toBe(3)
-  })
-
-  test('相同版本不发起对比请求', async () => {
-    await wrapper.vm.selectVersionPair(2, 2)
-
-    expect(definitionApi.compareVersions).not.toHaveBeenCalled()
-    expect(wrapper.vm.$message.warning).toHaveBeenCalledWith('请选择两个不同的发布版本')
-  })
-
-  test('交换版本后按新方向重新对比', async () => {
-    wrapper.vm.leftVersionNumber = 1
-    wrapper.vm.rightVersionNumber = 3
-    definitionApi.compareVersions.mockResolvedValueOnce({
-      data: { left: { version: 3 }, right: { version: 1 }, modelJsonChanged: true }
-    })
-
-    await wrapper.vm.swapVersionCompare()
-
-    expect(wrapper.vm.leftVersionNumber).toBe(3)
-    expect(wrapper.vm.rightVersionNumber).toBe(1)
-    expect(definitionApi.compareVersions).toHaveBeenCalledWith(1, 3, 1)
-  })
-
-  test('快速切换时只保留最后一次版本对比响应', async () => {
-    const first = deferred()
-    const second = deferred()
-    definitionApi.compareVersions.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise)
-
-    const firstRequest = wrapper.vm.selectVersionPair(1, 2)
-    const secondRequest = wrapper.vm.selectVersionPair(2, 3)
-    second.resolve({ data: { left: { version: 2 }, right: { version: 3 } } })
-    await secondRequest
-    first.resolve({ data: { left: { version: 1 }, right: { version: 2 } } })
-    await firstRequest
-
-    expect(wrapper.vm.versionCompare.left.version).toBe(2)
-    expect(wrapper.vm.versionCompare.right.version).toBe(3)
-  })
-
-  test('发布版本不足两个时不自动对比', async () => {
-    definitionApi.listVersions.mockResolvedValueOnce({ data: [{ version: 1 }] })
-
-    await wrapper.vm.openVersionDialog()
-
-    expect(wrapper.vm.leftVersionNumber).toBeNull()
-    expect(wrapper.vm.rightVersionNumber).toBeNull()
-    expect(definitionApi.compareVersions).not.toHaveBeenCalled()
-  })
-
 })
 
 describe('RuleDetail — 输入字段校验配置', () => {

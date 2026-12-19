@@ -203,7 +203,7 @@
             @click="openSavedFunctionTest(row.id)"
             >测试</el-button
           >
-          <resource-version-manager v-if="row.id" data-action="version" resource-type="FUNCTION" :resource-id="row.id" has-legacy @legacy="openVersionDialog(row)" />
+          <resource-version-manager v-if="row.id" data-action="version" resource-type="FUNCTION" :resource-id="row.id" />
           <governance-publish-action resource-type="FUNCTION" :resource-id="row.id" :owner="row" :show-versions="false" />
           <el-button
             v-permission="resourcePermission('function', row, 'delete')"
@@ -472,96 +472,14 @@
       </template>
     </el-dialog>
 
-    <resource-workspace-drawer
-      title="函数版本管理"
-      v-model="versionVisible"
-    >
-      <div class="version-compare-toolbar">
-        <el-select v-model="versionCompareLeft" @change="viewVersion(null)" size="small" placeholder="选择左侧版本">
-          <el-option
-            v-for="item in versionList"
-            :key="`left-${item.version}`"
-            :label="versionDisplayLabel(item)"
-            :value="item.version"
-          />
-        </el-select>
-        <span>对比</span>
-        <el-select v-model="versionCompareRight" @change="viewVersion(null)" size="small" placeholder="选择右侧版本">
-          <el-option
-            v-for="item in versionList"
-            :key="`right-${item.version}`"
-            :label="versionDisplayLabel(item)"
-            :value="item.version"
-          />
-        </el-select>
-        <el-button
-          size="small"
-          type="primary"
-          :disabled="!versionCompareLeft || !versionCompareRight || versionCompareLeft === versionCompareRight"
-          @click="compareSelectedVersions"
-          >查看具体差异</el-button
-        >
-      </div>
-      <el-table class="workspace-history-table" show-overflow-tooltip :data="versionList" border size="small" style="width: 100%">
-        <el-table-column
-          prop="displayVersion"
-          label="版本"
-          width="140"
-          align="center"
-        ><template #default="{ row }">{{ versionDisplayLabel(row) }}</template></el-table-column>
-        <el-table-column
-          prop="changeLog"
-          label="变更说明"
-          min-width="140"
-          show-overflow-tooltip
-        />
-        <el-table-column prop="publishTime" label="时间" width="170" />
-        <el-table-column fixed="right" class-name="table-operation-column" :show-overflow-tooltip="false" label="操作" :width="operationColumnWidth(['查看', '对比', '回滚'])" align="center">
-          <template v-slot="{ row, $index }">
-            <el-button
-              link
-              data-action="inspect"
-              size="small"
-              type="primary"
-              @click="viewVersion(row)"
-              >查看</el-button
-            >
-            <el-button
-              v-if="$index < versionList.length - 1"
-              link
-              data-action="compare"
-              size="small"
-              type="info"
-              @click="compareWithNext(row, $index)"
-              >对比</el-button
-            >
-            <el-button v-permission="resourcePermission('function', row, 'edit')"
-              link
-              data-action="rollback"
-              size="small"
-              type="warning"
-              @click="rollbackFunctionVersion(row)"
-              >回滚</el-button
-            >
-          </template>
-        </el-table-column>
-      </el-table>
-      <version-snapshot-panel v-if="versionCompare?.left && versionCompare?.right" historical comparing
-        resource-type="FUNCTION" :original="versionCompare.left" :snapshot="versionCompare.right"
-        :original-label="versionDisplayLabel(versionCompare.left)" :modified-label="versionDisplayLabel(versionCompare.right)" />
-      <version-snapshot-panel v-else-if="versionPreview" historical resource-type="FUNCTION"
-        :snapshot="versionPreview" :modified-label="versionDisplayLabel(versionPreview)" />
-    </resource-workspace-drawer>
+
   </div>
 </template>
 
 <script>
 import { DEFAULT_TABLE_PAGE_SIZE } from '@/constants/pagination'
-import ResourceWorkspaceDrawer from '@/components/common/ResourceWorkspaceDrawer.vue'
 import { reservedCodeError, isManagedFunction } from '@/utils/reservedContentCode'
 import DismissibleGuidance from '@/components/common/DismissibleGuidance.vue'
-import { historicalVersionMethods } from '@/mixins/historicalVersionMixin'
-import VersionSnapshotPanel from '@/components/common/VersionSnapshotPanel.vue'
 import { resourcePermission } from '@/security/builtinPermissions'
 import { hasPermission } from '@/security/permissionState'
 import ProjectResourceSelect from '@/components/ProjectResourceSelect.vue'
@@ -573,7 +491,6 @@ import GovernanceResourceStatus from '@/components/GovernanceResourceStatus.vue'
 import governanceWorkspaceMixin from '@/mixins/governanceWorkspaceMixin'
 import configurationDialogsMixin from '@/mixins/configurationDialogsMixin'
 import { completeResourceChange } from '@/utils/governanceWorkspace'
-import { chooseVersionRestore, versionDisplayLabel } from '@/utils/versionRestore'
 import { markRaw } from 'vue'
 import {
   InfoFilled as ElIconInfo,
@@ -586,9 +503,6 @@ import {
   deleteFunction,
   listAllFunctionsByProject,
   listFunctions,
-  listVersions,
-  compareVersions,
-  rollbackVersion,
   testFunction,
   testFunctionScript,
   inspectFunctionMethods,
@@ -646,14 +560,6 @@ export default {
       },
       loading: false,
       dialogVisible: false,
-      versionVisible: false,
-      versionRow: null,
-      versionList: [],
-      versionCompareLeft: null,
-      versionCompareRight: null,
-      versionCompare: null,
-      versionReadId: 0,
-      versionPreview: '',
       projectList: [],
       filteredProjectCodes: [],
       filteredProjectNames: [],
@@ -706,7 +612,7 @@ export default {
       ElIconDelete: markRaw(ElIconDelete),
     }
   },
-  components: { ResourceWorkspaceDrawer, DismissibleGuidance, VersionSnapshotPanel, FunctionImpactPanel, ProjectResourceSelect, ResourceVersionManager, GovernancePublishAction, GovernanceWorkspaceToolbar,
+  components: { DismissibleGuidance, FunctionImpactPanel, ProjectResourceSelect, ResourceVersionManager, GovernancePublishAction, GovernanceWorkspaceToolbar,
     GovernanceResourceStatus,
     TableColumnSettings,
     MonacoEditor,
@@ -785,7 +691,6 @@ export default {
       if (this.originalBuiltinCode === this.editForm.funcCode && this.editForm.scope === 'GLOBAL' && this.originalBuiltinParams.includes(name)) return ''
       return reservedCodeError(name)
     },
-    ...historicalVersionMethods,
     syncProjectContext() {
       this.currentProjectId = routeProjectId(this.$route, this.$store && this.$store.state.currentProject)
     },
@@ -798,7 +703,6 @@ export default {
       this.loadFunctions()
     },
     operationColumnWidth(labels) { return getOperationColumnWidth(labels) },
-    versionDisplayLabel,
     functionBindingKey(form = this.editForm, params = this.editParams) {
       return JSON.stringify([form.scope, form.projectId, form.implType, form.implClass, form.implBeanName, form.implMethod, form.funcCode,
         params.map(param => [param.type, param.javaType])])
@@ -1244,43 +1148,6 @@ export default {
       } catch (e) {
         if (session === this.editSessionId && this.dialogVisible) this.notifyOperationError(e, '保存函数失败')
       } finally { if (session === this.editSessionId) this.functionSaving = false }
-    },
-    async openVersionDialog(row) {
-      this.versionRow = row
-      this.versionVisible = true
-      this.viewVersion(null)
-      this.versionList = []
-      const id = this.versionReadId
-      const res = await listVersions(row.id)
-      if (id !== this.versionReadId) return
-      this.versionList = (res && res.data) || []
-      this.versionCompareLeft = this.versionList[1]?.version || null
-      this.versionCompareRight = this.versionList[0]?.version || null
-    },
-    async compareWithNext(row, index) {
-      const right = this.versionList[index + 1]
-      if (!this.versionRow || !right) return
-      this.versionCompareLeft = right.version
-      this.versionCompareRight = row.version
-      await this.compareSelectedVersions()
-    },
-    async compareSelectedVersions() {
-      const id = this.versionRow?.id
-      const left = this.versionCompareLeft
-      const right = this.versionCompareRight
-      if (id && left && right && left !== right) await this.compareHistoricalVersions(() => compareVersions(id, left, right))
-    },
-    async rollbackFunctionVersion(row) {
-      if (!this.versionRow || !row) return
-      const mode = await chooseVersionRestore(row.displayVersion || row.businessVersion || row.version)
-      if (!mode) return
-      const response = await rollbackVersion(
-        this.versionRow.id,
-        row.version, mode
-      )
-      this.versionVisible = false
-      await completeResourceChange(this, response, () => this.loadFunctions())
-      await this.editWorkspace('FUNCTION', this.versionRow, this.handleEdit)
     },
     async handleDelete(row) {
       try {

@@ -39,11 +39,8 @@
         >
         <resource-version-manager
           v-if="rule.id && detailActive && String(rule.id) === String($route.params.id)"
-          :show-trigger="false"
           resource-type="RULE"
           :resource-id="rule.id"
-          has-legacy
-          @legacy="openVersionDialog"
           @changed="load"
         />
       </div>
@@ -1235,146 +1232,7 @@
       </template>
     </el-dialog>
 
-    <resource-workspace-drawer
-      title="版本历史"
-      v-model="versionVisible"
-      size="96vw"
-      :close-on-click-modal="false"
-    >
-      <el-table class="workspace-history-table" show-overflow-tooltip
-        :data="versions"
-        border
-        size="small"
-        :aria-busy="versionLoading"
-      >
-        <el-table-column prop="version" label="版本" width="140" align="center">
-          <template v-slot="{ row }">{{ versionDisplayLabel(row) }}</template>
-        </el-table-column>
-        <el-table-column prop="changeLog" label="变更说明" min-width="180">
-          <template v-slot="{ row }">{{ row.changeLog || '-' }}</template>
-        </el-table-column>
-        <el-table-column prop="publishBy" label="发布人" width="120">
-          <template v-slot="{ row }">{{ row.publishBy || '-' }}</template>
-        </el-table-column>
-        <el-table-column prop="publishTime" label="发布时间" width="170">
-          <template v-slot="{ row }">{{
-            formatVersionTime(row.publishTime)
-          }}</template>
-        </el-table-column>
-        <el-table-column fixed="right" class-name="table-operation-column" :show-overflow-tooltip="false" label="操作" :width="operationColumnWidth(['预览', '对比上一版', '恢复并编辑', '查看设计'])" align="center">
-          <template v-slot="{ row, $index }">
-            <el-button link size="small" type="primary" @click="previewPublishedVersion(row)">预览</el-button>
-            <el-button
-              link
-              size="small"
-              type="info"
-              :disabled="$index === versions.length - 1"
-              @click="compareVersion(row, versions[$index + 1])"
-              >对比上一版</el-button
-            >
-            <el-button
-              link
-              size="small"
-              type="warning"
-              :loading="forkingDesignerSource"
-              :disabled="forkingDesignerSource"
-              @click="restoreHistoricalVersion(row)"
-              >恢复并编辑</el-button
-            >
-            <route-button
-              link
-              size="small"
-              type="info"
-              :disabled="forkingDesignerSource"
-              :to="designerLocation('VERSION', row.id)" :navigate="() => openVersionDesigner(row)"
-              >查看设计</route-button
-            >
-          </template>
-        </el-table-column>
-      </el-table>
-      <div v-if="versions.length >= 2" class="version-compare-toolbar">
-        <span class="version-compare-toolbar-label">基准版本</span>
-        <el-select
-          v-model="leftVersionNumber"
-          size="small"
-          @change="loadSelectedVersionCompare"
-        >
-          <el-option
-            v-for="item in versions"
-            :key="'left-' + item.version"
-            :label="versionDisplayLabel(item)"
-            :value="item.version"
-            :disabled="item.version === rightVersionNumber"
-          />
-        </el-select>
-        <el-button
-          size="small"
-          :icon="ElIconSort"
-          :disabled="versionCompareLoading"
-          @click="swapVersionCompare"
-          >交换版本</el-button
-        >
-        <span class="version-compare-toolbar-label">对比版本</span>
-        <el-select
-          v-model="rightVersionNumber"
-          size="small"
-          @change="loadSelectedVersionCompare"
-        >
-          <el-option
-            v-for="item in versions"
-            :key="'right-' + item.version"
-            :label="versionDisplayLabel(item)"
-            :value="item.version"
-            :disabled="item.version === leftVersionNumber"
-          />
-        </el-select>
-        <span class="version-compare-toolbar-tip"
-          >默认按旧版在左、新版在右展示</span
-        >
-      </div>
-      <el-alert
-        v-else-if="!versionLoading && !versions.length"
-        title="暂无已发布版本"
-        type="info"
-        :closable="false"
-        show-icon
-        class="version-compare-empty"
-      />
-      <div :aria-busy="versionCompareLoading" class="version-compare-content">
-        <version-snapshot-panel v-if="previewedVersion" historical resource-type="RULE" :snapshot="previewedVersion"
-          :model-type="rule.modelType" :modified-label="versionDisplayLabel(previewedVersion)" />
-        <version-snapshot-panel v-else-if="versionCompare?.left && versionCompare?.right" historical comparing
-          resource-type="RULE" :model-type="rule.modelType" :snapshot="versionCompare.right" :original="versionCompare.left"
-          :original-label="versionDisplayLabel(versionCompare.left)" :modified-label="versionDisplayLabel(versionCompare.right)">
-          <template #detail="{ originalCatalog, modifiedCatalog }">
-            <rule-version-diff script-height="auto" :model-type="rule.modelType" :left-version="versionCompare.left" :right-version="versionCompare.right"
-              :original-catalog="originalCatalog" :modified-catalog="modifiedCatalog" />
-          </template>
-          <template #technical="{ originalCatalog, modifiedCatalog }">
-            <div class="version-compare-grid">
-              <div v-for="side in ['left', 'right']" :key="side">
-                <strong>{{ versionDisplayLabel(versionCompare[side]) }} · 编译脚本</strong>
-                <ql-script-preview :value="versionCompare[side].compiledScript" v-bind="side === 'left' ? originalCatalog : modifiedCatalog"
-                  :bindings="historicalScriptBindings(versionCompare[side].modelJson)" empty-text="此版本未保存编译脚本" />
-              </div>
-            </div>
-          </template>
-        </version-snapshot-panel>
-        <div
-          v-else-if="versions.length >= 2 && !versionCompareLoading"
-          class="version-compare-placeholder"
-        >
-          请选择两个版本查看业务配置差异
-        </div>
-      </div>
-      <template v-slot:footer>
-        <div>
-          <el-button size="small" @click="versionVisible = false"
-            >关闭</el-button
-          >
-        </div>
-      </template>
-    </resource-workspace-drawer>
+
     <artifact-deployment-dialog
       v-if="importedArtifact.artifactId"
       v-model="deploymentVisible"
@@ -1388,18 +1246,13 @@
 
 <script>
 import { DEFAULT_TABLE_PAGE_SIZE } from '@/constants/pagination'
-import ResourceWorkspaceDrawer from '@/components/common/ResourceWorkspaceDrawer.vue'
 import { preflightDestination } from '@/utils/validationIssueLocation'
 import { pageTabState } from '@/mixins/pageTabState'
 import { declaredContentType } from '@/constants/varTypes'
 import DismissibleGuidance from '@/components/common/DismissibleGuidance.vue'
-import VersionSnapshotPanel from '@/components/common/VersionSnapshotPanel.vue'
-import QlScriptPreview from '@/components/common/QlScriptPreview.vue'
-import { historicalScriptBindings } from '@/utils/historicalScriptCatalog'
 import { loadPagedCatalog } from '@/utils/pagedCatalog'
 import { PLATFORM_CODES } from '@/utils/platformResponse'
 
-import { chooseVersionRestore, versionDisplayLabel } from '@/utils/versionRestore'
 import workspaceTabTitleMixin from '@/mixins/workspaceTabTitleMixin'
 import { markRaw } from 'vue'
 import {
@@ -1443,7 +1296,6 @@ import {
 } from '@/utils/testSchema'
 import SaveRuleTestInput from '@/components/test/SaveRuleTestInput.vue'
 import ApiScenarioPanel from '@/components/rule/ApiScenarioPanel'
-import RuleVersionDiff from '@/components/rule/versionDiff/RuleVersionDiff.vue'
 import RuleLifecyclePanel from '@/components/rule/RuleLifecyclePanel.vue'
 import RegressionReportDrawer from '@/components/rule/RegressionReportDrawer.vue'
 import RuleValidationReport from '@/components/rule/RuleValidationReport.vue'
@@ -1646,15 +1498,6 @@ export default {
       testResult: null,
       testDialogKey: 1,
       requestTimeoutMs: 180000,
-      versionVisible: false,
-      versionLoading: false,
-      versions: [],
-      versionCompare: null,
-      previewedVersion: null,
-      leftVersionNumber: null,
-      rightVersionNumber: null,
-      versionCompareLoading: false,
-      versionCompareRequestId: 0,
       ElIconEdit: markRaw(ElIconEdit),
       ElIconVideoPlay: markRaw(ElIconVideoPlay),
       ElIconBack: markRaw(ElIconBack),
@@ -1666,10 +1509,8 @@ export default {
       ElIconSetting: markRaw(ElIconSetting),
     }
   },
-  components: { ResourceWorkspaceDrawer, DismissibleGuidance, VersionSnapshotPanel,
-    QlScriptPreview,
+  components: { DismissibleGuidance,
     SaveRuleTestInput, ApiScenarioPanel,
-    RuleVersionDiff,
     RuleLifecyclePanel,
     RegressionReportDrawer,
     RuleValidationReport,
@@ -1942,7 +1783,6 @@ export default {
     },
   },
   methods: {
-    historicalScriptBindings,
     importOpenRequestSample() {
       try {
         const sample = JSON.parse(this.openRequestSampleText)
@@ -1951,7 +1791,6 @@ export default {
       } catch { this.openRequestSampleError = '请输入合法 JSON 请求样例' }
     },
     operationColumnWidth(labels) { return getOperationColumnWidth(labels) },
-    versionDisplayLabel,
     executionSourceLabel,
     invalidateTestRequests() {
       this.testSchemaRequestId++
@@ -2327,14 +2166,6 @@ export default {
       if (!revision || revision.id === undefined || revision.id === null) return
       return this.openDesignerSource('REVISION', revision.id, invalidatePendingFork)
     },
-    async openVersionDesigner(version, invalidatePendingFork = true) {
-      if (!version || version.id === undefined || version.id === null) return
-      return this.openDesignerSource('VERSION', version.id, invalidatePendingFork)
-    },
-    async restoreHistoricalVersion(row) {
-      const mode = await chooseVersionRestore(row.businessVersion || row.version)
-      if (mode) await this.openDesignerSource('VERSION', row.id, true, mode)
-    },
     designerLocation(sourceType, sourceId, restoreMode) {
       const name = this.designerRouteName(this.rule.modelType)
       if (!name || !this.rule.id) return null
@@ -2355,7 +2186,6 @@ export default {
         return
       }
       await this.$router.push(target)
-      this.versionVisible = false
     },
     async forkDesignerSource(sourceType, sourceId) {
       // 进入编辑只切换到所选版本，暂存由设计页显式触发。
@@ -3302,52 +3132,6 @@ export default {
       return row._editing ? 'editing-row' : ''
     },
 
-    // ========== 发布版本对比 ==========
-    previewPublishedVersion(row) {
-      this.versionCompareRequestId++
-      this.versionCompareLoading = false
-      this.versionCompare = null
-      this.previewedVersion = row
-    },
-    async openVersionDialog() {
-      this.previewedVersion = null
-      this.versionVisible = true
-      this.versionCompare = null
-      this.leftVersionNumber = null
-      this.rightVersionNumber = null
-      this.versionCompareRequestId++
-      await this.loadVersions()
-    },
-    async loadVersions() {
-      if (!this.rule.id) return
-      this.versionLoading = true
-      try {
-        const res = await api.listVersions(this.rule.id)
-        const rows =
-          res && Array.isArray(res.data)
-            ? res.data
-            : Array.isArray(res)
-            ? res
-            : []
-        this.versions = rows
-          .slice()
-          .sort((left, right) => Number(right.version) - Number(left.version))
-        this.leftVersionNumber = null
-        this.rightVersionNumber = null
-        this.versionCompare = null
-        if (this.versions.length === 1) this.previewedVersion = this.versions[0]
-        if (this.versions.length >= 2) {
-          this.leftVersionNumber = this.versions[1].version
-          this.rightVersionNumber = this.versions[0].version
-          await this.loadSelectedVersionCompare()
-        }
-      } catch (e) {
-        this.versions = []
-        this.$message.error(e.message || '加载版本历史失败')
-      } finally {
-        this.versionLoading = false
-      }
-    },
     async loadFieldValidationOptions(requestId = this.detailLoadRequestId) {
       try {
         const res = await listAvailableFieldValidations(this.rule.projectId)
@@ -3397,59 +3181,6 @@ export default {
       return `${prefix}${item.validationName}（${this.fieldValidationTypeLabel(
         item.validationType
       )}）`
-    },
-    async selectVersionPair(leftVersion, rightVersion) {
-      this.leftVersionNumber = leftVersion
-      this.rightVersionNumber = rightVersion
-      return this.loadSelectedVersionCompare()
-    },
-    async loadSelectedVersionCompare() {
-      this.previewedVersion = null
-      if (this.leftVersionNumber == null || this.rightVersionNumber == null)
-        return
-      if (this.leftVersionNumber === this.rightVersionNumber) {
-        this.$message.warning('请选择两个不同的发布版本')
-        return
-      }
-      const requestId = ++this.versionCompareRequestId
-      this.versionCompareLoading = true
-      this.versionCompare = null
-      try {
-        const res = await api.compareVersions(
-          this.rule.id,
-          this.leftVersionNumber,
-          this.rightVersionNumber
-        )
-        if (requestId === this.versionCompareRequestId)
-          this.versionCompare = res && res.data ? res.data : res
-      } catch (e) {
-        if (requestId === this.versionCompareRequestId)
-          this.$message.error(e.message || '版本对比失败')
-      } finally {
-        if (requestId === this.versionCompareRequestId)
-          this.versionCompareLoading = false
-      }
-    },
-    async compareVersion(left, right) {
-      if (!left || !right) return
-      return this.selectVersionPair(right.version, left.version)
-    },
-    async swapVersionCompare() {
-      const left = this.leftVersionNumber
-      this.leftVersionNumber = this.rightVersionNumber
-      this.rightVersionNumber = left
-      return this.loadSelectedVersionCompare()
-    },
-    formatVersionTime(value) {
-      return value ? String(value).replace('T', ' ') : '-'
-    },
-    formatVersionJson(value) {
-      if (!value) return ''
-      try {
-        return JSON.stringify(JSON.parse(value), null, 2)
-      } catch (e) {
-        return value
-      }
     },
     async openTestDialog() {
       this.invalidateTestRequests()

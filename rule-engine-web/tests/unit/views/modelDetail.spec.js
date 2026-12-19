@@ -1121,51 +1121,15 @@ describe('ModelDetail — 模型测试弹窗', () => {
   })
 })
 
-describe('ModelDetail — 版本管理', () => {
+describe('ModelDetail — 统一版本工作区', () => {
   let wrapper
-
   beforeEach(async () => { wrapper = await mountAndWait() })
   afterEach(() => { if (wrapper) wrapper.unmount() })
 
-  test('详情顶部隐藏版本入口，保留历史能力且不提供直接下线和删除操作', async () => {
-    await wrapper.setData({ model: { ...mockModel(), currentVersion: 3, publishedVersion: 1 } })
-    const header = wrapper.find('.model-detail-header').element
+  test('详情页使用统一版本工作区并显示版本入口', async () => {
     const manager = wrapper.findComponent({ name: 'ResourceVersionManager' })
-    expect(manager.props()).toMatchObject({ resourceType: 'MODEL', resourceId: 1, hasLegacy: true, showTrigger: false })
-    const directActions = Array.from(header.querySelector('.model-detail-actions').children).filter(element => element.tagName === 'EL-BUTTON-STUB').map(element => element.textContent)
-    expect(directActions.join('')).not.toContain('下线')
-    expect(directActions.join('')).not.toContain('删除')
-    manager.vm.$emit('legacy')
-    await flushPromises()
-    expect(wrapper.vm.versionVisible).toBe(true)
-    expect(modelApi.listVersions).toHaveBeenCalledWith(1)
-  })
-
-  test('openVersionDialog 加载模型版本历史', async () => {
-    modelApi.listVersions.mockResolvedValue({ data: [{ version: 2 }, { version: 1 }] })
-
-    await wrapper.vm.openVersionDialog()
-
-    expect(wrapper.vm.versionVisible).toBe(true)
-    expect(modelApi.listVersions).toHaveBeenCalledWith(1)
-    expect(wrapper.vm.versionList.map(v => v.version)).toEqual([2, 1])
-  })
-
-  test('模型历史可以任意选择左右版本并显示配置差异', async () => {
-    wrapper.vm.versionList = [{ version: 3 }, { version: 2 }, { version: 1 }]
-    wrapper.vm.versionCompareLeft = 1
-    wrapper.vm.versionCompareRight = 3
-    modelApi.compareVersions.mockResolvedValue({ data: {
-      left: { version: 1, modelConfig: '{"threshold":60}' },
-      right: { version: 3, modelConfig: '{"threshold":80}' },
-      modelConfigChanged: true
-    } })
-
-    await wrapper.vm.compareSelectedVersions()
-
-    expect(modelApi.compareVersions).toHaveBeenCalledWith(1, 1, 3)
-    expect(wrapper.vm.versionCompare.modelConfigChanged).toBe(true)
-    expect(wrapper.vm.versionCompare.left.modelConfig).toContain('60')
+    expect(manager.props()).toMatchObject({ resourceType: 'MODEL', resourceId: 1, showTrigger: true })
+    expect(wrapper.text()).not.toContain('历史文件')
   })
 })
 
