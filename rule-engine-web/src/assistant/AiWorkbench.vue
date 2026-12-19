@@ -18,7 +18,7 @@
                 @contextmenu.prevent="openContextMenu($event, row)"
                 @keydown="keyboardContextMenu($event, row)"
               >
-                <app-icon name="ChatDotSquare" /><span>{{ row.title }}</span>
+                <app-icon name="ChatDotSquare" /><app-icon v-if="row.pinned" name="StarFilled" class="ts-pinned-icon" /><span>{{ row.title }}</span>
               </button>
             </div>
             <p v-if="s.historyError">暂时无法读取历史记录</p>
@@ -42,6 +42,11 @@
       >
         <strong :title="contextMenu.row.title">{{ contextMenu.row.title }}</strong>
         <button type="button" role="menuitem" @click="resumeFromContext">打开会话</button>
+        <button type="button" role="menuitem" @click="pinFromContext">
+          {{ contextMenu.row.pinned ? '取消置顶' : '置顶会话' }}
+        </button>
+        <button type="button" role="menuitem" @click="renameFromContext">重命名会话</button>
+        <button type="button" role="menuitem" @click="forkFromContext">分叉会话</button>
         <button v-if="contextMenu.row.messages.length" type="button" role="menuitem" @click="exportFromContext">
           导出为 Markdown
         </button>
@@ -69,9 +74,9 @@
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { allowed, archiveConversation, assistant, deleteConversation, switchConversation } from './session'
+import { allowed, archiveConversation, assistant, deleteConversation, forkConversation, switchConversation } from './session'
 import { conversationLink, exportConversation } from './conversationFiles'
-import { listSessions, sessionById } from './sessions'
+import { listSessions, sessionById, updateSessionMetadata } from './sessions'
 import { getCurrentUser } from '@/security/permissionState'
 import AiPanel from './AiPanel.vue'
 const identity = computed(() => JSON.stringify([getCurrentUser()?.userId, getCurrentUser()?.permissionVersion]))
@@ -114,6 +119,32 @@ function resumeFromContext() {
   const id = contextMenu.value?.row.id
   closeContextMenu()
   if (id) switchConversation(s.value, id)
+}
+function pinFromContext() {
+  const row = contextMenu.value?.row
+  closeContextMenu()
+  if (row) updateSessionMetadata(s.value, row.id, { pinned: !row.pinned })
+}
+async function renameFromContext() {
+  const row = contextMenu.value?.row
+  closeContextMenu()
+  if (!row) return
+  try {
+    const { value } = await ElMessageBox.prompt('请输入会话名称。', '重命名会话', {
+      inputValue: row.title,
+      confirmButtonText: '保存',
+      cancelButtonText: '取消',
+      inputValidator: (value) => String(value || '').trim().length > 0 || '会话名称不能为空',
+    })
+    updateSessionMetadata(s.value, row.id, { title: String(value).trim() })
+  } catch (error) {
+    if (!['cancel', 'close'].includes(error)) ElMessage.error('重命名失败，请重试')
+  }
+}
+function forkFromContext() {
+  const row = contextMenu.value?.row
+  closeContextMenu()
+  if (row && forkConversation(s.value, row.id)) ElMessage.success('已创建分叉会话')
 }
 function exportFromContext() {
   const row = contextMenu.value?.row
@@ -236,6 +267,7 @@ watch(
   flex: none;
   font-size: 16px;
 }
+.ts-history .ts-pinned-icon { color: var(--tianshu-warning-text); font-size: 13px; }
 .ts-history h3,
 .ts-history p {
   font-size: 13px;

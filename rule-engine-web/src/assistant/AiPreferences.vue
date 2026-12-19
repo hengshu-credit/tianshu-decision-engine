@@ -187,12 +187,13 @@
 </template>
 <script setup>
 import { computed, nextTick, ref, watch } from 'vue'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import AiExtensionCenter from './AiExtensionCenter.vue'
 import AiPluginManager from './AiPluginManager.vue'
 import AiContextMenu from './AiContextMenu.vue'
-import { archiveConversation, assistant, deleteConversation, refreshEngine, rebuildCatalog } from './session'
+import { archiveConversation, assistant, deleteConversation, forkConversation, refreshEngine, rebuildCatalog } from './session'
 import { conversationLink, exportConversation } from './conversationFiles'
-import { listSessions, savePreferences } from './sessions'
+import { listSessions, savePreferences, updateSessionMetadata } from './sessions'
 import { officeCleanupMinutes, officeMaxMiB } from './office'
 import { effortFor, effortLabel, groupModels, orderedEfforts } from './modelOptions.mjs'
 const s = assistant()
@@ -248,6 +249,9 @@ const selected = computed(() => listSessions(s, '', null).find((r) => r.id === s
 function sessionContextItems(row) {
   return [
     { key: 'open', label: '打开会话', icon: 'ChatLineSquare' },
+    { key: 'pin', label: row.pinned ? '取消置顶' : '置顶会话', icon: 'StarFilled' },
+    { key: 'rename', label: '重命名会话', icon: 'Edit' },
+    { key: 'fork', label: '分叉会话', icon: 'Connection' },
     ...(row.messages.length ? [{ key: 'export', label: '导出为 Markdown', icon: 'Download' }] : []),
     ...(row.persisted ? [{ key: 'copy', label: '复制会话链接', icon: 'Link' }] : []),
     ...(row.persisted && row.id !== s.conversation && !s.archived
@@ -282,11 +286,33 @@ async function selectSessionContext(key) {
   sessionContextMenu.value = null
   if (!row) return
   if (key === 'open') return choose(row.id)
+  if (key === 'pin') return updateSessionMetadata(s, row.id, { pinned: !row.pinned })
+  if (key === 'rename') return renameSession(row)
+  if (key === 'fork') {
+    if (forkConversation(s, row.id)) {
+      dismiss()
+      ElMessage.success('已创建分叉会话')
+    }
+    return
+  }
   if (key === 'export') return exportConversation(row)
   if (key === 'copy') return copy(row)
   if (key === 'reference') return reference(row)
   if (key === 'archive') return toggleArchive(row)
   if (key === 'delete') return confirmRemoval(row)
+}
+async function renameSession(row) {
+  try {
+    const { value } = await ElMessageBox.prompt('请输入会话名称。', '重命名会话', {
+      inputValue: row.title,
+      confirmButtonText: '保存',
+      cancelButtonText: '取消',
+      inputValidator: (value) => String(value || '').trim().length > 0 || '会话名称不能为空',
+    })
+    updateSessionMetadata(s, row.id, { title: String(value).trim() })
+  } catch (error) {
+    if (!['cancel', 'close'].includes(error)) feedback.value = '重命名失败，请重试'
+  }
 }
 async function toggleArchive(row) {
   try {

@@ -6,6 +6,9 @@ import {
   loadHistory,
   markSessionRun,
   setArchived,
+  sessionMetadata,
+  updateSessionMetadata,
+  listSessions,
 } from './sessions'
 import { generatedFiles, linkedIds } from './conversationFiles'
 import { effortFor, effortLabel } from './modelOptions.mjs'
@@ -87,6 +90,13 @@ const fresh = () => ({
 let store
 // 会话由登录身份持有。切换工作台、侧栏和布局时，同一个请求继续运行。
 if (typeof window !== 'undefined') window.addEventListener('tianshu:identity-change', () => disposeAssistant())
+if (typeof window !== 'undefined') {
+  window.addEventListener('pagehide', () => {
+    if (!store) return
+    releaseDocuments(store, { keepalive: true })
+    for (const archived of store.archives || []) if (archived.documents?.length) releaseDocuments(archived, { keepalive: true })
+  })
+}
 export function disposeAssistant() {
   if (store) {
     store.controller?.abort()
@@ -106,6 +116,7 @@ export function assistant() {
     key,
     archives: [],
     settings: preferences(key),
+    sessionMeta: sessionMetadata(key),
     historyError: false,
     historyEnabled: false,
     historyPending: false,
@@ -267,6 +278,44 @@ export function closeConversation(s) {
 }
 export function switchConversation(s, id) {
   restore(s, id, fresh)
+}
+function cloneForkMessage(message) {
+  return {
+    ...message,
+    pending: false,
+    failed: false,
+    historical: false,
+    files: (message.files || []).map((file) => ({ ...file, sftp: file.sftp ? { ...file.sftp } : file.sftp })),
+    inputFiles: (message.inputFiles || []).map((file) => ({ ...file, sftp: file.sftp ? { ...file.sftp } : file.sftp })),
+  }
+}
+export function forkConversation(s, id) {
+  if (!s || s.controller || s.officePending || s.historyPending) return ''
+  const target = s.conversation === id ? s : s.archives.find((item) => item.conversation === id)
+  if (!target) return ''
+  const title = listSessions(s, '', null).find((row) => row.id === id)?.title || '未命名会话'
+  const fork = {
+    conversation: randomId(),
+    messages: (target.messages || []).map(cloneForkMessage),
+    model: target.model,
+    effort: target.effort,
+    text: target.text || '',
+    files: (target.files || []).map((file) => ({ ...file, sftp: file.sftp ? { ...file.sftp } : file.sftp })),
+    refs: (target.refs || []).map((ref) => ({ ...ref })),
+    page: Boolean(target.page),
+    referencedPage: target.referencedPage ? { ...target.referencedPage } : null,
+    permissionMode: target.permissionMode,
+    networkAccess: Boolean(target.networkAccess),
+    planning: Boolean(target.planning),
+    archived: false,
+    persisted: false,
+    updated: Date.now(),
+    remote: false,
+  }
+  s.archives.push(fork)
+  updateSessionMetadata(s, fork.conversation, { title: title + '（分叉）' })
+  restore(s, fork.conversation, fresh)
+  return fork.conversation
 }
 export function archiveConversation(s, id, archived) {
   return setArchived(s, id, archived, fresh)

@@ -9,6 +9,40 @@ import {
 } from './office'
 import { effortFor, effortLabel } from './modelOptions.mjs'
 
+const SESSION_META_PREFIX = 'tianshu:ai:session-meta:'
+
+export function sessionMetadata(key) {
+  try {
+    const saved = JSON.parse(localStorage.getItem(SESSION_META_PREFIX + key) || '{}')
+    return saved && typeof saved === 'object' && !Array.isArray(saved) ? saved : {}
+  } catch {
+    return {}
+  }
+}
+
+function persistSessionMetadata(s) {
+  try {
+    localStorage.setItem(SESSION_META_PREFIX + s.key, JSON.stringify(s.sessionMeta || {}))
+  } catch {
+    /* 当前页面仍可使用 */
+  }
+}
+
+export function updateSessionMetadata(s, id, patch) {
+  if (!s?.sessionMeta || !id) return
+  const current = s.sessionMeta[id] || {}
+  const next = { ...current, ...patch }
+  if (!next.title && !next.pinned) delete s.sessionMeta[id]
+  else s.sessionMeta[id] = next
+  persistSessionMetadata(s)
+}
+
+export function removeSessionMetadata(s, id) {
+  if (!s?.sessionMeta || !id) return
+  delete s.sessionMeta[id]
+  persistSessionMetadata(s)
+}
+
 export function preferences(key) {
   const defaults = {
     summary: true,
@@ -173,13 +207,15 @@ function hasSessionContent(item) {
 
 export function listSessions(s, query = '', archived = false) {
   const words = query.toLowerCase().trim().split(/\s+/)
+  const metadata = (item) => s.sessionMeta?.[item.conversation] || {}
   const sessions = [s, ...s.archives].sort(
-    (a, b) => b.updated - a.updated || a.conversation.localeCompare(b.conversation),
+    (a, b) => Number(Boolean(metadata(b).pinned)) - Number(Boolean(metadata(a).pinned)) ||
+      b.updated - a.updated || a.conversation.localeCompare(b.conversation),
   )
   return sessions.flatMap((item) => {
     if (archived !== null && Boolean(item.archived) !== archived) return []
     if (!hasSessionContent(item)) return []
-    const title = (
+    const derivedTitle = (
       item.messages.find((m) => !m.text.startsWith('/'))?.text ||
       item.messages[0]?.text ||
       item.text?.trim() ||
@@ -190,13 +226,15 @@ export function listSessions(s, query = '', archived = false) {
     )
       .replace(/\s+/g, ' ')
       .slice(0, 60)
+    const meta = metadata(item)
+    const title = String(meta.title || derivedTitle).trim().slice(0, 60) || derivedTitle
     const rows = [title, item.text || '', ...item.messages.flatMap((m) => [m.text, m.answer || ''])]
     if (!words.every((w) => rows.some((row) => row.toLowerCase().includes(w)))) return []
     const match = rows.find((r) => r.toLowerCase().includes(words[0])) || title
     const start = Math.max(0, match.toLowerCase().indexOf(words[0]) - 16)
     return [{
       id: item.conversation, title, updated: item.updated, excerpt: match.slice(start, start + 90),
-      archived: Boolean(item.archived), persisted: Boolean(item.persisted), messages: item.messages,
+      archived: Boolean(item.archived), persisted: Boolean(item.persisted), pinned: Boolean(meta.pinned), messages: item.messages,
     }]
   })
 }
@@ -204,6 +242,7 @@ export function listSessions(s, query = '', archived = false) {
 export function archive(s) {
   if (s.messages.length) stopChat(s.conversation).catch(() => {})
   if (!hasSessionContent(s)) return
+  releaseDocuments(s)
   s.archives.unshift({
     conversation: s.conversation,
     messages: s.messages,
@@ -219,7 +258,7 @@ export function archive(s) {
     networkAccess: s.networkAccess,
     planning: s.planning,
     sourcePath: s.source?.fullPath,
-    documents: s.documents,
+    documents: [],
     archived: s.archived,
     persisted: s.persisted,
     updated: s.updated,
@@ -234,6 +273,7 @@ export function restore(s, id, fresh) {
   archive(s)
   Object.assign(s, fresh())
   if (!target) return
+  if (target.documents?.length) releaseDocuments(target)
   const model = s.models.find((m) => m.key === target.model)
   s.conversation = target.conversation
   s.messages = target.messages
@@ -241,7 +281,7 @@ export function restore(s, id, fresh) {
   s.text = target.text || ''
   s.files = target.files || []
   s.receipt = target.receipt || null
-  s.documents = target.documents || []
+  s.documents = []
   if (target.permissionMode) s.permissionMode = target.permissionMode
   s.networkAccess = Boolean(target.networkAccess)
   s.planning = Boolean(target.planning)
@@ -284,10 +324,12 @@ export async function removeSession(s, id, fresh) {
   if (id === s.conversation) {
     releaseDocuments(s)
     Object.assign(s, fresh())
+    removeSessionMetadata(s, id)
   } else {
     const i = s.archives.findIndex((a) => a.conversation === id)
     if (i < 0) return
     const [item] = s.archives.splice(i, 1)
     if (item.documents) releaseDocuments(item)
+    removeSessionMetadata(s, id)
   }
 }
