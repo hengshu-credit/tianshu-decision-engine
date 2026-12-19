@@ -408,16 +408,6 @@
                 </template>
               </el-dropdown>
               <button
-                type="button"
-                class="ts-network-toggle"
-                role="switch"
-                aria-label="允许访问外网查内容"
-                :aria-checked="s.networkAccess"
-                :disabled="busy || !networkAvailable"
-                :title="networkTitle"
-                @click="setNetworkAccess(!s.networkAccess)"
-              ><app-icon :name="s.networkAccess ? 'Connection' : 'Lock'" />{{ s.networkAccess ? '外网已开' : '仅本地' }}</button>
-              <button
                 v-for="kind in availableWorkspace" :key="kind" type="button"
                 :disabled="busy || (kind === 'terminal' && readOnly)" :aria-pressed="s.workspaceTool === kind"
                 :title="kind === 'terminal' && readOnly ? '只读和计划模式下不可用' : workspaceLabels[kind]"
@@ -499,6 +489,16 @@
                   >
                 </div>
                 <div class="ts-send-group">
+                  <button
+                    type="button"
+                    class="ts-network-toggle"
+                    role="switch"
+                    aria-label="智能搜索"
+                    :aria-checked="s.networkAccess"
+                    :disabled="busy || !networkAvailable"
+                    :title="networkTitle"
+                    @click="setNetworkAccess(!s.networkAccess)"
+                  ><app-icon name="Search" />智能搜索</button>
                   <ModelControls
                     ref="modelControls"
                     :models="s.models"

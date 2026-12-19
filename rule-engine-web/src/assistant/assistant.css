@@ -481,15 +481,35 @@
 }
 .ts-ai-chat .quick .ts-picker-actions button { color: var(--tianshu-primary-text); padding: 5px 8px; }
 .ts-ai-chat .quick .ts-picker-actions button + button { padding-inline: 4px; }
-.ts-ai-chat .quick .ts-network-toggle {
+.ts-ai-chat .ts-network-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 30px;
+  padding: 5px 9px;
+  border: 0;
+  border-radius: 8px;
   color: var(--tianshu-text-secondary);
   background: var(--tianshu-bg-muted);
+  cursor: pointer;
+  font: inherit;
+  font-size: 13px;
+  white-space: nowrap;
 }
-.ts-ai-chat .quick .ts-network-toggle[aria-checked='true'] {
+.ts-ai-chat .ts-network-toggle[aria-checked='true'] {
   color: var(--tianshu-primary-text);
   background: var(--tianshu-primary-soft-bg);
 }
-.ts-ai-chat .quick .ts-network-toggle:disabled { opacity: .55; }
+.ts-ai-chat .ts-network-toggle:hover:not(:disabled) {
+  color: var(--tianshu-primary-text);
+  background: var(--tianshu-primary-soft-hover-bg);
+}
+.ts-ai-chat .ts-network-toggle:disabled { opacity: .55; cursor: not-allowed; }
+.ts-ai-chat .ts-network-toggle .el-icon { margin: 0; }
+/* The network switch sits beside the model selector in the send group. */
+.ts-ai-chat .ts-send-group .ts-network-toggle {
+  flex: none;
+}
 .ts-picker-actions svg { width: 16px; height: 16px; }
 .ts-ai-chat .commands {
   position:absolute;
