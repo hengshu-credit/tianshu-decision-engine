@@ -965,7 +965,7 @@ test('上传的 Office 文件可打开并引用编辑副本，发送使用副本
   const harness = await open(page, '/ai', [useAi])
   await page.route('**/api/rule/ai/office/import', (r) => {
     expect(r.request().postDataBuffer().toString()).toContain('original-file')
-    return r.fulfill({ json: platformResponse({ id: 'unit', title: '已上传', format: 'docx' }) })
+    return r.fulfill({ json: platformResponse({ id: 'unit', title: '已上传', format: 'docx', fileKey: 'office-test-key' }) })
   })
   await page.route('**/api/rule/ai/office/unit/viewer**', (r) =>
     r.fulfill({ contentType: 'text/html', body: '<p>文档副本</p>' }),
