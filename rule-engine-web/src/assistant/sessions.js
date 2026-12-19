@@ -50,11 +50,65 @@ export function savePreferences(s) {
   }
 }
 
+function cloneHistoryMessage(message) {
+  return {
+    ...message,
+    files: (message.files || []).map((file) => ({
+      ...file,
+      sftp: file.sftp ? { ...file.sftp } : file.sftp,
+    })),
+    inputFiles: (message.inputFiles || []).map((file) => ({
+      ...file,
+      sftp: file.sftp ? { ...file.sftp } : file.sftp,
+    })),
+  }
+}
+
+function applyVersionState(entry, state) {
+  if (!entry || !state || !Array.isArray(state.roots)) return
+  const byId = new Map(entry.messages.filter((message) => message.turnId).map((message) => [message.turnId, message]))
+  const versioned = new Map()
+  function hydrate(spec, path = new Set()) {
+    if (!spec?.turnId) return null
+    const source = byId.get(spec.turnId)
+    if (!source) return null
+    if (path.has(spec.turnId)) return cloneHistoryMessage(source)
+    if (versioned.has(spec.turnId)) return versioned.get(spec.turnId)
+    const message = cloneHistoryMessage(source)
+    versioned.set(spec.turnId, message)
+    if (Array.isArray(spec.versions)) {
+      const nextPath = new Set(path)
+      nextPath.add(spec.turnId)
+      message._versions = spec.versions.map((record) => {
+        if (!record) return null
+        const current = hydrate(record.message, nextPath)
+        if (!current) return null
+        return {
+          message: current,
+          tail: Array.isArray(record.tail) ? record.tail.map((item) => hydrate(item, nextPath)).filter(Boolean) : [],
+        }
+      })
+      message._versionIndex = Number.isInteger(spec.versionIndex) ? spec.versionIndex : 0
+    }
+    return message
+  }
+  let rootsResolved = true
+  for (const root of state.roots) {
+    const current = hydrate(root.current)
+    if (current) current._versionRootId = root.rootId || current.turnId
+    else rootsResolved = false
+  }
+  if (!rootsResolved || !Array.isArray(state.visible)) return
+  const visible = state.visible.map((id) => versioned.get(id) || byId.get(id)).filter(Boolean)
+  if (visible.length) entry.messages = visible
+}
+
 export async function loadHistory(s, current) {
   try {
     const { data } = await aiHistory()
     if (!current()) return
     const loaded = new Map()
+    const versionStates = new Map()
     for (const e of data) {
       if (
         s.conversation === e.conversation ||
@@ -72,6 +126,7 @@ export async function loadHistory(s, current) {
           archived: Boolean(e.archived),
         })
       const entry = loaded.get(e.conversation)
+      if (e.versions && !versionStates.has(e.conversation)) versionStates.set(e.conversation, e.versions)
       entry.model = e.modelId
       entry.effort = e.effort
       entry.updated = e.time
@@ -93,6 +148,7 @@ export async function loadHistory(s, current) {
         status: '历史回答 · ' + (e.elapsedMs / 1000).toFixed(1) + ' 秒',
       })
     }
+    for (const [conversation, state] of versionStates) applyVersionState(loaded.get(conversation), state)
     s.archives = [...s.archives.filter((a) => !a.remote), ...loaded.values()]
     s.historyError = false
   } catch {

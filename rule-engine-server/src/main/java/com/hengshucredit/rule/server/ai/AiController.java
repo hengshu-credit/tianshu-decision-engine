@@ -49,6 +49,7 @@ public class AiController {
     public record Chat(String conversation,String model,String text,Context context,List<AiFiles.Reference> sftp,
                        String skill,String tool,Map<String,Object> arguments,String reasoningEffort,
                        String question, Boolean saveHistory, Boolean resumeHistory) {}
+    public record Versions(com.fasterxml.jackson.databind.JsonNode state) {}
     public record Save(String name, String text) {}
     public record PluginCommand(String model, String reasoningEffort, String action, String target,
                                 Boolean enabled, List<String> approvedBuilds, String registry,
@@ -139,6 +140,13 @@ public class AiController {
     public ApiResponse<Void> saveChange(@PathVariable String conversation, @RequestBody Change body,
                                         HttpServletRequest request) {
         history.recordChange(historyKey(request),conversation,body.turnId(),body.change(),body.local());
+        return ApiResponse.ok();
+    }
+
+    @PostMapping("/history/{conversation}/versions")
+    public ApiResponse<Void> saveVersions(@PathVariable String conversation, @RequestBody Versions body,
+                                          HttpServletRequest request) {
+        history.saveVersions(historyKey(request), conversation, body == null ? null : body.state());
         return ApiResponse.ok();
     }
 

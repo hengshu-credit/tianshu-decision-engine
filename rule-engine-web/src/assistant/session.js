@@ -11,7 +11,16 @@ import { generatedFiles, linkedIds } from './conversationFiles'
 import { effortFor, effortLabel } from './modelOptions.mjs'
 import { releaseDocuments } from './office'
 import { getCurrentUser, hasPermission } from '@/security/permissionState'
-import { aiOptions, aiLibrary, aiStatus, askAssistant, runWorkspace, stopChat, saveTurnChange } from '@/api/assistant'
+import {
+  aiOptions,
+  aiLibrary,
+  aiStatus,
+  askAssistant,
+  runWorkspace,
+  stopChat,
+  saveTurnChange,
+  saveConversationVersions,
+} from '@/api/assistant'
 import { automaticWorkspaceTool, canExecute, workspaceLabels, workspaceProposal, workspaceTask } from './workspaceTools'
 import { engineService, mcpRequest } from './mcp'
 import { automatic, isQuery, matchGuide, parseProposal, proposalTools } from './engineGuide'
@@ -508,6 +517,7 @@ function cloneMessageValue(value, seen = new WeakMap()) {
 
 function messageSnapshot(message) {
   const snapshot = cloneMessageValue(message)
+  if (message?._versionRootId) snapshot._versionRootId = message._versionRootId
   if (Array.isArray(message?._versions)) {
     snapshot._versions = message._versions.map((record) => {
       if (!record) return null
@@ -573,14 +583,60 @@ function replaceEditedMessage(s, target, next) {
   if (index < 0) throw Error('原问题已不在当前会话中，请重新打开会话')
   const versions = Array.isArray(target._versions) ? target._versions : [messageSnapshot(target)]
   const current = messageVersionIndex({ _versions: versions, _versionIndex: target._versionIndex })
+  const rootId = target._versionRootId || target.turnId
   versions[current] = { message: messageSnapshot(target), tail: messageTail(s, target) }
   versions.push(null)
   const nextIndex = versions.length - 1
   s.messages.splice(index + 1)
   replaceMessageState(target, next)
+  target._versionRootId = rootId
   target._versions = versions
   target._versionIndex = nextIndex
   return target
+}
+
+function serializeVersionMessage(message) {
+  if (!message?.turnId) return null
+  const result = { turnId: message.turnId }
+  if (Array.isArray(message._versions) && message._versions.length > 1) {
+    result.versionIndex = messageVersionIndex(message)
+    result.versions = message._versions.map((record) => {
+      if (!record) return null
+      const source = record.message || record
+      return {
+        message: serializeVersionMessage(source),
+        tail: Array.isArray(record.tail) ? record.tail.map(serializeVersionMessage).filter(Boolean) : [],
+      }
+    })
+  }
+  return result
+}
+
+export function serializeConversationVersions(s) {
+  const roots = s.messages
+    .filter((message) => Array.isArray(message._versions) && message._versions.length > 1)
+    .map((message) => ({
+      rootId: message._versionRootId || message.turnId,
+      current: serializeVersionMessage(message),
+    }))
+    .filter((root) => root.current)
+  if (!roots.length) return null
+  return {
+    visible: s.messages.map((message) => message.turnId).filter(Boolean),
+    roots,
+  }
+}
+
+export async function persistVersionState(s) {
+  if (!s.historyEnabled || !s.settings.history) return
+  for (const message of s.messages) saveMessageVersion(s, message)
+  const state = serializeConversationVersions(s)
+  if (!state) return
+  try {
+    await saveConversationVersions(s.conversation, state)
+  } catch {
+    // 历史正文已保存，版本辅助索引失败不影响本轮回答。
+  }
 }
 
 export async function send(s, context, token, clientTool, evidence, editTarget = null) {
@@ -768,6 +824,7 @@ export async function send(s, context, token, clientTool, evidence, editTarget =
     clearTimeout(timer)
     item.pending = false
     saveMessageVersion(s, item)
+    await persistVersionState(s)
     if (s.controller === controller && !controller.signal.aborted) s.controller = null
   }
 }

@@ -11,6 +11,8 @@ import org.springframework.stereotype.Service;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.regex.Pattern;
 
@@ -20,6 +22,7 @@ final class AiHistory {
     private static final ObjectMapper JSON = new ObjectMapper();
     private static final int LIMIT = 120;
     private static final Duration RETENTION = Duration.ofDays(30);
+    private static final int MAX_VERSION_STATE = 2_000_000;
     private static final Pattern SECRET = Pattern.compile(
             "(?i)\\bsk-[a-z0-9_-]{12,}|\\bbearer\\s+\\S+|(?:password|secret|api[_-]?key|密码|密钥|令牌)\\s*[=:：]\\s*\\S+");
     private static final DefaultRedisScript<Long> APPEND = new DefaultRedisScript<>("""
@@ -54,8 +57,9 @@ final class AiHistory {
 
     record Entry(String conversation, String text, String answer, String modelId, String model,
                  String effort, long time, long elapsedMs, boolean archived, List<AiFiles.Delivery> deliveries,
-                 String turnId, List<JsonNode> changes) {}
+                 String turnId, List<JsonNode> changes, JsonNode versions) {}
     record Record(String scope, Entry entry) {}
+    record VersionRecord(String scope, String conversation, long time, JsonNode state) {}
 
     AiHistory(StringRedisTemplate redis, CredentialCipher cipher,
               @Value("${spring.session.redis.namespace:tianshu:session}") String namespace) {
@@ -96,10 +100,19 @@ final class AiHistory {
         var states = redis.opsForValue().multiGet(ids.stream().map(id -> stateKey(scope,id)).toList());
         if (states == null || states.size() != ids.size()) throw new IllegalStateException("会话状态读取失败");
         var visible = new ArrayList<Entry>();
+        var attached = new HashSet<String>();
+        var versionStates = new HashMap<String, JsonNode>();
         for (var e : result) {
             String state = states.get(ids.indexOf(e.conversation()));
-            if (!"deleted".equals(state)) visible.add(new Entry(e.conversation(), e.text(), e.answer(),
-                    e.modelId(), e.model(), e.effort(), e.time(), e.elapsedMs(), "archived".equals(state),e.deliveries(),e.turnId(),e.changes()));
+            if (!"deleted".equals(state)) {
+                JsonNode versions = null;
+                if (attached.add(e.conversation())) {
+                    versions = versionStates.computeIfAbsent(e.conversation(), id -> readVersions(scope, id));
+                }
+                visible.add(new Entry(e.conversation(), e.text(), e.answer(),
+                        e.modelId(), e.model(), e.effort(), e.time(), e.elapsedMs(), "archived".equals(state),
+                        e.deliveries(),e.turnId(),e.changes(),versions));
+            }
         }
         return visible;
     }
@@ -139,7 +152,7 @@ final class AiHistory {
         if (reply.answer() == null || reply.answer().isBlank()) return;
         var entry = new Entry(chat.conversation(), redact(question), redact(reply.answer()), model.id(), model.model(),
                 model.reasoningEffort(), System.currentTimeMillis(), reply.elapsedMs(), false,
-                reply.deliveries().stream().map(AiFiles.Delivery::metadata).toList(),turnId,List.of());
+                reply.deliveries().stream().map(AiFiles.Delivery::metadata).toList(),turnId,List.of(),null);
         try {
             String encrypted = cipher.encrypt(JSON.writeValueAsString(new Record(scope,entry)));
             redis.execute(APPEND, List.of(scope,stateKey(scope,chat.conversation())), encrypted,
@@ -174,7 +187,7 @@ final class AiHistory {
             if (entry==null) {
                 if(!local || change.hasNonNull("restored")) throw new IllegalArgumentException("原问答不存在或已过期");
                 entry=new Entry(conversation,redact(change.path("label").asText("引擎操作")),"已执行引擎操作。",
-                        "","天枢操作",null,System.currentTimeMillis(),0,false,List.of(),turn,List.of());
+                        "","天枢操作",null,System.currentTimeMillis(),0,false,List.of(),turn,List.of(),null);
             }
             var changes=new ArrayList<JsonNode>();
             if(entry.changes()!=null) changes.addAll(entry.changes());
@@ -190,7 +203,7 @@ final class AiHistory {
                 changes.add(change);
             }
             var updated=new Entry(entry.conversation(),entry.text(),entry.answer(),entry.modelId(),entry.model(),
-                    entry.effort(),entry.time(),entry.elapsedMs(),false,entry.deliveries(),turn,changes);
+                    entry.effort(),entry.time(),entry.elapsedMs(),false,entry.deliveries(),turn,changes,entry.versions());
             String encrypted;
             try {
                 encrypted=cipher.encrypt(JSON.writeValueAsString(new Record(scope,updated)));
@@ -203,9 +216,43 @@ final class AiHistory {
         throw new IllegalStateException("会话已变化，未保存变更记录");
     }
 
+    void saveVersions(String scope, String conversation, JsonNode state) {
+        if (conversation == null || !conversation.matches("[a-zA-Z0-9-]{12,64}") || state == null || !state.isObject()
+                || state.toString().length() > MAX_VERSION_STATE)
+            throw new IllegalArgumentException("会话版本记录无效或过长");
+        requireActive(scope, conversation);
+        try {
+            String encrypted = cipher.encrypt(JSON.writeValueAsString(
+                    new VersionRecord(scope, conversation, System.currentTimeMillis(), state)));
+            redis.opsForValue().set(versionKey(scope, conversation), encrypted, RETENTION);
+        } catch (Exception failure) {
+            throw new IllegalStateException("会话版本记录加密失败", failure);
+        }
+    }
+
+    private String versionKey(String scope, String conversation) {
+        return scope + ":versions:" + conversation;
+    }
+
+    private JsonNode readVersions(String scope, String conversation) {
+        String encrypted = redis.opsForValue().get(versionKey(scope, conversation));
+        if (encrypted == null) return null;
+        try {
+            VersionRecord record = JSON.readValue(cipher.decrypt(encrypted), VersionRecord.class);
+            if (!scope.equals(record.scope()) || !conversation.equals(record.conversation())
+                    || record.time() < System.currentTimeMillis() - RETENTION.toMillis()
+                    || record.state() == null || !record.state().isObject()
+                    || record.state().toString().length() > MAX_VERSION_STATE) return null;
+            return record.state();
+        } catch (Exception invalid) {
+            return null;
+        }
+    }
+
     void remove(String scope, String conversation) {
         // 先禁止迟到的运行结果重新写入，再清理实际密文。标志不含会话正文。
         redis.opsForValue().set(stateKey(scope,conversation), "deleted", RETENTION);
+        redis.delete(versionKey(scope, conversation));
         var records = redis.opsForList().range(scope, 0, LIMIT - 1);
         if (records == null) return;
         for (String record : records) {

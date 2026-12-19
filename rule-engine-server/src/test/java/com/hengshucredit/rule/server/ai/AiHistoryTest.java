@@ -48,6 +48,10 @@ public class AiHistoryTest {
         @Override public ListOperations<String,String> opsForList() {
             return operations(ListOperations.class,items);
         }
+        @Override public Boolean delete(String key) {
+            states.remove(key);
+            return true;
+        }
         @SuppressWarnings("unchecked")
         private static ListOperations<String,String> operations(Class<?> type, List<String> items) {
             return (ListOperations<String,String>) Proxy.newProxyInstance(type.getClassLoader(), new Class<?>[]{type},
@@ -132,5 +136,26 @@ public class AiHistoryTest {
         assertThrows(IllegalArgumentException.class, () -> history.linked(key,chat.conversation()));
         assertThrows(IllegalArgumentException.class, () -> history.archive(key,chat.conversation(),false));
         assertThrows(IllegalArgumentException.class, () -> history.requireActive(key,chat.conversation()));
+    }
+
+    @Test public void versionStateIsEncryptedAndBoundToConversationScope() {
+        var properties = new ProjectAuthProperties();
+        properties.getMasterKeys().put("test", UUID.randomUUID().toString());
+        properties.setActiveKeyId("test");
+        var records = new Records();
+        var history = new AiHistory(records,new CredentialCipher(properties),"unit");
+        String key=history.scope(1,5), conversation="session-version-01";
+        var chat = new AiController.Chat(conversation,"configured","问题",null,null,
+                null,null,null,"low","问题",true,false);
+        var model = new AiCatalog.ModelAccess("configured","flash","https://example.org","openai-completions",100,
+                "private-credential",List.of("low"),"low","deepseek");
+        history.append(key, chat, model, new AiRuntime.Reply("回答","completed","configured",null,null,1,List.of()), "a".repeat(32));
+        var state = EngineGuide.JSON.createObjectNode();
+        state.putArray("visible").add("a".repeat(32));
+        history.saveVersions(key, conversation, state);
+        assertEquals(state, history.read(key).get(0).versions());
+        assertNull(history.read(history.scope(2,5)).stream().findFirst().map(AiHistory.Entry::versions).orElse(null));
+        history.remove(key, conversation);
+        assertTrue(history.read(key).isEmpty());
     }
 }

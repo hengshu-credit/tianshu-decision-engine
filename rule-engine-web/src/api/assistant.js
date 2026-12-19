@@ -15,6 +15,8 @@ export const restoreEngineRuleCreate = (id, data) =>
   request.post(root + '/restore/rule/' + encodeURIComponent(id), data, { inlineError: true })
 export const saveTurnChange = (conversation, data) =>
   request.post(root + '/history/' + encodeURIComponent(conversation) + '/changes', data, { inlineError: true })
+export const saveConversationVersions = (conversation, state) =>
+  request.post(root + '/history/' + encodeURIComponent(conversation) + '/versions', { state }, { inlineError: true })
 export function readFieldSheet(file) {
   const body = new FormData()
   body.append('file', file, file.name)

@@ -35,6 +35,7 @@ vi.mock('@/api/assistant', () => ({
   reviewSnapshot: vi.fn(),
   decideReview: vi.fn(),
   aiHistory: vi.fn(),
+  saveConversationVersions: vi.fn().mockResolvedValue({}),
   askAssistant: vi.fn(),
   aiOptions: vi.fn(),
   stopChat: vi.fn().mockResolvedValue({}),
@@ -181,6 +182,46 @@ test('编辑问题从原位置建立版本分支，并保留每个版本之后�
   expect(s.messages.map((message) => message.text)).toEqual(['原问题', '后续问题'])
   expect(switchMessageVersion(s, original, 1)).toBe(true)
   expect(s.messages.map((message) => message.text)).toEqual(['修改问题', '修改后的后续问题'])
+})
+test('恢复历史会话时重建版本树和每个版本的后续问答', async () => {
+  login(2, [ai])
+  const s = assistant()
+  const first = 'a'.repeat(32)
+  const oldTail = 'b'.repeat(32)
+  const edited = 'c'.repeat(32)
+  const newTail = 'd'.repeat(32)
+  const versions = {
+    visible: [edited, newTail],
+    roots: [{
+      rootId: first,
+      current: {
+        turnId: edited,
+        versionIndex: 1,
+        versions: [
+          { message: { turnId: first }, tail: [{ turnId: oldTail }] },
+          { message: { turnId: edited }, tail: [{ turnId: newTail }] },
+        ],
+      },
+    }],
+  }
+  const entry = (turnId, text, answer, time, extra = {}) => ({
+    conversation: 'persisted', turnId, text, answer, modelId: 'example', model: '示例', elapsedMs: 10, time,
+    ...extra,
+  })
+  aiHistory.mockResolvedValueOnce({ data: [
+    entry(first, '原问题', '旧回答', 1, { versions }),
+    entry(oldTail, '旧后续', '旧后续回答', 2),
+    entry(edited, '修改问题', '新回答', 3),
+    entry(newTail, '新后续', '新后续回答', 4),
+  ] })
+  await loadHistory(s, () => true)
+  switchConversation(s, 'persisted')
+  expect(s.messages.map((message) => message.text)).toEqual(['修改问题', '新后续'])
+  expect(messageVersionCount(s.messages[0])).toBe(2)
+  expect(switchMessageVersion(s, s.messages[0], 0)).toBe(true)
+  expect(s.messages.map((message) => message.text)).toEqual(['原问题', '旧后续'])
+  expect(switchMessageVersion(s, s.messages[0], 1)).toBe(true)
+  expect(s.messages.map((message) => message.text)).toEqual(['修改问题', '新后续'])
 })
 test('恢复多模型历史时选中最后一轮模型，各轮标记保持原样', async () => {
   login(3, [ai])
