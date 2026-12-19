@@ -34,8 +34,8 @@ export function proposalTools(s, skill) {
 // 最长业务词优先，避免“规则”抢占“规则稳定性”或“规则执行分析”。
 export function matchGuide(skills, question) {
   const q = question.toLowerCase().replace(/\s+/g, '')
-  let winner = '',
-    score = 0
+  const candidates = []
+  const engineGuideBroadTerms = new Set(['天枢', '引擎', '配置', '修改', '创建', '新建', '规则', '教程', '如何使用', '如何工作'])
   for (const skill of skills) {
     if (!skill.key.startsWith('builtin/')) continue
     const terms = [
@@ -52,8 +52,13 @@ export function matchGuide(skills, question) {
         'explain-result': ['表达式追踪树', '实际结果', '为何拒绝'],
       }[skill.id] || []),
     ]
-    const hits = [...new Set(terms.map((t) => t.toLowerCase()))].filter((t) => t !== '为什么' && q.includes(t))
+    let hits = [...new Set(terms.map((t) => t.toLowerCase()))].filter((t) => t !== '为什么' && q.includes(t))
+    if (skill.id === 'engine-guide') {
+      if (!/(天枢|引擎)/.test(q)) continue
+      hits = hits.filter((hit) => !engineGuideBroadTerms.has(hit))
+    }
     if (!hits.length) continue
+    if (!hits.some((hit) => hit.length >= 3 || q.length > hit.length + 1)) continue
     const priority =
       skill.id === 'model-bind' && /字段表|模型字段|模型绑定|入参配置|自动配置|绑定输入|上传模型/.test(q)
         ? 45
@@ -64,18 +69,19 @@ export function matchGuide(skills, question) {
             : skill.id === 'review' && /批准|审批通过|驳回|通过审批|发布审批|提交发布/.test(q)
               ? 45
               : 0
+    const engineGuidePriority = skill.id === 'engine-guide' ? 20 : 0
     const value =
       priority +
-      Math.max(...hits.map((h) => h.length)) * 10 +
+      engineGuidePriority +
+      hits.reduce((total, hit) => total + hit.length * 10, 0) +
       hits.length -
-      (skill.id === 'engine-guide' ? 30 : 0) -
       (skill.id === 'project' && hits.length === 1 && hits[0] === '项目' ? 12 : 0)
-    if (!winner || value > score) {
-      winner = skill.key
-      score = value
-    }
+    candidates.push({ key: skill.key, value })
   }
-  return winner
+  candidates.sort((left, right) => right.value - left.value)
+  const [winner, second] = candidates
+  if (!winner || winner.value < 20 || (second && winner.value - second.value < 8)) return ''
+  return winner.key
 }
 export function parseProposal(text, tools) {
   if (typeof text !== 'string') return null

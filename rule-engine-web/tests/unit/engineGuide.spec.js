@@ -74,6 +74,12 @@ test('根据业务词选取技能，普通对话不装入工具', () => {
   }
   for (const s of skills) for (const tool of s.tools) expect(book.tools.map((t) => t.name)).toContain(tool)
 })
+test('自动匹配需要明确业务上下文，泛化配置词不触发引擎向导', () => {
+  expect(matchGuide(skills, '帮我配置一下')).toBe('')
+  expect(matchGuide(skills, '项目')).toBe('')
+  expect(matchGuide(skills, '规则配置')).toBe('builtin/rule-design')
+  expect(matchGuide(skills, '天枢引擎怎么配置')).toBe('builtin/engine-guide')
+})
 test('字段表精确匹配，保留原名、零值及同 ID 不同引用类型，已有表达式不会被替换', () => {
   const model = {
     modelFormat: 'PMML',
