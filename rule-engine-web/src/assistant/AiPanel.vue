@@ -114,11 +114,12 @@
               </button>
             </div>
             <div class="thread" ref="thread" aria-live="polite" @scroll.passive="syncThreadPosition">
-              <article
-                v-for="(m, i) in s.messages"
-                :key="i"
-                :data-message-index="i"
-              >
+              <div class="ts-thread-content">
+                <article
+                  v-for="(m, i) in s.messages"
+                  :key="i"
+                  :data-message-index="i"
+                >
             <div v-if="!m.local" class="user-msg">
               {{ m.text
               }}<small v-if="m.names.length || m.labels.length">{{
@@ -223,7 +224,8 @@
               @click="openSource(m.context)"
               >查看引用来源</el-button
             >
-          </article>
+                </article>
+              </div>
             </div>
           </div>
         </div>
