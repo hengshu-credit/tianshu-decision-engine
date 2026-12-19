@@ -50,6 +50,10 @@ public class AiController {
                        String skill,String tool,Map<String,Object> arguments,String reasoningEffort,
                        String question, Boolean saveHistory, Boolean resumeHistory) {}
     public record Save(String name, String text) {}
+    public record PluginCommand(String model, String reasoningEffort, String action, String target,
+                                Boolean enabled, List<String> approvedBuilds, String registry,
+                                Integer offset, Integer limit, String runtimeVersion, Boolean acceptRisk,
+                                String permissionMode, Boolean confirmed) {}
 
     @GetMapping("/options")
     public ApiResponse<AiCatalog.Options> options() {
@@ -60,6 +64,61 @@ public class AiController {
     @GetMapping("/files")
     public ApiResponse<List<DefaultSftpClient.AiFile>> list() {
         return ApiResponse.ok(files.list());
+    }
+
+    @GetMapping("/plugins")
+    public ApiResponse<Map<String, Object>> plugins(@RequestParam String model,
+                                                     @RequestParam(required = false) String reasoningEffort,
+                                                     @RequestParam(defaultValue = "list_bundles") String action,
+                                                     HttpServletRequest request) {
+        return ApiResponse.ok(pluginCommand(new PluginCommand(model, reasoningEffort, action, null, null,
+                null, null, 0, 100, null, null, null, false), request));
+    }
+
+    @PostMapping("/plugins")
+    public ApiResponse<Map<String, Object>> pluginAction(@RequestBody PluginCommand command,
+                                                         HttpServletRequest request) {
+        return ApiResponse.ok(pluginCommand(command, request));
+    }
+
+    private Map<String, Object> pluginCommand(PluginCommand command, HttpServletRequest request) {
+        if (command == null || command.model() == null || command.model().isBlank())
+            throw new IllegalArgumentException("请选择 AI 模型");
+        var readActions = java.util.Set.of("list_plugins", "list_bundles", "list_version_exemptions");
+        var writeActions = java.util.Set.of("set_plugin", "set_bundle", "install_bundle", "remove_bundle", "set_version_exemption");
+        if (!readActions.contains(command.action()) && !writeActions.contains(command.action()))
+            throw new IllegalArgumentException("不支持的插件管理操作");
+        if (!readActions.contains(command.action())) {
+            if (!Boolean.TRUE.equals(command.confirmed())) throw new ConsoleAccessDeniedException("请先确认插件变更");
+            if (!"danger-full-access".equals(command.permissionMode()))
+                throw new ConsoleAccessDeniedException("插件变更需要完全访问模式确认");
+            if (command.approvedBuilds() != null && !command.approvedBuilds().isEmpty())
+                throw new ConsoleAccessDeniedException("构建脚本批准请在助手对话中逐项确认");
+            if (command.action().equals("set_version_exemption") && Boolean.TRUE.equals(command.enabled())
+                    && !Boolean.TRUE.equals(command.acceptRisk()))
+                throw new ConsoleAccessDeniedException("版本豁免需明确接受兼容性风险");
+        }
+        var args = new java.util.LinkedHashMap<String, Object>();
+        args.put("action", command.action());
+        if (command.target() != null) args.put("target", command.target());
+        if (command.enabled() != null) args.put("enabled", command.enabled());
+        if (command.approvedBuilds() != null) args.put("approvedBuilds", command.approvedBuilds());
+        if (command.registry() != null) args.put("registry", command.registry());
+        if (command.offset() != null) args.put("offset", command.offset());
+        if (command.limit() != null) args.put("limit", command.limit());
+        if (command.runtimeVersion() != null) args.put("runtimeVersion", command.runtimeVersion());
+        if (command.acceptRisk() != null) args.put("acceptRisk", command.acceptRisk());
+        var key = pluginKey(request);
+        var result = runtime.pluginManager(key, catalog.model(command.model(), command.reasoningEffort()), args);
+        if ("restart-required".equals(String.valueOf(result.get("application")))) runtime.stop(key);
+        return result;
+    }
+
+    private AiRuntime.Key pluginKey(HttpServletRequest request) {
+        var session = request.getSession(false);
+        if (session == null) throw new ConsoleAccessDeniedException("登录状态无效");
+        return new AiRuntime.Key(files.owner(), session.getId() + ":" +
+                session.getAttribute(login.getSessionPermissionVersionAttribute()), "__plugin_manager__");
     }
 
     private String historyKey(HttpServletRequest request) {

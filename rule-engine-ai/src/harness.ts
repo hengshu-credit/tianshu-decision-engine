@@ -3,6 +3,7 @@ import { ReasoningEffortId } from '@deepseek-ai/dsh-llm'
 import { writeFile, mkdir } from 'node:fs/promises'
 import { join } from 'node:path'
 import { stringify } from 'yaml'
+import type { PluginControl } from './pluginControl.ts'
 
 export type Model = {
   id: string
@@ -40,7 +41,13 @@ const disabled = [
   'working-directory-context',
 ]
 export type PermissionMode = 'read-only' | 'workspace-write' | 'danger-full-access'
-export async function startHarness(config: Model, root: string, mode: PermissionMode) {
+export async function startHarness(
+  config: Model,
+  root: string,
+  mode: PermissionMode,
+  profileHome = join(root, 'home'),
+  pluginControl?: Pick<PluginControl, 'port' | 'token'>,
+) {
   const cwd = join(root, 'work')
   const patch = join(root, 'limits.yml')
   const env: NodeJS.ProcessEnv = {
@@ -59,6 +66,10 @@ export async function startHarness(config: Model, root: string, mode: Permission
       '只有用户明确批准对应脚本后才可传 approvedBuilds。只有用户明确接受指定插件与 DSH 版本的崩溃和数据丢失风险后，' +
       '才可设置版本豁免。只有本轮明确选用服务器浏览器或隔离终端才可提出操作，操作提案不等于执行结果。',
     TIANSHU_MODEL_KEY: config.token,
+  }
+  if (pluginControl) {
+    env.TIANSHU_PLUGIN_CONTROL_PORT = String(pluginControl.port)
+    env.TIANSHU_PLUGIN_CONTROL_TOKEN = pluginControl.token
   }
   for (const key of [
     'SystemRoot',
@@ -98,6 +109,9 @@ export async function startHarness(config: Model, root: string, mode: Permission
           },
         },
         { id: 'tool-plugin-manager', name: '@deepseek-ai/dsh-plugin-manager/tools' },
+        ...(pluginControl
+          ? [{ id: 'tianshu-plugin-control', name: new URL('./pluginControl.mjs', import.meta.url).href }]
+          : []),
         {
           id: 'web',
           name: '@deepseek-ai/dsh-web',
@@ -188,7 +202,7 @@ export async function startHarness(config: Model, root: string, mode: Permission
       patches: [patch],
       cwd,
       processCwd: cwd,
-      dshHome: join(root, 'home'),
+      dshHome: profileHome,
       env,
       provider,
       model: config.model,

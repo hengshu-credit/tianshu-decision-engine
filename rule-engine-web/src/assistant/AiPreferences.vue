@@ -86,6 +86,12 @@
             </label>
             <p>会话按当前账户及权限版本隔离，最多保留 30 天内最近 120 轮问答。关闭记录仅影响后续问答。</p>
           </template>
+          <AiPluginManager
+            v-if="tab === '插件管理'"
+            :model="draft.model || s.model"
+            :reasoning-effort="draft.effort || s.effort"
+            :busy="busy"
+          />
           <AiExtensionCenter
             v-else
             :tab="tab"
@@ -120,7 +126,7 @@
             </div>
           </AiExtensionCenter>
         </section>
-        <footer v-if="!editing">
+        <footer v-if="!editing && tab !== '插件管理'">
           <button :disabled="s.loading || busy" @click="emit('refresh')">
             <app-icon name="Refresh" />刷新服务配置
           </button>
@@ -149,6 +155,7 @@
 <script setup>
 import { computed, nextTick, ref, watch } from 'vue'
 import AiExtensionCenter from './AiExtensionCenter.vue'
+import AiPluginManager from './AiPluginManager.vue'
 import { archiveConversation, assistant, deleteConversation, refreshEngine, rebuildCatalog } from './session'
 import { conversationLink, exportConversation } from './conversationFiles'
 import { listSessions, savePreferences } from './sessions'
@@ -175,7 +182,7 @@ function setDefault(key) {
   draft.value.model = key
   draft.value.effort = effortFor(model.value)
 }
-const tabs = ['展示偏好', '对话模型', 'Skills', 'MCP']
+const tabs = ['展示偏好', '对话模型', 'Skills', 'MCP', '插件管理']
 const choices = {
   summary: '显示分析依据',
   steps: '显示执行步骤',

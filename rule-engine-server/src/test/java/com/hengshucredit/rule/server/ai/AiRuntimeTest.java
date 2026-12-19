@@ -1,6 +1,7 @@
 package com.hengshucredit.rule.server.ai;
 
 import java.nio.file.Files;
+import java.nio.file.Path;
 import java.nio.file.attribute.DosFileAttributeView;
 import org.junit.Rule;
 import org.junit.Test;
@@ -20,5 +21,10 @@ public class AiRuntimeTest {
         AiRuntime.deleteWorkspace(first);
         assertFalse(Files.exists(first));
         assertEquals("保留", Files.readString(other));
+    }
+
+    @Test public void profileRootUsesAStableConfiguredAbsolutePath() throws Exception {
+        Path configured = root.newFolder("profiles").toPath();
+        assertEquals(configured.toAbsolutePath().normalize(), AiRuntime.resolveProfileRoot(configured.toString()));
     }
 }

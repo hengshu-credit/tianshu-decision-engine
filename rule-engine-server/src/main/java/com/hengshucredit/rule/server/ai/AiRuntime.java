@@ -17,7 +17,10 @@ import java.nio.file.Path;
 import java.nio.file.SimpleFileVisitor;
 import java.nio.file.attribute.BasicFileAttributes;
 import java.nio.file.attribute.DosFileAttributeView;
+import java.nio.file.attribute.PosixFilePermission;
 import java.util.Map;
+import java.util.Set;
+import java.util.LinkedHashMap;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
@@ -56,8 +59,11 @@ public final class AiRuntime {
     });
     private final String node;
     private final Path entry;
+    private final Path profileRoot;
 
-    public AiRuntime(@Value("${TIANSHU_AI_NODE:node}") String node, @Value("${TIANSHU_AI_WORKER:rule-engine-ai/src/worker.ts}") String entry) {
+    public AiRuntime(@Value("${TIANSHU_AI_NODE:node}") String node,
+                     @Value("${TIANSHU_AI_WORKER:rule-engine-ai/src/worker.ts}") String entry,
+                     @Value("${TIANSHU_AI_PROFILE_ROOT:}") String configuredProfileRoot) {
         this.node = node;
         Path path = Path.of(entry).toAbsolutePath().normalize();
         Path cwd = Path.of("").toAbsolutePath();
@@ -66,7 +72,31 @@ public final class AiRuntime {
             path = cwd.getParent().resolve(entry);
         }
         this.entry = path;
+        this.profileRoot = resolveProfileRoot(configuredProfileRoot);
         timer.scheduleWithFixedDelay(this::collect, 30, 30, TimeUnit.SECONDS);
+    }
+
+    static Path resolveProfileRoot(String configured) {
+        String value = configured == null ? "" : configured.strip();
+        Path root = value.isEmpty()
+                ? Path.of(System.getProperty("user.home"), ".tianshu-decision-engine", "ai-profiles")
+                : Path.of(value);
+        return root.toAbsolutePath().normalize();
+    }
+
+    Path profileHome(long user) {
+        if (user <= 0) throw new IllegalArgumentException("无效的账户主键");
+        return profileRoot.resolve("user-" + user).normalize();
+    }
+
+    private static void secureDirectory(Path path) throws IOException {
+        Files.createDirectories(path);
+        try {
+            Files.setPosixFilePermissions(path, Set.of(
+                    PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_WRITE, PosixFilePermission.OWNER_EXECUTE));
+        } catch (UnsupportedOperationException ignored) {
+            // Windows ACLs are inherited from the configured application data directory.
+        }
     }
 
     private static final class Worker {
@@ -192,7 +222,10 @@ public final class AiRuntime {
             var builder = new ProcessBuilder(node, entry.toString()).directory(entry.getParent().toFile());
             restrictEnvironment(builder);
             Path workspace=Files.createTempDirectory("tianshu-ai-worker-");
+            Path profile = profileHome(key.user());
+            secureDirectory(profile);
             builder.environment().put("TIANSHU_AI_TEMP",workspace.toString());
+            builder.environment().put("TIANSHU_AI_PROFILE_HOME",profile.toString());
             try {
                 worker = new Worker(builder.start(),model,workspace);
             } catch (IOException failure) {
@@ -259,6 +292,51 @@ public final class AiRuntime {
             }
         } catch (IOException failure) {
             throw new IllegalArgumentException("AI 进程无法连接、已停止或超时，请检查 Node、SDK 和运行时配置");
+        }
+    }
+
+    /**
+     * 通过同一 Harness profile 调用原生 pluginManager 服务，供控制台的明确操作使用。
+     * 具体安装、兼容性、回滚和 HMR/restart 状态仍由 DeepSeek Harness 返回。
+     */
+    Map<String, Object> pluginManager(Key key, AiCatalog.ModelAccess model, Map<String, Object> command) {
+        try {
+            Worker worker = acquire(key, model.id());
+            var deadline = timer.schedule(() -> release(key, worker), 150, TimeUnit.SECONDS);
+            try {
+                var turn = new LinkedHashMap<String, Object>();
+                turn.put("pluginManager", command);
+                turn.put("model", model);
+                turn.put("permissionMode", "danger-full-access");
+                worker.writer.write(JSON.writeValueAsString(turn));
+                worker.writer.newLine();
+                worker.writer.flush();
+                while (true) {
+                    String line = worker.reader.readLine();
+                    if (line == null || line.length() > 1048576 || workers.get(key) != worker)
+                        throw new IOException("worker disconnected");
+                    var response = JSON.readTree(line);
+                    if (response.has("stage")) {
+                        worker.stage = response.path("stage").asText();
+                        continue;
+                    }
+                    if (response.has("pluginManagerResult")) {
+                        return JSON.convertValue(response.path("pluginManagerResult"),
+                                new com.fasterxml.jackson.core.type.TypeReference<LinkedHashMap<String, Object>>() {});
+                    }
+                    if (response.has("error")) throw new IllegalArgumentException(response.path("error").asText());
+                    throw new IOException("missing plugin manager result");
+                }
+            } catch (IOException | RuntimeException failure) {
+                release(key, worker);
+                throw failure;
+            } finally {
+                deadline.cancel(false);
+                worker.last = System.nanoTime();
+                worker.busy.set(false);
+            }
+        } catch (IOException failure) {
+            throw new IllegalArgumentException("插件管理进程无法连接、已停止或超时，请检查 Node、SDK 和 profile 配置");
         }
     }
 
