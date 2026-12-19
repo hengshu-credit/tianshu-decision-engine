@@ -14,6 +14,12 @@
         </div>
       </div>
       <div class="detail-actions uiue-detail-header__actions">
+        <resource-version-manager
+          v-if="form.id"
+          resource-type="EXPERIMENT"
+          :resource-id="form.id"
+          @changed="loadDetail"
+        />
         <el-button
           v-permission="form.scope === 'GLOBAL' || form.projectId ? { code: (form.id ? 'experiment:edit' : 'experiment:create'), projectId: form.projectId, scope: form.scope } : (form.id ? 'experiment:edit' : 'experiment:create')"
           size="small"
@@ -764,72 +770,19 @@
       </div>
     </el-drawer>
 
-    <resource-workspace-drawer
-      title="分流实验版本管理"
-      v-model="versionVisible"
-    >
-      <el-table class="workspace-history-table" show-overflow-tooltip :data="versionList" border size="small" style="width: 100%">
-        <el-table-column
-          prop="displayVersion"
-          label="版本"
-          width="140"
-          align="center"
-        ><template #default="{ row }">{{ versionDisplayLabel(row) }}</template></el-table-column>
-        <el-table-column
-          prop="changeLog"
-          label="变更说明"
-          min-width="140"
-          show-overflow-tooltip
-        />
-        <el-table-column prop="publishTime" label="时间" width="170" />
-        <el-table-column fixed="right" class-name="table-operation-column" :show-overflow-tooltip="false" label="操作" :width="operationColumnWidth(['查看', '对比', '回滚'])" align="center">
-          <template v-slot="{ row, $index }">
-            <el-button
-              link
-              size="small"
-              type="primary"
-              @click="viewVersion(row)"
-              >查看</el-button
-            >
-            <el-button
-              v-if="$index < versionList.length - 1"
-              link
-              size="small"
-              type="info"
-              @click="compareWithNext(row, $index)"
-              >对比</el-button
-            >
-            <el-button v-permission="['experiment:edit', 'approval:submit']"
-              link
-              size="small"
-              type="warning"
-              @click="rollbackExperimentVersion(row)"
-              >回滚</el-button
-            >
-          </template>
-        </el-table-column>
-      </el-table>
-      <version-snapshot-panel v-if="versionCompare?.left && versionCompare?.right" historical comparing
-        resource-type="EXPERIMENT" :original="versionCompare.left" :snapshot="versionCompare.right"
-        :original-label="versionDisplayLabel(versionCompare.left)" :modified-label="versionDisplayLabel(versionCompare.right)" />
-      <version-snapshot-panel v-else-if="versionPreview" historical resource-type="EXPERIMENT"
-        :snapshot="versionPreview" :modified-label="versionDisplayLabel(versionPreview)" />
-    </resource-workspace-drawer>
+
   </div>
 </template>
 
 <script>
 import { DEFAULT_TABLE_PAGE_SIZE } from '@/constants/pagination'
-import ResourceWorkspaceDrawer from '@/components/common/ResourceWorkspaceDrawer.vue'
 import { pageTabState } from '@/mixins/pageTabState'
 import { reservedCodeRule, reservedCodeError } from '@/utils/reservedContentCode'
 import GuidanceGroup from '@/components/common/GuidanceGroup.vue'
-import { historicalVersionMethods } from '@/mixins/historicalVersionMixin'
-import VersionSnapshotPanel from '@/components/common/VersionSnapshotPanel.vue'
 import { hasPermission } from '@/security/permissionState'
 import { editableResource } from '@/api/governance'
 import { completeResourceChange } from '@/utils/governanceWorkspace'
-import { chooseVersionRestore, versionDisplayLabel } from '@/utils/versionRestore'
+import ResourceVersionManager from '@/components/common/ResourceVersionManager.vue'
 import workspaceTabTitleMixin from '@/mixins/workspaceTabTitleMixin'
 import configurationDraftMixin from '@/mixins/configurationDraftMixin'
 import { markRaw } from 'vue'
@@ -839,9 +792,6 @@ import {
   getExperiment,
   listExperimentLogs,
   saveExperiment,
-  listVersions,
-  compareVersions,
-  rollbackVersion,
 } from '@/api/experiment'
 import varPickerMixin from '@/mixins/varPickerMixin'
 import ConditionGroupEditor from '@/components/decision/ConditionGroupEditor.vue'
@@ -927,11 +877,6 @@ export default {
       },
       logDetailVisible: false,
       logDetail: null,
-      versionVisible: false,
-      versionList: [],
-      versionCompare: null,
-      versionReadId: 0,
-      versionPreview: '',
       nextUid: 1,
       rulesRequestId: 0,
       refsRequestId: 0,
@@ -940,7 +885,7 @@ export default {
     }
   },
   name: 'ExperimentDetail',
-  components: { ResourceWorkspaceDrawer, GuidanceGroup, VersionSnapshotPanel,
+  components: { ResourceVersionManager, GuidanceGroup,
     ConditionGroupEditor,
     OperandPicker,
     ProjectResourceSelect,
@@ -1093,9 +1038,7 @@ export default {
     if (this.isCreateMode && this.form.id) this.initializeNewExperiment()
   },
   methods: {
-    ...historicalVersionMethods,
     operationColumnWidth(labels) { return getOperationColumnWidth(labels) },
-    versionDisplayLabel,
     async initializeNewExperiment() {
       this.form = this.emptyForm()
       this.ruleVersionFields = {}
@@ -1714,27 +1657,6 @@ export default {
         })
       })
       if (changed) this.$forceUpdate()
-    },
-    async openVersionDialog() {
-      if (!this.form.id) return
-      this.versionVisible = true
-      this.viewVersion(null)
-      this.versionList = []
-      const id = this.versionReadId
-      const response = await listVersions(this.form.id)
-      if (id === this.versionReadId) this.versionList = response?.data || []
-    },
-    async compareWithNext(row, index) {
-      const previous = this.versionList[index + 1]
-      if (this.form.id && row && previous) await this.compareHistoricalVersions(() => compareVersions(this.form.id, previous.version, row.version))
-    },
-    async rollbackExperimentVersion(row) {
-      if (!this.form.id || !row) return
-      const mode = await chooseVersionRestore(row.displayVersion || row.businessVersion || row.version)
-      if (!mode) return
-      const response = await rollbackVersion(this.form.id, row.version, mode)
-      this.versionVisible = false
-      await completeResourceChange(this, response, () => this.loadDetail())
     },
     async loadLogs() {
       if (!this.form.id) {

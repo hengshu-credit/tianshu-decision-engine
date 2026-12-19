@@ -1,6 +1,6 @@
 import GroupActionForm from '@/views/experiment/GroupActionForm.vue'
 import ExperimentDetail from '@/views/experiment/ExperimentDetail.vue'
-import { listExperimentLogs, saveExperiment, listVersions, compareVersions } from '@/api/experiment'
+import { listExperimentLogs, saveExperiment } from '@/api/experiment'
 import { listProjectDefinitions } from '@/api/definition'
 
 const leaf = (code, value, label = code) => ({
@@ -325,21 +325,6 @@ describe('ExperimentDetail', () => {
     expect(ctx.$router.replace).toHaveBeenCalledWith('/experiment/detail/23')
     expect(ctx.form.id).toBe(23)
     expect(ctx.$message.success).toHaveBeenCalledWith(expect.stringContaining('草稿已保存'))
-  })
-
-  test('openVersionDialog loads versions and compareWithNext compares adjacent versions', async () => {
-    listVersions.mockResolvedValue({ data: [{ version: 2 }, { version: 1 }] })
-    compareVersions.mockResolvedValue({ data: { left: { version: 1 }, right: { version: 2 }, groupsChanged: true } })
-    const ctx = createContext()
-    ctx.form.id = 9
-
-    await ctx.openVersionDialog()
-    await ctx.compareWithNext(ctx.versionList[0], 0)
-
-    expect(ctx.versionVisible).toBe(true)
-    expect(listVersions).toHaveBeenCalledWith(9)
-    expect(compareVersions).toHaveBeenCalledWith(9, 1, 2)
-    expect(ctx.versionCompare.groupsChanged).toBe(true)
   })
 
   test('项目规则列表直接使用 ID 键控的输入输出元数据', async () => {
