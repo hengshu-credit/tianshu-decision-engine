@@ -19,9 +19,6 @@
     <template v-else-if="doc">
       <div class="ts-office-document-toolbar">
         <div class="ts-office-document-identity">
-          <el-button class="ts-office-close-panel" link :disabled="!!writing" title="关闭 Office 面板" @click="minimize">
-            <app-icon name="Back" />关闭面板
-          </el-button>
           <span class="ts-office-format" :class="doc.format">{{ formats[doc.format] }}</span>
           <div class="ts-office-document-name">
             <strong :aria-label="'Office 文件名：' + doc.title">{{ doc.title }}<span>.{{ doc.format }}</span></strong>
@@ -44,6 +41,15 @@
             :loading="writing === 'sftp'"
             @click="deliver('sftp')"
             ><app-icon name="FolderOpened" />保存到个人 SFTP</el-button
+          >
+          <el-button
+            class="ts-office-close-panel"
+            link
+            :disabled="!!writing"
+            aria-label="关闭 Office 面板"
+            title="关闭 Office 面板"
+            @click="minimize"
+            ><app-icon name="Close" aria-hidden="true" /></el-button
           >
         </div>
       </div>
@@ -431,9 +437,12 @@ defineExpose({ show, open, openFile: attached, attached })
 }
 .ts-office-close-panel {
   flex: none;
-  margin-left: 0;
-  color: var(--tianshu-primary-text);
-  font-weight: 600;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border-radius: 7px;
+  color: var(--tianshu-text-secondary);
+  font-size: 18px;
 }
 .ts-office-close-panel:hover:not(:disabled) {
   color: var(--tianshu-primary-text);
