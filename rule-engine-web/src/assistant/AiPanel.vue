@@ -131,10 +131,18 @@
                   v-for="(file, index) in s.files"
                   :key="file.name"
                   closable
+                  class="ts-inline-file-tag"
                   :title="file.location || file.name"
                   @close="remove(index)"
                 >
-                  <app-icon name="Document" />{{ file.sftp ? 'SFTP · ' : '' }}{{ file.name }}
+                  <img
+                    v-if="filePreviewUrl(file)"
+                    class="ts-compose-file-preview"
+                    :src="filePreviewUrl(file)"
+                    alt=""
+                    aria-hidden="true"
+                  />
+                  <app-icon v-else name="Document" />{{ file.sftp ? 'SFTP · ' : '' }}{{ file.name }}
                 </el-tag>
               </div>
               <div class="ts-inline-editor-body">
@@ -146,6 +154,7 @@
                   rows="3"
                   placeholder="修改问题后重新发送"
                   @input="syncAtToken"
+                  @paste="handlePaste"
                   @keydown="keydown"
                 />
               </div>
@@ -253,18 +262,24 @@
               :turn-id="m.turnId"
               @update="m.changes = $event"
             />
-            <div v-for="(file, index) in m.files" :key="index" class="actions ts-delivery">
-              <button type="button" class="ts-office-file" :disabled="busy" @click="workspace.open(file)">
+            <div
+              v-for="(file, index) in m.files"
+              :key="index"
+              class="actions ts-delivery ts-context-target"
+              @contextmenu.prevent="openFileContextMenu($event, file)"
+            >
+              <button
+                type="button"
+                class="ts-office-file"
+                :disabled="busy"
+                :title="'右键选择文件操作：' + file.name"
+                @click="workspace.open(file)"
+              >
                 <app-icon name="Document" />
                 <span>{{ file.name }}
                   <small>{{ fileStatus(file) || (file.generated ? 'AI 生成' : file.sftp ? 'SFTP 引用' : '上传文件') }}</small>
                 </span>
               </button>
-              <template v-if="file.generated && file.file">
-                <el-button link type="primary" @click="downloadFile(file.name, file.file)">下载到本地</el-button>
-                <el-button v-if="canWrite && !s.archived" link :disabled="busy" @click="workspace.saveCopy(file)">另存到 SFTP</el-button>
-              </template>
-              <el-button link :disabled="busy" @click="workspace.folder(file)">打开文件位置</el-button>
             </div>
             <template v-if="m.answer">
               <el-button
@@ -416,6 +431,7 @@
                 :key="file.name"
                 :closable="!s.controller"
                 @close="remove(i)"
+                class="ts-compose-file-tag"
                 :title="file.location || file.name"
               >
                 <button
@@ -424,7 +440,15 @@
                   :aria-label="'预览 ' + file.name"
                   @click="workspace.open(file)"
                 >
-                  <app-icon name="View" /> {{ file.sftp ? 'SFTP · ' : '' }}{{ file.name }}
+                  <img
+                    v-if="filePreviewUrl(file)"
+                    class="ts-compose-file-preview"
+                    :src="filePreviewUrl(file)"
+                    alt=""
+                    aria-hidden="true"
+                  />
+                  <app-icon v-else name="View" />
+                  <span>{{ file.sftp ? 'SFTP · ' : '' }}{{ file.name }}</span>
                 </button>
               </el-tag>
               <button
@@ -466,7 +490,7 @@
                 :accept="attachmentFormats"
               />
               <el-dropdown trigger="click" :disabled="busy || Boolean(editingMessage) || s.officePending" @command="selectFileSource">
-                <el-button link :title="canWrite ? '支持本地、SFTP、会话文件和 Office/PDF' : '本地文件仅用于本次会话'">
+                <el-button link :title="canWrite ? '支持本地、剪贴板、SFTP、会话文件和 Office/PDF' : '支持本地和剪贴板文件，仅用于本次会话'">
                   <app-icon name="Paperclip" />上传文件<app-icon name="ArrowDown" />
                 </el-button>
                 <template #dropdown>
@@ -543,6 +567,7 @@
                     : '输入问题或 / 命令，Ctrl + Enter 发送'
                 "
                 @input="updateComposerText"
+                @paste="handlePaste"
                 @keydown="keydown"
               />
               <div class="actions ts-editor-actions">
@@ -637,6 +662,11 @@
       </div>
     </div>
     <AiPreferences :busy="busy || s.officePending" @new="clear" @resume="resume" @refresh="reload" />
+    <AiContextMenu
+      :model-value="fileContextMenu"
+      @close="fileContextMenu = null"
+      @select="selectFileContext"
+    />
     <ConversationFiles ref="workspace" :busy="busy" :can-write="canWrite && !s.archived" @office="office.openFile($event)" />
     <OfficeWorkspace
       ref="office"
@@ -737,19 +767,21 @@
 import { computed, defineAsyncComponent, ref, nextTick, onMounted, watch, onBeforeUnmount } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { attachmentFormats, attachmentError } from './attachments'
+import { attachmentFormats, attachmentError, clipboardAttachments, clipboardFileItems } from './attachments'
 import AiSftpPicker from './AiSftpPicker.vue'
 import { useStore } from 'vuex'
 import TianshuAiLogo from '@/components/common/TianshuAiLogo.vue'
 import ModelControls from './ModelControls.vue'
 import PermissionMenu from './PermissionMenu.vue'
 import AiPreferences from './AiPreferences.vue'
+import AiContextMenu from './AiContextMenu.vue'
 import OfficeWorkspace from './OfficeWorkspace.vue'
 import ConversationFiles from './ConversationFiles.vue'
 import HarnessTraceLive from './HarnessTraceLive.vue'
 import ChangeJournal from './ChangeJournal.vue'
 import {
   conversationLink,
+  canAttach,
   downloadFile,
   exportConversation,
   fileStatus,
@@ -933,6 +965,99 @@ const hasComposerSelection = computed(() =>
 )
 const skillFiles = computed(() => s.files.filter((f) => f.name.toLowerCase().endsWith('.md')))
 const busy = computed(() => Boolean(s.engineBusy || s.controller || authorizing.value || s.historyPending))
+const previewUrls = new Map()
+function previewableImage(file) {
+  return /^image\/(png|jpe?g)$/i.test(file?.file?.type || '') || /\.(png|jpe?g)$/i.test(file?.name || '')
+}
+function filePreviewUrl(file) {
+  if (!file?.file || !previewableImage(file)) return ''
+  if (!previewUrls.has(file.file)) previewUrls.set(file.file, URL.createObjectURL(file.file))
+  return previewUrls.get(file.file)
+}
+function clearPreviewUrls() {
+  for (const url of previewUrls.values()) URL.revokeObjectURL(url)
+  previewUrls.clear()
+}
+const fileContextMenu = ref(null)
+function fileIsImage(file) {
+  return /^image\/(png|jpe?g)$/i.test(file?.file?.type || '') || /\.(png|jpe?g)$/i.test(file?.name || '')
+}
+function fileMenuItems(file) {
+  const items = [{ key: 'open', label: '打开文件', icon: 'Document' }]
+  if (file?.file && fileIsImage(file)) {
+    items.push(
+      { key: 'copy-image', label: '复制图像', icon: 'CopyDocument' },
+      { key: 'download', label: '下载副本', icon: 'Download' },
+      { key: 'new-tab', label: '在新标签页中打开图像', icon: 'Link' },
+    )
+  } else if (file?.file) {
+    items.push(
+      { key: 'download', label: '下载副本', icon: 'Download' },
+      ...(file.binary ? [] : [{ key: 'copy-content', label: '复制文件内容', icon: 'CopyDocument' }]),
+    )
+  }
+  if (file?.file && !s.archived && canAttach(file.name)) items.push({ key: 'attach', label: '添加到聊天', icon: 'Plus' })
+  if (file?.generated && file?.file && canWrite.value && !s.archived)
+    items.push({ key: 'save', label: '另存到 SFTP', icon: 'FolderOpened' })
+  items.push({ separator: true, key: 'separator' }, { key: 'folder', label: '打开文件位置', icon: 'FolderOpened' })
+  return items
+}
+function openFileContextMenu(event, file) {
+  if (busy.value || !file) return
+  const rect = event.currentTarget?.getBoundingClientRect?.()
+  fileContextMenu.value = {
+    title: file.name,
+    file,
+    x: event.clientX || rect?.left || 8,
+    y: event.clientY || rect?.bottom || 8,
+    items: fileMenuItems(file),
+  }
+}
+async function copyFileImage(file) {
+  if (!file?.file || !navigator.clipboard?.write || typeof ClipboardItem === 'undefined')
+    return ElMessage.warning('当前浏览器不支持复制图像')
+  try {
+    await navigator.clipboard.write([new ClipboardItem({ [file.file.type || 'image/png']: file.file })])
+    ElMessage.success('图像已复制')
+  } catch {
+    ElMessage.warning('复制图像失败，请下载后操作')
+  }
+}
+async function copyFileContent(file) {
+  if (!file?.file) return
+  try {
+    await navigator.clipboard.writeText(await file.file.text())
+    ElMessage.success('文件内容已复制')
+  } catch {
+    ElMessage.warning('复制失败，请打开文件后手动复制')
+  }
+}
+function addFileToChat(file) {
+  const problem = attachmentError([...s.files, file])
+  if (problem) return ElMessage.warning(problem)
+  if (!s.files.includes(file)) s.files.push(file)
+  ElMessage.success('文件已添加到聊天')
+}
+function openFileInNewTab(file) {
+  if (!file?.file) return
+  const url = URL.createObjectURL(file.file)
+  const target = window.open(url, '_blank', 'noopener,noreferrer')
+  if (!target) ElMessage.warning('浏览器阻止了新标签页，请允许弹窗后重试')
+  setTimeout(() => URL.revokeObjectURL(url), 60000)
+}
+async function selectFileContext(key) {
+  const file = fileContextMenu.value?.file
+  fileContextMenu.value = null
+  if (!file) return
+  if (key === 'open') return workspace.value?.open(file)
+  if (key === 'folder') return workspace.value?.folder(file)
+  if (key === 'download') return file.file ? downloadFile(file.name, file.file) : workspace.value?.open(file)
+  if (key === 'save') return workspace.value?.saveCopy(file)
+  if (key === 'attach') return addFileToChat(file)
+  if (key === 'copy-image') return copyFileImage(file)
+  if (key === 'copy-content') return copyFileContent(file)
+  if (key === 'new-tab') return openFileInNewTab(file)
+}
 const conversationAnchors = computed(() =>
   s.messages
     .map((message, index) => {
@@ -1331,6 +1456,7 @@ onBeforeUnmount(() => {
   finishComposerResize()
   document.removeEventListener('pointerdown', closeCommands, true)
   clearTimeout(anchorTooltipTimer)
+  clearPreviewUrls()
   lifetime.abort()
 })
 function localAction(packet) {
@@ -1457,13 +1583,18 @@ function remove(i) {
   s.files.splice(i, 1)
 }
 function add(items) {
+  const before = new Set(s.files)
   const all = [...s.files, ...items]
   const error = attachmentError(all)
-  if (error) return ElMessage.warning(error)
+  if (error) {
+    ElMessage.warning(error)
+    return 0
+  }
   const pdfs = items.filter((item) => /\.pdf$/i.test(item.name))
   s.files = all.filter((item) => !/\.pdf$/i.test(item.name))
   mode.value = ''
   if (pdfs.length) office.value.attached(pdfs[0])
+  return s.files.filter((file) => !before.has(file)).length
 }
 function upload(event) {
   add(Array.from(event.target.files, (file) => ({ name: file.name, size: file.size, file })))
@@ -1472,6 +1603,17 @@ function upload(event) {
 function uploadEdit(event) {
   add(Array.from(event.target.files, (file) => ({ name: file.name, size: file.size, file })))
   event.target.value = ''
+}
+async function handlePaste(event) {
+  if (busy.value || s.officePending || !clipboardFileItems(event.clipboardData).length) return
+  event.preventDefault()
+  const result = await clipboardAttachments(event.clipboardData, s.files.map((file) => file.name))
+  if (assistant() !== s || !allowed()) return
+  if (result.rejected.length)
+    ElMessage.warning('未能粘贴：' + result.rejected.join('、') + '。支持 PNG/JPEG、文本、XLSX、DOCX、PPTX 和 PDF。')
+  if (!result.files.length) return
+  const count = add(result.files)
+  if (count) ElMessage.success(`已粘贴 ${count} 个附件，可继续输入问题后发送`)
 }
 function selectFileSource(source) {
   if (busy.value || s.officePending) return

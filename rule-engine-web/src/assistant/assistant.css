@@ -557,7 +557,7 @@
   right: var(--chat-space);
   left: var(--chat-space);
   display: grid;
-  height: 10px;
+  height: 16px;
   place-items: center;
   border-radius: 6px;
   cursor: row-resize;
@@ -774,7 +774,40 @@
   align-items: center;
 }
 .ts-ai-chat .tags > * { max-width: 100%; }
-.ts-file-view { background: transparent; color: inherit; border: 0; font: inherit; padding: 0; cursor: pointer; }
+.ts-file-view {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  max-width: 100%;
+  background: transparent;
+  color: inherit;
+  border: 0;
+  font: inherit;
+  padding: 0;
+  cursor: pointer;
+}
+.ts-ai-chat .ts-compose-file-tag .el-tag__content,
+.ts-ai-chat .ts-inline-file-tag .el-tag__content {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  max-width: 100%;
+}
+.ts-ai-chat .ts-compose-file-tag .ts-file-view span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ts-compose-file-preview {
+  flex: none;
+  object-fit: cover;
+  border-radius: 4px;
+  background: var(--tianshu-bg-muted);
+}
+.ts-compose-file-preview { width: 24px; height: 24px; }
 .ts-file-picture { display: block; margin: auto; max-width: 100%; max-height: 58vh; }
 .ts-ai-dialog h4 { overflow-wrap: anywhere; }
 .ts-ai-chat .tags .el-tag__content, .ts-selected span {

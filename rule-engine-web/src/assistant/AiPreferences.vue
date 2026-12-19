@@ -50,21 +50,31 @@
             aria-label="搜索历史会话"
           />
         </div>
+        <input
+          v-if="link"
+          class="ts-session-link-preview"
+          readonly
+          :value="link"
+          aria-label="会话链接"
+          @focus="$event.target.select()"
+        />
         <div class="ts-ai-results">
           <p v-if="feedback" role="alert">{{ feedback }}</p>
           <p v-if="s.historyError">历史记录暂时不可用，可在助手配置中刷新。</p>
           <p v-else-if="!rows.length">没有匹配的会话</p>
-          <div v-for="r in rows" class="ts-result" :key="r.id">
+          <div
+            v-for="r in rows"
+            :key="r.id"
+            class="ts-result"
+            tabindex="0"
+            @contextmenu.prevent="openSessionContextMenu($event, r)"
+            @keydown="keyboardSessionContextMenu($event, r)"
+          >
             <button type="button" :disabled="busy" @click="choose(r.id)">
               <strong>{{ r.title }}</strong>
               <small v-if="query.trim() && r.excerpt !== r.title">{{ r.excerpt }}</small>
             </button>
             <time v-if="r.updated">{{ new Date(r.updated).toLocaleDateString('zh-CN') }}</time>
-            <button v-if="archived" :disabled="busy" @click="toggleArchive(r)">恢复会话</button>
-            <button :aria-label="'会话操作 ' + r.title" :disabled="busy" @click="actions(r.id)">•••</button>
-            <button :aria-label="'删除会话 ' + r.title" :disabled="busy" @click="confirmRemoval(r)">
-              <app-icon name="Delete" />
-            </button>
           </div>
         </div>
         <footer>
@@ -153,6 +163,11 @@
         </footer>
       </template>
     </dialog>
+    <AiContextMenu
+      :model-value="sessionContextMenu"
+      @close="sessionContextMenu = null"
+      @select="selectSessionContext"
+    />
     <dialog
       v-if="removing"
       ref="confirmation"
@@ -174,13 +189,15 @@
 import { computed, nextTick, ref, watch } from 'vue'
 import AiExtensionCenter from './AiExtensionCenter.vue'
 import AiPluginManager from './AiPluginManager.vue'
+import AiContextMenu from './AiContextMenu.vue'
 import { archiveConversation, assistant, deleteConversation, refreshEngine, rebuildCatalog } from './session'
 import { conversationLink, exportConversation } from './conversationFiles'
 import { listSessions, savePreferences } from './sessions'
 import { officeCleanupMinutes, officeMaxMiB } from './office'
 import { effortFor, effortLabel, groupModels, orderedEfforts } from './modelOptions.mjs'
 const s = assistant()
-defineProps({ busy: Boolean })
+const props = defineProps({ busy: Boolean })
+const busy = computed(() => props.busy)
 const emit = defineEmits(['resume', 'new', 'refresh'])
 const modal = ref(),
   search = ref(),
@@ -192,6 +209,7 @@ const modal = ref(),
   draft = ref({}),
   tab = ref('展示偏好')
 const editing = ref(false)
+const sessionContextMenu = ref(null)
 function selectTab(name) {
   if (tab.value === name) return
   editing.value = false
@@ -227,9 +245,48 @@ const heading = computed(
 )
 const rows = computed(() => listSessions(s, query.value, archived.value))
 const selected = computed(() => listSessions(s, '', null).find((r) => r.id === s.actionId))
-function actions(id) {
-  s.actionId = id
-  s.dialog = 'actions'
+function sessionContextItems(row) {
+  return [
+    { key: 'open', label: '打开会话', icon: 'ChatLineSquare' },
+    ...(row.messages.length ? [{ key: 'export', label: '导出为 Markdown', icon: 'Download' }] : []),
+    ...(row.persisted ? [{ key: 'copy', label: '复制会话链接', icon: 'Link' }] : []),
+    ...(row.persisted && row.id !== s.conversation && !s.archived
+      ? [{ key: 'reference', label: '引用到当前会话', icon: 'Connection' }]
+      : []),
+    ...(row.messages.length
+      ? [{ key: 'archive', label: row.archived ? '恢复会话' : '归档会话', icon: row.archived ? 'RefreshLeft' : 'FolderOpened' }]
+      : []),
+    { separator: true, key: 'separator' },
+    { key: 'delete', label: '删除会话', icon: 'Delete', danger: true },
+  ]
+}
+function openSessionContextMenu(event, row) {
+  if (busy.value || !row) return
+  const rect = event.currentTarget?.getBoundingClientRect?.()
+  sessionContextMenu.value = {
+    title: row.title,
+    row,
+    container: modal.value,
+    x: event.clientX || rect?.left || 8,
+    y: event.clientY || rect?.bottom || 8,
+    items: sessionContextItems(row),
+  }
+}
+function keyboardSessionContextMenu(event, row) {
+  if (event.key !== 'ContextMenu' && !(event.shiftKey && event.key === 'F10')) return
+  event.preventDefault()
+  openSessionContextMenu({ currentTarget: event.currentTarget, clientX: 0, clientY: 0 }, row)
+}
+async function selectSessionContext(key) {
+  const row = sessionContextMenu.value?.row
+  sessionContextMenu.value = null
+  if (!row) return
+  if (key === 'open') return choose(row.id)
+  if (key === 'export') return exportConversation(row)
+  if (key === 'copy') return copy(row)
+  if (key === 'reference') return reference(row)
+  if (key === 'archive') return toggleArchive(row)
+  if (key === 'delete') return confirmRemoval(row)
 }
 async function toggleArchive(row) {
   try {
@@ -258,6 +315,7 @@ function reference(row) {
   dismiss()
 }
 function dismiss() {
+  sessionContextMenu.value = null
   modal.value?.close()
   s.dialog = ''
 }
@@ -541,8 +599,23 @@ dialog.ts-ai-options[open] {
   width: 100%;
   height: 38px;
 }
+.ts-session-link-preview {
+  display: block;
+  box-sizing: border-box;
+  width: calc(100% - 44px);
+  height: 34px;
+  margin: 4px 22px 8px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .ts-result {
   padding: 5px 0;
+}
+.ts-result:focus-visible {
+  outline: 2px solid var(--el-color-primary);
+  outline-offset: 3px;
+  border-radius: 6px;
 }
 .ts-result button:first-child {
   flex: 1;
