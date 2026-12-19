@@ -31,7 +31,6 @@
         :aria-valuemin="minimum"
         :aria-valuemax="maximum"
         @pointerdown.prevent="startResize"
-        @pointermove="resize"
         @lostpointercapture="finishResize"
         @dblclick="setSize(stacked ? 370 : 460)"
         @keydown="resizeKey"
@@ -89,16 +88,28 @@ function setSize(value) {
   if (!drag) savePreferences(s)
 }
 function startResize(e) {
-  if (e.button !== 0) return
-  e.currentTarget.setPointerCapture(e.pointerId)
-  drag = { id: e.pointerId, start: stacked.value ? e.clientY : e.clientX, size: size.value }
+  if (e.button !== 0 || e.isPrimary === false || drag) return
+  e.currentTarget.setPointerCapture?.(e.pointerId)
+  drag = { id: e.pointerId, start: stacked.value ? e.clientY : e.clientX, size: size.value, target: e.currentTarget }
+  window.addEventListener('pointermove', resize, { passive: false })
+  window.addEventListener('pointerup', finishResize)
+  window.addEventListener('pointercancel', finishResize)
+  window.addEventListener('blur', finishResize)
 }
 function resize(e) {
-  if (drag?.id === e.pointerId) setSize(drag.size + drag.start - (stacked.value ? e.clientY : e.clientX))
+  if (drag?.id !== e.pointerId) return
+  e.preventDefault?.()
+  setSize(drag.size + drag.start - (stacked.value ? e.clientY : e.clientX))
 }
-function finishResize() {
-  if (!drag) return
+function finishResize(e) {
+  const active = drag
+  if (!active || (e?.pointerId != null && e.pointerId !== active.id)) return
   drag = null
+  window.removeEventListener('pointermove', resize)
+  window.removeEventListener('pointerup', finishResize)
+  window.removeEventListener('pointercancel', finishResize)
+  window.removeEventListener('blur', finishResize)
+  if (active.target?.hasPointerCapture?.(active.id)) active.target.releasePointerCapture?.(active.id)
   savePreferences(s)
   window.dispatchEvent(new Event('resize'))
 }
@@ -191,6 +202,7 @@ onMounted(() => {
 })
 onBeforeUnmount(() => {
   disposed = true
+  finishResize()
   dimensions?.disconnect()
   window.removeEventListener('keydown', key)
   picker?.dispose()

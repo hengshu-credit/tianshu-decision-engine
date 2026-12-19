@@ -365,8 +365,7 @@
             :aria-valuemax="composerMaxHeight"
             :aria-valuenow="composerHeight"
             title="拖动调整输入框高度，双击恢复最低高度"
-            @pointerdown="startComposerResize"
-            @pointermove="resizeComposer"
+            @pointerdown.prevent="startComposerResize"
             @lostpointercapture="finishComposerResize"
             @keydown.up.prevent="setComposerHeight(composerHeight + 32)"
             @keydown.down.prevent="setComposerHeight(composerHeight - 32)"
@@ -1077,33 +1076,38 @@ function selectAtCandidate(candidate) {
 }
 function setComposerHeight(height) {
   if (!composerMinHeight.value) return
-  const box = compose.value?.querySelector('.ts-composer-box')
-  const style = compose.value ? getComputedStyle(compose.value) : null
-  const padding = style
-    ? Number.parseFloat(style.paddingTop || '0') + Number.parseFloat(style.paddingBottom || '0')
-    : 0
-  const contentHeight = box ? Math.ceil(box.scrollHeight + padding) : composerMinHeight.value
-  const minimum = Math.max(composerMinHeight.value, contentHeight)
   composerResized.value = true
   composerHeight.value = Math.min(
     composerMaxHeight.value,
-    Math.max(minimum, Math.round(height)),
+    Math.max(composerMinHeight.value, Math.round(height)),
   )
 }
 function startComposerResize(event) {
-  if (event.button !== 0 || !event.isPrimary || !composerHeight.value) return
+  if (event.button !== 0 || event.isPrimary === false || !composerHeight.value || composerResize.value) return
   const currentHeight = Math.ceil(compose.value?.getBoundingClientRect().height || composerHeight.value)
   composerResized.value = true
   composerHeight.value = currentHeight
-  event.currentTarget.setPointerCapture(event.pointerId)
-  composerResize.value = { id: event.pointerId, top: event.clientY, height: currentHeight }
+  event.currentTarget.setPointerCapture?.(event.pointerId)
+  composerResize.value = { id: event.pointerId, top: event.clientY, height: currentHeight, target: event.currentTarget }
+  window.addEventListener('pointermove', resizeComposer, { passive: false })
+  window.addEventListener('pointerup', finishComposerResize)
+  window.addEventListener('pointercancel', finishComposerResize)
+  window.addEventListener('blur', finishComposerResize)
 }
 function resizeComposer(event) {
   if (composerResize.value?.id !== event.pointerId) return
+  event.preventDefault?.()
   setComposerHeight(composerResize.value.height + composerResize.value.top - event.clientY)
 }
-function finishComposerResize() {
+function finishComposerResize(event) {
+  const active = composerResize.value
+  if (!active || (event?.pointerId != null && event.pointerId !== active.id)) return
   composerResize.value = null
+  window.removeEventListener('pointermove', resizeComposer)
+  window.removeEventListener('pointerup', finishComposerResize)
+  window.removeEventListener('pointercancel', finishComposerResize)
+  window.removeEventListener('blur', finishComposerResize)
+  if (active.target?.hasPointerCapture?.(active.id)) active.target.releasePointerCapture?.(active.id)
 }
 function syncThreadPosition() {
   const panel = chatContent.value
@@ -1321,6 +1325,7 @@ watch(
 )
 const lifetime = new AbortController()
 onBeforeUnmount(() => {
+  finishComposerResize()
   document.removeEventListener('pointerdown', closeCommands, true)
   clearTimeout(anchorTooltipTimer)
   lifetime.abort()
