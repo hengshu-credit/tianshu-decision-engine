@@ -345,7 +345,7 @@ test('外部工具仅可使用确认时的目标、参数和文件，换账户�
 test('快捷命令包含 DSH 计划、压缩和目标控制，禁止授予全盘权限', () => {
   const names = commands.map((c) => c[0])
   expect(names).toEqual(
-    expect.arrayContaining(['/plan', '/plan off', '/goal', '/goal pause', '/compact', '/attach', '/sftp']),
+    expect.arrayContaining(['/plan', '/plan off', '/goal', '/goal pause', '/compact', '/attach', '/sftp', '/mcp']),
   )
   expect(names).not.toContain('/permission danger-full-access')
 })

@@ -547,23 +547,6 @@
               />
               <div class="actions ts-editor-actions">
                 <PermissionMenu ref="permissions" v-model="s.permissionMode" :disabled="busy || Boolean(editingMessage) || s.officePending" />
-                <div class="actions ts-command-group">
-                  <el-button link title="快捷命令" :disabled="Boolean(editingMessage)" @click="showCommands">/ 命令</el-button>
-                  <el-button
-                    v-if="s.settings.skills || librarySkills.length"
-                    link
-                    :disabled="busy || Boolean(editingMessage)"
-                    @click="skills"
-                    >Skills</el-button
-                  >
-                  <span
-                    v-if="enabledTools.length"
-                    class="ts-mcp-auto-status"
-                    title="发送后由助手根据问题自动选择可用的天枢 MCP 能力"
-                  >
-                    <app-icon name="Connection" aria-hidden="true" />MCP 自动
-                  </span>
-                </div>
                 <div class="ts-send-group">
                   <button
                     type="button"
@@ -718,6 +701,24 @@
             file.name
           }}</el-button>
         </template>
+      </template>
+      <template v-else-if="mode === 'MCP服务'">
+        <p>选择已配置的 MCP 服务和工具，选中后会附加到下一条消息。</p>
+        <template v-for="entry in mcpEntries" :key="entry.id">
+          <h4>{{ entry.name }}</h4>
+          <div class="ts-page-options">
+            <button
+              v-for="tool in entry.tools"
+              :key="tool.id"
+              type="button"
+              :title="tool.tool"
+              @click="selectMcpTool(tool)"
+            >
+              <app-icon name="Connection" />{{ tool.tool }}
+            </button>
+          </div>
+        </template>
+        <p v-if="!mcpEntries.length">暂无已启用的 MCP 服务，请先在助手设置中添加并启用。</p>
       </template>
       <template v-else>
         <p>服务器浏览器和隔离终端需单独授权。可选择工具后输入任务，也可在命令后直接填写网址或脚本。</p>
@@ -913,6 +914,17 @@ const canRunAction = (action) => enabledTools.value.some((t) => t.engine && t.to
 const selectedTool = computed(() => enabledTools.value.find((t) => t.id === s.tool))
 const bearer = ref('')
 const librarySkills = computed(() => skillChoices(s))
+const mcpEntries = computed(() =>
+  s.entries
+    .filter((entry) => entry.kind === 'mcp' && entry.enabled)
+    .map((entry) => ({
+      ...entry,
+      tools: (Array.isArray(entry.tools) ? entry.tools : [])
+        .map((name) => enabledTools.value.find((tool) => tool.id === 'client:' + entry.id + ':' + name))
+        .filter(Boolean),
+    }))
+    .filter((entry) => entry.tools.length),
+)
 const skillLabel = computed(
   () => librarySkills.value.find((skill) => skill.key === (s.skill || suggestedSkill(s)))?.name || s.skill,
 )
@@ -1006,20 +1018,11 @@ const matches = computed(() => {
     ([cmd]) =>
       (selecting.value || (cmd.startsWith(s.text) && cmd !== s.text)) &&
       (cmd !== '/skill' || s.settings.skills || librarySkills.value.length) &&
+      (cmd !== '/mcp' || mcpEntries.value.length) &&
       (!['/browser', '/terminal'].includes(cmd) || canExecute(s, cmd.slice(1))) &&
       (cmd !== '/sftp' || canRead.value),
   )
 })
-function showCommands() {
-  if (selecting.value) {
-    selecting.value = false
-    return
-  }
-  savedDraft = s.text
-  selecting.value = true
-  cursor.value = 0
-  input.value?.focus()
-}
 function selectCommand(cmd) {
   const draft = selecting.value ? savedDraft : ''
   selecting.value = false
@@ -1567,6 +1570,17 @@ function removeSkill() {
 function skills() {
   mode.value = '技能库'
 }
+function mcp() {
+  mode.value = 'MCP服务'
+}
+function selectMcpTool(tool) {
+  if (busy.value || !tool) return
+  if (s.skill) return ElMessage.warning('请先移除当前技能')
+  s.tool = tool.id
+  s.args = '{}'
+  mode.value = ''
+  input.value?.focus()
+}
 function choose(cmd) {
   s.text = cmd
   input.value?.focus()
@@ -1683,6 +1697,7 @@ async function submit() {
     '/sftp': files,
     '/attach': () => filePicker.value.click(),
     '/skill': skills,
+    '/mcp': mcp,
     '/permission': () => permissions.value?.open(),
   }
   if (Object.hasOwn(local, cmd)) {

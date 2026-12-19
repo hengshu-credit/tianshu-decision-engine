@@ -53,6 +53,7 @@ export const commands = [
   ['/goal resume', '继续目标'],
   ['/goal clear', '清除目标'],
   ['/permission', '选择授权模式'],
+  ['/mcp', '选择已配置的 MCP 服务和工具'],
   ['/attach', '上传本地附件'],
   ['/sftp', '引用有权读取的 SFTP 文件'],
   ['/skill', '选择技能库或附件中的技能'],
