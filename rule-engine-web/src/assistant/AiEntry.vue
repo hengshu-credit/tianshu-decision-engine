@@ -2,6 +2,7 @@
   <button
     ref="trigger"
     class="ts-ai-launch"
+    :class="{ 'is-active': s.drawer || route.name === 'AiWorkbench' }"
     type="button"
     title="天枢 AI 助手 · Ctrl + J"
     aria-label="AI 助手"
@@ -202,9 +203,9 @@ onBeforeUnmount(() => {
   flex: none;
   display: inline-flex;
   align-items: center;
-  color: var(--tianshu-primary-text);
-  background: var(--tianshu-primary-soft-bg);
-  border: 1px solid var(--tianshu-primary-soft-border, var(--tianshu-border));
+  color: var(--tianshu-text-secondary);
+  background: transparent;
+  border: 1px solid transparent;
   padding: 4px 10px;
   border-radius: 7px;
   gap: 4px;
@@ -217,7 +218,38 @@ onBeforeUnmount(() => {
   font-size: 24px;
 }
 .ts-ai-launch:hover {
+  color: var(--tianshu-primary-text);
   background: var(--tianshu-primary-soft-hover-bg);
+  border-color: var(--tianshu-primary-soft-border, var(--tianshu-border));
+}
+.ts-ai-launch.is-active {
+  position: relative;
+  color: var(--tianshu-primary-text);
+  background: var(--tianshu-primary-soft-active-bg);
+  border-color: color-mix(in srgb, var(--el-color-primary) 28%, var(--tianshu-border-subtle));
+  font-weight: 600;
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--el-color-primary) 14%, transparent);
+}
+.ts-ai-launch.is-active::after {
+  position: absolute;
+  top: -1px;
+  right: 7px;
+  left: 7px;
+  height: 2px;
+  content: '';
+  border-radius: 0 0 2px 2px;
+  background: var(--tianshu-brand-background);
+  pointer-events: none;
+}
+.ts-ai-launch.is-active:hover {
+  background: var(--tianshu-primary-soft-hover-bg);
+}
+.ts-ai-launch:focus-visible {
+  color: var(--tianshu-primary-text);
+  background: var(--tianshu-primary-soft-hover-bg);
+  border-color: var(--tianshu-primary-soft-border, var(--tianshu-border));
+  outline: 2px solid var(--el-color-primary);
+  outline-offset: 2px;
 }
 .ts-ai-side {
   position: relative;
