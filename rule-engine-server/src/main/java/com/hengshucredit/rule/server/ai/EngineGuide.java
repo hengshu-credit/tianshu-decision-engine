@@ -52,11 +52,12 @@ final class EngineGuide {
             return switch(field) {
                 case "revisionId" -> name.equals("rule_revision") || name.equals("prepare_design");
                 case "id" -> !example.has("changes") || name.equals("prepare_model");
-                case "projectId" -> Set.of("execution_find","billing_trace","prepare_production","prepare_rule","prepare_ledger","prepare_mock","prepare_import","prepare_plan","prepare_policy","prepare_model_upload","inspect_model_refs","approval_pending").contains(name);
+                case "projectId" -> Set.of("execution_find","billing_trace","order_find","order_timeline","execution_funnel","external_api_health","prepare_production","prepare_rule","prepare_ledger","prepare_mock","prepare_import","prepare_plan","prepare_policy","prepare_model_upload","inspect_model_refs","approval_pending").contains(name);
                 case "draftId" -> !Set.of("inspect_model_contract","inspect_python_source","prepare_model_bind").contains(name);
-                case "fields","settings","python","testInput","inputSchema","outputSchema","version","start","limit" -> false;
+                case "fields","settings","python","testInput","inputSchema","outputSchema","version","start" -> false;
                 case "page","offset","keyword","eventId","direction","depth","matchTime","itemTypes",
-                     "matchMode","occurredAt","eventIds","params","module" -> false;
+                     "matchMode","occurredAt","eventIds","params","module","orderId","traceId","startTime",
+                     "endTime","limit","ruleCode","modelType","source","targetRefId" -> false;
                 default -> true;
             };
         }

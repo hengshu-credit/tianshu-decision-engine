@@ -596,9 +596,28 @@ public class RuleRuntimeCallLogService extends ServiceImpl<RuleRuntimeCallLogMap
      */
     public Map<String, Object> externalApiStats(Long projectId, Long targetRefId,
                                                 LocalDateTime startTime, LocalDateTime endTime) {
+        return externalApiStats(projectId, targetRefId, startTime, endTime, null);
+    }
+
+    /**
+     * 按项目、接口、时段及稳定账户归属汇总外数调用。
+     *
+     * @param projectId 可选的项目主键
+     * @param targetRefId 可选的外数接口主键
+     * @param startTime 查询起始时刻
+     * @param endTime 查询结束时刻
+     * @param actorUserId 可选的控制台账户主键
+     * @return 汇总及按目标拆分的调用指标
+     */
+    public Map<String, Object> externalApiStats(Long projectId, Long targetRefId,
+                                                LocalDateTime startTime, LocalDateTime endTime,
+                                                Long actorUserId) {
         LambdaQueryWrapper<RuleRuntimeCallLog> wrapper = new LambdaQueryWrapper<RuleRuntimeCallLog>()
                 .eq(RuleRuntimeCallLog::getModuleType, "DATASOURCE")
                 .eq(RuleRuntimeCallLog::getActionType, "API_INVOKE");
+        if (actorUserId != null) {
+            wrapper.eq(RuleRuntimeCallLog::getActorUserId, actorUserId);
+        }
         if (projectId != null) {
             wrapper.eq(RuleRuntimeCallLog::getProjectId, projectId);
         }

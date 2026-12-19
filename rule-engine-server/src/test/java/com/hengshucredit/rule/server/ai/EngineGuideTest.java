@@ -15,7 +15,9 @@ public class EngineGuideTest {
         assertFalse(names.contains("prepare_permissions"));
         assertFalse(names.contains("prepare_design"));
         var known=ConsolePermissionCodes.allCodes();
-        assertEquals(84,EngineGuide.BOOK.tools().size());
+        assertEquals(88,EngineGuide.BOOK.tools().size());
+        assertTrue(EngineGuide.BOOK.tools().stream().map(EngineGuide.Tool::name)
+                .toList().containsAll(List.of("order_find","order_timeline","execution_funnel","external_api_health")));
         assertFalse(names.contains("prepare_review"));
         assertFalse(names.contains("prepare_python_patch"));
         for(var tool:EngineGuide.BOOK.tools()){

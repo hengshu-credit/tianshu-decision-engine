@@ -47,6 +47,10 @@
       "tools": [
         "execution_find",
         "execution_trace",
+        "order_find",
+        "order_timeline",
+        "execution_funnel",
+        "external_api_health",
         "inspect_test",
         "billing_trace"
       ],
@@ -321,6 +325,7 @@
       "tools": [
         "inspect_source",
         "api_info",
+        "external_api_health",
         "inspect_pricing",
         "execution_trace",
         "prepare_source",
@@ -891,6 +896,61 @@
       "example": {
         "projectId": "",
         "traceId": ""
+      },
+      "mode": "read"
+    },
+    {
+      "name": "order_find",
+      "description": "按订单关联号或追踪号定位执行、外数和调用记录",
+      "permission": "log:view",
+      "example": {
+        "projectId": "",
+        "orderId": "",
+        "traceId": "",
+        "startTime": "",
+        "endTime": "",
+        "limit": 100
+      },
+      "mode": "read"
+    },
+    {
+      "name": "order_timeline",
+      "description": "按订单关联号或追踪号合并执行和外数时间线",
+      "permission": "log:view",
+      "example": {
+        "projectId": "",
+        "orderId": "",
+        "traceId": "",
+        "startTime": "",
+        "endTime": "",
+        "limit": 100
+      },
+      "mode": "read"
+    },
+    {
+      "name": "execution_funnel",
+      "description": "按项目和时间汇总执行成功、失败、耗时与规则分布",
+      "permission": "log:view",
+      "example": {
+        "projectId": "",
+        "ruleCode": "",
+        "modelType": "",
+        "source": "",
+        "startTime": "",
+        "endTime": "",
+        "limit": 500
+      },
+      "mode": "read"
+    },
+    {
+      "name": "external_api_health",
+      "description": "按项目和时间汇总外数接口成功率、查得率、缓存命中和延迟",
+      "permission": "datasource:view",
+      "example": {
+        "projectId": "",
+        "targetRefId": "",
+        "startTime": "",
+        "endTime": ""
       },
       "mode": "read"
     },

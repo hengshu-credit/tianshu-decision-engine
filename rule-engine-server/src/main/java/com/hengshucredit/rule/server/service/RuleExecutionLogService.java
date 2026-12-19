@@ -329,12 +329,30 @@ public class RuleExecutionLogService extends ServiceImpl<RuleExecutionLogMapper,
                                             LocalDateTime startTime, LocalDateTime endTime,
                                             com.hengshucredit.rule.model.dto.ExecutionVersionQuery versionQuery,
                                             Long projectId, boolean summaryOnly) {
+        return pageList(pageNum, pageSize, modelType, source, projectCode, projectName, ruleCode, traceId,
+                authType, authCode, tokenCode, startTime, endTime, versionQuery, projectId, summaryOnly, null);
+    }
+
+    /**
+     * 在常规执行日志筛选上追加稳定账户归属，供账户隔离的聚合读取使用。
+     *
+     * @param actorUserId 控制台账户主键，为空时不追加账户条件
+     * @return 满足全部条件的逻辑日志页
+     */
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    public IPage<RuleExecutionLog> pageList(int pageNum, int pageSize, String modelType, String source,
+                                            String projectCode, String projectName, String ruleCode,
+                                            String traceId, String authType, String authCode, String tokenCode,
+                                            LocalDateTime startTime, LocalDateTime endTime,
+                                            com.hengshucredit.rule.model.dto.ExecutionVersionQuery versionQuery,
+                                            Long projectId, boolean summaryOnly, Long actorUserId) {
         ProjectFilterService.ProjectMatches projectMatches = projectFilterService.resolve(null, projectName);
         if (projectMatches.isActive() && projectMatches.isEmpty()) {
             return new Page<>(pageNum, pageSize);
         }
         LambdaQueryWrapper<RuleExecutionLog> wrapper = new LambdaQueryWrapper<>();
         if (projectId != null) wrapper.eq(RuleExecutionLog::getExecutionProjectId, projectId);
+        if (actorUserId != null) wrapper.eq(RuleExecutionLog::getActorUserId, actorUserId);
         if (versionQuery != null) {
             Integer number = executionVersionFilter.resolve(versionQuery);
             wrapper.eq(versionQuery.getRuleId() != null, RuleExecutionLog::getRootRuleId, versionQuery.getRuleId());

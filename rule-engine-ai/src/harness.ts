@@ -30,7 +30,6 @@ function reasoningProfile(config: Model) {
 }
 const disabled = [
   'tool-fs',
-  'subprocess',
   'pty',
   'terminal-bash',
   'terminal-pwsh',
@@ -85,6 +84,49 @@ export async function startHarness(config: Model, root: string, mode: Permission
         },
         { id: 'attachment-local', name: '@deepseek-ai/dsh-attachment-local' },
         { id: 'file-reference-local', name: '@deepseek-ai/dsh-file-reference-local' },
+        {
+          id: 'web',
+          name: '@deepseek-ai/dsh-web',
+          config: { fetchProvider: 'http' },
+        },
+        {
+          id: 'web-fetch-http',
+          name: '@deepseek-ai/dsh-web-fetch-http',
+          config: {
+            maxResponseBytes: 5_000_000,
+            maxBodyChars: 100_000,
+            timeoutMs: 30_000,
+            maxRedirects: 5,
+          },
+        },
+        {
+          id: 'tool-web',
+          name: '@deepseek-ai/dsh-tool-web',
+          config: {
+            search: false,
+            fetch: true,
+            fetchTimeoutMs: 30_000,
+            fetchMaxOutputChars: 200_000,
+          },
+        },
+        {
+          id: 'tool-fs-search',
+          name: '@deepseek-ai/dsh-tool-fs-search',
+          config: {
+            sampleOverCapGlobResults: false,
+            globMaxResults: 100,
+            grepMaxMatches: 250,
+            timeoutMs: 30_000,
+          },
+        },
+        {
+          id: 'tool-todo',
+          name: '@deepseek-ai/dsh-tool-todo',
+          config: {
+            allowParallelInProgress: false,
+            reminder: { enabled: false },
+          },
+        },
         { id: 'tianshu-answer', name: new URL('./answerStream.mjs', import.meta.url).href },
         {
           id: 'llm-pi-ai',

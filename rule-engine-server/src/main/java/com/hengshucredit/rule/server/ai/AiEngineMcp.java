@@ -3,11 +3,14 @@ package com.hengshucredit.rule.server.ai;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.hengshucredit.rule.model.dto.RuleTestSchemaRequest;
 import com.hengshucredit.rule.model.dto.RuleTestExecutionSource;
 import com.hengshucredit.rule.model.entity.RuleDataObjectField;
 import com.hengshucredit.rule.model.entity.RuleExperimentGroup;
+import com.hengshucredit.rule.model.entity.RuleExecutionLog;
 import com.hengshucredit.rule.model.entity.RuleRevision;
+import com.hengshucredit.rule.model.entity.RuleRuntimeCallLog;
 import com.hengshucredit.rule.server.mapper.*;
 import com.hengshucredit.rule.server.security.*;
 import com.hengshucredit.rule.server.service.*;
@@ -44,6 +47,7 @@ public class AiEngineMcp {
     private final RuleExternalApiConfigMapper apis;
     private final RuleBillingConfigMapper prices;
     private final RuleExecutionLogService logs;
+    private final RuleRuntimeCallLogService runtimeCalls;
     private final RuleTestSchemaService schemas;
     private final RuleLineageService lineage;
     private final RuleListService lists;
@@ -84,6 +88,125 @@ public class AiEngineMcp {
         request.setExecutionSource(source);
         var data=schemas.build(request);
         return pick(data,"executionIdentity diagnostics inputs outputs sampleParams generatedExamples savedDefault runtimeNodes");
+    }
+
+    private Long requiredProject(JsonNode args, String permission) {
+        long project = id(args, "projectId");
+        access.requireProject(project);
+        access.requirePermission(permission, project);
+        return project;
+    }
+
+    private LocalDateTime optionalTime(JsonNode args, String field) {
+        return args.path(field).asText("").isBlank() ? null : time(args, field);
+    }
+
+    private int limit(JsonNode args) {
+        return Math.min(500, Math.max(1, args.path("limit").asInt(100)));
+    }
+
+    private ObjectNode runtimeSummary(RuleRuntimeCallLog log) {
+        return pick(log, "id callId traceId rootTraceId ruleTraceId requestId projectId targetRefId targetCode targetName moduleType actionType executionStatus success requestSuccess found providerRequest cacheStatus attemptNo responseStatus errorType errorMessage costTimeMs createTime");
+    }
+
+    private ObjectNode executionSummary(RuleExecutionLog log) {
+        return pick(log, "id createTime traceId rootRuleId executionProjectId ruleCode ruleVersion revisionId attemptNo modelType source success executeTimeMs errorMessage traceAvailable");
+    }
+
+    private List<RuleRuntimeCallLog> orderRuntimeLogs(String key, Long project, LocalDateTime start, LocalDateTime end, int max) {
+        var query = new LambdaQueryWrapper<RuleRuntimeCallLog>()
+                .eq(RuleRuntimeCallLog::getActorUserId, files.owner())
+                .eq(RuleRuntimeCallLog::getProjectId, project)
+                .and(w -> w.eq(RuleRuntimeCallLog::getRequestId, key)
+                        .or().eq(RuleRuntimeCallLog::getCallId, key)
+                        .or().eq(RuleRuntimeCallLog::getRootTraceId, key)
+                        .or().eq(RuleRuntimeCallLog::getRuleTraceId, key)
+                        .or().eq(RuleRuntimeCallLog::getTraceId, key));
+        if (start != null) query.ge(RuleRuntimeCallLog::getCreateTime, start);
+        if (end != null) query.le(RuleRuntimeCallLog::getCreateTime, end);
+        query.orderByAsc(RuleRuntimeCallLog::getCreateTime, RuleRuntimeCallLog::getId).last("LIMIT " + max);
+        return runtimeCalls.list(query);
+    }
+
+    private Map<String, Object> findOrder(JsonNode args) {
+        Long project = requiredProject(args, "log:view");
+        String orderId = args.path("orderId").asText("").trim();
+        String traceId = args.path("traceId").asText("").trim();
+        if (orderId.isEmpty() && traceId.isEmpty()) throw new IllegalArgumentException("orderId 或 traceId 至少填写一个");
+        LocalDateTime start = optionalTime(args, "startTime");
+        LocalDateTime end = optionalTime(args, "endTime");
+        int max = limit(args);
+        String key = orderId.isEmpty() ? traceId : orderId;
+        List<RuleRuntimeCallLog> calls = orderRuntimeLogs(key, project, start, end, max);
+        LinkedHashSet<String> traces = new LinkedHashSet<>();
+        if (!traceId.isEmpty()) traces.add(traceId);
+        calls.stream().map(RuleRuntimeCallLog::getRootTraceId).filter(Objects::nonNull).forEach(traces::add);
+        List<Map<String, Object>> executions = new ArrayList<>();
+        for (String trace : traces) {
+            var page = logs.pageList(1, Math.min(100, max), null, null, null, null, null, trace,
+                    null, null, null, start, end, null, project, true, files.owner());
+            page.getRecords().stream().filter(row -> Objects.equals(row.getActorUserId(), files.owner()))
+                    .map(this::executionSummary)
+                    .map(node -> JSON.convertValue(node,
+                            new com.fasterxml.jackson.core.type.TypeReference<LinkedHashMap<String, Object>>() {}))
+                    .forEach(executions::add);
+        }
+        return Map.of("key", key, "matchedBy", orderId.isEmpty() ? "traceId" : "requestId/callId/rootTraceId",
+                "runtimeCalls", calls.stream().map(this::runtimeSummary).toList(),
+                "executions", executions, "count", calls.size() + executions.size());
+    }
+
+    private Map<String, Object> orderTimeline(JsonNode args) {
+        Map<String, Object> found = findOrder(args);
+        var timeline = new ArrayList<Map<String, Object>>();
+        ((List<?>) found.get("runtimeCalls")).forEach(value -> {
+            var item = JSON.convertValue(value, new com.fasterxml.jackson.core.type.TypeReference<LinkedHashMap<String, Object>>() {});
+            item.put("kind", "RUNTIME_CALL");
+            timeline.add(item);
+        });
+        ((List<?>) found.get("executions")).forEach(value -> {
+            var item = JSON.convertValue(value, new com.fasterxml.jackson.core.type.TypeReference<LinkedHashMap<String, Object>>() {});
+            item.put("kind", "EXECUTION");
+            timeline.add(item);
+        });
+        timeline.sort(Comparator.comparing(item -> String.valueOf(item.get("createTime"))));
+        return Map.of("key", found.get("key"), "matchedBy", found.get("matchedBy"),
+                "timeline", timeline, "count", timeline.size());
+    }
+
+    private Map<String, Object> executionFunnel(JsonNode args) {
+        Long project = requiredProject(args, "log:view");
+        int max = limit(args);
+        LocalDateTime start = optionalTime(args, "startTime");
+        LocalDateTime end = optionalTime(args, "endTime");
+        String ruleCode = args.path("ruleCode").asText("").trim();
+        String modelType = args.path("modelType").asText("").trim();
+        String source = args.path("source").asText("").trim();
+        var page = logs.pageList(1, max, modelType.isEmpty() ? null : modelType, source.isEmpty() ? null : source,
+                null, null, ruleCode.isEmpty() ? null : ruleCode, null, null, null, null, start, end, null, project,
+                false, files.owner());
+        var records = page.getRecords().stream().filter(row -> Objects.equals(row.getActorUserId(), files.owner())).toList();
+        long success = records.stream().filter(row -> Integer.valueOf(1).equals(row.getSuccess())).count();
+        long failed = records.stream().filter(row -> Integer.valueOf(0).equals(row.getSuccess())).count();
+        double average = records.stream().map(RuleExecutionLog::getExecuteTimeMs).filter(Objects::nonNull)
+                .mapToLong(Long::longValue).average().orElse(0D);
+        Map<String, Long> byRule = records.stream().collect(java.util.stream.Collectors.groupingBy(
+                row -> row.getRuleCode() == null ? "" : row.getRuleCode(), LinkedHashMap::new, java.util.stream.Collectors.counting()));
+        Map<String, Long> byResult = records.stream().collect(java.util.stream.Collectors.groupingBy(
+                row -> Integer.valueOf(1).equals(row.getSuccess()) ? "SUCCESS" : Integer.valueOf(0).equals(row.getSuccess()) ? "FAILED" : "UNKNOWN",
+                LinkedHashMap::new, java.util.stream.Collectors.counting()));
+        return Map.of("matchedTotal", page.getTotal(), "sampled", records.size(), "success", success, "failed", failed,
+                "successRate", records.isEmpty() ? 0D : (double) success / records.size(), "avgExecuteTimeMs", average,
+                "byResult", byResult, "byRule", byRule,
+                "records", records.stream().limit(Math.min(100, max)).map(this::executionSummary).toList());
+    }
+
+    private Map<String, Object> externalApiHealth(JsonNode args) {
+        Long project = requiredProject(args, "datasource:view");
+        Long target = optional(args, "targetRefId");
+        LocalDateTime start = optionalTime(args, "startTime");
+        LocalDateTime end = optionalTime(args, "endTime");
+        return runtimeCalls.externalApiStats(project, target, start, end, files.owner());
     }
 
     private Object inspect(EngineGuide.Tool tool,JsonNode args) {
@@ -147,11 +270,15 @@ public class AiEngineMcp {
             case "execution_find": {
                 access.requireProject(project);access.requirePermission("log:view",project);
                 var page=logs.pageList(1,20,null,null,null,null,null,args.get("traceId").asText(),
-                        null,null,null,null,null,null,project,true);
+                        null,null,null,null,null,null,project,true,files.owner());
                 return page.getRecords().stream().filter(log->Objects.equals(project,log.getExecutionProjectId())
                         && Objects.equals(log.getActorUserId(),files.owner()))
                         .map(log->pick(log,"id createTime traceId rootRuleId ruleVersion revisionId success executeTimeMs traceAvailable attemptNo")).toList();
             }
+            case "order_find": return findOrder(args);
+            case "order_timeline": return orderTimeline(args);
+            case "execution_funnel": return executionFunnel(args);
+            case "external_api_health": return externalApiHealth(args);
             case "list_match": {
                 long listId=id(args,"listId");
                 resources.require("LIST_LIBRARY",listId,"view");

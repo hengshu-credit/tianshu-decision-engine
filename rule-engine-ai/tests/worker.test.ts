@@ -124,6 +124,12 @@ test('真实 DSH 子进程执行多轮、计划命令与外部技能，MCP 调�
     assert.equal(config.find((p: { id: string }) => p.id === 'sandbox-policy').config.mode, mode)
     const plugins = config.find((p: { insert: unknown }) => p.insert).insert
     assert.equal(plugins.find((p: { id: string }) => p.id === 'approval').config.policy, policy)
+    type Plugin = { id: string; config?: Record<string, unknown> }
+    const byId = new Map<string, Plugin>((plugins as Plugin[]).map((plugin) => [plugin.id, plugin]))
+    assert.equal(byId.get('tool-web')?.config?.search, false)
+    assert.equal(byId.get('tool-web')?.config?.fetch, true)
+    assert.equal(byId.get('tool-fs-search')?.config?.sampleOverCapGlobResults, false)
+    assert.equal(byId.get('tool-todo')?.config?.allowParallelInProgress, false)
   }
   const child = spawn(process.execPath, [fileURLToPath(new URL('../src/worker.ts', import.meta.url))], {
     stdio: ['pipe', 'pipe', 'inherit'],
@@ -228,9 +234,18 @@ test('真实 DSH 子进程执行多轮、计划命令与外部技能，MCP 调�
     assert.equal(read.answer, 'reviewed', JSON.stringify(read))
     await checkMode('read-only', 'ask')
     assert.equal(calls.filter((name) => name === 'tools/call').length, 1)
-    assert.ok(
-      tools.every((tool) => ['create_goal', 'update_goal', 'get_goal', 'exit_plan_mode'].includes(tool)),
-    )
+    const expectedHarnessTools = [
+      'create_goal',
+      'update_goal',
+      'get_goal',
+      'exit_plan_mode',
+      'web_fetch',
+      'glob',
+      'grep',
+      'todo_write',
+    ]
+    assert.ok(expectedHarnessTools.every((tool) => tools.includes(tool)), tools.join(','))
+    assert.ok(tools.every((tool) => !['read', 'write', 'edit', 'bash', 'pwsh'].includes(tool)))
     assert.match((await run('/permission danger-full-access')).error, /命令/)
   } finally {
     release()
