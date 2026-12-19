@@ -64,9 +64,6 @@
         <el-button size="small" :icon="ElIconPlus" @click="addRule"
           >添加规则</el-button
         >
-        <el-button size="small" :icon="ElIconTime" @click="openVersionDialog"
-          >版本历史</el-button
-        >
         <rule-designer-action-bar
           @check="handleCheck"
           @locate="locateDesignerIssue"
@@ -273,89 +270,12 @@
       :params-template="testParamsTemplate"
     />
 
-    <el-dialog
-      title="规则集版本历史"
-      v-model="versionVisible"
-      width="920px"
-      append-to-body
-    >
-      <el-table
-        :data="versions"
-        border
-        size="small"
-        :aria-busy="versionLoading"
-        max-height="360"
-      >
-        <el-table-column prop="version" label="版本" width="80">
-          <template v-slot="{ row }">v{{ row.version }}</template>
-        </el-table-column>
-        <el-table-column
-          prop="changeLog"
-          label="变更说明"
-          min-width="180"
-          show-overflow-tooltip
-        />
-        <el-table-column prop="publishBy" label="发布人" width="120" />
-        <el-table-column prop="publishTime" label="发布时间" width="170">
-          <template v-slot="{ row }">{{
-            formatVersionTime(row.publishTime)
-          }}</template>
-        </el-table-column>
-        <el-table-column class-name="table-operation-column" label="操作" :width="operationColumnWidth(['查看内容', '对比上一版', '载入此版本', '评审与发布'])" fixed="right">
-          <template v-slot="{ row, $index }">
-            <el-button
-              link
-              size="small"
-              type="primary"
-              @click="viewVersion(row)"
-              >查看内容</el-button
-            >
-            <el-button
-              link
-              size="small"
-              type="info"
-              :disabled="$index === versions.length - 1"
-              @click="compareVersion(versions[$index + 1], row)"
-              >对比上一版</el-button
-            >
-            <el-button
-              link
-              size="small"
-              type="warning"
-              @click="loadVersionInDesigner(row)"
-              >载入此版本</el-button
-            >
-            <route-button
-              link
-              size="small"
-              type="success"
-              :to="lifecycleLocation()" :navigate="openLifecycle"
-              >评审与发布</route-button
-            >
-          </template>
-        </el-table-column>
-      </el-table>
 
-      <version-snapshot-panel v-if="versionCompare?.left && versionCompare?.right" historical comparing
-        resource-type="RULE" model-type="RULE_SET" :original="versionCompare.left" :snapshot="versionCompare.right"
-        :original-label="`v${versionCompare.left.version}`" :modified-label="`v${versionCompare.right.version}`" />
-    </el-dialog>
-
-    <el-dialog
-      :title="versionViewTitle"
-      v-model="versionViewVisible"
-      width="760px"
-      append-to-body
-    >
-      <version-snapshot-panel v-if="versionViewContent" historical resource-type="RULE" model-type="RULE_SET"
-        :snapshot="versionViewContent" :modified-label="versionViewTitle" />
-    </el-dialog>
   </div>
 </template>
 
 <script>
 import { reservedCodeError } from '@/utils/reservedContentCode'
-import VersionSnapshotPanel from '@/components/common/VersionSnapshotPanel.vue'
 import ElIconLoading from '@/components/common/AppLoadingIcon.vue'
 import { parseDesignerModelJson } from '@/utils/designerModelJson'
 import { markRaw } from 'vue'
@@ -366,17 +286,12 @@ import {
   Rank as ElIconRank,
   Back as ElIconBack,
   Plus as ElIconPlus,
-  Clock as ElIconTime,
   Document as ElIconDocument,
   Cpu as ElIconCpu,
   VideoPlay as ElIconVideoPlay,
   Top as ElIconTop,
   Bottom as ElIconBottom,
 } from '@element-plus/icons-vue'
-import {
-  listVersions,
-  compareVersions,
-} from '@/api/definition'
 import varPickerMixin from '@/mixins/varPickerMixin'
 import ruleCallMixin from '@/mixins/ruleCallMixin'
 import ruleDraftMixin from '@/mixins/ruleDraftMixin'
@@ -388,7 +303,6 @@ import OperandPicker from '@/components/common/OperandPicker.vue'
 import ConditionGroupEditor from '@/components/decision/ConditionGroupEditor.vue'
 import ActionBlockEditor from '@/components/flow/ActionBlockEditor.vue'
 import { actionDataToBlocks, newBlock } from '@/utils/actionDataCodegen'
-import { operationColumnWidth as getOperationColumnWidth } from '@/utils/operationColumnWidth'
 import {
   createEmptyGroup,
   createEmptyLeaf,
@@ -423,17 +337,8 @@ export default {
       testParamsTemplate: {},
       testParams: {},
       testResult: null,
-      versionVisible: false,
-      versionLoading: false,
-      versions: [],
-      versionCompare: null,
-      versionViewVisible: false,
-      versionViewTitle: '',
-      versionReadId: 0,
-      versionViewContent: '',
       ElIconBack: markRaw(ElIconBack),
       ElIconPlus: markRaw(ElIconPlus),
-      ElIconTime: markRaw(ElIconTime),
       ElIconDocument: markRaw(ElIconDocument),
       ElIconCpu: markRaw(ElIconCpu),
       ElIconVideoPlay: markRaw(ElIconVideoPlay),
@@ -441,7 +346,7 @@ export default {
       ElIconBottom: markRaw(ElIconBottom),
     }
   },
-  components: { VersionSnapshotPanel,
+  components: {
     RuleDesignerActionBar,
     RuleDraftReadOnly,
     DesignerTestDialog,
@@ -492,7 +397,6 @@ export default {
   },
   methods: {
     reservedCodeError,
-    operationColumnWidth(labels) { return getOperationColumnWidth(labels) },
     async loadContent() {
       try {
         if (this.draftGuardPromise) await this.draftGuardPromise
@@ -827,63 +731,6 @@ export default {
         return String(val)
       }
     },
-    async openVersionDialog() {
-      this.versionReadId++
-      this.versionVisible = true
-      this.versionCompare = null
-      await this.loadVersions()
-    },
-    async loadVersions() {
-      if (!this.definitionId) return
-      this.versionLoading = true
-      try {
-        const res = await listVersions(this.definitionId)
-        this.versions = Array.isArray(res.data)
-          ? res.data
-          : Array.isArray(res)
-          ? res
-          : []
-      } catch (e) {
-        this.$message.error(e.message || '加载版本历史失败')
-      } finally {
-        this.versionLoading = false
-      }
-    },
-    viewVersion(row) {
-      if (!row) return
-      this.versionReadId++
-      this.versionViewTitle = '规则集版本 v' + row.version
-      this.versionViewContent = row
-      this.versionViewVisible = true
-    },
-    async compareVersion(left, right) {
-      if (!left || !right) return
-      const requestId = ++this.versionReadId
-      try {
-        const res = await compareVersions(
-          this.definitionId,
-          left.version,
-          right.version
-        )
-        if (requestId === this.versionReadId) this.versionCompare = res?.data || res
-      } catch (e) {
-        if (requestId === this.versionReadId) this.$message.error(e.message || '版本对比失败')
-      }
-    },
-    async loadVersionInDesigner(row) {
-      if (!row || !row.id) {
-        this.$message.warning('版本缺少记录 ID，请刷新版本列表')
-        return
-      }
-      try {
-        await this.switchDesignerSource(`VERSION:${row.id}`)
-        if (this.selectedDesignerSource === `VERSION:${row.id}`) {
-          this.versionVisible = false
-        }
-      } catch (e) {
-        this.$message.error(e.message || '版本载入失败')
-      }
-    },
     lifecycleLocation() {
       return {
         name: 'RuleDetail',
@@ -892,9 +739,6 @@ export default {
       }
     },
     openLifecycle() { this.$router.push(this.lifecycleLocation()) },
-    formatVersionTime(value) {
-      return value ? String(value).replace('T', ' ') : '-'
-    },
   },
 }
 </script>
