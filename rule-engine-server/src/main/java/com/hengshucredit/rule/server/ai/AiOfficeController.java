@@ -35,7 +35,7 @@ public class AiOfficeController {
         this.files = files;
     }
 
-    public record Opened(String id, String format, String title, AiFiles.Delivery delivery) {}
+    public record Opened(String id, String format, String title, String fileKey, AiFiles.Delivery delivery) {}
 
     @PostMapping(value="/import", consumes="multipart/form-data")
     public ApiResponse<Opened> open(@RequestParam(required=false) MultipartFile file,
@@ -50,7 +50,7 @@ public class AiOfficeController {
         var info = office.open(request, format, name.substring(0, name.lastIndexOf('.')), input);
         var delivery = file == null ? null : files.retainUpload(name, input, permissionMode,
                 () -> office.requireCurrent(request, info.id()));
-        return ApiResponse.ok(new Opened(info.id(), info.format(), info.title(), delivery));
+        return ApiResponse.ok(new Opened(info.id(), info.format(), info.title(), office.fileKey(request, info.id()), delivery));
     }
 
     @PostMapping("/{id}/export")

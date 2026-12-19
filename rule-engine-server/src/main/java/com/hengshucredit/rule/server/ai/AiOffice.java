@@ -157,6 +157,10 @@ final class AiOffice {
         return draft;
     }
 
+    String fileKey(HttpServletRequest request, String id) {
+        return get(request, id).fileKey();
+    }
+
     void requireCurrent(HttpServletRequest request, String id) {
         var draft = get(request, id);
         var user = accounts.currentUser(draft.owner.user);

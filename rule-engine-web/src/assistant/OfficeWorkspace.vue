@@ -43,7 +43,7 @@
         }}
       </div>
       <iframe
-        v-if="!expired"
+        v-if="!expired && viewer"
         :key="doc.id"
         ref="frame"
         :src="viewer"
@@ -104,12 +104,10 @@ const error = ref('')
 const expired = ref(false)
 const receipt = ref('')
 const doc = computed(() => s.documents.find((d) => d.id === s.officeId))
-const viewer = computed(
-  () =>
-    '/api/rule/ai/office/' +
-    doc.value.id +
-    '/viewer?lang=zh-CN',
-)
+const viewer = computed(() => {
+  if (!doc.value?.fileKey) return ''
+  return '/api/rule/ai/office/' + doc.value.id + '/viewer?file=' + encodeURIComponent(doc.value.fileKey) + '&lang=zh-CN'
+})
 let disposed = false
 function current() {
   return !disposed && allowed() && s === assistant()
