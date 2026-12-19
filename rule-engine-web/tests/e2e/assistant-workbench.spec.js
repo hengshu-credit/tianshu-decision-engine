@@ -8,6 +8,14 @@ const origin = process.env.E2E_DEV_BASE_URL || 'http://tianshu.local'
 const liveStatic = Boolean(process.env.E2E_DEV_BASE_URL)
 const useAi = 'account:ai-use'
 const button = (name) => ({ name, exact: true })
+async function chooseSelectOption(page, select, label) {
+  const control = select.locator(
+    'xpath=ancestor::div[contains(concat(" ", normalize-space(@class), " "), " el-select ")][1]',
+  )
+  await control.click()
+  await page.locator('.el-select-dropdown:visible').getByRole('option', { name: label, exact: true }).click()
+  if (await select.getAttribute('aria-expanded') === 'true') await control.click()
+}
 async function open(page, path, permissions, overrides = {}, options = {}, prepare) {
   const apiData = createDetailApiData()
   apiData.set('/api/rule/definition/101/revisions/41/fields', {
@@ -298,7 +306,7 @@ test('个人扩展通过配置进入模型菜单、技能库和本机 MCP 调用
   await modal.getByLabel('team/model-b').check()
   await click('保存连接')
   await expect(modal.locator('.ext-card').filter({ hasText: '我的供应商' })).toContainText('team/model-b')
-  await modal.getByLabel('默认模型').selectOption('personal:entry0:1')
+  await chooseSelectOption(page, modal.getByRole('combobox', { name: '默认模型' }), 'personal:entry0:1')
   await click('Skills')
   await expect(modal.getByRole('switch', { name: '边界测试' })).toBeChecked()
   await click('安装技能')
@@ -391,7 +399,7 @@ test('添加连接可搜索勾选和手动补录模型，默认设置与工作�
   await page.getByRole('button', button('助手设置')).click()
   await click('对话模型')
   await click('添加连接')
-  await modal.getByLabel('供应商模板').selectOption('OpenAI')
+  await chooseSelectOption(page, modal.getByRole('combobox', { name: '供应商模板' }), 'OpenAI')
   await click('获取模型')
   const query = modal.getByLabel('模型 ID', { exact: true })
   const choices = modal.locator('.ext-choices').getByRole('checkbox')
@@ -437,11 +445,15 @@ test('添加连接可搜索勾选和手动补录模型，默认设置与工作�
   await expect(choices).toHaveCount(3)
   await modal.getByRole('checkbox', button('model-90')).check()
   await click('保存连接')
-  const model = modal.getByLabel('默认模型')
-  await model.selectOption({ label: 'team/GPT-4o-Mini' })
+  await chooseSelectOption(page, modal.getByRole('combobox', { name: '默认模型' }), 'team/GPT-4o-Mini')
   expect(entries[0].models).toEqual(['team/GPT-4o-Mini', 'gpt-4o-audio', 'Custom/V3-XL', 'model-90'])
   const ordered = ['关闭', '低', '中', '高', '极高']
-  await expect(modal.getByLabel('默认思考强度').locator('option')).toHaveText(ordered)
+  await modal
+    .getByRole('combobox', { name: '默认思考强度' })
+    .locator('xpath=ancestor::div[contains(concat(" ", normalize-space(@class), " "), " el-select ")][1]')
+    .click()
+  await expect(page.locator('.el-select-dropdown:visible').getByRole('option')).toHaveText(ordered)
+  await page.keyboard.press('Escape')
   await click('保存设置')
   await page.getByRole('button', button('思考强度')).click()
   const menu = page.getByRole('listbox', button('可用思考强度'))
@@ -517,7 +529,7 @@ test('工作台首屏和新会话展示清单，筛选只填写草稿，发送�
   await expect(replyLogo).toBeVisible()
   expect(await replyLogo.evaluate((node) => node.getAnimations({ subtree: true }).length)).toBe(0)
   await page.getByRole('button', button('场景清单')).click()
-  await page.getByLabel('场景优先级').selectOption('P2')
+  await chooseSelectOption(page, page.getByRole('combobox', { name: '场景优先级' }), 'P2')
   await expect(items).toHaveCount(3)
   await page.getByRole('button', button('新建会话')).click()
   await expect(items).toHaveCount(64)

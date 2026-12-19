@@ -19,13 +19,21 @@
               v-model.trim="decision.id"
               :disabled="locked || done || !!prepared"
           /></label>
-          <label
-            >审批决定<select v-model="decision.decision" :disabled="locked || done || !!prepared">
-              <option value="">请选择</option>
-              <option value="APPROVE">通过并生效</option>
-              <option value="REJECT">驳回</option>
-            </select></label
-          >
+          <label>
+            审批决定
+            <el-select
+              v-model="decision.decision"
+              aria-label="审批决定"
+              :teleported="false"
+              size="small"
+              class="ea-decision-select"
+              :disabled="locked || done || !!prepared"
+            >
+              <el-option label="请选择" value="" />
+              <el-option label="通过并生效" value="APPROVE" />
+              <el-option label="驳回" value="REJECT" />
+            </el-select>
+          </label>
           <label
             >审核意见<textarea
               v-model="decision.comment"
@@ -511,8 +519,7 @@ function record() {
   font-size: 13px;
 }
 .ea-model-file input,
-.ea-decision input,
-.ea-decision select {
+.ea-decision input {
   min-width: 0;
   max-width: 100%;
   border-radius: 7px;
@@ -520,6 +527,17 @@ function record() {
   border: 1px solid var(--tianshu-border);
   padding: 7px;
   color: inherit;
+}
+.ea-decision :deep(.ea-decision-select) {
+  min-width: 180px;
+  max-width: 100%;
+}
+.ea-decision :deep(.ea-decision-select .el-select__wrapper) {
+  min-height: 34px;
+  border-radius: 7px;
+  background: var(--tianshu-bg-surface);
+  box-shadow: 0 0 0 1px var(--tianshu-border) inset;
+  color: var(--tianshu-text-primary);
 }
 .ts-engine-action {
   background: var(--tianshu-bg-surface);

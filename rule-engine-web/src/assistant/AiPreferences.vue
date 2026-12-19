@@ -103,25 +103,23 @@
             <div v-if="tab === '对话模型'" class="ts-defaults">
               <label
                 >默认模型
-                <select v-model="draft.model" aria-label="默认模型" @change="draft.effort = effortFor(model)">
-                  <option v-if="!available.length" value="">暂无可用模型</option>
-                  <optgroup
+                <el-select v-model="draft.model" aria-label="默认模型" :teleported="false" @change="draft.effort = effortFor(model)">
+                  <el-option v-if="!available.length" label="暂无可用模型" value="" />
+                  <el-option-group
                     v-for="group in groupModels(available)"
                     :key="group.provider"
                     :label="group.provider"
                   >
-                    <option v-for="m in group.items" :key="m.key" :value="m.key">{{ m.name }}</option>
-                  </optgroup>
-                </select>
+                    <el-option v-for="m in group.items" :key="m.key" :label="m.name" :value="m.key" />
+                  </el-option-group>
+                </el-select>
               </label>
               <label
                 >默认思考强度
-                <select v-model="draft.effort" aria-label="默认思考强度" :disabled="!levels.length">
-                  <option v-if="!levels.length" value="">模型默认</option>
-                  <option v-for="level in levels" :key="level" :value="level">
-                    {{ effortLabel(level) }}
-                  </option>
-                </select>
+                <el-select v-model="draft.effort" aria-label="默认思考强度" :teleported="false" :disabled="!levels.length">
+                  <el-option v-if="!levels.length" label="模型默认" value="" />
+                  <el-option v-for="level in levels" :key="level" :label="effortLabel(level)" :value="level" />
+                </el-select>
               </label>
             </div>
           </AiExtensionCenter>
@@ -446,9 +444,15 @@ dialog.ts-ai-options[open] {
   padding: 14px 0;
   overflow-wrap: anywhere;
 }
-.ts-pref-page select {
-  max-width: 62%;
-  min-width: 0;
+.ts-pref-page .el-select {
+  width: min(62%, 340px);
+  min-width: 180px;
+}
+.ts-pref-page .el-select__wrapper {
+  min-height: 36px;
+  border-radius: 8px;
+  background: var(--tianshu-bg-surface);
+  box-shadow: 0 0 0 1px var(--tianshu-border) inset;
 }
 .ts-pref-page input[type='checkbox'] {
   width: 17px;

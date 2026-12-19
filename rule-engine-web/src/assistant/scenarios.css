@@ -54,24 +54,28 @@
   margin-left: auto;
   gap: 8px;
 }
-.ts-scenes-tools :is(input[type=search], select) {
+.ts-scenes-tools input[type=search],
+.ts-scenes-tools .ts-scene-priority {
   display: block;
   min-width: 0;
-  padding: 0 12px;
   height: 34px;
-  border: 1px solid var(--tianshu-border);
-  border-radius: 8px;
-  background: var(--tianshu-bg-surface);
-  color: var(--question-ink);
   font: inherit;
   font-size: 13px;
+}
+.ts-scenes-tools .ts-scene-priority { width: 140px; }
+.ts-scenes-tools .ts-scene-priority .el-select__wrapper {
+  min-height: 34px;
+  border-radius: 8px;
+  background: var(--tianshu-bg-surface);
+  box-shadow: 0 0 0 1px var(--tianshu-border) inset;
+  color: var(--question-ink);
 }
 .ts-scenes-tools input[type=search] {
   width: min(420px, 100%);
   flex: 0 1 420px;
 }
 .ts-scenes-tools input::placeholder { color: var(--tianshu-input-hint); }
-.ts-scenes-tools :is(input, select):focus-visible {
+.ts-scenes-tools input:focus-visible {
   outline: 2px solid var(--el-color-primary);
   outline-offset: -1px;
 }
@@ -233,7 +237,8 @@
   .ts-suggestions-head { margin: 6px 0 12px; }
   .ts-scenes-grid { grid-template-columns: 1fr; }
   .ts-scenes-grid button { min-height: 36px; }
-  .ts-scenes-tools :is(input[type=search], select) { padding: 0 6px; font-size: 12px; }
+  .ts-scenes-tools input[type=search] { padding: 0 6px; font-size: 12px; }
+  .ts-scenes-tools .ts-scene-priority .el-select__wrapper { font-size: 12px; }
   .ts-scenes-filter button { font-size: 12px; }
 }
 .ts-suggestion-detail { margin:5px 0 16px; color:var(--tianshu-text-secondary);font-size:13px;overflow-wrap:anywhere;line-height:1.65; }

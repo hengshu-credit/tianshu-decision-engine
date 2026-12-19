@@ -149,14 +149,14 @@
       <template v-if="kind === 'provider'">
         <label
           >供应商模板
-          <select v-model="preset" @change="applyPreset">
-            <option v-for="p in presets" :key="p.name" :value="p.name">{{ p.name }}</option>
-          </select>
+          <el-select v-model="preset" aria-label="供应商模板" :teleported="false" @change="applyPreset">
+            <el-option v-for="p in presets" :key="p.name" :label="p.name" :value="p.name" />
+          </el-select>
         </label>
         <label
-          >接口协议<select v-model="form.api" @change="resetTarget">
-            <option v-for="(label, id) in protocols" :value="id" :key="id">{{ label }}</option>
-          </select></label
+          >接口协议<el-select v-model="form.api" aria-label="接口协议" :teleported="false" @change="resetTarget">
+            <el-option v-for="(label, id) in protocols" :key="id" :label="label" :value="id" />
+          </el-select></label
         >
       </template>
       <label>连接名称<input v-model.trim="form.name" maxlength="96" placeholder="填写可识别的名称" /></label>
@@ -244,11 +244,11 @@
           }}
         </div>
         <label
-          >认证方式<select v-model="form.auth" @change="resetTarget">
-            <option value="none">无需认证</option>
-            <option value="bearer">Bearer Token</option>
-            <option value="oauth">OAuth 2.0 · PKCE</option>
-          </select></label
+          >认证方式<el-select v-model="form.auth" aria-label="认证方式" :teleported="false" @change="resetTarget">
+            <el-option label="无需认证" value="none" />
+            <el-option label="Bearer Token" value="bearer" />
+            <el-option label="OAuth 2.0 · PKCE" value="oauth" />
+          </el-select></label
         >
         <label v-if="form.auth === 'bearer'"
           >Bearer Token<input
@@ -814,11 +814,16 @@ function install() {
   grid-template-columns: minmax(0, 1fr);
 }
 .ext-fields input:not([type='checkbox']),
-.ext-fields select {
+.ext-fields :deep(.el-select) {
   flex: 1;
   max-width: 100%;
   width: 100%;
-  padding: 9px 10px;
+}
+.ext-fields :deep(.el-select__wrapper) {
+  min-height: 36px;
+  border-radius: 8px;
+  background: var(--tianshu-bg-surface);
+  box-shadow: 0 0 0 1px var(--tianshu-border) inset;
 }
 .ext-fields > label:not(:has(input[type='checkbox'])) {
   display: grid;

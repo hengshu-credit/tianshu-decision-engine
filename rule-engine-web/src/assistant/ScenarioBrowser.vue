@@ -10,10 +10,10 @@
           @keydown.esc.stop="query = ''"
         />
         <div class="ts-scenes-filter">
-          <select v-model="priority" aria-label="场景优先级">
-            <option value="">全部优先级</option>
-            <option v-for="p in ['P0', 'P1', 'P2']" :key="p">{{ p }}</option>
-          </select>
+          <el-select v-model="priority" aria-label="场景优先级" :teleported="false" size="small" class="ts-scene-priority">
+            <el-option label="全部优先级" value="" />
+            <el-option v-for="p in ['P0', 'P1', 'P2']" :key="p" :label="p" :value="p" />
+          </el-select>
           <button v-if="compact" type="button" @click="browsing = false">返回推荐</button>
         </div>
       </div>
