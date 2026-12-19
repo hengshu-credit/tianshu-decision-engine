@@ -8,7 +8,8 @@
   background: linear-gradient(150deg, var(--tianshu-primary-soft-bg), transparent 32%), var(--tianshu-bg-soft);
   font-size: 14px;
   line-height: 1.65;
-  --ts-conversation-width: min(960px, calc(100% - 48px));
+  /* 四列场景卡片需要和会话输入框共用同一条内容基线。 */
+  --ts-conversation-width: min(1320px, calc(100% - 48px));
   container: chat / inline-size;
 }
 .ts-ai-chat.is-full {
