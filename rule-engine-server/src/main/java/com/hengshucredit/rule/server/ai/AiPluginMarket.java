@@ -80,7 +80,7 @@ public final class AiPluginMarket {
     private Snapshot parse(JsonNode root) {
         var categories = new ArrayList<Category>();
         root.path("metadata").path("categories").properties().forEach(entry -> {
-            String label = text(entry.getValue().path("zh"), text(entry.getValue().path("en"), entry.getKey()));
+            String label = text(entry.getValue(), entry.getKey());
             categories.add(new Category(entry.getKey(), label));
         });
         var byId = new LinkedHashMap<String, Category>();
@@ -111,6 +111,12 @@ public final class AiPluginMarket {
 
     private static String text(JsonNode node, String fallback) {
         if (node == null || node.isMissingNode() || node.isNull()) return fallback;
+        if (node.isObject()) {
+            String localized = text(node.path("zh"), "");
+            if (localized.isBlank()) localized = text(node.path("en"), "");
+            if (localized.isBlank()) localized = text(node.path("title"), "");
+            return localized.isBlank() ? fallback : localized;
+        }
         String value = node.asText();
         return value == null || value.isBlank() ? fallback : value;
     }

@@ -20,7 +20,7 @@ test('插件管理接入 dsh-market 目录并展示安装卡片', async ({ page 
   await page.route('https://dshmarket.com/index.json', route => route.fulfill({
     json: {
       format: 1,
-      metadata: { categories: { ui: { zh: 'UI 增强' } } },
+      metadata: { categories: { ui: { title: { zh: 'UI 增强' } } } },
       plugins: [{
         name: 'dsh-sample', title: '示例插件', description: { zh: '用于测试市场目录展示' },
         homepage: 'https://example.com/dsh-sample', metadata: { category: 'ui' },
@@ -34,6 +34,7 @@ test('插件管理接入 dsh-market 目录并展示安装卡片', async ({ page 
   await dialog.getByRole('button', { name: '插件管理' }).click()
   await expect(dialog).toContainText('dsh-market 插件市场')
   await expect(dialog).toContainText('示例插件')
+  await expect(dialog).toContainText('UI 增强')
   await expect(dialog).toContainText('兼容 DSH >=0.3.0')
   await expect(dialog).toContainText('安装')
 })

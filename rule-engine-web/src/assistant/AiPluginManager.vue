@@ -64,7 +64,8 @@ const marketError = ref('')
 
 function text(value, fallback = '') {
   if (value == null || value === '') return fallback
-  return typeof value === 'object' ? value.zh || value.en || fallback : String(value)
+  if (typeof value !== 'object') return String(value)
+  return text(value.zh, '') || text(value.en, '') || text(value.title, '') || fallback
 }
 
 function normalizeIndex(raw) {
