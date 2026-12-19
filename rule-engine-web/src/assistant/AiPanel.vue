@@ -575,10 +575,7 @@
                     :title="networkTitle"
                     @click="setNetworkAccess(!s.networkAccess)"
                   >
-                    <svg class="ts-network-globe" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
-                      <circle cx="10" cy="10" r="8" />
-                      <path d="M2.5 10h15M10 2c2.2 2.2 3.2 4.9 3.2 8s-1 5.8-3.2 8c-2.2-2.2-3.2-4.9-3.2-8S7.8 4.2 10 2Z" />
-                    </svg>
+                    <app-icon name="Search" class="ts-network-icon" aria-hidden="true" />
                     智能搜索
                   </button>
                   <ModelControls
