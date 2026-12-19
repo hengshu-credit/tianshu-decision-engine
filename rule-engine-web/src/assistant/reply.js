@@ -135,8 +135,42 @@ function renderTokens(tokens, env) {
   return el.innerHTML
 }
 
+function normalizeMarkdownEmphasis(text) {
+  let fence = ''
+  return text
+    .split('\n')
+    .map((line) => {
+      const fenceMatch = /^\s*(`{3,}|~{3,})/.exec(line)
+      if (fenceMatch) {
+        const marker = fenceMatch[1][0]
+        if (!fence) fence = marker
+        else if (fence === marker) fence = ''
+        return line
+      }
+      if (fence) return line
+      const segments = line.split(/(`+[^`]*`+)/g)
+      return segments
+        .map((segment, index) => {
+          if (index % 2) return segment
+          return segment
+            .replace(/\*\*([\p{L}\p{N}\u3400-\u9fff][^*\n]*?)\s+\*\*(?=\S)/gu, '**$1** ')
+            .replace(/\*\*([\p{L}\p{N}\u3400-\u9fff][^*\n]*?)\s+\*\*(?!\S)/gu, '**$1**')
+            .replace(/\*\*\s+([\p{L}\p{N}\u3400-\u9fff][^*\n]*?)\*\*(?=\S)/gu, '**$1** ')
+            .replace(/\*\*\s+([\p{L}\p{N}\u3400-\u9fff][^*\n]*?)\*\*(?!\S)/gu, '**$1**')
+            .replace(/\*\*(\S[^*\n]*?)\*\*(?=[\p{L}\p{N}\u3400-\u9fff])/gu, '**$1** ')
+            .replace(/__([\p{L}\p{N}\u3400-\u9fff][^_\n]*?)\s+__(?=\S)/gu, '__$1__ ')
+            .replace(/__([\p{L}\p{N}\u3400-\u9fff][^_\n]*?)\s+__(?!\S)/gu, '__$1__')
+            .replace(/__\s+([\p{L}\p{N}\u3400-\u9fff][^_\n]*?)__(?=\S)/gu, '__$1__ ')
+            .replace(/__\s+([\p{L}\p{N}\u3400-\u9fff][^_\n]*?)__(?!\S)/gu, '__$1__')
+            .replace(/__(\S[^_\n]*?)__(?=[\p{L}\p{N}\u3400-\u9fff])/gu, '__$1__ ')
+        })
+        .join('')
+    })
+    .join('\n')
+}
+
 export function renderReply(content) {
-  const text = content.trim()
+  const text = normalizeMarkdownEmphasis(content.trim())
   if (/^(<!doctype\s+html|<html\b|<(?:body|section|article|main|div|table|style|head|img)\b)/i.test(text))
     return [{ type: 'html', text }]
   if (/^<svg\b/i.test(text)) return [{ type: 'svg', text }]

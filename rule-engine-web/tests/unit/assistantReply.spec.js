@@ -69,6 +69,26 @@ test('网页与 Mermaid 块独立分段，保留前后的 Markdown', () => {
   expect(renderReply('<svg viewBox="0 0 10 10"></svg>')[0].type).toBe('svg')
 })
 
+test('兼容强调标记闭合前的多余空格，同时保护代码内容', () => {
+  const el = render(
+    '- **示例 3： **分别传数值 `12` 和字符串 `"12"`\n\n**相邻**文字\n\n**有记录且统计为零 **、** 没有信用记录**和**查询失败**同时记录。\n\n**验证方式： **同时记录原始输入。\n\n`**代码里的标记 **`\n\n```text\n**代码块里的标记 **\n```',
+  )
+  expect(el.querySelector('li strong').textContent).toBe('示例 3：')
+  expect([...el.querySelectorAll('strong')].map((node) => node.textContent)).toEqual([
+    '示例 3：',
+    '相邻',
+    '有记录且统计为零',
+    '没有信用记录',
+    '查询失败',
+    '验证方式：',
+  ])
+  expect(el.querySelector('li code').textContent).toBe('12')
+  expect([...el.querySelectorAll('code')].find((node) => node.textContent.includes('代码里的标记')).textContent).toBe(
+    '**代码里的标记 **',
+  )
+  expect(el.querySelector('pre code').textContent).toBe('**代码块里的标记 **\n')
+})
+
 test('按供应商分组保留同名模型身份，强度仅使用本连接支持的档位', () => {
   const rows = [
     { name: 'flash', key: 'one', provider: '甲', efforts: ['low', 'high'], defaultEffort: 'low' },
