@@ -507,26 +507,23 @@
 .ts-ai-chat .ts-network-toggle:disabled { opacity: .55; cursor: not-allowed; }
 .ts-ai-chat .ts-network-toggle .el-icon { margin: 0; }
 .ts-ai-chat .ts-network-globe {
+  --network-rest-angle: 0deg;
   width: 16px;
   height: 16px;
   flex: none;
-  transform: rotate(0deg);
+  transform: rotate(var(--network-rest-angle));
+  transform-origin: center;
   transition: transform 260ms ease;
+  will-change: transform;
 }
-.ts-ai-chat .ts-network-toggle[aria-checked='true'] .ts-network-globe { transform: rotate(45deg); }
+.ts-ai-chat .ts-network-toggle[aria-checked='true'] .ts-network-globe { --network-rest-angle: 45deg; }
 .ts-ai-chat .ts-network-toggle:hover .ts-network-globe {
-  animation: ts-network-globe-hover 720ms ease-in-out;
+  animation: ts-network-globe-rock 720ms ease-in-out infinite;
 }
-@keyframes ts-network-globe-hover {
-  0% { transform: rotate(0deg); }
-  100% { transform: rotate(360deg); }
-}
-.ts-ai-chat .ts-network-toggle[aria-checked='true']:hover .ts-network-globe {
-  animation-name: ts-network-globe-selected-hover;
-}
-@keyframes ts-network-globe-selected-hover {
-  0% { transform: rotate(45deg); }
-  100% { transform: rotate(405deg); }
+@keyframes ts-network-globe-rock {
+  0% { transform: rotate(calc(var(--network-rest-angle) - 14deg)); }
+  50% { transform: rotate(calc(var(--network-rest-angle) + 14deg)); }
+  100% { transform: rotate(var(--network-rest-angle)); }
 }
 @media (prefers-reduced-motion: reduce) {
   .ts-ai-chat .ts-network-globe { animation: none !important; }
