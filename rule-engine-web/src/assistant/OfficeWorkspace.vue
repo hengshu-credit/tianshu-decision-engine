@@ -19,15 +19,19 @@
     <template v-else-if="doc">
       <div class="ts-office-document-toolbar">
         <div class="ts-office-document-identity">
+          <el-button class="ts-office-close-panel" link :disabled="!!writing" title="关闭 Office 面板" @click="minimize">
+            <app-icon name="Back" />关闭面板
+          </el-button>
           <span class="ts-office-format" :class="doc.format">{{ formats[doc.format] }}</span>
           <div class="ts-office-document-name">
             <strong :aria-label="'Office 文件名：' + doc.title">{{ doc.title }}<span>.{{ doc.format }}</span></strong>
+            <small>编辑副本 · 不会覆盖原件</small>
           </div>
-        </div>
-        <div class="ts-office-document-actions">
           <el-button class="ts-office-rename" :disabled="!!writing || expired" @click="renameDocument">
             <app-icon name="Edit" />重命名
           </el-button>
+        </div>
+        <div class="ts-office-document-actions">
           <el-button v-if="!s.archived" :disabled="!!writing || expired || !!s.controller"
             :loading="writing === 'attach'" @click="deliver('attach')">引用编辑副本</el-button>
           <el-button :disabled="!!writing || expired" :loading="writing === 'local'" @click="deliver('local')">
@@ -40,15 +44,6 @@
             :loading="writing === 'sftp'"
             @click="deliver('sftp')"
             ><app-icon name="FolderOpened" />保存到个人 SFTP</el-button
-          >
-          <el-button
-            class="ts-office-close-panel"
-            link
-            :disabled="!!writing"
-            aria-label="关闭 Office 面板"
-            title="关闭 Office 面板"
-            @click="minimize"
-            ><app-icon name="Close" aria-hidden="true" /></el-button
           >
         </div>
       </div>
@@ -436,12 +431,9 @@ defineExpose({ show, open, openFile: attached, attached })
 }
 .ts-office-close-panel {
   flex: none;
-  width: 32px;
-  height: 32px;
-  padding: 0;
-  border-radius: 7px;
-  color: var(--tianshu-text-secondary);
-  font-size: 18px;
+  margin-left: 0;
+  color: var(--tianshu-primary-text);
+  font-weight: 600;
 }
 .ts-office-close-panel:hover:not(:disabled) {
   color: var(--tianshu-primary-text);
@@ -483,6 +475,10 @@ defineExpose({ show, open, openFile: attached, attached })
 .ts-office-document-name strong span {
   color: var(--tianshu-text-tertiary);
   font-weight: 500;
+}
+.ts-office-document-name small {
+  color: var(--tianshu-text-tertiary);
+  font-size: 12px;
 }
 .ts-office-rename {
   flex: none;

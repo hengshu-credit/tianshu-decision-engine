@@ -1016,9 +1016,8 @@ const matches = computed(() => {
   if (!selecting.value && !s.text.startsWith('/')) return []
   return commands.filter(
     ([cmd]) =>
-      (selecting.value || (cmd.startsWith(s.text) && cmd !== s.text)) &&
+      (selecting.value || (cmd.startsWith(s.text) && (cmd !== s.text || cmd === '/mcp'))) &&
       (cmd !== '/skill' || s.settings.skills || librarySkills.value.length) &&
-      (cmd !== '/mcp' || mcpEntries.value.length) &&
       (!['/browser', '/terminal'].includes(cmd) || canExecute(s, cmd.slice(1))) &&
       (cmd !== '/sftp' || canRead.value),
   )
