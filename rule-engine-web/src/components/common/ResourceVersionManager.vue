@@ -67,23 +67,14 @@
             </div>
           </el-tab-pane>
           <el-tab-pane label="版本与修订" name="versions" class="workspace-table-region">
-            <el-table class="workspace-table" :data="workspace.versions || []" row-key="versionId">
-              <el-table-column label="版本" width="140"><template #default="{ row }">{{ label(row) }}</template></el-table-column>
-              <el-table-column prop="revision" label="当前修订" width="100" />
+            <el-table class="workspace-table" :data="versionRows" row-key="id">
+              <el-table-column label="版本" width="140"><template #default="{ row }">v{{ row.versionNo }}<span v-if="row.head?.latest"> · 最新</span><span v-if="row.head?.deleted || row.deleted"> · 已删除</span></template></el-table-column>
+              <el-table-column label="修订" width="100"><template #default="{ row }">修订 {{ row.revisionNo }}</template></el-table-column>
               <el-table-column prop="changeSummary" label="变更说明" min-width="200" />
               <el-table-column prop="createBy" label="发布人" width="110" />
               <el-table-column prop="createTime" label="发布时间" min-width="170" />
-              <el-table-column class-name="table-operation-column" :show-overflow-tooltip="false" label="操作" :width="operationColumnWidth(provider ? ['预览'] : ['预览', '删除版本'])"><template #default="{ row }"><el-button link @click="previewVersion(row.versionId)">预览</el-button><el-button v-if="!provider && !billing && canEdit && !row.latest && !row.deleted" link type="danger" :disabled="busy" @click="remove(row)">删除版本</el-button></template></el-table-column>
+              <el-table-column class-name="table-operation-column" :show-overflow-tooltip="false" label="操作" :width="operationColumnWidth(provider ? ['预览'] : ['预览', '删除版本'])"><template #default="{ row }"><el-button link @click="previewVersion(row.id)">预览</el-button><el-button v-if="canRemoveVersion(row)" link type="danger" :disabled="busy" @click="remove(row.head)">删除版本</el-button></template></el-table-column>
             </el-table>
-            <el-table :data="workspace.history || []" row-key="id" class="version-history workspace-table">
-              <el-table-column label="历史修订" width="170"><template #default="{ row }">v{{ row.versionNo }} · 修订 {{ row.revisionNo }}</template></el-table-column>
-              <el-table-column prop="changeSummary" label="变更说明" />
-              <el-table-column prop="createTime" label="时间" width="180" />
-              <el-table-column label="操作" :width="operationColumnWidth(['预览'])"><template #default="{ row }"><el-button link @click="previewVersion(row.id)">预览</el-button></template></el-table-column>
-            </el-table>
-          </el-tab-pane>
-          <el-tab-pane v-if="!hasLegacy && ['RULE', 'MODEL', 'EXPERIMENT'].includes(resourceType)" label="早期历史快照" name="historical">
-            <historical-version-browser v-if="visible && tab === 'historical'" ref="historical" :resource-type="resourceType" :resource-id="resourceId" :model-type="modelType" />
           </el-tab-pane>
           <el-tab-pane label="变更记录" name="events" class="workspace-table-region">
             <el-table class="workspace-table" :data="events" row-key="id"><el-table-column prop="createTime" label="时间" width="180" /><el-table-column prop="actor" label="操作人" width="120" /><el-table-column label="操作" width="130"><template #default="{ row }">{{ eventLabel(row.action) }}</template></el-table-column><el-table-column prop="comment" label="说明" /><el-table-column prop="requestId" label="审批单" width="100">
@@ -109,7 +100,6 @@ import { hasPermission } from '@/security/permissionState'
 import { resourceActionPermission } from '@/security/pickerAccess'
 import { operationColumnWidth as getOperationColumnWidth } from '@/utils/operationColumnWidth'
 import { parseMetadataResponse } from '@/utils/metadataResponse'
-import HistoricalVersionBrowser from './HistoricalVersionBrowser.vue'
 import VersionSnapshotPanel from './VersionSnapshotPanel.vue'
 
 const fields = [
@@ -126,7 +116,7 @@ const fields = [
 
 export default {
   name: 'ResourceVersionManager',
-  components: { ResourceWorkspaceDrawer, VersionSnapshotPanel, MonacoEditor, HistoricalVersionBrowser },
+  components: { ResourceWorkspaceDrawer, VersionSnapshotPanel, MonacoEditor },
   props: { modelType: { type: String, default: '' }, resourceType: { type: String, required: true }, resourceId: { type: [String, Number], required: true }, showTrigger: { type: Boolean, default: true }, hasLegacy: Boolean, provider: { type: Object, default: null } },
   emits: ['changed', 'legacy'],
   data: () => ({ drawerMounted: false, visible: false, loading: false, busy: false, sequence: 0, contextGeneration: 0, workspace: {}, events: [], error: '', selected: 'LATEST', tab: 'preview', comparison: '', editing: false, editJson: '', changeSummary: '', publishMode: 'NEW', targetVersionId: '' }),
@@ -156,6 +146,10 @@ export default {
     canReview() { return !this.provider && hasPermission('approval:view') },
     canExport() { return !this.billing && !this.provider && hasPermission('transfer:export', this.permissionScope) },
     activeVersions() { return (this.workspace.versions || []).filter(row => !row.deleted) },
+    versionRows() {
+      const heads = new Map((this.workspace.versions || []).map(row => [String(row.versionId), row]))
+      return (this.workspace.history || []).map(row => ({ ...row, head: heads.get(String(row.id)) || null }))
+    },
     writableVersions() { return this.activeVersions.filter(row => !row.status || row.status === 'ACTIVE') },
     currentDraft() { return this.selected.startsWith('d:') ? (this.workspace.drafts || []).find(row => String(row.id) === this.selected.slice(2)) : null },
     editableDraft() { return this.currentDraft?.status === 'EDITING' && (this.provider ? this.workspace.actorUserId != null && String(this.currentDraft.actorUserId) === String(this.workspace.actorUserId) : (this.workspace.actorNames || [this.workspace.actor]).includes(this.currentDraft.applicant)) },
@@ -207,9 +201,8 @@ export default {
       } catch (error) { if (sequence === this.sequence) this.error = error.message || '版本读取失败，请重试' }
       finally { if (sequence === this.sequence) this.loading = false }
     },
-    refreshVersions() {
-      return this.tab === 'historical' ? this.$refs.historical?.load(true) : this.load()
-    },
+    refreshVersions() { return this.load() },
+    canRemoveVersion(row) { return !!row?.head && !this.provider && !this.billing && this.canEdit && !row.head.latest && !row.head.deleted },
     editValueFromSnapshot() {
       try { return parseMetadataResponse(this.snapshot) } catch { return null }
     },
@@ -295,7 +288,6 @@ export default {
 .version-actions { justify-content: flex-end; margin-left: auto; }
 .version-help { color: var(--tianshu-text-secondary); line-height: 1.6; margin: 16px 0; white-space: normal; }
 .el-select { width: 256px; max-width: 100%; }
-.version-history { margin-top: 24px; }
 .version-preview-summary { margin: 16px 0; overflow-wrap: anywhere; }
 .version-edit-form :deep(.el-form-item__content) { gap: 12px; }
 .version-comparison-toolbar { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; padding: 12px 0; }

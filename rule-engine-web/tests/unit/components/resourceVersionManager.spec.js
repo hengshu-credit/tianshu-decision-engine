@@ -97,6 +97,17 @@ test('最新版读取生产指针，覆盖旧版本不改变默认预览', async
   view.unmount()
 })
 
+test('版本与修订合并为一个表格，仍保留每条修订的预览和业务版本删除能力', async () => {
+  const view = mount(); await view.vm.open(); await view.setData({ tab: 'versions' })
+  expect(view.vm.versionRows.map(row => [row.id, row.head?.versionId || null])).toEqual([['1', null], ['2', '2'], ['3', '3']])
+  expect(view.vm.canRemoveVersion(view.vm.versionRows[2])).toBe(true)
+  expect(view.vm.canRemoveVersion(view.vm.versionRows[1])).toBe(false)
+  const versionsTab = view.findAll('el-tab-pane-stub').find(tab => tab.attributes('name') === 'versions')
+  expect(versionsTab.findAll('el-table-stub')).toHaveLength(1)
+  expect(view.text()).not.toContain('早期历史快照')
+  view.unmount()
+})
+
 test('历史编辑新增草稿同时携带来源和覆盖目标的精确修订', async () => {
   const create = vi.spyOn(versions, 'createVersionDraft').mockResolvedValue({ data: { id: '9' } })
   const view = mount(); await view.vm.open(); await view.setData({ selected: 'r:1' }); view.vm.edit()
