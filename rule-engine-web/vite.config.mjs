@@ -110,6 +110,16 @@ export default defineConfig(({ mode, command }) => {
       port: Number(env.VITE_PORT || 9090),
       strictPort: true,
       proxy: {
+        ...Object.fromEntries(Array.from({ length: 10 }, (_, index) => {
+          const port = 18760 + index
+          const prefix = `/dsh-native/${port}`
+          return [prefix, {
+            target: `http://127.0.0.1:${port}`,
+            changeOrigin: false,
+            ws: true,
+            rewrite: path => path.startsWith(prefix) ? path.slice(prefix.length) || '/' : path,
+          }]
+        })),
         // MCP 同源校验和 Office WebSocket 都需要保留浏览器的 Host。
         '/api/rule/ai/': {
           target: env.VITE_DEV_PROXY || `http://localhost:${env.SERVER_PORT || 8080}`,

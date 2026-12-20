@@ -20,6 +20,7 @@ import org.springframework.web.bind.annotation.*;
 import org.springframework.web.multipart.MultipartFile;
 
 import java.io.IOException;
+import java.net.URI;
 import java.util.List;
 import java.util.Map;
 
@@ -81,7 +82,7 @@ public class AiController {
     public ApiResponse<AiNativeMarket.Page> nativePluginMarket(HttpServletRequest request) {
         var session = request.getSession(false);
         if (session == null) throw new ConsoleAccessDeniedException("登录状态无效");
-        return ApiResponse.ok(nativeMarket.open(files.owner(), session.getId()));
+        return ApiResponse.ok(nativeMarket.open(files.owner(), session.getId(), nativeOrigin(request)));
     }
 
     @PostMapping("/plugins/native/stop")
@@ -89,6 +90,22 @@ public class AiController {
         var session = request.getSession(false);
         if (session != null) nativeMarket.stop(files.owner(), session.getId());
         return ApiResponse.ok(null);
+    }
+
+    private static String nativeOrigin(HttpServletRequest request) {
+        String host = request.getHeader("X-Forwarded-Host");
+        if (host == null || host.isBlank()) host = request.getHeader("Host");
+        if (host == null || host.isBlank()) host = request.getServerName();
+        String scheme = request.getHeader("X-Forwarded-Proto");
+        if (!"http".equalsIgnoreCase(scheme) && !"https".equalsIgnoreCase(scheme)) scheme = request.getScheme();
+        try {
+            URI origin = URI.create(scheme + "://" + host);
+            if (origin.getAuthority() == null || origin.getUserInfo() != null || origin.getPath() != null
+                    && !origin.getPath().isBlank() && !"/".equals(origin.getPath())) return "";
+            return origin.getScheme() + "://" + origin.getRawAuthority();
+        } catch (IllegalArgumentException ignored) {
+            return "";
+        }
     }
 
     @PostMapping("/plugins")

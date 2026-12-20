@@ -4,18 +4,20 @@
 
 ## 本地 Docker
 
-本地 Compose 为 server 发布 `18760-18769` 端口。原生页面按账户 ID 选择端口，账户 1 使用 `18761`。`TIANSHU_DSH_NATIVE_BIND_HOST` 需要指向 server 容器可访问的具体地址，`TIANSHU_DSH_NATIVE_PUBLIC_ORIGIN` 留空时返回宿主机回环地址。
+本地 Compose 为 server 发布 `18760-18769` 端口。原生页面按账户 ID 选择端口，账户 1 使用 `18761`。`TIANSHU_DSH_NATIVE_BIND_HOST` 留空时会自动选择容器的非回环 IPv4 地址。
 
 ## 生产远程访问
 
-生产环境需要让浏览器能够访问官方 Web 地址。建议为原生 Web 端口配置 HTTPS 反向代理，并在 server 环境中设置：
+正式 Compose 和 Nginx 已内置 `/dsh-native/<port>/` 同源转发，天枢接口会根据当前请求自动生成这个地址。生产部署不需要再填写端口或公网地址，远程客户端直接复用天枢的 HTTPS 域名。
+
+如果部署使用了自定义网关，也可以显式指定官方 Web 的公网根地址：
 
 ```text
 TIANSHU_DSH_NATIVE_BIND_HOST=<server 容器内可绑定的具体 IPv4>
 TIANSHU_DSH_NATIVE_PUBLIC_ORIGIN=https://dsh-web.example.com:{port}
 ```
 
-反向代理需要把 `18760-18769` 的每个端口转发到 server 容器的对应端口，同时允许 HTTP、WebSocket 和较大的静态资源响应。`{port}` 会由后端替换成当前账户的原生 Web 端口。代理域名必须能从远程客户端访问，不能使用 `127.0.0.1`。
+显式公网根地址适用于独立域名代理。自定义网关需要把 `18760-18769` 的每个端口转发到 server 容器的对应端口，同时允许 HTTP、WebSocket 和较大的静态资源响应。`{port}` 会由后端替换成当前账户的原生 Web 端口。代理域名必须能从远程客户端访问，不能使用 `127.0.0.1`。
 
 ## 验收范围
 

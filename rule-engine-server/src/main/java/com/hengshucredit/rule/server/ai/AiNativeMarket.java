@@ -7,6 +7,7 @@ import java.io.BufferedReader;
 import java.io.IOException;
 import java.io.InputStreamReader;
 import java.net.InetAddress;
+import java.net.NetworkInterface;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -19,6 +20,7 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
@@ -47,11 +49,13 @@ public final class AiNativeMarket {
     private static final class NativeProcess {
         final Process process;
         final String url;
+        final String origin;
         volatile long lastUsed = System.nanoTime();
 
-        NativeProcess(Process process, String url) {
+        NativeProcess(Process process, String url, String origin) {
             this.process = process;
             this.url = url;
+            this.origin = origin;
         }
     }
 
@@ -72,9 +76,14 @@ public final class AiNativeMarket {
     }
 
     public synchronized Page open(long user, String session) {
+        return open(user, session, "");
+    }
+
+    public synchronized Page open(long user, String session, String requestedOrigin) {
         if (session == null || session.isBlank()) throw new IllegalArgumentException("登录状态无效");
+        String effectiveOrigin = publicOrigin.isBlank() ? normalizeOrigin(requestedOrigin) : publicOrigin;
         NativeProcess current = processes.get(user);
-        if (current != null && current.process.isAlive()) {
+        if (current != null && current.process.isAlive() && Objects.equals(current.origin, effectiveOrigin)) {
             current.lastUsed = System.nanoTime();
             return new Page(current.url);
         }
@@ -83,7 +92,7 @@ public final class AiNativeMarket {
             Path home = runtime.profileHome(user);
             secureDirectory(home);
             ensureMarketInstalled(home);
-            NativeProcess started = start(home, user);
+            NativeProcess started = start(home, user, effectiveOrigin);
             processes.put(user, started);
             return new Page(started.url);
         } catch (IOException | InterruptedException failure) {
@@ -108,11 +117,11 @@ public final class AiNativeMarket {
             throw new IllegalStateException("dsh-market 安装失败：" + tail(result.output()));
     }
 
-    private NativeProcess start(Path home, long user) throws IOException, InterruptedException {
+    private NativeProcess start(Path home, long user, String origin) throws IOException, InterruptedException {
         int port = nativePort(user);
         var args = new ArrayList<String>(List.of("web", "--no-open", "--host", nativeBindHost(), "--port", String.valueOf(port)));
-        String advertised = publicOriginFor(port);
-        if (!publicOrigin.isBlank()) {
+        String advertised = publicOriginFor(port, origin);
+        if (!advertised.isBlank()) {
             args.add("--public-url");
             args.add(advertised);
             URI authority = URI.create(advertised);
@@ -129,7 +138,7 @@ public final class AiNativeMarket {
         outputReader.start();
         try {
             String url = ready.get(START_TIMEOUT.toMillis(), TimeUnit.MILLISECONDS);
-            return new NativeProcess(process, publicUrl(url, port));
+            return new NativeProcess(process, publicUrl(url, port, advertised), origin);
         } catch (java.util.concurrent.TimeoutException failure) {
             destroy(process);
             throw new IllegalStateException("dsh web 启动超时");
@@ -214,22 +223,55 @@ public final class AiNativeMarket {
         String configured = System.getenv("TIANSHU_DSH_NATIVE_BIND_HOST");
         if (configured != null && !configured.isBlank()) return configured.strip();
         try {
+            String selected = null;
+            var interfaces = NetworkInterface.getNetworkInterfaces();
+            while (interfaces.hasMoreElements()) {
+                var network = interfaces.nextElement();
+                if (!network.isUp() || network.isLoopback()) continue;
+                var addresses = network.getInetAddresses();
+                while (addresses.hasMoreElements()) {
+                    var address = addresses.nextElement();
+                    if (address instanceof java.net.Inet4Address && !address.isLoopbackAddress())
+                        selected = address.getHostAddress();
+                }
+            }
+            if (selected != null) return selected;
             return InetAddress.getLocalHost().getHostAddress();
         } catch (IOException ignored) {
             return "127.0.0.1";
         }
     }
 
-    private String publicUrl(String readyUrl, int port) {
+    private String publicUrl(String readyUrl, int port, String advertised) {
         int query = readyUrl.indexOf('?');
-        String base = publicOriginFor(port);
+        String base = advertised;
         if (base.isBlank()) base = "http://127.0.0.1:" + port;
         return base + (query < 0 ? "" : readyUrl.substring(query));
     }
 
-    private String publicOriginFor(int port) {
-        if (publicOrigin.isBlank()) return "";
-        return publicOrigin.replace("{port}", String.valueOf(port)).replaceAll("/+$", "");
+    private static String normalizeOrigin(String origin) {
+        if (origin == null || origin.isBlank()) return "";
+        try {
+            URI parsed = URI.create(origin.strip());
+            if (!("http".equalsIgnoreCase(parsed.getScheme()) || "https".equalsIgnoreCase(parsed.getScheme()))
+                    || parsed.getAuthority() == null || parsed.getUserInfo() != null
+                    || (parsed.getPath() != null && !parsed.getPath().isBlank() && !"/".equals(parsed.getPath()))
+                    || parsed.getQuery() != null || parsed.getFragment() != null) return "";
+            return parsed.getScheme() + "://" + parsed.getRawAuthority();
+        } catch (IllegalArgumentException ignored) {
+            return "";
+        }
+    }
+
+    private static String withTrailingSlash(String value) {
+        String normalized = value.replaceAll("/+$", "");
+        return normalized + "/";
+    }
+
+    private String publicOriginFor(int port, String requestedOrigin) {
+        if (!publicOrigin.isBlank()) return withTrailingSlash(publicOrigin.replace("{port}", String.valueOf(port)));
+        if (requestedOrigin == null || requestedOrigin.isBlank()) return "";
+        return withTrailingSlash(requestedOrigin) + "dsh-native/" + port + "/";
     }
 
     private Path ensurePnpm(Path home) throws IOException, InterruptedException {
