@@ -1,5 +1,5 @@
 <template>
-  <section class="ts-official-ai" :class="{ 'is-full': full }" aria-label="DeepSeek Harness Web">
+  <section class="ts-official-ai" :class="{ 'is-full': full, 'has-state': loading || error }" aria-label="DeepSeek Harness Web">
     <header v-if="!full" class="ts-official-ai-toolbar">
       <strong>DeepSeek Harness Web</strong>
       <div>
@@ -69,11 +69,12 @@ onBeforeUnmount(() => {
 
 <style scoped>
 .ts-official-ai { display: flex; flex-direction: column; width: 100%; height: 100%; min-height: 0; background: var(--tianshu-bg-surface); }
+.ts-official-ai.has-state { height: auto; min-height: 320px; }
 .ts-official-ai-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex: none; padding: 10px 14px; border-bottom: 1px solid var(--tianshu-border-subtle); }
 .ts-official-ai-toolbar > div, .ts-official-ai-actions { display: flex; gap: 8px; }
 .ts-official-ai-toolbar button, .ts-official-ai-actions button { border: 1px solid var(--tianshu-border-subtle); border-radius: 8px; padding: 6px 10px; color: inherit; background: var(--tianshu-bg-surface); cursor: pointer; }
 .ts-official-ai-frame { width: 100%; height: 100%; min-height: 0; flex: 1 1 auto; border: 0; background: var(--tianshu-bg-surface); }
-.ts-official-ai-state { display: flex; flex: 1; min-height: 260px; flex-direction: column; align-items: center; justify-content: center; gap: 9px; padding: 24px; text-align: center; }
+.ts-official-ai-state { display: flex; flex: none; min-height: 260px; flex-direction: column; align-items: center; justify-content: center; gap: 9px; padding: 24px; text-align: center; }
 .ts-official-ai-state small { max-width: 560px; color: var(--tianshu-text-secondary); line-height: 1.6; }
 .ts-official-ai-error { color: var(--tianshu-danger-text); }
 .ts-official-ai-actions { margin-top: 6px; }
