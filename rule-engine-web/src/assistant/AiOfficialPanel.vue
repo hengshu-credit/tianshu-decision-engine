@@ -8,8 +8,8 @@
       </div>
     </header>
     <div v-if="loading" class="ts-official-ai-state" role="status">
-      <strong>正在启动官方 DeepSeek Harness Web…</strong>
-      <small>首次启动会为当前账户准备 dsh-market 原生 profile，之后复用官方页面和交互。</small>
+      <strong>正在连接官方 DeepSeek Harness Web…</strong>
+      <small>首次打开会为当前账户准备 dsh-market 原生 profile，之后复用同一运行进程。</small>
     </div>
     <div v-else-if="error" class="ts-official-ai-state ts-official-ai-error" role="alert">
       <strong>官方 DeepSeek Harness Web 暂时不可用</strong>
@@ -31,8 +31,8 @@
 </template>
 
 <script setup>
-import { onBeforeUnmount, onMounted, ref } from 'vue'
-import { aiNativePluginMarket, stopAiNativePluginMarket } from '@/api/assistant'
+import { onMounted, ref } from 'vue'
+import { aiNativePluginMarket } from '@/api/assistant'
 
 const props = defineProps({ full: Boolean, fallbackOnError: Boolean })
 const emit = defineEmits(['close', 'unavailable'])
@@ -61,10 +61,9 @@ function openNative() {
   window.open(nativeUrl.value, '_blank', 'noopener,noreferrer')
 }
 
+// 面板的销毁只代表页面视图关闭。原生 Harness 进程由服务端按账户复用并在空闲超时后清理，
+// 这里不能把关闭面板误当成停止服务，否则下一次打开会重新安装/启动 dsh-market。
 onMounted(loadNative)
-onBeforeUnmount(() => {
-  stopAiNativePluginMarket().catch(() => {})
-})
 </script>
 
 <style scoped>

@@ -10,11 +10,12 @@
     <TianshuAiLogo /> AI 助手
   </button>
   <Teleport
-    v-if="s.drawer && allowed() && route.name !== 'AiWorkbench'"
+    v-if="allowed() && shell && workspace"
     :to="stacked ? workspace : shell"
     defer
   >
     <aside
+      v-show="s.drawer && route.name !== 'AiWorkbench'"
       :class="{ 'is-stacked': stacked }"
       :style="paneStyle"
       :inert="s.picking"
@@ -35,7 +36,7 @@
         @dblclick="setSize(stacked ? 370 : 460)"
         @keydown="resizeKey"
       ></div>
-      <AiPanel @close="s.drawer = false" />
+      <AiPanel v-if="panelMounted" @close="s.drawer = false" />
     </aside>
   </Teleport>
   <Teleport to="body">
@@ -65,7 +66,8 @@ const trigger = ref(),
   workspace = ref()
 const available = ref(1200),
   roomHeight = ref(800),
-  panelHeight = ref(370)
+  panelHeight = ref(370),
+  panelMounted = ref(false)
 const stacked = computed(() => available.value < 740)
 const minimum = computed(() => (stacked.value ? Math.min(280, Math.floor(roomHeight.value * 0.5)) : 320))
 const maximum = computed(() =>
@@ -121,7 +123,8 @@ function resizeKey(e) {
 }
 watch(
   () => s.drawer,
-  async () => {
+  async (opened) => {
+    if (opened) panelMounted.value = true
     await nextTick()
     window.dispatchEvent(new Event('resize'))
   },
