@@ -6,6 +6,11 @@ import org.springframework.stereotype.Service;
 import java.io.BufferedReader;
 import java.io.IOException;
 import java.io.InputStreamReader;
+import java.net.InetAddress;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -31,9 +36,12 @@ public final class AiNativeMarket {
     private static final Duration INSTALL_TIMEOUT = Duration.ofMinutes(3);
     private static final Duration START_TIMEOUT = Duration.ofSeconds(45);
     private static final long IDLE_NANOS = TimeUnit.MINUTES.toNanos(30);
+    private static final int NATIVE_PORT_BASE = 18_760;
+    private static final String PNPM_VERSION = "11.25.0";
+    private static final URI PNPM_ARCHIVE = URI.create("https://registry.npmjs.org/pnpm/-/pnpm-" + PNPM_VERSION + ".tgz");
+    private static final HttpClient HTTP = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(15)).build();
 
     public record Page(String url) {}
-    private record Key(long user, String session) {}
     private record ProcessResult(int exitCode, String output) {}
 
     private static final class NativeProcess {
@@ -48,7 +56,7 @@ public final class AiNativeMarket {
     }
 
     private final AiRuntime runtime;
-    private final Map<Key, NativeProcess> processes = new ConcurrentHashMap<>();
+    private final Map<Long, NativeProcess> processes = new ConcurrentHashMap<>();
     private final ScheduledExecutorService cleaner = Executors.newSingleThreadScheduledExecutor(task -> {
         var thread = new Thread(task, "ai-native-market-cleanup");
         thread.setDaemon(true);
@@ -62,19 +70,18 @@ public final class AiNativeMarket {
 
     public synchronized Page open(long user, String session) {
         if (session == null || session.isBlank()) throw new IllegalArgumentException("登录状态无效");
-        Key key = new Key(user, session);
-        NativeProcess current = processes.get(key);
+        NativeProcess current = processes.get(user);
         if (current != null && current.process.isAlive()) {
             current.lastUsed = System.nanoTime();
             return new Page(current.url);
         }
-        stop(key);
+        stop(user);
         try {
             Path home = runtime.profileHome(user);
             secureDirectory(home);
             ensureMarketInstalled(home);
-            NativeProcess started = start(home);
-            processes.put(key, started);
+            NativeProcess started = start(home, user);
+            processes.put(user, started);
             return new Page(started.url);
         } catch (IOException | InterruptedException failure) {
             if (failure instanceof InterruptedException) Thread.currentThread().interrupt();
@@ -84,7 +91,7 @@ public final class AiNativeMarket {
 
     public synchronized void stop(long user, String session) {
         if (session == null || session.isBlank()) return;
-        stop(new Key(user, session));
+        stop(user);
     }
 
     private void ensureMarketInstalled(Path home) throws IOException, InterruptedException {
@@ -98,8 +105,9 @@ public final class AiNativeMarket {
             throw new IllegalStateException("dsh-market 安装失败：" + tail(result.output()));
     }
 
-    private NativeProcess start(Path home) throws IOException, InterruptedException {
-        ProcessBuilder builder = createCommand(home, List.of("web", "--no-open", "--host", "127.0.0.1", "--port", "0"));
+    private NativeProcess start(Path home, long user) throws IOException, InterruptedException {
+        int port = nativePort(user);
+        ProcessBuilder builder = createCommand(home, List.of("web", "--no-open", "--host", nativeBindHost(), "--port", String.valueOf(port)));
         Process process = builder.start();
         CompletableFuture<String> ready = new CompletableFuture<>();
         Thread outputReader = new Thread(() -> readOutput(process, ready), "ai-native-market-output");
@@ -107,7 +115,7 @@ public final class AiNativeMarket {
         outputReader.start();
         try {
             String url = ready.get(START_TIMEOUT.toMillis(), TimeUnit.MILLISECONDS);
-            return new NativeProcess(process, url);
+            return new NativeProcess(process, publicUrl(url, port));
         } catch (java.util.concurrent.TimeoutException failure) {
             destroy(process);
             throw new IllegalStateException("dsh web 启动超时");
@@ -148,8 +156,9 @@ public final class AiNativeMarket {
         return new ProcessResult(process.exitValue(), output);
     }
 
-    private ProcessBuilder createCommand(Path home, List<String> args) {
+    private ProcessBuilder createCommand(Path home, List<String> args) throws IOException, InterruptedException {
         Path cli = runtime.dshCliEntry();
+        Path bundledPnpmBin = ensurePnpm(home);
         var command = new ArrayList<String>();
         command.add(runtime.nodeCommand());
         command.add(cli.toString());
@@ -175,8 +184,88 @@ public final class AiNativeMarket {
         environment.put("TEMP", temp.toString());
         environment.put("TMPDIR", temp.toString());
         environment.put("DO_NOT_TRACK", "1");
+        if (bundledPnpmBin != null) {
+            String separator = System.getProperty("os.name", "").toLowerCase(java.util.Locale.ROOT).contains("win") ? ";" : ":";
+            environment.put("PATH", bundledPnpmBin + separator + pathOrEmpty(path));
+        }
         builder.redirectErrorStream(true);
         return builder;
+    }
+
+    private static int nativePort(long user) {
+        return NATIVE_PORT_BASE + Math.floorMod(user, 10);
+    }
+
+    private static String nativeBindHost() {
+        String configured = System.getenv("TIANSHU_DSH_NATIVE_BIND_HOST");
+        if (configured != null && !configured.isBlank()) return configured.strip();
+        try {
+            return InetAddress.getLocalHost().getHostAddress();
+        } catch (IOException ignored) {
+            return "127.0.0.1";
+        }
+    }
+
+    private static String publicUrl(String readyUrl, int port) {
+        int query = readyUrl.indexOf('?');
+        return "http://127.0.0.1:" + port + (query < 0 ? "" : readyUrl.substring(query));
+    }
+
+    private Path ensurePnpm(Path home) throws IOException, InterruptedException {
+        if (hasPnpm()) return null;
+        Path root = home.resolve("tmp/pnpm-runtime");
+        Path entry = root.resolve("package/bin/pnpm.cjs");
+        Path bin = root.resolve("bin");
+        Path wrapper = bin.resolve("pnpm");
+        if (!Files.isRegularFile(entry) || !Files.isRegularFile(wrapper)) {
+            Files.createDirectories(root);
+            var request = HttpRequest.newBuilder(PNPM_ARCHIVE).timeout(Duration.ofMinutes(2))
+                    .header("Accept", "application/octet-stream").GET().build();
+            var response = HTTP.send(request, HttpResponse.BodyHandlers.ofByteArray());
+            if (response.statusCode() != 200) throw new IOException("无法下载 pnpm 运行时 HTTP " + response.statusCode());
+            Path archive = root.resolve("pnpm.tgz");
+            Files.write(archive, response.body());
+            Process extractor = new ProcessBuilder("tar", "-xzf", archive.toString(), "-C", root.toString())
+                    .redirectErrorStream(true).start();
+            if (!extractor.waitFor(60, TimeUnit.SECONDS) || extractor.exitValue() != 0) {
+                destroy(extractor);
+                throw new IOException("无法解压 pnpm 运行时");
+            }
+            Files.createDirectories(bin);
+            Files.writeString(wrapper, "#!/bin/sh\nexec " + shellQuote(runtime.nodeCommand()) + " "
+                    + shellQuote(entry.toString()) + " \"$@\"\n", StandardCharsets.UTF_8);
+            try {
+                Files.setPosixFilePermissions(wrapper, Set.of(
+                        PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_WRITE, PosixFilePermission.OWNER_EXECUTE,
+                        PosixFilePermission.GROUP_READ, PosixFilePermission.GROUP_EXECUTE,
+                        PosixFilePermission.OTHERS_READ, PosixFilePermission.OTHERS_EXECUTE));
+            } catch (UnsupportedOperationException ignored) {
+                // Windows uses the node command directly when pnpm is already installed.
+            }
+        }
+        if (!Files.isRegularFile(entry) || !Files.isRegularFile(wrapper))
+            throw new IOException("pnpm 运行时文件不完整");
+        return bin;
+    }
+
+    private static boolean hasPnpm() {
+        try {
+            Process process = new ProcessBuilder("pnpm", "--version").redirectErrorStream(true).start();
+            boolean completed = process.waitFor(5, TimeUnit.SECONDS);
+            if (!completed) destroy(process);
+            return completed && process.exitValue() == 0;
+        } catch (IOException | InterruptedException failure) {
+            if (failure instanceof InterruptedException) Thread.currentThread().interrupt();
+            return false;
+        }
+    }
+
+    private static String pathOrEmpty(String path) {
+        return path == null ? "" : path;
+    }
+
+    private static String shellQuote(String value) {
+        return "'" + value.replace("'", "'\\''") + "'";
     }
 
     private static void copyEnvironment(Map<String, String> environment, String name, String value) {
@@ -195,13 +284,13 @@ public final class AiNativeMarket {
 
     private synchronized void collect() {
         long now = System.nanoTime();
-        processes.forEach((key, value) -> {
-            if (!value.process.isAlive() || now - value.lastUsed > IDLE_NANOS) stop(key);
+        processes.forEach((user, value) -> {
+            if (!value.process.isAlive() || now - value.lastUsed > IDLE_NANOS) stop(user);
         });
     }
 
-    private void stop(Key key) {
-        NativeProcess current = processes.remove(key);
+    private void stop(long user) {
+        NativeProcess current = processes.remove(user);
         if (current != null) destroy(current.process);
     }
 
