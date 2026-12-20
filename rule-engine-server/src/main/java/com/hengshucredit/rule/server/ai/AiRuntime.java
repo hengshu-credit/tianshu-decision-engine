@@ -8,6 +8,7 @@ import org.springframework.stereotype.Service;
 import java.io.BufferedReader;
 import java.io.BufferedWriter;
 import java.io.IOException;
+import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.AccessDeniedException;
 import java.nio.file.FileVisitResult;
@@ -101,6 +102,28 @@ public final class AiRuntime {
         if (cli == null || !Files.isRegularFile(cli))
             throw new IllegalArgumentException("未部署 DeepSeek Harness CLI，请检查 AI 运行时依赖");
         return cli;
+    }
+
+    Path nativeSettingsModule() {
+        Path runtimeRoot = entry.toAbsolutePath().normalize().getParent();
+        if (runtimeRoot != null && "src".equalsIgnoreCase(String.valueOf(runtimeRoot.getFileName())))
+            runtimeRoot = runtimeRoot.getParent();
+        return runtimeRoot == null ? null : runtimeRoot.resolve("src/nativeSettingsController.mjs");
+    }
+
+    Path nativeSettingsControllerDependency() {
+        Path runtimeRoot = entry.toAbsolutePath().normalize().getParent();
+        if (runtimeRoot != null && "src".equalsIgnoreCase(String.valueOf(runtimeRoot.getFileName())))
+            runtimeRoot = runtimeRoot.getParent();
+        return runtimeRoot == null ? null
+                : runtimeRoot.resolve("node_modules/@deepseek-ai/dsh-api-settings-controller/lib/index.js");
+    }
+
+    String nativeSettingsModuleSource() throws IOException {
+        try (InputStream input = AiRuntime.class.getResourceAsStream("/ai/native-settings-controller.mjs")) {
+            if (input == null) throw new IOException("未打包 Harness 设置适配模块");
+            return new String(input.readAllBytes(), StandardCharsets.UTF_8);
+        }
     }
 
     private static void secureDirectory(Path path) throws IOException {

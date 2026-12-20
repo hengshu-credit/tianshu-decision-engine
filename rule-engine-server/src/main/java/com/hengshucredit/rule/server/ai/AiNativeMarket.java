@@ -119,7 +119,9 @@ public final class AiNativeMarket {
 
     private NativeProcess start(Path home, long user, String origin) throws IOException, InterruptedException {
         int port = nativePort(user);
-        var args = new ArrayList<String>(List.of("web", "--no-open", "--host", nativeBindHost(), "--port", String.valueOf(port)));
+        Path settingsPatch = ensureNativeSettingsPatch(home);
+        var args = new ArrayList<String>(List.of("web", "--patch", settingsPatch.toString(), "--no-open", "--host",
+                nativeBindHost(), "--port", String.valueOf(port)));
         String advertised = publicOriginFor(port, origin);
         if (!advertised.isBlank()) {
             args.add("--public-url");
@@ -207,6 +209,7 @@ public final class AiNativeMarket {
         environment.put("TEMP", temp.toString());
         environment.put("TMPDIR", temp.toString());
         environment.put("DO_NOT_TRACK", "1");
+        environment.put("TIANSHU_DSH_NATIVE_HEADLESS", "1");
         if (bundledPnpmBin != null) {
             String separator = System.getProperty("os.name", "").toLowerCase(java.util.Locale.ROOT).contains("win") ? ";" : ":";
             environment.put("PATH", bundledPnpmBin + separator + pathOrEmpty(path));
@@ -247,6 +250,41 @@ public final class AiNativeMarket {
         String base = advertised;
         if (base.isBlank()) base = "http://127.0.0.1:" + port;
         return base + (query < 0 ? "" : readyUrl.substring(query));
+    }
+
+    /**
+     * Hide the upstream native-editor action in the headless server profile.
+     * The overlay is launcher-scoped, so the user's editable profile remains
+     * untouched and the official settings page keeps all other sections.
+     */
+    private Path ensureNativeSettingsPatch(Path home) throws IOException {
+        Path module = runtime.nativeSettingsModule();
+        if (module == null || !Files.isRegularFile(module)) {
+            Path dependency = runtime.nativeSettingsControllerDependency();
+            if (dependency == null || !Files.isRegularFile(dependency))
+                throw new IOException("未部署 Harness 设置控制器依赖");
+            module = home.resolve("tmp/tianshu-native-settings-controller.mjs");
+            String source = runtime.nativeSettingsModuleSource()
+                    .replace("__TIANSHU_SETTINGS_CONTROLLER__", dependency.toUri().toString());
+            if (!source.equals(Files.exists(module) ? Files.readString(module, StandardCharsets.UTF_8) : ""))
+                Files.writeString(module, source, StandardCharsets.UTF_8);
+        }
+        Path patch = home.resolve("tmp/tianshu-native-settings.patch.yml");
+        Files.createDirectories(patch.getParent());
+        String name = module.toUri().toString().replace("'", "''");
+        String content = "- id: settings-controller\n"
+                + "  disabled: true\n"
+                + "- insert:\n"
+                + "    - id: tianshu-settings-controller\n"
+                + "      name: '" + name + "'\n";
+        if (!content.equals(Files.exists(patch) ? Files.readString(patch, StandardCharsets.UTF_8) : ""))
+            Files.writeString(patch, content, StandardCharsets.UTF_8);
+        try {
+            Files.setPosixFilePermissions(patch, Set.of(PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_WRITE));
+        } catch (UnsupportedOperationException ignored) {
+            // Windows ACLs are inherited from the application data directory.
+        }
+        return patch;
     }
 
     private static String normalizeOrigin(String origin) {
