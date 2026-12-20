@@ -6,6 +6,107 @@ window.__ModuleLoader__.load({
     const { useEffect, useState } = React
     const channel = 'tianshu-dsh-context'
     const pending = new Map()
+    const themeStorageKey = 'tianshu:dsh-context:theme'
+    const styleStorageKey = 'tianshu:dsh-context:style'
+    const themes = {
+      tianshu: {
+        label: '天枢蓝',
+        vars: {
+          '--dsw-alias-brand-primary': '#3b5ccc',
+          '--dsw-alias-state-business-primary': '#3b5ccc',
+          '--dsw-alias-button-info-fill': '#3b5ccc',
+          '--dsw-alias-button-info-hover': '#2f4bb0',
+          '--dsw-alias-bg-base': '#f5f7fb',
+          '--dsw-alias-bg-layer-1': '#ffffff',
+          '--dsw-alias-bg-layer-2': '#eef2fb',
+          '--dsw-alias-label-primary': '#17233d',
+          '--dsw-alias-label-secondary': '#5d6b85',
+          '--dsw-alias-border-l1': '#d9e1f0',
+          '--dsw-alias-interactive-bg-hover': '#e8eefc',
+        },
+      },
+      graphite: {
+        label: '石墨灰',
+        vars: {
+          '--dsw-alias-brand-primary': '#475569',
+          '--dsw-alias-state-business-primary': '#475569',
+          '--dsw-alias-button-info-fill': '#475569',
+          '--dsw-alias-button-info-hover': '#334155',
+          '--dsw-alias-bg-base': '#f6f7f9',
+          '--dsw-alias-bg-layer-1': '#ffffff',
+          '--dsw-alias-bg-layer-2': '#eef0f3',
+          '--dsw-alias-label-primary': '#1f2937',
+          '--dsw-alias-label-secondary': '#64748b',
+          '--dsw-alias-border-l1': '#d7dce4',
+          '--dsw-alias-interactive-bg-hover': '#e8ebf0',
+        },
+      },
+      emerald: {
+        label: '青绿色',
+        vars: {
+          '--dsw-alias-brand-primary': '#0f8a72',
+          '--dsw-alias-state-business-primary': '#0f8a72',
+          '--dsw-alias-button-info-fill': '#0f8a72',
+          '--dsw-alias-button-info-hover': '#0b6b59',
+          '--dsw-alias-bg-base': '#f3faf8',
+          '--dsw-alias-bg-layer-1': '#ffffff',
+          '--dsw-alias-bg-layer-2': '#e8f5f1',
+          '--dsw-alias-label-primary': '#12342e',
+          '--dsw-alias-label-secondary': '#55756d',
+          '--dsw-alias-border-l1': '#cfe8e1',
+          '--dsw-alias-interactive-bg-hover': '#def1eb',
+        },
+      },
+    }
+    const themeKeys = Object.keys(themes.tianshu.vars)
+
+    function applyTheme(name) {
+      const theme = themes[name] || themes.tianshu
+      for (const key of themeKeys) document.documentElement.style.removeProperty(key)
+      for (const [key, value] of Object.entries(theme.vars)) document.documentElement.style.setProperty(key, value)
+      document.documentElement.dataset.tianshuDshTheme = name in themes ? name : 'tianshu'
+      try { localStorage.setItem(themeStorageKey, name in themes ? name : 'tianshu') } catch { /* 当前浏览器不允许持久化时仍保持本次会话。 */ }
+      return name in themes ? name : 'tianshu'
+    }
+
+    function applyUiStyle(compact) {
+      document.documentElement.classList.toggle('tianshu-dsh-compact', compact)
+      try { localStorage.setItem(styleStorageKey, compact ? 'compact' : 'comfortable') } catch { /* 仅影响本次会话。 */ }
+    }
+
+    function installUiCustomization() {
+      let theme = 'tianshu'
+      let compact = false
+      try {
+        theme = localStorage.getItem(themeStorageKey) || theme
+        compact = localStorage.getItem(styleStorageKey) === 'compact'
+      } catch { /* 使用默认主题。 */ }
+      applyTheme(theme)
+      applyUiStyle(compact)
+      const style = document.createElement('style')
+      style.id = 'tianshu-dsh-context-style'
+      style.textContent = `
+        html.tianshu-dsh-context [aria-label*="反馈"],
+        html.tianshu-dsh-context [aria-label*="feedback" i],
+        html.tianshu-dsh-context [title*="反馈"],
+        html.tianshu-dsh-context [title*="feedback" i],
+        html.tianshu-dsh-context [data-testid*="feedback" i] { display: none !important; }
+        html.tianshu-dsh-context [data-composer-card] { border-color: var(--dsw-alias-border-l1) !important; }
+        html.tianshu-dsh-context .tianshu-context-dialog { font-size: 13px; }
+        html.tianshu-dsh-compact { --dsh-composer-card-max-width: 880px; --dsh-composer-text-max-height: 180px; }
+      `
+      document.head.append(style)
+      document.documentElement.classList.add('tianshu-dsh-context')
+      const hideFeedback = () => {
+        document.querySelectorAll('button,[role="button"]').forEach((element) => {
+          const text = [element.getAttribute('aria-label'), element.getAttribute('title'), element.textContent]
+            .filter(Boolean).join(' ')
+          if (/反馈|feedback/i.test(text)) element.style.setProperty('display', 'none', 'important')
+        })
+      }
+      hideFeedback()
+      new MutationObserver(hideFeedback).observe(document.body, { childList: true, subtree: true })
+    }
 
     function requestHost(type, sessionId, payload = {}) {
       const requestId = crypto.randomUUID()
@@ -115,10 +216,54 @@ window.__ModuleLoader__.load({
       ])
     }
 
+    function ThemeDialog({ theme, compact, onTheme, onCompact, onClose }) {
+      return h('div', {
+        className: 'tianshu-context-dialog',
+        role: 'dialog',
+        'aria-label': '天枢助手外观设置',
+        style: {
+          position: 'fixed',
+          zIndex: 1000,
+          right: '16px',
+          bottom: '72px',
+          width: '300px',
+          padding: '16px',
+          border: '1px solid var(--dsw-alias-border-l1, #ddd)',
+          borderRadius: '14px',
+          color: 'var(--dsw-alias-label-primary, #17233d)',
+          background: 'var(--dsw-alias-bg-layer-1, #fff)',
+          boxShadow: '0 16px 48px rgb(0 0 0 / 20%)',
+        },
+      }, [
+        h('div', { key: 'title', style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px' } }, [
+          h('strong', { key: 'label' }, '天枢 AI 外观与功能'),
+          h('button', { key: 'close', type: 'button', 'aria-label': '关闭外观设置', onClick: onClose, style: { border: 0, background: 'transparent', cursor: 'pointer', color: 'inherit', fontSize: '18px' } }, '×'),
+        ]),
+        h('div', { key: 'themes', style: { display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '8px' } }, Object.entries(themes).map(([key, item]) => h('button', {
+          key,
+          type: 'button',
+          'aria-pressed': theme === key,
+          onClick: () => onTheme(key),
+          style: { border: theme === key ? '2px solid var(--dsw-alias-brand-primary)' : '1px solid var(--dsw-alias-border-l1)', borderRadius: '8px', padding: '8px 4px', color: 'inherit', background: item.vars['--dsw-alias-bg-layer-2'], cursor: 'pointer', font: 'inherit' },
+        }, item.label))),
+        h('label', { key: 'compact', style: { display: 'flex', alignItems: 'center', gap: '8px', marginTop: '14px', cursor: 'pointer' } }, [
+          h('input', { type: 'checkbox', checked: compact, onChange: (event) => onCompact(event.target.checked) }),
+          h('span', '紧凑对话框和输入区'),
+        ]),
+        h('p', { key: 'hint', style: { margin: '12px 0 0', color: 'var(--dsw-alias-label-secondary)', lineHeight: '1.5' } }, '已隐藏左下角反馈入口，主题和样式只作用于当前 DSH Web 页面。'),
+      ])
+    }
+
     function TianshuContextControls({ sessionId, inputActions }) {
       const [busy, setBusy] = useState('')
       const [menu, setMenu] = useState(null)
-      useEffect(() => () => setMenu(null), [])
+      const [dialogOpen, setDialogOpen] = useState(false)
+      const [theme, setTheme] = useState(() => {
+        try { return localStorage.getItem(themeStorageKey) || 'tianshu' } catch { return 'tianshu' }
+      })
+      const [compact, setCompact] = useState(() => {
+        try { return localStorage.getItem(styleStorageKey) === 'compact' } catch { return false }
+      })
 
       async function pick() {
         if (busy) return
@@ -149,18 +294,30 @@ window.__ModuleLoader__.load({
           notice(inputActions, '当前对话正在发送，不能加入新的页面引用。', 'error')
       }
 
+      function changeTheme(name) {
+        setTheme(applyTheme(name))
+      }
+
+      function changeCompact(value) {
+        setCompact(Boolean(value))
+        applyUiStyle(Boolean(value))
+      }
+
       return h('div', {
         style: { position: 'relative', display: 'flex', alignItems: 'center', gap: '4px' },
       }, [
         h(ContextButton, { label: '🎯 点选元素', title: '进入天枢页面点选或框选，并引用实际业务数据', disabled: Boolean(busy), onClick: pick }),
         h(ContextButton, { label: '🔗 引用页面', title: '选择当前或已打开的天枢业务页面', disabled: Boolean(busy), onClick: openPages }),
+        h(ContextButton, { label: '🎨 天枢主题', title: '调整天枢 AI 配色、对话框和输入区样式', disabled: Boolean(busy), onClick: () => setDialogOpen(true) }),
         menu ? h(PageMenu, { pages: menu, onPick: choosePage, onClose: () => setMenu(null) }) : null,
+        dialogOpen ? h(ThemeDialog, { theme, compact, onTheme: changeTheme, onCompact: changeCompact, onClose: () => setDialogOpen(false) }) : null,
       ])
     }
 
     return {
       inject: ['slots'],
       apply(ctx) {
+        installUiCustomization()
         ctx.slots.inject('conversation.input.left', () => ctx.slots.register({
           name: 'conversation.input.left',
           id: 'dsh-tianshu-context',
