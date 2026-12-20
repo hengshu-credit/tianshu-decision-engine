@@ -50,3 +50,28 @@ test('会话输入支持粘贴截图和文档并沿用附件提交链路', async
   await expect(page.locator('.answer')).toContainText('已读取剪贴板附件')
   harness.assertClean()
 })
+
+test('同名剪贴板附件可以重复添加并分别提交', async ({ page }) => {
+  const harness = await open(page)
+  const input = page.getByLabel('输入 AI 消息')
+  await input.evaluate((element) => {
+    const bytes = Uint8Array.from(atob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/pZsAAAAASUVORK5CYII='), (char) => char.charCodeAt(0))
+    const first = new File([bytes], '截图.png', { type: 'image/png' })
+    const second = new File([bytes, Uint8Array.of(1)], '截图.png', { type: 'image/png' })
+    const transfer = new DataTransfer()
+    transfer.items.add(first)
+    transfer.items.add(second)
+    element.dispatchEvent(new ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData: transfer }))
+  })
+
+  await expect(page.locator('.ts-compose-file-tag')).toHaveCount(2)
+  await expect(page.locator('.ts-compose-file-tag')).toContainText(['截图.png', '截图-2.png'])
+
+  await input.fill('请分别分析两张截图')
+  const request = page.waitForRequest((current) => current.url().endsWith('/api/rule/ai/chat'))
+  await page.getByRole('button', { name: '发送', exact: true }).click()
+  const body = (await request).postDataBuffer().toString('utf8')
+  expect(body).toContain('截图.png')
+  expect(body).toContain('截图-2.png')
+  harness.assertClean()
+})

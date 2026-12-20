@@ -792,7 +792,13 @@
 import { computed, defineAsyncComponent, ref, nextTick, onMounted, watch, onBeforeUnmount } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { attachmentFormats, attachmentError, clipboardAttachments, clipboardFileItems } from './attachments'
+import {
+  attachmentFormats,
+  attachmentError,
+  clipboardAttachments,
+  clipboardFileItems,
+  normalizeAttachments,
+} from './attachments'
 import AiSftpPicker from './AiSftpPicker.vue'
 import { useStore } from 'vuex'
 import TianshuAiLogo from '@/components/common/TianshuAiLogo.vue'
@@ -1073,9 +1079,11 @@ async function copyFileContent(file) {
   }
 }
 function addFileToChat(file) {
-  const problem = attachmentError([...s.files, file])
+  if (s.files.includes(file)) return ElMessage.success('文件已添加到聊天')
+  const [normalized] = normalizeAttachments([file], s.files.map((item) => item.name))
+  const problem = attachmentError([...s.files, normalized])
   if (problem) return ElMessage.warning(problem)
-  if (!s.files.includes(file)) s.files.push(file)
+  s.files.push(normalized)
   ElMessage.success('文件已添加到聊天')
 }
 function openRightSidebarFile(file) {
@@ -1631,13 +1639,14 @@ function remove(i) {
 }
 function add(items) {
   const before = new Set(s.files)
-  const all = [...s.files, ...items]
+  const normalized = normalizeAttachments(items, s.files.map((file) => file.name))
+  const all = [...s.files, ...normalized]
   const error = attachmentError(all)
   if (error) {
     ElMessage.warning(error)
     return 0
   }
-  const pdfs = items.filter((item) => /\.pdf$/i.test(item.name))
+  const pdfs = normalized.filter((item) => /\.pdf$/i.test(item.name))
   s.files = all.filter((item) => !/\.pdf$/i.test(item.name))
   mode.value = ''
   if (pdfs.length) office.value.attached(pdfs[0])

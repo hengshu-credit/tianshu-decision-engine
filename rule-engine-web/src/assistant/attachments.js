@@ -41,6 +41,30 @@ function uniqueName(name, used) {
   return candidate
 }
 
+/** 为同一轮中的附件分配可区分的文件名，允许内容相同或不同的文件重复添加。 */
+export function uniqueAttachmentName(name, usedNames = []) {
+  const used = usedNames instanceof Set ? usedNames : new Set(usedNames || [])
+  const value = String(name || '').trim() || '粘贴文件'
+  return uniqueName(value, used)
+}
+
+/** 复制附件元数据并同步更新本地 File 的文件名。 */
+export function renameAttachment(item, name) {
+  if (!item || item.name === name) return item
+  const file = item.file ? asNamedFile(item.file, name) : item.file
+  return { ...item, name, ...(file ? { file, size: file.size } : {}) }
+}
+
+/** 为本地、剪贴板和 SFTP 入口统一分配本轮唯一文件名。 */
+export function normalizeAttachments(items, existingNames = []) {
+  const used = new Set(existingNames || [])
+  return (Array.isArray(items) ? items : []).map((item) => {
+    const name = uniqueAttachmentName(item?.name, used)
+    used.add(name)
+    return renameAttachment(item, name)
+  })
+}
+
 function clipboardCandidates(data) {
   const found = []
   const seen = new Set()
@@ -130,7 +154,7 @@ export async function clipboardAttachments(data, existingNames = []) {
         continue
       }
     }
-    if (!sourceName || sourceName.toLowerCase() === 'blob') name = uniqueName(file.name, used)
+    name = uniqueName(name, used)
     used.add(name)
     if (file.name !== name) file = asNamedFile(file, name)
     files.push({ name, size: file.size, file })
@@ -142,7 +166,6 @@ export function attachmentError(files) {
   if (files.some((f) => !f.size)) return '不能引用空文件'
   if (files.length > 6 || files.reduce((n, f) => n + f.size, 0) > 10485760)
     return '每次最多 6 个附件，总计不超过 10 MiB'
-  if (new Set(files.map((f) => f.name)).size !== files.length) return '请勿添加同名附件'
   if (files.filter((f) => /\.pdf$/i.test(f.name)).length > 1) return '请每次选择一份 PDF 进行预览'
   return ''
 }

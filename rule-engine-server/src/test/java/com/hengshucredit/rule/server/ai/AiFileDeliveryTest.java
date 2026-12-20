@@ -133,7 +133,12 @@ public class AiFileDeliveryTest {
             var checks = new AtomicInteger();
             String mode = "workspace-write";
             assertThrows(IllegalArgumentException.class, () -> files.collectForTurn(List.of(csv, bad), List.of(), mode, checks::incrementAndGet));
-            assertThrows(IllegalArgumentException.class, () -> files.collectForTurn(List.of(csv, csv), List.of(), mode, checks::incrementAndGet));
+            var duplicateCsv = new MockMultipartFile("files", "字段.csv", "text/csv", "评分,1\r\n".getBytes(StandardCharsets.UTF_8));
+            var duplicateNames = files.collectForTurn(List.of(csv, duplicateCsv), List.of(), "read-only", checks::incrementAndGet);
+            assertEquals(List.of("字段.csv", "字段-2.csv"), duplicateNames.attachments().stream().map(AiFiles.Attachment::name).toList());
+            assertEquals("评分,0\r\n", duplicateNames.attachments().get(0).content());
+            assertEquals("评分,1\r\n", duplicateNames.attachments().get(1).content());
+            assertEquals(List.of("READ_ONLY", "READ_ONLY"), duplicateNames.uploads().stream().map(AiFiles.Delivery::status).toList());
             assertEquals("READ_ONLY", files.collectForTurn(List.of(csv), List.of(), "read-only", checks::incrementAndGet).uploads().get(0).status());
             assertTrue(files.list().isEmpty());
             var data = new java.io.ByteArrayOutputStream();

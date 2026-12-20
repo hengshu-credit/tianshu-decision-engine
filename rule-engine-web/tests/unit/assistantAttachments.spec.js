@@ -1,4 +1,4 @@
-import { clipboardAttachments, clipboardFileItems } from '@/assistant/attachments'
+import { attachmentError, clipboardAttachments, clipboardFileItems } from '@/assistant/attachments'
 
 function clipboardData(files) {
   return {
@@ -31,6 +31,22 @@ test('多次粘贴无文件名截图时保持附件名称唯一', async () => {
   const result = await clipboardAttachments(clipboardData(images), ['粘贴图片.png'])
 
   expect(result.files.map((file) => file.name)).toEqual(['粘贴图片-2.png', '粘贴图片-3.png'])
+})
+
+test('粘贴同名文件时保留每份内容并自动区分文件名', async () => {
+  const files = [
+    new File(['第一份'], '截图.png', { type: 'image/png' }),
+    new File(['第二份'], '截图.png', { type: 'image/png' }),
+    new File(['第一份'], '截图.png', { type: 'image/png' }),
+  ]
+  const result = await clipboardAttachments(clipboardData(files))
+
+  expect(result.rejected).toEqual([])
+  expect(result.files.map((file) => file.name)).toEqual(['截图.png', '截图-2.png', '截图-3.png'])
+  await expect(result.files[0].file.text()).resolves.toBe('第一份')
+  await expect(result.files[1].file.text()).resolves.toBe('第二份')
+  await expect(result.files[2].file.text()).resolves.toBe('第一份')
+  expect(attachmentError(result.files)).toBe('')
 })
 
 test('剪贴板中的不支持类型不会绕过附件边界', async () => {

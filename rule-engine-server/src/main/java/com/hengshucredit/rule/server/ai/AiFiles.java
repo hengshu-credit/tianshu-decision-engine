@@ -184,26 +184,46 @@ public final class AiFiles {
         int remaining = MAX_BYTES;
         var attachments = new ArrayList<Attachment>();
         var originals = new ArrayList<byte[]>();
+        Set<String> names = new HashSet<>();
         for (var file : uploaded) {
             byte[] bytes = UploadSecurity.read(file, remaining);
             remaining -= bytes.length;
-            attachments.add(parse(file.getOriginalFilename(), bytes));
+            String name = uniqueName(file.getOriginalFilename(), names);
+            attachments.add(parse(name, bytes));
             originals.add(bytes);
         }
         for (var ref : selected) {
             byte[] bytes = read(ref, remaining);
             remaining -= bytes.length;
-            attachments.add(parse(ref.filename(), bytes));
+            String name = ref.filename();
+            if (!names.add(name)) throw new IllegalArgumentException("本次附件存在重名文件，请重新选择");
+            attachments.add(parse(name, bytes));
         }
-        Set<String> names = new HashSet<>();
-        for (var item : attachments)
-            if (!names.add(item.name())) throw new IllegalArgumentException("本次附件存在重名文件，请重新选择");
         // 全批校验通过后留存原字节，避免把解析出的表格文本或图片 Base64 当作原件。
         var uploads = new ArrayList<Delivery>();
         for (int i = 0; i < originals.size(); i++) {
             uploads.add(retainUpload(attachments.get(i).name(), originals.get(i), mode, recheck));
         }
         return new Collected(attachments, List.copyOf(uploads));
+    }
+
+    /** 同名附件保留各自内容，并在传给模型前用稳定后缀区分文件名。 */
+    private static String uniqueName(String name, Set<String> used) {
+        if (used.add(name)) return name;
+        int dot = name.lastIndexOf('.');
+        String base = dot > 0 ? name.substring(0, dot) : name;
+        String suffix = dot > 0 ? name.substring(dot) : "";
+        for (int index = 2; ; index++) {
+            String indexSuffix = "-" + index;
+            String candidate = base + indexSuffix + suffix;
+            if (candidate.length() > 255) {
+                int maxBase = 255 - indexSuffix.length() - suffix.length();
+                if (maxBase <= 0) throw new IllegalArgumentException("附件文件名过长");
+                base = base.substring(0, Math.min(base.length(), maxBase));
+                candidate = base + indexSuffix + suffix;
+            }
+            if (used.add(candidate)) return candidate;
+        }
     }
 
     private static boolean validName(String name) {
