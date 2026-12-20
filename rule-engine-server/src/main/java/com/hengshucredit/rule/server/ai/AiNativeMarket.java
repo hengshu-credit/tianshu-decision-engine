@@ -56,6 +56,7 @@ public final class AiNativeMarket {
     }
 
     private final AiRuntime runtime;
+    private final String publicOrigin;
     private final Map<Long, NativeProcess> processes = new ConcurrentHashMap<>();
     private final ScheduledExecutorService cleaner = Executors.newSingleThreadScheduledExecutor(task -> {
         var thread = new Thread(task, "ai-native-market-cleanup");
@@ -63,8 +64,10 @@ public final class AiNativeMarket {
         return thread;
     });
 
-    public AiNativeMarket(AiRuntime runtime) {
+    public AiNativeMarket(AiRuntime runtime,
+                          @org.springframework.beans.factory.annotation.Value("${TIANSHU_DSH_NATIVE_PUBLIC_ORIGIN:}") String publicOrigin) {
         this.runtime = runtime;
+        this.publicOrigin = publicOrigin == null ? "" : publicOrigin.strip();
         cleaner.scheduleWithFixedDelay(this::collect, 1, 1, TimeUnit.MINUTES);
     }
 
@@ -107,7 +110,18 @@ public final class AiNativeMarket {
 
     private NativeProcess start(Path home, long user) throws IOException, InterruptedException {
         int port = nativePort(user);
-        ProcessBuilder builder = createCommand(home, List.of("web", "--no-open", "--host", nativeBindHost(), "--port", String.valueOf(port)));
+        var args = new ArrayList<String>(List.of("web", "--no-open", "--host", nativeBindHost(), "--port", String.valueOf(port)));
+        String advertised = publicOriginFor(port);
+        if (!publicOrigin.isBlank()) {
+            args.add("--public-url");
+            args.add(advertised);
+            URI authority = URI.create(advertised);
+            if (authority.getAuthority() != null && !authority.getAuthority().isBlank()) {
+                args.add("--trusted-host");
+                args.add(authority.getAuthority());
+            }
+        }
+        ProcessBuilder builder = createCommand(home, args);
         Process process = builder.start();
         CompletableFuture<String> ready = new CompletableFuture<>();
         Thread outputReader = new Thread(() -> readOutput(process, ready), "ai-native-market-output");
@@ -206,9 +220,16 @@ public final class AiNativeMarket {
         }
     }
 
-    private static String publicUrl(String readyUrl, int port) {
+    private String publicUrl(String readyUrl, int port) {
         int query = readyUrl.indexOf('?');
-        return "http://127.0.0.1:" + port + (query < 0 ? "" : readyUrl.substring(query));
+        String base = publicOriginFor(port);
+        if (base.isBlank()) base = "http://127.0.0.1:" + port;
+        return base + (query < 0 ? "" : readyUrl.substring(query));
+    }
+
+    private String publicOriginFor(int port) {
+        if (publicOrigin.isBlank()) return "";
+        return publicOrigin.replace("{port}", String.valueOf(port)).replaceAll("/+$", "");
     }
 
     private Path ensurePnpm(Path home) throws IOException, InterruptedException {
