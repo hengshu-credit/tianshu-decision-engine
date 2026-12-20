@@ -25,6 +25,16 @@ export function officeImport(item, settings = {}) {
   return request.post(root + '/import', body, options)
 }
 export const officeClose = (id) => request.delete(root + '/' + id, { inlineError: true })
+export function officeCloseKeepalive(id) {
+  const url = '/api' + root + '/' + encodeURIComponent(id)
+  try {
+    return fetch(url, { method: 'DELETE', credentials: 'include', keepalive: true })
+  } catch {
+    return Promise.resolve()
+  }
+}
+export const officeSessions = () => request.get(root + '/sessions', { inlineError: true })
+export const officeCloseAll = () => request.delete(root + '/sessions', { inlineError: true })
 export const officeActive = (id) => request.get(root + '/' + id + '/active', { inlineError: true })
 export const officeSave = (id, name) => request.post(root + '/' + id + '/sftp', { name }, options)
 export const officeDownload = (id) =>

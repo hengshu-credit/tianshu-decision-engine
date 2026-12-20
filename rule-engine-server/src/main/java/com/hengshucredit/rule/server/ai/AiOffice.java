@@ -13,12 +13,14 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
 import org.springframework.stereotype.Service;
 import org.springframework.session.SessionRepository;
@@ -26,6 +28,7 @@ import org.springframework.session.SessionRepository;
 /** 每份主线都在独立进程与私有临时目录中。唯一允许的进程指令为导出和关闭。 */
 @Service
 final class AiOffice {
+    private static final long ORPHAN_LEASE_SECONDS = 180;
     private static final ObjectMapper JSON = new ObjectMapper();
     private final AiRuntime runtime;
     private final AiFiles files;
@@ -71,6 +74,7 @@ final class AiOffice {
         volatile long used = System.nanoTime();
         volatile int port;
         String fileKey;
+        volatile ScheduledFuture<?> lease;
 
         Draft(Identity owner, Info info, Path root, Process process, int maxBytes, int cleanupMinutes) {
             this.owner = owner;
@@ -96,6 +100,7 @@ final class AiOffice {
         }
 
         void close() {
+            if (lease != null) lease.cancel(false);
             var children = process.descendants().toList();
             try {
                 writer.write("close\n");
@@ -152,6 +157,7 @@ final class AiOffice {
             if (port < 1 || port > 65535 || !key.matches("[a-zA-Z0-9_-]{1,1024}")) throw new IOException();
             draft.fileKey = key;
             draft.port = port;
+            touch(draft);
             return draft.info;
         } catch (IOException e) {
             release(draft);
@@ -166,8 +172,36 @@ final class AiOffice {
         var draft = drafts.get(id);
         if (draft == null || draft.port == 0 || !owner.equals(draft.owner) || !draft.process.isAlive())
             throw new ConsoleAccessDeniedException("文档不可访问或已过期，请重新打开");
-        draft.used = System.nanoTime();
+        touch(draft);
         return draft;
+    }
+
+    private void touch(Draft draft) {
+        draft.used = System.nanoTime();
+        var previous = draft.lease;
+        if (previous != null) previous.cancel(false);
+        draft.lease = timer.schedule(() -> release(draft), ORPHAN_LEASE_SECONDS, TimeUnit.SECONDS);
+    }
+
+    List<Info> active(HttpServletRequest request) {
+        long user = identity(request).user;
+        return drafts.values().stream()
+                .filter(d -> d.owner.user == user && d.process.isAlive())
+                .map(d -> d.info)
+                .sorted(java.util.Comparator.comparing(Info::title, String.CASE_INSENSITIVE_ORDER))
+                .toList();
+    }
+
+    int closeAll(HttpServletRequest request) {
+        long user = identity(request).user;
+        int closed = 0;
+        for (var draft : drafts.values()) {
+            if (draft.owner.user == user) {
+                release(draft);
+                closed++;
+            }
+        }
+        return closed;
     }
 
     String fileKey(HttpServletRequest request, String id) {

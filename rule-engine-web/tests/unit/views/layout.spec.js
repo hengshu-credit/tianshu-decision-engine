@@ -58,13 +58,14 @@ describe('Layout — 菜单与路由归属', () => {
     expect(SIDEBAR_MENUS).toHaveLength(21)
     expect(new Set(SIDEBAR_MENUS.map(item => item.index)).size).toBe(21)
     expect(new Set(SIDEBAR_MENUS.map(item => item.icon)).size).toBe(21)
-    expect(SIDEBAR_MENUS[0].permission).toBe('')
+    expect(SIDEBAR_MENUS[0].index).toBe('/ai')
+    expect(SIDEBAR_MENUS[1].index).toBe('/dashboard')
   })
 
   test('菜单使用确认后的语义图标映射', () => {
     expect(SIDEBAR_MENUS).toEqual([
-      { index: '/dashboard', label: '数据看板', icon: 'DataAnalysis', permission: '' },
       { index: '/ai', label: 'AI 工作台', icon: 'TianshuAi', permission: 'account:ai-use' },
+      { index: '/dashboard', label: '数据看板', icon: 'DataAnalysis', permission: '' },
       { index: '/project', label: '项目管理', icon: 'FolderOpened', permission: ['project:view', 'institution-auth:view'] },
       { index: '/rule', label: '规则管理', icon: 'Operation', permission: 'rule:view' },
       { index: '/variable', label: '变量管理', icon: 'Collection', permission: ['variable:view', 'builtin-variable:view', 'object:view', 'builtin-object:view', 'constant:view', 'builtin-constant:view', 'validation:view', 'builtin-validation:view', 'mock:view', 'builtin-mock:view'] },

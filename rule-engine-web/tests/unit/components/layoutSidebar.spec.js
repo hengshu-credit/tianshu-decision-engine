@@ -49,7 +49,8 @@ describe('LayoutSidebar', () => {
     const wrapper = mountSidebar({ compact: true, width: 64 })
     const items = wrapper.findAll('.sidebar-menu__item')
 
-    expect(items.at(0).attributes('title')).toBe('数据看板')
+    expect(items.at(0).attributes('title')).toBe('AI 工作台')
+    expect(items.at(1).attributes('title')).toBe('数据看板')
     expect(wrapper.find('[data-menu-path="/billing"]').attributes('title')).toBe('账单管理')
     expect(wrapper.find('[data-menu-path="/ledger"]').attributes('title')).toBe('台账记录')
     wrapper.unmount()

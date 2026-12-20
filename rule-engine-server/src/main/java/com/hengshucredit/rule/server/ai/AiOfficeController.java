@@ -37,6 +37,8 @@ public class AiOfficeController {
 
     public record Opened(String id, String format, String title, String fileKey, AiFiles.Delivery delivery) {}
 
+    public record Closed(int count) {}
+
     @PostMapping(value="/import", consumes="multipart/form-data")
     public ApiResponse<Opened> open(@RequestParam(required=false) MultipartFile file,
                                           @RequestParam(defaultValue="read-only") String permissionMode,
@@ -101,6 +103,16 @@ public class AiOfficeController {
     public ApiResponse<Void> close(@PathVariable String id, HttpServletRequest request) {
         office.release(office.get(request, id));
         return ApiResponse.ok(null);
+    }
+
+    @GetMapping("/sessions")
+    public ApiResponse<List<AiOffice.Info>> sessions(HttpServletRequest request) {
+        return ApiResponse.ok(office.active(request));
+    }
+
+    @DeleteMapping("/sessions")
+    public ApiResponse<Closed> closeSessions(HttpServletRequest request) {
+        return ApiResponse.ok(new Closed(office.closeAll(request)));
     }
 
     @GetMapping("/{id}/active")

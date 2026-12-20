@@ -28,7 +28,7 @@ test('输入框的 @ 路径可直接引用个人、项目和外部 SFTP 文件',
   const input = page.getByLabel('输入 AI 消息')
   await input.fill('@')
   await expect(page.getByRole('listbox', { name: '文件引用' })).toContainText('个人 SFTP')
-  await page.getByRole('option', { name: /@\/ai\// }).click()
+  await input.press('Tab')
   await expect(input).toHaveValue('@/ai/')
   await input.fill('核对 @/ai/personal.tsv @/project/12/project.tsv @/sftp/42/external.tsv')
   await page.getByRole('button', { name: '发送', exact: true }).click()

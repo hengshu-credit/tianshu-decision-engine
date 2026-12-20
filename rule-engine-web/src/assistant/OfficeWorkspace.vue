@@ -17,52 +17,115 @@
   >
     <PdfPreview v-if="pdf" :file="pdf.file" :name="pdf.name" allow-quote @quote="quote" />
     <template v-else-if="doc">
-      <div class="ts-office-document-toolbar">
-        <div class="ts-office-document-identity">
-          <el-button class="ts-office-close-panel" link :disabled="!!writing" title="关闭 Office 面板" @click="minimize">
-            <app-icon name="Back" />关闭面板
-          </el-button>
-          <span class="ts-office-format" :class="doc.format">{{ formats[doc.format] }}</span>
-          <div class="ts-office-document-name">
-            <strong :aria-label="'Office 文件名：' + doc.title">{{ doc.title }}<span>.{{ doc.format }}</span></strong>
-            <small>编辑副本 · 不会覆盖原件</small>
+      <div v-if="editorNoticeVisible" class="ts-office-editor-notice-row">
+        <el-alert
+          class="ts-office-editor-notice"
+          :title="editorNotice"
+          :type="editorNoticeType"
+          show-icon
+          closable
+          @close="editorNoticeVisible = false"
+        />
+        <el-button v-if="expired" class="ts-office-reopen" type="primary" @click="reopenExpiredDocument">
+          重新打开
+        </el-button>
+      </div>
+      <div class="ts-office-document-layout" :class="{ 'has-session-panel': sessionManagerVisible }">
+        <aside v-if="sessionManagerVisible" class="ts-office-document-panel" aria-labelledby="office-side-session-title">
+          <div class="ts-office-panel-heading">
+            <div>
+              <strong id="office-side-session-title">已打开文档</strong>
+              <span>{{ activeSessions.length }} / 6</span>
+            </div>
+            <el-button link @click="sessionManagerVisible = false">收起</el-button>
           </div>
-          <el-button class="ts-office-rename" :disabled="!!writing || expired" @click="renameDocument">
-            <app-icon name="Edit" />重命名
-          </el-button>
-        </div>
-        <div class="ts-office-document-actions">
-          <el-button v-if="!s.archived" :disabled="!!writing || expired || !!s.controller"
-            :loading="writing === 'attach'" @click="deliver('attach')">引用编辑副本</el-button>
-          <el-button :disabled="!!writing || expired" :loading="writing === 'local'" @click="deliver('local')">
-            <app-icon name="Download" />下载到本地
-          </el-button>
-          <el-button
-            v-if="canWrite"
-            type="primary"
-            :disabled="!!writing || expired"
-            :loading="writing === 'sftp'"
-            @click="deliver('sftp')"
-            ><app-icon name="FolderOpened" />保存到个人 SFTP</el-button
-          >
-        </div>
+          <div class="ts-office-session-actions ts-office-panel-actions">
+            <el-button link :disabled="sessionsLoading" @click="loadSessions">刷新</el-button>
+            <el-button
+              v-if="activeSessions.length"
+              link
+              type="danger"
+              :disabled="sessionsLoading"
+              @click="closeAllDocuments"
+            >
+              一键关闭全部
+            </el-button>
+          </div>
+          <p v-if="sessionsLoading" class="ts-office-note">正在读取文档会话…</p>
+          <p v-else-if="!activeSessions.length" class="ts-office-note">暂无占用中的 Office 文档。</p>
+          <div v-else class="ts-office-session-list">
+            <div v-for="item in activeSessions" :key="item.id" class="ts-office-session-item">
+              <button
+                v-if="s.documents.some((currentDocument) => currentDocument.id === item.id)"
+                type="button"
+                @click="open(item.id)"
+              >
+                {{ item.title }}.{{ item.format }}
+              </button>
+              <span v-else>{{ item.title }}.{{ item.format }}</span>
+              <small>{{ s.documents.some((currentDocument) => currentDocument.id === item.id) ? '当前会话' : '其他页面会话' }}</small>
+            </div>
+          </div>
+          <p class="ts-office-note ts-office-panel-hint">面板与编辑区并排显示，切换文档不会覆盖当前页面。</p>
+        </aside>
+        <section class="ts-office-editor-pane">
+          <div ref="editorStage" class="ts-office-editor-stage">
+            <div class="ts-office-editor-header">
+            <div class="ts-office-engine-meta">
+              <span class="ts-office-engine-icon"><app-icon name="Document" /></span>
+              <strong>天枢文档</strong>
+              <span>当前版本</span>
+              <em>可编辑</em>
+            </div>
+            <div class="ts-office-document-toolbar">
+              <div class="ts-office-document-identity">
+                <span class="ts-office-format" :class="doc.format">{{ formats[doc.format] }}</span>
+                <div class="ts-office-document-name">
+                  <strong :aria-label="'Office 文件名：' + doc.title">{{ doc.title }}<span>.{{ doc.format }}</span></strong>
+                </div>
+              </div>
+              <div class="ts-office-document-actions">
+                <el-button class="ts-office-rename" :disabled="!!writing || expired" @click="renameDocument">
+                  <app-icon name="Edit" />重命名
+                </el-button>
+                <el-button v-if="!s.archived" :disabled="!!writing || expired || !!s.controller"
+                  :loading="writing === 'attach'" @click="deliver('attach')">引用编辑副本</el-button>
+                <el-button :disabled="!!writing || expired" :loading="writing === 'local'" @click="deliver('local')">
+                  <app-icon name="Download" />下载到本地
+                </el-button>
+                <el-button
+                  v-if="canWrite"
+                  type="primary"
+                  :disabled="!!writing || expired"
+                  :loading="writing === 'sftp'"
+                  @click="deliver('sftp')"
+                  ><app-icon name="FolderOpened" />保存到个人 SFTP</el-button
+                >
+                <el-button :disabled="!!writing" @click="show">{{ sessionManagerVisible ? '收起管理' : '文档管理' }}</el-button>
+                <el-button
+                  class="ts-office-close-panel"
+                  link
+                  :disabled="!!writing"
+                  aria-label="关闭 Office 面板"
+                  title="关闭 Office 面板"
+                  @click="minimize"
+                  ><app-icon name="Close" aria-hidden="true" /></el-button
+                >
+              </div>
+            </div>
+            </div>
+            <iframe
+              v-if="!expired && viewer"
+              :key="doc.id"
+              ref="frame"
+              :src="viewer"
+              title="Univer Office 编辑器"
+              referrerpolicy="no-referrer"
+              @load="syncViewerLayout"
+            />
+          </div>
+        </section>
       </div>
-      <div class="ts-office-note" :class="{ warn: !!error }" role="status">
-        {{
-          error ||
-          receipt ||
-          (doc.delivery && fileStatus(doc) + '。编辑仅修改临时副本。') ||
-          '正在编辑临时副本。完成输入后请按 Enter 或点击空白处，待同步完成再导出。不会覆盖原件。'
-        }}
-      </div>
-      <iframe
-        v-if="!expired && viewer"
-        :key="doc.id"
-        ref="frame"
-        :src="viewer"
-        title="Univer Office 编辑器"
-        referrerpolicy="no-referrer"
-      />
     </template>
     <template v-else>
       <p class="ts-office-help">打开已有的 Office 文件进行预览与编辑，或查看 PDF。</p>
@@ -81,6 +144,41 @@
         />
       </div>
       <p class="ts-office-note">支持 XLSX、DOCX、PPTX 编辑及 PDF 只读预览，每个文件不超过 {{ officeMaxMiB(s.settings) }} MiB。</p>
+      <section class="ts-office-session-manager" aria-labelledby="office-session-title">
+        <div class="ts-office-session-heading">
+          <div>
+            <strong id="office-session-title">已打开文档</strong>
+            <span>{{ activeSessions.length }} / 6</span>
+          </div>
+          <div class="ts-office-session-actions">
+            <el-button link :disabled="sessionsLoading" @click="loadSessions">刷新</el-button>
+            <el-button
+              v-if="activeSessions.length"
+              link
+              type="danger"
+              :disabled="sessionsLoading"
+              @click="closeAllDocuments"
+            >
+              一键关闭全部
+            </el-button>
+          </div>
+        </div>
+        <p v-if="sessionsLoading" class="ts-office-note">正在读取文档会话…</p>
+        <p v-else-if="!activeSessions.length" class="ts-office-note">暂无占用中的 Office 文档。</p>
+        <div v-else class="ts-office-session-list">
+          <div v-for="item in activeSessions" :key="item.id" class="ts-office-session-item">
+            <button
+              v-if="s.documents.some((doc) => doc.id === item.id)"
+              type="button"
+              @click="open(item.id)"
+            >
+              {{ item.title }}.{{ item.format }}
+            </button>
+            <span v-else>{{ item.title }}.{{ item.format }}</span>
+            <small>{{ s.documents.some((doc) => doc.id === item.id) ? '当前会话' : '其他页面会话' }}</small>
+          </div>
+        </div>
+      </section>
       <h4 v-if="s.documents.length">本次会话的文档</h4>
       <div v-for="item in s.documents" :key="item.id" class="ts-office-row">
         <button class="ts-office-file" type="button" @click="open(item.id)">
@@ -99,7 +197,16 @@
 <script setup>
 import { computed, ref, watch, onMounted, onBeforeUnmount, nextTick, defineAsyncComponent } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { retainPdf, sftpPdf, officeActive, officeClose, officeDownload, officeSave } from '@/api/aiOffice'
+import {
+  retainPdf,
+  sftpPdf,
+  officeActive,
+  officeClose,
+  officeCloseAll,
+  officeDownload,
+  officeSave,
+  officeSessions,
+} from '@/api/aiOffice'
 import { allowed, assistant } from './session'
 import { addOffice, formats, canName, isOffice, officeMaxBytes, officeMaxMiB, officeCleanupMinutes } from './office'
 import { attachmentError } from './attachments'
@@ -112,16 +219,35 @@ const emit = defineEmits(['compose', 'sftp'])
 const s = assistant()
 const upload = ref()
 const frame = ref()
+const editorStage = ref()
 const writing = ref('')
 const error = ref('')
+const connectionError = ref('')
 const expired = ref(false)
 const receipt = ref('')
+const activeSessions = ref([])
+const sessionsLoading = ref(false)
+const sessionManagerVisible = ref(false)
+const editorNoticeVisible = ref(true)
 const doc = computed(() => s.documents.find((d) => d.id === s.officeId))
+const editorNotice = computed(() => {
+  if (error.value) return error.value
+  if (connectionError.value) return connectionError.value
+  if (receipt.value) return receipt.value
+  if (doc.value?.delivery) {
+    const status = fileStatus(doc.value)
+    if (status) return status + '。编辑仅修改临时副本。'
+  }
+  return '正在编辑临时副本。完成输入后请按 Enter 或点击空白处，待同步完成再导出。不会覆盖原件。'
+})
+const editorNoticeType = computed(() => (error.value || connectionError.value ? 'warning' : receipt.value ? 'success' : 'info'))
 const viewer = computed(() => {
   if (!doc.value?.fileKey) return ''
   return '/api/rule/ai/office/' + doc.value.id + '/viewer?file=' + encodeURIComponent(doc.value.fileKey) + '&lang=zh-CN'
 })
 let disposed = false
+let viewerResizeObserver
+let viewerMutationObserver
 function current() {
   return !disposed && allowed() && s === assistant()
 }
@@ -138,15 +264,63 @@ function handleViewerMessage(event) {
   const message = String(data.message || '').trim()
   if (message) ElMessage({ message, type: level, grouping: true, showClose: true })
 }
+function viewerSidebarElement(document) {
+  const toggle = [...document.querySelectorAll('button')].find((button) => /侧边栏/.test(button.getAttribute('aria-label') || ''))
+  if (!toggle) return null
+  if (/展开侧边栏/.test(toggle.getAttribute('aria-label') || '')) return null
+  let node = toggle.parentElement
+  let candidate = null
+  while (node && node !== document.body) {
+    const rect = node.getBoundingClientRect()
+    if (rect.height > 240 && rect.width <= 520) candidate = node
+    node = node.parentElement
+  }
+  return candidate
+}
+function syncViewerLayout() {
+  const document = frame.value?.contentDocument
+  if (!document || !editorStage.value) return
+  viewerResizeObserver?.disconnect()
+  viewerMutationObserver?.disconnect()
+  const update = () => {
+    const sidebar = viewerSidebarElement(document)
+    const width = sidebar?.getBoundingClientRect().width
+    if (Number.isFinite(width)) {
+      editorStage.value.style.setProperty('--ts-office-viewer-sidebar-width', Math.min(520, Math.max(0, Math.round(width))) + 'px')
+    } else if ([...document.querySelectorAll('button')].some((button) => /展开侧边栏/.test(button.getAttribute('aria-label') || ''))) {
+      editorStage.value.style.setProperty('--ts-office-viewer-sidebar-width', '0px')
+    }
+  }
+  update()
+  const sidebar = viewerSidebarElement(document)
+  if (sidebar) {
+    viewerResizeObserver = new ResizeObserver(update)
+    viewerResizeObserver.observe(sidebar)
+  }
+  viewerMutationObserver = new MutationObserver(update)
+  viewerMutationObserver.observe(document.body, {
+    attributes: true,
+    subtree: true,
+    attributeFilter: ['aria-expanded', 'class', 'style'],
+  })
+}
 function show() {
   pdf.value = null
   s.officeError = ''
+  if (doc.value) {
+    sessionManagerVisible.value = !sessionManagerVisible.value
+    loadSessions()
+    return
+  }
+  sessionManagerVisible.value = false
   s.officeId = 'files'
+  loadSessions()
 }
 function minimize() {
   if (!writing.value) {
     s.officeId = ''
     pdf.value = null
+    sessionManagerVisible.value = false
   }
 }
 function quote(text, page) {
@@ -158,9 +332,28 @@ function quote(text, page) {
 }
 function open(id) {
   error.value = ''
+  connectionError.value = ''
   expired.value = false
   receipt.value = ''
+  editorNoticeVisible.value = true
   s.officeId = id
+}
+async function reopenExpiredDocument() {
+  const item = doc.value
+  if (!item || writing.value || s.officePending) return
+  const source = item.source
+  if (!source) {
+    error.value = '原文件引用已失效，请返回对话重新选择文件'
+    return
+  }
+  error.value = ''
+  connectionError.value = ''
+  expired.value = false
+  s.documents = s.documents.filter((currentDocument) => currentDocument.id !== item.id)
+  s.officeId = 'files'
+  await officeClose(item.id).catch(() => {})
+  await attached(source)
+  if (current() && s.officeId === 'files' && s.officeError) ElMessage.error(s.officeError)
 }
 async function importDocument(input) {
   if (!current() || s.officePending) return
@@ -228,8 +421,42 @@ async function discard(item) {
       if (e.response?.status !== 403) throw e
     })
     s.documents = s.documents.filter((d) => d.id !== item.id)
+    await loadSessions()
   } catch (e) {
     if (e instanceof Error) s.officeError = e.message
+  }
+}
+async function loadSessions() {
+  if (!current() || sessionsLoading.value) return
+  sessionsLoading.value = true
+  try {
+    const { data } = await officeSessions()
+    if (current()) activeSessions.value = Array.isArray(data) ? data : []
+  } catch {
+    if (current()) activeSessions.value = []
+  } finally {
+    sessionsLoading.value = false
+  }
+}
+async function closeAllDocuments() {
+  if (!current() || sessionsLoading.value || !activeSessions.value.length) return
+  try {
+    await ElMessageBox.confirm(
+      '将关闭当前账户下所有临时 Office 文档，未下载或另存的修改会丢失。',
+      '一键关闭全部文档',
+      { confirmButtonText: '关闭全部', cancelButtonText: '取消', type: 'warning' },
+    )
+    sessionsLoading.value = true
+    await officeCloseAll()
+    s.documents = []
+    sessionManagerVisible.value = false
+    s.officeId = 'files'
+    activeSessions.value = []
+    ElMessage.success('已关闭全部 Office 文档')
+  } catch (e) {
+    if (!['cancel', 'close'].includes(e)) ElMessage.error(e.message || '关闭文档失败，请重试')
+  } finally {
+    sessionsLoading.value = false
   }
 }
 async function renameDocument() {
@@ -313,17 +540,28 @@ watch(
   doc,
   (item, _, cleanup) => {
     if (!item) return
+    let consecutiveFailures = 0
     const heartbeat = setInterval(async () => {
       try {
         await officeActive(item.id)
-      } catch {
-        if (doc.value === item) {
+        consecutiveFailures = 0
+        if (doc.value === item) connectionError.value = ''
+      } catch (e) {
+        if (doc.value !== item) return
+        consecutiveFailures += 1
+        const status = e?.response?.status
+        if (status === 401 || status === 403 || status === 404) {
           error.value = '文档已过期或连接中断，请返回对话重新打开'
+          connectionError.value = ''
           expired.value = true
+          clearInterval(heartbeat)
+          return
         }
-        clearInterval(heartbeat)
+        connectionError.value = consecutiveFailures > 1
+          ? '连接暂时中断，正在重试…'
+          : '正在检查文档连接…'
       }
-    }, 60000)
+    }, 30000)
     cleanup(() => clearInterval(heartbeat))
   },
   { immediate: true },
@@ -332,6 +570,11 @@ onMounted(() => window.addEventListener('message', handleViewerMessage))
 onBeforeUnmount(() => {
   disposed = true
   window.removeEventListener('message', handleViewerMessage)
+  viewerResizeObserver?.disconnect()
+  viewerMutationObserver?.disconnect()
+})
+watch([doc, error, connectionError, receipt], ([nextDoc, nextError, nextConnectionError, nextReceipt], [previousDoc]) => {
+  if (nextDoc !== previousDoc || nextError || nextConnectionError || nextReceipt) editorNoticeVisible.value = true
 })
 defineExpose({ show, open, openFile: attached, attached })
 </script>
@@ -360,11 +603,100 @@ defineExpose({ show, open, openFile: attached, attached })
 }
 .ts-office-window iframe {
   width: 100%;
-  flex: 1;
-  min-height: 180px;
+  height: 100%;
+  min-height: 0;
   border: 1px solid var(--tianshu-border-subtle);
   border-radius: 8px;
   background: var(--tianshu-bg-surface);
+}
+.ts-office-document-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  gap: 12px;
+}
+.ts-office-document-layout.has-session-panel {
+  grid-template-columns: minmax(220px, 280px) minmax(0, 1fr);
+}
+.ts-office-document-panel,
+.ts-office-editor-pane {
+  min-width: 0;
+  min-height: 0;
+}
+.ts-office-document-panel {
+  display: flex;
+  flex-direction: column;
+  overflow: auto;
+  padding: 12px;
+  border: 1px solid var(--tianshu-border-subtle);
+  border-radius: 8px;
+  background: var(--tianshu-bg-soft);
+}
+.ts-office-panel-heading,
+.ts-office-panel-heading > div {
+  display: flex;
+  align-items: center;
+}
+.ts-office-panel-heading {
+  justify-content: space-between;
+  gap: 8px;
+}
+.ts-office-panel-heading > div {
+  gap: 8px;
+}
+.ts-office-panel-heading strong {
+  color: var(--tianshu-text-primary);
+  font-size: 13px;
+}
+.ts-office-panel-heading span {
+  color: var(--tianshu-text-tertiary);
+  font-size: 12px;
+}
+.ts-office-panel-actions {
+  margin-top: 8px;
+}
+.ts-office-panel-hint {
+  margin-top: auto;
+  margin-bottom: 0;
+}
+.ts-office-editor-pane {
+  display: flex;
+  flex-direction: column;
+}
+.ts-office-editor-notice-row {
+  display: flex;
+  align-items: stretch;
+  flex: none;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+.ts-office-editor-notice-row .ts-office-editor-notice {
+  min-width: 0;
+  flex: 1;
+  margin-bottom: 0;
+}
+.ts-office-reopen {
+  flex: none;
+  align-self: center;
+}
+.ts-office-editor-stage {
+  --ts-office-viewer-sidebar-width: 256px;
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  min-height: 180px;
+}
+.ts-office-editor-stage .ts-office-editor-header {
+  position: absolute;
+  z-index: 2;
+  top: 0;
+  right: 0;
+  left: var(--ts-office-viewer-sidebar-width);
+  min-height: 52px;
+  box-sizing: border-box;
+  overflow: hidden;
 }
 .ts-office-help {
   margin: 14px 0;
@@ -406,13 +738,123 @@ defineExpose({ show, open, openFile: attached, attached })
   flex-wrap: wrap;
   margin: 14px 0;
 }
+.ts-office-session-manager {
+  padding: 12px;
+  margin: 4px 0 14px;
+  border: 1px solid var(--tianshu-border-subtle);
+  border-radius: 8px;
+  background: var(--tianshu-bg-soft);
+}
+.ts-office-session-heading,
+.ts-office-session-heading > div,
+.ts-office-session-actions,
+.ts-office-session-item {
+  display: flex;
+  align-items: center;
+}
+.ts-office-session-heading {
+  justify-content: space-between;
+  gap: 12px;
+}
+.ts-office-session-heading > div:first-child {
+  gap: 8px;
+}
+.ts-office-session-heading strong {
+  color: var(--tianshu-text-primary);
+  font-size: 13px;
+}
+.ts-office-session-heading span {
+  color: var(--tianshu-text-tertiary);
+  font-size: 12px;
+}
+.ts-office-session-actions {
+  gap: 6px;
+}
+.ts-office-session-list {
+  display: grid;
+  gap: 6px;
+  margin-top: 8px;
+}
+.ts-office-session-item {
+  justify-content: space-between;
+  gap: 10px;
+  min-width: 0;
+  padding: 6px 8px;
+  border-radius: 6px;
+  background: var(--tianshu-bg-surface);
+}
+.ts-office-session-item button,
+.ts-office-session-item span {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--tianshu-primary-text);
+  background: transparent;
+  border: 0;
+  font: inherit;
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ts-office-session-item button {
+  cursor: pointer;
+}
+.ts-office-session-item button:hover {
+  text-decoration: underline;
+}
+.ts-office-session-item small {
+  flex: none;
+  color: var(--tianshu-text-tertiary);
+  font-size: 11px;
+}
 .ts-office-document-toolbar {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 14px;
-  padding: 0 0 12px;
-  border-bottom: 1px solid var(--tianshu-border-subtle);
+  justify-content: flex-start;
+  gap: 18px;
+  min-width: 0;
+  flex: 1 1 auto;
+  padding: 0;
+}
+.ts-office-editor-header {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  min-height: 52px;
+  padding: 8px 12px;
+  border: 1px solid var(--tianshu-border-subtle);
+  border-radius: 8px 8px 0 0;
+  background: var(--tianshu-bg-surface);
+}
+.ts-office-engine-meta {
+  display: flex;
+  align-items: center;
+  flex: 0 0 auto;
+  gap: 8px;
+  min-width: max-content;
+  color: var(--tianshu-text-secondary);
+  font-size: 13px;
+}
+.ts-office-engine-meta strong {
+  color: var(--tianshu-text-primary);
+  font-size: 15px;
+}
+.ts-office-engine-icon {
+  display: inline-grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  color: var(--tianshu-success-text);
+  background: var(--tianshu-success-bg);
+  border-radius: 7px;
+}
+.ts-office-engine-meta em {
+  padding: 3px 8px;
+  color: var(--tianshu-success-text);
+  background: var(--tianshu-success-bg);
+  border: 1px solid var(--tianshu-success-border);
+  border-radius: 999px;
+  font-size: 12px;
+  font-style: normal;
 }
 .ts-office-document-identity,
 .ts-office-document-actions {
@@ -423,17 +865,27 @@ defineExpose({ show, open, openFile: attached, attached })
   flex-wrap: wrap;
 }
 .ts-office-document-identity {
-  flex: 1 1 320px;
+  flex: 0 1 auto;
+  min-width: 0;
 }
 .ts-office-document-actions {
   justify-content: flex-end;
-  flex: 0 1 auto;
+  flex: 0 0 auto;
+  flex-wrap: nowrap;
+  margin-inline-start: auto;
+}
+.ts-office-document-actions .el-button {
+  margin-left: 0;
+  white-space: nowrap;
 }
 .ts-office-close-panel {
   flex: none;
-  margin-left: 0;
-  color: var(--tianshu-primary-text);
-  font-weight: 600;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border-radius: 7px;
+  color: var(--tianshu-text-secondary);
+  font-size: 18px;
 }
 .ts-office-close-panel:hover:not(:disabled) {
   color: var(--tianshu-primary-text);
@@ -462,6 +914,7 @@ defineExpose({ show, open, openFile: attached, attached })
 .ts-office-document-name {
   display: grid;
   min-width: 0;
+  max-width: min(44vw, 760px);
   gap: 2px;
 }
 .ts-office-document-name strong {
@@ -475,10 +928,6 @@ defineExpose({ show, open, openFile: attached, attached })
 .ts-office-document-name strong span {
   color: var(--tianshu-text-tertiary);
   font-weight: 500;
-}
-.ts-office-document-name small {
-  color: var(--tianshu-text-tertiary);
-  font-size: 12px;
 }
 .ts-office-rename {
   flex: none;
@@ -503,21 +952,45 @@ defineExpose({ show, open, openFile: attached, attached })
   border-color: var(--el-color-primary);
 }
 @media (max-width: 920px) {
+  .ts-office-document-layout.has-session-panel {
+    grid-template-columns: minmax(180px, 220px) minmax(0, 1fr);
+  }
+  .ts-office-editor-stage {
+    --ts-office-viewer-sidebar-width: 224px;
+  }
+  .ts-office-editor-header {
+    align-items: stretch;
+    flex-direction: column;
+  }
   .ts-office-document-toolbar {
     align-items: stretch;
     flex-direction: column;
   }
   .ts-office-document-actions {
     justify-content: flex-start;
+    margin-inline-start: 0;
   }
 }
 @media (max-width: 560px) {
+  .ts-office-document-layout.has-session-panel {
+    grid-template-columns: 1fr;
+    grid-template-rows: auto minmax(0, 1fr);
+  }
   .ts-office-window.is-document .el-dialog__body {
     padding: 10px;
+  }
+  .ts-office-editor-stage {
+    --ts-office-viewer-sidebar-width: 0px;
   }
   .ts-office-document-actions,
   .ts-office-document-actions .el-button {
     width: 100%;
+  }
+  .ts-office-editor-notice-row {
+    flex-direction: column;
+  }
+  .ts-office-reopen {
+    align-self: flex-start;
   }
   .ts-office-document-actions .el-button {
     margin-left: 0;

@@ -1,4 +1,4 @@
-import { officeClose, officeImport } from '@/api/aiOffice'
+import { officeClose, officeCloseKeepalive, officeImport } from '@/api/aiOffice'
 
 export const formats = { xlsx: 'Excel', docx: 'Word', pptx: 'PPT' }
 export const OFFICE_DEFAULT_MAX_MIB = 10
@@ -19,8 +19,9 @@ export const officeCleanupMinutes = (settings) =>
   bounded(settings?.officeCleanupMinutes, OFFICE_DEFAULT_CLEANUP_MINUTES, OFFICE_MIN_CLEANUP_MINUTES, OFFICE_MAX_CLEANUP_MINUTES)
 export const canName = (title) =>
   title && title.length <= 100 && !/^[.]|[%/\\:*?"<>|\p{Cc}]|[. ]$/u.test(title)
-export function releaseDocuments(s) {
-  for (const doc of s.documents) officeClose(doc.id).catch(() => {})
+export function releaseDocuments(s, { keepalive = false } = {}) {
+  const close = keepalive ? officeCloseKeepalive : officeClose
+  for (const doc of s.documents) Promise.resolve(close(doc.id)).catch(() => {})
   s.documents = []
   s.officeId = ''
 }

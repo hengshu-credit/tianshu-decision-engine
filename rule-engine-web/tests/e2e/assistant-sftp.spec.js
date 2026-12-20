@@ -4,6 +4,10 @@ const { DEFAULT_THEME_CONFIG } = require('../../src/theme/themeConfig.js')
 
 const origin = process.env.E2E_DEV_BASE_URL || 'http://tianshu.local'
 const button = (root, name) => root.getByRole('button', { name, exact: true })
+const chooseFileSource = async (page, name) => {
+  await button(page, '上传文件').click()
+  await page.getByRole('menuitem', { name, exact: true }).click()
+}
 const file = (name) => ({ name, size: 28, directory: false })
 const folder = { name: '子目录', directory: true }
 
@@ -43,7 +47,7 @@ async function open(page, { builtin = false, external = false, projectOnly = fal
 
 test('SFTP 引用可跨目录与数据源选择，禁止修改，发送只提交相对路径', async ({ page }) => {
   const { picker, harness, payload } = await open(page, { builtin: true, external: true })
-  await button(page, '从 SFTP 选择').click()
+  await chooseFileSource(page, 'SFTP 文件')
   await button(picker, '子目录').click()
   await expect(button(picker, '程序.exe')).toBeDisabled()
   await expect(picker.getByText('只读')).toBeVisible()
@@ -74,7 +78,7 @@ test('SFTP 引用可跨目录与数据源选择，禁止修改，发送只提交
 
 test('仅项目授权时，/sftp 直接选择项目且不携带上传者前缀', async ({ page }) => {
   const { picker, harness, payload } = await open(page, { builtin: true, projectOnly: true })
-  await expect(button(page, '从 SFTP 选择')).toBeVisible()
+  await expect(button(page, '上传文件')).toBeVisible()
   await page.getByLabel('输入 AI 消息').fill('/sftp')
   await button(page, '发送').click()
   await expect(button(picker, '我的文件')).toHaveCount(0)
@@ -92,7 +96,7 @@ test('仅项目授权时，/sftp 直接选择项目且不携带上传者前缀',
 test('仅外部可读时 Office 能选文档，取消不影响草稿', async ({ page }) => {
   const { picker, harness } = await open(page, { external: true })
   await page.getByLabel('输入 AI 消息').fill('保留问题')
-  await button(page, 'Office').click()
+  await chooseFileSource(page, 'Office / PDF')
   await button(page, '从 SFTP 打开').click()
   await expect(button(picker, '我的文件')).toHaveCount(0)
   await button(picker, '存档库').click()
@@ -106,9 +110,12 @@ test('仅外部可读时 Office 能选文档，取消不影响草稿', async ({ 
 
 test('无 SFTP 权限时隐藏对话和 Office 选择入口', async ({ page }) => {
   const { harness } = await open(page)
-  await button(page, 'Office').click()
+  await chooseFileSource(page, 'Office / PDF')
   await expect(button(page, '打开本地文件')).toBeVisible()
-  await expect(button(page, '从 SFTP 选择')).toHaveCount(0)
+  await page.keyboard.press('Escape')
+  await expect(button(page, '打开本地文件')).toHaveCount(0)
+  await button(page, '上传文件').click()
+  await expect(page.getByRole('menuitem', { name: 'SFTP 文件', exact: true })).toHaveCount(0)
   await expect(button(page, '从 SFTP 打开')).toHaveCount(0)
   harness.assertClean()
 })

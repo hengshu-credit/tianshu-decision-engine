@@ -1,9 +1,10 @@
 import { isOffice, releaseDocuments, addOffice } from '@/assistant/office'
 import { generatedFiles, historyFiles, fileStatus, transcript, linkedIds, conversationLink } from '@/assistant/conversationFiles'
-import { officeImport, officeClose } from '@/api/aiOffice'
+import { officeImport, officeClose, officeCloseKeepalive } from '@/api/aiOffice'
 
 vi.mock('@/api/aiOffice', () => ({
   officeClose: vi.fn().mockResolvedValue({}),
+  officeCloseKeepalive: vi.fn().mockResolvedValue({}),
   officeImport: vi.fn(),
 }))
 
@@ -72,4 +73,13 @@ test('用户关闭会话后没有迟到的文档，主动清理服务端副本',
   releaseDocuments(s)
   expect(officeClose).toHaveBeenCalledWith('existing')
   expect(s.documents).toHaveLength(0)
+})
+
+test('页面卸载使用 keepalive 释放 Office 文档会话', async () => {
+  const s = { documents: [{ id: 'pagehide' }], officeId: 'pagehide' }
+  releaseDocuments(s, { keepalive: true })
+  expect(officeCloseKeepalive).toHaveBeenCalledWith('pagehide')
+  expect(officeClose).not.toHaveBeenCalledWith('pagehide')
+  expect(s.documents).toEqual([])
+  expect(s.officeId).toBe('')
 })

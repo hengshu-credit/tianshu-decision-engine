@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
+import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 
 const root = fileURLToPath(new URL('../../../', import.meta.url))
@@ -25,4 +26,13 @@ test('三个 web 入口都渲染客户端地址配置，并保留 Nginx 运行�
       assert.match(config?.source ?? '', /[/\\]nginx[/\\]default\.conf$/, topology)
     }
   }
+})
+
+test('所有 Nginx server 入口都保留 Office Viewer WebSocket 升级头', () => {
+  const nginx = readFileSync(new URL('../../../docker/nginx/default.conf', import.meta.url), 'utf8')
+  const proxy = readFileSync(new URL('../../../docker/nginx/proxy.conf', import.meta.url), 'utf8')
+  assert.match(nginx, /location \/api\/rule\/ai\/[\s\S]*?proxy_set_header Upgrade \$http_upgrade;/)
+  assert.match(nginx, /location \/api\/rule\/ai\/[\s\S]*?proxy_set_header Connection \$ai_connection;/)
+  assert.match(proxy, /proxy_set_header Upgrade \$http_upgrade;/)
+  assert.match(proxy, /proxy_set_header Connection \$ai_connection;/)
 })

@@ -117,6 +117,24 @@
       }
       .settings-row { display: none !important; }
       .topbar { display: none !important; }
+      #app > div > aside > div:nth-child(3) { display: none !important; }
+      #app > div > aside {
+        width: 300px !important;
+        min-width: 300px !important;
+        max-width: 300px !important;
+        flex: 0 0 300px !important;
+        overflow: hidden !important;
+      }
+      #app > div > aside:has(button[aria-label*='展开侧边栏']) {
+        width: 60px !important;
+        min-width: 60px !important;
+        max-width: 60px !important;
+        flex-basis: 60px !important;
+      }
+      [data-u-comp='workbench-layout'] {
+        box-sizing: border-box !important;
+        padding-top: 52px !important;
+      }
       [data-u-comp='toaster'] > li {
         opacity: 1 !important;
         color: var(--univer-gray-700, #172033) !important;
