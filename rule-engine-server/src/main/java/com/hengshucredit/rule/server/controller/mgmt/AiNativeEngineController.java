@@ -1,0 +1,37 @@
+package com.hengshucredit.rule.server.controller.mgmt;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.hengshucredit.rule.model.ApiResponse;
+import com.hengshucredit.rule.server.ai.AiEngineMcp;
+import com.hengshucredit.rule.server.ai.AiNativeMarket;
+import lombok.RequiredArgsConstructor;
+import org.springframework.web.bind.annotation.*;
+
+import java.util.List;
+import java.util.Map;
+
+/** 官方 Harness 查询天枢内容和准备配置变更的同进程桥接。 */
+@RestController
+@RequestMapping("/api/ai/native-engine")
+@RequiredArgsConstructor
+public class AiNativeEngineController {
+    private final AiNativeMarket nativeMarket;
+    private final AiEngineMcp engine;
+
+    public record ToolRequest(String tool, JsonNode arguments) {}
+
+    @PostMapping("/catalog")
+    public ApiResponse<List<Map<String, Object>>> catalog(
+            @RequestHeader("X-Tianshu-Ai-Bridge-Token") String token) {
+        return ApiResponse.ok(engine.bridgeCatalog(nativeMarket.bridgeUser(token)));
+    }
+
+    @PostMapping("/query")
+    public ApiResponse<JsonNode> query(
+            @RequestHeader("X-Tianshu-Ai-Bridge-Token") String token,
+            @RequestBody ToolRequest request) {
+        if (request == null || request.tool() == null || request.tool().isBlank())
+            throw new IllegalArgumentException("缺少天枢工具名称");
+        return ApiResponse.ok(engine.bridge(request.tool(), request.arguments(), nativeMarket.bridgeUser(token)));
+    }
+}

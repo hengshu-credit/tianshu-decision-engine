@@ -30,11 +30,11 @@ const listTool = defineTool({
       type: 'object',
       additionalProperties: false,
       properties: {
-        path: { type: 'string', required: true },
-        directories: { type: 'array', required: true, items: { type: 'string' } },
-        files: { type: 'array', required: true, items: {
+        path: { type: 'string' },
+        directories: { type: 'array', items: { type: 'string' } },
+        files: { type: 'array', items: {
           type: 'object', additionalProperties: false,
-          properties: { name: { type: 'string', required: true }, size: { type: 'integer', required: true } },
+          properties: { name: { type: 'string' }, size: { type: 'integer' } },
         } },
       },
     },
@@ -62,10 +62,10 @@ const readTool = defineTool({
       type: 'object',
       additionalProperties: false,
       properties: {
-        name: { type: 'string', required: true },
-        size: { type: 'integer', required: true },
-        content: { type: 'string', required: true },
-        truncated: { type: 'boolean', required: true },
+        name: { type: 'string' },
+        size: { type: 'integer' },
+        content: { type: 'string' },
+        truncated: { type: 'boolean' },
       },
     },
     render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }],
@@ -81,8 +81,53 @@ const readTool = defineTool({
   },
 })
 
+const engineDescription = '查询和分析天枢决策引擎内容，或准备受权限与审批约束的配置变更。可用 operation 包括 rule_summary、model_summary、variable_info、project_info、rule_schema、execution_find、execution_summary、execution_trace、order_find、order_timeline、execution_funnel、external_api_health、resource_lineage、billing_trace、list_match、inspect_settings、inspect_compare、approval_pending，以及 prepare_rule、prepare_variable、prepare_model、prepare_design、prepare_mock、prepare_settings、prepare_submit 等。查询结果用于解释和原因分析，prepare_* 只生成预检与变更预案，executed 始终由天枢控制台按当前授权模式决定，不要把预案当成已写入结果。'
+
+const engineCatalogTool = defineTool({
+  name: 'tianshu_engine_catalog',
+  host: 'independent',
+  timeoutMs: 30_000,
+  description: '读取当前账户可见的天枢能力目录、权限和参数样例。需要查询规则、配置、订单、日志、账单、外数、血缘或准备修改前先使用。',
+  parameters: {},
+  output: {
+    schema: { type: 'array', items: { type: 'object', additionalProperties: true } },
+    render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }],
+  },
+  async execute(_args, exec) {
+    return bridge('engine/catalog', {}, exec.signal)
+  },
+})
+
+const engineTool = defineTool({
+  name: 'tianshu_engine',
+  host: 'independent',
+  timeoutMs: 45_000,
+  description: engineDescription,
+  parameters: {
+    tool: { type: 'string', required: true, description: '天枢工具名，先从 tianshu_engine_catalog 获取。' },
+    arguments: { type: 'object', required: true, additionalProperties: true, description: '该工具的参数对象，必须使用真实 ID 和已知值。' },
+  },
+  output: {
+    schema: {
+      type: 'object', additionalProperties: true,
+      properties: {
+        operation: { type: 'string' },
+        mode: { type: 'string' },
+        executed: { type: 'boolean' },
+        data: { type: 'object', additionalProperties: true },
+      },
+    },
+    render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }],
+  },
+  async execute(args, exec) {
+    return bridge('engine/query', { tool: args.tool, arguments: args.arguments || {} }, exec.signal)
+  },
+})
+
 export const inject = ['tools']
 export function apply(ctx) {
   ctx.tools.register(listTool)
   ctx.tools.register(readTool)
+  ctx.tools.register(engineCatalogTool)
+  ctx.tools.register(engineTool)
 }

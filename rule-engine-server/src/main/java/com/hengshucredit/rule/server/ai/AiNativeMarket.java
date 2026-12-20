@@ -162,7 +162,7 @@ public final class AiNativeMarket {
         Path installed = home.resolve("profiles/" + NATIVE_PROFILE + "/node_modules/dsh-tianshu-context/package.json");
         if (Files.isRegularFile(installed)
                 && Files.readString(installed, StandardCharsets.UTF_8).contains("\"name\": \"dsh-tianshu-context\"")
-                && Files.readString(installed, StandardCharsets.UTF_8).contains("\"version\": \"0.1.1\"")) return;
+                && Files.readString(installed, StandardCharsets.UTF_8).contains("\"version\": \"0.2.0\"")) return;
         ProcessResult result = runCommand(home,
                 List.of("plugin", "--profile", NATIVE_PROFILE, "add", source.toAbsolutePath().normalize().toString()), INSTALL_TIMEOUT);
         if (result.exitCode() != 0)

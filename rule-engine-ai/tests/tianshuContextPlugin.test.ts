@@ -13,6 +13,7 @@ test('天枢上下文插件是可默认启用的 DSH Web bundle', async () => {
   }
   const patch = await readFile(join(root, 'cordis.patch.yml'), 'utf8')
   const client = await readFile(join(root, 'client.js'), 'utf8')
+  const host = await readFile(join(root, 'index.js'), 'utf8')
 
   assert.equal(manifest.name, 'dsh-tianshu-context')
   assert.equal(manifest.dsh?.bundle?.patch, './cordis.patch.yml')
@@ -23,4 +24,7 @@ test('天枢上下文插件是可默认启用的 DSH Web bundle', async () => {
   assert.match(client, /conversation\.input\.left/)
   assert.match(client, /tianshu-dsh-context/)
   assert.match(client, /insertQuote/)
+  assert.match(host, /tianshu_engine_catalog/)
+  assert.match(host, /tianshu_engine/)
+  assert.match(host, /engine\/query/)
 })
