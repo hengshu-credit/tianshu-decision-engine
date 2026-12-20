@@ -34,7 +34,7 @@ public class AiController {
     private final AiRuntime runtime;
     private final AiWorkspace workspace;
     private final AiCatalog catalog;
-    private final AiPluginMarket pluginMarket;
+    private final AiNativeMarket nativeMarket;
     private final AiLibrary library;
     private final AiHistory history;
     private final ConsoleProjectAccess access;
@@ -77,12 +77,18 @@ public class AiController {
                 null, null, 0, 100, null, null, null, false), request));
     }
 
-    @GetMapping("/plugins/market")
-    public ApiResponse<AiPluginMarket.Page> pluginMarket(@RequestParam(required = false) String query,
-                                                          @RequestParam(required = false) String category,
-                                                          @RequestParam(defaultValue = "24") int limit,
-                                                          @RequestParam(defaultValue = "false") boolean refresh) {
-        return ApiResponse.ok(pluginMarket.search(query, category, limit, refresh));
+    @GetMapping("/plugins/native")
+    public ApiResponse<AiNativeMarket.Page> nativePluginMarket(HttpServletRequest request) {
+        var session = request.getSession(false);
+        if (session == null) throw new ConsoleAccessDeniedException("登录状态无效");
+        return ApiResponse.ok(nativeMarket.open(files.owner(), session.getId()));
+    }
+
+    @PostMapping("/plugins/native/stop")
+    public ApiResponse<Void> stopNativePluginMarket(HttpServletRequest request) {
+        var session = request.getSession(false);
+        if (session != null) nativeMarket.stop(files.owner(), session.getId());
+        return ApiResponse.ok(null);
     }
 
     @PostMapping("/plugins")

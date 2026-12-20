@@ -1,0 +1,81 @@
+<template>
+  <section class="ts-official-ai" :class="{ 'is-full': full }" aria-label="DeepSeek Harness Web">
+    <header v-if="!full" class="ts-official-ai-toolbar">
+      <strong>DeepSeek Harness Web</strong>
+      <div>
+        <button v-if="nativeUrl" type="button" @click="openNative">新窗口打开</button>
+        <button type="button" @click="emit('close')">关闭</button>
+      </div>
+    </header>
+    <div v-if="loading" class="ts-official-ai-state" role="status">
+      <strong>正在启动官方 DeepSeek Harness Web…</strong>
+      <small>首次启动会为当前账户准备 dsh-market 原生 profile，之后复用官方页面和交互。</small>
+    </div>
+    <div v-else-if="error" class="ts-official-ai-state ts-official-ai-error" role="alert">
+      <strong>官方 DeepSeek Harness Web 暂时不可用</strong>
+      <small>{{ error }}</small>
+      <div class="ts-official-ai-actions">
+        <button type="button" @click="loadNative">重试</button>
+        <button type="button" @click="emit('unavailable')">进入临时旧版</button>
+      </div>
+    </div>
+    <iframe
+      v-else-if="nativeUrl"
+      class="ts-official-ai-frame"
+      :src="nativeUrl"
+      title="DeepSeek Harness Web"
+      allow="clipboard-read; clipboard-write"
+      referrerpolicy="no-referrer"
+    />
+  </section>
+</template>
+
+<script setup>
+import { onBeforeUnmount, onMounted, ref } from 'vue'
+import { aiNativePluginMarket, stopAiNativePluginMarket } from '@/api/assistant'
+
+const props = defineProps({ full: Boolean, fallbackOnError: Boolean })
+const emit = defineEmits(['close', 'unavailable'])
+const nativeUrl = ref('')
+const loading = ref(false)
+const error = ref('')
+
+async function loadNative() {
+  loading.value = true
+  error.value = ''
+  try {
+    const { data } = await aiNativePluginMarket()
+    nativeUrl.value = data?.url || ''
+    if (!nativeUrl.value) throw Error('服务端没有返回官方 Harness Web 地址')
+  } catch (failure) {
+    nativeUrl.value = ''
+    error.value = failure?.message || '官方 Harness Web 启动失败'
+    if (props.fallbackOnError) emit('unavailable')
+  } finally {
+    loading.value = false
+  }
+}
+
+function openNative() {
+  if (!nativeUrl.value) return
+  window.open(nativeUrl.value, '_blank', 'noopener,noreferrer')
+}
+
+onMounted(loadNative)
+onBeforeUnmount(() => {
+  stopAiNativePluginMarket().catch(() => {})
+})
+</script>
+
+<style scoped>
+.ts-official-ai { display: flex; flex-direction: column; width: 100%; height: 100%; min-height: 0; background: var(--tianshu-bg-surface); }
+.ts-official-ai-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex: none; padding: 10px 14px; border-bottom: 1px solid var(--tianshu-border-subtle); }
+.ts-official-ai-toolbar > div, .ts-official-ai-actions { display: flex; gap: 8px; }
+.ts-official-ai-toolbar button, .ts-official-ai-actions button { border: 1px solid var(--tianshu-border-subtle); border-radius: 8px; padding: 6px 10px; color: inherit; background: var(--tianshu-bg-surface); cursor: pointer; }
+.ts-official-ai-frame { width: 100%; height: 100%; min-height: 0; flex: 1 1 auto; border: 0; background: var(--tianshu-bg-surface); }
+.ts-official-ai-state { display: flex; flex: 1; min-height: 260px; flex-direction: column; align-items: center; justify-content: center; gap: 9px; padding: 24px; text-align: center; }
+.ts-official-ai-state small { max-width: 560px; color: var(--tianshu-text-secondary); line-height: 1.6; }
+.ts-official-ai-error { color: var(--tianshu-danger-text); }
+.ts-official-ai-actions { margin-top: 6px; }
+.is-full { min-height: 0; }
+</style>

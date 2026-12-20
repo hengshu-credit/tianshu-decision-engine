@@ -89,6 +89,20 @@ public final class AiRuntime {
         return profileRoot.resolve("user-" + user).normalize();
     }
 
+    String nodeCommand() {
+        return node;
+    }
+
+    Path dshCliEntry() {
+        Path runtimeRoot = entry.toAbsolutePath().normalize().getParent();
+        if (runtimeRoot != null && "src".equalsIgnoreCase(String.valueOf(runtimeRoot.getFileName())))
+            runtimeRoot = runtimeRoot.getParent();
+        Path cli = runtimeRoot == null ? null : runtimeRoot.resolve("node_modules/@deepseek-ai/dsh/lib/bin.js");
+        if (cli == null || !Files.isRegularFile(cli))
+            throw new IllegalArgumentException("未部署 DeepSeek Harness CLI，请检查 AI 运行时依赖");
+        return cli;
+    }
+
     private static void secureDirectory(Path path) throws IOException {
         Files.createDirectories(path);
         try {
