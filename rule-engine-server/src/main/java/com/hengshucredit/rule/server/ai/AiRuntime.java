@@ -119,9 +119,37 @@ public final class AiRuntime {
                 : runtimeRoot.resolve("node_modules/@deepseek-ai/dsh-api-settings-controller/lib/index.js");
     }
 
+    Path nativeTianshuContextPlugin() {
+        Path runtimeRoot = entry.toAbsolutePath().normalize().getParent();
+        if (runtimeRoot != null && "src".equalsIgnoreCase(String.valueOf(runtimeRoot.getFileName())))
+            runtimeRoot = runtimeRoot.getParent();
+        return runtimeRoot == null ? null : runtimeRoot.resolve("plugins/dsh-tianshu-context");
+    }
+
     String nativeSettingsModuleSource() throws IOException {
         try (InputStream input = AiRuntime.class.getResourceAsStream("/ai/native-settings-controller.mjs")) {
             if (input == null) throw new IOException("未打包 Harness 设置适配模块");
+            return new String(input.readAllBytes(), StandardCharsets.UTF_8);
+        }
+    }
+
+    Path nativeSftpDirectoryPickerModule() {
+        Path runtimeRoot = entry.toAbsolutePath().normalize().getParent();
+        if (runtimeRoot != null && "src".equalsIgnoreCase(String.valueOf(runtimeRoot.getFileName())))
+            runtimeRoot = runtimeRoot.getParent();
+        return runtimeRoot == null ? null : runtimeRoot.resolve("src/nativeSftpDirectoryPicker.mjs");
+    }
+
+    Path nativeSftpDirectoryPickerPackage() {
+        Path runtimeRoot = entry.toAbsolutePath().normalize().getParent();
+        if (runtimeRoot != null && "src".equalsIgnoreCase(String.valueOf(runtimeRoot.getFileName())))
+            runtimeRoot = runtimeRoot.getParent();
+        return runtimeRoot == null ? null : runtimeRoot.resolve("node_modules/@tianshu/dsh-sftp-directory-picker");
+    }
+
+    String nativeSftpDirectoryPickerModuleSource() throws IOException {
+        try (InputStream input = AiRuntime.class.getResourceAsStream("/ai/native-sftp-directory-picker.mjs")) {
+            if (input == null) throw new IOException("未打包 Harness SFTP 目录选择器适配模块");
             return new String(input.readAllBytes(), StandardCharsets.UTF_8);
         }
     }

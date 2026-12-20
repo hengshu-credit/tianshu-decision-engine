@@ -1,6 +1,8 @@
 # 官方 DeepSeek Harness Web 接入
 
-天枢 AI 工作台通过 `AiNativeMarket` 启动当前账户的官方 `dsh web` profile，并把官方页面嵌入工作台。首次打开会在该 profile 安装 `dshmarket`。旧版天枢 AI 组件保留在 `AiLegacyPanel.vue`，只作为用户主动选择的临时回退。
+天枢 AI 工作台通过 `AiNativeMarket` 启动当前账户的官方 `dsh web` profile，并把官方页面嵌入工作台。首次打开会在该 profile 安装 `dshmarket`。官方 profile 由天枢启动覆盖层收紧为无宿主 shell、无宿主文件索引和无宿主工作区文件服务的 `chat` preset，不能读取部署机代码或执行宿主命令。
+
+官方页面通过短期桥接令牌调用天枢 SFTP。目录和文件操作每次按当前账户重新校验，可见范围包括个人 `/ai`、获授权项目目录和具备 `sftp:view`、`sftp:download` 的外部 SFTP 数据源。AI 只能读取这些授权范围，创建目录和写入仍限定个人 `/ai`。服务端不会把宿主目录、SFTP 凭据或绝对路径挂载到 DSH 进程。
 
 ## 本地 Docker
 

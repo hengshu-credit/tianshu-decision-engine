@@ -1,0 +1,26 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { readFile } from 'node:fs/promises'
+import { fileURLToPath } from 'node:url'
+import { dirname, join } from 'node:path'
+
+const root = join(dirname(fileURLToPath(import.meta.url)), '..', 'plugins', 'dsh-tianshu-context')
+
+test('天枢上下文插件是可默认启用的 DSH Web bundle', async () => {
+  const manifest = JSON.parse(await readFile(join(root, 'package.json'), 'utf8')) as {
+    name: string
+    dsh?: { bundle?: { patch?: string }, client?: { platform?: string, immediately?: boolean } }
+  }
+  const patch = await readFile(join(root, 'cordis.patch.yml'), 'utf8')
+  const client = await readFile(join(root, 'client.js'), 'utf8')
+
+  assert.equal(manifest.name, 'dsh-tianshu-context')
+  assert.equal(manifest.dsh?.bundle?.patch, './cordis.patch.yml')
+  assert.equal(manifest.dsh?.client?.platform, 'web')
+  assert.equal(manifest.dsh?.client?.immediately, true)
+  assert.match(patch, /id: dsh-tianshu-context/)
+  assert.match(patch, /name: dsh-tianshu-context/)
+  assert.match(client, /conversation\.input\.left/)
+  assert.match(client, /tianshu-dsh-context/)
+  assert.match(client, /insertQuote/)
+})

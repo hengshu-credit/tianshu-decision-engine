@@ -208,6 +208,19 @@ public class ConsoleProjectAccess {
     }
 
     /**
+     * Run a server-side bridge operation under a freshly loaded console account
+     * scope. The bridge caller supplies only a short-lived server token and
+     * never controls the account identity used for the permission checks.
+     */
+    public <T> T withUser(long accountId, java.util.function.Supplier<T> action) {
+        if (accountId <= 0) throw new ConsoleAccessDeniedException("无效的控制台账户");
+        Scope previous = ASYNC_SCOPE.get();
+        ASYNC_SCOPE.set(permissions.scope(accountId));
+        try { return action.get(); }
+        finally { if (previous == null) ASYNC_SCOPE.remove(); else ASYNC_SCOPE.set(previous); }
+    }
+
+    /**
      * 在提交带结果的异步调用前捕获授权范围，执行完毕恢复工作线程原身份。
      *
      * @param <T> 任务的返回类型

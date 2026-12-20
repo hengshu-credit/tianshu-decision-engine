@@ -39,6 +39,7 @@ public final class AiNativeMarket {
     private static final Duration START_TIMEOUT = Duration.ofSeconds(45);
     private static final long IDLE_NANOS = TimeUnit.MINUTES.toNanos(30);
     private static final int NATIVE_PORT_BASE = 18_760;
+    private static final String NATIVE_PROFILE = "tianshu-web";
     private static final String PNPM_VERSION = "11.25.0";
     private static final URI PNPM_ARCHIVE = URI.create("https://registry.npmjs.org/pnpm/-/pnpm-" + PNPM_VERSION + ".tgz");
     private static final HttpClient HTTP = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(15)).build();
@@ -50,17 +51,20 @@ public final class AiNativeMarket {
         final Process process;
         final String url;
         final String origin;
+        final String bridgeToken;
         volatile long lastUsed = System.nanoTime();
 
-        NativeProcess(Process process, String url, String origin) {
+        NativeProcess(Process process, String url, String origin, String bridgeToken) {
             this.process = process;
             this.url = url;
             this.origin = origin;
+            this.bridgeToken = bridgeToken;
         }
     }
 
     private final AiRuntime runtime;
     private final String publicOrigin;
+    private final int serverPort;
     private final Map<Long, NativeProcess> processes = new ConcurrentHashMap<>();
     private final ScheduledExecutorService cleaner = Executors.newSingleThreadScheduledExecutor(task -> {
         var thread = new Thread(task, "ai-native-market-cleanup");
@@ -69,9 +73,11 @@ public final class AiNativeMarket {
     });
 
     public AiNativeMarket(AiRuntime runtime,
-                          @org.springframework.beans.factory.annotation.Value("${TIANSHU_DSH_NATIVE_PUBLIC_ORIGIN:}") String publicOrigin) {
+                          @org.springframework.beans.factory.annotation.Value("${TIANSHU_DSH_NATIVE_PUBLIC_ORIGIN:}") String publicOrigin,
+                          @org.springframework.beans.factory.annotation.Value("${server.port:8080}") int serverPort) {
         this.runtime = runtime;
         this.publicOrigin = publicOrigin == null ? "" : publicOrigin.strip();
+        this.serverPort = serverPort;
         cleaner.scheduleWithFixedDelay(this::collect, 1, 1, TimeUnit.MINUTES);
     }
 
@@ -91,6 +97,7 @@ public final class AiNativeMarket {
         try {
             Path home = runtime.profileHome(user);
             secureDirectory(home);
+            ensureNativeProfile(home);
             ensureMarketInstalled(home);
             NativeProcess started = start(home, user, effectiveOrigin);
             processes.put(user, started);
@@ -106,21 +113,66 @@ public final class AiNativeMarket {
         stop(user);
     }
 
+    /** 仅允许当前存活的账户原生进程使用 SFTP 桥接令牌。 */
+    public long bridgeUser(String token) {
+        if (token == null || token.isBlank()) throw new com.hengshucredit.rule.server.security.ConsoleAccessDeniedException("SFTP 桥接令牌无效");
+        for (var entry : processes.entrySet()) {
+            NativeProcess process = entry.getValue();
+            if (process.process.isAlive() && token.equals(process.bridgeToken)) {
+                process.lastUsed = System.nanoTime();
+                return entry.getKey();
+            }
+        }
+        throw new com.hengshucredit.rule.server.security.ConsoleAccessDeniedException("SFTP 桥接令牌已失效");
+    }
+
+    /**
+     * Use a TianShu-owned profile instead of loading arbitrary bundles from the
+     * user's old `web` profile. The profile is initialized once from the
+     * official web baseline, then only dsh-market and the TianShu bridge are
+     * installed into it.
+     */
+    private void ensureNativeProfile(Path home) throws IOException, InterruptedException {
+        Path manifest = home.resolve("profiles/" + NATIVE_PROFILE + "/package.json");
+        if (Files.isRegularFile(manifest)) return;
+        ProcessResult result = runCommand(home,
+                List.of(NATIVE_PROFILE, "--from-default-profile", "web", "--dump-config"), INSTALL_TIMEOUT);
+        if (result.exitCode() != 0)
+            throw new IllegalStateException("TianShu 安全 Harness profile 初始化失败：" + tail(result.output()));
+    }
+
     private void ensureMarketInstalled(Path home) throws IOException, InterruptedException {
-        Path profile = home.resolve("profiles/web");
+        Path profile = home.resolve("profiles/" + NATIVE_PROFILE);
         Path manifest = profile.resolve("package.json");
         Path packageDirectory = profile.resolve("node_modules/dshmarket");
-        if (Files.isRegularFile(manifest) && Files.isDirectory(packageDirectory)
-                && Files.readString(manifest, StandardCharsets.UTF_8).contains("\"dshmarket\"")) return;
-        ProcessResult result = runCommand(home, List.of("plugin", "--profile", "web", "add", "dshmarket"), INSTALL_TIMEOUT);
+        if (!Files.isRegularFile(manifest) || !Files.isDirectory(packageDirectory)
+                || !Files.readString(manifest, StandardCharsets.UTF_8).contains("\"dshmarket\"")) {
+            ProcessResult result = runCommand(home, List.of("plugin", "--profile", NATIVE_PROFILE, "add", "dshmarket"), INSTALL_TIMEOUT);
+            if (result.exitCode() != 0)
+                throw new IllegalStateException("dsh-market 安装失败：" + tail(result.output()));
+        }
+        ensureTianshuContextInstalled(home);
+    }
+
+    private void ensureTianshuContextInstalled(Path home) throws IOException, InterruptedException {
+        Path source = runtime.nativeTianshuContextPlugin();
+        Path packageJson = source == null ? null : source.resolve("package.json");
+        if (source == null || !Files.isRegularFile(packageJson))
+            throw new IOException("未部署 dsh-tianshu-context 插件包");
+        Path installed = home.resolve("profiles/" + NATIVE_PROFILE + "/node_modules/dsh-tianshu-context/package.json");
+        if (Files.isRegularFile(installed)
+                && Files.readString(installed, StandardCharsets.UTF_8).contains("\"name\": \"dsh-tianshu-context\"")
+                && Files.readString(installed, StandardCharsets.UTF_8).contains("\"version\": \"0.1.1\"")) return;
+        ProcessResult result = runCommand(home,
+                List.of("plugin", "--profile", NATIVE_PROFILE, "add", source.toAbsolutePath().normalize().toString()), INSTALL_TIMEOUT);
         if (result.exitCode() != 0)
-            throw new IllegalStateException("dsh-market 安装失败：" + tail(result.output()));
+            throw new IllegalStateException("dsh-tianshu-context 安装失败：" + tail(result.output()));
     }
 
     private NativeProcess start(Path home, long user, String origin) throws IOException, InterruptedException {
         int port = nativePort(user);
         Path settingsPatch = ensureNativeSettingsPatch(home);
-        var args = new ArrayList<String>(List.of("web", "--patch", settingsPatch.toString(), "--no-open", "--host",
+        var args = new ArrayList<String>(List.of(NATIVE_PROFILE, "--patch", settingsPatch.toString(), "--no-open", "--host",
                 nativeBindHost(), "--port", String.valueOf(port)));
         String advertised = publicOriginFor(port, origin);
         if (!advertised.isBlank()) {
@@ -133,6 +185,14 @@ public final class AiNativeMarket {
             }
         }
         ProcessBuilder builder = createCommand(home, args);
+        String bridgeToken = java.util.UUID.randomUUID().toString();
+        Path workspaceHome = home.resolve("sftp-ai").toAbsolutePath().normalize();
+        secureDirectory(workspaceHome);
+        builder.environment().put("HOME", workspaceHome.toString());
+        builder.environment().put("USERPROFILE", workspaceHome.toString());
+        builder.environment().put("TIANSHU_AI_NATIVE_SFTP_TOKEN", bridgeToken);
+        builder.environment().put("TIANSHU_AI_NATIVE_SFTP_URL",
+                "http://127.0.0.1:" + serverPort + "/api/ai/native-sftp");
         Process process = builder.start();
         CompletableFuture<String> ready = new CompletableFuture<>();
         Thread outputReader = new Thread(() -> readOutput(process, ready), "ai-native-market-output");
@@ -140,7 +200,7 @@ public final class AiNativeMarket {
         outputReader.start();
         try {
             String url = ready.get(START_TIMEOUT.toMillis(), TimeUnit.MILLISECONDS);
-            return new NativeProcess(process, publicUrl(url, port, advertised), origin);
+            return new NativeProcess(process, publicUrl(url, port, advertised), origin, bridgeToken);
         } catch (java.util.concurrent.TimeoutException failure) {
             destroy(process);
             throw new IllegalStateException("dsh web 启动超时");
@@ -269,14 +329,41 @@ public final class AiNativeMarket {
             if (!source.equals(Files.exists(module) ? Files.readString(module, StandardCharsets.UTF_8) : ""))
                 Files.writeString(module, source, StandardCharsets.UTF_8);
         }
+        Path picker = ensureNativeSftpPackage(home);
         Path patch = home.resolve("tmp/tianshu-native-settings.patch.yml");
         Files.createDirectories(patch.getParent());
         String name = module.toUri().toString().replace("'", "''");
+        String pickerName = "@tianshu/dsh-sftp-directory-picker";
         String content = "- id: settings-controller\n"
+                + "  disabled: true\n"
+                + "- id: directory-picker\n"
                 + "  disabled: true\n"
                 + "- insert:\n"
                 + "    - id: tianshu-settings-controller\n"
-                + "      name: '" + name + "'\n";
+                + "      name: '" + name + "'\n"
+                + "    - id: tianshu-sftp-directory-picker\n"
+                + "      name: '" + pickerName + "'\n"
+                // 这些 preset 会重新挂载宿主 shell 或文件工具。官方 Web
+                // 只能使用无宿主文件访问的 chat preset。
+                + "- id: agent-preset-registry\n"
+                + "  config:\n"
+                + "    default: chat\n"
+                + "- id: preset-standard\n  disabled: true\n"
+                + "- id: preset-minimal\n  disabled: true\n"
+                + "- id: preset-ptc\n  disabled: true\n"
+                + "- id: preset-cordis\n  disabled: true\n"
+                + "- id: tool-bash\n  disabled: true\n"
+                + "- id: tool-pwsh\n  disabled: true\n"
+                + "- id: tool-fs\n  disabled: true\n"
+                + "- id: tool-fs-search\n  disabled: true\n"
+                + "- id: tool-jobs\n  disabled: true\n"
+                + "- id: terminal-controller\n  disabled: true\n"
+                + "- id: ui-sidebar-terminal\n  disabled: true\n"
+                + "- id: ui-sidebar-files\n  disabled: true\n"
+                + "- id: open-in-app\n  disabled: true\n"
+                + "- id: subprocess\n  disabled: true\n"
+                + "- id: plugin-manager\n  disabled: true\n"
+                + "- id: tool-plugin-manager\n  disabled: true\n";
         if (!content.equals(Files.exists(patch) ? Files.readString(patch, StandardCharsets.UTF_8) : ""))
             Files.writeString(patch, content, StandardCharsets.UTF_8);
         try {
@@ -285,6 +372,24 @@ public final class AiNativeMarket {
             // Windows ACLs are inherited from the application data directory.
         }
         return patch;
+    }
+
+    /** 将 Host 与 dsh.client 两个半部放入当前 Harness profile，供目录选择器扫描同一插件。 */
+    private Path ensureNativeSftpPackage(Path home) throws IOException {
+        Path source = runtime.nativeSftpDirectoryPickerPackage();
+        if (source == null || !Files.isDirectory(source))
+            throw new IOException("未部署天枢 SFTP 目录选择器插件");
+        Path target = home.resolve("profiles/" + NATIVE_PROFILE + "/node_modules/@tianshu/dsh-sftp-directory-picker");
+        Files.createDirectories(target);
+        for (String file : List.of("package.json", "index.mjs", "client.js")) {
+            Path from = source.resolve(file);
+            Path to = target.resolve(file);
+            if (!Files.isRegularFile(from)) throw new IOException("SFTP 目录选择器插件文件不完整");
+            if (!Files.exists(to) || Files.size(to) != Files.size(from)
+                    || Files.mismatch(from, to) != -1L)
+                Files.copy(from, to, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+        }
+        return target;
     }
 
     private static String normalizeOrigin(String origin) {

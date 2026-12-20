@@ -28,12 +28,16 @@ public class SftpBrowser {
     private final SftpFileCache cache;
     private final UploadSecurity scanner;
 
-    public record Listing(List<SftpDirectory.Entry> entries, String prefix, boolean writable, boolean deletable, int maxBytes) {}
+    /** 对浏览器和 AI 目录桥接暴露的安全文件元数据，不携带远端绝对路径。 */
+    public record Entry(String name, boolean directory, long size) {}
+    public record Listing(List<Entry> entries, String prefix, boolean writable, boolean deletable, int maxBytes) {}
     private record Rights(String prefix, boolean writable, boolean deletable, int maxBytes) {}
 
     public Listing list(String source, Long project, String path) {
         return run(source, project, "list", (directory, rights) ->
-                new Listing(directory.list(path), rights.prefix(), rights.writable(), rights.deletable(), rights.maxBytes()));
+                new Listing(directory.list(path).stream()
+                        .map(entry -> new Entry(entry.name(), entry.directory(), entry.size())).toList(),
+                        rights.prefix(), rights.writable(), rights.deletable(), rights.maxBytes()));
     }
 
     public byte[] read(String source, Long project, String path, boolean preview) {

@@ -12,6 +12,7 @@
     "typecheck": "tsc --noEmit --allowImportingTsExtensions --skipLibCheck --strict --target es2023 --module nodenext src/worker.ts tests/worker.test.ts"
   },
   "dependencies": {
+    "@tianshu/dsh-sftp-directory-picker": "file:packages/tianshu-sftp-directory-picker",
     "@deepseek-ai/cordis": "4.2.1",
     "@deepseek-ai/dsh-attachment": "0.3.0-rc.3",
     "@deepseek-ai/dsh-attachment-local": "0.3.0-rc.3",
