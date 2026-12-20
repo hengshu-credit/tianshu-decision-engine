@@ -96,6 +96,20 @@ test('关闭侧栏后再次打开复用同一个官方 Harness 页面', async ({
   const frame = page.frameLocator('iframe[title="DeepSeek Harness Web"]')
   await expect(frame.getByRole('heading', { name: 'DeepSeek Harness Web' })).toBeVisible()
 
+  const nativeFrame = page.frames().find((item) => item.url().includes('/__native-dsh-market/'))
+  const contextPages = await nativeFrame.evaluate(() => new Promise((resolve) => {
+    const requestId = 'context-pages-test'
+    const receive = (event) => {
+      if (event.data?.channel !== 'tianshu-dsh-context' || event.data.requestId !== requestId) return
+      window.removeEventListener('message', receive)
+      resolve(event.data)
+    }
+    window.addEventListener('message', receive)
+    window.parent.postMessage({ channel: 'tianshu-dsh-context', type: 'list-pages', requestId }, location.origin)
+  }))
+  expect(contextPages.ok).toBe(true)
+  expect(contextPages.pages.some((item) => item.fullPath === '/rule')).toBe(true)
+
   await side.getByRole('button', { name: '关闭', exact: true }).click()
   await expect(side).toBeHidden()
   await launch.click()

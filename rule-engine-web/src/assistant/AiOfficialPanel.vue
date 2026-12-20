@@ -21,6 +21,7 @@
     </div>
     <iframe
       v-else-if="nativeUrl"
+      ref="frame"
       class="ts-official-ai-frame"
       :src="nativeUrl"
       title="DeepSeek Harness Web"
@@ -31,14 +32,41 @@
 </template>
 
 <script setup>
-import { onMounted, ref } from 'vue'
+import { onBeforeUnmount, onMounted, ref } from 'vue'
 import { aiNativePluginMarket } from '@/api/assistant'
 
 const props = defineProps({ full: Boolean, fallbackOnError: Boolean })
 const emit = defineEmits(['close', 'unavailable'])
 const nativeUrl = ref('')
+const frame = ref()
 const loading = ref(false)
 const error = ref('')
+
+function nativeOrigin() {
+  try {
+    return new URL(nativeUrl.value, window.location.href).origin
+  } catch {
+    return window.location.origin
+  }
+}
+
+function onContextMessage(event) {
+  const message = event.data
+  if (!message || message.channel !== 'tianshu-dsh-context') return
+  if (event.source !== frame.value?.contentWindow || event.origin !== nativeOrigin()) return
+  window.dispatchEvent(new CustomEvent('tianshu:dsh-context-message', {
+    detail: {
+      ...message,
+      respond(response) {
+        frame.value?.contentWindow?.postMessage({
+          channel: 'tianshu-dsh-context',
+          requestId: message.requestId,
+          ...response,
+        }, event.origin)
+      },
+    },
+  }))
+}
 
 async function loadNative() {
   loading.value = true
@@ -63,7 +91,11 @@ function openNative() {
 
 // 面板的销毁只代表页面视图关闭。原生 Harness 进程由服务端按账户复用并在空闲超时后清理，
 // 这里不能把关闭面板误当成停止服务，否则下一次打开会重新安装/启动 dsh-market。
-onMounted(loadNative)
+onMounted(() => {
+  window.addEventListener('message', onContextMessage)
+  loadNative()
+})
+onBeforeUnmount(() => window.removeEventListener('message', onContextMessage))
 </script>
 
 <style scoped>

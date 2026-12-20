@@ -26,7 +26,7 @@ test('每个一级业务模块有推荐提问，当前资源和点选目标优�
   expect(recommendations('DecisionFlow', '/designer/flow/1', { label: '阈值 · 450' })[0]).toContain('边界')
 })
 
-test('点选只收集公开标签，不读取密码、卡片数值或触发原操作', () => {
+test('点选收集可见业务摘要，不读取密码或触发原操作', () => {
   const router = {
     currentRoute: { value: { name: 'DashboardHome', params: {}, matched: [] } },
     beforeEach: () => vi.fn(),
@@ -50,10 +50,13 @@ test('点选只收集公开标签，不读取密码、卡片数值或触发原�
     expect(send).toHaveBeenCalledWith(
       'picked',
       expect.objectContaining({
-        ref: expect.objectContaining({ label: '指标 · 通过率' }),
+        ref: expect.objectContaining({
+          label: '指标 · 通过率',
+          businessData: expect.objectContaining({ kind: 'METRIC', text: expect.stringContaining('98.01%') }),
+        }),
       }),
     )
-    expect(JSON.stringify(send.mock.calls)).not.toMatch(/98\.01|example/)
+    expect(JSON.stringify(send.mock.calls)).not.toMatch(/example/)
     expect(document.querySelector('.ts-pick-box')).toBeNull()
   } finally {
     picker.dispose()

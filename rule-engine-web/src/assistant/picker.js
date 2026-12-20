@@ -15,6 +15,14 @@ function clean(value) {
     .replace(/[\w.+-]+@[\w.-]+/g, '•••')
     .slice(0, 46)
 }
+function cleanBusiness(value, limit = 320) {
+  const text = String(value || '').replace(/\s+/g, ' ').trim()
+  if (!text || /密码|口令|令牌|密钥|token|secret|api[_ -]?key|bearer|验证码/i.test(text)) return ''
+  return text
+    .replace(/\d{7,}/g, '•••')
+    .replace(/[\w.+-]+@[\w.-]+/g, '•••')
+    .slice(0, limit)
+}
 function graphInfo(element, designer) {
   const graph = designer?.lf?.getGraphData()
   if (!graph) return
@@ -62,6 +70,44 @@ function genericLabel(target) {
       direct,
   )
   return '元素 · ' + tag + (text ? ' · ' + text : '')
+}
+
+function businessDataFor(element, selected, control, form, graph) {
+  if (!(selected instanceof Element) || selected.closest('[data-sensitive]')) return
+  const input = selected.matches('input,textarea,select')
+    ? selected
+    : element?.querySelector?.('input,textarea,select') || control?.querySelector?.('input,textarea,select')
+  if (input?.matches('input[type=password],input[type=hidden],input[type=file],[autocomplete*=password]')) return
+  if (graph) {
+    const text = cleanBusiness(graph.innerText || graph.textContent)
+    return text ? { kind: graph.matches('.lf-node') ? 'DECISION_NODE' : 'DECISION_EDGE', text } : undefined
+  }
+  const cell = selected.matches('td,th') ? selected : selected.closest('td,th')
+  if (cell) {
+    const row = cell.closest('tr')
+    const index = cell.cellIndex
+    const head = cell.closest('.el-table')?.querySelectorAll('.el-table__header th')?.[index]
+    const column = cleanBusiness(head?.innerText || '')
+    const value = cleanBusiness(cell.innerText)
+    return {
+      kind: 'TABLE_CELL',
+      ...(column ? { column } : {}),
+      ...(row?.sectionRowIndex >= 0 ? { row: row.sectionRowIndex + 1 } : {}),
+      ...(value ? { value } : {}),
+    }
+  }
+  if (input) {
+    const value = cleanBusiness(input.value)
+    const field = cleanBusiness(
+      form?.querySelector('.el-form-item__label')?.textContent || input.getAttribute('aria-label') || input.placeholder,
+    )
+    if (field || value) return { kind: 'FIELD', ...(field ? { field } : {}), ...(value ? { value } : {}) }
+  }
+  const text = cleanBusiness(selected.innerText || selected.textContent)
+  if (!text) return
+  if (selected.matches('.dashboard-metric,.dashboard-chart-card'))
+    return { kind: selected.matches('.dashboard-metric') ? 'METRIC' : 'CHART', text }
+  return { kind: 'VISIBLE_TEXT', text }
 }
 
 function targetInfo(target, route) {
@@ -148,8 +194,10 @@ function targetInfo(target, route) {
     title ||= '页面 · ' + text
   }
   ref.label = title
-  ref.key = JSON.stringify(ref) + '|' + elementPath(target)
-  return { element: target, ref }
+  const businessData = businessDataFor(element, selected, control, form, graph)
+  const stable = businessData ? { ...ref, businessData } : ref
+  stable.key = JSON.stringify(stable) + '|' + elementPath(target)
+  return { element: target, ref: stable }
 }
 
 function rectangle(a, b) {

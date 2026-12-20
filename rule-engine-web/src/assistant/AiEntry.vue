@@ -49,16 +49,20 @@
 <script setup>
 import { computed, ref, nextTick, onMounted, onBeforeUnmount, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import { useStore } from 'vuex'
 import { ElMessage } from 'element-plus'
 import TianshuAiLogo from '@/components/common/TianshuAiLogo.vue'
-import { assistant, allowed, randomId } from './session'
+import { assistant, allowed, contextFor, randomId } from './session'
 import { usePageLocation } from './pageLocation'
 import { savePreferences } from './sessions'
 import { installPicker } from './picker'
+import { SIDEBAR_MENUS } from '@/layout/layoutState'
+import { filterMenus, hasPermission } from '@/security/permissionState'
 import './picker.css'
 import AiPanel from './AiPanel.vue'
 const route = useRoute(),
-  router = useRouter()
+  router = useRouter(),
+  store = useStore()
 const s = assistant()
 usePageLocation(s, route, router)
 const trigger = ref(),
@@ -131,6 +135,7 @@ watch(
 )
 let picker
 let returnTo
+let dshPick
 let disposed = false
 function toggle() {
   if (!allowed()) return
@@ -148,6 +153,110 @@ function key(e) {
   }
 }
 // 实际页面只在引擎中打开，点选时沿用路由守卫和未保存修改确认。
+function cleanContextText(value, limit = 2400) {
+  const text = String(value || '').replace(/\s+/g, ' ').trim()
+  if (!text || /密码|口令|令牌|密钥|token|secret|api[_ -]?key|bearer|验证码/i.test(text)) return ''
+  return text.replace(/\d{7,}/g, '•••').replace(/[\w.+-]+@[\w.-]+/g, '•••').slice(0, limit)
+}
+
+function resolveDshPage(fullPath) {
+  const target = router.resolve(fullPath)
+  if (target.name === 'AiWorkbench' || target.matched.length < 2) return null
+  const permission = target.meta.permission
+  if (permission && !hasPermission(permission)) return null
+  const tabs = store.getters['workspaceTabs/tabs'] || []
+  const tab = tabs.find((item) => item.fullPath === fullPath)
+  const id = target.params.id || target.params.experimentId
+  const title = tab?.detailTitle || tab?.title || target.meta.title || '天枢页面'
+  return {
+    fullPath,
+    title: title + (id && !tab?.detailTitle ? ' #' + id : ''),
+    route: target,
+    context: contextFor(target),
+  }
+}
+
+function dshPageSnapshot(fullPath) {
+  const page = resolveDshPage(fullPath)
+  if (!page) return null
+  const current = route.fullPath === fullPath && route.name !== 'AiWorkbench'
+  const visibleText = current ? cleanContextText(document.querySelector('.layout-main')?.innerText) : ''
+  return {
+    fullPath: page.fullPath,
+    title: page.title,
+    name: page.route.name,
+    context: page.context,
+    ...(visibleText ? { actualData: { kind: 'VISIBLE_PAGE', text: visibleText } } : {}),
+    current,
+  }
+}
+
+function dshPages() {
+  const pages = []
+  const add = (fullPath, fallbackTitle, current = false) => {
+    const page = dshPageSnapshot(fullPath)
+    if (!page || pages.some((item) => item.fullPath === page.fullPath)) return
+    pages.push({ ...page, title: page.title || fallbackTitle, current })
+  }
+  if (route.name !== 'AiWorkbench') add(route.fullPath, route.meta.title, true)
+  if (s.source?.fullPath) add(s.source.fullPath, s.source.title)
+  for (const tab of store.getters['workspaceTabs/tabs'] || []) add(tab.fullPath, tab.detailTitle || tab.title)
+  for (const menu of filterMenus(SIDEBAR_MENUS)) if (menu.index !== '/ai') add(menu.index, menu.label)
+  return pages
+}
+
+function dshQuote(page, refs = []) {
+  const selection = refs.map((item) => {
+    const copy = { ...item }
+    delete copy.key
+    return copy
+  })
+  const payload = {
+    application: 'tianshu',
+    page: {
+      name: page.name,
+      title: page.title,
+      fullPath: page.fullPath,
+      context: page.context || null,
+      ...(page.actualData ? { actualData: page.actualData } : {}),
+    },
+    selection,
+    dataPolicy: '仅包含当前用户有权查看的可见摘要。不会发送密码、密钥、令牌、原始网络报文或整页 DOM。',
+  }
+  const text = '天枢业务上下文（仅用于本轮分析，不授予写入权限）：\n```json\n' + JSON.stringify(payload, null, 2) + '\n```'
+  const labels = selection.map((item) => item.label).filter(Boolean)
+  const body = [page.actualData?.text, ...labels].filter(Boolean).join(' · ').slice(0, 240)
+  return {
+    text,
+    summary: {
+      label: '天枢引用',
+      title: page.title,
+      detail: labels.length ? '已选 ' + labels.length + ' 个元素' : '页面与可见业务摘要',
+      body: body || page.title,
+    },
+  }
+}
+
+async function beginDshPick(detail) {
+  if (!allowed() || !picker || s.controller || s.picking) return detail.respond({ ok: false, error: '当前助手正在执行任务，暂不能点选。' })
+  if (route.name === 'AiWorkbench') return detail.respond({ ok: false, error: '请先回到一个天枢业务页面，再从 AI 侧栏使用点选元素。' })
+  dshPick = { respond: detail.respond, sessionId: detail.sessionId }
+  s.picking = true
+  picker.begin(randomId())
+}
+
+function handleDshContextMessage(event) {
+  const detail = event.detail
+  if (!detail || typeof detail.respond !== 'function') return
+  if (!allowed()) return detail.respond({ ok: false, error: '当前账户没有天枢 AI 使用权限。' })
+  if (detail.type === 'begin-pick') return beginDshPick(detail)
+  if (detail.type === 'list-pages') return detail.respond({ ok: true, pages: dshPages() })
+  if (detail.type !== 'reference-page') return
+  const page = dshPageSnapshot(detail.fullPath)
+  if (!page) return detail.respond({ ok: false, error: '该页面已关闭或当前账户没有查看权限。' })
+  detail.respond({ ok: true, quote: dshQuote(page) })
+}
+
 watch(
   () => s.pickTarget,
   async (target) => {
@@ -172,6 +281,16 @@ watch(
 
 async function finishPick(type, { ref, refs, navigation }) {
   s.picking = false
+  const dsh = dshPick
+  dshPick = null
+  if (dsh) {
+    if (disposed || !allowed()) return dsh.respond({ ok: false, error: '账户或权限已变化，点选结果已丢弃。' })
+    if (navigation) return dsh.respond({ ok: false, error: '页面发生切换，点选已取消。' })
+    if (type !== 'picked') return dsh.respond({ ok: false, error: '已取消点选。' })
+    const page = dshPageSnapshot(route.fullPath)
+    if (!page) return dsh.respond({ ok: false, error: '无法读取当前天枢页面。' })
+    return dsh.respond({ ok: true, quote: dshQuote(page, refs || [ref]) })
+  }
   if (disposed || !allowed() || navigation) return
   if (type === 'picked') {
     const seen = new Set(s.refs.map((r) => r.key))
@@ -201,6 +320,7 @@ onMounted(() => {
     measure()
   }
   window.addEventListener('keydown', key)
+  window.addEventListener('tianshu:dsh-context-message', handleDshContextMessage)
   picker = installPicker(router, finishPick)
 })
 onBeforeUnmount(() => {
@@ -208,6 +328,7 @@ onBeforeUnmount(() => {
   finishResize()
   dimensions?.disconnect()
   window.removeEventListener('keydown', key)
+  window.removeEventListener('tianshu:dsh-context-message', handleDshContextMessage)
   picker?.dispose()
 })
 </script>
