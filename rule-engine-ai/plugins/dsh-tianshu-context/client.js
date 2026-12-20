@@ -22,7 +22,13 @@ window.__ModuleLoader__.load({
           '--dsw-alias-label-primary': '#17233d',
           '--dsw-alias-label-secondary': '#5d6b85',
           '--dsw-alias-border-l1': '#d9e1f0',
+          '--dsw-alias-border-l2': '#c4d0e4',
+          '--dsw-alias-interactive-bg': '#f6f8fc',
           '--dsw-alias-interactive-bg-hover': '#e8eefc',
+          '--dsw-alias-interactive-bg-selected': '#dce6ff',
+          '--dsw-alias-label-on-brand': '#ffffff',
+          '--dsw-alias-font-family': 'system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif',
+          '--dsw-alias-font-variation': 'normal',
         },
       },
       graphite: {
@@ -38,7 +44,13 @@ window.__ModuleLoader__.load({
           '--dsw-alias-label-primary': '#1f2937',
           '--dsw-alias-label-secondary': '#64748b',
           '--dsw-alias-border-l1': '#d7dce4',
+          '--dsw-alias-border-l2': '#c4cbd6',
+          '--dsw-alias-interactive-bg': '#f6f7f9',
           '--dsw-alias-interactive-bg-hover': '#e8ebf0',
+          '--dsw-alias-interactive-bg-selected': '#e2e8f0',
+          '--dsw-alias-label-on-brand': '#ffffff',
+          '--dsw-alias-font-family': 'system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif',
+          '--dsw-alias-font-variation': 'normal',
         },
       },
       emerald: {
@@ -54,7 +66,13 @@ window.__ModuleLoader__.load({
           '--dsw-alias-label-primary': '#12342e',
           '--dsw-alias-label-secondary': '#55756d',
           '--dsw-alias-border-l1': '#cfe8e1',
+          '--dsw-alias-border-l2': '#b7d8ce',
+          '--dsw-alias-interactive-bg': '#f3faf8',
           '--dsw-alias-interactive-bg-hover': '#def1eb',
+          '--dsw-alias-interactive-bg-selected': '#ccebe2',
+          '--dsw-alias-label-on-brand': '#ffffff',
+          '--dsw-alias-font-family': 'system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif',
+          '--dsw-alias-font-variation': 'normal',
         },
       },
     }
@@ -72,6 +90,18 @@ window.__ModuleLoader__.load({
     function applyUiStyle(compact) {
       document.documentElement.classList.toggle('tianshu-dsh-compact', compact)
       try { localStorage.setItem(styleStorageKey, compact ? 'compact' : 'comfortable') } catch { /* 仅影响本次会话。 */ }
+    }
+
+    function applyThemeSnapshot(snapshot) {
+      const vars = snapshot?.vars
+      if (!vars || typeof vars !== 'object') return
+      for (const key of themeKeys) {
+        const value = String(vars[key] || '').trim()
+        if (value) document.documentElement.style.setProperty(key, value)
+      }
+      const dark = snapshot.colorScheme === 'dark'
+      document.documentElement.classList.toggle('tianshu-dsh-dark', dark)
+      document.documentElement.dataset.tianshuDshTheme = 'tianshu'
     }
 
     function installUiCustomization() {
@@ -94,6 +124,46 @@ window.__ModuleLoader__.load({
         html.tianshu-dsh-context [data-composer-card] { border-color: var(--dsw-alias-border-l1) !important; }
         html.tianshu-dsh-context .tianshu-context-dialog { font-size: 13px; }
         html.tianshu-dsh-compact { --dsh-composer-card-max-width: 880px; --dsh-composer-text-max-height: 180px; }
+        html.tianshu-dsh-context { font-family: var(--dsw-alias-font-family, system-ui, sans-serif); }
+        html.tianshu-dsh-context.tianshu-dsh-dark { color-scheme: dark; }
+        html.tianshu-dsh-context:not(.tianshu-dsh-dark) { color-scheme: light; }
+        html.tianshu-dsh-context :where(
+          select, option, [role='listbox'], [role='menu'], [role='option'], [role='menuitem'],
+          [data-u-comp*='select' i], [data-u-comp*='option' i], [class*='-select'],
+          [class*='-option'], [class*='-menu-item'], [class*='dropdown-item']
+        ) {
+          font-family: var(--dsw-alias-font-family, system-ui, sans-serif) !important;
+          font-variation-settings: var(--dsw-alias-font-variation, normal) !important;
+        }
+        html.tianshu-dsh-context :where(
+          select, [role='listbox'], [role='menu'], [data-u-comp*='select' i],
+          [class*='dropdown-menu'], [class*='select-menu']
+        ) {
+          color: var(--dsw-alias-label-primary) !important;
+          background-color: var(--dsw-alias-bg-layer-1) !important;
+          border-color: var(--dsw-alias-border-l1) !important;
+        }
+        html.tianshu-dsh-context :where(option, [role='option'], [role='menuitem'], [data-u-comp*='option' i], [class*='-option'], [class*='-menu-item'], [class*='dropdown-item']) {
+          color: var(--dsw-alias-label-primary) !important;
+          background-color: transparent !important;
+        }
+        html.tianshu-dsh-context :where(
+          option:checked, [role='option'][aria-selected='true'], [role='option'][data-state='checked'],
+          [role='menuitem'][aria-checked='true'], [data-u-comp*='option' i][data-selected='true'],
+          [class*='-option'].is-selected, [class*='-option'].selected,
+          [class*='-option'][aria-selected='true'], [class*='dropdown-item'].active
+        ) {
+          color: var(--dsw-alias-label-on-brand) !important;
+          background-color: var(--dsw-alias-brand-primary) !important;
+        }
+        html.tianshu-dsh-context :where(
+          option:hover, [role='option']:hover, [role='option'][data-highlighted='true'],
+          [role='menuitem']:hover, [data-u-comp*='option' i][data-highlighted='true'],
+          [class*='-option']:hover, [class*='-menu-item']:hover, [class*='dropdown-item']:hover
+        ) {
+          color: var(--dsw-alias-label-primary) !important;
+          background-color: var(--dsw-alias-interactive-bg-hover) !important;
+        }
       `
       document.head.append(style)
       document.documentElement.classList.add('tianshu-dsh-context')
@@ -125,7 +195,12 @@ window.__ModuleLoader__.load({
     window.addEventListener('message', (event) => {
       if (event.source !== window.parent || event.origin !== window.location.origin) return
       const message = event.data
-      if (!message || message.channel !== channel || typeof message.requestId !== 'string') return
+      if (!message || message.channel !== channel) return
+      if (message.type === 'theme-sync') {
+        applyThemeSnapshot(message.theme)
+        return
+      }
+      if (typeof message.requestId !== 'string') return
       const callback = pending.get(message.requestId)
       if (!callback) return
       pending.delete(message.requestId)

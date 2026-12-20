@@ -23,4 +23,21 @@ describe('AiOfficialPanel', () => {
 
     expect(api.stopAiNativePluginMarket).not.toHaveBeenCalled()
   })
+
+  test('主题变化会同步到官方 Harness iframe', async () => {
+    const wrapper = mount(AiOfficialPanel)
+    await flushPromises()
+    const frame = wrapper.find('iframe').element
+    const postMessage = vi.fn()
+    Object.defineProperty(frame, 'contentWindow', { configurable: true, value: { postMessage } })
+
+    window.dispatchEvent(new CustomEvent('tianshu-theme-change'))
+
+    expect(postMessage).toHaveBeenCalledWith(
+      expect.objectContaining({ channel: 'tianshu-dsh-context', type: 'theme-sync' }),
+      'https://harness.example.test',
+    )
+    postMessage.mockRestore()
+    wrapper.unmount()
+  })
 })

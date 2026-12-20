@@ -27,6 +27,7 @@
       title="DeepSeek Harness Web"
       allow="clipboard-read; clipboard-write"
       referrerpolicy="no-referrer"
+      @load="syncThemeToNative"
     />
   </section>
 </template>
@@ -41,6 +42,25 @@ const nativeUrl = ref('')
 const frame = ref()
 const loading = ref(false)
 const error = ref('')
+const themeVariableMap = {
+  '--dsw-alias-brand-primary': '--el-color-primary',
+  '--dsw-alias-state-business-primary': '--el-color-primary',
+  '--dsw-alias-button-info-fill': '--el-color-primary',
+  '--dsw-alias-button-info-hover': '--el-color-primary-dark-1',
+  '--dsw-alias-bg-base': '--tianshu-bg-page',
+  '--dsw-alias-bg-layer-1': '--tianshu-bg-surface',
+  '--dsw-alias-bg-layer-2': '--tianshu-bg-muted',
+  '--dsw-alias-label-primary': '--tianshu-text-primary',
+  '--dsw-alias-label-secondary': '--tianshu-text-secondary',
+  '--dsw-alias-border-l1': '--tianshu-border-subtle',
+  '--dsw-alias-border-l2': '--tianshu-border',
+  '--dsw-alias-interactive-bg': '--tianshu-bg-soft',
+  '--dsw-alias-interactive-bg-hover': '--tianshu-primary-soft-hover-bg',
+  '--dsw-alias-interactive-bg-selected': '--tianshu-bg-active',
+  '--dsw-alias-label-on-brand': '--tianshu-brand-foreground',
+  '--dsw-alias-font-family': '--tianshu-font-family',
+  '--dsw-alias-font-variation': '--tianshu-font-variation',
+}
 
 function nativeOrigin() {
   try {
@@ -68,6 +88,30 @@ function onContextMessage(event) {
   }))
 }
 
+function readThemeSnapshot() {
+  const root = document.documentElement
+  const computed = getComputedStyle(root)
+  const vars = Object.fromEntries(
+    Object.entries(themeVariableMap)
+      .map(([target, source]) => [target, computed.getPropertyValue(source).trim()])
+      .filter(([, value]) => value),
+  )
+  return {
+    colorScheme: root.dataset.theme === 'dark' ? 'dark' : 'light',
+    vars,
+  }
+}
+
+function syncThemeToNative() {
+  const target = frame.value?.contentWindow
+  if (!target || !nativeUrl.value) return
+  target.postMessage({
+    channel: 'tianshu-dsh-context',
+    type: 'theme-sync',
+    theme: readThemeSnapshot(),
+  }, nativeOrigin())
+}
+
 async function loadNative() {
   loading.value = true
   error.value = ''
@@ -93,9 +137,13 @@ function openNative() {
 // 这里不能把关闭面板误当成停止服务，否则下一次打开会重新安装/启动 dsh-market。
 onMounted(() => {
   window.addEventListener('message', onContextMessage)
+  window.addEventListener('tianshu-theme-change', syncThemeToNative)
   loadNative()
 })
-onBeforeUnmount(() => window.removeEventListener('message', onContextMessage))
+onBeforeUnmount(() => {
+  window.removeEventListener('message', onContextMessage)
+  window.removeEventListener('tianshu-theme-change', syncThemeToNative)
+})
 </script>
 
 <style scoped>
