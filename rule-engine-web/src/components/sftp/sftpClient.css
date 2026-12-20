@@ -21,6 +21,9 @@
 .file-tools :deep(.el-input) { max-width: 100%; }
 .file-tools :deep(.el-form-item) { max-width: 100%; }
 .file-tools :deep(.el-button .el-icon) { margin-right: 4px; }
+.file-tools .btn-right { flex-wrap: wrap; }
+.file-tools .btn-right :deep(.el-button) { flex: 0 0 auto; white-space: nowrap; }
+.file-tools .project-create-button { flex: 0 0 auto; margin: 0 0 8px auto; white-space: nowrap; }
 .view-modes { display: inline-flex; align-items: center; gap: 4px; }
 .view-modes :deep(.el-button + .el-button) { margin-left: 0; }
 .location, nav, .transfer, footer, .actions, .file-name, nav button {

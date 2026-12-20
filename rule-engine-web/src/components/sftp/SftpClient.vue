@@ -14,11 +14,19 @@
       <div class="uiue-btn-bar"><div class="btn-right">
         <el-button size="small" :disabled="!source || busy || loading" @click="load(path)"><app-icon name="Refresh" />刷新</el-button>
         <template v-if="writable">
-          <el-button size="small" :disabled="busy" @click="change('mkdir')"><app-icon name="FolderAdd" />新建目录</el-button>
+          <el-button size="small" :disabled="busy" :title="createFolderHint" @click="change('mkdir')"><app-icon name="FolderAdd" />{{ createFolderLabel }}</el-button>
           <el-button type="primary" size="small" :disabled="busy" @click="input.click()"><app-icon name="Upload" />上传文件</el-button>
           <input ref="input" type="file" multiple hidden aria-label="上传到当前目录" @change="upload($event.target.files)" />
         </template>
       </div></div>
+      <el-button
+        v-if="contextMenu && projectFolder && path === 'ai' && writable"
+        class="project-create-button"
+        size="small"
+        :disabled="busy"
+        :title="createFolderHint"
+        @click="change('mkdir')"
+      ><app-icon name="FolderAdd" />{{ createFolderLabel }}</el-button>
     </div>
     <div v-if="source" class="location">
       <nav class="breadcrumbs" aria-label="当前路径">
@@ -185,6 +193,7 @@ const props = defineProps({
   picker: Boolean,
   referencePicker: Boolean,
   contextMenu: Boolean,
+  projectFolder: Boolean,
   accept: { type: String, default: '' },
 })
 const emit = defineEmits(['select', 'busy', 'pick', 'listed', 'contextmenu'])
@@ -221,6 +230,10 @@ const previewUrl = ref('')
 const previewText = ref(null)
 const previewMessage = ref('')
 const relative = name => path.value ? path.value + '/' + name : name
+const createFolderLabel = computed(() => props.projectFolder && path.value === 'ai' ? '新建项目' : '新建目录')
+const createFolderHint = computed(() => props.projectFolder && path.value === 'ai'
+  ? '在个人 AI 目录下新建项目文件夹'
+  : '在当前目录下新建文件夹')
 const columnPath = (parent, name) => parent ? parent + '/' + name : name
 const reference = (entry, parent = path.value) => (listing.value?.prefix || columnEntries.value[0]?.prefix || '') + columnPath(parent, entry.name)
 const columnRows = column => fileRows(column.entries || [], column.path === path.value ? search.value : '', sort.value, sortDirection.value)
@@ -423,8 +436,8 @@ async function change(action, entry, parent = path.value) {
         { type: 'warning', confirmButtonText: '删除', cancelButtonText: '取消' })
     } else {
       const create = action === 'mkdir'
-      const { value } = await ElMessageBox.prompt(create ? '在当前目录下新建文件夹' : '填写从根目录开始的相对路径，目标目录须已存在',
-        create ? '新建目录' : '重命名或移动', {
+      const { value } = await ElMessageBox.prompt(create ? createFolderHint.value : '填写从根目录开始的相对路径，目标目录须已存在',
+        create ? createFolderLabel.value : '重命名或移动', {
           inputValue: current, inputValidator: name => Boolean(name && validPath(name) && (!create || !name.includes('/')) && name !== current) || '请输入有效的新名称或路径',
         })
       destination = value

@@ -14,6 +14,7 @@
     </p>
     <SftpWorkspace
       reference-picker
+      personal-initial-path="ai"
       :builtin-enabled="builtin"
       :external-enabled="external"
       :accept="office ? '.docx,.xlsx,.pptx,.pdf' : attachmentFormats"

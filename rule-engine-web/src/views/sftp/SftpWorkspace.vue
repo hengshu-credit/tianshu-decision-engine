@@ -50,7 +50,9 @@
         </div>
       </aside>
       <sftp-client ref="client" :source="active?.source || ''" :project-id="active?.projectId"
-        :reference-picker="referencePicker" :context-menu="contextMenuEnabled" :accept="accept"
+        :initial-path="active?.key === 'personal' ? personalInitialPath : ''"
+        :reference-picker="referencePicker" :context-menu="contextMenuEnabled"
+        :project-folder="personalProjectCreation && active?.key === 'personal'" :accept="accept"
         @pick="$emit('pick', $event)" @busy="busy = $event" @listed="listed" @contextmenu="openContextMenu">
         <template #heading="{ loaded, writable }">
           <header v-if="active" class="location-heading">
@@ -85,6 +87,8 @@ const props = defineProps({
   accept: { type: String, default: '' },
   builtinEnabled: { type: Boolean, default: true },
   externalEnabled: { type: Boolean, default: true },
+  personalInitialPath: { type: String, default: '' },
+  personalProjectCreation: Boolean,
   contextMenu: Boolean,
 })
 defineEmits(['pick'])

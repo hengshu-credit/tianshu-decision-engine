@@ -5,6 +5,8 @@
     </div>
     <SftpWorkspace
       v-else
+      personal-initial-path="ai"
+      personal-project-creation
       :project-id="projectId"
       :builtin-enabled="canReadBuiltin"
       :external-enabled="canReadExternal"
