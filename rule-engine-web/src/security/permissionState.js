@@ -11,7 +11,7 @@ function storedIdentity() {
 function changeIdentity(identity) {
   try {
     const storage = window.sessionStorage
-    const prefixes = ['tianshu:layout:workspace-tabs', 'tianshu:rule-designer-recovery:', 'tianshu:project-context', 'qlexpress.pageState.', 'tianshu:dashboard:']
+    const prefixes = ['tianshu:layout:workspace-tabs', 'tianshu:rule-designer-recovery:', 'tianshu:project-context', 'tianshu:ai:last-source:', 'qlexpress.pageState.', 'tianshu:dashboard:']
     const keys = Array.from({ length: storage.length }, (_, index) => storage.key(index))
     keys.filter(key => key && prefixes.some(prefix => key.startsWith(prefix))).forEach(key => storage.removeItem(key))
     if (identity) storage.setItem(IDENTITY_KEY, identity)

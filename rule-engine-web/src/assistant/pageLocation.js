@@ -1,6 +1,9 @@
 import { nextTick, onBeforeUnmount, onMounted, watch } from 'vue'
 import { useStore } from 'vuex'
 import { contextFor } from './session'
+import { hasPermission } from '@/security/permissionState'
+
+const LAST_SOURCE_PREFIX = 'tianshu:ai:last-source:'
 
 function label(value) {
   return String(value || '')
@@ -10,6 +13,61 @@ function label(value) {
     .slice(0, 76)
 }
 const visible = (el) => !!el.getClientRects().length && getComputedStyle(el).visibility !== 'hidden'
+
+function browserSessionStorage() {
+  try {
+    return typeof window !== 'undefined' ? window.sessionStorage : null
+  } catch {
+    return null
+  }
+}
+
+function sourceStorageKey(s) {
+  return LAST_SOURCE_PREFIX + String(s.key || '')
+}
+
+function writeLastSource(s, source) {
+  if (!source?.fullPath) return
+  try {
+    browserSessionStorage()?.setItem(sourceStorageKey(s), JSON.stringify({ fullPath: source.fullPath }))
+  } catch {
+    /* 存储被禁用时仍保留当前页面中的返回入口。 */
+  }
+}
+
+function readLastSource(s, router) {
+  let saved
+  try {
+    saved = JSON.parse(browserSessionStorage()?.getItem(sourceStorageKey(s)) || 'null')
+  } catch {
+    saved = null
+  }
+  if (!saved?.fullPath) return null
+  let target
+  try {
+    target = router.resolve(saved.fullPath)
+  } catch {
+    return null
+  }
+  if (
+    !target ||
+    target.name === 'AiWorkbench' ||
+    target.name === 'Login' ||
+    target.matched?.length < 2 ||
+    (target.meta?.permission && !hasPermission(target.meta.permission))
+  ) return null
+  return {
+    name: target.name,
+    path: target.path,
+    fullPath: target.fullPath,
+    title: target.meta?.title || '天枢页面',
+    pageTitle: target.meta?.title || '天枢页面',
+    position: '',
+    context: contextFor(target),
+  }
+}
+
+export { LAST_SOURCE_PREFIX, readLastSource, writeLastSource }
 function activeTabs(root) {
   return [
     ...root.querySelectorAll(
@@ -71,6 +129,7 @@ export function usePageLocation(s, route, router) {
         position,
         context: contextFor(route),
       }
+      writeLastSource(s, s.source)
     }
   }
   function schedule() {
@@ -99,6 +158,7 @@ export function usePageLocation(s, route, router) {
     () => route.fullPath,
     () => {
       if (route.name === 'AiWorkbench') {
+        if (!s.source) s.source = readLastSource(s, router)
         s.drawer = false
         return
       }
@@ -113,6 +173,7 @@ export function usePageLocation(s, route, router) {
         title: route.meta.title,
         context: contextFor(route),
       }
+      writeLastSource(s, s.source)
       nextTick(update)
     },
     { immediate: true },

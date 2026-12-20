@@ -71,6 +71,47 @@ body,
   background-color: currentColor;
 }
 
+// 所有可见的下拉备选项共用天枢的文字、背景和悬停层级。
+.el-dropdown-menu__item,
+.el-cascader-node,
+.el-autocomplete-suggestion__list li,
+.el-select-group__title {
+  color: var(--tianshu-text-primary);
+  font-family: var(--tianshu-font-family);
+  font-variation-settings: var(--tianshu-font-variation);
+}
+
+.el-dropdown-menu__item:not(.is-disabled):is(:hover, :focus),
+.el-cascader-node:not(.is-disabled):is(:hover, .in-active-path),
+.el-autocomplete-suggestion__list li:hover {
+  color: var(--tianshu-primary-text) !important;
+  background: var(--tianshu-primary-soft-hover-bg) !important;
+}
+
+.el-select-dropdown__empty,
+.el-dropdown-menu__item.is-disabled,
+.el-cascader-node.is-disabled,
+.el-autocomplete-suggestion__list li.is-disabled {
+  color: var(--tianshu-text-disabled) !important;
+}
+
+// 未迁移的原生选择器也必须跟随当前主题，避免出现浏览器默认蓝色选项。
+select {
+  color: var(--tianshu-text-primary);
+  background: var(--tianshu-bg-surface);
+  border-color: var(--tianshu-border);
+  color-scheme: light;
+}
+
+select option {
+  color: var(--tianshu-text-primary);
+  background: var(--tianshu-bg-elevated);
+}
+
+[data-theme='dark'] select {
+  color-scheme: dark;
+}
+
 .el-tabs__item.is-active,
 .el-menu-item.is-active,
 .el-pager li.is-active,

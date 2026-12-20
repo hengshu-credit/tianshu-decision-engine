@@ -150,6 +150,22 @@ test('文字拖选和组件选中态统一读取当前主题色', () => {
   expect(tableRow).toContain('var(--el-color-primary)')
 })
 
+test('所有下拉备选项统一读取天枢主题色', () => {
+  for (const selector of [
+    '.el-dropdown-menu__item',
+    '.el-cascader-node',
+    '.el-autocomplete-suggestion__list li',
+    '.el-select-group__title',
+  ]) {
+    const block = themeRuleBlock(selector)
+    expect(block, selector).toContain('var(--tianshu-text-primary)')
+    expect(block, selector).toContain('var(--tianshu-font-family)')
+  }
+  expect(themeCss).toContain('select option')
+  expect(themeCss).toContain('background: var(--tianshu-bg-elevated)')
+  expect(themeCss).toMatch(/\[data-theme=['"]?dark['"]?\]\s+select/)
+})
+
 test('页面提示容器统一读取当前主题衍生提示色', () => {
   const moduleHint = themeRuleBlock('.module-hint')
   const guidance = fs.readFileSync(path.join(sourceRoot, 'components/common/DismissibleGuidance.vue'), 'utf8')
