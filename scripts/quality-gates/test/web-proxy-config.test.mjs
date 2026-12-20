@@ -36,3 +36,8 @@ test('所有 Nginx server 入口都保留 Office Viewer WebSocket 升级头', ()
   assert.match(proxy, /proxy_set_header Upgrade \$http_upgrade;/)
   assert.match(proxy, /proxy_set_header Connection \$ai_connection;/)
 })
+
+test('dsh 原生页面转发保留外部 Host 端口', () => {
+  const nginx = readFileSync(new URL('../../../docker/nginx/default.conf', import.meta.url), 'utf8')
+  assert.match(nginx, /location ~ \^\/dsh-native\/[\s\S]*?proxy_set_header Host \$http_host;/)
+})
