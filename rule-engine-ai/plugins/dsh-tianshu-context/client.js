@@ -326,6 +326,22 @@ window.__ModuleLoader__.load({
           white-space: pre-wrap; overflow-wrap: anywhere; user-select: text;
         }
         .ts-source-preview img { width: 100%; min-height: 0; object-fit: contain; }
+        .ts-source-preview iframe {
+          flex: 1; width: 100%; min-height: 0; border: 0; background: var(--dsw-alias-bg-base);
+        }
+        .ts-source-preview .ts-preview-state {
+          flex: 1; min-height: 0; overflow: auto; margin: 0; padding: 24px; text-align: center;
+          align-content: center; background: var(--dsw-alias-bg-base); color: var(--dsw-alias-label-secondary);
+        }
+        .ts-source-preview footer span { flex: 1; min-width: min(100%, 9em); }
+        .ts-source-preview footer a { color: var(--dsw-alias-brand-primary); padding: 5px 9px; }
+        [data-ts-file-preview] { cursor: pointer; }
+        [data-ts-file-preview]:is(:hover, :focus-visible) {
+          outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: -2px;
+        }
+        @media (max-width: 480px), (max-height: 420px) {
+          .ts-source-preview header, .ts-source-preview footer, .ts-source-preview nav { padding: 8px 12px; gap: 4px; }
+        }
         .ts-source-preview footer { font-size: 13px; color: var(--dsw-alias-label-secondary); border-top: 1px solid var(--dsw-alias-border-l1); }
         .ts-source-preview footer button { color: var(--dsw-alias-brand-primary); }
         .tianshu-dsh-history-editing > :not(.tianshu-dsh-history-editor) { display: none !important; }
@@ -368,7 +384,7 @@ window.__ModuleLoader__.load({
           position: relative; display: flex; align-items: center; max-width: min(220px, 100%); height: 64px;
           border-radius: 12px; border: 1px solid var(--dsw-alias-border-l1); background: var(--dsw-alias-bg-layer-2);
         }
-        .ts-edit-file > span { padding: 8px 12px; min-width: 0; }
+        .ts-edit-file > button[data-ts-file-preview] { min-width: 0; padding: 8px 12px; border-radius: 12px; display: block; text-align: left; }
         .ts-edit-file strong { display: block; white-space: nowrap; text-overflow: ellipsis; overflow: hidden; font-size: 14px; }
         .ts-edit-file small { color: var(--dsw-alias-label-secondary); font-size: 12px; }
         .ts-edit-file img { width: 64px; height: 64px; object-fit: cover; border-radius: 11px; }
@@ -554,17 +570,69 @@ window.__ModuleLoader__.load({
       dialog.showModal()
     }
 
-    function previewContext(quote) {
-      const { data, label, title } = quote
-      const blocks = data.selection.length ? data.selection : [data.page.actualData || {}]
-      const collect = key => [...new Set(blocks.map(item => item[key]).filter(Boolean))].join('\n\n')
-      const sections = [
-        ['HTML', collect('html')], ['CSS', collect('css')], ['JavaScript', collect('javascript')],
-        ['完整上下文', JSON.stringify(data, null, 2)],
-      ].filter(([, content]) => content)
-      const dialog = previewDialog(label === title ? title : title + ' · ' + label)
+    // 历史引用也可能是手写文本。先在惰性模板中去掉导航、主动内容和资源属性，
+    // 再交给无脚本、无同源权限的独立文档。不能把引用拼进 Harness 的 DOM。
+    function webPreview(html, css, fit) {
+      const template = document.createElement('template')
+      template.innerHTML = html
+      // HTML 附件可带有内嵌样式表，和引用的 CSS 一样只能在沙箱内生效。
+      const embedded = Array.from(template.content.querySelectorAll('style'), node => node.textContent).join('\n')
+      const attributes = /^(?:id|class|style|role|lang|dir|type|placeholder|disabled|checked|selected|readonly|colspan|rowspan|alt|aria-[\w-]+|viewBox|width|height|x[12]?|y[12]?|cx|cy|r|rx|ry|points|fill|stroke|stroke-width|stroke-linecap|stroke-linejoin|transform|d|preserveAspectRatio)$/i
+      for (const node of template.content.querySelectorAll('*')) {
+        if (/^(?:script|style|link|meta|base|iframe|frame|object|embed|portal|template|noscript|audio|video|source|track|use|image|foreignObject|animate.*|set|discard|math)$/i.test(node.localName)) {
+          node.remove()
+          continue
+        }
+        for (const attr of Array.from(node.attributes)) {
+          if (!attributes.test(attr.name)) node.removeAttributeNode(attr)
+        }
+      }
+      // referenceCode 的第一条规则描述根节点，不能把选中 div 的尺寸套到每个子 div。
+      const root = /^\/\* 选中节点的计算样式 \*\/\s*[\w-]+\s*\{/
+      const selected = root.test(css) && template.content.firstElementChild
+      const styles = css.replace(root, '[data-ts-root] {') + '\n' + embedded
+      const width = selected && Number(css.split('}', 1)[0].match(/\n\s*width:\s*([\d.]+)px;/)?.[1])
+      const canFit = width > 0 && CSS.supports('zoom', 'calc(1px / 1px)')
+      const layout = selected ? 'body{display:grid;justify-items:safe center;align-items:safe center;min-height:100vh}' +
+        '[data-ts-root]{position:relative!important;inset:auto!important;margin:0!important}' : ''
+      if (selected) {
+        selected.setAttribute('data-ts-root', '')
+        // 独立的单元格和行直接放进 body 会被 HTML 解析器丢弃。
+        if (/^(?:th|td|tr|thead|tbody|tfoot)$/.test(selected.localName)) {
+          const table = template.content.ownerDocument.createElement('table')
+          selected.replaceWith(table)
+          const parent = /^(?:th|td)$/.test(selected.localName) ? table.insertRow() : table
+          parent.append(selected)
+        }
+      }
+      const colors = getComputedStyle(document.body)
+      const frame = document.createElement('iframe')
+      frame.title = '网页预览'
+      frame.setAttribute('sandbox', '')
+      frame.referrerPolicy = 'no-referrer'
+      const head = '<!doctype html><html><head><meta charset="utf-8">' +
+        '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; style-src \'unsafe-inline\'; base-uri \'none\'; form-action \'none\'">' +
+        '<style>body{margin:0;padding:20px;box-sizing:border-box;color:' + colors.color + ';background:' + colors.backgroundColor +
+        ';font:14px/1.5 system-ui,sans-serif}\n' + styles.replace(/<\/style/gi, '<\\/style') +
+        '\n' + layout + '*{animation:none!important;transition:none!important}'
+      const tail = '</style></head><body inert>' + template.innerHTML + '</body></html>'
+      // 在子文档中按视口缩放，调整弹窗大小时保留滚动位置和已隔离的 DOM。
+      fit.hidden = !canFit
+      function render(fitted) {
+        fit.textContent = fitted ? '原始大小' : '适应宽度'
+        fit.onclick = () => render(!fitted)
+        const zoom = fitted ? 'body{zoom:min(1,calc((100vw - 16px) / ' + (width + 40) + 'px))}' : ''
+        frame.srcdoc = head + zoom + tail
+      }
+      render(canFit)
+      return frame
+    }
+
+    function showSections(dialog, sections, truncated, actions = []) {
       const toolbar = document.createElement('nav')
-      const body = document.createElement('pre')
+      let body = document.createElement('pre')
+      const fit = document.createElement('button')
+      fit.type = 'button'
       const footer = document.createElement('footer')
       const stat = document.createElement('span')
       const copy = document.createElement('button')
@@ -574,23 +642,43 @@ window.__ModuleLoader__.load({
         try { await navigator.clipboard.writeText(body.textContent); copy.textContent = '已复制' }
         catch { copy.textContent = '请选中文字复制' }
       }
-      footer.append(stat, copy)
-      for (const [key, content] of sections) {
+      footer.append(stat, fit, copy, ...actions)
+      for (const [key, content, css] of sections) {
+        if (!content) continue
         const tab = document.createElement('button')
         tab.type = 'button'
         tab.textContent = key
         tab.onclick = () => {
           for (const button of toolbar.children) button.setAttribute('aria-pressed', String(button === tab))
-          body.textContent = content
-          body.scrollTop = 0
-          body.scrollLeft = 0
-          stat.textContent = (data.truncated ? '部分内容已截断 · ' : '') + content.length.toLocaleString() + ' 字符'
+          const preview = css !== undefined
+          fit.hidden = true
+          fit.onclick = null
+          const next = preview ? webPreview(content, css, fit) : document.createElement('pre')
+          if (!preview) next.textContent = content
+          body.replaceWith(next)
+          body = next
+          stat.textContent = (truncated ? '部分内容已截断 · ' : '') +
+            (preview ? '静态预览 · 不运行脚本' : content.length.toLocaleString() + ' 字符')
+          copy.hidden = preview
           copy.textContent = '复制内容'
         }
         toolbar.append(tab)
       }
-      dialog.append(toolbar, body, footer)
+      if (toolbar.childElementCount > 1) dialog.append(toolbar)
+      dialog.append(body, footer)
       toolbar.firstElementChild.click()
+    }
+
+    function previewContext(quote) {
+      const { data, label, title } = quote
+      const blocks = data.selection.length ? data.selection : [data.page.actualData || {}]
+      const collect = key => [...new Set(blocks.map(item => item?.[key]).filter(Boolean))].join('\n\n')
+      const html = collect('html'), css = collect('css')
+      const dialog = previewDialog(label === title ? title : title + ' · ' + label)
+      showSections(dialog, [
+        ['网页预览', html, css], ['HTML', html], ['CSS', css], ['JavaScript', collect('javascript')],
+        ['完整上下文', JSON.stringify(data, null, 2)],
+      ], data.truncated)
       dialog.showModal()
     }
 
@@ -810,22 +898,152 @@ window.__ModuleLoader__.load({
       return historyQuestion(eventsOf(binding), messageId)
     }
 
+    function attachmentLocation(ref) {
+      const digest = /^sha256:([a-f0-9]{64})$/.exec(ref.attachmentId)?.[1]
+      if (!digest) throw Error('附件标识无效')
+      const ext = ref.name.match(/\.([a-z0-9]{1,16})$/i)?.[1] || 'bin'
+      return { path: '/ai/attachments/' + digest + '.' + ext, digest }
+    }
+
     async function originalFile(binding, part, signal) {
       const ref = part.attachment
       const image = part.type === 'image'
       let result
       if (image) result = await binding.session.readAttachment(ref)
       else {
-        const digest = /^sha256:([a-f0-9]{64})$/.exec(ref.attachmentId)?.[1]
-        if (!digest) throw Error('附件标识无效')
-        const ext = ref.name.match(/\.([a-z0-9]{1,16})$/i)?.[1] || 'bin'
-        result = await runtime.get('remote').workspaceFiles.readBytes(binding.sessionId, '/ai/attachments/' + digest + '.' + ext, {}, signal)
+        const { path, digest } = attachmentLocation(ref)
+        result = await runtime.get('remote').workspaceFiles.readBytes(binding.sessionId, path, {}, signal)
         if (result.ok && (result.value.data.byteLength !== ref.bytes || result.value.version !== digest))
           throw Error('原文件已变更，请重新选择')
       }
       if (!result.ok) throw Error('原附件不可读，请检查 SFTP 权限或重新上传')
       const file = new File([result.value.data], ref.name || '图片', { type: image ? ref.mediaType : 'application/octet-stream' })
       return file
+    }
+
+    async function previewFile(binding, item) {
+      const dialog = previewDialog(item.name)
+      const state = document.createElement('p')
+      state.className = 'ts-preview-state'
+      state.setAttribute('role', 'status')
+      state.textContent = '正在读取附件…'
+      dialog.append(state)
+      const controller = new AbortController()
+      let objectUrl
+      dialog.addEventListener('close', () => {
+        controller.abort()
+        if (objectUrl) URL.revokeObjectURL(objectUrl)
+      }, { once: true })
+      dialog.showModal()
+      try {
+        const file = item.file || await originalFile(binding, item.part, controller.signal)
+        const limit = 128 * 1024
+        const bytes = new Uint8Array(await file.slice(0, limit).arrayBuffer())
+        if (!dialog.open) return
+        const truncated = file.size > limit
+        const download = document.createElement('a')
+        download.download = file.name
+        download.textContent = '下载文件'
+        download.href = objectUrl = URL.createObjectURL(file.slice(0, file.size, 'application/octet-stream'))
+        const actions = [download]
+        const documentFile = /\.(?:pdf|docx?|xlsx?|pptx?)$/i.test(file.name)
+        const ref = item.part?.attachment || runtime.get('conversation').fileUploads.getSnapshot()[item.id]?.file
+        const sidebar = runtime.get('sidebarRight')
+        let open
+        if (sidebar && ref && !item.image && !/\.html?$/i.test(file.name)) {
+          open = document.createElement('button')
+          open.type = 'button'
+          open.textContent = '在侧栏打开'
+          open.onclick = async () => {
+            open.disabled = true
+            try {
+              // 侧栏只接收当前会话已校验的附件地址，不把聊天文字或文件名当路径。
+              if (item.file) await originalFile(binding, { type: 'file', attachment: ref }, controller.signal)
+              if (!dialog.open) return
+              if (runtime.get('sessions').binding(binding.sessionId) !== binding) throw Error('会话已切换')
+              sidebar.openResource('dsh-resource://file/session/' + encodeURIComponent(binding.sessionId) + '/' + attachmentLocation(ref).path)
+              dialog.close()
+            } catch {
+              open.textContent = '无法打开，请重试'
+              open.disabled = false
+            }
+          }
+          actions.unshift(open)
+        }
+        let text = ''
+        try {
+          const encoding = bytes[0] === 255 && bytes[1] === 254 ? 'utf-16le'
+            : bytes[0] === 254 && bytes[1] === 255 ? 'utf-16be' : 'utf-8'
+          text = new TextDecoder(encoding, { fatal: true }).decode(bytes, { stream: truncated })
+        } catch { /* 非文本附件交给原生文档预览。 */ }
+        if (documentFile || !text || /[\x00-\x08\x0b\x0e-\x1f]/.test(text)) {
+          const footer = document.createElement('footer')
+          footer.append(...actions)
+          dialog.append(footer)
+          state.textContent = !file.size ? '文件为空' : documentFile && open
+            ? '可在侧栏查看文档。' : '此文件无法直接显示，可下载后查看。'
+          if (file.size && documentFile) open?.click()
+          return
+        }
+        state.remove()
+        const html = /\.html?$/i.test(file.name)
+        showSections(dialog, html ? [['网页预览', text, ''], ['HTML', text]] : [['文本', text]], truncated, actions)
+      } catch (failure) {
+        state.textContent = failure.message || '无法读取此附件'
+      }
+    }
+
+    // DSH 的普通文件卡片没有预览插槽。仅增强卡片正文，保留原生图片、重试、移除与上传。
+    function useFileCards(anchor, sessionId, messageId) {
+      useEffect(() => {
+        const history = messageId !== undefined
+        const root = anchor.current?.closest(history ? '[class*="_userRow"]' : '[data-composer-card]')
+        const binding = runtime.get('sessions').binding(sessionId)
+        if (!root || !binding) return
+        const selector = history ? '[data-message-attachments] > span[title]'
+          : '[role=group] > div > div[title]:has(> button[aria-label])'
+        function sync() {
+          for (const card of root.querySelectorAll(selector)) {
+            // 上传错误时正文是 Harness 的重试按钮，文件顺序仍须计入该项。
+            const trigger = history ? card : card.querySelector(':scope > span[aria-label]')
+            if (!trigger || trigger.hasAttribute('data-ts-file-preview')) continue
+            trigger.dataset.tsFilePreview = ''
+            trigger.setAttribute('role', 'button')
+            trigger.setAttribute('aria-label', '预览 ' + card.title)
+            trigger.tabIndex = 0
+          }
+        }
+        function activate(event) {
+          if (event.type === 'keydown' && !['Enter', ' '].includes(event.key)) return
+          const card = event.target.closest(selector)
+          if (!card || event.target.closest('button') || (!history && !card.querySelector('[data-ts-file-preview]'))) return
+          const index = Array.from(root.querySelectorAll(selector)).indexOf(card)
+          let item
+          if (history) {
+            const row = eventsOf(binding).find(event => isUser(event) && event.data.id === messageId)
+            const part = row?.data.content.filter(part => part.type === 'file' && part.attachment)[index]
+            if (part) item = fileEntry(null, part)
+          } else {
+            const conversation = runtime.get('conversation')
+            const ids = conversation.input.for(binding.ctx).state.getSnapshot().attachmentIds
+            item = conversation.resolveDraftAttachments(ids).filter(entry => entry.kind === 'file')[index]
+          }
+          if (!item || (item.file?.name || item.name) !== card.title) return
+          event.preventDefault()
+          event.stopPropagation()
+          void previewFile(binding, { ...item, name: card.title })
+        }
+        sync()
+        const observer = history ? null : new MutationObserver(sync)
+        observer?.observe(root, { subtree: true, childList: true })
+        root.addEventListener('click', activate, true)
+        root.addEventListener('keydown', activate, true)
+        return () => {
+          observer?.disconnect()
+          root.removeEventListener('click', activate, true)
+          root.removeEventListener('keydown', activate, true)
+        }
+      }, [sessionId, messageId])
     }
 
     function waitForUploads(store, ids, signal) {
@@ -920,7 +1138,9 @@ window.__ModuleLoader__.load({
       }, [binding, item])
       return h('div', { className: 'ts-edit-file', title: item.name },
         src ? h('button', { type: 'button', onClick: () => previewImage(src, item.name), 'aria-label': '预览 ' + item.name },
-          h('img', { src, alt: item.name })) : h('span', null, h('strong', null, item.name), h('small', null,
+          h('img', { src, alt: item.name })) : h('button', { type: 'button', 'data-ts-file-preview': '',
+            'aria-label': '预览 ' + item.name, onClick: () => previewFile(binding, item) },
+          h('strong', null, item.name), h('small', null,
           (item.name.split('.').at(-1) || '文件').toUpperCase() + ' · ' + (item.size < 1024 ? item.size + ' B' : Math.ceil(item.size / 1024) + ' KB'))),
         h('button', { type: 'button', className: 'ts-tile-close', 'aria-label': '移除附件 ' + item.name,
           disabled: locked, onClick: remove }, '×'))
@@ -970,7 +1190,7 @@ window.__ModuleLoader__.load({
         onKeyDown: event => {
           event.stopPropagation()
           if (event.key === 'Escape' && !sending) close()
-          if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); void submit() }
+          if (event.target === input.current && event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); void submit() }
         } },
       files.length > 0 && h('div', { className: 'ts-edit-files' }, ...files.map(item => h(AttachmentTile, {
         key: item.id, binding, item, locked: sending, remove: () => setFiles(items => items.filter(f => f !== item)),
@@ -1000,6 +1220,7 @@ window.__ModuleLoader__.load({
       const [error, setError] = useState('')
       const [, refresh] = React.useReducer(i => i + 1, 0)
       const button = React.useRef(null)
+      useFileCards(button, sessionId, messageId)
       const close = React.useCallback(() => {
         if (activeHistoryEditor === close) activeHistoryEditor = null
         setEditing(null)
@@ -1253,11 +1474,16 @@ window.__ModuleLoader__.load({
           ctx.on('theme/change', () => queueMicrotask(applyThemeSnapshot))
           window.parent.postMessage({ channel, type: 'ready' }, '*')
         }
-        if (window.parent !== window) ctx.slots.inject('conversation.input.left', () => ctx.slots.register({
+        ctx.slots.inject('conversation.input.left', () => ctx.slots.register({
           name: 'conversation.input.left',
           id: 'dsh-tianshu-context',
           order: 30,
-        }, TianshuContextControls))
+        }, function ComposerTools(props) {
+          const anchor = React.useRef(null)
+          useFileCards(anchor, props.sessionId)
+          return h(React.Fragment, null, h('span', { ref: anchor, hidden: true }),
+            window.parent !== window && h(TianshuContextControls, props))
+        }))
         ctx.slots.inject('conversation.chat.user-actions', () => ctx.slots.register({
           name: 'conversation.chat.user-actions',
           id: 'dsh-tianshu-history-edit',

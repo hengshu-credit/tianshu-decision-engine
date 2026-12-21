@@ -3,6 +3,7 @@ const { installDistRoutes } = require('./support/distRoutes.cjs')
 const { platformResponse } = require('./support/platformResponse.cjs')
 const { createDetailApiData } = require('./support/detailFixtures.cjs')
 
+// Chromium 会限制模拟站点访问本机服务，联调时用 E2E_DEV_BASE_URL 指向本机 Vite dev 或 preview。
 const origin = process.env.E2E_DEV_BASE_URL || 'http://tianshu.local'
 const native = process.env.E2E_DSH_TEST_URL
 test.use({ locale: 'zh-CN', viewport: { width: 1440, height: 960 } })
@@ -227,6 +228,78 @@ test('原生会话和设置滚动条随天枢切换纯色、渐变和日夜模�
   expect(await appearance(options)).toEqual(gradient)
 })
 
+test('普通附件从草稿、历史问题和编辑框预览，同名文件各自显示内容', async ({ page }) => {
+  const f = frameOf(page)
+  const dialog = f.locator('dialog.ts-source-preview')
+  const files = f.locator('input[type=file]').first()
+  await files.setInputFiles([textFile('样例.txt', '第一份内容'), textFile('样例.txt', '第二份内容')])
+  const previews = f.getByRole('button', { name: '预览 样例.txt', exact: true })
+  await previews.first().click()
+  await expect(dialog.locator('pre')).toHaveText('第一份内容')
+  await button(dialog, '关闭预览').click()
+  await previews.last().press('Enter')
+  await expect(dialog.locator('pre')).toHaveText('第二份内容')
+  await page.keyboard.press('Escape')
+  await ask(f, '保留同名附件', 1)
+  await previews.last().click()
+  await expect(dialog.locator('pre')).toHaveText('第二份内容')
+  await button(dialog, '在侧栏打开').click()
+  await expect(dialog).toHaveCount(0)
+  await expect(f.getByText('第二份内容', { exact: true }).first()).toBeVisible()
+  await button(f, '收起右侧边栏').click()
+  await button(f, '编辑并重发').click()
+  const panel = f.getByRole('group', { name: '编辑历史问题' })
+  await button(panel, '预览 样例.txt').first().click()
+  await expect(dialog.locator('pre')).toHaveText('第一份内容')
+  await button(dialog, '关闭预览').click()
+  await panel.locator('input[type=file]').setInputFiles(textFile('新附件.json', '{"ok":true}'))
+  await button(panel, '预览 新附件.json').press('Enter')
+  await expect(dialog.locator('pre')).toHaveText('{"ok":true}')
+  await button(dialog, '关闭预览').click()
+  await button(panel, '移除附件 新附件.json').click()
+  await expect(panel.locator('textarea')).toHaveValue('保留同名附件')
+  await button(panel, '取消').click()
+})
+
+test('聊天中的 PDF 与 Excel 附件在原生侧栏显示文档', async ({ page }) => {
+  const f = frameOf(page)
+  await f.locator('input[type=file]').first().setInputFiles([
+    '../docker/hengshu-supplier/src/main/resources/fixtures/authorization.pdf', 'tests/fixtures/list-corrected.xlsx',
+  ])
+  await ask(f, '查看附件', 1)
+  await button(f, '预览 authorization.pdf').click()
+  await expect(f.locator('[data-pdf-page] canvas').first()).toBeVisible({ timeout: 12000 })
+  await button(f, '预览 list-corrected.xlsx').click()
+  await expect(f.locator('[data-excel-preview]')).toBeVisible({ timeout: 12000 })
+})
+
+test('HTML 文件预览隔离脚本、导航和外链，文本预览有大小限制', async ({ page }) => {
+  const f = frameOf(page)
+  const dialog = f.locator('dialog.ts-source-preview')
+  const html = '<meta http-equiv="refresh" content="0;url=/escape"><style>h2{color:#1155aa}</style><h2 onclick="alert(1)">结果</h2>' +
+    '<script>document.body.remove()</script><img src="/leak"><iframe src="/leak"></iframe><a href="/escape">链接</a>'
+  const outgoing = []
+  page.on('request', request => { if (/\/(leak|escape)$/.test(request.url())) outgoing.push(request.url()) })
+  await f.locator('input[type=file]').first().setInputFiles([textFile('结果.html', html), textFile('长文.txt', 'A'.repeat(140000))])
+  await button(f, '预览 结果.html').click()
+  const frame = dialog.locator('iframe')
+  await expect(frame).toHaveAttribute('sandbox', '')
+  await expect(frame.contentFrame().locator('h2')).toHaveText('结果')
+  await expect(frame.contentFrame().locator('h2')).toHaveCSS('color', 'rgb(17, 85, 170)')
+  await expect(frame.contentFrame().locator('script, iframe, [onclick], [src], [href], meta[http-equiv="refresh"]')).toHaveCount(0)
+  await button(dialog, 'HTML').click()
+  await expect(dialog.locator('pre')).toHaveText(html)
+  expect(outgoing).toEqual([])
+  await button(dialog, '关闭预览').click()
+  await button(f, '预览 长文.txt').click()
+  await expect(dialog.locator('footer')).toContainText('部分内容已截断')
+  expect((await dialog.locator('pre').textContent()).length).toBe(128 * 1024)
+  await button(dialog, '关闭预览').click()
+  await button(f, '移除文件 长文.txt').click()
+  await expect(button(f, '预览 长文.txt')).toHaveCount(0)
+  await expect(dialog).toHaveCount(0)
+})
+
 test('从中间问题分支，保留原附件、后续记录及底部草稿，刷新后仍可切换', async ({ page }) => {
   test.setTimeout(90000)
   const f = frameOf(page)
@@ -269,6 +342,33 @@ test('从中间问题分支，保留原附件、后续记录及底部草稿，�
   await expect(f.getByText('改写的问题', { exact: true })).toBeVisible()
 })
 
+test('夜间点选下拉框，网页预览保留控件文字、尺寸和配色', async ({ page }) => {
+  const f = frameOf(page)
+  await switchTheme(page, '夜间模式')
+  await button(f, '点选元素页面列表').click()
+  await button(f.getByRole('dialog'), '规则管理').first().click()
+  await expect(page.locator('[data-ai-picker-toolbar]')).toBeVisible()
+  const select = '.uiue-filter-toolbar .el-select'
+  const source = page.locator(select).first()
+  const appearance = el => {
+    const rect = el.getBoundingClientRect()
+    const style = getComputedStyle(el.querySelector('.el-select__wrapper'))
+    return [Math.round(rect.width), Math.round(rect.height), style.backgroundColor, style.color]
+  }
+  const original = await source.evaluate(appearance)
+  await source.click()
+  await f.locator('[data-ts-quote] [data-quote-preview-text]').click()
+  const dialog = f.locator('dialog.ts-source-preview')
+  const preview = dialog.frameLocator('iframe').locator('.el-select')
+  await expect(preview).toContainText('全部')
+  expect(await preview.evaluate(appearance)).toEqual(original)
+  await page.setViewportSize({ width: 460, height: 760 })
+  await expect(dialog).toBeVisible()
+  expect(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
+  await expect(preview).toBeVisible()
+  await button(dialog, '关闭预览').click()
+})
+
 test('页面代码与独立元素标签可预览、框删、单删，发送时只保留剩余项目', async ({ page }) => {
   test.setTimeout(90000)
   const f = frameOf(page)
@@ -279,6 +379,15 @@ test('页面代码与独立元素标签可预览、框删、单删，发送时�
   await expect(tags).toHaveCount(1, { timeout: 12000 })
   await tags.locator('[data-quote-preview-text]').click()
   const dialog = f.locator('dialog.ts-source-preview')
+  await expect(button(dialog, '网页预览')).toHaveAttribute('aria-pressed', 'true')
+  const preview = dialog.frameLocator('iframe[title="网页预览"]')
+  await expect(preview.locator('main')).toContainText('重置')
+  await button(dialog, '原始大小').click()
+  await expect(preview.locator('main')).toBeVisible()
+  await button(dialog, '适应宽度').click()
+  await expect(preview.locator('main')).toBeVisible()
+  await expect.poll(() => preview.locator('html').evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
+  await button(dialog, 'HTML').click()
   await expect(dialog.locator('pre')).toContainText('<main')
   await button(dialog, 'CSS').click()
   await expect(dialog.locator('pre')).toContainText('font-family')
@@ -313,6 +422,8 @@ test('页面代码与独立元素标签可预览、框删、单删，发送时�
   await button(f, '发送消息').click()
   await expect(f.locator('[data-message-bubble] .ts-context-tag')).toHaveCount(1)
   await f.locator('[data-message-bubble] .ts-context-tag button').click()
+  await expect(preview.locator('button')).toBeVisible()
+  await expect(preview.locator('button')).toContainText('重置')
   await button(dialog, '完整上下文').click()
   const value = JSON.parse(await dialog.locator('pre').textContent())
   const [item] = value.selection

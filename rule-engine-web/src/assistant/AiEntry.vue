@@ -227,7 +227,7 @@ function dshQuote(page, refs = [], truncated = false) {
     summary: {
       label: labels.length ? '元素' : '页面',
       title: page.title,
-      detail: '点击预览 HTML、CSS 和 JavaScript',
+      detail: '点击查看网页预览、HTML、CSS 和 JavaScript',
       body: body || page.title,
     },
   }
