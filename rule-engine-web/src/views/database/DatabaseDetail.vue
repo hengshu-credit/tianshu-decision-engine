@@ -418,6 +418,7 @@
 </template>
 
 <script>
+import { buildJdbcUrl } from '@/utils/databaseJdbc'
 import { reservedCodeRule } from '@/utils/reservedContentCode'
 import ProjectResourceSelect from '@/components/ProjectResourceSelect.vue'
 import { hasPermission } from '@/security/permissionState'
@@ -825,46 +826,7 @@ export default {
         this.$message.warning(this.form.dbType === 'OTHER' ? '此数据库类型不支持自动生成，请填写并保留自定义 JDBC URL' : '请先填写数据库主机、端口和库名/服务名')
       return false
     },
-    buildJdbcUrl(form) {
-      const host = (form.host || '').trim()
-      const port = form.port
-      const databaseName = (form.databaseName || '').trim()
-      const params = (form.jdbcParams || '').trim()
-      if (!host || !port) return ''
-      if (form.dbType === 'MYSQL') {
-        if (!databaseName) return ''
-        return this.appendQuestionParams(
-          `jdbc:mysql://${host}:${port}/${databaseName}`,
-          params
-        )
-      }
-      if (form.dbType === 'POSTGRESQL') {
-        if (!databaseName) return ''
-        return this.appendQuestionParams(
-          `jdbc:postgresql://${host}:${port}/${databaseName}`,
-          params
-        )
-      }
-      if (form.dbType === 'ORACLE') {
-        if (!databaseName) return ''
-        return this.appendQuestionParams(
-          `jdbc:oracle:thin:@//${host}:${port}/${databaseName}`,
-          params
-        )
-      }
-      if (form.dbType === 'SQLSERVER') {
-        let url = `jdbc:sqlserver://${host}:${port}`
-        if (databaseName) url += `;databaseName=${databaseName}`
-        if (params) url += `;${params.replace(/^[?;]/, '')}`
-        return url
-      }
-      return ''
-    },
-    appendQuestionParams(url, params) {
-      if (!params) return url
-      const normalized = params.replace(/^[?&]/, '')
-      return `${url}${url.indexOf('?') >= 0 ? '&' : '?'}${normalized}`
-    },
+    buildJdbcUrl,
     normalizeForm(form) {
       const data = { ...form }
       if (data.scope === 'GLOBAL') data.projectId = 0

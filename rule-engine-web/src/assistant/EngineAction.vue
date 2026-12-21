@@ -11,11 +11,11 @@
       <p v-if="action.error" role="alert" class="ea-warning">{{ action.error }}</p>
       <details :open="!done && !prepared && !action.result">
         <summary>操作参数 · {{ tool.tool }}</summary>
-        <div v-if="tool.tool === 'prepare_review'" class="ea-decision">
+        <div v-if="tool.mode === 'review'" class="ea-decision">
           <label
             >审批单 ID<input
               type="text"
-              inputmode="numeric"
+              :inputmode="tool.tool === 'prepare_review' ? 'numeric' : 'text'"
               v-model.trim="decision.id"
               :disabled="locked || done || !!prepared"
           /></label>
@@ -30,7 +30,7 @@
               :disabled="locked || done || !!prepared"
             >
               <el-option label="请选择" value="" />
-              <el-option label="通过并生效" value="APPROVE" />
+              <el-option :label="tool.tool === 'prepare_review' ? '通过并生效' : '通过测试申请'" value="APPROVE" />
               <el-option label="驳回" value="REJECT" />
             </el-select>
           </label>
@@ -332,6 +332,7 @@ const subject = computed(() => {
 const destination = computed(() => {
   const { tool: name, args, result: r } = props.action
   if (!r) return null
+  if (r.mode && r.id && ['OFFLINE', 'PRODUCTION'].includes(r.mode)) return { label: '打开规则测试', path: '/test' }
   const id =
     r.approvalRequestId || r.governanceRequestId || (r.requestNo || name === 'prepare_review' ? r.id : null)
   if (id && /^\d+$/.test(id)) return { label: '查看审批单', path: '/approval/' + id }
@@ -346,6 +347,7 @@ const isRead = computed(() => isQuery(tool.value))
 const notice = computed(
   () =>
     ({
+      prepare_test_review: '审批仅决定生产测试申请能否执行。不会发起调用。请核对业务入参、项目和申请人。',
       prepare_model_upload:
         '原件仅发送给天枢上传服务。上传成功后读取模型契约，再核对字段表映射。Python 模型可能触发隔离预热及验分。',
       prepare_model_bind: '按模型原始契约比对字段表。检查引用 ID、类型、未绑定字段及样例后保存草稿。',
@@ -361,11 +363,12 @@ const notice = computed(
       inspect: '读取天枢原页面数据，核对后可选择是否交给模型。',
       draft: '核对当前版本后写入草稿或待处理批次，不会自动发布。',
       create: '将创建业务资源，提交前请核对项目与编码。',
-      access: '权限即时生效，可能使目标账户当前会话失效。仅允许调整常规业务权限。',
+      check: '预检会更新校验报告和依赖记录，不会送审。',
+      live: '按原审批执行一笔生产测试。可能产生外部数据、进件日志及费用。提交后禁止重复调用。',
       submit: '本操作仅提交审批，不执行审批决定或生产试算。',
       review:
         '通过审批可能立即改变生产配置。请独立核对提交快照、影响范围和校验报告，Python 发布还需检查预热结果。',
-      test: '使用原生离线测试，生成样例后可核对实际请求和来源。会新增测试记录。',
+      test: '使用原生离线测试，批次保存在测试记录中，不计入生产进件。',
       export: '迁移文件会下载到当前电脑，包含依赖，请妥善保管。',
       import: '只预检所选文件。确认后提交迁移计划，冲突和覆盖请在原迁移页处理。',
     }[tool.value?.mode],
@@ -375,10 +378,12 @@ const confirmLabel = computed(
     ({
       draft: '保存草稿',
       create: '确认创建',
+      trial: '核对模型试算',
       test: '执行离线测试',
-      access: '确认调整权限',
+      check: '执行预检',
+      live: '核对生产联调',
       submit: '提交审批',
-      review: decision.value.decision === 'APPROVE' ? '确认通过并生效' : '确认驳回',
+      review: decision.value.decision === 'APPROVE' ? (tool.value.tool === 'prepare_review' ? '确认通过并生效' : '通过测试申请') : '确认驳回',
       export: '下载迁移包',
       import: '提交迁移计划',
     })[tool.value.mode],
@@ -434,6 +439,7 @@ function actionContext() {
   }
 }
 async function saveChange(change) {
+  if (!s.historyEnabled || !s.settings.history) return
   try {
     const { saveTurnChange } = await import('@/api/assistant')
     await saveTurnChange(s.conversation, { turnId: props.action.turnId, change, local: false })

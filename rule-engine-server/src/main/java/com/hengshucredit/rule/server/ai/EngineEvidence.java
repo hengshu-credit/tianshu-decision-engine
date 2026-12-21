@@ -31,7 +31,8 @@ final class EngineEvidence {
         }
         if(src.isObject()) {
             var result=JSON.createObjectNode();
-            boolean sensitive=List.of("key","field","name","varCode","token","scriptName").stream()
+            boolean sensitive=src.path("sensitive").asBoolean(false) ||
+                    List.of("key","field","name","varCode","token","scriptName","path").stream()
                     .anyMatch(k->PRIVATE.matcher(src.path(k).asText("")).find());
             for(var pair:src.properties()) {
                 String k=pair.getKey();
@@ -42,7 +43,9 @@ final class EngineEvidence {
                         pair.getValue().asText("").matches("[A-Za-z_][A-Za-z0-9_.]{0,63}|[!=&|<>+*/-]{1,3}");
                 if((PRIVATE.matcher(k).find() && !variableToken) || (sensitive && !Set.of("type","key","field","name","varCode","token","scriptName").contains(k)))
                     result.put(k,"[已隐藏]");
-                else if((k.equals("id") || k.endsWith("Id")) && pair.getValue().isIntegralNumber()) result.put(k,pair.getValue().asText());
+                else if((k.equals("id") || k.endsWith("Id")) && (pair.getValue().isIntegralNumber()
+                        || (!Set.of("traceId","rootTraceId","ruleTraceId","orderId","requestId","callId").contains(k)
+                        && pair.getValue().asText("").matches("[1-9][0-9]{0,18}")))) result.put(k,pair.getValue().asText());
                 else result.set(k,clean(pair.getValue(),depth+1,budget));
             }
             return result;

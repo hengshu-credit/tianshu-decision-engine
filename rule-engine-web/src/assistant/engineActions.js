@@ -1,19 +1,20 @@
 // 工具只提供强类型操作和预览。实际读写复用天枢 API，模型不能指定 URL、请求方法或业务账号。
+import { ElMessageBox } from 'element-plus'
 import { engineService, mcpRequest } from './mcp'
 import { actionNames, isQuery } from './engineGuide'
-import { getCurrentUser, hasPermission, isProjectPermission } from '@/security/permissionState'
-import { parseExactJson, stringifyExactJson, isExactNumber, exactNumberText } from '@/utils/exactJson'
+import { getCurrentUser, isProjectPermission } from '@/security/permissionState'
+import { createExactNumber, parseExactJson, stringifyExactJson } from '@/utils/exactJson'
 import { parseMetadataResponse } from '@/utils/metadataResponse'
 import { discardLedgerDraft } from '@/api/ledger'
 import { deleteMockRule } from '@/api/testData'
 import { cancelTestRun } from '@/api/testRuns'
-import { restoreEnginePermissions, restoreEngineRequest, restoreEngineRuleCreate, restoreEngineRuleDraft } from '@/api/assistant'
+import { restoreEngineRequest, restoreEngineRuleCreate, restoreEngineRuleDraft } from '@/api/assistant'
+import { emptyExecution, validateExecution } from '@/utils/apiExecution'
+import { maskExternal, publicUrl } from '@/utils/externalPreview'
+import { buildJdbcUrl } from '@/utils/databaseJdbc'
 import { newLedgerContent } from '@/utils/ledger'
 import { loadBillingCatalog, previewCharge } from '@/api/billingControl'
 import { byId, newPlan, prepareSnapshot } from '@/views/billing/billingControl'
-import { offlineDefaults, validateRunRows } from '@/views/test/testRunTools'
-import { revisionTestSource } from '@/utils/ruleTestExecutionSource'
-import { resolveTraceReferences } from '@/utils/traceReference'
 import {
   deleteResource,
   getWorkspaceDraft,
@@ -23,10 +24,10 @@ import {
   submitGovernanceRequest,
   createResourceDraft,
 } from '@/api/governance'
-import { listProjects, getProject, createProject, updateProject } from '@/api/project'
+import { getProject, createProject, updateProject } from '@/api/project'
 import { reviewSnapshot, decideReview } from '@/api/assistant'
 import {
-  listDefinitions,
+  listRuleRevisions,
   getDefinition,
   createDefinition,
   getRuleRevision,
@@ -38,18 +39,18 @@ import {
 import {
   listFieldValidations,
   updateFieldValidationDraft,
-  listVariables,
   getVariable,
   createVariable,
   updateVariable,
   createFieldValidationDraft,
 } from '@/api/variable'
-import { getDataObject, createOrUpdateDataObject } from '@/api/dataObject'
+import { loadDataObjectAggregate, createOrUpdateDataObject } from '@/api/dataObject'
 import {
   getDatasource,
   createDatasource,
   updateDatasource,
   getApiConfig,
+  previewApiConfigRequest,
   createApiConfig,
   updateApiConfig,
 } from '@/api/datasource'
@@ -64,131 +65,36 @@ import { getDbDatasource, createDbDatasource, updateDbDatasource } from '@/api/d
 import { getSftpDatasource, createSftpDatasource, updateSftpDatasource } from '@/api/sftp'
 import { getFunctionById, createFunction, updateFunction } from '@/api/function'
 import { getExperiment, saveExperiment } from '@/api/experiment'
-import { listModels, getModel, updateModel } from '@/api/model'
+import { getModel, updateModel } from '@/api/model'
 import { getArtifactDetail } from '@/api/artifact'
 import { saveMockRule, listMockRules, previewMockRule } from '@/api/testData'
-import { getTestRunSchema, getTestRun, executeTestRun, submitTestRun } from '@/api/testRuns'
+import { check, plain, secret, dangerous, engineId, assertArguments, summaryOnly, pick, scopeOf, requireAction, same, unwrap } from './engineSafety'
+import { inspectTest, prepareTest, testEvidence, testSchema, searchTests } from './engineTestRuns'
+import { navigation, searchResources, revisions, records, drafts } from './engineDiscovery'
 import { getSystemSettings } from '@/api/systemSettings'
 import {
   getConsoleAccount,
-  saveConsoleAccountPermissions,
   listConsoleOperationLogs,
 } from '@/api/consoleAccount'
 import { getLedgerVersions, saveLedgerDraft } from '@/api/ledger'
 import { exportResourceTransfer, previewResourceTransfer, getTransferLogLineage } from '@/api/transfer'
 import { executeTransferTask, startActivity } from '@/api/transferTask'
 
-const check = (ok, message) => {
-  if (!ok) throw Error(message)
-}
-export function engineId(value) {
-  const n = String(value ?? '')
-  check(/^[1-9]\d{0,18}$/.test(n) && BigInt(n) <= 9223372036854775807n, '需要明确有效的资源 ID，请先查询')
-  return n
-}
-const plain = (o) => o && typeof o === 'object' && !Array.isArray(o)
-const secret =
-  /password|passwd|secret|credential|token|api[-_]?key|authorization|cookie|privatekey|passphrase|authconfig|headerconfig|密码|密钥|令牌/i
-const dangerous = (k) => ['constructor', '__proto__', 'prototype'].includes(k)
-export function assertArguments(input, depth = 0) {
-  check(depth < 24, '参数嵌套过深')
-  if (typeof input === 'string')
-    check(
-      !/\bsk-[\w-]{12,}|\bbearer\s+\S+|(?:password|secret|api[_-]?key|密码|密钥)\s*[:=：]\s*\S+/i.test(input),
-      '凭据必须在原业务页面填写',
-    )
-  if (typeof input === 'number')
-    check(!Number.isInteger(input) || Number.isSafeInteger(input), '大整数请使用字符串，避免精度丢失')
-  if (!input || typeof input !== 'object') return
-  for (const [k, v] of Object.entries(input)) {
-    check(
-      !dangerous(k) &&
-        !secret.test(k) &&
-        !/^(systemConstant|builtIn|actorUserId|creatorId|clearCredentials|approvalId|confirmed|forcePublish|publishRules|permissionOverrides|roleIds)$/i.test(
-          k,
-        ),
-      '操作参数不允许包含 ' + k,
-    )
-    assertArguments(v, depth + 1)
-  }
-}
-export function summaryOnly(raw) {
-  let used = 0
-  function visit(x, depth) {
-    if (isExactNumber(x)) return exactNumberText(x)
-    if (depth > 12 || used > 23000) return '[已截断]'
-    if (typeof x === 'string') {
-      if ((x.startsWith('{') || x.startsWith('[')) && x.length < 500000) {
-        try {
-          return visit(JSON.parse(x), depth + 1)
-        } catch {
-          /* 普通文本 */
-        }
-      }
-      used += Math.min(750, x.length)
-      return (x.length > 750 ? x.slice(0, 750) + '…' : x).replace(
-        /\bsk-[\w-]{10,}|\bbearer\s+\S+|(?:password|secret|api[_-]?key|密码|密钥)\s*[:=：]\s*\S+|(?<!\d)(?:1[3-9]\d{9}|\d{15,19}[xX]?)(?!\d)|[\w.+-]+@[\w.-]+/gi,
-        '[已隐藏]',
-      )
-    }
-    if (Array.isArray(x)) return x.slice(0, 80).map((i) => visit(i, depth + 1))
-    if (!plain(x)) return x
-    const output = {}
-    for (const [k, v] of Object.entries(x)) {
-      if (
-        dangerous(k) ||
-        secret.test(k) ||
-        /phone|mobile|address|idcard|accountno|bankcard|email|rawbody|binary|scriptcontent|modelcontent|headers|logindetail/i.test(
-          k,
-        )
-      )
-        continue
-      used += k.length + 4
-      if (used > 23000) {
-        output._truncated = true
-        break
-      }
-      output[k] = visit(v, depth + 1)
-    }
-    return output
-  }
-  return visit(raw, 0)
-}
-const pick = (row, allowed) =>
-  Object.fromEntries(
-    allowed
-      .split(' ')
-      .filter((k) => Object.hasOwn(row || {}, k))
-      .map((k) => [k, row[k]]),
-  )
-const scopeOf = (p) => (p ? { scope: 'PROJECT', projectId: engineId(p) } : { scope: 'GLOBAL', projectId: null })
-function requireAction(code, project) {
-  check(hasPermission(code, scopeOf(project)), '当前账户在目标范围没有 ' + code + ' 权限')
-}
+export { engineId, assertArguments, summaryOnly, testEvidence }
+
 function viewDiff(before, changes) {
   return Object.entries(changes)
     .filter(([k, v]) => JSON.stringify(before[k]) !== JSON.stringify(v))
     .map(([field, after]) => ({ field, before: before[field] ?? null, after }))
 }
-function same(a, b) {
-  check(stringifyExactJson(a) === stringifyExactJson(b), '对象、审批或版本已经变化，请重新预览')
-}
-const unwrap = async (p) => (await p).data
-const searchSources = {
-  PROJECT: [listProjects, 'id projectCode projectName status'],
-  RULE: [listDefinitions, 'id projectId ruleCode ruleName modelType currentVersion publishedVersion status'],
-  VARIABLE: [listVariables, 'id projectId varCode varLabel varType varSource systemConstant status'],
-  MODEL: [listModels, 'id projectId modelCode modelName modelFormat modelVersion status'],
-}
 const readMap = {
-  inspect_resources: async ({ resourceType, keyword, projectId, page }) => {
-    check(Object.hasOwn(searchSources, resourceType), '请选择项目、规则、变量或模型')
-    const [list, keys] = searchSources[resourceType]
-    const params = { pageNum: Math.max(1, page || 1), pageSize: 20, keyword: keyword || '' }
-    if (projectId && resourceType !== 'PROJECT') params.projectId = engineId(projectId)
-    const result = await unwrap(list(params))
-    return { data: { total: result.total, page: params.pageNum, records: result.records.map((row) => pick(row, keys)) } }
-  },
+  inspect_navigation: navigation,
+  inspect_resources: searchResources,
+  inspect_revisions: revisions,
+  inspect_records: records,
+  inspect_drafts: drafts,
+  inspect_tests: searchTests,
+  inspect_test_schema: testSchema,
   inspect_rates: async (a) => {
     const catalog = await unwrap(loadBillingCatalog())
     const scoped = (values) =>
@@ -225,23 +131,32 @@ const readMap = {
       hit: a.result === 'hit',
       apiCharged: a.result !== 'fail' && a.apiCharged === true,
     }),
-  inspect_test: (a) => {
-    check(/^[a-f0-9-]{36}$/i.test(a.id), '请提供测试记录 UUID')
-    return getTestRun(a.id)
-  },
   inspect_artifact: (a) => getArtifactDetail(engineId(a.id)),
   inspect_transfer: (a) => getTransferLogLineage(engineId(a.id)),
   inspect_mock: () => listMockRules(),
+  inspect_api_preview: async ({ id, params }) => {
+    const key = engineId(id)
+    const draft = await unwrap(getWorkspaceDraft('EXTERNAL_API', key))
+    const config = draft?.draftSnapshotJson ? parseMetadataResponse(draft.draftSnapshotJson) : await unwrap(getApiConfig(key))
+    check(String(config?.id) === key, '接口与草稿不一致')
+    const { projectId } = await unwrap(getDatasource(engineId(config.datasourceId)))
+    requireAction('datasource:test', projectId)
+    const plan = await unwrap(previewApiConfigRequest(key, { config, params: params || {} }))
+    check(plan?.networkCalled === false, '未取得无网络调用的请求预览证据')
+    return { data: { id: key, draftId: draft?.id, networkCalled: false, method: plan.method,
+      contentType: plan.contentType, url: publicUrl(plan.url), query: maskExternal(plan.query),
+      body: maskExternal(plan.body), steps: Object.keys(plan.steps || {}), notice: '仅组装请求，未验证供应商响应或鉴权' } }
+  },
   inspect_database: async (a) => ({
     data: pick(
       await unwrap(getDbDatasource(engineId(a.id))),
-      'id projectId datasourceCode datasourceName dbType connectionMode maxPoolSize minIdle connectionTimeoutMs idleTimeoutMs status',
+      'id projectId scope datasourceCode datasourceName dbType connectionMode port databaseName maxPoolSize minIdle connectionTimeoutMs idleTimeoutMs status',
     ),
   }),
   inspect_sftp: async (a) => ({
     data: pick(
       await unwrap(getSftpDatasource(engineId(a.id))),
-      'id projectId datasourceCode datasourceName port strictHostKeyChecking connectTimeoutMs maxPoolSize status',
+      'id projectId scope datasourceCode datasourceName connectionMode port basePath strictHostKeyChecking connectTimeoutMs maxPoolSize status',
     ),
   }),
   inspect_source: async (a) => ({
@@ -262,19 +177,20 @@ const readMap = {
             ),
     }
   },
-  inspect_account: async (a) => ({
-    data: pick(
-      await unwrap(getConsoleAccount(engineId(a.id))),
-      'id roleIds projectIds projectAccessMode globalEditable globalAccessible permissionOverrides projectPermissionOverrides',
-    ),
-  }),
+  inspect_account: async (a) => {
+    const account = await unwrap(getConsoleAccount(engineId(a.id)))
+    const data = pick(account,
+      'id roleIds projectIds projectAccessMode globalEditable globalAccessible permissionOverrides projectPermissionOverrides')
+    if (a.overrides && Object.keys(a.overrides).length)
+      data.suggestion = permissionChange(account, { ...a, accountId: a.id }).preview
+    return { data }
+  },
   inspect_audit: (a) =>
     listConsoleOperationLogs({
       pageNum: Math.min(1000, Math.max(1, a.pageNum || 1)),
       pageSize: Math.min(30, Math.max(1, a.pageSize || 15)),
     }),
   inspect_ledger: (a) => getLedgerVersions(engineId(a.id)),
-  inspect_preflight: (a) => preflightGovernanceRequest(engineId(a.id)),
   inspect_pricing: (a) => getApiBillingPolicy(engineId(a.apiId)),
   inspect_compare: (a) => compareVersions(engineId(a.id), engineId(a.leftVersion), engineId(a.rightVersion)),
 }
@@ -283,73 +199,9 @@ export async function inspectNative(name, args) {
     const { inspectModelAction } = await import('./modelOperations')
     return inspectModelAction(name, args)
   }
+  if (name === 'inspect_test') return inspectTest(args)
   check(Object.hasOwn(readMap, name), '未登记的查询')
-  const response = await unwrap(readMap[name](args))
-  return name === 'inspect_test' ? testEvidence(response) : summaryOnly(response)
-}
-
-// 测试和生产均沿用执行时快照。测试记录中的表达式可能引用同一帧的中间值。
-export function testEvidence(record) {
-  const row = record?.results?.[0]
-  if (!row?.traces) return summaryOnly(record)
-  const tree = resolveTraceReferences(row.traces)
-  const steps = [],
-    hotspots = []
-  let firstError,
-    totalVisited = 0
-  function visit(node, path, kind, depth) {
-    if (!node || typeof node !== 'object' || depth > 36 || totalVisited >= 10000) return
-    if (Array.isArray(node)) {
-      node.forEach((n, i) => visit(n, path + '[' + i + ']', kind, depth + 1))
-      return
-    }
-    const data = pick(
-      node,
-      'nodeName ruleId ruleName type operator name label status durationMs elapsedMs costTimeMs executeTimeMs hit matched skipped success value result output error errorMessage',
-    )
-    const label = data.nodeName || data.label || data.ruleName || data.type || kind
-    const ms = data.durationMs ?? data.elapsedMs ?? data.costTimeMs ?? data.executeTimeMs
-    if (Number.isFinite(ms)) hotspots.push({ path, label, ms })
-    if (
-      !firstError &&
-      (data.error ||
-        data.errorMessage ||
-        data.success === false ||
-        ['ERROR', 'FAILED', 'TIMEOUT'].includes(data.status))
-    )
-      firstError = { path, ...data }
-    if (kind === 'expression' && typeof node.token === 'string' && /^[\w.$+*/<>!=|-]{1,64}$/.test(node.token))
-      data.label = node.token
-    if (steps.length < 100) steps.push({ index: totalVisited, path, tree: kind, ...data })
-    totalVisited++
-    for (const key of ['events', 'expressionTrace', 'children', 'steps'])
-      if (node[key])
-        visit(
-          node[key],
-          path + '.' + key,
-          key === 'events' ? 'event' : key === 'expressionTrace' ? 'expression' : kind,
-          depth + 1,
-        )
-  }
-  visit(tree, '$', 'frame', 0)
-  return summaryOnly({
-    id: record.id,
-    status: record.status,
-    mode: record.mode,
-    traceId: row.traceId,
-    executeTimeMs: row.executeTimeMs,
-    success: row.success,
-    result: row.result,
-    error: row.errorMessage,
-    analysis: {
-      totalVisited,
-      firstError,
-      hotspots: hotspots.sort((a, b) => b.ms - a.ms).slice(0, 5),
-      incomplete: totalVisited > steps.length,
-      steps,
-    },
-    validation: row.validation,
-  })
+  return summaryOnly(await unwrap(readMap[name](args)))
 }
 
 function findVisible(list) {
@@ -365,113 +217,114 @@ function findVisible(list) {
   }
 }
 const bindings = {
-  project: [
-    'PROJECT',
-    'project',
-    getProject,
-    createProject,
-    updateProject,
-    'projectName projectCode description',
-  ],
-  variable: [
-    'VARIABLE',
-    'variable',
-    listVariables,
-  getVariable,
-    createVariable,
-    updateVariable,
-    'varCode varLabel varType varSource sourceConfig defaultValue exampleMode exampleValue mockRuleId recordResult valueRange description sortOrder',
-  ],
-  constant: [
-    'VARIABLE',
-    'constant',
-    listVariables,
-  getVariable,
-    createVariable,
-    updateVariable,
-    'varCode varLabel varType varSource defaultValue description',
-  ],
-  object: [
-    'DATA_OBJECT',
-    'object',
-    getDataObject,
-    createOrUpdateDataObject,
-    createOrUpdateDataObject,
-    'objectCode objectLabel objectType lazyLoadReferences fields',
-  ],
-  validation: [
-    'FIELD_VALIDATION',
-    'validation',
-    findVisible(listFieldValidations),
-    createFieldValidationDraft,
-    updateFieldValidationDraft,
-    'validationCode validationName validationType validationValue errorMessage description',
-  ],
-  list: [
-    'LIST_LIBRARY',
-    'list',
-    getLibrary,
-    createLibraryDraft,
-    updateLibraryDraft,
-    'listName listType listCode description',
-  ],
-  billing: [
-    'BILLING_CONFIG',
-    'billing',
-    findVisible(listBillingConfigs),
-    createBillingConfigDraft,
-    updateBillingConfigDraft,
-    'billingCode billingName billingTarget targetRefId chargeType unitPrice currency effectiveTime expireTime description',
-  ],
-  database: [
-    'DATABASE',
-    'database',
-    getDbDatasource,
-    createDbDatasource,
-    updateDbDatasource,
-    'datasourceCode datasourceName dbType connectionMode host port databaseName maxPoolSize minIdle connectionTimeoutMs idleTimeoutMs description',
-  ],
-  sftp: [
-    'SFTP',
-    'sftp',
-    getSftpDatasource,
-    createSftpDatasource,
-    updateSftpDatasource,
-    'datasourceCode datasourceName host port basePath connectTimeoutMs description',
-  ],
-  source: [
-    'EXTERNAL_DATASOURCE',
-    'datasource',
-    getDatasource,
-    createDatasource,
-    updateDatasource,
-    'datasourceCode datasourceName providerName protocol baseUrl authType description',
-  ],
-  api: [
-    'EXTERNAL_API',
-    'datasource',
-    getApiConfig,
-    createApiConfig,
-    updateApiConfig,
-    'datasourceId apiCode apiName requestMethod endpointUrl contentType requestMode requestObjectId responseObjectId requestMapping responseMapping timeoutMs connectTimeoutMs readTimeoutMs retryCount retryIntervalMs responseCacheSeconds exceptionStrategy fallbackValue description',
-  ],
-  function: [
-    'FUNCTION',
-    'function',
-    getFunctionById,
-    createFunction,
-    updateFunction,
-    'funcCode funcName description paramsJson returnType implType implScript',
-  ],
-  experiment: [
-    'EXPERIMENT',
-    'experiment',
-    getExperiment,
-    saveExperiment,
-    saveExperiment,
-    'experimentCode experimentName description routingMode routingErrorPolicy testRoutingMode requestKeyPath inputValidationConfig testExclusive groups',
-  ],
-  model: ['MODEL', 'model', getModel, null, updateModel, 'description executionTimeoutMs preloadOnStartup'],
+  project: {
+    type: 'PROJECT',
+    permission: 'project',
+    read: getProject,
+    create: createProject,
+    update: updateProject,
+    keys: 'projectName projectCode description',
+  },
+  variable: {
+    type: 'VARIABLE',
+    permission: 'variable',
+    read: getVariable,
+    create: createVariable,
+    update: updateVariable,
+    keys: 'varCode varLabel varType varSource sourceConfig defaultValue exampleMode exampleValue mockRuleId recordResult valueRange description sortOrder',
+  },
+  constant: {
+    type: 'VARIABLE',
+    permission: 'constant',
+    read: getVariable,
+    create: createVariable,
+    update: updateVariable,
+    keys: 'varCode varLabel varType varSource defaultValue description',
+  },
+  object: {
+    type: 'DATA_OBJECT',
+    permission: 'object',
+    read: async id => ({ data: await loadDataObjectAggregate(id) }),
+    create: createOrUpdateDataObject,
+    update: createOrUpdateDataObject,
+    keys: 'objectCode objectLabel objectType lazyLoadReferences fields',
+  },
+  validation: {
+    type: 'FIELD_VALIDATION',
+    permission: 'validation',
+    read: findVisible(listFieldValidations),
+    create: createFieldValidationDraft,
+    update: updateFieldValidationDraft,
+    keys: 'validationCode validationName validationType validationValue errorMessage description',
+  },
+  list: {
+    type: 'LIST_LIBRARY',
+    permission: 'list',
+    read: getLibrary,
+    create: createLibraryDraft,
+    update: updateLibraryDraft,
+    keys: 'listName listType listCode description',
+  },
+  billing: {
+    type: 'BILLING_CONFIG',
+    permission: 'billing',
+    read: findVisible(listBillingConfigs),
+    create: createBillingConfigDraft,
+    update: updateBillingConfigDraft,
+    keys: 'billingCode billingName billingTarget targetRefId chargeType unitPrice currency effectiveTime expireTime description',
+  },
+  database: {
+    type: 'DATABASE',
+    permission: 'database',
+    read: getDbDatasource,
+    create: createDbDatasource,
+    update: updateDbDatasource,
+    keys: 'datasourceCode datasourceName dbType connectionMode host port databaseName username maxPoolSize minIdle connectionTimeoutMs idleTimeoutMs description',
+  },
+  sftp: {
+    type: 'SFTP',
+    permission: 'sftp',
+    read: getSftpDatasource,
+    create: createSftpDatasource,
+    update: updateSftpDatasource,
+    keys: 'datasourceCode datasourceName connectionMode host port username basePath connectTimeoutMs sessionTimeoutMs socketTimeoutMs maxPoolSize minIdle borrowTimeoutMs idleTimeoutMs maxFileSizeBytes fileNameEncoding description',
+  },
+  source: {
+    type: 'EXTERNAL_DATASOURCE',
+    permission: 'datasource',
+    read: getDatasource,
+    create: createDatasource,
+    update: updateDatasource,
+    keys: 'datasourceCode datasourceName providerName protocol baseUrl authType description',
+  },
+  api: {
+    type: 'EXTERNAL_API',
+    permission: 'datasource',
+    read: getApiConfig,
+    create: createApiConfig,
+    update: updateApiConfig,
+    keys: 'datasourceId apiCode apiName requestMethod endpointUrl contentType requestMode requestObjectId responseObjectId executionConfig timeoutMs connectTimeoutMs readTimeoutMs retryCount retryIntervalMs responseCacheSeconds exceptionStrategy fallbackValue description',
+  },
+  function: {
+    type: 'FUNCTION',
+    permission: 'function',
+    read: getFunctionById,
+    create: createFunction,
+    update: updateFunction,
+    keys: 'funcCode funcName description paramsJson returnType implType implScript',
+  },
+  experiment: {
+    type: 'EXPERIMENT',
+    permission: 'experiment',
+    read: getExperiment,
+    create: saveExperiment,
+    update: saveExperiment,
+    keys: 'experimentCode experimentName description routingMode routingErrorPolicy testRoutingMode requestKeyPath inputValidationConfig testExclusive groups',
+  },
+  model: {
+    type: 'MODEL', permission: 'model', read: getModel, update: updateModel,
+    keys: 'description executionTimeoutMs preloadOnStartup',
+  },
 }
 function approvedChanges(changes, allowed) {
   check(plain(changes) && Object.keys(changes).length, '缺少修改内容')
@@ -479,8 +332,39 @@ function approvedChanges(changes, allowed) {
   check(Object.keys(values).length === Object.keys(changes).length, '包含不支持的字段，请在原生页面调整')
   return values
 }
+// 编辑集合只覆盖明确指定的行。缺失项保持原状，避免部分上下文覆盖整张配置。
+function patchRows(rows, updates, allowed) {
+  check(Array.isArray(rows) && Array.isArray(updates) && updates.length, '请按 ID 提供待修改的行')
+  const result = [...rows]
+  const seen = new Set()
+  for (const row of updates) {
+    const { id, ...delta } = row
+    const key = engineId(id)
+    const index = rows.findIndex(item => String(item.id) === key)
+    check(index >= 0 && !seen.has(key), '子项不属于目标或重复，请重新读取配置')
+    seen.add(key)
+    result[index] = { ...rows[index], ...approvedChanges(delta, allowed) }
+  }
+  return result
+}
+
+async function experimentGroups(groups) {
+  check(Array.isArray(groups) && groups.length, '请提供分组和对应的规则 ID')
+  const rules = new Map()
+  const result = []
+  for (const group of groups) {
+    const id = engineId(group.ruleId)
+    if (!rules.has(id)) rules.set(id, await unwrap(getDefinition(id)))
+    const rule = rules.get(id)
+    check(String(rule?.id) === id && rule.ruleCode, '分组引用的规则不可用')
+    check(!group.ruleCode || group.ruleCode === rule.ruleCode, '规则编码与绑定 ID 不一致')
+    result.push({ ...group, ruleCode: rule.ruleCode, sortOrder: group.sortOrder ?? result.length })
+  }
+  return result
+}
+
 async function prepareResource(kind, args) {
-  const [type, permission, read, create, update, keys] = bindings[kind]
+  const { type, permission, read, create, update, keys } = bindings[kind]
   const id = args.id ? engineId(args.id) : null
   const changes = approvedChanges(args.changes, keys)
   check(id ? update && read : create, '此类型请在原生页面修改，或用助手准备新草稿')
@@ -490,7 +374,7 @@ async function prepareResource(kind, args) {
     const raw = draft?.draftSnapshotJson
       ? parseMetadataResponse(draft.draftSnapshotJson)
       : await unwrap(read(id, args.projectId))
-    const before = kind === 'object' ? raw?.object || raw : raw
+    const before = raw
     check(
       before && String(before.id) === id && !before.systemConstant && !before.builtIn,
       '目标不可修改或无法核实',
@@ -508,8 +392,9 @@ async function prepareResource(kind, args) {
           ? before.projectId || before.ownerProjectId
           : args.projectId
   const p = project && String(project) !== '0' ? engineId(project) : null
-  if (id && args.projectId) check(engineId(args.projectId) === p, '所选项目与资源所属项目不一致')
-  if (!id && kind !== 'project' && kind !== 'sftp')
+  if ((id || kind === 'api') && args.projectId)
+    check(String(args.projectId) === String(p || 0), '所选项目与资源所属项目不一致')
+  if (!id && kind !== 'project')
     check(p || args.projectId === '0', '请明确项目 ID，创建全局资源使用项目 0')
   requireAction(permission + ':' + (id ? 'edit' : 'create'), p)
   if (id)
@@ -525,13 +410,32 @@ async function prepareResource(kind, args) {
         'experimentCode',
         'apiCode',
         'datasourceId',
-        'fields',
-        'groups',
         'varSource',
         'validationCode',
       ].some((k) => Object.hasOwn(changes, k) && JSON.stringify(changes[k]) !== JSON.stringify(before[k])),
       '仅修改原有属性，关联、编码及集合变更请使用原生页面',
     )
+  if (kind === 'api') {
+    const base = before.executionConfig ? parseMetadataResponse(before.executionConfig) : emptyExecution()
+    const patch = changes.executionConfig ?? {}
+    check(plain(patch), '请用 V2 对象填写 executionConfig')
+    const spec = { ...base, ...patch }
+    const issue = validateExecution(spec, changes.requestMode || before.requestMode || 'SYNC')
+    check(!issue, issue)
+    if (!before.executionConfig || Object.hasOwn(changes, 'executionConfig')) {
+      check(JSON.stringify(maskExternal(patch)) === JSON.stringify(patch), '外数敏感参数请在原页面配置')
+      changes.executionConfig = JSON.stringify(spec)
+    }
+    if (!id) check(changes.apiCode && changes.apiName && changes.endpointUrl, '请填写接口编码、名称和地址')
+  }
+  if (kind === 'object' && id && changes.fields)
+    changes.fields = patchRows(before.fields, changes.fields,
+      'varLabel varType mockRuleId exampleMode exampleValue sourcePath sourceConfig recordResult refObjectId refVariableId lazyReference')
+  if (kind === 'experiment' && changes.groups) {
+    const groups = id ? patchRows(before.groups, changes.groups,
+      'groupName trafficRatio conditionValue conditionConfig invokeExternalSource status') : changes.groups
+    changes.groups = await experimentGroups(groups)
+  }
   if (kind === 'constant' || kind === 'variable') {
     const source = before.varSource || changes.varSource || (kind === 'constant' ? 'CONSTANT' : 'INPUT')
     check((source === 'CONSTANT') === (kind === 'constant'), '请按变量或常量的真实类型操作')
@@ -551,17 +455,30 @@ async function prepareResource(kind, args) {
         Number(changes.unitPrice ?? before.unitPrice) >= 0,
       '请提供有效的计价方式及非负单价',
     )
-  const defaults = ['project', 'experiment', 'api', 'sftp'].includes(kind)
+  const defaults = ['project', 'experiment', 'api'].includes(kind)
     ? { projectId: p }
     : { ...scopeOf(p), projectId: p || 0 }
   const data = { ...(!id ? { ...defaults, status: 1 } : before), ...changes }
-  if (kind === 'project' || kind === 'sftp') delete data.projectId
+  if (kind === 'project') delete data.projectId
+  if (['sftp', 'database', 'source'].includes(kind) && !id)
+    check(data.datasourceCode?.trim() && data.datasourceName?.trim(), '请提供数据源名称和编码')
+  if (kind === 'sftp') check(data.host?.trim() && data.username?.trim(), '请填写 SFTP 主机及连接用户名，密码和私钥仅在业务页配置')
+  if (kind === 'database' && (!id || ['host', 'port', 'databaseName', 'dbType'].some(k => Object.hasOwn(changes, k)))) {
+    check(!id || !before.jdbcUrl || before.jdbcUrl === buildJdbcUrl(before), '当前使用自定义 JDBC URL，请在数据库详情核对连接目标')
+    check(!id || !changes.dbType || changes.dbType === before.dbType, '切换数据库类型请在详情核对驱动与扩展参数')
+    check(Number.isInteger(data.port) && data.port > 0 && data.port < 65536 &&
+      !/[?;#/@\\\s&]/.test(data.host) && !/[?;#/@\\&]/.test(data.databaseName || ''), '请核对主机、端口和库名，不允许附带 URL 参数')
+    const url = buildJdbcUrl(data)
+    check(url, '请补全数据库类型、主机、端口和库名，自定义 JDBC URL 请在原页确认')
+    data.jdbcUrl = changes.jdbcUrl = url
+  }
   const diff = viewDiff(before, changes)
   check(diff.length, '配置没有变化')
   return {
     preview: { type, id, projectId: p, scope: data.scope, changes: diff },
     async commit(guard) {
       same(snapshot, await load())
+      if (kind === 'experiment' && changes.groups) same(changes.groups, await experimentGroups(changes.groups))
       guard()
       if (snapshot.draft) {
         check(snapshot.draft.snapshotDigest, '缺少原草稿摘要，请重新打开配置')
@@ -651,67 +568,6 @@ async function design(args) {
   }
 }
 
-async function testing(args, live) {
-  const id = engineId(args.ruleId)
-  const definition = await unwrap(getDefinition(id))
-  check(definition && String(definition.id) === id, '未找到规则')
-  const projectId = engineId(args.projectId || definition.projectId)
-  requireAction('rule:edit', projectId)
-  if (live) {
-    requireAction('rule:submit', projectId)
-    requireAction('approval:submit', projectId)
-  }
-  const load = () => unwrap(getRuleRevision(id, engineId(args.revisionId)))
-  const revision = args.revisionId ? await load() : null
-  if (revision)
-    check(
-      String(revision.definitionId) === id && String(revision.id) === String(args.revisionId),
-      '修订归属不符',
-    )
-  const executionSource = revision ? revisionTestSource(revision) : { sourceType: 'LATEST' }
-  check(executionSource, '缺少执行来源')
-  const target = {
-    targetType: 'RULE',
-    targetId: id,
-    projectId,
-    executionSource,
-    mode: live ? 'PRODUCTION' : 'OFFLINE',
-    batch: false,
-    rows: [],
-  }
-  const schema = await unwrap(getTestRunSchema(target))
-  const allowed = new Set((schema.inputs || []).map((f) => f.scriptName || f.code).filter(Boolean))
-  const supplied = args.params || {}
-  check(plain(supplied), '请提供 JSON 格式的测试参数')
-  for (const k of Object.keys(supplied))
-    check(
-      allowed.has(k) || (!live && ['trace_id', 'create_time'].includes(k)),
-      '测试结构未声明字段 ' + k + '，请核对来源和大小写',
-    )
-  const sample = Object.fromEntries(Object.entries(schema.sampleParams || {}).filter(([k]) => allowed.has(k)))
-  if (live) check(Object.keys(supplied).length || !allowed.size, '生产测试必须明确业务入参，不能自动补充模拟值')
-  const row = live ? supplied : { ...sample, ...offlineDefaults(), ...supplied }
-  validateRunRows([row], !live)
-  const request = { ...target, rows: [row] }
-  return {
-    preview: {
-      request,
-      executionIdentity: schema.executionIdentity,
-      diagnostics: schema.diagnostics,
-      fields: [...allowed],
-    },
-    async commit(guard) {
-      if (revision) same(revision, await load())
-      const latest = await unwrap(getTestRunSchema(target))
-      same(schema.executionIdentity, latest.executionIdentity)
-      same(schema.inputs, latest.inputs)
-      guard()
-      return live
-        ? submitTestRun(request)
-        : executeTestRun({ request, expectationJson: '{"version":1,"mode":"SNAPSHOT"}' })
-    },
-  }
-}
 export function permissionChange(account, args) {
   const target = engineId(args.accountId)
   check(
@@ -722,6 +578,7 @@ export function permissionChange(account, args) {
   const fields =
     'roleIds projectIds projectAccessMode globalAccessible globalEditable permissionOverrides projectPermissionOverrides'
   const next = pick(account, fields)
+  if (plain(next.projectPermissionOverrides)) next.projectPermissionOverrides = { ...next.projectPermissionOverrides }
   check(
     Object.keys(next).length === 7 &&
       Array.isArray(next.roleIds) &&
@@ -753,22 +610,7 @@ export function permissionChange(account, args) {
   }
   if (p) next.projectPermissionOverrides = { ...next.projectPermissionOverrides, [p]: changed }
   else next.permissionOverrides = changed
-  return { next, preview: { accountId: target, projectId: p, changes: viewDiff(before, args.overrides), undoSnapshot: next } }
-}
-async function prepareAccess(args) {
-  requireAction('account:role-assign')
-  const target = engineId(args.accountId)
-  const load = () => unwrap(getConsoleAccount(target))
-  const first = permissionChange(await load(), args)
-  check(first.preview.changes.length, '没有需要修改的覆盖项')
-  return {
-    preview: first.preview,
-    async commit(guard) {
-      same(first, permissionChange(await load(), args))
-      guard()
-      return saveConsoleAccountPermissions(target, first.next)
-    },
-  }
+  return { next, preview: { accountId: target, projectId: p, changes: viewDiff(before, args.overrides) } }
 }
 async function settings(args) {
   requireAction('system:edit')
@@ -935,19 +777,62 @@ export async function prepareNative(name, args, file, sheet) {
     }
     return prepared
   }
+  if (name === 'inspect_preflight' || name === 'inspect_rule_check') {
+    const rule = name === 'inspect_rule_check'
+    const id = engineId(rule ? args.ruleId : args.id)
+    const revision = rule && engineId(args.revisionId)
+    return {
+      preview: { ...args, action: '校验并记录预检结果，不送审' },
+      commit(guard) {
+        guard()
+        return rule ? preflightRuleRevision(id, revision) : preflightGovernanceRequest(id)
+      },
+    }
+  }
+  if (kind === 'initial_design') {
+    const id = engineId(args.ruleId)
+    check(plain(args.modelJson) && Object.keys(args.modelJson).length, '请提供完整的首版设计')
+    const load = async () => {
+      const rule = await unwrap(getDefinition(id))
+      check(String(rule?.id) === id && !rule.publishedVersion, '仅适用于新建规则')
+      requireAction('rule:edit', rule.projectId)
+      const rows = await unwrap(listRuleRevisions(id))
+      check(Array.isArray(rows) && !rows.length, '已有修订，请先读修订并做局部修改')
+      return rule
+    }
+    const original = await load()
+    const model = { ...args.modelJson }
+    if (original.modelType === 'SCRIPT' && model.scriptVarRefs != null) {
+      check(Array.isArray(model.scriptVarRefs), '脚本变量引用须为数组')
+      // QLScriptFieldResolver 按数字主键解析。先验证十进制字符串，再按原精度写入设计。
+      model.scriptVarRefs = model.scriptVarRefs.map(ref => {
+        check(ref?.refCode && ref.refType, '请选择带引用类型、编码和 ID 的脚本字段')
+        return { ...ref, varId: createExactNumber(engineId(ref.varId)) }
+      })
+    }
+    const body = { modelJson: stringifyExactJson(model), saveMode: 'NEW', requestId: id32() }
+    return {
+      preview: { ruleId: id, modelType: original.modelType, modelJson: args.modelJson, saveMode: '首版草稿' },
+      async commit(guard) {
+        same(original, await load())
+        guard()
+        return saveDesignerDraft(id, body)
+      },
+    }
+  }
   if (kind === 'delete') {
     const id = engineId(args.id)
     const type = args.resourceType
     const binding = type === 'RULE'
-      ? ['RULE', 'rule', getDefinition]
-      : Object.values(bindings).find(([candidate]) => candidate === type)
+      ? { type: 'RULE', permission: 'rule', read: getDefinition }
+      : Object.values(bindings).find(candidate => candidate.type === type)
     check(binding, '不支持该资源类型')
     const load = async () => {
-      const row = await unwrap(binding[2](id))
+      const row = await unwrap(binding.read(id))
       const resource = type === 'DATA_OBJECT' ? row?.object || row : row
       check(resource && String(resource.id) === id && !resource.builtIn && !resource.systemConstant, '不能删除该资源')
-      const permission = type === 'VARIABLE' && resource.varSource === 'CONSTANT' ? 'constant' : binding[1]
-      requireAction(permission + ':delete', type === 'PROJECT' ? id : resource.projectId || resource.ownerProjectId)
+      const permission = type === 'VARIABLE' && resource.varSource === 'CONSTANT' ? 'constant' : binding.permission
+      requireAction(permission + ':delete', type === 'PROJECT' ? id : resource.projectId || resource.ownerProjectId || null)
       const draft = await unwrap(getWorkspaceDraft(type, id))
       return { resource, digest: draft?.snapshotDigest }
     }
@@ -990,7 +875,7 @@ export async function prepareNative(name, args, file, sheet) {
     const report = await unwrap(preflightRuleRevision(id, rid))
     const revision = await load()
     same(first.modelJson, revision.modelJson)
-    const blocked = report?.valid === false || report?.passed === false || report?.errors?.length
+    const blocked = report?.valid !== true || report?.passed === false || report?.errors?.length
     return {
       preview: {
         ruleId: id,
@@ -1023,8 +908,8 @@ export async function prepareNative(name, args, file, sheet) {
   if (Object.hasOwn(bindings, kind)) return prepareResource(kind, args)
   if (kind === 'design') return design(args)
   if (kind === 'settings') return settings(args)
-  if (kind === 'permissions') return prepareAccess(args)
-  if (kind === 'offline' || kind === 'production') return testing(args, kind === 'production')
+  if (['offline', 'offline_row', 'replay', 'production', 'test_review', 'live'].includes(kind))
+    return prepareTest(kind, args)
   if (kind === 'import') return migration(args, file)
   if (kind === 'export') {
     const root = { resourceType: args.resourceType, resourceId: engineId(args.resourceId) }
@@ -1053,14 +938,18 @@ export async function prepareNative(name, args, file, sheet) {
   if (kind === 'record') {
     const id = engineId(args.listId)
     const library = await unwrap(getLibrary(id))
-    check(['ADD', 'UPDATE'].includes(args.operation), '仅支持新增或更新')
-    requireAction(args.operation === 'ADD' ? 'list:create' : 'list:edit', library.projectId)
+    const permissions = { ADD: 'list:create', UPDATE: 'list:edit', DELETE: 'list:delete' }
+    check(Object.hasOwn(permissions, args.operation), '仅支持新增、更新或删除')
+    requireAction('list:submit', library.projectId)
+    requireAction('approval:submit', library.projectId)
+    requireAction(permissions[args.operation], library.projectId)
     const row = approvedChanges(
       args.record,
       'id itemType itemContent effectiveTime expireTime reason remark status',
     )
-    check(row.itemType && row.itemContent, '请明确记录类型和内容')
-    if (args.operation === 'UPDATE') engineId(row.id)
+    if (args.operation === 'DELETE') check(Object.keys(row).length === 1 && row.id, '删除只传已核对的记录 ID')
+    else check(row.itemType && row.itemContent, '请明确记录类型和内容')
+    if (args.operation !== 'ADD') engineId(row.id)
     else check(!row.id, '新增记录不能指定既有 ID')
     check(
       !row.effectiveTime || !row.expireTime || Date.parse(row.expireTime) >= Date.parse(row.effectiveTime),
@@ -1135,7 +1024,7 @@ export async function prepareNative(name, args, file, sheet) {
     const request = await lookup()
     check(request?.snapshotDigest && request.status === 'EDITING', '仅可提交仍在编辑的草稿，需有快照摘要')
     const report = await unwrap(preflightGovernanceRequest(id))
-    const blocked = report?.valid === false || report?.passed === false || report?.errors?.length
+    const blocked = report?.valid !== true || report?.passed === false || report?.errors?.length
     return {
       preview: {
         id,
@@ -1197,14 +1086,22 @@ export async function commitAction(prepared, { tool, guard, markRun, update }) {
     }
   }
   try {
+    if (tool.tool === 'prepare_model_trial') {
+      await ElMessageBox.confirm('模型草稿试算可能执行代码、调用外部依赖并产生记录或费用。请先完成本地样例检查。模型 #' +
+        prepared.preview.modelId + '，草稿 #' + prepared.preview.draftId, '确认模型试算',
+      { confirmButtonText: '试算一次', type: 'warning', cancelButtonText: '取消', closeOnClickModal: false })
+      guard()
+    }
     const response = await prepared.commit(mark)
     guard()
     if (!submitted) throw Error('操作未提交')
-    const result = tool.mode === 'test'
+    const result = ['test', 'live'].includes(tool.mode) || tool.tool === 'prepare_production'
       ? testEvidence(response?.data)
       : summaryOnly(response?.data ?? { message: '引擎已返回成功' })
     const change = engineChange(tool, prepared.preview, result, prepared, update.turnId)
-    const status = tool.tool === 'prepare_delete'
+    const status = result.compileSuccess === false || result.issues?.some?.(issue => issue.severity === 'ERROR')
+      ? '草稿已保存，仍有阻断问题，请核对 issues'
+      : tool.tool === 'prepare_delete'
       ? (result.deleted === true ? '已删除未发布内容' : '已创建删除审批草稿')
       : result.message || result.status || result.state || actionNames[tool.mode]
     update({
@@ -1220,6 +1117,7 @@ export async function commitAction(prepared, { tool, guard, markRun, update }) {
       try { await update.recordChange(change) } catch { /* 引擎回执已取得，记录失败仍保留本地复原卡片 */ }
     }
   } catch (e) {
+    if (!submitted && (e === 'cancel' || e === 'close')) throw Error('已取消，未发起实际调用')
     if (submitted) update({
       status: '执行状态需核对',
       result: { message: '提交后未取得成功回执，请在原页面核实，禁止自动重试', error: e.message },
@@ -1233,17 +1131,15 @@ function id32() {
 }
 
 function engineChange(tool, preview, result, prepared, turnId) {
-  if (!preview || ['read', 'inspect', 'test', 'export'].includes(tool.mode)) return null
+  if (!preview || ['read', 'inspect', 'test', 'trial', 'export', 'check', 'live'].includes(tool.mode) || tool.tool === 'prepare_test_review') return null
   const raw = result && typeof result === 'object' ? result : {}
   const requestId = raw.approvalRequestId || raw.governanceRequestId || raw.id || preview.id || null
   const revision = raw.revision || raw.data?.revision
   const undo = revision?.id
     ? { kind: 'rule-draft', definitionId: preview.ruleId, revisionId: revision.id, lockVersion: revision.lockVersion, contentDigest: revision.contentDigest }
-    : tool.tool === 'prepare_permissions'
-      ? { kind: 'permissions', accountId: preview.accountId, snapshot: preview.undoSnapshot }
-      : tool.tool === 'prepare_rule'
-        ? { kind: 'rule-create', id: raw.id, expected: { ...preview } }
-        : tool.tool === 'prepare_mock'
+    : tool.tool === 'prepare_rule'
+      ? { kind: 'rule-create', id: raw.id, expected: { ...preview } }
+      : tool.tool === 'prepare_mock'
       ? { kind: 'mock', id: raw.id || raw.resourceId }
       : tool.tool === 'prepare_ledger'
         ? { kind: 'ledger', id: raw.id, version: raw.articleVersion || raw.version }
@@ -1269,7 +1165,6 @@ export async function restoreEngineChange(change) {
   let response
   if (undo.kind === 'governance') response = await restoreEngineRequest(undo.requestId, { status: undo.status, snapshotDigest: undo.snapshotDigest })
   else if (undo.kind === 'rule-draft') response = await restoreEngineRuleDraft(undo.definitionId, undo.revisionId, { lockVersion: undo.lockVersion, contentDigest: undo.contentDigest })
-  else if (undo.kind === 'permissions') response = await restoreEnginePermissions(undo.accountId, undo.snapshot)
   else if (undo.kind === 'rule-create') response = await restoreEngineRuleCreate(undo.id, undo.expected)
   else if (undo.kind === 'mock') response = await deleteMockRule(undo.id)
   else if (undo.kind === 'ledger') response = await discardLedgerDraft(undo.id, undo.version)

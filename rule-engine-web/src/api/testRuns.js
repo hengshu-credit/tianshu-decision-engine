@@ -44,12 +44,18 @@ function parseRunResponse(text) {
 
 const runResponse = { transformResponse: [parseRunResponse], timeout: 180000 }
 
-function post(path, data, config) {
+function post(path, data, config, prefix = base) {
   return request({
-    ...runResponse, method: 'post', url: base + path, headers: { 'Content-Type': 'application/json' },
+    ...runResponse, method: 'post', url: prefix + path, headers: { 'Content-Type': 'application/json' },
     data: stringifyExactJson(data), ...config,
   })
 }
+
+// 助手联调复用原生测试请求和响应的精度处理，服务端额外校验离线证据。
+const assistant = '/rule/ai/tests'
+export const replayAssistantTest = data => post('/replay', data, { inlineError: true }, assistant)
+export const submitAssistantTest = data => post('/submit', data, { inlineError: true }, assistant)
+export const executeAssistantTest = data => post('/execute', data, { inlineError: true }, assistant)
 
 /** @param {TestRunRequest} data */
 export const getTestRunSchema = data => post('/schema', data)

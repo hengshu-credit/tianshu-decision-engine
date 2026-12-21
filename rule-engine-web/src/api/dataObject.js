@@ -147,7 +147,7 @@ export async function saveDataObjectFieldOptions(fieldId, options, objectId) {
   })
 }
 
-async function loadDataObjectAggregate(objectId) {
+export async function loadDataObjectAggregate(objectId) {
   const response = await getDataObject(objectId)
   const detail = response.data || {}
   const object = detail.object || detail

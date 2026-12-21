@@ -15,7 +15,7 @@ public class EngineGuideTest {
         assertFalse(names.contains("prepare_permissions"));
         assertFalse(names.contains("prepare_design"));
         var known=ConsolePermissionCodes.allCodes();
-        assertEquals(90,EngineGuide.BOOK.tools().size());
+        assertEquals(102,EngineGuide.BOOK.tools().size());
         assertTrue(names.contains("inspect_resources"));
         assertFalse(names.contains("prepare_delete"));
         assertTrue(EngineGuide.visible(new ConsoleProjectAccess.Scope(2L, Set.of(1L), Set.of("rule:delete")))
@@ -75,5 +75,43 @@ public class EngineGuideTest {
         String safe=EngineEvidence.clean(Map.of("password","sensitive","token","sensitive","nested","{\"phone\":\"12345678900\"}")).toString();
         assertFalse(safe.contains("sensitive"));
         assertFalse(safe.contains("12345678900"));
+    }
+    private EngineGuide.Tool tool(String name) {
+        return EngineGuide.BOOK.tools().stream().filter(t -> t.name().equals(name)).findFirst().orElseThrow();
+    }
+
+    @Test public void exactContractsForOrdersTestsAndPreflights() throws Exception {
+        var json = EngineGuide.JSON;
+        var missing = assertThrows(EngineGuide.ArgumentError.class,()->tool("prepare_review")
+                .validate(json.createObjectNode().put("id","1").put("decision","APPROVE")));
+        assertEquals("缺少必填参数 comment",missing.getMessage());
+        assertEquals("2026-12-01T10:20:30", EngineEvidence.clean(java.time.LocalDateTime.of(2026,12,1,10,20,30)).asText());
+        assertFalse(EngineEvidence.clean(Map.of("path","Authorization","value","no-leak")).toString().contains("no-leak"));
+        var order = json.createObjectNode().put("projectId","8").put("orderId","ord-A109");
+        tool("order_find").validate(order);
+        assertThrows(IllegalArgumentException.class,()->tool("order_find").validate(order.put("traceId","abc")));
+        assertThrows(IllegalArgumentException.class,()->tool("billing_trace").validate(json.createObjectNode().put("projectId",8)));
+        var test = json.createObjectNode().put("id",UUID.randomUUID().toString()).put("rowNo",2);
+        tool("inspect_test").validate(test);
+        assertThrows(IllegalArgumentException.class,()->tool("inspect_test").validate(test.put("rowNo",0)));
+        var input = json.createObjectNode().put("experimentId","6").put("projectId",2);
+        input.putArray("rows").addObject().put("amount",0);
+        tool("prepare_offline").validate(input);
+        assertThrows(IllegalArgumentException.class,()->tool("prepare_offline").validate(input.put("ruleId",1)));
+        assertThrows(IllegalArgumentException.class,()->tool("prepare_rule_submit")
+                .validate(json.createObjectNode().put("ruleId",1).put("comment","check")));
+        for (var name : List.of("prepare_live","inspect_preflight","inspect_rule_check","prepare_delete"))
+            assertEquals(false, json.valueToTree(tool(name).schema()).at("/annotations/readOnlyHint").asBoolean(true));
+        assertEquals("boolean",json.valueToTree(tool("inspect_tests").schema()).at("/inputSchema/properties/review/type").asText());
+    }
+
+    @Test public void noPermissionWriteEvenForAdministratorOrOldRestorationCards() {
+        var scope = new ConsoleProjectAccess.Scope(1L, Set.of(), Set.copyOf(ConsolePermissionCodes.allCodes()),true,true,Map.of());
+        var names = EngineGuide.visible(scope).stream().map(EngineGuide.Tool::name).toList();
+        assertTrue(names.containsAll(List.of("inspect_account","inspect_test","prepare_offline_row","prepare_live")));
+        assertFalse(names.contains("prepare_permissions"));
+        assertFalse(Arrays.stream(AiRestoreController.class.getDeclaredMethods()).anyMatch(m -> m.getName().equals("permissions")));
+        assertTrue(EngineGuide.visible(new ConsoleProjectAccess.Scope(3L,Set.of(2L),Set.of("database:view")))
+                .stream().anyMatch(t->t.name().equals("inspect_resources")));
     }
 }

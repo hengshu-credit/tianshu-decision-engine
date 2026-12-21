@@ -52,7 +52,9 @@
         "execution_funnel",
         "external_api_health",
         "inspect_test",
-        "billing_trace"
+        "billing_trace",
+        "inspect_tests",
+        "prepare_replay"
       ],
       "guide": "有根流水先查执行记录，再用日志 ID 和创建时间取历史帧。区分执行树 events/children 与表达式树 expressionTrace，按轨迹顺序逐步列出输入、比较双方、运算符、命中、跳过、赋值、覆盖、退出和返回。先定位第一个偏离预期的节点，后看最后一次写入。耗时按实际字段排热点，父帧包含子耗时，异步重叠不可相加，只有总耗时时不可推断每步。区分业务拒绝、执行失败、等待、未采集、短路未执行。追踪不完整时翻页或请求原始记录，不能用现行草稿补历史。"
     },
@@ -75,15 +77,29 @@
         "直接请求",
         "请求样例",
         "生成测试",
-        "单笔测试"
+        "单笔测试",
+        "批量测试",
+        "多笔测试",
+        "修改测试",
+        "历史回放",
+        "联调测试",
+        "测试订单"
       ],
       "tools": [
         "rule_schema",
         "prepare_offline",
         "inspect_test",
-        "prepare_production"
+        "prepare_production",
+        "inspect_test_schema",
+        "inspect_tests",
+        "prepare_offline_row",
+        "prepare_replay",
+        "prepare_test_review",
+        "prepare_live",
+        "order_timeline",
+        "billing_trace"
       ],
-      "guide": "先查指定版本的输入 schema，保留字段大小写、对象层级及类型。用合成数据覆盖阈值左右、等值、缺失、显式 null、空白、异常类型和超界；金额采用业务最小步长。OFFLINE 单笔从测试来源解析样例和依赖，不计入生产进件；不能以测试值证明生产外数一定返回同值。PRODUCTION 可能真实外呼、落日志和计费，单独提交审批，批准后在原页面按原请求确认，改参数重新送审，状态未知不可自动重试。"
+      "guide": "先用 rule_schema 或 inspect_test_schema 核对版本、执行项目、入参和来源。prepare_offline 的 params 单笔补样例，rows 为完整业务行，不补缺失字段，自动补 trace_id 和 create_time。可指定 boundary.field 和 values 在基准上测试阈值两侧、等值、null 和空白，includeMissing 另测缺失，金额按业务步长。异常类型单独测试。批次返回 RUNNING 时只查 inspect_test，rowNo 从 1 开始，按行读追踪。改一行用 prepare_offline_row 生成新批次。OFFLINE 不发生产进件，不计生产费用，批次保存测试记录。核对预期和每笔实际输出，执行成功不代表符合业务预期。外部联调只选已完成、全部执行成功的离线批次一行，确认费用与落库影响后用 prepare_production 申请，再独立审核，最后 prepare_live 只执行原单一次。未拿到回执先用 inspect_tests、order_timeline、billing_trace 对账，禁止自动重试。需要复现用 prepare_replay，缺历史值不能编造。"
     },
     {
       "id": "review",
@@ -118,7 +134,10 @@
         "approval_pending",
         "prepare_review",
         "prepare_rule_submit",
-        "inspect_python_rollout"
+        "inspect_python_rollout",
+        "inspect_test",
+        "inspect_tests",
+        "prepare_test_review"
       ],
       "guide": "找出审批单的基线、候选、逐字段改动、依赖、凭据变更标志和流转记录。对每个变更说明原值与新值的业务含义、受影响调用者、阈值等值/空值/异常是否改变、证据和回滚点。有固定用例须回归且证据绑定修订、依赖、用例摘要；无用例说明覆盖缺口。给出建议通过、应补证或建议驳回及条件。审批与发布以引擎回执为准。 若用户明确要求通过或驳回，用 prepare_review 和真实审批单 ID，decision 只能是 APPROVE 或 REJECT，填写有事实依据的意见。用户只问是否应通过时只评估，不代替决定。通过可立即生效，Python 仍须检查发布候选；不得把 PENDING 或 CONFLICT 当成成功。规则草稿送审用 prepare_rule_submit，其他编辑中申请用 prepare_submit。操作按会话授权模式执行，禁止自行变更模式或批量处理无关审批单。"
     },
@@ -151,7 +170,10 @@
         "resource_lineage",
         "prepare_rule",
         "prepare_design",
-        "prepare_offline"
+        "prepare_offline",
+        "inspect_revisions",
+        "inspect_rule_check",
+        "prepare_initial_design"
       ],
       "guide": "TABLE 决策表核对每行条件、优先级、命中模式、默认行和多行写入；TREE 决策树核对父子路径及出口；FLOW 决策流先读节点和连线，判断表达式可能在连线上，检查分支、聚合、结束和后续规则；RULE_SET 规则集核对成员版本、执行顺序、短路与子规则输出。CROSS 交叉表看行列交点，CROSS_ADV 复杂交叉表追维度与结果字段 ID；SCORE 评分卡核对分段和总分，SCORE_ADV 复杂评分卡再看多维条件、权重、缺省、舍入；SCRIPT 直接读 QL 及 scriptVarRefs，动态引用不能仅凭静态血缘断言。先拿修订图，再给已有路径的逐叶 before/after；按数组索引时同时核验宿主 id。不得修改绑定主键或整图覆盖。新规则只建定义时必须提示尚需设计、校验和发布。 决策表 hitPolicy 缺省 FIRST，未命中目标不会从同名入参复制。RULE_SET 按优先级及页面顺序，SERIAL 首次命中后停止，PARALLEL 按序评估全部启用项，返回命中列表。CROSS 在未命中时检查默认动作；CROSS_ADV 行列各维度分段组合，首命中即赋值。SCORE 从初始分累加命中分值×权重再映射等级；SCORE_ADV 每维只采纳首条命中，乘维度和分组两级权重，评分项多条件为且，空条件列表直接命中。"
     },
@@ -266,7 +288,7 @@
         "permission_catalog",
         "prepare_project"
       ],
-      "guide": "先确定执行项目与资源归属，区分全局、项目资源、项目绑定、机构鉴权与控制台账号。路由用真实项目标识，不用应用名代替。项目令牌、机构授权及 SDK 凭证不等于控制台会话。禁止输出密钥、完整令牌或以管理员身份替用户请求。仅调整所需资源关联和授权。"
+      "guide": "先确定执行项目与资源归属，区分全局、项目资源、项目绑定、机构鉴权与控制台账号。路由用真实项目标识，不用应用名代替。项目令牌、机构授权及 SDK 凭证不等于控制台会话。禁止输出密钥、完整令牌或以管理员身份替用户请求。仅调整所需资源关联和授权。 外部应用携项目或机构凭证走 HTTP 执行接口，校验授权和入参后选择版本、按依赖求值、执行规则、映射输出。SDK 通过 HTTP 拉取制品并本地缓存，Redis 通知变更，执行日志经 HTTP 或显式 Kafka 上报。先核实通道、参数、制品和根流水，再核对分支、外数、结果、日志及账单，区分服务端执行和客户端上报延迟。"
     },
     {
       "id": "database",
@@ -305,7 +327,7 @@
         "permission_catalog",
         "prepare_sftp"
       ],
-      "guide": "外部 SFTP 连接池与内置账号独立。核验主机指纹、登录方式、根目录、项目范围、读写授权、速率和大小限制。AI 只能通过个人 /ai 读取明确选择的文件，不能读父目录、其他项目和其他账户。上传、下载、编辑、删除和管理凭证分开授权。连接配置不等于文件已同步。"
+      "guide": "外部 SFTP 数据源与内置 SFTP 独立。先核对项目、主机指纹、连接方式、根目录、大小限制和超时。密钥和密码交由用户在原页面录入。授权文件读取与个人 /ai 工作区写入分开检查。优先用脱敏样本检查路径、文件名、编码、空文件及超限。连接成功不能证明文件已同步。"
     },
     {
       "id": "external-api",
@@ -329,9 +351,15 @@
         "inspect_pricing",
         "execution_trace",
         "prepare_source",
-        "prepare_api"
+        "prepare_api",
+        "order_timeline",
+        "inspect_test_schema",
+        "prepare_offline",
+        "inspect_test",
+        "prepare_replay",
+        "inspect_api_preview"
       ],
-      "guide": "从接口 ID 追到数据源、请求映射、鉴权、超时、并发、响应分支、字段提取与异常策略。区分 HTTP 成功、业务成功、未查得、响应映射为空。鉴权刷新判断原始响应，配置自定义条件会替代默认 401/403 判定，一次完整调用最多强制刷新一次。区分根内复用、跨请求缓存、API_INVOKE 和 API_ATTEMPT；重试非幂等请求要核对重复副作用。异步轮询 maxAttempts=0 仍受时间预算约束，WAIT 要按原追踪恢复。"
+      "guide": "从接口 ID 追到数据源、请求映射、鉴权、超时、并发、响应分支、字段提取与异常策略。区分 HTTP 成功、业务成功、未查得、响应映射为空。鉴权刷新判断原始响应，配置自定义条件会替代默认 401/403 判定，一次完整调用最多强制刷新一次。区分根内复用、跨请求缓存、API_INVOKE 和 API_ATTEMPT；重试非幂等请求要核对重复副作用。异步轮询 maxAttempts=0 仍受时间预算约束，WAIT 要按原追踪恢复。 先用样例、缓存或已授权历史值做离线验证。外呼可能产生供应商记录、成本和业务写入，重试、鉴权、轮询可能产生额外请求。核对实际调用日志、计费明细和来源字段，保留追踪号用于离线复现。 请求、返回和异步步骤使用 V2 executionConfig。requestFields 逐字段配置 id、location、path、value；按 requestBranches、responseBranches、exceptionBranches、retryBranches、billingBranches 分别核对。先 inspect_api_preview 做请求预览，networkCalled=false 不证明接口可达。"
     },
     {
       "id": "lists",
@@ -351,7 +379,8 @@
         "list_match",
         "prepare_list",
         "prepare_record",
-        "resource_lineage"
+        "resource_lineage",
+        "inspect_records"
       ],
       "guide": "BLACK 黑名单常作拦截信号，GREY 灰名单常作复核信号，WHITE 白名单常作豁免条件，OTHER 是通用分组。类别本身不决定拒绝或放行，最终动作以规则路径为准。先建库及确认归属，再以 ADD/UPDATE 暂存变更批次，核对审批与生效，不能把暂存说成已入有效库。记录按 listId 归属，UPDATE 用记录 ID。库和记录均须启用。effectiveTime≤匹配时刻≤expireTime，两端包含，无值表示该侧不限；过期不等于物理删除。类型过滤为空不限制，否则取指定类型。支持 MOBILE、ID_CARD、ADDRESS、IP、DEVICE、NAME、GPS、EMAIL、BANK_CARD、OTHER。IN_LIST 等值；CONTAINED_IN_LIST 查记录内容包含输入，单值走数据库 LIKE，矩阵按 contains，注意通配符和排序规则。两种 NOT 模式在有效候选检查后取反；输入缺失、库不存在或停用时单值匹配直接 false，不能简单反推命中。区分名单变量、规则条件、写名单动作和单次根执行缓存。核实历史时间不是拿今日库还原过去快照。"
     },
@@ -398,7 +427,11 @@
         "rule_summary",
         "resource_lineage",
         "prepare_experiment",
-        "inspect_test"
+        "inspect_test",
+        "inspect_test_schema",
+        "prepare_offline",
+        "inspect_test",
+        "prepare_offline_row"
       ],
       "guide": "检查项目、实验版本、routingMode、requestKeyPath、路由条件、顺序、错误策略、生产组选中的规则 ID 和版本绑定。比较实验输入校验、测试组互斥规则、是否实际调用外数。实验测试结果与生产决策分开，不能把测试组算入正式进件。流量比例是配置目标，样本占比还取决于键分布和路由方式。"
     },
@@ -538,7 +571,7 @@
     },
     {
       "id": "access",
-      "name": "权限诊断与授权",
+      "name": "权限诊断与建议",
       "description": "查权限目录、范围和最小授权",
       "keywords": [
         "权限",
@@ -553,10 +586,9 @@
       "tools": [
         "permission_catalog",
         "inspect_account",
-        "inspect_audit",
-        "prepare_permissions"
+        "inspect_audit"
       ],
-      "guide": "按角色、账户覆盖、项目范围、项目例外和全局读写依次排查。ALL、SELECTED、全局只读与模块权限同时生效。普通查看也可能含敏感记录。高风险包括跨账户记录、凭据、角色授权、原生函数、发布、审批、覆盖、导出和文件写入。分开授予查看与写入，禁止给自己提权、修改超管或用项目例外授予账户级能力。授权变更会使旧会话失效；先展示具体账户 ID、原权限和最少差异，再由具备授权权的操作者确认。"
+      "guide": "账户与角色只读。按账户、项目范围、角色默认、个人覆盖、项目例外、全局读写和跨记录授权找出最小权限差异。仅列出缺失项及原因，由管理员在账户管理办理。禁止通过工具、复原、脚本或浏览器修改账户和授权。"
     },
     {
       "id": "engine-guide",
@@ -575,16 +607,22 @@
         "如何使用",
         "教程",
         "如何工作",
-        "规则"
+        "规则",
+        "模块入口",
+        "页面地址",
+        "执行流程",
+        "接入流程"
       ],
       "tools": [
         "tianshu_status",
         "resource_find",
         "resource_lineage",
         "skill_guide",
-        "permission_catalog"
+        "permission_catalog",
+        "inspect_navigation",
+        "inspect_resources"
       ],
-      "guide": "先定位业务目标、项目、对象类型、稳定 ID、版本和预期。先用现成资源和参数，不重复搭建。执行前列清空值、异常、边界、跳过和费用。完成一项再按返回 ID 做下一项，配置成功、送审成功、发布成功与实际命中必须分别举证。需要敏感凭据时交回原管理页。"
+      "guide": "先用 inspect_navigation 查入口，skill_guide 查业务规则和限制，inspect_resources 定位可见 ID，再查详情、当前草稿、版本、血缘和测试。对比复用已有配置、局部修改和新建的影响，优先给出能满足目标的最短步骤。用项目、对象 ID、版本、输入、预期、实测和回退点记录结论。没有真实证据不得声称完成。工具不可替代业务授权，凭据在原页填写，账户管理只读。"
     },
     {
       "id": "pricing",
@@ -716,7 +754,7 @@
     },
     {
       "name": "skill_guide",
-      "description": "按技能编号查看引擎原理和边界",
+      "description": "留空列出技能编号，指定 skill 读取功能、业务含义、操作顺序和边界",
       "permission": "account:ai-use",
       "example": {
         "skill": "boundary"
@@ -746,13 +784,15 @@
     },
     {
       "name": "resource_lineage",
-      "description": "按稳定 ID 查上下游血缘",
+      "description": "按稳定 ID 分页查上下游血缘，direction 可选 ALL、UPSTREAM、DOWNSTREAM，按 nextOffset 继续",
       "permission": "lineage:view",
       "example": {
         "nodeType": "RULE",
         "nodeId": "",
         "direction": "ALL",
-        "depth": 2
+        "depth": 2,
+        "offset": 0,
+        "limit": 20
       },
       "mode": "read"
     },
@@ -1010,10 +1050,12 @@
     },
     {
       "name": "inspect_test",
-      "description": "读取离线或生产测试记录",
+      "description": "按测试 UUID 分页读单笔或批次。rowNo 从 1 开始，指定后读取该笔输入、结果和追踪",
       "permission": "rule:view|experiment:view",
       "example": {
-        "id": ""
+        "id": "",
+        "rowNo": 1,
+        "page": 1
       },
       "mode": "inspect"
     },
@@ -1080,10 +1122,12 @@
     },
     {
       "name": "inspect_account",
-      "description": "核对账户授权和角色",
+      "description": "只读核对账户授权，可用 overrides 计算常规业务权限建议，不改变任何授权",
       "permission": "account:view",
       "example": {
-        "id": ""
+        "id": "",
+        "projectId": "",
+        "overrides": {}
       },
       "mode": "inspect"
     },
@@ -1108,12 +1152,12 @@
     },
     {
       "name": "inspect_preflight",
-      "description": "执行送审前检查",
+      "description": "执行送审前检查，会记录预检结果",
       "permission": "approval:view",
       "example": {
         "id": ""
       },
-      "mode": "inspect"
+      "mode": "check"
     },
     {
       "name": "inspect_pricing",
@@ -1137,13 +1181,14 @@
     },
     {
       "name": "inspect_resources",
-      "description": "分页查找项目 PROJECT、规则 RULE、变量 VARIABLE 或模型 MODEL 的真实 ID 与状态",
-      "permission": "project:view|variable:view|model:view|rule:view",
+      "description": "按 resourceType、项目、keyword 或 code 分页查 ID。PROJECT、RULE、VARIABLE、CONSTANT、DATA_OBJECT、FIELD_VALIDATION、LIST_LIBRARY、MODEL、FUNCTION、EXPERIMENT、DATABASE、SFTP、EXTERNAL_DATASOURCE、EXTERNAL_API、BILLING_CONFIG。对象和计费按编码检索。",
+      "permission": "project:view|variable:view|constant:view|object:view|validation:view|builtin-variable:view|builtin-constant:view|builtin-object:view|builtin-validation:view|list:view|model:view|function:view|builtin-function:view|experiment:view|database:view|sftp:view|datasource:view|billing:view|rule:view",
       "example": {
         "resourceType": "PROJECT",
         "keyword": "",
         "projectId": "",
-        "page": 1
+        "page": 1,
+        "code": ""
       },
       "mode": "inspect"
     },
@@ -1207,7 +1252,7 @@
     },
     {
       "name": "prepare_object",
-      "description": "配置数据对象草稿",
+      "description": "对象草稿，编辑时 fields 仅填写要改动的字段 id 和最小变更",
       "permission": "object:create|object:edit",
       "example": {
         "id": "",
@@ -1272,26 +1317,36 @@
     },
     {
       "name": "prepare_database",
-      "description": "配置数据库连接草稿",
+      "description": "配置数据库草稿，按类型、主机、端口和库名生成 JDBC URL，保存不测试连接",
       "permission": "database:create|database:edit",
       "example": {
         "id": "",
         "projectId": "",
         "changes": {
-          "description": ""
+          "datasourceCode": "",
+          "datasourceName": "",
+          "dbType": "MYSQL",
+          "host": "",
+          "port": 3306,
+          "databaseName": ""
         }
       },
       "mode": "draft"
     },
     {
       "name": "prepare_sftp",
-      "description": "配置SFTP 数据源草稿",
+      "description": "配置 SFTP 连接草稿，填写主机和连接用户名，秘密在原页填写，保存不测试连接",
       "permission": "sftp:create|sftp:edit",
       "example": {
         "id": "",
         "projectId": "",
         "changes": {
-          "description": ""
+          "datasourceCode": "",
+          "datasourceName": "",
+          "host": "",
+          "port": 22,
+          "basePath": "/",
+          "username": ""
         }
       },
       "mode": "draft"
@@ -1304,14 +1359,19 @@
         "id": "",
         "projectId": "",
         "changes": {
-          "description": ""
+          "datasourceCode": "",
+          "datasourceName": "",
+          "providerName": "",
+          "baseUrl": "",
+          "authType": "NONE",
+          "protocol": "HTTPS"
         }
       },
       "mode": "draft"
     },
     {
       "name": "prepare_api",
-      "description": "配置外数接口草稿",
+      "description": "外数接口使用 V2 executionConfig，传要调整的段。先 inspect_api_preview 核对请求，不会自动试调",
       "permission": "datasource:create|datasource:edit",
       "example": {
         "id": "",
@@ -1319,7 +1379,13 @@
         "changes": {
           "datasourceId": "",
           "apiCode": "",
-          "apiName": ""
+          "apiName": "",
+          "requestMethod": "POST",
+          "endpointUrl": "",
+          "requestMode": "SYNC",
+          "executionConfig": {
+            "version": 2
+          }
         }
       },
       "mode": "draft"
@@ -1343,7 +1409,7 @@
     },
     {
       "name": "prepare_experiment",
-      "description": "配置分流实验草稿",
+      "description": "分流草稿，新建时各组按 ruleId 绑定，修改时 groups 只传子项 id 及要修改的属性",
       "permission": "experiment:create|experiment:edit",
       "example": {
         "id": "",
@@ -1351,7 +1417,17 @@
         "changes": {
           "experimentCode": "",
           "experimentName": "",
-          "groups": []
+          "groups": [
+            {
+              "groupCode": "champion",
+              "groupType": "CHAMPION",
+              "groupName": "冠军组",
+              "ruleId": "",
+              "trafficRatio": 100,
+              "status": 1
+            }
+          ],
+          "routingMode": "RATIO"
         }
       },
       "mode": "draft"
@@ -1413,8 +1489,8 @@
     },
     {
       "name": "prepare_record",
-      "description": "新增或更新名单记录批次",
-      "permission": "list:create|list:edit",
+      "description": "按名单库 ID 新增 ADD、更新 UPDATE 或删除 DELETE。删除只传 record.id，暂存后需送审",
+      "permission": "list:create|list:edit|list:delete",
       "example": {
         "listId": "",
         "operation": "ADD",
@@ -1430,24 +1506,27 @@
     },
     {
       "name": "prepare_offline",
-      "description": "生成样例并执行单笔离线测试",
-      "permission": "rule:edit",
+      "description": "规则或分流实验二选一。params 单笔补样例，rows 批量按原值，boundary 可传 {\"field\":\"字段路径\",\"values\":[0,1,2,null],\"includeMissing\":true}。离线不外呼",
+      "permission": "rule:edit|experiment:edit",
       "example": {
         "ruleId": "",
         "revisionId": "",
         "projectId": "",
-        "params": {}
+        "experimentId": "",
+        "versionId": "",
+        "params": {},
+        "rows": [],
+        "boundary": {}
       },
       "mode": "test"
     },
     {
       "name": "prepare_production",
-      "description": "提交单笔生产测试审批",
-      "permission": "rule:submit",
+      "description": "从本人全部成功的离线批次选择一行，params 须与该行业务入参一致。只申请生产测试审批，不外呼",
+      "permission": "rule:submit|experiment:submit",
       "example": {
-        "ruleId": "",
-        "revisionId": "",
-        "projectId": "",
+        "offlineRunId": "",
+        "rowNo": 1,
         "params": {}
       },
       "mode": "submit"
@@ -1495,17 +1574,6 @@
         }
       },
       "mode": "draft"
-    },
-    {
-      "name": "prepare_permissions",
-      "description": "调整指定账户的权限覆盖",
-      "permission": "account:role-assign",
-      "example": {
-        "accountId": "",
-        "projectId": "",
-        "overrides": {}
-      },
-      "mode": "access"
     },
     {
       "name": "prepare_submit",
@@ -1667,14 +1735,14 @@
     },
     {
       "name": "prepare_model_trial",
-      "description": "核对参数并执行指定模型草稿试算",
+      "description": "模型草稿试算，可能执行代码或调用外部依赖，需另行确认，不属于规则离线测试",
       "permission": "model:edit",
       "example": {
         "modelId": "",
         "draftId": "",
         "params": {}
       },
-      "mode": "test"
+      "mode": "trial"
     },
     {
       "name": "inspect_python_environments",
@@ -1757,6 +1825,151 @@
         "reason": ""
       },
       "mode": "draft"
+    },
+    {
+      "name": "inspect_navigation",
+      "description": "按模块、关键词或路径列出当前账户可见的控制台入口、地址和操作指引",
+      "permission": "account:ai-use",
+      "example": {
+        "keyword": "",
+        "projectId": ""
+      },
+      "mode": "inspect"
+    },
+    {
+      "name": "inspect_revisions",
+      "description": "分页列出规则修订、状态、锁版本及关联审批 ID",
+      "permission": "rule:view",
+      "example": {
+        "ruleId": "",
+        "page": 1
+      },
+      "mode": "inspect"
+    },
+    {
+      "name": "inspect_rule_check",
+      "description": "预检指定规则草稿的依赖与发布阻断项，不送审，会记录预检结果",
+      "permission": "rule:edit",
+      "example": {
+        "ruleId": "",
+        "revisionId": ""
+      },
+      "mode": "check"
+    },
+    {
+      "name": "inspect_records",
+      "description": "按名单库 ID 分页查找记录及生效期",
+      "permission": "list:view",
+      "example": {
+        "listId": "",
+        "keyword": "",
+        "page": 1
+      },
+      "mode": "inspect"
+    },
+    {
+      "name": "inspect_drafts",
+      "description": "查询本人工作草稿和申请 ID，按资源类型、项目和关键词筛选",
+      "permission": "approval:view",
+      "example": {
+        "resourceType": "",
+        "projectId": "",
+        "keyword": "",
+        "page": 1
+      },
+      "mode": "inspect"
+    },
+    {
+      "name": "inspect_test_schema",
+      "description": "查规则或实验实际离线字段、来源节点、版本、样例及系统字段，二选一填写 ruleId 或 experimentId",
+      "permission": "rule:view",
+      "example": {
+        "ruleId": "",
+        "revisionId": "",
+        "projectId": "",
+        "experimentId": "",
+        "versionId": ""
+      },
+      "mode": "inspect"
+    },
+    {
+      "name": "inspect_tests",
+      "description": "分页查测试订单，可按项目或生产 traceId 定位，review 为 true 时只查待审生产测试",
+      "permission": "rule:view",
+      "example": {
+        "projectId": "",
+        "traceId": "",
+        "page": 1,
+        "review": false
+      },
+      "mode": "inspect"
+    },
+    {
+      "name": "prepare_offline_row",
+      "description": "仅修改本人已完成的离线批次，EDIT、ADD 传完整 input，REMOVE 省略 input。按 1 起始行号生成新批次",
+      "permission": "rule:edit|experiment:edit",
+      "example": {
+        "id": "",
+        "rowNo": 1,
+        "action": "EDIT",
+        "input": {}
+      },
+      "mode": "test"
+    },
+    {
+      "name": "prepare_replay",
+      "description": "按执行日志 id 和 createTime 复用当时的可见输入与来源值，在指定规则版本本地回放，缺失值需核实",
+      "permission": "rule:edit",
+      "example": {
+        "id": "",
+        "createTime": "",
+        "projectId": "",
+        "ruleId": "",
+        "revisionId": ""
+      },
+      "mode": "test"
+    },
+    {
+      "name": "prepare_test_review",
+      "description": "按测试申请 UUID 通过 APPROVE 或驳回 REJECT，需明确决定及意见。审批不执行",
+      "permission": "approval:approve",
+      "example": {
+        "id": "",
+        "decision": "",
+        "comment": ""
+      },
+      "mode": "review"
+    },
+    {
+      "name": "prepare_live",
+      "description": "按已批准测试 UUID 和原离线批次单行联调。需用户最终确认，可能外呼、落生产库并计费，禁止自动重试",
+      "permission": "rule:submit|experiment:submit",
+      "example": {
+        "id": "",
+        "offlineRunId": "",
+        "rowNo": 1
+      },
+      "mode": "live"
+    },
+    {
+      "name": "prepare_initial_design",
+      "description": "为无修订的新规则保存首版设计，modelJson 传设计对象，SCRIPT 使用 script 和 scriptVarRefs[{varId,refType,refCode}]",
+      "permission": "rule:edit",
+      "example": {
+        "ruleId": "",
+        "modelJson": {}
+      },
+      "mode": "draft"
+    },
+    {
+      "name": "inspect_api_preview",
+      "description": "读取外数接口工作草稿或生效配置，按样本在本地组装请求，不向供应商发送",
+      "permission": "datasource:test",
+      "example": {
+        "id": "",
+        "params": {}
+      },
+      "mode": "inspect"
     }
   ]
 }

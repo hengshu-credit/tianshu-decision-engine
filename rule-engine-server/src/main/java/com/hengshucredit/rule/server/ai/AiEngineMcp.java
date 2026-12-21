@@ -4,7 +4,8 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
-import com.hengshucredit.rule.model.dto.RuleTestSchemaRequest;
+import com.hengshucredit.rule.server.ruletest.AiTestRuns;
+import com.hengshucredit.rule.server.ruletest.TestRunRequest;
 import com.hengshucredit.rule.model.dto.RuleTestExecutionSource;
 import com.hengshucredit.rule.model.entity.RuleDataObjectField;
 import com.hengshucredit.rule.model.entity.RuleExperimentGroup;
@@ -48,7 +49,7 @@ public class AiEngineMcp {
     private final RuleBillingConfigMapper prices;
     private final RuleExecutionLogService logs;
     private final RuleRuntimeCallLogService runtimeCalls;
-    private final RuleTestSchemaService schemas;
+    private final AiTestRuns tests;
     private final RuleLineageService lineage;
     private final RuleListService lists;
     private final RuleBillingService billing;
@@ -76,8 +77,6 @@ public class AiEngineMcp {
     private Object schema(long id,Long rev,Long project) {
         resources.require("RULE",id,"view");
         if(project!=null)access.requirePermission("rule:view",project);
-        var request=new RuleTestSchemaRequest();
-        request.setTargetType("RULE");request.setTargetId(id);request.setProjectId(project);
         var source=new RuleTestExecutionSource();
         if(rev!=null) {
             var row=revision(id,rev);
@@ -85,9 +84,20 @@ public class AiEngineMcp {
             source.setSourceId(rev.toString());
             if("DRAFT".equals(row.getState()))source.setLockVersion(String.valueOf(row.getLockVersion()));
         }else source.setSourceType("LATEST");
-        request.setExecutionSource(source);
-        var data=schemas.build(request);
+        var data=tests.offlineSchema(new TestRunRequest("RULE",id,project,source,null,"OFFLINE",false,List.of(),null));
         return pick(data,"executionIdentity diagnostics inputs outputs sampleParams generatedExamples savedDefault runtimeNodes");
+    }
+
+    // 与 ConsoleDataPermissionHandler 取交集。跨账户只取消本人附加条件，保留项目和模块过滤。
+    private Long recordOwner() {
+        return access.current().globalCan("account:cross-record-view") ? null : files.owner();
+    }
+
+    // 摘要查询已在 SQL 核对账户且不投影 actor_user_id，仅详情可以再次检查归属。
+    private boolean visibleLog(RuleExecutionLog row, Long project) {
+        Long owner = recordOwner();
+        return Objects.equals(row.getExecutionProjectId(), project)
+                && (owner == null || Objects.equals(row.getActorUserId(), owner));
     }
 
     private Long requiredProject(JsonNode args, String permission) {
@@ -115,7 +125,7 @@ public class AiEngineMcp {
 
     private List<RuleRuntimeCallLog> orderRuntimeLogs(String key, Long project, LocalDateTime start, LocalDateTime end, int max) {
         var query = new LambdaQueryWrapper<RuleRuntimeCallLog>()
-                .eq(RuleRuntimeCallLog::getActorUserId, files.owner())
+                .eq(recordOwner() != null, RuleRuntimeCallLog::getActorUserId, recordOwner())
                 .eq(RuleRuntimeCallLog::getProjectId, project)
                 .and(w -> w.eq(RuleRuntimeCallLog::getRequestId, key)
                         .or().eq(RuleRuntimeCallLog::getCallId, key)
@@ -139,13 +149,15 @@ public class AiEngineMcp {
         String key = orderId.isEmpty() ? traceId : orderId;
         List<RuleRuntimeCallLog> calls = orderRuntimeLogs(key, project, start, end, max);
         LinkedHashSet<String> traces = new LinkedHashSet<>();
-        if (!traceId.isEmpty()) traces.add(traceId);
+        // 订单号也可能就是根追踪号，且纯本地规则不一定有任何模块调用。
+        traces.add(key);
         calls.stream().map(RuleRuntimeCallLog::getRootTraceId).filter(Objects::nonNull).forEach(traces::add);
         List<Map<String, Object>> executions = new ArrayList<>();
-        for (String trace : traces) {
-            var page = logs.pageList(1, Math.min(100, max), null, null, null, null, null, trace,
-                    null, null, null, start, end, null, project, true, files.owner());
-            page.getRecords().stream().filter(row -> Objects.equals(row.getActorUserId(), files.owner()))
+        for (String trace : traces.stream().limit(20).toList()) {
+            if (executions.size() >= max) break;
+            var page = logs.pageList(1, Math.min(100, max-executions.size()), null, null, null, null, null, trace,
+                    null, null, null, start, end, null, project, true, recordOwner());
+            page.getRecords().stream().filter(row -> project.equals(row.getExecutionProjectId()))
                     .map(this::executionSummary)
                     .map(node -> JSON.convertValue(node,
                             new com.fasterxml.jackson.core.type.TypeReference<LinkedHashMap<String, Object>>() {}))
@@ -153,7 +165,8 @@ public class AiEngineMcp {
         }
         return Map.of("key", key, "matchedBy", orderId.isEmpty() ? "traceId" : "requestId/callId/rootTraceId",
                 "runtimeCalls", calls.stream().map(this::runtimeSummary).toList(),
-                "executions", executions, "count", calls.size() + executions.size());
+                "executions", executions, "count", calls.size() + executions.size(),
+                "possiblyTruncated", calls.size() == max || traces.size() > 20 || executions.size() >= Math.min(max,100));
     }
 
     private Map<String, Object> orderTimeline(JsonNode args) {
@@ -171,7 +184,7 @@ public class AiEngineMcp {
         });
         timeline.sort(Comparator.comparing(item -> String.valueOf(item.get("createTime"))));
         return Map.of("key", found.get("key"), "matchedBy", found.get("matchedBy"),
-                "timeline", timeline, "count", timeline.size());
+                "timeline", timeline, "count", timeline.size(),"possiblyTruncated",found.get("possiblyTruncated"));
     }
 
     private Map<String, Object> executionFunnel(JsonNode args) {
@@ -184,8 +197,8 @@ public class AiEngineMcp {
         String source = args.path("source").asText("").trim();
         var page = logs.pageList(1, max, modelType.isEmpty() ? null : modelType, source.isEmpty() ? null : source,
                 null, null, ruleCode.isEmpty() ? null : ruleCode, null, null, null, null, start, end, null, project,
-                false, files.owner());
-        var records = page.getRecords().stream().filter(row -> Objects.equals(row.getActorUserId(), files.owner())).toList();
+                true, recordOwner());
+        var records = page.getRecords().stream().filter(row -> project.equals(row.getExecutionProjectId())).toList();
         long success = records.stream().filter(row -> Integer.valueOf(1).equals(row.getSuccess())).count();
         long failed = records.stream().filter(row -> Integer.valueOf(0).equals(row.getSuccess())).count();
         double average = records.stream().map(RuleExecutionLog::getExecuteTimeMs).filter(Objects::nonNull)
@@ -206,7 +219,75 @@ public class AiEngineMcp {
         Long target = optional(args, "targetRefId");
         LocalDateTime start = optionalTime(args, "startTime");
         LocalDateTime end = optionalTime(args, "endTime");
-        return runtimeCalls.externalApiStats(project, target, start, end, files.owner());
+        return runtimeCalls.externalApiStats(project, target, start, end, recordOwner());
+    }
+
+    // 此处拒绝错误目标，后续操作仍须由登录会话走原业务鉴权、并发校验及审批。
+    private void verifyTarget(String name, JsonNode args, Long project) {
+        switch (name) {
+            case "inspect_api_preview" -> resources.require("EXTERNAL_API",id(args,"id"),"test");
+            case "prepare_review" -> resources.requireGovernancePermission(id(args,"id"),"approval:approve");
+            case "prepare_submit" -> resources.requireGovernancePermission(id(args,"id"),"approval:submit");
+            case "prepare_delete" -> resources.require(args.path("resourceType").asText(),id(args,"id"),"delete");
+            case "prepare_rule" -> access.requirePermission("rule:create",project);
+            case "prepare_design","prepare_initial_design","inspect_rule_check" ->
+                    resources.require("RULE",id(args,"ruleId"),"edit");
+            case "prepare_rule_submit" -> resources.require("RULE",id(args,"ruleId"),"submit");
+            case "prepare_replay", "prepare_offline" -> {
+                boolean experiment = optional(args,"experimentId") != null;
+                resources.require(experiment ? "EXPERIMENT" : "RULE",id(args,experiment ? "experimentId" : "ruleId"),"edit");
+                if (project!=null) access.requirePermission(experiment ? "experiment:edit" : "rule:edit",project);
+                if (name.equals("prepare_replay")) access.requirePermission("log:view", project);
+            }
+            case "prepare_ledger" -> access.requirePermission("ledger:edit",project);
+            case "prepare_record" -> {
+                long list = id(args,"listId");
+                resources.require("LIST_LIBRARY",list,switch (args.path("operation").asText()) {
+                    case "ADD" -> "create";
+                    case "UPDATE" -> "edit";
+                    case "DELETE" -> "delete";
+                    default -> throw new IllegalArgumentException("名单操作无效");
+                });
+                resources.requirePermission("LIST_LIBRARY",list,"approval:submit");
+                resources.require("LIST_LIBRARY",list,"submit");
+            }
+            default -> {
+                String type = switch (name) {
+                    case "prepare_project" -> "PROJECT";
+                    case "prepare_variable","prepare_constant" -> "VARIABLE";
+                    case "prepare_object" -> "DATA_OBJECT";
+                    case "prepare_validation" -> "FIELD_VALIDATION";
+                    case "prepare_list" -> "LIST_LIBRARY";
+                    case "prepare_source" -> "EXTERNAL_DATASOURCE";
+                    case "prepare_api" -> "EXTERNAL_API";
+                    case "prepare_database" -> "DATABASE";
+                    case "prepare_sftp" -> "SFTP";
+                    case "prepare_function" -> "FUNCTION";
+                    case "prepare_model" -> "MODEL";
+                    case "prepare_experiment" -> "EXPERIMENT";
+                    case "prepare_billing" -> "BILLING_CONFIG";
+                    default -> null;
+                };
+                if (type == null) return;
+                Long target = optional(args,"id");
+                if (target != null) {
+                    resources.require(type,target,"edit");
+                    if (args.hasNonNull("projectId") && !args.path("projectId").asText().isBlank()
+                            && !Objects.equals(project == null ? 0L : project,resources.projectForResource(type,target)))
+                        throw new IllegalArgumentException("项目与目标归属不一致");
+                } else if ("PROJECT".equals(type)) {
+                    resources.authorizeProjectCreation();
+                } else {
+                    if ("EXTERNAL_API".equals(type)) {
+                        var parent = resources.projectForResource("EXTERNAL_DATASOURCE",id(args.path("changes"),"datasourceId"));
+                        if (project != null && !project.equals(parent)) throw new IllegalArgumentException("外数项目不一致");
+                        project = parent;
+                    }
+                    String module = name.equals("prepare_constant") ? "constant" : ConsoleAccessGuard.resourceModule(type);
+                    access.requirePermission(module+":create",project);
+                }
+            }
+        }
     }
 
     private Object inspect(EngineGuide.Tool tool,JsonNode args) {
@@ -215,13 +296,13 @@ public class AiEngineMcp {
         if(!"read".equals(tool.mode())) {
             // 这里仅出具受限操作描述。执行由控制台按会话授权模式调用原生 API。
             if(project!=null)access.requireProject(project);
+            verifyTarget(name, args, project);
             return Map.of("operation",name,"mode",tool.mode(),"arguments",args,"executed",false,
                     "next","由天枢控制台按授权模式复核参数、目标权限及当前版本后执行");
         }
         switch(name) {
             case "approval_pending": {
-                access.requireProject(project);
-                access.requirePermission("approval:view",project);
+                if (project!=null) access.requirePermission("approval:view",project);
                 var query=new com.hengshucredit.rule.model.dto.GovernanceApprovalQuery();
                 query.setTaskScope("PENDING");
                 query.setProjectId(project);
@@ -232,8 +313,14 @@ public class AiEngineMcp {
                         .map(r->pick(r,"id requestNo projectId resourceType resourceId action status applicant submitTime changeSummary publishMode")).toList());
             }
             case "tianshu_status": return Map.of("service","天枢 MCP","tools",visible().stream().map(EngineGuide.Tool::name).toList());
-            case "skill_guide": return EngineGuide.BOOK.skills().stream()
-                    .filter(s->s.id().equals(args.path("skill").asText())).findFirst().orElseThrow();
+            case "skill_guide": {
+                String skill = args.path("skill").asText("");
+                if (skill.isBlank()) return BOOK.skills().stream()
+                        .map(s -> Map.of("skill",s.id(),"name",s.name(),"description",s.description())).toList();
+                var guide = BOOK.skills().stream().filter(s -> s.id().equals(skill)).findFirst().orElseThrow();
+                return Map.of("skill",guide.id(),"name",guide.name(),"guide",guide.guide(),
+                        "tools",visible().stream().map(Tool::name).filter(guide.tools()::contains).toList());
+            }
             case "permission_catalog": {
                 if(project!=null)access.requireProject(project);
                 var scope=access.current();
@@ -247,8 +334,24 @@ public class AiEngineMcp {
                 var page=lineage.pageOptions(args.path("nodeType").asText(),args.path("keyword").asText(""),project,1,20);
                 return Map.of("total",page.getTotal(),"candidates",page.getRecords());
             }
-            case "resource_lineage": return lineage.graph(args.path("nodeType").asText(),id(args,"nodeId"),
-                    args.path("direction").asText("ALL"),Math.min(5,Math.max(1,args.path("depth").asInt(2))));
+            case "resource_lineage": {
+                var graph = lineage.graph(args.path("nodeType").asText(),id(args,"nodeId"),
+                        args.path("direction").asText("ALL"),Math.min(5,Math.max(1,args.path("depth").asInt(2))));
+                var nodes = (List<?>) graph.get("nodes");
+                var edges = (List<?>) graph.get("edges");
+                int start = Math.min(Math.max(0,args.path("offset").asInt()), Math.max(nodes.size(),edges.size()));
+                int end = start + Math.max(1,Math.min(40,args.path("limit").asInt(20)));
+                var page = new LinkedHashMap<String,Object>();
+                page.put("startNode",graph.get("startNode"));
+                page.put("nodeCount",nodes.size());
+                page.put("edgeCount",edges.size());
+                page.put("offset",start);
+                page.put("nextOffset",end<Math.max(nodes.size(),edges.size()) ? end : null);
+                page.put("meaning","from 为上游、to 为下游，边标签说明作用。用 type 与 refId 查详情，动态脚本还需核实执行轨迹。");
+                page.put("edges",edges.subList(Math.min(start,edges.size()),Math.min(end,edges.size())));
+                page.put("nodes",nodes.subList(Math.min(start,nodes.size()),Math.min(end,nodes.size())));
+                return page;
+            }
             case "rule_schema": return schema(id(args,"ruleId"),optional(args,"revisionId"),project);
             case "rule_revision": {
                 long rule=id(args,"ruleId");
@@ -270,9 +373,8 @@ public class AiEngineMcp {
             case "execution_find": {
                 access.requireProject(project);access.requirePermission("log:view",project);
                 var page=logs.pageList(1,20,null,null,null,null,null,args.get("traceId").asText(),
-                        null,null,null,null,null,null,project,true,files.owner());
-                return page.getRecords().stream().filter(log->Objects.equals(project,log.getExecutionProjectId())
-                        && Objects.equals(log.getActorUserId(),files.owner()))
+                        null,null,null,null,null,null,project,true,recordOwner());
+                return page.getRecords().stream().filter(log->project.equals(log.getExecutionProjectId()))
                         .map(log->pick(log,"id createTime traceId rootRuleId ruleVersion revisionId success executeTimeMs traceAvailable attemptNo")).toList();
             }
             case "order_find": return findOrder(args);
@@ -297,7 +399,7 @@ public class AiEngineMcp {
             case "rule_summary","release_review" -> {
                 resources.require("RULE",id,"view");
                 var rule=Objects.requireNonNull(rules.selectById(id));
-                var data=pick(rule,"id projectId modelType currentVersion publishedVersion scope status description");
+                var data=pick(rule,"id projectId ruleCode modelType currentVersion publishedVersion scope status description");
                 data.put("name",rule.getRuleName()).put("type",rule.getModelType());
                 if(name.equals("release_review")) data.put("versionDiffers",!Objects.equals(rule.getCurrentVersion(),rule.getPublishedVersion()))
                         .put("review","还需核查依赖、固定用例回归与审批状态");
@@ -326,15 +428,15 @@ public class AiEngineMcp {
             }
             case "function_info" -> {
                 resources.require("FUNCTION",id,"view");
-                return pick(functions.selectById(id),"id projectId funcCode funcName paramsJson returnType implType builtIn status description");
+                return pick(functions.selectById(id),"id projectId funcCode funcName paramsJson returnType implType implScript builtIn status description");
             }
             case "api_info" -> {
                 resources.require("EXTERNAL_API",id,"view");
-                return pick(apis.selectById(id),"id datasourceId apiName requestMethod requestMode requestObjectId responseObjectId timeoutMs retryCount retryNonIdempotent responseCacheSeconds circuitBreakerEnabled exceptionStrategy asyncResultMode billingSuppressed unitPrice status");
+                return pick(apis.selectById(id),"id datasourceId apiCode apiName requestMethod requestMode contentType requestObjectId responseObjectId executionConfig timeoutMs connectTimeoutMs readTimeoutMs retryCount retryNonIdempotent retryIntervalMs responseCacheSeconds circuitBreakerEnabled exceptionStrategy asyncResultMode billingSuppressed billingCondition unitPrice status");
             }
             case "experiment_info" -> {
                 resources.require("EXPERIMENT",id,"view");
-                var item=pick(experiments.selectById(id),"id projectId experimentName routingMode routingErrorPolicy testRoutingMode testExclusive status");
+                var item=pick(experiments.selectById(id),"id projectId experimentCode experimentName routingMode routingErrorPolicy testRoutingMode requestKeyPath inputValidationConfig testExclusive status");
                 var rows=groups.selectList(new QueryWrapper<RuleExperimentGroup>().eq("experiment_id",id).orderByAsc("sort_order","id"));
                 item.set("groups",JSON.valueToTree(rows.stream().map(g->pick(g,"id groupName groupType ruleId versionMode versionBindingId trafficRatio invokeExternalSource status")).toList()));
                 return item;
@@ -359,7 +461,7 @@ public class AiEngineMcp {
                 Long owner=Objects.requireNonNull(log.getExecutionProjectId());
                 access.requireProject(owner);
                 access.requirePermission("log:view",owner);
-                if(!Objects.equals(log.getActorUserId(),files.owner()))throw new IllegalArgumentException();
+                if(!visibleLog(log,owner))throw new IllegalArgumentException();
                 var data=pick(log,"id rootRuleId traceId ruleVersion revisionId success executeTimeMs traceAvailable attemptNo source");
                 if(name.equals("execution_trace")){
                     data.put("error",log.getErrorMessage());
@@ -431,6 +533,8 @@ public class AiEngineMcp {
                 }
                 default -> result.putObject("error").put("code",-32601).put("message","不支持该方法");
             }
+        } catch(ArgumentError invalid) {
+            result.putObject("error").put("code",-32602).put("message",invalid.getMessage());
         } catch(RuntimeException denied) {
             result.putObject("error").put("code",-32602).put("message","对象不存在、无权限或参数不符合要求");
         }

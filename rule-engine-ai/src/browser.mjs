@@ -2,6 +2,15 @@ import { chromium } from 'playwright-core'
 import { readFile } from 'node:fs/promises'
 import { pathToFileURL } from 'node:url'
 
+// 浏览器工作区同样不能修改控制台账号或角色，也不能绕开测试申请与最终确认。
+export function restrictedConsoleWrite(url, method) {
+  if (['GET', 'HEAD', 'OPTIONS'].includes(method)) return false
+  const path = decodeURIComponent(new URL(url).pathname).replace(/;[^/]*/gu, '').replace(/\/+/gu, '/')
+  return /\/api\/rule\/console\/(?:accounts|roles|permissions)(?:\/|$)/iu.test(path) ||
+    /\/api\/auth\/console\/(?!login$|logout$|preferences\/)/iu.test(path) ||
+    /\/api\/rule\/(?:test-runs\/(?:execute|submit|[^/]+\/resume)|ai\/tests\/(?:submit|execute))(?:\/|$)/iu.test(path)
+}
+
 // 浏览器仅访问部署方登记的来源。当前临时上下文可携带 Cookie、认证头并进行页面文件传输。
 export async function browse({ url, steps = [], permissionMode }, origins) {
   const readOnly = permissionMode === 'read-only'
@@ -35,7 +44,7 @@ export async function browse({ url, steps = [], permissionMode }, origins) {
       const request = route.request()
       try {
         const method = request.method()
-        if (++requests > 120 || !allowed(request.url()) ||
+        if (++requests > 120 || !allowed(request.url()) || restrictedConsoleWrite(request.url(), method) ||
             !['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'].includes(method) ||
             readOnly && !['GET', 'HEAD', 'OPTIONS'].includes(method) ||
             remaining <= 0) throw Error('禁止访问')

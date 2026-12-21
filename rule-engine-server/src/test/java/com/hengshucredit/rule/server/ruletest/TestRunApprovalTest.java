@@ -24,6 +24,7 @@ import static org.junit.Assert.*;
 public class TestRunApprovalTest {
     private JdbcTemplate jdbc;
     private TestRunService service;
+    private AiTestRuns assistant;
     private TestRunStore store;
     private TestRunQueues queues;
     private TestRunLeases leases;
@@ -128,6 +129,7 @@ public class TestRunApprovalTest {
         };
         service = new TestRunService(store,access,data,engine,projects,new ConsoleOperatorResolver(),
                 queues,leases,traces,recovery);
+        assistant = new AiTestRuns(projects,access,store,data,service,null,null);
     }
 
     @After public void stop() {
@@ -518,5 +520,53 @@ public class TestRunApprovalTest {
             return null;
         });
         assertFalse(TestRunBindings.active());
+    }
+    @Test public void assistantUsesOnlyOneConfirmedApprovedAndVerifiedOfflineRow() throws Exception {
+        schema.getInputs().add(TestRunDataService.field("trace_id","追踪号","STRING","SYSTEM"));
+        schema.getInputs().add(TestRunDataService.field("create_time","时间","STRING","SYSTEM"));
+        var offline = new TestRunRequest("RULE",1L,3L,source,null,"OFFLINE",true,
+                List.of(Map.of("amount",0,"trace_id","A","create_time","2026-12-01T12:00:00"),
+                        Map.of("amount",100,"trace_id","B","create_time","2026-12-01T12:00:01")),null);
+        String id = (String)service.execute(new TestRunController.Execute(offline,null,false,null,null,null)).get("id");
+        await(id,"COMPLETED");
+        UUID proof = UUID.fromString(id);
+        Map<String,Object> params = Map.of("amount",100);
+        assertThrows(IllegalArgumentException.class,()->assistant.submit(new AiTestRuns.Trial(proof,1,params,null,true)));
+        assertThrows(IllegalArgumentException.class,()->assistant.submit(new AiTestRuns.Trial(proof,2,params,null,false)));
+        assertThrows(IllegalArgumentException.class,()->assistant.submit(new AiTestRuns.Trial(proof,2,offline.rows().get(1),null,true)));
+        var pending = assistant.submit(new AiTestRuns.Trial(proof,2,params,null,true)).getData();
+        assertEquals("PENDING",pending.get("status"));
+        UUID approval = UUID.fromString(pending.get("id").toString());
+        var trial = new AiTestRuns.Trial(proof,2,params,approval,true);
+        assertThrows(IllegalArgumentException.class,()->assistant.execute(trial));
+        approve(approval.toString());
+        schema.getRuleBindings().put("7:LATEST","changed");
+        assertThrows(IllegalArgumentException.class,()->assistant.execute(trial));
+        schema.getRuleBindings().clear();
+        assertTrue(attempts.isEmpty());
+        assertEquals("COMPLETED",assistant.execute(trial).getData().get("status"));
+        assertThrows(IllegalArgumentException.class,()->assistant.execute(trial));
+        assertEquals(1,attempts.size());
+        assertEquals(3,dispatched.get());
+    }
+
+    @Test public void assistantRejectsFailedIncompleteAndOtherUsersEvidence() {
+        var offline = new TestRunRequest("RULE",1L,3L,source,null,"OFFLINE",true,
+                List.of(Map.of("amount",0),Map.of("amount",1)),null);
+        var id = store.create(offline,schema,"规则",5,"owner","lease");
+        var trial = new AiTestRuns.Trial(UUID.fromString(id),1,Map.of("amount",0),null,true);
+        assertThrows(IllegalArgumentException.class,()->assistant.submit(trial));
+        var result = new RuleResult();
+        result.setSuccess(true);
+        result.setTraceId("ok");
+        store.saveOffline(id,1,java.time.LocalDateTime.now(),result);
+        result.setTraceId("bad");
+        result.setSuccess(false);
+        store.saveOffline(id,2,java.time.LocalDateTime.now(),result);
+        store.finish(id,"lease","COMPLETED",null,null);
+        assertThrows(IllegalArgumentException.class,()->assistant.submit(trial));
+        user = new ConsoleProjectAccess.Scope(9L,Set.of(3L),rights);
+        assertThrows(IllegalArgumentException.class,()->assistant.submit(trial));
+        assertEquals(0,dispatched.get());
     }
 }

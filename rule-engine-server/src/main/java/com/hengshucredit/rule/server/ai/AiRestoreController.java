@@ -3,7 +3,6 @@ package com.hengshucredit.rule.server.ai;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.hengshucredit.rule.model.ApiResponse;
 import com.hengshucredit.rule.model.entity.RuleRevision;
-import com.hengshucredit.rule.model.dto.ConsoleUserPermissionRequest;
 import com.hengshucredit.rule.server.governance.GovernanceApprovalService;
 import com.hengshucredit.rule.server.governance.RuleDraftDeletionService;
 import com.hengshucredit.rule.server.mapper.RuleRevisionMapper;
@@ -11,7 +10,6 @@ import com.hengshucredit.rule.server.security.ConsoleResourceAccess;
 import com.hengshucredit.rule.server.security.RequirePermission;
 import com.hengshucredit.rule.server.service.ConsoleOperatorResolver;
 import com.hengshucredit.rule.server.service.RuleLifecycleService;
-import com.hengshucredit.rule.server.service.ConsoleAccountManagementService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.*;
@@ -31,7 +29,6 @@ public class AiRestoreController {
     private final RuleDraftDeletionService rules;
     private final RuleRevisionMapper revisions;
     private final RuleLifecycleService lifecycle;
-    private final ConsoleAccountManagementService accounts;
     private final ConsoleResourceAccess resources;
 
     public record Expected(String status, String snapshotDigest) {}
@@ -58,13 +55,6 @@ public class AiRestoreController {
                 || !"DRAFT".equals(revision.getState()))
             throw new IllegalArgumentException("规则草稿已变化或不再可复原，请刷新后核对");
         lifecycle.deleteDraft(definitionId, revisionId, expected.lockVersion());
-        return ApiResponse.ok();
-    }
-
-    @PostMapping("/permissions/{id}")
-    public ApiResponse<Void> permissions(@PathVariable Long id, @RequestBody ConsoleUserPermissionRequest request) {
-        files.owner();
-        accounts.saveUserPermissions(id, request, operators.resolve());
         return ApiResponse.ok();
     }
 

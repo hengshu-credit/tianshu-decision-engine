@@ -5,7 +5,9 @@ export const actionNames = {
   create: '创建资源',
   submit: '送交审批',
   review: '审批决定',
-  access: '权限变更',
+  check: '保存预检报告',
+  live: '生产联调',
+  trial: '模型试算',
   test: '离线试算',
   export: '导出文件',
   import: '迁移审批',
@@ -27,7 +29,8 @@ export function proposalTools(s, skill) {
   if (!spec) return []
   if (spec.id === 'engine-guide') return s.tools.filter((t) => t.engine && canUseTool(s, t))
   // 与 EngineGuide.prompt 一致，仅接受本次技能下发的工具。
-  const names = new Set([...(spec.tools || []), 'resource_find', 'prepare_ledger'])
+  const names = new Set([...(spec.tools || []), 'inspect_navigation', 'skill_guide', 'inspect_resources', 'inspect_revisions',
+    'inspect_drafts', 'resource_find', 'resource_lineage', 'inspect_preflight', 'approval_diff', 'prepare_submit', 'prepare_ledger'])
   return s.tools.filter((t) => t.engine && names.has(t.tool) && canUseTool(s, t))
 }
 

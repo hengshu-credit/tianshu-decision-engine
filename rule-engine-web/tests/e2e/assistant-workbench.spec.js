@@ -118,9 +118,17 @@ test('Python 修复展示代码差异并绑定草稿摘要，文件变更后阻�
       })
     },
   )
-  await page.getByRole('button', button('MCP')).click()
-  await page.locator('button[title="prepare_python_patch"]').click()
+  // 内置操作由会话提议进入。/mcp 只列个人接入的外部服务。
+  await page.route('**/api/rule/ai/chat', route => route.fulfill({
+    json: platformResponse({
+      answer: '请提供修复参数。\n```tianshu-action\n' + JSON.stringify({ tool: patch.name, arguments: patch.example }) + '\n```',
+      skill: 'python-debug', finish: 'completed', elapsedMs: 20,
+    }),
+  }))
+  await page.getByLabel('输入 AI 消息').fill('Python 模型代码修复')
+  await page.getByRole('button', button('发送')).click()
   const card = page.locator('.ts-engine-action')
+  await expect(card).toContainText('prepare_python_patch')
   await card.getByRole('textbox').fill(
     JSON.stringify({
       modelId: '14',
@@ -1469,7 +1477,7 @@ test('审批入口只保留会话授权，完全访问自动查询并复核一�
   const click = (name) => page.getByRole('button', button(name)).click()
   await click('助手设置')
   const tabs = page.getByRole('navigation', button('助手设置分类')).getByRole('button')
-  await expect(tabs).toHaveText(['展示偏好', '对话模型', 'Skills', 'MCP'])
+  await expect(tabs).toHaveText(['展示偏好', '对话模型', 'Skills', 'MCP', '插件管理'])
   await page.getByRole('dialog', button('助手配置')).getByText('取消', { exact: true }).click()
   await click('授权模式')
   await page.getByRole('menuitem', { name: /^只读/ }).click()

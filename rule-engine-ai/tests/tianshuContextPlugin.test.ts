@@ -136,3 +136,18 @@ test('原生工具按会话模式区分只读、预检、单次批准与完全�
     }
   }
 })
+
+test('浏览器工作区不得改控制台账户、角色或替代联调审批，仍允许正常登录与读取', async () => {
+  const { restrictedConsoleWrite } = await import('../src/browser.mjs')
+  const root = 'http://localhost:9090'
+  for (const route of [
+    '/api/rule/console/accounts', '/api/rule/console/accounts/7/permissions', '/api/rule/console/roles/2/status',
+    '/api/rule/console/%61ccounts/2/password', '/api/auth/console/profile', '/api/auth/console/password/change',
+    '/api/rule/test-runs/submit', '/api/rule/test-runs/execute', '/api/rule/ai/tests/execute',
+  ]) {
+    assert.equal(restrictedConsoleWrite(root + route, 'PUT'), true, route)
+    assert.equal(restrictedConsoleWrite(root + route, 'GET'), false, route)
+  }
+  assert.equal(restrictedConsoleWrite(root + '/api/auth/console/login', 'POST'), false)
+  assert.equal(restrictedConsoleWrite(root + '/api/rule/ai/mcp', 'POST'), false)
+})

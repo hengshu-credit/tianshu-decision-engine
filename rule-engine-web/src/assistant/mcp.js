@@ -4,10 +4,13 @@ export async function discoverTools(config, secret, signal) {
   return (await mcpRequest(config, secret, signal, null, true)).map((t) => t.name)
 }
 // Streamable HTTP 服务可用 JSON 或 SSE 返回同一次请求的结果。
-async function rpcResult(response, id) {
+async function rpcResult(response, id, local) {
   const check = (packet) => {
     if (!packet || packet.jsonrpc !== '2.0' || packet.id !== id) throw Error('MCP 响应与请求不匹配。')
-    if (packet.error) throw Error('MCP 请求失败，错误码 ' + String(packet.error.code).slice(0, 8))
+    if (packet.error) {
+      if (local && packet.error.message) throw Error(String(packet.error.message).slice(0, 240))
+      throw Error('MCP 请求失败，错误码 ' + String(packet.error.code).slice(0, 8))
+    }
     if (!packet.result) throw Error('MCP 没有返回结果。')
     return packet.result
   }
@@ -78,7 +81,7 @@ export async function mcpRequest(config, secret, signal, call, preview = false) 
     }
     const session = res.headers.get('Mcp-Session-Id')
     if (session) headers['Mcp-Session-Id'] = session
-    return rpcResult(res, id)
+    return rpcResult(res, id, local)
   }
   try {
     const hello = await rpc('initialize', {
@@ -102,7 +105,7 @@ export async function mcpRequest(config, secret, signal, call, preview = false) 
       for (const tool of result.tools) {
         if (typeof tool?.name !== 'string' || !tool.name || tool.name.length > 256)
           throw Error('工具缺少有效名称。')
-        if (preview || (tool.annotations?.readOnlyHint === true && tool.annotations.destructiveHint !== true))
+        if (local || preview || (tool.annotations?.readOnlyHint === true && tool.annotations.destructiveHint !== true))
           tools.set(tool.name, tool)
       }
       if (!result.nextCursor) {

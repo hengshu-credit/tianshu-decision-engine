@@ -490,14 +490,20 @@ public class DataObjectGovernedResourceAdapter
     }
 
     /**
-     * 从数值属性读取资源主键。
+     * 按十进制精确读取快照主键，控制台使用字符串传输大整数。
      *
      * @param value 待检查的字段值
      * @return 长整数值，非数值输入返回 null
      */
     private Long longValue(Object value) {
-        return value instanceof Number number
-                ? number.longValue() : null;
+        if (!(value instanceof Number || value instanceof String)) return null;
+        String id = value.toString();
+        if (!id.matches("0|[1-9][0-9]{0,18}")) return null;
+        try {
+            return Long.valueOf(id);
+        } catch (NumberFormatException invalid) {
+            return null;
+        }
     }
 
     /**

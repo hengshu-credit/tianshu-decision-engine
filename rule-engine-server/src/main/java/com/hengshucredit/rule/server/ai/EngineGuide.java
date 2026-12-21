@@ -11,7 +11,8 @@ import java.util.*;
 
 /** 技能、模型可见的参数范例及 MCP 清单共用同一份随引擎发布的目录。 */
 final class EngineGuide {
-    static final ObjectMapper JSON = new ObjectMapper().findAndRegisterModules();
+    static final ObjectMapper JSON = new ObjectMapper().findAndRegisterModules()
+            .disable(com.fasterxml.jackson.databind.SerializationFeature.WRITE_DATES_AS_TIMESTAMPS);
     record Handbook(List<AiLibrary.Builtin> skills, List<Tool> tools) {}
     static final Handbook BOOK = load();
     static final String PROCEDURE = """
@@ -23,8 +24,14 @@ final class EngineGuide {
             参数参考下列样例，ID 用十进制字符串。不得编造占位 ID，禁止提供 URL 调用、凭据、可执行命令或绕过审批的办法。
             prepare_ 开头的工具只准备变更，执行由控制台按当前授权模式处理。新建时 id 留空，修改时填已有 id，changes 仅列需改的字段，禁止把示例里的空值全部写回。
             审批通过可能立即生效。用户仅要求评估时不能替用户作审批决定。模型原件和字段表由用户在操作卡选择，已有模型只需已有 ID。禁止臆造字段引用、代码原文和预热期望。
-            离线测试优先用 rule_schema 或 prepare_offline；缺省 params 用引擎样例，用户指定值覆盖同名字段。生产只提审批。已有执行回执先解读，禁止反复提议同一操作。
+            入口和链接从 inspect_navigation 获取。先查 skill_guide 确认业务逻辑，再用 inspect_resources 定位可见 ID，查修订、草稿、血缘和实际配置。账户和角色只读，不得借助浏览器、脚本等代办授权或修改账户。
+            先完成本地检查和离线验证。单笔用 params，批量 rows 传完整样本。RUNNING 只查 inspect_test，按 rowNo 定位失败和热点。外呼会留痕、可能计费和落生产库，优先 prepare_replay 回放，联调只选已通过离线测试的一笔。生产申请、审核、确认执行分别需要明确意图，禁止自动重试。按回执区分草稿、已送审、已生效、已执行及业务结果。
             """;
+
+    // 仅向调用方暴露由目录生成的参数提示，不回显业务参数、异常堆栈或底层错误。
+    static final class ArgumentError extends IllegalArgumentException {
+        ArgumentError(String hint) { super(hint); }
+    }
 
     record Tool(String name, String description, String permission, ObjectNode example, String mode) {
         boolean visible(ConsoleProjectAccess.Scope scope) {
@@ -37,12 +44,12 @@ final class EngineGuide {
             example.properties().forEach(field -> {
                 var value = field.getValue();
                 String key = field.getKey();
-                String type = value.isObject() ? "object" : value.isArray() ? "array" : value.isNumber() ? "integer" : "string";
+                String type = value.isObject() ? "object" : value.isArray() ? "array" : value.isNumber() ? "integer" : value.isBoolean() ? "boolean" : "string";
                 properties.put(key, Map.of("type",type, "description",hint(key)));
                 if (mustSupply(key)) required.add(key);
             });
             return Map.of("name",name, "description",description,
-                    "annotations", Map.of("readOnlyHint",true,"destructiveHint",false),
+                    "annotations", Map.of("readOnlyHint",Set.of("read","inspect").contains(mode),"destructiveHint",Set.of("prepare_delete","prepare_review","prepare_live").contains(name)),
                     "inputSchema",Map.of("type","object","properties",properties,"required",required,
                             "additionalProperties",false,"examples",List.of(example)),
                     "_meta", Map.of("tianshu/mode",mode));
@@ -50,37 +57,61 @@ final class EngineGuide {
 
         private boolean mustSupply(String field) {
             return switch(field) {
-                case "revisionId" -> name.equals("rule_revision") || name.equals("prepare_design");
+                case "revisionId" -> Set.of("rule_revision","prepare_design","inspect_rule_check","prepare_rule_submit").contains(name);
+                case "ruleId", "experimentId" -> !example.has("experimentId");
+                case "rowNo" -> !name.equals("inspect_test");
+                case "resourceType" -> !name.equals("inspect_drafts");
+                case "traceId" -> Set.of("execution_find","billing_trace").contains(name);
+                case "params" -> name.equals("prepare_production");
+                case "skill","code","overrides","versionId","rows","boundary","review","input" -> false;
                 case "id" -> !example.has("changes") || name.equals("prepare_model");
-                case "projectId" -> Set.of("execution_find","billing_trace","order_find","order_timeline","execution_funnel","external_api_health","prepare_production","prepare_rule","prepare_ledger","prepare_mock","prepare_import","prepare_plan","prepare_policy","prepare_model_upload","inspect_model_refs","approval_pending").contains(name);
+                case "projectId" -> Set.of("execution_find","billing_trace","order_find","order_timeline","execution_funnel","external_api_health","prepare_replay","prepare_rule","prepare_ledger","prepare_mock","prepare_import","prepare_plan","prepare_policy","prepare_model_upload","inspect_model_refs","approval_pending").contains(name);
                 case "draftId" -> !Set.of("inspect_model_contract","inspect_python_source","prepare_model_bind").contains(name);
                 case "fields","settings","python","testInput","inputSchema","outputSchema","version","start" -> false;
                 case "page","offset","keyword","eventId","direction","depth","matchTime","itemTypes",
-                     "matchMode","occurredAt","eventIds","params","module","orderId","traceId","startTime",
+                     "matchMode","occurredAt","eventIds","module","orderId","startTime",
                      "endTime","limit","ruleCode","modelType","source","targetRefId" -> false;
                 default -> true;
             };
         }
         void validate(JsonNode args) {
-            if(!args.isObject() || args.toString().length()>48000) throw new IllegalArgumentException();
+            if(!args.isObject() || args.toString().length()>48000) throw new ArgumentError("请使用不超过 48000 字符的参数对象");
             args.fieldNames().forEachRemaining(k -> {
-                if(!example.has(k)) throw new IllegalArgumentException();
+                if(!example.has(k)) throw new ArgumentError("含未登记字段，请按工具目录填写 " + String.join("、",example.properties().stream().map(Map.Entry::getKey).toList()));
             });
             example.fieldNames().forEachRemaining(k -> {
                 var val=args.path(k);
                 if(val.isMissingNode() || val.isNull() || (val.isTextual() && val.textValue().isBlank())) {
-                    if(mustSupply(k)) throw new IllegalArgumentException();
+                    if(mustSupply(k)) throw new ArgumentError("缺少必填参数 " + k);
                     return;
                 }
                 if(k.equals("projectId") && val.asText().equals("0") && ((mode.equals("draft") && !name.equals("prepare_ledger")) || name.equals("inspect_model_refs") || name.equals("inspect_python_environments")))return;
-                if((k.equals("id") || k.endsWith("Id")) && !k.equals("traceId") && !name.equals("inspect_test"))
-                    id(args,k);
+                boolean runKey = k.equals("offlineRunId") || k.equals("id") &&
+                        Set.of("inspect_test","prepare_offline_row","prepare_live","prepare_test_review").contains(name);
+                if (runKey) {
+                    if (!val.asText("").matches("(?i)[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}"))
+                        throw new ArgumentError(k+" 需要完整测试 UUID，请用 inspect_tests 查找");
+                } else if ((k.equals("id") || k.endsWith("Id")) && !Set.of("traceId","orderId").contains(k)) {
+                    try { id(args,k); }
+                    catch (IllegalArgumentException error) { throw new ArgumentError(k+" 需要有效主键，请先查询真实 ID"); }
+                }
+                if (Set.of("page","rowNo","limit","depth").contains(k) && (!val.canConvertToInt() || val.asInt()<1))
+                    throw new ArgumentError(k+" 必须为正整数");
                 var ref=example.get(k);
                 if(ref.isObject() && !val.isObject() || ref.isArray() && !val.isArray()
                         || ref.isNumber() && !val.isIntegralNumber() || ref.isBoolean() && !val.isBoolean()
                         || ref.isTextual() && !val.isTextual() && !val.isIntegralNumber())
-                    throw new IllegalArgumentException();
+                    throw new ArgumentError(k+" 的参数类型与目录不符");
             });
+            if (example.has("experimentId")) {
+                boolean experiment = optional(args,"experimentId") != null;
+                if (experiment == (optional(args,"ruleId") != null) ||
+                        optional(args,experiment ? "revisionId" : "versionId") != null)
+                    throw new ArgumentError("请选择一种目标及对应版本");
+            }
+            if (Set.of("order_find","order_timeline").contains(name) &&
+                    args.path("orderId").asText("").isBlank() == args.path("traceId").asText("").isBlank())
+                throw new ArgumentError("订单号和追踪号二选一");
         }
         private String hint(String key) {
             return switch(key) {
@@ -118,8 +149,9 @@ final class EngineGuide {
         var tools="engine-guide".equals(skill.id())
                 ? new LinkedHashSet<>(visible(scope).stream().map(Tool::name).toList())
                 : new LinkedHashSet<>(skill.tools());
-        tools.add("resource_find");
-        tools.add("prepare_ledger");
+        tools.addAll(List.of("inspect_navigation","skill_guide","inspect_resources","inspect_revisions",
+                "inspect_drafts","resource_find","resource_lineage","inspect_preflight","approval_diff",
+                "prepare_submit","prepare_ledger"));
         for(var tool:visible(scope)) if(tools.contains(tool.name())
                 && (!"read-only".equals(mode) || Set.of("read","inspect").contains(tool.mode())))
             text.append(tool.name()).append(" (").append(tool.description()).append(") ").append(tool.example()).append('\n');
@@ -145,7 +177,12 @@ final class EngineGuide {
         try(var stream=new ClassPathResource("ai/engine.json").getInputStream()){
             var handbook=JSON.readValue(stream,Handbook.class);
             var names=new HashSet<String>();
-            for(var t:handbook.tools()) if(!names.add(t.name())) throw new IllegalStateException("重复的助手工具");
+            for (var t : handbook.tools()) {
+                if (!names.add(t.name())) throw new IllegalStateException("重复的助手工具");
+                if (!Set.of("read","inspect").contains(t.mode()) && Arrays.stream(t.permission().split("\\|"))
+                        .anyMatch(code -> code.startsWith("account:") || code.startsWith("role:")))
+                    throw new IllegalStateException("账户管理不允许注册助手写操作");
+            }
             for(var s:handbook.skills()) if(!names.containsAll(s.tools())) throw new IllegalStateException("技能引用了未知工具");
             return handbook;
         }catch(IOException ex){ throw new IllegalStateException("天枢助手手册无法加载",ex); }

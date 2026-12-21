@@ -18,6 +18,20 @@ import java.util.concurrent.atomic.AtomicLong;
 import static org.junit.Assert.*;
 
 public class DataObjectAppliedIdentityTest {
+    @Test public void decimalProjectIdIsPreservedOnFieldWritesWithoutTrustingChildScope() {
+        var f = new Fixture();
+        var child = field(10L, null, "Age_Raw");
+        child.put("projectId", 3L);
+        child.put("scope", "GLOBAL");
+        var snapshot = ResourceSnapshot.ofJson(CanonicalJson.write(Map.of("objectCode", "family", "objectLabel", "家庭",
+                "objectType", "OBJECT", "scope", "PROJECT", "projectId", "9007199254740993", "fields", List.of(child))));
+        var saved = f.adapter.apply(new ApprovalApplyContext(1L, null, 1, "CREATE", snapshot, "tester", null));
+        var stored = f.fields.get(saved.fieldIdMapping().get(10L));
+        assertEquals(Long.valueOf(9007199254740993L), stored.getProjectId());
+        assertEquals("PROJECT", stored.getScope());
+        assertEquals("Age_Raw", stored.getVarCode());
+    }
+
     @Test public void insertedNestedChildrenReturnActualIdsWithoutNameMatching() {
         var f = new Fixture();
         var result = f.apply(List.of(field(10L, null, "father"), field(11L, 10L, "age"),

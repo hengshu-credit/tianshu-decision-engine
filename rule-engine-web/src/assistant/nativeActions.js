@@ -1,3 +1,5 @@
+import { h } from 'vue'
+import { ElMessageBox } from 'element-plus'
 import request from '@/api/request'
 import { getCurrentUser, hasPermission } from '@/security/permissionState'
 import { commitAction, prepareAction, summaryOnly } from './engineActions'
@@ -6,6 +8,23 @@ const path = '/rule/ai/native-actions'
 const identity = () => {
   const user = getCurrentUser()
   return user?.userId && JSON.stringify([user.userId, user.permissionVersion])
+}
+
+// 只把用户在控制台选择的原件交给原生上传接口，模型不能传递本地路径或读取二进制。
+async function selectModelFile(args) {
+  let file
+  const picker = h('input', {
+    type: 'file', accept: '.pmml,.onnx,.py,.zip,.tar,.tar.gz,.xml',
+    'aria-label': '选择模型原件', style: { maxWidth: '100%' },
+    onChange: event => { file = event.target.files[0] },
+  })
+  await ElMessageBox.confirm(h('div', [
+    h('p', '项目 ' + (String(args.projectId) === '0' ? '全局' : '#' + args.projectId) + ' · ' + args.modelName + ' · ' + args.modelCode),
+    h('p', '仅上传到天枢模型服务。Python 包可能触发扫描、预热和验分。'),
+    picker,
+  ]), '选择模型原件', { confirmButtonText: '上传并创建草稿', cancelButtonText: '取消', closeOnClickModal: false })
+  if (!file) throw Error('未选择模型文件')
+  return file
 }
 
 // 仅领取服务端按进程密钥和账户验证过的操作。iframe 消息不能发起业务写入。
@@ -17,8 +36,20 @@ export async function runNativeAction(action, guard, signal) {
     markRun() { guard() },
     update(data) { Object.assign(receipt, data) },
   }
+  if (action.tool === 'prepare_model_upload') {
+    guard()
+    options.file = await selectModelFile(action.arguments)
+    guard()
+  }
   const prepared = await prepareAction(options)
-  if (prepared) await commitAction(prepared, options)
+  if (prepared) {
+    try {
+      await commitAction(prepared, options)
+    } catch (error) {
+      if (receipt.started) throw Error('请求已提交，未取得成功回执。请核查原单，不要重试。' + (error.message || ''))
+      throw error
+    }
+  }
   guard()
   return {
     operation: action.tool, mode: action.mode, executed: true,

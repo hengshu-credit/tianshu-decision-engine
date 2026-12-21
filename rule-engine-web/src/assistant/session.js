@@ -863,7 +863,7 @@ export async function send(s, context, token, clientTool, evidence, editTarget =
         item.answer = proposal.answer
         item.engineAction = { tool: proposal.tool, args: proposal.args, turnId: item.turnId }
         if (isQuery(proposalTools(s, payload.skill).find((t) => t.tool === proposal.tool)) || (mode === 'danger-full-access' && automatic(s)))
-          await runAutomatic(s, item, payload, controller)
+          await runAutomatic(s, item, payload, controller, mode)
       }
     }
   } catch (error) {
@@ -880,11 +880,12 @@ export async function send(s, context, token, clientTool, evidence, editTarget =
 }
 
 // 只从刚完成的回答进入。组件挂载、历史恢复和切换模式都不会启动操作。
-async function runAutomatic(s, first, payload, controller) {
+async function runAutomatic(s, first, payload, controller, mode) {
   const { signal } = controller
   const seen = new Set()
   let item = first
   const current = () => store === s && s.controller === controller && !signal.aborted && allowed() &&
+    (s.planning ? 'read-only' : s.permissionMode) === mode &&
     !s.archived && s.conversation === payload.conversation && s.model === payload.model &&
     (automatic(s) || isQuery(s.tools.find((tool) => tool.tool === item.engineAction?.tool)))
   while (current()) {
@@ -912,7 +913,7 @@ async function runAutomatic(s, first, payload, controller) {
         markRun: () => markSessionRun(s),
         update: Object.assign((patch) => Object.assign(action, patch), {
           turnId: item.turnId || first.turnId,
-          recordChange: (change) => saveTurnChange(payload.conversation, {
+          recordChange: (change) => s.historyEnabled && payload.saveHistory && saveTurnChange(payload.conversation, {
             turnId: item.turnId || first.turnId, change, local: false,
           }),
         }),
@@ -923,6 +924,8 @@ async function runAutomatic(s, first, payload, controller) {
       action.running = false
       const state = action.result?.state || action.result?.status
       if (plan && (
+        action.result?.valid === false || action.result?.compileSuccess === false ||
+        action.result?.issues?.some?.(issue => issue.severity === 'ERROR') ||
         action.result?.success === false ||
         ['CONFLICT', 'REJECTED', 'FAILED'].includes(state) ||
         (tool.mode === 'review' && state !== 'APPROVED')
@@ -936,7 +939,7 @@ async function runAutomatic(s, first, payload, controller) {
           conversation: payload.conversation, model: payload.model, reasoningEffort: payload.reasoningEffort,
           skill: payload.skill, saveHistory: payload.saveHistory, question, text: question, sftp: [], arguments: {},
         },
-          [], signal, '', receipt, true, [], undefined, 'danger-full-access', undefined, randomId(),
+          [], signal, '', receipt, true, [], undefined, mode, undefined, randomId(),
       )
       guard()
       const next = data.finish === 'completed' && parseProposal(data.answer, proposalTools(s, payload.skill))
