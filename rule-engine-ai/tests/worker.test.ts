@@ -253,6 +253,7 @@ test('真实 DSH 子进程执行多轮、计划命令与外部技能，MCP 调�
     ]
     assert.ok(expectedHarnessTools.every((tool) => tools.includes(tool)), tools.join(','))
     assert.ok(tools.every((tool) => !['read', 'write', 'edit', 'bash', 'pwsh'].includes(tool)))
+    for (const prompt of prompts) assert.doesNotMatch(prompt, /Time sampled while preparing turn \d+, step \d+:/)
     assert.match((await run('/permission danger-full-access')).error, /命令/)
   } finally {
     release()

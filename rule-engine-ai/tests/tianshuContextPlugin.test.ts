@@ -65,6 +65,8 @@ test('官方预设保留各自的原生工作流，文件和命令走工作区�
   for (const name of ['standard', 'chat', 'ptc', 'minimal', 'cordis']) {
     const rows = adaptPreset(officialPreset(name).plugins)
     const ids = rows.map((row: {id: string}) => row.id)
+    assert.ok(!ids.includes('time-context'), name)
+    assert.ok(!rows.some((row: {name: string}) => row.name === '@deepseek-ai/dsh-time-context'), name)
     for (const id of ['tool-bash', 'tool-fs', 'tool-fs-search', 'tool-plugin-manager']) {
       assert.equal(ids.filter((value: string) => value === id).length, 1)
     }
@@ -73,6 +75,17 @@ test('官方预设保留各自的原生工作流，文件和命令走工作区�
     if (name === 'ptc') assert.ok(ids.includes('tool-registry-ptc'))
     if (name === 'chat') assert.equal(rows.find((row: {id: string}) => row.id === 'tool-registry-native').config.allow, undefined)
   }
+})
+
+test('时间插件改用别名后仍不注入，其他上下文和用户配置保持不变', async () => {
+  const { adaptPreset } = await import('../packages/tianshu-sftp-filesystem/preset.mjs')
+  const clock = { id: 'clock', name: '@deepseek-ai/dsh-time-context' }
+  const context = { id: 'working-directory-context', name: '@deepseek-ai/dsh-working-directory-context', config: { required: false } }
+  const input = structuredClone([clock, context])
+  const rows = adaptPreset(input)
+  assert.equal(rows.some((row: {id: string}) => row.id === clock.id), false)
+  assert.deepEqual(rows.find((row: {id: string}) => row.id === context.id), context)
+  assert.deepEqual(input, [clock, context])
 })
 
 test('原生工具按会话模式区分只读、预检、单次批准与完全访问', async () => {

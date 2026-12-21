@@ -2,8 +2,8 @@ import { readFileSync } from 'node:fs'
 import { parseDocument } from 'yaml'
 import AgentPreset from '@deepseek-ai/dsh-agent-preset'
 
-// 按官方预设组合原生工具。宿主机指令、私有技能扫描和宿主 JS 执行不属于 SFTP 工作区。
-const hostOnly = new Set(['agent-instructions', 'skill-filesystem', 'tool-cordis', 'persistent-shell', 'tool-pwsh'])
+// 排除宿主机专用能力及自动时钟提醒，保留其他运行上下文和定时任务工具。
+const excludedIds = new Set(['agent-instructions', 'skill-filesystem', 'tool-cordis', 'persistent-shell', 'tool-pwsh', 'time-context'])
 const workspaceTools = [
   ['tool-fs', '@deepseek-ai/dsh-tool-fs'],
   ['tool-fs-search', '@deepseek-ai/dsh-tool-fs-search', { sampleOverCapGlobResults: false }],
@@ -13,7 +13,7 @@ const workspaceTools = [
 ]
 
 export function adaptPreset(plugins) {
-  const rows = plugins.filter(row => !hostOnly.has(row.id)).map(row => {
+  const rows = plugins.filter(row => !excludedIds.has(row.id) && row.name !== '@deepseek-ai/dsh-time-context').map(row => {
     if (row.id === 'tool-registry-native') return { ...row, config: { ...row.config, allow: undefined } }
     if (row.id === 'tool-bash' || row.id === 'tool-plugin-manager' || row.id === 'tool-plugin-market' && typeof row.disabled === 'string') return { ...row, disabled: false }
     if (row.id === 'tool-fs') return { ...row, config: { ...row.config, read: true, write: true, edit: true } }
