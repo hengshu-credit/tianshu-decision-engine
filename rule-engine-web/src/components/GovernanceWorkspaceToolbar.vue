@@ -13,7 +13,7 @@
           </el-select></el-form-item>
         </el-form>
         <div class="uiue-action-group">
-          <el-button v-if="hasSelectableDrafts" type="primary" size="small" :disabled="busy || loading || !selectedDrafts.length" @click="publishSelected">
+          <el-button v-if="hasSelectableDrafts || selectedDrafts.length" type="primary" size="small" :disabled="busy || loading || !selectedDrafts.length" @click="publishSelected">
             批量提交审批{{ selectedDrafts.length ? '（' + selectedDrafts.length + '）' : '' }}
           </el-button>
           <el-button size="small" :disabled="busy" :loading="loading" @click="load()">刷新</el-button>
@@ -25,8 +25,8 @@
       <el-alert v-if="batchFailures.length" :title="batchSummary" type="warning" show-icon @close="batchFailures = []">
         <ul class="submission-failures"><li v-for="{ draft, reason } in batchFailures" :key="draft.id">{{ title(draft) }}：{{ reason }}</li></ul>
       </el-alert>
-      <el-table class="workspace-table" :aria-busy="loading" :data="rows" row-key="id" :empty-text="loading ? '正在读取…' : '当前范围没有草稿或审批申请'" @selection-change="selectedDrafts = $event">
-        <el-table-column v-if="hasSelectableDrafts" type="selection" :selectable="canSelectDraft" width="44" />
+      <el-table ref="workspaceTable" class="workspace-table" :aria-busy="loading" :data="rows" row-key="id" :empty-text="loading ? '正在读取…' : '当前范围没有草稿或审批申请'" @selection-change="onSelectionChange">
+        <el-table-column v-if="showSelectionColumn" type="selection" :selectable="canSelectDraft" width="44" />
         <el-table-column label="内容" min-width="200" show-overflow-tooltip><template #default="{ row }">{{ title(row) }}</template></el-table-column>
         <el-table-column label="变更" width="90"><template #default="{ row }">{{ actionLabel(row.action) }}</template></el-table-column>
         <el-table-column label="状态" width="110"><template #default="{ row }"><el-tag :type="statusType(row.status)" size="small">{{ statusLabel(row.status) }}</el-tag></template></el-table-column>
@@ -42,7 +42,14 @@
           <span v-if="row.status === 'PENDING' && isNewContentRequest(row)" class="workspace-help">驳回后可删除</span>
         </template></el-table-column>
       </el-table>
-      <el-pagination :current-page="page" :page-size="tablePageSize" :total="total" :disabled="busy" :pager-count="5" layout="total, prev, pager, next" @update:current-page="changePage" />
+      <div v-if="selectedDrafts.length" class="workspace-selection-summary">
+        <span>已选择 {{ selectedDrafts.length }} 项</span>
+        <el-button v-if="canSelectAcrossPages" link type="primary" size="small" :disabled="busy || loading" @click="selectAllAcrossPages">
+          选择全部 {{ total }} 项
+        </el-button>
+        <el-button link size="small" :disabled="busy" @click="clearSelection">清除选择</el-button>
+      </div>
+      <el-pagination :current-page="page" :page-size="tablePageSize" :page-sizes="[10, 20, 30, 50, 100, 200, 500]" :total="total" :disabled="busy" :pager-count="5" layout="total, sizes, prev, pager, next" @update:current-page="changePage" @update:page-size="changePageSize" />
     </resource-workspace-drawer>
   </span>
 </template>
@@ -72,7 +79,7 @@ export default {
   emits: ['edit-billing'],
   components: { ResourceWorkspaceDrawer },
   props: { resourceType: { type: String, default: '' }, projectId: { type: [String, Number], default: null } },
-  data: () => ({ tablePageSize: DEFAULT_TABLE_PAGE_SIZE, visible: false, loading: false, busy: false, status: 'EDITING', viewScope: 'MINE', page: 1, total: 0, rows: [], lastSubmitted: null, error: '', sequence: 0, statuses, selectedDrafts: [], batchFailures: [], batchSummary: '' }),
+  data: () => ({ tablePageSize: DEFAULT_TABLE_PAGE_SIZE, visible: false, loading: false, busy: false, status: 'EDITING', viewScope: 'MINE', page: 1, total: 0, rows: [], lastSubmitted: null, error: '', sequence: 0, statuses, selectedDrafts: [], selectionSyncing: false, batchFailures: [], batchSummary: '' }),
   computed: {
     tab() { return this.resourceType ? '' : 'FIELD' },
     canView() { return hasPermission(this.resourceType ? resourceViewPermission(this.resourceType) : fieldViews) },
@@ -83,6 +90,8 @@ export default {
     },
     contextKey() { return `${this.resourceType}:${this.tab}:${this.contextProjectId || ''}` },
     hasSelectableDrafts() { return this.rows.some(this.canSelectDraft) },
+    showSelectionColumn() { return this.viewScope === 'MINE' && (this.hasSelectableDrafts || this.selectedDrafts.length > 0) },
+    canSelectAcrossPages() { return this.selectedDrafts.length > 0 && this.total > this.rows.length && this.selectedDrafts.length < this.total },
   },
   watch: { contextKey() { this.sequence++; this.visible = false; this.rows = []; this.lastSubmitted = null; this.loading = false } },
   mounted() { window.addEventListener('tianshu:resource-draft-change', this.refreshIfOpen) },
@@ -109,14 +118,74 @@ export default {
     changePage(page) {
       if (page === this.page) return
       this.page = page
+      return this.load([this.status], { preserveSelection: true })
+    },
+    changePageSize(size) {
+      if (size === this.tablePageSize) return
+      this.tablePageSize = size
+      this.page = 1
+      this.batchFailures = []
+      this.clearSelection()
       return this.load()
     },
-    search() { this.page = 1; this.batchFailures = []; return this.load() },
-    async load(candidates = [this.status]) {
+    search() { this.page = 1; this.batchFailures = []; this.clearSelection(); return this.load() },
+    clearSelection() {
+      this.selectedDrafts = []
+      if (typeof this.$refs.workspaceTable?.clearSelection === 'function') this.$refs.workspaceTable.clearSelection()
+    },
+    onSelectionChange(selection) {
+      if (this.selectionSyncing) return
+      const currentIds = new Set(this.rows.map(row => String(row.id)))
+      const selectedIds = new Set(selection.map(row => String(row.id)))
+      const previousPages = this.selectedDrafts.filter(row => !currentIds.has(String(row.id)))
+      const currentPage = this.rows.filter(row => selectedIds.has(String(row.id)) && this.canSelectDraft(row))
+      this.selectedDrafts = [...previousPages, ...currentPage]
+    },
+    async syncSelection() {
+      await this.$nextTick()
+      if (!this.$refs.workspaceTable) return
+      this.selectionSyncing = true
+      const selectedIds = new Set(this.selectedDrafts.map(row => String(row.id)))
+      try {
+        if (typeof this.$refs.workspaceTable.toggleRowSelection === 'function') {
+          this.rows.forEach(row => this.$refs.workspaceTable.toggleRowSelection(row, selectedIds.has(String(row.id))))
+        }
+      } finally {
+        this.selectionSyncing = false
+      }
+    },
+    async selectAllAcrossPages() {
+      if (this.busy || this.loading || !this.canSelectAcrossPages) return
+      const context = this.contextKey
+      const status = this.status
+      const fetchPageSize = 500
+      this.busy = true
+      try {
+        const params = { ...(this.resourceType ? { resourceType: this.resourceType } : { tab: this.tab }), projectId: this.contextProjectId, pageSize: fetchPageSize }
+        const fetch = this.viewScope === 'ALL' && this.canReview ? listGovernanceRequests : listWorkspaceDrafts
+        const selectedById = new Map(this.selectedDrafts.map(row => [String(row.id), row]))
+        const pages = Math.max(1, Math.ceil(this.total / fetchPageSize))
+        for (let pageNum = 1; pageNum <= pages; pageNum++) {
+          const response = this.viewScope === 'ALL' && this.canReview
+            ? await fetch({ ...params, taskScope: 'ALL', status: status === 'ALL' ? undefined : status, pageNum })
+            : await fetch({ ...params, status, pageNum })
+          if (this.contextKey !== context || !this.visible) return
+          for (const row of response.data?.records || []) {
+            if (this.canSelectDraft(row)) selectedById.set(String(row.id), row)
+          }
+        }
+        this.selectedDrafts = [...selectedById.values()]
+        await this.syncSelection()
+        this.$message.success(`已选择 ${this.selectedDrafts.length} 项草稿`)
+      } catch (error) {
+        if (this.contextKey === context) this.$message.error(error.message || '跨页全选失败')
+      } finally { this.busy = false }
+    },
+    async load(candidates = [this.status], { preserveSelection = false } = {}) {
       const sequence = ++this.sequence
       this.loading = true; this.error = ''
       this.rows = []
-      this.selectedDrafts = []
+      if (!preserveSelection) this.clearSelection()
       try {
         const params = { ...(this.resourceType ? { resourceType: this.resourceType } : { tab: this.tab }), projectId: this.contextProjectId, pageNum: this.page, pageSize: this.tablePageSize }
         for (const status of candidates) {
@@ -129,6 +198,7 @@ export default {
             this.status = status
             this.rows = rows
             this.total = response.data?.total || 0
+            await this.syncSelection()
             break
           }
         }
@@ -143,7 +213,7 @@ export default {
     },
     review(row) { this.visible = false; this.$router.push('/approval/' + row.id) },
     async publishSelected() {
-      const drafts = this.selectedDrafts.filter(row => this.rows.includes(row) && this.canSelectDraft(row))
+      const drafts = this.selectedDrafts.filter(row => this.canSelectDraft(row))
       if (this.busy || this.loading || !drafts.length) return
       const context = this.contextKey
       this.busy = true
@@ -204,6 +274,7 @@ export default {
 .el-form { display: flex; flex-wrap: wrap; gap: 8px; }
 .el-select { width: 160px; }
 .el-pagination { margin-top: 16px; }
+.workspace-selection-summary { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin: 10px 0 0; color: var(--tianshu-text-secondary); font-size: 12px; }
 .submission-failures { margin: 4px 0; padding-left: 20px; max-height: 8em; overflow: auto; }
 :global(.batch-draft-confirm .el-message-box__message) { max-height: 50vh; overflow: auto; white-space: pre-line; overflow-wrap: anywhere; }
 </style>

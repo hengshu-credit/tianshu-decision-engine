@@ -1,6 +1,7 @@
 import { shallowMount } from '@test-utils'
 import GovernanceWorkspaceToolbar from '@/components/GovernanceWorkspaceToolbar.vue'
 import * as api from '@/api/governance'
+import { clearCurrentUser, setCurrentUser } from '@/security/permissionState'
 
 afterEach(() => vi.restoreAllMocks())
 
@@ -76,4 +77,40 @@ test('全部可见申请为空时回退全部状态，使用当前项目和资�
   expect(list).toHaveBeenLastCalledWith({ taskScope: 'ALL', projectId: 4, resourceType: 'DATABASE', pageNum: 1, pageSize: 30, status: undefined })
   expect(wrapper.vm.canSelectDraft({ status: 'EDITING', resourceType: 'DATABASE' })).toBe(false)
   wrapper.unmount()
+})
+
+test('草稿分页支持调整条数并在翻页时保留已有勾选', async () => {
+  const list = vi.spyOn(api, 'listWorkspaceDrafts').mockResolvedValue({ data: { records: [{ id: 9, status: 'EDITING' }], total: 31 } })
+  const wrapper = shallowMount(GovernanceWorkspaceToolbar, { props: { resourceType: 'PROJECT' } })
+  await wrapper.vm.load()
+  wrapper.vm.selectedDrafts = [wrapper.vm.rows[0]]
+
+  await wrapper.vm.changePage(2)
+  expect(wrapper.vm.selectedDrafts.map(row => row.id)).toEqual([9])
+  expect(list).toHaveBeenLastCalledWith(expect.objectContaining({ pageNum: 2, pageSize: 30 }))
+
+  await wrapper.vm.changePageSize(50)
+  expect(wrapper.vm.page).toBe(1)
+  expect(wrapper.vm.tablePageSize).toBe(50)
+  expect(wrapper.vm.selectedDrafts).toEqual([])
+  expect(list).toHaveBeenLastCalledWith(expect.objectContaining({ pageNum: 1, pageSize: 50 }))
+  wrapper.unmount()
+})
+
+test('草稿可以把当前筛选下的记录跨页加入批量提交选择', async () => {
+  setCurrentUser({ username: 'admin', operatorNames: ['admin'], permissions: ['project:view', 'project:edit', 'project:submit', 'approval:submit'] })
+  try {
+    const list = vi.spyOn(api, 'listWorkspaceDrafts').mockImplementation(({ pageNum }) => Promise.resolve({
+      data: { records: [{ id: pageNum, status: 'EDITING', resourceType: 'PROJECT' }], total: 501 }
+    }))
+    const wrapper = shallowMount(GovernanceWorkspaceToolbar, { props: { resourceType: 'PROJECT' } })
+    await wrapper.setData({ visible: true, total: 501, rows: [{ id: 1, status: 'EDITING', resourceType: 'PROJECT' }], selectedDrafts: [{ id: 1, status: 'EDITING', resourceType: 'PROJECT' }] })
+    await wrapper.vm.selectAllAcrossPages()
+    expect(wrapper.vm.selectedDrafts.map(row => row.id)).toEqual([1, 2])
+    expect(list).toHaveBeenCalledWith(expect.objectContaining({ pageNum: 1, pageSize: 500 }))
+    expect(list).toHaveBeenCalledWith(expect.objectContaining({ pageNum: 2, pageSize: 500 }))
+    wrapper.unmount()
+  } finally {
+    clearCurrentUser()
+  }
 })

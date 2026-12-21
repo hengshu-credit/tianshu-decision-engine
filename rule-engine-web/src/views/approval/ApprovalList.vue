@@ -46,18 +46,30 @@
       <div class="uiue-btn-bar">
         <div class="btn-right">
           <table-column-settings v-model="tableColumnOrders.approvalColumns" :columns="approvalColumns" :storage-key="columnStorageKey" />
+          <el-button v-if="activeScope === 'PENDING'" type="success" size="small" :loading="batchBusy" :disabled="loading || batchBusy || !selectedApprovals.length" @click="batchApproveSelected">
+            批量审批通过{{ selectedApprovals.length ? '（' + selectedApprovals.length + '）' : '' }}
+          </el-button>
         </div>
       </div>
     </div>
 
     <async-state v-if="loadError" compact :error="loadError" @retry="refreshApprovals" />
-    <el-table v-else border size="small" show-overflow-tooltip
+    <div v-if="selectedApprovals.length" class="approval-selection-summary">
+      <span>已选择 {{ selectedApprovals.length }} 项待审批申请</span>
+      <el-button v-if="canSelectAcrossPages" link type="primary" size="small" :disabled="loading || batchBusy" @click="selectAllAcrossPages">
+        选择全部 {{ total }} 项
+      </el-button>
+      <el-button link size="small" :disabled="batchBusy" @click="clearSelection">清除选择</el-button>
+    </div>
+    <el-table v-if="!loadError" ref="approvalTable" border size="small" show-overflow-tooltip
       :aria-busy="loading"
       :data="records"
       row-key="id"
       class="approval-table management-table"
       @row-click="openDetail"
+      @selection-change="onSelectionChange"
     >
+      <el-table-column v-if="showSelectionColumn" type="selection" :selectable="canSelectApproval" width="44" />
       <template v-for="columnKey in (tableColumnOrders.approvalColumns || approvalColumns.map(column => column.key))" :key="columnKey">
         <el-table-column v-if="columnKey === 'projectScope'" label="项目范围" width="100" align="center">
           <template #default="{ row }">
@@ -120,7 +132,7 @@
 
     <el-pagination v-if="!loading && !loadError" v-model:current-page="pageNum" v-model:page-size="pageSize"
       layout="total, sizes, prev, pager, next" :page-sizes="[10, 20, 30, 50, 100, 200, 500]" :total="total"
-      @current-change="loadRequests" @size-change="search" />
+      @current-change="changePage" @size-change="changePageSize" />
     <approval-action-dialog ref="actionDialog" @refresh="refreshApprovals" />
     </template>
   </div>
@@ -135,6 +147,7 @@ import { approvalActions } from './approvalActions'
 import { approvalTableRow, completeApprovalLabels } from './approvalTableRow'
 import router from '@/router'
 import {
+  approveGovernanceRequests,
   getGovernanceSummary,
   listGovernanceRequests,
 } from '@/api/governance'
@@ -262,6 +275,9 @@ export default {
       hasActivated: false,
       summarySequence: 0,
       contextProjectId: null,
+      selectedApprovals: [],
+      selectionSyncing: false,
+      batchBusy: false,
     }
   },
   computed: {
@@ -272,6 +288,12 @@ export default {
     },
     actionsById() {
       return new Map(this.records.map(row => [row.id, approvalActions(row)]))
+    },
+    showSelectionColumn() {
+      return this.activeScope === 'PENDING' && (this.records.some(this.canSelectApproval) || this.selectedApprovals.length > 0)
+    },
+    canSelectAcrossPages() {
+      return this.activeScope === 'PENDING' && this.selectedApprovals.length > 0 && this.total > this.records.length && this.selectedApprovals.length < this.total
     },
     actionColumnWidth() {
       let width = getOperationColumnWidth(['查看'])
@@ -326,6 +348,7 @@ export default {
     },
     refreshApprovals() {
       this.loadSummary()
+      this.clearSelection()
       this.loadRequests()
     },
     fetchKeywordOptions({ query, pageNum, pageSize }) {
@@ -349,24 +372,101 @@ export default {
         if (sequence === this.summarySequence) this.summary = {}
       }
     },
-    async loadRequests() {
+    canSelectApproval(row) {
+      return this.activeScope === 'PENDING' && approvalActions(row).some(action => action.key === 'approve')
+    },
+    clearSelection() {
+      this.selectedApprovals = []
+      if (typeof this.$refs.approvalTable?.clearSelection === 'function') this.$refs.approvalTable.clearSelection()
+    },
+    onSelectionChange(selection) {
+      if (this.selectionSyncing) return
+      const currentIds = new Set(this.records.map(row => String(row.id)))
+      const selectedIds = new Set(selection.map(row => String(row.id)))
+      const previousPages = this.selectedApprovals.filter(row => !currentIds.has(String(row.id)))
+      const currentPage = this.records.filter(row => selectedIds.has(String(row.id)) && this.canSelectApproval(row))
+      this.selectedApprovals = [...previousPages, ...currentPage]
+    },
+    async syncSelection() {
+      await this.$nextTick()
+      if (!this.$refs.approvalTable) return
+      this.selectionSyncing = true
+      const selectedIds = new Set(this.selectedApprovals.map(row => String(row.id)))
+      try {
+        if (typeof this.$refs.approvalTable.toggleRowSelection === 'function') {
+          this.records.forEach(row => this.$refs.approvalTable.toggleRowSelection(row, selectedIds.has(String(row.id))))
+        }
+      } finally {
+        this.selectionSyncing = false
+      }
+    },
+    requestParams(pageNum = this.pageNum, pageSize = this.pageSize) {
+      return {
+        ...this.scopeQuery,
+        tab: undefined,
+        resourceType: this.filters.resourceType || undefined,
+        keyword: this.filters.keyword || undefined,
+        action: this.filters.action || undefined,
+        projectId: this.contextProjectId || undefined,
+        pageNum,
+        pageSize,
+      }
+    },
+    async selectAllAcrossPages() {
+      if (this.loading || this.batchBusy || !this.canSelectAcrossPages) return
+      const context = this.contextProjectId
+      const fetchPageSize = 500
+      this.batchBusy = true
+      try {
+        const selectedById = new Map(this.selectedApprovals.map(row => [String(row.id), row]))
+        const pages = Math.max(1, Math.ceil(this.total / fetchPageSize))
+        for (let pageNum = 1; pageNum <= pages; pageNum++) {
+          const response = await listGovernanceRequests(this.requestParams(pageNum, fetchPageSize))
+          if (this.contextProjectId !== context || this.activeScope !== 'PENDING') return
+          for (const row of response.data?.records || []) {
+            const mapped = approvalTableRow(row)
+            if (this.canSelectApproval(mapped)) selectedById.set(String(mapped.id), mapped)
+          }
+        }
+        this.selectedApprovals = [...selectedById.values()]
+        await this.syncSelection()
+        this.$message.success(`已选择 ${this.selectedApprovals.length} 项待审批申请`)
+      } catch (error) {
+        if (this.contextProjectId === context) this.$message.error(error.message || '跨页全选失败')
+      } finally { this.batchBusy = false }
+    },
+    async batchApproveSelected() {
+      const approvals = this.selectedApprovals.filter(row => this.canSelectApproval(row))
+      if (this.batchBusy || this.loading || !approvals.length) return
+      const names = approvals.slice(0, 10).map(row => row.resourceName || row.requestNo || `申请 ${row.id}`).join('\n')
+      const suffix = approvals.length > 10 ? `\n等共 ${approvals.length} 项` : ''
+      this.batchBusy = true
+      try {
+        await this.$confirm(`将批量审批通过以下申请？${names ? `\n${names}${suffix}` : ''}`, '批量审批通过')
+        const failures = await approveGovernanceRequests(approvals)
+        const approved = approvals.length - failures.length
+        if (failures.length) {
+          this.$message.warning(`已审批通过 ${approved} 项，${failures.length} 项失败`)
+        } else {
+          this.$message.success(`已批量审批通过 ${approved} 项`)
+        }
+        this.clearSelection()
+        await this.loadSummary()
+        await this.loadRequests()
+      } catch (error) {
+        if (error !== 'cancel' && error !== 'close' && !error?.requestErrorNotified) this.$message.error(error.message || '批量审批失败')
+      } finally { this.batchBusy = false }
+    },
+    async loadRequests({ preserveSelection = false } = {}) {
       const sequence = ++this.requestSequence
       if (this.activeScope === 'TEST_RUNS') return this.$refs.testApprovals?.load()
       this.loading = true
       this.records = []
       this.total = 0
       this.loadError = ''
+      if (!preserveSelection) this.clearSelection()
       try {
-        const response = await listGovernanceRequests({
-          ...this.scopeQuery,
-          tab: undefined,
-          resourceType: this.filters.resourceType || undefined,
-          keyword: this.filters.keyword || undefined,
-          action: this.filters.action || undefined,
-          projectId: this.contextProjectId || undefined,
-          pageNum: this.pageNum,
-          pageSize: this.pageSize
-        })
+        const response = await listGovernanceRequests(this.requestParams())
         if (sequence !== this.requestSequence) return
         const page = response.data
         if (!Array.isArray(page?.records) || page.total == null) throw new Error('审批记录分页数据不完整')
@@ -380,7 +480,10 @@ export default {
         this.total = Number(page.total)
         this.loading = false
         const labeled = await completeApprovalLabels(rows)
-        if (sequence === this.requestSequence) this.records = labeled
+        if (sequence === this.requestSequence) {
+          this.records = labeled
+          await this.syncSelection()
+        }
       } catch (error) {
         if (sequence === this.requestSequence) this.loadError = error?.message
           ? '审批列表读取失败：' + error.message : '审批列表读取失败，请重新加载'
@@ -390,6 +493,7 @@ export default {
     },
     changeScope() {
       this.pageNum = 1
+      this.clearSelection()
       if (['PENDING', 'MY_DRAFT'].includes(this.activeScope)) this.filters.status = ''
       if (
         this.activeScope === 'COMPLETED' &&
@@ -401,6 +505,19 @@ export default {
     },
     search() {
       this.pageNum = 1
+      this.clearSelection()
+      this.loadRequests()
+    },
+    changePage(page) {
+      if (page === this.pageNum) return
+      this.pageNum = page
+      this.loadRequests({ preserveSelection: true })
+    },
+    changePageSize(size) {
+      if (size === this.pageSize) return
+      this.pageSize = size
+      this.pageNum = 1
+      this.clearSelection()
       this.loadRequests()
     },
     resetFilters() {
@@ -478,6 +595,7 @@ export default {
 .approval-query-actions :deep(.el-form-item__content) { flex-wrap: nowrap; }
 .approval-table :deep(tbody tr) { cursor: pointer; }
 .approval-page > .el-pagination { margin-top: 16px; }
+.approval-selection-summary { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin: 10px 0 0; color: var(--tianshu-text-secondary); font-size: 12px; }
 
 @media (max-width: 560px) {
   .approval-filters :deep(.el-form-item__label) {

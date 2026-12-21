@@ -1,4 +1,5 @@
 vi.mock('@/api/governance', () => ({
+  approveGovernanceRequests: vi.fn().mockResolvedValue([]),
   listGovernanceRequests: vi.fn().mockResolvedValue({
     data: {
       records: [{
@@ -292,5 +293,39 @@ describe('统一审批列表', () => {
     expect(wrapper.vm.visibleStatusOptions.map(item => item.value)).toEqual([
       'APPROVED', 'REJECTED', 'CONFLICT', 'CANCELLED'
     ])
+  })
+
+  test('待处理审批翻页保留已选申请并支持调整分页条数', async () => {
+    const wrapper = shallowMount(ApprovalList)
+    await flushPromises()
+    wrapper.vm.selectedApprovals = [wrapper.vm.records[0]]
+    governanceApi.listGovernanceRequests.mockResolvedValueOnce({
+      data: { records: [{ id: 13, status: 'PENDING', resourceType: 'RULE', action: 'UPDATE' }], total: 31 }
+    })
+
+    await wrapper.vm.changePage(2)
+    expect(wrapper.vm.selectedApprovals.map(row => row.id)).toEqual([12])
+    expect(governanceApi.listGovernanceRequests).toHaveBeenLastCalledWith(expect.objectContaining({ pageNum: 2, pageSize: 30 }))
+
+    governanceApi.listGovernanceRequests.mockResolvedValueOnce({ data: { records: [], total: 0 } })
+    await wrapper.vm.changePageSize(50)
+    expect(wrapper.vm.pageNum).toBe(1)
+    expect(wrapper.vm.pageSize).toBe(50)
+    expect(wrapper.vm.selectedApprovals).toEqual([])
+    wrapper.unmount()
+  })
+
+  test('待处理审批支持批量审批通过已勾选申请', async () => {
+    const wrapper = shallowMount(ApprovalList)
+    await flushPromises()
+    const selected = { ...wrapper.vm.records[0], resourceName: '授信规则' }
+    wrapper.vm.selectedApprovals = [selected]
+    governanceApi.approveGovernanceRequests.mockResolvedValueOnce([])
+    governanceApi.listGovernanceRequests.mockResolvedValue({ data: { records: [], total: 0 } })
+
+    await wrapper.vm.batchApproveSelected()
+    expect(governanceApi.approveGovernanceRequests).toHaveBeenCalledWith([selected])
+    expect(wrapper.vm.$message.success).toHaveBeenCalledWith('已批量审批通过 1 项')
+    wrapper.unmount()
   })
 })

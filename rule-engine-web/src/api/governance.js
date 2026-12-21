@@ -95,6 +95,18 @@ export async function approveGovernanceRequest(id, comment) {
   return response
 }
 
+export async function approveGovernanceRequests(requests, comment = '批量审批通过') {
+  const failures = []
+  for (const approval of requests) {
+    try {
+      await approveGovernanceRequest(approval.id, comment)
+    } catch (error) {
+      failures.push({ approval, reason: error.message || '审批失败' })
+    }
+  }
+  return failures
+}
+
 export function rejectGovernanceRequest(id, comment) {
   return changed(request.post(`/rule/governance/requests/${id}/reject`, { comment }, metadataResponse))
 }
