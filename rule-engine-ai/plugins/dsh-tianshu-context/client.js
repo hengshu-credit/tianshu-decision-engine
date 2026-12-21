@@ -90,17 +90,10 @@ window.__ModuleLoader__.load({
           background-color: var(--dsw-alias-interactive-bg-hover) !important;
         }
         html.tianshu-dsh-context .tianshu-dsh-send {
-          width: 40px !important;
-          min-width: 40px !important;
-          height: 40px !important;
-          min-height: 40px !important;
-          padding: 0 !important;
-          border-radius: 50% !important;
-          display: inline-flex !important;
-          align-items: center !important;
-          justify-content: center !important;
           font-size: 0 !important;
-          line-height: 0 !important;
+        }
+        html.tianshu-dsh-context .tianshu-dsh-send > svg {
+          display: none !important;
         }
         html.tianshu-dsh-context .tianshu-dsh-send::before {
           content: '';
@@ -189,9 +182,8 @@ window.__ModuleLoader__.load({
         document.querySelectorAll('button,[role="button"]').forEach((element) => {
           const label = [element.getAttribute('aria-label'), element.getAttribute('title'), element.textContent]
             .filter(Boolean).join(' ').replace(/\s+/g, ' ').trim()
-          if (/^(发送|发送消息|提交|send(?: message)?|submit)(?:\s|$)/i.test(label)) {
-            element.classList.add('tianshu-dsh-send')
-          }
+          const sending = element.hasAttribute('data-sending') || /停止生成|发送中|sending|stop/i.test(label)
+          element.classList.toggle('tianshu-dsh-send', !sending && /^(发送|发送消息|提交|send(?: message)?|submit)(?:\s|$)/i.test(label))
         })
       }
       const refreshUi = () => {
@@ -199,7 +191,12 @@ window.__ModuleLoader__.load({
         markSendButtons()
       }
       refreshUi()
-      new MutationObserver(refreshUi).observe(document.body, { childList: true, subtree: true })
+      new MutationObserver(refreshUi).observe(document.body, {
+        childList: true,
+        subtree: true,
+        attributes: true,
+        attributeFilter: ['aria-label', 'title', 'data-sending', 'disabled'],
+      })
     }
 
     function requestHost(type, sessionId, payload = {}) {
