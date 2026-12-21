@@ -4,6 +4,7 @@ import { writeFile, mkdir } from 'node:fs/promises'
 import { join } from 'node:path'
 import { stringify } from 'yaml'
 import type { PluginControl } from './pluginControl.ts'
+import { repairPnpmStore } from './pnpmStore.ts'
 
 export type Model = {
   id: string
@@ -50,6 +51,7 @@ export async function startHarness(
 ) {
   const cwd = join(root, 'work')
   const patch = join(root, 'limits.yml')
+  await repairPnpmStore(profileHome)
   const env: NodeJS.ProcessEnv = {
     HOME: root,
     USERPROFILE: root,

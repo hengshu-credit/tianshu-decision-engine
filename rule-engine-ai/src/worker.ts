@@ -8,6 +8,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { SdkPromptContentBlock } from '@deepseek-ai/dsh-sdk-client'
 import { summarizeHarnessEvent, summarizeHarnessTrace } from './trace.ts'
+import { repairPnpmStore } from './pnpmStore.ts'
 
 type Turn = {
   text?: string
@@ -68,6 +69,10 @@ async function execute(request: Turn) {
   // 控制台的完全访问限于已授权的天枢工具，不开放宿主文件或命令行。
   const mode = request.permissionMode === 'workspace-write' || request.permissionMode === 'danger-full-access'
     ? request.permissionMode : 'read-only'
+  // Repair an existing profile before the manager is asked to install or
+  // remove anything. This is also run on retries while the DSH process stays
+  // alive, so a failed first attempt does not require a new conversation.
+  if (pluginRequest) await repairPnpmStore(profileHome)
   if (!harness) {
     harness = await startHarness(model, root, mode, profileHome, pluginControl)
   } else if (currentEffort !== requested || currentMode !== mode) {

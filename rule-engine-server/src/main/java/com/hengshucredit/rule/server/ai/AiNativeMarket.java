@@ -42,6 +42,9 @@ public final class AiNativeMarket {
     private static final String PNPM_VERSION = "11.25.0";
     private static final URI PNPM_ARCHIVE = URI.create("https://registry.npmjs.org/pnpm/-/pnpm-" + PNPM_VERSION + ".tgz");
     private static final HttpClient HTTP = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(15)).build();
+    private static final Pattern ROOT_STORE_DIR = Pattern.compile("(?m)^storeDir[ \\t]*:[^\\r\\n]*$");
+    private static final Pattern MODULES_STORE_DIR = Pattern.compile(
+            "(?m)^(?:\"storeDir\"|storeDir)[ \\t]*:[ \\t]*(?:\"((?:\\\\.|[^\"\\\\])*)\"|'((?:''|[^'])*)'|([^\\r\\n#,]*?))[ \\t]*,?$");
 
     public record Page(String url) {}
     private record ProcessResult(int exitCode, String output) {}
@@ -104,6 +107,7 @@ public final class AiNativeMarket {
             Path home = runtime.profileHome(user);
             secureDirectory(home);
             ensureNativeProfile(home);
+            repairPnpmStore(home.resolve("profiles/" + NATIVE_PROFILE));
             ensureMarketInstalled(home);
             NativeProcess started = start(home, user, effectiveOrigin);
             processes.put(user, started);
@@ -162,6 +166,35 @@ public final class AiNativeMarket {
                 List.of(NATIVE_PROFILE, "--from-default-profile", "web", "--dump-config"), INSTALL_TIMEOUT);
         if (result.exitCode() != 0)
             throw new IllegalStateException("TianShu 安全 Harness profile 初始化失败：" + tail(result.output()));
+    }
+
+    /**
+     * Preserve the store recorded by an existing profile after its home was
+     * moved. pnpm rejects all package operations when node_modules points at a
+     * different store than the one it resolves from the workspace settings.
+     */
+    private static void repairPnpmStore(Path profile) throws IOException {
+        Path modules = profile.resolve("node_modules/.modules.yaml");
+        if (!Files.isRegularFile(modules)) return;
+        Matcher modulesMatcher = MODULES_STORE_DIR.matcher(Files.readString(modules, StandardCharsets.UTF_8));
+        if (!modulesMatcher.find()) return;
+        String recorded = modulesMatcher.group(1) != null
+                ? modulesMatcher.group(1).replace("\\\\", "\\").replace("\\\"", "\"")
+                : modulesMatcher.group(2) != null
+                ? modulesMatcher.group(2).replace("''", "'") : modulesMatcher.group(3).strip();
+        if (recorded.isBlank() || !Files.isDirectory(Path.of(recorded))) return;
+
+        Path workspacePath = profile.resolve("pnpm-workspace.yaml");
+        String workspace = Files.isRegularFile(workspacePath)
+                ? Files.readString(workspacePath, StandardCharsets.UTF_8) : "";
+        String newline = workspace.contains("\r\n") ? "\r\n" : "\n";
+        String storeLine = "storeDir: '" + recorded.replace("'", "''") + "'";
+        Matcher rootStoreDir = ROOT_STORE_DIR.matcher(workspace);
+        String next = rootStoreDir.find()
+                ? rootStoreDir.replaceFirst(Matcher.quoteReplacement(storeLine))
+                : workspace + (workspace.isEmpty() || workspace.endsWith("\n") ? "" : newline) + storeLine + newline;
+        if (next.equals(workspace)) return;
+        Files.writeString(workspacePath, next, StandardCharsets.UTF_8);
     }
 
     private void ensureMarketInstalled(Path home) throws IOException, InterruptedException {
