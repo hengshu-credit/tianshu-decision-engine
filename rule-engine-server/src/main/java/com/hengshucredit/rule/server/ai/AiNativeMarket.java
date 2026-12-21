@@ -514,7 +514,18 @@ public final class AiNativeMarket {
                 + safePresetPatch("minimal", 4, "You are a minimal TianShu decision engine assistant.")
                 + safePresetPatch("cordis", 5, "You are a TianShu assistant that can explain and extend the Harness workspace.")
                 + "- id: tool-bash\n  disabled: true\n"
-                + "- id: subprocess\n  disabled: false\n";
+                + "- id: tool-pwsh\n  disabled: false\n"
+                + "- id: tool-jobs\n  disabled: false\n"
+                + "- id: ui-sidebar-files\n  disabled: false\n"
+                + "- id: ui-sidebar-terminal\n  disabled: false\n"
+                + "- id: terminal-controller\n  disabled: false\n"
+                + "- id: plugin-manager\n  disabled: false\n"
+                + "- id: tool-plugin-manager\n  disabled: false\n"
+                + "- id: tool-fs\n  disabled: false\n"
+                + "- id: tool-fs-search\n  disabled: false\n"
+                + "- id: subprocess\n"
+                + "  name: '@deepseek-ai/dsh-subprocess-local'\n"
+                + "  disabled: false\n";
         if (!content.equals(Files.exists(patch) ? Files.readString(patch, StandardCharsets.UTF_8) : ""))
             Files.writeString(patch, content, StandardCharsets.UTF_8);
         try {
