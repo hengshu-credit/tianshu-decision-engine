@@ -401,6 +401,12 @@ public final class AiNativeMarket {
                 + "        config:\n"
                 + "          fetch: true\n"
                 + "          searchTimeoutMs: 60000\n"
+                + "      - id: tool-pwsh\n"
+                + "        name: '@deepseek-ai/dsh-tool-pwsh'\n"
+                + "      - id: tool-jobs\n"
+                + "        name: '@deepseek-ai/dsh-tool-jobs'\n"
+                + "      - id: tool-plugin-manager\n"
+                + "        name: '@deepseek-ai/dsh-plugin-manager/tools'\n"
                 + "      - id: compaction\n"
                 + "        name: cordis:group\n"
                 + "        group: true\n"
@@ -444,8 +450,8 @@ public final class AiNativeMarket {
                 + "      name: '" + name + "'\n"
                 + "    - id: tianshu-sftp-directory-picker\n"
                 + "      name: '" + pickerName + "'\n"
-                // 所有模式都使用同一套天枢上下文和 Web 工具。宿主文件、终端
-                // 与插件管理能力仍由下面的全局禁用项限制。
+                // 所有模式都使用同一套天枢上下文、Web、终端和插件管理工具。
+                // 宿主文件工具仍由下面的全局禁用项限制。
                 + "- id: agent-preset-registry\n"
                 + "  config:\n"
                 + "    default: chat\n"
@@ -475,6 +481,12 @@ public final class AiNativeMarket {
                 + "        config:\n"
                 + "          fetch: true\n"
                 + "          searchTimeoutMs: 60000\n"
+                + "      - id: tool-pwsh\n"
+                + "        name: '@deepseek-ai/dsh-tool-pwsh'\n"
+                + "      - id: tool-jobs\n"
+                + "        name: '@deepseek-ai/dsh-tool-jobs'\n"
+                + "      - id: tool-plugin-manager\n"
+                + "        name: '@deepseek-ai/dsh-plugin-manager/tools'\n"
                 + "      - id: compaction\n"
                 + "        name: cordis:group\n"
                 + "        group: true\n"
@@ -490,17 +502,11 @@ public final class AiNativeMarket {
                 + safePresetPatch("minimal", 4, "You are a minimal TianShu decision engine assistant.")
                 + safePresetPatch("cordis", 5, "You are a TianShu assistant that can explain and extend the Harness workspace.")
                 + "- id: tool-bash\n  disabled: true\n"
-                + "- id: tool-pwsh\n  disabled: true\n"
                 + "- id: tool-fs\n  disabled: true\n"
                 + "- id: tool-fs-search\n  disabled: true\n"
-                + "- id: tool-jobs\n  disabled: true\n"
-                + "- id: terminal-controller\n  disabled: true\n"
-                + "- id: ui-sidebar-terminal\n  disabled: true\n"
                 + "- id: ui-sidebar-files\n  disabled: true\n"
                 + "- id: open-in-app\n  disabled: true\n"
-                + "- id: subprocess\n  disabled: true\n"
-                + "- id: plugin-manager\n  disabled: true\n"
-                + "- id: tool-plugin-manager\n  disabled: true\n";
+                + "- id: subprocess\n  disabled: false\n";
         if (!content.equals(Files.exists(patch) ? Files.readString(patch, StandardCharsets.UTF_8) : ""))
             Files.writeString(patch, content, StandardCharsets.UTF_8);
         try {
