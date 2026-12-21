@@ -407,6 +407,12 @@ public final class AiNativeMarket {
                 + "        name: '@deepseek-ai/dsh-tool-jobs'\n"
                 + "      - id: tool-plugin-manager\n"
                 + "        name: '@deepseek-ai/dsh-plugin-manager/tools'\n"
+                + "      - id: tool-fs\n"
+                + "        name: '@deepseek-ai/dsh-tool-fs'\n"
+                + "      - id: tool-fs-search\n"
+                + "        name: '@deepseek-ai/dsh-tool-fs-search'\n"
+                + "        config:\n"
+                + "          sampleOverCapGlobResults: false\n"
                 + "      - id: compaction\n"
                 + "        name: cordis:group\n"
                 + "        group: true\n"
@@ -487,6 +493,12 @@ public final class AiNativeMarket {
                 + "        name: '@deepseek-ai/dsh-tool-jobs'\n"
                 + "      - id: tool-plugin-manager\n"
                 + "        name: '@deepseek-ai/dsh-plugin-manager/tools'\n"
+                + "      - id: tool-fs\n"
+                + "        name: '@deepseek-ai/dsh-tool-fs'\n"
+                + "      - id: tool-fs-search\n"
+                + "        name: '@deepseek-ai/dsh-tool-fs-search'\n"
+                + "        config:\n"
+                + "          sampleOverCapGlobResults: false\n"
                 + "      - id: compaction\n"
                 + "        name: cordis:group\n"
                 + "        group: true\n"
@@ -502,10 +514,6 @@ public final class AiNativeMarket {
                 + safePresetPatch("minimal", 4, "You are a minimal TianShu decision engine assistant.")
                 + safePresetPatch("cordis", 5, "You are a TianShu assistant that can explain and extend the Harness workspace.")
                 + "- id: tool-bash\n  disabled: true\n"
-                + "- id: tool-fs\n  disabled: true\n"
-                + "- id: tool-fs-search\n  disabled: true\n"
-                + "- id: ui-sidebar-files\n  disabled: true\n"
-                + "- id: open-in-app\n  disabled: true\n"
                 + "- id: subprocess\n  disabled: false\n";
         if (!content.equals(Files.exists(patch) ? Files.readString(patch, StandardCharsets.UTF_8) : ""))
             Files.writeString(patch, content, StandardCharsets.UTF_8);
