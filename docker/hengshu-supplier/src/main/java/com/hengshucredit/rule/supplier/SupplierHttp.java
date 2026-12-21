@@ -22,6 +22,39 @@ public final class SupplierHttp {
      */
     private SupplierHttp() {}
 
+    /** 只记录注册路由，查询参数、认证和业务报文不进入服务日志。 */
+    static void register(com.sun.net.httpserver.HttpServer server, String route,
+                         com.sun.net.httpserver.HttpHandler handler) {
+        server.createContext(route, exchange -> {
+            String request = exchange.getRequestHeaders().getFirst("X-Tianshu-Request-Id");
+            String parent = exchange.getRequestHeaders().getFirst("X-Tianshu-Parent-Span");
+            long start = System.nanoTime();
+            try {
+                handler.handle(exchange);
+            } finally {
+                if (request != null && request.matches("[a-f0-9]{32}")) {
+                    var event = new LinkedHashMap<String, Object>();
+                    event.put("event_type", "http_in");
+                    event.put("request_id", request);
+                    event.put("span_id", java.util.UUID.randomUUID().toString().replace("-", ""));
+                    if (parent != null && parent.matches("[a-f0-9]{32}")) event.put("parent_span_id", parent);
+                    event.put("url_path", route);
+                    event.put("http_method", exchange.getRequestMethod());
+                    event.put("status_code", exchange.getResponseCode() < 0 ? 500 : exchange.getResponseCode());
+                    event.put("elapsed_ms", (System.nanoTime()-start)/1_000_000);
+                    try {
+                        System.out.println("TIANSHU_EVENT " + LOG_JSON.writeValueAsString(event));
+                    } catch (com.fasterxml.jackson.core.JsonProcessingException ignored) {
+                        System.err.println("TIANSHU_EVENT_FORMAT_ERROR");
+                    }
+                }
+            }
+        });
+    }
+
+    private static final com.fasterxml.jackson.databind.ObjectMapper LOG_JSON =
+            new com.fasterxml.jackson.databind.ObjectMapper();
+
     /**
      * 限量读取请求正文，按单一 JSON 对象解析并拒绝重复键和多余内容。
      *

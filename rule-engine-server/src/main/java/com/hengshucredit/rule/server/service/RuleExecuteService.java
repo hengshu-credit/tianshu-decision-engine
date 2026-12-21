@@ -1,5 +1,6 @@
 package com.hengshucredit.rule.server.service;
 
+import com.hengshucredit.rule.core.trace.ServiceTrace;
 import com.hengshucredit.rule.core.engine.ExecutionCapacityException;
 
 import com.alibaba.fastjson.JSON;
@@ -482,6 +483,7 @@ public class RuleExecuteService {
             log.setAttemptNo(recovery.getAttemptNo());
             definition.setExecutionAttemptNo(recovery.getAttemptNo());
         }
+        ServiceTrace.result(result, executionProjectId);
         persistExecution(log, definition, result, billingContext);
 
         return result;
@@ -931,6 +933,7 @@ public class RuleExecuteService {
             definition.setExecutionTraceId(result.getTraceId());
             definition.setExecutionAttemptNo(result.getAttemptNo());
         }
+        ServiceTrace.result(result, executionProjectId);
         if (persistExecution) {
             persistExecution(isExperimentSource(source) && !"EXPERIMENT_LIVE".equals(source) ? null : log,
                     definition, result, authContext);

@@ -1,5 +1,6 @@
 package com.hengshucredit.rule.runtime;
 
+import com.hengshucredit.rule.core.trace.ServiceTrace;
 import com.hengshucredit.rule.model.ApiResponse;
 import com.hengshucredit.rule.model.PlatformCode;
 import com.hengshucredit.rule.model.PlatformErrors;
@@ -21,6 +22,7 @@ public class RuntimeExceptionHandler {
      */
     @ExceptionHandler(Exception.class)
     public ResponseEntity<?> failure(Exception error) {
+        ServiceTrace.error(error);
         PlatformCode code = PlatformErrors.classify(error);
         if (error instanceof org.springframework.web.ErrorResponse response) code = PlatformCode.fromHttpStatus(response.getStatusCode().value());
         if (error instanceof org.springframework.web.bind.MissingServletRequestParameterException

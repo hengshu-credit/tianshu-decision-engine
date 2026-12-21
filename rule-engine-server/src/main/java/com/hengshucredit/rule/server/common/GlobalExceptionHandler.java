@@ -1,5 +1,6 @@
 package com.hengshucredit.rule.server.common;
 
+import com.hengshucredit.rule.core.trace.ServiceTrace;
 import com.hengshucredit.rule.model.ApiResponse;
 
 import lombok.extern.slf4j.Slf4j;
@@ -88,6 +89,7 @@ public class GlobalExceptionHandler {
         if (e instanceof org.springframework.web.ErrorResponse response) {
             return json(ApiResponse.fail(PlatformCode.fromHttpStatus(response.getStatusCode().value()), e.getMessage()));
         }
+        ServiceTrace.error(e);
         log.error("Unhandled exception", e);
         return json(ApiResponse.fail(PlatformErrors.classify(e), PlatformErrors.detail(e)));
     }

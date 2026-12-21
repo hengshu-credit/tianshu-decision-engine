@@ -45,6 +45,7 @@ public class TokenExchangeManager {
         this.tokenUrl = baseUrl + "/api/rule/auth/token";
         this.authConfig = authConfig;
         this.httpClient = new OkHttpClient.Builder()
+                .addInterceptor(new com.hengshucredit.rule.client.http.ServiceTraceInterceptor())
                 .connectTimeout(timeoutMs, TimeUnit.MILLISECONDS)
                 .readTimeout(timeoutMs, TimeUnit.MILLISECONDS)
                 .callTimeout(timeoutMs, TimeUnit.MILLISECONDS)

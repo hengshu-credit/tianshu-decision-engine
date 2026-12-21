@@ -1,5 +1,6 @@
 package com.hengshucredit.rule.server.service;
 
+import com.hengshucredit.rule.core.trace.ServiceTrace;
 import com.hengshucredit.rule.model.entity.RuleExternalApiConfig;
 import org.apache.hc.client5.http.config.ConnectionConfig;
 import org.apache.hc.client5.http.config.RequestConfig;
@@ -24,6 +25,10 @@ import java.util.Map;
 /** 按外数调用配置复用 HTTP 客户端及连接池，统一管理超时和资源回收。 */
 @Component
 public class ApiHttpClientRegistry {
+    // 仅向部署方明确接入的下游发出内部追踪头。第三方仍保留本端的每次调用记录。
+    private static final java.util.Set<String> TRACE_HOSTS = java.util.Arrays.stream(
+            System.getenv().getOrDefault("TIANSHU_TRACE_HOSTS", "hengshu-supplier,example-supplier,server,router").split(","))
+            .map(String::trim).map(s -> s.toLowerCase(java.util.Locale.ROOT)).collect(java.util.stream.Collectors.toUnmodifiableSet());
 
     private final ExternalCallProperties properties;
     private final LinkedHashMap<String, ClientEntry> clients = new LinkedHashMap<>(16, 0.75F, true);
@@ -170,6 +175,14 @@ public class ApiHttpClientRegistry {
         CloseableHttpClient client = HttpClients.custom()
                 .setConnectionManager(connectionManager)
                 .setDefaultRequestConfig(requestConfig)
+                .addRequestInterceptorLast((request, entity, context) -> {
+                    var target = org.apache.hc.client5.http.protocol.HttpClientContext.castOrCreate(context).getHttpRoute();
+                    if (ServiceTrace.requestId() != null && target != null
+                            && TRACE_HOSTS.contains(target.getTargetHost().getHostName().toLowerCase(java.util.Locale.ROOT))) {
+                        request.setHeader(ServiceTrace.HEADER, ServiceTrace.requestId());
+                        request.setHeader(ServiceTrace.PARENT, ServiceTrace.spanId());
+                    }
+                })
                 .disableAutomaticRetries()
                 .evictExpiredConnections()
                 .evictIdleConnections(TimeValue.ofSeconds(settings.idleConnectionTimeoutSeconds))

@@ -1,5 +1,6 @@
 package com.hengshucredit.rule.server.service;
 
+import com.hengshucredit.rule.core.trace.ServiceTrace;
 import com.alibaba.fastjson.JSON;
 import com.alibaba.fastjson.JSONArray;
 import com.alibaba.fastjson.JSONObject;
@@ -138,6 +139,11 @@ public class ClientExecutionLogIngestionService {
         // 重投不覆盖首次接收的 HTTP 鉴权归因，也不再次计费。
         logService.saveLogicalBatch(fresh);
         for (RuleExecutionLog log : fresh) billingService.recordEngineExecutionLog(log, auth);
+        for (var entry : fresh) {
+            ServiceTrace.event("sdk_receipt", "INFO", "protocol", kafka ? "kafka" : "http",
+                    "root_trace_id", entry.getTraceId(), "project_id", entry.getExecutionProjectId(),
+                    "success", Integer.valueOf(1).equals(entry.getSuccess()));
+        }
         return fresh.size();
     }
 

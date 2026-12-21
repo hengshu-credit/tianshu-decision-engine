@@ -1,5 +1,6 @@
 package com.hengshucredit.rule.server.service;
 
+import com.hengshucredit.rule.core.trace.ServiceTrace;
 import com.alibaba.fastjson.JSON;
 import com.alibaba.fastjson.JSONObject;
 import com.hengshucredit.rule.core.trace.TraceIdGenerator;
@@ -406,9 +407,16 @@ public class RuleIdempotencyService {
         if (task == null) throw new IllegalArgumentException("执行任务不能为空");
         Decision previous = current.get();
         current.set(decision);
-        try (var lease = heartbeat != null && decision != null && decision.isClaimed() && decision.test == null
+        try (var trace = decision == null || !decision.isClaimed() ? null : ServiceTrace.order(
+                    decision.state == null ? null : ExecutionDispatch.originalRequest(decision.state.dispatchJson()), decision.getRootTraceId());
+             var lease = heartbeat != null && decision != null && decision.isClaimed() && decision.test == null
                 ? heartbeat.track(false, decision.state.id(), decision.owner, decision.leaseSeconds) : null) {
-            return task.call();
+            try {
+                return task.call();
+            } catch (Exception | Error failure) {
+                ServiceTrace.error(failure);
+                throw failure;
+            }
         } catch (RuntimeException | Error e) {
             throw e;
         } catch (Exception e) {
@@ -444,6 +452,7 @@ public class RuleIdempotencyService {
         stateService.checkpoint(decision.state.id(), decision.owner, "RUNNING", checkpointJson,
                 revisionId, artifactDigest, null, decision.leaseSeconds);
         decision.checkpointJson = checkpointJson;
+        decision.diagnostic("CHECKPOINT_SAVED", "RUNNING");
     }
 
     /**
@@ -526,6 +535,7 @@ public class RuleIdempotencyService {
         if (decision.test != null) steps.putAll(decision.test.steps());
         else if (stateService != null && decision.getAttemptNo() > 1) steps.putAll(stateService.externalSteps(decision.getRootTraceId()));
         cache.restoreCompletedSteps(steps);
+        if (ServiceTrace.enabled() && decision.getAttemptNo() > 1) decision.diagnostic("CHECKPOINT_RESTORED", "RUNNING");
         if (options != null) {
             Map<String, Map<String, Object>> sourceStates = checkpoint.getObject("sourceStates", Map.class);
             options.mergeSourceStates(sourceStates);
@@ -669,6 +679,7 @@ public class RuleIdempotencyService {
                 && !"CACHE_THEN_CALL".equals(decision.externalRecoveryMode) && stateService.canPollOriginal(decision.getRootTraceId(), null);
         stateService.finish(decision.state.id(), decision.owner, status, effectiveCheckpoint,
                 resultJson, result == null ? "规则执行结果为空" : result.getErrorMessage(), pollOriginal, decision.ttlSeconds);
+        decision.diagnostic("FINISHED", status);
         if (customerOrder) billingExecution.settleRule(decision.state, result);
         current.remove();
     }
@@ -704,6 +715,7 @@ public class RuleIdempotencyService {
             // 已持久接单并进入执行后抛错，无法据此断言收费请求或其他动作从未发生。
             String status = decision.state.dispatchJson() == null ? "FAILED_RETRYABLE" : "OUTCOME_UNKNOWN";
             stateService.finish(decision.state.id(), decision.owner, status, decision.checkpointJson, null, errorMessage, false, decision.ttlSeconds);
+            decision.diagnostic("RELEASED", status);
         } finally {
             current.remove();
         }
@@ -873,6 +885,12 @@ public class RuleIdempotencyService {
             this.currentRevisionId = currentRevisionId;
             this.currentArtifactDigest = currentArtifactDigest;
             this.checkpointJson = state == null ? null : state.checkpointJson();
+            if (state != null) diagnostic(claimed && state.attemptNo() > 1 ? "RESUME" : "DECISION", status.name());
+        }
+
+        private void diagnostic(String stage, String status) {
+            if (!ServiceTrace.enabled()) return;
+            ServiceTrace.lifecycle(stage, getRootTraceId(), state == null ? null : state.projectId(), getAttemptNo(), status);
         }
 
         /**

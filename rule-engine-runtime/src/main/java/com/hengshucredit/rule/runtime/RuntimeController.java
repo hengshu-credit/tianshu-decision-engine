@@ -1,5 +1,6 @@
 package com.hengshucredit.rule.runtime;
 
+import com.hengshucredit.rule.core.trace.ServiceTrace;
 import com.hengshucredit.rule.model.dto.RuleResult;
 import com.hengshucredit.rule.model.ApiResponse;
 import com.hengshucredit.rule.model.RuleExecutionRequest;
@@ -45,6 +46,7 @@ public class RuntimeController {
         access.authorize(ruleCode);
         RuleExecutionRequest input = RuleExecutionRequest.fromBody(body);
         RuleResult result = executor.apply(ruleCode, input);
+        ServiceTrace.result(result, null);
         ApiResponse<RuleResult> response = ApiResponse.ok(result);
         var builder = ResponseEntity.status(response.status().httpStatus());
         if (result.getTraceId() != null) builder.header("X-Trace-Id", result.getTraceId());

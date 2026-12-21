@@ -1,5 +1,6 @@
 package com.hengshucredit.rule.server.service;
 
+import com.hengshucredit.rule.core.trace.ServiceTrace;
 import com.alibaba.fastjson.JSON;
 import com.alibaba.fastjson.JSONObject;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
@@ -1591,6 +1592,7 @@ public class ProjectAuthService {
                 || "Host".equalsIgnoreCase(name)
                 || "User-Agent".equalsIgnoreCase(name)
                 || "X-Request-Id".equalsIgnoreCase(name)
+                || ServiceTrace.HEADER.equalsIgnoreCase(name) || ServiceTrace.PARENT.equalsIgnoreCase(name)
                 || name.regionMatches(true, 0, "X-Forwarded-", 0, 12)) {
             return false;
         }
@@ -1766,6 +1768,7 @@ public class ProjectAuthService {
             String name = headerNames.nextElement();
             if (name.regionMatches(true, 0, "X-", 0, 2)
                     && !"X-Forwarded-For".equalsIgnoreCase(name)
+                    && !ServiceTrace.HEADER.equalsIgnoreCase(name) && !ServiceTrace.PARENT.equalsIgnoreCase(name)
                     && !"X-Request-Id".equalsIgnoreCase(name)) {
                 locator.append(name.toLowerCase(Locale.ROOT)).append('=')
                         .append(request.getHeader(name)).append('&');

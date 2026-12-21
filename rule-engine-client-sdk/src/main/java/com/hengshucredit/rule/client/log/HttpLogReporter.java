@@ -145,6 +145,7 @@ public class HttpLogReporter implements ExecutionLogReporter {
         this.flushIntervalMs = Math.max(1, flushIntervalMs);
         this.retryDelayMs = retryDelayMs;
         this.httpClient = new OkHttpClient.Builder()
+                .addInterceptor(new com.hengshucredit.rule.client.http.ServiceTraceInterceptor())
                 .connectTimeout(timeoutMs, TimeUnit.MILLISECONDS)
                 .readTimeout(timeoutMs, TimeUnit.MILLISECONDS)
                 .build();

@@ -1,5 +1,6 @@
 package com.hengshucredit.rule.server.search;
 
+import com.hengshucredit.rule.core.trace.ServiceTrace;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -46,7 +47,16 @@ public class OperationalLogWriter {
         verify(docs);
         StringBuilder bulk = new StringBuilder();
         for (var doc : docs) bulk.append(client.bulkLine(doc));
-        return client.sendVerifiedBulk(bulk.toString(), docs);
+        var confirmed = client.sendVerifiedBulk(bulk.toString(), docs);
+        if (ServiceTrace.enabled()) {
+            for (int i = 0; i < docs.size(); i++) {
+                var source = docs.get(i).source();
+                if (Boolean.TRUE.equals(confirmed.get(i)) && "PYTHON_RUNTIME".equals(source.get("source"))) {
+                    ServiceTrace.event("python_lifecycle", "INFO", "lifecycle", source);
+                }
+            }
+        }
+        return confirmed;
     }
 
     /**

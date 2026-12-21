@@ -1,5 +1,6 @@
 package com.hengshucredit.rule.server.service;
 
+import com.hengshucredit.rule.core.trace.ServiceTrace;
 import com.alibaba.fastjson.JSON;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.hengshucredit.rule.model.ApiResponse;
@@ -273,9 +274,14 @@ public class ExecutionQueue {
             try {
                 workers.execute(
                         () -> {
-                            try {
+                            try (var trace = ServiceTrace.order(ExecutionDispatch.originalRequest(work.dispatchJson()), work.trace())) {
+                                ServiceTrace.lifecycle("DISPATCH", work.trace(), work.project(), work.attempt(), work.status());
                                 dispatch(experiment, table, work);
                             } catch (RuntimeException failure) {
+                                try (var trace = ServiceTrace.order(ExecutionDispatch.originalRequest(work.dispatchJson()), work.trace())) {
+                                    ServiceTrace.lifecycle("DISPATCH", work.trace(), work.project(), work.attempt(), "ERROR");
+                                    ServiceTrace.error(failure);
+                                }
                                 log.warn("持久订单接管失败，trace={}", work.trace(), failure);
                             } finally {
                                 lane.leave();
@@ -307,10 +313,22 @@ public class ExecutionQueue {
         args.add(notStarted);
         args.add(uncertain);
         args.addAll(ids);
-        jdbc.update("UPDATE " + table + " SET error_message=IF(status='QUEUED' AND attempt_no=0,?,?),"
+        int changed = jdbc.update("UPDATE " + table + " SET error_message=IF(status='QUEUED' AND attempt_no=0,?,?),"
                         + "status=IF(status='QUEUED' AND attempt_no=0,'FAILED_FINAL','OUTCOME_UNKNOWN'),"
                         + "lease_owner=NULL,lease_until=NULL,result_json=NULL,finish_time=NOW(6) "
                         + "WHERE id IN (" + placeholders + ") AND " + predicate, args.toArray());
+        if (changed > 0 && ServiceTrace.enabled()) {
+            String trace = "rule_execution_state".equals(table) ? "root_trace_id" : "experiment_trace_id";
+            try {
+                jdbc.query("SELECT project_id," + trace + ",status,attempt_no,dispatch_json FROM " + table
+                                + " WHERE id IN (" + placeholders + ") AND status IN ('FAILED_FINAL','OUTCOME_UNKNOWN')"
+                                + " AND finish_time IS NOT NULL AND error_message IN (?,?)", rs -> {
+                            try (var scope = ServiceTrace.order(ExecutionDispatch.originalRequest(rs.getString(5)), rs.getString(2))) {
+                                ServiceTrace.lifecycle("ORDER_STOPPED", rs.getString(2), rs.getLong(1), rs.getInt(4), rs.getString(3));
+                            }
+                        }, java.util.stream.Stream.concat(ids.stream(), java.util.stream.Stream.of(notStarted, uncertain)).toArray());
+            } catch (org.springframework.dao.DataAccessException unavailable) { ServiceTrace.error(unavailable); }
+        }
     }
 
     /**
@@ -361,9 +379,11 @@ public class ExecutionQueue {
      * @param detail 详情
      */
     private void failBeforeStart(String table, Work work, String detail) {
-        jdbc.update("UPDATE " + table + " SET status=IF(status='QUEUED' AND attempt_no=0,'FAILED_FINAL','OUTCOME_UNKNOWN'),"
+        int changed = jdbc.update("UPDATE " + table + " SET status=IF(status='QUEUED' AND attempt_no=0,'FAILED_FINAL','OUTCOME_UNKNOWN'),"
                 + "error_message=?,lease_owner=NULL,lease_until=NULL,result_json=NULL,finish_time=NOW(6) "
                 + "WHERE id=? AND attempt_no=? AND status=? AND (lease_until IS NULL OR lease_until<NOW(6))",detail,work.id(),work.attempt(),work.status());
+        if (changed == 1) ServiceTrace.lifecycle("DISPATCH_REJECTED", work.trace(), work.project(), work.attempt(),
+                "QUEUED".equals(work.status()) && work.attempt() == 0 ? "FAILED_FINAL" : "OUTCOME_UNKNOWN");
     }
 
     /**

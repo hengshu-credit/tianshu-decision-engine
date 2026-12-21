@@ -11,6 +11,7 @@ import store from './store'
 import ElementTabFocusGuard from '@/plugins/elementTabFocusGuard'
 import { enablePlaceholderSelection } from '@/plugins/placeholderSelection'
 import permissionDirective from '@/directives/permission'
+import { installBrowserDiagnostics } from '@/security/browserDiagnostics'
 import { recordTabVisit } from '@/security/operationActivity'
 import './styles/index.scss'
 
@@ -31,6 +32,7 @@ bootstrapLocalTheme(window.localStorage, document.documentElement)
 
 // 全局注册 Monaco Editor 组件
 const app = createApp(App)
+app.onUnmount(installBrowserDiagnostics(router))
 
 app.component('MonacoEditor', defineAsyncComponent(() => import('@/components/MonacoEditor.vue')))
 app.directive('permission', permissionDirective)

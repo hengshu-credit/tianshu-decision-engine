@@ -82,10 +82,10 @@ final class OrdinaryApi {
      */
     static void register(HttpServer server, SupplierContext ctx) throws Exception {
         OrdinaryApi api = new OrdinaryApi(ctx);
-        server.createContext("/oauth/token", x -> api.handle(x, "income", true));
-        server.createContext("/credit/login", x -> api.handle(x, "credit", true));
+        SupplierHttp.register(server, "/oauth/token", x -> api.handle(x, "income", true));
+        SupplierHttp.register(server, "/credit/login", x -> api.handle(x, "credit", true));
         for (String source : api.scenarios.keySet()) {
-            server.createContext("/data/" + source, x -> api.handle(x, source, false));
+            SupplierHttp.register(server, "/data/" + source, x -> api.handle(x, source, false));
         }
     }
 

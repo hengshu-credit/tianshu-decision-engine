@@ -53,6 +53,8 @@ services:
           memory: 768M
     environment:
       <<: *java-env
+      TIANSHU_SERVICE_LOGS: "${TIANSHU_SERVICE_LOGS:-${RULE_SEARCH_ENABLED:-false}}"
+      TIANSHU_TRUST_REQUEST_ID: "${TIANSHU_TRUST_REQUEST_ID:-true}"
       SPRING_PROFILES_ACTIVE: ${SDK_RUNTIME_PROFILE:-sdk}
       DELIVERY_STORE_DIR: /data/orders
       DELIVERY_STORE_KEY: ${DELIVERY_STORE_KEY:-}

@@ -1,5 +1,6 @@
 package com.hengshucredit.rule.server.ai;
 
+import com.hengshucredit.rule.core.trace.ServiceTrace;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.annotation.PreDestroy;
 import org.springframework.beans.factory.annotation.Value;
@@ -313,6 +314,8 @@ public final class AiRuntime {
 
     Reply run(Key key, AiCatalog.ModelAccess model, Map<String,Object> turn,
               java.util.function.Supplier<String> priorTurns, Output output) {
+        long started = System.nanoTime();
+        ServiceTrace.event("worker", "INFO", "stage", "AI_START");
         try {
             Worker worker = acquire(key,model.id());
             var deadline = timer.schedule(() -> release(key,worker), 150, TimeUnit.SECONDS);
@@ -351,7 +354,10 @@ public final class AiRuntime {
                     } else {
                         if (response.has("error")) throw new IllegalArgumentException(response.path("error").asText());
                         if (!response.path("answer").isTextual()) throw new IOException("missing final answer");
-                        return JSON.treeToValue(response, Reply.class);
+                        var reply = JSON.treeToValue(response, Reply.class);
+                        ServiceTrace.event("worker", "INFO", "stage", "AI_FINISHED",
+                                "elapsed_ms", TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started));
+                        return reply;
                     }
                 }
             } catch (IOException | RuntimeException failure) {
@@ -362,7 +368,11 @@ public final class AiRuntime {
                 worker.last = System.nanoTime();
                 worker.busy.set(false);
             }
+        } catch (RuntimeException failure) {
+            ServiceTrace.error(failure);
+            throw failure;
         } catch (IOException failure) {
+            ServiceTrace.error(failure);
             throw new IllegalArgumentException("AI 进程无法连接、已停止或超时，请检查 Node、SDK 和运行时配置");
         }
     }

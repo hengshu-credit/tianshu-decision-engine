@@ -1,5 +1,6 @@
 package com.hengshucredit.rule.server.search;
 
+import com.hengshucredit.rule.core.trace.ServiceTrace;
 import ch.qos.logback.classic.Level;
 import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.LoggerContext;
@@ -117,6 +118,10 @@ public final class EngineDiagnosticLogs extends UnsynchronizedAppenderBase<ILogg
         String text = event.getMessage();
         String exception = event.getThrowableProxy() == null ? null : event.getThrowableProxy().getClassName();
         String trace = RuntimeContextBridge.currentTraceIdIfPresent();
+        if (ServiceTrace.requestId() != null && event.getLevel().isGreaterOrEqual(Level.WARN)) {
+            ServiceTrace.event("diagnostic", event.getLevel().toString(), "logger", name,
+                    "exception_type", exception, "trace_id", trace);
+        }
         offer(new Capture(event.getTimeStamp(), event.getLevel().toString(), name,
                 text != null && text.length() <= 512 ? text : null,
                 exception != null && CLASS.matcher(exception).matches() ? exception : null,

@@ -10,6 +10,19 @@ import org.mybatis.spring.annotation.MapperScan;
 @EnableScheduling
 @MapperScan("com.hengshucredit.rule.server.mapper")
 public class RuleEngineApplication {
+    /** 仅受信内网入口可以透传网关生成的请求号。 */
+    @org.springframework.context.annotation.Bean
+    @org.springframework.boot.autoconfigure.condition.ConditionalOnProperty(name = "tianshu.service.logs", havingValue = "true")
+    public org.springframework.boot.web.servlet.FilterRegistrationBean<com.hengshucredit.rule.core.trace.ServiceRequestFilter>
+            serviceRequestTrace(org.springframework.core.env.Environment env) {
+        var filter = new com.hengshucredit.rule.core.trace.ServiceRequestFilter(
+                env.getProperty("TIANSHU_TRUST_REQUEST_ID", Boolean.class, false));
+        var registration = new org.springframework.boot.web.servlet.FilterRegistrationBean<>(filter);
+        registration.setOrder(org.springframework.core.Ordered.HIGHEST_PRECEDENCE);
+        registration.setAsyncSupported(true);
+        return registration;
+    }
+
     /**
      * 解析命令行参数，选择管理服务、独立SFTP服务或维护命令。
      *

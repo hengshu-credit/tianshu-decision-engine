@@ -1,5 +1,6 @@
 package com.hengshucredit.rule.server.service.python;
 
+import com.hengshucredit.rule.core.trace.ServiceTrace;
 import com.alibaba.fastjson.JSON;
 import com.alibaba.fastjson.JSONArray;
 import com.alibaba.fastjson.JSONObject;
@@ -777,6 +778,9 @@ public final class PythonRuntimeClient {
                 throw failure("TIMEOUT");
             }
             String task = UUID.randomUUID().toString(), attempt = UUID.randomUUID().toString();
+            ServiceTrace.event("grpc_out", "INFO", "operation", preview ? "InferPreview" : "Infer",
+                    "destination_host", "python-runtime", "protocol", "grpc", "input_bytes", payload.length,
+                    "task_id", task, "attempt_id", attempt, "trace_id", trace == null ? null : trace.traceId());
             if (stage != null) stage.request(task, attempt, traceSummary(key, true, inputs, payload.length));
             var req = InferRequest.newBuilder().setModel(key).setTaskId(task).setAttemptId(attempt).setInputJson(ByteString.copyFrom(payload))
                     .setTraceId(trace == null ? "" : trace.traceId()).setIncludeStageSummary(stage != null)

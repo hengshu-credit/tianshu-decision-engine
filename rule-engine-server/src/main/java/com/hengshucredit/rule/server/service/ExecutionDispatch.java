@@ -1,5 +1,6 @@
 package com.hengshucredit.rule.server.service;
 
+import com.hengshucredit.rule.core.trace.ServiceTrace;
 import com.hengshucredit.rule.server.auth.ProjectAuthContext;
 import com.hengshucredit.rule.server.openapi.OpenApiContractService;
 import com.hengshucredit.rule.server.openapi.OpenOrderResponse;
@@ -17,10 +18,25 @@ import com.hengshucredit.rule.server.openapi.OpenOrderResponse;
  * @param externalRecoveryMode 外数步骤的恢复策略
  * @param institutionId 机构主键，项目级调用可为空
  * @param openResponse 原接单时冻结的开放响应配置和字段映射
+ * @param diagnosticRequestId 首次受理的内部请求号，不参与业务幂等和授权判断
  */
 public record ExecutionDispatch(Long authId, String globalKeyId, Long tokenId, String clientAppName,
                                 boolean traceEnabled, Boolean recordTrace, boolean openContract, String externalRecoveryMode,
-                                Long institutionId, String openResponse) {
+                                Long institutionId, String openResponse, String diagnosticRequestId) {
+    public ExecutionDispatch(Long authId, String globalKeyId, Long tokenId, String clientAppName,
+                             boolean traceEnabled, Boolean recordTrace, boolean openContract, String externalRecoveryMode,
+                             Long institutionId, String openResponse) {
+        this(authId, globalKeyId, tokenId, clientAppName, traceEnabled, recordTrace, openContract,
+                externalRecoveryMode, institutionId, openResponse, ServiceTrace.requestId());
+    }
+
+    /** 损坏的历史分派数据交由原业务校验处理，日志读取不能改变恢复结果。 */
+    static String originalRequest(String json) {
+        if (!ServiceTrace.enabled() || json == null) return null;
+        try { return com.alibaba.fastjson.JSON.parseObject(json).getString("diagnosticRequestId"); }
+        catch (RuntimeException invalid) { return null; }
+    }
+
     /**
      * 兼容尚未写入开放响应快照的历史调用，缺省的快照字段保留为空。
      *

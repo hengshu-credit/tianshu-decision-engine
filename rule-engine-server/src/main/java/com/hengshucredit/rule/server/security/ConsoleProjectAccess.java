@@ -1,5 +1,6 @@
 package com.hengshucredit.rule.server.security;
 
+import com.hengshucredit.rule.core.trace.ServiceTrace;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.hengshucredit.rule.model.entity.ConsoleUserProject;
 import com.hengshucredit.rule.server.consolelogin.RuleEngineConsoleLoginProperties;
@@ -183,13 +184,13 @@ public class ConsoleProjectAccess {
      */
     public Runnable wrap(Runnable action) {
         Scope captured = current();
-        if (captured == null) return action;
-        return () -> {
+        if (captured == null) return ServiceTrace.wrap(action);
+        return ServiceTrace.wrap(() -> {
             Scope previous = ASYNC_SCOPE.get();
             ASYNC_SCOPE.set(permissions == null || captured.userId() == null ? captured : permissions.scope(captured.userId()));
             try { action.run(); }
             finally { if (previous == null) ASYNC_SCOPE.remove(); else ASYNC_SCOPE.set(previous); }
-        };
+        });
     }
 
     /**
@@ -229,13 +230,13 @@ public class ConsoleProjectAccess {
      */
     public <T> java.util.concurrent.Callable<T> wrap(java.util.concurrent.Callable<T> action) {
         Scope captured = current();
-        if (captured == null) return action;
-        return () -> {
+        if (captured == null) return ServiceTrace.wrap(action);
+        return ServiceTrace.wrap(() -> {
             Scope previous = ASYNC_SCOPE.get();
             ASYNC_SCOPE.set(permissions == null || captured.userId() == null ? captured : permissions.scope(captured.userId()));
             try { return action.call(); }
             finally { if (previous == null) ASYNC_SCOPE.remove(); else ASYNC_SCOPE.set(previous); }
-        };
+        });
     }
 
     /**

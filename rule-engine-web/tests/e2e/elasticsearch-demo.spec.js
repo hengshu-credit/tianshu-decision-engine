@@ -36,6 +36,9 @@ test('供应商、授信和 KYC 通过真实控制台执行并按追踪号读取
   }
   const runs = []
   for (const code of ['MOCK_COURT', 'CREDIT_ADMISSION', ...Object.keys(inputs)]) {
+    // 审批后载入的测试会限定到原项目，跨项目切换前显式恢复全部规则。
+    await page.locator('.el-form-item').filter({ has: page.locator('.el-form-item__label', { hasText: /^筛选范围$/ }) })
+      .getByText('全部', { exact: true }).click()
     const choice = page.locator('.el-form-item').filter({ has: page.locator('.el-form-item__label', { hasText: /^规则$/ }) }).locator('.el-select')
     await choice.click()
     await choice.locator('input').fill(code)
@@ -51,7 +54,7 @@ test('供应商、授信和 KYC 通过真实控制台执行并按追踪号读取
         const field = await row.locator('.param-key input').inputValue()
         const value = inputs[code][field]
         if (value === undefined) continue
-        await row.locator('.param-value input').fill(typeof value === 'string' ? value : JSON.stringify(value))
+        await row.locator('.param-value input, .param-value textarea').fill(typeof value === 'string' ? value : JSON.stringify(value))
         filled.push(field)
       }
       expect(filled.sort()).toEqual(Object.keys(inputs[code]).sort())

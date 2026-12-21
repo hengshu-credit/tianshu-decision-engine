@@ -1,5 +1,6 @@
 package com.hengshucredit.rule.server.ruletest;
 
+import com.hengshucredit.rule.core.trace.ServiceTrace;
 import com.hengshucredit.rule.model.dto.ApiScenarioExecutionResponse;
 import com.hengshucredit.rule.model.dto.RuleResult;
 import com.hengshucredit.rule.server.artifact.CanonicalJson;
@@ -41,7 +42,7 @@ public class ProductionTestRecovery implements TestOrderRecovery {
 
     private record Checkpoint(String runId, int rowNo, String trace, LocalDateTime time, String digest,
                               Map<String,Stage> stages, Map<String,String> selections,
-                              ApiScenarioExecutionResponse response) {
+                              ApiScenarioExecutionResponse response, String diagnosticRequestId) {
         String status() {
             if (response != null && response.execution().isSuccess()) return "SUCCEEDED";
             boolean waiting = false;
@@ -76,7 +77,7 @@ public class ProductionTestRecovery implements TestOrderRecovery {
                 ? stamp.toLocalDateTime() : (LocalDateTime) row.get("started_at");
         String encoded = (String)row.get("checkpoint_cipher");
         if (encoded==null) return digest==null ? null : new Checkpoint(runId,rowNo,trace,time,digest,
-                new LinkedHashMap<>(),new LinkedHashMap<>(),null);
+                new LinkedHashMap<>(),new LinkedHashMap<>(),null,ServiceTrace.requestId());
         try {
             var saved = TestRunCodec.read(cipher.decrypt(encoded),Checkpoint.class);
             if (saved==null || !runId.equals(saved.runId()) || rowNo!=saved.rowNo() || !trace.equals(saved.trace())
@@ -131,7 +132,8 @@ public class ProductionTestRecovery implements TestOrderRecovery {
         var active = new Attempt(saved,leaseOwner,attempt);
         var previous = CURRENT.get();
         CURRENT.set(active);
-        try {
+        try (var scope = ServiceTrace.order(saved.diagnosticRequestId(), traceId)) {
+            if (attempt > 1) ServiceTrace.lifecycle("RESUME", traceId, request.projectId(), attempt, "RUNNING");
             active.persist();
             var response = operation.get();
             var result = response.execution();
@@ -175,7 +177,7 @@ public class ProductionTestRecovery implements TestOrderRecovery {
 
         private synchronized void finish(ApiScenarioExecutionResponse response) {
             var completed = new Checkpoint(saved.runId(),saved.rowNo(),saved.trace(),saved.time(),saved.digest(),
-                    saved.stages(),saved.selections(),response);
+                    saved.stages(),saved.selections(),response,saved.diagnosticRequestId());
             response.execution().setExecutionStatus(completed.status());
             write(completed);
             stopped = true;
@@ -192,6 +194,8 @@ public class ProductionTestRecovery implements TestOrderRecovery {
                         """,cipher.encrypt(CanonicalJson.write(checkpoint)),saved.runId(),saved.rowNo(),saved.trace(),
                         number,saved.runId(),lease);
                 if (changed!=1) throw new IllegalStateException("测试执行租约已失效，禁止继续原尝试");
+                ServiceTrace.lifecycle("CHECKPOINT_SAVED", saved.trace(), null, number,
+                        checkpoint == saved ? "RUNNING" : checkpoint.status());
             } catch (RuntimeException error) {
                 stopped = true;
                 throw error;

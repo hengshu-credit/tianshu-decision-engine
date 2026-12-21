@@ -1,0 +1,28 @@
+{
+  "prefix": "tianshu",
+  "environment": "prod",
+  "es_url": "http://127.0.0.1:9200",
+  "kibana_url": "http://127.0.0.1:8090/es",
+  "projects": [
+    "tianshu",
+    "tianshu-elasticsearch",
+    "tianshu-kibana",
+    "tianshu-sftp",
+    "tianshu-upload-scan",
+    "hengshu-supplier"
+  ],
+  "services": [
+    "web",
+    "server",
+    "runtime-sdk",
+    "python-runtime",
+    "sftp",
+    "mysql",
+    "redis",
+    "kafka",
+    "elasticsearch",
+    "kibana",
+    "upload-clamd",
+    "hengshu-supplier"
+  ]
+}

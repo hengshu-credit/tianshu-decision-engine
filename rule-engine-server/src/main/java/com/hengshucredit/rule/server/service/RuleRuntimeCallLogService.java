@@ -1,5 +1,6 @@
 package com.hengshucredit.rule.server.service;
 
+import com.hengshucredit.rule.core.trace.ServiceTrace;
 import com.hengshucredit.rule.server.search.LogSearchPages;
 import java.io.Serializable;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -548,6 +549,7 @@ public class RuleRuntimeCallLogService extends ServiceImpl<RuleRuntimeCallLogMap
         if (log == null) {
             return;
         }
+        ServiceTrace.call(log);
         if (contentPolicy != null) contentPolicy.apply(log);
         if (log.getRootTraceId() != null && "API_INVOKE".equals(log.getActionType()) && log.getHistoryFields() != null) {
             try {

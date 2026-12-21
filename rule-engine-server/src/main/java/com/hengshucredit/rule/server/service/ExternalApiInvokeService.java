@@ -1,5 +1,6 @@
 package com.hengshucredit.rule.server.service;
 
+import com.hengshucredit.rule.core.trace.ServiceTrace;
 import com.alibaba.fastjson.JSON;
 import com.alibaba.fastjson.JSONArray;
 import com.alibaba.fastjson.JSONObject;
@@ -1989,7 +1990,7 @@ public class ExternalApiInvokeService {
             updateRequestTrace(config, trace, prepared);
             ResponseEntity<String> response;
             HttpStatusCodeException httpError = null;
-            try {
+            try (var span = ServiceTrace.order(null, null)) {
                 response = exchangeHttp(config, datasource, prepared, effectiveTimeout(config.getTimeoutMs()), trace);
             } catch (HttpStatusCodeException error) {
                 recordHttpError(trace, error);
@@ -3070,8 +3071,12 @@ public class ExternalApiInvokeService {
                     "INVALIDATED", true);
         }
         ExternalTokenCache.TokenResult result = externalTokenCache.getOrLoadResult(cacheKey, forceRefresh,
-                () -> requestTokenFromProvider(datasource, config, params, tokenUrl, cacheKey,
-                        cacheSeconds, timeoutMs, forceRefresh, apiConfig, paths));
+                () -> {
+                    try (var span = ServiceTrace.order(null, null)) {
+                        return requestTokenFromProvider(datasource, config, params, tokenUrl, cacheKey,
+                                cacheSeconds, timeoutMs, forceRefresh, apiConfig, paths);
+                    }
+                });
         if (result.getCacheStatus().endsWith("HIT") || "COALESCED".equals(result.getCacheStatus())) {
             logTokenCacheEvent(datasource, apiConfig, "TOKEN_CACHE_HIT", cacheKey,
                     result.getCacheStatus(), true);

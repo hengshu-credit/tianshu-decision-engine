@@ -194,6 +194,9 @@ services:
         condition: service_healthy
     environment:
       <<: *java-env
+      TIANSHU_SERVICE_LOGS: "${TIANSHU_SERVICE_LOGS:-${RULE_SEARCH_ENABLED:-false}}"
+      TIANSHU_TRUST_REQUEST_ID: "${TIANSHU_TRUST_REQUEST_ID:-true}"
+      TIANSHU_TRACE_HOSTS: "${TIANSHU_TRACE_HOSTS:-hengshu-supplier,example-supplier,server,router}"
       SERVER_PORT: 8080
       MYSQL_HOST: mysql
       MYSQL_PORT: 3306
@@ -299,6 +302,8 @@ services:
         condition: service_started
     environment:
       <<: *java-env
+      TIANSHU_SERVICE_LOGS: "${TIANSHU_SERVICE_LOGS:-${RULE_SEARCH_ENABLED:-false}}"
+      TIANSHU_TRUST_REQUEST_ID: "${TIANSHU_TRUST_REQUEST_ID:-true}"
       SPRING_PROFILES_ACTIVE: ${SDK_RUNTIME_PROFILE:-sdk}
       DELIVERY_STORE_DIR: /data/orders
       DELIVERY_STORE_KEY: ${DELIVERY_STORE_KEY:-}

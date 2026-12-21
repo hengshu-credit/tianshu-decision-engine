@@ -1,0 +1,238 @@
+{
+  "index_patterns": [
+    "tianshu-service-v1-*"
+  ],
+  "data_stream": {},
+  "priority": 250,
+  "template": {
+    "settings": {
+      "index.lifecycle.name": "tianshu-service-keep7d-v1",
+      "index.number_of_shards": 1,
+      "index.auto_expand_replicas": "0-1",
+      "index.refresh_interval": "5s"
+    },
+    "mappings": {
+      "dynamic": "strict",
+      "properties": {
+        "@timestamp": {
+          "type": "date_nanos"
+        },
+        "schema_version": {
+          "type": "keyword"
+        },
+        "event_id": {
+          "type": "keyword"
+        },
+        "service_name": {
+          "type": "keyword"
+        },
+        "environment": {
+          "type": "keyword"
+        },
+        "node_id": {
+          "type": "keyword"
+        },
+        "event_type": {
+          "type": "keyword"
+        },
+        "level": {
+          "type": "keyword"
+        },
+        "request_id": {
+          "type": "keyword"
+        },
+        "root_trace_id": {
+          "type": "keyword"
+        },
+        "trace_id": {
+          "type": "keyword"
+        },
+        "rule_trace_id": {
+          "type": "keyword"
+        },
+        "span_id": {
+          "type": "keyword"
+        },
+        "parent_span_id": {
+          "type": "keyword"
+        },
+        "call_id": {
+          "type": "keyword"
+        },
+        "action_type": {
+          "type": "keyword"
+        },
+        "module_type": {
+          "type": "keyword"
+        },
+        "http_method": {
+          "type": "keyword"
+        },
+        "url_path": {
+          "type": "keyword"
+        },
+        "destination_host": {
+          "type": "keyword"
+        },
+        "upstream_addr": {
+          "type": "keyword"
+        },
+        "upstream_status": {
+          "type": "keyword"
+        },
+        "error_type": {
+          "type": "keyword"
+        },
+        "error_code": {
+          "type": "keyword"
+        },
+        "exception_type": {
+          "type": "keyword"
+        },
+        "outcome": {
+          "type": "keyword"
+        },
+        "cache_status": {
+          "type": "keyword"
+        },
+        "circuit_state": {
+          "type": "keyword"
+        },
+        "logger": {
+          "type": "keyword"
+        },
+        "operation": {
+          "type": "keyword"
+        },
+        "protocol": {
+          "type": "keyword"
+        },
+        "task_id": {
+          "type": "keyword"
+        },
+        "attempt_id": {
+          "type": "keyword"
+        },
+        "execution_version": {
+          "type": "keyword"
+        },
+        "source": {
+          "type": "keyword"
+        },
+        "stack_frame": {
+          "type": "keyword",
+          "index": false,
+          "doc_values": false
+        },
+        "stage": {
+          "type": "keyword"
+        },
+        "provider_request": {
+          "type": "boolean"
+        },
+        "success": {
+          "type": "boolean"
+        },
+        "request_success": {
+          "type": "boolean"
+        },
+        "elapsed_ms": {
+          "type": "long"
+        },
+        "project_id": {
+          "type": "long"
+        },
+        "datasource_id": {
+          "type": "long"
+        },
+        "target_ref_id": {
+          "type": "long"
+        },
+        "input_bytes": {
+          "type": "long"
+        },
+        "output_bytes": {
+          "type": "long"
+        },
+        "status_code": {
+          "type": "integer"
+        },
+        "destination_port": {
+          "type": "integer"
+        },
+        "attempt_no": {
+          "type": "integer"
+        },
+        "message_template": {
+          "type": "text"
+        },
+        "upstream_ms": {
+          "type": "double"
+        },
+        "origin_request_id": {
+          "type": "keyword"
+        },
+        "execution_status": {
+          "type": "keyword"
+        },
+        "event_source": {
+          "type": "keyword"
+        },
+        "stream": {
+          "type": "keyword"
+        },
+        "signature": {
+          "type": "keyword"
+        },
+        "reason": {
+          "type": "keyword"
+        },
+        "upstream_method": {
+          "type": "keyword"
+        },
+        "mode": {
+          "type": "keyword"
+        },
+        "generation": {
+          "type": "keyword"
+        },
+        "log_file": {
+          "type": "keyword"
+        },
+        "trace_link": {
+          "type": "keyword"
+        },
+        "model_id": {
+          "type": "long"
+        },
+        "revision_id": {
+          "type": "long"
+        },
+        "reexecuted_count": {
+          "type": "long"
+        },
+        "reused_count": {
+          "type": "long"
+        },
+        "store_bytes": {
+          "type": "long"
+        },
+        "threshold_bytes": {
+          "type": "long"
+        },
+        "queue_depth": {
+          "type": "long"
+        },
+        "lines": {
+          "type": "long"
+        },
+        "records": {
+          "type": "long"
+        },
+        "resumed": {
+          "type": "boolean"
+        }
+      }
+    }
+  }
+}

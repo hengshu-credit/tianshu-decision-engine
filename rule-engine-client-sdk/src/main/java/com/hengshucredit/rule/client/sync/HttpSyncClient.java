@@ -98,6 +98,7 @@ public class HttpSyncClient {
         }
         this.authenticator = authenticator;
         this.httpClient = new OkHttpClient.Builder()
+                .addInterceptor(new com.hengshucredit.rule.client.http.ServiceTraceInterceptor())
                 .connectTimeout(timeoutMs, TimeUnit.MILLISECONDS)
                 .readTimeout(timeoutMs, TimeUnit.MILLISECONDS)
                 .callTimeout(timeoutMs, TimeUnit.MILLISECONDS)

@@ -73,7 +73,7 @@ public final class PbocApi implements AutoCloseable {
                         "/pboc/apply",
                         "/pboc/status",
                         "/pboc/report",
-                        "/model/score")) server.createContext(path, x -> api.handle(path, x));
+                        "/model/score")) SupplierHttp.register(server, path, x -> api.handle(path, x));
         for (String name : List.of("live.jpg", "id.jpg")) {
             String path = "/fixtures/" + name;
             byte[] bytes;
@@ -81,7 +81,7 @@ public final class PbocApi implements AutoCloseable {
                 if (in == null) throw new IOException("missing " + path);
                 bytes = in.readAllBytes();
             }
-            server.createContext(
+            SupplierHttp.register(server,
                     path,
                     x -> {
                         try {

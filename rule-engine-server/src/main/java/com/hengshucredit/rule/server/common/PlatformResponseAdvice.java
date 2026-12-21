@@ -1,5 +1,6 @@
 package com.hengshucredit.rule.server.common;
 
+import com.hengshucredit.rule.core.trace.ServiceTrace;
 import com.hengshucredit.rule.model.ApiResponse;
 import com.hengshucredit.rule.model.dto.RuleResult;
 import org.springframework.core.MethodParameter;
@@ -45,6 +46,11 @@ public class PlatformResponseAdvice implements ResponseBodyAdvice<Object> {
             if (request instanceof org.springframework.http.server.ServletServerHttpRequest servlet
                     && servlet.getServletRequest().getAttribute(jakarta.servlet.RequestDispatcher.ERROR_REQUEST_URI) instanceof String original) path = original;
             if (mapping != null && com.hengshucredit.rule.server.system.SystemResponseMapping.externalPath(path)) mapping.apply(envelope, response.getHeaders()::set);
+            if (envelope.status().httpStatus() >= 400 || envelope.getTraceId() != null) {
+                ServiceTrace.event("platform_response", envelope.status().httpStatus() >= 500 ? "ERROR" : envelope.status().httpStatus() >= 400 ? "WARN" : "INFO",
+                        "root_trace_id", envelope.getTraceId(), "error_code", envelope.status().name(),
+                        "status_code", envelope.status().httpStatus());
+            }
             response.setStatusCode(HttpStatusCode.valueOf(envelope.status().httpStatus()));
             if (envelope.getTraceId() != null) response.getHeaders().set("X-Trace-Id", envelope.getTraceId());
             if (envelope.status().httpStatus() == 429) {

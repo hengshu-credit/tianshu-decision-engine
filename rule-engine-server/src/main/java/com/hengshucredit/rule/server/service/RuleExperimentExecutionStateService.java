@@ -1,5 +1,6 @@
 package com.hengshucredit.rule.server.service;
 
+import com.hengshucredit.rule.core.trace.ServiceTrace;
 import com.alibaba.fastjson.JSON;
 import com.hengshucredit.rule.core.trace.TraceIdGenerator;
 import com.hengshucredit.rule.model.dto.RuleExperimentExecuteResult;
@@ -36,7 +37,9 @@ public class RuleExperimentExecutionStateService {
      */
     public <T> T withLease(Decision decision, java.util.function.Supplier<T> job) {
         Decision previous = active.get();
-        try (var lease = heartbeat != null && decision != null && decision.isClaimed()
+        try (var trace = decision == null || decision.state == null ? null : ServiceTrace.order(
+                     ExecutionDispatch.originalRequest(decision.state.dispatchJson()), decision.getTraceId());
+             var lease = heartbeat != null && decision != null && decision.isClaimed()
                 ? heartbeat.track(true, decision.state.id(), decision.owner, 120) : null) {
             active.set(decision);
             return job.get();
@@ -420,18 +423,20 @@ public class RuleExperimentExecutionStateService {
                 && result.platformStatus()!=com.hengshucredit.rule.model.PlatformCode.RESULT_PENDING
                 && result.platformStatus()!=com.hengshucredit.rule.model.PlatformCode.EXECUTION_UNKNOWN
                 && billingExecution.managed(decision.getTraceId());
+        String status = result != null && result.isSuccess() ? "SUCCEEDED"
+                        : result != null && result.routingPaused() ? "PAUSED_ROUTING"
+                        : result != null && result.platformStatus() == com.hengshucredit.rule.model.PlatformCode.RESULT_PENDING
+                        ? "WAITING_EXTERNAL" : result != null && result.platformStatus() == com.hengshucredit.rule.model.PlatformCode.EXECUTION_UNKNOWN
+                        ? "OUTCOME_UNKNOWN" : customerOrder ? "FAILED_FINAL" : "FAILED_RETRYABLE";
         int changed = jdbcTemplate.update("UPDATE rule_experiment_execution_state SET status=?, result_json=?, "
                         + "error_message=LEFT(?,1024), lease_owner=NULL, lease_until=CASE WHEN ? THEN DATE_ADD(NOW(6),INTERVAL 30 SECOND) ELSE NULL END, "
                         + "expire_time=TIMESTAMPADD(DAY,1,NOW(6)), " + lifetime.renewBoundReceipt() + ", finish_time=NOW(6) "
                         + "WHERE id=? AND lease_owner=?" + lifetime.liveLease(),
-                result != null && result.isSuccess() ? "SUCCEEDED"
-                        : result != null && result.routingPaused() ? "PAUSED_ROUTING"
-                        : result != null && result.platformStatus() == com.hengshucredit.rule.model.PlatformCode.RESULT_PENDING
-                        ? "WAITING_EXTERNAL" : result != null && result.platformStatus() == com.hengshucredit.rule.model.PlatformCode.EXECUTION_UNKNOWN
-                        ? "OUTCOME_UNKNOWN" : customerOrder ? "FAILED_FINAL" : "FAILED_RETRYABLE",
+                status,
                 writeResult(result), result == null ? "实验结果为空" : result.getErrorMessage(),
                 !"CACHE_THEN_CALL".equals(decision.externalRecoveryMode) && canPollOriginal(decision.getTraceId(), result), decision.state.id(), decision.owner);
         if (changed != 1) throw new IllegalStateException("实验执行租约已失效，无法提交旧尝试结果");
+        ServiceTrace.lifecycle("EXPERIMENT_FINISHED", decision.getTraceId(), decision.state.projectId(), decision.getAttemptNo(), status);
         if (customerOrder) billingExecution.settleExperiment(decision.getTraceId(),result);
     }
 
@@ -455,10 +460,12 @@ public class RuleExperimentExecutionStateService {
      */
     public void release(Decision decision, String errorMessage) {
         if (decision == null || !decision.claimed) return;
-        jdbcTemplate.update("UPDATE rule_experiment_execution_state SET status=IF(dispatch_json IS NULL,'FAILED_RETRYABLE','OUTCOME_UNKNOWN'), "
+        int changed = jdbcTemplate.update("UPDATE rule_experiment_execution_state SET status=IF(dispatch_json IS NULL,'FAILED_RETRYABLE','OUTCOME_UNKNOWN'), "
                         + "error_message=LEFT(?,1024), lease_owner=NULL, lease_until=NULL, finish_time=NOW(6) "
                         + "WHERE id=? AND lease_owner=?" + lifetime.liveLease(),
                 errorMessage, decision.state.id(), decision.owner);
+        if (changed == 1) ServiceTrace.lifecycle("EXPERIMENT_RELEASED", decision.getTraceId(), decision.state.projectId(),
+                decision.getAttemptNo(), decision.state.dispatchJson() == null ? "FAILED_RETRYABLE" : "OUTCOME_UNKNOWN");
     }
 
     /**
@@ -650,6 +657,8 @@ public class RuleExperimentExecutionStateService {
                          Status status, String configDigest) {
             this.claimed = claimed; this.state = state; this.owner = owner;
             this.result = result; this.status = status; this.configDigest = configDigest;
+            if (state != null) ServiceTrace.lifecycle(claimed && state.attemptNo() > 1 ? "EXPERIMENT_RESUME" : "EXPERIMENT_DECISION",
+                    state.experimentTraceId(), state.projectId(), state.attemptNo(), status.name());
         }
 
         /**

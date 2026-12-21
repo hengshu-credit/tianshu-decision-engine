@@ -1,5 +1,6 @@
 package com.hengshucredit.rule.server.ruletest;
 
+import com.hengshucredit.rule.core.trace.ServiceTrace;
 import com.hengshucredit.rule.model.dto.RuleResult;
 import com.hengshucredit.rule.model.dto.RuleTestSchema;
 import com.hengshucredit.rule.server.security.ConsoleAccessDeniedException;
@@ -178,10 +179,10 @@ class TestRunService {
                     heartbeat.cancel(false);
                 }
             }
-            ticket.execute(() -> {
+            ticket.execute(ServiceTrace.wrap(() -> {
                 try { batch(work); }
                 finally { heartbeat.cancel(false); }
-            },discarded);
+            }),discarded);
             return Map.of("id",work.id(),"status","RUNNING","rowCount",request.rows().size(),
                     "batch",true,"mode",request.mode(),"targetType",request.targetType());
         } catch (RejectedExecutionException busy) {
@@ -195,6 +196,8 @@ class TestRunService {
 
     private void interrupt(Work work, BatchTraceSummary summary) {
         boolean offline = work.snapshot().request().offline();
+        ServiceTrace.event("order", "ERROR", "stage", "RUN_INTERRUPTED", "task_id", work.id(),
+                "project_id", work.snapshot().request().projectId(), "execution_status", offline ? "FAILED" : "INTERRUPTED");
         store.finish(work.id(),work.lease(),offline ? "FAILED" : "INTERRUPTED",
                 offline ? "离线测试已中断，请重新执行" : "生产测试已中断，请在测试记录中按原追踪号核实并恢复",
                 summary==null ? null : summary.snapshot());
@@ -235,6 +238,8 @@ class TestRunService {
     private ApiScenarioExecutionResponse production(Work work, TestRunStore.Row row,
             java.util.function.Supplier<ApiScenarioExecutionResponse> operation) {
         store.startRow(work.id(),work.lease(),row);
+        ServiceTrace.lifecycle(row.attempt() > 0 ? "RESUME_REQUESTED" : "START", row.traceId(),
+                work.snapshot().request().projectId(), row.attempt()+1, "RUNNING");
         ApiScenarioExecutionResponse response;
         try {
             response = recovery.execute(row.traceId(),work.snapshot().request(),row.number(),work.id(),
@@ -245,6 +250,7 @@ class TestRunService {
             result.setErrorMessage(invalid.getMessage());
             result.setExecutionStatus("FAILED_FINAL");
             store.saveProduction(work.id(),work.lease(),row,result,"FAILED_FINAL",work.snapshot().request().batch());
+            ServiceTrace.lifecycle("FINISHED", row.traceId(), work.snapshot().request().projectId(), row.attempt()+1, "FAILED_FINAL");
             if (!work.snapshot().request().batch()) {
                 store.finish(work.id(),work.lease(),"FAILED",invalid.getMessage(),null);
                 throw invalid;
@@ -257,6 +263,7 @@ class TestRunService {
                 ? ("WAITING_EXTERNAL".equals(result.getExecutionStatus()) ? "WAITING_EXTERNAL" : "FAILED_RETRYABLE")
                 : "UNKNOWN".equals(result.getExecutionStatus()) ? "UNKNOWN" : "FAILED_FINAL";
         store.saveProduction(work.id(),work.lease(),row,result,state,work.snapshot().request().batch());
+        ServiceTrace.lifecycle("FINISHED", row.traceId(), work.snapshot().request().projectId(), row.attempt()+1, state);
         return response;
     }
 
