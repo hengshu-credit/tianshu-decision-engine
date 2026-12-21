@@ -65,6 +65,40 @@ test('AI 工作台默认使用官方 Harness Web', async ({ page }) => {
   await expect(frame.getByRole('heading', { name: 'DeepSeek Harness Web' })).toBeVisible()
 })
 
+test('官方 Harness iframe 收到天枢下拉主题变量', async ({ page }) => {
+  const apiData = createDetailApiData()
+  apiData.set('/api/auth/console/config', { loginEnabled: true })
+  apiData.set('/api/auth/console/me', { userId: 7, username: 'reader', permissionVersion: 1, permissions: [useAi] })
+  apiData.set('/api/auth/console/preferences/theme', DEFAULT_THEME_CONFIG)
+  apiData.set('POST /api/rule/console/activity', true)
+  await installDistRoutes(page, { origin, liveStatic, apiData })
+  await page.route(origin + '/api/rule/ai/plugins/native', route =>
+    route.fulfill({ json: platformResponse({ url: origin + '/__native-dsh-market/?token=fixture' }) }),
+  )
+  await page.route(origin + '/__native-dsh-market/**', route => route.fulfill({
+    status: 200,
+    contentType: 'text/html',
+    body: `<!doctype html><html lang="zh-CN"><body><h1>DeepSeek Harness Web</h1>
+      <select><option selected>已选选项</option><option>其他选项</option></select>
+      <script>
+        window.__tianshuThemeSync = null
+        window.addEventListener('message', (event) => {
+          if (event.data?.channel !== 'tianshu-dsh-context' || event.data.type !== 'theme-sync') return
+          window.__tianshuThemeSync = event.data.theme
+        })
+      </script>
+    </body></html>`,
+  }))
+  await page.goto(origin + '/#/ai')
+  const frame = page.frameLocator('iframe[title="DeepSeek Harness Web"]')
+  await expect(frame.getByRole('heading', { name: 'DeepSeek Harness Web' })).toBeVisible()
+  const nativeFrame = page.frames().find(item => item.url().includes('/__native-dsh-market/'))
+  await expect.poll(async () => nativeFrame.evaluate(() => Boolean(window.__tianshuThemeSync))).toBe(true)
+  const theme = await nativeFrame.evaluate(() => window.__tianshuThemeSync)
+  expect(theme.vars['--dsw-alias-brand-primary']).toBeTruthy()
+  expect(theme.vars['--dsw-alias-font-family']).toBeTruthy()
+})
+
 test('关闭侧栏后再次打开复用同一个官方 Harness 页面', async ({ page }) => {
   const apiData = createDetailApiData()
   apiData.set('/api/auth/console/config', { loginEnabled: true })
