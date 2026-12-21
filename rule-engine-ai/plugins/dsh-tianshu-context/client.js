@@ -191,10 +191,13 @@ window.__ModuleLoader__.load({
         ) {
           display: none !important;
         }
-        /* 仅插件页的分段页签使用主按钮配色，保留 Harness 原生的滑动指示器。 */
+        /* Harness 悬停和选中共用文字变量，只有滑动指示器上的选中项使用主按钮前景色。 */
         html[data-tianshu-dsh-theme] [role="tablist"]:has(> [id$="-dsh-market"]) {
           --dsw-alias-bg-layer-3: var(--tianshu-button-primary-bg, var(--dsw-alias-brand-primary));
           --dsw-alias-border-l3: transparent;
+          --dsw-alias-label-primary: var(--tianshu-primary-text, var(--dsw-alias-brand-primary));
+        }
+        html[data-tianshu-dsh-theme] [role="tablist"]:has(> [id$="-dsh-market"]) > [role="tab"][aria-selected="true"] {
           --dsw-alias-label-primary: var(--tianshu-button-primary-text, var(--dsw-alias-label-on-brand));
         }
         html[data-tianshu-dsh-theme] [data-dsh-market-root] :is(

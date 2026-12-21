@@ -145,6 +145,35 @@ test('DSH 保留一个插件入口，在已安装和插件市场间切换', asyn
   await expect(button(f, '添加插件')).toBeVisible()
 })
 
+test('插件页签双向悬停时只有选中项使用主按钮文字色', async ({ page }) => {
+  const f = frameOf(page)
+  await button(f, '插件').click()
+  const installed = f.getByRole('tab', { name: '已安装', exact: true })
+  const market = f.getByRole('tab', { name: '插件市场', exact: true })
+  for (const [scheme, accent] of [['白天模式', 'PEACH_PINK_GRADIENT'], ['夜间模式', 'THEME_BLUE']]) {
+    await switchTheme(page, scheme, accent)
+    const [text, selected] = await page.evaluate(() => {
+      const probe = document.createElement('span')
+      document.body.append(probe)
+      const colors = ['--tianshu-primary-text', '--tianshu-button-primary-text'].map(name => {
+        probe.style.color = 'var(' + name + ')'
+        return getComputedStyle(probe).color
+      })
+      probe.remove()
+      return colors
+    })
+    for (const [active, inactive] of [[market, installed], [installed, market]]) {
+      await active.click()
+      await expect(active).toHaveAttribute('aria-selected', 'true')
+      await expect(active).toHaveCSS('color', selected)
+      await inactive.hover()
+      await expect(inactive).toHaveCSS('color', text)
+      await expect(active).toHaveCSS('color', selected)
+      expect(await contrast(inactive)).toBeGreaterThanOrEqual(4.5)
+    }
+  }
+})
+
 const marketTest = test.extend({ launchOptions: { ignoreDefaultArgs: ['--hide-scrollbars'] } })
 marketTest('插件市场的选中项和横向滚动条跟随天枢纯色、渐变及日夜模式', async ({ page }) => {
   test.setTimeout(60000)
@@ -239,7 +268,9 @@ async function contrast(element) {
       return r * 0.2126 + g * 0.7152 + b * 0.0722
     }
     const style = getComputedStyle(el)
-    const bg = luminance(style.backgroundColor)
+    // 分段页签本身透明，未选中项的底色来自外层 tablist。
+    const bg = luminance(style.backgroundColor === 'rgba(0, 0, 0, 0)' && el.getAttribute('role') === 'tab'
+      ? getComputedStyle(el.closest('[role="tablist"]')).backgroundColor : style.backgroundColor)
     const fg = luminance(style.color)
     return (Math.max(bg, fg) + 0.05) / (Math.min(bg, fg) + 0.05)
   })
