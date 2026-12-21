@@ -1,10 +1,14 @@
 <template>
   <div
     class="layout-shell"
-    :class="{ 'is-top-navigation': isTopNavigation, 'has-mobile-sidebar': mobileViewport && !isTopNavigation }"
+    :class="{
+      'is-top-navigation': isTopNavigation,
+      'has-mobile-sidebar': mobileViewport && !isTopNavigation,
+      'is-standalone-ai': standaloneAi,
+    }"
   >
     <layout-sidebar
-      v-if="!isTopNavigation"
+      v-if="!isTopNavigation && !standaloneAi"
       v-show="!mobileViewport || mobileMenuOpen"
       id="layout-sidebar"
       ref="sidebar"
@@ -19,7 +23,7 @@
       @resize-end="handleSidebarResizeEnd"
     />
     <section class="layout-workspace">
-      <header v-if="isTopNavigation" class="layout-primary-topbar">
+      <header v-if="isTopNavigation && !standaloneAi" class="layout-primary-topbar">
         <div class="top-navigation__brand">
           <img
             :src="brand.logoUrl"
@@ -47,7 +51,8 @@
           </route-button>
         </nav>
       </header>
-      <header class="layout-topbar">
+      <!-- 独立窗口仍需 AiEntry 响应点选与页面引用，切换到业务页时恢复完整布局。 -->
+      <header v-show="!standaloneAi" class="layout-topbar">
         <button v-if="mobileViewport && !isTopNavigation" ref="menuToggle" type="button" class="mobile-menu-toggle"
           aria-controls="layout-sidebar" :aria-expanded="mobileMenuOpen" :aria-label="mobileMenuOpen ? '收起侧边栏' : '展开侧边栏'"
           @click="toggleMobileMenu">
@@ -63,7 +68,7 @@
         />
         <ai-entry v-if="canUseAi" :key="transferIdentity" />
       </header>
-      <div class="layout-account">
+      <div v-if="!standaloneAi" class="layout-account">
           <el-dropdown
             v-if="accountDisplayName"
             ref="accountDropdown"
@@ -120,7 +125,7 @@
             </template>
           </el-dropdown>
         </div>
-      <project-context-bar />
+      <project-context-bar v-if="!standaloneAi" />
       <main class="layout-main" :aria-busy="!!navigation.pendingRoute">
         <el-alert v-if="navigation.error && !navigation.pendingRoute" type="error" title="页面加载失败，请重试" show-icon @close="navigation.error = null">
           <el-button size="small" @click="navigateTo(navigation.error.fullPath)">重新加载</el-button>
@@ -144,7 +149,7 @@
           />
         </router-view>
       </main>
-      <footer class="layout-footer" :class="{ 'is-expanded': footerExpanded }">
+      <footer v-if="!standaloneAi" class="layout-footer" :class="{ 'is-expanded': footerExpanded }">
         <span class="layout-footer-copyright">
           © 2026
           <a href="https://hengshucredit.com/" target="_blank" rel="noopener noreferrer">上海衡枢真信科技有限公司</a>
@@ -235,6 +240,7 @@ import {
   normalizeThemeConfig,
 } from '@/theme/themeConfig'
 import {
+  LOCAL_THEME_STORAGE_KEY,
   applyTheme,
   readLocalTheme,
   writeLocalTheme,
@@ -284,10 +290,14 @@ export default {
       brand: systemBrand,
       themeDrawerOpen: false,
       themeSaving: false,
+      themeRequestId: 0,
     }
   },
   computed: {
     canUseAi() { return hasPermission('account:ai-use') },
+    standaloneAi() {
+      return this.$route.name === 'AiWorkbench' && this.$route.query?.standalone === '1'
+    },
     pendingRoute() {
       const route = this.navigation.pendingRoute
       return route && isWorkspaceRoute(route) ? route : null
@@ -367,11 +377,14 @@ export default {
   async mounted() {
     this.mobileQuery?.addEventListener('change', this.onMobileViewportChange)
     window.addEventListener('keydown', this.handleWorkspaceShortcut, true)
+    // 点选期间会暂时切换到业务路由，独立窗口仍需接收主窗口保存的主题。
+    if (this.standaloneAi) window.addEventListener('storage', this.onThemeStorage)
     await Promise.all([this.loadAccountTheme(), this.syncProjectContext()])
   },
   beforeUnmount() {
     this.mobileQuery?.removeEventListener('change', this.onMobileViewportChange)
     window.removeEventListener('keydown', this.handleWorkspaceShortcut, true)
+    window.removeEventListener('storage', this.onThemeStorage)
   },
   methods: {
     preloadPage(path) { return preloadRoute(this.$router, path) },
@@ -601,12 +614,13 @@ export default {
       this.activeTheme = restored
       applyTheme(restored)
     },
-    confirmTheme(theme) {
+    confirmTheme(theme, persist = true) {
+      this.themeRequestId++
       const confirmed = normalizeThemeConfig(theme)
       this.confirmedTheme = confirmed
       this.activeTheme = confirmed
       applyTheme(confirmed)
-      writeLocalTheme(browserLocalStorage(), confirmed)
+      if (persist) writeLocalTheme(browserLocalStorage(), confirmed)
       return confirmed
     },
     async saveTheme(theme) {
@@ -628,19 +642,24 @@ export default {
         this.themeSaving = false
       }
     },
-    async loadAccountTheme() {
+    onThemeStorage(event) {
+      // 缓存由同源窗口共享，仅用作变更通知。按当前登录账户重读，避免回写触发循环。
+      if (event.key === LOCAL_THEME_STORAGE_KEY && !this.themeDrawerOpen) this.loadAccountTheme({ sync: true })
+    },
+    async loadAccountTheme({ sync = false } = {}) {
       if (!this.loginEnabled || !this.username) return
       const user = getCurrentUser()
+      const requestId = ++this.themeRequestId
       const sameSession = () => {
         const active = getCurrentUser()
-        return !this.$.isUnmounted && active && active.userId === user.userId &&
+        return requestId === this.themeRequestId && !this.$.isUnmounted && active && active.userId === user.userId &&
           active.username === user.username && active.permissionVersion === user.permissionVersion
       }
       try {
         const theme = await getConsoleThemePreference()
-        if (sameSession()) this.confirmTheme(theme?.data || DEFAULT_THEME_CONFIG)
+        if (sameSession()) this.confirmTheme(theme?.data || DEFAULT_THEME_CONFIG, !sync)
       } catch (error) {
-        if (sameSession()) {
+        if (sameSession() && !sync) {
           this.confirmTheme(DEFAULT_THEME_CONFIG)
           this.$message.warning(error.message || '加载主题设置失败，已使用默认主题')
         }
@@ -670,6 +689,15 @@ export default {
   min-width: 0;
   overflow: hidden;
   background: var(--tianshu-bg-page);
+}
+.is-standalone-ai .layout-main {
+  padding: 0;
+
+  > :deep(.ts-workbench) {
+    max-width: none;
+    border: 0;
+    border-radius: 0;
+  }
 }
 .has-mobile-sidebar {
   position: relative;

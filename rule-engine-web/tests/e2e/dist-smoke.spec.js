@@ -36,6 +36,67 @@ test('登录页账密初始为空，填入后只有主动提交才发送登录�
   assertClean()
 })
 
+test('独立 AI 工作台复用天枢主题和页面权限，刷新后仍可独立使用', async ({ page, context }) => {
+  const origin = process.env.E2E_DEV_BASE_URL || 'http://tianshu.local'
+  let theme = null
+  const native = origin + '/dsh-native/18767/?token=fixture'
+  const { assertClean } = await installDistRoutes(page, {
+    origin, liveStatic: Boolean(process.env.E2E_DEV_BASE_URL), includePopups: true,
+    apiData: new Map([
+      ['/api/auth/console/config', { loginEnabled: true }],
+      ['/api/auth/console/me', { userId: 7, username: 'reader', permissions: ['account:ai-use', 'rule:view'] }],
+      ['/api/auth/console/preferences/theme', () => theme],
+      ['PUT /api/auth/console/preferences/theme', ({ request }) => (theme = request.postDataJSON())],
+      ['POST /api/rule/console/activity', true],
+      ['/api/rule/ai/plugins/native', { url: native }],
+    ]),
+  })
+  // 模拟插件握手和页面列表请求，必须由真实的 AiOfficialPanel 和 AiEntry 响应。
+  await context.route(native, route => route.fulfill({
+    contentType: 'text/html; charset=utf-8',
+    body: `<button>引用页面</button><output></output><script>
+      const channel = 'tianshu-dsh-context'
+      window.onmessage = ({data}) => {
+        if (data.channel !== channel) return
+        if (data.type === 'theme-sync') {
+          document.body.dataset.theme = data.theme.colorScheme
+          document.body.dataset.accent = data.theme.vars['--dsw-alias-brand-primary']
+          document.body.dataset.font = data.theme.font.family
+        }
+        if (data.requestId === 'list') document.querySelector('output').textContent = data.pages.map(p => p.title).join(',')
+      }
+      document.querySelector('button').onclick = () => parent.postMessage({channel,type:'list-pages',requestId:'list'}, location.origin)
+      parent.postMessage({channel,type:'ready'}, location.origin)
+    </script>`,
+  }))
+  await page.goto(origin + '/#/rule')
+  await page.getByRole('button', { name: 'AI 助手', exact: true }).click()
+  const [popup] = await Promise.all([page.waitForEvent('popup'), page.getByText('新窗口打开', { exact: true }).click()])
+  await expect(popup).toHaveURL(origin + '/#/ai?standalone=1')
+  expect(await popup.evaluate(() => window.opener === null)).toBe(true)
+  const frame = popup.frameLocator('iframe.ts-official-ai-frame')
+  await expect(frame.locator('body')).toHaveAttribute('data-theme', 'light')
+  await page.getByRole('button', { name: 'reader的账户菜单' }).click()
+  await page.getByRole('menuitem', { name: '主题设置' }).click()
+  const drawer = page.getByRole('dialog', { name: '主题设置' })
+  for (const name of ['夜间模式', '顶部菜单', '定宽']) await drawer.getByRole('button', { name, exact: true }).click()
+  await drawer.locator('[data-accent="THEME_BLUE"]').click()
+  await drawer.getByRole('button', { name: '保存设置' }).click()
+  await expect(frame.locator('body')).toHaveAttribute('data-theme', 'dark')
+  await expect(frame.locator('body')).toHaveAttribute('data-accent', '#2639E9')
+  await page.close()
+  await popup.setViewportSize({ width: 1820, height: 900 })
+  await popup.reload()
+  await expect(frame.locator('body')).toHaveAttribute('data-theme', 'dark')
+  await expect(frame.locator('body')).toHaveAttribute('data-font', 'AlimamaFangYuanTiVF')
+  await expect(popup.locator('iframe.ts-official-ai-frame')).toHaveCSS('width', '1820px')
+  await expect(popup.locator('iframe.ts-official-ai-frame')).toHaveCSS('height', '900px')
+  await frame.getByRole('button', { name: '引用页面' }).click()
+  await expect(frame.locator('output')).toContainText('规则管理')
+  await expect(frame.locator('output')).not.toContainText('项目管理')
+  assertClean()
+})
+
 test('DSH 登录在新标签页完成后关闭回调页，原页面和未发送的内容保持不变', async ({ page, context }) => {
   const origin = process.env.E2E_DEV_BASE_URL || 'http://tianshu.local'
   const state = 'a'.repeat(43)

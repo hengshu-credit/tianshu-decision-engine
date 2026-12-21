@@ -24,6 +24,20 @@ describe('AiOfficialPanel', () => {
     expect(api.stopAiNativePluginMarket).not.toHaveBeenCalled()
   })
 
+  test('新窗口由天枢工作台重新获取当前账户的 Harness 地址，不传递原生令牌', async () => {
+    const open = vi.spyOn(window, 'open').mockReturnValue(null)
+    const wrapper = mount(AiOfficialPanel)
+    try {
+      await flushPromises()
+      await wrapper.get('.ts-official-ai-toolbar button').trigger('click')
+      expect(open).toHaveBeenCalledWith('/#/ai?standalone=1', '_blank', 'noopener,noreferrer')
+      expect(wrapper.get('iframe').attributes('src')).toBe('https://harness.example.test/?token=fixture')
+    } finally {
+      wrapper.unmount()
+      open.mockRestore()
+    }
+  })
+
   test('主题变化会同步到官方 Harness iframe', async () => {
     const wrapper = mount(AiOfficialPanel)
     await flushPromises()

@@ -188,7 +188,8 @@ async function loadNative() {
 
 function openNative() {
   if (!nativeUrl.value) return
-  window.open(nativeUrl.value, '_blank', 'noopener,noreferrer')
+  // 新窗口也需要天枢负责主题、页面引用和操作回执。实例地址和令牌只交给 iframe。
+  window.open('/#/ai?standalone=1', '_blank', 'noopener,noreferrer')
 }
 
 // 面板的销毁只代表页面视图关闭。原生 Harness 进程由服务端按账户复用并在空闲超时后清理，

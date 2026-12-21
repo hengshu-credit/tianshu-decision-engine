@@ -12,10 +12,20 @@ const projectRoot = path.dirname(fileURLToPath(import.meta.url))
 const variablesFile = normalizePath(path.resolve(projectRoot, 'src/styles/variables.scss'))
 const elementOverrideFile = normalizePath(path.resolve(projectRoot, 'src/styles/element-override.scss'))
 
-// DSH 以浏览器 origin 拼接固定回调路径。先于 SPA 回退处理，避免启动第二个控制台。
-function serveDshCallback(server) {
+// 在代理和 SPA 回退之前区分独立窗口、原生 iframe 和固定登录回调。
+function serveDshEntry(server, prefixes) {
   server.middlewares.use((req, res, next) => {
-    if (req.url.split('?')[0] === '/oauth/callback') {
+    const pathname = req.url.split('?')[0]
+    if (req.method === 'GET' && req.headers['sec-fetch-dest'] === 'document' &&
+        prefixes.some(prefix => pathname === prefix + '/')) {
+      res.writeHead(302, {
+        Location: '/#/ai?standalone=1',
+        'Cache-Control': 'no-store',
+        'Referrer-Policy': 'no-referrer',
+      })
+      return res.end()
+    }
+    if (pathname === '/oauth/callback') {
       req.url = '/oauth/callback/index.html'
       res.setHeader('Cache-Control', 'no-store')
     }
@@ -43,6 +53,7 @@ export default defineConfig(({ mode, command }) => {
   // 仅用于开发服务器配置，不将根目录中的凭据注入浏览器。
   const env = loadSourceEnvironment(path.resolve(projectRoot, '..'), 'server')
   const nativePortBase = Number(env.VITE_DSH_NATIVE_PORT_BASE || 18760)
+  const nativePrefixes = Array.from({ length: 10 }, (_, index) => `/dsh-native/${nativePortBase + index}`)
 
   return {
     envDir: false,
@@ -67,9 +78,9 @@ export default defineConfig(({ mode, command }) => {
     plugins: [
       vue(),
       {
-        name: 'dsh-login-callback',
-        configureServer: serveDshCallback,
-        configurePreviewServer: serveDshCallback,
+        name: 'dsh-entry',
+        configureServer: server => serveDshEntry(server, nativePrefixes),
+        configurePreviewServer: server => serveDshEntry(server, nativePrefixes),
       },
       {
         name: 'dashboard-china-child-maps-dev',
@@ -127,9 +138,8 @@ export default defineConfig(({ mode, command }) => {
       port: Number(env.VITE_PORT || 9090),
       strictPort: true,
       proxy: {
-        ...Object.fromEntries(Array.from({ length: 10 }, (_, index) => {
+        ...Object.fromEntries(nativePrefixes.map((prefix, index) => {
           const port = nativePortBase + index
-          const prefix = `/dsh-native/${port}`
           return [prefix, {
             target: `http://127.0.0.1:${port}`,
             changeOrigin: false,
