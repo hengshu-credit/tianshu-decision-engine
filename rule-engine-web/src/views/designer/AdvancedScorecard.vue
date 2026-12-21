@@ -2,7 +2,7 @@
   <div class="asc-designer uiue-compact-workbench uiue-compact-designer">
     <!-- 顶部工具栏 -->
     <div class="asc-header">
-      <div class="asc-title-area">
+      <div class="uiue-detail-header__title">
         <el-button
           size="small"
           :icon="ElIconBack"
@@ -12,9 +12,8 @@
           title="返回"
           @click="$router.back()"
         />
-        <el-icon class="asc-title-icon"><el-icon-data-line /></el-icon>
         <span class="asc-title">复杂评分卡设计器</span>
-        <el-tag size="small" type="info" style="margin-left: 8px"
+        <el-tag size="small" type="info"
           >{{ totalDimensions }} 个评分维度</el-tag
         >
       </div>
@@ -526,7 +525,6 @@ import ScoreThresholdEditor from '@/components/decision/ScoreThresholdEditor.vue
 import { parseDesignerModelJson } from '@/utils/designerModelJson'
 import { markRaw } from 'vue'
 import {
-  DataLine as ElIconDataLine,
   Setting as ElIconSetting,
   DataAnalysis as ElIconSData,
   Files as ElIconFiles,
@@ -612,7 +610,6 @@ export default {
     DesignerTestDialog,
     OperandPicker,
     ScriptPanel,
-    ElIconDataLine,
     ElIconSetting,
     ElIconSData,
     ElIconFiles,
@@ -1157,15 +1154,6 @@ export default {
   margin-bottom: 16px;
   flex-wrap: wrap;
   gap: 8px;
-}
-.asc-title-area {
-  display: flex;
-  align-items: center;
-}
-.asc-title-icon {
-  font-size: 18px;
-  color: var(--el-color-primary);
-  margin-right: 8px;
 }
 .asc-title {
   font-size: 16px;

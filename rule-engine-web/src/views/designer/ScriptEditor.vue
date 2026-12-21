@@ -2,7 +2,7 @@
   <div class="se-designer uiue-compact-workbench uiue-compact-designer">
     <!-- 顶部工具栏 -->
     <div class="se-header">
-      <div class="se-title-area">
+      <div class="uiue-detail-header__title">
         <el-button
           size="small"
           :icon="ElIconBack"
@@ -12,9 +12,8 @@
           title="返回"
           @click="$router.back()"
         />
-        <el-icon class="se-title-icon"><el-icon-edit-outline /></el-icon>
         <span class="se-title">QL脚本编辑器</span>
-        <el-tag size="small" type="info" style="margin-left: 8px"
+        <el-tag size="small" type="info"
           >{{ lineCount }} 行</el-tag
         >
       </div>
@@ -849,15 +848,6 @@ export default {
   flex-wrap: wrap;
   gap: 8px;
   flex-shrink: 0;
-}
-.se-title-area {
-  display: flex;
-  align-items: center;
-}
-.se-title-icon {
-  font-size: 18px;
-  color: var(--el-color-primary);
-  margin-right: 8px;
 }
 .se-title {
   font-size: 16px;

@@ -2,7 +2,7 @@
   <div class="act-designer uiue-compact-workbench uiue-compact-designer">
     <!-- 顶部工具栏 -->
     <div class="act-header">
-      <div class="act-title-area">
+      <div class="uiue-detail-header__title">
         <el-button
           size="small"
           :icon="ElIconBack"
@@ -12,9 +12,8 @@
           title="返回"
           @click="$router.back()"
         />
-        <el-icon class="act-title-icon"><el-icon-data-analysis /></el-icon>
         <span class="act-title">复杂交叉表设计器</span>
-        <el-tag size="small" type="info" style="margin-left: 8px">
+        <el-tag size="small" type="info">
           {{ totalRowCount }} 行 × {{ totalColCount }} 列
         </el-tag>
       </div>
@@ -539,7 +538,6 @@
 import { parseDesignerModelJson } from '@/utils/designerModelJson'
 import { markRaw } from 'vue'
 import {
-  DataAnalysis as ElIconDataAnalysis,
   Expand as ElIconSUnfold,
   Fold as ElIconSFold,
   Finished as ElIconFinished,
@@ -640,7 +638,6 @@ export default {
     DesignerTestDialog,
     OperandPicker,
     ScriptPanel,
-    ElIconDataAnalysis,
     ElIconSUnfold,
     ElIconSFold,
     ElIconFinished,
@@ -1217,15 +1214,6 @@ export default {
   margin-bottom: 16px;
   flex-wrap: wrap;
   gap: 8px;
-}
-.act-title-area {
-  display: flex;
-  align-items: center;
-}
-.act-title-icon {
-  font-size: 18px;
-  color: var(--el-color-primary);
-  margin-right: 8px;
 }
 .act-title {
   font-size: 16px;

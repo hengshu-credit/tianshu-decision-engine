@@ -2,7 +2,7 @@
   <div class="dt-designer uiue-compact-workbench uiue-compact-designer">
     <!-- 顶部工具栏 -->
     <div class="dt-header">
-      <div class="dt-title-area">
+      <div class="uiue-detail-header__title">
         <el-button
           size="small"
           :icon="ElIconBack"
@@ -12,9 +12,8 @@
           title="返回"
           @click="$router.back()"
         />
-        <el-icon class="dt-title-icon"><el-icon-s-grid /></el-icon>
         <span class="dt-title">决策表配置</span>
-        <el-tag size="small" type="info" style="margin-left: 8px"
+        <el-tag size="small" type="info"
           >共 {{ model.rules.length }} 条规则</el-tag
         >
       </div>
@@ -714,15 +713,6 @@ export default {
   margin-bottom: 10px;
   flex-wrap: wrap;
   gap: 8px;
-}
-.dt-title-area {
-  display: flex;
-  align-items: center;
-}
-.dt-title-icon {
-  font-size: 18px;
-  color: var(--el-color-primary);
-  margin-right: 8px;
 }
 .dt-title {
   font-size: 16px;

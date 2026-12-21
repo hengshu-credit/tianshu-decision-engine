@@ -5,7 +5,7 @@ const { createDesignerApiData } = require('./support/designerFixtures.cjs')
 const designers = [
   ['决策树', 'tree', 102], ['决策流', 'flow', 103], ['决策表', 'table', 101],
   ['规则集', 'ruleset', 104], ['交叉表', 'cross', 105], ['评分卡', 'score', 106],
-  ['复杂交叉表', 'cross-adv', 107], ['复杂评分卡', 'score-adv', 108], ['QL 脚本', 'script', 109],
+  ['复杂交叉表', 'cross-adv', 107], ['复杂评分卡', 'score-adv', 108], ['QL脚本', 'script', 109],
 ]
 
 async function appearance(button) {
@@ -68,6 +68,10 @@ for (const colorScheme of ['LIGHT', 'DARK']) {
         await page.goto(`${origin}/#/designer/${route}/${id}`)
         const back = page.getByRole('button', { name: '返回', exact: true })
         await expect(back).toBeVisible()
+        await expect(back.locator('svg')).toBeVisible()
+        const title = page.locator('[data-designer-back] + *')
+        await expect(title).toBeVisible()
+        await expect(title, '返回按钮后应直接显示规则类型名称').toContainText(name)
         await expect(page.locator('html')).toHaveAttribute('data-theme', colorScheme.toLowerCase())
         await expect.poll(() => appearance(back), { message: `${name} 应复用详情页的尺寸、边框和配色` }).toEqual(reference)
         for (const state of ['normal', 'hover', 'focus', 'active']) {

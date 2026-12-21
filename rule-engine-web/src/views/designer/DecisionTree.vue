@@ -16,7 +16,6 @@
           title="返回"
           @click="$router.back()"
         />
-        <el-icon class="toolbar-icon"><el-icon-set-up /></el-icon>
         <span class="toolbar-title">决策树设计器</span>
         <el-tag size="small" type="info" style="margin-left: 8px"
           >可视化树形规则</el-tag
@@ -470,7 +469,6 @@ import graphDesignerMethods from '@/components/flow/graphDesignerMethods'
 import { parseDesignerModelJson } from '@/utils/designerModelJson'
 import { markRaw } from 'vue'
 import {
-  SetUp as ElIconSetUp,
   Close as ElIconClose,
   InfoFilled as ElIconInfo,
   Share as ElIconShare,
@@ -616,7 +614,6 @@ export default {
     GraphDesignerNavigator,
     CanvasAlignMenu,
     CanvasBackgroundSettings,
-    ElIconSetUp,
     ElIconClose,
     ElIconInfo,
     ElIconShare,

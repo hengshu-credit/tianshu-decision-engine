@@ -16,7 +16,6 @@
           title="返回"
           @click="$router.back()"
         />
-        <el-icon class="toolbar-icon"><el-icon-share /></el-icon>
         <span class="toolbar-title">决策流设计器</span>
         <el-tag size="small" type="info" style="margin-left: 8px"
           >可视化流程规则</el-tag
@@ -484,7 +483,6 @@ import graphDesignerMethods from '@/components/flow/graphDesignerMethods'
 import { parseDesignerModelJson } from '@/utils/designerModelJson'
 import { markRaw } from 'vue'
 import {
-  Share as ElIconShare,
   Close as ElIconClose,
   InfoFilled as ElIconInfo,
   SetUp as ElIconSetUp,
@@ -633,7 +631,6 @@ export default {
     GraphDesignerNavigator,
     CanvasAlignMenu,
     CanvasBackgroundSettings,
-    ElIconShare,
     ElIconClose,
     ElIconInfo,
     ElIconSetUp,

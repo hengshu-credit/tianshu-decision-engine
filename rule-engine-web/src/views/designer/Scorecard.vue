@@ -2,7 +2,7 @@
   <div class="sc-designer uiue-compact-workbench uiue-compact-designer">
     <!-- 顶部工具栏 -->
     <div class="sc-header">
-      <div class="sc-title-area">
+      <div class="uiue-detail-header__title">
         <el-button
           size="small"
           :icon="ElIconBack"
@@ -12,9 +12,8 @@
           title="返回"
           @click="$router.back()"
         />
-        <el-icon class="sc-title-icon"><el-icon-data-line /></el-icon>
         <span class="sc-title">评分卡设计器</span>
-        <el-tag size="small" type="info" style="margin-left: 8px"
+        <el-tag size="small" type="info"
           >{{ model.scoreItems.length }} 个评分项</el-tag
         >
       </div>
@@ -375,7 +374,6 @@ import ScoreThresholdEditor from '@/components/decision/ScoreThresholdEditor.vue
 import { parseDesignerModelJson } from '@/utils/designerModelJson'
 import { markRaw } from 'vue'
 import {
-  DataLine as ElIconDataLine,
   Setting as ElIconSetting,
   Finished as ElIconSCheck,
   QuestionFilled as ElIconQuestion,
@@ -465,7 +463,6 @@ export default {
     DesignerTestDialog,
     OperandPicker,
     ScriptPanel,
-    ElIconDataLine,
     ElIconSetting,
     ElIconSCheck,
     ElIconQuestion,
@@ -939,15 +936,6 @@ export default {
   margin-bottom: 12px;
   flex-wrap: wrap;
   gap: 8px;
-}
-.sc-title-area {
-  display: flex;
-  align-items: center;
-}
-.sc-title-icon {
-  font-size: 18px;
-  color: var(--el-color-primary);
-  margin-right: 8px;
 }
 .sc-title {
   font-size: 16px;

@@ -11,7 +11,6 @@
           title="返回"
           @click="$router.back()"
         />
-        <el-icon class="rs-title-icon"><el-icon-s-claim /></el-icon>
         <span class="rs-title">规则集配置</span>
         <el-tag size="small" type="info"
           >共 {{ model.rules.length }} 条规则</el-tag
@@ -773,10 +772,6 @@ export default {
   align-items: center;
   gap: 8px;
   flex-wrap: wrap;
-}
-.rs-title-icon {
-  font-size: 18px;
-  color: var(--el-color-primary);
 }
 .rs-title {
   font-size: 16px;
