@@ -204,14 +204,14 @@ function dshPageSnapshot(fullPath) {
 
 function dshPages() {
   const pages = []
-  const add = (fullPath, fallbackTitle, current = false) => {
+  const add = (fullPath, fallbackTitle, current = false, section = 'common', source = false) => {
     const page = dshPageSnapshot(fullPath)
     if (!page || pages.some((item) => item.fullPath === page.fullPath)) return
-    pages.push({ ...page, title: page.title || fallbackTitle, current })
+    pages.push({ ...page, title: page.title || fallbackTitle, current, section, source })
   }
-  if (route.name !== 'AiWorkbench') add(route.fullPath, route.meta.title, true)
-  if (s.source?.fullPath) add(s.source.fullPath, s.source.title)
-  for (const tab of store.getters['workspaceTabs/tabs'] || []) add(tab.fullPath, tab.detailTitle || tab.title)
+  if (route.name !== 'AiWorkbench') add(route.fullPath, route.meta.title, true, 'open')
+  if (s.source?.fullPath) add(s.source.fullPath, s.source.title, false, 'open', true)
+  for (const tab of store.getters['workspaceTabs/tabs'] || []) add(tab.fullPath, tab.detailTitle || tab.title, false, 'open')
   for (const menu of filterMenus(SIDEBAR_MENUS)) if (menu.index !== '/ai') add(menu.index, menu.label)
   return pages
 }
@@ -250,9 +250,12 @@ function dshQuote(page, refs = []) {
 
 async function beginDshPick(detail) {
   if (!allowed() || !picker || s.controller || s.picking) return detail.respond({ ok: false, error: '当前助手正在执行任务，暂不能点选。' })
-  const target = route.name === 'AiWorkbench'
+  const requested = typeof detail.fullPath === 'string' ? detail.fullPath : ''
+  const requestedPage = requested ? dshPageSnapshot(requested) : null
+  if (requested && !requestedPage) return detail.respond({ ok: false, error: '该页面已关闭或当前账户没有查看权限。' })
+  const target = requestedPage?.fullPath || (route.name === 'AiWorkbench'
     ? s.source?.fullPath || s.referencedPage?.fullPath
-    : route.fullPath
+    : route.fullPath)
   if (!target || target === '/ai') return detail.respond({ ok: false, error: '请先打开一个天枢业务页面，再使用点选元素。' })
   dshPick = { respond: detail.respond, requestId: detail.requestId, sessionId: detail.sessionId }
   returnTo = route.name === 'AiWorkbench' ? route.fullPath : ''

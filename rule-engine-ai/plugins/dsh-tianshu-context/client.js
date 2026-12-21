@@ -39,6 +39,26 @@ window.__ModuleLoader__.load({
         html.tianshu-dsh-context [title*="feedback" i],
         html.tianshu-dsh-context [data-testid*="feedback" i] { display: none !important; }
         html.tianshu-dsh-context [data-composer-card] { border-color: var(--dsw-alias-border-l1) !important; }
+        html.tianshu-dsh-context [data-composer-card] button[aria-label='发送'],
+        html.tianshu-dsh-context [data-composer-card] button[aria-label='Send'] {
+          width: 40px !important;
+          min-width: 40px !important;
+          height: 40px !important;
+          padding: 0 !important;
+          border-radius: 50% !important;
+        }
+        html.tianshu-dsh-context [data-composer-card] button[aria-label='发送']:not([data-sending]) > svg,
+        html.tianshu-dsh-context [data-composer-card] button[aria-label='Send']:not([data-sending]) > svg { display: none !important; }
+        html.tianshu-dsh-context [data-composer-card] button[aria-label='发送']:not([data-sending])::before,
+        html.tianshu-dsh-context [data-composer-card] button[aria-label='Send']:not([data-sending])::before {
+          content: '';
+          display: block;
+          width: 16px;
+          height: 16px;
+          background: currentColor;
+          -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'%3E%3Cpath fill='black' d='M1.8 9.1 17.9 1.5c.7-.3 1.3.3 1 1L11.3 18.6c-.3.7-1.3.7-1.5 0l-2.1-6.3-5.9-1.7c-.8-.2-.8-1.1 0-1.5Zm6.8 2.1 1.4 4.1 4.7-10.1-6.1 6Zm-3.7-1.7 2.8.8 5.3-5.2-8.1 3.8Z'/%3E%3C/svg%3E") center / contain no-repeat;
+          mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'%3E%3Cpath fill='black' d='M1.8 9.1 17.9 1.5c.7-.3 1.3.3 1 1L11.3 18.6c-.3.7-1.3.7-1.5 0l-2.1-6.3-5.9-1.7c-.8-.2-.8-1.1 0-1.5Zm6.8 2.1 1.4 4.1 4.7-10.1-6.1 6Zm-3.7-1.7 2.8.8 5.3-5.2-8.1 3.8Z'/%3E%3C/svg%3E") center / contain no-repeat;
+        }
         html.tianshu-dsh-context .tianshu-context-dialog { font-size: 13px; }
         html.tianshu-dsh-compact { --dsh-composer-card-max-width: 880px; --dsh-composer-text-max-height: 180px; }
         html.tianshu-dsh-context { font-family: var(--dsw-alias-font-family, system-ui, sans-serif); }
@@ -95,16 +115,34 @@ window.__ModuleLoader__.load({
           line-height: 0 !important;
         }
         html.tianshu-dsh-context .tianshu-dsh-send::before {
-          content: '➤';
+          content: '';
           display: block;
-          color: currentColor;
-          font-size: 20px;
-          line-height: 1;
-          transform: rotate(-35deg) translate(-1px, 1px);
+          width: 19px;
+          height: 19px;
+          background: currentColor;
+          -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'%3E%3Cpath fill='black' d='M1.3 5.2 10.4 9.5 1.3 14.8l2.1-4.6L9 10 3.4 9.8z'/%3E%3Cpath d='M14.2 17V3.2M10.8 6.6l3.4-3.4 3.4 3.4' fill='none' stroke='black' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center / contain no-repeat;
+          mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'%3E%3Cpath fill='black' d='M1.3 5.2 10.4 9.5 1.3 14.8l2.1-4.6L9 10 3.4 9.8z'/%3E%3Cpath d='M14.2 17V3.2M10.8 6.6l3.4-3.4 3.4 3.4' fill='none' stroke='black' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center / contain no-repeat;
         }
         html.tianshu-dsh-context .tianshu-dsh-send:disabled::before,
         html.tianshu-dsh-context .tianshu-dsh-send[aria-busy='true']::before {
           opacity: .65;
+        }
+        html.tianshu-dsh-context .tianshu-dsh-edit {
+          width: 28px;
+          height: 28px;
+          margin-inline-start: 2px;
+          padding: 0;
+          border: 0;
+          border-radius: 6px;
+          color: var(--dsw-alias-label-secondary, currentColor);
+          background: transparent;
+          cursor: pointer;
+          font: inherit;
+          line-height: 28px;
+        }
+        html.tianshu-dsh-context .tianshu-dsh-edit:hover {
+          color: var(--dsw-alias-label-primary, currentColor);
+          background: var(--dsw-alias-interactive-bg-hover);
         }
       `
       document.head.append(style)
@@ -167,126 +205,215 @@ window.__ModuleLoader__.load({
       inputActions?.notify?.(level, text)
     }
 
-    function ContextButton({ label, title, onClick, disabled }) {
-      return h('button', {
-        type: 'button',
-        title,
-        'aria-label': label,
-        disabled,
-        onClick,
-        style: {
-          border: '0',
-          borderRadius: '999px',
-          padding: '6px 10px',
-          color: 'var(--dsw-alias-label-primary, inherit)',
-          background: 'var(--dsw-alias-interactive-bg, transparent)',
-          cursor: disabled ? 'wait' : 'pointer',
-          font: 'inherit',
-          lineHeight: '20px',
-          whiteSpace: 'nowrap',
-        },
-      }, label)
+    function installHistoryEdit(inputActions, sessionId) {
+      const escapedSessionId = String(sessionId).replace(/["\\]/g, '\\$&')
+      const selector = `[data-tianshu-dsh-edit-session="${escapedSessionId}"]`
+      const markRows = () => {
+        document.querySelectorAll('[data-chat-flow-kind="user"]').forEach((flow) => {
+          const row = flow.querySelector('.Sixlwa_userRow')
+          const actions = row?.querySelector('.xzv4MW_actions')
+          const bubble = row?.querySelector('[data-message-bubble]')
+          if (!row || !actions || !bubble || actions.querySelector(selector)) return
+          const text = String(bubble.innerText || bubble.textContent || '').replace(/\u00a0/g, ' ').trim()
+          if (!text) return
+          const button = document.createElement('button')
+          button.type = 'button'
+          button.className = 'tianshu-dsh-edit'
+          button.setAttribute('aria-label', '编辑并重发')
+          button.title = '编辑并重发'
+          button.dataset.tianshuDshEditSession = String(sessionId)
+          button.textContent = '✎'
+          button.addEventListener('click', () => {
+            inputActions?.setDraft?.(text)
+            inputActions?.persistDraft?.()
+            inputActions?.notify?.('info', '历史问题已载入输入框，请修改后发送。')
+            document.querySelector('[contenteditable="true"], textarea[aria-label*="消息"], textarea[placeholder*="消息"]')?.focus()
+          })
+          actions.append(button)
+        })
+      }
+      markRows()
+      const observer = new MutationObserver(markRows)
+      observer.observe(document.body, { childList: true, subtree: true })
+      return () => {
+        observer.disconnect()
+        document.querySelectorAll(selector).forEach((button) => button.remove())
+      }
     }
 
-    function PageMenu({ pages, onPick, onClose }) {
-      return h('div', {
-        role: 'menu',
-        'aria-label': '选择天枢页面',
-        style: {
-          position: 'absolute',
-          zIndex: 20,
-          bottom: 'calc(100% + 8px)',
-          left: 0,
-          width: '280px',
-          maxHeight: '260px',
-          overflow: 'auto',
-          padding: '8px',
-          border: '1px solid var(--dsw-alias-border-l2, #ddd)',
-          borderRadius: '10px',
-          background: 'var(--dsw-alias-bg-elevated, #fff)',
-          boxShadow: '0 8px 24px rgb(0 0 0 / 16%)',
-        },
-      }, [
-        ...pages.map((page) => h('button', {
-          key: page.fullPath,
-          type: 'button',
-          role: 'menuitem',
-          onClick: () => onPick(page),
-          style: {
-            display: 'block',
-            width: '100%',
-            border: 0,
-            borderRadius: '7px',
-            padding: '8px 10px',
-            color: 'inherit',
-            background: page.current ? 'var(--dsw-alias-interactive-bg-hover, #f2f4f7)' : 'transparent',
-            cursor: 'pointer',
-            font: 'inherit',
-            textAlign: 'left',
-          },
-        }, page.title + (page.current ? ' · 当前' : ''))),
+    function Icon({ name }) {
+      const common = { viewBox: '0 0 20 20', fill: 'none', stroke: 'currentColor', 'stroke-width': '1.6', 'stroke-linecap': 'round', 'stroke-linejoin': 'round', 'aria-hidden': 'true' }
+      const paths = {
+        target: [h('path', { key: 'box', 'stroke-dasharray': '2 2', d: 'M3 17V3h14v11' }), h('path', { key: 'cursor', d: 'M8 8l2 9 2.25-4.75L17 10zM12.5 12.5 18 18' })],
+        link: [h('path', { key: 'link', d: 'M7.5 12.5 12.5 7.5M5.6 14.4a3 3 0 0 1 0-4.2l2-2a3 3 0 0 1 4.2 0M14.4 5.6a3 3 0 0 1 0 4.2l-2 2a3 3 0 0 1-4.2 0' })],
+        page: [h('path', { key: 'page', d: 'M5 2.5h7l3 3V17.5H5z' }), h('path', { key: 'fold', d: 'M12 2.5v3h3M7.5 9h5M7.5 12h5' })],
+        chevron: [h('path', { key: 'chevron', d: 'm5 7.5 5 5 5-5' })],
+        close: [h('path', { key: 'x1', d: 'm5 5 10 10' }), h('path', { key: 'x2', d: 'm15 5-10 10' })],
+      }
+      return h('svg', { ...common, width: 16, height: 16 }, paths[name] || paths.page)
+    }
+
+    function SplitButton({ label, icon, title, disabled, onClick, onMenu, expanded }) {
+      const buttonBase = {
+        border: '0',
+        color: 'var(--dsw-alias-label-primary, inherit)',
+        background: 'var(--dsw-alias-interactive-bg, transparent)',
+        cursor: disabled ? 'wait' : 'pointer',
+        font: 'inherit',
+        lineHeight: '20px',
+      }
+      return h('div', { style: { display: 'inline-flex', alignItems: 'stretch', borderRadius: '8px', overflow: 'hidden', background: 'var(--dsw-alias-interactive-bg, transparent)' } }, [
         h('button', {
-          key: 'close',
-          type: 'button',
-          role: 'menuitem',
-          onClick: onClose,
-          style: {
-            display: 'block',
-            width: '100%',
-            border: 0,
-            borderTop: '1px solid var(--dsw-alias-border-l2, #eee)',
-            marginTop: '4px',
-            padding: '8px 10px',
-            color: 'var(--dsw-alias-label-secondary, #666)',
-            background: 'transparent',
-            cursor: 'pointer',
-            font: 'inherit',
-            textAlign: 'left',
-          },
-        }, '取消'),
+          type: 'button', title, 'aria-label': label, disabled, onClick,
+          style: { ...buttonBase, display: 'inline-flex', alignItems: 'center', gap: '6px', padding: '6px 9px 6px 10px', whiteSpace: 'nowrap' },
+        }, [h(Icon, { name: icon }), label]),
+        h('button', {
+          type: 'button', title: '选择页面', 'aria-label': label + '页面列表', 'aria-haspopup': 'dialog', 'aria-expanded': expanded, disabled, onClick: onMenu,
+          style: { ...buttonBase, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', width: '28px', padding: '6px 6px', borderLeft: '1px solid var(--dsw-alias-border-l1, #ddd)' },
+        }, h(Icon, { name: 'chevron' })),
+      ])
+    }
+
+    function pageSections(pages) {
+      const opened = pages.filter((page) => page.section === 'open' || page.section === '已打开的页签' || page.current || page.source)
+      const openedKeys = new Set(opened.map((page) => page.fullPath))
+      const common = pages.filter((page) => !openedKeys.has(page.fullPath))
+      return [
+        { title: '已打开的页签', items: opened },
+        { title: '常用页面', items: common },
+      ].filter((section) => section.items.length)
+    }
+
+    function PageDialog({ mode, pages, onPick, onClose }) {
+      const picking = mode === 'pick'
+      useEffect(() => {
+        const closeOnEscape = (event) => {
+          if (event.key === 'Escape') onClose()
+        }
+        document.addEventListener('keydown', closeOnEscape)
+        return () => document.removeEventListener('keydown', closeOnEscape)
+      }, [onClose])
+      return h('div', { role: 'dialog', 'aria-modal': 'true', 'aria-label': picking ? '选择天枢页面' : '引用页面', onClick: onClose, style: { position: 'fixed', inset: 0, zIndex: 1000, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '16px', background: 'rgb(15 23 42 / 28%)' } }, [
+        h('div', { onClick: (event) => event.stopPropagation(), style: { width: 'min(680px, 100%)', maxHeight: 'min(760px, 88vh)', overflow: 'auto', padding: '20px', border: '1px solid var(--dsw-alias-border-l1, #ddd)', borderRadius: '14px', color: 'var(--dsw-alias-label-primary, inherit)', background: 'var(--dsw-alias-bg-layer-1, #fff)', boxShadow: '0 20px 60px rgb(0 0 0 / 22%)' } }, [
+          h('div', { style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '12px', paddingBottom: '14px', borderBottom: '1px solid var(--dsw-alias-border-l1, #ddd)' } }, [
+            h('strong', { style: { fontSize: '18px' } }, picking ? '选择天枢页面' : '引用页面'),
+            h('button', { type: 'button', 'aria-label': '关闭', onClick: onClose, style: { border: 0, padding: '4px', color: 'var(--dsw-alias-brand-primary, #3b5ccc)', background: 'transparent', cursor: 'pointer' } }, h(Icon, { name: 'close' })),
+          ]),
+          h('p', { style: { margin: '16px 0 18px', color: 'var(--dsw-alias-label-secondary, #5d6b85)', lineHeight: 1.6 } }, picking ? '选择页面后点击要引用的元素，按 Esc 取消。要引用节点或连线，请先在天枢打开对应设计器。' : '点击标签引用页面，无需跳转。普通页面只引用名称，规则和模型详情会附上已授权的对象信息。'),
+          ...pageSections(pages).map((section) => h('section', { key: section.title, style: { marginTop: '16px' } }, [
+            h('h4', { style: { margin: '0 0 10px', color: 'var(--dsw-alias-label-secondary, #5d6b85)', fontSize: '14px', fontWeight: 600 } }, section.title),
+            h('div', { role: 'group', 'aria-label': section.title, style: { display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: '8px' } }, section.items.map((page) => h('button', { key: page.fullPath, type: 'button', 'aria-label': page.title, 'aria-selected': page.referenced ? 'true' : 'false', 'aria-pressed': page.referenced ? 'true' : 'false', title: page.title, onClick: () => onPick(page), style: { display: 'flex', minWidth: 0, alignItems: 'center', gap: '8px', padding: '10px 11px', border: '1px solid var(--dsw-alias-border-l1, #d9e1f0)', borderRadius: '9px', color: 'var(--dsw-alias-label-primary, inherit)', background: page.referenced ? 'var(--dsw-alias-interactive-bg-selected, #dce6ff)' : 'transparent', cursor: 'pointer', font: 'inherit', textAlign: 'left' } }, [h(Icon, { name: page.icon || 'page' }), h('span', { style: { minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, page.title)]))),
+          ])),
+          !pageSections(pages).length ? h('p', { role: 'status', style: { color: 'var(--dsw-alias-label-secondary, #5d6b85)' } }, '暂无可用的天枢页面。') : null,
+          h('div', { style: { display: 'flex', justifyContent: 'flex-end', marginTop: '20px' } }, h('button', { type: 'button', onClick: onClose, style: { border: '1px solid var(--dsw-alias-brand-primary, #3b5ccc)', borderRadius: '7px', padding: '7px 14px', color: 'var(--dsw-alias-brand-primary, #3b5ccc)', background: 'transparent', cursor: 'pointer', font: 'inherit' } }, '关闭')),
+        ]),
       ])
     }
 
     function TianshuContextControls({ sessionId, inputActions }) {
       const [busy, setBusy] = useState('')
-      const [menu, setMenu] = useState(null)
+      const [dialog, setDialog] = useState(null)
+      const [referencedPage, setReferencedPage] = useState(null)
+      useEffect(() => installHistoryEdit(inputActions, sessionId), [inputActions, sessionId])
 
-      async function pick() {
-        if (busy) return
-        setBusy('pick')
-        const result = await requestHost('begin-pick', sessionId)
-        setBusy('')
-        if (!result.ok) return notice(inputActions, result.error || '无法进入天枢页面点选模式', 'error')
+      function consumeQuote(result) {
         if (result.quote?.text && !inputActions.insertQuote(result.quote.text, result.quote.summary))
           notice(inputActions, '当前对话正在发送，不能加入新的页面引用。', 'error')
       }
 
-      async function openPages() {
+      async function beginPick(page, fromList = false) {
+        if (busy && !fromList) return
+        setDialog(null)
+        setBusy('pick')
+        const result = await requestHost('begin-pick', sessionId, page?.fullPath ? { fullPath: page.fullPath } : {})
+        setBusy('')
+        if (!result.ok) return notice(inputActions, result.error || '无法进入天枢页面点选模式', 'error')
+        consumeQuote(result)
+      }
+
+      async function openPageDialog(mode) {
         if (busy) return
         setBusy('pages')
         const result = await requestHost('list-pages', sessionId)
         setBusy('')
         if (!result.ok) return notice(inputActions, result.error || '无法读取天枢页面列表', 'error')
-        setMenu(Array.isArray(result.pages) ? result.pages : [])
+        const pages = (Array.isArray(result.pages) ? result.pages : []).map((page) => ({ ...page, referenced: page.referenced || referencedPage?.fullPath === page.fullPath }))
+        setDialog({ mode, pages })
+      }
+
+      async function pick() {
+        if (busy) return
+        setBusy('pages')
+        const result = await requestHost('list-pages', sessionId)
+        setBusy('')
+        if (!result.ok) return notice(inputActions, result.error || '无法读取天枢页面列表', 'error')
+        const pages = Array.isArray(result.pages) ? result.pages : []
+        const current = pages.find((page) => page.current || page.source)
+        if (current) return beginPick(current, true)
+        setDialog({ mode: 'pick', pages })
       }
 
       async function choosePage(page) {
-        setMenu(null)
+        if (dialog?.mode === 'pick') return beginPick(page)
+        setDialog(null)
         setBusy('page')
         const result = await requestHost('reference-page', sessionId, { fullPath: page.fullPath })
         setBusy('')
         if (!result.ok) return notice(inputActions, result.error || '无法引用天枢页面', 'error')
-        if (result.quote?.text && !inputActions.insertQuote(result.quote.text, result.quote.summary))
-          notice(inputActions, '当前对话正在发送，不能加入新的页面引用。', 'error')
+        setReferencedPage(page)
+        consumeQuote(result)
       }
 
-      return h('div', {
-        style: { position: 'relative', display: 'flex', alignItems: 'center', gap: '4px' },
-      }, [
-        h(ContextButton, { label: '🎯 点选元素', title: '进入天枢页面点选或框选，并引用实际业务数据', disabled: Boolean(busy), onClick: pick }),
-        h(ContextButton, { label: '🔗 引用页面', title: '选择当前或已打开的天枢业务页面', disabled: Boolean(busy), onClick: openPages }),
-        menu ? h(PageMenu, { pages: menu, onPick: choosePage, onClose: () => setMenu(null) }) : null,
+      return h('div', { style: { position: 'relative', display: 'flex', alignItems: 'center', gap: '4px' } }, [
+        h(SplitButton, { label: '点选元素', icon: 'target', title: '进入天枢页面点选或框选，并引用实际业务数据', disabled: Boolean(busy), expanded: dialog?.mode === 'pick', onClick: pick, onMenu: () => openPageDialog('pick') }),
+        h(SplitButton, { label: referencedPage ? '已引用 · ' + referencedPage.title : '引用页面', icon: 'link', title: '选择当前或已打开的天枢业务页面', disabled: Boolean(busy), expanded: dialog?.mode === 'reference', onClick: () => openPageDialog('reference'), onMenu: () => openPageDialog('reference') }),
+        dialog ? h(PageDialog, { mode: dialog.mode, pages: dialog.pages, onPick: choosePage, onClose: () => setDialog(null) }) : null,
       ])
+    }
+
+    function contextCommandOptions(result) {
+      const pages = Array.isArray(result?.pages) ? result.pages : []
+      return pages.map((page) => ({
+        id: page.fullPath,
+        label: page.title,
+        detail: page.current || page.source ? '当前页面' : undefined,
+        group: {
+          name: page.section === 'open' || page.section === '已打开的页签' || page.current || page.source ? 'open' : 'common',
+          label: page.section === 'open' || page.section === '已打开的页签' || page.current || page.source ? '已打开的页签' : '常用页面',
+        },
+        active: Boolean(page.current || page.source),
+      }))
+    }
+
+    function registerContextCommand(scope, command, name, label, description, purpose) {
+      return command.register({
+        name,
+        label: () => label,
+        description: () => description,
+        available: (session) => Boolean(session?.sessionId),
+        ui: {
+          kind: 'popupSelect',
+          searchLabels: () => ({
+            placeholder: '搜索天枢页面',
+            empty: '暂无可用的天枢页面',
+            noResults: '没有匹配的天枢页面',
+          }),
+          options: async (session) => {
+            const result = await requestHost('list-pages', session.sessionId)
+            if (!result.ok) throw Error(result.error || '无法读取天枢页面列表')
+            return contextCommandOptions(result)
+          },
+          onSelect: async (option, session) => {
+            const type = purpose === 'pick' ? 'begin-pick' : 'reference-page'
+            const result = await requestHost(type, session.sessionId, { fullPath: option.id })
+            if (!result.ok) throw Error(result.error || (purpose === 'pick' ? '无法进入天枢页面点选模式' : '无法引用天枢页面'))
+            if (purpose !== 'reference' || !result.quote?.text) return
+            const sessionContext = scope.sessions.scope(session.sessionId)
+            const input = sessionContext ? scope.conversation.input.for(sessionContext) : null
+            if (!input?.insertQuote?.(result.quote.text, result.quote.summary)) throw Error('当前对话正在发送，不能加入新的页面引用。')
+          },
+        },
+      })
     }
 
     return {
@@ -298,6 +425,26 @@ window.__ModuleLoader__.load({
           id: 'dsh-tianshu-context',
           order: 30,
         }, TianshuContextControls))
+        ctx.inject(['commandUi', 'sessions', 'conversation'], (scope) => {
+          const command = scope.get('commandUi')
+          if (!command || !scope.sessions || !scope.conversation) return
+          scope.effect(() => registerContextCommand(
+            scope,
+            command,
+            'tianshu-pick',
+            '点选元素',
+            '选择天枢页面后进入点选或框选模式',
+            'pick',
+          ), 'dsh-tianshu-context: /tianshu-pick')
+          scope.effect(() => registerContextCommand(
+            scope,
+            command,
+            'tianshu-page',
+            '引用页面',
+            '选择天枢页面并将页面摘要加入当前消息',
+            'reference',
+          ), 'dsh-tianshu-context: /tianshu-page')
+        })
       },
     }
   },
