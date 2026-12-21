@@ -144,6 +144,48 @@ window.__ModuleLoader__.load({
           color: var(--dsw-alias-label-primary, currentColor);
           background: var(--dsw-alias-interactive-bg-hover);
         }
+        html.tianshu-dsh-context .tianshu-dsh-history-editor {
+          width: min(100%, 720px);
+          margin-top: 8px;
+          padding: 10px;
+          border: 1px solid var(--dsw-alias-border-l1);
+          border-radius: 10px;
+          background: var(--dsw-alias-bg-layer-1);
+        }
+        html.tianshu-dsh-context .tianshu-dsh-history-editor textarea {
+          display: block;
+          box-sizing: border-box;
+          width: 100%;
+          min-height: 72px;
+          resize: vertical;
+          padding: 8px 10px;
+          border: 1px solid var(--dsw-alias-border-l2);
+          border-radius: 7px;
+          color: var(--dsw-alias-label-primary);
+          background: var(--dsw-alias-bg-base);
+          font: inherit;
+          line-height: 1.5;
+        }
+        html.tianshu-dsh-context .tianshu-dsh-history-editor-actions {
+          display: flex;
+          justify-content: flex-end;
+          gap: 8px;
+          margin-top: 8px;
+        }
+        html.tianshu-dsh-context .tianshu-dsh-history-editor-actions button {
+          padding: 5px 10px;
+          border: 1px solid var(--dsw-alias-border-l2);
+          border-radius: 7px;
+          color: var(--dsw-alias-label-primary);
+          background: transparent;
+          cursor: pointer;
+          font: inherit;
+        }
+        html.tianshu-dsh-context .tianshu-dsh-history-editor-actions button.primary {
+          border-color: var(--dsw-alias-brand-primary);
+          color: var(--dsw-alias-label-on-brand);
+          background: var(--dsw-alias-brand-primary);
+        }
       `
       document.head.append(style)
       document.documentElement.classList.add('tianshu-dsh-context')
@@ -208,12 +250,60 @@ window.__ModuleLoader__.load({
     function installHistoryEdit(inputActions, sessionId) {
       const escapedSessionId = String(sessionId).replace(/["\\]/g, '\\$&')
       const selector = `[data-tianshu-dsh-edit-session="${escapedSessionId}"]`
+      let activeEditor = null
+      const closeEditor = () => {
+        if (!activeEditor) return
+        activeEditor.row.classList.remove('tianshu-dsh-history-editing')
+        activeEditor.bubble.hidden = false
+        activeEditor.editor.remove()
+        activeEditor = null
+      }
+      const openEditor = (row, bubble, text) => {
+        closeEditor()
+        const editor = document.createElement('div')
+        editor.className = 'tianshu-dsh-history-editor'
+        const textarea = document.createElement('textarea')
+        textarea.value = text
+        textarea.setAttribute('aria-label', '编辑历史问题')
+        const controls = document.createElement('div')
+        controls.className = 'tianshu-dsh-history-editor-actions'
+        const cancel = document.createElement('button')
+        cancel.type = 'button'
+        cancel.textContent = '取消'
+        cancel.addEventListener('click', closeEditor)
+        const submit = document.createElement('button')
+        submit.type = 'button'
+        submit.className = 'primary'
+        submit.textContent = '重新发送'
+        submit.addEventListener('click', () => {
+          const next = textarea.value.trim()
+          if (!next) {
+            inputActions?.notify?.('error', '问题不能为空。')
+            textarea.focus()
+            return
+          }
+          inputActions?.setDraft?.(next)
+          inputActions?.persistDraft?.()
+          closeEditor()
+          inputActions?.submit?.()
+        })
+        controls.append(cancel, submit)
+        editor.append(textarea, controls)
+        bubble.hidden = true
+        row.classList.add('tianshu-dsh-history-editing')
+        row.querySelector('.Sixlwa_userStack')?.append(editor)
+        activeEditor = { row, bubble, editor }
+        textarea.focus()
+        textarea.setSelectionRange(textarea.value.length, textarea.value.length)
+      }
       const markRows = () => {
         document.querySelectorAll('[data-chat-flow-kind="user"]').forEach((flow) => {
           const row = flow.querySelector('.Sixlwa_userRow')
           const actions = row?.querySelector('.xzv4MW_actions')
           const bubble = row?.querySelector('[data-message-bubble]')
-          if (!row || !actions || !bubble || actions.querySelector(selector)) return
+          const nativeEdit = [...(actions?.querySelectorAll('button') || [])]
+            .some((button) => /编辑|edit/i.test(`${button.getAttribute('aria-label') || ''} ${button.title || ''}`))
+          if (!row || !actions || !bubble || actions.querySelector(selector) || nativeEdit) return
           const text = String(bubble.innerText || bubble.textContent || '').replace(/\u00a0/g, ' ').trim()
           if (!text) return
           const button = document.createElement('button')
@@ -223,12 +313,7 @@ window.__ModuleLoader__.load({
           button.title = '编辑并重发'
           button.dataset.tianshuDshEditSession = String(sessionId)
           button.textContent = '✎'
-          button.addEventListener('click', () => {
-            inputActions?.setDraft?.(text)
-            inputActions?.persistDraft?.()
-            inputActions?.notify?.('info', '历史问题已载入输入框，请修改后发送。')
-            document.querySelector('[contenteditable="true"], textarea[aria-label*="消息"], textarea[placeholder*="消息"]')?.focus()
-          })
+          button.addEventListener('click', () => openEditor(row, bubble, text))
           actions.append(button)
         })
       }
@@ -237,6 +322,7 @@ window.__ModuleLoader__.load({
       observer.observe(document.body, { childList: true, subtree: true })
       return () => {
         observer.disconnect()
+        closeEditor()
         document.querySelectorAll(selector).forEach((button) => button.remove())
       }
     }
