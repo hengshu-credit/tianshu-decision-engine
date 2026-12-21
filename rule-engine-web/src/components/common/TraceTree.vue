@@ -312,16 +312,11 @@
                     </div>
                     <div class="fc-result-panel">
                       <div class="fc-panel-label">执行结果</div>
-                      <pre
-                        class="fc-expr-result"
-                        :class="{
-                          'is-end': card.stepType === 'end',
-                          'is-result-map': card.targetVar === '_result',
-                        }"
-                        tabindex="0"
-                        aria-label="执行结果"
-                        >{{ card.resultDisplay }}</pre
-                      >
+                      <div v-if="card.resultFields?.length" class="fc-expr-result is-end is-result-map">
+                        <trace-result-fields :fields="card.resultFields" />
+                      </div>
+                      <pre v-else class="fc-expr-result" :class="{ 'is-end': card.stepType === 'end' }"
+                        tabindex="0" aria-label="执行结果">{{ card.resultDisplay }}</pre>
                     </div>
                   </div>
                 </div>
@@ -607,7 +602,8 @@ import { scoreLevelTrace } from '@/utils/scorecardLevel'
 import ScorePreview from '@/components/rule/preview/ScorePreview.vue'
 import FieldValue from '@/components/rule/preview/FieldValue.vue'
 import RuntimeAssignment from '@/components/rule/preview/RuntimeAssignment.vue'
-import { readRuntimeWrite, displayValue } from '@/components/rule/preview/runtimeWrite'
+import TraceResultFields from '@/components/rule/preview/TraceResultFields.vue'
+import { readRuntimeWrite, isRuntimeSync, displayValue } from '@/components/rule/preview/runtimeWrite'
 import { decisionTableGraph, treeRoot } from '@/utils/previewGraph'
 import { graphExecution } from '@/utils/graphExecution'
 import { traceContentValue, traceResourceVersions } from '@/utils/contentReference'
@@ -670,7 +666,7 @@ export default {
     DecisionTreeTraceNode,
     RuleRows,
     ExternalCallTrace,
-    RuleCanvas, MatrixPreview, ScorePreview, RuntimeAssignment, FieldValue,
+    RuleCanvas, MatrixPreview, ScorePreview, RuntimeAssignment, TraceResultFields, FieldValue,
     ElIconFullScreen,
     ElIconClose,
     ElIconInfo,
@@ -760,14 +756,16 @@ export default {
       return path
     },
     visibleCards() {
+      // 保留引擎的完整调用和参数，时间线只展示一次相同的赋值。
+      const cards = this.flowCards.filter(card => !card.syncWrite).map((card, index) => ({ ...card, stepNo: index + 1 }))
       const choice = this.graphSelection
-      if (!choice) return this.flowCards
+      if (!choice) return cards
       const id = choice.snapshot.id
-      if (choice.kind === 'node') return this.flowCards.filter(card => card.nodeId === id)
-      if (this.decisionPath.predicates.has(id)) return this.flowCards.filter(card => card.edgeId === id)
+      if (choice.kind === 'node') return cards.filter(card => card.nodeId === id)
+      if (this.decisionPath.predicates.has(id)) return cards.filter(card => card.edgeId === id)
       // 默认路径没有自己的谓词，展示同一判断中使它成立的所有失败条件。
       const source = choice.snapshot.source ?? choice.snapshot.sourceNodeId
-      return choice.status === 'hit' ? this.flowCards.filter(card => card.nodeId === source && card.edgeId != null) : []
+      return choice.status === 'hit' ? cards.filter(card => card.nodeId === source && card.edgeId != null) : []
     },
     selectionSummary() {
       const choice = this.graphSelection
@@ -1790,15 +1788,20 @@ export default {
         }
       } else this._buildFlowCards(this._getStatements(), cards, stepNo)
       return cards.map(card => {
-        const write = card.stepType === 'function' && readRuntimeWrite(card.engineTrace)
-        return write ? { ...card, write, title: '写入' + (write.binding?.label || write.path), statusText: '赋值完成' } : card
+        const write = card.write
+        return write ? { ...card, title: '写入' + (write.operand.label || write.path), statusText: '赋值完成' } : card
       })
     },
     flowCards: function () {
       var cards = this.flowExecutionCards.slice()
       if (cards.length > 0 && !cards.at(-1).write && (!this.executionModel || cards.at(-1).targetVar === '_result')) {
+        const last = cards.at(-1)
+        const keys = this._collectTopLevelActionDataTargets(this.executedTasks.at(-1)?.actionData)
+        const fields = new Map(last.resultFields?.map(field => [field.code, field]))
+        const summary = keys.map(key => fields.get(key)).filter(Boolean)
         cards[cards.length - 1] = {
-          ...cards[cards.length - 1], stepType: 'end', title: '最终结果汇总',
+          ...last, resultFields: summary.length ? summary : last.resultFields,
+          stepType: 'end', title: '最终结果汇总',
           status: 'end', statusText: '流程结束',
         }
       }
@@ -3076,7 +3079,9 @@ export default {
         if (!s) continue
         if (s.type === 'DEFINE_FUNCTION' || s.type === 'DEFINE_MACRO') continue
         if (s.type === 'FUNCTION' || s.type === 'METHOD') {
-          funcCalls.push(this._traceFunctionCall(s))
+          const call = this._traceFunctionCall(s)
+          // 叶子已直接展示第一条赋值，其他字段的独立写入仍需保留。
+          if (assigns.length !== 1 || !isRuntimeSync(stmts[i - 1], call.write)) funcCalls.push(call)
         } else if (s.type === 'OPERATOR' && s.token === '=') {
           var ch = s.children || []
           var rhs = ch[1]
@@ -3090,6 +3095,10 @@ export default {
       }
       if (assigns.length === 0 && funcCalls.length === 0) {
         assigns = this._extractAssigns(node)
+      }
+      if (!assigns.length && funcCalls[0]?.write) {
+        const { write } = funcCalls.shift()
+        assigns.push({ varName: write.path, value: write.value, targetOperand: write.operand })
       }
       if (assigns.length > 0) {
         var varName = assigns[0].varName
@@ -3230,6 +3239,7 @@ export default {
           var seenNonAssign = false
           for (var j = 0; j < branchStmts.length; j++) {
             var bs = branchStmts[j]
+            if (!seenNonAssign && isRuntimeSync(branchStmts[j - 1], readRuntimeWrite(bs))) continue
             if (
               !seenNonAssign &&
               bs &&
@@ -3252,6 +3262,7 @@ export default {
           cards.push(this._decisionCard(cond, directActions, '', stepNo.n++))
           if (remainingStmts.length) this._buildFlowCards(remainingStmts, cards, stepNo)
         } else if (s.type === 'FUNCTION' || s.type === 'METHOD') {
+          const invocation = this._traceFunctionCall(s)
           var fnName = s.token || '?'
           var fnDisp = this.funcDisplayName(fnName)
           cards.push({
@@ -3260,11 +3271,12 @@ export default {
             title: '调用 ' + fnDisp,
             status: 'done',
             statusText: '调用完成',
-            ...this._traceFunctionCall(s),
+            ...invocation,
+            syncWrite: isRuntimeSync(stmts[i - 1], invocation.write),
             expression: this._formatFuncCallExpr(s),
             engineTrace: s,
             result: s.value,
-            resultDisplay: this._flowCardValueDisplay(null, s.value),
+            resultDisplay: this._flowCardValueDisplay(s.value),
           })
         } else if (s.type === 'OPERATOR' && s.token === '=') {
           var target = s.children && s.children[0] && s.children[0].token
@@ -3274,7 +3286,9 @@ export default {
             rhs && (rhs.type === 'FUNCTION' || rhs.type === 'METHOD')
           var call = rhsIsFunc ? rhs : this._findFuncCalls(rhs)[0]
           var simpleAssign = !call && this._isFlowSimpleAssignmentRhs(rhs)
-          var resultDisplay = this._flowCardValueDisplay(target, s.value)
+          const output = this.parsedOutput
+          const result = target === '_result' && output != null && !this._isTraceJsonRefStub(output) ? output : s.value
+          const resultFields = target === '_result' ? this._resultFields(result, cards) : null
           var card = {
             stepNo: stepNo.n++,
             stepType: call
@@ -3294,92 +3308,38 @@ export default {
             targetLabel: targetLabel,
             expression: target + ' = ' + this._formatExprReadable(rhs),
             engineTrace: s,
-            result: target === '_result' ? this.parsedOutput ?? s.value : s.value,
-            resultDisplay: resultDisplay,
+            result, resultFields,
+            resultDisplay: resultFields?.length ? undefined : this._flowCardValueDisplay(result),
           }
           if (call) Object.assign(card, this._traceFunctionCall(call))
           cards.push(card)
         }
       }
     },
-    /**
-     * 决策流步骤卡片右侧展示值：_result 优先用执行日志中的 outputResult（parsedOutput），避免 trace 里 Map 被序列化为 $ref 导致显示异常。
-     */
-    _flowCardValueDisplay: function (target, value) {
-      if (target === '_result') {
-        var po = this.parsedOutput
-        if (
-          po !== null &&
-          po !== undefined &&
-          typeof po === 'object' &&
-          !Array.isArray(po)
-        ) {
-          return this._formatFlowResultMapDisplay(po)
-        }
-        if (
-          value !== null &&
-          value !== undefined &&
-          typeof value === 'object' &&
-          !Array.isArray(value) &&
-          !this._isTraceJsonRefStub(value)
-        ) {
-          return this._formatFlowResultMapDisplay(value)
-        }
-        return '—'
+    // 只消费本次执行中保留的字段信息，旧记录用原始输出键和值补足展示。
+    _resultFields(result, cards) {
+      if (!result || typeof result !== 'object' || Array.isArray(result) || this._isTraceJsonRefStub(result)) return null
+      const bindings = new Map()
+      for (const { write } of cards) {
+        if (write?.binding) bindings.set(write.path, write.binding)
       }
-      if (
-        value !== null &&
-        value !== undefined &&
-        typeof value === 'object'
-      ) {
-        try {
-          return JSON.stringify(value, null, 2)
-        } catch (e) {
-          return String(value)
-        }
-      }
-      return this._fv(value)
+      return Object.entries(result).map(([code, value]) => {
+        const recorded = bindings.get(code) || this.traceVariablesByCode.get(code)
+        const operand = recorded
+          ? { ...recorded, valueType: recorded.valueType || recordedValueType(value) }
+          : traceContentValue({ token: code, value }, this.varMap)
+        return { code, operand, text: value === '' ? '""' : this._displayVal(value) }
+      })
+    },
+    _flowCardValueDisplay(value) {
+      if (this._isTraceJsonRefStub(value)) return '—'
+      return value && typeof value === 'object' ? JSON.stringify(value, null, 2) : this._fv(value)
     },
     /**
      * 追踪 JSON 中是否为 JSON Pointer 风格的 $ref 占位（无法直接当 Map 展示）。
      */
     _isTraceJsonRefStub: function (v) {
       return !!(v && typeof v === 'object' && typeof v.$ref === 'string')
-    },
-    /**
-     * 是否按「最后一个 task 节点」过滤决策流多键输出（需有 nodes/edges 模型）。
-     */
-    _shouldSummarizeFlowByLastTask: function () {
-      var mt = this.modelType || this.effectiveType
-      if (mt !== 'FLOW' && mt !== 'SCRIPT') return false
-      return !!(this.modelData && this.modelData.nodes && this.modelData.edges)
-    },
-    /**
-     * 将引擎返回的 Map 按「中文名：值」逐行展示，仅含最后一个 task 顶层动作对应的变量（可映射时）。
-     */
-    _formatFlowResultMapDisplay: function (obj) {
-      if (!obj || typeof obj !== 'object' || Array.isArray(obj))
-        return this._fv(obj)
-      var filterKeys = this._shouldSummarizeFlowByLastTask()
-        ? this._flowLastTaskOutputVarCodes()
-        : []
-      var keysToShow =
-        filterKeys && filterKeys.length > 0
-          ? filterKeys.filter(function (k) {
-              return Object.prototype.hasOwnProperty.call(obj, k)
-            })
-          : Object.keys(obj)
-      if (keysToShow.length === 0) keysToShow = Object.keys(obj)
-      var self = this
-      return keysToShow
-        .map(function (k) {
-          var lab = self.varMap[k] || k
-          return lab + ':' + self._displayVal(obj[k])
-        })
-        .join('\n')
-    },
-    _flowLastTaskOutputVarCodes() {
-      return this._collectTopLevelActionDataTargets(this.executedTasks.at(-1)?.actionData)
     },
     /**
      * 仅收集 actionData 数组顶层块中的赋值目标（不进入 if-block / switch-block / foreach 内部）。
@@ -3626,8 +3586,10 @@ export default {
         targetOperand: traceContentValue({ ...target, value, valueType }, this.varMap) }
     },
     _traceFunctionCall(node) {
+      const write = readRuntimeWrite(node)
+      if (write) write.operand = write.binding || traceContentValue({ token: write.path, value: write.value }, this.varMap)
       return {
-        write: readRuntimeWrite(node),
+        write,
         functionReference: traceContentValue(node, this.varMap, this.effectiveFunctionNameMap),
         funcArgs: this._buildFuncArgs(node),
       }
@@ -4537,7 +4499,9 @@ export default {
 }
 .fc-expr-row--result-only .fc-expr-result.is-result-map {
   text-align: left;
-  font-weight: 600;
+  white-space: normal;
+  max-height: none;
+  font-family: inherit;
 }
 .mv-tree {
   padding: 12px 0;

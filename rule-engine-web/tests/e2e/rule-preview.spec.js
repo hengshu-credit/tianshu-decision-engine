@@ -247,6 +247,56 @@ for (const type of ['TABLE','RULE_SET','FLOW','TREE','SCORE','SCORE_ADV','CROSS'
   })
 }
 
+for (const type of ['FLOW', 'TREE']) {
+  test(type + ' 结果字段与赋值只显示一次业务结果', async ({ page }, info) => {
+    const data = createOperationsApiData()
+    const row = data.get('/api/rule/log/list').records[0]
+    const frame = structuredClone(traceFrame(type))
+    const flow = type === 'FLOW'
+    const longCode = 'review.' + 'riskLevel'.repeat(30)
+    const output = flow ? { limit: 30000, grade: null, pass: false, count: 0, [longCode]: '完整值'.repeat(70) }
+      : { decision: '通过' }
+    if (!flow) {
+      const body = frame.expressionTrace[0].children[1].children[0].children[1]
+      body.children.push({ type: 'FUNCTION', token: 'setRuntimeValue', value: '通过', evaluated: true,
+        children: [{ type: 'VALUE', value: 'decision', evaluated: true }, body.children[0].children[0]] })
+    }
+    Object.assign(row, { modelType: type, traceInfo: JSON.stringify(frame), outputResult: JSON.stringify(output) })
+    const harness = await install(page, data)
+    await page.setViewportSize({ width: 1600, height: 940 })
+    await page.goto(origin + '/#/log')
+    await page.getByRole('row').filter({ hasText: row.traceId }).getByRole('button', { name: '详情' }).click()
+    await page.getByRole('tab', { name: '表达式追踪树' }).click()
+    const area = page.locator('.rule-trace-expression').first()
+    const canvas = area.locator('.flow-trace-canvas')
+    if (flow) {
+      const summary = area.locator('.fc-expr-row--result-only .trace-results')
+      await expect(summary.locator('[data-content-part="code"]')).toHaveText(Object.keys(output))
+      await expect(summary.locator('[data-content-part="name"]').first()).toHaveText('授信额度')
+      await expect(summary.locator('[data-content-part="version"]').first()).toHaveText('v2')
+      await expect(summary.locator('.result-value')).toHaveText(['30000', '空', '否', '0', output[longCode]])
+      await summary.screenshot({ path: info.outputPath('result-fields.png') })
+      await canvas.locator('.lf-node').filter({ hasText: '返回' }).click()
+      const detail = area.locator('.flow-trace-detail .trace-results')
+      await expect(detail.locator('[data-content-part="code"]')).toHaveText(Object.keys(output))
+      await page.setViewportSize({ width: 760, height: 840 })
+      for (const result of [summary, detail]) {
+        await expect.poll(() => result.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1)
+      }
+    } else {
+      const branch = area.locator('.dtt-leaf--hit')
+      await expect(branch.locator('[data-content-part="code"]')).toHaveText('decision')
+      await expect(branch.locator('.dtt-leaf-val')).toHaveText('通过')
+      await expect(area.locator('.mv-tree .runtime-write')).toHaveCount(0)
+      await canvas.locator('.lf-node').filter({ hasText: '准入通过' }).click()
+      await expect(area.locator('.fc-step')).toHaveCount(1)
+      await expect(area.locator('.fc-step')).toContainText('通过')
+      await expect(area.locator('.runtime-write')).toHaveCount(0)
+    }
+    harness.assertClean()
+  })
+}
+
 test('深色执行图按实际条件走默认分支，选择其他连线、重排和取消都保持路径', async ({ page }) => {
   await page.addInitScript(theme => localStorage.setItem('tianshu-ui-theme-v1', JSON.stringify(theme)),
     { ...DEFAULT_THEME_CONFIG, colorScheme: 'DARK' })

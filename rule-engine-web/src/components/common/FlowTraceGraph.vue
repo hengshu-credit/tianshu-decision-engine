@@ -113,7 +113,8 @@
             </div>
             <div v-if="selected.execution.resultDisplay !== undefined || selected.execution.result !== undefined" class="flow-trace-detail__section">
               <div class="flow-trace-detail__label">执行结果</div>
-              <pre tabindex="0">{{ selected.execution.result !== undefined ? displayValue(selected.execution.result) : selected.execution.resultDisplay }}</pre>
+              <trace-result-fields v-if="selected.execution.resultFields?.length" :fields="selected.execution.resultFields" />
+              <pre v-else tabindex="0">{{ selected.execution.result !== undefined ? displayValue(selected.execution.result) : selected.execution.resultDisplay }}</pre>
             </div>
             <div v-if="selected.execution.actions && selected.execution.actions.length" class="flow-trace-detail__section">
               <div class="flow-trace-detail__label">动作赋值</div>
@@ -169,6 +170,7 @@ import canvasInteraction from '@/components/flow/canvasInteraction'
 import { alignedPositions } from '@/utils/canvasAlignment'
 import { changeLabels, changeTone } from '@/components/rule/preview/previewChanges'
 import RuntimeAssignment from '@/components/rule/preview/RuntimeAssignment.vue'
+import TraceResultFields from '@/components/rule/preview/TraceResultFields.vue'
 import GraphConfig from '@/components/rule/preview/GraphConfig.vue'
 import { layoutArchivedSample } from '@/components/flow/archivedSampleLayout'
 import { layoutGraphByAnchors } from '@/components/flow/flowDesignerGraph'
@@ -221,7 +223,7 @@ function snapshotElements(model, key) {
 }
 
 export default {
-  components: { GraphToolbar, CanvasBackgroundSettings, RuntimeAssignment, GraphConfig, ContentReference, AsyncState },
+  components: { GraphToolbar, CanvasBackgroundSettings, RuntimeAssignment, TraceResultFields, GraphConfig, ContentReference, AsyncState },
   name: 'FlowTraceGraph',
   props: {
     modelData: { type: Object, default: null },

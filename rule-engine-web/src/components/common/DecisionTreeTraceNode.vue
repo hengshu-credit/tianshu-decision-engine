@@ -68,7 +68,7 @@
               class="dtt-func-item"
               :class="{ 'dtt-func-item--hit': child.status === 'hit' }"
             >
-              <runtime-assignment v-if="fc.write" :write="fc.write" />
+              <runtime-assignment v-if="fc.write" :write="fc.write" compact />
               <template v-else>
               <span class="dtt-func-icon">ƒ</span>
               <content-reference mode="trace" :value="fc.functionReference" />
@@ -353,6 +353,8 @@ export default {
   margin-left: 4px;
 }
 .dtt-func-item {
+  max-width: 100%;
+  box-sizing: border-box;
   display: inline-flex;
   align-items: center;
   gap: 4px;

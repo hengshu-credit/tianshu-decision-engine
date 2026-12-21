@@ -10,6 +10,8 @@ function mountTraceTree(propsData) {
       'trace-node': true,
       'rule-rows': false,
       'runtime-assignment': false,
+      'trace-result-fields': false,
+      'content-reference': false,
       'decision-tree-trace-node': true,
       'rule-set-condition-trace-node': {
         name: 'RuleSetConditionTraceNode',
@@ -610,7 +612,40 @@ describe('TraceTree', () => {
     expect(wrapper.findAll('.fc-expr-result')[2].text()).toBe('false')
     const final = wrapper.find('.fc-expr-row--result-only')
     expect(final.find('.fc-expr-panel').exists()).toBe(false)
-    expect(final.find('.fc-expr-result').text()).toBe('decision:REJECT')
+    expect(final.get('.fc-expr-result [data-content-part="code"]').text()).toBe('decision')
+    expect(final.get('.fc-expr-result .result-value').text()).toBe('REJECT')
+    wrapper.unmount()
+  })
+
+  test('最终结果按执行输出渲染内容字段，保留版本、空值和复合值', () => {
+    const output = { grade: null, rate: 0, pass: false, comment: '', detail: { list: [1, 2] } }
+    const grade = assignNode('grade', null)
+    Object.assign(grade.children[0], { refId: '31', refType: 'VARIABLE', valueType: 'STRING', resolvedVersion: 4 })
+    const wrapper = mountTraceTree({ modelType: 'FLOW', varMap: { grade: '申请评级', rate: '定价' },
+      traceInfo: JSON.stringify([grade, assignNode('_result', { stale: 9 })]), outputResult: JSON.stringify(output) })
+    const result = wrapper.get('.fc-expr-row--result-only')
+    expect(result.findAll('[data-content-part="code"]').map(el => el.text())).toEqual(Object.keys(output))
+    expect(result.get('[data-content-part="name"]').text()).toBe('申请评级')
+    expect(result.get('[data-content-part="version"]').text()).toBe('v4')
+    expect(result.findAll('.result-value').map(el => el.text())).toEqual(['空', '0', '否', '""', '{"list":[1,2]}'])
+    expect(result.text()).not.toContain('stale')
+    wrapper.unmount()
+  })
+
+  test('决策树和流程明细合并赋值后的同值同步，保留不同值与单独写入', () => {
+    const write = (value, path = 'priced_rate') => ({ type: 'FUNCTION', token: 'setRuntimeValue', evaluated: true,
+      value, children: [valueNode(path), variableNode(path, value)] })
+    const steps = [assignNode('priced_rate', 20), write(20), write(21), write(0, 'fee')]
+    const wrapper = mountTraceTree({ modelType: 'FLOW', varMap: { priced_rate: '定价利率', fee: '费用' },
+      traceInfo: JSON.stringify(steps) })
+    const leaf = wrapper.vm._treeLeaf({ type: 'BLOCK', children: steps })
+    expect(leaf.resultVar).toBe('priced_rate')
+    expect(leaf.funcCalls.map(call => call.write.value)).toEqual([21, 0])
+    expect(wrapper.vm.visibleCards.map(card => [card.stepNo, card.result])).toEqual([[1, 20], [2, 21], [3, 0]])
+    const only = wrapper.vm._treeLeaf({ type: 'BLOCK', children: [write(0, 'fee')] })
+    expect(only).toMatchObject({ resultVar: 'fee', label: '0', funcCalls: null })
+    expect(wrapper.get('.write-value [data-content-part="name"]').text()).toBe('定价利率')
+    expect(wrapper.find('.write-hint').exists()).toBe(false)
     wrapper.unmount()
   })
 

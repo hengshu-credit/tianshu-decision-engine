@@ -15,6 +15,19 @@ export function readRuntimeWrite(node) {
     invocation: 'setRuntimeValue(' + JSON.stringify(path.value) + ', ' + JSON.stringify(value) + ')' }
 }
 
+// 编译器在赋值后直接读取同一变量同步上下文。仅折叠相邻、已执行、目标和值都一致的同步。
+export function isRuntimeSync(previous, write) {
+  if (!write || previous?.type !== 'OPERATOR' || previous.token !== '=' || previous.evaluated === false) return false
+  const target = previous.children?.[0]
+  const argument = write.trace.children[1]
+  if (target?.token !== write.path || argument.token !== write.path ||
+      !['VARIABLE', 'FIELD'].includes(argument.type)) return false
+  const rhs = previous.children?.[1]
+  const value = previous.value !== undefined ? previous.value : rhs?.token === 'null' ? null : rhs?.value
+  return Object.is(value, write.value) || (value != null && typeof value === 'object' &&
+    JSON.stringify(value) === JSON.stringify(write.value))
+}
+
 export function displayValue(value) {
   if (value === undefined) return '未记录'
   if (value === null) return 'null'
