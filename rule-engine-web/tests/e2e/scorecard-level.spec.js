@@ -97,4 +97,55 @@ for (const [route, id, prefix] of [['score', 106, 'sc'], ['score-adv', 108, 'asc
     expect(saved[1].thresholds).toHaveLength(1)
     assertClean()
   })
+
+  test(`${route} 负数、数值内容、无穷边界和空值判断按配置保存重载`, async ({ page }) => {
+    const apiData = createDesignerApiData()
+    apiData.get('/api/rule/variable/project/1').push({ id: 27, varCode: 'incomeText', varLabel: '说明', varType: 'STRING', varSource: 'INPUT' })
+    const base = `/api/rule/definition/${id}`
+    let draft = { id: 9003, definitionId: id, revisionNo: 1, state: 'DRAFT', lockVersion: 0,
+      modelJson: JSON.stringify({ resultVar: { varCode: 'score' }, levelVar: { varCode: 'grade' },
+        thresholds: [{ min: 0, max: 50, result: '低' }, { min: 50, max: 100, result: '高' }] }) }
+    apiData.set(`${base}/revisions`, () => [draft])
+    apiData.set(`${base}/revisions/9003`, () => draft)
+    apiData.set(`POST ${base}/designer/drafts`, ({ request }) => {
+      draft = { ...draft, lockVersion: draft.lockVersion + 1, modelJson: request.postDataJSON().modelJson }
+      return { revision: draft, compileSuccess: true, issues: [] }
+    })
+    const { assertClean } = await installDistRoutes(page, { apiData })
+    await page.goto(`http://tianshu.local/index.html#/designer/${route}/${id}?sourceType=REVISION&sourceId=9003`)
+    const rows = page.locator('.threshold-item')
+    const select = async (name, option) => {
+      await rows.locator('.el-select__wrapper').filter({ has: page.getByRole('combobox', { name, exact: true }) }).click()
+      const list = await rows.getByRole('combobox', { name, exact: true }).getAttribute('aria-controls')
+      await page.locator('#' + list).getByRole('option', { name: option, exact: true }).click()
+    }
+    await page.getByRole('spinbutton', { name: '等级 1 最小分数' }).fill('-10')
+    await select('等级 1 上界类型', '内容')
+    await rows.first().getByPlaceholder('选择上界数值').click()
+    const picker = page.getByRole('dialog', { name: '内容选择器', exact: true })
+    await picker.getByRole('textbox', { name: '搜索内容名称或编码' }).fill('income')
+    await expect(picker.getByRole('row', { name: /说明.*incomeText/ })).toHaveCount(0)
+    await picker.getByRole('row', { name: /收入.*income/ }).dblclick()
+    await page.getByRole('button', { name: '等级 1 上界开区间' }).click()
+    await page.getByRole('button', { name: '等级 2 下界闭区间' }).click()
+    await select('等级 2 上界类型', '正无穷')
+    await page.getByRole('button', { name: '添加等级', exact: true }).click()
+    await select('等级 3 判断方式', '为空')
+    await page.getByRole('button', { name: '保存', exact: true }).click()
+    await page.locator('[data-action="confirm-save"]').click()
+    await expect.poll(() => draft.lockVersion).toBe(1)
+    const levels = JSON.parse(draft.modelJson).thresholds
+    expect(levels[0]).toMatchObject({ min: -10, maxOperand: { refId: 2, refType: 'VARIABLE', valueType: 'NUMBER' }, rangeBoundary: '[]' })
+    expect(levels[1]).toMatchObject({ rangeBoundary: '()', maxInfinite: true })
+    expect(levels[2].operator).toBe('is_null')
+    await page.reload()
+    await expect(rows.first().getByPlaceholder('选择上界数值')).toHaveValue(/income/)
+    await expect(page.getByRole('button', { name: '等级 2 上界开区间' })).toBeDisabled()
+    await expect(rows.nth(2).getByPlaceholder('默认判断总分，可选数值内容')).toBeVisible()
+    for (const width of [1366, 390]) {
+      await page.setViewportSize({ width, height: 900 })
+      await expect.poll(() => page.locator('.threshold-list').evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1)
+    }
+    assertClean()
+  })
 }

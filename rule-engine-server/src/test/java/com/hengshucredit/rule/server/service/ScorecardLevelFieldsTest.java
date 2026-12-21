@@ -10,6 +10,25 @@ import static org.junit.Assert.*;
 
 public class ScorecardLevelFieldsTest {
     @Test
+    public void bothDesignersExposeNumericBoundInputsByIdOnlyWhenGrading() {
+        var analyzer = new RuleFieldAnalyzer();
+        for (String type : List.of("SCORE", "SCORE_ADV")) {
+            var model = JSON.parseObject("""
+                    {"resultVar":{"varCode":"score"},"levelVar":{"varCode":"grade"},"thresholds":[
+                    {"operator":"is_null","nullOperand":{"kind":"REFERENCE","refType":"VARIABLE","refId":4,"code":"absent","valueType":"NUMBER"}},
+                    {"minOperand":{"kind":"REFERENCE","refType":"VARIABLE","refId":5,"code":"floorValue","valueType":"NUMBER"},
+                     "maxOperand":{"kind":"REFERENCE","refType":"VARIABLE","refId":6,"code":"ceilingValue","valueType":"NUMBER"}}]}
+                    """);
+            var inputs = analyzer.extractDirectModelInputFields(model.toJSONString(), type);
+            assertEquals(List.of(4L,5L,6L),inputs.stream().map(f -> f.getVarId()).toList());
+            assertEquals(java.util.Set.of("absent","floorValue","ceilingValue"),
+                    new RuleModelVarParser().parse(model.toJSONString(),type).getInputCodes());
+            model.remove("levelVar");
+            assertTrue(analyzer.extractDirectModelInputFields(model.toJSONString(), type).isEmpty());
+        }
+    }
+
+    @Test
     public void optionalLevelIsAnOutputWithIdentityAndItsValueIsAnInputOnlyWhenEnabled() {
         RuleFieldAnalyzer analyzer = new RuleFieldAnalyzer();
         for (String type : List.of("SCORE", "SCORE_ADV")) {

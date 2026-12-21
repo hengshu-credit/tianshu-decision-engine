@@ -473,7 +473,7 @@ public class RuleModelVarParser {
         else if (target.getString("varCode") != null) result.getOutputCodes().add(target.getString("varCode"));
         JSONArray thresholds = model.getJSONArray("thresholds");
         for (int i = 0; i < thresholds.size(); i++) {
-            OperandDependencyCollector.collect(thresholds.getJSONObject(i).getJSONObject("resultOperand"), result.getInputCodes());
+            OperandDependencyCollector.collectThreshold(thresholds.getJSONObject(i), result.getInputCodes());
         }
     }
 

@@ -81,7 +81,7 @@
           <span class="base-config-label">初始分数</span>
           <el-input-number
             v-model="model.initialScore"
-            :min="0"
+            :min="-10000"
             :max="10000"
             size="small"
             style="width: 130px"
@@ -468,6 +468,10 @@
       </div>
       <score-threshold-editor
         :thresholds="model.thresholds"
+        :vars="varPickerOptions"
+        :selected-vars="selectedVarPickerOptions"
+        :functions="projectFunctions"
+        @change="changeThreshold"
         @change-min="(threshold, value) => threshold.min = value"
         @change-max="(threshold, value) => threshold.max = value"
         @remove="index => model.thresholds.splice(index, 1)"
@@ -533,7 +537,7 @@ import {
 } from '@element-plus/icons-vue'
 import varPickerMixin from '@/mixins/varPickerMixin'
 import ruleDraftMixin from '@/mixins/ruleDraftMixin'
-import { levelVarFromOperand, normalizeScorecardLevelVar } from '@/utils/scorecardLevel'
+import { addThresholdInputs, changeThreshold, levelVarFromOperand, nextThreshold, normalizeScorecardLevelVar, thresholdOperandKeys } from '@/utils/scorecardLevel'
 import OperandPicker from '@/components/common/OperandPicker.vue'
 import ScriptPanel from '@/components/common/ScriptPanel.vue'
 import DesignerTestDialog from '@/components/common/DesignerTestDialog.vue'
@@ -654,6 +658,7 @@ export default {
     this.loadContent()
   },
   methods: {
+    changeThreshold,
     normalizeEnumConditions() {
       ;(this.model.dimensionGroups || []).forEach(group => (group.dimensions || []).forEach(dim =>
         (dim.rules || []).forEach(rule => (rule.conditions || []).forEach(condition => {
@@ -693,6 +698,7 @@ export default {
           })
         })
       })
+      ;(this.model.thresholds || []).forEach(row => thresholdOperandKeys.forEach(key => add(row[key])))
       return items
     },
     async loadContent() {
@@ -892,6 +898,13 @@ export default {
         const level = syncOperandReference(this.model.levelVar.operand, this.varPickerOptions)
         if (level.changed) this.setLevelOperand(level.operand)
       }
+      ;(this.model.thresholds || []).forEach(row => thresholdOperandKeys.forEach(key => {
+        if (!row[key]) return
+        const result = syncOperandReference(row[key], this.varPickerOptions)
+        if (!result.changed) return
+        if (key === 'resultOperand') this.setThresholdOperand(row, result.operand)
+        else row[key] = result.operand
+      }))
       ;(this.model.dimensionGroups || []).forEach((group) =>
         (group.dimensions || []).forEach((dim) => {
           sync(dim, 'operand')
@@ -968,11 +981,8 @@ export default {
       })
     },
     addThreshold() {
-      const last = this.model.thresholds[this.model.thresholds.length - 1]
-      const min = last ? last.max : 0
       this.model.thresholds.push({
-        min,
-        max: min + 50,
+        ...nextThreshold(this.model.thresholds),
         result: '',
         resultOperand: createLiteralOperand('', 'STRING'),
       })
@@ -1031,6 +1041,7 @@ export default {
     },
     buildTestParamsTemplate() {
       const codes = new Set()
+      addThresholdInputs(this.model, codes)
       const groups = this.model.dimensionGroups || []
       groups.forEach((group) => {
         const dimensions = group.dimensions || []

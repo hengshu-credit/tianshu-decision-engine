@@ -3,6 +3,10 @@ package com.hengshucredit.rule.core.compiler;
 import com.alibaba.fastjson.JSONArray;
 import com.alibaba.fastjson.JSONObject;
 
+import java.math.BigDecimal;
+import java.util.Locale;
+import java.util.StringJoiner;
+
 /** 两类评分卡共用的可选等级赋值，未配置目标或区间时不产生隐式输出。 */
 public final class ScorecardLevelCompiler {
     /**
@@ -44,7 +48,7 @@ public final class ScorecardLevelCompiler {
     }
 
     /**
-     * 追加左闭右开的等级匹配分支，未命中时等级为“未知”。等级字段必须可写且与总分字段分开。
+     * 按配置顺序追加等级匹配分支，未命中时等级为“未知”。等级字段必须可写且与总分字段分开。
      *
      * @param script 接收生成代码的脚本缓冲区
      * @param model 含等级阈值及可选输出字段的评分卡模型
@@ -78,11 +82,14 @@ public final class ScorecardLevelCompiler {
         }
         if (scoreVar.equals(levelVar)) throw new IllegalArgumentException("评分赋值字段与等级赋值字段不能相同");
         script.append("\n// ---- 等级判定 ----\n").append(levelVar).append(" = \"未知\";\n");
+        StringBuilder reserved = new StringBuilder(model.toJSONString());
+        if (context != null) reserved.append(context.getReservedScriptExpressions());
+        String prefix = "_scoreBound";
+        while (reserved.indexOf(prefix) >= 0) prefix += "_";
         for (int i = 0; i < thresholds.size(); i++) {
             JSONObject threshold = thresholds.getJSONObject(i);
             script.append(i == 0 ? "if (" : " else if (")
-                    .append(scoreVar).append(" >= ").append(threshold.getDoubleValue("min"))
-                    .append(" && ").append(scoreVar).append(" < ").append(threshold.getDoubleValue("max"))
+                    .append(condition(threshold, scoreVar, context, prefix + i, i + 1))
                     .append(") {\n    ").append(levelVar).append(" = ");
             JSONObject value = threshold.getJSONObject("resultOperand");
             script.append(value != null ? OperandCompiler.compile(value, context)
@@ -91,6 +98,66 @@ public final class ScorecardLevelCompiler {
         }
         script.append("\n");
         return levelVar;
+    }
+
+    /** 为空和不为空默认检查总分，也可以检查选择的数值内容。旧区间默认左闭右开。 */
+    private static String condition(JSONObject row, String score, VarContext context, String temp, int index) {
+        String operator = row.getString("operator");
+        if ("is_null".equals(operator) || "not_null".equals(operator)) {
+            JSONObject operand = row.getJSONObject("nullOperand");
+            String subject = operand == null ? score : numericExpression(operand, context, index);
+            return "(" + subject + ")" + ("is_null".equals(operator) ? " == null" : " != null");
+        }
+        String boundary = row.getString("rangeBoundary");
+        if (boundary == null) boundary = "[)";
+        StringJoiner parts = new StringJoiner(" && ");
+        parts.add(score + " != null");
+        for (String side : new String[]{"min", "max"}) {
+            if (row.getBooleanValue(side + "Infinite")) continue;
+            boolean lower = "min".equals(side);
+            String comparison = lower ? (boundary.startsWith("[") ? " >= " : " > ")
+                    : (boundary.endsWith("]") ? " <= " : " < ");
+            JSONObject operand = row.getJSONObject(side + "Operand");
+            String expression = operand == null ? decimalLiteral(row.getString(side))
+                    : numericExpression(operand, context, index);
+            // 对动态端点只求值一次，短路时不会调用后续档位的表达式。空值不能当作无穷。
+            if (operand != null && !"LITERAL".equals(operand.getString("kind"))) {
+                String local = temp + "_" + side;
+                parts.add("(" + local + " = " + expression + ") != null");
+                expression = local;
+            }
+            parts.add(score + comparison + expression);
+        }
+        return parts.toString();
+    }
+
+    private static String numericExpression(JSONObject operand, VarContext context, int index) {
+        String type = operand.getString("CAST".equals(operand.getString("kind")) ? "targetType" : "valueType");
+        if (type == null || !OperandCompiler.isNumberType(type.trim().toUpperCase(Locale.ROOT))) {
+            throw new IllegalArgumentException("第 " + index + " 个等级条件只能选择数值类型的内容");
+        }
+        if ("LITERAL".equals(operand.getString("kind"))) return decimalLiteral(operand.getString("value"));
+        return OperandCompiler.compile(operand, context);
+    }
+
+    /** 在十进制下合并权重，带小数的贡献也按十进制累计，避免边界误分档。 */
+    static String weightedLiteral(double left, double right) {
+        BigDecimal product = BigDecimal.valueOf(left).multiply(BigDecimal.valueOf(right)).stripTrailingZeros();
+        if (!Double.isFinite(product.doubleValue())) throw new IllegalArgumentException("加权分值超出数值范围");
+        if (product.scale() <= 0) return product.toPlainString() + ".0";
+        return product.toPlainString();
+    }
+
+    static String accumulate(String score, String contribution) {
+        return contribution.endsWith(".0") ? score + " + " + contribution
+                : "numAdd(" + score + ", " + contribution + ")";
+    }
+
+    private static String decimalLiteral(String value) {
+        if (value == null || value.isBlank()) throw new IllegalArgumentException("等级条件缺少数值");
+        BigDecimal number = new BigDecimal(value.trim());
+        if (!Double.isFinite(number.doubleValue())) throw new IllegalArgumentException("等级条件必须是有限数值");
+        return "toNumberValue(" + ActionOperandCompiler.quoteString(number.toString()) + ")";
     }
 
     /**

@@ -2,7 +2,7 @@
   <div class="score-preview">
     <div class="score-headline">
       <span class="base" :class="{ changed: baseChanged }">基础分 <b>{{ initialScore }}</b></span>
-      <span class="counts"><template v-if="advanced">{{ definitionModel.dimensionGroups.length }} 个维度组 · </template>{{ rows.length }} 个评分项</span>
+      <span class="counts"><template v-if="advanced">{{ definitionModel.dimensionGroups?.length || 0 }} 个维度组 · </template>{{ rows.length }} 个评分项</span>
       <span v-if="resultField" class="target" :class="{ changed: targetChanged }">结果字段 <content-reference :value="resultField" wrap /></span>
       <span v-if="running && verified" class="hit-count">命中 {{ hitCount }} 项</span>
       <span v-if="running" class="total">最终得分 <b>{{ displayScore(total) ?? '未记录' }}</b></span>
@@ -65,9 +65,19 @@
           </tr>
           <tr v-if="!rows.length"><td :colspan="(advanced ? 7 : 4) + (running ? 3 : 0)">暂无评分项</td></tr>
         </tbody>
-        <tfoot v-if="resultRow"><tr><th :colspan="advanced ? 9 : 6">{{ resultRow.dimension }}</th><td>{{ resultRow.subtotalDisplay }}</td></tr></tfoot>
+        <tfoot v-if="resultRow && !levelRows.length"><tr><th :colspan="advanced ? 9 : 6">{{ resultRow.dimension }}</th><td>{{ resultRow.subtotalDisplay }}</td></tr></tfoot>
       </table>
     </div>
+    <section v-if="levelRows.length" class="level-summary" aria-label="等级判定">
+      <h4>等级判定 <span v-if="!levelCode">未启用</span>
+        <span v-else>{{ levelCode }}<template v-if="running"> · {{ output?.[levelCode] ?? resultRow?.subtotalDisplay ?? '未记录' }}</template></span>
+      </h4>
+      <div v-for="(row, index) in levelRows" :key="index" class="level-line" :class="row.status">
+        <span>{{ index + 1 }}</span><span>{{ row.condition }}</span><span>→ {{ row.result }}</span>
+        <span v-if="running && levelCode">{{ row.actual }}</span>
+        <strong v-if="running && levelCode">{{ stateLabels[row.status] }}</strong>
+      </div>
+    </section>
     <div class="score-note">
       <span v-if="advanced">组得分 = 组权重 × 各维度（原始分 × 维度权重）之和。每个维度按顺序取首个满足项，全部未命中计 0 分。</span>
       <span v-else>加权分 = 原始分 × 权重。仅命中项计入总分。</span>
@@ -118,6 +128,7 @@
 import ContentReference from '@/components/common/ContentReference.vue'
 import { formatConditionTreeDescription } from '@/utils/expressionDisplay'
 import { findConditionOperator } from '@/constants/conditionOperators'
+import { thresholdCondition, normalizeScorecardLevelVar } from '@/utils/scorecardLevel'
 import { operandDisplay } from '@/utils/operand'
 import { scoreComparison, scoreTerms, verifiedTotal } from './scoreFormula'
 
@@ -142,6 +153,7 @@ export default {
   components: { ContentReference },
   props: {
     modelType: String, definitionModel: Object, running: Boolean, settings: Object,
+    levelTrace: { type: Array, default: () => [] },
     records: { type: Array, default: () => [] }, lanes: { type: Array, default: () => [] }, side: String, output: { default: null },
   },
   computed: {
@@ -154,11 +166,23 @@ export default {
     resultName() { return this.resultField?.code || this.resultField?.varCode || '总分' },
     terms() { return scoreTerms(this.rows, this.advanced, this.running) },
     visibleTerms() { return this.terms.filter(term => term.dimensions.length) },
+    levelCode() {
+      const field = normalizeScorecardLevelVar(this.definitionModel)
+      return field.operand?.code || field.varCode
+    },
+    levelRows() {
+      return (this.definitionModel.thresholds || []).map((row, index) => ({
+        condition: thresholdCondition(row),
+        result: row.resultOperand ? operandDisplay(row.resultOperand) : row.result ?? '未配置',
+        status: this.running ? 'missing' : '',
+        ...this.levelTrace[index],
+      }))
+    },
     resultRow() { return this.records.find(row => row.isResult) },
     stateLabels() { return { hit: '✓ 命中', miss: '未命中', skipped: '— 跳过', missing: '未记录' } },
     total() {
       const code = this.resultField?.code ?? this.resultField?.varCode
-      return (code && this.output?.[code]) ?? this.rows.at(-1)?.subtotal
+      return (code && this.output?.[code]) ?? (this.rows.length ? this.rows.at(-1)?.subtotal : this.records.find(row => row.initial)?.score)
     },
     rows() {
       const model = this.definitionModel
@@ -266,6 +290,13 @@ export default {
 </script>
 
 <style scoped>
+.level-summary { margin: 12px 0; border: 1px solid var(--tianshu-border-subtle); border-radius: 6px; }
+.level-summary h4 { margin: 0; padding: 10px 12px; background: var(--tianshu-bg-soft); }
+.level-summary h4 span { margin-left: 12px; color: var(--tianshu-primary-text); }
+.level-line { display: grid; grid-template-columns: 24px 2fr 1fr 1fr auto; align-items: center; gap: 8px; padding: 8px 12px; overflow-wrap: anywhere; border-top: 1px solid var(--tianshu-border-subtle); }
+.level-line.hit { color: var(--tianshu-success-text); background: var(--tianshu-success-bg); }
+.level-line.skipped { color: var(--tianshu-text-tertiary); }
+@media (max-width: 720px) { .level-line { display: flex; flex-wrap: wrap; } }
 .score-preview { min-width: 0; max-width: 1520px; margin: 12px auto; font-size: 13px; }
 .score-headline { padding: 12px 16px; border: 1px solid var(--tianshu-border-subtle); border-bottom: 0; border-radius: 6px 6px 0 0; background: var(--tianshu-bg-soft); }
 .score-headline .counts { font-size: 12px; }

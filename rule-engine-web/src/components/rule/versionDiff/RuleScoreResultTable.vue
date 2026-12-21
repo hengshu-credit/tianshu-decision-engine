@@ -85,7 +85,7 @@ export default {
       const rows = []
       const node = lane && lane[this.side]
       const condition = sectionKey === 'thresholds'
-        ? this.combinedFields(lane, ['min', 'max'], '—')
+        ? this.fieldCell(lane, 'condition', '—')
         : this.conditionCell(lane)
       const result = sectionKey === 'thresholds'
         ? this.fieldCell(lane, 'result', '—')
@@ -117,13 +117,6 @@ export default {
       return {
         text: [left.text, operator.text, right.text].filter(Boolean).join(' ') || '未配置',
         status: statuses.find(status => status !== 'unchanged') || 'unchanged',
-      }
-    },
-    combinedFields(lane, keys, fallback) {
-      const cells = keys.map(key => this.fieldCell(lane, key, fallback))
-      return {
-        text: cells.map(cell => cell.text).join(' / '),
-        status: cells.find(cell => cell.status !== 'unchanged')?.status || 'unchanged',
       }
     },
     fieldCell(lane, key, fallback) {

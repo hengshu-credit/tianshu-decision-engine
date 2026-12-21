@@ -66,7 +66,7 @@ final class IntervalValidator {
     }
 
     /**
-     * 校验评分卡等级阈值，所有端点须为数字，区间按左闭右开处理。
+     * 校验评分卡固定区间。动态端点按执行时的值判定，显式无穷与缺少端点分开处理。
      *
      * @param thresholds 按设计顺序排列的阈值定义
      * @throws IllegalArgumentException 端点非法、区间为空或存在重叠
@@ -76,15 +76,38 @@ final class IntervalValidator {
         List<Interval> intervals = new ArrayList<>();
         for (int i = 0; i < thresholds.size(); i++) {
             JSONObject threshold = thresholds.getJSONObject(i);
-            if (threshold == null) continue;
-            BigDecimal lower = numberValue(threshold.getString("min"));
-            BigDecimal upper = numberValue(threshold.getString("max"));
-            if (lower == null || upper == null) {
-                throw new IllegalArgumentException("第 " + (i + 1) + " 个阈值区间端点必须是数字");
+            String scope = "第 " + (i + 1) + " 个等级";
+            if (threshold == null) throw new IllegalArgumentException(scope + "未配置");
+            String op = threshold.getString("operator");
+            if ("is_null".equals(op) || "not_null".equals(op)) continue;
+            if (op != null && !"range".equals(op)) throw new IllegalArgumentException(scope + "判断方式无效");
+            String boundary = threshold.getString("rangeBoundary");
+            if (boundary != null && !boundary.equals(normalizeBoundary(boundary))) {
+                throw new IllegalArgumentException(scope + "区间开闭设置无效");
             }
-            intervals.add(new Interval(lower, upper, "[)", i + 1));
+            BigDecimal lower = scoreBound(threshold, "min", scope + "下界");
+            BigDecimal upper = scoreBound(threshold, "max", scope + "上界");
+            if ((lower != null || threshold.getBooleanValue("minInfinite"))
+                    && (upper != null || threshold.getBooleanValue("maxInfinite"))) {
+                intervals.add(new Interval(lower, upper, normalizeBoundary(boundary), i + 1));
+            }
         }
         validate(intervals, "阈值");
+    }
+
+    /** 无穷端点没有数值。动态端点由编译器检查数值类型，不能用旧的展示值代替。 */
+    private static BigDecimal scoreBound(JSONObject threshold, String side, String label) {
+        JSONObject operand = threshold.getJSONObject(side + "Operand");
+        if (threshold.getBooleanValue(side + "Infinite")) {
+            if (operand != null || threshold.get(side) != null) throw new IllegalArgumentException(label + "不能同时配置无穷和值");
+            return null;
+        }
+        if (operand != null && !"LITERAL".equals(operand.getString("kind"))) return null;
+        BigDecimal number = numberValue(staticValue(operand, threshold.getString(side)));
+        if (number == null || !Double.isFinite(number.doubleValue())) {
+            throw new IllegalArgumentException(label + "必须是有限数字或显式选择无穷");
+        }
+        return number;
     }
 
     /**
@@ -96,6 +119,7 @@ final class IntervalValidator {
      */
     private static void validate(List<Interval> intervals, String scope) {
         for (Interval interval : intervals) {
+            if (interval.lower == null || interval.upper == null) continue;
             int comparison = interval.lower.compareTo(interval.upper);
             if (comparison > 0 || (comparison == 0 && (!interval.leftClosed || !interval.rightClosed))) {
                 throw new IllegalArgumentException(scope + "第 " + interval.index + " 个区间下界必须小于上界");
@@ -119,10 +143,14 @@ final class IntervalValidator {
      * @return 存在共同取值时为 true
      */
     private static boolean overlaps(Interval left, Interval right) {
-        if (left.upper.compareTo(right.lower) < 0 || right.upper.compareTo(left.lower) < 0) return false;
-        if (left.upper.compareTo(right.lower) == 0) return left.rightClosed && right.leftClosed;
-        if (right.upper.compareTo(left.lower) == 0) return right.rightClosed && left.leftClosed;
-        return true;
+        return !before(left, right) && !before(right, left);
+    }
+
+    /** 已确定的区间中，空下界表示负无穷，空上界表示正无穷。 */
+    private static boolean before(Interval left, Interval right) {
+        if (left.upper == null || right.lower == null) return false;
+        int order = left.upper.compareTo(right.lower);
+        return order < 0 || order == 0 && !(left.rightClosed && right.leftClosed);
     }
 
     /**

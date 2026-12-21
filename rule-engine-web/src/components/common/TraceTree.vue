@@ -368,7 +368,7 @@
       </div>
 
       <score-preview v-else-if="hasScoreConfig" :model-type="effectiveType" :definition-model="definitionModel"
-        running :records="effectiveScoreItems" :output="parsedOutput" />
+        running :records="effectiveScoreItems" :output="parsedOutput" :level-trace="levelTrace" />
       <!-- ========== 评分卡 / 复杂评分卡追踪 ========== -->
       <!-- SCORE / SCORE_ADV：简单评分卡本无顶部横幅；复杂评分卡与执行日志统一去掉标题区 -->
       <div
@@ -602,6 +602,7 @@ import RuleRows from '@/components/rule/preview/RuleRows.vue'
 import ExternalCallTrace from './ExternalCallTrace.vue'
 import RuleCanvas from '@/components/rule/preview/RuleCanvas.vue'
 import MatrixPreview from '@/components/rule/preview/MatrixPreview.vue'
+import { scoreLevelTrace } from '@/utils/scorecardLevel'
 import ScorePreview from '@/components/rule/preview/ScorePreview.vue'
 import FieldValue from '@/components/rule/preview/FieldValue.vue'
 import RuntimeAssignment from '@/components/rule/preview/RuntimeAssignment.vue'
@@ -746,7 +747,11 @@ export default {
       const hit = this.crossAdvHitCoords
       return hit ? { r: hit.ri, c: hit.ci } : null
     },
+    levelTrace() {
+      return scoreLevelTrace(this.definitionModel || {}, this._getStatements())
+    },
     hasScoreConfig() {
+      if (['SCORE', 'SCORE_ADV'].includes(this.effectiveType) && this.definitionModel?.thresholds?.length) return true
       return (this.effectiveType === 'SCORE' && Array.isArray(this.definitionModel?.scoreItems) && this.definitionModel.scoreItems.length > 0) ||
         (this.effectiveType === 'SCORE_ADV' && Array.isArray(this.definitionModel?.dimensionGroups) && this.definitionModel.dimensionGroups.length > 0)
     },
@@ -1338,7 +1343,8 @@ export default {
           if (assigns.length > 0 && assigns[0].varName === this.scoreTarget) {
             var cond = s.children && s.children[0]
             var condHit = cond?.evaluated !== false && cond?.value === true
-            var delta = this._getScoreDelta(s.children && s.children[1])
+            var delta = condHit && typeof assigns[0].value === 'number'
+              ? assigns[0].value - running : this._getScoreDelta(s.children && s.children[1])
             var dim = this._getScoreDimension(cond)
             const inputs = this._scoreConditionInputs(cond)
             if (condHit) running = typeof assigns[0].value === 'number' ? assigns[0].value : running + delta
@@ -1446,6 +1452,8 @@ export default {
                 items.push(dimItems[d])
               }
               i += 2
+              // 可选的原始子分赋值位于档位判定和累计分赋值之间。
+              if (stmts[i]?.token === '=' && stmts[i].children?.[1]?.token === varName) i++
 
               if (
                 i < stmts.length &&
@@ -2961,7 +2969,7 @@ export default {
           if (elseResult !== null) return elseResult
         }
       }
-      return '-'
+      return stmts[fromIdx - 1]?.value === '未知' ? '未知' : '-'
     },
     _findThresholdInElse: function (ifNode) {
       if (!ifNode || ifNode.type !== 'IF') return null

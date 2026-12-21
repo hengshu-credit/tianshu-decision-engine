@@ -84,7 +84,7 @@
           <span class="base-config-label">初始分数</span>
           <el-input-number
             v-model="model.initialScore"
-            :min="0"
+            :min="-1000"
             :max="1000"
             size="small"
             style="width: 130px"
@@ -232,7 +232,7 @@
                 <span class="item-field-label">命中得分</span>
                 <el-input-number
                   v-model="item.score"
-                  :min="0"
+                  :min="-9999"
                   :max="9999"
                   size="small"
                   style="width: 120px"
@@ -317,6 +317,10 @@
       </div>
       <score-threshold-editor
         :thresholds="model.thresholds"
+        :vars="varPickerOptions"
+        :selected-vars="selectedVarPickerOptions"
+        :functions="projectFunctions"
+        @change="changeThreshold"
         compact
         @change-min="(threshold, value) => threshold.min = value"
         @change-max="(threshold, value) => threshold.max = value"
@@ -330,7 +334,7 @@
             :allowed-kinds="valueOperandKinds"
             expected-type="STRING"
             placeholder="选择等级结果值"
-            style="width: 100%; min-width: 240px"
+            width="100%"
             @input="(operand) => setThresholdOperand(threshold, operand)"
           />
         </template>
@@ -388,7 +392,7 @@ import varPickerMixin from '@/mixins/varPickerMixin'
 import ruleDraftMixin from '@/mixins/ruleDraftMixin'
 import { formatExpressionFormula, formatConditionDescription } from '@/utils/expressionDisplay'
 import DesignerTestDialog from '@/components/common/DesignerTestDialog.vue'
-import { levelVarFromOperand, normalizeScorecardLevelVar } from '@/utils/scorecardLevel'
+import { addThresholdInputs, changeThreshold, levelVarFromOperand, nextThreshold, normalizeScorecardLevelVar, thresholdOperandKeys } from '@/utils/scorecardLevel'
 import OperandPicker from '@/components/common/OperandPicker.vue'
 import ScriptPanel from '@/components/common/ScriptPanel.vue'
 import RuleDraftReadOnly from '@/components/rule/RuleDraftReadOnly.vue'
@@ -512,6 +516,7 @@ export default {
     this.loadContent()
   },
   methods: {
+    changeThreshold,
     scoreConditionSummary(item) {
       const unboundLegacy = !item.leftOperand || (item.leftOperand.kind === 'REFERENCE' && (item.leftOperand.refId == null || !item.leftOperand.refType))
       if (item.condition && unboundLegacy && item._varId == null) return '自定义表达式（请查看原配置）'
@@ -538,7 +543,7 @@ export default {
         add(item.leftOperand)
         add(item.rightOperand)
       })
-      ;(this.model.thresholds || []).forEach((item) => add(item.resultOperand))
+      ;(this.model.thresholds || []).forEach((item) => thresholdOperandKeys.forEach(key => add(item[key])))
       return items
     },
     async loadContent() {
@@ -583,7 +588,7 @@ export default {
       })
       if (typeof this.normalizeEnumScoreItems === 'function') this.normalizeEnumScoreItems()
       ;(this.model.thresholds || []).forEach((item) =>
-        sync(item, 'resultOperand')
+        thresholdOperandKeys.forEach(key => sync(item, key))
       )
       if (changed) this.$forceUpdate()
     },
@@ -821,11 +826,8 @@ export default {
       this.model.scoreItems.splice(index, 1)
     },
     addThreshold() {
-      const last = this.model.thresholds[this.model.thresholds.length - 1]
-      const min = last ? last.max : 0
       this.model.thresholds.push({
-        min,
-        max: min + 50,
+        ...nextThreshold(this.model.thresholds),
         result: '',
         resultOperand: null,
         resultType: 'STRING',
@@ -879,6 +881,7 @@ export default {
     },
     buildTestParamsTemplate() {
       const codes = new Set()
+      addThresholdInputs(this.model, codes)
       const items = this.model.scoreItems || []
       items.forEach((item) => {
         addCode(codes, item.condVar)

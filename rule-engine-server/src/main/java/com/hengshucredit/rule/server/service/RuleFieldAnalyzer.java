@@ -3875,7 +3875,7 @@ public class RuleFieldAnalyzer {
         if (!ScorecardLevelCompiler.isEnabled(model)) return;
         JSONArray thresholds = model.getJSONArray("thresholds");
         for (int i = 0; i < thresholds.size(); i++) {
-            OperandDependencyCollector.collect(thresholds.getJSONObject(i).getJSONObject("resultOperand"), inputVars);
+            OperandDependencyCollector.collectThreshold(thresholds.getJSONObject(i), inputVars);
         }
     }
 

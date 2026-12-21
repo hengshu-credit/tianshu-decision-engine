@@ -76,8 +76,9 @@ public class ScorecardCompiler implements RuleCompiler {
                     String condition = buildCondition(item, varContext);
                     if (condition != null && !condition.isEmpty()) {
                         script.append("if (").append(condition).append(") {\n");
-                        script.append("    ").append(resolvedResultVar).append(" = ").append(resolvedResultVar)
-                              .append(" + ").append(score * weight).append(";\n");
+                        String contribution = ScorecardLevelCompiler.weightedLiteral(score, weight);
+                        script.append("    ").append(resolvedResultVar).append(" = ")
+                                .append(ScorecardLevelCompiler.accumulate(resolvedResultVar, contribution)).append(";\n");
                         script.append("}\n");
                     }
                 }

@@ -16,6 +16,19 @@ public final class OperandDependencyCollector {
     private OperandDependencyCollector() {
     }
 
+    /** 等级条件和赋值表达式都是读取侧依赖。仅收集当前判断方式使用的字段。 */
+    static void collectThreshold(JSONObject row, Set<String> paths) {
+        if (row == null) return;
+        String op = row.getString("operator");
+        if ("is_null".equals(op) || "not_null".equals(op)) {
+            collect(row.getJSONObject("nullOperand"), paths);
+        } else {
+            if (!row.getBooleanValue("minInfinite")) collect(row.getJSONObject("minOperand"), paths);
+            if (!row.getBooleanValue("maxInfinite")) collect(row.getJSONObject("maxOperand"), paths);
+        }
+        collect(row.getJSONObject("resultOperand"), paths);
+    }
+
     /**
      * 收集操作数中的依赖字段。调用入口见 {@code collectArray}。
      *

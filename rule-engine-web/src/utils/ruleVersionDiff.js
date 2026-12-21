@@ -1,4 +1,5 @@
 import { cartesianProduct, segmentSummary, flattenCells } from './advancedCrossTable'
+import { thresholdCondition } from './scorecardLevel'
 import { LIST_ITEM_TYPES } from '@/constants/listMatchModes'
 import { parseMetadataResponse } from './metadataResponse'
 
@@ -578,8 +579,12 @@ function thresholdNode(item, index) {
     identity: threshold.id != null ? 'threshold:' + threshold.id : '',
     matchKey: 'threshold:' + index,
     fields: [
-      field('min', '最小值', threshold.min),
-      field('max', '最大值', threshold.max),
+      field('condition', '等级条件', {
+        operator: threshold.operator || 'range', rangeBoundary: threshold.rangeBoundary || '[)',
+        min: threshold.minInfinite ? '-∞' : threshold.minOperand ?? threshold.min,
+        max: threshold.maxInfinite ? '+∞' : threshold.maxOperand ?? threshold.max,
+        nullOperand: threshold.nullOperand || null,
+      }, thresholdCondition(threshold, operandText)),
       referenceField('result', '结果', threshold.resultOperand || literalOperand(threshold.result))
     ]
   })

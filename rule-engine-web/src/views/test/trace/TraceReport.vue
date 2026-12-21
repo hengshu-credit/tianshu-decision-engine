@@ -8,6 +8,7 @@
     <span>命中率 <b>{{ rate(node.hit, node.evaluated) }}</b></span><span>命中涉及 {{ fmt(node.hitRoots) }} 笔</span>
   </div>
 
+  <p v-if="grade && node.site === 'levels'" class="trace-note">未命中任何等级 {{ fmt(node.noHitCalls ?? 0) }} 次</p>
   <div v-if="node.predicate" class="selected-predicate"><trace-predicate :value="node.predicate" /></div>
   <div v-if="node.kind === 'cell'" class="trace-states">
     <span v-for="(part,i) in node.axes" :key="i">{{ part }}</span>
@@ -88,12 +89,14 @@ const emit = defineEmits(['choose'])
 const choose = row => emit('choose', row)
 const children = computed(() => props.node.children || [])
 const rule = computed(() => props.node.kind === 'rule')
-const score = computed(() => ['SCORE', 'SCORE_ADV'].includes(props.model) && ['rule','group','dimension','band'].includes(props.node.kind))
+const grade = computed(() => ['SCORE', 'SCORE_ADV'].includes(props.model) &&
+  (props.node.site === 'levels' || /^level-\d+$/.test(props.node.site || '')))
+const score = computed(() => !grade.value && ['SCORE', 'SCORE_ADV'].includes(props.model) && ['rule','group','dimension','band'].includes(props.node.kind))
 const matrix = computed(() => rule.value && ['CROSS', 'CROSS_ADV'].includes(props.model))
 const graph = computed(() => ['rule', 'gate'].includes(props.node.kind) && ['TREE','FLOW'].includes(props.model))
 const script = computed(() => props.model === 'SCRIPT')
 const policies = { UNIQUE: '唯一命中', FIRST: '首条命中', ALL: '全部命中', COLLECT: '收集全部', SERIAL: '串行 · 首条命中后停止', PARALLEL: '并行 · 统计所有命中项' }
-const heading = computed(() => rule.value ? reports[props.model] || '下级执行' : ({
+const heading = computed(() => grade.value ? '等级判定' : rule.value ? reports[props.model] || '下级执行' : ({
   stage: isRouteStage(props.node) ? '分流条件执行' : '分组分布', group: '维度贡献', dimension: '各档命中',
   band: '档位贡献', item: '条件与动作', gate: '分支去向',
 })[props.node.kind] || '下级执行')

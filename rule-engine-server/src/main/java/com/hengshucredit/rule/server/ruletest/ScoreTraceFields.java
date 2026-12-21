@@ -22,6 +22,35 @@ final class ScoreTraceFields {
         }
     }
 
+    /** 只展示配置里的字段名、常量与边界，动态值和函数入参不进入批量统计。 */
+    static String levelCondition(Map<?,?> row) {
+        Object op = row.get("operator");
+        if ("is_null".equals(op) || "not_null".equals(op)) {
+            String target = row.get("nullOperand") instanceof Map<?,?> ? bound(row, "null") : "分数";
+            return target + ("is_null".equals(op) ? "为空" : "不为空");
+        }
+        String boundary = row.get("rangeBoundary") instanceof String value ? value : "[)";
+        boolean noMin = Boolean.TRUE.equals(row.get("minInfinite"));
+        boolean noMax = Boolean.TRUE.equals(row.get("maxInfinite"));
+        return (noMin ? "(-∞" : (boundary.startsWith("[") ? "[" : "(") + bound(row, "min"))
+                + ", " + (noMax ? "+∞)" : bound(row, "max") + (boundary.endsWith("]") ? "]" : ")"));
+    }
+
+    private static String bound(Map<?,?> row, String side) {
+        Object value = row.get(side);
+        if (row.get(side + "Operand") instanceof Map<?,?> operand) {
+            if (!"LITERAL".equals(operand.get("kind"))) {
+                if (("REFERENCE".equals(operand.get("kind")) || "PATH".equals(operand.get("kind")))
+                        && operand.get("code") instanceof String code && code.length() <= 256) return code;
+                return "数值表达式";
+            }
+            value = operand.get("value");
+        }
+        if (value instanceof Number) return value.toString();
+        if (value instanceof String s && s.length() <= 96 && s.matches("[-+0-9.eE]+")) return s;
+        return "未配置";
+    }
+
     static void describe(Map<String,Object> out, Map<?,?> spec, boolean advanced) {
         if (spec.isEmpty()) return;
         number(out,"points",spec,"score",0);

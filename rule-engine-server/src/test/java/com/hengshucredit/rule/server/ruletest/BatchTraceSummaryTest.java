@@ -147,6 +147,25 @@ public class BatchTraceSummaryTest {
         assertEquals("3",((Map<?,?>)level.get(2)).get("value"));
     }
 
+    @Test public void gradeSummaryUsesRealBranchesAndConfiguredNumericBounds() {
+        String model = """
+                {"initialScore":-5,"resultVar":{"varCode":"score"},"levelVar":{"varCode":"grade"},
+                 "thresholds":[{"operator":"is_null","result":"空"},
+                 {"minInfinite":true,"maxOperand":{"kind":"REFERENCE","refId":42,"refType":"VARIABLE","code":"amount","valueType":"NUMBER"},
+                  "rangeBoundary":"(]","result":"低"},{"min":-5,"maxInfinite":true,"rangeBoundary":"()","result":"高"}]}
+                """;
+        for (String type : List.of("SCORE","SCORE_ADV")) {
+            var root = compiled("SCORE".equals(type) ? new ScorecardCompiler() : new AdvancedScorecardCompiler(),
+                    type,model,-5,10);
+            var levels = bySite(root,"levels");
+            assertTrue(child(levels,0).get("name").toString().contains("分数为空"));
+            assertTrue(child(levels,1).get("name").toString().contains("(-∞, amount]"));
+            assertTrue(child(levels,2).get("name").toString().contains("(-5, +∞)"));
+            assertEquals(2,count(child(levels,1),"hit"));
+            assertEquals(2,count(child(levels,2),"skip"));
+        }
+    }
+
     @Test public void bothCompiledScorecardsReportThresholdsWithoutCountingThemAsContributions() {
         String model = """
                 {"initialScore":10,"resultVar":{"varCode":"score","varType":"NUMBER"},

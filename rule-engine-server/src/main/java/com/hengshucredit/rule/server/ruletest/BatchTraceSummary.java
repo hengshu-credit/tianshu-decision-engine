@@ -935,7 +935,7 @@ public final class BatchTraceSummary {
                 label = "LITERAL".equals(operand.get("kind")) ? operand.get("value") : null;
             }
             var band = part(levels,"band","level-" + i,first(label,"等级 " + (i + 1))
-                    + " · [" + range.get("min") + ", " + range.get("max") + ")");
+                    + " · " + ScoreTraceFields.levelCondition(range));
             var test = branch.child(0);
             band.decision(test.get("evaluated"),test.get("value"));
             condition(band,test,0,0);

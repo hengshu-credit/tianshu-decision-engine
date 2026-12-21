@@ -116,10 +116,9 @@ public class AdvancedScorecardCompiler implements RuleCompiler {
 
                         script.append("// ").append(dimLabel != null ? dimLabel : "维度" + (d + 1))
                               .append(" 得分累加\n");
-                        script.append(resCode).append(" = ").append(resCode)
-                              .append(" + ").append(dimScoreVar)
-                              .append(" * ").append(formatNumber(groupWeight * dimensionWeight))
-                              .append(";\n");
+                        String weight = ScorecardLevelCompiler.weightedLiteral(groupWeight, dimensionWeight);
+                        script.append(resCode).append(" = numAdd(").append(resCode)
+                                .append(", numMul(").append(dimScoreVar).append(", ").append(weight).append("));\n");
                     }
                 }
             }
@@ -194,17 +193,6 @@ public class AdvancedScorecardCompiler implements RuleCompiler {
             throw new IllegalArgumentException(label + "必须是大于或等于 0 的有限数字");
         }
         return value;
-    }
-
-    /**
-     * 将合并权重写成数值字面量，整数去掉小数部分。
-     *
-     * @param value 组权重与维度权重的乘积
-     * @return 用于评分表达式的数值文本
-     */
-    private static String formatNumber(double value) {
-        if (value == Math.rint(value)) return String.format(java.util.Locale.ROOT, "%.0f", value);
-        return Double.toString(value);
     }
 
     /**
