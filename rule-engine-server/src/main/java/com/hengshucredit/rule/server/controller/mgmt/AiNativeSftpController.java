@@ -16,6 +16,8 @@ public class AiNativeSftpController {
 
     public record DirectoryRequest(String path) {}
     public record CreateRequest(String path, String name) {}
+    public record WriteRequest(String path, byte[] bytes, String expected) {}
+    public record ChangeRequest(String action, String path, String destination, String expected) {}
 
     @PostMapping("/list")
     public ApiResponse<AiNativeSftpWorkspace.Listing> list(
@@ -32,6 +34,30 @@ public class AiNativeSftpController {
         long userId = nativeMarket.bridgeUser(token);
         String path = workspace.create(userId, request == null ? "" : request.path(), request == null ? "" : request.name());
         return ApiResponse.ok(java.util.Map.of("path", path));
+    }
+
+    @PostMapping("/write")
+    public ApiResponse<Void> write(
+            @RequestHeader("X-Tianshu-Ai-Bridge-Token") String token,
+            @RequestBody WriteRequest request) {
+        long userId = nativeMarket.bridgeUser(token);
+        workspace.write(userId, request.path(), request.bytes(), request.expected());
+        return ApiResponse.ok(null);
+    }
+
+    @PostMapping("/change")
+    public ApiResponse<Void> change(
+            @RequestHeader("X-Tianshu-Ai-Bridge-Token") String token,
+            @RequestBody ChangeRequest request) {
+        long userId = nativeMarket.bridgeUser(token);
+        workspace.change(userId, request.action(), request.path(), request.destination(), request.expected());
+        return ApiResponse.ok(null);
+    }
+
+    @PostMapping("/bytes")
+    public ApiResponse<AiNativeSftpWorkspace.BinaryContent> bytes(
+            @RequestHeader("X-Tianshu-Ai-Bridge-Token") String token, @RequestBody DirectoryRequest request) {
+        return ApiResponse.ok(workspace.bytes(nativeMarket.bridgeUser(token), request.path()));
     }
 
     @PostMapping("/read")

@@ -147,6 +147,13 @@ public final class AiRuntime {
         return runtimeRoot == null ? null : runtimeRoot.resolve("node_modules/@tianshu/dsh-sftp-directory-picker");
     }
 
+    Path nativeSftpFilesystemPackage() {
+        Path runtimeRoot = entry.toAbsolutePath().normalize().getParent();
+        if (runtimeRoot != null && "src".equalsIgnoreCase(String.valueOf(runtimeRoot.getFileName())))
+            runtimeRoot = runtimeRoot.getParent();
+        return runtimeRoot == null ? null : runtimeRoot.resolve("packages/tianshu-sftp-filesystem");
+    }
+
     String nativeSftpDirectoryPickerModuleSource() throws IOException {
         try (InputStream input = AiRuntime.class.getResourceAsStream("/ai/native-sftp-directory-picker.mjs")) {
             if (input == null) throw new IOException("未打包 Harness SFTP 目录选择器适配模块");

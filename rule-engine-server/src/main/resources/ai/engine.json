@@ -1136,6 +1136,28 @@
       "mode": "inspect"
     },
     {
+      "name": "inspect_resources",
+      "description": "分页查找项目 PROJECT、规则 RULE、变量 VARIABLE 或模型 MODEL 的真实 ID 与状态",
+      "permission": "project:view|variable:view|model:view|rule:view",
+      "example": {
+        "resourceType": "PROJECT",
+        "keyword": "",
+        "projectId": "",
+        "page": 1
+      },
+      "mode": "inspect"
+    },
+    {
+      "name": "prepare_delete",
+      "description": "按资源类型和真实 ID 删除未发布内容，已发布内容创建删除审批草稿。支持 RULE、PROJECT、VARIABLE、DATA_OBJECT、FIELD_VALIDATION、LIST_LIBRARY、MODEL、FUNCTION、EXPERIMENT、DATABASE、SFTP、EXTERNAL_DATASOURCE、EXTERNAL_API、BILLING_CONFIG",
+      "permission": "project:delete|rule:delete|variable:delete|constant:delete|object:delete|validation:delete|list:delete|model:delete|function:delete|experiment:delete|database:delete|sftp:delete|datasource:delete|billing:delete",
+      "example": {
+        "resourceType": "VARIABLE",
+        "id": ""
+      },
+      "mode": "draft"
+    },
+    {
       "name": "prepare_project",
       "description": "配置项目草稿",
       "permission": "project:create|project:edit",

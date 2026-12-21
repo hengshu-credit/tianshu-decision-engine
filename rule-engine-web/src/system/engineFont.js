@@ -21,6 +21,7 @@ function styles(family, coordinates) {
   const root = document.documentElement.style
   root.setProperty('--tianshu-font-family', family)
   root.setProperty('--tianshu-font-variation', coordinates)
+  queueMicrotask(() => window.dispatchEvent(new Event('tianshu-font-change')))
 }
 async function render() {
   const current = ++revision
@@ -58,3 +59,15 @@ async function render() {
 export function applyEngineFont(value) { saved = normalizeEngineFont(value); return render() }
 // Preview is kept only in this tab's memory, never in the shared brand or browser storage.
 export function previewEngineFont(value) { preview = value; return render() }
+
+// iframe 有独立的 FontFaceSet，需在其中加载同一个可变字体文件。
+export function engineFontFace() {
+  const font = normalizeEngineFont(preview || saved)
+  if (activeFace) {
+    const source = font.source === 'LOCAL' ? localFontSource(font.family)
+      : 'url(' + quote(new URL(font.previewUrl || publishedFontUrl(font), document.baseURI).href) + ')'
+    return { family: activeFace.family, source }
+  }
+  const href = document.querySelector('#engine-default-font')?.textContent.match(/url\(['"]?([^'")]+\.woff2)/)?.[1]
+  return { family: DEFAULT_ENGINE_FONT_NAME, source: 'url(' + quote(new URL(href || './fonts/font.woff2', document.baseURI).href) + ')' }
+}

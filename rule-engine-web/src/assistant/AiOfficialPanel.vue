@@ -9,7 +9,7 @@
     </header>
     <div v-if="loading" class="ts-official-ai-state" role="status">
       <strong>正在连接官方 DeepSeek Harness Web…</strong>
-      <small>首次打开会为当前账户准备 dsh-market 原生 profile，之后复用同一运行进程。</small>
+      <small>首次打开需要准备工作区和插件，之后可继续使用已有会话。</small>
     </div>
     <div v-else-if="error" class="ts-official-ai-state ts-official-ai-error" role="alert">
       <strong>官方 DeepSeek Harness Web 暂时不可用</strong>
@@ -34,12 +34,16 @@
 
 <script setup>
 import { onActivated, onBeforeUnmount, onMounted, ref } from 'vue'
+import { assistant } from './session'
+import { clearQuote, pendingQuotes } from './nativeContext'
+import { engineFontFace } from '@/system/engineFont'
 import { aiNativePluginMarket } from '@/api/assistant'
 
 const props = defineProps({ full: Boolean, fallbackOnError: Boolean })
 const emit = defineEmits(['close', 'unavailable'])
 const nativeUrl = ref('')
 const frame = ref()
+let actions
 const loading = ref(false)
 const error = ref('')
 const themeVariableMap = {
@@ -50,6 +54,12 @@ const themeVariableMap = {
   '--dsw-alias-bg-base': '--tianshu-bg-page',
   '--dsw-alias-bg-layer-1': '--tianshu-bg-surface',
   '--dsw-alias-bg-layer-2': '--tianshu-bg-muted',
+  '--dsw-alias-bg-layer-3': '--tianshu-bg-surface',
+  '--dsw-alias-bg-module-platform': '--tianshu-bg-page',
+  '--dsw-alias-label-tertiary': '--tianshu-text-secondary',
+  '--dsw-alias-label-disabled': '--tianshu-text-muted',
+  '--dsw-alias-border-l3': '--tianshu-border',
+  '--dsw-alias-border-l4': '--tianshu-border-subtle',
   '--dsw-alias-label-primary': '--tianshu-text-primary',
   '--dsw-alias-label-secondary': '--tianshu-text-secondary',
   '--dsw-alias-border-l1': '--tianshu-border-subtle',
@@ -73,11 +83,14 @@ function nativeOrigin() {
 function onContextMessage(event) {
   const message = event.data
   if (!message || message.channel !== 'tianshu-dsh-context') return
-  // 只接受当前 iframe 的消息。允许通过同源代理和公开域名访问，来源校验由窗口对象完成。
-  if (event.source !== frame.value?.contentWindow) return
+  if (event.source !== frame.value?.contentWindow || event.origin !== nativeOrigin()) return
+  if (message.type === 'consumed') return clearQuote(message.requestId, assistant().key)
+  if (message.type === 'ready') return syncThemeToNative()
   window.dispatchEvent(new CustomEvent('tianshu:dsh-context-message', {
     detail: {
       ...message,
+      owner: assistant().key,
+      panel: props.full,
       respond(response) {
         frame.value?.contentWindow?.postMessage({
           channel: 'tianshu-dsh-context',
@@ -98,6 +111,7 @@ function readThemeSnapshot() {
       .filter(([, value]) => value),
   )
   return {
+    font: engineFontFace(),
     colorScheme: root.dataset.theme === 'dark' ? 'dark' : 'light',
     vars,
   }
@@ -117,27 +131,10 @@ function syncThemeToNative() {
 
 function flushPendingContextResponses(target = frame.value?.contentWindow) {
   if (!target) return
-  let storage
-  try { storage = window.sessionStorage } catch { return }
-  const now = Date.now()
-  for (let index = storage.length - 1; index >= 0; index -= 1) {
-    const key = storage.key(index)
-    if (!key?.startsWith('tianshu:dsh-context:response:')) continue
-    try {
-      const saved = JSON.parse(storage.getItem(key) || 'null')
-      if (!saved || now - Number(saved.savedAt || 0) > 60_000 || !saved.requestId) {
-        storage.removeItem(key)
-        continue
-      }
-      target.postMessage({
-        channel: 'tianshu-dsh-context',
-        requestId: saved.requestId,
-        ...saved.response,
-      }, nativeOrigin())
-      storage.setItem(key, JSON.stringify({ ...saved, sentAt: now }))
-    } catch {
-      storage.removeItem(key)
-    }
+  for (const saved of pendingQuotes(assistant().key, props.full)) {
+    target.postMessage({
+      channel: 'tianshu-dsh-context', requestId: saved.requestId, sessionId: saved.sessionId, ...saved.response,
+    }, nativeOrigin())
   }
 }
 
@@ -146,11 +143,19 @@ function flushPendingContextResponsesOnReturn() {
 }
 
 async function loadNative() {
+  actions?.abort()
+  actions = new AbortController()
+  const { signal } = actions
   loading.value = true
   error.value = ''
   try {
     const { data } = await aiNativePluginMarket()
+    if (signal.aborted) return
     nativeUrl.value = data?.url || ''
+    if (data?.channel && nativeUrl.value) {
+      const { receiveNativeActions } = await import('./nativeActions')
+      void receiveNativeActions(data.channel, signal)
+    }
     if (!nativeUrl.value) throw Error('服务端没有返回官方 Harness Web 地址')
   } catch (failure) {
     nativeUrl.value = ''
@@ -171,13 +176,16 @@ function openNative() {
 onMounted(() => {
   window.addEventListener('message', onContextMessage)
   window.addEventListener('tianshu-theme-change', syncThemeToNative)
+  window.addEventListener('tianshu-font-change', syncThemeToNative)
   window.addEventListener('tianshu:dsh-context-flush', flushPendingContextResponsesOnReturn)
   loadNative()
 })
 onActivated(() => syncThemeToNative())
 onBeforeUnmount(() => {
+  actions?.abort()
   window.removeEventListener('message', onContextMessage)
   window.removeEventListener('tianshu-theme-change', syncThemeToNative)
+  window.removeEventListener('tianshu-font-change', syncThemeToNative)
   window.removeEventListener('tianshu:dsh-context-flush', flushPendingContextResponsesOnReturn)
 })
 </script>

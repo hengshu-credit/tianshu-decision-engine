@@ -388,12 +388,18 @@ public class AiEngineMcp {
 
     /** 供同一账户的官方 Harness 原生工具桥接使用，仍复用 MCP 的目录、权限和结果清理。 */
     public JsonNode bridge(String name, JsonNode args, long userId) {
-        return access.withUser(userId, () -> run(name, args == null ? JSON.createObjectNode() : args));
+        return access.withUser(userId, () -> {
+            files.owner();
+            return run(name, args == null ? JSON.createObjectNode() : args);
+        });
     }
 
     /** 返回当前账户可见的天枢工具目录，供官方 Harness 先发现能力和参数。 */
     public List<Map<String, Object>> bridgeCatalog(long userId) {
-        return access.withUser(userId, () -> visible().stream().map(EngineGuide.Tool::schema).toList());
+        return access.withUser(userId, () -> {
+            files.owner();
+            return visible().stream().map(EngineGuide.Tool::schema).toList();
+        });
     }
     @PostMapping(consumes="application/json")
     public ResponseEntity<?> rpc(@RequestBody JsonNode packet,HttpServletRequest request) {

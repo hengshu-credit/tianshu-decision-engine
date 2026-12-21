@@ -8,9 +8,11 @@
 </template>
 
 <script setup>
-import { ref } from 'vue'
-import AiLegacyPanel from './AiLegacyPanel.vue'
+import { defineAsyncComponent, ref } from 'vue'
 import AiOfficialPanel from './AiOfficialPanel.vue'
+
+// 一级菜单直接加载原生面板。只有用户明确进入临时旧版时才加载旧聊天栈。
+const AiLegacyPanel = defineAsyncComponent(() => import('./AiLegacyPanel.vue'))
 
 defineProps({ full: Boolean })
 const emit = defineEmits(['close'])

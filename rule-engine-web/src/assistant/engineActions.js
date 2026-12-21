@@ -15,6 +15,7 @@ import { offlineDefaults, validateRunRows } from '@/views/test/testRunTools'
 import { revisionTestSource } from '@/utils/ruleTestExecutionSource'
 import { resolveTraceReferences } from '@/utils/traceReference'
 import {
+  deleteResource,
   getWorkspaceDraft,
   saveGovernanceDraft,
   getGovernanceRequest,
@@ -22,9 +23,10 @@ import {
   submitGovernanceRequest,
   createResourceDraft,
 } from '@/api/governance'
-import { getProject, createProject, updateProject } from '@/api/project'
+import { listProjects, getProject, createProject, updateProject } from '@/api/project'
 import { reviewSnapshot, decideReview } from '@/api/assistant'
 import {
+  listDefinitions,
   getDefinition,
   createDefinition,
   getRuleRevision,
@@ -36,6 +38,7 @@ import {
 import {
   listFieldValidations,
   updateFieldValidationDraft,
+  listVariables,
   getVariable,
   createVariable,
   updateVariable,
@@ -61,7 +64,7 @@ import { getDbDatasource, createDbDatasource, updateDbDatasource } from '@/api/d
 import { getSftpDatasource, createSftpDatasource, updateSftpDatasource } from '@/api/sftp'
 import { getFunctionById, createFunction, updateFunction } from '@/api/function'
 import { getExperiment, saveExperiment } from '@/api/experiment'
-import { getModel, updateModel } from '@/api/model'
+import { listModels, getModel, updateModel } from '@/api/model'
 import { getArtifactDetail } from '@/api/artifact'
 import { saveMockRule, listMockRules, previewMockRule } from '@/api/testData'
 import { getTestRunSchema, getTestRun, executeTestRun, submitTestRun } from '@/api/testRuns'
@@ -171,7 +174,21 @@ function same(a, b) {
   check(stringifyExactJson(a) === stringifyExactJson(b), '对象、审批或版本已经变化，请重新预览')
 }
 const unwrap = async (p) => (await p).data
+const searchSources = {
+  PROJECT: [listProjects, 'id projectCode projectName status'],
+  RULE: [listDefinitions, 'id projectId ruleCode ruleName modelType currentVersion publishedVersion status'],
+  VARIABLE: [listVariables, 'id projectId varCode varLabel varType varSource systemConstant status'],
+  MODEL: [listModels, 'id projectId modelCode modelName modelFormat modelVersion status'],
+}
 const readMap = {
+  inspect_resources: async ({ resourceType, keyword, projectId, page }) => {
+    check(Object.hasOwn(searchSources, resourceType), '请选择项目、规则、变量或模型')
+    const [list, keys] = searchSources[resourceType]
+    const params = { pageNum: Math.max(1, page || 1), pageSize: 20, keyword: keyword || '' }
+    if (projectId && resourceType !== 'PROJECT') params.projectId = engineId(projectId)
+    const result = await unwrap(list(params))
+    return { data: { total: result.total, page: params.pageNum, records: result.records.map((row) => pick(row, keys)) } }
+  },
   inspect_rates: async (a) => {
     const catalog = await unwrap(loadBillingCatalog())
     const scoped = (values) =>
@@ -359,7 +376,8 @@ const bindings = {
   variable: [
     'VARIABLE',
     'variable',
-    getVariable,
+    listVariables,
+  getVariable,
     createVariable,
     updateVariable,
     'varCode varLabel varType varSource sourceConfig defaultValue exampleMode exampleValue mockRuleId recordResult valueRange description sortOrder',
@@ -367,7 +385,8 @@ const bindings = {
   constant: [
     'VARIABLE',
     'constant',
-    getVariable,
+    listVariables,
+  getVariable,
     createVariable,
     updateVariable,
     'varCode varLabel varType varSource defaultValue description',
@@ -916,6 +935,32 @@ export async function prepareNative(name, args, file, sheet) {
     }
     return prepared
   }
+  if (kind === 'delete') {
+    const id = engineId(args.id)
+    const type = args.resourceType
+    const binding = type === 'RULE'
+      ? ['RULE', 'rule', getDefinition]
+      : Object.values(bindings).find(([candidate]) => candidate === type)
+    check(binding, '不支持该资源类型')
+    const load = async () => {
+      const row = await unwrap(binding[2](id))
+      const resource = type === 'DATA_OBJECT' ? row?.object || row : row
+      check(resource && String(resource.id) === id && !resource.builtIn && !resource.systemConstant, '不能删除该资源')
+      const permission = type === 'VARIABLE' && resource.varSource === 'CONSTANT' ? 'constant' : binding[1]
+      requireAction(permission + ':delete', type === 'PROJECT' ? id : resource.projectId || resource.ownerProjectId)
+      const draft = await unwrap(getWorkspaceDraft(type, id))
+      return { resource, digest: draft?.snapshotDigest }
+    }
+    const snapshot = await load()
+    return {
+      preview: { type, id, action: '删除未发布内容或创建删除审批草稿', snapshotDigest: snapshot.digest },
+      async commit(guard) {
+        same(snapshot, await load())
+        guard()
+        return deleteResource(type, id)
+      },
+    }
+  }
   if (kind === 'review') {
     const id = engineId(args.id)
     check(['APPROVE', 'REJECT'].includes(args.decision) && args.comment?.trim(), '请明确审批决定和审核意见')
@@ -1159,9 +1204,12 @@ export async function commitAction(prepared, { tool, guard, markRun, update }) {
       ? testEvidence(response?.data)
       : summaryOnly(response?.data ?? { message: '引擎已返回成功' })
     const change = engineChange(tool, prepared.preview, result, prepared, update.turnId)
+    const status = tool.tool === 'prepare_delete'
+      ? (result.deleted === true ? '已删除未发布内容' : '已创建删除审批草稿')
+      : result.message || result.status || result.state || actionNames[tool.mode]
     update({
       result,
-      status: '引擎回执 · ' + (result.message || result.status || result.state || actionNames[tool.mode]),
+      status: '引擎回执 · ' + status,
       fieldRows: prepared.fieldRows,
       testInputJson: prepared.preview.testInput ? stringifyExactJson(prepared.preview.testInput) : undefined,
       completed: new Date().toISOString(),

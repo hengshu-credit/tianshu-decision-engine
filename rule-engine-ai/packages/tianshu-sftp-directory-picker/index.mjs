@@ -3,7 +3,7 @@ import { mkdir } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { basename, dirname, isAbsolute, relative, resolve, sep } from 'node:path'
 
-const root = resolve(homedir())
+const root = resolve(process.env.TIANSHU_AI_WORKSPACE || homedir())
 const remoteRoot = 'ai'
 const bridgeUrl = String(process.env.TIANSHU_AI_NATIVE_SFTP_URL || '').replace(/\/+$/u, '')
 const bridgeToken = String(process.env.TIANSHU_AI_NATIVE_SFTP_TOKEN || '')
@@ -27,7 +27,7 @@ function crumbs(target) {
   for (;;) {
     const parent = dirname(current)
     rows.unshift({ name: parent === current ? current : basename(current), path: current, hidden: false })
-    if (parent === current) return rows
+    if (current === root || parent === current) return rows
     current = parent
   }
 }
@@ -52,8 +52,8 @@ async function bridge(operation, payload, signal) {
   }
   let body = null
   try { body = await response.json() } catch { /* 统一转为目录错误。 */ }
-  if (!response.ok || body?.success === false) {
-    const message = body?.message || `SFTP 工作区桥接返回 HTTP ${response.status}`
+  if (!response.ok || !body?.success) {
+    const message = body?.detail || body?.message || `SFTP 工作区桥接返回 HTTP ${response.status}`
     throw failure(operation === 'create' ? 'directory-create-failed' : 'directory-unreadable', message, root)
   }
   return body?.data || {}
@@ -81,8 +81,8 @@ class TianshuSftpDirectoryPicker extends DirectoryPicker {
     const data = await bridge('list', { path: remotePath(local.suffix) }, signal)
     const entries = []
     for (const name of Array.isArray(data.entries) ? data.entries : []) {
-      if (typeof name !== 'string' || !name || name.includes('/') || name.includes('\\')) continue
-      const child = resolve(local.target, name)
+      if (typeof name !== 'string' || !name || name === '.' || name === '..' || name.includes('/') || name.includes('\\')) continue
+      const child = localPath(resolve(local.target, name)).target
       await mkdir(child, { recursive: true })
       entries.push({ name, path: child, hidden: name.startsWith('.') })
     }
@@ -96,9 +96,9 @@ class TianshuSftpDirectoryPicker extends DirectoryPicker {
       || /[/\\]/u.test(name) || name.startsWith('.')) {
       throw failure('directory-create-failed', '项目文件夹名称无效', local.target)
     }
-    const data = await bridge('create', { path: remotePath(local.suffix), name })
+    await bridge('create', { path: remotePath(local.suffix), name })
     const target = resolve(local.target, name)
-    await mkdir(target, { recursive: false })
+    await mkdir(target, { recursive: true })
     return target
   }
 }

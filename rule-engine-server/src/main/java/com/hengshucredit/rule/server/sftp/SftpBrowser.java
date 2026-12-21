@@ -29,15 +29,24 @@ public class SftpBrowser {
     private final UploadSecurity scanner;
 
     /** 对浏览器和 AI 目录桥接暴露的安全文件元数据，不携带远端绝对路径。 */
-    public record Entry(String name, boolean directory, long size) {}
+    public record Entry(String name, boolean directory, long size, long modified) {
+        public Entry(String name, boolean directory, long size) { this(name, directory, size, 0); }
+    }
     public record Listing(List<Entry> entries, String prefix, boolean writable, boolean deletable, int maxBytes) {}
-    private record Rights(String prefix, boolean writable, boolean deletable, int maxBytes) {}
+    record Rights(String prefix, boolean writable, boolean deletable, int maxBytes) {}
 
     public Listing list(String source, Long project, String path) {
-        return run(source, project, "list", (directory, rights) ->
-                new Listing(directory.list(path).stream()
-                        .map(entry -> new Entry(entry.name(), entry.directory(), entry.size())).toList(),
-                        rights.prefix(), rights.writable(), rights.deletable(), rights.maxBytes()));
+        return run(source, project, "list", (directory, rights) -> listing(directory, rights, path));
+    }
+
+    Listing listPersonalAi() {
+        return personalAi("list", (directory, rights) -> listing(directory, rights, ""));
+    }
+
+    private static Listing listing(SftpDirectory directory, Rights rights, String path) throws Exception {
+        return new Listing(directory.list(path).stream()
+                .map(entry -> new Entry(entry.name(), entry.directory(), entry.size(), entry.modified())).toList(),
+                rights.prefix(), rights.writable(), rights.deletable(), rights.maxBytes());
     }
 
     public byte[] read(String source, Long project, String path, boolean preview) {
@@ -48,6 +57,11 @@ public class SftpBrowser {
     public byte[] readLimited(String source, Long project, String path, int limit) {
         return run(source, project, "read", (directory, rights) ->
                 directory.read(path, Math.min(limit, rights.maxBytes())));
+    }
+
+    /** 使用同一权限、连接和限流入口，把 AI 写操作固定在当前账户个人目录下。 */
+    <T> T personalAi(String action, Operation<T> operation) {
+        return run("ENGINE", null, action, operation, true);
     }
 
     public void upload(String source, Long project, String path, MultipartFile file) {
@@ -71,11 +85,15 @@ public class SftpBrowser {
     }
 
     @FunctionalInterface
-    private interface Operation<T> {
+    interface Operation<T> {
         T apply(SftpDirectory directory, Rights rights) throws Exception;
     }
 
     private <T> T run(String source, Long project, String action, Operation<T> operation) {
+        return run(source, project, action, operation, false);
+    }
+
+    private <T> T run(String source, Long project, String action, Operation<T> operation, boolean personalAi) {
         var scope = access.current();
         if (scope == null || scope.userId() == null || scope.userId() <= 0)
             throw new ConsoleAccessDeniedException("需要已登录的控制台账户");
@@ -97,7 +115,7 @@ public class SftpBrowser {
                 String owner = "u" + scope.userId();
                 String root = (project == null ? "/private/" : "/projects/" + project + "/") + owner;
                 try (var channel = builtin.channel()) {
-                    T result = operation.apply(new SftpDirectory.Builtin(channel, root, write),
+                    T result = operation.apply(new SftpDirectory.Builtin(channel, personalAi ? DefaultSftpClient.aiDirectory(scope.userId()) : root, write),
                             new Rights(project == null ? "" : owner + "/", writable, writable, MAX_BYTES));
                     if (write && project != null) cache.invalidateDatasource(-project);
                     return result;

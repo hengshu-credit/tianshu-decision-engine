@@ -34,6 +34,10 @@ public class SftpBrowserTest {
     private static class User extends ConsoleProjectAccess {
         Scope scope = new Scope(7L, Set.of(12L), PERMISSIONS);
         @Override public Scope current() { return scope; }
+        @Override public <T> T withUser(long accountId, java.util.function.Supplier<T> action) {
+            assertEquals(7L, accountId);
+            return action.get();
+        }
     }
     private final User user = new User();
     private final UploadSecurity scanner = new UploadSecurity(null) {
@@ -103,6 +107,38 @@ public class SftpBrowserTest {
             user.scope = new ConsoleProjectAccess.Scope(7L, Set.of(12L), grants);
             fixture.accounts.setMode(7, EngineSftpAccounts.AccessMode.SUSPENDED);
             assertThrows(ConsoleAccessDeniedException.class, () -> ai.collect(List.of(), refs));
+        }
+    }
+
+    @Test public void nativeHarnessRechecksScopeScansAndRequiresVersionsForReplacementAndDeletion() throws Exception {
+        try (var fixture = new EngineSftpFixture(root.getRoot().toPath())) {
+            fixture.accounts.configure(7, null, false);
+            var workspace = new AiNativeSftpWorkspace(user, null, null, null, browser(fixture, null), scanner);
+            assertThrows(ConsoleAccessDeniedException.class, () -> workspace.list(7, "ai"));
+            user.scope = new ConsoleProjectAccess.Scope(7L, Set.of(12L),
+                    Set.of(AiController.USE, "builtin-sftp:download", "builtin-sftp:upload"));
+            assertTrue(workspace.list(7, "ai").files().isEmpty());
+            workspace.create(7, "ai", "草稿");
+            String path = "ai/草稿/测试.txt";
+            var version = com.hengshucredit.rule.server.artifact.Sha256Digests.bytes(DATA);
+            workspace.write(7, path, DATA, null);
+            assertArrayEquals(DATA, workspace.bytes(7, path).bytes());
+            assertThrows(IllegalArgumentException.class, () -> workspace.write(7, path, DATA, null));
+            assertThrows(IllegalArgumentException.class, () -> workspace.write(7, path, DATA, "stale"));
+            assertThrows(IllegalArgumentException.class, () -> workspace.write(7, path, new byte[]{1}, version));
+            workspace.write(7, path, DATA, version);
+            for (String target : List.of("ai", "outside", "@project-12/ai/测试.txt", "@sftp-42/ai/报告.txt")) {
+                assertThrows(ConsoleAccessDeniedException.class, () -> workspace.change(7, "move", path, target, version));
+                assertThrows(ConsoleAccessDeniedException.class, () -> workspace.write(7, target, DATA, null));
+            }
+            assertThrows(IllegalArgumentException.class, () -> workspace.change(7, "delete", path, null, "stale"));
+            assertThrows(IllegalArgumentException.class, () -> workspace.write(7, "ai/../x", DATA, null));
+            fixture.accounts.setMode(7, EngineSftpAccounts.AccessMode.READ_ONLY);
+            assertArrayEquals(DATA, workspace.bytes(7, path).bytes());
+            assertThrows(ConsoleAccessDeniedException.class, () -> workspace.change(7, "delete", path, null, version));
+            fixture.accounts.setMode(7, EngineSftpAccounts.AccessMode.READ_WRITE);
+            workspace.change(7, "delete", path, null, version);
+            assertTrue(workspace.list(7, "ai/草稿").files().isEmpty());
         }
     }
 

@@ -15,7 +15,11 @@ public class EngineGuideTest {
         assertFalse(names.contains("prepare_permissions"));
         assertFalse(names.contains("prepare_design"));
         var known=ConsolePermissionCodes.allCodes();
-        assertEquals(88,EngineGuide.BOOK.tools().size());
+        assertEquals(90,EngineGuide.BOOK.tools().size());
+        assertTrue(names.contains("inspect_resources"));
+        assertFalse(names.contains("prepare_delete"));
+        assertTrue(EngineGuide.visible(new ConsoleProjectAccess.Scope(2L, Set.of(1L), Set.of("rule:delete")))
+                .stream().anyMatch(tool -> tool.name().equals("prepare_delete")));
         assertTrue(EngineGuide.BOOK.tools().stream().map(EngineGuide.Tool::name)
                 .toList().containsAll(List.of("order_find","order_timeline","execution_funnel","external_api_health")));
         assertFalse(names.contains("prepare_review"));

@@ -1,0 +1,22 @@
+{
+  "name": "@tianshu/dsh-sftp-filesystem",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "main": "index.mjs",
+  "dependencies": {
+    "@deepseek-ai/dsh-agent-preset": "0.3.0-rc.3",
+    "@deepseek-ai/dsh-file-reference-local": "0.3.0-rc.3",
+    "@deepseek-ai/dsh-fs": "0.3.0-rc.3",
+    "@deepseek-ai/dsh-fs-patch": "0.3.0-rc.3",
+    "@deepseek-ai/dsh-sandbox": "0.3.0-rc.3",
+    "@deepseek-ai/dsh-subprocess": "0.3.0-rc.3",
+    "@deepseek-ai/dsh-web-app": "0.3.0-rc.3",
+    "@deepseek-ai/dsh-workspace": "0.3.0-rc.3",
+    "just-bash": "3.6.5",
+    "yaml": "2.9.0",
+    "@deepseek-ai/dsh-attachment-local": "0.3.0-rc.3",
+    "@deepseek-ai/dsh-attachment": "0.3.0-rc.3",
+    "@deepseek-ai/dsh-session-reference": "0.3.0-rc.3"
+  }
+}

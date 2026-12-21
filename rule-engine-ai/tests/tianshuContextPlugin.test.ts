@@ -54,3 +54,66 @@ test('天枢上下文插件是可默认启用的 DSH Web bundle', async () => {
   assert.match(host, /tianshu_engine/)
   assert.match(host, /bridge\('query'/)
 })
+
+test('官方预设保留各自的原生工作流，文件和命令走工作区服务', async () => {
+  const { adaptPreset, officialPreset } = await import('../packages/tianshu-sftp-filesystem/preset.mjs')
+  for (const name of ['standard', 'chat', 'ptc', 'minimal', 'cordis']) {
+    const rows = adaptPreset(officialPreset(name).plugins)
+    const ids = rows.map((row: {id: string}) => row.id)
+    for (const id of ['tool-bash', 'tool-fs', 'tool-fs-search', 'tool-plugin-manager']) {
+      assert.equal(ids.filter((value: string) => value === id).length, 1)
+    }
+    assert.ok(!ids.some((value: string) => ['agent-instructions', 'skill-filesystem', 'tool-cordis'].includes(value)))
+    if (name === 'standard') assert.ok(ids.includes('planning') && ids.includes('delegation') && ids.includes('tool-schedule'))
+    if (name === 'ptc') assert.ok(ids.includes('tool-registry-ptc'))
+    if (name === 'chat') assert.equal(rows.find((row: {id: string}) => row.id === 'tool-registry-native').config.allow, undefined)
+  }
+})
+
+test('原生工具按会话模式区分只读、预检、单次批准与完全访问', async () => {
+  const original = { fetch: globalThis.fetch, ...process.env }
+  const calls: string[] = []
+  let mode = 'read-only'
+  let decision = 'rejected'
+  let approvals = 0
+  const registered = new Map()
+  try {
+    process.env.TIANSHU_AI_NATIVE_SFTP_TOKEN = 'fixture'
+    process.env.TIANSHU_AI_NATIVE_ENGINE_URL = 'http://localhost/native-engine'
+    globalThis.fetch = async (url, init) => {
+      const { tool } = JSON.parse(String(init?.body))
+      const action = String(url).split('/').at(-1)!
+      calls.push(action)
+      assert.equal(new Headers(init?.headers).get('x-tianshu-ai-bridge-token'), 'fixture')
+      return Response.json({ success: true, data: { operation: tool, mode: tool === 'inspect_resources' ? 'inspect' : 'draft', executed: action === 'execute' } })
+    }
+    const { apply } = await import('../plugins/dsh-tianshu-context/index.js?fixture=actions')
+    apply({
+      tools: { register: (tool: { name: string }) => registered.set(tool.name, tool) },
+      sandboxPolicy: { resolve: () => ({ mode }) },
+      get: (id: string) => id === 'approval' ? { request: async () => { approvals++; return decision } } : undefined,
+    })
+    const engine = registered.get('tianshu_engine')
+    const run = (execute: boolean, tool = 'prepare_delete') => engine.execute({ tool, arguments: { id: '5' }, execute },
+      { agent: { session: {} }, signal: new AbortController().signal, callId: 'call' })
+    assert.equal((await run(false)).executed, false)
+    await assert.rejects(run(true), /只读/)
+    assert.deepEqual(calls, ['query', 'query'])
+    assert.equal((await run(false, 'inspect_resources')).executed, true)
+    mode = 'workspace-write'
+    await assert.rejects(run(true))
+    assert.equal(calls.at(-1), 'query')
+    decision = 'allowed-once'
+    assert.equal((await run(true)).executed, true)
+    mode = 'danger-full-access'
+    assert.equal((await run(true)).executed, true)
+    assert.equal(approvals, 2)
+    assert.equal(calls.filter(step => step === 'execute').length, 3)
+  } finally {
+    globalThis.fetch = original.fetch
+    for (const key of ['TIANSHU_AI_NATIVE_SFTP_TOKEN', 'TIANSHU_AI_NATIVE_ENGINE_URL']) {
+      if (original[key] === undefined) delete process.env[key]
+      else process.env[key] = original[key]
+    }
+  }
+})

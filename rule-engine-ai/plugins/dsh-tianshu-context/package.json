@@ -1,6 +1,6 @@
 {
   "name": "dsh-tianshu-context",
-  "version": "0.2.1",
+  "version": "0.3.0",
   "description": "天枢决策引擎上下文引用插件，向 DeepSeek Harness Web 接入页面点选、框选和业务数据引用。",
   "private": true,
   "type": "module",
@@ -12,7 +12,7 @@
     "./package.json": "./package.json"
   },
   "files": ["index.js", "client.js", "cordis.patch.yml", "package.json"],
-  "dependencies": { "@deepseek-ai/dsh-tools": "0.3.0-rc.3" },
+  "dependencies": { "@deepseek-ai/dsh-sandbox": "0.3.0-rc.3", "@deepseek-ai/dsh-tools": "0.3.0-rc.3" },
   "dsh": {
     "bundle": { "patch": "./cordis.patch.yml", "listedByDefault": true },
     "client": {

@@ -147,6 +147,9 @@ test('官方 Harness 的引用页面和点选元素桥接可用', async ({ page 
   const picked = await activeNativeFrame.evaluate(() => window.__bridgeResponses.at(-1))
   expect(picked.ok).toBe(true)
   expect(picked.quote?.summary?.title).toBe('规则管理')
+  const payload = JSON.parse(picked.quote.text.split('```json')[1].split('```')[0])
+  expect(payload.selection[0].html).toContain('规则管理')
+  expect(payload.selection[0].html).not.toMatch(/onclick=|href=|data-v-/)
 })
 
 test('关闭侧栏后再次打开复用同一个官方 Harness 页面', async ({ page }) => {

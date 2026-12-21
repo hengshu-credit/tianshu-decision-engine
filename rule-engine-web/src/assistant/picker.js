@@ -1,6 +1,67 @@
-// 只在天枢业务页提取标签、定位标识和可见数值阈值，不传递原始 DOM 或整张表单。
+// 从可见节点重建用于对话的 HTML 片段，不复制事件、URL、任意 data 属性和表单原值。
 const blocked =
-  '.ts-ai-chat,.ts-ai-side,.ts-ai-options,.ts-model-menu,.ts-ai-launch,.ts-pick-box,.ts-pick-tip,.ts-pick-range,.ts-pick-marks,.ts-office-window,script,style,noscript,template,link,meta,input[type=hidden],input[type=file],.layout-account,.ts-ai-dialog,[data-ai-picker-toolbar],input[type=password],[autocomplete*=password],[data-sensitive],.monaco-editor,.el-input--password,[contenteditable=true]'
+  '.ts-ai-chat,.ts-ai-side,.ts-official-ai,.ts-workbench,iframe,object,embed,head,svg script,[hidden],[inert],[aria-hidden="true"],.ts-ai-options,.ts-model-menu,.ts-ai-launch,.ts-pick-box,.ts-pick-tip,.ts-pick-range,.ts-pick-marks,.ts-office-window,script,style,noscript,template,link,meta,input[type=hidden],input[type=file],.layout-account,.ts-ai-dialog,[data-ai-picker-toolbar],input[type=password],[autocomplete*=password],[data-sensitive],.monaco-editor,.el-input--password,[contenteditable=true]'
+const sensitive = /密码|口令|令牌|密钥|凭据|验证码|password|passwd|credential|cookie|token|secret|api[_ -]?key|bearer|authorization|private[_ -]?key|sk-[\w-]{10,}/i
+function privateNode(node) {
+  if (node.matches(blocked)) return true
+  if (node.matches('input,textarea,select,.el-form-item,.el-input,.el-textarea,.el-descriptions__content,td')) {
+    const field = node.closest('.el-form-item')
+    const header = node.matches('td') && (node.closest('.el-table')?.querySelectorAll('.el-table__header th')?.[node.cellIndex]
+      || node.closest('table')?.querySelectorAll('thead th')?.[node.cellIndex])
+    const info = [node.id, node.getAttribute('name'), node.getAttribute('placeholder'), node.getAttribute('aria-label'),
+      field?.querySelector('.el-form-item__label')?.textContent, header?.textContent,
+      node.previousElementSibling?.matches('.el-descriptions__label') && node.previousElementSibling.textContent]
+    if (info.some(value => sensitive.test(value || ''))) return true
+  }
+  return false
+}
+
+const escapeHtml = text => text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;')
+
+// 只在确认选择时构建快照。限制遍历量，避免大表格或设计器画布拖慢悬停。
+export function visibleFragment(element, limit = 3200) {
+  let remaining = limit, visited = 0
+  const words = []
+  function render(node, depth) {
+    if (remaining <= 0 || ++visited > 1200 || depth > 32) return ''
+    if (node.nodeType === Node.TEXT_NODE) {
+      const text = cleanBusiness(node.textContent, Math.min(320, remaining))
+      if (!text) return ''
+      words.push(text)
+      const escaped = escapeHtml(text)
+      remaining -= escaped.length
+      return escaped
+    }
+    if (!(node instanceof Element) || privateNode(node)) return ''
+    const style = getComputedStyle(node)
+    if (style.display === 'none' || style.visibility === 'hidden' || style.opacity === '0') return ''
+    const tag = node.localName
+    if (!/^[a-z][a-z0-9-]*$/.test(tag) || ['path', 'polyline', 'defs', 'canvas'].includes(tag)) return ''
+    let start = '<' + tag
+    for (const name of ['role', 'aria-label', 'aria-checked', 'aria-selected', 'type', 'placeholder', 'title', 'id', 'class']) {
+      const value = cleanBusiness(node.getAttribute(name), 96)
+      if (value) start += ' ' + name + '="' + escapeHtml(value) + '"'
+    }
+    start += '>'
+    const end = ['input', 'img', 'br', 'hr'].includes(tag) ? '' : '</' + tag + '>'
+    remaining -= start.length + end.length
+    let content = ''
+    if (tag !== 'textarea') {
+      for (const child of node.childNodes) {
+        if (remaining <= 0 || visited >= 1200) break
+        content += render(child, depth + 1)
+      }
+    }
+    return start + content + end
+  }
+  if (!element || element.closest(blocked)) return null
+  for (let parent = element.parentElement; parent; parent = parent.parentElement) {
+    if (privateNode(parent)) return null
+  }
+  const html = render(element, 0)
+  return html ? { html, text: words.join(' ').slice(0, 2400), truncated: remaining <= 0 || visited >= 1200 } : null
+}
+
 const controls =
   'button,a,[role=button],[role=tab],[role=switch],.el-select,.el-input,.el-checkbox,.el-radio-button,.el-textarea,input,select,textarea'
 const containers =
@@ -9,7 +70,7 @@ function clean(value) {
   const label = String(value || '')
     .replace(/\s+/g, ' ')
     .trim()
-  if (!label || /密码|口令|令牌|密钥|token|secret|api[_ -]?key|bearer|验证码/i.test(label)) return ''
+  if (!label || sensitive.test(label)) return ''
   return label
     .replace(/\d{7,}/g, '•••')
     .replace(/[\w.+-]+@[\w.-]+/g, '•••')
@@ -17,7 +78,7 @@ function clean(value) {
 }
 function cleanBusiness(value, limit = 320) {
   const text = String(value || '').replace(/\s+/g, ' ').trim()
-  if (!text || /密码|口令|令牌|密钥|token|secret|api[_ -]?key|bearer|验证码/i.test(text)) return ''
+  if (!text || sensitive.test(text)) return ''
   return text
     .replace(/\d{7,}/g, '•••')
     .replace(/[\w.+-]+@[\w.-]+/g, '•••')
@@ -73,11 +134,11 @@ function genericLabel(target) {
 }
 
 function businessDataFor(element, selected, control, form, graph) {
-  if (!(selected instanceof Element) || selected.closest('[data-sensitive]')) return
+  if (!(selected instanceof Element) || privateNode(selected) || selected.querySelector(blocked)) return
   const input = selected.matches('input,textarea,select')
     ? selected
     : element?.querySelector?.('input,textarea,select') || control?.querySelector?.('input,textarea,select')
-  if (input?.matches('input[type=password],input[type=hidden],input[type=file],[autocomplete*=password]')) return
+  if (input && privateNode(input)) return
   if (graph) {
     const text = cleanBusiness(graph.innerText || graph.textContent)
     return text ? { kind: graph.matches('.lf-node') ? 'DECISION_NODE' : 'DECISION_EDGE', text } : undefined
@@ -111,7 +172,9 @@ function businessDataFor(element, selected, control, form, graph) {
 }
 
 function targetInfo(target, route) {
-  if (!(target instanceof Element) || target.closest(blocked)) return
+  if (!(target instanceof Element) || target.closest(blocked) || privateNode(target)) return
+  const field = target.closest('.el-form-item,td,.el-descriptions__content')
+  if (field && privateNode(field)) return
   const view = route.matched.at(-1)?.instances?.default
   const graph = target.closest('.lf-node,.lf-edge')
   const nearest = target.closest(controls)
@@ -126,7 +189,7 @@ function targetInfo(target, route) {
       '.dashboard-metric,.dashboard-chart-card,.hint-title,[role=heading],.el-card__header,.el-statistic__head,.el-tabs__item,.el-button,.el-link,h4,h5,h6,[data-ai-label]',
     )
   const selected = element || target
-  if (selected.matches('input[type=password],input[type=hidden]')) return
+  if (privateNode(selected)) return
   const form = element?.closest('.el-form-item')
   const label = clean(form?.querySelector('.el-form-item__label')?.textContent)
   const property = element?.closest('.flow-property')
@@ -197,7 +260,7 @@ function targetInfo(target, route) {
   const businessData = businessDataFor(element, selected, control, form, graph)
   const stable = businessData ? { ...ref, businessData } : ref
   stable.key = JSON.stringify(stable) + '|' + elementPath(target)
-  return { element: target, ref: stable }
+  return { element: target, selected, ref: stable }
 }
 
 function rectangle(a, b) {
@@ -258,6 +321,7 @@ function covered(list, area) {
 export function installPicker(router, send) {
   const listener = new AbortController()
   const capture = { capture: true, signal: listener.signal }
+  let withHtml = false
   let token,
     box,
     tip,
@@ -286,10 +350,11 @@ export function installPicker(router, send) {
     if (start) swallow = true
     if (token) finish('pick-cancel', { navigation })
   }
-  function begin(id) {
+  function begin(id, html = false) {
     cancel()
     swallow = false
     token = id
+    withHtml = html
     box = document.createElement('div')
     box.className = 'ts-pick-box'
     tip = document.createElement('div')
@@ -337,7 +402,7 @@ export function installPicker(router, send) {
     if (e.target.closest?.('[data-ai-picker-toolbar]')) return hide()
     const found = targetInfo(e.target, router.currentRoute.value)
     box.hidden = !found
-    if (found) paint(box, found.element.getBoundingClientRect())
+    if (found) paint(box, (withHtml ? found.selected : found.element).getBoundingClientRect())
     hint(found?.ref.label || '此处不支持引用', x, y)
   }
   function hide() {
@@ -373,14 +438,21 @@ export function installPicker(router, send) {
       const area = rectangle(drag, { x: e.clientX, y: e.clientY })
       const list = covered(drag.items || candidates(), area)
       const route = router.currentRoute.value
-      const refs = list
+      let budget = 12000
+      const refs = (withHtml ? list.slice(0, 80) : list)
         .map(({ el }) => {
           const ref = targetInfo(el, route)?.ref
-          if (ref) ref.tag = el.localName
+          if (ref) {
+            ref.tag = el.localName
+            if (withHtml && budget > 0) {
+              ref.html = visibleFragment(el, Math.min(2000, budget))?.html
+              budget -= ref.html?.length || 0
+            }
+          }
           return ref
         })
         .filter(Boolean)
-      if (refs.length) finish('picked', { refs, ref: refs[0] })
+      if (refs.length) finish('picked', { refs, ref: refs[0], truncated: list.length > 80 })
       else {
         box.hidden = true
         box.classList.remove('is-range')
@@ -392,6 +464,10 @@ export function installPicker(router, send) {
     if (e.type !== 'click') return
     const found = targetInfo(e.target, router.currentRoute.value)
     if (!found) return show(e)
+    if (withHtml) {
+      found.ref.tag = found.selected.localName
+      found.ref.html = visibleFragment(found.selected)?.html
+    }
     finish('picked', { ref: found.ref, refs: [found.ref] })
   }
   window.addEventListener('pointermove', show, capture)

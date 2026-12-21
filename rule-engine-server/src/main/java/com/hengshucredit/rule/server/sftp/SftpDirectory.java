@@ -86,16 +86,34 @@ abstract class SftpDirectory {
     }
 
     void upload(String relative, byte[] content) throws Exception {
-        String dest = unused(relative);
+        stage(relative, content, null);
+    }
+
+    /** 先完整上传再替换，替换前复核文件内容，拒绝符号链接和旧版本。 */
+    void stage(String relative, byte[] content, String expected) throws Exception {
+        String dest = expected == null ? unused(relative) : target(relative);
         String temp = dest.substring(0, dest.lastIndexOf('/') + 1) + ".upload-" + UUID.randomUUID();
         try {
             put(temp, content);
             Entry staged = stat(temp);
             if (staged == null || staged.size() != content.length) throw new IllegalArgumentException("上传文件长度不一致");
-            move(temp, unused(relative));
+            if (expected == null) move(temp, unused(relative));
+            else {
+                verifyVersion(relative, expected);
+                replace(temp, dest);
+            }
         } finally {
             if (stat(temp) != null) remove(temp, false);
         }
+    }
+
+    void verifyVersion(String relative, String expected) throws Exception {
+        if (expected == null || !expected.equals(com.hengshucredit.rule.server.artifact.Sha256Digests.bytes(read(relative, 10 << 20))))
+            throw new IllegalArgumentException("SFTP 文件版本已变化，请重新读取");
+    }
+
+    void replace(String from, String to) throws Exception {
+        throw new IllegalArgumentException("该来源不支持覆盖写入");
     }
 
     void change(String action, String relative, String destination) throws Exception {
@@ -189,6 +207,9 @@ abstract class SftpDirectory {
         }
         @Override void mkdir(String path) throws Exception { client.mkdir(path); }
         @Override void move(String from, String to) throws Exception { client.rename(from, to); }
+        @Override void replace(String from, String to) throws Exception {
+            client.rename(from, to, SftpClient.CopyMode.Overwrite);
+        }
         @Override void remove(String path, boolean directory) throws Exception {
             if (directory) client.rmdir(path);
             else client.remove(path);

@@ -46,7 +46,7 @@ public final class AiNativeMarket {
     private static final Pattern MODULES_STORE_DIR = Pattern.compile(
             "(?m)^(?:\"storeDir\"|storeDir)[ \\t]*:[ \\t]*(?:\"((?:\\\\.|[^\"\\\\])*)\"|'((?:''|[^'])*)'|([^\\r\\n#,]*?))[ \\t]*,?$");
 
-    public record Page(String url) {}
+    public record Page(String url, String channel) {}
     private record ProcessResult(int exitCode, String output) {}
 
     private static final class NativeProcess {
@@ -54,7 +54,7 @@ public final class AiNativeMarket {
         final String url;
         final String origin;
         final String bridgeToken;
-        final String webToken;
+        final String channel = java.util.UUID.randomUUID().toString();
         volatile long lastUsed = System.nanoTime();
 
         NativeProcess(Process process, String url, String origin, String bridgeToken) {
@@ -62,7 +62,6 @@ public final class AiNativeMarket {
             this.url = url;
             this.origin = origin;
             this.bridgeToken = bridgeToken;
-            this.webToken = queryToken(url);
         }
     }
 
@@ -100,7 +99,7 @@ public final class AiNativeMarket {
         NativeProcess current = processes.get(user);
         if (current != null && current.process.isAlive() && Objects.equals(current.origin, effectiveOrigin)) {
             current.lastUsed = System.nanoTime();
-            return new Page(current.url);
+            return new Page(current.url, current.channel);
         }
         stop(user);
         try {
@@ -111,7 +110,7 @@ public final class AiNativeMarket {
             ensureMarketInstalled(home);
             NativeProcess started = start(home, user, effectiveOrigin);
             processes.put(user, started);
-            return new Page(started.url);
+            return new Page(started.url, started.channel);
         } catch (IOException | InterruptedException failure) {
             if (failure instanceof InterruptedException) Thread.currentThread().interrupt();
             throw new IllegalArgumentException("原生 dsh-market 页面启动失败，请检查 Node、pnpm 和 Harness 运行时", failure);
@@ -129,7 +128,7 @@ public final class AiNativeMarket {
         for (var entry : processes.entrySet()) {
             NativeProcess process = entry.getValue();
             if (process.process.isAlive()
-                    && (token.equals(process.bridgeToken) || token.equals(process.webToken))) {
+                    && token.equals(process.bridgeToken)) {
                 process.lastUsed = System.nanoTime();
                 return entry.getKey();
             }
@@ -137,20 +136,13 @@ public final class AiNativeMarket {
         throw new com.hengshucredit.rule.server.security.ConsoleAccessDeniedException("SFTP 桥接令牌已失效");
     }
 
-    /** 官方 Web 会把自身的 query token 作为 iframe 地址的一部分回传给 Host。 */
-    private static String queryToken(String value) {
-        try {
-            String query = URI.create(value).getQuery();
-            if (query == null) return "";
-            for (String item : query.split("&")) {
-                int separator = item.indexOf('=');
-                if (separator > 0 && "token".equals(item.substring(0, separator)))
-                    return java.net.URLDecoder.decode(item.substring(separator + 1), StandardCharsets.UTF_8);
-            }
-        } catch (IllegalArgumentException ignored) {
-            // 无 query token 时仅使用进程内桥接令牌。
-        }
-        return "";
+    /** 通道 ID 仅用于区分进程代次。前端登录态和进程密钥分别验证，不能互换。 */
+    String channel(long user) {
+        NativeProcess current = processes.get(user);
+        if (current == null || !current.process.isAlive())
+            throw new IllegalArgumentException("助手已断开，请重新打开工作台");
+        current.lastUsed = System.nanoTime();
+        return current.channel;
     }
 
     /**
@@ -218,7 +210,7 @@ public final class AiNativeMarket {
         Path installed = home.resolve("profiles/" + NATIVE_PROFILE + "/node_modules/dsh-tianshu-context/package.json");
         if (Files.isRegularFile(installed)
                 && Files.readString(installed, StandardCharsets.UTF_8).contains("\"name\": \"dsh-tianshu-context\"")
-                && Files.readString(installed, StandardCharsets.UTF_8).contains("\"version\": \"0.2.1\"")) return;
+                && Files.readString(installed, StandardCharsets.UTF_8).contains("\"version\": \"0.3.0\"")) return;
         ProcessResult result = runCommand(home,
                 List.of("plugin", "--profile", NATIVE_PROFILE, "add", source.toAbsolutePath().normalize().toString()), INSTALL_TIMEOUT);
         if (result.exitCode() != 0)
@@ -240,10 +232,14 @@ public final class AiNativeMarket {
                 args.add(authority.getAuthority());
             }
         }
-        ProcessBuilder builder = createCommand(home, args);
         String bridgeToken = java.util.UUID.randomUUID().toString();
-        Path workspaceHome = home.resolve("sftp-ai").toAbsolutePath().normalize();
+        Path workspaceHome = home.getParent().resolveSibling("ai-workspaces").resolve("user-" + user).resolve("ai");
         secureDirectory(workspaceHome);
+        // DSH_HOME 保留 Harness 的 profile、插件和会话配置。子进程的工作目录单独指向
+        // 当前账户的 SFTP 工作区占位根，目录选择器和工作目录上下文不会再把 profile 根当成文件区。
+        ProcessBuilder builder = createCommand(home, args);
+        builder.directory(workspaceHome.toFile());
+        builder.environment().put("TIANSHU_AI_WORKSPACE", workspaceHome.toString());
         builder.environment().put("HOME", workspaceHome.toString());
         builder.environment().put("USERPROFILE", workspaceHome.toString());
         builder.environment().put("TIANSHU_AI_NATIVE_SFTP_TOKEN", bridgeToken);
@@ -373,60 +369,11 @@ public final class AiNativeMarket {
         return base + (query < 0 ? "" : readyUrl.substring(query));
     }
 
-    /**
-     * Keep every visible Harness mode available while limiting this embedded
-     * Web profile to the web tools and the TianShu context plugin. Host file,
-     * shell, terminal and plugin-manager rows remain disabled below.
-     */
-    private static String safePresetPatch(String id, int order, String prefix) {
-        return "- id: preset-" + id + "\n"
-                + "  config:\n"
-                + "    id: " + id + "\n"
-                + "    order: " + order + "\n"
-                + "    plugins:\n"
-                + "      - id: persona\n"
-                + "        name: '@deepseek-ai/dsh-persona'\n"
-                + "        config:\n"
-                + "          prefix: '" + prefix + "'\n"
-                + "          complete: true\n"
-                + "          includeRuntimeContext: false\n"
-                + "      - id: latest-reminder\n"
-                + "        name: '@deepseek-ai/dsh-latest-reminder'\n"
-                + "      - id: tianshu-context\n"
-                + "        name: 'dsh-tianshu-context'\n"
-                + "      - id: tool-registry-native\n"
-                + "        name: '@deepseek-ai/dsh-tool-registry-native'\n"
-                + "      - id: tool-web\n"
-                + "        name: '@deepseek-ai/dsh-tool-web'\n"
-                + "        config:\n"
-                + "          fetch: true\n"
-                + "          searchTimeoutMs: 60000\n"
-                + "      - id: tool-bash\n"
-                + "        name: '@deepseek-ai/dsh-tool-bash'\n"
-                + "        disabled: !!js process.platform === 'win32'\n"
-                + "      - id: tool-pwsh\n"
-                + "        name: '@deepseek-ai/dsh-tool-pwsh'\n"
-                + "        disabled: !!js process.platform !== 'win32'\n"
-                + "      - id: tool-jobs\n"
-                + "        name: '@deepseek-ai/dsh-tool-jobs'\n"
-                + "      - id: tool-plugin-manager\n"
-                + "        name: '@deepseek-ai/dsh-plugin-manager/tools'\n"
-                + "      - id: tool-fs\n"
-                + "        name: '@deepseek-ai/dsh-tool-fs'\n"
-                + "      - id: tool-fs-search\n"
-                + "        name: '@deepseek-ai/dsh-tool-fs-search'\n"
-                + "        config:\n"
-                + "          sampleOverCapGlobResults: false\n"
-                + "      - id: compaction\n"
-                + "        name: cordis:group\n"
-                + "        group: true\n"
-                + "        isolate:\n"
-                + "          compaction: true\n"
-                + "        config:\n"
-                + "          - id: compaction-basic\n"
-                + "            name: '@deepseek-ai/dsh-compaction-basic'\n"
-                + "          - id: command-compact\n"
-                + "            name: '@deepseek-ai/dsh-command-compact'\n";
+    private String adapter(String file) throws IOException {
+        Path base = runtime.nativeSftpFilesystemPackage();
+        if (base == null || !Files.isRegularFile(base.resolve(file)))
+            throw new IOException("未部署天枢 SFTP 适配模块 " + file);
+        return "'" + base.resolve(file).toUri().toString().replace("'", "''") + "'";
     }
 
     /**
@@ -446,7 +393,7 @@ public final class AiNativeMarket {
             if (!source.equals(Files.exists(module) ? Files.readString(module, StandardCharsets.UTF_8) : ""))
                 Files.writeString(module, source, StandardCharsets.UTF_8);
         }
-        Path picker = ensureNativeSftpPackage(home);
+        ensureNativeSftpPackage(home);
         Path patch = home.resolve("tmp/tianshu-native-settings.patch.yml");
         Files.createDirectories(patch.getParent());
         String name = module.toUri().toString().replace("'", "''");
@@ -460,80 +407,26 @@ public final class AiNativeMarket {
                 + "      name: '" + name + "'\n"
                 + "    - id: tianshu-sftp-directory-picker\n"
                 + "      name: '" + pickerName + "'\n"
-                // 所有模式都使用同一套天枢上下文、Web、终端和插件管理工具。
-                // 宿主文件工具仍由下面的全局禁用项限制。
-                + "- id: agent-preset-registry\n"
-                + "  config:\n"
-                + "    default: chat\n"
-                + "- id: preset-chat\n"
-                + "  config:\n"
-                + "    id: chat\n"
-                + "    order: 2\n"
-                + "    plugins:\n"
-                + "      - id: persona\n"
-                + "        name: '@deepseek-ai/dsh-persona'\n"
-                + "        config:\n"
-                + "          prefix: '该助手为DeepSeek，由深度求索公司创造。'\n"
-                + "          complete: true\n"
-                + "          includeRuntimeContext: false\n"
-                + "      - id: optional-working-directory-context\n"
-                + "        name: '@deepseek-ai/dsh-working-directory-context'\n"
-                + "        config:\n"
-                + "          required: false\n"
-                + "      - id: latest-reminder\n"
-                + "        name: '@deepseek-ai/dsh-latest-reminder'\n"
-                + "      - id: tianshu-context\n"
-                + "        name: 'dsh-tianshu-context'\n"
-                + "      - id: tool-registry-native\n"
-                + "        name: '@deepseek-ai/dsh-tool-registry-native'\n"
-                + "      - id: tool-web\n"
-                + "        name: '@deepseek-ai/dsh-tool-web'\n"
-                + "        config:\n"
-                + "          fetch: true\n"
-                + "          searchTimeoutMs: 60000\n"
-                + "      - id: tool-bash\n"
-                + "        name: '@deepseek-ai/dsh-tool-bash'\n"
-                + "        disabled: !!js process.platform === 'win32'\n"
-                + "      - id: tool-pwsh\n"
-                + "        name: '@deepseek-ai/dsh-tool-pwsh'\n"
-                + "        disabled: !!js process.platform !== 'win32'\n"
-                + "      - id: tool-jobs\n"
-                + "        name: '@deepseek-ai/dsh-tool-jobs'\n"
-                + "      - id: tool-plugin-manager\n"
-                + "        name: '@deepseek-ai/dsh-plugin-manager/tools'\n"
-                + "      - id: tool-fs\n"
-                + "        name: '@deepseek-ai/dsh-tool-fs'\n"
-                + "      - id: tool-fs-search\n"
-                + "        name: '@deepseek-ai/dsh-tool-fs-search'\n"
-                + "        config:\n"
-                + "          sampleOverCapGlobResults: false\n"
-                + "      - id: compaction\n"
-                + "        name: cordis:group\n"
-                + "        group: true\n"
-                + "        isolate:\n"
-                + "          compaction: true\n"
-                + "        config:\n"
-                + "          - id: compaction-basic\n"
-                + "            name: '@deepseek-ai/dsh-compaction-basic'\n"
-                + "          - id: command-compact\n"
-                + "            name: '@deepseek-ai/dsh-command-compact'\n"
-                + safePresetPatch("standard", 1, "You are a coding assistant for the TianShu decision engine.")
-                + safePresetPatch("ptc", 3, "You are a batch-oriented TianShu decision engine assistant.")
-                + safePresetPatch("minimal", 4, "You are a minimal TianShu decision engine assistant.")
-                + safePresetPatch("cordis", 5, "You are a TianShu assistant that can explain and extend the Harness workspace.")
-                + "- id: tool-bash\n  disabled: !!js process.platform === 'win32'\n"
-                + "- id: tool-pwsh\n  disabled: !!js process.platform !== 'win32'\n"
-                + "- id: tool-jobs\n  disabled: false\n"
-                + "- id: ui-sidebar-files\n  disabled: false\n"
-                + "- id: ui-sidebar-terminal\n  disabled: false\n"
-                + "- id: terminal-controller\n  disabled: false\n"
-                + "- id: plugin-manager\n  disabled: false\n"
-                + "- id: tool-plugin-manager\n  disabled: false\n"
-                + "- id: tool-fs\n  disabled: false\n"
-                + "- id: tool-fs-search\n  disabled: false\n"
-                + "- id: subprocess\n"
-                + "  name: '@deepseek-ai/dsh-subprocess-local'\n"
-                + "  disabled: false\n";
+                + "- id: ui-sidebar-browser\n  disabled: false\n"
+                + "- id: ui-cua\n  disabled: true\n"
+                + "- id: cua-runtime\n  disabled: true\n"
+                + "- id: open-in-app\n  disabled: true\n"
+                + "- id: ui-open-in-app\n  disabled: true\n"
+                + "- id: bash-sandbox\n  disabled: false\n"
+                + "- id: pwsh-sandbox\n  disabled: true\n";
+        // Cordis 对同 ID 的补丁只接受配置和开关，改 name 并不会替换原 provider。
+        for (var row : Map.of("fs-sandbox", "index.mjs", "workspace", "workspace.mjs", "attachment-local", "attachments.mjs",
+                "file-reference-local", "references.mjs", "session-reference", "sessionReferences.mjs",
+                "sandbox", "sandbox.mjs", "subprocess", "shell.mjs").entrySet()) {
+            String id = row.getKey();
+            content += "- id: " + id + "\n  disabled: true\n- insert:\n    - id: tianshu-" + id
+                    + "\n      name: " + adapter(row.getValue()) + "\n";
+        }
+        String preset = adapter("preset.mjs");
+        for (String id : List.of("standard", "chat", "ptc", "minimal", "cordis")) {
+            content += "- id: preset-" + id + "\n  disabled: true\n- insert:\n    - id: tianshu-preset-" + id
+                    + "\n      name: " + preset + "\n      config:\n        id: " + id + "\n        plugins: []\n";
+        }
         if (!content.equals(Files.exists(patch) ? Files.readString(patch, StandardCharsets.UTF_8) : ""))
             Files.writeString(patch, content, StandardCharsets.UTF_8);
         try {
@@ -545,7 +438,7 @@ public final class AiNativeMarket {
     }
 
     /** 将 Host 与 dsh.client 两个半部放入当前 Harness profile，供目录选择器扫描同一插件。 */
-    private Path ensureNativeSftpPackage(Path home) throws IOException {
+    private void ensureNativeSftpPackage(Path home) throws IOException {
         Path source = runtime.nativeSftpDirectoryPickerPackage();
         if (source == null || !Files.isDirectory(source))
             throw new IOException("未部署天枢 SFTP 目录选择器插件");
@@ -559,7 +452,6 @@ public final class AiNativeMarket {
                     || Files.mismatch(from, to) != -1L)
                 Files.copy(from, to, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
         }
-        return target;
     }
 
     private static String normalizeOrigin(String origin) {

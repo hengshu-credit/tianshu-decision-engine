@@ -3,7 +3,7 @@ package com.hengshucredit.rule.server.sftp;
 import com.hengshucredit.rule.model.entity.RuleSftpDatasource;
 import com.hengshucredit.rule.server.mapper.ConsoleUserProjectMapper;
 import com.hengshucredit.rule.server.security.ConsoleAccessDeniedException;
-import com.hengshucredit.rule.server.security.ConsolePermissionService;
+import com.hengshucredit.rule.server.ai.AiController;
 import com.hengshucredit.rule.server.security.ConsoleProjectAccess;
 import com.hengshucredit.rule.server.security.ConsoleResourceAccess;
 import com.hengshucredit.rule.server.service.RuleSftpDatasourceService;
@@ -29,9 +29,6 @@ public final class AiNativeSftpWorkspace {
     private static final String EXTERNAL_PREFIX = "@sftp-";
     private static final int DATASOURCE_PAGE_SIZE = 100;
 
-    private final DefaultSftpClient client;
-    private final EngineSftpAccounts accounts;
-    private final ConsolePermissionService permissions;
     private final ConsoleProjectAccess projectAccess;
     private final ConsoleUserProjectMapper projects;
     private final ConsoleResourceAccess resources;
@@ -39,61 +36,101 @@ public final class AiNativeSftpWorkspace {
     private final SftpBrowser browser;
     private final UploadSecurity scanner;
 
-    public record FileEntry(String name, boolean directory, long size) {}
+    public record FileEntry(String name, boolean directory, long size, long modified) {}
     /** entries 供官方目录选择器使用，files 供 AI 读取工具使用。 */
     public record Listing(List<String> entries, List<FileEntry> files) {}
     public record FileContent(String name, long size, String content, boolean truncated) {}
 
-    public Listing list(long userId, String path) {
-        return projectAccess.withUser(userId, () -> listAuthorized(path));
+    public record BinaryContent(byte[] bytes) {}
+
+    private <T> T authorized(long userId, java.util.function.Supplier<T> action) {
+        return projectAccess.withUser(userId, () -> {
+            var scope = projectAccess.current();
+            if (scope == null || !Long.valueOf(userId).equals(scope.userId()) || !scope.globalCan(AiController.USE))
+                throw new ConsoleAccessDeniedException("当前账户未获 AI 助手权限");
+            return action.get();
+        });
     }
 
-    public FileContent read(long userId, String path) {
-        return projectAccess.withUser(userId, () -> {
+    public Listing list(long userId, String path) {
+        return authorized(userId, () -> listAuthorized(path));
+    }
+
+    private void checkContent(byte[] bytes) {
+        if (bytes == null || bytes.length > (10 << 20)) throw new IllegalArgumentException("文件超过 10 MiB 上限");
+        if (!"CLEAN".equals(scanner.scan(bytes).status())) throw new IllegalArgumentException("文件未通过安全扫描");
+    }
+
+    public BinaryContent bytes(long userId, String path) {
+        return authorized(userId, () -> {
             Location location = locate(path);
             if (location.relative().isEmpty()) throw new IllegalArgumentException("请选择 SFTP 文件");
             byte[] bytes = browser.readLimited(location.source(), location.project(), location.relative(), 10 << 20);
-            var scan = scanner.scan(bytes);
-            if (!"CLEAN".equals(scan.status())) throw new IllegalArgumentException("文件未通过安全扫描");
-            String name = location.relative().substring(location.relative().lastIndexOf('/') + 1);
-            String text = new String(bytes, java.nio.charset.StandardCharsets.UTF_8);
+            checkContent(bytes);
+            return new BinaryContent(bytes);
+        });
+    }
+
+    public FileContent read(long userId, String path) {
+        byte[] data = bytes(userId, path).bytes();
+        String name = path.substring(path.lastIndexOf('/') + 1);
+        try {
+            String text = java.nio.charset.StandardCharsets.UTF_8.newDecoder().decode(java.nio.ByteBuffer.wrap(data)).toString();
             boolean truncated = text.length() > 120000;
-            return new FileContent(name, bytes.length, truncated ? text.substring(0, 120000) : text, truncated);
+            return new FileContent(name, data.length, truncated ? text.substring(0, 120000) : text, truncated);
+        } catch (java.nio.charset.CharacterCodingException invalid) {
+            throw new IllegalArgumentException("请选择 UTF-8 文本文件");
+        }
+    }
+
+    private String writable(String path) {
+        Location location = locate(path);
+        if (!location.personal() || !location.relative().startsWith("ai/"))
+            throw new ConsoleAccessDeniedException("AI 写入仅限当前账户的个人 /ai 子项");
+        return SftpDirectory.path(location.relative().substring(3));
+    }
+
+    public void write(long userId, String path, byte[] bytes, String expected) {
+        authorized(userId, () -> {
+            String relative = writable(path);
+            return browser.personalAi("upload", (directory, rights) -> {
+                checkContent(bytes);
+                directory.stage(relative, bytes, expected);
+                return null;
+            });
+        });
+    }
+
+    public void change(long userId, String action, String path, String destination, String expected) {
+        authorized(userId, () -> {
+            String relative = writable(path);
+            String target = "move".equals(action) ? writable(destination) : null;
+            if (!List.of("move", "mkdir", "delete").contains(action)) throw new IllegalArgumentException("未知文件操作");
+            return browser.personalAi(action, (directory, rights) -> {
+                if (!"mkdir".equals(action)) directory.verifyVersion(relative, expected);
+                directory.change(action, relative, target);
+                return null;
+            });
         });
     }
 
     public String create(long userId, String path, String name) {
-        return projectAccess.withUser(userId, () -> {
-            Location location = locate(path);
-            if (!location.personal()) throw new ConsoleAccessDeniedException("AI 只能在个人 /ai 目录创建文件夹");
-            authorizePersonal(userId, true);
-            String folder = DefaultSftpClient.aiFilename(name);
-            if (folder.contains("/") || folder.contains("\\") || folder.startsWith("@"))
-                throw new IllegalArgumentException("项目文件夹名称无效");
-            String personalRelative = location.relative().equals("ai") ? ""
-                    : location.relative().startsWith("ai/") ? location.relative().substring(3)
-                    : location.relative();
-            String target = personalRelative.isEmpty() ? folder : personalRelative + "/" + folder;
-            try (var channel = client.channel()) {
-                var directory = new SftpDirectory.Builtin(channel, DefaultSftpClient.aiDirectory(userId), true);
-                directory.change("mkdir", target, null);
-                return target;
-            } catch (ConsoleAccessDeniedException | IllegalArgumentException expected) {
-                throw expected;
-            } catch (Exception failure) {
-                throw new IllegalArgumentException("无法在个人 SFTP /ai 目录下新建项目文件夹", failure);
-            }
-        });
+        String folder = DefaultSftpClient.aiFilename(name);
+        String target = relative(path) + "/" + folder;
+        change(userId, "mkdir", target, null, null);
+        return target;
     }
 
     private Listing listAuthorized(String path) {
         Location location = locate(path);
         if (location.root()) return root();
-        SftpBrowser.Listing listing = browser.list(location.source(), location.project(), location.relative());
+        SftpBrowser.Listing listing = location.personal() && location.relative().equals("ai")
+                ? browser.listPersonalAi()
+                : browser.list(location.source(), location.project(), location.relative());
         List<String> directories = listing.entries().stream().filter(SftpBrowser.Entry::directory)
                 .map(SftpBrowser.Entry::name).sorted(String.CASE_INSENSITIVE_ORDER).toList();
         List<FileEntry> files = listing.entries().stream().filter(entry -> !entry.directory())
-                .map(entry -> new FileEntry(entry.name(), false, entry.size()))
+                .map(entry -> new FileEntry(entry.name(), false, entry.size(), entry.modified()))
                 .sorted(Comparator.comparing(FileEntry::name, String.CASE_INSENSITIVE_ORDER)).toList();
         return new Listing(directories, files);
     }
@@ -105,7 +142,7 @@ public final class AiNativeSftpWorkspace {
             SftpBrowser.Listing personal = browser.list("ENGINE", null, "");
             personal.entries().forEach(entry -> {
                 if (entry.directory()) directories.add(entry.name());
-                else files.add(new FileEntry(entry.name(), false, entry.size()));
+                else files.add(new FileEntry(entry.name(), false, entry.size(), entry.modified()));
             });
         } catch (ConsoleAccessDeniedException | IllegalArgumentException ignored) {
             // 没有个人 SFTP 时仍可显示账户获准的项目或外部数据源。
@@ -137,7 +174,7 @@ public final class AiNativeSftpWorkspace {
         var scope = projectAccess.current();
         if (scope == null || !scope.can("sftp:view") || !scope.can("sftp:download")) return List.of();
         Set<String> rows = new LinkedHashSet<>();
-        for (int page = 1; page <= 20; page++) {
+        for (int page = 1; ; page++) {
             var result = datasources.pageList(page, DATASOURCE_PAGE_SIZE, null, null,
                     null, null, null, null, 1);
             for (RuleSftpDatasource datasource : result.getRecords()) {
@@ -179,17 +216,6 @@ public final class AiNativeSftpWorkspace {
         } catch (RuntimeException invalid) {
             throw new IllegalArgumentException("SFTP 工作区来源无效");
         }
-    }
-
-    private void authorizePersonal(long userId, boolean write) {
-        if (userId <= 0) throw new ConsoleAccessDeniedException("无效的控制台账户");
-        var scope = permissions.scope(userId);
-        if (scope.userId() == null || scope.userId() != userId
-                || !scope.can("builtin-sftp:download", null)
-                || !accounts.permitsPersonalFiles(userId, write))
-            throw new ConsoleAccessDeniedException("当前账户无权访问个人 SFTP /ai 目录");
-        if (write && !scope.can("builtin-sftp:upload", null))
-            throw new ConsoleAccessDeniedException("当前账户无权修改个人 SFTP /ai 目录");
     }
 
     private record Location(String source, Long project, String relative, boolean root, boolean personal) {}

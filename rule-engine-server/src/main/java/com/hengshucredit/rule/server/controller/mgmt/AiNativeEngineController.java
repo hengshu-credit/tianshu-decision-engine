@@ -4,6 +4,8 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.hengshucredit.rule.model.ApiResponse;
 import com.hengshucredit.rule.server.ai.AiEngineMcp;
 import com.hengshucredit.rule.server.ai.AiNativeMarket;
+import com.hengshucredit.rule.server.ai.AiNativeActions;
+import org.springframework.web.context.request.async.DeferredResult;
 import lombok.RequiredArgsConstructor;
 import org.springframework.web.bind.annotation.*;
 
@@ -17,6 +19,7 @@ import java.util.Map;
 public class AiNativeEngineController {
     private final AiNativeMarket nativeMarket;
     private final AiEngineMcp engine;
+    private final AiNativeActions actions;
 
     public record ToolRequest(String tool, JsonNode arguments) {}
 
@@ -24,6 +27,18 @@ public class AiNativeEngineController {
     public ApiResponse<List<Map<String, Object>>> catalog(
             @RequestHeader("X-Tianshu-Ai-Bridge-Token") String token) {
         return ApiResponse.ok(engine.bridgeCatalog(nativeMarket.bridgeUser(token)));
+    }
+
+    /** 非纯读取工具先用同一份 MCP 目录预检，再交给已登录的控制台执行。 */
+    @PostMapping("/execute")
+    public DeferredResult<ApiResponse<JsonNode>> execute(
+            @RequestHeader("X-Tianshu-Ai-Bridge-Token") String token,
+            @RequestBody ToolRequest request) {
+        long user = nativeMarket.bridgeUser(token);
+        JsonNode preflight = engine.bridge(request.tool(), request.arguments(), user);
+        if (!preflight.path("operation").asText().equals(request.tool()) || preflight.path("executed").asBoolean(true))
+            throw new IllegalArgumentException("工具不支持控制台执行");
+        return actions.dispatch(user, request.tool(), preflight.path("mode").asText(), preflight.path("arguments"));
     }
 
     @PostMapping("/query")
