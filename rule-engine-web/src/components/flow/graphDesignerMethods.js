@@ -13,7 +13,8 @@ import {
 // 根入口还会加载未使用的 ELK；按当前固定版本直接使用 Dagre 模块。
 import { Dagre } from '@logicflow/layout/es/dagre/index.js'
 
-import { branchCaption, edgePriority, convertLegacyModel, FLOW_THEME_COLOR, addConnectedNode, blurActiveDesignerControl, createAnchorGesture, createDynamicGroup, createFlowNodeData, findToolbarNodePosition, getBusinessGraphData, getPersistableGraphData, isAnchorClickGesture, isDesignerInteractiveTarget, layoutGraphByAnchors, updateAnchorGesture } from '@/components/flow/flowDesignerGraph'
+import { convertLegacyModel, FLOW_THEME_COLOR, addConnectedNode, blurActiveDesignerControl, createAnchorGesture, createDynamicGroup, createFlowNodeData, findToolbarNodePosition, getBusinessGraphData, getPersistableGraphData, isAnchorClickGesture, isDesignerInteractiveTarget, layoutGraphByAnchors, updateAnchorGesture } from '@/components/flow/flowDesignerGraph'
+import { branchCaption, describeBranch, edgePriority } from './gatewayBranches'
 import { changeEdgeLineType, normalizeDefaultEdgeLineType, applyGlobalEdgeTypeToInheritedEdges, mergeEdgePropertiesFromForm } from '@/components/flow/edgeLineType'
 
 import {
@@ -78,17 +79,16 @@ export default {
   edgePriority,
 
   moveGatewayEdge(edgeId, offset) {
-    const ordered = this.outEdges.slice()
+    const ordered = this.outEdges.filter(item => item.state === 'condition').map(item => item.edge)
     const index = ordered.findIndex((edge) => edge.id === edgeId)
     const target = index + offset
-    if (index < 0 || target < 0 || target >= ordered.length) return
+    if (index < 0 || ![-1, 1].includes(offset) || target < 0 || target >= ordered.length) return
     ;[ordered[index], ordered[target]] = [ordered[target], ordered[index]]
     ordered.forEach((edge, edgeIndex) => {
       const current = this.lf.getProperties(edge.id) || edge.properties || {}
-      this.lf.setProperties(edge.id, {
-        ...current,
-        priority: (edgeIndex + 1) * 10,
-      })
+      const props = { ...current, priority: (edgeIndex + 1) * 10 }
+      this.lf.setProperties(edge.id, props)
+      this.lf.updateText?.(edge.id, branchCaption(props))
     })
     this.edgeOrderVersion++
   },
@@ -512,7 +512,7 @@ export default {
     }
     const sourceEdges = this.lf.getNodeEdges?.(model?.sourceNodeId || data.sourceNodeId) || []
     const sourceIndex = sourceEdges
-      .filter(edge => edge.sourceNodeId === (model?.sourceNodeId || data.sourceNodeId))
+      .filter(edge => !edge.virtual && edge.sourceNodeId === (model?.sourceNodeId || data.sourceNodeId))
       .findIndex(edge => edge.id === data.id)
     this.edgeProps = {
       ...this.activeElement.properties,
@@ -606,6 +606,10 @@ export default {
     if (!this.lf || !edgeId) return
     const curProps = this.lf.getProperties(edgeId) || {}
     const props = mergeEdgePropertiesFromForm(curProps, form)
+    if (props.priority !== curProps.priority && describeBranch(props).state !== 'condition') {
+      if (curProps.priority == null) delete props.priority
+      else props.priority = curProps.priority
+    }
     this.lf.setProperties(edgeId, props)
     if (!form.edgeLineType && curProps.edgeLineType) {
       this.lf.deleteProperty(edgeId, 'edgeLineType')

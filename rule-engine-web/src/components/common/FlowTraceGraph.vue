@@ -174,6 +174,7 @@ import TraceResultFields from '@/components/rule/preview/TraceResultFields.vue'
 import GraphConfig from '@/components/rule/preview/GraphConfig.vue'
 import { layoutArchivedSample } from '@/components/flow/archivedSampleLayout'
 import { layoutGraphByAnchors } from '@/components/flow/flowDesignerGraph'
+import { prepareGatewayEdges } from '@/components/flow/gatewayBranches'
 import ContentReference from './ContentReference.vue'
 import AsyncState from './AsyncState.vue'
 
@@ -309,7 +310,8 @@ export default {
         const status = evidence.edges.get(id) || 'pending'
         const condition = edge.conditionExpression || edge.conditionExpr || edge.properties?.conditionExpr || ''
         const conditionConfig = edge.conditionConfig || edge.properties?.conditionConfig
-        const label = edge.name || edge.properties?.conditionName || edge.text?.value || (typeof edge.text === 'string' ? edge.text : '') || condition
+        const name = edge.name || edge.properties?.conditionName
+        const label = name || edge.text?.value || (typeof edge.text === 'string' ? edge.text : '') || condition
         const diff = this.changes.find(c => c.kind === 'edge' && c.id === edge.id)
         const style = this.snapshot
           ? { stroke: diff ? 'var(--tianshu-' + changeTone[diff.status] + '-text)' : 'var(--el-color-primary)' }
@@ -324,8 +326,9 @@ export default {
           text: label ? { ...(typeof edge.text === 'object' ? edge.text : {}), value: label } : undefined,
           properties: {
             ...(edge.properties || {}),
-            conditionName: label,
+            conditionName: name || '',
             conditionExpr: condition,
+            conditionConfig,
             traceStatus: this.snapshot ? undefined : status,
             changed: !!diff,
             style: {
@@ -359,7 +362,7 @@ export default {
           if (text && edge.text) Object.assign(edge.text, { x: text.x, y: text.y })
         })
       }
-      return { nodes, edges }
+      return { nodes, edges: ['FLOW', 'TREE'].includes(this.modelType) ? prepareGatewayEdges(nodes, edges, this.modelData?.edges) : edges }
     },
   },
   watch: {

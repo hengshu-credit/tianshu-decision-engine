@@ -338,14 +338,15 @@
             <template v-if="activeElement.type === 'exclusive-gateway'">
               <div class="prop-section">
                 <div class="section-title"><span>分支出口</span></div>
+                <div class="hint-box">按下方顺序逐条判断，只执行首个命中的分支。P 值越小越靠前，同值保持原顺序。兜底分支固定在最后。</div>
                 <div class="out-edges">
                   <gateway-branch-editor
-                    v-for="(edge, ei) in outEdges"
+                    v-for="({ edge, priority }, ei) in outEdges"
                     :key="edge.id"
                     :edge="edge"
                     :index="ei"
-                    :count="outEdges.length"
-                    :priority="edgePriority(edge, ei)"
+                    :count="movableBranchCount"
+                    :priority="priority"
                     :target-name="edgeTargetName(edge)"
                     :parse-condition-config="parseConditionConfig"
                     :version-references="scriptVersionReferences"
@@ -512,6 +513,7 @@ import EndNodeScopeDialog from '@/components/flow/EndNodeScopeDialog.vue'
 import ActionBlockEditor from '@/components/flow/ActionBlockEditor.vue'
 import EdgePropertiesEditor from '@/components/flow/EdgePropertiesEditor.vue'
 import GatewayBranchEditor from '@/components/flow/GatewayBranchEditor.vue'
+import { gatewayExits } from '@/components/flow/gatewayBranches'
 
 import graphDesignerToolsMixin from '@/mixins/graphDesignerToolsMixin'
 import GraphDesignerNavigator from '@/components/flow/GraphDesignerNavigator.vue'
@@ -637,25 +639,8 @@ export default {
       }
       return map[this.activeElement.type] || 'HelpFilled'
     },
-    outEdges() {
-      this.edgeOrderVersion
-      if (!this.lf || !this.activeElement || this.isEdge) return []
-      try {
-        const edges = this.lf.getNodeEdges(this.activeElement.id)
-        return (edges || [])
-          .filter((e) => e.sourceNodeId === this.activeElement.id)
-          .map((edge, index) => ({ edge, index }))
-          .sort(
-            (left, right) =>
-              this.edgePriority(left.edge, left.index) -
-                this.edgePriority(right.edge, right.index) ||
-              left.index - right.index
-          )
-          .map((item) => item.edge)
-      } catch (e) {
-        return []
-      }
-    },
+    outEdges: gatewayExits,
+    movableBranchCount() { return this.outEdges.filter(item => item.state === 'condition').length },
     scriptPreview() {
       return generateScriptPreview(this.currentActionData)
     },
@@ -805,7 +790,8 @@ export default {
           if (modelData.logicflow) {
             const prepared = prepareLogicFlowDataForRender(
               modelData.logicflow,
-              this.globalEdgeLineType
+              this.globalEdgeLineType,
+              modelData.edges
             )
             withExactGraphCoordinates(this.lf, () => this.lf.render(prepared))
           } else if (modelData.nodes && modelData.nodes.length > 0) {

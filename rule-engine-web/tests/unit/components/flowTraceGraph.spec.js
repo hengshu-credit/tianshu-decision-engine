@@ -109,6 +109,7 @@ describe('FlowTraceGraph', () => {
       edges: [{ id: 'check-pass', sourceNodeId: 'check', targetNodeId: 'pass', properties: { conditionName: '额度校验' } }],
     } } })
     expect(wrapper.vm.graphSnapshot.edges[0].trace).toMatchObject({ title: '额度校验', condition: 'amount >= 1000' })
+    expect(wrapper.vm.graphSnapshot.edges[0].text.value).toBe('P10 · 额度校验\namount >= 1000')
     wrapper.unmount()
   })
 

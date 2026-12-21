@@ -23,12 +23,18 @@
       </el-form-item>
       <el-form-item label="优先级">
         <el-input-number
-          :model-value="modelValue.priority"
+          :model-value="state === 'condition' ? modelValue.priority : undefined"
+          :disabled="state !== 'condition'"
+          :placeholder="state === 'fallback' ? '兜底' : '待配置'"
+          :min="-2147483648"
+          :max="2147483647"
           :precision="0"
           controls-position="right"
-          @update:model-value="updateProperty('priority', $event)"
+          @change="updateProperty('priority', $event)"
+          @keydown.enter.prevent.stop="$event.target.blur()"
         />
-        <span class="priority-hint">数值越小越先判断，同值按连线保存顺序。只执行首个命中的分支。</span>
+        <span v-if="state === 'condition'" class="priority-hint">P 值越小越先判断。按回车或移开焦点后排序。</span>
+        <span v-else class="priority-hint">{{ state === 'fallback' ? '兜底分支固定在最后' : '条件未完成' }}，配置完整条件后可调序。</span>
       </el-form-item>
     </el-form>
     <div class="section-title">
@@ -39,9 +45,6 @@
       </el-radio-group>
     </div>
     <div v-if="mode === 'visual'" class="cond-builder">
-      <div v-if="!modelValue.conditionExpr && conditionRoot?.type !== 'leaf' && !conditionRoot?.children?.length" class="hint-box">
-        当前为默认分支。优先级对它无效，所有条件都不满足时才执行。
-      </div>
       <condition-group-editor
         v-if="conditionRoot"
         :group="conditionRoot"
@@ -83,6 +86,7 @@ import ConditionGroupEditor from '@/components/decision/ConditionGroupEditor.vue
 import MonacoEditor from '@/components/MonacoEditor.vue'
 import QlScriptPreview from '@/components/common/QlScriptPreview.vue'
 import { formatConditionTreeDescription } from '@/utils/expressionDisplay'
+import { describeBranch } from './gatewayBranches'
 
 export default {
   name: 'EdgePropertiesEditor',
@@ -103,6 +107,7 @@ export default {
     return { Check: markRaw(Check) }
   },
   computed: {
+    state() { return describeBranch(this.modelValue).state },
     editorReferences() {
       return this.vars.map(item => ({
         ...item,
@@ -117,7 +122,7 @@ export default {
   },
   methods: {
     updateProperty(field, value) {
-      if (field === 'priority' && !Number.isFinite(value)) return
+      if (field === 'priority' && (this.state !== 'condition' || !Number.isInteger(value))) return
       const next = { ...this.modelValue, [field]: value }
       if (field === 'conditionExpr') {
         // 手写脚本成为条件来源，不能在再次打开时被旧的可视化配置覆盖。

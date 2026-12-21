@@ -2,13 +2,13 @@
   <div class="gateway-branch" :data-edge-id="edge.id">
     <div class="branch-header">
       <button type="button" class="branch-toggle" :aria-expanded="!collapsed" @click="collapsed = !collapsed">
-        <span class="edge-idx">{{ fallback ? '兜底' : index + 1 }}</span>
+        <span class="edge-idx">{{ fallback ? '兜底' : movable ? index + 1 : '待配置' }}</span>
         <span class="branch-title">{{ form.conditionName || '未命名分支' }} → {{ targetName }}</span>
-        <span class="edge-priority">{{ fallback ? '最后执行' : 'P' + priority }}</span>
+        <span class="edge-priority">{{ fallback ? '固定末位' : movable ? 'P' + priority : '条件未完成' }}</span>
         <span class="branch-toggle-label">{{ collapsed ? '展开' : '收起' }}</span>
       </button>
-      <el-button link size="small" class="edge-priority-up" :disabled="index === 0" @click="$emit('move', -1)">上移</el-button>
-      <el-button link size="small" class="edge-priority-down" :disabled="index === count - 1" @click="$emit('move', 1)">下移</el-button>
+      <el-button link size="small" class="edge-priority-up" :disabled="!movable || index === 0" @click="$emit('move', -1)">上移</el-button>
+      <el-button link size="small" class="edge-priority-down" :disabled="!movable || index >= count - 1" @click="$emit('move', 1)">下移</el-button>
     </div>
     <div class="branch-condition-summary">
       <template v-if="customScript">
@@ -39,6 +39,7 @@
 
 <script>
 import EdgePropertiesEditor from './EdgePropertiesEditor.vue'
+import { describeBranch } from './gatewayBranches'
 import QlScriptPreview from '@/components/common/QlScriptPreview.vue'
 import { previewConditionTreeExpression } from '@/utils/decisionConditionTree'
 import { formatConditionTreeDescription } from '@/utils/expressionDisplay'
@@ -66,9 +67,14 @@ export default {
   },
   computed: {
     emptyCondition() { return !this.conditionRoot || (this.conditionRoot.type === 'group' && !this.conditionRoot.children?.length) },
-    customScript() { return (this.mode === 'script' || this.emptyCondition) && this.form.conditionExpr },
-    fallback() { return this.emptyCondition && !this.form.conditionExpr?.trim() },
-    conditionSummary() { return this.emptyCondition ? '默认分支（else），所有条件均未命中时执行' : formatConditionTreeDescription(this.conditionRoot) },
+    state() { return describeBranch(this.form).state },
+    customScript() { return this.movable && (this.mode === 'script' || this.emptyCondition) && this.form.conditionExpr },
+    movable() { return this.state === 'condition' },
+    fallback() { return this.state === 'fallback' },
+    conditionSummary() {
+      if (this.fallback) return '默认分支（else），所有条件均未命中时执行'
+      return this.emptyCondition ? '条件未完成' : formatConditionTreeDescription(this.conditionRoot)
+    },
   },
   watch: {
     'edge.properties': {
@@ -114,7 +120,7 @@ export default {
 </script>
 
 <style lang="scss" scoped>
-.gateway-branch { min-width: 0; margin-bottom: 10px; border: 1px solid var(--tianshu-border-subtle); border-radius: 4px; }
+.gateway-branch { min-width: 0; margin-block: 10px; border: 1px solid var(--tianshu-border-subtle); border-radius: 4px; }
 .branch-header { display: flex; align-items: center; gap: 6px; padding: 6px 10px; background: var(--tianshu-bg-muted); }
 .branch-toggle {
   display: flex;

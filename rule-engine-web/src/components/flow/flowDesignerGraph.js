@@ -1,5 +1,5 @@
 import { getEndNodeAppearance, normalizeEndScope } from '@/utils/endNodeScope'
-import { hasUsableConditionLeaf, normalizeConditionTreeOperands, previewConditionTreeExpression } from '@/utils/decisionConditionTree'
+import { branchCaption, describeBranch, edgePriority } from './gatewayBranches'
 import { graphContainsDirectedCycle } from '@/utils/flowGraphCycle'
 
 export const FLOW_THEME_COLOR = 'var(--el-color-primary)'
@@ -229,11 +229,6 @@ function findNonOverlappingPosition(base, node, placed, direction, options) {
   return base
 }
 
-export function edgePriority(edge, fallbackIndex = 0) {
-  const value = Number(edge?.properties?.priority)
-  return Number.isFinite(value) ? value : (fallbackIndex + 1) * 10
-}
-
 function branchOffsets(nodes, edges, byId, directions, incoming, options) {
   const sourceCounts = new Map()
   const priorities = new Map()
@@ -243,7 +238,7 @@ function branchOffsets(nodes, edges, byId, directions, incoming, options) {
     const key = edge.sourceAnchorId || direction.sourceDirection || `${direction.x}:${direction.y}`
     const sourceIndex = sourceCounts.get(edge.sourceNodeId) || 0
     sourceCounts.set(edge.sourceNodeId, sourceIndex + 1)
-    priorities.set(edge, edgePriority(edge, sourceIndex))
+    priorities.set(edge, describeBranch(edge.properties).state === 'condition' ? edgePriority(edge, sourceIndex) : Infinity)
     const outgoing = groups.get(edge.sourceNodeId)
     if (!outgoing.has(key)) outgoing.set(key, [])
     outgoing.get(key).push(edge)
@@ -423,30 +418,6 @@ function prepareLayoutAnchors(edges, byId, incoming) {
     })
   })
   return merges
-}
-
-export function branchCaption(properties = {}, legacyText = '') {
-  const name = properties.conditionName?.trim()
-  let expression = properties.conditionExpr?.trim()
-  if (!expression && properties.conditionConfig) {
-    try {
-      const value = properties.conditionConfig
-      const tree = normalizeConditionTreeOperands(typeof value === 'string' ? JSON.parse(value) : cloneGraphData(value))
-      if (tree?.children?.length) {
-        expression = hasUsableConditionLeaf(tree) && previewConditionTreeExpression(tree).expression || '条件未完成'
-      }
-    } catch {
-      expression = '请检查条件配置'
-    }
-  }
-  // 标签只展示摘要；条件名称和完整表达式始终保留在属性面板中。
-  const summary = value => {
-    const chars = Array.from(value)
-    return chars.length <= 24 ? value : chars.slice(0, 23).join('') + '…'
-  }
-  if (!expression) return summary(name || legacyText || '默认分支')
-  if (!name || name === expression) return summary(expression)
-  return summary(name) + '\n' + summary(expression)
 }
 
 function orthogonalRoute(start, end, axis, lane) {
@@ -926,12 +897,6 @@ function designerNodeName(node) {
   return (node.properties && node.properties.nodeName) || node.id
 }
 
-function edgeHasCondition(edge) {
-  const properties = edge.properties || {}
-  if (String(properties.conditionExpr || '').trim()) return true
-  return hasUsableConditionLeaf(properties.conditionConfig)
-}
-
 export function validateDesignerGraphStructure(graph, { treeMode = false } = {}) {
   const nodes = (graph && graph.nodes) || []
   const edges = (graph && graph.edges) || []
@@ -962,8 +927,10 @@ export function validateDesignerGraphStructure(graph, { treeMode = false } = {})
     } else if (node.type === 'exclusive-gateway') {
       if (outputEdges.length < 2)
         errors.push(`条件判断节点「${name}」至少需要两个出口`)
-      const defaults = outputEdges.filter(edge => !edgeHasCondition(edge))
-      if (defaults.length > 1)
+      const states = outputEdges.map(edge => describeBranch(edge.properties).state)
+      if (states.includes('incomplete'))
+        errors.push(`条件判断节点「${name}」的分支条件未配置完整`)
+      if (states.filter(state => state === 'fallback').length > 1)
         errors.push(`条件判断节点「${name}」最多只能有一个默认分支`)
     }
     if (treeMode && node.type === 'join-gateway')
@@ -1024,16 +991,15 @@ export function convertLegacyModel(old) {
     }
   })
   const lfEdges = (old.edges || []).map((e, i) => ({
-    id: 'edge_' + Date.now() + '_' + i,
+    id: e.id ?? 'edge_' + Date.now() + '_' + i,
     type: 'polyline',
     sourceNodeId: e.source,
     targetNodeId: e.target,
     properties: {
-      conditionName: e.conditionExpression || '',
+      conditionName: e.name || e.conditionExpression || '',
       conditionExpr: e.conditionExpression || '',
-      priority: Number.isFinite(Number(e.priority))
-        ? Number(e.priority)
-        : (i + 1) * 10,
+      conditionConfig: e.conditionConfig || null,
+      priority: e.priority,
     },
   }))
   return { nodes: lfNodes, edges: lfEdges }

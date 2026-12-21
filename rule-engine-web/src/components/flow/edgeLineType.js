@@ -1,5 +1,6 @@
 import { getSvgTextSize } from '@logicflow/core'
 import { layoutArchivedSample } from './archivedSampleLayout'
+import { prepareGatewayEdges } from './gatewayBranches'
 
 /**
  * LogicFlow 内置连线类型：折线、直线、贝塞尔（产品「弧线」）
@@ -41,9 +42,10 @@ export function resolveEdgeLineType(edge, globalDefault) {
  * 克隆 logicflow 图并规范化每条边的 type，供 render 前使用
  * @param {{ nodes?: unknown[], edges?: unknown[] }} lfGraph - LogicFlow 图数据
  * @param {'polyline'|'line'|'bezier'} globalDefault - 已规范化的全局默认连线类型
+ * @param {object[]} [businessEdges] - 与画布按 ID 对应的编译连线
  * @returns {{ nodes: unknown[], edges: unknown[] }}
  */
-export function prepareLogicFlowDataForRender(lfGraph, globalDefault) {
+export function prepareLogicFlowDataForRender(lfGraph, globalDefault, businessEdges) {
   const g = normalizeDefaultEdgeLineType(globalDefault)
   lfGraph = layoutArchivedSample(lfGraph, g)
   const nodes = lfGraph && Array.isArray(lfGraph.nodes) ? lfGraph.nodes.map(n => ({ ...n })) : []
@@ -51,7 +53,7 @@ export function prepareLogicFlowDataForRender(lfGraph, globalDefault) {
     ...e,
     type: resolveEdgeLineType(e, g)
   }))
-  return { ...lfGraph, nodes, edges }
+  return { ...lfGraph, nodes, edges: prepareGatewayEdges(nodes, edges, businessEdges) }
 }
 
 function interpolate(start, end, t) {

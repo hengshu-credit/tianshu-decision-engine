@@ -1160,8 +1160,8 @@ describe('九类设计器草稿保护', () => {
     const wrapper = mountDesigner(DecisionFlow)
     await flushPromises()
     const edges = [
-      { id: 'edge-a', sourceNodeId: 'decision', properties: { conditionName: 'A', priority: 10 } },
-      { id: 'edge-b', sourceNodeId: 'decision', properties: { conditionName: 'B', priority: 20 } },
+      { id: 'edge-a', sourceNodeId: 'decision', properties: { conditionName: 'A', conditionExpr: 'score >= 450', priority: 10 } },
+      { id: 'edge-b', sourceNodeId: 'decision', properties: { conditionName: 'B', conditionExpr: 'score >= 400', priority: 20 } },
     ]
     const setProperties = vi.fn((id, props) => {
       edges.find(edge => edge.id === id).properties = props

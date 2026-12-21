@@ -28,7 +28,7 @@ function render() {
     // LogicFlow normalizes its input in place. Both preview panes own a separate copy.
     const model = JSON.parse(JSON.stringify(props.graph))
     const data = model.logicflow || convertLegacyModel(model)
-    canvas.render(prepareLogicFlowDataForRender(data, model.defaultEdgeLineType))
+    canvas.render(prepareLogicFlowDataForRender(data, model.defaultEdgeLineType, model.edges))
     if (data.nodes.length) canvas.fitView(20, 20)
     error.value = false
   } catch {
