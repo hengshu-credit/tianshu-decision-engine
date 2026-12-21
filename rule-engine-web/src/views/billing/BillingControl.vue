@@ -10,7 +10,7 @@
           </el-select>
         </el-form-item>
         <el-form-item v-if="section !== 'plans'" label="鉴权账户">
-          <el-select v-model="q.authId" clearable filterable placeholder="全部账户">
+          <el-select v-model="q.authId" clearable filterable placeholder="全部账户" @change="checkProduct">
             <el-option v-for="a in accountOptions" :key="a.id" :label="fullName(a)" :value="a.id" />
           </el-select>
         </el-form-item>
@@ -251,6 +251,11 @@ function search() {
   loadRows()
 }
 function resize() { page.value = 1; loadRows() }
+function checkProduct() {
+  if (section === 'pricing' && q.value.product && !products.value.some(p => productKey(p) === q.value.product)) {
+    q.value.product = ''
+  }
+}
 function reload() { return loadRows(true) }
 async function loadRows(refresh = false) {
   const token = ++sequence

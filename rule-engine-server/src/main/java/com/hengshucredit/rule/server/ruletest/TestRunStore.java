@@ -52,6 +52,11 @@ class TestRunStore {
                                  AND pending.recovery_status NOT IN ('SUCCEEDED','FAILED_FINAL','UNKNOWN'))
                              THEN 'INTERRUPTED' ELSE 'COMPLETED' END
                         ELSE t.status END AS status,
+                   CASE WHEN t.mode='PRODUCTION' AND (t.status='COMPLETED'
+                         OR (t.status='RUNNING' AND t.lease_until<=NOW(6)))
+                        THEN EXISTS (SELECT 1 FROM rule_test_result unresolved
+                                     WHERE unresolved.run_id=t.id AND unresolved.recovery_status='UNKNOWN')
+                        ELSE FALSE END AS has_unknown,
                    t.created_at, t.reviewed_at, t.started_at
             """;
 
@@ -69,6 +74,7 @@ class TestRunStore {
         values.put("batch",row.getBoolean("batch"));
         values.put("rowCount",row.getInt("row_count"));
         values.put("status",row.getString("status"));
+        if (row.getBoolean("has_unknown")) values.put("hasUnknown",true);
         values.put("error",row.getString("error_message"));
         values.put("createdAt",row.getString("created_at"));
         values.put("reviewedAt",row.getString("reviewed_at"));

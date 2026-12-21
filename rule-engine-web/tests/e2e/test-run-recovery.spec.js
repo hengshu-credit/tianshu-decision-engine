@@ -117,6 +117,32 @@ for (const batch of [false, true]) {
   })
 }
 
+for (const batch of [false, true]) {
+  test('生产' + (batch ? '批量' : '单笔') + '任务结束但回执未知时不允许载入或重发', async ({ page }) => {
+    const apiData = createOperationsApiData()
+    const task = { id: 'unknown-1', targetType: 'RULE', targetId: 101, targetName: '年龄判断规则',
+      mode: 'PRODUCTION', batch, status: 'COMPLETED', hasUnknown: true, rowCount: 1 }
+    const order = { rowNo: 1, traceId: 'original', status: 'UNKNOWN', reason: '请先核实原回执', canResume: false, attemptNo: 1 }
+    apiData.set(root + '/list', { total: 1, records: [task] })
+    apiData.set(root + '/unknown-1', { ...task, request: { ...task, rows: [{ age: 30 }] },
+      recoveries: [order], results: [{ traceId: order.traceId, success: false, executionStatus: 'UNKNOWN' }],
+      summary: { total: 1, success: 0, failed: 0, completed: 0, remaining: 1 } })
+    const { requests, assertClean } = await installDistRoutes(page, { apiData })
+    await page.goto('http://tianshu.local/index.html#/test')
+    await button(page, '测试记录').click()
+    const records = dialog(page, '测试记录')
+    await expect(records).toContainText('状态待核实')
+    await button(records, '查看').click()
+    const detail = dialog(page, '测试记录详情')
+    await expect(detail).toContainText('已结束，待核实')
+    await expect(detail).toContainText('请先核实原回执')
+    await expect(button(detail, '载入测试')).toHaveCount(0)
+    await expect(button(detail, '恢复执行')).toHaveCount(0)
+    expect(requests.some(item => /\/(execute|resume|submit)$/.test(item.url))).toBe(false)
+    assertClean()
+  })
+}
+
 test('离线批次中断后只能重新执行，每次提交独立请求', async ({ page }) => {
   const apiData = createOperationsApiData()
   const jobs = []

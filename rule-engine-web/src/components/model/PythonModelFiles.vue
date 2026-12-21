@@ -1,5 +1,5 @@
 <template>
-  <section class="python-files" aria-label="模型文件与代码">
+  <section class="python-files" :class="{ 'python-files--fullscreen': fullscreen }" aria-label="模型文件与代码" @keydown.esc.capture="exitFullscreen">
     <div class="file-toolbar">
       <template v-if="canWrite">
         <el-button size="small" @click="addFile">新建文件</el-button>
@@ -13,6 +13,9 @@
       <el-tag v-if="dirty" size="small" type="warning">{{ changes.length }} 项待保存</el-tag>
       <el-button v-if="canWrite" type="primary" size="small" :disabled="!dirty || uploading" :loading="saving" @click="save">保存至草稿</el-button>
       <el-button v-if="dirty" size="small" :disabled="saving" @click="discard">放弃本地修改</el-button>
+      <el-button size="small" class="file-fullscreen" :aria-pressed="fullscreen" @click="fullscreen = !fullscreen">
+        <el-icon><el-icon-full-screen /></el-icon>{{ fullscreen ? '退出全屏' : '全屏' }}
+      </el-button>
     </div>
     <el-alert v-if="error" type="error" :title="error" :closable="false" />
     <div class="file-layout">
@@ -41,8 +44,8 @@
           <template v-else-if="textReady">
             <monaco-editor v-if="!editorFailed" ref="editor" :key="path" :value="buffer" :language="language" :read-only="!textEditable"
               :show-reference-decorations="false" :completion-items="language === 'python' && textEditable ? completions : []"
-              :options="{ ariaLabel: '模型文件编辑器' }" height="370px" @update:value="editText" @load-error="editorFailed = true" />
-            <el-input v-else :model-value="buffer" type="textarea" :readonly="!textEditable" :rows="16" aria-label="模型文件编辑器" @update:model-value="editText" />
+              :options="{ ariaLabel: '模型文件编辑器' }" :height="fullscreen ? '100%' : '370px'" @update:value="editText" @load-error="editorFailed = true" />
+            <el-input v-else class="file-fallback" :model-value="buffer" type="textarea" :readonly="!textEditable" :rows="16" aria-label="模型文件编辑器" @update:model-value="editText" />
             <small>UTF-8 · {{ language }}</small>
           </template>
           <el-descriptions v-else :column="1" size="small" border>
@@ -93,6 +96,7 @@
 </template>
 
 <script>
+import { FullScreen as ElIconFullScreen } from '@element-plus/icons-vue'
 import SftpDialog from '@/components/sftp/SftpDialog.vue'
 import MonacoEditor from '@/components/MonacoEditor.vue'
 import MonacoDiffEditor from '@/components/rule/versionDiff/MonacoDiffEditor.vue'
@@ -108,13 +112,14 @@ const validPath = value => typeof value === 'string' && value.length > 0 && valu
 const operationId = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), n => n.toString(16).padStart(2, '0')).join('')
 export default {
   name: 'PythonModelFiles',
-  components: { SftpDialog, MonacoEditor, MonacoDiffEditor, PythonSnippetLibrary },
+  components: { ElIconFullScreen, SftpDialog, MonacoEditor, MonacoDiffEditor, PythonSnippetLibrary },
   props: {
     modelId: { type: [Number, String], required: true }, config: { type: Object, required: true }, draft: { type: Object, default: null },
     version: { type: [Number, String], default: null }, projectId: { type: [Number, String], default: null }, editable: Boolean, sftp: Boolean,
   },
   emits: ['saved', 'create-draft', 'dirty', 'busy'],
   data() { return {
+    fullscreen: false,
     path: '', filter: '', expanded: new Set(), pending: Object.create(null), originals: Object.create(null), revision: null,
     revisionTree: null, operation: null, entrypoint: null, reading: false, saving: false, error: '', request: 0, editorFailed: false,
     uploadVisible: false, uploadPath: '', uploadFile: null, source: 'LOCAL', sftpPath: '', uploading: false, uploadError: '', progress: 0,
@@ -154,6 +159,19 @@ export default {
   },
   beforeUnmount() { this.request++ },
   methods: {
+    exitFullscreen(event) {
+      if (!this.fullscreen || event.defaultPrevented || event.isComposing || this.uploadVisible || this.diffVisible || this.adapterVisible || this.snippetsVisible) return
+      if (this.$el.querySelector('.suggest-widget.visible, .find-widget.visible, .rename-box.visible, .parameter-hints-widget.visible')) return
+      this.fullscreen = false
+    },
+    async reloadDraft(draft, path) {
+      const identity = this.identity
+      this.reset()
+      this.$emit('saved', draft)
+      await this.$nextTick()
+      // 保存已完成，重新读取当前文件不应阻塞模型测试与发布。
+      if (this.identity === identity && path && this.files.some(file => file.path === path)) void this.selectFile(path)
+    },
     reset() {
       this.request++; this.path = ''; this.error = ''; this.reading = false
       this.pending = Object.create(null); this.originals = Object.create(null); this.entrypoint = null
@@ -286,7 +304,7 @@ export default {
     },
     async discard() {
       try { await this.$confirm('放弃本地待保存文件并重新读取草稿？', '放弃修改', { type: 'warning' }) } catch { return }
-      this.reset(); this.$emit('saved', this.draft)
+      await this.reloadDraft(this.draft, this.path)
     },
     async save() {
       if (!this.canWrite || !this.dirty || this.saving || this.uploading) return false
@@ -300,7 +318,8 @@ export default {
         })
         if (identity !== this.identity) return false
         if (String(data?.id) !== String(this.draft.id) || !data.snapshotDigest) throw new Error('保存响应未包含当前草稿的新摘要')
-        this.reset(); this.$emit('saved', data); this.$message.success('文件已保存至草稿'); return true
+        await this.reloadDraft(data, this.pending[this.path]?.target || this.path)
+        this.$message.success('文件已保存至草稿'); return true
       } catch (cause) { this.error = cause.message || '保存失败，待保存内容已保留'; return false }
       finally { this.saving = false }
     },
@@ -308,15 +327,42 @@ export default {
 }
 </script>
 
+<style>
+/* 在当前工作区展开，保留导航、页签及同一个 Monaco 实例。 */
+.uiue-list-page:has(> .el-tabs .python-files--fullscreen) {
+  height: 100%;
+  overflow: auto;
+  > :has(~ .el-tabs), > .el-tabs > .el-tabs__header { display: none; }
+  > .el-tabs, > .el-tabs > .el-tabs__content, > .el-tabs > .el-tabs__content > .el-tab-pane {
+    height: 100%;
+    box-sizing: border-box;
+  }
+  > .el-tabs { min-height: 420px; }
+  @media (max-width: 1024px) { > .el-tabs { min-height: 640px; } }
+}
+</style>
 <style scoped>
-.python-files { min-width: 0; }
+.python-files { min-width: 0; container: python-files / inline-size; }
 .file-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-block-end: 12px; }
 .file-toolbar .el-button + .el-button { margin-inline-start: 0; }
+.file-toolbar .el-button.file-fullscreen { margin-inline-start: auto; gap: 4px; }
 .file-status, .file-content small { color: var(--tianshu-text-secondary); }
 .file-layout { display: grid; grid-template-columns: minmax(180px, 250px) minmax(0, 1fr); gap: 12px; }
 .file-tree, .file-content { min-width: 0; padding: 12px; border: 1px solid var(--tianshu-border); border-radius: 4px; }
 .file-tree { align-self: start; max-height: 480px; overflow: auto; }
 .file-tree .el-input { margin-block-end: 8px; }
+.file-tree :deep(.el-tree-node__content) { width: max-content; min-width: 100%; }
 .file-path, .file-content code { overflow-wrap: anywhere; }
-@media (max-width: 760px) { .file-layout { grid-template-columns: minmax(0, 1fr); } .file-tree { max-height: 220px; } }
+.python-files--fullscreen { height: 100%; display: flex; flex-direction: column; }
+.python-files--fullscreen .file-layout { flex: 1; min-height: 0; grid-template-rows: minmax(0, 1fr); }
+.python-files--fullscreen .file-tree { align-self: stretch; max-height: none; }
+.python-files--fullscreen .file-content { display: flex; flex-direction: column; overflow: auto; }
+.python-files--fullscreen .file-content > :not(.monaco-editor-frame, .file-fallback) { flex-shrink: 0; }
+.python-files--fullscreen :deep(.monaco-editor-container), .python-files--fullscreen .file-fallback { flex: 1; min-height: 160px; }
+.python-files--fullscreen .file-fallback :deep(textarea) { height: 100%; resize: none; }
+@container python-files (max-width: 720px) {
+  .file-layout { grid-template-columns: minmax(0, 1fr); }
+  .file-tree { max-height: 220px; }
+  .python-files--fullscreen .file-layout { grid-template-rows: minmax(96px, 24%) minmax(0, 1fr); }
+}
 </style>

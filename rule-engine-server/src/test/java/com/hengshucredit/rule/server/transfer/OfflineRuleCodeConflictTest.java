@@ -38,6 +38,23 @@ public class OfflineRuleCodeConflictTest {
         }
     }
 
+    @Test public void reviewedCodeMustBeAvailableBeforeSubmittingApproval() {
+        var f = fixture();
+        for (String action : List.of("NEW_VERSION", "CREATE")) {
+            var row = new TransferImportDecisions.Row("", "RULE:1", null, "nested", "目标规则",
+                    null, true, action, "PUBLISH", null, null, null, null, null);
+            var reviewed = options("SUFFIX", true).reviewedMember("",
+                    new TransferImportDecisions(Map.of(), null, List.of(row)));
+            var failure = assertThrows(TransferPlanIssue.class, () -> f.previewService.preview(bundle(), reviewed));
+            assertTrue(failure.getMessage().contains("nested"));
+        }
+        var renamed = new TransferImportDecisions.Row("", "RULE:1", null, "nested_copy", "目标规则",
+                null, true, "CREATE", "PUBLISH", null, null, null, null, null);
+        var reviewed = options("SUFFIX", true).reviewedMember("",
+                new TransferImportDecisions(Map.of(), null, List.of(renamed)));
+        assertEquals(List.of(), f.previewService.preview(bundle(), reviewed).get("conflicts"));
+    }
+
     @Test public void crossProjectCopyUsesRequestedSuffixAndTargetProject() {
         var f = fixture();
         var created = new java.util.ArrayList<RuleDefinition>();

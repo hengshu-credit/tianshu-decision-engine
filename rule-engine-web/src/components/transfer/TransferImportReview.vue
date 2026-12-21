@@ -439,7 +439,7 @@ export default {
           action:
             row.builtin === '是' || (row.resourceType === 'PROJECT' && row.targetId)
               ? 'REUSE'
-              : row.resourceType === 'PROJECT' || row.pythonDraftOnly
+              : row.resourceType === 'PROJECT' || row.pythonDraftOnly || row.conflictType === 'RULE_CODE_CONFLICT'
                 ? 'CREATE'
                 : 'NEW_VERSION',
           delivery: row.pythonDraftOnly ? 'DRAFT' : row.defaultDelivery || (row.resourceType === 'PROJECT' ? 'PUBLISH' : 'DRAFT'),
@@ -475,6 +475,7 @@ export default {
     actions(row) {
       if (row.builtin === '是' || (row.resourceType === 'PROJECT' && row.targetId)) return [['REUSE', '复用']]
       if (row.resourceType === 'PROJECT') return [['CREATE', '新建项目']]
+      if (row.conflictType === 'RULE_CODE_CONFLICT') return [['CREATE', '另行新增']]
       if (row.pythonDraftOnly) return row.targetId ? [['CREATE', '另行新增'], ['REUSE', '复用']] : [['CREATE', '新建模型']]
       const items = [
         ['NEW_VERSION', '新增版本'],

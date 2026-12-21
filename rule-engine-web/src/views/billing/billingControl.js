@@ -1,4 +1,5 @@
 import { mailbox, recipientError, recipientList } from './recipients'
+import { billingToday } from './periods'
 
 export const scopes = ['账户接口', '账户项目', '账户默认', '接口标准', '项目标准']
 export const standards = { hit: '查得', query: '查询', api: '按接口计费条件' }
@@ -175,6 +176,9 @@ function validatePlan(p,catalog) {
   checkPlanFields(p,products,false)
   if (p.id) for (const policy of catalog.policies.filter(r => same(r.planId,p.id))) {
     checkPlanFields(p,coveredProducts(policy,catalog),true)
+    if (policy.scope < 3 && policy.priceMode === 'percent' && rates(p,policy).some(t => !positive(t.price))) {
+      throw new Error('已绑定策略「' + fullName(policy) + '」折后基础单价不足 0.000001 元，请调整单价或支付比例')
+    }
   }
   if (p.standard !== 'hit') p.hitKey = ''
   if (p.standard !== 'api') p.apiKey = ''
@@ -247,7 +251,7 @@ export function resolveIds(value,catalog) {
 export function catalogRows(section,catalog,q, page = null) {
   const { policies,accounts,plans,products } = catalog
   const list = []
-  const today = new Date(Date.now() + 8 * 3600000).toISOString().slice(0,10)
+  const today = billingToday()
   const index = rows => new Map(rows.map(item => [String(item.id),item]))
   const projectMap = index(catalog.projects)
   const accountMap = index(accounts)

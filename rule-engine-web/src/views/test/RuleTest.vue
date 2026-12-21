@@ -20,7 +20,7 @@
         <el-radio-button value="PRODUCTION">生产调用</el-radio-button>
       </el-radio-group>
       <span v-if="isProduction" class="production-note">真实调用、写入、留痕并按配置计费。{{ isBatchRun ? '整批' : '单笔' }}审批仅可执行一次，修改输入须重新申请。中断后可在测试记录中按追踪号恢复。</span>
-      <span v-else>使用本次输入和进件时间，缺失来源按空值处理，不调用生产服务，不计费。</span>
+      <span v-else>使用本次输入和进件时间，缺失的模型输出可在本地补算，其余缺失来源按空值处理。不调用生产服务，不计费。</span>
       <el-button size="small" @click="recordsVisible = true">测试记录</el-button>
     </div>
     <execution-impact-panel v-if="isProduction && selectedRuleId" :key="runContext" :runtime-nodes="testRuntimeNodes" :model="definitionModel" :model-type="inputExecutionIdentity?.modelType || selectedRule?.modelType || ''" :loaded="!!inputExecutionIdentity && !!definitionModel" />
@@ -307,12 +307,13 @@
           </template>
         </div>
         <div v-if="runRecord?.id" class="run-status" role="status">
-          <el-tag size="small" :type="runStatusType(runRecord.status)">{{ runStatusLabel(runRecord.status) }}</el-tag>
+          <el-tag size="small" :type="runStatusType(runDisplayStatus)">{{ runStatusLabel(runDisplayStatus) }}</el-tag>
           <span>{{ runRecord.id }}</span>
           <el-button v-if="['PENDING', 'APPROVED', 'RUNNING', 'UNKNOWN', 'INTERRUPTED'].includes(runRecord.status)" size="small" link type="primary"
             :loading="runBusy === 'refresh'" @click="refreshRun">刷新状态</el-button>
           <el-button v-if="isBatchRun && runRecord.status === 'RUNNING'" size="small" link type="danger" @click="stopRun">停止后续</el-button>
-          <span v-if="isProduction && ['INTERRUPTED', 'UNKNOWN'].includes(runRecord.status)">请在测试记录中核对原订单状态，按 trace_id 恢复可继续的订单。</span>
+          <span v-if="runRecord.hasUnknown">存在受理状态未知的订单，请在测试记录中按 trace_id 核实回执，勿重复提交。</span>
+          <span v-else-if="isProduction && ['INTERRUPTED', 'UNKNOWN'].includes(runRecord.status)">请在测试记录中核对原订单状态，按 trace_id 恢复可继续的订单。</span>
           <span v-if="runRecord.comment">审批意见 · {{ runRecord.comment }}</span>
           <span v-if="runRecord.error">{{ runRecord.error }}</span>
         </div>

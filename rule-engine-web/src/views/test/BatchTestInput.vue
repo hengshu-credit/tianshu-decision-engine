@@ -2,6 +2,9 @@
   <section class="uiue-card batch-input">
     <input hidden ref="file" type="file" accept=".xlsx" aria-label="上传批量测试文件" @change="upload" />
     <el-alert v-if="error" type="error" :title="error" :closable="false" />
+    <el-alert v-if="failedReplacement" type="warning" :closable="false" title="新文件未导入，下方仍是原批次。请重新上传或确认继续使用原数据。">
+      <el-button size="small" @click="keepRows">继续使用原数据</el-button>
+    </el-alert>
     <p v-if="busy" role="status">正在处理工作簿…</p>
     <test-run-summary v-if="showResults" :record="displayRecord" :editor="editor">
       <template #actions>
@@ -28,8 +31,8 @@
           </el-table-column>
           <el-table-column label="操作" width="128" fixed="right" :show-overflow-tooltip="false">
             <template #default="{ $index }">
-              <el-button size="small" link type="primary" @click="edit(offset + $index)">编辑</el-button>
-              <el-button size="small" link type="danger" @click="remove(offset + $index)">移除</el-button>
+              <el-button size="small" link type="primary" :disabled="locked" @click="edit(offset + $index)">编辑</el-button>
+              <el-button size="small" link type="danger" :disabled="locked" @click="remove(offset + $index)">移除</el-button>
             </template>
           </el-table-column>
         </el-table>
@@ -65,7 +68,7 @@ export default {
     changeRow: Function, varMap: Object, functionNameMap: Object,
   },
   emits: ['replace', 'uploading'],
-  data: () => ({ busy: false, saving: false, sequence: 0, error: '', filename: '', page: 1, visible: false, draft: '', draftError: '', index: -1 }),
+  data: () => ({ busy: false, saving: false, failedReplacement: false, sequence: 0, error: '', filename: '', page: 1, visible: false, draft: '', draftError: '', index: -1 }),
   computed: {
     showResults() { return ['RUNNING', 'INTERRUPTED', 'COMPLETED', 'FAILED', 'CANCELLED'].includes(this.record?.status) },
     displayRecord() {
@@ -84,6 +87,7 @@ export default {
       this.sequence++
       this.busy = false
       this.visible = false
+      this.failedReplacement = false
       this.error = ''
       if (!this.fileDigest) this.filename = ''
       this.$emit('uploading', false)
@@ -93,17 +97,23 @@ export default {
   beforeUnmount() { this.sequence++ },
   methods: {
     readParamPath, showCell,
+    keepRows() {
+      this.failedReplacement = false
+      this.error = ''
+      this.$emit('uploading', false)
+    },
     chooseFile() { if (!this.locked) this.$refs.file.click() },
     async upload(event) {
       const file = event.target.files?.[0]
       event.target.value = ''
       if (!file || this.locked) return
       this.$emit('uploading', true)
-      if (!/\.xlsx$/i.test(file.name) || file.size > 10 * 1024 * 1024) { this.error = '请上传不超过 10 MiB 的 XLSX 文件'; this.$emit('uploading', false); return }
       const sequence = ++this.sequence
       this.busy = true
+      this.failedReplacement = false
       this.error = ''
       try {
+        if (!/\.xlsx$/i.test(file.name) || file.size > 10 * 1024 * 1024) throw new Error('请上传不超过 10 MiB 的 XLSX 文件')
         const { data } = await parseTestRunFile(this.target, file)
         if (sequence !== this.sequence) return
         if (!data.fileDigest || !Array.isArray(data.rows)) throw new Error('解析结果缺少文件摘要或输入行')
@@ -112,9 +122,12 @@ export default {
         this.page = 1
         this.$emit('replace', data)
       } catch (error) {
-        if (sequence === this.sequence) this.error = error.message || '上传失败'
+        if (sequence === this.sequence) {
+          this.error = error.message || '上传失败'
+          this.failedReplacement = this.rows.length > 0
+        }
       } finally {
-        if (sequence === this.sequence) { this.busy = false; this.$emit('uploading', false) }
+        if (sequence === this.sequence) { this.busy = false; this.$emit('uploading', false, this.failedReplacement) }
       }
     },
     async download(filled) {

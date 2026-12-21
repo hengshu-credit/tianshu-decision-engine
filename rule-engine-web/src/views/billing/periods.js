@@ -3,6 +3,7 @@ export const units = { h: '小时', D: '日', W: '周', MS: '月', QS: '季度',
 export const weekEnds = ['SUN', 'MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT']
 const hour = 3600000,
   day = 24 * hour
+export const billingToday = () => new Date(Date.now() + 8 * hour).toISOString().slice(0, 10)
 const anchors = {
   H: 'h',
   D: 'D',

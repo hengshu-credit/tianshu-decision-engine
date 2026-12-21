@@ -155,6 +155,25 @@ async function submitReview(page, count) {
   await expect(page.getByText('迁移方案已提交，等待审批')).toBeVisible()
 }
 
+test('跨项目规则同码仅允许另行新增，核对编码和实际送审一致', async ({ page }) => {
+  const rule = { key: 'RULE:101', resourceCode: 'risk_rule', resourceName: '授信判断', resourceType: 'RULE',
+    conflictType: 'RULE_CODE_CONFLICT', selectedAction: 'SUFFIX', sourceLatest: true }
+  const fixture = await installTransferRoutes(page, null, { resources: [rule] })
+  await page.goto(baseUrl + '#/transfer')
+  await upload(page, 'rule.zip', 'copy')
+  await page.getByText('导入时新建项目', { exact: true }).click()
+  await page.getByLabel('新项目编码').fill('AnotherProject')
+  await page.getByLabel('新建后缀').fill('_copy')
+  await page.getByRole('button', { name: '预览冲突', exact: true }).click()
+  const dialog = reviewDialog(page)
+  await expect(dialog.locator('[data-review-cell="|RULE:101|targetCode"]')).toHaveText('risk_rule_copy')
+  await expect(dialog).toContainText('另行新增')
+  await submitReview(page, 1)
+  expect(fixture.imports).toHaveLength(1)
+  expect(fixture.imports[0].decisions.rows).toMatchObject([{ key: 'RULE:101', action: 'CREATE', targetCode: 'risk_rule_copy' }])
+  fixture.assertClean()
+})
+
 test('重下原包不重复导出，大清单分页并保留核对弹窗搜索和勾选', async ({ page }, info) => {
   const resources = Array.from({ length: 150 }, (_, i) => ({
     key: 'VARIABLE:' + (i + 1), resourceType: 'VARIABLE', resourceCode: 'Amount_' + (i + 1),

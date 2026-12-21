@@ -296,6 +296,43 @@ test('离线明细只提交修改行，确认后同时替换输入、结果和�
   expect(api.executeTestRun).not.toHaveBeenCalled()
 })
 
+test.each(['错误.csv', '损坏.xlsx'])('批量换文件失败后不能误执行已审批的旧数据，明确确认才允许继续 %s', async name => {
+  vm.activeTestTab = 'batch'
+  await flushPromises()
+  await vm.changeRunMode('PRODUCTION')
+  vm.setRunRows({ rows: production.rows, fileDigest: 'original' })
+  await vm.submitRun()
+  await vm.refreshRun()
+  expect(vm.canExecuteRun).toBe(true)
+  const panel = shallowMount(BatchTestInput, { props: { blankRow: vm.blankRunRow, target: vm.runTarget, fields: [fields[2]],
+    rows: vm.runRows, ready: true, onUploading: vm.onRunUpload } })
+  if (name.endsWith('.xlsx')) api.parseTestRunFile.mockRejectedValueOnce(new Error('表头不匹配'))
+  await panel.vm.upload({ target: { files: [new File(['xx'], name)] } })
+  expect(panel.vm.failedReplacement).toBe(true)
+  expect(vm.canExecuteRun).toBe(false)
+  await vm.handleExecute()
+  expect(api.executeTestRun).not.toHaveBeenCalled()
+  panel.vm.keepRows()
+  expect(vm.canExecuteRun).toBe(true)
+  expect(vm.buildRunRequest().fileDigest).toBe('original')
+  panel.unmount()
+})
+
+test.each([false,true])('已结束但生产回执未知时不显示成功或允许再次提交，批量 %s', async batch => {
+  if (batch) { vm.activeTestTab = 'batch'; await flushPromises() }
+  await vm.changeRunMode('PRODUCTION')
+  if (batch) vm.setRunRows({ rows: production.rows })
+  await vm.submitRun()
+  await vm.refreshRun()
+  api.executeTestRun.mockResolvedValueOnce({ data: { ...view('COMPLETED', { ...production, batch }).data,
+    hasUnknown: true, recoveries: [{ status: 'UNKNOWN', reason: '待核实原回执' }], results: [{ success: false, executionStatus: 'UNKNOWN' }] } })
+  await vm.handleExecute()
+  expect(page.get('.run-status').text()).toContain('状态待核实')
+  expect(vm.canSubmitRun).toBe(false)
+  expect(vm.canExecuteRun).toBe(false)
+  if (!batch) expect(vm.runError).toBe('待核实原回执')
+})
+
 test('批量模式上传成功替换整批，上传解析未完成时离开页签不得回填', async () => {
   const onReplace = vi.fn()
   const props = { blankRow: vm.blankRunRow, onReplace, target: { ...production, batch: true, rows: [] }, fields: [fields[2]], rows: [], ready: true }

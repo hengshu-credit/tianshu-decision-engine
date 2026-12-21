@@ -11,6 +11,10 @@ export function offlineDefaults() {
   }
 }
 
+// 任务已停止派发并不代表每笔生产调用都已取得终态回执。
+export const pendingReceipt = run => run?.status === 'COMPLETED' && run.mode === 'PRODUCTION'
+  && (run.hasUnknown || run.recoveries?.some(row => row.status === 'UNKNOWN'))
+
 export const runStatusLabel = status => ({
   UNKNOWN: '状态待核实', PENDING: '待审批', APPROVED: '已通过', REJECTED: '已驳回', CANCELLED: '已取消',
   RUNNING: '执行中', COMPLETED: '已完成', FAILED: '执行失败', EXPIRED: '已过期',
@@ -21,7 +25,7 @@ export const runStatusLabel = status => ({
 export function runStatusType(status) {
   if (['APPROVED', 'COMPLETED', 'SUCCEEDED'].includes(status)) return 'success'
   if (['FAILED', 'REJECTED', 'FAILED_FINAL'].includes(status)) return 'danger'
-  return ['PENDING', 'RUNNING', 'IN_PROGRESS', 'INTERRUPTED', 'FAILED_RETRYABLE', 'WAITING_EXTERNAL'].includes(status) ? 'warning' : 'info'
+  return ['PENDING', 'RUNNING', 'IN_PROGRESS', 'INTERRUPTED', 'FAILED_RETRYABLE', 'WAITING_EXTERNAL', 'UNKNOWN'].includes(status) ? 'warning' : 'info'
 }
 
 export function allowsRunAction(scope, action) {

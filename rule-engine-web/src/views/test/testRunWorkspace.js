@@ -6,7 +6,7 @@ import { readParamPath } from '@/utils/testSchema'
 import { stringifyExactJson } from '@/utils/exactJson'
 import { executionSourceKey, requireExecutionIdentity } from '@/utils/ruleTestExecutionSource'
 import { normalizeTestResult } from '@/utils/testResult'
-import { allowsRunAction, runStatusLabel, runStatusType, validateRunRows, offlineDefaults } from './testRunTools'
+import { allowsRunAction, pendingReceipt, runStatusLabel, runStatusType, validateRunRows, offlineDefaults } from './testRunTools'
 
 const productionRisk = '将按生产配置真实调用外部服务、执行写入，并在执行日志中留痕，按配置计费。'
 const defaultVersion = () => ({ versionMode: 'LATEST', versionId: null })
@@ -16,7 +16,7 @@ export default {
     return {
       targetType: 'RULE', experimentVersion: defaultVersion(), runMode: 'OFFLINE',
       runFields: [], runRows: [], runFileDigest: '', runRecord: null, runSignature: '',
-      runEpoch: 0, runBusy: '', runPoll: null, runError: '', recordsVisible: false,
+      runEpoch: 0, runBusy: '', runPoll: null, runError: '', recordsVisible: false, failedReplacement: false,
       sampleDialog: false, restoreSequence: 0, restoringRun: false, restoringTab: false, workspaceActive: true, uploadingRows: false,
     }
   },
@@ -24,6 +24,7 @@ export default {
     isExperiment() { return this.targetType === 'EXPERIMENT' },
     isBatchRun() { return this.activeTestTab === 'batch' },
     isProduction() { return this.runMode === 'PRODUCTION' },
+    runDisplayStatus() { return pendingReceipt(this.runRecord) ? 'UNKNOWN' : this.runRecord?.status },
     targetName() { return this.isExperiment ? this.selectedRule?.experimentName : this.selectedRule?.ruleName },
     runTarget() {
       return {
@@ -37,13 +38,13 @@ export default {
     runContext() { return stringifyExactJson(this.runTarget) },
     canSubmitRun() {
       return this.isProduction && this.runReady && allowsRunAction(this.runTarget, 'submit')
-        && !['PENDING', 'APPROVED', 'UNKNOWN', 'INTERRUPTED'].includes(this.runRecord?.status)
+        && !['PENDING', 'APPROVED', 'UNKNOWN', 'INTERRUPTED'].includes(this.runDisplayStatus)
     },
     runReady() {
       return this.workspaceActive && this.activeTestTab !== 'cases' && !this.runBusy && !this.executing &&
         !this.restoringRun && !this.testCaseLoading && !this.generatingMock && !this.uploadingRows && this.testContextReady &&
         allowsRunAction(this.runTarget, 'edit') &&
-        this.runRecord?.status !== 'RUNNING' && (!this.isBatchRun || !!this.runRows.length)
+        this.runRecord?.status !== 'RUNNING' && (!this.isBatchRun || !this.failedReplacement && !!this.runRows.length)
     },
     canExecuteRun() {
       if (!this.runReady) return false
@@ -70,6 +71,7 @@ export default {
       this.runRows = []
       this.runFileDigest = ''
       this.uploadingRows = false
+      this.failedReplacement = false
       this.sampleDialog = false
       this.recordsVisible = false
     } },
@@ -158,8 +160,9 @@ export default {
         this.updateInputJson(stringifyExactJson(this.buildFormParamMap(), 2))
       }
     },
-    onRunUpload(busy) {
+    onRunUpload(busy, failedReplacement = false) {
       this.uploadingRows = busy
+      this.failedReplacement = failedReplacement
     },
     blankRunRow() {
       const values = this.params.map(param => ({ ...param, value: param.sourceType === 'MODEL' ? undefined : null }))
@@ -168,6 +171,7 @@ export default {
     },
     setRunRows({ rows, fileDigest = '' }) {
       this.invalidateRun()
+      this.failedReplacement = false
       this.runRows = rows
       this.runFileDigest = fileDigest
     },
@@ -338,6 +342,10 @@ export default {
         if (epoch !== this.runEpoch) return
         this.runRecord = data
         if (batch) { this.pollRun(); return }
+        if (pendingReceipt(data)) {
+          this.runError = data.recoveries?.[0]?.reason || '请核实原调用回执，勿重复提交'
+          return
+        }
         if (data.status === 'INTERRUPTED') { this.runError = data.error || '执行中断，请核对测试记录'; return }
         this.showSingleResult(data, request, configuredExpectation, expectedResponseJson)
       } catch (error) {

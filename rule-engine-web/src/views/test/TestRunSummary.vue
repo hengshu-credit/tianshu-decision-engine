@@ -99,7 +99,7 @@ import BatchRunDetails from './BatchRunDetails.vue'
 import TraceRate from './trace/TraceRate.vue'
 import { ms, rate } from './trace/format'
 import { batchMode, batchRows, batchCounts, batchPeriods, batchTiming } from './batchResults'
-import { runStatusLabel, runStatusType, showCell, downloadRunResult } from './testRunTools'
+import { pendingReceipt, runStatusLabel, runStatusType, showCell, downloadRunResult } from './testRunTools'
 
 const props = defineProps({ record: { type: Object, required: true }, editor: Object })
 const section = ref('summary'), bucket = ref('all'), period = ref(''), detailKey = ref(0)
@@ -109,7 +109,8 @@ const production = computed(() => mode.value === 'PRODUCTION')
 const identity = computed(() => props.record.schema?.executionIdentity)
 const rows = computed(() => batchRows(props.record))
 const totals = computed(() => batchCounts(rows.value))
-const hasUnresolved = computed(() => props.record.batch && props.record.status === 'COMPLETED' && totals.value.remaining > 0)
+const hasUnresolved = computed(() => pendingReceipt(props.record)
+  || props.record.batch && props.record.status === 'COMPLETED' && totals.value.remaining > 0)
 const timings = computed(() => batchTiming(rows.value))
 const periods = computed(() => batchPeriods(rows.value))
 const trace = computed(() => props.record.traceSummary)

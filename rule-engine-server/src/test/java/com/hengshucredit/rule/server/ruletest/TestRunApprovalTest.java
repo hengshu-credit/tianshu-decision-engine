@@ -378,6 +378,9 @@ public class TestRunApprovalTest {
         service.resume(id,confirm(store.results(id).get(1)));
         await(id,"COMPLETED");
         var resumed = service.detail(id);
+        assertEquals(Boolean.TRUE,resumed.get("hasUnknown"));
+        var records = (List<?>) service.list(false,1,10,null,null).get("records");
+        assertEquals(Boolean.TRUE,((Map<?,?>)records.get(0)).get("hasUnknown"));
         assertEquals(2,((Map<?,?>)resumed.get("summary")).get("completed"));
         assertEquals(2,((Number)((Map<?,?>)((Map<?,?>)resumed.get("traceSummary")).get("root")).get("executions")).intValue());
         assertEquals(4,dispatched.get());

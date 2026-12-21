@@ -578,6 +578,11 @@
           <div class="uiue-btn-bar">
             <div class="btn-right">
               <table-column-settings v-model="tableColumnOrders.summaryColumns" :columns="summaryColumns" storage-key="tianshu:table-columns:billing-summary" />
+              <label v-if="canRefreshSummary" class="summary-refresh-date">
+                刷新日
+                <el-date-picker v-model="refreshDate" type="date" size="small" value-format="YYYY-MM-DD"
+                  aria-label="刷新日（北京时间）" :clearable="false" style="width: 138px" />
+              </label>
               <el-button
                 v-permission="'billing:edit'"
                 :title="canRefreshSummary ? '按日期刷新全部项目汇总' : '刷新汇总需要全局及全部项目的账单查看和编辑权限'"
@@ -1043,6 +1048,7 @@ import RemoteFilterSelect from '@/components/RemoteFilterSelect.vue'
 import TableColumnSettings from '@/components/common/TableColumnSettings.vue'
 import { trialStatusLabel, trialStatusType } from '@/utils/apiTrialStatus'
 import { operationColumnWidth as getOperationColumnWidth } from '@/utils/operationColumnWidth'
+import { billingToday } from './periods'
 
 export default {
   mixins: [pageTabState('activeTab', ['config', ...Object.keys(controlTabs), 'record', 'summary']), governanceWorkspaceMixin, configurationDialogsMixin([
@@ -1212,7 +1218,7 @@ export default {
         beginDate: '',
         endDate: '',
       },
-      refreshDate: new Date().toISOString().slice(0, 10),
+      refreshDate: billingToday(),
       summaryRefreshTask: null,
       summaryRefreshSubmitting: false,
       summaryRefreshError: '',
@@ -1584,6 +1590,7 @@ export default {
     },
     resetSummaryQuery() {
       this.summaryDateRange = []
+      this.refreshDate = billingToday()
       this.summaryQuery = {
         pageNum: 1,
         pageSize: this.summaryQuery.pageSize,
@@ -1815,9 +1822,8 @@ export default {
     onSummaryDateChange(val) {
       this.summaryQuery.beginDate = val ? val[0] : ''
       this.summaryQuery.endDate = val ? val[1] : ''
-      this.stopSummaryRefresh()
-      this.summaryRefreshTask = null
-      this.summaryRefreshError = ''
+      // 汇总查询可以跨日，刷新接口每次仅重算工具栏明示的一天。
+      this.refreshDate = this.summaryQuery.endDate || billingToday()
     },
     normalizeConfig(form) {
       const data = { ...form }
@@ -1864,6 +1870,14 @@ export default {
   .field-help { margin-top: 4px; font-size: 12px; line-height: 1.5; color: var(--tianshu-text-secondary); overflow-wrap: anywhere; }
 }
 
+.summary-refresh-date {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  white-space: nowrap;
+  color: var(--tianshu-text-secondary);
+  font-size: 13px;
+}
 .summary-refresh-status {
   flex-shrink: 0;
   margin-bottom: 12px;

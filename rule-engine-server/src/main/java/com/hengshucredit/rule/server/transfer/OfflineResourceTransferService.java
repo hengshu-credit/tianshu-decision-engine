@@ -1607,6 +1607,11 @@ public class OfflineResourceTransferService {
         com.hengshucredit.rule.model.entity.RuleDefinition occupiedRule = key.type() == TransferResourceType.RULE && ruleDefinitionMapper != null
                 ? ruleDefinitionMapper.selectOne(new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<com.hengshucredit.rule.model.entity.RuleDefinition>()
                 .eq(com.hengshucredit.rule.model.entity.RuleDefinition::getRuleCode, code)) : null;
+        // 整包复核时已应用用户确认的目标编码，不可等到审批通过后再改名或失败。
+        if (occupiedRule != null && selectedAction != null && ("CREATE".equals(selectedAction.action())
+                || newProject || !Objects.equals(occupiedRule.getProjectId(), targetProject))) {
+            throw occupiedRuleCode(selectedAction, code);
+        }
         if (occupiedRule != null && (newProject || !java.util.Objects.equals(occupiedRule.getProjectId(), targetProject))) {
             return ruleCodeConflict(resource, code, occupiedRule.getId());
         }
@@ -1694,7 +1699,13 @@ public class OfflineResourceTransferService {
                     canReuse ? "目标环境已存在可复用的同编码资源，请确认复用、覆盖或添加后缀"
                             : "同编码资源的类型、配置、状态或环境凭据未匹配，不能复用；请更改为覆盖或添加后缀（类型冲突只能添加后缀）");
         }
+        if (occupiedRule != null && selectedAction != null) throw occupiedRuleCode(selectedAction, code);
         return occupiedRule == null ? null : ruleCodeConflict(resource, code, occupiedRule.getId());
+    }
+
+    private static TransferPlanIssue occupiedRuleCode(TransferImportDecisions.Row row, String code) {
+        return TransferPlanIssue.resource(row, Map.of("resourceCode", code), "targetCode",
+                "目标规则编码已被占用，请在核对表中填写未使用的编码：" + code);
     }
 
     /**

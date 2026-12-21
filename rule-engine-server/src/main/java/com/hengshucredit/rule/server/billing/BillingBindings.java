@@ -37,13 +37,16 @@ public class BillingBindings {
      * @param plan 本次采用的处理方案
      */
     public void validatePlan(long planId, JSONObject plan) {
-        if (!dependsOnFields(plan)) return;
+        boolean checkFields = dependsOnFields(plan);
         var bindings = jdbc.query("""
                 SELECT config_json FROM rule_billing_policy WHERE kind='POLICY'
                     AND CAST(JSON_UNQUOTE(JSON_EXTRACT(config_json,'$.planId')) AS UNSIGNED)=?
                 """, (rs,n) -> JSON.parseObject(rs.getString(1)), planId);
         Map<BillingProducts.Target,BillingProducts.Fields> cache = new HashMap<>();
-        for (var binding : bindings) validate(binding, plan, cache);
+        for (var binding : bindings) {
+            validateDiscountedPrices(binding, plan);
+            if (checkFields) validate(binding, plan, cache);
+        }
     }
 
     /**
@@ -53,7 +56,23 @@ public class BillingBindings {
      * @param plan 本次采用的处理方案
      */
     public void validatePolicy(JSONObject rule, JSONObject plan) {
+        validateDiscountedPrices(rule, plan);
         if (rule.get("people") != null || dependsOnFields(plan)) validate(rule, plan, new HashMap<>());
+    }
+
+    /** 新绑定和已绑定方案改价都要复核各档基础单价，限时和前 N 笔优惠仍可全免。 */
+    private static void validateDiscountedPrices(JSONObject rule, JSONObject plan) {
+        if (plan == null || rule.getIntValue("scope") >= 3 || !"percent".equals(rule.getString("priceMode"))) return;
+        var percent = rule.getBigDecimal("percent");
+        for (String key : List.of("tiers", "stages")) {
+            if ("stages".equals(key) && !"period".equals(plan.getString("method"))) continue;
+            var rows = plan.getJSONArray(key);
+            for (int i = 0; i < rows.size(); i++) {
+                if (BillingPricing.contractPrice(rows.getJSONObject(i).getBigDecimal("price"), percent).signum() <= 0) {
+                    throw new IllegalArgumentException("折后基础单价不足 0.000001 元，请调整方案单价或折后支付比例");
+                }
+            }
+        }
     }
 
     /**

@@ -20,6 +20,19 @@ function context() {
 }
 
 describe('BillingList 后台汇总任务', () => {
+  test('北京时间跨日后默认刷新新的一天，选择历史日期或重置时同步实际请求', async () => {
+    vi.setSystemTime(new Date('2026-12-21T16:01:00Z'))
+    const state = BillingList.data.call({ emptyConfigForm: BillingList.methods.emptyConfigForm })
+    expect(state.refreshDate).toBe('2026-12-22')
+    ctx.onSummaryDateChange(['2026-12-10', '2026-12-11'])
+    expect(ctx.summaryQuery.beginDate).toBe('2026-12-10')
+    expect(ctx.refreshDate).toBe('2026-12-11')
+    billingApi.refreshBillingSummary.mockResolvedValueOnce({ data: task('SUCCEEDED', { summaryDate: '2026-12-11' }) })
+    await ctx.handleRefreshSummary()
+    expect(billingApi.refreshBillingSummary).toHaveBeenCalledWith({ summaryDate: '2026-12-11' })
+    ctx.resetSummaryQuery()
+    expect(ctx.refreshDate).toBe('2026-12-22')
+  })
   let ctx
   beforeEach(() => {
     vi.useFakeTimers()

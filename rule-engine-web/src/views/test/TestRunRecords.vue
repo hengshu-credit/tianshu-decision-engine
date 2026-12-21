@@ -18,7 +18,7 @@
       :class="{ 'management-table': review }" :empty-text="loading ? '正在查询…' : review ? '没有待审批的生产测试' : appliedTraceId ? '未找到该追踪号对应的生产测试' : '暂无测试记录'">
       <el-table-column v-for="column in visibleColumns" :key="column.key" :label="column.label" :min-width="column.width">
         <template #default="{ row }">
-          <el-tag v-if="column.key === 'status'" :type="runStatusType(row.status)" size="small">{{ runStatusLabel(row.status) }}</el-tag>
+          <el-tag v-if="column.key === 'status'" :type="runStatusType(displayStatus(row))" size="small">{{ runStatusLabel(displayStatus(row)) }}</el-tag>
           <template v-else>{{ column.format ? column.format(row) : row[column.key] || '—' }}</template>
         </template>
       </el-table-column>
@@ -34,7 +34,7 @@
       :title="review ? '生产测试审批详情' : '测试记录详情'" @close="close">
       <div class="record-info">
         <strong>{{ detail.targetName }} · {{ detail.batch ? '批量' : '单笔' }} · {{ detail.rowCount }} 笔</strong>
-        <el-tag size="small" :type="runStatusType(detail.status)">{{ runStatusLabel(detail.status) }}</el-tag>
+        <el-tag size="small" :type="runStatusType(displayStatus(detail))">{{ runStatusLabel(displayStatus(detail)) }}</el-tag>
         <span>申请人 {{ detail.applicant }} · {{ detail.createdAt }}</span>
         <span v-if="detail.reviewer">审批人 {{ detail.reviewer }} · {{ detail.reviewedAt }}</span>
         <span v-if="detail.comment">审批意见 · {{ detail.comment }}</span>
@@ -93,7 +93,7 @@
           <el-button type="primary" :disabled="deciding" @click="decide('APPROVE')">通过</el-button>
         </template>
         <el-button v-if="!review && detail.status === 'PENDING'" type="danger" plain :disabled="deciding" @click="decide('CANCEL')">撤回申请</el-button>
-        <el-button v-if="!review && detail.request?.rows?.length && (detail.mode === 'OFFLINE' || !['INTERRUPTED', 'UNKNOWN'].includes(detail.status))"
+        <el-button v-if="!review && detail.request?.rows?.length && (detail.mode === 'OFFLINE' || !['INTERRUPTED', 'UNKNOWN'].includes(displayStatus(detail)))"
           type="primary" :disabled="deciding || refreshing" @click="$emit('restore', detail)">载入测试</el-button>
       </template>
     </el-dialog>
@@ -106,7 +106,7 @@ import { stringifyExactJson } from '@/utils/exactJson'
 import { DEFAULT_TABLE_PAGE_SIZE } from '@/constants/pagination'
 import TableColumnSettings from '@/components/common/TableColumnSettings.vue'
 import TestRunSummary from './TestRunSummary.vue'
-import { allowsRunAction, runStatusLabel, runStatusType } from './testRunTools'
+import { allowsRunAction, pendingReceipt, runStatusLabel, runStatusType } from './testRunTools'
 
 const columns = [
   { key: 'targetName', label: '测试目标', width: 165, required: true },
@@ -172,6 +172,7 @@ export default {
   beforeUnmount() { this.sequence++; this.close() },
   methods: {
     runStatusLabel, runStatusType,
+    displayStatus(run) { return pendingReceipt(run) ? 'UNKNOWN' : run.status },
     search() {
       this.appliedTraceId = this.traceId.trim()
       this.page = 1

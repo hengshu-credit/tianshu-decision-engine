@@ -14,6 +14,15 @@ const plan = { ...newPlan(), id: 11, code: 'P', name: '阶梯', projectId: 3, ti
 const catalog = { accounts: [account], projects: [{ id: 3 }], products: [product, { ...product, productType: 'EXPERIMENT' }, { ...product, projectId: 4 }], plans: [plan], policies: [{ scope: 3, id: 12, projectId: 3, productType: 'RULE', apiId: 5, planId: 11 }] }
 
 describe('客户账单配置与报表', () => {
+  test('调整计价方案时复核已绑定的百分比策略，六位小数舍入边界和全免优惠分开处理', () => {
+    const policy = { ...catalog.policies[0], scope: 0, authId: id, priceMode: 'percent', percent: 49 }
+    const pricing = { ...catalog, policies: [policy] }
+    const changed = { ...plan, method: 'period', stages: [{ dates: ['2026-01-01', '2026-01-02'], price: '0.000001' }],
+      timed: true, discountDates: ['2026-01-01', '2026-01-02'], timedPrice: '0' }
+    expect(() => prepareSnapshot(changed, pricing)).toThrow('折后基础单价')
+    policy.percent = 50
+    expect(prepareSnapshot(changed, pricing).timedPrice).toBe('0')
+  })
   test('真实项目、产品类别和 ID 共同定位，实验与规则同 ID 不会串用', () => {
     expect(productFields(catalog.products).map(f => f.value)).toEqual(['VARIABLE:' + id])
     expect(canAccess(account, 4)).toBe(false)

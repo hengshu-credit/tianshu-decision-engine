@@ -103,6 +103,12 @@ final class BillingPricing {
                 && !date.isAfter(LocalDate.parse(period.getString(1)));
     }
 
+    /** 审批、试算和结算共用同一精度，避免折后基础单价舍入为零导致已发布策略不可用。 */
+    static BigDecimal contractPrice(BigDecimal price, BigDecimal percent) {
+        if (percent != null) price = price.multiply(percent).movePointLeft(2);
+        return price.setScale(6, RoundingMode.HALF_UP);
+    }
+
     /**
      * 按受理时固定的计费参数计算应收金额。调用入口见 {@code BillingEngine.finish}。
      *
@@ -119,6 +125,8 @@ final class BillingPricing {
         String mode = policy.getIntValue("scope") < 3 && policy.getString("priceMode") != null
                 ? policy.getString("priceMode") : "list";
         boolean custom = "custom".equals(mode);
+        BigDecimal percent = "percent".equals(mode) ? policy.getBigDecimal("percent") : null;
+        if ("percent".equals(mode) && percent == null) throw invalid();
         String method = custom ? "fixed" : plan.getString("method");
         boolean byPaid = "tiered".equals(method) && "paid".equals(plan.getString("basis"));
         long index = byPaid ? paid + 1 : snapshot.getLongValue("callNo");
@@ -138,8 +146,7 @@ final class BillingPricing {
             boolean stage = i > 0 && "period".equals(method);
             JSONObject row = stage ? stages.getJSONObject(i - 1) : tiers.getJSONObject(i);
             BigDecimal amount = custom ? policy.getBigDecimal("contractPrice") : row.getBigDecimal("price");
-            if ("percent".equals(mode)) amount = amount.multiply(policy.getBigDecimal("percent")).movePointLeft(2);
-            amount = amount.setScale(6, RoundingMode.HALF_UP);
+            amount = contractPrice(amount, percent);
             if (amount.signum() <= 0) throw invalid();
             var rate = new JSONObject();
             rate.put("unit", amount);

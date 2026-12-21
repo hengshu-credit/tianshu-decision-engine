@@ -381,6 +381,51 @@ describe('OfflineTransfer', () => {
     return wrapper
   }
 
+  test('普通包首次预检使用独立全局去向，切换项目不沿用原项目资源、字段、版本和覆盖选择', async () => {
+    const wrapper = shallowMount(OfflineTransfer)
+    const vm = wrapper.vm
+    const file = new File(['zip'], 'single.zip')
+    await vm.selectFile({ raw: file })
+    vm.options.targetProjectId = '11'
+    vm.globalMode = 'EXISTING'
+    vm.globalTarget = '9007199254740993'
+    await vm.previewPackage()
+    expect(transferApi.previewResourceTransfer).toHaveBeenCalledWith(file, expect.objectContaining({
+      decisions: { projects: {}, global: { mode: 'EXISTING', projectId: '9007199254740993' }, rows: null },
+    }), expect.anything())
+    vm.resourceBindingsDraft = { 'VARIABLE:7': '55' }
+    vm.fieldBindingsDraft = { ref: '90' }
+    vm.versionBindingsDraft = { ref: { versionId: '91' } }
+    vm.resourceActionsDraft = { 'RULE:1': 'OVERWRITE' }
+    vm.explicitActionKeys.add('RULE:1')
+    vm.options.targetProjectId = '12'
+    expect(vm.preview).toBeNull()
+    expect(vm.normalizedOptions()).toMatchObject({ targetProjectId: '12', resourceBindings: {}, fieldBindings: {}, versionBindings: {}, resourceActions: {} })
+    expect(vm.explicitActionKeys.size).toBe(0)
+    await vm.selectFile({ raw: new File(['other'], 'other.zip') })
+    expect(vm.scopeDecisions().global).toEqual({ mode: 'GLOBAL' })
+    wrapper.unmount()
+  })
+
+  test('合集跳过的成员不参与已有项目预检，未指定的全局目标不提交', async () => {
+    const wrapper = shallowMount(OfflineTransfer)
+    const vm = wrapper.vm
+    executeTransferTask.mockResolvedValueOnce({ data: { members: [{ code: 'A' }, { code: 'B' }] } })
+    await vm.selectFile({ raw: new File(['zip'], 'two.project-set.zip') })
+    vm.setMemberUpdate('A', true)
+    vm.skipProject('A', true)
+    vm.setTargetsDraft.B = '123'
+    vm.globalMode = 'EXISTING'
+    await vm.reviewSet()
+    expect(executeTransferTask).toHaveBeenCalledTimes(1)
+    vm.globalTarget = '456'
+    await vm.reviewSet()
+    const options = executeTransferTask.mock.calls[1][0].options
+    expect(options.setTargets).toEqual({ B: '123' })
+    expect(options.decisions.projects.A).toEqual({ mode: 'SKIP' })
+    wrapper.unmount()
+  })
+
   test('首次预检带回依赖和逐项策略后即可确认导入，手工改选仍需重新预检', async () => {
     const wrapper = shallowMount(OfflineTransfer)
     wrapper.vm.selectFile({ raw: new File(['zip'], 'transfer.zip') })

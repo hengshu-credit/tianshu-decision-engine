@@ -17,6 +17,30 @@ function setup() {
 const tab = (page,name) => page.getByRole('tab',{ name, exact: true }).click()
 const button = (page,name) => page.getByRole('button',{ name, exact: true }).click()
 
+test('账户定价切换鉴权账户后清除已不可用的产品筛选', async ({ page }) => {
+  const data = setup()
+  data.set(base + 'catalog', {
+    ...catalog,
+    projects: [...catalog.projects, { id: 2, code: 'OTHER', name: '另一个项目' }],
+    accounts: [account, { id: 32, projectId: 2, name: '第二账户', code: 'ACCOUNT_B' }],
+    products: [product, { ...product, id: 6, projectId: 2, code: 'RULE_B' }],
+  })
+  const { assertClean } = await installDistRoutes(page, { apiData: data })
+  await page.goto('http://tianshu.local/index.html#/billing')
+  await tab(page, '账户定价')
+  const panel = page.getByRole('tabpanel', { name: '账户定价' })
+  const filter = label => panel.locator('.el-form-item').filter({ hasText: label }).locator('.el-select')
+  await filter('规则或实验').click()
+  await page.getByRole('option', { name: /RULE_A/ }).click()
+  await filter('鉴权账户').click()
+  await page.getByRole('option', { name: /ACCOUNT_B/ }).click()
+  await expect(filter('规则或实验')).toContainText('全部产品')
+  await button(panel, '查询')
+  await expect(panel.locator('.el-table__body')).toContainText('RULE_B')
+  await expect(panel.locator('.el-table__body')).not.toContainText('RULE_A')
+  assertClean()
+})
+
 test('账单管理复用治理草稿与审批，试算使用当前行的长 ID', async ({ page }) => {
   const data = setup()
   let payload,preview,submission
