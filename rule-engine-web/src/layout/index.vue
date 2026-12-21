@@ -74,7 +74,7 @@
           >
             <button
               type="button"
-              class="layout-account-trigger"
+              class="layout-account-trigger layout-header-action"
               :aria-label="accountDisplayName + '的账户菜单'"
               :title="accountDisplayName"
             >
@@ -821,7 +821,7 @@ export default {
   right: 0;
   display: flex;
   width: var(--layout-account-width);
-  height: calc(var(--layout-header-height) - 1px);
+  height: var(--layout-header-height);
   flex: none;
   padding: 0 8px;
   align-items: center;
@@ -848,6 +848,7 @@ export default {
   }
 
   .layout-account {
+    height: calc(var(--layout-header-height) - 1px);
     color: var(--tianshu-sidebar-text-active);
     background: var(--tianshu-sidebar-bg);
     &::before {
@@ -856,9 +857,11 @@ export default {
   }
 
   .layout-account-trigger {
+    height: 36px;
+    border-radius: 8px;
     color: var(--tianshu-sidebar-text-active);
 
-    &:hover {
+    &:hover, &:focus-visible {
       color: var(--tianshu-sidebar-text-active);
       background: var(--tianshu-sidebar-bg-hover);
     }
@@ -869,31 +872,10 @@ export default {
   }
 }
 .layout-account-trigger {
-  appearance: none;
-  display: inline-flex;
-  height: 36px;
   min-width: 0;
   max-width: 100%;
   padding: 0 6px;
-  align-items: center;
   color: var(--tianshu-text-primary);
-  font: inherit;
-  background: transparent;
-  border: 0;
-  border-radius: 8px;
-  cursor: pointer;
-  gap: 6px;
-  transition: color 160ms ease, background-color 160ms ease;
-
-  &:hover {
-    color: var(--el-color-primary);
-    background: var(--tianshu-bg-soft);
-  }
-
-  &:focus-visible {
-    outline: 2px solid var(--tianshu-focus-ring, rgba(38, 57, 233, 0.3));
-    outline-offset: 2px;
-  }
 }
 .account-settings-link {
   display: flex;

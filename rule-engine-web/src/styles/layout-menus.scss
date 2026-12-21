@@ -1,3 +1,29 @@
+/* 助手和账户入口与工作区页签等高，悬停时不改变边框或占位。 */
+button.layout-header-action {
+  appearance: none;
+  display: inline-flex;
+  height: 40px;
+  align-items: center;
+  gap: 6px;
+  color: var(--tianshu-text-secondary);
+  font: inherit;
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  cursor: pointer;
+  transition: color 160ms ease, background-color 160ms ease;
+
+  &:is(:hover, :focus-visible) {
+    color: var(--tianshu-primary-text);
+    background-color: var(--tianshu-primary-soft-hover-bg);
+  }
+
+  &:focus-visible {
+    outline: 2px solid var(--tianshu-focus-ring);
+    outline-offset: -2px;
+  }
+}
+
 /* 标题栏页签菜单与账号菜单共享天枢的字体、密度和主题样式。 */
 .layout-popup-menu,
 .layout-popup-menu.el-popper {

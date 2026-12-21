@@ -2,6 +2,7 @@ const { selectLegacySummary } = require('./support/billingSource.cjs')
 const { expect, test } = require('@playwright/test')
 const { installDistRoutes } = require('./support/distRoutes.cjs')
 const { createOperationsApiData } = require('./support/operationsFixtures.cjs')
+const { DEFAULT_THEME_CONFIG } = require('../../src/theme/themeConfig.js')
 
 for (const colorScheme of ['LIGHT', 'DARK']) {
   test(`${colorScheme} 标题栏两个菜单使用统一字体、行高和交互样式`, async ({ page }, testInfo) => {
@@ -83,6 +84,55 @@ for (const colorScheme of ['LIGHT', 'DARK']) {
 }
 
 const tabLayoutTest = test.extend({ launchOptions: { ignoreDefaultArgs: ['--hide-scrollbars'] } })
+
+for (const colorScheme of ['LIGHT', 'DARK']) {
+  test(`${colorScheme} AI 助手与同栏页签和头像悬停样式一致，键盘聚焦和窄屏入口可用`, async ({ page }) => {
+    const origin = process.env.E2E_DEV_BASE_URL || 'http://tianshu.local'
+    const { assertClean } = await installDistRoutes(page, {
+      origin, liveStatic: Boolean(process.env.E2E_DEV_BASE_URL),
+      apiData: new Map([
+        ['/api/auth/console/config', { loginEnabled: true }],
+        ['/api/auth/console/me', { userId: 7, username: 'reader', permissions: ['project:view', 'rule:view', 'account:ai-use'] }],
+        ['/api/auth/console/preferences/theme', { ...DEFAULT_THEME_CONFIG, colorScheme, navigationLayout: 'LEFT' }],
+        ['POST /api/rule/console/activity', true],
+      ]),
+    })
+    await page.goto(origin + '/#/project')
+    await page.locator('[data-menu-path="/rule"]').click()
+    await expect(page.locator('.workspace-tab.is-active')).toHaveAttribute('data-tab', '/rule')
+    await expect(page.locator('html')).toHaveAttribute('data-theme', colorScheme.toLowerCase())
+    const tab = page.locator('.workspace-tab[data-tab="/project"]')
+    const ai = page.getByRole('button', { name: 'AI 助手', exact: true })
+    const account = page.locator('.layout-account-trigger')
+    const style = control => control.evaluate(el => {
+      const s = getComputedStyle(el)
+      return [s.color, s.backgroundColor, s.borderWidth, s.borderRadius, s.boxShadow, s.height, s.transitionDuration]
+    })
+    await tab.hover()
+    await expect.poll(() => tab.evaluate(el => el.getAnimations().length)).toBe(0)
+    const expected = await style(tab)
+    expect(expected[1]).not.toBe('rgba(0, 0, 0, 0)')
+    for (const control of [ai, account]) {
+      const box = await control.boundingBox()
+      await control.hover()
+      await expect.poll(() => style(control)).toEqual(expected)
+      expect(await control.boundingBox()).toEqual(box)
+      expect(Math.abs(box.y - (await tab.boundingBox()).y)).toBeLessThanOrEqual(1)
+    }
+    await expect(ai).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)')
+    await account.focus()
+    await page.keyboard.press('Shift+Tab')
+    await expect(ai).toBeFocused()
+    await expect(ai).toHaveCSS('outline-style', 'solid')
+    await expect(ai).toHaveCSS('background-color', expected[1])
+    await page.setViewportSize({ width: 375, height: 812 })
+    await expect(ai).toBeInViewport()
+    await expect(ai.locator('.tianshu-ai-logo')).toBeVisible()
+    expect(await ai.boundingBox()).toMatchObject({ width: 40, height: 40 })
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(375)
+    assertClean()
+  })
+}
 
 tabLayoutTest('工作区页签选中和悬停使用不同的主题底色，预览和取消同步更新', async ({ page }, testInfo) => {
   const origin = process.env.E2E_DEV_BASE_URL || 'http://tianshu.local'
