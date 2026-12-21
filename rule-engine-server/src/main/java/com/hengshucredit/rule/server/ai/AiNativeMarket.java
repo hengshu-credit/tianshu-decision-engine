@@ -256,6 +256,9 @@ public final class AiNativeMarket {
         copyEnvironment(environment, "PATH", path);
         for (String name : List.of("SYSTEMROOT", "WINDIR", "PATHEXT", "SYSTEMDRIVE", "COMSPEC", "LANG", "APPDATA", "LOCALAPPDATA"))
             copyEnvironment(environment, name, System.getenv(name));
+        // dsh web 是子进程，需接收已配置的模型凭据。保持显式白名单，避免把其他宿主机秘密带入隔离 profile。
+        copyEnvironment(environment, "TIANSHU_AI_DEEPSEEK_KEY", System.getenv("TIANSHU_AI_DEEPSEEK_KEY"));
+        copyEnvironment(environment, "DEEPSEEK_API_KEY", System.getenv("TIANSHU_AI_DEEPSEEK_KEY"));
         Path temp = home.resolve("tmp");
         try {
             Files.createDirectories(temp);
@@ -348,6 +351,42 @@ public final class AiNativeMarket {
                 + "- id: agent-preset-registry\n"
                 + "  config:\n"
                 + "    default: chat\n"
+                + "- id: preset-chat\n"
+                + "  config:\n"
+                + "    id: chat\n"
+                + "    order: 2\n"
+                + "    plugins:\n"
+                + "      - id: persona\n"
+                + "        name: '@deepseek-ai/dsh-persona'\n"
+                + "        config:\n"
+                + "          prefix: '该助手为DeepSeek，由深度求索公司创造。'\n"
+                + "          complete: true\n"
+                + "          includeRuntimeContext: false\n"
+                + "      - id: optional-working-directory-context\n"
+                + "        name: '@deepseek-ai/dsh-working-directory-context'\n"
+                + "        config:\n"
+                + "          required: false\n"
+                + "      - id: latest-reminder\n"
+                + "        name: '@deepseek-ai/dsh-latest-reminder'\n"
+                + "      - id: tianshu-context\n"
+                + "        name: 'dsh-tianshu-context'\n"
+                + "      - id: tool-registry-native\n"
+                + "        name: '@deepseek-ai/dsh-tool-registry-native'\n"
+                + "      - id: tool-web\n"
+                + "        name: '@deepseek-ai/dsh-tool-web'\n"
+                + "        config:\n"
+                + "          fetch: true\n"
+                + "          searchTimeoutMs: 60000\n"
+                + "      - id: compaction\n"
+                + "        name: cordis:group\n"
+                + "        group: true\n"
+                + "        isolate:\n"
+                + "          compaction: true\n"
+                + "        config:\n"
+                + "          - id: compaction-basic\n"
+                + "            name: '@deepseek-ai/dsh-compaction-basic'\n"
+                + "          - id: command-compact\n"
+                + "            name: '@deepseek-ai/dsh-command-compact'\n"
                 + "- id: preset-standard\n  disabled: true\n"
                 + "- id: preset-minimal\n  disabled: true\n"
                 + "- id: preset-ptc\n  disabled: true\n"
