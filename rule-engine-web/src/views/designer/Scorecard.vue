@@ -213,6 +213,7 @@
                   :vars="varPickerOptions"
                   :functions="projectFunctions"
                   :selected-vars="selectedVarPickerOptions"
+                  :enum-options="enumOptionsForOperand(item.leftOperand)"
                   :allowed-kinds="conditionRightAllowedKinds(item)"
                   :context="conditionRightContext(item)"
                   :expected-type="conditionRightExpectedType(item)"
@@ -402,6 +403,7 @@ import {
   syncOperandReference,
 } from '@/utils/operand'
 import { getExpressionContext } from '@/constants/expressionContexts'
+import { resolveEnumOption } from '@/utils/enumOption'
 import {
   conditionOperatorAllowsVarValue,
   conditionLiteralOperandKinds,
@@ -499,6 +501,12 @@ export default {
       )
     },
   },
+  watch: {
+    varOptionsByCode: {
+      deep: true,
+      handler() { this.normalizeEnumScoreItems() },
+    },
+  },
   created() {
     this.definitionId = this.$route.params.id
     this.loadContent()
@@ -573,6 +581,7 @@ export default {
         sync(item, 'leftOperand')
         sync(item, 'rightOperand')
       })
+      if (typeof this.normalizeEnumScoreItems === 'function') this.normalizeEnumScoreItems()
       ;(this.model.thresholds || []).forEach((item) =>
         sync(item, 'resultOperand')
       )
@@ -702,6 +711,33 @@ export default {
             ? operand.value
             : compileOperand(operand)
       }
+    },
+    enumOptionsForOperand(operand) {
+      if (String(operand?.valueType || '').toUpperCase() !== 'ENUM' || typeof this.getVarOptions !== 'function') return []
+      return this.getVarOptions(operand.code || operand.value || '')
+    },
+    normalizeEnumRightOperand(item) {
+      if (String(item?.leftOperand?.valueType || '').toUpperCase() !== 'ENUM' || item?.rightOperand?.kind !== 'LITERAL') return false
+      const options = this.enumOptionsForOperand(item.leftOperand)
+      if (!options.length) return false
+      const match = resolveEnumOption(item.rightOperand.value, options)
+      if (!match) return false
+      const next = {
+        ...item.rightOperand,
+        value: match.optionValue,
+        valueType: 'ENUM',
+        optionValue: match.optionValue,
+        optionLabel: match.optionLabel,
+      }
+      const changed = JSON.stringify(next) !== JSON.stringify(item.rightOperand)
+      if (changed) item.rightOperand = next
+      item.condValue = match.optionValue
+      return changed
+    },
+    normalizeEnumScoreItems() {
+      let changed = false
+      ;(this.model.scoreItems || []).forEach(item => { if (this.normalizeEnumRightOperand(item)) changed = true })
+      if (changed) this.$forceUpdate()
     },
     conditionOperatorGroups(item) {
       return getConditionOperatorGroups(

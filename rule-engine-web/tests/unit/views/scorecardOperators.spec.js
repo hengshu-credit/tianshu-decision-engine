@@ -15,6 +15,26 @@ test('结构化评分项序列化不再生成可能被误识别为字段的legac
 })
 
 describe('Scorecard condition operators', () => {
+  test('枚举条件阈值可从内容反解析为选项值并保留选项内容', () => {
+    const item = {
+      leftOperand: { kind: 'REFERENCE', code: 'lesseeEnterpriseNature', valueType: 'ENUM', refId: 41, refType: 'VARIABLE' },
+      rightOperand: { kind: 'LITERAL', value: '承租人企业性质-A', valueType: 'STRING' },
+      condValue: '承租人企业性质-A',
+    }
+    const context = {
+      model: { scoreItems: [item] },
+      getVarOptions: () => [{ value: 'A', label: '承租人企业性质-A' }],
+      enumOptionsForOperand: Scorecard.methods.enumOptionsForOperand,
+      normalizeEnumRightOperand: Scorecard.methods.normalizeEnumRightOperand,
+      $forceUpdate: vi.fn(),
+    }
+
+    Scorecard.methods.normalizeEnumScoreItems.call(context)
+
+    expect(item.rightOperand).toMatchObject({ value: 'A', valueType: 'ENUM', optionValue: 'A', optionLabel: '承租人企业性质-A' })
+    expect(item.condValue).toBe('A')
+  })
+
   test('数据库变量按数值类型和来源状态提供操作符，并在状态判断时清除右值', () => {
     const item = {
       leftOperand: {

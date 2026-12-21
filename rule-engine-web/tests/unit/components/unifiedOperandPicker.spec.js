@@ -24,6 +24,32 @@ function mountPicker(propsData = {}, options = {}) {
 }
 
 describe('统一 OperandPicker', () => {
+  test('枚举字段输入阈值时按值或内容反解析并同时保留选项值和内容', () => {
+    const wrapper = mountPicker({ expectedType: 'ENUM', enumOptions: [
+      { value: 'A', label: '承租人企业性质-A' },
+      { optionValue: 'B', optionLabel: '承租人企业性质-B' },
+    ] })
+    wrapper.vm.openManualInput('LITERAL')
+    wrapper.vm.updateManualValue('承租人企业性质-A')
+    wrapper.vm.finishManualInput()
+
+    expect(wrapper.emitted().input.at(-1)[0]).toMatchObject({
+      kind: 'LITERAL', value: 'A', valueType: 'ENUM', optionValue: 'A', optionLabel: '承租人企业性质-A'
+    })
+    wrapper.unmount()
+  })
+
+  test('枚举阈值无法反解析时不提交原始内容', () => {
+    const wrapper = mountPicker({ expectedType: 'ENUM', enumOptions: [{ value: 'A', label: '甲' }] })
+    wrapper.vm.openManualInput('LITERAL')
+    wrapper.vm.updateManualValue('不存在的枚举内容')
+    wrapper.vm.finishManualInput()
+
+    expect(wrapper.emitted().input).toBeUndefined()
+    expect(wrapper.vm.manualError).toContain('有效的枚举值或枚举内容')
+    wrapper.unmount()
+  })
+
   test('SFTP 对象变量按示例选择子字段时保存稳定 ID、原始键名和类型', async () => {
     const field = { _refType: 'VARIABLE', _varId: '9007199254741001', varCode: 'report', varType: 'OBJECT',
       _ref: { category: 'variable', varObj: { varSource: 'SFTP', exampleValue: '{"Rows":[{"Risk.Score":82,"note":"x"}]}' } } }

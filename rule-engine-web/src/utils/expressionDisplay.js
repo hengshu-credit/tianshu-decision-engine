@@ -21,7 +21,11 @@ function formatNode(operand, rootOperation, humanReadable = false) {
       if (operand.value === false || operand.value === 'false') return '否（false）'
       return '布尔值配置未完成'
     }
-    return compileOperand(operand)
+    const compiled = compileOperand(operand)
+    if (humanReadable && operand.optionLabel && String(operand.optionLabel) !== String(operand.value)) {
+      return `${operand.optionLabel}（${operand.value}）`
+    }
+    return compiled
   }
   if (operand.kind === OPERAND_KINDS.PATH || operand.kind === OPERAND_KINDS.REFERENCE) {
     return labelAndCode(operand.label, operand.code || operand.value)

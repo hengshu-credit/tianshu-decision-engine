@@ -119,6 +119,7 @@ import { fieldIdentity, pickerTypeMatches } from '@/utils/fieldPicker'
 import { rememberField } from '@/utils/fieldPickerHistory'
 import { resourceVersionIdentity, versionFields } from '@/utils/resourceVersion'
 import { getFieldVersionFields } from '@/api/fieldPickerVersion'
+import { resolveEnumOption } from '@/utils/enumOption'
 import { LITERAL_TYPE_OPTIONS, literalTypeCompatible, literalTypeFamily, literalValidationError, recommendLiteralType, arrayLiteralDraft } from '@/utils/literalType'
 import {
   createExpressionSessionId,
@@ -165,6 +166,7 @@ export default {
     writableOnly: { type: Boolean, default: false },
     visibleTags: { type: [Array, Object], default: null },
     selectableTags: { type: [Array, Object], default: null },
+    enumOptions: { type: Array, default: () => [] },
     editorTitle: { type: String, default: '配置表达式' },
     dismissOnOutside: { type: Boolean, default: true },
   },
@@ -587,6 +589,17 @@ export default {
             : !this.manualOperand?.resolved ? '未找到对应字段，请检查路径或先选择可用字段' : ''
       if (this.manualError) return false
       const value = cloneOperand(this.manualOperand)
+      if (value.kind === 'LITERAL' && this.enumOptions.length) {
+        const enumOption = resolveEnumOption(value.value, this.enumOptions)
+        if (!enumOption) {
+          this.manualError = '请输入有效的枚举值或枚举内容'
+          return false
+        }
+        value.value = enumOption.optionValue
+        value.valueType = 'ENUM'
+        value.optionValue = enumOption.optionValue
+        value.optionLabel = enumOption.optionLabel
+      }
       if (value.kind === 'PATH') {
         delete value.pathDisplay
         if (value.versionMode === 'FIXED' && this.manualPathMatch?.sourceKey) {

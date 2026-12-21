@@ -79,7 +79,8 @@ export function contentReferenceParts(value, catalog = [], sensitive = false, mo
   ]
   if (node.kind === 'LITERAL') {
     const literal = node.value == null ? 'null' : typeof node.value === 'object' ? JSON.stringify(node.value) : String(node.value)
-    parts.push({ key: 'value', text: sensitive ? '••••••••' : literal === '' ? '""' : literal })
+    const label = node.optionLabel && String(node.optionLabel) !== literal ? `${node.optionLabel}（${literal}）` : literal
+    parts.push({ key: 'value', text: sensitive ? '••••••••' : label === '' ? '""' : label })
   } else if (['REFERENCE', 'PATH', 'FUNCTION'].includes(node.kind)) {
     const option = node.versionMode !== 'FIXED' && currentReferenceOption(node.refId, node.refType, node.relativePath, options)
     const code = match?.code || option?.varCode || node.functionCode || node.code || node.value || ''
