@@ -31,7 +31,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
-/** 启动并复用 dsh web 原生页面，让插件市场使用 Harness 自己的页面和交互。 */
+/** 按账户启动并复用 DSH Web，插件管理沿用 Harness 原生入口。 */
 @Service
 public final class AiNativeMarket {
     private static final Pattern READY = Pattern.compile("\\bdsh web:\\s+(https?://\\S+)");
@@ -107,13 +107,13 @@ public final class AiNativeMarket {
             secureDirectory(home);
             ensureNativeProfile(home);
             repairPnpmStore(home.resolve("profiles/" + NATIVE_PROFILE));
-            ensureMarketInstalled(home);
+            ensureTianshuContextInstalled(home);
             NativeProcess started = start(home, user, effectiveOrigin);
             processes.put(user, started);
             return new Page(started.url, started.channel);
         } catch (IOException | InterruptedException failure) {
             if (failure instanceof InterruptedException) Thread.currentThread().interrupt();
-            throw new IllegalArgumentException("原生 dsh-market 页面启动失败，请检查 Node、pnpm 和 Harness 运行时", failure);
+            throw new IllegalArgumentException("DSH Web 启动失败，请检查 Node、pnpm 和 Harness 运行时", failure);
         }
     }
 
@@ -148,8 +148,7 @@ public final class AiNativeMarket {
     /**
      * Use a TianShu-owned profile instead of loading arbitrary bundles from the
      * user's old `web` profile. The profile is initialized once from the
-     * official web baseline, then only dsh-market and the TianShu bridge are
-     * installed into it.
+     * official web baseline, with the TianShu bridge added to it.
      */
     private void ensureNativeProfile(Path home) throws IOException, InterruptedException {
         Path manifest = home.resolve("profiles/" + NATIVE_PROFILE + "/package.json");
@@ -189,17 +188,10 @@ public final class AiNativeMarket {
         Files.writeString(workspacePath, next, StandardCharsets.UTF_8);
     }
 
-    private void ensureMarketInstalled(Path home) throws IOException, InterruptedException {
-        Path profile = home.resolve("profiles/" + NATIVE_PROFILE);
-        Path manifest = profile.resolve("package.json");
-        Path packageDirectory = profile.resolve("node_modules/dshmarket");
-        if (!Files.isRegularFile(manifest) || !Files.isDirectory(packageDirectory)
-                || !Files.readString(manifest, StandardCharsets.UTF_8).contains("\"dshmarket\"")) {
-            ProcessResult result = runCommand(home, List.of("plugin", "--profile", NATIVE_PROFILE, "add", "dshmarket"), INSTALL_TIMEOUT);
-            if (result.exitCode() != 0)
-                throw new IllegalStateException("dsh-market 安装失败：" + tail(result.output()));
-        }
-        ensureTianshuContextInstalled(home);
+    /** 旧账户保留已安装的包和设置，只在本次启动禁用独立市场。新账户不安装也不引用它。 */
+    static String legacyMarketPatch(Path profile) {
+        return Files.isRegularFile(profile.resolve("node_modules/dshmarket/cordis.patch.yml"))
+                ? "- id: dsh-market\n  disabled: true\n" : "";
     }
 
     private void ensureTianshuContextInstalled(Path home) throws IOException, InterruptedException {
@@ -301,7 +293,7 @@ public final class AiNativeMarket {
         }
         if (!process.waitFor(timeout.toMillis(), TimeUnit.MILLISECONDS)) {
             destroy(process);
-            throw new IllegalStateException("dsh-market 安装超时");
+            throw new IllegalStateException("Harness 插件安装超时");
         }
         return new ProcessResult(process.exitValue(), output);
     }
@@ -409,7 +401,8 @@ public final class AiNativeMarket {
         Files.createDirectories(patch.getParent());
         String name = module.toUri().toString().replace("'", "''");
         String pickerName = "@tianshu/dsh-sftp-directory-picker";
-        String content = "- id: settings-controller\n"
+        String content = legacyMarketPatch(home.resolve("profiles/" + NATIVE_PROFILE))
+                + "- id: settings-controller\n"
                 + "  disabled: true\n"
                 + "- id: directory-picker\n"
                 + "  disabled: true\n"

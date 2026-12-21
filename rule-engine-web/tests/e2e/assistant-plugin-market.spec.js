@@ -8,7 +8,7 @@ const origin = process.env.E2E_DEV_BASE_URL || 'http://tianshu.local'
 const liveStatic = Boolean(process.env.E2E_DEV_BASE_URL)
 const useAi = 'account:ai-use'
 
-test('插件管理嵌入 dsh-market 原生页面', async ({ page }) => {
+test('临时旧版的插件管理仍嵌入 Harness 原生插件页面', async ({ page }) => {
   const apiData = createDetailApiData()
   apiData.set('/api/auth/console/config', { loginEnabled: true })
   apiData.set('/api/auth/console/me', { userId: 7, username: 'reader', permissionVersion: 1, permissions: [useAi] })
@@ -27,10 +27,8 @@ test('插件管理嵌入 dsh-market 原生页面', async ({ page }) => {
     status: 200,
     contentType: 'text/html',
     body: `<!doctype html><html lang="zh-CN"><body>
-      <h1>插件市场</h1><p>发现社区为 DeepSeek Harness 开发的插件</p>
-      <nav><button>发现</button><button>主题</button><button>收藏</button><button>已安装</button></nav>
-      <input placeholder="搜索插件，例如：通知、终端、记忆…" />
-      <button>安装</button>
+      <h1>插件</h1><p>安装、启用和配置插件</p>
+      <button>刷新</button><button>添加插件</button>
     </body></html>`,
   }))
   await page.goto(origin + '/#/ai')
@@ -39,9 +37,10 @@ test('插件管理嵌入 dsh-market 原生页面', async ({ page }) => {
   const dialog = page.getByRole('dialog', { name: '助手配置' })
   await dialog.getByRole('button', { name: '插件管理' }).click()
   const frame = dialog.frameLocator('iframe[title="DeepSeek Harness Web"]')
-  await expect(frame.getByRole('heading', { name: '插件市场' })).toBeVisible()
-  await expect(frame.getByRole('button', { name: '发现' })).toBeVisible()
-  await expect(frame.getByPlaceholder('搜索插件，例如：通知、终端、记忆…')).toBeVisible()
+  await expect(dialog.locator('[aria-label="DSH 插件管理"]')).toBeVisible()
+  await expect(frame.getByRole('heading', { name: '插件', exact: true })).toBeVisible()
+  await expect(frame.getByRole('button', { name: '刷新' })).toBeVisible()
+  await expect(frame.getByRole('button', { name: '添加插件' })).toBeVisible()
   await expect(dialog).not.toContainText('搜索 dsh-market 插件')
 })
 
@@ -58,7 +57,7 @@ test('AI 工作台默认使用官方 Harness Web', async ({ page }) => {
   await page.route(origin + '/__native-dsh-market/**', route => route.fulfill({
     status: 200,
     contentType: 'text/html',
-    body: '<!doctype html><html lang="zh-CN"><body><h1>DeepSeek Harness Web</h1><nav>插件市场</nav></body></html>',
+    body: '<!doctype html><html lang="zh-CN"><body><h1>DeepSeek Harness Web</h1><nav>插件</nav></body></html>',
   }))
   await page.goto(origin + '/#/ai')
   const frame = page.frameLocator('iframe[title="DeepSeek Harness Web"]')

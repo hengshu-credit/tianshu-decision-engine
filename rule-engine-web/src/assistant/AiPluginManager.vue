@@ -1,5 +1,5 @@
 <template>
-  <AiOfficialPanel aria-label="dsh-market 原生插件市场" />
+  <AiOfficialPanel aria-label="DSH 插件管理" />
 </template>
 
 <script setup>

@@ -13,7 +13,7 @@ window.__ModuleLoader__.load({
       '--dsw-alias-brand-primary', '--dsw-alias-state-business-primary',
       '--dsw-alias-button-info-fill', '--dsw-alias-button-info-hover',
       '--dsw-alias-bg-base', '--dsw-alias-bg-layer-1', '--dsw-alias-bg-layer-2',
-      '--dsw-alias-label-primary', '--dsw-alias-label-secondary',
+      '--dsw-alias-label-primary', '--dsw-alias-label-secondary', '--dsw-alias-label-caption',
       '--dsw-alias-border-l1', '--dsw-alias-border-l2',
       '--dsw-alias-interactive-bg', '--dsw-alias-interactive-bg-hover',
       '--dsw-alias-interactive-bg-selected', '--dsw-alias-label-on-brand',
@@ -86,6 +86,22 @@ window.__ModuleLoader__.load({
         }
         html.tianshu-dsh-context.tianshu-dsh-dark { color-scheme: dark; }
         html.tianshu-dsh-context:not(.tianshu-dsh-dark) { color-scheme: light; }
+        html.tianshu-dsh-context.tianshu-dsh-dark body {
+          --dsw-specific-sidebar-fill: var(--dsw-alias-bg-layer-1);
+          --dsw-specific-input-major: var(--dsw-alias-bg-layer-1);
+          --dsw-specific-selector: var(--dsw-alias-bg-layer-2);
+          --dsw-specific-menu: var(--dsw-alias-bg-layer-1);
+          --dsw-menu-surface-fill: var(--dsw-alias-bg-layer-1);
+          --dsw-alias-button-elevated-fill: var(--dsw-alias-bg-layer-2);
+          --dsw-alias-button-floating-hover: var(--dsw-alias-interactive-bg-hover);
+          --dsw-alias-interactive-bg-hover-solid: var(--dsw-alias-interactive-bg-hover);
+          --dsw-specific-sidebar-nav-item-active: var(--dsw-alias-interactive-bg-selected);
+          --dsw-specific-sidebar-nav-item-active-accent: var(--dsw-alias-interactive-bg-selected);
+        }
+        /* DockKit 用 Markdown 标签色绘制选中页签，限制在页签栏内，保留正文的代码标记颜色。 */
+        html.tianshu-dsh-context.tianshu-dsh-dark [data-dockkit-strip] {
+          --dsw-alias-markdown-tag: var(--dsw-alias-interactive-bg-selected);
+        }
         html.tianshu-dsh-context :where(
           select, option, [role='listbox'], [role='menu'], [role='option'], [role='menuitem'],
           [data-u-comp*='select' i], [data-u-comp*='option' i], [class*='-select'],
@@ -294,12 +310,23 @@ window.__ModuleLoader__.load({
           element.classList.toggle('tianshu-dsh-send', !sending && /^(发送|发送消息|提交|send(?: message)?|submit)(?:\s|$)/i.test(label))
         })
       }
-      markSendButtons()
-      new MutationObserver(markSendButtons).observe(document.body, {
+      const refreshUi = () => {
+        markSendButtons()
+        // 账号菜单通过 portal 挂在 body 下。隐藏整行并禁用按钮，让方向键也跳过反馈项。
+        if (!document.querySelector('button[data-signed-out][aria-expanded="true"]')) return
+        const feedback = document.querySelector('[role="menu"] [data-icon="dsw-icon-paper-plane-outline-regular"]')
+          ?.closest('button[role="menuitem"]')
+        if (feedback && !feedback.disabled) {
+          feedback.disabled = true
+          feedback.parentElement.hidden = true
+        }
+      }
+      refreshUi()
+      new MutationObserver(refreshUi).observe(document.body, {
         childList: true,
         subtree: true,
         attributes: true,
-        attributeFilter: ['aria-label', 'title', 'data-sending', 'disabled'],
+        attributeFilter: ['aria-label', 'aria-expanded', 'title', 'data-sending', 'disabled'],
       })
     }
 
@@ -947,8 +974,7 @@ window.__ModuleLoader__.load({
         paperclip: [h('path', { key: 'clip', d: 'M7 10V5a3 3 0 0 1 6 0v8a5 5 0 0 1-10 0V6m7 0v7a1.5 1.5 0 0 1-3 0v-3' })],
         edit: [h('path', { key: 'edit', d: 'm4 12 9.5-9.5a1.4 1.4 0 0 1 2 0l2 2a1.4 1.4 0 0 1 0 2L8 16l-5 1zM12 4l4 4' })],
         target: [h('path', { key: 'box', 'stroke-dasharray': '2 2', d: 'M3 17V3h14v11' }), h('path', { key: 'cursor', d: 'M8 8l2 9 2.25-4.75L17 10zM12.5 12.5 18 18' })],
-        link: [h('path', { key: 'link', d: 'M7.5 12.5 12.5 7.5M5.6 14.4a3 3 0 0 1 0-4.2l2-2a3 3 0 0 1 4.2 0M14.4 5.6a3 3 0 0 1 0 4.2l-2 2a3 3 0 0 1-4.2 0' })],
-        page: [h('path', { key: 'page', d: 'M5 2.5h7l3 3V17.5H5z' }), h('path', { key: 'fold', d: 'M12 2.5v3h3M7.5 9h5M7.5 12h5' })],
+        page: [h('path', { key: 'page', d: 'M4 2h8l4 4v12H4z' }), h('path', { key: 'fold', d: 'M12 2v4h4M7 10h6M7 13.5h4' })],
         chevron: [h('path', { key: 'chevron', d: 'm5 7.5 5 5 5-5' })],
         close: [h('path', { key: 'x1', d: 'm5 5 10 10' }), h('path', { key: 'x2', d: 'm15 5-10 10' })],
       }
@@ -1088,7 +1114,7 @@ window.__ModuleLoader__.load({
           h('button', { type: 'button', onClick: selection.remove }, '删除选中 (' + selection.count + ')'),
           h('button', { type: 'button', onClick: selection.clear }, '取消选择')),
         !selection && h(SplitButton, { label: '点选元素', icon: 'target', title: '点选或框选元素，引用 HTML、样式与 JavaScript', disabled: Boolean(busy), expanded: dialog?.mode === 'pick', onClick: pick, onMenu: () => openPageDialog('pick') }),
-        !selection && h(SplitButton, { label: '引用页面', icon: 'link', title: '选择当前或已打开的天枢业务页面', disabled: Boolean(busy), expanded: dialog?.mode === 'reference', onClick: () => openPageDialog('reference'), onMenu: () => openPageDialog('reference') }),
+        !selection && h(SplitButton, { label: '引用页面', icon: 'page', title: '选择当前或已打开的天枢业务页面', disabled: Boolean(busy), expanded: dialog?.mode === 'reference', onClick: () => openPageDialog('reference'), onMenu: () => openPageDialog('reference') }),
         dialog ? h(PageDialog, { mode: dialog.mode, pages: dialog.pages, onPick: choosePage, onClose: () => setDialog(null) }) : null,
       ])
     }

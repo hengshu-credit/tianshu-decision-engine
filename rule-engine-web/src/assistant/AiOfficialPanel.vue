@@ -57,7 +57,8 @@ const themeVariableMap = {
   '--dsw-alias-bg-layer-3': '--tianshu-bg-surface',
   '--dsw-alias-bg-module-platform': '--tianshu-bg-page',
   '--dsw-alias-label-tertiary': '--tianshu-text-secondary',
-  '--dsw-alias-label-disabled': '--tianshu-text-muted',
+  '--dsw-alias-label-caption': '--tianshu-input-hint',
+  '--dsw-alias-label-disabled': '--tianshu-text-disabled',
   '--dsw-alias-border-l3': '--tianshu-border',
   '--dsw-alias-border-l4': '--tianshu-border-subtle',
   '--dsw-alias-label-primary': '--tianshu-text-primary',
@@ -172,7 +173,7 @@ function openNative() {
 }
 
 // 面板的销毁只代表页面视图关闭。原生 Harness 进程由服务端按账户复用并在空闲超时后清理，
-// 这里不能把关闭面板误当成停止服务，否则下一次打开会重新安装/启动 dsh-market。
+// 这里不能把关闭面板误当成停止服务，否则下一次打开会重新启动 DSH Web。
 onMounted(() => {
   window.addEventListener('message', onContextMessage)
   window.addEventListener('tianshu-theme-change', syncThemeToNative)

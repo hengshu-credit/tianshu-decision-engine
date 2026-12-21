@@ -11,6 +11,16 @@ import static org.junit.Assert.*;
 public class AiRuntimeTest {
     @Rule public TemporaryFolder root = new TemporaryFolder();
 
+    @Test public void onlyExistingMarketBundlesAreDisabledWithoutChangingTheProfile() throws Exception {
+        Path profile = root.newFolder("tianshu-web").toPath();
+        assertEquals("", AiNativeMarket.legacyMarketPatch(profile));
+        Path bundle = Files.createDirectories(profile.resolve("node_modules/dshmarket")).resolve("cordis.patch.yml");
+        String original = "- insert:\n    - id: dsh-market\n      name: dshmarket\n";
+        Files.writeString(bundle, original);
+        assertEquals("- id: dsh-market\n  disabled: true\n", AiNativeMarket.legacyMarketPatch(profile));
+        assertEquals(original, Files.readString(bundle));
+    }
+
     @Test public void cleanupRemovesReadOnlyAttachmentsButKeepsOtherWorkspaces() throws Exception {
         var first = root.newFolder().toPath();
         var image = Files.createDirectories(first.resolve("home/attachments")).resolve("sample.png");

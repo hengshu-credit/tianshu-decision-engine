@@ -21,13 +21,84 @@ test.beforeEach(async ({ page }) => {
   apiData.set('/api/auth/console/me', { userId: 8, username: 'testuser', permissionVersion: 2,
     permissions: ['account:ai-use', 'rule:view', 'rule:create', 'project:view'] })
   apiData.set('POST /api/rule/console/activity', true)
+  apiData.set('/api/auth/console/preferences/theme', null)
+  apiData.set('PUT /api/auth/console/preferences/theme', ({ request }) => request.postDataJSON())
   await installDistRoutes(page, { origin, liveStatic: Boolean(process.env.E2E_DEV_BASE_URL), apiData })
   await page.route(origin + '/api/rule/ai/plugins/native', request => request.fulfill({ json: platformResponse({ url: native }) }))
   await page.goto(origin + '/#/ai')
   const frame = frameOf(page)
   await expect(editor(frame)).toBeVisible({ timeout: 20000 })
+  // 全新 profile 和未绑定账号的浏览器会依次显示预览说明和登录引导。
+  await page.addLocatorHandler(frame.getByRole('heading', { name: '预览版说明' }), () => button(frame, '继续').click())
+  await page.addLocatorHandler(frame.getByRole('heading', { name: '开始使用' }), () => button(frame, '关闭').last().click())
   await frame.getByText('新会话', { exact: true }).first().click()
   await expect(editor(frame)).toBeEditable()
+})
+
+test('DSH 保留原生插件入口，账号菜单跳过反馈，输入区和文件及终端页签跟随明暗主题', async ({ page }) => {
+  await page.setViewportSize({ width: 1920, height: 960 })
+  const f = frameOf(page)
+  const reference = button(f, '引用页面')
+  const icon = reference.locator('svg')
+  await expect(icon).toBeVisible()
+  const bounds = await icon.evaluate(svg => {
+    const box = svg.getBBox()
+    return [box.width / svg.viewBox.baseVal.width, box.height / svg.viewBox.baseVal.height]
+  })
+  expect(bounds[0]).toBeGreaterThanOrEqual(0.6)
+  expect(bounds[1]).toBeGreaterThanOrEqual(0.75)
+  await reference.click()
+  const picker = f.getByRole('dialog', { name: '引用页面' })
+  await expect(button(picker, '规则管理')).toBeVisible()
+  await button(picker, '关闭').first().click()
+  await expect(button(f, '插件市场')).toHaveCount(0)
+  await button(f, '账号菜单').click()
+  const items = f.getByRole('menuitem')
+  await expect(items).toHaveCount(2)
+  await expect(items.first()).toContainText('设置')
+  await expect(items.last()).toHaveText(/^(登录|退出登录)$/)
+  await items.first().press('ArrowDown')
+  await expect(items.last()).toBeFocused()
+  await page.keyboard.press('Escape')
+
+  const card = f.locator('[data-composer-card]').first()
+  const light = await card.evaluate(el => getComputedStyle(el).backgroundColor)
+  async function switchTheme(label) {
+    await button(page, 'testuser的账户菜单').click()
+    await page.getByRole('menuitem', { name: '主题设置' }).click()
+    const drawer = page.getByRole('dialog', { name: '主题设置' })
+    await button(drawer, label).click()
+    await button(drawer, '保存设置').click()
+    await expect(drawer).toBeHidden()
+  }
+  await switchTheme('夜间模式')
+  const [surface, active] = await page.evaluate(() => {
+    const probe = document.createElement('span')
+    document.body.append(probe)
+    const colors = ['--tianshu-bg-surface', '--tianshu-bg-active'].map(key => {
+      probe.style.backgroundColor = 'var(' + key + ')'
+      return getComputedStyle(probe).backgroundColor
+    })
+    probe.remove()
+    return colors
+  })
+  expect(surface).not.toBe(light)
+  await expect(card).toHaveCSS('background-color', surface)
+  await expect(f.locator('[data-slot="sidebar"] > div:has([data-sidebar-toggle])')).toHaveCSS('background-color', surface)
+  await button(f, '打开右侧边栏').click()
+  await f.getByText('工作区文件', { exact: true }).click()
+  const selected = f.locator('[data-dockkit-tab][aria-selected=true]')
+  await expect(selected).toContainText('文件')
+  await expect(selected).toHaveCSS('background-color', active)
+  await button(f, '新标签页').click()
+  await f.getByRole('button', { name: /新建终端/ }).click()
+  await expect(f.locator('[data-sidebar-terminal]')).toBeVisible()
+  await expect(selected).toContainText(/bash|pwsh|powershell|cmd\.exe|终端/i)
+  await expect(selected).toHaveCSS('background-color', active)
+  await switchTheme('白天模式')
+  await expect(card).toHaveCSS('background-color', light)
+  await button(f, '插件').click()
+  await expect(button(f, '添加插件')).toBeVisible()
 })
 
 async function ask(frame, text, turn) {
