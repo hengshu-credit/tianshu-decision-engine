@@ -70,7 +70,10 @@ public final class AiNativeSftpWorkspace {
             String folder = DefaultSftpClient.aiFilename(name);
             if (folder.contains("/") || folder.contains("\\") || folder.startsWith("@"))
                 throw new IllegalArgumentException("项目文件夹名称无效");
-            String target = location.relative().isEmpty() ? folder : location.relative() + "/" + folder;
+            String personalRelative = location.relative().equals("ai") ? ""
+                    : location.relative().startsWith("ai/") ? location.relative().substring(3)
+                    : location.relative();
+            String target = personalRelative.isEmpty() ? folder : personalRelative + "/" + folder;
             try (var channel = client.channel()) {
                 var directory = new SftpDirectory.Builtin(channel, DefaultSftpClient.aiDirectory(userId), true);
                 directory.change("mkdir", target, null);

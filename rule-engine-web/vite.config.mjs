@@ -31,6 +31,7 @@ export default defineConfig(({ mode, command }) => {
     .map(asset => [asset.url, '/' + asset.fileName]))
   // 仅用于开发服务器配置，不将根目录中的凭据注入浏览器。
   const env = loadSourceEnvironment(path.resolve(projectRoot, '..'), 'server')
+  const nativePortBase = Number(env.VITE_DSH_NATIVE_PORT_BASE || 18760)
 
   return {
     envDir: false,
@@ -111,7 +112,7 @@ export default defineConfig(({ mode, command }) => {
       strictPort: true,
       proxy: {
         ...Object.fromEntries(Array.from({ length: 10 }, (_, index) => {
-          const port = 18760 + index
+          const port = nativePortBase + index
           const prefix = `/dsh-native/${port}`
           return [prefix, {
             target: `http://127.0.0.1:${port}`,

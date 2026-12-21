@@ -38,7 +38,6 @@ public final class AiNativeMarket {
     private static final Duration INSTALL_TIMEOUT = Duration.ofMinutes(3);
     private static final Duration START_TIMEOUT = Duration.ofSeconds(45);
     private static final long IDLE_NANOS = TimeUnit.MINUTES.toNanos(30);
-    private static final int NATIVE_PORT_BASE = 18_760;
     private static final String NATIVE_PROFILE = "tianshu-web";
     private static final String PNPM_VERSION = "11.25.0";
     private static final URI PNPM_ARCHIVE = URI.create("https://registry.npmjs.org/pnpm/-/pnpm-" + PNPM_VERSION + ".tgz");
@@ -52,6 +51,7 @@ public final class AiNativeMarket {
         final String url;
         final String origin;
         final String bridgeToken;
+        final String webToken;
         volatile long lastUsed = System.nanoTime();
 
         NativeProcess(Process process, String url, String origin, String bridgeToken) {
@@ -59,12 +59,14 @@ public final class AiNativeMarket {
             this.url = url;
             this.origin = origin;
             this.bridgeToken = bridgeToken;
+            this.webToken = queryToken(url);
         }
     }
 
     private final AiRuntime runtime;
     private final String publicOrigin;
     private final int serverPort;
+    private final int nativePortBase;
     private final Map<Long, NativeProcess> processes = new ConcurrentHashMap<>();
     private final ScheduledExecutorService cleaner = Executors.newSingleThreadScheduledExecutor(task -> {
         var thread = new Thread(task, "ai-native-market-cleanup");
@@ -74,10 +76,14 @@ public final class AiNativeMarket {
 
     public AiNativeMarket(AiRuntime runtime,
                           @org.springframework.beans.factory.annotation.Value("${TIANSHU_DSH_NATIVE_PUBLIC_ORIGIN:}") String publicOrigin,
-                          @org.springframework.beans.factory.annotation.Value("${server.port:8080}") int serverPort) {
+                          @org.springframework.beans.factory.annotation.Value("${server.port:8080}") int serverPort,
+                          @org.springframework.beans.factory.annotation.Value("${TIANSHU_DSH_NATIVE_PORT_BASE:18760}") int nativePortBase) {
         this.runtime = runtime;
         this.publicOrigin = publicOrigin == null ? "" : publicOrigin.strip();
         this.serverPort = serverPort;
+        if (nativePortBase < 1024 || nativePortBase > 65525)
+            throw new IllegalArgumentException("TIANSHU_DSH_NATIVE_PORT_BASE 超出端口范围");
+        this.nativePortBase = nativePortBase;
         cleaner.scheduleWithFixedDelay(this::collect, 1, 1, TimeUnit.MINUTES);
     }
 
@@ -118,12 +124,29 @@ public final class AiNativeMarket {
         if (token == null || token.isBlank()) throw new com.hengshucredit.rule.server.security.ConsoleAccessDeniedException("SFTP 桥接令牌无效");
         for (var entry : processes.entrySet()) {
             NativeProcess process = entry.getValue();
-            if (process.process.isAlive() && token.equals(process.bridgeToken)) {
+            if (process.process.isAlive()
+                    && (token.equals(process.bridgeToken) || token.equals(process.webToken))) {
                 process.lastUsed = System.nanoTime();
                 return entry.getKey();
             }
         }
         throw new com.hengshucredit.rule.server.security.ConsoleAccessDeniedException("SFTP 桥接令牌已失效");
+    }
+
+    /** 官方 Web 会把自身的 query token 作为 iframe 地址的一部分回传给 Host。 */
+    private static String queryToken(String value) {
+        try {
+            String query = URI.create(value).getQuery();
+            if (query == null) return "";
+            for (String item : query.split("&")) {
+                int separator = item.indexOf('=');
+                if (separator > 0 && "token".equals(item.substring(0, separator)))
+                    return java.net.URLDecoder.decode(item.substring(separator + 1), StandardCharsets.UTF_8);
+            }
+        } catch (IllegalArgumentException ignored) {
+            // 无 query token 时仅使用进程内桥接令牌。
+        }
+        return "";
     }
 
     /**
@@ -281,8 +304,8 @@ public final class AiNativeMarket {
         return builder;
     }
 
-    private static int nativePort(long user) {
-        return NATIVE_PORT_BASE + Math.floorMod(user, 10);
+    private int nativePort(long user) {
+        return nativePortBase + Math.floorMod(user, 10);
     }
 
     private static String nativeBindHost() {
