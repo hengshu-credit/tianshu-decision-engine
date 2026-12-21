@@ -61,6 +61,30 @@ public class AiRuntimeTest {
         assertEquals(defaults, Files.readString(state));
     }
 
+    @Test public void marketPolicySurvivesUpdatesAndPreservesOtherSettings() throws Exception {
+        Path home = root.newFolder("home").toPath();
+        Path file = home.resolve("dsh-market/policy.json");
+        var json = new com.fasterxml.jackson.databind.ObjectMapper();
+        AiNativeMarket.configureMarketPolicy(home);
+        assertEquals(json.readTree("{\"sponsors\":false,\"submitUrl\":false}"), json.readTree(file.toFile()));
+
+        Files.writeString(file, """
+                {"sponsors":true,"submitUrl":"https://example.test/submit","allow":["team-*"],"selfUpdate":false}
+                """);
+        AiNativeMarket.configureMarketPolicy(home);
+        assertEquals(json.readTree("""
+                {"sponsors":false,"submitUrl":false,"allow":["team-*"],"selfUpdate":false}
+                """), json.readTree(file.toFile()));
+
+        String unchanged = "{ \"sponsors\":false, \"submitUrl\":false, \"pins\":{\"team-plugin\":\"1.0.1\"} }";
+        Files.writeString(file, unchanged);
+        AiNativeMarket.configureMarketPolicy(home);
+        assertEquals(unchanged, Files.readString(file));
+        Files.writeString(file, "{\"allow\":[");
+        AiNativeMarket.configureMarketPolicy(home);
+        assertEquals("{\"allow\":[", Files.readString(file));
+    }
+
     @Test public void invalidMarketStateIsNeverOverwritten() throws Exception {
         Path profile = root.newFolder("broken").toPath();
         Path state = Files.createDirectories(profile.resolve(".dsh-market")).resolve("state.json");

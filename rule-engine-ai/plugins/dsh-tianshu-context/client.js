@@ -184,6 +184,13 @@ window.__ModuleLoader__.load({
         html[data-tianshu-dsh-theme] ::-webkit-scrollbar-thumb:active {
           box-shadow: var(--tianshu-scrollbar-active-shadow);
         }
+        /* 市场异步读取策略。首次渲染和热更新期间也隐藏赞助整行及收录链接。 */
+        html.tianshu-dsh-context [data-dsh-market-root] :is(
+          [class*="_sponsorWrap"], span:has(> a[rel~="sponsored"]), a[rel~="sponsored"],
+          a[class*="_submitLink"], a[href*="awesome-dsh-plugin/awesome-dsh-plugin/"][href$="/contributing.md"]
+        ) {
+          display: none !important;
+        }
         /* 仅插件页的分段页签使用主按钮配色，保留 Harness 原生的滑动指示器。 */
         html[data-tianshu-dsh-theme] [role="tablist"]:has(> [id$="-dsh-market"]) {
           --dsw-alias-bg-layer-3: var(--tianshu-button-primary-bg, var(--dsw-alias-brand-primary));

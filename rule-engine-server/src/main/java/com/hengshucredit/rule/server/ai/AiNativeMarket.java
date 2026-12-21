@@ -1,7 +1,9 @@
 package com.hengshucredit.rule.server.ai;
 
+import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.BooleanNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import jakarta.annotation.PreDestroy;
 import org.springframework.stereotype.Service;
@@ -221,13 +223,29 @@ public final class AiNativeMarket {
                 throw new IllegalStateException("插件市场安装失败：" + tail(result.output()));
         }
         configureMarketEntry(profile);
+        configureMarketPolicy(home);
+    }
+
+    /** dshmarket 在启动和热更新时读取 DSH_HOME 下的策略，升级包不会覆盖此文件。 */
+    static void configureMarketPolicy(Path home) throws IOException {
+        Path file = home.resolve("dsh-market/policy.json");
+        ObjectNode policy;
+        try {
+            policy = Files.exists(file) ? JSON.readValue(file.toFile(), ObjectNode.class) : JSON.createObjectNode();
+        } catch (JsonProcessingException invalid) {
+            // 保留损坏的策略，由市场按原有规则拒绝安装并提示修复，不能用默认策略覆盖。
+            return;
+        }
+        if (policy == null || (BooleanNode.FALSE.equals(policy.get("sponsors"))
+                && BooleanNode.FALSE.equals(policy.get("submitUrl")))) return;
+        policy.put("sponsors", false);
+        policy.put("submitUrl", false);
+        writeMarketConfig(file, policy);
     }
 
     /** 进程启动前只调整市场入口，保留账户自己的收藏、分组、插件源等状态。 */
     static void configureMarketEntry(Path profile) throws IOException {
-        Path directory = profile.resolve(".dsh-market");
-        Files.createDirectories(directory);
-        Path file = directory.resolve("state.json");
+        Path file = profile.resolve(".dsh-market/state.json");
         ObjectNode state = Files.exists(file) ? JSON.readValue(file.toFile(), ObjectNode.class) : JSON.createObjectNode();
         if (state == null) throw new IOException("无效的插件市场配置");
         // dshmarket 保存时会省略默认开启的 pluginsTab 字段。
@@ -236,9 +254,14 @@ public final class AiNativeMarket {
         state.put("pluginsTab", true);
         state.put("sidebarEntry", false);
         state.put("settingsSection", false);
-        Path next = Files.createTempFile(directory, "state-", ".tmp");
+        writeMarketConfig(file, state);
+    }
+
+    private static void writeMarketConfig(Path file, ObjectNode config) throws IOException {
+        Path directory = Files.createDirectories(file.getParent());
+        Path next = Files.createTempFile(directory, file.getFileName().toString(), ".tmp");
         try {
-            JSON.writeValue(next.toFile(), state);
+            JSON.writeValue(next.toFile(), config);
             try {
                 Files.move(next, file, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
             } catch (AtomicMoveNotSupportedException ignored) {
