@@ -341,7 +341,47 @@ public final class AiNativeMarket {
     }
 
     /**
-     * Hide the upstream native-editor action in the headless server profile.
+     * Keep every visible Harness mode available while limiting this embedded
+     * Web profile to the web tools and the TianShu context plugin. Host file,
+     * shell, terminal and plugin-manager rows remain disabled below.
+     */
+    private static String safePresetPatch(String id, int order, String prefix) {
+        return "- id: preset-" + id + "\n"
+                + "  config:\n"
+                + "    id: " + id + "\n"
+                + "    order: " + order + "\n"
+                + "    plugins:\n"
+                + "      - id: persona\n"
+                + "        name: '@deepseek-ai/dsh-persona'\n"
+                + "        config:\n"
+                + "          prefix: '" + prefix + "'\n"
+                + "          complete: true\n"
+                + "          includeRuntimeContext: false\n"
+                + "      - id: latest-reminder\n"
+                + "        name: '@deepseek-ai/dsh-latest-reminder'\n"
+                + "      - id: tianshu-context\n"
+                + "        name: 'dsh-tianshu-context'\n"
+                + "      - id: tool-registry-native\n"
+                + "        name: '@deepseek-ai/dsh-tool-registry-native'\n"
+                + "      - id: tool-web\n"
+                + "        name: '@deepseek-ai/dsh-tool-web'\n"
+                + "        config:\n"
+                + "          fetch: true\n"
+                + "          searchTimeoutMs: 60000\n"
+                + "      - id: compaction\n"
+                + "        name: cordis:group\n"
+                + "        group: true\n"
+                + "        isolate:\n"
+                + "          compaction: true\n"
+                + "        config:\n"
+                + "          - id: compaction-basic\n"
+                + "            name: '@deepseek-ai/dsh-compaction-basic'\n"
+                + "          - id: command-compact\n"
+                + "            name: '@deepseek-ai/dsh-command-compact'\n";
+    }
+
+    /**
+     * Configure the native Web profile without changing the user's editable profile.
      * The overlay is launcher-scoped, so the user's editable profile remains
      * untouched and the official settings page keeps all other sections.
      */
@@ -371,8 +411,8 @@ public final class AiNativeMarket {
                 + "      name: '" + name + "'\n"
                 + "    - id: tianshu-sftp-directory-picker\n"
                 + "      name: '" + pickerName + "'\n"
-                // 这些 preset 会重新挂载宿主 shell 或文件工具。官方 Web
-                // 只能使用无宿主文件访问的 chat preset。
+                // 所有模式都使用同一套天枢上下文和 Web 工具。宿主文件、终端
+                // 与插件管理能力仍由下面的全局禁用项限制。
                 + "- id: agent-preset-registry\n"
                 + "  config:\n"
                 + "    default: chat\n"
@@ -412,10 +452,10 @@ public final class AiNativeMarket {
                 + "            name: '@deepseek-ai/dsh-compaction-basic'\n"
                 + "          - id: command-compact\n"
                 + "            name: '@deepseek-ai/dsh-command-compact'\n"
-                + "- id: preset-standard\n  disabled: true\n"
-                + "- id: preset-minimal\n  disabled: true\n"
-                + "- id: preset-ptc\n  disabled: true\n"
-                + "- id: preset-cordis\n  disabled: true\n"
+                + safePresetPatch("standard", 1, "You are a coding assistant for the TianShu decision engine.")
+                + safePresetPatch("ptc", 3, "You are a batch-oriented TianShu decision engine assistant.")
+                + safePresetPatch("minimal", 4, "You are a minimal TianShu decision engine assistant.")
+                + safePresetPatch("cordis", 5, "You are a TianShu assistant that can explain and extend the Harness workspace.")
                 + "- id: tool-bash\n  disabled: true\n"
                 + "- id: tool-pwsh\n  disabled: true\n"
                 + "- id: tool-fs\n  disabled: true\n"

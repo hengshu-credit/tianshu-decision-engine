@@ -42,26 +42,6 @@ window.__ModuleLoader__.load({
         html.tianshu-dsh-context [title*="feedback" i],
         html.tianshu-dsh-context [data-testid*="feedback" i] { display: none !important; }
         html.tianshu-dsh-context [data-composer-card] { border-color: var(--dsw-alias-border-l1) !important; }
-        html.tianshu-dsh-context [data-composer-card] button[aria-label='发送'],
-        html.tianshu-dsh-context [data-composer-card] button[aria-label='Send'] {
-          width: 40px !important;
-          min-width: 40px !important;
-          height: 40px !important;
-          padding: 0 !important;
-          border-radius: 50% !important;
-        }
-        html.tianshu-dsh-context [data-composer-card] button[aria-label='发送']:not([data-sending]) > svg,
-        html.tianshu-dsh-context [data-composer-card] button[aria-label='Send']:not([data-sending]) > svg { display: none !important; }
-        html.tianshu-dsh-context [data-composer-card] button[aria-label='发送']:not([data-sending])::before,
-        html.tianshu-dsh-context [data-composer-card] button[aria-label='Send']:not([data-sending])::before {
-          content: '';
-          display: block;
-          width: 16px;
-          height: 16px;
-          background: currentColor;
-          -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'%3E%3Cpath fill='black' d='M1.8 9.1 17.9 1.5c.7-.3 1.3.3 1 1L11.3 18.6c-.3.7-1.3.7-1.5 0l-2.1-6.3-5.9-1.7c-.8-.2-.8-1.1 0-1.5Zm6.8 2.1 1.4 4.1 4.7-10.1-6.1 6Zm-3.7-1.7 2.8.8 5.3-5.2-8.1 3.8Z'/%3E%3C/svg%3E") center / contain no-repeat;
-          mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'%3E%3Cpath fill='black' d='M1.8 9.1 17.9 1.5c.7-.3 1.3.3 1 1L11.3 18.6c-.3.7-1.3.7-1.5 0l-2.1-6.3-5.9-1.7c-.8-.2-.8-1.1 0-1.5Zm6.8 2.1 1.4 4.1 4.7-10.1-6.1 6Zm-3.7-1.7 2.8.8 5.3-5.2-8.1 3.8Z'/%3E%3C/svg%3E") center / contain no-repeat;
-        }
         html.tianshu-dsh-context .tianshu-context-dialog { font-size: 13px; }
         html.tianshu-dsh-compact { --dsh-composer-card-max-width: 880px; --dsh-composer-text-max-height: 180px; }
         html.tianshu-dsh-context,
